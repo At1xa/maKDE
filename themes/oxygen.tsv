@@ -1,0 +1,116 @@
+# Oxygen theme for ./oxygen-theme. Tab-separated: KIND	TARGET	OXYGEN_ICON	NOTE
+# KIND place: TARGET is a foldericon target (folder, type:UTI, or a path such as /).
+# KIND app:   TARGET is an application path. OXYGEN_ICON is CATEGORY/NAME in oxygen-icons.
+# Lines starting with # are ignored; "#?" lines are optional suggestions left disabled.
+place	folder	places/folder	every-plain-folder
+place	/	devices/drive-harddisk	Macintosh-HD
+place	type:com.apple.storage-internal	devices/drive-harddisk	other-internal-volumes
+place	type:com.apple.storage-external	devices/drive-removable-media-usb	external-drives
+place	type:com.apple.storage-removable	devices/drive-removable-media	removable-media
+place	type:public.optical-storage-media	devices/media-optical	CDs
+place	type:public.dvd-media	devices/media-optical-dvd	DVDs
+place	type:public.cdda-audio	devices/media-optical	audio-CDs(Apple-draws-them-like-CDs;-they-share-bitmaps)
+place	type:com.apple.macbookpro-13-2022-space-gray	devices/computer-laptop	this-Mac
+place	type:com.apple.macbookpro-13-2022-silver	devices/computer-laptop	this-Mac-model-variant
+place	type:com.apple.macbookpro-13-2022	devices/computer-laptop	this-Mac-model
+place	type:com.apple.home-folder	places/user-home	home-folder
+place	type:com.apple.desktop-folder	places/user-desktop	Desktop
+place	type:com.apple.documents-folder	places/folder-documents	Documents
+place	type:com.apple.downloads-folder	places/folder-downloads	Downloads
+place	type:com.apple.movie-folder	places/folder-video	Movies
+place	type:com.apple.music-folder	places/folder-sound	Music
+place	type:com.apple.pictures-folder	places/folder-image	Pictures
+place	type:com.apple.public-folder	places/folder-public	Public
+place	type:com.apple.drop-folder	places/folder-downloads	Public/Drop-Box(Apple-draws-it-like-Downloads;-they-share-bitmaps)
+place	type:com.apple.sites-folder	places/folder-html	Sites
+place	type:com.apple.developer-folder	places/folder-development	Developer
+place	type:com.apple.applications-folder	places/folder-activities	Applications(creative:three-app-dots)
+place	type:com.apple.utilities-folder	places/folder-script	Utilities(tools)
+place	type:com.apple.library-folder	places/folder-bookmark	Library(creative:bookmark)
+place	type:com.apple.users-folder	places/folder-publicshare	Users(shared-folder-of-homes)
+place	type:com.apple.document-type.system-folder	places/folder-locked	System(protected)
+place	type:com.apple.trash-empty	places/user-trash	Trash
+place	type:com.apple.trash-full	places/user-trash-full	Trash-full
+place	type:com.apple.network-neighborhood	places/network-workgroup	Network
+place	type:com.apple.servers-folder	places/network-server	Servers
+place	type:com.apple.iCloud	places/folder-cloud	iCloud
+app	/Applications/Safari.app	apps/konqueror	KDE-web-browser
+app	/System/Applications/App Store.app	apps/plasmadiscover	Discover(KDE-app-store)
+app	/System/Applications/Automator.app	apps/plasmagik	automation(creative:magic-wand)
+app	/System/Applications/Books.app	apps/kthesaurus	book
+app	/System/Applications/Calculator.app	apps/accessories-calculator	KCalc
+app	/System/Applications/Calendar.app	apps/office-calendar	KOrganizer
+app	/System/Applications/Chess.app	apps/tagua	Tagua(KDE-chess)
+app	/System/Applications/Clock.app	apps/clock	clock
+app	/System/Applications/Contacts.app	apps/office-address-book	KAddressBook
+app	/System/Applications/Dictionary.app	apps/accessories-dictionary	dictionary
+app	/System/Applications/FaceTime.app	apps/kamoso	Kamoso(KDE-webcam-app)-for-video-calls
+app	/System/Applications/FindMy.app	devices/smartphone	find-devices
+app	/System/Applications/Font Book.app	apps/preferences-desktop-font	fonts
+app	/System/Applications/Freeform.app	apps/braindump	Braindump(KDE-whiteboard/mind-map)
+app	/System/Applications/Image Capture.app	devices/camera-photo	camera-import
+app	/System/Applications/Launchpad.app	apps/preferences-desktop-launch-feedback	rocket(Launchpad's-original-icon)
+app	/System/Applications/Mail.app	apps/kmail2	KMail
+app	/System/Applications/Maps.app	places/compass	compass
+app	/System/Applications/Messages.app	apps/kopete	Kopete(KDE-messenger)
+app	/System/Applications/Mission Control.app	apps/preferences-system-windows	window-management
+app	/System/Applications/Music.app	apps/juk	JuK(KDE-music-player)
+app	/System/Applications/News.app	apps/knewsticker	KNewsTicker
+app	/System/Applications/Notes.app	apps/knotes	KNotes
+app	/System/Applications/Photo Booth.app	devices/camera-web	webcam
+app	/System/Applications/Photos.app	apps/digikam	digiKam
+app	/System/Applications/Podcasts.app	apps/akregator	Akregator(feeds)
+app	/System/Applications/Preview.app	apps/okular	Okular(document-viewer)
+app	/System/Applications/QuickTime Player.app	apps/dragonplayer	Dragon-Player
+app	/System/Applications/Reminders.app	apps/korgac	KOrganizer-reminders
+app	/System/Applications/Siri.app	apps/preferences-desktop-text-to-speech	speech
+app	/System/Applications/Stickies.app	apps/basket	BasKet-note-pads
+app	/System/Applications/Stocks.app	apps/skrooge	Skrooge(finance)
+app	/System/Applications/TV.app	apps/kaffeine	Kaffeine(TV)
+app	/System/Applications/TextEdit.app	apps/accessories-text-editor	KWrite
+app	/System/Applications/Time Machine.app	apps/timevault	TimeVault(KDE-backups)
+app	/System/Applications/VoiceMemos.app	apps/org.kde.krecorder	KRecorder
+app	/System/Applications/Weather.app	status/weather-few-clouds	weather
+app	/System/Applications/Utilities/Activity Monitor.app	apps/utilities-system-monitor	KSysGuard
+app	/System/Applications/Utilities/AirPort Utility.app	devices/network-wireless	wireless
+app	/System/Applications/Utilities/Audio MIDI Setup.app	devices/audio-card	audio-hardware
+app	/System/Applications/Utilities/Bluetooth File Exchange.app	apps/preferences-system-bluetooth	Bluetooth
+app	/System/Applications/Utilities/ColorSync Utility.app	apps/preferences-desktop-color	colour
+app	/System/Applications/Utilities/Console.app	apps/utilities-log-viewer	KSystemLog
+app	/System/Applications/Utilities/Digital Color Meter.app	apps/kcolorchooser	KColorChooser
+app	/System/Applications/Utilities/Disk Utility.app	apps/partitionmanager	KDE-Partition-Manager
+app	/System/Applications/Utilities/Grapher.app	apps/kig	Kig(geometry)
+app	/System/Applications/Utilities/Keychain Access.app	apps/kwalletmanager	KWallet
+app	/System/Applications/Utilities/Print Center.app	apps/preferences-desktop-printer	printers
+app	/System/Applications/Utilities/Screen Sharing.app	apps/krdc	KRDC(remote-desktop)
+app	/System/Applications/Utilities/Screenshot.app	apps/spectacle	Spectacle
+app	/System/Applications/Utilities/Script Editor.app	apps/preferences-plugin-script	scripts
+app	/System/Applications/Utilities/System Information.app	apps/hwinfo	KInfoCenter
+app	/System/Applications/Utilities/Terminal.app	apps/utilities-terminal	Konsole
+app	/System/Applications/Utilities/VoiceOver Utility.app	apps/preferences-desktop-accessibility	accessibility
+app	/System/Library/CoreServices/Finder.app	apps/kde	the-KDE-logo
+app	/System/Library/CoreServices/Applications/Archive Utility.app	apps/ark	Ark
+app	/System/Library/CoreServices/Applications/DVD Player.app	devices/media-optical-dvd-video	DVD
+app	/System/Library/CoreServices/Help Viewer.app	apps/help-browser	KHelpCenter
+app	/System/Library/CoreServices/Installer.app	apps/system-software-install	installer
+app	/System/Library/CoreServices/Software Update.app	apps/system-software-update	updates
+app	/Applications/KDE Connect.app	apps/kdeconnect	Oxygen-icon-of-the-same-app
+app	/Applications/Inkscape.app	apps/inkscape	Oxygen-icon-of-the-same-app
+app	/Applications/Firefox.app	apps/internet-web-browser	generic-web-browser
+app	/Applications/qBittorrent.app	apps/ktorrent	KTorrent
+app	/Applications/GrandPerspective.app	apps/filelight	Filelight(disk-usage)
+app	/Applications/Element.app	apps/org.kde.neochat	NeoChat(KDE-Matrix-client)
+app	/Applications/IINA.app	apps/kmplayer	KMPlayer
+app	/Applications/Whisky.app	apps/wine	Wine
+app	/Applications/Steam.app	apps/preferences-desktop-gaming	games
+app	/Applications/IntelliJ IDEA CE.app	apps/kdevelop	KDevelop(IDE)
+app	/Applications/LibreOffice.app	categories/applications-office	office-suite
+app	/Applications/OBS.app	devices/camera-video	recording
+app	/Applications/YubiKey Manager.app	devices/secure-card	security-key
+app	/Applications/Vesktop.app	apps/konversation	chat(creative)
+#?app	/Applications/Ghostty.app	apps/yakuake	drop-down-terminal
+#?app	/Applications/zoom.us.app	apps/kamoso	video-calls
+#?app	/Applications/Microsoft Teams.app	apps/kamoso	video-calls
+#?app	/Applications/calibre.app	apps/okular	ebooks
+app	/Applications/Krita.app	apps/krita	Oxygen-icon-of-the-same-app(largest-is-128-px)
+app	/System/Library/CoreServices/Tips.app	apps/ktip	KTip

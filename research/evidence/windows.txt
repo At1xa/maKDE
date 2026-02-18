@@ -1,0 +1,120 @@
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowLayer = "-2147483624";
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = "Wallpaper-190F7A8C-F5C5-4908-9ABF-7A49140ED355";
+    kCGWindowNumber = 13809;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowLayer = "-2147483624";
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = "Wallpaper-5ED5EE2A-773A-413F-8C5C-AFE0E00FED41";
+    kCGWindowNumber = 13808;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowIsOnscreen = 1;
+    kCGWindowLayer = "-2147483624";
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = "Wallpaper-11112696-D2F2-4D10-9CFE-5DDBE7B2FC53";
+    kCGWindowNumber = 13807;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowLayer = "-2147483624";
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = "Wallpaper-51A0AFC0-33C9-4A23-9B85-29218D2B4220";
+    kCGWindowNumber = 13806;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowLayer = 20;
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = Dock;
+    kCGWindowNumber = 13811;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowLayer = 20;
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = LPSpringboard;
+    kCGWindowNumber = 13810;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}
+{
+    kCGWindowAlpha = 1;
+    kCGWindowBounds =     {
+        Height = 900;
+        Width = 1440;
+        X = 0;
+        Y = 0;
+    };
+    kCGWindowLayer = "-2147483624";
+    kCGWindowMemoryUsage = 2176;
+    kCGWindowName = "Wallpaper-13D681AF-E977-4737-8B4C-5080F28E1FB5";
+    kCGWindowNumber = 13805;
+    kCGWindowOwnerName = Dock;
+    kCGWindowOwnerPID = 47757;
+    kCGWindowSharingState = 1;
+    kCGWindowStoreType = 1;
+}

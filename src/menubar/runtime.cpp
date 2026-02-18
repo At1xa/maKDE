@@ -1,0 +1,204 @@
+// Loaded into WindowServer. Draws Oxygen's top-panel frame inside Apple's own menu
+// bar layer tree (SLMenuBarOnScreenRootLayer), directly above SLMenuBarBackdropLayer
+// and below the selection pills, menu titles and status items.
+#include "../dock/frame.hpp"
+#include <IOSurface/IOSurfaceRef.h>
+#include <dispatch/dispatch.h>
+#include <memory>
+extern "C" void *objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void *);
+namespace {
+const char *panelName = "oxygen-menubar-panel";
+struct Bar {id root=nil,backdrop=nil,panel=nil;bool backdropHidden=false;float backdropOpacity=1;CGImageRef image=nullptr;CGSize size{};double scale=0;};
+std::unique_ptr<oxygenPanel::Assets> assets;
+std::vector<Bar> bars;
+bool hideMaterial=true;
+std::string assetPath;
+std::string name(id layer){return text(msg(layer,"name"));}
+id child(id layer,const std::string &wanted){
+ auto children=msg(layer,"sublayers");
+ for(unsigned long i=0;i<msg<unsigned long>(children,"count");i++){auto c=msg(children,"objectAtIndex:",i);if(name(c)==wanted)return c;}
+ return nil;
+}
+void collect(id layer,std::vector<id>&out,int depth=0){
+ if(name(layer)=="SLMenuBarOnScreenRootLayer"){out.push_back(layer);return;}
+ if(depth>40)return;
+ auto children=msg(layer,"sublayers");
+ for(unsigned long i=0;i<msg<unsigned long>(children,"count");i++)collect(msg(children,"objectAtIndex:",i),out,depth+1);
+}
+std::vector<id> roots(){
+ std::vector<id> out;auto all=msg(cls("CAContext"),"allContexts");
+ for(unsigned long i=0;i<msg<unsigned long>(all,"count");i++){auto l=msg(msg(all,"objectAtIndex:",i),"layer");if(l)collect(l,out);}
+ return out;
+}
+// Device pixels per point of this bar, from the IOSurface WindowServer renders the titles into.
+double scaleOf(id root,CGSize size){
+ for(auto n:{"SLMenuBarBackdropLayer"}){
+  auto l=child(root,n);if(!l)continue;auto c=msg(l,"contents");
+  if(c&&CFGetTypeID((CFTypeRef)c)==IOSurfaceGetTypeID()){double s=IOSurfaceGetWidth((IOSurfaceRef)c)/size.width;if(s==1||s==2)return s;}
+ }
+ auto group=child(root,"SLMenuBarTextGroupLayer");auto t=group?child(group,"SLMenuBarTextLayer"):nil;auto c=t?msg(t,"contents"):nil;
+ if(c&&CFGetTypeID((CFTypeRef)c)==IOSurfaceGetTypeID()){double s=IOSurfaceGetHeight((IOSurfaceRef)c)/size.height;if(s==1||s==2)return s;}
+ double s=msg<double>(root,"contentsScale");need(s==1||s==2,"Cannot determine menu bar scale");return s;
+}
+void update(Bar &b){
+ auto size=msg<CGRect>(b.root,"bounds").size;double scale=scaleOf(b.root,size);
+ if(size.width!=b.size.width||size.height!=b.size.height||scale!=b.scale){
+  // Plasma disables the panel borders that touch the screen edge: a full-width top panel keeps only its bottom border.
+  auto image=oxygenPanel::render(*assets,"north",size.width,size.height,scale,oxygenPanel::BottomBorder);
+  msg<void>(b.panel,"setContents:",(id)image);if(b.image)CGImageRelease(b.image);b.image=image;b.size=size;b.scale=scale;
+ }
+ msg<void>(b.panel,"setFrame:",CGRectMake(0,0,size.width,size.height));msg<void>(b.panel,"setContentsScale:",scale);
+ msg<void>(b.panel,"setHidden:",false);
+ // WindowServer un-hides the material itself (e.g. when the active app changes) but
+ // leaves its opacity alone, so the material is made transparent rather than hidden.
+ if(hideMaterial)msg<void>(b.backdrop,"setOpacity:",0.0f);
+}
+void attach(id root){
+ auto backdrop=child(root,"SLMenuBarBackdropLayer");need(backdrop,"Menu bar without SLMenuBarBackdropLayer");
+ need(!child(root,panelName),"A previous Oxygen panel is still attached; restart WindowServer by logging out");
+ Bar b;b.root=msg(root,"retain");b.backdrop=msg(backdrop,"retain");b.backdropHidden=msg<bool>(backdrop,"isHidden");b.backdropOpacity=msg<float>(backdrop,"opacity");
+ b.panel=msg(msg(cls("CALayer"),"layer"),"retain");msg<void>(b.panel,"setName:",str(panelName));
+ msg<void>(b.panel,"setAnchorPoint:",CGPointMake(0,0));
+ msg<void>(root,"insertSublayer:above:",b.panel,backdrop);
+ bars.push_back(b);update(bars.back());
+}
+void begin(){msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);}
+void commit(){msg<void>(cls("CATransaction"),"commit");msg<void>(cls("CATransaction"),"flush");}
+void restore(){
+ for(auto &b:bars){
+  msg<void>(b.backdrop,"setHidden:",b.backdropHidden);msg<void>(b.backdrop,"setOpacity:",b.backdropOpacity);msg<void>(b.panel,"removeFromSuperlayer");
+  msg<void>(b.panel,"release");msg<void>(b.backdrop,"release");msg<void>(b.root,"release");if(b.image)CGImageRelease(b.image);
+ }
+ bars.clear();assets.reset();assetPath.clear();
+}
+void verify(std::ostream &out){
+ need(assets&&!bars.empty(),"No Oxygen menu bar in this WindowServer");
+ auto live=roots();
+ for(auto r:live)need(std::any_of(bars.begin(),bars.end(),[&](auto&b){return b.root==r;}),"WindowServer built a new menu bar; apply again");
+ for(auto &b:bars){
+  need(msg(b.panel,"superlayer")==b.root,"Oxygen panel was detached");
+  need(!msg<bool>(b.panel,"isHidden"),"Oxygen panel is hidden");
+  need(msg(b.panel,"contents")==(id)b.image,"Panel image was replaced");
+  auto size=msg<CGRect>(b.root,"bounds").size;need(size.width==b.size.width&&size.height==b.size.height,"Panel no longer matches the menu bar size");
+  auto sub=msg(b.root,"sublayers");unsigned long pi=msg<unsigned long>(sub,"indexOfObject:",b.panel),bi=msg<unsigned long>(sub,"indexOfObject:",b.backdrop);
+  need(pi==bi+1,"Panel is not directly above Apple's backdrop");
+  if(hideMaterial)need(msg<float>(b.backdrop,"opacity")==0,"Apple's menu bar material became visible");
+ }
+ out<<"PASS: Oxygen north frame on "<<bars.size()<<" menu bar(s), "<<bars[0].size.width<<"x"<<bars[0].size.height<<"pt @"<<bars[0].scale<<"x; directly above Apple's backdrop"<<(hideMaterial?" (hidden)":"")<<", below titles and status items.\n";
+}
+void dumpLayer(std::ostream &out,id l,int depth){
+ auto r=msg<CGRect>(l,"frame");auto c=msg(l,"contents");
+ out<<std::string(depth*2,' ')<<object_getClassName(l)<<" "<<(name(l).empty()?"-":name(l))<<" "<<r.origin.x<<","<<r.origin.y<<" "<<r.size.width<<"x"<<r.size.height
+    <<" hidden="<<msg<bool>(l,"isHidden")<<" opacity="<<msg<float>(l,"opacity")<<" contents="<<(c?object_getClassName(c):"-");
+ if(c&&CFGetTypeID((CFTypeRef)c)==IOSurfaceGetTypeID())out<<" "<<IOSurfaceGetWidth((IOSurfaceRef)c)<<"x"<<IOSurfaceGetHeight((IOSurfaceRef)c);
+ out<<"\n";auto children=msg(l,"sublayers");
+ for(unsigned long i=0;i<msg<unsigned long>(children,"count");i++)dumpLayer(out,msg(children,"objectAtIndex:",i),depth+1);
+}
+// WindowServer rebuilds menu bars for new Spaces and display changes after our
+// command attached the panel, which would otherwise leave those bars unthemed until
+// the next "on". A timer on the main queue attaches the panel to any new root and
+// re-applies the material opacity, so a later "status" still passes on its own. It
+// only ever inserts; it never removes a panel.
+bool armed=false;
+void reattach(){
+ if(!assets)return;
+ void *pool=objc_autoreleasePoolPush();
+ try{
+  auto live=roots();
+  begin();
+  try{
+   if(!live.empty()) // don't churn while WindowServer rebuilds everything
+    for(auto it=bars.begin();it!=bars.end();){
+     if(std::find(live.begin(),live.end(),it->root)==live.end()){
+      msg<void>(it->panel,"removeFromSuperlayer");
+      msg<void>(it->panel,"release");msg<void>(it->backdrop,"release");msg<void>(it->root,"release");
+      if(it->image)CGImageRelease(it->image);
+      it=bars.erase(it);
+     }else{
+      ++it;
+     }
+    }
+   for(auto r:live)
+    if(std::none_of(bars.begin(),bars.end(),[&](auto&b){return b.root==r;})&&!child(r,panelName))
+     attach(r);
+   for(auto &b:bars)if(msg(b.panel,"superlayer")==b.root)update(b);
+  }catch(...){commit();throw;}
+  commit();
+ }catch(...){}
+ objc_autoreleasePoolPop(pool);
+}
+void arm(){
+ if(armed)return;
+ auto timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+ if(!timer)return;
+ dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,2ull*NSEC_PER_SEC),2ull*NSEC_PER_SEC,500ull*NSEC_PER_MSEC);
+ dispatch_source_set_event_handler(timer,^{reattach();});
+ dispatch_resume(timer);armed=true;
+}
+int execute(const std::string &command,const char *path,std::ostream &out){
+ std::string cmd=command=="toggle"?(assets?"restore":"set"):command;
+ if(cmd=="dump"){for(auto r:roots())dumpLayer(out,r,0);return 0;}
+ begin();
+ try{
+  if(cmd=="set"||cmd=="set-over"){
+   // Repeated applies reuse decoded pieces and rendered panels when the same
+   // live menu bars and style are still present.
+   auto live=roots();
+   bool same=assets&&assetPath==path&&hideMaterial==(cmd=="set")&&live.size()==bars.size();
+   for(auto r:live)if(std::none_of(bars.begin(),bars.end(),[&](auto&b){return b.root==r;}))same=false;
+   for(auto &b:bars)if(msg(b.panel,"superlayer")!=b.root||msg(b.panel,"contents")!=(id)b.image)same=false;
+   if(same){for(auto &b:bars)update(b);}
+   else {
+   auto prepared=std::make_unique<oxygenPanel::Assets>(path);
+   if(assets)restore();
+   assets=std::move(prepared);assetPath=path;hideMaterial=cmd=="set";
+   need(!live.empty(),"No menu bar layers found in WindowServer");
+   try{for(auto r:live)attach(r);}catch(...){restore();throw;}
+   }
+  }else if(cmd=="restore"){if(assets)restore();out<<"PASS: Apple's menu bar restored.\n";}
+  else if(cmd=="refresh"){need(bool(assets),"No Oxygen menu bar is active");for(auto &b:bars)update(b);}
+  else if(cmd!="verify")throw std::runtime_error("Unknown command: "+cmd);
+ }catch(...){commit();throw;}
+ commit();
+ if(assets&&(cmd=="set"||cmd=="set-over"||cmd=="refresh"))arm();
+ if(cmd!="restore")verify(out);
+ return 0;
+}
+}
+extern "C" int menubar_run(const char *command,const char *path,const char *report){
+ std::ostringstream out;int rc=1;void *pool=objc_autoreleasePoolPush();
+ try{rc=execute(command,path,out);}catch(const std::exception &e){out<<"ERROR: "<<e.what()<<"\n";}catch(...){out<<"ERROR: unexpected exception\n";}
+ objc_autoreleasePoolPop(pool);
+ // Written whole, then renamed: inject.sh may be polling for the report.
+ auto part=std::string(report)+".part";std::ofstream(part)<<out.str();rename(part.c_str(),report);return rc;
+}
+// Control channel established by native loading. WindowServer's sandbox
+// won't register a Mach port, but it reads its own GPUBundles folder: root (inject.sh) writes
+// <dylib stem>.request there ("ID\nCOMMAND\nREPORT\n"); this runtime writes REPORT.ack on
+// pickup and then REPORT, running layer mutations on the main thread.
+namespace {
+std::string requestPath,assetDir,lastId;
+bool readRequest(std::string &id,std::string &command,std::string &report){
+ std::ifstream in(requestPath);return std::getline(in,id)&&std::getline(in,command)&&std::getline(in,report);
+}
+void serve(){
+ std::string id,command,report;
+ if(!readRequest(id,command,report)||id==lastId)return;
+ lastId=id;std::ofstream(report+".ack");
+ dispatch_async(dispatch_get_main_queue(),^{menubar_run(command.c_str(),assetDir.c_str(),report.c_str());});
+}
+void listen(){
+ Dl_info info;if(!dladdr((void*)&listen,&info)||!info.dli_fname)return;
+ fs::path self(info.dli_fname);
+ requestPath=(self.parent_path()/(self.stem().string()+".request")).string();assetDir=(self.parent_path()/"oxygen").string();
+ std::string command,report;readRequest(lastId,command,report); // a request left from an earlier WindowServer is stale
+ int fd=open(self.parent_path().c_str(),O_EVTONLY);if(fd<0)return; // the loader reports a missing channel
+ auto queue=dispatch_queue_create("org.mak4.menubar",nullptr);
+ auto source=dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE,fd,DISPATCH_VNODE_WRITE,queue);
+ dispatch_source_set_event_handler(source,^{serve();});
+ dispatch_resume(source); // lives as long as WindowServer
+}
+// A static initializer, not __attribute__((constructor)): those run before the strings above are constructed.
+const bool listening=(listen(),true);
+}

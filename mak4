@@ -1,0 +1,272 @@
+#!/bin/bash
+# mak4 - turn a macOS desktop into KDE Oxygen, one piece at a time.
+# (mac + kde4.) Every feature flips on and off independently.
+set -euo pipefail
+ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
+export MAK4_ROOT="$ROOT"
+source "$ROOT/src/cli.sh"      # elevate_run, elevate
+source "$ROOT/src/inject.sh"   # dock_load, dock_run, dock_watch (Dock and Finder)
+
+usage() {
+  cat <<'HELP'
+mak4 - dress macOS as KDE Oxygen. (mac + kde4)
+
+Usage: mak4 <feature> <on|off|status> [args]   Turn one piece on or off.
+       mak4 <feature> <command> [args]         Run one of the feature's commands.
+       mak4 status | on | off                  Use every runtime feature at once.
+
+Runtime features  (live Dock / Finder / WindowServer; SIP off, no files changed):
+  dock-background   Oxygen panel behind the Dock          on off status watch
+  dock-icon         Finder's Dock tile -> KDE logo        on off status watch
+  dock-trash        Dock Trash -> Oxygen empty and full   on off status watch
+  folderpreview     KDE 4 previews on every folder        on off status watch
+  windowbuttons     Oxygen buttons in every GUI app       on off status watch [APP...]
+  finder-tweaks     Finder: no animations, search here,   on off status
+                    no .DS_Store on network and USB (relaunches Finder)
+  menubar           Menu bar -> Oxygen panel (admin)      on off status refresh dump
+
+Icon-cache features  (persistent IconServices cache; most ask for admin):
+  theme             the whole Oxygen icon set             on off status list
+  appicon           one app's icon                        set restore verify ... APP IMG
+  foldericon        folder, special-folder and drive icons set restore verify ... [IMG]
+  folderpreview     previews as custom icons (no admin)   set clear watch render DIR
+
+on applies a feature. off restores it. status verifies it. "mak4 on", "mak4 off" and
+"mak4 status" use the runtime set in one go. The first "folderpreview on" relaunches
+Finder one time, so that the previews reach the folders that Finder already drew.
+Later on and off commands do not relaunch Finder. To reach all the commands of a
+cache tool, pass the tool its own command (for example, "mak4 appicon inspect
+Safari"). Each feature keeps its own backup.
+HELP
+}
+
+die() { echo "mak4: $*" >&2; exit 1; }
+
+# --- runtime features ------------------------------------------------------
+# verb on|off|status -> set|restore|verify for the injected runtimes.
+verb_cmd() { case "$1" in on) echo set;; off) echo restore;; status) echo verify;; *) echo "$1";; esac; }
+
+tile_default_img() { [[ $1 == finder ]] && echo "$ROOT/assets/oxygen/apps/kde/256.png" || echo "$ROOT/assets/oxygen/places"; }
+
+# Only applying loads a runtime into the Dock; set/toggle are the applying commands.
+loads() { [[ $1 == set || $1 == toggle ]] && echo 1 || echo 0; }
+
+dock_tile() { # KIND verb [path]
+  local kind=$1 cmd path=""; cmd=$(verb_cmd "$2")
+  if [[ $cmd == set ]]; then path=${3:-$(tile_default_img "$kind")}; fi
+  dock_run dock-tile "$(loads "$cmd")" "$kind" "$cmd" "$path"
+}
+
+dock_background() { # verb [asset_dir]
+  local cmd; cmd=$(verb_cmd "$1")
+  dock_run dock-background "$(loads "$cmd")" "$cmd" "${2:-$ROOT/assets/oxygen-panel}"
+}
+
+menubar() { # verb (set/restore/verify/toggle/refresh/dump)
+  local cmd; cmd=$(verb_cmd "$1")
+  build build/menubar.dylib build/mak4-inject
+  local assets="$ROOT/assets/oxygen-panel" tmp report status=0
+  tmp=$(mktemp -d /private/tmp/mak4-menubar.XXXXXX); chmod 777 "$tmp"; report="$tmp/report"
+  trap 'rm -rf "$tmp"' RETURN
+  elevate_run "$ROOT/src/menubar/inject.sh" "$cmd" "$ROOT/build/menubar.dylib" "$assets" "$report" >/dev/null || status=$?
+  if [[ -f $report ]]; then cat "$report"; else echo 'No report from WindowServer.' >&2; status=1; fi
+  if grep -q '^ERROR:' "$report" 2>/dev/null; then status=1; fi
+  return $status
+}
+
+# Live folder previews in Finder (src/finder/preview.cpp). Applying loads the runtime
+# while Finder launches (it is relaunched once if this Finder doesn't have it yet).
+# MAK4_NO_RELAUNCH: "mak4 on" has already loaded it (or reported why it couldn't).
+folder_preview() { # verb
+  local cmd pid was; cmd=$(verb_cmd "$1")
+  if [[ $cmd == set && -z ${MAK4_NO_RELAUNCH:-} ]]; then
+    pid=$(app_pid Finder) || return 1; was=$(finder_features_on)
+    MAK4_RELAUNCH=1 dock_load "${FINDER_RUNTIMES[@]}" || return 1
+    [[ $(app_pid Finder) == "$pid" ]] || finder_relaunched $was
+  fi
+  dock_run finder-preview 0 "$cmd"
+}
+# Native commands cover sandboxed apps too; no process-name lookup subprocesses.
+window_buttons() {
+  local verb=$1 status=0; shift
+  case $verb in on|off|status|watch) ;; *) die 'windowbuttons takes on, off, status or watch';; esac
+  build build/window-buttons build/window-buttons.dylib build/dock-call
+  source "$ROOT/src/buttons/service.sh"
+  if [[ $# == 0 && $verb == on ]]; then buttons_service start || return $?; fi
+  if [[ $verb != watch ]] && "$DOCK_CALL" "org.mak4.windowbuttons.$UID" "$verb" "$@"; then status=0
+  else
+    status=$?
+    if [[ $verb == watch || $status == 3 ]]; then status=0; "$ROOT/build/window-buttons" "$ROOT" "$verb" "$@" || status=$?; fi
+  fi
+  # Let an older running watcher restore its own runtime before stopping it.
+  if [[ $# == 0 && $verb == off ]]; then buttons_service stop; fi
+  if [[ $# == 0 && $verb == status ]]; then buttons_service status || status=1; fi
+  return "$status"
+}
+# Finder preferences mak4 turns off or narrows (read at Finder launch). The values
+# they had before are kept in backups/finder-tweaks/previous and put back by off.
+FINDER_TWEAKS=(
+  "com.apple.finder DisableAllAnimations -bool true"
+  "com.apple.finder FXDefaultSearchScope -string SCcf"
+  "com.apple.desktopservices DSDontWriteNetworkStores -bool true"
+  "com.apple.desktopservices DSDontWriteUSBStores -bool true"
+)
+finder_tweaks() { # verb
+  local verb=$1 dir="$ROOT/backups/finder-tweaks" t domain key type value cur ok=1 was
+  case $verb in
+    on)
+      mkdir -p "$dir"
+      if [[ ! -f $dir/previous ]]; then
+        for t in "${FINDER_TWEAKS[@]}"; do
+          read -r domain key type value <<<"$t"
+          cur=$(defaults read "$domain" "$key" 2>/dev/null) || cur='<unset>'
+          printf '%s\t%s\t%s\t%s\n' "$domain" "$key" "$type" "$cur"
+        done >"$dir/previous"
+      fi
+      for t in "${FINDER_TWEAKS[@]}"; do read -r domain key type value <<<"$t"; defaults write "$domain" "$key" "$type" "$value"; done
+      was=$(finder_features_on)
+      MAK4_RELAUNCH=force dock_load "${FINDER_RUNTIMES[@]}" >/dev/null && finder_relaunched $was
+      echo "PASS: Finder tweaks on (Finder relaunched): no animations, searches the current folder, no .DS_Store on network/USB volumes." ;;
+    off)
+      [[ -f $dir/previous ]] || { echo 'PASS: Finder tweaks were not on.'; return 0; }
+      while IFS=$'\t' read -r domain key type cur; do
+        if [[ $cur == '<unset>' ]]; then defaults delete "$domain" "$key" 2>/dev/null || true
+        else defaults write "$domain" "$key" "$type" "$cur"; fi
+      done <"$dir/previous"
+      rm -f "$dir/previous"
+      was=$(finder_features_on)
+      MAK4_RELAUNCH=force dock_load "${FINDER_RUNTIMES[@]}" >/dev/null && finder_relaunched $was
+      echo "PASS: Finder tweaks off; previous settings restored (Finder relaunched)." ;;
+    status)
+      for t in "${FINDER_TWEAKS[@]}"; do
+        read -r domain key type value <<<"$t"; cur=$(defaults read "$domain" "$key" 2>/dev/null || true)
+        [[ $cur == "$value" || ( $type == -bool && $value == true && $cur == 1 ) ]] || { echo "ERROR: $domain $key is '${cur:-unset}', not $value"; ok=0; }
+      done
+      [[ $ok == 1 ]] && echo 'PASS: Finder tweaks on.' ;;
+    *) die "finder-tweaks takes on, off or status" ;;
+  esac
+}
+
+# Every Finder runtime loads in one attach whenever Finder has to be relaunched.
+FINDER_RUNTIMES=(finder-preview)
+finder_features_on() { # features on in the running Finder
+  dock_run finder-preview 0 verify >/dev/null 2>&1 && echo folderpreview
+  window_buttons status Finder >/dev/null 2>&1 && echo windowbuttons
+  true
+}
+# After a relaunch: switch FEATURE... back on. (dock-icon needs nothing: the Dock
+# runtime puts the image back itself when Finder quits, src/dock/tile.cpp.)
+finder_relaunched() {
+  local f
+  for f in "$@"; do
+    case $f in
+      folderpreview) dock_run finder-preview 0 set >/dev/null ;;
+      windowbuttons) window_buttons on Finder >/dev/null ;;
+    esac
+  done
+}
+# Keeps the Finder features on across Finder restarts: each new Finder gets the
+# runtimes at launch, and whatever was on is switched on again.
+folder_preview_watch() {
+  local was
+  folder_preview on || return 1
+  echo 'Watching Finder restarts; Ctrl-C stops. No login service installed.'
+  while :; do
+    was=$(finder_features_on)
+    MAK4_RELAUNCH=wait dock_load "${FINDER_RUNTIMES[@]}" && finder_relaunched $was || sleep 2
+  done
+}
+
+# run_all VERB -> every runtime feature at once, one PASS/FAIL line each; exits 0 only
+# if every feature passes. Everything is built first, so the parallel jobs never
+# rebuild (or hash) a dylib another job is writing. On "on" the runtimes are loaded
+# before any feature runs: the Finder one (relaunching Finder if this one lacks it)
+# alongside the Dock ones; the menu bar (WindowServer) runs alongside all of it.
+RUNTIME_FEATURES=(dock-background dock-icon dock-trash folderpreview windowbuttons menubar)
+run_all() {
+  local verb=$1 tmp f status=0 finder=''
+  make -s -C "$ROOT" all >&2 || return 1
+  export MAK4_BUILT=1
+  tidy_state
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/mak4-all.XXXXXXXX")
+  trap "rm -rf '$tmp'" EXIT
+  # The menu bar needs admin. Ask once here, in the terminal, so the parallel job can use sudo.
+  if [[ $EUID -ne 0 && -z ${MAK4_SUDO:-} && -t 0 && -t 1 ]] && /usr/bin/sudo -v; then export MAK4_SUDO=1; fi
+  job() { local rc=0; "$0" "$1" "$verb" >"$tmp/$1" 2>&1 || rc=$?; echo $rc >"$tmp/$1.rc"; }
+  job menubar &
+  if [[ $verb == on ]]; then
+    MAK4_RELAUNCH=1 dock_load "${FINDER_RUNTIMES[@]}" >"$tmp/finder-load" 2>&1 & finder=$!
+    dock_load dock-background dock-tile >/dev/null 2>&1 || true # failures show in the features
+    wait "$finder" || true
+    export MAK4_NO_RELAUNCH=1
+  fi
+  for f in dock-background dock-icon dock-trash folderpreview windowbuttons; do job "$f" & done
+  wait
+  [[ ! -s $tmp/finder-load ]] || { cat "$tmp/finder-load" "$tmp/folderpreview" >"$tmp/x"; mv "$tmp/x" "$tmp/folderpreview"; }
+  if [[ -n ${MAK4_REPORT_DIR:-} ]]; then mkdir -p "$MAK4_REPORT_DIR"; cp "$tmp"/* "$MAK4_REPORT_DIR/"; fi
+  for f in "${RUNTIME_FEATURES[@]}"; do feature_line "$f" "$tmp/$f" "$(cat "$tmp/$f.rc" 2>/dev/null || echo 1)" || status=1; done
+  return $status
+}
+# feature_line NAME OUTPUT RC -> "PASS  name  summary" or "FAIL  name  first error".
+feature_line() {
+  local line
+  if [[ $3 == 0 ]] && grep -q 'PASS:' "$2" && ! grep -q 'ERROR:' "$2"; then
+    line=$(grep -m1 'apps checked' "$2" || grep -m1 '^PASS:' "$2" || tail -1 "$2")
+    printf 'PASS  %-16s %s\n' "$1" "${line#PASS: }"; return 0
+  fi
+  line=$(grep -m1 -E 'ERROR|unavailable|failed|[Cc]ould not|not running|^mak4:' "$2" || tail -1 "$2")
+  printf 'FAIL  %-16s %s\n' "$1" "${line#ERROR: }"; return 1
+}
+
+# --- dispatch --------------------------------------------------------------
+feature=${1:-help}; shift || true
+case "$feature" in
+  -h|--help|help|'') usage ;;
+
+  dock-background)
+    case "${1:-status}" in
+      watch) shift||true; apply() { dock_background set "$@"; }; dock_watch apply ;;
+      *) dock_background "${1:-status}" "${2:-}" ;;
+    esac ;;
+
+  dock-icon)
+    case "${1:-status}" in
+      watch) img=${2:-$(tile_default_img finder)}; apply() { dock_tile finder set "$img"; }; dock_watch apply ;;
+      *) dock_tile finder "${1:-status}" "${2:-}" ;;
+    esac ;;
+
+  dock-trash)
+    case "${1:-status}" in
+      watch) img=${2:-$(tile_default_img trash)}; apply() { dock_tile trash set "$img"; }; dock_watch apply ;;
+      test) dock_tile trash test-states ;;
+      *) dock_tile trash "${1:-status}" "${2:-}" ;;
+    esac ;;
+
+  windowbuttons) window_buttons "${1:-status}" "${@:2}" ;;
+  finder-tweaks) finder_tweaks "${1:-status}" ;;
+
+  menubar) menubar "${1:-status}" ;;
+
+  theme)
+    case "${1:-status}" in
+      on)  shift||true; exec "$ROOT/src/cmd/oxygen-theme.sh" apply "$@" ;;
+      off) shift||true; exec "$ROOT/src/cmd/oxygen-theme.sh" restore "$@" ;;
+      status) shift||true; exec "$ROOT/src/cmd/oxygen-theme.sh" verify "$@" ;;
+      *) exec "$ROOT/src/cmd/oxygen-theme.sh" "$@" ;;
+    esac ;;
+
+  appicon)       exec "$ROOT/src/cmd/appicon.sh" "$@" ;;
+  foldericon)    exec "$ROOT/src/cmd/foldericon.sh" "$@" ;;
+  folderpreview)
+    case "${1:-status}" in
+      on|off|status) folder_preview "${1:-status}" ;;
+      watch) if [[ $# -le 1 ]]; then folder_preview_watch; else exec "$ROOT/src/cmd/folderpreview.sh" "$@"; fi ;;
+      *) exec "$ROOT/src/cmd/folderpreview.sh" "$@" ;;
+    esac ;;
+
+  status|on|off)
+    [[ $# -eq 0 ]] || die "'mak4 $feature' takes no arguments (did you mean 'mak4 $1'?)"
+    run_all "$feature" ;;
+
+  *) die "unknown feature '$feature' (try: mak4 --help)" ;;
+esac

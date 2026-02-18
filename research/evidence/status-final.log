@@ -1,0 +1,9 @@
+=== folderpreview status ===
+PASS: Finder draws folder previews (62 folders seen, 32 with previews, 3 MiB cached, 72 renders, 0 waiting).
+=== windowbuttons status ===
+LibreWolf [8379] 0.121 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+Alacritty [9655] 0.115 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+foobar2000 [44123] 0.093 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+Finder [96697] 0.101 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+4 apps checked, 0 unavailable.
+Launch watcher: running.

@@ -1,0 +1,8 @@
+perl: warning: Setting locale failed.
+perl: warning: Please check that your locale settings:
+	LC_ALL = "C.UTF-8",
+	LC_CTYPE = "en_US.UTF-8",
+	LANG = "C.UTF-8"
+    are supported and installed on your system.
+perl: warning: Falling back to the standard locale ("C").
+PASS: Oxygen north frame on 5 menu bar(s), 1440x24pt @2x; directly above Apple's backdrop (hidden), below titles and status items.

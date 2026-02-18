@@ -1,0 +1,6 @@
+PASS  dock-background  Oxygen Dock background already applied.
+PASS  dock-icon        Finder Dock layer already matches the replacement.
+PASS  dock-trash       Dock Trash is Oxygen empty; live pixels match; empty/full state hook active.
+PASS  folderpreview    Finder draws KDE 4 folder previews (22 folders seen, 0 with previews, 0 MiB cached, 0 renders, 13 waiting).
+PASS  windowbuttons    5 apps checked, 0 unavailable.
+PASS  menubar          Oxygen north frame on 5 menu bar(s), 1440x24pt @2x; directly above Apple's backdrop (hidden), below titles and status items.
