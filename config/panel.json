@@ -1,0 +1,30 @@
+{
+  "location": "top",
+  "thickness": 48,
+  "lengthMode": "fill",
+  "alignment": "center",
+  "floating": true,
+  "opacityMode": "adaptive",
+  "integrated": true,
+  "clock": false,
+  "backgroundOwner": "org.mak4.panel",
+  "fontSize": 14,
+  "text": [
+    0.9019607843137255,
+    0.9058823529411765,
+    0.9098039215686274
+  ],
+  "selectionText": [0.9019607843137255, 0.9058823529411765, 0.9098039215686274],
+  "background": [
+    0.16,
+    0.18,
+    0.2
+  ],
+  "selection": [
+    0.22,
+    0.4,
+    0.6
+  ],
+  "fullscreenReveal": true,
+  "customViews": true
+}
