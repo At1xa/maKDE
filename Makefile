@@ -7,7 +7,7 @@ DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
 CORES := build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons
-DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/menubar.dylib build/finder-preview.dylib build/window-buttons.dylib
+DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all cores dylibs test clean
 all: cores dylibs
@@ -41,6 +41,11 @@ build/menubar.dylib: src/menubar/runtime.cpp src/dock/frame.hpp src/iconcache.hp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -o $@
 
+# Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
+build/menubar-icons.dylib: src/menubar/icons.cpp src/dock/port.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call: src/dock/call.cpp
 	@mkdir -p build
@@ -53,6 +58,22 @@ build/panel-export: src/dock/export.cpp
 .PHONY: panel-assets
 panel-assets: build/panel-export
 	./build/panel-export oxygen/desktoptheme/oxygen/widgets/panel-background.svg assets/oxygen-panel
+
+# --- menu bar status icons (needs rsvg-convert; writes assets/oxygen-tray) ---
+.PHONY: tray-assets
+tray-assets:
+	bash assets/build-tray.sh
+
+# Pulls both KDE checkouts (oxygen = the Plasma theme and look-and-feel, oxygen-icons
+# = the icon theme it uses) and regenerates what mak4 draws from them. The Qt-based
+# exports run when Qt6 is installed.
+.PHONY: update-oxygen
+update-oxygen:
+	git -C oxygen pull --ff-only
+	git -C oxygen-icons pull --ff-only
+	bash assets/build-tray.sh
+	@if pkg-config --exists Qt6Svg Qt6Gui 2>/dev/null; then $(MAKE) panel-assets button-assets; \
+	else echo 'Qt6 not found: panel and button assets not regenerated (make panel-assets button-assets).'; fi
 
 # --- Oxygen window buttons (needs Qt6Gui; writes assets/oxygen-buttons) ---
 build/buttons-export: src/buttons/export.cpp src/buttons/kde/kcolorutils.cpp src/buttons/kde/kcolorspaces.cpp

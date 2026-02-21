@@ -1,0 +1,791 @@
+// Oxygen status icons in the menu bar, as Plasma's system tray draws them with the
+// Oxygen look-and-feel: oxygen-icons' symbolic applet icons in the Oxygen Plasma
+// theme's colours (assets/build-tray.sh), chosen by Plasma's own rules (plasma-pa,
+// plasma-nm, bluedevil, powerdevil, mpris; the keyboard layout as its text label;
+// the tray expander for Control Center). One library, loaded into two processes:
+//   ControlCenter        sound, wifi, bluetooth, battery, nowplaying, controlcenter
+//   TextInputMenuAgent   keyboard
+// The state each icon shows is tracked here from the system's own events (CoreAudio
+// listeners, power-source notifications, a private CoreWLAN client, IOBluetooth
+// power and MediaRemote playback notifications), never by watching Apple's icon.
+// Apple's own rendering is switched off rather than covered. ControlCenter's items
+// are SwiftUI hosting views, which re-render from -layout: a replaced item's layout
+// is skipped, so SwiftUI no longer re-evaluates or redraws it on each change; the
+// view stays in place, transparent, for clicks, menus and accessibility (removing or
+// hiding it crashes ControlCenter, which lockFocus-es it). In TextInputMenuAgent,
+// -[TIMPrivate titleImage], where Apple renders the input-source image, answers
+// with Oxygen's instead. Nothing polls; an event only touches a layer when the
+// icon actually changes.
+#include "../dock/port.hpp"
+#include <Carbon/Carbon.h>
+#include <CoreAudio/CoreAudio.h>
+#include <CoreText/CoreText.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
+#include <atomic>
+#include <dispatch/dispatch.h>
+#include <notify.h>
+#include <unordered_set>
+
+namespace {
+enum Kind { Sound, Wifi, Bluetooth, Battery, NowPlaying, ControlCenter, Keyboard, KindCount };
+// name (CLI), ControlCenter's status item autosave name
+const char *names[KindCount] = {"sound", "wifi", "bluetooth", "battery", "nowplaying", "controlcenter", "keyboard"};
+const char *autosaves[KindCount] = {"Sound", "WiFi", "Bluetooth", "Battery", "NowPlaying", "BentoBox", nullptr};
+// controlcenter keeps Apple's view live: SwiftUI also shows the camera/microphone
+// privacy dot there. Its glyph is static; after each layout it is made transparent.
+bool keepsView(Kind k) { return k == ControlCenter; }
+
+struct Item {
+  bool on = false;            // wanted (set) in this process
+  id window = nil, host = nil, overlay = nil;
+  std::string icon, label;    // what it shows now
+};
+Item items[KindCount];
+std::string assets;
+std::unordered_set<id> frozen, glyphless; // Apple's hosting views: not laid out / glyph made transparent
+// For list: Apple renders skipped (SwiftUI layouts, input-source images), icon changes shown.
+struct { unsigned long skipped = 0, shown = 0; } counts;
+bool controlCenter = false, inputAgent = false;
+
+// --- artwork ----------------------------------------------------------------
+// assets/oxygen-tray/NAME/{22,44}.png (Oxygen's 22 px design at 1x and 2x), decoded
+// once each. Labels take the theme's text colour (assets/oxygen-tray/colors), as
+// Plasma draws them on its panel.
+std::map<std::string, CGImageRef> icons;
+CGImageRef iconImage(const std::string &name, bool retina) {
+  auto key = name + (retina ? "@2" : "@1");
+  auto it = icons.find(key);
+  if (it != icons.end()) return it->second;
+  CGImageRef image = nullptr;
+  for (auto size : retina ? std::vector<int>{44, 22} : std::vector<int>{22, 44})
+    try { image = loadImage(assets + "/" + name + "/" + std::to_string(size) + ".png"); break; } catch (...) {}
+  return icons[key] = image;
+}
+CGColorRef textColor = nullptr;
+void clearIcons() {
+  for (auto &[k, v] : icons) if (v) CGImageRelease(v);
+  icons.clear();
+  if (textColor) CGColorRelease(textColor);
+  textColor = nullptr;
+}
+CGColorRef labelColor() {
+  if (textColor) return textColor;
+  int r = 230, g = 231, b = 232; // Oxygen's [Colors:Window] ForegroundNormal
+  std::ifstream in(assets + "/colors");
+  for (std::string line; std::getline(in, line);) sscanf(line.c_str(), "text=%d,%d,%d", &r, &g, &b);
+  return textColor = CGColorCreateSRGB(r / 255.0, g / 255.0, b / 255.0, 1);
+}
+
+// The icon (22 pt) with an optional label before it, centred in w x h points; a
+// label alone (the keyboard layout) when there is no icon.
+void drawGroup(CGContextRef ctx, double w, double h, CGImageRef icon, const std::string &label) {
+  const double side = 22, gap = 3;
+  CTLineRef line = nullptr;
+  double textWidth = 0;
+  if (!label.empty()) {
+    auto font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, nullptr);
+    const void *keys[] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
+    const void *values[] = {font, labelColor()};
+    auto attrs = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    auto string = CFStringCreateWithCString(nullptr, label.c_str(), kCFStringEncodingUTF8);
+    auto attributed = CFAttributedStringCreate(nullptr, string, attrs);
+    line = CTLineCreateWithAttributedString(attributed);
+    textWidth = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
+    CFRelease(attributed); CFRelease(string); CFRelease(attrs); CFRelease(font);
+  }
+  double total = (icon ? side : 0) + (line ? textWidth + (icon ? gap : 0) : 0), x = std::round((w - total) / 2);
+  if (line) {
+    CGFloat ascent, descent;
+    CTLineGetTypographicBounds(line, &ascent, &descent, nullptr);
+    CGContextSetTextPosition(ctx, x, std::round((h - ascent + descent) / 2));
+    CTLineDraw(line, ctx);
+    CFRelease(line);
+    x += textWidth + gap;
+  }
+  if (icon) {
+    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
+    CGContextDrawImage(ctx, CGRectMake(x, std::round((h - side) / 2), side, side), icon);
+  }
+}
+
+// --- ControlCenter: the overlay view ------------------------------------------
+// An NSView above Apple's SwiftUI view in the status item. It takes no clicks
+// (hitTest), so they reach Apple's view as before; it only shows the icon: as layer
+// contents (updateLayer), and through drawRect: when AppKit snapshots the item for
+// the menu bars of other displays.
+Class overlayClass = nil;
+Item *itemOf(id overlay) {
+  for (auto &item : items) if (item.overlay == overlay) return &item;
+  return nullptr;
+}
+struct Composite { CGImageRef image = nullptr; std::string key; };
+Composite composites[KindCount];
+void releaseComposite(Kind k) { if (composites[k].image) CGImageRelease(composites[k].image); composites[k] = {}; }
+
+bool wantsUpdateLayer(id, SEL) { return true; }
+id hitTest(id, SEL, CGPoint) { return nil; }
+void updateLayer(id self, SEL) {
+  Item *item = itemOf(self);
+  id layer = msg(self, "layer");
+  if (!item || !layer) return;
+  auto k = Kind(item - items);
+  double scale = item->window ? msg<double>(item->window, "backingScaleFactor") : 2;
+  CGImageRef icon = iconImage(item->icon, scale > 1);
+  if (item->label.empty()) { // the PNG itself, 22 pt, no drawing
+    msg<void>(layer, "setContents:", (id)icon);
+    msg<void>(layer, "setContentsGravity:", str("center"));
+    msg<void>(layer, "setContentsScale:", icon ? CGImageGetWidth(icon) / 22.0 : scale);
+    return;
+  }
+  auto size = msg<CGRect>(self, "bounds").size;
+  auto key = item->icon + "|" + item->label + "|" + std::to_string(size.width) + "x" +
+             std::to_string(size.height) + "@" + std::to_string(scale);
+  auto &c = composites[k];
+  if (c.key != key) {
+    releaseComposite(k);
+    size_t w = std::max<size_t>(1, std::ceil(size.width * scale)), h = std::max<size_t>(1, std::ceil(size.height * scale));
+    auto space = CGColorSpaceCreateDeviceRGB();
+    auto ctx = CGBitmapContextCreate(nullptr, w, h, 8, 0, space, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    if (!ctx) return;
+    CGContextScaleCTM(ctx, scale, scale);
+    drawGroup(ctx, size.width, size.height, icon, item->label);
+    c.image = CGBitmapContextCreateImage(ctx); c.key = key;
+    CGContextRelease(ctx);
+  }
+  msg<void>(layer, "setContents:", (id)c.image);
+  msg<void>(layer, "setContentsGravity:", str("resize"));
+  msg<void>(layer, "setContentsScale:", scale);
+}
+void drawRect(id self, SEL, CGRect) {
+  Item *item = itemOf(self);
+  id context = msg(cls("NSGraphicsContext"), "currentContext");
+  if (!item || !context) return;
+  auto ctx = msg<CGContextRef>(context, "CGContext");
+  auto size = msg<CGRect>(self, "bounds").size;
+  drawGroup(ctx, size.width, size.height, iconImage(item->icon, true), item->label);
+}
+
+// One hook on the status items' hosting view class (all ControlCenter items share
+// it): a frozen host skips SwiftUI's layout, the render pass; a glyphless one is laid
+// out, then its glyph drawing views are made transparent (SwiftUI may have made new
+// ones). Other items, and the Control Center panel, go straight through.
+Class hostClass = nil;
+IMP realLayout = nullptr;
+bool glyphView(id view) {
+  auto name = object_getClassName(view);
+  return strstr(name, "CGDrawingView") || strstr(name, "_NSGraphicsView");
+}
+void fadeGlyphs(id host, double alpha) {
+  id subviews = msg(host, "subviews");
+  for (unsigned long i = 0, n = msg<unsigned long>(subviews, "count"); i < n; i++) {
+    id view = msg(subviews, "objectAtIndex:", i);
+    if (glyphView(view) && msg<double>(view, "alphaValue") != alpha) msg<void>(view, "setAlphaValue:", alpha);
+  }
+}
+void layout(id self, SEL cmd) {
+  if (frozen.count(self)) { counts.skipped++; return; }
+  ((void (*)(id, SEL))realLayout)(self, cmd);
+  if (glyphless.count(self)) fadeGlyphs(self, 0);
+}
+void hookLayout(id host) {
+  if (realLayout) return;
+  hostClass = (Class)msg(host, "class"); // the real class, not a KVO subclass
+  SEL sel = sel_registerName("layout");
+  IMP inherited = class_getMethodImplementation(class_getSuperclass(hostClass), sel);
+  if (class_addMethod(hostClass, sel, (IMP)layout, "v@:")) realLayout = inherited;
+  else realLayout = method_setImplementation(class_getInstanceMethod(hostClass, sel), (IMP)layout);
+}
+// If something else has wrapped the hook since, it stays in that chain: it keeps
+// forwarding (nothing is frozen any more) rather than leave a dangling pointer.
+void unhookLayout() {
+  if (!realLayout) return;
+  auto method = class_getInstanceMethod(hostClass, sel_registerName("layout"));
+  if (method_getImplementation(method) != (IMP)layout) return;
+  method_setImplementation(method, realLayout);
+  realLayout = nullptr; hostClass = nil;
+}
+
+void makeClasses() {
+  if (overlayClass) return;
+  char name[64];
+  // A rebuilt runtime is another image in the same process: its classes need their own names.
+  snprintf(name, sizeof name, "MAK4StatusIcon_%lx", (unsigned long)(uintptr_t)&makeClasses);
+  overlayClass = objc_allocateClassPair(objc_getClass("NSView"), name, 0);
+  class_addMethod(overlayClass, sel_registerName("wantsUpdateLayer"), (IMP)wantsUpdateLayer, "B@:");
+  class_addMethod(overlayClass, sel_registerName("updateLayer"), (IMP)updateLayer, "v@:");
+  class_addMethod(overlayClass, sel_registerName("drawRect:"), (IMP)drawRect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+  class_addMethod(overlayClass, sel_registerName("hitTest:"), (IMP)hitTest, "@@:{CGPoint=dd}");
+  objc_registerClassPair(overlayClass);
+}
+
+// The status window of a ControlCenter item, and Apple's SwiftUI view in it.
+id statusWindow(const char *autosave) {
+  id windows = msg(msg(cls("NSApplication"), "sharedApplication"), "windows");
+  for (unsigned long i = 0, n = msg<unsigned long>(windows, "count"); i < n; i++) {
+    id w = msg(windows, "objectAtIndex:", i);
+    if (strcmp(object_getClassName(w), "NSStatusBarWindow")) continue;
+    id item = msg(w, "statusItem");
+    if (item && text(msg(item, "autosaveName")) == autosave) return w;
+  }
+  return nil;
+}
+id hostingView(id view, int depth = 0) {
+  if (strstr(object_getClassName(view), "NSHostingView")) return view;
+  if (depth > 3) return nil;
+  id subviews = msg(view, "subviews");
+  for (unsigned long i = 0, n = msg<unsigned long>(subviews, "count"); i < n; i++)
+    if (id found = hostingView(msg(subviews, "objectAtIndex:", i), depth + 1)) return found;
+  return nil;
+}
+bool attached(const Item &item) {
+  return item.overlay && item.host && msg(item.host, "window") == item.window &&
+         msg(item.overlay, "superview") == msg(item.host, "superview") &&
+         (keepsView(Kind(&item - items)) ? glyphless.count(item.host) != 0
+                                          : frozen.count(item.host) && msg<double>(item.host, "alphaValue") == 0);
+}
+
+// --- state tracking -------------------------------------------------------------
+void show(Kind k, const std::string &icon, const std::string &label = {});
+void track(Kind k, bool start);
+
+// Sound: the default output device's volume and mute (CoreAudio listeners). A
+// notification only names the property that changed; reading it is a blocking round
+// trip to coreaudiod, which is busy applying that very change. So the listeners and
+// reads run on a private serial queue (as ControlCenter's own Sound module does), read
+// only the property that changed, and reach the main thread only when the icon's level
+// changes. plasma-pa's thresholds: muted or 0, up to 25%, up to 75%, the rest.
+dispatch_queue_t soundQueue = nullptr;
+AudioObjectID outputDevice = kAudioObjectUnknown; // soundQueue state from here on
+AudioObjectPropertyAddress volumeAddress{};
+bool volumeKnown = false, muteKnown = false;
+Float32 volume = 1;
+UInt32 muted = 0;
+const char *soundShown = nullptr;
+const AudioObjectPropertyAddress defaultOutput{kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+const AudioObjectPropertyAddress muteAddress{kAudioDevicePropertyMute, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain};
+void readSound(bool readVolume, bool readMute) {
+  UInt32 size = sizeof volume;
+  if (readVolume && volumeKnown) AudioObjectGetPropertyData(outputDevice, &volumeAddress, 0, nullptr, &size, &volume);
+  size = sizeof muted;
+  if (readMute && muteKnown) AudioObjectGetPropertyData(outputDevice, &muteAddress, 0, nullptr, &size, &muted);
+  int percent = int(std::lround(volume * 100));
+  const char *icon = muted || percent == 0 ? "audio-volume-muted" : percent <= 25 ? "audio-volume-low"
+                     : percent <= 75 ? "audio-volume-medium" : "audio-volume-high";
+  if (icon == soundShown) return;
+  soundShown = icon;
+  dispatch_async(dispatch_get_main_queue(), ^{ if (items[Sound].on) show(Sound, icon); });
+}
+AudioObjectPropertyListenerBlock soundChanged() {
+  static AudioObjectPropertyListenerBlock block = ^(UInt32 count, const AudioObjectPropertyAddress *changed) {
+    bool mute = false, other = false;
+    for (UInt32 i = 0; i < count; i++) (changed[i].mSelector == kAudioDevicePropertyMute ? mute : other) = true;
+    readSound(other, mute);
+  };
+  return block;
+}
+void bindOutput(bool bind) {
+  if (outputDevice != kAudioObjectUnknown) {
+    if (volumeKnown) AudioObjectRemovePropertyListenerBlock(outputDevice, &volumeAddress, soundQueue, soundChanged());
+    if (muteKnown) AudioObjectRemovePropertyListenerBlock(outputDevice, &muteAddress, soundQueue, soundChanged());
+    outputDevice = kAudioObjectUnknown; volumeKnown = muteKnown = false;
+  }
+  volume = 1; muted = 0; soundShown = nullptr;
+  if (!bind) return;
+  UInt32 size = sizeof outputDevice;
+  if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &defaultOutput, 0, nullptr, &size, &outputDevice) || !outputDevice) {
+    outputDevice = kAudioObjectUnknown; return;
+  }
+  // The device's own main volume (one read) when it has one; the virtual main volume
+  // ('vmvc', which CoreAudio emulates from the channels, ~5x the cost) otherwise.
+  for (auto address : {AudioObjectPropertyAddress{kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain},
+                       AudioObjectPropertyAddress{'vmvc', kAudioDevicePropertyScopeOutput, kAudioObjectPropertyElementMain},
+                       AudioObjectPropertyAddress{kAudioDevicePropertyVolumeScalar, kAudioDevicePropertyScopeOutput, 1}})
+    if (AudioObjectHasProperty(outputDevice, &address)) { volumeAddress = address; volumeKnown = true; break; }
+  muteKnown = AudioObjectHasProperty(outputDevice, &muteAddress);
+  if (volumeKnown) AudioObjectAddPropertyListenerBlock(outputDevice, &volumeAddress, soundQueue, soundChanged());
+  if (muteKnown) AudioObjectAddPropertyListenerBlock(outputDevice, &muteAddress, soundQueue, soundChanged());
+}
+AudioObjectPropertyListenerBlock outputChanged() {
+  static AudioObjectPropertyListenerBlock block = ^(UInt32, const AudioObjectPropertyAddress *) { bindOutput(true); readSound(true, true); };
+  return block;
+}
+void trackSound(bool start) {
+  if (!soundQueue) soundQueue = dispatch_queue_create("org.mak4.menubar-icons.sound", DISPATCH_QUEUE_SERIAL);
+  dispatch_sync(soundQueue, ^{
+    if (start) {
+      AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &defaultOutput, soundQueue, outputChanged());
+      bindOutput(true); readSound(true, true);
+    } else {
+      AudioObjectRemovePropertyListenerBlock(kAudioObjectSystemObject, &defaultOutput, soundQueue, outputChanged());
+      bindOutput(false);
+    }
+  });
+}
+
+// Battery: notify(3) posts only when the percentage, the power source or the
+// battery set changes. Plasma's battery names: the level in 10% steps, -charging on
+// AC power, battery-100-charged once full on AC.
+std::vector<int> batteryTokens;
+bool batteryPercentShown() {
+  CFPreferencesAppSynchronize(CFSTR("com.apple.controlcenter"));
+  auto value = CFPreferencesCopyValue(CFSTR("BatteryShowPercentage"), CFSTR("com.apple.controlcenter"),
+                                      kCFPreferencesCurrentUser, kCFPreferencesCurrentHost);
+  bool shown = value && CFGetTypeID(value) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)value);
+  if (value && CFGetTypeID(value) == CFNumberGetTypeID()) { int n = 0; CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &n); shown = n; }
+  if (value) CFRelease(value);
+  return shown;
+}
+void updateBattery() {
+  std::string icon = "battery-missing", label;
+  auto info = IOPSCopyPowerSourcesInfo();
+  auto list = info ? IOPSCopyPowerSourcesList(info) : nullptr;
+  for (CFIndex i = 0, n = list ? CFArrayGetCount(list) : 0; i < n; i++) {
+    auto source = IOPSGetPowerSourceDescription(info, CFArrayGetValueAtIndex(list, i));
+    if (!source || !CFEqual(CFDictionaryGetValue(source, CFSTR(kIOPSTypeKey)) ?: CFSTR(""), CFSTR(kIOPSInternalBatteryType))) continue;
+    int current = 0, max = 100;
+    if (auto v = (CFNumberRef)CFDictionaryGetValue(source, CFSTR(kIOPSCurrentCapacityKey))) CFNumberGetValue(v, kCFNumberIntType, &current);
+    if (auto v = (CFNumberRef)CFDictionaryGetValue(source, CFSTR(kIOPSMaxCapacityKey))) CFNumberGetValue(v, kCFNumberIntType, &max);
+    auto state = (CFStringRef)CFDictionaryGetValue(source, CFSTR(kIOPSPowerSourceStateKey));
+    bool plugged = state && CFEqual(state, CFSTR(kIOPSACPowerValue));
+    auto charged = (CFBooleanRef)CFDictionaryGetValue(source, CFSTR(kIOPSIsChargedKey));
+    int percent = max > 0 ? int(std::lround(current * 100.0 / max)) : 0;
+    char level[32];
+    snprintf(level, sizeof level, "battery-%03d", std::clamp(int(std::lround(percent / 10.0)) * 10, 0, 100));
+    icon = plugged && ((charged && CFBooleanGetValue(charged)) || percent >= 100) ? "battery-100-charged"
+           : std::string(level) + (plugged ? "-charging" : "");
+    if (batteryPercentShown()) label = std::to_string(percent) + "%";
+    break;
+  }
+  if (list) CFRelease(list);
+  if (info) CFRelease(info);
+  show(Battery, icon, label);
+}
+void trackBattery(bool start) {
+  for (int token : batteryTokens) notify_cancel(token);
+  batteryTokens.clear();
+  if (!start) return;
+  // powerd's percentage key (IOKit's private kIOPSNotifyPercentChange), then the public ones.
+  for (auto name : {"com.apple.system.powersources.percent", kIOPSNotifyPowerSource, kIOPSNotifyAttach}) {
+    int token;
+    if (notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int) { updateBattery(); }) == NOTIFY_STATUS_OK)
+      batteryTokens.push_back(token);
+  }
+  updateBattery();
+}
+
+// Wi-Fi: mak4's own CoreWLAN client (ControlCenter's shared one keeps its delegate).
+// plasma-nm: NetworkManager's signal, 2 x (RSSI + 100) %, shown in quarters;
+// -disconnected when not joined, -off when the radio is off.
+id wifiClient = nil;
+Class wifiDelegate = nil;
+std::atomic<int> wifiShown{-3}; // -2 off, -1 disconnected, else the quarter shown; read off the main thread
+int wifiLevel(long rssi) {
+  if (rssi >= 0) return -1;
+  int strength = std::clamp(int(2 * (rssi + 100)), 0, 100);
+  return strength < 13 ? 0 : strength < 38 ? 25 : strength < 63 ? 50 : strength < 88 ? 75 : 100;
+}
+void showWifi(int level) {
+  wifiShown = level;
+  show(Wifi, level == -2 ? "network-wireless-off" : level < 0 ? "network-wireless-disconnected"
+             : "network-wireless-connected-" + std::string(level ? "" : "0") + std::to_string(level));
+}
+void updateWifi() {
+  if (!wifiClient) return;
+  id interface = msg(wifiClient, "interface");
+  showWifi(interface && msg<bool>(interface, "powerOn") ? wifiLevel(msg<long>(interface, "rssiValue")) : -2);
+}
+// CoreWLAN calls these on its own queue. Signal changes arrive every few seconds;
+// only a change of quarter reaches the main thread.
+void wifiQuality(id, SEL, id, long rssi, double) {
+  int level = wifiLevel(rssi);
+  if (level != wifiShown.load()) dispatch_async(dispatch_get_main_queue(), ^{ if (items[Wifi].on) showWifi(level); });
+}
+void wifiChanged(id, SEL, id) { dispatch_async(dispatch_get_main_queue(), ^{ updateWifi(); }); }
+void wifiInterrupted(id, SEL) { dispatch_async(dispatch_get_main_queue(), ^{ if (items[Wifi].on) { track(Wifi, false); track(Wifi, true); } }); }
+void trackWifi(bool start) {
+  if (wifiClient) {
+    msg<bool>(wifiClient, "stopMonitoringAllEventsAndReturnError:", (id *)nullptr);
+    msg<void>(wifiClient, "setDelegate:", nil);
+    msg<void>(wifiClient, "release");
+    wifiClient = nil;
+  }
+  wifiShown = -3;
+  if (!start) return;
+  dlopen("/System/Library/Frameworks/CoreWLAN.framework/CoreWLAN", RTLD_NOW);
+  need(objc_getClass("CWWiFiClient"), "CoreWLAN is not available");
+  if (!wifiDelegate) {
+    char name[64];
+    snprintf(name, sizeof name, "MAK4WiFiEvents_%lx", (unsigned long)(uintptr_t)&trackWifi);
+    wifiDelegate = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
+    class_addMethod(wifiDelegate, sel_registerName("linkQualityDidChangeForWiFiInterfaceWithName:rssi:transmitRate:"), (IMP)wifiQuality, "v@:@qd");
+    for (auto s : {"powerStateDidChangeForWiFiInterfaceWithName:", "linkDidChangeForWiFiInterfaceWithName:", "ssidDidChangeForWiFiInterfaceWithName:", "modeDidChangeForWiFiInterfaceWithName:"})
+      class_addMethod(wifiDelegate, sel_registerName(s), (IMP)wifiChanged, "v@:@");
+    class_addMethod(wifiDelegate, sel_registerName("clientConnectionInterrupted"), (IMP)wifiInterrupted, "v@:");
+    if (auto protocol = objc_getProtocol("CWEventDelegate")) class_addProtocol(wifiDelegate, protocol);
+    objc_registerClassPair(wifiDelegate);
+  }
+  static id delegate = msg(msg((id)wifiDelegate, "alloc"), "init");
+  wifiClient = msg(msg(cls("CWWiFiClient"), "alloc"), "init");
+  msg<void>(wifiClient, "setDelegate:", delegate);
+  // CWEventType: 1 power, 2 SSID, 5 link, 6 link quality, 7 mode
+  for (long type : {1L, 2L, 5L, 6L, 7L}) msg<bool>(wifiClient, "startMonitoringEventWithType:error:", type, (id *)nullptr);
+  updateWifi();
+}
+
+// Bluetooth (bluedevil): off, on, or -activated with a device connected. IOBluetooth
+// posts power notifications and calls back on each device connection.
+std::vector<id> bluetoothObservers, bluetoothNotes; // NSNotification observers, IOBluetoothUserNotifications
+Class bluetoothClass = nil;
+id bluetoothTarget = nil;
+void updateBluetooth() {
+  id controller = msg(cls("IOBluetoothHostController"), "defaultController");
+  bool on = controller && msg<int>(controller, "powerState") == 1, connected = false; // kBluetoothHCIPowerStateON
+  id devices = on ? msg(cls("IOBluetoothDevice"), "pairedDevices") : nil;
+  for (unsigned long i = 0, n = devices ? msg<unsigned long>(devices, "count") : 0; i < n && !connected; i++)
+    connected = msg<bool>(msg(devices, "objectAtIndex:", i), "isConnected");
+  show(Bluetooth, !on ? "network-bluetooth-inactive" : connected ? "network-bluetooth-activated" : "network-bluetooth");
+}
+void bluetoothDisconnected(id, SEL, id note, id) {
+  msg<void>(note, "unregister");
+  auto it = std::find(bluetoothNotes.begin(), bluetoothNotes.end(), note);
+  if (it != bluetoothNotes.end()) { msg<void>(note, "release"); bluetoothNotes.erase(it); }
+  updateBluetooth();
+}
+void bluetoothConnected(id self, SEL, id, id device) {
+  if (id note = msg(device, "registerForDisconnectNotification:selector:", self, sel_registerName("disconnected:device:")))
+    bluetoothNotes.push_back(msg(note, "retain"));
+  updateBluetooth();
+}
+void trackBluetooth(bool start) {
+  id center = msg(cls("NSNotificationCenter"), "defaultCenter");
+  for (id observer : bluetoothObservers) { msg<void>(center, "removeObserver:", observer); msg<void>(observer, "release"); }
+  for (id note : bluetoothNotes) { msg<void>(note, "unregister"); msg<void>(note, "release"); }
+  bluetoothObservers.clear(); bluetoothNotes.clear();
+  if (!start) return;
+  void *framework = dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth", RTLD_NOW);
+  need(framework && objc_getClass("IOBluetoothHostController"), "IOBluetooth is not available");
+  id queue = msg(cls("NSOperationQueue"), "mainQueue");
+  void (^changed)(id) = ^(id) { updateBluetooth(); };
+  for (auto symbol : {"IOBluetoothHostControllerPoweredOnNotification", "IOBluetoothHostControllerPoweredOffNotification"})
+    if (auto name = (id *)dlsym(framework, symbol))
+      bluetoothObservers.push_back(msg(msg(center, "addObserverForName:object:queue:usingBlock:", *name, nil, queue, changed), "retain"));
+  if (!bluetoothClass) {
+    char name[64];
+    snprintf(name, sizeof name, "MAK4BluetoothEvents_%lx", (unsigned long)(uintptr_t)&trackBluetooth);
+    bluetoothClass = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
+    class_addMethod(bluetoothClass, sel_registerName("connected:device:"), (IMP)bluetoothConnected, "v@:@@");
+    class_addMethod(bluetoothClass, sel_registerName("disconnected:device:"), (IMP)bluetoothDisconnected, "v@:@@");
+    objc_registerClassPair(bluetoothClass);
+    bluetoothTarget = msg(msg((id)bluetoothClass, "alloc"), "init");
+  }
+  // Called at once for devices already connected, then for each new connection.
+  if (id note = msg(cls("IOBluetoothDevice"), "registerForConnectNotifications:selector:", bluetoothTarget, sel_registerName("connected:device:")))
+    bluetoothNotes.push_back(msg(note, "retain"));
+  updateBluetooth();
+}
+
+// Now playing (shown while an app plays media): MediaRemote's playing state.
+// ControlCenter registers for these notifications itself; registering again is
+// harmless, and mak4 never unregisters, which would switch off ControlCenter's own.
+id playingObserver = nil;
+void updatePlaying() {
+  using Get = void (*)(dispatch_queue_t, void (^)(Boolean));
+  static auto get = (Get)dlsym(RTLD_DEFAULT, "MRMediaRemoteGetNowPlayingApplicationIsPlaying");
+  if (!get) return show(NowPlaying, "media-playback-playing");
+  get(dispatch_get_main_queue(), ^(Boolean playing) {
+    if (items[NowPlaying].on) show(NowPlaying, playing ? "media-playback-playing" : "media-playback-paused");
+  });
+}
+void trackPlaying(bool start) {
+  id center = msg(cls("NSNotificationCenter"), "defaultCenter");
+  if (playingObserver) { msg<void>(center, "removeObserver:", playingObserver); msg<void>(playingObserver, "release"); playingObserver = nil; }
+  if (!start) return;
+  void *framework = dlopen("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote", RTLD_NOW);
+  static bool registered = false;
+  if (auto reg = (void (*)(dispatch_queue_t))(framework ? dlsym(framework, "MRMediaRemoteRegisterForNowPlayingNotifications") : nullptr); reg && !registered) {
+    reg(dispatch_get_main_queue()); registered = true;
+  }
+  if (auto name = framework ? (id *)dlsym(framework, "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification") : nullptr) {
+    void (^changed)(id) = ^(id) { updatePlaying(); };
+    playingObserver = msg(msg(center, "addObserverForName:object:queue:usingBlock:", *name, nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain");
+  }
+  updatePlaying();
+}
+
+void track(Kind k, bool start) {
+  switch (k) {
+  case Sound: trackSound(start); break;
+  case Wifi: trackWifi(start); break;
+  case Bluetooth: trackBluetooth(start); break;
+  case Battery: trackBattery(start); break;
+  case NowPlaying: trackPlaying(start); break;
+  case ControlCenter: if (start) show(ControlCenter, "go-up"); break; // Plasma's system tray expander
+  default: break;
+  }
+}
+
+// --- attaching to ControlCenter's items ------------------------------------------
+void show(Kind k, const std::string &icon, const std::string &label) {
+  auto &item = items[k];
+  if (item.icon == icon && item.label == label) return; // the common case: nothing changed
+  item.icon = icon; item.label = label; counts.shown++;
+  if (item.overlay) msg<void>(item.overlay, "setNeedsDisplay:", true);
+}
+void detach(Kind k) {
+  auto &item = items[k];
+  if (item.overlay) {
+    msg<void>(item.overlay, "removeFromSuperview");
+    msg<void>(item.overlay, "release");
+  }
+  if (item.host) { // Apple's view takes over again, laid out with the current state
+    frozen.erase(item.host); glyphless.erase(item.host);
+    fadeGlyphs(item.host, 1);
+    msg<void>(item.host, "setAlphaValue:", 1.0);
+    msg<void>(item.host, "setNeedsLayout:", true);
+    msg<void>(item.host, "release");
+  }
+  if (item.window) msg<void>(item.window, "release");
+  track(k, false);
+  releaseComposite(k);
+  item.window = item.host = item.overlay = nil;
+  item.icon.clear(); item.label.clear();
+}
+bool attach(Kind k) {
+  auto &item = items[k];
+  if (attached(item)) return true;
+  if (item.window || item.overlay) detach(k); // Apple rebuilt the item
+  id window = statusWindow(autosaves[k]);
+  id host = window ? hostingView(msg(window, "contentView")) : nil;
+  if (!host) return false; // not in the menu bar now; attached when it appears
+  makeClasses();
+  id superview = msg(host, "superview");
+  item.window = msg(window, "retain"); item.host = msg(host, "retain");
+  item.overlay = msg(msg((id)overlayClass, "alloc"), "initWithFrame:", msg<CGRect>(host, "frame"));
+  msg<void>(item.overlay, "setWantsLayer:", true);
+  msg<void>(item.overlay, "setLayerContentsRedrawPolicy:", 2L); // NSViewLayerContentsRedrawDuringViewResize
+  msg<void>(item.overlay, "setAutoresizingMask:", 18UL);        // width and height follow Apple's view
+  msg<void>(superview, "addSubview:positioned:relativeTo:", item.overlay, 1L, nil);
+  track(k, true); // sets the icon
+  hookLayout(host);
+  if (keepsView(k)) { glyphless.insert(host); fadeGlyphs(host, 0); }
+  else { // the last image SwiftUI drew stays, transparent: the render server skips it
+    frozen.insert(host);
+    msg<void>(host, "setAlphaValue:", 0.0);
+  }
+  msg<void>(item.overlay, "setNeedsDisplay:", true);
+  return true;
+}
+// Status items come and go (Bluetooth or Sound shown only when in use, settings
+// changes, a rebuilt item). Status windows report occlusion changes when they are
+// ordered in or out, so that is when wanted items are (re)attached.
+id windowObserver = nil;
+void reattach() {
+  for (int k = 0; k < KindCount; k++)
+    if (items[k].on && autosaves[k] && !attached(items[k])) try { attach(Kind(k)); } catch (...) {}
+}
+void observeWindows(bool start) {
+  id center = msg(cls("NSNotificationCenter"), "defaultCenter");
+  if (windowObserver && !start) { msg<void>(center, "removeObserver:", windowObserver); msg<void>(windowObserver, "release"); windowObserver = nil; }
+  if (!start || windowObserver) return;
+  void (^changed)(id) = ^(id note) {
+    if (!strcmp(object_getClassName(msg(note, "object")), "NSStatusBarWindow")) reattach();
+  };
+  windowObserver = msg(msg(center, "addObserverForName:object:queue:usingBlock:", str("NSWindowDidChangeOcclusionStateNotification"),
+                           nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain");
+}
+
+// --- TextInputMenuAgent: the keyboard item ----------------------------------------
+// TextInputMenuAgent asks -[TIMPrivate titleImage] (behind AppleTextInputMenu) for
+// the status item's image whenever the input source changes; Apple's renders a new
+// image on every call. The replacement answers with the source's short name as text
+// (Plasma's keyboard-layout label), or Oxygen's keyboard for a source without a
+// language: one cached image per source.
+Method titleImageMethod = nullptr, alternateImageMethod = nullptr;
+IMP realTitleImage = nullptr, realAlternateImage = nullptr;
+id keyboardImage = nil;
+std::string keyboardSource;
+std::string currentSource(std::string &label) {
+  std::string sourceId;
+  if (auto source = TISCopyCurrentKeyboardInputSource()) {
+    if (auto value = TISGetInputSourceProperty(source, kTISPropertyInputSourceID)) sourceId = text((id)value);
+    auto languages = (CFArrayRef)TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages);
+    if (languages && CFArrayGetCount(languages)) label = text((id)CFArrayGetValueAtIndex(languages, 0));
+    CFRelease(source);
+  }
+  label = label.substr(0, label.find('-'));
+  return sourceId;
+}
+id titleImage(id self, SEL cmd) {
+  if (!items[Keyboard].on) return ((id (*)(id, SEL))realTitleImage)(self, cmd);
+  counts.skipped++;
+  std::string label, source = currentSource(label);
+  if (keyboardImage && source == keyboardSource) return keyboardImage;
+  counts.shown++;
+  CGImageRef icon = label.empty() ? iconImage("input-keyboard", true) : nullptr;
+  double width = 22;
+  if (!label.empty()) { // measure the label as drawGroup lays it out
+    auto font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, nullptr);
+    const void *keys[] = {kCTFontAttributeName}, *values[] = {font};
+    auto attrs = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    auto string = CFStringCreateWithCString(nullptr, label.c_str(), kCFStringEncodingUTF8);
+    auto attributed = CFAttributedStringCreate(nullptr, string, attrs);
+    auto line = CTLineCreateWithAttributedString(attributed);
+    width = std::ceil(CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr));
+    CFRelease(line); CFRelease(attributed); CFRelease(string); CFRelease(attrs); CFRelease(font);
+  }
+  // Drawn when AppKit draws the button.
+  BOOL (^draw)(CGRect) = ^BOOL(CGRect rect) {
+    auto ctx = msg<CGContextRef>(msg(cls("NSGraphicsContext"), "currentContext"), "CGContext");
+    drawGroup(ctx, rect.size.width, rect.size.height, icon, label);
+    return YES;
+  };
+  if (keyboardImage) msg<void>(keyboardImage, "release");
+  keyboardImage = msg(msg(cls("NSImage"), "imageWithSize:flipped:drawingHandler:", CGSizeMake(width, 22), false, draw), "retain");
+  keyboardSource = source;
+  return keyboardImage;
+}
+id alternateImage(id self, SEL cmd) {
+  if (!items[Keyboard].on) return ((id (*)(id, SEL))realAlternateImage)(self, cmd);
+  return titleImage(self, sel_registerName("titleImage"));
+}
+id inputMenu() {
+  id delegate = msg(msg(cls("NSApplication"), "sharedApplication"), "delegate");
+  return delegate && msg<bool>(delegate, "respondsToSelector:", sel_registerName("textInputMenu")) ? msg(delegate, "textInputMenu") : nil;
+}
+id inputButton() {
+  id delegate = msg(msg(cls("NSApplication"), "sharedApplication"), "delegate");
+  id item = delegate && msg<bool>(delegate, "respondsToSelector:", sel_registerName("statusItem")) ? msg(delegate, "statusItem") : nil;
+  return item ? msg(item, "button") : nil;
+}
+// The agent's own refresh: it re-reads titleImage and sets it on the status item.
+void refreshInputItem() {
+  id menu = inputMenu();
+  Ivar ivar = menu ? class_getInstanceVariable(object_getClass(menu), "_private") : nullptr;
+  id priv = ivar ? object_getIvar(menu, ivar) : nil;
+  if (priv && msg<bool>(priv, "respondsToSelector:", sel_registerName("sendIconChangedNotification")))
+    msg<void>(priv, "sendIconChangedNotification");
+}
+void keyboard(bool on) {
+  if (on && !realTitleImage) {
+    Class menuClass = objc_getClass("TIMPrivate");
+    titleImageMethod = class_getInstanceMethod(menuClass, sel_registerName("titleImage"));
+    alternateImageMethod = class_getInstanceMethod(menuClass, sel_registerName("alternateTitleImage"));
+    need(titleImageMethod && alternateImageMethod, "Unsupported TextInputMenuAgent: no TIMPrivate titleImage");
+    realTitleImage = method_setImplementation(titleImageMethod, (IMP)titleImage);
+    realAlternateImage = method_setImplementation(alternateImageMethod, (IMP)alternateImage);
+  }
+  items[Keyboard].on = on;
+  if (!on && keyboardImage) { msg<void>(keyboardImage, "release"); keyboardImage = nil; keyboardSource.clear(); }
+  refreshInputItem();
+}
+void unhookKeyboard() { // as unhookLayout: a hook something else wrapped keeps forwarding
+  if (realTitleImage && method_getImplementation(titleImageMethod) == (IMP)titleImage) {
+    method_setImplementation(titleImageMethod, realTitleImage); realTitleImage = nullptr;
+  }
+  if (realAlternateImage && method_getImplementation(alternateImageMethod) == (IMP)alternateImage) {
+    method_setImplementation(alternateImageMethod, realAlternateImage); realAlternateImage = nullptr;
+  }
+}
+
+// --- commands ------------------------------------------------------------------
+bool serves(Kind k) { return k == Keyboard ? inputAgent : controlCenter; }
+std::vector<Kind> selected(const std::vector<std::string> &args, size_t from) {
+  std::vector<Kind> kinds;
+  for (size_t i = from; i < args.size(); i++) {
+    int k = 0;
+    while (k < KindCount && args[i] != names[k]) k++;
+    need(k < KindCount, "Unknown status icon: " + args[i]);
+    if (serves(Kind(k))) kinds.push_back(Kind(k));
+  }
+  if (from >= args.size())
+    for (int k = 0; k < KindCount; k++) if (serves(Kind(k))) kinds.push_back(Kind(k));
+  return kinds;
+}
+void turn(Kind k, bool on) {
+  if (k == Keyboard) { keyboard(on); return; }
+  items[k].on = on;
+  if (on) attach(k); else detach(k);
+}
+// "Oxygen sound wifi; Apple's bluetooth" for this process.
+std::string summary() {
+  std::string on, waiting, off;
+  for (int k = 0; k < KindCount; k++) {
+    if (!serves(Kind(k))) continue;
+    auto &list = !items[k].on ? off : k == Keyboard || attached(items[k]) ? on : waiting;
+    list += std::string(list.empty() ? "" : " ") + names[k];
+  }
+  std::string s;
+  auto add = [&](const char *what, const std::string &list) { if (!list.empty()) s += (s.empty() ? "" : "; ") + std::string(what) + list; };
+  add("Oxygen ", on); add("Oxygen once in the menu bar ", waiting); add("Apple's ", off);
+  return s;
+}
+void releaseAll() {
+  for (int k = 0; k < KindCount; k++) if (serves(Kind(k)) && items[k].on) turn(Kind(k), false);
+  observeWindows(false);
+  unhookKeyboard();
+  unhookLayout();
+  clearIcons();
+}
+} // namespace
+
+// args: set ASSETDIR [ICON...] | restore [ICON...] | verify [ICON...] | list
+// Without ICONs, every icon this process shows. set and restore change only the named icons.
+void runtime::handle(const std::vector<std::string> &args, std::ostringstream &out) {
+  static bool roles = [] {
+    std::string bundle = text(msg(msg(cls("NSBundle"), "mainBundle"), "bundleIdentifier"));
+    controlCenter = bundle == "com.apple.controlcenter";
+    inputAgent = bundle == "com.apple.TextInputMenuAgent";
+    return true;
+  }();
+  (void)roles;
+  need(controlCenter || inputAgent, "menubar-icons runs in ControlCenter and TextInputMenuAgent only");
+  need(!args.empty(), "usage: set ASSETDIR [ICON...] | restore [ICON...] | verify [ICON...] | list");
+  const auto &cmd = args[0];
+  if (cmd == "set") {
+    need(args.size() >= 2, "set needs the icon directory");
+    auto kinds = selected(args, 2);
+    if (assets != args[1]) { clearIcons(); assets = args[1]; }
+    need(iconImage("go-up", true), "No Oxygen status icons in " + assets);
+    if (controlCenter) observeWindows(true);
+    for (auto k : kinds) turn(k, true);
+    out << "PASS: status icons: " << summary() << ".\n";
+  } else if (cmd == "restore") {
+    for (auto k : selected(args, 1)) if (items[k].on) turn(k, false);
+    bool any = false;
+    for (int k = 0; k < KindCount; k++) any |= serves(Kind(k)) && items[k].on;
+    if (!any) observeWindows(false);
+    out << "PASS: status icons: " << summary() << ".\n";
+  } else if (cmd == "list") { // what each icon shows now
+    for (int k = 0; k < KindCount; k++) {
+      if (!serves(Kind(k))) continue;
+      out << names[k] << "\t";
+      if (!items[k].on) out << "Apple's";
+      else if (k == Keyboard) out << "label " << keyboardSource;
+      else if (!attached(items[k])) out << "Oxygen once in the menu bar";
+      else out << items[k].icon << (items[k].label.empty() ? "" : " " + items[k].label);
+      out << "\n";
+    }
+    out << "Apple renders skipped: " << counts.skipped << ", Oxygen icon changes: " << counts.shown << "\n";
+  } else if (cmd == "verify") {
+    auto kinds = selected(args, 1);
+    bool any = false;
+    for (auto k : kinds) {
+      if (args.size() > 1) need(items[k].on, std::string(names[k]) + " is Apple's");
+      if (!items[k].on) continue;
+      any = true;
+      if (k == Keyboard) {
+        id button = inputButton();
+        need(method_getImplementation(titleImageMethod) == (IMP)titleImage, "keyboard: the titleImage hook was replaced");
+        need(!button || !keyboardImage || msg(button, "image") == keyboardImage, "keyboard: the status item shows another image");
+      } else if (items[k].window) {
+        need(attached(items[k]), std::string(names[k]) + ": Apple's icon is back; apply again");
+      }
+    }
+    need(any, "No Oxygen status icons in this process");
+    out << "PASS: status icons: " << summary() << ".\n";
+  } else
+    throw std::runtime_error("Unknown command: " + cmd);
+}
+void runtime::release() { releaseAll(); }

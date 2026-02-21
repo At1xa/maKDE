@@ -94,12 +94,12 @@ until every preview appears:
 
 | Time until every preview appeared | Main-thread `preview::` frames in a 10 s `sample Finder` |
 | ---: | ---: |
-| 1.03 s | 0 |
+| 0.90 s | 0 |
 
 The rendering, directory scanning and Quick Look calls happen on Finder's four
 background `std::thread` workers; the 10 s sample shows no `preview::` frames on the
 main thread and shows the work split across four worker threads (and their dispatch
-queues). The live run reported 36 folders seen, 30 with previews, 36 renders, 3 MiB
+queues). The live run reported 61 folders seen, 32 with previews, 54 renders, 3 MiB
 cached, 0 waiting. Evidence: `research/evidence/preview-live.log` and
 `research/evidence/finder-preview.sample.txt`. A window screenshot was not taken
 because the display was locked at capture time.

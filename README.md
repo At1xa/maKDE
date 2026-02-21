@@ -18,6 +18,7 @@ Every feature flips on and off independently from a single CLI:
 | `windowbuttons` | close/minimize/zoom → Oxygen's window buttons | native code in every GUI app |
 | `finder-tweaks` | Finder animations off, search the current folder, no `.DS_Store` on network/USB | Finder preferences |
 | `menubar` | menu bar background → Oxygen panel | code in WindowServer |
+| `menubar-icons` | sound, Wi-Fi, Bluetooth, battery, now playing, Control Center, keyboard → Oxygen's tray icons | code in ControlCenter and TextInputMenuAgent |
 | `theme` | the whole Oxygen icon set | IconServices cache |
 | `appicon` | one app's icon, including Apple apps | IconServices cache |
 | `foldericon` | folders, special folders, drives, type icons | IconServices cache |
@@ -65,7 +66,9 @@ src/
   menubar/
     runtime.cpp      Oxygen menu bar runtime (loaded into WindowServer)
     inject.sh        the privileged WindowServer loader
+    icons.cpp        Oxygen status icons (loaded into ControlCenter and TextInputMenuAgent)
 assets/oxygen/       Oxygen icon set        assets/oxygen-panel/  panel frame pieces
+assets/oxygen-tray/  menu bar status icons (assets/build-tray.sh)
 assets/sources/      source artwork (e.g. the iOS 6 Settings icon)
 backups/             one backup per target: original = Apple default, replacement = current
 themes/oxygen.tsv    the icon theme table    profiles/  tests/  research/
@@ -168,8 +171,13 @@ LGPL-3.0-or-later (`assets/oxygen/COPYING`).
 
 **Regenerating assets.** Clone the two KDE sources beside this project: `oxygen`
 (github.com/kde/oxygen) and `oxygen-icons` (github.com/KDE/oxygen-icons.git). They
-are vendored inputs, not tracked here (see `.gitignore`). `make button-assets`
-regenerates `assets/oxygen-buttons/` from `src/buttons/export.cpp` and needs Qt6Gui.
+are two halves of one upstream look: Plasma's Oxygen look-and-feel
+(`oxygen/lookandfeel/org.kde.oxygen`) takes its Plasma theme, colours and window
+decoration from `oxygen` and its icon theme from `oxygen-icons`. They are vendored
+inputs, not tracked here (see `.gitignore`). `make update-oxygen` pulls both and
+regenerates what mak4 draws from them (the tray icons always; the panel and window
+buttons when Qt6 is installed). `make button-assets` regenerates
+`assets/oxygen-buttons/` from `src/buttons/export.cpp` and needs Qt6Gui.
 
 ### folderpreview
 
@@ -264,6 +272,54 @@ runtimes come back with it): `DisableAllAnimations`, `FXDefaultSearchScope=SCcf`
 (Finder's own search looks in the current folder), and `DSDontWriteNetworkStores` /
 `DSDontWriteUSBStores`. The previous values are kept in `backups/finder-tweaks/previous`
 and restored by `off`. Not part of `mak4 on/off`.
+
+### menubar-icons
+
+```bash
+./mak4 menubar-icons on | off | status [ICON...]   # all icons, or the named ones
+./mak4 menubar-icons list                          # what each icon shows now
+./mak4 menubar-icons watch                         # put them back after restarts (foreground)
+make tray-assets                                   # re-render assets/oxygen-tray (rsvg-convert)
+```
+
+ICON: `sound wifi bluetooth battery nowplaying controlcenter keyboard`. The menu bar's
+status icons become what Plasma's system tray shows with the Oxygen look-and-feel:
+`oxygen-icons`' symbolic applet icons (`applets/22x22`, drawn at their 22 px design
+size), recoloured the way KSvg does with the Oxygen Plasma theme's text colour
+(`oxygen/desktoptheme/oxygen/colors`), and picked by Plasma's own rules:
+
+| ICON | Shows | Rule (Plasma applet) |
+| --- | --- | --- |
+| `sound` | `audio-volume-muted/low/medium/high` | muted or 0, ≤25%, ≤75%, more (plasma-pa) |
+| `wifi` | `network-wireless-connected-00…100`, `-disconnected`, `-off` | signal 2×(RSSI+100)% in quarters (plasma-nm) |
+| `bluetooth` | `network-bluetooth`, `-activated`, `-inactive` | on, a device connected, off (bluedevil) |
+| `battery` | `battery-000…100`, `-charging`, `battery-100-charged` | 10% steps; on AC; full on AC (powerdevil) |
+| `nowplaying` | `media-playback-playing/paused` | MediaRemote's playing state (mpris) |
+| `controlcenter` | `go-up` | the system tray's expander |
+| `keyboard` | the layout's short name, e.g. `tr` | the keyboard-layout applet's label |
+
+`on`/`off` with names change only those icons; the ones that are on are remembered
+(`$TMPDIR/mak4/menubar-icons.on`) for `status` and `watch`. Part of `mak4 on/off/status`.
+The icons are meant for the dark Oxygen panel (`menubar`).
+
+**Performance.** mak4 tracks every state itself, from the system's events: CoreAudio
+property listeners (default output, volume, mute), powerd's notify(3) keys (percentage,
+power source), a private CoreWLAN client (power, link, signal), IOBluetooth power and
+connection notifications, and MediaRemote's playing notification. Nothing polls. An
+event costs a property read and a compare; a layer is touched only when the icon
+actually changes (a Wi-Fi signal change only leaves CoreWLAN's queue when it crosses a
+quarter). macOS's own work for a replaced icon is switched off rather than drawn
+over. ControlCenter's items are SwiftUI hosting views that re-render from `-layout`;
+for a replaced item that layout is skipped, so SwiftUI no longer re-evaluates or
+redraws it (measured on the Sound item over 40 volume changes: 57 layouts, 16.3 ms
+with Apple's icon; 0.33 ms with Oxygen's). Apple's view stays in place, transparent,
+for clicks, menus and accessibility: ControlCenter `lockFocus`-es it, so hiding or
+removing it crashes ControlCenter. `controlcenter` keeps Apple's view live, because
+SwiftUI also shows the camera/microphone privacy dot there; only its static glyph is
+made transparent after a layout. In TextInputMenuAgent, `-[TIMPrivate titleImage]`,
+where Apple renders the input-source image anew on every call, is replaced: one cached
+image per input source. ControlCenter's own modules keep observing the same state for
+the Control Center panel; that is not changed.
 
 ## Dock, Finder and menu bar features
 

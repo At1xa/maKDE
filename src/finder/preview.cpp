@@ -79,8 +79,10 @@ std::string signature(const std::string &dir, const Pick &pick) {
     int n = 0;
     while (auto *e = readdir(d)) {
       if (++n > 500) break;
+      // FNV-1a over the name: no std::string allocation per entry.
       if (e->d_name[0] != '.')
-        names = names * 1099511628211ULL ^ std::hash<std::string>()(e->d_name);
+        for (const char *c = e->d_name; *c; c++)
+          names = (names ^ (unsigned char)*c) * 1099511628211ULL;
     }
     closedir(d);
   }

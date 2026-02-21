@@ -263,6 +263,46 @@ original bytes and cannot be regenerated without writing the live cache, so the
 backups are kept as the only record of Apple's exact bitmaps. Decision: keep the
 backups (dataset is already gzip-compressed; there is nothing safely removable).
 
+## Menu bar status icons (ControlCenter, TextInputMenuAgent)
+
+- **Owners:** Sound, Wi-Fi, Bluetooth, Battery, Now Playing, Control Center (`BentoBox`),
+  the clock and `AudioVideoModule` are `NSStatusBarWindow`s of ControlCenter, found by
+  `-[NSStatusBarWindow statusItem].autosaveName`. The input menu is TextInputMenuAgent's.
+  Neither process is sandboxed, so CFMessagePort works (port.hpp).
+- **ControlCenter items are SwiftUI:** `NSStatusBarContentView > NSView > NSHostingView<…StatusItemView…>`.
+  All items share one specialized hosting-view class. Glyphs are `CGDrawingView`s whose
+  `CGDrawingLayer` contents SwiftUI sets directly (a `CATintedImage`); `drawRect:` is never
+  called, so hooking it does nothing. The battery uses `SwiftUI.ImageLayer` + a shape layer.
+  `renderInContext:` skips `CATintedImage`, so in-process snapshots look clean when the
+  screen is not: check with a real screenshot.
+- **Freezing SwiftUI:** the hosting view re-renders from `-layout` (one call per state
+  change). Skipping `layout` for a host keeps its glyph object unchanged across volume
+  changes; calling it again re-renders. Writing the `isHiddenForReuse` ivar directly does
+  not freeze (SwiftUI removes and re-adds the glyph view).
+- **Never hide or remove the host:** ControlCenter computes the item's accessibility
+  frame and then `-[NSView lockFocus]`-es it from a notification (`0x10034eff4` →
+  `0x100350dcc` in 14.5's binary); a hidden host made AppKit raise there and ControlCenter
+  aborted. `alphaValue = 0` keeps it drawable and clickable.
+- **Posted clicks** (CGEventPost) are dropped without Accessibility permission, and
+  `-[NSWindow sendEvent:]` with synthesized events does not exercise SwiftUI's click path,
+  so clicks on the items are checked by hand.
+- **Input menu:** `-[TIMPrivate titleImage]` renders a new `NSImage` on every call;
+  `-[AppleTextInputMenu titleImage]` forwards to it. `-[TIMPrivate sendIconChangedNotification]`
+  posts `AppleTextInputMenuDidChangeTitleIconNotification`; the app delegate then re-reads
+  the image and sets it on the button.
+- **State sources:** CoreAudio `'vmvc'` (virtual main volume) and `kAudioDevicePropertyMute`;
+  powerd posts `com.apple.system.powersources.percent` (IOKit's private
+  `kIOPSNotifyPercentChange`), `.source` and `.attach`; a separate `CWWiFiClient` (setting
+  the delegate of `sharedWiFiClient` would take ControlCenter's events); IOBluetooth's
+  `IOBluetoothHostControllerPoweredOn/OffNotification` and device connect notifications;
+  MediaRemote `kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification` (never
+  unregister: that is process-wide and would stop ControlCenter's own).
+- **Artwork:** Plasma's Oxygen look-and-feel uses icon theme `oxygen` (oxygen-icons) and
+  Plasma theme `oxygen`. Its tray icons are oxygen-icons' `applets/*/NAME-symbolic.svg`,
+  coloured through `<style id="current-color-scheme">` (`.ColorScheme-Text`), which KSvg
+  replaces with the Plasma theme's colours. Some files spread that style over several
+  lines. The 22 px design scaled to 16 pt thins its 1 px strokes; draw it at 22 pt.
+
 ## Native runtime loader (2026-10-10)
 
 `src/inject/main.cpp` and `bootstrap.S` replace ordinary Dock/app LLDB loads.

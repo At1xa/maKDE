@@ -1,5 +1,6 @@
-# Shared runtime plumbing for the Dock and Finder features. Sourced by mak4. Expects ROOT.
-# Runtimes named finder-* go into Finder, the rest into the Dock.
+# Shared runtime plumbing for the Dock, Finder and status-icon features. Sourced by mak4.
+# Expects ROOT. Runtimes named finder-* go into Finder, menubar-icons-* into ControlCenter
+# and TextInputMenuAgent, the rest into the Dock.
 #
 # The native Mach loader loads ordinary runtimes; LLDB handles launch-time loads.
 # Every command after loading goes through build/dock-call to the port the runtime opened (port.hpp),
@@ -25,10 +26,17 @@ cquote() {
   printf '"%s"' "$s"
 }
 
-# finder-* go into Finder; the rest into the Dock. Window buttons use the native
-# app controller rather than these named runtime copies.
-runtime_app() { case $1 in finder-*) echo Finder;; *) echo Dock;; esac; }
-runtime_dylib() { echo "$ROOT/build/$1.dylib"; }
+# finder-* go into Finder, menubar-icons-* into the processes that own those status
+# items; the rest into the Dock. Window buttons use the native app controller rather
+# than these named runtime copies.
+runtime_app() {
+  case $1 in
+    finder-*) echo Finder;; menubar-icons-cc) echo ControlCenter;; menubar-icons-input) echo TextInputMenuAgent;;
+    *) echo Dock;;
+  esac
+}
+# The two menubar-icons runtimes are one library; their copies (and ports) differ by name.
+runtime_dylib() { case $1 in menubar-icons-*) echo "$ROOT/build/menubar-icons.dylib";; *) echo "$ROOT/build/$1.dylib";; esac; }
 # The app's pid; waits up to 10 s for launchd to bring a restarting Dock or Finder back.
 app_pid() {
   local i
@@ -40,7 +48,7 @@ app_pid() {
 build() { [[ -n ${MAK4_BUILT:-} ]] || make -s -C "$ROOT" "$@" >&2; }
 
 # Runtimes mak4 still has; state for anything else is left from older versions.
-RUNTIMES=(dock-background dock-tile finder-preview)
+RUNTIMES=(dock-background dock-tile finder-preview menubar-icons-cc menubar-icons-input)
 # tidy_state -> drops state of dead processes and removed runtimes (releasing any still
 # loaded), and runtime copies no record points at.
 tidy_state() {
@@ -119,9 +127,9 @@ dock_load() {
   else
     { printf 'process attach --pid %s\nthread select 1\n' "$pid"; cat "$tmp/load"; } >"$tmp/commands"
     case ${MAK4_INJECTOR:-native} in
-      native) "$ROOT/build/mak4-inject" "$pid" "${dylibs[@]}" >"$tmp/log" 2>&1 || {
-        cat "$tmp/log" >&2; rm -rf "$tmp"; return 1;
-      } ;;
+      # A loader error can follow a successful dlopen (it could not confirm its worker
+      # thread exited, say); the port check below decides, and prints the log on failure.
+      native) "$ROOT/build/mak4-inject" "$pid" "${dylibs[@]}" >"$tmp/log" 2>&1 || true ;;
       lldb) /usr/bin/xcrun lldb -x -b -s "$tmp/commands" >"$tmp/log" 2>&1 || true ;;
       *) echo 'MAK4_INJECTOR must be native or lldb.' >&2; rm -rf "$tmp"; return 2 ;;
     esac

@@ -1,6 +1,8 @@
 build/
 backups/
 .DS_Store
+__pycache__/
+*.pyc
 oxygen-icons/
 # Vendored KDE checkouts (cloned to regenerate assets): oxygen/ = github.com/kde/oxygen,
 # oxygen-icons/ = github.com/KDE/oxygen-icons.git. Keep them out of this repo.

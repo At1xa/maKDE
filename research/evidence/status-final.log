@@ -1,9 +1,16 @@
 === folderpreview status ===
-PASS: Finder draws folder previews (62 folders seen, 32 with previews, 3 MiB cached, 72 renders, 0 waiting).
+PASS: Finder draws folder previews (61 folders seen, 32 with previews, 3 MiB cached, 61 renders, 0 waiting).
 === windowbuttons status ===
-LibreWolf [8379] 0.121 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
-Alacritty [9655] 0.115 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
-foobar2000 [44123] 0.093 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
-Finder [96697] 0.101 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+LibreWolf [8379] 0.135 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+Alacritty [9655] 0.074 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+foobar2000 [44123] 0.075 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
+Finder [98435] 0.069 ms: PASS: window buttons are Oxygen's (/Users/a1/Documents/Source/downloaded/mak4/assets/oxygen-buttons).
 4 apps checked, 0 unavailable.
 Launch watcher: running.
+=== mak4 status (runtime features) ===
+PASS  dock-background  Oxygen south frame 394x63pt @2x; original material, rim and shadow hidden; geometry hook active.
+PASS  dock-icon        Finder Dock layer matches replacement pixels exactly; kept across 8 Dock resets.
+PASS  dock-trash       Dock Trash is Oxygen empty; live pixels match; empty/full state hook active.
+PASS  folderpreview    Finder draws folder previews (61 folders seen, 32 with previews, 3 MiB cached, 61 renders, 0 waiting).
+PASS  windowbuttons    4 apps checked, 0 unavailable.
+PASS  menubar          Oxygen north frame on 6 menu bar(s), 1440x24pt @2x; directly above Apple's backdrop (hidden), below titles and status items.

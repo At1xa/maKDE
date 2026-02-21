@@ -24,6 +24,9 @@ Runtime features  (live Dock / Finder / WindowServer; SIP off, no files changed)
   finder-tweaks     Finder: no animations, search here,   on off status
                     no .DS_Store on network and USB (relaunches Finder)
   menubar           Menu bar -> Oxygen panel (admin)      on off status refresh dump
+  menubar-icons     Oxygen status icons in the menu bar   on off status list watch [ICON...]
+                    ICON: sound wifi bluetooth battery nowplaying controlcenter keyboard
+                    (default: all)
 
 Icon-cache features  (persistent IconServices cache; most ask for admin):
   theme             the whole Oxygen icon set             on off status list
@@ -72,6 +75,74 @@ menubar() { # verb (set/restore/verify/toggle/refresh/dump)
   if [[ -f $report ]]; then cat "$report"; else echo 'No report from WindowServer.' >&2; status=1; fi
   if grep -q '^ERROR:' "$report" 2>/dev/null; then status=1; fi
   return $status
+}
+
+# Oxygen status icons (src/menubar/icons.cpp). keyboard lives in TextInputMenuAgent,
+# the others in ControlCenter. The icons that are on are kept in a state file, so
+# status checks those and watch puts them back after either process restarts. The
+# artwork is copied next to the runtimes: the repo may sit in a privacy-protected
+# folder (~/Documents) that ControlCenter can't read.
+MENUBAR_ICONS=(sound wifi bluetooth battery nowplaying controlcenter keyboard)
+MENUBAR_ICONS_STATE="$DOCK_STATE/menubar-icons.on"
+icon_runtime() { [[ $1 == keyboard ]] && echo menubar-icons-input || echo menubar-icons-cc; }
+menubar_icons() { # verb [ICON...]
+  local verb=$1 cmd icon name app out status=0 on=() icons assets="$DOCK_STATE/menubar-icons"; shift
+  case $verb in on|off|status|list) ;; *) die 'menubar-icons takes on, off, status, list or watch';; esac
+  for icon in "$@"; do [[ " ${MENUBAR_ICONS[*]} " == *" $icon "* ]] || die "unknown status icon '$icon' (${MENUBAR_ICONS[*]})"; done
+  cmd=$(verb_cmd "$verb")
+  build build/menubar-icons.dylib build/dock-call build/mak4-inject
+  mkdir -p "$DOCK_STATE"
+  [[ -f $MENUBAR_ICONS_STATE ]] && read -ra on <"$MENUBAR_ICONS_STATE" || true
+  if [[ $cmd == set ]] && ! diff -rq "$ROOT/assets/oxygen-tray" "$assets" >/dev/null 2>&1; then
+    rm -rf "$assets"; ditto "$ROOT/assets/oxygen-tray" "$assets"
+  fi
+  for name in menubar-icons-cc menubar-icons-input; do
+    icons=()
+    for icon in ${@+"$@"} ${@-${MENUBAR_ICONS[@]}}; do
+      [[ $(icon_runtime "$icon") == "$name" ]] || continue
+      # status without names checks the icons that are on
+      [[ $cmd != verify || $# -gt 0 || " ${on[*]-} " == *" $icon "* ]] && icons+=("$icon")
+    done
+    [[ ${#icons[@]} -gt 0 ]] || continue
+    app=$(runtime_app "$name")
+    # TextInputMenuAgent runs only while the input menu is in the menu bar.
+    if ! pgrep -u "$UID" -x "$app" >/dev/null; then
+      echo "$app is not running: no ${icons[*]} in the menu bar."; continue
+    fi
+    case $cmd in
+      set) out=$(dock_run "$name" 1 set "$assets" "${icons[@]}" 2>&1) || status=1 ;;
+      list) out=$(dock_run "$name" 0 list 2>&1) || true ;;
+      *) out=$(dock_run "$name" 0 "$cmd" "${icons[@]}" 2>&1) || status=1 ;;
+    esac
+    printf '%s\n' "$out"
+  done
+  # Remember what is on: on adds the named icons (or all), off removes them (or all).
+  case $cmd in
+    set) on+=(${@+"$@"} ${@-${MENUBAR_ICONS[@]}}) ;;
+    restore)
+      local kept=()
+      for icon in ${on[@]+"${on[@]}"}; do [[ $# -gt 0 && " $* " != *" $icon "* ]] && kept+=("$icon"); done
+      on=(${kept[@]+"${kept[@]}"}) ;;
+    verify) [[ ${#on[@]} -gt 0 || $# -gt 0 ]] || { echo 'ERROR: no Oxygen status icons are on.'; status=1; } ;;
+  esac
+  if [[ $cmd == set || $cmd == restore ]]; then
+    printf '%s\n' ${on[@]+"${on[@]}"} | grep . | sort -u | tr '\n' ' ' >"$MENUBAR_ICONS_STATE" || true
+  fi
+  return $status
+}
+# Puts the icons that are on back whenever ControlCenter or TextInputMenuAgent restarts.
+menubar_icons_watch() {
+  local last='' now on=()
+  echo 'Watching ControlCenter and TextInputMenuAgent restarts; Ctrl-C stops. No login service installed.'
+  while :; do
+    now="$(pgrep -u "$UID" -x ControlCenter || true) $(pgrep -u "$UID" -x TextInputMenuAgent || true)"
+    if [[ $now != "$last" ]]; then
+      on=(); [[ -f $MENUBAR_ICONS_STATE ]] && read -ra on <"$MENUBAR_ICONS_STATE" || true
+      [[ ${#on[@]} == 0 ]] || { sleep 1; menubar_icons on ${on[@]+"${on[@]}"} || true; }
+      last=$now
+    fi
+    sleep 2
+  done
 }
 
 # Live folder previews in Finder (src/finder/preview.cpp). Applying loads the runtime
@@ -182,7 +253,7 @@ folder_preview_watch() {
 # rebuild (or hash) a dylib another job is writing. On "on" the runtimes are loaded
 # before any feature runs: the Finder one (relaunching Finder if this one lacks it)
 # alongside the Dock ones; the menu bar (WindowServer) runs alongside all of it.
-RUNTIME_FEATURES=(dock-background dock-icon dock-trash folderpreview windowbuttons menubar)
+RUNTIME_FEATURES=(dock-background dock-icon dock-trash folderpreview windowbuttons menubar menubar-icons)
 run_all() {
   local verb=$1 tmp f status=0 finder=''
   make -s -C "$ROOT" all >&2 || return 1
@@ -200,7 +271,7 @@ run_all() {
     wait "$finder" || true
     export MAK4_NO_RELAUNCH=1
   fi
-  for f in dock-background dock-icon dock-trash folderpreview windowbuttons; do job "$f" & done
+  for f in dock-background dock-icon dock-trash folderpreview windowbuttons menubar-icons; do job "$f" & done
   wait
   [[ ! -s $tmp/finder-load ]] || { cat "$tmp/finder-load" "$tmp/folderpreview" >"$tmp/x"; mv "$tmp/x" "$tmp/folderpreview"; }
   if [[ -n ${MAK4_REPORT_DIR:-} ]]; then mkdir -p "$MAK4_REPORT_DIR"; cp "$tmp"/* "$MAK4_REPORT_DIR/"; fi
@@ -246,6 +317,11 @@ case "$feature" in
   finder-tweaks) finder_tweaks "${1:-status}" ;;
 
   menubar) menubar "${1:-status}" ;;
+  menubar-icons)
+    case "${1:-status}" in
+      watch) menubar_icons_watch ;;
+      *) menubar_icons "${1:-status}" "${@:2}" ;;
+    esac ;;
 
   theme)
     case "${1:-status}" in
