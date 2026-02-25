@@ -1,5 +1,34 @@
 # Native runtime cleanup and performance (2026-10-11)
 
+## Menu surface follow-up (2026-10-12)
+
+The independent preview caches one CoreText model shared across all displays,
+coalesces menu mutations, redraws only changed hover regions, and detaches its
+observers on restore. Native tracking hooks exist only during its popup session;
+mouse/arrow navigation needs no polling timer, global event tap or AX IPC.
+
+The existing title-only gate passed again with research analysis processes
+stopped: native 18.160 ms, mak4 16.024 ms median for 10,000 warm draws over seven
+rounds. Raw results are `menubar-titles-benchmark-2026-10-12.json`. Native app
+loading, sandbox extensions, unchanged idle drawing and exact restoration passed.
+
+This establishes the title renderer's drawing result. The complete replacement
+still needs status behavior, reservation and whole input/display/resource gates;
+the preview is not promoted on this microbenchmark alone.
+
+The status preview adds no idle timer. Its disposable real-AppKit test verifies
+unchanged layout counts while idle and coalesced width updates (one layout in
+the recorded run), plus stale-work rejection after reapply. It still performs
+one batched WindowServer geometry query for visible items per layout event.
+Self-generated frame notifications do not schedule a second pass. Owner discovery is
+explicit, and custom system/third-party views are skipped. These checks are
+lifecycle/resource safeguards, not a stock-versus-replacement CPU/GPU or input
+latency benchmark. Whole-bar performance parity remains unproven.
+Signed ordinary and sandboxed disposable status owners also passed native
+injection, unchanged idle layout counts and restoration. Results are in
+`menubar-status-native.json`; lifecycle evidence is in
+`evidence/menu-replacement/status-preview.log`.
+
 The older named-app/LLDB button loader, sandbox-token helper and Finder button
 launch-time load have been removed. A one-time release of previously named
 runtimes remains for upgrades. The native runtime releases an older button hook
@@ -46,6 +75,34 @@ channel; explicit `MAK4_INJECTOR=lldb` remains available for diagnostics.
 `make test` and `make test-inject` pass. Native loading and menu-bar file-channel
 main-queue delivery were exercised in a disposable child. Live WindowServer
 loading and Dock animation timing were not measured in this change.
+
+## Experimental menu-title replacement
+
+`make test-menubar-titles` alternates stock AppKit and mak4 rendering on the same
+real `NSMenuBarItemView`, seven rounds of 10,000 warmed draws into a bitmap
+context. On this Mac, the recorded run measured **32.526 ms stock / 29.228 ms mak4**
+(medians), about 10% less drawing time. The benchmark fails if mak4's median is
+slower. This measures warmed title drawing, not whole-bar performance, initial
+text construction, menu opening latency or end-to-end app switching.
+
+Disposable native-loader tests passed for both sandboxed and unsandboxed menu
+owners. They verify different replacement pixels, exact stock pixels after off,
+unchanged title draw/build counts over an idle interval, status without injection,
+and restoration across changed runtime hashes. Title tests also verify native
+menu model/actions/shortcuts, changed and attributed titles/fonts, Unicode/RTL
+text, geometry changes and runtime handoff.
+
+`make test-menubar-layers` uses actual CoreAnimation layers with a controlled
+context inventory. It checks event-driven root attachment, geometry updates,
+backdrop opacity clamping, surface-only scale changes, shared bitmaps, retired-root cleanup and full restoration, including
+queued events after off. The new background runtime creates no polling timer. Bars of the same dimensions
+share one rendered bitmap; its cache retains at most eight size/scale variants.
+Live WindowServer apply/status/dump and off/on/status passed; the appearance and
+bar dimensions were preserved. Live Space/display transitions remain unmeasured.
+
+Raw evidence: `menubar-titles-benchmark.json`, `menubar-titles-native.json` and
+`evidence/menu-replacement/`. These results do not establish the user's required
+whole-bar speed parity; the full replacement is still incomplete.
 
 ## Folder previews
 

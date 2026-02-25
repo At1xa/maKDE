@@ -6,6 +6,7 @@ fi
 # Runs a command as root: sudo in an interactive terminal, otherwise the macOS dialog.
 elevate_run() {
   if [[ $EUID -eq 0 ]]; then "$@"
+  elif [[ -n ${MAK4_ADMIN_PASS:-} ]]; then "$ROOT/research/tools/admin-pass" run "$@"
   # MAK4_SUDO: run_all already got sudo credentials in the terminal for its background jobs.
   elif [[ -n ${MAK4_SUDO:-} || ( -t 0 && -t 1 ) ]]; then /usr/bin/sudo -- "$@"
   else

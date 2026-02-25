@@ -6,11 +6,11 @@ ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
 DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
-CORES := build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons
-DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
+CORES := build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons build/menubar-titles
+DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib build/menubar-titles.dylib
 
 .PHONY: all cores dylibs test clean
-all: cores dylibs
+all: cores dylibs assets
 cores: $(CORES)
 dylibs: $(DYLIBS)
 
@@ -51,37 +51,46 @@ build/dock-call: src/dock/call.cpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -framework CoreFoundation -o $@
 
-# --- asset regeneration (needs Qt6Svg; writes assets/oxygen-panel) ---
+# --- KDE sources and the artwork made from them ---------------------------------
+# Nothing KDE ships is kept in this repo: the three upstream checkouts are cloned
+# beside the sources (gitignored), and every asset drawn from them is generated
+# into assets/ (gitignored) when missing. Needs Qt6 (QtSvg, QtGui) and rsvg-convert.
+#   oxygen        Plasma theme, colours, look-and-feel   (panel frame)
+#   oxygen-icons  the icon theme                         (tray icons, folder icon)
+#   kguiaddons    KColorUtils                            (window buttons)
+KDE_SOURCES := oxygen=https://invent.kde.org/plasma/oxygen.git \
+               oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git \
+               kguiaddons=https://invent.kde.org/frameworks/kguiaddons.git
+.PHONY: kde-sources update-oxygen assets
+kde-sources:
+	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; [ -d $$dir ] || git clone -q --depth 1 $${s#*=} $$dir; done
+ASSETS := assets/oxygen-panel/pieces.tsv assets/oxygen-buttons/close_active@2x.png \
+          assets/oxygen-tray/colors assets/oxygen/places/folder/256.png
+assets: $(ASSETS)
+# Pulls every checkout and regenerates all the artwork from it.
+update-oxygen: kde-sources
+	@for s in $(KDE_SOURCES); do git -C $${s%%=*} pull -q --ff-only; done
+	rm -f $(ASSETS)
+	$(MAKE) assets
+
 build/panel-export: src/dock/export.cpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
-.PHONY: panel-assets
-panel-assets: build/panel-export
+assets/oxygen-panel/pieces.tsv: build/panel-export | kde-sources
 	./build/panel-export oxygen/desktoptheme/oxygen/widgets/panel-background.svg assets/oxygen-panel
 
-# --- menu bar status icons (needs rsvg-convert; writes assets/oxygen-tray) ---
-.PHONY: tray-assets
-tray-assets:
-	bash assets/build-tray.sh
-
-# Pulls both KDE checkouts (oxygen = the Plasma theme and look-and-feel, oxygen-icons
-# = the icon theme it uses) and regenerates what mak4 draws from them. The Qt-based
-# exports run when Qt6 is installed.
-.PHONY: update-oxygen
-update-oxygen:
-	git -C oxygen pull --ff-only
-	git -C oxygen-icons pull --ff-only
-	bash assets/build-tray.sh
-	@if pkg-config --exists Qt6Svg Qt6Gui 2>/dev/null; then $(MAKE) panel-assets button-assets; \
-	else echo 'Qt6 not found: panel and button assets not regenerated (make panel-assets button-assets).'; fi
-
-# --- Oxygen window buttons (needs Qt6Gui; writes assets/oxygen-buttons) ---
-build/buttons-export: src/buttons/export.cpp src/buttons/kde/kcolorutils.cpp src/buttons/kde/kcolorspaces.cpp
+KCOLORS := kguiaddons/src/colors
+build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | kde-sources
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Isrc/buttons/kde src/buttons/export.cpp src/buttons/kde/kcolorutils.cpp src/buttons/kde/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
-.PHONY: button-assets
-button-assets: build/buttons-export
+	$(CXX) -std=c++17 -O2 -Isrc/buttons -I$(KCOLORS) src/buttons/export.cpp $(KCOLORS)/kcolorutils.cpp $(KCOLORS)/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
+assets/oxygen-buttons/close_active@2x.png: build/buttons-export
 	QT_QPA_PLATFORM=offscreen ./build/buttons-export assets/oxygen-buttons
+
+assets/oxygen-tray/colors: assets/build-tray.sh | kde-sources
+	bash assets/build-tray.sh
+
+assets/oxygen/places/folder/256.png: assets/build-oxygen.sh | kde-sources
+	bash assets/build-oxygen.sh places/folder
 
 # --- tests (no privileged writes) ---
 build/sizing-test: tests/sizing.cpp src/appicon.cpp src/iconcache.hpp src/fit.hpp
@@ -141,3 +150,105 @@ build/backup-test: tests/backup.cpp src/iconcache.hpp
 build/preview-test: tests/preview.cpp src/preview.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+
+# Experimental menu-title renderer: menu actions stay in their owning app.
+build/menubar-titles.dylib: src/menubar/titles.mm
+	@mkdir -p build
+	$(CXX) $(DYLIB) -fobjc-arc $< -framework AppKit -framework CoreText -o $@
+
+build/menubar-titles: src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
+	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
+
+# Separate, configurable surface; opt-in preview until geometry/status parity is verified.
+build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/native-events.hpp
+	@mkdir -p build
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(shasum -a 256 $^ | shasum -a 256 | cut -c1-16) $< -framework AppKit -framework CoreText -o $@
+
+build/menubar-bar: src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
+	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
+
+build/menubar-status.dylib: src/menubar/status.mm
+	@mkdir -p build
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(shasum -a 256 $< | cut -c1-16) $< -framework AppKit -o $@
+
+build/menubar-status: src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
+	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
+
+build/menubar-bar-test: tests/menubar-bar.mm
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: test-menubar-bar
+test-menubar-bar: build/menubar-bar.dylib build/menubar-bar build/menubar-bar-test
+	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
+
+build/menubar-geometry: tests/menubar-geometry.mm
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+build/status-probe: research/tools/status-probe.mm
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+build/objc-symbols: research/tools/objc-symbols.mm
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+build/menu-event-probe: research/tools/menu-event-probe.mm
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+build/menubar-events-test: tests/menubar-events.mm src/menubar/native-events.hpp
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: test-menubar-events
+test-menubar-events: build/menubar-events-test
+	./build/menubar-events-test
+
+build/menubar-status-test: tests/menubar-status.mm
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: test-menubar-status
+build/menubar-status-test.dylib: src/menubar/status.mm
+	@mkdir -p build
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(shasum -a 256 $< | cut -c1-16) $< -framework AppKit -o $@
+
+# A second build with its own class names, as after an update while one is still loaded.
+build/menubar-status-second.dylib: src/menubar/status.mm
+	@mkdir -p build
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusSecond_$$(shasum -a 256 $< | cut -c1-16) $< -framework AppKit -o $@
+
+test-menubar-status: build/menubar-status.dylib build/menubar-status build/menubar-status-test build/menubar-status-test.dylib build/menubar-status-second.dylib
+	./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/menubar-status-second.dylib"
+
+.PHONY: test-menubar-status-native
+test-menubar-status-native: build/menubar-status.dylib build/menubar-status
+	python3 tests/menubar-status-native.py
+
+build/menubar-titles-test: tests/menubar-titles.mm
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: test-menubar-titles
+test-menubar-titles: build/menubar-titles.dylib build/menubar-titles build/menubar-titles-test
+	./build/menubar-titles-test "$(CURDIR)/build/menubar-titles.dylib"
+
+.PHONY: test-menubar-titles-native
+test-menubar-titles-native: build/menubar-titles.dylib build/menubar-titles build/menubar-titles-test
+	python3 tests/menubar-titles-native.py
+
+build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp src/dock/frame.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -o $@
+
+.PHONY: test-menubar-layers
+test-menubar-layers: build/menubar-layers-test assets/oxygen-panel/pieces.tsv
+	./build/menubar-layers-test "$(CURDIR)/assets/oxygen-panel"

@@ -5,15 +5,34 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <memory>
+#include <atomic>
+#include <pthread.h>
+#include <tuple>
 extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
 namespace {
 const char *panelName = "oxygen-menubar-panel";
-struct Bar {id root=nil,backdrop=nil,panel=nil;bool backdropHidden=false;float backdropOpacity=1;CGImageRef image=nullptr;CGSize size{};double scale=0;};
+struct Bar {id root=nil,backdrop=nil,panel=nil;Class rootClass=nullptr,backdropClass=nullptr;bool backdropHidden=false;float backdropOpacity=1;CGImageRef image=nullptr;CGSize size{};double scale=0;};
 std::unique_ptr<oxygenPanel::Assets> assets;
 std::vector<Bar> bars;
-bool hideMaterial=true;
+using PanelKey=std::tuple<double,double,double>;
+std::map<PanelKey,CGImageRef> panelImages;
+CGImageRef panelImage(CGSize size,double scale){
+ auto key=PanelKey{size.width,size.height,scale};auto found=panelImages.find(key);
+ if(found!=panelImages.end())return CGImageRetain(found->second);
+ auto image=oxygenPanel::render(*assets,"north",size.width,size.height,scale,oxygenPanel::BottomBorder);
+ // Common display/Space dimensions share one bitmap. A retired size can remain
+ // warm, but no more than eight variants are retained by the cache itself.
+ if(panelImages.size()>=8){auto old=panelImages.begin();CGImageRelease(old->second);panelImages.erase(old);}
+ panelImages.emplace(key,image);return CGImageRetain(image);
+}
+std::atomic<bool> hideMaterial{true};
 std::string assetPath;
+void scheduleReattach();
+void watchLayers(Bar &b);
+void unwatchLayers(Bar &b);
+void startWatching();
+void stopWatching();
 std::string name(id layer){return text(msg(layer,"name"));}
 id child(id layer,const std::string &wanted){
  auto children=msg(layer,"sublayers");
@@ -45,7 +64,7 @@ void update(Bar &b){
  auto size=msg<CGRect>(b.root,"bounds").size;double scale=scaleOf(b.root,size);
  if(size.width!=b.size.width||size.height!=b.size.height||scale!=b.scale){
   // Plasma disables the panel borders that touch the screen edge: a full-width top panel keeps only its bottom border.
-  auto image=oxygenPanel::render(*assets,"north",size.width,size.height,scale,oxygenPanel::BottomBorder);
+  auto image=panelImage(size,scale);
   msg<void>(b.panel,"setContents:",(id)image);if(b.image)CGImageRelease(b.image);b.image=image;b.size=size;b.scale=scale;
  }
  msg<void>(b.panel,"setFrame:",CGRectMake(0,0,size.width,size.height));msg<void>(b.panel,"setContentsScale:",scale);
@@ -61,16 +80,18 @@ void attach(id root){
  b.panel=msg(msg(cls("CALayer"),"layer"),"retain");msg<void>(b.panel,"setName:",str(panelName));
  msg<void>(b.panel,"setAnchorPoint:",CGPointMake(0,0));
  msg<void>(root,"insertSublayer:above:",b.panel,backdrop);
- bars.push_back(b);update(bars.back());
+ bars.push_back(b);watchLayers(bars.back());update(bars.back());
 }
 void begin(){msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);}
 void commit(){msg<void>(cls("CATransaction"),"commit");msg<void>(cls("CATransaction"),"flush");}
 void restore(){
+ stopWatching();
  for(auto &b:bars){
+  unwatchLayers(b);
   msg<void>(b.backdrop,"setHidden:",b.backdropHidden);msg<void>(b.backdrop,"setOpacity:",b.backdropOpacity);msg<void>(b.panel,"removeFromSuperlayer");
   msg<void>(b.panel,"release");msg<void>(b.backdrop,"release");msg<void>(b.root,"release");if(b.image)CGImageRelease(b.image);
  }
- bars.clear();assets.reset();assetPath.clear();
+ bars.clear();for(auto &[key,image]:panelImages){(void)key;CGImageRelease(image);}panelImages.clear();assets.reset();assetPath.clear();
 }
 void verify(std::ostream &out){
  need(assets&&!bars.empty(),"No Oxygen menu bar in this WindowServer");
@@ -95,12 +116,9 @@ void dumpLayer(std::ostream &out,id l,int depth){
  out<<"\n";auto children=msg(l,"sublayers");
  for(unsigned long i=0;i<msg<unsigned long>(children,"count");i++)dumpLayer(out,msg(children,"objectAtIndex:",i),depth+1);
 }
-// WindowServer rebuilds menu bars for new Spaces and display changes after our
-// command attached the panel, which would otherwise leave those bars unthemed until
-// the next "on". A timer on the main queue attaches the panel to any new root and
-// re-applies the material opacity, so a later "status" still passes on its own. It
-// only ever inserts; it never removes a panel.
-bool armed=false;
+// Rebuilds follow CoreAnimation layer creation and display events. Existing
+// bars update from their own geometry setters; their backdrops clamp opacity.
+// No timer scans CAContext trees while the machine is idle.
 void reattach(){
  if(!assets)return;
  void *pool=objc_autoreleasePoolPush();
@@ -111,6 +129,8 @@ void reattach(){
    if(!live.empty()) // don't churn while WindowServer rebuilds everything
     for(auto it=bars.begin();it!=bars.end();){
      if(std::find(live.begin(),live.end(),it->root)==live.end()){
+      unwatchLayers(*it);
+      msg<void>(it->backdrop,"setHidden:",it->backdropHidden);msg<void>(it->backdrop,"setOpacity:",it->backdropOpacity);
       msg<void>(it->panel,"removeFromSuperlayer");
       msg<void>(it->panel,"release");msg<void>(it->backdrop,"release");msg<void>(it->root,"release");
       if(it->image)CGImageRelease(it->image);
@@ -128,13 +148,97 @@ void reattach(){
  }catch(...){}
  objc_autoreleasePoolPop(pool);
 }
-void arm(){
- if(armed)return;
- auto timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
- if(!timer)return;
- dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,2ull*NSEC_PER_SEC),2ull*NSEC_PER_SEC,500ull*NSEC_PER_MSEC);
- dispatch_source_set_event_handler(timer,^{reattach();});
- dispatch_resume(timer);armed=true;
+bool refreshQueued=false,updating=false;
+std::atomic<bool> watching{false};
+Method nameMethod=nullptr;
+IMP originalName=nullptr;
+std::map<Class,Class> rootClasses,backdropClasses;
+void scheduleReattach(){
+ if(!assets||refreshQueued)return;
+ refreshQueued=true;
+ dispatch_async(dispatch_get_main_queue(),^{refreshQueued=false;reattach();});
+}
+void named(id self,SEL selector,id value){
+ ((void(*)(id,SEL,id))originalName)(self,selector,value);
+ if(watching&&value&&msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarOnScreenRootLayer")))
+  dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
+}
+void resized(id self,SEL selector,CGRect bounds){
+ auto original=class_getSuperclass(object_getClass(self));
+ while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)resized)original=class_getSuperclass(original);
+ ((void(*)(id,SEL,CGRect))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,bounds);
+ if(!pthread_main_np()){dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});return;}
+ if(updating||!assets)return;
+ for(auto &bar:bars)if(bar.root==self){
+  if(bounds.size.width==bar.size.width&&bounds.size.height==bar.size.height)return;
+  updating=true;
+  msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);
+  try{if(bounds.size.width>0&&bounds.size.height>0)update(bar);}catch(...){}
+  msg<void>(cls("CATransaction"),"commit");updating=false;break;
+ }
+}
+void opacity(id self,SEL selector,float value){
+ if(watching&&hideMaterial){
+  value=0;
+  if(msg<float>(self,"opacity")==0)return;
+ }
+ auto original=class_getSuperclass(object_getClass(self));
+ while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)opacity)original=class_getSuperclass(original);
+ ((void(*)(id,SEL,float))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,value);
+}
+void backdropContents(id self,SEL selector,id value){
+ auto original=class_getSuperclass(object_getClass(self));
+ while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)backdropContents)original=class_getSuperclass(original);
+ ((void(*)(id,SEL,id))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,value);
+ if(!pthread_main_np()){dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});return;}
+ if(!assets||!value||CFGetTypeID((CFTypeRef)value)!=IOSurfaceGetTypeID())return;
+ for(auto &bar:bars)if(bar.backdrop==self){
+  if(IOSurfaceGetWidth((IOSurfaceRef)value)!=bar.size.width*bar.scale)scheduleReattach();
+  break;
+ }
+}
+Class watchedClass(Class original,bool root){
+ auto &classes=root?rootClasses:backdropClasses;
+ auto found=classes.find(original);if(found!=classes.end())return found->second;
+ char name[128];snprintf(name,sizeof name,"MAK4MenuBar_%s_%llx_%llx",root?"Root":"Backdrop",(unsigned long long)(uintptr_t)original,(unsigned long long)(uintptr_t)&watchedClass);
+ auto replacement=objc_allocateClassPair(original,name,0);need(replacement,"Cannot create menu-bar layer class");
+ auto selector=sel_registerName(root?"setBounds:":"setOpacity:");auto method=class_getInstanceMethod(original,selector);
+ need(method,"Menu-bar layer lacks geometry/opacity setter");
+ class_addMethod(replacement,selector,root?(IMP)resized:(IMP)opacity,method_getTypeEncoding(method));
+ if(!root){
+  auto contents=sel_registerName("setContents:");auto setter=class_getInstanceMethod(original,contents);
+  need(setter,"Menu-bar backdrop lacks contents setter");
+  class_addMethod(replacement,contents,(IMP)backdropContents,method_getTypeEncoding(setter));
+ }
+ objc_registerClassPair(replacement);classes[original]=replacement;return replacement;
+}
+void watchLayers(Bar &b){
+ b.rootClass=object_getClass(b.root);b.backdropClass=object_getClass(b.backdrop);
+ auto root=watchedClass(b.rootClass,true),backdrop=watchedClass(b.backdropClass,false);
+ object_setClass(b.root,root);object_setClass(b.backdrop,backdrop);
+}
+void unwatchLayers(Bar &b){
+ if(b.rootClass&&object_getClass(b.root)==rootClasses[b.rootClass])object_setClass(b.root,b.rootClass);
+ if(b.backdropClass&&object_getClass(b.backdrop)==backdropClasses[b.backdropClass])object_setClass(b.backdrop,b.backdropClass);
+}
+void displayChanged(CGDirectDisplayID,CGDisplayChangeSummaryFlags flags,void*){
+ if(flags&kCGDisplayBeginConfigurationFlag)return;
+ dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
+}
+void startWatching(){
+ if(watching)return;
+ nameMethod=class_getInstanceMethod(objc_getClass("CALayer"),sel_registerName("setName:"));
+ need(nameMethod,"CALayer lacks setName:");
+ originalName=method_setImplementation(nameMethod,(IMP)named);
+ auto result=CGDisplayRegisterReconfigurationCallback(displayChanged,nullptr);
+ if(result!=kCGErrorSuccess){method_setImplementation(nameMethod,originalName);throw std::runtime_error("Cannot watch menu-bar display changes");}
+ watching=true;
+}
+void stopWatching(){
+ if(!watching)return;
+ watching=false;
+ if(method_getImplementation(nameMethod)==(IMP)named)method_setImplementation(nameMethod,originalName);
+ CGDisplayRemoveReconfigurationCallback(displayChanged,nullptr);
 }
 int execute(const std::string &command,const char *path,std::ostream &out){
  std::string cmd=command=="toggle"?(assets?"restore":"set"):command;
@@ -161,7 +265,9 @@ int execute(const std::string &command,const char *path,std::ostream &out){
   else if(cmd!="verify")throw std::runtime_error("Unknown command: "+cmd);
  }catch(...){commit();throw;}
  commit();
- if(assets&&(cmd=="set"||cmd=="set-over"||cmd=="refresh"))arm();
+ if(assets&&(cmd=="set"||cmd=="set-over"||cmd=="refresh")){
+  try{startWatching();}catch(...){begin();restore();commit();throw;}
+ }
  if(cmd!="restore")verify(out);
  return 0;
 }

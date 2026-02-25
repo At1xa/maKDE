@@ -6,12 +6,12 @@
 //   kwin/clients/oxygen/oxygendecohelper.cpp DecoHelper::windecoButton
 //   libs/oxygen/oxygenhelper.cpp       drawShadow, drawOuterGlow, calcLight/Dark/ShadowColor,
 //                                    low/highThreshold (_shadowGain 1.5, _glowBias 0.6)
-// with KDE's colour maths built from source (kde/: kguiaddons KColorUtils) and
+// with KDE's colour maths built from source (the kguiaddons checkout's KColorUtils) and
 // KColorScheme::shade + StateEffects copied from kcolorscheme/src/kcolorscheme.cpp.
 // Colours: Oxygen.colors and OxygenDark.colors (contrast=7). The KDE 4
 // ButtonDefault setting makes 20 px buttons and a 19 px slab pixmap.
-#include "kde/kcolorutils.h"
-#include "kde/kcolorspaces_p.h"
+#include <kcolorutils.h>
+#include <kcolorspaces_p.h>
 #include <QDir>
 #include <QGuiApplication>
 #include <QImage>

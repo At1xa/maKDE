@@ -164,7 +164,7 @@ Re-read `src/finder/preview.cpp` for locking, memory growth and main-thread work
   - Precedent: g3nsvrv/skylight-patcher.
 - **Open issues in `menubar/`:**
   - With the backdrop hidden, a uniform (58,49,43) still shows under the panel. That's Apple's material colour, and its source isn't found yet.
-  - Menu bars rebuilt for new Spaces or displays don't get the panel (`verify` reports it).
+  - New roots and geometry changes now reapply through layer/display events; see the replacement execution notes below.
   - Not done yet:
     - Use the translucent variant with a blur.
     - Replace the Apple logo with `places/start-here-kde`.
@@ -326,3 +326,49 @@ execution contracts. `MAK4_INJECTOR=lldb` selects the previous ordinary loader.
 
 Pointer-authentication reference: Apple's XNU `osfmk/mach/arm/_structs.h` and
 libpthread `src/pthread.c` (pthread_create_from_mach_thread).
+
+## Menu-bar replacement implementation (menubar-replacement branch)
+
+Implemented an in-process title renderer in `src/menubar/titles.mm` and a native
+controller in `src/menubar/title-controller.mm`. Runtime introspection and LLDB
+symbol/disassembly inspection on macOS 14.5 established:
+
+- Modern AppKit menu titles are drawn by `NSMenuBarItemView`, in the menu owner.
+  `NSMenuBarImpl` and `NSMenuBarTrackingSession` handle layout/input. Carbon's
+  `HIMenuBarView` also exists; a title hook does not replace Carbon-only bars.
+- `_applicableTitle`, `_effectiveFont`, `_titleFieldFrameRect` and `menuItem` are
+  exposed methods. The disassembled `_invalidateLineCache` helper uses direct
+  dispatch and has no Objective-C method entry. The renderer therefore checks
+  title, attributed title, font, enabled state and native geometry against its
+  per-view cache, with one drawing hook and no invalidation hook.
+- `ensureRepresentationViewForDisplayID:` gives a backing view; the objects
+  passed to `forEachRepresentationViewDo:` are `NSMenuBarRepresentation`s, whose
+  `backingView` contains the title views. Those are needed to redraw existing
+  menus because their hosted windows are not necessarily in `NSApp.windows`.
+- `off` restores the original drawing IMP and clears all owned caches. A unique
+  dynamically registered cache class avoids Objective-C name collisions between
+  different loaded builds. Upgrade tests retire an earlier build before capturing
+  AppKit's original implementation.
+
+The WindowServer background runtime now watches named root creation, display
+reconfiguration and existing root bounds. Only tracked root/backdrop objects get
+setter subclasses; the global `CALayer setName:` hook is removed on restore.
+Backdrop opacity updates stay transparent immediately, surface-only scale changes
+trigger a refresh, and matching bar dimensions share one bitmap (eight cached
+variants at most). Retiring a root restores
+its original classes and material, removes its panel and releases its bitmap.
+The former two-second context-scan timer is removed from the new runtime. Timers
+from an already loaded older build cannot be canceled because that build did not
+retain their handles; its restore makes them inert, and logout clears them.
+
+Live apply/status/dump confirmed five WindowServer bars with the new layer
+classes. Title apply/status/restore worked in Finder, LibreWolf, Alacritty,
+foobar2000 and T3 Code. One Finder load reported an unconfirmed native worker
+exit; its mappings were retained by the existing loader. Status showed the
+renderer had applied; a repeat apply and subsequent restore succeeded.
+
+The independent logo, selection, clock and arbitrary status-item rendering paths
+remain unimplemented. Whole-bar latency, display/Space transitions and Carbon-only
+clients have not been benchmarked. No Ghidra/DecompAI project was present or
+created in this session; the implementation above is based on live runtime
+inspection and the local symbols, not a claimed decompilation of the entire bar.

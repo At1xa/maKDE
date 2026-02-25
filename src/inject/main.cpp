@@ -58,7 +58,8 @@ static uint64_t symbol(const char *name) {
     return (uint64_t)ptrauth_strip(p, ptrauth_key_function_pointer);
 }
 static std::string load(task_t task, const std::string &path, const std::string &command,
-                        const std::string &argument, const std::string &token1, const std::string &token2) {
+                        const std::string &argument, const std::string &token1, const std::string &token2,
+                        const std::string &entry, bool existingOnly) {
     mach_vm_address_t code = 0, data = 0, stack = 0;
     thread_t thread = MACH_PORT_NULL;
     bool launched = false, safe = false;
@@ -70,7 +71,7 @@ static std::string load(task_t task, const std::string &path, const std::string 
         return offset;
     };
     auto pathOffset = append(path), commandOffset = append(command), argOffset = append(argument);
-    auto token1Offset = append(token1), token2Offset = append(token2), entryOffset = append("mak4_buttons_call");
+    auto token1Offset = append(token1), token2Offset = append(token2), entryOffset = append(entry);
     const size_t dataSize = payload.size();
     constexpr size_t stackSize = 64 * 1024;
     auto cleanup = [&] {
@@ -105,7 +106,7 @@ static std::string load(task_t task, const std::string &path, const std::string 
         request.consume = (token1.empty() && token2.empty()) ? 0 : symbol("sandbox_extension_consume");
         request.token1 = token1.empty() ? 0 : data + token1Offset;
         request.token2 = token2.empty() ? 0 : data + token2Offset;
-        request.mode = command == "verify" || command == "restore" || command == "release";
+        request.mode = existingOnly || command == "verify" || command == "restore" || command == "release";
         memcpy(payload.data(), &request, sizeof(request));
         check(mach_vm_write(task, data, (vm_offset_t)payload.data(), (mach_msg_type_number_t)dataSize), "write request");
         arm_thread_state64_t state{};
@@ -189,7 +190,8 @@ static task_t targetTask(pid_t pid) {
     tasks[pid] = task; return task;
 }
 std::string injection::run(pid_t pid, const std::string &path, const std::string &command,
-                           const std::string &argument, const std::string &token1, const std::string &token2) {
+                           const std::string &argument, const std::string &token1, const std::string &token2,
+                           const std::string &entry, bool existingOnly) {
     if (pid <= 0 || pid == getpid()) throw std::runtime_error("invalid target PID");
     if (path.empty() || path[0] != '/' || access(path.c_str(), R_OK))
         throw std::runtime_error("dylibs must be readable absolute paths");
@@ -201,7 +203,7 @@ std::string injection::run(pid_t pid, const std::string &path, const std::string
         if (!local.sharedCacheBaseAddress || local.sharedCacheBaseAddress != remote.sharedCacheBaseAddress ||
             local.sharedCacheSlide != remote.sharedCacheSlide || memcmp(local.sharedCacheUUID, remote.sharedCacheUUID, 16))
             throw std::runtime_error("target shared cache differs; refusing local symbol addresses");
-        auto reply = load(task, path, command, argument, token1, token2);
+        auto reply = load(task, path, command, argument, token1, token2, entry, existingOnly);
         return reply;
     } catch (...) { injection::forget(pid); throw; }
 }

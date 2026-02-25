@@ -1,0 +1,146 @@
+// Loads the title renderer into menu owners; observes app launches without polling.
+#import <AppKit/AppKit.h>
+#include <CommonCrypto/CommonDigest.h>
+#include "../inject/api.hpp"
+#include <filesystem>
+#include <fstream>
+#include <libproc.h>
+#include <sys/proc_info.h>
+#include <cstdio>
+#include <map>
+#include <stdexcept>
+#include <vector>
+extern "C" char *sandbox_extension_issue_file(const char *, const char *, unsigned);
+namespace fs = std::filesystem;
+#ifndef MAK4_MENU_RUNTIME
+#define MAK4_MENU_RUNTIME "menubar-titles"
+#define MAK4_MENU_ENTRY "mak4_menubar_titles_call"
+#define MAK4_MENU_STATE "menu-titles"
+#define MAK4_MENU_STYLE "/assets/oxygen-tray/colors"
+#define MAK4_MENU_STYLE_FILE "colors"
+#endif
+static constexpr const char *runtimeName=MAK4_MENU_RUNTIME;
+static std::string library, extension, style, stateDirectory;
+static dispatch_queue_t workQueue;
+static bool eligible(NSRunningApplication *app) {
+    bool policy=app.activationPolicy==NSApplicationActivationPolicyRegular;
+#ifdef MAK4_MENU_INCLUDE_ACCESSORY
+    policy=policy || app.activationPolicy==NSApplicationActivationPolicyAccessory;
+#endif
+    return !app.terminated && app.processIdentifier != getpid() && policy;
+}
+static bool apply(pid_t pid, const char *name, const std::string &command) {
+    try {
+        proc_bsdinfo identity{};
+        if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&identity,sizeof identity) != sizeof identity)
+            throw std::runtime_error("cannot identify menu-owner process");
+        auto birth=std::to_string(identity.pbi_start_tvsec)+"."+std::to_string(identity.pbi_start_tvusec);
+        auto record=stateDirectory+"/"+std::to_string(pid)+".loaded";
+        auto selected=library;
+        if (command != "set" && command != "inspect") {
+            std::ifstream input(record);
+            std::string recordedBirth, recordedPath;
+            if (std::getline(input,recordedBirth) && std::getline(input,recordedPath) && recordedBirth == birth &&
+                fs::path(recordedPath).parent_path() == fs::path(stateDirectory) &&
+                fs::path(recordedPath).filename().string().rfind(std::string(runtimeName)+"-",0) == 0 && fs::is_regular_file(recordedPath))
+                selected=recordedPath;
+        }
+        // The worker uses RTLD_NOLOAD for off/status, so those never inject a new
+        // library just to report that an app still uses stock rendering.
+        auto reply = injection::run(pid, selected, command, command == "set" ? style : "", command == "set" || command=="inspect" ? extension : "", "", MAK4_MENU_ENTRY, command=="refresh");
+        bool success=reply.rfind("PASS:", 0) == 0;
+        if (success && (command == "set" || command == "verify")) {
+            auto temporary=record+"."+std::to_string(getpid())+".tmp";
+            std::ofstream(temporary) << birth << "\n" << selected << "\n";
+            fs::rename(temporary,record);
+        } else if (success && command == "restore") fs::remove(record);
+        printf("%s [%d]: %s", name, pid, reply.c_str()); fflush(stdout);
+        return success;
+    } catch (const std::exception &error) {
+        if (command == "restore" && std::string(error.what()).rfind("runtime unavailable:", 0) == 0) {
+            printf("%s [%d]: PASS: already using native menu titles.\n", name, pid); return true;
+        }
+        fprintf(stderr,"%s [%d]: %s\n",name,pid,error.what()); return false;
+    }
+}
+@interface MAK4MenuOwnerWatcher : NSObject
+@end
+@implementation MAK4MenuOwnerWatcher
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    (void)key; (void)object; (void)change; (void)context;
+    static std::map<pid_t, bool> seen;
+    std::map<pid_t, bool> current;
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+        if (!eligible(app)) continue;
+        pid_t pid=app.processIdentifier; current[pid]=true;
+        if (!seen.count(pid)) {
+            NSString *name=app.localizedName ?: @"App";
+            dispatch_async(workQueue,^{ @autoreleasepool { apply(pid,name.UTF8String,"set"); } });
+        }
+    }
+    for(auto &[pid, ignored] : seen) { (void)ignored; if(!current.count(pid)) { pid_t exited=pid; dispatch_async(workQueue,^{ injection::forget(exited); fs::remove(stateDirectory+"/"+std::to_string(exited)+".loaded"); }); } }
+    seen=std::move(current);
+}
+@end
+int main(int argc,char **argv) { @autoreleasepool {
+    if(argc<3) {
+#ifdef MAK4_MENU_SUPPORT_REFRESH
+        fprintf(stderr,"usage: %s ROOT on|off|status|refresh|inspect (--pid PID | APP...)\n",runtimeName);
+#else
+        fprintf(stderr,"usage: %s ROOT on|off|status|watch [--pid PID | APP...]\n",runtimeName);
+#endif
+        return 2;
+    }
+    try {
+        std::string verb=argv[2];
+        bool supported=verb=="on" || verb=="off" || verb=="status" || verb=="watch";
+#ifdef MAK4_MENU_SUPPORT_REFRESH
+        supported=verb=="on" || verb=="off" || verb=="status" || verb=="refresh" || verb=="inspect";
+        if(argc<4)throw std::runtime_error("an explicit status owner is required");
+#endif
+        if(!supported) throw std::runtime_error("unknown command");
+        std::string state=std::string(NSTemporaryDirectory().UTF8String)+"mak4/"+MAK4_MENU_STATE;
+        stateDirectory=state;
+        fs::create_directories(state);
+        std::string source=std::string(argv[1])+"/build/"+runtimeName+".dylib";
+        NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:source.c_str()]];
+        if(!data) throw std::runtime_error(std::string(runtimeName)+".dylib is missing; run make");
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
+        char hex[65]; for(unsigned i=0;i<sizeof digest;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
+        library=state+"/"+runtimeName+"-"+hex+".dylib";
+        if(!fs::exists(library)) fs::copy_file(source,library);
+        if(verb=="on" || verb=="watch" || verb=="inspect") {
+            if(verb!="inspect"){
+                style=state;
+                fs::copy_file(std::string(argv[1])+MAK4_MENU_STYLE,state+"/"+MAK4_MENU_STYLE_FILE,fs::copy_options::overwrite_existing);
+            }
+            char *token=sandbox_extension_issue_file("com.apple.app-sandbox.read",state.c_str(),0);
+            if(!token) throw std::runtime_error("cannot issue sandbox read extension");
+            extension=token; free(token);
+        }
+        std::string command=verb=="on"?"set":verb=="off"?"restore":verb=="refresh"?"refresh":verb=="inspect"?"inspect":"verify";
+        if(verb=="watch") {
+            if(argc!=3) throw std::runtime_error("watch observes all regular GUI app launches; no app arguments");
+            workQueue=dispatch_queue_create("org.mak4.menu-titles",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));
+            MAK4MenuOwnerWatcher *watcher=[MAK4MenuOwnerWatcher new];
+            [NSWorkspace.sharedWorkspace addObserver:watcher forKeyPath:@"runningApplications" options:NSKeyValueObservingOptionInitial context:nullptr];
+            puts("Watching menu owners; no idle polling. Stop this watcher before turning titles off."); fflush(stdout);
+            [NSRunLoop.currentRunLoop run]; return 0;
+        }
+        if(argc==5 && !strcmp(argv[3],"--pid")) {
+            char *end=nullptr; long pid=strtol(argv[4],&end,10);
+            if(!*argv[4] || *end || pid<=0 || pid>INT32_MAX) throw std::runtime_error("invalid PID");
+            return apply((pid_t)pid,"App",command)?0:1;
+        }
+        unsigned count=0,failed=0;
+        for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+            if(!eligible(app)) continue;
+            bool matches=argc==3;
+            for(int i=3;i<argc;i++) { NSString *name=[NSString stringWithUTF8String:argv[i]]; if([app.localizedName isEqualToString:name] || [app.executableURL.lastPathComponent isEqualToString:name]) matches=true; }
+            if(!matches) continue;
+            ++count; if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command)) ++failed;
+        }
+        if(!count) throw std::runtime_error("no matching menu owners");
+        printf("%u apps checked, %u unavailable.\n",count,failed); return failed?1:0;
+    } catch(const std::exception &error) { fprintf(stderr,"%s: %s\n",runtimeName,error.what()); return 1; }
+} }

@@ -18,6 +18,7 @@ Every feature flips on and off independently from a single CLI:
 | `windowbuttons` | close/minimize/zoom → Oxygen's window buttons | native code in every GUI app |
 | `finder-tweaks` | Finder animations off, search the current folder, no `.DS_Store` on network/USB | Finder preferences |
 | `menubar` | menu bar background → Oxygen panel | code in WindowServer |
+| `menubar-titles` | experimental app menu title renderer | code in the menu owner |
 | `menubar-icons` | sound, Wi-Fi, Bluetooth, battery, now playing, Control Center, keyboard → Oxygen's tray icons | code in ControlCenter and TextInputMenuAgent |
 | `theme` | the whole Oxygen icon set | IconServices cache |
 | `appicon` | one app's icon, including Apple apps | IconServices cache |
@@ -60,19 +61,19 @@ src/
     preview.cpp      live folder previews runtime (loaded into Finder)
   buttons/
     runtime.cpp      Oxygen window buttons runtime (any AppKit app)
-    export.cpp kde/  renders assets/oxygen-buttons from Oxygen's code + KColorUtils
+    export.cpp       renders assets/oxygen-buttons from Oxygen's code + kguiaddons' KColorUtils
     controller.mm    native app commands + event-driven launch watcher
     service.sh       login-user launch agent
   menubar/
     runtime.cpp      Oxygen menu bar runtime (loaded into WindowServer)
     inject.sh        the privileged WindowServer loader
     icons.cpp        Oxygen status icons (loaded into ControlCenter and TextInputMenuAgent)
-assets/oxygen/       Oxygen icon set        assets/oxygen-panel/  panel frame pieces
-assets/oxygen-tray/  menu bar status icons (assets/build-tray.sh)
+assets/              generated from the KDE checkouts by `make assets` (gitignored):
+  oxygen/ icon set   oxygen-panel/ panel frame   oxygen-buttons/   oxygen-tray/ status icons
 assets/sources/      source artwork (e.g. the iOS 6 Settings icon)
 backups/             one backup per target: original = Apple default, replacement = current
 themes/oxygen.tsv    the icon theme table    profiles/  tests/  research/
-oxygen/ oxygen-icons/ KDE sources for regenerating assets
+oxygen/ oxygen-icons/ kguiaddons/   KDE checkouts (`make kde-sources`, gitignored)
 ```
 
 ## How the cache features work
@@ -165,19 +166,19 @@ apps. Targets already themed by another backup are kept. Backups go to
 
 [`assets/build-oxygen.sh`](assets/build-oxygen.sh) regenerates
 `assets/oxygen/CATEGORY/NAME/SIZE.png` from the `oxygen-icons` checkout (needs
-`rsvg-convert`). `make panel-assets` regenerates the Oxygen panel frame pieces in
-`assets/oxygen-panel/` from `oxygen/` (needs Qt6Svg). The icons are
-LGPL-3.0-or-later (`assets/oxygen/COPYING`).
+`rsvg-convert`). The icons are LGPL-3.0-or-later (`assets/oxygen/COPYING`).
 
-**Regenerating assets.** Clone the two KDE sources beside this project: `oxygen`
-(github.com/kde/oxygen) and `oxygen-icons` (github.com/KDE/oxygen-icons.git). They
-are two halves of one upstream look: Plasma's Oxygen look-and-feel
-(`oxygen/lookandfeel/org.kde.oxygen`) takes its Plasma theme, colours and window
-decoration from `oxygen` and its icon theme from `oxygen-icons`. They are vendored
-inputs, not tracked here (see `.gitignore`). `make update-oxygen` pulls both and
-regenerates what mak4 draws from them (the tray icons always; the panel and window
-buttons when Qt6 is installed). `make button-assets` regenerates
-`assets/oxygen-buttons/` from `src/buttons/export.cpp` and needs Qt6Gui.
+**KDE sources and assets.** Nothing KDE ships is kept in this repo. `make` clones
+three upstream checkouts beside the sources (`make kde-sources`, gitignored):
+`oxygen` (invent.kde.org/plasma/oxygen: Plasma theme, colours, look-and-feel),
+`oxygen-icons` (the icon theme) and `kguiaddons` (KColorUtils for the window
+buttons). The Oxygen look-and-feel (`oxygen/lookandfeel/org.kde.oxygen`) takes its
+Plasma theme from the first and its icon theme from the second. Every asset drawn
+from them is generated into `assets/` when missing (`make assets`, gitignored; needs
+Qt6 and `rsvg-convert`); `make update-oxygen` pulls all three and regenerates
+everything. The panel pieces are rendered with QtSvg from
+`desktoptheme/oxygen/widgets/panel-background.svg` (corners at 2x, gradient centres
+and stretched borders with 1024 samples, element sizes rounded as KSvg does).
 
 ### folderpreview
 
@@ -233,7 +234,7 @@ needed. See [`research/PERFORMANCE.md`](research/PERFORMANCE.md) for the benchma
 ./mak4 windowbuttons on | off | status [APP...]   # all GUI apps, or named apps
 ./mak4 windowbuttons watch                         # foreground launch watcher
 make benchmark-buttons                            # disposable AppKit app benchmark
-make button-assets                                # re-render assets/oxygen-buttons (Qt6Gui)
+make update-oxygen                                # pull the KDE checkouts, re-render all artwork
 ```
 
 Oxygen's close, minimize and maximize buttons replace the traffic lights, with
@@ -249,7 +250,7 @@ light buttons, and the reverse. All other apps keep the usual set. The bundle
 identifier decides this; the check runs once per process. The images are rendered by
 [`src/buttons/export.cpp`](src/buttons/export.cpp) from Oxygen's own drawing code
 (`oxygenbutton.cpp`, `oxygendecohelper.cpp`, `oxygenhelper.cpp`) and KDE's colour
-maths built from source (`src/buttons/kde/`, kguiaddons `KColorUtils`, LGPL), with the
+maths built from source (the `kguiaddons` checkout's `KColorUtils`, LGPL), with the
 Oxygen colour scheme. The runtime hooks `-[_NSThemeWidgetCell updateLayerWithFrame:inView:]`.
 The native controller handles sandboxed apps too: its worker consumes read extensions
 only on the first load and calls the runtime directly when a message port is unavailable.
@@ -279,7 +280,7 @@ and restored by `off`. Not part of `mak4 on/off`.
 ./mak4 menubar-icons on | off | status [ICON...]   # all icons, or the named ones
 ./mak4 menubar-icons list                          # what each icon shows now
 ./mak4 menubar-icons watch                         # put them back after restarts (foreground)
-make tray-assets                                   # re-render assets/oxygen-tray (rsvg-convert)
+make update-oxygen                                 # pull the KDE checkouts, re-render all artwork
 ```
 
 ICON: `sound wifi bluetooth battery nowplaying controlcenter keyboard`. The menu bar's
@@ -321,6 +322,101 @@ where Apple renders the input-source image anew on every call, is replaced: one 
 image per input source. ControlCenter's own modules keep observing the same state for
 the Control Center panel; that is not changed.
 
+### menubar-titles (experimental)
+
+```bash
+./mak4 menubar-titles on Finder             # one named menu owner
+./mak4 menubar-titles on                    # currently running regular GUI apps
+./mak4 menubar-titles status [APP...]
+./mak4 menubar-titles off [APP...]
+./mak4 menubar-titles watch                  # foreground launch watcher; Ctrl-C stops
+```
+
+This replaces `NSMenuBarItemView`'s title drawing with mak4's own cached CoreText
+renderer inside the app. AppKit keeps the menu model, layout, tracking,
+accessibility, submenus and action routing. Clicks and shortcuts use their existing
+path. Title text takes `assets/oxygen-tray/colors`' `text=R,G,B` theme color;
+disabled titles are dimmed. Dynamic titles, attributed text, font changes and
+native truncation bounds invalidate the per-view cache. Removing a view frees its
+cached line. Applying a newer runtime releases the previous drawing hook first;
+restoring reproduces stock title pixels.
+
+The native controller handles sandboxed apps with a scoped read extension and
+records the runtime path against the process's birth time, so `off` and `status`
+can reach an earlier build after recompilation. Nothing polls for title changes.
+`watch` observes GUI app launches; stop it before turning titles off. No login
+service is installed. This experimental feature is opt-in and is outside the
+standard `mak4 on/off/status` set.
+
+It is a component of the menu-bar replacement, not a complete replacement.
+Apple's logo, selection highlights, clock and third-party status items still use
+their current renderers. The existing `menubar` and `menubar-icons` features supply
+the Oxygen background and system tray icons. The current implementation targets
+the AppKit APIs verified on macOS 14.5, Apple silicon.
+
+`make test-menubar-titles` checks the real AppKit menu view, native menu actions
+and shortcuts, changing titles/fonts, RTL and Unicode text, pixel-exact restore,
+and a seven-round drawing comparison that fails when mak4's median is slower.
+`make test-menubar-titles-native` tests loading, sandbox extensions, idle draw
+counts and restoring across runtime rebuilds in disposable apps.
+`make test-menubar-layers` checks background lifecycle events with real
+CoreAnimation layers. Measurements and their limits are in
+[`research/PERFORMANCE.md`](research/PERFORMANCE.md).
+
+### Independent menu surface (preview)
+
+```bash
+./mak4 menubar-preview on Finder
+./mak4 menubar-preview status Finder
+./mak4 menubar-preview off Finder
+```
+
+Activate Finder to see the preview. Edit `config/menubar.json`, then apply again
+to change its height, font, colors or position. `edge` accepts `top`, `bottom`
+or `floating`; floating placement uses `x`, `y` and `width`, in points measured
+from each screen's bottom left corner. Height is bounded to 18–96 points.
+The default is a 32-point bar at the bottom of each display.
+`appleMenu` includes AppKit's real system menu in the surface.
+
+This is a separate panel with cached CoreText lines, event-driven menu updates
+and direct access to the app's original menu models and actions. The shared
+native controller handles loading, sandbox extensions and restoring across
+builds. It keeps the native bar available while the replacement is developed.
+Native mouse and arrow-key events switch root menus without polling; standard
+accessibility press/cancel also work. Status items, native screen reservation
+and complete performance parity remain unfinished. It is outside the
+standard runtime feature set. `make test-menubar-bar` exercises layout, menu
+mutations, original actions, submenu tracking, accessibility and removal.
+
+The reproducible Ghidra/OpenCode workflow and the current local project paths
+are documented in [`research/HANDOFF.md`](research/HANDOFF.md).
+
+### Status item surfaces (preview)
+
+```bash
+./mak4 menubar-status-preview inspect ControlCenter
+./mak4 menubar-status-preview on APP
+./mak4 menubar-status-preview refresh APP
+./mak4 menubar-status-preview off APP
+```
+
+Use an explicit running app name or `--pid PID`. This preview moves standard
+AppKit status buttons owned by that app into themed panels using the same JSON
+position and background. It preserves native menu models and button actions,
+centers the original 24-point content inside a 24–96-point panel, and restores
+the original views on `off`. Width changes trigger coalesced layout work; new
+items require `refresh`. There is no idle polling.
+
+Custom views are skipped, including the current Control Center SwiftUI items
+and Caffeine's legacy item. `hosted=0` means no items moved. Cmd-drag reordering
+is currently refused on rehosted buttons. The original top-bar placeholders
+and screen reservation remain, so this is not yet a complete replacement.
+`inspect` reports native view classes without moving them; its bounded JSON
+explicitly reports omitted windows. `make test-menubar-status` checks native
+actions, popup anchors, dynamic widths, tracking teardown and exact restoration.
+`make test-menubar-status-native` verifies live loading and restoration in
+signed ordinary and sandboxed disposable owners.
+
 ## Dock, Finder and menu bar features
 
 These load a small C++ library into the live process and change its layers (or, in
@@ -343,8 +439,8 @@ for the final exact render; display scale is refreshed on display reconfiguratio
 rather than querying the display mode on every layout.
 All have `on`/`off`/`status`;
 the Dock features add `watch` (reapply after Dock restarts), `menubar` adds
-`refresh` and `dump`. The menu bar runtime re-attaches its panel to new menu-bar
-roots itself (a timer, so switching Spaces or displays keeps it); only a WindowServer
+`refresh` and `dump`. The menu bar runtime follows layer creation, bar geometry
+and display changes without a periodic context scan; only a WindowServer
 restart (logout) clears it, after which `mak4 on` or `mak4 menubar on` re-applies.
 The Dock features survive a Dock restart only when `watch` (or `mak4 on`) runs again.
 `dock-icon` additionally hooks `-[Tile removeReplacementAppImage]`/`-[Tile setImage:]`

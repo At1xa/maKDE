@@ -1,0 +1,102 @@
+MAK4MenuBar_Root_1ee5f2088_285f8001174b4b84 SLMenuBarOnScreenRootLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  MAK4MenuBar_Backdrop_1ee5f2088_285f8001174b4b84 SLMenuBarBackdropLayer 0,0 1440x24 hidden=0 opacity=0 contents=IOSurface 2880x48
+    CALayer SLMenuBarEnhancementLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer oxygen-menubar-panel 0,0 1440x24 hidden=0 opacity=1 contents=__NSCFType
+  CALayer SLMenuBarAXBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarFSBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarSelectionPillContainer 6,0 1428x24 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_1 33,0 97x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 97x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 97x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 97x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 97x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarPill_2 0,0 0x0 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_StatusItem 1057,0 42x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 42x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 42x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 42x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 42x24 hidden=0 opacity=1 contents=-
+  CALayer SLMenuBarTextGroupLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarTextLayer 44,0 1396x24 hidden=0 opacity=1 contents=IOSurface 2792x48
+    CALayer SLMenuBarAppleLogoLayer 0,0 44x24 hidden=0 opacity=1 contents=IOSurface 88x48
+    CALayer SLMenuBarShadowLayer 0,0 1440x24 hidden=0 opacity=0.3 contents=IOSurface 2880x48
+MAK4MenuBar_Root_1ee5f2088_285f8001174b4b84 SLMenuBarOnScreenRootLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  MAK4MenuBar_Backdrop_1ee5f2088_285f8001174b4b84 SLMenuBarBackdropLayer 0,0 1440x24 hidden=0 opacity=0 contents=IOSurface 2880x48
+    CALayer SLMenuBarEnhancementLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer oxygen-menubar-panel 0,0 1440x24 hidden=0 opacity=1 contents=__NSCFType
+  CALayer SLMenuBarAXBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarFSBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarSelectionPillContainer 6,0 1428x24 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_1 33,0 72x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 72x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 72x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 72x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 72x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarPill_2 0,0 0x0 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_StatusItem 1290,0 136x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 136x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 136x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 136x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 136x24 hidden=0 opacity=1 contents=-
+  CALayer SLMenuBarTextGroupLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarTextLayer 44,0 1396x24 hidden=0 opacity=1 contents=IOSurface 2792x48
+    CALayer SLMenuBarAppleLogoLayer 0,0 44x24 hidden=0 opacity=1 contents=IOSurface 88x48
+    CALayer SLMenuBarShadowLayer 0,0 1440x24 hidden=0 opacity=0.3 contents=IOSurface 2880x48
+MAK4MenuBar_Root_1ee5f2088_285f8001174b4b84 SLMenuBarOnScreenRootLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  MAK4MenuBar_Backdrop_1ee5f2088_285f8001174b4b84 SLMenuBarBackdropLayer 0,0 1440x24 hidden=0 opacity=0 contents=IOSurface 2880x48
+    CALayer SLMenuBarEnhancementLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer oxygen-menubar-panel 0,0 1440x24 hidden=0 opacity=1 contents=__NSCFType
+  CALayer SLMenuBarAXBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarFSBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarSelectionPillContainer 6,0 1428x24 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_1 -1,0 44x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 44x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 44x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 44x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 44x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarPill_2 0,0 0x0 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_StatusItem 1111,0 36x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 36x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 36x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 36x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 36x24 hidden=0 opacity=1 contents=-
+  CALayer SLMenuBarTextGroupLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarTextLayer 44,0 1396x24 hidden=0 opacity=1 contents=IOSurface 2792x48
+    CALayer SLMenuBarAppleLogoLayer 0,0 44x24 hidden=0 opacity=1 contents=IOSurface 88x48
+    CALayer SLMenuBarShadowLayer 0,0 1440x24 hidden=0 opacity=0.3 contents=IOSurface 2880x48
+MAK4MenuBar_Root_1ee5f2088_285f8001174b4b84 SLMenuBarOnScreenRootLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  MAK4MenuBar_Backdrop_1ee5f2088_285f8001174b4b84 SLMenuBarBackdropLayer 0,0 1440x24 hidden=1 opacity=0 contents=IOSurface 2880x48
+    CALayer SLMenuBarEnhancementLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer oxygen-menubar-panel 0,0 1440x24 hidden=0 opacity=1 contents=__NSCFType
+  CALayer SLMenuBarAXBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarFSBackstopLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer SLMenuBarSelectionPillContainer 6,0 1428x24 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_1 33,0 92x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 92x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 92x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 92x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 92x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarPill_2 0,0 0x0 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_StatusItem 1051,0 48x24 hidden=1 opacity=1 contents=-
+      CALayer - 0,0 48x24 hidden=0 opacity=1 contents=-
+        CALayer CUIMenuBarSelectionLayer 0,0 48x24 hidden=0 opacity=1 contents=-
+          CALayer Active 0,0 48x24 hidden=0 opacity=1 contents=-
+            CALayer brighten 0,0 48x24 hidden=0 opacity=1 contents=-
+  CALayer SLMenuBarTextGroupLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarTextLayer 44,0 1396x24 hidden=0 opacity=1 contents=IOSurface 2792x48
+    CALayer SLMenuBarAppleLogoLayer 0,0 44x24 hidden=0 opacity=1 contents=IOSurface 88x48
+    CALayer SLMenuBarShadowLayer 0,0 1440x24 hidden=0 opacity=0.3 contents=IOSurface 2880x48
+MAK4MenuBar_Root_1ee5f2088_285f8001174b4b84 SLMenuBarOnScreenRootLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  MAK4MenuBar_Backdrop_1ee5f2088_285f8001174b4b84 SLMenuBarBackdropLayer 0,0 1440x24 hidden=1 opacity=0 contents=IOSurface 2880x48
+    CALayer SLMenuBarEnhancementLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer oxygen-menubar-panel 0,0 1440x24 hidden=0 opacity=1 contents=__NSCFType
+  CALayer SLMenuBarAXBackstopLayer 0,0 1440x24 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarFSBackstopLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+  CALayer SLMenuBarSelectionPillContainer 0,0 1440x24 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_1 0,0 0x0 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_2 0,0 0x0 hidden=1 opacity=1 contents=-
+    CALayer SLMenuBarPill_StatusItem 0,0 0x0 hidden=1 opacity=1 contents=-
+  CALayer SLMenuBarTextGroupLayer 0,0 1440x24 hidden=0 opacity=1 contents=-
+    CALayer SLMenuBarTextLayer 44,0 1396x24 hidden=0 opacity=1 contents=IOSurface 2792x48
+    CALayer SLMenuBarAppleLogoLayer 0,0 44x24 hidden=0 opacity=1 contents=IOSurface 88x48
+    CALayer SLMenuBarShadowLayer 0,0 1440x24 hidden=0 opacity=0.3 contents=IOSurface 2880x48

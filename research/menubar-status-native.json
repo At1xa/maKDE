@@ -1,0 +1,34 @@
+{
+  "plain": {
+    "hosted": {
+      "hosted": true,
+      "hostHeight": 32,
+      "loaded": true,
+      "restored": false
+    },
+    "restored": {
+      "hosted": false,
+      "hostHeight": 24,
+      "loaded": true,
+      "restored": true
+    },
+    "idle_layouts_unchanged": true,
+    "inactive_commands_did_not_load": true
+  },
+  "sandbox": {
+    "hosted": {
+      "hosted": true,
+      "hostHeight": 32,
+      "loaded": true,
+      "restored": false
+    },
+    "restored": {
+      "hosted": false,
+      "hostHeight": 24,
+      "loaded": true,
+      "restored": true
+    },
+    "idle_layouts_unchanged": true,
+    "inactive_commands_did_not_load": true
+  }
+}

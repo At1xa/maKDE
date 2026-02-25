@@ -1,0 +1,147 @@
+#!/usr/bin/env python3
+"""Short-lived, peer-authenticated admin session. No saved passwords or sudoers edits."""
+import ctypes
+import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+STATE = ROOT / "research/local/admin-session.json"
+ALLOWED = {
+    str(ROOT / "src/menubar/inject.sh"),
+    str(ROOT / "build/mak4-inject"),
+    "/usr/bin/xcrun",
+    "/usr/bin/true",
+}
+
+
+def receive(connection):
+    def exact(size):
+        data = bytearray()
+        while len(data) < size:
+            chunk = connection.recv(size - len(data))
+            if not chunk:
+                raise EOFError("Admin session disconnected")
+            data.extend(chunk)
+        return data
+    length, = struct.unpack("!I", exact(4))
+    if length > 4 * 1024 * 1024:
+        raise ValueError("Admin message too large")
+    return json.loads(exact(length))
+
+
+def send(connection, message):
+    payload = json.dumps(message).encode()
+    connection.sendall(struct.pack("!I", len(payload)) + payload)
+
+
+def request(state, args):
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(180)
+        connection.connect(state["socket"])
+        send(connection, {"args": args})
+        return receive(connection)
+
+
+def serve(path, uid, duration):
+    # macOS kernel peer credentials; a pathname alone does not authorize a request.
+    libc = ctypes.CDLL(None, use_errno=True)
+    deadline = time.monotonic() + duration
+    with socket.socket(socket.AF_UNIX) as server:
+        server.bind(path)
+        os.chmod(path, 0o600)
+        os.chown(path, uid, -1)
+        server.listen(4)
+        try:
+            while time.monotonic() < deadline:
+                server.settimeout(min(600, max(0.1, deadline - time.monotonic())))
+                try:
+                    connection, _ = server.accept()
+                except socket.timeout:
+                    break  # Ten minutes idle, or end of pass: retire privilege.
+                with connection:
+                    connection.settimeout(180)
+                    peer_uid, peer_gid = ctypes.c_uint(), ctypes.c_uint()
+                    if libc.getpeereid(connection.fileno(), ctypes.byref(peer_uid), ctypes.byref(peer_gid)):
+                        continue
+                    if peer_uid.value != uid:
+                        continue
+                    try:
+                        args = receive(connection)["args"]
+                        if args == ["stop"]:
+                            send(connection, {"code": 0, "out": "Admin pass stopped.\n", "err": ""})
+                            break
+                        if args == ["status"]:
+                            send(connection, {"code": 0, "out": "Admin pass active.\n", "err": ""})
+                            continue
+                        if not isinstance(args, list) or not args or not all(isinstance(a, str) for a in args):
+                            raise ValueError("Expected command arguments")
+                        if args[0] not in ALLOWED:
+                            raise ValueError("Command is outside this pass's admin allowlist")
+                        result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True,
+                                                timeout=150, env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": "/var/root"})
+                        send(connection, {"code": result.returncode, "out": result.stdout, "err": result.stderr})
+                    except (KeyError, ValueError, OSError, subprocess.TimeoutExpired) as error:
+                        send(connection, {"code": 1, "out": "", "err": str(error) + "\n"})
+        finally:
+            Path(path).unlink(missing_ok=True)
+
+
+def main():
+    args = sys.argv[1:]
+    if args and args[0] == "serve":
+        serve(args[1], int(args[2]), int(args[3]))
+        return 0
+    if not args or args[0] not in ("start", "run", "status", "stop"):
+        sys.exit("usage: admin-pass start | run COMMAND ARGS... | status | stop")
+    if args[0] == "start":
+        if STATE.exists():
+            try:
+                old = json.loads(STATE.read_text())
+                if request(old, ["status"])["code"] == 0:
+                    print("Admin pass already active.")
+                    return 0
+            except (OSError, ValueError, EOFError):
+                pass
+        directory = tempfile.mkdtemp(prefix="mak4-admin.", dir="/private/tmp")
+        path = directory + "/socket"
+        log = directory + "/broker.log"
+        command = shlex.join(["/usr/bin/python3", str(Path(__file__).resolve()), "serve", path, str(os.getuid()), "3600"])
+        shell = command + " >" + shlex.quote(log) + " 2>&1 </dev/null &"
+        # One native password dialog starts the pass. Commands thereafter use the socket.
+        apple = 'on run argv\n do shell script (item 1 of argv) with administrator privileges\nend run'
+        subprocess.run(["/usr/bin/osascript", "-e", apple, shell], check=True)
+        for _ in range(100):
+            if Path(path).exists():
+                break
+            time.sleep(0.05)
+        else:
+            sys.exit("Admin broker failed: " + Path(log).read_text())
+        STATE.parent.mkdir(parents=True, exist_ok=True)
+        STATE.write_text(json.dumps({"socket": path, "directory": directory}))
+        STATE.chmod(0o600)
+        print("Admin pass active; expires after one hour or ten idle minutes.")
+        return 0
+    if not STATE.exists():
+        sys.exit("No admin pass. Run research/tools/admin-pass start once first.")
+    state = json.loads(STATE.read_text())
+    try:
+        result = request(state, args[1:] if args[0] == "run" else [args[0]])
+    except OSError:
+        sys.exit("Admin pass expired. Start a new pass explicitly; no automatic password retry.")
+    print(result["out"], end="")
+    print(result["err"], end="", file=sys.stderr)
+    if args[0] == "stop":
+        STATE.unlink(missing_ok=True)
+    return result["code"]
+
+
+if __name__ == "__main__":
+    sys.exit(main())

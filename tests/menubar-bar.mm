@@ -1,0 +1,374 @@
+#import <AppKit/AppKit.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include <dlfcn.h>
+#include <unistd.h>
+#include <chrono>
+#include <fstream>
+#include <iterator>
+#include <stdexcept>
+#include <string>
+using Call=const char *(*)(const char *,const char *);
+static unsigned actions,willSend,didSend;
+static NSMutableArray<NSString *> *opened;
+static void (^onOpen)(NSMenu *);
+static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
+@interface BarAction : NSObject<NSMenuDelegate>
+@property NSMapTable<NSMenu *,NSTimer *> *watchdogs;
+- (void)invoke:(id)sender;
+@end
+@implementation BarAction
+- (void)invoke:(id)sender{(void)sender;++actions;}
+- (void)menuWillOpen:(NSMenu *)menu{
+    [opened addObject:menu.title];
+    // Fail-safe so a broken cancel path cannot hang the test.
+    __weak NSMenu *weak=menu;
+    if(!self.watchdogs)self.watchdogs=[NSMapTable weakToStrongObjectsMapTable];
+    [[self.watchdogs objectForKey:menu] invalidate];
+    NSTimer *timer=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;[weak cancelTracking];}];
+    [self.watchdogs setObject:timer forKey:menu];[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+    if(onOpen)onOpen(menu);
+}
+- (void)menuDidClose:(NSMenu *)menu{[[self.watchdogs objectForKey:menu] invalidate];[self.watchdogs removeObjectForKey:menu];}
+@end
+static void after(unsigned ms,dispatch_block_t block){
+    NSTimer *timer=[NSTimer timerWithTimeInterval:ms/1000.0 repeats:NO block:^(NSTimer *ignored){(void)ignored;block();}];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+}
+static void pump(){CFRunLoopRunInMode(kCFRunLoopDefaultMode,0,true);}
+static void pumpUntil(bool (^done)(void)){
+    auto start=std::chrono::steady_clock::now();
+    while(!done() && std::chrono::steady_clock::now()-start<std::chrono::seconds(5))CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,true);
+    require(done(),"timed out waiting for run loop work");
+}
+static double since(std::chrono::steady_clock::time_point start){return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();}
+static NSPanel *panel(){
+    for(NSWindow *window in NSApp.windows)if([window.identifier isEqual:@"mak4.menu-preview"])return (NSPanel *)window;
+    return nil;
+}
+static NSUInteger panelCount(){NSUInteger count=0;for(NSWindow *window in NSApp.windows)if([window.identifier isEqual:@"mak4.menu-preview"])++count;return count;}
+static void invoke(NSView *view,NSUInteger index){((void(*)(id,SEL,NSUInteger))objc_msgSend)(view,sel_registerName("invoke:"),index);}
+static NSData *pixels(NSView *view,double scale){
+    size_t width=ceil(view.bounds.size.width*scale),height=ceil(view.bounds.size.height*scale);
+    CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    CGContextRef context=CGBitmapContextCreate(nullptr,width,height,8,width*4,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);require(context,"bitmap failed");CGContextScaleCTM(context,scale,scale);
+    NSGraphicsContext *old=NSGraphicsContext.currentContext;
+    NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+    [view drawRect:view.bounds];
+    NSGraphicsContext.currentContext=old;
+    NSData *data=[NSData dataWithBytes:CGBitmapContextGetData(context) length:width*height*4];CGContextRelease(context);return data;
+}
+static unsigned long counter(Call call,const char *name){
+    std::string reply=call("verify","");auto offset=reply.find(std::string(name)+"=");
+    require(offset!=std::string::npos,"missing counters");return std::stoul(reply.substr(offset+strlen(name)+1));
+}
+// Our pid's on-screen popup menu window, in Cocoa screen coordinates.
+static NSRect popupFrame(){
+    NSRect result=NSZeroRect;double primary=NSScreen.screens.firstObject.frame.size.height;
+    CFArrayRef list=CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,kCGNullWindowID);
+    for(NSDictionary *info in (__bridge NSArray *)list){
+        if([info[(id)kCGWindowOwnerPID] intValue]!=getpid() || [info[(id)kCGWindowLayer] intValue]!=kCGPopUpMenuWindowLevel)continue;
+        CGRect bounds;if(!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds],&bounds))continue;
+        result=NSMakeRect(bounds.origin.x,primary-bounds.origin.y-bounds.size.height,bounds.size.width,bounds.size.height);
+    }
+    if(list)CFRelease(list);
+    return result;
+}
+// Opens entry index, measures the popup while it tracks and returns its frame.
+static NSRect measure(NSView *view,NSUInteger index){
+    __block NSRect frame=NSZeroRect;
+    onOpen=^(NSMenu *menu){after(250,^{frame=popupFrame();[menu cancelTracking];});};
+    // AppKit finishes a cancelled popup's teardown on the next run-loop pass; reopening the same
+    // NSMenu before that leaves a session that ignores cancelTracking. Real opens arrive via events.
+    pump();invoke(view,index);onOpen=nil;
+    require(!NSIsEmptyRect(frame),"popup window not found on screen");
+    return frame;
+}
+// A copy of the dylib whose generated class names differ, standing in for a later build.
+static std::string variant(const char *path,const char *tag){
+    std::ifstream in(path,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
+    const std::string prefix="MAK4BarView_";unsigned patched=0;
+    for(size_t at=bytes.find(prefix);at!=std::string::npos;at=bytes.find(prefix,at+1))
+        if(at+prefix.size()+16<=bytes.size() && isxdigit((unsigned char)bytes[at+prefix.size()])){bytes.replace(at+prefix.size(),2,tag);++patched;}
+    require(patched>0,"dylib class names not found");
+    std::string out=std::string(NSTemporaryDirectory().UTF8String)+"mak4-bar-"+tag+"-"+std::to_string(getpid())+".dylib";
+    std::ofstream(out,std::ios::binary).write(bytes.data(),(std::streamsize)bytes.size());
+    require(system(("codesign --force --sign - '"+out+"' >/dev/null 2>&1").c_str())==0,"variant codesign failed");
+    return out;
+}
+static Call load(const std::string &path){
+    void *image=dlopen(path.c_str(),RTLD_NOW|RTLD_GLOBAL);require(image,dlerror());
+    Call call=(Call)dlsym(image,"mak4_menubar_bar_call");require(call,"entry missing");return call;
+}
+int main(int argc,char **argv){@autoreleasepool{try{
+    setvbuf(stdout,nullptr,_IONBF,0);
+    require(argc==2,"usage: menubar-bar-test DYLIB");[NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    opened=[NSMutableArray new];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuWillSendActionNotification object:nil queue:nil usingBlock:^(NSNotification *){++willSend;}];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidSendActionNotification object:nil queue:nil usingBlock:^(NSNotification *){++didSend;}];
+    NSMenu *main=[NSMenu new];main.autoenablesItems=NO;BarAction *target=[BarAction new];
+    NSMenuItem *app=[main addItemWithTitle:@"Application" action:nil keyEquivalent:@""];
+    app.submenu=[[NSMenu alloc] initWithTitle:@"Application"];app.submenu.delegate=target;
+    for(NSString *title in @[@"About",@"Settings…",@"Quit"])[app.submenu addItemWithTitle:title action:nil keyEquivalent:@""];
+    NSMenuItem *item=[main addItemWithTitle:@"File" action:@selector(invoke:) keyEquivalent:@"f"];item.target=target;
+    NSMenuItem *edit=[main addItemWithTitle:@"Edit" action:nil keyEquivalent:@""];
+    edit.submenu=[[NSMenu alloc] initWithTitle:@"Edit"];edit.submenu.delegate=target;
+    for(NSString *title in @[@"Undo",@"Redo",@"Cut",@"Copy",@"Paste"])[edit.submenu addItemWithTitle:title action:nil keyEquivalent:@""];
+    NSApp.mainMenu=main;
+    void *image=dlopen(argv[1],RTLD_NOW|RTLD_GLOBAL);require(image,dlerror());
+    Call call=(Call)dlsym(image,"mak4_menubar_bar_call");require(call,"entry missing");
+    // One worker keeps its response while another command is delivered on the main queue.
+    dispatch_group_t workers=dispatch_group_create();
+    dispatch_semaphore_t ready=dispatch_semaphore_create(0),release=dispatch_semaphore_create(0);
+    __block bool stable=false;
+    dispatch_group_async(workers,dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{@autoreleasepool{
+        const char *reply=call("verify","");std::string expected(reply);
+        dispatch_semaphore_signal(ready);dispatch_semaphore_wait(release,DISPATCH_TIME_FOREVER);
+        stable=std::string(reply)==expected;
+    }});
+    dispatch_group_async(workers,dispatch_get_global_queue(QOS_CLASS_DEFAULT,0),^{@autoreleasepool{
+        dispatch_semaphore_wait(ready,DISPATCH_TIME_FOREVER);
+        call("unknown","");dispatch_semaphore_signal(release);
+    }});
+    pumpUntil(^{return dispatch_group_wait(workers,DISPATCH_TIME_NOW)==0;});
+    require(stable,"another caller invalidated the response pointer");
+    NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+    auto setWith=[&](Call entry,NSDictionary *configuration){
+        NSData *data=[NSJSONSerialization dataWithJSONObject:configuration options:0 error:nil];
+        [data writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES];
+        require(!strncmp(entry("set",directory.UTF8String),"PASS:",5),"set failed");
+    };
+    auto set=[&](NSDictionary *configuration){setWith(call,configuration);};
+    auto post=[](NSString *name){[NSNotificationCenter.defaultCenter postNotificationName:name object:NSApp];};
+    const unsigned long screens=NSScreen.screens.count;
+
+    // Geometry and cached drawing.
+    set(@{@"edge":@"top",@"height":@40,@"fontSize":@16});
+    NSPanel *top=panel();require(top,"no panel");
+    require(top.frame.size.height==40 && fabs(NSMaxY(top.frame)-NSMaxY(top.screen.frame))<0.01,"top geometry wrong");
+    require(NSApp.mainMenu==main,"native menu model replaced");
+    require(counter(call,"observers")==6+screens,"unexpected observer count after set");
+    NSView *view=top.contentView;unsigned long builds=counter(call,"rebuilds");
+    require(view.trackingAreas.count==3,"expected one tracking area per entry");
+    NSData *before=pixels(view,1);for(unsigned i=0;i<100;i++)pixels(view,i%2+1);
+    require(counter(call,"rebuilds")==builds,"warm draws rebuild title cache");
+    require([before isEqual:pixels(view,1)],"warm rendering changed");
+
+    // Visibility follows the activation notifications, not NSApp.active.
+    post(NSApplicationDidBecomeActiveNotification);require(top.visible,"panel hidden after DidBecomeActive");
+    post(NSApplicationDidResignActiveNotification);require(!top.visible,"panel visible after DidResignActive");
+    post(NSApplicationDidBecomeActiveNotification);require(top.visible,"panel hidden after reactivation");
+
+    // Actions go through NSMenu so its action notifications fire.
+    invoke(view,1);
+    require(actions==1,"menu action did not reach original target");
+    require(willSend==1 && didSend==1,"NSMenu action notifications not posted");
+    item.enabled=NO;invoke(view,1);
+    require(actions==1 && didSend==1,"disabled menu action invoked");item.enabled=YES;
+
+    // Popup anchoring: top bar drops the menu below it, bottom bar lifts it above.
+    NSRect menu=measure(view,0);
+    printf("top: bar minY=%.1f menu maxY=%.1f x=%.1f/%.1f\n",NSMinY(top.frame),NSMaxY(menu),NSMinX(menu),NSMinX(top.frame)+8);
+    require(NSMaxY(menu)<=NSMinY(top.frame)+1 && NSMaxY(menu)>NSMinY(top.frame)-12,"top popup not anchored under bar");
+    require([opened.lastObject isEqual:@"Application"],"wrong menu opened");
+
+    // Accessibility: stable elements, live frames, nonblocking press, standard cancel.
+    NSArray *elements=view.accessibilityChildren;
+    require(elements.count==3,"accessibility items missing");
+    require([view.accessibilityChildren[2] isEqual:elements[2]] && view.accessibilityChildren[2]==elements[2],"accessibility elements not stable");
+    require([[elements[0] accessibilityRole] isEqual:NSAccessibilityMenuBarItemRole],"wrong accessibility role");
+    require([[elements[2] accessibilityLabel] isEqual:@"Edit"],"accessibility label differs from drawn title");
+    require([elements[2] accessibilityParent]==view,"accessibility parent wrong");
+    require([view accessibilityHitTest:NSMakePoint(NSMidX([elements[2] accessibilityFrame]),NSMidY([elements[2] accessibilityFrame]))]==elements[2],"accessibility hit test wrong");
+    NSRect frame=[elements[2] accessibilityFrame];NSPoint origin=top.frame.origin;
+    [top setFrameOrigin:NSMakePoint(origin.x+30,origin.y-20)];
+    NSRect moved=[elements[2] accessibilityFrame];
+    require(fabs(NSMinX(moved)-NSMinX(frame)-30)<0.01 && fabs(NSMinY(moved)-NSMinY(frame)+20)<0.01,"accessibility frame did not follow panel");
+    [top setFrameOrigin:origin];
+    NSUInteger count=opened.count;__block bool selected=false,cancelled=false;
+    onOpen=^(NSMenu *opening){(void)opening;after(150,^{selected=[elements[2] isAccessibilitySelected];cancelled=[elements[2] accessibilityPerformCancel];});};
+    auto start=std::chrono::steady_clock::now();
+    require([elements[2] accessibilityPerformPress],"AXPress refused");
+    double pressed=since(start);
+    require(pressed<0.05,"AXPress blocked");require(opened.count==count,"AXPress opened synchronously");
+    pumpUntil(^bool{return cancelled;});pump();onOpen=nil;
+    printf("AXPress returned in %.3f ms\n",pressed*1000);
+    require([opened.lastObject isEqual:@"Edit"] && selected,"AXPress did not open and select the menu");
+    require(![elements[2] isAccessibilitySelected],"item still selected after AXCancel");
+    require(![elements[2] accessibilityPerformCancel],"AXCancel succeeded with no open menu");
+    __block bool settled=false;
+    count=opened.count;
+    require([elements[2] accessibilityPerformPress] && [elements[2] accessibilityPerformCancel],"AXCancel did not withdraw a queued press");
+    after(100,^{settled=true;});pumpUntil(^bool{return settled;});
+    require(opened.count==count,"withdrawn AXPress still opened a menu");
+    onOpen=^(NSMenu *opening){after(100,^{[opening cancelTracking];});};
+    [opened removeAllObjects];settled=false;
+    require([elements[0] accessibilityPerformPress] && [elements[2] accessibilityPerformPress],"AXPress refused");
+    after(100,^{settled=true;});pumpUntil(^bool{return settled && opened.count>0;});pump();onOpen=nil;
+    require([opened isEqual:@[@"Edit"]],"superseded AXPress still opened");
+    item.enabled=NO;require(![elements[1] accessibilityPerformPress],"AXPress accepted for a disabled item");item.enabled=YES;
+
+    // A press on another item while a menu tracks switches menus in order.
+    [opened removeAllObjects];
+    onOpen=^(NSMenu *opening){
+        if([opening.title isEqual:@"Edit"])after(150,^{[elements[0] accessibilityPerformPress];});
+        else after(150,^{[opening cancelTracking];});
+    };
+    start=std::chrono::steady_clock::now();invoke(view,2);onOpen=nil;
+    require([opened isEqual:@[@"Edit",@"Application"]],"menu switch order wrong");
+    require(since(start)<2 && actions==1,"menu switch hung or fired an action");
+
+    // Actual keyboard events travel through the native tracker, not a direct test selector.
+    [opened removeAllObjects];unsigned long nativeKeys=counter(call,"keyEvents");
+    onOpen=^(NSMenu *opening){
+        if([opening.title isEqual:@"Edit"])after(80,^{
+            [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil characters:@"\uf703" charactersIgnoringModifiers:@"\uf703" isARepeat:NO keyCode:124] atStart:NO];
+        });
+        else after(80,^{[opening cancelTrackingWithoutAnimation];});
+    };
+    invoke(view,2);onOpen=nil;
+    require(counter(call,"keyEvents")>nativeKeys,"native keyboard hook was not used");
+    require([opened isEqual:@[@"Edit",@"Application"]],"native Right did not wrap to the next root menu");
+
+    [opened removeAllObjects];unsigned long nativeMouse=counter(call,"mouseEvents");
+    onOpen=^(NSMenu *opening){
+        if([opening.title isEqual:@"Edit"])after(80,^{
+            NSRect target=[elements[0] accessibilityFrame];
+            NSPoint local=[top convertPointFromScreen:NSMakePoint(NSMidX(target),NSMidY(target))];
+            [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:local modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:top.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0] atStart:NO];
+        });
+        else after(80,^{[opening cancelTrackingWithoutAnimation];});
+    };
+    invoke(view,2);onOpen=nil;
+    require(counter(call,"mouseEvents")>nativeMouse,"native mouse hook was not used");
+    require([opened isEqual:@[@"Edit",@"Application"]],"native pointer event did not switch root menus");
+
+    // Existing submenu tracking/cancel and model changes.
+    NSMenu *submenu=[[NSMenu alloc] initWithTitle:@"File"];
+    NSMenuItem *child=[submenu addItemWithTitle:@"Original submenu action" action:@selector(invoke:) keyEquivalent:@"x"];child.target=target;
+    item.submenu=submenu;
+    after(100,^{[submenu cancelTracking];});
+    invoke(view,1);
+    require(actions==1,"cancelled submenu performed action");
+    item.title=@"日本語 العربية 😀";pump();
+    require(![before isEqual:pixels(view,1)],"menu mutation did not redraw");
+    require(view.accessibilityChildren[2]==elements[2],"accessibility identity lost across rebuild");
+    require([[elements[1] accessibilityLabel] isEqual:@"日本語 العربية 😀"],"accessibility label not updated");
+    NSMenuItem *inserted=[[NSMenuItem alloc] initWithTitle:@"Inserted" action:nil keyEquivalent:@""];
+    [main insertItem:inserted atIndex:1];pump();
+    require(view.accessibilityChildren[3]==elements[2] && view.accessibilityChildren[2]==elements[1],"AX identity shifted to a different menu after insertion");
+    id removedElement=view.accessibilityChildren[1];[main removeItem:inserted];pump();
+    require(view.accessibilityChildren[2]==elements[2] && ![removedElement isAccessibilityEnabled],"AX deletion/reorder identity or removed state incorrect");
+    NSMenu *changed=[main copy];NSApp.mainMenu=changed;pump();
+    app=[changed itemAtIndex:0];item=[changed itemAtIndex:1];edit=[changed itemAtIndex:2];
+    for(NSMenuItem *root in changed.itemArray)root.submenu.delegate=target;
+    require(counter(call,"rebuilds")>builds,"mainMenu replacement not observed");
+
+    // Coalescing: many item notifications become one rebuild on the next run-loop turn.
+    for(unsigned i=0;i<50;i++)[changed addItemWithTitle:[NSString stringWithFormat:@"Extra %u",i] action:nil keyEquivalent:@""];
+    pump();unsigned long rebuilds=counter(call,"rebuilds"),lines=counter(call,"lines");
+    for(unsigned i=0;i<50;i++)[changed removeItemAtIndex:changed.numberOfItems-1];
+    for(unsigned i=0;i<50;i++)[changed addItemWithTitle:[NSString stringWithFormat:@"Again %u",i] action:nil keyEquivalent:@""];
+    require(counter(call,"rebuilds")==rebuilds,"rebuild ran synchronously per notification");
+    pump();
+    require(counter(call,"rebuilds")==rebuilds+1,"rebuilds not coalesced into one");
+    require(counter(call,"lines")==lines+53,"rebuild created unexpected lines");
+    require(view.accessibilityChildren.count==53 && view.trackingAreas.count==53,"rebuild not applied to view");
+    item.enabled=NO;pump();
+    require(counter(call,"rebuilds")==rebuilds+1,"state-only change rebuilt lines");item.enabled=YES;
+    for(unsigned i=0;i<50;i++)[changed removeItemAtIndex:changed.numberOfItems-1];
+    pump();
+
+    // Bottom bar: the menu opens above the bar without covering it.
+    set(@{@"edge":@"bottom",@"height":@24});
+    require(fabs(NSMinY(panel().frame)-NSMinY(panel().screen.frame))<0.01,"bottom geometry wrong");
+    post(NSApplicationDidBecomeActiveNotification);
+    puts("measure floating popup");
+    menu=measure(panel().contentView,0);
+    printf("bottom: bar maxY=%.1f menu minY=%.1f\n",NSMaxY(panel().frame),NSMinY(menu));
+    require(!NSIntersectsRect(NSInsetRect(menu,0,1),panel().frame),"bottom popup covers the bar");
+    require(NSMinY(menu)>=NSMaxY(panel().frame)-1 && NSMinY(menu)<NSMaxY(panel().frame)+12,"bottom popup not anchored above bar");
+
+    set(@{@"edge":@"floating",@"height":@56,@"x":@50,@"y":@80,@"width":@800});
+    require(panel().frame.size.width==800 && panel().frame.size.height==56,"floating geometry wrong");
+    require(fabs(NSMinX(panel().frame)-NSMinX(panel().screen.frame)-50)<0.01,"floating x wrong");
+    post(NSApplicationDidBecomeActiveNotification);
+    menu=measure(panel().contentView,0);
+    require(NSMinY(menu)>=NSMaxY(panel().frame)-1,"low floating popup covers the bar");
+    NSData *good=pixels(panel().contentView,2);
+    [@"{\"height\":\"bad\"}" writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    require(!strncmp(call("set",directory.UTF8String),"ERROR:",6),"invalid config accepted");
+    require([good isEqual:pixels(panel().contentView,2)],"invalid config changed active bar");
+
+    // Teardown while a popup tracks. The view is reached unretained so only the bar keeps it alive.
+    auto during=[&](dispatch_block_t change){
+        __weak NSWindow *window;__unsafe_unretained NSView *tracked;
+        @autoreleasepool{NSPanel *current=panel();window=current;tracked=current.contentView;}
+        onOpen=^(NSMenu *opening){(void)opening;after(150,change);};
+        pump();auto begin=std::chrono::steady_clock::now();invoke(tracked,0);onOpen=nil;
+        require(since(begin)<1.5,"popup not dismissed by teardown");
+        require(!window.visible,"tracked panel still visible");
+        @autoreleasepool{pump();}
+        require(!window || panel()!=window,"tracked panel still registered");
+    };
+    during(^{post(NSApplicationDidChangeScreenParametersNotification);});
+    require(panelCount()==screens && counter(call,"observers")==6+screens,"layout during tracking leaked panels or observers");
+    NSPanel *old=panel();NSView *oldView=old.contentView;
+    during(^{set(@{@"edge":@"top",@"height":@30});});
+    require(panelCount()==screens && panel().frame.size.height==30,"set during tracking did not install");
+    require(counter(call,"observers")==6+screens,"set during tracking leaked observers");
+    require(oldView.trackingAreas.count==0 && oldView.accessibilityChildren.count==0,"replaced view not detached");
+    old=nil;oldView=nil;
+    during(^{require(!strncmp(call("restore",""),"PASS:",5),"restore failed");});
+    require(!panel(),"preview windows remain after restore");require(NSApp.mainMenu==changed,"restore changed original menu");
+    require(counter(call,"observers")==0,"observers remain after restore");
+    rebuilds=counter(call,"rebuilds");
+    [changed addItemWithTitle:@"After" action:nil keyEquivalent:@""];NSApp.mainMenu=[changed copy];pump();
+    require(counter(call,"rebuilds")==rebuilds,"detached bar still rebuilds");
+    // A panel torn down mid-tracking is released. Every step runs in its own pool because main's
+    // pool never drains and its autoreleased NSApp.windows arrays would keep any panel alive.
+    auto released=[&](dispatch_block_t change){
+        __weak NSWindow *window;
+        @autoreleasepool{
+            set(@{@"edge":@"top"});window=panel();post(NSApplicationDidBecomeActiveNotification);
+            onOpen=^(NSMenu *opening){(void)opening;after(150,change);};
+            pump();invoke(panel().contentView,2);onOpen=nil;
+        }
+        @autoreleasepool{pump();require(!strncmp(call("restore",""),"PASS:",5),"restore failed");pump();}
+        return !window;
+    };
+    require(released(^{call("restore","");}),"panel restored during tracking not released");
+    require(released(^{set(@{@"edge":@"bottom"});}),"panel replaced during tracking not released");
+    require(!panel() && counter(call,"observers")==0,"release checks left the bar installed");
+
+    // Three builds: each set retires whichever build is live, not the first loaded image.
+    Call second=load(variant(argv[1],"vB")),third=load(variant(argv[1],"vC"));
+    set(@{@"edge":@"top"});
+    setWith(second,@{@"edge":@"top"});
+    require(counter(call,"panels")==0 && counter(call,"observers")==0,"first build not retired by second");
+    setWith(third,@{@"edge":@"top"});
+    require(counter(second,"panels")==0 && counter(second,"observers")==0,"second build not retired by third");
+    require(counter(third,"panels")==screens && panelCount()==screens,"third build panels missing");
+    require(strstr(class_getName([panel().contentView class]),"_vC")!=nullptr,"live panels are not the third build");
+    require(!strncmp(third("restore",""),"PASS:",5) && !panel(),"third build restore failed");
+    require(!objc_getAssociatedObject(NSApp,sel_registerName("mak4MenubarBarRetire")),"retire slot not cleared");
+    // Apple model comes from the real AppKit provider, rather than duplicated system actions.
+    Class provider=objc_getClass("NSMenuBarImpl");SEL appleSelector=sel_registerName("appleMenuItem");
+    NSMenuItem *apple=((id(*)(id,SEL))objc_msgSend)(provider,appleSelector);
+    pumpUntil(^bool{return apple.submenu!=nil;});
+    NSInteger nativeItems=NSApp.mainMenu.numberOfItems;
+    setWith(third,@{@"edge":@"top",@"appleMenu":@YES});pump();
+    [apple.submenu update];
+    printf("Apple model: app items=%lu/%lu Apple items=%lu\n",(unsigned long)NSApp.mainMenu.numberOfItems,(unsigned long)nativeItems,(unsigned long)apple.submenu.numberOfItems);
+    require(panel().contentView.accessibilityChildren.count==(NSUInteger)(nativeItems+1),"Apple menu missing from own bar");
+    // Prohibited background test processes have an empty Apple menu; real Finder supplied 22
+    // entries in the live on/status/off check. Here verify identity and model preservation.
+    require(NSApp.mainMenu.numberOfItems==nativeItems && apple.submenu!=nil,"Apple menu provider changed the app model");
+    require(!strncmp(third("restore",""),"PASS:",5) && !panel(),"Apple model restore failed");
+    [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+    puts("PASS: independent menu geometry, popup anchoring, visibility, NSMenu actions, accessibility press/cancel/withdraw/identity/frames, menu switching, coalesced rebuilds, teardown during tracking, three-build retire, invalid configuration, exact removal.");
+    return 0;
+}catch(const std::exception &error){fprintf(stderr,"FAIL: %s\n",error.what());return 1;}}}

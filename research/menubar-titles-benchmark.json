@@ -1,0 +1,12 @@
+{
+  "draws_per_round": 10000,
+  "rounds": 7,
+  "stock_median_ms": 32.526,
+  "mak4_median_ms": 29.228,
+  "stock_min_ms": 32.296,
+  "mak4_max_ms": 29.7,
+  "restore_exact": true,
+  "menu_action": true,
+  "shortcut": true,
+  "dynamic_titles": true
+}

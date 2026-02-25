@@ -6,5 +6,5 @@ namespace injection {
 void forget(pid_t pid);
 std::string run(pid_t pid, const std::string &path, const std::string &command = {},
                 const std::string &argument = {}, const std::string &token1 = {},
-                const std::string &token2 = {});
+                const std::string &token2 = {}, const std::string &entry = "mak4_buttons_call", bool existingOnly = false);
 }
