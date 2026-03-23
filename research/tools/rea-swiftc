@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""REA's process-identity helper compiler with a local CLT module-map overlay."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+root = Path(__file__).resolve().parents[2]
+swift = Path(subprocess.check_output(["/usr/bin/xcrun", "--find", "swiftc"], text=True).strip())
+maps = [swift.parent.parent / "include/swift" / name for name in ("module.modulemap", "bridging.modulemap")]
+flags = []
+if all(path.exists() and "module SwiftBridging" in path.read_text() for path in maps):
+    directory = root / "research/local/tools/rea-swiftc"
+    directory.mkdir(parents=True, exist_ok=True)
+    empty = directory / "empty.modulemap"
+    empty.write_text("// Duplicate auto-discovered SwiftBridging declaration omitted.\n")
+    overlay = directory / "overlay.json"
+    overlay.write_text(json.dumps({"version": 0, "case-sensitive": False, "roots": [
+        {"type": "file", "name": str(maps[0]), "external-contents": str(empty)}]}))
+    flags = ["-vfsoverlay", str(overlay)]
+os.execv("/usr/bin/xcrun", ["xcrun", "--sdk", "macosx", "swiftc", *flags, *sys.argv[1:]])

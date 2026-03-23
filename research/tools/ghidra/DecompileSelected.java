@@ -4,6 +4,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.TreeMap;
+import java.util.HashSet;
 import java.nio.file.Files;
 import ghidra.app.script.GhidraScript;
 import ghidra.app.decompiler.*;
@@ -12,7 +13,14 @@ import ghidra.program.model.symbol.*;
 public class DecompileSelected extends GhidraScript {
  public void run() throws Exception {
   String[] args=getScriptArgs();
-  if(args.length<2)throw new IllegalArgumentException("output-directory name-substring...");
+  if(args.length<2)throw new IllegalArgumentException("output-directory name-substring-or-0x-address...");
+  HashSet<Function> addressed=new HashSet<>();
+  for(int i=1;i<args.length;i++)if(args[i].matches("0x[0-9a-fA-F]+")){
+   Function function=currentProgram.getFunctionManager().getFunctionContaining(toAddr(args[i]));
+   if(function==null)throw new IllegalArgumentException("No analyzed function contains "+args[i]);
+   addressed.add(function);
+   println("SELECTED "+args[i]+" -> "+function.getEntryPoint());
+  }
   File directory=new File(args[0],currentProgram.getName());directory.mkdirs();
   File indexFile=new File(directory,"functions.tsv");
   TreeMap<String,String> records=new TreeMap<>();
@@ -22,7 +30,7 @@ public class DecompileSelected extends GhidraScript {
   DecompInterface decompiler=new DecompInterface();decompiler.openProgram(currentProgram);
   try {
    for(Function function:currentProgram.getFunctionManager().getFunctions(true)){
-    String name=function.getName(true);boolean selected=false;
+    String name=function.getName(true);boolean selected=addressed.contains(function);
     for(int i=1;i<args.length;i++)if(name.toLowerCase().contains(args[i].toLowerCase()))selected=true;
     if(!selected)continue;
     String file=function.getEntryPoint()+".c";

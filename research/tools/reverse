@@ -27,6 +27,25 @@ STANDALONE = {
 
 def image_uuid(path):
     data = path.read_bytes()
+    # Standalone Apple apps can be universal; the runtime and our Ghidra processor
+    # use the Apple-silicon slice, not the first (often x86_64) architecture.
+    if len(data) >= 8 and struct.unpack_from(">I", data)[0] in (0xCAFEBABE, 0xCAFEBABF):
+        magic, count = struct.unpack_from(">II", data)
+        layout = ">IIQQII" if magic == 0xCAFEBABF else ">IIIII"
+        size = struct.calcsize(layout)
+        if count > 100 or 8 + count * size > len(data):
+            raise RuntimeError("Malformed universal Mach-O architecture table")
+        slices = []
+        for index in range(count):
+            cpu, subtype, offset, length, *_ = struct.unpack_from(layout, data, 8 + index * size)
+            if offset + length > len(data):
+                raise RuntimeError("Malformed universal Mach-O slice")
+            if cpu == 0x0100000C:
+                slices.append((subtype & 0xFFFFFF, offset, length))
+        if not slices:
+            raise RuntimeError("Universal Mach-O has no Apple-silicon slice")
+        _, offset, length = next((entry for entry in slices if entry[0] == 2), slices[0])
+        data = data[offset:offset + length]
     if len(data) < 32 or struct.unpack_from("<I", data)[0] != 0xFEEDFACF:
         raise RuntimeError("Expected a thin 64-bit Mach-O for UUID validation")
     count = struct.unpack_from("<I", data, 16)[0]
@@ -190,9 +209,54 @@ def symbols(target, needles):
     print(output)
 
 
-def label(target, needles):
+def label_running(target, needles, pid):
+    if not pid or pid <= 0:
+        raise RuntimeError("Control Center runtime labeling needs an explicit --pid PID")
+    binary = LOCAL / "binaries" / target
+    expected = image_uuid(binary)
+    project = LOCAL / "projects"
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    if not any((project / (target + suffix)).exists() and
+               (project / (target + suffix)).read_text().strip() == digest
+               for suffix in (".ready", ".imported")):
+        raise RuntimeError("Import this binary before applying live runtime labels")
+    sources = [ROOT / name for name in ("research/tools/runtime-labels.mm", "research/tools/runtime-labeler.mm",
+               "src/inject/main.cpp", "src/inject/bootstrap.S", "src/inject/api.hpp", "src/inject/entitlements.plist")]
+    version = hashlib.sha256(b"".join(path.read_bytes() for path in sources)).hexdigest()[:16]
+    directory = LOCAL / "tools"
+    directory.mkdir(parents=True, exist_ok=True)
+    library, controller = directory / ("runtime-labels-" + version + ".dylib"), directory / ("runtime-labeler-" + version)
+    flags = ["clang++", "-arch", "arm64e", "-std=c++17", "-O2", "-Wall", "-Wextra", "-fobjc-arc"]
+    if not library.exists():
+        subprocess.run([*flags, "-dynamiclib", str(sources[0]), "-framework", "Foundation", "-o", str(library)], check=True)
+    if not controller.exists():
+        subprocess.run([*flags, "-DMAK4_INJECT_LIBRARY", *map(str, sources[1:4]),
+                        "-framework", "Foundation", "-o", str(controller)], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", str(sources[-1]), str(controller)], check=True)
+    records = []
+    for needle in needles or ["ControlCenterApp.StatusItem"]:
+        result = subprocess.run([str(controller), str(pid), str(library), needle, target],
+                                text=True, capture_output=True, timeout=30)
+        if result.returncode or not result.stdout.startswith("PASS:"):
+            raise RuntimeError(result.stdout + result.stderr)
+        if ("# " + target + " UUID " + expected) not in result.stdout:
+            raise RuntimeError("Running image differs from extracted binary; refusing live labels")
+        records.extend(line for line in result.stdout.splitlines()[1:] if line)
+    symbols = LOCAL / (target + "-runtime-methods.tsv")
+    symbols.write_text("\n".join(dict.fromkeys(records)) + "\n")
+    headless([project, target, "-process", target, "-noanalysis", "-max-cpu", "2",
+              "-scriptPath", SCRIPTS, "-preScript", "ImportObjC.java", symbols,
+              "-postScript", "DecompileSelected.java", LOCAL / "decompiled", *(needles or ["StatusItem"])],
+             LOCAL / (target + "-labels.log"))
+    print("Validated live runtime labels saved: " + str(symbols))
+
+
+def label(target, needles, pid=None):
+    if target == "ControlCenter":
+        label_running(target, needles, pid)
+        return
     if target != "AppKit":
-        raise RuntimeError("Runtime Objective-C labels currently target AppKit")
+        raise RuntimeError("Runtime Objective-C labels currently target AppKit and ControlCenter")
     subprocess.run(["make", "build/objc-symbols"], cwd=ROOT, check=True)
     symbols = LOCAL / "AppKit-runtime-methods.tsv"
     subprocess.run([str(ROOT / "build/objc-symbols"), str(symbols), "MenuBar", "StatusBar", "StatusItem", "MenuImpl", "MenuTracking", "NSMenu", "AppleMenu"], cwd=ROOT, check=True)
@@ -236,6 +300,7 @@ def main():
     parser.add_argument("target", nargs="?", choices=list(IMAGES)+list(STANDALONE))
     parser.add_argument("arguments", nargs="*")
     parser.add_argument("--analysis-seconds", type=int, default=300)
+    parser.add_argument("--pid", type=int, help="explicit running Control Center owner for runtime labeling")
     args = parser.parse_args()
     if args.command == "setup":
         setup()
@@ -250,7 +315,7 @@ def main():
             parser.error("analysis-seconds must be positive")
         analyze(args.target, args.arguments or ["MenuBar"], args.analysis_seconds, args.command == "decompile")
     elif args.command == "label":
-        label(args.target, args.arguments)
+        label(args.target, args.arguments, args.pid)
     elif args.command == "symbols":
         symbols(args.target, args.arguments)
     else:

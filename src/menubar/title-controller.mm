@@ -10,6 +10,7 @@
 #include <map>
 #include <stdexcept>
 #include <vector>
+#include "control-port.hpp"
 extern "C" char *sandbox_extension_issue_file(const char *, const char *, unsigned);
 namespace fs = std::filesystem;
 #ifndef MAK4_MENU_RUNTIME
@@ -45,9 +46,25 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
                 fs::path(recordedPath).filename().string().rfind(std::string(runtimeName)+"-",0) == 0 && fs::is_regular_file(recordedPath))
                 selected=recordedPath;
         }
-        // The worker uses RTLD_NOLOAD for off/status, so those never inject a new
-        // library just to report that an app still uses stock rendering.
-        auto reply = injection::run(pid, selected, command, command == "set" ? style : "", command == "set" || command=="inspect" ? extension : "", "", MAK4_MENU_ENTRY, command=="refresh");
+        std::string reply;
+        if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
+            if(command=="set" || command=="inspect"){
+                // Loading and the command are separate: a completed dlopen can
+                // register its endpoint even when worker-exit verification fails.
+                std::string loadError;
+                try { injection::run(pid,selected,"","",extension,"",""); }
+                catch(const std::exception &error){loadError=error.what();}
+                if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
+                    if(!loadError.empty())throw std::runtime_error(loadError);
+                    // Restricted owners can refuse a local message port. Keep the
+                    // existing native API path for them and for older runtimes.
+                    reply=injection::run(pid,selected,command,command=="set"?style:"",extension,"",MAK4_MENU_ENTRY);
+                }
+            }else{
+                // RTLD_NOLOAD never loads a library solely to report inactive state.
+                reply=injection::run(pid,selected,command,"","","",MAK4_MENU_ENTRY,command=="refresh");
+            }
+        }
         bool success=reply.rfind("PASS:", 0) == 0;
         if (success && (command == "set" || command == "verify")) {
             auto temporary=record+"."+std::to_string(getpid())+".tmp";

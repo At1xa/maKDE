@@ -6,7 +6,8 @@
 //   ControlCenter        sound, wifi, bluetooth, battery, nowplaying, controlcenter
 //   TextInputMenuAgent   keyboard
 // The state each icon shows is tracked here from the system's own events (CoreAudio
-// listeners, power-source notifications, a private CoreWLAN client, IOBluetooth
+// listeners, power-source notifications, a private CoreWLAN client and ControlCenter's
+// own Wi-Fi delegate callbacks, IOBluetooth
 // power and MediaRemote playback notifications), never by watching Apple's icon.
 // Apple's own rendering is switched off rather than covered. ControlCenter's items
 // are SwiftUI hosting views, which re-render from -layout: a replaced item's layout
@@ -17,6 +18,7 @@
 // with Oxygen's instead. Nothing polls; an event only touches a layer when the
 // icon actually changes.
 #include "../dock/port.hpp"
+#include "wifi-events.hpp"
 #include <Carbon/Carbon.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreText/CoreText.h>
@@ -240,7 +242,13 @@ id hostingView(id view, int depth = 0) {
   return nil;
 }
 bool attached(const Item &item) {
-  return item.overlay && item.host && msg(item.host, "window") == item.window &&
+  id window=item.host ? msg(item.host,"window") : nil;
+  id identifier=window && window!=item.window ? msg(window,"identifier") : nil;
+  // A replacement surface moves the intact host/overlay tree. Keep its original
+  // status owner, and do not detach the overlay merely because its window changed.
+  bool owned=window && item.window && (window==item.window ||
+      (identifier && CFEqual((CFTypeRef)identifier,CFSTR("mak4.status-preview"))));
+  return item.overlay && item.host && owned &&
          msg(item.overlay, "superview") == msg(item.host, "superview") &&
          (keepsView(Kind(&item - items)) ? glyphless.count(item.host) != 0
                                           : frozen.count(item.host) && msg<double>(item.host, "alphaValue") == 0);
@@ -325,9 +333,10 @@ void trackSound(bool start) {
 }
 
 // Battery: notify(3) posts only when the percentage, the power source or the
-// battery set changes. Plasma's battery names: the level in 10% steps, -charging on
+// battery set changes; one change often posts several, read once together. Plasma's battery names: the level in 10% steps, -charging on
 // AC power, battery-100-charged once full on AC.
 std::vector<int> batteryTokens;
+bool batteryQueued = false; // main thread only
 bool batteryPercentShown() {
   CFPreferencesAppSynchronize(CFSTR("com.apple.controlcenter"));
   auto value = CFPreferencesCopyValue(CFSTR("BatteryShowPercentage"), CFSTR("com.apple.controlcenter"),
@@ -369,49 +378,181 @@ void trackBattery(bool start) {
   // powerd's percentage key (IOKit's private kIOPSNotifyPercentChange), then the public ones.
   for (auto name : {"com.apple.system.powersources.percent", kIOPSNotifyPowerSource, kIOPSNotifyAttach}) {
     int token;
-    if (notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int) { updateBattery(); }) == NOTIFY_STATUS_OK)
+    if (notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int) {
+          if (batteryQueued) return;
+          batteryQueued = true;
+          dispatch_async(dispatch_get_main_queue(), ^{ batteryQueued = false; if (!batteryTokens.empty()) updateBattery(); });
+        }) == NOTIFY_STATUS_OK)
       batteryTokens.push_back(token);
   }
   updateBattery();
 }
 
 // Wi-Fi: mak4's own CoreWLAN client (ControlCenter's shared one keeps its delegate).
-// plasma-nm: NetworkManager's signal, 2 x (RSSI + 100) %, shown in quarters;
-// -disconnected when not joined, -off when the radio is off.
-id wifiClient = nil;
+// plasma-nm's quarters (wifi::level); -disconnected when not joined, -off when the
+// radio is off. Each monitoring session has its own delegate, which carries the
+// session number, so CoreWLAN callbacks still in flight from a stopped client are
+// recognised and dropped.
+id wifiClient = nil, wifiDelegateObject = nil;
 Class wifiDelegate = nil;
-std::atomic<int> wifiShown{-3}; // -2 off, -1 disconnected, else the quarter shown; read off the main thread
-int wifiLevel(long rssi) {
-  if (rssi >= 0) return -1;
-  int strength = std::clamp(int(2 * (rssi + 100)), 0, 100);
-  return strength < 13 ? 0 : strength < 38 ? 25 : strength < 63 ? 50 : strength < 88 ? 75 : 100;
-}
+Ivar wifiSessionIvar = nullptr;
+wifi::Channel wifiChannel;
+std::string wifiUnmonitored; // event types CoreWLAN refused to monitor, for list
+std::atomic<unsigned long> wifiQualityReports{0};
+std::atomic<long> wifiLastQualityRSSI{0};
+long wifiReadRSSI=0;
+uint32_t sessionOf(id delegate) { return *(uint32_t *)((char *)delegate + ivar_getOffset(wifiSessionIvar)); }
+bool currentSession(uint32_t session) { return wifiClient && session == wifiChannel.session(); }
 void showWifi(int level) {
-  wifiShown = level;
   show(Wifi, level == -2 ? "network-wireless-off" : level < 0 ? "network-wireless-disconnected"
              : "network-wireless-connected-" + std::string(level ? "" : "0") + std::to_string(level));
 }
+// A fresh read of the default interface: it supersedes any signal report waiting.
 void updateWifi() {
   if (!wifiClient) return;
   id interface = msg(wifiClient, "interface");
-  showWifi(interface && msg<bool>(interface, "powerOn") ? wifiLevel(msg<long>(interface, "rssiValue")) : -2);
+  id name = interface ? msg(interface, "interfaceName") : nil;
+  bool powered=interface && msg<bool>(interface, "powerOn");
+  wifiReadRSSI=interface ? msg<long>(interface, "rssiValue") : 0;
+  wifiChannel.follow(powered && wifiReadRSSI<0 && name ? msg<const char *>(name, "UTF8String") : "");
+  showWifi(powered ? wifi::level(wifiReadRSSI) : -2);
 }
-// CoreWLAN calls these on its own queue. Signal changes arrive every few seconds;
-// only a change of quarter reaches the main thread.
-void wifiQuality(id, SEL, id, long rssi, double) {
-  int level = wifiLevel(rssi);
-  if (level != wifiShown.load()) dispatch_async(dispatch_get_main_queue(), ^{ if (items[Wifi].on) showWifi(level); });
+// CoreWLAN calls these on its own queue. A burst of signal reports between two
+// main-queue turns reaches the main thread as its last one; show() then skips a
+// quarter that is already shown.
+void wifiQuality(id self, SEL, id name, long rssi, double) {
+  if(sessionOf(self)==wifiChannel.session()){
+    wifiLastQualityRSSI=rssi;
+    ++wifiQualityReports;
+  }
+  if (wifiChannel.post(sessionOf(self), name ? msg<const char *>(name, "UTF8String") : nullptr, wifi::level(rssi)))
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if (auto level = wifiChannel.take(); level && wifiClient && items[Wifi].on) showWifi(*level);
+    });
 }
-void wifiChanged(id, SEL, id) { dispatch_async(dispatch_get_main_queue(), ^{ updateWifi(); }); }
-void wifiInterrupted(id, SEL) { dispatch_async(dispatch_get_main_queue(), ^{ if (items[Wifi].on) { track(Wifi, false); track(Wifi, true); } }); }
+// Power, link, SSID and mode events, and ControlCenter's own (below), all ask for the same
+// fresh read: a burst from any mix of them is one updateWifi() on the main thread.
+std::atomic<uint32_t> wifiReadQueued{0}; // the session whose read is on the main queue
+void queueWifiRead(uint32_t session) {
+  if (!session || (session & 1) || session != wifiChannel.session()) return;
+  // A callback paused before restart must not replace a newer queued session.
+  uint32_t queued=wifiReadQueued;
+  do { if(queued==session || queued>session)return; }
+  while(!wifiReadQueued.compare_exchange_weak(queued,session));
+  dispatch_async(dispatch_get_main_queue(), ^{
+    uint32_t queued = session;
+    wifiReadQueued.compare_exchange_strong(queued, 0); // before reading: a later event queues its own
+    if (currentSession(session)) updateWifi();
+  });
+}
+void wifiChanged(id self, SEL, id) { queueWifiRead(sessionOf(self)); }
+void wifiInterrupted(id self, SEL) {
+  uint32_t session = sessionOf(self);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    if (currentSession(session) && items[Wifi].on) { track(Wifi, false); track(Wifi, true); }
+  });
+}
+// ControlCenter's own Wi-Fi client delegate also hears the system's Wi-Fi changes:
+// its UI state (two unsigned machine integers) and finished scans. While Wi-Fi is
+// tracked, those two callbacks are wrapped: Apple's implementation runs first,
+// unchanged, then one fresh updateWifi() read is queued on the main thread for each
+// batch. Nothing is polled, scanned or replaced; mak4's own CoreWLAN client above
+// stays as the fallback. A wrapper is installed only over a method the class itself
+// implements with exactly the expected encoding; anything else is skipped and
+// reported in list. If another hook has wrapped one since, it stays in that chain,
+// still forwarding, idle until the next session, and is never wrapped twice.
+const char *wifiNativeClass = "_TtC16ControlCenterAppP33_490C1B51F7237E5198021197DAA6045C18WiFiClientDelegate";
+static_assert(sizeof(unsigned long) == 8, "Q is a 64-bit unsigned integer");
+void wifiNativeUIState(id self, SEL cmd, unsigned long state, unsigned long previous);
+void wifiNativeScan(id self, SEL cmd, id results);
+struct NativeHook {
+  const char *selector, *types;
+  IMP hook;
+  Method method = nullptr;           // where the hook is installed (or still in another hook's chain)
+  std::atomic<IMP> original{nullptr}; // Apple's implementation; kept for callbacks in flight
+};
+NativeHook wifiNativeHooks[] = {{"didUpdateUIState:previous:", "v32@0:8Q16Q24", (IMP)wifiNativeUIState},
+                                {"didFindScanResults:", "v24@0:8@16", (IMP)wifiNativeScan}};
+std::atomic<uint32_t> wifiNativeSession{0}; // the Wi-Fi session hooked; 0 when idle
+std::atomic<unsigned long> wifiNativeReports{0};
+std::string wifiNative; // the hooks' state, for list
+void wifiNativeEvent(uint32_t session) {
+  if (!session || session != wifiNativeSession) return;
+  ++wifiNativeReports;
+  queueWifiRead(session);
+}
+void wifiNativeUIState(id self, SEL cmd, unsigned long state, unsigned long previous) {
+  uint32_t session = wifiNativeSession;
+  ((void (*)(id, SEL, unsigned long, unsigned long))wifiNativeHooks[0].original.load())(self, cmd, state, previous);
+  wifiNativeEvent(session);
+}
+void wifiNativeScan(id self, SEL cmd, id results) {
+  uint32_t session = wifiNativeSession;
+  ((void (*)(id, SEL, id))wifiNativeHooks[1].original.load())(self, cmd, results);
+  wifiNativeEvent(session);
+}
+Method ownMethod(Class c, SEL sel) { // not one inherited from a superclass
+  unsigned count = 0;
+  Method *methods = class_copyMethodList(c, &count), found = nullptr;
+  for (unsigned i = 0; i < count && !found; i++) if (method_getName(methods[i]) == sel) found = methods[i];
+  free(methods);
+  return found;
+}
+void unhookWifiNative() {
+  wifiNativeSession = 0;
+  for (auto &h : wifiNativeHooks)
+    if (h.method && method_getImplementation(h.method) == h.hook) {
+      method_setImplementation(h.method, h.original);
+      h.method = nullptr;
+    }
+}
+void hookWifiNative(const char *className, uint32_t session) {
+  unhookWifiNative();
+  wifiNative.clear();
+  Class c = objc_lookUpClass(className);
+  if (!c) { wifiNative = "skipped: ControlCenter's Wi-Fi delegate class not found"; return; }
+  std::string hooked, skipped;
+  auto note = [](std::string &list, const std::string &what) { list += (list.empty() ? "" : ", ") + what; };
+  Method methods[std::size(wifiNativeHooks)] = {};
+  for (size_t i = 0; i < std::size(wifiNativeHooks); i++) { // validate everything before changing anything
+    auto &h = wifiNativeHooks[i];
+    Method m = ownMethod(c, sel_registerName(h.selector));
+    const char *types = m ? method_getTypeEncoding(m) : nullptr;
+    if (!m) note(skipped, std::string(h.selector) + " not implemented");
+    else if (!types || strcmp(types, h.types)) note(skipped, std::string(h.selector) + " is " + (types ? types : "untyped"));
+    else if (h.method && h.method != m) note(skipped, std::string(h.selector) + " still wrapped elsewhere");
+    else methods[i] = m;
+  }
+  wifiNativeSession = session;
+  for (size_t i = 0; i < std::size(wifiNativeHooks); i++) {
+    auto &h = wifiNativeHooks[i];
+    if (!methods[i]) continue;
+    note(hooked, h.selector);
+    // Still in another hook's chain: forwarding again from now on (unless that hook
+    // has since put Apple's implementation back, which drops this one).
+    if (h.method && method_getImplementation(methods[i]) != h.original) continue;
+    h.original = method_getImplementation(methods[i]);
+    if (IMP before = method_setImplementation(methods[i], h.hook); before != h.original) h.original = before;
+    h.method = methods[i];
+  }
+  if (!hooked.empty()) wifiNative = "hooked " + hooked;
+  if (!skipped.empty()) wifiNative += (wifiNative.empty() ? "" : "; ") + std::string("skipped ") + skipped;
+}
 void trackWifi(bool start) {
+  unhookWifiNative();
+  wifiNative.clear();
+  wifiNativeReports = 0;
+  wifiChannel.stop();
   if (wifiClient) {
     msg<bool>(wifiClient, "stopMonitoringAllEventsAndReturnError:", (id *)nullptr);
     msg<void>(wifiClient, "setDelegate:", nil);
     msg<void>(wifiClient, "release");
     wifiClient = nil;
   }
-  wifiShown = -3;
+  // CoreWLAN holds its delegate weakly, so a callback in flight keeps this one alive.
+  if (wifiDelegateObject) { msg<void>(wifiDelegateObject, "release"); wifiDelegateObject = nil; }
+  wifiUnmonitored.clear();
+  wifiQualityReports=0;wifiLastQualityRSSI=0;wifiReadRSSI=0;
   if (!start) return;
   dlopen("/System/Library/Frameworks/CoreWLAN.framework/CoreWLAN", RTLD_NOW);
   need(objc_getClass("CWWiFiClient"), "CoreWLAN is not available");
@@ -419,18 +560,27 @@ void trackWifi(bool start) {
     char name[64];
     snprintf(name, sizeof name, "MAK4WiFiEvents_%lx", (unsigned long)(uintptr_t)&trackWifi);
     wifiDelegate = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
+    class_addIvar(wifiDelegate, "session", sizeof(uint32_t), 2, "I");
     class_addMethod(wifiDelegate, sel_registerName("linkQualityDidChangeForWiFiInterfaceWithName:rssi:transmitRate:"), (IMP)wifiQuality, "v@:@qd");
     for (auto s : {"powerStateDidChangeForWiFiInterfaceWithName:", "linkDidChangeForWiFiInterfaceWithName:", "ssidDidChangeForWiFiInterfaceWithName:", "modeDidChangeForWiFiInterfaceWithName:"})
       class_addMethod(wifiDelegate, sel_registerName(s), (IMP)wifiChanged, "v@:@");
     class_addMethod(wifiDelegate, sel_registerName("clientConnectionInterrupted"), (IMP)wifiInterrupted, "v@:");
     if (auto protocol = objc_getProtocol("CWEventDelegate")) class_addProtocol(wifiDelegate, protocol);
     objc_registerClassPair(wifiDelegate);
+    wifiSessionIvar = class_getInstanceVariable(wifiDelegate, "session");
   }
-  static id delegate = msg(msg((id)wifiDelegate, "alloc"), "init");
+  wifiDelegateObject = msg(msg((id)wifiDelegate, "alloc"), "init");
+  *(uint32_t *)((char *)wifiDelegateObject + ivar_getOffset(wifiSessionIvar)) = wifiChannel.start();
   wifiClient = msg(msg(cls("CWWiFiClient"), "alloc"), "init");
-  msg<void>(wifiClient, "setDelegate:", delegate);
+  msg<void>(wifiClient, "setDelegate:", wifiDelegateObject);
   // CWEventType: 1 power, 2 SSID, 5 link, 6 link quality, 7 mode
-  for (long type : {1L, 2L, 5L, 6L, 7L}) msg<bool>(wifiClient, "startMonitoringEventWithType:error:", type, (id *)nullptr);
+  for (auto [type, what] : {std::pair{1L, "power"}, {2L, "SSID"}, {5L, "link"}, {6L, "link quality"}, {7L, "mode"}}) {
+    id error = nil;
+    if (!msg<bool>(wifiClient, "startMonitoringEventWithType:error:", type, &error))
+      wifiUnmonitored += (wifiUnmonitored.empty() ? "" : ", ") + std::string(what) +
+                         (error ? " (error " + std::to_string(msg<long>(error, "code")) + ")" : "");
+  }
+  hookWifiNative(wifiNativeClass, wifiChannel.session()); // before the read: no event falls between
   updateWifi();
 }
 
@@ -746,7 +896,14 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   if (cmd == "set") {
     need(args.size() >= 2, "set needs the icon directory");
     auto kinds = selected(args, 2);
-    if (assets != args[1]) { clearIcons(); assets = args[1]; }
+    if (assets != args[1]) {
+      clearIcons(); assets = args[1];
+      // Composites and layer contents hold the old artwork until redrawn.
+      for (int k = 0; k < KindCount; k++) {
+        releaseComposite(Kind(k));
+        if (items[k].overlay) msg<void>(items[k].overlay, "setNeedsDisplay:", true);
+      }
+    }
     need(iconImage("go-up", true), "No Oxygen status icons in " + assets);
     if (controlCenter) observeWindows(true);
     for (auto k : kinds) turn(k, true);
@@ -765,6 +922,14 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
       else if (k == Keyboard) out << "label " << keyboardSource;
       else if (!attached(items[k])) out << "Oxygen once in the menu bar";
       else out << items[k].icon << (items[k].label.empty() ? "" : " " + items[k].label);
+      if (k == Wifi && items[k].on && !wifiUnmonitored.empty()) out << " (not monitored: " << wifiUnmonitored << ")";
+      if (k == Wifi && items[k].on) {
+        auto reports=wifiQualityReports.load();
+        out << " (read RSSI " << wifiReadRSSI << " dBm; quality reports " << reports;
+        if(reports)out << "; last report " << wifiLastQualityRSSI.load() << " dBm";
+        out << ")";
+        if (!wifiNative.empty()) out << " (native: " << wifiNative << "; events " << wifiNativeReports.load() << ")";
+      }
       out << "\n";
     }
     out << "Apple renders skipped: " << counts.skipped << ", Oxygen icon changes: " << counts.shown << "\n";

@@ -21,6 +21,8 @@ build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) $(LDLIBS) -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
+build/menubar-titles.dylib build/menubar-bar.dylib build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib build/menubar-titles build/menubar-bar build/menubar-status: src/menubar/control-port.hpp
+
 build/dock-tile.dylib: src/dock/tile.cpp src/dock/image.hpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
@@ -42,7 +44,7 @@ build/menubar.dylib: src/menubar/runtime.cpp src/dock/frame.hpp src/iconcache.hp
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
-build/menubar-icons.dylib: src/menubar/icons.cpp src/dock/port.hpp src/iconcache.hpp
+build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
@@ -97,11 +99,17 @@ build/sizing-test: tests/sizing.cpp src/appicon.cpp src/iconcache.hpp src/fit.hp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -o $@
 
+build/wifi-events-test: tests/wifi-events.cpp src/menubar/wifi-events.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $< -o $@
+
 build/dock-frame-test: tests/dock-frame.cpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -o $@
 
-test: all build/sizing-test build/dock-frame-test build/backup-test build/preview-test
+test: all build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/menubar-wifi-native-test
+	./build/wifi-events-test
+	./build/menubar-wifi-native-test
 	./build/backup-test
 	./build/sizing-test
 	./build/dock-frame-test
@@ -232,6 +240,34 @@ test-menubar-status: build/menubar-status.dylib build/menubar-status build/menub
 .PHONY: test-menubar-status-native
 test-menubar-status-native: build/menubar-status.dylib build/menubar-status
 	python3 tests/menubar-status-native.py
+
+build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/control-port.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework Foundation -o $@
+
+.PHONY: test-menubar-control-port
+test-menubar-control-port: build/menubar-control-port-test
+	python3 tests/menubar-control-port.py
+
+.PHONY: test-menubar-multi-owner
+test-menubar-multi-owner: build/menubar-status.dylib build/menubar-status
+	python3 tests/menubar-multi-owner.py
+
+build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+
+.PHONY: test-menubar-icon-host
+test-menubar-icon-host: build/menubar-icon-host-test
+	./build/menubar-icon-host-test
+
+build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+
+.PHONY: test-menubar-wifi-native
+test-menubar-wifi-native: build/menubar-wifi-native-test
+	./build/menubar-wifi-native-test
 
 build/menubar-titles-test: tests/menubar-titles.mm
 	@mkdir -p build

@@ -39,6 +39,12 @@ kill -0 "$pid"
 # A second dlopen succeeds and the target remains alive.
 "$ROOT/build/mak4-inject" "$pid" "$TMP/runtime.dylib"
 kill -0 "$pid"
+# Fast detached workers must keep their port identity until exit is checked, even
+# when their original borrowed pthread port name would already have been recycled.
+repeated=()
+for ((i=0;i<64;i++)); do repeated+=("$TMP/runtime.dylib"); done
+"$ROOT/build/mak4-inject" "$pid" "${repeated[@]}"
+kill -0 "$pid"
 # Multiple libraries and a dlopen failure exercise completion/error handling.
 cp "$TMP/runtime.dylib" "$TMP/second.dylib"
 "$ROOT/build/mak4-inject" "$pid" "$TMP/runtime.dylib" "$TMP/second.dylib"

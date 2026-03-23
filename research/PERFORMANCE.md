@@ -1,5 +1,60 @@
 # Native runtime cleanup and performance (2026-10-11)
 
+## Compatibility continuation (2026-10-17)
+
+Public and native Wi-Fi callbacks now share one coalesced fresh read. A new
+regression reproduced duplicate reads when a late old-session callback replaced
+a newer session's queued marker; session validation plus compare/exchange fixes
+that case. Real-thread tests and ThreadSanitizer pass. Battery notification bursts
+also share a queued read, and an assets-directory change invalidates rendered
+composites as well as decoded icons. The latest icon runtime is applied.
+
+Loaded menu runtimes now expose a main-loop CFMessagePort for explicit commands.
+This eliminates repeated loader workers once the endpoint exists, including in
+the tested sandbox owner and live Control Center. First-load worker-exit
+verification can still fail and retain mappings; the endpoint does not repair
+that underlying loader lifecycle issue. No uncertain command is silently replayed.
+Input, drawing and menu tracking do not use this control channel.
+
+Fitting status slots preserve WindowServer's native cross-owner spacing rather
+than packing every owner's windows together. A regression with two interleaved
+signed AppKit owners fails before the fix and passes afterward without overlaps.
+Compressed bars still fall back to local packing (`packedGroups`); global
+cross-owner compression remains unfinished. New status items are adopted from
+occlusion, move and resize notifications, with an installation-generation guard and no
+polling. Real AppKit tests check adoption, removal and unchanged idle layouts.
+
+The native Control Center module uses a scoped public window-setter wrapper for
+vertical bounds. REA, Java and helper model processes are research tools; none
+is required by the rendering path. These checks establish specific correctness
+and idle-work properties, **not complete replacement performance parity**.
+Whole-bar input latency, CPU/GPU/memory/wakeups and native reservation remain
+promotion gates. Earlier entries below describe the implementation at that time.
+
+## Signal and surface follow-up (2026-10-17)
+
+Wi-Fi signal handoff now schedules one main-queue drain for a pending burst and
+uses its newest report. It avoids the former stale middle-state result when
+reports return to the displayed level before the queue runs. Unchanged icons
+still skip image updates. No polling timer was added. Session/interface
+invalidation and power-state precedence are tested, including concurrent
+delivery with ThreadSanitizer. This proves queue correctness, not RF-to-screen
+latency: zero actual quality callbacks were observed in the live capture.
+The tracker now also wraps the native delegate's existing UI-state and scan-result
+callbacks, forwarding first and coalescing fresh RSSI reads. Exact runtime ABI
+checks and restoration tests pass, including ThreadSanitizer and a callback
+already in flight during restart. Both hooks passed the live encoding checks.
+No extra scan, polling timer or private UI proxy client was added. End-to-end
+signal latency and CPU impact remain unmeasured.
+
+Narrow floating status surfaces clamp the native right inset to the remaining
+width after fitting the hosted owner group. Lifecycle tests (21 checks), icon
+overlay migration and signed ordinary/sandboxed owner loading pass. The
+disposable SwiftUI probe also retains model updates and anchored popovers
+through movement/restoration. These are functional checks; no new native versus
+replacement performance benchmark was performed. Ghidra/REA analysis costs are
+development-only and do not run in the menu-bar rendering path.
+
 ## Menu surface follow-up (2026-10-12)
 
 The independent preview caches one CoreText model shared across all displays,
@@ -28,6 +83,11 @@ Signed ordinary and sandboxed disposable status owners also passed native
 injection, unchanged idle layout counts and restoration. Results are in
 `menubar-status-native.json`; lifecycle evidence is in
 `evidence/menu-replacement/status-preview.log`.
+Native injector worker-exit checking now retains a thread right through the
+check, avoiding recycled borrowed port names, and releases it afterward. A
+64-load disposable-child stress check plus signed ordinary/sandboxed owner
+integrations pass. This is a resource-lifecycle fix; no end-to-end latency
+improvement is claimed from those tests.
 
 The older named-app/LLDB button loader, sandbox-token helper and Finder button
 launch-time load have been removed. A one-time release of previously named

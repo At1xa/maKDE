@@ -1,6 +1,7 @@
 // Native Apple-silicon loader. Never suspends or modifies existing threads.
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <mach/mig_errors.h>
 #include <mach/arm/thread_status.h>
 #include <mach-o/dyld_images.h>
 #include <dlfcn.h>
@@ -100,7 +101,9 @@ static std::string load(task_t task, const std::string &path, const std::string 
         request.open = symbol("dlopen"); request.path = data + pathOffset;
         request.detach = symbol("pthread_detach"); request.self = symbol("pthread_self");
         request.lookup = symbol("dlsym"); request.close = symbol("dlclose");
-        request.machThread = symbol("pthread_mach_thread_np");
+        // pthread_mach_thread_np returns a borrowed name that can disappear/recycle
+        // before the controller checks exit. An owned right keeps that identity stable.
+        request.machThread = symbol("mach_thread_self");
         request.command = command.empty() ? 0 : data + commandOffset;
         request.argument = data + argOffset; request.entry = data + entryOffset;
         request.consume = (token1.empty() && token2.empty()) ? 0 : symbol("sandbox_extension_consume");
@@ -150,7 +153,7 @@ static std::string load(task_t task, const std::string &path, const std::string 
                 thread_basic_info_data_t info{};
                 mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
                 kr = thread_info(worker, THREAD_BASIC_INFO, (thread_info_t)&info, &count);
-                if (kr == KERN_INVALID_ARGUMENT || kr == KERN_TERMINATED || kr == MACH_SEND_INVALID_DEST || kr == MACH_RCV_PORT_DIED || (kr == KERN_SUCCESS && info.run_state == TH_STATE_HALTED)) { safe = true; break; }
+                if (kr == KERN_INVALID_ARGUMENT || kr == KERN_TERMINATED || kr == MACH_SEND_INVALID_DEST || kr == MACH_RCV_PORT_DIED || kr == MIG_SERVER_DIED || (kr == KERN_SUCCESS && info.run_state == TH_STATE_HALTED)) { safe = true; break; }
                 if (kr != KERN_SUCCESS) break;
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
             }
@@ -161,6 +164,7 @@ static std::string load(task_t task, const std::string &path, const std::string 
             safe = kr == KERN_INVALID_NAME || (kr == KERN_SUCCESS && (portType & MACH_PORT_TYPE_DEAD_NAME));
         }
         if (!safe) throw std::runtime_error("could not confirm loader worker exit (Mach " + std::to_string(kr) + ", port " + std::to_string(request.workerPort) + "); retained its mappings");
+        if (request.workerPort) mach_port_deallocate(task, request.workerPort);
         if (request.workerError) throw std::runtime_error("native worker failed at stage " + std::to_string(request.workerError));
         if (!request.handle) throw std::runtime_error("runtime unavailable: " + path);
         read(task, data + offsetof(Request, reply), request.reply, sizeof(request.reply));

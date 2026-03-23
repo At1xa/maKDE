@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstring>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 #ifndef MAK4_STATUS_CLASS
@@ -41,7 +42,7 @@
 @public
     NSWindow *original;
     NSView *root, *placeholder;
-    NSButton *button;
+    NSButton *button; // nil for a custom view, which handles its own events
     // Weak: the app owns its item, and releasing it must still remove it while hosted.
     __weak NSStatusItem *item;
     Class buttonClass, proxy;
@@ -66,7 +67,22 @@ NSColor *background;
 CGFloat height;
 bool installed, layoutPending, laying;
 unsigned long generation;
-unsigned long layouts, presents, unsupported, skipped, observing, keptClasses;
+unsigned long layouts, presents, unsupported, drags, skipped, observing, keptClasses, customs;
+bool hostCustom; // bar.json customViews: also rehost item.view owners (SwiftUI system items)
+unsigned long packedGroups; // narrow/unknown native slots that require local compaction
+id dragMonitor;  // app-local; exists only while a custom view is hosted
+// The custom item whose Cmd-press in its host started a native drag. Its view never saw that
+// press, so the rest of the gesture goes where it goes natively, to the native window.
+__weak MAK4_STATUS_ENTRY *draggingEntry;
+// The custom item whose host took the last ordinary left press, until a module popup is placed
+// for it or another press happens.
+__weak MAK4_STATUS_ENTRY *pressedEntry;
+NSMapTable<NSWindow *,MAK4_STATUS_ENTRY *> *modules; // weak popup window -> weak entry it is bounded for
+// The native requested top and source root's screen y before bounding. Retaining
+// these lets restore undo our vertical placement without guessing a Swift ABI.
+NSMapTable<NSWindow *,NSValue *> *moduleAnchors;
+unsigned long bounded;
+const char *moduleState="off";
 // A popup runs a nested loop that services the main queue, so restore/set can arrive while it
 // tracks. Hosts released meanwhile stay alive until the popup and its event dispatch return.
 struct Popup {
@@ -108,6 +124,13 @@ id getter(id object,const char *name){
     if(!method || strcmp(method_getTypeEncoding(method),"@16@0:8"))return nil;
     return ((id(*)(id,SEL))objc_msgSend)(object,selector);
 }
+// The same for a private BOOL getter; unverified reads as unknown.
+std::optional<bool> flag(id object,const char *name){
+    if(!object)return std::nullopt;
+    SEL selector=sel_registerName(name);Method method=class_getInstanceMethod(object_getClass(object),selector);
+    if(!method || strcmp(method_getTypeEncoding(method),"B16@0:8"))return std::nullopt;
+    return ((BOOL(*)(id,SEL))objc_msgSend)(object,selector);
+}
 NSColor *color(NSArray *values, NSColor *fallback){
     if(![values isKindOfClass:NSArray.class] || values.count!=3)return fallback;
     for(id value in values)if(![value isKindOfClass:NSNumber.class] || [value doubleValue]<0 || [value doubleValue]>1)return fallback;
@@ -115,6 +138,19 @@ NSColor *color(NSArray *values, NSColor *fallback){
 }
 void scheduleLayout();
 void unhost(MAK4_STATUS_ENTRY *entry);
+void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown);
+// Popovers anchored to a hosted item are child windows of its host. On restore, move the open
+// ones with the root so they stay attached and open, as when a native status window moves.
+// (Hosting the other way needs nothing: AppKit itself closes a popover whose view leaves its
+// window, so resurrecting that window would leave one the popover no longer manages.)
+void carry(NSWindow *from,NSWindow *to,NSPoint before,NSPoint after){
+    for(NSWindow *child in from.childWindows){
+        if(!child.visible)continue;
+        [from removeChildWindow:child];
+        [child setFrameOrigin:NSMakePoint(NSMinX(child.frame)+after.x-before.x,NSMinY(child.frame)+after.y-before.y)];
+        [to addChildWindow:child ordered:NSWindowAbove];
+    }
+}
 
 MAK4_STATUS_ENTRY *hosted(id button){
     for(MAK4_STATUS_ENTRY *entry in entries)if(entry->button==button && button && [button window]==entry->host)return entry;
@@ -159,10 +195,48 @@ bool present(MAK4_STATUS_ENTRY *entry){
     }
     return true;
 }
+// Cmd-drag reordering is the native window's own: -[NSStatusBarWindow sendEvent:] takes a
+// left press with Command and none of these, starts the item's drag and has WindowServer drag
+// that window under the cursor (verified disassembly, macOS 14.5). Anything else goes to super.
+const NSEventModifierFlags dragExcluded=NSEventModifierFlagShift|NSEventModifierFlagControl|NSEventModifierFlagOption|
+    NSEventModifierFlagNumericPad|NSEventModifierFlagHelp|NSEventModifierFlagFunction;
+bool dragGesture(NSEvent *event){
+    return event.type==NSEventTypeLeftMouseDown && (event.modifierFlags & NSEventModifierFlagCommand) && !(event.modifierFlags & dragExcluded);
+}
+enum class Drag {started, refused, click};
+// Hands a Cmd-press in a host to the native status window. WindowServer follows the real cursor,
+// and a cursor outside the native bar counts as dragged out of it, which removes items that allow
+// removal; so this is only done while the press is inside the native window's vertical span (a
+// host over the native bar). Elsewhere the press is refused, as before.
+// A host mouse event at the same point of the item in its native window, where the placeholder
+// stands for the root.
+NSEvent *retarget(MAK4_STATUS_ENTRY *entry,NSEvent *event){
+    NSView *root=entry->root,*placeholder=entry->placeholder;
+    NSPoint point=[root convertPoint:event.locationInWindow fromView:nil];
+    if(root.isFlipped!=placeholder.isFlipped)point.y=NSHeight(root.bounds)-point.y;
+    return [NSEvent mouseEventWithType:event.type location:[placeholder convertPoint:point toView:nil] modifierFlags:event.modifierFlags
+        timestamp:event.timestamp windowNumber:entry->original.windowNumber context:nil eventNumber:event.eventNumber clickCount:event.clickCount pressure:event.pressure];
+}
+Drag nativeDrag(MAK4_STATUS_ENTRY *entry,NSEvent *event){
+    NSStatusItem *item=entry->item;
+    auto dragging=flag(item,"_isDragging");
+    if(!item || !dragging || *dragging)return Drag::refused;
+    nativeFrames({entry});
+    NSPoint cursor=[event.window convertPointToScreen:event.locationInWindow];
+    if(NSIsEmptyRect(entry->native) || cursor.y<NSMinY(entry->native) || cursor.y>NSMaxY(entry->native))return Drag::refused;
+    [entry->original sendEvent:retarget(entry,event)];
+    // Not draggable (its behavior or kind): native passed the press to its content, here the
+    // empty placeholder, so the host handles it as the ordinary click it is natively.
+    if(!flag(item,"_isDragging").value_or(false))return Drag::click;
+    ++drags;return Drag::started;
+}
 void proxyMouseDown(id self,SEL selector,NSEvent *event){
     if(MAK4_STATUS_ENTRY *entry=hosted(self)){
-        // Cmd-drag reordering assumes an NSStatusBarWindow; unsupported while rehosted.
-        if(event.modifierFlags & NSEventModifierFlagCommand){++unsupported;return;}
+        if(dragGesture(event))switch(nativeDrag(entry,event)){
+            case Drag::started:return;
+            case Drag::refused:++unsupported;return;
+            case Drag::click:break;
+        }
         if(present(entry))return;
     }
     forward(self,selector,event);
@@ -218,6 +292,119 @@ NSStatusItem *nativeItem(NSWindow *window,NSButton **button,bool repair){
 #pragma clang diagnostic pop
     *button=candidate;return item;
 }
+// A custom-view item (item.view, such as Control Center's SwiftUI items) inside the native root.
+// The whole root moves, so overlays added next to the view inside it travel with it.
+NSStatusItem *customItem(NSWindow *window){
+    Class rootClass=objc_getClass("NSStatusBarContentView");
+    NSView *root=window.contentView;
+    if(!rootClass || !root || object_getClass(root)!=rootClass)return nil;
+    NSStatusItem *item=getter(window,"statusItem");
+    if(![item isKindOfClass:NSStatusItem.class])return nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSView *candidate=item.view;
+#pragma clang diagnostic pop
+    return candidate && candidate!=root && [candidate isDescendantOf:root]?item:nil;
+}
+// Cmd-drag of a custom view goes to its native window like a button's (nativeDrag). Only events
+// in our own hosts are consumed; everything else passes through unchanged.
+void watchDrags(){
+    if(dragMonitor)return;
+    dragMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *event){
+        if(!event.window)return event;
+        if(MAK4_STATUS_ENTRY *entry=draggingEntry;entry && event.window==entry->host && event.type!=NSEventTypeLeftMouseDown){
+            // The native drag completes on this release (measured: dropping it leaves the drag on).
+            if(event.type==NSEventTypeLeftMouseUp)draggingEntry=nil;
+            return retarget(entry,event);
+        }
+        if(event.type!=NSEventTypeLeftMouseDown)return event;
+        pressedEntry=nil;
+        for(MAK4_STATUS_ENTRY *entry in entries)if(!entry->button && entry->host==event.window){
+            if(dragGesture(event))switch(nativeDrag(entry,event)){
+                case Drag::started:draggingEntry=entry;return nil;
+                case Drag::refused:++unsupported;return nil;
+                case Drag::click:break;
+            }
+            pressedEntry=entry;return event;
+        }
+        return event;
+    }];
+}
+// Control Center opens a custom item's module popup (ControlCenterApp.ModuleWindow) below the
+// item's window through the public -[NSWindow setFrameTopLeftPoint:] (REA + live probe, macOS
+// 14.5). Below a bottom or floating host that point leaves most of the popup off screen, so for a
+// popup placed right after a press in a custom host is bounded to the screen. Native placement
+// inside the ten-point shadow margin, size and content stay unchanged.
+const char *const moduleClassName="ControlCenterApp.ModuleWindow";
+const char *const topLeftEncoding="v32@0:8{CGPoint=dd}16";
+// Kept after restore: a wrapper installed later on top of ours may still call through it.
+struct {
+    Class type=Nil;
+    IMP original=nullptr; // the class's own implementation we replaced; null when we added ours
+    bool added=false;     // an added method cannot be removed; ours then stays and forwards
+    bool hooked=false;    // our wrapper is in the class's chain
+} moduleHook;
+NSPoint boundModule(NSWindow *window,NSPoint point){
+    // The coordinator places the popup's top at the item's window; anything else is not ours.
+    auto anchored=[&](MAK4_STATUS_ENTRY *entry){
+        NSWindow *host=entry?entry->host:nil;
+        return host && host.visible && [entries containsObject:entry] && point.y>=NSMinY(host.frame)-8 && point.y<=NSMaxY(host.frame);
+    };
+    MAK4_STATUS_ENTRY *entry=pressedEntry;
+    if(anchored(entry)){pressedEntry=nil;[modules setObject:entry forKey:window];}
+    else {entry=[modules objectForKey:window];if(!anchored(entry))return point;}
+    NSWindow *host=entry->host;
+    NSRect source=[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
+    [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
+    NSRect screen=(host.screen ?: NSScreen.mainScreen).frame;
+    CGFloat height=NSHeight(window.frame),width=NSWidth(window.frame);
+    NSPoint requested=point;
+    // Native module frames include shadows: the combined panel normally overhangs
+    // the display by ten points. Keep that margin, but not an off-screen module.
+    if(width<=NSWidth(screen)+20)
+        point.x=std::max(NSMinX(screen)-10,std::min(point.x,NSMaxX(screen)+10-width));
+    // Below the screen: above the host when the whole popup fits there, else clamped inside.
+    if(point.y-height<NSMinY(screen) && NSMaxY(host.frame)+height<=NSMaxY(screen))point.y=NSMaxY(host.frame)+height;
+    else point.y=std::min(NSMaxY(screen),std::max(point.y,NSMinY(screen)+height));
+    if(!NSEqualPoints(point,requested))++bounded;
+    return point;
+}
+void moduleSetTopLeft(NSWindow *self,SEL selector,NSPoint point){
+    // Read before calling out, so a restore during the call cannot change what this call runs.
+    IMP next=moduleHook.original ?: class_getMethodImplementation(class_getSuperclass(moduleHook.type),selector);
+    if(installed && modules)point=boundModule(self,point);
+    ((void(*)(id,SEL,NSPoint))next)(self,selector,point);
+}
+// Hooks only the named class, and only when its method is NSWindow's public setter with the
+// expected encoding. Never changes an object's class. Unavailable leaves native behavior.
+bool hookModules(){
+    if(moduleHook.hooked)return true;
+    SEL selector=@selector(setFrameTopLeftPoint:);
+    Class type=objc_getClass(moduleClassName);
+    Method base=class_getInstanceMethod(NSWindow.class,selector),method=type?class_getInstanceMethod(type,selector):nullptr;
+    if(!type || !base || !method || ![type isSubclassOfClass:NSWindow.class] || (moduleHook.type && moduleHook.type!=type) ||
+        strcmp(method_getTypeEncoding(base),topLeftEncoding) || strcmp(method_getTypeEncoding(method),topLeftEncoding))return false;
+    moduleHook.type=type;
+    if(method==class_getInstanceMethod(class_getSuperclass(type),selector)){
+        if(!class_addMethod(type,selector,(IMP)moduleSetTopLeft,topLeftEncoding))return false;
+        moduleHook.added=true;
+    }else {
+        // Its own implementation (or another build's wrapper): wrap it, restored on restore.
+        moduleHook.original=method_getImplementation(method);
+        method_setImplementation(method,(IMP)moduleSetTopLeft);
+    }
+    moduleHook.hooked=true;
+    return true;
+}
+void unhookModules(){
+    pressedEntry=nil;modules=nil;moduleAnchors=nil;
+    if(!moduleHook.hooked || moduleHook.added)return;
+    // Someone wrapped ours meanwhile: stay in their chain, inactive and forwarding.
+    Method method=class_getInstanceMethod(moduleHook.type,@selector(setFrameTopLeftPoint:));
+    if(method_getImplementation(method)!=(IMP)moduleSetTopLeft)return;
+    method_setImplementation(method,moduleHook.original);
+    moduleHook.hooked=false;
+}
 // Bounded, read-only inventory for reverse engineering custom owners. Do not read titles,
 // accessibility values or app content, and never move a view just to inspect it.
 NSDictionary *viewTree(NSView *view,unsigned depth,unsigned &remaining){
@@ -240,7 +427,7 @@ std::string inventory(){
         NSButton *button=nil;NSStatusItem *item=getter(window,"statusItem");
         bool standard=nativeItem(window,&button,false)!=nil;
         NSView *root=window.contentView;
-        for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window){root=entry->root;standard=true;item=entry->item;}
+        for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window){root=entry->root;standard=entry->button!=nil;item=entry->item;}
         unsigned remaining=128;
         NSMutableDictionary *record=[@{@"windowClass":NSStringFromClass(object_getClass(window)),
             @"visible":@(window.visible),@"standard":@(standard),@"viewTree":viewTree(root,0,remaining)} mutableCopy];
@@ -277,11 +464,12 @@ void watch(MAK4_STATUS_ENTRY *entry,NSString *name,id object,void (^callback)(vo
 void host(NSWindow *window){
     NSButton *button=nil;NSStatusItem *item=nativeItem(window,&button,true);
     Class proxy=item?proxyFor(object_getClass(button)):nil;
-    if(!proxy){++skipped;return;}
+    if(!item && hostCustom)item=customItem(window);
+    if(!proxy && (button || !item)){++skipped;return;}
     MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];
     NSView *root=window.contentView;
     entry->original=window;entry->root=root;entry->button=button;entry->item=item;
-    entry->buttonClass=object_getClass(button);entry->proxy=proxy;
+    entry->buttonClass=button?object_getClass(button):Nil;entry->proxy=proxy;
     entry->savedFrame=root.frame;entry->savedMask=root.autoresizingMask;entry->savedPosts=root.postsFrameChangedNotifications;
     entry->observers=[NSMutableArray new];entry->native=NSZeroRect;
     NSRect frame=NSMakeRect(0,0,root.frame.size.width,height);
@@ -300,7 +488,8 @@ void host(NSWindow *window){
     // pass, which grows the window and relies on autoresizing to widen the root.
     root.autoresizingMask=NSViewWidthSizable|NSViewMinYMargin|NSViewMaxYMargin;
     root.postsFrameChangedNotifications=YES;
-    object_setClass(button,proxy);
+    if(button)object_setClass(button,proxy);
+    else {++customs;watchDrags();}
     [entries addObject:entry];
     // Item length changes resize the root in place; window moves come from WindowServer. Frame
     // changes made by layout itself are already final.
@@ -311,11 +500,25 @@ void host(NSWindow *window){
     __weak MAK4_STATUS_ENTRY *weak=entry;
     watch(entry,NSWindowWillCloseNotification,window,^{if(MAK4_STATUS_ENTRY *strong=weak)unhost(strong);});
 }
+// Windows host() turned down this installation, so occlusion events do not retry them; weak.
+NSHashTable<NSWindow *> *rejected;
+unsigned long autoAdopted;
+// One window, from an event: hosts it if it is an unknown, visible, supported status window.
+void adoptWindow(NSWindow *window){
+    static Class windowClass=objc_getClass("NSStatusBarWindow");
+    // A removed item's window is closed and ordered out before its last occlusion event.
+    if(!windowClass || ![window isKindOfClass:windowClass] || !window.visible || [rejected containsObject:window])return;
+    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window)return;
+    NSUInteger count=entries.count;
+    host(window);
+    if(entries.count==count)[rejected addObject:window];
+    else {++autoAdopted;scheduleLayout();}
+}
 // Only this process's own native status windows; never a global window scan.
 void adopt(){
     Class windowClass=objc_getClass("NSStatusBarWindow");
     if(!windowClass)return;
-    skipped=0;
+    skipped=0;[rejected removeAllObjects];
     for(NSWindow *window in NSApp.windows){
         // A removed item's window is closed but can stay listed while something retains it.
         if(![window isKindOfClass:windowClass] || !window.visible)continue;
@@ -329,11 +532,17 @@ void unhost(MAK4_STATUS_ENTRY *entry){
     for(id token in entry->observers)[NSNotificationCenter.defaultCenter removeObserver:token];
     observing-=entry->observers.count;entry->observers=nil;
     // Someone else (KVO) subclassed the proxy: keep its isa, the proxy forwards when unhosted.
-    if(object_getClass(entry->button)==entry->proxy)object_setClass(entry->button,entry->buttonClass);
+    if(!entry->button){
+        if(!--customs && dragMonitor){[NSEvent removeMonitor:dragMonitor];dragMonitor=nil;draggingEntry=nil;pressedEntry=nil;}
+    }else if(object_getClass(entry->button)==entry->proxy)object_setClass(entry->button,entry->buttonClass);
     else ++keptClasses;
     NSView *root=entry->root;
     root.postsFrameChangedNotifications=entry->savedPosts;
     root.autoresizingMask=entry->savedMask;
+    NSPanel *panel=entry->host;entry->host=nil;
+    // Popovers anchored to the item are children of the host; they would stay behind.
+    bool children=panel.childWindows.count;
+    NSPoint hostedOrigin=[panel convertRectToScreen:[root convertRect:root.bounds toView:nil]].origin;
     if(root.superview==entry->container){
         NSSize size=root.frame.size;
         entry->original.contentView=root;
@@ -341,7 +550,25 @@ void unhost(MAK4_STATUS_ENTRY *entry){
         NSRect frame=NSMakeRect(entry->savedFrame.origin.x,entry->savedFrame.origin.y,size.width,entry->savedFrame.size.height);
         if(!NSEqualRects(root.frame,frame))root.frame=frame;
     }
-    NSPanel *panel=entry->host;entry->host=nil;
+    NSMutableArray<NSWindow *> *openModules=[NSMutableArray new];
+    for(NSWindow *window in modules.keyEnumerator)
+        if(window.visible && [modules objectForKey:window]==entry)[openModules addObject:window];
+    if(children || openModules.count){
+        // NSWindow.frame of a status window can be stale; ask WindowServer once.
+        nativeFrames({entry});
+        NSRect native=NSIsEmptyRect(entry->native)?entry->original.frame:entry->native;
+        carry(panel,entry->original,hostedOrigin,NSMakePoint(NSMinX(native)+NSMinX(root.frame),NSMinY(native)+NSMinY(root.frame)));
+        for(NSWindow *window in openModules){
+            NSValue *value=[moduleAnchors objectForKey:window];
+            [modules removeObjectForKey:window];[moduleAnchors removeObjectForKey:window];
+            if(!value)continue;
+            NSPoint anchor=value.pointValue;
+            // Horizontal native clamping and shadow overhang stay as placed by
+            // the coordinator. Only reverse our vertical source displacement.
+            CGFloat top=anchor.x+NSMinY(native)+NSMinY(root.frame)-anchor.y;
+            [window setFrameTopLeftPoint:NSMakePoint(NSMinX(window.frame),top)];
+        }
+    }
     if(tracking.depth){
         if(!tracking.closing)tracking.closing=[NSMutableArray new];
         [tracking.closing addObject:panel];
@@ -390,7 +617,7 @@ void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown){
 void layout(){
     layoutPending=false;
     if(!installed)return;
-    ++layouts;laying=true;
+    ++layouts;laying=true;packedGroups=0;
     std::vector<MAK4_STATUS_ENTRY *> shown;
     for(MAK4_STATUS_ENTRY *entry in [entries copy]){
         NSStatusItem *item=entry->item;
@@ -413,9 +640,27 @@ void layout(){
         auto &list=group.second;
         std::stable_sort(list.begin(),list.end(),[](MAK4_STATUS_ENTRY *a,MAK4_STATUS_ENTRY *b){return NSMaxX(a->native)>NSMaxX(b->native);});
         CGFloat inset=NSIsEmptyRect(list.front()->native)?0:std::max(0.0,(double)(NSMaxX(screen.frame)-NSMaxX(list.front()->native)));
+        // A narrow floating surface may not have room for the native bar's empty
+        // slots. Preserve the inset only while this owner's items still fit.
+        CGFloat occupied=0;
+        for(MAK4_STATUS_ENTRY *entry:list)occupied+=entry->root.frame.size.width;
+        inset=std::min(inset,std::max(0.0,(double)(bar.size.width-occupied)));
         CGFloat x=NSMaxX(bar)-inset;
+        // Preserve each WindowServer slot, including gaps belonging to another
+        // owner. Packing this process's items together overlaps interleaved owners.
+        // Small floating bars retain local compaction when native slots do not fit;
+        // that fallback is reported, because cross-owner compaction needs a broker.
+        bool slots=true;
+        CGFloat shift=NSMaxX(bar)-NSMaxX(screen.frame),previous=NSMaxX(bar);
         for(MAK4_STATUS_ENTRY *entry:list){
-            NSView *root=entry->root;NSSize size=root.frame.size;x-=size.width;
+            CGFloat right=NSMaxX(entry->native)+shift,left=right-entry->root.frame.size.width;
+            if(NSIsEmptyRect(entry->native) || left<NSMinX(bar)-0.5 || right>previous+0.5)slots=false;
+            previous=left;
+        }
+        if(!slots)++packedGroups;
+        for(MAK4_STATUS_ENTRY *entry:list){
+            NSView *root=entry->root;NSSize size=root.frame.size;
+            if(slots)x=NSMaxX(entry->native)+shift-size.width;else x-=size.width;
             NSRect frame=NSMakeRect(x,NSMinY(bar),size.width,height);
             if(!NSEqualRects(entry->host.frame,frame))[entry->host setFrame:frame display:NO];
             NSRect inner=NSMakeRect(0,round((height-size.height)/2),size.width,size.height);
@@ -444,7 +689,8 @@ void restore(){
     for(NSArray *pair in observers)[pair[0] removeObserver:pair[1]];
     observing-=observers.count;observers=nil;
     for(MAK4_STATUS_ENTRY *entry in [entries copy])unhost(entry);
-    entries=nil;configuration=nil;background=nil;skipped=0;
+    entries=nil;rejected=nil;configuration=nil;background=nil;skipped=0;hostCustom=false;
+    unhookModules();moduleState="off";
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -454,10 +700,34 @@ void observe(NSNotificationCenter *center,NSString *name){
     }];
     [observers addObject:@[center,token]];++observing;
 }
+// New items arrive as public window events, verified on Darwin 23 for a new NSStatusBarWindow:
+// DidResize while AppKit creates and sizes it, then DidChangeOcclusionState and DidMove from the
+// run loop once WindowServer places it. Occlusion alone misses a window placed fully covered.
+// NSWindowDidUpdateNotification also arrives, but after every event for every window. Unrelated
+// windows cost one class check; adoption waits for the run loop, outside AppKit's item setup.
+void observeNewItems(){
+    unsigned long installation=generation;
+    static Class windowClass=objc_getClass("NSStatusBarWindow");
+    if(!windowClass)return;
+    for(NSString *name in @[NSWindowDidChangeOcclusionStateNotification,NSWindowDidMoveNotification,NSWindowDidResizeNotification]){
+        id token=[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note){
+            NSWindow *window=note.object;
+            if(!installed || installation!=generation || ![window isKindOfClass:windowClass] || [rejected containsObject:window])return;
+            for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window)return;
+            __weak NSWindow *weak=window;
+            CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
+                if(installed && installation==generation)if(NSWindow *strong=weak)adoptWindow(strong);
+            });
+            CFRunLoopWakeUp(CFRunLoopGetMain());
+        }];
+        [observers addObject:@[NSNotificationCenter.defaultCenter,token]];++observing;
+    }
+}
 std::string status(){
-    return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+
-        ", skipped="+std::to_string(skipped)+", layouts="+std::to_string(layouts)+", presents="+std::to_string(presents)+
-        ", unsupported="+std::to_string(unsupported)+", keptClasses="+std::to_string(keptClasses)+", observers="+std::to_string(observing)+".\n";
+    return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+", custom="+std::to_string(customs)+
+        ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presents="+std::to_string(presents)+
+        ", unsupported="+std::to_string(unsupported)+", drags="+std::to_string(drags)+", keptClasses="+std::to_string(keptClasses)+
+        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", observers="+std::to_string(observing)+".\n";
 }
 }
 extern "C" const char *mak4_menubar_status_call(const char *command,const char *directory){
@@ -482,6 +752,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             for(NSString *key in @[@"height",@"x",@"y",@"width"])
                 if(parsed[key] && (![parsed[key] isKindOfClass:NSNumber.class] || !std::isfinite([parsed[key] doubleValue]))){*response="ERROR: invalid bar geometry.\n";return;}
             if(parsed[@"edge"] && ![@[@"top",@"bottom",@"floating"] containsObject:parsed[@"edge"]]){*response="ERROR: invalid edge.\n";return;}
+            if(parsed[@"customViews"] && parsed[@"customViews"]!=(id)kCFBooleanTrue && parsed[@"customViews"]!=(id)kCFBooleanFalse){*response="ERROR: customViews must be a boolean.\n";return;}
             // Retire whichever build is live through the shared slot; dlsym only finds the first
             // loaded image, which still covers builds that predate the slot.
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
@@ -498,10 +769,17 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             height=parsed[@"height"]?[parsed[@"height"] doubleValue]:32;
             height=std::max(24.0,std::min(96.0,(double)height));
             background=color(parsed[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
+            hostCustom=[parsed[@"customViews"] boolValue];
+            if(hostCustom && hookModules()){
+                moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];
+                moduleAnchors=[NSMapTable weakToStrongObjectsMapTable];
+            }
+            else if(hostCustom)moduleState="unavailable";
             installed=true;
             objc_setAssociatedObject(NSApp,retireKey(),retireBlock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             observe(NSNotificationCenter.defaultCenter,NSApplicationDidChangeScreenParametersNotification);
             observe(NSWorkspace.sharedWorkspace.notificationCenter,NSWorkspaceActiveSpaceDidChangeNotification);
+            rejected=[NSHashTable weakObjectsHashTable];observeNewItems();
             adopt();layout();
         }
         if(!strcmp(command,"verify") || !strcmp(command,"set"))*response=status();
@@ -510,3 +788,5 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);
     return response->c_str();
 }
+#define MAK4_MENU_CONTROL_CALL mak4_menubar_status_call
+#include "control-port.hpp"

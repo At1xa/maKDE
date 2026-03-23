@@ -308,8 +308,14 @@ property listeners (default output, volume, mute), powerd's notify(3) keys (perc
 power source), a private CoreWLAN client (power, link, signal), IOBluetooth power and
 connection notifications, and MediaRemote's playing notification. Nothing polls. An
 event costs a property read and a compare; a layer is touched only when the icon
-actually changes (a Wi-Fi signal change only leaves CoreWLAN's queue when it crosses a
-quarter). macOS's own work for a replaced icon is switched off rather than drawn
+actually changes. Wi-Fi reports coalesce into the newest pending level before a
+main-thread drain, including bursts that return to the displayed level. `list`
+reports the last direct RSSI read, callback count and monitoring errors; a zero
+callback count does not establish live signal tracking. On supported Control
+Center builds, verified native UI-state and scan-result callbacks also trigger
+coalesced reads; their original behavior is forwarded and restored on off.
+`make test-menubar-wifi-native` checks that lifecycle without touching live apps.
+macOS's own work for a replaced icon is switched off rather than drawn
 over. ControlCenter's items are SwiftUI hosting views that re-render from `-layout`;
 for a replaced item that layout is skipped, so SwiftUI no longer re-evaluates or
 redraws it (measured on the Sound item over 40 volume changes: 57 layouts, 16.3 ms
@@ -381,15 +387,19 @@ The default is a 32-point bar at the bottom of each display.
 This is a separate panel with cached CoreText lines, event-driven menu updates
 and direct access to the app's original menu models and actions. The shared
 native controller handles loading, sandbox extensions and restoring across
-builds. It keeps the native bar available while the replacement is developed.
+builds. Loaded menu runtimes accept subsequent configuration commands through
+their main-loop message port, avoiding another injected worker for each command.
+It keeps the native bar available while the replacement is developed.
 Native mouse and arrow-key events switch root menus without polling; standard
 accessibility press/cancel also work. Status items, native screen reservation
 and complete performance parity remain unfinished. It is outside the
 standard runtime feature set. `make test-menubar-bar` exercises layout, menu
 mutations, original actions, submenu tracking, accessibility and removal.
 
-The reproducible Ghidra/OpenCode workflow and the current local project paths
-are documented in [`research/HANDOFF.md`](research/HANDOFF.md).
+The reproducible Ghidra/REA workflow, Claude/OpenCode helpers and local project
+paths are documented in [`research/HANDOFF.md`](research/HANDOFF.md).
+`research/tools/rea` runs the pinned REA checkout locally; its MCP mode needs no
+agent restart or global registration. See [`research/REA.md`](research/REA.md).
 
 ### Status item surfaces (preview)
 
@@ -404,18 +414,35 @@ Use an explicit running app name or `--pid PID`. This preview moves standard
 AppKit status buttons owned by that app into themed panels using the same JSON
 position and background. It preserves native menu models and button actions,
 centers the original 24-point content inside a 24–96-point panel, and restores
-the original views on `off`. Width changes trigger coalesced layout work; new
-items require `refresh`. There is no idle polling.
+the original views on `off`. Width changes trigger coalesced layout work, and
+new items are adopted from native window visibility events. `refresh` explicitly
+rescans an owner. There is no idle polling.
 
-Custom views are skipped, including the current Control Center SwiftUI items
-and Caffeine's legacy item. `hosted=0` means no items moved. Cmd-drag reordering
-is currently refused on rehosted buttons. The original top-bar placeholders
+Custom views (`item.view`, such as Control Center's SwiftUI items and
+Caffeine's legacy item) are skipped by default. `"customViews": true` in
+`config/menubar.json` also moves them: the whole native root moves, so the view
+keeps handling its own clicks, its popovers anchor to the panel, and a popover
+open during `off` moves back with the item. `custom=N` in the reply counts them.
+Control Center's native module popup has also been tested at top, bottom and
+floating positions. A scoped public window-setter hook flips or bounds its
+placement while preserving native content, size and the measured ten-point shadow
+margin. `hosted=0` means no items moved. Native Cmd-drag starts when the host
+overlaps the native bar; it is refused elsewhere because native WindowServer
+dragging would treat the cursor as removing the item. The original top-bar placeholders
 and screen reservation remain, so this is not yet a complete replacement.
 `inspect` reports native view classes without moving them; its bounded JSON
 explicitly reports omitted windows. `make test-menubar-status` checks native
 actions, popup anchors, dynamic widths, tracking teardown and exact restoration.
 `make test-menubar-status-native` verifies live loading and restoration in
 signed ordinary and sandboxed disposable owners.
+`make test-menubar-multi-owner` verifies native interleaving with two real owners.
+Fitting native slots retain their cross-owner spacing; `packedGroups` reports
+local compaction when slots cannot fit. Shared ordering on compressed bars is
+still unfinished. For an opt-in real Control Center check, run
+`research/tools/controlcenter-check PID NEW_OUTPUT_DIRECTORY`; it opens the
+native module without changing settings and restores the previous configuration.
+Recorded checks and remaining compatibility gaps are in
+[`research/controlcenter-compatibility-2026-10-17.json`](research/controlcenter-compatibility-2026-10-17.json).
 
 ## Dock, Finder and menu bar features
 

@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""Opt-in live geometry checks; opens Control Center without toggling settings.
+
+Run with an explicit Control Center PID and a fresh output directory. Native
+status roots and the previous configuration are restored even on a failed check.
+The independent status preview must be off before starting.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import time
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("pid", type=int)
+parser.add_argument("output", type=Path)
+parser.add_argument("--module", default="BentoBox", help="native status module to open (default: BentoBox)")
+parser.add_argument("--expect-no-popup", action="store_true", help="check an inactive module which opens no native popup")
+args = parser.parse_args()
+root = Path(__file__).resolve().parents[2]
+out = args.output.resolve()
+out.mkdir(parents=True, exist_ok=False)
+probe = root / "research/tools/controlcenter-probe"
+
+
+def run(command):
+    result = subprocess.run(list(map(str, command)), capture_output=True, text=True, timeout=40)
+    if result.returncode:
+        raise RuntimeError(result.stdout + result.stderr)
+    return result.stdout
+
+
+def inspect(name):
+    data = json.loads(run([probe, args.pid, "inspect"]))
+    (out / (name + ".json")).write_text(json.dumps(data, indent=2))
+    return data
+
+
+def action(command):
+    run([probe, args.pid, command] + ([args.module] if command == "click" else []))
+    time.sleep(.7)
+
+
+def rect(value):
+    return tuple(float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", value))
+
+
+def popup(data):
+    matches = [w for w in data["windows"] if "ControlCenterApp.ModuleWindow" in w["class"]]
+    assert len(matches) == 1, matches
+    return rect(matches[0]["frame"])
+
+
+def no_popup(data):
+    return not any("ControlCenterApp.ModuleWindow" in w["class"] for w in data["windows"])
+
+
+stock = inspect("stock")
+assert stock["items"] and all(i["nativeID"] == i["hostID"] for i in stock["items"]), "Turn the status preview off first"
+assert not any("ControlCenterApp.ModuleWindow" in w["class"] for w in stock["windows"]), "Dismiss Control Center before starting"
+state = Path(os.environ.get("TMPDIR", tempfile.gettempdir())) / "mak4/menu-status/bar.json"
+saved = state.read_bytes() if state.exists() else None
+results = {}
+with tempfile.TemporaryDirectory(prefix="mak4-controlcenter-check-") as directory:
+    home = Path(directory)
+    (home / "build").mkdir()
+    (home / "config").mkdir()
+    (home / "build/menubar-status.dylib").symlink_to(root / "build/menubar-status.dylib")
+
+    def command(verb):
+        result = run([root / "build/menubar-status", home, verb, "--pid", args.pid])
+        with (out / "commands.log").open("a") as log:
+            log.write(verb + ": " + result)
+        return result
+
+    try:
+        action("click")
+        stock_open = inspect("stock-open")
+        if args.expect_no_popup:
+            assert no_popup(stock_open), "native module unexpectedly opens a popup"
+            original = None
+        else:
+            original = popup(stock_open)
+        action("dismiss")
+        for edge in ("floating", "bottom", "top"):
+            config = {"edge": edge, "x": 100, "y": 400, "width": 1200, "height": 40, "customViews": True}
+            (home / "config/menubar.json").write_text(json.dumps(config))
+            assert "moduleHook=on" in command("on"), "native module placement hook unavailable"
+            time.sleep(.3)
+            hosted = inspect(edge + "-hosted")
+            assert all(i["nativeID"] != i["hostID"] for i in hosted["items"]), hosted["items"]
+            action("click")
+            opened = inspect(edge + "-open")
+            if args.expect_no_popup:
+                assert no_popup(opened), "hosted inactive module unexpectedly opens a popup"
+                command("off")
+                time.sleep(.5)
+                restored = inspect(edge + "-restored-open")
+                assert all(i["nativeID"] == i["hostID"] for i in restored["items"]), "native roots not restored"
+                results[edge] = {"inactive_native_module": True, "native_roots_restored": True}
+                action("dismiss")
+                continue
+            x, y, w, h = popup(opened)
+            assert (w, h) == original[2:], "native popup content size changed"
+            # Preserve the measured native ten-point horizontal shadow margin.
+            assert any(y >= sy - 1 and y + h <= sy + sh + 1 and x >= sx-10.5 and x+w <= sx+sw+10.5
+                       for sx, sy, sw, sh in map(rect, opened["screens"])), (edge, (x, y, w, h))
+            # Restore while the native module is still open, exercising its own lifecycle.
+            command("off")
+            time.sleep(.5)
+            restored = inspect(edge + "-restored-open")
+            assert all(i["nativeID"] == i["hostID"] for i in restored["items"]), "native roots not restored"
+            assert all(abs(a-b) <= 1 for a, b in zip(popup(restored), original)), "open module did not return to its native anchor"
+            results[edge] = {"popup": [x, y, w, h], "native_size_preserved": True,
+                             "native_roots_restored": True,
+                             "popup_after_restore": [v["frame"] for v in restored["windows"] if "ControlCenterApp.ModuleWindow" in v["class"]]}
+            action("dismiss")
+    finally:
+        try:
+            action("dismiss")
+        finally:
+            try:
+                command("off")
+            finally:
+                if saved is None:
+                    state.unlink(missing_ok=True)
+                else:
+                    state.write_bytes(saved)
+    final = inspect("restored")
+    assert all(i["nativeID"] == i["hostID"] for i in final["items"])
+(out / "result.json").write_text(json.dumps(results, indent=2) + "\n")
+print(json.dumps(results, indent=2))
+print("PASS: native module behavior and restoration at three bar positions")

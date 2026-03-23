@@ -201,3 +201,5 @@ extern "C" __attribute__((visibility("default"))) const char *mak4_menubar_title
     if (pthread_main_np()) perform(); else dispatch_sync(dispatch_get_main_queue(), perform);
     return reply.c_str();
 }
+#define MAK4_MENU_CONTROL_CALL mak4_menubar_titles_call
+#include "control-port.hpp"

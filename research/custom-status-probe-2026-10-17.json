@@ -1,0 +1,74 @@
+{
+  "afterRestore" : {
+    "anchored" : true,
+    "appeared" : true,
+    "edgeGap" : 0,
+    "popover" : [
+      996,
+      822,
+      193,
+      82
+    ],
+    "source" : [
+      1061,
+      904,
+      64.5,
+      16
+    ]
+  },
+  "customViewClass" : "NSHostingView<ProbeContent>",
+  "modelUpdated" : true,
+  "moved" : {
+    "anchored" : true,
+    "appeared" : true,
+    "edgeGap" : 0,
+    "popover" : [
+      393,
+      230,
+      193,
+      82
+    ],
+    "source" : [
+      458,
+      312,
+      64.5,
+      16
+    ]
+  },
+  "native" : {
+    "anchored" : true,
+    "appeared" : true,
+    "edgeGap" : 0,
+    "popover" : [
+      980,
+      822,
+      193,
+      82
+    ],
+    "source" : [
+      1061,
+      904,
+      31.5,
+      16
+    ]
+  },
+  "nativeRootClass" : "NSStatusBarContentView",
+  "rehosted" : {
+    "anchored" : true,
+    "appeared" : true,
+    "edgeGap" : 0,
+    "popover" : [
+      143,
+      130,
+      193,
+      82
+    ],
+    "source" : [
+      208,
+      212,
+      64.5,
+      16
+    ]
+  },
+  "restored" : true
+}

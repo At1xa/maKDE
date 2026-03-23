@@ -522,3 +522,5 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);
     return response->c_str();
 }
+#define MAK4_MENU_CONTROL_CALL mak4_menubar_bar_call
+#include "control-port.hpp"

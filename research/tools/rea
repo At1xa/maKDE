@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Pinned, checkout-local REA CLI/MCP; no agent configuration changes."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "research/local/rea"
+REVISION = "e5ee3ac658cd10ba23700e1757c86ce0a4520406"
+
+
+def prefix(name):
+    return Path(subprocess.check_output(["brew", "--prefix", name], text=True).strip())
+
+
+def environment():
+    env = os.environ.copy()
+    env["PATH"] = str(prefix("mak4/research/mak4-research-node") / "libexec/bin") + os.pathsep + env["PATH"]
+    env["GHIDRA_INSTALL_DIR"] = str(prefix("mak4/research/mak4-ghidra") / "libexec")
+    env["JAVA_HOME"] = str(prefix("mak4/research/mak4-java") / "libexec/Contents/Home")
+    env.setdefault("GHIDRA_HEADLESS_MAXMEM", "4G")
+    env.setdefault("REA_GHIDRA_STARTUP_TIMEOUT_MS", "900000")
+    env["HUSKY"] = "0"
+    env.setdefault("REA_DARWIN_SWIFTC_PATH", str(ROOT / "research/tools/rea-swiftc"))
+    env.setdefault("SDKROOT", subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
+    return env
+
+
+def main():
+    args = sys.argv[1:]
+    if args == ["setup"]:
+        tap_root = Path(subprocess.check_output(["brew", "--repository", "mak4/research"], text=True).strip())
+        shutil.copy2(ROOT / "research/tools/homebrew/mak4-research-node.rb", tap_root / "Formula/mak4-research-node.rb")
+        subprocess.run(["brew", "install", "mak4/research/mak4-research-node"], check=True)
+        if not SOURCE.exists():
+            SOURCE.parent.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["git", "clone", "https://github.com/morluto/rea", str(SOURCE)], check=True)
+            subprocess.run(["git", "checkout", "--detach", REVISION], cwd=SOURCE, check=True)
+        actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=SOURCE, text=True).strip()
+        if actual != REVISION:
+            raise RuntimeError(f"REA checkout is {actual}; expected {REVISION}. Existing checkout preserved.")
+        env = environment()
+        subprocess.run(["npm", "ci"], cwd=SOURCE, env=env, check=True)
+        subprocess.run(["npm", "run", "build:cached"], cwd=SOURCE, env=env, check=True)
+        return
+    env = environment()
+    if not args:
+        args = ["--help"]
+    os.execvpe("node", ["node", str(SOURCE / "scripts/rea.mjs"), *args], env)
+
+
+if __name__ == "__main__":
+    main()
