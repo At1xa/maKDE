@@ -12,6 +12,8 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "surface-config.hpp"
+#include "panel-background.hpp"
 #ifndef MAK4_STATUS_CLASS
 #define MAK4_STATUS_CLASS MAK4StatusView
 #endif
@@ -28,13 +30,12 @@
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
 @end
 
-// Themed container. The native content view keeps its own height and is centred inside it.
+// Transparent container above the shared panel background. The native content view keeps its
+// own height and is centred inside it.
 @interface MAK4_STATUS_CLASS : NSView
-@property NSColor *background;
 @end
 @implementation MAK4_STATUS_CLASS
-- (BOOL)isOpaque {return self.background.alphaComponent==1;}
-- (void)drawRect:(NSRect)dirty {[self.background setFill];NSRectFill(dirty);}
+- (BOOL)isOpaque {return NO;}
 @end
 
 // Everything needed to put one native status window back exactly as it was.
@@ -63,8 +64,8 @@ NSMutableArray<MAK4_STATUS_ENTRY *> *entries;
 NSMutableArray *observers;
 NSMutableSet *proxies; // button subclasses created by any build, shared through NSApp
 NSDictionary *configuration;
-NSColor *background;
-CGFloat height;
+CGFloat height; // the panel frame's thickness
+menuSurface::Background panelBackground; // only in the backgroundOwner
 bool installed, layoutPending, laying;
 unsigned long generation;
 unsigned long layouts, presents, unsupported, drags, skipped, observing, keptClasses, customs;
@@ -131,13 +132,9 @@ std::optional<bool> flag(id object,const char *name){
     if(!method || strcmp(method_getTypeEncoding(method),"B16@0:8"))return std::nullopt;
     return ((BOOL(*)(id,SEL))objc_msgSend)(object,selector);
 }
-NSColor *color(NSArray *values, NSColor *fallback){
-    if(![values isKindOfClass:NSArray.class] || values.count!=3)return fallback;
-    for(id value in values)if(![value isKindOfClass:NSNumber.class] || [value doubleValue]<0 || [value doubleValue]>1)return fallback;
-    return [NSColor colorWithSRGBRed:[values[0] doubleValue] green:[values[1] doubleValue] blue:[values[2] doubleValue] alpha:1];
-}
 void scheduleLayout();
 void unhost(MAK4_STATUS_ENTRY *entry);
+const void *closedKey(){return (const void *)sel_registerName("mak4MenubarStatusClosedItems");}
 void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown);
 // Popovers anchored to a hosted item are child windows of its host. On restore, move the open
 // ones with the root so they stay attached and open, as when a native status window moves.
@@ -466,6 +463,11 @@ void host(NSWindow *window){
     Class proxy=item?proxyFor(object_getClass(button)):nil;
     if(!item && hostCustom)item=customItem(window);
     if(!proxy && (button || !item)){++skipped;return;}
+    // A closed native window can remain retained and visible after its root is
+    // restored. Remember the removed item weakly across runtime builds; a new
+    // item reusing the window is eligible normally.
+    NSHashTable *closed=objc_getAssociatedObject(window,closedKey());
+    if([closed containsObject:item])return;
     MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];
     NSView *root=window.contentView;
     entry->original=window;entry->root=root;entry->button=button;entry->item=item;
@@ -474,11 +476,12 @@ void host(NSWindow *window){
     entry->observers=[NSMutableArray new];entry->native=NSZeroRect;
     NSRect frame=NSMakeRect(0,0,root.frame.size.width,height);
     NSPanel *panel=[[MAK4_STATUS_PANEL alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-    panel.identifier=@"mak4.status-preview";panel.level=NSStatusWindowLevel+2;
+    panel.identifier=@"mak4.status-preview";panel.level=menuSurface::statusLevel;
+    panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
     panel.hidesOnDeactivate=NO;panel.releasedWhenClosed=NO;panel.hasShadow=NO;
     panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
     MAK4_STATUS_CLASS *container=[[MAK4_STATUS_CLASS alloc] initWithFrame:frame];
-    container.background=background;panel.contentView=container;
+    panel.contentView=container;
     entry->host=panel;entry->container=container;
     // A container keeps the host at the bar height; as a direct content view AppKit forces 24 pt.
     entry->placeholder=[[NSView alloc] initWithFrame:root.frame];
@@ -498,7 +501,12 @@ void host(NSWindow *window){
     for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
         watch(entry,name,window,^{scheduleLayout();});
     __weak MAK4_STATUS_ENTRY *weak=entry;
-    watch(entry,NSWindowWillCloseNotification,window,^{if(MAK4_STATUS_ENTRY *strong=weak)unhost(strong);});
+    watch(entry,NSWindowWillCloseNotification,window,^{if(MAK4_STATUS_ENTRY *strong=weak){
+        NSHashTable *closed=objc_getAssociatedObject(window,closedKey());
+        if(!closed){closed=[NSHashTable weakObjectsHashTable];objc_setAssociatedObject(window,closedKey(),closed,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
+        if(strong->item)[closed addObject:strong->item];
+        unhost(strong);[window orderOut:nil];
+    }});
 }
 // Windows host() turned down this installation, so occlusion events do not retry them; weak.
 NSHashTable<NSWindow *> *rejected;
@@ -581,16 +589,6 @@ void unhost(MAK4_STATUS_ENTRY *entry){
     }else {[panel orderOut:nil];[panel close];}
     [entries removeObject:entry];
 }
-NSRect barFrame(NSScreen *screen){
-    NSRect frame=screen.frame;frame.size.height=height;
-    NSString *edge=configuration[@"edge"] ?: @"bottom";
-    if([edge isEqual:@"top"])frame.origin.y=NSMaxY(screen.frame)-height;
-    else if([edge isEqual:@"floating"]){
-        frame.origin.x+=[configuration[@"x"] doubleValue];frame.origin.y+=[configuration[@"y"] doubleValue];
-        double width=[configuration[@"width"] doubleValue];if(width>0)frame.size.width=std::min(width,(double)screen.frame.size.width);
-    }
-    return frame;
-}
 // NSWindow.frame of a status window can be stale; WindowServer owns its real position.
 // One WindowServer query for exactly these windows; never a global window list.
 void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown){
@@ -636,7 +634,13 @@ void layout(){
     }
     for(auto &group:groups){
         if(group.first>=screens.count)continue;
-        NSScreen *screen=screens[group.first];NSRect bar=barFrame(screen);
+        // Plasma's applet area: along the panel inside the content insets, across it the frame.
+        NSScreen *screen=screens[group.first];menuSurface::Surface surface=menuSurface::surface(configuration,screen);
+        // Native slots keep their exact WindowServer positions relative to the frame's right edge,
+        // so a full-width docked panel places every item where macOS does. Locally packed items
+        // (slots that do not fit) start at Plasma's content inset instead.
+        NSRect bar=NSMakeRect(NSMinX(surface.content),NSMinY(surface.frame),NSWidth(surface.content),NSHeight(surface.frame));
+        NSRect slotArea=NSMakeRect(NSMinX(surface.frame),NSMinY(surface.frame),NSWidth(surface.frame),NSHeight(surface.frame));
         auto &list=group.second;
         std::stable_sort(list.begin(),list.end(),[](MAK4_STATUS_ENTRY *a,MAK4_STATUS_ENTRY *b){return NSMaxX(a->native)>NSMaxX(b->native);});
         CGFloat inset=NSIsEmptyRect(list.front()->native)?0:std::max(0.0,(double)(NSMaxX(screen.frame)-NSMaxX(list.front()->native)));
@@ -651,10 +655,10 @@ void layout(){
         // Small floating bars retain local compaction when native slots do not fit;
         // that fallback is reported, because cross-owner compaction needs a broker.
         bool slots=true;
-        CGFloat shift=NSMaxX(bar)-NSMaxX(screen.frame),previous=NSMaxX(bar);
+        CGFloat shift=NSMaxX(slotArea)-NSMaxX(screen.frame),previous=NSMaxX(slotArea);
         for(MAK4_STATUS_ENTRY *entry:list){
             CGFloat right=NSMaxX(entry->native)+shift,left=right-entry->root.frame.size.width;
-            if(NSIsEmptyRect(entry->native) || left<NSMinX(bar)-0.5 || right>previous+0.5)slots=false;
+            if(NSIsEmptyRect(entry->native) || left<NSMinX(slotArea)-0.5 || right>previous+0.5)slots=false;
             previous=left;
         }
         if(!slots)++packedGroups;
@@ -679,18 +683,20 @@ void scheduleLayout(){
     CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{if(scheduled==generation)layout();});
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
-void restore();
+void restore(bool keepPanelCache=false);
 // Process-wide retire slot. Selectors are uniqued across images, so every build sees the same key.
 const void *retireKey(){return (const void *)sel_registerName("mak4MenubarStatusRetire");}
 void (^const retireBlock)(void)=^{restore();};
-void restore(){
+void restore(bool keepPanelCache){
     ++generation;
     installed=false;layoutPending=false;
     for(NSArray *pair in observers)[pair[0] removeObserver:pair[1]];
     observing-=observers.count;observers=nil;
     for(MAK4_STATUS_ENTRY *entry in [entries copy])unhost(entry);
-    entries=nil;rejected=nil;configuration=nil;background=nil;skipped=0;hostCustom=false;
+    panelBackground.clear();
+    entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
     unhookModules();moduleState="off";
+    if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -727,7 +733,7 @@ std::string status(){
     return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+", custom="+std::to_string(customs)+
         ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presents="+std::to_string(presents)+
         ", unsupported="+std::to_string(unsupported)+", drags="+std::to_string(drags)+", keptClasses="+std::to_string(keptClasses)+
-        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", observers="+std::to_string(observing)+".\n";
+        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+".\n";
 }
 }
 extern "C" const char *mak4_menubar_status_call(const char *command,const char *directory){
@@ -749,16 +755,13 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             NSData *data=[NSData dataWithContentsOfFile:file];NSError *error=nil;
             id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:&error]:nil;
             if(![parsed isKindOfClass:NSDictionary.class]){*response="ERROR: missing or invalid bar.json.\n";return;}
-            for(NSString *key in @[@"height",@"x",@"y",@"width"])
-                if(parsed[key] && (![parsed[key] isKindOfClass:NSNumber.class] || !std::isfinite([parsed[key] doubleValue]))){*response="ERROR: invalid bar geometry.\n";return;}
-            if(parsed[@"edge"] && ![@[@"top",@"bottom",@"floating"] containsObject:parsed[@"edge"]]){*response="ERROR: invalid edge.\n";return;}
-            if(parsed[@"customViews"] && parsed[@"customViews"]!=(id)kCFBooleanTrue && parsed[@"customViews"]!=(id)kCFBooleanFalse){*response="ERROR: customViews must be a boolean.\n";return;}
+            if(auto error=menuSurface::validatePanel(parsed);!error.empty()){*response=error;return;}
             // Retire whichever build is live through the shared slot; dlsym only finds the first
             // loaded image, which still covers builds that predate the slot.
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
             if(live && live!=retireBlock)live();
             if(previous && previous!=&mak4_menubar_status_call)previous("restore","");
-            restore();
+            restore(true);
             configuration=parsed;entries=[NSMutableArray new];observers=[NSMutableArray new];
             if(!proxies){
                 // Shared so a build can recognise and repair proxies an earlier build left behind.
@@ -766,9 +769,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                 proxies=objc_getAssociatedObject(NSApp,key);
                 if(!proxies){proxies=[NSMutableSet new];objc_setAssociatedObject(NSApp,key,proxies,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
             }
-            height=parsed[@"height"]?[parsed[@"height"] doubleValue]:32;
-            height=std::max(24.0,std::min(96.0,(double)height));
-            background=color(parsed[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
+            if(NSScreen *first=NSScreen.screens.firstObject)height=menuSurface::surface(parsed,first).thickness;
             hostCustom=[parsed[@"customViews"] boolValue];
             if(hostCustom && hookModules()){
                 moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];
@@ -780,6 +781,13 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             observe(NSNotificationCenter.defaultCenter,NSApplicationDidChangeScreenParametersNotification);
             observe(NSWorkspace.sharedWorkspace.notificationCenter,NSWorkspaceActiveSpaceDidChangeNotification);
             rejected=[NSHashTable weakObjectsHashTable];observeNewItems();
+            if(menuSurface::ownsBackground(parsed)){
+                panelBackground.update(parsed);
+                id token=[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *note){
+                    (void)note;if(installed)panelBackground.update(configuration);
+                }];
+                [observers addObject:@[NSNotificationCenter.defaultCenter,token]];++observing;
+            }
             adopt();layout();
         }
         if(!strcmp(command,"verify") || !strcmp(command,"set"))*response=status();

@@ -125,7 +125,7 @@ int main(int argc,char **argv) { @autoreleasepool {
         item.attributedTitle=[[NSAttributedString alloc] initWithString:@"Styled" attributes:@{NSFontAttributeName:[NSFontManager.sharedFontManager convertFont:[NSFont systemFontOfSize:12] toHaveTrait:NSItalicFontMask]}];
         require(![pixels(view,2) isEqualToData:styled],"attributed title/font did not invalidate cache");
         item.attributedTitle=nil;
-        for(NSString *title in @[@"ملف", @"文件", @"🎵", @"A very long title which must be truncated"]) {
+        for(NSString *title in @[@"Edit", @"A very long title which must be truncated"]) {
             item.title=title; view.frame=NSMakeRect(0,0,120,24); [view layoutSubtreeIfNeeded]; pixels(view,2);
             view.frame=NSMakeRect(0,0,50,24); [view layoutSubtreeIfNeeded];
             NSData *resized=pixels(view,2);

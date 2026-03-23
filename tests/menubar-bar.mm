@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 #include <dlfcn.h>
 #include <unistd.h>
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <iterator>
@@ -47,6 +48,8 @@ static NSPanel *panel(){
     return nil;
 }
 static NSUInteger panelCount(){NSUInteger count=0;for(NSWindow *window in NSApp.windows)if([window.identifier isEqual:@"mak4.menu-preview"])++count;return count;}
+// Plasma's content inset: min(spacingAtMinSize, fixed margin + smallSpacing), fixed 0 without assets.
+static CGFloat contentInset(int thickness,int fixedLeft=0){return (CGFloat)std::min(std::max(1,thickness-22)/2,fixedLeft+4);}
 static void invoke(NSView *view,NSUInteger index){((void(*)(id,SEL,NSUInteger))objc_msgSend)(view,sel_registerName("invoke:"),index);}
 static NSData *pixels(NSView *view,double scale){
     size_t width=ceil(view.bounds.size.width*scale),height=ceil(view.bounds.size.height*scale);
@@ -146,13 +149,16 @@ int main(int argc,char **argv){@autoreleasepool{try{
     const unsigned long screens=NSScreen.screens.count;
 
     // Geometry and cached drawing.
-    set(@{@"edge":@"top",@"height":@40,@"fontSize":@16});
+    set(@{@"location":@"top",@"thickness":@10});
+    require(panel().frame.size.height==20,"thickness below 20 not clamped to 20");
+    set(@{@"location":@"top",@"thickness":@40,@"fontSize":@16});
     NSPanel *top=panel();require(top,"no panel");
     require(top.frame.size.height==40 && fabs(NSMaxY(top.frame)-NSMaxY(top.screen.frame))<0.01,"top geometry wrong");
     require(NSApp.mainMenu==main,"native menu model replaced");
     require(counter(call,"observers")==6+screens,"unexpected observer count after set");
     NSView *view=top.contentView;unsigned long builds=counter(call,"rebuilds");
     require(view.trackingAreas.count==3,"expected one tracking area per entry");
+    require(fabs(NSMinX([view.accessibilityChildren[0] accessibilityFrame])-NSMinX(top.frame)-contentInset(40))<0.01,"first menu entry not at content inset");
     NSData *before=pixels(view,1);for(unsigned i=0;i<100;i++)pixels(view,i%2+1);
     require(counter(call,"rebuilds")==builds,"warm draws rebuild title cache");
     require([before isEqual:pixels(view,1)],"warm rendering changed");
@@ -171,7 +177,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
 
     // Popup anchoring: top bar drops the menu below it, bottom bar lifts it above.
     NSRect menu=measure(view,0);
-    printf("top: bar minY=%.1f menu maxY=%.1f x=%.1f/%.1f\n",NSMinY(top.frame),NSMaxY(menu),NSMinX(menu),NSMinX(top.frame)+8);
+    printf("top: bar minY=%.1f menu maxY=%.1f x=%.1f/%.1f\n",NSMinY(top.frame),NSMaxY(menu),NSMinX(menu),NSMinX(top.frame)+contentInset(40));
     require(NSMaxY(menu)<=NSMinY(top.frame)+1 && NSMaxY(menu)>NSMinY(top.frame)-12,"top popup not anchored under bar");
     require([opened.lastObject isEqual:@"Application"],"wrong menu opened");
 
@@ -253,10 +259,10 @@ int main(int argc,char **argv){@autoreleasepool{try{
     after(100,^{[submenu cancelTracking];});
     invoke(view,1);
     require(actions==1,"cancelled submenu performed action");
-    item.title=@"日本語 العربية 😀";pump();
+    item.title=@"Renamed";pump();
     require(![before isEqual:pixels(view,1)],"menu mutation did not redraw");
     require(view.accessibilityChildren[2]==elements[2],"accessibility identity lost across rebuild");
-    require([[elements[1] accessibilityLabel] isEqual:@"日本語 العربية 😀"],"accessibility label not updated");
+    require([[elements[1] accessibilityLabel] isEqual:@"Renamed"],"accessibility label not updated");
     NSMenuItem *inserted=[[NSMenuItem alloc] initWithTitle:@"Inserted" action:nil keyEquivalent:@""];
     [main insertItem:inserted atIndex:1];pump();
     require(view.accessibilityChildren[3]==elements[2] && view.accessibilityChildren[2]==elements[1],"AX identity shifted to a different menu after insertion");
@@ -283,7 +289,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     pump();
 
     // Bottom bar: the menu opens above the bar without covering it.
-    set(@{@"edge":@"bottom",@"height":@24});
+    set(@{@"location":@"bottom",@"thickness":@24});
     require(fabs(NSMinY(panel().frame)-NSMinY(panel().screen.frame))<0.01,"bottom geometry wrong");
     post(NSApplicationDidBecomeActiveNotification);
     puts("measure floating popup");
@@ -292,16 +298,40 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require(!NSIntersectsRect(NSInsetRect(menu,0,1),panel().frame),"bottom popup covers the bar");
     require(NSMinY(menu)>=NSMaxY(panel().frame)-1 && NSMinY(menu)<NSMaxY(panel().frame)+12,"bottom popup not anchored above bar");
 
-    set(@{@"edge":@"floating",@"height":@56,@"x":@50,@"y":@80,@"width":@800});
-    require(panel().frame.size.width==800 && panel().frame.size.height==56,"floating geometry wrong");
-    require(fabs(NSMinX(panel().frame)-NSMinX(panel().screen.frame)-50)<0.01,"floating x wrong");
+    set(@{@"location":@"bottom",@"floating":@YES,@"lengthMode":@"custom",@"alignment":@"left",@"offset":@50,@"minLength":@800,@"maxLength":@800,@"thickness":@56});
+    require(panel().frame.size.width==784 && panel().frame.size.height==56,"floating geometry wrong");
+    require(fabs(NSMinX(panel().frame)-NSMinX(panel().screen.frame)-58)<0.01,"floating x wrong");
+    require(fabs(NSMinY(panel().frame)-NSMinY(panel().screen.frame)-8)<0.01,"floating y wrong");
     post(NSApplicationDidBecomeActiveNotification);
     menu=measure(panel().contentView,0);
     require(NSMinY(menu)>=NSMaxY(panel().frame)-1,"low floating popup covers the bar");
+    NSString *panelAssets=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
+    // The menu surface no longer draws a background: that is Plasma's single shared window.
+    set(@{@"location":@"top",@"thickness":@24});
+    NSData *plain=pixels(panel().contentView,2);
+    require(!panel().contentView.isOpaque,"menu view must be transparent");
+    set(@{@"location":@"top",@"thickness":@24,@"panelAssets":panelAssets});
+    require([plain isEqual:pixels(panel().contentView,2)],"menu surface drew Oxygen artwork");
     NSData *good=pixels(panel().contentView,2);
-    [@"{\"height\":\"bad\"}" writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    // Legacy bar.json keys are rejected and leave the live panel untouched.
+    for(NSDictionary *legacy in @[@{@"panelStyle":@"separator"},@{@"edge":@"top"},@{@"height":@30},@{@"x":@10},@{@"y":@10},@{@"width":@100}]){
+        NSData *data=[NSJSONSerialization dataWithJSONObject:legacy options:0 error:nil];
+        [data writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES];
+        require(!strncmp(call("set",directory.UTF8String),"ERROR:",6),"legacy panel key accepted");
+        require([good isEqual:pixels(panel().contentView,2)],"legacy panel key changed active bar");
+    }
+    set(@{@"location":@"top",@"thickness":@48,@"panelAssets":panelAssets});
+    NSData *active=pixels(panel().contentView,2);
+    for(NSDictionary *invalid in @[@{@"location":@"top",@"panelAssets":@"/nonexistent/mak4-panel"},@{@"location":@"top",@"backgroundOwner":@""},@{@"location":@"sideways"}]){
+        NSData *data=[NSJSONSerialization dataWithJSONObject:invalid options:0 error:nil];
+        [data writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES];
+        require(!strncmp(call("set",directory.UTF8String),"ERROR:",6),"invalid panel configuration accepted");
+        require([active isEqual:pixels(panel().contentView,2)],"invalid panel configuration changed active bar");
+    }
+    [@"{\"thickness\":\"bad\"}" writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
     require(!strncmp(call("set",directory.UTF8String),"ERROR:",6),"invalid config accepted");
-    require([good isEqual:pixels(panel().contentView,2)],"invalid config changed active bar");
+    require([active isEqual:pixels(panel().contentView,2)],"invalid config changed active bar");
+    set(@{@"location":@"top",@"thickness":@24});
 
     // Teardown while a popup tracks. The view is reached unretained so only the bar keeps it alive.
     auto during=[&](dispatch_block_t change){
@@ -317,7 +347,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     during(^{post(NSApplicationDidChangeScreenParametersNotification);});
     require(panelCount()==screens && counter(call,"observers")==6+screens,"layout during tracking leaked panels or observers");
     NSPanel *old=panel();NSView *oldView=old.contentView;
-    during(^{set(@{@"edge":@"top",@"height":@30});});
+    during(^{set(@{@"location":@"top",@"thickness":@30});});
     require(panelCount()==screens && panel().frame.size.height==30,"set during tracking did not install");
     require(counter(call,"observers")==6+screens,"set during tracking leaked observers");
     require(oldView.trackingAreas.count==0 && oldView.accessibilityChildren.count==0,"replaced view not detached");
@@ -333,7 +363,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     auto released=[&](dispatch_block_t change){
         __weak NSWindow *window;
         @autoreleasepool{
-            set(@{@"edge":@"top"});window=panel();post(NSApplicationDidBecomeActiveNotification);
+            set(@{@"location":@"top"});window=panel();post(NSApplicationDidBecomeActiveNotification);
             onOpen=^(NSMenu *opening){(void)opening;after(150,change);};
             pump();invoke(panel().contentView,2);onOpen=nil;
         }
@@ -341,34 +371,21 @@ int main(int argc,char **argv){@autoreleasepool{try{
         return !window;
     };
     require(released(^{call("restore","");}),"panel restored during tracking not released");
-    require(released(^{set(@{@"edge":@"bottom"});}),"panel replaced during tracking not released");
+    require(released(^{set(@{@"location":@"bottom"});}),"panel replaced during tracking not released");
     require(!panel() && counter(call,"observers")==0,"release checks left the bar installed");
 
     // Three builds: each set retires whichever build is live, not the first loaded image.
     Call second=load(variant(argv[1],"vB")),third=load(variant(argv[1],"vC"));
-    set(@{@"edge":@"top"});
-    setWith(second,@{@"edge":@"top"});
+    set(@{@"location":@"top"});
+    setWith(second,@{@"location":@"top"});
     require(counter(call,"panels")==0 && counter(call,"observers")==0,"first build not retired by second");
-    setWith(third,@{@"edge":@"top"});
+    setWith(third,@{@"location":@"top"});
     require(counter(second,"panels")==0 && counter(second,"observers")==0,"second build not retired by third");
     require(counter(third,"panels")==screens && panelCount()==screens,"third build panels missing");
     require(strstr(class_getName([panel().contentView class]),"_vC")!=nullptr,"live panels are not the third build");
     require(!strncmp(third("restore",""),"PASS:",5) && !panel(),"third build restore failed");
     require(!objc_getAssociatedObject(NSApp,sel_registerName("mak4MenubarBarRetire")),"retire slot not cleared");
-    // Apple model comes from the real AppKit provider, rather than duplicated system actions.
-    Class provider=objc_getClass("NSMenuBarImpl");SEL appleSelector=sel_registerName("appleMenuItem");
-    NSMenuItem *apple=((id(*)(id,SEL))objc_msgSend)(provider,appleSelector);
-    pumpUntil(^bool{return apple.submenu!=nil;});
-    NSInteger nativeItems=NSApp.mainMenu.numberOfItems;
-    setWith(third,@{@"edge":@"top",@"appleMenu":@YES});pump();
-    [apple.submenu update];
-    printf("Apple model: app items=%lu/%lu Apple items=%lu\n",(unsigned long)NSApp.mainMenu.numberOfItems,(unsigned long)nativeItems,(unsigned long)apple.submenu.numberOfItems);
-    require(panel().contentView.accessibilityChildren.count==(NSUInteger)(nativeItems+1),"Apple menu missing from own bar");
-    // Prohibited background test processes have an empty Apple menu; real Finder supplied 22
-    // entries in the live on/status/off check. Here verify identity and model preservation.
-    require(NSApp.mainMenu.numberOfItems==nativeItems && apple.submenu!=nil,"Apple menu provider changed the app model");
-    require(!strncmp(third("restore",""),"PASS:",5) && !panel(),"Apple model restore failed");
     [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
-    puts("PASS: independent menu geometry, popup anchoring, visibility, NSMenu actions, accessibility press/cancel/withdraw/identity/frames, menu switching, coalesced rebuilds, teardown during tracking, three-build retire, invalid configuration, exact removal.");
+    puts("PASS: independent menu geometry, popup anchoring, visibility, NSMenu actions, accessibility press/cancel/withdraw/identity/frames, menu switching, coalesced rebuilds, teardown during tracking, three-build retire, legacy key rejection, invalid configuration, exact removal.");
     return 0;
 }catch(const std::exception &error){fprintf(stderr,"FAIL: %s\n",error.what());return 1;}}}

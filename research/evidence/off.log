@@ -1,6 +1,0 @@
-PASS  dock-background  original Dock background restored; layout hook removed.
-PASS  dock-icon        Finder Dock layer restored to its saved original pixels.
-PASS  dock-trash       stock Trash restored; state hook removed.
-PASS  folderpreview    Finder folder previews off; folders show their own icons.
-PASS  windowbuttons    5 apps checked, 0 unavailable.
-PASS  menubar          Apple's menu bar restored.

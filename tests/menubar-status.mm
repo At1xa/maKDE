@@ -99,14 +99,31 @@ static NSRect popupFrame(){
 }
 // A window's on-screen WindowServer frame in Cocoa coordinates, empty when it is not on screen.
 static NSRect windowBounds(NSWindow *window){
-    NSRect result=NSZeroRect;CGWindowID number=(CGWindowID)window.windowNumber;
-    CFArrayRef ids=CFArrayCreate(nullptr,(const void **)&number,1,nullptr);
+    NSRect result=NSZeroRect;const void *number=(void *)(uintptr_t)window.windowNumber;
+    CFArrayRef ids=CFArrayCreate(nullptr,&number,1,nullptr);
     CFArrayRef list=CGWindowListCreateDescriptionFromArray(ids);CFRelease(ids);
     NSDictionary *info=[(__bridge NSArray *)list firstObject];CGRect bounds;
     if([info[(id)kCGWindowIsOnscreen] boolValue] && CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds],&bounds))
         result=NSMakeRect(bounds.origin.x,NSScreen.screens.firstObject.frame.size.height-bounds.origin.y-bounds.size.height,bounds.size.width,bounds.size.height);
     if(list)CFRelease(list);
     return result;
+}
+// WindowServer uses the physical cursor during native status dragging. Keep it
+// at the fixture's synthetic press and restore its original position afterward.
+struct DragCursor {
+    CGPoint saved;
+    DragCursor(){CGEventRef event=CGEventCreate(nullptr);saved=CGEventGetLocation(event);CFRelease(event);}
+    ~DragCursor(){CGWarpMouseCursorPosition(saved);}
+    void move(NSView *view){
+        NSPoint point=[view.window convertPointToScreen:[view convertPoint:NSMakePoint(NSMidX(view.bounds),NSMidY(view.bounds)) toView:nil]];
+        CGWarpMouseCursorPosition(CGPointMake(point.x,NSMaxY(NSScreen.screens.firstObject.frame)-point.y));
+    }
+};
+// Plasma's floating panel with a custom length at an offset from the left screen edge.
+static NSDictionary *floatingPanel(NSString *location,double offset,double length,NSDictionary *extra=@{}){
+    NSMutableDictionary *config=[@{@"location":location,@"floating":@YES,@"thickness":@40,@"lengthMode":@"custom",@"alignment":@"left",
+        @"offset":@(offset),@"minLength":@(length),@"maxLength":@(length)} mutableCopy];
+    [config addEntriesFromDictionary:extra];return config;
 }
 static void writeConfig(NSString *directory,NSDictionary *config){
     NSData *data=[NSJSONSerialization dataWithJSONObject:config options:0 error:nil];
@@ -153,7 +170,19 @@ static bool nativeDragging(NSStatusItem *item){
 int main(int argc,char **argv){@autoreleasepool{
     setvbuf(stdout,nullptr,_IONBF,0);
     if(argc<3){fputs("usage: menubar-status-test STATUS.dylib SECOND-BUILD.dylib\n",stderr);return 2;}
-    [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];[NSApp finishLaunching];
+    [NSApplication sharedApplication];
+    struct Foreground {
+        __strong NSRunningApplication *previous=NSWorkspace.sharedWorkspace.frontmostApplication;
+        __strong NSWindow *window;
+        ~Foreground(){[window close];[previous activateWithOptions:0];}
+    } foreground;
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+    NSMenu *main=[NSMenu new];NSMenuItem *app=[main addItemWithTitle:@"mak4 test" action:nil keyEquivalent:@""];
+    app.submenu=[NSMenu new];NSApp.mainMenu=main;
+    [NSApp finishLaunching];
+    foreground.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(320,320,240,60) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    foreground.window.releasedWhenClosed=NO;foreground.window.title=@"mak4 status tests";
+    [foreground.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];settle();
     void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
     if(!library){fprintf(stderr,"FAIL: %s\n",dlerror());return 1;}
     Call call=(Call)dlsym(library,"mak4_menubar_status_call");
@@ -173,6 +202,16 @@ int main(int argc,char **argv){@autoreleasepool{
     NSView *customRoot=customWindow.contentView;NSRect customRootFrame=customRoot.frame,customFrame=customView.frame;
 #pragma clang diagnostic pop
     Native menuNative=capture(menuItem),actionNative=capture(actionItem);
+    NSStatusItem *retiredItem=nil;NSWindow *retiredWindow=nil;
+    NSDate *placementDeadline=[NSDate dateWithTimeIntervalSinceNow:3];
+    while((NSIsEmptyRect(windowBounds(menuNative.window)) || NSIsEmptyRect(windowBounds(actionNative.window))) && placementDeadline.timeIntervalSinceNow>0)
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+    if(NSIsEmptyRect(windowBounds(menuNative.window)) || NSIsEmptyRect(windowBounds(actionNative.window))){
+        fputs("Native status tests require a visible menu bar; leave fullscreen and rerun.\n",stderr);
+        for(NSStatusItem *item in @[menuItem,actionItem,customItem])[NSStatusBar.systemStatusBar removeStatusItem:item];
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        return 2;
+    }
     int failures=0;
     auto check=[&](const char *name,auto body){
         try{
@@ -191,8 +230,10 @@ int main(int argc,char **argv){@autoreleasepool{
         require(hostCount()==0 && customView.window==customWindow,"inspection moved views");
     });
     check("invalid config is rejected without hosting",[&]{
-        writeConfig(directory,@{@"edge":@"left"});
-        require(!strncmp(call("set",directory.UTF8String),"ERROR",5),"bad edge accepted");
+        writeConfig(directory,@{@"location":@"left"});
+        require(!strncmp(call("set",directory.UTF8String),"ERROR",5),"bad location accepted");
+        writeConfig(directory,@{@"edge":@"top"});
+        require(!strncmp(call("set",directory.UTF8String),"ERROR",5),"legacy edge key accepted");
         require(hostCount()==0 && menuItem.button.window==menuNative.window,"rejected config changed views");
     });
     check("concurrent callers keep independent response pointers",[&]{
@@ -212,7 +253,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(stable,"another caller invalidated the response pointer");
     });
     check("set hosts menu and action items, leaves custom view",[&]{
-        writeConfig(directory,@{@"edge":@"bottom",@"height":@40,@"background":@[@0.16,@0.18,@0.2]});
+        writeConfig(directory,@{@"location":@"bottom",@"thickness":@40,@"background":@[@0.16,@0.18,@0.2]});
         auto start=std::chrono::steady_clock::now();
         std::string reply=call("set",directory.UTF8String);
         printf("  set: %.2f ms; %s",since(start)*1000,reply.c_str());
@@ -230,6 +271,15 @@ int main(int argc,char **argv){@autoreleasepool{
         // The pass that set ran moved the roots itself; that must not schedule another one.
         unsigned long passes=counter(call,"layouts");settle();
         require(counter(call,"layouts")==passes,"set's own frame changes scheduled another layout");
+    });
+    check("invalid Oxygen settings preserve hosted status items",[&]{
+        NSWindow *host=menuItem.button.window;
+        for(NSDictionary *invalid in @[@{@"panelStyle":@"unknown"},@{@"panelAssets":@"/nonexistent/mak4-panel"},@{@"floating":@"yes"}]){
+            writeConfig(directory,invalid);
+            require(!strncmp(call("set",directory.UTF8String),"ERROR:",6),"invalid panel configuration accepted");
+            require(menuItem.button.window==host && host.visible && counter(call,"hosted")==2,"invalid panel configuration unhosted items");
+        }
+        writeConfig(directory,@{@"location":@"bottom",@"thickness":@40,@"background":@[@0.16,@0.18,@0.2]});
     });
     check("menu pops from the rehosted button in screen coordinates",[&]{
         __block NSRect popup=NSZeroRect;
@@ -270,12 +320,13 @@ int main(int argc,char **argv){@autoreleasepool{
         require(!nativeDragging(actionItem),"native drag started off the bar");
     });
     check("cmd-drag over the native bar runs the native status item drag",[&]{
-        NSDictionary *bottom=@{@"edge":@"bottom",@"height":@40,@"background":@[@0.16,@0.18,@0.2]};
-        writeConfig(directory,@{@"edge":@"top",@"height":@32});
+        NSDictionary *bottom=@{@"location":@"bottom",@"thickness":@40,@"background":@[@0.16,@0.18,@0.2]};
+        writeConfig(directory,@{@"location":@"top",@"thickness":@32});
         require(std::string(call("set",directory.UTF8String)).find("hosted=2")!=std::string::npos,"top config not hosted");
         NSWindow *host=actionItem.button.window;
         unsigned before=actions;unsigned long refused=counter(call,"unsupported"),started=counter(call,"drags"),presented=counter(call,"presents");
         for(NSStatusItem *item in @[actionItem,menuItem]){
+            DragCursor cursor;cursor.move(item.button);
             __block unsigned opens=0;onOpen=^(NSMenu *opened){++opens;[opened cancelTrackingWithoutAnimation];};
             postOne(item.button,NSEventTypeLeftMouseDown,NSEventModifierFlagCommand);settle();
             require(nativeDragging(item),"native drag not started from the host");
@@ -344,13 +395,14 @@ int main(int argc,char **argv){@autoreleasepool{
         require([menuItem.button.window.identifier isEqual:@"mak4.status-preview"],"menu item not rehosted");
     });
     check("top and floating geometry follow bar.json",[&]{
-        writeConfig(directory,@{@"edge":@"top",@"height":@32});call("set",directory.UTF8String);
+        writeConfig(directory,@{@"location":@"top",@"thickness":@32});call("set",directory.UTF8String);
         NSWindow *host=menuItem.button.window;NSScreen *screen=host.screen ?: NSScreen.mainScreen;
         require(NSMaxY(host.frame)==NSMaxY(screen.frame) && host.frame.size.height==32,"top geometry wrong");
         require(menuNative.root.frame.origin.y==4,"root not centred in 32 pt");
-        writeConfig(directory,@{@"edge":@"floating",@"height":@40,@"x":@100,@"y":@200,@"width":@600});call("set",directory.UTF8String);
+        // Plasma's floating gap is 8 pt; applets stay inside the frame's content insets.
+        writeConfig(directory,floatingPanel(@"bottom",100,600));call("set",directory.UTF8String);
         host=menuItem.button.window;screen=host.screen ?: NSScreen.mainScreen;
-        require(NSMinY(host.frame)==NSMinY(screen.frame)+200 && NSMaxX(host.frame)<=NSMinX(screen.frame)+700,"floating geometry wrong");
+        require(NSMinY(host.frame)==NSMinY(screen.frame)+8 && host.frame.size.height==40 && NSMaxX(host.frame)<=NSMinX(screen.frame)+700-8-4,"floating geometry wrong");
         __block NSRect popup=NSZeroRect;
         onOpen=^(NSMenu *opened){after(150,^{popup=popupFrame();[opened cancelTrackingWithoutAnimation];});};
         [menuItem.button performClick:nil];onOpen=nil;
@@ -364,8 +416,9 @@ int main(int argc,char **argv){@autoreleasepool{
         require(counter(call,"layouts")-before<=1,"stale installation ran a layout pass");
     });
     check("a narrow floating surface keeps a fitting status group inside its bounds",[&]{
-        CGFloat width=menuNative.root.frame.size.width+actionNative.root.frame.size.width+10;
-        writeConfig(directory,@{@"edge":@"floating",@"height":@40,@"x":@100,@"y":@200,@"width":@(width)});
+        // Room for the items plus the gaps (2 x 8) and content insets (2 x 4) and a little more.
+        CGFloat width=menuNative.root.frame.size.width+actionNative.root.frame.size.width+30;
+        writeConfig(directory,floatingPanel(@"bottom",100,width));
         call("set",directory.UTF8String);
         for(NSStatusItem *item in @[menuItem,actionItem]){
             NSWindow *host=item.button.window;NSScreen *screen=host.screen ?: NSScreen.mainScreen;
@@ -445,6 +498,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(counter(call,"layouts")==before,"idle preview kept relayouting");
         require(!strncmp(call("refresh",""),"PASS",4) && counter(call,"hosted")==3,"refresh changed an adopted item");
         NSWindow *host=later.button.window,*native=laterNative.window;
+        retiredItem=later;retiredWindow=native;
         [NSStatusBar.systemStatusBar removeStatusItem:later];
         require(counter(call,"hosted")==2 && !host.visible,"removed item not dropped");
         require(object_getClass(later.button)==laterNative.buttonClass,"removed button class not restored");
@@ -471,10 +525,15 @@ int main(int argc,char **argv){@autoreleasepool{
         requireNative(offNative);
     });
     check("a second build retires the first",[&]{
+        // A retained removed window can be visible again while AppKit drains its
+        // events. The next runtime must not turn it into a current status item.
+        [retiredWindow orderFront:nil];
         void *second=dlopen(argv[2],RTLD_NOW|RTLD_LOCAL);require(second,"second build failed to load");
         Call next=(Call)dlsym(second,"mak4_menubar_status_call");
         std::string reply=next("set",directory.UTF8String);printf("  second: %s",reply.c_str());
         require(reply.find("hosted=2")!=std::string::npos,"second build did not host");
+        require(retiredItem.button.window==retiredWindow,"removed status item was rehosted by the next build");
+        [retiredWindow orderOut:nil];retiredItem=nil;retiredWindow=nil;
         require(!strncmp(call("verify",""),"ERROR",5),"first build still live");
         require(strstr(class_getName(object_getClass(menuItem.button)),"MAK4StatusSecond")!=nullptr,"second build proxy missing");
         next("restore","");
@@ -482,7 +541,8 @@ int main(int argc,char **argv){@autoreleasepool{
         call("set",directory.UTF8String);
     });
     check("customViews hosts a custom view with its own clicks, popover anchor and exact restore",[&]{
-        NSDictionary *plain=@{@"edge":@"floating",@"height":@40,@"x":@100,@"y":@200,@"width":@600};
+        // Floating at the top: below the native bar, so a Cmd-press is off it, with room below for popovers.
+        NSDictionary *plain=floatingPanel(@"top",100,600);
         NSMutableDictionary *config=[plain mutableCopy];config[@"customViews"]=@"yes";writeConfig(directory,config);
         require(!strncmp(call("set",directory.UTF8String),"ERROR",5),"non-boolean customViews accepted");
         config[@"customViews"]=@YES;writeConfig(directory,config);
@@ -509,9 +569,10 @@ int main(int argc,char **argv){@autoreleasepool{
         click(customView,NSEventModifierFlagCommand);
         require(customView.clicks==clicks+1 && counter(call,"unsupported")==refused+1 && !customView.popover.shown,"cmd-press reached the custom view");
         // Over the native bar the press starts the native drag; the view sees none of the gesture.
-        NSMutableDictionary *top=[config mutableCopy];top[@"edge"]=@"top";top[@"height"]=@32;writeConfig(directory,top);
+        NSMutableDictionary *top=[config mutableCopy];top[@"floating"]=@NO;top[@"thickness"]=@32;writeConfig(directory,top);
         call("set",directory.UTF8String);
         unsigned long started=counter(call,"drags");
+        DragCursor cursor;cursor.move(customView);
         postOne(customView,NSEventTypeLeftMouseDown,NSEventModifierFlagCommand);settle();
         require(nativeDragging(customItem) && customView.clicks==clicks+1,"custom cmd-press did not start the native drag");
         postOne(customView,NSEventTypeLeftMouseDragged,NSEventModifierFlagCommand);
@@ -557,9 +618,9 @@ int main(int argc,char **argv){@autoreleasepool{
         SEL selector=@selector(setFrameTopLeftPoint:);
         auto same=[](NSRect a,NSRect b){return fabs(NSMinX(a)-NSMinX(b))<0.5 && fabs(NSMinY(a)-NSMinY(b))<0.5 && fabs(NSWidth(a)-NSWidth(b))<0.5 && fabs(NSHeight(a)-NSHeight(b))<0.5;};
         NSRect screen=(customWindow.screen ?: NSScreen.mainScreen).frame;
-        NSDictionary *floating=@{@"edge":@"floating",@"height":@40,@"x":@100,@"y":@(round(NSHeight(screen)*0.44)),@"width":@1200,@"customViews":@YES};
-        NSMutableDictionary *bottom=[floating mutableCopy];bottom[@"edge"]=@"bottom";
-        NSMutableDictionary *top=[floating mutableCopy];top[@"edge"]=@"top";
+        NSDictionary *floating=floatingPanel(@"bottom",100,1200,@{@"customViews":@YES});
+        NSMutableDictionary *bottom=[floating mutableCopy];bottom[@"floating"]=@NO;
+        NSMutableDictionary *top=[bottom mutableCopy];top[@"location"]=@"top";
         // Without the native class nothing is hooked and custom hosting still works.
         writeConfig(directory,floating);
         std::string reply=call("set",directory.UTF8String);
@@ -577,14 +638,14 @@ int main(int argc,char **argv){@autoreleasepool{
         require(reply.find("moduleHook=on")!=std::string::npos,"module hook not installed");
         Method method=class_getInstanceMethod(type,selector);
         require(method!=class_getInstanceMethod(NSPanel.class,selector) && object_getClass(customView)==CustomStatusView.class,"hook not on the module class only");
-        // As live: 490 x (screen - 78) below a floating host ends off screen and cannot fit above it.
+        // Taller than the room above or below the floating host: it would end off screen.
         unsigned long before=counter(call,"bounded");
-        customView.moduleSize=NSMakeSize(490,NSHeight(screen)-78);
+        customView.moduleSize=NSMakeSize(490,NSHeight(screen)-20);
         click(customView,0);
         NSWindow *module=customView.module,*host=customView.window;NSPoint proposed=customView.proposed;
         printf("  floating module %s proposed top %g host %s\n",NSStringFromRect(module.frame).UTF8String,proposed.y,NSStringFromRect(host.frame).UTF8String);
         require(proposed.y-customView.moduleSize.height<NSMinY(screen),"fixture not off screen natively");
-        require(same(module.frame,NSMakeRect(proposed.x,NSMinY(screen),490,NSHeight(screen)-78)) && counter(call,"bounded")==before+1,"floating module not clamped on screen");
+        require(same(module.frame,NSMakeRect(proposed.x,NSMinY(screen),490,NSHeight(screen)-20)) && counter(call,"bounded")==before+1,"floating module not clamped on screen");
         // A later native reposition of the same popup stays bounded.
         [module setFrameTopLeftPoint:proposed];
         require(fabs(NSMinY(module.frame)-NSMinY(screen))<0.5,"reposition not bounded");
@@ -641,7 +702,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(customView.window==customWindow && same(module.frame,NSMakeRect(customView.proposed.x,customView.proposed.y-300,490,300)),"native module placement changed");
         [module orderOut:nil];[other close];customView.moduleSize=NSZeroSize;
         require(hostCount()==0,"module test left hosts");
-        writeConfig(directory,@{@"edge":@"floating",@"height":@40,@"x":@100,@"y":@200,@"width":@600});call("set",directory.UTF8String);
+        writeConfig(directory,floatingPanel(@"bottom",100,600));call("set",directory.UTF8String);
     });
     check("final restore is exact",[&]{
         call("restore","");settle();

@@ -1,1 +1,0 @@
-PASS: event-driven menu-bar creation, resize, retirement, material clamp, set-over and complete restore; queued events remain inert after off.

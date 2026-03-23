@@ -23,6 +23,58 @@ namespace fs = std::filesystem;
 static constexpr const char *runtimeName=MAK4_MENU_RUNTIME;
 static std::string library, extension, style, stateDirectory;
 static dispatch_queue_t workQueue;
+// Menu/status artwork is copied into the same scoped sandbox directory as the
+// runtime. Content-addressed directories reuse unchanged exported PNG pieces.
+static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
+    fs::path source=root/fs::path(MAK4_MENU_STYLE).relative_path();
+    fs::path target=fs::path(style)/MAK4_MENU_STYLE_FILE;
+    if(strcmp(MAK4_MENU_STYLE_FILE,"bar.json")){
+        fs::copy_file(source,target,fs::copy_options::overwrite_existing);return;
+    }
+    NSData *bytes=[NSData dataWithContentsOfFile:@(source.c_str())];
+    id parsed=bytes?[NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil]:nil;
+    if(![parsed isKindOfClass:NSDictionary.class]){
+        fs::copy_file(source,target,fs::copy_options::overwrite_existing);return;
+    }
+    NSMutableDictionary *config=[parsed mutableCopy];
+    // "panelAssets": false opts out of Oxygen artwork (a plain "background" fill instead).
+    if(config[@"panelAssets"]==(id)kCFBooleanFalse)[config removeObjectForKey:@"panelAssets"];
+    else {
+        id configured=config[@"panelAssets"];
+        if(configured && ![configured isKindOfClass:NSString.class])throw std::runtime_error("panelAssets must be a path");
+        fs::path directory=configured?fs::path([configured UTF8String]):root/"assets/oxygen-panel";
+        if(configured && directory.is_relative())directory=root/directory;
+        if(!configured && !fs::is_regular_file(directory/"pieces.tsv"))
+            directory=fs::canonical(sourceLibrary).parent_path().parent_path()/"assets/oxygen-panel";
+        NSArray<NSString *> *names=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:@(directory.c_str()) error:nil] sortedArrayUsingSelector:@selector(compare:)];
+        NSMutableDictionary<NSString *,NSData *> *pieces=[NSMutableDictionary new];
+        NSMutableData *fingerprint=[NSMutableData new];
+        for(NSString *name in names){
+            if(![name isEqual:@"pieces.tsv"] && ![name.pathExtension isEqual:@"png"])continue;
+            NSData *data=[NSData dataWithContentsOfFile:@((directory/name.UTF8String).c_str())];
+            if(!data)throw std::runtime_error("cannot read Oxygen panel piece");
+            pieces[name]=data;NSData *label=[name dataUsingEncoding:NSUTF8StringEncoding];
+            uint64_t length=label.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:label];
+            length=data.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:data];
+        }
+        if(!pieces[@"pieces.tsv"])throw std::runtime_error("missing Oxygen panel assets; run make assets");
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256(fingerprint.bytes,(CC_LONG)fingerprint.length,digest);
+        char hex[65];for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
+        fs::path cached=fs::path(style)/(std::string("panel-")+hex);
+        if(!fs::is_regular_file(cached/"pieces.tsv")){
+            fs::path temporary=cached.string()+"."+std::to_string(getpid());
+            fs::remove_all(temporary);fs::create_directories(temporary);
+            for(NSString *name in pieces)
+                if(![pieces[name] writeToFile:@((temporary/name.UTF8String).c_str()) atomically:YES])
+                    throw std::runtime_error("cannot cache Oxygen panel piece");
+            try{fs::rename(temporary,cached);}
+            catch(...){fs::remove_all(temporary);if(!fs::is_regular_file(cached/"pieces.tsv"))throw;}
+        }
+        config[@"panelAssets"]=@(cached.c_str());
+    }
+    NSData *encoded=[NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted error:nil];
+    if(!encoded || ![encoded writeToFile:@(target.c_str()) atomically:YES])throw std::runtime_error("cannot write bar configuration");
+}
 static bool eligible(NSRunningApplication *app) {
     bool policy=app.activationPolicy==NSApplicationActivationPolicyRegular;
 #ifdef MAK4_MENU_INCLUDE_ACCESSORY
@@ -129,7 +181,7 @@ int main(int argc,char **argv) { @autoreleasepool {
         if(verb=="on" || verb=="watch" || verb=="inspect") {
             if(verb!="inspect"){
                 style=state;
-                fs::copy_file(std::string(argv[1])+MAK4_MENU_STYLE,state+"/"+MAK4_MENU_STYLE_FILE,fs::copy_options::overwrite_existing);
+                copyStyle(argv[1],source);
             }
             char *token=sandbox_extension_issue_file("com.apple.app-sandbox.read",state.c_str(),0);
             if(!token) throw std::runtime_error("cannot issue sandbox read extension");

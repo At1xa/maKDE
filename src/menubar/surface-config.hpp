@@ -1,0 +1,75 @@
+// bar.json settings shared by the menu and status surfaces: Plasma 6 panel options and
+// the resulting geometry. Every owner computes the same panel from the same file.
+#pragma once
+#import <AppKit/AppKit.h>
+#include "panel-geometry.hpp"
+#include <algorithm>
+#include <cmath>
+#include <string>
+namespace { namespace menuSurface {
+// Plasma's panel settings (PanelView): location, thickness, lengthMode, alignment, offset,
+// minLength, maxLength, floating. Absent keys take the attached thin top bar.
+inline std::string validate(NSDictionary *config){
+    auto number=[&](NSString *key){id v=config[key];return !v || ([v isKindOfClass:NSNumber.class] && std::isfinite([v doubleValue]) && [v doubleValue]>=0);};
+    auto choice=[&](NSString *key,NSArray *values){id v=config[key];return !v || ([v isKindOfClass:NSString.class] && [values containsObject:v]);};
+    for(NSString *key in @[@"thickness",@"offset",@"minLength",@"maxLength",@"fontSize",@"blurStrength"])
+        if(!number(key))return "ERROR: invalid panel "+std::string(key.UTF8String)+".\n";
+    if(!choice(@"location",@[@"top",@"bottom"]))return "ERROR: invalid location.\n";
+    if(!choice(@"lengthMode",@[@"fill",@"fit",@"custom"]))return "ERROR: invalid lengthMode.\n";
+    if(!choice(@"alignment",@[@"left",@"center",@"right"]))return "ERROR: invalid alignment.\n";
+    if(config[@"blurStrength"] && [config[@"blurStrength"] doubleValue]>15)return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";
+    for(NSString *key in @[@"floating",@"customViews",@"contrast",@"shadow"]){
+        id v=config[key];
+        if(v && v!=(id)kCFBooleanTrue && v!=(id)kCFBooleanFalse)return "ERROR: "+std::string(key.UTF8String)+" must be a boolean.\n";
+    }
+    for(NSString *key in @[@"edge",@"height",@"x",@"y",@"width",@"panelStyle"])
+        if(config[key])return "ERROR: "+std::string(key.UTF8String)+" was replaced by Plasma's panel options (location, thickness, lengthMode, alignment, offset, minLength, maxLength, floating).\n";
+    return {};
+}
+inline kdePanel::Config panelConfig(NSDictionary *config){
+    kdePanel::Config c;
+    c.location=[config[@"location"] isEqual:@"bottom"]?kdePanel::Location::Bottom:kdePanel::Location::Top;
+    if(config[@"thickness"])c.thickness=(int)std::lround([config[@"thickness"] doubleValue]);
+    NSString *length=config[@"lengthMode"],*align=config[@"alignment"];
+    c.length=[length isEqual:@"fit"]?kdePanel::Length::Fit:[length isEqual:@"custom"]?kdePanel::Length::Custom:kdePanel::Length::Fill;
+    c.align=[align isEqual:@"left"]?kdePanel::Align::Left:[align isEqual:@"right"]?kdePanel::Align::Right:kdePanel::Align::Center;
+    c.offset=(int)std::lround([config[@"offset"] doubleValue]);
+    c.minLength=(int)std::lround([config[@"minLength"] doubleValue]);
+    c.maxLength=(int)std::lround([config[@"maxLength"] doubleValue]);
+    c.floating=[config[@"floating"] boolValue];
+    return c;
+}
+// One display's panel in Cocoa screen coordinates.
+struct Surface {
+    NSRect window;     // the panel window, floating gaps included
+    NSRect frame;      // the Oxygen background
+    NSRect content;    // where applets (menus, status items) go
+    unsigned borders;  // kdePanel::Border
+    CGFloat thickness;
+    kdePanel::Geometry geometry; // the same panel in Plasma's window coordinates (y down)
+};
+// fixed: the side prefix's KSvg fixed margins. Content length is not shared between owners
+// yet, so fit and custom panels take their longest allowed length.
+inline Surface surface(NSDictionary *config,NSRect screen,kdePanel::Insets fixed={}){
+    kdePanel::Rect display{(int)std::lround(NSMinX(screen)),0,(int)std::lround(NSWidth(screen)),(int)std::lround(NSHeight(screen))};
+    auto g=kdePanel::layout(panelConfig(config),display,display.w,fixed);
+    // Qt's y grows down from the screen's top edge; Cocoa's up from its bottom.
+    auto cocoa=[&](kdePanel::Rect r){return NSMakeRect(r.x,NSMaxY(screen)-r.y-r.h,r.w,r.h);};
+    NSRect window=cocoa(g.window);
+    auto inner=[&](kdePanel::Rect r){return NSMakeRect(NSMinX(window)+r.x,NSMaxY(window)-r.y-r.h,r.w,r.h);};
+    Surface s{window,inner(g.frame),NSZeroRect,g.borders,(CGFloat)g.frame.h,g};
+    s.content=NSMakeRect(NSMinX(window)+g.content.left,NSMinY(window)+g.content.bottom,
+        NSWidth(window)-g.content.left-g.content.right,NSHeight(window)-g.content.top-g.content.bottom);
+    return s;
+}
+// An [r,g,b] array of finite sRGB components in [0,1], otherwise the fallback.
+inline NSColor *color(id values,NSColor *fallback){
+    if(![values isKindOfClass:NSArray.class] || [values count]!=3)return fallback;
+    for(id value in values){
+        if(![value isKindOfClass:NSNumber.class])return fallback;
+        double component=[value doubleValue];
+        if(!std::isfinite(component) || component<0 || component>1)return fallback;
+    }
+    return [NSColor colorWithSRGBRed:[values[0] doubleValue] green:[values[1] doubleValue] blue:[values[2] doubleValue] alpha:1];
+}
+}}

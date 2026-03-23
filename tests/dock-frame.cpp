@@ -21,8 +21,14 @@ int main() { return runCli("dock-frame-test", [] {
   auto img = oxygenPanel::render(assets, "north", 1440, 24, 2, oxygenPanel::BottomBorder);
   need(CGImageGetWidth(img) == 2880 && CGImageGetHeight(img) == 48, "Wrong menu bar render size");
   CGImageRelease(img);
+  // Shipped Oxygen omits mask-north-bottomright; a complete north frame still renders.
+  oxygenPanel::Assets northAssets("assets/oxygen-panel", "north");
+  need(!northAssets.find("mask-north-bottomright") && !northAssets.find("south-center"), "Filtered north assets must hold only north pieces");
+  img = oxygenPanel::render(northAssets, "north", 1440, 24, 2);
+  need(CGImageGetWidth(img) == 2880 && CGImageGetHeight(img) == 48, "Wrong complete north frame size");
+  CGImageRelease(img);
   bool refused = false;
   try { auto x = oxygenPanel::render(assets, "south", 10, 10, 2); CGImageRelease(x); } catch (const std::exception &) { refused = true; }
   need(refused, "Undersized frame accepted");
-  std::cout << "PASS: Dock south/west/east (1x/2x, two lengths) and menu bar north bottom-border geometry; exact coverage; invalid size refused.\n";
+  std::cout << "PASS: Dock south/west/east (1x/2x, two lengths) and menu bar north bottom-border and complete frame geometry; exact coverage; invalid size refused.\n";
 }); }

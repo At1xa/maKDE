@@ -5,6 +5,8 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include "native-events.hpp"
+#include "surface-config.hpp"
+#include "panel-background.hpp"
 #include <dlfcn.h>
 #include <algorithm>
 #include <cmath>
@@ -62,7 +64,6 @@ CGFloat menuTopPadding(NSMenu *menu){
     return [menu respondsToSelector:selector] && !((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(menu,selector,NSMaxYEdge)?0:5;
 }
 unsigned long rebuilds, lines, draws, observing;
-NSMenuItem *appleItem;
 void scheduleRebuild();
 bool mouseTrackingEvent(id,NSEvent *);
 bool keyTrackingEvent(id,NSEvent *);
@@ -74,7 +75,6 @@ bool keyTrackingEvent(id,NSEvent *);
     NSRect screenFrame;
     BOOL attached;
 }
-@property NSColor *background;
 @property NSColor *selection;
 @property (nonatomic) NSInteger hovered;
 @property (copy) NSArray *elements;
@@ -100,7 +100,7 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 - (BOOL)isAccessibilityElement {return YES;}
 - (NSAccessibilityRole)accessibilityRole {return NSAccessibilityMenuBarItemRole;}
 - (id)accessibilityParent {return view;}
-- (NSString *)accessibilityLabel {const Entry *entry=entryAt(view,index);return entry?(entry->item==appleItem?(appleItem.submenu.title ?: @"Apple"):entry->title):nil;}
+- (NSString *)accessibilityLabel {const Entry *entry=entryAt(view,index);return entry?entry->title:nil;}
 - (NSString *)accessibilityTitle {return self.accessibilityLabel;}
 - (BOOL)isAccessibilityEnabled {const Entry *entry=entryAt(view,index);return entry && entry->item.enabled;}
 - (BOOL)isAccessibilitySelected {MAK4_BAR_VIEW *owner=view;return owner && session.view==owner && session.index==index;}
@@ -193,7 +193,8 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
     return index>=0 && (NSUInteger)index<self.elements.count ? self.elements[(NSUInteger)index] : self;
 }
 - (BOOL)isFlipped { return NO; }
-- (BOOL)isOpaque { return self.background.alphaComponent==1; }
+// Transparent: the panel background below is Plasma's single shared one.
+- (BOOL)isOpaque { return NO; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event;return YES; }
 // One area per entry: events arrive only at item boundaries instead of on every mouse move.
 - (void)updateTrackingAreas {
@@ -209,7 +210,6 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
     if(const Entry *entry=entryAt(self,_hovered))[self setNeedsDisplayInRect:entry->rect];
 }
 - (void)drawRect:(NSRect)dirty {
-    [self.background setFill];NSRectFill(dirty);
     CGContextRef context=NSGraphicsContext.currentContext.CGContext;
     CGContextSaveGState(context);
     CGContextSetTextMatrix(context,CGAffineTransformIdentity);
@@ -300,7 +300,8 @@ NSMutableArray *observers;
 NSDictionary *configuration;
 NSFont *font;
 NSColor *foreground;
-CGFloat height;
+CGFloat height, start; // the frame's thickness; where the first menu goes inside it
+menuSurface::Background background; // only in the backgroundOwner
 Model model;
 bool installed, flushPending;
 bool ourTrackingSession(id tracking){
@@ -347,27 +348,13 @@ bool keyTrackingEvent(id tracking,NSEvent *event){
     }
     return false;
 }
-NSColor *color(NSArray *values, NSColor *fallback){
-    if(![values isKindOfClass:NSArray.class] || values.count!=3)return fallback;
-    for(id value in values)if(![value isKindOfClass:NSNumber.class] || [value doubleValue]<0 || [value doubleValue]>1)return fallback;
-    return [NSColor colorWithSRGBRed:[values[0] doubleValue] green:[values[1] doubleValue] blue:[values[2] doubleValue] alpha:1];
-}
 id source(NSMenuItem *item, bool first){
-    if(item==appleItem)return @"";
     if(item.attributedTitle.length)return item.attributedTitle;
     if(first && item.submenu)return NSRunningApplication.currentApplication.localizedName ?: item.title ?: @"";
     return item.title ?: @"";
 }
-NSArray<NSMenuItem *> *representedItems(){
-    NSArray<NSMenuItem *> *items=NSApp.mainMenu.itemArray ?: @[];
-    if(![configuration[@"appleMenu"] boolValue])return items;
-    if(!appleItem){
-        Class type=objc_getClass("NSMenuBarImpl");SEL selector=sel_registerName("appleMenuItem");
-        if([type respondsToSelector:selector])appleItem=((id(*)(id,SEL))objc_msgSend)(type,selector);
-    }
-    if(!appleItem || [items containsObject:appleItem])return items;
-    NSMutableArray *result=[items mutableCopy];[result insertObject:appleItem atIndex:0];return result;
-}
+// The app's own menus; the Apple menu is out of scope.
+NSArray<NSMenuItem *> *representedItems(){return NSApp.mainMenu.itemArray ?: @[];}
 // True when the visible top-level items still match the model, so no lines need rebuilding.
 bool current(){
     if(!model)return false;
@@ -383,7 +370,7 @@ Model build(){
     auto entries=std::make_shared<std::vector<Entry>>();
     NSArray<NSMenuItem *> *items=representedItems();NSMenuItem *application=NSApp.mainMenu.itemArray.firstObject;
     entries->reserve(items.count);
-    CGFloat x=8;
+    CGFloat x=start;
     for(NSMenuItem *item in items){
         if(item.hidden)continue;
         id title=source(item,item==application);
@@ -429,48 +416,44 @@ void dispose(NSPanel *panel){
 void layout(){
     for(NSPanel *panel in panels)dispose(panel);
     [panels removeAllObjects];
-    height=configuration[@"height"]?[configuration[@"height"] doubleValue]:32;
-    height=std::max(18.0,std::min(96.0,(double)height));
+    // Plasma's applet area starts at the content inset, the same on every display.
+    NSScreen *first=NSScreen.screens.firstObject;
+    if(first){menuSurface::Surface s=menuSurface::surface(configuration,first);height=s.thickness;start=NSMinX(s.content)-NSMinX(s.frame);}
     CGFloat size=configuration[@"fontSize"]?[configuration[@"fontSize"] doubleValue]:14;
     size=std::max(8.0,std::min(32.0,(double)size));
     NSString *fontName=configuration[@"font"];
     font=fontName?[NSFont fontWithName:fontName size:size]:nil;
     if(!font)font=[NSFont menuBarFontOfSize:size];
-    foreground=color(configuration[@"text"],NSColor.whiteColor);
-    NSColor *background=color(configuration[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
-    NSColor *selection=color(configuration[@"selection"],[NSColor colorWithSRGBRed:0.22 green:0.40 blue:0.60 alpha:1]);
+    foreground=menuSurface::color(configuration[@"text"],NSColor.whiteColor);
+    NSColor *selection=menuSurface::color(configuration[@"selection"],[NSColor colorWithSRGBRed:0.22 green:0.40 blue:0.60 alpha:1]);
     model=build();
     for(NSScreen *screen in NSScreen.screens){
-        NSRect frame=screen.frame;
-        frame.size.height=height;
-        NSString *edge=configuration[@"edge"] ?: @"bottom";
-        if([edge isEqual:@"top"])frame.origin.y=NSMaxY(screen.frame)-height;
-        else if([edge isEqual:@"floating"]){
-            frame.origin.x+=[configuration[@"x"] doubleValue];frame.origin.y+=[configuration[@"y"] doubleValue];
-            double width=[configuration[@"width"] doubleValue];if(width>0)frame.size.width=std::min(width,(double)screen.frame.size.width);
-        }
+        NSRect frame=menuSurface::surface(configuration,screen).frame;
         NSPanel *panel=[[MAK4_BAR_PANEL alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-        panel.identifier=@"mak4.menu-preview";panel.level=NSStatusWindowLevel+1;
+        panel.identifier=@"mak4.menu-preview";panel.level=menuSurface::menuLevel;
+        panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
         panel.hidesOnDeactivate=NO;panel.releasedWhenClosed=NO;panel.hasShadow=NO;
         panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
         MAK4_BAR_VIEW *view=[[MAK4_BAR_VIEW alloc] initWithFrame:NSMakeRect(0,0,frame.size.width,height)];
-        view.background=background;view.selection=selection;view->screenFrame=screen.frame;
+        view.selection=selection;view->screenFrame=screen.frame;
         panel.contentView=view;[view adopt:model];[panels addObject:panel];
     }
+    if(menuSurface::ownsBackground(configuration))background.update(configuration);
     visibility(NSApp.active);
 }
-void restore();
+void restore(bool keepPanelCache=false);
 // Process-wide retire slot. Selectors are uniqued across images, so every build sees the same key.
 const void *retireKey(){return (const void *)sel_registerName("mak4MenubarBarRetire");}
 void (^const retireBlock)(void)=^{restore();};
-void restore(){
+void restore(bool keepPanelCache){
     installed=false;
     nativeMenuEvents::remove();
     for(id observer in observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
     observing-=observers.count;observers=nil;
     for(NSPanel *panel in panels)dispose(panel);
+    background.clear();
     panels=nil;configuration=nil;model.reset();font=nil;foreground=nil;
-    appleItem=nil;
+    if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -493,17 +476,14 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             NSData *data=[NSData dataWithContentsOfFile:file];NSError *error=nil;
             id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:&error]:nil;
             if(![parsed isKindOfClass:NSDictionary.class]){*response="ERROR: missing or invalid bar.json.\n";return;}
-            for(NSString *key in @[@"height",@"fontSize",@"x",@"y",@"width"])
-                if(parsed[key] && (![parsed[key] isKindOfClass:NSNumber.class] || !std::isfinite([parsed[key] doubleValue]))){*response="ERROR: invalid bar geometry.\n";return;}
-            if((parsed[@"edge"] && ![@[@"top",@"bottom",@"floating"] containsObject:parsed[@"edge"]]) ||
-               (parsed[@"font"] && ![parsed[@"font"] isKindOfClass:NSString.class])){*response="ERROR: invalid edge or font.\n";return;}
-            if(parsed[@"appleMenu"] && ![parsed[@"appleMenu"] isKindOfClass:NSNumber.class]){*response="ERROR: invalid Apple menu setting.\n";return;}
+            if(parsed[@"font"] && ![parsed[@"font"] isKindOfClass:NSString.class]){*response="ERROR: invalid font.\n";return;}
+            if(auto error=menuSurface::validatePanel(parsed);!error.empty()){*response=error;return;}
             // Retire whichever build is live through the shared slot; dlsym only finds the first
             // loaded image, which still covers builds that predate the slot.
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
             if(live && live!=retireBlock)live();
             if(previous && previous!=&mak4_menubar_bar_call)previous("restore","");
-            restore();configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;
+            restore(true);configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;
             objc_setAssociatedObject(NSApp,retireKey(),retireBlock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             observe(NSApplicationDidBecomeActiveNotification,^(NSNotification *){visibility(true);});
             observe(NSApplicationDidResignActiveNotification,^(NSNotification *){visibility(false);});
@@ -516,7 +496,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             *response=(installed?"PASS: ":"ERROR: ")+std::string("menu preview ")+(installed?"on":"off")+", panels="+std::to_string(panels.count)+
                 ", rebuilds="+std::to_string(rebuilds)+", lines="+std::to_string(lines)+", draws="+std::to_string(draws)+", observers="+std::to_string(observing)+
                 ", mouseEvents="+std::to_string(nativeMenuEvents::mouseEvents)+", keyEvents="+std::to_string(nativeMenuEvents::keyEvents)+
-                ", appleItems="+std::to_string(appleItem.submenu.numberOfItems)+".\n";
+                ", backgrounds="+std::to_string(background.windows.count)+".\n";
         }else *response="ERROR: unknown menu preview command.\n";
     };
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);

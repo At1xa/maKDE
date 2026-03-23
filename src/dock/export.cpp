@@ -34,5 +34,28 @@ int main(int argc,char**argv){
    m<<id<<"\t"<<bounds.width()<<"\t"<<bounds.height()<<"\n";
   }
  }
+ // KWin panel shadow tiles (PanelShadows: shadow-top ... shadow-topleft), at their natural size;
+ // KWin places them around the panel by the enabled borders, it does not stretch a whole frame.
+ for(const auto &pos:positions){
+  if(pos=="center")continue;
+  QString id="shadow-"+pos;
+  if(!svg.elementExists(id)){std::cerr<<"Missing "<<id.toStdString()<<"\n";return 1;}
+  auto bounds=svg.transformForElement(id).mapRect(svg.boundsOnElement(id));
+  QImage image(qRound(bounds.width()*2),qRound(bounds.height()*2),QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
+  QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);svg.render(&p,id,QRectF(0,0,image.width(),image.height()));p.end();
+  if(!image.save(out.filePath(id+".png")))return 1;
+  m<<id<<"\t"<<bounds.width()<<"\t"<<bounds.height()<<"\n";
+ }
+ // KSvg FrameSvg fixed margins (FrameSvgPrivate::updateSizes): a prefix's hint-SIDE-margin
+ // element when present, otherwise the size of its SIDE border element. They are independent of
+ // the enabled borders; Plasma insets panel contents by them. "thick" is Plasma's thick-panel set.
+ for(const auto &prefix:sides+QStringList{"thick","shadow"}){
+  auto size=[&](const QString &edge,bool vertical){
+   for(auto id:{prefix+"-hint-"+edge+"-margin",prefix+"-"+edge})
+    if(svg.elementExists(id)){auto r=svg.transformForElement(id).mapRect(svg.boundsOnElement(id));return vertical?r.height():r.width();}
+   return 0.0;
+  };
+  m<<"margins\t"<<prefix<<"\t"<<size("left",false)<<"\t"<<size("top",true)<<"\t"<<size("right",false)<<"\t"<<size("bottom",true)<<"\n";
+ }
  std::cout<<"Exported four directional frames and their masks from Oxygen SVG.\n";
 }

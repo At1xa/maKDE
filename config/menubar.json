@@ -1,8 +1,11 @@
 {
-  "edge": "bottom",
-  "height": 32,
+  "location": "top",
+  "thickness": 24,
+  "lengthMode": "fill",
+  "alignment": "center",
+  "floating": false,
+  "customViews": true,
   "fontSize": 14,
-  "appleMenu": true,
   "text": [0.95, 0.95, 0.95],
   "background": [0.16, 0.18, 0.20],
   "selection": [0.22, 0.40, 0.60]

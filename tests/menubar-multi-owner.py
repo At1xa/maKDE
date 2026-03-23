@@ -27,7 +27,7 @@ owners=[]
 with tempfile.TemporaryDirectory(prefix="mak4-multi-owner-") as directory:
     home=Path(directory);(home/"build").mkdir();(home/"config").mkdir()
     (home/"build/menubar-status.dylib").symlink_to(ROOT/"build/menubar-status.dylib")
-    (home/"config/menubar.json").write_text(json.dumps({"edge":"bottom","height":32}))
+    (home/"config/menubar.json").write_text(json.dumps({"location":"bottom","thickness":32}))
     def command(owner,verb):
         return run([str(ROOT/"build/menubar-status"),str(home),verb,"--pid",str(owner.pid)])
     try:

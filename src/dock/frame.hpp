@@ -3,24 +3,40 @@
 namespace oxygenPanel {
 // solid: an opaque one-colour piece (the mask centers), filled instead of resampled
 // from 1024x1024 on every render; the result is identical and half the render time.
+// A solid piece keeps only its colour; its source bitmap is released.
 struct Piece { CGImageRef image=nullptr; double w=0,h=0; bool solid=false; CGFloat rgba[4]{}; };
 inline void findSolid(Piece &p){
  auto px=imagePixels(p.image);if(px[3]!=255)return;
  for(size_t i=4;i<px.size();i+=4)if(memcmp(&px[i],&px[0],4))return;
  p.solid=true;for(int k=0;k<4;k++)p.rgba[k]=px[k]/255.0;
+ CGImageRelease(p.image);p.image=nullptr;
 }
+// only: when set, loads just that side's pieces and masks (e.g. "north").
+struct Margins { double left=0,top=0,right=0,bottom=0; };
 struct Assets {
  std::map<std::string,Piece> pieces;
- Assets(const fs::path &dir){
+ std::map<std::string,Margins> margins; // KSvg fixed margins per prefix (north, thick, ...)
+ Assets(const fs::path &dir,const std::string &only={}){
+  try {
   std::ifstream f(dir/"pieces.tsv");need(bool(f),"Missing Oxygen piece manifest");
-  std::string name;while(f>>name){if(name=="frame"){std::string side;int compose;f>>side>>compose;need(compose==1,"Unsupported frame composition");continue;}
+  bool found=only.empty()||only=="shadow"; // shadow tiles are not a frame
+  auto wanted=[&](const std::string &n){return only.empty()||n.rfind(only+"-",0)==0||n.rfind("mask-"+only+"-",0)==0;};
+  std::string name;while(f>>name){if(name=="frame"){std::string side;int compose;f>>side>>compose;need(compose==1,"Unsupported frame composition");found|=side==only;continue;}
+   if(name=="margins"){std::string prefix;Margins m;need(bool(f>>prefix>>m.left>>m.top>>m.right>>m.bottom),"Malformed margins");margins[prefix]=m;continue;}
    double w,h;need(bool(f>>w>>h),"Malformed manifest");need(name.find('/')==std::string::npos,"Invalid piece name");
+   if(!wanted(name))continue;
    auto &p=pieces.emplace(name,Piece{loadImage(dir/(name+".png")),std::round(w),std::round(h)}).first->second;
    if(name.find("center")!=std::string::npos)findSolid(p);
+  }
+  need(found,"Missing Oxygen frame: "+only);
+  } catch(...) {
+   for(auto &[name,p]:pieces)if(p.image)CGImageRelease(p.image);
+   throw;
   }
  }
  ~Assets(){for(auto &[name,p]:pieces)if(p.image)CGImageRelease(p.image);}
  const Piece &at(const std::string &n)const{auto i=pieces.find(n);need(i!=pieces.end(),"Missing Oxygen piece: "+n);return i->second;}
+ const Piece *find(const std::string &n)const{auto i=pieces.find(n);return i==pieces.end()?nullptr:&i->second;}
  Assets(const Assets&)=delete; Assets&operator=(const Assets&)=delete;
 };
 inline CGContextRef context(size_t w,size_t h){auto cs=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);auto c=CGBitmapContextCreate(nullptr,w,h,8,w*4,cs,kCGImageAlphaPremultipliedLast);CGColorSpaceRelease(cs);need(c,"Cannot allocate panel image");CGContextSetInterpolationQuality(c,kCGInterpolationHigh);return c;}
@@ -49,18 +65,34 @@ inline void draw(CGContextRef c,const Piece &p,CGRect top,double height,double s
  auto color=CGColorCreateSRGB(p.rgba[0],p.rgba[1],p.rgba[2],p.rgba[3]);CGContextSetFillColorWithColor(c,color);CGColorRelease(color);
  CGContextFillRect(c,CGRectMake(top.origin.x*scale,(height-top.origin.y-top.size.height)*scale,top.size.width*scale,top.size.height*scale));
 }
-inline CGImageRef render(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
+// Oxygen omits some corner elements (mask-north-bottomright); KSvg paints nothing
+// there. Edges and centers stay required.
+inline bool corner(const std::string &part){return part=="topleft"||part=="topright"||part=="bottomleft"||part=="bottomright";}
+inline const Piece *piece(const Assets&a,const std::string&name,const std::string&part){return corner(part)?a.find(name):&a.at(name);}
+template<class T,void(*Release)(T)> struct Owned {
+ T value;
+ explicit Owned(T value):value(value){}
+ ~Owned(){if(value)Release(value);}
+ operator T()const{return value;}
+ Owned(const Owned&)=delete;Owned&operator=(const Owned&)=delete;
+};
+// The frame's mask (KSvg alphaMask: the mask- prefixed frame with the same borders). Plasma
+// also restricts blur and background contrast to it (PanelView::updateMask).
+inline CGImageRef renderMask(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
  need(std::isfinite(w)&&std::isfinite(h)&&w>0&&h>0&&w<=8192&&h<=8192&&(scale==1||scale==2),"Invalid panel geometry");
+ Owned<CGContextRef,CGContextRelease> mask(context(std::lround(w*scale),std::lround(h*scale)));
+ for(auto &[part,r]:layout(a,"mask-"+side,w,h,borders))if(auto p=piece(a,"mask-"+side+"-"+part,part))draw(mask,*p,r,h,scale);
+ auto out=CGBitmapContextCreateImage(mask);need(out,"Cannot create panel mask");return out;
+}
+inline CGImageRef render(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
+ Owned<CGImageRef,CGImageRelease> maskImage(renderMask(a,side,w,h,scale,borders));
  size_t pw=std::lround(w*scale),ph=std::lround(h*scale);
- auto c=context(pw,ph),mask=context(pw,ph);auto full=CGRectMake(0,0,w,h);
- auto ml=layout(a,"mask-"+side,w,h,borders);
- for(auto &[part,r]:ml)draw(mask,a.at("mask-"+side+"-"+part),r,h,scale);
- auto maskImage=CGBitmapContextCreateImage(mask);CGContextRelease(mask);
+ Owned<CGContextRef,CGContextRelease> c(context(pw,ph));auto full=CGRectMake(0,0,w,h);
  draw(c,a.at(side+"-center"),full,h,scale);
- CGContextSetBlendMode(c,kCGBlendModeDestinationIn);draw(c,maskImage,full,h,scale);CGImageRelease(maskImage);
+ CGContextSetBlendMode(c,kCGBlendModeDestinationIn);draw(c,maskImage,full,h,scale);
  CGContextSetBlendMode(c,kCGBlendModeNormal);
- for(auto &[part,r]:layout(a,side,w,h,borders))if(part!="center")draw(c,a.at(side+"-"+part),r,h,scale);
- auto out=CGBitmapContextCreateImage(c);CGContextRelease(c);return out;
+ for(auto &[part,r]:layout(a,side,w,h,borders))if(part!="center")if(auto p=piece(a,side+"-"+part,part))draw(c,*p,r,h,scale);
+ auto out=CGBitmapContextCreateImage(c);need(out,"Cannot create panel image");return out;
 }
 inline void save(CGImageRef image,const fs::path&p){auto d=CGImageDestinationCreateWithURL((CFURLRef)url(p),CFSTR("public.png"),1,nullptr);need(d,"Cannot create output");CGImageDestinationAddImage(d,image,nullptr);need(CGImageDestinationFinalize(d),"PNG export failed");CFRelease(d);}
 }
