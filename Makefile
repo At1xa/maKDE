@@ -103,6 +103,14 @@ build/wifi-events-test: tests/wifi-events.cpp src/menubar/wifi-events.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -o $@
 
+build/clock-test: tests/clock.cpp src/menubar/clock.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $< -o $@
+
+build/panel-appearance-test: tests/panel-appearance.cpp src/menubar/panel-appearance.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) $< -o $@
+
 build/dock-frame-test: tests/dock-frame.cpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -o $@
@@ -121,10 +129,12 @@ build/menu-background-test: tests/menu-background.mm src/menubar/panel-geometry.
 
 
 # Fast checks: no foreground app, safe to run while working.
-test: all build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv
+test: all build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv
 	./build/panel-test
 	./build/menu-background-test
 	./build/wifi-events-test
+	./build/clock-test
+	./build/panel-appearance-test
 	./build/menubar-wifi-native-test
 	./build/menubar-events-test
 	./build/menubar-icon-host-test

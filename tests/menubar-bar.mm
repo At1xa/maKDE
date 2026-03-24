@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <dlfcn.h>
@@ -61,6 +62,12 @@ static NSData *pixels(NSView *view,double scale){
     [view drawRect:view.bounds];
     NSGraphicsContext.currentContext=old;
     NSData *data=[NSData dataWithBytes:CGBitmapContextGetData(context) length:width*height*4];CGContextRelease(context);return data;
+}
+// True when any pixel in bitmap columns [from,to) was drawn (alpha non-zero).
+static bool inkInColumns(NSData *data,size_t width,size_t height,size_t from,size_t to){
+    const unsigned char *bytes=(const unsigned char *)data.bytes;
+    for(size_t y=0;y<height;y++)for(size_t x=from;x<to && x<width;x++)if(bytes[(y*width+x)*4+3])return true;
+    return false;
 }
 static unsigned long counter(Call call,const char *name){
     std::string reply=call("verify","");auto offset=reply.find(std::string(name)+"=");
@@ -184,6 +191,16 @@ int main(int argc,char **argv){@autoreleasepool{try{
     // Accessibility: stable elements, live frames, nonblocking press, standard cancel.
     NSArray *elements=view.accessibilityChildren;
     require(elements.count==3,"accessibility items missing");
+    // KDE's Global Menu item padding is the menubaritem frame's hint margins: 6 px each side
+    // (breeze/widgets/menubaritem.svg; MenuDelegate.qml:57-60), with columnSpacing 0.
+    {
+        NSFont *barFont=[NSFont menuBarFontOfSize:16];
+        NSString *firstTitle=NSRunningApplication.currentApplication.localizedName ?: @"Application";
+        NSAttributedString *firstText=[[NSAttributedString alloc] initWithString:firstTitle attributes:@{NSFontAttributeName:barFont}];
+        CTLineRef firstLine=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)firstText);
+        double firstWidth=CTLineGetTypographicBounds(firstLine,nullptr,nullptr,nullptr);CFRelease(firstLine);
+        require(fabs(NSWidth([elements[0] accessibilityFrame])-ceil(firstWidth)-12)<0.01,"app menu item does not use KDE's 6 px padding");
+    }
     require([view.accessibilityChildren[2] isEqual:elements[2]] && view.accessibilityChildren[2]==elements[2],"accessibility elements not stable");
     require([[elements[0] accessibilityRole] isEqual:NSAccessibilityMenuBarItemRole],"wrong accessibility role");
     require([[elements[2] accessibilityLabel] isEqual:@"Edit"],"accessibility label differs from drawn title");
@@ -307,10 +324,10 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require(NSMinY(menu)>=NSMaxY(panel().frame)-1,"low floating popup covers the bar");
     NSString *panelAssets=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
     // The menu surface no longer draws a background: that is Plasma's single shared window.
-    set(@{@"location":@"top",@"thickness":@24});
+    set(@{@"location":@"top",@"thickness":@24,@"clock":@NO});
     NSData *plain=pixels(panel().contentView,2);
     require(!panel().contentView.isOpaque,"menu view must be transparent");
-    set(@{@"location":@"top",@"thickness":@24,@"panelAssets":panelAssets});
+    set(@{@"location":@"top",@"thickness":@24,@"panelAssets":panelAssets,@"clock":@NO});
     require([plain isEqual:pixels(panel().contentView,2)],"menu surface drew Oxygen artwork");
     NSData *good=pixels(panel().contentView,2);
     // Legacy bar.json keys are rejected and leave the live panel untouched.
@@ -332,6 +349,22 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require(!strncmp(call("set",directory.UTF8String),"ERROR:",6),"invalid config accepted");
     require([active isEqual:pixels(panel().contentView,2)],"invalid config changed active bar");
     set(@{@"location":@"top",@"thickness":@24});
+
+    // KDE's Digital Clock applet: on by default, drawn at the right of the panel, switchable off.
+    {
+        NSView *clockView=panel().contentView;int clockWidth=(int)counter(call,"clockWidth");
+        require(counter(call,"clock")==1,"clock not enabled by default");
+        require(clockWidth>0,"clock has no content");
+        size_t bitmapWidth=(size_t)ceil(clockView.bounds.size.width),bitmapHeight=(size_t)ceil(clockView.bounds.size.height);
+        size_t from=(size_t)std::max(0,(int)clockView.bounds.size.width-clockWidth-8);
+        require(inkInColumns(pixels(clockView,1),bitmapWidth,bitmapHeight,from,bitmapWidth),"clock not drawn at the right of the panel");
+        set(@{@"location":@"top",@"thickness":@24,@"clock":@NO});
+        require(counter(call,"clock")==0 && counter(call,"clockWidth")==0,"clock not switched off");
+        clockView=panel().contentView;bitmapWidth=(size_t)ceil(clockView.bounds.size.width);bitmapHeight=(size_t)ceil(clockView.bounds.size.height);
+        require(!inkInColumns(pixels(clockView,1),bitmapWidth,bitmapHeight,from,bitmapWidth),"clock drawn after being switched off");
+        set(@{@"location":@"top",@"thickness":@24});
+        require(counter(call,"clock")==1,"clock not restored");
+    }
 
     // Teardown while a popup tracks. The view is reached unretained so only the bar keeps it alive.
     auto during=[&](dispatch_block_t change){

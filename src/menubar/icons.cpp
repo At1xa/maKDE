@@ -241,6 +241,18 @@ id hostingView(id view, int depth = 0) {
     if (id found = hostingView(msg(subviews, "objectAtIndex:", i), depth + 1)) return found;
   return nil;
 }
+// A replacement surface (status.mm) clears the native window's content view to an empty
+// placeholder and moves the intact tree into its own panel. The host is then found from the
+// status item's own view, which moved with the tree, instead of the window.
+id hostedHost(id item) {
+  if (!item) return nil;
+  id view = msg(item, "view");
+  if (!view) view = msg(item, "button");
+  if (view) if (id host = hostingView(view)) return host;
+  for (id node = view; node; node = msg(node, "superview"))
+    if (!strcmp(object_getClassName(node), "NSStatusBarContentView")) return hostingView(node);
+  return nil;
+}
 bool attached(const Item &item) {
   id window=item.host ? msg(item.host,"window") : nil;
   id identifier=window && window!=item.window ? msg(window,"identifier") : nil;
@@ -708,6 +720,7 @@ bool attach(Kind k) {
   if (item.window || item.overlay) detach(k); // Apple rebuilt the item
   id window = statusWindow(autosaves[k]);
   id host = window ? hostingView(msg(window, "contentView")) : nil;
+  if (!host && window) host = hostedHost(msg(window, "statusItem")); // moved by a replacement surface
   if (!host) return false; // not in the menu bar now; attached when it appears
   makeClasses();
   id superview = msg(host, "superview");

@@ -4,9 +4,10 @@
 
 - Workspace: `/Users/a1/Documents/Source/downloaded/mak4`.
 - Branch: `menubar-replacement`; platform tested: macOS 14.5, Apple silicon.
-- HEAD: `da30ebc` — shared surface configuration, documentation cleanup and test fixes.
-- Substantial additional implementation is uncommitted, including new untracked
-  source/test files. Preserve the working tree; do not reset or stash it wholesale.
+- Branch: `menubar-replacement`; platform tested: macOS 14.5, Apple silicon.
+- HEAD: `c44a486` — KDE Digital Clock and Global Menu metrics on the replacement bar, and
+  Oxygen status icons attached when a replacement surface hosts the tree.
+- The working tree is clean; `make test` and `make test-live` both pass at this HEAD.
 - The native menu bar and Dock with injected Oxygen artwork are the accepted
   visual reference. Replacement previews were turned off and native roots restored
   at the end of the last live validation. No desktop state was changed while
@@ -192,6 +193,14 @@ in `research/local/current-pass/claude-*` and `big-pickle-*`. Keep helper scopes
 bounded; prohibit global stash/reset and live desktop mutations. Do not terminate
 the user's existing OpenCode server.
 
+A scoped read-only pass can also run on Opus through `agy` (verified):
+
+```bash
+agy --model claude-opus-4-6-thinking --disable-slash-commands --print "prompt"
+```
+
+Its findings still require source verification; do not let it edit files.
+
 The existing administrator broker can share one authentication per pass:
 
 ```bash
@@ -220,6 +229,34 @@ or right-to-left text (removed). Keep tests lean: `make test` (fast) and `make t
    `bar.mm`; match KDE's Global Menu applet (`plasma-workspace/applets/appmenu/`) metrics.
 4. REA follow-up for docking at other thicknesses: see REA.md "Dock screen reservation".
 5. Adaptive opacity and floatingness animation per Panel.qml.
+
+### Done at HEAD (`88e842d`, `c44a486`)
+
+- Item 1 — status icons on the hosted surface. `src/menubar/icons.cpp` `attach()` now falls
+  back to `hostedHost()` when the native window's content view is the empty placeholder a
+  replacement surface leaves: `status.mm` moves the intact tree, so the host is found from
+  the status item's own view (or button), whose ancestor chain still reaches the
+  `NSStatusBarContentView`. `window.statusItem` stays intact, so the lookup is exact. The
+  Oxygen artwork and live state tracking in `icons.cpp` are reused unchanged.
+  `tests/menubar-icon-host.mm` covers the moved-host lookup, the button-backed item, and
+  rejection of an item or tree without a host.
+- Item 2 — KDE's Digital Clock. `src/menubar/clock.hpp` is the compact applet's layout as
+  pure C++ (one-line/two-line state, label heights, font sizes, content size) with
+  `file:line` citations into `DigitalClock.qml` 6.4.6 and the `config/main.xml` defaults.
+  `bar.mm` formats the locale short date and time, lays the lines out at the right of each
+  display, and schedules a single timer to the next minute boundary. `tests/clock.cpp`
+  checks the rules; the bar test checks the clock is drawn and switches off. At the
+  configured 24 px thickness the applet area is 22 px, so the compact applet is the
+  one-line form (`adaptive`, date shown, no time zone).
+- Item 3 — Global Menu metrics. `bar.mm` sizes the app-menu items with the `menubaritem`
+  frame's 6 px hint margins on each side and zero column spacing. `FrameSvgPrivate`
+  defaults `enabledBorders` to `AllBorders`, so the delegate's `rest.margins` is the fixed
+  margin (`MenuDelegate.qml:57-60`; `breeze/widgets/menubaritem.svg`). The bar test asserts
+  the first item's width is the measured label width plus 12.
+
+Remaining after this pass: 4 and 5 above. The Apple menu (left-hand logo) and widgets
+remain excluded. App icons for third-party menu-bar apps are rehosted as-is; only the
+Oxygen artwork for macOS's own items is replaced.
 
 Known: `make test-live` menubar-bar "menu switch order wrong" failed once at
 `tests/menubar-bar.mm:227` (timing of the AXPress switch; it passed on the previous run

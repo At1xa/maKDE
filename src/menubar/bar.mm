@@ -7,6 +7,7 @@
 #include "native-events.hpp"
 #include "surface-config.hpp"
 #include "panel-background.hpp"
+#include "clock.hpp"
 #include <dlfcn.h>
 #include <algorithm>
 #include <cmath>
@@ -65,6 +66,7 @@ CGFloat menuTopPadding(NSMenu *menu){
 }
 unsigned long rebuilds, lines, draws, observing;
 void scheduleRebuild();
+void drawClock(CGContextRef context,NSRect bounds,NSRect dirty);
 bool mouseTrackingEvent(id,NSEvent *);
 bool keyTrackingEvent(id,NSEvent *);
 }
@@ -218,9 +220,10 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
         if(!NSIntersectsRect(entry.rect,dirty))continue;
         if((NSInteger)i==_hovered){[self.selection setFill];NSRectFill(entry.rect);}
         CGContextSetAlpha(context,entry.item.enabled?1:0.45);
-        CGContextSetTextPosition(context,entry.rect.origin.x+10,round((self.bounds.size.height-entry.ascent-entry.descent)/2+entry.descent));
+        CGContextSetTextPosition(context,entry.rect.origin.x+6,round((self.bounds.size.height-entry.ascent-entry.descent)/2+entry.descent));
         CTLineDraw(entry.line,context);
     }
+    drawClock(context,self.bounds,dirty);
     CGContextRestoreGState(context);++draws;
 }
 - (NSInteger)indexAt:(NSPoint)point {
@@ -300,10 +303,26 @@ NSMutableArray *observers;
 NSDictionary *configuration;
 NSFont *font;
 NSColor *foreground;
-CGFloat height, start; // the frame's thickness; where the first menu goes inside it
+CGFloat height, start, end; // the frame's thickness; the menu start and the right content inset
 menuSurface::Background background; // only in the backgroundOwner
 Model model;
 bool installed, flushPending;
+// KDE's Digital Clock on the right of the panel. The compact representation is one
+// applet: its layout is kdeClock (DigitalClock.qml), its strings come from the locale.
+// Lines are prepared once per minute and drawn per display, so all screens agree.
+struct Clock {
+    bool enabled = false, oneLine = false;
+    double smallFont = 11, defaultFont = 13; // Qt's small/default font pixel sizes
+    double contentHeight = 0, contentBottom = 0; // the panel content area the applet sits in
+    CTLineRef time = nullptr, date = nullptr;
+    __strong NSString *timeText = nil, *dateText = nil;
+    double timeWidth = 0, dateWidth = 0, spaceAdvance = 0, separator = 0;
+    double timeHeight = 0, dateHeight = 0;
+    double timeAscent = 0, timeDescent = 0, dateAscent = 0, dateDescent = 0;
+    NSSize content = {0, 0};
+    NSTimeInterval lastMinute = -1;
+} clockState;
+NSTimer *clockTimer = nil;
 bool ourTrackingSession(id tracking){
     if(!session.view || !session.menu)return false;
     SEL contextual=sel_registerName("_firstContextualImpl");
@@ -379,7 +398,10 @@ Model build(){
         CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
         CGFloat ascent,descent;
         double width=CTLineGetTypographicBounds(line,&ascent,&descent,nullptr);
-        NSRect rect=NSMakeRect(x,0,ceil(width)+20,height);
+        // KDE's MenuDelegate padding: the menubaritem frame's hint margins, 6 on each side
+        // (breeze/widgets/menubaritem.svg; the delegate's rest.margins, MenuDelegate.qml:57-60).
+        // The grid's columnSpacing is 0, so rects advance by the full item width.
+        NSRect rect=NSMakeRect(x,0,ceil(width)+12,height);
         entries->emplace_back(item,title,text.string,line,rect,ascent,descent);x+=rect.size.width;
         ++lines;
     }
@@ -413,12 +435,130 @@ void dispose(NSPanel *panel){
     if(session.view && session.view==view){session.closing=panel;[session.menu cancelTrackingWithoutAnimation];}
     else {[panel orderOut:nil];[panel close];}
 }
+// The clock's font keeps the menu font's family at KDE's pixel sizes (DigitalClock.qml:627-630
+// sets fontHelper.font.family to Kirigami.Theme.defaultFont.family).
+NSFont *clockFont(double pixel){
+    NSFont *face=font?[NSFont fontWithName:font.fontName size:pixel]:nil;
+    return face?:[NSFont systemFontOfSize:pixel];
+}
+CTLineRef clockLine(NSString *text,NSFont *face,double *width,double *ascent,double *descent){
+    NSMutableAttributedString *string=[[NSMutableAttributedString alloc] initWithString:text];
+    if(string.length)[string addAttributes:@{NSFontAttributeName:face,NSForegroundColorAttributeName:foreground} range:NSMakeRange(0,string.length)];
+    CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
+    CGFloat above=0,below=0;double w=CTLineGetTypographicBounds(line,&above,&below,nullptr);
+    if(width)*width=w;if(ascent)*ascent=above;if(descent)*descent=below;
+    return line;
+}
+// One line uses fontSizeMode VerticalFit (DigitalClock.qml:290,306): shrink the font until the
+// line fits the applet height. Two lines set font.pixelSize directly (188,207).
+CTLineRef clockFitted(NSString *text,double pixel,double band,double *width,double *ascent,double *descent){
+    CTLineRef line=clockLine(text,clockFont(pixel),width,ascent,descent);
+    if(line && band>0 && *ascent+*descent>band){
+        double scaled=pixel*band/(*ascent+*descent);
+        CFRelease(line);
+        line=clockLine(text,clockFont(scaled),width,ascent,descent);
+    }
+    return line;
+}
+void releaseClock(){
+    if(clockState.time)CFRelease(clockState.time);
+    if(clockState.date)CFRelease(clockState.date);
+    clockState.time=clockState.date=nullptr;clockState.timeText=clockState.dateText=nil;
+    clockState.timeWidth=clockState.dateWidth=clockState.spaceAdvance=clockState.separator=0;
+    clockState.timeHeight=clockState.dateHeight=0;
+    clockState.timeAscent=clockState.timeDescent=clockState.dateAscent=clockState.dateDescent=0;
+    clockState.content=NSZeroSize;
+}
+void buildClock(){
+    releaseClock();
+    if(!clockState.enabled || clockState.contentHeight<=0)return;
+    NSDate *now=NSDate.date;
+    // Qt.formatTime/formatDate with the locale short formats (DigitalClock.qml:551,718); the
+    // compact representation never shows seconds (showSeconds 1 is the tooltip's, 546).
+    clockState.timeText=[NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
+    clockState.dateText=[NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle];
+    // The compact representation's defaults: adaptive, date shown, no time zone (the Local zone
+    // with showLocalTimezone false, main.xml:9-12,22-25,106-114).
+    kdeClock::Metrics metrics;
+    metrics.height=clockState.contentHeight;metrics.smallFont=clockState.smallFont;metrics.defaultFont=clockState.defaultFont;
+    metrics.showDate=true;metrics.timezoneVisible=false;metrics.horizontal=true;metrics.display=kdeClock::DateDisplay::Adaptive;
+    kdeClock::Fonts fonts=kdeClock::fonts(metrics);
+    clockState.oneLine=kdeClock::oneLine(metrics);
+    clockState.timeHeight=fonts.timeHeight;clockState.dateHeight=fonts.dateHeight;
+    if(clockState.oneLine){
+        clockState.time=clockFitted(clockState.timeText,fonts.time,clockState.timeHeight,&clockState.timeWidth,&clockState.timeAscent,&clockState.timeDescent);
+        clockState.date=clockFitted(clockState.dateText,fonts.date,clockState.dateHeight,&clockState.dateWidth,&clockState.dateAscent,&clockState.dateDescent);
+        CTLineRef space=clockLine(@" ",clockFont(clockState.dateHeight),&clockState.spaceAdvance,nullptr,nullptr);
+        if(space)CFRelease(space);
+    }else{
+        clockState.time=clockLine(clockState.timeText,clockFont(fonts.time),&clockState.timeWidth,&clockState.timeAscent,&clockState.timeDescent);
+        clockState.date=clockLine(clockState.dateText,clockFont(fonts.date),&clockState.dateWidth,&clockState.dateAscent,&clockState.dateDescent);
+    }
+    kdeClock::Widths widths{clockState.timeWidth,0,clockState.dateWidth};
+    kdeClock::Content content=kdeClock::content(metrics,fonts,widths,clockState.spaceAdvance);
+    clockState.content=NSMakeSize(ceil(content.width),ceil(content.height));
+    clockState.separator=content.separator;
+    clockState.lastMinute=floor(now.timeIntervalSince1970/60.0);
+}
+// One timer to the next minute boundary; the clock only changes then (DigitalClock.qml uses a
+// Timer capped at the next minute, 431-435). Rebuilt and rescheduled on every fire.
+void scheduleClock(){
+    if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
+    if(!installed || !clockState.enabled)return;
+    NSDate *now=NSDate.date;
+    NSTimeInterval next=floor(now.timeIntervalSince1970/60.0)*60.0+60.0;
+    clockTimer=[NSTimer timerWithTimeInterval:std::max(0.05,next-now.timeIntervalSince1970) repeats:NO block:^(NSTimer *timer){
+        (void)timer;
+        if(!installed)return;
+        NSDate *fired=NSDate.date;
+        if(floor(fired.timeIntervalSince1970/60.0)!=clockState.lastMinute){buildClock();for(NSPanel *panel in panels)[panel.contentView setNeedsDisplay:YES];}
+        scheduleClock();
+    }];
+    clockTimer.tolerance=1;
+    [NSRunLoop.mainRunLoop addTimer:clockTimer forMode:NSRunLoopCommonModes];
+}
+void drawClock(CGContextRef context,NSRect bounds,NSRect dirty){
+    if(!clockState.enabled || (!clockState.time && !clockState.date) || clockState.content.width<=0)return;
+    CGFloat width=clockState.content.width,y=clockState.contentBottom,blockHeight=clockState.content.height;
+    NSRect block=NSMakeRect(bounds.size.width-end-width,y,width,blockHeight);
+    if(!NSIntersectsRect(block,dirty))return;
+    auto baseline=[&](CGFloat bottom,CGFloat band,double ascent,double descent){
+        return round(bottom+(band-ascent-descent)/2+descent);
+    };
+    if(!clockState.oneLine){
+        // DigitalClock.qml:165-215: the time stacked above the date, both centred, the
+        // largeSpacing split evenly by the centring.
+        if(clockState.time){
+            CGContextSetTextPosition(context,block.origin.x+round((width-clockState.timeWidth)/2),baseline(y+clockState.dateHeight,clockState.timeHeight,clockState.timeAscent,clockState.timeDescent));
+            CTLineDraw(clockState.time,context);
+        }
+        if(clockState.date){
+            CGContextSetTextPosition(context,block.origin.x+round((width-clockState.dateWidth)/2),baseline(y,clockState.dateHeight,clockState.dateAscent,clockState.dateDescent));
+            CTLineDraw(clockState.date,context);
+        }
+    }else{
+        // DigitalClock.qml:252,565-578: the date, a separator, then the time at the right.
+        if(clockState.date){
+            CGContextSetTextPosition(context,block.origin.x,baseline(y,blockHeight,clockState.dateAscent,clockState.dateDescent));
+            CTLineDraw(clockState.date,context);
+        }
+        if(clockState.date && clockState.separator>0){
+            CGFloat separatorHeight=0.8*blockHeight;
+            CGContextSetFillColorWithColor(context,foreground.CGColor);
+            CGContextFillRect(context,CGRectMake(round(block.origin.x+clockState.dateWidth+clockState.spaceAdvance+clockState.separator/2),y+(blockHeight-separatorHeight)/2,clockState.separator,separatorHeight));
+        }
+        if(clockState.time){
+            CGContextSetTextPosition(context,block.origin.x+width-clockState.timeWidth,baseline(y,blockHeight,clockState.timeAscent,clockState.timeDescent));
+            CTLineDraw(clockState.time,context);
+        }
+    }
+}
 void layout(){
     for(NSPanel *panel in panels)dispose(panel);
     [panels removeAllObjects];
     // Plasma's applet area starts at the content inset, the same on every display.
     NSScreen *first=NSScreen.screens.firstObject;
-    if(first){menuSurface::Surface s=menuSurface::surface(configuration,first);height=s.thickness;start=NSMinX(s.content)-NSMinX(s.frame);}
+    if(first){menuSurface::Surface s=menuSurface::surface(configuration,first);height=s.thickness;start=NSMinX(s.content)-NSMinX(s.frame);end=NSMaxX(s.frame)-NSMaxX(s.content);clockState.contentHeight=NSHeight(s.content);clockState.contentBottom=NSMinY(s.content)-NSMinY(s.frame);}
     CGFloat size=configuration[@"fontSize"]?[configuration[@"fontSize"] doubleValue]:14;
     size=std::max(8.0,std::min(32.0,(double)size));
     NSString *fontName=configuration[@"font"];
@@ -427,6 +567,7 @@ void layout(){
     foreground=menuSurface::color(configuration[@"text"],NSColor.whiteColor);
     NSColor *selection=menuSurface::color(configuration[@"selection"],[NSColor colorWithSRGBRed:0.22 green:0.40 blue:0.60 alpha:1]);
     model=build();
+    buildClock();
     for(NSScreen *screen in NSScreen.screens){
         NSRect frame=menuSurface::surface(configuration,screen).frame;
         NSPanel *panel=[[MAK4_BAR_PANEL alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
@@ -440,6 +581,7 @@ void layout(){
     }
     if(menuSurface::ownsBackground(configuration))background.update(configuration);
     visibility(NSApp.active);
+    scheduleClock();
 }
 void restore(bool keepPanelCache=false);
 // Process-wide retire slot. Selectors are uniqued across images, so every build sees the same key.
@@ -447,6 +589,8 @@ const void *retireKey(){return (const void *)sel_registerName("mak4MenubarBarRet
 void (^const retireBlock)(void)=^{restore();};
 void restore(bool keepPanelCache){
     installed=false;
+    if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
+    releaseClock();
     nativeMenuEvents::remove();
     for(id observer in observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
     observing-=observers.count;observers=nil;
@@ -478,6 +622,9 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             if(![parsed isKindOfClass:NSDictionary.class]){*response="ERROR: missing or invalid bar.json.\n";return;}
             if(parsed[@"font"] && ![parsed[@"font"] isKindOfClass:NSString.class]){*response="ERROR: invalid font.\n";return;}
             if(auto error=menuSurface::validatePanel(parsed);!error.empty()){*response=error;return;}
+            // The Digital Clock is part of the replacement surface; KDE's own default is shown
+            // unless the configuration switches it off.
+            clockState.enabled=parsed[@"clock"]?[parsed[@"clock"] boolValue]:true;
             // Retire whichever build is live through the shared slot; dlsym only finds the first
             // loaded image, which still covers builds that predate the slot.
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
@@ -496,7 +643,8 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             *response=(installed?"PASS: ":"ERROR: ")+std::string("menu preview ")+(installed?"on":"off")+", panels="+std::to_string(panels.count)+
                 ", rebuilds="+std::to_string(rebuilds)+", lines="+std::to_string(lines)+", draws="+std::to_string(draws)+", observers="+std::to_string(observing)+
                 ", mouseEvents="+std::to_string(nativeMenuEvents::mouseEvents)+", keyEvents="+std::to_string(nativeMenuEvents::keyEvents)+
-                ", backgrounds="+std::to_string(background.windows.count)+".\n";
+                ", backgrounds="+std::to_string(background.windows.count)+", clock="+std::to_string(clockState.enabled?1:0)+
+                ", clockWidth="+std::to_string((long long)llround(clockState.content.width))+".\n";
         }else *response="ERROR: unknown menu preview command.\n";
     };
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);
