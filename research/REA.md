@@ -78,7 +78,10 @@ research/tools/wifi-scale
 ```
 
 Probes accept an explicit Control Center PID and record status-item/window
-geometry and classes. They open native modules without changing settings. The
+geometry and classes. The inventory also includes batched WindowServer bounds
+and on-screen flags keyed by window number; native AppKit frame fields can differ
+from the actual revealed position. Inspect the foreground app before fullscreen
+checks and reuse an existing fullscreen app. Probes open native modules without changing settings. The
 check restores native roots, configuration and open-module vertical anchors.
 Current live evidence covers five active module types and inactive Now Playing
 at top, bottom and floating positions. Modules keep native dimensions and a
@@ -103,27 +106,110 @@ on the transaction map. `Tile fileURL` resolves URL resources/bookmarks. Base
 Runtime ABI, generation handling and action routing remain integration gates.
 The future thick panel consumes application/items; Trash stays separate.
 
-## Dock screen reservation and native-bar hiding (2026-10-17)
+## Dock screen reservation and native-bar hiding
 
-Sessions: `research/local/rea-dock-reservation-{,callers-,decompile-}*` on the same Dock
-image (UUID `485b91459ff03738b6fddc9d9eb50e6c`). Dock imports the primitives a replacement
-panel needs; their only resolved call sites:
+Current findings: [dock-reservation.json](dock-reservation.json). Dock image UUID:
+`485b91459ff03738b6fddc9d9eb50e6c`. The seeded REA session in
+`research/local/continuation-pass/dock-reservation/` completes four requests and
+six decompilations; every entry is verified against `LC_FUNCTION_STARTS`.
 
-- `SLSSetDockRectWithOrientation` (stub `0x1002e7aa0`) is called only from
-  `FUN_10003572c` (callers `0x100018364`, `0x100036274`, `0x100065610`, `0x1000656e0`,
-  `0x100067810`). Arguments: x, y, w, h as doubles (x comes from `FUN_100018d1c`), the
-  global connection `DAT_1003ebee0`, a caller-supplied 32-bit value (display), and an
-  orientation code: 2 by default, 3 when `DAT_1003ec110 == 1`, 4 when it is 2. The last
-  rect is cached and identical calls are skipped. Before the call Dock posts
-  `CGSPostBroadcastNotification(0x4b1, {float x,y,w,h; display; orientation}, 0x18)`.
-- `CGSSetMenuBarBounds` (stub `0x1002e6ac0`, four callers): `FUN_10014c30c` resets it with
-  `(0,0,0,0, -2.0, connection, 1)`.
-- `SLSTransactionSetMenuBarSystemOverrideAlpha` (stub `0x1002e7cb0`, five callers):
-  `FUN_10010e894` sets an animated alpha per space id in a list on a transaction, or
-  `SLSTransactionClearMenuBarSystemOverrideAlphas(transaction)` to restore.
-- `SLSGetDisplayMenubarHeight` is read from `FUN_100229fcc`.
+- `0x100018d1c` computes an integral rectangle from current Dock dimensions and
+  orientation. Size-change paths at `0x100065610`/`0x1000656e0` update it with
+  reason 1; display-change handling at `0x100067810` uses reason 4. The animation
+  thread at `0x100018364` refreshes it when relevant dimensions change.
+- Wrapper `0x10003572c` passes rectangle components in d0–d3, connection in w0,
+  reason in x1 and orientation in x2. Orientation codes are 2/3/4 for the
+  corresponding Dock orientation branches. The reason is not a display ID.
+- SkyLight `_SLSSetDockRectWithOrientation` (`0x185d567b4`) serializes four floats,
+  a 32-bit reason and 32-bit orientation into one-way Mach message `0x7306`.
+  `_SLSSetDockRectWithReason` (`0x185d566d8`) uses the same wire format with zero
+  orientation. The server handler stores these fields in session data; this alone
+  does not demonstrate screen-reservation effects.
+- `_SLSGetDockRectWithOrientation` (`0x185d56548`) takes a connection ID and output
+  pointers for CGRect, reason and orientation. The last two are 32-bit values.
+  `research/tools/dock-reservation-probe.mm` admits only the analyzed SkyLight
+  UUID `995bcbdd56563d16bfa10ab357c2a13e`. Its live getter returns rectangle
+  `(471,900,498,0)`, reason 5, orientation 2; public display/visible frames are
+  unchanged across the query. Reason values' full meanings remain unknown.
+- `_SLSSetMenuBarBounds` (`0x185d56b98`) validates revealAmount in [0,1] unless
+  its reset flag is set, serializes bounds/reveal/reset into message `0x7331`,
+  and reports invalid connection/reveal as error 1002. Dock's reset caller at
+  `0x10014c30c` uses zero bounds, reveal −2 and reset enabled.
+- Dock's `0x10010e894` builds per-Space menu-bar override-alpha transactions and
+  clears overrides for restoration. Transaction alpha ABI remains unvalidated.
 
-These are signatures recovered from call sites; the exact types (display id vs. other
-32-bit value, float vs. double for alpha) still need validation against SkyLight before
-any call. Next: decompile `FUN_100018d1c` and the five reservation callers, then
-SkyLight's implementations.
+Selective framework exports use the existing Ghidra project with read-only
+access; copies for this investigation are in
+`research/local/continuation-pass/skylight-reservation/`. The extracted shared-cache
+SkyLight file is not a standalone loadable Mach-O; use its existing project.
+Raw Apple pseudocode remains ignored.
+
+```bash
+make build/dock-reservation-probe
+./build/dock-reservation-probe  # getter only; no injection, setters or windows
+```
+
+Next: validate setter authorization, server-side menu-bar bounds handling,
+per-display effects, original-state capture and restoration before implementing
+native-bar suppression/reservation. No reservation or hiding setter has been
+called by this continuation. Dock applications/items in the panel exclude Trash.
+
+## Menu-bar visibility evidence
+
+`research/local/bar-recovery/controlcenter-dispatch.json` records REA’s 238
+Objective-C implementations for the thin Control Center image (SHA-256
+`32af71d6a5132ffeeeaa1923f86f4ee3f79e2c4d3d7a9055cc757128cdb1e36c`).
+AppKit’s saved Ghidra project exports visibility symbols, including native
+menu-bar presentation-instance queries and Space reveal notification labels.
+Production status hosting uses native window notifications and WindowServer slot
+visibility; no recovered Swift signature or guessed private visibility ABI is called.
+Live hide/reveal/click coverage is recorded in
+[bar-visibility-compatibility.json](bar-visibility-compatibility.json).
+
+Selective AppKit exports identify `+[NSMenu menuBarVisible]` at `0x183efd2dc`
+as an AppKit-presentation query (with a Carbon fallback). The presentation path
+asks the active/user menu-bar instance for visibility. Separate front/Space
+queries are at `0x184a82334` and `0x184a822fc`. These are distinct code paths;
+the exports do not establish that `menuBarVisible` tracks transient fullscreen
+reveal. Raw exports are in `research/local/decompiled/AppKit/`; no private calls
+from them are added to the runtime.
+
+## Dock system services and application messages
+
+[Dock service findings](dock-services.json) records six verified Dock entries from
+`research/local/panel-combo/rea-dock-services/`. REA completed four requests and six
+decompilations; seeds match `LC_FUNCTION_STARTS` for the admitted image. The extra
+server reads badge text from XPC `string`, and custom images from `icon_data`,
+`width`, `height`; image rows are aligned to 64 bytes and the data provider retains
+the XPC storage. Tile labels have three priority slots and a disabled state.
+Progress removal uses -1. These are static findings, not a validated receiver ABI.
+
+The installed Dock launch-agent manifest declares server, Spaces, fullscreen,
+Control Center, downloads and other Mach services. Replacement shutdown must
+preserve the required interfaces and disable native UI work; it cannot be inferred
+from successfully hiding native windows. No launch-agent state changed.
+The independent item model uses public lifecycle/activation and preference APIs;
+it does not yet receive native badge/progress/custom-icon messages.
+
+Dock serialization evidence is in
+`research/local/panel-combo/rea-dock-serialization/` (four requests, six
+successful decompilations). `DOCKURLTile` reads/writes `url` and `label`, distinct
+from file tiles’ `file-data`/`file-label`. Folder serialization adds `showas`,
+`displayas`, `arrangement`, `preferreditemsize`. The independent model implements
+those fields and tests them. Extra-server connection setup chooses in-process or
+architecture-specific helper names, creates an XPC queue/connection and sends a
+setup request. Sender validation, endpoint transfer and complete application Dock
+messaging remain unvalidated; these exports alone do not enable native shutdown.
+
+## Dock primary action paths
+
+`research/local/task-applet/rea-actions/` is a completed four-request session with
+four successful decompilations, seeded against the admitted Dock image’s function
+starts. `Tile::open` at `0x1000570c4` forwards to `0x10003f43c`.
+`DOCKFileTile::doAction:fromKeyboard:` at `0x100039f24` branches on native tile
+state/type and schedules blocks through a coordinator; URL action at
+`0x100067ee4` schedules a block carrying the URL. Process-tile action at
+`0x10005dcc0` forwards to an unresolved Objective-C stub. Modifier meanings,
+coordinator helper signatures and launch/reopen side effects remain unvalidated.
+The task applet uses public activation/LaunchServices for primary presses; it does
+not call these recovered entries or claim complete Dock action compatibility.

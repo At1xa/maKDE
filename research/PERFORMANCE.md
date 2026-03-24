@@ -2,13 +2,18 @@
 
 Full replacement performance parity is unproven. Promotion requires native-or-
 better menu-open/app-switch latency and total CPU, GPU, memory and wakeups with
-analysis tools stopped. The native bar remains available during development.
+analysis tools stopped. Full replacement must disable native UI creation, rendering
+and update work; hidden or alpha-zero native windows do not satisfy that gate.
+The native bar remains available during development.
 
 ## Current safeguards
 
 - Menu titles use cached CoreText lines; mutations coalesce into one shared model.
 - Menu/status input stays inside the owner, without AX IPC or polling.
 - Status layouts are event-driven and use one batched native-window geometry query.
+  Native-height attached hosts reuse the injected/native background, avoiding
+  duplicate images, backdrop effects and a full-width translucent window. Hidden
+  native slots keep their hosts offscreen. Injected layer repairs reuse cached art.
 - Width changes coalesce; unchanged idle layout counts are checked.
 - New status items use deferred, generation-checked window notifications.
 - Wi-Fi public/native bursts share fresh reads; stale sessions/interfaces are
@@ -27,6 +32,17 @@ analysis tools stopped. The native bar remains available during development.
 - Adaptive opacity uses Core Animation for its fade and endpoint visibility.
   Duplicate targets keep the current animation. Coverage takes one WindowServer
   snapshot per update across displays; fixed modes and pinned states skip it.
+- The independent Dock model uses Workspace/preference events and vnode metadata
+  checks, coalesces event bursts, and publishes only changed immutable snapshots.
+  App lifecycle/activation events reuse cached preferences; only preference events
+  or an explicit refresh invalidate them.
+  It has no polling timer or native tile/rendering dependency. A three-second live
+  idle watch emitted only its initial snapshot; this is not a performance benchmark.
+- Task applet views share decoded Oxygen pieces and a bounded immutable frame
+  cache across displays. Icons are cached by item identity; drawing reads neither
+  files nor application state. Unchanged snapshots skip view updates. Reordering
+  reuses buttons, while removed tasks release their icon/view slots. The last
+  model subscriber stops collection unless an explicit CLI watcher remains.
 - The Digital Clock caches time/date lines and schedules the next minute boundary.
 - Finder preview rendering uses background workers and bounded caches.
 
@@ -68,7 +84,8 @@ make benchmark-buttons benchmark-previews
 Run foreground integrations sequentially. Stop REA/Ghidra and model helpers before
 benchmarking. Separate first-load cost, warm rendering, input latency and idle
 resource use. Test attached thin/thick panels, display scale, app switching,
-fullscreen, Spaces and restoration. Dock items in the replacement exclude Trash;
+fullscreen, Spaces and restoration. Inspect the current foreground app before
+fullscreen checks and reuse it when already fullscreen. Dock items in the replacement exclude Trash;
 widgets require no implementation or performance budget.
 
 Background tests cover cache consistency and the settled opaque-frame composition. KDE 6

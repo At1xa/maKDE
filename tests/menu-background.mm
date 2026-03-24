@@ -72,6 +72,17 @@ int main(){@autoreleasepool{try{
     NSString *configured=background.windows.firstObject.contentView.subviews.firstObject.identifier;
     background.update(docked);
     require(background.renders==renders && [windows isEqualToArray:background.windows] && [background.windows.firstObject.contentView.subviews.firstObject.identifier isEqual:configured],"unchanged update did work");
+    // Status-only previews must neither cover native app menus nor stay visible
+    // after the native slots disappear (fullscreen/autohide).
+    background.update(docked,[NSIndexSet indexSet],menuSurface::statusBackgroundLevel);
+    for(NSPanel *panel in background.windows)
+        require(!panel.visible && panel.level<NSMainMenuWindowLevel && panel.ignoresMouseEvents,"hidden-native status preview covered the menu bar");
+    background.update(docked,[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0,screens.count)],menuSurface::statusBackgroundLevel);
+    for(NSPanel *panel in background.windows)
+        require(panel.visible && panel.level<NSMainMenuWindowLevel && !panel.keyWindow && panel.ignoresMouseEvents,"status-only background obscures native menus or takes focus");
+    NSRect nativeScreen=NSMakeRect(0,0,1440,900);
+    require(menuSurface::sharesNativeBackground(NSMakeRect(0,876,1440,24),nativeScreen,24),"attached native-height preview must reuse the native background");
+    require(!menuSurface::sharesNativeBackground(NSMakeRect(0,852,1440,48),nativeScreen,24) && !menuSurface::sharesNativeBackground(NSMakeRect(0,0,1440,24),nativeScreen,24),"thick/detached previews need their own background");
     // panelOpacity drives the opaque twin (Panel.qml:196-214); panelCovered pins the covered
     // state, so this does not depend on whatever windows happen to be on screen.
     auto opacity=[&](NSDictionary *extra){

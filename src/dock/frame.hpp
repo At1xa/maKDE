@@ -21,11 +21,12 @@ struct Assets {
   std::ifstream f(dir/"pieces.tsv");need(bool(f),"Missing Oxygen piece manifest");
   bool found=only.empty()||only=="shadow"; // shadow tiles are not a frame
   auto wanted=[&](const std::string &n){return only.empty()||n.rfind(only+"-",0)==0||n.rfind("mask-"+only+"-",0)==0;};
-  std::string name;while(f>>name){if(name=="frame"){std::string side;int compose;f>>side>>compose;need(compose==1,"Unsupported frame composition");found|=side==only;continue;}
+  bool compose=true;std::string name;while(f>>name){if(name=="frame"){std::string side;int flag;f>>side>>flag;need(flag==0||flag==1,"Unsupported frame composition");compose=flag;found|=side==only;continue;}
    if(name=="margins"){std::string prefix;Margins m;need(bool(f>>prefix>>m.left>>m.top>>m.right>>m.bottom),"Malformed margins");margins[prefix]=m;continue;}
    double w,h;need(bool(f>>w>>h),"Malformed manifest");need(name.find('/')==std::string::npos,"Invalid piece name");
    if(!wanted(name))continue;
-   auto &p=pieces.emplace(name,Piece{loadImage(dir/(name+".png")),std::round(w),std::round(h)}).first->second;
+   bool fractional=!compose;
+   auto &p=pieces.emplace(name,Piece{loadImage(dir/(name+".png")),fractional?w:std::round(w),fractional?h:std::round(h)}).first->second;
    if(name.find("center")!=std::string::npos)findSolid(p);
   }
   need(found,"Missing Oxygen frame: "+only);
@@ -83,6 +84,24 @@ inline CGImageRef renderMask(const Assets&a,const std::string&side,double w,doub
  Owned<CGContextRef,CGContextRelease> mask(context(std::lround(w*scale),std::lround(h*scale)));
  for(auto &[part,r]:layout(a,"mask-"+side,w,h,borders))if(auto p=piece(a,"mask-"+side+"-"+part,part))draw(mask,*p,r,h,scale);
  auto out=CGBitmapContextCreateImage(mask);need(out,"Cannot create panel mask");return out;
+}
+// KSvg's ordinary, unmasked FrameSvg path (widgets/tasks). The panel render()
+// below keeps its compose-over-border behavior and the Assets ABI stays unchanged.
+inline CGImageRef renderFrame(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
+  need(std::isfinite(w)&&std::isfinite(h)&&w>0&&h>0&&w<=8192&&h<=8192&&(scale==1||scale==2),"Invalid frame geometry");
+  Owned<CGContextRef,CGContextRelease> c(context(std::lround(w*scale),std::lround(h*scale)));
+  auto sections=layout(a,side,w,h,borders);
+  draw(c,a.at(side+"-center"),sections.at("center"),h,scale);
+  // KSvg generateFrameBackground: center, rounded corners, then stretched
+  // left/right/top/bottom. Non-composed frames keep CompositionMode_Source.
+  CGContextSetBlendMode(c,kCGBlendModeCopy);
+  for(auto part:{"topleft","topright","bottomleft","bottomright","left","right","top","bottom"}){
+   auto found=sections.find(part);if(found==sections.end())continue;
+   auto r=found->second;
+   if(corner(part))r=CGRectMake(std::round(r.origin.x*scale)/scale,std::round(r.origin.y*scale)/scale,std::ceil(r.size.width*scale)/scale,std::ceil(r.size.height*scale)/scale);
+   if(auto p=piece(a,side+"-"+part,part))draw(c,*p,r,h,scale);
+  }
+  auto out=CGBitmapContextCreateImage(c);need(out,"Cannot create Oxygen frame");return out;
 }
 inline CGImageRef render(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
  Owned<CGImageRef,CGImageRelease> maskImage(renderMask(a,side,w,h,scale,borders));

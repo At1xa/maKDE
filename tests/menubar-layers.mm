@@ -36,6 +36,17 @@ int main(int argc,char **argv) { @autoreleasepool {
         Class rootClass=object_getClass(root),backdropClass=object_getClass(backdrop);
         command("set",argv[1]); command("verify",argv[1]);
         auto panel=child(root,panelName); auto initial=msg(panel,"contents");
+        CALayer *text=[CALayer layer];text.name=@"SLMenuBarTextGroupLayer";
+        root.sublayers=@[backdrop,text];settle();command("verify",argv[1]);
+        need(child(root,panelName)==panel && msg(panel,"contents")==initial,"native child rebuild lost the cached Oxygen layer");
+        need([root.sublayers indexOfObject:(id)panel]<[root.sublayers indexOfObject:text],"Oxygen layer covers native titles after reorder");
+        CALayer *replacement=[CALayer layer];replacement.name=@"SLMenuBarBackdropLayer";replacement.frame=root.bounds;replacement.opacity=0.4;
+        Class replacementClass=object_getClass(replacement);
+        root.sublayers=@[replacement,text];settle();command("verify",argv[1]);
+        need(bars.front().backdrop==replacement && replacement.opacity==0,"replacement native backdrop was not adopted");
+        need(object_getClass(backdrop)==backdropClass && backdrop.opacity==1,"retired backdrop class/material was not restored");
+        root.sublayers=@[backdrop,text];settle();command("verify",argv[1]);
+        need(bars.front().backdrop==backdrop && object_getClass(replacement)==replacementClass && fabs(replacement.opacity-0.4)<1e-6,"backdrop reuse did not restore the replaced material");
         CALayer *peer=makeRoot(); settle();
         need(msg(child(peer,panelName),"contents")==initial,"equal-size bars did not share their bitmap");
         [contexts removeLastObject];
@@ -56,6 +67,7 @@ int main(int argc,char **argv) { @autoreleasepool {
         need(!child(root,panelName),"retired menu-bar root still retained its panel");
         need(object_getClass(root)==rootClass&&object_getClass(backdrop)==backdropClass,"retired layer classes not restored");
         need(backdrop.opacity==1,"retired native material not restored"); [root release];
+        need(object_getClass(replacement)==replacementClass && fabs(replacement.opacity-0.4)<1e-6,"replacement backdrop state was not restored on retirement");
         auto thirdPanel=child(third,panelName); auto unchanged=msg(thirdPanel,"contents"); settle();
         need(msg(thirdPanel,"contents")==unchanged,"idle fixture caused image work");
         command("restore",argv[1]);

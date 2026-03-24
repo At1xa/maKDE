@@ -53,6 +53,11 @@ build/dock-call: src/dock/call.cpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -framework CoreFoundation -o $@
 
+# Read-only native reservation diagnostic, admitted only for the analyzed SkyLight UUID.
+build/dock-reservation-probe: research/tools/dock-reservation-probe.mm
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
 # --- KDE sources and the artwork made from them ---------------------------------
 # Nothing KDE ships is kept in this repo: the three upstream checkouts are cloned
 # beside the sources (gitignored), and every asset drawn from them is generated
@@ -68,7 +73,7 @@ kde-sources:
 	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; [ -d $$dir ] || git clone -q --depth 1 $${s#*=} $$dir; done
 ASSETS := assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv \
           assets/oxygen-buttons/close_active@2x.png \
-          assets/oxygen-tray/colors assets/oxygen/places/folder/256.png
+          assets/oxygen-tray/colors assets/oxygen/places/folder/256.png assets/oxygen-tasks/pieces.tsv
 assets: $(ASSETS)
 # Pulls every checkout and regenerates all the artwork from it.
 update-oxygen: kde-sources
@@ -135,7 +140,9 @@ build/menu-background-test: tests/menu-background.mm src/menubar/panel-geometry.
 
 
 # Fast checks: no foreground app, safe to run while working.
-test: all build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
+test: all build/task-applet-test build/panel-items-test build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
+	./build/task-applet-test "$(CURDIR)/assets/oxygen-tasks"
+	./build/panel-items-test
 	./build/panel-test
 	./build/menu-background-test
 	./build/wifi-events-test
@@ -301,3 +308,24 @@ build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp src/d
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -o $@
 
+
+# Independent panel task model: public LaunchServices/Workspace, no native Dock host.
+TASK_APPLET_DEPS := src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/task-geometry.hpp src/dock/frame.hpp
+build/panel-items: src/panel/items-cli.mm src/panel/applet-render.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
+
+build/panel-items-test: tests/panel-items.mm src/panel/dock-items.mm src/panel/dock-items.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm src/panel/dock-items.mm -framework AppKit -o $@
+
+# Oxygen Task.qml uses widgets/tasks FrameSvg, independently of the panel frame.
+build/tasks-export: src/panel/tasks-export.cpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
+assets/oxygen-tasks/pieces.tsv: build/tasks-export | kde-sources
+	QT_QPA_PLATFORM=offscreen ./build/tasks-export oxygen/desktoptheme/oxygen/widgets/tasks.svg assets/oxygen-tasks
+
+build/task-applet-test: tests/task-applet.mm src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS)
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm src/panel/dock-items.mm src/panel/task-applet.mm -framework AppKit -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@

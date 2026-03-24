@@ -15,6 +15,17 @@
 namespace { namespace menuSurface {
 // Window levels: background, then the menu surface, then status hosts.
 constexpr NSInteger backgroundLevel=NSStatusWindowLevel+1,menuLevel=NSStatusWindowLevel+2,statusLevel=NSStatusWindowLevel+3;
+// A status-only preview has no replacement for native app-menu titles. Its
+// background must stay beneath the native bar, which continues to own those
+// titles and mouse tracking until coordinated native-bar suppression exists.
+constexpr NSInteger statusBackgroundLevel=NSMainMenuWindowLevel-1;
+// While native-bar reservation is retained, an attached status preview entirely
+// inside that strip already has the injected/native background underneath it.
+// Drawing another translucent frame would change its appearance.
+inline bool sharesNativeBackground(NSRect frame,NSRect screen,CGFloat nativeHeight){
+    NSRect strip=NSMakeRect(NSMinX(screen),NSMaxY(screen)-nativeHeight,NSWidth(screen),nativeHeight);
+    return nativeHeight>0 && NSContainsRect(strip,frame);
+}
 inline NSString *assets(NSDictionary *config){return config[@"panelAssets"];}
 // Oxygen draws the panel body at 70% opacity (widgets/panel-background.svg); the opaque pixels
 // Plasma cross-fades in as panelOpacity rises are the same frame at 100%
@@ -193,7 +204,7 @@ struct Background {
     unsigned long renders=0;
     // Layers of one window: [8 shadow tiles, frame, opaque frame].
     enum {ShadowLayers=8};
-    void update(NSDictionary *config){
+    void update(NSDictionary *config,NSIndexSet *visibleScreens=nil,NSInteger level=backgroundLevel){
         NSArray<NSScreen *> *screens=NSScreen.screens;
         while(windows.count>screens.count){[windows.lastObject orderOut:nil];[windows.lastObject close];[windows removeLastObject];}
         NSColor *fallback=color(config[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
@@ -237,6 +248,7 @@ struct Background {
                 panel.contentView=view;[windows addObject:panel];
             }
             NSPanel *panel=windows[i];
+            panel.level=level;
             if(!NSEqualRects(panel.frame,frame))[panel setFrame:frame display:NO];
             NSVisualEffectView *effect=(NSVisualEffectView *)panel.contentView.subviews.firstObject;
             NSArray<CALayer *> *layers=panel.contentView.subviews.lastObject.layer.sublayers;
@@ -281,7 +293,9 @@ struct Background {
                 CGImageRelease(opaque);
             }else opaqueLayer.contents=nil;
             [CATransaction commit];
-            if(!panel.visible)[panel orderFrontRegardless];
+            if(!visibleScreens || [visibleScreens containsIndex:i]){
+                if(!panel.visible)[panel orderFrontRegardless];
+            }else if(panel.visible)[panel orderOut:nil];
             // AppKit builds the effect view's backdrop when its window displays; swap the filters then.
             if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,strength,adjust);
         }

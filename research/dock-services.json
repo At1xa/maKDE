@@ -1,0 +1,133 @@
+{
+  "platform": "macOS 14.5 (23F79), arm64e",
+  "native_dock_uuid": "485b91459ff03738b6fddc9d9eb50e6c",
+  "native_dock_sha256": "e71245cf14e3ae243e909108dad7a27c06a95db2d527bd594a3c68aeba3b81e2",
+  "rea_revision": "e5ee3ac658cd10ba23700e1757c86ce0a4520406",
+  "launch_agent": {
+    "path": "/System/Library/LaunchAgents/com.apple.Dock.plist",
+    "sha256": "282e771b3d2e7ea28742cbe62b21fba3e089b680b857a108def468b45dd46958",
+    "label": "com.apple.Dock.agent",
+    "mach_services": [
+      "com.apple.desktoppicture.cache-delete",
+      "com.apple.dock.appstore",
+      "com.apple.dock.controlcenter",
+      "com.apple.dock.downloads",
+      "com.apple.dock.fullscreen",
+      "com.apple.dock.launchpad",
+      "com.apple.dock.notificationcenter",
+      "com.apple.dock.ppt",
+      "com.apple.dock.remotedesktoppicture",
+      "com.apple.dock.server",
+      "com.apple.dock.sidecar",
+      "com.apple.dock.spaces"
+    ],
+    "scope": "Manifest declarations, not proof of service behavior or successful replacement binding."
+  },
+  "static_findings": [
+    {
+      "address": "0x10002f20c",
+      "method": "DockExtraServer::_setLabelWithMessage:",
+      "finding": "Reads the XPC string field, stores the latest label and forwards it to registered extra clients."
+    },
+    {
+      "address": "0x10003502c",
+      "method": "DockExtraServer::_setCustomIconMessage:",
+      "finding": "Reads XPC icon_data, width and height; constructs a 32-bit image with 64-byte-aligned rows and retains the XPC storage through the data provider."
+    },
+    {
+      "address": "0x100030174",
+      "method": "Tile::setStatusLabel:forType:",
+      "finding": "Updates a typed label slot and asks the tile layer to update the selected label."
+    },
+    {
+      "address": "0x1000302e0",
+      "method": "Tile::statusLabel",
+      "finding": "Selects the first available label among three slots unless status labels are disabled."
+    },
+    {
+      "address": "0x10001d094",
+      "method": "Tile::setProgress:",
+      "finding": "Updates or removes a progress layer; -1 is used by the removal path."
+    },
+    {
+      "address": "0x1000780b8",
+      "method": "DOCKInstallTransaction::perform",
+      "finding": "Executes queued operations, clears the queue and returns the low result bit."
+    }
+  ],
+  "independent_model": {
+    "source": "src/panel/dock-items.mm",
+    "interfaces": [
+      "CFPreferences (read Dock item configuration)",
+      "NSWorkspace application lifecycle notifications",
+      "NSRunningApplication activation",
+      "LaunchServices URL opening"
+    ],
+    "native_dock_process_required": false,
+    "polling_timer": false,
+    "implemented": [
+      "Pinned application ordering",
+      "Recent-app preference",
+      "Running and active applications",
+      "Multiple processes and distinct installed copies",
+      "File/folder/URL targets and spacers",
+      "Trash exclusion",
+      "Event-coalesced immutable snapshots",
+      "Start/stop observer lifecycle",
+      "Reusable Oxygen task applet with primary/AX activation",
+      "Shared multi-display model subscriptions and artwork cache",
+      "Offscreen panel/task rendering"
+    ],
+    "not_implemented": [
+      "Task applet rendering in the combined panel",
+      "Minimized window tiles and stacks UI",
+      "Native Dock badge/progress/custom-icon message receiver",
+      "Native Dock menus, recents and drag/drop protocol",
+      "Dock-owned Spaces/fullscreen/desktop services"
+    ]
+  },
+  "disable_native_requirement": "Replacement mode must stop native UI creation/rendering/update work and provide the required system interfaces. Hiding or alpha-zero native windows does not satisfy this requirement.",
+  "native_shutdown_ready": false,
+  "native_services_changed": false,
+  "evidence_directory": "research/local/panel-combo/rea-dock-services/ (ignored)",
+  "serialization_findings": [
+    {
+      "address": "0x100067dc8",
+      "method": "DOCKURLTile::initWithPlist:GUID:",
+      "finding": "Requires URL property-list representation under url and the title under label."
+    },
+    {
+      "address": "0x1000680d4",
+      "method": "DOCKURLTile::copyTilePlist",
+      "finding": "Writes url and label; file tiles instead write file-data and file-label."
+    },
+    {
+      "address": "0x1000420ec",
+      "method": "DOCKFolderTile::copyTilePlist",
+      "finding": "Adds showas, displayas, arrangement and preferreditemsize to the file-tile property list."
+    },
+    {
+      "address": "0x10010d1cc",
+      "method": "DockExtraServer::_serviceName",
+      "finding": "Selects com.apple.dock.extra or architecture-specific com.apple.dock.external.extra helpers."
+    },
+    {
+      "address": "0x10001e878",
+      "method": "DockExtraServer::_connectIfNecessary",
+      "finding": "Creates an extra_queue and XPC connection with an event handler, resumes it and sends a setup request. Endpoint ownership/authentication and complete protocol remain unvalidated."
+    }
+  ],
+  "verification": {
+    "model_checks": 19,
+    "model_result": "pass",
+    "make_test": "pass",
+    "live_items": 8,
+    "live_running_items": 4,
+    "idle_watch_seconds": 3,
+    "idle_extra_publications": 0,
+    "activation": "Existing foreground app activated successfully with fullscreen unchanged",
+    "system_services_mutated": false
+  },
+  "serialization_evidence_directory": "research/local/panel-combo/rea-dock-serialization/ (ignored)",
+  "task_applet_evidence": "task-applet.json"
+}

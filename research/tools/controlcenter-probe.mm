@@ -5,6 +5,7 @@
 #import <objc/message.h>
 #include <string>
 #include <cstring>
+#include <vector>
 static NSRunningApplication *previousApp;
 static id statusItem(NSWindow *window){
     SEL selector=sel_registerName("statusItem");
@@ -15,6 +16,24 @@ static id statusItem(NSWindow *window){
 }
 static NSDictionary *inventory(){
     NSMutableArray *items=[NSMutableArray new],*windows=[NSMutableArray new];
+    // AppKit can retain stale/offscreen frames for native status windows. Record
+    // WindowServer's actual visibility and bounds alongside those local frames.
+    std::vector<const void *> numbers;
+    for(NSWindow *window in NSApp.windows)if(window.windowNumber>0)
+        numbers.push_back((const void *)(uintptr_t)window.windowNumber);
+    NSMutableDictionary *server=[NSMutableDictionary new];
+    if(!numbers.empty()){
+        CFArrayRef ids=CFArrayCreate(nullptr,numbers.data(),numbers.size(),nullptr);
+        NSArray *list=CFBridgingRelease(CGWindowListCreateDescriptionFromArray(ids));CFRelease(ids);
+        double primary=NSMaxY(NSScreen.screens.firstObject.frame);
+        for(NSDictionary *info in list){
+            CGRect bounds{};
+            if(!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds],&bounds))continue;
+            NSRect frame=NSMakeRect(bounds.origin.x,primary-bounds.origin.y-bounds.size.height,bounds.size.width,bounds.size.height);
+            NSString *number=[info[(id)kCGWindowNumber] stringValue];
+            server[number]=@{@"frame":NSStringFromRect(frame),@"onScreen":@([info[(id)kCGWindowIsOnscreen] boolValue])};
+        }
+    }
     for(NSWindow *window in NSApp.windows){
         if(id item=statusItem(window)){
 #pragma clang diagnostic push
@@ -32,7 +51,7 @@ static NSDictionary *inventory(){
     }
     NSMutableArray *screens=[NSMutableArray new];
     for(NSScreen *screen in NSScreen.screens)[screens addObject:NSStringFromRect(screen.frame)];
-    return @{@"items":items,@"windows":windows,@"screens":screens};
+    return @{@"items":items,@"windows":windows,@"screens":screens,@"windowServer":server};
 }
 extern "C" const char *mak4_controlcenter_probe_call(const char *command,const char *argument){
     static std::string reply;

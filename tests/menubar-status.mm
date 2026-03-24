@@ -375,6 +375,16 @@ int main(int argc,char **argv){@autoreleasepool{
         unsigned long idle=counter(call,"layouts");settle();
         require(counter(call,"layouts")==idle,"visibility change relayouted while idle");
     });
+    check("native slot visibility controls hosts even while item.visible stays true",[&]{
+        NSWindow *host=menuItem.button.window;
+        require(menuItem.visible && host.visible,"visibility fixture not ready");
+        [menuNative.window orderOut:nil];
+        pumpUntil(^{return !host.visible;});
+        require(menuItem.visible && menuItem.button.window==host,"hiding native slot changed item identity or preference");
+        [menuNative.window orderFrontRegardless];
+        pumpUntil(^{return host.visible;});
+        require(menuItem.visible && menuItem.button.window==host,"native reveal did not restore the same host");
+    });
     check("restore during tracking cancels and closes later",[&]{
         __block NSWindow *host=menuItem.button.window;__block bool restored=false;
         onOpen=^(NSMenu *opened){(void)opened;after(80,^{call("restore","");restored=true;});};

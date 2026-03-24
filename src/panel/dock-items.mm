@@ -1,0 +1,221 @@
+#import "dock-items.hpp"
+#import <CoreFoundation/CoreFoundation.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <sys/stat.h>
+
+namespace panelDock {
+static NSString *string(id value){return [value isKindOfClass:NSString.class]?[value copy]:nil;}
+static NSArray *array(id value){return [value isKindOfClass:NSArray.class]?value:@[];}
+static NSDictionary *dictionary(id value){return [value isKindOfClass:NSDictionary.class]?value:@{};}
+static NSString *normalizedURL(id value){
+    NSString *text=string(value);if(!text.length)return nil;
+    NSURL *url=[NSURL URLWithString:text];if(!url.scheme.length)return nil;
+    if(url.isFileURL)return [NSURL fileURLWithPath:url.URLByStandardizingPath.path isDirectory:NO].absoluteString;
+    return url.absoluteString;
+}
+static NSString *target(NSDictionary *data){
+    // Dock file tiles use file-data/file-label; URL tiles use url/label.
+    // Verified by REA copyTilePlist/initWithPlist on the admitted Dock image.
+    NSString *url=normalizedURL(dictionary(data[@"file-data"])[@"_CFURLString"]);
+    if(!url)url=normalizedURL(dictionary(data[@"url"])[@"_CFURLString"]);
+    if(url)return url;
+    // Resolve existing bookmarks without prompting or mounting another volume.
+    id bookmark=data[@"book"];
+    if(![bookmark isKindOfClass:NSData.class])return nil;
+    NSURL *resolved=[NSURL URLByResolvingBookmarkData:bookmark options:NSURLBookmarkResolutionWithoutUI|NSURLBookmarkResolutionWithoutMounting relativeToURL:nil bookmarkDataIsStale:nil error:nil];
+    return normalizedURL(resolved.absoluteString);
+}
+NSArray<NSDictionary *> *merge(NSDictionary *preferences,NSArray<NSDictionary *> *applications){
+    NSMutableArray<NSMutableDictionary *> *items=[NSMutableArray new];
+    NSMutableDictionary<NSString *,NSMutableDictionary *> *byURL=[NSMutableDictionary new];
+    auto insert=^(NSString *url,NSString *role,NSString *label,NSString *bundle,bool persistent,bool recent,NSString *fallback){
+        NSMutableDictionary *item=url?byURL[url]:nil;
+        if(!item){
+            item=[@{@"id":url ?: fallback,@"role":role,@"label":label ?: @"",@"pids":@[],@"running":@NO,@"active":@NO,@"hidden":@NO,@"persistent":@NO,@"recent":@NO} mutableCopy];
+            if(url){item[@"url"]=url;byURL[url]=item;}
+            if(bundle.length)item[@"bundleIdentifier"]=bundle;
+            [items addObject:item];
+        }
+        if(persistent)item[@"persistent"]=@YES;
+        if(recent)item[@"recent"]=@YES;
+        return item;
+    };
+    insert(normalizedURL(@"file:///System/Library/CoreServices/Finder.app/"),@"application",@"Finder",@"com.apple.finder",true,false,@"finder");
+    // Retain native ordering: application region, transient apps, other region.
+    for(NSString *region in @[@"persistent-apps",@"recent-apps"]){
+        if([region isEqual:@"recent-apps"] && [preferences[@"show-recents"] isKindOfClass:NSNumber.class] && ![preferences[@"show-recents"] boolValue])continue;
+        NSUInteger index=0;
+        for(id raw in array(preferences[region])){
+            NSDictionary *row=dictionary(raw),*data=dictionary(row[@"tile-data"]);
+            NSString *type=string(row[@"tile-type"]);if([type isEqual:@"trash-tile"]){++index;continue;}
+            NSString *url=target(data),*bundle=string(data[@"bundle-identifier"]);
+            if([type isEqual:@"spacer-tile"] || [type isEqual:@"small-spacer-tile"])
+                insert(nil,@"spacer",@"",nil,[region isEqual:@"persistent-apps"],false,[NSString stringWithFormat:@"%@:spacer:%@",region,row[@"GUID"] ?: @(index)]);
+            else if(url || bundle.length)
+                insert(url,@"application",string(data[@"file-label"]),bundle,[region isEqual:@"persistent-apps"],[region isEqual:@"recent-apps"],[@"bundle:" stringByAppendingString:bundle ?: @""]);
+            ++index;
+        }
+    }
+    for(id raw in applications){
+        NSDictionary *app=dictionary(raw);NSString *url=normalizedURL(app[@"url"]),*bundle=string(app[@"bundleIdentifier"]);
+        NSNumber *pid=app[@"pid"];if(![pid isKindOfClass:NSNumber.class] || pid.intValue<=0 || (!url && !bundle.length))continue;
+        NSMutableDictionary *item=url?byURL[url]:nil;
+        // Bundle IDs alone must not merge two installed copies of an app.
+        if(!url)for(NSMutableDictionary *candidate in items)
+            if([candidate[@"bundleIdentifier"] isEqual:bundle]){if(item){item=nil;break;}item=candidate;}
+        if(!item)item=insert(url,@"application",string(app[@"label"]),bundle,false,false,[@"bundle:" stringByAppendingString:bundle ?: @""]);
+        NSMutableArray *pids=[item[@"pids"] mutableCopy];if(![pids containsObject:pid])[pids addObject:pid];item[@"pids"]=pids;
+        bool wasRunning=[item[@"running"] boolValue];
+        item[@"running"]=@YES;item[@"active"]=@([item[@"active"] boolValue] || [app[@"active"] boolValue]);
+        item[@"hidden"]=@((!wasRunning || [item[@"hidden"] boolValue]) && [app[@"hidden"] boolValue]);
+    }
+    NSUInteger index=0;
+    for(id raw in array(preferences[@"persistent-others"])){
+        NSDictionary *row=dictionary(raw),*data=dictionary(row[@"tile-data"]);
+        NSString *type=string(row[@"tile-type"]),*url=target(data);
+        if([type isEqual:@"trash-tile"]){++index;continue;}
+        NSString *role=[type isEqual:@"directory-tile"]?@"directory":([type isEqual:@"url-tile"]?@"url":@"file");
+        if([type isEqual:@"spacer-tile"] || [type isEqual:@"small-spacer-tile"])
+            insert(nil,@"spacer",@"",nil,true,false,[NSString stringWithFormat:@"other:spacer:%@",row[@"GUID"] ?: @(index)]);
+        else if(url){
+            NSMutableDictionary *item=insert(url,role,string(data[@"file-label"]) ?: string(data[@"label"]),nil,true,false,@"");
+            // Preserve stack preferences for the native-compatible folder applet.
+            for(NSString *key in @[@"arrangement",@"displayas",@"showas",@"preferreditemsize"])if([data[key] isKindOfClass:NSNumber.class])item[key]=data[key];
+        }
+        ++index;
+    }
+    NSMutableArray *snapshot=[NSMutableArray new];
+    for(NSMutableDictionary *item in items){item[@"pids"]=[item[@"pids"] copy];[snapshot addObject:[item copy]];}
+    return [snapshot copy];
+}
+NSDictionary *preferences(){
+    // This process never sets values in the Dock domain. Synchronization refreshes
+    // cfprefsd's externally changed values before taking the immutable snapshot.
+    CFPreferencesSynchronize(CFSTR("com.apple.dock"),kCFPreferencesCurrentUser,kCFPreferencesAnyHost);
+    NSArray *keys=@[@"persistent-apps",@"persistent-others",@"recent-apps",@"show-recents"];
+    return CFBridgingRelease(CFPreferencesCopyMultiple((__bridge CFArrayRef)keys,CFSTR("com.apple.dock"),kCFPreferencesCurrentUser,kCFPreferencesAnyHost)) ?: @{};
+}
+NSArray<NSDictionary *> *applications(){
+    NSMutableArray *apps=[NSMutableArray new];NSWorkspace *workspace=NSWorkspace.sharedWorkspace;
+    pid_t active=workspace.frontmostApplication.processIdentifier;
+    for(NSRunningApplication *app in workspace.runningApplications){
+        if(app.activationPolicy!=NSApplicationActivationPolicyRegular || app.terminated)continue;
+        NSMutableDictionary *record=[@{@"pid":@(app.processIdentifier),@"label":app.localizedName ?: @"",@"active":@(app.processIdentifier==active),@"hidden":@(app.hidden)} mutableCopy];
+        if(app.bundleURL)record[@"url"]=app.bundleURL.absoluteString;
+        if(app.bundleIdentifier)record[@"bundleIdentifier"]=app.bundleIdentifier;
+        [apps addObject:record];
+    }
+    // Workspace enumeration order can change without model changes.
+    [apps sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [a[@"pid"] compare:b[@"pid"]];}];
+    return apps;
+}
+}
+
+@implementation MAK4DockItems {
+    NSArray<NSDictionary *> *_items;
+    NSMutableArray *_workspaceObservers;
+    id _preferencesObserver;
+    dispatch_source_t _preferencesDirectory;
+    struct stat _preferencesStat;
+    NSString *_preferencesPath;
+    BOOL _started,_pending,_preferencesDirty,_manualStart;
+    NSMutableDictionary *_subscribers;
+    NSDictionary *_cachedPreferences;
+    NSUInteger _revision,_generation;
+}
+- (instancetype)init {if((self=[super init])){_items=@[];_subscribers=[NSMutableDictionary new];}return self;}
+- (NSArray<NSDictionary *> *)items{return _items;}
+- (NSUInteger)revision{return _revision;}
+- (NSArray *)snapshot {
+    if(_preferencesDirty || !_cachedPreferences){_cachedPreferences=panelDock::preferences();_preferencesDirty=NO;}
+    return panelDock::merge(_cachedPreferences,panelDock::applications());
+}
+- (void)refresh {_preferencesDirty=YES;[self publish];}
+- (void)publish {
+    NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
+    NSArray *next=[self snapshot];
+    if([next isEqual:_items])return;
+    _items=next;++_revision;if(self.changed)self.changed(_items,_revision);
+    for(id token in [_subscribers.allKeys copy]){
+        void (^callback)(NSArray *,NSUInteger)=_subscribers[token];if(callback)callback(_items,_revision);
+    }
+}
+- (void)schedule {
+    if(!_started || _pending)return;
+    _pending=YES;NSUInteger generation=_generation;__weak MAK4DockItems *weak=self;
+    dispatch_async(dispatch_get_main_queue(),^{
+        MAK4DockItems *owner=weak;if(!owner || owner->_generation!=generation)return;
+        owner->_pending=NO;if(owner->_started)[owner publish];
+    });
+}
+- (void)preferencesChanged {_preferencesDirty=YES;[self schedule];}
+- (BOOL)preferencesFileChanged {
+    struct stat current={};stat(_preferencesPath.fileSystemRepresentation,&current);
+    BOOL changed=current.st_ino!=_preferencesStat.st_ino || current.st_size!=_preferencesStat.st_size ||
+        current.st_mtimespec.tv_sec!=_preferencesStat.st_mtimespec.tv_sec || current.st_mtimespec.tv_nsec!=_preferencesStat.st_mtimespec.tv_nsec ||
+        current.st_ctimespec.tv_sec!=_preferencesStat.st_ctimespec.tv_sec || current.st_ctimespec.tv_nsec!=_preferencesStat.st_ctimespec.tv_nsec;
+    _preferencesStat=current;return changed;
+}
+- (id)subscribe:(void (^)(NSArray<NSDictionary *> *,NSUInteger))callback {
+    NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
+    [self beginObserving];
+    NSString *token=NSUUID.UUID.UUIDString;_subscribers[token]=[callback copy];callback(_items,_revision);return token;
+}
+- (void)unsubscribe:(id)token {
+    NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
+    if(token)[_subscribers removeObjectForKey:token];
+    if(!_manualStart && !_subscribers.count)[self endObserving];
+}
+- (void)start {_manualStart=YES;[self beginObserving];}
+- (void)beginObserving {
+    NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
+    if(_started)return;_started=YES;++_generation;
+    _workspaceObservers=[NSMutableArray new];__weak MAK4DockItems *weak=self;
+    NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
+    for(NSString *name in @[NSWorkspaceDidLaunchApplicationNotification,NSWorkspaceDidTerminateApplicationNotification,NSWorkspaceDidActivateApplicationNotification,NSWorkspaceDidDeactivateApplicationNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification])
+        [_workspaceObservers addObject:[center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak schedule];}]];
+    _preferencesObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.dock.prefchanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak preferencesChanged];}];
+    // Watch the parent directory: cfprefsd replaces the plist atomically. Compare
+    // only Dock keys before publishing; unrelated preference writes are no-ops.
+    NSString *directory=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"];
+    _preferencesPath=[directory stringByAppendingPathComponent:@"com.apple.dock.plist"];
+    [self preferencesFileChanged];
+    int fd=open(directory.fileSystemRepresentation,O_EVTONLY|O_CLOEXEC);
+    if(fd>=0){
+        _preferencesDirectory=dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE,fd,DISPATCH_VNODE_WRITE,dispatch_get_main_queue());
+        dispatch_source_set_event_handler(_preferencesDirectory,^{MAK4DockItems *owner=weak;if(owner && [owner preferencesFileChanged])[owner preferencesChanged];});
+        dispatch_source_set_cancel_handler(_preferencesDirectory,^{close(fd);});
+        dispatch_resume(_preferencesDirectory);
+    }
+    [self refresh];
+}
+- (void)stop {_manualStart=NO;if(!_subscribers.count)[self endObserving];}
+- (void)endObserving {
+    NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
+    _started=NO;_pending=NO;++_generation;_cachedPreferences=nil;
+    for(id token in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token];_workspaceObservers=nil;
+    if(_preferencesObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_preferencesObserver];_preferencesObserver=nil;
+    if(_preferencesDirectory){dispatch_source_cancel(_preferencesDirectory);_preferencesDirectory=nil;}
+}
+- (void)openItem:(NSString *)identity completion:(void (^)(NSError *))completion {
+    NSDictionary *item=nil;for(NSDictionary *candidate in _items)if([candidate[@"id"] isEqual:identity]){item=candidate;break;}
+    if(!item || [item[@"role"] isEqual:@"spacer"]){completion([NSError errorWithDomain:@"mak4.panel" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Panel target is unavailable"}]);return;}
+    NSURL *url=[NSURL URLWithString:item[@"url"] ?: @""];
+    for(NSNumber *pid in item[@"pids"]){
+        NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+        // A PID may have been recycled since the published snapshot.
+        if(app && !app.terminated && url && [panelDock::normalizedURL(app.bundleURL.absoluteString) isEqual:item[@"url"]]){
+            [app unhide];if([app activateWithOptions:0]){completion(nil);return;}
+        }
+    }
+    if(!url){completion([NSError errorWithDomain:@"mak4.panel" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Panel target has no resolved URL"}]);return;}
+    NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
+    [NSWorkspace.sharedWorkspace openURL:url configuration:configuration completionHandler:^(NSRunningApplication *,NSError *error){dispatch_async(dispatch_get_main_queue(),^{completion(error);});}];
+}
+- (void)dealloc {
+    for(id token in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token];
+    if(_preferencesObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_preferencesObserver];
+    if(_preferencesDirectory)dispatch_source_cancel(_preferencesDirectory);
+}
+@end

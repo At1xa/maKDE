@@ -628,14 +628,22 @@ void layout(){
     std::map<NSUInteger,std::vector<MAK4_STATUS_ENTRY *>> groups;
     NSArray<NSScreen *> *screens=NSScreen.screens;
     for(MAK4_STATUS_ENTRY *entry:shown){
-        NSPoint middle=NSMakePoint(NSMidX(entry->native),NSMidY(entry->native));NSUInteger index=0;
-        if(!NSIsEmptyRect(entry->native))for(NSUInteger i=0;i<screens.count;++i)if(NSPointInRect(middle,screens[i].frame))index=i;
+        // item.visible expresses the application's preference, not whether the
+        // native bar is revealed in this Space. An offscreen/unplaced native
+        // slot must not create a permanently visible replacement in fullscreen.
+        NSUInteger index=NSNotFound;
+        if(!NSIsEmptyRect(entry->native))for(NSUInteger i=0;i<screens.count;++i)
+            if(NSIntersectsRect(entry->native,screens[i].frame)){index=i;break;}
+        if(index==NSNotFound){[entry->host orderOut:nil];continue;}
         groups[index].push_back(entry);
     }
+    NSMutableIndexSet *backgroundScreens=[NSMutableIndexSet new];
     for(auto &group:groups){
         if(group.first>=screens.count)continue;
         // Plasma's applet area: along the panel inside the content insets, across it the frame.
         NSScreen *screen=screens[group.first];menuSurface::Surface surface=menuSurface::surface(configuration,screen);
+        if(!menuSurface::sharesNativeBackground(surface.frame,screen.frame,NSHeight(group.second.front()->native)))
+            [backgroundScreens addIndex:group.first];
         // Native slots keep their exact WindowServer positions relative to the frame's right edge,
         // so a full-width docked panel places every item where macOS does. Locally packed items
         // (slots that do not fit) start at Plasma's content inset instead.
@@ -665,12 +673,21 @@ void layout(){
         for(MAK4_STATUS_ENTRY *entry:list){
             NSView *root=entry->root;NSSize size=root.frame.size;
             if(slots)x=NSMaxX(entry->native)+shift-size.width;else x-=size.width;
-            NSRect frame=NSMakeRect(x,NSMinY(bar),size.width,height);
+            CGFloat hostHeight=NSHeight(bar);
+            NSRect frame=NSMakeRect(x,NSMinY(bar),size.width,hostHeight);
+            // An attached top preview moves with the native reveal animation,
+            // rather than snapping back to the fully revealed top strip.
+            if([configuration[@"location"] isEqual:@"top"] || !configuration[@"location"])
+                frame.origin.y+=NSMinY(entry->native)-(NSMaxY(screen.frame)-NSHeight(entry->native));
             if(!NSEqualRects(entry->host.frame,frame))[entry->host setFrame:frame display:NO];
-            NSRect inner=NSMakeRect(0,round((height-size.height)/2),size.width,size.height);
+            NSRect inner=NSMakeRect(0,round((hostHeight-size.height)/2),size.width,size.height);
             if(!NSEqualRects(root.frame,inner))root.frame=inner;
             if(!entry->host.visible)[entry->host orderFrontRegardless];
         }
+    }
+    if(menuSurface::ownsBackground(configuration)){
+        if(backgroundScreens.count)panelBackground.update(configuration,backgroundScreens,menuSurface::statusBackgroundLevel);
+        else panelBackground.clear();
     }
     laying=false;
 }
@@ -719,7 +736,7 @@ void observeNewItems(){
         id token=[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note){
             NSWindow *window=note.object;
             if(!installed || installation!=generation || ![window isKindOfClass:windowClass] || [rejected containsObject:window])return;
-            for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window)return;
+            for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window){scheduleLayout();return;}
             __weak NSWindow *weak=window;
             CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
                 if(installed && installation==generation)if(NSWindow *strong=weak)adoptWindow(strong);
@@ -782,11 +799,6 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             observe(NSWorkspace.sharedWorkspace.notificationCenter,NSWorkspaceActiveSpaceDidChangeNotification);
             rejected=[NSHashTable weakObjectsHashTable];observeNewItems();
             if(menuSurface::ownsBackground(parsed)){
-                panelBackground.update(parsed);
-                id token=[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *note){
-                    (void)note;if(installed)panelBackground.update(configuration);
-                }];
-                [observers addObject:@[NSNotificationCenter.defaultCenter,token]];++observing;
                 // Whether a window covers the panel can only change when the window server's
                 // answer can: another app comes forward, the Space changes, or an app is hidden
                 // or quits. Re-read it then and re-target panelOpacity (Panel.qml:191, 142-147).

@@ -1,0 +1,15 @@
+#pragma once
+#import "dock-items.hpp"
+// Reusable horizontal icons-only task applet. The surrounding panel supplies
+// its frame/placement and allocation; this view never creates desktop windows.
+@interface MAK4TaskApplet : NSView
+- (instancetype)initWithAssets:(NSString *)directory model:(MAK4DockItems *)model;
+@property(nonatomic) BOOL topEdge;
+@property(nonatomic,copy) NSArray<NSDictionary *> *items;
+@property(nonatomic,copy) void (^activateItem)(NSString *identity);
+@property(nonatomic,copy) void (^activationFailed)(NSError *error);
+@property(nonatomic,strong) NSImage *finderIcon;
+@property(nonatomic,readonly) NSArray<NSButton *> *taskButtons;
+- (void)start;
+- (void)stop;
+@end

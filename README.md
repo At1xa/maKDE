@@ -30,6 +30,7 @@ when required. Cache changes can require Finder/Dock refresh.
 | `menubar-titles` | Opt-in cached CoreText title renderer in native app menus |
 | `menubar-preview` | Opt-in independent app-menu surface |
 | `menubar-status-preview` | Opt-in surface for one app's native status items |
+| `panel-items` | Independent panel Dock-item model: list, event stream and activation |
 | `theme` | Oxygen icon theme through IconServices |
 | `appicon` | Individual application artwork through IconServices |
 | `foldericon` | Folder, drive and type artwork through IconServices |
@@ -48,6 +49,9 @@ injected bar. Configurable height must also support a thicker Plasma-style panel
 using Oxygen's own rendering and edge rules. Moving Dock applications/items into that panel, excluding
 Trash, is pending. Floating placement is an optional later integrated mode.
 Full compatibility and whole-system performance parity remain acceptance gates.
+Replacement mode must disable native UI creation/rendering/update work and preserve
+required system interfaces. Hiding the native surfaces does not meet that requirement;
+native shutdown is not implemented.
 
 The menu preview retains original NSMenu models, actions, shortcuts and native
 submenu tracking. Mouse/arrow root switching, accessibility press/cancel,
@@ -94,9 +98,13 @@ default full-width top panel shows only Oxygen's desktop-facing separator; a
 shorter or floating panel draws its free ends. Applets go inside Plasma's content
 insets (KSvg fixed margins plus `smallSpacing`, limited by `spacingAtMinSize`).
 
-As in Plasma there is one panel background. The process named by
-`backgroundOwner` (default `com.apple.controlcenter`) shows it in a click-through
-window per display below the menu and status surfaces, which are transparent.
+The attached native-height status preview reuses the injected/native bar background.
+Thicker or detached previews use one click-through background per display from
+`backgroundOwner` (default `com.apple.controlcenter`), below the native menu window.
+Status hosts follow their native slots’ visibility and top-edge reveal displacement,
+including fullscreen auto-hide. Each display supplies its own host height.
+The complete app-menu preview supplies its own background below its menu surface;
+its fullscreen and input ownership coordination remain pending.
 Its layer holds cached Oxygen imagery; unchanged geometry requires no new
 application-side background rasterization. `panelAssets: false` uses a plain `background` color instead.
 Font, text and selection colors are configurable. Content length is not yet
@@ -123,6 +131,29 @@ space allocation and replacement of the native clock remain pending.
 `customViews: true` also hosts legacy and SwiftUI custom status views.
 `packedGroups` reports local compaction; shared compressed layouts are pending.
 Status commands require a named running owner or `--pid PID`.
+
+## Independent Dock-item model
+
+```bash
+./mak4 panel-items list
+./mak4 panel-items watch
+./mak4 panel-items open 'ITEM_ID_FROM_LIST'
+./mak4 panel-items render /tmp/oxygen-tasks.png 48
+```
+
+This backend reads pinned/recent apps and file/folder/URL targets from Dock
+preferences, combines running apps from Workspace, and excludes Trash. It runs
+without injection or native tile objects. Workspace and preference events coalesce;
+unchanged snapshots produce no output. `open` activates a matching running app or
+opens its target through LaunchServices. `render` writes an offscreen PNG of the
+task applet over the existing Oxygen
+panel artwork, using the live app list. It creates no visible desktop surface.
+The reusable native task view uses Oxygen’s task FrameSvg states and KDE 6 icon
+margins, with stable buttons, hover, primary activation and accessibility presses.
+Multiple views share model updates and artwork caches. Shared panel allocation and
+live task-app integration are pending; the native Dock remains active.
+Badge/progress/custom-icon receivers and Dock-owned system services remain work; see [native service findings](research/dock-services.json) and
+[task applet coverage](research/task-applet.json).
 
 ## Runtime features
 
@@ -206,7 +237,8 @@ make test-live   # foreground suites, run alone with the native bar visible
 ```
 
 Run foreground AppKit/live interaction tests sequentially with an unlocked,
-visible native menu bar. Never close T3.
+visible native menu bar. Before fullscreen checks, inspect the current foreground
+app; reuse it if it is already fullscreen. Never close T3.
 The opt-in native module check opens modules without changing settings:
 
 ```bash

@@ -33,6 +33,7 @@ void watchLayers(Bar &b);
 void unwatchLayers(Bar &b);
 void startWatching();
 void stopWatching();
+void rebindBackdrop(Bar &b);
 std::string name(id layer){return text(msg(layer,"name"));}
 id child(id layer,const std::string &wanted){
  auto children=msg(layer,"sublayers");
@@ -61,6 +62,12 @@ double scaleOf(id root,CGSize size){
  double s=msg<double>(root,"contentsScale");need(s==1||s==2,"Cannot determine menu bar scale");return s;
 }
 void update(Bar &b){
+ rebindBackdrop(b);
+ // Native rebuilds may remove or reorder our child. Keep it immediately above
+ // the current backdrop, preserving Apple's foreground/selection layer order.
+ auto sub=msg(b.root,"sublayers");
+ if(msg(b.panel,"superlayer")!=b.root || msg<unsigned long>(sub,"indexOfObject:",b.panel)!=msg<unsigned long>(sub,"indexOfObject:",b.backdrop)+1)
+  msg<void>(b.root,"insertSublayer:above:",b.panel,b.backdrop);
  auto size=msg<CGRect>(b.root,"bounds").size;double scale=scaleOf(b.root,size);
  if(size.width!=b.size.width||size.height!=b.size.height||scale!=b.scale){
   // Plasma disables the panel borders that touch the screen edge: a full-width top panel keeps only its bottom border.
@@ -142,7 +149,7 @@ void reattach(){
    for(auto r:live)
     if(std::none_of(bars.begin(),bars.end(),[&](auto&b){return b.root==r;})&&!child(r,panelName))
      attach(r);
-   for(auto &b:bars)if(msg(b.panel,"superlayer")==b.root)update(b);
+   for(auto &b:bars)update(b);
   }catch(...){commit();throw;}
   commit();
  }catch(...){}
@@ -160,8 +167,14 @@ void scheduleReattach(){
 }
 void named(id self,SEL selector,id value){
  ((void(*)(id,SEL,id))originalName)(self,selector,value);
- if(watching&&value&&msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarOnScreenRootLayer")))
+ if(watching&&value&&(msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarOnScreenRootLayer")) || msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarBackdropLayer"))))
   dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
+}
+void sublayers(id self,SEL selector,id value){
+ auto original=class_getSuperclass(object_getClass(self));
+ while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)sublayers)original=class_getSuperclass(original);
+ ((void(*)(id,SEL,id))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,value);
+ if(watching)dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
 }
 void resized(id self,SEL selector,CGRect bounds){
  auto original=class_getSuperclass(object_getClass(self));
@@ -205,6 +218,11 @@ Class watchedClass(Class original,bool root){
  auto selector=sel_registerName(root?"setBounds:":"setOpacity:");auto method=class_getInstanceMethod(original,selector);
  need(method,"Menu-bar layer lacks geometry/opacity setter");
  class_addMethod(replacement,selector,root?(IMP)resized:(IMP)opacity,method_getTypeEncoding(method));
+ if(root){
+  auto setter=sel_registerName("setSublayers:");auto layers=class_getInstanceMethod(original,setter);
+  need(layers&&!strcmp(method_getTypeEncoding(layers),"v24@0:8@16"),"Unexpected menu-bar sublayers setter ABI");
+  class_addMethod(replacement,setter,(IMP)sublayers,method_getTypeEncoding(layers));
+ }
  if(!root){
   auto contents=sel_registerName("setContents:");auto setter=class_getInstanceMethod(original,contents);
   need(setter,"Menu-bar backdrop lacks contents setter");
@@ -216,6 +234,17 @@ void watchLayers(Bar &b){
  b.rootClass=object_getClass(b.root);b.backdropClass=object_getClass(b.backdrop);
  auto root=watchedClass(b.rootClass,true),backdrop=watchedClass(b.backdropClass,false);
  object_setClass(b.root,root);object_setClass(b.backdrop,backdrop);
+}
+void rebindBackdrop(Bar &b){
+ auto current=child(b.root,"SLMenuBarBackdropLayer");need(current,"Menu bar without SLMenuBarBackdropLayer");
+ if(current==b.backdrop)return;
+ // A retained retired backdrop must regain its own class and material state.
+ if(b.backdropClass&&object_getClass(b.backdrop)==backdropClasses[b.backdropClass])object_setClass(b.backdrop,b.backdropClass);
+ msg<void>(b.backdrop,"setHidden:",b.backdropHidden);msg<void>(b.backdrop,"setOpacity:",b.backdropOpacity);
+ msg<void>(b.backdrop,"release");
+ b.backdrop=msg(current,"retain");b.backdropClass=object_getClass(current);
+ b.backdropHidden=msg<bool>(current,"isHidden");b.backdropOpacity=msg<float>(current,"opacity");
+ object_setClass(current,watchedClass(b.backdropClass,false));
 }
 void unwatchLayers(Bar &b){
  if(b.rootClass&&object_getClass(b.root)==rootClasses[b.rootClass])object_setClass(b.root,b.rootClass);
