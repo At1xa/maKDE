@@ -138,8 +138,11 @@ windows of the background owner. Fixed modes and pinned coverage skip that scan.
 App/Space/display notifications trigger updates; standalone move/resize events
 and Plasma's touching-window debounce remain pending.
 
-`clock.hpp` contains the KDE Digital Clock layout rules. `bar.mm` draws cached
-locale time/date lines and schedules one timer for the next minute. Clock drawing
+`clock.hpp` contains the KDE Digital Clock layout rules. `panel/clock-renderer.hpp`
+shares cached CoreText drawing between `bar.mm` and offscreen task/clock composition.
+The menu owner schedules one timer to the next minute only while active.
+Locale, timezone, system-clock and wake notifications invalidate clock content;
+inactive owners defer rebuilding until activation. Clock drawing
 resets graphics alpha after menu titles. Global Menu delegates use the cited
 six-point frame margins. Hosted system icons reuse `icons.cpp` artwork and state
 trackers. Shared clock/status reservation and native clock substitution are pending.
@@ -164,11 +167,26 @@ The vnode path checks only the Dock plist’s metadata before scheduling a refre
 Workspace events reuse cached preferences; preference events invalidate that cache.
 URL tiles use native `url`/`label` fields; folder items retain `showas`, `displayas`,
 `arrangement` and `preferreditemsize`, as verified by REA serialization exports.
-Stopping invalidates queued events and removes observers. Activation validates a
-running PID’s current bundle URL, then uses native app activation or LaunchServices.
-`panel-items list|watch|open ITEM_ID` exercises the backend without a panel window.
+Stopping invalidates queued events and removes observers. Application presses use
+LaunchServices open/reopen with installation substitution disabled, so windowless
+apps receive reopen delivery. Other URLs retain the native default-opening policy.
+Command-click reveals file targets with public Workspace file-viewer selection.
+Modifier flags belong to the mouse-tracking scope; AX/programmatic presses clear
+that scope. Unsupported action values and non-file reveal targets fail before
+calling Workspace. Finder selection acknowledgment is unavailable from this API.
 
-The combined task applet and native Dock message/service receivers remain pending.
+Bookmarks take precedence over serialized paths and use Foundation resolution
+without UI or volume mounting. Prepared preference rows cache resolved targets
+across focus/hide/show events. Launch/termination events refresh bookmark targets
+without rereading preferences; explicit actions resolve again at dispatch time.
+No native bookmarks/preferences are rewritten. An external move can leave a
+published URL/icon unchanged until a lifecycle/preference event or explicit refresh;
+opening/reveal still resolves the latest bookmark. Foundation decides resolution
+when an old path is occupied by a different file. Arbitrary filesystem path aliases
+are not deduplicated. Evidence: [dock-actions.json](dock-actions.json).
+`panel-items list|watch|open ITEM_ID|reveal ITEM_ID` exercises the backend without a panel window.
+
+Live combined task placement and native Dock message/service receivers remain pending.
 [Dock service evidence](dock-services.json) records the analyzed badge, custom-icon,
 progress and transaction paths. Full replacement requires disabling native UI work,
 not hiding windows, while preserving the required system-facing services.
@@ -192,8 +210,9 @@ disabled even when retained externally. Multiple views share decoded artwork and
 bounded frame caches; model subscriptions share one Workspace/preferences observer
 set and snapshot. The last subscription retires collection unless the CLI owns it.
 
-`panel-items render OUTPUT [HEIGHT]` composes a 2x PNG offscreen, with the existing
-Oxygen panel frame and Finder logo. No window is ordered front. This validates a
+`panel-items render OUTPUT [HEIGHT]` composes tasks and the shared KDE clock in a
+2x PNG through the shared `panel/preview.mm` composition view, with the existing
+Oxygen panel frame and Finder logo. No window is ordered front by `render`. This validates a
 reusable component, not a complete desktop panel. Shared menu/status/task/clock
 allocation, live placement, native suppression, task menus, drag/drop, minimized
 window semantics, badge/progress/custom icons, KIconEffect hover processing, and
@@ -205,3 +224,40 @@ has no focus override; its SVG default agrees with KColorScheme’s default focu
 color. The relevant defaults/loading rules are in
 [KColorScheme 6.19](https://raw.githubusercontent.com/KDE/kcolorscheme/v6.19.0/src/kcolorscheme.cpp).
 Arbitrary palette overrides are not implemented by the task exporter.
+
+## Shared row allocation and native reopen checks
+
+`panel/row-geometry.hpp` allocates leading menu/tasks and trailing status/clock
+slots inside the resolved panel content area, with Plasma’s four-point applet
+spacing. Missing applets add no gaps. Overflow returns no slots; compression is
+not implied. The task/clock compositor uses actual intrinsic widths. The menu
+preview skips clock painting when its menu/clock row cannot fit, preserving menu
+text. Clock drawing clips to its allocation and restores graphics state.
+Cross-owner measurements/allocation and live combined placement remain pending.
+
+`make test-panel-reopen` opens only the signed mak4 fixture, then verifies that a
+panel press reaches its existing PID and creates a window through native reopen.
+`make test-menu-layout` runs the menu regression suite in that ordinary foreground
+fixture. Both capture the original fullscreen state before launch, restore the
+original foreground app, and terminate only the fixture identified by bundle ID
+and URL. They create no fullscreen test app. Evidence: `panel-layout.json`.
+
+## Interactive replacement-component testing
+
+`panel-items preview [HEIGHT] [SECONDS]` shows the real task/clock composition in
+one nonactivating strip below the native menu bar. Defaults: 24 points, no expiry.
+Ctrl-C, SIGTERM, SIGHUP or optional timed expiry closes the host and retires all
+collection/clock observers. It reserves no screen space and changes no native UI
+or services. This is an interactive component host; live menu/status composition,
+clock actions, native suppression and full compatibility remain pending.
+
+The PNG renderer and interactive host share layout/drawing; export explicitly
+uses 2× panel/task artwork. First mouse reaches the task button without activating
+the host. AX includes the task group and clock text, with window-relative clock
+bounds. CoreText drawing sets an upright text matrix and restores the caller’s
+matrix explicitly, since Quartz graphics-state save/restore does not cover it.
+The user confirms upside-down task icons and incorrect glows. NSButton reports
+`isFlipped=YES`; task drawing uses unflipped geometry and `respectFlipped:NO`.
+Coordinate correction and real KDE visual comparison remain pending. Desktop
+overview shrinks the host and fullscreen availability fails in the user test. Full component, mouse/AX reopen and
+exit/focus coverage is recorded in [panel-preview.json](panel-preview.json).

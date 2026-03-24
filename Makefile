@@ -140,7 +140,9 @@ build/menu-background-test: tests/menu-background.mm src/menubar/panel-geometry.
 
 
 # Fast checks: no foreground app, safe to run while working.
-test: all build/task-applet-test build/panel-items-test build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
+test: all build/panel-preview-test build/panel-row-test build/task-applet-test build/panel-items-test build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
+	./build/panel-preview-test "$(CURDIR)"
+	./build/panel-row-test
 	./build/task-applet-test "$(CURDIR)/assets/oxygen-tasks"
 	./build/panel-items-test
 	./build/panel-test
@@ -223,7 +225,7 @@ build/menubar-titles: src/menubar/title-controller.mm src/inject/main.cpp src/in
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 
-build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
+build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/clock.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
 	@mkdir -p build
 	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(shasum -a 256 $^ | shasum -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
 
@@ -310,10 +312,10 @@ build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp src/d
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_DEPS := src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/task-geometry.hpp src/dock/frame.hpp
-build/panel-items: src/panel/items-cli.mm src/panel/applet-render.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o
+TASK_APPLET_DEPS := src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/task-geometry.hpp src/dock/frame.hpp
+build/panel-items: src/panel/items-cli.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.hpp src/panel/applet-render.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
 
 build/panel-items-test: tests/panel-items.mm src/panel/dock-items.mm src/panel/dock-items.hpp
 	@mkdir -p build
@@ -329,3 +331,43 @@ assets/oxygen-tasks/pieces.tsv: build/tasks-export | kde-sources
 build/task-applet-test: tests/task-applet.mm src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS)
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm src/panel/dock-items.mm src/panel/task-applet.mm -framework AppKit -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
+
+# Foreground integration: only this signed windowless fixture is opened/terminated.
+build/PanelReopen.app/Contents/MacOS/PanelReopen: tests/panel-reopen-fixture.mm
+	@mkdir -p $(@D)
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+	/usr/bin/plutil -create xml1 build/PanelReopen.app/Contents/Info.plist
+	/usr/bin/plutil -insert CFBundleIdentifier -string org.mak4.test.panel-reopen build/PanelReopen.app/Contents/Info.plist
+	/usr/bin/plutil -insert CFBundleExecutable -string PanelReopen build/PanelReopen.app/Contents/Info.plist
+	/usr/bin/plutil -insert CFBundlePackageType -string APPL build/PanelReopen.app/Contents/Info.plist
+	/usr/bin/codesign --force --sign - build/PanelReopen.app
+build/panel-reopen-test: tests/panel-reopen.mm src/panel/dock-items.mm src/panel/dock-items.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc tests/panel-reopen.mm src/panel/dock-items.mm -framework AppKit -framework ApplicationServices -o $@
+.PHONY: test-panel-reopen
+test-panel-reopen: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test
+	@mkdir -p research/local/panel-reopen
+	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/research/local/panel-reopen"
+
+build/panel-row-test: tests/panel-row.mm src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/menubar/clock.hpp
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework CoreText -o $@
+
+.PHONY: test-menu-layout
+test-menu-layout: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test build/menubar-bar-test build/menubar-bar.dylib
+	@mkdir -p research/local/menu-layout
+	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/research/local/menu-layout" "$(CURDIR)/build/menubar-bar-test" "$(CURDIR)/build/menubar-bar.dylib"
+
+build/panel-preview-test: tests/panel-preview.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
+
+build/panel-preview-live-test: tests/panel-preview-live.mm
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
+
+.PHONY: test-panel-preview
+test-panel-preview: build/panel-items build/panel-preview-test build/panel-preview-live-test build/PanelReopen.app/Contents/MacOS/PanelReopen assets/oxygen-tasks/pieces.tsv assets/oxygen-panel/pieces.tsv
+	./build/panel-preview-test "$(CURDIR)"
+	@mkdir -p research/local/panel-preview
+	./build/panel-preview-live-test "$(CURDIR)/build/panel-items" "$(CURDIR)" "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/research/local/panel-preview" > research/local/panel-preview/live-result.json

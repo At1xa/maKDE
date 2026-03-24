@@ -9,11 +9,29 @@ static NSDictionary *app(NSString *url,NSString *bundle,int pid,bool active=fals
     return @{@"url":url,@"bundleIdentifier":bundle,@"pid":@(pid),@"active":@(active),@"hidden":@(hidden)};
 }
 static NSDictionary *find(NSArray *items,NSString *url){for(NSDictionary *item in items)if([item[@"url"] isEqual:url])return item;return nil;}
+@interface MAK4DockItems (TestInputs)
+- (NSArray *)snapshot;
+@end
 @interface FixtureItems : MAK4DockItems
 @property(nonatomic,copy) NSArray *fixture;
+@property(nonatomic,copy) NSString *lastKind;
+@property(nonatomic,copy) NSDictionary *sourcePreferences;
+@property(nonatomic,copy) NSArray *sourceApplications;
+@property(nonatomic) NSUInteger preferenceReads;
+@property(nonatomic,strong) NSURL *lastURL;
+@property(nonatomic,strong) NSWorkspaceOpenConfiguration *lastConfiguration;
 @end
 @implementation FixtureItems
-- (NSArray *)snapshot{return self.fixture;}
+- (NSArray *)snapshot{return self.fixture ?: [super snapshot];}
+- (NSDictionary *)readPreferences {++self.preferenceReads;return self.sourcePreferences ?: @{};}
+- (NSArray *)runningApplications {return self.sourceApplications ?: @[];}
+- (void)revealURL:(NSURL *)url {self.lastKind=@"reveal";self.lastURL=url;self.lastConfiguration=nil;}
+- (void)openApplication:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration completion:(void (^)(NSRunningApplication *,NSError *))completion {
+ self.lastKind=@"application";self.lastURL=url;self.lastConfiguration=configuration;completion(nil,nil);
+}
+- (void)openURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration completion:(void (^)(NSRunningApplication *,NSError *))completion {
+ self.lastKind=@"url";self.lastURL=url;self.lastConfiguration=configuration;completion(nil,nil);
+}
 @end
 static void pump(){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];}
 int main(){@autoreleasepool{
@@ -49,6 +67,22 @@ int main(){@autoreleasepool{
     [model refresh];check(model.revision==revision && changes==1,"Unchanged refresh does not publish or increment revision");
     __block BOOL rejected=NO;[model openItem:@"missing:identity" completion:^(NSError *error){rejected=error!=nil;}];
     check(rejected,"Stale/unknown activation targets fail without opening an app");
+    __block BOOL opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();
+    check(opened && [model.lastKind isEqual:@"application"] && [model.lastURL.absoluteString isEqual:@"file:///Apps/A.app"],"Running app clicks use application open/reopen delivery");
+    check(!model.lastConfiguration.createsNewApplicationInstance && !model.lastConfiguration.allowsRunningApplicationSubstitution,"Activation reuses the selected installation and cannot substitute another version");
+    opened=NO;[model openItem:@"https://example.org/" completion:^(NSError *error){opened=error==nil;}];pump();
+    check(opened && [model.lastKind isEqual:@"url"] && model.lastConfiguration.allowsRunningApplicationSubstitution,"Non-application targets retain the native URL-opening policy");
+    opened=NO;[model performAction:MAK4DockActionReveal item:a[@"id"] completion:^(NSError *error){opened=error==nil;}];
+    check(opened && [model.lastKind isEqual:@"reveal"] && [model.lastURL.absoluteString isEqual:a[@"url"]] && !model.lastConfiguration,"Reveal selects the exact application installation without launching it");
+    opened=NO;[model performAction:MAK4DockActionReveal item:@"file:///tmp/folder" completion:^(NSError *error){opened=error==nil;}];
+    check(opened && [model.lastURL.absoluteString isEqual:@"file:///tmp/folder"],"Folder reveal selects the folder itself");
+    NSURL *previous=model.lastURL;rejected=NO;
+    [model performAction:MAK4DockActionReveal item:@"https://example.org/" completion:^(NSError *error){rejected=error!=nil;}];
+    check(rejected && model.lastURL==previous,"Non-file reveal fails without invoking Finder or a URL handler");
+    rejected=NO;[model performAction:MAK4DockActionReveal item:@"missing:identity" completion:^(NSError *error){rejected=error!=nil;}];
+    check(rejected && model.lastURL==previous,"Removed targets cannot be revealed");
+    rejected=NO;[model performAction:(MAK4DockAction)999 item:a[@"id"] completion:^(NSError *error){rejected=error!=nil;}];
+    check(rejected && model.lastURL==previous,"Unknown actions cannot accidentally open an application");
     [model start];[model start];model.fixture=stopped;
     for(int i=0;i<5;++i)[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidTerminateApplicationNotification object:nil];
     pump();check(model.revision==revision+1 && changes==2,"Workspace event bursts publish one updated snapshot");
@@ -57,5 +91,38 @@ int main(){@autoreleasepool{
     [model stop];[model stop];pump();
     check(model.revision==revision+1 && changes==2,"Queued notifications cannot publish after stop");
     [model start];check(model.revision==revision+2 && changes==3,"Restart reads the current state once");[model stop];
+    NSString *temporary=[[NSTemporaryDirectory() stringByResolvingSymlinksInPath] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    NSURL *original=[NSURL fileURLWithPath:[temporary stringByAppendingPathComponent:@"Original.app"] isDirectory:NO];
+    NSURL *moved=[NSURL fileURLWithPath:[temporary stringByAppendingPathComponent:@"Moved.app"] isDirectory:NO];
+    NSURL *again=[NSURL fileURLWithPath:[temporary stringByAppendingPathComponent:@"Again.app"] isDirectory:NO];
+    NSFileManager *files=NSFileManager.defaultManager;NSError *fileError=nil;
+    BOOL made=[files createDirectoryAtURL:original withIntermediateDirectories:YES attributes:nil error:&fileError];
+    NSData *bookmark=[original bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&fileError];
+    check(made && bookmark.length && !fileError,"Real filesystem bookmark fixture is available");
+    if(bookmark){
+        NSDictionary *bookRow=@{@"tile-type":@"file-tile",@"tile-data":@{@"file-data":@{@"_CFURLString":original.absoluteString},@"book":bookmark,@"bundle-identifier":@"test.moved",@"file-label":@"Moved app"}};
+        NSDictionary *bookPreferences=@{@"persistent-apps":@[bookRow]};
+        BOOL renamed=[files moveItemAtURL:original toURL:moved error:&fileError];
+        NSArray *bookItems=panelDock::merge(bookPreferences,@[app(moved.absoluteString,@"test.moved",123)]);
+        NSDictionary *bookItem=find(bookItems,moved.absoluteString);
+        check(renamed && bookItem && [bookItem[@"pids"] isEqual:@[@123]] && !find(bookItems,original.absoluteString),"Bookmark follows a moved app and merges its running process");
+        FixtureItems *bookModel=[FixtureItems new];bookModel.sourcePreferences=bookPreferences;
+        [bookModel start];NSString *identity=find(bookModel.items,moved.absoluteString)[@"id"];
+        check(identity!=nil,"Persistent model resolves a bookmark before publishing its first snapshot");
+        BOOL movedAgain=[files moveItemAtURL:moved toURL:again error:&fileError];
+        NSUInteger reads=bookModel.preferenceReads;NSUInteger version=bookModel.revision;
+        [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];pump();
+        check(movedAgain && bookModel.preferenceReads==reads && bookModel.revision==version,"Focus events reuse prepared preferences without resolving bookmarks again");
+        opened=NO;[bookModel openItem:identity completion:^(NSError *error){opened=error==nil;}];pump();
+        check(opened && [bookModel.lastURL isEqual:again],"Explicit opening re-resolves a moved target without waiting for preference changes");
+        opened=NO;[bookModel performAction:MAK4DockActionReveal item:identity completion:^(NSError *error){opened=error==nil;}];
+        check(opened && [bookModel.lastKind isEqual:@"reveal"] && [bookModel.lastURL isEqual:again],"Explicit Finder reveal also follows the current bookmark target");
+        [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
+        check(find(bookModel.items,again.absoluteString)!=nil && bookModel.preferenceReads==reads,"Launch events refresh bookmark locations without rereading preferences");
+        [bookModel stop];
+        NSMutableDictionary *badData=[bookRow[@"tile-data"] mutableCopy];badData[@"book"]=[@"invalid bookmark" dataUsingEncoding:NSUTF8StringEncoding];
+        check(find(panelDock::merge(@{@"persistent-apps":@[@{@"tile-type":@"file-tile",@"tile-data":badData}]},@[]),original.absoluteString)!=nil,"Invalid bookmark data falls back to the serialized URL");
+    }
+    [files removeItemAtPath:temporary error:nil];
     puts(failures?"Panel items: FAILED":"Panel items: passed");return failures?1:0;
 }}

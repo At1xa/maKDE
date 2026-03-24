@@ -13,10 +13,19 @@ static NSData *capture(NSView *view){
 @interface AppletFixtureModel : MAK4DockItems
 @property(nonatomic,copy) NSArray *fixture;
 @property(nonatomic) NSUInteger reads;
+@property(nonatomic) MAK4DockAction lastAction;
+@property(nonatomic,copy) NSString *lastTarget;
 @end
 @implementation AppletFixtureModel
 - (NSArray *)snapshot {++self.reads;return self.fixture;}
+- (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *))completion {self.lastAction=action;self.lastTarget=identity;completion(nil);}
 @end
+static void mouseClick(NSButton *button,NSEventModifierFlags flags){
+ NSPoint point=[button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds)) toView:nil];
+ NSEvent *down=[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:button.window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+ NSEvent *up=[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:point modifierFlags:flags timestamp:down.timestamp+0.01 windowNumber:button.window.windowNumber context:nil eventNumber:2 clickCount:1 pressure:0];
+ [NSApp postEvent:up atStart:YES];[button mouseDown:down];
+}
 static void pump(){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];}
 int main(int argc,char **argv){@autoreleasepool{try{
  if(argc!=2)return 2;
@@ -37,7 +46,8 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check(a==b && theme.cached()<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
  auto margins=theme.margins(true);auto icon=kdeTask::icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom});
  check(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
- MAK4TaskApplet *view=[[MAK4TaskApplet alloc] initWithAssets:directory model:[MAK4DockItems new]];
+ AppletFixtureModel *actions=[AppletFixtureModel new];
+ MAK4TaskApplet *view=[[MAK4TaskApplet alloc] initWithAssets:directory model:actions];
  NSDictionary *first=item(@"file:///Applications/First.app",true,true),*second=item(@"file:///Applications/Second.app",false,false);
  view.items=@[first,second];view.frame=NSMakeRect(0,0,56,24);
  NSWindow *window=[[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];window.releasedWhenClosed=NO;window.contentView=view;
@@ -49,6 +59,14 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [secondButton performClick:nil];check([opened isEqual:second[@"id"]],"Control activation routes the item's stable identity");
  opened=nil;BOOL pressed=[firstButton accessibilityPerformPress];
  check(pressed && [opened isEqual:first[@"id"]],"Accessibility press reaches the same native activation path");
+ mouseClick(secondButton,NSEventModifierFlagCommand);
+ check(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Command-click reveals the exact task through the model");
+ actions.lastTarget=nil;opened=nil;[secondButton accessibilityPerformPress];
+ check(!actions.lastTarget && [opened isEqual:second[@"id"]],"AX press after Command-click performs ordinary activation");
+ actions.lastTarget=nil;opened=nil;[secondButton performClick:nil];
+ check(!actions.lastTarget && [opened isEqual:second[@"id"]],"Programmatic click cannot reuse mouse modifiers");
+ actions.lastTarget=nil;opened=nil;mouseClick(secondButton,0);
+ check(!actions.lastTarget && [opened isEqual:second[@"id"]],"Unmodified mouse click keeps the primary activation path");
  NSData *normal=capture(firstButton);
  NSEvent *enter=[NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
  [firstButton mouseEntered:enter];NSData *hover=capture(firstButton);

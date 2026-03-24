@@ -30,7 +30,7 @@ when required. Cache changes can require Finder/Dock refresh.
 | `menubar-titles` | Opt-in cached CoreText title renderer in native app menus |
 | `menubar-preview` | Opt-in independent app-menu surface |
 | `menubar-status-preview` | Opt-in surface for one app's native status items |
-| `panel-items` | Independent panel Dock-item model: list, event stream and activation |
+| `panel-items` | Interactive Oxygen task/clock preview, Dock-item model and activation |
 | `theme` | Oxygen icon theme through IconServices |
 | `appicon` | Individual application artwork through IconServices |
 | `foldericon` | Folder, drive and type artwork through IconServices |
@@ -126,30 +126,54 @@ one WindowServer snapshot across displays; fixed-opacity modes skip the scan.
 Window movement or resizing without one of these events is not yet observed. The floating animation
 when `floating: true` transitions between docked and floating is not implemented
 yet.
-The KDE clock is currently drawn by the app-menu preview. Shared clock/status
-space allocation and replacement of the native clock remain pending.
+The KDE clock renderer is shared by the app-menu preview and offscreen task/clock
+composition. A common row allocator prevents occupied slots from overlapping.
+Cross-owner allocation and replacement of the native clock remain pending.
 `customViews: true` also hosts legacy and SwiftUI custom status views.
 `packedGroups` reports local compaction; shared compressed layouts are pending.
 Status commands require a named running owner or `--pid PID`.
 
 ## Independent Dock-item model
 
+Test the interactive components for one minute:
+
+```bash
+./mak4 panel-items preview 48 60
+./mak4 panel-items preview 24 60
+```
+
+The first command tests the thick strip; the second tests the thin strip. Run one
+at a time. Click an application to open/reopen it; Command-click a file target to
+reveal it in Finder. Ctrl-C stops early. Omit the seconds argument to keep the
+preview running. No sudo is needed. Known issues: inverted task icons/incorrect indicators,
+desktop-overview scaling and fullscreen availability. Visual acceptance is not
+complete. The temporary nonactivating strip sits below
+the native menu bar on the initial main display. The existing Dock, menu bar and
+status services remain active. This is the real task/clock component; live app-menu
+and status integration, clock actions and native UI shutdown remain pending.
+
 ```bash
 ./mak4 panel-items list
 ./mak4 panel-items watch
 ./mak4 panel-items open 'ITEM_ID_FROM_LIST'
+./mak4 panel-items reveal 'FILE_ITEM_ID_FROM_LIST'
 ./mak4 panel-items render /tmp/oxygen-tasks.png 48
 ```
 
 This backend reads pinned/recent apps and file/folder/URL targets from Dock
 preferences, combines running apps from Workspace, and excludes Trash. It runs
 without injection or native tile objects. Workspace and preference events coalesce;
-unchanged snapshots produce no output. `open` activates a matching running app or
-opens its target through LaunchServices. `render` writes an offscreen PNG of the
-task applet over the existing Oxygen
-panel artwork, using the live app list. It creates no visible desktop surface.
+unchanged snapshots produce no output. `open` asks LaunchServices to open/reopen
+the selected app installation, including a running app without windows. File and
+URL targets retain the native URL-opening policy. `reveal` selects a file target
+in Finder. Task Command-click uses the same reveal action; AX and programmatic
+presses always use ordinary activation. Bookmark targets follow Foundation move
+resolution, without prompts, mounts or native preference writes. Resolved targets
+are cached for focus/hide/show updates and refreshed for launches, terminations,
+preference changes and explicit actions. `render` writes a 2× offscreen PNG of the same task/clock composition used by
+`preview`, over the existing Oxygen panel artwork and live app list. It creates no visible desktop surface.
 The reusable native task view uses Oxygen’s task FrameSvg states and KDE 6 icon
-margins, with stable buttons, hover, primary activation and accessibility presses.
+margins, with stable buttons, hover, primary activation, Command-click and accessibility presses.
 Multiple views share model updates and artwork caches. Shared panel allocation and
 live task-app integration are pending; the native Dock remains active.
 Badge/progress/custom-icon receivers and Dock-owned system services remain work; see [native service findings](research/dock-services.json) and
@@ -234,6 +258,9 @@ loading uses LLDB. Unconfirmed loader-worker exit retains mappings safely.
 ```bash
 make test        # fast, no foreground windows
 make test-live   # foreground suites, run alone with the native bar visible
+make test-menu-layout # menu regressions in a controlled normal foreground fixture
+make test-panel-reopen # same-PID reopen/window creation and foreground restoration
+make test-panel-preview # interactive clicks/AX, focus preservation and clean exit
 ```
 
 Run foreground AppKit/live interaction tests sequentially with an unlocked,

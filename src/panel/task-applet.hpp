@@ -4,6 +4,8 @@
 // its frame/placement and allocation; this view never creates desktop windows.
 @interface MAK4TaskApplet : NSView
 - (instancetype)initWithAssets:(NSString *)directory model:(MAK4DockItems *)model;
+// Zero follows the window; 1/2 force deterministic offscreen artwork resolution.
+@property(nonatomic) CGFloat renderingScale;
 @property(nonatomic) BOOL topEdge;
 @property(nonatomic,copy) NSArray<NSDictionary *> *items;
 @property(nonatomic,copy) void (^activateItem)(NSString *identity);

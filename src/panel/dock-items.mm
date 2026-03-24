@@ -14,17 +14,34 @@ static NSString *normalizedURL(id value){
     if(url.isFileURL)return [NSURL fileURLWithPath:url.URLByStandardizingPath.path isDirectory:NO].absoluteString;
     return url.absoluteString;
 }
-static NSString *target(NSDictionary *data){
-    // Dock file tiles use file-data/file-label; URL tiles use url/label.
-    // Verified by REA copyTilePlist/initWithPlist on the admitted Dock image.
-    NSString *url=normalizedURL(dictionary(data[@"file-data"])[@"_CFURLString"]);
-    if(!url)url=normalizedURL(dictionary(data[@"url"])[@"_CFURLString"]);
-    if(url)return url;
-    // Resolve existing bookmarks without prompting or mounting another volume.
-    id bookmark=data[@"book"];
+static NSString *bookmarkTarget(id bookmark){
     if(![bookmark isKindOfClass:NSData.class])return nil;
     NSURL *resolved=[NSURL URLByResolvingBookmarkData:bookmark options:NSURLBookmarkResolutionWithoutUI|NSURLBookmarkResolutionWithoutMounting relativeToURL:nil bookmarkDataIsStale:nil error:nil];
     return normalizedURL(resolved.absoluteString);
+}
+static NSString *target(NSDictionary *data){
+    // Bookmarks follow moved targets even when the serialized file URL is stale.
+    NSString *url=bookmarkTarget(data[@"book"]);
+    if(!url)url=normalizedURL(dictionary(data[@"file-data"])[@"_CFURLString"]);
+    if(!url)url=normalizedURL(dictionary(data[@"url"])[@"_CFURLString"]);
+    return url;
+}
+static NSDictionary *preparedPreferences(NSDictionary *preferences,NSMutableDictionary *bookmarks){
+    NSMutableDictionary *prepared=[preferences mutableCopy];[bookmarks removeAllObjects];
+    for(NSString *region in @[@"persistent-apps",@"recent-apps",@"persistent-others"]){
+        NSMutableArray *rows=[NSMutableArray new];
+        for(id raw in array(preferences[region])){
+            NSDictionary *row=dictionary(raw),*data=dictionary(row[@"tile-data"]);
+            if(![data[@"book"] isKindOfClass:NSData.class]){[rows addObject:row];continue;}
+            NSString *url=target(data);
+            if(url)bookmarks[url]=data[@"book"];
+            NSMutableDictionary *resolved=[data mutableCopy];[resolved removeObjectForKey:@"book"];
+            if(url)resolved[@"file-data"]=@{@"_CFURLString":url};
+            NSMutableDictionary *copy=[row mutableCopy];copy[@"tile-data"]=resolved;[rows addObject:copy];
+        }
+        prepared[region]=rows;
+    }
+    return prepared;
 }
 NSArray<NSDictionary *> *merge(NSDictionary *preferences,NSArray<NSDictionary *> *applications){
     NSMutableArray<NSMutableDictionary *> *items=[NSMutableArray new];
@@ -119,17 +136,24 @@ NSArray<NSDictionary *> *applications(){
     dispatch_source_t _preferencesDirectory;
     struct stat _preferencesStat;
     NSString *_preferencesPath;
-    BOOL _started,_pending,_preferencesDirty,_manualStart;
+    BOOL _started,_pending,_preferencesDirty,_bookmarksDirty,_manualStart;
     NSMutableDictionary *_subscribers;
-    NSDictionary *_cachedPreferences;
+    NSDictionary *_cachedPreferences,*_resolvedPreferences;
+    NSMutableDictionary *_bookmarks;
     NSUInteger _revision,_generation;
 }
 - (instancetype)init {if((self=[super init])){_items=@[];_subscribers=[NSMutableDictionary new];}return self;}
 - (NSArray<NSDictionary *> *)items{return _items;}
 - (NSUInteger)revision{return _revision;}
+- (NSDictionary *)readPreferences {return panelDock::preferences();}
+- (NSArray *)runningApplications {return panelDock::applications();}
 - (NSArray *)snapshot {
-    if(_preferencesDirty || !_cachedPreferences){_cachedPreferences=panelDock::preferences();_preferencesDirty=NO;}
-    return panelDock::merge(_cachedPreferences,panelDock::applications());
+    if(_preferencesDirty || !_cachedPreferences){_cachedPreferences=[self readPreferences];_preferencesDirty=NO;_bookmarksDirty=YES;}
+    if(_bookmarksDirty || !_resolvedPreferences){
+        if(!_bookmarks)_bookmarks=[NSMutableDictionary new];
+        _resolvedPreferences=panelDock::preparedPreferences(_cachedPreferences,_bookmarks);_bookmarksDirty=NO;
+    }
+    return panelDock::merge(_resolvedPreferences,[self runningApplications]);
 }
 - (void)refresh {_preferencesDirty=YES;[self publish];}
 - (void)publish {
@@ -174,7 +198,10 @@ NSArray<NSDictionary *> *applications(){
     _workspaceObservers=[NSMutableArray new];__weak MAK4DockItems *weak=self;
     NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
     for(NSString *name in @[NSWorkspaceDidLaunchApplicationNotification,NSWorkspaceDidTerminateApplicationNotification,NSWorkspaceDidActivateApplicationNotification,NSWorkspaceDidDeactivateApplicationNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification])
-        [_workspaceObservers addObject:[center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak schedule];}]];
+        [_workspaceObservers addObject:[center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
+            MAK4DockItems *owner=weak;if(!owner)return;
+            if([name isEqual:NSWorkspaceDidLaunchApplicationNotification] || [name isEqual:NSWorkspaceDidTerminateApplicationNotification])owner->_bookmarksDirty=YES;
+            [owner schedule];}]];
     _preferencesObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.dock.prefchanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak preferencesChanged];}];
     // Watch the parent directory: cfprefsd replaces the plist atomically. Compare
     // only Dock keys before publishing; unrelated preference writes are no-ops.
@@ -193,25 +220,45 @@ NSArray<NSDictionary *> *applications(){
 - (void)stop {_manualStart=NO;if(!_subscribers.count)[self endObserving];}
 - (void)endObserving {
     NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
-    _started=NO;_pending=NO;++_generation;_cachedPreferences=nil;
+    _started=NO;_pending=NO;++_generation;_cachedPreferences=nil;_resolvedPreferences=nil;_bookmarks=nil;
     for(id token in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token];_workspaceObservers=nil;
     if(_preferencesObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_preferencesObserver];_preferencesObserver=nil;
     if(_preferencesDirectory){dispatch_source_cancel(_preferencesDirectory);_preferencesDirectory=nil;}
 }
 - (void)openItem:(NSString *)identity completion:(void (^)(NSError *))completion {
+    [self performAction:MAK4DockActionOpen item:identity completion:completion];
+}
+- (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *))completion {
+    NSAssert(NSThread.isMainThread,@"Panel actions run on the main thread");
+    if(action!=MAK4DockActionOpen && action!=MAK4DockActionReveal){completion([NSError errorWithDomain:@"mak4.panel" code:3 userInfo:@{NSLocalizedDescriptionKey:@"Unsupported panel action"}]);return;}
     NSDictionary *item=nil;for(NSDictionary *candidate in _items)if([candidate[@"id"] isEqual:identity]){item=candidate;break;}
     if(!item || [item[@"role"] isEqual:@"spacer"]){completion([NSError errorWithDomain:@"mak4.panel" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Panel target is unavailable"}]);return;}
-    NSURL *url=[NSURL URLWithString:item[@"url"] ?: @""];
-    for(NSNumber *pid in item[@"pids"]){
-        NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
-        // A PID may have been recycled since the published snapshot.
-        if(app && !app.terminated && url && [panelDock::normalizedURL(app.bundleURL.absoluteString) isEqual:item[@"url"]]){
-            [app unhide];if([app activateWithOptions:0]){completion(nil);return;}
-        }
-    }
+    // Resolve again only for an explicit action, so a moved file is opened or
+    // revealed correctly without bookmark I/O on focus/hide/unhide events.
+    NSString *resolved=panelDock::bookmarkTarget(_bookmarks[identity]);
+    NSURL *url=[NSURL URLWithString:resolved ?: item[@"url"] ?: @""];
     if(!url){completion([NSError errorWithDomain:@"mak4.panel" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Panel target has no resolved URL"}]);return;}
+    if(action==MAK4DockActionReveal){
+        if(!url.isFileURL){completion([NSError errorWithDomain:@"mak4.panel" code:4 userInfo:@{NSLocalizedDescriptionKey:@"Only file targets can be revealed in Finder"}]);return;}
+        [self revealURL:url];completion(nil);return;
+    }
     NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
-    [NSWorkspace.sharedWorkspace openURL:url configuration:configuration completionHandler:^(NSRunningApplication *,NSError *error){dispatch_async(dispatch_get_main_queue(),^{completion(error);});}];
+    configuration.createsNewApplicationInstance=NO;
+    // Different installed versions remain distinct targets. LaunchServices owns
+    // activation and application open/reopen delivery, including windowless apps.
+    if([item[@"role"] isEqual:@"application"])configuration.allowsRunningApplicationSubstitution=NO;
+    void (^finished)(NSRunningApplication *,NSError *)=^(NSRunningApplication *,NSError *error){dispatch_async(dispatch_get_main_queue(),^{completion(error);});};
+    if([item[@"role"] isEqual:@"application"])[self openApplication:url configuration:configuration completion:finished];
+    else [self openURL:url configuration:configuration completion:finished];
+}
+- (void)revealURL:(NSURL *)url {
+    [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+}
+- (void)openApplication:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration completion:(void (^)(NSRunningApplication *,NSError *))completion {
+    [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:configuration completionHandler:completion];
+}
+- (void)openURL:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration completion:(void (^)(NSRunningApplication *,NSError *))completion {
+    [NSWorkspace.sharedWorkspace openURL:url configuration:configuration completionHandler:completion];
 }
 - (void)dealloc {
     for(id token in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token];

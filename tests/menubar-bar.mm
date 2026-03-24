@@ -162,7 +162,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     NSPanel *top=panel();require(top,"no panel");
     require(top.frame.size.height==40 && fabs(NSMaxY(top.frame)-NSMaxY(top.screen.frame))<0.01,"top geometry wrong");
     require(NSApp.mainMenu==main,"native menu model replaced");
-    require(counter(call,"observers")==6+screens,"unexpected observer count after set");
+    require(counter(call,"observers")==10+screens,"unexpected observer count after set");
     NSView *view=top.contentView;unsigned long builds=counter(call,"rebuilds");
     require(view.trackingAreas.count==3,"expected one tracking area per entry");
     require(fabs(NSMinX([view.accessibilityChildren[0] accessibilityFrame])-NSMinX(top.frame)-contentInset(40))<0.01,"first menu entry not at content inset");
@@ -354,6 +354,9 @@ int main(int argc,char **argv){@autoreleasepool{try{
     {
         NSView *clockView=panel().contentView;int clockWidth=(int)counter(call,"clockWidth");
         require(counter(call,"clock")==1,"clock not enabled by default");
+        require(!NSApp.active && counter(call,"clockTimers")==0,"inactive menu owner kept a minute timer");
+        post(NSSystemClockDidChangeNotification);post(NSSystemTimeZoneDidChangeNotification);post(NSCurrentLocaleDidChangeNotification);
+        require(counter(call,"clockTimers")==0,"clock environment changes woke an inactive owner");
         require(clockWidth>0,"clock has no content");
         size_t bitmapWidth=(size_t)ceil(clockView.bounds.size.width),bitmapHeight=(size_t)ceil(clockView.bounds.size.height);
         size_t from=(size_t)std::max(0,(int)clockView.bounds.size.width-clockWidth-8);
@@ -369,10 +372,16 @@ int main(int argc,char **argv){@autoreleasepool{try{
         last.enabled=enabled;pump();
         set(@{@"location":@"top",@"thickness":@24,@"clock":@NO});
         require(counter(call,"clock")==0 && counter(call,"clockWidth")==0,"clock not switched off");
+        require(counter(call,"observers")==6+screens && counter(call,"clockTimers")==0,"disabled clock retained observers or timer");
         clockView=panel().contentView;bitmapWidth=(size_t)ceil(clockView.bounds.size.width);bitmapHeight=(size_t)ceil(clockView.bounds.size.height);
         require(!inkInColumns(pixels(clockView,1),bitmapWidth,bitmapHeight,from,bitmapWidth),"clock drawn after being switched off");
         set(@{@"location":@"top",@"thickness":@24});
         require(counter(call,"clock")==1,"clock not restored");
+        set(@{@"location":@"top",@"thickness":@24,@"lengthMode":@"custom",@"minLength":@200,@"maxLength":@200});
+        NSData *narrowClock=pixels(panel().contentView,1);
+        set(@{@"location":@"top",@"thickness":@24,@"lengthMode":@"custom",@"minLength":@200,@"maxLength":@200,@"clock":@NO});
+        require([narrowClock isEqual:pixels(panel().contentView,1)],"clock painted over menus when the row overflowed");
+        set(@{@"location":@"top",@"thickness":@24});
     }
 
     // Teardown while a popup tracks. The view is reached unretained so only the bar keeps it alive.
@@ -387,11 +396,11 @@ int main(int argc,char **argv){@autoreleasepool{try{
         require(!window || panel()!=window,"tracked panel still registered");
     };
     during(^{post(NSApplicationDidChangeScreenParametersNotification);});
-    require(panelCount()==screens && counter(call,"observers")==6+screens,"layout during tracking leaked panels or observers");
+    require(panelCount()==screens && counter(call,"observers")==10+screens,"layout during tracking leaked panels or observers");
     NSPanel *old=panel();NSView *oldView=old.contentView;
     during(^{set(@{@"location":@"top",@"thickness":@30});});
     require(panelCount()==screens && panel().frame.size.height==30,"set during tracking did not install");
-    require(counter(call,"observers")==6+screens,"set during tracking leaked observers");
+    require(counter(call,"observers")==10+screens,"set during tracking leaked observers");
     require(oldView.trackingAreas.count==0 && oldView.accessibilityChildren.count==0,"replaced view not detached");
     old=nil;oldView=nil;
     during(^{require(!strncmp(call("restore",""),"PASS:",5),"restore failed");});

@@ -4,7 +4,9 @@ Full replacement performance parity is unproven. Promotion requires native-or-
 better menu-open/app-switch latency and total CPU, GPU, memory and wakeups with
 analysis tools stopped. Full replacement must disable native UI creation, rendering
 and update work; hidden or alpha-zero native windows do not satisfy that gate.
-The native bar remains available during development.
+The native bar remains available during development. The user test fails visual,
+overview/fullscreen and combined-content acceptance; native UI shutdown is absent.
+See [Claude execution handoff](CLAUDE_HANDOFF.md) for the current issue list.
 
 ## Current safeguards
 
@@ -35,7 +37,10 @@ The native bar remains available during development.
 - The independent Dock model uses Workspace/preference events and vnode metadata
   checks, coalesces event bursts, and publishes only changed immutable snapshots.
   App lifecycle/activation events reuse cached preferences; only preference events
-  or an explicit refresh invalidate them.
+  or an explicit refresh invalidate them. Resolved bookmark targets are cached for
+  activation/hide/unhide events. Launch/termination rebuilds the prepared target
+  rows from cached preferences. Explicit open/reveal resolves only its selected
+  bookmark, without UI or mounting. No polling or per-target vnode watchers are added.
   It has no polling timer or native tile/rendering dependency. A three-second live
   idle watch emitted only its initial snapshot; this is not a performance benchmark.
 - Task applet views share decoded Oxygen pieces and a bounded immutable frame
@@ -43,7 +48,22 @@ The native bar remains available during development.
   files nor application state. Unchanged snapshots skip view updates. Reordering
   reuses buttons, while removed tasks release their icon/view slots. The last
   model subscriber stops collection unless an explicit CLI watcher remains.
-- The Digital Clock caches time/date lines and schedules the next minute boundary.
+- The shared Digital Clock renderer caches time/date lines. Only the active menu
+  owner schedules a next-minute timer; inactive owners retain cached glyphs and
+  handle locale/timezone/clock/wake invalidation lazily. Disabling the clock removes
+  its environment observers as well as its timer. Drawing clips to its slot,
+  reads no files/state, and skips nonintersecting dirty regions.
+- Application activation uses one LaunchServices open/reopen operation instead of
+  a process scan followed by direct activation. End-to-end native parity remains
+  unmeasured. Command-click reveal makes one public Workspace dispatch; no
+  filesystem search or application launch is added by the adapter.
+- Interactive task/clock testing and PNG export use one composition view and the
+  same frame caches. Export forces 2× artwork independently of the display scale.
+  The temporary host uses AppKit event dispatch, signal sources and a one-shot
+  expiry without exit polling. Stop removes subscriptions, minute timers and
+  environment/wake observers. Background rasterization happens on size/scale
+  changes; steady drawing uses cached imagery/glyphs. No native work is suppressed
+  by the test host, so its resource use does not establish replacement parity.
 - Finder preview rendering uses background workers and bounded caches.
 
 ## Recorded measurements
@@ -78,6 +98,7 @@ RF-to-screen latency and their total CPU cost remain unmeasured.
 ```bash
 make test        # fast checks
 make test-live   # foreground suites; run serially with native bar visible
+make test-panel-preview # serial interactive input/exit checks
 make benchmark-buttons benchmark-previews
 ```
 
