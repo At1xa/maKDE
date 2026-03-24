@@ -16,6 +16,10 @@ inline std::string validate(NSDictionary *config){
         if(!number(key))return "ERROR: invalid panel "+std::string(key.UTF8String)+".\n";
     if(!choice(@"location",@[@"top",@"bottom"]))return "ERROR: invalid location.\n";
     if(!choice(@"opacityMode",@[@"adaptive",@"opaque",@"translucent"]))return "ERROR: invalid opacityMode.\n";
+    // panelCovered pins the covered state (Panel.qml:191) so the opaque appearance can be
+    // looked at without a window to cover the panel.
+    for(NSString *key in @[@"floating",@"panelCovered"])
+        if(config[key] && ![config[key] isKindOfClass:NSNumber.class])return "ERROR: invalid "+std::string(key.UTF8String)+".\n";
     if(!choice(@"lengthMode",@[@"fill",@"fit",@"custom"]))return "ERROR: invalid lengthMode.\n";
     if(!choice(@"alignment",@[@"left",@"center",@"right"]))return "ERROR: invalid alignment.\n";
     if(config[@"blurStrength"] && [config[@"blurStrength"] doubleValue]>15)return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";

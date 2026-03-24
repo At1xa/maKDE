@@ -223,6 +223,8 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
         CGContextSetTextPosition(context,entry.rect.origin.x+6,round((self.bounds.size.height-entry.ascent-entry.descent)/2+entry.descent));
         CTLineDraw(entry.line,context);
     }
+    // A disabled menu title must not dim the separate Digital Clock applet.
+    CGContextSetAlpha(context,1);
     drawClock(context,self.bounds,dirty);
     CGContextRestoreGState(context);++draws;
 }
@@ -300,6 +302,7 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 namespace {
 NSMutableArray<NSPanel *> *panels;
 NSMutableArray *observers;
+NSMutableArray *appearanceObservers; // workspace notifications, on their own centre
 NSDictionary *configuration;
 NSFont *font;
 NSColor *foreground;
@@ -594,6 +597,8 @@ void restore(bool keepPanelCache){
     nativeMenuEvents::remove();
     for(id observer in observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
     observing-=observers.count;observers=nil;
+    for(id observer in appearanceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:observer];
+    appearanceObservers=nil;
     for(NSPanel *panel in panels)dispose(panel);
     background.clear();
     panels=nil;configuration=nil;model.reset();font=nil;foreground=nil;
@@ -637,13 +642,25 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             observe(NSApplicationDidChangeScreenParametersNotification,^(NSNotification *){layout();});
             for(NSString *name in @[NSMenuDidAddItemNotification,NSMenuDidRemoveItemNotification,NSMenuDidChangeItemNotification])
                 observe(name,^(NSNotification *note){if(note.object==NSApp.mainMenu)scheduleRebuild();});
+            if(menuSurface::ownsBackground(configuration)){
+                // The window server's answer for whether a window covers the panel can change
+                // when another app comes forward, the Space changes, or an app is hidden or
+                // quits; re-target panelOpacity then (Panel.qml:191, 142-147).
+                appearanceObservers=[NSMutableArray new];
+                for(NSString *name in @[NSWorkspaceDidActivateApplicationNotification,NSWorkspaceActiveSpaceDidChangeNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification,NSWorkspaceDidLaunchApplicationNotification,NSWorkspaceDidTerminateApplicationNotification]){
+                    id token=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+                        (void)note;if(installed)background.applyAppearance(configuration);
+                    }];
+                    [appearanceObservers addObject:token];
+                }
+            }
             layout();
         }
         if(!strcmp(command,"verify") || !strcmp(command,"set")){
             *response=(installed?"PASS: ":"ERROR: ")+std::string("menu preview ")+(installed?"on":"off")+", panels="+std::to_string(panels.count)+
                 ", rebuilds="+std::to_string(rebuilds)+", lines="+std::to_string(lines)+", draws="+std::to_string(draws)+", observers="+std::to_string(observing)+
                 ", mouseEvents="+std::to_string(nativeMenuEvents::mouseEvents)+", keyEvents="+std::to_string(nativeMenuEvents::keyEvents)+
-                ", backgrounds="+std::to_string(background.windows.count)+", clock="+std::to_string(clockState.enabled?1:0)+
+                ", backgrounds="+std::to_string(background.windows.count)+", opacity="+std::to_string((int)std::lround(background.panelOpacity()*100))+"%"+", clock="+std::to_string(clockState.enabled?1:0)+
                 ", clockWidth="+std::to_string((long long)llround(clockState.content.width))+".\n";
         }else *response="ERROR: unknown menu preview command.\n";
     };

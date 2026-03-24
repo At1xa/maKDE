@@ -42,8 +42,8 @@ The complete replacement is under development on `menubar-replacement`.
 
 The replacement targets native menu and status behavior with KDE 6 Oxygen
 rendering. The existing injected Dock and menu bar are the accepted visual
-reference; replacement work must preserve their appearance. Widgets are excluded. The preferred default is an
-attached, thin top bar with one desktop-facing separator, matching the current
+reference; replacement work must preserve their appearance. Widgets and the
+Apple-logo menu are excluded. The preferred default is an attached, thin top bar with one desktop-facing separator, matching the current
 injected bar. Configurable height must also support a thicker Plasma-style panel
 using Oxygen's own rendering and edge rules. Moving Dock applications/items into that panel, excluding
 Trash, is pending. Floating placement is an optional later integrated mode.
@@ -85,6 +85,8 @@ Configure previews in `config/menubar.json` and reapply. The options are Plasma
 | `alignment` | `left`, `center`, `right` (`center`) | Alignment |
 | `offset`, `minLength`, `maxLength` | points; custom length only, offset ignored when centred | Ruler |
 | `floating` | boolean (`false`) | Floating: 8 pt gap on every side (Oxygen has no floating hints) |
+| `opacityMode` | `adaptive`, `opaque`, `translucent` (`adaptive`) | Panel opacity (`PanelView::OpacityMode`) |
+| `panelCovered` | boolean; pins the covered state, for testing | — |
 
 Borders follow Plasma's screen-contact rule: a docked panel drops the border on
 its own edge, and any border that reaches a screen edge is dropped too. So the
@@ -95,15 +97,29 @@ insets (KSvg fixed margins plus `smallSpacing`, limited by `spacingAtMinSize`).
 As in Plasma there is one panel background. The process named by
 `backgroundOwner` (default `com.apple.controlcenter`) shows it in a click-through
 window per display below the menu and status surfaces, which are transparent.
-Its layer holds the cached Oxygen image, so redraws cost nothing while geometry
-is unchanged. `panelAssets: false` uses a plain `background` color instead.
+Its layer holds cached Oxygen imagery; unchanged geometry requires no new
+application-side background rasterization. `panelAssets: false` uses a plain `background` color instead.
 Font, text and selection colors are configurable. Content length is not yet
 shared between owners, so `fit` and `custom` take their longest allowed length.
 The background also carries what KWin draws for a Plasma panel: the blurred and
 contrast-adjusted backdrop inside the Oxygen mask (`blurStrength` 0–15, KWin's
 default 15; `contrast` uses Oxygen's plasmarc values) and the panel shadow from
-Oxygen's `shadow-*` tiles (`shadow: false` to omit). Adaptive opacity and the
-floating animation are not implemented yet.
+Oxygen's `shadow-*` tiles (`shadow: false` to omit).
+The same background is Plasma's adaptive opacity: `opacityMode` selects `adaptive`
+(the default — translucent, and fully opaque while a window covers the panel),
+`opaque` or `translucent`, and the translucent and opaque Oxygen frames Plasma
+cross-fades overlap during the animation. At the fully opaque endpoint only the
+solid frame is drawn, matching `Panel.qml`. The fade uses Kirigami's 200 ms
+`longDuration` and OutCubic curve; unchanged targets do not restart it. macOS only lets a window reach a top panel in
+full screen, so `panelCovered: true` (or `opacityMode: opaque`) shows the opaque
+appearance without one; the covered state is otherwise re-read when an app comes
+forward, the Space changes, or an app is hidden or quits. Adaptive updates share
+one WindowServer snapshot across displays; fixed-opacity modes skip the scan.
+Window movement or resizing without one of these events is not yet observed. The floating animation
+when `floating: true` transitions between docked and floating is not implemented
+yet.
+The KDE clock is currently drawn by the app-menu preview. Shared clock/status
+space allocation and replacement of the native clock remain pending.
 `customViews: true` also hosts legacy and SwiftUI custom status views.
 `packedGroups` reports local compaction; shared compressed layouts are pending.
 Status commands require a named running owner or `--pid PID`.

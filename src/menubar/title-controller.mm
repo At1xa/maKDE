@@ -46,17 +46,23 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
         if(configured && directory.is_relative())directory=root/directory;
         if(!configured && !fs::is_regular_file(directory/"pieces.tsv"))
             directory=fs::canonical(sourceLibrary).parent_path().parent_path()/"assets/oxygen-panel";
-        NSArray<NSString *> *names=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:@(directory.c_str()) error:nil] sortedArrayUsingSelector:@selector(compare:)];
         NSMutableDictionary<NSString *,NSData *> *pieces=[NSMutableDictionary new];
         NSMutableData *fingerprint=[NSMutableData new];
-        for(NSString *name in names){
-            if(![name isEqual:@"pieces.tsv"] && ![name.pathExtension isEqual:@"png"])continue;
-            NSData *data=[NSData dataWithContentsOfFile:@((directory/name.UTF8String).c_str())];
-            if(!data)throw std::runtime_error("cannot read Oxygen panel piece");
-            pieces[name]=data;NSData *label=[name dataUsingEncoding:NSUTF8StringEncoding];
-            uint64_t length=label.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:label];
-            length=data.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:data];
-        }
+        // The theme's solid/ override holds the opaque panel twin (panel-background.hpp), so it
+        // is cached beside the translucent pieces under the same key it has in the theme.
+        auto load=[&](const fs::path &from,NSString *prefix){
+            NSArray<NSString *> *group=[[NSFileManager.defaultManager contentsOfDirectoryAtPath:@(from.c_str()) error:nil] sortedArrayUsingSelector:@selector(compare:)];
+            for(NSString *name in group){
+                if(![name isEqual:@"pieces.tsv"] && ![name.pathExtension isEqual:@"png"])continue;
+                NSString *key=[prefix stringByAppendingString:name];
+                NSData *data=[NSData dataWithContentsOfFile:@((from/name.UTF8String).c_str())];
+                if(!data)throw std::runtime_error("cannot read Oxygen panel piece");
+                pieces[key]=data;NSData *label=[key dataUsingEncoding:NSUTF8StringEncoding];
+                uint64_t length=label.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:label];
+                length=data.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:data];
+            }
+        };
+        load(directory,@"");load(directory/"solid",@"solid/");
         if(!pieces[@"pieces.tsv"])throw std::runtime_error("missing Oxygen panel assets; run make assets");
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256(fingerprint.bytes,(CC_LONG)fingerprint.length,digest);
         char hex[65];for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
@@ -64,9 +70,12 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
         if(!fs::is_regular_file(cached/"pieces.tsv")){
             fs::path temporary=cached.string()+"."+std::to_string(getpid());
             fs::remove_all(temporary);fs::create_directories(temporary);
-            for(NSString *name in pieces)
-                if(![pieces[name] writeToFile:@((temporary/name.UTF8String).c_str()) atomically:YES])
+            for(NSString *name in pieces){
+                fs::path file=temporary/name.UTF8String;
+                fs::create_directories(file.parent_path());
+                if(![pieces[name] writeToFile:@(file.c_str()) atomically:YES])
                     throw std::runtime_error("cannot cache Oxygen panel piece");
+            }
             try{fs::rename(temporary,cached);}
             catch(...){fs::remove_all(temporary);if(!fs::is_regular_file(cached/"pieces.tsv"))throw;}
         }

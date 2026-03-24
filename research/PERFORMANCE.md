@@ -21,8 +21,13 @@ analysis tools stopped. The native bar remains available during development.
   nine-slice resizing and one resettable settle timer.
 - Replacement panels load only needed directional pieces. Solid opaque mask
   centers release source bitmaps. A bounded image cache supplies immutable
-  full-bar renders; clipped status slots share images without additional seams.
-  Unchanged layout does not request drawing; drawing performs no file reads.
+  panel renders. One background per display avoids repeated alpha composition
+  under overlapping status hosts. Unchanged layout does not request drawing;
+  drawing performs no file reads.
+- Adaptive opacity uses Core Animation for its fade and endpoint visibility.
+  Duplicate targets keep the current animation. Coverage takes one WindowServer
+  snapshot per update across displays; fixed modes and pinned states skip it.
+- The Digital Clock caches time/date lines and schedules the next minute boundary.
 - Finder preview rendering uses background workers and bounded caches.
 
 ## Recorded measurements
@@ -55,12 +60,9 @@ RF-to-screen latency and their total CPU cost remain unmeasured.
 ## Verification commands
 
 ```bash
-make test
-make test        # fast, no foreground windows
-make test-live   # foreground suites, run alone with the native bar visible
+make test        # fast checks
+make test-live   # foreground suites; run serially with native bar visible
 make benchmark-buttons benchmark-previews
-make test        # fast, no foreground windows
-make test-live   # foreground suites, run alone with the native bar visible
 ```
 
 Run foreground integrations sequentially. Stop REA/Ghidra and model helpers before
@@ -69,6 +71,6 @@ resource use. Test attached thin/thick panels, display scale, app switching,
 fullscreen, Spaces and restoration. Dock items in the replacement exclude Trash;
 widgets require no implementation or performance budget.
 
-Replacement background cache tests verify internal consistency only. KDE 6
+Background tests cover cache consistency and the settled opaque-frame composition. KDE 6
 rendering fidelity and compositor behavior remain separate acceptance gates;
 the existing injected Dock and bar remain the visual reference.

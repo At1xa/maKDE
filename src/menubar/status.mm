@@ -733,7 +733,7 @@ std::string status(){
     return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+", custom="+std::to_string(customs)+
         ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presents="+std::to_string(presents)+
         ", unsupported="+std::to_string(unsupported)+", drags="+std::to_string(drags)+", keptClasses="+std::to_string(keptClasses)+
-        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+".\n";
+        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+", opacity="+std::to_string((int)std::lround(panelBackground.panelOpacity()*100))+"%.\n";
 }
 }
 extern "C" const char *mak4_menubar_status_call(const char *command,const char *directory){
@@ -787,6 +787,15 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     (void)note;if(installed)panelBackground.update(configuration);
                 }];
                 [observers addObject:@[NSNotificationCenter.defaultCenter,token]];++observing;
+                // Whether a window covers the panel can only change when the window server's
+                // answer can: another app comes forward, the Space changes, or an app is hidden
+                // or quits. Re-read it then and re-target panelOpacity (Panel.qml:191, 142-147).
+                for(NSString *name in @[NSWorkspaceDidActivateApplicationNotification,NSWorkspaceActiveSpaceDidChangeNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification,NSWorkspaceDidLaunchApplicationNotification,NSWorkspaceDidTerminateApplicationNotification]){
+                    id watched=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note){
+                        (void)note;if(installed)panelBackground.applyAppearance(configuration);
+                    }];
+                    [observers addObject:@[NSWorkspace.sharedWorkspace.notificationCenter,watched]];++observing;
+                }
             }
             adopt();layout();
         }

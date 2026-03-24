@@ -66,7 +66,8 @@ KDE_SOURCES := oxygen=https://invent.kde.org/plasma/oxygen.git \
 .PHONY: kde-sources update-oxygen assets
 kde-sources:
 	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; [ -d $$dir ] || git clone -q --depth 1 $${s#*=} $$dir; done
-ASSETS := assets/oxygen-panel/pieces.tsv assets/oxygen-buttons/close_active@2x.png \
+ASSETS := assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv \
+          assets/oxygen-buttons/close_active@2x.png \
           assets/oxygen-tray/colors assets/oxygen/places/folder/256.png
 assets: $(ASSETS)
 # Pulls every checkout and regenerates all the artwork from it.
@@ -80,6 +81,11 @@ build/panel-export: src/dock/export.cpp
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
 assets/oxygen-panel/pieces.tsv: build/panel-export | kde-sources
 	./build/panel-export oxygen/desktoptheme/oxygen/widgets/panel-background.svg assets/oxygen-panel
+# The opaque panel pixels Plasma cross-fades in as panelOpacity rises (Panel.qml:166-180):
+# solid/widgets/panel-background.svg is the same frame without the themed 70% body opacity, and
+# keeps the theme's solid/ override convention inside the panel assets directory.
+assets/oxygen-panel/solid/pieces.tsv: build/panel-export | kde-sources
+	./build/panel-export oxygen/desktoptheme/oxygen/solid/widgets/panel-background.svg assets/oxygen-panel/solid
 
 KCOLORS := kguiaddons/src/colors
 build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | kde-sources
@@ -124,12 +130,12 @@ build/panel-test: tests/panel.cpp build/menu-panel.o src/menubar/panel-geometry.
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/menu-panel.o $(CACHE_LIBS) -o $@
 
 
-build/menu-background-test: tests/menu-background.mm src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp build/menu-panel.o
+build/menu-background-test: tests/menu-background.mm src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
 
 # Fast checks: no foreground app, safe to run while working.
-test: all build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv
+test: all build/panel-test build/menu-background-test build/sizing-test build/dock-frame-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
 	./build/panel-test
 	./build/menu-background-test
 	./build/wifi-events-test
@@ -208,7 +214,7 @@ build/menubar-titles: src/menubar/title-controller.mm src/inject/main.cpp src/in
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
-MENU_PANEL_DEPS := src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
+MENU_PANEL_DEPS := src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 
 build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
 	@mkdir -p build

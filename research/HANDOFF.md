@@ -4,10 +4,10 @@
 
 - Workspace: `/Users/a1/Documents/Source/downloaded/mak4`.
 - Branch: `menubar-replacement`; platform tested: macOS 14.5, Apple silicon.
-- Branch: `menubar-replacement`; platform tested: macOS 14.5, Apple silicon.
-- HEAD: `c44a486` — KDE Digital Clock and Global Menu metrics on the replacement bar, and
-  Oxygen status icons attached when a replacement surface hosts the tree.
-- The working tree is clean; `make test` and `make test-live` both pass at this HEAD.
+- HEAD: `9b57267` — Plasma's adaptive panel opacity on the shared background, after
+  `41803ca` added the appearance state machine, the KDE Digital Clock and Global Menu
+  metrics, and the Oxygen status-icon hosting.
+- The working tree is clean; `make test` passes at this HEAD.
 - The native menu bar and Dock with injected Oxygen artwork are the accepted
   visual reference. Replacement previews were turned off and native roots restored
   at the end of the last live validation. No desktop state was changed while
@@ -71,11 +71,11 @@ those claims.
 - Status native slots map against the panel frame (exact native positions on a full-width
   docked panel); KDE content insets apply to packed fallback and the menu start.
 
-Not yet KDE-complete: adaptive opacity (opaque `solid/` artwork when a maximized window
-touches), floatingness animation and de-floating, fit/custom content length across
-owners, and pixel comparison against a real Plasma session. The backdrop composite could
-not be verified by screen capture from a test harness (captures are unreliable for
-backdrops and one captured other screen content; that file was deleted). Verify by eye.
+Not yet KDE-complete: the floatingness animation when `floating: true` transitions between
+docked and floating (adaptive opacity is now drawn; see the item 5 note below), fit/custom
+content length across owners, and pixel comparison against a real Plasma session. The backdrop
+composite could not be verified by screen capture from a test harness (captures are unreliable
+for backdrops and one captured other screen content; that file was deleted). Verify by eye.
 `tests/menubar-multi-owner.py` currently fails at HEAD too: WindowServer reports the
 disposable owners' native status windows off screen on this desktop (environmental).
 
@@ -228,7 +228,8 @@ or right-to-left text (removed). Keep tests lean: `make test` (fast) and `make t
 3. App menu on the left (app name, File, Edit, View, Window, Help): already drawn by
    `bar.mm`; match KDE's Global Menu applet (`plasma-workspace/applets/appmenu/`) metrics.
 4. REA follow-up for docking at other thicknesses: see REA.md "Dock screen reservation".
-5. Adaptive opacity and floatingness animation per Panel.qml.
+5. Adaptive opacity and floatingness animation per Panel.qml — adaptive opacity is done
+   (`9b57267`); the floatingness geometry animation is what is left.
 
 ### Done at HEAD (`88e842d`, `c44a486`)
 
@@ -254,9 +255,52 @@ or right-to-left text (removed). Keep tests lean: `make test` (fast) and `make t
   margin (`MenuDelegate.qml:57-60`; `breeze/widgets/menubaritem.svg`). The bar test asserts
   the first item's width is the measured label width plus 12.
 
-Remaining after this pass: 4 and 5 above. The Apple menu (left-hand logo) and widgets
-remain excluded. App icons for third-party menu-bar apps are rehosted as-is; only the
-Oxygen artwork for macOS's own items is replaced.
+### Done at HEAD (`9b57267`, `41803ca`)
+
+- Item 5, adaptive opacity — the reachable part is wired. `src/menubar/panel-appearance.hpp`
+  is `Panel.qml`'s state machine (its four branches, the non-compositing override, the
+  `floatingApplets && !floating` term), Kirigami's `longDuration` 200 ms, OutCubic for
+  `panelOpacity` and direction-dependent InCubic/OutCubic for `floatingness`, and the rounded
+  8 px floating padding, all cited. `tests/panel-appearance.cpp` covers the truth table and the
+  curves. `src/menubar/panel-covered.hpp` answers Panel.qml's touching-window question from the
+  window server (layer-0 window of another process vs the panel's dodge region, +1 px in from
+  the screen edge): event-driven, re-read only when an app is activated, hidden or quits, the
+  Space changes or a display is reconfigured — no timer, no global event tap. The shared
+  background exports Oxygen's `solid/widgets/panel-background.svg` into a `solid/` subdirectory
+  of the panel pieces (Oxygen draws the body at 70% opacity; the solid frame is the same at
+  100%), caches it in the same content-addressed directory the bar already makes, and
+  cross-fades the opaque layer with Core Animation control points that are exactly OutCubic.
+  `opacityMode` (`adaptive`/`opaque`/`translucent`, default `adaptive`) and `panelCovered`
+  (pins the covered state for testing) are the new config keys; the preview status line reports
+  the resulting `opacity=N%`. Oxygen's opaque and translucent panel masks are byte-identical, so
+  `Panel.qml:73`'s `panelMask` switch needs no equivalent here.
+- Item 5, floatingness — the animation *math* is done and tested; the geometry animation is
+  not. With `floating: false` (the default) `floatingness` is always 0, so nothing is missing
+  from the default panel. To finish: drive `floatingness` with the tested curves, recompute the
+  panel geometry per step through `kdePanel::floatingPadding`, and apply `floatPanel`/
+  `floatingApplets` to the applet hints.
+
+Remaining after this pass: 4, and the floatingness geometry from 5. The Apple menu (left-hand
+logo) and widgets remain excluded. App icons for third-party menu-bar apps are rehosted as-is;
+only the Oxygen artwork for macOS's own items is replaced.
+
+### Self-test for the appearance
+
+```bash
+make assets                                   # exports the translucent and solid frames
+./mak4 menubar-status-preview on ControlCenter    # Control Center owns the background
+./mak4 menubar-status-preview status ControlCenter # reports ..., backgrounds=1, opacity=N%
+```
+
+`config/menubar.json` picks the appearance and is reapplied with `off` then `on`:
+
+- `"opacityMode": "opaque"` — the panel is always fully opaque Oxygen artwork.
+- `"opacityMode": "translucent"` — always the 70% body.
+- `"opacityMode": "adaptive"` (default) — translucent, turning opaque while a window covers
+  the panel. On macOS a normal window cannot reach the top strip the menu bar owns, so the
+  visible trigger is a full-screen app; `"panelCovered": true` pins the state to look at the
+  opaque frame without one. `opacity=0%` is translucent, `opacity=100%` opaque, and the value
+  slides over 200 ms on a real change.
 
 Known: `make test-live` menubar-bar "menu switch order wrong" failed once at
 `tests/menubar-bar.mm:227` (timing of the AXPress switch; it passed on the previous run

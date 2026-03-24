@@ -7,6 +7,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include "surface-config.hpp"
+#include "panel-appearance.hpp"
+#include "panel-covered.hpp"
 #include "panel-image.hpp"
 #include <string>
 
@@ -14,6 +16,14 @@ namespace { namespace menuSurface {
 // Window levels: background, then the menu surface, then status hosts.
 constexpr NSInteger backgroundLevel=NSStatusWindowLevel+1,menuLevel=NSStatusWindowLevel+2,statusLevel=NSStatusWindowLevel+3;
 inline NSString *assets(NSDictionary *config){return config[@"panelAssets"];}
+// Oxygen draws the panel body at 70% opacity (widgets/panel-background.svg); the opaque pixels
+// Plasma cross-fades in as panelOpacity rises are the same frame at 100%
+// (solid/widgets/panel-background.svg, Panel.qml:166-180). The theme's solid/ override
+// convention is kept, so the export is a solid/ subdirectory of the panel assets.
+inline NSString *opaqueAssets(NSDictionary *config){
+    NSString *path=assets(config);
+    return path?[path stringByAppendingPathComponent:@"solid"]:nil;
+}
 inline const char *location(NSDictionary *config){return [config[@"location"] isEqual:@"bottom"]?"bottom":"top";}
 // KSvg fixed margins of the panel's frame; none without Oxygen assets.
 inline kdePanel::Insets fixedMargins(NSDictionary *config,std::string *error=nullptr){
@@ -27,6 +37,13 @@ inline CGImageRef image(NSDictionary *config,const Surface &s,CGFloat scale,std:
     if(!assets(config))return nullptr;
     return menuPanel::image([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error);
 }
+// The opaque twin of image(), drawn over it as panelOpacity rises; nullptr when it is missing,
+// which leaves the translucent frame alone.
+inline CGImageRef opaqueImage(NSDictionary *config,const Surface &s,CGFloat scale,std::string &error){
+    NSString *path=opaqueAssets(config);
+    if(!path)return nullptr;
+    return menuPanel::image([path UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error);
+}
 // Everything a surface checks before changing any view.
 inline std::string validatePanel(NSDictionary *config){
     if(auto error=validate(config);!error.empty())return error;
@@ -38,9 +55,18 @@ inline std::string validatePanel(NSDictionary *config){
     fixedMargins(config,&error);
     if(!error.empty())return "ERROR: Oxygen panel: "+error+"\n";
     for(NSScreen *screen in NSScreen.screens){
-        CGImageRef rendered=image(config,surface(config,screen),screen.backingScaleFactor,error);
+        Surface s=surface(config,screen);
+        CGImageRef rendered=image(config,s,screen.backingScaleFactor,error);
         if(!rendered)return "ERROR: Oxygen panel: "+error+"\n";
         CGImageRelease(rendered);
+        // The opaque twin is optional: a checkout without it still draws the translucent frame,
+        // but if its directory exists a failure to render is a real error.
+        if([NSFileManager.defaultManager fileExistsAtPath:opaqueAssets(config)]){
+            error.clear();
+            CGImageRef opaque=opaqueImage(config,s,screen.backingScaleFactor,error);
+            if(opaque)CGImageRelease(opaque);
+            else if(!error.empty())return "ERROR: Oxygen opaque panel: "+error+"\n";
+        }
     }
     return {};
 }
@@ -121,10 +147,51 @@ inline NSImage *maskImage(CGImageRef mask,NSSize size){return mask?[[NSImage all
 // the blurred and contrast-adjusted backdrop inside the panel mask, the panel shadow
 // (PanelShadows tiles placed by ShadowItem), then the cached Oxygen frame. Layer contents are
 // cached images, so WindowServer composites them without drawing in this process.
+// The panel background's opacity animation (Panel.qml:142-147): the layer keeps the new value
+// and cross-fades from whatever it shows now, with Kirigami's OutCubic as Core Animation
+// control points, so the same curves animate here as in Plasma.
+inline void animateOpacity(CALayer *layer,double target){
+    if(!layer)return;
+    // QML's Behavior runs when the target changes, not for repeated assignments of
+    // the same target. Keep an in-flight fade's original deadline.
+    if(layer.opacity==(float)target)return;
+    double from=layer.presentationLayer?layer.presentationLayer.opacity:layer.opacity;
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    layer.opacity=(float)target;
+    [CATransaction commit];
+    if(std::fabs(from-target)<1e-6){[layer removeAnimationForKey:@"panelOpacity"];return;}
+    CABasicAnimation *animation=[CABasicAnimation animationWithKeyPath:@"opacity"];
+    animation.fromValue=@(from);animation.toValue=@(target);
+    animation.duration=kdePanel::longDuration/1000.0;
+    animation.timingFunction=[CAMediaTimingFunction functionWithControlPoints:(float)kdePanel::outCubicControl[0] :(float)kdePanel::outCubicControl[1] :(float)kdePanel::outCubicControl[2] :(float)kdePanel::outCubicControl[3]];
+    [layer addAnimation:animation forKey:@"panelOpacity"];
+}
+// Panel.qml:151-179 keeps the translucent frame at full opacity during a fade,
+// then makes it invisible at panelOpacity == 1. A discrete layer animation holds
+// it until that endpoint without a completion block or an idle timer. Fading back
+// shows it immediately. Missing optional solid artwork keeps the translucent frame.
+inline void animatePanelOpacity(CALayer *translucent,CALayer *opaque,double target){
+    if(!translucent || !opaque)return;
+    const bool changed=opaque.opacity!=(float)target;
+    animateOpacity(opaque,target);
+    const float visible=target==1 && opaque.contents?0:1;
+    if(!changed && translucent.opacity==visible)return;
+    [CATransaction begin];[CATransaction setDisableActions:YES];
+    translucent.opacity=visible;
+    [translucent removeAnimationForKey:@"translucentVisibility"];
+    if(!visible && [opaque animationForKey:@"panelOpacity"]){
+        CAKeyframeAnimation *hold=[CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+        hold.values=@[@1,@0];hold.keyTimes=@[@0,@1];hold.calculationMode=kCAAnimationDiscrete;
+        hold.duration=kdePanel::longDuration/1000.0;
+        [translucent addAnimation:hold forKey:@"translucentVisibility"];
+    }
+    [CATransaction commit];
+}
 struct Background {
     NSMutableArray<NSPanel *> *windows=[NSMutableArray new];
+    NSMutableArray<NSValue *> *regions=[NSMutableArray new]; // per window, the coverage region
     unsigned long renders=0;
-    // Layers of one window: [backdrop?, 8 shadow tiles, frame].
+    // Layers of one window: [8 shadow tiles, frame, opaque frame].
     enum {ShadowLayers=8};
     void update(NSDictionary *config){
         NSArray<NSScreen *> *screens=NSScreen.screens;
@@ -134,6 +201,7 @@ struct Background {
         bool contrast=config[@"contrast"]?[config[@"contrast"] boolValue]:true,shadows=config[@"shadow"]?[config[@"shadow"] boolValue]:true;
         menuPanel::Shadow tiles{};std::string error;
         bool haveShadow=shadows && assets(config) && menuPanel::shadow([assets(config) UTF8String],tiles,error);
+        [regions removeAllObjects];
         for(NSUInteger i=0;i<screens.count;++i){
             NSScreen *screen=screens[i];Surface s=surface(config,screen);
             kdePanel::Shadow shadow{};
@@ -158,7 +226,12 @@ struct Background {
                 NSView *overlay=[[NSView alloc] initWithFrame:view.bounds];
                 overlay.wantsLayer=YES;overlay.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
                 NSMutableArray *layers=[NSMutableArray new];
-                for(int t=0;t<ShadowLayers+1;++t)[layers addObject:[CALayer layer]];
+                for(int t=0;t<ShadowLayers+2;++t){
+                    CALayer *layer=[CALayer layer];
+                    // Panel.qml:141 has no initialiser, so panelOpacity starts at 0 (translucent).
+                    if(t==ShadowLayers+1)layer.opacity=0;
+                    [layers addObject:layer];
+                }
                 overlay.layer.sublayers=layers;
                 [view addSubview:effect];[view addSubview:overlay];
                 panel.contentView=view;[windows addObject:panel];
@@ -167,8 +240,10 @@ struct Background {
             if(!NSEqualRects(panel.frame,frame))[panel setFrame:frame display:NO];
             NSVisualEffectView *effect=(NSVisualEffectView *)panel.contentView.subviews.firstObject;
             NSArray<CALayer *> *layers=panel.contentView.subviews.lastObject.layer.sublayers;
-            CALayer *frameLayer=layers.lastObject;
+            CALayer *frameLayer=layers[ShadowLayers];
+            CALayer *opaqueLayer=layers[ShadowLayers+1];
             NSRect panelRect=local(s.geometry.frame.x,s.geometry.frame.y,s.geometry.frame.w,s.geometry.frame.h);
+            [regions addObject:[NSValue valueWithRect:dodgeRegion(s.window,screen.frame,location(config),1)]];
             CGFloat scale=screen.backingScaleFactor;
             CGImageRef rendered=image(config,s,scale,error);
             [CATransaction begin];[CATransaction setDisableActions:YES];
@@ -196,12 +271,51 @@ struct Background {
                 frameLayer.contentsScale=scale;frameLayer.backgroundColor=nil;
                 CGImageRelease(rendered);
             }else {frameLayer.contents=nil;frameLayer.backgroundColor=fallback.CGColor;}
+            // The opaque twin sits above the translucent frame; applyAppearance() fades it in.
+            if(!NSEqualRects(opaqueLayer.frame,panelRect))opaqueLayer.frame=panelRect;
+            opaqueLayer.contentsScale=scale;opaqueLayer.hidden=NO;
+            std::string opaqueError;
+            CGImageRef opaque=opaqueImage(config,s,scale,opaqueError);
+            if(opaque){
+                if((__bridge id)opaque!=opaqueLayer.contents){opaqueLayer.contents=(__bridge id)opaque;++renders;}
+                CGImageRelease(opaque);
+            }else opaqueLayer.contents=nil;
             [CATransaction commit];
             if(!panel.visible)[panel orderFrontRegardless];
             // AppKit builds the effect view's backdrop when its window displays; swap the filters then.
             if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,strength,adjust);
         }
+        applyAppearance(config);
     }
-    void clear(){for(NSPanel *panel in windows){[panel orderOut:nil];[panel close];}[windows removeAllObjects];}
+    // panelOpacity for every display: Panel.qml's target from the opacity setting, the floating
+    // flag and whether a window covers the panel. Putting panelCovered in the config pins the
+    // covered state, so both appearances can be looked at without a window to cover the panel.
+    void applyAppearance(NSDictionary *config){
+        if(!config || windows.count!=regions.count)return;
+        kdePanel::Appearance appearance;
+        id mode=config[@"opacityMode"];
+        appearance.mode=kdePanel::opacityMode(mode?[mode UTF8String]:nullptr);
+        appearance.floating=[config[@"floating"] boolValue];
+        const bool pinned=config[@"panelCovered"]!=nil;
+        const bool pinnedCovered=[config[@"panelCovered"] boolValue];
+        const double reference=menuSurface::primaryHeight();
+        // Coverage cannot affect a non-adaptive opacity target. Do not query
+        // WindowServer for fixed modes or a pinned state; otherwise query once
+        // for all displays, rather than taking a separate snapshot for each.
+        NSArray *coverage=!pinned && appearance.mode==kdePanel::OpacityMode::Adaptive?coverageWindows():nil;
+        for(NSUInteger i=0;i<windows.count;++i){
+            appearance.screenCovered=pinned?pinnedCovered:menuSurface::windowCovers(coverage,regions[i].rectValue,reference);
+            NSArray<CALayer *> *layers=windows[i].contentView.subviews.lastObject.layer.sublayers;
+            animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],kdePanel::resolve(appearance).opaque?1.0:0.0);
+        }
+    }
+    void clear(){for(NSPanel *panel in windows){[panel orderOut:nil];[panel close];}[windows removeAllObjects];[regions removeAllObjects];}
+    // The panelOpacity the first display's opaque layer targets (0 translucent, 1 opaque), for
+    // the preview's status line.
+    double panelOpacity() const {
+        if(!windows.count || windows.count!=regions.count)return 0;
+        CALayer *opaque=windows[0].contentView.subviews.lastObject.layer.sublayers[ShadowLayers+1];
+        return opaque.opacity;
+    }
 };
 }}

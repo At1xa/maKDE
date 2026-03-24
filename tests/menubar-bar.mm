@@ -358,6 +358,15 @@ int main(int argc,char **argv){@autoreleasepool{try{
         size_t bitmapWidth=(size_t)ceil(clockView.bounds.size.width),bitmapHeight=(size_t)ceil(clockView.bounds.size.height);
         size_t from=(size_t)std::max(0,(int)clockView.bounds.size.width-clockWidth-8);
         require(inkInColumns(pixels(clockView,1),bitmapWidth,bitmapHeight,from,bitmapWidth),"clock not drawn at the right of the panel");
+        NSData *enabledClock=pixels(clockView,1);
+        NSMenuItem *last=NSApp.mainMenu.itemArray.lastObject;BOOL enabled=last.enabled;
+        last.enabled=NO;pump();
+        NSData *disabledClock=pixels(clockView,1);
+        for(size_t row=0;row<bitmapHeight;++row){
+            size_t offset=(row*bitmapWidth+from)*4,length=(bitmapWidth-from)*4;
+            require(!memcmp((const char *)enabledClock.bytes+offset,(const char *)disabledClock.bytes+offset,length),"disabled menu title changed the clock's pixels");
+        }
+        last.enabled=enabled;pump();
         set(@{@"location":@"top",@"thickness":@24,@"clock":@NO});
         require(counter(call,"clock")==0 && counter(call,"clockWidth")==0,"clock not switched off");
         clockView=panel().contentView;bitmapWidth=(size_t)ceil(clockView.bounds.size.width);bitmapHeight=(size_t)ceil(clockView.bounds.size.height);

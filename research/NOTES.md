@@ -108,16 +108,32 @@ status glyphs. Public and native Wi-Fi callbacks coalesce fresh reads through a
 session-aware channel. Native callback encodings are checked before hooking.
 Battery notifications coalesce reads; artwork changes invalidate composites.
 
-`surface-config.hpp` shares configuration parsing and placement.
-`panel-image.cpp` supplies a bounded immutable Oxygen image cache through the
-shared Dock renderer, loading only requested directional pieces. Solid mask
-centers retain their color instead of a source bitmap. Renderer resources release
-on error. `panel-background.hpp` clips full-bar images into menu/status viewports;
-an opaque configured base covers overlapping owner panels. This experimental
-composition and its all-border option do not establish KDE 6 visual fidelity.
-Draw calls use cached pixels; configuration/layout creates images. Restore clears
-caches, and reapply reuses them. `panelStyle` selects separator/frame/solid.
-The controller copies artwork into a content-addressed sandbox-readable directory.
+`surface-config.hpp` translates Plasma panel configuration to per-screen geometry.
+`panel-geometry.hpp` implements thickness, length, alignment, screen-contact borders,
+content insets and shadow placement with citations to Plasma 6.4.6. Fit/custom
+content length is not yet shared between owners.
+
+`panel-image.cpp` caches immutable rendered images, masks and directional artwork.
+`panel-background.hpp` supplies one click-through background per display, owned by
+`backgroundOwner` (Control Center by default), below transparent menu/status hosts.
+It draws Oxygen's shadow tiles, masked backdrop effects and cached frame images.
+The controller copies translucent and solid artwork into a content-addressed,
+sandbox-readable directory. Restoring releases caches and background windows.
+
+Adaptive opacity follows `Panel.qml`: the solid frame fades over the translucent
+one with OutCubic for 200 ms. The translucent frame disappears at full opacity and
+returns immediately when fading back. A discrete Core Animation hold handles the
+endpoint without a completion timer; unchanged targets keep the existing fade.
+Coverage uses one WindowServer snapshot for all displays, including layer-0
+windows of the background owner. Fixed modes and pinned coverage skip that scan.
+App/Space/display notifications trigger updates; standalone move/resize events
+and Plasma's touching-window debounce remain pending.
+
+`clock.hpp` contains the KDE Digital Clock layout rules. `bar.mm` draws cached
+locale time/date lines and schedules one timer for the next minute. Clock drawing
+resets graphics alpha after menu titles. Global Menu delegates use the cited
+six-point frame margins. Hosted system icons reuse `icons.cpp` artwork and state
+trackers. Shared clock/status reservation and native clock substitution are pending.
 
 Widgets are outside replacement scope. Integrated Dock items exclude Trash.
 Full native reservation, off-bar dragging, compressed cross-owner coordination,

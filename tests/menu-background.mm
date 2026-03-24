@@ -5,6 +5,18 @@
 #include <stdexcept>
 #include <cstdio>
 static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
+// renderInContext reads model values, so this checks the settled composition
+// independently of WindowServer's backdrop capture and animation timing.
+static NSData *pixels(CALayer *layer){
+    const size_t w=64,h=24;
+    NSMutableData *data=[NSMutableData dataWithLength:w*h*4];
+    CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    CGContextRef context=CGBitmapContextCreate(data.mutableBytes,w,h,8,w*4,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+    require(context,"pixel comparison context missing");
+    [layer renderInContext:context];CGContextRelease(context);
+    return data;
+}
 int main(){@autoreleasepool{try{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     NSString *assets=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
@@ -26,8 +38,12 @@ int main(){@autoreleasepool{try{
         require(NSEqualRects(panel.frame,withShadow) && NSMaxY(s.window)==NSMaxY(screen.frame) && NSWidth(s.window)==NSWidth(screen.frame),"docked top panel and its shadow not across the top edge");
         require(s.borders==kdePanel::BottomBorder,"docked full-width top panel must draw only its bottom border");
         NSArray<CALayer *> *layers=panel.contentView.subviews.lastObject.layer.sublayers;
-        CALayer *layer=layers.lastObject;CGImageRef shown=(__bridge CGImageRef)layer.contents;
+        CALayer *layer=layers[menuSurface::Background::ShadowLayers];
+        CGImageRef shown=(__bridge CGImageRef)layer.contents;
         require(NSEqualRects(layer.frame,NSMakeRect(0,8,NSWidth(s.window),24)),"frame layer not above the shadow band");
+        // Above the translucent frame: the opaque twin, faded in by panelOpacity.
+        CALayer *opaque=layers[menuSurface::Background::ShadowLayers+1];
+        require(NSEqualRects(opaque.frame,layer.frame) && opaque.contents,"opaque Oxygen twin not above the frame");
         // Below it: AppKit's backdrop (in the Oxygen mask) carrying KWin's blur and contrast.
         NSVisualEffectView *effect=(NSVisualEffectView *)panel.contentView.subviews.firstObject;
         require([effect isKindOfClass:NSVisualEffectView.class] && !effect.hidden && effect.maskImage && NSEqualRects(effect.frame,layer.frame),"backdrop view missing");
@@ -39,7 +55,7 @@ int main(){@autoreleasepool{try{
         require(backdrop && backdrop.filters.count==2 && fabs([[backdrop.filters[0] valueForKey:@"inputRadius"] doubleValue]-89.54)<0.01,"KWin blur and contrast filters not on the backdrop");
         require([[backdrop valueForKey:@"marginWidth"] doubleValue]==150 && [[backdrop valueForKey:@"scale"] doubleValue]==0.25,"KWin's expandSize/downsampling not used");
         NSUInteger tiles=0;CALayer *bottom=nil;
-        for(NSUInteger t=0;t+1<layers.count;++t)if(!layers[t].hidden){++tiles;bottom=layers[t];}
+        for(NSUInteger t=0;t<menuSurface::Background::ShadowLayers;++t)if(!layers[t].hidden){++tiles;bottom=layers[t];}
         require(tiles==1 && NSEqualRects(bottom.frame,NSMakeRect(0,0,NSWidth(s.window),16)) && bottom.contents,"docked shadow is not one 16 pt bottom tile, half under the panel");
         std::string error;CGImageRef expected=menuSurface::image(docked,s,screen.backingScaleFactor,error);
         require(shown && shown==expected,"layer does not show the cached Oxygen image");
@@ -56,6 +72,42 @@ int main(){@autoreleasepool{try{
     NSString *configured=background.windows.firstObject.contentView.subviews.firstObject.identifier;
     background.update(docked);
     require(background.renders==renders && [windows isEqualToArray:background.windows] && [background.windows.firstObject.contentView.subviews.firstObject.identifier isEqual:configured],"unchanged update did work");
+    // panelOpacity drives the opaque twin (Panel.qml:196-214); panelCovered pins the covered
+    // state, so this does not depend on whatever windows happen to be on screen.
+    auto opacity=[&](NSDictionary *extra){
+        NSMutableDictionary *c=[docked mutableCopy];
+        for(NSString *key in extra)c[key]=extra[key];
+        background.update(c);
+        CALayer *l=background.windows.firstObject.contentView.subviews.lastObject.layer.sublayers[menuSurface::Background::ShadowLayers+1];
+        return l.opacity;
+    };
+    require(opacity(@{@"panelCovered":@NO})==0,"an uncovered adaptive panel must be translucent");
+    require(opacity(@{@"panelCovered":@YES})==1,"a covered adaptive panel must be opaque");
+    NSArray<CALayer *> *appearanceLayers=background.windows.firstObject.contentView.subviews.lastObject.layer.sublayers;
+    CALayer *translucent=appearanceLayers[menuSurface::Background::ShadowLayers];
+    CALayer *solid=appearanceLayers[menuSurface::Background::ShadowLayers+1];
+    require(translucent.opacity==0,"settled opaque mode must stop painting the translucent frame");
+    CAKeyframeAnimation *hold=(CAKeyframeAnimation *)[translucent animationForKey:@"translucentVisibility"];
+    require([hold.calculationMode isEqual:kCAAnimationDiscrete] && [hold.values isEqual:@[@1,@0]] && fabs(hold.duration-0.2)<1e-9,"translucent frame must remain visible until the fade endpoint");
+    [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.025]];
+    CAAnimation *fade=[solid animationForKey:@"panelOpacity"];
+    CAAnimation *visibility=[translucent animationForKey:@"translucentVisibility"];
+    require(fade && visibility,"fade disappeared before its deadline");
+    NSMutableDictionary *covered=[docked mutableCopy];covered[@"panelCovered"]=@YES;
+    background.applyAppearance(covered);
+    require([solid animationForKey:@"panelOpacity"]==fade && [translucent animationForKey:@"translucentVisibility"]==visibility,"unchanged appearance restarted the fade");
+    // Compare the settled composite with the solid artwork alone. Drawing both
+    // frames would change translucent edge pixels even when their body is opaque.
+    CALayer *composite=[CALayer layer];composite.frame=CGRectMake(0,0,64,24);
+    CALayer *under=[CALayer layer],*over=[CALayer layer],*reference=[CALayer layer];
+    for(CALayer *l in @[under,over,reference])l.frame=composite.bounds;
+    under.contents=translucent.contents;under.opacity=translucent.opacity;
+    over.contents=solid.contents;reference.contents=solid.contents;
+    composite.sublayers=@[under,over];
+    require([pixels(composite) isEqual:pixels(reference)],"settled opaque edges differ from Oxygen's solid frame");
+    require(opacity(@{@"panelCovered":@NO})==0 && translucent.opacity==1 && ![translucent animationForKey:@"translucentVisibility"],"fading back must show the translucent frame immediately");
+    require(opacity(@{@"opacityMode":@"opaque"})==1,"the opaque setting must be opaque");
+    require(opacity(@{@"opacityMode":@"translucent",@"panelCovered":@YES})==0,"the translucent setting must ignore covering");
     // Floating: the window keeps 8 pt gaps; the frame is inside them with every border.
     NSMutableDictionary *floating=[docked mutableCopy];floating[@"floating"]=@YES;floating[@"location"]=@"bottom";
     background.update(floating);
@@ -71,15 +123,34 @@ int main(){@autoreleasepool{try{
     require(NSWidth(s.window)==600 && s.borders==(kdePanel::BottomBorder|kdePanel::LeftBorder|kdePanel::RightBorder),"custom length panel borders wrong");
     // Without Oxygen assets the frame is the configured colour.
     background.update(@{@"location":@"top",@"background":@[@1,@0,@0]});
-    layer=background.windows.firstObject.contentView.subviews.lastObject.layer.sublayers.lastObject;
+    layer=background.windows.firstObject.contentView.subviews.lastObject.layer.sublayers[menuSurface::Background::ShadowLayers];
     require(!layer.contents && layer.backgroundColor,"fallback colour not used");
     background.clear();
     require(!background.windows.count,"clear left windows");
+    // The coverage region is the panel moved 1 px in from its screen edge, intersected with the
+    // display (PanelView::geometryByDistance, panelview.cpp:812-830; Panel.qml:120's +1).
+    NSRect screenFrame=NSMakeRect(0,0,1440,900);
+    require(NSEqualRects(menuSurface::dodgeRegion(NSMakeRect(0,876,1440,24),screenFrame,"top",1),NSMakeRect(0,875,1440,24)),"top coverage region wrong");
+    require(NSEqualRects(menuSurface::dodgeRegion(NSMakeRect(0,0,1440,24),screenFrame,"bottom",1),NSMakeRect(0,1,1440,24)),"bottom coverage region wrong");
+    auto windowInfo=[&](NSRect frame,int level,double alpha){
+        CGRect cg=CGRectMake(NSMinX(frame),900-NSMaxY(frame),NSWidth(frame),NSHeight(frame));
+        return @{
+            (__bridge NSString *)kCGWindowBounds:(__bridge_transfer NSDictionary *)CGRectCreateDictionaryRepresentation(cg),
+            (__bridge NSString *)kCGWindowLayer:@(level),
+            (__bridge NSString *)kCGWindowAlpha:@(alpha),
+            (__bridge NSString *)kCGWindowOwnerPID:@(getpid())};
+    };
+    NSRect region=NSMakeRect(0,875,1440,24);
+    NSDictionary *ownWindow=windowInfo(NSMakeRect(0,200,1440,680),0,1);
+    require(menuSurface::windowCovers(@[ownWindow],region,900),"an ordinary window of the background owner must count as coverage");
+    require(!menuSurface::windowCovers(@[windowInfo(region,menuSurface::backgroundLevel,1),windowInfo(region,0,0),windowInfo(NSMakeRect(0,20,600,400),0,1)],region,900),"panel layers, transparent windows and distant windows must not cover the panel");
+    require(!menuSurface::windowCovers(nil,region,900) && !menuSurface::windowCovers(@[ownWindow],NSZeroRect,900),"missing snapshots and empty regions must not cover the panel");
     for(NSDictionary *invalid in @[@{@"edge":@"top"},@{@"height":@24},@{@"panelStyle":@"frame"},@{@"location":@"left"},
                                      @{@"floating":@1},@{@"blurStrength":@16},@{@"contrast":@"yes"},@{@"thickness":@-1},@{@"lengthMode":@"auto"},@{@"alignment":@"middle"},
-                                     @{@"panelAssets":@"/nonexistent/mak4-panel"},@{@"backgroundOwner":@""}])
+                                     @{@"panelAssets":@"/nonexistent/mak4-panel"},@{@"backgroundOwner":@""},
+                                     @{@"opacityMode":@"opacity"},@{@"panelCovered":@"yes"}])
         require(!menuSurface::validatePanel(invalid).empty(),"invalid configuration accepted");
     menuPanel::clear();
-    puts("PASS: one click-through Oxygen background per display below the surfaces; Plasma docked/floating/custom geometry and borders; cached idle updates; fallback colour; invalid configuration refused");
+    puts("PASS: one click-through Oxygen background per display below the surfaces; Plasma docked/floating/custom geometry and borders; adaptive panel opacity; cached idle updates; fallback colour; invalid configuration refused");
     return 0;
 }catch(const std::exception &error){fprintf(stderr,"FAIL: %s\n",error.what());return 1;}}}
