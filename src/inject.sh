@@ -38,7 +38,13 @@ runtime_app() {
 # The two menubar-icons runtimes are one library; their copies (and ports) differ by name.
 runtime_dylib() { case $1 in menubar-icons-*) echo "$ROOT/build/menubar-icons.dylib";; *) echo "$ROOT/build/$1.dylib";; esac; }
 # The app's pid; waits up to 10 s for launchd to bring a restarting Dock or Finder back.
+# The running app's pid, now: an app that is not running (Finder after Cmd-Q) fails at once.
 app_pid() {
+  pgrep -u "$UID" -x "$1" | head -1 | grep . && return
+  echo "$1 is not running." >&2; return 1
+}
+# The pid of an app mak4 has just relaunched, waiting up to 10 s for it to appear.
+launched_pid() {
   local i
   for ((i = 0; i < 50; i++)); do pgrep -u "$UID" -x "$1" | head -1 | grep . && return; sleep 0.2; done
   echo "$1 is not running." >&2; return 1
@@ -48,21 +54,26 @@ app_pid() {
 build() { [[ -n ${MAK4_BUILT:-} ]] || make -s -C "$ROOT" "$@" >&2; }
 
 # Runtimes mak4 still has; state for anything else is left from older versions.
-RUNTIMES=(dock-background dock-tile finder-preview menubar-icons-cc menubar-icons-input)
+RUNTIMES=(dock-background dock-tile dock-services finder-preview menubar-icons-cc menubar-icons-input)
 # tidy_state -> drops state of dead processes and removed runtimes (releasing any still
 # loaded), and runtime copies no record points at.
 tidy_state() {
   local loaded name pid port keep dylib
   mkdir -p "$DOCK_STATE"
+  # One process list for every record, and the records checked in parallel.
+  local processes; processes=$(ps -U "$UID" -o pid=,comm=)
   for loaded in "$DOCK_STATE"/*.loaded; do
     [[ -f $loaded ]] || continue
-    name=$(basename "$loaded" .loaded); read -r pid port <"$loaded" || true
-    if [[ " ${RUNTIMES[*]} " != *" $name "* ]]; then
-      "$DOCK_CALL" "$port" release >/dev/null 2>&1 || true; rm -f "$loaded"
-    elif [[ ! $pid =~ ^[0-9]+$ || $port != org.mak4.$name-* ]] ||
-         [[ $(pgrep -u "$UID" -x "$(runtime_app "$name")" | head -1) != "$pid" ]] ||
-         ! "$DOCK_CALL" "$port" ping >/dev/null 2>&1; then rm -f "$loaded"; fi
+    (
+      name=$(basename "$loaded" .loaded); read -r pid port <"$loaded" || true
+      if [[ " ${RUNTIMES[*]} " != *" $name "* ]]; then
+        "$DOCK_CALL" "$port" release >/dev/null 2>&1 || true; rm -f "$loaded"
+      elif [[ ! $pid =~ ^[0-9]+$ || $port != org.mak4.$name-* ]] ||
+           ! grep -qE "^ *$pid .*/$(runtime_app "$name")\$" <<<"$processes" ||
+           ! "$DOCK_CALL" "$port" ping >/dev/null 2>&1; then rm -f "$loaded"; fi
+    ) &
   done
+  wait
   for dylib in "$DOCK_STATE"/*.dylib; do
     [[ -f $dylib ]] || continue; keep=0
     for loaded in "$DOCK_STATE"/*.loaded; do
@@ -101,7 +112,7 @@ dock_load() {
   if [[ $mode == wait || $mode == force ]]; then all=1
   elif [[ $mode == 1 ]]; then
     for name in "$@"; do
-      "$DOCK_CALL" "org.mak4.$name-$(/sbin/md5 -q "$(runtime_dylib "$name")")" ping 2>/dev/null || all=1
+      "$DOCK_CALL" "org.mak4.$name-$(/sbin/md5 -q "$(runtime_dylib "$name")")" ping 2>/dev/null || { all=1; echo "relaunch $app: $name runtime not answering (org.mak4.$name-$(/sbin/md5 -q "$(runtime_dylib "$name")"))" >&2; }
     done
   fi
   for name in "$@"; do
@@ -123,7 +134,7 @@ dock_load() {
   } >"$tmp/load"
   if [[ $mode == 1 || $mode == wait || $mode == force ]]; then
     relaunch_load "$app" "$([[ $mode == wait ]] && echo - || echo "$pid")" "$tmp" || true
-    pid=$(app_pid "$app") || { rm -rf "$tmp"; return 1; }
+    pid=$(launched_pid "$app") || { rm -rf "$tmp"; return 1; }
   else
     { printf 'process attach --pid %s\nthread select 1\n' "$pid"; cat "$tmp/load"; } >"$tmp/commands"
     case ${MAK4_INJECTOR:-native} in
@@ -169,7 +180,7 @@ relaunch_load() {
   if kill -0 "$lldb" 2>/dev/null; then # missed the launch (or it never relaunched)
     kill "$lldb" 2>/dev/null; wait "$lldb" 2>/dev/null
     open -b com.apple.finder 2>/dev/null || true
-    new=$(app_pid "$app") || return 1
+    new=$(launched_pid "$app") || return 1
     sleep 1 # let it finish launching, then load late
     "$ROOT/build/mak4-inject" "$new" $(sed -n 's/^expr -- (void\*)dlopen("\(.*\)", 2)$/\1/p' "$tmp/load") >>"$tmp/log" 2>&1 || true
   else wait "$lldb" || true; fi

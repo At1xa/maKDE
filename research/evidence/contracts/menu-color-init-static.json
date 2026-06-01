@@ -1,0 +1,40 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+    "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+    "symbol": "update_menu_bar_layers",
+    "entry": "0x185cf9dc0",
+    "observations": [
+      {
+        "range": "0x185cf9f6c-0x185cf9fb0",
+        "finding": "Predicate bit clear skips all four initialization checks. Otherwise four acquire-byte loads test separate local-static guards in sequence, before context byte w25 selects a color. Thus this path checks both dark and light caches regardless of that later selection."
+      },
+      {
+        "range": "0x185cfa7ac-0x185cfa81c",
+        "finding": "Solid-dark and solid-light slow paths call __cxa_guard_acquire at 0x185cfa7b4/0x185cfa7f0. A zero result rejoins the next guard check; nonzero calls CGColorCreateGenericGray at 0x185cfa7c8/0x185cfa800, stores results at 0x1e708dee0/0x1e708def0, releases the corresponding guard, then rejoins. Both pass alpha 1; dark gray is loaded from 0x1860007d0, light gray is zero. No numeric dark-gray value is inferred from the pointer label."
+      },
+      {
+        "range": "0x185cfa820-0x185cfa8a4",
+        "finding": "Darken/lighten slow paths likewise acquire guards at 0x185cfa828/0x185cfa86c. Nonzero results call CGColorCreateSRGB at 0x185cfa844/0x185cfa888 with RGB (0,0,0)/(1,1,1) and alpha loaded from 0x1860007d8/0x1860007e0. Results are cached at 0x1e708df00/0x1e708df10, guards released at 0x185cfa858/0x185cfa89c, and execution rejoins 0x185cf9fa0/0x185cf9fb0. Alpha constants remain unresolved."
+      }
+    ]
+  },
+  "inference": "These guarded C color-creation calls precede the previously recorded color/filter messages and CoreUI allocation at 0x185cfa058. They add initialization work outside the candidate ObjC transaction boundary. The guards and persistent result stores distinguish initialization from per-update creation; no execution frequency or measured cost follows.",
+  "candidate_objc_seam": "No client-safe ObjC shutdown seam established. Suppressing CoreUI allocation/init or rendererWork alone does not cover these preceding C calls or existing caller-side mutations and title-surface producers.",
+  "remaining_unknowns": [
+    "Loaded gray/alpha constant values and color-cache teardown",
+    "CoreUI implementations, scheduling and client contracts",
+    "An upstream policy boundary preserving running-bar services while suppressing UI creation and updates"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-color-init-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false
+  }
+}

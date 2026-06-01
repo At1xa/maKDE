@@ -16,6 +16,7 @@ OUT="$HERE/oxygen-tray"
 [[ -d $ICONS ]] || { echo "oxygen-icons checkout not found: $ICONS (set OXYGEN_ICONS)" >&2; exit 1; }
 [[ -f $COLORS ]] || { echo "oxygen checkout not found: $COLORS (set OXYGEN)" >&2; exit 1; }
 command -v rsvg-convert >/dev/null || { echo 'rsvg-convert is required (brew install librsvg)' >&2; exit 1; }
+[[ -x $ROOT/build/svg-filter ]] || make -s -C "$ROOT" build/svg-filter
 
 # Plasma's names (plasma-pa, plasma-nm, bluedevil, powerdevil, mpris, the system tray).
 NAMES=(audio-volume-high audio-volume-medium audio-volume-low audio-volume-muted
@@ -24,13 +25,24 @@ NAMES=(audio-volume-high audio-volume-medium audio-volume-low audio-volume-muted
   network-wireless-disconnected network-wireless-off
   network-bluetooth network-bluetooth-activated network-bluetooth-inactive
   battery-100-charged battery-missing media-playback-playing media-playback-paused
-  go-up input-keyboard)
+  input-keyboard
+  arrow-down arrow-up) # ExpanderArrow.qml, TopEdge: "Show hidden icons" and its flip
 for level in 000 010 020 030 040 050 060 070 080 090 100; do NAMES+=(battery-$level battery-$level-charging); done
 
 # The panel's text colour, as KSvg substitutes it for the icons' current-color-scheme.
 text=$(awk -F= '/^\[Colors:Window\]/{w=1;next} /^\[/{w=0} w&&$1=="ForegroundNormal"{print $2}' "$COLORS")
 [[ $text =~ ^[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "No [Colors:Window] ForegroundNormal in $COLORS" >&2; exit 1; }
 hex=$(IFS=,; set -- $text; printf '#%02x%02x%02x' "$1" "$2" "$3")
+# Badges (taskmanager Badge.qml) use Kirigami.Theme backgroundColor/highlightColor.
+# KColorScheme fills keys missing from the theme with its built-in defaults
+# (kcolorscheme.cpp defaultWindowColors/defaultSelectionColors).
+color() { # GROUP KEY DEFAULT
+  local value
+  value=$(awk -F= -v group="[Colors:$1]" -v key="$2" '$0==group{w=1;next} /^\[/{w=0} w&&$1==key{print $2}' "$COLORS")
+  echo "${value:-$3}"
+}
+background=$(color Window BackgroundNormal 239,240,241)
+highlight=$(color Selection BackgroundNormal 61,174,233)
 
 rm -rf "$OUT"
 for name in "${NAMES[@]}"; do
@@ -38,17 +50,11 @@ for name in "${NAMES[@]}"; do
   [[ -f $src ]] || { echo "Missing $src" >&2; exit 1; }
   mkdir -p "$OUT/$name"
   for size in 22 44; do
-    python3 -c '
-import re, sys
-s = open(sys.argv[1]).read()
-style = "<style id=\"current-color-scheme\" type=\"text/css\">.ColorScheme-Text { color:%s; }</style>" % sys.argv[2]
-s, n = re.subn(r"<style\b[^>]*\bid=\"current-color-scheme\"[^>]*>.*?</style>", style, s, flags=re.S)
-if not n: sys.exit("no current-color-scheme in " + sys.argv[1])
-sys.stdout.write(s)' "$src" "$hex" | rsvg-convert -w $size -h $size -o "$OUT/$name/$size.png"
+    "$ROOT/build/svg-filter" color "$hex" "$src" | rsvg-convert -w $size -h $size -o "$OUT/$name/$size.png"
   done
 done
 cp "$ROOT/oxygen-icons/COPYING.LIB" "$OUT/COPYING"
-echo "text=$text" >"$OUT/colors" # labels (keyboard layout, battery percentage) use it too
+printf "text=%s\nbackground=%s\nhighlight=%s\n" "$text" "$background" "$highlight" >"$OUT/colors" # labels (keyboard layout, battery percentage) use text too
 {
   echo "Oxygen symbolic applet icons from KDE oxygen-icons ($(git -C "$ROOT/oxygen-icons" log -1 --format=%h 2>/dev/null || echo '?')),"
   echo "coloured with the Oxygen Plasma theme from KDE oxygen ($(git -C "$ROOT/oxygen" log -1 --format=%h 2>/dev/null || echo '?')), text $hex."

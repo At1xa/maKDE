@@ -1,4 +1,5 @@
 #import "../src/panel/preview.hpp"
+#include "../src/menubar/surface-config.hpp"
 #include <cstdio>
 #include <stdexcept>
 static unsigned failures;
@@ -24,10 +25,25 @@ int main(int argc,char **argv){@autoreleasepool{try{
  NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,24) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
  window.releasedWhenClosed=NO;window.contentView=view;[view layoutSubtreeIfNeeded];
  check(view.contentFits && view.taskApplet.taskButtons.count==1 && !window.visible,"Shared preview adopts a preloaded model without displaying a window");
+ NSString *themeRoot=[NSTemporaryDirectory() stringByAppendingPathComponent:[@"mak4 alternate theme " stringByAppendingString:NSUUID.UUID.UUIDString]];
+ NSFileManager *files=NSFileManager.defaultManager;
+ [files createDirectoryAtPath:themeRoot withIntermediateDirectories:YES attributes:nil error:nil];
+ @try {
+  NSString *panel=[themeRoot stringByAppendingPathComponent:@"panel"],*tasks=[themeRoot stringByAppendingPathComponent:@"tasks"];
+  check([files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/oxygen-panel"] toPath:panel error:nil] &&
+        [files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/oxygen-tasks"] toPath:tasks error:nil],"Prepared an external theme bundle whose path contains spaces");
+  view.surfaceConfiguration=@{@"panelAssets":panel,@"taskAssets":tasks};[view layoutSubtreeIfNeeded];
+  check([view.taskApplet.assetsDirectory isEqual:tasks] && capture(view).length>0,"Custom panel and task assets render from outside the installation");
+  bool rejected=false;
+  try{view.surfaceConfiguration=@{@"panelAssets":[themeRoot stringByAppendingPathComponent:@"missing"]};}
+  catch(const std::exception &){rejected=true;}
+  check(rejected,"A missing selected theme reports failure instead of silently drawing Oxygen");
+  view.surfaceConfiguration=@{};[view layoutSubtreeIfNeeded];
+ }@finally{[files removeItemAtPath:themeRoot error:nil];}
  NSSize required=view.intrinsicContentSize;
  check(required.width>NSWidth(view.taskApplet.frame) && required.width<800 && required.height==24,"Intrinsic width includes real task/clock metrics and Oxygen insets");
  NSArray *children=view.accessibilityChildren;
- check(children.count==2 && [[children[1] accessibilityRole] isEqual:NSAccessibilityStaticTextRole] && [[children[1] accessibilityValue] length]>0,"Clock text and application group are exposed to accessibility");
+ check(children.count==2 && [[children[1] accessibilityRole] isEqual:NSAccessibilityStaticTextRole] && [[children[1] accessibilityValue] length]>0,"Clock exposes readable static text without a press action");
  NSRect originalClock=[children[1] accessibilityFrame];NSPoint origin=window.frame.origin;[window setFrameOrigin:NSMakePoint(origin.x+30,origin.y+40)];
  NSRect shifted=[children[1] accessibilityFrame];
  check(NSMinX(shifted)==NSMinX(originalClock)+30 && NSMinY(shifted)==NSMinY(originalClock)+40,"Clock accessibility frame follows window movement without a layout pass");
@@ -43,6 +59,38 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check(!view.contentFits && view.taskApplet.hidden && view.accessibilityChildren.count==0,"Overflow hides non-fitting controls from drawing and AX without overlap");
  [window setContentSize:NSMakeSize(800,48)];[view layoutSubtreeIfNeeded];
  check(view.contentFits && !view.taskApplet.hidden && NSHeight(view.taskApplet.frame)>24 && capture(view).length>0,"Thick layout restores controls and shared stacked clock rendering");
+ [window setContentSize:NSMakeSize(800,44)];[view layoutSubtreeIfNeeded];
+ NSRect taskIcon=[[view.taskApplet.taskButtons.firstObject valueForKey:@"iconRect"] rectValue];
+ check(NSHeight(view.tasksFrame)==44 && NSMinY(view.tasksFrame)==0 && taskIcon.size.width==32,
+       "CanFillArea gives a 44 pt panel full-height task hitboxes, edge glows and 32 pt icons");
+ view.surfaceConfiguration=@{@"floating":@YES};[window setContentSize:NSMakeSize(800,72)];[view layoutSubtreeIfNeeded];
+ taskIcon=[[view.taskApplet.taskButtons.firstObject valueForKey:@"iconRect"] rectValue];
+ check(NSHeight(view.tasksFrame)==56 && NSMinY(view.tasksFrame)==8 && taskIcon.size.width==48,
+       "Floating 56 pt body keeps 8 pt gaps and paints 48 pt application icons");
+ NSSize floatingRequired=view.intrinsicContentSize;
+ [window setContentSize:NSMakeSize(floatingRequired.width-8,72)];[view layoutSubtreeIfNeeded];
+ taskIcon=[[view.taskApplet.taskButtons.firstObject valueForKey:@"iconRect"] rectValue];
+ check(view.contentFits && !view.taskApplet.hidden && taskIcon.size.width==48,
+       "Task Manager uses its upstream flexible width before hiding controls, retaining a 48 pt icon");
+ view.surfaceConfiguration=@{@"floating":@NO};[window setContentSize:NSMakeSize(800,48)];[view layoutSubtreeIfNeeded];
+ view.drawsChrome=NO;view.menuEnd=180;view.statusStart=650;[view layoutSubtreeIfNeeded];
+ NSRect integratedTasks=view.tasksFrame;NSData *transparent=capture(view);
+ view.drawsBackground=YES;[view layoutSubtreeIfNeeded];NSData *thick=capture(view);
+ check(view.contentFits && NSEqualRects(integratedTasks,view.tasksFrame) && NSMinX(view.tasksFrame)<184 && view.menuStart>=NSMaxX(view.tasksFrame)+4 && view.menuStart+180<=650,
+       "Thick host background preserves measured menu/task/status allocation");
+ check(view.accessibilityChildren.count==1 && !view.drawsChrome && view.drawsBackground,
+       "Thick host exposes tasks without adding a duplicate native-slot clock");
+ check(thick.length>0 && ![thick isEqual:transparent] && [thick isEqual:capture(view)],
+       "Thick integrated host draws stable Oxygen pixels independently of its clock");
+ view.drawsBackground=NO;[view layoutSubtreeIfNeeded];
+ check([transparent isEqual:capture(view)],"Disabling host background clears cached artwork exactly");
+ for(NSValue *display in @[[NSValue valueWithRect:NSMakeRect(0,0,1440,900)],[NSValue valueWithRect:NSMakeRect(-1920,-180,1920,1080)]]){
+  NSRect screen=display.rectValue;
+  auto surface=menuSurface::surface(@{@"thickness":@48},screen);
+  check(NSMaxY(surface.window)==NSMaxY(screen) && NSHeight(surface.window)==48 && NSMinX(surface.window)==NSMinX(screen) && NSWidth(surface.window)==NSWidth(screen) && surface.borders==kdePanel::BottomBorder,
+        "Thick attached placement uses the display top and only the desktop-facing Oxygen border");
+ }
+ view.menuEnd=0;view.statusStart=0;view.drawsChrome=YES;[view layoutSubtreeIfNeeded];
  [view start];NSUInteger reads=model.reads;[view start];
  check(model.reads==reads,"Repeated preview start keeps one model subscription");
  model.fixture=@[item(@"file:///Applications/OtherFixture.app")];

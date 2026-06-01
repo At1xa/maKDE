@@ -9,7 +9,7 @@ set -euo pipefail
 [[ $# -eq 4 ]] || { echo 'usage: inject.sh COMMAND RUNTIME.dylib ASSET_DIR REPORT' >&2; exit 2; }
 cmd=$1 runtime=$2 assets=$3 report=$4
 injector="$(cd -- "$(dirname -- "$runtime")" && pwd)/mak4-inject"
-case "$cmd" in set|set-over|restore|verify|refresh|toggle|dump) ;; *) echo "Unknown command: $cmd" >&2; exit 2 ;; esac
+case "$cmd" in set|set-over|restore|verify|refresh|toggle|dump|titles-hide|titles-show|height-restore) ;; *) [[ $cmd =~ ^height\ [0-9]{2,3}(\ [0-9]{1,10}){1,32}$ ]] || { echo "Unknown command: $cmd" >&2; exit 2; } ;; esac
 safe='^/[A-Za-z0-9._/ -]+$'
 for p in "$runtime" "$assets" "$report"; do [[ $p =~ $safe && $p != *..* ]] || { echo "Unsafe path: $p" >&2; exit 2; }; done
 [[ -f "$runtime" && -f "$assets/pieces.tsv" ]] || { echo 'Runtime or Oxygen pieces missing.' >&2; exit 1; }
@@ -75,7 +75,8 @@ run() { # DYLIB COMMAND: reports PASS/ERROR in $report
   [[ -f $report ]] || { echo 'ERROR: the runtime did not report; see the LLDB log.' >"$report"; return 1; }
   ! grep -q '^ERROR:' "$report"
 }
-if [[ $cmd == set || $cmd == set-over || ( $cmd == toggle && $loaded != "$new" ) ]]; then
+# "height N" also needs the current runtime: older images lack the command.
+if [[ $cmd == set || $cmd == set-over || ( ( $cmd == toggle || $cmd == "height "* ) && $loaded != "$new" ) ]]; then
   [[ $cmd == toggle ]] && cmd=set
   if ! diff -rq "$assets" "$DEST/oxygen" >/dev/null 2>&1; then
     rm -rf "$DEST/oxygen" && ditto "$assets" "$DEST/oxygen"
@@ -83,7 +84,7 @@ if [[ $cmd == set || $cmd == set-over || ( $cmd == toggle && $loaded != "$new" )
   fi
   # A rebuilt runtime is a new image; the old one gives the menu bar back first
   # (it may already be off, which is fine).
-  if [[ -n $loaded && $loaded != "$new" ]]; then run "$loaded" restore || true; fi
+  if [[ -n $loaded && $loaded != "$new" ]]; then run "$loaded" restore || true; run "$loaded" height-restore || true; fi
   status=0; run "$new" "$cmd" || status=$?
   if [[ $status == 0 ]]; then
     printf '%s %s\n' "$ws" "$new" >"$DEST/loaded.tmp"
@@ -94,7 +95,7 @@ if [[ $cmd == set || $cmd == set-over || ( $cmd == toggle && $loaded != "$new" )
     [[ -e $old && ${old%.*} != "${new%.dylib}" ]] && rm -f "$old"
   done
   exit $status
-elif [[ -z $loaded && $cmd == restore ]]; then
+elif [[ -z $loaded && ( $cmd == restore || $cmd == height-restore ) ]]; then
   echo "PASS: Apple's menu bar (the Oxygen runtime is not loaded)." >"$report"
 elif [[ -z $loaded ]]; then
   echo 'ERROR: the Oxygen menu bar runtime is not loaded in this WindowServer.' >"$report"

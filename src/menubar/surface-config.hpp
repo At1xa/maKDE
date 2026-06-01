@@ -10,6 +10,10 @@ namespace { namespace menuSurface {
 // Plasma's panel settings (PanelView): location, thickness, lengthMode, alignment, offset,
 // minLength, maxLength, floating. Absent keys take the attached thin top bar.
 inline std::string validate(NSDictionary *config){
+    for(NSString *key in @[@"taskAssets"]){
+        id path=config[key];
+        if(path && (![path isKindOfClass:NSString.class] || ![path length]))return "ERROR: invalid "+std::string(key.UTF8String)+".\n";
+    }
     auto number=[&](NSString *key){id v=config[key];return !v || ([v isKindOfClass:NSNumber.class] && std::isfinite([v doubleValue]) && [v doubleValue]>=0);};
     auto choice=[&](NSString *key,NSArray *values){id v=config[key];return !v || ([v isKindOfClass:NSString.class] && [values containsObject:v]);};
     for(NSString *key in @[@"thickness",@"offset",@"minLength",@"maxLength",@"fontSize",@"blurStrength"])
@@ -23,7 +27,7 @@ inline std::string validate(NSDictionary *config){
     if(!choice(@"lengthMode",@[@"fill",@"fit",@"custom"]))return "ERROR: invalid lengthMode.\n";
     if(!choice(@"alignment",@[@"left",@"center",@"right"]))return "ERROR: invalid alignment.\n";
     if(config[@"blurStrength"] && [config[@"blurStrength"] doubleValue]>15)return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";
-    for(NSString *key in @[@"floating",@"customViews",@"contrast",@"shadow",@"clock"]){
+    for(NSString *key in @[@"floating",@"customViews",@"contrast",@"shadow",@"clock",@"integrated",@"fullscreenReveal"]){
         id v=config[key];
         if(v && v!=(id)kCFBooleanTrue && v!=(id)kCFBooleanFalse)return "ERROR: "+std::string(key.UTF8String)+" must be a boolean.\n";
     }

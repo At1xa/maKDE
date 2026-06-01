@@ -1,44 +1,144 @@
+// Panel row layout (tasks, menus, tray, clock) and the shared clock renderer.
+// Runs without a display: nothing is drawn on screen.
 #import <AppKit/AppKit.h>
 #include "../src/panel/row-geometry.hpp"
 #include "../src/panel/clock-renderer.hpp"
-#include <cstdio>
-#include <limits>
-static unsigned failures;
-static void check(bool value,const char *message){printf("%s: %s\n",value?"PASS":"FAIL",message);if(!value)++failures;}
-static NSData *paint(panelClock::Renderer &clock,bool dim=false,bool dirty=true,bool marker=false,bool invertedText=false,CGAffineTransform *textAfter=nullptr){
- NSMutableData *data=[NSMutableData dataWithLength:512*64*4];CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
- CGContextRef context=CGBitmapContextCreate(data.mutableBytes,512,64,8,512*4,space,kCGImageAlphaPremultipliedLast);CGColorSpaceRelease(space);
- CGContextSetTextMatrix(context,invertedText?CGAffineTransformMakeScale(1,-1):CGAffineTransformIdentity);CGContextSetAlpha(context,dim?0.3:1);
- clock.draw(context,NSMakeRect(0,0,512,64),dirty?NSMakeRect(0,0,512,64):NSMakeRect(0,0,1,1),4);
- if(textAfter)*textAfter=CGContextGetTextMatrix(context);
- if(marker){CGContextSetRGBFillColor(context,1,1,1,1);CGContextFillRect(context,CGRectMake(0,0,2,2));}
- CGContextRelease(context);return data;
+#include "../src/menubar/tray-geometry.hpp"
+#include "check.hpp"
+#include <algorithm>
+#include <cmath>
+
+// Clock drawing options for paint().
+struct Paint {
+    bool dimmed = false;          // a preceding disabled menu left the alpha at 0.3
+    bool dirtyWholeRow = true;    // false: only a 1x1 corner needs redrawing
+    bool markerAfter = false;     // draw a white 2x2 square after the clock
+    bool flippedText = false;     // AppKit handed us an upside-down text matrix
+};
+
+const int width = 512, height = 64;
+
+// Draws the clock into a 512x64 bitmap and returns its pixels (RGBA).
+NSData *paint(panelClock::Renderer &clock, Paint options = {}, CGAffineTransform *textMatrixAfter = nullptr) {
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height * 4];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width * 4, space,
+                                                 kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);
+
+    CGContextSetTextMatrix(context, options.flippedText ? CGAffineTransformMakeScale(1, -1) : CGAffineTransformIdentity);
+    CGContextSetAlpha(context, options.dimmed ? 0.3 : 1);
+
+    NSRect whole = NSMakeRect(0, 0, width, height);
+    NSRect dirty = options.dirtyWholeRow ? whole : NSMakeRect(0, 0, 1, 1);
+    clock.draw(context, whole, dirty, 4);
+
+    if (textMatrixAfter) *textMatrixAfter = CGContextGetTextMatrix(context);
+    if (options.markerAfter) {
+        CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+        CGContextFillRect(context, CGRectMake(0, 0, 2, 2));
+    }
+    CGContextRelease(context);
+    return pixels;
 }
-int main(){@autoreleasepool{
- [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
- auto row=panelRow::layout(600,{100,200,120,80});
- check(row.fits && row.required==512 && row.menu.x==0 && row.tasks.x==104 && row.clock.x==520 && row.status.x==396,"Menu/tasks lead and status/clock trail with Plasma applet spacing");
- auto edge=panelRow::layout(512,{100,200,120,80});
- check(edge.fits && edge.tasks.x+edge.tasks.width+4==edge.status.x,"Exact-fit allocation keeps all four regions disjoint");
- auto overflow=panelRow::layout(511,{100,200,120,80});
- check(!overflow.fits && !overflow.tasks.width && !overflow.clock.width,"Overflow does not publish overlapping or truncated slots");
- auto alone=panelRow::layout(100,{0,0,0,80});
- check(alone.fits && alone.required==80 && alone.clock.x==20,"Absent applets create no phantom spacing");
- check(!panelRow::layout(-1,{}).fits && !panelRow::layout(100,{-1,0,0,0}).fits && !panelRow::layout(100,{0,NAN,0,0}).fits && !panelRow::layout(INFINITY,{}).fits,"Invalid or non-finite metrics cannot escape the allocator");
- panelClock::Renderer clock;clock.enabled=true;clock.font=[NSFont menuBarFontOfSize:14];clock.foreground=NSColor.whiteColor;clock.contentHeight=22;clock.contentBottom=1;
- NSDate *date=[NSDate dateWithTimeIntervalSince1970:1767225600];clock.build(date);
- check(clock.oneLine && clock.content.width>0 && clock.timeText.length && clock.dateText.length,"Shared clock resolves the KDE compact single-line state");
- NSData *normal=paint(clock),*dim=paint(clock,true);
- check([normal isEqual:paint(clock,false,true,false,true)],"Clock text stays upright when AppKit supplies an inverted text matrix");
- CGAffineTransform afterText;paint(clock,false,true,false,true,&afterText);
- check(CGAffineTransformEqualToTransform(afterText,CGAffineTransformMakeScale(1,-1)),"Clock rendering restores the caller's text matrix");check([normal isEqual:dim],"Clock drawing is independent of a preceding disabled menu's alpha");
- NSData *marker=paint(clock,true,true,true);const uint8_t *bytes=(const uint8_t *)marker.bytes;
- unsigned markerAlpha=0;for(size_t row=0;row<64;++row)markerAlpha=std::max(markerAlpha,(unsigned)bytes[(row*512)*4+3]);
- check(markerAlpha>60 && markerAlpha<100,"Clock rendering restores its caller's graphics state");
- NSData *clean=paint(clock,false,false);bool blank=true;for(NSUInteger i=0;i<clean.length;++i)blank&=((const uint8_t *)clean.bytes)[i]==0;
- check(blank,"Nonintersecting dirty regions skip clock painting");
- clock.build(date);check([normal isEqual:paint(clock)],"Cached clock extraction preserves repeatable pixel output");
- clock.contentHeight=44;clock.build(date);check(!clock.oneLine && clock.content.width>0 && clock.content.height>22,"Thick panels use the shared stacked clock state");
- clock.enabled=false;clock.build(date);check(!clock.time && !clock.date && clock.content.width==0,"Disabled clock releases glyphs and reservation");
- puts(failures?"Panel row: FAILED":"Panel row: passed");return failures?1:0;
-}}
+
+bool allTransparent(NSData *pixels) {
+    const uint8_t *bytes = (const uint8_t *)pixels.bytes;
+    return std::all_of(bytes, bytes + pixels.length, [](uint8_t value) { return value == 0; });
+}
+
+// Strongest alpha in the leftmost pixel column (where the marker square is).
+unsigned leftColumnAlpha(NSData *pixels) {
+    const uint8_t *bytes = (const uint8_t *)pixels.bytes;
+    unsigned strongest = 0;
+    for (int row = 0; row < height; row++) strongest = std::max<unsigned>(strongest, bytes[row * width * 4 + 3]);
+    return strongest;
+}
+
+void rowLayout() {
+    check::section("Row layout (widths: tasks 100, menus 200, tray 120, clock 80)");
+
+    auto row = panelRow::layout(600, {100, 200, 120, 80});
+    check::that(row.fits, "fits in 600 points");
+    check::equal(row.required, 512, "needs 512 points including Plasma applet spacing");
+    check::equal(row.tasks.x, 0, "tasks lead");
+    check::equal(row.menu.x, 204, "menus follow the tasks");
+    check::equal(row.status.x, 396, "tray trails");
+    check::equal(row.clock.x, 520, "clock is last");
+
+    auto exact = panelRow::layout(512, {100, 200, 120, 80});
+    check::that(exact.fits, "fits exactly in 512 points");
+    check::equal(exact.menu.x + exact.menu.width + 4, exact.status.x, "exact fit keeps menus and tray apart");
+
+    auto tooNarrow = panelRow::layout(511, {100, 200, 120, 80});
+    check::that(!tooNarrow.fits, "does not fit in 511 points");
+    check::that(!tooNarrow.tasks.width && !tooNarrow.clock.width, "an overflowing row publishes no overlapping slots");
+
+    auto clockOnly = panelRow::layout(100, {0, 0, 0, 80});
+    check::equal(clockOnly.required, 80, "absent applets add no spacing");
+    check::equal(clockOnly.clock.x, 20, "a lone clock sits at the right");
+
+    check::that(!panelRow::layout(-1, {}).fits, "negative width is rejected");
+    check::that(!panelRow::layout(100, {-1, 0, 0, 0}).fits, "negative applet width is rejected");
+    check::that(!panelRow::layout(100, {0, NAN, 0, 0}).fits, "NaN applet width is rejected");
+    check::that(!panelRow::layout(INFINITY, {}).fits, "infinite width is rejected");
+}
+
+void clockRendering() {
+    check::section("Clock rendering");
+
+    panelClock::Renderer clock;
+    clock.enabled = true;
+    clock.setFont((__bridge CTFontRef)[NSFont menuBarFontOfSize:14]);
+    clock.setForeground(NSColor.whiteColor.CGColor);
+    clock.contentHeight = 22;
+    clock.contentBottom = 1;
+    double newYear2026 = 1767225600;
+    clock.build(newYear2026);
+
+    check::that(clock.oneLine, "a 22 pt panel uses KDE's single-line clock");
+    check::that(clock.content.width > 0, "the clock reserves width");
+    check::that(clock.timeText && CFStringGetLength(clock.timeText), "time text is present");
+    check::that(clock.dateText && CFStringGetLength(clock.dateText), "date text is present");
+
+    NSData *normal = paint(clock);
+    check::that([normal isEqual:paint(clock, {.flippedText = true})], "text stays upright with a flipped text matrix");
+
+    CGAffineTransform after;
+    paint(clock, {.flippedText = true}, &after);
+    check::that(CGAffineTransformEqualToTransform(after, CGAffineTransformMakeScale(1, -1)), "the caller's text matrix is restored");
+
+    check::that([normal isEqual:paint(clock, {.dimmed = true})], "a dimmed context does not dim the clock");
+
+    unsigned marker = leftColumnAlpha(paint(clock, {.dimmed = true, .markerAfter = true}));
+    check::that(marker > 60 && marker < 100, "the caller's dimmed alpha is restored after drawing");
+
+    check::that(allTransparent(paint(clock, {.dirtyWholeRow = false})), "nothing is drawn outside the dirty area");
+
+    clock.build(newYear2026);
+    check::that([normal isEqual:paint(clock)], "rebuilding gives identical pixels");
+
+    clock.contentHeight = 44;
+    clock.build(newYear2026);
+    check::that(!clock.oneLine && clock.content.height > 22, "a 44 pt panel stacks time over date");
+
+    clock.enabled = false;
+    clock.build(newYear2026);
+    check::that(!clock.time && !clock.date && clock.content.width == 0, "a disabled clock releases its text and width");
+}
+
+int main() {
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        rowLayout();
+        auto tray=kdeTray::grid(48,6);
+        check::that(tray.rows==1 && tray.cellWidth==30 && tray.cellHeight==48 && tray.width()==180,"48 pt tray uses six 30x48 KDE cells");
+        tray=kdeTray::grid(56,6);
+        check::that(tray.rows==2 && tray.columns==3 && tray.cellHeight==28 && tray.width()==90,"56 pt tray uses KDE's two-row threshold");
+        tray=kdeTray::grid(20,6);
+        check::that(tray.cellWidth==22 && tray.rows==1,"thin tray omits icon spacing below 22 pt");
+        clockRendering();
+        return check::finish("Panel row");
+    }
+}

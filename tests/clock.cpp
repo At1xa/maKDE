@@ -1,6 +1,7 @@
 // Digital Clock applet compact layout without a display (DigitalClock.qml states and
 // config/main.xml defaults, plasma-workspace 6.4.6).
 #include "../src/menubar/clock.hpp"
+#include "../src/panel/DigitalClock.hpp"
 #include <cstdio>
 using namespace kdeClock;
 static int failures = 0;
@@ -61,7 +62,17 @@ int main() {
   expect(near(cz.width, 40 + 2 * 3 + 22.0 / 16 + 60 + 4 + 20), "a visible zone adds smallSpacing and its width");
   expect(showsSeconds(2) && !showsSeconds(1) && !showsSeconds(0), "only 'Always' shows seconds");
 
+  // DigitalClock.qml:574-580: fractional capsule between date and time.
+  const auto s = separatorGeometry(22, 22, 40, 3, true, true);
+  expect(s.visible && near(s.width, 1.375) && near(s.height, 17.6), "separator uses the time label dimensions");
+  expect(near(s.radius, 0.6875), "separator has semicircular ends");
+  expect(near(s.x, 43.6875) && near(s.y, 2.2), "separator preserves fractional left margin and vertical centring");
+  expect(!separatorGeometry(22,22,40,3,false,true).visible, "stacked clock hides separator");
+  expect(!separatorGeometry(22,22,0,3,true,false).visible, "date-free clock hides separator");
+  const auto shortHelper = separatorGeometry(12, 12, 21.5, 2.25, true, true);
+  expect(near(shortHelper.x,24.125) && near(shortHelper.y,1.2) && near(shortHelper.radius,0.375), "separator follows fitted label height and measured space");
+
   if (failures) { printf("%d failure(s)\n", failures); return 1; }
-  puts("PASS: Digital Clock compact layout (one/two line, font sizes, content size)");
+  puts("PASS: Digital Clock compact layout and separator geometry (25 checks)");
   return 0;
 }

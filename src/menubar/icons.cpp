@@ -9,16 +9,16 @@
 // listeners, power-source notifications, a private CoreWLAN client and ControlCenter's
 // own Wi-Fi delegate callbacks, IOBluetooth
 // power and MediaRemote playback notifications), never by watching Apple's icon.
-// Apple's own rendering is switched off rather than covered. ControlCenter's items
-// are SwiftUI hosting views, which re-render from -layout: a replaced item's layout
-// is skipped, so SwiftUI no longer re-evaluates or redraws it on each change; the
-// view stays in place, transparent, for clicks, menus and accessibility (removing or
-// hiding it crashes ControlCenter, which lockFocus-es it). In TextInputMenuAgent,
+// Owned views replace native icon renderers through NSStatusItem.view. The
+// original view is detached and retained only for off restoration.
+// In TextInputMenuAgent,
 // -[TIMPrivate titleImage], where Apple renders the input-source image, answers
 // with Oxygen's instead. Nothing polls; an event only touches a layer when the
 // icon actually changes.
 #include "../dock/port.hpp"
 #include "wifi-events.hpp"
+#include "../panel/clock-renderer.hpp"
+#include "../panel/icon-highlight.hpp"
 #include <Carbon/Carbon.h>
 #include <CoreAudio/CoreAudio.h>
 #include <CoreText/CoreText.h>
@@ -28,24 +28,25 @@
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <unordered_set>
+#include "status-activation.hpp"
 
 namespace {
-enum Kind { Sound, Wifi, Bluetooth, Battery, NowPlaying, ControlCenter, Keyboard, KindCount };
+enum Kind { Sound, Wifi, Bluetooth, Battery, NowPlaying, ControlCenter, Keyboard, Clock, KindCount };
 // name (CLI), ControlCenter's status item autosave name
-const char *names[KindCount] = {"sound", "wifi", "bluetooth", "battery", "nowplaying", "controlcenter", "keyboard"};
-const char *autosaves[KindCount] = {"Sound", "WiFi", "Bluetooth", "Battery", "NowPlaying", "BentoBox", nullptr};
-// controlcenter keeps Apple's view live: SwiftUI also shows the camera/microphone
-// privacy dot there. Its glyph is static; after each layout it is made transparent.
-bool keepsView(Kind k) { return k == ControlCenter; }
-
+const char *names[KindCount] = {"sound", "wifi", "bluetooth", "battery", "nowplaying", "controlcenter", "keyboard", "clock"};
+const char *autosaves[KindCount] = {"Sound", "WiFi", "Bluetooth", "Battery", "NowPlaying", "BentoBox", nullptr, "Clock"};
 struct Item {
   bool on = false;            // wanted (set) in this process
+  bool hovered = false;
+  id tracking = nil, trackingView = nil;
   id window = nil, host = nil, overlay = nil;
+  id nativeView=nil;
+  double nativePadding=0;
   std::string icon, label;    // what it shows now
 };
 Item items[KindCount];
 std::string assets;
-std::unordered_set<id> frozen, glyphless; // Apple's hosting views: not laid out / glyph made transparent
+statusActivation::Bridge activation;
 // For list: Apple renders skipped (SwiftUI layouts, input-source images), icon changes shown.
 struct { unsigned long skipped = 0, shown = 0; } counts;
 bool controlCenter = false, inputAgent = false;
@@ -55,11 +56,22 @@ bool controlCenter = false, inputAgent = false;
 // once each. Labels take the theme's text colour (assets/oxygen-tray/colors), as
 // Plasma draws them on its panel.
 std::map<std::string, CGImageRef> icons;
-CGImageRef iconImage(const std::string &name, bool retina) {
-  auto key = name + (retina ? "@2" : "@1");
+CGImageRef iconImage(const std::string &name, bool retina,bool hovered=false) {
+  auto key = name + (retina ? "@2" : "@1")+(hovered?"-active":"");
   auto it = icons.find(key);
   if (it != icons.end()) return it->second;
   CGImageRef image = nullptr;
+  if(hovered){
+    CGImageRef source=iconImage(name,retina);if(!source)return nullptr;
+    size_t width=CGImageGetWidth(source),height=CGImageGetHeight(source);
+    auto space=CGColorSpaceCreateDeviceRGB();
+    auto context=CGBitmapContextCreate(nullptr,width,height,8,width*4,space,kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(space);if(!context)return source;
+    CGContextDrawImage(context,CGRectMake(0,0,width,height),source);
+    kirigamiIcon::highlight((uint8_t *)CGBitmapContextGetData(context),width*height);
+    image=CGBitmapContextCreateImage(context);CGContextRelease(context);
+    return icons[key]=image;
+  }
   for (auto size : retina ? std::vector<int>{44, 22} : std::vector<int>{22, 44})
     try { image = loadImage(assets + "/" + name + "/" + std::to_string(size) + ".png"); break; } catch (...) {}
   return icons[key] = image;
@@ -111,9 +123,86 @@ void drawGroup(CGContextRef ctx, double w, double h, CGImageRef icon, const std:
   }
 }
 
+// --- clock: Plasma's Digital Clock in the native Clock slot ---------------------
+// The shared KDE renderer (panel/clock-renderer.hpp, DigitalClock.qml rules) draws
+// into the owned view; the original renderer is detached and the replacement consumes clicks
+// without an action. The slot length becomes the KDE content width plus Plasma's
+// applet spacing (4, containments/panel main.qml) and the thin panel's right content
+// inset (1), so WindowServer re-flows every other owner's slot around it.
+panelClock::Renderer clockState;
+double clockLength = 0, originalClockLength = 0;
+dispatch_source_t clockTimer = nullptr;
+std::vector<id> clockObservers;
+void clockBuild(double height) {
+  if (!clockState.font) { // the menu-bar font family at 14 pt, as the panel's clock
+    CTFontRef menu = CTFontCreateUIFontForLanguage(kCTFontUIFontMenuTitle, 14, nullptr);
+    clockState.setFont(menu); CFRelease(menu);
+  }
+  clockState.setForeground(labelColor());
+  clockState.enabled = true;
+  // Thin attached panel: Plasma's applet inset is (thickness - 22) / 2 = 1 on each side.
+  clockState.contentHeight = height - 2; clockState.contentBottom = 1;
+  clockState.build();
+}
+void clockResize() {
+  auto &item = items[Clock];
+  id status = item.window ? msg(item.window, "statusItem") : nil;
+  if (!status || clockState.content.width <= 0) return;
+  double length = std::ceil(clockState.content.width) + 4 + 1;
+  if (length == clockLength) return;
+  if (!clockLength) originalClockLength = msg<double>(status, "length");
+  clockLength = length;
+  msg<void>(status, "setLength:", length);
+}
+void clockRefresh();
+void clockSchedule() {
+  if (!clockTimer) {
+    clockTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_event_handler(clockTimer, ^{ clockRefresh(); });
+    dispatch_resume(clockTimer);
+  }
+  // One shot to the next minute (DigitalClock.qml's Timer capped at the minute, 431-435).
+  double now = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970;
+  double next = (std::floor(now / 60) + 1) * 60 - now;
+  dispatch_source_set_timer(clockTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(next * NSEC_PER_SEC)), DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 2);
+}
+void clockRefresh() {
+  auto &item = items[Clock];
+  if (!item.on || !item.overlay) return;
+  double height = msg<CGRect>(item.overlay, "bounds").size.height;
+  clockBuild(height > 0 ? height : 24);
+  clockResize();
+  msg<void>(item.overlay, "setNeedsDisplay:", true);
+  clockSchedule();
+}
+void trackClock(bool start) {
+  id center = msg(cls("NSNotificationCenter"), "defaultCenter");
+  for (id observer : clockObservers) { msg<void>(center, "removeObserver:", observer); msg<void>(observer, "release"); }
+  clockObservers.clear();
+  if (clockTimer) { dispatch_source_cancel(clockTimer); clockTimer = nullptr; }
+  if (!start) {
+    auto &item = items[Clock];
+    id status = item.window ? msg(item.window, "statusItem") : nil;
+    if (status && clockLength) msg<void>(status, "setLength:", originalClockLength);
+    clockLength = originalClockLength = 0;
+    clockState.clear(); clockState.setFont(nullptr); clockState.setForeground(nullptr);
+    return;
+  }
+  void (^changed)(id) = ^(id) { clockRefresh(); };
+  for (const char *name : {"NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification", "NSCurrentLocaleDidChangeNotification"})
+    clockObservers.push_back(msg(msg(center, "addObserverForName:object:queue:usingBlock:", str(name), nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain"));
+  id workspace = msg(msg(cls("NSWorkspace"), "sharedWorkspace"), "notificationCenter");
+  clockObservers.push_back(msg(msg(workspace, "addObserverForName:object:queue:usingBlock:", str("NSWorkspaceDidWakeNotification"), nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain"));
+  clockRefresh();
+}
+void drawClock(CGContextRef ctx, double w, double h) {
+  if (clockState.contentHeight != h - 2) clockBuild(h);
+  clockState.draw(ctx, CGRectMake(0, 0, w, h), CGRectMake(0, 0, w, h), 1);
+}
+
 // --- ControlCenter: the overlay view ------------------------------------------
-// An NSView above Apple's SwiftUI view in the status item. It takes no clicks
-// (hitTest), so they reach Apple's view as before; it only shows the icon: as layer
+// The clock consumes clicks without an action; other overlays forward input to
+// Apple's view. Artwork is drawn as layer
 // contents (updateLayer), and through drawRect: when AppKit snapshots the item for
 // the menu bars of other displays.
 Class overlayClass = nil;
@@ -121,27 +210,123 @@ Item *itemOf(id overlay) {
   for (auto &item : items) if (item.overlay == overlay) return &item;
   return nullptr;
 }
+void hoverEntered(id self,SEL,id){if(auto item=itemOf(self)){item->hovered=true;msg<void>(self,"setNeedsDisplay:",true);}}
+void hoverExited(id self,SEL,id){if(auto item=itemOf(self)){item->hovered=false;msg<void>(self,"setNeedsDisplay:",true);}}
+void updateTracking(id self,SEL selector){
+  objc_super parent{self,class_getSuperclass(overlayClass)};
+  ((void(*)(objc_super *,SEL))objc_msgSendSuper)(&parent,selector);
+  auto item=itemOf(self);if(!item || item==&items[Clock])return;
+  if(item->tracking){msg<void>(item->trackingView,"removeTrackingArea:",item->tracking);msg<void>(item->tracking,"release");}
+  if(item->trackingView)msg<void>(item->trackingView,"release");
+  // The owned view itself fills the KDE cell. Keeping the area on this view
+  // lets AppKit carry it across native/host parents and update its visible rect.
+  id surface=self;
+  item->trackingView=msg(surface,"retain");
+  // NSTrackingMouseEnteredAndExited | ActiveAlways | InVisibleRect.
+  item->tracking=msg(msg(cls("NSTrackingArea"),"alloc"),"initWithRect:options:owner:userInfo:",CGRectZero,0x281UL,self,(id)nil);
+  msg<void>(surface,"addTrackingArea:",item->tracking);
+  id window=msg(self,"window");bool inside=false;
+  if(window && msg<bool>(window,"isVisible") && msg<bool>(window,"isOnActiveSpace")){
+    CGPoint point=msg<CGPoint>(window,"convertPointFromScreen:",msg<CGPoint>(cls("NSEvent"),"mouseLocation"));
+    point=msg<CGPoint>(self,"convertPoint:fromView:",point,(id)nil);
+    inside=CGRectContainsPoint(msg<CGRect>(self,"visibleRect"),point);
+  }
+  if(item->hovered!=inside){item->hovered=inside;msg<void>(self,"setNeedsDisplay:",true);}
+}
+void movedToWindow(id self,SEL selector){
+  objc_super parent{self,class_getSuperclass(overlayClass)};
+  ((void(*)(objc_super *,SEL))objc_msgSendSuper)(&parent,selector);
+  updateTracking(self,sel_registerName("updateTrackingAreas"));
+}
 struct Composite { CGImageRef image = nullptr; std::string key; };
 Composite composites[KindCount];
 void releaseComposite(Kind k) { if (composites[k].image) CGImageRelease(composites[k].image); composites[k] = {}; }
+bool expanderExpanded=false;
+id expanderWindow=nil,expanderObserver=nil;
+void expanderState(bool expanded){
+  if(expanderExpanded==expanded)return;expanderExpanded=expanded;
+  auto &item=items[ControlCenter];id layer=item.overlay?msg(item.overlay,"layer"):nil;
+  id layers=layer?msg(layer,"sublayers"):nil;if(msg<unsigned long>(layers,"count")!=2)return;
+  // ExpanderArrow.qml: both icons rotate by 180 degrees and cross-fade, using
+  // RotationAnimation/NumberAnimation's linear easing and Units.shortDuration
+  // (100 ms in Kirigami platform/units.cpp).
+  msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);
+  for(unsigned long index=0;index<2;++index){
+    id glyph=msg(layers,"objectAtIndex:",index);
+    double beforeRotation=index?(expanded?-M_PI:0):(expanded?0:M_PI);
+    double afterRotation=index?(expanded?0:-M_PI):(expanded?M_PI:0);
+    double afterOpacity=(index==unsigned(expanded))?1:0;
+    for(const char *property:{"transform.rotation","opacity"}){
+      bool rotation=property[0]=='t';
+      id presentation=msg(glyph,"presentationLayer");
+      id from=presentation?msg(presentation,"valueForKeyPath:",str(property)):msg(cls("NSNumber"),"numberWithDouble:",rotation?beforeRotation:1-afterOpacity);
+      id to=msg(cls("NSNumber"),"numberWithDouble:",rotation?afterRotation:afterOpacity);
+      id animation=msg(cls("CABasicAnimation"),"animationWithKeyPath:",str(property));
+      msg<void>(animation,"setFromValue:",from);msg<void>(animation,"setToValue:",to);
+      msg<void>(animation,"setDuration:",0.1);
+      msg<void>(animation,"setTimingFunction:",msg(cls("CAMediaTimingFunction"),"functionWithName:",str("linear")));
+      msg<void>(glyph,"setValue:forKeyPath:",to,str(property));
+      msg<void>(glyph,"addAnimation:forKey:",animation,str(property));
+    }
+  }
+  msg<void>(cls("CATransaction"),"commit");
+}
 
 bool wantsUpdateLayer(id, SEL) { return true; }
-id hitTest(id, SEL, CGPoint) { return nil; }
+id hitTest(id self, SEL, CGPoint point) {
+  Item *item=itemOf(self);if(!item)return nil;
+  CGPoint local=msg<CGPoint>(self,"convertPoint:fromView:",point,msg(self,"superview"));
+  if(!CGRectContainsPoint(msg<CGRect>(self,"bounds"),local))return nil;
+  // The same overlay bounds drive InVisibleRect hover tracking and click routing.
+  // Returning nil let SwiftUI's independent hit testing reject highlighted pixels.
+  return self;
+}
+void inertClockMouse(id,SEL,id) {}
+bool acceptsFirstMouse(id,SEL,id){return true;}
+bool ownTrayView(id,SEL){return true;}
+bool pressItem(id self){
+  auto item=itemOf(self);if(!item || item==&items[Clock])return false;
+  id nativeItem=msg(item->window,"statusItem");
+  return activation.press(nativeItem);
+}
+void pressMouse(id self,SEL,id){pressItem(self);}
+bool accessibilityPress(id self,SEL){return pressItem(self);}
+id accessibilityRole(id,SEL){return str("AXButton");}
+id accessibilityLabel(id self,SEL){auto item=itemOf(self);return item?str(names[item-items]):nil;}
 void updateLayer(id self, SEL) {
   Item *item = itemOf(self);
   id layer = msg(self, "layer");
   if (!item || !layer) return;
   auto k = Kind(item - items);
   double scale = item->window ? msg<double>(item->window, "backingScaleFactor") : 2;
-  CGImageRef icon = iconImage(item->icon, scale > 1);
-  if (item->label.empty()) { // the PNG itself, 22 pt, no drawing
+  CGImageRef icon = k == Clock ? nullptr : iconImage(item->icon, scale > 1,item->hovered);
+  if(k==ControlCenter){
+    id layers=msg(layer,"sublayers");
+    bool fresh=msg<unsigned long>(layers,"count")!=2;
+    if(fresh){id glyphs[]={msg(cls("CALayer"),"layer"),msg(cls("CALayer"),"layer")};msg<void>(layer,"setSublayers:",msg(cls("NSArray"),"arrayWithObjects:count:",glyphs,2UL));layers=msg(layer,"sublayers");}
+    CGSize size=msg<CGRect>(self,"bounds").size;
+    msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);
+    for(unsigned long index=0;index<2;++index){
+      id glyph=msg(layers,"objectAtIndex:",index);
+      CGImageRef arrow=iconImage(index?"arrow-up":"arrow-down",scale>1,item->hovered);
+      msg<void>(glyph,"setContents:",(id)arrow);msg<void>(glyph,"setBounds:",CGRectMake(0,0,22,22));
+      msg<void>(glyph,"setPosition:",CGPointMake(size.width/2,size.height/2));
+      msg<void>(glyph,"setContentsScale:",arrow?CGImageGetWidth(arrow)/22.:scale);
+      if(fresh){
+        msg<void>(glyph,"setValue:forKeyPath:",msg(cls("NSNumber"),"numberWithDouble:",index?(expanderExpanded?0:-M_PI):(expanderExpanded?M_PI:0)),str("transform.rotation"));
+        msg<void>(glyph,"setOpacity:",float(index==unsigned(expanderExpanded)?1:0));
+      }
+    }
+    msg<void>(cls("CATransaction"),"commit");return;
+  }
+  if (k != Clock && item->label.empty()) { // the PNG itself, 22 pt, no drawing
     msg<void>(layer, "setContents:", (id)icon);
     msg<void>(layer, "setContentsGravity:", str("center"));
     msg<void>(layer, "setContentsScale:", icon ? CGImageGetWidth(icon) / 22.0 : scale);
     return;
   }
   auto size = msg<CGRect>(self, "bounds").size;
-  auto key = item->icon + "|" + item->label + "|" + std::to_string(size.width) + "x" +
+  auto key = (k == Clock ? "clock" + std::to_string(clockState.lastMinute) : item->icon) + (item->hovered?"-active":"") + "|" + item->label + "|" + std::to_string(size.width) + "x" +
              std::to_string(size.height) + "@" + std::to_string(scale);
   auto &c = composites[k];
   if (c.key != key) {
@@ -152,7 +337,8 @@ void updateLayer(id self, SEL) {
     CGColorSpaceRelease(space);
     if (!ctx) return;
     CGContextScaleCTM(ctx, scale, scale);
-    drawGroup(ctx, size.width, size.height, icon, item->label);
+    if (k == Clock) drawClock(ctx, size.width, size.height);
+    else drawGroup(ctx, size.width, size.height, icon, item->label);
     c.image = CGBitmapContextCreateImage(ctx); c.key = key;
     CGContextRelease(ctx);
   }
@@ -166,47 +352,8 @@ void drawRect(id self, SEL, CGRect) {
   if (!item || !context) return;
   auto ctx = msg<CGContextRef>(context, "CGContext");
   auto size = msg<CGRect>(self, "bounds").size;
-  drawGroup(ctx, size.width, size.height, iconImage(item->icon, true), item->label);
-}
-
-// One hook on the status items' hosting view class (all ControlCenter items share
-// it): a frozen host skips SwiftUI's layout, the render pass; a glyphless one is laid
-// out, then its glyph drawing views are made transparent (SwiftUI may have made new
-// ones). Other items, and the Control Center panel, go straight through.
-Class hostClass = nil;
-IMP realLayout = nullptr;
-bool glyphView(id view) {
-  auto name = object_getClassName(view);
-  return strstr(name, "CGDrawingView") || strstr(name, "_NSGraphicsView");
-}
-void fadeGlyphs(id host, double alpha) {
-  id subviews = msg(host, "subviews");
-  for (unsigned long i = 0, n = msg<unsigned long>(subviews, "count"); i < n; i++) {
-    id view = msg(subviews, "objectAtIndex:", i);
-    if (glyphView(view) && msg<double>(view, "alphaValue") != alpha) msg<void>(view, "setAlphaValue:", alpha);
-  }
-}
-void layout(id self, SEL cmd) {
-  if (frozen.count(self)) { counts.skipped++; return; }
-  ((void (*)(id, SEL))realLayout)(self, cmd);
-  if (glyphless.count(self)) fadeGlyphs(self, 0);
-}
-void hookLayout(id host) {
-  if (realLayout) return;
-  hostClass = (Class)msg(host, "class"); // the real class, not a KVO subclass
-  SEL sel = sel_registerName("layout");
-  IMP inherited = class_getMethodImplementation(class_getSuperclass(hostClass), sel);
-  if (class_addMethod(hostClass, sel, (IMP)layout, "v@:")) realLayout = inherited;
-  else realLayout = method_setImplementation(class_getInstanceMethod(hostClass, sel), (IMP)layout);
-}
-// If something else has wrapped the hook since, it stays in that chain: it keeps
-// forwarding (nothing is frozen any more) rather than leave a dangling pointer.
-void unhookLayout() {
-  if (!realLayout) return;
-  auto method = class_getInstanceMethod(hostClass, sel_registerName("layout"));
-  if (method_getImplementation(method) != (IMP)layout) return;
-  method_setImplementation(method, realLayout);
-  realLayout = nullptr; hostClass = nil;
+  if (item == &items[Clock]) drawClock(ctx, size.width, size.height);
+  else drawGroup(ctx, size.width, size.height, iconImage(item==&items[ControlCenter] && expanderExpanded?"arrow-up":item->icon, true,item->hovered), item->label);
 }
 
 void makeClasses() {
@@ -218,7 +365,21 @@ void makeClasses() {
   class_addMethod(overlayClass, sel_registerName("wantsUpdateLayer"), (IMP)wantsUpdateLayer, "B@:");
   class_addMethod(overlayClass, sel_registerName("updateLayer"), (IMP)updateLayer, "v@:");
   class_addMethod(overlayClass, sel_registerName("drawRect:"), (IMP)drawRect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
+  class_addMethod(overlayClass, sel_registerName("updateTrackingAreas"),(IMP)updateTracking,"v@:");
+  class_addMethod(overlayClass, sel_registerName("viewDidMoveToWindow"),(IMP)movedToWindow,"v@:");
+  class_addMethod(overlayClass, sel_registerName("mouseEntered:"),(IMP)hoverEntered,"v@:@");
+  class_addMethod(overlayClass, sel_registerName("mouseExited:"),(IMP)hoverExited,"v@:@");
   class_addMethod(overlayClass, sel_registerName("hitTest:"), (IMP)hitTest, "@@:{CGPoint=dd}");
+  for(const char *selector:{"mouseDown:","mouseUp:","rightMouseDown:","rightMouseUp:"})
+    class_addMethod(overlayClass,sel_registerName(selector),(IMP)inertClockMouse,"v@:@");
+  class_replaceMethod(overlayClass,sel_registerName("mouseDown:"),(IMP)pressMouse,"v@:@");
+  class_replaceMethod(overlayClass,sel_registerName("mouseUp:"),(IMP)pressMouse,"v@:@");
+  class_addMethod(overlayClass,sel_registerName("acceptsFirstMouse:"),(IMP)acceptsFirstMouse,"B@:@");
+  class_addMethod(overlayClass,sel_registerName("mak4OwnTrayView"),(IMP)ownTrayView,"B16@0:8");
+  class_addMethod(overlayClass,sel_registerName("accessibilityPerformPress"),(IMP)accessibilityPress,"B@:");
+  class_addMethod(overlayClass,sel_registerName("accessibilityRole"),(IMP)accessibilityRole,"@@:");
+  class_addMethod(overlayClass,sel_registerName("isAccessibilityElement"),(IMP)ownTrayView,"B16@0:8");
+  class_addMethod(overlayClass,sel_registerName("accessibilityLabel"),(IMP)accessibilityLabel,"@@:");
   objc_registerClassPair(overlayClass);
 }
 
@@ -260,10 +421,7 @@ bool attached(const Item &item) {
   // status owner, and do not detach the overlay merely because its window changed.
   bool owned=window && item.window && (window==item.window ||
       (identifier && CFEqual((CFTypeRef)identifier,CFSTR("mak4.status-preview"))));
-  return item.overlay && item.host && owned &&
-         msg(item.overlay, "superview") == msg(item.host, "superview") &&
-         (keepsView(Kind(&item - items)) ? glyphless.count(item.host) != 0
-                                          : frozen.count(item.host) && msg<double>(item.host, "alphaValue") == 0);
+  return item.overlay && item.nativeView && owned && msg(msg(item.window,"statusItem"),"view")==item.overlay;
 }
 
 // --- state tracking -------------------------------------------------------------
@@ -683,7 +841,8 @@ void track(Kind k, bool start) {
   case Bluetooth: trackBluetooth(start); break;
   case Battery: trackBattery(start); break;
   case NowPlaying: trackPlaying(start); break;
-  case ControlCenter: if (start) show(ControlCenter, "go-up"); break; // Plasma's system tray expander
+  case ControlCenter: if (start) show(ControlCenter, "arrow-down"); break; // ExpanderArrow.qml, TopEdge
+  case Clock: trackClock(start); break;
   default: break;
   }
 }
@@ -697,22 +856,27 @@ void show(Kind k, const std::string &icon, const std::string &label) {
 }
 void detach(Kind k) {
   auto &item = items[k];
+  if(item.nativeView){
+    id nativeItem=msg(item.window,"statusItem");
+    if(nativeItem && msg(nativeItem,"view")==item.overlay){
+      msg<void>(nativeItem,"_setInternalItemPadding:",item.nativePadding);
+      msg<void>(nativeItem,"setView:",item.nativeView);
+    }
+    msg<void>(item.nativeView,"release");item.nativeView=nil;
+  }
   if (item.overlay) {
+    if(item.tracking){msg<void>(item.trackingView,"removeTrackingArea:",item.tracking);msg<void>(item.tracking,"release");item.tracking=nil;}
+    if(item.trackingView){msg<void>(item.trackingView,"release");item.trackingView=nil;}
+    item.hovered=false;
     msg<void>(item.overlay, "removeFromSuperview");
     msg<void>(item.overlay, "release");
   }
-  if (item.host) { // Apple's view takes over again, laid out with the current state
-    frozen.erase(item.host); glyphless.erase(item.host);
-    fadeGlyphs(item.host, 1);
-    msg<void>(item.host, "setAlphaValue:", 1.0);
-    msg<void>(item.host, "setNeedsLayout:", true);
-    msg<void>(item.host, "release");
-  }
+  if (item.host) msg<void>(item.host,"release");
   if (item.window) msg<void>(item.window, "release");
   track(k, false);
   releaseComposite(k);
   item.window = item.host = item.overlay = nil;
-  item.icon.clear(); item.label.clear();
+  item.icon.clear(); item.label.clear(); item.hovered = false;
 }
 bool attach(Kind k) {
   auto &item = items[k];
@@ -722,21 +886,26 @@ bool attach(Kind k) {
   id host = window ? hostingView(msg(window, "contentView")) : nil;
   if (!host && window) host = hostedHost(msg(window, "statusItem")); // moved by a replacement surface
   if (!host) return false; // not in the menu bar now; attached when it appears
+  id nativeItem=msg(window,"statusItem");
+  if(!nativeItem || (k!=Clock && !activation.ready(nativeItem)))return false;
+  Method padding=class_getInstanceMethod(object_getClass(nativeItem),sel_registerName("_setInternalItemPadding:"));
+  Method paddingGetter=class_getInstanceMethod(object_getClass(nativeItem),sel_registerName("_internalItemPadding"));
+  if(!padding || strcmp(method_getTypeEncoding(padding),"v24@0:8d16") || !paddingGetter || strcmp(method_getTypeEncoding(paddingGetter),"d16@0:8"))return false;
   makeClasses();
-  id superview = msg(host, "superview");
-  item.window = msg(window, "retain"); item.host = msg(host, "retain");
-  item.overlay = msg(msg((id)overlayClass, "alloc"), "initWithFrame:", msg<CGRect>(host, "frame"));
+  item.window = msg(window,"retain");item.nativeView=msg(msg(nativeItem,"view"),"retain");
+  item.nativePadding=msg<double>(nativeItem,"_internalItemPadding");
+  item.overlay = msg(msg((id)overlayClass, "alloc"), "initWithFrame:", CGRectMake(0,0,k==Clock?msg<CGRect>(host,"frame").size.width:22,22));
+  item.host=msg(item.overlay,"retain");
   msg<void>(item.overlay, "setWantsLayer:", true);
   msg<void>(item.overlay, "setLayerContentsRedrawPolicy:", 2L); // NSViewLayerContentsRedrawDuringViewResize
   msg<void>(item.overlay, "setAutoresizingMask:", 18UL);        // width and height follow Apple's view
-  msg<void>(superview, "addSubview:positioned:relativeTo:", item.overlay, 1L, nil);
+  // Replace the native renderer in the item's actual content ownership path.
+  // The original view is detached, retained only for exact off restoration.
+  msg<void>(nativeItem,"setView:",item.overlay);
+  msg<void>(nativeItem,"_setInternalItemPadding:",4.);
+  // AppKit only asks for tracking areas on later geometry changes; hover must work at once.
+  msg<void>(item.overlay, "updateTrackingAreas");
   track(k, true); // sets the icon
-  hookLayout(host);
-  if (keepsView(k)) { glyphless.insert(host); fadeGlyphs(host, 0); }
-  else { // the last image SwiftUI drew stays, transparent: the render server skips it
-    frozen.insert(host);
-    msg<void>(host, "setAlphaValue:", 0.0);
-  }
   msg<void>(item.overlay, "setNeedsDisplay:", true);
   return true;
 }
@@ -750,13 +919,23 @@ void reattach() {
 }
 void observeWindows(bool start) {
   id center = msg(cls("NSNotificationCenter"), "defaultCenter");
+  if(expanderObserver && !start){msg<void>(center,"removeObserver:",expanderObserver);msg<void>(expanderObserver,"release");expanderObserver=nil;}
+  if(!start){if(expanderWindow)msg<void>(expanderWindow,"release");expanderWindow=nil;expanderState(false);}
   if (windowObserver && !start) { msg<void>(center, "removeObserver:", windowObserver); msg<void>(windowObserver, "release"); windowObserver = nil; }
   if (!start || windowObserver) return;
   void (^changed)(id) = ^(id note) {
     if (!strcmp(object_getClassName(msg(note, "object")), "NSStatusBarWindow")) reattach();
+    if(msg(note,"object")==expanderWindow)expanderState(msg<bool>(expanderWindow,"isVisible"));
   };
   windowObserver = msg(msg(center, "addObserverForName:object:queue:usingBlock:", str("NSWindowDidChangeOcclusionStateNotification"),
                            nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain");
+  void (^popup)(id)=^(id note){
+    if(expanderWindow)msg<void>(expanderWindow,"release");
+    bool expander=msg<bool>(msg(msg(note,"userInfo"),"objectForKey:",str("expander")),"boolValue");
+    expanderWindow=expander?msg(msg(note,"object"),"retain"):nil;
+    expanderState(expanderWindow && msg<bool>(expanderWindow,"isVisible"));
+  };
+  expanderObserver=msg(msg(center,"addObserverForName:object:queue:usingBlock:",str("org.mak4.tray.popup-window"),nil,msg(cls("NSOperationQueue"),"mainQueue"),popup),"retain");
 }
 
 // --- TextInputMenuAgent: the keyboard item ----------------------------------------
@@ -888,7 +1067,6 @@ void releaseAll() {
   for (int k = 0; k < KindCount; k++) if (serves(Kind(k)) && items[k].on) turn(Kind(k), false);
   observeWindows(false);
   unhookKeyboard();
-  unhookLayout();
   clearIcons();
 }
 } // namespace
@@ -909,15 +1087,14 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   if (cmd == "set") {
     need(args.size() >= 2, "set needs the icon directory");
     auto kinds = selected(args, 2);
-    if (assets != args[1]) {
-      clearIcons(); assets = args[1];
-      // Composites and layer contents hold the old artwork until redrawn.
-      for (int k = 0; k < KindCount; k++) {
-        releaseComposite(Kind(k));
-        if (items[k].overlay) msg<void>(items[k].overlay, "setNeedsDisplay:", true);
-      }
+    // The copied artwork keeps its path across updates, so every set reloads it.
+    // Composites and layer contents hold the old artwork until redrawn.
+    clearIcons(); assets = args[1];
+    for (int k = 0; k < KindCount; k++) {
+      releaseComposite(Kind(k));
+      if (items[k].overlay) msg<void>(items[k].overlay, "setNeedsDisplay:", true);
     }
-    need(iconImage("go-up", true), "No Oxygen status icons in " + assets);
+    need(iconImage("arrow-down", true), "No Oxygen status icons in " + assets);
     if (controlCenter) observeWindows(true);
     for (auto k : kinds) turn(k, true);
     out << "PASS: status icons: " << summary() << ".\n";
@@ -934,6 +1111,13 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
       if (!items[k].on) out << "Apple's";
       else if (k == Keyboard) out << "label " << keyboardSource;
       else if (!attached(items[k])) out << "Oxygen once in the menu bar";
+      else if (k == Clock) {
+        id status = items[k].window ? msg(items[k].window, "statusItem") : nil;
+        out << "KDE clock " << clockState.content.width << "x" << clockState.content.height << " (requested length " << clockLength
+            << ", item length " << (status ? msg<double>(status, "length") : -1) << ", original " << originalClockLength
+            << ", window width " << (items[k].window ? msg<CGRect>(items[k].window, "frame").size.width : -1)
+            << ", host width " << (items[k].host ? msg<CGRect>(items[k].host, "frame").size.width : -1) << ")";
+      }
       else out << items[k].icon << (items[k].label.empty() ? "" : " " + items[k].label);
       if (k == Wifi && items[k].on && !wifiUnmonitored.empty()) out << " (not monitored: " << wifiUnmonitored << ")";
       if (k == Wifi && items[k].on) {
@@ -945,7 +1129,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
       }
       out << "\n";
     }
-    out << "Apple renders skipped: " << counts.skipped << ", Oxygen icon changes: " << counts.shown << "\n";
+    out << "Input image replacements: " << counts.skipped << ", Oxygen icon changes: " << counts.shown << "\n";
   } else if (cmd == "verify") {
     auto kinds = selected(args, 1);
     bool any = false;
@@ -962,7 +1146,15 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
       }
     }
     need(any, "No Oxygen status icons in this process");
-    out << "PASS: status icons: " << summary() << ".\n";
+    out << "PASS: status icons: " << summary() << ".";
+    // Hover state and tracking, so input delivery can be checked without screenshots.
+    for (auto k : kinds) if (items[k].on && items[k].overlay && k != Clock)
+      out << " " << names[k] << "(hover=" << items[k].hovered << ",tracking=" << (items[k].tracking ? 1 : 0)
+          << ",window=" << (msg(items[k].overlay, "window") ? 1 : 0)
+          << ",shown=" << (k == ControlCenter || !items[k].label.empty() ? "composite"
+               : msg(msg(items[k].overlay, "layer"), "contents") == (id)iconImage(items[k].icon, true, true) ? "active"
+               : msg(msg(items[k].overlay, "layer"), "contents") == (id)iconImage(items[k].icon, true, false) ? "normal" : "other") << ")";
+    out << "\n";
   } else
     throw std::runtime_error("Unknown command: " + cmd);
 }

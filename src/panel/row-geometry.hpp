@@ -4,7 +4,7 @@
 namespace panelRow {
 // Horizontal panel applet area, already inset by the Oxygen frame margins.
 // Plasma containments/panel main.qml uses Kirigami.Units.smallSpacing (4).
-// Flexible space remains between the leading menu/tasks and trailing status/clock.
+// Flexible space remains between the leading tasks/menu and trailing status/clock.
 // Compression across owners is a separate policy: overflow never yields overlapping slots.
 struct Widths {double menu=0,tasks=0,status=0,clock=0;};
 struct Slot {double x=0,width=0;};
@@ -19,8 +19,8 @@ inline Layout layout(double width,Widths requested){
  result.required=sum+(count?count-1:0)*4;
  if(result.required>width)return result;
  result.fits=true;double left=0,right=width;
- if(requested.menu>0){result.menu={left,requested.menu};left+=requested.menu+4;}
- if(requested.tasks>0)result.tasks={left,requested.tasks};
+ if(requested.tasks>0){result.tasks={left,requested.tasks};left+=requested.tasks+4;}
+ if(requested.menu>0)result.menu={left,requested.menu};
  if(requested.clock>0){right-=requested.clock;result.clock={right,requested.clock};right-=4;}
  if(requested.status>0){right-=requested.status;result.status={right,requested.status};}
  return result;

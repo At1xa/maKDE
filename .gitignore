@@ -9,6 +9,7 @@ __pycache__/
 oxygen/
 oxygen-icons/
 kguiaddons/
+libplasma/
 # and the artwork generated from them by `make assets`:
 assets/oxygen/
 assets/oxygen-panel/

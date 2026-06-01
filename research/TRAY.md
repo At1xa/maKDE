@@ -1,0 +1,69 @@
+# Tray rendering and interaction
+
+## Component ownership
+
+src/menubar/icons.cpp installs an owned NSView through NSStatusItem.view.
+The original SwiftUI icon view is detached and retained only for off restoration.
+No opacity changes, layout-blocking hooks or transparent native icon duplicates
+are used. The owned view draws Oxygen artwork from native service state observers.
+Native status registration and WindowServer menu production are separate ownership
+work; replacing a renderer does not establish retirement of those services.
+
+src/menubar/status.mm hosts owned views directly. Native parent constraints are
+inactive while hosted and restored with the original parent and frame on off.
+The legacy hosting path for unported custom status views retains their native tree;
+it is not claimed as a renderer replacement.
+
+## KDE geometry
+
+Source: Plasma systemtray package/contents/ui/main.qml tasksGrid, items/AbstractItem.qml
+and items/StatusNotifierItem.qml. Default scaleIconsToFit=false, iconSpacing=2,
+Kirigami smallSpacing=4 and smallMedium icon=22.
+
+Rows are bounded by item count and floor(thickness/(22+4)), with minimum one.
+Cell width is 22 below 22 pt thickness and 30 otherwise. Cell height is
+floor(thickness/rows). At 48 pt, six icons occupy six 30x48 cells; at 56 pt they
+occupy three columns of two 30x28 cells. src/menubar/tray-geometry.hpp owns this
+calculation. Complete cell bounds define both hover and clicks.
+
+## Native activation
+
+src/menubar/status-activation.hpp admits ControlCenter UUID
+222bb8872e443d95bed581f8c80d8805 and the activation entry's instruction signature.
+The module field is located through runtime ivar metadata. Swift weak storage
+lifetime and module ownership are preserved; unsupported images are rejected.
+
+| Native entry | Contract |
+| --- | --- |
+| 0x10034e410 | Constructs status item, module action closure and NSHostingView |
+| 0x100350be4 | Loads weak coordinator box and module from closure context, branches to activation |
+| 0x10036a970 | Loads coordinator, obtains NSApp.currentEvent, dispatches module/event |
+| 0x10036a500 | Module presenter selection and lifecycle |
+| 0x10036a7f0 | Press/release policy, including the 0.5-second hold boundary |
+| 0x10034f220 | Binds a module popover to the status item's source view |
+| 0x100350d7c / 0x100520780 | Source view is NSStatusItem.view, independent of its renderer class |
+| AppKit 0x18456fcf4 | NSStatusItem.setView updates content ownership and length |
+
+REA evidence is under local/current-analysis: full-image controlcenter analysis,
+raw status-controller, status-activate, module-toggle, module-press and module-gate
+sessions. Saved-project symbolic exports corroborate external names omitted by
+raw spans. Image SHA256 is
+32af71d6a5132ffeeeaa1923f86f4ee3f79e2c4d3d7a9055cc757128cdb1e36c.
+
+Both mouse-down and mouse-up reach the admitted native routine. Generic AppKit
+tracking retargets padded-slot events and updates currentEvent. Accessibility
+uses the same module activation bridge. Native action admission and model
+transitions are verified separately from popup visibility and live acceptance.
+
+## Verification
+
+`make test-status-tracking` checks tracked release coordinates, full owned-cell
+hitboxes and exact constraint restoration without needing the native menu bar.
+The icon-host fixture checks actual NSStatusItem view replacement, original-view
+detachment, off restoration and action admission failure outside the native owner.
+
+Physical input probes must query current WindowServer bounds and verify owner PID
+and on-screen state. NSWindow.frame can be stale during Space transitions.
+research/tools/click.mm supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`;
+it rejects hidden or foreign targets. Synthetic events and model transitions alone
+do not prove reliable native popup behavior.

@@ -115,7 +115,7 @@
     "Real Plasma pixel/compositor comparison and whole-system native-or-better performance"
   ],
   "user_acceptance": "FAILED",
-  "handoff": "CLAUDE_HANDOFF.md",
+  "handoff": "HANDOFF.md",
   "coordinate_probe": {
     "NSView_isFlipped": false,
     "NSButton_isFlipped": true,

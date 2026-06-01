@@ -4,18 +4,51 @@ mak4 gives macOS the KDE Oxygen appearance. Each feature can be applied,
 verified and restored independently.
 
 ```bash
-make
-./mak4 --help
-./mak4 FEATURE on | off | status
-./mak4 on | off | status
+make install
+mak4 --help
+man mak4
+mak4 panel on
+mak4 panel size 64
+mak4 panel test 20
+mak4 off
 ```
 
+After the first install, use `mak4 build` from any directory to build and update
+the system installation. Default `make` also updates the registered installation;
+`AUTO_INSTALL=0` builds without installing. Explicit test targets stay local.
+Run `mak4 panel on` to load updated runtimes. `mak4 checklist` shows current
+limitations and verification notes. The installed runtimes do not need the source
+checkout; rebuilding still does.
+
 Tested environment: macOS 14.5, Apple silicon, Xcode Command Line Tools.
+Keep AMFI enabled: `amfi_get_out_of_my_way=1` can break Firefox/LibreWolf startup
+and page loading ([Mozilla bug 1946176](https://bugzilla.mozilla.org/show_bug.cgi?id=1946176)).
+`mak4 off` restores runtime changes; it does not remove externally configured
+boot arguments. Removing that argument requires a reboot before taking effect.
 Dock and WindowServer injection require SIP disabled and compatible library
 validation settings. Run the CLI as the login user; commands request elevation
 when required. Cache changes can require Finder/Dock refresh.
 
 ## Features
+
+Components remain available independently of the replacement panel. Use
+`mak4 FEATURE on`, `mak4 FEATURE off` or `mak4 FEATURE status`, for example:
+
+```bash
+mak4 dock-background on
+mak4 dock-trash off
+mak4 windowbuttons on Finder
+mak4 menubar-icons on sound wifi
+mak4 menubar-icons off bluetooth
+mak4 theme on Finder
+mak4 theme off Finder
+```
+
+`man mak4` documents each component's commands, application/icon selectors and
+restore options. Icon-cache tools use `set`/`restore`/`verify` rather than the
+runtime actions; see `mak4 appicon --help` and `mak4 foldericon --help`.
+Global `on/off/status` controls the runtime group, including the panel;
+`theme`, `appicon`, `foldericon` and `finder-tweaks` are controlled separately.
 
 | Feature | Current behavior |
 | --- | --- |
@@ -31,27 +64,37 @@ when required. Cache changes can require Finder/Dock refresh.
 | `menubar-preview` | Opt-in independent app-menu surface |
 | `menubar-status-preview` | Opt-in surface for one app's native status items |
 | `panel-items` | Interactive Oxygen task/clock preview, Dock-item model and activation |
+| `panel` / `kde-dock` | Integrated replacement, toggle and persistent size control |
 | `theme` | Oxygen icon theme through IconServices |
 | `appicon` | Individual application artwork through IconServices |
 | `foldericon` | Folder, drive and type artwork through IconServices |
 
-The active desktop uses the native menu bar with Oxygen artwork. Independent
-replacement previews are opt-in and outside the global `on/off/status` set.
-The complete replacement is under development on `menubar-replacement`.
+The integrated panel participates in global `on/off/status`. Experimental
+component previews remain separate. Native rendering shutdown and full visual
+and behavioral parity are unfinished; see [PANEL_CHECKLIST.md](PANEL_CHECKLIST.md).
+Oxygen is the default. Custom exported panel/task bundles can be selected through
+`panelAssets` and `taskAssets`; full arbitrary KDE theme support remains open.
 
 ## Replacement requirements and current scope
 
 The replacement targets native menu and status behavior with KDE 6 Oxygen
-rendering. The existing injected Dock and menu bar are the accepted visual
-reference; replacement work must preserve their appearance. Widgets and the
-Apple-logo menu are excluded. The preferred default is an attached, thin top bar with one desktop-facing separator, matching the current
-injected bar. Configurable height must also support a thicker Plasma-style panel
-using Oxygen's own rendering and edge rules. Moving Dock applications/items into that panel, excluding
-Trash, is pending. Floating placement is an optional later integrated mode.
+rendering. KDE source and artwork supply the visual specification. Widgets,
+hot corners (including settings adapters), clock actions and the Apple-logo menu
+are permanently excluded. The integrated desktop panel floats by default;
+its revealed fullscreen form attaches to the screen edge. The default body is
+48 points. Icon sizes follow KDE's theme margins and Kirigami size steps.
+Applications appear first at the left,
+followed by the global menu. The clock has no click action. These implemented
+components still need the broader acceptance checks listed in the checklist.
 Full compatibility and whole-system performance parity remain acceptance gates.
 Replacement mode must disable native UI creation/rendering/update work and preserve
 required system interfaces. Hiding the native surfaces does not meet that requirement;
-native shutdown is not implemented.
+full native-bar shutdown remains unfinished and takes priority over native Dock
+replacement. On the verified macOS 14.5 AppKit build, integrated mode now retires
+native application menu-title windows and blocks their recreation. Turning it off
+rebuilds native windows from the current menu. Other AppKit builds retain the
+hiding fallback. WindowServer backgrounds, native status slots, fullscreen reveal
+ownership and fullscreen titlebar clearance still require replacement.
 
 The menu preview retains original NSMenu models, actions, shortcuts and native
 submenu tracking. Mouse/arrow root switching, accessibility press/cancel,
@@ -68,13 +111,13 @@ Cmd-drag uses native tracking when the host overlaps the native bar; off-bar
 reordering is pending. Native placeholders and reservation remain in place.
 
 ```bash
-./mak4 menubar-preview on Finder
-./mak4 menubar-preview status Finder
-./mak4 menubar-preview off Finder
-./mak4 menubar-status-preview inspect ControlCenter
-./mak4 menubar-status-preview on ControlCenter
-./mak4 menubar-status-preview refresh ControlCenter
-./mak4 menubar-status-preview off ControlCenter
+mak4 menubar-preview on Finder
+mak4 menubar-preview status Finder
+mak4 menubar-preview off Finder
+mak4 menubar-status-preview inspect ControlCenter
+mak4 menubar-status-preview on ControlCenter
+mak4 menubar-status-preview refresh ControlCenter
+mak4 menubar-status-preview off ControlCenter
 ```
 
 Configure previews in `config/menubar.json` and reapply. The options are Plasma
@@ -138,8 +181,8 @@ Status commands require a named running owner or `--pid PID`.
 Test the interactive components for one minute:
 
 ```bash
-./mak4 panel-items preview 48 60
-./mak4 panel-items preview 24 60
+mak4 panel-items preview 48 60
+mak4 panel-items preview 24 60
 ```
 
 The first command tests the thick strip; the second tests the thin strip. Run one
@@ -153,11 +196,11 @@ status services remain active. This is the real task/clock component; live app-m
 and status integration, clock actions and native UI shutdown remain pending.
 
 ```bash
-./mak4 panel-items list
-./mak4 panel-items watch
-./mak4 panel-items open 'ITEM_ID_FROM_LIST'
-./mak4 panel-items reveal 'FILE_ITEM_ID_FROM_LIST'
-./mak4 panel-items render /tmp/oxygen-tasks.png 48
+mak4 panel-items list
+mak4 panel-items watch
+mak4 panel-items open 'ITEM_ID_FROM_LIST'
+mak4 panel-items reveal 'FILE_ITEM_ID_FROM_LIST'
+mak4 panel-items render /tmp/oxygen-tasks.png 48
 ```
 
 This backend reads pinned/recent apps and file/folder/URL targets from Dock
@@ -176,20 +219,20 @@ The reusable native task view uses Oxygen’s task FrameSvg states and KDE 6 ico
 margins, with stable buttons, hover, primary activation, Command-click and accessibility presses.
 Multiple views share model updates and artwork caches. Shared panel allocation and
 live task-app integration are pending; the native Dock remains active.
-Badge/progress/custom-icon receivers and Dock-owned system services remain work; see [native service findings](research/dock-services.json) and
-[task applet coverage](research/task-applet.json).
+Dock-owned system service coverage is documented in
+[Dock compatibility](research/DOCK_COMPATIBILITY.md).
 
 ## Runtime features
 
 ```bash
-./mak4 menubar-icons on | off | status [ICON...]
-./mak4 menubar-icons list
-./mak4 menubar-icons watch
-./mak4 menubar-titles on | off | status [APP...]
-./mak4 menubar-titles watch
-./mak4 windowbuttons on | off | status [APP...]
-./mak4 folderpreview on | off | status
-./mak4 folderpreview watch
+mak4 menubar-icons on | off | status [ICON...]
+mak4 menubar-icons list
+mak4 menubar-icons watch
+mak4 menubar-titles on | off | status [APP...]
+mak4 menubar-titles watch
+mak4 windowbuttons on | off | status [APP...]
+mak4 folderpreview on | off | status
+mak4 folderpreview watch
 ```
 
 Supported system icons: sound, Wi-Fi, Bluetooth, battery, Now Playing, Control
@@ -214,10 +257,10 @@ subsequent commands reuse the loaded runtime. Stop launch watchers before `off`.
 ## Cache features
 
 ```bash
-./mak4 appicon --help
-./mak4 foldericon --help
-./mak4 folderpreview --help
-./mak4 theme --help
+mak4 appicon --help
+mak4 foldericon --help
+mak4 folderpreview --help
+mak4 theme --help
 ```
 
 IconServices bitmaps live in `/Library/Caches/com.apple.iconservices.store`.

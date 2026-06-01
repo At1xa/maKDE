@@ -1,67 +1,70 @@
-// Real AppKit trees, production attachment predicate, no system status items.
+// Own-process replacement ownership and input tests; no system status owner is touched.
 #import <AppKit/AppKit.h>
 #include "../src/menubar/icons.cpp"
 #include <stdexcept>
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
-// A status item stand-in for the hosted-tree lookup; production reads -view/-button.
-@interface FakeStatusItem : NSObject
-@property(nonatomic,retain) NSView *view;
-@property(nonatomic,retain) NSView *button;
-@end
-@implementation FakeStatusItem
-@end
 int main(){@autoreleasepool{try{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    NSWindow *original=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,80,24)
-        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    NSPanel *replacement=[[NSPanel alloc] initWithContentRect:NSMakeRect(100,100,80,40)
-        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
-    original.releasedWhenClosed=NO;replacement.releasedWhenClosed=NO;
-    replacement.identifier=@"mak4.status-preview";
-    NSView *tree=[[NSView alloc] initWithFrame:NSMakeRect(0,0,80,24)];
-    NSView *native=[[NSView alloc] initWithFrame:tree.bounds],*overlay=[[NSView alloc] initWithFrame:tree.bounds];
-    [tree addSubview:native];[tree addSubview:overlay];original.contentView=tree;
-    auto &item=items[Wifi];item.on=true;item.window=original;item.host=native;item.overlay=overlay;
-    native.alphaValue=0;frozen.insert(native);
-    require(attached(item),"native attachment failed");
-    original.contentView=[[[NSView alloc] initWithFrame:tree.frame] autorelease];
-    replacement.contentView=tree;
-    require(attached(item),"replacement migration lost the Oxygen attachment");
-    reattach(); // an active item must keep its attachment without looking in the empty native window
-    require(overlay.superview==native.superview && native.alphaValue==0,"migration changed rendering ownership");
-    replacement.identifier=@"unrelated";
-    require(!attached(item),"an unrelated window was accepted");
-    replacement.identifier=@"mak4.status-preview";
-    [overlay removeFromSuperview];
-    require(!attached(item),"a detached overlay was accepted");
-    [tree addSubview:overlay];
-    auto &control=items[ControlCenter];control.window=original;control.host=native;control.overlay=overlay;
-    frozen.erase(native);glyphless.insert(native);native.alphaValue=1;
-    require(attached(control),"live privacy-indicator host was rejected");
-    require(native.alphaValue==1,"privacy-indicator host was hidden");
-    replacement.contentView=[[[NSView alloc] initWithFrame:tree.frame] autorelease];original.contentView=tree;
-    require(attached(control),"native restoration lost attachment");
-    // A replacement surface moves the tree and empties the native content view, so the host
-    // is found again from the status item's own view (icons.cpp hostedHost).
-    Class hostClass=objc_allocateClassPair(NSView.class,"NSHostingViewStub",0);objc_registerClassPair(hostClass);
-    Class rootClass=(Class)objc_getClass("NSStatusBarContentView");
-    if(!rootClass){rootClass=objc_allocateClassPair(NSView.class,"NSStatusBarContentView",0);objc_registerClassPair(rootClass);}
-    NSView *movedRoot=[[rootClass alloc] initWithFrame:NSMakeRect(0,0,40,24)];
-    NSView *itemView=[[NSView alloc] initWithFrame:movedRoot.bounds];
-    NSView *movedHost=[[hostClass alloc] initWithFrame:movedRoot.bounds];
-    [movedRoot addSubview:itemView];[movedRoot addSubview:movedHost];
-    FakeStatusItem *movedItem=[[FakeStatusItem alloc] init];movedItem.view=itemView;
-    require(hostedHost(movedItem)==movedHost,"hosted status item did not find its moved host");
-    FakeStatusItem *plain=[[FakeStatusItem alloc] init];
-    NSView *empty=[[NSView alloc] initWithFrame:movedRoot.bounds];plain.view=empty;
-    require(!hostedHost(plain),"a view without a host was accepted");
-    require(!hostedHost(nil),"a missing status item was accepted");
-    FakeStatusItem *buttonItem=[[FakeStatusItem alloc] init];buttonItem.button=movedHost;
-    require(hostedHost(buttonItem)==movedHost,"a button-backed status item did not find its host");
-    [buttonItem release];[plain release];[empty release];[movedHost release];[itemView release];[movedRoot release];
-    control={};item={};glyphless.clear();frozen.clear();
-    [replacement close];[original close];
-    [overlay release];[native release];[tree release];[replacement release];[original release];
-    puts("PASS: native/replacement icon ownership, moved-host lookup, foreign windows, detached overlays, live privacy host and restoration");
-    return 0;
+    require(!activation.ready(nil),"native action bridge admitted an unrelated process");
+    makeClasses();assets="assets/oxygen-tray";
+    NSStatusItem *nativeItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+    NSView *original=[[NSView alloc] initWithFrame:NSMakeRect(0,0,22,22)];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    nativeItem.view=original;
+    NSWindow *window=original.window;require(window,"fixture has no status window");
+    NSView *root=window.contentView;
+    NSView *replacement=[[overlayClass alloc] initWithFrame:NSMakeRect(0,0,22,22)];
+    auto &item=items[Wifi];item.on=true;item.window=window;item.nativeView=original;item.host=replacement;item.overlay=replacement;
+    nativeItem.view=replacement;
+    require(original.window==nil && original.superview==nil,"original renderer remains in a window");
+    require(nativeItem.view==replacement && replacement.window==window,"replacement does not own native item content");
+    require(original.alphaValue==1 && replacement.alphaValue==1,"replacement changed view opacity");
+    require(attached(item),"replacement ownership not recognised");
+    replacement.wantsLayer=YES;
+    updateTracking(replacement,@selector(updateTrackingAreas));
+    require(item.trackingView==replacement && [replacement.trackingAreas containsObject:item.tracking],"tracking is not owned by the movable tray view");
+    for(CGFloat x:{.5,11.,21.5})for(CGFloat y:{.5,11.,21.5}){
+        NSPoint point=[replacement convertPoint:NSMakePoint(x,y) toView:replacement.superview];
+        require(hitTest(replacement,nullptr,point)==replacement,"owned icon pixel rejected input");
+    }
+    NSPoint outside=[replacement convertPoint:NSMakePoint(-.5,11) toView:replacement.superview];
+    require(hitTest(replacement,nullptr,outside)==nil,"icon consumes outside input");
+    require([replacement acceptsFirstMouse:nil],"replacement drops inactive-owner presses");
+    require([replacement accessibilityRole]==NSAccessibilityButtonRole || [[replacement accessibilityRole] isEqual:NSAccessibilityButtonRole],"replacement has no button accessibility role");
+    NSPanel *host=[[NSPanel alloc] initWithContentRect:NSMakeRect(100,100,30,48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    host.releasedWhenClosed=NO;host.identifier=@"mak4.status-preview";
+    window.contentView=[[[NSView alloc] initWithFrame:root.frame] autorelease];host.contentView=root;
+    require(attached(item),"moving owned content lost its native item");
+    replacement.wantsLayer=YES;
+    updateTracking(replacement,@selector(updateTrackingAreas));
+    require(item.trackingView==replacement && [replacement.trackingAreas containsObject:item.tracking],"reparenting moved hover tracking away from the tray view");
+    item.icon="network-wireless-connected-100";updateLayer(replacement,nullptr);
+    id ordinary=replacement.layer.contents;hoverEntered(replacement,nullptr,nil);updateLayer(replacement,nullptr);
+    require(item.hovered && replacement.layer.contents!=ordinary,"tray hover did not change the rendered artwork");
+    hoverExited(replacement,nullptr,nil);updateLayer(replacement,nullptr);
+    require(!item.hovered && replacement.layer.contents==ordinary,"tray hover artwork did not restore");
+    host.identifier=@"unrelated";require(!attached(item),"foreign window accepted");host.identifier=@"mak4.status-preview";
+    [item.trackingView removeTrackingArea:item.tracking];[item.tracking release];item.tracking=nil;
+    [item.trackingView release];item.trackingView=nil;
+    host.contentView=[[[NSView alloc] initWithFrame:root.frame] autorelease];window.contentView=root;
+    nativeItem.view=original;
+    require(original.window==window && replacement.window==nil,"native renderer did not restore exactly");
+    require(original.alphaValue==1,"native renderer restored with altered opacity");
+    item={};[replacement release];[original release];[host close];[host release];
+    [NSStatusBar.systemStatusBar removeStatusItem:nativeItem];
+#pragma clang diagnostic pop
+    NSView *arrow=[[overlayClass alloc] initWithFrame:NSMakeRect(0,0,34,48)];
+    NSView *container=[[NSView alloc] initWithFrame:arrow.bounds];[container addSubview:arrow];
+    auto &control=items[ControlCenter];control.overlay=arrow;control.host=arrow;control.icon="arrow-down";
+    arrow.wantsLayer=YES;updateLayer(arrow,nullptr);updateTracking(arrow,@selector(updateTrackingAreas));
+    require(arrow.trackingAreas.count==1,"hover tracking missing");
+    NSArray *glyphs=arrow.layer.sublayers;
+    require(glyphs.count==2 && [[glyphs[0] valueForKey:@"opacity"] floatValue]==1,"collapsed expander incorrect");
+    hoverEntered(arrow,nullptr,nil);updateLayer(arrow,nullptr);
+    require(control.hovered,"hover state not shared with artwork");hoverExited(arrow,nullptr,nil);
+    expanderState(true);require([[glyphs[1] valueForKey:@"opacity"] floatValue]==1,"expanded expander incorrect");expanderState(false);
+    [control.trackingView removeTrackingArea:control.tracking];[control.tracking release];[control.trackingView release];
+    control={};[arrow removeFromSuperview];[arrow release];[container release];clearIcons();
+    puts("PASS: renderer replacement/removal/restoration, whole-slot input and hover, accessibility, fail-closed action admission and Oxygen expander");return 0;
 }catch(const std::exception &error){fprintf(stderr,"FAIL: %s\n",error.what());return 1;}}}

@@ -4,48 +4,58 @@
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")" && pwd)"
 export MAK4_ROOT="$ROOT"
+if [[ -f $ROOT/.installed ]]; then export MAK4_BUILT=1; fi
 source "$ROOT/src/cli.sh"      # elevate_run, elevate
 source "$ROOT/src/inject.sh"   # dock_load, dock_run, dock_watch (Dock and Finder)
 
 usage() {
   cat <<'HELP'
-mak4 - dress macOS as KDE Oxygen. (mac + kde4)
+Usage: mak4 COMMAND [ARGS]
+       mak4 FEATURE on|off|status
 
-Usage: mak4 <feature> <on|off|status> [args]   Turn one piece on or off.
-       mak4 <feature> <command> [args]         Run one of the feature's commands.
-       mak4 status | on | off                  Use standard runtime features at once.
+Individual components (use on, off or status):
+  dock-background           Oxygen background in Apple's Dock
+  dock-icon                 Finder's KDE logo in Apple's Dock
+  dock-trash                Oxygen empty/full Trash icons in Apple's Dock
+  folderpreview             Live folder previews in Finder
+  windowbuttons [APP...]    Oxygen window buttons (optional app names)
+  finder-tweaks             Finder preferences (can relaunch Finder)
+  menubar                   Oxygen background in Apple's menu bar
+  menubar-icons [ICON...]   Individual system status icons (see below)
+  theme [NAME...]           Persistent app/folder icon theme
 
-Runtime features  (live Dock / Finder / WindowServer; SIP off, no files changed):
-  dock-background   Oxygen panel behind the Dock          on off status watch
-  dock-icon         Finder's Dock tile -> KDE logo        on off status watch
-  dock-trash        Dock Trash -> Oxygen empty and full   on off status watch
-  folderpreview     KDE 4 previews on every folder        on off status watch
-  windowbuttons     Oxygen buttons in every GUI app       on off status watch [APP...]
-  finder-tweaks     Finder: no animations, search here,   on off status
-                    no .DS_Store on network and USB (relaunches Finder)
-  menubar           Menu bar -> Oxygen panel (admin)      on off status refresh dump
-  menubar-titles    Experimental in-process menu titles   on off status watch [APP...]
-  menubar-preview   Independent menu surface (config/menubar.json) on off status [APP...]
-  menubar-status-preview  Experimental status surfaces   on off status refresh inspect APP...
-  panel-items       Panel task model and live preview     list watch open/reveal ITEM_ID
-                    Interactive Oxygen tasks + clock      preview [HEIGHT] [SECONDS]
-                    Offscreen Oxygen panel/task PNG       render OUTPUT [HEIGHT]
-  menubar-icons     Oxygen status icons in the menu bar   on off status list watch [ICON...]
-                    ICON: sound wifi bluetooth battery nowplaying controlcenter keyboard
-                    (default: all)
+  panel on|off|status|toggle Control the replacement panel
+  panel size [POINTS]       Read or set panel thickness (20..256)
+  panel test [SECONDS]      Try the panel, then restore (default: 20s)
+  on|off|status             Control the runtime group, including the panel
+                           (icon-cache theme and Finder preferences are separate)
 
-Icon-cache features  (persistent IconServices cache; most ask for admin):
-  theme             the whole Oxygen icon set             on off status list
-  appicon           one app's icon                        set restore verify ... APP IMG
-  foldericon        folder, special-folder and drive icons set restore verify ... [IMG]
-  folderpreview     previews as custom icons (no admin)   set clear watch render DIR
+Other commands:
+  appicon --help             Set/restore/verify one application's icon
+  foldericon --help          Set/restore/verify folder, drive or type icons
+  theme list                List theme targets; NAME selects matching targets
+  menubar-titles on|off|status [APP...]       Native-menu title renderer
+  menubar-preview on|off|status [APP...]      Independent app-menu preview
+  menubar-status-preview on|off|status APP    Status-item preview
+  build                     Build and update the system installation
+  checklist                 Show remaining work and verification notes
 
-on applies a feature. off restores it. status verifies it. "mak4 on", "mak4 off" and
-"mak4 status" use the runtime set in one go. The first "folderpreview on" relaunches
-Finder one time, so that the previews reach the folders that Finder already drew.
-Later on and off commands do not relaunch Finder. To reach all the commands of a
-cache tool, pass the tool its own command (for example, "mak4 appicon inspect
-Safari"). Each feature keeps its own backup.
+Status icon names: sound wifi bluetooth battery nowplaying controlcenter keyboard
+Omit ICON names to apply/restore all icons; status checks the enabled icons.
+
+  -h, --help                Show this help
+  --version                 Show the installed build ID
+
+Examples: mak4 dock-background on
+          mak4 dock-trash off
+          mak4 windowbuttons on Finder
+          mak4 menubar-icons off wifi bluetooth
+          mak4 theme on Finder
+          mak4 panel on
+          mak4 panel size 64
+          mak4 off
+
+See man mak4 for feature commands, previews and installation details.
 HELP
 }
 
@@ -73,14 +83,235 @@ dock_background() { # verb [asset_dir]
 
 menubar() { # verb (set/restore/verify/toggle/refresh/dump)
   local cmd; cmd=$(verb_cmd "$1")
+  [[ $cmd != set && $cmd != set-over ]] || { mkdir -p "$DOCK_STATE"; : >"$DOCK_STATE/applied"; }
   build build/menubar.dylib build/mak4-inject
   local assets="$ROOT/assets/oxygen-panel" tmp report status=0
   tmp=$(mktemp -d /private/tmp/mak4-menubar.XXXXXX); chmod 777 "$tmp"; report="$tmp/report"
-  trap 'rm -rf "$tmp"' RETURN
+  trap 'rm -rf "$tmp"; trap - RETURN' RETURN # fire once: callers (panel) must not inherit it
   elevate_run "$ROOT/src/menubar/inject.sh" "$cmd" "$ROOT/build/menubar.dylib" "$assets" "$report" >/dev/null || status=$?
   if [[ -f $report ]]; then cat "$report"; else echo 'No report from WindowServer.' >&2; status=1; fi
   if grep -q '^ERROR:' "$report" 2>/dev/null; then status=1; fi
   return $status
+}
+
+# KDE 6 / Oxygen panel (config/panel.json) replacing the macOS bar: the panel host
+# (own background, tasks, clock) + the Global Menu runtime in every regular app
+# except MAK4_PANEL_EXCLUDE and owners known not to service the control port;
+# those get the host's AX fallback instead.
+# Apple's bar keeps running underneath until WindowServer-level replacement exists
+# (it is never hidden with autohide). The injected bar is not used.
+PANEL_STATE="$DOCK_STATE/panel"
+PANEL_CONFIG="${MAK4_PANEL_CONFIG:-$HOME/Library/Application Support/mak4/panel.json}"
+# No app is special-cased: every regular app gets the same runtime. MAK4_PANEL_EXCLUDE
+# remains for a user who wants to opt an app out.
+PANEL_EXCLUDE="${MAK4_PANEL_EXCLUDE:-}"
+PANEL_TARGETS=(build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/menubar-icons.dylib build/top-windows assets/oxygen-tasks/pieces.tsv assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv)
+panel_config() {
+  if [[ -n ${MAK4_MENU_CONFIG:-} ]]; then printf '%s\n' "$MAK4_MENU_CONFIG"
+  elif [[ -f $PANEL_CONFIG ]]; then printf '%s\n' "$PANEL_CONFIG"
+  else printf '%s\n' "$ROOT/config/panel.json"; fi
+}
+panel_alive() { # NAME -> 0 if its recorded pid still runs the recorded start time
+  local pid start
+  [[ -f $PANEL_STATE/$1.pid ]] || return 1
+  read -r pid start <"$PANEL_STATE/$1.pid" || return 1
+  [[ -n $pid && $(ps -o lstart= -p "$pid" 2>/dev/null | xargs) == "$start" ]] # ps pads lstart
+}
+panel_spawn() { # NAME COMMAND... (detached, logged, recorded with its start time)
+  local name=$1 pid; shift
+  nohup "$ROOT/build/panel-session" "$@" >"$PANEL_STATE/$name.log" 2>&1 </dev/null &
+  pid=$!
+  if [[ -z ${MAK4_PANEL_FOREGROUND:-} ]]; then disown "$pid" 2>/dev/null || true; fi
+  # An executable that cannot start (missing library, bad arguments) exits within this.
+  sleep 0.05
+  kill -0 "$pid" 2>/dev/null || { cat "$PANEL_STATE/$name.log" >&2; return 1; }
+  printf '%s %s\n' "$pid" "$(ps -o lstart= -p "$pid" | xargs)" >"$PANEL_STATE/$name.pid"
+}
+panel_stop() { # NAME
+  local pid start
+  if panel_alive "$1"; then
+    read -r pid start <"$PANEL_STATE/$1.pid"
+    kill -TERM "$pid" 2>/dev/null || true
+    local i; for ((i = 0; i < 100; i++)); do panel_alive "$1" || break; sleep 0.01; done # up to 1 s
+    # A blocked host must not survive off with its PID record deleted. Only
+    # escalate while the recorded process identity still matches; never an app.
+    if panel_alive "$1"; then
+      kill -KILL "$pid" 2>/dev/null || true
+      for ((i = 0; i < 100; i++)); do panel_alive "$1" || break; sleep 0.01; done
+    fi
+    if panel_alive "$1"; then
+      echo "ERROR: panel $1 process did not stop; retaining its PID record." >&2
+      return 1
+    fi
+  fi
+  rm -f "$PANEL_STATE/$1.pid"
+}
+# Retire task-only strips left by the previous public preview command, too.
+panel_stop_legacy_previews() {
+  local pid command
+  while read -r pid command; do
+    case $command in
+      "$ROOT/build/panel-items preview $ROOT"|"$ROOT/build/panel-items preview $ROOT "*)
+        kill -TERM "$pid" 2>/dev/null || true ;;
+    esac
+  done < <(ps -U "$UID" -o pid=,command=)
+}
+# Processes that own native status-item windows (layer 25), any Space: Control
+# Centre, third-party items, input/Spotlight agents; exclude our host and the server.
+panel_status_owners() {
+  "$ROOT/build/top-windows" --all | awk '$1==25 {for(i=1;i<=NF;i++) if($i ~ /^pid=/){sub("pid=","",$i); print $i}}' | sort -u |
+    while read -r pid; do
+      case $(ps -o comm= -p "$pid") in */panel-items|*WindowServer*|'') continue ;; esac
+      echo "$pid"
+    done
+}
+panel() { # on|off|status
+  local panel_config; panel_config=$(panel_config)
+  local menus=(env "MAK4_MENU_CONFIG=$panel_config" "MAK4_MENU_EXCLUDE=$PANEL_EXCLUDE" MAK4_MENU_INITIALIZED=1 "$ROOT/build/menubar-bar" "$ROOT")
+  local status_items=(env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/menubar-status" "$ROOT")
+  mkdir -p "$PANEL_STATE"
+  case $1 in
+    toggle)
+      if panel_alive host || panel_alive menus; then panel off; else panel on; fi ;;
+    size)
+      [[ $# -le 2 ]] || die 'panel size [20..256]'
+      build build/panel-items
+      if [[ $# == 1 ]]; then
+        env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" size "$ROOT"
+      else
+        mkdir -p "$(dirname -- "$PANEL_CONFIG")"
+        env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" configure "$ROOT" "$PANEL_CONFIG" "$2" || die 'panel size must be an integer from 20 to 256'
+        if panel_alive host || panel_alive menus; then MAK4_MENU_CONFIG="$PANEL_CONFIG" panel on; fi
+        echo "PASS: panel size $2 points (saved in $PANEL_CONFIG)."
+      fi ;;
+    on)
+      build "${PANEL_TARGETS[@]}"
+      mkdir -p "$DOCK_STATE"; : >"$DOCK_STATE/applied" # `mak4 off` has something to restore
+      local pt='' pt_at; pt_at=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time')
+      pmark() { local t; t=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'); pt+=" $1 $(/usr/bin/perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000+0.5' "$pt_at" "$t") ms"; pt_at=$t; }
+      # A rebuilt executable does not change an existing process or injected image.
+      local old_menus old_host
+      panel_stop menus & old_menus=$!
+      panel_stop host & old_host=$!
+      wait "$old_menus" || die 'previous Global Menu watcher did not stop'
+      wait "$old_host" || die 'previous panel host did not stop'
+      panel_stop_legacy_previews
+      # Return owned views to their native parents before replacing the icon
+      # runtime, so off restoration never races a detached hosted component.
+      if [[ -f $PANEL_STATE/status.pids ]]; then
+        local previous_owner
+        for previous_owner in $(sort -u "$PANEL_STATE/status.pids"); do
+          if kill -0 "$previous_owner" 2>/dev/null; then
+            "${status_items[@]}" off --pid "$previous_owner" >>"$PANEL_STATE/status.log" 2>&1 || die 'status view restoration failed before reload'
+          fi
+        done
+        : > "$PANEL_STATE/status.pids"
+      fi
+      pmark stop
+      # The independent steps run together, so the panel step takes as long as the slowest:
+      # WindowServer's height, the tray (artwork, then hosting), and the Global Menu.
+      # WindowServer's own menu-bar height reaches the panel's lower edge (server-height.hpp):
+      # the drag limit, work area, full-screen reveal, notifications and Apple's own menus all
+      # follow it. A bottom panel reserves nothing.
+      local reserve; reserve=$(env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" reserve "$ROOT")
+      (
+        if [[ -n ${MAK4_MENUBAR_RC:-} ]]; then local i; for ((i = 0; i < 500; i++)); do [[ -s $MAK4_MENUBAR_RC ]] && break; sleep 0.01; done; fi
+        if [[ $reserve == 0 ]]; then menubar height-restore >/dev/null || true
+        else menubar "height $reserve $("$ROOT/build/panel-items" displays)" >/dev/null || echo 'WARNING: WindowServer menu-bar height unchanged; windows and notifications still clear only Apple'\''s bar.' >&2
+        fi
+      ) & local height_job=$!
+      # The tray: the theme's icons (already applied by `mak4 on`'s menubar-icons step, which
+      # sets MAK4_ICONS_APPLIED), then each status owner's views packed into the panel, all
+      # owners at once.
+      (
+        if [[ -n ${MAK4_ICONS_RC:-} ]]; then
+          local i; for ((i = 0; i < 500; i++)); do [[ -s $MAK4_ICONS_RC ]] && break; sleep 0.01; done
+          [[ $(cat "$MAK4_ICONS_RC" 2>/dev/null) == 0 ]] || menubar_icons on "${MENUBAR_ICONS[@]}" >/dev/null || exit 2
+        elif [[ -z ${MAK4_ICONS_APPLIED:-} ]]; then menubar_icons on "${MENUBAR_ICONS[@]}" >/dev/null || exit 2; fi
+        local owner jobs=()
+        for owner in $(panel_status_owners); do
+          ( if "${status_items[@]}" on --pid "$owner" >>"$PANEL_STATE/status.log" 2>&1; then echo "$owner" >>"$PANEL_STATE/status.pids"
+            else echo "ERROR: status items of pid $owner could not update (see $PANEL_STATE/status.log)" >&2; exit 1; fi ) & jobs+=($!)
+        done
+        local failed=0 job; for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || failed=1; done
+        exit $failed
+      ) & local tray_job=$!
+      # Mission Control: the panel fades with Apple's bar, driven by the Dock (dock/menubar-fade.hpp).
+      ( dock_run dock-background 1 fade-on "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || echo 'WARNING: the panel does not follow the Mission Control fade.' >&2 ) & local fade_job=$!
+      "${menus[@]}" on || { wait "$height_job" "$tray_job" 2>/dev/null; panel off; die 'Global Menu update failed'; }
+      pmark menus
+      local watcher_spawn host_spawn
+      panel_spawn menus "${menus[@]}" watch & watcher_spawn=$!
+      panel_spawn host env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" panel "$ROOT" & host_spawn=$!
+      wait "$watcher_spawn" || { wait "$host_spawn"; panel off; die 'Global Menu watcher failed'; }
+      wait "$host_spawn" || { panel off; die 'panel host failed'; }
+      pmark spawn
+      shasum -a 256 "$ROOT/build/panel-items" "$ROOT/build/menubar-bar.dylib" "$ROOT/build/menubar-status.dylib" "$ROOT/build/menubar-icons.dylib" >"$PANEL_STATE/builds"
+      wait "$fade_job" || true
+      wait "$height_job" || true
+      pmark height
+      if ! wait "$tray_job"; then panel off || true; die 'panel update incomplete; replacement retired'; fi
+      pmark tray
+      echo "panel phases:$pt"
+      echo "PASS: KDE panel on${PANEL_EXCLUDE:+ (excluded from injection: $PANEL_EXCLUDE)}." ;;
+    off)
+      local pid result=0 menu_stop host_stop
+      # Stop producers before restoring owners, so a watcher cannot re-enable them. Both stop at once.
+      panel_stop menus & menu_stop=$!
+      panel_stop host & host_stop=$!
+      wait "$menu_stop" || result=1
+      wait "$host_stop" || result=1
+      [[ $result == 0 ]] || return 1
+      panel_stop_legacy_previews
+      # Then every native owner is restored at the same time: status owners, app menus, height.
+      local jobs=() job
+      if [[ -f $PANEL_STATE/status.pids ]]; then
+        for pid in $(sort -u "$PANEL_STATE/status.pids"); do
+          if kill -0 "$pid" 2>/dev/null; then "${status_items[@]}" off --pid "$pid" >/dev/null 2>&1 & jobs+=($!); fi
+        done
+      fi
+      # Apple's height first, then the apps' own menus: a menu bar rebuilt while the panel's
+      # height is still published lays out for that height (seen in Alacritty).
+      ( menubar height-restore >/dev/null && "${menus[@]}" off >/dev/null 2>&1 ) & jobs+=($!)
+      # The fade follows the Dock runtime; a Dock without it has nothing to release.
+      ( dock_run dock-background 0 fade-off "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || true ) & jobs+=($!)
+      for job in "${jobs[@]}"; do wait "$job" || result=1; done
+      [[ $result != 0 ]] || rm -f "$PANEL_STATE/status.pids"
+      if [[ $result != 0 ]]; then
+        echo 'ERROR: panel processes stopped, but native runtime restoration failed.' >&2
+        return 1
+      fi
+      echo 'PASS: KDE panel off; Global Menu and status runtimes retired.' ;;
+    status)
+      local status=0
+      if panel_alive host; then "$ROOT/build/panel-items" status || status=1; else echo 'ERROR: panel host not running.'; status=1; fi
+      panel_alive menus && echo 'PASS: Global Menu watcher running.' || { echo 'ERROR: Global Menu watcher not running.'; status=1; }
+      [[ ! -f $PANEL_STATE/builds ]] || cat "$PANEL_STATE/builds"
+      return $status ;;
+    *) die 'panel takes on, off, status, toggle or size [20..256]' ;;
+  esac
+}
+
+# The public preview uses the current complete replacement, not the old task-only strip.
+panel_preview() {
+  local height=${1:-48} duration=${2:-0} preview_directory host_pid host_start
+  build build/panel-items
+  preview_directory=$(mktemp -d "${TMPDIR:-/tmp}/mak4-panel-preview.XXXXXXXX")
+  MAK4_PANEL_PREVIEW_DIRECTORY=$preview_directory
+  env "MAK4_MENU_CONFIG=$(panel_config)" "$ROOT/build/panel-items" configure "$ROOT" "$preview_directory/panel.json" "$height" || { rm -rf "$preview_directory"; die 'preview height must be 20..256'; }
+  export MAK4_MENU_CONFIG="$preview_directory/panel.json" MAK4_PANEL_FOREGROUND=1
+  trap 'preview_status=$?; panel off || preview_status=1; rm -rf "$MAK4_PANEL_PREVIEW_DIRECTORY"; exit "$preview_status"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM HUP
+  panel on
+  read -r host_pid host_start <"$PANEL_STATE/host.pid"
+  if [[ $duration != 0 ]]; then
+    panel_stop host
+    panel_spawn host env "MAK4_MENU_CONFIG=$MAK4_MENU_CONFIG" "$ROOT/build/panel-items" panel "$ROOT" "$duration"
+    read -r host_pid host_start <"$PANEL_STATE/host.pid"
+  fi
+  echo 'Current integrated panel preview; Ctrl-C restores native owners.'
+  wait "$host_pid"
 }
 
 # Oxygen status icons (src/menubar/icons.cpp). keyboard lives in TextInputMenuAgent,
@@ -259,46 +490,152 @@ folder_preview_watch() {
 # rebuild (or hash) a dylib another job is writing. On "on" the runtimes are loaded
 # before any feature runs: the Finder one (relaunching Finder if this one lacks it)
 # alongside the Dock ones; the menu bar (WindowServer) runs alongside all of it.
-RUNTIME_FEATURES=(dock-background dock-icon dock-trash folderpreview windowbuttons menubar menubar-icons)
+RUNTIME_FEATURES=(dock-background dock-icon dock-trash folderpreview windowbuttons menubar menubar-icons panel)
 run_all() {
   local verb=$1 tmp f status=0 finder=''
-  make -s -C "$ROOT" all >&2 || return 1
-  export MAK4_BUILT=1
-  tidy_state
+  local run_start; run_start=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time')
+  # Phase timings, printed after the feature lines: where a slow run spends its time.
+  local phases='' phase_at=$run_start
+  phase() { local t; t=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'); phases+=" $1 $(/usr/bin/perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000+0.5' "$phase_at" "$t") ms"; phase_at=$t; }
+  # Already off: nothing to restore, so nothing is contacted (no password, no runtimes).
+  if [[ $verb == off && ! -f $DOCK_STATE/applied ]] && ! panel_alive host && ! panel_alive menus; then
+    printf 'PASS  %-16s %s ms\n' already-off "$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", (time-$ARGV[0])*1000+0.5' "$run_start")"
+    return 0
+  fi
+  [[ $verb != on ]] || { mkdir -p "$DOCK_STATE"; : >"$DOCK_STATE/applied"; }
+  # One administrator password for the whole run, before any step needs it (src/cli.sh).
+  # "off" still stops the replacement without it; only the admin steps then fail.
+  elevate_once || [[ $verb == off ]] || return 1
+  phase password
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mak4-all.XXXXXXXX")
   trap "rm -rf '$tmp'" EXIT
-  # The menu bar needs admin. Ask once here, in the terminal, so the parallel job can use sudo.
-  if [[ $EUID -ne 0 && -z ${MAK4_SUDO:-} && -t 0 && -t 1 ]] && /usr/bin/sudo -v; then export MAK4_SUDO=1; fi
-  job() { local rc=0; "$0" "$1" "$verb" >"$tmp/$1" 2>&1 || rc=$?; echo $rc >"$tmp/$1.rc"; }
-  job menubar &
+  # Replacement teardown runs even if a later legacy build/admin step fails.
+  if [[ $verb == off ]]; then
+    local panel_result=0
+    panel off >"$tmp/panel" 2>&1 || panel_result=$?
+    echo "$panel_result" >"$tmp/panel.rc"
+    [[ $panel_result == 0 ]] || status=1
+    if [[ -f $DOCK_STATE/dock-services.loaded ]]; then
+      if ! dock_run dock-services 0 restore >>"$tmp/panel" 2>&1; then
+        echo 1 >"$tmp/panel.rc";status=1
+      fi
+    fi
+  fi
+  [[ $verb != off ]] || phase panel-off
+  if [[ -z ${MAK4_BUILT:-} ]]; then make -s -C "$ROOT" all "${PANEL_TARGETS[@]}" >&2 || return 1; fi
+  export MAK4_BUILT=1
+  tidy_state
+  phase build
+  # Each feature records how long it took, shown on its result line.
+  now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'; }
+  job() { local rc=0 start; start=$(now); "$0" "$1" "$verb" >"$tmp/$1" 2>&1 || rc=$?; echo $rc >"$tmp/$1.rc"; echo "$start $(now)" >"$tmp/$1.time"; }
+  # Apple's bar is being replaced, not themed: "on" takes any old Oxygen skin back off
+  # Apple's bar (the KDE panel draws its own). `mak4 menubar on` still applies it by hand.
+  if [[ $verb == on ]]; then (rc=0; "$0" menubar off >"$tmp/menubar" 2>&1 || rc=$?; echo $rc >"$tmp/menubar.rc") &
+  else job menubar &
+  fi
   if [[ $verb == on ]]; then
-    MAK4_RELAUNCH=1 dock_load "${FINDER_RUNTIMES[@]}" >"$tmp/finder-load" 2>&1 & finder=$!
+    (s=$(now); MAK4_RELAUNCH=1 dock_load "${FINDER_RUNTIMES[@]}" >"$tmp/finder-load" 2>&1; echo "$s $(now)" >"$tmp/finder-load.time") & finder=$!
+    local dock_start; dock_start=$(now)
     dock_load dock-background dock-tile >/dev/null 2>&1 || true # failures show in the features
+    echo "$dock_start $(now)" >"$tmp/dock-load.time"
     wait "$finder" || true
     export MAK4_NO_RELAUNCH=1
   fi
+  [[ $verb != on ]] || phase load
+  if [[ $verb == on ]]; then
+    for f in finder-load dock-load; do
+      [[ -f $tmp/$f.time ]] && phases+=" ($f $(/usr/bin/perl -lane 'printf "%d", ($F[1]-$F[0])*1000+0.5' "$tmp/$f.time") ms)"
+    done
+    # Why Finder was relaunched, if it was (dock_load reports it on stderr).
+    grep -h '^relaunch ' "$tmp/finder-load" 2>/dev/null | sed 's/^/      /' >"$tmp/relaunch-reason" || true
+  fi
   for f in dock-background dock-icon dock-trash folderpreview windowbuttons menubar-icons; do job "$f" & done
-  wait
+  if [[ $verb == on ]]; then
+    # The panel starts alongside the features. Only two of its parts depend on them, and they
+    # wait for those results: the tray for the icons step, the WindowServer height for the
+    # menu-bar step (one WindowServer request at a time).
+    export MAK4_ICONS_RC="$tmp/menubar-icons.rc" MAK4_MENUBAR_RC="$tmp/menubar.rc"
+  else
+    wait
+    phase features
+  fi
+  if [[ $verb != off ]]; then
+    local panel_result=0
+    local panel_start; panel_start=$(now)
+    panel "$verb" >"$tmp/panel" 2>&1 || panel_result=$?
+    echo "$panel_start $(now)" >"$tmp/panel.time"
+    echo "$panel_result" >"$tmp/panel.rc"
+  fi
+  [[ $verb == off ]] || phase panel
+  if [[ $verb == on ]]; then wait; phase features; fi
   [[ ! -s $tmp/finder-load ]] || { cat "$tmp/finder-load" "$tmp/folderpreview" >"$tmp/x"; mv "$tmp/x" "$tmp/folderpreview"; }
   if [[ -n ${MAK4_REPORT_DIR:-} ]]; then mkdir -p "$MAK4_REPORT_DIR"; cp "$tmp"/* "$MAK4_REPORT_DIR/"; fi
-  for f in "${RUNTIME_FEATURES[@]}"; do feature_line "$f" "$tmp/$f" "$(cat "$tmp/$f.rc" 2>/dev/null || echo 1)" || status=1; done
+  for f in "${RUNTIME_FEATURES[@]}"; do feature_line "$f" "$tmp/$f" "$(cat "$tmp/$f.rc" 2>/dev/null || echo 1)" "$tmp/$f.time" || status=1; done
+  printf '      %-16s%s\n' phases "$phases"
+  [[ ! -s $tmp/relaunch-reason ]] || cat "$tmp/relaunch-reason"
+  grep -h '^panel phases:' "$tmp/panel" 2>/dev/null | sed 's/^/      /' || true
+  [[ $verb != off || $status != 0 ]] || rm -f "$DOCK_STATE/applied"
+  printf '      %-16s %s ms\n' total "$(/usr/bin/perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000+0.5' "$run_start" "$(now)")"
   return $status
 }
-# feature_line NAME OUTPUT RC -> "PASS  name  summary" or "FAIL  name  first error".
+# feature_line NAME OUTPUT RC [TIMES] -> "PASS  name  summary (Ns)" or "FAIL  name  first error (Ns)".
 feature_line() {
-  local line
+  local line took=''
+  if [[ -n ${4:-} && -f $4 ]]; then took=" ($(/usr/bin/perl -lane 'printf "%d ms", ($F[1]-$F[0])*1000+0.5' "$4"))"; fi
   if [[ $3 == 0 ]] && grep -q 'PASS:' "$2" && ! grep -q 'ERROR:' "$2"; then
     line=$(grep -m1 'apps checked' "$2" || grep -m1 '^PASS:' "$2" || tail -1 "$2")
-    printf 'PASS  %-16s %s\n' "$1" "${line#PASS: }"; return 0
+    printf 'PASS  %-16s %s%s\n' "$1" "${line#PASS: }" "$took"; return 0
   fi
   line=$(grep -m1 -E 'ERROR|unavailable|failed|[Cc]ould not|not running|^mak4:' "$2" || tail -1 "$2")
-  printf 'FAIL  %-16s %s\n' "$1" "${line#ERROR: }"; return 1
+  printf 'FAIL  %-16s %s%s\n' "$1" "${line#ERROR: }" "$took"; return 1
 }
 
 # --- dispatch --------------------------------------------------------------
 feature=${1:-help}; shift || true
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+  case "$feature" in
+    panel|kde-dock) printf '%s\n' 'Usage: mak4 panel on|off|status|toggle' '       mak4 panel size [20..256]' '       mak4 panel test [SECONDS]'; exit;;
+    dock-services) printf '%s\n' 'Usage: mak4 dock-services snapshot|diff|status|off|probe-badge' '       mak4 dock-services test-label [TEXT]' '       mak4 dock-services test-daemon' 'Isolated compatibility tests; no native ownership handoff.'; exit;;
+    appicon|foldericon|folderpreview|theme) : ;;
+    *) usage; exit;;
+  esac
+fi
 case "$feature" in
   -h|--help|help|'') usage ;;
+  --version)
+    if [[ -f $ROOT/.build-receipt ]]; then
+      read -r build_id _ < <(LC_ALL=C shasum -a 256 "$ROOT/.build-receipt")
+      printf 'mak4 %s\n' "${build_id:0:12}"
+    else echo 'mak4 development checkout'; fi ;;
+  checklist) cat "$ROOT/PANEL_CHECKLIST.md" ;;
+  dock-services)
+    if [[ ${1:-} == test-daemon ]]; then
+      [[ $# -eq 1 ]] || die 'dock-services test-daemon takes no arguments'
+      build build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
+      exec "$ROOT/build/dock-daemon-contract" "$ROOT/build/mak4-dockd" "$ROOT/build/dock-client-probe" "$ROOT/build/dock-label-redirect.dylib"
+    fi
+    if [[ ${1:-} == test-label ]]; then
+      [[ $# -le 2 ]] || die 'dock-services test-label [TEXT]'
+      build build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract
+      exec "$ROOT/build/dock-label-contract" "$ROOT/build/dock-client-probe" "$ROOT/build/dock-label-redirect.dylib" "${2-mak4-contract-probe}"
+    fi
+    [[ $# -le 1 ]] || die 'dock-services takes one command'
+    case ${1:-status} in
+      snapshot|diff) dock_run dock-services 1 "$1" ;;
+      status) dock_run dock-services 0 verify ;;
+      off) dock_run dock-services 0 restore ;;
+      probe-badge) build build/dock-client-probe; exec "$ROOT/build/dock-client-probe" ;;
+      *) die 'dock-services takes snapshot, diff, status or off' ;;
+    esac ;;
+  build)
+    [[ $# == 0 ]] || die 'build takes no arguments'
+    source_root=$ROOT
+    prefix=/opt/homebrew
+    if [[ -f $ROOT/.source-root ]]; then IFS= read -r source_root <"$ROOT/.source-root"; fi
+    if [[ -f $ROOT/.installed ]]; then IFS= read -r prefix <"$ROOT/.installed"; fi
+    [[ -f $source_root/Makefile ]] || die "build checkout is unavailable: $source_root"
+    exec make -C "$source_root" install "PREFIX=$prefix" ;;
 
   dock-background)
     case "${1:-status}" in
@@ -323,6 +660,13 @@ case "$feature" in
   finder-tweaks) finder_tweaks "${1:-status}" ;;
 
   menubar) menubar "${1:-status}" ;;
+  panel|kde-dock)
+    if [[ ${1:-} == test ]]; then
+      [[ $# -le 2 ]] || die 'panel test [SECONDS]'
+      [[ ${2:-20} =~ ^[0-9]{1,4}$ ]] && (( 10#${2:-20} >= 1 && 10#${2:-20} <= 3600 )) || die 'test duration must be 1..3600 seconds'
+      build "${PANEL_TARGETS[@]}"
+      panel_preview "$(env "MAK4_MENU_CONFIG=$(panel_config)" "$ROOT/build/panel-items" size "$ROOT")" "${2:-20}"
+    else panel "${1:-status}" "${@:2}"; fi ;;
   menubar-titles)
     build build/menubar-titles build/menubar-titles.dylib assets/oxygen-tray/colors
     exec "$ROOT/build/menubar-titles" "$ROOT" "${1:-status}" "${@:2}" ;;
@@ -330,8 +674,8 @@ case "$feature" in
     build build/panel-items
     if [[ ${1:-list} == preview ]]; then
       [[ $# -le 3 ]] || die 'panel-items preview [HEIGHT] [SECONDS]'
-      build assets/oxygen-tasks/pieces.tsv assets/oxygen-panel/pieces.tsv
-      exec "$ROOT/build/panel-items" preview "$ROOT" "${@:2}"
+      panel_preview "${@:2}"
+      exit
     fi
     if [[ ${1:-list} == render ]]; then
       [[ $# -ge 2 && $# -le 3 ]] || die 'panel-items render OUTPUT [HEIGHT]'

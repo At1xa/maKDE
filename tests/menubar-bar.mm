@@ -12,26 +12,46 @@
 #include <string>
 using Call=const char *(*)(const char *,const char *);
 static unsigned actions,willSend,didSend;
+static __weak id actionSender;
 static NSMutableArray<NSString *> *opened;
+static NSMutableArray<NSString *> *closed;
 static void (^onOpen)(NSMenu *);
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
+struct CursorRestore {
+    CGPoint saved;
+    CursorRestore(){CGEventRef event=CGEventCreate(nullptr);saved=CGEventGetLocation(event);CFRelease(event);CGWarpMouseCursorPosition(CGPointMake(700,450));}
+    ~CursorRestore(){CGWarpMouseCursorPosition(saved);}
+};
 @interface BarAction : NSObject<NSMenuDelegate>
 @property NSMapTable<NSMenu *,NSTimer *> *watchdogs;
 - (void)invoke:(id)sender;
 @end
+static __weak BarAction *watchdogOwner;
 @implementation BarAction
-- (void)invoke:(id)sender{(void)sender;++actions;}
+- (void)invoke:(id)sender{actionSender=sender;++actions;}
 - (void)menuWillOpen:(NSMenu *)menu{
+    printf("  open %s mode=%s\n",menu.title.UTF8String,NSRunLoop.currentRunLoop.currentMode.UTF8String);
     [opened addObject:menu.title];
     // Fail-safe so a broken cancel path cannot hang the test.
     __weak NSMenu *weak=menu;
     if(!self.watchdogs)self.watchdogs=[NSMapTable weakToStrongObjectsMapTable];
     [[self.watchdogs objectForKey:menu] invalidate];
-    NSTimer *timer=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;[weak cancelTracking];}];
+    NSTimer *timer=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;printf("  watchdog %s\n",weak.title.UTF8String);[weak cancelTracking];}];
     [self.watchdogs setObject:timer forKey:menu];[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     if(onOpen)onOpen(menu);
 }
-- (void)menuDidClose:(NSMenu *)menu{[[self.watchdogs objectForKey:menu] invalidate];[self.watchdogs removeObjectForKey:menu];}
+- (void)menuDidClose:(NSMenu *)menu{[closed addObject:menu.title];printf("  close %s\n",menu.title.UTF8String);[[self.watchdogs objectForKey:menu] invalidate];[self.watchdogs removeObjectForKey:menu];}
+@end
+@interface LazyBarAction : BarAction
+@property NSMenu *expectedMenu;
+@property BOOL originalIdentities;
+@end
+@implementation LazyBarAction
+- (NSInteger)numberOfItemsInMenu:(NSMenu *)menu{self.originalIdentities=self.originalIdentities && menu==self.expectedMenu;return 2;}
+- (BOOL)menu:(NSMenu *)menu updateItem:(NSMenuItem *)item atIndex:(NSInteger)index shouldCancel:(BOOL)cancel{
+    (void)cancel;self.originalIdentities=self.originalIdentities && menu==self.expectedMenu && [menu itemAtIndex:index]==item;
+    item.title=index?@"Second lazy action":@"First lazy action";item.target=self;item.action=@selector(invoke:);return YES;
+}
 @end
 static void after(unsigned ms,dispatch_block_t block){
     NSTimer *timer=[NSTimer timerWithTimeInterval:ms/1000.0 repeats:NO block:^(NSTimer *ignored){(void)ignored;block();}];
@@ -40,7 +60,8 @@ static void after(unsigned ms,dispatch_block_t block){
 static void pump(){CFRunLoopRunInMode(kCFRunLoopDefaultMode,0,true);}
 static void pumpUntil(bool (^done)(void)){
     auto start=std::chrono::steady_clock::now();
-    while(!done() && std::chrono::steady_clock::now()-start<std::chrono::seconds(5))CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.02,true);
+    while(!done() && std::chrono::steady_clock::now()-start<std::chrono::seconds(5))
+        if(NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.02] inMode:NSDefaultRunLoopMode dequeue:YES])[NSApp sendEvent:event];
     require(done(),"timed out waiting for run loop work");
 }
 static double since(std::chrono::steady_clock::time_point start){return std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();}
@@ -51,7 +72,16 @@ static NSPanel *panel(){
 static NSUInteger panelCount(){NSUInteger count=0;for(NSWindow *window in NSApp.windows)if([window.identifier isEqual:@"mak4.menu-preview"])++count;return count;}
 // Plasma's content inset: min(spacingAtMinSize, fixed margin + smallSpacing), fixed 0 without assets.
 static CGFloat contentInset(int thickness,int fixedLeft=0){return (CGFloat)std::min(std::max(1,thickness-22)/2,fixedLeft+4);}
-static void invoke(NSView *view,NSUInteger index){((void(*)(id,SEL,NSUInteger))objc_msgSend)(view,sel_registerName("invoke:"),index);}
+static void invoke(NSView *view,NSUInteger index){
+    @try{((void(*)(id,SEL,NSUInteger))objc_msgSend)(view,sel_registerName("invoke:"),index);}
+    @finally{
+        // Native outside-click dismissal can finish tracking without sending
+        // menuDidClose to the submenu delegate. Never let an old watchdog cancel
+        // the next invocation of that same menu.
+        for(NSTimer *timer in watchdogOwner.watchdogs.objectEnumerator)[timer invalidate];
+        [watchdogOwner.watchdogs removeAllObjects];
+    }
+}
 static NSData *pixels(NSView *view,double scale){
     size_t width=ceil(view.bounds.size.width*scale),height=ceil(view.bounds.size.height*scale);
     CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
@@ -114,11 +144,14 @@ static Call load(const std::string &path){
 int main(int argc,char **argv){@autoreleasepool{try{
     setvbuf(stdout,nullptr,_IONBF,0);
     require(argc==2,"usage: menubar-bar-test DYLIB");[NSApplication sharedApplication];
+    CursorRestore cursor;
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     opened=[NSMutableArray new];
+    closed=[NSMutableArray new];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuWillSendActionNotification object:nil queue:nil usingBlock:^(NSNotification *){++willSend;}];
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidSendActionNotification object:nil queue:nil usingBlock:^(NSNotification *){++didSend;}];
     NSMenu *main=[NSMenu new];main.autoenablesItems=NO;BarAction *target=[BarAction new];
+    watchdogOwner=target;
     NSMenuItem *app=[main addItemWithTitle:@"Application" action:nil keyEquivalent:@""];
     app.submenu=[[NSMenu alloc] initWithTitle:@"Application"];app.submenu.delegate=target;
     for(NSString *title in @[@"About",@"Settings…",@"Quit"])[app.submenu addItemWithTitle:title action:nil keyEquivalent:@""];
@@ -182,6 +215,116 @@ int main(int argc,char **argv){@autoreleasepool{try{
     item.enabled=NO;invoke(view,1);
     require(actions==1 && didSend==1,"disabled menu action invoked");item.enabled=YES;
 
+    if(getenv("MAK4_MENU_TRACKING_ONLY")){
+        // Native event-loop regressions independent of foreground pixel capture.
+        NSArray *elements=view.accessibilityChildren;
+        for(unsigned round=0;round<4;++round){
+            [opened removeAllObjects];[closed removeAllObjects];
+            onOpen=^(NSMenu *opening){after(80,^{[opening cancelTrackingWithoutAnimation];});};
+            auto start=std::chrono::steady_clock::now();invoke(view,2);
+            require(opened.count==1 && closed.count==1 && since(start)<2,"repeated native menu cancellation did not finish");
+        }
+        [opened removeAllObjects];[closed removeAllObjects];__block bool stayed=false;
+        onOpen=^(NSMenu *opening){
+            after(80,^{
+                NSPoint p=[top convertPointFromScreen:NSMakePoint(700,450)];
+                [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                    windowNumber:top.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0] atStart:NO];
+            });
+            after(1200,^{stayed=closed.count==0;[opening cancelTrackingWithoutAnimation];});
+        };
+        invoke(view,2);require(stayed && closed.count==1,"pointer leave dismissed a root menu without a click");
+        [opened removeAllObjects];[closed removeAllObjects];
+        unsigned long pointerEvents=counter(call,"mouseEvents");
+        __block BOOL hoverChanged=NO;
+        onOpen=^(NSMenu *opening){
+            NSData *beforeHover=pixels(view,1);
+            after(80,^{
+                NSRect title=[elements[0] accessibilityFrame];
+                NSPoint local=[top convertPointFromScreen:NSMakePoint(NSMidX(title),NSMidY(title))];
+                [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:local modifierFlags:0
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:top.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0] atStart:NO];
+            });
+            after(140,^{hoverChanged=[[view valueForKey:@"hovered"] integerValue]==0 && ![beforeHover isEqual:pixels(view,1)];});
+            after(200,^{[opening cancelTrackingWithoutAnimation];});
+        };
+        invoke(view,2);
+        require(counter(call,"mouseEvents")>pointerEvents && [opened isEqual:@[@"Edit"]],"hover replaced the open popup");
+        require(hoverChanged,"hover did not highlight the adjacent global-menu title while keeping its popup closed");
+        [opened removeAllObjects];[closed removeAllObjects];
+        onOpen=^(NSMenu *opening){
+            if([opening.title isEqual:@"Edit"])after(80,^{[elements[0] accessibilityPerformPress];});
+            else after(80,^{[opening cancelTrackingWithoutAnimation];});
+        };
+        invoke(view,2);pumpUntil(^bool{return opened.count==2 && closed.count==2;});
+        require([opened isEqual:@[@"Edit",@"Application"]],"root menu switching changed the order");
+        [opened removeAllObjects];[closed removeAllObjects];
+        unsigned long keys=counter(call,"keyEvents");
+        onOpen=^(NSMenu *opening){
+            if([opening.title isEqual:@"Edit"])after(80,^{
+                [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                    windowNumber:0 context:nil characters:@"\uf703" charactersIgnoringModifiers:@"\uf703" isARepeat:NO keyCode:124] atStart:NO];
+            });
+            else after(80,^{[opening cancelTrackingWithoutAnimation];});
+        };
+        invoke(view,2);pumpUntil(^bool{return opened.count==2 && closed.count==2;});
+        require(counter(call,"keyEvents")>keys && [opened isEqual:@[@"Edit",@"Application"]],"native keyboard root switch failed");
+        [opened removeAllObjects];[closed removeAllObjects];
+        onOpen=^(NSMenu *){after(80,^{
+            [NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:0 context:nil characters:@"\033" charactersIgnoringModifiers:@"\033" isARepeat:NO keyCode:53] atStart:NO];
+        });};
+        auto escapeStart=std::chrono::steady_clock::now();invoke(view,2);
+        require(closed.count==1 && since(escapeStart)<2,"Escape did not promptly dismiss the native popup");
+        NSPanel *outside=[[NSPanel alloc] initWithContentRect:NSMakeRect(600,350,200,200) styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        outside.releasedWhenClosed=NO;outside.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
+        [outside orderFrontRegardless];
+        for(bool repeatedTitle:{false,true}){
+            printf("  click case: %s\n",repeatedTitle?"open title":"outside window");
+            [opened removeAllObjects];[closed removeAllObjects];
+            onOpen=^(NSMenu *opening){
+                if(opened.count>1){after(80,^{[opening cancelTrackingWithoutAnimation];});return;}
+                after(80,^{
+                    printf("  posting click %s\n",repeatedTitle?"title":"outside");
+                    NSRect title=[elements[2] accessibilityFrame];
+                    NSPoint point=repeatedTitle?NSMakePoint(NSMidX(title),NSMidY(title)):NSMakePoint(700,450);
+                    CGWarpMouseCursorPosition(CGPointMake(point.x,NSMaxY(NSScreen.screens.firstObject.frame)-point.y));
+                    NSPoint local=[top convertPointFromScreen:point];
+                    for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp})
+                        [NSApp postEvent:[NSEvent mouseEventWithType:type location:repeatedTitle?local:[outside convertPointFromScreen:point] modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                            windowNumber:repeatedTitle?top.windowNumber:outside.windowNumber context:nil eventNumber:812 clickCount:1 pressure:1] atStart:NO];
+                });
+            };
+            auto clickStart=std::chrono::steady_clock::now();invoke(view,2);
+            printf("  after click: closed=%lu selected=%d popup=%s\n",(unsigned long)closed.count,[elements[2] isAccessibilitySelected],NSStringFromRect(popupFrame()).UTF8String);
+            pumpUntil(^bool{return closed.count>=1 && NSIsEmptyRect(popupFrame()) && ![elements[2] isAccessibilitySelected];});
+            while(NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES])[NSApp sendEvent:event];
+            require(opened.count==1 && NSIsEmptyRect(popupFrame()) && ![elements[2] isAccessibilitySelected] && since(clickStart)<2,repeatedTitle?"clicking the open title reopened or retained its popup":"outside click did not dismiss its popup");
+        }
+        [outside close];
+        NSMenuItem *originalAction=[edit.submenu itemAtIndex:0];originalAction.target=target;originalAction.action=@selector(invoke:);
+        unsigned beforeActions=actions,beforeWill=willSend,beforeDid=didSend;
+        onOpen=^(NSMenu *opening){
+            require(opening==edit.submenu,"delegate received a copied menu instead of the original");
+            after(80,^{[NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil characters:@"\uf701" charactersIgnoringModifiers:@"\uf701" isARepeat:NO keyCode:125] atStart:NO];});
+            after(160,^{[NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36] atStart:NO];});
+        };
+        invoke(view,2);
+        printf("  popup action: actions=%u notifications=%u/%u originalSender=%d\n",actions-beforeActions,willSend-beforeWill,didSend-beforeDid,actionSender==originalAction);
+        require(actions==beforeActions+1 && actionSender==originalAction,"popup action lost the original menu item identity");
+        require(willSend==beforeWill+1 && didSend==beforeDid+1,"popup action duplicated native action notifications");
+        LazyBarAction *lazy=[LazyBarAction new];lazy.expectedMenu=edit.submenu;lazy.originalIdentities=YES;
+        [edit.submenu removeAllItems];edit.submenu.delegate=lazy;edit.submenu.autoenablesItems=NO;watchdogOwner=lazy;
+        beforeActions=actions;beforeWill=willSend;beforeDid=didSend;
+        invoke(view,2);
+        require(lazy.originalIdentities && edit.submenu.numberOfItems==2,"lazy delegate lost original menu/item identity");
+        require(actions==beforeActions+1 && actionSender==[edit.submenu itemAtIndex:0],"lazy popup action did not reach its original item");
+        require(willSend==beforeWill+1 && didSend==beforeDid+1,"lazy popup duplicated action notifications");
+        edit.submenu.delegate=target;watchdogOwner=target;
+        onOpen=nil;call("restore","");
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        puts("PASS: native repeat cancellation, pointer-leave persistence, AX/keyboard switching and Escape; pixel validation excluded");return 0;
+    }
     // Popup anchoring: top bar drops the menu below it, bottom bar lifts it above.
     NSRect menu=measure(view,0);
     printf("top: bar minY=%.1f menu maxY=%.1f x=%.1f/%.1f\n",NSMinY(top.frame),NSMaxY(menu),NSMinX(menu),NSMinX(top.frame)+contentInset(40));
@@ -234,14 +377,30 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require([opened isEqual:@[@"Edit"]],"superseded AXPress still opened");
     item.enabled=NO;require(![elements[1] accessibilityPerformPress],"AXPress accepted for a disabled item");item.enabled=YES;
 
+    // Leaving an open popup without a press must not dismiss it.
+    __block bool stayedOpen=false,observedLeave=false;
+    CGEventRef cursorEvent=CGEventCreate(nullptr);CGPoint savedCursor=CGEventGetLocation(cursorEvent);CFRelease(cursorEvent);
+    onOpen=^(NSMenu *opening){
+        after(80,^{
+            NSPoint point=NSMakePoint(500,100);
+            CGWarpMouseCursorPosition(CGPointMake(point.x,NSMaxY(NSScreen.screens.firstObject.frame)-point.y));
+            [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:[top convertPointFromScreen:point] modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:top.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0] atStart:NO];
+        });
+        after(350,^{stayedOpen=!NSIsEmptyRect(popupFrame());observedLeave=true;[opening cancelTracking];});
+    };
+    invoke(view,2);pumpUntil(^bool{return observedLeave;});onOpen=nil;
+    CGWarpMouseCursorPosition(savedCursor);
+    require(stayedOpen,"moving outside the popup dismissed it without a click");
+
     // A press on another item while a menu tracks switches menus in order.
     [opened removeAllObjects];
     onOpen=^(NSMenu *opening){
-        if([opening.title isEqual:@"Edit"])after(150,^{[elements[0] accessibilityPerformPress];});
+        if([opening.title isEqual:@"Edit"])after(150,^{printf("  request Application\n");[elements[0] accessibilityPerformPress];});
         else after(150,^{[opening cancelTracking];});
     };
-    start=std::chrono::steady_clock::now();invoke(view,2);onOpen=nil;
+    start=std::chrono::steady_clock::now();invoke(view,2);pumpUntil(^bool{return opened.count>=2;});onOpen=nil;
     require([opened isEqual:@[@"Edit",@"Application"]],"menu switch order wrong");
+    printf("menu switch: %.3f s, actions=%u\n",since(start),actions);
     require(since(start)<2 && actions==1,"menu switch hung or fired an action");
 
     // Actual keyboard events travel through the native tracker, not a direct test selector.
@@ -252,7 +411,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
         });
         else after(80,^{[opening cancelTrackingWithoutAnimation];});
     };
-    invoke(view,2);onOpen=nil;
+    invoke(view,2);pumpUntil(^bool{return opened.count>=2;});onOpen=nil;
     require(counter(call,"keyEvents")>nativeKeys,"native keyboard hook was not used");
     require([opened isEqual:@[@"Edit",@"Application"]],"native Right did not wrap to the next root menu");
 
@@ -263,11 +422,11 @@ int main(int argc,char **argv){@autoreleasepool{try{
             NSPoint local=[top convertPointFromScreen:NSMakePoint(NSMidX(target),NSMidY(target))];
             [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:local modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:top.windowNumber context:nil eventNumber:1 clickCount:0 pressure:0] atStart:NO];
         });
-        else after(80,^{[opening cancelTrackingWithoutAnimation];});
+        after(200,^{[opening cancelTrackingWithoutAnimation];});
     };
     invoke(view,2);onOpen=nil;
     require(counter(call,"mouseEvents")>nativeMouse,"native mouse hook was not used");
-    require([opened isEqual:@[@"Edit",@"Application"]],"native pointer event did not switch root menus");
+    require([opened isEqual:@[@"Edit"]],"pointer movement replaced the open root popup");
 
     // Existing submenu tracking/cancel and model changes.
     NSMenu *submenu=[[NSMenu alloc] initWithTitle:@"File"];

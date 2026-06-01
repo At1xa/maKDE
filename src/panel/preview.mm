@@ -3,6 +3,8 @@
 #include "row-geometry.hpp"
 #include "../menubar/panel-image.hpp"
 #include "../menubar/panel-geometry.hpp"
+#include "../menubar/surface-config.hpp"
+#include "../menubar/space-windows.hpp"
 #include "../dock/frame.hpp"
 #include <csignal>
 
@@ -10,12 +12,14 @@
  MAK4DockItems *_model;
  MAK4TaskApplet *_tasks;
  std::string _assets;
+ NSString *_defaultPanelAssets,*_defaultTaskAssets;
  kdePanel::Insets _margins;
  panelClock::Renderer _clock;
  NSImage *_background;
  NSString *_lastImageError;
  NSSize _backgroundSize;
- CGFloat _backgroundScale,_clockEnd;
+ NSRect _backgroundRect;
+ CGFloat _backgroundScale,_clockEnd,_menuStart;
  NSAccessibilityElement *_clockElement;
  id _subscription;
  NSMutableArray *_observers;
@@ -25,16 +29,22 @@
 }
 - (instancetype)initWithRoot:(NSString *)root model:(MAK4DockItems *)model {
  if((self=[super initWithFrame:NSMakeRect(0,0,800,24)])){
-  _model=model;_assets=[root stringByAppendingPathComponent:@"assets/oxygen-panel"].UTF8String;
+  _model=model;_defaultPanelAssets=[root stringByAppendingPathComponent:@"assets/oxygen-panel"];
+  _defaultTaskAssets=[root stringByAppendingPathComponent:@"assets/oxygen-tasks"];
+  _assets=_defaultPanelAssets.UTF8String;
   std::string error;double fixed[4];need(menuPanel::margins(_assets,"top",fixed,error),error);
   _margins={(int)std::lround(fixed[0]),(int)std::lround(fixed[1]),(int)std::lround(fixed[2]),(int)std::lround(fixed[3])};
   _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/oxygen-tasks"] model:model];
+  _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/oxygen-tray/colors"];
   _tasks.finderIcon=[[NSImage alloc] initWithContentsOfFile:[root stringByAppendingPathComponent:@"assets/oxygen/apps/kde/256.png"]];
   _tasks.activationFailed=^(NSError *error){fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);};
   [self addSubview:_tasks];
   _tasks.items=model.items;
-  _clockElement=[NSAccessibilityElement accessibilityElementWithRole:NSAccessibilityStaticTextRole frame:NSZeroRect label:@"Clock" parent:self];
-  _clock.enabled=true;_clock.font=[NSFont menuBarFontOfSize:14];_clock.foreground=NSColor.whiteColor;
+  NSAccessibilityElement *clock=[NSAccessibilityElement new];clock.accessibilityRole=NSAccessibilityStaticTextRole;
+  clock.accessibilityLabel=@"Clock";clock.accessibilityParent=self;
+  _clockElement=clock;
+  _clock.enabled=true;_clock.setFont((__bridge CTFontRef)[NSFont menuBarFontOfSize:14]);_clock.setForeground(NSColor.whiteColor.CGColor);
+  _drawsChrome=YES;_drawsBackground=YES;
   self.accessibilityRole=NSAccessibilityGroupRole;self.accessibilityLabel=@"Oxygen panel preview";
  }
  return self;
@@ -42,57 +52,108 @@
 - (MAK4TaskApplet *)taskApplet{return _tasks;}
 - (void)setRenderingScale:(CGFloat)scale{NSParameterAssert(scale==0 || scale==1 || scale==2);if(_renderingScale==scale)return;_renderingScale=scale;_tasks.renderingScale=scale;self.needsLayout=YES;}
 - (BOOL)contentFits{return _contentFits;}
+- (NSArray *)accessibilityChildren {
+ if(menuSpaces::target(self.window).space && !self.window.onActiveSpace)return @[];
+ return [super accessibilityChildren];
+}
+- (CGFloat)menuStart{return _menuStart;}
+- (NSRect)tasksFrame{return _tasks.hidden?NSZeroRect:_tasks.frame;}
+- (void)setDrawsChrome:(BOOL)value{_drawsChrome=value;self.drawsBackground=value;[self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;}
+- (void)setDrawsBackground:(BOOL)value{if(_drawsBackground==value)return;_drawsBackground=value;_background=nil;self.needsLayout=YES;self.needsDisplay=YES;}
+- (void)setSurfaceConfiguration:(NSDictionary *)value{
+ if([_surfaceConfiguration isEqual:value])return;
+ NSString *panel=value[@"panelAssets"] ?: _defaultPanelAssets;
+ std::string error;double fixed[4];
+ need(menuPanel::margins(panel.UTF8String,[value[@"location"] isEqual:@"bottom"]?"bottom":"top",fixed,error),error);
+ _tasks.assetsDirectory=value[@"taskAssets"] ?: _defaultTaskAssets;
+ _assets=panel.UTF8String;
+ _margins={(int)std::lround(fixed[0]),(int)std::lround(fixed[1]),(int)std::lround(fixed[2]),(int)std::lround(fixed[3])};
+ _surfaceConfiguration=[value copy];_background=nil;self.needsLayout=YES;self.needsDisplay=YES;
+}
+- (void)setMenuEnd:(CGFloat)value{if(_menuEnd==value)return;_menuEnd=value;self.needsLayout=YES;}
+- (void)setStatusStart:(CGFloat)value{if(_statusStart==value)return;_statusStart=value;self.needsLayout=YES;}
+- (void)setStatusWidth:(CGFloat)value{if(_statusWidth==value)return;_statusWidth=value;self.needsLayout=YES;}
+// Row widths in content coordinates. Measured menu/status edges become slots so
+// the shared allocator never places tasks under another owner's applets.
+- (panelRow::Widths)widths:(const kdePanel::Geometry &)geometry {
+ double width=NSWidth(self.bounds),left=geometry.content.left,right=width-geometry.content.right;
+ panelRow::Widths w;w.tasks=_tasks.intrinsicContentSize.width;
+ if(_drawsChrome)w.clock=_clock.content.width;
+ if(_menuEnd>left)w.menu=_menuEnd-left;
+ if(_statusWidth>0)w.status=_statusWidth;
+ else if(_statusStart>0 && _statusStart<right)w.status=right-_statusStart;
+ return w;
+}
 - (void)setFrameSize:(NSSize)size {[super setFrameSize:size];self.needsLayout=YES;}
 - (void)viewDidChangeBackingProperties {[super viewDidChangeBackingProperties];self.needsLayout=YES;}
 - (kdePanel::Geometry)updateMetrics {
  double width=NSWidth(self.bounds),height=NSHeight(self.bounds);
- kdePanel::Config config;config.thickness=(int)std::lround(height);
+ kdePanel::Config config=menuSurface::panelConfig(_surfaceConfiguration ?: @{});
+ config.thickness=(int)std::lround(height)-(config.floating?2*kdePanel::floatingGap:0);
  auto geometry=kdePanel::layout(config,{0,0,(int)std::lround(width),std::max(900,(int)height*2)},0,_margins);
  double contentHeight=height-geometry.content.top-geometry.content.bottom;
  if(_clock.contentHeight!=contentHeight){_clock.contentHeight=contentHeight;_clock.contentBottom=geometry.content.bottom;_clock.build();}
- NSSize size=_tasks.frame.size;size.height=contentHeight;
+ // Task Manager declares Plasmoid.CanFillArea (main.qml:51): containment
+ // getMargins() returns zero across the panel for this applet. Its task frame
+ // and mouse targets reach both panel edges, including Oxygen's bottom glow.
+ _tasks.launcherInset=geometry.content.top-geometry.frame.y; // min(spacingAtMinSize, fixed top)
+ NSSize size=_tasks.frame.size;size.height=geometry.frame.h;
  if(!NSEqualSizes(size,_tasks.frame.size))[_tasks setFrameSize:size];
  return geometry;
 }
 - (NSSize)intrinsicContentSize {
  auto geometry=[self updateMetrics];
- auto slots=panelRow::layout(1e9,{0,_tasks.intrinsicContentSize.width,0,_clock.content.width});
+ auto slots=panelRow::layout(1e9,[self widths:geometry]);
  return NSMakeSize(ceil(slots.required)+geometry.content.left+geometry.content.right,NSHeight(self.bounds));
 }
 - (void)layout {
  [super layout];double width=NSWidth(self.bounds),height=NSHeight(self.bounds);if(width<=0 || height<20)return;
  auto geometry=[self updateMetrics];double contentHeight=_clock.contentHeight;
  double available=width-geometry.content.left-geometry.content.right;
- auto slots=panelRow::layout(available,{0,_tasks.intrinsicContentSize.width,0,_clock.content.width});
+ auto requested=[self widths:geometry];
+ auto slots=panelRow::layout(available,requested);
+ if(!slots.fits && requested.tasks>0){
+  auto fixed=requested;fixed.tasks=0;
+  double room=available-panelRow::layout(1e9,fixed).required;
+  if(fixed.menu>0 || fixed.status>0 || fixed.clock>0)room-=4;
+  if(room>=_tasks.minimumContentWidth){requested.tasks=std::min(requested.tasks,room);slots=panelRow::layout(available,requested);}
+ }
  if(_contentFits && !slots.fits)fputs("Panel tasks no longer fit; controls are withheld until enough width is available.\n",stderr);
- _contentFits=slots.fits;_clockFits=panelRow::layout(available,{0,0,0,_clock.content.width}).fits;
+ _contentFits=slots.fits;_clockFits=_drawsChrome && panelRow::layout(available,{0,0,0,_clock.content.width}).fits;
  // The shared allocator rejects overflow; the test host never overlaps applets.
  _tasks.hidden=!_contentFits;
  if(_contentFits){
-  NSRect frame=NSMakeRect(geometry.content.left+slots.tasks.x,geometry.content.bottom,slots.tasks.width,contentHeight);
+  NSRect frame=NSMakeRect(geometry.content.left+slots.tasks.x,height-geometry.frame.y-geometry.frame.h,slots.tasks.width,geometry.frame.h);
   if(!NSEqualRects(frame,_tasks.frame))_tasks.frame=frame;
  }
  _clockEnd=geometry.content.right;
- _clockElement.accessibilityValue=[NSString stringWithFormat:@"%@ %@",_clock.dateText ?: @"",_clock.timeText ?: @""];
+ CGFloat menuStart=geometry.content.left+(slots.fits?slots.menu.x:0);
+ if(_menuStart!=menuStart){_menuStart=menuStart;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
+ _backgroundRect=NSMakeRect(geometry.frame.x,height-geometry.frame.y-geometry.frame.h,geometry.frame.w,geometry.frame.h);
+ // Row allocator: the clock is the trailing slot; status sits 4 pt (smallSpacing) left of it.
+ CGFloat trayRight=width-geometry.content.right-(_clockFits?_clock.content.width+4:0);
+ if(trayRight!=_trayRight){_trayRight=trayRight;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
+ _clockElement.accessibilityValue=[NSString stringWithFormat:@"%@ %@",(__bridge NSString *)_clock.dateText ?: @"",(__bridge NSString *)_clock.timeText ?: @""];
  _clockElement.accessibilityFrameInParentSpace=NSMakeRect(width-_clockEnd-_clock.content.width,geometry.content.bottom,_clock.content.width,contentHeight);
  CGFloat scale=self.renderingScale ?: self.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
  if(scale!=1 && scale!=2)scale=2;
- if(!_background || !NSEqualSizes(_backgroundSize,self.bounds.size) || _backgroundScale!=scale){
-  std::string error;CGImageRef image=menuPanel::image(_assets,"top",geometry.borders,width,height,scale,error);
+ if(_drawsBackground && (!_background || !NSEqualSizes(_backgroundSize,self.bounds.size) || _backgroundScale!=scale)){
+  std::string error;CGImageRef image=menuPanel::image(_assets,"top",geometry.borders,geometry.frame.w,geometry.frame.h,scale,error);
   if(!image){
    NSString *message=[NSString stringWithUTF8String:error.c_str()];
    if(![_lastImageError isEqual:message])fprintf(stderr,"Panel artwork: %s\n",error.c_str());
    _lastImageError=message;_background=nil;_tasks.hidden=YES;_contentFits=NO;_clockFits=NO;self.accessibilityChildren=@[];self.needsDisplay=YES;return;
   }
   _lastImageError=nil;
-  _background=[[NSImage alloc] initWithCGImage:image size:self.bounds.size];CGImageRelease(image);
+  _background=[[NSImage alloc] initWithCGImage:image size:_backgroundRect.size];CGImageRelease(image);
   _backgroundSize=self.bounds.size;_backgroundScale=scale;
  }
  NSMutableArray *children=[NSMutableArray new];if(_contentFits)[children addObject:_tasks];if(_clockFits)[children addObject:_clockElement];self.accessibilityChildren=children;
  self.needsDisplay=YES;
 }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
 - (void)drawRect:(NSRect)dirty {
- [_background drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
+ [_background drawInRect:_backgroundRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
  if(_clockFits)_clock.draw(NSGraphicsContext.currentContext.CGContext,self.bounds,dirty,_clockEnd);
 }
 - (void)scheduleMinute {
@@ -127,27 +188,9 @@
 }
 @end
 
-int runPanelPreview(NSString *root,int height,double duration){
- need(height>=20 && height<=256,"Preview height must be 20..256 points");
- [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
- NSScreen *screen=NSScreen.mainScreen;need(screen!=nil,"No display available");
- NSRect visible=screen.visibleFrame;
- MAK4DockItems *model=[MAK4DockItems new];
- MAK4PanelPreview *view=[[MAK4PanelPreview alloc] initWithRoot:root model:model];
- NSRect frame=NSMakeRect(NSMinX(visible),NSMaxY(visible)-height,NSWidth(visible),height);
- NSPanel *window=[[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
- window.releasedWhenClosed=NO;window.hidesOnDeactivate=NO;window.opaque=NO;window.backgroundColor=NSColor.clearColor;window.hasShadow=NO;
- window.level=NSFloatingWindowLevel;window.collectionBehavior=NSWindowCollectionBehaviorMoveToActiveSpace|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorIgnoresCycle;
- window.contentView=view;[view start];[view layoutSubtreeIfNeeded];
- if(!view.contentFits){[view stop];[window close];fputs("Panel tasks do not fit this display at the requested height. Try a smaller height.\n",stderr);return 1;}
- // Changes in display configuration reposition this temporary strip below the
- // native menu bar. No screen reservation or system preference is changed.
- NSNumber *display=screen.deviceDescription[@"NSScreenNumber"];
- id observer=[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
-  NSScreen *target=nil;for(NSScreen *candidate in NSScreen.screens)if([candidate.deviceDescription[@"NSScreenNumber"] isEqual:display]){target=candidate;break;}
-  target=target ?: NSScreen.mainScreen;if(!target)return;
-  NSRect area=target.visibleFrame;[window setFrame:NSMakeRect(NSMinX(area),NSMaxY(area)-height,NSWidth(area),height) display:YES];view.needsLayout=YES;
- }];
+// Runs AppKit until SIGINT/SIGTERM/SIGHUP or the optional one-shot expiry. AppKit
+// owns input and idles between events; there is no periodic exit/model polling.
+void runUntilStopped(double duration){
  auto oldInt=signal(SIGINT,SIG_IGN),oldTerm=signal(SIGTERM,SIG_IGN),oldHup=signal(SIGHUP,SIG_IGN);
  auto stop=^{
   [NSApp stop:nil];
@@ -162,13 +205,36 @@ int runPanelPreview(NSString *root,int height,double duration){
  dispatch_resume(interrupt);dispatch_resume(terminate);
  NSTimer *expiry=nil;
  if(duration>0){expiry=[NSTimer timerWithTimeInterval:duration repeats:NO block:^(NSTimer *){stop();}];[NSRunLoop.mainRunLoop addTimer:expiry forMode:NSRunLoopCommonModes];}
- [window orderFrontRegardless];
- fputs("Oxygen task/clock preview is running below the native menu bar.\nClick an app to open/reopen; Command-click a file target to reveal it in Finder.\nStop with Ctrl-C in this terminal. Native Dock/menu/status services remain active.\n",stderr);
- // AppKit owns input and idles between events. Signals and the optional one-shot
- // expiry wake the same loop; there is no periodic exit/model polling.
  [NSApp run];
  [expiry invalidate];dispatch_source_cancel(interrupt);dispatch_source_cancel(terminate);dispatch_source_cancel(hangup);
+ signal(SIGINT,oldInt);signal(SIGTERM,oldTerm);signal(SIGHUP,oldHup);
+}
+
+int runPanelPreview(NSString *root,int height,double duration){
+ need(height>=20 && height<=256,"Preview height must be 20..256 points");
+ [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited]; // never takes launch activation; panels still get first mouse
+ NSScreen *screen=NSScreen.mainScreen;need(screen!=nil,"No display available");
+ NSRect visible=screen.visibleFrame;
+ MAK4DockItems *model=[MAK4DockItems new];
+ MAK4PanelPreview *view=[[MAK4PanelPreview alloc] initWithRoot:root model:model];
+ NSRect frame=NSMakeRect(NSMinX(visible),NSMaxY(visible)-height,NSWidth(visible),height);
+ NSPanel *window=[[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+ window.releasedWhenClosed=NO;window.hidesOnDeactivate=NO;window.opaque=NO;window.backgroundColor=NSColor.clearColor;window.hasShadow=NO;
+ window.level=NSFloatingWindowLevel;window.collectionBehavior=NSWindowCollectionBehaviorMoveToActiveSpace|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
+ window.contentView=view;[view start];[view layoutSubtreeIfNeeded];
+ if(!view.contentFits){[view stop];[window close];fputs("Panel tasks do not fit this display at the requested height. Try a smaller height.\n",stderr);return 1;}
+ // Changes in display configuration reposition this temporary strip below the
+ // native menu bar. No screen reservation or system preference is changed.
+ NSNumber *display=screen.deviceDescription[@"NSScreenNumber"];
+ id observer=[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
+  NSScreen *target=nil;for(NSScreen *candidate in NSScreen.screens)if([candidate.deviceDescription[@"NSScreenNumber"] isEqual:display]){target=candidate;break;}
+  target=target ?: NSScreen.mainScreen;if(!target)return;
+  NSRect area=target.visibleFrame;[window setFrame:NSMakeRect(NSMinX(area),NSMaxY(area)-height,NSWidth(area),height) display:YES];view.needsLayout=YES;
+ }];
+ [window orderFrontRegardless];
+ fputs("Oxygen task/clock preview is running below the native menu bar.\nClick an app to open/reopen; Command-click a file target to reveal it in Finder.\nStop with Ctrl-C in this terminal. Native Dock/menu/status services remain active.\n",stderr);
+ runUntilStopped(duration);
  [NSNotificationCenter.defaultCenter removeObserver:observer];
  [view stop];[window orderOut:nil];[window close];
- signal(SIGINT,oldInt);signal(SIGTERM,oldTerm);signal(SIGHUP,oldHup);menuPanel::clear();return 0;
+ menuPanel::clear();return 0;
 }

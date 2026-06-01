@@ -1,17 +1,36 @@
 #pragma once
 #include "../dock/frame.hpp"
 #include <tuple>
+#include <cmath>
+#include <ImageIO/ImageIO.h>
+#include "icon-highlight.hpp"
 namespace oxygenTask {
+// kirigami primitives/shaders/icon.frag highlight (Icon.active, Task.qml binds
+// it to task.highlighted with Icon's 0.7 amount): on premultiplied RGB,
+// rgb = pow(rgb, 1/(2*max(0.25,amount*a)+0.5)). Zero amount is the identity.
+// Like the shader, results are not clamped to alpha (additive over-brightening).
+using kirigamiIcon::highlight;
 enum class State { Launcher,Normal,Focus,Minimized,Attention };
 // Task.qml and code/tools.js (Plasma 6.4.6): prefer directional state/hover
 // prefixes, fall back to generic prefixes, then the non-hovered state.
 class Theme {
  oxygenPanel::Assets assets;
+ std::string directory;
+ // Whole frames pre-rendered by tasks-export --frames with KSvg's own algorithm
+ // (vector elements at their section sizes); integral task sizes only.
+ CGImageRef exact(const std::string &prefix,double w,double h,double scale)const{
+  if(w!=std::round(w) || h!=std::round(h))return nullptr;
+  char name[512];snprintf(name,sizeof name,"%s/frames/%s-%gx%g@%g.png",directory.c_str(),prefix.c_str(),w,h,scale);
+  CFURLRef url=CFURLCreateFromFileSystemRepresentation(nullptr,(const UInt8 *)name,strlen(name),false);
+  CGImageSourceRef source=url?CGImageSourceCreateWithURL(url,nullptr):nullptr;if(url)CFRelease(url);
+  CGImageRef image=source?CGImageSourceCreateImageAtIndex(source,0,nullptr):nullptr;if(source)CFRelease(source);
+  return image;
+ }
  using Key=std::tuple<std::string,double,double,double>;
  std::map<Key,CGImageRef> images;
  bool exists(const std::string &p)const{return assets.find(p+"-center");}
 public:
- explicit Theme(const std::string &directory):assets(directory){}
+ explicit Theme(const std::string &directory):assets(directory),directory(directory){}
  ~Theme(){clear();}
  Theme(const Theme&)=delete;Theme&operator=(const Theme&)=delete;
  std::string prefix(bool top,State state,bool hover)const{
@@ -32,7 +51,8 @@ public:
   auto p=prefix(top,state,hover);if(p.empty())return nullptr;
   Key key{p,w,h,scale};auto found=images.find(key);
   if(found!=images.end())return CGImageRetain(found->second);
-  auto rendered=oxygenPanel::renderFrame(assets,p,w,h,scale);
+  auto rendered=exact(p,w,h,scale);
+  if(!rendered)rendered=oxygenPanel::renderFrame(assets,p,w,h,scale);
   if(images.size()>=32)clear();images[key]=rendered;return CGImageRetain(rendered);
  }
  void clear(){for(auto &entry:images)CGImageRelease(entry.second);images.clear();}

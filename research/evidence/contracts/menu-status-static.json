@@ -1,0 +1,33 @@
+{
+  "date": "2026-10-18",
+  "method": "Read-only review of saved Ghidra assembly and pseudocode; no runtime calls or project changes.",
+  "scope": "Saved macOS 14.5 build 23F79 arm64e SkyLight only.",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf9b94.asm",
+    "sha256": "e1b58d3c746194e5be2846189853c6b360650f50892849f0fab4dec41dccc7f8",
+    "symbol": "update_menu_status_on_space",
+    "observations": [
+      {
+        "range": "0x185cf9bd0-0x185cf9bf4; 0x185cf9c44-0x185cf9c80; 0x185cf9d00-0x185cf9d58; 0x185cf9d94-0x185cf9db8",
+        "finding": "Notification selection is gated by equality with the active display's managed-space pointer. For finite scalar inputs, zero with a previously set session byte selects 0x515; positive with an unset byte selects 0x516. Where the nested session storage exists, byte +0x34 is updated to scalar!=0 before posting. The notification path returns to the shared metadata/positioning path rather than returning from the function. No public notification name or reveal ABI is inferred from these numbers."
+      },
+      {
+        "range": "0x185cf9bf4-0x185cf9c40; 0x185cf9c84-0x185cf9cb0",
+        "finding": "A non-null AppMenuBarInfo copies +0x30 to space +0x9c unless -1, stores the connection's menuBarRTL property at space +0xb0, and copies context +0x71 (or zero) to space +0xa4. The null-info path still stores RTL. Both converge on PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning(space), including non-active spaces."
+      },
+      {
+        "range": "0x185cf9cb4-0x185cf9d00; 0x185cf9d5c-0x185cf9d60",
+        "finding": "Only the active-space path reads connection property menuBarDrawingStyle and calls CGXSetActiveMenuBarDrawingStyle. A zero connection or missing property supplies zero. This is separate from the preceding status-positioning call."
+      }
+    ]
+  },
+  "implication": "The function separates active-space notification/drawing-style work from status assignment/positioning for the supplied space. Notification suppression alone does not skip that positioning call.",
+  "limitations": "The status-positioning callee is not analyzed here. No work-area reservation, native rendering shutdown, runtime reachability/frequency, notification delivery contract, safe setter or callable private ABI is established. The scalar is described without assigning it a public semantic name; nonfinite inputs are not characterized.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-status-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

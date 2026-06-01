@@ -1,0 +1,41 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+    "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+    "symbol": "update_menu_bar_layers",
+    "entry": "0x185cf9dc0",
+    "observations": [
+      {
+        "range": "0x185cfa6ac-0x185cfa6dc",
+        "finding": "Calls PKGManagedMenuSpaceUsesStationaryMenuBar with managed space x21 at 0x185cfa6b0, then initializes d0 to 1.0. Zero predicate branches to 0x185cfa6e0. Nonzero predicate follows ___sessionControlRef through +0x20, +0xe0 and +0x290; loads d0 from managed-space +0x80 and d1 from the resulting object +0xe0; fcmp d0,d1 followed by fcsel d0,d0,d1,mi selects d0 only on the MI condition. For ordered finite operands this selects their minimum. Neither field's semantic name nor its writers are established; this is not evidence of clamping to [0,1]."
+      },
+      {
+        "range": "0x185cfa6e0-0x185cfa720",
+        "finding": "Compares the selected double with zero, produces equality with cset w10,eq at 0x185cfa6f0, clears bit 11 of loaded window +0x878 storage and inserts the equality result at bit 11 before storing at 0x185cfa714. Converts the selected double to float at 0x185cfa718 and sends setOpacity: to context +0x50 at 0x185cfa720. There is no conditional branch on the equality result before that message. Packed-field meaning remains unknown."
+      },
+      {
+        "range": "0x185cfa724-0x185cfa744",
+        "finding": "Immediately after setOpacity:, sends commit to transaction x24, releases it, conditionally releases local color x19 and destroys the context scope. No zero-opacity branch skips commit or scope cleanup. Earlier renderer and title-surface work is not undone by this tail."
+      }
+    ]
+  },
+  "inference": "The stationary predicate selects opacity inputs, not an updater early return. A selected zero still reaches a layer mutation and commit. This refines menu-completion-static.json and rules out interpreting this observed zero-opacity state as native creation/render/update shutdown.",
+  "candidate_objc_seam": "No client-safe ObjC shutdown seam established; setOpacity: is a visibility mutation after producers, not a boundary preventing their work.",
+  "remaining_unknowns": [
+    "Writers and meanings of both opacity inputs and packed window bit 11",
+    "CoreUI commit implementation and client-visible contracts",
+    "Upstream policy boundary preserving running-bar services while stopping UI producers"
+  ],
+  "validation": {
+    "focused_test_added": false,
+    "reason": "Documentation-only static analysis; assembly hash verified",
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-opacity-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false
+  }
+}

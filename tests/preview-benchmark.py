@@ -39,7 +39,9 @@ for repeat in range(7):
         for row in data:
             cpu=row.pop('cpu_ms_cumulative'); row['cpu_ms']=cpu-prev; prev=cpu
             row.update(state=state, run=repeat+1); results.append(row)
-pathlib.Path('research/preview-benchmark.json').write_text(json.dumps({'fixtures':str(root),'runs':results},indent=2)+'\n')
+output=pathlib.Path('research/local/benchmarks/preview.json')
+output.parent.mkdir(parents=True,exist_ok=True)
+output.write_text(json.dumps({'fixtures':str(root),'runs':results},indent=2)+'\n')
 print('Fixtures:',root,flush=True)
 print(f"{'folder':12} {'state':5} {'n':>2} {'median_ms':>9} {'max_ms':>8} {'med_cpu_ms':>10} {'peak_MiB':>8}")
 for kind in sorted({r['folder'] for r in results}):

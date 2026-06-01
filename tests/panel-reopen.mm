@@ -22,6 +22,7 @@ struct Restore {
 int main(int argc,char **argv){@autoreleasepool{
  if(argc!=3 && argc!=5)return 2;
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+ if([NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier isEqual:@"com.apple.loginwindow"]){fputs("Unlock the macOS desktop before running menu checks.\n",stderr);return 2;}
  NSString *directory=[NSString stringWithUTF8String:argv[2]],*report=[directory stringByAppendingPathComponent:@"fixture.json"];
  [NSFileManager.defaultManager removeItemAtPath:report error:nil];
  Restore restore;restore.original=NSWorkspace.sharedWorkspace.frontmostApplication;restore.url=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]] isDirectory:YES];

@@ -176,7 +176,7 @@ def ask(target, question):
               " Cite exact symbol names, addresses and files for every conclusion. Separate observations from "
               "hypotheses. Do not execute or modify code. Do not copy decompiler output into implementation "
               "files. Explain behavior and suggest experiments. Do not read credentials or unrelated directories.")
-    output = LOCAL / (target + "-big-pickle.jsonl")
+    output = LOCAL / (target + "-analysis.jsonl")
     with output.open("w") as stream:
         subprocess.run(["opencode", "run", "--standalone", "--agent", "plan", "-m", "opencode/big-pickle",
                         "--format", "json", prompt], cwd=ROOT, stdout=stream, check=True)
@@ -251,7 +251,7 @@ def label_running(target, needles, pid):
     print("Validated live runtime labels saved: " + str(symbols))
 
 
-def label(target, needles, pid=None):
+def label(target, needles, pid=None, classes=None):
     if target == "ControlCenter":
         label_running(target, needles, pid)
         return
@@ -259,7 +259,7 @@ def label(target, needles, pid=None):
         raise RuntimeError("Runtime Objective-C labels currently target AppKit and ControlCenter")
     subprocess.run(["make", "build/objc-symbols"], cwd=ROOT, check=True)
     symbols = LOCAL / "AppKit-runtime-methods.tsv"
-    subprocess.run([str(ROOT / "build/objc-symbols"), str(symbols), "MenuBar", "StatusBar", "StatusItem", "MenuImpl", "MenuTracking", "NSMenu", "AppleMenu"], cwd=ROOT, check=True)
+    subprocess.run([str(ROOT / "build/objc-symbols"), str(symbols), "MenuBar", "StatusBar", "StatusItem", "MenuImpl", "MenuTracking", "NSMenu", "AppleMenu", *(classes or [])], cwd=ROOT, check=True)
     expected = image_uuid(LOCAL / "binaries/AppKit")
     if ("# AppKit UUID " + expected) not in symbols.read_text():
         raise RuntimeError("Runtime AppKit differs from extracted AppKit; extract this OS build first")
@@ -301,6 +301,7 @@ def main():
     parser.add_argument("arguments", nargs="*")
     parser.add_argument("--analysis-seconds", type=int, default=300)
     parser.add_argument("--pid", type=int, help="explicit running Control Center owner for runtime labeling")
+    parser.add_argument("--classes", nargs="*", default=[], help="extra AppKit class-name substrings to label")
     args = parser.parse_args()
     if args.command == "setup":
         setup()
@@ -315,7 +316,7 @@ def main():
             parser.error("analysis-seconds must be positive")
         analyze(args.target, args.arguments or ["MenuBar"], args.analysis_seconds, args.command == "decompile")
     elif args.command == "label":
-        label(args.target, args.arguments, args.pid)
+        label(args.target, args.arguments, args.pid, args.classes)
     elif args.command == "symbols":
         symbols(args.target, args.arguments)
     else:

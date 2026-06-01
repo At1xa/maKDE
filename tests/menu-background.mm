@@ -137,6 +137,22 @@ int main(){@autoreleasepool{try{
     layer=background.windows.firstObject.contentView.subviews.lastObject.layer.sublayers[menuSurface::Background::ShadowLayers];
     require(!layer.contents && layer.backgroundColor,"fallback colour not used");
     background.clear();
+    // Integrated composition owns artwork views, never a second panel window.
+    auto targets=menuSpaces::targets();
+    require(!targets.empty(),"missing Space target for embedded composition");
+    targets.resize(1);
+    NSPanel *host=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,400,48)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    host.releasedWhenClosed=NO;host.identifier=@"mak4.panel";
+    NSView *root=host.contentView,*task=[[NSView alloc] initWithFrame:root.bounds];[root addSubview:task];
+    auto embeddedConfig=[docked mutableCopy];embeddedConfig[@"blurStrength"]=@0;embeddedConfig[@"contrast"]=@NO;
+    background.update(embeddedConfig,nil,NSStatusWindowLevel,&targets,@[host]);
+    require(background.windows.count==1 && background.windows[0]==host,"embedded artwork allocated another window");
+    require(host.contentView==root && task.superview==root && background.content(host).superview==root,"embedded artwork replaced task composition");
+    require(root.subviews.firstObject==background.content(host),"artwork is above task content");
+    background.clear();
+    require(task.superview==root && root.subviews.count==1,"clearing artwork destroyed the host contents");
+    [host close];
     require(!background.windows.count,"clear left windows");
     // The coverage region is the panel moved 1 px in from its screen edge, intersected with the
     // display (PanelView::geometryByDistance, panelview.cpp:812-830; Panel.qml:120's +1).

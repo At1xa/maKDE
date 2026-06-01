@@ -15,6 +15,7 @@ OUT="$HERE/oxygen"
   exit 1
 }
 command -v rsvg-convert >/dev/null || { echo 'rsvg-convert is required (brew install librsvg)' >&2; exit 1; }
+[[ -x $ROOT/build/svg-filter ]] || make -s -C "$ROOT" build/svg-filter
 svg() { # DIR NAME -> first existing .svgz/.svg
   local f
   for f in "$1/$2.svgz" "$1/$2.svg"; do [[ -f "$f" ]] && { echo "$f"; return 0; }; done
@@ -25,13 +26,7 @@ svg() { # DIR NAME -> first existing .svgz/.svg
 # with lighten against BackgroundImage; renderers without BackgroundImage (rsvg)
 # draw the raw grain as white specks. Drop pattern-filled shapes, as KDE 4 did.
 qt4svg() { # FILE.svg[z] -> SVG on stdout
-  { [[ $1 == *.svgz ]] && gunzip -c "$1" || cat "$1"; } | python3 -c '
-import re, sys
-s = sys.stdin.read()
-ids = set(re.findall(r"<pattern\b[^>]*?\bid=\"([^\"]+)\"", s, re.S))
-def drop(m):
-    return "" if any("url(#%s)" % i in m.group(0) for i in ids) else m.group(0)
-sys.stdout.write(re.sub(r"<(?:path|rect|ellipse|circle|polygon)\b[^>]*?/>", drop, s, flags=re.S))'
+  { [[ $1 == *.svgz ]] && gunzip -c "$1" || cat "$1"; } | "$ROOT/build/svg-filter" qt4
 }
 build() {
   local category="${1%%/*}" name="${1#*/}" dir="$OUT/$1" size src made=0

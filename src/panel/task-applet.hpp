@@ -7,11 +7,17 @@
 // Zero follows the window; 1/2 force deterministic offscreen artwork resolution.
 @property(nonatomic) CGFloat renderingScale;
 @property(nonatomic) BOOL topEdge;
+@property(nonatomic,copy) NSString *assetsDirectory;
+// Plasma theme colours for badges (assets/oxygen-tray/colors); Oxygen's by default.
+@property(nonatomic,copy) NSString *colorsFile;
+// Containment inset across the panel for applets without CanFillArea (the launcher).
+@property(nonatomic) CGFloat launcherInset;
 @property(nonatomic,copy) NSArray<NSDictionary *> *items;
 @property(nonatomic,copy) void (^activateItem)(NSString *identity);
 @property(nonatomic,copy) void (^activationFailed)(NSError *error);
 @property(nonatomic,strong) NSImage *finderIcon;
 @property(nonatomic,readonly) NSArray<NSButton *> *taskButtons;
+@property(nonatomic,readonly) CGFloat minimumContentWidth;
 - (void)start;
 - (void)stop;
 @end

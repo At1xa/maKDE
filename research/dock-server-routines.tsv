@@ -1,0 +1,46 @@
+# com.apple.dock.server MIG subsystem (Dock arm64e UUID 485b9145..., macOS 14.5): routines 0x178f4-0x17927.
+# Client names: HIServices d0411616... _DS* stubs. maxreply 36 = RetCode only. No-client rows have no HIServices stub.
+# Synchronous stubs compare the reply id (request + 100); ids here are request ids, verified live (0x1790e -> reply 0x17972).
+id	client	argc	maxreply	serverStub
+0x178f4	_DSSetItemTitle	4	36	0x118d78
+0x178f5	_DSBounceAppTile	11	36	0x118e10
+0x178f8	_DSSetDragStatus	13	36	0x118f24
+0x178f9	_DSCopyPreferences	5	56	0x118fc4
+0x178fa	_DSSetPreferences	3	36	0x1190a8
+0x178fb	_DSMinimizeWindowWithTitle	7	36	0x11913c
+0x178fc	_DSMinimizeManyWindowsWithTitle	6	36	0x5100c
+0x178fd	_DSRestoreWindowWithOrder	7	36	0x1191dc
+0x178ff	_DSRemoveWindow	2	36	0x119248
+0x17900	_DSUpdateWindow	2	36	0x1192ac
+0x17903	_DSDisableExposeKeys	3	36	0x119310
+0x17904	-	11	40	0x11939c
+0x17905	_DSRevealWindowForShowDesktop	2	36	0x119468
+0x17906	_DSGetContainerRect	4	72	0x1194cc
+0x17907	_DSRegisterClient	4	36	0x18a68
+0x17908	_DSGetBooleanPreference	4	44	0x1195a0
+0x17909	_DSSetBooleanPreference	4	40	0x119628
+0x1790a	_DSGetFloatPreference	4	44	0x1196ac
+0x1790b	_DSSetFloatPreference	5	40	0x119734
+0x1790c	_DSGetEnumPreference	4	44	0x1197c0
+0x1790d	_DSSetEnumPreference	4	40	0x119848
+0x1790e	_DSGetOrientationPreference	4	48	0x1198cc
+0x1790f	_DSSetOrientationPreference	4	40	0x119950
+0x17910	_DSGetExposeCornerActions	6	56	0x1199d4
+0x17911	_DSSetExposeCornerAction	4	40	0x119a60
+0x17912	_DSGetExposeCornerActionsWithModifiers	10	72	0x119ae4
+0x17913	_DSSetExposeCornerActionWithModifier	5	40	0x119b8c
+0x17915	_DSGetWorkspacesCountPreference	3	44	0x119c14
+0x1791a	_DSSendDragWindowMessage	3	36	0x119c94
+0x1791b	_DSSetProcessBitmap	8	36	0x119cf8
+0x1791c	_DSRemoveProcessBitmap	3	36	0x119d98
+0x1791d	_DSSetMinizedWindowBitmap	7	36	0x53ac0
+0x1791e	_DSRemoveMinizedWindowBitmap	2	36	0x55594
+0x1791f	_DSSetTrashWindowBitmap	6	36	0x119dfc
+0x17920	_DSSendNotification	4	36	0x119e98
+0x17921	_DSAddFileToDock	12	36	0x119f30
+0x17922	_DSSetMiniView	14	36	0x11a000
+0x17923	_DSGetDesktopForDisplayAndSpace	14	56	0x11a0a4
+0x17924	_DSSetDesktopForDisplayAndSpace	14	36	0x11a208
+0x17925	_DSSetProcessLabel	18	36	0x11a364
+0x17926	_DSSetWindowLabel	19	36	0x11a40c
+0x17927	_DSSetProcessRecents	5	36	0x11a4c4

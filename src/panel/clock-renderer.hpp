@@ -1,9 +1,13 @@
 #pragma once
-#import <AppKit/AppKit.h>
-#import <CoreText/CoreText.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <CoreText/CoreText.h>
 #include "../menubar/clock.hpp"
-// Shared drawing for the menu surface and the combined panel. The owner controls
-// scheduling; drawing reads only cached CoreText lines and resolved geometry.
+#include "DigitalClock.hpp"
+#include <cmath>
+// Shared drawing for the menu surface, the combined panel and the native Clock slot
+// (C++: also used inside Control Centre's runtime). The owner controls scheduling;
+// drawing reads only cached CoreText lines and resolved geometry.
 namespace { namespace panelClock {
 struct Renderer {
 
@@ -11,35 +15,39 @@ struct Renderer {
     double smallFont = 11, defaultFont = 13; // Qt's small/default font pixel sizes
     double contentHeight = 0, contentBottom = 0; // the panel content area the applet sits in
     CTLineRef time = nullptr, date = nullptr;
-    __strong NSString *timeText = nil, *dateText = nil;
+    CFStringRef timeText = nullptr, dateText = nullptr;
     double timeWidth = 0, dateWidth = 0, spaceAdvance = 0, separator = 0;
     double timeHeight = 0, dateHeight = 0;
     double timeAscent = 0, timeDescent = 0, dateAscent = 0, dateDescent = 0;
-    NSSize content = {0, 0};
-    NSTimeInterval lastMinute = -1;
+    CGSize content = {0, 0};
+    double lastMinute = -1; // Unix minute of the last build
 
-    __strong NSFont *font=nil;
-    __strong NSColor *foreground=nil;
+    CTFontRef font = nullptr;        // family source (retained)
+    CGColorRef foreground = nullptr; // text and separator colour (retained)
     Renderer()=default;
     Renderer(const Renderer&)=delete;Renderer&operator=(const Renderer&)=delete;
-    ~Renderer(){clear();}
+    ~Renderer(){clear();setFont(nullptr);setForeground(nullptr);}
+void setFont(CTFontRef value){if(value)CFRetain(value);if(font)CFRelease(font);font=value;}
+void setForeground(CGColorRef value){if(value)CGColorRetain(value);if(foreground)CGColorRelease(foreground);foreground=value;}
 // The clock's font keeps the menu font's family at KDE's pixel sizes (DigitalClock.qml:627-630
 // sets fontHelper.font.family to Kirigami.Theme.defaultFont.family).
-NSFont *clockFont(double pixel){
-    NSFont *face=font?[NSFont fontWithName:font.fontName size:pixel]:nil;
-    return face?:[NSFont systemFontOfSize:pixel];
+CTFontRef clockFont(double pixel){
+    return font?CTFontCreateCopyWithAttributes(font,pixel,nullptr,nullptr):CTFontCreateUIFontForLanguage(kCTFontUIFontSystem,pixel,nullptr);
 }
-CTLineRef clockLine(NSString *text,NSFont *face,double *width,double *ascent,double *descent){
-    NSMutableAttributedString *string=[[NSMutableAttributedString alloc] initWithString:text];
-    if(string.length)[string addAttributes:@{NSFontAttributeName:face,NSForegroundColorAttributeName:foreground} range:NSMakeRange(0,string.length)];
-    CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)string);
+CTLineRef clockLine(CFStringRef text,CTFontRef face,double *width,double *ascent,double *descent){
+    CGColorRef color=foreground?CGColorRetain(foreground):CGColorCreateGenericGray(0,1);
+    const void *keys[]={kCTFontAttributeName,kCTForegroundColorAttributeName},*values[]={face,color};
+    CFDictionaryRef attributes=CFDictionaryCreate(nullptr,keys,values,2,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
+    CFAttributedStringRef string=CFAttributedStringCreate(nullptr,text,attributes);
+    CTLineRef line=CTLineCreateWithAttributedString(string);
+    CFRelease(string);CFRelease(attributes);CGColorRelease(color);CFRelease(face);
     CGFloat above=0,below=0;double w=CTLineGetTypographicBounds(line,&above,&below,nullptr);
     if(width)*width=w;if(ascent)*ascent=above;if(descent)*descent=below;
     return line;
 }
 // One line uses fontSizeMode VerticalFit (DigitalClock.qml:290,306): shrink the font until the
 // line fits the applet height. Two lines set font.pixelSize directly (188,207).
-CTLineRef clockFitted(NSString *text,double pixel,double band,double *width,double *ascent,double *descent){
+CTLineRef clockFitted(CFStringRef text,double pixel,double band,double *width,double *ascent,double *descent){
     CTLineRef line=clockLine(text,clockFont(pixel),width,ascent,descent);
     if(line && band>0 && *ascent+*descent>band){
         double scaled=pixel*band/(*ascent+*descent);
@@ -51,20 +59,29 @@ CTLineRef clockFitted(NSString *text,double pixel,double band,double *width,doub
 void clear(){
     if(this->time)CFRelease(this->time);
     if(this->date)CFRelease(this->date);
-    this->time=this->date=nullptr;this->timeText=this->dateText=nil;
+    if(this->timeText)CFRelease(this->timeText);
+    if(this->dateText)CFRelease(this->dateText);
+    this->time=this->date=nullptr;this->timeText=this->dateText=nullptr;
     this->timeWidth=this->dateWidth=this->spaceAdvance=this->separator=0;
     this->timeHeight=this->dateHeight=0;
     this->timeAscent=this->timeDescent=this->dateAscent=this->dateDescent=0;
-    this->content=NSZeroSize;
+    this->content=CGSizeZero;
 }
-void build(NSDate *when=nil){
+static CFStringRef format(CFAbsoluteTime when,CFDateFormatterStyle date,CFDateFormatterStyle time){
+    CFLocaleRef locale=CFLocaleCopyCurrent();
+    CFDateFormatterRef formatter=CFDateFormatterCreate(nullptr,locale,date,time);
+    CFStringRef text=CFDateFormatterCreateStringWithAbsoluteTime(nullptr,formatter,when);
+    CFRelease(formatter);CFRelease(locale);return text;
+}
+// unixTime NAN: now.
+void build(double unixTime=NAN){
     clear();
     if(!this->enabled || this->contentHeight<=0)return;
-    NSDate *now=when ?: NSDate.date;
+    CFAbsoluteTime now=std::isfinite(unixTime)?unixTime-kCFAbsoluteTimeIntervalSince1970:CFAbsoluteTimeGetCurrent();
     // Qt.formatTime/formatDate with the locale short formats (DigitalClock.qml:551,718); the
     // compact representation never shows seconds (showSeconds 1 is the tooltip's, 546).
-    this->timeText=[NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
-    this->dateText=[NSDateFormatter localizedStringFromDate:now dateStyle:NSDateFormatterShortStyle timeStyle:NSDateFormatterNoStyle];
+    this->timeText=format(now,kCFDateFormatterNoStyle,kCFDateFormatterShortStyle);
+    this->dateText=format(now,kCFDateFormatterShortStyle,kCFDateFormatterNoStyle);
     // The compact representation's defaults: adaptive, date shown, no time zone (the Local zone
     // with showLocalTimezone false, main.xml:9-12,22-25,106-114).
     kdeClock::Metrics metrics;
@@ -76,7 +93,7 @@ void build(NSDate *when=nil){
     if(this->oneLine){
         this->time=clockFitted(this->timeText,fonts.time,this->timeHeight,&this->timeWidth,&this->timeAscent,&this->timeDescent);
         this->date=clockFitted(this->dateText,fonts.date,this->dateHeight,&this->dateWidth,&this->dateAscent,&this->dateDescent);
-        CTLineRef space=clockLine(@" ",clockFont(this->dateHeight),&this->spaceAdvance,nullptr,nullptr);
+        CTLineRef space=clockLine(CFSTR(" "),clockFont(this->dateHeight),&this->spaceAdvance,nullptr,nullptr);
         if(space)CFRelease(space);
     }else{
         this->time=clockLine(this->timeText,clockFont(fonts.time),&this->timeWidth,&this->timeAscent,&this->timeDescent);
@@ -84,22 +101,22 @@ void build(NSDate *when=nil){
     }
     kdeClock::Widths widths{this->timeWidth,0,this->dateWidth};
     kdeClock::Content content=kdeClock::content(metrics,fonts,widths,this->spaceAdvance);
-    this->content=NSMakeSize(ceil(content.width),ceil(content.height));
+    this->content=CGSizeMake(ceil(content.width),ceil(content.height));
     this->separator=content.separator;
-    this->lastMinute=floor(now.timeIntervalSince1970/60.0);
+    this->lastMinute=floor((now+kCFAbsoluteTimeIntervalSince1970)/60.0);
 }
-void draw(CGContextRef context,NSRect bounds,NSRect dirty,CGFloat end=0){
+void draw(CGContextRef context,CGRect bounds,CGRect dirty,double end=0){
     if(!this->enabled || (!this->time && !this->date) || this->content.width<=0)return;
-    CGFloat width=this->content.width,y=this->contentBottom,blockHeight=this->content.height;
-    NSRect block=NSMakeRect(bounds.size.width-end-width,y,width,blockHeight);
-    if(!NSIntersectsRect(block,dirty))return;
+    double width=this->content.width,y=this->contentBottom,blockHeight=this->content.height;
+    CGRect block=CGRectMake(bounds.size.width-end-width,y,width,blockHeight);
+    if(!CGRectIntersectsRect(block,dirty))return;
     CGAffineTransform previousText=CGContextGetTextMatrix(context);
     CGContextSaveGState(context);CGContextSetAlpha(context,1);
     // AppKit can leave an inverted text matrix in a view drawing context.
     // CoreText uses our upright, unflipped panel coordinates.
     CGContextSetTextMatrix(context,CGAffineTransformIdentity);
     CGContextClipToRect(context,CGRectMake(block.origin.x,this->contentBottom,width,this->contentHeight));
-    auto baseline=[&](CGFloat bottom,CGFloat band,double ascent,double descent){
+    auto baseline=[&](double bottom,double band,double ascent,double descent){
         return round(bottom+(band-ascent-descent)/2+descent);
     };
     if(!this->oneLine){
@@ -120,9 +137,11 @@ void draw(CGContextRef context,NSRect bounds,NSRect dirty,CGFloat end=0){
             CTLineDraw(this->date,context);
         }
         if(this->date && this->separator>0){
-            CGFloat separatorHeight=0.8*blockHeight;
-            CGContextSetFillColorWithColor(context,foreground.CGColor);
-            CGContextFillRect(context,CGRectMake(round(block.origin.x+this->dateWidth+this->spaceAdvance+this->separator/2),y+(blockHeight-separatorHeight)/2,this->separator,separatorHeight));
+            const auto separator=kdeClock::separatorGeometry(this->timeHeight,blockHeight,this->dateWidth,this->spaceAdvance,this->oneLine,true);
+            if(foreground)CGContextSetFillColorWithColor(context,foreground);else CGContextSetGrayFillColor(context,0,1);
+            CGRect rect=CGRectMake(block.origin.x+separator.x,y+blockHeight-separator.y-separator.height,separator.width,separator.height);
+            CGPathRef path=CGPathCreateWithRoundedRect(rect,separator.radius,separator.radius,nullptr);
+            CGContextAddPath(context,path);CGContextFillPath(context);CGPathRelease(path);
         }
         if(this->time){
             CGContextSetTextPosition(context,block.origin.x+width-this->timeWidth,baseline(y,blockHeight,this->timeAscent,this->timeDescent));

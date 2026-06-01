@@ -1,0 +1,43 @@
+{
+  "date": "2026-10-18",
+  "method": "Read-only review of saved Ghidra assembly and C exports; no project mutation, decompilation session or runtime private API calls.",
+  "image_scope": "Saved macOS 14.5 build 23F79 arm64e SkyLight only.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "findings": [
+    {
+      "address": "0x185caad90",
+      "symbol": "PKGTransactionSetMenuBarBounds",
+      "evidence": "research/local/decompiled/SkyLight/185caad90.asm:0x185caafe0-0x185cab028",
+      "evidence_sha256": "b9b7e652d166e714f746b62ea1abcdd3b1bcea29edbac091fd5b7b1d91525416",
+      "observation": "After parsing four rectangle values, a fifth numeric value and a byte, the decoder calls CGRectIsNull and conditionally CGRectIsInfinite. It then converts the fifth value from d11 to s0, copies s0 to s1, places the context connection in x0 and the byte's nonzero test in w1, and calls CGXSetMenuBar. No rectangle is forwarded as a CGRect argument at this call.",
+      "implication": "The earlier suggestion that generated C merely lost rectangle arguments at this call is superseded by assembly. This transaction path is not evidence of a work-area rectangle setter.",
+      "limitation": "The rectangle predicate calls remain present; their possible side effects and the meaning of duplicating the fifth value are unresolved. No callable private ABI or reservation semantics are admitted."
+    },
+    {
+      "address": "0x185cff850",
+      "symbol": "CGXSetMenuBar",
+      "evidence": "research/local/decompiled/SkyLight/185cff850.asm:0x185cff86c-0x185cff968",
+      "evidence_sha256": "44a46d3e23d120e0e22caae7d3c7d8115d3b0e8e8546057213339c4f89dd5e4b",
+      "observation": "The callee preserves s0 and s1 separately in s9 and s8, resolves the connection, and tests w1. With that flag set, s9 == -2 tracks an override and s9 == -3 invalidates one; these branches ensure installer user space and rebuild menu bars. The common path stores s9 and s8 into two zero-initialized records with tags 2 and 4, then calls set_menu_bars with record count 2.",
+      "implication": "This saved path updates menu-bar state, with connection-associated override lifecycle on its sentinel branch. Its presence does not prove native title rendering stops or that visibleFrame reservations change.",
+      "limitation": "The full meaning of the tagged records, caller authorization and downstream work-area consumers remains unresolved."
+    },
+    {
+      "address": "0x185fdcb24",
+      "symbol": "XSetMenuBar",
+      "evidence": "research/local/decompiled/SkyLight/185fdcb24.asm:0x185fdcb38-0x185fdcb60",
+      "evidence_sha256": "5044ac3c367052cab7463f401fffc16c44d5c8894912aacb5a616e6f0926d9fb",
+      "observation": "The direct message handler checks header sign and message size 0x60, loads two independent scalar values into s0/s1 from offsets 0x40/0x44, a byte into w1 from 0x48 and the connection field into x0 from 0x0c, then calls the same callee. It writes a zero reply status afterward.",
+      "implication": "Unlike the transaction decoder, this caller supplies distinct scalar fields. A zero handler reply is not evidence that a desired geometry or reservation effect occurred.",
+      "limitation": "Header validation is not a complete authorization analysis; connection lookup, dispatch policy and downstream enforcement remain gates."
+    }
+  ],
+  "next_static_question": "Trace set_menu_bars and rebuild_app_menu_bars to actual visibleFrame/work-area consumers before treating menu-bar transactions as reservation primitives.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-authorization-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

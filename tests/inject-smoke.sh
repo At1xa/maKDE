@@ -7,18 +7,33 @@ pid=''
 trap '[[ -z $pid ]] || { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }; rm -rf "$TMP"' EXIT
 cat >"$TMP/target.cpp" <<'CPP'
 #include <CoreFoundation/CoreFoundation.h>
-int main() { CFRunLoopRun(); }
+#include <mach/mach.h>
+int main() {
+    // Cold loads must also work with the fatal Mach guards enabled after reboot.
+    if (task_set_exc_guard_behavior(mach_task_self(),TASK_EXC_GUARD_MP_DELIVER|TASK_EXC_GUARD_MP_FATAL)!=KERN_SUCCESS) return 1;
+    CFRunLoopRun();
+}
 CPP
 cat >"$TMP/runtime.cpp" <<'CPP'
 #include <cstdio>
 #include <cstdlib>
 #include <pthread.h>
+#include <unistd.h>
+static void slowThreadCleanup(void *) {
+    // The command has completed, but native pthread teardown still owns the
+    // worker. Reclamation uncertainty must neither fail nor stall that command.
+    usleep(2000000);
+    char path[4096];snprintf(path,sizeof path,"%s.teardown",getenv("MAK4_INJECT_TEST_MARKER"));
+    FILE *file=fopen(path,"w");if(file){fputs("finished\n",file);fclose(file);}
+}
 __attribute__((constructor)) static void loaded() {
     // Exercise pthread TLS rather than merely running trivial shellcode.
     if (!pthread_self()) abort();
     FILE *f = fopen(getenv("MAK4_INJECT_TEST_MARKER"), "w");
     if (!f) abort();
     fputs("loaded\n", f); fclose(f);
+    pthread_key_t key;
+    if(pthread_key_create(&key,slowThreadCleanup) || pthread_setspecific(key,(void *)1))abort();
 }
 CPP
 cat >"$TMP/entitlements.plist" <<'PLIST'
@@ -35,12 +50,33 @@ MAK4_INJECT_TEST_MARKER="$TMP/marker" "$TMP/target" & pid=$!
 sleep 0.1
 "$ROOT/build/mak4-inject" "$pid" "$TMP/runtime.dylib"
 [[ $(cat "$TMP/marker") == loaded ]]
+[[ ! -e $TMP/marker.teardown ]] # successful cold load returned before slow native teardown
 kill -0 "$pid"
 # A second dlopen succeeds and the target remains alive.
 "$ROOT/build/mak4-inject" "$pid" "$TMP/runtime.dylib"
 kill -0 "$pid"
 # Fast detached workers must keep their port identity until exit is checked, even
 # when their original borrowed pthread port name would already have been recycled.
+cat >"$TMP/guarded-loader.cpp" <<'CPP'
+#include <mach/mach.h>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+#include "api.hpp"
+int main(int argc,char **argv) {
+    if (argc!=3 || task_set_exc_guard_behavior(mach_task_self(),TASK_EXC_GUARD_MP_DELIVER|TASK_EXC_GUARD_MP_FATAL)!=KERN_SUCCESS) return 2;
+    try {
+        for (int i=0;i<64;++i) injection::run(atoi(argv[1]),argv[2]);
+        return 0;
+    } catch (const std::exception &error) { fprintf(stderr,"%s\n",error.what()); return 1; }
+}
+CPP
+clang++ -arch arm64e -std=c++17 -O2 -DMAK4_INJECT_LIBRARY -I"$ROOT/src/inject" "$TMP/guarded-loader.cpp" "$ROOT/src/inject/main.cpp" "$ROOT/src/inject/bootstrap.S" -o "$TMP/guarded-loader"
+codesign --force --sign - --entitlements "$ROOT/src/inject/entitlements.plist" "$TMP/guarded-loader"
+# Guard the controller itself: the reported INVALID_NAME was in controller
+# cleanup, not in the disposable target's code. Exercise 64 loads per controller.
+"$TMP/guarded-loader" "$pid" "$TMP/runtime.dylib"
+kill -0 "$pid"
 repeated=()
 for ((i=0;i<64;i++)); do repeated+=("$TMP/runtime.dylib"); done
 "$ROOT/build/mak4-inject" "$pid" "${repeated[@]}"

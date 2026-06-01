@@ -1,0 +1,53 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static review of saved Ghidra assembly only; no runtime calls or saved-project changes.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": [
+    {
+      "path": "research/local/decompiled/SkyLight/185cff60c.asm",
+      "sha256": "729c14405d7f8daa6fe01644ca701e9ba9b3a6bf21e7f0361dfc1a7df4e063c7",
+      "symbol": "PKGWindowAcquireMenuBarIfAllowed",
+      "observations": [
+        {
+          "range": "0x185cff638-0x185cff670",
+          "finding": "Null first/second arguments exit. Loads a connection pointer from second argument +0x38, falling back to +0x28; exits if absent, unequal to CGXForegroundAppConnection, or rejected by PKGManagedSpaceAcceptsFrontConnection for the first argument (space)."
+        },
+        {
+          "range": "0x185cff674-0x185cff6b0",
+          "finding": "Compares the space front connection with connection +0x50. Equality sets w23=0. Inequality rechecks PKGManagedSpaceAcceptsFrontConnection: acceptance calls PKGManagedSpaceSetFrontConnection with w2=1 and then sets w23=0; rejection sets w23=1. The setter implementation/effects are not reviewed here."
+        },
+        {
+          "range": "0x185cff6b4-0x185cff6e4",
+          "finding": "Queries active display and the space display before testing w23. A nonzero third argument calls set_active_display_timestamp with x0=-1 and conditionally set_active_display when the display pointers differ. Thus the later rebuild gate does not guard all preceding ownership/display work."
+        },
+        {
+          "range": "0x185cff6e4-0x185cff738",
+          "finding": "w23=0 exits without this explicit batch rebuild. Otherwise constructs a predicate with invoke 0x185cff770, captures the original space pointer at block +0x20, and calls rebuild_menu_bars_passing_test with w0=0 and x1 pointing to that block. This direct batch call follows rejection of the second acceptance check, not every successful acquisition."
+        }
+      ]
+    },
+    {
+      "path": "research/local/decompiled/SkyLight/185cff770.asm",
+      "sha256": "a70ce908fd295d6c124855922bfd5d861fa5bab9aac524b4a9933d43b34e76df",
+      "symbol": "PKGWindowAcquireMenuBarIfAllowed block invoke",
+      "observations": [
+        {
+          "range": "0x185cff770-0x185cff77c",
+          "finding": "Loads the captured pointer at block +0x20, compares it with the enumerated space pointer x1, and returns equality in w0. This is an exact space-identity predicate; it does not inspect a render-disable flag."
+        }
+      ]
+    }
+  ],
+  "inference": "Resolves one caller/predicate left open by menu-batch-consumer-static.json. This gate selects a single space for a conditional rebuild after earlier connection/display work. Forcing predicate rejection would suppress only this caller's explicit batch rebuild; it does not establish suppression of setter side effects, other consumers, title-surface work or CoreUI producers.",
+  "candidate_objc_seam": "No new ObjC seam established. PKGCoreUITransaction updateLayer:key:rendererWork: remains an unvalidated candidate with the previously recorded coverage/ownership limitations.",
+  "next_static_boundary": "Inspect PKGManagedSpaceSetFrontConnection (0x185e02334) for rebuild/notification side effects; resolve the distinct global predicate at 0x1ed570cc8 and the CoreUI method/block implementations before proposing suppression.",
+  "limitations": "No runtime ABI, client compatibility, native shutdown, reservation, pixel fidelity or performance parity established.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-hide-rebuild-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

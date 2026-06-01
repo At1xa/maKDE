@@ -34,6 +34,15 @@ static_assert(sizeof(Request) == 4264);
 static void check(kern_return_t kr, const char *operation) {
     if (kr != KERN_SUCCESS) throw std::runtime_error(std::string(operation) + ": " + mach_error_string(kr));
 }
+static void releaseRight(task_t space,mach_port_t name) {
+    if (!MACH_PORT_VALID(name)) return;
+    mach_port_type_t type=0;
+    // Termination can remove a thread's name, not merely turn it into a dead
+    // name. Releasing that absent name raises EXC_GUARD in guarded controllers.
+    if (mach_port_type(space,name,&type)==KERN_SUCCESS &&
+        (type & (MACH_PORT_TYPE_SEND|MACH_PORT_TYPE_SEND_ONCE|MACH_PORT_TYPE_DEAD_NAME)))
+        mach_port_deallocate(space,name);
+}
 static void read(task_t task, mach_vm_address_t address, void *out, size_t size) {
     mach_vm_size_t actual = 0;
     auto kr = mach_vm_read_overwrite(task, address, size, (mach_vm_address_t)out, &actual);
@@ -79,7 +88,7 @@ static std::string load(task_t task, const std::string &path, const std::string 
         bool stackSafe = !thread;
         if (thread) {
             stackSafe = thread_terminate(thread) == KERN_SUCCESS;
-            mach_port_deallocate(mach_task_self(), thread);
+            releaseRight(mach_task_self(),thread);
             thread = MACH_PORT_NULL;
         }
         if (stack && stackSafe) mach_vm_deallocate(task, stack, stackSize);
@@ -128,7 +137,7 @@ static std::string load(task_t task, const std::string &path, const std::string 
                                           ARM_THREAD_STATE64, (thread_state_t)&state,
                                           ARM_THREAD_STATE64_COUNT, (thread_state_t)&remoteState,
                                           &stateCount) : KERN_FAILURE;
-        for (mach_msg_type_number_t i = 0; i < targetCount; ++i) mach_port_deallocate(mach_task_self(), targetThreads[i]);
+        for (mach_msg_type_number_t i = 0; i < targetCount; ++i) releaseRight(mach_task_self(),targetThreads[i]);
         mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)targetThreads, targetCount * sizeof(thread_t));
         check(conversion, "convert target thread state");
         check(thread_create_running(task, ARM_THREAD_STATE64, (thread_state_t)&remoteState,
@@ -148,8 +157,9 @@ static std::string load(task_t task, const std::string &path, const std::string 
         mach_port_t worker = MACH_PORT_NULL;
         mach_msg_type_name_t type = 0;
         auto kr = mach_port_extract_right(task, request.workerPort, MACH_MSG_TYPE_COPY_SEND, &worker, &type);
+        auto exitDeadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(20);
         if (kr == KERN_SUCCESS) {
-            while (std::chrono::steady_clock::now() < deadline) {
+            while (std::chrono::steady_clock::now() < exitDeadline) {
                 thread_basic_info_data_t info{};
                 mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
                 kr = thread_info(worker, THREAD_BASIC_INFO, (thread_info_t)&info, &count);
@@ -157,14 +167,18 @@ static std::string load(task_t task, const std::string &path, const std::string 
                 if (kr != KERN_SUCCESS) break;
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
             }
-            mach_port_deallocate(mach_task_self(), worker);
+            releaseRight(mach_task_self(),worker);
         } else {
             mach_port_type_t portType = 0;
             kr = mach_port_type(task, request.workerPort, &portType);
             safe = kr == KERN_INVALID_NAME || (kr == KERN_SUCCESS && (portType & MACH_PORT_TYPE_DEAD_NAME));
         }
-        if (!safe) throw std::runtime_error("could not confirm loader worker exit (Mach " + std::to_string(kr) + ", port " + std::to_string(request.workerPort) + "); retained its mappings");
-        if (request.workerPort) mach_port_deallocate(task, request.workerPort);
+        // done is published only after dlopen and the requested command have
+        // completed. Exit proof governs reclaiming copied memory, not whether
+        // that completed operation succeeded. Retain mappings if teardown is
+        // delayed/unobservable; do not stall startup or replay a completed call.
+        if (!safe) fprintf(stderr,"mak4-inject: completed load; retained temporary mappings (worker exit unconfirmed).\n");
+        releaseRight(task,request.workerPort);
         if (request.workerError) throw std::runtime_error("native worker failed at stage " + std::to_string(request.workerError));
         if (!request.handle) throw std::runtime_error("runtime unavailable: " + path);
         read(task, data + offsetof(Request, reply), request.reply, sizeof(request.reply));
@@ -179,7 +193,7 @@ static std::map<pid_t, task_t> tasks;
 void injection::forget(pid_t pid) {
     std::lock_guard<std::mutex> guard(taskLock);
     auto it = tasks.find(pid);
-    if (it != tasks.end()) { mach_port_deallocate(mach_task_self(), it->second); tasks.erase(it); }
+    if (it != tasks.end()) { releaseRight(mach_task_self(),it->second); tasks.erase(it); }
 }
 static task_t targetTask(pid_t pid) {
     std::lock_guard<std::mutex> guard(taskLock);
@@ -187,7 +201,7 @@ static task_t targetTask(pid_t pid) {
     if (it != tasks.end()) {
         mach_port_type_t type = 0;
         if (mach_port_type(mach_task_self(), it->second, &type) == KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND)) return it->second;
-        mach_port_deallocate(mach_task_self(), it->second); tasks.erase(it);
+        releaseRight(mach_task_self(),it->second); tasks.erase(it);
     }
     task_t task = MACH_PORT_NULL;
     check(task_for_pid(mach_task_self(), pid, &task), "task_for_pid (debugger permission and target security policy apply)");

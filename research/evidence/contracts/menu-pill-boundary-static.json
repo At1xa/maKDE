@@ -1,0 +1,41 @@
+{
+  "date": "2026-10-19",
+  "method": "Static review of saved Ghidra assembly only; no runtime calls or project changes.",
+  "scope": "macOS 14.5 build 23F79 arm64e SkyLight",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": [
+    {
+      "path": "research/local/decompiled/SkyLight/185cfb538.asm",
+      "sha256": "658659f8d2f06b47803a6f0cac4cfbca83b6be28042c1e4c9972864ea101573f",
+      "symbol": "resize_one_pill",
+      "entry": "0x185cfb538",
+      "ranges": ["0x185cfb568-0x185cfb594", "0x185cfb5a8-0x185cfb5f0", "0x185cfb60c-0x185cfb6a4", "0x185cfbb84-0x185cfbc04"],
+      "observations": [
+        "Entry preserves the incoming transaction x3 in x20 and layer x2 in x19. The nonempty/selected-scalar-nonzero path sends setHidden:NO at 0x185cfb658, then setFrame: at 0x185cfb680 and 0x185cfb6a4 before requesting renderer work. The alternate early path tail-calls setHidden:YES at 0x185cfb64c; it is visibility handling, not a demonstrated shutdown control.",
+        "An eight-entry options dictionary is created at 0x185cfbb98, retained in register x21 and passed to _layerUpdateKeyForOptions: on transaction x20 at 0x185cfbba8.",
+        "Instructions 0x185cfbbdc-0x185cfbbf0 construct the same block invoke 0x185c887ec and descriptor 0x1ed5546f8 observed in update_menu_bar_layers. The dictionary pointer is captured at block offset +0x20 (stack +0x50) at 0x185cfbbf4.",
+        "Call 0x185cfbc04 sends updateLayer:key:rendererWork: with transaction x20 as receiver, layer x19 as x2, computed key in x3 and stack block in x4. This is an additional producer call site; it does not reveal whether the receiver invokes or copies the block synchronously or later."
+      ]
+    },
+    {
+      "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+      "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+      "symbol": "update_menu_bar_layers",
+      "entry": "0x185cf9dc0",
+      "ranges": ["0x185cfa3d4-0x185cfa440"],
+      "observations": [
+        "After the direct renderer-work message at 0x185cfa3e0, calls at 0x185cfa410 and 0x185cfa440 enter resize_one_pill with layers from context offsets +0x38 and +0x40. Both pass the same transaction register x24 in x3. Skipping only the direct message would leave these helper paths reachable."
+      ]
+    }
+  ],
+  "candidate_objc_seam": "-[PKGCoreUITransaction updateLayer:key:rendererWork:] remains an investigation candidate shared by the direct update and pill helper. No implementation, callable ABI or client-safe suppression behavior is established.",
+  "next_static_boundary": "Export block 0x185c887ec and the selector implementation from a saved project read-only; determine scheduling, block ownership, cache effects and other users. Trace all helper calls before choosing any per-caller suppression boundary.",
+  "limitations": "Observed helper layer mutations precede the candidate selector. Suppressing it would not establish stopped creation, frame/visibility updates, flushes, title IOSurface copies, reservation, native shutdown, pixel fidelity or performance parity. Captured pointer storage alone does not establish ownership.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-pill-boundary-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

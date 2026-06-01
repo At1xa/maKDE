@@ -1,0 +1,79 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved Ghidra assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cfb538.asm",
+    "sha256": "658659f8d2f06b47803a6f0cac4cfbca83b6be28042c1e4c9972864ea101573f",
+    "symbol": "resize_one_pill",
+    "entry": "0x185cfb538",
+    "dictionary_layout": "At 0x185cfbb8c-0x185cfbb98, x2=sp+0x98 (objects), x3=sp+0x58 (keys), w4=8. Each slot advances eight bytes.",
+    "options": [
+      {
+        "index": 0,
+        "key": "kCUIWidgetKey",
+        "value": "dereferenced kCUIWidgetMenuTitle symbol",
+        "evidence": "0x185cfb6a8-0x185cfb6ac key; dlsym name at 0x185cfb728-0x185cfb730; value load/store at 0x185cfb76c-0x185cfb770"
+      },
+      {
+        "index": 1,
+        "key": "dereferenced kCUIStateKey symbol",
+        "value": "dereferenced kCUIStatePressed symbol",
+        "evidence": "0x185cfb828-0x185cfb82c key; 0x185cfb8e4-0x185cfb8e8 value; symbol names at 0x185cfb7e4-0x185cfb7ec and 0x185cfb8a0-0x185cfb8a8"
+      },
+      {
+        "index": 2,
+        "key": "dereferenced kCUIIndicatorOnlyKey symbol",
+        "value": "object pointer loaded through 0x1ed552b48 (annotated data 0x1ed0c0880); identity unresolved",
+        "evidence": "0x185cfb9a0-0x185cfb9b0; symbol name at 0x185cfb95c-0x185cfb964"
+      },
+      {
+        "index": 3,
+        "key": "kCUIBackdropCompatibleKey",
+        "value": "numberWithBool: of incoming x5, saved in x23 at entry",
+        "evidence": "0x185cfb56c saves input; 0x185cfb9b4-0x185cfb9cc gets key and boxes value"
+      },
+      {
+        "index": 4,
+        "key": "kCUIBezelTintColor",
+        "value": "incoming x4, saved in x22 at entry",
+        "evidence": "0x185cfb574 saves input; 0x185cfb9d0-0x185cfb9d8 key/value stores"
+      },
+      {
+        "index": 5,
+        "key": "dereferenced kCUIIsFlippedKey symbol",
+        "value": "object pointer loaded through 0x1ed552b40 (annotated data 0x1ed0c0890); identity unresolved",
+        "evidence": "0x185cfba8c-0x185cfba9c; symbol name at 0x185cfba4c-0x185cfba54"
+      },
+      {
+        "index": 6,
+        "key": "kCUIPresentationStateKey",
+        "value": "kCUIPresentationStateActiveKey when saved incoming w6 is nonzero; dereferenced kCUIPresentationStateInactive otherwise",
+        "evidence": "0x185cfb568 saves x6 in x21; key/branch at 0x185cfbaa0-0x185cfbab0; inactive symbol name at 0x185cfbb24-0x185cfbb2c; shared value store at 0x185cfbb68"
+      },
+      {
+        "index": 7,
+        "key": "kCUIScaleKey",
+        "value": "numberWithFloat: of incoming s4 saved in s8",
+        "evidence": "0x185cfb570 saves input; 0x185cfbb6c-0x185cfbb80 gets key and boxes value"
+      }
+    ],
+    "submission": "Dictionary result is passed to _layerUpdateKeyForOptions: at 0x185cfbba8 and captured at block +0x20 at 0x185cfbbf4; updateLayer:key:rendererWork: follows at 0x185cfbc04. Both presentation branches converge before key generation and submission."
+  },
+  "inference": "Inactive presentation selects an options value; it is not a renderer-submission bypass in this helper. The pill dictionary identifies a MenuTitle/Pressed widget, unlike the previously recorded VisualEffectView/MenuBarMaterial direct path, despite their shared block invoke. A future per-options filter would need to distinguish these payloads and validate key/cache and receiver behavior first.",
+  "candidate_objc_seam": "PKGCoreUITransaction updateLayer:key:rendererWork: remains unvalidated; these payloads do not establish a client-safe no-op contract or cover earlier visibility/frame work and independent title-surface producers.",
+  "limitations": [
+    "Two constant object identities remain unresolved; no true/false interpretation inferred from pointer addresses",
+    "Incoming flag producers, receiver implementation, key/cache semantics and renderer block ownership/scheduling remain unresolved",
+    "No runtime frequency, client compatibility, native shutdown, work-area reservation, pixel fidelity or performance parity established"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-pill-options-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false,
+    "reason": "Documentation-only saved assembly analysis; no tests changed or skipped"
+  }
+}

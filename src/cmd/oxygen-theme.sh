@@ -27,7 +27,9 @@ are left alone. Run ./appicon refresh afterwards.
 HELP
 }
 source "$ROOT/src/cli.sh"
-make -s -q -C "$ROOT" build/appicon-core 2>/dev/null || make -s -C "$ROOT" build/appicon-core >&2
+if [[ ! -f $ROOT/.installed ]]; then
+  make -s -q -C "$ROOT" build/appicon-core 2>/dev/null || make -s -C "$ROOT" build/appicon-core >&2
+fi
 # Backup directory name for a target (pure bash; same names the old sed pipeline gave).
 slug() {
   local s=$1

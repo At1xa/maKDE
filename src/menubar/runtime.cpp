@@ -8,6 +8,7 @@
 #include <atomic>
 #include <pthread.h>
 #include <tuple>
+#include "server-height.hpp"
 extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
 namespace {
@@ -27,6 +28,10 @@ CGImageRef panelImage(CGSize size,double scale){
  panelImages.emplace(key,image);return CGImageRetain(image);
 }
 std::atomic<bool> hideMaterial{true};
+// Integrated panel: the frontmost app's Global Menu replaces Apple's title group
+// (app titles, Apple logo, title shadow). Native titles keep their IOSurface;
+// this stops compositing them, it is not native UI shutdown. Native opacity is 1.
+std::atomic<bool> hideTitles{false};
 std::string assetPath;
 void scheduleReattach();
 void watchLayers(Bar &b);
@@ -61,6 +66,10 @@ double scaleOf(id root,CGSize size){
  if(c&&CFGetTypeID((CFTypeRef)c)==IOSurfaceGetTypeID()){double s=IOSurfaceGetHeight((IOSurfaceRef)c)/size.height;if(s==1||s==2)return s;}
  double s=msg<double>(root,"contentsScale");need(s==1||s==2,"Cannot determine menu bar scale");return s;
 }
+void titleOpacity(id root,bool hidden){
+ auto group=child(root,"SLMenuBarTextGroupLayer");if(!group)return;
+ float want=hidden?0.0f:1.0f;if(msg<float>(group,"opacity")!=want)msg<void>(group,"setOpacity:",want);
+}
 void update(Bar &b){
  rebindBackdrop(b);
  // Native rebuilds may remove or reorder our child. Keep it immediately above
@@ -79,6 +88,7 @@ void update(Bar &b){
  // WindowServer un-hides the material itself (e.g. when the active app changes) but
  // leaves its opacity alone, so the material is made transparent rather than hidden.
  if(hideMaterial)msg<void>(b.backdrop,"setOpacity:",0.0f);
+ titleOpacity(b.root,hideTitles);
 }
 void attach(id root){
  auto backdrop=child(root,"SLMenuBarBackdropLayer");need(backdrop,"Menu bar without SLMenuBarBackdropLayer");
@@ -95,6 +105,7 @@ void restore(){
  stopWatching();
  for(auto &b:bars){
   unwatchLayers(b);
+  titleOpacity(b.root,false);
   msg<void>(b.backdrop,"setHidden:",b.backdropHidden);msg<void>(b.backdrop,"setOpacity:",b.backdropOpacity);msg<void>(b.panel,"removeFromSuperlayer");
   msg<void>(b.panel,"release");msg<void>(b.backdrop,"release");msg<void>(b.root,"release");if(b.image)CGImageRelease(b.image);
  }
@@ -112,8 +123,9 @@ void verify(std::ostream &out){
   auto sub=msg(b.root,"sublayers");unsigned long pi=msg<unsigned long>(sub,"indexOfObject:",b.panel),bi=msg<unsigned long>(sub,"indexOfObject:",b.backdrop);
   need(pi==bi+1,"Panel is not directly above Apple's backdrop");
   if(hideMaterial)need(msg<float>(b.backdrop,"opacity")==0,"Apple's menu bar material became visible");
+  if(auto group=child(b.root,"SLMenuBarTextGroupLayer"))need(msg<float>(group,"opacity")==(hideTitles?0.0f:1.0f),"Native title visibility does not match the requested state");
  }
- out<<"PASS: Oxygen north frame on "<<bars.size()<<" menu bar(s), "<<bars[0].size.width<<"x"<<bars[0].size.height<<"pt @"<<bars[0].scale<<"x; directly above Apple's backdrop"<<(hideMaterial?" (hidden)":"")<<", below titles and status items.\n";
+ out<<"PASS: Oxygen north frame on "<<bars.size()<<" menu bar(s), "<<bars[0].size.width<<"x"<<bars[0].size.height<<"pt @"<<bars[0].scale<<"x; directly above Apple's backdrop"<<(hideMaterial?" (hidden)":"")<<", below "<<(hideTitles?"hidden native titles (integrated panel)":"titles")<<" and status items.\n";
 }
 void dumpLayer(std::ostream &out,id l,int depth){
  auto r=msg<CGRect>(l,"frame");auto c=msg(l,"contents");
@@ -136,7 +148,7 @@ void reattach(){
    if(!live.empty()) // don't churn while WindowServer rebuilds everything
     for(auto it=bars.begin();it!=bars.end();){
      if(std::find(live.begin(),live.end(),it->root)==live.end()){
-      unwatchLayers(*it);
+      unwatchLayers(*it);titleOpacity(it->root,false);
       msg<void>(it->backdrop,"setHidden:",it->backdropHidden);msg<void>(it->backdrop,"setOpacity:",it->backdropOpacity);
       msg<void>(it->panel,"removeFromSuperlayer");
       msg<void>(it->panel,"release");msg<void>(it->backdrop,"release");msg<void>(it->root,"release");
@@ -272,6 +284,14 @@ void stopWatching(){
 int execute(const std::string &command,const char *path,std::ostream &out){
  std::string cmd=command=="toggle"?(assets?"restore":"set"):command;
  if(cmd=="dump"){for(auto r:roots())dumpLayer(out,r,0);return 0;}
+ // "height N ID...": WindowServer's own menu-bar height (server-height.hpp) on the
+ // listed CGDirectDisplayIDs; independent of the layer styling.
+ if(cmd.rfind("height ",0)==0){
+  std::istringstream words(cmd.substr(7));int height=0;words>>height;
+  std::vector<CGDirectDisplayID> ids;for(uint32_t id;words>>id;)ids.push_back(id);
+  serverHeight::set(height,std::move(ids),out);return 0;
+ }
+ if(cmd=="height-restore"){serverHeight::restore(out);return 0;}
  begin();
  try{
   if(cmd=="set"||cmd=="set-over"){
@@ -289,8 +309,12 @@ int execute(const std::string &command,const char *path,std::ostream &out){
    need(!live.empty(),"No menu bar layers found in WindowServer");
    try{for(auto r:live)attach(r);}catch(...){restore();throw;}
    }
-  }else if(cmd=="restore"){if(assets)restore();out<<"PASS: Apple's menu bar restored.\n";}
+  }else if(cmd=="restore"){hideTitles=false;if(assets)restore();out<<"PASS: Apple's menu bar restored.\n";}
   else if(cmd=="refresh"){need(bool(assets),"No Oxygen menu bar is active");for(auto &b:bars)update(b);}
+  else if(cmd=="titles-hide"||cmd=="titles-show"){
+   need(bool(assets),"No Oxygen menu bar is active");hideTitles=cmd=="titles-hide";
+   for(auto &b:bars)titleOpacity(b.root,hideTitles);
+  }
   else if(cmd!="verify")throw std::runtime_error("Unknown command: "+cmd);
  }catch(...){commit();throw;}
  commit();

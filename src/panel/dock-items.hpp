@@ -17,6 +17,8 @@ typedef NS_ENUM(NSUInteger, MAK4DockAction) {
 @interface MAK4DockItems : NSObject
 @property(nonatomic, readonly) NSArray<NSDictionary *> *items;
 @property(nonatomic, readonly) NSUInteger revision;
+// Application badge labels by process id (MAK4DockBadges); items carry "badge".
+@property(nonatomic, copy) NSDictionary<NSNumber *, NSString *> *badges;
 @property(nonatomic, copy) void (^changed)(NSArray<NSDictionary *> *items, NSUInteger revision);
 // Multiple displays share one event source and immutable snapshot. A subscription
 // keeps collection active until removed; explicit start/stop is an independent owner.
@@ -29,6 +31,8 @@ typedef NS_ENUM(NSUInteger, MAK4DockAction) {
 // through LaunchServices. Running applications still receive native reopen delivery.
 // No action is performed while collecting or watching the model.
 - (void)openItem:(NSString *)identity completion:(void (^)(NSError *error))completion;
+// Fresh context actions for this exact item/installation and its running windows.
+- (NSMenu *)contextMenuForItem:(NSString *)identity;
 // Reveal accepts file URLs only. Completion confirms dispatch to Finder, not a
 // Finder-window or selection acknowledgment (Workspace exposes none).
 - (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *error))completion;

@@ -2,6 +2,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include <csignal>
 #include <stdexcept>
+#include <string>
 static void require(bool value,const char *message){if(!value)throw std::runtime_error(message);}
 static void pump(){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];}
 static id fullscreen(pid_t pid){
@@ -44,12 +45,13 @@ int main(int argc,char **argv){@autoreleasepool{
     initial=read(report);require(launched && !launchError && fixture && initial && ![initial[@"visibleWindow"] boolValue],"Cannot start a windowless reopen fixture");
    }
    task=[NSTask new];task.executableURL=[NSURL fileURLWithPath:[NSString stringWithUTF8String:argv[1]]];
-   task.arguments=[mode isEqual:@"expiry"]?@[@"preview",[NSString stringWithUTF8String:argv[2]],@"48",@"2"]:@[@"preview",[NSString stringWithUTF8String:argv[2]],@"24"];
+   task.arguments=[mode isEqual:@"expiry"]?@[@"component-preview",[NSString stringWithUTF8String:argv[2]],@"48",@"2"]:@[@"component-preview",[NSString stringWithUTF8String:argv[2]],@"24"];
    NSError *error=nil;require([task launchAndReturnError:&error],"Cannot launch interactive preview");
    NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:8];
    while(windows(task.processIdentifier).count==0 && task.running && deadline.timeIntervalSinceNow>0)pump();
    NSArray *shown=windows(task.processIdentifier);require(shown.count==1,"Preview did not display exactly one window");
-   require(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==original.processIdentifier,"Preview stole application focus");
+   if(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=original.processIdentifier)
+    throw std::runtime_error(std::string("Preview stole application focus (")+original.localizedName.UTF8String+" -> "+(NSWorkspace.sharedWorkspace.frontmostApplication.localizedName.UTF8String ?: "?")+", mode "+mode.UTF8String+")");
    id during=fullscreen(original.processIdentifier);require(before==NSNull.null || [during isEqual:before],"Preview changed the original fullscreen state");
    BOOL reopened=NO;
    if([mode isEqual:@"AXPress"] || [mode isEqual:@"MouseClick"]){

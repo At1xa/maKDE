@@ -5,6 +5,7 @@
 @property NSUInteger reopens;
 @end
 @implementation ReopenFixture
+- (void)noop:(id)sender{(void)sender;}
 - (void)write {
  NSDictionary *state=@{@"pid":@(NSProcessInfo.processInfo.processIdentifier),@"reopens":@(self.reopens),@"visibleWindow":@(self.window.visible)};
  [[NSJSONSerialization dataWithJSONObject:state options:0 error:nil] writeToFile:self.report atomically:YES];
@@ -21,6 +22,19 @@
 }
 @end
 int main(int argc,char **argv){@autoreleasepool{
- if(argc!=2)return 2;
- [NSApplication sharedApplication];ReopenFixture *delegate=[ReopenFixture new];delegate.report=[NSString stringWithUTF8String:argv[1]];NSApp.delegate=delegate;[NSApp run];return 0;
+ if(argc!=2 && !(argc==3 && !strcmp(argv[2],"--menus")))return 2;
+ [NSApplication sharedApplication];ReopenFixture *delegate=[ReopenFixture new];delegate.report=[NSString stringWithUTF8String:argv[1]];NSApp.delegate=delegate;
+ // --menus: a standard macOS menu bar (application, File, Edit, View, Window, Help)
+ // for integrated Global Menu tests. Reopen tests keep the menu-less fixture.
+ if(argc==3){
+  NSMenu *bar=[NSMenu new];
+  for(NSArray *spec in @[@[@"PanelReopen",@"Quit PanelReopen"],@[@"File",@"New"],@[@"Edit",@"Copy"],@[@"View",@"Show Toolbar"],@[@"Window",@"Minimize"],@[@"Help",@"PanelReopen Help"]]){
+   NSMenuItem *top=[NSMenuItem new];NSMenu *menu=[[NSMenu alloc] initWithTitle:spec[0]];top.title=spec[0];
+   NSMenuItem *action=[menu addItemWithTitle:spec[1] action:[spec[0] isEqual:@"PanelReopen"]?@selector(terminate:):@selector(noop:) keyEquivalent:@""];
+   if(![spec[0] isEqual:@"PanelReopen"])action.target=delegate;
+   top.submenu=menu;[bar addItem:top];
+  }
+  NSApp.mainMenu=bar;
+ }
+ [NSApp run];return 0;
 }}

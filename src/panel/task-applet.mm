@@ -2,6 +2,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include "task-image.hpp"
 #include "task-geometry.hpp"
+#include "task-badge.hpp"
 #include <memory>
 namespace {
 // Views on different displays reuse decoded pieces and immutable frame images.
@@ -12,19 +13,63 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
  auto theme=std::make_shared<oxygenTask::Theme>(directory);themes[directory]=theme;return theme;
 }
 }
+// KDE icon themes draw application icons to fill their canvas, while macOS app icons
+// keep transparent margins and a soft shadow (Big Sur grid: 824 of 1024). Kirigami's
+// painted icon square therefore receives only the artwork: its alpha >= 96 bounds at
+// 256 px, squared about its centre and kept inside the image.
+static NSRect taskIconContent(NSImage *image){
+ if(!image || image.size.width<=0 || image.size.height<=0)return NSZeroRect;
+ NSRect proposed=NSMakeRect(0,0,256,256);
+ CGImageRef bitmap=[image CGImageForProposedRect:&proposed context:nil hints:nil];
+ if(!bitmap)return NSZeroRect;
+ double pw=CGImageGetWidth(bitmap),ph=CGImageGetHeight(bitmap);
+ CGRect b;try{b=imageBounds(bitmap,96);}catch(...){return NSZeroRect;}
+ if(CGRectIsEmpty(b))return NSZeroRect;
+ double side=std::max(b.size.width,b.size.height),cx=CGRectGetMidX(b),cy=CGRectGetMidY(b);
+ side=std::min(side,std::min(pw,ph));
+ double x=std::clamp(cx-side/2,0.0,pw-side),top=std::clamp(cy-side/2,0.0,ph-side);
+ // Pixel rows run top-down; NSImage coordinates run bottom-up in points.
+ double sx=image.size.width/pw,sy=image.size.height/ph;
+ return NSMakeRect(x*sx,(ph-top-side)*sy,side*sx,side*sy);
+}
 @interface MAK4TaskButton : NSButton
 @property(nonatomic,copy) NSString *identity;
 @property(nonatomic,strong) NSImage *frameImage;
 @property(nonatomic,strong) NSImage *hoverImage;
 @property(nonatomic,strong) NSImage *iconImage;
 @property(nonatomic) NSRect iconRect;
+@property(nonatomic) NSRect iconBox;
+@property(nonatomic,copy) NSString *badgeText;
+@property(nonatomic) taskBadge::Colors badgeColors;
+@property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL active;
+@property(nonatomic,copy) NSMenu *(^contextMenu)(void);
 @property(nonatomic,readonly) MAK4DockAction dockAction;
 @end
 @implementation MAK4TaskButton {
  NSTrackingArea *_tracking;
  BOOL _hover;
  NSEventModifierFlags _pressModifiers;
+ NSImage *_highlighted;
+ NSRect _iconContent; // the artwork's square in image coordinates (NSZeroRect: whole image)
+}
+- (void)setIconImage:(NSImage *)image{if(_iconImage==image)return;_iconImage=image;_iconContent=taskIconContent(image);_highlighted=nil;self.needsDisplay=YES;}
+- (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;}
+- (void)setBadgeText:(NSString *)text{if(text==_badgeText || [text isEqual:_badgeText])return;_badgeText=[text copy];self.needsDisplay=YES;}
+- (void)setScale:(CGFloat)scale{if(_scale==scale)return;_scale=scale;_highlighted=nil;}
+// Built on first hover at the painted pixel size and kept until icon/geometry change.
+- (NSImage *)highlightedIcon {
+ if(_highlighted || !_iconImage)return _highlighted ?: _iconImage;
+ CGFloat scale=_scale ?: 2;size_t w=(size_t)std::lround(NSWidth(_iconRect)*scale),h=(size_t)std::lround(NSHeight(_iconRect)*scale);
+ if(!w || !h)return _iconImage;
+ oxygenPanel::Owned<CGContextRef,CGContextRelease> context(oxygenPanel::context(w,h));
+ NSGraphicsContext *graphics=[NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
+ [NSGraphicsContext saveGraphicsState];NSGraphicsContext.currentContext=graphics;
+ [_iconImage drawInRect:NSMakeRect(0,0,w,h) fromRect:_iconContent operation:NSCompositingOperationCopy fraction:1];
+ [NSGraphicsContext restoreGraphicsState];
+ oxygenTask::highlight((uint8_t *)CGBitmapContextGetData(context),w*h);
+ oxygenPanel::Owned<CGImageRef,CGImageRelease> image(CGBitmapContextCreateImage(context));
+ _highlighted=[[NSImage alloc] initWithCGImage:image size:_iconRect.size];return _highlighted;
 }
 - (void)updateTrackingAreas {
  if(_tracking)[self removeTrackingArea:_tracking];
@@ -35,15 +80,41 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
 - (void)mouseExited:(NSEvent *)event{(void)event;_hover=NO;self.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty {
  (void)dirty;NSImage *frame=_hover?self.hoverImage:self.frameImage;
- [frame drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
- [self.iconImage drawInRect:self.iconRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:NO hints:nil];
+ // Both images are top-row-first; respecting the flipped context keeps them upright.
+ [frame drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+ NSImage *icon=_hover?self.highlightedIcon:self.iconImage;
+ NSRect content=_hover?NSZeroRect:_iconContent; // the highlighted copy is already fitted
+ CFStringRef text=taskBadge::text((__bridge CFStringRef)_badgeText);
+ kdeTask::Rect box{NSMinX(_iconBox),NSMinY(_iconBox),NSWidth(_iconBox),NSHeight(_iconBox)};
+ taskBadge::Layout badge=taskBadge::layout(text,box,{NSMinX(_iconRect),NSMinY(_iconRect),NSWidth(_iconRect)},nullptr,_badgeColors);
+ if(text)CFRelease(text);
+ if(!badge.line){[icon drawInRect:self.iconRect fromRect:content operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];return;}
+ // TaskBadgeOverlay: the mask is cut out of the icon only, then the badge drawn.
+ CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+ CGContextBeginTransparencyLayer(context,nullptr);
+ [icon drawInRect:self.iconRect fromRect:content operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+ taskBadge::cut(context,badge);
+ CGContextEndTransparencyLayer(context);
+ taskBadge::draw(context,badge,_badgeColors);
 }
+// One convention for the button: top-left origin, matching QML/FrameSvg and
+// kdeTask::Icon's y-down geometry. NSButton already flips; state it explicitly.
+- (BOOL)isFlipped{return YES;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
 - (BOOL)isAccessibilitySelected{return self.active;}
 // Modifier state belongs to the mouse-tracking scope, never a stale app event.
 - (void)mouseDown:(NSEvent *)event {
+ if(event.modifierFlags & NSEventModifierFlagControl){[self rightMouseDown:event];return;}
  _pressModifiers=event.modifierFlags;
  @try {[super mouseDown:event];} @finally {_pressModifiers=0;}
+}
+- (void)rightMouseDown:(NSEvent *)event {
+ NSMenu *menu=self.contextMenu?self.contextMenu():nil;
+ if(menu)[NSMenu popUpContextMenu:menu withEvent:event forView:self];
+}
+- (BOOL)accessibilityPerformShowMenu {
+ NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!self.enabled || !menu)return NO;
+ [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(self.bounds)) inView:self];return YES;
 }
 - (MAK4DockAction)dockAction {
  // The recovered native worker tests Command/Option only. Shift/Control do not
@@ -62,6 +133,7 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
 @end
 
 @implementation MAK4TaskApplet {
+ taskBadge::Colors _badgeColors;
  MAK4DockItems *_model;
  std::shared_ptr<oxygenTask::Theme> _theme;
  NSMutableDictionary<NSString *,MAK4TaskButton *> *_buttons;
@@ -71,12 +143,19 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
 - (instancetype)initWithAssets:(NSString *)directory model:(MAK4DockItems *)model {
  if((self=[super initWithFrame:NSMakeRect(0,0,0,24)])){
   _theme=taskTheme(directory.fileSystemRepresentation);
+  _assetsDirectory=[directory copy];
   _model=model;_buttons=[NSMutableDictionary new];_icons=[NSMutableDictionary new];_items=@[];_topEdge=YES;
   self.accessibilityRole=NSAccessibilityGroupRole;self.accessibilityLabel=@"Applications";
  }
  return self;
 }
 - (NSArray *)accessibilityChildren{return self.taskButtons;}
+- (void)setAssetsDirectory:(NSString *)directory {
+ if([_assetsDirectory isEqual:directory])return;
+ auto theme=taskTheme(directory.fileSystemRepresentation);
+ _assetsDirectory=[directory copy];_theme=std::move(theme);
+ [self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;
+}
 - (NSArray<NSButton *> *)taskButtons {
  NSMutableArray *buttons=[NSMutableArray new];for(NSDictionary *item in _items)if(_buttons[item[@"id"]])[buttons addObject:_buttons[item[@"id"]]];return buttons;
 }
@@ -89,8 +168,11 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
   if(!button){
    button=[[MAK4TaskButton alloc] initWithFrame:NSZeroRect];button.identity=identity;
    button.bordered=NO;button.focusRingType=NSFocusRingTypeNone;button.target=self;button.action=@selector(openTask:);
+   __weak MAK4TaskApplet *weak=self;
+   button.contextMenu=^NSMenu *{MAK4TaskApplet *owner=weak;return owner?[owner->_model contextMenuForItem:identity]:nil;};
    _buttons[identity]=button;[self addSubview:button];
   }
+  button.badgeText=item[@"badge"];button.badgeColors=_badgeColors;
   button.active=[item[@"active"] boolValue];button.toolTip=item[@"label"];button.accessibilityLabel=item[@"label"];
   NSImage *icon=_icons[identity];
   if(!icon){
@@ -105,22 +187,54 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
  [self invalidateIntrinsicContentSize];self.needsLayout=YES;
 }
 - (void)setFinderIcon:(NSImage *)icon{_finderIcon=icon;for(NSDictionary *item in _items)if([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])_buttons[item[@"id"]].iconImage=icon ?: _icons[item[@"id"]];self.needsDisplay=YES;}
+- (void)setColorsFile:(NSString *)path {
+ _colorsFile=[path copy];_badgeColors=taskBadge::colors(path.fileSystemRepresentation);
+ for(MAK4TaskButton *button in _buttons.allValues){button.badgeColors=_badgeColors;button.needsDisplay=YES;}
+}
 - (void)setRenderingScale:(CGFloat)scale{NSParameterAssert(scale==0 || scale==1 || scale==2);if(_renderingScale==scale)return;_renderingScale=scale;self.needsLayout=YES;}
 - (void)setTopEdge:(BOOL)top{if(_topEdge==top)return;_topEdge=top;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}
+static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isEqual:@"com.apple.finder"];}
+// The launcher applet's width plus the containment spacing after it (0 without one).
+- (double)launcherSpace {
+ for(NSDictionary *item in _items)if(isLauncher(item)){
+  auto launcher=kdeTask::launcher(NSHeight(self.bounds),self.launcherInset);
+  return launcher.item.width+kdeTask::appletSpacing;
+ }
+ return 0;
+}
+- (NSUInteger)taskCount{NSUInteger count=0;for(NSDictionary *item in _items)if(!isLauncher(item))++count;return count;}
+- (void)setLauncherInset:(CGFloat)inset{if(_launcherInset==inset)return;_launcherInset=inset;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}
 - (NSSize)intrinsicContentSize {
  if(!_theme)return NSMakeSize(0,NSHeight(self.bounds));
  auto m=_theme->margins(_topEdge);double height=NSHeight(self.bounds);
- return NSMakeSize(kdeTask::maximumWidth(height,{m.left,m.top,m.right,m.bottom})*_items.count,height);
+ return NSMakeSize(self.launcherSpace+kdeTask::maximumWidth(height,{m.left,m.top,m.right,m.bottom})*self.taskCount,height);
+}
+- (CGFloat)minimumContentWidth {
+ if(!_theme || NSHeight(self.bounds)<=0)return 0;
+ auto m=_theme->margins(_topEdge);
+ return self.launcherSpace+kdeTask::minimumWidth(NSHeight(self.bounds),{m.left,m.top,m.right,m.bottom})*self.taskCount;
 }
 - (void)setFrameSize:(NSSize)size{[super setFrameSize:size];[self invalidateIntrinsicContentSize];self.needsLayout=YES;}
 - (void)viewDidChangeBackingProperties{[super viewDidChangeBackingProperties];self.needsLayout=YES;}
 - (void)layout {
  [super layout];if(!_theme)return;
  auto m=_theme->margins(_topEdge);double height=NSHeight(self.bounds);if(height<=0)return;
- double width=kdeTask::maximumWidth(height,{m.left,m.top,m.right,m.bottom}),x=0;
+ double width=kdeTask::maximumWidth(height,{m.left,m.top,m.right,m.bottom}),x=0,launcherSpace=self.launcherSpace;
+ if(self.taskCount)width=std::min(width,std::max(0.0,NSWidth(self.bounds)-launcherSpace)/self.taskCount);
  double scale=self.renderingScale ?: self.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;if(scale!=1 && scale!=2)scale=2;
  for(NSDictionary *item in _items){
   MAK4TaskButton *button=_buttons[item[@"id"]];
+  if(isLauncher(item)){
+   // Kickoff-style launcher: its own applet slot, no task frame (kdeTask::launcher).
+   auto launcher=kdeTask::launcher(height,self.launcherInset,scale);
+   if(button){
+    button.frame=NSMakeRect(x,0,launcher.item.width,height);
+    button.frameImage=nil;button.hoverImage=nil;
+    button.iconBox=NSMakeRect(launcher.item.x,launcher.item.y,launcher.item.width,launcher.item.height);
+    button.scale=scale;button.iconRect=NSMakeRect(launcher.icon.x,launcher.icon.y,launcher.icon.size,launcher.icon.size);button.needsDisplay=YES;
+   }
+   x+=launcherSpace;continue;
+  }
   if(button){
    button.frame=NSMakeRect(x,0,width,height);
    auto state=[item[@"active"] boolValue]?oxygenTask::State::Focus:[item[@"running"] boolValue]?oxygenTask::State::Normal:oxygenTask::State::Launcher;
@@ -129,8 +243,10 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
     NSImage *result=[[NSImage alloc] initWithCGImage:frame size:NSMakeSize(width,height)];CGImageRelease(frame);return result;
    };
    button.frameImage=image(false);button.hoverImage=image(true);
-   auto icon=kdeTask::icon(width,height,width,{m.left,m.top,m.right,m.bottom});
-   button.iconRect=NSMakeRect(icon.x,height-icon.y-icon.size,icon.size,icon.size);button.needsDisplay=YES;
+   auto icon=kdeTask::icon(width,height,width,{m.left,m.top,m.right,m.bottom},scale);
+   auto box=kdeTask::iconBox(width,height,width,{m.left,m.top,m.right,m.bottom});
+   button.iconBox=NSMakeRect(box.x,box.y,box.width,box.height);
+   button.scale=scale;button.iconRect=NSMakeRect(icon.x,icon.y,icon.size,icon.size);button.needsDisplay=YES;
   }
   x+=width;
  }

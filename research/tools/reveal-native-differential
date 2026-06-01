@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Compare the port with unchanged, UUID-build-specific SkyLight arithmetic.
+
+Only the verified arithmetic span executes in this disposable process. No GUI,
+injection, native process access, preferences or native service mutations.
+Extracted Apple bytes and generated oracle stay under ignored research/local.
+"""
+import hashlib
+from pathlib import Path
+import platform
+import struct
+import subprocess
+
+
+def main():
+    root = Path(__file__).resolve().parents[2]
+    if platform.machine() != "arm64":
+        raise SystemExit("The original-instruction oracle requires Apple silicon")
+    data = (root / "research/local/binaries/SkyLight").read_bytes()
+    if len(data) < 32 or struct.unpack_from("<I", data)[0] != 0xFEEDFACF:
+        raise SystemExit("Expected the extracted thin SkyLight Mach-O")
+    start, end = 0x185CF9564, 0x185CF95BC
+    cursor, raw, uuid = 32, None, None
+    count, size = struct.unpack_from("<II", data, 16)
+    limit = cursor + size
+    if limit > len(data):
+        raise SystemExit("Truncated Mach-O load commands")
+    for _ in range(count):
+        if cursor + 8 > limit:
+            raise SystemExit("Truncated load command")
+        command, length = struct.unpack_from("<II", data, cursor)
+        if length < 8 or cursor + length > limit:
+            raise SystemExit("Invalid load command length")
+        if command == 0x1B and length >= 24:
+            uuid = data[cursor + 8:cursor + 24].hex()
+        if command == 0x19 and length >= 72:
+            address, _, offset, file_size = struct.unpack_from("<QQQQ", data, cursor + 24)
+            if address <= start < end <= address + file_size:
+                begin = offset + start - address
+                raw = data[begin:begin + end - start]
+        cursor += length
+    if uuid != "995bcbdd56563d16bfa10ab357c2a13e":
+        raise SystemExit("Unsupported SkyLight UUID; re-establish the native contract")
+    expected = "b89fc8833b5cc4c3b6af6f9302c95f8cd4493277b500b033b09a1dca47e31948"
+    if raw is None or hashlib.sha256(raw).hexdigest() != expected:
+        raise SystemExit("Native instruction bytes differ; refusing to execute the oracle")
+    output = root / "research/local/native-reveal-differential"
+    output.mkdir(parents=True, exist_ok=True)
+    native = output / "original.arm64.bin"
+    native.write_bytes(raw)
+    # The verified span has no calls or indirect branches. Its two direct
+    # branches land at offsets +0x6c/+0x70. Keep those offsets, replacing the
+    # unreachable enclosing function's null-window path with inert padding.
+    # d10..d15 are restored to respect the ordinary arm64 calling convention.
+    assembly = output / "oracle.S"
+    assembly.write_text('''.text
+.p2align 2
+.globl _originalTravel
+_originalTravel:
+ stp d10, d11, [sp, #-48]!
+ stp d12, d13, [sp, #16]
+ stp d14, d15, [sp, #32]
+ fmov d11, d0
+ fmov d10, d1
+ fmov d13, d2
+ fmov s14, s3
+ fmov d12, xzr
+ .incbin "original.arm64.bin"
+ .space 20
+ fmov d5, d12
+ fmov d0, d11
+ ldp d14, d15, [sp, #32]
+ ldp d12, d13, [sp, #16]
+ ldp d10, d11, [sp], #48
+ ret
+''')
+    executable = output / "differential"
+    subprocess.run(["clang++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                    str(root / "tests/reveal-native.cpp"), str(assembly),
+                    "-o", str(executable)], cwd=output, check=True)
+    subprocess.run([str(executable)], check=True)
+
+
+if __name__ == "__main__":
+    main()

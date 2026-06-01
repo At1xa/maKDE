@@ -95,6 +95,7 @@ with tempfile.TemporaryDirectory(prefix='mak4-buttons-bench-') as tmp:
         results['runtime_handoff']={'restore_stock_buttons':True}
     finally:
         p.terminate(); p.wait(timeout=5)
-output=ROOT/'research/windowbuttons-benchmark.json'
+output=ROOT/'research/local/benchmarks/windowbuttons.json'
+output.parent.mkdir(parents=True,exist_ok=True)
 output.write_text(json.dumps(results,indent=2)+'\n')
 print(json.dumps(results,indent=2))

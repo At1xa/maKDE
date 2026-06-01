@@ -1,5 +1,6 @@
 #import "dock-items.hpp"
 #import <CoreFoundation/CoreFoundation.h>
+#import <ApplicationServices/ApplicationServices.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -86,6 +87,8 @@ NSArray<NSDictionary *> *merge(NSDictionary *preferences,NSArray<NSDictionary *>
         bool wasRunning=[item[@"running"] boolValue];
         item[@"running"]=@YES;item[@"active"]=@([item[@"active"] boolValue] || [app[@"active"] boolValue]);
         item[@"hidden"]=@((!wasRunning || [item[@"hidden"] boolValue]) && [app[@"hidden"] boolValue]);
+        // Application badge (Dock label) of the first badged process of this item.
+        NSString *badge=string(app[@"badge"]);if(badge.length && !item[@"badge"])item[@"badge"]=badge;
     }
     NSUInteger index=0;
     for(id raw in array(preferences[@"persistent-others"])){
@@ -141,6 +144,7 @@ NSArray<NSDictionary *> *applications(){
     NSDictionary *_cachedPreferences,*_resolvedPreferences;
     NSMutableDictionary *_bookmarks;
     NSUInteger _revision,_generation;
+    NSDictionary<NSNumber *,NSString *> *_badges;
 }
 - (instancetype)init {if((self=[super init])){_items=@[];_subscribers=[NSMutableDictionary new];}return self;}
 - (NSArray<NSDictionary *> *)items{return _items;}
@@ -153,7 +157,22 @@ NSArray<NSDictionary *> *applications(){
         if(!_bookmarks)_bookmarks=[NSMutableDictionary new];
         _resolvedPreferences=panelDock::preparedPreferences(_cachedPreferences,_bookmarks);_bookmarksDirty=NO;
     }
-    return panelDock::merge(_resolvedPreferences,[self runningApplications]);
+    NSArray *applications=[self runningApplications];
+    if(_badges.count){
+        NSMutableArray *badged=[NSMutableArray arrayWithCapacity:applications.count];
+        for(NSDictionary *app in applications){
+            NSString *badge=_badges[app[@"pid"]];
+            if(!badge){[badged addObject:app];continue;}
+            NSMutableDictionary *copy=[app mutableCopy];copy[@"badge"]=badge;[badged addObject:copy];
+        }
+        applications=badged;
+    }
+    return panelDock::merge(_resolvedPreferences,applications);
+}
+- (NSDictionary<NSNumber *,NSString *> *)badges{return _badges ?: @{};}
+- (void)setBadges:(NSDictionary<NSNumber *,NSString *> *)badges {
+    NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
+    if([badges isEqual:_badges])return;_badges=[badges copy];[self schedule];
 }
 - (void)refresh {_preferencesDirty=YES;[self publish];}
 - (void)publish {
@@ -227,6 +246,61 @@ NSArray<NSDictionary *> *applications(){
 }
 - (void)openItem:(NSString *)identity completion:(void (^)(NSError *))completion {
     [self performAction:MAK4DockActionOpen item:identity completion:completion];
+}
+- (NSMenu *)contextMenuForItem:(NSString *)identity {
+    NSDictionary *item=nil;for(NSDictionary *candidate in _items)if([candidate[@"id"] isEqual:identity]){item=candidate;break;}
+    if(!item || [item[@"role"] isEqual:@"spacer"])return nil;
+    NSMenu *menu=[[NSMenu alloc] initWithTitle:item[@"label"] ?: @""];menu.autoenablesItems=NO;
+    auto add=[&](NSString *title,NSString *action,id window=nil,NSNumber *pid=nil){
+        NSMenuItem *entry=[[NSMenuItem alloc] initWithTitle:title action:@selector(contextAction:) keyEquivalent:@""];
+        entry.target=self;NSMutableDictionary *payload=[@{@"id":identity,@"action":action} mutableCopy];
+        if(window)payload[@"window"]=window;if(pid)payload[@"pid"]=pid;entry.representedObject=payload;
+        [menu addItem:entry];
+    };
+    for(NSNumber *pid in item[@"pids"]){
+        AXUIElementRef app=AXUIElementCreateApplication(pid.intValue);AXUIElementSetMessagingTimeout(app,.15);
+        CFTypeRef windows=nullptr;
+        if(AXUIElementCopyAttributeValue(app,kAXWindowsAttribute,&windows)==kAXErrorSuccess && windows && CFGetTypeID(windows)==CFArrayGetTypeID()){
+            for(id object in (__bridge NSArray *)windows){
+                if(menu.numberOfItems>=40)break;
+                CFTypeRef title=nullptr;
+                AXUIElementCopyAttributeValue((__bridge AXUIElementRef)object,kAXTitleAttribute,&title);
+                if(title && CFGetTypeID(title)==CFStringGetTypeID() && CFStringGetLength((CFStringRef)title))add((__bridge NSString *)title,@"window",object,pid);
+                if(title)CFRelease(title);
+            }
+        }
+        if(windows)CFRelease(windows);CFRelease(app);
+    }
+    if(menu.numberOfItems)[menu addItem:NSMenuItem.separatorItem];
+    add(@"Open",@"open");
+    if([NSURL URLWithString:item[@"url"] ?: @""].isFileURL)add(@"Show in Finder",@"reveal");
+    if([item[@"running"] boolValue]){
+        [menu addItem:NSMenuItem.separatorItem];
+        add([item[@"hidden"] boolValue]?@"Show":@"Hide",[item[@"hidden"] boolValue]?@"show":@"hide");
+        if(![item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])add(@"Quit",@"quit");
+    }
+    return menu;
+}
+- (void)contextAction:(NSMenuItem *)sender {
+    NSDictionary *payload=sender.representedObject,*item=nil;
+    for(NSDictionary *candidate in _items)if([candidate[@"id"] isEqual:payload[@"id"]]){item=candidate;break;}
+    if(!item)return;
+    NSString *action=payload[@"action"];
+    if([action isEqual:@"open"] || [action isEqual:@"reveal"]){
+        [self performAction:[action isEqual:@"reveal"]?MAK4DockActionReveal:MAK4DockActionOpen item:item[@"id"] completion:^(NSError *error){if(error)fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);}];return;
+    }
+    for(NSNumber *pid in item[@"pids"]){
+        NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
+        if(!app || app.terminated)continue;
+        if(item[@"url"] && ![panelDock::normalizedURL(app.bundleURL.absoluteString) isEqual:panelDock::normalizedURL(item[@"url"])])continue;
+        if([action isEqual:@"hide"])[app hide];
+        else if([action isEqual:@"show"]){[app unhide];[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];}
+        else if([action isEqual:@"quit"] && ![app.bundleIdentifier isEqual:@"com.apple.finder"])[app terminate];
+        else if([action isEqual:@"window"] && [pid isEqual:payload[@"pid"]]){
+            AXUIElementRef window=(__bridge AXUIElementRef)payload[@"window"];
+            if(window){AXUIElementSetAttributeValue(window,kAXMinimizedAttribute,kCFBooleanFalse);AXUIElementPerformAction(window,kAXRaiseAction);[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];}
+        }
+    }
 }
 - (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *))completion {
     NSAssert(NSThread.isMainThread,@"Panel actions run on the main thread");

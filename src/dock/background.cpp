@@ -1,5 +1,6 @@
 #include "frame.hpp"
 #include "port.hpp"
+#include "menubar-fade.hpp"
 #include <dispatch/dispatch.h>
 #include <memory>
 #include <atomic>
@@ -118,6 +119,10 @@ void verify(){
 void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out){
  need(args.size()==2,"usage: COMMAND ASSET_DIR");
  std::string cmd=args[0];if(cmd=="toggle")cmd=assets?"restore":"set";
+ // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
+ if(cmd=="fade-on"){need(menubarFade::install(),"The Dock does not fade the menu bar through the analyzed calls");out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
+ if(cmd=="fade-off"){menubarFade::restore();out<<"PASS: panel fade released.\n";return;}
+ if(cmd=="fade-status"){out<<(menubarFade::active()?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<menubarFade::fades<<", windows="<<menubarFade::windows.size()<<".\n";return;}
  if(cmd=="set"){
   if(assets&&assetPath==args[1]&&layoutMethod&&method_getImplementation(layoutMethod)==(IMP)layout){
    // Already on: a quick check, or a full re-apply when the Dock rebuilt something.
@@ -148,4 +153,4 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  else if(cmd=="verify"&&!state.layer)out<<"PASS: Oxygen Dock background armed; the hidden Dock applies it when first shown.\n";
  else if(cmd!="restore")out<<"PASS: Oxygen "<<sideOf(state.orientation)<<" frame "<<state.frame.size.width<<"x"<<state.frame.size.height<<"pt @"<<state.scale<<"x; original material, rim and shadow hidden; geometry hook active.\n";
 }
-void runtime::release(){if(assets)restore();}
+void runtime::release(){menubarFade::restore();if(assets)restore();}

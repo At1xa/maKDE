@@ -1,0 +1,51 @@
+{
+  "date": "2026-10-19",
+  "scope": "macOS 14.5 build 23F79 arm64e SkyLight; requested item 1",
+  "method": "Static review of saved Ghidra assembly; attempted read-only block export failed. No runtime calls or saved-project changes.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": [
+    {
+      "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+      "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+      "entry": "0x185cf9dc0",
+      "observations": [
+        {
+          "range": "0x185cfa0d0-0x185cfa308",
+          "finding": "The direct path obtains kCUIWidgetKey, resolves kCUIWidgetVisualEffectView, kCUIVariantKey and kCUIVariantMenuBarMaterial, then stores their dereferenced values in the key/object arrays. This identifies material/visual-effect options by symbol references, not by invented constant values."
+        },
+        {
+          "range": "0x185cfa30c-0x185cfa384",
+          "finding": "Further keys are getkCUIBezelTintColor, getkCUIPresentationStateKey, getkCUIBackdropCompatibleKey and getkCUIScaleKey; presentation value comes from getkCUIPresentationStateActiveKey. The scale value is boxed by numberWithFloat: at 0x185cfa354. At 0x185cfa364-0x185cfa370, x2=sp+0x90, x3=x29-0xf0 and w4=6 construct dictionaryWithObjects:forKeys:count:. The returned dictionary moves to x28 and is passed as x2 to transaction x24's _layerUpdateKeyForOptions: at 0x185cfa384. The backdrop value's object identity is not resolved here."
+        },
+        {
+          "range": "0x185cfa388-0x185cfa3e0",
+          "finding": "The key result moves to x3. The same options dictionary x28 is stored at sp+0x78, offset +0x20 within the stack block at sp+0x58. Its invoke is 0x185c887ec. The direct message passes that block as x4, target layer x27 as x2 and transaction x24 as receiver."
+        }
+      ]
+    },
+    {
+      "path": "research/local/decompiled/SkyLight/185cfb538.asm",
+      "sha256": "658659f8d2f06b47803a6f0cac4cfbca83b6be28042c1e4c9972864ea101573f",
+      "entry": "0x185cfb538",
+      "range": "0x185cfbb6c-0x185cfbc04",
+      "finding": "The pill helper boxes its scale, constructs an eight-entry dictionary (x2=sp+0x98, x3=sp+0x58, w4=8 at 0x185cfbb8c-0x185cfbb98), preserves it in x21 and passes it to _layerUpdateKeyForOptions: at 0x185cfbba8. It captures that same dictionary at sp+0x50, offset +0x20 in the block at sp+0x30, and passes the computed key in x3 to updateLayer:key:rendererWork: at 0x185cfbc04."
+    }
+  ],
+  "inference": "The direct and pill paths share a block invoke and selector but construct different option sets. Both pass their options through a key-producing method before submitting renderer work. A selector-wide suppression design must examine the method's cache/key effects and these distinct callers; shared block identity alone does not demonstrate identical work or safe no-op behavior.",
+  "candidate_objc_seam": "-[PKGCoreUITransaction updateLayer:key:rendererWork:] remains an unvalidated candidate; inspect _layerUpdateKeyForOptions:, the block and commit before selecting suppression behavior.",
+  "export_attempt": {
+    "command": "research/tools/reverse decompile SkyLight 0x185c887ec",
+    "outcome": "Ghidra reported failure to obtain the OSGi bundle for DecompileSelected.java; helper interrupted after the error, exit 130. No block export produced.",
+    "launcher_log": "research/local/menu-renderer-options-unattended/export.log",
+    "ghidra_log": "research/local/SkyLight-analysis.log",
+    "previous_log_preserved": "research/local/menu-renderer-options-unattended/prior-SkyLight-analysis.log"
+  },
+  "limitations": "No cache implementation, block execution/scheduling/ownership, invocation ABI, client compatibility, reservation, native shutdown, pixel fidelity or performance parity established. Earlier layer, flush and title-copy paths remain outside this candidate.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-renderer-options-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

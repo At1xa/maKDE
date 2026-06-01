@@ -42,9 +42,26 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @property NSSize moduleSize;
 @property NSWindow *module;
 @property NSPoint proposed;
+@property BOOL trackRelease, releaseInside, currentEventMatches;
+@property BOOL ownedTray;
 @end
 @implementation CustomStatusView
-- (void)mouseDown:(NSEvent *)event{(void)event;++self.clicks;if(self.moduleSize.width)[self openModule];else [self show];}
+- (BOOL)mak4OwnTrayView{return self.ownedTray;}
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
+- (void)mouseDown:(NSEvent *)event{
+    ++self.clicks;
+    if(self.trackRelease){
+        self.currentEventMatches=NSEqualPoints(NSApp.currentEvent.locationInWindow,event.locationInWindow);
+        NSEvent *up=[NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:[NSDate dateWithTimeIntervalSinceNow:1]
+            inMode:NSEventTrackingRunLoopMode dequeue:YES];
+        NSPoint point=[self convertPoint:up.locationInWindow fromView:nil];
+        // Native retarget includes maxY and excludes minY (AppKit's top edge convention).
+        self.releaseInside=up && point.x>=NSMinX(self.bounds) && point.x<NSMaxX(self.bounds) &&
+            point.y>NSMinY(self.bounds) && point.y<=NSMaxY(self.bounds);
+        return;
+    }
+    if(self.moduleSize.width)[self openModule];else [self show];
+}
 // Like the native coordinator: the popup's top 1 pt below the item and its right edge 10 pt past
 // the screen (shadow overhang), set through the public setter on the module window class.
 - (void)openModule{
@@ -171,6 +188,64 @@ int main(int argc,char **argv){@autoreleasepool{
     setvbuf(stdout,nullptr,_IONBF,0);
     if(argc<3){fputs("usage: menubar-status-test STATUS.dylib SECOND-BUILD.dylib\n",stderr);return 2;}
     [NSApplication sharedApplication];
+    if(argc==4 && !strcmp(argv[3],"--owned-tray-only")){
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
+        Call call=(Call)dlsym(library,"mak4_menubar_status_call");
+        NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+        NSStatusItem *item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(0,0,22,22)];view.ownedTray=YES;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        item.view=view;
+#pragma clang diagnostic pop
+        NSWindow *native=view.window;NSView *parent=view.superview,*root=native.contentView;NSRect frame=view.frame;
+        NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
+        [native orderFrontRegardless];
+        writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
+        require(strncmp(call("set",directory.UTF8String),"ERROR",5),"owned tray set failed");
+        NSRect screen=NSScreen.mainScreen.frame;
+        NSString *layout=[NSString stringWithFormat:@"%d %g %g 48 1",getpid(),NSMaxX(screen)-100,NSMaxY(screen)-100];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
+        pumpUntil(^{return view.window!=native && NSWidth(view.bounds)==30 && NSHeight(view.bounds)==48;});
+        require(!fixed.active && view.translatesAutoresizingMaskIntoConstraints,"native icon constraints still control owned hitbox");
+        require(native.contentView==root && view.superview!=parent,"owned view did not leave native hierarchy");
+        NSWindow *host=view.window;
+        for(CGFloat x:{.5,29.5})for(CGFloat y:{.5,47.5})
+            require([host.contentView hitTest:NSMakePoint(x,y)]==view,"KDE cell corner is not clickable");
+        call("restore","");
+        require(view.superview==parent && native.contentView==root && fixed.active && NSEqualRects(view.frame,frame),"owned view constraints or parent did not restore exactly");
+        [NSStatusBar.systemStatusBar removeStatusItem:item];
+        [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        puts("PASS: 30x48 KDE-owned tray cell, all corners clickable, native constraints retired and restored");return 0;
+    }
+    if(argc==4 && !strcmp(argv[3],"--tracking-only")){
+        // No native bar or foreground activation needed for the host's tracking contract.
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        require(dlopen(argv[1],RTLD_NOW|RTLD_LOCAL),"status runtime load failed");
+        unsigned count=0;Class *classes=objc_copyClassList(&count);Class panelClass=Nil;
+        for(unsigned i=0;i<count;++i){NSString *name=NSStringFromClass(classes[i]);
+            if([name hasPrefix:@"MAK4StatusTest_"] && [name hasSuffix:@"_Panel"])panelClass=classes[i];}
+        free(classes);require(panelClass,"status panel class missing");
+        NSPanel *host=[[panelClass alloc] initWithContentRect:NSMakeRect(-10000,-10000,52,56)
+            styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        host.releasedWhenClosed=NO;
+        [host orderFrontRegardless];
+        CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(10,17,30,22)];
+        [host.contentView addSubview:view];[host setValue:view forKey:@"itemContent"];view.trackRelease=YES;
+        for(CGFloat y:{0.5,55.5}){
+            NSPoint point=NSMakePoint(26,y);
+            [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:point modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:host.windowNumber context:nil eventNumber:1 clickCount:1 pressure:0] atStart:NO];
+            [host sendEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:host.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]];
+            require(view.currentEventMatches,"currentEvent retained uncorrected padding coordinates");
+            require(view.releaseInside,"tracking loop received release outside native content");
+            require(![host valueForKey:@"pressMonitor"],"release left tracking monitor installed");
+        }
+        [host close];puts("PASS: currentEvent and tracking-loop release corrected at both padding edges");return 0;
+    }
     struct Foreground {
         __strong NSRunningApplication *previous=NSWorkspace.sharedWorkspace.frontmostApplication;
         __strong NSWindow *window;
@@ -713,6 +788,60 @@ int main(int argc,char **argv){@autoreleasepool{
         [module orderOut:nil];[other close];customView.moduleSize=NSZeroSize;
         require(hostCount()==0,"module test left hosts");
         writeConfig(directory,floatingPanel(@"bottom",100,600));call("set",directory.UTF8String);
+    });
+    check("integrated status buttons use the full panel hitbox and restore",[&]{
+        call("restore","");settle();
+        writeConfig(directory,@{@"location":@"top",@"thickness":@44,@"integrated":@YES});
+        call("set",directory.UTF8String);
+        NSRect screen=NSScreen.mainScreen.frame;
+        NSString *layout=[NSString stringWithFormat:@"%d %g %g 44 1",getpid(),NSMaxX(screen),NSMaxY(screen)-44];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
+        @try{pumpUntil(^{return menuItem.button.window.visible && NSHeight(menuItem.button.frame)==44;});}
+        @finally{printf("  integrated %s root=%s button=%s visible=%d\n",call("verify",""),NSStringFromRect(menuNative.root.frame).UTF8String,NSStringFromRect(menuItem.button.frame).UTF8String,menuItem.button.window.visible);}
+        require(NSMinY(menuItem.button.frame)==0 && NSHeight(menuNative.root.frame)==44,"standard button leaves a dead vertical strip");
+        for(CGFloat y:{0.5,43.5}){
+            NSPoint p=NSMakePoint(NSMidX(menuItem.button.frame),y);
+            NSView *hit=[menuItem.button.window.contentView hitTest:p];
+            require(hit==menuItem.button || [hit isDescendantOf:menuItem.button],"panel edge does not hit the native button");
+        }
+        call("restore","");settle();requireNative(menuNative);requireNative(actionNative);
+    });
+    check("integrated custom status padding forwards clicks into the native tree",[&]{
+        call("restore","");settle();
+        writeConfig(directory,@{@"location":@"top",@"thickness":@56,@"integrated":@YES,@"customViews":@YES});
+        call("set",directory.UTF8String);
+        NSRect screen=NSScreen.mainScreen.frame;
+        NSString *layout=[NSString stringWithFormat:@"%d %g %g 56 1",getpid(),NSMaxX(screen),NSMaxY(screen)-56];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
+        pumpUntil(^{return customView.window!=customWindow && customView.window.visible;});
+        NSWindow *host=customView.window;
+        require(NSHeight(customRoot.frame)==NSHeight(customRootFrame),"native custom tree was resized");
+        for(CGFloat y:{0.5,55.5}){
+            unsigned before=customView.clicks;
+            NSPoint p=[customView convertPoint:NSMakePoint(NSMidX(customView.bounds),NSMidY(customView.bounds)) toView:nil];p.y=y;
+            for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp})
+                [NSApp postEvent:[NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                    windowNumber:host.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+            pumpUntil(^{return customView.clicks==before+1;});
+            [customView.popover close];settle();
+        }
+        // A custom control can dequeue its release without sending it to NSWindow.
+        // Both the initial currentEvent and the tracked release must use item coordinates.
+        customView.trackRelease=YES;
+        for(CGFloat y:{0.5,55.5}){
+            unsigned before=customView.clicks;
+            customView.releaseInside=NO;customView.currentEventMatches=NO;
+            NSPoint p=NSMakePoint(NSMidX(host.contentView.bounds),y);
+            for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp})
+                [NSApp postEvent:[NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                    windowNumber:host.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+            pumpUntil(^{return customView.clicks==before+1;});
+            require(customView.currentEventMatches,"currentEvent retained uncorrected padding coordinates");
+            require(customView.releaseInside,"tracking loop received release outside the native item");
+        }
+        customView.trackRelease=NO;
+        call("restore","");settle();
+        require(customView.window==customWindow && NSEqualRects(customRoot.frame,customRootFrame),"custom padding restore changed native geometry");
     });
     check("final restore is exact",[&]{
         call("restore","");settle();

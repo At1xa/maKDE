@@ -1,6 +1,7 @@
 #import "../src/panel/task-applet.hpp"
 #include "../src/panel/task-image.hpp"
 #include "../src/panel/task-geometry.hpp"
+#include "../src/panel/task-badge.hpp"
 #include <cstdio>
 static unsigned failures;
 static void check(bool pass,const char *message){printf("%s: %s\n",pass?"PASS":"FAIL",message);if(!pass)++failures;}
@@ -46,6 +47,24 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check(a==b && theme.cached()<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
  auto margins=theme.margins(true);auto icon=kdeTask::icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom});
  check(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
+ check(kdeTask::roundedIconSize(15)==15 && kdeTask::roundedIconSize(18)==16 && kdeTask::roundedIconSize(31)==22 && kdeTask::roundedIconSize(47)==32 && kdeTask::roundedIconSize(63)==48 && kdeTask::roundedIconSize(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
+ auto thin=kdeTask::icon(24,22,24,{2,3.01361,2,1},2);
+ check(thin.size==16 && thin.x==4 && fabs(thin.y-(3.01361+(22-3.01361-1-16)/2))<1e-9,"Kirigami centres the rounded icon inside Task.qml's icon box");
+ auto wide=kdeTask::icon(28,24,24,{4,0,4,0},2);
+ check(wide.size==16,"Task.qml standalone state subtracts horizontal frame margins before rounding");
+ auto badgeBox=kdeTask::iconBox(48,48,48,{4,4,4,4});auto badgeIcon=kdeTask::icon(48,48,48,{4,4,4,4});
+ auto placed=kdeTask::badge(badgeBox,kdeTask::badgeHeight(badgeIcon),kdeTask::badgeWidth(kdeTask::badgeHeight(badgeIcon),5));
+ check(badgeIcon.size==32 && kdeTask::badgeHeight(badgeIcon)==14 && placed.badge.x+placed.badge.width==badgeBox.x+badgeBox.width && placed.badge.y==badgeBox.y+2
+  && placed.mask.x==placed.badge.x-2 && placed.mask.y==badgeBox.y && placed.mask.width==placed.badge.width+4 && placed.mask.height==18,"Badge geometry follows TaskBadgeOverlay.qml (right edge, offset, grown mask)");
+ check(kdeTask::badgeWidth(14,5)==14 && kdeTask::badgeWidth(14,30)==34 && !kdeTask::badgeVisible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
+ auto badgeText=[](NSString *label){CFStringRef text=taskBadge::text((__bridge CFStringRef)label);NSString *result=text?[(__bridge NSString *)text copy]:nil;if(text)CFRelease(text);return result;};
+ check([badgeText(@"7") isEqual:@"7"] && [badgeText(@"10000") isEqual:@"9,999+"] && [badgeText(@"-2") isEqual:@"—"] && [badgeText(@"•") isEqual:@"•"] && !badgeText(@"") && !badgeText(nil),"Badge text uses Badge.qml number rules and keeps macOS text labels");
+ auto colors=taskBadge::colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
+ check(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
+ uint8_t px[8]={128,128,128,255, 64,0,0,128};uint8_t same[8];memcpy(same,px,8);
+ oxygenTask::highlight(same,2,0);check(!memcmp(same,px,8),"Zero highlight amount is the shader identity");
+ oxygenTask::highlight(px,2);
+ check(px[0]==(uint8_t)lround(pow(128/255.,1/1.9)*255) && px[3]==255 && px[7]==128 && px[4]==(uint8_t)lround(pow(64/255.,1/(2*std::max(.25,.7*128/255.)+.5))*255),"Hover highlight matches Kirigami icon.frag per-pixel gamma");
  AppletFixtureModel *actions=[AppletFixtureModel new];
  MAK4TaskApplet *view=[[MAK4TaskApplet alloc] initWithAssets:directory model:actions];
  NSDictionary *first=item(@"file:///Applications/First.app",true,true),*second=item(@"file:///Applications/Second.app",false,false);
@@ -54,6 +73,15 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [view layoutSubtreeIfNeeded];
  check(view.taskButtons.count==2 && !window.visible && !window.keyWindow,"Applet builds offscreen without taking focus");
  NSButton *firstButton=view.taskButtons[0],*secondButton=view.taskButtons[1];
+ actions.fixture=view.items;[actions refresh];
+ NSMenu *(^context)(void)=[secondButton valueForKey:@"contextMenu"];
+ NSMenu *menu=context?context():nil;
+ check(menu.numberOfItems==2 && [[menu itemAtIndex:0].title isEqual:@"Open"] && [[menu itemAtIndex:1].title isEqual:@"Show in Finder"],"Task context menu is wired to the exact application with real actions");
+ [menu performActionForItemAtIndex:1];
+ check(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Context reveal dispatches through the exact task model identity");
+ actions.fixture=@[first];[actions refresh];actions.lastTarget=nil;[menu performActionForItemAtIndex:0];
+ check(!actions.lastTarget && !context(),"Stale context menus cannot act on a removed target");
+ actions.fixture=view.items;[actions refresh];
  check([firstButton.accessibilityLabel isEqual:first[@"label"]] && firstButton.isAccessibilitySelected,"Task buttons expose native accessibility labels and selection");
  __block NSString *opened=nil;view.activateItem=^(NSString *identity){opened=identity;};
  [secondButton performClick:nil];check([opened isEqual:second[@"id"]],"Control activation routes the item's stable identity");
@@ -73,6 +101,10 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check(normal.length && hover.length && ![normal isEqual:hover],"Hover changes the rendered Oxygen task frame");
  NSEvent *exit=[NSEvent enterExitEventWithType:NSEventTypeMouseExited location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
  [firstButton mouseExited:exit];check([capture(firstButton) isEqual:normal],"Leaving the task restores its exact cached appearance");
+ NSMutableDictionary *badged=[first mutableCopy];badged[@"badge"]=@"3";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
+ NSData *withBadge=capture(firstButton);
+ check(withBadge.length && ![withBadge isEqual:normal],"A task badge changes the rendered task");
+ view.items=@[first,second];[view layoutSubtreeIfNeeded];check([capture(firstButton) isEqual:normal],"Clearing the badge restores the exact task appearance");
  view.items=@[second,first];[view layoutSubtreeIfNeeded];
  check(view.taskButtons[0]==secondButton && view.taskButtons[1]==firstButton && [view.accessibilityChildren isEqual:view.taskButtons],"Reordering preserves button and AX identity while updating traversal order");
  check(NSMinX(firstButton.frame)>NSMinX(secondButton.frame),"Reordered task geometry matches the model");

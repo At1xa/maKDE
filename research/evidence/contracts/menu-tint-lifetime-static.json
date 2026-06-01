@@ -1,0 +1,44 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+    "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+    "symbol": "update_menu_bar_layers",
+    "entry": "0x185cf9dc0",
+    "observations": [
+      {
+        "range": "0x185cf9e68-0x185cf9eb8",
+        "finding": "After scope enlistment, zeroes 16-byte stack storage at sp+0x90, obtains CFData type ID and calls CGXCopyConnectionProperty at 0x185cf9e80 with incoming connection value saved in x22 and label cf_menuBarTitleMaterialTintColor. Nonnull returned data is copied only when CFDataGetLength equals 0x10; CFDataGetBytes receives offset 0, length 16 and the stack buffer. The nonnull property is released at 0x185cf9eb0, and q3 loads the buffer. A wrong-length property therefore leaves the initialized zeros. Callee validation is not reviewed."
+      },
+      {
+        "range": "0x185cf9f04-0x185cf9f3c",
+        "finding": "Absent property explicitly zeroes v3. Both property routes convert its four float lanes to double arguments and call CGColorCreateSRGB at 0x185cf9f28, preserving the result in x19. This call precedes menu_has_desktop_background at 0x185cf9f38 and its later predicate branch; no local static initialization guard or unchanged-value comparison surrounds this creation call. Missing context takes the separate diagnostic route and does not reach it."
+      },
+      {
+        "range": "0x185cf9f68; 0x185cfa30c-0x185cfa318",
+        "finding": "The color result is saved at sp+0x20. The material-options path reloads it at 0x185cfa310 and stores it in the object array at sp+0xa0, paired with the key returned by getkCUIBezelTintColor. This connects the property-derived color to the previously recorded renderer-options dictionary."
+      },
+      {
+        "range": "0x185cfa5f4-0x185cfa600; 0x185cfa724-0x185cfa744",
+        "finding": "The enumeration exits reload the saved color into x19. The normal tail commits/releases transaction x24, conditionally CFReleases nonnull x19 at 0x185cfa73c, then destroys the scope at 0x185cfa744. This identifies normal-tail ownership, not exceptional cleanup coverage."
+      }
+    ]
+  },
+  "inference": "This property-derived color has an invocation-local creation/release path distinct from the four guarded static caches. Suppressing PKGCoreUITransaction allocation/init or rendererWork alone leaves the earlier property read, conversions and C color-creation call reachable. This describes static call reachability, not measured frequency, allocation cost or GPU work.",
+  "candidate_objc_seam": "No client-safe ObjC shutdown seam established; the candidate CoreUI boundary excludes the observed earlier C producer and scope setup.",
+  "remaining_unknowns": [
+    "Connection-property setter/validation and producer contract",
+    "CoreUI implementations and exceptional cleanup paths",
+    "Upstream policy boundary preserving running-bar client services while stopping UI work"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-tint-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false
+  }
+}

@@ -7,6 +7,7 @@
 #include <libproc.h>
 #include <sys/proc_info.h>
 #include <cstdio>
+#include <atomic>
 #include <map>
 #include <stdexcept>
 #include <vector>
@@ -26,7 +27,11 @@ static dispatch_queue_t workQueue;
 // Menu/status artwork is copied into the same scoped sandbox directory as the
 // runtime. Content-addressed directories reuse unchanged exported PNG pieces.
 static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
-    fs::path source=root/fs::path(MAK4_MENU_STYLE).relative_path();
+    // Explicit configs may be absolute (the integrated preview owns a temporary
+    // config); built-in style constants historically start with a root-relative /.
+    const char *selected=getenv("MAK4_MENU_CONFIG");
+    fs::path source=selected && *selected?fs::path(selected):fs::path(MAK4_MENU_STYLE).relative_path();
+    if(source.is_relative())source=root/source;
     fs::path target=fs::path(style)/MAK4_MENU_STYLE_FILE;
     if(strcmp(MAK4_MENU_STYLE_FILE,"bar.json")){
         fs::copy_file(source,target,fs::copy_options::overwrite_existing);return;
@@ -63,6 +68,7 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
             }
         };
         load(directory,@"");load(directory/"solid",@"solid/");
+        if(fs::is_directory(directory/"menu"))load(directory/"menu",@"menu/");
         if(!pieces[@"pieces.tsv"])throw std::runtime_error("missing Oxygen panel assets; run make assets");
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256(fingerprint.bytes,(CC_LONG)fingerprint.length,digest);
         char hex[65];for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
@@ -84,7 +90,13 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
     NSData *encoded=[NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted error:nil];
     if(!encoded || ![encoded writeToFile:@(target.c_str()) atomically:YES])throw std::runtime_error("cannot write bar configuration");
 }
+// MAK4_MENU_EXCLUDE: comma-separated bundle identifiers that are never injected.
+static bool excluded(NSRunningApplication *app){
+    static NSSet *list=[NSSet setWithArray:[@(getenv("MAK4_MENU_EXCLUDE") ?: "") componentsSeparatedByString:@","]];
+    return app.bundleIdentifier && [list containsObject:app.bundleIdentifier];
+}
 static bool eligible(NSRunningApplication *app) {
+    if(excluded(app))return false;
     bool policy=app.activationPolicy==NSApplicationActivationPolicyRegular;
 #ifdef MAK4_MENU_INCLUDE_ACCESSORY
     policy=policy || app.activationPolicy==NSApplicationActivationPolicyAccessory;
@@ -147,17 +159,19 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     (void)key; (void)object; (void)change; (void)context;
     static std::map<pid_t, bool> seen;
+    static bool first=true;
     std::map<pid_t, bool> current;
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
         if (!eligible(app)) continue;
         pid_t pid=app.processIdentifier; current[pid]=true;
-        if (!seen.count(pid)) {
+        if (!seen.count(pid) && !(first && getenv("MAK4_MENU_INITIALIZED"))) {
             NSString *name=app.localizedName ?: @"App";
             dispatch_async(workQueue,^{ @autoreleasepool { apply(pid,name.UTF8String,"set"); } });
         }
     }
     for(auto &[pid, ignored] : seen) { (void)ignored; if(!current.count(pid)) { pid_t exited=pid; dispatch_async(workQueue,^{ injection::forget(exited); fs::remove(stateDirectory+"/"+std::to_string(exited)+".loaded"); }); } }
     seen=std::move(current);
+    first=false;
 }
 @end
 int main(int argc,char **argv) { @autoreleasepool {
@@ -210,15 +224,22 @@ int main(int argc,char **argv) { @autoreleasepool {
             if(!*argv[4] || *end || pid<=0 || pid>INT32_MAX) throw std::runtime_error("invalid PID");
             return apply((pid_t)pid,"App",command)?0:1;
         }
-        unsigned count=0,failed=0;
+        // Each app is its own process and channel: apply to all of them at once (the loader's task
+        // table is mutex-guarded), so the whole step takes about as long as the slowest app.
+        NSMutableArray<NSRunningApplication *> *targets=[NSMutableArray new];
         for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
             if(!eligible(app)) continue;
             bool matches=argc==3;
             for(int i=3;i<argc;i++) { NSString *name=[NSString stringWithUTF8String:argv[i]]; if([app.localizedName isEqualToString:name] || [app.executableURL.lastPathComponent isEqualToString:name]) matches=true; }
-            if(!matches) continue;
-            ++count; if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command)) ++failed;
+            if(matches) [targets addObject:app];
         }
+        unsigned count=(unsigned)targets.count;
+        std::atomic<unsigned> failures{0};auto *failed=&failures; // blocks capture the pointer
+        dispatch_apply(targets.count,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t i){ @autoreleasepool {
+            NSRunningApplication *app=targets[i];
+            if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command)) ++*failed;
+        } });
         if(!count) throw std::runtime_error("no matching menu owners");
-        printf("%u apps checked, %u unavailable.\n",count,failed); return failed?1:0;
+        printf("%u apps checked, %u unavailable.\n",count,failures.load()); return failures.load()?1:0;
     } catch(const std::exception &error) { fprintf(stderr,"%s: %s\n",runtimeName,error.what()); return 1; }
 } }

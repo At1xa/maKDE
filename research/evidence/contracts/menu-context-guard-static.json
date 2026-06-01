@@ -1,0 +1,41 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static review of saved Ghidra assembly only; no runtime or project changes.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+    "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+    "entry": "0x185cf9dc0",
+    "symbol": "update_menu_bar_layers",
+    "observations": [
+      {
+        "range": "0x185cf9e04-0x185cf9e10",
+        "finding": "Null space x0 or null context loaded from space +0xc8 branches to 0x185cf9ebc, before transaction setup. This checks context existence, not an observed UI-disable flag."
+      },
+      {
+        "range": "0x185cf9ebc-0x185cf9f00",
+        "finding": "The null path calls SLSLogBreak at 0x185cf9ebc, tests error logging at 0x185cf9ed0 and conditionally logs using the saved label s_Menu_bar_context_NULL_while_upda_18606a2df. Both logging outcomes reach 0x185cfa748, bypassing the scope destructor. The complete string is not inferred from the truncated label."
+      },
+      {
+        "range": "0x185cf9e20-0x185cf9e64",
+        "finding": "The nonnull path reads context byte +0x71, initializes stack scope storage, sends begin, setDisableActions:YES and setDisableSignPosts:YES at 0x185cf9e3c/0x185cf9e48/0x185cf9e54, then passes the context's first pointer to WSCAContextScopeTransaction::addContextToCommit at 0x185cf9e64. These calls precede PKGCoreUITransaction allocation at 0x185cfa058."
+      },
+      {
+        "range": "0x185cfa740-0x185cfa78c",
+        "finding": "Normal completion destroys the scope at 0x185cfa744 and then joins the null path at the stack-canary check and register-restoring epilogue beginning 0x185cfa748. The null path does not construct that scope."
+      }
+    ]
+  },
+  "inference": "A missing context is a diagnostic path, not evidence of a supported shutdown seam. Nulling space +0xc8 cannot be proposed as client-safe. Suppressing only PKGCoreUITransaction methods would also leave earlier transaction setup/context enlistment reachable. A return after scope construction must account for cleanup; the existing null branch is not a template for it.",
+  "candidate_objc_seam": "PKGCoreUITransaction updateLayer:key:rendererWork: remains unvalidated; the earlier begin/setDisableActions:/setDisableSignPosts: messages introduce additional transaction work outside it. Receiver class and implementation effects are not established by this review.",
+  "next_static_boundary": "Inspect transaction implementations and context ownership/writers without mutating space/context state; account for outer flush and independent title-surface work.",
+  "limitations": "No runtime frequency, supported disable state, client compatibility, reservation semantics, native shutdown, pixel fidelity or performance parity established.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-context-guard-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

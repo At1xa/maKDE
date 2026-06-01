@@ -9,6 +9,7 @@
 #   catch preview:: frames; pass a smaller size for a quicker wall-clock number.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+mkdir -p "$ROOT/research/local/preview-live"
 folders=${1:-24}
 images=${2:-6}
 size=${3:-6000}
@@ -73,8 +74,8 @@ echo "Time until every preview appeared: ${wall}s (ready=$ready)"
 win=$(/private/var/folders/yb/g3t_4r_d2y77vsgwfx64h9z00000gn/T/opencode/winls Finder 2>/dev/null |
   awk '$0 ~ /share=1/ { for (i = 1; i <= NF; i++) if ($i ~ /^[0-9]+x[0-9]+$/) { split($i, d, "x"); if (d[1] >= 500 && d[2] >= 300) { print $1; exit } } }')
 if [[ -n $win ]]; then
-  screencapture -x -o -l "$win" "$ROOT/research/evidence/preview-live-window.png"
-  echo "Finder window screenshot: research/evidence/preview-live-window.png (window $win)"
+  screencapture -x -o -l "$win" "$ROOT/research/local/preview-live/preview-live-window.png"
+  echo "Finder window screenshot: research/local/preview-live/preview-live-window.png (window $win)"
 else
   echo "No shareable Finder window found for a screenshot."
 fi
@@ -82,8 +83,8 @@ fi
 wait "$sampler" 2>/dev/null || true
 close_window
 if [[ -f $sample_file ]]; then
-  cp "$sample_file" "$ROOT/research/evidence/finder-preview.sample.txt"
-  echo "Finder sample: research/evidence/finder-preview.sample.txt"
+  cp "$sample_file" "$ROOT/research/local/preview-live/finder-preview.sample.txt"
+  echo "Finder sample: research/local/preview-live/finder-preview.sample.txt"
   echo "Threads running preview:: code in the sample (main thread must not appear):"
   # Thread headers look like "  1234 Thread_5678: Main Thread ..." or "  1234 Thread_5678".
   awk '
