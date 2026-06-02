@@ -78,7 +78,8 @@ dock_tile() { # KIND verb [path]
 
 dock_background() { # verb [asset_dir]
   local cmd; cmd=$(verb_cmd "$1")
-  dock_run dock-background "$(loads "$cmd")" "$cmd" "${2:-$ROOT/assets/oxygen-panel}"
+  local load; load=$(loads "$cmd"); [[ $cmd != fade-on ]] || load=1
+  dock_run dock-background "$load" "$cmd" "${2:-$ROOT/assets/oxygen-panel}"
 }
 
 menubar() { # verb (set/restore/verify/toggle/refresh/dump)

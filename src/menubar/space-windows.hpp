@@ -63,9 +63,9 @@ inline void bind(NSWindow *window,const Target &target){
     if(previous.space==target.space && previous.display==target.display && previous.screen==target.screen)return;
     if(previous.space!=target.space || previous.display!=target.display){
         [window orderOut:nil];
-        // Stationary: Mission Control leaves it in place, like Apple's menu bar, instead of moving it
-        // into the window overview; the Dock's menu-bar fade (dock/menubar-fade.hpp) fades it.
-        window.collectionBehavior=NSWindowCollectionBehaviorManaged|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
+        // AppKit _setWindowTag checks Managed before Stationary. Combining them
+        // selects the managed-window tags and allows Mission Control to shrink it.
+        window.collectionBehavior=NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
         NSArray *windows=@[@(window.windowNumber)];
         uint32_t cid=connection();
         add(cid,(__bridge CFArrayRef)windows,(__bridge CFArrayRef)@[ @(target.space) ]);

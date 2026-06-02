@@ -150,6 +150,18 @@ int main(){@autoreleasepool{try{
     require(background.windows.count==1 && background.windows[0]==host,"embedded artwork allocated another window");
     require(host.contentView==root && task.superview==root && background.content(host).superview==root,"embedded artwork replaced task composition");
     require(root.subviews.firstObject==background.content(host),"artwork is above task content");
+    NSView *artwork=background.content(host);
+    NSArray *layers=artwork.subviews.lastObject.layer.sublayers;
+    embeddedConfig[@"integrated"]=@YES;embeddedConfig[@"floating"]=@YES;
+    for(int gap=8;gap>=0;--gap){
+        menuSurface::floatingness=gap/8.0;
+        background.update(embeddedConfig,nil,NSStatusWindowLevel,&targets,@[host]);
+        auto animated=menuSurface::surface(embeddedConfig,targets[0].screen,targets[0].fullscreen);
+        require(background.content(host)==artwork && [artwork.subviews.lastObject.layer.sublayers isEqual:layers],"floating animation replaced artwork or layers");
+        require(host.contentView==root && task.superview==root && background.windows[0]==host,"floating animation replaced host composition");
+        require(NSHeight(animated.frame)==24,"floating animation changed panel body thickness");
+    }
+    menuSurface::floatingness=1;
     background.clear();
     require(task.superview==root && root.subviews.count==1,"clearing artwork destroyed the host contents");
     [host close];

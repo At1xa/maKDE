@@ -25,6 +25,7 @@ echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/non
 
 # Aggregate off must stop the replacement even if its later legacy build fails.
 (
+  : >"$DOCK_STATE/applied"
   panel_test_marker="$tmp/panel-off-called"
   panel() { printf '%s\n' "$1" >"$panel_test_marker"; }
   elevate_once() { return 1; } # no administrator password: never a dialog in tests
@@ -55,6 +56,8 @@ cat >"$tmp/aggregate" <<'SH'
 set -euo pipefail
 ROOT=$MAK4_TEST_ROOT
 source "$MAK4_TEST_FUNCTIONS"
+DOCK_STATE="$MAK4_TEST_STATE"; PANEL_STATE="$DOCK_STATE/panel"
+mkdir -p "$PANEL_STATE"; : >"$DOCK_STATE/applied"
 make() { printf '%s\n' "$*" >>"$MAK4_TEST_TRACE.builds"; return 0; }
 tidy_state() { :; }
 dock_load() { :; }
@@ -67,7 +70,7 @@ esac
 SH
 chmod +x "$tmp/aggregate"
 for panel_test_verb in on status off; do
-  env MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_TRACE="$tmp/aggregate.trace" "$tmp/aggregate" "$panel_test_verb" >"$tmp/aggregate-$panel_test_verb"
+  env MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_STATE="$tmp/aggregate-state" MAK4_TEST_TRACE="$tmp/aggregate.trace" "$tmp/aggregate" "$panel_test_verb" >"$tmp/aggregate-$panel_test_verb"
   grep -q '^PASS  panel ' "$tmp/aggregate-$panel_test_verb"
 done
 [[ $(cat "$tmp/aggregate.trace") == $'on\nstatus\noff' ]]

@@ -89,7 +89,7 @@
 - (kdePanel::Geometry)updateMetrics {
  double width=NSWidth(self.bounds),height=NSHeight(self.bounds);
  kdePanel::Config config=menuSurface::panelConfig(_surfaceConfiguration ?: @{});
- config.thickness=(int)std::lround(height)-(config.floating?2*kdePanel::floatingGap:0);
+ config.thickness=(int)std::lround(height)-(config.floating?2*int(std::round(kdePanel::floatingGap*config.floatingness)):0);
  auto geometry=kdePanel::layout(config,{0,0,(int)std::lround(width),std::max(900,(int)height*2)},0,_margins);
  double contentHeight=height-geometry.content.top-geometry.content.bottom;
  if(_clock.contentHeight!=contentHeight){_clock.contentHeight=contentHeight;_clock.contentBottom=geometry.content.bottom;_clock.build();}

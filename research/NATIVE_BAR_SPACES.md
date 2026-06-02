@@ -222,7 +222,16 @@ Mission Control fade (REA in progress):
   preferred position) to see whether a registered window can keep its own frame, and how the
   Dock sets/animates the override alpha (Dock binary).
 
-### Single panel window: premise verified (Oct 31, Claude)
+### Single panel window
+- Integrated output now uses one host window per Space. Menus and tray items are live
+  CALayerHosts in that window; source windows remain ordered in offscreen with forced
+  AppKit occlusion visibility. The host selects the front app's menu locally for each Space.
+  remote-surface.hpp carries context descriptors and asynchronous control-port mouse input;
+  remote-view.hpp owns the layer hosts. Source apps keep AppKit tracking and actions.
+- tests/remote-surface.mm launches a separate owner and verifies hosted pixels change
+  after forwarded input, including a release consumed inside a nested tracking loop.
+  tests/menubar-status.mm verifies offscreen tray geometry and currentEvent/release routing.
+  User acceptance of desktop interaction, popup placement and Space transitions is pending.
 - Live census: every app keeps one menu strip window per Space (5 each) and Control Centre
   6-7 tray host windows per Space; the panel host has one window per Space. The user sees these
   as separate layers (and they move separately in Mission Control).
@@ -257,8 +266,14 @@ Mission Control fade (REA in progress):
 - SLSTransactionSetWindowSystemAlpha(transaction, window id, alpha) encodes command 0x0e.
 - src/dock/menubar-fade.hpp (in the dock-background runtime, `fade-on|off|status`): replaces the
   Dock's two __auth_got slots (IA-signed, slot-address discriminator) with wrappers that call the
-  original, then set the same system alpha on mak4's panel windows (layers status+1..+3, per
-  Space via SLSCopySpacesForWindows) in the same transaction; clear resets them to 1.
+  original, then set the same system alpha on the panel host's exact output windows in the
+  same transaction; clear resets them to 1. Host endpoint message 3 supplies window/Space
+  pairs. Shared window levels are never used as an ownership test.
+- Window registration is prepared before installing the wrappers, then updated by the host
+  through `org.mak4.panel.fade` when outputs are built or closed. Animation wrappers perform
+  no IPC, window discovery or event-loop pumping while the Dock's transaction is open.
+  Clear restores the registered outputs without discarding the registration. Hook functions
+  and state have internal linkage so content-hashed runtime generations cannot coalesce them.
 - Per-Space windows are now Managed|Stationary|IgnoresCycle so Mission Control leaves them in
   place (membership test still exact).
 

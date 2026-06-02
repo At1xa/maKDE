@@ -18,20 +18,31 @@ src/panel/panel-host.mm coordinates per-Space output windows, task allocation,
 app-menu and status-owner layout, docking and fullscreen reveal. Configuration
 lives in config/panel.json. surface-config.hpp and panel-geometry.hpp translate
 Plasma geometry; panel-background.hpp embeds cached artwork, backdrop and shadow
-in the task-panel window. Each Space has one integrated panel composition.
+in the task-panel window. Each Space has one panel window: its background,
+tasks and clock share that window with CALayerHosts for menus and tray items.
+remote-surface.hpp publishes source-window layer contexts; remote-view.hpp
+embeds them and sends pointer events to the owner without waiting for a reply.
+The host's control endpoint receives context registrations directly (message 4)
+and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
+Window levels do not determine panel ownership or fade eligibility.
 Native ownership is documented separately in
 [MENU_BAR_RETIREMENT.md](MENU_BAR_RETIREMENT.md) and [NATIVE_BAR_SPACES.md](NATIVE_BAR_SPACES.md).
 
 bar.mm draws application menu labels from NSMenuItem content and uses native
 NSMenu tracking for actions, validation and submenus. Scoped tracking hooks
 support switching, cancellation and accessibility. Native title ownership is
-handled by native-title-owner.hpp.
+handled by native-title-owner.hpp. Integrated menu sources stay offscreen and
+force AppKit occlusion visibility so their hosted layers keep updating. The
+panel host chooses the menu for each Space locally from its front-app map.
 
-status.mm moves native status roots into managed host panels. Standard buttons
+status.mm moves native status roots into offscreen source panels. Standard buttons
 retain actions; custom views retain their native class. Distributed layout
-messages carry destination Space and overview state. Space copies forward input
-to the live item. Restore returns roots, geometry, actions and child windows.
-Custom module placement follows its source host and is bounded to the display.
+messages carry destination Space and overview state. Integrated mode publishes
+one live context per item instead of creating per-Space tray windows. The host
+forwards down, up and drag events through the owner's existing control port;
+the owner queues them as AppKit events so nested tracking sees releases.
+Restore returns roots, geometry, actions and child windows. Menu and module
+popups use the visible panel slot rather than the source's offscreen position.
 
 icons.cpp owns replacement icon views and state observers. Native icon views are
 detached; opacity and native layout are not used as rendering gates. Owned views

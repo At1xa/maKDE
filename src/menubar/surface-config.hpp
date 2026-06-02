@@ -46,6 +46,7 @@ inline kdePanel::Config panelConfig(NSDictionary *config){
     c.minLength=(int)std::lround([config[@"minLength"] doubleValue]);
     c.maxLength=(int)std::lround([config[@"maxLength"] doubleValue]);
     c.floating=[config[@"floating"] boolValue];
+    if(config[@"floatingness"])c.floatingness=[config[@"floatingness"] doubleValue];
     return c;
 }
 // One display's panel in Cocoa screen coordinates.

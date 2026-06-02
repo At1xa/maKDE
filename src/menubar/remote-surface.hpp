@@ -1,0 +1,57 @@
+#pragma once
+#import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+
+namespace remoteSurface {
+inline NSString *encode(id value) {
+    NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
+    return data?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
+}
+inline id decode(NSString *text) {
+    if(![text isKindOfClass:NSString.class])return nil;
+    return [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+}
+inline void publish(NSString *kind,NSString *message) {
+    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
+    if(host){
+        NSData *bytes=[encode(@{@"kind":kind,@"message":message}) dataUsingEncoding:NSUTF8StringEncoding];
+        auto result=CFMessagePortSendRequest(host,4,(__bridge CFDataRef)bytes,.01,0,nullptr,nullptr);
+        CFRelease(host);
+        if(result==kCFMessagePortSuccess)return;
+    }
+    NSString *name=[kind isEqual:@"tray"]?@"org.mak4.panel.tray-surfaces":@"org.mak4.panel.menu-surfaces";
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:name object:message userInfo:nil deliverImmediately:YES];
+}
+inline uint32_t context(NSWindow *window) {
+    window.contentView.wantsLayer=YES;
+    if(!window.visible)[window orderFrontRegardless];
+    SEL visible=sel_registerName("_setOcclusionStateIsVisible:");
+    if(![window respondsToSelector:visible])return 0;
+    ((void(*)(id,SEL,BOOL))objc_msgSend)(window,visible,YES);
+    [window.contentView displayIfNeeded];[CATransaction flush];
+    id context=[window.contentView.layer valueForKey:@"context"];
+    return [[context valueForKey:@"contextId"] unsignedIntValue];
+}
+// No reply: a mouse-down may enter the owner's tracking loop until mouse-up.
+inline bool send(pid_t pid,NSString *runtime,NSDictionary *event) {
+    NSString *name=[NSString stringWithFormat:@"org.mak4.menu.%@.%d",runtime,pid];
+    CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
+    if(!port)return false;
+    NSData *argument=[encode(event) dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableData *bytes=[NSMutableData dataWithBytes:"remote-event\0" length:13];
+    [bytes appendData:argument];[bytes appendBytes:"\0" length:1];
+    auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0.01,0,nullptr,nullptr);
+    CFRelease(port);return result==kCFMessagePortSuccess;
+}
+inline void postEvent(NSWindow *window,NSDictionary *data) {
+    NSEventType type=(NSEventType)[data[@"type"] unsignedIntegerValue];
+    if(type!=NSEventTypeLeftMouseDown && type!=NSEventTypeLeftMouseUp && type!=NSEventTypeLeftMouseDragged &&
+       type!=NSEventTypeRightMouseDown && type!=NSEventTypeRightMouseUp && type!=NSEventTypeRightMouseDragged && type!=NSEventTypeMouseMoved)return;
+    NSEvent *event=[NSEvent mouseEventWithType:type location:NSMakePoint([data[@"x"] doubleValue],[data[@"y"] doubleValue])
+        modifierFlags:[data[@"flags"] unsignedIntegerValue] timestamp:[data[@"time"] doubleValue]
+        windowNumber:window.windowNumber context:nil eventNumber:[data[@"number"] integerValue]
+        clickCount:[data[@"clicks"] integerValue] pressure:[data[@"pressure"] doubleValue]];
+    [NSApp postEvent:event atStart:NO];
+}
+}

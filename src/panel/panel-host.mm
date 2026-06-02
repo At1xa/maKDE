@@ -18,6 +18,7 @@
 #include "../menubar/native-menu-frames.hpp"
 #include "../menubar/reveal-state.hpp"
 #include "window-moves.hpp"
+#include "remote-view.hpp"
 #include "../dock/frame.hpp"
 #include <map>
 #include <string>
@@ -145,10 +146,14 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 @interface MAK4PanelHost : NSObject
 @property(nonatomic,readonly) BOOL overviewActive;
 @property(nonatomic) BOOL coordinatesStatus;
+@property(nonatomic) BOOL ownsSessionEndpoint;
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration;
 - (void)start;
 - (void)stop;
 - (NSString *)status;
+- (NSString *)fadeWindows;
+- (void)publishFadeWindows;
+- (void)remoteChanged:(NSString *)message kind:(NSString *)kind;
 - (NSString *)snapshot:(NSString *)directory;
 @end
 
@@ -184,6 +189,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  NSString *_frontsSent;
  std::map<pid_t,std::string> _placementSent;
  BOOL _docked,_touchWaiting,_touchSettled;
+ kdePanel::FloatingAnimation _floatingAnimation;
+ BOOL _floatingFramePending;
  // The window snapshot (Background::coverage) and touching answer only change with window,
  // app, Space or display events. Reveal frames reuse them: a snapshot waits ~12 ms for pending
  // window changes, which made every fullscreen reveal frame late.
@@ -199,6 +206,10 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  std::map<pid_t,double> _statusWidths;
  std::map<pid_t,std::string> _statusSent;
  id _statusObserver;
+ id _trayObserver;
+ id _remoteMenuObserver;
+ NSMutableDictionary<NSNumber *,NSArray *> *_traySurfaces;
+ NSMutableDictionary<NSNumber *,NSArray *> *_menuSurfaces;
  NSUInteger _fallbackToken;
  nativePresentation::Overview _overview;
 }
@@ -211,11 +222,29 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    config[key]=path.isAbsolutePath?path:[root stringByAppendingPathComponent:path];
   }
   _configuration=config;_model=[MAK4DockItems new];_windows=[NSMutableArray new];_coordinatesStatus=YES;
+  _traySurfaces=[NSMutableDictionary new];
+  _menuSurfaces=[NSMutableDictionary new];
  }
  return self;
 }
 - (MAK4PanelPreview *)viewIn:(NSPanel *)window{for(NSView *view in window.contentView.subviews)if([view isKindOfClass:MAK4PanelPreview.class])return (MAK4PanelPreview *)view;return nil;}
 - (BOOL)overviewActive{return _overview.active();}
+- (NSString *)fadeWindows {
+ NSMutableString *result=[NSMutableString new];
+ for(NSPanel *window in _windows){
+  auto target=menuSpaces::target(window);
+  [result appendFormat:@"%u %llu\n",(uint32_t)window.windowNumber,(unsigned long long)target.parent];
+ }
+ return result;
+}
+- (void)publishFadeWindows {
+ if(!self.ownsSessionEndpoint)return;
+ CFMessagePortRef registry=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.fade"));
+ if(!registry)return;
+ NSData *data=[[self fadeWindows] dataUsingEncoding:NSUTF8StringEncoding];
+ CFMessagePortSendRequest(registry,0,(__bridge CFDataRef)data,.01,0,nullptr,nullptr);
+ CFRelease(registry);
+}
 - (NSString *)status {
  NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d nativeRevealEvents=%lu\n",getpid(),(unsigned long long)nativePresentation::space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,_overview.active(),_nativeRevealEvents];
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
@@ -225,6 +254,11 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame)];
   [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_moves.watched(),_snapshots];
+  NSUInteger trayLayers=0,menuLayers=0;
+  for(NSView *child in window.contentView.subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
+   if([child.identifier hasPrefix:@"tray/"])++trayLayers;else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
+  }
+  [report appendFormat:@"    trayLayers=%lu menuLayers=%lu\n",(unsigned long)trayLayers,(unsigned long)menuLayers];
   // Live task geometry (points, view coordinates) for checking against KDE's rules.
   MAK4PanelPreview *view=[self viewIn:window];
   [report appendFormat:@"    tasks=%@ menuStart=%g statusWidth=%g trayRight=%g",NSStringFromRect(view.tasksFrame),view.menuStart,[self statusTotal],NSMinX(window.frame)+view.trayRight];
@@ -299,22 +333,25 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window orderOut:nil];[window close];}
  _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows);
+ [self publishFadeWindows];
  [self scheduleFrameRefresh];[self scheduleMeasure];
 }
 - (void)measure {
  _measurePending=NO;
- if(!_running)return;
+ if(!_running || _overview.active())return;
  auto wanted=menuSpaces::targets(_spaceTopology);
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
  // Before any window below moves: see Background::coverage.
  if(_coverageDirty){_coverageDirty=NO;++_snapshots;_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
  NSArray *coverage=_coverage;
+ menuSurface::floatingness=_floatingAnimation.value(CACurrentMediaTime());
+ [self scheduleFloatingFrame];
  pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
- auto found=_menuEnds.find(front);bool announced=found!=_menuEnds.end();CGFloat menuEnd=announced?found->second:0;
+ auto found=_menuEnds.find(front);bool announced=found!=_menuEnds.end();
  [self updateFallback:announced?0:front];
  NSMutableString *key=[NSMutableString new];
  for(NSScreen *screen in _screens)[key appendFormat:@"%@/%d;",screen.deviceDescription[@"NSScreenNumber"],nativePresentation::fullscreen([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue])];
- [key appendFormat:@"docked=%d",_docked];
+ [key appendFormat:@"gap=%d",int(std::round(kdePanel::floatingGap*menuSurface::floatingness))];
  if(![_presentationKey isEqual:key]){
   _presentationKey=[key copy];_background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows);
  }
@@ -329,22 +366,26 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(announced && ownerReveal!=_ownerReveals.end())nativeReveal=ownerReveal->second;
   // Desktop persistence is independent of native menu-bar autohide and whether
   // the foreground application accepts an injected menu runtime.
-  double reveal=_overview.active()?0:fullscreen?(activeSpace?nativeReveal:0):1;
+  double reveal=fullscreen?(activeSpace?nativeReveal:0):1;
   menuSurface::Surface surface=menuSurface::surface(_configuration,_screens[i],target.fullscreen);
   MAK4PanelPreview *view=[self viewIn:window];
   view.surfaceConfiguration=menuSurface::presentationConfiguration(_configuration,target.fullscreen);
   NSRect body=NSMakeRect(NSMinX(surface.frame)-NSMinX(surface.window),NSMinY(surface.frame)-NSMinY(surface.window),NSWidth(surface.frame),NSHeight(surface.frame));
-  view.menuEnd=(announced?menuEnd:[self fallbackIn:window].menuEnd)+body.origin.x;
+  auto savedFront=_fronts.find(target.key());
+  pid_t menuOwner=activeSpace?front:(savedFront!=_fronts.end()?savedFront->second:0);
+  auto savedEnd=_menuEnds.find(menuOwner);
+  view.menuEnd=(savedEnd!=_menuEnds.end()?savedEnd->second:[self fallbackIn:window].menuEnd)+body.origin.x;
   NSRect frame=_background.baseFrames[i];
   NSPoint contentOrigin=NSMakePoint(NSMinX(surface.window)-NSMinX(frame),NSMinY(surface.window)-NSMinY(frame));
   frame.origin.y+=menuReveal::travel(reveal,surface.thickness); // native whole-point body travel; excludes floating margins
   if(!NSEqualRects(window.frame,frame))[window setFrame:frame display:NO];
   view.frame=NSMakeRect(contentOrigin.x,contentOrigin.y,NSWidth(surface.window),NSHeight(surface.window));
-  window.alphaValue=_overview.active()?0:1;
   if(reveal<=0){if(window.visible)[window orderOut:nil];}
   else if(!window.visible)[window orderFrontRegardless];
   view.statusWidth=target.display==_spaceTargets.front().display?[self statusTotal]:0;
   [view layoutSubtreeIfNeeded];
+  [self layoutRemoteTray:window surface:surface origin:contentOrigin];
+  [self layoutRemoteMenu:window owner:menuOwner surface:surface origin:contentOrigin];
   MAK4AXMenuView *fallback=[self fallbackIn:window];
   NSRect fallbackFrame=body;fallbackFrame.origin.x=view.menuStart-fallback.contentLeft;
   fallbackFrame.size.width=std::max(0.0,(double)NSMaxX(body)-fallbackFrame.origin.x);
@@ -355,7 +396,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    // after the allocated task slot, including its popup anchors and AX frames.
    double inset=NSMinX(surface.content)-NSMinX(surface.frame);
    double offset=view.menuStart-body.origin.x-inset;
-   NSString *placement=[NSString stringWithFormat:@"%d %u %.2f %d %d",front,[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue],std::max(0.0,offset),_overview.active()?1:0,_docked?1:0];
+   NSString *placement=[NSString stringWithFormat:@"%d %u %.2f %d %d %.6f",front,[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue],std::max(0.0,offset),_overview.active()?1:0,_docked?1:0,menuSurface::floatingness];
    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-layout" object:placement userInfo:nil deliverImmediately:YES];
   }
   // The front app of this Space, when it is not the active one, keeps its menu here too and
@@ -364,7 +405,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(owner!=_fronts.end() && owner->second>0 && !(announced && activeSpace && owner->second==front)){
    double inset=NSMinX(surface.content)-NSMinX(surface.frame);
    double offset=view.menuStart-body.origin.x-inset;
-   NSString *placement=[NSString stringWithFormat:@"%d %u %.2f %d %d",owner->second,[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue],std::max(0.0,offset),_overview.active()?1:0,_docked?1:0];
+   NSString *placement=[NSString stringWithFormat:@"%d %u %.2f %d %d %.6f",owner->second,[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue],std::max(0.0,offset),_overview.active()?1:0,_docked?1:0,menuSurface::floatingness];
    if(_placementSent[owner->second]!=placement.UTF8String){
     _placementSent[owner->second]=placement.UTF8String;
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-layout" object:placement userInfo:nil deliverImmediately:YES];
@@ -405,6 +446,18 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   return;
  }
  _touchSettled=NO;_docked=touching;menuSurface::docked=touching;++_dockings;
+ _floatingAnimation.retarget(touching,CACurrentMediaTime());
+}
+- (void)scheduleFloatingFrame {
+ if(_floatingFramePending || !_floatingAnimation.active(CACurrentMediaTime()))return;
+ _floatingFramePending=YES;
+ NSUInteger generation=_generation;
+ __weak MAK4PanelHost *weak=self;
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/120),dispatch_get_main_queue(),^{
+  MAK4PanelHost *owner=weak;if(!owner)return;
+  owner->_floatingFramePending=NO;
+  if(owner->_running && owner->_generation==generation)[owner measure];
+ });
 }
 // The frontmost app becomes the front of every current Space (one per display).
 - (void)recordFront {
@@ -446,6 +499,57 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.fronts" object:message userInfo:nil deliverImmediately:YES];
 }
 - (double)statusTotal{double total=0;for(auto &entry:_statusWidths)total+=entry.second;return total;}
+- (void)remoteChanged:(NSString *)message kind:(NSString *)kind {
+ NSDictionary *data=remoteSurface::decode(message);
+ if(![data isKindOfClass:NSDictionary.class] || ![data[@"pid"] isKindOfClass:NSNumber.class] ||
+    ![data[@"surfaces"] isKindOfClass:NSArray.class])return;
+ pid_t pid=[data[@"pid"] intValue];if(pid<=0)return;
+ if([kind isEqual:@"tray"]){if(self.coordinatesStatus)_traySurfaces[@(pid)]=data[@"surfaces"];}
+ else if([kind isEqual:@"menu"]){
+  if(![data[@"end"] isKindOfClass:NSNumber.class])return;
+  if([data[@"end"] doubleValue]<0){[_menuSurfaces removeObjectForKey:@(pid)];_menuEnds.erase(pid);}
+  else{_menuSurfaces[@(pid)]=data[@"surfaces"];_menuEnds[pid]=[data[@"end"] doubleValue];}
+ }else return;
+ [self scheduleMeasure];
+}
+- (void)layoutRemoteMenu:(NSPanel *)window owner:(pid_t)pid surface:(menuSurface::Surface)surface origin:(NSPoint)origin {
+ auto target=menuSpaces::target(window);
+ NSDictionary *selected=nil;
+ for(NSDictionary *item in _menuSurfaces[@(pid)])if([item[@"target"] isEqual:@(target.key().c_str())]){selected=item;break;}
+ MAK4RemoteSurfaceView *remote=nil;
+ for(NSView *candidate in window.contentView.subviews)if([candidate.identifier isEqual:@"remote-menu"]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
+ [self fallbackIn:window].hidden=selected!=nil;
+ if(!selected){[remote removeFromSuperview];return;}
+ if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";remote.runtime=@"menubar-bar";[window.contentView addSubview:remote];}
+ remote.owner=pid;remote.sourceWindow=[selected[@"window"] integerValue];
+ MAK4PanelPreview *view=[self viewIn:window];
+ remote.frame=NSMakeRect(origin.x+view.menuStart-[selected[@"inset"] doubleValue],
+     origin.y+NSMinY(surface.frame)-NSMinY(surface.window),[selected[@"width"] doubleValue],[selected[@"height"] doubleValue]);
+ remote.hidden=!view.contentFits;
+ remote.contextId=[selected[@"context"] unsignedIntValue];
+}
+- (void)layoutRemoteTray:(NSPanel *)window surface:(menuSurface::Surface)surface origin:(NSPoint)origin {
+ NSMutableSet<NSString *> *wanted=[NSMutableSet new];
+ MAK4PanelPreview *view=[self viewIn:window];
+ double right=origin.x+view.trayRight;
+ double bottom=origin.y+NSMinY(surface.frame)-NSMinY(surface.window);
+ auto target=menuSpaces::target(window);
+ if(!_spaceTargets.empty() && target.display==_spaceTargets.front().display && view.contentFits)
+ for(pid_t pid:_statusOrder){
+  for(NSDictionary *item in _traySurfaces[@(pid)]){
+   NSString *key=[NSString stringWithFormat:@"tray/%d/%@",pid,item[@"window"]];[wanted addObject:key];
+   MAK4RemoteSurfaceView *remote=nil;
+   for(NSView *candidate in window.contentView.subviews)
+    if([candidate.identifier isEqual:key]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
+   if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.runtime=@"menubar-status";remote.sourceWindow=[item[@"window"] integerValue];[window.contentView addSubview:remote];}
+   remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
+   remote.contextId=[item[@"context"] unsignedIntValue];
+  }
+  right-=_statusWidths[pid];
+ }
+ for(NSView *candidate in [window.contentView.subviews copy])
+  if([candidate.identifier hasPrefix:@"tray/"] && ![wanted containsObject:candidate.identifier])[candidate removeFromSuperview];
+}
 // The tray lives on the first display's panel. Each owner receives the right edge
 // of its items; nothing is re-sent unless it changed.
 - (void)postStatusLayout {
@@ -471,7 +575,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2)return;
  pid_t pid=(pid_t)parts[0].intValue;double width=parts[1].doubleValue;if(pid<=0 || !std::isfinite(width))return;
  auto known=std::find(_statusOrder.begin(),_statusOrder.end(),pid);
- if(width<0){if(known!=_statusOrder.end())_statusOrder.erase(known);_statusWidths.erase(pid);_statusSent.erase(pid);}
+ if(width<0){if(known!=_statusOrder.end())_statusOrder.erase(known);_statusWidths.erase(pid);_statusSent.erase(pid);[_traySurfaces removeObjectForKey:@(pid)];}
  else {
   if(known==_statusOrder.end()){
    bool controlCentre=[[NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier isEqual:@"com.apple.controlcenter"];
@@ -545,6 +649,12 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(self.coordinatesStatus)_statusObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.status" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   if([note.object isKindOfClass:NSString.class])[weak statusChanged:note.object];
  }];
+ if(self.coordinatesStatus)_trayObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.tray-surfaces" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+  [weak remoteChanged:note.object kind:@"tray"];
+ }];
+ _remoteMenuObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-surfaces" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+  [weak remoteChanged:note.object kind:@"menu"];
+ }];
  _menuObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:menuNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   if([note.object isKindOfClass:NSString.class])[weak menuChanged:note.object];
  }];
@@ -605,6 +715,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (void)stop {
  _running=NO;
  _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;
+ _floatingAnimation={};menuSurface::floatingness=1;
  _fronts.clear();_frontsSent=nil;_placementSent.clear();
  _nativeVisibility.stop();
  _nativeFrames.stop();_frameRefreshPending=NO;
@@ -612,11 +723,16 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  _overview.stop();
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:@"0" userInfo:nil deliverImmediately:YES];
  if(_statusObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_statusObserver];_statusObserver=nil;
+ if(_trayObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayObserver];_trayObserver=nil;
+ [_traySurfaces removeAllObjects];
+ if(_remoteMenuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_remoteMenuObserver];_remoteMenuObserver=nil;
+ [_menuSurfaces removeAllObjects];
  if(_menuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_menuObserver];_menuObserver=nil;
  for(id observer in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:observer];_workspaceObservers=nil;
  for(id observer in _observers)[NSNotificationCenter.defaultCenter removeObserver:observer];_observers=nil;
  for(NSPanel *window in _windows){MAK4AXMenuView *fallback=[self fallbackIn:window];[fallback clear];[fallback finishMenuWork];[[self viewIn:window] stop];[window orderOut:nil];[window close];}
  [_windows removeAllObjects];
+ [self publishFadeWindows];
  _background.clear();
 }
 @end
@@ -635,6 +751,12 @@ static CFStringRef const hostPortName=CFSTR("org.mak4.panel.host");
 static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef request,void *context){
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;NSString *text=nil;
  if(message==1)text=[host status];
+ if(message==3)text=[host fadeWindows];
+ if(message==4 && request){
+  NSDictionary *data=remoteSurface::decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);
+  if([data isKindOfClass:NSDictionary.class])[host remoteChanged:data[@"message"] kind:data[@"kind"]];
+  return nullptr;
+ }
  // 2: render each panel window's own content to DIRECTORY/panel-N.png (this process's
  // views only, no screen capture) and reply with the written paths.
  else if(message==2 && request)text=[host snapshot:[[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]];
@@ -662,6 +784,7 @@ int runIntegratedPanel(NSString *root,double duration,int thickness){
  CFMessagePortContext context{0,(__bridge void *)host,nullptr,nullptr,nullptr};
  CFMessagePortRef port=CFMessagePortCreateLocal(nullptr,hostPortName,hostStatusReply,&context,nullptr);
  need(port,"Another panel host already owns the session endpoint");
+ host.ownsSessionEndpoint=YES;
  CFRunLoopSourceRef source=CFMessagePortCreateRunLoopSource(nullptr,port,0);
  CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);
  [host start];

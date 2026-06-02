@@ -8,6 +8,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include "../src/menubar/remote-surface.hpp"
 using Call=const char *(*)(const char *,const char *);
 static unsigned actions;
 static void (^onOpen)(NSMenu *);
@@ -212,8 +213,18 @@ int main(int argc,char **argv){@autoreleasepool{
         require(!fixed.active && view.translatesAutoresizingMaskIntoConstraints,"native icon constraints still control owned hitbox");
         require(native.contentView==root && view.superview!=parent,"owned view did not leave native hierarchy");
         NSWindow *host=view.window;
+        require(NSMaxX(host.frame)<NSMinX(screen) && NSMaxY(host.frame)<NSMinY(screen),"tray source still occupies the visible panel");
+        require([[host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"]!=nil,"tray source has no live layer context");
         for(CGFloat x:{.5,29.5})for(CGFloat y:{.5,47.5})
             require([host.contentView hitTest:NSMakePoint(x,y)]==view,"KDE cell corner is not clickable");
+        view.trackRelease=YES;
+        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp}){
+            NSString *event=remoteSurface::encode(@{@"window":@(host.windowNumber),@"type":@(type),@"x":@15,@"y":@24,
+                @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(NSMakeRect(NSMaxX(screen)-130,NSMaxY(screen)-100,30,48))});
+            call("remote-event",event.UTF8String);
+        }
+        pumpUntil(^{return view.clicks>0;});
+        require(view.releaseInside && view.currentEventMatches,"remote tray gesture lost tracking release or currentEvent");
         call("restore","");
         require(view.superview==parent && native.contentView==root && fixed.active && NSEqualRects(view.frame,frame),"owned view constraints or parent did not restore exactly");
         [NSStatusBar.systemStatusBar removeStatusItem:item];

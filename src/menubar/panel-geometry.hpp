@@ -20,9 +20,22 @@ struct Config {
   int offset = 0;              // custom length only
   int minLength = 0, maxLength = 0; // 0: the screen's width
   bool floating = false;
+  double floatingness = 1;
 };
 constexpr int minimumSize = 10;    // panelview.cpp MINSIZE
 constexpr int floatingGap = 8;     // Panel.qml: a theme without a "floating" prefix (Oxygen)
+// PanelView::updateFloating(): restart from the current value on reversal.
+struct FloatingAnimation {
+  double from=1, target=1, started=0;
+  static constexpr double duration=.2;
+  double value(double now) const {
+    double t=std::clamp((now-started)/duration,0.0,1.0);
+    double eased=from>target?t*t*t:1-std::pow(1-t,3);
+    return from+(target-from)*eased;
+  }
+  void retarget(bool docked,double now) { from=value(now);target=docked?0:1;started=now; }
+  bool active(double now) const { return from!=target && now<started+duration; }
+};
 constexpr int smallSpacing = 4;    // Kirigami.Units.smallSpacing
 constexpr int smallMediumIcon = 22; // Kirigami.Units.iconSizes.smallMedium
 struct Geometry {
@@ -39,7 +52,7 @@ inline int thickness(const Config &c, int screenHeight, int minimumDrawing) {
 // contentLength: the applets' implicit length, used by the fit and custom modes.
 inline Geometry layout(const Config &c, Rect screen, int contentLength, Insets fixed, int minimumDrawing = 0) {
   const int thick = thickness(c, screen.h, minimumDrawing);
-  const int gap = c.floating ? floatingGap : 0; // floatingness 1: settled, no window touching
+  const int gap = c.floating ? int(std::round(floatingGap * std::clamp(c.floatingness,0.0,1.0))) : 0;
   const int total = thick + 2 * gap;            // totalThickness()
   // PanelView::restore(): an offset only with left/right alignment, never negative; lengths in
   // [MINSIZE, side - offset], defaulting to the side.

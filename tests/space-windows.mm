@@ -45,6 +45,7 @@ void binding(NSPanel *source, const std::vector<menuSpaces::Target> &targets) {
             }
             auto sticky = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
             if (!(source.collectionBehavior & NSWindowCollectionBehaviorStationary)) neverAllSpaces = false; // stays put in Mission Control
+            if (source.collectionBehavior & NSWindowCollectionBehaviorManaged) neverAllSpaces = false;
             if (source.collectionBehavior & sticky) neverAllSpaces = false;
             if (source.windowNumber != number || source.contentView != root || source.visible) sameWindow = false;
         }

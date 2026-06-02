@@ -48,9 +48,12 @@ inline kdePanel::Insets fixedMargins(NSDictionary *config,std::string *error=nul
 // false when screenCovered). The panel host decides it (panel-host.mm updateTouching) and
 // tells the other surfaces; a fullscreen desktop is always docked.
 inline bool docked=false;
+inline double floatingness=1;
 inline NSDictionary *presentationConfiguration(NSDictionary *config,bool fullscreen){
-    if([config[@"integrated"] boolValue] && [config[@"floating"] boolValue] && (fullscreen || docked)){
-        NSMutableDictionary *attached=[config mutableCopy];attached[@"floating"]=@NO;return attached;
+    if([config[@"integrated"] boolValue] && [config[@"floating"] boolValue]){
+        NSMutableDictionary *resolved=[config mutableCopy];
+        resolved[@"floatingness"]=@(fullscreen?0:floatingness);
+        return resolved;
     }
     return config;
 }

@@ -15,6 +15,7 @@
 #include "surface-config.hpp"
 #include "panel-background.hpp"
 #include "tray-geometry.hpp"
+#include "remote-surface.hpp"
 #ifndef MAK4_STATUS_CLASS
 #define MAK4_STATUS_CLASS MAK4StatusView
 #endif
@@ -164,6 +165,7 @@ static void traceStatusEvent(NSString *event) {
     MAK4_STATUS_CLASS *container;
     NSMutableArray *observers;
     NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
+    NSRect panelSlot;
 }
 @end
 @implementation MAK4_STATUS_ENTRY
@@ -196,6 +198,7 @@ bool hostCustom; // bar.json customViews: also rehost item.view owners (SwiftUI 
 // "PID RIGHT Y HEIGHT VISIBLE" (Cocoa screen coordinates). Apple's Clock is not
 // hosted; the panel draws KDE's Digital Clock.
 bool panelMode;
+NSString *publishedSurfaces;
 CGFloat panelRight=-1,panelY=0,panelHeight=0,announcedWidth=-1;
 bool panelVisible=false,panelOverview=false;
 uint64_t panelSpace=0;
@@ -334,6 +337,7 @@ bool present(MAK4_STATUS_ENTRY *entry){
     [menu update];
     NSRect rect=[host convertRectToScreen:[button convertRect:button.bounds toView:nil]];
     NSRect bar=host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
+    if(panelMode){rect.origin.x+=entry->panelSlot.origin.x-bar.origin.x;rect.origin.y+=entry->panelSlot.origin.y-bar.origin.y;bar=entry->panelSlot;}
     CGFloat padding=menuTopPadding(menu);
     NSPoint anchor=NSMakePoint(NSMinX(rect),NSMinY(bar)-padding);
     if(NSMidY(bar)<NSMidY(screen))anchor.y=NSMaxY(bar)+menu.size.height-padding;
@@ -521,10 +525,17 @@ struct {
     bool hooked=false;    // our wrapper is in the class's chain
 } moduleHook;
 NSPoint boundModule(NSWindow *window,NSPoint point){
+    MAK4_STATUS_ENTRY *remote=pressedEntry ?: [modules objectForKey:window];
+    if(panelMode && remote && point.y>=NSMinY(remote->host.frame)-8 && point.y<=NSMaxY(remote->host.frame)){
+        point.x+=remote->panelSlot.origin.x-remote->host.frame.origin.x;
+        point.y+=remote->panelSlot.origin.y-remote->host.frame.origin.y;
+    }
     // The coordinator places the popup's top at the item's window; anything else is not ours.
     auto anchored=[&](MAK4_STATUS_ENTRY *entry){
         NSWindow *host=entry?entry->host:nil;
-        return host && host.visible && [entries containsObject:entry] && point.y>=NSMinY(host.frame)-8 && point.y<=NSMaxY(host.frame);
+        if(!host)return false;
+        NSRect frame=panelMode?entry->panelSlot:host.frame;
+        return host && host.visible && [entries containsObject:entry] && point.y>=NSMinY(frame)-8 && point.y<=NSMaxY(frame);
     };
     MAK4_STATUS_ENTRY *entry=pressedEntry;
     if(anchored(entry)){
@@ -535,7 +546,7 @@ NSPoint boundModule(NSWindow *window,NSPoint point){
     }
     else {entry=[modules objectForKey:window];if(!anchored(entry))return point;}
     NSWindow *host=entry->host;
-    NSRect source=[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
+    NSRect source=panelMode?entry->panelSlot:[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
     [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
     NSRect screen=(host.screen ?: NSScreen.mainScreen).frame;
     CGFloat height=NSHeight(window.frame),width=NSWidth(window.frame);
@@ -545,7 +556,8 @@ NSPoint boundModule(NSWindow *window,NSPoint point){
     if(width<=NSWidth(screen)+20)
         point.x=std::max(NSMinX(screen)-10,std::min(point.x,NSMaxX(screen)+10-width));
     // Below the screen: above the host when the whole popup fits there, else clamped inside.
-    if(point.y-height<NSMinY(screen) && NSMaxY(host.frame)+height<=NSMaxY(screen))point.y=NSMaxY(host.frame)+height;
+    NSRect slot=panelMode?entry->panelSlot:host.frame;
+    if(point.y-height<NSMinY(screen) && NSMaxY(slot)+height<=NSMaxY(screen))point.y=NSMaxY(slot)+height;
     else point.y=std::min(NSMaxY(screen),std::max(point.y,NSMinY(screen)+height));
     if(!NSEqualPoints(point,requested))++bounded;
     return point;
@@ -693,7 +705,7 @@ void host(NSWindow *window){
     panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
     panel.hidesOnDeactivate=NO;panel.releasedWhenClosed=NO;panel.hasShadow=NO;
     panel.acceptsMouseMovedEvents=YES;
-    panel.collectionBehavior=panelMode?NSWindowCollectionBehaviorManaged:NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary;
+    panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
     MAK4_STATUS_CLASS *container=[[MAK4_STATUS_CLASS alloc] initWithFrame:frame];
     if(panelMode)container.slotButton=button;
     if(panelMode && !button)((MAK4_STATUS_PANEL *)panel).itemContent=getter(window,"itemContentView") ?: root;
@@ -851,6 +863,7 @@ void announceWidth(CGFloat width){
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status" object:[NSString stringWithFormat:@"%d %.2f",getpid(),(double)width] userInfo:nil deliverImmediately:YES];
 }
 void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
+    NSMutableArray *surfaces=[NSMutableArray new];
     // Apple's right-to-left order: the native windows keep their (off-screen) slots.
     std::stable_sort(shown.begin(),shown.end(),[](MAK4_STATUS_ENTRY *a,MAK4_STATUS_ENTRY *b){return NSMaxX(a->original.frame)>NSMaxX(b->original.frame);});
     bool ownGrid=!shown.empty();
@@ -871,7 +884,7 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
         // visible frame to the fullscreen wall for one compositor frame.
         if(panelRight<0 || !active.space){[entry->host orderOut:nil];continue;}
         if(panelSpace && panelSpace!=active.parent)continue;
-        entry->spaceCopies.prepare(entry->host,active);
+        entry->spaceCopies.clear();
         NSSize size=entry->root.frame.size;
         if(flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false))size.width=grid.cellWidth;
         CGFloat height=ownGrid?grid.cellHeight:panelHeight;
@@ -880,7 +893,9 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
         CGFloat y=ownGrid?panelY+panelHeight-(gridIndex%grid.rows+1)*height:panelY;
         ++gridIndex;
         NSRect frame=NSMakeRect(x,y,size.width,height);
-        if(!NSEqualRects(entry->host.frame,frame))[entry->host setFrame:frame display:NO];
+        entry->panelSlot=frame;
+        NSRect sourceFrame=NSMakeRect(-20000-(CGFloat)gridIndex*1000,-20000,size.width,height);
+        if(!NSEqualRects(entry->host.frame,sourceFrame))[entry->host setFrame:sourceFrame display:NO];
         // Standard status buttons own their whole KDE slot, including the top
         // and bottom edge. Custom native view trees retain their measured height.
         NSView *ownView=getter(entry->item,"view");
@@ -901,16 +916,15 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             NSRect frame=entry->button.superview==entry->root?NSMakeRect(0,0,size.width,panelHeight):entry->savedButtonFrame;
             if(!NSEqualRects(entry->button.frame,frame))entry->button.frame=frame;
         }
-        auto desktop=menuSurface::surface(configuration,active.screen,false);
-        auto current=menuSurface::surface(configuration,active.screen,active.fullscreen);
-        NSRect desktopFrame=frame;
-        desktopFrame.origin.x+=NSMaxX(desktop.content)-NSMaxX(current.content);
-        desktopFrame.origin.y+=NSMinY(desktop.frame)-panelY;
-        bool desktopVisible=!panelOverview && (panelVisible || active.fullscreen);
-        bool raise=entry->spaceCopies.present(entry->host,targets,active,desktopFrame,desktopVisible);
         entry->host.alphaValue=1;
-        if(panelVisible){if(raise || !entry->host.visible)[entry->host orderFrontRegardless];entry->spaceCopies.hideCurrent(active);}
-        else if(entry->host.visible)[entry->host orderOut:nil];
+        uint32_t context=remoteSurface::context(entry->host);
+        if(context)[surfaces addObject:@{@"window":@(entry->host.windowNumber),@"context":@(context),
+            @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)}];
+    }
+    NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":surfaces});
+    if(![publishedSurfaces isEqual:message]){
+        publishedSurfaces=message;
+        remoteSurface::publish(@"tray",message);
     }
 }
 // Items keep the native right-to-left order and right inset, packed by their current widths.
@@ -1024,7 +1038,8 @@ void restore(bool keepPanelCache){
     panelObservers=nil;
     if(panelMode && announcedWidth>=0)
         [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status" object:[NSString stringWithFormat:@"%d -1",getpid()] userInfo:nil deliverImmediately:YES];
-    panelMode=false;announcedWidth=-1;panelRight=-1;
+    if(panelMode)remoteSurface::publish(@"tray",remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[]}));
+    publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
     unhookModules();moduleState="off";
@@ -1077,6 +1092,15 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
     // Another caller must not invalidate that pointer while its worker is copying.
     std::string *response=&threadReply;
     auto action=^{
+        if(!strcmp(command,"remote-event")){
+            NSDictionary *data=remoteSurface::decode(@(directory));
+            if(installed && panelMode && [data isKindOfClass:NSDictionary.class])
+                for(MAK4_STATUS_ENTRY *entry in entries)if(entry->host.windowNumber==[data[@"window"] integerValue]){
+                    entry->panelSlot=NSRectFromString(data[@"frame"]);
+                    remoteSurface::postEvent(entry->host,data);break;
+                }
+            *response="PASS: event queued.\n";return;
+        }
         if(!strcmp(command,"inspect")){*response=inventory();return;}
         if(!strcmp(command,"restore")){restore();*response="PASS: status preview removed; native status items restored.\n";return;}
         if(!strcmp(command,"refresh")){
@@ -1119,7 +1143,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                 }]];
                 // A (re)started panel host asks every owner for its width again.
                 [panelObservers addObject:[center addObserverForName:@"org.mak4.panel.status-request" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
-                    if(installed){announcedWidth=-1;scheduleLayout();}
+                    if(installed){announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();}
                 }]];
             }
             if(hostCustom && hookModules()){

@@ -25,6 +25,20 @@ int run() {
   g = layout(c, screen, 0, oxygen);
   expect(same(g.window, {0, 876, 1440, 24}) && g.borders == TopBorder, "docked bottom panel keeps only its top border");
   c = {}; c.floating = true;
+  FloatingAnimation motion;
+  motion.retarget(true,1);
+  expect(std::abs(motion.value(1.1)-.875)<1e-9,"docking uses InCubic over 200 ms");
+  motion.retarget(false,1.1);
+  expect(std::abs(motion.value(1.1)-.875)<1e-9,"reversing preserves the current floatingness");
+  expect(std::abs(motion.value(1.2)-.984375)<1e-9,"floating uses OutCubic from the interrupted position");
+  expect(motion.value(1.4)==1 && !motion.active(1.4),"floating animation stops at its endpoint");
+  for(int step=0;step<=100;++step){
+    c.floatingness=step/100.0;
+    auto animated=layout(c,screen,0,oxygen);
+    int gap=int(std::round(8*c.floatingness));
+    expect(animated.frame.x==gap && animated.frame.y==gap && animated.window.h==24+2*gap && animated.frame.w==1440-2*gap,"animation keeps body thickness and rounded KDE gaps coherent");
+  }
+  c.floatingness=1;
   g = layout(c, screen, 0, oxygen);
   expect(same(g.window, {0, 0, 1440, 40}) && same(g.frame, {8, 8, 1424, 24}), "floating adds the 8 px gap on every side");
   expect(g.borders == AllBorders, "a floating panel touches no screen edge, so it keeps all borders");
