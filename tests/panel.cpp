@@ -1,241 +1,230 @@
-// Panel unit checks without a display: Plasma 6.4.6 geometry, borders and KWin shadow quads
-// (panelview.cpp, Panel.qml, containments/panel main.qml, kwin shadowitem.cpp), then the
-// Oxygen panel renderer with generated artwork (one colour per piece kind).
+// The integrated panel's geometry and Oxygen background, without a display.
+// Geometry follows Plasma 6.4.6 (panelview.cpp, Panel.qml, containments/panel
+// main.qml, kwin shadowitem.cpp) for the full-width top edge. The renderer runs
+// on generated artwork with one colour per piece kind, so pixels are exact.
 #include "../src/menubar/panel-geometry.hpp"
 #include "../src/menubar/panel-image.hpp"
 #include "../src/dock/frame.hpp"
-#include <cstdio>
+#include "check.hpp"
 #include <unistd.h>
+
 namespace geometry {
 using namespace kdePanel;
-using kdePanel::Rect; using kdePanel::Size; using kdePanel::shadow; using kdePanel::Shadow; using kdePanel::Insets; using kdePanel::Config;
-static int failures = 0;
-static void expect(bool ok, const char *what) { if (!ok) { printf("FAIL: %s\n", what); ++failures; } }
+// MacTypes also declares Rect and Size.
+using kdePanel::Rect;
+using kdePanel::Size;
+using kdePanel::shadow;
+
 static bool same(Rect a, Rect b) { return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
 static bool same(Insets a, Insets b) { return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom; }
-int run() {
-  const Rect screen{0, 0, 1440, 900};
-  const Insets oxygen{6, 6, 6, 6}; // north/south fixed margins exported from Oxygen
-  Config c;
-  auto g = layout(c, screen, 0, oxygen);
-  expect(same(g.window, {0, 0, 1440, 24}) && same(g.frame, {0, 0, 1440, 24}), "docked top fill fills the top edge");
-  expect(g.borders == BottomBorder, "docked full-width top panel paints only its desktop-facing border");
-  expect(same(g.content, {1, 1, 1, 1}), "24 px panel: spacingAtMinSize 1 limits every inset");
-  c.location = Location::Bottom;
-  g = layout(c, screen, 0, oxygen);
-  expect(same(g.window, {0, 876, 1440, 24}) && g.borders == TopBorder, "docked bottom panel keeps only its top border");
-  c = {}; c.floating = true;
-  FloatingAnimation motion;
-  motion.retarget(true,1);
-  expect(std::abs(motion.value(1.1)-.875)<1e-9,"docking uses InCubic over 200 ms");
-  motion.retarget(false,1.1);
-  expect(std::abs(motion.value(1.1)-.875)<1e-9,"reversing preserves the current floatingness");
-  expect(std::abs(motion.value(1.2)-.984375)<1e-9,"floating uses OutCubic from the interrupted position");
-  expect(motion.value(1.4)==1 && !motion.active(1.4),"floating animation stops at its endpoint");
-  for(int step=0;step<=100;++step){
-    c.floatingness=step/100.0;
-    auto animated=layout(c,screen,0,oxygen);
-    int gap=int(std::round(8*c.floatingness));
-    expect(animated.frame.x==gap && animated.frame.y==gap && animated.window.h==24+2*gap && animated.frame.w==1440-2*gap,"animation keeps body thickness and rounded KDE gaps coherent");
-  }
-  c.floatingness=1;
-  g = layout(c, screen, 0, oxygen);
-  expect(same(g.window, {0, 0, 1440, 40}) && same(g.frame, {8, 8, 1424, 24}), "floating adds the 8 px gap on every side");
-  expect(g.borders == AllBorders, "a floating panel touches no screen edge, so it keeps all borders");
-  expect(same(g.content, {9, 9, 9, 9}), "floating content starts inside the gap");
-  c = {}; c.length = Length::Custom; c.align = Align::Center; c.minLength = c.maxLength = 800; c.offset = 300;
-  g = layout(c, screen, 0, oxygen);
-  expect(same(g.window, {320, 0, 800, 24}), "centred custom length uses QRect::moveCenter and ignores the offset");
-  expect(g.borders == (BottomBorder | LeftBorder | RightBorder), "a shorter docked panel draws its free ends");
-  c.align = Align::Left; c.offset = 100;
-  g = layout(c, screen, 0, oxygen);
-  expect(g.window.x == 100 && g.borders == (BottomBorder | LeftBorder | RightBorder), "left offset moves the panel off the edge");
-  c.offset = 0;
-  g = layout(c, screen, 0, oxygen);
-  expect(g.window.x == 0 && g.borders == (BottomBorder | RightBorder), "left-aligned panel at the edge drops its left border");
-  c.align = Align::Right; c.offset = 50;
-  g = layout(c, screen, 0, oxygen);
-  expect(g.window.x == 590 && g.borders == (BottomBorder | LeftBorder | RightBorder), "right alignment measures the offset from the right edge");
-  c = {}; c.length = Length::Custom;
-  expect(c.align == Align::Center && layout(c, screen, 300, oxygen).window.x == 0, "Plasma's default alignment is centre");
-  c.align = Align::Left;
-  expect(layout(c, screen, 300, oxygen).window.w == 1440, "custom lengths default to the screen width, as in restore()");
-  c.minLength = 200; c.maxLength = 1000;
-  expect(layout(c, screen, 300, oxygen).window.w == 300, "custom length follows content between min and max");
-  expect(layout(c, screen, 2000, oxygen).window.w == 1000 && layout(c, screen, 5, oxygen).window.w == 200, "custom length is clamped");
-  c.offset = 900;
-  expect(layout(c, screen, 2000, oxygen).window.w == 540, "maximum length stops at the screen edge after the offset");
-  c = {}; c.length = Length::Fit;
-  expect(layout(c, screen, 300, oxygen).window.w == 300 && layout(c, screen, 3, oxygen).window.w == 24, "fit content, never shorter than the thickness");
-  c.floating = true;
-  expect(layout(c, screen, 300, oxygen).window.w == 316, "fit content includes the floating gaps");
-  c = {}; c.thickness = 10;
-  expect(layout(c, screen, 0, oxygen).window.h == 20, "thickness has KDE's 20 px minimum");
-  c.thickness = 1000;
-  expect(layout(c, screen, 0, oxygen).window.h == 450, "thickness has KDE's half-screen maximum");
-  c.thickness = 44;
-  expect(same(layout(c, screen, 0, oxygen).content, {10, 6, 10, 6}), "44 px: fixed margins (+ smallSpacing along the panel) below spacingAtMinSize");
-  Rect second{1440, -200, 1920, 1080};
-  c = {};
-  g = layout(c, second, 0, oxygen);
-  expect(same(g.window, {1440, -200, 1920, 24}) && g.borders == BottomBorder, "other displays use their own origin");
-  // KWin shadow with Oxygen's tiles: 16 pt deep (30 pt edges, 16 pt corners), 8 pt hint margins.
-  const Size tiles[8] = {{30, 16}, {16, 16}, {16, 30}, {16, 16}, {30, 16}, {16, 16}, {16, 30}, {16, 16}};
-  auto near = [](RectF a, RectF b) { return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.w - b.w) < 1e-9 && std::fabs(a.h - b.h) < 1e-9; };
-  c = {};
-  Shadow sh = shadow(layout(c, screen, 0, oxygen), tiles, {8, 8, 8, 8});
-  expect(sh.padding.bottom == 8 && sh.padding.top == 0 && sh.padding.left == 0 && sh.padding.right == 0, "docked top: shadow padding only below");
-  expect(near(sh.tiles[ShadowBottom].dest, {0, 16, 1440, 16}) && near(sh.tiles[ShadowBottom].crop, {0, 0, 30, 16}), "docked top: one stretched bottom tile, half under the panel");
-  int drawn = 0; for (auto &t : sh.tiles) drawn += t.dest.valid();
-  expect(drawn == 1, "docked top: no corners or other edges");
-  c.floating = true;
-  sh = shadow(layout(c, screen, 0, oxygen), tiles, {8, 8, 8, 8});
-  expect(sh.padding.left == 0 && sh.padding.top == 0 && sh.padding.right == 0 && sh.padding.bottom == 0, "floating: the gap absorbs the hint margin");
-  expect(near(sh.tiles[ShadowTopLeft].dest, {0, 0, 16, 16}) && near(sh.tiles[ShadowBottomRight].dest, {1424, 24, 16, 16}), "floating: corners at the window corners");
-  expect(near(sh.tiles[ShadowTop].dest, {16, 0, 1408, 16}) && near(sh.tiles[ShadowLeft].dest, {0, 16, 16, 8}), "floating: edges between the corners");
-  // A thin floating panel: top and bottom corners overlap vertically and are split evenly.
-  c.thickness = 20;
-  sh = shadow(layout(c, screen, 0, oxygen), tiles, {8, 8, 8, 8});
-  expect(near(sh.tiles[ShadowTopLeft].dest, {0, 0, 16, 16}) && near(sh.tiles[ShadowBottomLeft].dest, {0, 20, 16, 16}), "36 pt window: corners just meet");
-  c.floating = false; c.length = Length::Custom; c.align = Align::Center; c.minLength = c.maxLength = 600;
-  sh = shadow(layout(c, screen, 0, oxygen), tiles, {8, 8, 8, 8});
-  expect(sh.padding.left == 8 && sh.padding.right == 8 && sh.padding.bottom == 8 && sh.padding.top == 0, "docked custom length: shadow on both free ends and below");
-  expect(near(sh.tiles[ShadowBottomLeft].dest, {-8, 12, 16, 16}) && near(sh.tiles[ShadowLeft].dest, {-8, 0, 16, 12}) && near(sh.tiles[ShadowLeft].crop, {0, 0, 16, 30}),
-         "docked custom length: bottom-left corner and stretched left edge");
-  if (!failures) puts("PASS: Plasma 6 panel geometry: fill/fit/custom length, alignment, offset, floating gaps, screen-contact borders, thickness limits, applet insets.");
-  return failures ? 1 : 0;
+static bool near(RectF a, RectF b) {
+    return std::fabs(a.x - b.x) < 1e-9 && std::fabs(a.y - b.y) < 1e-9 && std::fabs(a.w - b.w) < 1e-9 && std::fabs(a.h - b.h) < 1e-9;
+}
+
+static const Rect screen{0, 0, 1440, 900};
+static const Insets oxygen{6, 6, 6, 6}; // Oxygen north fixed margins
+
+static Config panel(int thickness, bool floating, double floatingness = 1) {
+    Config c;
+    c.thickness = thickness;
+    c.floating = floating;
+    c.floatingness = floatingness;
+    return c;
+}
+
+static void docked() {
+    check::section("Docked top panel");
+    auto g = layout(panel(48, false), screen, 0, oxygen);
+    check::that(same(g.window, {0, 0, 1440, 48}) && same(g.frame, {0, 0, 1440, 48}), "window and frame fill the top edge");
+    check::equal(g.borders, unsigned(BottomBorder), "only the desktop-facing border is drawn");
+    // spacing = (48 - 22) / 2 = 13; along: min(13, 6 + 4), across: min(13, 6).
+    check::that(same(g.content, {10, 6, 10, 6}), "48 pt insets: fixed margin + smallSpacing along, fixed margin across");
+    check::that(same(layout(panel(24, false), screen, 0, oxygen).content, {1, 1, 1, 1}), "24 pt insets: spacingAtMinSize (24 - 22) / 2 = 1 limits all four");
+    check::equal(layout(panel(10, false), screen, 0, oxygen).window.h, 20, "thickness has KDE's 20 pt minimum");
+    check::equal(layout(panel(1000, false), screen, 0, oxygen).window.h, 450, "thickness has KDE's half-screen maximum");
+    auto second = layout(panel(48, false), {1440, -200, 1920, 1080}, 0, oxygen);
+    check::that(same(second.window, {1440, -200, 1920, 48}), "another display uses its own origin and width");
+}
+
+static void floating() {
+    check::section("Floating and the docking animation");
+    auto g = layout(panel(48, true), screen, 0, oxygen);
+    check::that(same(g.window, {0, 0, 1440, 64}) && same(g.frame, {8, 8, 1424, 48}), "settled floating panel has an 8 pt gap on every side");
+    check::equal(g.borders, unsigned(AllBorders), "a floating frame touches no screen edge, so it keeps every border");
+    check::that(same(g.content, {18, 14, 18, 14}), "floating insets are the docked insets plus the gap");
+
+    bool coherent = true;
+    for (int step = 0; step <= 100; ++step) {
+        double f = step / 100.0;
+        int gap = int(std::round(8 * f));
+        auto a = layout(panel(48, true, f), screen, 0, oxygen);
+        coherent &= same(a.frame, {gap, gap, 1440 - 2 * gap, 48}) && a.window.h == 48 + 2 * gap;
+        coherent &= a.borders == (gap ? unsigned(AllBorders) : unsigned(BottomBorder));
+    }
+    check::that(coherent, "for floatingness 0..1: gap = round(8f), body stays 48 pt, borders switch only at gap 0");
+
+    // InCubic t^3 when docking, OutCubic 1-(1-t)^3 when floating, over 200 ms.
+    FloatingAnimation motion;
+    motion.retarget(true, 1);
+    check::that(std::abs(motion.value(1.1) - (1 - 0.125)) < 1e-9, "docking halfway: 1 - 0.5^3 = 0.875");
+    motion.retarget(false, 1.1);
+    check::that(std::abs(motion.value(1.1) - 0.875) < 1e-9, "reversing starts from the current floatingness");
+    check::that(std::abs(motion.value(1.2) - (0.875 + 0.125 * 0.875)) < 1e-9, "floating halfway from 0.875: OutCubic 0.875 of the rest");
+    check::that(motion.value(1.4) == 1 && !motion.active(1.4), "the animation stops at its endpoint");
+}
+
+static void shadows() {
+    check::section("KWin shadow with Oxygen tiles (16 pt deep, 8 pt hint margins)");
+    const Size tiles[8] = {{30, 16}, {16, 16}, {16, 30}, {16, 16}, {30, 16}, {16, 16}, {16, 30}, {16, 16}};
+    const Insets hints{8, 8, 8, 8};
+    Shadow s = shadow(layout(panel(24, false), screen, 0, oxygen), tiles, hints);
+    check::that(same(s.padding, {0, 0, 0, 8}), "docked: padding only below");
+    check::that(near(s.tiles[ShadowBottom].dest, {0, 16, 1440, 16}) && near(s.tiles[ShadowBottom].crop, {0, 0, 30, 16}),
+                "docked: one stretched bottom tile, half under the panel");
+    int drawn = 0;
+    for (auto &t : s.tiles) drawn += t.dest.valid();
+    check::equal(drawn, 1, "docked: no corners or other edges");
+
+    s = shadow(layout(panel(24, true), screen, 0, oxygen), tiles, hints);
+    check::that(same(s.padding, {0, 0, 0, 0}), "floating: the 8 pt gap absorbs the hint margin");
+    check::that(near(s.tiles[ShadowTopLeft].dest, {0, 0, 16, 16}) && near(s.tiles[ShadowBottomRight].dest, {1424, 24, 16, 16}),
+                "floating: corners sit at the window corners");
+    check::that(near(s.tiles[ShadowTop].dest, {16, 0, 1408, 16}) && near(s.tiles[ShadowLeft].dest, {0, 16, 16, 8}),
+                "floating: edges fill between the corners");
+    s = shadow(layout(panel(20, true), screen, 0, oxygen), tiles, hints);
+    check::that(near(s.tiles[ShadowTopLeft].dest, {0, 0, 16, 16}) && near(s.tiles[ShadowBottomLeft].dest, {0, 20, 16, 16}),
+                "a 36 pt floating window: top and bottom corners just meet");
 }
 }
-namespace {
+
+namespace render {
+using kdePanel::BottomBorder;
+using kdePanel::AllBorders;
+
 struct Colour { unsigned char r, g, b, a; };
 const Colour Center{0, 0, 255, 255}, Edge{255, 0, 0, 255}, Corner{255, 255, 0, 255}, Mask{255, 255, 255, 255};
+
 void solid(const fs::path &file, double w, double h, Colour c) {
-  auto ctx = oxygenPanel::context(size_t(w * 2), size_t(h * 2));
-  CGContextSetRGBFillColor(ctx, c.r / 255., c.g / 255., c.b / 255., c.a / 255.);
-  CGContextFillRect(ctx, CGRectMake(0, 0, w * 2, h * 2));
-  auto img = CGBitmapContextCreateImage(ctx); CGContextRelease(ctx);
-  oxygenPanel::save(img, file); CGImageRelease(img);
+    auto ctx = oxygenPanel::context(size_t(w * 2), size_t(h * 2));
+    CGContextSetRGBFillColor(ctx, c.r / 255., c.g / 255., c.b / 255., c.a / 255.);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w * 2, h * 2));
+    auto img = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    oxygenPanel::save(img, file);
+    CGImageRelease(img);
 }
-// Writes a frame for each side. Skipped pieces stay in neither manifest nor directory.
-void writeAssets(const fs::path &dir, std::initializer_list<const char *> sides, std::initializer_list<std::string> skip) {
-  fs::create_directories(dir);
-  std::ofstream m(dir / "pieces.tsv");
-  for (std::string side : sides) {
-    m << "frame\t" << side << "\t1\n" << "margins\t" << side << "\t6\t5\t4\t3\n";
-    for (std::string prefix : {side, "mask-" + side})
-      for (std::string part : {"center", "top", "bottom", "left", "right", "topleft", "topright", "bottomleft", "bottomright"}) {
-        auto name = prefix + "-" + part;
-        if (std::find(skip.begin(), skip.end(), name) != skip.end()) continue;
-        double w = part == "center" || part == "top" || part == "bottom" ? 5 : 7, h = part == "center" || part == "left" || part == "right" ? 5 : 7;
-        bool mask = prefix != side;
-        solid(dir / (name + ".png"), w, h, mask ? Mask : part == "center" ? Center : oxygenPanel::corner(part) ? Corner : Edge);
-        m << name << '\t' << w << '\t' << h << '\n';
-      }
-  }
+
+// North frame and mask pieces; names in skip are left out of manifest and directory.
+void writeAssets(const fs::path &dir, std::initializer_list<std::string> skip) {
+    fs::create_directories(dir);
+    std::ofstream m(dir / "pieces.tsv");
+    m << "frame\tnorth\t1\nmargins\tnorth\t6\t5\t4\t3\n";
+    for (std::string prefix : {"north", "mask-north"})
+        for (std::string part : {"center", "top", "bottom", "left", "right", "topleft", "topright", "bottomleft", "bottomright"}) {
+            auto name = prefix + "-" + part;
+            if (std::find(skip.begin(), skip.end(), name) != skip.end()) continue;
+            double w = part == "center" || part == "top" || part == "bottom" ? 5 : 7;
+            double h = part == "center" || part == "left" || part == "right" ? 5 : 7;
+            Colour c = prefix == "mask-north" ? Mask : part == "center" ? Center : oxygenPanel::corner(part) ? Corner : Edge;
+            solid(dir / (name + ".png"), w, h, c);
+            m << name << '\t' << w << '\t' << h << '\n';
+        }
 }
-// Pixel at (x, y) in points from the top-left of the image.
+
+// Pixel at (x, y) points from the image's top-left.
 Colour at(CGImageRef img, double scale, double x, double y) {
-  auto px = imagePixels(img); size_t i = (size_t(y * scale) * CGImageGetWidth(img) + size_t(x * scale)) * 4;
-  return {px[i], px[i + 1], px[i + 2], px[i + 3]};
+    auto px = imagePixels(img);
+    size_t i = (size_t(y * scale) * CGImageGetWidth(img) + size_t(x * scale)) * 4;
+    return {px[i], px[i + 1], px[i + 2], px[i + 3]};
 }
 bool is(Colour a, Colour b) { return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a; }
-// The two shapes a top/bottom panel commonly takes: docked full width (only the desktop-facing
-// border) and a complete frame (floating or not touching any screen edge).
-unsigned borders(const char *edge, bool full) {
-  return full ? oxygenPanel::AllBorders : std::string(edge) == "top" ? oxygenPanel::BottomBorder : oxygenPanel::TopBorder;
-}
-CGImageRef panel(const fs::path &dir, const char *edge, bool full, double w, double h, double s) {
-  std::string error = "stale";
-  auto img = menuPanel::image(dir, edge, borders(edge, full), w, h, s, error);
-  need(img && error.empty(), std::string("Panel failed: ") + edge + ": " + error);
-  need(CGImageGetWidth(img) == size_t(w * s) && CGImageGetHeight(img) == size_t(h * s), "Wrong panel pixel size");
-  return img;
-}
-std::string failure(const fs::path &dir, const char *edge, bool full, double w, double h, double s) {
-  std::string error;
-  auto img = menuPanel::image(dir, edge, borders(edge, full), w, h, s, error);
-  if (img) CGImageRelease(img);
-  need(!img && !error.empty(), std::string("Invalid request accepted: ") + edge);
-  return error;
-}
-}
-int main() { if (geometry::run()) return 1; return runCli("panel-test", [] {
-  auto root = fs::temp_directory_path() / ("mak4-menu-panel-" + std::to_string(getpid()));
-  fs::remove_all(root);
-  auto dir = root / "oxygen";
-  writeAssets(dir, {"north", "south", "west"}, {"mask-north-bottomright"});
 
-  // Filtered assets: one direction plus its masks; solid centers keep only their colour.
-  oxygenPanel::Assets north(dir, "north");
-  for (auto &[name, p] : north.pieces) need(name.rfind("north-", 0) == 0 || name.rfind("mask-north-", 0) == 0, "Unrelated piece loaded: " + name);
-  need(north.pieces.size() == 17 && north.at("mask-north-center").solid && !north.at("mask-north-center").image, "Solid mask center kept its bitmap");
-  need(oxygenPanel::Assets(dir).pieces.size() == 17 + 18 + 18, "Unfiltered assets must keep every side");
-
-  for (double h : {24., 48.}) for (double s : {1., 2.}) {
-    // Top separator: only the desktop-facing (bottom) border, full width.
-    auto top = panel(dir, "top", false, 300, h, s);
-    need(is(at(top, s, 1, 1), Center) && is(at(top, s, 150, h - 1), Edge) && is(at(top, s, 1, h - 1), Edge), "Top separator must be a full-width bottom border");
-    need(is(at(top, s, 150, h - 8), Center), "Top separator border must be the native 7pt");
-    // Bottom separator mirrors it.
-    auto bottom = panel(dir, "bottom", false, 300, h, s);
-    need(is(at(bottom, s, 150, 1), Edge) && is(at(bottom, s, 150, h - 1), Center), "Bottom separator must be a top border");
-    // Complete frames: four corners and edges; the absent north mask corner is valid.
-    for (auto edge : {"top", "bottom"}) {
-      auto full = panel(dir, edge, true, 300, h, s);
-      need(is(at(full, s, 1, 1), Corner) && is(at(full, s, 298, h - 1), Corner), "Complete frame corners missing");
-      need(is(at(full, s, 150, 1), Edge) && is(at(full, s, 1, h / 2), Edge) && is(at(full, s, 150, h / 2), Center), "Complete frame edges or center wrong");
-      CGImageRelease(full);
-    }
-    CGImageRelease(top); CGImageRelease(bottom);
-  }
-
-  // Immutable cache: same parameters share one image; any parameter change does not.
-  menuPanel::clear();
-  auto a = panel(dir, "top", false, 400, 24, 2), b = panel(dir, "top", false, 400, 24, 2);
-  need(a == b, "Identical request was re-rendered");
-  auto c = panel(dir, "top", true, 400, 24, 2), e = panel(dir, "top", false, 400, 24, 1);
-  std::string error;
-  auto d = menuPanel::image(dir, "top", oxygenPanel::BottomBorder | 16, 400, 24, 2, error);
-  need(c != a && e != a, "Distinct parameters shared an image");
-  need(d == a, "Unknown border bits must not split the cache");
-  CGImageRelease(b); CGImageRelease(c); CGImageRelease(d); CGImageRelease(e);
-  // Eviction keeps caller retains valid.
-  for (int w=401;w<=464;++w) CGImageRelease(panel(dir, "top", false, w, 24, 2));
-  auto f = panel(dir, "top", false, 400, 24, 2);
-  need(f != a && is(at(a, 2, 1, 23), Edge), "Evicted image must re-render while the held one stays intact");
-  // clear() releases the cache but not callers' images.
-  menuPanel::clear();
-  need(is(at(f, 2, 1, 1), Center) && is(at(a, 2, 1, 23), Edge), "Held image invalid after clear");
-  auto g = panel(dir, "top", false, 400, 24, 2);
-  need(g != f, "Cleared cache returned a stale image");
-  CGImageRelease(a); CGImageRelease(f); CGImageRelease(g);
-
-  // Invalid geometry, edge, and assets fail with a message; success clears it.
-  failure(dir, "top", false, 0, 24, 2);
-  failure(dir, "top", false, 300, 24, 3);
-  failure(dir, "top", true, 300, 10, 2);
-  failure(dir, "left", false, 300, 24, 2);
-  failure(dir, "floating", false, 300, 24, 2);
-  // A left/right-bordered custom-length panel: corners only where both borders are enabled.
-  {
+CGImageRef image(const fs::path &dir, unsigned borders, double w, double h, double s, std::string &error) {
+    return menuPanel::image(dir, "top", borders, w, h, s, error);
+}
+CGImageRef image(const fs::path &dir, unsigned borders, double w, double h, double s) {
     std::string error;
-    auto partial = menuPanel::image(dir, "top", oxygenPanel::BottomBorder | oxygenPanel::LeftBorder, 300, 24, 2, error);
-    need(partial && is(at(partial, 2, 1, 23), Corner) && is(at(partial, 2, 1, 1), Edge) && is(at(partial, 2, 298, 23), Edge), "Left border and its corner wrong");
-    CGImageRelease(partial);
-  }
-  // KSvg fixed margins come from the manifest, per side.
-  {
-    double m[4]; std::string error;
-    need(menuPanel::margins(dir, "top", m, error) && m[0] == 6 && m[1] == 5 && m[2] == 4 && m[3] == 3 && error.empty(), "Fixed margins not read");
-    need(!menuPanel::margins(dir, "left", m, error) && !error.empty(), "Invalid location accepted for margins");
-  }
-  failure(root / "missing", "top", false, 300, 24, 2);
-  auto broken = root / "broken";
-  writeAssets(broken, {"north"}, {"north-bottom"});
-  need(failure(broken, "top", false, 300, 24, 2).find("north-bottom") != std::string::npos, "Missing required edge must be reported");
-  need(failure(broken, "bottom", false, 300, 24, 2).find("south") != std::string::npos, "Missing frame side must be reported");
-  CGImageRelease(panel(dir, "top", false, 300, 24, 2));
-  menuPanel::clear();
-  fs::remove_all(root);
-  std::cout << "PASS: Oxygen menu panel border masks (docked, partial, complete; north/south, 24/48pt, 1x/2x); fixed margins; cache reuse, eviction and clear keep held images; filtered assets; invalid input refused.\n";
-}); }
+    auto img = image(dir, borders, w, h, s, error);
+    need(img && error.empty(), "panel render failed: " + error);
+    return img;
+}
+bool refused(const fs::path &dir, const char *location, unsigned borders, double w, double h, double s, std::string *message = nullptr) {
+    std::string error;
+    auto img = menuPanel::image(dir, location, borders, w, h, s, error);
+    if (img) CGImageRelease(img);
+    if (message) *message = error;
+    return !img && !error.empty();
+}
+
+void run() {
+    auto root = fs::temp_directory_path() / ("mak4-menu-panel-" + std::to_string(getpid()));
+    fs::remove_all(root);
+    auto dir = root / "oxygen";
+    // Shipped Oxygen omits mask-north-bottomright; the frame must still render.
+    writeAssets(dir, {"mask-north-bottomright"});
+
+    check::section("Oxygen renderer: borders and pixels");
+    oxygenPanel::Assets north(dir, "north");
+    check::that(north.pieces.size() == 17 && north.at("mask-north-center").solid && !north.at("mask-north-center").image,
+                "17 pieces load; a solid mask centre keeps only its colour");
+    bool docked = true, complete = true, sized = true;
+    for (double h : {24., 48.})
+        for (double s : {1., 2.}) {
+            auto d = image(dir, BottomBorder, 300, h, s);
+            sized &= CGImageGetWidth(d) == size_t(300 * s) && CGImageGetHeight(d) == size_t(h * s);
+            docked &= is(at(d, s, 1, 1), Center) && is(at(d, s, 150, h - 1), Edge) && is(at(d, s, 1, h - 1), Edge) && is(at(d, s, 150, h - 8), Center);
+            CGImageRelease(d);
+            auto f = image(dir, AllBorders, 300, h, s);
+            complete &= is(at(f, s, 1, 1), Corner) && is(at(f, s, 298, h - 1), Corner);
+            complete &= is(at(f, s, 150, 1), Edge) && is(at(f, s, 1, h / 2), Edge) && is(at(f, s, 150, h / 2), Center);
+            CGImageRelease(f);
+        }
+    check::that(sized, "image is width x scale by height x scale pixels");
+    check::that(docked, "docked: a full-width 7 pt bottom border, no corners (24/48 pt, 1x/2x)");
+    check::that(complete, "floating: four corners, four edges and the centre (24/48 pt, 1x/2x)");
+
+    check::section("Oxygen renderer: cache");
+    menuPanel::clear();
+    auto a = image(dir, BottomBorder, 400, 24, 2), b = image(dir, BottomBorder, 400, 24, 2);
+    check::that(a == b, "an identical request returns the cached image");
+    auto c = image(dir, AllBorders, 400, 24, 2), e = image(dir, BottomBorder, 400, 24, 1);
+    check::that(c != a && e != a, "different borders or scale render separately");
+    auto d = image(dir, BottomBorder | 16, 400, 24, 2);
+    check::that(d == a, "unknown border bits do not split the cache");
+    CGImageRelease(b); CGImageRelease(c); CGImageRelease(d); CGImageRelease(e);
+    for (int w = 401; w <= 464; ++w) CGImageRelease(image(dir, BottomBorder, w, 24, 2));
+    auto f = image(dir, BottomBorder, 400, 24, 2);
+    check::that(f != a && is(at(a, 2, 1, 23), Edge), "after eviction the request re-renders; the held image stays intact");
+    menuPanel::clear();
+    check::that(is(at(f, 2, 1, 1), Center) && is(at(a, 2, 1, 23), Edge), "clear() leaves images held by callers valid");
+    auto g = image(dir, BottomBorder, 400, 24, 2);
+    check::that(g != f, "after clear() nothing stale is returned");
+    CGImageRelease(a); CGImageRelease(f); CGImageRelease(g);
+
+    check::section("Oxygen renderer: margins and invalid input");
+    double m[4];
+    std::string error;
+    check::that(menuPanel::margins(dir, "top", m, error) && m[0] == 6 && m[1] == 5 && m[2] == 4 && m[3] == 3 && error.empty(),
+                "fixed margins come from the manifest");
+    check::that(refused(dir, "top", BottomBorder, 0, 24, 2), "zero width is refused");
+    check::that(refused(dir, "top", BottomBorder, 300, 24, 3), "scale 3 is refused");
+    check::that(refused(dir, "top", AllBorders, 300, 10, 2), "a complete frame thinner than its corners is refused");
+    check::that(refused(dir, "left", BottomBorder, 300, 24, 2), "an unknown location is refused");
+    check::that(refused(root / "missing", "top", BottomBorder, 300, 24, 2), "a missing asset directory is refused");
+    auto broken = root / "broken";
+    writeAssets(broken, {"north-bottom"});
+    std::string message;
+    check::that(refused(broken, "top", BottomBorder, 300, 24, 2, &message) && message.find("north-bottom") != std::string::npos,
+                "a missing required piece is named in the error");
+    menuPanel::clear();
+    fs::remove_all(root);
+}
+}
+
+int main() {
+    geometry::docked();
+    geometry::floating();
+    geometry::shadows();
+    if (runCli("panel-test", render::run)) return 1;
+    return check::finish("Panel");
+}

@@ -60,16 +60,23 @@ void retire(id host){
     if([windows isKindOfClass:NSArray.class])retired+=[windows count];
     perform(host,"_removeAllReplicants");
 }
-bool start(){
+// Preflight may encounter a previous mak4 generation's producer hook.
+bool admitted(bool producerMayBeHooked=false){
     if(active)return true;
     Class type=objc_getClass("NSMenuBarDisplayWindow");
-    Method entry=method(type,"_ensureReplicantWindows","v16@0:8");
-    if(!entry || !method(type,"_removeAllReplicants","v16@0:8") ||
+    Method entry=producerMayBeHooked?class_getInstanceMethod(type,sel_registerName("_ensureReplicantWindows")):method(type,"_ensureReplicantWindows","v16@0:8");
+    if(!entry || strcmp(method_getTypeEncoding(entry),"v16@0:8") || !method(type,"_removeAllReplicants","v16@0:8") ||
        !method(type,"_reconfigDisplay","v16@0:8") || !method(type,"_applyFrameToReplicants","v16@0:8") ||
        !method(type,"replicantWindows","@16@0:8") ||
        !method(objc_getClass("NSMenuBarImpl"),"layoutAllMenuBarsImmediately:","v20@0:8B16") ||
        !method(objc_getClass("NSMenuBarPresentationInstance"),"menuBarImpl","@16@0:8",true) ||
        !method(objc_getClass("NSMenuBarWindowManager"),"shared","@16@0:8",true))return false;
+    return true;
+}
+bool start(){
+    if(active)return true;
+    if(!admitted())return false;
+    Method entry=method(objc_getClass("NSMenuBarDisplayWindow"),"_ensureReplicantWindows","v16@0:8");
     hosts=[NSHashTable weakObjectsHashTable];
     producer=entry;original=method_getImplementation(entry);active=true;
     method_setImplementation(entry,(IMP)ensure);

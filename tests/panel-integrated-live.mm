@@ -96,6 +96,8 @@ int main(int argc,char **argv){@autoreleasepool{
  id before=fullscreen(restore.original.processIdentifier);
  NSMutableDictionary *evidence=[NSMutableDictionary new];
  try {
+  CFMessagePortRef existing=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
+  if(existing){CFRelease(existing);throw std::runtime_error("Stop the installed panel before running the isolated integrated fixture");}
   // This fixture exercises the attached 24 pt configuration. Keep its contract
   // independent of the user's saved thickness and the production 48 pt default.
   NSString *panelConfig=[output stringByAppendingPathComponent:@"integrated-panel.json"];
@@ -110,12 +112,18 @@ int main(int argc,char **argv){@autoreleasepool{
   NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:10];while(!launched && deadline.timeIntervalSinceNow>0)pump();
   restore.fixture=fixture;require(fixture!=nil,"Cannot launch dedicated fixture");
   while(!fixture.finishedLaunching && deadline.timeIntervalSinceNow>0)pump();
+  NSWorkspaceOpenConfiguration *reopen=NSWorkspaceOpenConfiguration.configuration;reopen.activates=YES;
+  __block BOOL reopened=NO;
+  [NSWorkspace.sharedWorkspace openApplicationAtURL:url configuration:reopen completionHandler:^(NSRunningApplication *,NSError *){reopened=YES;}];
+  deadline=[NSDate dateWithTimeIntervalSinceNow:10];
+  while((!reopened || !windowOf(fixture.processIdentifier,0).found) && deadline.timeIntervalSinceNow>0)pump();
+  require(windowOf(fixture.processIdentifier,0).found,"Dedicated fixture did not open its ordinary desktop window");
   restore.host=[NSTask new];restore.host.executableURL=[NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"build/panel-items"]];
   NSMutableDictionary *hostEnvironment=[NSProcessInfo.processInfo.environment mutableCopy];hostEnvironment[@"MAK4_MENU_CONFIG"]=panelConfig;restore.host.environment=hostEnvironment;
   restore.host.arguments=@[@"panel",root,@"60"];NSError *error=nil;require([restore.host launchAndReturnError:&error],"Cannot start integrated host");
   pid_t host=restore.host.processIdentifier;
-  while(!windowOf(host,kCGStatusWindowLevel).found && deadline.timeIntervalSinceNow>0)pump(.05);
-  Window hostWindow=windowOf(host,kCGStatusWindowLevel);
+  while(!windowOf(host,kCGStatusWindowLevel+1).found && deadline.timeIntervalSinceNow>0)pump(.05);
+  Window hostWindow=windowOf(host,kCGStatusWindowLevel+1);
   check(hostWindow.found && NSMinY(hostWindow.bounds)==0 && NSMinX(hostWindow.bounds)==0,"Host occupies the native bar position at the status level");
   check(std::isfinite(firstTaskX(host)),"Host exposes task buttons to accessibility");
   // Both fallback and injected menus follow the leftmost task applet.
@@ -128,18 +136,19 @@ int main(int argc,char **argv){@autoreleasepool{
   std::string reply=run(restore.controller,@[root,@"on",@"--pid",[NSString stringWithFormat:@"%d",fixture.processIdentifier]],@{@"MAK4_MENU_CONFIG":panelConfig});
   restore.injected=fixture.processIdentifier;
   check(reply.find("PASS:")!=std::string::npos && reply.find("integrated=1")!=std::string::npos,"Global Menu runtime loads in integrated mode: "+reply.substr(0,reply.find('\n')));
-  check(reply.find("nativeTitlesRetired=1")!=std::string::npos && reply.find("nativeTitleWindows=0")!=std::string::npos && reply.find("suppressedTitleViews=0")!=std::string::npos,"Native title windows are retired at the producer without hiding views");
+  check(reply.find("nativeTitlesRetired=1")!=std::string::npos && reply.find("nativeTitleWindows=0")!=std::string::npos,"Native title windows are retired at the producer without hiding views");
   [fixture activateWithOptions:NSApplicationActivateIgnoringOtherApps];
   deadline=[NSDate dateWithTimeIntervalSinceNow:5];
   while(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=fixture.processIdentifier && deadline.timeIntervalSinceNow>0)pump();
   pump(.5);
   reply=run(restore.controller,@[root,@"status",@"--pid",[NSString stringWithFormat:@"%d",fixture.processIdentifier]],@{});
   double end=menuEndOf(reply);
+  std::string composed=run([root stringByAppendingPathComponent:@"build/panel-items"],@[@"status"],@{});
   Window menu=windowOf(fixture.processIdentifier,NSStatusWindowLevel+2);
-  check(end>0 && menu.found && NSMinX(menu.bounds)>baseline && NSMinY(menu.bounds)==0 && NSWidth(menu.bounds)==ceil(end),"Menu window follows the tasks and covers exactly its announced width (end "+std::to_string(end)+")");
+  check(end>0 && composed.find("menuLayers=1")!=std::string::npos && (!menu.found || !NSIntersectsRect(menu.bounds,hostWindow.bounds)),"Global Menu is hosted in the composition; its source stays outside the visible panel");
   double shifted=firstTaskX(host);
   check(fabs(shifted-baseline)<0.5,"Switching to the injected Global Menu preserves leftmost task placement (task x "+std::to_string(shifted)+")");
-  hostWindow=windowOf(host,kCGStatusWindowLevel);
+  hostWindow=windowOf(host,kCGStatusWindowLevel+1);
   AXUIElementRef file=menuTitle(fixture.processIdentifier,@"File");
   check(file!=nullptr,"Global Menu exposes File as an AX menu bar item");
   if(file){
@@ -157,7 +166,7 @@ int main(int argc,char **argv){@autoreleasepool{
   reply=run(restore.controller,@[root,@"off",@"--pid",[NSString stringWithFormat:@"%d",fixture.processIdentifier]],@{});restore.injected=0;
   check(reply.find("native title lifecycle restored")!=std::string::npos && reply.find("nativeTitleWindows=0")==std::string::npos,"Native title windows are rebuilt when the runtime retires: "+reply.substr(0,reply.find('\n')));
   pump(.5);
-  check(!windowOf(fixture.processIdentifier,NSStatusWindowLevel+2).found && fabs(firstTaskX(host)-baseline)<0.5,"Retiring the runtime removes its window and restores the native-title fallback layout");
+  check(!windowOf(fixture.processIdentifier,NSStatusWindowLevel+2).found && fabs(firstTaskX(host)-baseline)<0.5,"Retiring the runtime removes its source window and preserves task placement");
   auto number=[](double v)->id{return std::isfinite(v)?(id)@(v):(id)NSNull.null;};
   evidence[@"menuEnd"]=number(end);evidence[@"nativeMenuEnd"]=number(native);evidence[@"taskX"]=@{@"fallback":number(baseline),@"withMenu":number(shifted)};
  }catch(const std::exception &error){check(false,error.what());}

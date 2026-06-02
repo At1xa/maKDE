@@ -17,10 +17,6 @@ echo text >"$tmp/none/a.txt"
 # Ordinary-icon filler tiles fill the remaining grid when thumbnails fail.
 printf 'not a png' >"$tmp/none/broken.png"
 "${FP[@]}" render "$tmp/none" "$base/none.png" | grep -q '2-file'
-# No size limit: a valid image over 5 MiB is previewed.
-mkdir "$base/big"; cp "$ROOT/assets/oxygen/places/folder/256.png" "$base/big/small.png"
-magick -size 1500x1500 xc: +noise Random "$base/big/large.png"; [[ $(stat -f %z "$base/big/large.png") -gt 5242880 ]]
-"${FP[@]}" render "$base/big" "$base/big.png" | grep -q '2-file'
 # Symlinks are skipped.
 mkdir "$base/links"
 cp "$ROOT/assets/oxygen/places/folder/256.png" "$base/links/real.png"

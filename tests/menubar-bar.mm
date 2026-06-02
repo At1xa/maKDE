@@ -17,6 +17,7 @@ static NSMutableArray<NSString *> *opened;
 static NSMutableArray<NSString *> *closed;
 static void (^onOpen)(NSMenu *);
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
+static void unsupportedRetirement(id,SEL){throw std::runtime_error("unadmitted retirement method was invoked");}
 struct CursorRestore {
     CGPoint saved;
     CursorRestore(){CGEventRef event=CGEventCreate(nullptr);saved=CGEventGetLocation(event);CFRelease(event);CGWarpMouseCursorPosition(CGPointMake(700,450));}
@@ -498,6 +499,17 @@ int main(int argc,char **argv){@autoreleasepool{try{
     }
     set(@{@"location":@"top",@"thickness":@48,@"panelAssets":panelAssets});
     NSData *active=pixels(panel().contentView,2);
+    Method retirement=class_getInstanceMethod(objc_getClass("NSMenuBarDisplayWindow"),sel_registerName("_removeAllReplicants"));
+    require(retirement,"native retirement method missing");
+    IMP retirementBefore=method_setImplementation(retirement,(IMP)unsupportedRetirement);
+    NSPanel *beforeRejectedReplacement=panel();
+    @try{
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"integrated":@YES,@"thickness":@48} options:0 error:nil];
+        [data writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES];
+        std::string rejected=call("set",directory.UTF8String);
+        require(rejected.find("ERROR: native title producer retirement unavailable")==0,"unsupported integrated replacement was not rejected");
+        require(panel()==beforeRejectedReplacement && [active isEqual:pixels(panel().contentView,2)],"failed native admission changed the active replacement");
+    }@finally{method_setImplementation(retirement,retirementBefore);}
     for(NSDictionary *invalid in @[@{@"location":@"top",@"panelAssets":@"/nonexistent/mak4-panel"},@{@"location":@"top",@"backgroundOwner":@""},@{@"location":@"sideways"}]){
         NSData *data=[NSJSONSerialization dataWithJSONObject:invalid options:0 error:nil];
         [data writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES];

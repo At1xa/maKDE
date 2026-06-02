@@ -1,10 +1,11 @@
+// Task Manager applet (src/panel/task-applet.mm): Oxygen task frames and KDE task/badge
+// geometry as arithmetic, then buttons, actions, accessibility and the shared model on an
+// unshown window with a fixture model.
 #import "../src/panel/task-applet.hpp"
 #include "../src/panel/task-image.hpp"
 #include "../src/panel/task-geometry.hpp"
 #include "../src/panel/task-badge.hpp"
-#include <cstdio>
-static unsigned failures;
-static void check(bool pass,const char *message){printf("%s: %s\n",pass?"PASS":"FAIL",message);if(!pass)++failures;}
+#include "check.hpp"
 static NSDictionary *item(NSString *identity,bool running,bool active){return @{@"id":identity,@"url":identity,@"label":identity,@"role":@"application",@"running":@(running),@"active":@(active)};}
 static NSData *capture(NSView *view){
  NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
@@ -33,98 +34,97 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
  NSString *directory=[NSString stringWithUTF8String:argv[1]];
  oxygenTask::Theme theme(argv[1]);
- check(theme.prefix(true,oxygenTask::State::Focus,false)=="north-focus" && theme.prefix(false,oxygenTask::State::Focus,false)=="focus","Directional task frames use KDE's fallback order");
- check(theme.prefix(true,oxygenTask::State::Focus,true)=="north-hover" && theme.prefix(true,oxygenTask::State::Launcher,true).empty(),"Hover prefixes fall back to Oxygen's supplied artwork");
- check(theme.image(true,oxygenTask::State::Launcher,false,28,24,2)==nullptr,"Idle launcher has no invented frame");
+ check::that(theme.prefix(true,oxygenTask::State::Focus,false)=="north-focus" && theme.prefix(false,oxygenTask::State::Focus,false)=="focus","Directional task frames use KDE's fallback order");
+ check::that(theme.prefix(true,oxygenTask::State::Focus,true)=="north-hover" && theme.prefix(true,oxygenTask::State::Launcher,true).empty(),"Hover prefixes fall back to Oxygen's supplied artwork");
+ check::that(theme.image(true,oxygenTask::State::Launcher,false,28,24,2)==nullptr,"Idle launcher has no invented frame");
  bool geometry=true,visible=true;
  for(bool top:{false,true})for(auto state:{oxygenTask::State::Normal,oxygenTask::State::Focus,oxygenTask::State::Minimized,oxygenTask::State::Attention})for(double height:{24.,48.})for(double scale:{1.,2.}){
   oxygenPanel::Owned<CGImageRef,CGImageRelease> image(theme.image(top,state,false,height+4,height,scale));
   geometry&=CGImageGetWidth(image)==size_t((height+4)*scale) && CGImageGetHeight(image)==size_t(height*scale);
   auto pixels=imagePixels(image);bool alpha=false;for(size_t i=3;i<pixels.size();i+=4)alpha|=pixels[i]!=0;visible&=alpha;
  }
- check(geometry && visible,"All Oxygen task states render at 24/48 points and 1x/2x");
+ check::that(geometry && visible,"All Oxygen task states render at 24/48 points and 1x/2x");
  auto a=theme.image(true,oxygenTask::State::Focus,false,28,24,2),b=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
- check(a==b && theme.cached()<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
+ check::that(a==b && theme.cached()<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
  auto margins=theme.margins(true);auto icon=kdeTask::icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom});
- check(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
- check(kdeTask::roundedIconSize(15)==15 && kdeTask::roundedIconSize(18)==16 && kdeTask::roundedIconSize(31)==22 && kdeTask::roundedIconSize(47)==32 && kdeTask::roundedIconSize(63)==48 && kdeTask::roundedIconSize(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
+ check::that(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
+ check::that(kdeTask::roundedIconSize(15)==15 && kdeTask::roundedIconSize(18)==16 && kdeTask::roundedIconSize(31)==22 && kdeTask::roundedIconSize(47)==32 && kdeTask::roundedIconSize(63)==48 && kdeTask::roundedIconSize(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
  auto thin=kdeTask::icon(24,22,24,{2,3.01361,2,1},2);
- check(thin.size==16 && thin.x==4 && fabs(thin.y-(3.01361+(22-3.01361-1-16)/2))<1e-9,"Kirigami centres the rounded icon inside Task.qml's icon box");
+ check::that(thin.size==16 && thin.x==4 && fabs(thin.y-(3.01361+(22-3.01361-1-16)/2))<1e-9,"Kirigami centres the rounded icon inside Task.qml's icon box");
  auto wide=kdeTask::icon(28,24,24,{4,0,4,0},2);
- check(wide.size==16,"Task.qml standalone state subtracts horizontal frame margins before rounding");
+ check::that(wide.size==16,"Task.qml standalone state subtracts horizontal frame margins before rounding");
  auto badgeBox=kdeTask::iconBox(48,48,48,{4,4,4,4});auto badgeIcon=kdeTask::icon(48,48,48,{4,4,4,4});
  auto placed=kdeTask::badge(badgeBox,kdeTask::badgeHeight(badgeIcon),kdeTask::badgeWidth(kdeTask::badgeHeight(badgeIcon),5));
- check(badgeIcon.size==32 && kdeTask::badgeHeight(badgeIcon)==14 && placed.badge.x+placed.badge.width==badgeBox.x+badgeBox.width && placed.badge.y==badgeBox.y+2
+ check::that(badgeIcon.size==32 && kdeTask::badgeHeight(badgeIcon)==14 && placed.badge.x+placed.badge.width==badgeBox.x+badgeBox.width && placed.badge.y==badgeBox.y+2
   && placed.mask.x==placed.badge.x-2 && placed.mask.y==badgeBox.y && placed.mask.width==placed.badge.width+4 && placed.mask.height==18,"Badge geometry follows TaskBadgeOverlay.qml (right edge, offset, grown mask)");
- check(kdeTask::badgeWidth(14,5)==14 && kdeTask::badgeWidth(14,30)==34 && !kdeTask::badgeVisible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
+ check::that(kdeTask::badgeWidth(14,5)==14 && kdeTask::badgeWidth(14,30)==34 && !kdeTask::badgeVisible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
  auto badgeText=[](NSString *label){CFStringRef text=taskBadge::text((__bridge CFStringRef)label);NSString *result=text?[(__bridge NSString *)text copy]:nil;if(text)CFRelease(text);return result;};
- check([badgeText(@"7") isEqual:@"7"] && [badgeText(@"10000") isEqual:@"9,999+"] && [badgeText(@"-2") isEqual:@"—"] && [badgeText(@"•") isEqual:@"•"] && !badgeText(@"") && !badgeText(nil),"Badge text uses Badge.qml number rules and keeps macOS text labels");
+ check::that([badgeText(@"7") isEqual:@"7"] && [badgeText(@"10000") isEqual:@"9,999+"] && [badgeText(@"-2") isEqual:@"—"] && [badgeText(@"•") isEqual:@"•"] && !badgeText(@"") && !badgeText(nil),"Badge text uses Badge.qml number rules and keeps macOS text labels");
  auto colors=taskBadge::colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
- check(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
+ check::that(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
  uint8_t px[8]={128,128,128,255, 64,0,0,128};uint8_t same[8];memcpy(same,px,8);
- oxygenTask::highlight(same,2,0);check(!memcmp(same,px,8),"Zero highlight amount is the shader identity");
+ oxygenTask::highlight(same,2,0);check::that(!memcmp(same,px,8),"Zero highlight amount is the shader identity");
  oxygenTask::highlight(px,2);
- check(px[0]==(uint8_t)lround(pow(128/255.,1/1.9)*255) && px[3]==255 && px[7]==128 && px[4]==(uint8_t)lround(pow(64/255.,1/(2*std::max(.25,.7*128/255.)+.5))*255),"Hover highlight matches Kirigami icon.frag per-pixel gamma");
+ check::that(px[0]==(uint8_t)lround(pow(128/255.,1/1.9)*255) && px[3]==255 && px[7]==128 && px[4]==(uint8_t)lround(pow(64/255.,1/(2*std::max(.25,.7*128/255.)+.5))*255),"Hover highlight matches Kirigami icon.frag per-pixel gamma");
  AppletFixtureModel *actions=[AppletFixtureModel new];
  MAK4TaskApplet *view=[[MAK4TaskApplet alloc] initWithAssets:directory model:actions];
  NSDictionary *first=item(@"file:///Applications/First.app",true,true),*second=item(@"file:///Applications/Second.app",false,false);
  view.items=@[first,second];view.frame=NSMakeRect(0,0,56,24);
  NSWindow *window=[[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];window.releasedWhenClosed=NO;window.contentView=view;
  [view layoutSubtreeIfNeeded];
- check(view.taskButtons.count==2 && !window.visible && !window.keyWindow,"Applet builds offscreen without taking focus");
+ check::that(view.taskButtons.count==2 && !window.visible && !window.keyWindow,"Applet builds offscreen without taking focus");
  NSButton *firstButton=view.taskButtons[0],*secondButton=view.taskButtons[1];
  actions.fixture=view.items;[actions refresh];
  NSMenu *(^context)(void)=[secondButton valueForKey:@"contextMenu"];
  NSMenu *menu=context?context():nil;
- check(menu.numberOfItems==2 && [[menu itemAtIndex:0].title isEqual:@"Open"] && [[menu itemAtIndex:1].title isEqual:@"Show in Finder"],"Task context menu is wired to the exact application with real actions");
+ check::that(menu.numberOfItems==2 && [[menu itemAtIndex:0].title isEqual:@"Open"] && [[menu itemAtIndex:1].title isEqual:@"Show in Finder"],"Task context menu is wired to the exact application with real actions");
  [menu performActionForItemAtIndex:1];
- check(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Context reveal dispatches through the exact task model identity");
+ check::that(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Context reveal dispatches through the exact task model identity");
  actions.fixture=@[first];[actions refresh];actions.lastTarget=nil;[menu performActionForItemAtIndex:0];
- check(!actions.lastTarget && !context(),"Stale context menus cannot act on a removed target");
+ check::that(!actions.lastTarget && !context(),"Stale context menus cannot act on a removed target");
  actions.fixture=view.items;[actions refresh];
- check([firstButton.accessibilityLabel isEqual:first[@"label"]] && firstButton.isAccessibilitySelected,"Task buttons expose native accessibility labels and selection");
+ check::that([firstButton.accessibilityLabel isEqual:first[@"label"]] && firstButton.isAccessibilitySelected,"Task buttons expose native accessibility labels and selection");
  __block NSString *opened=nil;view.activateItem=^(NSString *identity){opened=identity;};
- [secondButton performClick:nil];check([opened isEqual:second[@"id"]],"Control activation routes the item's stable identity");
+ [secondButton performClick:nil];check::that([opened isEqual:second[@"id"]],"Control activation routes the item's stable identity");
  opened=nil;BOOL pressed=[firstButton accessibilityPerformPress];
- check(pressed && [opened isEqual:first[@"id"]],"Accessibility press reaches the same native activation path");
+ check::that(pressed && [opened isEqual:first[@"id"]],"Accessibility press reaches the same native activation path");
  mouseClick(secondButton,NSEventModifierFlagCommand);
- check(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Command-click reveals the exact task through the model");
+ check::that(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Command-click reveals the exact task through the model");
  actions.lastTarget=nil;opened=nil;[secondButton accessibilityPerformPress];
- check(!actions.lastTarget && [opened isEqual:second[@"id"]],"AX press after Command-click performs ordinary activation");
+ check::that(!actions.lastTarget && [opened isEqual:second[@"id"]],"AX press after Command-click performs ordinary activation");
  actions.lastTarget=nil;opened=nil;[secondButton performClick:nil];
- check(!actions.lastTarget && [opened isEqual:second[@"id"]],"Programmatic click cannot reuse mouse modifiers");
+ check::that(!actions.lastTarget && [opened isEqual:second[@"id"]],"Programmatic click cannot reuse mouse modifiers");
  actions.lastTarget=nil;opened=nil;mouseClick(secondButton,0);
- check(!actions.lastTarget && [opened isEqual:second[@"id"]],"Unmodified mouse click keeps the primary activation path");
+ check::that(!actions.lastTarget && [opened isEqual:second[@"id"]],"Unmodified mouse click keeps the primary activation path");
  NSData *normal=capture(firstButton);
  NSEvent *enter=[NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
  [firstButton mouseEntered:enter];NSData *hover=capture(firstButton);
- check(normal.length && hover.length && ![normal isEqual:hover],"Hover changes the rendered Oxygen task frame");
+ check::that(normal.length && hover.length && ![normal isEqual:hover],"Hover changes the rendered Oxygen task frame");
  NSEvent *exit=[NSEvent enterExitEventWithType:NSEventTypeMouseExited location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
- [firstButton mouseExited:exit];check([capture(firstButton) isEqual:normal],"Leaving the task restores its exact cached appearance");
+ [firstButton mouseExited:exit];check::that([capture(firstButton) isEqual:normal],"Leaving the task restores its exact cached appearance");
  NSMutableDictionary *badged=[first mutableCopy];badged[@"badge"]=@"3";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
  NSData *withBadge=capture(firstButton);
- check(withBadge.length && ![withBadge isEqual:normal],"A task badge changes the rendered task");
- view.items=@[first,second];[view layoutSubtreeIfNeeded];check([capture(firstButton) isEqual:normal],"Clearing the badge restores the exact task appearance");
+ check::that(withBadge.length && ![withBadge isEqual:normal],"A task badge changes the rendered task");
+ view.items=@[first,second];[view layoutSubtreeIfNeeded];check::that([capture(firstButton) isEqual:normal],"Clearing the badge restores the exact task appearance");
  view.items=@[second,first];[view layoutSubtreeIfNeeded];
- check(view.taskButtons[0]==secondButton && view.taskButtons[1]==firstButton && [view.accessibilityChildren isEqual:view.taskButtons],"Reordering preserves button and AX identity while updating traversal order");
- check(NSMinX(firstButton.frame)>NSMinX(secondButton.frame),"Reordered task geometry matches the model");
- opened=nil;[firstButton performClick:nil];check([opened isEqual:first[@"id"]],"Reordering cannot redirect an existing button to another app");
- view.items=@[second];[view layoutSubtreeIfNeeded];check(view.taskButtons.count==1 && firstButton.superview==nil,"Terminated/removed tasks release their view and icon slot");
- opened=nil;check(![firstButton accessibilityPerformPress] && !opened,"Retained removed AX buttons cannot activate a stale target");
+ check::that(view.taskButtons[0]==secondButton && view.taskButtons[1]==firstButton && [view.accessibilityChildren isEqual:view.taskButtons],"Reordering preserves button and AX identity while updating traversal order");
+ check::that(NSMinX(firstButton.frame)>NSMinX(secondButton.frame),"Reordered task geometry matches the model");
+ opened=nil;[firstButton performClick:nil];check::that([opened isEqual:first[@"id"]],"Reordering cannot redirect an existing button to another app");
+ view.items=@[second];[view layoutSubtreeIfNeeded];check::that(view.taskButtons.count==1 && firstButton.superview==nil,"Terminated/removed tasks release their view and icon slot");
+ opened=nil;check::that(![firstButton accessibilityPerformPress] && !opened,"Retained removed AX buttons cannot activate a stale target");
  view.frame=NSMakeRect(0,0,52,48);[view layoutSubtreeIfNeeded];
- check(view.intrinsicContentSize.width==52 && NSHeight(secondButton.frame)==48,"Thick panels resolve task geometry from their actual height");
- view.topEdge=NO;[view layoutSubtreeIfNeeded];check(capture(view).length>0,"Bottom-edge task artwork also renders");
+ check::that(view.intrinsicContentSize.width==52 && NSHeight(secondButton.frame)==48,"Thick panels resolve task geometry from their actual height");
  AppletFixtureModel *shared=[AppletFixtureModel new];shared.fixture=@[first];
  MAK4TaskApplet *displayA=[[MAK4TaskApplet alloc] initWithAssets:directory model:shared],*displayB=[[MAK4TaskApplet alloc] initWithAssets:directory model:shared];
  [displayA start];[displayB start];
- check(shared.reads==1 && [displayA.items isEqual:displayB.items],"Two displays share one initial model read");
+ check::that(shared.reads==1 && [displayA.items isEqual:displayB.items],"Two displays share one initial model read");
  shared.fixture=@[second];
  for(int i=0;i<4;++i)[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];
- pump();check(shared.reads==2 && [displayA.items isEqual:shared.fixture] && displayA.items==displayB.items,"Shared event bursts update both applets with one snapshot");
+ pump();check::that(shared.reads==2 && [displayA.items isEqual:shared.fixture] && displayA.items==displayB.items,"Shared event bursts update both applets with one snapshot");
  [displayA stop];shared.fixture=@[first,second];[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
- check(displayA.items.count==1 && displayB.items.count==2,"Stopping one display preserves collection for another");
+ check::that(displayA.items.count==1 && displayB.items.count==2,"Stopping one display preserves collection for another");
  [displayB stop];NSUInteger reads=shared.reads;[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidTerminateApplicationNotification object:nil];pump();
- check(shared.reads==reads,"Last subscription releases the Workspace observers");
+ check::that(shared.reads==reads,"Last subscription releases the Workspace observers");
  [window close];
- puts(failures?"Task applet: FAILED":"Task applet: passed");return failures?1:0;
+ return check::finish("Task applet");
 }catch(const std::exception &error){fprintf(stderr,"%s\n",error.what());return 1;}}}

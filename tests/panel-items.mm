@@ -1,7 +1,7 @@
+// Task model (src/panel/dock-items.mm): pinned Dock preferences merged with running
+// applications, event coalescing and bookmark resolution, on fixture inputs.
 #import "../src/panel/dock-items.hpp"
-#include <cstdio>
-static unsigned failures;
-static void check(bool pass,const char *name){printf("%s: %s\n",pass?"PASS":"FAIL",name);if(!pass)++failures;}
+#include "check.hpp"
 static NSDictionary *row(NSString *url,NSString *bundle,NSString *type=@"file-tile"){
     return @{@"tile-type":type,@"tile-data":@{@"file-data":@{@"_CFURLString":url},@"bundle-identifier":bundle,@"file-label":bundle}};
 }
@@ -38,59 +38,59 @@ int main(){@autoreleasepool{
     NSDictionary *prefs=@{@"persistent-apps":@[row(@"file:///Apps/A.app/",@"test.a"),row(@"file:///Apps/B.app",@"test.b")],@"recent-apps":@[row(@"file:///Apps/A.app",@"test.a"),row(@"file:///Apps/C.app/",@"test.c")],@"persistent-others":@[row(@"file:///tmp/folder",@"",@"directory-tile"),row(@"https://example.org/",@"",@"url-tile"),row(@"file:///tmp/trash",@"",@"trash-tile")]};
     NSArray *running=@[app(@"file:///Apps/A.app",@"test.a",101,false,true),app(@"file:///Apps/A.app/",@"test.a",102,true,false),app(@"file:///Other/A.app",@"test.a",103),app(@"file:///Apps/D.app",@"test.d",104)];
     NSArray *items=panelDock::merge(prefs,running);NSDictionary *a=find(items,@"file:///Apps/A.app");
-    check(items.count==8,"Finder, pinned/recent/transient apps and other items retain region ordering");
-    check([a[@"pids"] isEqual:@[@101,@102]] && [a[@"persistent"] boolValue] && [a[@"recent"] boolValue],"Trailing slash and recent/pinned duplicates share one app identity");
-    check([a[@"active"] boolValue] && ![a[@"hidden"] boolValue],"Multi-process activation and hidden state are aggregated");
-    check([find(items,@"file:///Other/A.app")[@"pids"] isEqual:@[@103]],"Same bundle ID at another URL stays separate");
-    check([items[1][@"url"] isEqual:@"file:///Apps/A.app"] && [items[2][@"url"] isEqual:@"file:///Apps/B.app"] && [items[6][@"role"] isEqual:@"directory"],"Native pinned order precedes transient apps and folders");
-    check(!find(items,@"file:///tmp/trash"),"Trash is excluded");
+    check::that(items.count==8,"Finder, pinned/recent/transient apps and other items retain region ordering");
+    check::that([a[@"pids"] isEqual:@[@101,@102]] && [a[@"persistent"] boolValue] && [a[@"recent"] boolValue],"Trailing slash and recent/pinned duplicates share one app identity");
+    check::that([a[@"active"] boolValue] && ![a[@"hidden"] boolValue],"Multi-process activation and hidden state are aggregated");
+    check::that([find(items,@"file:///Other/A.app")[@"pids"] isEqual:@[@103]],"Same bundle ID at another URL stays separate");
+    check::that([items[1][@"url"] isEqual:@"file:///Apps/A.app"] && [items[2][@"url"] isEqual:@"file:///Apps/B.app"] && [items[6][@"role"] isEqual:@"directory"],"Native pinned order precedes transient apps and folders");
+    check::that(!find(items,@"file:///tmp/trash"),"Trash is excluded");
     NSDictionary *nativeURL=@{@"tile-type":@"url-tile",@"tile-data":@{@"url":@{@"_CFURLString":@"https://example.org/native"},@"label":@"Native link"}};
     NSMutableDictionary *folderData=[row(@"file:///tmp/stack",@"",@"directory-tile") mutableCopy];
     NSMutableDictionary *settings=[folderData[@"tile-data"] mutableCopy];
     [settings addEntriesFromDictionary:@{@"showas":@1,@"displayas":@2,@"arrangement":@3,@"preferreditemsize":@64}];folderData[@"tile-data"]=settings;
     NSArray *native=panelDock::merge(@{@"persistent-others":@[nativeURL,folderData]},@[]);
-    check([find(native,@"https://example.org/native")[@"label"] isEqual:@"Native link"],"URL tiles use native url/label property-list fields");
+    check::that([find(native,@"https://example.org/native")[@"label"] isEqual:@"Native link"],"URL tiles use native url/label property-list fields");
     NSDictionary *stack=find(native,@"file:///tmp/stack");
-    check([stack[@"showas"] isEqual:@1] && [stack[@"displayas"] isEqual:@2] && [stack[@"arrangement"] isEqual:@3] && [stack[@"preferreditemsize"] isEqual:@64],"All four native folder stack settings survive the model boundary");
+    check::that([stack[@"showas"] isEqual:@1] && [stack[@"displayas"] isEqual:@2] && [stack[@"arrangement"] isEqual:@3] && [stack[@"preferreditemsize"] isEqual:@64],"All four native folder stack settings survive the model boundary");
     NSMutableDictionary *noRecents=[prefs mutableCopy];noRecents[@"show-recents"]=@NO;
-    check(!find(panelDock::merge(noRecents,running),@"file:///Apps/C.app"),"Disabled recent apps do not reserve a slot");
+    check::that(!find(panelDock::merge(noRecents,running),@"file:///Apps/C.app"),"Disabled recent apps do not reserve a slot");
     NSArray *stopped=panelDock::merge(prefs,@[]);
-    check(![find(stopped,@"file:///Apps/A.app")[@"running"] boolValue] && !find(stopped,@"file:///Apps/D.app"),"Termination clears running state and removes transient apps");
-    check([find(items,@"file:///Apps/A.app")[@"pids"] isEqual:@[@101,@102]],"Published snapshots stay unchanged after subsequent merges");
-    check([panelDock::merge(prefs,running) isEqual:items],"Unchanged input yields an equal snapshot");
+    check::that(![find(stopped,@"file:///Apps/A.app")[@"running"] boolValue] && !find(stopped,@"file:///Apps/D.app"),"Termination clears running state and removes transient apps");
+    check::that([find(items,@"file:///Apps/A.app")[@"pids"] isEqual:@[@101,@102]],"Published snapshots stay unchanged after subsequent merges");
+    check::that([panelDock::merge(prefs,running) isEqual:items],"Unchanged input yields an equal snapshot");
     NSDictionary *spacers=@{@"persistent-apps":@[@{@"tile-type":@"spacer-tile",@"GUID":@11},@{@"tile-type":@"spacer-tile",@"GUID":@12}]};
     NSArray *spaced=panelDock::merge(spacers,@[]);
-    check(spaced.count==3 && ![spaced[1][@"id"] isEqual:spaced[2][@"id"]],"Native spacer identities remain distinct");
-    check(panelDock::merge(@{@"persistent-apps":@[@1,NSNull.null,@{@"tile-data":@42}],@"persistent-others":NSNull.null},@[]).count==1,"Malformed preference records are ignored safely");
+    check::that(spaced.count==3 && ![spaced[1][@"id"] isEqual:spaced[2][@"id"]],"Native spacer identities remain distinct");
+    check::that(panelDock::merge(@{@"persistent-apps":@[@1,NSNull.null,@{@"tile-data":@42}],@"persistent-others":NSNull.null},@[]).count==1,"Malformed preference records are ignored safely");
     FixtureItems *model=[FixtureItems new];model.fixture=items;__block NSUInteger changes=0;
     model.changed=^(NSArray *,NSUInteger){++changes;};[model refresh];NSUInteger revision=model.revision;
-    [model refresh];check(model.revision==revision && changes==1,"Unchanged refresh does not publish or increment revision");
+    [model refresh];check::that(model.revision==revision && changes==1,"Unchanged refresh does not publish or increment revision");
     __block BOOL rejected=NO;[model openItem:@"missing:identity" completion:^(NSError *error){rejected=error!=nil;}];
-    check(rejected,"Stale/unknown activation targets fail without opening an app");
+    check::that(rejected,"Stale/unknown activation targets fail without opening an app");
     __block BOOL opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();
-    check(opened && [model.lastKind isEqual:@"application"] && [model.lastURL.absoluteString isEqual:@"file:///Apps/A.app"],"Running app clicks use application open/reopen delivery");
-    check(!model.lastConfiguration.createsNewApplicationInstance && !model.lastConfiguration.allowsRunningApplicationSubstitution,"Activation reuses the selected installation and cannot substitute another version");
+    check::that(opened && [model.lastKind isEqual:@"application"] && [model.lastURL.absoluteString isEqual:@"file:///Apps/A.app"],"Running app clicks use application open/reopen delivery");
+    check::that(!model.lastConfiguration.createsNewApplicationInstance && !model.lastConfiguration.allowsRunningApplicationSubstitution,"Activation reuses the selected installation and cannot substitute another version");
     opened=NO;[model openItem:@"https://example.org/" completion:^(NSError *error){opened=error==nil;}];pump();
-    check(opened && [model.lastKind isEqual:@"url"] && model.lastConfiguration.allowsRunningApplicationSubstitution,"Non-application targets retain the native URL-opening policy");
+    check::that(opened && [model.lastKind isEqual:@"url"] && model.lastConfiguration.allowsRunningApplicationSubstitution,"Non-application targets retain the native URL-opening policy");
     opened=NO;[model performAction:MAK4DockActionReveal item:a[@"id"] completion:^(NSError *error){opened=error==nil;}];
-    check(opened && [model.lastKind isEqual:@"reveal"] && [model.lastURL.absoluteString isEqual:a[@"url"]] && !model.lastConfiguration,"Reveal selects the exact application installation without launching it");
+    check::that(opened && [model.lastKind isEqual:@"reveal"] && [model.lastURL.absoluteString isEqual:a[@"url"]] && !model.lastConfiguration,"Reveal selects the exact application installation without launching it");
     opened=NO;[model performAction:MAK4DockActionReveal item:@"file:///tmp/folder" completion:^(NSError *error){opened=error==nil;}];
-    check(opened && [model.lastURL.absoluteString isEqual:@"file:///tmp/folder"],"Folder reveal selects the folder itself");
+    check::that(opened && [model.lastURL.absoluteString isEqual:@"file:///tmp/folder"],"Folder reveal selects the folder itself");
     NSURL *previous=model.lastURL;rejected=NO;
     [model performAction:MAK4DockActionReveal item:@"https://example.org/" completion:^(NSError *error){rejected=error!=nil;}];
-    check(rejected && model.lastURL==previous,"Non-file reveal fails without invoking Finder or a URL handler");
+    check::that(rejected && model.lastURL==previous,"Non-file reveal fails without invoking Finder or a URL handler");
     rejected=NO;[model performAction:MAK4DockActionReveal item:@"missing:identity" completion:^(NSError *error){rejected=error!=nil;}];
-    check(rejected && model.lastURL==previous,"Removed targets cannot be revealed");
+    check::that(rejected && model.lastURL==previous,"Removed targets cannot be revealed");
     rejected=NO;[model performAction:(MAK4DockAction)999 item:a[@"id"] completion:^(NSError *error){rejected=error!=nil;}];
-    check(rejected && model.lastURL==previous,"Unknown actions cannot accidentally open an application");
+    check::that(rejected && model.lastURL==previous,"Unknown actions cannot accidentally open an application");
     [model start];[model start];model.fixture=stopped;
     for(int i=0;i<5;++i)[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidTerminateApplicationNotification object:nil];
-    pump();check(model.revision==revision+1 && changes==2,"Workspace event bursts publish one updated snapshot");
+    pump();check::that(model.revision==revision+1 && changes==2,"Workspace event bursts publish one updated snapshot");
     model.fixture=items;
     [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];
     [model stop];[model stop];pump();
-    check(model.revision==revision+1 && changes==2,"Queued notifications cannot publish after stop");
-    [model start];check(model.revision==revision+2 && changes==3,"Restart reads the current state once");[model stop];
+    check::that(model.revision==revision+1 && changes==2,"Queued notifications cannot publish after stop");
+    [model start];check::that(model.revision==revision+2 && changes==3,"Restart reads the current state once");[model stop];
     NSString *temporary=[[NSTemporaryDirectory() stringByResolvingSymlinksInPath] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSURL *original=[NSURL fileURLWithPath:[temporary stringByAppendingPathComponent:@"Original.app"] isDirectory:NO];
     NSURL *moved=[NSURL fileURLWithPath:[temporary stringByAppendingPathComponent:@"Moved.app"] isDirectory:NO];
@@ -98,31 +98,31 @@ int main(){@autoreleasepool{
     NSFileManager *files=NSFileManager.defaultManager;NSError *fileError=nil;
     BOOL made=[files createDirectoryAtURL:original withIntermediateDirectories:YES attributes:nil error:&fileError];
     NSData *bookmark=[original bookmarkDataWithOptions:0 includingResourceValuesForKeys:nil relativeToURL:nil error:&fileError];
-    check(made && bookmark.length && !fileError,"Real filesystem bookmark fixture is available");
+    check::that(made && bookmark.length && !fileError,"Real filesystem bookmark fixture is available");
     if(bookmark){
         NSDictionary *bookRow=@{@"tile-type":@"file-tile",@"tile-data":@{@"file-data":@{@"_CFURLString":original.absoluteString},@"book":bookmark,@"bundle-identifier":@"test.moved",@"file-label":@"Moved app"}};
         NSDictionary *bookPreferences=@{@"persistent-apps":@[bookRow]};
         BOOL renamed=[files moveItemAtURL:original toURL:moved error:&fileError];
         NSArray *bookItems=panelDock::merge(bookPreferences,@[app(moved.absoluteString,@"test.moved",123)]);
         NSDictionary *bookItem=find(bookItems,moved.absoluteString);
-        check(renamed && bookItem && [bookItem[@"pids"] isEqual:@[@123]] && !find(bookItems,original.absoluteString),"Bookmark follows a moved app and merges its running process");
+        check::that(renamed && bookItem && [bookItem[@"pids"] isEqual:@[@123]] && !find(bookItems,original.absoluteString),"Bookmark follows a moved app and merges its running process");
         FixtureItems *bookModel=[FixtureItems new];bookModel.sourcePreferences=bookPreferences;
         [bookModel start];NSString *identity=find(bookModel.items,moved.absoluteString)[@"id"];
-        check(identity!=nil,"Persistent model resolves a bookmark before publishing its first snapshot");
+        check::that(identity!=nil,"Persistent model resolves a bookmark before publishing its first snapshot");
         BOOL movedAgain=[files moveItemAtURL:moved toURL:again error:&fileError];
         NSUInteger reads=bookModel.preferenceReads;NSUInteger version=bookModel.revision;
         [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];pump();
-        check(movedAgain && bookModel.preferenceReads==reads && bookModel.revision==version,"Focus events reuse prepared preferences without resolving bookmarks again");
+        check::that(movedAgain && bookModel.preferenceReads==reads && bookModel.revision==version,"Focus events reuse prepared preferences without resolving bookmarks again");
         opened=NO;[bookModel openItem:identity completion:^(NSError *error){opened=error==nil;}];pump();
-        check(opened && [bookModel.lastURL isEqual:again],"Explicit opening re-resolves a moved target without waiting for preference changes");
+        check::that(opened && [bookModel.lastURL isEqual:again],"Explicit opening re-resolves a moved target without waiting for preference changes");
         opened=NO;[bookModel performAction:MAK4DockActionReveal item:identity completion:^(NSError *error){opened=error==nil;}];
-        check(opened && [bookModel.lastKind isEqual:@"reveal"] && [bookModel.lastURL isEqual:again],"Explicit Finder reveal also follows the current bookmark target");
+        check::that(opened && [bookModel.lastKind isEqual:@"reveal"] && [bookModel.lastURL isEqual:again],"Explicit Finder reveal also follows the current bookmark target");
         [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
-        check(find(bookModel.items,again.absoluteString)!=nil && bookModel.preferenceReads==reads,"Launch events refresh bookmark locations without rereading preferences");
+        check::that(find(bookModel.items,again.absoluteString)!=nil && bookModel.preferenceReads==reads,"Launch events refresh bookmark locations without rereading preferences");
         [bookModel stop];
         NSMutableDictionary *badData=[bookRow[@"tile-data"] mutableCopy];badData[@"book"]=[@"invalid bookmark" dataUsingEncoding:NSUTF8StringEncoding];
-        check(find(panelDock::merge(@{@"persistent-apps":@[@{@"tile-type":@"file-tile",@"tile-data":badData}]},@[]),original.absoluteString)!=nil,"Invalid bookmark data falls back to the serialized URL");
+        check::that(find(panelDock::merge(@{@"persistent-apps":@[@{@"tile-type":@"file-tile",@"tile-data":badData}]},@[]),original.absoluteString)!=nil,"Invalid bookmark data falls back to the serialized URL");
     }
     [files removeItemAtPath:temporary error:nil];
-    puts(failures?"Panel items: FAILED":"Panel items: passed");return failures?1:0;
+    return check::finish("Task model");
 }}

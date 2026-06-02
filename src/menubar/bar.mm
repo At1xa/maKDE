@@ -23,6 +23,7 @@
 #include <memory>
 #include <map>
 #include <string>
+#include <stdexcept>
 #include <vector>
 #ifndef MAK4_BAR_VIEW
 #define MAK4_BAR_VIEW MAK4BarView
@@ -105,37 +106,9 @@ CGFloat menuTopPadding(NSMenu *menu){
     return [menu respondsToSelector:selector] && !((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(menu,selector,NSMaxYEdge)?0:5;
 }
 unsigned long rebuilds, lines, draws, observing;
-// On the admitted AppKit build native-title-owner retires the title windows and
-// blocks their producer. Other builds retain the older hiding fallback below.
-// Its title views are reached via
-// +[NSMenuBarPresentationInstance menuBarImpl] (@16@0:8, re-checked) and the
-// _displayIDToRepresentationView / _backingViews object ivars (read, never written).
-NSHashTable<NSView *> *suppressedTitles;
-NSArray<NSView *> *nativeTitleViews(){
-    NSMutableArray *found=[NSMutableArray new];
-    Class presentation=objc_getClass("NSMenuBarPresentationInstance");
-    Method getter=presentation?class_getClassMethod(presentation,sel_registerName("menuBarImpl")):nullptr;
-    if(!getter || strcmp(method_getTypeEncoding(getter),"@16@0:8"))return found;
-    id impl=((id(*)(id,SEL))objc_msgSend)(presentation,sel_registerName("menuBarImpl"));
-    Ivar views=impl?class_getInstanceVariable(object_getClass(impl),"_displayIDToRepresentationView"):nullptr;
-    NSDictionary *byDisplay=views?object_getIvar(impl,views):nil;
-    if(![byDisplay isKindOfClass:NSDictionary.class])return found;
-    for(id display in byDisplay){
-        id representation=byDisplay[display];
-        Ivar backing=class_getInstanceVariable(object_getClass(representation),"_backingViews");
-        NSArray *list=backing?object_getIvar(representation,backing):nil;
-        if([list isKindOfClass:NSArray.class])for(id view in list)if([view isKindOfClass:NSView.class])[found addObject:view];
-    }
-    return found;
-}
-void suppressNativeTitles(bool on){
-    // Supported AppKit builds retire the native windows at their producer.
-    // Keep the old hiding fallback only when that lifecycle is not admitted.
-    if(on && (nativeTitles::active || nativeTitles::start()))return;
-    if(!on)nativeTitles::restore();
-    if(!suppressedTitles)suppressedTitles=[NSHashTable weakObjectsHashTable];
-    if(on){for(NSView *view in nativeTitleViews())if(!view.hidden){view.hidden=YES;[suppressedTitles addObject:view];}}
-    else {for(NSView *view in suppressedTitles)view.hidden=NO;[suppressedTitles removeAllObjects];}
+void retireNativeTitles(bool on){
+    if(on){if(!nativeTitles::start())throw std::runtime_error("Native title producer retirement unavailable; integrated replacement cannot start.");}
+    else nativeTitles::restore();
 }
 // Read-only: AppKit's own menu-bar windows in this process (NSMenuBarReplicantWindow,
 // excluded from CGWindowList); class, number, frame, visible, content view class.
@@ -237,6 +210,13 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 - (NSRect)accessibilityFrame {
     MAK4_BAR_VIEW *owner=view;const Entry *entry=entryAt(owner,index);
     if(!entry || !owner.window)return NSZeroRect;
+    if(owner->remote){
+        NSRect frame=remoteSurface::placement(getpid(),owner.window.windowNumber);
+        if(NSIsEmptyRect(frame))return NSZeroRect;
+        owner->hostedFrame=frame;
+        NSRect rect=[owner convertRect:entry->rect toView:nil];
+        rect.origin.x+=frame.origin.x;rect.origin.y+=frame.origin.y;return rect;
+    }
     return [owner.window convertRectToScreen:[owner convertRect:entry->rect toView:nil]];
 }
 // AX requests must not wait for the menu's nested tracking loop, so the open is queued.
@@ -729,7 +709,7 @@ void flush(){
     for(NSPanel *panel in panels){fitMenuRegion(panel);[(MAK4_BAR_VIEW *)panel.contentView adopt:model];}
     if(rebuilt && integrated)publishMenus();
     if(rebuilt && NSApp.active)announce();
-    if(integrated)suppressNativeTitles(true); // a rebuilt menu bar may bring new views
+    if(integrated)retireNativeTitles(true); // a rebuilt menu bar may bring new views
 }
 // Apps that rebuild menus post one notification per item; collapse them into one pass.
 void scheduleRebuild(){
@@ -748,7 +728,7 @@ void visibility(bool active){
     // Resolve the destination Space's geometry/visibility before ordering a
     // previously hidden window in. Showing its previous desktop frame first
     // exposes the floating bar briefly during fullscreen activation.
-    if(integrated){applyReveal();if(active)suppressNativeTitles(true);}
+    if(integrated){applyReveal();if(active)retireNativeTitles(true);}
     for(NSPanel *panel in panels){
         if(active){[panel.contentView setNeedsDisplay:YES];if(!integrated && currentReveal()>0)[panel orderFrontRegardless];}
         else if(!integrated)[panel orderOut:nil];
@@ -843,7 +823,7 @@ void (^const retireBlock)(void)=^{restore();};
 void restore(bool keepPanelCache){
     if(installed)announce(true);
     workArea::reserve(0);
-    suppressNativeTitles(false);
+    retireNativeTitles(false);
     installed=false;integrated=false;revealState={};fronts.clear();
     if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
     releaseClock();
@@ -892,6 +872,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             if(![parsed isKindOfClass:NSDictionary.class]){*response="ERROR: missing or invalid bar.json.\n";return;}
             if(parsed[@"font"] && ![parsed[@"font"] isKindOfClass:NSString.class]){*response="ERROR: invalid font.\n";return;}
             if(auto error=menuSurface::validatePanel(parsed);!error.empty()){*response=error;return;}
+            if([parsed[@"integrated"] boolValue] && !nativeTitles::admitted(true)){*response="ERROR: native title producer retirement unavailable; integrated replacement not applied.\n";return;}
             // The Digital Clock is part of the replacement surface; KDE's own default is shown
             // unless the configuration switches it off.
             clockState.enabled=parsed[@"clock"]?[parsed[@"clock"] boolValue]:true;
@@ -900,7 +881,9 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
             if(live && live!=retireBlock)live();
             if(previous && previous!=&mak4_menubar_bar_call)previous("restore","");
-            restore(true);configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;
+            restore(true);
+            if([parsed[@"integrated"] boolValue] && !nativeTitles::start()){*response="ERROR: native title producer retirement unavailable; native titles left intact.\n";return;}
+            configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;
             integrated=[parsed[@"integrated"] boolValue];
             // Windows keep clear of the panel's thickness, as under a Plasma panel.
             if(integrated){auto panel=menuSurface::panelConfig(parsed);workArea::reserve(panel.location==kdePanel::Location::Top?panel.thickness:0);}
@@ -916,9 +899,9 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             observe(NSApplicationDidChangeScreenParametersNotification,^(NSNotification *){layout();});
             appearanceObservers=[NSMutableArray new];
             if(integrated){
-                suppressNativeTitles(true);
-                observe(NSApplicationDidChangeScreenParametersNotification,^(NSNotification *){suppressNativeTitles(true);});
-                id spaces=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){if(installed && integrated){suppressNativeTitles(true);visibility(NSApp.active);}}];
+                retireNativeTitles(true);
+                observe(NSApplicationDidChangeScreenParametersNotification,^(NSNotification *){retireNativeTitles(true);});
+                id spaces=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){if(installed && integrated){retireNativeTitles(true);visibility(NSApp.active);}}];
                 [appearanceObservers addObject:spaces];++observing;
                 id request=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-request" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
                     if(installed && integrated){publishedMenus=nil;publishMenus();if(NSApp.active)visibility(true);}
@@ -977,7 +960,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 ", wallSpace="+std::to_string(nativePresentation::fullscreenWallSpace(NSScreen.mainScreen))+
                 ", nativeTitlesRetired="+std::to_string(nativeTitles::active?1:0)+", nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+
                 ", retiredTitleWindows="+std::to_string(nativeTitles::retired)+", blockedTitleCreates="+std::to_string(nativeTitles::blocked)+
-                ", suppressedTitleViews="+std::to_string((long)suppressedTitles.count)+", fullScreen="+std::to_string(fullScreenApp()?1:0)+", reveal="+std::to_string(currentReveal())+".\n";
+                ", fullScreen="+std::to_string(fullScreenApp()?1:0)+", reveal="+std::to_string(currentReveal())+".\n";
         }else *response="ERROR: unknown menu preview command.\n";
     };
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);

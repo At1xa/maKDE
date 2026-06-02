@@ -14,7 +14,7 @@ printf '999999 org.mak4.finder-search-old\n' > "$DOCK_STATE/finder-search.loaded
 touch "$DOCK_STATE/dock-tile-old.dylib"
 tidy_state
 [[ ! -e "$DOCK_STATE/dock-tile.loaded" && ! -e "$DOCK_STATE/finder-preview.loaded" && ! -e "$DOCK_STATE/finder-search.loaded" && ! -e "$DOCK_STATE/dock-tile-old.dylib" ]]
-printf 'PASS: ready\n' > "$tmp/report"; feature_line example "$tmp/report" 0 | grep -q '^PASS'
+printf 'PASS: ready\n' > "$tmp/report"; feature_line example "$tmp/report" 0 | grep -qx '\[ OK \] example'
 printf 'PASS: partial\nERROR: failed\n' > "$tmp/report"
 if feature_line example "$tmp/report" 0 >/dev/null; then exit 1; fi
 : > "$tmp/report"
@@ -30,7 +30,7 @@ echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/non
   panel() { printf '%s\n' "$1" >"$panel_test_marker"; }
   elevate_once() { return 1; } # no administrator password: never a dialog in tests
   make() { return 1; }
-  if run_all off; then exit 1; fi
+  if run_all off >/dev/null; then exit 1; fi
   [[ $(cat "$panel_test_marker") == off ]]
 )
 echo 'PASS: aggregate off tears down the replacement before any legacy build.'
@@ -71,7 +71,7 @@ SH
 chmod +x "$tmp/aggregate"
 for panel_test_verb in on status off; do
   env MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_STATE="$tmp/aggregate-state" MAK4_TEST_TRACE="$tmp/aggregate.trace" "$tmp/aggregate" "$panel_test_verb" >"$tmp/aggregate-$panel_test_verb"
-  grep -q '^PASS  panel ' "$tmp/aggregate-$panel_test_verb"
+  grep -qx '\[ OK \] panel' "$tmp/aggregate-$panel_test_verb"
 done
 [[ $(cat "$tmp/aggregate.trace") == $'on\nstatus\noff' ]]
 [[ $(grep -c 'build/panel-items' "$tmp/aggregate.trace.builds") == 3 ]]

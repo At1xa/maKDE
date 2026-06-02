@@ -21,7 +21,6 @@ cache. Clock timers align with the next minute and are disabled when unused.
 Status source hosts keep layout active for gesture correctness; do not freeze an
 interactive host as a rendering optimization.
 
-Run `make test` for functional safeguards. Use tests/preview-benchmark.py and
-tests/buttons-benchmark.py for explicit benchmarks. Record the machine, scenario,
-sample count and output directory with a measurement. A short idle observation
-or synthetic click fixture does not establish whole-desktop performance.
+Run `make test` for functional safeguards. Record the machine, scenario and
+sample count with a measurement. A short idle observation or synthetic click
+fixture does not establish whole-desktop performance.

@@ -47,9 +47,9 @@ system data/action services may remain in use without retaining Apple's bar.
 
 | Owner / boundary | Current implementation | Remaining retirement work |
 |---|---|---|
-| AppKit application title windows | Producer retirement is active in all six loaded app runtimes; each reports zero native title windows and zero suppressed title views | Cover app launch/relaunch, menu/display changes and owners unavailable to injection; remove the title-hiding fallback |
+| AppKit application title windows | Producer retirement is active in all six loaded app runtimes; each reports zero native title windows; unsupported admission is rejected before applying replacement | Cover app launch/relaunch, menu/display changes and owners unavailable to injection |
 | AppKit menu publication and presentation | Menu models/tracking are reused; native presentation/reveal objects and publication machinery remain | Separate menu data/actions from native bar publication and presentation; prove remaining publication cannot recreate Apple outputs |
-| WindowServer menu-bar outputs | Six native `Menubar` outputs remain; mak4 owns separate composed output windows | Recover and implement durable producer shutdown plus teardown for every menu Space; maintain the panel's general WindowServer connection |
+| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain; mak4 owns separate composed output windows | Recover and implement durable producer shutdown plus teardown for every menu Space; maintain the panel's general WindowServer connection |
 | WindowServer height / work area | Native display metric is published; app runtimes also adjust `NSScreen.visibleFrame` | Verify height, window placement, drag limits, titlebar clearance and notifications without any native bar output; remove redundant client adjustments only after proof |
 | AppKit system-status registration / cloning | Nine original system slots remain; tray content is hosted separately | Replace registration, ordering, visibility, replication and recreation with a mak4 compatibility lifecycle; retire original windows and clones |
 | ControlCenter | Seven hosted entries, including an inert clock entry; replacement clock is drawn by the host | Retire native bar/clock producers while retaining required system state/actions and popup behavior |
@@ -67,7 +67,7 @@ Exact interfaces and source locations: [native menu ownership](research/MENU_BAR
 
 ## RETIREMENT ORDER
 
-1. [ ] Complete the dependency map: native title/publication producers, status
+1. [x] Map the current dependencies: native title/publication producers, status
    registration and wake/recreation paths, WindowServer output lifecycle, reveal,
    fade, height and restoration. Distinguish OS services from bar producers.
 2. [ ] Verify the shutdown design's premise with the smallest admitted-build
@@ -84,13 +84,14 @@ Exact interfaces and source locations: [native menu ownership](research/MENU_BAR
 5. [ ] Retire remaining app-side bar publication/rendering and the WindowServer
    bar producer. Remove existing outputs and prevent creation on new desktop,
    fullscreen, display, appearance and front-application changes.
-6. [ ] Remove the current title-view hiding fallback. Remove or isolate native
-   bar styling/suppression commands from the replacement path. Unsupported
-   admission must report incomplete replacement rather than silently hide UI.
-7. [ ] Verify shutdown and restoration together: no native outputs/slots/clones,
+6. [x] Require admitted title-producer retirement; reject unsupported integrated
+   replacement before changing the active runtime. No title-view hiding fallback.
+7. [ ] Remove or isolate native bar styling/suppression commands from the
+   replacement path; they remain outside the retirement contract.
+8. [ ] Verify shutdown and restoration together: no native outputs/slots/clones,
    no native producer recreation, preserved system settings and item order,
    new app/owner support, crash/restart recovery and exact `mak4 off` restoration.
-8. [ ] Recheck installed performance: interactions at most 50 ms; on/off target
+9. [ ] Recheck installed performance: interactions at most 50 ms; on/off target
    under one second, with password-entry time reported separately. Cached layout
    timing is not complete animation or interaction timing.
 

@@ -26,7 +26,7 @@ to mak4. Empty, hidden, offscreen or transparent native windows are not retireme
 | Source | Connection to Apple / WindowServer | Required boundary |
 |---|---|---|
 | `native-title-owner.hpp` | Replaces `NSMenuBarDisplayWindow._ensureReplicantWindows`; calls `_removeAllReplicants`; restores through display/layout methods | Keep validated producer retirement and exact rebuild; extend coverage to new owners and configuration changes |
-| `bar.mm::suppressNativeTitles` | Falls back to setting native title views hidden if producer admission fails | Remove suppression fallback; unsupported retirement must be explicit |
+| `bar.mm::retireNativeTitles` | Requires admitted producer retirement; unsupported integrated setup returns an error before changing the active runtime | Preserve rejection and exact restoration; no title-view suppression path |
 | `bar.mm` menu model and tracking | Reads `NSMenu`/`NSMenuItem`; uses native popup tracking, menu presentation and scoped input hooks | Preserve data/actions/shortcuts; identify presentation/publication paths that still require native bar objects |
 | `panel-host.mm::MAK4AXMenuView` | Queries the uninjected app's native AX menu bar and invokes AX actions | Establish a model/action adapter independent of native rendered bars for owners not covered by title retirement |
 | `native-presentation.hpp` | Reads menu height, managed Spaces, front-bar visibility and per-Space native reveal; uses AppKit menu/fullscreen presentation objects | Keep general Space/display queries; replace bar-specific visibility/reveal inputs before shutdown |
@@ -45,11 +45,11 @@ to mak4. Empty, hidden, offscreen or transparent native windows are not retireme
 
 ## OBSERVED OWNERSHIP
 
-The current installed census finds six native WindowServer `Menubar` windows and
+The current installed census finds seven native WindowServer `Menubar` windows and
 nine original system slots: eight belonging to ControlCenter and one to
 TextInputMenuAgent. The display metric reports the configured 48 pt thickness.
 All six loaded app-menu runtimes report `nativeTitlesRetired=1`,
-`nativeTitleWindows=0` and `suppressedTitleViews=0`.
+`nativeTitleWindows=0`.
 
 ControlCenter reports seven hosted entries, including one inert clock entry;
 TextInputMenuAgent reports one. SystemUIServer is running but has no responding
@@ -86,6 +86,22 @@ A producer gate alone does not retire existing outputs. Destroying existing
 outputs alone does not prevent recreation. Recover both contracts, including
 consumers that assume a native output exists, before choosing a shutdown hook.
 Do not infer safe teardown or null-output handling from decompiler names.
+
+## STATUS LIFECYCLE PROBE
+
+`make probe-status-lifecycle` creates and removes an item in its own prohibited-
+activation process. It admits AppKit UUID, selector encoding and SHA-256 of the
+first 16 instruction bytes for `_uninstall` and `_wakeStatusItem`. Results are
+written to ignored `research/local/status-lifecycle/result.json`.
+
+On the admitted build, `_uninstall` clears `_cgsItem`; the retained button and
+its action remain usable without restoring registration. The button getter and
+public visibility toggle do not restore registration in this fixture.
+`_wakeStatusItem` does restore it. The original native window remains in the
+WindowServer census after `_uninstall`, although no longer visible. Thus that
+call alone does not retire native production or the original window. The probe
+uses no autosave name and does not establish saved-order/settings preservation.
+A generic compatibility lifecycle and native-window teardown still need proof.
 
 ## IMPLEMENTATION GATES
 
