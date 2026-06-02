@@ -56,6 +56,56 @@ int main(int argc,char **argv){@autoreleasepool{
   uint64_t desktopSpace=nativePresentation::space();
   NSString *root=@(argv[1]);
   host=[[MAK4PanelHost alloc] initWithRoot:root configuration:panelConfiguration(root)];host.coordinatesStatus=NO;[host start];pump(.4);
+  [host measure];
+  NSArray *hostWindows=[host valueForKey:@"windows"];
+  MAK4PanelPreview *layoutView=[host viewIn:hostWindows.firstObject];
+  layoutView.trayChanged();
+  check(![[host valueForKey:@"coverageDirty"] boolValue],"Applet layout changes do not invalidate the window-coverage snapshot during animation");
+  unsigned long snapshots=[[host valueForKey:@"snapshots"] unsignedLongValue];
+  double worstLayout=0;
+  for(int i=0;i<12;++i){double start=CACurrentMediaTime();[host measure];worstLayout=std::max(worstLayout,CACurrentMediaTime()-start);}
+  printf("Cached host layout maximum: %.2f ms\n",worstLayout*1000);
+  check([[host valueForKey:@"snapshots"] unsignedLongValue]==snapshots,"Repeated animation layout reuses window coverage");
+  pid_t fixtureOwner=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+  NSMutableArray *menuFixtures=[NSMutableArray new];
+  for(NSPanel *output in hostWindows){auto target=menuSpaces::target(output);
+   [menuFixtures addObject:@{@"target":@(target.key().c_str()),@"window":@123,@"context":@0,@"width":@1440,@"height":@48,@"inset":@6}];
+  }
+  [host remoteChanged:remoteSurface::encode(@{@"pid":@(fixtureOwner),@"end":@200,@"surfaces":menuFixtures}) kind:@"menu"];
+  host.coordinatesStatus=YES;
+  [host statusChanged:[NSString stringWithFormat:@"%d 32",getpid()]];
+  [host remoteChanged:remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[@{@"window":@124,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48}]}) kind:@"tray"];
+  [host measure];
+  snapshots=[[host valueForKey:@"snapshots"] unsignedLongValue];
+  double worstComposition=0;bool unified=true,anchors=true;
+  NSMutableArray *envelopes=[NSMutableArray new];for(NSPanel *output in hostWindows)[envelopes addObject:[NSValue valueWithRect:output.frame]];
+  for(int gap: {8,6,3,0,2,5,8}){
+   menuSurface::floatingness=gap/8.0;double start=CACurrentMediaTime();[host layoutPanels];
+   worstComposition=std::max(worstComposition,CACurrentMediaTime()-start);
+   NSUInteger outputIndex=0;
+   for(NSPanel *output in hostWindows){
+    unified &= NSEqualRects(output.frame,[envelopes[outputIndex++] rectValue]);
+    NSView *body=[host compositionIn:output];MAK4PanelPreview *content=[host viewIn:output];
+    unified &= content.superview==body && [host fallbackIn:output].superview==body && NSEqualRects(content.frame,body.bounds);
+    for(NSView *child in body.subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
+     MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
+     unified &= remote.superview==body && NSMinY(remote.frame)==0;
+     if(remote.limitsHitRegion)unified &= [remote hitTest:NSMakePoint(NSMinX(remote.frame)+250,24)]==nil;
+     if(menuSpaces::current(menuSpaces::target(output))){
+      NSRect screen=[output convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
+      anchors &= NSEqualRects(NSRectFromString([host placement:@{@"pid":@(remote.owner),@"window":@(remote.sourceWindow)}]),screen);
+     }
+    }
+   }
+  }
+  printf("Complete composition geometry maximum: %.2f ms\n",worstComposition*1000);
+  check(unified,"Tasks, clock, global menu and tray share one body coordinate system throughout docking and undocking");
+  check(anchors,"Popup geometry comes from the composed panel throughout docking and undocking");
+  check([[host valueForKey:@"snapshots"] unsignedLongValue]==snapshots,"Whole-panel animation performs no window-coverage queries");
+  host.coordinatesStatus=NO;
+  [host statusChanged:[NSString stringWithFormat:@"%d -1",getpid()]];
+  [host remoteChanged:remoteSurface::encode(@{@"pid":@(fixtureOwner),@"end":@-1,@"surfaces":@[]}) kind:@"menu"];
+  [host measure];
   NSWindow *unrelated=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,100,100) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
   unrelated.releasedWhenClosed=NO;unrelated.level=NSStatusWindowLevel+1;
   NSWindowCollectionBehavior behavior=unrelated.collectionBehavior;

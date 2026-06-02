@@ -105,10 +105,13 @@ void build(double unixTime=NAN){
     this->separator=content.separator;
     this->lastMinute=floor((now+kCFAbsoluteTimeIntervalSince1970)/60.0);
 }
+CGRect contentFrame(CGRect bounds,double end=0) const {
+    return CGRectMake(bounds.size.width-end-content.width,contentBottom,content.width,contentHeight);
+}
 void draw(CGContextRef context,CGRect bounds,CGRect dirty,double end=0){
     if(!this->enabled || (!this->time && !this->date) || this->content.width<=0)return;
     double width=this->content.width,y=this->contentBottom,blockHeight=this->content.height;
-    CGRect block=CGRectMake(bounds.size.width-end-width,y,width,blockHeight);
+    CGRect block=contentFrame(bounds,end);block.size.height=blockHeight;
     if(!CGRectIntersectsRect(block,dirty))return;
     CGAffineTransform previousText=CGContextGetTextMatrix(context);
     CGContextSaveGState(context);CGContextSetAlpha(context,1);

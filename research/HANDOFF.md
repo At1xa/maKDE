@@ -6,7 +6,48 @@ Branch `menubar-replacement`. Current architecture is in research/NOTES.md.
 Always: `make test AUTO_INSTALL=0`, then `make install`, then `git commit` (user asked for commits).
 User runs the installed `mak4`, never `./mak4`.
 
+### Nov 1 — whole-panel composition refactor
+- User requires one monolithic panel: tasks, background, menu, tray and clock must
+  share geometry and animation. Per-owner animation placement was removed.
+- Each per-Space native window now has a fixed envelope for all nine KDE floating
+  poses. One body-local composition holds tasks/clock and remote menu/tray views.
+  `layoutPanels` applies artwork and body geometry in one disabled-actions transaction.
+  `animatePanel` only uses cached data; no topology/coverage queries or owner IPC.
+  Its next tick is scheduled before the graphics commit, avoiding an extra delay
+  after each frame. General measurement handles owner/lifecycle changes separately.
+- Menu sources no longer consume menu-layout notifications or overwrite their
+  interaction anchor from an independently computed screen frame. Tray producers
+  receive dimensions and lifecycle in local coordinates. Forwarded input carries
+  composed screen geometry; host endpoint message 5 supplies popup anchors on demand.
+  Existing forwarded events already carry the anchor, avoiding an extra round trip.
+- Clock text has a small cached backing under the shared body. The tasks/clock
+  container no longer reallocates a full-width text bitmap on every gap change.
+  Menu hit regions exclude transparent source padding so tray/task input passes through.
+- Artwork cache grew from 8 to 64 bounded entries: nine poses require 27 images
+  (translucent, opaque, mask) per display size/scale. `Background::prepare` warms
+  them at setup. Cache-retention and eviction tests cover the new working set.
+- Tests exercise whole-composition geometry and popup anchors in both directions,
+  fixed native envelopes, and absence of coverage invalidation on animation.
+  `MAK4_PROFILE_PANEL=1` logs background/content/remote/drawing/commit durations;
+  status reports live animationFrames and maximum complete-frame duration.
+  Earlier sub-millisecond cached-layout measurements were not full animation cost:
+  profiling showed graphics commits dominate changed poses (roughly 7–20 ms here).
+- Final `make test AUTO_INSTALL=0`, `make test-panel-host AUTO_INSTALL=0`, installation
+  and installed `mak4 panel on` passed. Live status after reload: 9 animation updates,
+  maximum complete animation frame 14.126 ms, six hosted tray layers and selected menu.
+  The complete composition pose test measured 18.79 ms maximum including commits.
+  Visual acceptance of the new composition remains with the user.
+
 ### Oct 31 continuation — docking animation
+- Follow-up: user reported lag and a displaced clock. Clock contentBottom was updated only
+  when contentHeight changed; animated gaps preserve height. It now updates every layout,
+  with drawing and accessibility sharing Renderer::contentFrame. Preview tests cover eight
+  padding positions in both directions with constant body/content height.
+- Removed coverage invalidation from tray layout callbacks and menu/tray surface/width
+  announcements. Background geometry updates reuse the host's cached coverage rather than
+  calling applyAppearance's querying overload. Desktop animation no longer performs native
+  fullscreen/reveal/active-Space queries per output. Host test verifies layout does not
+  invalidate coverage; twelve cached layouts measured a maximum of 0.85 ms in this run.
 - User confirmed fading is fixed. Preserved the unfinished Stationary-only Space binding,
   parent-Space fade registration, endpoint ownership guard and overview geometry tests.
 - Implemented 200 ms floatingness animation, InCubic docking / OutCubic floating, restarting

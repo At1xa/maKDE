@@ -222,6 +222,18 @@ struct Background {
     std::vector<menuSpaces::Target> spaceTargets;
     bool embedded=false;
     std::vector<NSRect> baseFrames;
+    void prepare(NSDictionary *config){
+        if(!assets(config))return;
+        NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
+        for(NSScreen *screen in NSScreen.screens)for(int gap=0;gap<=kdePanel::floatingGap;++gap){
+            pose[@"floatingness"]=@(double(gap)/kdePanel::floatingGap);
+            auto s=surface(pose,screen.frame,fixedMargins(config));std::string error;
+            CGImageRef frame=image(pose,s,screen.backingScaleFactor,error);
+            CGImageRef opaque=opaqueImage(pose,s,screen.backingScaleFactor,error);
+            CGImageRef mask=menuPanel::mask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),screen.backingScaleFactor,error);
+            if(frame)CGImageRelease(frame);if(opaque)CGImageRelease(opaque);if(mask)CGImageRelease(mask);
+        }
+    }
     NSView *content(NSPanel *panel) const {
         if(!embedded)return panel.contentView;
         for(NSView *view in panel.contentView.subviews)
@@ -230,7 +242,7 @@ struct Background {
     }
     // Layers of one window: [8 shadow tiles, frame, opaque frame].
     enum {ShadowLayers=8};
-    void update(NSDictionary *config,NSIndexSet *visibleScreens=nil,NSInteger level=backgroundLevel,const std::vector<menuSpaces::Target> *targets=nullptr,NSArray<NSPanel *> *hosts=nil){
+    void update(NSDictionary *config,NSIndexSet *visibleScreens=nil,NSInteger level=backgroundLevel,const std::vector<menuSpaces::Target> *targets=nullptr,NSArray<NSPanel *> *hosts=nil,bool updateAppearance=true){
         if(embedded!=(hosts!=nil)){clear();embedded=hosts!=nil;}
         NSArray<NSScreen *> *screens=NSScreen.screens;
         if(hosts){
@@ -270,8 +282,25 @@ struct Background {
             const kdePanel::Insets p=shadow.padding;
             // The window grows by the shadow padding; Plasma's y-down rectangles map into it.
             NSRect frame=NSMakeRect(NSMinX(s.window)-p.left,NSMinY(s.window)-p.bottom,NSWidth(s.window)+p.left+p.right,NSHeight(s.window)+p.top+p.bottom);
+            // Embedded panels keep one native window envelope for the entire
+            // floating transition. Only its composed contents change geometry.
+            if(embedded && [config[@"floating"] boolValue] && !(*targets)[i].fullscreen){
+                NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
+                for(int gap=0;gap<=kdePanel::floatingGap;++gap){
+                    pose[@"floatingness"]=@(double(gap)/kdePanel::floatingGap);
+                    Surface candidate=surface(pose,screen.frame,fixedMargins(config));
+                    kdePanel::Insets padding{};
+                    if(haveShadow){
+                        kdePanel::Size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};
+                        padding=kdePanel::shadow(candidate.geometry,sizes,{tiles.hints[0],tiles.hints[1],tiles.hints[2],tiles.hints[3]}).padding;
+                    }
+                    NSRect extent=NSMakeRect(NSMinX(candidate.window)-padding.left,NSMinY(candidate.window)-padding.bottom,
+                        NSWidth(candidate.window)+padding.left+padding.right,NSHeight(candidate.window)+padding.top+padding.bottom);
+                    frame=NSUnionRect(frame,extent);
+                }
+            }
             baseFrames.push_back(frame);
-            auto local=[&](double x,double y,double w,double h){return NSMakeRect(x+p.left,NSHeight(frame)-(y+p.top)-h,w,h);};
+            auto local=[&](double x,double y,double w,double h){return NSMakeRect(NSMinX(s.window)-NSMinX(frame)+x,NSMaxY(s.window)-NSMinY(frame)-y-h,w,h);};
             if(i==windows.count || (id)windows[i]==NSNull.null || !content(windows[i])){
                 NSPanel *panel=embedded?windows[i]:[[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
                 if(!embedded){
@@ -355,7 +384,7 @@ struct Background {
             // AppKit builds the effect view's backdrop when its window displays; swap the filters then.
             if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,strength,adjust);
         }
-        applyAppearance(config);
+        if(updateAppearance)applyAppearance(config);
     }
     // panelOpacity for every display: Panel.qml's target from the opacity setting, the floating
     // flag and whether a window covers the panel. Putting panelCovered in the config pins the

@@ -12,6 +12,19 @@ inline id decode(NSString *text) {
     if(![text isKindOfClass:NSString.class])return nil;
     return [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
 }
+inline NSRect placement(pid_t pid,NSInteger window) {
+    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
+    if(!host)return NSZeroRect;
+    NSData *data=[encode(@{@"pid":@(pid),@"window":@(window)}) dataUsingEncoding:NSUTF8StringEncoding];
+    CFDataRef reply=nullptr;
+    SInt32 result=CFMessagePortSendRequest(host,5,(__bridge CFDataRef)data,.01,.02,kCFRunLoopDefaultMode,&reply);
+    CFRelease(host);
+    NSRect frame=NSZeroRect;
+    if(result==kCFMessagePortSuccess && reply)
+        frame=NSRectFromString([[NSString alloc] initWithData:(__bridge NSData *)reply encoding:NSUTF8StringEncoding]);
+    if(reply)CFRelease(reply);
+    return frame;
+}
 inline void publish(NSString *kind,NSString *message) {
     CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
     if(host){

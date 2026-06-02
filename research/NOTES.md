@@ -35,6 +35,18 @@ handled by native-title-owner.hpp. Integrated menu sources stay offscreen and
 force AppKit occlusion visibility so their hosted layers keep updating. The
 panel host chooses the menu for each Space locally from its front-app map.
 
+The host is the sole geometry and animation owner. Every output has a fixed
+native envelope and one body-local composition containing tasks, clock, menu
+and tray. One disabled-actions transaction updates artwork and the body; the
+animation path uses cached surfaces and never sends owner layout messages,
+queries window coverage or rebuilds Space topology. Producers retain constant
+local geometry. Input carries the composed screen frame; popup code can ask
+host endpoint message 5 for that same frame. Menu sources do not accept animated
+placement notifications. Tray messages carry dimensions and lifecycle only.
+The nine rounded Oxygen poses are prepared at setup and retained in the bounded
+artwork cache. The clock has a small text backing under the shared body, rather
+than forcing a full-width bitmap to resize on every animation step.
+
 status.mm moves native status roots into offscreen source panels. Standard buttons
 retain actions; custom views retain their native class. Distributed layout
 messages carry destination Space and overview state. Integrated mode publishes

@@ -153,6 +153,21 @@ int main(){@autoreleasepool{try{
     NSView *artwork=background.content(host);
     NSArray *layers=artwork.subviews.lastObject.layer.sublayers;
     embeddedConfig[@"integrated"]=@YES;embeddedConfig[@"floating"]=@YES;
+    background.prepare(embeddedConfig);
+    CGImageRef prepared[9]{};
+    for(int gap=0;gap<=8;++gap){
+        menuSurface::floatingness=gap/8.0;
+        auto pose=menuSurface::surface(embeddedConfig,targets[0].screen,false);std::string error;
+        prepared[gap]=menuSurface::image(embeddedConfig,pose,targets[0].screen.backingScaleFactor,error);
+    }
+    background.prepare(embeddedConfig);
+    for(int gap=0;gap<=8;++gap){
+        menuSurface::floatingness=gap/8.0;
+        auto pose=menuSurface::surface(embeddedConfig,targets[0].screen,false);std::string error;
+        CGImageRef cached=menuSurface::image(embeddedConfig,pose,targets[0].screen.backingScaleFactor,error);
+        require(cached==prepared[gap],"animation artwork cache evicted a prepared pose");
+        if(cached)CGImageRelease(cached);if(prepared[gap])CGImageRelease(prepared[gap]);
+    }
     for(int gap=8;gap>=0;--gap){
         menuSurface::floatingness=gap/8.0;
         background.update(embeddedConfig,nil,NSStatusWindowLevel,&targets,@[host]);

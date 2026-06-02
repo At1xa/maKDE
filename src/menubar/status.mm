@@ -334,6 +334,7 @@ bool present(MAK4_STATUS_ENTRY *entry){
     NSMenu *menu=entry->item.menu;
     NSButton *button=entry->button;NSWindow *host=entry->host;
     if(!menu || !host)return false;
+    if(panelMode && NSApp.currentEvent.window!=host){NSRect frame=remoteSurface::placement(getpid(),host.windowNumber);if(!NSIsEmptyRect(frame))entry->panelSlot=frame;}
     [menu update];
     NSRect rect=[host convertRectToScreen:[button convertRect:button.bounds toView:nil]];
     NSRect bar=host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
@@ -526,6 +527,7 @@ struct {
 } moduleHook;
 NSPoint boundModule(NSWindow *window,NSPoint point){
     MAK4_STATUS_ENTRY *remote=pressedEntry ?: [modules objectForKey:window];
+    if(panelMode && remote && NSApp.currentEvent.window!=remote->host){NSRect frame=remoteSurface::placement(getpid(),remote->host.windowNumber);if(!NSIsEmptyRect(frame))remote->panelSlot=frame;}
     if(panelMode && remote && point.y>=NSMinY(remote->host.frame)-8 && point.y<=NSMaxY(remote->host.frame)){
         point.x+=remote->panelSlot.origin.x-remote->host.frame.origin.x;
         point.y+=remote->panelSlot.origin.y-remote->host.frame.origin.y;

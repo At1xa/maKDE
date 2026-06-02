@@ -408,6 +408,7 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 }
 - (void)track:(NSInteger)index {
     // Hold the model and anchor locally: opening a dynamic menu can rebuild entries.
+    if(remote && NSApp.currentEvent.window!=self.window){NSRect frame=remoteSurface::placement(getpid(),self.window.windowNumber);if(!NSIsEmptyRect(frame))hostedFrame=frame;}
     Model model=entries;const Entry *entry=entryAt(self,index);
     if(!entry || !self.window)return;
     NSMenuItem *item=entry->item;NSRect rect=entry->rect;
@@ -473,7 +474,7 @@ void publishMenus(bool retiring=false){
         remoteSurface::publish(@"menu",message);}
 }
 bool overviewActive;
-std::map<uint32_t,CGFloat> menuOffsets;
+
 // The front app of each Space (target key -> pid), from the panel host (panel-host.mm recordFront).
 std::map<std::string,pid_t> fronts;
 double currentReveal();
@@ -691,12 +692,10 @@ void applyReveal(){
         bool activeSpace=!integrated || menuSpaces::current(target,topology);
         double reveal=integrated?(target.fullscreen?(activeSpace?amount:0):1):amount;
         auto surface=menuSurface::surface(configuration,screen,target.fullscreen);
-        uint32_t display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-        auto offset=menuOffsets.find(display);bool placed=!integrated || offset!=menuOffsets.end();
-        NSRect frame=panel.frame;frame.origin.x=NSMinX(surface.frame)+(integrated && placed?offset->second:0);frame.origin.y=NSMinY(surface.frame)+menuReveal::travel(reveal,surface.thickness);
+        NSRect frame=panel.frame;frame.origin.x=NSMinX(surface.frame);frame.origin.y=NSMinY(surface.frame)+menuReveal::travel(reveal,surface.thickness);
         if(integrated){
             MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
-            view->remote=YES;view->hostedFrame=frame;
+            view->remote=YES;
             frame.origin=NSMakePoint(-30000-(CGFloat)sourceIndex++*1000,-30000);
             if(!NSEqualRects(frame,panel.frame))[panel setFrame:frame display:NO];
             panel.alphaValue=1;remoteSurface::context(panel);continue;
@@ -710,7 +709,7 @@ void applyReveal(){
         // there when the Space slides in and nothing appears after the switch.
         auto front=fronts.find(target.key());
         bool owned=activeSpace?NSApp.active:(front!=fronts.end() && front->second==getpid());
-        if(placed && !overviewActive && owned && reveal>0){if(!panel.visible)[panel orderFrontRegardless];}
+        if(!overviewActive && owned && reveal>0){if(!panel.visible)[panel orderFrontRegardless];}
         else if(integrated && panel.visible)[panel orderOut:nil];
     }
     if(integrated)publishMenus();
@@ -858,7 +857,7 @@ void restore(bool keepPanelCache){
     observing-=appearanceObservers.count;appearanceObservers=nil;
     for(NSPanel *panel in panels)dispose(panel);
     background.clear();
-    panels=nil;spaceWindowKey.clear();configuration=nil;model.reset();font=nil;foreground=nil;menuOffsets.clear();overviewActive=false;
+    panels=nil;spaceWindowKey.clear();configuration=nil;model.reset();font=nil;foreground=nil;overviewActive=false;
     if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -925,25 +924,6 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                     if(installed && integrated){publishedMenus=nil;publishMenus();if(NSApp.active)visibility(true);}
                 }];
                 [appearanceObservers addObject:request];++observing;
-                id placement=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-layout" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-                    if(!installed || !integrated || ![note.object isKindOfClass:NSString.class])return;
-                    NSArray<NSString *> *parts=[note.object componentsSeparatedByString:@" "];
-                    if(parts.count<3 || parts.count>6 || parts[0].intValue!=getpid())return;
-                    double offset=parts[2].doubleValue;
-                    if(!std::isfinite(offset) || offset<0)return;
-                    uint32_t display=parts[1].intValue;
-                    bool overview=parts.count>=4?parts[3].boolValue:overviewActive;
-                    // The host's docked state (Plasma's touching window) picks the attached layout here too.
-                    bool docked=parts.count>=5?parts[4].boolValue:menuSurface::docked;
-                    double floatingness=parts.count==6?parts[5].doubleValue:(docked?0:1);
-                    if(!std::isfinite(floatingness) || floatingness<0 || floatingness>1)return;
-                    if(menuOffsets.count(display) && menuOffsets[display]==offset && overview==overviewActive && docked==menuSurface::docked && floatingness==menuSurface::floatingness)return;
-                    menuSurface::docked=docked;
-                    menuSurface::floatingness=floatingness;
-                    overviewActive=overview;
-                    menuOffsets[display]=offset;applyReveal();
-                }];
-                [appearanceObservers addObject:placement];++observing;
                 id frontsObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.fronts" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
                     if(!installed || !integrated || ![note.object isKindOfClass:NSString.class])return;
                     std::map<std::string,pid_t> next;

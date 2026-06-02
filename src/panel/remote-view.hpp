@@ -6,8 +6,16 @@
 @property(nonatomic) NSInteger sourceWindow;
 @property(nonatomic) uint32_t contextId;
 @property(nonatomic,copy) NSString *runtime;
+@property(nonatomic) NSRect hitRegion;
+@property(nonatomic) BOOL limitsHitRegion;
 @end
 @implementation MAK4RemoteSurfaceView
+- (NSView *)hitTest:(NSPoint)point {
+    if(self.hidden)return nil;
+    NSPoint local=[self convertPoint:point fromView:self.superview];
+    NSRect region=self.limitsHitRegion?self.hitRegion:self.bounds;
+    return NSPointInRect(local,region)?self:nil;
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
 - (void)setContextId:(uint32_t)value {
     if(_contextId==value)return;_contextId=value;

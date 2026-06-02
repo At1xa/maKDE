@@ -200,7 +200,7 @@ int main() { if (geometry::run()) return 1; return runCli("panel-test", [] {
   need(d == a, "Unknown border bits must not split the cache");
   CGImageRelease(b); CGImageRelease(c); CGImageRelease(d); CGImageRelease(e);
   // Eviction keeps caller retains valid.
-  for (double w : {401., 402., 403., 404., 405., 406., 407., 408.}) CGImageRelease(panel(dir, "top", false, w, 24, 2));
+  for (int w=401;w<=464;++w) CGImageRelease(panel(dir, "top", false, w, 24, 2));
   auto f = panel(dir, "top", false, 400, 24, 2);
   need(f != a && is(at(a, 2, 1, 23), Edge), "Evicted image must re-render while the held one stays intact");
   // clear() releases the cache but not callers' images.

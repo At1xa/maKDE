@@ -68,6 +68,15 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check(NSHeight(view.tasksFrame)==56 && NSMinY(view.tasksFrame)==8 && taskIcon.size.width==48,
        "Floating 56 pt body keeps 8 pt gaps and paints 48 pt application icons");
  NSSize floatingRequired=view.intrinsicContentSize;
+ for(int gap: {8,7,4,1,0,2,6,8}){
+  view.surfaceConfiguration=@{@"floating":@YES,@"floatingness":@(gap/8.0)};
+  [window setContentSize:NSMakeSize(800,56+2*gap)];[view layoutSubtreeIfNeeded];
+  NSRect clockFrame=[window convertRectFromScreen:[view.accessibilityChildren[1] accessibilityFrame]];
+  auto config=menuSurface::panelConfig(view.surfaceConfiguration);config.thickness=56;
+  auto geometry=kdePanel::layout(config,{0,0,800,900},0,{6,6,6,6});
+  check(NSMinY(clockFrame)==geometry.content.bottom && NSHeight(clockFrame)==56-12 && NSHeight(view.tasksFrame)==56,
+        "Clock drawing and accessibility follow animated padding at constant content height in both directions");
+ }
  [window setContentSize:NSMakeSize(floatingRequired.width-8,72)];[view layoutSubtreeIfNeeded];
  taskIcon=[[view.taskApplet.taskButtons.firstObject valueForKey:@"iconRect"] rectValue];
  check(view.contentFits && !view.taskApplet.hidden && taskIcon.size.width==48,

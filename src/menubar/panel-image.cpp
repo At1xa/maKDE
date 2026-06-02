@@ -8,7 +8,9 @@ extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
 namespace menuPanel {
 namespace {
-constexpr size_t imageLimit = 8, assetLimit = 4;
+// Nine rounded floating poses, each with translucent/opaque artwork and a mask,
+// at two display sizes/scales. Eight entries evicted poses during every transition.
+constexpr size_t imageLimit = 64, assetLimit = 4;
 using Key = std::tuple<std::string, std::string, unsigned, double, double, double, bool>; // ..., mask
 struct Entry { Key key; CGImageRef image; };
 std::mutex lock;

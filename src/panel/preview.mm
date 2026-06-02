@@ -8,6 +8,16 @@
 #include "../dock/frame.hpp"
 #include <csignal>
 
+@interface MAK4PanelClockView : NSView {
+@public panelClock::Renderer *renderer;
+}
+@end
+@implementation MAK4PanelClockView
+- (NSView *)hitTest:(NSPoint)point{(void)point;return nil;}
+- (BOOL)isAccessibilityElement{return NO;}
+- (void)drawRect:(NSRect)dirty{if(renderer)renderer->draw(NSGraphicsContext.currentContext.CGContext,self.bounds,dirty);}
+@end
+
 @implementation MAK4PanelPreview {
  MAK4DockItems *_model;
  MAK4TaskApplet *_tasks;
@@ -15,6 +25,7 @@
  NSString *_defaultPanelAssets,*_defaultTaskAssets;
  kdePanel::Insets _margins;
  panelClock::Renderer _clock;
+ MAK4PanelClockView *_clockView;
  NSImage *_background;
  NSString *_lastImageError;
  NSSize _backgroundSize;
@@ -44,6 +55,7 @@
   clock.accessibilityLabel=@"Clock";clock.accessibilityParent=self;
   _clockElement=clock;
   _clock.enabled=true;_clock.setFont((__bridge CTFontRef)[NSFont menuBarFontOfSize:14]);_clock.setForeground(NSColor.whiteColor.CGColor);
+  _clockView=[MAK4PanelClockView new];_clockView->renderer=&_clock;_clockView.wantsLayer=YES;[self addSubview:_clockView];
   _drawsChrome=YES;_drawsBackground=YES;
   self.accessibilityRole=NSAccessibilityGroupRole;self.accessibilityLabel=@"Oxygen panel preview";
  }
@@ -92,7 +104,9 @@
  config.thickness=(int)std::lround(height)-(config.floating?2*int(std::round(kdePanel::floatingGap*config.floatingness)):0);
  auto geometry=kdePanel::layout(config,{0,0,(int)std::lround(width),std::max(900,(int)height*2)},0,_margins);
  double contentHeight=height-geometry.content.top-geometry.content.bottom;
- if(_clock.contentHeight!=contentHeight){_clock.contentHeight=contentHeight;_clock.contentBottom=geometry.content.bottom;_clock.build();}
+ if(_clock.contentBottom!=geometry.content.bottom)_clockView.needsDisplay=YES;
+ _clock.contentBottom=geometry.content.bottom;
+ if(_clock.contentHeight!=contentHeight){_clock.contentHeight=contentHeight;_clock.build();_clockView.needsDisplay=YES;}
  // Task Manager declares Plasmoid.CanFillArea (main.qml:51): containment
  // getMargins() returns zero across the panel for this applet. Its task frame
  // and mouse targets reach both panel edges, including Oxygen's bottom glow.
@@ -108,7 +122,7 @@
 }
 - (void)layout {
  [super layout];double width=NSWidth(self.bounds),height=NSHeight(self.bounds);if(width<=0 || height<20)return;
- auto geometry=[self updateMetrics];double contentHeight=_clock.contentHeight;
+ auto geometry=[self updateMetrics];
  double available=width-geometry.content.left-geometry.content.right;
  auto requested=[self widths:geometry];
  auto slots=panelRow::layout(available,requested);
@@ -134,7 +148,10 @@
  CGFloat trayRight=width-geometry.content.right-(_clockFits?_clock.content.width+4:0);
  if(trayRight!=_trayRight){_trayRight=trayRight;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
  _clockElement.accessibilityValue=[NSString stringWithFormat:@"%@ %@",(__bridge NSString *)_clock.dateText ?: @"",(__bridge NSString *)_clock.timeText ?: @""];
- _clockElement.accessibilityFrameInParentSpace=NSMakeRect(width-_clockEnd-_clock.content.width,geometry.content.bottom,_clock.content.width,contentHeight);
+ _clockElement.accessibilityFrameInParentSpace=_clock.contentFrame(self.bounds,_clockEnd);
+ NSRect clockFrame=NSMakeRect(width-_clockEnd-_clock.content.width,0,_clock.content.width,height);
+ if(!NSEqualRects(_clockView.frame,clockFrame))_clockView.frame=clockFrame;
+ _clockView.hidden=!_clockFits;
  CGFloat scale=self.renderingScale ?: self.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
  if(scale!=1 && scale!=2)scale=2;
  if(_drawsBackground && (!_background || !NSEqualSizes(_backgroundSize,self.bounds.size) || _backgroundScale!=scale)){
@@ -142,7 +159,7 @@
   if(!image){
    NSString *message=[NSString stringWithUTF8String:error.c_str()];
    if(![_lastImageError isEqual:message])fprintf(stderr,"Panel artwork: %s\n",error.c_str());
-   _lastImageError=message;_background=nil;_tasks.hidden=YES;_contentFits=NO;_clockFits=NO;self.accessibilityChildren=@[];self.needsDisplay=YES;return;
+   _lastImageError=message;_background=nil;_tasks.hidden=YES;_contentFits=NO;_clockFits=NO;_clockView.hidden=YES;self.accessibilityChildren=@[];self.needsDisplay=YES;return;
   }
   _lastImageError=nil;
   _background=[[NSImage alloc] initWithCGImage:image size:_backgroundRect.size];CGImageRelease(image);
@@ -152,9 +169,11 @@
  self.needsDisplay=YES;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
+- (BOOL)wantsUpdateLayer{return !_drawsBackground;}
+- (void)updateLayer{self.layer.contents=nil;self.layer.backgroundColor=nil;}
 - (void)drawRect:(NSRect)dirty {
+ (void)dirty;
  [_background drawInRect:_backgroundRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
- if(_clockFits)_clock.draw(NSGraphicsContext.currentContext.CGContext,self.bounds,dirty,_clockEnd);
 }
 - (void)scheduleMinute {
  [_minute invalidate];_minute=nil;if(!_subscription)return;
@@ -165,7 +184,7 @@
  }];
  [NSRunLoop.mainRunLoop addTimer:_minute forMode:NSRunLoopCommonModes];
 }
-- (void)clockChanged {_clock.build();self.needsLayout=YES;[self scheduleMinute];}
+- (void)clockChanged {_clock.build();_clockView.needsDisplay=YES;self.needsLayout=YES;[self scheduleMinute];}
 - (void)start {
  if(_subscription)return;__weak MAK4PanelPreview *weak=self;
  _subscription=[_model subscribe:^(NSArray *items,NSUInteger){MAK4PanelPreview *owner=weak;if(owner){owner->_tasks.items=items;owner.needsLayout=YES;}}];

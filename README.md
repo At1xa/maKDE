@@ -1,322 +1,135 @@
-# mak4
+# MAK4(1)
 
-mak4 gives macOS the KDE Oxygen appearance. Each feature can be applied,
-verified and restored independently.
+## NAME
+
+mak4 — KDE 6 Oxygen components and a replacement panel for macOS
+
+## SYNOPSIS
 
 ```bash
 make install
-mak4 --help
-man mak4
-mak4 panel on
-mak4 panel size 64
-mak4 panel test 20
+mak4 on
+mak4 panel size 48
+mak4 status
 mak4 off
 ```
 
-After the first install, use `mak4 build` from any directory to build and update
-the system installation. Default `make` also updates the registered installation;
-`AUTO_INSTALL=0` builds without installing. Explicit test targets stay local.
-Run `mak4 panel on` to load updated runtimes. `mak4 checklist` shows current
-limitations and verification notes. The installed runtimes do not need the source
-checkout; rebuilding still does.
+## DESCRIPTION
 
-Tested environment: macOS 14.5, Apple silicon, Xcode Command Line Tools.
-Keep AMFI enabled: `amfi_get_out_of_my_way=1` can break Firefox/LibreWolf startup
-and page loading ([Mozilla bug 1946176](https://bugzilla.mozilla.org/show_bug.cgi?id=1946176)).
-`mak4 off` restores runtime changes; it does not remove externally configured
-boot arguments. Removing that argument requires a reboot before taking effect.
-Dock and WindowServer injection require SIP disabled and compatible library
-validation settings. Run the CLI as the login user; commands request elevation
-when required. Cache changes can require Finder/Dock refresh.
+mak4 runs on Apple silicon macOS 14.5. It provides an Oxygen panel, application
+menus, tray, task icons and clock, together with independent Dock, Finder,
+window-button and icon-cache components. Private runtime interfaces are admitted
+against the supported system build.
 
-## Features
+The panel has one composed window per menu Space. The host owns its background,
+body geometry, docking animation and input placement. Application menus and tray
+owners supply live offscreen rendering contexts. Tasks, global menu, tray and
+inert clock share body coordinates and a single animation transaction.
 
-Components remain available independently of the replacement panel. Use
-`mak4 FEATURE on`, `mak4 FEATURE off` or `mak4 FEATURE status`, for example:
+The default body is 48 points. Ordinary desktop panels float and dock when a
+window touches them; fullscreen reveal uses an attached panel. Geometry and
+artwork come from KDE/Plasma and Oxygen. The host prepares the rounded animation
+poses, caches artwork and keeps its native window envelope fixed during docking.
 
-```bash
-mak4 dock-background on
-mak4 dock-trash off
-mak4 windowbuttons on Finder
-mak4 menubar-icons on sound wifi
-mak4 menubar-icons off bluetooth
-mak4 theme on Finder
-mak4 theme off Finder
-```
+## OWNERSHIP
 
-`man mak4` documents each component's commands, application/icon selectors and
-restore options. Icon-cache tools use `set`/`restore`/`verify` rather than the
-runtime actions; see `mak4 appicon --help` and `mak4 foldericon --help`.
-Global `on/off/status` controls the runtime group, including the panel;
-`theme`, `appicon`, `foldericon` and `finder-tweaks` are controlled separately.
+The replacement is functional, but Apple's menu bar is not fully retired.
+Native application title windows are retired in the admitted app runtimes.
+WindowServer still produces native menu-bar outputs; native status registration
+and original status windows remain. Reveal and Mission Control fade still use
+native bar/Dock events. The replacement publishes its thickness through the
+native display-height metric.
 
-| Feature | Current behavior |
-| --- | --- |
-| `dock-background` | Oxygen panel artwork in the native Dock |
-| `dock-icon` | KDE logo for Finder's Dock tile |
-| `dock-trash` | Oxygen empty/full Trash artwork |
-| `folderpreview` | KDE-style folder picture previews in Finder |
-| `windowbuttons` | Oxygen close, minimize and zoom buttons in GUI apps |
-| `finder-tweaks` | Finder preference settings |
-| `menubar` | Oxygen background in the native top menu bar |
-| `menubar-icons` | Oxygen system status icons and input-menu text |
-| `menubar-titles` | Opt-in cached CoreText title renderer in native app menus |
-| `menubar-preview` | Opt-in independent app-menu surface |
-| `menubar-status-preview` | Opt-in surface for one app's native status items |
-| `panel-items` | Interactive Oxygen task/clock preview, Dock-item model and activation |
-| `panel` / `kde-dock` | Integrated replacement, toggle and persistent size control |
-| `theme` | Oxygen icon theme through IconServices |
-| `appicon` | Individual application artwork through IconServices |
-| `foldericon` | Folder, drive and type artwork through IconServices |
+WindowServer remains the compositor. Full retirement requires replacing native
+bar production and recreation while retaining required system interfaces and
+restoration. See the [retirement checklist](PANEL_CHECKLIST.md) and
+[dependency map](research/MENU_BAR_RETIREMENT.md).
 
-The integrated panel participates in global `on/off/status`. Experimental
-component previews remain separate. Native rendering shutdown and full visual
-and behavioral parity are unfinished; see [PANEL_CHECKLIST.md](PANEL_CHECKLIST.md).
-Oxygen is the default. Custom exported panel/task bundles can be selected through
-`panelAssets` and `taskAssets`; full arbitrary KDE theme support remains open.
+## INSTALLATION
 
-## Replacement requirements and current scope
+Requirements: Xcode Command Line Tools, supported macOS private interfaces, and
+injection permissions for the selected components. Dock/WindowServer loading
+requires SIP and library-validation settings compatible with the loader. Keep
+AMFI enabled. Run commands as the login user; elevation is requested as needed.
 
-The replacement targets native menu and status behavior with KDE 6 Oxygen
-rendering. KDE source and artwork supply the visual specification. Widgets,
-hot corners (including settings adapters), clock actions and the Apple-logo menu
-are permanently excluded. The integrated desktop panel floats by default;
-its revealed fullscreen form attaches to the screen edge. The default body is
-48 points. Icon sizes follow KDE's theme margins and Kirigami size steps.
-Applications appear first at the left,
-followed by the global menu. The clock has no click action. These implemented
-components still need the broader acceptance checks listed in the checklist.
-Full compatibility and whole-system performance parity remain acceptance gates.
-Replacement mode must disable native UI creation/rendering/update work and preserve
-required system interfaces. Hiding the native surfaces does not meet that requirement;
-full native-bar shutdown remains unfinished and takes priority over native Dock
-replacement. On the verified macOS 14.5 AppKit build, integrated mode now retires
-native application menu-title windows and blocks their recreation. Turning it off
-rebuilds native windows from the current menu. Other AppKit builds retain the
-hiding fallback. WindowServer backgrounds, native status slots, fullscreen reveal
-ownership and fullscreen titlebar clearance still require replacement.
+`make install` installs under `/opt/homebrew` by default. After installation,
+`mak4 build` rebuilds and updates that installation from any directory. Default
+`make` updates a registered installation; `AUTO_INSTALL=0` keeps the build local.
+Use installed `mak4`; run `mak4 panel on` to reload changed panel runtimes.
+Installed runtimes operate without the checkout; rebuilding requires it.
 
-The menu preview retains original NSMenu models, actions, shortcuts and native
-submenu tracking. Mouse/arrow root switching, accessibility press/cancel,
-dynamic updates, per-display geometry and restoration have automated checks.
-Status hosting moves intact native content trees, preserving custom view events
-and Oxygen overlays. New items inside an instrumented owner are adopted from
-window events. Fitting native slots preserve spacing between owners.
+## COMMANDS
 
-Control Center module placement is bounded to the screen with its native
-shadow margin. Restore returns open modules to their native vertical anchor.
-Live checks cover Control Center, Wi-Fi, Bluetooth, battery and sound at three
-positions, plus inactive Now Playing. Active media controls remain unverified.
-Cmd-drag uses native tracking when the host overlaps the native bar; off-bar
-reordering is pending. Native placeholders and reservation remain in place.
+| Command | Current purpose |
+|---|---|
+| `on`, `off`, `status`, `toggle` | Control the runtime group, including the panel |
+| `build` | Rebuild and update the registered installation |
+| `panel on\|off\|status\|toggle` | Control the composed replacement panel |
+| `panel size [POINTS]` | Read or save body thickness |
+| `panel test [SECONDS]` | Run the installed panel's foreground test |
+| `checklist` | Show current coverage and retirement work |
+| `dock-background`, `dock-icon`, `dock-trash` | Native Dock artwork components |
+| `windowbuttons` | Oxygen close/minimize/zoom artwork in application windows |
+| `folderpreview` | Finder folder-picture previews |
+| `menubar-icons` | Replacement status artwork and native state/action adapters |
+| `theme`, `appicon`, `foldericon` | IconServices theme and individual icon-cache operations |
+| `finder-tweaks` | Finder preference controls |
 
-```bash
-mak4 menubar-preview on Finder
-mak4 menubar-preview status Finder
-mak4 menubar-preview off Finder
-mak4 menubar-status-preview inspect ControlCenter
-mak4 menubar-status-preview on ControlCenter
-mak4 menubar-status-preview refresh ControlCenter
-mak4 menubar-status-preview off ControlCenter
-```
+`theme`, `appicon`, `foldericon` and `finder-tweaks` are controlled separately
+from the runtime group. Native menu-bar styling and individual menu/status/task
+previews are separate component commands; they do not establish bar retirement.
+See `mak4 --help` and `man mak4` for exact arguments and restoration commands.
 
-Configure previews in `config/menubar.json` and reapply. The options are Plasma
-6's own panel settings, computed with the same rules as `PanelView`
-(`src/menubar/panel-geometry.hpp`, cited against Plasma 6.4.6):
+## CONFIGURATION
 
-| Key | Values (default) | Plasma setting |
-| --- | --- | --- |
-| `location` | `top`, `bottom` (`top`) | Position |
-| `thickness` | points, clamped to 20 … half the screen height (`24`) | Panel height |
-| `lengthMode` | `fill`, `fit`, `custom` (`fill`) | Width: fill / fit content / custom |
-| `alignment` | `left`, `center`, `right` (`center`) | Alignment |
-| `offset`, `minLength`, `maxLength` | points; custom length only, offset ignored when centred | Ruler |
-| `floating` | boolean (`false`) | Floating: 8 pt gap on every side (Oxygen has no floating hints) |
-| `opacityMode` | `adaptive`, `opaque`, `translucent` (`adaptive`) | Panel opacity (`PanelView::OpacityMode`) |
-| `panelCovered` | boolean; pins the covered state, for testing | — |
+`config/panel.json` supplies integrated defaults. Persistent panel settings live
+at `~/Library/Application Support/mak4/panel.json`. `MAK4_MENU_CONFIG` selects an
+explicit configuration. The integrated panel uses the full-width top edge.
 
-Borders follow Plasma's screen-contact rule: a docked panel drops the border on
-its own edge, and any border that reaches a screen edge is dropped too. So the
-default full-width top panel shows only Oxygen's desktop-facing separator; a
-shorter or floating panel draws its free ends. Applets go inside Plasma's content
-insets (KSvg fixed margins plus `smallSpacing`, limited by `spacingAtMinSize`).
+Panel settings include `thickness`, `floating`, `opacityMode`, `fontSize`, text
+colours and exported `panelAssets`/`taskAssets`. Independent previews also expose
+Plasma length/alignment settings. Full arbitrary KDE theme support is incomplete.
 
-The attached native-height status preview reuses the injected/native bar background.
-Thicker or detached previews use one click-through background per display from
-`backgroundOwner` (default `com.apple.controlcenter`), below the native menu window.
-Status hosts follow their native slots’ visibility and top-edge reveal displacement,
-including fullscreen auto-hide. Each display supplies its own host height.
-The complete app-menu preview supplies its own background below its menu surface;
-its fullscreen and input ownership coordination remain pending.
-Its layer holds cached Oxygen imagery; unchanged geometry requires no new
-application-side background rasterization. `panelAssets: false` uses a plain `background` color instead.
-Font, text and selection colors are configurable. Content length is not yet
-shared between owners, so `fit` and `custom` take their longest allowed length.
-The background also carries what KWin draws for a Plasma panel: the blurred and
-contrast-adjusted backdrop inside the Oxygen mask (`blurStrength` 0–15, KWin's
-default 15; `contrast` uses Oxygen's plasmarc values) and the panel shadow from
-Oxygen's `shadow-*` tiles (`shadow: false` to omit).
-The same background is Plasma's adaptive opacity: `opacityMode` selects `adaptive`
-(the default — translucent, and fully opaque while a window covers the panel),
-`opaque` or `translucent`, and the translucent and opaque Oxygen frames Plasma
-cross-fades overlap during the animation. At the fully opaque endpoint only the
-solid frame is drawn, matching `Panel.qml`. The fade uses Kirigami's 200 ms
-`longDuration` and OutCubic curve; unchanged targets do not restart it. macOS only lets a window reach a top panel in
-full screen, so `panelCovered: true` (or `opacityMode: opaque`) shows the opaque
-appearance without one; the covered state is otherwise re-read when an app comes
-forward, the Space changes, or an app is hidden or quits. Adaptive updates share
-one WindowServer snapshot across displays; fixed-opacity modes skip the scan.
-Window movement or resizing without one of these events is not yet observed. The floating animation
-when `floating: true` transitions between docked and floating is not implemented
-yet.
-The KDE clock renderer is shared by the app-menu preview and offscreen task/clock
-composition. A common row allocator prevents occupied slots from overlapping.
-Cross-owner allocation and replacement of the native clock remain pending.
-`customViews: true` also hosts legacy and SwiftUI custom status views.
-`packedGroups` reports local compaction; shared compressed layouts are pending.
-Status commands require a named running owner or `--pid PID`.
+Clock actions, the Apple-logo menu, widgets and hot corners/settings adapters
+are excluded from the replacement's scope. Native Dock service ownership is a
+separate workstream.
 
-## Independent Dock-item model
+## SOURCE LAYOUT
 
-Test the interactive components for one minute:
-
-```bash
-mak4 panel-items preview 48 60
-mak4 panel-items preview 24 60
-```
-
-The first command tests the thick strip; the second tests the thin strip. Run one
-at a time. Click an application to open/reopen it; Command-click a file target to
-reveal it in Finder. Ctrl-C stops early. Omit the seconds argument to keep the
-preview running. No sudo is needed. Known issues: inverted task icons/incorrect indicators,
-desktop-overview scaling and fullscreen availability. Visual acceptance is not
-complete. The temporary nonactivating strip sits below
-the native menu bar on the initial main display. The existing Dock, menu bar and
-status services remain active. This is the real task/clock component; live app-menu
-and status integration, clock actions and native UI shutdown remain pending.
-
-```bash
-mak4 panel-items list
-mak4 panel-items watch
-mak4 panel-items open 'ITEM_ID_FROM_LIST'
-mak4 panel-items reveal 'FILE_ITEM_ID_FROM_LIST'
-mak4 panel-items render /tmp/oxygen-tasks.png 48
-```
-
-This backend reads pinned/recent apps and file/folder/URL targets from Dock
-preferences, combines running apps from Workspace, and excludes Trash. It runs
-without injection or native tile objects. Workspace and preference events coalesce;
-unchanged snapshots produce no output. `open` asks LaunchServices to open/reopen
-the selected app installation, including a running app without windows. File and
-URL targets retain the native URL-opening policy. `reveal` selects a file target
-in Finder. Task Command-click uses the same reveal action; AX and programmatic
-presses always use ordinary activation. Bookmark targets follow Foundation move
-resolution, without prompts, mounts or native preference writes. Resolved targets
-are cached for focus/hide/show updates and refreshed for launches, terminations,
-preference changes and explicit actions. `render` writes a 2× offscreen PNG of the same task/clock composition used by
-`preview`, over the existing Oxygen panel artwork and live app list. It creates no visible desktop surface.
-The reusable native task view uses Oxygen’s task FrameSvg states and KDE 6 icon
-margins, with stable buttons, hover, primary activation, Command-click and accessibility presses.
-Multiple views share model updates and artwork caches. Shared panel allocation and
-live task-app integration are pending; the native Dock remains active.
-Dock-owned system service coverage is documented in
-[Dock compatibility](research/DOCK_COMPATIBILITY.md).
-
-## Runtime features
-
-```bash
-mak4 menubar-icons on | off | status [ICON...]
-mak4 menubar-icons list
-mak4 menubar-icons watch
-mak4 menubar-titles on | off | status [APP...]
-mak4 menubar-titles watch
-mak4 windowbuttons on | off | status [APP...]
-mak4 folderpreview on | off | status
-mak4 folderpreview watch
-```
-
-Supported system icons: sound, Wi-Fi, Bluetooth, battery, Now Playing, Control
-Center and keyboard. Wi-Fi uses public CoreWLAN events and the existing native
-delegate callbacks, with typed ABI checks, coalesced fresh reads and session
-invalidation. `list` reports RSSI and event counters. Native three-bar and KDE
-quarter-scale glyphs have different thresholds.
-
-`menubar-titles` changes text in the top screen bar, not window titles or
-traffic lights. It retains native layout, tracking and actions. The standalone
-menu preview controls geometry. Window buttons are a separate feature; native
-macOS apps use the configured reversed Oxygen button color assignment.
-
-Finder folder previews use four background workers, directory-level FSEvents,
-coalesced reloads and a bounded image cache. Picking/drawing is shared with the
-standalone preview command. Up to four pictures use KDE-style frames, shadows
-and path-seeded tilt; other file icons fill unused tiles. Images use ImageIO;
-other supported formats use Quick Look and ffmpeg. Thumbnails are cached under
-`~/Library/Caches/mak4/thumbnails`. Initial runtime loading relaunches Finder;
-subsequent commands reuse the loaded runtime. Stop launch watchers before `off`.
-
-## Cache features
-
-```bash
-mak4 appicon --help
-mak4 foldericon --help
-mak4 folderpreview --help
-mak4 theme --help
-```
-
-IconServices bitmaps live in `/Library/Caches/com.apple.iconservices.store`.
-Cache commands save original/replacement images and checksums in `backups/`.
-The root writer validates targets and rolls back interrupted writes. Preserve
-backups for restoration. `update BACKUP` covers variants generated later;
-`verify BACKUP` checks the live cache; `restore BACKUP` restores saved originals.
-Cache eviction and OS updates can require reapplication. Folder custom-icon
-mode uses mak4 markers and preserves unrelated custom icons.
-
-## Source and generated files
-
-| Path | Purpose |
-| --- | --- |
-| `mak4`, `src/cli.sh`, `src/cmd/` | CLI dispatch and feature commands |
-| `src/inject/` | Native arm64e Mach/pthread loader |
-| `src/iconcache.hpp`, `src/fit.hpp` | Cache access, backups and icon fitting |
-| `src/preview.hpp`, `src/finder/` | Folder previews and Finder runtime |
-| `src/dock/` | Dock runtimes and shared Oxygen frame renderer |
-| `src/buttons/` | Button runtime, controller and watcher |
-| `src/menubar/` | Native theming, previews, status events and control channel |
-| `config/menubar.json` | Replacement surface configuration |
-| `themes/oxygen.tsv` | Icon theme mapping |
-| `research/tools/` | REA, Ghidra, probes and admin-pass utilities |
-| `research/local/` | Ignored analysis checkouts, Apple binaries and raw sessions |
-| `build/`, generated `assets/` | Rebuildable outputs |
-| `oxygen/`, `oxygen-icons/`, `kguiaddons/` | Ignored KDE source dependencies |
+| Path | Responsibility |
+|---|---|
+| `mak4`, `src/cmd/` | Installed command dispatch and component orchestration |
+| `src/panel/` | Composed panel, tasks, clock, input and popup placement |
+| `src/menubar/` | App-menu/status adapters, Space/display contracts and native ownership |
+| `src/inject/` | arm64e loader and runtime admission/loading |
+| `src/dock/` | Dock runtimes, service implementation and shared frame renderer |
+| `src/buttons/`, `src/finder/` | Window-button and Finder runtimes |
+| `src/iconcache.hpp`, `src/preview.hpp` | Icon cache/restore and folder-preview support |
+| `config/`, `themes/`, `profiles/`, `assets/` | Configuration and artwork inputs/outputs |
+| `tests/` | Component, native-contract and foreground fixtures |
+| `research/` | Implementation contracts, ownership checklist and analysis tools |
+| `research/local/`, `build/` | Ignored native-analysis artifacts and build outputs |
 
 `make kde-sources` obtains KDE dependencies; `make assets` generates artwork.
-Source artwork and licensing metadata stay tracked. Native loads use
-content-hashed libraries and scoped sandbox read extensions. Loaded menu
-runtimes receive commands on a main-loop CFMessagePort; input and drawing remain
-in-process. WindowServer uses its event-driven file channel. Finder launch-time
-loading uses LLDB. Unconfirmed loader-worker exit retains mappings safely.
+Preserve `backups/` for icon-cache restoration. Runtime libraries are loaded by
+content hash; menu/status control runs through owner main-loop message ports.
 
-## Verification and reference
+## VALIDATION
 
 ```bash
-make test        # fast, no foreground windows
-make test-live   # foreground suites, run alone with the native bar visible
-make test-menu-layout # menu regressions in a controlled normal foreground fixture
-make test-panel-reopen # same-PID reopen/window creation and foreground restoration
-make test-panel-preview # interactive clicks/AX, focus preservation and clean exit
+make test AUTO_INSTALL=0
+make test-panel-host AUTO_INSTALL=0
 ```
 
-Run foreground AppKit/live interaction tests sequentially with an unlocked,
-visible native menu bar. Before fullscreen checks, inspect the current foreground
-app; reuse it if it is already fullscreen. Never close T3.
-The opt-in native module check opens modules without changing settings:
+Run foreground/native UI suites sequentially in an unlocked session. They can
+activate existing applications or open menus/Mission Control. Check the running
+panel before state-changing tests, preserve T3 and restore foreground/test state.
+General tests do not certify complete native producer shutdown. The checklist
+separates implemented functionality from retirement and regression checks.
 
-```bash
-research/tools/controlcenter-check PID NEW_OUTPUT_DIRECTORY
-research/tools/controlcenter-check PID NEW_OUTPUT_DIRECTORY --module WiFi
-```
+## SEE ALSO
 
-- [Agent handoff](research/HANDOFF.md): current task state and next gates.
-- [Implementation reference](research/NOTES.md): current runtime architecture.
-- [REA workflow](research/REA.md): decompilation commands and validated findings.
-- [Performance](research/PERFORMANCE.md): measurements, safeguards and open gates.
+[Project instructions](AGENTS.md), [implementation map](research/NOTES.md),
+[retirement checklist](PANEL_CHECKLIST.md),
+[native menu ownership](research/MENU_BAR_RETIREMENT.md),
+[REA workflow](research/REA.md), [Dock services](research/DOCK_COMPATIBILITY.md).
