@@ -261,3 +261,15 @@ Mission Control fade (REA in progress):
   Space via SLSCopySpacesForWindows) in the same transaction; clear resets them to 1.
 - Per-Space windows are now Managed|Stationary|IgnoresCycle so Mission Control leaves them in
   place (membership test still exact).
+
+Import-page mapping contract (live LLDB, Dock arm64e UUID
+485B9145-9FF0-3738-B6FD-DC9D9EB50E6C, macOS 14.5 / 23F79): the set-alpha
+slot is at __auth_got + 0x2318 (unslid 0x100376318). Its __DATA_CONST page
+rejects vm_protect and VM_PROT_COPY with KERN_PROTECTION_FAILURE. An anonymous
+page populated with identical bytes, protected read-only, and mach_vm_remap'ed
+over the original with VM_FLAGS_FIXED|VM_FLAGS_OVERWRITE succeeds. Live memcmp
+returned zero and LLDB reported r-- at the original address; fade-on then passed.
+src/dock/import-page.hpp prepares the replacement slot in that copy before the
+remap. Other slots retain their exact bytes and original addresses, preserving
+their pointer-authentication discriminators. tests/dock-import-page.cpp verifies
+read-only protection, neighboring bytes and complete restoration in-process.

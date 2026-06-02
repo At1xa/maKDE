@@ -49,7 +49,7 @@ build/dock-tile.dylib: src/dock/tile.cpp src/dock/image.hpp src/dock/port.hpp sr
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp
+build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
@@ -247,7 +247,10 @@ build/native-titles-test: tests/native-titles.mm src/menubar/native-title-owner.
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-test: build/reveal-state-test build/native-titles-test build/space-windows-test
+build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.hpp
+	$(CXX) $(CXXFLAGS) $< -o $@
+
+test: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
 
 .PHONY: test-status-tracking
 test-status-tracking: build/menubar-status-test build/menubar-status-test.dylib build/menubar-status-second.dylib
@@ -260,6 +263,7 @@ test: all build/panel-preview-test build/panel-row-test build/task-applet-test b
 	./build/panel-preview-test "$(CURDIR)"
 	./build/panel-row-test
 	./build/reveal-state-test
+	./build/dock-import-page-test
 	./build/space-windows-test
 	./build/native-titles-test
 	./build/task-applet-test "$(CURDIR)/assets/oxygen-tasks"

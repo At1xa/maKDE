@@ -120,7 +120,7 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  need(args.size()==2,"usage: COMMAND ASSET_DIR");
  std::string cmd=args[0];if(cmd=="toggle")cmd=assets?"restore":"set";
  // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
- if(cmd=="fade-on"){need(menubarFade::install(),"The Dock does not fade the menu bar through the analyzed calls");out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
+ if(cmd=="fade-on"){if(!menubarFade::install())throw std::runtime_error(menubarFade::installError);out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
  if(cmd=="fade-off"){menubarFade::restore();out<<"PASS: panel fade released.\n";return;}
  if(cmd=="fade-status"){out<<(menubarFade::active()?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<menubarFade::fades<<", windows="<<menubarFade::windows.size()<<".\n";return;}
  if(cmd=="set"){

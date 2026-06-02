@@ -1,5 +1,74 @@
 # Remaining work
 
+## FOR GPT — CONTINUE FROM HERE (handoff from Claude, Oct 31)
+
+Branch `menubar-replacement`, last commits 46ece43 → 391efce (+ handoff). Tree clean.
+Always: `make test AUTO_INSTALL=0`, then `make install`, then `git commit` (user asked for commits).
+User runs the installed `mak4`, never `./mak4`.
+
+### Rules the user enforces
+- Use REA (research/tools/reverse, lldb on the admitted builds) for native behaviour; never guess.
+  Verify a design's key premise with the smallest live probe BEFORE building on it (the
+  "KDE inside WindowServer's bar" attempt failed for skipping this; see NATIVE_BAR_SPACES.md "Result").
+- No app-specific code or exclusions. Replace Apple components; never skin/hide/make transparent.
+- bash/C/C++/ObjC++ only. KDE 6 + Oxygen visuals from KDE source.
+- Speed budget: interactions ≤ 50 ms; `mak4 on`/`off` under 1 s (now ~1.2 s on, ~0.7 s off).
+- Never call CG/SLS client display APIs inside WindowServer (crashed it once).
+- Before any live command that changes state, check `pgrep -fl "panel-items panel"` (Claude once
+  ran a restore on a live panel by mistake).
+
+### Done this round (untested live unless noted)
+- `mak4 on/off/status`: one password dialog (src/askpass.sh, elevate_once), ms timings with
+  `phases` and `panel phases` lines, parallel panel steps, parallel app menus (title-controller.mm
+  dispatch_apply), `off` instant when already off (`$DOCK_STATE/applied` marker), Finder lookups
+  instant (app_pid) with waits only after relaunch (launched_pid). User confirmed the timings.
+- Panel off restores WindowServer height BEFORE app menus (else apps keep the panel height).
+- server-height.hpp publish() posts notification 127 so apps re-lay out menu bars (fixed T3/Chromium).
+- Per-Space front-app map (`org.mak4.panel.fronts`) so each Space keeps its own menu strip.
+  User says the desktop flash STILL happens.
+- Mission Control fade: src/dock/menubar-fade.hpp in the dock-background runtime wraps the Dock's
+  SLSTransactionSetMenuBarSystemOverrideAlpha / Clear... imports (__auth_got, IA + slot-address
+  signing) and applies the same SLSTransactionSetWindowSystemAlpha to panel windows (layers 26-28)
+  in the same transaction. Per-Space windows are now Managed|Stationary|IgnoresCycle.
+  Check with `mak4 dock-background fade-status` (fades=N) after the user opens Mission Control.
+
+### Next, one at a time
+Fade activation: verified live after replacing the protected import-page mapping
+with a byte-identical anonymous read-only mapping. `fade-on` succeeds and the
+live hook counted 709 fade calls; installed runtime release/reinstall also passed.
+Mission Control appearance and stationary behavior still need acceptance. The runtime now uses
+this mapping method directly, with replacement/restoration coverage in
+tests/dock-import-page.cpp. Native mapping contract: NATIVE_BAR_SPACES.md.
+
+1. Confirm the fade live with the user; fix if fades=0 or windows still move.
+2. SINGLE PANEL WINDOW (user's top request; the bar is currently ~14 windows per Space:
+   host, one strip per app, 6-7 tray hosts). Verified premise (research/local/evidence/scratch/
+   remote2.mm): a window in process A shows process B's live view tree with
+   `CALayerHost.contextId = [B.view.layer valueForKey:@"context"].contextId`, B's source window
+   ordered in off-screen with `-[NSWindow _setOcclusionStateIsVisible:YES]` (without it, it freezes).
+   Stage 1 tray: status.mm keeps each item in an off-screen source window, publishes context ids +
+   item widths; panel-host.mm adds one CALayerHost per item in each per-Space window; forward
+   mouse down/up/drag from the host to status.mm (deliver via the source window's sendEvent, which
+   already retargets like NSStatusBarWindow); place Control Centre modules from the slot frame
+   (boundModule), not the off-screen source; then forward hover. Stage 2 menus: bar.mm strips the
+   same way, host picks each Space's front app (fronts map) inside one process -> no switch flash.
+3. Then: docking animation (gap=round(8*f), 200 ms, InCubic dock/OutCubic float), tray click
+   reliability, test consolidation (tests/check.hpp style), remaining Python tests -> bash/C++.
+
+Details: research/NATIVE_BAR_SPACES.md (all REA notes), PANEL_CHECKLIST.md (Apple process list).
+Older entries below are history.
+
+
+**Oct 31 latest (Claude):** commits 46ece43, 570d3dd, 870cebf, 391efce. User timings: on ~1.2 s
+(panel 780: stop 149, menus 340, spawn 100, height 78), off ~0.7 s. `off` when already off is now
+instant (applied marker). Panel off restores height BEFORE app menus (Alacritty kept a 56/48 pt layout
+when they raced). Mission Control fade via Dock runtime (fade-on/off/status) untested live.
+NEVER run live restore commands without checking `pgrep -fl "panel-items panel"` first (Oct 31:
+menus off was run on a live panel and had to be re-applied).
+Next: single window stage 1 (tray): status.mm source windows off-screen with
+_setOcclusionStateIsVisible:YES, contexts published to the host, CALayerHost per item per Space,
+input forwarded (down/up/drag), module placement from the slot frame, hover forwarding later.
+
 **Oct 31 speed pass (Claude), target < 1 s on and off.** User data (on 2351 ms: panel 1569 = stop 95,
 menus 594, spawn 139, height 179, icons 250, status 251; build/tidy 201; features 332. off 3783 incl.
 2715 password typing, panel-off 525). Changes: menubar-bar on/off applies all apps in parallel

@@ -24,6 +24,8 @@
 #include <ptrauth.h>
 #include <cstring>
 #include <vector>
+#include <string>
+#include "import-page.hpp"
 
 namespace menubarFade {
 using SetOverride = void (*)(void *transaction, uint64_t space, float alpha);
@@ -41,6 +43,7 @@ inline SetSystemAlpha setSystemAlpha = nullptr;
 inline std::vector<Window> windows; // the panel's windows for the fade in progress
 inline bool collected = false;
 inline unsigned long fades = 0;
+inline std::string installError;
 
 // mak4's panel surfaces sit at status level +1..+3 (panel-background.hpp backgroundLevel,
 // menuLevel, statusLevel); Apple's own bar parts are already faded by WindowServer.
@@ -98,15 +101,16 @@ inline void **findSlot(void *target) {
     return nullptr;
 }
 inline bool write(void **slot, void *value) {
-    vm_address_t page = (vm_address_t)slot & ~(vm_address_t)(vm_page_size - 1);
-    if (vm_protect(mach_task_self(), page, vm_page_size, false, VM_PROT_READ | VM_PROT_WRITE) != KERN_SUCCESS) return false;
-    *slot = value;
-    vm_protect(mach_task_self(), page, vm_page_size, false, VM_PROT_READ);
+    auto result = importPage::write(slot, value);
+    if (result != KERN_SUCCESS) {
+        installError = "Cannot write Dock import page: " + std::to_string(result);
+        return false;
+    }
     return true;
 }
 inline bool replace(Slot &slot, void *target, void *replacement) {
     slot.address = findSlot(target);
-    if (!slot.address) return false;
+    if (!slot.address) { installError = "Cannot find Dock import slot"; return false; }
     slot.saved = *slot.address;
     void *signedValue = ptrauth_sign_unauthenticated(ptrauth_strip(replacement, ptrauth_key_asia), ptrauth_key_asia, slot.address);
     if (!write(slot.address, signedValue)) { slot = {}; return false; }
@@ -117,10 +121,11 @@ inline bool active() { return setSlot.address && clearSlot.address; }
 // Starts following the Dock's menu-bar fade. False when the Dock does not import both calls.
 inline bool install() {
     if (active()) return true;
+    installError.clear();
     void *set = dlsym(RTLD_DEFAULT, "SLSTransactionSetMenuBarSystemOverrideAlpha");
     void *clear = dlsym(RTLD_DEFAULT, "SLSTransactionClearMenuBarSystemOverrideAlphas");
     setSystemAlpha = (SetSystemAlpha)dlsym(RTLD_DEFAULT, "SLSTransactionSetWindowSystemAlpha");
-    if (!set || !clear || !setSystemAlpha) return false;
+    if (!set || !clear || !setSystemAlpha) { installError = "Missing SkyLight menu-bar fade symbols"; return false; }
     originalSet = (SetOverride)set;
     originalClear = (ClearOverrides)clear;
     if (!replace(setSlot, set, (void *)wrappedSet)) return false;
