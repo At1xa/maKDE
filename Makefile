@@ -7,7 +7,7 @@ ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
 DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
-CORES := build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons build/menubar-titles
+CORES := build/mak4-root build/mak4-stat build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons build/menubar-titles
 DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib build/menubar-titles.dylib
 
 .PHONY: all production install cores dylibs test clean
@@ -123,6 +123,14 @@ build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/d
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+
+# Root commands after one password, and memory figures for the run summary.
+build/mak4-root: src/root.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+build/mak4-stat: src/stat.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call: src/dock/call.cpp
@@ -423,7 +431,7 @@ build/panel-items-test: tests/panel-items.mm tests/check.hpp src/panel/dock-item
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm src/panel/dock-items.mm -framework AppKit -o $@
 
-build/panel-host-test: tests/panel-host.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
 
 .PHONY: test-panel-host
@@ -517,8 +525,7 @@ build/panel-fullscreen-live-test: tests/panel-fullscreen-live.mm
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
 .PHONY: test-panel-fullscreen
 test-panel-fullscreen: build/panel-items build/menubar-bar build/menubar-bar.dylib build/panel-fullscreen-live-test
-	@mkdir -p research/local/panel-integrated
-	./build/panel-fullscreen-live-test "$(CURDIR)" "$(FULLSCREEN_APP)" "$(CURDIR)/research/local/panel-integrated"
+	./build/panel-fullscreen-live-test "$(CURDIR)" "$(FULLSCREEN_APP)"
 build/mc-probe: research/tools/mc-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@

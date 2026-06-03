@@ -546,8 +546,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(NSView *candidate in [self compositionIn:window].subviews)if([candidate.identifier isEqual:@"remote-menu"]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
  [self fallbackIn:window].hidden=selected!=nil;
  if(!selected){[remote removeFromSuperview];return;}
- if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";remote.runtime=@"menubar-bar";[[self compositionIn:window] addSubview:remote];}
- remote.owner=pid;remote.sourceWindow=[selected[@"window"] integerValue];
+ if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";[[self compositionIn:window] addSubview:remote];}
+ remote.owner=pid;remote.port=[selected[@"port"] isKindOfClass:NSString.class]?selected[@"port"]:nil;remote.sourceWindow=[selected[@"window"] integerValue];
  MAK4PanelPreview *view=[self viewIn:window];
  remote.frame=NSMakeRect(view.menuStart-[selected[@"inset"] doubleValue],0,[selected[@"width"] doubleValue],[selected[@"height"] doubleValue]);
  double inset=[selected[@"inset"] doubleValue];
@@ -569,7 +569,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    MAK4RemoteSurfaceView *remote=nil;
    for(NSView *candidate in [self compositionIn:window].subviews)
     if([candidate.identifier isEqual:key]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
-   if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.runtime=@"menubar-status";remote.sourceWindow=[item[@"window"] integerValue];[[self compositionIn:window] addSubview:remote];}
+   if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];[[self compositionIn:window] addSubview:remote];}
+   remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
    remote.contextId=[item[@"context"] unsignedIntValue];
   }

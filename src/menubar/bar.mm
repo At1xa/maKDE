@@ -445,7 +445,7 @@ void publishMenus(bool retiring=false){
     NSMutableArray *surfaces=[NSMutableArray new];
     if(!retiring)for(NSPanel *panel in panels){
         uint32_t context=remoteSurface::context(panel);
-        if(context)[surfaces addObject:@{@"window":@(panel.windowNumber),@"context":@(context),
+        if(context)[surfaces addObject:@{@"window":@(panel.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
             @"target":@(menuSpaces::target(panel).key().c_str()),@"width":@(NSWidth(panel.frame)),
             @"height":@(NSHeight(panel.frame)),@"inset":@(start)}];
     }

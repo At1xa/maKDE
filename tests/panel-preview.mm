@@ -1,6 +1,7 @@
 // The panel content view (MAK4PanelPreview) the host places in each Space window: task,
-// clock and menu/tray slot allocation, KDE sizes at 44/48/56 pt, the docking animation and
-// model subscription. Uses an unshown window and a fixture task model.
+// clock and menu/tray slot allocation, KDE sizes at 44/48/56 pt, the docking animation,
+// model subscription and theme assets from outside the installation. Uses an unshown window
+// and a fixture task model.
 #import "../src/panel/preview.hpp"
 #include "../src/menubar/surface-config.hpp"
 #include "check.hpp"
@@ -26,6 +27,21 @@ int main(int argc,char **argv){@autoreleasepool{try{
  NSWindow *window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,800,24) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
  window.releasedWhenClosed=NO;window.contentView=view;[view layoutSubtreeIfNeeded];
  check::that(view.contentFits && view.taskApplet.taskButtons.count==1 && !window.visible,"Shared preview adopts a preloaded model without displaying a window");
+ NSString *themeRoot=[NSTemporaryDirectory() stringByAppendingPathComponent:[@"mak4 alternate theme " stringByAppendingString:NSUUID.UUID.UUIDString]];
+ NSFileManager *files=NSFileManager.defaultManager;
+ [files createDirectoryAtPath:themeRoot withIntermediateDirectories:YES attributes:nil error:nil];
+ @try {
+  NSString *panel=[themeRoot stringByAppendingPathComponent:@"panel"],*tasks=[themeRoot stringByAppendingPathComponent:@"tasks"];
+  check::that([files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/oxygen-panel"] toPath:panel error:nil] &&
+        [files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/oxygen-tasks"] toPath:tasks error:nil],"Prepared an external theme bundle whose path contains spaces");
+  view.surfaceConfiguration=@{@"panelAssets":panel,@"taskAssets":tasks};[view layoutSubtreeIfNeeded];
+  check::that([view.taskApplet.assetsDirectory isEqual:tasks] && capture(view).length>0,"Custom panel and task assets render from outside the installation");
+  bool rejected=false;
+  try{view.surfaceConfiguration=@{@"panelAssets":[themeRoot stringByAppendingPathComponent:@"missing"]};}
+  catch(const std::exception &){rejected=true;}
+  check::that(rejected,"A missing selected theme reports failure instead of silently drawing Oxygen");
+  view.surfaceConfiguration=@{};[view layoutSubtreeIfNeeded];
+ }@finally{[files removeItemAtPath:themeRoot error:nil];}
  NSSize required=view.intrinsicContentSize;
  check::that(required.width>NSWidth(view.taskApplet.frame) && required.width<800 && required.height==24,"Intrinsic width includes real task/clock metrics and Oxygen insets");
  NSArray *children=view.accessibilityChildren;

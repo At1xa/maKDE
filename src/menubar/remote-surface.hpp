@@ -2,6 +2,8 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
+#include <dlfcn.h>
+#include <unistd.h>
 
 namespace remoteSurface {
 inline NSString *encode(id value) {
@@ -46,9 +48,18 @@ inline uint32_t context(NSWindow *window) {
     id context=[window.contentView.layer valueForKey:@"context"];
     return [[context valueForKey:@"contextId"] unsignedIntValue];
 }
+// The control port of the image this is compiled into (menuControl::name). Runtimes
+// load from content-hashed copies, so only the runtime itself knows the name.
+static inline NSString *ownPort() {
+    Dl_info image{};
+    if(!dladdr((void *)&ownPort,&image) || !image.dli_fname)return @"";
+    NSString *stem=@(image.dli_fname).lastPathComponent;
+    if([stem hasSuffix:@".dylib"])stem=[stem substringToIndex:stem.length-6];
+    return [NSString stringWithFormat:@"org.mak4.menu.%@.%d",stem,getpid()];
+}
 // No reply: a mouse-down may enter the owner's tracking loop until mouse-up.
-inline bool send(pid_t pid,NSString *runtime,NSDictionary *event) {
-    NSString *name=[NSString stringWithFormat:@"org.mak4.menu.%@.%d",runtime,pid];
+inline bool send(NSString *name,NSDictionary *event) {
+    if(!name.length)return false;
     CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
     if(!port)return false;
     NSData *argument=[encode(event) dataUsingEncoding:NSUTF8StringEncoding];

@@ -47,7 +47,7 @@ static bool fullscreenWindow(pid_t pid){
 }
 static void move(CGPoint p){CGEventRef e=CGEventCreateMouseEvent(nullptr,kCGEventMouseMoved,p,kCGMouseButtonLeft);CGEventPost(kCGHIDEventTap,e);CFRelease(e);}
 int main(int argc,char **argv){@autoreleasepool{
- if(argc!=4){fputs("usage: panel-fullscreen-live ROOT FULLSCREEN_BUNDLE_ID OUTPUT_DIR\n",stderr);return 2;}
+ if(argc!=3){fputs("usage: panel-fullscreen-live ROOT FULLSCREEN_BUNDLE_ID\n",stderr);return 2;}
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
  NSString *root=@(argv[1]),*controller=[root stringByAppendingPathComponent:@"build/menubar-bar"];
  NSRunningApplication *app=[NSRunningApplication runningApplicationsWithBundleIdentifier:@(argv[2])].firstObject;
@@ -57,7 +57,6 @@ int main(int argc,char **argv){@autoreleasepool{
  CGRect display=CGDisplayBounds(CGMainDisplayID());
  NSString *pid=[NSString stringWithFormat:@"%d",app.processIdentifier];
  NSTask *host=[NSTask new];host.executableURL=[NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"build/panel-items"]];host.arguments=@[@"panel",root,@"90"];
- NSMutableDictionary *evidence=[NSMutableDictionary new];
  @try {
   move(CGPointMake(CGRectGetMidX(display),400));
   [app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
@@ -92,8 +91,6 @@ int main(int argc,char **argv){@autoreleasepool{
     hidden=!onscreen(app.processIdentifier,NSStatusWindowLevel+2).found && !onscreen(host.processIdentifier,kCGStatusWindowLevel).found;
    }
    check(hidden,"Both hide again when the native bar hides");
-   reply=run(controller,@[root,@"status",@"--pid",pid],@{});
-   evidence[@"runtime"]=@(reply.c_str());
   }
  }@catch(NSException *exception){check(false,exception.reason.UTF8String);}
  run(controller,@[root,@"off",@"--pid",pid],@{});
@@ -101,7 +98,5 @@ int main(int argc,char **argv){@autoreleasepool{
  move(saved);[original activateWithOptions:0];pump(1);
  check(app.terminated==NO,"Fullscreen app is still running");
  check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==original.processIdentifier,"Original foreground restored");
- evidence[@"failures"]=@(failures);
- [[NSJSONSerialization dataWithJSONObject:evidence options:NSJSONWritingPrettyPrinted error:nil] writeToFile:[@(argv[3]) stringByAppendingPathComponent:@"fullscreen-result.json"] atomically:YES];
  puts(failures?"Fullscreen panel: FAILED":"Fullscreen panel: passed");return failures?1:0;
 }}

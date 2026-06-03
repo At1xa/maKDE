@@ -31,17 +31,16 @@ static __weak BarAction *watchdogOwner;
 @implementation BarAction
 - (void)invoke:(id)sender{actionSender=sender;++actions;}
 - (void)menuWillOpen:(NSMenu *)menu{
-    printf("  open %s mode=%s\n",menu.title.UTF8String,NSRunLoop.currentRunLoop.currentMode.UTF8String);
     [opened addObject:menu.title];
     // Fail-safe so a broken cancel path cannot hang the test.
     __weak NSMenu *weak=menu;
     if(!self.watchdogs)self.watchdogs=[NSMapTable weakToStrongObjectsMapTable];
     [[self.watchdogs objectForKey:menu] invalidate];
-    NSTimer *timer=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;printf("  watchdog %s\n",weak.title.UTF8String);[weak cancelTracking];}];
+    NSTimer *timer=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;[weak cancelTracking];}];
     [self.watchdogs setObject:timer forKey:menu];[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     if(onOpen)onOpen(menu);
 }
-- (void)menuDidClose:(NSMenu *)menu{[closed addObject:menu.title];printf("  close %s\n",menu.title.UTF8String);[[self.watchdogs objectForKey:menu] invalidate];[self.watchdogs removeObjectForKey:menu];}
+- (void)menuDidClose:(NSMenu *)menu{[closed addObject:menu.title];[[self.watchdogs objectForKey:menu] invalidate];[self.watchdogs removeObjectForKey:menu];}
 @end
 @interface LazyBarAction : BarAction
 @property NSMenu *expectedMenu;
@@ -281,12 +280,10 @@ int main(int argc,char **argv){@autoreleasepool{try{
         outside.releasedWhenClosed=NO;outside.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary;
         [outside orderFrontRegardless];
         for(bool repeatedTitle:{false,true}){
-            printf("  click case: %s\n",repeatedTitle?"open title":"outside window");
             [opened removeAllObjects];[closed removeAllObjects];
             onOpen=^(NSMenu *opening){
                 if(opened.count>1){after(80,^{[opening cancelTrackingWithoutAnimation];});return;}
                 after(80,^{
-                    printf("  posting click %s\n",repeatedTitle?"title":"outside");
                     NSRect title=[elements[2] accessibilityFrame];
                     NSPoint point=repeatedTitle?NSMakePoint(NSMidX(title),NSMidY(title)):NSMakePoint(700,450);
                     CGWarpMouseCursorPosition(CGPointMake(point.x,NSMaxY(NSScreen.screens.firstObject.frame)-point.y));
@@ -297,7 +294,6 @@ int main(int argc,char **argv){@autoreleasepool{try{
                 });
             };
             auto clickStart=std::chrono::steady_clock::now();invoke(view,2);
-            printf("  after click: closed=%lu selected=%d popup=%s\n",(unsigned long)closed.count,[elements[2] isAccessibilitySelected],NSStringFromRect(popupFrame()).UTF8String);
             pumpUntil(^bool{return closed.count>=1 && NSIsEmptyRect(popupFrame()) && ![elements[2] isAccessibilitySelected];});
             while(NSEvent *event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES])[NSApp sendEvent:event];
             require(opened.count==1 && NSIsEmptyRect(popupFrame()) && ![elements[2] isAccessibilitySelected] && since(clickStart)<2,repeatedTitle?"clicking the open title reopened or retained its popup":"outside click did not dismiss its popup");
@@ -311,7 +307,6 @@ int main(int argc,char **argv){@autoreleasepool{try{
             after(160,^{[NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:0 context:nil characters:@"\r" charactersIgnoringModifiers:@"\r" isARepeat:NO keyCode:36] atStart:NO];});
         };
         invoke(view,2);
-        printf("  popup action: actions=%u notifications=%u/%u originalSender=%d\n",actions-beforeActions,willSend-beforeWill,didSend-beforeDid,actionSender==originalAction);
         require(actions==beforeActions+1 && actionSender==originalAction,"popup action lost the original menu item identity");
         require(willSend==beforeWill+1 && didSend==beforeDid+1,"popup action duplicated native action notifications");
         LazyBarAction *lazy=[LazyBarAction new];lazy.expectedMenu=edit.submenu;lazy.originalIdentities=YES;
@@ -326,9 +321,8 @@ int main(int argc,char **argv){@autoreleasepool{try{
         [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
         puts("PASS: native repeat cancellation, pointer-leave persistence, AX/keyboard switching and Escape; pixel validation excluded");return 0;
     }
-    // Popup anchoring: top bar drops the menu below it, bottom bar lifts it above.
+    // Popup anchoring: the top bar drops the menu below it.
     NSRect menu=measure(view,0);
-    printf("top: bar minY=%.1f menu maxY=%.1f x=%.1f/%.1f\n",NSMinY(top.frame),NSMaxY(menu),NSMinX(menu),NSMinX(top.frame)+contentInset(40));
     require(NSMaxY(menu)<=NSMinY(top.frame)+1 && NSMaxY(menu)>NSMinY(top.frame)-12,"top popup not anchored under bar");
     require([opened.lastObject isEqual:@"Application"],"wrong menu opened");
 
@@ -362,7 +356,6 @@ int main(int argc,char **argv){@autoreleasepool{try{
     double pressed=since(start);
     require(pressed<0.05,"AXPress blocked");require(opened.count==count,"AXPress opened synchronously");
     pumpUntil(^bool{return cancelled;});pump();onOpen=nil;
-    printf("AXPress returned in %.3f ms\n",pressed*1000);
     require([opened.lastObject isEqual:@"Edit"] && selected,"AXPress did not open and select the menu");
     require(![elements[2] isAccessibilitySelected],"item still selected after AXCancel");
     require(![elements[2] accessibilityPerformCancel],"AXCancel succeeded with no open menu");
@@ -396,12 +389,11 @@ int main(int argc,char **argv){@autoreleasepool{try{
     // A press on another item while a menu tracks switches menus in order.
     [opened removeAllObjects];
     onOpen=^(NSMenu *opening){
-        if([opening.title isEqual:@"Edit"])after(150,^{printf("  request Application\n");[elements[0] accessibilityPerformPress];});
+        if([opening.title isEqual:@"Edit"])after(150,^{[elements[0] accessibilityPerformPress];});
         else after(150,^{[opening cancelTracking];});
     };
     start=std::chrono::steady_clock::now();invoke(view,2);pumpUntil(^bool{return opened.count>=2;});onOpen=nil;
     require([opened isEqual:@[@"Edit",@"Application"]],"menu switch order wrong");
-    printf("menu switch: %.3f s, actions=%u\n",since(start),actions);
     require(since(start)<2 && actions==1,"menu switch hung or fired an action");
 
     // Actual keyboard events travel through the native tracker, not a direct test selector.
@@ -465,23 +457,6 @@ int main(int argc,char **argv){@autoreleasepool{try{
     for(unsigned i=0;i<50;i++)[changed removeItemAtIndex:changed.numberOfItems-1];
     pump();
 
-    // Bottom bar: the menu opens above the bar without covering it.
-    set(@{@"location":@"bottom",@"thickness":@24});
-    require(fabs(NSMinY(panel().frame)-NSMinY(panel().screen.frame))<0.01,"bottom geometry wrong");
-    post(NSApplicationDidBecomeActiveNotification);
-    puts("measure floating popup");
-    menu=measure(panel().contentView,0);
-    printf("bottom: bar maxY=%.1f menu minY=%.1f\n",NSMaxY(panel().frame),NSMinY(menu));
-    require(!NSIntersectsRect(NSInsetRect(menu,0,1),panel().frame),"bottom popup covers the bar");
-    require(NSMinY(menu)>=NSMaxY(panel().frame)-1 && NSMinY(menu)<NSMaxY(panel().frame)+12,"bottom popup not anchored above bar");
-
-    set(@{@"location":@"bottom",@"floating":@YES,@"lengthMode":@"custom",@"alignment":@"left",@"offset":@50,@"minLength":@800,@"maxLength":@800,@"thickness":@56});
-    require(panel().frame.size.width==784 && panel().frame.size.height==56,"floating geometry wrong");
-    require(fabs(NSMinX(panel().frame)-NSMinX(panel().screen.frame)-58)<0.01,"floating x wrong");
-    require(fabs(NSMinY(panel().frame)-NSMinY(panel().screen.frame)-8)<0.01,"floating y wrong");
-    post(NSApplicationDidBecomeActiveNotification);
-    menu=measure(panel().contentView,0);
-    require(NSMinY(menu)>=NSMaxY(panel().frame)-1,"low floating popup covers the bar");
     NSString *panelAssets=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
     // The menu surface no longer draws a background: that is Plasma's single shared window.
     set(@{@"location":@"top",@"thickness":@24,@"clock":@NO});

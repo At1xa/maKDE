@@ -23,18 +23,6 @@ printf 'PASS: ready\n' > "$tmp/report"
 if feature_line example "$tmp/report" 1 >/dev/null; then exit 1; fi
 echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/nonzero reports fail.'
 
-# Aggregate off must stop the replacement even if its later legacy build fails.
-(
-  : >"$DOCK_STATE/applied"
-  panel_test_marker="$tmp/panel-off-called"
-  panel() { printf '%s\n' "$1" >"$panel_test_marker"; }
-  elevate_once() { return 1; } # no administrator password: never a dialog in tests
-  make() { return 1; }
-  if run_all off >/dev/null; then exit 1; fi
-  [[ $(cat "$panel_test_marker") == off ]]
-)
-echo 'PASS: aggregate off tears down the replacement before any legacy build.'
-
 # Off must actually retire a blocked owned child before forgetting its identity.
 (
   PANEL_STATE="$tmp/panel-stop"; mkdir "$PANEL_STATE"
@@ -58,13 +46,14 @@ ROOT=$MAK4_TEST_ROOT
 source "$MAK4_TEST_FUNCTIONS"
 DOCK_STATE="$MAK4_TEST_STATE"; PANEL_STATE="$DOCK_STATE/panel"
 mkdir -p "$PANEL_STATE"; : >"$DOCK_STATE/applied"
-make() { printf '%s\n' "$*" >>"$MAK4_TEST_TRACE.builds"; return 0; }
+make() { [[ -z ${MAK4_TEST_FAIL:-} ]] || return 1; printf '%s\n' "$*" >>"$MAK4_TEST_TRACE.builds"; }
 tidy_state() { :; }
 dock_load() { :; }
-elevate_once() { :; } # the fixture needs no administrator password
+elevate_once() { [[ -z ${MAK4_TEST_FAIL:-} ]]; } # never a password dialog in tests
 panel() { echo "$1" >>"$MAK4_TEST_TRACE"; echo 'PASS: fixture replacement'; }
 case $1 in
   on|off|status) run_all "$1" ;;
+  panel) panel "$2" ;;
   *) echo 'PASS: fixture legacy runtime' ;;
 esac
 SH
@@ -77,6 +66,11 @@ done
 [[ $(grep -c 'build/panel-items' "$tmp/aggregate.trace.builds") == 3 ]]
 [[ $(grep -c 'build/menubar-bar.dylib' "$tmp/aggregate.trace.builds") == 3 ]]
 echo 'PASS: global on, status and off each dispatch and report the replacement exactly once.'
+
+# Aggregate off must stop the replacement even if its later legacy build fails.
+if env MAK4_TEST_FAIL=1 MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_STATE="$tmp/failing-state" MAK4_TEST_TRACE="$tmp/failing.trace" "$tmp/aggregate" off >/dev/null; then exit 1; fi
+[[ $(cat "$tmp/failing.trace") == off ]]
+echo 'PASS: aggregate off tears down the replacement before any legacy build.'
 
 (
   PANEL_STATE="$tmp/size-state"; PANEL_CONFIG="$tmp/saved-panel.json"

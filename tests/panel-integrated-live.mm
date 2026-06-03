@@ -94,7 +94,6 @@ int main(int argc,char **argv){@autoreleasepool{
  Restore restore;restore.original=NSWorkspace.sharedWorkspace.frontmostApplication;
  restore.controller=[root stringByAppendingPathComponent:@"build/menubar-bar"];restore.root=root;
  id before=fullscreen(restore.original.processIdentifier);
- NSMutableDictionary *evidence=[NSMutableDictionary new];
  try {
   CFMessagePortRef existing=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
   if(existing){CFRelease(existing);throw std::runtime_error("Stop the installed panel before running the isolated integrated fixture");}
@@ -167,14 +166,10 @@ int main(int argc,char **argv){@autoreleasepool{
   check(reply.find("native title lifecycle restored")!=std::string::npos && reply.find("nativeTitleWindows=0")==std::string::npos,"Native title windows are rebuilt when the runtime retires: "+reply.substr(0,reply.find('\n')));
   pump(.5);
   check(!windowOf(fixture.processIdentifier,NSStatusWindowLevel+2).found && fabs(firstTaskX(host)-baseline)<0.5,"Retiring the runtime removes its source window and preserves task placement");
-  auto number=[](double v)->id{return std::isfinite(v)?(id)@(v):(id)NSNull.null;};
-  evidence[@"menuEnd"]=number(end);evidence[@"nativeMenuEnd"]=number(native);evidence[@"taskX"]=@{@"fallback":number(baseline),@"withMenu":number(shifted)};
  }catch(const std::exception &error){check(false,error.what());}
  [restore.original activateWithOptions:0];NSDate *settle=[NSDate dateWithTimeIntervalSinceNow:2];
  while(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=restore.original.processIdentifier && settle.timeIntervalSinceNow>0)pump();
  id restored=fullscreen(restore.original.processIdentifier);
  check(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==restore.original.processIdentifier && (before==NSNull.null || [before isEqual:restored]),"Original foreground app and fullscreen state restored");
- evidence[@"originalFullscreen"]=before;evidence[@"restoredFullscreen"]=restored ?: NSNull.null;evidence[@"failures"]=@(failures);
- [[NSJSONSerialization dataWithJSONObject:evidence options:NSJSONWritingPrettyPrinted error:nil] writeToFile:[output stringByAppendingPathComponent:@"integrated-result.json"] atomically:YES];
  puts(failures?"Integrated panel: FAILED":"Integrated panel: passed");return failures?1:0;
 }}

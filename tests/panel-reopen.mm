@@ -67,8 +67,6 @@ int main(int argc,char **argv){@autoreleasepool{
   id restored=fullscreen(restore.original.processIdentifier);
   require(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier==restore.original.processIdentifier,"Original foreground application was not restored");
   require(before==NSNull.null || [before isEqual:restored],"Original fullscreen state changed");
-  NSDictionary *evidence=@{@"initial":initial,@"after":after,@"foregroundRestored":@YES,@"originalFullscreen":before,@"restoredFullscreen":restored,@"newFullscreenFixture":@NO,@"menuSuite":@(argc==5)};
-  [[NSJSONSerialization dataWithJSONObject:evidence options:NSJSONWritingPrettyPrinted error:nil] writeToFile:[directory stringByAppendingPathComponent:@"result.json"] atomically:YES];
   puts("PASS: running windowless app received reopen, same PID, visible window; original foreground/fullscreen restored");return 0;
  }catch(const std::exception &error){fprintf(stderr,"%s\n",error.what());return 1;}
 }}

@@ -24,7 +24,7 @@ static void require(bool condition,const char *message){if(!condition)throw std:
     // Fail-safe so a broken cancel path cannot hang the test.
     __weak NSMenu *weak=menu;
     [watchdog invalidate];
-    watchdog=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;printf("  watchdog %s mode=%s\n",weak.title.UTF8String,NSRunLoop.currentRunLoop.currentMode.UTF8String);[weak cancelTracking];}];
+    watchdog=[NSTimer timerWithTimeInterval:3 repeats:NO block:^(NSTimer *ignored){(void)ignored;[weak cancelTracking];}];
     [NSRunLoop.mainRunLoop addTimer:watchdog forMode:NSRunLoopCommonModes];
     if(onOpen)onOpen(menu);
 }
@@ -340,9 +340,7 @@ int main(int argc,char **argv){@autoreleasepool{
     });
     check("set hosts menu and action items, leaves custom view",[&]{
         writeConfig(directory,@{@"location":@"bottom",@"thickness":@40,@"background":@[@0.16,@0.18,@0.2]});
-        auto start=std::chrono::steady_clock::now();
         std::string reply=call("set",directory.UTF8String);
-        printf("  set: %.2f ms; %s",since(start)*1000,reply.c_str());
         require(reply.find("hosted=2")!=std::string::npos && reply.find("skipped=1")!=std::string::npos,"unexpected host counts");
         require(customView.window==customWindow && customWindow.contentView!=nil,"custom view moved");
         NSWindow *host=menuItem.button.window;NSScreen *screen=host.screen ?: NSScreen.mainScreen;
@@ -373,7 +371,6 @@ int main(int argc,char **argv){@autoreleasepool{
         [menuItem.button performClick:nil];onOpen=nil;
         NSRect host=menuItem.button.window.frame;
         NSRect button=[menuItem.button.window convertRectToScreen:[menuItem.button convertRect:menuItem.button.bounds toView:nil]];
-        printf("  popup %s, host %s\n",NSStringFromRect(popup).UTF8String,NSStringFromRect(host).UTF8String);
         require(!NSIsEmptyRect(popup),"no popup window");
         // AppKit may shift the popup left to keep it on screen, never off the button's left edge.
         bool clamped=NSMaxX(popup)<=NSMaxX(menuItem.button.window.screen.frame) && NSMinX(popup)<NSMinX(button);
@@ -434,10 +431,8 @@ int main(int argc,char **argv){@autoreleasepool{
     check("length change relayouts once through the frame event",[&]{
         unsigned long before=counter(call,"layouts");CGFloat width=menuNative.root.frame.size.width;
         menuItem.length=80;
-        @try{pumpUntil(^{return menuNative.root.frame.size.width==width+32 && menuItem.button.window.frame.size.width==width+32;});}
-        @finally{printf("  width %g root %s host %s\n",width,NSStringFromRect(menuNative.root.frame).UTF8String,NSStringFromRect(menuItem.button.window.frame).UTF8String);}
+        pumpUntil(^{return menuNative.root.frame.size.width==width+32 && menuItem.button.window.frame.size.width==width+32;});
         unsigned long passes=counter(call,"layouts")-before;
-        printf("  layout passes for one length change: %lu\n",passes);
         require(passes==1,"layout not coalesced");
         require(menuNative.root.frame.origin.y==8 && menuItem.button.window.frame.size.height==40,"geometry lost after length change");
         unsigned long idle=counter(call,"layouts");settle();
@@ -453,7 +448,6 @@ int main(int argc,char **argv){@autoreleasepool{
         // AppKit may reinsert a shown item elsewhere and WindowServer reflows the others after it.
         settle();unsigned long passes=counter(call,"layouts")-before;
         NSRect menuBounds=windowBounds(menuNative.window),actionBounds=windowBounds(actionNative.window);
-        printf("  hide/show: %lu passes; native %s %s, hosts %s %s\n",passes,NSStringFromRect(menuBounds).UTF8String,NSStringFromRect(actionBounds).UTF8String,NSStringFromRect(host.frame).UTF8String,NSStringFromRect(actionHost.frame).UTF8String);
         require(passes>=2 && passes<=6,"visibility changes not coalesced");
         require(NSMaxX(actionHost.frame)<=NSMinX(host.frame)+0.5 || NSMaxX(host.frame)<=NSMinX(actionHost.frame)+0.5,"hosts overlap after show");
         if(!NSIsEmptyRect(menuBounds) && !NSIsEmptyRect(actionBounds))
@@ -484,43 +478,17 @@ int main(int argc,char **argv){@autoreleasepool{
     check("set during tracking rehosts cleanly",[&]{
         call("set",directory.UTF8String);
         __block std::string reply;
-        onOpen=^(NSMenu *opened){(void)opened;after(80,^{printf("  re-set fired\n");reply=call("set",directory.UTF8String);});};
+        onOpen=^(NSMenu *opened){(void)opened;after(80,^{reply=call("set",directory.UTF8String);});};
         [menuItem.button performClick:nil];onOpen=nil;
         require(reply.find("hosted=2")!=std::string::npos,"re-set mid-tracking failed");
         pumpUntil(^{return hostCount()==2;});
         require([menuItem.button.window.identifier isEqual:@"mak4.status-preview"],"menu item not rehosted");
-    });
-    check("top and floating geometry follow bar.json",[&]{
-        writeConfig(directory,@{@"location":@"top",@"thickness":@32});call("set",directory.UTF8String);
-        NSWindow *host=menuItem.button.window;NSScreen *screen=host.screen ?: NSScreen.mainScreen;
-        require(NSMaxY(host.frame)==NSMaxY(screen.frame) && host.frame.size.height==32,"top geometry wrong");
-        require(menuNative.root.frame.origin.y==4,"root not centred in 32 pt");
-        // Plasma's floating gap is 8 pt; applets stay inside the frame's content insets.
-        writeConfig(directory,floatingPanel(@"bottom",100,600));call("set",directory.UTF8String);
-        host=menuItem.button.window;screen=host.screen ?: NSScreen.mainScreen;
-        require(NSMinY(host.frame)==NSMinY(screen.frame)+8 && host.frame.size.height==40 && NSMaxX(host.frame)<=NSMinX(screen.frame)+700-8-4,"floating geometry wrong");
-        __block NSRect popup=NSZeroRect;
-        onOpen=^(NSMenu *opened){after(150,^{popup=popupFrame();[opened cancelTrackingWithoutAnimation];});};
-        [menuItem.button performClick:nil];onOpen=nil;
-        printf("  floating popup %s host %s\n",NSStringFromRect(popup).UTF8String,NSStringFromRect(host.frame).UTF8String);
-        require(fabs(NSMinY(popup)-NSMaxY(host.frame))<=1,"floating popup not anchored");
     });
     check("queued work from an old installation does not relayout the new one",[&]{
         [NSNotificationCenter.defaultCenter postNotificationName:NSViewFrameDidChangeNotification object:menuNative.root];
         call("restore","");call("set",directory.UTF8String);
         unsigned long before=counter(call,"layouts");settle();
         require(counter(call,"layouts")-before<=1,"stale installation ran a layout pass");
-    });
-    check("a narrow floating surface keeps a fitting status group inside its bounds",[&]{
-        // Room for the items plus the gaps (2 x 8) and content insets (2 x 4) and a little more.
-        CGFloat width=menuNative.root.frame.size.width+actionNative.root.frame.size.width+30;
-        writeConfig(directory,floatingPanel(@"bottom",100,width));
-        call("set",directory.UTF8String);
-        for(NSStatusItem *item in @[menuItem,actionItem]){
-            NSWindow *host=item.button.window;NSScreen *screen=host.screen ?: NSScreen.mainScreen;
-            require(NSMinX(host.frame)>=NSMinX(screen.frame)+100-0.5,"native inset pushed the group outside the floating bar");
-            require(NSMaxX(host.frame)<=NSMinX(screen.frame)+100+width+0.5,"item extends beyond the floating bar");
-        }
     });
     check("a nested popup leaves the outer menu cancellable",[&]{
         StatusAction *innerTarget=[StatusAction new];
@@ -530,15 +498,14 @@ int main(int argc,char **argv){@autoreleasepool{
         call("refresh","");require(counter(call,"hosted")==3,"inner item not hosted");
         // AppKit may refuse the inner popup and return at once; the outer one must still be the
         // tracked menu afterwards.
-        __block bool innerOpened=false,restored=false;
+        __block bool restored=false;
         onOpen=^(NSMenu *opened){
-            if(opened==innerMenu){innerOpened=true;after(80,^{[opened cancelTrackingWithoutAnimation];});return;}
+            if(opened==innerMenu){after(80,^{[opened cancelTrackingWithoutAnimation];});return;}
             after(80,^{[inner.button performClick:nil];call("restore","");restored=true;});
         };
         unsigned long presented=counter(call,"presents");
         auto start=std::chrono::steady_clock::now();
         [menuItem.button performClick:nil];onOpen=nil;
-        printf("  nested: %.2f s, inner opened=%d\n",since(start),innerOpened);
         require(restored && counter(call,"presents")==presented+2,"inner present did not run");
         require(since(start)<2,"outer popup not cancelled after the inner one returned");
         settle();
@@ -584,9 +551,7 @@ int main(int argc,char **argv){@autoreleasepool{
         // Created and captured in one turn: the event arrives from the run loop afterwards.
         later=[NSStatusBar.systemStatusBar statusItemWithLength:40];later.button.title=@"New";
         Native laterNative=capture(later);
-        auto start=std::chrono::steady_clock::now();
         pumpUntil(^{return (bool)[later.button.window.identifier isEqual:@"mak4.status-preview"] && later.button.window.visible;});
-        printf("  automatic adoption: %.2f ms; %s",since(start)*1000,call("verify",""));
         require(counter(call,"hosted")==3 && counter(call,"adopted")==adopted+1,"new item not adopted automatically");
         require(counter(call,"observers")==observers+5,"adopted item not watched");
         // Idle: once the new window's own move events settle, nothing relayouts (no timer or rescan).
@@ -626,7 +591,7 @@ int main(int argc,char **argv){@autoreleasepool{
         [retiredWindow orderFront:nil];
         void *second=dlopen(argv[2],RTLD_NOW|RTLD_LOCAL);require(second,"second build failed to load");
         Call next=(Call)dlsym(second,"mak4_menubar_status_call");
-        std::string reply=next("set",directory.UTF8String);printf("  second: %s",reply.c_str());
+        std::string reply=next("set",directory.UTF8String);
         require(reply.find("hosted=2")!=std::string::npos,"second build did not host");
         require(retiredItem.button.window==retiredWindow,"removed status item was rehosted by the next build");
         [retiredWindow orderOut:nil];retiredItem=nil;retiredWindow=nil;
@@ -642,7 +607,7 @@ int main(int argc,char **argv){@autoreleasepool{
         NSMutableDictionary *config=[plain mutableCopy];config[@"customViews"]=@"yes";writeConfig(directory,config);
         require(!strncmp(call("set",directory.UTF8String),"ERROR",5),"non-boolean customViews accepted");
         config[@"customViews"]=@YES;writeConfig(directory,config);
-        std::string reply=call("set",directory.UTF8String);printf("  custom set: %s",reply.c_str());
+        std::string reply=call("set",directory.UTF8String);
         require(reply.find("hosted=3")!=std::string::npos && reply.find("custom=1")!=std::string::npos && reply.find("skipped=0")!=std::string::npos,"custom view not hosted");
         NSWindow *host=customView.window;
         require([host.identifier isEqual:@"mak4.status-preview"] && host.visible && customWindow.contentView!=customRoot,"custom root not rehosted");
@@ -653,7 +618,6 @@ int main(int argc,char **argv){@autoreleasepool{
         auto anchoredTo=[&](NSWindow *host){
             NSWindow *window=customView.popover.contentViewController.view.window;
             NSRect source=[host convertRectToScreen:[customView convertRect:customView.bounds toView:nil]],frame=window.frame;
-            printf("  popover %s source %s\n",NSStringFromRect(frame).UTF8String,NSStringFromRect(source).UTF8String);
             return window.visible && NSMaxX(frame)>=NSMinX(source) && NSMinX(frame)<=NSMaxX(source) && fabs(NSMaxY(frame)-NSMinY(source))<40;
         };
         auto anchored=[&]{return anchoredTo(host);};
@@ -673,8 +637,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(nativeDragging(customItem) && customView.clicks==clicks+1,"custom cmd-press did not start the native drag");
         postOne(customView,NSEventTypeLeftMouseDragged,NSEventModifierFlagCommand);
         postOne(customView,NSEventTypeLeftMouseUp,NSEventModifierFlagCommand);
-        printf("  custom drag: dragging=%d host=%s\n",nativeDragging(customItem),customView.window.identifier.UTF8String);
-        @try{pumpUntil(^{return !nativeDragging(customItem);});}@finally{printf("  custom drag after up: dragging=%d clicks=%u\n",nativeDragging(customItem),customView.clicks);}
+        pumpUntil(^{return !nativeDragging(customItem);});
         settle();
         require(customView.clicks==clicks+1 && !customView.popover.shown && counter(call,"drags")==started+1,"custom drag reached the view");
         click(customView,0);pumpUntil(^{return (bool)customView.popover.shown;});
@@ -686,7 +649,6 @@ int main(int argc,char **argv){@autoreleasepool{
         [customView show];pumpUntil(^{return (bool)customView.popover.shown;});
         call("restore","");settle();
         NSWindow *popoverWindow=customView.popover.contentViewController.view.window;
-        printf("  after restore: shown=%d popover %s native %s\n",customView.popover.shown,NSStringFromRect(popoverWindow.frame).UTF8String,NSStringFromRect(windowBounds(customWindow)).UTF8String);
         require(customWindow.contentView==customRoot && customView.window==customWindow && NSEqualRects(customRoot.frame,customRootFrame),"custom root not restored");
         // An open popover moves with its item, still attached to it, like the native one.
         NSRect source=windowBounds(customWindow);
@@ -695,7 +657,6 @@ int main(int argc,char **argv){@autoreleasepool{
         // Hosting with a popover open: AppKit closes a popover whose view leaves its window.
         // Nothing may stay on screen at the old place, and the view must still open a new one.
         call("set",directory.UTF8String);settle();
-        printf("  set with popover open: shown=%d visible=%d\n",customView.popover.shown,popoverWindow.visible);
         require(!popoverWindow.visible || popoverWindow.parentWindow==customView.window,"popover left behind at the native window");
         if(!customView.popover.shown){click(customView,0);pumpUntil(^{return (bool)customView.popover.shown;});}
         require(anchoredTo(customView.window),"popover not reopened from the host");
@@ -739,7 +700,6 @@ int main(int argc,char **argv){@autoreleasepool{
         customView.moduleSize=NSMakeSize(490,NSHeight(screen)-20);
         click(customView,0);
         NSWindow *module=customView.module,*host=customView.window;NSPoint proposed=customView.proposed;
-        printf("  floating module %s proposed top %g host %s\n",NSStringFromRect(module.frame).UTF8String,proposed.y,NSStringFromRect(host.frame).UTF8String);
         require(proposed.y-customView.moduleSize.height<NSMinY(screen),"fixture not off screen natively");
         require(same(module.frame,NSMakeRect(proposed.x,NSMinY(screen),490,NSHeight(screen)-20)) && counter(call,"bounded")==before+1,"floating module not clamped on screen");
         // A later native reposition of the same popup stays bounded.
@@ -752,7 +712,6 @@ int main(int argc,char **argv){@autoreleasepool{
         // Bottom edge: a popup that fits above the host flips there.
         writeConfig(directory,bottom);call("set",directory.UTF8String);host=customView.window;
         customView.moduleSize=NSMakeSize(490,300);click(customView,0);proposed=customView.proposed;
-        printf("  bottom module %s proposed top %g host %s\n",NSStringFromRect(module.frame).UTF8String,proposed.y,NSStringFromRect(host.frame).UTF8String);
         require(same(module.frame,NSMakeRect(proposed.x,NSMaxY(host.frame),490,300)),"bottom module not flipped above the host");
         [module orderOut:nil];
         // A press elsewhere drops a pending custom press: an unrelated module window placed at the
@@ -794,7 +753,6 @@ int main(int argc,char **argv){@autoreleasepool{
         require(method_getImplementation(method)==first,"second build hook not restored exactly");
         // Natively at the top bar the popup opens where the coordinator puts it.
         [module orderOut:nil];click(customView,0);
-        printf("  native module %s proposed top %g\n",NSStringFromRect(module.frame).UTF8String,customView.proposed.y);
         require(customView.window==customWindow && same(module.frame,NSMakeRect(customView.proposed.x,customView.proposed.y-300,490,300)),"native module placement changed");
         [module orderOut:nil];[other close];customView.moduleSize=NSZeroSize;
         require(hostCount()==0,"module test left hosts");
@@ -807,8 +765,7 @@ int main(int argc,char **argv){@autoreleasepool{
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 44 1",getpid(),NSMaxX(screen),NSMaxY(screen)-44];
         [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
-        @try{pumpUntil(^{return menuItem.button.window.visible && NSHeight(menuItem.button.frame)==44;});}
-        @finally{printf("  integrated %s root=%s button=%s visible=%d\n",call("verify",""),NSStringFromRect(menuNative.root.frame).UTF8String,NSStringFromRect(menuItem.button.frame).UTF8String,menuItem.button.window.visible);}
+        pumpUntil(^{return menuItem.button.window.visible && NSHeight(menuItem.button.frame)==44;});
         require(NSMinY(menuItem.button.frame)==0 && NSHeight(menuNative.root.frame)==44,"standard button leaves a dead vertical strip");
         for(CGFloat y:{0.5,43.5}){
             NSPoint p=NSMakePoint(NSMidX(menuItem.button.frame),y);

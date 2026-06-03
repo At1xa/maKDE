@@ -920,7 +920,7 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
         }
         entry->host.alphaValue=1;
         uint32_t context=remoteSurface::context(entry->host);
-        if(context)[surfaces addObject:@{@"window":@(entry->host.windowNumber),@"context":@(context),
+        if(context)[surfaces addObject:@{@"window":@(entry->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
             @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)}];
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":surfaces});

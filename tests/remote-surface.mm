@@ -1,6 +1,7 @@
 #include "check.hpp"
 #include "../src/panel/remote-view.hpp"
 #include "../src/dock/menubar-fade.hpp"
+#include "../src/menubar/control-port.hpp"
 static NSString *resultPath;
 static NSWindow *sourceWindow;
 static NSWindow *ordinaryWindow;
@@ -63,7 +64,7 @@ int main(int argc,char **argv){@autoreleasepool{
         ordinaryFrame=ordinaryWindow.frame;ordinaryBehavior=ordinaryWindow.collectionBehavior;
         uint32_t ordinaryContext=[[[ordinary.layer valueForKey:@"context"] valueForKey:@"contextId"] unsignedIntValue];
         uint32_t context=remoteSurface::context(sourceWindow);
-        NSString *name=[NSString stringWithFormat:@"org.mak4.menu.remote-fixture.%d",getpid()];
+        NSString *name=remoteSurface::ownPort();
         CFMessagePortRef port=CFMessagePortCreateLocal(nullptr,(__bridge CFStringRef)name,receive,nullptr,nullptr);
         if(!port)return 2;
         CFRunLoopSourceRef source=CFMessagePortCreateRunLoopSource(nullptr,port,0);
@@ -73,7 +74,7 @@ int main(int argc,char **argv){@autoreleasepool{
         if(!fadePort)return 2;
         CFRunLoopSourceRef fadeSource=CFMessagePortCreateRunLoopSource(nullptr,fadePort,0);
         CFRunLoopAddSource(CFRunLoopGetMain(),fadeSource,kCFRunLoopCommonModes);
-        [@{@"pid":@(getpid()),@"window":@(sourceWindow.windowNumber),@"context":@(context),@"ordinaryContext":@(ordinaryContext)} writeToFile:[directory stringByAppendingPathComponent:@"source.plist"] atomically:YES];
+        [@{@"pid":@(getpid()),@"window":@(sourceWindow.windowNumber),@"context":@(context),@"port":name,@"ordinaryContext":@(ordinaryContext)} writeToFile:[directory stringByAppendingPathComponent:@"source.plist"] atomically:YES];
         pump(15);CFRelease(fadeSource);CFRelease(fadePort);CFRelease(source);CFRelease(port);return 0;
     }
     NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -83,13 +84,16 @@ int main(int argc,char **argv){@autoreleasepool{
     NSDictionary *description=nil;
     for(int i=0;i<200 && !description;++i){pump(.01);description=[NSDictionary dictionaryWithContentsOfFile:[directory stringByAppendingPathComponent:@"source.plist"]];}
     check::that(description!=nil,"a separate owner publishes its live source context");
+    Dl_info image{};dladdr((void *)&main,&image);
+    check::that([remoteSurface::ownPort() isEqual:@(menuControl::name(image.dli_fname,getpid()).c_str())],
+                "a surface names the control port its runtime listens on");
     if(description){
         check::that([description[@"ordinaryContext"] unsignedIntValue]!=0 && [description[@"ordinaryContext"] unsignedIntValue]!=[description[@"context"] unsignedIntValue],"an ordinary app window has a distinct context from the panel source");
         NSWindow *host=[[NSWindow alloc] initWithContentRect:NSMakeRect(20,20,60,40) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
         host.releasedWhenClosed=NO;
         host.level=NSStatusWindowLevel+2;
         MAK4RemoteSurfaceView *view=[[MAK4RemoteSurfaceView alloc] initWithFrame:NSMakeRect(0,0,60,40)];
-        view.owner=[description[@"pid"] intValue];view.sourceWindow=[description[@"window"] integerValue];view.runtime=@"remote-fixture";
+        view.owner=[description[@"pid"] intValue];view.sourceWindow=[description[@"window"] integerValue];view.port=description[@"port"];
         host.contentView=view;view.contextId=[description[@"context"] unsignedIntValue];[host orderFrontRegardless];pump(.15);
         NSColor *before=sample(host);
         check::that(before && before.blueComponent>before.greenComponent+.5,"the host displays the offscreen owner's blue content");

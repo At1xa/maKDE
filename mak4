@@ -43,6 +43,8 @@ Other commands:
 Status icon names: sound wifi bluetooth battery nowplaying controlcenter keyboard
 Omit ICON names to apply/restore all icons; status checks the enabled icons.
 
+  -v                        With on, off or status: where each component runs
+                            and the startup phases
   -h, --help                Show this help
   --version                 Show the installed build ID
 
@@ -253,7 +255,7 @@ panel() { # on|off|status
       pmark height
       if ! wait "$tray_job"; then panel off || true; die 'panel update incomplete; replacement retired'; fi
       pmark tray
-      [[ -z ${MAK4_TIMES:-} ]] || echo "panel phases:$pt"
+      [[ -z ${MAK4_VERBOSE:-} ]] || echo "panel phases:$pt"
       echo "PASS: KDE panel on${PANEL_EXCLUDE:+ (excluded from injection: $PANEL_EXCLUDE)}." ;;
     off)
       local pid result=0 menu_stop host_stop
@@ -488,18 +490,58 @@ folder_preview_watch() {
 
 # run_all VERB -> every runtime feature at once, reported like a boot log: one line per
 # step, then "[ OK ] name" or "[FAIL] name: first error" in start order as each result
-# arrives. Exits 0 only if every feature passes. Everything is built first, so the
-# parallel jobs never rebuild (or hash) a dylib another job is writing. On "on" the
-# runtimes are loaded before any feature runs: the Finder one (relaunching Finder if
-# this one lacks it) alongside the Dock ones; the menu bar (WindowServer) runs
-# alongside all of it. MAK4_TIMES=1 adds each feature's time and the phase timings.
-now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'; }
-ms() { /usr/bin/perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000+0.5' "$1" "${2:-$(now)}"; } # START [END]
+# arrives, then what each step cost. Exits 0 only if every feature passes. Everything is
+# built first, so the parallel jobs never rebuild (or hash) a dylib another job is
+# writing. On "on" the runtimes are loaded before any feature runs: the Finder one
+# (relaunching Finder if this one lacks it) alongside the Dock ones; the menu bar
+# (WindowServer) runs alongside all of it. MAK4_VERBOSE (mak4 -v) adds where each
+# feature runs and the startup phases.
+now() { /usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; } # ms
+# mb BYTES -> "12.3 MB", or "-" when nothing was measured.
+mb() { if (( ${1:-0} > 0 )); then printf '%d.%d MB\n' $(($1 / 1048576)) $(($1 % 1048576 * 10 / 1048576)); else echo -; fi; }
+# peak FILE -> the largest figure in a $MAK4_PEAK file (src/stat.c, src/root.c).
+peak() { local n max=0; if [[ -f $1 ]]; then while read -r n; do (( n <= max )) || max=$n; done <"$1"; fi; echo $max; }
+# own_pids NAME -> "process pid" for each mak4 process NAME leaves running.
+own_pids() {
+  local n p s
+  case $1 in
+    panel) for n in host:panel-items menus:menubar-bar; do
+        if panel_alive "${n%%:*}" && read -r p s <"$PANEL_STATE/${n%%:*}.pid"; then echo "${n#*:} $p"; fi
+      done ;;
+    windowbuttons) p=$(pgrep -u "$UID" -f "^$ROOT/build/window-buttons $ROOT watch" | head -1) && echo "window-buttons $p" ;;
+    mak4-root) p=$(pgrep -f "^$ROOT/build/mak4-root serve $ROOT_SOCKET" | head -1) && echo "mak4-root $p" ;;
+  esac
+  true
+}
+# resident NAME -> footprint in bytes of NAME's own processes; ps covers root's.
+resident() {
+  local name pid bytes total=0
+  while read -r name pid; do
+    bytes=$("$ROOT/build/mak4-stat" mem "$pid")
+    (( bytes > 0 )) || bytes=$(( $(ps -o rss= -p "$pid" || echo 0) * 1024 ))
+    total=$((total + bytes))
+  done < <(own_pids "$1")
+  echo $total
+}
+joined() { local l s=''; while read -r l; do [[ -z $l ]] || s+=", $l"; done; echo "${s#, }"; }
+apps() { local app p; for app; do p=$(pgrep -u "$UID" -x "$app" | head -1) && echo "$app $p"; done | joined; }
+# runs_in NAME -> the processes NAME's code runs in.
+runs_in() {
+  case $1 in
+    menubar) echo WindowServer ;;
+    dock-*) apps Dock ;;
+    folderpreview) apps Finder ;;
+    menubar-icons) apps ControlCenter TextInputMenuAgent ;;
+    windowbuttons|panel) echo "$(own_pids "$1" | joined); regular apps" ;;
+    mak4-root) echo "$(own_pids "$1" | joined), as root" ;;
+  esac
+}
 run_all() {
-  local verb=$1 tmp f i failed=0 finder='' names=() pids=() doing done_ phases='' run_start phase_at
+  local verb=$1 tmp f i a b t p r failed=0 finder='' names=() pids=() shown=() measure=()
+  local doing done_ run_start phase_at phase_names=() phase_ms=() total_peak=0 total_resident=0
   case $verb in on) doing=Starting done_=Started ;; off) doing=Stopping done_=Stopped ;; *) doing=Checking done_=Checked ;; esac
   run_start=$(now); phase_at=$run_start
-  phase() { local t; t=$(now); phases+=" $1 $(ms "$phase_at" "$t") ms"; phase_at=$t; }
+  phase() { local t; t=$(now); phase_names+=("$1"); phase_ms+=($((t - phase_at))); phase_at=$t; }
   # Already off: nothing to restore, so nothing is contacted (no password, no runtimes).
   if [[ $verb == off && ! -f $DOCK_STATE/applied ]] && ! panel_alive host && ! panel_alive menus; then
     echo 'mak4 is already off.'; return 0
@@ -513,23 +555,27 @@ run_all() {
   phase password
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/mak4-all.XXXXXXXX")
   trap "rm -rf '$tmp'" EXIT
-  # Each feature records its output, result and start/end times.
+  [[ ! -x $ROOT/build/mak4-stat ]] || measure=("$ROOT/build/mak4-stat" peak)
+  # Each feature records its output, result, start/end times and peak memory.
   job() { # NAME COMMAND...
     local name=$1 rc=0 start; shift; start=$(now)
-    "$@" >"$tmp/$name" 2>&1 || rc=$?
+    MAK4_PEAK="$tmp/$name.peak" ${measure[@]+"${measure[@]}"} "$@" >"$tmp/$name" 2>&1 || rc=$?
     echo "$start $(now)" >"$tmp/$name.time"; echo $rc >"$tmp/$name.rc"
   }
-  result() { feature_line "$1" "$tmp/$1" "$(cat "$tmp/$1.rc" 2>/dev/null || echo 1)" "$tmp/$1.time" || failed=$((failed + 1)); }
+  result() {
+    shown+=("$1")
+    feature_line "$1" "$tmp/$1" "$(cat "$tmp/$1.rc" 2>/dev/null || echo 1)" || failed=$((failed + 1))
+  }
   # Replacement teardown runs even if a later legacy build/admin step fails.
   if [[ $verb == off ]]; then
-    job panel panel off
+    job panel "$0" panel off
     if [[ -f $DOCK_STATE/dock-services.loaded ]] && ! dock_run dock-services 0 restore >>"$tmp/panel" 2>&1; then echo 1 >"$tmp/panel.rc"; fi
     result panel
-    phase panel-off
   fi
   if [[ -z ${MAK4_BUILT:-} ]]; then
     echo 'Building runtimes...'
     make -s -C "$ROOT" all "${PANEL_TARGETS[@]}" >&2 || return 1
+    measure=("$ROOT/build/mak4-stat" peak)
   fi
   export MAK4_BUILT=1
   tidy_state
@@ -547,7 +593,7 @@ run_all() {
     export MAK4_NO_RELAUNCH=1
     phase load
     for f in finder-load dock-load; do
-      [[ -f $tmp/$f.time ]] && phases+=" ($f $(/usr/bin/perl -lane 'printf "%d", ($F[1]-$F[0])*1000+0.5' "$tmp/$f.time") ms)"
+      if [[ -f $tmp/$f.time ]]; then read -r a b <"$tmp/$f.time"; phase_names+=("  $f"); phase_ms+=($((b - a))); fi
     done
     # Why Finder was relaunched, if it was (dock_load reports it on stderr).
     grep -h '^relaunch ' "$tmp/finder-load" 2>/dev/null | sed -E 's/^relaunch ([^:]*): (.*)$/Relaunched \1 (\2)./; s/ \(org\.mak4[^)]*\)//' || true
@@ -560,7 +606,7 @@ run_all() {
     # wait for those results: the tray for the icons step, the WindowServer height for the
     # menu-bar step (one WindowServer request at a time).
     [[ $verb != on ]] || export MAK4_ICONS_RC="$tmp/menubar-icons.rc" MAK4_MENUBAR_RC="$tmp/menubar.rc"
-    job panel panel "$verb" & names+=(panel); pids+=($!)
+    job panel "$0" panel "$verb" & names+=(panel); pids+=($!)
   fi
   for i in "${!names[@]}"; do
     wait "${pids[$i]}" || true
@@ -568,29 +614,47 @@ run_all() {
     if [[ $f == folderpreview && -s $tmp/finder-load ]]; then cat "$tmp/finder-load" "$tmp/folderpreview" >"$tmp/x"; mv "$tmp/x" "$tmp/folderpreview"; fi
     result "$f"
   done
-  phase features
+  phase components
   if [[ -n ${MAK4_REPORT_DIR:-} ]]; then mkdir -p "$MAK4_REPORT_DIR"; cp "$tmp"/* "$MAK4_REPORT_DIR/"; fi
-  if [[ -n ${MAK4_TIMES:-} ]]; then
-    echo "Phases:$phases"
-    grep -h '^panel phases:' "$tmp/panel" 2>/dev/null | sed 's/^panel phases:/Panel phases:/' || true
+  # What each step cost: wall time, the peak memory of any process it ran (root commands
+  # included) and the footprint of the mak4 processes it leaves running. Memory a runtime
+  # uses inside an Apple process cannot be told apart from the process's own.
+  row() { # NAME TIME PEAK RESIDENT [WHERE]
+    printf '%-16s %9s %9s %9s' "$1" "$2" "$3" "$4"
+    if [[ -n ${MAK4_VERBOSE:-} && -n ${5:-} ]]; then printf '  %s' "$5"; fi
+    echo
+  }
+  echo
+  row '' time peak resident 'runs in'
+  [[ -z $(own_pids mak4-root) ]] || shown+=(mak4-root)
+  for f in "${shown[@]}"; do
+    t=-; if [[ -f $tmp/$f.time ]]; then read -r a b <"$tmp/$f.time"; t="$((b - a)) ms"; fi
+    p=$(peak "$tmp/$f.peak"); (( p <= total_peak )) || total_peak=$p
+    r=$(resident "$f"); total_resident=$((total_resident + r))
+    row "$f" "$t" "$(mb "$p")" "$(mb "$r")" "$([[ -z ${MAK4_VERBOSE:-} ]] || runs_in "$f")"
+  done
+  if [[ -n ${MAK4_VERBOSE:-} ]]; then
+    for i in "${!phase_names[@]}"; do row "${phase_names[$i]}" "${phase_ms[$i]} ms" - -; done
   fi
+  row total "$(($(now) - run_start)) ms" "$(mb "$total_peak")" "$(mb "$total_resident")"
+  if [[ -n ${MAK4_VERBOSE:-} ]]; then grep -h '^panel phases:' "$tmp/panel" 2>/dev/null | sed 's/^panel phases: */panel steps: /' || true; fi
+  echo
   [[ $verb != off || $failed != 0 ]] || rm -f "$DOCK_STATE/applied"
-  if [[ $failed == 0 ]]; then echo "$done_ in $(ms "$run_start") ms."
-  else echo "$done_ in $(ms "$run_start") ms; $failed failed."; return 1; fi
+  if [[ $failed == 0 ]]; then echo "$done_."; else echo "$done_; $failed failed."; return 1; fi
 }
-# feature_line NAME OUTPUT RC [TIMES] -> "[ OK ] name" or "[FAIL] name: first error".
+# feature_line NAME OUTPUT RC -> "[ OK ] name" or "[FAIL] name: first error".
 feature_line() {
-  local line took=''
-  if [[ -n ${MAK4_TIMES:-} && -n ${4:-} && -f $4 ]]; then took=" ($(/usr/bin/perl -lane 'printf "%d ms", ($F[1]-$F[0])*1000+0.5' "$4"))"; fi
+  local line
   if [[ $3 == 0 ]] && grep -q 'PASS:' "$2" && ! grep -q 'ERROR:' "$2"; then
-    printf '[ OK ] %s%s\n' "$1" "$took"; return 0
+    printf '[ OK ] %s\n' "$1"; return 0
   fi
   line=$(grep -m1 -E 'ERROR|unavailable|failed|[Cc]ould not|not running|^mak4:' "$2" || tail -1 "$2")
   line=${line#ERROR: }; line=${line#mak4: }
-  printf '[FAIL] %s%s: %s\n' "$1" "$took" "${line:-no report}"; return 1
+  printf '[FAIL] %s: %s\n' "$1" "${line:-no report}"; return 1
 }
 
 # --- dispatch --------------------------------------------------------------
+if [[ ${1:-} == -v ]]; then export MAK4_VERBOSE=1; shift; fi
 feature=${1:-help}; shift || true
 if [[ ${1:-} == --help || ${1:-} == -h ]]; then
   case "$feature" in

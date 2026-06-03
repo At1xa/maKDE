@@ -5,7 +5,7 @@
 @property(nonatomic) pid_t owner;
 @property(nonatomic) NSInteger sourceWindow;
 @property(nonatomic) uint32_t contextId;
-@property(nonatomic,copy) NSString *runtime;
+@property(nonatomic,copy) NSString *port;
 @property(nonatomic) NSRect hitRegion;
 @property(nonatomic) BOOL limitsHitRegion;
 @end
@@ -32,7 +32,7 @@
     if(type==NSEventTypeMouseEntered)type=NSEventTypeMouseMoved;
     if(type==NSEventTypeMouseExited){type=NSEventTypeMouseMoved;point=NSMakePoint(-1,-1);}
     NSRect screen=[self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
-    remoteSurface::send(self.owner,self.runtime,@{@"window":@(self.sourceWindow),@"type":@(type),
+    remoteSurface::send(self.port,@{@"window":@(self.sourceWindow),@"type":@(type),
         @"x":@(point.x),@"y":@(point.y),@"flags":@(event.modifierFlags),@"time":@(event.timestamp),
         @"number":@(boundary?0:event.eventNumber),@"clicks":@(boundary?0:event.clickCount),@"pressure":@(boundary?0:event.pressure),
         @"frame":NSStringFromRect(screen)});
