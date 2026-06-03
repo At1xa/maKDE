@@ -93,6 +93,9 @@ int main(int argc,char **argv){@autoreleasepool{
         host.releasedWhenClosed=NO;
         host.level=NSStatusWindowLevel+2;
         MAK4RemoteSurfaceView *view=[[MAK4RemoteSurfaceView alloc] initWithFrame:NSMakeRect(0,0,60,40)];
+        [view updateTrackingAreas];NSTrackingArea *tracking=view.trackingAreas.firstObject;
+        view.frame=NSMakeRect(2,3,70,50);[view updateTrackingAreas];view.frame=NSMakeRect(0,0,60,40);
+        check::that(tracking && view.trackingAreas.count==1 && view.trackingAreas.firstObject==tracking && (tracking.options&NSTrackingInVisibleRect) && (tracking.options&NSTrackingMouseMoved),"hosted input reuses visible-bounds tracking across frame changes");
         view.owner=[description[@"pid"] intValue];view.sourceWindow=[description[@"window"] integerValue];view.port=description[@"port"];
         host.contentView=view;view.contextId=[description[@"context"] unsignedIntValue];[host orderFrontRegardless];pump(.15);
         NSColor *before=sample(host);

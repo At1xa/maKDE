@@ -34,8 +34,8 @@ static NSRect taskIconContent(NSImage *image){
 }
 @interface MAK4TaskButton : NSButton
 @property(nonatomic,copy) NSString *identity;
-@property(nonatomic,strong) NSImage *frameImage;
-@property(nonatomic,strong) NSImage *hoverImage;
+@property(nonatomic,readonly,strong) NSImage *frameImage;
+@property(nonatomic,readonly,strong) NSImage *hoverImage;
 @property(nonatomic,strong) NSImage *iconImage;
 @property(nonatomic) NSRect iconRect;
 @property(nonatomic) NSRect iconBox;
@@ -51,9 +51,18 @@ static NSRect taskIconContent(NSImage *image){
  BOOL _hover;
  NSEventModifierFlags _pressModifiers;
  NSImage *_highlighted;
+ // Borrowed from the corresponding NSImage wrapper.
+ CGImageRef _frameSource,_hoverSource;
  taskBadge::Layout _badge;
  NSString *_badgeString;
  NSRect _iconContent; // the artwork's square in image coordinates (NSZeroRect: whole image)
+}
+- (void)updateFrame:(CGImageRef)frame hover:(BOOL)hover size:(NSSize)size {
+ NSImage *cached=hover?_hoverImage:_frameImage;
+ CGImageRef previous=hover?_hoverSource:_frameSource;
+ if(previous==frame && (!frame || NSEqualSizes(cached.size,size)))return;
+ NSImage *image=frame?[[NSImage alloc] initWithCGImage:frame size:size]:nil;
+ if(hover){_hoverImage=image;_hoverSource=frame;}else{_frameImage=image;_frameSource=frame;}
 }
 - (void)setIconImage:(NSImage *)image{if(_iconImage==image)return;_iconImage=image;_iconContent=taskIconContent(image);_highlighted=nil;self.needsDisplay=YES;}
 - (void)invalidateBadge {_badge=taskBadge::Layout{};_badgeString=nil;}
@@ -80,9 +89,11 @@ static NSRect taskIconContent(NSImage *image){
  _highlighted=[[NSImage alloc] initWithCGImage:image size:_iconRect.size];return _highlighted;
 }
 - (void)updateTrackingAreas {
- if(_tracking)[self removeTrackingArea:_tracking];
- _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
- [self addTrackingArea:_tracking];[super updateTrackingAreas];
+ if(!_tracking){
+  _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveAlways|NSTrackingInVisibleRect owner:self userInfo:nil];
+  [self addTrackingArea:_tracking];
+ }
+ [super updateTrackingAreas];
 }
 - (void)mouseEntered:(NSEvent *)event{(void)event;_hover=YES;self.needsDisplay=YES;}
 - (void)mouseExited:(NSEvent *)event{(void)event;_hover=NO;self.needsDisplay=YES;}
@@ -245,7 +256,7 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
    auto launcher=kdeTask::launcher(height,self.launcherInset,scale);
    if(button){
     button.frame=NSMakeRect(x,0,launcher.item.width,height);
-    button.frameImage=nil;button.hoverImage=nil;
+    [button updateFrame:nullptr hover:NO size:NSZeroSize];[button updateFrame:nullptr hover:YES size:NSZeroSize];
     button.iconBox=NSMakeRect(launcher.item.x,launcher.item.y,launcher.item.width,launcher.item.height);
     button.scale=scale;button.iconRect=NSMakeRect(launcher.icon.x,launcher.icon.y,launcher.icon.size,launcher.icon.size);button.needsDisplay=YES;
    }
@@ -254,11 +265,11 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
   if(button){
    button.frame=NSMakeRect(x,0,width,height);
    auto state=[item[@"active"] boolValue]?oxygenTask::State::Focus:[item[@"running"] boolValue]?oxygenTask::State::Normal:oxygenTask::State::Launcher;
-   auto image=[&](bool hover){
-    CGImageRef frame=_theme->image(_topEdge,state,hover,width,height,scale);if(!frame)return (NSImage *)nil;
-    NSImage *result=[[NSImage alloc] initWithCGImage:frame size:NSMakeSize(width,height)];CGImageRelease(frame);return result;
-   };
-   button.frameImage=image(false);button.hoverImage=image(true);
+   for(bool hover:{false,true}){
+    CGImageRef frame=_theme->image(_topEdge,state,hover,width,height,scale);
+    [button updateFrame:frame hover:hover size:NSMakeSize(width,height)];
+    if(frame)CGImageRelease(frame);
+   }
    auto icon=kdeTask::icon(width,height,width,{m.left,m.top,m.right,m.bottom},scale);
    auto box=kdeTask::iconBox(width,height,width,{m.left,m.top,m.right,m.bottom});
    button.iconBox=NSMakeRect(box.x,box.y,box.width,box.height);

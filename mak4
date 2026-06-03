@@ -193,8 +193,9 @@ panel() { # on|off|status
     on)
       build "${PANEL_TARGETS[@]}"
       mkdir -p "$DOCK_STATE"; : >"$DOCK_STATE/applied" # `mak4 off` has something to restore
-      local pt='' pt_at; pt_at=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time')
-      pmark() { local t; t=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'); pt+=" $1 $(/usr/bin/perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000+0.5' "$pt_at" "$t") ms"; pt_at=$t; }
+      local pt='' pt_at=''
+      if [[ -n ${MAK4_VERBOSE:-} ]]; then pt_at=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'); fi
+      pmark() { [[ -n ${MAK4_VERBOSE:-} ]] || return 0; local t; t=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%.4f", time'); pt+=" $1 $(/usr/bin/perl -e 'printf "%d", ($ARGV[1]-$ARGV[0])*1000+0.5' "$pt_at" "$t") ms"; pt_at=$t; }
       # A rebuilt executable does not change an existing process or injected image.
       local old_menus old_host
       panel_stop menus & old_menus=$!

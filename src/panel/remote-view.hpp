@@ -9,7 +9,9 @@
 @property(nonatomic) NSRect hitRegion;
 @property(nonatomic) BOOL limitsHitRegion;
 @end
-@implementation MAK4RemoteSurfaceView
+@implementation MAK4RemoteSurfaceView {
+    NSTrackingArea *_tracking;
+}
 - (NSView *)hitTest:(NSPoint)point {
     if(self.hidden)return nil;
     NSPoint local=[self convertPoint:point fromView:self.superview];
@@ -38,8 +40,10 @@
         @"frame":NSStringFromRect(screen)});
 }
 - (void)updateTrackingAreas {
-    for(NSTrackingArea *area in self.trackingAreas)if(area.owner==self)[self removeTrackingArea:area];
-    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveAlways|NSTrackingMouseEnteredAndExited|NSTrackingMouseMoved owner:self userInfo:nil]];
+    if(!_tracking){
+        _tracking=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveAlways|NSTrackingMouseEnteredAndExited|NSTrackingMouseMoved owner:self userInfo:nil];
+        [self addTrackingArea:_tracking];
+    }
     [super updateTrackingAreas];
 }
 - (void)mouseEntered:(NSEvent *)event {[self forward:event];}

@@ -81,7 +81,9 @@ template<class T,void(*Release)(T)> struct Owned {
 // also restricts blur and background contrast to it (PanelView::updateMask).
 inline CGImageRef renderMask(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
  need(std::isfinite(w)&&std::isfinite(h)&&w>0&&h>0&&w<=8192&&h<=8192&&(scale==1||scale==2),"Invalid panel geometry");
- Owned<CGContextRef,CGContextRelease> mask(context(std::lround(w*scale),std::lround(h*scale)));
+ size_t pw=std::lround(w*scale),ph=std::lround(h*scale);
+ Owned<CGContextRef,CGContextRelease> mask(CGBitmapContextCreate(nullptr,pw,ph,8,pw,nullptr,kCGImageAlphaOnly));
+ need(mask,"Cannot allocate panel mask");CGContextSetInterpolationQuality(mask,kCGInterpolationHigh);
  for(auto &[part,r]:layout(a,"mask-"+side,w,h,borders))if(auto p=piece(a,"mask-"+side+"-"+part,part))draw(mask,*p,r,h,scale);
  auto out=CGBitmapContextCreateImage(mask);need(out,"Cannot create panel mask");return out;
 }
@@ -107,9 +109,8 @@ inline CGImageRef render(const Assets&a,const std::string&side,double w,double h
  Owned<CGImageRef,CGImageRelease> maskImage(renderMask(a,side,w,h,scale,borders));
  size_t pw=std::lround(w*scale),ph=std::lround(h*scale);
  Owned<CGContextRef,CGContextRelease> c(context(pw,ph));auto full=CGRectMake(0,0,w,h);
- draw(c,a.at(side+"-center"),full,h,scale);
- CGContextSetBlendMode(c,kCGBlendModeDestinationIn);draw(c,maskImage,full,h,scale);
- CGContextSetBlendMode(c,kCGBlendModeNormal);
+ CGContextSaveGState(c);CGContextClipToMask(c,CGRectMake(0,0,pw,ph),maskImage);
+ draw(c,a.at(side+"-center"),full,h,scale);CGContextRestoreGState(c);
  for(auto &[part,r]:layout(a,side,w,h,borders))if(part!="center")if(auto p=piece(a,side+"-"+part,part))draw(c,*p,r,h,scale);
  auto out=CGBitmapContextCreateImage(c);need(out,"Cannot create panel image");return out;
 }

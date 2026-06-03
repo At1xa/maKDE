@@ -3,7 +3,36 @@
 // matrix and the window-coverage rule. Uses an unshown window of this process only.
 #import <AppKit/AppKit.h>
 #include "../src/menubar/panel-background.hpp"
+#include "../src/dock/frame.hpp"
 #include "check.hpp"
+
+static void maskStorage(const char *directory) {
+    oxygenPanel::Assets assets(directory);
+    bool coverage=true,frames=true,compact=true;
+    for(auto side:{"north","south"})for(double scale:{1.,2.})for(unsigned borders=0;borders<16;++borders){
+        oxygenPanel::Owned<CGContextRef,CGContextRelease> oldMask(oxygenPanel::context(128*scale,48*scale));
+        for(auto &[part,r]:oxygenPanel::layout(assets,std::string("mask-")+side,128,48,borders))
+            if(auto piece=oxygenPanel::piece(assets,std::string("mask-")+side+"-"+part,part))oxygenPanel::draw(oldMask,*piece,r,48,scale);
+        oxygenPanel::Owned<CGImageRef,CGImageRelease> reference(CGBitmapContextCreateImage(oldMask));
+        oxygenPanel::Owned<CGImageRef,CGImageRelease> mask(oxygenPanel::renderMask(assets,side,128,48,scale,borders));
+        auto expected=imagePixels(reference),actual=imagePixels(mask);
+        for(size_t i=3;i<expected.size();i+=4)coverage&=expected[i]==actual[i];
+        compact&=CGImageGetBitsPerPixel(mask)==8 && CGImageGetBytesPerRow(mask)==CGImageGetWidth(mask);
+        oxygenPanel::Owned<CGContextRef,CGContextRelease> oldFrame(oxygenPanel::context(128*scale,48*scale));
+        auto full=CGRectMake(0,0,128,48);
+        oxygenPanel::draw(oldFrame,assets.at(std::string(side)+"-center"),full,48,scale);
+        CGContextSetBlendMode(oldFrame,kCGBlendModeDestinationIn);oxygenPanel::draw(oldFrame,reference,full,48,scale);
+        CGContextSetBlendMode(oldFrame,kCGBlendModeNormal);
+        for(auto &[part,r]:oxygenPanel::layout(assets,side,128,48,borders))if(part!="center")
+            if(auto piece=oxygenPanel::piece(assets,std::string(side)+"-"+part,part))oxygenPanel::draw(oldFrame,*piece,r,48,scale);
+        oxygenPanel::Owned<CGImageRef,CGImageRelease> oldImage(CGBitmapContextCreateImage(oldFrame));
+        oxygenPanel::Owned<CGImageRef,CGImageRelease> image(oxygenPanel::render(assets,side,128,48,scale,borders));
+        frames&=imagePixels(oldImage)==imagePixels(image);
+    }
+    check::that(compact,"Panel masks use one byte per pixel instead of four");
+    check::that(coverage,"Alpha-only masks preserve all 64 side/scale/border combinations");
+    check::that(frames,"Alpha-only masking preserves composed Oxygen frame pixels exactly");
+}
 
 // Renders a layer tree into 64x24 RGBA. renderInContext reads model values, so this is the
 // settled composition, independent of animation timing.
@@ -198,6 +227,7 @@ int main() {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         NSString *assets = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
+        maskStorage(assets.fileSystemRepresentation);
         // No blur or contrast: the effect view stays hidden, so results do not depend on a visible window.
         NSDictionary *docked = @{@"panelAssets": assets, @"location": @"top", @"thickness": @48, @"blurStrength": @0, @"contrast": @NO};
         auto targets = menuSpaces::targets();
