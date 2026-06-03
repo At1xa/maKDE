@@ -43,13 +43,17 @@
 }
 - (void)consume:(NSData *)data {
  [_pending appendData:data];
+ NSUInteger offset=0,generation=_generation;
+ NSData *newline=[NSData dataWithBytes:"\n" length:1];
  for(;;){
-  NSRange end=[_pending rangeOfData:[NSData dataWithBytes:"\n" length:1] options:0 range:NSMakeRange(0,_pending.length)];
+  NSRange end=[_pending rangeOfData:newline options:0 range:NSMakeRange(offset,_pending.length-offset)];
   if(end.location==NSNotFound)break;
-  NSData *line=[_pending subdataWithRange:NSMakeRange(0,end.location)];
-  [_pending replaceBytesInRange:NSMakeRange(0,end.location+1) withBytes:nullptr length:0];
+  NSData *line=[_pending subdataWithRange:NSMakeRange(offset,end.location-offset)];
+  offset=end.location+1;
   [self receive:line];
+  if(_generation!=generation)return;
  }
+ if(offset)[_pending replaceBytesInRange:NSMakeRange(0,offset) withBytes:nullptr length:0];
  // The daemon's lines are short; an unterminated flood is not a badge.
  if(_pending.length>64*1024)_pending.length=0;
 }

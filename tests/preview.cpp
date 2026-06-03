@@ -66,6 +66,16 @@ int main() {
     if (second) CGImageRelease(second);
 
     check::section("Previewable types");
+    UtiCache types;
+    types.get(".mak4-cold-extension");
+    auto png = types.get(".png");
+    bool reused = png != nullptr;
+    for (unsigned i = 0; i < 256; ++i) {
+        types.get(".mak4-extension-" + std::to_string(i));
+        reused &= types.get(".png") == png;
+    }
+    check::that(reused && types.entries.count(".png"), "frequently used file types stay cached under extension pressure");
+    check::that(types.entries.size() == UtiCache::limit && !types.entries.count(".mak4-cold-extension"), "distinct extensions cannot grow the type cache beyond its bound");
     check::that(previewable(tree / "pic.png") && !previewable(tree / "note.txt"), "pictures yes, text no");
     check::that(previewable("clip.mkv") && isVideo("clip.mkv"), "videos without a registered type are previewable");
 

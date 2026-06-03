@@ -37,22 +37,42 @@ struct Random {
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-// The UTI for a file extension, cached per thread. UTTypeCreatePreferredIdentifierForTag
-// reads the type database, and picking asks about the same extensions many times. The
-// cache keeps the retained UTI for the life of the thread (few extensions, so it stays small).
-inline CFStringRef utiFor(const std::string &ext) {
-  static thread_local std::map<std::string, CFStringRef> cache;
-  auto it = cache.find(ext);
-  if (it != cache.end())
-    return it->second;
-  CFStringRef uti = nullptr;
-  if (ext.size() >= 2)
-    if (auto tag = CFStringCreateWithCString(nullptr, ext.c_str() + 1, kCFStringEncodingUTF8)) {
-      uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, tag, nullptr);
-      CFRelease(tag);
+// Borrowed UTIs remain valid until eviction or thread exit.
+struct UtiCache {
+  struct Entry { CFStringRef uti; uint64_t used; };
+  std::map<std::string, Entry> entries;
+  uint64_t clock = 0;
+  static constexpr size_t limit = 128;
+  UtiCache() = default;
+  UtiCache(const UtiCache &) = delete;
+  UtiCache &operator=(const UtiCache &) = delete;
+  ~UtiCache() { for (auto &entry : entries) if (entry.second.uti) CFRelease(entry.second.uti); }
+  CFStringRef get(const std::string &ext) {
+    auto it = entries.find(ext);
+    if (it != entries.end()) {
+      it->second.used = ++clock;
+      return it->second.uti;
     }
-  cache.emplace(ext, uti);
-  return uti;
+    CFStringRef uti = nullptr;
+    if (ext.size() >= 2)
+      if (auto tag = CFStringCreateWithCString(nullptr, ext.c_str() + 1, kCFStringEncodingUTF8)) {
+        uti = UTTypeCreatePreferredIdentifierForTag(kUTTagClassFilenameExtension, tag, nullptr);
+        CFRelease(tag);
+      }
+    if (entries.size() >= limit) {
+      auto oldest = entries.begin();
+      for (auto entry = entries.begin(); entry != entries.end(); ++entry)
+        if (entry->second.used < oldest->second.used) oldest = entry;
+      if (oldest->second.uti) CFRelease(oldest->second.uti);
+      entries.erase(oldest);
+    }
+    entries.emplace(ext, Entry{uti, ++clock});
+    return uti;
+  }
+};
+inline CFStringRef utiFor(const std::string &ext) {
+  static thread_local UtiCache cache;
+  return cache.get(ext);
 }
 // The file types the preview shows: every thumbnailer KDE enables by default (all of
 // them except text). Here: images (incl. raw, HEIF, AVIF, WebP, SVG, EXR, PSD), videos,

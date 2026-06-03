@@ -8,12 +8,14 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <vector>
 #include <string>
 extern "C" char *sandbox_extension_issue_file(const char *, const char *, unsigned);
 namespace fs = std::filesystem;
 static std::string library, assets, state, libraryToken, assetsToken;
 static dispatch_queue_t workQueue;
+static std::mutex tokenLock;
 static std::string token(const std::string &path) {
     char *value = sandbox_extension_issue_file("com.apple.app-sandbox.read", path.c_str(), 0);
     if (!value) throw std::runtime_error("cannot issue sandbox read extension");
@@ -46,8 +48,12 @@ static bool apply(pid_t pid, const std::string &name, const std::string &command
             // The native worker first tries RTLD_NOLOAD and consumes extensions
             // only for a new image. Supplying them for every initial load also
             // handles sandboxed apps without an expensive signing-info query.
-            if (command == "set" && libraryToken.empty()) {
-                libraryToken = token(state); assetsToken = token(assets);
+            if (command == "set") {
+                std::lock_guard<std::mutex> guard(tokenLock);
+                if (libraryToken.empty()) {
+                    auto runtimeToken=token(state), artworkToken=token(assets);
+                    libraryToken=std::move(runtimeToken);assetsToken=std::move(artworkToken);
+                }
             }
             reply = injection::run(pid, library, command, command == "set" ? assets : "",
                                    command == "set" ? libraryToken : "", command == "set" ? assetsToken : "");
@@ -75,6 +81,24 @@ static void prepare(const std::string &root) {
     char hex[65]; for (unsigned i = 0; i < sizeof digest; ++i) snprintf(hex + i * 2, 3, "%02x", digest[i]);
     library = state + "/window-buttons-global-" + hex + ".dylib";
     if (!fs::exists(library)) fs::copy_file(root + "/build/window-buttons.dylib", library);
+}
+static unsigned applyAll(const std::vector<NSRunningApplication *> &apps,const std::string &command,std::string *report=nullptr) {
+    std::vector<std::string> replies(apps.size());
+    std::vector<unsigned char> failures(apps.size());
+    auto *output=replies.data();auto *failed=failures.data();
+    dispatch_apply(apps.size(),dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t i){
+        @autoreleasepool {
+            NSRunningApplication *app=apps[i];
+            failed[i]=!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command,&output[i]);
+        }
+    });
+    unsigned count=0;
+    for(size_t i=0;i<apps.size();++i){
+        count+=failures[i];
+        if(report)*report+=replies[i];else fputs(replies[i].c_str(),failures[i]?stderr:stdout);
+    }
+    if(!report)fflush(stdout);
+    return count;
 }
 static bool eligible(NSRunningApplication *app) {
     if (app.terminated || app.processIdentifier == getpid() || app.activationPolicy == NSApplicationActivationPolicyProhibited) return false;
@@ -119,9 +143,7 @@ static CFDataRef serviceReceive(CFMessagePortRef, SInt32, CFDataRef data, void *
         @autoreleasepool {
             auto command = runtimeCommand(args[0]);
             std::vector<std::string> names(args.begin() + 1, args.end());
-            for (NSRunningApplication *app : matchingApps(names)) {
-                ++count; if (!apply(app.processIdentifier, app.localizedName.UTF8String ?: "App", command, &report)) ++failed;
-            }
+            auto apps=matchingApps(names);count=(unsigned)apps.size();failed=applyAll(apps,command,&report);
         }
     });
     report += std::to_string(count) + " apps checked, " + std::to_string(failed) + " unavailable.\n";
@@ -157,7 +179,8 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc < 3) { fprintf(stderr, "usage: window-buttons ROOT on|off|status|watch [--pid PID | APP...]\n"); return 2; }
         try {
-            prepare(argv[1]); std::string verb = argv[2];
+            @autoreleasepool { prepare(argv[1]); }
+            std::string verb = argv[2];
             std::string command = runtimeCommand(verb);
             if (verb == "watch") {
                 workQueue = dispatch_queue_create("org.mak4.windowbuttons.work", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
@@ -177,11 +200,9 @@ int main(int argc, char **argv) {
                 if (!*argv[4] || *end || pid <= 0 || pid > INT32_MAX) throw std::runtime_error("invalid PID");
                 return apply((pid_t)pid, "App", command) ? 0 : 1;
             }
-            unsigned failed = 0, count = 0;
             std::vector<std::string> names(argv + 3, argv + argc);
-            for (NSRunningApplication *app : matchingApps(names)) {
-                ++count; if (!apply(app.processIdentifier, app.localizedName.UTF8String ?: "App", command)) ++failed;
-            }
+            auto apps=matchingApps(names);unsigned count=(unsigned)apps.size();
+            unsigned failed=applyAll(apps,command);
             if (!count) { fprintf(stderr, "No matching GUI apps are running.\n"); return 1; }
             fprintf(stdout, "%u apps checked, %u unavailable.\n", count, failed);
             return failed ? 1 : 0;

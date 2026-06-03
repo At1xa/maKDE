@@ -52,7 +52,7 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
         if(!configured && !fs::is_regular_file(directory/"pieces.tsv"))
             directory=fs::canonical(sourceLibrary).parent_path().parent_path()/"assets/oxygen-panel";
         NSMutableDictionary<NSString *,NSData *> *pieces=[NSMutableDictionary new];
-        NSMutableData *fingerprint=[NSMutableData new];
+        CC_SHA256_CTX fingerprint;CC_SHA256_Init(&fingerprint);
         // The theme's solid/ override holds the opaque panel twin (panel-background.hpp), so it
         // is cached beside the translucent pieces under the same key it has in the theme.
         auto load=[&](const fs::path &from,NSString *prefix){
@@ -63,14 +63,14 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
                 NSData *data=[NSData dataWithContentsOfFile:@((from/name.UTF8String).c_str())];
                 if(!data)throw std::runtime_error("cannot read Oxygen panel piece");
                 pieces[key]=data;NSData *label=[key dataUsingEncoding:NSUTF8StringEncoding];
-                uint64_t length=label.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:label];
-                length=data.length;[fingerprint appendBytes:&length length:sizeof length];[fingerprint appendData:data];
+                uint64_t length=label.length;CC_SHA256_Update(&fingerprint,&length,sizeof length);CC_SHA256_Update(&fingerprint,label.bytes,(CC_LONG)label.length);
+                length=data.length;CC_SHA256_Update(&fingerprint,&length,sizeof length);CC_SHA256_Update(&fingerprint,data.bytes,(CC_LONG)data.length);
             }
         };
         load(directory,@"");load(directory/"solid",@"solid/");
         if(fs::is_directory(directory/"menu"))load(directory/"menu",@"menu/");
         if(!pieces[@"pieces.tsv"])throw std::runtime_error("missing Oxygen panel assets; run make assets");
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256(fingerprint.bytes,(CC_LONG)fingerprint.length,digest);
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256_Final(digest,&fingerprint);
         char hex[65];for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
         fs::path cached=fs::path(style)/(std::string("panel-")+hex);
         if(!fs::is_regular_file(cached/"pieces.tsv")){
@@ -195,20 +195,22 @@ int main(int argc,char **argv) { @autoreleasepool {
         stateDirectory=state;
         fs::create_directories(state);
         std::string source=std::string(argv[1])+"/build/"+runtimeName+".dylib";
-        NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:source.c_str()]];
-        if(!data) throw std::runtime_error(std::string(runtimeName)+".dylib is missing; run make");
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
-        char hex[65]; for(unsigned i=0;i<sizeof digest;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
-        library=state+"/"+runtimeName+"-"+hex+".dylib";
-        if(!fs::exists(library)) fs::copy_file(source,library);
-        if(verb=="on" || verb=="watch" || verb=="inspect") {
-            if(verb!="inspect"){
-                style=state;
-                copyStyle(argv[1],source);
+        @autoreleasepool {
+            NSData *data=[NSData dataWithContentsOfFile:[NSString stringWithUTF8String:source.c_str()]];
+            if(!data) throw std::runtime_error(std::string(runtimeName)+".dylib is missing; run make");
+            unsigned char digest[CC_SHA256_DIGEST_LENGTH]; CC_SHA256(data.bytes,(CC_LONG)data.length,digest);
+            char hex[65]; for(unsigned i=0;i<sizeof digest;i++) snprintf(hex+i*2,3,"%02x",digest[i]);
+            library=state+"/"+runtimeName+"-"+hex+".dylib";
+            if(!fs::exists(library)) fs::copy_file(source,library);
+            if(verb=="on" || verb=="watch" || verb=="inspect") {
+                if(verb!="inspect"){
+                    style=state;
+                    copyStyle(argv[1],source);
+                }
+                char *token=sandbox_extension_issue_file("com.apple.app-sandbox.read",state.c_str(),0);
+                if(!token) throw std::runtime_error("cannot issue sandbox read extension");
+                extension=token; free(token);
             }
-            char *token=sandbox_extension_issue_file("com.apple.app-sandbox.read",state.c_str(),0);
-            if(!token) throw std::runtime_error("cannot issue sandbox read extension");
-            extension=token; free(token);
         }
         std::string command=verb=="on"?"set":verb=="off"?"restore":verb=="refresh"?"refresh":verb=="inspect"?"inspect":"verify";
         if(verb=="watch") {

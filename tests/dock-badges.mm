@@ -4,6 +4,9 @@
 #import "../src/panel/dock-items.hpp"
 #include <servers/bootstrap.h>
 #include <cstdio>
+@interface MAK4DockBadges (BatchFixture)
+- (void)consume:(NSData *)data;
+@end
 static unsigned failures;
 static void check(bool pass,const char *name){printf("%s: %s\n",pass?"PASS":"FAIL",name);if(!pass)++failures;}
 static bool waitFor(bool (^done)(void)){
@@ -34,6 +37,15 @@ int main(int argc,char **argv){@autoreleasepool{
  check(changes==1,"Malformed and repeated events publish nothing");
  [parser receive:json(@"{\"pid\":40,\"pidVersion\":1,\"label\":null,\"event\":\"clear\"}")];
  check(!parser.badges.count && changes==2,"A clear from the owning incarnation removes the badge");
+
+ [parser consume:json(@"{\"pid\":40,\"pidVersion\":1,\"label\":\"1\",\"event\":\"set\"}\ninvalid\n{\"pid\":40,\"pidVersion\":1,\"label\":\"2\",\"event\":\"set\"}\n{\"pid\":40,")];
+ check(changes==4 && [parser.badges[@40] isEqual:@"2"],"A batch publishes valid events in order and retains its partial final line");
+ [parser consume:json(@"\"pidVersion\":1,\"label\":\"3\",\"event\":\"set\"}\n")];
+ check(changes==5 && [parser.badges[@40] isEqual:@"3"],"The next read completes a split badge event exactly once");
+ __weak MAK4DockBadges *weakParser=parser;
+ parser.changed=^(NSDictionary *labels){if([labels[@40] isEqual:@"4"])[weakParser stop];};
+ [parser consume:json(@"{\"pid\":40,\"pidVersion\":1,\"label\":\"4\",\"event\":\"set\"}\n{\"pid\":40,\"pidVersion\":1,\"label\":\"5\",\"event\":\"set\"}\n")];
+ check(!parser.badges.count,"Stopping from a callback discards the remaining batch");
 
  NSString *service=[NSString stringWithFormat:@"org.mak4.dockd.test.badges.%d",getpid()];
  MAK4DockBadges *badges=[[MAK4DockBadges alloc] initWithDaemon:@(argv[1]) service:service];

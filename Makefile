@@ -310,6 +310,14 @@ build/window-buttons: src/buttons/controller.mm src/inject/main.cpp src/inject/b
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
+build/buttons-controller-test: tests/buttons-controller.mm tests/check.hpp src/buttons/controller.mm src/inject/api.hpp
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: test-buttons-controller
+test-buttons-controller: build/buttons-controller-test
+	./build/buttons-controller-test
+test: test-buttons-controller
+
 
 build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp
 	@mkdir -p build
