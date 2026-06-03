@@ -1,7 +1,7 @@
 /*
  * mak4-root: one administrator password keeps mak4's root entry points
- * available until they go unused for 30 minutes. Unlike a sudo ticket it
- * runs nothing but mak4's own commands, and only for the user who started it.
+ * available until restart. Unlike a sudo ticket it runs nothing but mak4's
+ * own commands, and only for the user who started it.
  *
  *   mak4-root serve SOCKET UID ROOT   (as root; returns once SOCKET listens)
  *   mak4-root run SOCKET [COMMAND [ARG...]]
@@ -25,12 +25,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 
-#ifndef IDLE
-#define IDLE   (30 * 60)
-#endif
 #define MAXMSG 65536
 #define NFDS   3
 
@@ -158,11 +154,9 @@ static int
 serve(const char *path)
 {
 	struct sockaddr_un sa;
-	struct stat bound, now;
 	struct pollfd pfd;
 	char dir[PATH_MAX];
-	time_t last;
-	int s, c, active = 0, null;
+	int s, c, null;
 	pid_t pid;
 
 	snprintf(dir, sizeof(dir), "%s", path);
@@ -174,7 +168,7 @@ serve(const char *path)
 	unlink(path);
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
 	    chown(path, owner, (gid_t)-1) < 0 || chmod(path, 0600) < 0 ||
-	    listen(s, 16) < 0 || stat(path, &bound) < 0) {
+	    listen(s, 16) < 0) {
 		perror("mak4-root");
 		return 1;
 	}
@@ -187,33 +181,21 @@ serve(const char *path)
 		dup2(null, 1);
 		dup2(null, 2);
 	}
-	last = time(NULL);
 	pfd.fd = s;
 	pfd.events = POLLIN;
 	for (;;) {
-		while (waitpid(-1, NULL, WNOHANG) > 0) {
-			active--;
-			last = time(NULL);
-		}
-		if (!active && time(NULL) - last >= IDLE)
-			break;
-		if (poll(&pfd, 1, 10000) <= 0)
+		/* Finished requests are reaped at least every 10 s. */
+		while (waitpid(-1, NULL, WNOHANG) > 0)
+			;
+		if (poll(&pfd, 1, 10000) <= 0 || (c = accept(s, NULL, NULL)) < 0)
 			continue;
-		if ((c = accept(s, NULL, NULL)) < 0)
-			continue;
-		last = time(NULL);
-		if ((pid = fork()) == 0) {
+		if (fork() == 0) {
 			close(s);
 			handle(c);
 		}
-		if (pid > 0)
-			active++;
 		close(c);
 	}
-	/* A newer server may own the path now. */
-	if (stat(path, &now) == 0 && now.st_ino == bound.st_ino)
-		unlink(path);
-	return 0;
+	/* NOTREACHED */
 }
 
 static int

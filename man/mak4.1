@@ -185,12 +185,12 @@ Save an offscreen panel image.
 Print a short command overview.
 .TP
 .B -v
-Before on, off or status: also list the processes each component runs in and
-the startup phases.
-These commands end with each component's time, the peak memory of the
-processes it ran (root commands included) and the footprint of the mak4
-processes it leaves running. Memory used inside Apple's processes is not
-separable and shows as \-.
+Before on, off or status: also show step times, the panel's own steps and the
+PID and COMMAND of the processes each component runs in.
+These commands print one line per component with its TIME, the PEAK RSS of the
+processes it ran (root commands included) and the RSS of the mak4 processes it
+leaves running. Memory used inside Apple's processes is not separable and
+shows as \-.
 .TP
 .B --version
 Print the installed build ID.
@@ -230,7 +230,7 @@ Panel process records and logs.
 .TP
 .I /var/run/mak4/
 Socket of mak4-root, which runs mak4's own root commands after one password
-and exits after 30 minutes without use.
+until restart.
 .TP
 .I PREFIX/libexec/mak4/backups/
 Backups for persistent icon and preference changes. Updates preserve them.

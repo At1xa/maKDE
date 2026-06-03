@@ -109,8 +109,10 @@ separate workstream.
 | `tests/` | Component, native-contract and foreground fixtures |
 | `research/` | Implementation contracts, ownership checklist and analysis tools |
 | `research/local/`, `build/` | Ignored native-analysis artifacts and build outputs |
+| `scripts/` | Installation, snapshots and unattended agent turns |
 
-`make kde-sources` obtains KDE dependencies; `make assets` generates artwork.
+`make kde-sources` fetches the KDE checkouts at the commits pinned in the
+Makefile; `make assets` generates artwork.
 Preserve `backups/` for icon-cache restoration. Runtime libraries are loaded by
 content hash; menu/status control runs through owner main-loop message ports.
 
@@ -126,6 +128,30 @@ activate existing applications or open menus/Mission Control. Check the running
 panel before state-changing tests, preserve T3 and restore foreground/test state.
 General tests do not certify complete native producer shutdown. The checklist
 separates implemented functionality from retirement and regression checks.
+
+## MAINTENANCE
+
+```bash
+scripts/backup.sh [--research] [DEST]
+scripts/backup.sh list [DEST]
+scripts/backup.sh restore SNAPSHOT DIR
+scripts/agents.sh [ROUNDS]
+```
+
+`backup.sh` snapshots what cannot be regenerated: the git history, the working
+tree including uncommitted files, and `backups/`. `--research` adds
+`research/local/`. Unchanged files are hard links to the previous snapshot. DEST
+defaults to `$MAK4_BACKUP_DIR` or `~/Backups/mak4`; the newest
+`$MAK4_BACKUP_KEEP` (30) are kept. A restored checkout needs
+`make kde-sources assets` before `make install`.
+
+`agents.sh` runs ROUNDS (5) rounds of Claude (Opus 5.5) then Codex (GPT 6.1, low
+reasoning) with the prompt in the script, one at a time, without permission
+prompts or sandbox. Each turn follows a snapshot and is logged in
+`research/local/agents/`. Creating `research/local/agents/stop` ends the run
+before the next turn; two turns in a row without a commit also end it. A turn may
+last `$MAK4_AGENT_HOURS` (2) hours. `CLAUDE_MODEL` and `CODEX_MODEL` override the
+models.
 
 ## SEE ALSO
 

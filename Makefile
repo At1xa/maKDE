@@ -124,7 +124,7 @@ build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
-# Root commands after one password, and memory figures for the run summary.
+# Root commands after one password, and peak RSS for the run summary.
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
@@ -146,26 +146,32 @@ build/transition-probe: research/tools/transition-probe.mm src/menubar/native-ov
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
 
 # --- KDE sources and the artwork made from them ---------------------------------
-# Nothing KDE ships is kept in this repo: the three upstream checkouts are cloned
-# beside the sources (gitignored), and every asset drawn from them is generated
-# into assets/ (gitignored) when missing. Needs Qt6 (QtSvg, QtGui) and rsvg-convert.
+# Nothing KDE ships is kept in this repo: the upstream checkouts are fetched beside
+# the sources (gitignored) at the pinned commits below, and every asset drawn from
+# them is generated into assets/ (gitignored) when missing. Needs Qt6 (QtSvg,
+# QtGui) and rsvg-convert.
 #   oxygen        Plasma theme, colours, look-and-feel   (panel frame)
 #   oxygen-icons  the icon theme                         (tray icons, folder icon)
 #   kguiaddons    KColorUtils                            (window buttons)
-KDE_SOURCES := oxygen=https://invent.kde.org/plasma/oxygen.git \
-               oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git \
-               kguiaddons=https://invent.kde.org/frameworks/kguiaddons.git \
-               libplasma=https://invent.kde.org/plasma/libplasma.git
+#   libplasma     Plasma 6.4.6 panel geometry            (panel layout)
+KDE_SOURCES := oxygen=https://invent.kde.org/plasma/oxygen.git@4ac6bae59ccc4140cad2dc585f2946aa78f99b7f \
+               oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@acf76c74a1ab863a6cdf31d36ec29bbc710eed58 \
+               kguiaddons=https://invent.kde.org/frameworks/kguiaddons.git@3309faa29c96ee580b313c7b4ab0ac08038386c1 \
+               libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.4.6
 .PHONY: kde-sources update-oxygen assets
 kde-sources:
-	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; [ -d $$dir ] || git clone -q --depth 1 $${s#*=} $$dir; done
+	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; spec=$${s#*=}; [ -d $$dir ] && continue; \
+	  echo "Fetching $$dir"; git init -q $$dir && git -C $$dir remote add origin $${spec%@*} && \
+	  git -C $$dir fetch -q --depth 1 origin $${spec##*@} && git -C $$dir checkout -q FETCH_HEAD || { rm -rf $$dir; exit 1; }; done
 ASSETS := assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv \
           assets/oxygen-buttons/close_active@2x.png \
           assets/oxygen-tray/colors assets/oxygen/places/folder/256.png assets/oxygen-tasks/pieces.tsv
 assets: $(ASSETS)
-# Pulls every checkout and regenerates all the artwork from it.
+# Moves every checkout to upstream's latest commit and regenerates the artwork;
+# copy the printed commits into KDE_SOURCES to keep them.
 update-oxygen: kde-sources
-	@for s in $(KDE_SOURCES); do git -C $${s%%=*} pull -q --ff-only; done
+	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; git -C $$dir fetch -q --depth 1 origin HEAD && \
+	  git -C $$dir checkout -q FETCH_HEAD && echo "$$dir $$(git -C $$dir rev-parse HEAD)"; done
 	rm -f $(ASSETS)
 	$(MAKE) assets
 
