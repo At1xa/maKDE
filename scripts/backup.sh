@@ -9,6 +9,7 @@
 #   backup.sh restore SNAPSHOT DIR  rebuild a checkout from a snapshot
 # DEST defaults to $MAK4_BACKUP_DIR or ~/Backups/mak4; the newest $MAK4_BACKUP_KEEP
 # (default 30) snapshots are kept.
+# Snapshot directories are locked (chflags uchg); chflags -R nouchg unlocks one.
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 KEEP=${MAK4_BACKUP_KEEP:-30}
@@ -39,12 +40,17 @@ create() {
     rsync -a ${prev:+--link-dest="$prev/research-local"} "$ROOT/research/local/" "$snap.partial/research-local/"
   fi
   mv "$snap.partial" "$snap"
+  # Locked directories make an accidental rm -rf fail. Files stay unlocked: link(2)
+  # refuses immutable files, and the next snapshot hard-links them.
+  find "$snap" -type d -exec chflags uchg {} +
+  # A copy of this script restores without the checkout.
+  cp "$0" "$dest/backup.sh"
   # du counts a hard-linked file once, under the first path given.
   echo "Snapshot $snap ($(du -sh ${prev:+"$prev"} "$snap" | tail -1 | cut -f1) new)"
   # Retention: the oldest snapshots beyond KEEP, and any interrupted ones.
   rm -rf "$dest"/*.partial
   local all=("$dest"/[0-9]*[0-9]/) i
-  for ((i = 0; i < ${#all[@]} - KEEP; i++)); do rm -rf "${all[i]}"; done
+  for ((i = 0; i < ${#all[@]} - KEEP; i++)); do chflags -R nouchg "${all[i]}"; rm -rf "${all[i]}"; done
 }
 
 list() {
@@ -69,6 +75,6 @@ restore() {
 case ${1:-} in
   list) shift; list "$@" ;;
   restore) shift; restore "$@" ;;
-  -h|--help) sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' ;;
   *) create "$@" ;;
 esac

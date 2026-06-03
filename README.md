@@ -142,7 +142,9 @@ scripts/agents.sh [ROUNDS]
 tree including uncommitted files, and `backups/`. `--research` adds
 `research/local/`. Unchanged files are hard links to the previous snapshot. DEST
 defaults to `$MAK4_BACKUP_DIR` or `~/Backups/mak4`; the newest
-`$MAK4_BACKUP_KEEP` (30) are kept. A restored checkout needs
+`$MAK4_BACKUP_KEEP` (30) are kept. Snapshot directories are locked with
+`chflags uchg`, so `rm -rf` fails on them; `chflags -R nouchg` unlocks one.
+`backup.sh` is also copied into DEST. A restored checkout needs
 `make kde-sources assets` before `make install`.
 
 `agents.sh` runs ROUNDS (5) rounds of Claude (Opus 5.5) then Codex (GPT 6.1, low

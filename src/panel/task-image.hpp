@@ -2,6 +2,7 @@
 #include "../dock/frame.hpp"
 #include <tuple>
 #include <cmath>
+#include <cstdint>
 #include <ImageIO/ImageIO.h>
 #include "icon-highlight.hpp"
 namespace oxygenTask {
@@ -27,7 +28,9 @@ class Theme {
   return image;
  }
  using Key=std::tuple<std::string,double,double,double>;
- std::map<Key,CGImageRef> images;
+ struct Cached { CGImageRef image; uint64_t used; };
+ std::map<Key,Cached> images;
+ uint64_t use=0;
  bool exists(const std::string &p)const{return assets.find(p+"-center");}
 public:
  explicit Theme(const std::string &directory):assets(directory),directory(directory){}
@@ -50,12 +53,17 @@ public:
  CGImageRef image(bool top,State state,bool hover,double w,double h,double scale){
   auto p=prefix(top,state,hover);if(p.empty())return nullptr;
   Key key{p,w,h,scale};auto found=images.find(key);
-  if(found!=images.end())return CGImageRetain(found->second);
+  if(found!=images.end()){found->second.used=++use;return CGImageRetain(found->second.image);}
   auto rendered=exact(p,w,h,scale);
   if(!rendered)rendered=oxygenPanel::renderFrame(assets,p,w,h,scale);
-  if(images.size()>=32)clear();images[key]=rendered;return CGImageRetain(rendered);
+  if(images.size()>=32){
+   auto oldest=images.begin();
+   for(auto entry=images.begin();entry!=images.end();++entry)if(entry->second.used<oldest->second.used)oldest=entry;
+   CGImageRelease(oldest->second.image);images.erase(oldest);
+  }
+  images[key]={rendered,++use};return CGImageRetain(rendered);
  }
- void clear(){for(auto &entry:images)CGImageRelease(entry.second);images.clear();}
+ void clear(){for(auto &entry:images)CGImageRelease(entry.second.image);images.clear();use=0;}
  size_t cached()const{return images.size();}
 };
 }

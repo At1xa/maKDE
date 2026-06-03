@@ -116,9 +116,12 @@ panel_config() {
 }
 panel_alive() { # NAME -> 0 if its recorded pid still runs the recorded start time
   local pid start
+  local -a actual
   [[ -f $PANEL_STATE/$1.pid ]] || return 1
   read -r pid start <"$PANEL_STATE/$1.pid" || return 1
-  [[ -n $pid && $(ps -o lstart= -p "$pid" 2>/dev/null | xargs) == "$start" ]] # ps pads lstart
+  [[ -n $pid ]] || return 1
+  read -ra actual < <(ps -o lstart= -p "$pid" 2>/dev/null) || return 1
+  [[ ${actual[*]} == "$start" ]]
 }
 panel_spawn() { # NAME COMMAND... (detached, logged, recorded with its start time)
   local name=$1 pid; shift

@@ -23,6 +23,17 @@ printf 'PASS: ready\n' > "$tmp/report"
 if passed "$tmp/report" 1; then exit 1; fi
 echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/nonzero reports fail.'
 
+(
+  PANEL_STATE="$tmp/panel-identity"; mkdir "$PANEL_STATE"
+  printf '%s %s\n' "$$" "$(ps -o lstart= -p "$$" | xargs)" >"$PANEL_STATE/host.pid"
+  panel_alive host
+  printf '%s wrong start time\n' "$$" >"$PANEL_STATE/host.pid"
+  if panel_alive host; then exit 1; fi
+  printf '999999 missing process\n' >"$PANEL_STATE/host.pid"
+  if panel_alive host; then exit 1; fi
+)
+echo 'PASS: panel identity accepts padded start times and rejects reused or absent PIDs.'
+
 # Off must actually retire a blocked owned child before forgetting its identity.
 (
   PANEL_STATE="$tmp/panel-stop"; mkdir "$PANEL_STATE"

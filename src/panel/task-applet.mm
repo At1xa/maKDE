@@ -51,10 +51,18 @@ static NSRect taskIconContent(NSImage *image){
  BOOL _hover;
  NSEventModifierFlags _pressModifiers;
  NSImage *_highlighted;
+ taskBadge::Layout _badge;
+ NSString *_badgeString;
  NSRect _iconContent; // the artwork's square in image coordinates (NSZeroRect: whole image)
 }
 - (void)setIconImage:(NSImage *)image{if(_iconImage==image)return;_iconImage=image;_iconContent=taskIconContent(image);_highlighted=nil;self.needsDisplay=YES;}
-- (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;}
+- (void)invalidateBadge {_badge=taskBadge::Layout{};_badgeString=nil;}
+- (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;[self invalidateBadge];}
+- (void)setIconBox:(NSRect)rect{if(NSEqualRects(_iconBox,rect))return;_iconBox=rect;[self invalidateBadge];}
+- (void)setBadgeColors:(taskBadge::Colors)colors {
+ bool same=true;for(int i=0;i<3;++i)same&=_badgeColors.text[i]==colors.text[i] && _badgeColors.background[i]==colors.background[i] && _badgeColors.highlight[i]==colors.highlight[i];
+ if(same)return;_badgeColors=colors;[self invalidateBadge];self.needsDisplay=YES;
+}
 - (void)setBadgeText:(NSString *)text{if(text==_badgeText || [text isEqual:_badgeText])return;_badgeText=[text copy];self.needsDisplay=YES;}
 - (void)setScale:(CGFloat)scale{if(_scale==scale)return;_scale=scale;_highlighted=nil;}
 // Built on first hover at the painted pixel size and kept until icon/geometry change.
@@ -78,16 +86,24 @@ static NSRect taskIconContent(NSImage *image){
 }
 - (void)mouseEntered:(NSEvent *)event{(void)event;_hover=YES;self.needsDisplay=YES;}
 - (void)mouseExited:(NSEvent *)event{(void)event;_hover=NO;self.needsDisplay=YES;}
+- (const taskBadge::Layout &)badgeLayout {
+ CFStringRef text=taskBadge::text((__bridge CFStringRef)_badgeText);
+ NSString *label=(__bridge NSString *)text;
+ if(label!=_badgeString && ![label isEqual:_badgeString]){
+  kdeTask::Rect box{NSMinX(_iconBox),NSMinY(_iconBox),NSWidth(_iconBox),NSHeight(_iconBox)};
+  _badge=taskBadge::layout(text,box,{NSMinX(_iconRect),NSMinY(_iconRect),NSWidth(_iconRect)},nullptr,_badgeColors);
+  _badgeString=[label copy];
+ }
+ if(text)CFRelease(text);
+ return _badge;
+}
 - (void)drawRect:(NSRect)dirty {
  (void)dirty;NSImage *frame=_hover?self.hoverImage:self.frameImage;
  // Both images are top-row-first; respecting the flipped context keeps them upright.
  [frame drawInRect:self.bounds fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
  NSImage *icon=_hover?self.highlightedIcon:self.iconImage;
  NSRect content=_hover?NSZeroRect:_iconContent; // the highlighted copy is already fitted
- CFStringRef text=taskBadge::text((__bridge CFStringRef)_badgeText);
- kdeTask::Rect box{NSMinX(_iconBox),NSMinY(_iconBox),NSWidth(_iconBox),NSHeight(_iconBox)};
- taskBadge::Layout badge=taskBadge::layout(text,box,{NSMinX(_iconRect),NSMinY(_iconRect),NSWidth(_iconRect)},nullptr,_badgeColors);
- if(text)CFRelease(text);
+ const taskBadge::Layout &badge=[self badgeLayout];
  if(!badge.line){[icon drawInRect:self.iconRect fromRect:content operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];return;}
  // TaskBadgeOverlay: the mask is cut out of the icon only, then the badge drawn.
  CGContextRef context=NSGraphicsContext.currentContext.CGContext;

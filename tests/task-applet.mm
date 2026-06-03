@@ -6,6 +6,10 @@
 #include "../src/panel/task-geometry.hpp"
 #include "../src/panel/task-badge.hpp"
 #include "check.hpp"
+@interface NSButton (BadgeLayoutTest)
+- (const taskBadge::Layout &)badgeLayout;
+- (void)setBadgeColors:(taskBadge::Colors)colors;
+@end
 static NSDictionary *item(NSString *identity,bool running,bool active){return @{@"id":identity,@"url":identity,@"label":identity,@"role":@"application",@"running":@(running),@"active":@(active)};}
 static NSData *capture(NSView *view){
  NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
@@ -46,6 +50,19 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check::that(geometry && visible,"All Oxygen task states render at 24/48 points and 1x/2x");
  auto a=theme.image(true,oxygenTask::State::Focus,false,28,24,2),b=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
  check::that(a==b && theme.cached()<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
+ theme.clear();
+ auto cold=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
+ auto hot=theme.image(true,oxygenTask::State::Focus,false,29,24,2);
+ bool retained=true;
+ for(int width=30;width<62;++width){
+  auto frame=theme.image(true,oxygenTask::State::Focus,false,width,24,2);CGImageRelease(frame);
+  frame=theme.image(true,oxygenTask::State::Focus,false,29,24,2);
+  retained&=frame==hot;CGImageRelease(frame);
+ }
+ check::that(retained,"Frequently used task frame survives cache pressure");
+ auto replaced=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
+ check::that(replaced!=cold && theme.cached()==32,"Cache evicts an unused frame while retaining its 32-frame bound");
+ CGImageRelease(replaced);CGImageRelease(cold);CGImageRelease(hot);
  auto margins=theme.margins(true);auto icon=kdeTask::icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom});
  check::that(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
  check::that(kdeTask::roundedIconSize(15)==15 && kdeTask::roundedIconSize(18)==16 && kdeTask::roundedIconSize(31)==22 && kdeTask::roundedIconSize(47)==32 && kdeTask::roundedIconSize(63)==48 && kdeTask::roundedIconSize(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
@@ -105,6 +122,22 @@ int main(int argc,char **argv){@autoreleasepool{try{
  NSMutableDictionary *badged=[first mutableCopy];badged[@"badge"]=@"3";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
  NSData *withBadge=capture(firstButton);
  check::that(withBadge.length && ![withBadge isEqual:normal],"A task badge changes the rendered task");
+ CTLineRef badgeLine=[firstButton badgeLayout].line;CFRetain(badgeLine);
+ check::that([capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout].line==badgeLine,"Repeated badge repaints reuse CoreText layout and preserve pixels");
+ badged=[badged mutableCopy];badged[@"badge"]=@"4";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
+ check::that(![capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout].line!=badgeLine,"Changed badge text replaces the cached layout");
+ CFRelease(badgeLine);
+ NSValue *iconRect=[firstButton valueForKey:@"iconRect"];
+ badgeLine=[firstButton badgeLayout].line;CFRetain(badgeLine);
+ NSRect smaller=iconRect.rectValue;smaller.size.width-=2;smaller.size.height-=2;
+ [firstButton setValue:[NSValue valueWithRect:smaller] forKey:@"iconRect"];
+ check::that([firstButton badgeLayout].line!=badgeLine,"Changed icon geometry rebuilds badge layout");
+ CFRelease(badgeLine);[firstButton setValue:iconRect forKey:@"iconRect"];
+ badgeLine=[firstButton badgeLayout].line;CFRetain(badgeLine);
+ taskBadge::Colors changedColors=colors;changedColors.text[0]=1;
+ [firstButton setBadgeColors:changedColors];
+ check::that([firstButton badgeLayout].line!=badgeLine,"Changed badge colours replace the cached CoreText line");
+ CFRelease(badgeLine);[firstButton setBadgeColors:colors];
  view.items=@[first,second];[view layoutSubtreeIfNeeded];check::that([capture(firstButton) isEqual:normal],"Clearing the badge restores the exact task appearance");
  view.items=@[second,first];[view layoutSubtreeIfNeeded];
  check::that(view.taskButtons[0]==secondButton && view.taskButtons[1]==firstButton && [view.accessibilityChildren isEqual:view.taskButtons],"Reordering preserves button and AX identity while updating traversal order");
