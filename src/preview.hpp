@@ -12,6 +12,8 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <spawn.h>
+#include <signal.h>
+#include <cerrno>
 #include <sys/wait.h>
 namespace preview {
 // Thumbnails keyed by (file, pixel size), reused across the sizes of one preview.
@@ -129,6 +131,7 @@ inline CGImageRef quickLook(const fs::path &file, int maxPixels) {
 
 // Runs argv, returns its stdout (at most 64 MiB); empty on failure.
 inline Bytes capture(const std::vector<std::string> &args) {
+  if (args.empty()) return {};
   std::vector<char *> argv;
   for (auto &a : args)
     argv.push_back(const_cast<char *>(a.c_str()));
@@ -141,22 +144,46 @@ inline Bytes capture(const std::vector<std::string> &args) {
   posix_spawn_file_actions_adddup2(&actions, out[1], 1);
   posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
   posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-  posix_spawn_file_actions_addclose(&actions, out[0]);
+  if (out[0] > STDERR_FILENO) posix_spawn_file_actions_addclose(&actions, out[0]);
+  if (out[1] > STDERR_FILENO) posix_spawn_file_actions_addclose(&actions, out[1]);
+  posix_spawnattr_t attributes;
+  posix_spawnattr_init(&attributes);
+  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT);
   pid_t pid;
-  int rc = posix_spawn(&pid, argv[0], &actions, nullptr, argv.data(), *_NSGetEnviron());
+  int rc = posix_spawn(&pid, argv[0], &actions, &attributes, argv.data(), *_NSGetEnviron());
+  posix_spawnattr_destroy(&attributes);
   posix_spawn_file_actions_destroy(&actions);
   close(out[1]);
   Bytes data;
   if (rc == 0) {
+    struct Child {
+      pid_t pid; int output;
+      ~Child() {
+        if (output >= 0) close(output);
+        if (pid > 0) {
+          kill(pid, SIGKILL);
+          while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+        }
+      }
+    } child{pid, out[0]};
     unsigned char buf[65536];
-    for (ssize_t n; (n = read(out[0], buf, sizeof buf)) > 0 && data.size() < (64u << 20);)
+    bool failed = false;
+    for (;;) {
+      ssize_t n = read(out[0], buf, sizeof buf);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) { failed = n < 0; break; }
+      if (size_t(n) > (64u << 20) - data.size()) { failed = true; break; }
       data.insert(data.end(), buf, buf + n);
+    }
+    if (failed) return {};
+    close(child.output); child.output = -1;
     int status = 0;
-    waitpid(pid, &status, 0);
-    if (!WIFEXITED(status) || WEXITSTATUS(status))
+    pid_t waited;
+    do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
+    child.pid = -1;
+    if (waited != pid || !WIFEXITED(status) || WEXITSTATUS(status))
       data.clear();
-  }
-  close(out[0]);
+  } else close(out[0]);
   return data;
 }
 inline const char *ffmpegTool(const char *name) {

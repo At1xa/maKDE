@@ -16,6 +16,7 @@
 // Finder is launching (inject.sh finder_load); "set" and "restore" only flip it on/off.
 #include "../dock/port.hpp"
 #include "../preview.hpp"
+#include "watch.hpp"
 #include <CoreServices/CoreServices.h>
 #include <atomic>
 #include <condition_variable>
@@ -56,6 +57,8 @@ struct Job { std::string path; int size; uint64_t gen; };
 std::vector<Job> jobs; // a stack: the newest request first
 size_t cacheBytes = 0;
 uint64_t useClock = 0, generation = 0;
+bool workersRunning = false;
+std::atomic<unsigned> workerCount{0};
 std::atomic<bool> enabled{false}, reloadPending{false};
 std::atomic<unsigned long> rendered{0};
 Method initMethod = nullptr;
@@ -290,7 +293,8 @@ void worker() {
     Job job;
     {
       std::unique_lock<std::mutex> g(lock);
-      wake.wait(g, [] { return !jobs.empty(); });
+      wake.wait(g, [] { return !workersRunning || !jobs.empty(); });
+      if (!workersRunning) { --workerCount; return; }
       job = jobs.back();
       jobs.pop_back();
     }
@@ -305,6 +309,23 @@ void worker() {
     }
     msg<void>((id)pool, "drain");
   }
+}
+
+void startWorkers() {
+  std::lock_guard<std::mutex> g(lock);
+  workersRunning = true;
+  try {
+    while (workerCount < 4) {
+      ++workerCount;
+      try { std::thread(worker).detach(); } catch (...) { --workerCount; throw; }
+    }
+  } catch (...) {
+    workersRunning = false; wake.notify_all(); throw;
+  }
+}
+void stopWorkers() {
+  std::lock_guard<std::mutex> g(lock);
+  workersRunning = false; wake.notify_all();
 }
 
 int bucketFor(id descriptor) {
@@ -508,17 +529,7 @@ void changed(ConstFSEventStreamRef, void *, size_t n, void *paths, const FSEvent
     recheck(path);
   }
 }
-void watch() {
-  auto root = CFSTR("/");
-  auto paths = CFArrayCreate(nullptr, (const void **)&root, 1, &kCFTypeArrayCallBacks);
-  auto stream = FSEventStreamCreate(nullptr, changed, nullptr, paths, kFSEventStreamEventIdSinceNow,
-                                    0.3, kFSEventStreamCreateFlagNone);
-  CFRelease(paths);
-  if (!stream)
-    return;
-  FSEventStreamSetDispatchQueue(stream, dispatch_queue_create("org.mak4.folderpreview.watch", nullptr));
-  FSEventStreamStart(stream); // lives as long as Finder
-}
+FolderWatch folderWatch;
 
 void dropAll() {
   std::lock_guard<std::mutex> g(lock);
@@ -539,7 +550,7 @@ std::string stats() {
   std::ostringstream s;
   s << entries.size() << " folders seen, " << withPreview << " with previews, "
     << (cacheBytes >> 20) << " MiB cached, " << rendered << " renders, " << jobs.size()
-    << " waiting";
+    << " waiting, " << workerCount.load() << " workers";
   return s.str();
 }
 
@@ -557,11 +568,6 @@ bool install() {
   for (auto sel : {"imageForDescriptor:", "imageForImageDescriptor:"})
     class_addMethod(iconClass, sel_registerName(sel), (IMP)previewImage, "@@:@");
   objc_registerClassPair(iconClass);
-  // Several renders at once (Quick Look and ffmpeg run out of process): 32 new folders
-  // render in 1.6 s with one worker, 0.8 s with two, 0.5 s with four, 0.4 s with eight.
-  for (int i = 0; i < 4; i++)
-    std::thread(worker).detach();
-  watch();
   realInit = method_setImplementation(initMethod, (IMP)iconForURL);
   return true;
 }
@@ -578,10 +584,17 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
        "Folder preview hook is not installed in this Finder");
   auto &command = args[0];
   if (command == "set") {
-    if (!enabled.exchange(true)) reloadViews();
+    if (!enabled.load()) {
+      need(folderWatch.start(CFSTR("/"), changed), "Cannot watch folder changes");
+      try { startWorkers(); } catch (...) { folderWatch.stop(); throw; }
+      enabled = true;
+      reloadViews();
+    }
     out << "PASS: Finder draws folder previews (" << stats() << ").\n";
   } else if (command == "restore") {
     enabled = false;
+    folderWatch.stop();
+    stopWorkers();
     dropAll();
     reloadViews();
     out << "PASS: Finder folder previews off; folders show their own icons.\n";
@@ -593,6 +606,8 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
 }
 void runtime::release() {
   enabled = false;
+  folderWatch.stop();
+  stopWorkers();
   if (initMethod && realInit && method_getImplementation(initMethod) == (IMP)iconForURL)
     method_setImplementation(initMethod, realInit);
   dropAll();
