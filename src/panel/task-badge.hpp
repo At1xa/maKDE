@@ -12,6 +12,21 @@
 // with kdeclarative's BadgeEffect (badge.frag: icon * (1 - mask.alpha)).
 // Drawing uses y-down task coordinates, as kdeTask geometry does.
 namespace taskBadge {
+struct NumberFormatter {
+ CFLocaleRef locale=nullptr;
+ CFNumberFormatterRef formatter=nullptr;
+ NumberFormatter()=default;
+ NumberFormatter(const NumberFormatter&)=delete;NumberFormatter&operator=(const NumberFormatter&)=delete;
+ ~NumberFormatter(){if(formatter)CFRelease(formatter);if(locale)CFRelease(locale);}
+ CFStringRef format(long long number,CFLocaleRef current){
+  if(current!=locale || !formatter){
+   if(current)CFRetain(current);
+   if(formatter)CFRelease(formatter);if(locale)CFRelease(locale);
+   locale=current;formatter=CFNumberFormatterCreate(nullptr,locale,kCFNumberFormatterDecimalStyle);
+  }
+  return CFNumberFormatterCreateStringWithValue(nullptr,formatter,kCFNumberLongLongType,&number);
+ }
+};
 // Plasma reads counts (Unity LauncherEntry); macOS application badges are free
 // text. Integer labels take Badge.qml's number rules, other labels show as sent.
 // Returns null when no badge is visible (countVisible false). Caller releases.
@@ -26,12 +41,9 @@ inline CFStringRef text(CFStringRef label){
    if(number<0)return CFSTR("—");   // i18nc "Invalid number of new messages"
    if(number>9999)return CFSTR("9,999+"); // i18nc "Over 9999 new messages"
    // number.toLocaleString(Qt.locale(), 'f', 0)
-   CFLocaleRef locale=CFLocaleCopyCurrent();
-   CFNumberFormatterRef formatter=CFNumberFormatterCreate(nullptr,locale,kCFNumberFormatterDecimalStyle);
-   CFNumberRef value=CFNumberCreate(nullptr,kCFNumberLongLongType,&number);
-   CFStringRef result=CFNumberFormatterCreateStringWithNumber(nullptr,formatter,value);
-   CFRelease(value);CFRelease(formatter);CFRelease(locale);
-   return result;
+   static thread_local NumberFormatter formatter;
+   CFLocaleRef locale=CFLocaleCopyCurrent();CFStringRef result=formatter.format(number,locale);
+   CFRelease(locale);return result;
   }
  }
  return (CFStringRef)CFRetain(label);

@@ -66,5 +66,18 @@ int main(){@autoreleasepool{try{
     expanderState(true);require([[glyphs[1] valueForKey:@"opacity"] floatValue]==1,"expanded expander incorrect");expanderState(false);
     [control.trackingView removeTrackingArea:control.tracking];[control.tracking release];[control.trackingView release];
     control={};[arrow removeFromSuperview];[arrow release];[container release];clearIcons();
+    NSView *clockView=[[NSView alloc] initWithFrame:NSMakeRect(0,0,100,48)];
+    auto &clock=items[Clock];clock.on=true;clock.overlay=clockView;
+    for(unsigned cycle=0;cycle<3;++cycle){
+        trackClock(true);
+        require(clockObservers.size()==4 && clockTimer && clockState.time,"clock startup did not register its observers and timer");
+        trackClock(false);
+        require(clockObservers.empty() && !clockTimer && !clockState.time && !panelClock::dateFormats().formatters[0] && !panelClock::dateFormats().formatters[1],"clock retirement retained its timer, text or formatters");
+        [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+        require(!clockTimer && !clockState.time,"a retired clock wake observer restarted rendering");
+    }
+    clock={};[clockView release];clearIcons();
+    puts("PASS: clock restart/retirement releases observers, timers, text and formatters; wake cannot revive a retired clock");
     puts("PASS: renderer replacement/removal/restoration, whole-slot input and hover, accessibility, fail-closed action admission and Oxygen expander");return 0;
 }catch(const std::exception &error){fprintf(stderr,"FAIL: %s\n",error.what());return 1;}}}

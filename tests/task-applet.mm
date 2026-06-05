@@ -77,6 +77,27 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check::that(kdeTask::badgeWidth(14,5)==14 && kdeTask::badgeWidth(14,30)==34 && !kdeTask::badgeVisible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
  auto badgeText=[](NSString *label){CFStringRef text=taskBadge::text((__bridge CFStringRef)label);NSString *result=text?[(__bridge NSString *)text copy]:nil;if(text)CFRelease(text);return result;};
  check::that([badgeText(@"7") isEqual:@"7"] && [badgeText(@"10000") isEqual:@"9,999+"] && [badgeText(@"-2") isEqual:@"—"] && [badgeText(@"•") isEqual:@"•"] && !badgeText(@"") && !badgeText(nil),"Badge text uses Badge.qml number rules and keeps macOS text labels");
+ taskBadge::NumberFormatter numberFormatter;bool localized=true;
+ for(long long number:{0,7,999,1000,9999}){
+  CFLocaleRef locale=CFLocaleCopyCurrent();
+  CFNumberFormatterRef fresh=CFNumberFormatterCreate(nullptr,locale,kCFNumberFormatterDecimalStyle);
+  CFNumberRef value=CFNumberCreate(nullptr,kCFNumberLongLongType,&number);
+  CFStringRef expected=CFNumberFormatterCreateStringWithNumber(nullptr,fresh,value),actual=numberFormatter.format(number,locale);
+  localized&=CFEqual(expected,actual);
+  CFRelease(actual);CFRelease(expected);CFRelease(value);CFRelease(fresh);CFRelease(locale);
+ }
+ check::that(localized,"Reused badge formatting matches fresh locale-aware number formatting");
+ auto reusedFormatter=numberFormatter.formatter;CFStringRef formatted=numberFormatter.format(42,numberFormatter.locale);CFRelease(formatted);
+ check::that(numberFormatter.formatter==reusedFormatter,"Numeric badge repaints reuse their formatter while the locale is unchanged");
+ bool localeChanges=true;
+ for(CFStringRef identifier:{CFSTR("de_DE"),CFSTR("en_US"),CFSTR("ar_EG")}){
+  CFLocaleRef locale=CFLocaleCreate(nullptr,identifier);
+  CFNumberFormatterRef fresh=CFNumberFormatterCreate(nullptr,locale,kCFNumberFormatterDecimalStyle);
+  long long number=1234;CFStringRef expected=CFNumberFormatterCreateStringWithValue(nullptr,fresh,kCFNumberLongLongType,&number),actual=numberFormatter.format(number,locale);
+  localeChanges&=CFEqual(expected,actual);
+  CFRelease(actual);CFRelease(expected);CFRelease(fresh);CFRelease(locale);
+ }
+ check::that(localeChanges,"Changed locales rebuild numeric badge formatting with the correct grouping and digits");
  auto colors=taskBadge::colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
  check::that(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
  uint8_t px[8]={128,128,128,255, 64,0,0,128};uint8_t same[8];memcpy(same,px,8);

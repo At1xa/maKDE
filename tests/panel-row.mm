@@ -84,6 +84,32 @@ void rowLayout() {
     check::that(!panelRow::layout(INFINITY, {}).fits, "infinite width is rejected");
 }
 
+void clockFormatting() {
+    panelClock::DateFormats formats;bool same=true;
+    for(CFStringRef identifier:{CFSTR("en_US"),CFSTR("de_DE"),CFSTR("ar_EG")}){
+        CFLocaleRef locale=CFLocaleCreate(nullptr,identifier);
+        for(CFStringRef name:{CFSTR("America/New_York"),CFSTR("Asia/Tokyo")}){
+            CFTimeZoneRef zone=CFTimeZoneCreateWithName(nullptr,name,false);
+            for(double unixTime:{0.,1710053999.,1710054000.,1730613599.,1730613600.})for(bool date:{false,true}){
+                CFAbsoluteTime when=unixTime-kCFAbsoluteTimeIntervalSince1970;
+                CFDateFormatterRef fresh=CFDateFormatterCreate(nullptr,locale,date?kCFDateFormatterShortStyle:kCFDateFormatterNoStyle,date?kCFDateFormatterNoStyle:kCFDateFormatterShortStyle);
+                CFDateFormatterSetProperty(fresh,kCFDateFormatterTimeZone,zone);
+                CFStringRef expected=CFDateFormatterCreateStringWithAbsoluteTime(nullptr,fresh,when),actual=formats.format(when,date,locale,zone);
+                same&=CFEqual(expected,actual);
+                CFRelease(actual);CFRelease(expected);CFRelease(fresh);
+            }
+            CFRelease(zone);
+        }
+        CFRelease(locale);
+    }
+    check::that(same,"Cached clock formatting matches fresh formatters across locales, time zones and DST transitions");
+    CFDateFormatterRef previous=formats.formatters[0];CFRetain(previous);
+    CFStringRef text=formats.format(0,false,formats.locale,formats.timezone);CFRelease(text);
+    check::that(formats.formatters[0]==previous,"Unchanged locale and time zone reuse the clock formatter");CFRelease(previous);
+    formats.clear();
+    check::that(!formats.locale && !formats.timezone && !formats.formatters[0] && !formats.formatters[1],"Clock preference events can release both cached formats before rebuilding");
+}
+
 void clockRendering() {
     check::section("Clock rendering");
 
@@ -138,7 +164,7 @@ int main() {
         check::that(tray.rows==2 && tray.columns==3 && tray.cellHeight==28 && tray.width()==90,"56 pt tray uses KDE's two-row threshold");
         tray=kdeTray::grid(20,6);
         check::that(tray.cellWidth==22 && tray.rows==1,"thin tray omits icon spacing below 22 pt");
-        clockRendering();
+        clockFormatting();clockRendering();
         return check::finish("Panel row");
     }
 }

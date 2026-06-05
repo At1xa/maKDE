@@ -827,6 +827,7 @@ void restore(bool keepPanelCache){
     installed=false;integrated=false;revealState={};fronts.clear();
     if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
     releaseClock();
+    panelClock::dateFormats().clear();
     nativeMenuEvents::remove();
     for(id observer in observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
     observing-=observers.count;observers=nil;
@@ -928,8 +929,8 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             }
             if(clockState.enabled){
                 for(NSString *name in @[NSCurrentLocaleDidChangeNotification,NSSystemTimeZoneDidChangeNotification,NSSystemClockDidChangeNotification])
-                    observe(name,^(NSNotification *){clockEvent();});
-                id wake=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){clockEvent();}];
+                    observe(name,^(NSNotification *){panelClock::dateFormats().clear();clockEvent();});
+                id wake=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){panelClock::dateFormats().clear();clockEvent();}];
                 [appearanceObservers addObject:wake];++observing;
             }
             for(NSString *name in @[NSMenuDidAddItemNotification,NSMenuDidRemoveItemNotification,NSMenuDidChangeItemNotification])

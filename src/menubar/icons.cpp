@@ -177,7 +177,11 @@ void clockRefresh() {
 }
 void trackClock(bool start) {
   id center = msg(cls("NSNotificationCenter"), "defaultCenter");
-  for (id observer : clockObservers) { msg<void>(center, "removeObserver:", observer); msg<void>(observer, "release"); }
+  id workspace = msg(msg(cls("NSWorkspace"), "sharedWorkspace"), "notificationCenter");
+  for (id observer : clockObservers) {
+    msg<void>(center, "removeObserver:", observer);msg<void>(workspace, "removeObserver:", observer);
+    msg<void>(observer, "release");
+  }
   clockObservers.clear();
   if (clockTimer) { dispatch_source_cancel(clockTimer); clockTimer = nullptr; }
   if (!start) {
@@ -185,13 +189,12 @@ void trackClock(bool start) {
     id status = item.window ? msg(item.window, "statusItem") : nil;
     if (status && clockLength) msg<void>(status, "setLength:", originalClockLength);
     clockLength = originalClockLength = 0;
-    clockState.clear(); clockState.setFont(nullptr); clockState.setForeground(nullptr);
+    clockState.clear(); clockState.setFont(nullptr); clockState.setForeground(nullptr);panelClock::dateFormats().clear();
     return;
   }
-  void (^changed)(id) = ^(id) { clockRefresh(); };
+  void (^changed)(id) = ^(id) { panelClock::dateFormats().clear();clockRefresh(); };
   for (const char *name : {"NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification", "NSCurrentLocaleDidChangeNotification"})
     clockObservers.push_back(msg(msg(center, "addObserverForName:object:queue:usingBlock:", str(name), nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain"));
-  id workspace = msg(msg(cls("NSWorkspace"), "sharedWorkspace"), "notificationCenter");
   clockObservers.push_back(msg(msg(workspace, "addObserverForName:object:queue:usingBlock:", str("NSWorkspaceDidWakeNotification"), nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain"));
   clockRefresh();
 }

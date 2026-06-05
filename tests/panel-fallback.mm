@@ -33,6 +33,9 @@ int main(int argc,char **argv){@autoreleasepool{
   view=[[MAK4AXMenuView alloc] initWithFrame:NSMakeRect(0,0,800,48)];view.font=[NSFont menuBarFontOfSize:14];view.foreground=NSColor.whiteColor;view.highlightedText=appletHover::foreground(view.foreground);
   host=[[NSWindow alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];host.releasedWhenClosed=NO;host.contentView=view;
   [view showApplication:fixture.processIdentifier screen:NSScreen.mainScreen.frame];
+  MAK4AXMenuView *copy=[[MAK4AXMenuView alloc] initWithFrame:view.frame];
+  copy.font=view.font;copy.foreground=view.foreground;copy.highlightedText=view.highlightedText;
+  [copy showItems:view.menuItems];[view clear];view=copy;host.contentView=view;
   NSArray *items=[view valueForKey:@"_items"];NSDictionary *file=nil;
   for(NSDictionary *item in items)if([item[@"title"] isEqual:@"File"])file=item;
   check(file!=nil,"Own fixture exposes its File menu through the fallback");

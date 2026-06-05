@@ -9,6 +9,31 @@
 // (C++: also used inside Control Centre's runtime). The owner controls scheduling;
 // drawing reads only cached CoreText lines and resolved geometry.
 namespace { namespace panelClock {
+struct DateFormats {
+    CFLocaleRef locale=nullptr;
+    CFTimeZoneRef timezone=nullptr;
+    CFDateFormatterRef formatters[2]{};
+    DateFormats()=default;
+    DateFormats(const DateFormats&)=delete;DateFormats&operator=(const DateFormats&)=delete;
+    ~DateFormats(){clear();}
+    void clear(){
+        for(auto &formatter:formatters){if(formatter)CFRelease(formatter);formatter=nullptr;}
+        if(locale)CFRelease(locale);if(timezone)CFRelease(timezone);locale=nullptr;timezone=nullptr;
+    }
+    CFStringRef format(CFAbsoluteTime when,bool date,CFLocaleRef current,CFTimeZoneRef zone){
+        if(locale!=current || timezone!=zone){
+            if(current)CFRetain(current);if(zone)CFRetain(zone);
+            clear();locale=current;timezone=zone;
+        }
+        auto &formatter=formatters[date?1:0];
+        if(!formatter){
+            formatter=CFDateFormatterCreate(nullptr,locale,date?kCFDateFormatterShortStyle:kCFDateFormatterNoStyle,date?kCFDateFormatterNoStyle:kCFDateFormatterShortStyle);
+            CFDateFormatterSetProperty(formatter,kCFDateFormatterTimeZone,timezone);
+        }
+        return CFDateFormatterCreateStringWithAbsoluteTime(nullptr,formatter,when);
+    }
+};
+inline DateFormats &dateFormats(){static thread_local DateFormats formats;return formats;}
 struct Renderer {
 
     bool enabled = false, oneLine = false;
@@ -67,11 +92,11 @@ void clear(){
     this->timeAscent=this->timeDescent=this->dateAscent=this->dateDescent=0;
     this->content=CGSizeZero;
 }
-static CFStringRef format(CFAbsoluteTime when,CFDateFormatterStyle date,CFDateFormatterStyle time){
+static CFStringRef format(CFAbsoluteTime when,bool date){
     CFLocaleRef locale=CFLocaleCopyCurrent();
-    CFDateFormatterRef formatter=CFDateFormatterCreate(nullptr,locale,date,time);
-    CFStringRef text=CFDateFormatterCreateStringWithAbsoluteTime(nullptr,formatter,when);
-    CFRelease(formatter);CFRelease(locale);return text;
+    CFTimeZoneRef timezone=CFTimeZoneCopyDefault();
+    CFStringRef text=dateFormats().format(when,date,locale,timezone);
+    CFRelease(timezone);CFRelease(locale);return text;
 }
 // unixTime NAN: now.
 void build(double unixTime=NAN){
@@ -80,8 +105,8 @@ void build(double unixTime=NAN){
     CFAbsoluteTime now=std::isfinite(unixTime)?unixTime-kCFAbsoluteTimeIntervalSince1970:CFAbsoluteTimeGetCurrent();
     // Qt.formatTime/formatDate with the locale short formats (DigitalClock.qml:551,718); the
     // compact representation never shows seconds (showSeconds 1 is the tooltip's, 546).
-    this->timeText=format(now,kCFDateFormatterNoStyle,kCFDateFormatterShortStyle);
-    this->dateText=format(now,kCFDateFormatterShortStyle,kCFDateFormatterNoStyle);
+    this->timeText=format(now,false);
+    this->dateText=format(now,true);
     // The compact representation's defaults: adaptive, date shown, no time zone (the Local zone
     // with showLocalTimezone false, main.xml:9-12,22-25,106-114).
     kdeClock::Metrics metrics;

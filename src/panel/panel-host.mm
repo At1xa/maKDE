@@ -37,6 +37,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 @property(nonatomic,copy) NSString *panelAssets;
 @property(nonatomic) CGFloat contentLeft; // Plasma applet inset; titles start here
 @property(nonatomic,readonly) CGFloat menuEnd;
+@property(nonatomic,readonly) NSArray *menuItems;
+- (void)showItems:(NSArray *)items;
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen;
 - (void)clear;
 - (void)cancelMenu;
@@ -62,6 +64,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  return nil;
 }
 - (CGFloat)menuEnd{NSDictionary *last=_items.lastObject;return last?NSMaxX([last[@"rect"] rectValue]):0;}
+- (NSArray *)menuItems{return _items;}
 - (void)cancelMenu {
  ++_menuGeneration;
  id element=_pressedElement;_pressedElement=nil;if(!element)return;
@@ -79,27 +82,32 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (void)clear{[self cancelMenu];if(!_items.count)return;[_items removeAllObjects];_hovered=-1;[self updateTrackingAreas];self.needsDisplay=YES;}
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen {
  (void)screen;
- [self cancelMenu];
- [_items removeAllObjects];_hovered=-1;
+ [self clear];NSMutableArray *items=[NSMutableArray new];
  AXUIElementRef app=AXUIElementCreateApplication(pid);AXUIElementSetMessagingTimeout(app,0.5);
  CFTypeRef bar=nullptr,children=nullptr;
  if(AXUIElementCopyAttributeValue(app,kAXMenuBarAttribute,&bar)==kAXErrorSuccess && bar &&
     AXUIElementCopyAttributeValue((AXUIElementRef)bar,kAXChildrenAttribute,&children)==kAXErrorSuccess && children){
-  double x=self.contentLeft;
   for(id element in (__bridge NSArray *)children){
    AXUIElementRef item=(__bridge AXUIElementRef)element;CFTypeRef title=nullptr,enabled=nullptr;
    AXUIElementCopyAttributeValue(item,kAXTitleAttribute,&title);AXUIElementCopyAttributeValue(item,kAXEnabledAttribute,&enabled);
    NSString *text=title && CFGetTypeID(title)==CFStringGetTypeID()?(__bridge NSString *)title:nil;
    if(text.length && ![text isEqual:@"Apple"]){
-    // MenuDelegate.qml:57-60: menubaritem hint margins, 6 each side; no column spacing.
-    double width=ceil([text sizeWithAttributes:@{NSFontAttributeName:self.font}].width)+12;
-    [_items addObject:@{@"element":element,@"title":text,@"rect":[NSValue valueWithRect:NSMakeRect(x,0,width,NSHeight(self.bounds))],@"enabled":@(!enabled || CFBooleanGetValue((CFBooleanRef)enabled))}];
-    x+=width;
+    [items addObject:@{@"element":element,@"title":text,@"enabled":@(!enabled || CFBooleanGetValue((CFBooleanRef)enabled))}];
    }
    for(CFTypeRef value:{title,enabled})if(value)CFRelease(value);
   }
  }
  if(children)CFRelease(children);if(bar)CFRelease(bar);CFRelease(app);
+ [self showItems:items];
+}
+- (void)showItems:(NSArray *)items {
+ items=[items copy];[self clear];double x=self.contentLeft;
+ for(NSDictionary *item in items){
+  // MenuDelegate.qml:57-60: 6 pt margins on each side, with no column spacing.
+  double width=ceil([item[@"title"] sizeWithAttributes:@{NSFontAttributeName:self.font}].width)+12;
+  NSMutableDictionary *local=[item mutableCopy];local[@"rect"]=[NSValue valueWithRect:NSMakeRect(x,0,width,NSHeight(self.bounds))];
+  [_items addObject:local];x+=width;
+ }
  [self updateTrackingAreas];self.needsDisplay=YES;
 }
 - (void)updateTrackingAreas {
@@ -314,6 +322,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  _background.prepare(_configuration);
  // Reuse the complete Plasma compositor: shadow tiles extend beyond the panel,
  // and the masked backdrop and solid/translucent frames are composed once.
+ NSArray *fallbackItems=nil;
  for(const auto &target:_spaceTargets){
   NSScreen *screen=target.screen;
   NSPanel *existing=nil;
@@ -343,7 +352,10 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   fallback.panelAssets=_configuration[@"panelAssets"];
   fallback.highlightedText=appletHover::foreground(fallback.foreground);
   fallback.contentLeft=surface.geometry.content.left-surface.geometry.frame.x;
-  if(_fallbackPid>0)[fallback showApplication:_fallbackPid screen:screen.frame];
+  if(_fallbackPid>0){
+   if(!fallbackItems){[fallback showApplication:_fallbackPid screen:screen.frame];fallbackItems=fallback.menuItems;}
+   else [fallback showItems:fallbackItems];
+  }
   [composition addSubview:view];[composition addSubview:fallback];window.contentView=clip;[view start];
   [_windows addObject:window];_displays.push_back(screen.frame);
  }
@@ -620,7 +632,12 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  __weak MAK4PanelHost *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   MAK4PanelHost *owner=weak;if(!owner || owner->_fallbackToken!=token || owner->_menuEnds.count(pid))return;
-  for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] showApplication:pid screen:(window.screen ?: NSScreen.mainScreen).frame];
+  NSArray *items=nil;
+  for(NSPanel *window in owner->_windows){
+   MAK4AXMenuView *fallback=[owner fallbackIn:window];
+   if(!items){[fallback showApplication:pid screen:(window.screen ?: NSScreen.mainScreen).frame];items=fallback.menuItems;}
+   else [fallback showItems:items];
+  }
   [owner scheduleMeasure];
  });
 }
