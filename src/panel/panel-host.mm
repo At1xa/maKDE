@@ -192,6 +192,11 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  std::map<std::string,pid_t> _fronts;
  NSString *_frontsSent;
  BOOL _docked,_touchWaiting,_touchSettled;
+ // Each desktop keeps its own docked state; only the current desktop animates.
+ // Another desktop's window keeps its last pose, so a switch shows the
+ // destination as it was instead of animating it from the previous desktop.
+ std::map<std::string,bool> _spaceDocked;
+ std::string _dockedSpace;
  kdePanel::FloatingAnimation _floatingAnimation;
  BOOL _floatingFramePending;
  std::map<std::string,pid_t> _panelOwners;
@@ -269,10 +274,11 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
  [report appendFormat:@"  nativeDock=%@ pid=%d replacement=pending\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
+ auto poses=[self poses];
  [report appendFormat:@"  nativeFrameEvents=%lu fractionalReveals=%lu\n",_nativeFrameEvents,_nativeFractionalReveals];
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-  [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame)];
+  [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
   [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_moves.watched(),_snapshots];
   NSUInteger trayLayers=0,menuLayers=0;
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -360,23 +366,53 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   [_windows addObject:window];_displays.push_back(screen.frame);
  }
  for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window orderOut:nil];[window close];}
+ _background.poses=[self poses];
  _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows);
  [self publishFadeWindows];
  [self scheduleFrameRefresh];[self scheduleMeasure];
+}
+- (std::string)currentDesktop {
+ for(const auto &target:_spaceTargets)if(!target.fullscreen && menuSpaces::current(target,_spaceTopology))return target.key();
+ return {};
+}
+// The current desktop follows the docking animation; others keep their own state.
+- (std::vector<double>)poses {
+ std::vector<double> poses;double now=_floatingAnimation.value(CACurrentMediaTime());
+ for(const auto &target:_spaceTargets){
+  auto saved=_spaceDocked.find(target.key());
+  poses.push_back(target.key()==_dockedSpace?now:saved!=_spaceDocked.end() && saved->second?0:1);
+ }
+ return poses;
+}
+// A desktop switch makes the destination's own state current without animating it.
+- (void)adoptDesktop {
+ std::string key=[self currentDesktop];
+ if(key.empty() || key==_dockedSpace)return;
+ if(!_dockedSpace.empty())_spaceDocked[_dockedSpace]=_docked;
+ _dockedSpace=key;
+ auto saved=_spaceDocked.find(key);
+ _docked=saved!=_spaceDocked.end() && saved->second;menuSurface::docked=_docked;
+ _floatingAnimation={};_floatingAnimation.from=_floatingAnimation.target=_docked?0:1;
+ _touchWaiting=NO;_touchSettled=NO;
+ menuSurface::floatingness=_floatingAnimation.target;
 }
 // Every visible component uses body-local coordinates. Only this compositor
 // resolves the panel's screen geometry; source processes never animate placement.
 - (void)layoutPanels {
  double started=CACurrentMediaTime(),displayTime=0,contentTime=0,remoteTime=0;
  [CATransaction begin];[CATransaction setDisableActions:YES];
- NSString *key=[NSString stringWithFormat:@"%d",int(std::round(kdePanel::floatingGap*menuSurface::floatingness))];
+ auto poses=[self poses];double current=menuSurface::floatingness;
+ NSMutableString *key=[NSMutableString new];
+ for(double pose:poses)[key appendFormat:@"%d,",int(std::round(kdePanel::floatingGap*pose))];
  if(![_presentationKey isEqual:key]){
   _presentationKey=key;
+  _background.poses=poses;
   _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
  }
  double backgroundEnd=CACurrentMediaTime();
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];const auto &target=_spaceTargets[i];
+  menuSurface::floatingness=i<poses.size()?poses[i]:current;
   auto surface=menuSurface::surface(_configuration,_screens[i],target.fullscreen);
   NSRect frame=_background.baseFrames[i];
   frame.origin.y+=menuReveal::travel(i<_panelReveals.size()?_panelReveals[i]:1,surface.thickness);
@@ -404,6 +440,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   else if(!window.visible)[window orderFrontRegardless];
   double displayStart=CACurrentMediaTime();[window.contentView displayIfNeeded];displayTime+=CACurrentMediaTime()-displayStart;
  }
+ menuSurface::floatingness=current;
  double commitStart=CACurrentMediaTime();[CATransaction commit];
  if(getenv("MAK4_PROFILE_PANEL"))fprintf(stderr,"panel geometry: background %.3f content %.3f remote %.3f display %.3f commit %.3f total %.3f ms\n",(backgroundEnd-started)*1000,contentTime*1000,remoteTime*1000,displayTime*1000,(CACurrentMediaTime()-commitStart)*1000,(CACurrentMediaTime()-started)*1000);
 }
@@ -424,6 +461,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(!_running || _overview.active())return;
  auto wanted=menuSpaces::targets(_spaceTopology);
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
+ [self adoptDesktop];
  if(_coverageDirty){_coverageDirty=NO;++_snapshots;_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
  menuSurface::floatingness=_floatingAnimation.value(CACurrentMediaTime());
  [self scheduleFloatingFrame];
@@ -459,6 +497,22 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 // (menuSurface::docked). The region is always the floating window, so docking cannot undock
 // itself. WindowServer reserves only the thickness (Plasma's exclusive zone), so a window can
 // reach the floating gap, which docks the panel; nothing ever sits behind it.
+// During a Space switch WindowServer shows both desktops' windows. Only windows of
+// the evaluated desktop can touch its panel; the destination's would dock it in passing.
+- (bool)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space {
+ using Spaces=CFArrayRef(*)(uint32_t,uint32_t,CFArrayRef);using Connection=uint32_t(*)();
+ static Spaces spacesFor=(Spaces)dlsym(RTLD_DEFAULT,"SLSCopySpacesForWindows");
+ static Connection connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
+ static bool admitted=spacesFor && connection && nativePresentation::matchingSkyLight((void *)spacesFor);
+ double reference=menuSurface::primaryHeight();
+ for(NSDictionary *info in list){
+  if(!menuSurface::windowCovers(@[info],region,reference))continue;
+  if(!admitted || !space)return true;
+  NSArray *spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)@[info[(id)kCGWindowNumber]]));
+  for(NSNumber *candidate in spaces)if(candidate.unsignedLongLongValue==space)return true;
+ }
+ return false;
+}
 - (void)updateTouching:(NSArray *)coverage {
  bool touching=false;
  if([_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue]){
@@ -468,7 +522,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    NSRect screen=target.screen.frame;
    auto floating=menuSurface::surface(_configuration,screen,menuSurface::fixedMargins(_configuration));
    NSRect region=menuSurface::dodgeRegion(floating.window,screen,menuSurface::location(_configuration),1);
-   touching=touching || menuSurface::windowCovers(list,region,menuSurface::primaryHeight());
+   touching=touching || [self covers:list region:region space:target.space];
   }
  }
  if(touching==_docked){_touchSettled=NO;return;}
@@ -483,6 +537,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   return;
  }
  _touchSettled=NO;_docked=touching;menuSurface::docked=touching;++_dockings;
+ if(!_dockedSpace.empty())_spaceDocked[_dockedSpace]=touching;
  _floatingAnimation.retarget(touching,CACurrentMediaTime());
 }
 - (void)scheduleFloatingFrame {
@@ -756,7 +811,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 }
 - (void)stop {
  _running=NO;
- _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;
+ _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;_spaceDocked.clear();_dockedSpace.clear();
  _floatingAnimation={};menuSurface::floatingness=1;
  _fronts.clear();_frontsSent=nil;
  _nativeVisibility.stop();

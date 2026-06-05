@@ -35,6 +35,10 @@ handled by native-title-owner.hpp. Integrated menu sources stay offscreen and
 force AppKit occlusion visibility so their hosted layers keep updating. The
 panel host chooses the menu for each Space locally from its front-app map.
 
+Each desktop keeps its own docked state and window pose; only the current desktop
+animates, and a switch makes the destination's state current without animation.
+Coverage counts only windows on the evaluated desktop (SLSCopySpacesForWindows),
+because WindowServer shows both desktops' windows during a switch.
 The host is the sole geometry and animation owner. Every output has a fixed
 native envelope and one body-local composition containing tasks, clock, menu
 and tray. One disabled-actions transaction updates artwork and the body; the
@@ -43,6 +47,13 @@ queries window coverage or rebuilds Space topology. Producers retain constant
 local geometry. Input carries the composed screen frame; popup code can ask
 host endpoint message 5 for that same frame. Menu sources do not accept animated
 placement notifications. Tray messages carry dimensions and lifecycle only.
+Popup presentation resolves the current composed frame even for forwarded
+clicks; tray layout never replaces that anchor. A press outside an open menu
+reaches both the tracking owner, which dismisses the menu, and the host, which
+forwards it. Owners therefore act on a press once: menu tracking consumes the
+copy of a press it already handled, a forwarded press on the icon whose popup it
+closed is dropped, and other forwarded presses wait until the tracking loop
+unwinds. Menus and tray items switch in one click, in either direction.
 The nine rounded Oxygen poses are prepared at setup and retained in the bounded
 artwork cache. The clock has a small text backing under the shared body, rather
 than forcing a full-width bitmap to resize on every animation step.
@@ -55,6 +66,11 @@ forwards down, up and drag events through the owner's existing control port;
 the owner queues them as AppKit events so nested tracking sees releases.
 Restore returns roots, geometry, actions and child windows. Menu and module
 popups use the visible panel slot rather than the source's offscreen position.
+Switching items re-places the open Control Center module before placing the
+new one; the press anchors the first module window not already bound to an item.
+Restoration reads WindowServer's current height into AppKit's named active and
+cached presentation-height fields before rebuilding native title windows, then
+refreshes the screen configuration. Hidden presentation state is preserved.
 
 icons.cpp owns replacement icon views and state observers. Native icon views are
 detached; opacity and native layout are not used as rendering gates. Owned views

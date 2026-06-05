@@ -69,6 +69,12 @@ struct Session {
     __weak MAK4_BAR_VIEW *queuedView; // AXPress accepted but not yet opened
     NSInteger index=-1, pending=-1, queued=-1;
     unsigned long generation;
+    // A press on the panel reaches both the tracking loop and, through the host,
+    // the remote surface. Each copy is identified by its event timestamp.
+    NSTimeInterval openedAt=0,handledPress=-1;
+    __weak MAK4_BAR_VIEW *closedView;
+    NSInteger closedIndex=-1;
+    NSTimeInterval closedAt=-1;
     bool woken=false;
 } session;
 // A popup runs a nested event loop. Opening it from a main-dispatch block
@@ -355,7 +361,11 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 }
 - (void)mouseDown:(NSEvent *)event {
     NSInteger index=[self indexAt:[self convertPoint:event.locationInWindow fromView:nil]];
-    if(index>=0)[self openIndex:index];
+    if(index<0)return;
+    if(session.view==self && session.index==index){session.pendingView=nil;session.pending=-1;cancelPopup();}
+    // This press already closed this title's popup during tracking.
+    else if(!session.view && session.closedView==self && session.closedIndex==index && event.timestamp<=session.closedAt)return;
+    else [self openIndex:index];
 }
 - (void)mouseMoved:(NSEvent *)event {
     if(remote)self.hovered=[self indexAt:event.locationInWindow];
@@ -374,7 +384,9 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
     MAK4_BAR_VIEW *view=self;
     while(view && view->attached && entryAt(view,index)){
         session.view=view;session.index=index;session.pendingView=nil;session.pending=-1;
+        session.openedAt=NSProcessInfo.processInfo.systemUptime;
         [view track:index];
+        session.closedView=view;session.closedIndex=index;session.closedAt=NSProcessInfo.processInfo.systemUptime;
         dropPopupWake();
         NSWindow *closing=session.closing;session.closing=nil;
         session.view=nil;session.index=-1;
@@ -388,7 +400,7 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 }
 - (void)track:(NSInteger)index {
     // Hold the model and anchor locally: opening a dynamic menu can rebuild entries.
-    if(remote && NSApp.currentEvent.window!=self.window){NSRect frame=remoteSurface::placement(getpid(),self.window.windowNumber);if(!NSIsEmptyRect(frame))hostedFrame=frame;}
+    if(remote){NSRect frame=remoteSurface::placement(getpid(),self.window.windowNumber);if(!NSIsEmptyRect(frame))hostedFrame=frame;}
     Model model=entries;const Entry *entry=entryAt(self,index);
     if(!entry || !self.window)return;
     NSMenuItem *item=entry->item;NSRect rect=entry->rect;
@@ -555,12 +567,23 @@ NSPoint eventScreenPoint(NSEvent *event){
     }
     return NSEvent.mouseLocation;
 }
+bool pressHandled(NSTimeInterval time){return fabs(time-session.handledPress)<1e-6;}
 bool downTrackingEvent(id tracking,NSEvent *event){
     if(!ourTrackingSession(tracking))return false;
+    // The other copy of the press that opened or switched to this popup.
+    if(event.timestamp<session.openedAt || pressHandled(event.timestamp))return true;
     NSPoint point=eventScreenPoint(event);
-    for(NSPanel *panel in panels)if(panel.visible && panel.onActiveSpace && NSPointInRect(point,displayedFrame(panel))){
+    for(NSPanel *panel in panels){
+        MAK4_BAR_VIEW *owner=(MAK4_BAR_VIEW *)panel.contentView;
+        if(owner->remote){
+            NSRect frame=remoteSurface::placement(getpid(),panel.windowNumber);
+            if(NSIsEmptyRect(frame))continue;
+            owner->hostedFrame=frame;
+        }else if(!panel.visible || !panel.onActiveSpace)continue;
+        if(!NSPointInRect(point,displayedFrame(panel)))continue;
         MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;NSInteger index=[view indexAtScreenPoint:point];
         if(const Entry *entry=entryAt(view,index);entry && entry->item.enabled){
+            session.handledPress=event.timestamp;
             if(view==session.view && index==session.index){session.pendingView=nil;session.pending=-1;cancelPopup();}
             else [view openIndex:index];
             return true; // Do not repost this press and immediately reopen the title.
@@ -856,11 +879,20 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
     auto action=^{
         if(!strcmp(command,"remote-event")){
             NSDictionary *data=remoteSurface::decode(@(path));
-            if(installed && integrated && [data isKindOfClass:NSDictionary.class])
-                for(NSPanel *panel in panels)if(panel.windowNumber==[data[@"window"] integerValue]){
-                    ((MAK4_BAR_VIEW *)panel.contentView)->hostedFrame=NSRectFromString(data[@"frame"]);
-                    remoteSurface::postEvent(panel,data);break;
-                }
+            if(![data isKindOfClass:NSDictionary.class]){*response="ERROR: malformed remote event.\n";return;}
+            if([data[@"type"] unsignedIntegerValue]==NSEventTypeLeftMouseDown && pressHandled([data[@"time"] doubleValue])){
+                *response="PASS: press already handled during tracking.\n";return;
+            }
+            auto deliver=^{
+                if(installed && integrated)
+                    for(NSPanel *panel in panels)if(panel.windowNumber==[data[@"window"] integerValue]){
+                        ((MAK4_BAR_VIEW *)panel.contentView)->hostedFrame=NSRectFromString(data[@"frame"]);
+                        remoteSurface::postEvent(panel,data);break;
+                    }
+            };
+            // Our own popup takes the press in downTrackingEvent; another one would dismiss it.
+            if(!session.view && remoteSurface::press(data) && remoteSurface::tracking())remoteSurface::afterTracking(deliver);
+            else deliver();
             *response="PASS: event queued.\n";return;
         }
         if(!strcmp(command,"restore")){restore();*response="PASS: menu preview removed; native title lifecycle restored, nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+".\n";return;}

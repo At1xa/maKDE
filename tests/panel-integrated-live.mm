@@ -97,12 +97,11 @@ int main(int argc,char **argv){@autoreleasepool{
  try {
   CFMessagePortRef existing=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
   if(existing){CFRelease(existing);throw std::runtime_error("Stop the installed panel before running the isolated integrated fixture");}
-  // This fixture exercises the attached 24 pt configuration. Keep its contract
-  // independent of the user's saved thickness and the production 48 pt default.
+  // Exercise the production thickness without changing the user's configuration.
   NSString *panelConfig=[output stringByAppendingPathComponent:@"integrated-panel.json"];
   NSMutableDictionary *settings=[[NSJSONSerialization JSONObjectWithData:[NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"config/panel.json"]] options:0 error:nil] mutableCopy];
   require(settings!=nil,"Cannot read fixture panel configuration");
-  settings[@"thickness"]=@24;settings[@"floating"]=@NO;
+  settings[@"thickness"]=@48;settings[@"floating"]=@NO;
   require([[NSJSONSerialization dataWithJSONObject:settings options:0 error:nil] writeToFile:panelConfig atomically:YES],"Cannot write fixture panel configuration");
   NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;configuration.activates=NO;
   configuration.arguments=@[[output stringByAppendingPathComponent:@"integrated-fixture.json"],@"--menus"];configuration.allowsRunningApplicationSubstitution=NO;configuration.createsNewApplicationInstance=YES;
@@ -155,11 +154,19 @@ int main(int argc,char **argv){@autoreleasepool{
    AXUIElementPerformAction(file,kAXPressAction);
    Window popup{};deadline=[NSDate dateWithTimeIntervalSinceNow:3];
    while(!(popup=windowOf(fixture.processIdentifier,kCGPopUpMenuWindowLevel)).found && deadline.timeIntervalSinceNow>0)pump(.05);
-   check(popup.found && fabs(NSMinY(popup.bounds)-24)<=1 && fabs(NSMinX(popup.bounds)-position.x)<=12,"AX press opens the native File menu under its KDE title");
-   AXUIElementPerformAction(file,kAXCancelAction);
+   check(popup.found && fabs(NSMinY(popup.bounds)-48)<=1 && fabs(NSMinX(popup.bounds)-position.x)<=12,"AX press opens the native File menu under its 48-point KDE title");
+   CGSize size;value=(__bridge AXValueRef)attribute(file,kAXSizeAttribute);AXValueGetValue(value,(AXValueType)kAXValueCGSizeType,&size);
+   CGEventRef cursor=CGEventCreate(nullptr);CGPoint saved=CGEventGetLocation(cursor);CFRelease(cursor);
+   CGPoint point=CGPointMake(position.x+size.width/2,position.y+size.height/2);
+   for(CGEventType type:{kCGEventLeftMouseDown,kCGEventLeftMouseUp}){
+    CGEventRef click=CGEventCreateMouseEvent(nullptr,type,point,kCGMouseButtonLeft);CGEventPost(kCGHIDEventTap,click);CFRelease(click);
+   }
    deadline=[NSDate dateWithTimeIntervalSinceNow:3];
    while(windowOf(fixture.processIdentifier,kCGPopUpMenuWindowLevel).found && deadline.timeIntervalSinceNow>0)pump(.05);
-   check(!windowOf(fixture.processIdentifier,kCGPopUpMenuWindowLevel).found,"AX cancel closes the native menu");
+   pump(.4);
+   check(!windowOf(fixture.processIdentifier,kCGPopUpMenuWindowLevel).found,"Clicking the hosted title again closes its popup without reopening it");
+   CGWarpMouseCursorPosition(saved);
+   AXUIElementPerformAction(file,kAXCancelAction);
    CFRelease(file);
   }
   reply=run(restore.controller,@[root,@"off",@"--pid",[NSString stringWithFormat:@"%d",fixture.processIdentifier]],@{});restore.injected=0;

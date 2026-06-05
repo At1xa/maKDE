@@ -230,6 +230,10 @@ struct Tracking {
     __strong NSMutableArray<NSWindow *> *closing;
     int depth=0;
     bool woken=false;
+    // The press on an open item's icon dismisses its popup in the tracking loop;
+    // the host's forwarded copy of that press must not reopen it.
+    __weak MAK4_STATUS_ENTRY *closed;
+    NSTimeInterval closedAt=-1;
 } tracking;
 // Wakes the popup loop so it sees a cancel. Tagged so it can be found and removed later.
 const short wakeSubtype=0x4d34;
@@ -334,7 +338,7 @@ bool present(MAK4_STATUS_ENTRY *entry){
     NSMenu *menu=entry->item.menu;
     NSButton *button=entry->button;NSWindow *host=entry->host;
     if(!menu || !host)return false;
-    if(panelMode && NSApp.currentEvent.window!=host){NSRect frame=remoteSurface::placement(getpid(),host.windowNumber);if(!NSIsEmptyRect(frame))entry->panelSlot=frame;}
+    if(panelMode){NSRect frame=remoteSurface::placement(getpid(),host.windowNumber);if(!NSIsEmptyRect(frame))entry->panelSlot=frame;}
     [menu update];
     NSRect rect=[host convertRectToScreen:[button convertRect:button.bounds toView:nil]];
     NSRect bar=host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
@@ -348,6 +352,7 @@ bool present(MAK4_STATUS_ENTRY *entry){
     @finally {
         [button highlight:NO];
         tracking.popups.pop_back();
+        tracking.closed=entry;tracking.closedAt=NSProcessInfo.processInfo.systemUptime;
         if(tracking.depth==1){
             // Draining wake events services the main queue, so restore/set can run here; the
             // depth still counts this popup, which keeps their closes deferred.
@@ -526,8 +531,11 @@ struct {
     bool hooked=false;    // our wrapper is in the class's chain
 } moduleHook;
 NSPoint boundModule(NSWindow *window,NSPoint point){
-    MAK4_STATUS_ENTRY *remote=pressedEntry ?: [modules objectForKey:window];
-    if(panelMode && remote && NSApp.currentEvent.window!=remote->host){NSRect frame=remoteSurface::placement(getpid(),remote->host.windowNumber);if(!NSIsEmptyRect(frame))remote->panelSlot=frame;}
+    // Switching items re-places the open module before the new one; the press
+    // belongs to the new window. A hidden window reopened by a press is new again.
+    MAK4_STATUS_ENTRY *known=pressedEntry && !window.visible?nil:[modules objectForKey:window];
+    MAK4_STATUS_ENTRY *remote=known ?: pressedEntry;
+    if(panelMode && remote){NSRect frame=remoteSurface::placement(getpid(),remote->host.windowNumber);if(!NSIsEmptyRect(frame))remote->panelSlot=frame;}
     if(panelMode && remote && point.y>=NSMinY(remote->host.frame)-8 && point.y<=NSMaxY(remote->host.frame)){
         point.x+=remote->panelSlot.origin.x-remote->host.frame.origin.x;
         point.y+=remote->panelSlot.origin.y-remote->host.frame.origin.y;
@@ -539,14 +547,14 @@ NSPoint boundModule(NSWindow *window,NSPoint point){
         NSRect frame=panelMode?entry->panelSlot:host.frame;
         return host && host.visible && [entries containsObject:entry] && point.y>=NSMinY(frame)-8 && point.y<=NSMaxY(frame);
     };
-    MAK4_STATUS_ENTRY *entry=pressedEntry;
+    MAK4_STATUS_ENTRY *entry=known?nil:pressedEntry;
     if(anchored(entry)){
         pressedEntry=nil;[modules setObject:entry forKey:window];
         // The icon runtime follows the actual module window, including dismissal
         // outside the item. No click-only toggle that can drift out of sync.
         [NSNotificationCenter.defaultCenter postNotificationName:@"org.mak4.tray.popup-window" object:window userInfo:@{@"expander":@([entry->item.autosaveName isEqual:@"BentoBox"])}];
     }
-    else {entry=[modules objectForKey:window];if(!anchored(entry))return point;}
+    else {entry=known;if(!anchored(entry))return point;}
     NSWindow *host=entry->host;
     NSRect source=panelMode?entry->panelSlot:[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
     [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
@@ -894,8 +902,6 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
         else x-=size.width;
         CGFloat y=ownGrid?panelY+panelHeight-(gridIndex%grid.rows+1)*height:panelY;
         ++gridIndex;
-        NSRect frame=NSMakeRect(x,y,size.width,height);
-        entry->panelSlot=frame;
         NSRect sourceFrame=NSMakeRect(-20000-(CGFloat)gridIndex*1000,-20000,size.width,height);
         if(!NSEqualRects(entry->host.frame,sourceFrame))[entry->host setFrame:sourceFrame display:NO];
         // Standard status buttons own their whole KDE slot, including the top
@@ -1096,11 +1102,17 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
     auto action=^{
         if(!strcmp(command,"remote-event")){
             NSDictionary *data=remoteSurface::decode(@(directory));
-            if(installed && panelMode && [data isKindOfClass:NSDictionary.class])
+            if(![data isKindOfClass:NSDictionary.class]){*response="ERROR: malformed remote event.\n";return;}
+            auto deliver=^{
+                if(!installed || !panelMode)return;
                 for(MAK4_STATUS_ENTRY *entry in entries)if(entry->host.windowNumber==[data[@"window"] integerValue]){
+                    if(remoteSurface::press(data) && entry==tracking.closed && [data[@"time"] doubleValue]<=tracking.closedAt)break;
                     entry->panelSlot=NSRectFromString(data[@"frame"]);
                     remoteSurface::postEvent(entry->host,data);break;
                 }
+            };
+            if(remoteSurface::press(data) && remoteSurface::tracking())remoteSurface::afterTracking(deliver);
+            else deliver();
             *response="PASS: event queued.\n";return;
         }
         if(!strcmp(command,"inspect")){*response=inventory();return;}

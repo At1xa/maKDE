@@ -68,6 +68,24 @@ inline bool send(NSString *name,NSDictionary *event) {
     auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0.01,0,nullptr,nullptr);
     CFRelease(port);return result==kCFMessagePortSuccess;
 }
+inline bool press(NSDictionary *data) {
+    NSEventType type=(NSEventType)[data[@"type"] unsignedIntegerValue];
+    return type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown;
+}
+// A press outside an open menu reaches both the tracking owner, which dismisses
+// the menu, and the panel host, which forwards it. Posted into that loop, the
+// forwarded press would only dismiss it again, so presses wait until the loop
+// unwinds. Releases and drags still go in: custom controls track gestures there.
+inline bool tracking() {
+    CFStringRef mode=CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+    bool result=mode && CFEqual(mode,(__bridge CFStringRef)NSEventTrackingRunLoopMode);
+    if(mode)CFRelease(mode);
+    return result;
+}
+inline void afterTracking(dispatch_block_t block) {
+    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopDefaultMode,block);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
 inline void postEvent(NSWindow *window,NSDictionary *data) {
     NSEventType type=(NSEventType)[data[@"type"] unsignedIntegerValue];
     if(type!=NSEventTypeLeftMouseDown && type!=NSEventTypeLeftMouseUp && type!=NSEventTypeLeftMouseDragged &&

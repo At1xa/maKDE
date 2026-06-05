@@ -222,6 +222,7 @@ struct Background {
     std::vector<menuSpaces::Target> spaceTargets;
     bool embedded=false;
     std::vector<NSRect> baseFrames;
+    std::vector<double> poses; // per window floatingness; empty uses the shared value
     void prepare(NSDictionary *config){
         if(!assets(config))return;
         NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
@@ -272,7 +273,9 @@ struct Background {
         bool haveShadow=shadows && assets(config) && menuPanel::shadow([assets(config) UTF8String],tiles,error);
         [regions removeAllObjects];
         baseFrames.clear();
+        const double shared=floatingness;
         for(NSUInteger i=0;i<screens.count;++i){
+            if(i<poses.size())floatingness=poses[i];
             NSScreen *screen=screens[i];Surface s=targets?surface(config,screen,(*targets)[i].fullscreen):surface(config,screen);
             kdePanel::Shadow shadow{};
             if(haveShadow){
@@ -384,6 +387,7 @@ struct Background {
             // AppKit builds the effect view's backdrop when its window displays; swap the filters then.
             if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,strength,adjust);
         }
+        floatingness=shared;
         if(updateAppearance)applyAppearance(config);
     }
     // panelOpacity for every display: Panel.qml's target from the opacity setting, the floating
