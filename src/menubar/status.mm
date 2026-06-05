@@ -16,6 +16,7 @@
 #include "panel-background.hpp"
 #include "tray-geometry.hpp"
 #include "remote-surface.hpp"
+#include "native-events.hpp"
 #ifndef MAK4_STATUS_CLASS
 #define MAK4_STATUS_CLASS MAK4StatusView
 #endif
@@ -44,10 +45,21 @@ static void traceStatusEvent(NSString *event) {
 @property(nonatomic,weak) NSView *itemContent;
 @property(nonatomic) NSTimeInterval lastPointerEvent;
 @property(nonatomic,strong) id pressMonitor;
+// The item's frame in the panel host's composition; empty outside the panel.
+@property(nonatomic) NSRect composedFrame;
 - (NSEvent *)retargetItemEvent:(NSEvent *)event;
 @end
 @implementation MAK4_STATUS_PANEL
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
+// Owners anchor popups to the item through this conversion: Control Center places a
+// module at CGRectInset(NSAccessibilityFrameInView(item view), -2 or -10, 0)
+// (0x10034f438, UUID 222bb887), and NSAccessibilityFrameInView is
+// [view.window convertRectToScreen:[view convertRect:rect toView:nil]] (AppKit 14.5).
+// The source stays offscreen; the conversion answers where the item is drawn.
+- (NSRect)convertRectToScreen:(NSRect)rect {
+    if(NSIsEmptyRect(self.composedFrame))return [super convertRectToScreen:rect];
+    return NSOffsetRect(rect,NSMinX(self.composedFrame),NSMinY(self.composedFrame));
+}
 // -[NSStatusBarWindow _retargetEventIfNeeded:] (AppKit, macOS 14.5): a mouse press, release or
 // drag inside the window goes to the nearest point of the item content view, x in
 // [minX, maxX-1] and y in [minY+1, maxY]. Apple runs it in sendEvent: on the press and, until the
@@ -166,6 +178,7 @@ static void traceStatusEvent(NSString *event) {
     NSMutableArray *observers;
     NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
     NSRect panelSlot;
+    uint32_t context; // the host's published layer context, 0 until published
 }
 @end
 @implementation MAK4_STATUS_ENTRY
@@ -217,6 +230,7 @@ NSMapTable<NSWindow *,MAK4_STATUS_ENTRY *> *modules; // weak popup window -> wea
 // these lets restore undo our vertical placement without guessing a Swift ABI.
 NSMapTable<NSWindow *,NSValue *> *moduleAnchors;
 unsigned long bounded;
+unsigned long sourceContexts,trayPublishes; // panel layout work, flat across Space changes
 unsigned long modulePlacements;
 const char *moduleState="off";
 // A popup runs a nested loop that services the main queue, so restore/set can arrive while it
@@ -333,23 +347,48 @@ Class base(id object){
 void forward(id self,SEL selector,id argument){
     ((void(*)(id,SEL,id))class_getMethodImplementation(base(self),selector))(self,selector,argument);
 }
+void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
+    if(NSIsEmptyRect(frame))return;
+    entry->panelSlot=frame;
+    if([entry->host isKindOfClass:MAK4_STATUS_PANEL.class])((MAK4_STATUS_PANEL *)entry->host).composedFrame=frame;
+}
+// Like the Global Menu's own titles: a press anywhere on the panel while an item's menu
+// tracks closes it at once instead of through AppKit's outside-press fade. The host
+// forwards the press, which opens the pressed item after this loop unwinds.
+bool panelPress(NSPoint point){
+    for(NSScreen *screen in NSScreen.screens)if(NSPointInRect(point,screen.frame))
+        return point.y>=NSMaxY(screen.frame)-panelHeight-2*kdePanel::floatingGap-1;
+    return false;
+}
+bool trayDown(id,NSEvent *event){
+    if(!tracking.depth || !panelMode || tracking.popups.empty())return false;
+    NSPoint point;
+    if(event.window)point=[event.window convertPointToScreen:event.locationInWindow];
+    else if(event.CGEvent){CGPoint global=CGEventGetLocation(event.CGEvent);point=NSMakePoint(global.x,NSMaxY(NSScreen.screens.firstObject.frame)-global.y);}
+    else point=NSEvent.mouseLocation;
+    if(!panelPress(point))return false;
+    nativeMenuEvents::cancelPresentation(tracking.popups.front().menu);
+    return true;
+}
+bool trayPassive(id,NSEvent *){return false;}
 // Presents the item's real menu from the rehosted button, in screen coordinates.
 bool present(MAK4_STATUS_ENTRY *entry){
     NSMenu *menu=entry->item.menu;
     NSButton *button=entry->button;NSWindow *host=entry->host;
     if(!menu || !host)return false;
-    if(panelMode){NSRect frame=remoteSurface::placement(getpid(),host.windowNumber);if(!NSIsEmptyRect(frame))entry->panelSlot=frame;}
+    if(panelMode)setSlot(entry,remoteSurface::placement(getpid(),host.windowNumber));
     [menu update];
     NSRect rect=[host convertRectToScreen:[button convertRect:button.bounds toView:nil]];
-    NSRect bar=host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
-    if(panelMode){rect.origin.x+=entry->panelSlot.origin.x-bar.origin.x;rect.origin.y+=entry->panelSlot.origin.y-bar.origin.y;bar=entry->panelSlot;}
+    NSRect bar=panelMode?entry->panelSlot:host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
     CGFloat padding=menuTopPadding(menu);
     NSPoint anchor=NSMakePoint(NSMinX(rect),NSMinY(bar)-padding);
     if(NSMidY(bar)<NSMidY(screen))anchor.y=NSMaxY(bar)+menu.size.height-padding;
     ++presents;++tracking.depth;tracking.popups.push_back({entry,menu});
     [button highlight:YES];
+    bool hooked=tracking.depth==1 && panelMode && nativeMenuEvents::install(trayPassive,trayPassive,nullptr,nullptr,trayDown);
     @try {[menu popUpMenuPositioningItem:nil atLocation:anchor inView:nil];}
     @finally {
+        if(hooked)nativeMenuEvents::remove();
         [button highlight:NO];
         tracking.popups.pop_back();
         tracking.closed=entry;tracking.closedAt=NSProcessInfo.processInfo.systemUptime;
@@ -535,7 +574,7 @@ NSPoint boundModule(NSWindow *window,NSPoint point){
     // belongs to the new window. A hidden window reopened by a press is new again.
     MAK4_STATUS_ENTRY *known=pressedEntry && !window.visible?nil:[modules objectForKey:window];
     MAK4_STATUS_ENTRY *remote=known ?: pressedEntry;
-    if(panelMode && remote){NSRect frame=remoteSurface::placement(getpid(),remote->host.windowNumber);if(!NSIsEmptyRect(frame))remote->panelSlot=frame;}
+    if(panelMode && remote)setSlot(remote,remoteSurface::placement(getpid(),remote->host.windowNumber));
     if(panelMode && remote && point.y>=NSMinY(remote->host.frame)-8 && point.y<=NSMaxY(remote->host.frame)){
         point.x+=remote->panelSlot.origin.x-remote->host.frame.origin.x;
         point.y+=remote->panelSlot.origin.y-remote->host.frame.origin.y;
@@ -580,6 +619,48 @@ void moduleSetTopLeft(NSWindow *self,SEL selector,NSPoint point){
         NSProcessInfo.processInfo.systemUptime,hostPresses]);
     if(installed && modules)point=boundModule(self,point);
     ((void(*)(id,SEL,NSPoint))next)(self,selector,point);
+}
+// Global monitors see only other processes' events. Natively a press on an owner's status
+// item is an event of its own window; hosted, the press lands in the panel host first.
+// Control Center's module monitor (0x10015c75c, mask 0x200000a, UUID 222bb887) dismisses
+// the open module on any press whose window is not the module, so a press on another of
+// its items closed the module before the forwarded press reached that item. Presses on
+// this process's hosted items stay local, as they are natively; the item handles them.
+struct {Method method=nullptr;IMP original=nullptr;bool hooked=false;} monitorHook;
+const char *const monitorEncoding="@32@0:8Q16@?24";
+bool ownsGlobalPress(NSEvent *event){
+    if(!installed || !panelMode)return false;
+    if(event.type!=NSEventTypeLeftMouseDown && event.type!=NSEventTypeRightMouseDown && event.type!=NSEventTypeOtherMouseDown)return false;
+    NSPoint point=event.window?[event.window convertPointToScreen:event.locationInWindow]:event.locationInWindow;
+    NSScreen *screen=nil;
+    for(NSScreen *candidate in NSScreen.screens)if(NSPointInRect(point,candidate.frame)){screen=candidate;break;}
+    // The panel holds the top edge; nothing below it can be an item.
+    if(!screen || point.y<NSMaxY(screen.frame)-panelHeight-2*kdePanel::floatingGap-1)return false;
+    for(MAK4_STATUS_ENTRY *entry in entries){
+        if(!entry->host.visible)continue;
+        NSRect slot=remoteSurface::placement(getpid(),entry->host.windowNumber);
+        if(NSPointInRect(point,slot)){setSlot(entry,slot);return true;}
+    }
+    return false;
+}
+id addGlobalMonitor(id self,SEL selector,NSEventMask mask,id handler){
+    IMP next=monitorHook.original;
+    void (^original)(NSEvent *)=[handler copy];
+    void (^wrapped)(NSEvent *)=nil;
+    if(original)wrapped=^(NSEvent *event){if(!ownsGlobalPress(event))original(event);};
+    return ((id(*)(id,SEL,NSEventMask,id))next)(self,selector,mask,wrapped);
+}
+void hookMonitors(){
+    if(monitorHook.hooked)return;
+    Method method=class_getClassMethod(NSEvent.class,@selector(addGlobalMonitorForEventsMatchingMask:handler:));
+    if(!method || strcmp(method_getTypeEncoding(method),monitorEncoding))return;
+    monitorHook.method=method;monitorHook.original=method_getImplementation(method);
+    method_setImplementation(method,(IMP)addGlobalMonitor);monitorHook.hooked=true;
+}
+// Monitors added meanwhile keep their wrapper; it passes every event once this build is off.
+void unhookMonitors(){
+    if(!monitorHook.hooked || method_getImplementation(monitorHook.method)!=(IMP)addGlobalMonitor)return;
+    method_setImplementation(monitorHook.method,monitorHook.original);monitorHook.hooked=false;
 }
 // Hooks only the named class, and only when its method is NSWindow's public setter with the
 // expected encoding. Never changes an object's class. Unavailable leaves native behavior.
@@ -887,13 +968,15 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     auto targets=menuSpaces::targets(topology);
     menuSpaces::Target active;
     for(const auto &target:targets)if(menuSpaces::current(target,topology)){active=target;break;}
+    // A destination-tagged layout must arrive before moving this live view.
+    // Activation/Space notifications can otherwise apply the old desktop's
+    // visible frame to the fullscreen wall for one compositor frame. Such a pass
+    // keeps the published surfaces: publishing fewer would make the host drop
+    // and recreate every tray layer on each desktop switch.
+    if(panelRight<0){for(MAK4_STATUS_ENTRY *entry:shown){[entry->host orderOut:nil];entry->context=0;}}
+    if(panelRight<0 || !active.space || (panelSpace && panelSpace!=active.parent))return;
     NSUInteger gridIndex=0;
     for(MAK4_STATUS_ENTRY *entry:shown){
-        // A destination-tagged layout must arrive before moving this live view.
-        // Activation/Space notifications can otherwise apply the old desktop's
-        // visible frame to the fullscreen wall for one compositor frame.
-        if(panelRight<0 || !active.space){[entry->host orderOut:nil];continue;}
-        if(panelSpace && panelSpace!=active.parent)continue;
         entry->spaceCopies.clear();
         NSSize size=entry->root.frame.size;
         if(flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false))size.width=grid.cellWidth;
@@ -925,13 +1008,19 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             if(!NSEqualRects(entry->button.frame,frame))entry->button.frame=frame;
         }
         entry->host.alphaValue=1;
-        uint32_t context=remoteSurface::context(entry->host);
+        // The live context keeps updating; only a new or hidden source needs one.
+        uint32_t live=[[[entry->host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"] unsignedIntValue];
+        if(!entry->context || live!=entry->context || !entry->host.visible || !(entry->host.occlusionState&NSWindowOcclusionStateVisible)){
+            ++sourceContexts;
+            entry->context=remoteSurface::context(entry->host);
+        }
+        uint32_t context=entry->context;
         if(context)[surfaces addObject:@{@"window":@(entry->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
             @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)}];
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":surfaces});
     if(![publishedSurfaces isEqual:message]){
-        publishedSurfaces=message;
+        publishedSurfaces=message;++trayPublishes;
         remoteSurface::publish(@"tray",message);
     }
 }
@@ -1050,7 +1139,7 @@ void restore(bool keepPanelCache){
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
-    unhookModules();moduleState="off";
+    unhookModules();unhookMonitors();moduleState="off";
     if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1091,7 +1180,7 @@ std::string status(){
         ", inertClocks="+std::to_string(inert)+", trayRight="+std::to_string((long long)llround(panelRight))+", panelSpace="+std::to_string(panelSpace)+
         ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presses="+std::to_string(hostPresses)+", modulePlacements="+std::to_string(modulePlacements)+", recentPresses="+std::string(recentPresses?[recentPresses componentsJoinedByString:@","].UTF8String:"")+", presents="+std::to_string(presents)+
         ", unsupported="+std::to_string(unsupported)+", drags="+std::to_string(drags)+", keptClasses="+std::to_string(keptClasses)+
-        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+", opacity="+std::to_string((int)std::lround(panelBackground.panelOpacity()*100))+"%, recentEvents="+std::string(recentEvents?[recentEvents componentsJoinedByString:@","].UTF8String:"")+".\n";
+        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", sourceContexts="+std::to_string(sourceContexts)+", trayPublishes="+std::to_string(trayPublishes)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+", opacity="+std::to_string((int)std::lround(panelBackground.panelOpacity()*100))+"%, recentEvents="+std::string(recentEvents?[recentEvents componentsJoinedByString:@","].UTF8String:"")+".\n";
 }
 }
 extern "C" const char *mak4_menubar_status_call(const char *command,const char *directory){
@@ -1107,7 +1196,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                 if(!installed || !panelMode)return;
                 for(MAK4_STATUS_ENTRY *entry in entries)if(entry->host.windowNumber==[data[@"window"] integerValue]){
                     if(remoteSurface::press(data) && entry==tracking.closed && [data[@"time"] doubleValue]<=tracking.closedAt)break;
-                    entry->panelSlot=NSRectFromString(data[@"frame"]);
+                    setSlot(entry,NSRectFromString(data[@"frame"]));
                     remoteSurface::postEvent(entry->host,data);break;
                 }
             };
@@ -1160,6 +1249,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     if(installed){announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();}
                 }]];
             }
+            if(panelMode)hookMonitors();
             if(hostCustom && hookModules()){
                 moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];
                 moduleAnchors=[NSMapTable weakToStrongObjectsMapTable];

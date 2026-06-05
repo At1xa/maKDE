@@ -589,6 +589,12 @@ bool downTrackingEvent(id tracking,NSEvent *event){
             return true; // Do not repost this press and immediately reopen the title.
         }
     }
+    // Elsewhere on the panel (tray, tasks, clock) the host acts on the press; close at once.
+    if(integrated)for(NSScreen *screen in NSScreen.screens)if(NSPointInRect(point,screen.frame) &&
+        point.y>=NSMaxY(screen.frame)-height-2*kdePanel::floatingGap-1){
+        session.pendingView=nil;session.pending=-1;cancelPopup();
+        return true;
+    }
     return false; // Popup selection and outside-click behavior remain AppKit's.
 }
 bool mouseTrackingEvent(id tracking,NSEvent *event){

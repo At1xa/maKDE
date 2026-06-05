@@ -376,7 +376,7 @@ build/menubar-bar: src/menubar/title-controller.mm src/inject/main.cpp src/injec
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/menubar-status.dylib: src/menubar/status.mm src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
+build/menubar-status.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
 	@mkdir -p build
 	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(shasum -a 256 $^ | shasum -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
@@ -422,12 +422,12 @@ build/menubar-status-test: tests/menubar-status.mm
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/menubar-status-test.dylib: src/menubar/status.mm src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
+build/menubar-status-test.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
 	@mkdir -p build
 	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(shasum -a 256 $^ | shasum -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
 # A second build with its own class names, as after an update while one is still loaded.
-build/menubar-status-second.dylib: src/menubar/status.mm src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
+build/menubar-status-second.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS)
 	@mkdir -p build
 	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusSecond_$$(shasum -a 256 $^ | shasum -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 

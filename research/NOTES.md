@@ -66,8 +66,9 @@ forwards down, up and drag events through the owner's existing control port;
 the owner queues them as AppKit events so nested tracking sees releases.
 Restore returns roots, geometry, actions and child windows. Menu and module
 popups use the visible panel slot rather than the source's offscreen position.
-Switching items re-places the open Control Center module before placing the
-new one; the press anchors the first module window not already bound to an item.
+Source windows report the composed item frame from convertRectToScreen:, so
+owners anchor popups to the visible icon; global monitors in an owner ignore
+presses on its own hosted items. See [TRAY.md](TRAY.md).
 Restoration reads WindowServer's current height into AppKit's named active and
 cached presentation-height fields before rebuilding native title windows, then
 refreshes the screen configuration. Hidden presentation state is preserved.

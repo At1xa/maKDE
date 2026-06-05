@@ -43,12 +43,30 @@ lifetime and module ownership are preserved; unsupported images are rejected.
 | 0x10034f220 | Binds a module popover to the status item's source view |
 | 0x100350d7c / 0x100520780 | Source view is NSStatusItem.view, independent of its renderer class |
 | AppKit 0x18456fcf4 | NSStatusItem.setView updates content ownership and length |
+| 0x1000e1d00 | Module placement: top-left from the source rect, screen frame and status-window height; setFrameTopLeftPoint: only when it changed |
+| 0x10034f438 | Source rect: CGRectInset(NSAccessibilityFrameInView(source view), -2 or -10, 0) |
+| 0x10015c75c / 0x10015d6ec | Global mouse-down monitor (mask 0x200000a): dismisses a visible module when the press is not in the module window |
+| AppKit NSAccessibilityFrameInView | [view.window convertRectToScreen:[view convertRect:rect toView:nil]] |
 
 REA evidence is under local/current-analysis: full-image controlcenter analysis,
 raw status-controller, status-activate, module-toggle, module-press and module-gate
 sessions. Saved-project symbolic exports corroborate external names omitted by
 raw spans. Image SHA256 is
 32af71d6a5132ffeeeaa1923f86f4ee3f79e2c4d3d7a9055cc757128cdb1e36c.
+
+## Panel placement and switching
+
+Hosted sources stay offscreen. Their window's convertRectToScreen: answers the
+item's frame in the panel composition, so Control Center computes module
+placement natively from the visible icon; point conversions are unchanged.
+Global monitors in a status owner do not receive presses on its own hosted
+items, as natively they are that owner's window events. The forwarded press then
+reaches the item, and Control Center switches modules through its own press path.
+While an item's menu tracks, a press anywhere on the panel closes it without
+AppKit's outside-press fade, as the Global Menu closes its titles; the forwarded
+press then opens the pressed item.
+A layout for another Space keeps the published sources, so Space switches do not
+recreate tray layers.
 
 Both mouse-down and mouse-up reach the admitted native routine. Generic AppKit
 tracking retargets padded-slot events and updates currentEvent. Accessibility

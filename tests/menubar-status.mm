@@ -11,6 +11,7 @@
 #include "../src/menubar/remote-surface.hpp"
 using Call=const char *(*)(const char *,const char *);
 static unsigned actions;
+static double menuClosed; // uptime of the last tracked status menu's close
 static void (^onOpen)(NSMenu *);
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
 @interface StatusAction : NSObject<NSMenuDelegate>{
@@ -28,7 +29,7 @@ static void require(bool condition,const char *message){if(!condition)throw std:
     [NSRunLoop.mainRunLoop addTimer:watchdog forMode:NSRunLoopCommonModes];
     if(onOpen)onOpen(menu);
 }
-- (void)menuDidClose:(NSMenu *)menu{(void)menu;[watchdog invalidate];watchdog=nil;}
+- (void)menuDidClose:(NSMenu *)menu{(void)menu;[watchdog invalidate];watchdog=nil;menuClosed=NSProcessInfo.processInfo.systemUptime;}
 @end
 @interface StatusObserver : NSObject
 @end
@@ -216,7 +217,10 @@ int main(int argc,char **argv){@autoreleasepool{
         NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
         [native orderFrontRegardless];
         writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
+        Method monitor=class_getClassMethod(NSEvent.class,@selector(addGlobalMonitorForEventsMatchingMask:handler:));
+        IMP nativeMonitor=method_getImplementation(monitor);
         require(strncmp(call("set",directory.UTF8String),"ERROR",5),"owned tray set failed");
+        require(method_getImplementation(monitor)!=nativeMonitor,"hosted item presses still reach global monitors");
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 48 1",getpid(),NSMaxX(screen)-100,NSMaxY(screen)-100];
         [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
@@ -294,9 +298,24 @@ int main(int argc,char **argv){@autoreleasepool{
         settle();
         onOpen=nil;
         require(opens==1,"forwarded press on the open tray icon reopened its menu");
+        // A press elsewhere on the panel closes the menu at once, as the Global Menu does,
+        // instead of through AppKit's outside-press fade.
+        __block double pressed=0;opens=0;menuClosed=0;
+        onOpen=^(NSMenu *){
+            after(100,^{
+                pressed=NSProcessInfo.processInfo.systemUptime;
+                [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(NSMidX(screen),NSMaxY(screen)-10) modifierFlags:0
+                    timestamp:pressed windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+            });
+        };
+        forward(menuHost);
+        pumpUntil(^{return menuClosed>0;});
+        onOpen=nil;
+        require(menuClosed-pressed<.1,"a press on the panel faded the tray menu out instead of closing it");
         [view.module orderOut:nil];
         [NSStatusBar.systemStatusBar removeStatusItem:menuItem];
         call("restore","");
+        require(method_getImplementation(monitor)==nativeMonitor,"global monitor registration not restored");
         require(view.superview==parent && native.contentView==root && fixed.active && NSEqualRects(view.frame,frame),"owned view constraints or parent did not restore exactly");
         [NSStatusBar.systemStatusBar removeStatusItem:item];
         [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
