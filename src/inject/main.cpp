@@ -6,6 +6,7 @@
 #include <mach-o/dyld_images.h>
 #include <dlfcn.h>
 #include <ptrauth.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -144,13 +145,15 @@ static std::string load(task_t task, const std::string &path, const std::string 
                                     stateCount, &thread), "start bootstrap");
         launched = true;
         auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        auto pause = std::chrono::microseconds(100);
         while (true) {
             read(task, data, &request, offsetof(Request, reply));
             if (request.started && request.error) { safe = true; throw std::runtime_error("pthread creation failed: " + std::to_string(request.error)); }
             if (request.done) break;
             if (std::chrono::steady_clock::now() >= deadline)
                 throw std::runtime_error("load timed out; target worker may still be running");
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
+            std::this_thread::sleep_for(pause);
+            pause = std::min(pause * 2, std::chrono::microseconds(1000));
         }
         // Hold a send right to the worker and wait for its actual exit before
         // reclaiming copied code. A released or dead target name also proves exit.

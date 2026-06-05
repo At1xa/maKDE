@@ -94,14 +94,15 @@ inline bool previewable(const fs::path &file) {
     }
   if (ok && (UTTypeConformsTo(uti, CFSTR("public.text")) || CFStringHasPrefix(uti, CFSTR("dyn."))))
     ok = false;
-  bool movie = ok && UTTypeConformsTo(uti, CFSTR("public.movie"));
+  if (ok)
+    return true;
   // Unregistered video types (e.g. .mkv, .webm without a player installed).
   static const std::set<std::string> videos = {".mkv", ".webm", ".avi", ".flv", ".wmv", ".ogv",
                                                ".mpg", ".mpeg", ".ts", ".m2ts", ".3gp", ".vob"};
   auto lower = ext;
   for (auto &c : lower)
     c = char(tolower(c));
-  return ok || movie || videos.count(lower);
+  return videos.count(lower);
 }
 inline bool isVideo(const fs::path &file) {
   auto ext = file.extension().string();

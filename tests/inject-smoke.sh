@@ -27,6 +27,7 @@ static void slowThreadCleanup(void *) {
     FILE *file=fopen(path,"w");if(file){fputs("finished\n",file);fclose(file);}
 }
 __attribute__((constructor)) static void loaded() {
+    usleep(25000);
     // Exercise pthread TLS rather than merely running trivial shellcode.
     if (!pthread_self()) abort();
     FILE *f = fopen(getenv("MAK4_INJECT_TEST_MARKER"), "w");

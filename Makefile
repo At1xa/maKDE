@@ -35,8 +35,8 @@ build/menubar-icons.dylib build/menubar-icon-host-test: src/menubar/status-activ
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib build/menubar-status-test: src/menubar/tray-geometry.hpp
 build/panel-row-test: src/menubar/tray-geometry.hpp
 build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.hpp src/panel/icon-highlight.hpp
-build/panel-items build/panel-host-test build/panel-fallback-test: src/panel/window-moves.hpp src/menubar/native-visibility.hpp src/menubar/native-presentation.hpp src/menubar/native-menu-frames.hpp
-build/panel-items build/panel-host-test build/panel-fallback-test: src/menubar/reveal-state.hpp
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/window-moves.hpp src/menubar/native-visibility.hpp src/menubar/native-presentation.hpp src/menubar/native-menu-frames.hpp
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/menubar/reveal-state.hpp
 
 build/native-menu-frames-test: tests/native-menu-frames.mm src/menubar/native-menu-frames.hpp src/menubar/native-presentation.hpp
 	@mkdir -p build
@@ -339,7 +339,7 @@ build/menubar-titles: src/menubar/title-controller.mm src/inject/main.cpp src/in
 
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/remote-surface.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
-build/panel-items build/panel-host-test build/panel-fallback-test: src/panel/remote-view.hpp
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
 build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore -o $@
 .PHONY: test-remote-surface
@@ -455,6 +455,13 @@ test-panel-host: build/panel-host-test assets
 build/panel-fallback-test: tests/panel-fallback.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
 .PHONY: test-panel-fallback
+build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.hpp
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
+.PHONY: test-panel-fallback-model
+test-panel-fallback-model: build/panel-fallback-model-test
+	./build/panel-fallback-model-test
+test: test-panel-fallback-model
+
 test-panel-fallback: build/panel-fallback-test build/PanelReopen.app/Contents/MacOS/PanelReopen
 	./build/panel-fallback-test "$(CURDIR)/build/PanelReopen.app/Contents/MacOS/PanelReopen"
 

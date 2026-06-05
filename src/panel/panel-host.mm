@@ -87,9 +87,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
     AXUIElementCopyAttributeValue((AXUIElementRef)bar,kAXChildrenAttribute,&children)==kAXErrorSuccess && children){
   double x=self.contentLeft;
   for(id element in (__bridge NSArray *)children){
-   AXUIElementRef item=(__bridge AXUIElementRef)element;CFTypeRef title=nullptr,position=nullptr,size=nullptr,enabled=nullptr;
-   AXUIElementCopyAttributeValue(item,kAXTitleAttribute,&title);AXUIElementCopyAttributeValue(item,kAXPositionAttribute,&position);
-   AXUIElementCopyAttributeValue(item,kAXSizeAttribute,&size);AXUIElementCopyAttributeValue(item,kAXEnabledAttribute,&enabled);
+   AXUIElementRef item=(__bridge AXUIElementRef)element;CFTypeRef title=nullptr,enabled=nullptr;
+   AXUIElementCopyAttributeValue(item,kAXTitleAttribute,&title);AXUIElementCopyAttributeValue(item,kAXEnabledAttribute,&enabled);
    NSString *text=title && CFGetTypeID(title)==CFStringGetTypeID()?(__bridge NSString *)title:nil;
    if(text.length && ![text isEqual:@"Apple"]){
     // MenuDelegate.qml:57-60: menubaritem hint margins, 6 each side; no column spacing.
@@ -97,7 +96,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
     [_items addObject:@{@"element":element,@"title":text,@"rect":[NSValue valueWithRect:NSMakeRect(x,0,width,NSHeight(self.bounds))],@"enabled":@(!enabled || CFBooleanGetValue((CFBooleanRef)enabled))}];
     x+=width;
    }
-   for(CFTypeRef value:{title,position,size,enabled})if(value)CFRelease(value);
+   for(CFTypeRef value:{title,enabled})if(value)CFRelease(value);
   }
  }
  if(children)CFRelease(children);if(bar)CFRelease(bar);CFRelease(app);

@@ -17,7 +17,7 @@ inline id decode(NSString *text) {
 inline NSRect placement(pid_t pid,NSInteger window) {
     CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
     if(!host)return NSZeroRect;
-    NSData *data=[encode(@{@"pid":@(pid),@"window":@(window)}) dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"pid":@(pid),@"window":@(window)} options:0 error:nil];
     CFDataRef reply=nullptr;
     SInt32 result=CFMessagePortSendRequest(host,5,(__bridge CFDataRef)data,.01,.02,kCFRunLoopDefaultMode,&reply);
     CFRelease(host);
@@ -62,7 +62,7 @@ inline bool send(NSString *name,NSDictionary *event) {
     if(!name.length)return false;
     CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
     if(!port)return false;
-    NSData *argument=[encode(event) dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *argument=[NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
     NSMutableData *bytes=[NSMutableData dataWithBytes:"remote-event\0" length:13];
     [bytes appendData:argument];[bytes appendBytes:"\0" length:1];
     auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0.01,0,nullptr,nullptr);
