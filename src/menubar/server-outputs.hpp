@@ -1,0 +1,92 @@
+#pragma once
+// WindowServer's native menu-bar outputs, retired through the null-output branch
+// of its own rebuild. Runs inside WindowServer (runtime.cpp) on its main queue.
+//
+// REA (SkyLight UUID 995bcbdd-5656-3d16-bfa1-0ab357c2a13e):
+// rebuild_one_menu_bar (0x185cf6a30) is the only creator of "Menubar" outputs:
+// WSWindowCreate(0,5,region,0x1814) at 0x185cf6ba0. The other 0x1814 creator
+// (0x185c7b498) is the privacy indicator. Creation is decided at 0x185cf6b60,
+// reached when the bar bounds changed or Space+0xb2 is set (the recreate flag
+// Apple sets on appearance changes, 0x185c5c424):
+//   ldr x8,[session]; ldr x8,[x8,#0x20]; ldr x8,[x8,#0x90]; ldrb w8,[x8,#0x150]
+//   cbz w8,create; mov x28,#0; b 0x185cf7318
+// That byte is written only by session_will_destroy (0x185dd905c) and is left
+// alone here. Its branch stores a null output at Space+0x60, releases the old
+// output (CGXWindow::release_window), invalidates menu capture and clears +0xb2,
+// then runs reveal (Space+0x80/+0x88, notifications 0x524/0x525) and status
+// visibility (0x515/0x516); later output uses in the function are null-checked.
+// The gate makes 0x185cf6b6c "mov w8,#1" in a private copy of its code page, so
+// every rebuild takes that branch. WindowServer is not a hardened-runtime
+// process (code-signing flags 0x2000), so the copy may be executable.
+// Rebuilding every Space follows CGXSetProcessListWantsToHideMenuBar
+// (0x185cff7ec): rebuild_menu_bars_passing_test(0, test) (0x185cf6614) walks
+// PKGForEachManagedMenuSpace (0x185df9bf4), skips collapsing Spaces (+0x2b) and
+// flushes the window list.
+#include "server-height.hpp"
+#include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <sys/mman.h>
+
+namespace serverOutputs {
+using serverHeight::Routine;
+constexpr uint64_t decision=0x185cf6b60,gate=0x185cf6b6c;
+constexpr uint32_t decisionWords[]={0xf9419ea8,0xf9401108,0xf9404908,0x39454108,0x34000068,0xd280001c,0x140001e8};
+constexpr uint32_t sessionByte=0x39454108,retired=0x52800028; // ldrb w8,[x8,#0x150] / mov w8,#1
+constexpr Routine rebuildPassing{0x185cf6614,{0xd503237f,0xa9bc6ffc,0xa90157f6,0xa9024ff4}};
+constexpr Routine forEachMenuSpace{0x185df9bf4,{0xd503237f,0xd10303ff,0x6d0823e9,0xa90957f6}};
+constexpr size_t outputOffset=0x60,recreateOffset=0xb2;
+
+inline uint32_t *site(){
+ auto s=serverHeight::slide();if(!s)throw std::runtime_error("SkyLight is not the reverse-engineered build; menu-bar outputs left to WindowServer");
+ auto words=reinterpret_cast<uint32_t *>(decision+s);
+ uint32_t expected[sizeof decisionWords/sizeof *decisionWords];memcpy(expected,decisionWords,sizeof expected);
+ expected[(gate-decision)/4]=words[(gate-decision)/4]==retired?retired:sessionByte;
+ if(memcmp(words,expected,sizeof expected))throw std::runtime_error("SkyLight output decision does not match its recovered instructions");
+ return words+(gate-decision)/4;
+}
+inline bool gated(){return *site()==retired;}
+// Replaces the page holding the gate with a copy differing in that one word.
+// The remap swaps the mapping under the VM map lock; the main thread, which runs
+// menu-bar rebuilds, is executing this function meanwhile.
+inline void write(uint32_t word){
+ auto target=site();if(*target==word)return;
+ auto page=uintptr_t(target)&~uintptr_t(vm_page_size-1),offset=uintptr_t(target)-page;
+ void *copy=mmap(nullptr,vm_page_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
+ if(copy==MAP_FAILED)throw std::runtime_error("Cannot allocate a SkyLight page copy");
+ memcpy(copy,reinterpret_cast<void *>(page),vm_page_size);memcpy(static_cast<char *>(copy)+offset,&word,sizeof word);
+ if(mprotect(copy,vm_page_size,PROT_READ|PROT_EXEC)){munmap(copy,vm_page_size);throw std::runtime_error("SkyLight page copy cannot be executable");}
+ sys_icache_invalidate(copy,vm_page_size);
+ mach_vm_address_t address=page;vm_prot_t current=0,maximum=0;
+ kern_return_t result=mach_vm_remap(mach_task_self(),&address,vm_page_size,0,VM_FLAGS_FIXED|VM_FLAGS_OVERWRITE,
+  mach_task_self(),mach_vm_address_t(copy),false,&current,&maximum,VM_INHERIT_NONE);
+ munmap(copy,vm_page_size);
+ if(result!=KERN_SUCCESS)throw std::runtime_error("SkyLight page remap failed: "+std::to_string(result));
+ sys_icache_invalidate(reinterpret_cast<void *>(page),vm_page_size);
+ if(*site()!=word)throw std::runtime_error("SkyLight output decision did not change");
+}
+inline void forEach(void (^body)(uint8_t *)){
+ ((void (*)(void (^)(void *)))serverHeight::resolve(forEachMenuSpace))(^(void *space){if(space)body(static_cast<uint8_t *>(space));});
+}
+inline unsigned outputs(){
+ __block unsigned count=0;
+ forEach(^(uint8_t *space){void *output;memcpy(&output,space+outputOffset,sizeof output);if(output)++count;});
+ return count;
+}
+// Every menu Space recreates its output: with the gate, that is no output.
+inline void rebuild(){
+ auto passing=(void (*)(int,bool (^)(void *)))serverHeight::resolve(rebuildPassing);
+ forEach(^(uint8_t *space){space[recreateOffset]=1;});
+ passing(0,^bool(void *){return true;});
+}
+inline void report(std::ostream &out){
+ out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces.\n";
+}
+inline void retire(std::ostream &out){
+ write(retired);rebuild();
+ if(unsigned left=outputs()){write(sessionByte);rebuild();throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
+ report(out);
+}
+// Without the gate the outputs are already Apple's; a rebuild would only recreate them.
+inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}report(out);}
+}

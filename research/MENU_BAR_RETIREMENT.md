@@ -37,6 +37,7 @@ to mak4. Empty, hidden, offscreen or transparent native windows are not retireme
 | `space-windows.hpp` | Uses `SLSAddWindowsToSpaces`/`SLSRemoveWindowsFromSpaces`; maps desktops/fullscreen walls from managed Space dictionaries | General WindowServer integration to retain; it does not retire native menu packages |
 | `panel-host.mm` | Records each Space's front app using Workspace/AX/window data; owns composition, geometry, input and popup anchors | Continue with native bar outputs absent; validate unvisited/new Spaces and app/owner restarts |
 | `server-height.hpp` | Writes the admitted server display menu-height field, rebuilds display configuration and posts safe-aperture notification 127 | Preserve independent native metric publication and restoration after producer shutdown |
+| `server-outputs.hpp` | Gates `rebuild_one_menu_bar`'s output decision into its null-output branch through a remapped SkyLight code page, marks every menu Space for recreation and rebuilds them; requests `outputs-retire`, `outputs-restore`, `outputs-status` | Verified live; not part of `panel on` until fullscreen companions and status windows work without outputs |
 | `work-area.hpp` | Hooks `NSScreen.visibleFrame` in injected apps to reserve thickness | Determine whether native metric publication makes this redundant; verify uninjected and fullscreen apps before removal |
 | `status.mm` | Adopts native item views/roots; leaves native placeholders/windows; uses original status windows for native event delivery and ordering; retains `NSStatusItem` registrations | Replace the original-window/action dependency, registration, persistence/order and wake/recreation lifecycle before teardown |
 | `icons.cpp` | Installs owned `NSStatusItem.view` artwork; reads native state/controllers and invokes native module actions | Keep required state/action service adapters without requiring native registered bar slots; cover clock lifecycle as well as visible artwork |
@@ -65,18 +66,27 @@ producer-level registration and teardown evidence for retirement acceptance.
 Admitted SkyLight UUID: `995bcbdd56563d16bfa10ab357c2a13e`.
 Admitted AppKit UUID: `61f710be91323cc2883d066365fba1ad`.
 Addresses identify the analysed images, not portable callable ABIs. Existing REA
-exports and runtime admission checks support this map; shutdown is not yet probed.
+exports and runtime admission checks support this map; live shutdown is not yet verified.
 
 | Native interface | Established contract / remaining limit |
 |---|---|
 | `NSMenuBarDisplayWindow._ensureReplicantWindows`, `0x184b6b204` | Lazy title-source producer; current hook gates it and retires replicants |
 | `SLSTransactionSetMenuBars`, encoder `0x185f64c90`, decoder `0x185d5727c` | Publishes per-bar/global settings and source window IDs; source publication is distinct from the server's final output |
-| `rebuild_one_menu_bar`, `0x185cf6a30` | Creates native `Menubar` output through `WSWindowCreate`; server-owned menu Space stores its output at `+0x60` |
+| `rebuild_one_menu_bar`, `0x185cf6a30` | Creates native `Menubar` output through `WSWindowCreate`; server-owned menu Space stores its output at `+0x60`. The only other `0x1814` creator, `0x185c7b498`, is the privacy indicator |
+| Output decision, `0x185cf6b60..0x185cf6b78` | Reached when bar bounds change or Space `+0xb2` is set. Reads byte `+0x150` of the session object at `+0x20 → +0x90`, which only `session_will_destroy` (`0x185dd905c`) writes. When set: stores a null output, releases the previous one, invalidates menu capture, clears `+0xb2`, then still runs reveal and status visibility; later output uses in the function are null-checked. `server-outputs.hpp` takes this branch by replacing the byte load at `0x185cf6b6c`, without touching the session |
+| Space `+0xb2` | Recreate flag; Apple sets it when a Space's appearance changes (`0x185c5c424`) |
+| Rebuild reveal, `0x185cf76a8..` | `effective_reveal` gives the target (Space `+0x88`); the current value (`+0x80`) animates through `managed_menu_space_synchronized_set_menu_bar_reveal` (`0x185e07918`). Begin/end post `0x524`/`0x525`. Fullscreen tiled Spaces post a coordinated notification to tile connections; other Spaces rebuild on each step |
+| `rebuild_menu_bars_passing_test`, `0x185cf6614` | `(type, BOOL(^)(space))`: walks `PKGForEachManagedMenuSpace` (`0x185df9bf4`), skips collapsing Spaces (`+0x2b`), rebuilds and flushes. `CGXSetProcessListWantsToHideMenuBar` (`0x185cff7ec`) calls it with type 0 and a block returning 1 |
+| `managed_menu_space_clear_menu_data`, `0x185e03e80` | Releases the output and destroys the context at Space `+0xc8`, but also resets reveal state, other windows and animation; it is not an established selective teardown |
+| `PKGMenuBarContext::~PKGMenuBarContext`, `0x185cfdd70` | Releases fourteen object fields and leaves allocation disposal to its caller; selective teardown and restoration in WindowServer remain unverified |
+| Rebuild reveal setup, `0x185cf76a8` | The rebuild starts synchronized reveal updates and animation callbacks after the `+0xb3` return; suppressing the whole function also suppresses this setup |
 | `managed_space_add_window`, `0x185dfc588` | Internal server-object contract; cannot be called with a client's numeric Space ID |
 | `reposition_one_menu_bar`, `0x185cf94cc` | Returns when Space `+0x60` is null; replacement ports its movement arithmetic, not ownership |
 | `update_menu_bar_alpha_on_space`, `0x185cfa954` | Returns when Space `+0x60` is null, before walking status items; status alpha updates therefore also stop on this path |
+| Rebuild flush, `0x185cf921c` / `0x185ddd6e0` | Flush-region calculation asks for the output's canonical resolution; a null output logs and returns zero. The batch flush skips null window entries. Other consumers and complete rebuild behavior still need proof |
 | `PKGManagedSpaceSetFrontConnection`, `0x185e02334` | Can set Space `+0xb3` when front-connection handling defers a rebuild; explicit rebuild and divest paths clear it and request a rebuild. This byte is not a durable retirement gate |
 | Coordinated fullscreen reveal, `0x185e07918` | Builds its notification recipient list from fullscreen tile-entry connections (`0x185e0827c`) and posts to that list (`0x185d1a2c8`). A non-tile panel host cannot assume it receives these events; live delivery remains to be verified |
+| `update_menu_status_on_space`, `0x185cf9b94` | Emits visibility notifications `0x515`/`0x516`; both known calls are inside `rebuild_one_menu_bar`, after its `+0xb3` return. Suppressing rebuild through that guard also skips these calls |
 | `PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning`, `0x185e9ce40` | Native status placement, cleanup and clone lifecycle remain active |
 | Transactional system-status registration, `0x185ca983c` / `0x185e9d894` | Registers native status windows and schedules rebuild; general client-window creation is not equivalent registration |
 | `NSStatusItem._uninstall`, `0x1845712f8` | Invalidates navigation, can clear autosaved state, closes the original window and removes replicants; not safe to invoke blindly as a detach operation |
@@ -91,12 +101,55 @@ consumers that assume a native output exists, before choosing a shutdown hook.
 Do not infer safe teardown or null-output handling from decompiler names.
 
 `make probe-menu-null` checks the admitted SkyLight UUID and instruction bytes,
-then executes the two null-output branches and the `+0xb3` rebuild guard with an
-own-process synthetic Space. A guarded rebuild leaves the existing output
-pointer unchanged, so the guard alone does not tear down an existing output.
+then executes the two null-output branches, null resolution and flush, and the
+`+0xb3` rebuild guard with own-process fixtures. A guarded rebuild leaves the
+existing output pointer unchanged, so the guard alone does not tear it down.
 The probe does not exercise other consumers, active server state, teardown,
 recreation or restoration. The alpha result does not establish that registered
 status items continue to fade without an output.
+
+`make probe-menu-creation` checks the admitted `WSWindowCreate` call site and
+remaps a modified copy of its SkyLight code page in its own process, preserving
+all other page bytes. It does not execute the changed instruction or establish
+that the technique works or is safe in WindowServer. A creation gate must also
+retire the existing menu context and preserve reveal and restoration.
+
+`make probe-menu-context` checks the SkyLight UUID and SHA-256 of the destructor
+at `0x185cfdd70..0x185cfde04` and clear routine at
+`0x185e03e80..0x185e04028`. With synthetic objects it confirms that the
+destructor releases fourteen fields, and that clearing menu data removes the
+output/context pointers and resets reveal to one. It does not exercise a server
+context or the release of an actual server window.
+
+`make probe-menu-gate` runs `serverOutputs::write` in its own process: it checks
+the decision bytes and routine prefixes, remaps the gate page with the changed
+word, executes `rebuild_one_menu_bar`'s guarded return from that page, restores
+it and compares the whole page with the original. It does not rebuild Spaces,
+which needs WindowServer's session.
+
+`mak4 menubar outputs-retire` applies the gate in WindowServer and rebuilds every
+menu Space; it restores production and reports an error if any output remains.
+`outputs-restore` removes the gate and rebuilds; `outputs-status` reports the
+gate and the number of outputs. A WindowServer restart starts without the gate.
+
+Live result with the installed panel: WindowServer keeps running, no `Menubar`
+window is recreated across desktop, fullscreen and Mission Control changes, and
+the published 48 pt height, window placement, global menu and tasks continue.
+Two consumers still depend on the output:
+
+- `reposition_one_menu_bar` (`0x185cf94cc`) returns at its null-output check,
+  before computing travel and before `PKGManagedMenuSpaceWalkMenuBarCompanionWindows`
+  places companions. Fullscreen title bars then stay at the top edge, as if the
+  bar had no height.
+- System-status placement clips every status window to 0×0 at the display's
+  right edge; owners also create zero-size windows. Status popups and actions
+  stop. Restoring returns the windows to their slots; one zero-size, Space-less
+  ControlCenter window may remain.
+
+Without outputs, `native-menu-frames.hpp` also receives no movement events, so
+uninjected fullscreen owners get reveal endpoints from `0x515`/`0x516` only.
+The gate therefore stays out of `panel on` until companion placement and the
+status lifecycle are replaced.
 
 ## STATUS LIFECYCLE PROBE
 
@@ -113,6 +166,14 @@ WindowServer census after `_uninstall`, although no longer visible. Thus that
 call alone does not retire native production or the original window. The probe
 uses no autosave name and does not establish saved-order/settings preservation.
 A generic compatibility lifecycle and native-window teardown still need proof.
+In an own-process fixture, closing the retained window again leaves its window ID
+listed and wake reuses that ID. Clearing `_fWindow` before wake causes AppKit's
+status registration to trap, so that field cannot simply be cleared as teardown.
+`make probe-status-window` removes the own-process window from AppKit's window
+list, requests its release, constructs a new `NSStatusBarWindow`, attaches the
+retained button and wakes registration with a new window ID. The button action
+still fires, but the original window remains listed. This does not establish
+saved settings, custom-view behavior or a complete restoration contract.
 
 ## IMPLEMENTATION GATES
 

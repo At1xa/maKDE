@@ -49,9 +49,9 @@ system data/action services may remain in use without retaining Apple's bar.
 |---|---|---|
 | AppKit application title windows | Producer retirement is active in all six loaded app runtimes; each reports zero native title windows; unsupported admission is rejected before applying replacement | Cover app launch/relaunch, menu/display changes and owners unavailable to injection |
 | AppKit menu publication and presentation | Menu models/tracking are reused; native presentation/reveal objects and publication machinery remain | Separate menu data/actions from native bar publication and presentation; prove remaining publication cannot recreate Apple outputs |
-| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain; mak4 owns separate composed output windows | Recover and implement durable producer shutdown plus teardown for every menu Space; maintain the panel's general WindowServer connection |
+| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain in normal operation; mak4 owns separate composed output windows. `mak4 menubar outputs-retire` gates creation into the native null-output branch and rebuilds every menu Space. Live, it breaks fullscreen companion placement and status windows | Connect it to `panel on`/`off` once reveal, fade, height and status work without outputs; maintain the panel's general WindowServer connection |
 | WindowServer height / work area | Native display metric is published; app runtimes also adjust `NSScreen.visibleFrame` | Verify height, window placement, drag limits, titlebar clearance and notifications without any native bar output; remove redundant client adjustments only after proof |
-| AppKit system-status registration / cloning | Nine original system slots remain; tray content is hosted separately | Replace registration, ordering, visibility, replication and recreation with a mak4 compatibility lifecycle; retire original windows and clones |
+| AppKit system-status registration / cloning | Nine original system slots remain; tray content is hosted separately. Without native outputs WindowServer clips these windows to 0×0 and popups/actions stop | Replace registration, ordering, visibility, replication and recreation with a mak4 compatibility lifecycle; retire original windows and clones |
 | ControlCenter | Seven hosted entries, including an inert clock entry; replacement clock is drawn by the host | Retire native bar/clock producers while retaining required system state/actions and popup behavior |
 | TextInputMenuAgent | One hosted entry; original system slot remains | Retire native registration; preserve input-source selection, updates and popup/input behavior |
 | SystemUIServer | Process is running; status runtime is unavailable in the live query | Inventory actual menu extras and their producer APIs; running alone does not prove bar ownership or replacement coverage |
@@ -70,13 +70,17 @@ Exact interfaces and source locations: [native menu ownership](research/MENU_BAR
 1. [x] Map the current dependencies: native title/publication producers, status
    registration and wake/recreation paths, WindowServer output lifecycle, reveal,
    fade, height and restoration. Distinguish OS services from bar producers.
-2. [ ] Verify the shutdown design's premise with the smallest admitted-build
+2. [x] Verify the shutdown design's premise with the smallest admitted-build
    probe: can native bar production stop while the existing composed panel,
    height, Space lifecycle, input, reveal and fade continue? Record the actual
    teardown and recreation contracts before installing a producer gate.
+   `outputs-retire` keeps WindowServer, height, Spaces, global menu and tasks
+   working; fullscreen companion placement and status windows depend on the
+   output (see the [ownership map](research/MENU_BAR_RETIREMENT.md)).
 3. [ ] Give fullscreen reveal and overview fade an output-independent contract.
    Do not remove native `Menubar` windows while the host still watches their
-   movement for reveal progress.
+   movement for reveal progress. Fullscreen title-bar companions must be placed
+   with the published height when `reposition_one_menu_bar` has no output.
 4. [ ] Replace status registration and recreate/wake handling. Preserve native
    item APIs as compatibility inputs, settings/order, custom views, actions,
    drag/hold semantics, accessibility and owner restart behavior. Close native

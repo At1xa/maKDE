@@ -129,7 +129,7 @@ build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconca
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -o $@
 
@@ -395,12 +395,37 @@ probe-menu-null:
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-null-probe.mm -framework AppKit -o research/local/menu-null/probe
 	research/local/menu-null/probe
 
+.PHONY: probe-menu-creation
+probe-menu-creation:
+	@mkdir -p research/local/menu-creation
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-creation-probe.mm -framework AppKit -o research/local/menu-creation/probe
+	research/local/menu-creation/probe
+
+.PHONY: probe-menu-context
+probe-menu-context:
+	@mkdir -p research/local/menu-context-test
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-context-probe.mm -framework AppKit -o research/local/menu-context-test/probe
+	research/local/menu-context-test/probe
+
+.PHONY: probe-menu-gate
+probe-menu-gate:
+	@mkdir -p research/local/menu-gate
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-gate-probe.mm -framework AppKit -o research/local/menu-gate/probe
+	research/local/menu-gate/probe
+
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:
 	@mkdir -p research/local/status-lifecycle
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/status-lifecycle-probe.mm -framework AppKit -framework ApplicationServices -o research/local/status-lifecycle/probe
 	pgrep -fl 'panel-items panel' || true
 	research/local/status-lifecycle/probe > research/local/status-lifecycle/result.json
+
+.PHONY: probe-status-window
+probe-status-window:
+	@mkdir -p research/local/status-window
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/status-window-probe.mm -framework AppKit -framework ApplicationServices -o research/local/status-window/probe
+	pgrep -fl 'panel-items panel' || true
+	research/local/status-window/probe > research/local/status-window/result.json
 
 
 build/menubar-geometry: research/tools/menubar-geometry.mm

@@ -9,6 +9,7 @@
 #include <pthread.h>
 #include <tuple>
 #include "server-height.hpp"
+#include "server-outputs.hpp"
 extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
 namespace {
@@ -292,6 +293,11 @@ int execute(const std::string &command,const char *path,std::ostream &out){
   serverHeight::set(height,std::move(ids),out);return 0;
  }
  if(cmd=="height-restore"){serverHeight::restore(out);return 0;}
+ // WindowServer's native menu-bar outputs (server-outputs.hpp); independent of
+ // the layer styling, which has no outputs to attach to while they are retired.
+ if(cmd=="outputs-retire"){serverOutputs::retire(out);return 0;}
+ if(cmd=="outputs-restore"){serverOutputs::restore(out);return 0;}
+ if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}
  begin();
  try{
   if(cmd=="set"||cmd=="set-over"){
