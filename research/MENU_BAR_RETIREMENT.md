@@ -73,7 +73,10 @@ exports and runtime admission checks support this map; shutdown is not yet probe
 | `SLSTransactionSetMenuBars`, encoder `0x185f64c90`, decoder `0x185d5727c` | Publishes per-bar/global settings and source window IDs; source publication is distinct from the server's final output |
 | `rebuild_one_menu_bar`, `0x185cf6a30` | Creates native `Menubar` output through `WSWindowCreate`; server-owned menu Space stores its output at `+0x60` |
 | `managed_space_add_window`, `0x185dfc588` | Internal server-object contract; cannot be called with a client's numeric Space ID |
-| `reposition_one_menu_bar`, `0x185cf94cc` | Consumes native output/reveal state; replacement ports its movement arithmetic, not ownership |
+| `reposition_one_menu_bar`, `0x185cf94cc` | Returns when Space `+0x60` is null; replacement ports its movement arithmetic, not ownership |
+| `update_menu_bar_alpha_on_space`, `0x185cfa954` | Returns when Space `+0x60` is null, before walking status items; status alpha updates therefore also stop on this path |
+| `PKGManagedSpaceSetFrontConnection`, `0x185e02334` | Can set Space `+0xb3` when front-connection handling defers a rebuild; explicit rebuild and divest paths clear it and request a rebuild. This byte is not a durable retirement gate |
+| Coordinated fullscreen reveal, `0x185e07918` | Builds its notification recipient list from fullscreen tile-entry connections (`0x185e0827c`) and posts to that list (`0x185d1a2c8`). A non-tile panel host cannot assume it receives these events; live delivery remains to be verified |
 | `PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning`, `0x185e9ce40` | Native status placement, cleanup and clone lifecycle remain active |
 | Transactional system-status registration, `0x185ca983c` / `0x185e9d894` | Registers native status windows and schedules rebuild; general client-window creation is not equivalent registration |
 | `NSStatusItem._uninstall`, `0x1845712f8` | Invalidates navigation, can clear autosaved state, closes the original window and removes replicants; not safe to invoke blindly as a detach operation |
@@ -86,6 +89,14 @@ A producer gate alone does not retire existing outputs. Destroying existing
 outputs alone does not prevent recreation. Recover both contracts, including
 consumers that assume a native output exists, before choosing a shutdown hook.
 Do not infer safe teardown or null-output handling from decompiler names.
+
+`make probe-menu-null` checks the admitted SkyLight UUID and instruction bytes,
+then executes the two null-output branches and the `+0xb3` rebuild guard with an
+own-process synthetic Space. A guarded rebuild leaves the existing output
+pointer unchanged, so the guard alone does not tear down an existing output.
+The probe does not exercise other consumers, active server state, teardown,
+recreation or restoration. The alpha result does not establish that registered
+status items continue to fade without an output.
 
 ## STATUS LIFECYCLE PROBE
 

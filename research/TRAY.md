@@ -66,9 +66,18 @@ While an item's menu tracks, a press anywhere on the panel closes it without
 AppKit's outside-press fade, as the Global Menu closes its titles; the forwarded
 press then opens the pressed item.
 Control Center's presenter (0x10036a500) dismisses the open module (0x10015cea4)
-before creating the next (0x10015b980). Hosted, key focus fell back to the front
-app between them (about 50 ms, sampled through AX); the pressed item's source
-window now holds key focus across that swap.
+before creating the next (0x10015b980), and the module takes key focus. With
+Apple's bar the front app's window therefore resigns key on open, becomes and
+resigns key once on a switch, and becomes key on close (recorded inside the app);
+on the panel, modules behave like the Global Menu's popups instead: the module
+window does not become key, so the front window stays focused. Control Center
+still dismisses it on outside presses (0x10015c75c) and switches through its
+presenter. 0x10036a7f0 acts on the press and closes the
+module on a release 0.5 s after the stored press, so forwarded events keep their
+order when a press waits for a tracking loop. Module placement during the swap
+uses the composed frame the press delivered, without a host round trip; with
+Apple's bar the old module is replaced by the next between consecutive 2 ms
+samples, and the hosted switch now matches that.
 Hosted sources are offscreen, so AppKit tracking areas never see the real
 pointer; forwarded pointer movement sends owned Oxygen views mouseEntered: and
 mouseExited:, which drive their Icon.active hover.

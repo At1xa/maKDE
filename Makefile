@@ -389,6 +389,12 @@ build/menubar-bar-test: tests/menubar-bar.mm
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
+.PHONY: probe-menu-null
+probe-menu-null:
+	@mkdir -p research/local/menu-null
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-null-probe.mm -framework AppKit -o research/local/menu-null/probe
+	research/local/menu-null/probe
+
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:
 	@mkdir -p research/local/status-lifecycle

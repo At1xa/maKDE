@@ -49,14 +49,10 @@ namespace {void hostPointer(NSWindow *host,NSEvent *event);}
 @property(nonatomic,strong) id pressMonitor;
 // The item's frame in the panel host's composition; empty outside the panel.
 @property(nonatomic) NSRect composedFrame;
-// Set only while a press hands one Control Center module to another item's.
-@property(nonatomic) BOOL holdsKey;
 - (NSEvent *)retargetItemEvent:(NSEvent *)event;
 @end
 @implementation MAK4_STATUS_PANEL
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
-- (BOOL)canBecomeKeyWindow {return self.holdsKey;}
-- (void)resignKeyWindow {[super resignKeyWindow];self.holdsKey=NO;}
 // Owners anchor popups to the item through this conversion: Control Center places a
 // module at CGRectInset(NSAccessibilityFrameInView(item view), -2 or -10, 0)
 // (0x10034f438, UUID 222bb887), and NSAccessibilityFrameInView is
@@ -239,6 +235,7 @@ NSMapTable<NSWindow *,MAK4_STATUS_ENTRY *> *modules; // weak popup window -> wea
 // these lets restore undo our vertical placement without guessing a Swift ABI.
 NSMapTable<NSWindow *,NSValue *> *moduleAnchors;
 unsigned long bounded;
+unsigned long deferredEvents,deferrals;
 unsigned long sourceContexts,trayPublishes; // panel layout work, flat across Space changes
 unsigned long modulePlacements;
 const char *moduleState="off";
@@ -406,21 +403,6 @@ void hostPointer(NSWindow *host,NSEvent *event){
         return;
     }
 }
-// Control Center's presenter (0x10036a500) dismisses the open module (0x10015cea4) before
-// it creates the pressed item's (0x10015b980). Natively both are its own windows and the
-// gap passes unseen; hosted, key focus fell back to the front app in between, and its
-// window dimmed and lit again. The pressed item's host keeps key focus across the swap;
-// the new module takes it over.
-void holdKeyForSwitch(MAK4_STATUS_ENTRY *entry){
-    if(!modules || ![entry->host isKindOfClass:MAK4_STATUS_PANEL.class])return;
-    for(NSWindow *module in modules.keyEnumerator){
-        MAK4_STATUS_ENTRY *owner=[modules objectForKey:module];
-        if(!module.visible || !module.keyWindow || owner==entry)continue;
-        MAK4_STATUS_PANEL *host=(MAK4_STATUS_PANEL *)entry->host;
-        host.holdsKey=YES;[host makeKeyWindow];host.holdsKey=NO;
-        return;
-    }
-}
 // Like the Global Menu's own titles: a press anywhere on the panel while an item's menu
 // tracks closes it at once instead of through AppKit's outside-press fade. The host
 // forwards the press, which opens the pressed item after this loop unwinds.
@@ -445,7 +427,8 @@ bool present(MAK4_STATUS_ENTRY *entry){
     NSMenu *menu=entry->item.menu;
     NSButton *button=entry->button;NSWindow *host=entry->host;
     if(!menu || !host)return false;
-    if(panelMode)setSlot(entry,remoteSurface::placement(getpid(),host.windowNumber));
+    // A forwarded press carries the composed frame; ask the host only without one.
+    if(panelMode && NSIsEmptyRect(entry->panelSlot))setSlot(entry,remoteSurface::placement(getpid(),host.windowNumber));
     [menu update];
     NSRect rect=[host convertRectToScreen:[button convertRect:button.bounds toView:nil]];
     NSRect bar=panelMode?entry->panelSlot:host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
@@ -706,7 +689,8 @@ NSPoint boundModule(NSWindow *window,NSPoint point){
     // belongs to the new window. A hidden window reopened by a press is new again.
     MAK4_STATUS_ENTRY *known=pressedEntry && !window.visible?nil:[modules objectForKey:window];
     MAK4_STATUS_ENTRY *remote=known ?: pressedEntry;
-    if(panelMode && remote)setSlot(remote,remoteSurface::placement(getpid(),remote->host.windowNumber));
+    // Runs inside Control Center's module switch: no host round trip when the press set the frame.
+    if(panelMode && remote && NSIsEmptyRect(remote->panelSlot))setSlot(remote,remoteSurface::placement(getpid(),remote->host.windowNumber));
     if(panelMode && remote && point.y>=NSMinY(remote->host.frame)-8 && point.y<=NSMaxY(remote->host.frame)){
         point.x+=remote->panelSlot.origin.x-remote->host.frame.origin.x;
         point.y+=remote->panelSlot.origin.y-remote->host.frame.origin.y;
@@ -770,6 +754,8 @@ bool ownsGlobalPress(NSEvent *event){
     for(NSScreen *candidate in NSScreen.screens)if(NSPointInRect(point,candidate.frame)){screen=candidate;break;}
     // The panel holds the top edge; nothing below it can be an item.
     if(!screen || point.y<NSMaxY(screen.frame)-panelHeight-2*kdePanel::floatingGap-1)return false;
+    // Frames from earlier presses first; the host only for an item not pressed yet.
+    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->host.visible && NSPointInRect(point,entry->panelSlot))return true;
     for(MAK4_STATUS_ENTRY *entry in entries){
         if(!entry->host.visible)continue;
         NSRect slot=remoteSurface::placement(getpid(),entry->host.windowNumber);
@@ -795,6 +781,33 @@ void hookMonitors(){
 void unhookMonitors(){
     if(!monitorHook.hooked || method_getImplementation(monitorHook.method)!=(IMP)addGlobalMonitor)return;
     method_setImplementation(monitorHook.method,monitorHook.original);monitorHook.hooked=false;
+}
+// With Apple's bar a module takes key focus and the front window resigns key. On the panel
+// modules behave like the Global Menu's popups and leave the front window focused: the
+// module window does not become key. Control Center dismisses a module when it resigns
+// key (0x10015c714) and on outside presses (0x10015c75c); a module that is never key is
+// still dismissed by the second, and switches through its presenter (0x10036a500).
+struct {Class type=Nil;IMP original=nullptr;bool added=false,hooked=false;} moduleKeyHook;
+BOOL moduleCanBecomeKey(NSWindow *self,SEL selector){
+    if(installed && panelMode)return NO;
+    IMP next=moduleKeyHook.original ?: class_getMethodImplementation(class_getSuperclass(moduleKeyHook.type),selector);
+    return ((BOOL(*)(id,SEL))next)(self,selector);
+}
+void hookModuleKey(Class type){
+    if(moduleKeyHook.hooked || !type)return;
+    SEL selector=@selector(canBecomeKeyWindow);
+    Method own=class_getInstanceMethod(type,selector),inherited=class_getInstanceMethod(class_getSuperclass(type),selector);
+    if(!own || strcmp(method_getTypeEncoding(own),"B16@0:8"))return;
+    moduleKeyHook.type=type;
+    if(own==inherited){if(!class_addMethod(type,selector,(IMP)moduleCanBecomeKey,"B16@0:8"))return;moduleKeyHook.added=true;}
+    else moduleKeyHook.original=method_setImplementation(own,(IMP)moduleCanBecomeKey);
+    moduleKeyHook.hooked=true;
+}
+void unhookModuleKey(){
+    if(!moduleKeyHook.hooked || moduleKeyHook.added)return; // an added method stays and forwards when off
+    Method method=class_getInstanceMethod(moduleKeyHook.type,@selector(canBecomeKeyWindow));
+    if(method_getImplementation(method)!=(IMP)moduleCanBecomeKey)return;
+    method_setImplementation(method,moduleKeyHook.original);moduleKeyHook.hooked=false;
 }
 // Hooks only the named class, and only when its method is NSWindow's public setter with the
 // expected encoding. Never changes an object's class. Unavailable leaves native behavior.
@@ -1280,7 +1293,7 @@ void restore(bool keepPanelCache){
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
-    unhookModules();unhookMonitors();unhookBackgrounds();moduleState="off";
+    unhookModules();unhookModuleKey();unhookMonitors();unhookBackgrounds();moduleState="off";
     if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1321,7 +1334,7 @@ std::string status(){
         ", inertClocks="+std::to_string(inert)+", trayRight="+std::to_string((long long)llround(panelRight))+", panelSpace="+std::to_string(panelSpace)+
         ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presses="+std::to_string(hostPresses)+", modulePlacements="+std::to_string(modulePlacements)+", recentPresses="+std::string(recentPresses?[recentPresses componentsJoinedByString:@","].UTF8String:"")+", presents="+std::to_string(presents)+
         ", unsupported="+std::to_string(unsupported)+", drags="+std::to_string(drags)+", keptClasses="+std::to_string(keptClasses)+
-        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", sourceContexts="+std::to_string(sourceContexts)+", trayPublishes="+std::to_string(trayPublishes)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+", opacity="+std::to_string((int)std::lround(panelBackground.panelOpacity()*100))+"%, recentEvents="+std::string(recentEvents?[recentEvents componentsJoinedByString:@","].UTF8String:"")+".\n";
+        ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", sourceContexts="+std::to_string(sourceContexts)+", trayPublishes="+std::to_string(trayPublishes)+", deferrals="+std::to_string(deferrals)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+", opacity="+std::to_string((int)std::lround(panelBackground.panelOpacity()*100))+"%, recentEvents="+std::string(recentEvents?[recentEvents componentsJoinedByString:@","].UTF8String:"")+".\n";
 }
 }
 extern "C" const char *mak4_menubar_status_call(const char *command,const char *directory){
@@ -1338,12 +1351,16 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                 for(MAK4_STATUS_ENTRY *entry in entries)if(entry->host.windowNumber==[data[@"window"] integerValue]){
                     if(remoteSurface::press(data) && entry==tracking.closed && [data[@"time"] doubleValue]<=tracking.closedAt)break;
                     setSlot(entry,NSRectFromString(data[@"frame"]));
-                    if(remoteSurface::press(data))holdKeyForSwitch(entry);
                     remoteSurface::postEvent(entry->host,data);break;
                 }
             };
-            if(remoteSurface::press(data) && remoteSurface::tracking())remoteSurface::afterTracking(deliver);
-            else deliver();
+            // Control Center decides on the press and measures the release against it
+            // (0x10036a7f0: a release 0.5 s after the stored press closes the module).
+            // Once a press waits for a tracking loop, later events wait behind it in order.
+            if(deferredEvents || (remoteSurface::press(data) && remoteSurface::tracking())){
+                ++deferredEvents;++deferrals;
+                remoteSurface::afterTracking(^{--deferredEvents;deliver();});
+            }else deliver();
             *response="PASS: event queued.\n";return;
         }
         if(!strcmp(command,"inspect")){*response=inventory();return;}
@@ -1393,6 +1410,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             }
             if(panelMode){hookMonitors();hookBackgrounds();}
             if(hostCustom && hookModules()){
+                if(panelMode)hookModuleKey(objc_getClass(moduleClassName));
                 moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];
                 moduleAnchors=[NSMapTable weakToStrongObjectsMapTable];
             }
