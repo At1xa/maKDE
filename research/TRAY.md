@@ -65,6 +65,18 @@ reaches the item, and Control Center switches modules through its own press path
 While an item's menu tracks, a press anywhere on the panel closes it without
 AppKit's outside-press fade, as the Global Menu closes its titles; the forwarded
 press then opens the pressed item.
+Control Center's presenter (0x10036a500) dismisses the open module (0x10015cea4)
+before creating the next (0x10015b980). Hosted, key focus fell back to the front
+app between them (about 50 ms, sampled through AX); the pressed item's source
+window now holds key focus across that swap.
+Hosted sources are offscreen, so AppKit tracking areas never see the real
+pointer; forwarded pointer movement sends owned Oxygen views mouseEntered: and
+mouseExited:, which drive their Icon.active hover.
+AppKit highlights a status button's cell for the whole menu tracking
+(-[NSControl mouseDown:] -> -[NSButtonCell highlight:withFrame:inView:]); hosted
+cells and legacy drawStatusBarBackgroundInRect:withHighlight: callers turn that
+into the Kirigami Icon.active highlight, as on tray icons and Global Menu titles,
+while hovered or open. AppKit's selection is never drawn.
 A layout for another Space keeps the published sources, so Space switches do not
 recreate tray layers.
 
