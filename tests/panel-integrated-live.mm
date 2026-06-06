@@ -1,5 +1,5 @@
 // Integrated panel, live: real host (panel-items panel) + Global Menu runtime in
-// the dedicated signed fixture only (never T3 or other user apps). Restores the
+// the dedicated signed fixture only (never user apps). Restores the
 // fixture, host and original foreground/fullscreen state on every exit path.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>

@@ -1,0 +1,118 @@
+#pragma once
+// Fullscreen title-bar companions placed by WindowServer while its menu-bar
+// outputs are retired (server-outputs.hpp). Runs inside WindowServer.
+//
+// REA (SkyLight UUID 995bcbdd-5656-3d16-bfa1-0ab357c2a13e):
+// reposition_one_menu_bar (0x185cf94cc) places companions after moving the
+// output, but both null checks (space 0x185cf9510, output Space+0x60
+// 0x185cf951c) branch to 0x185cf95bc, which loads the rect at GOT 0x1ed552a70
+// (CGRectZero) into d8/d14/d9/d10 and jumps to the epilogue 0x185cf9b10; travel
+// (x2) is not written. Neither check has modified x0 (space) or d0 (reveal).
+// That block becomes "ldr x16,#8; br x16; .quad stub"; the stub places
+// companions for a non-null space, loads the same rect and continues at the
+// epilogue.
+// Placement repeats 0x185cf9530..0x185cf95b4 (menuReveal::travel) and
+// 0x185cf95d4..0x185cf95f8 (mode), then walks companions as 0x185cf97e8..
+// 0x185cf9844 does. Its block invoke 0x185cfc1a8 takes (block, PKGSpace,
+// CGXWindow) and reads only the captures: mode +0x20, bar bounds +0x28..+0x40,
+// travel +0x48, Space +0x50. None of them is the output.
+#include "reveal-state.hpp"
+#include "server-height.hpp"
+#include <cstddef>
+
+namespace serverCompanions {
+using serverHeight::Routine;
+constexpr uint64_t nullBlock=0x185cf95bc,epilogue=0x185cf9b10,sessionControlRef=0x1e7090338,nullRect=0x1ed552a70;
+// Null checks, null block and epilogue head; then the native walk's capture stores.
+constexpr uint64_t checks=0x185cf9510;
+constexpr uint32_t checkWords[]={0xb4000560,0xaa0003f5,0xf9403013,0xb4000513,0xaa0203f6,0x1e60400b};
+constexpr uint32_t nullWords[]={0xb033c2c8,0xf9453908,0x6d403908,0x6d412909,0x14000151};
+constexpr uint32_t epilogueWords[]={0xf85683a8,0xb033c2c9,0xf945a929,0xf9400129};
+constexpr uint64_t captures=0x185cf9828;
+constexpr uint32_t captureWords[]={0xf90027f8,0x6d0533e8,0x6d062be9,0xfd003beb,0xf9003ff5,0x9100a3e1,0xaa1503e0};
+constexpr uint64_t modeLoad=0x185cf95d4;
+constexpr uint32_t modeWords[]={0xf0309ca8,0xf9419d08,0xb4000148,0xf9401108,0xb4000108,0xf9407108,0xb40000c8,0xf9414908,0xb4000088,0xf9400918};
+constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
+constexpr Routine reposition{0x185cf94cc,{0xd503237f,0xd10603ff,0x6d0e3bef,0x6d0f33ed}};
+constexpr Routine companionHeight{0x185cfc0c4,{0xd503237f,0xd101c3ff,0x6d0523e9,0xa9067bfd}};
+constexpr Routine barBounds{0x185cf8e94,{0xd503237f,0x6dbb2beb,0x6d0123e9,0xa90257f6}};
+constexpr Routine maximumOffset{0x185e08af4,{0xd503237f,0xd101c3ff,0x6d0523e9,0xa9067bfd}};
+constexpr Routine stationary{0x185e08854,{0xd503237f,0xa9be4ff4,0xa9017bfd,0x910043fd}};
+constexpr Routine walk{0x185e081d0,{0xd503237f,0xd10103ff,0xa9037bfd,0x9100c3fd}};
+constexpr Routine invoke{0x185cfc1a8,{0xd503237f,0xd10303ff,0x6d0633ed,0x6d072beb}};
+
+// Only the fields invoke 0x185cfc1a8 reads.
+struct Literal {void *header[4];uint64_t mode;CGRect bar;double travel;void *space;};
+static_assert(offsetof(Literal,mode)==0x20&&offsetof(Literal,bar)==0x28&&offsetof(Literal,travel)==0x48&&offsetof(Literal,space)==0x50);
+
+struct Native {
+ double (*height)(void *);CGRect (*bounds)(void *);float (*offset)(void *);int (*stationary)(void *);
+ void (*walk)(void *,void (^)(void *,void *));void (*invoke)(Literal *,void *,void *);
+};
+inline Native native;
+struct Resume {const CGRect *rect;uintptr_t epilogue;};
+inline Resume resume{};
+inline void (*place)(void *space,double reveal);
+
+inline void walkCompanions(void *space,double reveal){
+ auto &n=native;
+ double height=n.height(space);CGRect bar=n.bounds(space);
+ Literal literal{};
+ literal.travel=menuReveal::travel(reveal,bar.size.height,height,n.offset(space),n.stationary(space));
+ literal.bar=bar;literal.space=space;
+ auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+serverHeight::slide());
+ for(size_t offset:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+offset);
+ if(chain)literal.mode=*reinterpret_cast<uint64_t *>(chain+0x10);
+ Literal *captured=&literal;auto invoke=n.invoke;
+ n.walk(space,^(void *menuSpace,void *window){invoke(captured,menuSpace,window);});
+}
+
+inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+serverHeight::slide());}
+inline bool installed(){return !memcmp(at(nullBlock),jump,sizeof jump);}
+// Admits the image and every recovered instruction; returns the null block.
+inline uint32_t *site(){
+ if(!serverHeight::slide())throw std::runtime_error("SkyLight is not the reverse-engineered build; companions left to WindowServer");
+ auto same=[](uint64_t address,const uint32_t *words,size_t size){return !memcmp(at(address),words,size);};
+ if(!same(checks,checkWords,sizeof checkWords)||!same(epilogue,epilogueWords,sizeof epilogueWords)||
+    !same(captures,captureWords,sizeof captureWords)||!same(modeLoad,modeWords,sizeof modeWords)||
+    (!installed()&&!same(nullBlock,nullWords,sizeof nullWords))||at(nullBlock)[4]!=nullWords[4])
+  throw std::runtime_error("SkyLight companion placement does not match its recovered instructions");
+ serverHeight::resolve(reposition);
+ return at(nullBlock);
+}
+}
+
+extern "C" __attribute__((used,visibility("hidden"))) serverCompanions::Resume mak4_companion_place(void *space,double reveal) noexcept {
+ if(space&&serverCompanions::place)serverCompanions::place(space,reveal);
+ return serverCompanions::resume;
+}
+// Entered by branch from the patched null block, inside reposition_one_menu_bar's
+// frame: x0 space, d0 reveal; callee-saved registers and the stack are Apple's.
+asm(R"(
+ .text
+ .p2align 2
+ .private_extern _mak4_companion_stub
+_mak4_companion_stub:
+ bl _mak4_companion_place
+ ldp d8,d14,[x0]
+ ldp d9,d10,[x0,#16]
+ br x1
+)");
+extern "C" void mak4_companion_stub();
+
+namespace serverCompanions {
+// The stub branches to this image; a replacement image re-points it to itself.
+inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
+ auto block=site();
+ auto &n=native;using serverHeight::resolve;
+ n.height=(double (*)(void *))resolve(companionHeight);n.bounds=(CGRect (*)(void *))resolve(barBounds);
+ n.offset=(float (*)(void *))resolve(maximumOffset);n.stationary=(int (*)(void *))resolve(stationary);
+ n.walk=(void (*)(void *,void (^)(void *,void *)))resolve(walk);n.invoke=(void (*)(Literal *,void *,void *))resolve(invoke);
+ resume={*reinterpret_cast<const CGRect **>(nullRect+serverHeight::slide()),uintptr_t(epilogue+serverHeight::slide())};
+ if(!place)place=walkCompanions;
+ auto stub=uint64_t(ptrauth_strip((void *)&mak4_companion_stub,ptrauth_key_function_pointer));
+ uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};
+ patch(block,words,4);
+}
+inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){if(installed())patch(site(),nullWords,4);}
+}

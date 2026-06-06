@@ -786,7 +786,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
   if(type==0x32b){[owner scheduleFrameRefresh];return;}
   // Keep the existing injected-owner path. This listener supplies progress
-  // only to apps such as T3 that have no injected menu owner.
+  // only to apps that have no injected menu owner.
   pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
   if(owner->_menuEnds.count(front) || owner->_overview.active())return;
   NSDictionary *entry=owner->_nativeFrames.visibleWindow(window);if(!entry)return;

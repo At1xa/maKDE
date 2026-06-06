@@ -77,7 +77,7 @@ User runs the installed `mak4`, never `./mak4`.
   dispatch_apply), `off` instant when already off (`$DOCK_STATE/applied` marker), Finder lookups
   instant (app_pid) with waits only after relaunch (launched_pid). User confirmed the timings.
 - Panel off restores WindowServer height BEFORE app menus (else apps keep the panel height).
-- server-height.hpp publish() posts notification 127 so apps re-lay out menu bars (fixed T3/Chromium).
+- server-height.hpp publish() posts notification 127 so apps re-lay out menu bars (fixed Chromium).
 - Per-Space front-app map (`org.mak4.panel.fronts`) so each Space keeps its own menu strip.
   User says the desktop flash STILL happens.
 - Mission Control fade: src/dock/menubar-fade.hpp in the dock-background runtime wraps the Dock's
@@ -163,7 +163,7 @@ CALayerHost; (3) menus via CALayerHost; (4) Mission Control fade (Dock REA).
 User: Cmd-Q on the desktop quits Finder and stalls mak4: get `sample` of panel-items / menubar-bar
 watch while stalled before changing anything. Desktop flash still present after the fronts map.
 
-**Oct 30 (Claude): height regression.** After `panel off` restored WindowServer's height to 24, T3 and
+**Oct 30 (Claude): height regression.** After `panel off` restored WindowServer's height to 24,
 Chromium kept a 48 pt menu-bar layout (AX: bar h=48, first menu y=24) so their titles rode up in the
 old skin bar; other apps updated. Cause: server-height publish() skipped notification 127 (safe
 aperture changed), which WindowServer posts from SLCADisplay::set_safe_aperture_mode_direct with

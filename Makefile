@@ -129,7 +129,7 @@ build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconca
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -o $@
 
@@ -412,6 +412,12 @@ probe-menu-gate:
 	@mkdir -p research/local/menu-gate
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-gate-probe.mm -framework AppKit -o research/local/menu-gate/probe
 	research/local/menu-gate/probe
+
+.PHONY: probe-menu-companions
+probe-menu-companions:
+	@mkdir -p research/local/menu-companions
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-companion-probe.mm -framework AppKit -o research/local/menu-companions/probe
+	research/local/menu-companions/probe
 
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:

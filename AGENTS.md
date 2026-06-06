@@ -24,7 +24,7 @@ Use Bash/C/C++/Objective-C++ for runtime work. Use exact-build REA and the small
 own-process/live probe to validate private contracts before implementation.
 Never call CG/SLS client display APIs from WindowServer. No app-specific rules.
 
-Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve T3,
+Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve
 existing user windows and settings, and restore test state. Use installed `mak4`.
 For runtime changes, run `make test AUTO_INSTALL=0`, required focused checks,
 `make install`, then commit. Keep commits focused. Documentation-only changes

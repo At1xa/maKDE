@@ -125,7 +125,7 @@ make test-panel-host AUTO_INSTALL=0
 
 Run foreground/native UI suites sequentially in an unlocked session. They can
 activate existing applications or open menus/Mission Control. Check the running
-panel before state-changing tests, preserve T3 and restore foreground/test state.
+panel before state-changing tests, restore foreground/test state.
 General tests do not certify complete native producer shutdown. The checklist
 separates implemented functionality from retirement and regression checks.
 

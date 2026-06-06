@@ -22,7 +22,7 @@
 // (0x185cff7ec): rebuild_menu_bars_passing_test(0, test) (0x185cf6614) walks
 // PKGForEachManagedMenuSpace (0x185df9bf4), skips collapsing Spaces (+0x2b) and
 // flushes the window list.
-#include "server-height.hpp"
+#include "server-companions.hpp"
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -46,15 +46,16 @@ inline uint32_t *site(){
  return words+(gate-decision)/4;
 }
 inline bool gated(){return *site()==retired;}
-// Replaces the page holding the gate with a copy differing in that one word.
+// Replaces the page holding target with a copy differing in those words.
 // The remap swaps the mapping under the VM map lock; the main thread, which runs
 // menu-bar rebuilds, is executing this function meanwhile.
-inline void write(uint32_t word){
- auto target=site();if(*target==word)return;
+inline void patch(uint32_t *target,const uint32_t *words,size_t count){
+ size_t size=count*sizeof *words;if(!memcmp(target,words,size))return;
  auto page=uintptr_t(target)&~uintptr_t(vm_page_size-1),offset=uintptr_t(target)-page;
+ if(offset+size>vm_page_size)throw std::runtime_error("SkyLight patch crosses a page");
  void *copy=mmap(nullptr,vm_page_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
  if(copy==MAP_FAILED)throw std::runtime_error("Cannot allocate a SkyLight page copy");
- memcpy(copy,reinterpret_cast<void *>(page),vm_page_size);memcpy(static_cast<char *>(copy)+offset,&word,sizeof word);
+ memcpy(copy,reinterpret_cast<void *>(page),vm_page_size);memcpy(static_cast<char *>(copy)+offset,words,size);
  if(mprotect(copy,vm_page_size,PROT_READ|PROT_EXEC)){munmap(copy,vm_page_size);throw std::runtime_error("SkyLight page copy cannot be executable");}
  sys_icache_invalidate(copy,vm_page_size);
  mach_vm_address_t address=page;vm_prot_t current=0,maximum=0;
@@ -63,8 +64,9 @@ inline void write(uint32_t word){
  munmap(copy,vm_page_size);
  if(result!=KERN_SUCCESS)throw std::runtime_error("SkyLight page remap failed: "+std::to_string(result));
  sys_icache_invalidate(reinterpret_cast<void *>(page),vm_page_size);
- if(*site()!=word)throw std::runtime_error("SkyLight output decision did not change");
+ if(memcmp(target,words,size))throw std::runtime_error("SkyLight code page did not change");
 }
+inline void write(uint32_t word){patch(site(),&word,1);}
 inline void forEach(void (^body)(uint8_t *)){
  ((void (*)(void (^)(void *)))serverHeight::resolve(forEachMenuSpace))(^(void *space){if(space)body(static_cast<uint8_t *>(space));});
 }
@@ -80,13 +82,15 @@ inline void rebuild(){
  passing(0,^bool(void *){return true;});
 }
 inline void report(std::ostream &out){
- out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces.\n";
+ out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4":"Apple")<<".\n";
 }
+// Companion placement is installed before any Space loses its output and removed
+// after every output is back.
 inline void retire(std::ostream &out){
- write(retired);rebuild();
- if(unsigned left=outputs()){write(sessionByte);rebuild();throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
+ serverCompanions::install(patch);write(retired);rebuild();
+ if(unsigned left=outputs()){write(sessionByte);rebuild();serverCompanions::remove(patch);throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
  report(out);
 }
 // Without the gate the outputs are already Apple's; a rebuild would only recreate them.
-inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}report(out);}
+inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}serverCompanions::remove(patch);report(out);}
 }

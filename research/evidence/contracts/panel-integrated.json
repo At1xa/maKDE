@@ -9,7 +9,7 @@
   "results": {
     "test-panel-integrated": "11/11 pass; fixture only; original foreground/fullscreen restored; no process left",
     "test-task-orientation": "pass at 24/48 pt: upright reference icon, north frame alpha error 0.04-0.21 vs reversed 6-37, physical hover/first click, AX press",
-    "test-panel-preview": "pass after Prohibited activation policy; committed baseline failed the focus check while T3 was frontmost",
+    "test-panel-preview": "pass after Prohibited activation policy; committed baseline failed the focus check while another app was frontmost",
     "make test": "exit 0"
   },
   "measurements": {
