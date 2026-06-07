@@ -38,7 +38,7 @@ to mak4. Empty, hidden, offscreen or transparent native windows are not retireme
 | `panel-host.mm` | Records each Space's front app using Workspace/AX/window data; owns composition, geometry, input and popup anchors | Continue with native bar outputs absent; validate unvisited/new Spaces and app/owner restarts |
 | `server-height.hpp` | Writes the admitted server display menu-height field, rebuilds display configuration and posts safe-aperture notification 127 | Preserve independent native metric publication and restoration after producer shutdown |
 | `server-outputs.hpp` | Gates `rebuild_one_menu_bar`'s output decision into its null-output branch through a remapped SkyLight code page, marks every menu Space for recreation and rebuilds them; requests `outputs-retire`, `outputs-restore`, `outputs-status`; installs `server-companions.hpp` with the gate | Verified live; not part of `panel on` until fullscreen companions and status windows work without outputs |
-| `server-companions.hpp` | Patches `reposition_one_menu_bar`'s null-output block to place fullscreen companions with Apple's walk and the published height | Verified live with LibreWolf and AppKit apps; cover display/scale changes and fullscreen tiles |
+| `server-companions.hpp` | Patches `reposition_one_menu_bar`'s null-output block to place fullscreen companions with Apple's walk and the published height | Placement verified live (`outputs-trace`: correct geometry, windows move); blocked on the reveal animation, which stays 0 without an output |
 | `work-area.hpp` | Hooks `NSScreen.visibleFrame` in injected apps to reserve thickness | Determine whether native metric publication makes this redundant; verify uninjected and fullscreen apps before removal |
 | `status.mm` | Adopts native item views/roots; leaves native placeholders/windows; uses original status windows for native event delivery and ordering; retains `NSStatusItem` registrations | Replace the original-window/action dependency, registration, persistence/order and wake/recreation lifecycle before teardown |
 | `icons.cpp` | Installs owned `NSStatusItem.view` artwork; reads native state/controllers and invokes native module actions | Keep required state/action service adapters without requiring native registered bar slots; cover clock lifecycle as well as visible artwork |
@@ -131,7 +131,9 @@ which needs WindowServer's session.
 `mak4 menubar outputs-retire` applies the gate in WindowServer and rebuilds every
 menu Space; it restores production and reports an error if any output remains.
 `outputs-restore` removes the gate and rebuilds; `outputs-status` reports the
-gate and the number of outputs. A WindowServer restart starts without the gate.
+gate, the number of outputs and, while placement is installed, its stub entries,
+placements and moved companion windows; `outputs-trace` adds the per-placement
+detail. A WindowServer restart starts without the gate.
 
 Live result with the installed panel: WindowServer keeps running, no `Menubar`
 window is recreated across desktop, fullscreen and Mission Control changes, and
@@ -142,17 +144,36 @@ Two consumers still depend on the output:
   before computing travel and before `PKGManagedMenuSpaceWalkMenuBarCompanionWindows`
   places companions. Without placement, fullscreen title bars stay at the top
   edge, as if the bar had no height. `outputs-retire` installs WindowServer-side
-  placement for this path ([below](#fullscreen-companion-placement)); live,
-  fullscreen title bars of LibreWolf and AppKit apps are placed under the panel
-  and WindowServer keeps running across retire and restore.
+  placement for this path ([below](#fullscreen-companion-placement)). `outputs-trace`
+  confirms live that it runs with correct inputs (bar `{0,0,1440,48}`, mode 1, real
+  companion heights, native travel) and moves companion windows. But the reveal it
+  receives stays 0 for every fullscreen Space, so the bar is correctly placed at its
+  hidden position and never comes down: WindowServer's reveal animation
+  (Space `+0x80` toward `+0x88`) is not driven without an output. Placement is done;
+  the stuck reveal is the reveal contract in the next item.
 - System-status placement clips every status window to 0×0 at the display's
   right edge; owners also create zero-size windows. Status popups and actions
   stop. Restoring returns the windows to their slots; one zero-size, Space-less
   ControlCenter window may remain.
 
 Without outputs, `native-menu-frames.hpp` also receives no movement events, so
-uninjected fullscreen owners get reveal endpoints from `0x515`/`0x516` only.
-The gate therefore stays out of `panel on` until the status lifecycle is replaced.
+uninjected fullscreen owners get reveal endpoints from `0x515`/`0x516` only. The
+`outputs-trace` result above shows no reveal begins at all: every fullscreen
+Space keeps `+0x80` (current), `+0x88` and the coordinated flags `+0x134`/`+0x135`
+at 0 through a pointer-at-top gesture. WindowServer's menu-bar cursor tracking is
+not armed without an output: the tracking handler (`0x185d1d9d4`) arms the hit
+region through `update_menubar_tracking_display_rect` (`0x185d1e280`) and ends it
+through `PKGMenuBarTrackingDidEndOnDisplay` (`0x185d008f4` →
+`update_menu_bar_visibility_override` `0x185d0066c`); the begin path sets the
+reveal and posts `0x515`. With no output it never arms, so
+`managed_tiled_space_move_menu_bar` (`0x185e084f4`, which writes `+0x80` and
+rebuilds type 2) never runs. The same dead trigger stops the panel host's own
+reveal: its fractional progress reads native menu-frame movement and its begin/end
+read `0x515`/`0x516`, both downstream of a reveal that never begins. Companion
+placement is correct and fed reveal 0, so it parks the bar hidden.
+The gate therefore stays out of `panel on` until the reveal trigger is armed
+without an output (so the native animation runs, which it already does once begun)
+and the status lifecycle is replaced.
 
 ## FULLSCREEN COMPANION PLACEMENT
 
@@ -191,6 +212,9 @@ retired; this is the only supported method:
   Installation admits the SkyLight UUID, the null checks, null block, epilogue,
   mode load, capture stores and each routine's first instructions. A
   replacement runtime re-points the stub to its own image.
+- `outputs-trace` reports, since install, each placement's Space, type, reveal,
+  bar rect, companion height, offset, stationary flag, mode and travel, and each
+  moved companion window's frame before and after, bounded at 200 lines.
 
 `make probe-menu-companions` patches the null block in its own process, calls
 `reposition_one_menu_bar` with an output-less Space and a recorder in place of

@@ -9,8 +9,10 @@ src/inject/main.cpp and bootstrap.S provide the arm64e Mach/pthread loader,
 scoped sandbox read extensions and authenticated calls. Content-hashed libraries
 remain mapped while in use. Unconfirmed worker exit retains mappings.
 Menu runtimes use src/menubar/control-port.hpp on the owner's main run loop;
-WindowServer uses an event-driven request file. Runtime records include process
-birth time. scripts/install.sh installs binaries and assets by replacement.
+WindowServer uses an event-driven request file. Replaced WindowServer runtimes
+stay loaded, so menubar.dylib exports only menubar_run: weak header definitions
+would otherwise be coalesced with an older image's state. Runtime records
+include process birth time. scripts/install.sh installs binaries and assets by replacement.
 
 ## Panel
 

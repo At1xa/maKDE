@@ -131,7 +131,7 @@ build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconca
 
 build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -o $@
+	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp

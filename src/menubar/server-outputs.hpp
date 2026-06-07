@@ -82,7 +82,7 @@ inline void rebuild(){
  passing(0,^bool(void *){return true;});
 }
 inline void report(std::ostream &out){
- out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4":"Apple")<<".\n";
+ out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows)":"Apple")<<".\n";
 }
 // Companion placement is installed before any Space loses its output and removed
 // after every output is back.
@@ -93,4 +93,10 @@ inline void retire(std::ostream &out){
 }
 // Without the gate the outputs are already Apple's; a rebuild would only recreate them.
 inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}serverCompanions::remove(patch);report(out);}
+// Per-placement companion trace since install: inputs and each window's move.
+inline void trace(std::ostream &out){
+ report(out);
+ for(auto &line:serverCompanions::trace)out<<line<<"\n";
+ if(serverCompanions::trace.size()>=serverCompanions::traceLimit)out<<"(trace truncated at "<<serverCompanions::traceLimit<<" lines)\n";
+}
 }

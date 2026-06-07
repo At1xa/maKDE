@@ -40,6 +40,7 @@ constexpr Routine maximumOffset{0x185e08af4,{0xd503237f,0xd101c3ff,0x6d0523e9,0x
 constexpr Routine stationary{0x185e08854,{0xd503237f,0xa9be4ff4,0xa9017bfd,0x910043fd}};
 constexpr Routine walk{0x185e081d0,{0xd503237f,0xd10103ff,0xa9037bfd,0x9100c3fd}};
 constexpr Routine invoke{0x185cfc1a8,{0xd503237f,0xd10303ff,0x6d0633ed,0x6d072beb}};
+constexpr Routine windowBounds{0x185cfaa94,{0xd503237f,0xa9bf7bfd,0x910003fd,0x9033c2c8}};
 
 // Only the fields invoke 0x185cfc1a8 reads.
 struct Literal {void *header[4];uint64_t mode;CGRect bar;double travel;void *space;};
@@ -47,24 +48,45 @@ static_assert(offsetof(Literal,mode)==0x20&&offsetof(Literal,bar)==0x28&&offseto
 
 struct Native {
  double (*height)(void *);CGRect (*bounds)(void *);float (*offset)(void *);int (*stationary)(void *);
- void (*walk)(void *,void (^)(void *,void *));void (*invoke)(Literal *,void *,void *);
+ void (*walk)(void *,void (^)(void *,void *));void (*invoke)(Literal *,void *,void *);CGRect (*windowBounds)(void *);
 };
 inline Native native;
 struct Resume {const CGRect *rect;uintptr_t epilogue;};
 inline Resume resume{};
 inline void (*place)(void *space,double reveal);
+inline unsigned entries=0,nullSpaces=0,placements=0,moves=0; // since install, for outputs-status
+// Bounded trace for outputs-trace: one line per placement and per moved window.
+inline std::vector<std::string> trace;
+constexpr size_t traceLimit=200;
+inline void traceln(std::string line){if(trace.size()<traceLimit)trace.push_back(std::move(line));}
+inline std::string rect(CGRect r){char b[96];snprintf(b,sizeof b,"{%.0f,%.0f,%.0f,%.0f}",r.origin.x,r.origin.y,r.size.width,r.size.height);return b;}
 
 inline void walkCompanions(void *space,double reveal){
  auto &n=native;
- double height=n.height(space);CGRect bar=n.bounds(space);
+ double height=n.height(space);CGRect bar=n.bounds(space);float offset=n.offset(space);int stationary=n.stationary(space);
  Literal literal{};
- literal.travel=menuReveal::travel(reveal,bar.size.height,height,n.offset(space),n.stationary(space));
+ literal.travel=menuReveal::travel(reveal,bar.size.height,height,offset,stationary);
  literal.bar=bar;literal.space=space;
  auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+serverHeight::slide());
- for(size_t offset:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+offset);
+ for(size_t off:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
  if(chain)literal.mode=*reinterpret_cast<uint64_t *>(chain+0x10);
- Literal *captured=&literal;auto invoke=n.invoke;
- n.walk(space,^(void *menuSpace,void *window){invoke(captured,menuSpace,window);});
+ ++placements;
+ if(trace.size()<traceLimit){
+  auto s=static_cast<uint8_t *>(space);int type=*reinterpret_cast<int *>(s+8);
+  // Reveal fields: cur=current (+0x80), tgt=candidate target (+0x88), the two
+  // coordinated-reveal flag bytes (+0x134/+0x135) and the deferred target (+0x138).
+  double cur=*reinterpret_cast<double *>(s+0x80),tgt=*reinterpret_cast<double *>(s+0x88),defer=*reinterpret_cast<double *>(s+0x138);
+  char b[320];snprintf(b,sizeof b,"space=%p type=%d reveal=%.3f cur=%.3f tgt=%.3f f134=%d f135=%d defer=%.3f bar=%s compH=%.1f travel=%.1f",
+   space,type,reveal,cur,tgt,int(s[0x134]),int(s[0x135]),defer,rect(bar).c_str(),height,literal.travel);
+  traceln(b);
+ }
+ Literal *captured=&literal;auto invoke=n.invoke;auto windowBounds=n.windowBounds;
+ n.walk(space,^(void *menuSpace,void *window){
+  ++moves;
+  if(trace.size()<traceLimit){CGRect before=windowBounds(window);invoke(captured,menuSpace,window);CGRect after=windowBounds(window);
+   traceln("  win="+std::to_string(uintptr_t(window)&0xffffff)+" "+rect(before)+" -> "+rect(after));}
+  else invoke(captured,menuSpace,window);
+ });
 }
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+serverHeight::slide());}
@@ -83,6 +105,7 @@ inline uint32_t *site(){
 }
 
 extern "C" __attribute__((used,visibility("hidden"))) serverCompanions::Resume mak4_companion_place(void *space,double reveal) noexcept {
+ ++serverCompanions::entries;if(!space)++serverCompanions::nullSpaces;
  if(space&&serverCompanions::place)serverCompanions::place(space,reveal);
  return serverCompanions::resume;
 }
@@ -108,8 +131,10 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  n.height=(double (*)(void *))resolve(companionHeight);n.bounds=(CGRect (*)(void *))resolve(barBounds);
  n.offset=(float (*)(void *))resolve(maximumOffset);n.stationary=(int (*)(void *))resolve(stationary);
  n.walk=(void (*)(void *,void (^)(void *,void *)))resolve(walk);n.invoke=(void (*)(Literal *,void *,void *))resolve(invoke);
+ n.windowBounds=(CGRect (*)(void *))resolve(windowBounds);
  resume={*reinterpret_cast<const CGRect **>(nullRect+serverHeight::slide()),uintptr_t(epilogue+serverHeight::slide())};
  if(!place)place=walkCompanions;
+ if(!installed()){entries=nullSpaces=placements=moves=0;trace.clear();}
  auto stub=uint64_t(ptrauth_strip((void *)&mak4_companion_stub,ptrauth_key_function_pointer));
  uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};
  patch(block,words,4);
