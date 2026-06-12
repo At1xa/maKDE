@@ -10,6 +10,7 @@
 #include <tuple>
 #include "server-height.hpp"
 #include "server-outputs.hpp"
+#include "server-tracking.hpp"
 extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
 namespace {
@@ -299,6 +300,7 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  if(cmd=="outputs-restore"){serverOutputs::restore(out);return 0;}
  if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}
  if(cmd=="outputs-trace"){serverOutputs::trace(out);return 0;}
+ if(cmd=="track-status"){serverTracking::report(out);return 0;}
  begin();
  try{
   if(cmd=="set"||cmd=="set-over"){

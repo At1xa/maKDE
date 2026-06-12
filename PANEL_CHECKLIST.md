@@ -49,7 +49,7 @@ system data/action services may remain in use without retaining Apple's bar.
 |---|---|---|
 | AppKit application title windows | Producer retirement is active in all six loaded app runtimes; each reports zero native title windows; unsupported admission is rejected before applying replacement | Cover app launch/relaunch, menu/display changes and owners unavailable to injection |
 | AppKit menu publication and presentation | Menu models/tracking are reused; native presentation/reveal objects and publication machinery remain | Separate menu data/actions from native bar publication and presentation; prove remaining publication cannot recreate Apple outputs |
-| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain in normal operation; mak4 owns separate composed output windows. `mak4 menubar outputs-retire` gates creation into the native null-output branch and rebuilds every menu Space. Live, its companion placement runs with correct geometry (`outputs-trace`), but the reveal it gets stays 0 so bars stay hidden; status windows break | Connect it to `panel on`/`off` once reveal, fade, height and status work without outputs; maintain the panel's general WindowServer connection |
+| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain in normal operation; mak4 owns separate composed output windows. `mak4 menubar outputs-retire` gates creation into the native null-output branch and rebuilds every menu Space. Live, its companion placement reveals fullscreen title bars under the panel on real pointer-at-top (`outputs-trace`); status windows break | Connect it to `panel on`/`off` once overview fade and the status lifecycle work without outputs; maintain the panel's general WindowServer connection |
 | WindowServer height / work area | Native display metric is published; app runtimes also adjust `NSScreen.visibleFrame` | Verify height, window placement, drag limits, titlebar clearance and notifications without any native bar output; remove redundant client adjustments only after proof |
 | AppKit system-status registration / cloning | Nine original system slots remain; tray content is hosted separately. Without native outputs WindowServer clips these windows to 0×0 and popups/actions stop | Replace registration, ordering, visibility, replication and recreation with a mak4 compatibility lifecycle; retire original windows and clones |
 | ControlCenter | Seven hosted entries, including an inert clock entry; replacement clock is drawn by the host | Retire native bar/clock producers while retaining required system state/actions and popup behavior |
@@ -77,17 +77,13 @@ Exact interfaces and source locations: [native menu ownership](research/MENU_BAR
    `outputs-retire` keeps WindowServer, height, Spaces, global menu and tasks
    working; fullscreen companion placement and status windows depend on the
    output (see the [ownership map](research/MENU_BAR_RETIREMENT.md)).
-3. [ ] Give fullscreen reveal and overview fade an output-independent contract.
-   Do not remove native `Menubar` windows while the host still watches their
-   movement for reveal progress. Fullscreen title-bar companions are placed inside
-   WindowServer while outputs are retired (`server-companions.hpp`, installed by
-   `outputs-retire`); `outputs-trace` confirms the placement geometry live. But no
-   reveal begins without an output: WindowServer's menu-bar cursor tracking is not
-   armed, so pointer-at-top sets no reveal and the native animation never runs. The
-   same dead trigger stops the panel host's own reveal. This step must arm the reveal
-   trigger (or drive reveal from the host) so the companions and the panel bar reveal
-   together. Companion placement is the only supported placement method
-   (see [fullscreen companion placement](research/MENU_BAR_RETIREMENT.md#fullscreen-companion-placement)).
+3. [ ] Give the Mission Control overview fade an output-independent contract.
+   Fullscreen reveal is done: title-bar companions are placed inside WindowServer
+   while outputs are retired (`server-companions.hpp`, installed by `outputs-retire`)
+   and, verified live with a physical mouse, reveal to `y=48` under the panel and
+   back as the native animation runs. Companion placement is the only supported
+   method (see [fullscreen companion placement](research/MENU_BAR_RETIREMENT.md#fullscreen-companion-placement)).
+   The remaining output-independence work is the overview fade.
 4. [ ] Replace status registration and recreate/wake handling. Preserve native
    item APIs as compatibility inputs, settings/order, custom views, actions,
    drag/hold semantics, accessibility and owner restart behavior. Close native

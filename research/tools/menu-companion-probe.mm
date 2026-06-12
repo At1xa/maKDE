@@ -9,7 +9,7 @@
 // writing travel. Placement itself needs WindowServer's tiled Spaces; a
 // recorder stands in for it here.
 static void *seenSpace;static double seenReveal;static int calls;
-static void record(void *space,double reveal){seenSpace=space;seenReveal=reveal;++calls;}
+static void record(void *space,unsigned,double reveal){seenSpace=space;seenReveal=reveal;++calls;}
 int main(){@autoreleasepool{
  try{
   auto block=serverCompanions::site();

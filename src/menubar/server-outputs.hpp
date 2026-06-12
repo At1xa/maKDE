@@ -97,6 +97,6 @@ inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();
 inline void trace(std::ostream &out){
  report(out);
  for(auto &line:serverCompanions::trace)out<<line<<"\n";
- if(serverCompanions::trace.size()>=serverCompanions::traceLimit)out<<"(trace truncated at "<<serverCompanions::traceLimit<<" lines)\n";
+ out<<"("<<serverCompanions::trace.size()<<" trace lines)\n";
 }
 }

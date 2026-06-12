@@ -129,7 +129,7 @@ build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconca
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -o $@
 

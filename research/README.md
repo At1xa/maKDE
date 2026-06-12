@@ -7,6 +7,7 @@ Implementation details belong in source comments beside their code.
 | --- | --- |
 | [HANDOFF.md](HANDOFF.md) | Remaining work and acceptance criteria |
 | [NOTES.md](NOTES.md) | Implementation map and ownership |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | Non-Qt, non-Apple dependencies and applicable tooling candidates |
 | [TRAY.md](TRAY.md) | Renderer ownership, KDE cells and admitted native activation |
 | [REA.md](REA.md) | Native-analysis workflow and evidence requirements |
 | [MENU_BAR_RETIREMENT.md](MENU_BAR_RETIREMENT.md) | Native menu production and display-height contracts |
