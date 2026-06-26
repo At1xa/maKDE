@@ -19,17 +19,25 @@ int main(int argc,char**argv){
   if(!stretch||svg.elementExists("hint-tile-center")||svg.elementExists(side+"-hint-tile-center")){std::cerr<<"Unsupported frame hints\n";return 1;}
   m<<"frame\t"<<side<<"\t"<<int(compose)<<"\n";
   for(auto prefix:QStringList{side,"mask-"+side}) for(const auto &pos:positions){
-   QString id=prefix+"-"+pos;
-   // FrameSvg skips absent elements; Oxygen omits corners its panels never draw (mask-north-bottomright).
-   bool corner=(pos.startsWith("top")||pos.startsWith("bottom"))&&pos!="top"&&pos!="bottom";
-   if(!svg.elementExists(id)){if(corner)continue;std::cerr<<"Missing "<<id.toStdString()<<"\n";return 1;}
-   auto bounds=svg.transformForElement(id).mapRect(svg.boundsOnElement(id));
+   QString id=prefix+"-"+pos,source=id;
+   bool corner=(pos.startsWith("top")||pos.startsWith("bottom"))&&pos!="top"&&pos!="bottom",mirror=false;
+   // FrameSvg skips an absent corner. A theme that draws a corner but has no mask for it
+   // (Oxygen's mask-north-bottomright) would cut the blur and the composed fill out of a
+   // floating panel's corner, so that mask is its opposite corner mirrored left to right;
+   // Oxygen's present mask corners are mirror images to within two levels.
+   if(!svg.elementExists(id) && corner && prefix.startsWith("mask-") && svg.elementExists(side+"-"+pos)){
+    QString opposite=pos.endsWith("left")?QString(pos).replace("left","right"):QString(pos).replace("right","left");
+    if(svg.elementExists(prefix+"-"+opposite)){source=prefix+"-"+opposite;mirror=true;}
+   }
+   if(!svg.elementExists(source)){if(corner)continue;std::cerr<<"Missing "<<id.toStdString()<<"\n";return 1;}
+   auto bounds=svg.transformForElement(source).mapRect(svg.boundsOnElement(source));
    int w=qRound(bounds.width()*2),h=qRound(bounds.height()*2);
    if(pos=="center")w=h=1024;
    else if(pos=="top"||pos=="bottom")w=1024;
    else if(pos=="left"||pos=="right")h=1024;
    QImage image(w,h,QImage::Format_ARGB32_Premultiplied);image.fill(Qt::transparent);
-   QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);svg.render(&p,id,QRectF(0,0,w,h));p.end();
+   QPainter p(&image);p.setRenderHint(QPainter::Antialiasing);svg.render(&p,source,QRectF(0,0,w,h));p.end();
+   if(mirror)image=image.flipped(Qt::Horizontal);
    if(!image.save(out.filePath(id+".png")))return 1;
    m<<id<<"\t"<<bounds.width()<<"\t"<<bounds.height()<<"\n";
   }

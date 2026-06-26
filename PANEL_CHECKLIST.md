@@ -111,19 +111,16 @@ where it only invokes existing native tools.
 
 ### Scope
 
-Replace these four Python entry points outside REA:
+Replace this Python entry point outside REA:
 
 | Entry point | Replacement boundary |
 | --- | --- |
-| `research/tools/controlcenter-probe` | Build/sign its native library and client through make; preserve CLI and content-addressed dylib identity |
 | `research/tools/controlcenter-check` | Objective-C++ geometry/action/restoration fixture using native JSON handling |
-| `research/tools/custom-status-probe` | Native or Bash build launcher preserving the scoped Swift module-map overlay; no Python orchestration |
-| `research/tools/kawase-sigma` | C++ numeric tool replacing Python and NumPy |
 
 Leave REA itself, its packages and its integration tools unchanged:
 `research/tools/rea`, `rea-session`, `rea-swiftc`, `rea-control-center` and
 `reverse`. Merely living under `research/tools` does not make a tool part of REA;
-the four above perform independent work. This scope removes Python launchers,
+the one above performs independent work. This scope removes Python launchers,
 not the disposable SwiftUI fixture used by `custom-status-probe`.
 
 ### Ordered changes and acceptance
@@ -135,14 +132,10 @@ not the disposable SwiftUI fixture used by `custom-status-probe`.
    replaces every non-REA `shasum` call with byte-identical output.
 3. [x] **Single admin path.** `mak4-root` (`src/root.c`) is the only elevation
    broker.
-4. [ ] **Native probe build paths.** `make probe-wifi-scale` builds and runs the
-   Wi-Fi probe. Move the `controlcenter-probe` build into make and replace its
-   Python launcher with Bash or a shared native launcher. Preserve source/header/compiler/flag invalidation and signing;
-   content-hashed probe dylibs must remain distinct across live loads. For
-   `custom-status-probe`, generate the Swift VFS overlay through a scoped native
-   helper if required, without modifying SDK module maps. Preserve its JSON output
-   argument and cache invalidation. Check paths with spaces, incremental rebuilds,
-   compiler failures and invalid arguments before running native probes.
+4. [x] **Native probe build paths.** `make probe-wifi-scale` builds and runs the
+   Wi-Fi probe; make builds `controlcenter-probe`'s library and client, and its
+   Bash launcher loads the library under its content hash. `custom-status-probe`
+   is Bash and keeps its scoped SwiftBridging VFS overlay.
 5. [ ] **Native Control Center check.** Port the orchestration and assertions in
    `controlcenter-check` into an Objective-C++ opt-in fixture, reusing existing
    probe clients and Foundation JSON parsing. Preserve explicit PID/module input,
@@ -152,13 +145,8 @@ not the disposable SwiftUI fixture used by `custom-status-probe`.
    Keep it outside default tests; use the installed runtime and check the panel
    before live changes. Do not toggle user settings or treat synthetic input as
    proof of physical interaction behavior.
-6. [ ] **Native blur calculator.** Port `kawase-sigma` to C++ double-precision
-   arrays with its existing bilinear sampling, edge clamping, level sizes,
-   strength-table generation, normalization and second-moment calculation.
-   Preserve the implemented arithmetic; do not silently correct edge behavior
-   during the language port. Compare all 15 strengths against a captured numeric
-   reference with explicit tolerances. This removes the independent NumPy need;
-   no image rendering/comparison is needed.
+6. [x] **Native blur calculator.** `make kawase-sigma` (C++) reproduces all 15
+   `blurSigma` values and reports the Kawase/Gaussian edge difference.
 7. [ ] **Final dependency audit.** Search tracked executable sources, build rules
    and launchers for Perl/Python shebangs, direct and generated invocations,
    `shasum` and NumPy imports. Allow only the named REA exclusions; inspect false
@@ -173,32 +161,7 @@ Names below are proposed interfaces, not commands that exist yet. Split changes
 by the boundaries below so each commit builds and preserves its existing callers.
 Keep the existing make build; do not migrate build systems during this cleanup.
 
-**A. Control Center probe launcher (`research/tools/controlcenter-probe`, Makefile).**
-Retain `controlcenter-probe.mm` and `controlcenter-probe-client.mm`. Define separate
-arm64e targets for the injected library and injector-linked client with their
-existing flags/frameworks/entitlements. Use the native hash helper to derive a
-generation directory from source/header content, compiler identity and flags.
-Code-sign temporary outputs before atomically publishing the completed generation;
-the launcher passes the immutable library path to the client. Preserve explicit
-PID and inspect/dismiss/click/module arguments and return codes. Include the
-injector sources, bootstrap and entitlements in invalidation. Verify two revisions
-produce distinct dylib paths; no in-place overwrite of a mapped test generation.
-Keep execution separate from build-only validation and do not inject during make.
-
-**B. Swift fixture launcher (`research/tools/custom-status-probe`).** Leave the
-existing SwiftUI fixture source unchanged. Use a Bash launcher and a small
-Objective-C++ setup helper to locate the compiler through `xcrun`, read the two
-module maps and generate overlay JSON using `NSJSONSerialization`. Write overlay
-files only under `research/local/tools/custom-status-probe`; never edit the SDK.
-Create the overlay only when both maps contain the duplicate module declaration.
-Hash source, compiler version, actual overlay/map contents and normalized flags;
-the current Python cache does not establish that every such input is covered.
-Build/sign as required into an immutable generation and preserve the optional
-output path/default JSON destination. Test both overlay-required and no-overlay
-cases with synthetic map inputs, including paths needing JSON escaping; then
-compile the fixture without launching it. Live fixture launch is opt-in.
-
-**C. Control Center assertions (`research/tools/controlcenter-check.mm`).** Parse
+**A. Control Center assertions (`research/tools/controlcenter-check.mm`).** Parse
 PID/output/module/no-popup options explicitly; reject invalid arguments before
 touching a live owner. Replace subprocess JSON parsing with Foundation dictionaries
 and typed rectangle validation; run clients using argument-vector spawning with
@@ -211,19 +174,6 @@ should request orderly cancellation; recovery cannot be guaranteed after SIGKILL
 or process death, so retain a documented explicit restore path. Test geometry and
 malformed responses with saved/synthetic input first. Keep output as fixture
 evidence under research/local, not as new current-state documentation.
-
-**I. Numeric calculator (`research/tools/kawase-sigma.cpp`).** Represent images as
-`std::vector<double>` plus checked width/height, and implement sample/down/up/blur
-as small functions. Preserve source operation order where it affects floating
-point rounding, floor-based indices and the current edge-weight calculation.
-Reuse ping-pong buffers only after the straightforward port matches the reference.
-Keep N=1536 and the 15-strength table as defaults; allow a smaller deterministic
-fixture size for unit checks. Check mass normalization, finite positive variance,
-dimensions and all reported strengths against reference numbers. Capture the
-reference before removing the old entry point; use an existing verified Python/
-NumPy environment if available rather than installing one for runtime. Declare
-absolute/relative tolerances from reference precision and report output rounding
-separately. Make builds the native tool; a Bash launcher may preserve its old path.
 
 **J. Removal and release.** After A through I, enumerate executable files from
 `git ls-files`, inspect shebangs and direct/generated commands, and classify every

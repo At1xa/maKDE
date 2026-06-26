@@ -66,8 +66,8 @@ inline void draw(CGContextRef c,const Piece &p,CGRect top,double height,double s
  auto color=CGColorCreateSRGB(p.rgba[0],p.rgba[1],p.rgba[2],p.rgba[3]);CGContextSetFillColorWithColor(c,color);CGColorRelease(color);
  CGContextFillRect(c,CGRectMake(top.origin.x*scale,(height-top.origin.y-top.size.height)*scale,top.size.width*scale,top.size.height*scale));
 }
-// Oxygen omits some corner elements (mask-north-bottomright); KSvg paints nothing
-// there. Edges and centers stay required.
+// A theme may omit corner elements; KSvg paints nothing there. The exporter supplies a
+// missing mask corner that the frame draws (export.cpp). Edges and centers stay required.
 inline bool corner(const std::string &part){return part=="topleft"||part=="topright"||part=="bottomleft"||part=="bottomright";}
 inline const Piece *piece(const Assets&a,const std::string&name,const std::string&part){return corner(part)?a.find(name):&a.at(name);}
 template<class T,void(*Release)(T)> struct Owned {

@@ -436,6 +436,24 @@ probe-status-window:
 	pgrep -fl 'panel-items panel' || true
 	research/local/status-window/probe > research/local/status-window/result.json
 
+# Explicit-PID geometry/click probe in Control Center (research/tools/controlcenter-probe).
+CC_PROBE := research/local/controlcenter-probe
+$(CC_PROBE)/probe.dylib: research/tools/controlcenter-probe.mm src/menubar/status-activation.hpp src/menubar/control-port.hpp
+	@mkdir -p $(@D)
+	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< -framework AppKit -o $@
+	codesign --force --sign - $@
+$(CC_PROBE)/client: research/tools/controlcenter-probe-client.mm src/inject/api.hpp src/menubar/control-port.hpp src/inject/main.cpp src/inject/bootstrap.S src/inject/entitlements.plist
+	@mkdir -p $(@D)
+	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -DMAK4_INJECT_LIBRARY $< src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
+	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
+
+# KWin's dual Kawase blur as Gaussian sigmas (blurSigma), and its edge difference.
+.PHONY: kawase-sigma
+kawase-sigma:
+	@mkdir -p research/local/kawase-sigma
+	$(CXX) $(CXXFLAGS) research/tools/kawase-sigma.cpp -o research/local/kawase-sigma/kawase-sigma
+	research/local/kawase-sigma/kawase-sigma
+
 # Read-only: CoreWLANKit's signal bars against mak4's KDE Wi-Fi levels.
 .PHONY: probe-wifi-scale
 probe-wifi-scale:

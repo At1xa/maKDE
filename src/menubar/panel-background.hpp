@@ -106,7 +106,7 @@ inline bool ownsBackground(NSDictionary *config){
 // KWin's effects behind a Plasma panel, reproduced with WindowServer's own backdrop filters.
 // Blur (kwin blur, chain position 20): BlurStrength 1-15, default 15. The dual Kawase result
 // for each strength, measured on an impulse with KWin's shaders, as a Gaussian sigma in pixels
-// (research/tools/kawase-sigma); Core Animation's gaussianBlur inputRadius is that sigma in
+// (make kawase-sigma); Core Animation's gaussianBlur inputRadius is that sigma in
 // points (measured edge spread at 2x: radius 2/4/8/16 -> sigma 3.6/7.5/15.5/31.4 px). The noise pass adds at most
 // 4/255 before the contrast matrix scales it by 0.15, below one 8-bit step, so it is omitted.
 constexpr double blurSigma[16]={0,2.01,2.61,6.97,8.23,14.79,18.09,21.51,24.64,27.85,43.65,52.38,61.63,71.02,80.08,89.54};
