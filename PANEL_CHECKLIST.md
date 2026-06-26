@@ -111,15 +111,12 @@ where it only invokes existing native tools.
 
 ### Scope
 
-Replace direct Perl calls in `mak4` and `scripts/agents.sh`, and implicit Perl
-through `shasum` in `Makefile`, `mak4`, `scripts/install.sh`, `scripts/backup.sh`,
-`src/menubar/inject.sh` and `tests/reveal-native.sh`.
+Replace the direct Perl call in `scripts/agents.sh`.
 
-Replace these six Python entry points outside REA:
+Replace these five Python entry points outside REA:
 
 | Entry point | Replacement boundary |
 | --- | --- |
-| `research/tools/admin-pass` | Native expiring privilege broker/client; installation and `MAK4_ADMIN_PASS` integration |
 | `research/tools/wifi-scale` | Make target plus small Bash launcher for the existing `.mm` probe |
 | `research/tools/controlcenter-probe` | Build/sign its native library and client through make; preserve CLI and content-addressed dylib identity |
 | `research/tools/controlcenter-check` | Objective-C++ geometry/action/restoration fixture using native JSON handling |
@@ -129,43 +126,22 @@ Replace these six Python entry points outside REA:
 Leave REA itself, its packages and its integration tools unchanged:
 `research/tools/rea`, `rea-session`, `rea-swiftc`, `rea-control-center` and
 `reverse`. Merely living under `research/tools` does not make a tool part of REA;
-the six above perform independent work. This scope removes Python launchers,
+the five above perform independent work. This scope removes Python launchers,
 not the disposable SwiftUI fixture used by `custom-status-probe`.
 
 ### Ordered changes and acceptance
 
-1. [ ] **Native clocks and timeouts.** Extend existing native command-support
-   tooling (consider `src/stat.c`) rather than introducing separate interpreters.
-   Supply monotonic integer timestamps to Bash and use shell integer subtraction
-   instead of Perl floating-point arithmetic in `now()` and `pmark()`. Keep
-   password-entry timing separate and retain timing labels/units. A small clock
-   subcommand is an intermediate step: it removes Perl but still spawns a process;
-   do not claim it eliminates subprocess overhead. Replace the agent alarm with
+1. [ ] **Native timeouts.** `mak4` timing uses `mak4-stat ms` (`src/stat.c`);
+   each reading still spawns a process. Replace the agent alarm with
    native child supervision, preserving working directory, redirected logs and
    exit status. Define timeout status and cancellation explicitly; account for
    descendants so a timed-out turn cannot keep changing the checkout. Check normal
    exit, signal exit, interrupted waits, timeout and child cleanup with disposable
    processes, and compare timing behavior before/after.
-2. [ ] **Native hashing.** Reuse native digest APIs and remove every non-REA
-   `shasum` invocation. Support SHA-256 and the existing default SHA-1 used for
-   backup ref identity; do not accidentally change that to SHA-256 while removing
-   Perl. Preserve stdin hashing, ordered multi-file manifests, filename handling,
-   locale-independent output, truncated content IDs and missing-file errors.
-   Make-generated status class names hash manifest text and then hash it again;
-   preserve this identity contract or deliberately update all consumers together.
-   Build the hash tool before any target whose recipe needs it; include installed
-   use paths and bootstrap builds. Verify known vectors and actual manifests,
-   including spaces in filenames, plus backup ref reuse and native-library IDs.
-3. [ ] **Native admin session.** Compare `admin-pass` with `src/root.c` before
-   sharing implementation: they have different executable allowlists, protocols,
-   lifetimes and stdio handling. Prefer shared bounded socket/process primitives
-   with a separate explicit session mode over broadening normal root permissions.
-   Preserve start/run/status/stop, UID peer checks, executable restrictions,
-   request limits, one-hour/idle expiry, child timeout, output and return codes,
-   state/socket cleanup and cancellation without automatic password retries.
-   Update `src/cli.sh` and installation together. Verify protocol rejection,
-   disconnects and timeout paths in an unprivileged own-process fixture first;
-   privileged integration must use disposable commands and restore its state.
+2. [x] **Native hashing.** `build/mak4-hash` (`src/hash.c`, CommonCrypto)
+   replaces every non-REA `shasum` call with byte-identical output.
+3. [x] **Single admin path.** `mak4-root` (`src/root.c`) is the only elevation
+   broker.
 4. [ ] **Native probe build paths.** Move `wifi-scale` and `controlcenter-probe`
    builds into make and replace their Python launchers with Bash or a shared native
    launcher. Preserve source/header/compiler/flag invalidation and signing;
@@ -204,19 +180,7 @@ Names below are proposed interfaces, not commands that exist yet. Split changes
 by the boundaries below so each commit builds and preserves its existing callers.
 Keep the existing make build; do not migrate build systems during this cleanup.
 
-**A. Clock replacement (`src/stat.c`, `mak4`, Makefile).** Add
-`mak4-stat monotonic-ms` alongside the existing `peak` operation. Implement it
-with `clock_gettime(CLOCK_MONOTONIC, ...)`, checked return values and `uint64_t`
-arithmetic; print one unsigned integer and newline. Replace `now()` and panel
-phase timestamp calls with that installed binary and compute `end-start` using
-Bash integer arithmetic. Preserve phase ordering, displayed milliseconds and
-separate password duration. Build the helper before any checkout command needs
-it; installed commands must not require the checkout. Do not use monotonic time
-for calendar timestamps or provider quota reset times. Validate increasing readings,
-error propagation and phase formatting; measure executable-spawn cost separately.
-This is a small Perl-removal change, not a claim that timing is now in-process.
-
-**B. Agent timeout (`src/stat.c`, `scripts/agents.sh`).** Add a proposed
+**A. Agent timeout (`src/stat.c`, `scripts/agents.sh`).** Add a proposed
 `mak4-stat timeout SECONDS COMMAND ...` operation. Parse a positive finite duration
 without shell evaluation; use `fork`/`execvp`, a dedicated process group and a
 monotonic deadline. Integrate child notification and termination signals using
@@ -234,52 +198,7 @@ or document that limitation before claiming complete descendant cleanup. Do not
 kill unrelated or reused PIDs. Replace only the alarm invocation in the user's
 current agent script; preserve its other changes and snapshot lifecycle.
 
-**C. Hash replacement (`src/hash.c`, proposed `build/mak4-hash`).** Implement a
-small streaming digest command backed by CommonCrypto's SHA-1/SHA-256 update/final
-APIs. Proposed interface: `mak4-hash [-a 1|256] [FILE ...]`; no files means stdin,
-default algorithm 1 for compatibility. Match the exact output subset current
-callers consume, including two-space filename separation and newline. Derive
-newline/backslash filename handling from the existing tool before defining the
-format; reject unsupported options. Read bounded chunks and handle EINTR/read
-failures. Add known vectors, empty input, stdin/file equality, multiple ordered
-files, filename escapes, unreadable files and broken-output handling.
-
-Build it independently of recipes that hash their inputs. Add it as an order-only
-prerequisite where `$^` currently feeds identity hashing, so the helper binary does
-not silently enter the hashed source list. Explicitly select semantic input files
-if needed. Replace four Makefile class-identity pipelines, runtime build receipts,
-injection dylib names, install receipts, backup ref digest and native reveal fixture
-digest. Compare emitted manifests byte-for-byte before switching callers. Install
-the binary before installed receipt/injection code uses it, and preserve its own
-receipt identity. Shell launchers should resolve it relative to their ROOT, without
-depending on PATH or introducing a hash-to-build bootstrap cycle.
-
-**D. Expiring admin session (`src/admin-pass.mm`, native broker support,
-`src/cli.sh`, `scripts/install.sh`).** Preserve the public helper path by installing
-a native executable there, built separately from `mak4-root` if that avoids mixing
-privilege policies. Use Objective-C++ only for Foundation JSON and native launch
-integration; keep socket/process primitives in C where practical. Reuse bounded
-read/write routines after reviewing ownership and error contracts, not by copying
-the normal broker's broader policy. Preserve four-byte network-order JSON message
-lengths with a 4 MiB input cap, explicit argument arrays, same-owner `getpeereid`
-checks and 0600 socket/state files. Resolve allowlisted executables consistently
-and compare exact paths; never authorize shell command strings.
-
-Use `mkdtemp`, `socket`/`bind`/`listen`, deadline-aware I/O and `posix_spawn` or
-`fork`/`execve`. Poll stdout and stderr concurrently so either pipe cannot deadlock
-the broker; define and test a bounded captured-output limit with an explicit
-failure result. Preserve the 150-second command bound, 180-second client bound,
-one-hour lifetime and ten-minute idle expiry as initial settings. On failed launch,
-EOF, timeout or stop, close descriptors, reap children and remove session artifacts.
-Keep the existing explicit password start; a failed run must not start another
-session or fall back silently to normal elevation. Replace the Python self-spawn
-with the native server executable. Atomically publish state only after a successful
-status exchange. Test unknown commands, invalid JSON, oversized lengths, partial
-frames, wrong peers where a test account permits, expiry, stop and interrupted
-clients without elevation first. An optional privileged test must exercise only
-disposable allowlisted commands and preserve the user's current normal root session.
-
-**E. Wi-Fi probe launcher (`research/tools/wifi-scale`, Makefile).** Keep the existing
+**B. Wi-Fi probe launcher (`research/tools/wifi-scale`, Makefile).** Keep the existing
 `wifi-scale.mm` computation. Add an explicit target using `wifi-events.hpp` as a
 dependency and Foundation/CoreWLAN link flags. A short Bash launcher resolves ROOT,
 requests the target with `AUTO_INSTALL=0`, then `exec`s the probe. Record compiler
@@ -288,7 +207,7 @@ flags invalidates the binary. No Python or new library is needed. Verify a heade
 edit rebuilds, an unchanged invocation does not, and failed compilation never runs
 an old binary. Keep the live read-only probe opt-in.
 
-**F. Control Center probe launcher (`research/tools/controlcenter-probe`, Makefile).**
+**C. Control Center probe launcher (`research/tools/controlcenter-probe`, Makefile).**
 Retain `controlcenter-probe.mm` and `controlcenter-probe-client.mm`. Define separate
 arm64e targets for the injected library and injector-linked client with their
 existing flags/frameworks/entitlements. Use the native hash helper to derive a
@@ -300,7 +219,7 @@ injector sources, bootstrap and entitlements in invalidation. Verify two revisio
 produce distinct dylib paths; no in-place overwrite of a mapped test generation.
 Keep execution separate from build-only validation and do not inject during make.
 
-**G. Swift fixture launcher (`research/tools/custom-status-probe`).** Leave the
+**D. Swift fixture launcher (`research/tools/custom-status-probe`).** Leave the
 existing SwiftUI fixture source unchanged. Use a Bash launcher and a small
 Objective-C++ setup helper to locate the compiler through `xcrun`, read the two
 module maps and generate overlay JSON using `NSJSONSerialization`. Write overlay
@@ -313,7 +232,7 @@ output path/default JSON destination. Test both overlay-required and no-overlay
 cases with synthetic map inputs, including paths needing JSON escaping; then
 compile the fixture without launching it. Live fixture launch is opt-in.
 
-**H. Control Center assertions (`research/tools/controlcenter-check.mm`).** Parse
+**E. Control Center assertions (`research/tools/controlcenter-check.mm`).** Parse
 PID/output/module/no-popup options explicitly; reject invalid arguments before
 touching a live owner. Replace subprocess JSON parsing with Foundation dictionaries
 and typed rectangle validation; run clients using argument-vector spawning with

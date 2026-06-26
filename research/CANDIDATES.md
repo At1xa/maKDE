@@ -18,16 +18,14 @@ Native menu-bar retirement remains the priority.
 | Dependency | Use | Requirement |
 | --- | --- | --- |
 | Bash | Installed `mak4`, component scripts and service orchestration | Required by current command implementation |
-| Perl, Time::HiRes | Millisecond timing in `mak4`; alarm wrapper in agent loop | Current CLI timing and optional automation |
+| Perl | Alarm wrapper in agent loop | Optional automation |
 | zlib | Compressed icon-cache backups; linked with `-lz` | Runtime library, normally supplied by the platform |
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
-| Python 3 admin helper | Installed `research/tools/admin-pass`; research-only uses are retained with REA | Review the admin helper separately from the accepted research stack |
 | pkg-config interface | Qt compiler/linker flags for asset exporters; implementation is not pinned | Review current usage |
 | librsvg (`rsvg-convert`) | Rasterize Oxygen SVG icons in [asset scripts](../assets/build-oxygen.sh) | Review current usage |
 | rsync | Installation and hardlink snapshots; [backup script](../scripts/backup.sh) | Review current usage |
 | gzip/gunzip | Read compressed SVG source artwork | Review current usage |
-| shasum / Digest::SHA | Build receipts, content identity and evidence validation | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 | Codex CLI and Claude CLI | Optional unattended [agent script](../scripts/agents.sh), with external accounts/services | Review current usage |
 
@@ -78,12 +76,10 @@ enough Bash/helper code is removed. No measured reason currently favors it over
 the existing native executables. **Disposition:** investigate a native runtime
 coordinator; keep build-time shell glue for now.
 
-### Perl and Time::HiRes
+### Perl
 
-**Current reason:** [mak4](../mak4) launches Perl for millisecond timestamps and
-some elapsed-time arithmetic; [agents.sh](../scripts/agents.sh) uses Perl's alarm
-to bound a turn. These are narrow facilities, not substantial Perl application
-logic.
+**Current reason:** [agents.sh](../scripts/agents.sh) uses Perl's alarm to bound a
+turn. `mak4` timing uses `mak4-stat ms` from [stat.c](../src/stat.c).
 
 **C/C++:** Clock calls, integer arithmetic and a process supervisor can implement
 these operations without Perl. A separate timestamp executable would still incur
@@ -161,9 +157,13 @@ operation, eliminating this extra executable invocation. Hand-parsing every medi
 container solely for duration is broader work. Omitting duration is already a
 supported fallback but changes frame selection.
 
+ffprobe ships with FFmpeg, so dropping the call removes no installed dependency.
+It runs once per uncached video that Quick Look cannot open. Without it the frame
+comes from the opening seconds, often black, instead of KDE ffmpegthumbs' 20%.
+
 **LuaJIT:** Can orchestrate either operation but does not decode container metadata
-by itself. **Disposition:** review alongside FFmpeg; stronger removal candidate
-than the decoder because it only supplies a selection hint.
+by itself. **Disposition:** retain the call while the FFmpeg executable is used;
+the reduced-library helper below obtains duration in-process.
 
 ### Smaller media backend
 
@@ -240,25 +240,6 @@ authentication or native bar retirement on the supported build.
 project. Its patching architecture may be useful reading, but reusing specific
 code would require separate license/ABI review and a narrowly demonstrated need.
 
-### Python admin helper
-
-**Current reason:** [admin-pass](tools/admin-pass) provides an optional expiring
-privileged session using peer-authenticated Unix sockets, an executable allowlist,
-framed JSON requests, timeouts and captured child output. It is installed and used
-by [cli.sh](../src/cli.sh) when `MAK4_ADMIN_PASS` is set. The normal elevation path
-already uses the C broker [root.c](../src/root.c).
-
-**C/C++:** The existing C broker establishes that an interpreter is unnecessary
-for this class of operation. It is not drop-in equivalent: allowed commands,
-expiry, request protocol, output handling and lifecycle differ. Either extend a
-shared native broker with explicitly scoped sessions or port the remaining helper
-contract. Preserve peer checks, bounded messages and failure/expiry behavior.
-
-**LuaJIT:** Could bind sockets and process APIs, but retains an interpreter in the
-privileged helper and does not simplify the native trust boundary. **Disposition:**
-strong C replacement/consolidation candidate; no technical need for Python in
-this helper is established. Research Python remains outside this review.
-
 ### pkg-config interface
 
 **Current reason:** The [Makefile](../Makefile) asks installed Qt packages for
@@ -322,23 +303,6 @@ compression implementation. Validate truncated/error cases and bounded output.
 **LuaJIT:** Could call zlib with FFI, retaining both zlib and a Lua runtime.
 **Disposition:** remove the command dependency when consolidating asset generation;
 no reason to introduce LuaJIT solely for decompression.
-
-### shasum / Digest::SHA
-
-**Current reason:** Build receipts, loaded-library identity and evidence scripts
-need SHA-256; shell commands use shasum, which relies on Perl's Digest::SHA.
-Identity checks have a real purpose; the external Perl command is incidental.
-
-**C/C++:** Native code already uses SHA-256 in
-[iconcache.hpp](../src/iconcache.hpp). A shared native hashing path can preserve
-the algorithm and receipt format without the Perl dependency. Preserve byte
-ordering, filename encoding, manifest formatting and error behavior for callers;
-do not replace content hashes with timestamps or names.
-
-**LuaJIT:** Could call the same hashing API through FFI, but adds a runtime for a
-small operation already available natively. **Disposition:** strong native
-replacement candidate, preferably integrated into receipt/library operations
-rather than spawning a hash tool once per file.
 
 ### Unix text, file and process utilities
 

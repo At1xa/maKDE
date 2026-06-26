@@ -10,7 +10,7 @@ ROOT_SOCKET=/var/run/mak4/$UID-$(/sbin/md5 -qs "$ROOT").sock
 # The administrator password, asked in a macOS dialog (src/askpass.sh) when mak4-root
 # is not already running.
 elevate_once() {
-  [[ $EUID -eq 0 || -n ${MAK4_ADMIN_PASS:-} ]] && return 0
+  [[ $EUID -eq 0 ]] && return 0
   [[ -z ${MAK4_ADMIN_REFUSED:-} ]] || return 1 # cancelled once this run: do not ask again
   [[ -f $ROOT/.installed ]] || make -s -C "$ROOT" build/mak4-root >&2
   "$ROOT/build/mak4-root" run "$ROOT_SOCKET" 2>/dev/null && return 0
@@ -23,7 +23,6 @@ elevate_once() {
 # Runs a command as root.
 elevate_run() {
   if [[ $EUID -eq 0 ]]; then "$@"
-  elif [[ -n ${MAK4_ADMIN_PASS:-} ]]; then "$ROOT/research/tools/admin-pass" run "$@"
   else elevate_once && "$ROOT/build/mak4-root" run "$ROOT_SOCKET" "$@"
   fi
 }

@@ -33,7 +33,7 @@ done <<<"$loads"
 
 mkdir -p "$out"
 dd if="$skylight" of="$out/original.arm64.bin" bs=1 skip=$offset count=$((end - start)) 2>/dev/null
-sha=$(shasum -a 256 "$out/original.arm64.bin" | cut -d' ' -f1)
+sha=$("$ROOT/build/mak4-hash" -a 256 "$out/original.arm64.bin" | cut -d' ' -f1)
 [[ $sha == "$want_sha" ]] || { echo 'FAIL: native instruction bytes differ; refusing to execute them'; exit 1; }
 
 # The span makes no calls. Its two direct branches land at +0x6c/+0x70, kept by

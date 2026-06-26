@@ -14,7 +14,7 @@ for directory in src assets config themes profiles; do
   mkdir -p "$destination/$directory"
   /usr/bin/rsync -a --delay-updates --delete-after "$root/$directory/" "$destination/$directory/"
 done
-mkdir -p "$destination/build" "$destination/research/tools"
+mkdir -p "$destination/build" "$destination/research"
 receipt_files=(mak4)
 for binary in "$root"/build/*; do
   [[ -f $binary && ( $binary == *.dylib || -x $binary ) ]] || continue
@@ -22,7 +22,6 @@ for binary in "$root"/build/*; do
   /usr/bin/rsync -a "$binary" "$destination/build/"
   receipt_files+=("${binary#"$root/"}")
 done
-/usr/bin/rsync -a "$root/research/tools/admin-pass" "$destination/research/tools/"
 /usr/bin/rsync -a "$root/research/DOCK_COMPATIBILITY.md" "$destination/research/"
 if [[ ! -d $destination/backups ]]; then
   mkdir -p "$destination/backups"
@@ -31,7 +30,7 @@ fi
 /usr/bin/rsync -a "$root/mak4" "$root/PANEL_CHECKLIST.md" "$destination/"
 printf '%s\n' "$root" >"$destination/.source-root"
 printf '%s\n' "$prefix" >"$destination/.installed"
-(cd "$root"; LC_ALL=C shasum -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh config/*.json) >"$destination/.build-receipt"
+(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh config/*.json) >"$destination/.build-receipt"
 # Quote the installed path for Bash, including prefixes containing spaces.
 printf '#!/bin/bash\nexec %q "$@"\n' "$prefix/libexec/mak4/mak4" >"$destdir$prefix/bin/.mak4.new"
 chmod 755 "$destdir$prefix/bin/.mak4.new"

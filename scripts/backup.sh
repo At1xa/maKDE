@@ -25,7 +25,7 @@ create() {
   [[ ! -e $snap ]] || die "$snap already exists"
   mkdir "$snap.partial"
   # History: a new bundle only when a ref moved.
-  refs=$(git -C "$ROOT" for-each-ref --format='%(objectname) %(refname)' | shasum | cut -c1-40)
+  refs=$(git -C "$ROOT" for-each-ref --format='%(objectname) %(refname)' | "$ROOT/build/mak4-hash" | cut -c1-40)
   if [[ -n $prev && -f $prev/repo.bundle && $(cat "$prev/refs" 2>/dev/null) == "$refs" ]]; then
     ln "$prev/repo.bundle" "$snap.partial/repo.bundle"
   else

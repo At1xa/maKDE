@@ -20,7 +20,7 @@ LLDB=/Library/Developer/CommandLineTools/usr/bin/lldb
 ws=$(pgrep -u _windowserver -x WindowServer | head -1)
 [[ -n $ws ]] || { echo 'WindowServer is not running.' >&2; exit 1; }
 install -d -o root -g wheel -m 755 "$DEST" "$DEST/oxygen"
-new="$DEST/runtime-$(shasum -a 256 "$runtime" | cut -c1-16).dylib"
+new="$DEST/runtime-$("${runtime%/*}/mak4-hash" -a 256 "$runtime" | cut -c1-16).dylib"
 [[ -f $new ]] || install -o root -g wheel -m 755 "$runtime" "$new"
 loaded=
 if [[ -f $DEST/loaded ]]; then
