@@ -18,16 +18,14 @@ Native menu-bar retirement remains the priority.
 | Dependency | Use | Requirement |
 | --- | --- | --- |
 | Bash | Installed `mak4`, component scripts and service orchestration | Required by current command implementation |
-| Perl | Alarm wrapper in agent loop | Optional automation |
 | zlib | Compressed icon-cache backups; linked with `-lz` | Runtime library, normally supplied by the platform |
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
 | pkg-config interface | Qt compiler/linker flags for asset exporters; implementation is not pinned | Review current usage |
 | librsvg (`rsvg-convert`) | Rasterize Oxygen SVG icons in [asset scripts](../assets/build-oxygen.sh) | Review current usage |
 | rsync | Installation and hardlink snapshots; [backup script](../scripts/backup.sh) | Review current usage |
-| gzip/gunzip | Read compressed SVG source artwork | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
-| Codex CLI and Claude CLI | Optional unattended [agent script](../scripts/agents.sh), with external accounts/services | Review current usage |
+| Codex CLI and Claude CLI | Optional unattended [agent script](../scripts/agents.lua), with external accounts/services | Review current usage |
 
 See [preview.hpp](../src/preview.hpp), [iconcache.hpp](../src/iconcache.hpp),
 [mak4](../mak4), [installer](../scripts/install.sh), and
@@ -76,25 +74,11 @@ enough Bash/helper code is removed. No measured reason currently favors it over
 the existing native executables. **Disposition:** investigate a native runtime
 coordinator; keep build-time shell glue for now.
 
-### Perl
-
-**Current reason:** [agents.sh](../scripts/agents.sh) uses Perl's alarm to bound a
-turn. `mak4` timing uses `mak4-stat ms` from [stat.c](../src/stat.c).
-
-**C/C++:** Clock calls, integer arithmetic and a process supervisor can implement
-these operations without Perl. A separate timestamp executable would still incur
-process startup; keeping timing within a native coordinator removes that boundary.
-Use a monotonic clock for elapsed time, retaining wall time where reset schedules
-require it. Alarm replacement must preserve child exit/signal handling.
-
-**LuaJIT:** FFI can call clocks and process APIs, but adding it solely for timing
-or a timeout is unnecessary. **Disposition:** replace with native timing and
-supervision; no functional justification for retaining Perl here is established.
-
 ### zlib
 
 **Current reason:** [iconcache.hpp](../src/iconcache.hpp) already calls zlib from
-C++ to read/write compressed restore backups. Restore accepts gzip backups and
+C++ to read/write compressed restore backups, and [svg-filter](../src/svg-filter.cpp)
+reads `.svgz` artwork through it. Restore accepts gzip backups and
 checks decompression completion and size limits.
 
 **C/C++:** The integration is already native. Removing the library would require
@@ -291,19 +275,6 @@ does not establish backup parity.
 contracts and adds a runtime. **Disposition:** plausible C/C++ installer replacement;
 retain snapshot use until a replacement proves hardlink and restoration behavior.
 
-### gzip / gunzip
-
-**Current reason:** [build-oxygen.sh](../assets/build-oxygen.sh) decompresses `.svgz`
-artwork before piping it through the native SVG filter and renderer.
-
-**C/C++:** Existing zlib can decompress this input inside a native asset converter.
-That removes the executable/pipeline boundary without adding a new library or
-compression implementation. Validate truncated/error cases and bounded output.
-
-**LuaJIT:** Could call zlib with FFI, retaining both zlib and a Lua runtime.
-**Disposition:** remove the command dependency when consolidating asset generation;
-no reason to introduce LuaJIT solely for decompression.
-
 ### Unix text, file and process utilities
 
 **Current reason:** Shell orchestration uses host utilities for parsing, copying,
@@ -329,18 +300,18 @@ utilities unless there is a concrete reason to remove them.
 
 ### Codex CLI and Claude CLI
 
-**Current reason:** Optional [agents.sh](../scripts/agents.sh) delegates coding
+**Current reason:** Optional [agents.lua](../scripts/agents.lua) delegates coding
 work to external agents, interprets their status/usage output and schedules turns
 and backups. Neither CLI is required by the installed product.
 
-**C/C++:** A native scheduler could replace the Bash/Perl supervision around them.
+**C/C++:** A native scheduler could replace the LuaJIT supervision around them.
 Replacing the CLIs themselves would mean implementing clients for their external
 services and agent/tool protocols; it does not replace the models or accounts.
 No source evidence here establishes that this integration work is worthwhile.
 
-**LuaJIT:** Could replace the scheduling glue, while retaining the agent services
-and either their CLIs or new API clients. **Disposition:** keep the optional
-clients separate from production dependencies; review scheduler code independently.
+**LuaJIT:** The scheduler is LuaJIT; FFI supplies fork, process groups and signal
+masks. **Disposition:** keep the optional clients separate from production
+dependencies.
 
 ## APPLICABLE CANDIDATES
 

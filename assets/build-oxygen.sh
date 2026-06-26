@@ -25,9 +25,7 @@ svg() { # DIR NAME -> first existing .svgz/.svg
 # Oxygen's folders lay a "sand" bitmap pattern over the body, meant to be blended
 # with lighten against BackgroundImage; renderers without BackgroundImage (rsvg)
 # draw the raw grain as white specks. Drop pattern-filled shapes, as KDE 4 did.
-qt4svg() { # FILE.svg[z] -> SVG on stdout
-  { [[ $1 == *.svgz ]] && gunzip -c "$1" || cat "$1"; } | "$ROOT/build/svg-filter" qt4
-}
+qt4svg() { "$ROOT/build/svg-filter" qt4 "$1"; } # FILE.svg[z] -> SVG on stdout
 build() {
   local category="${1%%/*}" name="${1#*/}" dir="$OUT/$1" size src made=0
   rm -rf "$dir"

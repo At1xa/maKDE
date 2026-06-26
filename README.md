@@ -135,7 +135,7 @@ separates implemented functionality from retirement and regression checks.
 scripts/backup.sh [--research] [DEST]
 scripts/backup.sh list [DEST]
 scripts/backup.sh restore SNAPSHOT DIR
-scripts/agents.sh [ROUNDS]
+scripts/agents.lua start | run | stop [now] | status
 ```
 
 `backup.sh` snapshots what cannot be regenerated: the git history, the working
@@ -147,13 +147,19 @@ defaults to `$MAK4_BACKUP_DIR` or `~/Backups/mak4`; the newest
 `backup.sh` is also copied into DEST. A restored checkout needs
 `make kde-sources assets` before `make install`.
 
-`agents.sh` runs ROUNDS (5) rounds of Claude (Opus 5.5) then Codex (GPT 6.1, low
-reasoning) with the prompt in the script, one at a time, without permission
-prompts or sandbox. Each turn follows a snapshot and is logged in
-`research/local/agents/`. Creating `research/local/agents/stop` ends the run
-before the next turn; two turns in a row without a commit also end it. A turn may
-last `$MAK4_AGENT_HOURS` (2) hours. `CLAUDE_MODEL` and `CODEX_MODEL` override the
-models.
+`agents.lua` keeps Codex and Claude working unattended, one at a time, without
+permission prompts or sandbox. `start` runs it in the background and keeps the
+Mac awake; `run` stays in the terminal, where Ctrl-C stops it. `stop` ends it
+after the current turn, `stop now` ends the turn too; `status` prints the latest
+log lines. Codex works on running cost and Claude on dependency replacement; the
+goals, models, order and limits are settings at the top of the script. The
+first agent in order with usage available takes each turn; when neither has
+any, the loop sleeps until the earliest reset. A turn lasts at most three hours;
+two turns in a row without a commit rest that agent for five. Each turn follows
+a snapshot, with another every half hour, and is logged in
+`research/local/agents/` (`loop.log` for the loop itself). A turn runs in its own
+process group, which is ended with it; a process an agent starts in a new
+session escapes that. `CLAUDE_MODEL` and `CODEX_MODEL` override the models.
 
 ## SEE ALSO
 

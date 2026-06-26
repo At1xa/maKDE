@@ -111,13 +111,10 @@ where it only invokes existing native tools.
 
 ### Scope
 
-Replace the direct Perl call in `scripts/agents.sh`.
-
-Replace these five Python entry points outside REA:
+Replace these four Python entry points outside REA:
 
 | Entry point | Replacement boundary |
 | --- | --- |
-| `research/tools/wifi-scale` | Make target plus small Bash launcher for the existing `.mm` probe |
 | `research/tools/controlcenter-probe` | Build/sign its native library and client through make; preserve CLI and content-addressed dylib identity |
 | `research/tools/controlcenter-check` | Objective-C++ geometry/action/restoration fixture using native JSON handling |
 | `research/tools/custom-status-probe` | Native or Bash build launcher preserving the scoped Swift module-map overlay; no Python orchestration |
@@ -126,25 +123,21 @@ Replace these five Python entry points outside REA:
 Leave REA itself, its packages and its integration tools unchanged:
 `research/tools/rea`, `rea-session`, `rea-swiftc`, `rea-control-center` and
 `reverse`. Merely living under `research/tools` does not make a tool part of REA;
-the five above perform independent work. This scope removes Python launchers,
+the four above perform independent work. This scope removes Python launchers,
 not the disposable SwiftUI fixture used by `custom-status-probe`.
 
 ### Ordered changes and acceptance
 
-1. [ ] **Native timeouts.** `mak4` timing uses `mak4-stat ms` (`src/stat.c`);
-   each reading still spawns a process. Replace the agent alarm with
-   native child supervision, preserving working directory, redirected logs and
-   exit status. Define timeout status and cancellation explicitly; account for
-   descendants so a timed-out turn cannot keep changing the checkout. Check normal
-   exit, signal exit, interrupted waits, timeout and child cleanup with disposable
-   processes, and compare timing behavior before/after.
+1. [x] **Native timeouts.** `mak4` timing uses `mak4-stat ms` (`src/stat.c`).
+   `scripts/agents.lua` bounds each agent turn with LuaJIT FFI process-group
+   supervision.
 2. [x] **Native hashing.** `build/mak4-hash` (`src/hash.c`, CommonCrypto)
    replaces every non-REA `shasum` call with byte-identical output.
 3. [x] **Single admin path.** `mak4-root` (`src/root.c`) is the only elevation
    broker.
-4. [ ] **Native probe build paths.** Move `wifi-scale` and `controlcenter-probe`
-   builds into make and replace their Python launchers with Bash or a shared native
-   launcher. Preserve source/header/compiler/flag invalidation and signing;
+4. [ ] **Native probe build paths.** `make probe-wifi-scale` builds and runs the
+   Wi-Fi probe. Move the `controlcenter-probe` build into make and replace its
+   Python launcher with Bash or a shared native launcher. Preserve source/header/compiler/flag invalidation and signing;
    content-hashed probe dylibs must remain distinct across live loads. For
    `custom-status-probe`, generate the Swift VFS overlay through a scoped native
    helper if required, without modifying SDK module maps. Preserve its JSON output
@@ -180,34 +173,7 @@ Names below are proposed interfaces, not commands that exist yet. Split changes
 by the boundaries below so each commit builds and preserves its existing callers.
 Keep the existing make build; do not migrate build systems during this cleanup.
 
-**A. Agent timeout (`src/stat.c`, `scripts/agents.sh`).** Add a proposed
-`mak4-stat timeout SECONDS COMMAND ...` operation. Parse a positive finite duration
-without shell evaluation; use `fork`/`execvp`, a dedicated process group and a
-monotonic deadline. Integrate child notification and termination signals using
-`kqueue` or `poll` plus safe signal notification; do not run complex cleanup inside
-a signal handler. Forward termination to the child group, wait a documented grace
-period (proposed two seconds), then send SIGKILL to remaining group members and
-reap the direct child. Proposed statuses: child status on ordinary completion,
-124 on timeout, 125 on supervisor failure, 126/127 for launch failures. Verify
-compatibility with the loop's usage-limit detection before adopting these codes.
-Keep inherited stdin/stdout/stderr and existing log redirection. Test a sleeping
-grandchild, early exit, TERM handling, TERM ignored and exec failure. A process
-that deliberately creates a new session can escape group signaling: inspect actual
-agent child behavior and either contain it with a verified process-identity walk
-or document that limitation before claiming complete descendant cleanup. Do not
-kill unrelated or reused PIDs. Replace only the alarm invocation in the user's
-current agent script; preserve its other changes and snapshot lifecycle.
-
-**B. Wi-Fi probe launcher (`research/tools/wifi-scale`, Makefile).** Keep the existing
-`wifi-scale.mm` computation. Add an explicit target using `wifi-events.hpp` as a
-dependency and Foundation/CoreWLAN link flags. A short Bash launcher resolves ROOT,
-requests the target with `AUTO_INSTALL=0`, then `exec`s the probe. Record compiler
-identity/flags in a generated configuration prerequisite so changing compilers or
-flags invalidates the binary. No Python or new library is needed. Verify a header
-edit rebuilds, an unchanged invocation does not, and failed compilation never runs
-an old binary. Keep the live read-only probe opt-in.
-
-**C. Control Center probe launcher (`research/tools/controlcenter-probe`, Makefile).**
+**A. Control Center probe launcher (`research/tools/controlcenter-probe`, Makefile).**
 Retain `controlcenter-probe.mm` and `controlcenter-probe-client.mm`. Define separate
 arm64e targets for the injected library and injector-linked client with their
 existing flags/frameworks/entitlements. Use the native hash helper to derive a
@@ -219,7 +185,7 @@ injector sources, bootstrap and entitlements in invalidation. Verify two revisio
 produce distinct dylib paths; no in-place overwrite of a mapped test generation.
 Keep execution separate from build-only validation and do not inject during make.
 
-**D. Swift fixture launcher (`research/tools/custom-status-probe`).** Leave the
+**B. Swift fixture launcher (`research/tools/custom-status-probe`).** Leave the
 existing SwiftUI fixture source unchanged. Use a Bash launcher and a small
 Objective-C++ setup helper to locate the compiler through `xcrun`, read the two
 module maps and generate overlay JSON using `NSJSONSerialization`. Write overlay
@@ -232,7 +198,7 @@ output path/default JSON destination. Test both overlay-required and no-overlay
 cases with synthetic map inputs, including paths needing JSON escaping; then
 compile the fixture without launching it. Live fixture launch is opt-in.
 
-**E. Control Center assertions (`research/tools/controlcenter-check.mm`).** Parse
+**C. Control Center assertions (`research/tools/controlcenter-check.mm`).** Parse
 PID/output/module/no-popup options explicitly; reject invalid arguments before
 touching a live owner. Replace subprocess JSON parsing with Foundation dictionaries
 and typed rectangle validation; run clients using argument-vector spawning with
@@ -301,6 +267,36 @@ and upstream sources: [smaller media backend](research/CANDIDATES.md#smaller-med
    remove executable discovery and PNG intermediate where the new protocol permits,
    and update docs to identify the remaining library dependency. Run required
    runtime/focused checks, install and commit; preserve the user session.
+
+## KDE THEMES
+
+Oxygen is the default, but artwork should come from any Plasma desktop theme,
+icon theme and colour scheme. Today the build reads fixed Oxygen paths
+(`oxygen/desktoptheme/oxygen`, `oxygen-icons`) into `assets/oxygen-*`, and the
+runtime reads those directories. The runtime already consumes generic Plasma
+FrameSvg pieces (`pieces.tsv`), so most work is in the exporters.
+
+1. [ ] **Theme selection.** Make variables name the Plasma theme directory, icon
+   theme and colour scheme, defaulting to Oxygen. Asset directories are named by
+   role (panel, tasks, tray, icons), not by theme; `config/panel.json` keys keep
+   working.
+2. [ ] **Complete FrameSvg.** `src/dock/export.cpp` refuses Breeze
+   (`libplasma/src/desktoptheme/breeze`): it tiles the center (`hint-tile-center`),
+   tiles borders (no `hint-stretch-borders`) and has insets (`hint-*-inset`).
+   Port these from libplasma/KSvg FrameSvg, record each piece's mode in
+   `pieces.tsv`, and draw tiles in `src/dock/frame.hpp`. Check the arithmetic
+   against FrameSvg's source, then export Breeze, Breeze Light and Breeze Dark.
+3. [ ] **Colours.** Use the theme's `colors` file; when it has none (Breeze),
+   use the selected colour scheme, as Plasma does.
+4. [ ] **plasmarc.** Read blur, contrast and opacity settings per theme instead
+   of Oxygen's values.
+5. [ ] **Icon themes.** Look up tray, task and folder icons through the
+   freedesktop icon theme rules (`index.theme`, `Inherits`, sizes, scalable,
+   symbolic) instead of fixed `oxygen-icons` paths. `themes/*.tsv` names icons by
+   standard name.
+6. [ ] **Window buttons.** Oxygen's decoration is C++ that `src/buttons/export.cpp`
+   reproduces; Breeze's is separate code. Aurorae decorations are SVG and are
+   the generic path; other compiled decorations each need a port.
 
 ## SCOPE AND CONSTRAINTS
 
