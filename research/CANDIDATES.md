@@ -344,5 +344,5 @@ flashcards and presentation/web frameworks are outside this consideration.
 
 [Retained dependencies](DEPENDENCIES.md), [implementation map](NOTES.md),
 [research index](README.md),
-[Perl/Python replacement plan](../PANEL_CHECKLIST.md#perl-and-python-replacement),
+[Perl/Python replacement](../PANEL_CHECKLIST.md#perl-and-python-replacement),
 [retirement checklist](../PANEL_CHECKLIST.md).
