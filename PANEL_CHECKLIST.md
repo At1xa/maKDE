@@ -189,7 +189,10 @@ FrameSvg pieces (`pieces.tsv`), so most work is in the exporters.
 ## KWIN BLUR
 
 KWin blurs behind a panel with dual Kawase (strength 1-15, default 15). mak4 asks
-WindowServer's backdrop for a Gaussian of the same width (`blurSigma`).
+WindowServer's backdrop for a Gaussian of the same width (`blurSigma`). At the
+default strength the panel currently shows the contrast-adjusted background with
+no blur (below). Required: a KWin-like blur behind the panel, inside the panel's
+one window per Space, at a cost close to today's.
 
 - `make kawase-sigma`: at equal width, KWin's blur and an ideal Gaussian differ by
   at most 5-6 levels of 255 across a black-to-white edge for strengths 3-15 (5.8 at
@@ -213,11 +216,12 @@ WindowServer's backdrop for a Gaussian of the same width (`blurSigma`).
   Kawase is not cheaper. The current panel at the default strength does almost no
   blur work, so a working blur of either kind costs more than today.
 
-1. [ ] **Unclipped backdrop.** Give the backdrop a layer tall enough for the
-   requested radius, masked to the panel, inside a window that holds it. The panel
-   window is 71 pt; growing it, or a separate backdrop window below it, changes the
-   one-window-per-Space composition, input region and coverage, and needs a
-   decision. Remeasure with `make probe-backdrop-edge`.
+1. [ ] **Unclipped backdrop in the panel window.** Grow the panel window's fixed
+   envelope downwards until its backdrop layer is tall enough for the requested
+   radius, masked to the panel. A separate backdrop window is excluded. First probe
+   with an own-process window: that presses on its transparent, masked part reach
+   the window below, that coverage and Mission Control ignore it, and what the
+   larger quarter-resolution capture costs. Remeasure with `make probe-backdrop-edge`.
 2. [ ] **KWin's blur in WindowServer.** Locate the QuartzCore routine that encodes
    the backdrop's `downsample_blur`/`narrow_blur` passes on the admitted build and
    its texture/encoder contract (exact-build REA). Develop a dual Kawase

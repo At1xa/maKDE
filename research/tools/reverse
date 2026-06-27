@@ -60,8 +60,9 @@ def image_uuid(path):
     raise RuntimeError("Mach-O UUID missing")
 
 
+# A formula's fixed Homebrew link, so analysis does not invoke Homebrew.
 def prefix(formula):
-    return Path(subprocess.check_output(["brew", "--prefix", formula], text=True).strip())
+    return Path("/opt/homebrew/opt") / formula.rsplit("/", 1)[-1]
 
 
 def headless(args, log, memory="4G"):

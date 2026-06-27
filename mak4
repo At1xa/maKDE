@@ -502,58 +502,23 @@ folder_preview_watch() {
 # MAK4_VERBOSE (mak4 -v) adds step times, the panel's own steps, and the PID and COMMAND
 # of the processes each feature runs in.
 now() { "$ROOT/build/mak4-stat" ms; } # monotonic ms (src/stat.c)
-# mb BYTES -> "12.3 MB", or "-" when nothing was measured.
-mb() { if (( ${1:-0} > 0 )); then printf '%d.%d MB\n' $(($1 / 1048576)) $(($1 % 1048576 * 10 / 1048576)); else echo -; fi; }
-# peak FILE -> the largest figure in a $MAK4_PEAK file (src/stat.c, src/root.c).
-peak() { local n max=0; if [[ -f $1 ]]; then while read -r n; do (( n <= max )) || max=$n; done <"$1"; fi; echo $max; }
-# own_pids NAME -> "PID COMMAND" for each mak4 process NAME leaves running.
-own_pids() {
-  local n p s
+# spec NAME -> SPEC: the processes NAME's code runs in, as mak4-report (src/report.c)
+# finds them; its own processes also count towards RSS.
+spec() {
   case $1 in
-    panel) for n in host:panel-items menus:menubar-bar; do
-        if panel_alive "${n%%:*}" && read -r p s <"$PANEL_STATE/${n%%:*}.pid"; then echo "$p ${n#*:}"; fi
-      done ;;
-    windowbuttons) p=$(pgrep -u "$UID" -f "^$ROOT/build/window-buttons $ROOT watch" | head -1) && echo "$p window-buttons" ;;
-    mak4-root) p=$(pgrep -f "^$ROOT/build/mak4-root serve $ROOT_SOCKET" | head -1) && echo "$p mak4-root" ;;
+    menubar) SPEC=(app WindowServer) ;;
+    dock-*) SPEC=(app Dock) ;;
+    folderpreview) SPEC=(app Finder) ;;
+    menubar-icons) SPEC=(app ControlCenter app TextInputMenuAgent) ;;
+    panel) SPEC=(pidfile "$PANEL_STATE/host.pid" panel-items pidfile "$PANEL_STATE/menus.pid" menubar-bar) ;;
+    windowbuttons) SPEC=(cmd "$ROOT/build/window-buttons $ROOT watch" window-buttons) ;;
+    mak4-root) SPEC=(exe "$ROOT/build/mak4-root" mak4-root) ;;
+    *) SPEC=() ;;
   esac
-  true
-}
-# rss NAME -> resident bytes of the mak4 processes NAME leaves running.
-rss() {
-  local pid name kb total=0
-  while read -r pid name; do kb=$(ps -o rss= -p "$pid" || true); total=$((total + ${kb:-0} * 1024)); done < <(own_pids "$1")
-  echo $total
-}
-# procs NAME -> "PID COMMAND" for each process NAME's code runs in.
-procs() {
-  local app p
-  case $1 in
-    menubar) set -- WindowServer ;;
-    dock-*) set -- Dock ;;
-    folderpreview) set -- Finder ;;
-    menubar-icons) set -- ControlCenter TextInputMenuAgent ;;
-    *) own_pids "$1"; return ;;
-  esac
-  for app; do p=$(pgrep -x "$app" | head -1) && echo "$p $app"; done
-  true
-}
-# pid_columns NAME -> its PIDs and COMMANDs, comma-separated.
-pid_columns() {
-  local pid name pids='' names=''
-  while read -r pid name; do pids+=",$pid"; names+=",$name"; done < <(procs "$1")
-  printf '%-13s %s\n' "${pids#,}" "${names#,}"
-}
-# passed OUTPUT RC -> success if the feature reported PASS and no error.
-passed() { [[ $2 == 0 ]] && grep -q 'PASS:' "$1" && ! grep -q 'ERROR:' "$1"; }
-# first_error OUTPUT -> the line that explains a failure.
-first_error() {
-  local line
-  line=$(grep -m1 -E 'ERROR|unavailable|failed|[Cc]ould not|not running|^mak4:' "$1" || tail -1 "$1")
-  line=${line#ERROR: }; echo "${line#mak4: }"
 }
 run_all() {
-  local verb=$1 tmp f i a b failed=0 finder='' names=() pids=() measure=() header=''
-  local doing done_ run_start step_at total_peak=0 total_rss=0
+  local verb=$1 tmp f i a b failed=0 finder='' names=() pids=() measure=() SPEC=()
+  local doing done_ run_start step_at
   case $verb in on) doing=Starting done_=Started ;; off) doing=Stopping done_=Stopped ;; *) doing=Checking done_=Checked ;; esac
   run_start=$(now)
   # A step is announced when it starts; verbose adds its time when it ends.
@@ -586,17 +551,9 @@ run_all() {
     echo "$start $(now)" >"$tmp/$name.time"; echo $rc >"$tmp/$name.rc"
   }
   result() { # NAME -> its line, once its job has finished
-    local f=$1 t=- p r rc words
-    if [[ -f $tmp/$f.time ]]; then read -r a b <"$tmp/$f.time"; t="$((b - a)) ms"; fi
-    p=$(peak "$tmp/$f.peak"); (( p <= total_peak )) || total_peak=$p
-    r=$(rss "$f"); total_rss=$((total_rss + r))
-    [[ -n $header ]] || { header=1; row '' NAME TIME PEAK RSS "$(printf '%-13s %s' PID COMMAND)"; }
-    rc=$(cat "$tmp/$f.rc" 2>/dev/null || echo 1)
-    if passed "$tmp/$f" "$rc"; then row '[ OK ]' "$f" "$t" "$(mb "$p")" "$(mb "$r")" "$(pid_columns "$f")"
-    else
-      row '[FAIL]' "$f" "$t" "$(mb "$p")" "$(mb "$r")" "$(pid_columns "$f")"
-      printf '%-6s %s\n' '' "$(first_error "$tmp/$f")"; failed=$((failed + 1))
-    fi
+    local f=$1 words
+    spec "$f"
+    "$ROOT/build/mak4-report" ${MAK4_VERBOSE:+-v} row "$tmp" "$f" ${SPEC[@]+"${SPEC[@]}"} || failed=$((failed + 1))
     # The panel's own steps, in the order it ran them.
     if [[ -n ${MAK4_VERBOSE:-} && $f == panel ]]; then
       words=($(grep -h -m1 '^panel phases:' "$tmp/panel" 2>/dev/null | cut -d: -f2 || true))
@@ -653,11 +610,8 @@ run_all() {
   done
   if [[ -n ${MAK4_REPORT_DIR:-} ]]; then mkdir -p "$MAK4_REPORT_DIR"; cp "$tmp"/* "$MAK4_REPORT_DIR/"; fi
   # mak4-root outlives the run; its RSS is part of what mak4 keeps running.
-  if [[ -n $(own_pids mak4-root) ]]; then
-    a=$(rss mak4-root); total_rss=$((total_rss + a))
-    row '' mak4-root - - "$(mb "$a")" "$(pid_columns mak4-root)"
-  fi
-  row '' total "$(($(now) - run_start)) ms" "$(mb "$total_peak")" "$(mb "$total_rss")"
+  spec mak4-root; "$ROOT/build/mak4-report" ${MAK4_VERBOSE:+-v} row "$tmp" mak4-root "${SPEC[@]}"
+  "$ROOT/build/mak4-report" total "$tmp" "$run_start"
   [[ $verb != off || $failed != 0 ]] || rm -f "$DOCK_STATE/applied"
   if [[ $failed == 0 ]]; then echo "$done_."; else echo "$done_; $failed failed."; return 1; fi
 }

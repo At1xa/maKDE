@@ -14,13 +14,14 @@ printf '999999 org.mak4.finder-search-old\n' > "$DOCK_STATE/finder-search.loaded
 touch "$DOCK_STATE/dock-tile-old.dylib"
 tidy_state
 [[ ! -e "$DOCK_STATE/dock-tile.loaded" && ! -e "$DOCK_STATE/finder-preview.loaded" && ! -e "$DOCK_STATE/finder-search.loaded" && ! -e "$DOCK_STATE/dock-tile-old.dylib" ]]
-printf 'PASS: ready\n' > "$tmp/report"; passed "$tmp/report" 0
-printf 'PASS: partial\nERROR: failed\n' > "$tmp/report"
-if passed "$tmp/report" 0; then exit 1; fi
-: > "$tmp/report"
-if passed "$tmp/report" 0; then exit 1; fi
-printf 'PASS: ready\n' > "$tmp/report"
-if passed "$tmp/report" 1; then exit 1; fi
+report() { # OUTPUT RC -> mak4-report's verdict on a job that wrote OUTPUT and exited RC
+  rm -rf "$tmp/rows"; mkdir "$tmp/rows"; printf "$1" >"$tmp/rows/job"; echo "$2" >"$tmp/rows/job.rc"
+  "$ROOT/build/mak4-report" row "$tmp/rows" job >"$tmp/rows/out"
+}
+report 'PASS: ready\n' 0; grep -q '^\[ OK \] job ' "$tmp/rows/out"
+if report 'PASS: partial\nERROR: it broke\n' 0; then exit 1; fi; grep -qx '       it broke' "$tmp/rows/out"
+if report '' 0; then exit 1; fi
+if report 'PASS: ready\n' 1; then exit 1; fi
 echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/nonzero reports fail.'
 
 (

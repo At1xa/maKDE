@@ -11,8 +11,9 @@ SOURCE = ROOT / "research/local/rea"
 REVISION = "e5ee3ac658cd10ba23700e1757c86ce0a4520406"
 
 
+# A formula's fixed Homebrew link, so running REA does not invoke Homebrew.
 def prefix(name):
-    return Path(subprocess.check_output(["brew", "--prefix", name], text=True).strip())
+    return Path("/opt/homebrew/opt") / name.rsplit("/", 1)[-1]
 
 
 def environment():

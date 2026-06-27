@@ -61,18 +61,20 @@ LuaJIT is evaluated here as requested; runtime-language policy is unchanged.
 installed paths, elevation, lifecycle ordering and command status. Bash directly
 expresses the existing command pipelines and environment setup.
 
-**C/C++:** A native command coordinator could remove shell startup, pipelines and
-repeated parsing. There is no fundamental reason to keep Bash for long-running
-runtime control. Replacing it requires preserving cancellation, partial failure,
-restore ordering, exit codes and installed-path behavior across the commands.
-Retain build/install scripts unless their cost or complexity warrants conversion;
-convert a bounded runtime command path before attempting the whole frontend.
+**Current:** `run_all` starts the feature jobs and keeps the policy (elevation,
+builds, load order, which jobs run); [mak4-report](../src/report.c), built on the
+suckless template's `arg.h` and `util.c`, prints each job's row and the totals
+and finds processes through the kernel's process table and libproc. Before it,
+per-feature result collection forked Bash about ten times per feature and made
+`mak4 status` take 503-518 ms against 123-135 ms for the bare feature checks; it
+now takes 267-284 ms with the same output. The rest is job start-up and state
+tidying in Bash.
 
 **LuaJIT:** Can express the same policy, with native process/filesystem calls or
 bindings. It replaces one interpreter with another and saves no dependency unless
 enough Bash/helper code is removed. No measured reason currently favors it over
-the existing native executables. **Disposition:** investigate a native runtime
-coordinator; keep build-time shell glue for now.
+the existing native executables. **Disposition:** keep the remaining Bash orchestration until a measured cost
+remains; keep build-time shell glue.
 
 ### zlib
 
@@ -246,16 +248,17 @@ package replacement. Librarian is incompatible, so is not a direct substitute.
 [build-tray.sh](../assets/build-tray.sh) rasterize recolored/filtered upstream SVG
 artwork into shipped PNGs. This is asset generation, not panel-frame rendering.
 
-**C/C++:** A native asset converter could use an existing SVG library. The project
-already has Qt SVG exporters, making reuse worth checking before introducing
-another renderer. Replacing librsvg entirely requires establishing coverage of
-the actual Oxygen SVG features and intended colors, sizing and transparency.
-Implementing an SVG renderer from scratch is not justified by the current need.
+**C/C++:** QtSvg 6.12, which the Qt exporters already link, was tried as the
+rasterizer with `QSvgRenderer::render` into each target size. Over the shipped
+Oxygen icon set, 110 of the 260 SVG-rendered PNGs differ from librsvg's by more
+than two levels on average and several by 40-110 (kopete, kmail2,
+applications-office, media-optical, including 16 and 22 px media-optical-dvd-video):
+QtSvg drops mesh gradients, caps mask and filter buffers and leaves some references
+unresolved. Implementing an SVG renderer from scratch is not justified.
 
 **LuaJIT:** Would still need a renderer through FFI or a subprocess; changing the
 driver language does not remove SVG parsing/rasterization. **Disposition:**
-investigate consolidating asset generation into existing C++ exporters; no
-renderer parity is claimed until verified on the actual source assets.
+retain librsvg for asset generation; it runs only when assets are rebuilt.
 
 ### rsync
 
