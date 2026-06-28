@@ -13,7 +13,6 @@
 
 static const double blurSigma[16] = {0, 2.01, 2.61, 6.97, 8.23, 14.79, 18.09, 21.51, 24.64, 27.85, 43.65, 52.38, 61.63, 71.02, 80.08, 89.54};
 static const int blurIterations[16] = {0, 1, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4};
-static const double blurExpand[5] = {0, 10, 20, 50, 150};
 
 @interface EdgeView : NSView
 @end
@@ -63,13 +62,13 @@ int main()
 		NSRect s = screen.frame;
 		// Wide enough for +-4 sigma at strength 15 plus the backdrop margin.
 		NSRect edgeFrame = NSMakeRect(NSMinX(s) + 20, NSMinY(s) + 100, NSWidth(s) - 40, NSHeight(s) - 200);
-		NSRect blurFrame = NSMakeRect(NSMidX(edgeFrame) - 200, NSMidY(edgeFrame) - 30, 400, 60);
+		NSRect blurFrame = NSMakeRect(NSMidX(edgeFrame) - 200, NSMidY(edgeFrame) - 24, 400, 48);
 		NSPanel *edge = panel(edgeFrame, NSStatusWindowLevel + 10);
 		edge.contentView = [[EdgeView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(edgeFrame), NSHeight(edgeFrame))];
 		NSPanel *top = panel(blurFrame, NSStatusWindowLevel + 11);
 		top.opaque = NO;
 		top.backgroundColor = NSColor.clearColor;
-		NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 400, 60)];
+		NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(0, 0, 400, 48)];
 		effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
 		effect.state = NSVisualEffectStateActive;
 		top.contentView = effect;
@@ -86,11 +85,12 @@ int main()
 		for (int strength : {3, 5, 10, 15}) {
 			id blur = ((id(*)(Class, SEL, NSString *))objc_msgSend)(filterClass, sel_registerName("filterWithType:"), @"gaussianBlur");
 			[blur setValue:@(blurSigma[strength]) forKey:@"inputRadius"];
+			[blur setValue:@YES forKey:@"inputNormalizeEdges"];
 			[CATransaction begin];
 			[CATransaction setDisableActions:YES];
 			backdrop.filters = @[blur];
 			int iterations = blurIterations[strength];
-			[backdrop setValue:@(blurExpand[iterations]) forKey:@"marginWidth"];
+			[backdrop setValue:@0 forKey:@"marginWidth"];
 			[backdrop setValue:@(std::max(0.25, 1.0 / (1 << iterations))) forKey:@"scale"];
 			for (CALayer *sibling in backdrop.superlayer.sublayers)
 				if (sibling != backdrop)
@@ -98,7 +98,7 @@ int main()
 			[CATransaction commit];
 			pump(0.6);
 			// Screen coordinates for the capture have a top-left origin.
-			CGRect region = CGRectMake(NSMinX(blurFrame), NSMaxY(s) - NSMaxY(blurFrame), 400, 60);
+			CGRect region = CGRectMake(NSMinX(blurFrame), NSMaxY(s) - NSMaxY(blurFrame), 400, 48);
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 			CGImageRef image = CGWindowListCreateImage(region, kCGWindowListOptionOnScreenOnly, kCGNullWindowID, kCGWindowImageBestResolution);

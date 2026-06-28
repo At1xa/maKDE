@@ -464,6 +464,27 @@ probe-backdrop-edge:
 	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-edge-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-edge/probe
 	research/local/backdrop-edge/probe
 
+# WindowServer's backdrop in each edge mode against KWin's blur of the same background.
+.PHONY: probe-backdrop-kwin
+probe-backdrop-kwin:
+	@mkdir -p research/local/backdrop-kwin
+	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-kwin-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-kwin/probe
+	research/local/backdrop-kwin/probe
+
+# The panel's blur + backgroundcontrast colorMatrix against KWin's on coloured bands.
+.PHONY: probe-backdrop-contrast
+probe-backdrop-contrast:
+	@mkdir -p research/local/backdrop-contrast
+	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-contrast-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-contrast/probe
+	research/local/backdrop-contrast/probe
+
+# Read-only: the live top panel against KWin's blur and contrast of the pixels below it.
+.PHONY: probe-panel-kwin
+probe-panel-kwin: build/menu-panel.o
+	@mkdir -p research/local/panel-kwin
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc research/tools/panel-kwin-compare.mm build/menu-panel.o -framework AppKit $(CACHE_LIBS) -o research/local/panel-kwin/compare
+	research/local/panel-kwin/compare
+
 # GPU cost of Core Animation's gaussianBlur and KWin's dual Kawase at equal width.
 .PHONY: probe-blur-cost
 probe-blur-cost:

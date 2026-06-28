@@ -1,5 +1,5 @@
 // GPU cost of the two blurs at equal width for the panel: each reads the panel plus
-// KWin's 150 pt expansion and writes only the panel, at 2x. Core Animation's
+// a 150 pt expansion (KWin reads only the panel) and writes only the panel, at 2x. Core Animation's
 // gaussianBlur is rendered by CARenderer (the QuartzCore Metal code WindowServer
 // composites with). KWin's dual Kawase follows plugins/blur/blur.cpp (6.4.6 and 6.8.2
 // alike): copy the background into the first texture, downsample, upsample into the
@@ -226,7 +226,7 @@ int main()
 	@autoreleasepool {
 		id<MTLDevice> device = MTLCreateSystemDefaultDevice();
 		id<MTLCommandQueue> queue = [device newCommandQueue];
-		// The 1424 x 48 pt panel with KWin's 150 pt expansion on each side, at 2x.
+		// The 1424 x 48 pt panel with a 150 pt expansion on each side, at 2x.
 		const int mx = 300, my = 300, w = 1424 * 2 + 2 * mx, h = 48 * 2 + 2 * my, frames = 200;
 		printf("%s, reads %d x %d px, writes %d x %d px, median of %d frames\n", device.name.UTF8String, w, h, w - 2 * mx, h - 2 * my, frames);
 		struct { int strength, iterations; float offset; double sigma; } cases[] = {{5, 3, 2.6f, 14.79}, {10, 4, 3.833f, 43.65}, {15, 4, 8.0f, 89.54}};
