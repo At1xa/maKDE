@@ -1,6 +1,6 @@
 // The panel background composed inside the host's own window (src/menubar/panel-background.hpp):
-// Oxygen frame and KWin shadow layers, the floating animation, panelOpacity, the KWin contrast
-// matrix and the window-coverage rule. Uses an unshown window of this process only.
+// Oxygen frame and KWin shadow layers, the floating animation, panelOpacity, KWin's blur
+// saturation matrix and the window-coverage rule. Uses an unshown window of this process only.
 #import <AppKit/AppKit.h>
 #include "../src/menubar/panel-background.hpp"
 #include "../src/dock/frame.hpp"
@@ -63,7 +63,7 @@ static void validation(NSDictionary *docked) {
     check::that(menuSurface::validatePanel(docked).empty(), "the docked Oxygen configuration is accepted");
     bool refused = true;
     for (NSDictionary *invalid in @[@{@"edge": @"top"}, @{@"height": @24}, @{@"panelStyle": @"frame"}, @{@"location": @"left"},
-                                     @{@"floating": @1}, @{@"blurStrength": @16}, @{@"contrast": @"yes"}, @{@"thickness": @-1},
+                                     @{@"floating": @1}, @{@"blurStrength": @16}, @{@"contrast": @YES}, @{@"saturation": @99}, @{@"noiseStrength": @15}, @{@"thickness": @-1},
                                      @{@"panelAssets": @"/nonexistent/mak4-panel"}, @{@"opacityMode": @"opacity"}, @{@"panelCovered": @"yes"}])
         refused &= !menuSurface::validatePanel(invalid).empty();
     check::that(refused, "legacy keys, wrong types, out-of-range values and missing assets are refused");
@@ -194,13 +194,13 @@ static void opacity(NSDictionary *docked, std::vector<menuSpaces::Target> &targe
     background.clear();
 }
 
-static void contrast() {
-    check::section("KWin contrast matrix for Oxygen (contrast 0.3, intensity 0.5, saturation 1.9)");
-    menuSurface::ColorMatrix m = menuSurface::contrastMatrix();
-    check::that(std::fabs(m.m[0] - 0.15 * (1.9 - 0.9 * .2126)) < 1e-6 && std::fabs(m.m[1] - 0.15 * (-0.9 * .7152)) < 1e-6,
-                "m[0], m[1] = 0.5 x 0.3 x ((1 - 1.9) x luma + 1.9 on the diagonal)");
-    check::that(std::fabs(m.m[3] - 0.175) < 1e-6 && m.m[18] == 1 && m.m[19] == 0, "translation 0.5 x (1 - 0.3) / 2 = 0.175; alpha passes through");
-    check::that(std::fabs(m.m[0] + m.m[1] + m.m[2] - 0.15) < 1e-6, "grey stays grey: each colour row sums to 0.15");
+static void saturation() {
+    check::section("KWin blur colorTransformMatrix(Saturation / 100, 1.0), default Saturation 150");
+    menuSurface::ColorMatrix m = menuSurface::saturationMatrix(1.5);
+    check::that(std::fabs(m.m[0] - (1.5 - 0.5 * .2126)) < 1e-6 && std::fabs(m.m[1] - (-0.5 * .7152)) < 1e-6,
+                "m[0], m[1] = (1 - 1.5) x luma + 1.5 on the diagonal");
+    check::that(m.m[3] == 0 && m.m[4] == 0 && m.m[18] == 1 && m.m[19] == 0, "contrast 1.0: no translation; alpha passes through");
+    check::that(std::fabs(m.m[0] + m.m[1] + m.m[2] - 1) < 1e-6, "grey stays grey: each colour row sums to 1");
 }
 
 static void coverage() {
@@ -228,8 +228,8 @@ int main() {
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         NSString *assets = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
         maskStorage(assets.fileSystemRepresentation);
-        // No blur or contrast: the effect view stays hidden, so results do not depend on a visible window.
-        NSDictionary *docked = @{@"panelAssets": assets, @"location": @"top", @"thickness": @48, @"blurStrength": @0, @"contrast": @NO};
+        // No blur: the effect view stays hidden, so results do not depend on a visible window.
+        NSDictionary *docked = @{@"panelAssets": assets, @"location": @"top", @"thickness": @48, @"blurStrength": @0};
         auto targets = menuSpaces::targets();
         if (targets.empty()) { puts("SKIP: no native menu Space"); return 2; }
         targets.resize(1);
@@ -244,7 +244,7 @@ int main() {
         composition(docked, targets, host, root, tasks);
         animation(docked, targets, host);
         opacity(docked, targets, host);
-        contrast();
+        saturation();
         coverage();
 
         [host close];

@@ -23,7 +23,7 @@ Native menu-bar retirement remains the priority.
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
 | pkg-config interface | Qt compiler/linker flags for asset exporters; implementation is not pinned | Review current usage |
 | librsvg (`rsvg-convert`) | Rasterize Oxygen SVG icons in [asset scripts](../assets/build-oxygen.sh) | Review current usage |
-| rsync | Hardlink snapshots in the [backup script](../scripts/backup.sh); the installer no longer uses it | Review snapshot usage |
+| rsync | Hardlink snapshots in the [backup script](../scripts/backup.sh) | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 | Codex CLI and Claude CLI | Optional unattended [agent script](../scripts/agents.lua), with external accounts/services | Review current usage |
 
@@ -263,21 +263,16 @@ retain librsvg for asset generation; it runs only when assets are rebuilt.
 ### rsync
 
 **Current reason:** [backup.sh](../scripts/backup.sh) uses hardlink snapshots,
-Git-selected file lists and optional research trees. The installer no longer
-depends on rsync.
+Git-selected file lists and optional research trees. The installer copies through
+the native `build/mak4-sync` ([src/sync.c](../src/sync.c)), not rsync.
 
-**C/C++:** [install.sh](../scripts/install.sh) copies through `build/mak4-sync`
-([src/sync.c](../src/sync.c)): it traverses the selected trees, writes each file
-to a temporary sibling and renames it into place so a loaded dylib keeps its old
-inode, and removes the destination entries the source dropped. Snapshot
-replacement is a separate contract: it needs link-dest equivalence, selection
-rules, interruption cleanup and restore fidelity, so the installer's replacement
-does not establish backup parity.
+**C/C++:** A snapshot replacement needs link-dest equivalence, selection rules,
+interruption cleanup and restore fidelity; these are distinct from the installer's
+plain copy.
 
 **LuaJIT:** Can coordinate native file operations but must implement those same
-contracts and adds a runtime. **Disposition:** the installer is native; retain
-rsync for backup snapshots until a replacement proves hardlink and restoration
-behavior.
+contracts and adds a runtime. **Disposition:** retain rsync for backup snapshots
+until a replacement proves hardlink and restoration behavior.
 
 ### Unix text, file and process utilities
 

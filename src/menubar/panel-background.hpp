@@ -103,29 +103,26 @@ inline bool ownsBackground(NSDictionary *config){
     NSString *owner=config[@"backgroundOwner"] ?: @"com.apple.controlcenter";
     return [owner isEqual:NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName];
 }
-// KWin's effects behind a Plasma panel, reproduced with WindowServer's own backdrop filters.
-// Blur (kwin blur, chain position 20): BlurStrength 1-15, default 15. The dual Kawase result
-// for each strength, measured on an impulse with KWin's shaders, as a Gaussian sigma in pixels
-// (make kawase-sigma); Core Animation's gaussianBlur inputRadius is that sigma in
-// points (measured edge spread at 2x: radius 2/4/8/16 -> sigma 3.6/7.5/15.5/31.4 px). The noise pass adds at most
-// 4/255 before the contrast matrix scales it by 0.15, below one 8-bit step, so it is omitted.
+// KWin 6.8's blur behind a Plasma panel (plugins/blur, kwinrc Effect-blur): BlurStrength 1-15
+// (default 15), Saturation 100-500 (default 150) and NoiseStrength 0-14 (default 5).
+// Without WindowServer's Kawase hook, Core Animation's gaussianBlur stands in: inputRadius is
+// the Gaussian sigma of KWin's blur at each strength, measured on an impulse with KWin's
+// shaders (make kawase-sigma; radius 2/4/8/16 pt -> sigma 3.6/7.5/15.5/31.4 px at 2x).
 constexpr double blurSigma[16]={0,2.01,2.61,6.97,8.23,14.79,18.09,21.51,24.64,27.85,43.65,52.38,61.63,71.02,80.08,89.54};
-// The blur filter is named mak4-kawase-<strength>: WindowServer's Kawase hook
-// (server-kawase.mm), when on, runs KWin's own passes for it instead of the Gaussian. The
+// WindowServer's Kawase hook (server-kawase.mm), when on, renders every blurred backdrop,
+// this one included, with KWin's own passes, saturation and noise instead. The
 // backdrop is captured at device resolution, as KWin's render target, which blur.cpp copies to
 // logical size itself. KWin reads only the blur shape's bounding rect, with clamp-to-edge
 // textures (expandSize only enlarges repaints), so the backdrop has no margin.
-// Background contrast (kwin backgroundcontrast, position 21) with Oxygen's plasmarc values
-// (contrast 0.3, intensity 0.5, saturation 1.9). ContrastEffect::colorMatrix() applied as
-// tex * M: contrast first, then saturation, then intensity.
+// The blur's onscreen pass multiplies its result by colorTransformMatrix(Saturation / 100, 1.0)
+// (blur.cpp): the colorMatrix filter after the blur. Plasma still sends the theme's
+// [ContrastEffect] values, but KWin 6.8 has no backgroundcontrast effect to receive them.
 struct ColorMatrix {float m[20];};
-inline ColorMatrix contrastMatrix(double contrast=0.3,double intensity=0.5,double saturation=1.9){
-    const double l[3]={.2126,.7152,.0722},t=(1-contrast)/2;
+inline ColorMatrix saturationMatrix(double saturation){
+    const double l[3]={.2126,.7152,.0722};
     ColorMatrix out{};
-    for(int row=0;row<3;++row){
-        for(int col=0;col<3;++col)out.m[row*5+col]=float(intensity*contrast*((1-saturation)*l[col]+(row==col?saturation:0)));
-        out.m[row*5+3]=float(intensity*t); // KWin's translation multiplies the (opaque) alpha
-    }
+    for(int row=0;row<3;++row)
+        for(int col=0;col<3;++col)out.m[row*5+col]=float((1-saturation)*l[col]+(row==col?saturation:0));
     out.m[18]=1;
     return out;
 }
@@ -138,8 +135,8 @@ inline CALayer *findBackdrop(CALayer *layer){
     for(CALayer *child in layer.sublayers)if(CALayer *found=findBackdrop(child))return found;
     return nil;
 }
-inline bool kwinFilters(NSVisualEffectView *view,int strength,bool contrast){
-    const double sigma=blurSigma[strength];
+inline bool kwinFilters(NSVisualEffectView *view,Blur blur){
+    const double sigma=blurSigma[blur.strength];
     CALayer *backdrop=view.layer?findBackdrop(view.layer):nil;
     Class filterClass=NSClassFromString(@"CAFilter");
     if(!backdrop || !filterClass)return false;
@@ -148,12 +145,15 @@ inline bool kwinFilters(NSVisualEffectView *view,int strength,bool contrast){
     // Without inputNormalizeEdges, blur_surface fails on a layer shorter than 2.8 x radius,
     // which the 48 pt panel is from strength 6 up (make probe-backdrop-edge). It also comes
     // closest to KWin's clamp-to-edge (make probe-backdrop-kwin).
-    if(sigma){id blur=filter(@"gaussianBlur");[blur setValue:[NSString stringWithFormat:@"mak4-kawase-%d",strength] forKey:@"name"];[blur setValue:@(sigma) forKey:@"inputRadius"];[blur setValue:@YES forKey:@"inputNormalizeEdges"];[filters addObject:blur];}
     SEL wrap=sel_registerName("valueWithCAColorMatrix:");
-    if(contrast && [NSValue respondsToSelector:wrap]){
-        id matrix=filter(@"colorMatrix");
-        [matrix setValue:((NSValue *(*)(Class,SEL,ColorMatrix))objc_msgSend)(NSValue.class,wrap,contrastMatrix()) forKey:@"inputColorMatrix"];
-        [filters addObject:matrix];
+    if(sigma){
+        id gaussian=filter(@"gaussianBlur");
+        [gaussian setValue:@(sigma) forKey:@"inputRadius"];[gaussian setValue:@YES forKey:@"inputNormalizeEdges"];[filters addObject:gaussian];
+        if(blur.saturation!=100 && [NSValue respondsToSelector:wrap]){
+            id matrix=filter(@"colorMatrix");
+            [matrix setValue:((NSValue *(*)(Class,SEL,ColorMatrix))objc_msgSend)(NSValue.class,wrap,saturationMatrix(blur.saturation/100.0)) forKey:@"inputColorMatrix"];
+            [filters addObject:matrix];
+        }
     }
     [CATransaction begin];[CATransaction setDisableActions:YES];
     backdrop.filters=filters;
@@ -165,16 +165,16 @@ inline bool kwinFilters(NSVisualEffectView *view,int strength,bool contrast){
 }
 // AppKit creates the backdrop a run-loop turn after the view first displays: retry briefly,
 // only after a reconfiguration, never while idle.
-inline void applyKWinFilters(NSVisualEffectView *view,NSString *key,int strength,bool contrast,int attempts=20){
-    if(!view.window || ![view.identifier isEqual:key] || kwinFilters(view,strength,contrast) || attempts<=0)return;
+inline void applyKWinFilters(NSVisualEffectView *view,NSString *key,Blur blur,int attempts=20){
+    if(!view.window || ![view.identifier isEqual:key] || kwinFilters(view,blur) || attempts<=0)return;
     __weak NSVisualEffectView *weak=view;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if(NSVisualEffectView *strong=weak)applyKWinFilters(strong,key,strength,contrast,attempts-1);
+        if(NSVisualEffectView *strong=weak)applyKWinFilters(strong,key,blur,attempts-1);
     });
 }
 inline NSImage *maskImage(CGImageRef mask,NSSize size){return mask?[[NSImage alloc] initWithCGImage:mask size:size]:nil;}
 // One click-through window per display holding, bottom to top, what KWin draws for a panel:
-// the blurred and contrast-adjusted backdrop inside the panel mask, the panel shadow
+// the blurred backdrop inside the panel mask, the panel shadow
 // (PanelShadows tiles placed by ShadowItem), then the cached Oxygen frame. Layer contents are
 // cached images, so WindowServer composites them without drawing in this process.
 // The panel background's opacity animation (Panel.qml:142-147): the layer keeps the new value
@@ -269,8 +269,8 @@ struct Background {
         }else if(!spaceTargets.empty()){clear();spaceTargets.clear();}
         while(windows.count>screens.count){[windows.lastObject orderOut:nil];[windows.lastObject close];[windows removeLastObject];}
         NSColor *fallback=color(config[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
-        int strength=config[@"blurStrength"]?(int)std::lround([config[@"blurStrength"] doubleValue]):15;
-        bool contrast=config[@"contrast"]?[config[@"contrast"] boolValue]:true,shadows=config[@"shadow"]?[config[@"shadow"] boolValue]:true;
+        Blur blur=blurSettings(config);
+        bool shadows=config[@"shadow"]?[config[@"shadow"] boolValue]:true;
         menuPanel::Shadow tiles{};std::string error;
         bool haveShadow=shadows && assets(config) && menuPanel::shadow([assets(config) UTF8String],tiles,error);
         [regions removeAllObjects];
@@ -350,9 +350,9 @@ struct Background {
             CGImageRef rendered=image(config,s,scale,error);
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
-            strength=rendered?std::clamp(strength,0,15):0;double sigma=blurSigma[strength];bool adjust=contrast && rendered;
-            CGImageRef shape=(sigma || adjust)?menuPanel::mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
-            NSString *key=[NSString stringWithFormat:@"%g/%d/%p/%@",sigma,adjust,shape,NSStringFromRect(panelRect)];
+            blur.strength=rendered?std::clamp(blur.strength,0,15):0;double sigma=blurSigma[blur.strength];
+            CGImageRef shape=sigma?menuPanel::mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
+            NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];
             if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;effect.maskImage=maskImage(shape,panelRect.size);}
             if(shape)CGImageRelease(shape);
@@ -387,7 +387,7 @@ struct Background {
                 if(!panel.visible)[panel orderFrontRegardless];
             }else if(!embedded && panel.visible)[panel orderOut:nil];
             // AppKit builds the effect view's backdrop when its window displays; swap the filters then.
-            if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,strength,adjust);
+            if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,blur);
         }
         floatingness=shared;
         if(updateAppearance)applyAppearance(config);

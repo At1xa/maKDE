@@ -485,19 +485,15 @@ probe-backdrop-edge:
 	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-edge-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-edge/probe
 	research/local/backdrop-edge/probe
 
-# WindowServer's backdrop in each edge mode against KWin's blur of the same background.
+# Live: WindowServer's backdrops, with the Kawase hook, against KWin's blur of the same background,
+# at strengths 1, 5, 10 and 15 (NoiseStrength 0); the panel's own settings come back afterwards.
 .PHONY: probe-backdrop-kwin
-probe-backdrop-kwin:
+probe-backdrop-kwin: build/panel-items
 	@mkdir -p research/local/backdrop-kwin
 	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-kwin-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-kwin/probe
-	research/local/backdrop-kwin/probe
-
-# The panel's blur + backgroundcontrast colorMatrix against KWin's on coloured bands.
-.PHONY: probe-backdrop-contrast
-probe-backdrop-contrast:
-	@mkdir -p research/local/backdrop-contrast
-	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-contrast-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-contrast/probe
-	research/local/backdrop-contrast/probe
+	@status=0; for s in 1 5 10 15; do mak4 menubar "kawase-on $$s 150 0" >/dev/null || exit 1; research/local/backdrop-kwin/probe $$s 150 || status=1; done; \
+	 config="$$HOME/Library/Application Support/mak4/panel.json"; [ -f "$$config" ] || config=config/panel.json; \
+	 mak4 menubar "kawase-on $$(MAK4_MENU_CONFIG="$$config" build/panel-items blur .)" >/dev/null; exit $$status
 
 # Read-only: the live top panel against KWin's blur and contrast of the pixels below it.
 .PHONY: probe-panel-kwin
@@ -505,6 +501,14 @@ probe-panel-kwin: build/menu-panel.o
 	@mkdir -p research/local/panel-kwin
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc research/tools/panel-kwin-compare.mm build/menu-panel.o -framework AppKit $(CACHE_LIBS) -o research/local/panel-kwin/compare
 	research/local/panel-kwin/compare
+
+# A Plasma screenshot against KWin 6.8's blur of its wallpaper under the panel:
+#   make probe-kde-screenshot SHOT=research/realkde/gothic.png WALL=path/to/wallpaper
+.PHONY: probe-kde-screenshot
+probe-kde-screenshot: build/menu-panel.o
+	@mkdir -p research/local/kde-screenshot
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc research/tools/kde-screenshot-compare.mm build/menu-panel.o -framework AppKit -framework ImageIO $(CACHE_LIBS) -o research/local/kde-screenshot/compare
+	research/local/kde-screenshot/compare "$(SHOT)" "$(WALL)"
 
 # GPU cost of Core Animation's gaussianBlur and KWin's dual Kawase at equal width.
 .PHONY: probe-blur-cost

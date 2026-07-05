@@ -302,9 +302,14 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}
  if(cmd=="outputs-trace"){serverOutputs::trace(out);return 0;}
  if(cmd=="track-status"){serverTracking::report(out);return 0;}
- // KWin's blur for the panel's marked backdrop filter (server-kawase.mm); independent of the layer styling.
- if(cmd=="kawase-on"){serverKawase::install(serverOutputs::patch,serverKawase::Active,out);return 0;}
- if(cmd=="kawase-passive"){serverKawase::install(serverOutputs::patch,serverKawase::Passive,out);return 0;}
+ // KWin's blur for every blurred backdrop (server-kawase.mm); independent of the layer styling.
+ // "kawase-on|kawase-passive [STRENGTH SATURATION NOISE]": KWin's Effect-blur settings, its defaults without.
+ if(cmd.rfind("kawase-on",0)==0||cmd.rfind("kawase-passive",0)==0){
+  std::istringstream words(cmd);std::string verb;serverKawase::Settings settings;words>>verb;
+  if(verb!="kawase-on"&&verb!="kawase-passive")throw std::runtime_error("Unknown command: "+cmd);
+  int strength,saturation,noise;if(words>>strength>>saturation>>noise)settings={strength,saturation,noise};
+  serverKawase::install(serverOutputs::patch,verb=="kawase-on"?serverKawase::Active:serverKawase::Passive,settings,out);return 0;
+ }
  if(cmd=="kawase-off"){serverKawase::remove(serverOutputs::patch,out);return 0;}
  if(cmd=="kawase-status"){serverKawase::report(out);return 0;}
  begin();

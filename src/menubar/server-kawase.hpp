@@ -9,7 +9,9 @@ namespace serverKawase {
 // Passive hooks only count the marked filters they see; Active blurs them.
 enum Mode {Off,Passive,Active};
 using Patch=void (*)(uint32_t *,const uint32_t *,size_t);
-void install(Patch patch,Mode mode,std::ostream &out);
+// KWin's Effect-blur settings (kwinrc), applied to every blurred backdrop.
+struct Settings {int strength=15,saturation=150,noise=5;};
+void install(Patch patch,Mode mode,Settings settings,std::ostream &out);
 void remove(Patch patch,std::ostream &out);
 void report(std::ostream &out);
 }

@@ -176,8 +176,8 @@ FrameSvg pieces (`pieces.tsv`), so most work is in the exporters.
    against FrameSvg's source, then export Breeze, Breeze Light and Breeze Dark.
 3. [ ] **Colours.** Use the theme's `colors` file; when it has none (Breeze),
    use the selected colour scheme, as Plasma does.
-4. [ ] **plasmarc.** Read blur, contrast and opacity settings per theme instead
-   of Oxygen's values.
+4. [ ] **plasmarc.** Read the theme's `[BlurBehindEffect]` and `[AdaptiveTransparency]`
+   settings instead of Oxygen's values.
 5. [ ] **Icon themes.** Look up tray, task and folder icons through the
    freedesktop icon theme rules (`index.theme`, `Inherits`, sizes, scalable,
    symbolic) instead of fixed `oxygen-icons` paths. `themes/*.tsv` names icons by
@@ -188,13 +188,18 @@ FrameSvg pieces (`pieces.tsv`), so most work is in the exporters.
 
 ## KWIN BLUR
 
-KWin blurs behind a panel with dual Kawase (strength 1-15, default 15), then applies
-backgroundcontrast. mak4's panel names its backdrop's `gaussianBlur` filter
-`mak4-kawase-<strength>`, followed by the contrast `colorMatrix`, captured at device
-scale with no margin, inside the panel's one window per Space. `mak4 panel on` turns on
-WindowServer's Kawase hook (`mak4 menubar kawase-on`, `src/menubar/server-kawase.mm`),
-which renders that filter with KWin's passes; without the hook WindowServer draws a
-Gaussian of the same width (`blurSigma`, `inputNormalizeEdges`). `mak4 panel off` runs
+KWin 6.8 blurs behind a panel with dual Kawase (BlurStrength 1-15, default 15); its
+onscreen pass multiplies the result by a saturation matrix (Saturation 100-500,
+default 150), and a noise pass adds `rand() % NoiseStrength` levels (0-14, default 5).
+KWin 6.8 has no backgroundcontrast effect: Plasma still sends Oxygen's `[ContrastEffect]`
+values (contrast 0.3, intensity 0.5, saturation 1.9), and nothing receives them. mak4's
+panel names its backdrop's `gaussianBlur` filter `mak4-kawase-<strength>-<noise>`,
+follows it with KWin's saturation `colorMatrix`, and captures at device scale with no
+margin, inside the panel's one window per Space (config keys `blurStrength`,
+`saturation`, `noiseStrength`). `mak4 panel on` turns on WindowServer's Kawase hook
+(`mak4 menubar kawase-on`, `src/menubar/server-kawase.mm`), which renders that filter
+with KWin's passes and noise; without the hook WindowServer draws a Gaussian of the same
+width (`blurSigma`, `inputNormalizeEdges`) with the same matrix. `mak4 panel off` runs
 `kawase-off`, and `kawase-status` reports whether QuartzCore's entry points hold their
 original instructions.
 
@@ -204,32 +209,45 @@ original instructions.
   `KeyValueArray::get_float_key`. Both entry points branch to the runtime through a
   private copy of their code page. `render` marks its surface when the filter's name
   carries the prefix; `blur_surface` takes only that surface. It encodes KWin's copy,
-  downsample and upsample passes on QuartzCore's command buffer, in place on the
-  source region, and lets QuartzCore compose the result with radius 0. Every other
+  downsample, upsample and onscreen passes on QuartzCore's command buffer, in place on
+  the source region, and lets QuartzCore compose the result with radius 0. Every other
   blur keeps QuartzCore's Gaussian: in the live session the passive hook counted only
-  `mak4-kawase-15` among the filters it saw.
+  the panel's filter among those it saw.
 - `textures[0]` is the region at logical size (`BlurParams` radius / `inputRadius`
-  gives the texels per point), each level `qRound(size / 2^i)`, the last upsample at
-  device size, as in `blur.cpp`. KWin blends in its output's colour description, sRGB
-  on a display without a profile, so the passes run on the sRGB encoding of
+  gives the texels per point), each level `qRound(size / 2^i)`, the last pass at device
+  size, as in `blur.cpp`. KWin blends in its output's colour description, sRGB (gamma
+  2.2) on a display without a profile, so the passes run on the sRGB encoding of
   WindowServer's display-space surface (Context+0x98): the copy converts each texel
-  before averaging, the last pass applies the fused contrast matrix
-  (`BlurParams`+0x10), clamps and converts back. A display space without sRGB's
-  transfer function is blurred in its own encoding.
+  before averaging. The last pass applies the fused saturation matrix
+  (`BlurParams`+0x10) and clamps to the framebuffer's range. It then adds the noise,
+  clamps again and converts back. The noise texture is `ensureNoiseTexture`'s:
+  256 x 256 `rand() % NoiseStrength` after glibc `srand(msec)`, repeating, indexed by
+  the framebuffer pixel from the surface's top-left (KWin's `gl_FragCoord` counts from
+  the bottom; the field is random either way). A display space without sRGB's transfer
+  function is blurred in its own encoding.
 - `make probe-kawase-hook` runs the same compiled hook in an own-process
   `CARenderer`: off, passive and on with unmarked filters, and after removal, the
-  output equals QuartzCore's (max 0). Marked filters match KWin's pipeline to max 1,
-  rms 0.25-0.56 at strengths 1, 5, 10 and 15 at 1x and 2x. On a Display P3 target
-  they stay within the colour round trip alone (max 5, rms 0.6 on saturated colours).
-  The rows with the contrast matrix reach max 2, rms 0.3.
-- `make probe-backdrop-kwin` blurs a coloured, structured background through a
-  48 pt strip inside a larger window. It compares R, G and B with KWin's blur (and
-  contrast) of the same pixels, as max/rms levels of 255 at strengths
-  1/5/10/15. With the hook on, the panel's configuration measures 1.9/0.46,
-  2.0/0.46, 1.5/0.43 and 1.2/0.45. The same blur without contrast measures 7.8/0.69,
-  4.7/0.60, 2.2/0.54 and 2.2/0.58: saturated colours near black lose precision in
-  Core Animation's sRGB-to-display matching and the 10-bit surface. QuartzCore's
-  Gaussian with `inputNormalizeEdges` measures 33/3.6, 46/7.9, 30/8.4 and 34/8.8.
+  output equals QuartzCore's (max 0). Marked filters with noise 0 match KWin's pipeline
+  to max 1, rms 0.25-0.56 at strengths 1, 5, 10 and 15 at 1x and 2x. On a Display P3
+  target they stay within the colour round trip alone (max 5, rms 0.6 on saturated
+  colours): Core Animation matches image contents into the target space at 8 bits.
+  Noise 5 adds 0-4 levels, mean 1.97.
+- `make probe-backdrop-kwin` blurs a coloured, structured background (an sRGB window)
+  through a 48 pt strip inside a larger window. KWin's blur and saturation (NoiseStrength
+  0) run on the sRGB encoding of the captured background, and the result, converted to
+  the display's space, is compared with the screen's own display-space pixels (R, G, B,
+  max/rms levels of 255, strengths 1/5/10/15). With the hook on, the panel's
+  configuration measures 1.5/0.44, 1.6/0.40, 1.5/0.39 and 1.6/0.44, and the blur alone
+  1.2/0.32, 1.4/0.37, 1.3/0.36 and 1.2/0.41. QuartzCore's Gaussian with
+  `inputNormalizeEdges` and no matrix measures 28/3.0, 35/6.7, 25/7.6 and 27/7.7. The
+  screen holds display-space values at the framebuffer's precision; read back as 8-bit
+  sRGB, saturated colours at the sRGB gamut edge move by several levels (sRGB 8, 185, 60
+  reads back 11, 185, 60), so the comparison is made in display space.
+- `make probe-kde-screenshot SHOT=... WALL=...` places the wallpaper as Plasma's
+  default (scaled and cropped) under a Plasma screenshot and models the panel from the
+  6.8.2 source: blur at strength 15, Saturation 150, mak4's Oxygen frame, no noise. On
+  the two screenshots in `research/realkde` it differs by rms 1.4 (max 4.5 and 5.3).
+  With Oxygen's 6.4 contrast step instead the difference is rms 20.
 - The hook's passes take 0.66-1.07 ms of GPU time per blur on the 2848 x 96 px panel
   at strength 15, as session means (1.3 ms in the first seconds after start). This is
   from the first pass's start to the last pass's end, which can include other GPU
@@ -254,19 +272,14 @@ original instructions.
   opaque regions; nothing outside the rect is sampled. The backdrop likewise reads
   only its layer's bounds (the panel rect), whatever its `marginWidth`, so mak4
   sets no margin.
-- KWin's backgroundcontrast (chain position 21, after the blur) multiplies the
-  sRGB-encoded blurred pixels as `tex * (contrast * saturation * intensity)`, the
-  translation weighted by alpha; `contrastMatrix` is the same matrix. With the effect
-  active Plasma uses `translucent/` SVGs; Oxygen's is a link to the 70%-body
-  `widgets/panel-background.svg` that mak4 renders. `make probe-backdrop-contrast`
-  measures QuartzCore's Gaussian with the matrix in display space (rms 0.7-3.5 per
-  channel at strengths 5 and 15; 59-63 if it were linear light, 57-89 without it).
-- `make probe-panel-kwin` compares the live top panel with KWin's blur and contrast
-  of the pixels below the panel window, under mak4's Oxygen frame (black at its SVG
-  opacities; the SVG has no colour-scheme classes). Away from text and icons the
-  body matches to about one level, with Apple's `Menubar` output present or retired
-  (`mak4 menubar outputs-retire`). On a dark, unsaturated wallpaper (about
-  40/24/20) the contrast step leaves a tint of 4-5 levels, as KWin would. AppKit
+- With the blur effect active, libplasma 6.8 selects the `translucent/` SVGs
+  (`ThemePrivate::updateKSvgSelectors`, keyed on the blur effect); Oxygen's is a link
+  to the 70%-body `widgets/panel-background.svg` that mak4 renders.
+- `make probe-panel-kwin` compares the live top panel with KWin 6.8's blur and
+  saturation of the pixels below the panel window, under mak4's Oxygen frame (black at
+  its SVG opacities; the SVG has no colour-scheme classes). With the hook on, away from
+  text and icons the body is 0-2 levels above the noiseless model, within KWin's noise
+  of 0-4 levels. AppKit
   moves a window placed there below the published 48 pt bar, so a test window does
   not reach most of the panel; layer 0 would also count as covering it.
 - QuartzCore's backdrop blur (`default.metallib`) downsamples, then runs separable
@@ -285,8 +298,8 @@ original instructions.
 1. [ ] **Visual check.** Confirm on the installed panel that the blur at strength 15
    matches KWin's look, including the panel's top and bottom edges.
 2. [x] **KWin's blur in WindowServer.** The Kawase hook renders the panel's backdrop
-   with KWin's passes, colour encoding and contrast, and restores QuartzCore's
-   instructions when off.
+   with KWin 6.8's passes, colour encoding, saturation and noise, and restores
+   QuartzCore's instructions when off.
 
 ## SCOPE AND CONSTRAINTS
 

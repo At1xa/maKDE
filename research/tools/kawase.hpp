@@ -1,4 +1,4 @@
-// KWin 6.4.6 dual Kawase blur (plugins/blur shaders, initBlurStrengthValues) in double
+// KWin 6.8.2 dual Kawase blur (plugins/blur shaders, initBlurStrengthValues) in double
 // precision, and its pipeline in blur.cpp, shared by the blur probes.
 #pragma once
 #include <algorithm>
@@ -130,20 +130,18 @@ inline Image kwin(const Image &device, int scale, int strength)
 		cur = pass(cur, levels[i - 1].w, levels[i - 1].h, offset, false);
 	return pass(cur, device.w, device.h, offset, false);
 }
-// backgroundcontrast (plugins/backgroundcontrast) with Oxygen's plasmarc values, as
-// panel-background.hpp: row-major 4x5, applied to sRGB-encoded values as tex * M.
+// blur.cpp's colorTransformMatrix(Saturation / 100, 1.0), applied by the onscreen pass to the
+// sRGB-encoded result, as panel-background.hpp: row-major 4x5 (CAColorMatrix order).
 struct ColorMatrix {
 	float m[20];
 };
-inline ColorMatrix contrastMatrix(double contrast = 0.3, double intensity = 0.5, double saturation = 1.9)
+inline ColorMatrix saturationMatrix(double saturation = 1.5)
 {
-	const double l[3] = {.2126, .7152, .0722}, t = (1 - contrast) / 2;
+	const double l[3] = {.2126, .7152, .0722};
 	ColorMatrix out{};
-	for (int row = 0; row < 3; ++row) {
+	for (int row = 0; row < 3; ++row)
 		for (int col = 0; col < 3; ++col)
-			out.m[row * 5 + col] = float(intensity * contrast * ((1 - saturation) * l[col] + (row == col ? saturation : 0)));
-		out.m[row * 5 + 3] = float(intensity * t);
-	}
+			out.m[row * 5 + col] = float((1 - saturation) * l[col] + (row == col ? saturation : 0));
 	out.m[18] = 1;
 	return out;
 }

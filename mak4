@@ -226,8 +226,12 @@ panel() { # on|off|status
         if [[ $reserve == 0 ]]; then menubar height-restore >/dev/null || true
         else menubar "height $reserve $("$ROOT/build/panel-items" displays)" >/dev/null || echo 'WARNING: WindowServer menu-bar height unchanged; windows and notifications still clear only Apple'\''s bar.' >&2
         fi
-        # KWin's blur for the panel's backdrop (server-kawase.mm); the request file takes one request at a time.
-        menubar kawase-on >/dev/null || echo 'WARNING: the panel keeps QuartzCore'\''s Gaussian blur, not KWin'\''s.' >&2
+        # KWin's blur for every blurred backdrop (server-kawase.mm), with the panel's KWin blur
+        # settings; the request file takes one request at a time.
+        local blur; blur=$(env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" blur "$ROOT") || blur=
+        if [[ $blur == 0\ * ]]; then menubar kawase-off >/dev/null || true
+        elif [[ -n $blur ]]; then menubar "kawase-on $blur" >/dev/null || echo 'WARNING: backdrops keep QuartzCore'\''s Gaussian blur, not KWin'\''s.' >&2
+        fi
       ) & local height_job=$!
       # The tray: the theme's icons (already applied by `mak4 on`'s menubar-icons step, which
       # sets MAK4_ICONS_APPLIED), then each status owner's views packed into the panel, all

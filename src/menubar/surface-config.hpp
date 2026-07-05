@@ -16,7 +16,7 @@ inline std::string validate(NSDictionary *config){
     }
     auto number=[&](NSString *key){id v=config[key];return !v || ([v isKindOfClass:NSNumber.class] && std::isfinite([v doubleValue]) && [v doubleValue]>=0);};
     auto choice=[&](NSString *key,NSArray *values){id v=config[key];return !v || ([v isKindOfClass:NSString.class] && [values containsObject:v]);};
-    for(NSString *key in @[@"thickness",@"offset",@"minLength",@"maxLength",@"fontSize",@"blurStrength"])
+    for(NSString *key in @[@"thickness",@"offset",@"minLength",@"maxLength",@"fontSize",@"blurStrength",@"saturation",@"noiseStrength"])
         if(!number(key))return "ERROR: invalid panel "+std::string(key.UTF8String)+".\n";
     if(!choice(@"location",@[@"top",@"bottom"]))return "ERROR: invalid location.\n";
     if(!choice(@"opacityMode",@[@"adaptive",@"opaque",@"translucent"]))return "ERROR: invalid opacityMode.\n";
@@ -27,13 +27,26 @@ inline std::string validate(NSDictionary *config){
     if(!choice(@"lengthMode",@[@"fill",@"fit",@"custom"]))return "ERROR: invalid lengthMode.\n";
     if(!choice(@"alignment",@[@"left",@"center",@"right"]))return "ERROR: invalid alignment.\n";
     if(config[@"blurStrength"] && [config[@"blurStrength"] doubleValue]>15)return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";
-    for(NSString *key in @[@"floating",@"customViews",@"contrast",@"shadow",@"clock",@"integrated",@"fullscreenReveal"]){
+    if(config[@"saturation"] && ([config[@"saturation"] doubleValue]<100 || [config[@"saturation"] doubleValue]>500))return "ERROR: saturation is KWin's blur Saturation, 100 to 500.\n";
+    if(config[@"noiseStrength"] && [config[@"noiseStrength"] doubleValue]>14)return "ERROR: noiseStrength is KWin's blur NoiseStrength, 0 to 14.\n";
+    if(config[@"contrast"])return "ERROR: contrast was KWin's backgroundcontrast effect, which Plasma 6.8 no longer has; the blur's saturation replaces it.\n";
+    for(NSString *key in @[@"floating",@"customViews",@"shadow",@"clock",@"integrated",@"fullscreenReveal"]){
         id v=config[key];
         if(v && v!=(id)kCFBooleanTrue && v!=(id)kCFBooleanFalse)return "ERROR: "+std::string(key.UTF8String)+" must be a boolean.\n";
     }
     for(NSString *key in @[@"edge",@"height",@"x",@"y",@"width",@"panelStyle"])
         if(config[key])return "ERROR: "+std::string(key.UTF8String)+" was replaced by Plasma's panel options (location, thickness, lengthMode, alignment, offset, minLength, maxLength, floating).\n";
     return {};
+}
+// KWin's Effect-blur settings (kwinrc) from the panel configuration: blurStrength (0 is off),
+// saturation and noiseStrength, KWin's defaults where absent.
+struct Blur {int strength=15,saturation=150,noise=5;};
+inline Blur blurSettings(NSDictionary *config){
+    Blur blur;
+    if(config[@"blurStrength"])blur.strength=(int)std::lround([config[@"blurStrength"] doubleValue]);
+    if(config[@"saturation"])blur.saturation=(int)std::lround([config[@"saturation"] doubleValue]);
+    if(config[@"noiseStrength"])blur.noise=(int)std::lround([config[@"noiseStrength"] doubleValue]);
+    return blur;
 }
 inline kdePanel::Config panelConfig(NSDictionary *config){
     kdePanel::Config c;

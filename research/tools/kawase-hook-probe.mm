@@ -33,9 +33,9 @@ static std::vector<uint8_t> pattern()
 }
 
 // The pattern as layer contents at the given scale, one filter, frames rendered.
-// With a target space, the output is converted back to sRGB as a screen capture is, and contrast
-// appends the panel's colorMatrix.
-static std::vector<uint8_t> render(const std::vector<uint8_t> &img, int scale, NSString *name, double radius, int frames, CGColorSpaceRef target = nullptr, bool contrast = false)
+// With a target space, the output is converted back to sRGB as a screen capture is, and
+// saturated appends the panel's colorMatrix (KWin's blur Saturation 150).
+static std::vector<uint8_t> render(const std::vector<uint8_t> &img, int scale, NSString *name, double radius, int frames, CGColorSpaceRef target = nullptr, bool saturated = false)
 {
 	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:target ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
 	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
@@ -62,9 +62,9 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, int scale, N
 		[blur setValue:@(radius) forKey:@"inputRadius"];
 		[blur setValue:@YES forKey:@"inputNormalizeEdges"];
 		NSMutableArray *filters = [NSMutableArray arrayWithObject:blur];
-		if (contrast) {
+		if (saturated) {
 			id matrix = ((id(*)(Class, SEL, NSString *))objc_msgSend)(NSClassFromString(@"CAFilter"), sel_registerName("filterWithType:"), @"colorMatrix");
-			[matrix setValue:((NSValue * (*)(Class, SEL, kawase::ColorMatrix)) objc_msgSend)(NSValue.class, sel_registerName("valueWithCAColorMatrix:"), kawase::contrastMatrix()) forKey:@"inputColorMatrix"];
+			[matrix setValue:((NSValue * (*)(Class, SEL, kawase::ColorMatrix)) objc_msgSend)(NSValue.class, sel_registerName("valueWithCAColorMatrix:"), kawase::saturationMatrix()) forKey:@"inputColorMatrix"];
 			[filters addObject:matrix];
 		}
 		l.filters = filters;
@@ -134,8 +134,8 @@ static bool compare(const char *tag, const std::vector<uint8_t> &a, const std::v
 	return ok;
 }
 
-// KWin of the rendered (vertically flipped) pattern, 8-bit, optionally with backgroundcontrast.
-static std::vector<uint8_t> model(const std::vector<uint8_t> &img, int scale, int strength, bool contrast = false)
+// KWin of the rendered (vertically flipped) pattern, 8-bit, optionally with the blur's saturation.
+static std::vector<uint8_t> model(const std::vector<uint8_t> &img, int scale, int strength, bool saturated = false)
 {
 	std::vector<uint8_t> out(img);
 	std::vector<kawase::Image> blurred;
@@ -146,11 +146,11 @@ static std::vector<uint8_t> model(const std::vector<uint8_t> &img, int scale, in
 				in.p[(size_t)y * W + x] = img[((H - 1 - y) * W + x) * 4 + c];
 		blurred.push_back(kawase::kwin(in, scale, strength));
 	}
-	const kawase::ColorMatrix M = kawase::contrastMatrix();
+	const kawase::ColorMatrix M = kawase::saturationMatrix();
 	for (int i = 0; i < W * H; i++)
 		for (int c = 0; c < 3; c++) {
 			double v = blurred[c].p[i];
-			if (contrast)
+			if (saturated)
 				{
 				int k = 2 - c; // BGRA against the matrix's R, G, B rows
 				v = 255 * (M.m[k * 5] * blurred[2].p[i] / 255 + M.m[k * 5 + 1] * blurred[1].p[i] / 255 + M.m[k * 5 + 2] * blurred[0].p[i] / 255 + M.m[k * 5 + 3]);
@@ -160,7 +160,7 @@ static std::vector<uint8_t> model(const std::vector<uint8_t> &img, int scale, in
 	return out;
 }
 
-static NSString *mark(int strength) { return [NSString stringWithFormat:@"mak4-kawase-%d", strength]; }
+static NSString *mark(int strength, int noise = 0) { return [NSString stringWithFormat:@"mak4-kawase-%d-%d", strength, noise]; }
 
 int main()
 {
@@ -202,10 +202,28 @@ int main()
 			char tag[64];
 			snprintf(tag, sizeof tag, "2x P3: strength %2d vs KWin", s);
 			ok &= compare(tag, render(img, 2, mark(s), sigma15, frames, p3), model(img, 2, s), limit);
-			snprintf(tag, sizeof tag, "2x P3: strength %2d + contrast vs KWin", s);
+			snprintf(tag, sizeof tag, "2x P3: strength %2d + saturation vs KWin", s);
 			ok &= compare(tag, render(img, 2, mark(s), sigma15, frames, p3, true), model(img, 2, s, true), limit);
 		}
 		CGColorSpaceRelease(p3);
+		// KWin's noise adds rand() % 5 levels (0-4) per pixel: the difference from the noiseless
+		// render stays within that range, its mean (N - 1) / 2.
+		{
+			auto quiet = render(img, 1, mark(15), sigma15, 1), noisy = render(img, 1, mark(15, 5), sigma15, 1);
+			double sum = 0;
+			int lo = 255, hi = -255;
+			for (size_t i = 0; i < quiet.size(); i++)
+				if (i % 4 != 3) {
+					int d = noisy[i] - quiet[i];
+					sum += d;
+					lo = std::min(lo, d);
+					hi = std::max(hi, d);
+				}
+			double mean = sum / (quiet.size() * 3 / 4);
+			bool fine = lo >= 0 && hi <= 4 && std::fabs(mean - 2) < 0.1;
+			printf("%-4s %-40s range %d..%d mean %.2f\n", fine ? "ok" : "FAIL", "1x: noise 5 minus noise 0", lo, hi, mean);
+			ok &= fine;
+		}
 		serverKawase::report(out);
 		serverKawase::remove(serverOutputs::patch, out);
 		ok &= compare("removed, named vs stock", render(img, 2, mark(15), sigma15, 1), render(img, 2, nil, sigma15, 1), 0);

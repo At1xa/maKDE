@@ -1,7 +1,7 @@
 // The live top panel against KWin drawing the same pixels: the screen below the panel
 // window, blurred as plugins/blur/blur.cpp does (panel rect only, clamp-to-edge,
-// logical-size copy), contrast-adjusted as plugins/backgroundcontrast does, with
-// mak4's Oxygen frame composited over it. Prints max/rms per channel and sample
+// logical-size copy, Saturation 150 in the last pass), with mak4's Oxygen frame composited
+// over it. The live panel also carries KWin's noise, 0-4 levels. Prints max/rms per channel and sample
 // pixels. Read-only; needs Screen Recording. Usage: panel-kwin-compare [WINDOW-ID]
 #import <AppKit/AppKit.h>
 #include <cmath>
@@ -71,7 +71,7 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		RGBA frame = read(frameImage);
-		const double l[3] = {.2126, .7152, .0722}, c = .3, in = .5, sat = 1.9, t = (1 - c) / 2;
+		const kawase::ColorMatrix M = kawase::saturationMatrix();
 		std::vector<kawase::Image> blurred;
 		for (int k = 0; k < 3; k++) {
 			kawase::Image channel(back.w, back.h);
@@ -85,9 +85,9 @@ int main(int argc, char **argv)
 			for (int x = 0; x < got.w; x++) {
 				const double *f = frame.at(x, y), *g = got.at(x, y);
 				for (int k = 0; k < 3; k++) {
-					double v = t * in;
+					double v = M.m[k * 5 + 3];
 					for (int j = 0; j < 3; j++)
-						v += in * c * ((1 - sat) * l[j] + (k == j ? sat : 0)) * blurred[j].p[(size_t)y * got.w + x];
+						v += M.m[k * 5 + j] * blurred[j].p[(size_t)y * got.w + x];
 					double want = f[k] + (1 - f[3] / 255) * 255 * std::clamp(v, 0.0, 1.0), d = std::fabs(g[k] - want);
 					worst[k] = std::max(worst[k], d);
 					squares[k] += d * d;
@@ -104,9 +104,9 @@ int main(int argc, char **argv)
 				const double *f = frame.at(x, y), *g = got.at(x, y), *b = back.at(x, y);
 				double want[3];
 				for (int k = 0; k < 3; k++) {
-					double v = t * in;
+					double v = M.m[k * 5 + 3];
 					for (int j = 0; j < 3; j++)
-						v += in * c * ((1 - sat) * l[j] + (k == j ? sat : 0)) * blurred[j].p[(size_t)y * got.w + x];
+						v += M.m[k * 5 + j] * blurred[j].p[(size_t)y * got.w + x];
 					want[k] = f[k] + (1 - f[3] / 255) * 255 * std::clamp(v, 0.0, 1.0);
 				}
 				printf("%4d,%-3d %3.0f/%3.0f/%3.0f    %3.0f/%3.0f/%3.0f    %3.0f/%3.0f/%3.0f\n", xs, ys, b[0], b[1], b[2], g[0], g[1], g[2], want[0], want[1], want[2]);

@@ -30,6 +30,17 @@ int main(int argc,char **argv){@autoreleasepool{
         auto panel=menuSurface::surface(attached,screen);
         printf("%ld\n",lround(NSMaxY(screen)-NSMinY(panel.frame)));return 0;
     }
+    // KWin's Effect-blur settings for WindowServer's Kawase hook (server-kawase.mm):
+    // "STRENGTH SATURATION NOISE", strength 0 when the blur is off.
+    if(argc==3 && !strcmp(argv[1],"blur")){
+        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
+        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
+        NSData *data=[NSData dataWithContentsOfFile:source];
+        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+        if(![parsed isKindOfClass:NSDictionary.class] || !menuSurface::validate(parsed).empty())return 1;
+        auto blur=menuSurface::blurSettings(parsed);
+        printf("%d %d %d\n",blur.strength,blur.saturation,blur.noise);return 0;
+    }
     if(argc==3 && !strcmp(argv[1],"size")){
         NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
         if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
