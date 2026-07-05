@@ -7,27 +7,30 @@ destdir=${2:-}
 [[ $prefix == /* && $prefix != / && $prefix != *$'\n'* ]] || { echo 'install: PREFIX must be an absolute directory' >&2; exit 1; }
 destination="$destdir$prefix/libexec/mak4"
 [[ $destination != "$root" ]] || { echo 'install: destination is the source tree' >&2; exit 1; }
+sync="$root/build/mak4-sync"
+[[ -x $sync ]] || { echo "install: $sync is missing; run make first" >&2; exit 1; }
 mkdir -p "$destination" "$destdir$prefix/bin" "$destdir$prefix/share/man/man1"
-# Existing runtime files are replaced by rename, so loaded dylibs retain their
-# old inode until panel on reloads them. Never delete backups during an update.
+# mak4-sync writes each file to a temporary and renames it into place, so loaded
+# dylibs retain their old inode until panel on reloads them. tree mirrors a
+# directory and drops entries the source lost; never delete backups on update.
 for directory in src assets config themes profiles; do
   mkdir -p "$destination/$directory"
-  /usr/bin/rsync -a --delay-updates --delete-after "$root/$directory/" "$destination/$directory/"
+  "$sync" tree "$root/$directory" "$destination/$directory"
 done
 mkdir -p "$destination/build" "$destination/research"
 receipt_files=(mak4)
 for binary in "$root"/build/*; do
   [[ -f $binary && ( $binary == *.dylib || -x $binary ) ]] || continue
   case $binary in *-test|*-fixture|*-export|*/transition-probe|*.o) continue;; esac
-  /usr/bin/rsync -a "$binary" "$destination/build/"
+  "$sync" into "$destination/build" "$binary"
   receipt_files+=("${binary#"$root/"}")
 done
-/usr/bin/rsync -a "$root/research/DOCK_COMPATIBILITY.md" "$destination/research/"
+"$sync" into "$destination/research" "$root/research/DOCK_COMPATIBILITY.md"
 if [[ ! -d $destination/backups ]]; then
   mkdir -p "$destination/backups"
-  if [[ -z $destdir && -d $root/backups ]]; then /usr/bin/rsync -a "$root/backups/" "$destination/backups/"; fi
+  if [[ -z $destdir && -d $root/backups ]]; then "$sync" tree "$root/backups" "$destination/backups"; fi
 fi
-/usr/bin/rsync -a "$root/mak4" "$root/PANEL_CHECKLIST.md" "$destination/"
+"$sync" into "$destination" "$root/mak4" "$root/PANEL_CHECKLIST.md"
 printf '%s\n' "$root" >"$destination/.source-root"
 printf '%s\n' "$prefix" >"$destination/.installed"
 (cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh config/*.json) >"$destination/.build-receipt"

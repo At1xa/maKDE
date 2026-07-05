@@ -19,9 +19,10 @@ inline double sample(const Image &img, double x, double y)
 {
 	x -= 0.5;
 	y -= 0.5;
-	int x0 = std::clamp((int)std::floor(x), 0, img.w - 1), y0 = std::clamp((int)std::floor(y), 0, img.h - 1);
-	int x1 = std::clamp(x0 + 1, 0, img.w - 1), y1 = std::clamp(y0 + 1, 0, img.h - 1);
-	double fx = std::clamp(x - std::floor(x), 0.0, 1.0), fy = std::clamp(y - std::floor(y), 0.0, 1.0);
+	int fx0 = (int)std::floor(x), fy0 = (int)std::floor(y);
+	int x0 = std::clamp(fx0, 0, img.w - 1), y0 = std::clamp(fy0, 0, img.h - 1);
+	int x1 = std::clamp(fx0 + 1, 0, img.w - 1), y1 = std::clamp(fy0 + 1, 0, img.h - 1);
+	double fx = x - fx0, fy = y - fy0;
 	return img.at(x0, y0) * (1 - fx) * (1 - fy) + img.at(x1, y0) * fx * (1 - fy) +
 	    img.at(x0, y1) * (1 - fx) * fy + img.at(x1, y1) * fx * fy;
 }

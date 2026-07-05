@@ -7,7 +7,7 @@ ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
 DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
-CORES := build/mak4-root build/mak4-stat build/mak4-hash build/mak4-report build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons build/menubar-titles
+CORES := build/mak4-root build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons build/menubar-titles
 DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib build/menubar-titles.dylib
 
 .PHONY: all production install cores dylibs test clean
@@ -146,6 +146,9 @@ build/mak4-stat: src/stat.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
 build/mak4-hash: src/hash.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+build/mak4-sync: src/sync.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
 build/mak4-report: src/report.c src/util.c src/util.h src/arg.h
@@ -456,6 +459,13 @@ kawase-sigma:
 	@mkdir -p research/local/kawase-sigma
 	$(CXX) $(CXXFLAGS) research/tools/kawase-sigma.cpp -o research/local/kawase-sigma/kawase-sigma
 	research/local/kawase-sigma/kawase-sigma
+
+# The Metal dual-Kawase port (KWin blur shaders) against the kawase.hpp CPU model.
+.PHONY: probe-kawase-metal
+probe-kawase-metal:
+	@mkdir -p research/local/kawase-metal
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc -Iresearch/tools research/tools/kawase-metal-probe.mm -framework Metal -framework Foundation -framework QuartzCore -o research/local/kawase-metal/probe
+	research/local/kawase-metal/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
 .PHONY: probe-backdrop-edge

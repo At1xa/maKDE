@@ -193,8 +193,10 @@ WindowServer's backdrop for a Gaussian of the same width (`blurSigma`) with
 `inputNormalizeEdges`, inside the panel's one window per Space.
 
 - `make kawase-sigma`: at equal width, KWin's blur and an ideal Gaussian differ by
-  at most 5-6 levels of 255 across a black-to-white edge for strengths 3-15 (5.8 at
+  at most 5-7 levels of 255 across a black-to-white edge for strengths 3-15 (5.8 at
   15) and 11-12 at strengths 1-2.
+- `make probe-kawase-metal`: KWin's downsample and upsample shaders run as Metal passes
+  match the kawase.hpp model to max 1.9, rms 0.9 levels at strengths 5, 10 and 15.
 - `CA::OGL::Context::blur_surface` grows the destination by `ceil(2.8 x radius)`
   per side and intersects it with the source surface; the backdrop's source is its
   capture, clipped to the window. Without `inputNormalizeEdges` (or
@@ -213,9 +215,9 @@ WindowServer's backdrop for a Gaussian of the same width (`blurSigma`) with
   sets no margin.
 - `make probe-backdrop-kwin` blurs a structured background through a 48 pt strip
   inside a larger window and compares it with that KWin model of the same pixels
-  (max/rms, levels of 255, strengths 5/10/15): `inputNormalizeEdges` 13/3.9,
-  26/7.0, 26/8.3; `inputNormalizeEdgesTransparent` 15/3.8, 27/7.1, 28/8.6;
-  `inputHardEdges` 50/11, 78/29, 66/32; no key 50/13, 89/38, 103/54. The error
+  (max/rms, levels of 255, strengths 5/10/15): `inputNormalizeEdges` 11/4.0,
+  22/5.8, 26/8.1; `inputNormalizeEdgesTransparent` 11/3.9, 22/5.8, 28/8.4;
+  `inputHardEdges` 45/10, 74/29, 68/33; no key 45/12, 85/38, 102/54. The error
   depends on where the strip's ends fall on the bands (a hard edge at an end gives
   the larger values): normalizing averages what clamp-to-edge repeats. Capture
   scale 1, 0.5 or the panel's changes these by about one level.
@@ -224,8 +226,8 @@ WindowServer's backdrop for a Gaussian of the same width (`blurSigma`) with
   translation weighted by alpha; `contrastMatrix` is the same matrix. With the effect
   active Plasma uses `translucent/` SVGs; Oxygen's is a link to the 70%-body
   `widgets/panel-background.svg` that mak4 renders. `make probe-backdrop-contrast`:
-  the backdrop applies the matrix on sRGB as KWin does (rms 0.9-3.1 per channel at
-  strengths 5 and 15; 58-63 if it were linear light, 58-88 without it).
+  the backdrop applies the matrix on sRGB as KWin does (rms 0.7-3.5 per channel at
+  strengths 5 and 15; 59-63 if it were linear light, 57-89 without it).
 - `make probe-panel-kwin` compares the live top panel with KWin's blur and contrast
   of the pixels below the panel window, under mak4's Oxygen frame (black at its SVG
   opacities; the SVG has no colour-scheme classes). Away from text and icons the

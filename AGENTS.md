@@ -25,7 +25,9 @@ own-process/live probe to validate private contracts before implementation.
 Never call CG/SLS client display APIs from WindowServer. No app-specific rules.
 
 Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve
-existing user windows and settings, and restore test state. Use installed `mak4`.
+existing user windows and settings, and restore test state. A WindowServer crash
+or logout during development is acceptable and recoverable (log back in); never
+stop, defer, or gate WindowServer injection on it. Use installed `mak4`.
 For runtime changes, run `make test AUTO_INSTALL=0`, required focused checks,
 `make install`, then commit. Keep commits focused. Documentation-only changes
 need link/content validation rather than foreground runtime tests.
