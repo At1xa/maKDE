@@ -1,10 +1,16 @@
-// How closely WindowServer's backdrop, in each edge mode, reproduces KWin's blur of the
+// How closely WindowServer's backdrop reproduces KWin's blur and backgroundcontrast of the
 // same background. KWin (plugins/blur/blur.cpp) blurs only the blur shape's bounding
 // rect: the screen under it is copied at logical size, then downsampled and upsampled
-// with GL_CLAMP_TO_EDGE textures, the last pass at device size. A structured background
-// window is read without the strip, run through that model, and compared with the
-// composited backdrop. The strip sits inside a larger window, as the panel inside its
-// shadow envelope. Shows two windows briefly; needs Screen Recording.
+// with GL_CLAMP_TO_EDGE textures, the last pass at device size; backgroundcontrast then
+// multiplies the sRGB-encoded result by its matrix. A coloured, structured background
+// window is read without the strip, run through that model (kawase.hpp), and compared
+// with the composited backdrop in R, G and B. Rows: QuartzCore's Gaussian in each edge
+// mode, then the panel's own configuration (panel-background.hpp: filter named
+// mak4-kawase-<strength>, capture at device scale, contrast matrix), which WindowServer's
+// Kawase hook (mak4 menubar kawase-on) blurs with KWin's passes; without the contrast step
+// for comparison. Only the panel row decides the exit status. The strip sits inside a larger
+// window, as the panel inside its shadow envelope. Shows two windows briefly; needs
+// Screen Recording.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
@@ -14,10 +20,9 @@
 #include "kawase.hpp"
 
 static const double blurSigma[16] = {0, 2.01, 2.61, 6.97, 8.23, 14.79, 18.09, 21.51, 24.64, 27.85, 43.65, 52.38, 61.63, 71.02, 80.08, 89.54};
-static const int blurIterations[16] = {0, 1, 1, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4};
 static const double stripW = 800, stripH = 48;
 
-// Greys that change across and along the strip, and a bright band above it.
+// Colours that change across and along the strip, and a bright band above it.
 @interface PatternView : NSView
 @end
 @implementation PatternView
@@ -26,9 +31,9 @@ static const double stripW = 800, stripH = 48;
 	NSRect b = self.bounds;
 	double midY = NSMidY(b);
 	for (int i = 0; i * 37 < NSWidth(b); i++) {
-		[[NSColor colorWithWhite:(i * 53 % 97) / 96.0 alpha:1] setFill];
+		[[NSColor colorWithSRGBRed:(i * 53 % 97) / 96.0 green:(i * 29 % 89) / 88.0 blue:(i * 71 % 83) / 82.0 alpha:1] setFill];
 		NSRectFill(NSMakeRect(i * 37, 0, 37, midY + 6));
-		[[NSColor colorWithWhite:(i * 29 % 89) / 88.0 alpha:1] setFill];
+		[[NSColor colorWithSRGBRed:(i * 29 % 89) / 88.0 green:(i * 71 % 83) / 82.0 blue:(i * 53 % 97) / 96.0 alpha:1] setFill];
 		NSRectFill(NSMakeRect(i * 37, midY + 6, 37, NSHeight(b)));
 	}
 	[NSColor.whiteColor setFill];
@@ -63,8 +68,8 @@ static NSPanel *panel(NSRect frame, NSInteger level)
 	return p;
 }
 
-// The green channel of a screen region, 0-255, in device pixels.
-static kawase::Image capture(CGRect region)
+// R, G and B of a screen region, 0-255 sRGB, in device pixels.
+static std::vector<kawase::Image> capture(CGRect region)
 {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -82,55 +87,11 @@ static kawase::Image capture(CGRect region)
 	CGContextRelease(c);
 	CGColorSpaceRelease(cs);
 	CGImageRelease(image);
-	kawase::Image out(w, h);
-	for (size_t i = 0; i < out.p.size(); i++)
-		out.p[i] = px[i * 4 + 1];
+	std::vector<kawase::Image> out(3, kawase::Image(w, h));
+	for (size_t i = 0; i < (size_t)w * h; i++)
+		for (int k = 0; k < 3; k++)
+			out[k].p[i] = px[i * 4 + k];
 	return out;
-}
-
-// One KWin pass into a w x h target; uv spans the source, halfpixel is the source's.
-static kawase::Image pass(const kawase::Image &src, int w, int h, double offset, bool down)
-{
-	static const double taps[8][3] = {{-2, 0, 1}, {-1, 1, 2}, {0, 2, 1}, {1, 1, 2}, {2, 0, 1}, {1, -1, 2}, {0, -2, 1}, {-1, -1, 2}};
-	kawase::Image out(w, h);
-	double d = 0.5 * offset;
-	for (int y = 0; y < h; y++)
-		for (int x = 0; x < w; x++) {
-			double sx = (x + 0.5) * src.w / w, sy = (y + 0.5) * src.h / h, s = 0;
-			if (down)
-				s = (kawase::sample(src, sx, sy) * 4 + kawase::sample(src, sx - d, sy - d) + kawase::sample(src, sx + d, sy + d) +
-				    kawase::sample(src, sx + d, sy - d) + kawase::sample(src, sx - d, sy + d)) / 8;
-			else {
-				for (auto &t : taps)
-					s += kawase::sample(src, sx + t[0] * d, sy + t[1] * d) * t[2];
-				s /= 12;
-			}
-			out.p[(size_t)y * w + x] = s;
-		}
-	return out;
-}
-
-// blur.cpp on a device-pixel background at the given scale.
-static kawase::Image kwin(const kawase::Image &device, int scale, int strength)
-{
-	auto [iterations, offset] = kawase::strengths()[strength - 1];
-	int lw = device.w / scale, lh = device.h / scale;
-	kawase::Image logical(lw, lh);
-	for (int y = 0; y < lh; y++)
-		for (int x = 0; x < lw; x++) {
-			double s = 0;
-			for (int j = 0; j < scale; j++)
-				for (int i = 0; i < scale; i++)
-					s += device.at(x * scale + i, y * scale + j);
-			logical.p[(size_t)y * lw + x] = s / (scale * scale);
-		}
-	std::vector<kawase::Image> levels{logical};
-	for (int i = 1; i <= iterations; i++)
-		levels.push_back(pass(levels.back(), (int)std::lround(lw / double(1 << i)), (int)std::lround(lh / double(1 << i)), offset, true));
-	kawase::Image cur = levels[iterations];
-	for (int i = iterations; i > 1; i--)
-		cur = pass(cur, levels[i - 1].w, levels[i - 1].h, offset, false);
-	return pass(cur, device.w, device.h, offset, false);
 }
 
 int main()
@@ -154,51 +115,89 @@ int main()
 		effect.state = NSVisualEffectStateActive;
 		[top.contentView addSubview:effect];
 		[back orderFrontRegardless];
-		pump(0.3);
+		pump(0.5);
 		// Screen coordinates for the capture have a top-left origin.
 		CGRect region = CGRectMake(NSMinX(stripFrame), NSMaxY(s) - NSMaxY(stripFrame), stripW, stripH);
-		kawase::Image background = capture(region);
+		std::vector<kawase::Image> background = capture(region);
 		[top orderFrontRegardless];
 		pump(0.3);
 		CALayer *backdrop = findBackdrop(effect.layer);
 		Class filterClass = NSClassFromString(@"CAFilter");
-		if (!backdrop || !filterClass) {
-			fprintf(stderr, "no CABackdropLayer or CAFilter\n");
+		SEL wrap = sel_registerName("valueWithCAColorMatrix:");
+		if (!backdrop || !filterClass || ![NSValue respondsToSelector:wrap]) {
+			fprintf(stderr, "no CABackdropLayer, CAFilter or CAColorMatrix\n");
 			return 1;
 		}
-		printf("max / rms difference from KWin, levels of 255, %g x %g pt strip at %dx\n", stripW, stripH, scale);
-		printf("%-32s %13s %13s %13s\n", "edge mode", "strength 5", "strength 10", "strength 15");
-		for (NSString *key in @[@"", @"inputNormalizeEdges", @"inputNormalizeEdgesTransparent", @"inputHardEdges"]) {
-			printf("%-32s", key.length ? key.UTF8String : "(none)");
-			for (int strength : {5, 10, 15}) {
-				id blur = ((id(*)(Class, SEL, NSString *))objc_msgSend)(filterClass, sel_registerName("filterWithType:"), @"gaussianBlur");
+		auto filter = [&](NSString *type) { return ((id(*)(Class, SEL, NSString *))objc_msgSend)(filterClass, sel_registerName("filterWithType:"), type); };
+		const kawase::ColorMatrix M = kawase::contrastMatrix();
+		const int strengths[] = {1, 5, 10, 15};
+		struct Row {
+			const char *label;
+			NSString *edge;
+			bool panel, contrast;
+		} rows[] = {
+		    {"gaussian, no edge key", @"", false, false},
+		    {"gaussian, inputNormalizeEdges", @"inputNormalizeEdges", false, false},
+		    {"gaussian, ...EdgesTransparent", @"inputNormalizeEdgesTransparent", false, false},
+		    {"gaussian, inputHardEdges", @"inputHardEdges", false, false},
+		    {"panel blur only", @"inputNormalizeEdges", true, false},
+		    {"panel (blur + contrast)", @"inputNormalizeEdges", true, true},
+		};
+		bool accepted = true;
+		printf("max / rms difference from KWin over R, G, B, levels of 255, %g x %g pt strip at %dx\n", stripW, stripH, scale);
+		printf("%-30s", "configuration");
+		for (int strength : strengths)
+			printf("  strength %2d", strength);
+		printf("\n");
+		for (const Row &row : rows) {
+			printf("%-30s", row.label);
+			for (int strength : strengths) {
+				id blur = filter(@"gaussianBlur");
+				if (row.panel)
+					[blur setValue:[NSString stringWithFormat:@"mak4-kawase-%d", strength] forKey:@"name"];
 				[blur setValue:@(blurSigma[strength]) forKey:@"inputRadius"];
-				if (key.length)
-					[blur setValue:@YES forKey:key];
-				int iterations = blurIterations[strength];
+				if (row.edge.length)
+					[blur setValue:@YES forKey:row.edge];
+				NSMutableArray *filters = [NSMutableArray arrayWithObject:blur];
+				if (row.contrast) {
+					id matrix = filter(@"colorMatrix");
+					[matrix setValue:((NSValue * (*)(Class, SEL, kawase::ColorMatrix)) objc_msgSend)(NSValue.class, wrap, M) forKey:@"inputColorMatrix"];
+					[filters addObject:matrix];
+				}
 				[CATransaction begin];
 				[CATransaction setDisableActions:YES];
-				backdrop.filters = @[blur];
+				backdrop.filters = filters;
 				[backdrop setValue:@0 forKey:@"marginWidth"];
-				[backdrop setValue:@(std::max(0.25, 1.0 / (1 << iterations))) forKey:@"scale"];
+				[backdrop setValue:@1 forKey:@"scale"];
 				for (CALayer *sibling in backdrop.superlayer.sublayers)
 					if (sibling != backdrop)
 						sibling.hidden = YES;
 				[CATransaction commit];
 				pump(1.0);
-				kawase::Image got = capture(region), want = kwin(background, scale, strength);
+				std::vector<kawase::Image> got = capture(region), want;
+				for (int k = 0; k < 3; k++)
+					want.push_back(kawase::kwin(background[k], scale, strength));
 				double worst = 0, squares = 0;
-				for (size_t i = 0; i < got.p.size(); i++) {
-					double d = std::fabs(got.p[i] - want.p[i]);
-					worst = std::max(worst, d);
-					squares += d * d;
-				}
-				printf(" %6.1f/%5.1f", worst, std::sqrt(squares / got.p.size()));
+				size_t n = got[0].p.size();
+				for (size_t i = 0; i < n; i++)
+					for (int k = 0; k < 3; k++) {
+						double v = want[k].p[i] / 255;
+						if (row.contrast)
+							v = M.m[k * 5] * want[0].p[i] / 255 + M.m[k * 5 + 1] * want[1].p[i] / 255 + M.m[k * 5 + 2] * want[2].p[i] / 255 + M.m[k * 5 + 3];
+						double d = std::fabs(got[k].p[i] - 255 * std::clamp(v, 0.0, 1.0));
+						worst = std::max(worst, d);
+						squares += d * d;
+					}
+				double rms = std::sqrt(squares / (3 * n));
+				if (row.panel && row.contrast)
+					accepted &= worst <= 3 && rms <= 1;
+				printf("  %5.1f/%5.2f", worst, rms);
 			}
 			printf("\n");
 		}
+		printf("the panel %s KWin (max <= 3, rms <= 1 at every strength)\n", accepted ? "matches" : "does not match");
 		[top close];
 		[back close];
+		return accepted ? 0 : 1;
 	}
-	return 0;
 }

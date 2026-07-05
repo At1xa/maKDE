@@ -110,10 +110,11 @@ inline bool ownsBackground(NSDictionary *config){
 // points (measured edge spread at 2x: radius 2/4/8/16 -> sigma 3.6/7.5/15.5/31.4 px). The noise pass adds at most
 // 4/255 before the contrast matrix scales it by 0.15, below one 8-bit step, so it is omitted.
 constexpr double blurSigma[16]={0,2.01,2.61,6.97,8.23,14.79,18.09,21.51,24.64,27.85,43.65,52.38,61.63,71.02,80.08,89.54};
-// Per strength, KWin's downsample iterations; the backdrop is captured at KWin's downsampled
-// resolution (floored at a quarter). KWin reads only the blur shape's bounding rect, with
-// clamp-to-edge textures (expandSize only enlarges repaints), so the backdrop has no margin.
-constexpr int blurIterations[16]={0,1,1,2,2,3,3,3,3,3,4,4,4,4,4,4};
+// The blur filter is named mak4-kawase-<strength>: WindowServer's Kawase hook
+// (server-kawase.mm), when on, runs KWin's own passes for it instead of the Gaussian. The
+// backdrop is captured at device resolution, as KWin's render target, which blur.cpp copies to
+// logical size itself. KWin reads only the blur shape's bounding rect, with clamp-to-edge
+// textures (expandSize only enlarges repaints), so the backdrop has no margin.
 // Background contrast (kwin backgroundcontrast, position 21) with Oxygen's plasmarc values
 // (contrast 0.3, intensity 0.5, saturation 1.9). ContrastEffect::colorMatrix() applied as
 // tex * M: contrast first, then saturation, then intensity.
@@ -147,7 +148,7 @@ inline bool kwinFilters(NSVisualEffectView *view,int strength,bool contrast){
     // Without inputNormalizeEdges, blur_surface fails on a layer shorter than 2.8 x radius,
     // which the 48 pt panel is from strength 6 up (make probe-backdrop-edge). It also comes
     // closest to KWin's clamp-to-edge (make probe-backdrop-kwin).
-    if(sigma){id blur=filter(@"gaussianBlur");[blur setValue:@(sigma) forKey:@"inputRadius"];[blur setValue:@YES forKey:@"inputNormalizeEdges"];[filters addObject:blur];}
+    if(sigma){id blur=filter(@"gaussianBlur");[blur setValue:[NSString stringWithFormat:@"mak4-kawase-%d",strength] forKey:@"name"];[blur setValue:@(sigma) forKey:@"inputRadius"];[blur setValue:@YES forKey:@"inputNormalizeEdges"];[filters addObject:blur];}
     SEL wrap=sel_registerName("valueWithCAColorMatrix:");
     if(contrast && [NSValue respondsToSelector:wrap]){
         id matrix=filter(@"colorMatrix");
@@ -156,9 +157,8 @@ inline bool kwinFilters(NSVisualEffectView *view,int strength,bool contrast){
     }
     [CATransaction begin];[CATransaction setDisableActions:YES];
     backdrop.filters=filters;
-    const int iterations=blurIterations[strength];
     if([backdrop respondsToSelector:sel_registerName("setMarginWidth:")])[backdrop setValue:@0 forKey:@"marginWidth"];
-    if([backdrop respondsToSelector:sel_registerName("setScale:")])[backdrop setValue:@(std::max(0.25,1.0/(1<<iterations))) forKey:@"scale"];
+    if([backdrop respondsToSelector:sel_registerName("setScale:")])[backdrop setValue:@1 forKey:@"scale"];
     for(CALayer *sibling in backdrop.superlayer.sublayers)if(sibling!=backdrop)sibling.hidden=YES; // AppKit's material tints
     [CATransaction commit];
     return true;

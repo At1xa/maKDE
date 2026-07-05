@@ -1,5 +1,5 @@
 // KWin 6.4.6 dual Kawase blur (plugins/blur shaders, initBlurStrengthValues) in double
-// precision, shared by kawase-sigma.cpp and backdrop-edge-probe.mm.
+// precision, and its pipeline in blur.cpp, shared by the blur probes.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -86,6 +86,67 @@ inline std::vector<std::pair<int, double>> strengths()
 	return table;
 }
 
+// One KWin pass into a w x h target; uv spans the source, halfpixel is the source's.
+inline Image pass(const Image &src, int w, int h, double offset, bool down)
+{
+	static const double taps[8][3] = {{-2, 0, 1}, {-1, 1, 2}, {0, 2, 1}, {1, 1, 2}, {2, 0, 1}, {1, -1, 2}, {0, -2, 1}, {-1, -1, 2}};
+	Image out(w, h);
+	double d = 0.5 * offset;
+	for (int y = 0; y < h; y++)
+		for (int x = 0; x < w; x++) {
+			double sx = (x + 0.5) * src.w / w, sy = (y + 0.5) * src.h / h, s = 0;
+			if (down)
+				s = (sample(src, sx, sy) * 4 + sample(src, sx - d, sy - d) + sample(src, sx + d, sy + d) +
+				    sample(src, sx + d, sy - d) + sample(src, sx - d, sy + d)) / 8;
+			else {
+				for (auto &t : taps)
+					s += sample(src, sx + t[0] * d, sy + t[1] * d) * t[2];
+				s /= 12;
+			}
+			out.p[(size_t)y * w + x] = s;
+		}
+	return out;
+}
+// blur.cpp on a device-pixel background at the given scale: a GL_LINEAR blit to logical
+// size, levels of qRound(size / 2^i), the last upsample at device size.
+inline Image kwin(const Image &device, int scale, int strength)
+{
+	auto [iterations, offset] = strengths()[strength - 1];
+	int lw = device.w / scale, lh = device.h / scale;
+	Image logical(lw, lh);
+	for (int y = 0; y < lh; y++)
+		for (int x = 0; x < lw; x++) {
+			double s = 0;
+			for (int j = 0; j < scale; j++)
+				for (int i = 0; i < scale; i++)
+					s += device.at(x * scale + i, y * scale + j);
+			logical.p[(size_t)y * lw + x] = s / (scale * scale);
+		}
+	std::vector<Image> levels{logical};
+	for (int i = 1; i <= iterations; i++)
+		levels.push_back(pass(levels.back(), (int)std::lround(lw / double(1 << i)), (int)std::lround(lh / double(1 << i)), offset, true));
+	Image cur = levels[iterations];
+	for (int i = iterations; i > 1; i--)
+		cur = pass(cur, levels[i - 1].w, levels[i - 1].h, offset, false);
+	return pass(cur, device.w, device.h, offset, false);
+}
+// backgroundcontrast (plugins/backgroundcontrast) with Oxygen's plasmarc values, as
+// panel-background.hpp: row-major 4x5, applied to sRGB-encoded values as tex * M.
+struct ColorMatrix {
+	float m[20];
+};
+inline ColorMatrix contrastMatrix(double contrast = 0.3, double intensity = 0.5, double saturation = 1.9)
+{
+	const double l[3] = {.2126, .7152, .0722}, t = (1 - contrast) / 2;
+	ColorMatrix out{};
+	for (int row = 0; row < 3; ++row) {
+		for (int col = 0; col < 3; ++col)
+			out.m[row * 5 + col] = float(intensity * contrast * ((1 - saturation) * l[col] + (row == col ? saturation : 0)));
+		out.m[row * 5 + 3] = float(intensity * t);
+	}
+	out.m[18] = 1;
+	return out;
+}
 // The horizontal profile of the blurred impulse (the blur of a vertical line),
 // normalized, with its centroid.
 struct Profile {

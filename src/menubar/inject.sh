@@ -9,7 +9,7 @@ set -euo pipefail
 [[ $# -eq 4 ]] || { echo 'usage: inject.sh COMMAND RUNTIME.dylib ASSET_DIR REPORT' >&2; exit 2; }
 cmd=$1 runtime=$2 assets=$3 report=$4
 injector="$(cd -- "$(dirname -- "$runtime")" && pwd)/mak4-inject"
-case "$cmd" in set|set-over|restore|verify|refresh|toggle|dump|titles-hide|titles-show|height-restore|outputs-retire|outputs-restore|outputs-status|outputs-trace|track-status) ;; *) [[ $cmd =~ ^height\ [0-9]{2,3}(\ [0-9]{1,10}){1,32}$ ]] || { echo "Unknown command: $cmd" >&2; exit 2; } ;; esac
+case "$cmd" in set|set-over|restore|verify|refresh|toggle|dump|titles-hide|titles-show|height-restore|outputs-retire|outputs-restore|outputs-status|outputs-trace|track-status|kawase-on|kawase-passive|kawase-off|kawase-status) ;; *) [[ $cmd =~ ^height\ [0-9]{2,3}(\ [0-9]{1,10}){1,32}$ ]] || { echo "Unknown command: $cmd" >&2; exit 2; } ;; esac
 safe='^/[A-Za-z0-9._/ -]+$'
 for p in "$runtime" "$assets" "$report"; do [[ $p =~ $safe && $p != *..* ]] || { echo "Unsafe path: $p" >&2; exit 2; }; done
 [[ -f "$runtime" && -f "$assets/pieces.tsv" ]] || { echo 'Runtime or Oxygen pieces missing.' >&2; exit 1; }
@@ -82,8 +82,8 @@ if [[ -f $heights ]]; then read -r pid held <"$heights" || true; [[ $pid == "$ws
 record() { # after a successful COMMAND
   case $1 in "height "*) printf "%s %s\n" "$ws" "$1" >"$heights" ;; height-restore) rm -f "$heights" ;; esac
 }
-# "height N" and outputs-* also need the current runtime: older images lack them.
-if [[ $cmd == set || $cmd == set-over || ( ( $cmd == toggle || $cmd == "height "* || $cmd == outputs-* || $cmd == track-* ) && $loaded != "$new" ) ]]; then
+# "height N", outputs-* and kawase-* also need the current runtime: older images lack them.
+if [[ $cmd == set || $cmd == set-over || ( ( $cmd == toggle || $cmd == "height "* || $cmd == outputs-* || $cmd == track-* || ( $cmd == kawase-* && $cmd != kawase-off ) ) && $loaded != "$new" ) ]]; then
   [[ $cmd == toggle ]] && cmd=set
   if ! diff -rq "$assets" "$DEST/oxygen" >/dev/null 2>&1; then
     rm -rf "$DEST/oxygen" && ditto "$assets" "$DEST/oxygen"
@@ -92,7 +92,7 @@ if [[ $cmd == set || $cmd == set-over || ( ( $cmd == toggle || $cmd == "height "
   # A rebuilt runtime is a new image; the old one gives the menu bar back first
   # (it may already be off, which is fine).
   if [[ -n $loaded && $loaded != "$new" ]]; then
-    run "$loaded" restore || true; run "$loaded" height-restore || true
+    run "$loaded" restore || true; run "$loaded" height-restore || true; run "$loaded" kawase-off || true
     if [[ -n $held && $cmd != "height "* ]] && run "$new" "$held"; then loaded=$new; fi
   fi
   status=0; run "$new" "$cmd" || status=$?
@@ -106,7 +106,7 @@ if [[ $cmd == set || $cmd == set-over || ( ( $cmd == toggle || $cmd == "height "
     [[ -e $old && ${old%.*} != "${new%.dylib}" ]] && rm -f "$old"
   done
   exit $status
-elif [[ -z $loaded && ( $cmd == restore || $cmd == height-restore || $cmd == outputs-restore ) ]]; then
+elif [[ -z $loaded && ( $cmd == restore || $cmd == height-restore || $cmd == outputs-restore || $cmd == kawase-off ) ]]; then
   echo "PASS: Apple's menu bar (the Oxygen runtime is not loaded)." >"$report"
 elif [[ -z $loaded ]]; then
   echo 'ERROR: the Oxygen menu bar runtime is not loaded in this WindowServer.' >"$report"

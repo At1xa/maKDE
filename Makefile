@@ -129,9 +129,13 @@ build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconca
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hpp src/menubar/server-height.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -o $@
+	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) $(DYLIB) $< build/server-kawase.o $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp
@@ -467,6 +471,13 @@ probe-kawase-metal:
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc -Iresearch/tools research/tools/kawase-metal-probe.mm -framework Metal -framework Foundation -framework QuartzCore -o research/local/kawase-metal/probe
 	research/local/kawase-metal/probe
 
+# The WindowServer Kawase hook (server-kawase.mm) in an own-process CARenderer, against KWin.
+.PHONY: probe-kawase-hook
+probe-kawase-hook: build/server-kawase.o
+	@mkdir -p research/local/kawase-hook
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iresearch/tools research/tools/kawase-hook-probe.mm build/server-kawase.o -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o research/local/kawase-hook/probe
+	research/local/kawase-hook/probe
+
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
 .PHONY: probe-backdrop-edge
 probe-backdrop-edge:
@@ -566,9 +577,9 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 
-build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/server-kawase.o src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/server-kawase.o $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.

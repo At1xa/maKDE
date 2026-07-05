@@ -75,6 +75,13 @@ Restoration reads WindowServer's current height into AppKit's named active and
 cached presentation-height fields before rebuilding native title windows, then
 refreshes the screen configuration. Hidden presentation state is preserved.
 
+The panel's backdrop names its gaussianBlur filter mak4-kawase-<strength>.
+src/menubar/server-kawase.mm, part of the WindowServer runtime, branches
+QuartzCore's GaussianBlurFilter::render and CA::OGL::Context::blur_surface to
+itself and, for that filter only, encodes KWin's dual Kawase passes on QuartzCore's
+command buffer in the sRGB encoding with the fused contrast matrix. Its numbers are
+in the KWIN BLUR section of [PANEL_CHECKLIST.md](../PANEL_CHECKLIST.md).
+
 icons.cpp owns replacement icon views and state observers. Native icon views are
 detached; opacity and native layout are not used as rendering gates. Owned views
 use KDE cells for hover and input and the admitted native module action bridge.

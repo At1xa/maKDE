@@ -188,10 +188,52 @@ FrameSvg pieces (`pieces.tsv`), so most work is in the exporters.
 
 ## KWIN BLUR
 
-KWin blurs behind a panel with dual Kawase (strength 1-15, default 15). mak4 asks
-WindowServer's backdrop for a Gaussian of the same width (`blurSigma`) with
-`inputNormalizeEdges`, inside the panel's one window per Space.
+KWin blurs behind a panel with dual Kawase (strength 1-15, default 15), then applies
+backgroundcontrast. mak4's panel names its backdrop's `gaussianBlur` filter
+`mak4-kawase-<strength>`, followed by the contrast `colorMatrix`, captured at device
+scale with no margin, inside the panel's one window per Space. `mak4 panel on` turns on
+WindowServer's Kawase hook (`mak4 menubar kawase-on`, `src/menubar/server-kawase.mm`),
+which renders that filter with KWin's passes; without the hook WindowServer draws a
+Gaussian of the same width (`blurSigma`, `inputNormalizeEdges`). `mak4 panel off` runs
+`kawase-off`, and `kawase-status` reports whether QuartzCore's entry points hold their
+original instructions.
 
+- The hook admits QuartzCore 5b8ceda1-6957-3595-9775-333dde684699 and the first four
+  instructions of `GaussianBlurFilter::render`, `CA::OGL::Context::blur_surface`,
+  `Context::array_flush`, `MetalContext::stop_encoders` and
+  `KeyValueArray::get_float_key`. Both entry points branch to the runtime through a
+  private copy of their code page. `render` marks its surface when the filter's name
+  carries the prefix; `blur_surface` takes only that surface. It encodes KWin's copy,
+  downsample and upsample passes on QuartzCore's command buffer, in place on the
+  source region, and lets QuartzCore compose the result with radius 0. Every other
+  blur keeps QuartzCore's Gaussian: in the live session the passive hook counted only
+  `mak4-kawase-15` among the filters it saw.
+- `textures[0]` is the region at logical size (`BlurParams` radius / `inputRadius`
+  gives the texels per point), each level `qRound(size / 2^i)`, the last upsample at
+  device size, as in `blur.cpp`. KWin blends in its output's colour description, sRGB
+  on a display without a profile, so the passes run on the sRGB encoding of
+  WindowServer's display-space surface (Context+0x98): the copy converts each texel
+  before averaging, the last pass applies the fused contrast matrix
+  (`BlurParams`+0x10), clamps and converts back. A display space without sRGB's
+  transfer function is blurred in its own encoding.
+- `make probe-kawase-hook` runs the same compiled hook in an own-process
+  `CARenderer`: off, passive and on with unmarked filters, and after removal, the
+  output equals QuartzCore's (max 0). Marked filters match KWin's pipeline to max 1,
+  rms 0.25-0.56 at strengths 1, 5, 10 and 15 at 1x and 2x. On a Display P3 target
+  they stay within the colour round trip alone (max 5, rms 0.6 on saturated colours).
+  The rows with the contrast matrix reach max 2, rms 0.3.
+- `make probe-backdrop-kwin` blurs a coloured, structured background through a
+  48 pt strip inside a larger window. It compares R, G and B with KWin's blur (and
+  contrast) of the same pixels, as max/rms levels of 255 at strengths
+  1/5/10/15. With the hook on, the panel's configuration measures 1.9/0.46,
+  2.0/0.46, 1.5/0.43 and 1.2/0.45. The same blur without contrast measures 7.8/0.69,
+  4.7/0.60, 2.2/0.54 and 2.2/0.58: saturated colours near black lose precision in
+  Core Animation's sRGB-to-display matching and the 10-bit surface. QuartzCore's
+  Gaussian with `inputNormalizeEdges` measures 33/3.6, 46/7.9, 30/8.4 and 34/8.8.
+- The hook's passes take 0.66-1.07 ms of GPU time per blur on the 2848 x 96 px panel
+  at strength 15, as session means (1.3 ms in the first seconds after start). This is
+  from the first pass's start to the last pass's end, which can include other GPU
+  work (M2, stage-boundary timestamps, `kawase-status`).
 - `make kawase-sigma`: at equal width, KWin's blur and an ideal Gaussian differ by
   at most 5-7 levels of 255 across a black-to-white edge for strengths 3-15 (5.8 at
   15) and 11-12 at strengths 1-2.
@@ -200,34 +242,25 @@ WindowServer's backdrop for a Gaussian of the same width (`blurSigma`) with
 - `CA::OGL::Context::blur_surface` grows the destination by `ceil(2.8 x radius)`
   per side and intersects it with the source surface; the backdrop's source is its
   capture, clipped to the window. Without `inputNormalizeEdges` (or
-  `inputNormalizeEdgesTransparent`) the blur of a layer shorter than 2.8 x radius
+  `inputNormalizeEdgesTransparent`) the Gaussian of a layer shorter than 2.8 x radius
   fails outright, in WindowServer and in an own-process `CARenderer` alike; on the
   48 pt panel that is strength 6 and up. `inputHardEdges` only reduces the error.
-- `make probe-backdrop-edge` measures the live backdrop configured as the panel's,
-  through a 48 pt strip: strengths 3, 5, 10 and 15 measure sigma 7.0, 14.0, 44.5
-  and 91.5 for 6.97, 14.79, 43.65 and 89.54, within 6.4 levels of KWin from
-  strength 10.
+- `make probe-backdrop-edge` measures the live Gaussian backdrop through a 48 pt
+  strip: strengths 3, 5, 10 and 15 measure sigma 7.0, 14.0, 44.5 and 91.5 for 6.97,
+  14.79, 43.65 and 89.54, within 6.4 levels of KWin from strength 10.
 - KWin's `blur.cpp` reads only the blur shape's bounding rect: the screen under it
   is copied at logical size into clamp-to-edge textures, downsampled and upsampled,
   the last pass at device size. `expandSize` only enlarges repaints and shrinks
   opaque regions; nothing outside the rect is sampled. The backdrop likewise reads
   only its layer's bounds (the panel rect), whatever its `marginWidth`, so mak4
   sets no margin.
-- `make probe-backdrop-kwin` blurs a structured background through a 48 pt strip
-  inside a larger window and compares it with that KWin model of the same pixels
-  (max/rms, levels of 255, strengths 5/10/15): `inputNormalizeEdges` 11/4.0,
-  22/5.8, 26/8.1; `inputNormalizeEdgesTransparent` 11/3.9, 22/5.8, 28/8.4;
-  `inputHardEdges` 45/10, 74/29, 68/33; no key 45/12, 85/38, 102/54. The error
-  depends on where the strip's ends fall on the bands (a hard edge at an end gives
-  the larger values): normalizing averages what clamp-to-edge repeats. Capture
-  scale 1, 0.5 or the panel's changes these by about one level.
 - KWin's backgroundcontrast (chain position 21, after the blur) multiplies the
   sRGB-encoded blurred pixels as `tex * (contrast * saturation * intensity)`, the
   translation weighted by alpha; `contrastMatrix` is the same matrix. With the effect
   active Plasma uses `translucent/` SVGs; Oxygen's is a link to the 70%-body
-  `widgets/panel-background.svg` that mak4 renders. `make probe-backdrop-contrast`:
-  the backdrop applies the matrix on sRGB as KWin does (rms 0.7-3.5 per channel at
-  strengths 5 and 15; 59-63 if it were linear light, 57-89 without it).
+  `widgets/panel-background.svg` that mak4 renders. `make probe-backdrop-contrast`
+  measures QuartzCore's Gaussian with the matrix in display space (rms 0.7-3.5 per
+  channel at strengths 5 and 15; 59-63 if it were linear light, 57-89 without it).
 - `make probe-panel-kwin` compares the live top panel with KWin's blur and contrast
   of the pixels below the panel window, under mak4's Oxygen frame (black at its SVG
   opacities; the SVG has no colour-scheme classes). Away from text and icons the
@@ -251,10 +284,9 @@ WindowServer's backdrop for a Gaussian of the same width (`blurSigma`) with
 
 1. [ ] **Visual check.** Confirm on the installed panel that the blur at strength 15
    matches KWin's look, including the panel's top and bottom edges.
-2. [ ] **KWin's blur in WindowServer.** Only if the Gaussian's edge difference is
-   visible: replace the backdrop's `downsample_blur`/`narrow_blur` passes with dual
-   Kawase, developed against the same CA::OGL path in an own-process renderer
-   first, then admitted and installed in WindowServer with exact restoration.
+2. [x] **KWin's blur in WindowServer.** The Kawase hook renders the panel's backdrop
+   with KWin's passes, colour encoding and contrast, and restores QuartzCore's
+   instructions when off.
 
 ## SCOPE AND CONSTRAINTS
 

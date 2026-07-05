@@ -64,10 +64,11 @@ struct Override {int original=0,applied=0;};
 inline std::map<CGDirectDisplayID,Override> displays;
 inline int target=0;
 
-inline bool admittedImage(const void *symbol){
+constexpr uint8_t skylight[16]={0x99,0x5b,0xcb,0xdd,0x56,0x56,0x3d,0x16,0xbf,0xa1,0x0a,0xb3,0x57,0xc2,0xa1,0x3e};
+// Whether the image holding symbol has the expected LC_UUID.
+inline bool admittedImage(const void *symbol,const uint8_t (&expected)[16]=skylight){
  Dl_info info{};if(!symbol||!dladdr(symbol,&info))return false;
  auto header=static_cast<const mach_header_64 *>(info.dli_fbase);if(!header||header->magic!=MH_MAGIC_64)return false;
- const uint8_t expected[]={0x99,0x5b,0xcb,0xdd,0x56,0x56,0x3d,0x16,0xbf,0xa1,0x0a,0xb3,0x57,0xc2,0xa1,0x3e};
  auto cursor=reinterpret_cast<const char *>(header+1),end=cursor+header->sizeofcmds;
  for(uint32_t i=0;i<header->ncmds&&cursor+sizeof(load_command)<=end;++i){
   auto command=reinterpret_cast<const load_command *>(cursor);

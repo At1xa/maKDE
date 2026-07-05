@@ -68,6 +68,12 @@ Finder.
 Apply or restore the Oxygen background in Apple's menu bar.
 Requests administrator access when needed.
 .TP
+.B mak4 menubar kawase-on|kawase-passive|kawase-off|kawase-status
+Render the replacement panel's backdrop blur in WindowServer with KWin's dual
+Kawase passes, count the panel's blurs without changing them, restore
+QuartzCore's own blur code, or report the state, blur counts and GPU time.
+mak4 panel on and off run kawase-on and kawase-off.
+.TP
 .B mak4 menubar-icons on|off|status [ICON...]
 Apply or restore individual status icons. ICON is sound, wifi, bluetooth,
 battery, nowplaying, controlcenter or keyboard. For example:

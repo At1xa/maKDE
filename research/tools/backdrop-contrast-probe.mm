@@ -82,64 +82,6 @@ static std::vector<kawase::Image> capture(CGRect region)
 	return out;
 }
 
-static kawase::Image pass(const kawase::Image &src, int w, int h, double offset, bool down)
-{
-	static const double taps[8][3] = {{-2, 0, 1}, {-1, 1, 2}, {0, 2, 1}, {1, 1, 2}, {2, 0, 1}, {1, -1, 2}, {0, -2, 1}, {-1, -1, 2}};
-	kawase::Image out(w, h);
-	double d = 0.5 * offset;
-	for (int y = 0; y < h; y++)
-		for (int x = 0; x < w; x++) {
-			double sx = (x + 0.5) * src.w / w, sy = (y + 0.5) * src.h / h, s = 0;
-			if (down)
-				s = (kawase::sample(src, sx, sy) * 4 + kawase::sample(src, sx - d, sy - d) + kawase::sample(src, sx + d, sy + d) +
-				    kawase::sample(src, sx + d, sy - d) + kawase::sample(src, sx - d, sy + d)) / 8;
-			else {
-				for (auto &t : taps)
-					s += kawase::sample(src, sx + t[0] * d, sy + t[1] * d) * t[2];
-				s /= 12;
-			}
-			out.p[(size_t)y * w + x] = s;
-		}
-	return out;
-}
-
-static kawase::Image kwin(const kawase::Image &device, int scale, int strength)
-{
-	auto [iterations, offset] = kawase::strengths()[strength - 1];
-	int lw = device.w / scale, lh = device.h / scale;
-	kawase::Image logical(lw, lh);
-	for (int y = 0; y < lh; y++)
-		for (int x = 0; x < lw; x++) {
-			double s = 0;
-			for (int j = 0; j < scale; j++)
-				for (int i = 0; i < scale; i++)
-					s += device.at(x * scale + i, y * scale + j);
-			logical.p[(size_t)y * lw + x] = s / (scale * scale);
-		}
-	std::vector<kawase::Image> levels{logical};
-	for (int i = 1; i <= iterations; i++)
-		levels.push_back(pass(levels.back(), (int)std::lround(lw / double(1 << i)), (int)std::lround(lh / double(1 << i)), offset, true));
-	kawase::Image cur = levels[iterations];
-	for (int i = iterations; i > 1; i--)
-		cur = pass(cur, levels[i - 1].w, levels[i - 1].h, offset, false);
-	return pass(cur, device.w, device.h, offset, false);
-}
-
-// panel-background.hpp contrastMatrix with Oxygen's plasmarc values, row-major 4x5.
-struct ColorMatrix {float m[20];};
-static ColorMatrix contrastMatrix(double contrast = 0.3, double intensity = 0.5, double saturation = 1.9)
-{
-	const double l[3] = {.2126, .7152, .0722}, t = (1 - contrast) / 2;
-	ColorMatrix out{};
-	for (int row = 0; row < 3; ++row) {
-		for (int col = 0; col < 3; ++col)
-			out.m[row * 5 + col] = float(intensity * contrast * ((1 - saturation) * l[col] + (row == col ? saturation : 0)));
-		out.m[row * 5 + 3] = float(intensity * t);
-	}
-	out.m[18] = 1;
-	return out;
-}
-
 static double toLinear(double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); }
 static double toSRGB(double v) { v = std::clamp(v, 0.0, 1.0); return v <= 0.0031308 ? v * 12.92 : 1.055 * std::pow(v, 1 / 2.4) - 0.055; }
 
@@ -177,13 +119,13 @@ int main()
 			return 1;
 		}
 		auto filter = [&](NSString *type) { return ((id(*)(Class, SEL, NSString *))objc_msgSend)(filterClass, sel_registerName("filterWithType:"), type); };
-		const ColorMatrix M = contrastMatrix();
+		const kawase::ColorMatrix M = kawase::contrastMatrix();
 		printf("max / rms difference, levels of 255, R G B, %g x %g pt strip at %dx\n", stripW, stripH, scale);
 		for (int strength : {5, 15}) {
 			id blur = filter(@"gaussianBlur"), matrix = filter(@"colorMatrix");
 			[blur setValue:@(blurSigma[strength]) forKey:@"inputRadius"];
 			[blur setValue:@YES forKey:@"inputNormalizeEdges"];
-			[matrix setValue:((NSValue *(*)(Class, SEL, ColorMatrix))objc_msgSend)(NSValue.class, wrap, M) forKey:@"inputColorMatrix"];
+			[matrix setValue:((NSValue *(*)(Class, SEL, kawase::ColorMatrix))objc_msgSend)(NSValue.class, wrap, M) forKey:@"inputColorMatrix"];
 			int iterations = blurIterations[strength];
 			[CATransaction begin];
 			[CATransaction setDisableActions:YES];
@@ -197,7 +139,7 @@ int main()
 			pump(1.0);
 			std::vector<kawase::Image> got = capture(region), blurred;
 			for (int k = 0; k < 3; k++)
-				blurred.push_back(kwin(background[k], scale, strength));
+				blurred.push_back(kawase::kwin(background[k], scale, strength));
 			const char *names[3] = {"KWin (matrix on sRGB)", "matrix in linear light", "no matrix"};
 			for (int model = 0; model < 3; model++) {
 				double worst[3] = {}, squares[3] = {};
