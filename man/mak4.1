@@ -69,10 +69,11 @@ Finder.
 Apply or restore the Oxygen background in Apple's menu bar.
 Requests administrator access when needed.
 .TP
-.B mak4 menubar kawase-on|kawase-passive|kawase-off|kawase-status
+.B mak4 menubar kawase-on|kawase-passive|kawase-off|kawase-status|kawase-trace
 Render the replacement panel's backdrop blur in WindowServer with KWin's dual
 Kawase passes, count the panel's blurs without changing them, restore
-QuartzCore's own blur code, or report the state, blur counts and GPU time.
+QuartzCore's own blur code, report the state, blur counts and GPU time, or list
+the last 128 blurred backdrops with their rects, scale and result.
 mak4 panel on and off run kawase-on and kawase-off.
 .TP
 .B mak4 menubar outputs-retire|outputs-restore|outputs-status|outputs-trace

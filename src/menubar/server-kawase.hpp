@@ -14,4 +14,6 @@ struct Settings {int strength=15,saturation=150,noise=5;};
 void install(Patch patch,Mode mode,Settings settings,std::ostream &out);
 void remove(Patch patch,std::ostream &out);
 void report(std::ostream &out);
+// The last marked backdrops: rects, scales and whether KWin's passes ran.
+void trace(std::ostream &out);
 }

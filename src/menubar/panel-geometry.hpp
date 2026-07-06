@@ -37,6 +37,7 @@ struct FloatingAnimation {
   bool active(double now) const { return from!=target && now<started+duration; }
 };
 constexpr int smallSpacing = 4;    // Kirigami.Units.smallSpacing
+constexpr int largeSpacing = 8;    // Kirigami.Units.largeSpacing
 constexpr int smallMediumIcon = 22; // Kirigami.Units.iconSizes.smallMedium
 struct Geometry {
   Rect window;      // the panel window, floating gaps included

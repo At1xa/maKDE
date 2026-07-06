@@ -684,10 +684,13 @@ struct {
     bool added=false;     // an added method cannot be removed; ours then stays and forwards
     bool hooked=false;    // our wrapper is in the class's chain
 } moduleHook;
-NSPoint boundModule(NSWindow *window,NSPoint point){
+const char replacedKey=0; // a module placed again once its content is laid out
+NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
     // Switching items re-places the open module before the new one; the press
-    // belongs to the new window. A hidden window reopened by a press is new again.
-    MAK4_STATUS_ENTRY *known=pressedEntry && !window.visible?nil:[modules objectForKey:window];
+    // belongs to the new window. Control Center creates a window per module, so only a
+    // window placed for the first time takes the press; the old one, hidden while it is
+    // dismissed, keeps its item.
+    MAK4_STATUS_ENTRY *known=pressedEntry && fresh?nil:[modules objectForKey:window];
     MAK4_STATUS_ENTRY *remote=known ?: pressedEntry;
     // Runs inside Control Center's module switch: no host round trip when the press set the frame.
     if(panelMode && remote && NSIsEmptyRect(remote->panelSlot))setSlot(remote,remoteSurface::placement(getpid(),remote->host.windowNumber));
@@ -714,6 +717,31 @@ NSPoint boundModule(NSWindow *window,NSPoint point){
     NSRect source=panelMode?entry->panelSlot:[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
     [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
     NSRect screen=(host.screen ?: NSScreen.mainScreen).frame;
+    // KDE places an applet popup against the panel's visible body (PopupPlasmaWindow::updatePosition,
+    // libplasma 6.4.6), BottomEdge for a top panel, with margin Kirigami.Units.largeSpacing while
+    // the panel prefers floating applets (floating and not covered, Panel.qml), else 0. Control
+    // Center's module window is transparent around its material; its visible top is the top of
+    // the content views that do not fill the window (1 pt for a module, 6 pt for Control Center).
+    if(panelMode && NSMidY(entry->panelSlot)>NSMidY(screen)){
+        CGFloat inset=-1;
+        for(NSView *view in window.contentView.subviews){
+            if(NSEqualRects(view.frame,window.contentView.bounds) || NSIsEmptyRect(view.frame))continue;
+            CGFloat top=window.contentView.isFlipped?NSMinY(view.frame):NSHeight(window.contentView.bounds)-NSMaxY(view.frame);
+            if(top>=0)inset=inset<0?top:std::min(inset,top); // views still above the window are mid-layout
+        }
+        bool floating=NSMaxY(entry->panelSlot)<NSMaxY(screen)-.5;
+        CGFloat before=point.y;
+        point.y=NSMinY(entry->panelSlot)-(floating?kdePanel::largeSpacing:0)+std::max<CGFloat>(inset,0);
+        traceStatusEvent([NSString stringWithFormat:@"kde/inset%g/floating%d/%g->%g",inset,floating,before,point.y]);
+        // SwiftUI lays the content out after the first placement; place once more then.
+        if(inset<0 && !objc_getAssociatedObject(window,&replacedKey)){
+            objc_setAssociatedObject(window,&replacedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            __weak NSWindow *later=window;
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(NSWindow *module=later;module.visible)[module setFrameTopLeftPoint:NSMakePoint(NSMinX(module.frame),NSMaxY(module.frame))];
+            });
+        }
+    }
     CGFloat height=NSHeight(window.frame),width=NSWidth(window.frame);
     NSPoint requested=point;
     // Native module frames include shadows: the combined panel normally overhangs
@@ -734,8 +762,9 @@ void moduleSetTopLeft(NSWindow *self,SEL selector,NSPoint point){
     traceStatusEvent([NSString stringWithFormat:@"place/w%ld/t%.3f/press%lu",(long)self.windowNumber,
         NSProcessInfo.processInfo.systemUptime,hostPresses]);
     // The first placement after a press is that item's module, wherever it is placed.
-    if(installed && modules && pressedEntry && ![modules objectForKey:self])[modules setObject:pressedEntry forKey:self];
-    if(installed && modules)point=boundModule(self,point);
+    bool fresh=installed && modules && ![modules objectForKey:self];
+    if(fresh && pressedEntry)[modules setObject:pressedEntry forKey:self];
+    if(installed && modules)point=boundModule(self,point,fresh);
     ((void(*)(id,SEL,NSPoint))next)(self,selector,point);
 }
 // Global monitors see only other processes' events. Natively a press on an owner's status

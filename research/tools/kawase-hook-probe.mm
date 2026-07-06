@@ -39,6 +39,8 @@ struct Scene {
 	double captureScale = 1;
 	CGColorSpaceRef target = nullptr;
 	int frames = 3;
+	bool partial = false, mover = false; // see the mover below
+	double radius = 30; // Apple's inputRadius, which also dilates the damage QuartzCore recaptures
 };
 
 // The pattern at the given scale under a backdrop with a gaussianBlur (and optionally an
@@ -70,11 +72,20 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 		content.filters = @[blur];
 	}
 	[box addSublayer:content];
+	// A small layer under the backdrop, inside the redrawn strip: at its final place from the
+	// start (mover), or moved there after the first frame as a dragged window is (partial).
+	CALayer *mover = nil;
+	if (s.mover || s.partial) {
+		mover = [CALayer layer];
+		mover.backgroundColor = CGColorGetConstantColor(kCGColorWhite);
+		mover.frame = CGRectMake(s.partial ? 97 : 103, 40, 4, 4);
+		[box addSublayer:mover];
+	}
 	if (s.backdrop) {
 		CALayer *b = [NSClassFromString(@"CABackdropLayer") layer];
 		b.frame = CGRectMake(BX / s.scale, BY / s.scale, BW / s.scale, BH / s.scale);
 		id blur = filter(@"gaussianBlur");
-		[blur setValue:@30 forKey:@"inputRadius"];
+		[blur setValue:@(s.radius) forKey:@"inputRadius"];
 		NSMutableArray *filters = [NSMutableArray arrayWithObject:blur];
 		if (s.appleMatrix) {
 			id matrix = filter(@"colorMatrix");
@@ -94,8 +105,15 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 	r.bounds = root.frame;
 	[CATransaction flush];
 	for (int f = 0; f < s.frames; f++) {
+		if (s.partial && f == 1) {
+			[CATransaction begin];
+			[CATransaction setDisableActions:YES];
+			mover.frame = CGRectMake(103, 40, 4, 4);
+			[CATransaction commit];
+			[CATransaction flush];
+		}
 		[r beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
-		[r addUpdateRect:r.bounds];
+		[r addUpdateRect:s.partial && f ? CGRectMake(BX + BW / 3, 0, 24, H) : r.bounds];
 		[r render];
 		[r endFrame];
 	}
@@ -210,6 +228,16 @@ int main()
 		Scene apple = scene2;
 		apple.appleMatrix = true;
 		ok &= compare("2x Apple matrix dropped, Saturation 150", render(img, apple), model(under2, 2, 15, 1.5), 1);
+		// QuartzCore keeps a backdrop's capture and recaptures only the damaged part, as when a
+		// window moves under a blur: a partial redraw must equal the full one, up to the blur
+		// reaching past the damage QuartzCore dilates by Apple's radius (2 here).
+		Scene partial = scene2;
+		partial.partial = true;
+		partial.radius = 2;
+		Scene full = scene2;
+		full.radius = 2;
+		full.mover = true;
+		ok &= compare("2x partial redraws vs full redraw", render(img, partial), render(img, full), 1);
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);

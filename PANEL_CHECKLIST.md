@@ -49,7 +49,7 @@ system data/action services may remain in use without retaining Apple's bar.
 |---|---|---|
 | AppKit application title windows | Producer retirement is active in all six loaded app runtimes; each reports zero native title windows; unsupported admission is rejected before applying replacement | Cover app launch/relaunch, menu/display changes and owners unavailable to injection |
 | AppKit menu publication and presentation | Menu models/tracking are reused; native presentation/reveal objects and publication machinery remain | Separate menu data/actions from native bar publication and presentation; prove remaining publication cannot recreate Apple outputs |
-| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain in normal operation; mak4 owns separate composed output windows. `mak4 menubar outputs-retire` gates creation into the native null-output branch and rebuilds every menu Space; `panel on` and `panel off` retire and restore it every time. Live, its companion placement reveals fullscreen title bars under the panel on real pointer-at-top (`outputs-trace`); status windows still break | Give the overview fade and the status lifecycle an output-independent contract |
+| WindowServer menu-bar outputs | Seven native `Menubar` outputs remain in normal operation; mak4 owns separate composed output windows. `mak4 menubar outputs-retire` gates creation into the native null-output branch and rebuilds every menu Space; `panel on` and `panel off` retire and restore it every time. Live, its companion placement reveals fullscreen title bars under the panel on real pointer-at-top (`outputs-trace`); WindowServer answers menu-bar visibility from the reveal, so status-item popups open (`server-visibility.hpp`) | Give the overview fade and the status lifecycle an output-independent contract |
 | WindowServer height / work area | Native display metric is published; app runtimes also adjust `NSScreen.visibleFrame` | Verify height, window placement, drag limits, titlebar clearance and notifications without any native bar output; remove redundant client adjustments only after proof |
 | AppKit system-status registration / cloning | Nine original system slots remain; tray content is hosted separately. Without native outputs WindowServer clips these windows to 0×0 and popups/actions stop | Replace registration, ordering, visibility, replication and recreation with a mak4 compatibility lifecycle; retire original windows and clones |
 | ControlCenter | Seven hosted entries, including an inert clock entry; replacement clock is drawn by the host | Retire native bar/clock producers while retaining required system state/actions and popup behavior |
@@ -209,8 +209,13 @@ original instructions.
   `KeyValueArray::get_float_key`. Both entry points branch to the runtime through a
   private copy of their code page. `render` marks its surface when the filter's name
   carries the prefix; `blur_surface` takes only that surface. It encodes KWin's copy,
-  downsample, upsample and onscreen passes on QuartzCore's command buffer, in place on
-  the source region, and lets QuartzCore compose the result with radius 0. Every other
+  downsample, upsample and onscreen passes on QuartzCore's command buffer into a copy
+  of the source and lets QuartzCore compose that copy with radius 0; `blur_surface` is
+  wrapped, so the capture gets its texture back when it returns. QuartzCore keeps a
+  backdrop's capture across frames and recaptures only damage dilated by Apple's
+  radius, so the capture itself is never written. A region too small for the last
+  level (`qRound(size / 2^i)` empty) stays unblurred, as KWin's allocation failure
+  leaves it. `kawase-trace` lists each backdrop's rects, scale and result. Every other
   blur keeps QuartzCore's Gaussian: in the live session the passive hook counted only
   the panel's filter among those it saw.
 - `textures[0]` is the region at logical size (`BlurParams` radius / `inputRadius`
@@ -231,7 +236,8 @@ original instructions.
   to max 1, rms 0.25-0.56 at strengths 1, 5, 10 and 15 at 1x and 2x. On a Display P3
   target they stay within the colour round trip alone (max 5, rms 0.6 on saturated
   colours): Core Animation matches image contents into the target space at 8 bits.
-  Noise 5 adds 0-4 levels, mean 1.97.
+  Noise 5 adds 0-4 levels, mean 1.97. Moving a layer under the backdrop inside a
+  partial redraw matches a full redraw to max 1; writing into the capture differed by 7.
 - `make probe-backdrop-kwin` blurs a coloured, structured background (an sRGB window)
   through a 48 pt strip inside a larger window. KWin's blur and saturation (NoiseStrength
   0) run on the sRGB encoding of the captured background, and the result, converted to
@@ -300,6 +306,12 @@ original instructions.
 2. [x] **KWin's blur in WindowServer.** The Kawase hook renders the panel's backdrop
    with KWin 6.8's passes, colour encoding, saturation and noise, and restores
    QuartzCore's instructions when off.
+3. [ ] **Mission Control blur.** Mission Control visibly blurs with Apple's blur, not
+   KWin's, while the hook is on. `kawase-trace` lists only backdrops that reach
+   `blur_surface` marked by `GaussianBlurFilter::render` after `emit_filter`'s backdrop
+   callers; Mission Control's blur takes another path (unidentified: a content blur,
+   another filter type or another caller). Identify that producer and how KDE's
+   overview blurs its background before replacing it.
 
 ## SCOPE AND CONSTRAINTS
 

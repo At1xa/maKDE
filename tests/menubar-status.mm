@@ -263,7 +263,8 @@ int main(int argc,char **argv){@autoreleasepool{
         NSRect composed=remoteSurface::placement(getpid(),host.windowNumber);
         require(view.module.visible,"hosted tray popup did not open");
         if(NSIsEmptyRect(composed))
-            require(fabs(NSMaxY(view.module.frame)-(NSMinY(slot)-1))<.01,"tray layout replaced the popup's composed screen anchor");
+            // KDE: largeSpacing (8) below the floating panel's body; this module has no inset.
+            require(fabs(NSMaxY(view.module.frame)-(NSMinY(slot)-8))<.01,"tray popup is not largeSpacing below the panel body");
         else require(NSMinY(view.module.frame)>=NSMinY(screen) && NSMaxY(view.module.frame)<=NSMaxY(screen),"live host placed the tray popup outside the display");
         // Switching to another module item while this one's module is open.
         [view.module orderFrontRegardless];
@@ -282,7 +283,7 @@ int main(int argc,char **argv){@autoreleasepool{
         call("remote-event",switchPress.UTF8String);
         pumpUntil(^{return other.clicks>0;});
         if(NSIsEmptyRect(remoteSurface::placement(getpid(),other.window.windowNumber)))
-            require(fabs(NSMaxY(other.module.frame)-(NSMinY(otherSlot)-1))<.01,"switching tray items left the new module at its source window");
+            require(fabs(NSMaxY(other.module.frame)-(NSMinY(otherSlot)-8))<.01,"switching tray items left the new module away from the panel body");
         else require(NSMinY(other.module.frame)>=NSMinY(screen) && NSMaxY(other.module.frame)<=NSMaxY(screen),"switching tray items placed the module outside the display");
         [other.module orderOut:nil];
         [NSStatusBar.systemStatusBar removeStatusItem:otherItem];

@@ -281,10 +281,17 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
   [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_moves.watched(),_snapshots];
   NSUInteger trayLayers=0,menuLayers=0;
+  NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
-   if([child.identifier hasPrefix:@"tray/"])++trayLayers;else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
+   if([child.identifier hasPrefix:@"tray/"]){
+    ++trayLayers;
+    // Screen rect, top-left origin as CGWindowList and click tools use it.
+    NSRect frame=[window convertRectToScreen:[child convertRect:child.bounds toView:nil]];
+    CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
+    [trays appendFormat:@" %@={%g,%g %gx%g}",child.identifier,NSMinX(frame),top-NSMaxY(frame),NSWidth(frame),NSHeight(frame)];
+   }else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
   }
-  [report appendFormat:@"    trayLayers=%lu menuLayers=%lu\n",(unsigned long)trayLayers,(unsigned long)menuLayers];
+  [report appendFormat:@"    trayLayers=%lu menuLayers=%lu%@\n",(unsigned long)trayLayers,(unsigned long)menuLayers,trays];
   // Live task geometry (points, view coordinates) for checking against KDE's rules.
   MAK4PanelPreview *view=[self viewIn:window];
   [report appendFormat:@"    tasks=%@ menuStart=%g statusWidth=%g trayRight=%g",NSStringFromRect(view.tasksFrame),view.menuStart,[self statusTotal],NSMinX(window.frame)+view.trayRight];

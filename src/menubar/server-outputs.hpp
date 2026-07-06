@@ -22,7 +22,7 @@
 // (0x185cff7ec): rebuild_menu_bars_passing_test(0, test) (0x185cf6614) walks
 // PKGForEachManagedMenuSpace (0x185df9bf4), skips collapsing Spaces (+0x2b) and
 // flushes the window list.
-#include "server-companions.hpp"
+#include "server-visibility.hpp"
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -82,17 +82,19 @@ inline void rebuild(){
  passing(0,^bool(void *){return true;});
 }
 inline void report(std::ostream &out){
- out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows)":"Apple")<<".\n";
+ out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows)":"Apple")
+  <<"; visibility answered by "<<(serverVisibility::installed()?"mak4 ("+std::to_string(serverVisibility::answers)+" answers, "+std::to_string(serverVisibility::visible)+" visible)":"Apple")<<".\n";
 }
-// Companion placement is installed before any Space loses its output and removed
+// Companion placement and the visibility answer are installed before any Space loses its
+// output and removed
 // after every output is back.
 inline void retire(std::ostream &out){
- serverCompanions::install(patch);write(retired);rebuild();
- if(unsigned left=outputs()){write(sessionByte);rebuild();serverCompanions::remove(patch);throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
+ serverCompanions::install(patch);serverVisibility::install(patch);write(retired);rebuild();
+ if(unsigned left=outputs()){write(sessionByte);rebuild();serverVisibility::remove(patch);serverCompanions::remove(patch);throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
  report(out);
 }
 // Without the gate the outputs are already Apple's; a rebuild would only recreate them.
-inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}serverCompanions::remove(patch);report(out);}
+inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}serverVisibility::remove(patch);serverCompanions::remove(patch);report(out);}
 // Per-placement companion trace since install: inputs and each window's move.
 inline void trace(std::ostream &out){
  report(out);

@@ -43,7 +43,8 @@ lifetime and module ownership are preserved; unsupported images are rejected.
 | 0x10034f220 | Binds a module popover to the status item's source view |
 | 0x100350d7c / 0x100520780 | Source view is NSStatusItem.view, independent of its renderer class |
 | AppKit 0x18456fcf4 | NSStatusItem.setView updates content ownership and length |
-| 0x1000e1d00 | Module placement: top-left from the source rect, screen frame and status-window height; setFrameTopLeftPoint: only when it changed |
+| 0x1000e1d00 | Module placement: top-left from the source rect, screen frame and ceil((statusItem._window height - item.view height) / 2) (0x1000e1e10..0x1000e1e6c); setFrameTopLeftPoint: only when it changed |
+| 0x1001fa3c8 | Presents the module from +[NSMenu _requestMenuBarVisibility:alreadyInState:completionBlock:]'s block, run once the menu bar is visible |
 | 0x10034f438 | Source rect: CGRectInset(NSAccessibilityFrameInView(source view), -2 or -10, 0) |
 | 0x10015c75c / 0x10015d6ec | Global mouse-down monitor (mask 0x200000a): dismisses a visible module when the press is not in the module window |
 | AppKit NSAccessibilityFrameInView | [view.window convertRectToScreen:[view convertRect:rect toView:nil]] |
@@ -77,7 +78,16 @@ module on a release 0.5 s after the stored press, so forwarded events keep their
 order when a press waits for a tracking loop. Module placement during the swap
 uses the composed frame the press delivered, without a host round trip; with
 Apple's bar the old module is replaced by the next between consecutive 2 ms
-samples, and the hosted switch now matches that.
+samples, and the hosted switch now matches that. Control Center re-places the old
+module, hidden, before the new one; only a window placed for the first time takes
+the press, as Control Center creates a window per module.
+The vertical position is KDE's (PopupPlasmaWindow::updatePosition, libplasma 6.4.6;
+systemtray main.qml and Panel.qml, plasma 6.4.6): the module's visible top is
+Kirigami.Units.largeSpacing (8) below the panel body while the panel floats, 0 when
+docked. The visible top is the top of the module window's content views that do not
+fill it: 1 pt for a module, 6 pt for Control Center's own. A module placed before
+SwiftUI laid it out is placed again on the next main-queue turn.
+`panel-items status` lists each tray layer's screen rect (top-left origin).
 Hosted sources are offscreen, so AppKit tracking areas never see the real
 pointer; forwarded pointer movement sends owned Oxygen views mouseEntered: and
 mouseExited:, which drive their Icon.active hover.

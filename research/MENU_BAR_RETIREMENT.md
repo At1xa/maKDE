@@ -150,10 +150,16 @@ Two consumers interact with the output:
   companion animating from `y=-44` (hidden) down to `y=48` (under the 48 pt panel)
   and back. `outputs-trace` shows `reveal`/`cur` ramping 0→1→0 with `tgt=1`,
   `f134=1`.
-- System-status placement clips every status window to 0×0 at the display's
-  right edge; owners also create zero-size windows. Status popups and actions
-  stop. Restoring returns the windows to their slots; one zero-size, Space-less
-  ControlCenter window may remain.
+- System-status placement clips every original status window to 0×0 at the
+  display's right edge; owners also create zero-size windows. Hosted items keep
+  their actions. Restoring returns the windows to their slots; one zero-size,
+  Space-less ControlCenter window may remain.
+- `_XIsMenuBarVisibleOnSpace` (`0x185fdc740`) answers "not visible" for a Space
+  without an output. AppKit's `+[NSMenu _requestMenuBarVisibility:alreadyInState:
+  completionBlock:]` then waits for a reveal that never completes, and Control
+  Center presents modules only from that block, so no popup opened.
+  `outputs-retire` installs WindowServer's answer from the reveal
+  ([below](#menu-bar-visibility)).
 
 The reveal trigger survives retirement. WindowServer's menu-bar cursor tracking
 is driven by HID input, not the output: `track-status` shows the tracking rect
@@ -167,9 +173,28 @@ first 0 px report predated the per-image state fix. `native-menu-frames.hpp`
 still receives no movement, but the panel host's own reveal is driven by
 `0x515`/`0x516`, which are posted once a real reveal begins.
 The gate is installed by `panel on` and removed by `panel off`; fullscreen
-companion placement and reveal are verified live. Native status windows still
-clip to 0×0 and their popups and actions stop while outputs are retired, so the
-status lifecycle still needs an output-independent contract.
+companion placement, reveal and the visibility answer are verified live; every
+Control Center item opens its module with outputs retired. The original status
+windows still exist, clipped to 0×0, so the status lifecycle still needs an
+output-independent contract.
+
+## MENU BAR VISIBILITY
+
+`+[NSMenuBarPresentationInstance _isFrontMenuBarVisible]` asks
+`CGSIsMenuBarVisibleOnSpace` (MIG `0x7334`) for the active Space. The server
+handler `_XIsMenuBarVisibleOnSpace` (`0x185fdc740`) loads the Space's output at
+`0x185fdc7a4` and branches to the reply store `0x185fdc824` with 0 when it is null.
+With an output it answers the output window's flag (`+0x87c` bit 9) and, for a
+stationary bar, `min(reveal Space+0x80, session +0x20 → +0xe0 → +0x290 → +0xe0) > 0`.
+
+`server-visibility.hpp` replaces the four words at `0x185fdc7a4` with a branch to a
+stub. A Space with an output runs Apple's words and resumes at `0x185fdc7b4`; one
+without answers from the reveal (stationary: the same minimum; otherwise the reveal
+alone), the flag being the replacement panel's. `outputs-retire` installs it after
+companion placement and before the gate; `outputs-restore` removes it once outputs
+are back. `outputs-status` counts output-less answers. Measured with outputs
+retired: `_isFrontMenuBarVisible` 0 and `alreadyInState` 0 before, 1 and 1 after,
+as with Apple's outputs.
 
 ## FULLSCREEN COMPANION PLACEMENT
 

@@ -312,6 +312,7 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  }
  if(cmd=="kawase-off"){serverKawase::remove(serverOutputs::patch,out);return 0;}
  if(cmd=="kawase-status"){serverKawase::report(out);return 0;}
+ if(cmd=="kawase-trace"){serverKawase::trace(out);return 0;}
  begin();
  try{
   if(cmd=="set"||cmd=="set-over"){
