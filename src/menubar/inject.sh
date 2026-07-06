@@ -17,7 +17,9 @@ for p in "$runtime" "$assets" "$report"; do [[ $p =~ $safe && $p != *..* ]] || {
 DEST=/Library/GPUBundles/poc-menubar
 LLDB=/Library/Developer/CommandLineTools/usr/bin/lldb
 [[ -x $LLDB ]] || LLDB=$(xcrun -f lldb)
-ws=$(pgrep -u _windowserver -x WindowServer | head -1)
+# pgrep asks sysmond over XPC, which a root helper started from a tool sandbox
+# cannot reach; ps reads the kernel's process table directly.
+ws=$(ps -axo pid=,ucomm= | awk '$2=="WindowServer"{print $1; exit}')
 [[ -n $ws ]] || { echo 'WindowServer is not running.' >&2; exit 1; }
 install -d -o root -g wheel -m 755 "$DEST" "$DEST/oxygen"
 new="$DEST/runtime-$("${runtime%/*}/mak4-hash" -a 256 "$runtime" | cut -c1-16).dylib"

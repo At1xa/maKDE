@@ -97,3 +97,41 @@ echo 'PASS: aggregate off tears down the replacement before any legacy build.'
   [[ $(panel size) == 56 ]]
 )
 echo 'PASS: panel size persists, reads back and rejects invalid values without changing settings.'
+
+# panel on must retire WindowServer's native outputs and apply the panel's KWin
+# blur every time; panel off must restore both and Apple's height.
+(
+  trace="$tmp/panel-trace"; : >"$trace"
+  fake="$tmp/panel-root"; mkdir -p "$fake/build" "$fake/assets/oxygen-panel"
+  cat >"$fake/build/panel-items" <<'SH'
+#!/bin/bash
+case $1 in
+  reserve) echo 48 ;;
+  displays) echo 1 ;;
+  blur) echo '15 150 5' ;;
+esac
+SH
+  chmod +x "$fake/build/panel-items"
+  for prog in menubar-bar menubar-status mak4-hash; do
+    printf '#!/bin/bash\nexit 0\n' >"$fake/build/$prog"; chmod +x "$fake/build/$prog"
+  done
+  ROOT="$fake" PANEL_STATE="$tmp/panel-out-state" DOCK_STATE="$tmp/panel-out-dock"
+  PANEL_CONFIG="$tmp/panel-out.json" MAK4_ICONS_APPLIED=1
+  mkdir -p "$PANEL_STATE" "$DOCK_STATE"; : >"$DOCK_STATE/applied"
+  build() { :; }
+  panel_stop() { :; }
+  panel_stop_legacy_previews() { :; }
+  panel_status_owners() { :; }
+  panel_spawn() { :; }
+  dock_run() { :; }
+  menubar() { printf '%s\n' "$*" >>"$trace"; }
+  panel on >/dev/null
+  panel off >/dev/null
+  grep -qx 'height 48 1' "$trace"
+  grep -qx 'outputs-retire' "$trace"
+  grep -qx 'kawase-on 15 150 5' "$trace"
+  grep -qx 'kawase-off' "$trace"
+  grep -qx 'outputs-restore' "$trace"
+  grep -qx 'height-restore' "$trace"
+)
+echo 'PASS: panel on retires native outputs every time and off restores them.'

@@ -1,17 +1,16 @@
-// How closely WindowServer's backdrop reproduces KWin 6.8's blur of the same background.
-// KWin (plugins/blur/blur.cpp) blurs only the blur shape's bounding rect: the screen under
-// it is copied at logical size, then downsampled and upsampled with GL_CLAMP_TO_EDGE
-// textures; the last pass, at device size, multiplies the sRGB-encoded result by the
-// saturation matrix (Saturation 150). A coloured, structured background window is read
-// without the strip; the model (kawase.hpp) runs on its sRGB encoding, and the result,
-// converted to the display's space, is compared with the screen's display-space pixels
-// in R, G and B (the screen quantizes in display space, not in sRGB). Rows: QuartzCore's Gaussian in each edge mode, then the panel's own
-// configuration (panel-background.hpp: filter named mak4-kawase-<strength>-<noise>, capture
-// at device scale, saturation matrix), which WindowServer's Kawase hook (mak4 menubar
-// kawase-on) blurs with KWin's passes, and the same without the saturation. KWin's noise is
-// random, so these rows ask for NoiseStrength 0. Only the panel row decides the exit status. The strip sits inside a larger
-// window, as the panel inside its shadow envelope. Shows two windows briefly; needs
-// Screen Recording.
+// How closely WindowServer's backdrops reproduce KWin 6.8's blur of the same background,
+// with WindowServer's Kawase hook on (mak4 menubar kawase-on STRENGTH SATURATION 0; KWin's
+// noise is random, so NoiseStrength is 0 here). KWin (plugins/blur/blur.cpp) blurs only the
+// blur shape's bounding rect: the screen under it is copied at logical size, downsampled
+// and upsampled with GL_CLAMP_TO_EDGE textures, and the last pass, at device size,
+// multiplies the sRGB-encoded result by the saturation matrix. A coloured, structured
+// background window is read without the strip; the model (kawase.hpp) runs on its sRGB
+// encoding, and the result, converted to the display's space, is compared with the screen's
+// display-space pixels in R, G and B (the screen quantizes in display space, not in sRGB).
+// Two backdrops: a plain gaussianBlur, and AppKit's own Menu material with Apple's filters
+// and capture scale (its tint sublayers hidden), which the hook makes KWin's as well.
+// The strip sits inside a larger window, as the panel inside its shadow envelope. Shows two
+// windows briefly; needs Screen Recording. Usage: backdrop-kwin-probe STRENGTH SATURATION
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
@@ -20,7 +19,6 @@
 #include <vector>
 #include "kawase.hpp"
 
-static const double blurSigma[16] = {0, 2.01, 2.61, 6.97, 8.23, 14.79, 18.09, 21.51, 24.64, 27.85, 43.65, 52.38, 61.63, 71.02, 80.08, 89.54};
 static const double stripW = 800, stripH = 48;
 
 // Colours that change across and along the strip, and a bright band above it.
@@ -127,9 +125,15 @@ static std::vector<kawase::Image> toDisplay(const std::vector<kawase::Image> &rg
 	return out;
 }
 
-int main()
+int main(int argc, char **argv)
 {
 	@autoreleasepool {
+		if (argc != 3) {
+			fprintf(stderr, "usage: backdrop-kwin-probe STRENGTH SATURATION\n");
+			return 2;
+		}
+		int strength = atoi(argv[1]);
+		double saturation = atoi(argv[2]) / 100.0;
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 		NSScreen *screen = NSScreen.mainScreen;
@@ -142,103 +146,67 @@ int main()
 		// An sRGB backing store: AppKit's default, the screen's space at 8 bits, would quantize the
 		// bands in display space before WindowServer sees them.
 		back.colorSpace = NSColorSpace.sRGBColorSpace;
-		NSPanel *top = panel(NSInsetRect(stripFrame, -30, -30), NSStatusWindowLevel + 11);
-		top.opaque = NO;
-		top.backgroundColor = NSColor.clearColor;
-		NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(30, 30, stripW, stripH)];
-		top.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, stripW + 60, stripH + 60)];
-		effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-		effect.state = NSVisualEffectStateActive;
-		[top.contentView addSubview:effect];
 		[back orderFrontRegardless];
 		pump(0.5);
 		// Screen coordinates for the capture have a top-left origin.
 		CGRect region = CGRectMake(NSMinX(stripFrame), NSMaxY(s) - NSMaxY(stripFrame), stripW, stripH);
 		Shot background = capture(region);
-		[top orderFrontRegardless];
-		pump(0.3);
-		CALayer *backdrop = findBackdrop(effect.layer);
-		Class filterClass = NSClassFromString(@"CAFilter");
-		SEL wrap = sel_registerName("valueWithCAColorMatrix:");
-		if (!backdrop || !filterClass || ![NSValue respondsToSelector:wrap]) {
-			fprintf(stderr, "no CABackdropLayer, CAFilter or CAColorMatrix\n");
-			return 1;
-		}
-		auto filter = [&](NSString *type) { return ((id(*)(Class, SEL, NSString *))objc_msgSend)(filterClass, sel_registerName("filterWithType:"), type); };
-		const kawase::ColorMatrix M = kawase::saturationMatrix();
-		const int strengths[] = {1, 5, 10, 15};
-		struct Row {
-			const char *label;
-			NSString *edge;
-			bool panel, saturated;
-		} rows[] = {
-		    {"gaussian, no edge key", @"", false, false},
-		    {"gaussian, inputNormalizeEdges", @"inputNormalizeEdges", false, false},
-		    {"gaussian, ...EdgesTransparent", @"inputNormalizeEdgesTransparent", false, false},
-		    {"gaussian, inputHardEdges", @"inputHardEdges", false, false},
-		    {"panel blur only", @"inputNormalizeEdges", true, false},
-		    {"panel (blur + saturation)", @"inputNormalizeEdges", true, true},
-		};
+		std::vector<kawase::Image> blurred, want;
+		for (int k = 0; k < 3; k++)
+			blurred.push_back(kawase::kwin(background.srgb[k], scale, strength));
+		const kawase::ColorMatrix M = kawase::saturationMatrix(saturation);
+		want = blurred;
+		size_t n = want[0].p.size();
+		for (size_t i = 0; i < n; i++)
+			for (int k = 0; k < 3; k++)
+				want[k].p[i] = 255 * std::clamp(M.m[k * 5] * blurred[0].p[i] / 255 + M.m[k * 5 + 1] * blurred[1].p[i] / 255 + M.m[k * 5 + 2] * blurred[2].p[i] / 255, 0.0, 1.0);
+		want = toDisplay(want, background.space);
 		bool accepted = true;
-		printf("max / rms difference from KWin over R, G, B, levels of 255, %g x %g pt strip at %dx\n", stripW, stripH, scale);
-		printf("%-30s", "configuration");
-		for (int strength : strengths)
-			printf("  strength %2d", strength);
-		printf("\n");
-		for (const Row &row : rows) {
-			printf("%-30s", row.label);
-			for (int strength : strengths) {
-				id blur = filter(@"gaussianBlur");
-				if (row.panel)
-					[blur setValue:[NSString stringWithFormat:@"mak4-kawase-%d-0", strength] forKey:@"name"];
-				[blur setValue:@(blurSigma[strength]) forKey:@"inputRadius"];
-				if (row.edge.length)
-					[blur setValue:@YES forKey:row.edge];
-				NSMutableArray *filters = [NSMutableArray arrayWithObject:blur];
-				if (row.saturated) {
-					id matrix = filter(@"colorMatrix");
-					[matrix setValue:((NSValue * (*)(Class, SEL, kawase::ColorMatrix)) objc_msgSend)(NSValue.class, wrap, M) forKey:@"inputColorMatrix"];
-					[filters addObject:matrix];
-				}
-				[CATransaction begin];
-				[CATransaction setDisableActions:YES];
-				backdrop.filters = filters;
-				[backdrop setValue:@0 forKey:@"marginWidth"];
-				[backdrop setValue:@1 forKey:@"scale"];
-				for (CALayer *sibling in backdrop.superlayer.sublayers)
-					if (sibling != backdrop)
-						sibling.hidden = YES;
-				[CATransaction commit];
-				pump(1.0);
-				std::vector<kawase::Image> got = capture(region).display, blurred, want;
-				for (int k = 0; k < 3; k++)
-					blurred.push_back(kawase::kwin(background.srgb[k], scale, strength));
-				want = blurred;
-				size_t n = got[0].p.size();
-				for (size_t i = 0; i < n; i++)
-					for (int k = 0; k < 3; k++) {
-						double v = blurred[k].p[i] / 255;
-						if (row.saturated)
-							v = M.m[k * 5] * blurred[0].p[i] / 255 + M.m[k * 5 + 1] * blurred[1].p[i] / 255 + M.m[k * 5 + 2] * blurred[2].p[i] / 255 + M.m[k * 5 + 3];
-						want[k].p[i] = 255 * std::clamp(v, 0.0, 1.0);
-					}
-				want = toDisplay(want, background.space);
-				double worst = 0, squares = 0;
-				for (size_t i = 0; i < n; i++)
-					for (int k = 0; k < 3; k++) {
-						double d = std::fabs(got[k].p[i] - want[k].p[i]);
-						worst = std::max(worst, d);
-						squares += d * d;
-					}
-				double rms = std::sqrt(squares / (3 * n));
-				if (row.panel && row.saturated)
-					accepted &= worst <= 3 && rms <= 1;
-				printf("  %5.1f/%5.2f", worst, rms);
+		printf("strength %2d, saturation %.2f:", strength, saturation);
+		for (int material = 0; material < 2; material++) {
+			NSPanel *top = panel(NSInsetRect(stripFrame, -30, -30), NSStatusWindowLevel + 11);
+			top.opaque = NO;
+			top.backgroundColor = NSColor.clearColor;
+			NSVisualEffectView *effect = [[NSVisualEffectView alloc] initWithFrame:NSMakeRect(30, 30, stripW, stripH)];
+			top.contentView = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, stripW + 60, stripH + 60)];
+			effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+			effect.state = NSVisualEffectStateActive;
+			effect.material = NSVisualEffectMaterialMenu;
+			[top.contentView addSubview:effect];
+			[top orderFrontRegardless];
+			pump(0.3);
+			CALayer *backdrop = findBackdrop(effect.layer);
+			if (!backdrop) {
+				fprintf(stderr, "no CABackdropLayer\n");
+				return 1;
 			}
-			printf("\n");
+			[CATransaction begin];
+			[CATransaction setDisableActions:YES];
+			if (!material) {
+				id blur = ((id(*)(Class, SEL, NSString *))objc_msgSend)(NSClassFromString(@"CAFilter"), sel_registerName("filterWithType:"), @"gaussianBlur");
+				[blur setValue:@30 forKey:@"inputRadius"];
+				backdrop.filters = @[blur];
+				[backdrop setValue:@0 forKey:@"marginWidth"];
+			}
+			for (CALayer *sibling in backdrop.superlayer.sublayers)
+				if (sibling != backdrop)
+					sibling.hidden = YES;
+			[CATransaction commit];
+			pump(1.0);
+			std::vector<kawase::Image> got = capture(region).display;
+			double worst = 0, squares = 0;
+			for (size_t i = 0; i < n; i++)
+				for (int k = 0; k < 3; k++) {
+					double d = std::fabs(got[k].p[i] - want[k].p[i]);
+					worst = std::max(worst, d);
+					squares += d * d;
+				}
+			double rms = std::sqrt(squares / (3 * n));
+			accepted &= worst <= 3 && rms <= 1;
+			printf("  %s %5.1f/%5.2f", material ? "Apple Menu material" : "gaussianBlur backdrop", worst, rms);
+			[top close];
 		}
-		printf("the panel %s KWin (max <= 3, rms <= 1 at every strength)\n", accepted ? "matches" : "does not match");
-		[top close];
+		printf("  %s\n", accepted ? "matches KWin" : "does not match KWin (max <= 3, rms <= 1)");
 		[back close];
 		return accepted ? 0 : 1;
 	}

@@ -226,6 +226,9 @@ panel() { # on|off|status
         if [[ $reserve == 0 ]]; then menubar height-restore >/dev/null || true
         else menubar "height $reserve $("$ROOT/build/panel-items" displays)" >/dev/null || echo 'WARNING: WindowServer menu-bar height unchanged; windows and notifications still clear only Apple'\''s bar.' >&2
         fi
+        # Stop WindowServer's native menu-bar outputs every time: the command is
+        # idempotent and also recovers a runtime that a server restart reloaded.
+        menubar outputs-retire >/dev/null || echo 'WARNING: native menu-bar outputs stayed; the panel does not replace Apple'\''s bar.' >&2
         # KWin's blur for every blurred backdrop (server-kawase.mm), with the panel's KWin blur
         # settings; the request file takes one request at a time.
         local blur; blur=$(env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" blur "$ROOT") || blur=
@@ -283,10 +286,16 @@ panel() { # on|off|status
           if kill -0 "$pid" 2>/dev/null; then "${status_items[@]}" off --pid "$pid" >/dev/null 2>&1 & jobs+=($!); fi
         done
       fi
-      # Apple's height first, then the apps' own menus: a menu bar rebuilt while the panel's
-      # height is still published lays out for that height (seen in Alacritty).
-      # QuartzCore's own blur code comes back first, in the same WindowServer request sequence.
-      ( menubar kawase-off >/dev/null; kawase=$?; menubar height-restore >/dev/null && "${menus[@]}" off >/dev/null 2>&1 && exit $kawase ) & jobs+=($!)
+      # Native outputs come back before Apple's height, so the height rebuild produces
+      # them at the native size; the apps' own menus come last because a menu bar rebuilt
+      # while the panel's height is still published lays out for that height (seen in
+      # Alacritty). QuartzCore's own blur comes first, in the same request sequence.
+      ( restore=0
+        menubar kawase-off >/dev/null || restore=1
+        menubar outputs-restore >/dev/null || restore=1
+        menubar height-restore >/dev/null || restore=1
+        "${menus[@]}" off >/dev/null 2>&1 || restore=1
+        exit $restore ) & jobs+=($!)
       # The fade follows the Dock runtime; a Dock without it has nothing to release.
       ( dock_run dock-background 0 fade-off "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || true ) & jobs+=($!)
       for job in "${jobs[@]}"; do wait "$job" || result=1; done
@@ -299,6 +308,7 @@ panel() { # on|off|status
     status)
       local status=0
       if panel_alive host; then "$ROOT/build/panel-items" status || status=1; else echo 'ERROR: panel host not running.'; status=1; fi
+      menubar outputs-status || status=1
       menubar kawase-status || status=1
       panel_alive menus && echo 'PASS: Global Menu watcher running.' || { echo 'ERROR: Global Menu watcher not running.'; status=1; }
       [[ ! -f $PANEL_STATE/builds ]] || cat "$PANEL_STATE/builds"

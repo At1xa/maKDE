@@ -37,7 +37,7 @@ to mak4. Empty, hidden, offscreen or transparent native windows are not retireme
 | `space-windows.hpp` | Uses `SLSAddWindowsToSpaces`/`SLSRemoveWindowsFromSpaces`; maps desktops/fullscreen walls from managed Space dictionaries | General WindowServer integration to retain; it does not retire native menu packages |
 | `panel-host.mm` | Records each Space's front app using Workspace/AX/window data; owns composition, geometry, input and popup anchors | Continue with native bar outputs absent; validate unvisited/new Spaces and app/owner restarts |
 | `server-height.hpp` | Writes the admitted server display menu-height field, rebuilds display configuration and posts safe-aperture notification 127 | Preserve independent native metric publication and restoration after producer shutdown |
-| `server-outputs.hpp` | Gates `rebuild_one_menu_bar`'s output decision into its null-output branch through a remapped SkyLight code page, marks every menu Space for recreation and rebuilds them; requests `outputs-retire`, `outputs-restore`, `outputs-status`; installs `server-companions.hpp` with the gate | Verified live; not part of `panel on` until fullscreen companions and status windows work without outputs |
+| `server-outputs.hpp` | Gates `rebuild_one_menu_bar`'s output decision into its null-output branch through a remapped SkyLight code page, marks every menu Space for recreation and rebuilds them; requests `outputs-retire`, `outputs-restore`, `outputs-status`; installs `server-companions.hpp` with the gate | Verified live and run by `panel on`/`off`; status windows and the overview fade still need an output-independent contract |
 | `server-companions.hpp` | Patches `reposition_one_menu_bar`'s null-output block to place fullscreen companions with Apple's walk and the published height | Verified live: with outputs retired, real pointer-at-top reveals the title bar to y=48 and back; placement tracks the native animation (`outputs-trace`) | Cover display/scale changes and split-screen tiles |
 | `work-area.hpp` | Hooks `NSScreen.visibleFrame` in injected apps to reserve thickness | Determine whether native metric publication makes this redundant; verify uninjected and fullscreen apps before removal |
 | `status.mm` | Adopts native item views/roots; leaves native placeholders/windows; uses original status windows for native event delivery and ordering; retains `NSStatusItem` registrations | Replace the original-window/action dependency, registration, persistence/order and wake/recreation lifecycle before teardown |
@@ -166,8 +166,10 @@ pointer-at-top sets the front connection's reveal target normally. Earlier
 first 0 px report predated the per-image state fix. `native-menu-frames.hpp`
 still receives no movement, but the panel host's own reveal is driven by
 `0x515`/`0x516`, which are posted once a real reveal begins.
-The gate therefore stays out of `panel on` until the status lifecycle is replaced;
-fullscreen companion placement and reveal are verified live.
+The gate is installed by `panel on` and removed by `panel off`; fullscreen
+companion placement and reveal are verified live. Native status windows still
+clip to 0×0 and their popups and actions stop while outputs are retired, so the
+status lifecycle still needs an output-independent contract.
 
 ## FULLSCREEN COMPANION PLACEMENT
 

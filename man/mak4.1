@@ -16,8 +16,9 @@ window buttons, Dock artwork and menu-bar artwork. Each component has its own
 apply, restore and status commands. Components work independently of the
 replacement panel.
 .PP
-The replacement panel is experimental. Native Dock and menu-bar services
-remain in use; see mak4 checklist for unfinished work and known limitations.
+The replacement panel is experimental. Native Dock and status registration
+remain in use; the panel retires WindowServer's native menu-bar outputs while it
+runs. See mak4 checklist for unfinished work and known limitations.
 .SH COMMANDS
 .TP
 .B mak4 on|off|status
@@ -73,6 +74,11 @@ Render the replacement panel's backdrop blur in WindowServer with KWin's dual
 Kawase passes, count the panel's blurs without changing them, restore
 QuartzCore's own blur code, or report the state, blur counts and GPU time.
 mak4 panel on and off run kawase-on and kawase-off.
+.TP
+.B mak4 menubar outputs-retire|outputs-restore|outputs-status|outputs-trace
+Stop WindowServer's native menu-bar outputs, restore them, report whether they
+are retired and how many remain, or add the per-placement companion trace.
+mak4 panel on and off run outputs-retire and outputs-restore.
 .TP
 .B mak4 menubar-icons on|off|status [ICON...]
 Apply or restore individual status icons. ICON is sound, wifi, bluetooth,
@@ -132,8 +138,9 @@ reload cached artwork.
 .B mak4 panel on|off|status|toggle
 Start, stop, check or toggle the replacement panel. It contains application
 tasks, the active application's menu, status items and an inert clock.
-Starting reloads the installed panel components. Stopping restores their
-native state.
+Starting reloads the installed panel components, publishes the panel height,
+retires WindowServer's native menu-bar outputs and installs the panel's KWin
+blur. Stopping restores their native state, outputs included.
 .TP
 .B mak4 panel size [POINTS]
 Read or save the panel thickness, from 20 to 256 points. The default is 48.

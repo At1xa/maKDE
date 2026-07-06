@@ -342,6 +342,10 @@ inline bool blur(void *context,void *surface,int value,int noiseStrength,double 
  auto [iterations,offset]=strength(value);
  int lw=int(std::lround(w/ratio)),lh=int(std::lround(h/ratio));
  if(!iterations||std::lround(lw/double(1<<iterations))<1||std::lround(lh/double(1<<iterations))<1)return false;
+ // Mission Control draws windows scaled down, so a capture's logical size can pass the
+ // texture limit; Metal's descriptor validation aborts WindowServer on such a level.
+ int limit=[source.device supportsFamily:MTLGPUFamilyApple3]?16384:8192;
+ if(lw>limit||lh>limit)return false;
  auto p=pipelinesFor(source.device,source.pixelFormat);if(!p)return false;
  Transform t=transformFor(reinterpret_cast<CGColorSpaceRef>(field(context,0x98)));
  Colour colour{};
