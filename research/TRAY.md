@@ -88,6 +88,16 @@ docked. The visible top is the top of the module window's content views that do 
 fill it: 1 pt for a module, 6 pt for Control Center's own. A module placed before
 SwiftUI laid it out is placed again on the next main-queue turn.
 `panel-items status` lists each tray layer's screen rect (top-left origin).
+
+A custom item's root follows its original status window. Without native menu-bar
+outputs WindowServer clips that window to 0x0 and AppKit holds the root at height 0
+(an active height == 0 constraint); the item content still draws centred on it, but
+no hit test enters a 0-high view. The source container hit-tests the item content
+directly, at the point retargetItemEvent: clamped into it. Resizing the root instead
+conflicts with AppKit's constraint.
+-[NSStatusItem popUpStatusItemMenu:], which custom views call for their own menus,
+anchors to that clipped window at the display's edge; for a hosted item the menu is
+presented from its panel slot instead, as an item's menu property is.
 Hosted sources are offscreen, so AppKit tracking areas never see the real
 pointer; forwarded pointer movement sends owned Oxygen views mouseEntered: and
 mouseExited:, which drive their Icon.active hover.

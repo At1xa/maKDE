@@ -45,7 +45,8 @@ struct Scene {
 
 // The pattern at the given scale under a backdrop with a gaussianBlur (and optionally an
 // Apple-style colour matrix after it). With a target space, the output is converted back
-// to sRGB as a screen capture is.
+// to sRGB as a screen capture is, and the target's own values are kept in targetValues.
+static std::vector<float> targetValues; // RGBA
 static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene &s)
 {
 	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:s.target ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
@@ -125,6 +126,7 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 	std::vector<uint16_t> wide(s.target ? W * H * 4 : 0);
 	if (s.target) {
 		[t getBytes:wide.data() bytesPerRow:W * 8 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+		targetValues.assign(reinterpret_cast<const __fp16 *>(wide.data()), reinterpret_cast<const __fp16 *>(wide.data()) + wide.size());
 		CGContextRef tc = CGBitmapContextCreate(wide.data(), W, H, 16, W * 8, s.target, kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder16Little);
 		CGImageRef ti = CGBitmapContextCreateImage(tc);
 		CGContextRef sc = CGBitmapContextCreate(out.data(), W, H, 8, W * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
@@ -241,22 +243,39 @@ int main()
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);
-		// WindowServer composites in the display's space; Display P3 has sRGB's transfer function.
-		// Converting the source to P3 and back already differs by a few levels on saturated colours;
-		// that round trip, unfiltered, is the limit for these rows.
-		CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
-		Scene plainP3 = plain2, sceneP3 = scene2;
-		plainP3.target = sceneP3.target = p3;
-		auto underP3 = render(img, plainP3);
-		double limit = 0;
-		for (int y = 0; y < H; y++)
-			for (int x = 0; x < W; x++)
-				if (inside(x, y))
-					for (int c = 0; c < 3; c++)
-						limit = std::max(limit, std::fabs((double)underP3[(y * W + x) * 4 + c] - under2[(y * W + x) * 4 + c]));
-		printf("     P3 round trip of the unfiltered pixels: max %.0f\n", limit);
-		ok &= compare("2x P3 backdrop: Saturation 150 vs KWin", render(img, sceneP3), model(under2, 2, 15, 1.5), std::max(1.0, limit), true);
-		CGColorSpaceRelease(p3);
+		// WindowServer composites in the display's space and KWin blurs in its output's encoding:
+		// on a Display P3 half-float target, KWin of the target's own values, in levels of 255.
+		{
+			CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+			Scene plainP3 = plain2, sceneP3 = scene2;
+			plainP3.target = sceneP3.target = p3;
+			render(img, plainP3);
+			std::vector<float> under = targetValues;
+			render(img, sceneP3);
+			std::vector<kawase::Image> blurred;
+			for (int c = 0; c < 3; c++) {
+				kawase::Image in(BW, BH);
+				for (int y = 0; y < BH; y++)
+					for (int x = 0; x < BW; x++)
+						in.p[(size_t)y * BW + x] = 255 * under[((H - 1 - (BY + y)) * W + BX + x) * 4 + c];
+				blurred.push_back(kawase::kwin(in, 2, 15));
+			}
+			const kawase::ColorMatrix M = kawase::saturationMatrix(1.5);
+			double worst = 0, sq = 0;
+			for (int y = 0; y < BH; y++)
+				for (int x = 0; x < BW; x++)
+					for (int k = 0; k < 3; k++) {
+						size_t i = (size_t)y * BW + x;
+						double want = M.m[k * 5] * blurred[0].p[i] + M.m[k * 5 + 1] * blurred[1].p[i] + M.m[k * 5 + 2] * blurred[2].p[i];
+						double e = std::fabs(255 * targetValues[((H - 1 - (BY + y)) * W + BX + x) * 4 + k] - want);
+						worst = std::max(worst, e);
+						sq += e * e;
+					}
+			bool fine = worst <= 1;
+			printf("%-4s %-46s max %5.1f rms %5.2f\n", fine ? "ok" : "FAIL", "2x P3 backdrop: Saturation 150 vs KWin in P3", worst, std::sqrt(sq / (BW * BH * 3)));
+			ok &= fine;
+			CGColorSpaceRelease(p3);
+		}
 		// KWin's noise adds rand() % 5 levels (0-4) per pixel inside the backdrop, nothing outside.
 		{
 			install(serverKawase::Active, 15, 150, 0, out);

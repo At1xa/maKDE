@@ -79,7 +79,8 @@ The panel's backdrop names its gaussianBlur filter mak4-kawase-<strength>-<noise
 src/menubar/server-kawase.mm, part of the WindowServer runtime, branches
 QuartzCore's GaussianBlurFilter::render and CA::OGL::Context::blur_surface to
 itself and, for that filter only, encodes KWin's dual Kawase passes on QuartzCore's
-command buffer in the sRGB encoding, with KWin 6.8's saturation matrix and noise.
+command buffer in the display encoding, with KWin 6.8's saturation matrix and noise,
+into a surface from QuartzCore's pool that QuartzCore composes and recycles.
 Its numbers are in the KWIN BLUR section of [PANEL_CHECKLIST.md](../PANEL_CHECKLIST.md).
 
 icons.cpp owns replacement icon views and state observers. Native icon views are

@@ -288,6 +288,30 @@ int main(int argc,char **argv){@autoreleasepool{
         [other.module orderOut:nil];
         [NSStatusBar.systemStatusBar removeStatusItem:otherItem];
         [view.module orderOut:nil];
+        // A legacy custom view whose root follows a status window clipped to 0x0 (no native
+        // menu-bar outputs): the content draws centred on a 0-high root, out of hit testing.
+        NSStatusItem *legacyItem=[NSStatusBar.systemStatusBar statusItemWithLength:30];
+        CustomStatusView *legacy=[[CustomStatusView alloc] initWithFrame:NSMakeRect(0,0,30,22)];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        legacyItem.view=legacy;
+#pragma clang diagnostic pop
+        call("refresh","");
+        pumpUntil(^{return legacy.window && [legacy.window isKindOfClass:host.class];});
+        NSView *legacyRoot=legacy.window.contentView.subviews.firstObject;
+        NSView *legacyContent=legacy;while(legacyContent.superview && legacyContent.superview!=legacyRoot)legacyContent=legacyContent.superview;
+        NSRect clipped=NSMakeRect(0,24,NSWidth(legacyRoot.frame),0),contentFrame=legacyContent.frame;
+        legacyRoot.frame=clipped;legacyContent.frame=NSMakeRect(NSMinX(contentFrame),-11,NSWidth(contentFrame),22);
+        unsigned legacyClicks=legacy.clicks;
+        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp}){
+            NSString *event=remoteSurface::encode(@{@"window":@(legacy.window.windowNumber),@"type":@(type),@"x":@15,@"y":@24,
+                @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(NSMakeRect(600,500,30,48))});
+            call("remote-event",event.UTF8String);
+        }
+        pumpUntil(^{return legacy.clicks>legacyClicks;});
+        require(legacy.clicks>legacyClicks,"a press on a clipped custom item's slot did not reach its view");
+        [legacy.popover close];
+        [NSStatusBar.systemStatusBar removeStatusItem:legacyItem];
         // A press during a tray menu reaches the tracking loop, which dismisses the menu, and
         // the host. The host's copy toggles the same icon and opens a different one afterwards.
         NSStatusItem *menuItem=[NSStatusBar.systemStatusBar statusItemWithLength:30];

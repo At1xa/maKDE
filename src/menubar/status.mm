@@ -156,6 +156,13 @@ namespace {void hostPointer(NSWindow *host,NSEvent *event);}
     // NSStatusBarContentView confines its hit test to the native bar height.
     // The replacement owns this full slot; route it straight to its native button.
     if(self.slotButton && !self.slotButton.hidden && NSPointInRect(local,self.bounds))return self.slotButton;
+    // A custom item's root follows the original status window, which WindowServer clips to 0x0
+    // without native menu-bar outputs (AppKit keeps a height == 0 constraint on it). Its content
+    // still draws centred, but no hit test enters a 0-high root; the slot goes to the content,
+    // at the point retargetItemEvent: already clamped into it.
+    NSView *content=[self.window isKindOfClass:MAK4_STATUS_PANEL.class]?((MAK4_STATUS_PANEL *)self.window).itemContent:nil;
+    if(!self.slotButton && content.window==self.window && content!=self && NSPointInRect(local,self.bounds))
+        if(NSView *hit=[content hitTest:[content.superview convertPoint:point fromView:self.superview]])return hit;
     return [super hitTest:point];
 }
 @end
@@ -422,15 +429,17 @@ bool trayDown(id,NSEvent *event){
     return true;
 }
 bool trayPassive(id,NSEvent *){return false;}
-// Presents the item's real menu from the rehosted button, in screen coordinates.
-bool present(MAK4_STATUS_ENTRY *entry){
-    NSMenu *menu=entry->item.menu;
+// Presents the item's real menu (or the one it pops up itself) from the rehosted item, in
+// screen coordinates.
+bool present(MAK4_STATUS_ENTRY *entry,NSMenu *popped=nil){
+    NSMenu *menu=popped ?: entry->item.menu;
     NSButton *button=entry->button;NSWindow *host=entry->host;
     if(!menu || !host)return false;
     // A forwarded press carries the composed frame; ask the host only without one.
     if(panelMode && NSIsEmptyRect(entry->panelSlot))setSlot(entry,remoteSurface::placement(getpid(),host.windowNumber));
     [menu update];
-    NSRect rect=[host convertRectToScreen:[button convertRect:button.bounds toView:nil]];
+    NSView *source=button ?: entry->root;
+    NSRect rect=[host convertRectToScreen:[source convertRect:source.bounds toView:nil]];
     NSRect bar=panelMode?entry->panelSlot:host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
     CGFloat padding=menuTopPadding(menu);
     NSPoint anchor=NSMakePoint(NSMinX(rect),NSMinY(bar)-padding);
@@ -798,6 +807,26 @@ id addGlobalMonitor(id self,SEL selector,NSEventMask mask,id handler){
     void (^wrapped)(NSEvent *)=nil;
     if(original)wrapped=^(NSEvent *event){if(!ownsGlobalPress(event))original(event);};
     return ((id(*)(id,SEL,NSEventMask,id))next)(self,selector,mask,wrapped);
+}
+// -[NSStatusItem popUpStatusItemMenu:] anchors the menu to the item's original status window,
+// which WindowServer clips to 0x0 at the display's edge without native menu-bar outputs. A
+// hosted item's own menu opens from its panel slot instead, as its menu property does.
+struct {Method method=nullptr;IMP original=nullptr;bool hooked=false;} popUpHook;
+void popUpStatusItemMenu(id self,SEL selector,NSMenu *menu){
+    if(installed && panelMode && menu)for(MAK4_STATUS_ENTRY *entry in entries)
+        if(entry->item==self && entry->host.visible && present(entry,menu))return;
+    ((void(*)(id,SEL,NSMenu *))popUpHook.original)(self,selector,menu);
+}
+void hookPopUps(){
+    if(popUpHook.hooked)return;
+    Method method=class_getInstanceMethod(NSStatusItem.class,@selector(popUpStatusItemMenu:));
+    if(!method || strcmp(method_getTypeEncoding(method),"v24@0:8@16"))return;
+    popUpHook.method=method;popUpHook.original=method_getImplementation(method);
+    method_setImplementation(method,(IMP)popUpStatusItemMenu);popUpHook.hooked=true;
+}
+void unhookPopUps(){
+    if(!popUpHook.hooked || method_getImplementation(popUpHook.method)!=(IMP)popUpStatusItemMenu)return;
+    method_setImplementation(popUpHook.method,popUpHook.original);popUpHook.hooked=false;
 }
 void hookMonitors(){
     if(monitorHook.hooked)return;
@@ -1322,7 +1351,7 @@ void restore(bool keepPanelCache){
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
-    unhookModules();unhookModuleKey();unhookMonitors();unhookBackgrounds();moduleState="off";
+    unhookModules();unhookModuleKey();unhookMonitors();unhookPopUps();unhookBackgrounds();moduleState="off";
     if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1437,7 +1466,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     if(installed){announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();}
                 }]];
             }
-            if(panelMode){hookMonitors();hookBackgrounds();}
+            if(panelMode){hookMonitors();hookPopUps();hookBackgrounds();}
             if(hostCustom && hookModules()){
                 if(panelMode)hookModuleKey(objc_getClass(moduleClassName));
                 moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];

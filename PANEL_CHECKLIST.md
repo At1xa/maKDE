@@ -205,39 +205,42 @@ original instructions.
 
 - The hook admits QuartzCore 5b8ceda1-6957-3595-9775-333dde684699 and the first four
   instructions of `GaussianBlurFilter::render`, `CA::OGL::Context::blur_surface`,
-  `Context::array_flush`, `MetalContext::stop_encoders` and
-  `KeyValueArray::get_float_key`. Both entry points branch to the runtime through a
-  private copy of their code page. `render` marks its surface when the filter's name
-  carries the prefix; `blur_surface` takes only that surface. It encodes KWin's copy,
-  downsample, upsample and onscreen passes on QuartzCore's command buffer into a copy
-  of the source and lets QuartzCore compose that copy with radius 0; `blur_surface` is
-  wrapped, so the capture gets its texture back when it returns. QuartzCore keeps a
-  backdrop's capture across frames and recaptures only damage dilated by Apple's
-  radius, so the capture itself is never written. A region too small for the last
-  level (`qRound(size / 2^i)` empty) stays unblurred, as KWin's allocation failure
-  leaves it. `kawase-trace` lists each backdrop's rects, scale and result. Every other
-  blur keeps QuartzCore's Gaussian: in the live session the passive hook counted only
-  the panel's filter among those it saw.
+  `Context::array_flush`, `MetalContext::stop_encoders`, `KeyValueArray::get_float_key`,
+  `MetalContext::create_surface` and `Context::release_surface`. Both entry points
+  branch to the runtime through a private copy of their code page. `render` marks its
+  surface when the filter's name carries the prefix; `blur_surface` takes only that
+  surface. It encodes KWin's copy, downsample, upsample and onscreen passes on
+  QuartzCore's command buffer. The passes read the capture and draw into a surface
+  from QuartzCore's own pool, created with the flags QuartzCore gives its blur
+  surfaces. QuartzCore then composes that surface with radius 0, its own clip, blend
+  and opacity, and the surface returns to the pool when `blur_surface` returns.
+  QuartzCore keeps a backdrop's capture across frames and recaptures only damage
+  dilated by Apple's radius, so the capture is never written, copied or swapped.
+  The level textures are kept across frames, four sizes per command queue. A region
+  too small for the last level (`qRound(size / 2^i)` empty) stays unblurred, as KWin's
+  allocation failure leaves it. `kawase-trace` lists each backdrop's rects, scale,
+  surface flags, result surface and outcome. Every other blur keeps QuartzCore's
+  Gaussian: in the live session the passive hook counted only the panel's filter
+  among those it saw.
 - `textures[0]` is the region at logical size (`BlurParams` radius / `inputRadius`
   gives the texels per point), each level `qRound(size / 2^i)`, the last pass at device
-  size, as in `blur.cpp`. KWin blends in its output's colour description, sRGB (gamma
-  2.2) on a display without a profile, so the passes run on the sRGB encoding of
-  WindowServer's display-space surface (Context+0x98): the copy converts each texel
-  before averaging. The last pass applies the fused saturation matrix
-  (`BlurParams`+0x10) and clamps to the framebuffer's range. It then adds the noise,
-  clamps again and converts back. The noise texture is `ensureNoiseTexture`'s:
-  256 x 256 `rand() % NoiseStrength` after glibc `srand(msec)`, repeating, indexed by
-  the framebuffer pixel from the surface's top-left (KWin's `gl_FragCoord` counts from
-  the bottom; the field is random either way). A display space without sRGB's transfer
-  function is blurred in its own encoding.
+  size, as in `blur.cpp`. KWin blurs its render target in its output's blending
+  encoding, whatever the colour description, so the passes run on WindowServer's
+  display-space values (Context+0x98) as they are, in the pixel format of QuartzCore's
+  blur surfaces (BGRA10_XR on the built-in display). The copy is one bilinear sample
+  clamped to the source region. The last pass applies the fused saturation matrix
+  (`BlurParams`+0x10) and adds the noise; on a normalized format the blur is clamped
+  first, as KWin's framebuffer stores it, and a float format keeps values past 1. The
+  noise texture is `ensureNoiseTexture`'s: 256 x 256 `rand() % NoiseStrength` after
+  glibc `srand(msec)`, repeating, indexed by the framebuffer pixel (KWin's
+  `gl_FragCoord` counts from the bottom; the field is random either way).
 - `make probe-kawase-hook` runs the same compiled hook in an own-process
   `CARenderer`: off, passive and on with unmarked filters, and after removal, the
   output equals QuartzCore's (max 0). Marked filters with noise 0 match KWin's pipeline
-  to max 1, rms 0.25-0.56 at strengths 1, 5, 10 and 15 at 1x and 2x. On a Display P3
-  target they stay within the colour round trip alone (max 5, rms 0.6 on saturated
-  colours): Core Animation matches image contents into the target space at 8 bits.
-  Noise 5 adds 0-4 levels, mean 1.97. Moving a layer under the backdrop inside a
-  partial redraw matches a full redraw to max 1; writing into the capture differed by 7.
+  to max 1, rms 0.12-0.31 at strengths 1, 5, 10 and 15 at 1x and 2x. On a Display P3
+  half-float target they match KWin of the target's own values to max 0.6, rms 0.36.
+  Noise 5 adds 0-4 levels, mean 2.00. Moving a layer under the backdrop inside a
+  partial redraw matches a full redraw to max 1.
 - `make probe-backdrop-kwin` blurs a coloured, structured background (an sRGB window)
   through a 48 pt strip inside a larger window. KWin's blur and saturation (NoiseStrength
   0) run on the sRGB encoding of the captured background, and the result, converted to
@@ -248,16 +251,17 @@ original instructions.
   `inputNormalizeEdges` and no matrix measures 28/3.0, 35/6.7, 25/7.6 and 27/7.7. The
   screen holds display-space values at the framebuffer's precision; read back as 8-bit
   sRGB, saturated colours at the sRGB gamut edge move by several levels (sRGB 8, 185, 60
-  reads back 11, 185, 60), so the comparison is made in display space.
+  reads back 11, 185, 60), so the comparison is made in display space. These figures
+  predate blurring in the display encoding, which this model does not follow (item 4).
 - `make probe-kde-screenshot SHOT=... WALL=...` places the wallpaper as Plasma's
   default (scaled and cropped) under a Plasma screenshot and models the panel from the
   6.8.2 source: blur at strength 15, Saturation 150, mak4's Oxygen frame, no noise. On
   the two screenshots in `research/realkde` it differs by rms 1.4 (max 4.5 and 5.3).
   With Oxygen's 6.4 contrast step instead the difference is rms 20.
-- The hook's passes take 0.66-1.07 ms of GPU time per blur on the 2848 x 96 px panel
-  at strength 15, as session means (1.3 ms in the first seconds after start). This is
-  from the first pass's start to the last pass's end, which can include other GPU
-  work (M2, stage-boundary timestamps, `kawase-status`).
+- The hook's passes take 0.86 ms of GPU time per blur on the 2848 x 96 px panel at
+  strength 15 (BGRA10_XR, session mean of 182). This is from the first pass's start to
+  the last pass's end, which can include other GPU work (M2, stage-boundary
+  timestamps, `kawase-status`). No texture is allocated or copied per frame.
 - `make kawase-sigma`: at equal width, KWin's blur and an ideal Gaussian differ by
   at most 5-7 levels of 255 across a black-to-white edge for strengths 3-15 (5.8 at
   15) and 11-12 at strengths 1-2.
@@ -304,7 +308,7 @@ original instructions.
 1. [ ] **Visual check.** Confirm on the installed panel that the blur at strength 15
    matches KWin's look, including the panel's top and bottom edges.
 2. [x] **KWin's blur in WindowServer.** The Kawase hook renders the panel's backdrop
-   with KWin 6.8's passes, colour encoding, saturation and noise, and restores
+   with KWin 6.8's passes in the display encoding, saturation and noise, and restores
    QuartzCore's instructions when off.
 3. [ ] **Mission Control blur.** Mission Control visibly blurs with Apple's blur, not
    KWin's, while the hook is on. `kawase-trace` lists only backdrops that reach
@@ -312,6 +316,12 @@ original instructions.
    callers; Mission Control's blur takes another path (unidentified: a content blur,
    another filter type or another caller). Identify that producer and how KDE's
    overview blurs its background before replacing it.
+4. [ ] **Live probe in the display encoding.** `make probe-backdrop-kwin` still runs
+   KWin's model on the sRGB encoding of the background. Model it on the screen's
+   display-space values instead, as `probe-kawase-hook` does for its P3 target. From
+   this session it measured 90/37 at strength 15 with both the current hook and the
+   previous one, so it was not reading the blurred strip (Screen Recording or a
+   covering window); rerun it from a session that can capture the screen.
 
 ## SCOPE AND CONSTRAINTS
 
