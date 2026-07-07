@@ -16,7 +16,6 @@
 #include "../menubar/reveal-state.hpp"
 #include "window-moves.hpp"
 #include "remote-view.hpp"
-#include "task-geometry.hpp"
 #include "../dock/frame.hpp"
 #include <map>
 #include <string>
@@ -601,7 +600,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  _frontsSent=message;
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.fronts" object:message userInfo:nil deliverImmediately:YES];
 }
-- (double)statusTotal{double total=0;for(auto &entry:_statusWidths)if(entry.second>0){if(total>0)total+=kdeTask::appletSpacing;total+=entry.second;}return total;}
+- (double)statusTotal{double total=0;for(auto &entry:_statusWidths)total+=entry.second;return total;}
 - (void)remoteChanged:(NSString *)message kind:(NSString *)kind {
  NSDictionary *data=remoteSurface::decode(message);
  if(![data isKindOfClass:NSDictionary.class] || ![data[@"pid"] isKindOfClass:NSNumber.class] ||
@@ -625,6 +624,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(!selected){[remote removeFromSuperview];return;}
  if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";[[self compositionIn:window] addSubview:remote];}
  remote.owner=pid;remote.port=[selected[@"port"] isKindOfClass:NSString.class]?selected[@"port"]:nil;remote.sourceWindow=[selected[@"window"] integerValue];
+ remote.nativeInput=[selected[@"nativeInput"] boolValue];
  MAK4PanelPreview *view=[self viewIn:window];
  remote.frame=NSMakeRect(view.menuStart-[selected[@"inset"] doubleValue],0,[selected[@"width"] doubleValue],[selected[@"height"] doubleValue]);
  double inset=[selected[@"inset"] doubleValue];
@@ -638,13 +638,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  MAK4PanelPreview *view=[self viewIn:window];
  double right=view.trayRight;
  double bottom=0;
- bool previous=false;
  auto target=menuSpaces::target(window);
  if(!_spaceTargets.empty() && target.display==_spaceTargets.front().display && view.contentFits)
  for(pid_t pid:_statusOrder){
-  if(_statusWidths[pid]<=0)continue;
-  if(previous)right-=kdeTask::appletSpacing;
-  previous=true;
   for(NSDictionary *item in _traySurfaces[@(pid)]){
    NSString *key=[NSString stringWithFormat:@"tray/%d/%@",pid,item[@"window"]];[wanted addObject:key];
    MAK4RemoteSurfaceView *remote=nil;
@@ -663,7 +659,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 }
 - (void)postSourceLayouts {
  NSMutableDictionary<NSString *,NSMutableArray *> *layouts=[NSMutableDictionary new];
- for(NSNumber *pid in _traySurfaces)for(NSDictionary *item in _traySurfaces[pid]){
+ // Every owner's port gets its list, so a source no longer shown leaves its slot.
+ for(NSDictionary *surfaces in @[_traySurfaces,_menuSurfaces])for(NSNumber *pid in surfaces)for(NSDictionary *item in surfaces[pid]){
   NSString *port=item[@"port"];if([port isKindOfClass:NSString.class] && port.length && !layouts[port])layouts[port]=[NSMutableArray new];
  }
  if(_running && !_overview.active())for(NSPanel *window in _windows){
@@ -671,7 +668,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   for(NSView *child in [self compositionIn:window].subviews){
    if(![child isKindOfClass:MAK4RemoteSurfaceView.class])continue;
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
-   if(![remote.identifier hasPrefix:@"tray/"] || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
+   if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.nativeInput || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
    [layouts[remote.port] addObject:@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES}];
   }

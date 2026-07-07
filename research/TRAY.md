@@ -16,33 +16,15 @@ it is not claimed as a renderer replacement.
 
 ## KDE geometry
 
-Source: Plasma 6.8.2 systemtray qml/main.qml tasksGrid, qml/ExpanderArrow.qml,
-qml/items/AbstractItem.qml and qml/items/StatusNotifierItem.qml.
-Default scaleIconsToFit=false, iconSpacing=2,
+Source: Plasma systemtray package/contents/ui/main.qml tasksGrid, items/AbstractItem.qml
+and items/StatusNotifierItem.qml. Default scaleIconsToFit=false, iconSpacing=2,
 Kirigami smallSpacing=4 and smallMedium icon=22.
 
 Rows are bounded by item count and floor(thickness/(22+4)), with minimum one.
 Cell width is 22 below 22 pt thickness and 30 otherwise. Cell height is
-floor(thickness/rows). Six ordinary icons occupy six 30x48 cells at 48 pt;
-at 56 pt they occupy three columns of two 30x28 cells. The expander is separate
-from that grid and has a 22 pt width, filling the panel height.
-
-main.qml adds smallSpacing (4 pt) to the minimum tray width. The grid is centered
-in its expanded column: its leading inset is 2 pt, and the expander begins
-gridWidth + 4 pt from the tray's left edge. Five ordinary icons and one expander
-therefore occupy 176 pt. Ordinary icon centers are 30 pt apart; the last icon
-and expander centers are 28 pt apart. These offsets are checked with Qt's actual
-GridLayout using the same dimensions and layout properties.
-Separate application applets and tray groups have the containment's 4 pt spacing
-(Plasma 6.8.2 containments/panel/main.qml rowSpacing/columnSpacing).
-src/menubar/tray-geometry.hpp owns the tray calculation. Complete cell bounds
-define both hover and clicks. The expander role comes from its owned view,
-without an application-identity rule.
-
-Sources: [tray layout](https://invent.kde.org/plasma/plasma-workspace/-/blob/v6.8.2/applets/systemtray/qml/main.qml),
-[expander](https://invent.kde.org/plasma/plasma-workspace/-/blob/v6.8.2/applets/systemtray/qml/ExpanderArrow.qml),
-[defaults](https://invent.kde.org/plasma/plasma-workspace/-/blob/v6.8.2/applets/systemtray/main.xml),
-[panel spacing](https://invent.kde.org/plasma/plasma-desktop/-/blob/v6.8.2/containments/panel/main.qml).
+floor(thickness/rows). At 48 pt, six icons occupy six 30x48 cells; at 56 pt they
+occupy three columns of two 30x28 cells. src/menubar/tray-geometry.hpp owns this
+calculation. Complete cell bounds define both hover and clicks.
 
 ## Native activation
 

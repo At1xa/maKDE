@@ -380,7 +380,8 @@ int main(int argc,char **argv){@autoreleasepool{
         require(host.alphaValue==1 && !host.hasShadow,"native source changed client-context alpha or enabled a shadow");
         require(NSEqualRects([host convertRectToScreen:host.contentView.bounds],slot),"AppKit reports a different native source frame");
         call("remote-layout","[]");
-        require(!host.visible,"a source without a visible slot still receives input");
+        require(host.ignoresMouseEvents,"a source without a visible slot still receives input");
+        require([[host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"]!=nil,"hiding input discarded the hosted context");
         [view.module orderOut:nil];
         [NSStatusBar.systemStatusBar removeStatusItem:menuItem];
         call("restore","");

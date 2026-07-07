@@ -162,9 +162,6 @@ int main() {
         check::that(tray.rows==1 && tray.cellWidth==30 && tray.cellHeight==48 && tray.width()==180,"48 pt tray uses six 30x48 KDE cells");
         tray=kdeTray::grid(56,6);
         check::that(tray.rows==2 && tray.columns==3 && tray.cellHeight==28 && tray.width()==90,"56 pt tray uses KDE's two-row threshold");
-        auto expanded=kdeTray::layout(48,5,true);
-        check::that(expanded.width==176 && expanded.gridOffset==2 && expanded.expanderX==154 && expanded.expanderWidth==22,"KDE tray has five 30 pt cells, a separate 22 pt expander and 4 pt minimum-width padding");
-        check::that(expanded.expanderX+11-(expanded.gridOffset+4*30+15)==28,"expander center is 28 pt from its nearest tray icon");
         tray=kdeTray::grid(20,6);
         check::that(tray.cellWidth==22 && tray.rows==1,"thin tray omits icon spacing below 22 pt");
         clockFormatting();clockRendering();

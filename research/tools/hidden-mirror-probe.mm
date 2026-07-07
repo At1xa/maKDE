@@ -6,7 +6,6 @@
 #include <string>
 extern "C" int SLSMainConnectionID(void);
 extern "C" int SLSSetWindowTags(int, int, uint64_t *, int);
-extern "C" int SLSSetWindowListSystemAlpha(int, const int *, const float *, int);
 char *argv0;
 static char mirrorReport[256] = "Mirror probe has not run.\n";
 
@@ -104,17 +103,7 @@ int main(int argc, char **argv)
 		fflush(stdout);
 		pump(3);
 		slotView.downs = sourceView.downs = 0;
-		if (system) {
-			int window = (int)source.windowNumber;
-			float alpha = 0;
-			if (SLSSetWindowListSystemAlpha(SLSMainConnectionID(), &window, &alpha, 1)) {
-				snprintf(mirrorReport, sizeof mirrorReport, "ERROR: cannot set system alpha.\n");
-				fputs("hidden-mirror-probe: cannot set system alpha\n", stderr);
-				[source close];
-				[slot close];
-				return 1;
-			}
-		} else {
+		if (!system) {
 			source.alphaValue = 0;
 		}
 		[source setFrameOrigin:r.origin];

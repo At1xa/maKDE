@@ -33,10 +33,17 @@
 #define MAK4_BAR_PANEL MAK4_JOIN(MAK4_BAR_VIEW,_Panel)
 #define MAK4_BAR_ITEM MAK4_JOIN(MAK4_BAR_VIEW,_Item)
 #include "popup-menu.hpp"
+@interface NSWindow (MAK4HostedMenuSource)
+- (void)_setOcclusionStateIsVisible:(BOOL)visible;
+@end
 @interface MAK4_BAR_PANEL : NSPanel
+// Placed over the panel's menu slot: WindowServer does not draw it, so AppKit would
+// otherwise stop drawing the content the panel shows.
+@property(nonatomic) BOOL hostedInput;
 @end
 @implementation MAK4_BAR_PANEL
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
+- (void)_setOcclusionStateIsVisible:(BOOL)visible {[super _setOcclusionStateIsVisible:self.hostedInput?YES:visible];}
 @end
 
 struct Entry {
@@ -178,7 +185,7 @@ bool cancelTrackingMenu(id);
 @public
     Model entries;
     NSRect screenFrame;
-    NSRect hostedFrame;
+    NSRect hostedFrame; // the panel slot showing this window, pushed by the host; empty when not shown
     BOOL remote;
     BOOL attached;
 }
@@ -217,9 +224,8 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
     MAK4_BAR_VIEW *owner=view;const Entry *entry=entryAt(owner,index);
     if(!entry || !owner.window)return NSZeroRect;
     if(owner->remote){
-        NSRect frame=remoteSurface::placement(getpid(),owner.window.windowNumber);
+        NSRect frame=owner->hostedFrame;
         if(NSIsEmptyRect(frame))return NSZeroRect;
-        owner->hostedFrame=frame;
         NSRect rect=[owner convertRect:entry->rect toView:nil];
         rect.origin.x+=frame.origin.x;rect.origin.y+=frame.origin.y;return rect;
     }
@@ -400,7 +406,6 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 }
 - (void)track:(NSInteger)index {
     // Hold the model and anchor locally: opening a dynamic menu can rebuild entries.
-    if(remote){NSRect frame=remoteSurface::placement(getpid(),self.window.windowNumber);if(!NSIsEmptyRect(frame))hostedFrame=frame;}
     Model model=entries;const Entry *entry=entryAt(self,index);
     if(!entry || !self.window)return;
     NSMenuItem *item=entry->item;NSRect rect=entry->rect;
@@ -459,7 +464,7 @@ void publishMenus(bool retiring=false){
         uint32_t context=remoteSurface::context(panel);
         if(context)[surfaces addObject:@{@"window":@(panel.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
             @"target":@(menuSpaces::target(panel).key().c_str()),@"width":@(NSWidth(panel.frame)),
-            @"height":@(NSHeight(panel.frame)),@"inset":@(start)}];
+            @"height":@(NSHeight(panel.frame)),@"inset":@(start),@"nativeInput":@YES}];
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"end":@(retiring?-1:menuEnd()),@"surfaces":surfaces});
     if(![publishedMenus isEqual:message]){publishedMenus=message;
@@ -529,6 +534,8 @@ void fitMenuRegion(NSPanel *panel){
     if(!integrated)return;
     NSRect frame=panel.frame;frame.size.width=std::max(1.0,(double)ceil(menuEnd()));
     if(!NSEqualRects(frame,panel.frame))[panel setFrame:frame display:panel.visible];
+    // Clicks on the leading padding belong to whatever the panel shows there.
+    if(((MAK4_BAR_PANEL *)panel).hostedInput)remoteSurface::eventShape(panel,NSMakeRect(start,0,std::max(0.0,(double)NSWidth(frame)-start),NSHeight(frame)));
 }
 // KDE's Digital Clock on the right of the panel. The compact representation is one
 // applet: its layout is kdeClock (DigitalClock.qml), its strings come from the locale.
@@ -575,11 +582,8 @@ bool downTrackingEvent(id tracking,NSEvent *event){
     NSPoint point=eventScreenPoint(event);
     for(NSPanel *panel in panels){
         MAK4_BAR_VIEW *owner=(MAK4_BAR_VIEW *)panel.contentView;
-        if(owner->remote){
-            NSRect frame=remoteSurface::placement(getpid(),panel.windowNumber);
-            if(NSIsEmptyRect(frame))continue;
-            owner->hostedFrame=frame;
-        }else if(!panel.visible || !panel.onActiveSpace)continue;
+        if(owner->remote){if(NSIsEmptyRect(owner->hostedFrame))continue;}
+        else if(!panel.visible || !panel.onActiveSpace)continue;
         if(!NSPointInRect(point,displayedFrame(panel)))continue;
         MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;NSInteger index=[view indexAtScreenPoint:point];
         if(const Entry *entry=entryAt(view,index);entry && entry->item.enabled){
@@ -705,7 +709,9 @@ void applyReveal(){
         if(integrated){
             MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
             view->remote=YES;
-            frame.origin=NSMakePoint(-30000-(CGFloat)sourceIndex++*1000,-30000);
+            // The shown source sits over its slot (remote-layout); the others stay off screen.
+            frame.origin=!NSIsEmptyRect(view->hostedFrame)?view->hostedFrame.origin:NSMakePoint(-30000-(CGFloat)sourceIndex*1000,-30000);
+            ++sourceIndex;
             if(!NSEqualRects(frame,panel.frame))[panel setFrame:frame display:NO];
             panel.alphaValue=1;remoteSurface::context(panel);continue;
         }
@@ -883,6 +889,29 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
     static thread_local std::string threadReply;
     std::string *response=&threadReply; // keep each injector worker's returned pointer independent
     auto action=^{
+        // The slot of each source the host shows ([{window, frame}], screen points); a source
+        // not listed is not shown and goes off screen. WindowServer does not draw a tagged
+        // source but gives it clicks (server-input.hpp), so it takes them at its slot.
+        if(!strcmp(command,"remote-layout")){
+            NSArray *frames=remoteSurface::decode(@(path));
+            if(![frames isKindOfClass:NSArray.class]){*response="ERROR: malformed source layout.\n";return;}
+            if(installed && integrated)for(NSPanel *panel in panels){
+                MAK4_BAR_PANEL *source=(MAK4_BAR_PANEL *)panel;MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
+                NSDictionary *placement=nil;
+                for(NSDictionary *frame in frames)if([frame isKindOfClass:NSDictionary.class] && [frame[@"window"] integerValue]==panel.windowNumber){placement=frame;break;}
+                view->hostedFrame=placement?NSRectFromString(placement[@"frame"]):NSZeroRect;
+                if(!placement)continue;
+                if(!source.hostedInput){
+                    if(!remoteSurface::suppress(panel)){*response="ERROR: source suppression unavailable.\n";return;}
+                    source.hostedInput=YES;[panel _setOcclusionStateIsVisible:YES];
+                }
+                if(!NSEqualRects(panel.frame,view->hostedFrame))[panel setFrame:view->hostedFrame display:NO];
+                fitMenuRegion(panel);
+                if(!panel.visible)[panel orderFrontRegardless];
+            }
+            if(installed && integrated)applyReveal();
+            *response="PASS: source layout applied.\n";return;
+        }
         if(!strcmp(command,"remote-event")){
             NSDictionary *data=remoteSurface::decode(@(path));
             if(![data isKindOfClass:NSDictionary.class]){*response="ERROR: malformed remote event.\n";return;}

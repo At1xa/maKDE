@@ -290,9 +290,15 @@ test-status-tracking: build/menubar-status-test build/menubar-status-test.dylib 
 
 test: test-status-tracking
 
+build/server-input-test: tests/server-input.cpp tests/check.hpp src/menubar/server-input.hpp src/menubar/server-height.hpp
+	$(CXX) -arch arm64e $(CXXFLAGS) $< -framework CoreFoundation -framework CoreGraphics -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
+
+test: build/server-input-test
+
 test: all build/panel-preview-test build/panel-row-test build/task-applet-test build/panel-items-test build/panel-test build/panel-background-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
 	./build/panel-preview-test "$(CURDIR)"
 	./build/panel-row-test
+	./build/server-input-test
 	./build/reveal-state-test
 	./build/dock-import-page-test
 	./build/space-windows-test

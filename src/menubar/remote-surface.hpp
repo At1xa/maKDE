@@ -8,13 +8,25 @@
 namespace remoteSurface {
 inline bool suppress(NSWindow *window) {
     using Connection=int (*)();using Tags=int (*)(int,int,uint64_t *,int);
-    using Alpha=int (*)(int,const int *,const float *,int);
     static auto connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
     static auto tags=(Tags)dlsym(RTLD_DEFAULT,"SLSSetWindowTags");
-    static auto alpha=(Alpha)dlsym(RTLD_DEFAULT,"SLSSetWindowListSystemAlpha");
-    if(!connection || !tags || !alpha)return false;
-    int number=(int)window.windowNumber;float zero=0;uint64_t bits[2]={1ull<<61,0};
-    return !alpha(connection(),&number,&zero,1) && !tags(connection(),number,bits,64);
+    if(!connection || !tags)return false;
+    uint64_t bits[2]={1ull<<61,0};
+    return !tags(connection(),(int)window.windowNumber,bits,64);
+}
+// The part of a source window that takes clicks, in window-local points; WindowServer
+// passes clicks elsewhere in the window to the window below.
+inline bool eventShape(NSWindow *window,NSRect local) {
+    using Connection=int (*)();using Shape=int (*)(int,int,void *);
+    using Region=int (*)(const CGRect *,void **);using Release=int (*)(void *);
+    static auto connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
+    static auto shape=(Shape)dlsym(RTLD_DEFAULT,"SLSSetWindowEventShape");
+    static auto region=(Region)dlsym(RTLD_DEFAULT,"CGSNewRegionWithRect");
+    static auto release=(Release)dlsym(RTLD_DEFAULT,"CGSReleaseRegion");
+    void *made=nullptr;
+    if(!connection || !shape || !region || !release || region(&local,&made) || !made)return false;
+    bool ok=!shape(connection(),(int)window.windowNumber,made);
+    release(made);return ok;
 }
 inline NSString *encode(id value) {
     NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];

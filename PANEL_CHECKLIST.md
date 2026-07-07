@@ -164,9 +164,9 @@ and upstream sources: [smaller media backend](research/CANDIDATES.md#smaller-med
    Client alpha remains one; the source adds no composed output.
 2. [ ] **Native source placement.** Tray frames are pushed without replies on
    layout changes; tagged sources sit over their slots and receive native input.
-   Tray popup/global-monitor paths make no synchronous placement requests.
-   Convert menu sources and retire their pointer relay; cover Space switches,
-   fullscreen reveal, Mission Control, popup anchoring and restore live.
+   Tray and Global Menu sources make no synchronous placement requests. Remove the
+   now unused pointer relay and placement endpoint with their tests; cover Space
+   switches, fullscreen reveal, Mission Control, popup anchoring and restore live.
 3. [x] **Panel lifecycle.** Panel startup enables hosted input; restoration disables
    it after source owners retire.
 
