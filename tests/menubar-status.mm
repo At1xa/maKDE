@@ -374,6 +374,13 @@ int main(int argc,char **argv){@autoreleasepool{
         pumpUntil(^{return menuClosed>0;});
         onOpen=nil;
         require(activeCopy && !cellLit,"an app-opened tray menu showed AppKit's cell highlight instead of Icon.active");
+        NSString *nativeLayout=remoteSurface::encode(@[@{@"window":@(host.windowNumber),@"frame":NSStringFromRect(slot),@"visible":@YES}]);
+        require(!strncmp(call("remote-layout",nativeLayout.UTF8String),"PASS:",5),"native source layout failed");
+        require(NSEqualRects(host.frame,slot) && host.visible,"native source did not move to its composed slot");
+        require(host.alphaValue==1 && !host.hasShadow,"native source changed client-context alpha or enabled a shadow");
+        require(NSEqualRects([host convertRectToScreen:host.contentView.bounds],slot),"AppKit reports a different native source frame");
+        call("remote-layout","[]");
+        require(!host.visible,"a source without a visible slot still receives input");
         [view.module orderOut:nil];
         [NSStatusBar.systemStatusBar removeStatusItem:menuItem];
         call("restore","");

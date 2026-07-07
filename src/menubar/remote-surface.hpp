@@ -6,6 +6,16 @@
 #include <unistd.h>
 
 namespace remoteSurface {
+inline bool suppress(NSWindow *window) {
+    using Connection=int (*)();using Tags=int (*)(int,int,uint64_t *,int);
+    using Alpha=int (*)(int,const int *,const float *,int);
+    static auto connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
+    static auto tags=(Tags)dlsym(RTLD_DEFAULT,"SLSSetWindowTags");
+    static auto alpha=(Alpha)dlsym(RTLD_DEFAULT,"SLSSetWindowListSystemAlpha");
+    if(!connection || !tags || !alpha)return false;
+    int number=(int)window.windowNumber;float zero=0;uint64_t bits[2]={1ull<<61,0};
+    return !alpha(connection(),&number,&zero,1) && !tags(connection(),number,bits,64);
+}
 inline NSString *encode(id value) {
     NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
     return data?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
@@ -66,6 +76,16 @@ inline bool send(NSString *name,NSDictionary *event) {
     NSMutableData *bytes=[NSMutableData dataWithBytes:"remote-event\0" length:13];
     [bytes appendData:argument];[bytes appendBytes:"\0" length:1];
     auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0.01,0,nullptr,nullptr);
+    CFRelease(port);return result==kCFMessagePortSuccess;
+}
+inline bool layout(NSString *name,NSArray *frames) {
+    if(!name.length)return false;
+    CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
+    if(!port)return false;
+    NSData *argument=[encode(frames) dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableData *bytes=[NSMutableData dataWithBytes:"remote-layout\0" length:14];
+    [bytes appendData:argument];[bytes appendBytes:"\0" length:1];
+    auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0,0,nullptr,nullptr);
     CFRelease(port);return result==kCFMessagePortSuccess;
 }
 inline bool press(NSDictionary *data) {

@@ -16,15 +16,33 @@ it is not claimed as a renderer replacement.
 
 ## KDE geometry
 
-Source: Plasma systemtray package/contents/ui/main.qml tasksGrid, items/AbstractItem.qml
-and items/StatusNotifierItem.qml. Default scaleIconsToFit=false, iconSpacing=2,
+Source: Plasma 6.8.2 systemtray qml/main.qml tasksGrid, qml/ExpanderArrow.qml,
+qml/items/AbstractItem.qml and qml/items/StatusNotifierItem.qml.
+Default scaleIconsToFit=false, iconSpacing=2,
 Kirigami smallSpacing=4 and smallMedium icon=22.
 
 Rows are bounded by item count and floor(thickness/(22+4)), with minimum one.
 Cell width is 22 below 22 pt thickness and 30 otherwise. Cell height is
-floor(thickness/rows). At 48 pt, six icons occupy six 30x48 cells; at 56 pt they
-occupy three columns of two 30x28 cells. src/menubar/tray-geometry.hpp owns this
-calculation. Complete cell bounds define both hover and clicks.
+floor(thickness/rows). Six ordinary icons occupy six 30x48 cells at 48 pt;
+at 56 pt they occupy three columns of two 30x28 cells. The expander is separate
+from that grid and has a 22 pt width, filling the panel height.
+
+main.qml adds smallSpacing (4 pt) to the minimum tray width. The grid is centered
+in its expanded column: its leading inset is 2 pt, and the expander begins
+gridWidth + 4 pt from the tray's left edge. Five ordinary icons and one expander
+therefore occupy 176 pt. Ordinary icon centers are 30 pt apart; the last icon
+and expander centers are 28 pt apart. These offsets are checked with Qt's actual
+GridLayout using the same dimensions and layout properties.
+Separate application applets and tray groups have the containment's 4 pt spacing
+(Plasma 6.8.2 containments/panel/main.qml rowSpacing/columnSpacing).
+src/menubar/tray-geometry.hpp owns the tray calculation. Complete cell bounds
+define both hover and clicks. The expander role comes from its owned view,
+without an application-identity rule.
+
+Sources: [tray layout](https://invent.kde.org/plasma/plasma-workspace/-/blob/v6.8.2/applets/systemtray/qml/main.qml),
+[expander](https://invent.kde.org/plasma/plasma-workspace/-/blob/v6.8.2/applets/systemtray/qml/ExpanderArrow.qml),
+[defaults](https://invent.kde.org/plasma/plasma-workspace/-/blob/v6.8.2/applets/systemtray/main.xml),
+[panel spacing](https://invent.kde.org/plasma/plasma-desktop/-/blob/v6.8.2/containments/panel/main.qml).
 
 ## Native activation
 
@@ -57,15 +75,15 @@ raw spans. Image SHA256 is
 
 ## Panel placement and switching
 
-Hosted sources stay offscreen. Their window's convertRectToScreen: answers the
-item's frame in the panel composition, so Control Center computes module
+Hosted sources sit over their current panel slots, at system alpha zero and
+client alpha one. Their window's convertRectToScreen: answers that actual frame,
+so Control Center computes module
 placement natively from the visible icon; point conversions are unchanged.
 Global monitors in a status owner do not receive presses on its own hosted
-items, as natively they are that owner's window events. The forwarded press then
-reaches the item, and Control Center switches modules through its own press path.
+items, which WindowServer delivers natively to the source. Control Center
+switches modules through its own press path.
 While an item's menu tracks, a press anywhere on the panel closes it without
-AppKit's outside-press fade, as the Global Menu closes its titles; the forwarded
-press then opens the pressed item.
+AppKit's outside-press fade, as the Global Menu closes its titles.
 Control Center's presenter (0x10036a500) dismisses the open module (0x10015cea4)
 before creating the next (0x10015b980), and the module takes key focus. With
 Apple's bar the front app's window therefore resigns key on open, becomes and
@@ -74,9 +92,9 @@ on the panel, modules behave like the Global Menu's popups instead: the module
 window does not become key, so the front window stays focused. Control Center
 still dismisses it on outside presses (0x10015c75c) and switches through its
 presenter. 0x10036a7f0 acts on the press and closes the
-module on a release 0.5 s after the stored press, so forwarded events keep their
-order when a press waits for a tracking loop. Module placement during the swap
-uses the composed frame the press delivered, without a host round trip; with
+module on a release 0.5 s after the stored press. Native press/release ordering
+is retained. Module placement during the swap
+uses the source frame pushed on layout changes, without a host round trip; with
 Apple's bar the old module is replaced by the next between consecutive 2 ms
 samples, and the hosted switch now matches that. Control Center re-places the old
 module, hidden, before the new one; only a window placed for the first time takes
@@ -98,9 +116,8 @@ conflicts with AppKit's constraint.
 -[NSStatusItem popUpStatusItemMenu:], which custom views call for their own menus,
 anchors to that clipped window at the display's edge; for a hosted item the menu is
 presented from its panel slot instead, as an item's menu property is.
-Hosted sources are offscreen, so AppKit tracking areas never see the real
-pointer; forwarded pointer movement sends owned Oxygen views mouseEntered: and
-mouseExited:, which drive their Icon.active hover.
+Hosted sources receive native pointer movement. Their owned Oxygen views receive
+mouseEntered: and mouseExited:, which drive Icon.active hover.
 AppKit highlights a status button's cell for the whole menu tracking
 (-[NSControl mouseDown:] -> -[NSButtonCell highlight:withFrame:inView:]); hosted
 cells and legacy drawStatusBarBackgroundInRect:withHighlight: callers turn that

@@ -129,9 +129,11 @@ SH
   panel off >/dev/null
   grep -qx 'height 48 1' "$trace"
   grep -qx 'outputs-retire' "$trace"
+  grep -qx 'input-on' "$trace"
   grep -qx 'kawase-on 15 150 5' "$trace"
   grep -qx 'kawase-off' "$trace"
   grep -qx 'outputs-restore' "$trace"
   grep -qx 'height-restore' "$trace"
+  grep -qx 'input-off' "$trace"
 )
 echo 'PASS: panel on retires native outputs every time and off restores them.'

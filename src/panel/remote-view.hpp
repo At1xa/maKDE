@@ -8,12 +8,13 @@
 @property(nonatomic,copy) NSString *port;
 @property(nonatomic) NSRect hitRegion;
 @property(nonatomic) BOOL limitsHitRegion;
+@property(nonatomic) BOOL nativeInput;
 @end
 @implementation MAK4RemoteSurfaceView {
     NSTrackingArea *_tracking;
 }
 - (NSView *)hitTest:(NSPoint)point {
-    if(self.hidden)return nil;
+    if(self.hidden || self.nativeInput)return nil;
     NSPoint local=[self convertPoint:point fromView:self.superview];
     NSRect region=self.limitsHitRegion?self.hitRegion:self.bounds;
     return NSPointInRect(local,region)?self:nil;

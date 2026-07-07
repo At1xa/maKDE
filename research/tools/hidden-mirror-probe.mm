@@ -3,10 +3,12 @@
 #import <QuartzCore/QuartzCore.h>
 #include "../../src/menubar/remote-surface.hpp"
 #include "../../src/arg.h"
+#include <string>
 extern "C" int SLSMainConnectionID(void);
 extern "C" int SLSSetWindowTags(int, int, uint64_t *, int);
 extern "C" int SLSSetWindowListSystemAlpha(int, const int *, const float *, int);
 char *argv0;
+static char mirrorReport[256] = "Mirror probe has not run.\n";
 
 @interface Counter : NSView
 @property int downs;
@@ -43,10 +45,13 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	@autoreleasepool {
+		BOOL existingApplication = NSApp != nil;
 		[NSApplication sharedApplication];
-		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+		if (!existingApplication)
+			[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 		NSRect screen = NSScreen.mainScreen.frame, r = NSMakeRect(NSMidX(screen) - 100, NSMidY(screen) - 30, 200, 60);
 		if (NSIsEmptyRect(screen)) {
+			snprintf(mirrorReport, sizeof mirrorReport, "ERROR: no desktop screen; mirror not tested.\n");
 			fputs("hidden-mirror-probe: no desktop screen; mirror not tested\n", stderr);
 			return 3;
 		}
@@ -72,10 +77,13 @@ int main(int argc, char **argv)
 		[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
 		uint32_t context = remoteSurface::context(source);
 		if (!context) {
+			snprintf(mirrorReport, sizeof mirrorReport, "ERROR: source has no hosting context; window %ld.\n", (long)source.windowNumber);
 			fprintf(stderr, "screen %.0fx%.0f; source window %ld; visible %d; layer %s\n",
 			    screen.size.width, screen.size.height, (long)source.windowNumber,
 			    source.visible, NSStringFromClass(sourceView.layer.class).UTF8String);
 			fputs("hidden-mirror-probe: source has no hosting context\n", stderr);
+			[source close];
+			[slot close];
 			return 1;
 		}
 		slotView.wantsLayer = YES;
@@ -85,7 +93,10 @@ int main(int argc, char **argv)
 		slotView.layer.sublayers = @[host];
 		uint64_t tags[2] = {1ull << 61, 0};
 		if (SLSSetWindowTags(SLSMainConnectionID(), (int)source.windowNumber, tags, 64)) {
+			snprintf(mirrorReport, sizeof mirrorReport, "ERROR: cannot tag source window.\n");
 			fputs("hidden-mirror-probe: cannot tag source window\n", stderr);
+			[source close];
+			[slot close];
 			return 1;
 		}
 		[source setFrameOrigin:NSMakePoint(-20000, -20000)];
@@ -97,7 +108,10 @@ int main(int argc, char **argv)
 			int window = (int)source.windowNumber;
 			float alpha = 0;
 			if (SLSSetWindowListSystemAlpha(SLSMainConnectionID(), &window, &alpha, 1)) {
+				snprintf(mirrorReport, sizeof mirrorReport, "ERROR: cannot set system alpha.\n");
 				fputs("hidden-mirror-probe: cannot set system alpha\n", stderr);
+				[source close];
+				[slot close];
 				return 1;
 			}
 		} else {
@@ -109,8 +123,30 @@ int main(int argc, char **argv)
 		fflush(stdout);
 		pump(10);
 		printf("clicks: source %d, slot %d\n", sourceView.downs, slotView.downs);
+		snprintf(mirrorReport, sizeof mirrorReport, "Mirror context %u; %s alpha 0; source clicks %d; slot clicks %d.\n",
+		    context, system ? "system" : "client", sourceView.downs, slotView.downs);
 		[source close];
 		[slot close];
 		return 0;
 	}
 }
+
+#ifdef MAK4_MIRROR_INJECTED
+extern "C" __attribute__((visibility("default"))) const char *
+mak4_hidden_mirror_call(const char *command, const char *)
+{
+	if (!strcmp(command, "client") || !strcmp(command, "system")) {
+		BOOL system = !strcmp(command, "system");
+		dispatch_async(dispatch_get_main_queue(), ^{
+			char name[] = "hidden-mirror-probe", option[] = "-s";
+			char *arguments[] = {name, system ? option : nullptr, nullptr};
+			main(system ? 2 : 1, arguments);
+		});
+		return "Mirror probe scheduled for 13 seconds.\n";
+	}
+	static thread_local std::string report;
+	auto *reply = &report;
+	dispatch_sync(dispatch_get_main_queue(), ^{ *reply = mirrorReport; });
+	return report.c_str();
+}
+#endif

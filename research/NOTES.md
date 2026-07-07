@@ -23,10 +23,11 @@ Plasma geometry; panel-background.hpp embeds cached artwork, backdrop and shadow
 in the task-panel window. Each Space has one panel window: its background,
 tasks and clock share that window with CALayerHosts for menus and tray items.
 remote-surface.hpp publishes source-window layer contexts; remote-view.hpp
-embeds them and sends pointer events to the owner without waiting for a reply.
+embeds them. Tray sources receive native pointer events; menu sources still use
+the owner's event port without waiting for a reply.
 WindowServer's tagged hosted-input hook and the source-alpha probes are described
 in [HOSTED_INPUT.md](HOSTED_INPUT.md). Source suppression and native event delivery
-are not integrated into panel layout.
+are integrated for tray sources; menu sources remain offscreen.
 The host's control endpoint receives context registrations directly (message 4)
 and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
 Window levels do not determine panel ownership or fade eligibility.
@@ -47,13 +48,13 @@ because WindowServer shows both desktops' windows during a switch.
 The host is the sole geometry and animation owner. Every output has a fixed
 native envelope and one body-local composition containing tasks, clock, menu
 and tray. One disabled-actions transaction updates artwork and the body; the
-animation path uses cached surfaces and never sends owner layout messages,
-queries window coverage or rebuilds Space topology. Producers retain constant
-local geometry. Input carries the composed screen frame; popup code can ask
+animation path uses cached surfaces without querying window coverage or rebuilding
+Space topology. Changed tray input frames are pushed once per owner without a
+reply; unchanged frames send nothing. Producers retain constant local content
+geometry. Menu input carries the composed screen frame; menu popup code can ask
 host endpoint message 5 for that same frame. Menu sources do not accept animated
-placement notifications. Tray messages carry dimensions and lifecycle only.
-Popup presentation resolves the current composed frame even for forwarded
-clicks; tray layout never replaces that anchor. A press outside an open menu
+placement notifications. Tray dimension/lifecycle broadcasts are separate from
+the frame push. A press outside an open menu
 reaches both the tracking owner, which dismisses the menu, and the host, which
 forwards it. Owners therefore act on a press once: menu tracking consumes the
 copy of a press it already handled, a forwarded press on the icon whose popup it
@@ -63,14 +64,19 @@ The nine rounded Oxygen poses are prepared at setup and retained in the bounded
 artwork cache. The clock has a small text backing under the shared body, rather
 than forcing a full-width bitmap to resize on every animation step.
 
-status.mm moves native status roots into offscreen source panels. Standard buttons
+status.mm moves native status roots into source panels. Standard buttons
 retain actions; custom views retain their native class. Distributed layout
 messages carry destination Space and overview state. Integrated mode publishes
 one live context per item instead of creating per-Space tray windows. The host
-forwards down, up and drag events through the owner's existing control port;
-the owner queues them as AppKit events so nested tracking sees releases.
+packs application applets to the left of system tray grids, using the grid flag
+in each owner's width announcement rather than its application identity. The host
+pushes source frames through the owner's existing control port on layout changes.
+Sources sit over the current Space's slots at system alpha zero, with client
+alpha one and tag bit 61. WindowServer delivers native input while the panel
+shows only their hosted contexts. Sources are ordered out for hidden slots and
+Mission Control. The host never relays pointer events for these native sources.
 Restore returns roots, geometry, actions and child windows. Menu and module
-popups use the visible panel slot rather than the source's offscreen position.
+popups use the source's actual frame, which matches the visible panel slot.
 Source windows report the composed item frame from convertRectToScreen:, so
 owners anchor popups to the visible icon; global monitors in an owner ignore
 presses on its own hosted items. See [TRAY.md](TRAY.md).

@@ -287,6 +287,7 @@ id hitTest(id self, SEL, CGPoint point) {
 void inertClockMouse(id,SEL,id) {}
 bool acceptsFirstMouse(id,SEL,id){return true;}
 bool ownTrayView(id,SEL){return true;}
+bool trayExpander(id self,SEL){return itemOf(self)==&items[ControlCenter];}
 bool pressItem(id self){
   auto item=itemOf(self);if(!item || item==&items[Clock])return false;
   id nativeItem=msg(item->window,"statusItem");
@@ -379,6 +380,7 @@ void makeClasses() {
   class_replaceMethod(overlayClass,sel_registerName("mouseUp:"),(IMP)pressMouse,"v@:@");
   class_addMethod(overlayClass,sel_registerName("acceptsFirstMouse:"),(IMP)acceptsFirstMouse,"B@:@");
   class_addMethod(overlayClass,sel_registerName("mak4OwnTrayView"),(IMP)ownTrayView,"B16@0:8");
+  class_addMethod(overlayClass,sel_registerName("mak4TrayExpander"),(IMP)trayExpander,"B16@0:8");
   class_addMethod(overlayClass,sel_registerName("accessibilityPerformPress"),(IMP)accessibilityPress,"B@:");
   class_addMethod(overlayClass,sel_registerName("accessibilityRole"),(IMP)accessibilityRole,"@@:");
   class_addMethod(overlayClass,sel_registerName("isAccessibilityElement"),(IMP)ownTrayView,"B16@0:8");

@@ -12,10 +12,18 @@ mak4-hosted-input - WindowServer input and composition contracts for hosted sour
 
 # DESCRIPTION
 
-Production menu and tray sources remain offscreen. The panel hosts their layer
-contexts and relays pointer events through the owner's control port.
-`input-on` installs the WindowServer hit-test hook; panel startup does not enable
-it or move sources over their hosted slots.
+Production tray sources sit over their visible slots at system alpha zero and
+client alpha one. The panel hosts their layer contexts; WindowServer delivers
+their native pointer events. Menu sources remain offscreen and use the pointer
+relay. `panel on` enables the WindowServer hit-test hook with `input-on`;
+`panel off` disables it after source restoration with `input-off`.
+
+The host pushes changed tray frames through each owner's existing control port
+without requesting a reply. Unchanged layouts send nothing. Owners move sources
+to these frames and order them out when absent, hidden or in Mission Control.
+Source frames follow the current Space and the panel's quantized floating poses.
+Tray popup and global-monitor paths use these local frames without synchronous
+placement queries. A source is suppressed before it moves onto the screen.
 
 The admitted SkyLight UUID is `995bcbdd-5656-3d16-bfa1-0ab357c2a13e`.
 `WSWindowHitTest` at `0x185dde828` rejects system alpha below 0.05 with result 9,
@@ -51,8 +59,10 @@ without clicks is not evidence of working native input.
 
 `-s`
 : Keep client alpha at one and set system alpha to zero. The default sets
-  client alpha to zero through AppKit. Neither mode has a confirmed live
-  mirror-visibility result.
+  client alpha to zero through AppKit. System-alpha suppression preserves the
+  live mirror and native delivery: the own-panel probe received 20 source clicks
+  and zero slot clicks with a nonzero context. Client-alpha mirror visibility
+  is not established.
 
 # FILES
 
@@ -60,8 +70,13 @@ without clicks is not evidence of working native input.
 : WindowServer hook and exact-build admission.
 
 `research/tools/hidden-mirror-probe.mm`
-: Own-window mirror and manual click probe. Windows are closed on completion;
-  any early exit destroys them with the probe process.
+: Own-window mirror and manual click probe. Both windows close on completion or
+  failed setup. `MAK4_MIRROR_INJECTED` builds its asynchronous entry point for a
+  probe inside mak4's own panel when the caller lacks desktop access. The panel's
+  activation policy is preserved.
+
+`research/tools/hidden-mirror-client.cpp`
+: Signed client for the own-panel probe, using the existing injection loader.
 
 `research/tools/window-alpha-probe.cpp`
 : Desktop-independent effective-alpha contract probe.

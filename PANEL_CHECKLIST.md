@@ -158,17 +158,17 @@ and upstream sources: [smaller media backend](research/CANDIDATES.md#smaller-med
 
 ## HOSTED INPUT
 
-1. [ ] **Separate input from composition.** Validate a nonzero hosted context in
-   [the mirror probe](research/HOSTED_INPUT.md), including its opaque control
-   phase. Test client-alpha and system-alpha suppression; neither has a confirmed
-   live mirror result. If both suppress the mirror, identify a WindowServer
-   composition gate that preserves hosted content and tagged input.
-2. [ ] **Native source placement.** Push slot frames to owners on layout changes,
-   place undrawn sources over their slots, and remove synchronous placement
-   requests and pointer-event relaying after native delivery is verified.
-   Cover Spaces, fullscreen reveal, Mission Control, popup anchoring and restore.
-3. [ ] **Panel lifecycle.** Enable hosted input with panel startup and disable it
-   on restoration once native source placement is active.
+1. [x] **Separate input from composition.** The own-panel
+   [mirror probe](research/HOSTED_INPUT.md) retains its hosted content at system
+   alpha zero and receives native input in the source, with no slot clicks.
+   Client alpha remains one; the source adds no composed output.
+2. [ ] **Native source placement.** Tray frames are pushed without replies on
+   layout changes; tagged sources sit over their slots and receive native input.
+   Tray popup/global-monitor paths make no synchronous placement requests.
+   Convert menu sources and retire their pointer relay; cover Space switches,
+   fullscreen reveal, Mission Control, popup anchoring and restore live.
+3. [x] **Panel lifecycle.** Panel startup enables hosted input; restoration disables
+   it after source owners retire.
 
 ## KDE THEMES
 

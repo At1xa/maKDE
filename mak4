@@ -192,6 +192,7 @@ panel() { # on|off|status
       fi ;;
     on)
       build "${PANEL_TARGETS[@]}"
+      menubar input-on >/dev/null || die 'WindowServer hosted input could not start'
       mkdir -p "$DOCK_STATE"; : >"$DOCK_STATE/applied" # `mak4 off` has something to restore
       local pt='' pt_at=''
       if [[ -n ${MAK4_VERBOSE:-} ]]; then pt_at=$(now); fi
@@ -299,6 +300,7 @@ panel() { # on|off|status
       # The fade follows the Dock runtime; a Dock without it has nothing to release.
       ( dock_run dock-background 0 fade-off "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || true ) & jobs+=($!)
       for job in "${jobs[@]}"; do wait "$job" || result=1; done
+      menubar input-off >/dev/null || result=1
       [[ $result != 0 ]] || rm -f "$PANEL_STATE/status.pids"
       if [[ $result != 0 ]]; then
         echo 'ERROR: panel processes stopped, but native runtime restoration failed.' >&2
