@@ -24,6 +24,9 @@ in the task-panel window. Each Space has one panel window: its background,
 tasks and clock share that window with CALayerHosts for menus and tray items.
 remote-surface.hpp publishes source-window layer contexts; remote-view.hpp
 embeds them and sends pointer events to the owner without waiting for a reply.
+WindowServer's tagged hosted-input hook and the source-alpha probes are described
+in [HOSTED_INPUT.md](HOSTED_INPUT.md). Source suppression and native event delivery
+are not integrated into panel layout.
 The host's control endpoint receives context registrations directly (message 4)
 and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
 Window levels do not determine panel ownership or fade eligibility.

@@ -76,6 +76,11 @@ QuartzCore's own blur code, report the state, blur counts and GPU time, or list
 the last 128 blurred backdrops with their rects, scale and result.
 mak4 panel on and off run kawase-on and kawase-off.
 .TP
+.B mak4 menubar input-on|input-off|input-status
+Let WindowServer route clicks to windows tagged as hosted (window tag bit 61)
+while they are fully transparent, restore its own hit test, or report the state
+and the last hit tests on tagged windows.
+.TP
 .B mak4 menubar outputs-retire|outputs-restore|outputs-status|outputs-trace
 Stop WindowServer's native menu-bar outputs, restore them, report whether they
 are retired and how many remain, or add the per-placement companion trace.

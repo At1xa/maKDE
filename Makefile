@@ -133,7 +133,7 @@ build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/server-input.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/server-kawase.o $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 

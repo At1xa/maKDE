@@ -156,6 +156,20 @@ and upstream sources: [smaller media backend](research/CANDIDATES.md#smaller-med
    and update docs to identify the remaining library dependency. Run required
    runtime/focused checks, install and commit; preserve the user session.
 
+## HOSTED INPUT
+
+1. [ ] **Separate input from composition.** Validate a nonzero hosted context in
+   [the mirror probe](research/HOSTED_INPUT.md), including its opaque control
+   phase. Test client-alpha and system-alpha suppression; neither has a confirmed
+   live mirror result. If both suppress the mirror, identify a WindowServer
+   composition gate that preserves hosted content and tagged input.
+2. [ ] **Native source placement.** Push slot frames to owners on layout changes,
+   place undrawn sources over their slots, and remove synchronous placement
+   requests and pointer-event relaying after native delivery is verified.
+   Cover Spaces, fullscreen reveal, Mission Control, popup anchoring and restore.
+3. [ ] **Panel lifecycle.** Enable hosted input with panel startup and disable it
+   on restoration once native source placement is active.
+
 ## KDE THEMES
 
 Oxygen is the default, but artwork should come from any Plasma desktop theme,
