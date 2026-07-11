@@ -39,7 +39,7 @@ Generated assets ship with the installation. Pins are defined in the
 | npm | REA `ci` and `build:cached`; local package declares `npm@11.16.0` |
 | Ghidra | Exact-image import, decompilation and symbol analysis; formula selects `12.1.4` |
 | Temurin/OpenJDK | Ghidra Java runtime; formula selects `25.0.4.1` |
-| Python 3 standard library | `reverse`, `rea`, `rea-session` and research probe wrappers; no third-party Python imports established in these wrappers |
+| LuaJIT | Project-written REA/Ghidra wrappers, JSON and process supervision; Apple CommonCrypto supplies SHA-256 through FFI |
 | OpenCode | Optional `reverse` analysis command, not required for ordinary Ghidra exports |
 
 Formula selections are checkout configuration, not claims about latest upstream

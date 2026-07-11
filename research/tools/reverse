@@ -1,333 +1,205 @@
-#!/usr/bin/env python3
-"""Native macOS Ghidra + OpenCode workflow; all Apple artifacts stay ignored."""
-import argparse
-import hashlib
-import json
-import os
-import shlex
-import shutil
-import struct
-from pathlib import Path
-import subprocess
-import sys
-
-ROOT = Path(__file__).resolve().parents[2]
-LOCAL = ROOT / "research/local"
-SCRIPTS = ROOT / "research/tools/ghidra"
-IMAGES = {
-    "SkyLight": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
-    "AppKit": "/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
-    "HIToolbox": "/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/HIToolbox",
+#!/usr/bin/env luajit
+local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
+local localdir, scripts = R.localdir, R.root .. '/research/tools/ghidra'
+local images = {
+	SkyLight = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight',
+	AppKit = '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit',
+	HIToolbox = '/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/HIToolbox',
 }
-STANDALONE = {
-    "ControlCenter": "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
-    "WindowServer": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer",
+local standalone = {
+	ControlCenter = '/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter',
+	WindowServer = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer',
 }
-
-
-def image_uuid(path):
-    data = path.read_bytes()
-    # Standalone Apple apps can be universal; the runtime and our Ghidra processor
-    # use the Apple-silicon slice, not the first (often x86_64) architecture.
-    if len(data) >= 8 and struct.unpack_from(">I", data)[0] in (0xCAFEBABE, 0xCAFEBABF):
-        magic, count = struct.unpack_from(">II", data)
-        layout = ">IIQQII" if magic == 0xCAFEBABF else ">IIIII"
-        size = struct.calcsize(layout)
-        if count > 100 or 8 + count * size > len(data):
-            raise RuntimeError("Malformed universal Mach-O architecture table")
-        slices = []
-        for index in range(count):
-            cpu, subtype, offset, length, *_ = struct.unpack_from(layout, data, 8 + index * size)
-            if offset + length > len(data):
-                raise RuntimeError("Malformed universal Mach-O slice")
-            if cpu == 0x0100000C:
-                slices.append((subtype & 0xFFFFFF, offset, length))
-        if not slices:
-            raise RuntimeError("Universal Mach-O has no Apple-silicon slice")
-        _, offset, length = next((entry for entry in slices if entry[0] == 2), slices[0])
-        data = data[offset:offset + length]
-    if len(data) < 32 or struct.unpack_from("<I", data)[0] != 0xFEEDFACF:
-        raise RuntimeError("Expected a thin 64-bit Mach-O for UUID validation")
-    count = struct.unpack_from("<I", data, 16)[0]
-    offset = 32
-    for _ in range(count):
-        command, size = struct.unpack_from("<II", data, offset)
-        if size < 8 or offset + size > len(data):
-            raise RuntimeError("Malformed Mach-O load commands")
-        if command == 0x1B:
-            return data[offset + 8:offset + 24].hex()
-        offset += size
-    raise RuntimeError("Mach-O UUID missing")
-
-
-# A formula's fixed Homebrew link, so analysis does not invoke Homebrew.
-def prefix(formula):
-    return Path("/opt/homebrew/opt") / formula.rsplit("/", 1)[-1]
-
-
-def headless(args, log, memory="4G"):
-    ghidra = prefix("mak4/research/mak4-ghidra") / "libexec"
-    java = prefix("mak4/research/mak4-java") / "libexec/Contents/Home/bin/java"
-    if not java.exists():
-        raise RuntimeError("Homebrew Java installation is missing")
-    # Run the selected JDK explicitly; LaunchSupport can otherwise select a cached JDK.
-    command = [str(java), "-Djava.system.class.loader=ghidra.GhidraClassLoader",
-               "-Djava.awt.headless=true", "-Dfile.encoding=UTF8", "--enable-native-access=ALL-UNNAMED",
-               "-XX:ParallelGCThreads=2", "-XX:CICompilerCount=2", "-Xmx" + memory,
-               "-cp", str(ghidra / "Ghidra/Framework/Utility/lib/Utility.jar"),
-               "ghidra.Ghidra", "ghidra.app.util.headless.AnalyzeHeadless", *map(str, args)]
-    log.parent.mkdir(parents=True, exist_ok=True)
-    print("Ghidra log: " + str(log), flush=True)
-    with log.open("w") as output:
-        result = subprocess.run(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
-    text = log.read_text(errors="replace")
-    # Headless sometimes returns zero after a script compilation/execution failure.
-    if result.returncode or "ERROR " in text or "DECOMPILATION FAILED:" in text:
-        raise RuntimeError("Ghidra failed; inspect " + str(log))
-    if "REPORT: Analysis timed out" in text:
-        raise RuntimeError("Ghidra analysis timed out; saved imports may be used for selective exports: " + str(log))
-
-
-def setup():
-    subprocess.run(["brew", "tap-new", "mak4/research"], check=False,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    tap = Path(subprocess.check_output(["brew", "--repository", "mak4/research"], text=True).strip())
-    for source in (ROOT / "research/tools/homebrew").glob("*.rb"):
-        (tap / "Formula" / source.name).write_bytes(source.read_bytes())
-    subprocess.run(["brew", "install", "mak4/research/mak4-java", "mak4/research/mak4-ghidra"], check=True)
-
-
-def extract():
-    cache = Path("/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e")
-    if not cache.exists():
-        raise RuntimeError("This workflow currently expects an arm64e macOS dyld cache")
-    project = LOCAL / "projects"
-    project.mkdir(parents=True, exist_ok=True)
-    output = LOCAL / "binaries"
-    output.mkdir(parents=True, exist_ok=True)
-    # A tiny project supplies the script context; the cache itself is not imported.
-    marker = ROOT / "build/menubar-titles.dylib"
-    if not marker.exists():
-        subprocess.run(["make", "build/menubar-titles.dylib"], cwd=ROOT, check=True)
-    operation = ["-process", marker.name] if (project / "cache-export.gpr").exists() else ["-import", marker]
-    headless([project, "cache-export", *operation, "-noanalysis", "-scriptPath", SCRIPTS,
-              "-preScript", "ExportDyld.java", cache, output, *IMAGES.values()],
-             LOCAL / "extract.log", memory="8G")
-    manifest = {"os": subprocess.check_output(["sw_vers"], text=True), "cache": str(cache), "images": {}}
-    for name, path in IMAGES.items():
-        binary = output / name
-        if not binary.exists() or not binary.stat().st_size:
-            raise RuntimeError("Missing extracted image: " + name)
-        manifest["images"][name] = {"source": path, "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
-    for name, path in STANDALONE.items():
-        source = Path(path)
-        if source.is_file():
-            binary = output / name
-            shutil.copyfile(source, binary)  # Do not propagate protected Apple file flags.
-            manifest["images"][name] = {"source": path, "sha256": hashlib.sha256(binary.read_bytes()).hexdigest()}
-    (LOCAL / "binaries/manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-
-
-def analyze(target, needles, seconds, export_only=False):
-    binary = LOCAL / "binaries" / target
-    if not binary.exists():
-        raise RuntimeError("Run reverse extract first")
-    project = LOCAL / "projects"
-    project.mkdir(parents=True, exist_ok=True)
-    ready = project / (target + ".ready")
-    imported_record = project / (target + ".imported")
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    imported = ready.exists() and ready.read_text().strip() == digest
-    # Existing project calls are read-only exports; do not rerun expensive analysis.
-    resumable = imported_record.exists() and imported_record.read_text().strip() == digest
-    if export_only and not (imported or resumable):
-        raise RuntimeError("No imported project for this binary; run analyze first")
-    if export_only:
-        imported = True  # Selective export may use a clearly recorded partial-analysis project.
-    operation = ["-process", target, "-noanalysis", "-readOnly"] if imported else ["-process", target] if resumable else ["-import", binary, "-loader", "MachoLoader", "-processor", "AARCH64:LE:64:AppleSilicon", "-cspec", "default", "-overwrite"]
-    output = LOCAL / "decompiled"
-    # Never mix decompilation from different builds of the same framework.
-    if not imported and not resumable and (output / target).exists():
-        shutil.rmtree(output / target)
-    log = LOCAL / (target + "-analysis.log")
-    try:
-        headless([project, target, *operation, "-max-cpu", "2", "-analysisTimeoutPerFile", str(seconds),
-                  "-scriptPath", SCRIPTS, "-postScript", "DecompileSelected.java", output, *needles], log)
-    finally:
-        # Preserve completed import work if analysis times out, and resume it next time.
-        if log.exists() and "Save succeeded for:" in log.read_text(errors="replace"):
-            imported_record.write_text(digest + "\n")
-    index = output / target / "functions.tsv"
-    if not index.exists() or not index.read_text().strip():
-        raise RuntimeError("No matching functions; inspect project symbols before using different queries")
-    if "DECOMPILED " not in log.read_text(errors="replace"):
-        raise RuntimeError("No functions match this query; existing exports were preserved")
-    if any(line.split("\t")[-1] != "true" for line in index.read_text().splitlines()):
-        raise RuntimeError("Some selected functions failed to decompile; inspect " + str(index))
-    if not export_only:
-        ready.write_text(digest + "\n")
-    print(index.read_text(), end="")
-
-
-def ask(target, question):
-    directory = LOCAL / "decompiled" / target
-    if not (directory / "functions.tsv").exists():
-        raise RuntimeError("Run reverse analyze first")
-    prompt = ("Read " + str(directory) + ". Analyze the decompiled functions for: " + question +
-              " Cite exact symbol names, addresses and files for every conclusion. Separate observations from "
-              "hypotheses. Do not execute or modify code. Do not copy decompiler output into implementation "
-              "files. Explain behavior and suggest experiments. Do not read credentials or unrelated directories.")
-    output = LOCAL / (target + "-analysis.jsonl")
-    with output.open("w") as stream:
-        subprocess.run(["opencode", "run", "--standalone", "--agent", "plan", "-m", "opencode/big-pickle",
-                        "--format", "json", prompt], cwd=ROOT, stdout=stream, check=True)
-    answers = []
-    for line in output.read_text().splitlines():
-        record = json.loads(line)
-        if record.get("type") == "text":
-            answers.append(record["part"]["text"])
-    if not answers:
-        raise RuntimeError("OpenCode produced no analysis; inspect " + str(output))
-    report = output.with_suffix(".md")
-    report.write_text("\n\n".join(answers) + "\n")
-    print(report)
-
-
-def symbols(target, needles):
-    binary = LOCAL / "binaries" / target
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    project = LOCAL / "projects"
-    if not any((project / (target + suffix)).exists() and
-               (project / (target + suffix)).read_text().strip() == digest
-               for suffix in (".ready", ".imported")):
-        raise RuntimeError("No matching imported project; run analyze first")
-    output = LOCAL / (target + "-symbols.tsv")
-    headless([project, target, "-process", target, "-noanalysis", "-readOnly",
-              "-scriptPath", SCRIPTS, "-postScript", "ListSymbols.java", output,
-              *(needles or ["Menu", "Status"])], LOCAL / (target + "-symbols.log"))
-    if not output.exists() or not output.read_text().strip():
-        raise RuntimeError("No matching symbols; inspect the project manually")
-    print(output)
-
-
-def label_running(target, needles, pid):
-    if not pid or pid <= 0:
-        raise RuntimeError("Control Center runtime labeling needs an explicit --pid PID")
-    binary = LOCAL / "binaries" / target
-    expected = image_uuid(binary)
-    project = LOCAL / "projects"
-    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
-    if not any((project / (target + suffix)).exists() and
-               (project / (target + suffix)).read_text().strip() == digest
-               for suffix in (".ready", ".imported")):
-        raise RuntimeError("Import this binary before applying live runtime labels")
-    sources = [ROOT / name for name in ("research/tools/runtime-labels.mm", "research/tools/runtime-labeler.mm",
-               "src/inject/main.cpp", "src/inject/bootstrap.S", "src/inject/api.hpp", "src/inject/entitlements.plist")]
-    version = hashlib.sha256(b"".join(path.read_bytes() for path in sources)).hexdigest()[:16]
-    directory = LOCAL / "tools"
-    directory.mkdir(parents=True, exist_ok=True)
-    library, controller = directory / ("runtime-labels-" + version + ".dylib"), directory / ("runtime-labeler-" + version)
-    flags = ["clang++", "-arch", "arm64e", "-std=c++17", "-O2", "-Wall", "-Wextra", "-fobjc-arc"]
-    if not library.exists():
-        subprocess.run([*flags, "-dynamiclib", str(sources[0]), "-framework", "Foundation", "-o", str(library)], check=True)
-    if not controller.exists():
-        subprocess.run([*flags, "-DMAK4_INJECT_LIBRARY", *map(str, sources[1:4]),
-                        "-framework", "Foundation", "-o", str(controller)], check=True)
-        subprocess.run(["codesign", "--force", "--sign", "-", "--entitlements", str(sources[-1]), str(controller)], check=True)
-    records = []
-    for needle in needles or ["ControlCenterApp.StatusItem"]:
-        result = subprocess.run([str(controller), str(pid), str(library), needle, target],
-                                text=True, capture_output=True, timeout=30)
-        if result.returncode or not result.stdout.startswith("PASS:"):
-            raise RuntimeError(result.stdout + result.stderr)
-        if ("# " + target + " UUID " + expected) not in result.stdout:
-            raise RuntimeError("Running image differs from extracted binary; refusing live labels")
-        records.extend(line for line in result.stdout.splitlines()[1:] if line)
-    symbols = LOCAL / (target + "-runtime-methods.tsv")
-    symbols.write_text("\n".join(dict.fromkeys(records)) + "\n")
-    headless([project, target, "-process", target, "-noanalysis", "-max-cpu", "2",
-              "-scriptPath", SCRIPTS, "-preScript", "ImportObjC.java", symbols,
-              "-postScript", "DecompileSelected.java", LOCAL / "decompiled", *(needles or ["StatusItem"])],
-             LOCAL / (target + "-labels.log"))
-    print("Validated live runtime labels saved: " + str(symbols))
-
-
-def label(target, needles, pid=None, classes=None):
-    if target == "ControlCenter":
-        label_running(target, needles, pid)
-        return
-    if target != "AppKit":
-        raise RuntimeError("Runtime Objective-C labels currently target AppKit and ControlCenter")
-    subprocess.run(["make", "build/objc-symbols"], cwd=ROOT, check=True)
-    symbols = LOCAL / "AppKit-runtime-methods.tsv"
-    subprocess.run([str(ROOT / "build/objc-symbols"), str(symbols), "MenuBar", "StatusBar", "StatusItem", "MenuImpl", "MenuTracking", "NSMenu", "AppleMenu", *(classes or [])], cwd=ROOT, check=True)
-    expected = image_uuid(LOCAL / "binaries/AppKit")
-    if ("# AppKit UUID " + expected) not in symbols.read_text():
-        raise RuntimeError("Runtime AppKit differs from extracted AppKit; extract this OS build first")
-    headless([LOCAL / "projects", target, "-process", target, "-noanalysis", "-max-cpu", "2",
-              "-scriptPath", SCRIPTS, "-preScript", "ImportObjC.java", symbols,
-              "-postScript", "DecompileSelected.java", LOCAL / "decompiled",
-              *(needles or ["NSMenuTrackingSession", "MenuBarImpl", "StatusItem", "StatusBarButton"])],
-             LOCAL / "AppKit-labels.log")
-    print("Runtime method encodings and labeled decompilation saved under research/local.")
-
-
-def ui():
-    ghidra = prefix("mak4/research/mak4-ghidra") / "libexec"
-    java = prefix("mak4/research/mak4-java") / "libexec/Contents/Home/bin/java"
-    if not java.exists():
-        raise RuntimeError("Homebrew Java installation is missing")
-    # Match upstream GUI flags while avoiding LaunchSupport's cached system JDK.
-    flags = []
-    for line in (ghidra / "support/launch.properties").read_text().splitlines():
-        if line.startswith(("VMARGS=", "VMARGS_MACOS=")):
-            flags.extend(shlex.split(line.split("=", 1)[1]))
-    if "--enable-native-access=ALL-UNNAMED" not in flags:
-        flags.append("--enable-native-access=ALL-UNNAMED")
-    command = [str(java), *flags, "-Xdock:name=Ghidra",
-               "-Xmx4G", "-cp", str(ghidra / "Ghidra/Framework/Utility/lib/Utility.jar"),
-               "ghidra.Ghidra", "ghidra.GhidraRun"]
-    LOCAL.mkdir(parents=True, exist_ok=True)
-    log = LOCAL / "Ghidra-ui.log"
-    with log.open("a") as output:
-        process = subprocess.Popen(command, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT,
-                                   start_new_session=True)
-    print("Ghidra GUI PID " + str(process.pid) + "; log: " + str(log))
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["setup", "extract", "analyze", "decompile", "symbols", "label", "ask", "ui"])
-    parser.add_argument("target", nargs="?", choices=list(IMAGES)+list(STANDALONE))
-    parser.add_argument("arguments", nargs="*")
-    parser.add_argument("--analysis-seconds", type=int, default=300)
-    parser.add_argument("--pid", type=int, help="explicit running Control Center owner for runtime labeling")
-    parser.add_argument("--classes", nargs="*", default=[], help="extra AppKit class-name substrings to label")
-    args = parser.parse_args()
-    if args.command == "setup":
-        setup()
-    elif args.command == "extract":
-        extract()
-    elif args.command == "ui":
-        ui()
-    elif not args.target:
-        parser.error("target required")
-    elif args.command in ("analyze", "decompile"):
-        if args.analysis_seconds <= 0:
-            parser.error("analysis-seconds must be positive")
-        analyze(args.target, args.arguments or ["MenuBar"], args.analysis_seconds, args.command == "decompile")
-    elif args.command == "label":
-        label(args.target, args.arguments, args.pid, args.classes)
-    elif args.command == "symbols":
-        symbols(args.target, args.arguments)
-    else:
-        if not args.arguments:
-            parser.error("ask requires a question")
-        ask(args.target, " ".join(args.arguments))
-
-
-if __name__ == "__main__":
-    try:
-        main()
-    except (RuntimeError, subprocess.CalledProcessError) as error:
-        sys.exit(str(error))
+local ghidra = '/opt/homebrew/opt/mak4-ghidra/libexec'
+local java = '/opt/homebrew/opt/mak4-java/libexec/Contents/Home/bin/java'
+local project = localdir .. '/projects'
+local function keys(t) local out = {}; for key in pairs(t) do out[#out + 1] = key end; table.sort(out); return out end
+local function headless(argv, log, memory)
+	assert(R.exists(java), 'Homebrew Java installation is missing')
+	local command = R.args(java, '-Djava.system.class.loader=ghidra.GhidraClassLoader',
+		'-Djava.awt.headless=true', '-Dfile.encoding=UTF8', '--enable-native-access=ALL-UNNAMED',
+		'-XX:ParallelGCThreads=2', '-XX:CICompilerCount=2', '-Xmx' .. (memory or '4G'),
+		'-cp', ghidra .. '/Ghidra/Framework/Utility/lib/Utility.jar',
+		'ghidra.Ghidra', 'ghidra.app.util.headless.AnalyzeHeadless', argv)
+	R.mkdir(R.dirname(log)); print('Ghidra log: ' .. log); io.flush()
+	local _, code = R.run(command, {cwd = R.root, out = log, err = log, check = false})
+	local text = R.read(log)
+	assert(code == 0 and not text:find('ERROR ', 1, true) and not text:find('DECOMPILATION FAILED:', 1, true), 'Ghidra failed; inspect ' .. log)
+	assert(not text:find('REPORT: Analysis timed out', 1, true), 'Ghidra analysis timed out; saved imports may be used for selective exports: ' .. log)
+end
+local function setup()
+	R.run({'brew', 'tap-new', 'mak4/research'}, {out = '/dev/null', err = '/dev/null', check = false})
+	local tap = R.trim(R.capture({'brew', '--repository', 'mak4/research'}))
+	local sources = R.capture({'/usr/bin/find', R.root .. '/research/tools/homebrew', '-name', '*.rb', '-type', 'f', '-maxdepth', '1'})
+	for source in sources:gmatch('[^\n]+') do R.write(tap .. '/Formula/' .. source:match('[^/]+$'), R.read(source)) end
+	R.run({'brew', 'install', 'mak4/research/mak4-java', 'mak4/research/mak4-ghidra'})
+end
+local function extract()
+	local cache = '/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e'
+	assert(R.exists(cache), 'This workflow currently expects an arm64e macOS dyld cache')
+	local output = localdir .. '/binaries'
+	R.mkdir(project); R.mkdir(output)
+	local marker = R.root .. '/build/menubar-titles.dylib'
+	if not R.exists(marker) then R.run({'make', 'build/menubar-titles.dylib'}, {cwd = R.root}) end
+	local operation = R.exists(project .. '/cache-export.gpr') and {'-process', marker:match('[^/]+$')} or {'-import', marker}
+	local paths = {}; for _, name in ipairs(keys(images)) do paths[#paths + 1] = images[name] end
+	headless(R.args(project, 'cache-export', operation, '-noanalysis', '-scriptPath', scripts,
+		'-preScript', 'ExportDyld.java', cache, output, paths), localdir .. '/extract.log', '8G')
+	local manifest = {os = R.capture({'sw_vers'}), cache = cache, images = {}}
+	for name, path in pairs(images) do
+		local binary = output .. '/' .. name
+		assert(R.exists(binary) and #R.read(binary) > 0, 'Missing extracted image: ' .. name)
+		manifest.images[name] = {source = path, sha256 = R.hash(binary)}
+	end
+	for name, path in pairs(standalone) do
+		if R.exists(path) then
+			R.write(output .. '/' .. name, R.read(path))
+			manifest.images[name] = {source = path, sha256 = R.hash(output .. '/' .. name)}
+		end
+	end
+	R.json(output .. '/manifest.json', manifest)
+end
+local function matching(target)
+	local digest = R.hash(localdir .. '/binaries/' .. target)
+	for _, suffix in ipairs({'.ready', '.imported'}) do
+		local record = project .. '/' .. target .. suffix
+		if R.exists(record) and R.trim(R.read(record)) == digest then return true, digest end
+	end
+	return false, digest
+end
+local function analyze(target, needles, seconds, export)
+	local binary, ready = localdir .. '/binaries/' .. target, project .. '/' .. target .. '.ready'
+	assert(R.exists(binary), 'Run reverse extract first'); R.mkdir(project)
+	local resumable, digest = matching(target)
+	local imported = R.exists(ready) and R.trim(R.read(ready)) == digest
+	if export then assert(resumable, 'No imported project for this binary; run analyze first'); imported = true end
+	local operation = imported and {'-process', target, '-noanalysis', '-readOnly'} or resumable and {'-process', target}
+		or {'-import', binary, '-loader', 'MachoLoader', '-processor', 'AARCH64:LE:64:AppleSilicon', '-cspec', 'default', '-overwrite'}
+	local output, log = localdir .. '/decompiled', localdir .. '/' .. target .. '-analysis.log'
+	if not imported and not resumable and R.exists(output .. '/' .. target) then R.run({'/bin/rm', '-rf', output .. '/' .. target}) end
+	local ok, err = pcall(headless, R.args(project, target, operation, '-max-cpu', '2', '-analysisTimeoutPerFile', seconds,
+		'-scriptPath', scripts, '-postScript', 'DecompileSelected.java', output, needles), log)
+	if R.exists(log) and R.read(log):find('Save succeeded for:', 1, true) then R.write(project .. '/' .. target .. '.imported', digest .. '\n') end
+	if not ok then error(err, 0) end
+	local index = output .. '/' .. target .. '/functions.tsv'
+	assert(R.exists(index) and R.trim(R.read(index)) ~= '', 'No matching functions; inspect project symbols before using different queries')
+	assert(R.read(log):find('DECOMPILED ', 1, true), 'No functions match this query; existing exports were preserved')
+	for line in R.read(index):gmatch('[^\n]+') do assert(line:match('\ttrue$'), 'Some selected functions failed to decompile; inspect ' .. index) end
+	if not export then R.write(ready, digest .. '\n') end
+	io.write(R.read(index))
+end
+local function ask(target, words)
+	local directory = localdir .. '/decompiled/' .. target
+	assert(R.exists(directory .. '/functions.tsv'), 'Run reverse analyze first')
+	local prompt = 'Read ' .. directory .. '. Analyze the decompiled functions for: ' .. table.concat(words, ' ') ..
+		' Cite exact symbol names, addresses and files for every conclusion. Separate observations from hypotheses.' ..
+		' Do not execute or modify code. Do not copy decompiler output into implementation files.' ..
+		' Explain behavior and suggest experiments. Do not read credentials or unrelated directories.'
+	local output = localdir .. '/' .. target .. '-analysis.jsonl'
+	R.run({'opencode', 'run', '--standalone', '--agent', 'plan', '-m', 'opencode/big-pickle', '--format', 'json', prompt}, {cwd = R.root, out = output})
+	local answers = {}
+	for line in R.read(output):gmatch('[^\n]+') do local row = R.decode(line); if row.type == 'text' then answers[#answers + 1] = row.part.text end end
+	assert(#answers > 0, 'OpenCode produced no analysis; inspect ' .. output)
+	local report = localdir .. '/' .. target .. '-analysis.md'
+	R.write(report, table.concat(answers, '\n\n') .. '\n'); print(report)
+end
+local function symbols(target, needles)
+	assert(matching(target), 'No matching imported project; run analyze first')
+	local output = localdir .. '/' .. target .. '-symbols.tsv'
+	headless(R.args(project, target, '-process', target, '-noanalysis', '-readOnly',
+		'-scriptPath', scripts, '-postScript', 'ListSymbols.java', output, needles), localdir .. '/' .. target .. '-symbols.log')
+	assert(R.exists(output) and R.trim(R.read(output)) ~= '', 'No matching symbols; inspect the project manually'); print(output)
+end
+local function labelRunning(target, needles, pid)
+	assert(pid and pid > 0, 'Control Center runtime labeling needs an explicit --pid PID')
+	local expected = R.image_uuid(localdir .. '/binaries/' .. target)
+	assert(matching(target), 'Import this binary before applying live runtime labels')
+	local sources = {}
+	for _, name in ipairs({'research/tools/runtime-labels.mm', 'research/tools/runtime-labeler.mm',
+		'src/inject/main.cpp', 'src/inject/bootstrap.S', 'src/inject/api.hpp', 'src/inject/entitlements.plist'}) do sources[#sources + 1] = R.root .. '/' .. name end
+	local content = {}; for _, path in ipairs(sources) do content[#content + 1] = R.read(path) end
+	local version, directory = R.sha256(table.concat(content)):sub(1, 16), localdir .. '/tools'
+	R.mkdir(directory)
+	local library, controller = directory .. '/runtime-labels-' .. version .. '.dylib', directory .. '/runtime-labeler-' .. version
+	local flags = {'clang++', '-arch', 'arm64e', '-std=c++17', '-O2', '-Wall', '-Wextra', '-fobjc-arc'}
+	if not R.exists(library) then R.run(R.args(flags, '-dynamiclib', sources[1], '-framework', 'Foundation', '-o', library)) end
+	if not R.exists(controller) then
+		R.run(R.args(flags, '-DMAK4_INJECT_LIBRARY', {sources[2], sources[3], sources[4]}, '-framework', 'Foundation', '-o', controller))
+		R.run({'codesign', '--force', '--sign', '-', '--entitlements', sources[6], controller})
+	end
+	local records, seen = {}, {}
+	for _, needle in ipairs(needles) do
+		local out, code = R.capture({controller, tostring(pid), library, needle, target}, {check = false, timeout = 30})
+		assert(code == 0 and out:sub(1, 5) == 'PASS:', out)
+		assert(out:find('# ' .. target .. ' UUID ' .. expected, 1, true), 'Running image differs from extracted binary; refusing live labels')
+		local first = true
+		for line in out:gmatch('[^\n]+') do if not first and not seen[line] then records[#records + 1] = line; seen[line] = true end; first = false end
+	end
+	local output = localdir .. '/' .. target .. '-runtime-methods.tsv'
+	R.write(output, table.concat(records, '\n') .. '\n')
+	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', scripts,
+		'-preScript', 'ImportObjC.java', output, '-postScript', 'DecompileSelected.java', localdir .. '/decompiled', needles),
+		localdir .. '/' .. target .. '-labels.log')
+	print('Validated live runtime labels saved: ' .. output)
+end
+local function label(target, needles, pid, classes)
+	if target == 'ControlCenter' then labelRunning(target, #needles > 0 and needles or {'ControlCenterApp.StatusItem'}, pid); return end
+	assert(target == 'AppKit', 'Runtime Objective-C labels currently target AppKit and ControlCenter')
+	R.run({'make', 'build/objc-symbols'}, {cwd = R.root})
+	local output = localdir .. '/AppKit-runtime-methods.tsv'
+	R.run(R.args(R.root .. '/build/objc-symbols', output, {'MenuBar', 'StatusBar', 'StatusItem', 'MenuImpl', 'MenuTracking', 'NSMenu', 'AppleMenu'}, classes), {cwd = R.root})
+	assert(R.read(output):find('# AppKit UUID ' .. R.image_uuid(localdir .. '/binaries/AppKit'), 1, true), 'Runtime AppKit differs from extracted AppKit; extract this OS build first')
+	headless(R.args(project, target, '-process', target, '-noanalysis', '-max-cpu', '2', '-scriptPath', scripts,
+		'-preScript', 'ImportObjC.java', output, '-postScript', 'DecompileSelected.java', localdir .. '/decompiled',
+		#needles > 0 and needles or {'NSMenuTrackingSession', 'MenuBarImpl', 'StatusItem', 'StatusBarButton'}), localdir .. '/AppKit-labels.log')
+	print('Runtime method encodings and labeled decompilation saved under research/local.')
+end
+local function ui()
+	assert(R.exists(java), 'Homebrew Java installation is missing')
+	local flags = {}
+	for line in R.read(ghidra .. '/support/launch.properties'):gmatch('[^\n]+') do
+		local value = line:match('^VMARGS=(.*)') or line:match('^VMARGS_MACOS=(.*)')
+		if value then for _, flag in ipairs(R.words(value)) do flags[#flags + 1] = flag end end
+	end
+	local found = false; for _, flag in ipairs(flags) do if flag == '--enable-native-access=ALL-UNNAMED' then found = true end end
+	if not found then flags[#flags + 1] = '--enable-native-access=ALL-UNNAMED' end
+	R.mkdir(localdir)
+	local log = localdir .. '/Ghidra-ui.log'
+	local child = R.spawn(R.args('/usr/bin/nohup', java, flags, '-Xdock:name=Ghidra', '-Xmx4G',
+		'-cp', ghidra .. '/Ghidra/Framework/Utility/lib/Utility.jar', 'ghidra.Ghidra', 'ghidra.GhidraRun'),
+		{out = log, err = log, append = true, group = true})
+	print('Ghidra GUI PID ' .. child.pid .. '; log: ' .. log)
+end
+local usage = 'usage: reverse setup|extract|ui | analyze|decompile|symbols|label|ask TARGET [ARGUMENT ...] [--analysis-seconds N] [--pid PID] [--classes CLASS ...]'
+R.main(function()
+	if arg[1] == '--help' or arg[1] == '-h' then print(usage); return end
+	local command, target, needles, classes, seconds, pid = arg[1], nil, {}, {}, 300, nil
+	local valid = {setup = true, extract = true, ui = true, analyze = true, decompile = true, symbols = true, label = true, ask = true}
+	assert(valid[command], usage)
+	local i = 2
+	while i <= #arg do
+		local value = arg[i]
+		if value == '--analysis-seconds' or value == '--pid' then
+			i = i + 1; local n = tonumber(arg[i]); assert(n and n % 1 == 0, value .. ' requires an integer')
+			if value == '--pid' then pid = n else seconds = n end
+		elseif value == '--classes' then
+			while arg[i + 1] and arg[i + 1]:sub(1, 2) ~= '--' do i = i + 1; classes[#classes + 1] = arg[i] end
+		elseif value:sub(1, 2) == '--' then error('unknown option: ' .. value, 0)
+		elseif not target then target = value
+		else needles[#needles + 1] = value end
+		i = i + 1
+	end
+	if target then assert(images[target] or standalone[target], 'unknown target: ' .. target) end
+	if command == 'setup' then setup()
+	elseif command == 'extract' then extract()
+	elseif command == 'ui' then ui()
+	else
+		assert(target, 'target required')
+		if command == 'analyze' or command == 'decompile' then
+			assert(seconds > 0, 'analysis-seconds must be positive')
+			analyze(target, #needles > 0 and needles or {'MenuBar'}, seconds, command == 'decompile')
+		elseif command == 'symbols' then symbols(target, #needles > 0 and needles or {'Menu', 'Status'})
+		elseif command == 'label' then label(target, needles, pid, classes)
+		else assert(#needles > 0, 'ask requires a question'); ask(target, needles) end
+	end
+end)

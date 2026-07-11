@@ -1,56 +1,35 @@
-#!/usr/bin/env python3
-"""Pinned, checkout-local REA CLI/MCP; no agent configuration changes."""
-import os
-from pathlib import Path
-import shutil
-import subprocess
-import sys
-
-ROOT = Path(__file__).resolve().parents[2]
-SOURCE = ROOT / "research/local/rea"
-REVISION = "e5ee3ac658cd10ba23700e1757c86ce0a4520406"
-
-
-# A formula's fixed Homebrew link, so running REA does not invoke Homebrew.
-def prefix(name):
-    return Path("/opt/homebrew/opt") / name.rsplit("/", 1)[-1]
-
-
-def environment():
-    env = os.environ.copy()
-    env["PATH"] = str(prefix("mak4/research/mak4-research-node") / "libexec/bin") + os.pathsep + env["PATH"]
-    env["GHIDRA_INSTALL_DIR"] = str(prefix("mak4/research/mak4-ghidra") / "libexec")
-    env["JAVA_HOME"] = str(prefix("mak4/research/mak4-java") / "libexec/Contents/Home")
-    env.setdefault("GHIDRA_HEADLESS_MAXMEM", "4G")
-    env.setdefault("REA_GHIDRA_STARTUP_TIMEOUT_MS", "900000")
-    env["HUSKY"] = "0"
-    env.setdefault("REA_DARWIN_SWIFTC_PATH", str(ROOT / "research/tools/rea-swiftc"))
-    env.setdefault("SDKROOT", subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip())
-    return env
-
-
-def main():
-    args = sys.argv[1:]
-    if args == ["setup"]:
-        tap_root = Path(subprocess.check_output(["brew", "--repository", "mak4/research"], text=True).strip())
-        shutil.copy2(ROOT / "research/tools/homebrew/mak4-research-node.rb", tap_root / "Formula/mak4-research-node.rb")
-        subprocess.run(["brew", "install", "mak4/research/mak4-research-node"], check=True)
-        if not SOURCE.exists():
-            SOURCE.parent.mkdir(parents=True, exist_ok=True)
-            subprocess.run(["git", "clone", "https://github.com/morluto/rea", str(SOURCE)], check=True)
-            subprocess.run(["git", "checkout", "--detach", REVISION], cwd=SOURCE, check=True)
-        actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=SOURCE, text=True).strip()
-        if actual != REVISION:
-            raise RuntimeError(f"REA checkout is {actual}; expected {REVISION}. Existing checkout preserved.")
-        env = environment()
-        subprocess.run(["npm", "ci"], cwd=SOURCE, env=env, check=True)
-        subprocess.run(["npm", "run", "build:cached"], cwd=SOURCE, env=env, check=True)
-        return
-    env = environment()
-    if not args:
-        args = ["--help"]
-    os.execvpe("node", ["node", str(SOURCE / "scripts/rea.mjs"), *args], env)
-
-
-if __name__ == "__main__":
-    main()
+#!/usr/bin/env luajit
+local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
+local source = R.localdir .. '/rea'
+local revision = 'e5ee3ac658cd10ba23700e1757c86ce0a4520406'
+local function environment()
+	R.setenv('PATH', '/opt/homebrew/opt/mak4-research-node/libexec/bin:' .. (os.getenv('PATH') or ''))
+	R.setenv('GHIDRA_INSTALL_DIR', '/opt/homebrew/opt/mak4-ghidra/libexec')
+	R.setenv('JAVA_HOME', '/opt/homebrew/opt/mak4-java/libexec/Contents/Home')
+	R.defaultenv('GHIDRA_HEADLESS_MAXMEM', '4G')
+	R.defaultenv('REA_GHIDRA_STARTUP_TIMEOUT_MS', '900000')
+	R.setenv('HUSKY', '0')
+	R.defaultenv('REA_DARWIN_SWIFTC_PATH', R.root .. '/research/tools/rea-swiftc')
+	if not os.getenv('SDKROOT') then R.setenv('SDKROOT', R.capture({'xcrun', '--sdk', 'macosx', '--show-sdk-path'}):match('^%s*(.-)%s*$')) end
+end
+R.main(function()
+	if #arg == 1 and arg[1] == 'setup' then
+		local tap = R.capture({'brew', '--repository', 'mak4/research'}):match('^%s*(.-)%s*$')
+		R.write(tap .. '/Formula/mak4-research-node.rb', R.read(R.root .. '/research/tools/homebrew/mak4-research-node.rb'))
+		R.run({'brew', 'install', 'mak4/research/mak4-research-node'})
+		if not R.exists(source) then
+			R.mkdir(R.localdir)
+			R.run({'git', 'clone', 'https://github.com/morluto/rea', source})
+			R.run({'git', 'checkout', '--detach', revision}, {cwd = source})
+		end
+		local actual = R.capture({'git', 'rev-parse', 'HEAD'}, {cwd = source}):match('^%s*(.-)%s*$')
+		assert(actual == revision, 'REA checkout is ' .. actual .. '; expected ' .. revision .. '. Existing checkout preserved.')
+		environment()
+		R.run({'npm', 'ci'}, {cwd = source}); R.run({'npm', 'run', 'build:cached'}, {cwd = source})
+		return
+	end
+	environment()
+	local argv = {'node', source .. '/scripts/rea.mjs'}
+	if #arg == 0 then argv[#argv + 1] = '--help' else for _, value in ipairs(arg) do argv[#argv + 1] = value end end
+	R.exec(argv)
+end)

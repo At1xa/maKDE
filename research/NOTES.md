@@ -45,6 +45,8 @@ panel host chooses the menu for each Space locally from its front-app map.
 
 Each desktop keeps its own docked state and window pose; only the current desktop
 animates, and a switch makes the destination's state current without animation.
+Fullscreen clears the active desktop owner, preserves its saved docked pose and
+invalidates pending coverage callbacks. Returning adopts that pose directly.
 Coverage counts only windows on the evaluated desktop (SLSCopySpacesForWindows),
 because WindowServer shows both desktops' windows during a switch.
 Adaptive opacity uses the same per-Space coverage contract, updates only current
@@ -127,7 +129,7 @@ ImageIO, Quick Look and ffmpeg supply thumbnails. Finder reloads changed views.
 
 ## Validation
 
-Tests are C, C++, Objective-C++ or Bash. A failure names the property it checks
+Tests are C, C++, Objective-C++, LuaJIT or Bash. A failure names the property it checks
 and exits non-zero; tests/check.hpp prints one line per check. No test writes
 images or reports for later inspection. Scope is the integrated full-width top
 panel.
@@ -143,6 +145,7 @@ panel.
 | space-windows.mm, native-titles.mm, remote-surface.mm | Per-Space windows, title-window retirement, hosted surfaces |
 | menubar-*.mm, wifi-events.cpp, dock-import-page.cpp | Status/menu adapters, control port, Wi-Fi events, import-page writes |
 | backup.cpp, preview.cpp, folderpreview-smoke.sh, runtime-state.sh | Icon-cache backups, folder previews, command state cleanup |
+| research-tools.lua | Research wrapper UUID/hash checks, JSON, process cleanup, MCP framing and evidence preservation |
 
 Opt-in suites run alone in an unlocked session and restore foreground state:
 `test-panel-host`, `test-panel-integrated`, `test-panel-fullscreen`,

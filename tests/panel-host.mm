@@ -27,9 +27,37 @@ static void raiseApplication(NSRunningApplication *application){
  if(AXUIElementCopyAttributeValue(app,kAXFocusedWindowAttribute,&window)==kAXErrorSuccess && window)AXUIElementPerformAction((AXUIElementRef)window,kAXRaiseAction);
  if(window)CFRelease(window);CFRelease(app);[application activateWithOptions:NSApplicationActivateIgnoringOtherApps];
 }
+static int dockingState(NSString *root){
+ MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:root configuration:@{@"integrated":@YES,@"floating":@YES}];
+ [host adoptDesktop:std::string("desktop-a")];
+ [host setValue:@YES forKey:@"touchSettled"];[host setTouching:true];
+ check::that([[host valueForKey:@"docked"] boolValue],"A touching window docks its desktop");
+ [host adoptDesktop:std::string()];
+ [host updateTouching:@[]];[host setTouching:false];
+ [host adoptDesktop:std::string("desktop-a")];
+ check::that([[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==0,
+             "Returning from fullscreen restores the docked pose immediately");
+ [host adoptDesktop:std::string("desktop-b")];
+ check::that(![[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==1,
+             "A different desktop keeps its independent floating pose");
+ [host adoptDesktop:std::string("desktop-a")];
+ check::that([[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==0,
+             "Switching desktops preserves the saved docked pose");
+ [host setTouching:false];
+ check::that([[host valueForKey:@"touchWaiting"] boolValue],"Coverage changes within a desktop retain the debounce");
+ [host adoptDesktop:std::string()];
+ [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.03]];
+ check::that(![[host valueForKey:@"touchSettled"] boolValue] && ![[host valueForKey:@"touchWaiting"] boolValue],
+             "A callback from the previous Space cannot settle fullscreen coverage");
+ [host adoptDesktop:std::string("desktop-a")];
+ check::that([[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==0,
+             "An interrupted undock leaves the saved desktop docked");
+ return check::finish("Panel docking state");
+}
 int main(int argc,char **argv){@autoreleasepool{
- if(argc!=2)return 2;
+ if(argc!=2 && !(argc==3 && !strcmp(argv[2],"--docking-state-only")))return 2;
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+ if(argc==3)return dockingState(@(argv[1]));
  [NSApp finishLaunching];
  NSRunningApplication *original=NSWorkspace.sharedWorkspace.frontmostApplication;
  if([original.bundleIdentifier isEqual:@"com.apple.loginwindow"]){fputs("Unlock the macOS session before running foreground panel checks.\n",stderr);return 2;}

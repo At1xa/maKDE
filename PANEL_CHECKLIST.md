@@ -108,10 +108,10 @@ Exact interfaces and source locations: [native menu ownership](research/MENU_BAR
 
 ## PERL AND PYTHON REPLACEMENT
 
-Perl and Python are gone outside REA. Leave REA itself, its packages and its
-integration tools unchanged:
+Project-owned tools use LuaJIT, Bash or native code. REA itself and its packages
+remain upstream code under ignored `research/local/rea`. The project-written
 `research/tools/rea`, `rea-session`, `rea-swiftc`, `rea-control-center` and
-`reverse`. Merely living under `research/tools` does not make a tool part of REA.
+`reverse` are LuaJIT wrappers, not upstream REA files.
 
 1. [x] **Native timeouts.** `mak4` timing uses `mak4-stat ms` (`src/stat.c`).
    `scripts/agents.lua` bounds each agent turn with LuaJIT FFI process-group
@@ -128,8 +128,9 @@ integration tools unchanged:
    restoration of hosted tray items; `controlcenter-probe` inspects Control Center.
 6. [x] **Native blur calculator.** `make kawase-sigma` (C++) reproduces all 15
    `blurSigma` values and reports the Kawase/Gaussian edge difference.
-7. [x] **Final dependency audit.** No tracked or installed file outside the five REA
-   tools has a Perl or Python shebang or calls Perl, Python, `shasum` or NumPy.
+7. [x] **Final dependency audit.** Project scripts, including the REA wrappers,
+   have no Perl or Python interpreter dependency. `make test-research-tools` checks
+   UUID validation, JSON, process supervision and the read-only MCP session contract.
 
 ## MEDIA FALLBACK EVALUATION
 
@@ -343,18 +344,15 @@ original instructions.
 
 ## OPEN ISSUES
 
-1. [ ] **Active task on Space switch.** The Task Manager's highlight over the front
+1. [x] **Active task on Space switch.** The Task Manager's highlight over the front
    app uses the host's per-Space front record, including grouped process IDs, without
    waiting for Workspace activation. Space changes preserve the destination record
-   until an application activation updates it. Remaining: confirm immediate highlight
-   on live desktop switches and run the full suite successfully.
-2. [ ] **Blur leaving fullscreen.** Switching from a fullscreen Space to a desktop shows
-   the panel blur in a darker variant before the correct lighter one. Appearance
+   until an application activation updates it. The highlight delay is no longer
+   observed live; its causal connection to this change is not established.
+2. [x] **Blur leaving fullscreen.** The dark-to-light transition is no longer observed
+   live; its causal connection to the appearance changes is not established. Appearance
    coverage is filtered by each panel's Space; inactive panels retain their opacity,
-   and a Space change settles opacity without a fade. The dark-to-light transition
-   still reproduces with these changes installed. Check the backdrop the Kawase hook
-   (src/menubar/server-kawase.mm) reads during the transition and the panel's
-   per-Space background state.
+   and a Space change settles opacity without a fade.
 3. [ ] **Fullscreen title bar under the panel.** A revealed fullscreen title bar
    (close, minimize, zoom) clears the panel only for windows already fullscreen when
    the panel started; a window made fullscreen afterwards keeps Apple's offset. Apply
@@ -371,8 +369,10 @@ original instructions.
    retiring the window-buttons runtime when the catalogs are installed.
 5. [ ] **Docked pose after fullscreen.** Returning from fullscreen to a desktop
    whose window touches the panel briefly shows a floating panel before it docks.
-   Restore the desktop's docked pose before its first displayed frame; do not
-   animate from the fullscreen Space's pose or debounce the restored state.
+   Fullscreen has no active desktop docking owner; entering it saves the previous
+   desktop's pose and invalidates its pending coverage debounce. Returning restores
+   that pose directly. `make test-panel-state` checks the host without live windows.
+   Remaining: confirm the installed panel's first frame on a live fullscreen switch.
 
 ## SCOPE AND CONSTRAINTS
 

@@ -193,6 +193,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  std::map<std::string,pid_t> _fronts;
  NSString *_frontsSent;
  BOOL _docked,_touchWaiting,_touchSettled;
+ NSUInteger _touchGeneration;
  // Each desktop keeps its own docked state; only the current desktop animates.
  // Another desktop's window keeps its last pose, so a switch shows the
  // destination as it was instead of animating it from the previous desktop.
@@ -386,15 +387,14 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  return poses;
 }
 // A desktop switch makes the destination's own state current without animating it.
-- (void)adoptDesktop {
- std::string key=[self currentDesktop];
- if(key.empty() || key==_dockedSpace)return;
+- (void)adoptDesktop:(const std::string &)key {
+ if(key==_dockedSpace)return;
  if(!_dockedSpace.empty())_spaceDocked[_dockedSpace]=_docked;
  _dockedSpace=key;
  auto saved=_spaceDocked.find(key);
  _docked=saved!=_spaceDocked.end() && saved->second;menuSurface::docked=_docked;
  _floatingAnimation={};_floatingAnimation.from=_floatingAnimation.target=_docked?0:1;
- _touchWaiting=NO;_touchSettled=NO;
+ _touchWaiting=NO;_touchSettled=NO;++_touchGeneration;
  menuSurface::floatingness=_floatingAnimation.target;
 }
 // Every visible component uses body-local coordinates. Only this compositor
@@ -465,7 +465,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(!_running || _overview.active())return;
  auto wanted=menuSpaces::targets(_spaceTopology);
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
- [self adoptDesktop];
+ [self adoptDesktop:[self currentDesktop]];
  if(_coverageDirty){_coverageDirty=NO;++_snapshots;_coverageSpaces=[NSMutableDictionary new];_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
  menuSurface::floatingness=_floatingAnimation.value(CACurrentMediaTime());
  [self scheduleFloatingFrame];
@@ -529,6 +529,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  return false;
 }
 - (void)updateTouching:(NSArray *)coverage {
+ if(_dockedSpace.empty())return;
  bool touching=false;
  if([_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue]){
   NSArray *list=coverage ?: menuSurface::coverageWindows();
@@ -540,13 +541,18 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    touching=touching || [self covers:list region:region space:target.space];
   }
  }
+ [self setTouching:touching];
+}
+- (void)setTouching:(bool)touching {
+ if(_dockedSpace.empty())return;
  if(touching==_docked){_touchSettled=NO;return;}
  if(!_touchSettled){
   if(_touchWaiting)return;
   _touchWaiting=YES;
+  NSUInteger generation=_touchGeneration;
   __weak MAK4PanelHost *weak=self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-   MAK4PanelHost *owner=weak;if(!owner)return;
+   MAK4PanelHost *owner=weak;if(!owner || owner->_touchGeneration!=generation)return;
    owner->_touchWaiting=NO;owner->_touchSettled=YES;[owner scheduleMeasure];
   });
   return;
@@ -853,7 +859,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (void)stop {
  _running=NO;
  [self postSourceLayouts];
- _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;_spaceDocked.clear();_dockedSpace.clear();
+ _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;_touchWaiting=NO;++_touchGeneration;_spaceDocked.clear();_dockedSpace.clear();
  _floatingAnimation={};menuSurface::floatingness=1;
  _fronts.clear();_frontsSent=nil;
  _nativeVisibility.stop();
