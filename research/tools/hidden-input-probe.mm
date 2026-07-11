@@ -1,5 +1,5 @@
 // Does WindowServer route a click to a window whose alpha is 0, untagged and with the
-// hosted tag (bit 61, server-input.hpp, mak4 menubar input-on)? A source window placed at its
+// hosted tag (bit 61, server-input.hpp, research/tools/windowserver input-on)? A source window placed at its
 // panel slot then takes input natively while the panel shows it through its
 // hosted context. An opaque catcher window of this process sits under the probe window,
 // so the click lands on one of the two whatever the answer. Posts one click (needs

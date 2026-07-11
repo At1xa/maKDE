@@ -34,7 +34,6 @@ static const char *allowed[] = {
 	"src/menubar/inject.sh",
 	"build/appicon-core",
 	"build/foldericon-core",
-	"build/folderpreview-core",
 };
 
 static const char *root;

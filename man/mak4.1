@@ -1,215 +1,153 @@
-.TH MAK4 1 "October 23, 2026" "mak4" "User Commands"
+.TH MAK4 1 "November 8, 2026" "mak4" "User Commands"
 .SH NAME
-mak4 \- apply and restore KDE Oxygen components on macOS
+mak4 \- turn a macOS desktop into KDE with the Oxygen look
 .SH SYNOPSIS
-.B mak4
-.I command
-.RI [ arguments ]
+.B mak4 on|off|status
 .br
 .B mak4
-.I feature
+.I module
+.RI [ part ]
 .B on|off|status
 .RI [ arguments ]
 .SH DESCRIPTION
-mak4 changes application and folder icons, Finder previews and preferences,
-window buttons, Dock artwork and menu-bar artwork. Each component has its own
-apply, restore and status commands. Components work independently of the
-replacement panel.
+mak4 replaces Apple's menu bar and Dock with a KDE panel and gives Finder,
+window buttons and icons the Oxygen look. Each module turns on and off on its
+own; a module made of parts turns all of them on or off, and each part can be
+addressed alone.
 .PP
-The replacement panel is experimental. Native Dock and status registration
-remain in use; the panel retires WindowServer's native menu-bar outputs while it
-runs. See mak4 checklist for unfinished work and known limitations.
+The panel is experimental. Apple's Dock and status-item registration stay in
+use; the panel retires WindowServer's native menu-bar outputs while it runs.
 .SH COMMANDS
 .TP
-.B mak4 on|off|status
-Apply, restore or check dock-background, dock-icon,
-dock-trash, folderpreview, windowbuttons, menubar, menubar-icons and panel.
-This does not include finder-tweaks, theme, appicon or foldericon;
-control those separately. Use a component command below to change one feature.
+.B mak4 on
+Turn on the panel, Finder, window buttons and the icon theme, and turn off the
+Oxygen look for Apple's menu bar and Dock, which the panel replaces. The icon
+theme and Finder preferences are left alone when already on.
+.TP
+.B mak4 off
+Put everything back. Modules that are already off are not touched.
+.TP
+.B mak4 status
+Check every module that is on; modules that are off show as off without being
+contacted.
+.PP
+These print one line per module, its parts nested below it, with the module's
+state (OK, FAIL or OFF), TIME, the PEAK RSS of the processes it ran (root
+commands included), the RSS of the mak4 processes it leaves running, and the
+PID and name of each process it started or injected into. A module or part
+that did nothing shows \- for its time. Memory used inside Apple's processes is
+not separable and is not counted. Admin helper is mak4-root, which serves
+administrator requests until restart. realtime is the wall-clock time of the
+whole run, whose modules run in parallel, its largest peak, and the memory of
+everything mak4 leaves running.
 .TP
 .B mak4 build
 Build and install from the registered source checkout. Requires the checkout
-and its build dependencies. Reapply an active component to load its new build.
+and its build dependencies. Turn an active module on again to load its new
+build.
+.SS Modules
+on turns a module or part on, off restores what it changed, and status checks
+it. A module or part that is off shows as off.
 .TP
-.B mak4 checklist
-Show unfinished work and known limitations.
-.SS Individual runtime components
-on applies a component, off restores its previous state, and status checks it.
-.TP
-.B mak4 dock-background on|off|status [ASSET_DIR]
-Apply or restore the Oxygen background in Apple's Dock. ASSET_DIR selects
-exported panel artwork; the default is assets/oxygen-panel.
-.TP
-.B mak4 dock-icon on|off|status [IMAGE]
-Apply or restore the KDE logo on Finder's Dock tile.
-IMAGE overrides the bundled logo when applying.
-.TP
-.B mak4 dock-trash on|off|status [IMAGE_OR_DIR]
-Apply or restore Oxygen empty/full Trash icons in Apple's Dock.
-IMAGE_OR_DIR overrides the bundled artwork when applying.
-.TP
-.B mak4 folderpreview on|off|status
-Draw folder picture previews live in Finder. Does not write custom folder
-icons. Applying may relaunch Finder.
-.TP
-.B mak4 windowbuttons on|off|status [APP...]
-Apply or restore Oxygen close, minimize and zoom buttons.
-Omit APP to operate on eligible applications; on also starts the application
-watcher, and off stops it.
-Provide application names to operate on selected applications, for example
-.BR "mak4 windowbuttons on Finder" .
-Use --pid PID in place of APP to select a process.
-.TP
-.B mak4 finder-tweaks on|off|status
-Apply or restore Finder animation and search settings, and network/USB metadata
-settings. Previous values are backed up. Applying or restoring can relaunch
-Finder.
-.TP
-.B mak4 menubar on|off|status
-Apply or restore the Oxygen background in Apple's menu bar.
-Requests administrator access when needed.
-.TP
-.B mak4 menubar kawase-on|kawase-passive|kawase-off|kawase-status|kawase-trace
-Render the replacement panel's backdrop blur in WindowServer with KWin's dual
-Kawase passes, count the panel's blurs without changing them, restore
-QuartzCore's own blur code, report the state, blur counts and GPU time, or list
-the last 128 blurred backdrops with their rects, scale and result.
-mak4 panel on and off run kawase-on and kawase-off.
-.TP
-.B mak4 menubar input-on|input-off|input-status
-Let WindowServer route clicks to windows tagged as hosted (window tag bit 61)
-while they are fully transparent, restore its own hit test, or report the state
-and the last hit tests on tagged windows.
-.TP
-.B mak4 menubar outputs-retire|outputs-restore|outputs-status|outputs-trace
-Stop WindowServer's native menu-bar outputs, restore them, report whether they
-are retired and how many remain, or add the per-placement companion trace.
-mak4 panel on and off run outputs-retire and outputs-restore.
-.TP
-.B mak4 menubar-icons on|off|status [ICON...]
-Apply or restore individual status icons. ICON is sound, wifi, bluetooth,
-battery, nowplaying, controlcenter or keyboard. For example:
-.nf
-mak4 menubar-icons on sound wifi
-mak4 menubar-icons off bluetooth
-mak4 menubar-icons status sound
-.fi
-Omit names with on or off to select all icons. Omit names with status to check
-the enabled icons. off restores the original artwork; it does not remove
-the status item.
-.TP
-.B mak4 menubar-icons list
-List status items in ControlCenter and TextInputMenuAgent.
-.PP
-dock-background, dock-icon, dock-trash, folderpreview and menubar-icons also
-accept watch to reapply their enabled component after owner restarts.
-windowbuttons watch runs its application watcher in the foreground.
-Stop foreground watchers with Ctrl-C.
-.SS Persistent icon components
-These commands change cached icons. Keep their backup directories to restore
-previous artwork. mak4 off does not restore icon-cache changes.
-.TP
-.B mak4 theme on|off|status [NAME...]
-Apply, restore or verify Oxygen application and folder icons. Omit NAME for the
-whole theme. Names select targets containing that text, for example Finder.
-.TP
-.B mak4 theme list
-List the theme targets and their state.
-.TP
-.B mak4 theme update [NAME...]
-Apply theme artwork to additional icon variants cached since the original apply.
-.TP
-.B mak4 appicon set [--size small|large|match] APP IMAGE_OR_DIR [BACKUP_DIR]
-Set one application's icon. APP accepts an application path or bundle ID.
-The command prints the backup directory needed to restore previous artwork.
-.TP
-.B mak4 appicon restore|verify|update BACKUP_DIR
-Restore or verify the backup's icons, or apply artwork to newly cached variants.
-.TP
-.B mak4 appicon reset APP
-Reset the icon to the application's bundle artwork. Does not need a backup.
-.TP
-.B mak4 foldericon set [--fit match|canvas] [--for TARGET] [IMAGE_OR_DIR] [BACKUP_DIR]
-Set generic folder icons, or select a path or type with --for TARGET.
-The defaults are generic folders and Oxygen artwork.
-.TP
-.B mak4 foldericon restore|verify|update BACKUP_DIR
-Restore or verify the backup's icons, or apply artwork to newly cached variants.
-.PP
-For inspection, rendering and size-audit options, run mak4 appicon --help or
-mak4 foldericon --help. Their refresh commands restart Dock and Finder to
-reload cached artwork.
-.SS Replacement panel
-.TP
-.B mak4 panel on|off|status|toggle
-Start, stop, check or toggle the replacement panel. It contains application
-tasks, the active application's menu, status items and an inert clock.
-Starting reloads the installed panel components, publishes the panel height,
-retires WindowServer's native menu-bar outputs and installs the panel's KWin
-blur. Stopping restores their native state, outputs included.
+.B mak4 panel on|off|status
+The KDE panel replacing Apple's menu bar and Dock: application tasks, the
+front application's menu (Global Menu), status items (System Tray) and a clock.
+Turning it on publishes its height to WindowServer, retires WindowServer's
+native menu-bar outputs and installs the panel's KWin blur; off restores them.
 .TP
 .B mak4 panel size [POINTS]
 Read or save the panel thickness, from 20 to 256 points. The default is 48.
 Changing the size reloads an active panel.
 .TP
-.B mak4 panel test [SECONDS]
+.B mak4 panel try [SECONDS]
 Run the panel for SECONDS (default 20), then stop it and restore native state.
-Replaces any active panel session. Run mak4 panel on afterward to leave the
-panel running.
+Replaces any active panel; run mak4 panel on afterwards to keep it.
 .TP
-.B mak4 kde-dock
-Alias for panel. Accepts the same subcommands and arguments.
-.SS Individual menu renderers and previews
+.B mak4 menu-bar [background|extras] on|off|status
+The Oxygen look for Apple's menu bar, for use without the panel.
 .TP
-.B mak4 menubar-titles on|off|status [APP...]
-Apply or restore cached CoreText titles in native application menu bars.
+.B mak4 menu-bar background on|off|status
+The bar's background. Requests administrator access when needed.
 .TP
-.B mak4 menubar-preview on|off|status [APP...]
-Start, stop or check the independent menu preview using config/menubar.json.
-Omit APP for eligible applications, or select an explicit process
-with --pid PID.
+.B mak4 menu-bar extras on|off|status [EXTRA...]
+The status icons (menu bar extras): sound, wifi, bluetooth, battery,
+nowplaying, controlcenter and keyboard. Omit EXTRA for all of them; status
+without names checks those that are on. off restores Apple's artwork and keeps
+the status item. The panel's System Tray shows the same icons.
 .TP
-.B mak4 menubar-status-preview on|off|status|refresh|inspect APP...
-Start, stop, check, refresh or inspect status-item previews.
-Select applications by name or use --pid PID.
-For example, mak4 menubar-status-preview on ControlCenter.
-.SS Development commands
+.B mak4 dock [background|finder-icon|trash-icon] on|off|status
+The Oxygen look for Apple's Dock, for use without the panel.
 .TP
-.B mak4 dock-services snapshot|diff|status|off
-Inspect native Dock service queue counters. snapshot records a baseline;
-diff reports changes and advances it; status checks the observer;
-off clears the baseline. snapshot and diff load an observer into the Dock.
+.B mak4 dock background on|off|status [DIR]
+The Dock's background. DIR selects exported panel artwork; the default is
+assets/oxygen-panel.
 .TP
-.B mak4 dock-services probe-badge
-Set and clear a badge on the probe application.
+.B mak4 dock finder-icon on|off|status [IMAGE]
+The KDE logo on Finder's Dock tile. IMAGE replaces the bundled logo.
 .TP
-.B mak4 dock-services test-label [TEXT]
-Test badge messages with an isolated receiver on the verified macOS 14.5 build.
+.B mak4 dock trash-icon on|off|status [IMAGE_OR_DIR]
+Oxygen empty and full Trash icons. IMAGE_OR_DIR replaces the bundled artwork.
 .TP
-.B mak4 dock-services test-daemon
-Test badge, registration and getter messages with a temporary daemon.
-Tests use isolated service names and do not take over native services.
+.B mak4 finder [preferences|folder-previews] on|off|status
+Finder changes.
 .TP
-.B mak4 panel-items list
-List application tasks.
+.B mak4 finder preferences on|off|status
+No Finder animations, searches in the current folder, and no .DS_Store files on
+network and USB volumes. The previous values are kept and put back by off.
+Both relaunch Finder.
 .TP
-.B mak4 panel-items preview [HEIGHT] [SECONDS]
-Run the replacement panel at a temporary thickness.
+.B mak4 finder folder-previews on|off|status
+Live previews of a folder's pictures drawn on its icon in Finder. Writes no
+custom icons. Turning it on may relaunch Finder.
 .TP
-.B mak4 panel-items render OUTPUT [HEIGHT]
-Save an offscreen panel image.
+.B mak4 window-buttons on|off|status [APP...]
+Oxygen close, minimize and maximize buttons. Without APP, every eligible
+application, and new ones as they start. With names, only those applications,
+for example
+.BR "mak4 window-buttons on Finder" ;
+--pid PID selects a process.
+.TP
+.B mak4 icon-theme on|off|status [NAME...]
+Oxygen application and folder icons, written to the system's icon cache and
+kept across restarts. Omit NAME for the whole theme; a NAME selects targets
+containing it, for example Finder. Backups keep Apple's artwork for off.
+Turning it on or off restarts Dock and Finder so they show the new icons.
+.TP
+.B mak4 icon-theme list
+List the theme's targets and their state.
+.TP
+.B mak4 icon-theme update [NAME...]
+Cover icon variants macOS rendered since the theme was applied.
+.SS Single icons
+These change the icon cache outside the icon theme. Keep the backup
+directories they print to restore Apple's artwork.
+.TP
+.B mak4 app-icon set [--size small|large|match] APP IMAGE_OR_DIR [BACKUP_DIR]
+Set one application's icon. APP accepts an application path or bundle ID.
+.TP
+.B mak4 app-icon restore|verify|update BACKUP_DIR
+Restore or verify the backup's icons, or cover newly cached variants.
+.TP
+.B mak4 app-icon reset APP
+Reset the icon to the application's bundle artwork. Needs no backup.
+.TP
+.B mak4 folder-icon set [--fit match|canvas] [--for TARGET] [IMAGE_OR_DIR] [BACKUP_DIR]
+Set generic folder icons, or a path or file type with --for TARGET. The
+defaults are generic folders and Oxygen artwork.
+.TP
+.B mak4 folder-icon restore|verify|update BACKUP_DIR
+Restore or verify the backup's icons, or cover newly cached variants.
+.PP
+mak4 app-icon --help and mak4 folder-icon --help list the inspection,
+rendering and size-audit commands. Their refresh commands restart Dock and
+Finder to reload cached artwork.
 .SH OPTIONS
 .TP
 .B -h, --help
 Print a short command overview.
 .TP
 .B -v
-Before on, off or status: also show step times, the panel's own steps and the
-PID and COMMAND of the processes each component runs in.
-These commands print one line per component with its TIME, the PEAK RSS of the
-processes it ran (root commands included) and the RSS of the mak4 processes it
-leaves running. Memory used inside Apple's processes is not separable and
-shows as \-.
+Before on, off or status: also show the time of each step.
 .TP
 .B --version
 Print the installed build ID.
@@ -235,14 +173,20 @@ to install their changes.
 .B DESTDIR
 stages an install without enrolling automatic updates.
 .PP
-Restore active features before removing the installation. Keep its backups
-until all persistent icon changes have been restored.
+Run mak4 off before removing the installation. Keep its backups until every
+icon change has been restored.
 .SH FILES
 .TP
 .I ~/Library/Application Support/mak4/panel.json
 Saved panel settings; config/panel.json supplies defaults.
 panelAssets and taskAssets select exported theme directories containing
 pieces.tsv and PNG artwork. Absolute paths may point outside the installation.
+.TP
+.I $TMPDIR/mak4/on/
+Which modules are on; a restart clears it with the modules.
+.TP
+.I ~/Library/Application Support/mak4/on/
+Whether the icon theme is on.
 .TP
 .I $TMPDIR/mak4/panel/
 Panel process records and logs.
@@ -252,7 +196,7 @@ Socket of mak4-root, which runs mak4's own root commands after one password
 until restart.
 .TP
 .I PREFIX/libexec/mak4/backups/
-Backups for persistent icon and preference changes. Updates preserve them.
+Backups for icon and Finder preference changes. Updates preserve them.
 .SH ENVIRONMENT
 .TP
 .B MAK4_PANEL_CONFIG
@@ -265,23 +209,16 @@ Zero on success. Nonzero for invalid arguments, an unavailable component,
 a failed operation or a failed status check.
 .SH EXAMPLES
 .nf
-mak4 dock-background on
-mak4 dock-icon on
-mak4 dock-trash off
-mak4 folderpreview on
-mak4 windowbuttons on Finder
-mak4 windowbuttons off Finder
-mak4 finder-tweaks status
-mak4 menubar on
-mak4 menubar-icons on sound wifi
-mak4 menubar-icons off bluetooth
-mak4 theme on Finder
-mak4 theme off Finder
-mak4 panel on
+mak4 on
+mak4 status
+mak4 dock trash-icon off
+mak4 menu-bar extras on sound wifi
+mak4 menu-bar extras off bluetooth
+mak4 finder preferences status
+mak4 window-buttons on Finder
+mak4 icon-theme on Finder
 mak4 panel size 64
-mak4 panel test 30
-mak4 panel status
-mak4 build
+mak4 panel try 30
 mak4 off
 .fi
 .SH NOTES

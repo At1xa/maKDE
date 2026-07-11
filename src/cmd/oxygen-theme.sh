@@ -10,11 +10,11 @@ STATE="${STATE:-$ROOT/backups/$(basename -- "$THEME" .tsv)-theme}"
 usage() {
   cat <<'HELP'
 Usage:
-  ./oxygen-theme apply [NAME...]    theme every entry (or entries whose target contains NAME)
-  ./oxygen-theme update [NAME...]   theme variants macOS rendered since, then apply
-  ./oxygen-theme restore [NAME...]  put Apple's icons back
-  ./oxygen-theme verify [NAME...]   byte-for-byte and measured-size audit of the live cache
-  ./oxygen-theme list
+  mak4 icon-theme on [NAME...]    theme every entry (or entries whose target contains NAME)
+  mak4 icon-theme update [NAME...]   theme variants macOS rendered since, then apply
+  mak4 icon-theme off [NAME...]  put Apple's icons back
+  mak4 icon-theme status [NAME...]   byte-for-byte and measured-size audit of the live cache
+  mak4 icon-theme list
 
 DRY_RUN=1 prepares and size-checks replacements without writing the cache;
 STATE=DIR puts its backups elsewhere.
@@ -23,7 +23,7 @@ Reads THEME (default themes/oxygen.tsv): KIND, TARGET, CATEGORY/NAME, NOTE.
 Images come from assets/oxygen (assets/build-oxygen.sh regenerates them).
 Backups: backups/oxygen-theme/<target>; keep them to undo. Targets that already
 have an icon applied from another backup (for example backups/folder-oxygen)
-are left alone. Run ./appicon refresh afterwards.
+are left alone. Run mak4 app-icon refresh afterwards.
 HELP
 }
 source "$ROOT/src/cli.sh"
@@ -164,7 +164,7 @@ case "$cmd" in
       if [[ -d "$dir" && ( "$stored" != "$image" || -n "$(find "$image" -newer "$dir/fit.txt" -print -quit)" ) ]]; then
         # Safe to rebuild only if no bitmap in the cache holds this backup's replacement.
         if [[ "$(state_of "$dir")" == none ]]; then rm -rf -- "$dir"
-        else echo "skip $target: icon or artwork changed; ./oxygen-theme restore '$target' first" >&2; failed=$((failed + 1)); continue; fi
+        else echo "skip $target: icon or artwork changed; mak4 icon-theme off '$target' first" >&2; failed=$((failed + 1)); continue; fi
       fi
       if [[ -d "$dir" ]]; then
         status=0
@@ -186,7 +186,7 @@ case "$cmd" in
     done < <(entries "$@")
     [[ ${#dirs[@]} -eq 0 ]] || resolve_shared "${dirs[@]}"
     apply_dirs ${dirs[@]+"${dirs[@]}"}
-    echo "Themed ${#dirs[@]} targets; $skipped kept or not installed; $failed failed. Run ./appicon refresh."
+    echo "Themed ${#dirs[@]} targets; $skipped kept or not installed; $failed failed. Run mak4 app-icon refresh."
     [[ $failed -eq 0 ]]
     ;;
   restore)
@@ -197,7 +197,7 @@ case "$cmd" in
     done < <(entries "$@")
     [[ ${#dirs[@]} -gt 0 ]] || { echo 'No theme backups to restore.'; exit 0; }
     elevate restore "${dirs[@]}"
-    echo "Restored ${#dirs[@]} targets. Run ./appicon refresh."
+    echo "Restored ${#dirs[@]} targets. Run mak4 app-icon refresh."
     ;;
   verify)
     # One audit per core at a time; results are reported in theme order.
@@ -205,6 +205,8 @@ case "$cmd" in
     out="$(mktemp -d "${TMPDIR:-/tmp}/mak4-verify.XXXXXX")"
     trap 'rm -rf "$out"' EXIT
     while IFS=$'\t' read -r kind target icon; do
+      # Like apply: an app that is no longer installed has nothing themed to check.
+      [[ "$kind" == place || -d "$target" ]] || continue
       dir="$STATE/$(slug "$target")"
       [[ -f "$dir/manifest.tsv" ]] || continue
       targets+=("$target")

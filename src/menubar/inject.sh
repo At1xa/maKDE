@@ -52,10 +52,12 @@ send() { # DYLIB COMMAND: through the loaded runtime's request file (runtime.cpp
   rm -f "$report" "$report.ack"
   printf '%s.%s.%s\n%s\n%s\n' "$$" "$RANDOM" "$(date +%s)" "$2" "$report" >"$request.tmp"
   mv -f "$request.tmp" "$request"
-  # Pickup is immediate; no ack means a runtime without the channel (older build).
-  for ((i = 0; i < 50; i++)); do [[ -f $report.ack ]] && break; sleep 0.02; done
-  if [[ ! -f $report.ack ]]; then rm -f "$request"; return 1; fi
-  for ((i = 0; i < 3000; i++)); do [[ -f $report ]] && break; sleep 0.02; done
+  # One wait for the report; no ack within 1 s means a runtime without the channel (older build).
+  for ((i = 0; i < 6000; i++)); do
+    [[ -f $report ]] && break
+    ((i == 100)) && [[ ! -f $report.ack ]] && break
+    sleep 0.01
+  done
   rm -f "$request" "$report.ack"
   [[ -f $report ]]
 }

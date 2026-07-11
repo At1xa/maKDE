@@ -1,0 +1,7 @@
+#!/bin/bash
+# windowserver COMMAND: one request to mak4's WindowServer runtime, for probes and
+# research (outputs-status, outputs-trace, input-status, kawase-on STRENGTH
+# SATURATION NOISE, kawase-status, ...; src/menubar/inject.sh lists them).
+set -euo pipefail
+source "$(cd -- "$(dirname -- "$0")/../.." && pwd)/mak4"
+windowserver "$@"

@@ -16,10 +16,10 @@ tidy_state
 [[ ! -e "$DOCK_STATE/dock-tile.loaded" && ! -e "$DOCK_STATE/finder-preview.loaded" && ! -e "$DOCK_STATE/finder-search.loaded" && ! -e "$DOCK_STATE/dock-tile-old.dylib" ]]
 report() { # OUTPUT RC -> mak4-report's verdict on a job that wrote OUTPUT and exited RC
   rm -rf "$tmp/rows"; mkdir "$tmp/rows"; printf "$1" >"$tmp/rows/job"; echo "$2" >"$tmp/rows/job.rc"
-  "$ROOT/build/mak4-report" row "$tmp/rows" job >"$tmp/rows/out"
+  "$ROOT/build/mak4-report" row "$tmp/rows" job job >"$tmp/rows/out"
 }
-report 'PASS: ready\n' 0; grep -q '^\[ OK \] job ' "$tmp/rows/out"
-if report 'PASS: partial\nERROR: it broke\n' 0; then exit 1; fi; grep -qx '       it broke' "$tmp/rows/out"
+report 'PASS: ready\n' 0; grep -q '^\[  OK  \] job ' "$tmp/rows/out"
+if report 'PASS: partial\nERROR: it broke\n' 0; then exit 1; fi; grep -qx '         it broke' "$tmp/rows/out"
 if report '' 0; then exit 1; fi
 if report 'PASS: ready\n' 1; then exit 1; fi
 echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/nonzero reports fail.'
@@ -57,7 +57,8 @@ set -euo pipefail
 ROOT=$MAK4_TEST_ROOT
 source "$MAK4_TEST_FUNCTIONS"
 DOCK_STATE="$MAK4_TEST_STATE"; PANEL_STATE="$DOCK_STATE/panel"
-mkdir -p "$PANEL_STATE"; : >"$DOCK_STATE/applied"
+mkdir -p "$PANEL_STATE" "$DOCK_STATE/on"; SETTINGS="$DOCK_STATE/settings"; mkdir -p "$SETTINGS/on"
+is_on() { return 0; } # every module counts as on, so every step runs
 make() { [[ -z ${MAK4_TEST_FAIL:-} ]] || return 1; printf '%s\n' "$*" >>"$MAK4_TEST_TRACE.builds"; }
 tidy_state() { :; }
 dock_load() { :; }
@@ -66,18 +67,31 @@ panel() { echo "$1" >>"$MAK4_TEST_TRACE"; echo 'PASS: fixture replacement'; }
 case $1 in
   on|off|status) run_all "$1" ;;
   panel) panel "$2" ;;
-  *) echo 'PASS: fixture legacy runtime' ;;
+  *) echo "$*" >>"$MAK4_TEST_TRACE.modules"; [[ ${@: -1} == off ]] && echo 'OFF: fixture off' || echo 'PASS: fixture on' ;;
 esac
 SH
 chmod +x "$tmp/aggregate"
 for panel_test_verb in on status off; do
   env MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_STATE="$tmp/aggregate-state" MAK4_TEST_TRACE="$tmp/aggregate.trace" "$tmp/aggregate" "$panel_test_verb" >"$tmp/aggregate-$panel_test_verb"
-  grep -qE '^\[ OK \] +panel ' "$tmp/aggregate-$panel_test_verb"
+  grep -qE '^\[ +(OK|OFF) +\] Panel ' "$tmp/aggregate-$panel_test_verb"
 done
 [[ $(cat "$tmp/aggregate.trace") == $'on\nstatus\noff' ]]
 [[ $(grep -c 'build/panel-items' "$tmp/aggregate.trace.builds") == 3 ]]
 [[ $(grep -c 'build/menubar-bar.dylib' "$tmp/aggregate.trace.builds") == 3 ]]
 echo 'PASS: global on, status and off each dispatch and report the replacement exactly once.'
+# The panel replaces Apple's bar and Dock: on turns their Oxygen look off and the rest on.
+modules=('menu-bar background' 'menu-bar extras' 'dock background' 'dock finder-icon' 'dock trash-icon'
+  'finder preferences' 'finder folder-previews' window-buttons icon-theme)
+expected() {
+  local verb module
+  for verb in on status off; do
+    for module in "${modules[@]}"; do
+      if [[ $verb == on && ( $module == menu-bar* || $module == dock* ) ]]; then echo "$module off"; else echo "$module $verb"; fi
+    done
+  done | sort
+}
+[[ $(sort "$tmp/aggregate.trace.modules") == "$(expected)" ]]
+echo 'PASS: global on turns menu-bar and Dock theming off and the rest on; status and off reach every module.'
 
 # Aggregate off must stop the replacement even if its later legacy build fails.
 if env MAK4_TEST_FAIL=1 MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_STATE="$tmp/failing-state" MAK4_TEST_TRACE="$tmp/failing.trace" "$tmp/aggregate" off >/dev/null; then exit 1; fi
@@ -124,7 +138,7 @@ SH
   panel_status_owners() { :; }
   panel_spawn() { :; }
   dock_run() { :; }
-  menubar() { printf '%s\n' "$*" >>"$trace"; }
+  windowserver() { printf '%s\n' "$*" >>"$trace"; }
   panel on >/dev/null
   panel off >/dev/null
   grep -qx 'height 48 1' "$trace"

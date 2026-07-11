@@ -1,23 +1,30 @@
 /*
- * mak4-report: the result rows of mak4 on, off and status, without forking
- * Bash once per value (mak4 run_all).
+ * mak4-report: the boot log of mak4 on, off and status, without forking Bash
+ * once per value (mak4 run_all).
  *
- *   mak4-report [-v] row DIR NAME [SPEC ...]
- *   mak4-report total DIR START_MS
+ *   mak4-report row DIR LABEL NAME [SPEC ...] [-- LABEL NAME [SPEC ...]] ...
+ *   mak4-report realtime DIR START_MS
  *
- * row reads the job's DIR/NAME (output), NAME.time ("start end" ms), NAME.rc
- * and NAME.peak (peak RSS lines from mak4-stat), prints its line and, on
- * failure, the line that explains it; it exits 1 if the job failed. Without
- * DIR/NAME it prints a line only if a process is found, for processes mak4
- * leaves running. SPEC names the processes the job's code runs in:
+ * row prints a module's line from its job files in DIR: NAME (output),
+ * NAME.rc, NAME.time ("start end" ms) and NAME.peak (peak RSS lines from
+ * mak4-stat). NAME "-" has no job. Each "--" adds a part, printed nested
+ * under the module; a part without output of its own takes the module's
+ * result. The output decides the state: ERROR or a non-zero rc fails,
+ * "OFF:" is off, "PASS:" is on, and "(unchanged)" means nothing was done, so
+ * no time, peak or process is shown. A row without any job is on while one of
+ * its processes runs. SPEC names the processes a module started or injected
+ * into:
  *   app NAME            the first process called NAME
  *   pidfile PATH LABEL  mak4's process recorded in PATH ("pid start"), if it
  *                       still runs
  *   cmd PREFIX LABEL    the first process whose command line begins PREFIX
  *   exe PATH LABEL      the first process running PATH (root processes, whose
  *                       arguments are not readable)
- * The resident memory of pidfile, cmd and exe processes is reported; -v adds
- * the PIDs. Each row adds its peak and memory to DIR/.totals for total.
+ *   pidlist FILE        the running processes whose PIDs FILE lists
+ *   output              the "NAME [PID]" lines of the output
+ * Resident memory counts mak4's own processes (pidfile, cmd, exe). realtime
+ * prints the run's wall-clock time, its largest peak and the memory of every
+ * process mak4 leaves running, each counted once.
  */
 #include <sys/sysctl.h>
 #include <sys/types.h>
@@ -25,6 +32,7 @@
 #include <errno.h>
 #include <libproc.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -32,15 +40,27 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "arg.h"
 #include "util.h"
 
-#define MAXPROCS 8
+#define MAXPROCS 64
+#define MAXPARTS 8
+#define NAMEWIDTH 24
+
+enum { OK, FAIL, OFF };
 
 struct proc {
 	pid_t pid;
-	const char *label;
+	char name[2 * MAXCOMLEN + 1];
 	int own;
+};
+
+struct entry {
+	const char *label;
+	char *out;
+	int state, timed;
+	unsigned long long start, end, peak;
+	struct proc procs[MAXPROCS];
+	int np;
 };
 
 static void usage(void);
@@ -54,20 +74,28 @@ static pid_t byexe(const char *exe);
 static pid_t bypidfile(const char *file);
 static uint64_t rss(pid_t pid);
 static void megabytes(uint64_t bytes, char *out, size_t size);
-static int passed(const char *out, int rc);
 static void explain(const char *out);
 static unsigned long long largest(const char *file);
-static int row(const char *dir, const char *name, char **spec, int nspec);
-static int total(const char *dir, const char *start);
+static void add(struct entry *e, pid_t pid, const char *name, int own);
+static void addpidlist(struct entry *e, const char *file);
+static void addoutput(struct entry *e, const char *out);
+static void measure(const char *dir, const char *name, char **spec, int nspec,
+    const struct entry *parent, struct entry *e);
+static uint64_t memory(const struct entry *e);
+static void header(const char *dir);
+static void print(const struct entry *e, const char *prefix, int listprocs);
+static void record(const char *dir, const struct entry *e);
+static int row(const char *dir, int argc, char **argv);
+static int realtime(const char *dir, const char *start);
 
 char *argv0;
-static int verbose;
 
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: %s [-v] row DIR NAME [SPEC ...]\n"
-	    "       %s total DIR START_MS\n", argv0, argv0);
+	fprintf(stderr, "usage: %s row DIR LABEL NAME [SPEC ...] "
+	    "[-- LABEL NAME [SPEC ...]] ...\n"
+	    "       %s realtime DIR START_MS\n", argv0, argv0);
 	exit(2);
 }
 
@@ -314,14 +342,6 @@ megabytes(uint64_t bytes, char *out, size_t size)
 		    (unsigned long long)(bytes / 1048576),
 		    (unsigned long long)(bytes % 1048576 * 10 / 1048576));
 }
-
-/* The feature reported PASS and no error. */
-static int
-passed(const char *out, int rc)
-{
-	return rc == 0 && strstr(out, "PASS:") && !strstr(out, "ERROR:");
-}
-
 /* The first line naming a problem, else the last line, without its prefix. */
 static void
 explain(const char *out)
@@ -353,7 +373,7 @@ explain(const char *out)
 		line += 6;
 		n -= 6;
 	}
-	printf("%-6s %.*s\n", "", (int)n, line);
+	printf("%-8s %.*s\n", "", (int)n, line);
 }
 
 /* The largest of the numbers on the file's lines, 0 if none. */
@@ -376,122 +396,306 @@ largest(const char *file)
 	return max;
 }
 
-static int
-row(const char *dir, const char *name, char **spec, int nspec)
+
+/* Adds a running process once; an own process stays own. */
+static void
+add(struct entry *e, pid_t pid, const char *name, int own)
 {
-	struct proc procs[MAXPROCS], p;
-	char *file, *out, *text, peak[32], mem[32], elapsed[32] = "-";
-	char pids[128] = "", names[256] = "", n[32];
-	unsigned long long a, b, maxpeak;
-	uint64_t total = 0;
-	int i, np = 0, rc = 1, ok;
-	FILE *fp;
+	int i;
+
+	if (pid <= 0)
+		return;
+	for (i = 0; i < e->np; i++)
+		if (e->procs[i].pid == pid) {
+			e->procs[i].own |= own;
+			return;
+		}
+	if (e->np == MAXPROCS)
+		return;
+	e->procs[e->np].pid = pid;
+	e->procs[e->np].own = own;
+	if (name)
+		snprintf(e->procs[e->np].name, sizeof(e->procs[e->np].name),
+		    "%s", name);
+	else if (proc_name(pid, e->procs[e->np].name,
+	    sizeof(e->procs[e->np].name)) <= 0)
+		return;
+	e->np++;
+}
+
+static void
+addpidlist(struct entry *e, const char *file)
+{
+	char *text = slurp(file), *p, *end;
+	long pid;
+
+	for (p = text; p && *p; p = end) {
+		pid = strtol(p, &end, 10);
+		if (end == p) {
+			end = p + 1;
+			continue;
+		}
+		if (pid > 0 && !kill((pid_t)pid, 0))
+			add(e, (pid_t)pid, NULL, 0);
+	}
+	free(text);
+}
+
+/* Lines "NAME [PID]...": the apps a watcher reports it injected into. */
+static void
+addoutput(struct entry *e, const char *out)
+{
+	const char *line, *open, *next;
+	char name[2 * MAXCOMLEN + 1];
+	long pid;
+	size_t n;
+
+	for (line = out; line && *line; line = *next ? next + 1 : next) {
+		next = line + strcspn(line, "\n");
+		open = strstr(line, " [");
+		if (!open || open > next || (n = (size_t)(open - line)) == 0 ||
+		    n >= sizeof(name))
+			continue;
+		pid = strtol(open + 2, NULL, 10);
+		memcpy(name, line, n);
+		name[n] = '\0';
+		if (pid > 0 && !kill((pid_t)pid, 0))
+			add(e, (pid_t)pid, name, 0);
+	}
+}
+
+static void
+measure(const char *dir, const char *name, char **spec, int nspec,
+    const struct entry *parent, struct entry *e)
+{
+	char *file, *text, *out, *rcs;
+	int i, rc = 0, skipped;
+
+	out = rcs = NULL;
+	if (strcmp(name, "-")) {
+		file = path(dir, name, "");
+		out = slurp(file);
+		free(file);
+		file = path(dir, name, ".rc");
+		rcs = slurp(file);
+		free(file);
+	}
+	e->out = out;
+	if (!out && parent && parent->out)
+		e->out = strdup(parent->out);
+	rc = rcs ? atoi(rcs) : 0;
+	free(rcs);
 
 	for (i = 0; i < nspec; i++) {
-		p.own = 1;
 		if (!strcmp(spec[i], "app") && i + 1 < nspec) {
-			p.pid = byname(spec[i + 1]);
-			p.label = spec[i + 1];
-			p.own = 0;
+			add(e, byname(spec[i + 1]), spec[i + 1], 0);
 			i += 1;
+		} else if (!strcmp(spec[i], "pidlist") && i + 1 < nspec) {
+			addpidlist(e, spec[++i]);
+		} else if (!strcmp(spec[i], "output")) {
+			addoutput(e, e->out);
 		} else if (i + 2 < nspec && !strcmp(spec[i], "pidfile")) {
-			p.pid = bypidfile(spec[i + 1]);
-			p.label = spec[i += 2];
+			add(e, bypidfile(spec[i + 1]), spec[i + 2], 1);
+			i += 2;
 		} else if (i + 2 < nspec && !strcmp(spec[i], "cmd")) {
-			p.pid = bycommand(spec[i + 1]);
-			p.label = spec[i += 2];
+			add(e, bycommand(spec[i + 1]), spec[i + 2], 1);
+			i += 2;
 		} else if (i + 2 < nspec && !strcmp(spec[i], "exe")) {
-			p.pid = byexe(spec[i + 1]);
-			p.label = spec[i += 2];
+			add(e, byexe(spec[i + 1]), spec[i + 2], 1);
+			i += 2;
 		} else {
 			usage();
 		}
-		if (p.pid && np < MAXPROCS)
-			procs[np++] = p;
-	}
-	for (i = 0; i < np; i++) {
-		if (procs[i].own)
-			total += rss(procs[i].pid);
-		snprintf(n, sizeof(n), "%s%d", i ? "," : "",
-		    (int)procs[i].pid);
-		strlcat(pids, n, sizeof(pids));
-		if (i)
-			strlcat(names, ",", sizeof(names));
-		strlcat(names, procs[i].label, sizeof(names));
 	}
 
-	file = path(dir, name, "");
-	out = slurp(file);
-	free(file);
-	if (!out && !np)
-		return 0;
-	file = path(dir, name, ".time");
-	text = slurp(file);
-	if (text && sscanf(text, "%llu %llu", &a, &b) == 2)
-		snprintf(elapsed, sizeof(elapsed), "%llu ms", b - a);
-	free(text);
-	free(file);
-	file = path(dir, name, ".peak");
-	maxpeak = largest(file);
-	free(file);
-	file = path(dir, name, ".rc");
-	if ((text = slurp(file)))
-		rc = atoi(text);
-	free(text);
-	free(file);
+	if (!e->out)
+		e->state = parent ? parent->state : e->np ? OK : OFF;
+	else if (rc || strstr(e->out, "ERROR:"))
+		e->state = FAIL;
+	else if (strstr(e->out, "OFF:"))
+		e->state = OFF;
+	else if (strstr(e->out, "PASS:"))
+		e->state = OK;
+	else
+		e->state = FAIL;
+	skipped = out && strstr(out, "(unchanged)");
+	if (skipped)
+		e->np = 0;
+	if (strcmp(name, "-") && !skipped) {
+		file = path(dir, name, ".time");
+		text = slurp(file);
+		e->timed = text &&
+		    sscanf(text, "%llu %llu", &e->start, &e->end) == 2;
+		free(text);
+		free(file);
+		file = path(dir, name, ".peak");
+		e->peak = largest(file);
+		free(file);
+	}
+}
 
-	file = path(dir, ".header", "");
+static uint64_t
+memory(const struct entry *e)
+{
+	uint64_t total = 0;
+	int i;
+
+	for (i = 0; i < e->np; i++)
+		if (e->procs[i].own)
+			total += rss(e->procs[i].pid);
+	return total;
+}
+
+static void
+header(const char *dir)
+{
+	char *file = path(dir, ".header", "");
+	FILE *fp;
+
 	if (access(file, F_OK)) {
 		if ((fp = fopen(file, "w")))
 			fclose(fp);
-		printf("%-6s %-16s %8s %9s %9s", "", "NAME", "TIME", "PEAK",
-		    "RSS");
-		if (verbose)
-			printf("  %-13s %s", "PID", "COMMAND");
-		putchar('\n');
+		printf("%-8s %-*s %8s %9s %9s  %s\n", "", NAMEWIDTH, "NAME",
+		    "TIME", "PEAK", "RSS", "PROCESSES");
 	}
 	free(file);
+}
 
-	ok = !out || passed(out, rc);
-	if (out)
-		megabytes(maxpeak, peak, sizeof(peak));
-	else
-		snprintf(peak, sizeof(peak), "-");
-	megabytes(total, mem, sizeof(mem));
-	printf("%-6s %-16s %8s %9s %9s", out ? (ok ? "[ OK ]" : "[FAIL]") : "",
-	    name, out ? elapsed : "-", peak, mem);
-	if (verbose && np)
-		printf("  %-13s %s", pids, names);
+/* One line; NAMEWIDTH counts characters, not the bytes of "├ ". */
+static void
+print(const struct entry *e, const char *prefix, int listprocs)
+{
+	static const char *tags[] = {"[  OK  ]", "[ FAIL ]", "[  OFF ]"};
+	char label[256], elapsed[32] = "-", peak[32], mem[32];
+	const char *c;
+	int i, width = 0;
+
+	snprintf(label, sizeof(label), "%s%s", prefix, e->label);
+	for (c = label; *c; c++)
+		width += (*c & 0xc0) != 0x80;
+	if (e->timed)
+		snprintf(elapsed, sizeof(elapsed), "%llu ms",
+		    e->end - e->start);
+	megabytes(e->peak, peak, sizeof(peak));
+	megabytes(memory(e), mem, sizeof(mem));
+	printf("%s %s%*s %8s %9s %9s", tags[e->state], label,
+	    width < NAMEWIDTH ? NAMEWIDTH - width : 0, "", elapsed, peak, mem);
+	for (i = 0; listprocs && i < e->np; i++)
+		printf("%s %d %s", i ? "," : " ", (int)e->procs[i].pid,
+		    e->procs[i].name);
 	putchar('\n');
-	if (!ok)
-		explain(out);
-	free(out);
+	if (e->state == FAIL && e->out)
+		explain(e->out);
+}
 
-	file = path(dir, ".totals", "");
+/* Peak and own processes for realtime, which counts each process once. */
+static void
+record(const char *dir, const struct entry *e)
+{
+	char *file = path(dir, ".totals", "");
+	FILE *fp;
+	int i;
+
 	if ((fp = fopen(file, "a"))) {
-		fprintf(fp, "%llu %llu\n", maxpeak, (unsigned long long)total);
+		fprintf(fp, "P %llu\n", e->peak);
+		for (i = 0; i < e->np; i++)
+			if (e->procs[i].own)
+				fprintf(fp, "R %d\n", (int)e->procs[i].pid);
 		fclose(fp);
 	}
 	free(file);
-	fflush(stdout);
-	return !ok;
 }
 
 static int
-total(const char *dir, const char *start)
+row(const char *dir, int argc, char **argv)
+{
+	struct entry module, parts[MAXPARTS];
+	int i, j, n, np = 0, failed;
+
+	memset(&module, 0, sizeof(module));
+	memset(parts, 0, sizeof(parts));
+	for (n = 0; n < argc && strcmp(argv[n], "--"); n++)
+		;
+	if (n < 2)
+		usage();
+	module.label = argv[0];
+	measure(dir, argv[1], argv + 2, n - 2, NULL, &module);
+	while (n < argc) {
+		i = ++n;
+		for (; n < argc && strcmp(argv[n], "--"); n++)
+			;
+		if (n - i < 2 || np == MAXPARTS)
+			usage();
+		parts[np].label = argv[i];
+		measure(dir, argv[i + 1], argv + i + 2, n - i - 2, &module,
+		    &parts[np]);
+		np++;
+	}
+
+	/*
+	 * A module made of parts: a failed part fails it. Without a job of its
+	 * own it is on while any part is, and spans its parts' times.
+	 */
+	for (i = 0; i < np; i++) {
+		if (parts[i].state == FAIL)
+			module.state = FAIL;
+		else if (parts[i].state == OK && module.state == OFF &&
+		    !strcmp(argv[1], "-"))
+			module.state = OK;
+		if (!parts[i].timed || strcmp(argv[1], "-"))
+			continue;
+		if (!module.timed || parts[i].start < module.start)
+			module.start = parts[i].start;
+		if (!module.timed || parts[i].end > module.end)
+			module.end = parts[i].end;
+		module.timed = 1;
+	}
+	for (i = 0; i < np; i++) {
+		if (parts[i].peak > module.peak)
+			module.peak = parts[i].peak;
+		for (j = 0; j < parts[i].np; j++)
+			add(&module, parts[i].procs[j].pid,
+			    parts[i].procs[j].name, parts[i].procs[j].own);
+	}
+
+	header(dir);
+	print(&module, "", !np);
+	for (i = 0; i < np; i++)
+		print(&parts[i], i + 1 < np ? "├ " : "└ ", 1);
+	record(dir, &module);
+	failed = module.state == FAIL;
+	free(module.out);
+	for (i = 0; i < np; i++)
+		free(parts[i].out);
+	fflush(stdout);
+	return failed;
+}
+
+static int
+realtime(const char *dir, const char *start)
 {
 	struct timespec ts;
-	unsigned long long p, r, maxpeak = 0, sum = 0, now;
-	char *file, *text, *line, peak[32], mem[32], elapsed[32];
+	unsigned long long value, peak = 0, now;
+	uint64_t total = 0;
+	pid_t seen[4 * MAXPROCS];
+	char *file, *text, *line, kind, mem[32], top[32], elapsed[32];
+	int i, n = 0, dup;
 
 	file = path(dir, ".totals", "");
 	text = slurp(file);
 	free(file);
-	for (line = text; line && sscanf(line, "%llu %llu", &p, &r) == 2;
+	for (line = text; line && sscanf(line, "%c %llu", &kind, &value) == 2;
 	    line++) {
-		if (p > maxpeak)
-			maxpeak = p;
-		sum += r;
+		if (kind == 'P' && value > peak)
+			peak = value;
+		if (kind == 'R') {
+			for (dup = i = 0; i < n; i++)
+				dup |= seen[i] == (pid_t)value;
+			if (!dup && n < (int)(sizeof(seen) / sizeof(*seen))) {
+				seen[n++] = (pid_t)value;
+				total += rss((pid_t)value);
+			}
+		}
 		line += strcspn(line, "\n");
 		if (!*line)
 			break;
@@ -503,27 +707,22 @@ total(const char *dir, const char *start)
 	    (unsigned long long)ts.tv_nsec / 1000000;
 	snprintf(elapsed, sizeof(elapsed), "%llu ms",
 	    now - strtoull(start, NULL, 10));
-	megabytes(maxpeak, peak, sizeof(peak));
-	megabytes(sum, mem, sizeof(mem));
-	printf("%-6s %-16s %8s %9s %9s\n", "", "total", elapsed, peak, mem);
+	megabytes(peak, top, sizeof(top));
+	megabytes(total, mem, sizeof(mem));
+	printf("%-8s %-*s %8s %9s %9s\n", "", NAMEWIDTH, "realtime", elapsed,
+	    top, mem);
 	return 0;
 }
 
 int
 main(int argc, char *argv[])
 {
-	ARGBEGIN {
-	case 'v':
-		verbose = 1;
-		break;
-	default:
-		usage();
-	} ARGEND
+	argv0 = argv[0];
 	setlocale(LC_TIME, "");
-	if (argc >= 3 && !strcmp(argv[0], "row"))
-		return row(argv[1], argv[2], argv + 3, argc - 3);
-	if (argc == 3 && !strcmp(argv[0], "total"))
-		return total(argv[1], argv[2]);
+	if (argc >= 5 && !strcmp(argv[1], "row"))
+		return row(argv[2], argc - 3, argv + 3);
+	if (argc == 4 && !strcmp(argv[1], "realtime"))
+		return realtime(argv[2], argv[3]);
 	usage();
 	return 2;
 }

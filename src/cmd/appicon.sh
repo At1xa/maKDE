@@ -5,15 +5,15 @@ CORE="$ROOT/build/appicon-core"
 usage() {
   cat <<'HELP'
 Usage:
-  ./appicon set [--size small|large|match] APP IMAGE|DIR [BACKUP_DIR]
-  ./appicon reset APP
-  ./appicon update BACKUP_DIR
-  ./appicon restore BACKUP_DIR
-  ./appicon verify BACKUP_DIR
-  ./appicon verify-size BACKUP_DIR
-  ./appicon inspect APP
-  ./appicon render APP OUTPUT.png
-  ./appicon refresh
+  mak4 app-icon set [--size small|large|match] APP IMAGE|DIR [BACKUP_DIR]
+  mak4 app-icon reset APP
+  mak4 app-icon update BACKUP_DIR
+  mak4 app-icon restore BACKUP_DIR
+  mak4 app-icon verify BACKUP_DIR
+  mak4 app-icon verify-size BACKUP_DIR
+  mak4 app-icon inspect APP
+  mak4 app-icon render APP OUTPUT.png
+  mak4 app-icon refresh
 
 Changes rendered system-app icons in the shared IconServices cache.
 APP accepts a .app path or bundle ID. set/reset/restore request administrator access.
@@ -55,7 +55,7 @@ case "${1:---help}" in
     backup="$(cd -- "$backup" && pwd)"
     elevate apply "$backup"
     "$CORE" verify "$backup"
-    printf 'Applied. Keep this backup to undo: %s\nRun ./appicon refresh to reload Dock and Finder icons.\n' "$backup"
+    printf 'Applied. Keep this backup to undo: %s\nRun mak4 app-icon refresh to reload Dock and Finder icons.\n' "$backup"
     ;;
   reset)
     [[ $# -eq 2 ]] || { usage; exit 2; }
@@ -76,13 +76,13 @@ case "${1:---help}" in
     [[ $status -eq 0 ]] || exit "$status"
     elevate apply "$backup"
     "$CORE" verify "$backup"
-    printf 'Updated %s. Run ./appicon refresh to reload Dock and Finder icons.\n' "$backup"
+    printf 'Updated %s. Run mak4 app-icon refresh to reload Dock and Finder icons.\n' "$backup"
     ;;
   restore)
     [[ $# -eq 2 ]] || { usage; exit 2; }
     backup="$(cd -- "$2" && pwd)"
     elevate restore "$backup"
-    printf 'Restored surviving cache entries. Run ./appicon refresh.\n'
+    printf 'Restored surviving cache entries. Run mak4 app-icon refresh.\n'
     ;;
   verify|verify-size|inspect)
     [[ $# -eq 2 ]] || { usage; exit 2; }

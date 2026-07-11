@@ -203,18 +203,3 @@ dock_run() {
   fi
   return $rc
 }
-
-# dock_watch "set-callback" [APP] -> reapplies on every APP (default Dock) restart
-# until Ctrl-C. The callback is a shell function name (APP already running).
-dock_watch() {
-  local apply=$1 app=${2:-Dock} last='' pid
-  echo "Watching $app restarts; Ctrl-C stops. No login service installed."
-  while :; do
-    pid=$(pgrep -u "$UID" -x "$app" || true)
-    if [[ -n $pid && $pid != "$last" ]]; then
-      sleep 1
-      if "$apply"; then last=$pid; else return 1; fi
-    fi
-    sleep 2
-  done
-}

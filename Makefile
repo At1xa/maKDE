@@ -7,8 +7,8 @@ ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
 DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
-CORES := build/mak4-root build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/folderpreview-core build/dock-call build/mak4-inject build/window-buttons build/menubar-titles
-DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib build/menubar-titles.dylib
+CORES := build/mak4-root build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/window-buttons
+DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
 PREFIX ?= /opt/homebrew
@@ -23,13 +23,12 @@ cores: $(CORES)
 dylibs: $(DYLIBS)
 
 # --- icon-cache cores (client binaries, admin writes happen at run time) ---
-build/folderpreview-core: LDLIBS += -framework QuickLook -framework CoreServices
 build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) $(LDLIBS) -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
-build/menubar-titles.dylib build/menubar-bar.dylib build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib build/menubar-titles build/menubar-bar build/menubar-status: src/menubar/control-port.hpp
+build/menubar-bar.dylib build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib build/menubar-bar build/menubar-status: src/menubar/control-port.hpp
 build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.hpp src/panel/icon-highlight.hpp
 build/menubar-icons.dylib build/menubar-icon-host-test: src/menubar/status-activation.hpp
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib build/menubar-status-test: src/menubar/tray-geometry.hpp
@@ -318,7 +317,6 @@ test: all build/panel-preview-test build/panel-row-test build/task-applet-test b
 	./build/backup-test
 	./build/preview-test
 	/bin/bash tests/runtime-state.sh
-	bash tests/folderpreview-smoke.sh
 
 # Live checks: foreground windows, real menus and signed disposable owners. Run alone, with the
 # native bar visible.
@@ -366,16 +364,6 @@ build/preview-capture-test: tests/preview-capture.cpp tests/check.hpp src/previe
 test-preview-capture: build/preview-capture-test
 	./build/preview-capture-test
 test: test-preview-capture
-
-# Experimental menu-title renderer: menu actions stay in their owning app.
-build/menubar-titles.dylib: src/menubar/titles.mm
-	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc $< -framework AppKit -framework CoreText -o $@
-
-build/menubar-titles: src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
-	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
-	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/remote-surface.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
@@ -497,9 +485,9 @@ probe-backdrop-edge:
 probe-backdrop-kwin: build/panel-items
 	@mkdir -p research/local/backdrop-kwin
 	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-kwin-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-kwin/probe
-	@status=0; for s in 1 5 10 15; do mak4 menubar "kawase-on $$s 150 0" >/dev/null || exit 1; research/local/backdrop-kwin/probe $$s 150 || status=1; done; \
+	@status=0; for s in 1 5 10 15; do research/tools/windowserver "kawase-on $$s 150 0" >/dev/null || exit 1; research/local/backdrop-kwin/probe $$s 150 || status=1; done; \
 	 config="$$HOME/Library/Application Support/mak4/panel.json"; [ -f "$$config" ] || config=config/panel.json; \
-	 mak4 menubar "kawase-on $$(MAK4_MENU_CONFIG="$$config" build/panel-items blur .)" >/dev/null; exit $$status
+	 research/tools/windowserver "kawase-on $$(MAK4_MENU_CONFIG="$$config" build/panel-items blur .)" >/dev/null; exit $$status
 
 # Read-only: the live top panel against KWin's blur and contrast of the pixels below it.
 .PHONY: probe-panel-kwin

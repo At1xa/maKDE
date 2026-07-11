@@ -6,14 +6,14 @@ DEFAULT_IMAGE="$ROOT/assets/oxygen/places/folder"
 usage() {
   cat <<'HELP'
 Usage:
-  ./foldericon set [--fit match|canvas] [--for TARGET] [IMAGE|DIR] [BACKUP_DIR]
-  ./foldericon update BACKUP_DIR
-  ./foldericon restore BACKUP_DIR
-  ./foldericon verify BACKUP_DIR
-  ./foldericon verify-size BACKUP_DIR
-  ./foldericon inspect [TARGET]
-  ./foldericon render OUTPUT.png [SIZE [TARGET]]
-  ./foldericon refresh
+  mak4 folder-icon set [--fit match|canvas] [--for TARGET] [IMAGE|DIR] [BACKUP_DIR]
+  mak4 folder-icon update BACKUP_DIR
+  mak4 folder-icon restore BACKUP_DIR
+  mak4 folder-icon verify BACKUP_DIR
+  mak4 folder-icon verify-size BACKUP_DIR
+  mak4 folder-icon inspect [TARGET]
+  mak4 folder-icon render OUTPUT.png [SIZE [TARGET]]
+  mak4 folder-icon refresh
 
 Replaces the generic macOS folder icon (every plain folder) in the shared
 IconServices cache. IMAGE defaults to the Oxygen folder in assets/oxygen/places/folder.
@@ -73,7 +73,7 @@ case "${1:---help}" in
     [[ $EUID -ne 0 ]] || { echo 'Run set as your normal login user; it elevates only the cache write.' >&2; exit 1; }
     # Sizing is measured from Apple's bitmaps, so a theme must not be stacked on another.
     if applied="$(applied_backup "$target")"; then
-      printf 'An icon for %s is already applied from %s.\nRun ./foldericon restore on it first, or ./foldericon update to cover new variants.\n' "$target" "$applied" >&2
+      printf 'An icon for %s is already applied from %s.\nRun mak4 folder-icon restore on it first, or mak4 folder-icon update to cover new variants.\n' "$target" "$applied" >&2
       exit 1
     fi
     image="${positional[0]:-$DEFAULT_IMAGE}"
@@ -82,7 +82,7 @@ case "${1:---help}" in
     backup="$(cd -- "$backup" && pwd)"
     elevate apply "$backup"
     "$CORE" verify "$backup"
-    printf 'Applied. Keep this backup to undo: %s\nRun ./foldericon refresh to reload Dock and Finder icons.\n' "$backup"
+    printf 'Applied. Keep this backup to undo: %s\nRun mak4 folder-icon refresh to reload Dock and Finder icons.\n' "$backup"
     ;;
   update)
     [[ $# -eq 2 && $EUID -ne 0 ]] || { usage; exit 2; }
@@ -93,13 +93,13 @@ case "${1:---help}" in
     [[ $status -eq 0 ]] || exit "$status"
     elevate apply "$backup"
     "$CORE" verify "$backup"
-    printf 'Updated %s. Run ./foldericon refresh to reload Dock and Finder icons.\n' "$backup"
+    printf 'Updated %s. Run mak4 folder-icon refresh to reload Dock and Finder icons.\n' "$backup"
     ;;
   restore)
     [[ $# -eq 2 ]] || { usage; exit 2; }
     backup="$(cd -- "$2" && pwd)"
     elevate restore "$backup"
-    printf 'Restored surviving cache entries. Run ./foldericon refresh.\n'
+    printf 'Restored surviving cache entries. Run mak4 folder-icon refresh.\n'
     ;;
   verify|verify-size)
     [[ $# -eq 2 ]] || { usage; exit 2; }

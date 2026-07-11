@@ -1,5 +1,5 @@
 // How closely WindowServer's backdrops reproduce KWin 6.8's blur of the same background,
-// with WindowServer's Kawase hook on (mak4 menubar kawase-on STRENGTH SATURATION 0; KWin's
+// with WindowServer's Kawase hook on (research/tools/windowserver kawase-on STRENGTH SATURATION 0; KWin's
 // noise is random, so NoiseStrength is 0 here). KWin (plugins/blur/blur.cpp) blurs only the
 // blur shape's bounding rect: the screen under it is copied at logical size, downsampled
 // and upsampled with GL_CLAMP_TO_EDGE textures, and the last pass, at device size,

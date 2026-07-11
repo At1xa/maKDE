@@ -4,7 +4,7 @@ mak4-hosted-input - WindowServer input and composition contracts for hosted sour
 
 # SYNOPSIS
 
-`mak4 menubar input-on|input-off|input-status`
+`research/tools/windowserver input-on|input-off|input-status`
 
 `research/local/hidden-input/mirror [-s]`
 

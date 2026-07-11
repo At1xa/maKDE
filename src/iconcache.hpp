@@ -314,6 +314,9 @@ inline void unlinkEntries(const std::set<std::string> &names) {
 struct Record {
   std::string name, before, after;
 };
+// A bitmap the backup leaves as it found it belongs to another backup that shares the
+// file, so this one neither writes nor checks it.
+inline bool owned(const Record &r) { return r.before != r.after; }
 inline std::vector<Record> records(const fs::path &dir) {
   std::ifstream f(dir / "manifest.tsv");
   need(bool(f), "Missing manifest.tsv");
@@ -365,6 +368,8 @@ inline void change(const fs::path &dir, bool restore) {
   std::vector<Change> changes;
   try {
     for (auto &r : rs) {
+      if (!owned(r))
+        continue;
       auto next = read(dir / (restore ? "original" : "replacement") / r.name);
       need(hash(next) == (restore ? r.before : r.after), "Backup checksum mismatch: " + r.name);
       header(next);
@@ -421,6 +426,8 @@ inline void verify(const fs::path &dir, bool restored) {
   auto rs = records(dir);
   size_t good = 0;
   for (auto &r : rs) {
+    if (!owned(r))
+      continue;
     auto p = store / r.name;
     need(fs::exists(p), "Cache entry was evicted: " + r.name);
     need(hash(read(p)) == (restored ? r.before : r.after), "Cache verification failed: " + r.name);
@@ -434,13 +441,16 @@ inline void verify(const fs::path &dir, bool restored) {
 inline const char *applyState(const fs::path &dir) {
   try {
     auto rs = records(dir);
-    size_t ours = 0;
+    size_t ours = 0, total = 0;
     for (auto &r : rs) {
+      if (!owned(r))
+        continue;
+      total++;
       auto p = store / r.name;
       if (fs::exists(p) && hash(read(p)) == r.after)
         ours++;
     }
-    return ours == rs.size() ? "applied" : ours ? "partial" : "none";
+    return ours == total ? "applied" : ours ? "partial" : "none";
   } catch (const std::exception &) {
     return "invalid";
   }

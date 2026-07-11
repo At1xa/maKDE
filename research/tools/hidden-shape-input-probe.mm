@@ -1,4 +1,4 @@
-// A hosted source's event shape: a tagged, undrawn window (mak4 menubar input-on) with
+// A hosted source's event shape: a tagged, undrawn window (research/tools/windowserver input-on) with
 // SLSSetWindowEventShape over its right half takes clicks there and passes clicks on its
 // left half to the window below, as a menu source does for its leading padding. An opaque
 // catcher window of this process sits underneath. Posts two clicks (needs Accessibility)
