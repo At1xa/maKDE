@@ -75,42 +75,6 @@ void track(id button) {
   msg<void>(area, "release");
 }
 
-// AppKit's own titlebar is a translucent, vibrant material, so the Oxygen puck for the
-// system appearance does not read against it; such windows take the other colour set
-// (light pucks in dark mode, dark pucks in light mode). Decided from the window, never
-// from which app it is: a titled window shows AppKit's material unless it asks for a
-// transparent titlebar. Then its content shows through, and only AppKit vibrancy there
-// (an NSVisualEffectView under the buttons, like a sidebar) counts; an app drawing its
-// own chrome (web views, GL, custom toolbars) keeps the scheme for the appearance.
-bool vibrantBehind(id view, CGPoint point, unsigned depth) {
-  static id effect = cls("NSVisualEffectView");
-  if (!view || depth > 32 || msg<bool>(view, "isHidden")) return false;
-  if (msg<bool>(view, "isKindOfClass:", effect)) return true;
-  id subviews = msg(view, "subviews");
-  for (unsigned long i = msg<unsigned long>(subviews, "count"); i-- > 0;) { // frontmost first
-    id child = msg(subviews, "objectAtIndex:", i);
-    CGPoint local = msg<CGPoint>(child, "convertPoint:fromView:", point, view);
-    if (CGRectContainsPoint(msg<CGRect>(child, "bounds"), local)) return vibrantBehind(child, local, depth + 1);
-  }
-  return false;
-}
-bool reverseScheme(id window, id button) {
-  static char key;
-  if (id cached = objc_getAssociatedObject(window, &key)) return msg<bool>(cached, "boolValue");
-  bool native = false;
-  if (msg<unsigned long>(window, "styleMask") & 1) { // NSWindowStyleMaskTitled
-    if (!msg<bool>(window, "titlebarAppearsTransparent")) native = true;
-    else if (id content = msg(window, "contentView")) {
-      CGRect frame = msg<CGRect>(button, "bounds");
-      CGPoint centre = msg<CGPoint>(button, "convertPoint:toView:", CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)), nil);
-      native = vibrantBehind(content, msg<CGPoint>(content, "convertPoint:fromView:", centre, nil), 0);
-    }
-  }
-  // Content can appear after the first draw, so only a settled answer is kept.
-  if (native || !msg<bool>(window, "titlebarAppearsTransparent"))
-    objc_setAssociatedObject(window, &key, msg(cls("NSNumber"), "numberWithBool:", native), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-  return native;
-}
 template <class R = id, class... A> R send(id object, SEL selector, A... args) {
   return ((R (*)(id, SEL, A...))objc_msgSend)(object, selector, args...);
 }
@@ -146,17 +110,17 @@ void update(id self, SEL cmd, CGRect frame, id view) {
   else if (send<bool>(window, selectors[4]) || send<bool>(window, selectors[5])) state = 0;
   else state = 1;
   double scale = send<double>(window, selectors[6]);
-  // Dark buttons (OxygenDark.colors) when the window is in dark appearance; AppKit
-  // updates the widget's layer again when the appearance changes.
+  // The window's appearance; AppKit updates the widget's layer again when it changes.
   static id names = [] { // (not the variadic initWithObjects: through a fixed-argument msg)
     id list[] = {str("NSAppearanceNameAqua"), str("NSAppearanceNameDarkAqua")};
     return send(send(cls("NSArray"), selectors[18], list, 2UL), selectors[17]);
   }();
   id best = send(send(view, selectors[7]), selectors[8], names);
   static id darkName = send(str("NSAppearanceNameDarkAqua"), selectors[17]);
-  bool dark = send<bool>(best, selectors[9], darkName);
-  if (reverseScheme(window, view)) // AppKit's translucent titlebar: use the other colour set
-    dark = !dark;
+  // Title bars, translucent or transparent, read lighter than the appearance, so the
+  // buttons take the other colour set; an unfocused window takes the dark one, as the
+  // light inactive pucks wash out.
+  bool dark = state == 1 || !send<bool>(best, selectors[9], darkName);
   auto img = image(kind, state, dark, scale > 1);
   if (!img)
     return ((void (*)(id, SEL, CGRect, id))realUpdate)(self, cmd, frame, view);

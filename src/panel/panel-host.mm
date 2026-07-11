@@ -184,6 +184,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
  BOOL _measurePending;
+ BOOL _appearanceSwitch;
  // Plasma's touching window (updateTouching): the AX window events that can change it, whether
  // the panel is docked now, and the 10 ms debounce in flight / elapsed.
  panelWindows::WindowMoves _moves;
@@ -209,6 +210,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  // window changes, which made every fullscreen reveal frame late.
  NSArray *_coverage;
  BOOL _coverageDirty;
+ NSMutableDictionary<NSNumber *,NSArray *> *_coverageSpaces;
  unsigned long _snapshots;
  unsigned long _dockings;
  NSUInteger _generation;
@@ -366,7 +368,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window orderOut:nil];[window close];}
  _background.poses=[self poses];
- _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows);
+ _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
  [self publishFadeWindows];
  [self scheduleFrameRefresh];[self scheduleMeasure];
 }
@@ -423,6 +425,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   MAK4PanelPreview *view=[self viewIn:window];
   if(!NSEqualRects(view.frame,composition.bounds))view.frame=composition.bounds;
   pid_t owner=_panelOwners[target.key()];auto end=_menuEnds.find(owner);
+  view.taskApplet.activePID=@(owner);
   view.menuEnd=end!=_menuEnds.end()?end->second:[self fallbackIn:window].menuEnd;
   view.statusWidth=target.display==_spaceTargets.front().display?[self statusTotal]:0;
   [view layoutSubtreeIfNeeded];
@@ -463,7 +466,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  auto wanted=menuSpaces::targets(_spaceTopology);
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
  [self adoptDesktop];
- if(_coverageDirty){_coverageDirty=NO;++_snapshots;_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
+ if(_coverageDirty){_coverageDirty=NO;++_snapshots;_coverageSpaces=[NSMutableDictionary new];_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
  menuSurface::floatingness=_floatingAnimation.value(CACurrentMediaTime());
  [self scheduleFloatingFrame];
  pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -484,11 +487,17 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   }
   _panelReveals.push_back(reveal);
   auto saved=_fronts.find(target.key());
-  pid_t owner=active?front:(saved!=_fronts.end()?saved->second:0);
+  pid_t owner=saved!=_fronts.end()?saved->second:(active?front:0);
   _panelOwners[target.key()]=owner;
  }
  [self layoutPanels];
- _background.applyAppearance(_configuration,_coverage);
+ NSMutableIndexSet *current=[NSMutableIndexSet new];
+ for(NSUInteger i=0;i<_spaceTargets.size();++i)
+  if(menuSpaces::current(_spaceTargets[i],_spaceTopology))[current addIndex:i];
+ _background.applyAppearance(_configuration,_coverage,current,^bool(NSRect region,uint64_t space){
+  return [self covers:_coverage region:region space:space];
+ },!_appearanceSwitch);
+ _appearanceSwitch=NO;
  [self postStatusLayout];[self scheduleFloatingFrame];
 }
 // Panel.qml:86-123 and 191: a floating panel is "covered" while an ordinary visible window of
@@ -509,7 +518,12 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(NSDictionary *info in list){
   if(!menuSurface::windowCovers(@[info],region,reference))continue;
   if(!admitted || !space)return true;
-  NSArray *spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)@[info[(id)kCGWindowNumber]]));
+  NSNumber *window=info[(id)kCGWindowNumber];
+  NSArray *spaces=_coverageSpaces[window];
+  if(!spaces){
+   spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)@[window])) ?: @[];
+   _coverageSpaces[window]=spaces;
+  }
   for(NSNumber *candidate in spaces)if(candidate.unsignedLongLongValue==space)return true;
  }
  return false;
@@ -791,7 +805,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   // Seed directly from AppKit, then let the foreground owner's native callback
   // supply fractional reveal updates. Native window events cover other owners.
   // Owners observe the Space change themselves and republish what changed.
-  owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_ownerReveals.clear();owner->_coverageDirty=YES;[owner recordFront];[owner measure];
+  owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_ownerReveals.clear();owner->_coverageDirty=YES;owner->_appearanceSwitch=YES;[owner measure];
   [owner scheduleFrameRefresh];
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];

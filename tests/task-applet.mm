@@ -112,6 +112,20 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [view layoutSubtreeIfNeeded];
  check::that(view.taskButtons.count==2 && !window.visible && !window.keyWindow,"Applet builds offscreen without taking focus");
  NSButton *firstButton=view.taskButtons[0],*secondButton=view.taskButtons[1];
+ NSMutableDictionary *grouped=[second mutableCopy];grouped[@"pids"]=@[@41,@42];
+ view.activePID=@42;view.items=@[first,grouped];[view layoutSubtreeIfNeeded];
+ check::that(!firstButton.accessibilitySelected && secondButton.accessibilitySelected,"Space front selects a grouped task before Workspace activation");
+ NSMutableDictionary *changedGroup=[grouped mutableCopy];changedGroup[@"badge"]=@"2";
+ view.items=@[first,changedGroup];
+ check::that(secondButton.accessibilitySelected,"Workspace model updates preserve the Space front");
+ MAK4TaskApplet *otherSpace=[[MAK4TaskApplet alloc] initWithAssets:directory model:actions];
+ otherSpace.items=view.items;otherSpace.activePID=@0;
+ check::that(!otherSpace.taskButtons[1].accessibilitySelected && secondButton.accessibilitySelected,
+             "Panels sharing a model retain independent Space selections");
+ view.activePID=@0;[view layoutSubtreeIfNeeded];
+ check::that(!firstButton.accessibilitySelected && !secondButton.accessibilitySelected,"An empty Space front clears task selection");
+ view.activePID=nil;view.items=@[first,second];[view layoutSubtreeIfNeeded];
+ check::that(firstButton.accessibilitySelected && !secondButton.accessibilitySelected,"Standalone tasks follow Workspace when the override is cleared");
  [firstButton updateTrackingAreas];NSTrackingArea *tracking=nil;
  for(NSTrackingArea *area in firstButton.trackingAreas)if(area.owner==firstButton)tracking=area;
  [firstButton updateTrackingAreas];

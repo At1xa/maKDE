@@ -228,6 +228,12 @@ retired; this is the only supported method:
   output. The invoke takes `(block, PKGSpace, CGXWindow)` and reads only those
   captures, so a compiler block calls it with a literal holding them. The walk
   acts only on tiled (fullscreen) Spaces.
+- The maximum companion offset is client-supplied. On the admitted SkyLight build,
+  the getter's block (`0x185e08bdc..0x185e08bf8`) takes the maximum float at each
+  tile entry's `+0x58`, starting from zero. `PKGTileSpaceSetMenuBarCompanionWindow`
+  stores the companion at `+0x48` and its supplied offset at `+0x58`
+  (`0x185e10be0..0x185e10be4`), then rebuilds the Space's menu bar. A zero limit
+  does not establish that output creation omitted initialization.
 - `outputs-retire` installs it before the gate; `outputs-restore` removes it
   after outputs are rebuilt, and a failed retire removes it with the gate.
   Installation admits the SkyLight UUID, the null checks, null block, epilogue,

@@ -22,6 +22,8 @@ lives in config/panel.json. surface-config.hpp and panel-geometry.hpp translate
 Plasma geometry; panel-background.hpp embeds cached artwork, backdrop and shadow
 in the task-panel window. Each Space has one panel window: its background,
 tasks and clock share that window with CALayerHosts for menus and tray items.
+Task selection uses each panel's front-app record and matches grouped process IDs;
+Workspace activation updates the record without replacing it on Space-change events.
 remote-surface.hpp publishes source-window layer contexts; remote-view.hpp
 embeds them. Tray sources receive native pointer events; menu sources still use
 the owner's event port without waiting for a reply.
@@ -45,6 +47,8 @@ Each desktop keeps its own docked state and window pose; only the current deskto
 animates, and a switch makes the destination's state current without animation.
 Coverage counts only windows on the evaluated desktop (SLSCopySpacesForWindows),
 because WindowServer shows both desktops' windows during a switch.
+Adaptive opacity uses the same per-Space coverage contract, updates only current
+panels and settles immediately on Space changes. Ordinary coverage changes animate.
 The host is the sole geometry and animation owner. Every output has a fixed
 native envelope and one body-local composition containing tasks, clock, menu
 and tray. One disabled-actions transaction updates artwork and the body; the

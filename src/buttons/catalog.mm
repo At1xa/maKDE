@@ -1,7 +1,7 @@
-// buttons-catalog patch IN.car OUT.car ASSETDIR light|dark
+// buttons-catalog patch IN.car OUT.car ASSETDIR FOCUSED UNFOCUSED
 // Writes OUT.car: IN.car with every window control button rendition (titled and HUD
-// windows, each size and scale) replaced by the Oxygen image for its button, state and
-// colour set from ASSETDIR (export.cpp names). CoreUI's own writer stores the image as a
+// windows, each size and scale) replaced by the Oxygen image for its button and state
+// from ASSETDIR, in the light or dark colour set given for focused and unfocused windows (export.cpp names). CoreUI's own writer stores the image as a
 // standalone fixed-size rendition under the original key; nothing else changes.
 #import <Foundation/Foundation.h>
 #import <ImageIO/ImageIO.h>
@@ -105,7 +105,8 @@ static NSData *rendition(CGImageRef image, NSString *name, unsigned scale) {
 	generator.colorSpaceID = 1; // sRGB, as the exported PNGs
 	return [generator CSIRepresentationWithCompression:YES];
 }
-static void patch(const char *in, const char *out, const std::string &assets, bool dark) {
+static void patch(const char *in, const char *out, const std::string &assets, bool focusedDark,
+    bool unfocusedDark) {
 	NSError *error = nil;
 	NSString *target = @(out);
 	CUICommonAssetStorage *source, *storage;
@@ -124,6 +125,7 @@ static void patch(const char *in, const char *out, const std::string &assets, bo
 	format = source.keyFormat;
 	[source enumerateKeysAndObjectsUsingBlock:^(const Token *list, NSData *) {
 		uint16_t element = token(list, Element), scale = token(list, Scale);
+		bool dark = token(list, Presentation) == 1 ? unfocusedDark : focusedDark;
 		const char *button = kind(token(list, Dimension1));
 		std::vector<uint16_t> key(format->count);
 		std::string name;
@@ -156,17 +158,23 @@ static void patch(const char *in, const char *out, const std::string &assets, bo
 		[storage setAsset:replacements[key] forKey:key];
 	}
 	need([storage writeToDiskAndCompact:YES], "cannot write " + std::string(out));
-	printf("%s: %lu button renditions, %s set\n", out, (unsigned long)replacements.count, dark ? "dark" : "light");
+	printf("%s: %lu button renditions, %s set focused, %s unfocused\n", out,
+	    (unsigned long)replacements.count, focusedDark ? "dark" : "light",
+	    unfocusedDark ? "dark" : "light");
 }
+
+static bool set(const char *name) { return !strcmp(name, "light") || !strcmp(name, "dark"); }
 
 int main(int argc, char **argv) {
 	@autoreleasepool {
-		if (argc != 6 || strcmp(argv[1], "patch") || (strcmp(argv[5], "light") && strcmp(argv[5], "dark"))) {
-			fprintf(stderr, "usage: buttons-catalog patch IN.car OUT.car ASSETDIR light|dark\n");
+		if (argc != 7 || strcmp(argv[1], "patch") || !set(argv[5]) || !set(argv[6])) {
+			fprintf(stderr, "usage: buttons-catalog patch IN.car OUT.car ASSETDIR "
+			    "light|dark light|dark\n");
 			return 2;
 		}
 		try {
-			patch(argv[2], argv[3], argv[4], !strcmp(argv[5], "dark"));
+			patch(argv[2], argv[3], argv[4], !strcmp(argv[5], "dark"),
+			    !strcmp(argv[6], "dark"));
 		} catch (const std::exception &e) {
 			fprintf(stderr, "buttons-catalog: %s\n", e.what());
 			return 1;

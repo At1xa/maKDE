@@ -332,7 +332,7 @@ inline void verifyFitSize(const fs::path &dir, bool prepared) {
   auto info = readFit(dir);
   need(info.fit == "match", "Size audit applies to measured (match) backups.");
   if (!prepared)
-    verify(dir, false);
+    reportVerify(verify(dir, false));
   struct Planned {
     CGRect rect;
     std::string source;

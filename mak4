@@ -278,15 +278,15 @@ panel() { # on|off|status
           if kill -0 "$pid" 2>/dev/null; then "${status_items[@]}" off --pid "$pid" >/dev/null 2>&1 & jobs+=($!); fi
         done
       fi
-      # Native outputs come back before Apple's height, so the height rebuild produces
-      # them at the native size; the apps' own menus come last because a menu bar rebuilt
-      # while the panel's height is still published lays out for that height (seen in
-      # Alacritty). QuartzCore's own blur comes first, in the same request sequence.
+      # The apps get their own menu titles back first: the height restore then tells them
+      # (notification 127) to lay their bars out at Apple's height, which an app whose
+      # titles are still retired ignores, keeping the panel's. Native outputs come back
+      # before the height, so its rebuild produces them at the native size.
       ( restore=0
+        "${menus[@]}" off >/dev/null 2>&1 || restore=1
         windowserver kawase-off >/dev/null || restore=1
         windowserver outputs-restore >/dev/null || restore=1
         windowserver height-restore >/dev/null || restore=1
-        "${menus[@]}" off >/dev/null 2>&1 || restore=1
         exit $restore ) & jobs+=($!)
       # The fade follows the Dock runtime; a Dock without it has nothing to release.
       ( dock_run dock-background 0 fade-off "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || true ) & jobs+=($!)
@@ -719,7 +719,7 @@ run_all() {
         args+=(panel
           -- 'Global Menu' panel-global-menu pidfile "$st/menus.pid" menubar-bar output
           -- 'System Tray' panel-system-tray pidlist "$st/status.pids"
-          -- 'Task Manager and Clock' panel-window pidfile "$st/host.pid" panel-items app Dock
+          -- 'Panel window' panel-window pidfile "$st/host.pid" panel-items app Dock
           -- WindowServer panel-windowserver app WindowServer) ;;
       menu-bar|dock|finder)
         args+=(-)

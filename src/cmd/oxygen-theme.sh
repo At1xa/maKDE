@@ -136,8 +136,23 @@ apply_dirs() { # one elevation for everything
     return $(( bad > 0 ))
     return 0
   fi
-  elevate apply "$@"
+  # A cache entry macOS regenerated since its backup makes the write refuse that backup
+  # (the rest are written); covering the cached variants re-plans it for a second write.
+  if ! elevate apply "$@" >/dev/null 2>&1; then
+    update_cached "$@" >/dev/null
+    elevate apply "$@" >/dev/null
+  fi
   "$CORE" verify "$@" | tail -1
+}
+# Adds the variants macOS cached since each backup was made, in one core process per CPU,
+# each taking a share: a process per target spent most of its time loading AppKit and
+# IconServices. Prints new|same<TAB>DIR per backup.
+update_cached() { # DIR...
+  local i j share=() jobs; jobs=$(sysctl -n hw.ncpu)
+  for ((i = 0; i < jobs; i++)); do
+    share=(); for ((j = i; j <= $#; j += jobs)); do (( j == 0 )) || share+=("${!j}"); done
+    [[ ${#share[@]} -eq 0 ]] || "$CORE" update-cached "${share[@]}" &
+  done | grep -E '^(new|same)' || true
 }
 cmd="${1:---help}"
 [[ $# -gt 0 ]] && shift
@@ -147,12 +162,11 @@ case "$cmd" in
     mkdir -p "$STATE"
     load_selected "$@"
     dirs=() skipped=0 failed=0 n=0 jobs=$(sysctl -n hw.ncpu) names=() dirs_of=() steps=()
-    # apply covers variants already cached; update also renders every variant first.
-    update=update-cached; [[ $cmd == apply ]] || update=update
     out="$(mktemp -d "${TMPDIR:-/tmp}/mak4-apply.XXXXXX")"
     trap 'rm -rf "$out"' EXIT
-    # Each target's core command asks IconServices to render its variants and mostly
-    # waits on it, so they run one per CPU at a time; results are read in theme order.
+    # apply writes an existing backup as it is (apply_dirs covers what changed since);
+    # update first asks IconServices to render every variant, which mostly waits on it, and
+    # a new target is prepared: those run one per CPU at a time, read back in theme order.
     while IFS=$'\t' read -r kind target icon; do
       image="$ROOT/assets/oxygen/$icon"
       [[ -d "$image" ]] || { echo "skip $target: missing $image (run assets/build-oxygen.sh)" >&2; failed=$((failed + 1)); continue; }
@@ -173,13 +187,17 @@ case "$cmd" in
         if [[ "$(state_of "$dir")" == none ]]; then rm -rf -- "$dir"
         else echo "skip $target: icon or artwork changed; mak4 icon-theme off '$target' first" >&2; failed=$((failed + 1)); continue; fi
       fi
-      if [[ -d "$dir" ]]; then step=update
+      if [[ -d "$dir" && $cmd == apply ]]; then
+        [[ "$(state_of "$dir")" != applied ]] || continue
+        step=write
+      elif [[ -d "$dir" ]]; then step=update
       elif [[ "$cmd" == apply ]]; then step=prepare
       else continue; fi
       names+=("$target -> $icon") dirs_of+=("$dir") steps+=("$step")
+      if [[ $step == write ]]; then echo 0 >"$out/$n"; n=$((n + 1)); continue; fi
       {
         status=0
-        if [[ $step == update ]]; then "$CORE" "$update" "$dir" >/dev/null || status=$?
+        if [[ $step == update ]]; then "$CORE" update "$dir" >/dev/null || status=$?
         elif [[ "$kind" == app ]]; then "$APP_CORE" prepare "$target" "$image" "$dir" match >/dev/null || status=$?
         else "$CORE" prepare "$image" "$dir" match "$t" >/dev/null || status=$?; fi
         echo $status >"$out/$n"
@@ -189,8 +207,9 @@ case "$cmd" in
     done < <(entries "$@")
     wait
     for ((i = 0; i < n; i++)); do
-      dir="${dirs_of[i]}" status="$(cat "$out/$i")" target="${names[i]% -> *}"
-      if [[ ${steps[i]} == update ]]; then
+      dir="${dirs_of[i]}" status="$(cat "$out/$i" 2>/dev/null || echo 1)" target="${names[i]% -> *}"
+      if [[ ${steps[i]} == write ]]; then :
+      elif [[ ${steps[i]} == update ]]; then
         # Nothing new and already applied (update left the backup untouched).
         if [[ $status -eq 3 && "$(state_of "$dir")" == applied ]]; then continue; fi
         [[ $status -eq 0 || $status -eq 3 ]] || { echo "skip $target: update failed" >&2; failed=$((failed + 1)); continue; }

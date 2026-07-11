@@ -13,6 +13,8 @@
 // Containment inset across the panel for applets without CanFillArea (the launcher).
 @property(nonatomic) CGFloat launcherInset;
 @property(nonatomic,copy) NSArray<NSDictionary *> *items;
+// Nil follows Workspace; zero explicitly clears the Space's active task.
+@property(nonatomic,copy) NSNumber *activePID;
 @property(nonatomic,copy) void (^activateItem)(NSString *identity);
 @property(nonatomic,copy) void (^activationFailed)(NSError *error);
 @property(nonatomic,strong) NSImage *finderIcon;

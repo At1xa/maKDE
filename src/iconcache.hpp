@@ -7,6 +7,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstring>
 #include <dlfcn.h>
@@ -20,6 +21,7 @@
 #include <regex>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <stdexcept>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -359,10 +361,11 @@ inline void overwrite(int fd, const Bytes &b) {
     need(n > 0, "Cache write failed: " + std::string(strerror(errno)));
     pos += n;
   }
-  need(fsync(fd) == 0, "Cannot sync cache write");
+  // No fsync: IconServices reads these through the page cache and re-renders any bitmap
+  // it finds damaged; one fsync per bitmap made a theme take seconds.
 }
 // Privileged: writes a backup's replacement (or original, for restore) bitmaps in place.
-inline void change(const fs::path &dir, bool restore) {
+inline size_t change(const fs::path &dir, bool restore) {
   need(geteuid() == 0, "Administrator access required to write the shared icon cache.");
   auto rs = records(dir);
   std::vector<Change> changes;
@@ -419,10 +422,33 @@ inline void change(const fs::path &dir, bool restore) {
   }
   for (auto &c : changes)
     close(c.fd);
-  std::cout << (restore ? "Restored " : "Replaced ") << changes.size()
-            << " shared cache bitmaps.\n";
+  return changes.size();
 }
-inline void verify(const fs::path &dir, bool restored) {
+// Runs body(i) for every i < n, one per core at a time: backups hold hundreds of MB of
+// compressed bitmaps to inflate and hash. Every i runs; the first failure in order is
+// rethrown after all have finished.
+template <class F> void eachParallel(int n, F body) {
+  std::vector<std::string> errors(n);
+  std::atomic<int> next{0};
+  std::vector<std::thread> pool;
+  for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); t++)
+    pool.emplace_back([&] {
+      for (int i; (i = next++) < n;)
+        try {
+          body(i);
+        } catch (const std::exception &e) {
+          errors[i] = e.what();
+        }
+    });
+  for (auto &t : pool)
+    t.join();
+  for (auto &e : errors)
+    need(e.empty(), e);
+}
+inline void reportChange(size_t n, bool restore) {
+  std::cout << (restore ? "Restored " : "Replaced ") << n << " shared cache bitmaps.\n";
+}
+inline size_t verify(const fs::path &dir, bool restored) {
   auto rs = records(dir);
   size_t good = 0;
   for (auto &r : rs) {
@@ -433,8 +459,9 @@ inline void verify(const fs::path &dir, bool restored) {
     need(hash(read(p)) == (restored ? r.before : r.after), "Cache verification failed: " + r.name);
     good++;
   }
-  std::cout << "Verified " << good << " cache files byte-for-byte.\n";
+  return good;
 }
+inline void reportVerify(size_t n) { std::cout << "Verified " << n << " cache files byte-for-byte.\n"; }
 // How much of a backup's replacement the live cache holds: "applied" (every bitmap,
 // as verify requires), "partial", "none", or "invalid" (unreadable backup). Lets the
 // shell classify every backup with one process instead of one verify per backup.

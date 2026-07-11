@@ -133,7 +133,7 @@ void verifySize(const fs::path &dir) {
   need(mode == "small",
        "Size audit requires a small-mode backup with a measured reference profile.");
   auto profile = loadProfile(dir / "reference-profile.tsv");
-  verify(dir, false);
+  reportVerify(verify(dir, false));
   size_t matched = 0;
   for (const auto &record : records(dir)) {
     auto pixels = read(store / record.name);
@@ -178,10 +178,10 @@ int main(int argc, char **argv) {
       status = updateFit(fs::absolute(argv[2])) ? 0 : 3; // 3: nothing new to apply
     else if ((command == "apply" || command == "restore") && argc >= 3)
       for (int i = 2; i < argc; i++)
-        change(fs::absolute(argv[i]), command == "restore");
+        reportChange(change(fs::absolute(argv[i]), command == "restore"), command == "restore");
     else if ((command == "verify" || command == "verify-restored") && argc >= 3)
       for (int i = 2; i < argc; i++)
-        verify(fs::absolute(argv[i]), command == "verify-restored");
+        reportVerify(verify(fs::absolute(argv[i]), command == "verify-restored"));
     else if (command == "verify-size" && argc == 3) {
       // Measured (match) backups carry fit.txt; small backups carry a sizing profile.
       if (fs::exists(fs::absolute(argv[2]) / "fit.txt"))

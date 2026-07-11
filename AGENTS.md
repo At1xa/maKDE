@@ -1,5 +1,9 @@
 # Project instructions
 
+Keep development and validation independent of GitHub. Do not add or run GitHub
+Actions workflows. Use local build and test commands; preserve compatibility
+with a future self-hosted Git remote. Use the user's confirmed commit identity.
+
 Always use the installed `suckless` and `antislop` skills when working on this
 project. Read their `SKILL.md` files and the task-relevant references before
 editing. Apply antislop while working; use `antislop-code` for code comments and

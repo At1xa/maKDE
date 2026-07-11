@@ -1,6 +1,4 @@
 #include "fit.hpp"
-#include <atomic>
-#include <thread>
 // Folder, volume, and other place icons. The engine is in fit.hpp.
 int main(int argc, char **argv) {
   int status = 0;
@@ -14,29 +12,25 @@ int main(int argc, char **argv) {
       forgetNames(fs::absolute(argv[2]), std::set<std::string>(argv + 3, argv + argc));
     else if (command == "update" && argc == 3)
       status = updateFit(fs::absolute(argv[2])) ? 0 : 3; // 3: nothing new to apply
-    else if (command == "update-cached" && argc == 3)
-      status = updateFit(fs::absolute(argv[2]), false) ? 0 : 3;
-    else if ((command == "apply" || command == "restore") && argc >= 3)
+    else if (command == "update-cached" && argc >= 3) // new|same<TAB>DIR per backup
       for (int i = 2; i < argc; i++)
-        change(fs::absolute(argv[i]), command == "restore");
-    else if ((command == "verify" || command == "verify-restored") && argc >= 3)
-      for (int i = 2; i < argc; i++)
-        verify(fs::absolute(argv[i]), command == "verify-restored");
-    else if (command == "status" && argc >= 3) { // STATE<TAB>DIR per backup, DIR as given
-      // Hundreds of MB of bitmaps to hash: one backup per core at a time.
+        std::cout << (updateFit(fs::absolute(argv[i]), false) ? "new" : "same") << '\t' << argv[i] << '\n';
+    else if ((command == "apply" || command == "restore") && argc >= 3) {
+      std::vector<size_t> counts(argc - 2);
+      eachParallel(argc - 2, [&](int i) { counts[i] = change(fs::absolute(argv[i + 2]), command == "restore"); });
+      for (auto n : counts)
+        reportChange(n, command == "restore");
+    } else if ((command == "verify" || command == "verify-restored") && argc >= 3) {
+      std::vector<size_t> counts(argc - 2);
+      eachParallel(argc - 2, [&](int i) { counts[i] = verify(fs::absolute(argv[i + 2]), command == "verify-restored"); });
+      for (auto n : counts)
+        reportVerify(n);
+    } else if (command == "status" && argc >= 3) { // STATE<TAB>DIR per backup, DIR as given
       std::vector<const char *> states(argc - 2);
-      std::atomic<int> next{0};
-      std::vector<std::thread> pool;
-      for (unsigned t = 0; t < std::max(1u, std::thread::hardware_concurrency()); t++)
-        pool.emplace_back([&] {
-          for (int i; (i = next++) < argc - 2;)
-            states[i] = applyState(argv[i + 2]);
-        });
-      for (auto &t : pool)
-        t.join();
+      eachParallel(argc - 2, [&](int i) { states[i] = applyState(argv[i + 2]); });
       for (int i = 2; i < argc; i++)
         std::cout << states[i - 2] << '\t' << argv[i] << '\n';
-    }    else if ((command == "verify-size" || command == "check-size") && argc == 3)
+    } else if ((command == "verify-size" || command == "check-size") && argc == 3)
       verifyFitSize(fs::absolute(argv[2]), command == "check-size");
     else if (command == "render" && argc >= 3 && argc <= 5) {
       id icon = targetIcon(argc == 5 ? argv[4] : "folder");
@@ -48,7 +42,7 @@ int main(int argc, char **argv) {
     else
       throw std::runtime_error(
           "Usage: foldericon-core prepare IMAGE|DIR BACKUP_DIR [match|canvas] [TARGET] | update "
-          "BACKUP_DIR | update-cached BACKUP_DIR | forget BACKUP_DIR NAME... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... | "
+          "BACKUP_DIR | update-cached BACKUP_DIR... | forget BACKUP_DIR NAME... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... | "
           "verify-restored BACKUP_DIR... | status BACKUP_DIR... | verify-size BACKUP_DIR | check-size BACKUP_DIR | "
           "render OUTPUT.png [SIZE] [TARGET] | inspect [TARGET]\n"
           "TARGET: folder (default) | type:UTI | app:PATH | PATH");

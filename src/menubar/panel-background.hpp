@@ -200,8 +200,17 @@ inline void animateOpacity(CALayer *layer,double target){
 // then makes it invisible at panelOpacity == 1. A discrete layer animation holds
 // it until that endpoint without a completion block or an idle timer. Fading back
 // shows it immediately. Missing optional solid artwork keeps the translucent frame.
-inline void animatePanelOpacity(CALayer *translucent,CALayer *opaque,double target){
+inline void animatePanelOpacity(CALayer *translucent,CALayer *opaque,double target,bool animate=true){
     if(!translucent || !opaque)return;
+    if(!animate){
+        [CATransaction begin];[CATransaction setDisableActions:YES];
+        opaque.opacity=(float)target;
+        translucent.opacity=target==1 && opaque.contents?0:1;
+        [opaque removeAnimationForKey:@"panelOpacity"];
+        [translucent removeAnimationForKey:@"translucentVisibility"];
+        [CATransaction commit];
+        return;
+    }
     const bool changed=opaque.opacity!=(float)target;
     animateOpacity(opaque,target);
     const float visible=target==1 && opaque.contents?0:1;
@@ -406,7 +415,8 @@ struct Background {
         return kdePanel::opacityMode(mode?[mode UTF8String]:nullptr)==kdePanel::OpacityMode::Adaptive?coverageWindows():nil;
     }
     void applyAppearance(NSDictionary *config){applyAppearance(config,coverage(config));}
-    void applyAppearance(NSDictionary *config,NSArray *coverage){
+    void applyAppearance(NSDictionary *config,NSArray *coverage,NSIndexSet *indices=nil,
+        bool (^covered)(NSRect,uint64_t)=nil,bool animate=true){
         if(!config || windows.count!=regions.count)return;
         kdePanel::Appearance appearance;
         id mode=config[@"opacityMode"];
@@ -416,11 +426,13 @@ struct Background {
         const double reference=menuSurface::primaryHeight();
         NSArray<NSScreen *> *screens=NSScreen.screens;
         for(NSUInteger i=0;i<windows.count;++i){
+            if(indices && ![indices containsIndex:i])continue;
             NSDictionary *resolved=i<spaceTargets.size()?presentationConfiguration(config,spaceTargets[i].fullscreen):i<screens.count?presentationConfiguration(config,screens[i]):config;
             appearance.floating=[resolved[@"floating"] boolValue];
-            appearance.screenCovered=pinned?pinnedCovered:menuSurface::windowCovers(coverage,regions[i].rectValue,reference);
+            uint64_t space=i<spaceTargets.size()?spaceTargets[i].space:0;
+            appearance.screenCovered=pinned?pinnedCovered:covered?covered(regions[i].rectValue,space):menuSurface::windowCovers(coverage,regions[i].rectValue,reference);
             NSArray<CALayer *> *layers=content(windows[i]).subviews.lastObject.layer.sublayers;
-            animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],kdePanel::resolve(appearance).opaque?1.0:0.0);
+            animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],kdePanel::resolve(appearance).opaque?1.0:0.0,animate);
         }
     }
     void clear(){for(NSPanel *panel in windows){if(embedded)[content(panel) removeFromSuperview];else {[panel orderOut:nil];[panel close];}}[windows removeAllObjects];[regions removeAllObjects];spaceTargets.clear();baseFrames.clear();}

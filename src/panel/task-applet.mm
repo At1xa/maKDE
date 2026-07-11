@@ -186,6 +186,15 @@ static NSRect taskIconContent(NSImage *image){
 - (NSArray<NSButton *> *)taskButtons {
  NSMutableArray *buttons=[NSMutableArray new];for(NSDictionary *item in _items)if(_buttons[item[@"id"]])[buttons addObject:_buttons[item[@"id"]]];return buttons;
 }
+- (BOOL)activeItem:(NSDictionary *)item {
+ return _activePID?(_activePID.intValue>0 && [item[@"pids"] containsObject:_activePID]):[item[@"active"] boolValue];
+}
+- (void)setActivePID:(NSNumber *)pid {
+ if(_activePID==pid || [_activePID isEqual:pid])return;
+ _activePID=[pid copy];
+ for(NSDictionary *item in _items)_buttons[item[@"id"]].active=[self activeItem:item];
+ self.needsLayout=YES;
+}
 - (void)setItems:(NSArray<NSDictionary *> *)items {
  if([_items isEqual:items])return;_items=[items copy];
  NSMutableSet *keep=[NSMutableSet new];
@@ -200,7 +209,7 @@ static NSRect taskIconContent(NSImage *image){
    _buttons[identity]=button;[self addSubview:button];
   }
   button.badgeText=item[@"badge"];button.badgeColors=_badgeColors;
-  button.active=[item[@"active"] boolValue];button.toolTip=item[@"label"];button.accessibilityLabel=item[@"label"];
+  button.active=[self activeItem:item];button.toolTip=item[@"label"];button.accessibilityLabel=item[@"label"];
   NSImage *icon=_icons[identity];
   if(!icon){
    NSURL *url=[NSURL URLWithString:item[@"url"] ?: @""];
@@ -264,7 +273,7 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
   }
   if(button){
    button.frame=NSMakeRect(x,0,width,height);
-   auto state=[item[@"active"] boolValue]?oxygenTask::State::Focus:[item[@"running"] boolValue]?oxygenTask::State::Normal:oxygenTask::State::Launcher;
+   auto state=button.active?oxygenTask::State::Focus:[item[@"running"] boolValue]?oxygenTask::State::Normal:oxygenTask::State::Launcher;
    for(bool hover:{false,true}){
     CGImageRef frame=_theme->image(_topEdge,state,hover,width,height,scale);
     [button updateFrame:frame hover:hover size:NSMakeSize(width,height)];

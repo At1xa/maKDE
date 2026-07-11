@@ -58,6 +58,37 @@ static NSArray<CALayer *> *layersOf(menuSurface::Background &background, NSPanel
     return background.content(host).subviews.lastObject.layer.sublayers;
 }
 
+static void spaceOpacity() {
+    CALayer *translucent=[CALayer layer],*opaque=[CALayer layer];
+    opaque.opacity=0;
+    menuSurface::animatePanelOpacity(translucent,opaque,1);
+    check::that([opaque animationForKey:@"panelOpacity"]!=nil,"Coverage changes animate opacity within a Space");
+    menuSurface::animatePanelOpacity(translucent,opaque,0,false);
+    check::that(opaque.opacity==0 && translucent.opacity==1 && ![opaque animationForKey:@"panelOpacity"] && ![translucent animationForKey:@"translucentVisibility"],
+                "Entering a desktop clears stale opacity animations immediately");
+    menuSurface::Background background;
+    for(uint64_t space:{41,42}){
+        NSPanel *panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,64,24) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+        panel.releasedWhenClosed=NO;
+        NSView *artwork=[[NSView alloc] initWithFrame:panel.contentView.bounds];artwork.wantsLayer=YES;
+        NSMutableArray *layers=[NSMutableArray new];
+        for(unsigned i=0;i<menuSurface::Background::ShadowLayers+2;++i)[layers addObject:[CALayer layer]];
+        artwork.layer.sublayers=layers;[panel.contentView addSubview:artwork];
+        [background.windows addObject:panel];[background.regions addObject:[NSValue valueWithRect:artwork.bounds]];
+        menuSpaces::Target target;target.space=space;background.spaceTargets.push_back(target);
+    }
+    NSDictionary *config=@{@"opacityMode":@"adaptive",@"floating":@YES};
+    __block NSUInteger calls=0;
+    background.applyAppearance(config,nil,nil,^bool(NSRect,uint64_t space){++calls;return space==41;},false);
+    CALayer *first=layersOf(background,background.windows[0])[menuSurface::Background::ShadowLayers+1];
+    CALayer *second=layersOf(background,background.windows[1])[menuSurface::Background::ShadowLayers+1];
+    check::that(calls==2 && first.opacity==1 && second.opacity==0,"Each Space resolves opacity from its own coverage");
+    calls=0;
+    background.applyAppearance(config,nil,[NSIndexSet indexSetWithIndex:1],^bool(NSRect,uint64_t){++calls;return true;},false);
+    check::that(calls==1 && first.opacity==1 && second.opacity==1,"Updating the destination preserves the inactive Space's opacity");
+    background.clear();
+}
+
 static void validation(NSDictionary *docked) {
     check::section("Configuration");
     check::that(menuSurface::validatePanel(docked).empty(), "the docked Oxygen configuration is accepted");
@@ -189,6 +220,15 @@ static void opacity(NSDictionary *docked, std::vector<menuSpaces::Target> &targe
     check::that([pixels(composite) isEqual:pixels(reference)], "settled opaque pixels equal the solid Oxygen frame alone");
     check::that(opaqueOpacity(@{@"panelCovered": @NO}) == 0 && translucent.opacity == 1 && ![translucent animationForKey:@"translucentVisibility"],
                 "fading back shows the translucent frame at once");
+    background.applyAppearance(merged(docked,@{@"panelCovered":@YES}),nil,nil,nil,false);
+    check::that(solid.opacity==1 && translucent.opacity==0 && ![solid animationForKey:@"panelOpacity"] && ![translucent animationForKey:@"translucentVisibility"],
+                "Space changes settle both frame layers without a cross-Space fade");
+    background.applyAppearance(merged(docked,@{@"panelCovered":@NO}),nil,NSIndexSet.indexSet,nil,false);
+    check::that(solid.opacity==1,"Inactive Space appearance is retained");
+    __block uint64_t evaluated=0;
+    background.applyAppearance(docked,nil,nil,^bool(NSRect,uint64_t space){evaluated=space;return false;},false);
+    check::that(evaluated==targets[0].space && solid.opacity==0 && translucent.opacity==1,
+                "Coverage uses the panel's own Space and clears opacity immediately");
     check::equal(opaqueOpacity(@{@"opacityMode": @"opaque"}), 1.f, "opaque mode is opaque");
     check::equal(opaqueOpacity(@{@"opacityMode": @"translucent", @"panelCovered": @YES}), 0.f, "translucent mode ignores covering");
     background.clear();
@@ -226,6 +266,7 @@ int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        spaceOpacity();
         NSString *assets = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
         maskStorage(assets.fileSystemRepresentation);
         // No blur: the effect view stays hidden, so results do not depend on a visible window.

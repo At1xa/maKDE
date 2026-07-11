@@ -98,8 +98,12 @@ Exact interfaces and source locations: [native menu ownership](research/MENU_BAR
 8. [ ] Verify shutdown and restoration together: no native outputs/slots/clones,
    no native producer recreation, preserved system settings and item order,
    new app/owner support, crash/restart recovery and exact `mak4 off` restoration.
-9. [ ] Recheck installed performance: interactions at most 50 ms; on/off target
-   under one second, with password-entry time reported separately. Cached layout
+9. [ ] Recheck installed performance: interactions at most 50 ms; mak4 on and off
+   at most 0.5 s each, with password-entry time reported separately. Measured now:
+   icon-theme restore 0.9 s and cold apply 3.0 s (the per-target bash loop in
+   src/cmd/oxygen-theme.sh and verify), panel on about 1.8 s (four sequential
+   WindowServer requests, Global Menu injection, spawns), panel off 0.5 s, Finder
+   preferences relaunch 0.2 s. Cached layout
    timing is not complete animation or interaction timing.
 
 ## PERL AND PYTHON REPLACEMENT
@@ -336,6 +340,39 @@ original instructions.
    this session it measured 90/37 at strength 15 with both the current hook and the
    previous one, so it was not reading the blurred strip (Screen Recording or a
    covering window); rerun it from a session that can capture the screen.
+
+## OPEN ISSUES
+
+1. [ ] **Active task on Space switch.** The Task Manager's highlight over the front
+   app uses the host's per-Space front record, including grouped process IDs, without
+   waiting for Workspace activation. Space changes preserve the destination record
+   until an application activation updates it. Remaining: confirm immediate highlight
+   on live desktop switches and run the full suite successfully.
+2. [ ] **Blur leaving fullscreen.** Switching from a fullscreen Space to a desktop shows
+   the panel blur in a darker variant before the correct lighter one. Appearance
+   coverage is filtered by each panel's Space; inactive panels retain their opacity,
+   and a Space change settles opacity without a fade. The dark-to-light transition
+   still reproduces with these changes installed. Check the backdrop the Kawase hook
+   (src/menubar/server-kawase.mm) reads during the transition and the panel's
+   per-Space background state.
+3. [ ] **Fullscreen title bar under the panel.** A revealed fullscreen title bar
+   (close, minimize, zoom) clears the panel only for windows already fullscreen when
+   the panel started; a window made fullscreen afterwards keeps Apple's offset. Apply
+   the companion placement (src/menubar/server-companions.hpp) to fullscreen Spaces
+   created later. The native maximum offset is the maximum of tile-entry offsets
+   supplied by the client companion registration, not an output-creation field.
+   Trace the new window's registration and effective autohide height before changing
+   that limit; preserve legitimate client offsets.
+4. [ ] **Window buttons from the system catalogs.** make preview-button-catalog
+   shows 14 pt Oxygen buttons drawn from patched catalog copies (title bars take the
+   opposite colour set, unfocused windows the dark one). Remaining: a reproducible,
+   reversible install and restore of the twelve SystemAppearance catalogs (needs
+   Authenticated Root disabled from Recovery), Small, Mini and HUD frame sizes, and
+   retiring the window-buttons runtime when the catalogs are installed.
+5. [ ] **Docked pose after fullscreen.** Returning from fullscreen to a desktop
+   whose window touches the panel briefly shows a floating panel before it docks.
+   Restore the desktop's docked pose before its first displayed frame; do not
+   animate from the fullscreen Space's pose or debounce the restored state.
 
 ## SCOPE AND CONSTRAINTS
 
