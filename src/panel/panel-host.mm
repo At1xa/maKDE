@@ -199,6 +199,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  std::string _dockedSpace;
  kdePanel::FloatingAnimation _floatingAnimation;
  BOOL _floatingFramePending;
+ BOOL _sourcesStale; // source frames held while the panel moves
  std::map<std::string,pid_t> _panelOwners;
  std::vector<double> _panelReveals;
  unsigned long _animationFrames;
@@ -244,17 +245,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (NSView *)compositionIn:(NSPanel *)window{for(NSView *view in window.contentView.subviews)if([view.identifier isEqual:@"mak4.panel-body"])return view;return nil;}
 - (MAK4PanelPreview *)viewIn:(NSPanel *)window{for(NSView *view in [self compositionIn:window].subviews)if([view isKindOfClass:MAK4PanelPreview.class])return (MAK4PanelPreview *)view;return nil;}
 - (BOOL)overviewActive{return _overview.active();}
-- (NSString *)placement:(NSDictionary *)request {
- for(NSPanel *window in _windows){
-  if(!menuSpaces::current(menuSpaces::target(window),_spaceTopology))continue;
-  for(NSView *view in [self compositionIn:window].subviews)if([view isKindOfClass:MAK4RemoteSurfaceView.class]){
-   MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)view;
-   if(remote.owner==[request[@"pid"] intValue] && remote.sourceWindow==[request[@"window"] integerValue])
-    return NSStringFromRect([window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]]);
-  }
- }
- return nil;
-}
 - (NSString *)fadeWindows {
  NSMutableString *result=[NSMutableString new];
  for(NSPanel *window in _windows){
@@ -451,7 +441,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  menuSurface::floatingness=current;
  double commitStart=CACurrentMediaTime();[CATransaction commit];
- [self postSourceLayouts];
+ [self postSettledSources];
  if(getenv("MAK4_PROFILE_PANEL"))fprintf(stderr,"panel geometry: background %.3f content %.3f remote %.3f display %.3f commit %.3f total %.3f ms\n",(backgroundEnd-started)*1000,contentTime*1000,remoteTime*1000,displayTime*1000,(CACurrentMediaTime()-commitStart)*1000,(CACurrentMediaTime()-started)*1000);
 }
 - (void)animatePanel {
@@ -465,6 +455,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   [self layoutPanels];++_animationFrames;
   _animationMax=std::max(_animationMax,CACurrentMediaTime()-started);
  }
+ if(_sourcesStale)[self postSettledSources];
 }
 - (void)measure {
  _measurePending=NO;
@@ -624,12 +615,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(!selected){[remote removeFromSuperview];return;}
  if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";[[self compositionIn:window] addSubview:remote];}
  remote.owner=pid;remote.port=[selected[@"port"] isKindOfClass:NSString.class]?selected[@"port"]:nil;remote.sourceWindow=[selected[@"window"] integerValue];
- remote.nativeInput=[selected[@"nativeInput"] boolValue];
  MAK4PanelPreview *view=[self viewIn:window];
  remote.frame=NSMakeRect(view.menuStart-[selected[@"inset"] doubleValue],0,[selected[@"width"] doubleValue],[selected[@"height"] doubleValue]);
- double inset=[selected[@"inset"] doubleValue];
- remote.limitsHitRegion=YES;
- remote.hitRegion=NSMakeRect(inset,0,std::max(0.0,(double)_menuEnds[pid]-inset),NSHeight(remote.frame));
  remote.hidden=!view.contentFits;
  remote.contextId=[selected[@"context"] unsignedIntValue];
 }
@@ -648,7 +635,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
     if([candidate.identifier isEqual:key]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
    if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];[[self compositionIn:window] addSubview:remote];}
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
-   remote.nativeInput=[item[@"nativeInput"] boolValue];
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
    remote.contextId=[item[@"context"] unsignedIntValue];
   }
@@ -656,6 +642,13 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  for(NSView *candidate in [[self compositionIn:window].subviews copy])
   if([candidate.identifier hasPrefix:@"tray/"] && ![wanted containsObject:candidate.identifier])[candidate removeFromSuperview];
+}
+// Sources follow only a settled panel: one push when the motion ends, not one per frame.
+- (void)postSettledSources {
+ bool moving=_floatingAnimation.active(CACurrentMediaTime());
+ for(double reveal:_panelReveals)moving=moving || (reveal>0 && reveal<1);
+ _sourcesStale=moving;
+ if(!moving)[self postSourceLayouts];
 }
 - (void)postSourceLayouts {
  NSMutableDictionary<NSString *,NSMutableArray *> *layouts=[NSMutableDictionary new];
@@ -668,7 +661,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   for(NSView *child in [self compositionIn:window].subviews){
    if(![child isKindOfClass:MAK4RemoteSurfaceView.class])continue;
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
-   if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.nativeInput || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
+   if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
    [layouts[remote.port] addObject:@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES}];
   }
@@ -692,7 +685,10 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(pid_t pid:_statusOrder){
   char message[160];snprintf(message,sizeof message,"%d %.2f %.2f %.2f %d %llu %d",pid,right,bodyY,(double)surface.thickness,visible?1:0,(unsigned long long)target.parent,_overview.active()?1:0);
   if(_statusSent[pid]==message)continue;_statusSent[pid]=message;
-  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:@(message) userInfo:nil deliverImmediately:YES];
+  // To the owner alone once its surfaces name its port; a broadcast reaches every owner.
+  NSString *port=[_traySurfaces[@(pid)].firstObject[@"port"] isKindOfClass:NSString.class]?_traySurfaces[@(pid)].firstObject[@"port"]:nil;
+  if(!remoteSurface::command(port,"remote-status-layout",@(message)))
+   [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:@(message) userInfo:nil deliverImmediately:YES];
  }
 }
 - (void)statusChanged:(NSString *)object {
@@ -794,10 +790,10 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   // Never reuse the reveal left by a previous visit to a fullscreen Space.
   // Seed directly from AppKit, then let the foreground owner's native callback
   // supply fractional reveal updates. Native window events cover other owners.
+  // Owners observe the Space change themselves and republish what changed.
   owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_ownerReveals.clear();owner->_coverageDirty=YES;[owner recordFront];[owner measure];
   [owner scheduleFrameRefresh];
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
-  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   MAK4PanelHost *owner=weak;if(owner){owner->_overview.refresh();owner->_moves.watch(note.userInfo[NSWorkspaceApplicationKey]);}
@@ -881,10 +877,7 @@ static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef reque
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;NSString *text=nil;
  if(message==1)text=[host status];
  if(message==3)text=[host fadeWindows];
- if(message==5 && request){
-  NSDictionary *data=remoteSurface::decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);
-  if([data isKindOfClass:NSDictionary.class])text=[host placement:data];
- }
+ if(message==6 && request){[host menuChanged:[[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]];return nullptr;}
  if(message==4 && request){
   NSDictionary *data=remoteSurface::decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);
   if([data isKindOfClass:NSDictionary.class])[host remoteChanged:data[@"message"] kind:data[@"kind"]];

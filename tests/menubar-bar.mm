@@ -396,20 +396,18 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require([opened isEqual:@[@"Edit",@"Application"]],"menu switch order wrong");
     require(since(start)<2 && actions==1,"menu switch hung or fired an action");
 
-    // The tracking loop and the panel host's forwarded copy deliver the same press; one switches.
+    // A real press on another title during tracking switches to it, and that menu stays open.
     [opened removeAllObjects];__block bool stayed=false,checked=false;
     NSRect application=[elements[0] accessibilityFrame];
     onOpen=^(NSMenu *opening){
         if([opening.title isEqual:@"Edit"])after(150,^{
             NSPoint point=[top convertPointFromScreen:NSMakePoint(NSMidX(application),NSMidY(application))];
-            NSTimeInterval time=NSProcessInfo.processInfo.systemUptime;
-            for(int copy=0;copy<2;++copy)
-                [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0 timestamp:time windowNumber:top.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+            [NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:point modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:top.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
         });
         else after(300,^{stayed=!NSIsEmptyRect(popupFrame());checked=true;[opening cancelTracking];});
     };
     invoke(view,2);pumpUntil(^bool{return checked;});pump();onOpen=nil;
-    require([opened isEqual:@[@"Edit",@"Application"]] && stayed,"a duplicate press closed the menu it switched to");
+    require([opened isEqual:@[@"Edit",@"Application"]] && stayed,"a press on another title closed the menu it switched to");
 
     // Actual keyboard events travel through the native tracker, not a direct test selector.
     [opened removeAllObjects];unsigned long nativeKeys=counter(call,"keyEvents");

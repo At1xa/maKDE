@@ -245,27 +245,26 @@ int main(int argc,char **argv){@autoreleasepool{
         require([[host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"]!=nil,"tray source has no live layer context");
         for(CGFloat x:{.5,29.5})for(CGFloat y:{.5,47.5})
             require([host.contentView hitTest:NSMakePoint(x,y)]==view,"KDE cell corner is not clickable");
+        // WindowServer gives a source placed at its slot that slot's clicks; post them straight to it.
+        auto deliver=^(NSWindow *window,NSRect at,NSEventType type){
+            NSString *placed=remoteSurface::encode(@[@{@"window":@(window.windowNumber),@"frame":NSStringFromRect(at),@"visible":@YES}]);
+            require(!strncmp(call("remote-layout",placed.UTF8String),"PASS:",5),"source layout failed");
+            [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(15,24) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
+        };
         view.trackRelease=YES;
-        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp}){
-            NSString *event=remoteSurface::encode(@{@"window":@(host.windowNumber),@"type":@(type),@"x":@15,@"y":@24,
-                @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(NSMakeRect(NSMaxX(screen)-130,NSMaxY(screen)-100,30,48))});
-            call("remote-event",event.UTF8String);
-        }
+        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp})
+            deliver(host,NSMakeRect(NSMaxX(screen)-130,NSMaxY(screen)-100,30,48),type);
         pumpUntil(^{return view.clicks>0;});
-        require(view.releaseInside && view.currentEventMatches,"remote tray gesture lost tracking release or currentEvent");
+        require(view.releaseInside && view.currentEventMatches,"hosted tray gesture lost tracking release or currentEvent");
         view.trackRelease=NO;view.moduleSize=NSMakeSize(200,200);
         NSRect slot=NSMakeRect(700,500,30,48);
-        NSString *press=remoteSurface::encode(@{@"window":@(host.windowNumber),@"type":@(NSEventTypeLeftMouseDown),@"x":@15,@"y":@24,
-            @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(slot)});
-        call("remote-event",press.UTF8String);
+        deliver(host,slot,NSEventTypeLeftMouseDown);
         call("refresh","");
         pumpUntil(^{return view.clicks>1;});
-        NSRect composed=remoteSurface::placement(getpid(),host.windowNumber);
         require(view.module.visible,"hosted tray popup did not open");
-        if(NSIsEmptyRect(composed))
-            // KDE: largeSpacing (8) below the floating panel's body; this module has no inset.
-            require(fabs(NSMaxY(view.module.frame)-(NSMinY(slot)-8))<.01,"tray popup is not largeSpacing below the panel body");
-        else require(NSMinY(view.module.frame)>=NSMinY(screen) && NSMaxY(view.module.frame)<=NSMaxY(screen),"live host placed the tray popup outside the display");
+        // KDE: largeSpacing (8) below the floating panel's body; this module has no inset.
+        require(fabs(NSMaxY(view.module.frame)-(NSMinY(slot)-8))<.01,"tray popup is not largeSpacing below the panel body");
         // Switching to another module item while this one's module is open.
         [view.module orderFrontRegardless];
         NSStatusItem *otherItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
@@ -278,13 +277,9 @@ int main(int argc,char **argv){@autoreleasepool{
         call("refresh","");
         pumpUntil(^{return NSMaxX(other.window.frame)<NSMinX(screen) && NSHeight(other.bounds)==48;});
         NSRect otherSlot=NSMakeRect(640,500,30,48);
-        NSString *switchPress=remoteSurface::encode(@{@"window":@(other.window.windowNumber),@"type":@(NSEventTypeLeftMouseDown),@"x":@15,@"y":@24,
-            @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(otherSlot)});
-        call("remote-event",switchPress.UTF8String);
+        deliver(other.window,otherSlot,NSEventTypeLeftMouseDown);
         pumpUntil(^{return other.clicks>0;});
-        if(NSIsEmptyRect(remoteSurface::placement(getpid(),other.window.windowNumber)))
-            require(fabs(NSMaxY(other.module.frame)-(NSMinY(otherSlot)-8))<.01,"switching tray items left the new module away from the panel body");
-        else require(NSMinY(other.module.frame)>=NSMinY(screen) && NSMaxY(other.module.frame)<=NSMaxY(screen),"switching tray items placed the module outside the display");
+        require(fabs(NSMaxY(other.module.frame)-(NSMinY(otherSlot)-8))<.01,"switching tray items left the new module away from the panel body");
         [other.module orderOut:nil];
         [NSStatusBar.systemStatusBar removeStatusItem:otherItem];
         [view.module orderOut:nil];
@@ -303,42 +298,21 @@ int main(int argc,char **argv){@autoreleasepool{
         NSRect clipped=NSMakeRect(0,24,NSWidth(legacyRoot.frame),0),contentFrame=legacyContent.frame;
         legacyRoot.frame=clipped;legacyContent.frame=NSMakeRect(NSMinX(contentFrame),-11,NSWidth(contentFrame),22);
         unsigned legacyClicks=legacy.clicks;
-        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp}){
-            NSString *event=remoteSurface::encode(@{@"window":@(legacy.window.windowNumber),@"type":@(type),@"x":@15,@"y":@24,
-                @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(NSMakeRect(600,500,30,48))});
-            call("remote-event",event.UTF8String);
-        }
+        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp})deliver(legacy.window,NSMakeRect(600,500,30,48),type);
         pumpUntil(^{return legacy.clicks>legacyClicks;});
         require(legacy.clicks>legacyClicks,"a press on a clipped custom item's slot did not reach its view");
         [legacy.popover close];
         [NSStatusBar.systemStatusBar removeStatusItem:legacyItem];
-        // A press during a tray menu reaches the tracking loop, which dismisses the menu, and
-        // the host. The host's copy toggles the same icon and opens a different one afterwards.
         NSStatusItem *menuItem=[NSStatusBar.systemStatusBar statusItemWithLength:30];
         menuItem.button.title=@"M";
         StatusAction *delegate=[StatusAction new];
         NSMenu *menu=[NSMenu new];[menu addItemWithTitle:@"Rehosted" action:nil keyEquivalent:@""];menu.delegate=delegate;menuItem.menu=menu;
-        __block unsigned opens=0;unsigned clicks=view.clicks;
-        auto forward=^(NSWindow *window){
-            NSString *event=remoteSurface::encode(@{@"window":@(window.windowNumber),@"type":@(NSEventTypeLeftMouseDown),@"x":@15,@"y":@24,
-                @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(slot)});
-            call("remote-event",event.UTF8String);
-        };
         call("refresh","");
         pumpUntil(^{return menuItem.button.window!=nil && NSMaxX(menuItem.button.window.frame)<NSMinX(screen);});
         NSWindow *menuHost=menuItem.button.window;
-        onOpen=^(NSMenu *open){
-            if(opens++)return;
-            after(100,^{forward(menuHost);forward(host);[open cancelTracking];});
-        };
-        forward(menuHost);
-        pumpUntil(^{return view.clicks>clicks;});
-        settle();
-        onOpen=nil;
-        require(opens==1,"forwarded press on the open tray icon reopened its menu");
         // A press elsewhere on the panel closes the menu at once, as the Global Menu does,
         // instead of through AppKit's outside-press fade.
-        __block double pressed=0;opens=0;menuClosed=0;
+        __block double pressed=0;menuClosed=0;
         __block bool activeCopy=false,boxed=true;
         auto activeLayer=^CALayer *(void){
             for(CALayer *layer in menuHost.contentView.layer.sublayers)if(layer.zPosition==1 && layer.contents)return layer;
@@ -352,7 +326,7 @@ int main(int argc,char **argv){@autoreleasepool{
                     timestamp:pressed windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
             });
         };
-        forward(menuHost);
+        deliver(menuHost,slot,NSEventTypeLeftMouseDown);
         pumpUntil(^{return menuClosed>0;});
         onOpen=nil;
         require(menuClosed-pressed<.1,"a press on the panel faded the tray menu out instead of closing it");
@@ -367,10 +341,8 @@ int main(int argc,char **argv){@autoreleasepool{
             after(100,^{[open cancelTrackingWithoutAnimation];});
         };
         // A whole click: the cell tracks the press until its release.
-        forward(menuHost);
-        NSString *release=remoteSurface::encode(@{@"window":@(menuHost.windowNumber),@"type":@(NSEventTypeLeftMouseUp),@"x":@15,@"y":@24,
-            @"time":@(NSProcessInfo.processInfo.systemUptime),@"frame":NSStringFromRect(slot)});
-        call("remote-event",release.UTF8String);
+        deliver(menuHost,slot,NSEventTypeLeftMouseDown);
+        deliver(menuHost,slot,NSEventTypeLeftMouseUp);
         pumpUntil(^{return menuClosed>0;});
         onOpen=nil;
         require(activeCopy && !cellLit,"an app-opened tray menu showed AppKit's cell highlight instead of Icon.active");

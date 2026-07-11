@@ -76,9 +76,8 @@ struct Session {
     __weak MAK4_BAR_VIEW *queuedView; // AXPress accepted but not yet opened
     NSInteger index=-1, pending=-1, queued=-1;
     unsigned long generation;
-    // A press on the panel reaches both the tracking loop and, through the host,
-    // the remote surface. Each copy is identified by its event timestamp.
-    NSTimeInterval openedAt=0,handledPress=-1;
+    // Presses stamped before the popup opened belong to the gesture that opened it.
+    NSTimeInterval openedAt=0;
     __weak MAK4_BAR_VIEW *closedView;
     NSInteger closedIndex=-1;
     NSTimeInterval closedAt=-1;
@@ -464,7 +463,7 @@ void publishMenus(bool retiring=false){
         uint32_t context=remoteSurface::context(panel);
         if(context)[surfaces addObject:@{@"window":@(panel.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
             @"target":@(menuSpaces::target(panel).key().c_str()),@"width":@(NSWidth(panel.frame)),
-            @"height":@(NSHeight(panel.frame)),@"inset":@(start),@"nativeInput":@YES}];
+            @"height":@(NSHeight(panel.frame)),@"inset":@(start)}];
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"end":@(retiring?-1:menuEnd()),@"surfaces":surfaces});
     if(![publishedMenus isEqual:message]){publishedMenus=message;
@@ -480,7 +479,7 @@ void announce(bool retiring=false){
     if(!integrated)return;
     publishMenus(retiring);
     NSString *object=[NSString stringWithFormat:@"%d %.2f %.3f %llu",getpid(),retiring?-1.0:(double)menuEnd(),currentReveal(),(unsigned long long)nativePresentation::space()];
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu" object:object userInfo:nil deliverImmediately:YES];
+    remoteSurface::announce(object);
 }
 // Fullscreen menu-bar reveal (HANDOFF item 7). Admission re-checks the
 // analyzed encodings of +[NSCGSSpace addMenuBarRevealChangedNotificationHandler:]
@@ -564,21 +563,12 @@ NSRect displayedFrame(NSPanel *panel){
     return view->remote?view->hostedFrame:panel.frame;
 }
 NSPoint eventScreenPoint(NSEvent *event){
-    if(event.window){
-        NSView *view=event.window.contentView;
-        if([view isKindOfClass:MAK4_BAR_VIEW.class] && ((MAK4_BAR_VIEW *)view)->remote){
-            NSRect frame=((MAK4_BAR_VIEW *)view)->hostedFrame;
-            return NSMakePoint(frame.origin.x+event.locationInWindow.x,frame.origin.y+event.locationInWindow.y);
-        }
-        return [event.window convertPointToScreen:event.locationInWindow];
-    }
-    return NSEvent.mouseLocation;
+    // A shown source sits at its slot, so its own frame converts to the screen.
+    return event.window?[event.window convertPointToScreen:event.locationInWindow]:NSEvent.mouseLocation;
 }
-bool pressHandled(NSTimeInterval time){return fabs(time-session.handledPress)<1e-6;}
 bool downTrackingEvent(id tracking,NSEvent *event){
     if(!ourTrackingSession(tracking))return false;
-    // The other copy of the press that opened or switched to this popup.
-    if(event.timestamp<session.openedAt || pressHandled(event.timestamp))return true;
+    if(event.timestamp<session.openedAt)return true;
     NSPoint point=eventScreenPoint(event);
     for(NSPanel *panel in panels){
         MAK4_BAR_VIEW *owner=(MAK4_BAR_VIEW *)panel.contentView;
@@ -587,7 +577,6 @@ bool downTrackingEvent(id tracking,NSEvent *event){
         if(!NSPointInRect(point,displayedFrame(panel)))continue;
         MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;NSInteger index=[view indexAtScreenPoint:point];
         if(const Entry *entry=entryAt(view,index);entry && entry->item.enabled){
-            session.handledPress=event.timestamp;
             if(view==session.view && index==session.index){session.pendingView=nil;session.pending=-1;cancelPopup();}
             else [view openIndex:index];
             return true; // Do not repost this press and immediately reopen the title.
@@ -911,24 +900,6 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             }
             if(installed && integrated)applyReveal();
             *response="PASS: source layout applied.\n";return;
-        }
-        if(!strcmp(command,"remote-event")){
-            NSDictionary *data=remoteSurface::decode(@(path));
-            if(![data isKindOfClass:NSDictionary.class]){*response="ERROR: malformed remote event.\n";return;}
-            if([data[@"type"] unsignedIntegerValue]==NSEventTypeLeftMouseDown && pressHandled([data[@"time"] doubleValue])){
-                *response="PASS: press already handled during tracking.\n";return;
-            }
-            auto deliver=^{
-                if(installed && integrated)
-                    for(NSPanel *panel in panels)if(panel.windowNumber==[data[@"window"] integerValue]){
-                        ((MAK4_BAR_VIEW *)panel.contentView)->hostedFrame=NSRectFromString(data[@"frame"]);
-                        remoteSurface::postEvent(panel,data);break;
-                    }
-            };
-            // Our own popup takes the press in downTrackingEvent; another one would dismiss it.
-            if(!session.view && remoteSurface::press(data) && remoteSurface::tracking())remoteSurface::afterTracking(deliver);
-            else deliver();
-            *response="PASS: event queued.\n";return;
         }
         if(!strcmp(command,"restore")){restore();*response="PASS: menu preview removed; native title lifecycle restored, nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+".\n";return;}
         if(!strcmp(command,"set")){

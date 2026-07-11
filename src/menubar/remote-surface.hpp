@@ -36,19 +36,6 @@ inline id decode(NSString *text) {
     if(![text isKindOfClass:NSString.class])return nil;
     return [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
 }
-inline NSRect placement(pid_t pid,NSInteger window) {
-    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
-    if(!host)return NSZeroRect;
-    NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"pid":@(pid),@"window":@(window)} options:0 error:nil];
-    CFDataRef reply=nullptr;
-    SInt32 result=CFMessagePortSendRequest(host,5,(__bridge CFDataRef)data,.01,.02,kCFRunLoopDefaultMode,&reply);
-    CFRelease(host);
-    NSRect frame=NSZeroRect;
-    if(result==kCFMessagePortSuccess && reply)
-        frame=NSRectFromString([[NSString alloc] initWithData:(__bridge NSData *)reply encoding:NSUTF8StringEncoding]);
-    if(reply)CFRelease(reply);
-    return frame;
-}
 inline void publish(NSString *kind,NSString *message) {
     CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
     if(host){
@@ -59,6 +46,17 @@ inline void publish(NSString *kind,NSString *message) {
     }
     NSString *name=[kind isEqual:@"tray"]?@"org.mak4.panel.tray-surfaces":@"org.mak4.panel.menu-surfaces";
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:name object:message userInfo:nil deliverImmediately:YES];
+}
+// A Global Menu owner's end and reveal ("PID END REVEAL SPACE") to the host's port; the
+// distributed notification only for an owner whose sandbox cannot reach that port.
+inline void announce(NSString *object) {
+    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
+    if(host){
+        auto result=CFMessagePortSendRequest(host,6,(__bridge CFDataRef)[object dataUsingEncoding:NSUTF8StringEncoding],.01,0,nullptr,nullptr);
+        CFRelease(host);
+        if(result==kCFMessagePortSuccess)return;
+    }
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu" object:object userInfo:nil deliverImmediately:YES];
 }
 inline uint32_t context(NSWindow *window) {
     window.contentView.wantsLayer=YES;
@@ -79,53 +77,15 @@ static inline NSString *ownPort() {
     if([stem hasSuffix:@".dylib"])stem=[stem substringToIndex:stem.length-6];
     return [NSString stringWithFormat:@"org.mak4.menu.%@.%d",stem,getpid()];
 }
-// No reply: a mouse-down may enter the owner's tracking loop until mouse-up.
-inline bool send(NSString *name,NSDictionary *event) {
+// One command to a runtime's control port, without waiting for a reply.
+inline bool command(NSString *name,const char *verb,NSString *argument) {
     if(!name.length)return false;
     CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
     if(!port)return false;
-    NSData *argument=[NSJSONSerialization dataWithJSONObject:event options:0 error:nil];
-    NSMutableData *bytes=[NSMutableData dataWithBytes:"remote-event\0" length:13];
-    [bytes appendData:argument];[bytes appendBytes:"\0" length:1];
-    auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0.01,0,nullptr,nullptr);
-    CFRelease(port);return result==kCFMessagePortSuccess;
-}
-inline bool layout(NSString *name,NSArray *frames) {
-    if(!name.length)return false;
-    CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
-    if(!port)return false;
-    NSData *argument=[encode(frames) dataUsingEncoding:NSUTF8StringEncoding];
-    NSMutableData *bytes=[NSMutableData dataWithBytes:"remote-layout\0" length:14];
-    [bytes appendData:argument];[bytes appendBytes:"\0" length:1];
+    NSMutableData *bytes=[NSMutableData dataWithBytes:verb length:strlen(verb)+1];
+    [bytes appendData:[argument dataUsingEncoding:NSUTF8StringEncoding]];[bytes appendBytes:"\0" length:1];
     auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0,0,nullptr,nullptr);
     CFRelease(port);return result==kCFMessagePortSuccess;
 }
-inline bool press(NSDictionary *data) {
-    NSEventType type=(NSEventType)[data[@"type"] unsignedIntegerValue];
-    return type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown;
-}
-// A press outside an open menu reaches both the tracking owner, which dismisses
-// the menu, and the panel host, which forwards it. Posted into that loop, the
-// forwarded press would only dismiss it again, so presses wait until the loop
-// unwinds. Releases and drags still go in: custom controls track gestures there.
-inline bool tracking() {
-    CFStringRef mode=CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
-    bool result=mode && CFEqual(mode,(__bridge CFStringRef)NSEventTrackingRunLoopMode);
-    if(mode)CFRelease(mode);
-    return result;
-}
-inline void afterTracking(dispatch_block_t block) {
-    CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopDefaultMode,block);
-    CFRunLoopWakeUp(CFRunLoopGetMain());
-}
-inline void postEvent(NSWindow *window,NSDictionary *data) {
-    NSEventType type=(NSEventType)[data[@"type"] unsignedIntegerValue];
-    if(type!=NSEventTypeLeftMouseDown && type!=NSEventTypeLeftMouseUp && type!=NSEventTypeLeftMouseDragged &&
-       type!=NSEventTypeRightMouseDown && type!=NSEventTypeRightMouseUp && type!=NSEventTypeRightMouseDragged && type!=NSEventTypeMouseMoved)return;
-    NSEvent *event=[NSEvent mouseEventWithType:type location:NSMakePoint([data[@"x"] doubleValue],[data[@"y"] doubleValue])
-        modifierFlags:[data[@"flags"] unsignedIntegerValue] timestamp:[data[@"time"] doubleValue]
-        windowNumber:window.windowNumber context:nil eventNumber:[data[@"number"] integerValue]
-        clickCount:[data[@"clicks"] integerValue] pressure:[data[@"pressure"] doubleValue]];
-    [NSApp postEvent:event atStart:NO];
-}
+inline bool layout(NSString *name,NSArray *frames) {return command(name,"remote-layout",encode(frames));}
 }

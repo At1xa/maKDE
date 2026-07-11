@@ -1,5 +1,5 @@
 // The real panel host on the current ordinary desktop, without injecting any application:
-// one window per Space, shared body coordinates and popup anchors through docking, the 50 ms
+// one window per Space, shared body coordinates through docking, the 50 ms
 // layout limit, fade ownership, a task context menu and Mission Control (opened and closed).
 #import "../src/panel/panel-host.mm"
 #include "check.hpp"
@@ -75,7 +75,7 @@ int main(int argc,char **argv){@autoreleasepool{
   [host remoteChanged:remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[@{@"window":@124,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48}]}) kind:@"tray"];
   [host measure];
   snapshots=[[host valueForKey:@"snapshots"] unsignedLongValue];
-  double worstComposition=0;bool unified=true,anchors=true;
+  double worstComposition=0;bool unified=true;
   NSMutableArray *envelopes=[NSMutableArray new];for(NSPanel *output in hostWindows)[envelopes addObject:[NSValue valueWithRect:output.frame]];
   for(int gap: {8,6,3,0,2,5,8}){
    menuSurface::floatingness=gap/8.0;double start=CACurrentMediaTime();[host layoutPanels];
@@ -88,17 +88,12 @@ int main(int argc,char **argv){@autoreleasepool{
     for(NSView *child in body.subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
      MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
      unified &= remote.superview==body && NSMinY(remote.frame)==0;
-     if(remote.limitsHitRegion)unified &= [remote hitTest:NSMakePoint(NSMinX(remote.frame)+250,24)]==nil;
-     if(menuSpaces::current(menuSpaces::target(output))){
-      NSRect screen=[output convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
-      anchors &= NSEqualRects(NSRectFromString([host placement:@{@"pid":@(remote.owner),@"window":@(remote.sourceWindow)}]),screen);
-     }
+     unified &= [remote hitTest:NSMakePoint(NSMinX(remote.frame)+1,24)]==nil;
     }
    }
   }
   check::that(worstComposition<.05,"Whole-panel composition per docking frame stays under 50 ms");
   check::that(unified,"Tasks, clock, global menu and tray share one body coordinate system throughout docking and undocking");
-  check::that(anchors,"Popup geometry comes from the composed panel throughout docking and undocking");
   check::that([[host valueForKey:@"snapshots"] unsignedLongValue]==snapshots,"Whole-panel animation performs no window-coverage queries");
   host.coordinatesStatus=NO;
   [host statusChanged:[NSString stringWithFormat:@"%d -1",getpid()]];

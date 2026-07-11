@@ -29,8 +29,8 @@ system data/action services may remain in use without retaining Apple's bar.
   coordinates, a fixed native envelope and one graphics transaction.
 - [x] App menus use native menu models/actions with replacement labels; scoped
   tracking supports selection, switching, dismissal and keyboard input.
-- [x] Tray roots supply live hosted surfaces; pointer events and current popup
-  anchors are forwarded to their owners. Integrated tray copies are live layers.
+- [x] Tray roots supply live hosted surfaces; WindowServer delivers input to the
+  source at its slot, so popups anchor to it. Integrated tray copies are live layers.
 - [x] Panel height is published through WindowServer's display metric; the live
   display reports 48 pt, matching the configured body thickness.
 - [x] Fullscreen reveal and Mission Control fade are connected to native events.
@@ -164,9 +164,9 @@ and upstream sources: [smaller media backend](research/CANDIDATES.md#smaller-med
    Client alpha remains one; the source adds no composed output.
 2. [ ] **Native source placement.** Tray frames are pushed without replies on
    layout changes; tagged sources sit over their slots and receive native input.
-   Tray and Global Menu sources make no synchronous placement requests. Remove the
-   now unused pointer relay and placement endpoint with their tests; cover Space
-   switches, fullscreen reveal, Mission Control, popup anchoring and restore live.
+   Tray and Global Menu sources make no synchronous placement requests, and the
+   host relays no pointer events. Cover Space switches, fullscreen reveal, Mission
+   Control, popup anchoring and restore live.
 3. [x] **Panel lifecycle.** Panel startup enables hosted input; restoration disables
    it after source owners retire.
 

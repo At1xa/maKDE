@@ -49,17 +49,12 @@ The host is the sole geometry and animation owner. Every output has a fixed
 native envelope and one body-local composition containing tasks, clock, menu
 and tray. One disabled-actions transaction updates artwork and the body; the
 animation path uses cached surfaces without querying window coverage or rebuilding
-Space topology. Changed tray input frames are pushed once per owner without a
-reply; unchanged frames send nothing. Producers retain constant local content
-geometry. Menu input carries the composed screen frame; menu popup code can ask
-host endpoint message 5 for that same frame. Menu sources do not accept animated
-placement notifications. Tray dimension/lifecycle broadcasts are separate from
-the frame push. A press outside an open menu
-reaches both the tracking owner, which dismisses the menu, and the host, which
-forwards it. Owners therefore act on a press once: menu tracking consumes the
-copy of a press it already handled, a forwarded press on the icon whose popup it
-closed is dropped, and other forwarded presses wait until the tracking loop
-unwinds. Menus and tray items switch in one click, in either direction.
+Space topology. Changed source frames are pushed once per owner without a reply,
+and only once the panel settles; unchanged frames send nothing. Producers retain
+constant local content geometry and take their screen frame from their own
+source window, which sits at its slot. Tray dimension/lifecycle broadcasts are
+separate from the frame push. Menus and tray items switch in one click, in either
+direction.
 The nine rounded Oxygen poses are prepared at setup and retained in the bounded
 artwork cache. The clock has a small text backing under the shared body, rather
 than forcing a full-width bitmap to resize on every animation step.

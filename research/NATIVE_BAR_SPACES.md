@@ -226,11 +226,10 @@ Mission Control fade (REA in progress):
 - Integrated output now uses one host window per Space. Menus and tray items are live
   CALayerHosts in that window; source windows remain ordered in offscreen with forced
   AppKit occlusion visibility. The host selects the front app's menu locally for each Space.
-  remote-surface.hpp carries context descriptors and asynchronous control-port mouse input;
-  remote-view.hpp owns the layer hosts. Source apps keep AppKit tracking and actions.
-- tests/remote-surface.mm launches a separate owner and verifies hosted pixels change
-  after forwarded input, including a release consumed inside a nested tracking loop.
-  tests/menubar-status.mm verifies offscreen tray geometry and currentEvent/release routing.
+  remote-surface.hpp carries context descriptors and pushed source frames; WindowServer
+  delivers input to each source at its slot. remote-view.hpp owns the layer hosts.
+- tests/remote-surface.mm launches a separate owner and verifies its hosted pixels.
+  tests/menubar-status.mm places tray sources at slots and checks currentEvent/release routing.
   User acceptance of desktop interaction, popup placement and Space transitions is pending.
 - Live census: every app keeps one menu strip window per Space (5 each) and Control Centre
   6-7 tray host windows per Space; the panel host has one window per Space. The user sees these
