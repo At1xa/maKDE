@@ -291,6 +291,8 @@ panel() { # on|off|status
       # The fade follows the Dock runtime; a Dock without it has nothing to release.
       ( dock_run dock-background 0 fade-off "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || true ) & jobs+=($!)
       for job in "${jobs[@]}"; do wait "$job" || result=1; done
+      # The tray's Oxygen icons came with the panel, unless menu-bar extras is on by itself.
+      is_on menu-bar/extras || menubar_icons off >/dev/null || result=1
       windowserver input-off >/dev/null || result=1
       [[ $result != 0 ]] || rm -f "$PANEL_STATE/status.pids"
       if [[ $result != 0 ]]; then
@@ -558,6 +560,22 @@ set_mark() { # NAME on|off
   case $1 in panel|finder/preferences) return 0 ;; esac
   if [[ $2 == on ]]; then : >"$(mark "$1")"; else rm -f "$(mark "$1")"; fi
 }
+# Dock and Finder show the cached icons they loaded until they restart, which drops what
+# mak4 injected there; that goes back on, unless mak4 on|off already orders it (MAK4_RUN).
+restart_dock_finder() {
+  local old i name pid alive; old=$(pgrep -u "$UID" -x Dock; pgrep -u "$UID" -x Finder) || true
+  /usr/bin/killall -u "$(id -un)" Dock Finder 2>/dev/null || true
+  [[ -z ${MAK4_RUN:-} ]] || return 0
+  for ((i = 0; i < 100; i++)); do
+    alive=0; for pid in $old; do ! kill -0 "$pid" 2>/dev/null || alive=1; done
+    [[ $alive == 1 ]] || break; sleep 0.05
+  done
+  launched_pid Dock >/dev/null && launched_pid Finder >/dev/null || return
+  ! panel_alive host || dock_run dock-background 1 fade-on "$ROOT/assets/oxygen-panel" >/dev/null 2>&1 || true
+  for name in dock/background dock/finder-icon dock/trash-icon finder/folder-previews; do
+    ! is_on "$name" || do_module "$name" on >/dev/null 2>&1 || true
+  done
+}
 do_module() { # NAME VERB [ARGS]
   local name=$1 verb=$2; shift 2
   case $name in
@@ -573,8 +591,7 @@ do_module() { # NAME VERB [ARGS]
     icon-theme)
       case $verb in on) verb=apply ;; off) verb=restore ;; status) verb=verify ;; esac
       "$ROOT/src/cmd/oxygen-theme.sh" "$verb" "$@" || return
-      # Dock and Finder show the cached icons they loaded until they restart.
-      [[ $verb == verify ]] || /usr/bin/killall -u "$(id -un)" Dock Finder 2>/dev/null || true ;;
+      [[ $verb == verify ]] || restart_dock_finder ;;
   esac
 }
 # NAME VERB [ARGS]: one module, its mark following its state. The last line is the
@@ -649,7 +666,7 @@ run_all() {
   [[ ! -x $ROOT/build/mak4-stat ]] || measure=("$ROOT/build/mak4-stat" peak)
   job() { # NAME VERB: the module command, with its output, result, times and peak RSS in tmp
     local file=${1//\//-} rc=0 start; start=$(now)
-    MAK4_PEAK="$tmp/$file.peak" MAK4_PARTS="$tmp" ${measure[@]+"${measure[@]}"} "$0" ${1/\// } "$2" >"$tmp/$file" 2>&1 || rc=$?
+    MAK4_RUN=1 MAK4_PEAK="$tmp/$file.peak" MAK4_PARTS="$tmp" ${measure[@]+"${measure[@]}"} "$0" ${1/\// } "$2" >"$tmp/$file" 2>&1 || rc=$?
     echo "$start $(now)" >"$tmp/$file.time"; echo $rc >"$tmp/$file.rc"
   }
   # Off stops the panel before anything else, even if a later build or admin step fails.

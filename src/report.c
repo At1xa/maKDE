@@ -10,10 +10,10 @@
  * mak4-stat). NAME "-" has no job. Each "--" adds a part, printed nested
  * under the module; a part without output of its own takes the module's
  * result. The output decides the state: ERROR or a non-zero rc fails,
- * "OFF:" is off, "PASS:" is on, and "(unchanged)" means nothing was done, so
- * no time, peak or process is shown. A row without any job is on while one of
- * its processes runs. SPEC names the processes a module started or injected
- * into:
+ * "OFF:" is off (shown as STOP), "PASS:" is on, and "(unchanged)" means
+ * nothing was done, so no time, peak or process is shown. A row without any
+ * job is on while one of its processes runs. SPEC names the processes a
+ * module started or injected into:
  *   app NAME            the first process called NAME
  *   pidfile PATH LABEL  mak4's process recorded in PATH ("pid start"), if it
  *                       still runs
@@ -89,6 +89,7 @@ static int row(const char *dir, int argc, char **argv);
 static int realtime(const char *dir, const char *start);
 
 char *argv0;
+static int colour;
 
 static void
 usage(void)
@@ -518,7 +519,7 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 		e->state = OK;
 	else
 		e->state = FAIL;
-	skipped = out && strstr(out, "(unchanged)");
+	skipped = e->out && strstr(e->out, "(unchanged)");
 	if (skipped)
 		e->np = 0;
 	if (strcmp(name, "-") && !skipped) {
@@ -565,10 +566,11 @@ header(const char *dir)
 static void
 print(const struct entry *e, const char *prefix, int listprocs)
 {
-	static const char *tags[] = {"[  OK  ]", "[ FAIL ]", "[  OFF ]"};
+	static const char *words[] = {"OK", "FAIL", "STOP"};
+	static const char *colours[] = {"\033[32m", "\033[31m", "\033[33m"};
 	char label[256], elapsed[32] = "-", peak[32], mem[32];
 	const char *c;
-	int i, width = 0;
+	int i, width = 0, left, right;
 
 	snprintf(label, sizeof(label), "%s%s", prefix, e->label);
 	for (c = label; *c; c++)
@@ -578,7 +580,12 @@ print(const struct entry *e, const char *prefix, int listprocs)
 		    e->end - e->start);
 	megabytes(e->peak, peak, sizeof(peak));
 	megabytes(memory(e), mem, sizeof(mem));
-	printf("%s %s%*s %8s %9s %9s", tags[e->state], label,
+	/* The word centred in six columns, in its colour on a terminal. */
+	left = (6 - (int)strlen(words[e->state])) / 2;
+	right = 6 - (int)strlen(words[e->state]) - left;
+	printf("[%*s%s%s%s%*s] ", left, "", colour ? colours[e->state] : "",
+	    words[e->state], colour ? "\033[0m" : "", right, "");
+	printf("%s%*s %8s %9s %9s", label,
 	    width < NAMEWIDTH ? NAMEWIDTH - width : 0, "", elapsed, peak, mem);
 	for (i = 0; listprocs && i < e->np; i++)
 		printf("%s %d %s", i ? "," : " ", (int)e->procs[i].pid,
@@ -718,6 +725,8 @@ int
 main(int argc, char *argv[])
 {
 	argv0 = argv[0];
+	/* Green, red and yellow state words on a terminal, unless NO_COLOR. */
+	colour = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
 	setlocale(LC_TIME, "");
 	if (argc >= 5 && !strcmp(argv[1], "row"))
 		return row(argv[2], argc - 3, argv + 3);

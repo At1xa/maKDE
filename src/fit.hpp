@@ -215,7 +215,9 @@ inline void prepareFit(const FitInfo &info, const fs::path &output) {
 // macOS renders new variants (or regenerates stock ones) on demand from Apple's
 // sealed resources. Adds every bitmap of the backup's target that is not
 // currently ours, using the same image and fit. Returns false if there are none.
-inline bool updateFit(const fs::path &dir) {
+// Without WARM only the variants already cached are looked at; IconServices renders
+// nothing, which takes it about two seconds per target after the cache changed.
+inline bool updateFit(const fs::path &dir, bool warm = true) {
   auto info = readFit(dir);
   std::map<std::string, Bytes> originals, replacements;
   std::set<std::string> kept, stale;
@@ -244,7 +246,7 @@ inline bool updateFit(const fs::path &dir) {
   for (std::string name; excludes >> name;)
     excluded.insert(name);
   std::set<std::string> names;
-  for (auto &name : targetCacheNames(info.target, true))
+  for (auto &name : targetCacheNames(info.target, warm))
     if (!kept.count(name) && !excluded.count(name))
       names.insert(name);
   names.insert(stale.begin(), stale.end());

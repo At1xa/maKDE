@@ -28,12 +28,13 @@ theme and Finder preferences are left alone when already on.
 Put everything back. Modules that are already off are not touched.
 .TP
 .B mak4 status
-Check every module that is on; modules that are off show as off without being
+Check every module that is on; modules that are off show as STOP without being
 contacted.
 .PP
 These print one line per module, its parts nested below it, with the module's
-state (OK, FAIL or OFF), TIME, the PEAK RSS of the processes it ran (root
-commands included), the RSS of the mak4 processes it leaves running, and the
+state (OK in green, FAIL in red, STOP in yellow for off; uncoloured when not
+writing to a terminal or when NO_COLOR is set), TIME, the PEAK RSS of the
+processes it ran (root commands included), the RSS of the mak4 processes it leaves running, and the
 PID and name of each process it started or injected into. A module or part
 that did nothing shows \- for its time. Memory used inside Apple's processes is
 not separable and is not counted. Admin helper is mak4-root, which serves
@@ -47,7 +48,7 @@ and its build dependencies. Turn an active module on again to load its new
 build.
 .SS Modules
 on turns a module or part on, off restores what it changed, and status checks
-it. A module or part that is off shows as off.
+it. A module or part that is off shows as STOP.
 .TP
 .B mak4 panel on|off|status
 The KDE panel replacing Apple's menu bar and Dock: application tasks, the

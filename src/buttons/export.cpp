@@ -1,4 +1,4 @@
-// buttons-export OUTDIR : renders the Oxygen window buttons (close, minimize,
+// buttons-export OUTDIR [SIZE] : renders the Oxygen window buttons (close, minimize,
 // maximize, restore) for every state as OUTDIR/NAME_STATE[_dark]@{1x,2x}.png.
 //
 // The drawing follows KDE 4.11 Oxygen (KDE 4.14 workspace):
@@ -222,7 +222,8 @@ void drawIcon(QPainter &p, Kind kind) { // KDE 4 Button::drawIcon in a 22-unit w
 
 // Button::paint without animation. States: active, inactive (window not key),
 // hover, pressed (hovered and sunken), disabled (button not available).
-QImage render(Kind kind, const QString &state, int scale, const Scheme &scheme) {
+// SIZE is the button size in points: KDE 4's ButtonDefault is 20, macOS's window buttons 14.
+QImage render(Kind kind, const QString &state, int size, int scale, const Scheme &scheme) {
   const bool active = state != "inactive";
   const bool hovered = state == "hover" || state == "pressed";
   // KDE 4 uses Window/WindowText for Close and Button/ButtonText otherwise.
@@ -253,20 +254,21 @@ QImage render(Kind kind, const QString &state, int scale, const Scheme &scheme) 
     glow = kind == Close ? scheme.negativeText : scheme.decorationHover; // helper negativeText/hoverColor (View set)
     color = glow;
   }
-  QImage image(20 * scale, 20 * scale, QImage::Format_ARGB32_Premultiplied);
+  QImage image(size * scale, size * scale, QImage::Format_ARGB32_Premultiplied);
   image.fill(Qt::transparent);
   QPainter p(&image);
-  // KDE 4 passes (21*20)/22 to an integer pixmap size: 19 px.
-  QImage slab(19 * scale, 19 * scale, QImage::Format_ARGB32_Premultiplied);
+  // KDE 4 passes (21*size)/22 to an integer pixmap size: 19 px for 20.
+  const int slabSize = 21 * size / 22;
+  QImage slab(slabSize * scale, slabSize * scale, QImage::Format_ARGB32_Premultiplied);
   slab.fill(Qt::transparent);
   {
     QPainter slabPainter(&slab);
-    slabPainter.scale(19.0 * scale / 21.0, 19.0 * scale / 21.0);
+    slabPainter.scale(qreal(slabSize) * scale / 21.0, qreal(slabSize) * scale / 21.0);
     windecoButton(slabPainter, base, glow, state == "pressed");
   }
   p.drawImage(0, 0, slab);
   p.setRenderHints(QPainter::Antialiasing);
-  p.scale(20.0 * scale / 22.0, 20.0 * scale / 22.0);
+  p.scale(qreal(size) * scale / 22.0, qreal(size) * scale / 22.0);
   const qreal width(1.2);
   p.setBrush(Qt::NoBrush);
   p.translate(0, 1.5);
@@ -281,8 +283,13 @@ QImage render(Kind kind, const QString &state, int scale, const Scheme &scheme) 
 
 int main(int argc, char **argv) {
   QGuiApplication app(argc, argv);
-  if (argc != 2) {
-    fprintf(stderr, "usage: buttons-export OUTDIR\n");
+  if (argc != 2 && argc != 3) {
+    fprintf(stderr, "usage: buttons-export OUTDIR [SIZE]\n");
+    return 2;
+  }
+  const int size = argc == 3 ? atoi(argv[2]) : 20;
+  if (size < 8 || size > 64) {
+    fprintf(stderr, "buttons-export: SIZE must be 8..64 points\n");
     return 2;
   }
   QDir().mkpath(argv[1]);
@@ -294,7 +301,7 @@ int main(int argc, char **argv) {
         for (bool dark : {false, true}) {
           auto path = QString("%1/%2_%3%4@%5x.png").arg(argv[1], kinds[k], state,
                                                        dark ? "_dark" : "").arg(scale);
-          if (!render(Kind(k), state, scale, dark ? darkScheme : lightScheme).save(path)) {
+          if (!render(Kind(k), state, size, scale, dark ? darkScheme : lightScheme).save(path)) {
             fprintf(stderr, "cannot write %s\n", qPrintable(path));
             return 1;
           }

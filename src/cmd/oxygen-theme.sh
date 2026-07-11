@@ -146,7 +146,13 @@ case "$cmd" in
     [[ $EUID -ne 0 ]] || { echo 'Run as your normal login user; only the cache write is elevated.' >&2; exit 1; }
     mkdir -p "$STATE"
     load_selected "$@"
-    dirs=() skipped=0 failed=0
+    dirs=() skipped=0 failed=0 n=0 jobs=$(sysctl -n hw.ncpu) names=() dirs_of=() steps=()
+    # apply covers variants already cached; update also renders every variant first.
+    update=update-cached; [[ $cmd == apply ]] || update=update
+    out="$(mktemp -d "${TMPDIR:-/tmp}/mak4-apply.XXXXXX")"
+    trap 'rm -rf "$out"' EXIT
+    # Each target's core command asks IconServices to render its variants and mostly
+    # waits on it, so they run one per CPU at a time; results are read in theme order.
     while IFS=$'\t' read -r kind target icon; do
       image="$ROOT/assets/oxygen/$icon"
       [[ -d "$image" ]] || { echo "skip $target: missing $image (run assets/build-oxygen.sh)" >&2; failed=$((failed + 1)); continue; }
@@ -161,32 +167,42 @@ case "$cmd" in
       stored="$(nth_line 2 "$dir/fit.txt")"
       [[ "$stored" == /* ]] || stored="$ROOT/$stored"
       # Same goes for rebuilt artwork (assets/build-oxygen.sh): its prepared bitmaps are stale.
-      if [[ -d "$dir" && ( "$stored" != "$image" || -n "$(find "$image" -newer "$dir/fit.txt" -print -quit)" ) ]]; then
+      # Files only: installing renames files into the directories, which dates the directories.
+      if [[ -d "$dir" && ( "$stored" != "$image" || -n "$(find "$image" -type f -newer "$dir/fit.txt" -print -quit)" ) ]]; then
         # Safe to rebuild only if no bitmap in the cache holds this backup's replacement.
         if [[ "$(state_of "$dir")" == none ]]; then rm -rf -- "$dir"
         else echo "skip $target: icon or artwork changed; mak4 icon-theme off '$target' first" >&2; failed=$((failed + 1)); continue; fi
       fi
-      if [[ -d "$dir" ]]; then
+      if [[ -d "$dir" ]]; then step=update
+      elif [[ "$cmd" == apply ]]; then step=prepare
+      else continue; fi
+      names+=("$target -> $icon") dirs_of+=("$dir") steps+=("$step")
+      {
         status=0
-        "$CORE" update "$dir" >/dev/null || status=$?
+        if [[ $step == update ]]; then "$CORE" "$update" "$dir" >/dev/null || status=$?
+        elif [[ "$kind" == app ]]; then "$APP_CORE" prepare "$target" "$image" "$dir" match >/dev/null || status=$?
+        else "$CORE" prepare "$image" "$dir" match "$t" >/dev/null || status=$?; fi
+        echo $status >"$out/$n"
+      } &
+      n=$((n + 1))
+      if (( n % jobs == 0 )); then wait; fi
+    done < <(entries "$@")
+    wait
+    for ((i = 0; i < n; i++)); do
+      dir="${dirs_of[i]}" status="$(cat "$out/$i")" target="${names[i]% -> *}"
+      if [[ ${steps[i]} == update ]]; then
         # Nothing new and already applied (update left the backup untouched).
         if [[ $status -eq 3 && "$(state_of "$dir")" == applied ]]; then continue; fi
         [[ $status -eq 0 || $status -eq 3 ]] || { echo "skip $target: update failed" >&2; failed=$((failed + 1)); continue; }
-      elif [[ "$cmd" == apply ]]; then
-        if [[ "$kind" == app ]]; then
-          "$APP_CORE" prepare "$target" "$image" "$dir" match >/dev/null || { echo "skip $target: prepare failed" >&2; failed=$((failed + 1)); continue; }
-        else
-          "$CORE" prepare "$image" "$dir" match "$t" >/dev/null || { echo "skip $target: prepare failed" >&2; failed=$((failed + 1)); continue; }
-        fi
       else
-        continue
+        [[ $status -eq 0 ]] || { echo "skip $target: prepare failed" >&2; failed=$((failed + 1)); continue; }
       fi
-      echo "ready $target -> $icon ($(wc -l <"$dir/manifest.tsv" | tr -d ' ') bitmaps)"
+      echo "ready ${names[i]} ($(wc -l <"$dir/manifest.tsv" | tr -d ' ') bitmaps)"
       dirs+=("$dir")
-    done < <(entries "$@")
+    done
     [[ ${#dirs[@]} -eq 0 ]] || resolve_shared "${dirs[@]}"
     apply_dirs ${dirs[@]+"${dirs[@]}"}
-    echo "Themed ${#dirs[@]} targets; $skipped kept or not installed; $failed failed. Run mak4 app-icon refresh."
+    echo "Themed ${#dirs[@]} targets; $skipped kept or not installed; $failed failed."
     [[ $failed -eq 0 ]]
     ;;
   restore)
@@ -196,8 +212,8 @@ case "$cmd" in
       [[ -f "$dir/manifest.tsv" ]] && dirs+=("$dir")
     done < <(entries "$@")
     [[ ${#dirs[@]} -gt 0 ]] || { echo 'No theme backups to restore.'; exit 0; }
-    elevate restore "${dirs[@]}"
-    echo "Restored ${#dirs[@]} targets. Run mak4 app-icon refresh."
+    elevate restore "${dirs[@]}" >/dev/null
+    echo "Restored ${#dirs[@]} targets."
     ;;
   verify)
     # One audit per core at a time; results are reported in theme order.

@@ -73,7 +73,7 @@ SH
 chmod +x "$tmp/aggregate"
 for panel_test_verb in on status off; do
   env MAK4_TEST_ROOT="$ROOT" MAK4_TEST_FUNCTIONS="$tmp/functions" MAK4_TEST_STATE="$tmp/aggregate-state" MAK4_TEST_TRACE="$tmp/aggregate.trace" "$tmp/aggregate" "$panel_test_verb" >"$tmp/aggregate-$panel_test_verb"
-  grep -qE '^\[ +(OK|OFF) +\] Panel ' "$tmp/aggregate-$panel_test_verb"
+  grep -qE '^\[ +(OK|STOP) +\] Panel ' "$tmp/aggregate-$panel_test_verb"
 done
 [[ $(cat "$tmp/aggregate.trace") == $'on\nstatus\noff' ]]
 [[ $(grep -c 'build/panel-items' "$tmp/aggregate.trace.builds") == 3 ]]

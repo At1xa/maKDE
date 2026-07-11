@@ -219,6 +219,24 @@ build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | k
 assets/oxygen-buttons/close_active@2x.png: build/buttons-export
 	QT_QPA_PLATFORM=offscreen ./build/buttons-export assets/oxygen-buttons
 
+# The window buttons written into copies of the system appearance catalogs.
+build/buttons-catalog: src/buttons/catalog.mm
+	@mkdir -p build
+	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework Foundation -framework ImageIO -framework CoreGraphics -o $@
+
+# Live: what the catalog route looks like (14 pt Oxygen buttons, AppKit's frame), in
+# windows of a preview process only; the system catalogs stay untouched.
+BUTTON_CARS_LIGHT := Aqua AquaAX Graphite GraphiteAX VibrantDark VibrantDarkGraphite
+BUTTON_CARS_DARK := DarkAqua DarkAquaAX DarkGraphite DarkGraphiteAX VibrantLight VibrantLightGraphite
+.PHONY: preview-button-catalog
+preview-button-catalog: build/buttons-catalog build/buttons-export
+	@mkdir -p research/local/button-catalog/cars
+	QT_QPA_PLATFORM=offscreen ./build/buttons-export research/local/button-catalog/oxygen-14 14
+	@for c in $(BUTTON_CARS_LIGHT); do ./build/buttons-catalog patch /System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/$$c.car research/local/button-catalog/cars/$$c.car research/local/button-catalog/oxygen-14 light || exit 1; done
+	@for c in $(BUTTON_CARS_DARK); do ./build/buttons-catalog patch /System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/$$c.car research/local/button-catalog/cars/$$c.car research/local/button-catalog/oxygen-14 dark || exit 1; done
+	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/button-catalog-preview.mm -framework AppKit -o research/local/button-catalog/preview
+	research/local/button-catalog/preview research/local/button-catalog/cars $(SECONDS)
+
 build/svg-filter: src/svg-filter.cpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -lz -o $@

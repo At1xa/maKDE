@@ -14,6 +14,8 @@ int main(int argc, char **argv) {
       forgetNames(fs::absolute(argv[2]), std::set<std::string>(argv + 3, argv + argc));
     else if (command == "update" && argc == 3)
       status = updateFit(fs::absolute(argv[2])) ? 0 : 3; // 3: nothing new to apply
+    else if (command == "update-cached" && argc == 3)
+      status = updateFit(fs::absolute(argv[2]), false) ? 0 : 3;
     else if ((command == "apply" || command == "restore") && argc >= 3)
       for (int i = 2; i < argc; i++)
         change(fs::absolute(argv[i]), command == "restore");
@@ -46,7 +48,7 @@ int main(int argc, char **argv) {
     else
       throw std::runtime_error(
           "Usage: foldericon-core prepare IMAGE|DIR BACKUP_DIR [match|canvas] [TARGET] | update "
-          "BACKUP_DIR | forget BACKUP_DIR NAME... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... | "
+          "BACKUP_DIR | update-cached BACKUP_DIR | forget BACKUP_DIR NAME... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... | "
           "verify-restored BACKUP_DIR... | status BACKUP_DIR... | verify-size BACKUP_DIR | check-size BACKUP_DIR | "
           "render OUTPUT.png [SIZE] [TARGET] | inspect [TARGET]\n"
           "TARGET: folder (default) | type:UTI | app:PATH | PATH");
