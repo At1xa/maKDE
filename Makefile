@@ -11,7 +11,7 @@ CORES := build/mak4-root build/mak4-stat build/mak4-hash build/mak4-sync build/m
 DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
-PREFIX ?= /opt/homebrew
+PREFIX ?= $(or $(HOMEBREW_PREFIX),$(shell cat build/.install-prefix 2>/dev/null),/usr/local)
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/top-windows
 production: cores dylibs assets $(PANEL_RUNTIME) build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract assets/oxygen-tasks/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
 production: build/mak4-dockd build/dock-daemon-contract
@@ -203,7 +203,7 @@ update-oxygen: kde-sources
 
 build/panel-export: src/dock/export.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
+	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/oxygen-panel/pieces.tsv: build/panel-export | kde-sources
 	./build/panel-export oxygen/desktoptheme/oxygen/widgets/panel-background.svg assets/oxygen-panel
 # The opaque panel pixels Plasma cross-fades in as panelOpacity rises (Panel.qml:166-180):
@@ -215,7 +215,7 @@ assets/oxygen-panel/solid/pieces.tsv: build/panel-export | kde-sources
 KCOLORS := kguiaddons/src/colors
 build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | kde-sources
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 -Isrc/buttons -I$(KCOLORS) src/buttons/export.cpp $(KCOLORS)/kcolorutils.cpp $(KCOLORS)/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
+	$(CXX) -std=c++17 -O2 -Isrc/buttons -I$(KCOLORS) src/buttons/export.cpp $(KCOLORS)/kcolorutils.cpp $(KCOLORS)/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/oxygen-buttons/close_active@2x.png: build/buttons-export
 	QT_QPA_PLATFORM=offscreen ./build/buttons-export assets/oxygen-buttons
 
@@ -517,14 +517,6 @@ probe-panel-kwin: build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc research/tools/panel-kwin-compare.mm build/menu-panel.o -framework AppKit $(CACHE_LIBS) -o research/local/panel-kwin/compare
 	research/local/panel-kwin/compare
 
-# A Plasma screenshot against KWin 6.8's blur of its wallpaper under the panel:
-#   make probe-kde-screenshot SHOT=research/realkde/gothic.png WALL=path/to/wallpaper
-.PHONY: probe-kde-screenshot
-probe-kde-screenshot: build/menu-panel.o
-	@mkdir -p research/local/kde-screenshot
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc research/tools/kde-screenshot-compare.mm build/menu-panel.o -framework AppKit -framework ImageIO $(CACHE_LIBS) -o research/local/kde-screenshot/compare
-	research/local/kde-screenshot/compare "$(SHOT)" "$(WALL)"
-
 # GPU cost of Core Animation's gaussianBlur and KWin's dual Kawase at equal width.
 .PHONY: probe-blur-cost
 probe-blur-cost:
@@ -630,6 +622,19 @@ test-research-tools: build/mak4-hash
 
 test: test-research-tools
 
+.PHONY: test-panel-process
+test-panel-process: build/panel-session build/panel-process-fixture
+	luajit tests/panel-process.lua
+
+build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+
+build/menubar-bar build/menubar-status: src/panel/ready.h
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/ready.h
+
+test: test-panel-process
+
 build/panel-fallback-test: tests/panel-fallback.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
 .PHONY: test-panel-fallback
@@ -646,7 +651,7 @@ test-panel-fallback: build/panel-fallback-test build/PanelReopen.app/Contents/Ma
 # Oxygen Task.qml uses widgets/tasks FrameSvg, independently of the panel frame.
 build/tasks-export: src/panel/tasks-export.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
+	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/oxygen-tasks/pieces.tsv: build/tasks-export | kde-sources
 	QT_QPA_PLATFORM=offscreen ./build/tasks-export oxygen/desktoptheme/oxygen/widgets/tasks.svg assets/oxygen-tasks
 	QT_QPA_PLATFORM=offscreen ./build/tasks-export --frames oxygen/desktoptheme/oxygen/widgets/tasks.svg assets/oxygen-tasks 16 96
@@ -733,7 +738,7 @@ build/window-capture: research/tools/window-capture.mm
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 build/svg-groups: research/tools/svg-groups.cpp
 	@mkdir -p build
-	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) -Wl,-rpath,/opt/homebrew/lib -o $@
+	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 build/overview-fade-check: research/tools/overview-fade-check.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@

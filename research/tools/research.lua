@@ -394,6 +394,16 @@ function M.args(...)
 	return out
 end
 function M.trim(s) return s:match('^%s*(.-)%s*$') end
+local homebrew
+function M.brewprefix()
+	if not homebrew then
+		local value = os.getenv('HOMEBREW_PREFIX')
+		if not value or value == '' then value = M.trim(M.capture({'brew', '--prefix'})) end
+		assert(value:sub(1, 1) == '/', 'Homebrew prefix must be absolute')
+		homebrew = value
+	end
+	return homebrew
+end
 function M.words(s)
 	local out, word, quote, escaped, started = {}, '', nil, false, false
 	for i = 1, #s do

@@ -1,8 +1,9 @@
 #!/bin/bash
 # Install prebuilt runtimes; leave user settings and restore backups intact.
 set -euo pipefail
+command -v luajit >/dev/null || { echo 'install: LuaJIT is required for panel lifecycle commands' >&2; exit 1; }
 root=$(cd -- "$(dirname -- "$0")/.." && pwd)
-prefix=${1:-/opt/homebrew}
+prefix=${1:-/usr/local}
 destdir=${2:-}
 [[ $prefix == /* && $prefix != / && $prefix != *$'\n'* ]] || { echo 'install: PREFIX must be an absolute directory' >&2; exit 1; }
 destination="$destdir$prefix/libexec/mak4"
@@ -33,7 +34,7 @@ fi
 "$sync" into "$destination" "$root/mak4" "$root/PANEL_CHECKLIST.md"
 printf '%s\n' "$root" >"$destination/.source-root"
 printf '%s\n' "$prefix" >"$destination/.installed"
-(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh config/*.json) >"$destination/.build-receipt"
+(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh src/panel-process src/panel-process.lua config/*.json) >"$destination/.build-receipt"
 # Quote the installed path for Bash, including prefixes containing spaces.
 printf '#!/bin/bash\nexec %q "$@"\n' "$prefix/libexec/mak4/mak4" >"$destdir$prefix/bin/.mak4.new"
 chmod 755 "$destdir$prefix/bin/.mak4.new"

@@ -65,7 +65,8 @@ int main(int argc, char **argv)
 		}
 		RGBA got = read(live), back = read(below);
 		std::string error;
-		CGImageRef frameImage = menuPanel::image("/opt/homebrew/libexec/mak4/assets/oxygen-panel", "top", 15, pw, ph, scale, error);
+		const char *assets = getenv("MAK4_PANEL_ASSETS");
+		CGImageRef frameImage = menuPanel::image(assets ? assets : "assets/oxygen-panel", "top", 15, pw, ph, scale, error);
 		if (!frameImage) {
 			fprintf(stderr, "panel artwork: %s\n", error.c_str());
 			return 1;

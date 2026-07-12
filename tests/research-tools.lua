@@ -35,6 +35,12 @@ local function test()
 	check(uuid(wide .. selected) == expected, 'Universal Mach-O supports 64-bit slice offsets')
 	check(rejects(function() uuid(selected:sub(1, 45)) end) and rejects(function() uuid(fat) end), 'Truncated load commands and out-of-bounds fat slices are rejected')
 	local native = R.root .. '/build/mak4-hash'
+	R.write(path('hash-input'), 'abc')
+	local sum = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
+	check(R.capture({native, path('hash-input')}) == sum .. '  ' .. path('hash-input') .. '\n' and R.capture({native, '-a', '256', path('hash-input')}) == sum .. '  ' .. path('hash-input') .. '\n', 'Native file hashing defaults to SHA-256 and preserves explicit callers')
+	check(R.capture({native}, {input = 'abc'}) == sum .. '  -\n', 'Native stream hashing matches the standard SHA-256 vector')
+	local _, rejected = R.capture({native, '-a', '1'}, {check = false, err = path('hash.err')})
+	check(rejected ~= 0, 'Unused SHA-1 mode is rejected')
 	local reported = R.capture({'xcrun', 'dwarfdump', '--uuid', native}):match('UUID: ([%x-]+)')
 	check(reported and R.image_uuid(native) == reported:lower():gsub('-', ''), 'Mach-O UUID agrees with the platform tool on a real binary')
 	local literal = 'space \' " $() ; `command`\nline'
@@ -136,6 +142,13 @@ else os.exit(1) end
 	check(status ~= 0 and R.read(path('reverse.err')):find('explicit --pid', 1, true), 'Live Control Center labeling requires an explicit PID before probing')
 	_, status = R.capture({tools .. '/reverse', 'analyze', 'SkyLight', '--analysis-seconds', '0'}, {check = false, err = path('reverse.err'), timeout = 3})
 	check(status ~= 0 and R.read(path('reverse.err')):find('must be positive', 1, true), 'Nonpositive analysis timeouts are rejected before starting Ghidra')
+	_, status = R.capture({tools .. '/reverse', 'ask', 'SkyLight', 'question'}, {check = false, err = path('reverse.err'), timeout = 3})
+	check(status ~= 0 and R.read(path('reverse.err')):find('usage:', 1, true), 'The research CLI cannot launch an external coding agent')
+	local ffi = require('ffi'); ffi.cdef[[int unsetenv(const char *);]]
+	local previousPrefix = os.getenv('HOMEBREW_PREFIX')
+	R.setenv('HOMEBREW_PREFIX', path('custom brew prefix'))
+	check(R.brewprefix() == path('custom brew prefix'), 'Research toolchain lookup honours a custom Homebrew prefix')
+	if previousPrefix then R.setenv('HOMEBREW_PREFIX', previousPrefix) else ffi.C.unsetenv('HOMEBREW_PREFIX') end
 	for _, name in ipairs({'rea', 'rea-session', 'rea-swiftc', 'rea-control-center', 'reverse', 'research.lua'}) do check(loadfile(R.root .. '/research/tools/' .. name) ~= nil, name .. ' parses as Lua') end
 end
 local ok, err = pcall(test)

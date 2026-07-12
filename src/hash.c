@@ -1,7 +1,7 @@
 /*
- * mak4-hash: SHA-1 or SHA-256 digests in shasum's output format, without Perl.
+ * mak4-hash: SHA-256 file and stream fingerprints.
  *
- *   mak4-hash [-a 1|256] [FILE...]
+ *   mak4-hash [-a 256] [FILE...]
  *
  * Prints "HEX  NAME" per file, or "HEX  -" for standard input. A name holding
  * a backslash or newline has them escaped and the line starts with one.
@@ -14,20 +14,14 @@
 #include <string.h>
 #include <unistd.h>
 
-static int algorithm = 1;
-
 static int
 digest(int fd, unsigned char *md)
 {
 	unsigned char buf[65536];
-	CC_SHA1_CTX c1;
 	CC_SHA256_CTX c256;
 	ssize_t n;
 
-	if (algorithm == 1)
-		CC_SHA1_Init(&c1);
-	else
-		CC_SHA256_Init(&c256);
+	CC_SHA256_Init(&c256);
 	for (;;) {
 		if ((n = read(fd, buf, sizeof buf)) < 0) {
 			if (errno == EINTR)
@@ -36,15 +30,9 @@ digest(int fd, unsigned char *md)
 		}
 		if (n == 0)
 			break;
-		if (algorithm == 1)
-			CC_SHA1_Update(&c1, buf, (CC_LONG)n);
-		else
-			CC_SHA256_Update(&c256, buf, (CC_LONG)n);
+		CC_SHA256_Update(&c256, buf, (CC_LONG)n);
 	}
-	if (algorithm == 1)
-		CC_SHA1_Final(md, &c1);
-	else
-		CC_SHA256_Final(md, &c256);
+	CC_SHA256_Final(md, &c256);
 	return 0;
 }
 
@@ -54,7 +42,7 @@ print(const unsigned char *md, const char *name)
 	size_t i, len;
 	const char *p;
 
-	len = algorithm == 1 ? CC_SHA1_DIGEST_LENGTH : CC_SHA256_DIGEST_LENGTH;
+	len = CC_SHA256_DIGEST_LENGTH;
 	if (strpbrk(name, "\\\n"))
 		putchar('\\');
 	for (i = 0; i < len; i++)
@@ -97,7 +85,7 @@ hash(const char *name)
 static int
 usage(void)
 {
-	fputs("usage: mak4-hash [-a 1|256] [FILE...]\n", stderr);
+	fputs("usage: mak4-hash [-a 256] [FILE...]\n", stderr);
 	return 2;
 }
 
@@ -107,11 +95,7 @@ main(int argc, char *argv[])
 	int i = 1, status = 0;
 
 	if (argc > 1 && !strcmp(argv[1], "-a")) {
-		if (argc < 3)
-			return usage();
-		if (!strcmp(argv[2], "256"))
-			algorithm = 256;
-		else if (strcmp(argv[2], "1"))
+		if (argc < 3 || strcmp(argv[2], "256"))
 			return usage();
 		i = 3;
 	}

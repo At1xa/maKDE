@@ -1,8 +1,6 @@
 build/
 backups/
 .DS_Store
-__pycache__/
-*.pyc
 
 # Nothing KDE ships is kept in this repo (see "KDE sources" in the Makefile).
 # The upstream checkouts, cloned by `make kde-sources`:
@@ -19,3 +17,4 @@ assets/oxygen-tasks/
 
 # Local reverse-engineering tools, projects and Apple binaries.
 research/local/
+research/HANDOFF.md

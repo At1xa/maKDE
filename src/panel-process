@@ -1,0 +1,18 @@
+#!/usr/bin/env luajit
+local process = dofile((arg[0]:match('^(.*)/') or '.') .. '/panel-process.lua')
+local command, path = arg[1], arg[2]
+local ok, result = pcall(function()
+	if command == 'spawn' and path and #arg >= 4 then
+		local argv = {}
+		for i = 4, #arg do argv[#argv + 1] = arg[i] end
+		process.spawn(path, arg[3], argv)
+		return true
+	end
+	assert(path and (command == 'alive' or command == 'stop') and #arg == 2,
+		'usage: panel-process alive|stop FILE; panel-process spawn FILE LOG COMMAND [ARG...]')
+	if command == 'alive' then return process.alive(path) end
+	process.stop(path)
+	return true
+end)
+if not ok then io.stderr:write('panel-process: ', tostring(result), '\n') end
+os.exit(ok and result and 0 or 1)

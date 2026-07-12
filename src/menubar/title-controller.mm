@@ -12,6 +12,7 @@
 #include <stdexcept>
 #include <vector>
 #include "control-port.hpp"
+#include "../panel/ready.h"
 extern "C" char *sandbox_extension_issue_file(const char *, const char *, unsigned);
 namespace fs = std::filesystem;
 #ifndef MAK4_MENU_RUNTIME
@@ -219,6 +220,7 @@ int main(int argc,char **argv) { @autoreleasepool {
             MAK4MenuOwnerWatcher *watcher=[MAK4MenuOwnerWatcher new];
             [NSWorkspace.sharedWorkspace addObserver:watcher forKeyPath:@"runningApplications" options:NSKeyValueObservingOptionInitial context:nullptr];
             puts("Watching menu owners; no idle polling. Stop this watcher before turning titles off."); fflush(stdout);
+            CFRunLoopPerformBlock(CFRunLoopGetCurrent(),kCFRunLoopCommonModes,^{mak4_panel_ready();});
             [NSRunLoop.currentRunLoop run]; return 0;
         }
         if(argc==5 && !strcmp(argv[3],"--pid")) {

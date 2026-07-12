@@ -2,6 +2,7 @@
 // local rendering contexts; this host owns geometry, animation and hit placement
 // for the complete panel. Source processes receive screen anchors on demand.
 #import "preview.hpp"
+#include "ready.h"
 #include <atomic>
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
@@ -935,6 +936,7 @@ int runIntegratedPanel(NSString *root,double duration,int thickness){
  CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);
  [host start];
  fprintf(stderr,"Oxygen integrated panel, build %s %s, %d pt body, %s desktop / attached fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",__DATE__,__TIME__,config.thickness,config.floating?"floating":"attached");
+ CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{mak4_panel_ready();});
  runUntilStopped(duration);
  [host stop];CFMessagePortInvalidate(port);CFRunLoopRemoveSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);CFRelease(port);menuPanel::clear();return 0;
 }

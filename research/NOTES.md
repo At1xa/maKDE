@@ -8,11 +8,26 @@ UUIDs, instruction signatures and selector encodings for the running system.
 src/inject/main.cpp and bootstrap.S provide the arm64e Mach/pthread loader,
 scoped sandbox read extensions and authenticated calls. Content-hashed libraries
 remain mapped while in use. Unconfirmed worker exit retains mappings.
+Fingerprints give changed libraries distinct load paths and Objective-C class
+names, so an owner does not reuse an already mapped generation after a rebuild.
 Menu runtimes use src/menubar/control-port.hpp on the owner's main run loop;
 WindowServer uses an event-driven request file. Replaced WindowServer runtimes
 stay loaded, so menubar.dylib exports only menubar_run: weak header definitions
 would otherwise be coalesced with an older image's state. Runtime records
 include process birth time. scripts/install.sh installs binaries and assets by replacement.
+
+`src/panel-process` exposes `alive FILE`, `stop FILE` and
+`spawn FILE LOG COMMAND [ARG...]`. Its LuaJIT module uses posix_spawn and
+libproc/libc without a shell or a subprocess per shutdown poll. A startup pipe
+passes descriptor 3 to the child; the host and menu watcher acknowledge from
+their event loops after installing windows/observers. Startup waits at most ten
+seconds and records the PID only after acknowledgement. Failed startup kills
+and reaps its child; stdout/stderr go to LOG and stdin is /dev/null.
+Other descriptors are excluded from inheritance. `panel-session` creates a
+separate session and ignores terminal hangup before executing the service.
+Records retain the reporting tool's PID/start-time format. Inspection failures
+retain records and prevent signalling; TERM precedes KILL, with identity
+rechecked before either signal.
 
 ## Panel
 
@@ -88,13 +103,11 @@ Restoration reads WindowServer's current height into AppKit's named active and
 cached presentation-height fields before rebuilding native title windows, then
 refreshes the screen configuration. Hidden presentation state is preserved.
 
-The panel's backdrop names its gaussianBlur filter mak4-kawase-<strength>-<noise>.
-src/menubar/server-kawase.mm, part of the WindowServer runtime, branches
-QuartzCore's GaussianBlurFilter::render and CA::OGL::Context::blur_surface to
-itself and, for that filter only, encodes KWin's dual Kawase passes on QuartzCore's
-command buffer in the display encoding, with KWin 6.8's saturation matrix and noise,
-into a surface from QuartzCore's pool that QuartzCore composes and recycles.
-Its numbers are in the KWIN BLUR section of [PANEL_CHECKLIST.md](../PANEL_CHECKLIST.md).
+The WindowServer Kawase runtime replaces admitted Gaussian backdrop chains with
+KWin's passes, saturation and noise in the display encoding. QuartzCore supplies
+and recycles the result surfaces. Content blur retains native processing;
+Mission Control's separate blur producer remains outside the hook.
+The native contract and validation commands are in [KWIN_BLUR.md](KWIN_BLUR.md).
 
 icons.cpp owns replacement icon views and state observers. Native icon views are
 detached; opacity and native layout are not used as rendering gates. Owned views
@@ -123,6 +136,8 @@ provides native Dock styling; service ownership is a separate component.
 
 src/iconcache.hpp reads IconServices variants and validates cache writes.
 Backups retain originals, replacements and checksums; keep them for restoration.
+Before writing, restoration accepts only a cache matching the original or the
+installed replacement. A changed cache is rejected rather than overwritten.
 src/preview.hpp shares folder-thumbnail selection and rendering between the CLI
 and Finder. Four workers, directory FSEvents and a bounded cache support previews.
 ImageIO, Quick Look and ffmpeg supply thumbnails. Finder reloads changed views.

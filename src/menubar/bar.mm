@@ -481,7 +481,7 @@ void announce(bool retiring=false){
     NSString *object=[NSString stringWithFormat:@"%d %.2f %.3f %llu",getpid(),retiring?-1.0:(double)menuEnd(),currentReveal(),(unsigned long long)nativePresentation::space()];
     remoteSurface::announce(object);
 }
-// Fullscreen menu-bar reveal (HANDOFF item 7). Admission re-checks the
+// Fullscreen menu-bar reveal. Admission re-checks the
 // analyzed encodings of +[NSCGSSpace addMenuBarRevealChangedNotificationHandler:]
 // (v24@0:8@?16) and +[NSMenuBarPresentationInstance _getReveal:fullScreenRevealPtr:]
 // (v32@0:8^d16^d24). AppKit's observer block (descriptor v16@?0@"NSNotification"8)

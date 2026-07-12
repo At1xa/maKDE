@@ -10,6 +10,8 @@ mak4 \- turn a macOS desktop into KDE with the Oxygen look
 .B on|off|status
 .RI [ arguments ]
 .SH DESCRIPTION
+LuaJIT must be available on PATH for panel lifecycle commands.
+.PP
 mak4 replaces Apple's menu bar and Dock with a KDE panel and gives Finder,
 window buttons and icons the Oxygen look. Each module turns on and off on its
 own; a module made of parts turns all of them on or off, and each part can be
@@ -155,7 +157,8 @@ Print the installed build ID.
 .SH INSTALLATION
 From a source checkout, run
 .BR "make install" .
-The default prefix is /opt/homebrew; override it with
+The prefix follows HOMEBREW_PREFIX, an existing installation prefix, or
+/usr/local, in that order. Override it with
 .BR "make install PREFIX=/absolute/path" .
 The prefix must be writable by the installing user.
 .PP

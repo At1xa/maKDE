@@ -1,11 +1,17 @@
-# Research reference
+# MAK4-RESEARCH-INDEX(7)
+
+## NAME
+
+mak4-research-index - current architecture, native contracts and analysis tools
+
+## DESCRIPTION
 
 Each document describes the current implementation or a specific native contract.
 Implementation details belong in source comments beside their code.
 
 | Document | Scope |
 | --- | --- |
-| [HANDOFF.md](HANDOFF.md) | Remaining work and acceptance criteria |
+| [Panel checklist](../PANEL_CHECKLIST.md) | Remaining work and acceptance criteria |
 | [NOTES.md](NOTES.md) | Implementation map and ownership |
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Dependencies retained for the current replacement review |
 | [CANDIDATES.md](CANDIDATES.md) | Dependencies to examine for replacement and proposed tools |
@@ -15,6 +21,7 @@ Implementation details belong in source comments beside their code.
 | [NATIVE_BAR_SPACES.md](NATIVE_BAR_SPACES.md) | Space assignment and reveal lifecycle |
 | [DOCK_COMPATIBILITY.md](DOCK_COMPATIBILITY.md) | Dock service contracts and implementation coverage |
 | [PERFORMANCE.md](PERFORMANCE.md) | Performance constraints and measurement commands |
+| [KWIN_BLUR.md](KWIN_BLUR.md) | Backdrop rendering, native admission and regression probes |
 
 `tools/` contains reusable analysis programs. `local/` is ignored tooling state:
 extracted binaries, saved analysis projects, decompilations and tool dependencies.

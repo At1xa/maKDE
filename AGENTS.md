@@ -4,18 +4,15 @@ Keep development and validation independent of GitHub. Do not add or run GitHub
 Actions workflows. Use local build and test commands; preserve compatibility
 with a future self-hosted Git remote. Use the user's confirmed commit identity.
 Do not add AI co-author trailers to commits.
+Agent runners and repository snapshot managers are outside this project's scope.
 
 Always use the installed `suckless` and `antislop` skills when working on this
 project. Read their `SKILL.md` files and the task-relevant references before
 editing. Apply antislop while working; use `antislop-code` for code comments and
 `antislop-ui` for interface changes. Explicit user instructions take precedence.
 
-Installed skill locations in this workspace:
-
-- `/Users/a1/.codex/skills/suckless/SKILL.md`
-- `/Users/a1/.codex/skills/antislop/SKILL.md`
-- `/Users/a1/.codex/skills/antislop-code/SKILL.md`
-- `/Users/a1/.codex/skills/antislop-ui/SKILL.md`
+Resolve skill locations from the active session's installed-skill catalog;
+do not assume a particular username, home directory or checkout location.
 
 Keep documentation about the current codebase, in man-page form. Keep history,
 removed approaches and chronological work logs out of reference documentation.
@@ -25,8 +22,13 @@ The priority is native menu-bar retirement. Replace native production/lifecycle;
 transparency, hidden views, native placeholders and covering the native bar do
 not establish retirement. Keep general WindowServer/system services running.
 
-Use Bash/C/C++/Objective-C++ for runtime work. Use exact-build REA and the smallest
-own-process/live probe to validate private contracts before implementation.
+Use LuaJIT for runtime scripting; Bash is not allowed for runtime work. Bash may
+be used for build, installation and test glue. Use C by default for native work,
+and Objective-C for native Cocoa integration. C++ and Objective-C++ are allowed
+only when they offer a significant, concrete advantage over C or Objective-C in
+that use case; state the advantage before choosing them.
+Use exact-build REA and the smallest own-process/live probe to validate private
+contracts before implementation.
 Never call CG/SLS client display APIs from WindowServer. No app-specific rules.
 
 Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve

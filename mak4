@@ -113,45 +113,17 @@ panel_config() {
   else printf '%s\n' "$ROOT/config/panel.json"; fi
 }
 panel_alive() { # NAME -> 0 if its recorded pid still runs the recorded start time
-  local pid start
-  local -a actual
-  [[ -f $PANEL_STATE/$1.pid ]] || return 1
-  read -r pid start <"$PANEL_STATE/$1.pid" || return 1
-  [[ -n $pid ]] || return 1
-  read -ra actual < <(ps -o lstart= -p "$pid" 2>/dev/null) || return 1
-  [[ ${actual[*]} == "$start" ]]
+  luajit "$ROOT/src/panel-process" alive "$PANEL_STATE/$1.pid"
 }
 # The boot log's time for one part of the panel (mak4-report), only when it asks.
 part_start() { [[ -z ${MAK4_PARTS:-} ]] || now; }
 part_time() { [[ -z ${MAK4_PARTS:-} ]] || echo "$2 $(now)" >"$MAK4_PARTS/panel-$1.time"; }
 panel_spawn() { # NAME COMMAND... (detached, logged, recorded with its start time)
-  local name=$1 pid; shift
-  nohup "$ROOT/build/panel-session" "$@" >"$PANEL_STATE/$name.log" 2>&1 </dev/null &
-  pid=$!
-  if [[ -z ${MAK4_PANEL_FOREGROUND:-} ]]; then disown "$pid" 2>/dev/null || true; fi
-  # An executable that cannot start (missing library, bad arguments) exits within this.
-  sleep 0.05
-  kill -0 "$pid" 2>/dev/null || { cat "$PANEL_STATE/$name.log" >&2; return 1; }
-  printf '%s %s\n' "$pid" "$(ps -o lstart= -p "$pid" | xargs)" >"$PANEL_STATE/$name.pid"
+  local name=$1; shift
+  luajit "$ROOT/src/panel-process" spawn "$PANEL_STATE/$name.pid" "$PANEL_STATE/$name.log" "$ROOT/build/panel-session" "$@"
 }
 panel_stop() { # NAME
-  local pid start
-  if panel_alive "$1"; then
-    read -r pid start <"$PANEL_STATE/$1.pid"
-    kill -TERM "$pid" 2>/dev/null || true
-    local i; for ((i = 0; i < 100; i++)); do panel_alive "$1" || break; sleep 0.01; done # up to 1 s
-    # A blocked host must not survive off with its PID record deleted. Only
-    # escalate while the recorded process identity still matches; never an app.
-    if panel_alive "$1"; then
-      kill -KILL "$pid" 2>/dev/null || true
-      for ((i = 0; i < 100; i++)); do panel_alive "$1" || break; sleep 0.01; done
-    fi
-    if panel_alive "$1"; then
-      echo "ERROR: panel $1 process did not stop; retaining its PID record." >&2
-      return 1
-    fi
-  fi
-  rm -f "$PANEL_STATE/$1.pid"
+  luajit "$ROOT/src/panel-process" stop "$PANEL_STATE/$1.pid"
 }
 # Retire task-only strips left by the previous public preview command, too.
 panel_stop_legacy_previews() {
@@ -253,10 +225,9 @@ panel() { # on|off|status
       local watcher_spawn host_spawn
       panel_spawn menus "${menus[@]}" watch & watcher_spawn=$!
       panel_spawn host env "MAK4_MENU_CONFIG=$panel_config" "$ROOT/build/panel-items" panel "$ROOT" & host_spawn=$!
-      wait "$watcher_spawn" || { wait "$host_spawn"; panel off; die 'Global Menu watcher failed'; }
+      wait "$watcher_spawn" || { wait "$host_spawn" "$height_job" "$tray_job" "$fade_job" 2>/dev/null || true; panel off || true; die 'Global Menu watcher failed'; }
       part_time global-menu "$menu_start"
-      wait "$host_spawn" || { panel off; die 'panel host failed'; }
-      "$ROOT/build/mak4-hash" -a 256 "$ROOT/build/panel-items" "$ROOT/build/menubar-bar.dylib" "$ROOT/build/menubar-status.dylib" "$ROOT/build/menubar-icons.dylib" >"$PANEL_STATE/builds"
+      wait "$host_spawn" || { wait "$height_job" "$tray_job" "$fade_job" 2>/dev/null || true; panel off || true; die 'panel host failed'; }
       wait "$fade_job" || true
       part_time window "$menu_start"
       wait "$height_job" || true
@@ -306,7 +277,6 @@ panel() { # on|off|status
       windowserver outputs-status || status=1
       windowserver kawase-status || status=1
       panel_alive menus && echo 'PASS: Global Menu watcher running.' || { echo 'ERROR: Global Menu watcher not running.'; status=1; }
-      [[ ! -f $PANEL_STATE/builds ]] || cat "$PANEL_STATE/builds"
       return $status ;;
     *) die 'panel takes on, off, status or size [20..256]' ;;
   esac
@@ -756,7 +726,7 @@ case "$command" in
   build)
     [[ $# == 0 ]] || die 'build takes no arguments'
     source_root=$ROOT
-    prefix=/opt/homebrew
+    prefix=/usr/local
     if [[ -f $ROOT/.source-root ]]; then IFS= read -r source_root <"$ROOT/.source-root"; fi
     if [[ -f $ROOT/.installed ]]; then IFS= read -r prefix <"$ROOT/.installed"; fi
     [[ -f $source_root/Makefile ]] || die "build checkout is unavailable: $source_root"

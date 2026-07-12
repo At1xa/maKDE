@@ -23,13 +23,10 @@ Native menu-bar retirement remains the priority.
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
 | pkg-config interface | Qt compiler/linker flags for asset exporters; implementation is not pinned | Review current usage |
 | librsvg (`rsvg-convert`) | Rasterize Oxygen SVG icons in [asset scripts](../assets/build-oxygen.sh) | Review current usage |
-| rsync | Hardlink snapshots in the [backup script](../scripts/backup.sh) | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
-| Codex CLI and Claude CLI | Optional unattended [agent script](../scripts/agents.lua), with external accounts/services | Review current usage |
 
 See [preview.hpp](../src/preview.hpp), [iconcache.hpp](../src/iconcache.hpp),
-[mak4](../mak4), [installer](../scripts/install.sh), and
-[backup script](../scripts/backup.sh).
+[mak4](../mak4) and [installer](../scripts/install.sh).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
 been fully audited. Host-provided portable tools are listed by upstream name;
@@ -52,8 +49,10 @@ structures. It can express orchestration around native libraries, but it does
 not supply SVG rendering, codecs, compression or snapshot semantics. Introducing
 it also introduces a runtime and bindings to maintain. No LuaJIT implementation,
 macOS integration probe or performance comparison has been run for this review.
-C/C++ is the default for native replacements under project instructions.
-LuaJIT is evaluated here as requested; runtime-language policy is unchanged.
+C is the default for native replacements; Objective-C supports Cocoa integration.
+C++ and Objective-C++ require a significant advantage over C or Objective-C for
+the specific use case. Runtime scripting uses LuaJIT; Bash is limited to build,
+installation and test glue.
 
 ### Bash
 
@@ -70,11 +69,10 @@ per-feature result collection forked Bash about ten times per feature and made
 now takes 267-284 ms with the same output. The rest is job start-up and state
 tidying in Bash.
 
-**LuaJIT:** Can express the same policy, with native process/filesystem calls or
-bindings. It replaces one interpreter with another and saves no dependency unless
-enough Bash/helper code is removed. No measured reason currently favors it over
-the existing native executables. **Disposition:** keep the remaining Bash orchestration until a measured cost
-remains; keep build-time shell glue.
+**LuaJIT:** Required for runtime orchestration under project instructions. Port
+the installed command and component lifecycle together, preserving argument
+handling, elevation, load order, process identity and restoration. **Disposition:**
+replace runtime Bash with LuaJIT; keep build-time shell glue.
 
 ### zlib
 
@@ -260,20 +258,6 @@ unresolved. Implementing an SVG renderer from scratch is not justified.
 driver language does not remove SVG parsing/rasterization. **Disposition:**
 retain librsvg for asset generation; it runs only when assets are rebuilt.
 
-### rsync
-
-**Current reason:** [backup.sh](../scripts/backup.sh) uses hardlink snapshots,
-Git-selected file lists and optional research trees. The installer copies through
-the native `build/mak4-sync` ([src/sync.c](../src/sync.c)), not rsync.
-
-**C/C++:** A snapshot replacement needs link-dest equivalence, selection rules,
-interruption cleanup and restore fidelity; these are distinct from the installer's
-plain copy.
-
-**LuaJIT:** Can coordinate native file operations but must implement those same
-contracts and adds a runtime. **Disposition:** retain rsync for backup snapshots
-until a replacement proves hardlink and restoration behavior.
-
 ### Unix text, file and process utilities
 
 **Current reason:** Shell orchestration uses host utilities for parsing, copying,
@@ -291,26 +275,10 @@ replacement, symlink rules and failure handling where current code relies on the
 Not every build-time invocation needs replacing; repeated runtime subprocesses
 are the useful boundary to measure.
 
-**LuaJIT:** Can replace parsing and use FFI for OS calls; launching the same shell
-commands would retain those dependencies. Its value would require a deliberate
-shared scripting layer, which the project does not currently have.
-**Disposition:** consolidate runtime operations in C/C++; keep ordinary build
-utilities unless there is a concrete reason to remove them.
-
-### Codex CLI and Claude CLI
-
-**Current reason:** Optional [agents.lua](../scripts/agents.lua) delegates coding
-work to external agents, interprets their status/usage output and schedules turns
-and backups. Neither CLI is required by the installed product.
-
-**C/C++:** A native scheduler could replace the LuaJIT supervision around them.
-Replacing the CLIs themselves would mean implementing clients for their external
-services and agent/tool protocols; it does not replace the models or accounts.
-No source evidence here establishes that this integration work is worthwhile.
-
-**LuaJIT:** The scheduler is LuaJIT; FFI supplies fork, process groups and signal
-masks. **Disposition:** keep the optional clients separate from production
-dependencies.
+**LuaJIT:** Required for runtime scripting; use FFI or native C/Objective-C
+helpers for OS operations. Launching the same shell commands retains their
+dependencies. **Disposition:** consolidate repeated runtime operations in their
+owning native helper or LuaJIT; keep ordinary build utilities.
 
 ## APPLICABLE CANDIDATES
 
@@ -332,16 +300,13 @@ flashcards and presentation/web frameworks are outside this consideration.
 | [alt](https://github.com/radare/alt) | Language/AST experiment; no established need in native contract analysis. |
 | [dietline](https://github.com/radare/radare2/blob/master/libr/cons/dietline.c), srw (see suckless catalog) | Relevant only to a future interactive research CLI; current tools are command-oriented. |
 | [bug](https://vicerveza.homeunix.net/~viric/soft/bug/) | Task tracking overlap; retain PANEL_CHECKLIST.md as the authoritative remaining-work list. Upstream was unavailable during review. |
-| [ptar](https://github.com/lpsantil/ptar), [sltar](https://github.com/Gottox/sltar) | Archive tools do not replace rsync snapshot/install semantics; sltar disclaims production use. |
 | [slpm](https://github.com/radare/slpm) | No verified replacement for pinned Homebrew research packages on macOS arm64. |
 | [sup](https://oldgit.suckless.org/sup/) | No established replacement for current reversible macOS elevation/session contracts. |
 | [tiv](https://github.com/radare/tiv) | Optional terminal image inspection; its GDK-based viewer adds dependencies and does not establish visual correctness. |
 | [Lopsub, via maan](https://people.tuebingen.mpg.de/maan/lopsub/) | Generate C option parsing and roff documentation from one specification. Candidate for growing native CLIs; needs linked library and macOS validation. |
-| [DSS, via maan](https://people.tuebingen.mpg.de/maan/dss/) | Snapshot/retention reference using rsync link-dest. Does not establish parity with Git bundles, immutable directories or optional research snapshots. |
 
 ## SEE ALSO
 
 [Retained dependencies](DEPENDENCIES.md), [implementation map](NOTES.md),
 [research index](README.md),
-[Perl/Python replacement](../PANEL_CHECKLIST.md#perl-and-python-replacement),
 [retirement checklist](../PANEL_CHECKLIST.md).

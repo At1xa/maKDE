@@ -1,6 +1,6 @@
 /*
- * mak4-sync: copy files and mirror directory trees for the installer, in
- * place of rsync's local copies. Each file is written to a temporary in its
+ * mak4-sync: copy files and mirror directory trees for the installer.
+ * Each file is written to a temporary in its
  * target directory and renamed into place, so a loaded dylib keeps its old
  * inode until the panel reloads it. Modes:
  *

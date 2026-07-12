@@ -10,11 +10,18 @@ local standalone = {
 	ControlCenter = '/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter',
 	WindowServer = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/Resources/WindowServer',
 }
-local ghidra = '/opt/homebrew/opt/mak4-ghidra/libexec'
-local java = '/opt/homebrew/opt/mak4-java/libexec/Contents/Home/bin/java'
+local ghidra, java
+local function toolchain()
+	if not ghidra then
+		local prefix = R.brewprefix() .. '/opt/'
+		ghidra = prefix .. 'mak4-ghidra/libexec'
+		java = prefix .. 'mak4-java/libexec/Contents/Home/bin/java'
+	end
+end
 local project = localdir .. '/projects'
 local function keys(t) local out = {}; for key in pairs(t) do out[#out + 1] = key end; table.sort(out); return out end
 local function headless(argv, log, memory)
+	toolchain()
 	assert(R.exists(java), 'Homebrew Java installation is missing')
 	local command = R.args(java, '-Djava.system.class.loader=ghidra.GhidraClassLoader',
 		'-Djava.awt.headless=true', '-Dfile.encoding=UTF8', '--enable-native-access=ALL-UNNAMED',
@@ -88,21 +95,6 @@ local function analyze(target, needles, seconds, export)
 	if not export then R.write(ready, digest .. '\n') end
 	io.write(R.read(index))
 end
-local function ask(target, words)
-	local directory = localdir .. '/decompiled/' .. target
-	assert(R.exists(directory .. '/functions.tsv'), 'Run reverse analyze first')
-	local prompt = 'Read ' .. directory .. '. Analyze the decompiled functions for: ' .. table.concat(words, ' ') ..
-		' Cite exact symbol names, addresses and files for every conclusion. Separate observations from hypotheses.' ..
-		' Do not execute or modify code. Do not copy decompiler output into implementation files.' ..
-		' Explain behavior and suggest experiments. Do not read credentials or unrelated directories.'
-	local output = localdir .. '/' .. target .. '-analysis.jsonl'
-	R.run({'opencode', 'run', '--standalone', '--agent', 'plan', '-m', 'opencode/big-pickle', '--format', 'json', prompt}, {cwd = R.root, out = output})
-	local answers = {}
-	for line in R.read(output):gmatch('[^\n]+') do local row = R.decode(line); if row.type == 'text' then answers[#answers + 1] = row.part.text end end
-	assert(#answers > 0, 'OpenCode produced no analysis; inspect ' .. output)
-	local report = localdir .. '/' .. target .. '-analysis.md'
-	R.write(report, table.concat(answers, '\n\n') .. '\n'); print(report)
-end
 local function symbols(target, needles)
 	assert(matching(target), 'No matching imported project; run analyze first')
 	local output = localdir .. '/' .. target .. '-symbols.tsv'
@@ -155,6 +147,7 @@ local function label(target, needles, pid, classes)
 	print('Runtime method encodings and labeled decompilation saved under research/local.')
 end
 local function ui()
+	toolchain()
 	assert(R.exists(java), 'Homebrew Java installation is missing')
 	local flags = {}
 	for line in R.read(ghidra .. '/support/launch.properties'):gmatch('[^\n]+') do
@@ -170,11 +163,11 @@ local function ui()
 		{out = log, err = log, append = true, group = true})
 	print('Ghidra GUI PID ' .. child.pid .. '; log: ' .. log)
 end
-local usage = 'usage: reverse setup|extract|ui | analyze|decompile|symbols|label|ask TARGET [ARGUMENT ...] [--analysis-seconds N] [--pid PID] [--classes CLASS ...]'
+local usage = 'usage: reverse setup|extract|ui | analyze|decompile|symbols|label TARGET [ARGUMENT ...] [--analysis-seconds N] [--pid PID] [--classes CLASS ...]'
 R.main(function()
 	if arg[1] == '--help' or arg[1] == '-h' then print(usage); return end
 	local command, target, needles, classes, seconds, pid = arg[1], nil, {}, {}, 300, nil
-	local valid = {setup = true, extract = true, ui = true, analyze = true, decompile = true, symbols = true, label = true, ask = true}
+	local valid = {setup = true, extract = true, ui = true, analyze = true, decompile = true, symbols = true, label = true}
 	assert(valid[command], usage)
 	local i = 2
 	while i <= #arg do
@@ -199,7 +192,6 @@ R.main(function()
 			assert(seconds > 0, 'analysis-seconds must be positive')
 			analyze(target, #needles > 0 and needles or {'MenuBar'}, seconds, command == 'decompile')
 		elseif command == 'symbols' then symbols(target, #needles > 0 and needles or {'Menu', 'Status'})
-		elseif command == 'label' then label(target, needles, pid, classes)
-		else assert(#needles > 0, 'ask requires a question'); ask(target, needles) end
+		elseif command == 'label' then label(target, needles, pid, classes) end
 	end
 end)

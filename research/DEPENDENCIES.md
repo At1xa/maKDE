@@ -19,7 +19,7 @@ Other current dependencies and proposed tools are in [CANDIDATES.md](CANDIDATES.
 | --- | --- | --- |
 | Standard C/C++ libraries and POSIX interfaces | Native programs and injected runtimes | Toolchain/platform prerequisites |
 | make | Build, asset generation, tests and installation; [Makefile](../Makefile) | Retained for now |
-| Git | Source acquisition, pinned KDE checkouts, commits and backup bundles | Retained for now |
+| Git | Source acquisition, pinned KDE checkouts and commits | Retained for now |
 | KDE oxygen | Panel theme, colors and source artwork; pin `4ac6bae59ccc4140cad2dc585f2946aa78f99b7f` | Retained for now |
 | KDE oxygen-icons | Tray and folder artwork; pin `acf76c74a1ab863a6cdf31d36ec29bbc710eed58` | Retained for now |
 | KDE kguiaddons | KColorUtils/KColorSpaces source compiled into button exporter; pin `3309faa29c96ee580b313c7b4ab0ac08038386c1` | Retained for now |
@@ -40,7 +40,6 @@ Generated assets ship with the installation. Pins are defined in the
 | Ghidra | Exact-image import, decompilation and symbol analysis; formula selects `12.1.4` |
 | Temurin/OpenJDK | Ghidra Java runtime; formula selects `25.0.4.1` |
 | LuaJIT | Project-written REA/Ghidra wrappers, JSON and process supervision; Apple CommonCrypto supplies SHA-256 through FFI |
-| OpenCode | Optional `reverse` analysis command, not required for ordinary Ghidra exports |
 
 Formula selections are checkout configuration, not claims about latest upstream
 releases. See [formula sources](tools/homebrew/mak4-ghidra.rb),

@@ -47,12 +47,14 @@ restoration. See the [retirement checklist](PANEL_CHECKLIST.md) and
 
 ## INSTALLATION
 
-Requirements: Xcode Command Line Tools, supported macOS private interfaces, and
+Requirements: Xcode Command Line Tools, LuaJIT on PATH, supported macOS private interfaces, and
 injection permissions for the selected components. Dock/WindowServer loading
 requires SIP and library-validation settings compatible with the loader. Keep
 AMFI enabled. Run commands as the login user; elevation is requested as needed.
 
-`make install` installs under `/opt/homebrew` by default. After installation,
+`make install` uses `HOMEBREW_PREFIX`, an existing installation prefix, or
+`/usr/local`, in that order. Override it with `make install PREFIX=...`.
+After installation,
 `mak4 build` rebuilds and updates that installation from any directory. Default
 `make` updates a registered installation; `AUTO_INSTALL=0` keeps the build local.
 Use installed `mak4`; run `mak4 panel on` to reload changed panel runtimes.
@@ -109,7 +111,7 @@ separate workstream.
 | `tests/` | Component, native-contract and foreground fixtures |
 | `research/` | Implementation contracts, ownership checklist and analysis tools |
 | `research/local/`, `build/` | Ignored native-analysis artifacts and build outputs |
-| `scripts/` | Installation, snapshots and unattended agent turns |
+| `scripts/` | Installation support |
 
 `make kde-sources` fetches the KDE checkouts at the commits pinned in the
 Makefile; `make assets` generates artwork.
@@ -128,38 +130,6 @@ activate existing applications or open menus/Mission Control. Check the running
 panel before state-changing tests, restore foreground/test state.
 General tests do not certify complete native producer shutdown. The checklist
 separates implemented functionality from retirement and regression checks.
-
-## MAINTENANCE
-
-```bash
-scripts/backup.sh [--research] [DEST]
-scripts/backup.sh list [DEST]
-scripts/backup.sh restore SNAPSHOT DIR
-scripts/agents.lua start | run | stop [now] | status
-```
-
-`backup.sh` snapshots what cannot be regenerated: the git history, the working
-tree including uncommitted files, and `backups/`. `--research` adds
-`research/local/`. Unchanged files are hard links to the previous snapshot. DEST
-defaults to `$MAK4_BACKUP_DIR` or `~/Backups/mak4`; the newest
-`$MAK4_BACKUP_KEEP` (30) are kept. Snapshot directories are locked with
-`chflags uchg`, so `rm -rf` fails on them; `chflags -R nouchg` unlocks one.
-`backup.sh` is also copied into DEST. A restored checkout needs
-`make kde-sources assets` before `make install`.
-
-`agents.lua` keeps Codex and Claude working unattended, one at a time, without
-permission prompts or sandbox. `start` runs it in the background and keeps the
-Mac awake; `run` stays in the terminal, where Ctrl-C stops it. `stop` ends it
-after the current turn, `stop now` ends the turn too; `status` prints the latest
-log lines. Codex works on running cost and Claude on dependency replacement; the
-goals, models, order and limits are settings at the top of the script. The
-first agent in order with usage available takes each turn; when neither has
-any, the loop sleeps until the earliest reset. A turn lasts at most three hours;
-two turns in a row without a commit rest that agent for five. Each turn follows
-a snapshot, with another every half hour, and is logged in
-`research/local/agents/` (`loop.log` for the loop itself). A turn runs in its own
-process group, which is ended with it; a process an agent starts in a new
-session escapes that. `CLAUDE_MODEL` and `CODEX_MODEL` override the models.
 
 ## SEE ALSO
 

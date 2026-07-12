@@ -3,9 +3,10 @@ local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
 local source = R.localdir .. '/rea'
 local revision = 'e5ee3ac658cd10ba23700e1757c86ce0a4520406'
 local function environment()
-	R.setenv('PATH', '/opt/homebrew/opt/mak4-research-node/libexec/bin:' .. (os.getenv('PATH') or ''))
-	R.setenv('GHIDRA_INSTALL_DIR', '/opt/homebrew/opt/mak4-ghidra/libexec')
-	R.setenv('JAVA_HOME', '/opt/homebrew/opt/mak4-java/libexec/Contents/Home')
+	local prefix = R.brewprefix() .. '/opt/'
+	R.setenv('PATH', prefix .. 'mak4-research-node/libexec/bin:' .. (os.getenv('PATH') or ''))
+	R.setenv('GHIDRA_INSTALL_DIR', prefix .. 'mak4-ghidra/libexec')
+	R.setenv('JAVA_HOME', prefix .. 'mak4-java/libexec/Contents/Home')
 	R.defaultenv('GHIDRA_HEADLESS_MAXMEM', '4G')
 	R.defaultenv('REA_GHIDRA_STARTUP_TIMEOUT_MS', '900000')
 	R.setenv('HUSKY', '0')
