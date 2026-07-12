@@ -38,6 +38,36 @@ Source dispatch and fixtures define exact coverage. Preference support does not
 implement drag-hover spring loading. Unimplemented messages remain compatibility
 work; successful task-strip drawing does not establish service coverage.
 
+## App Dock menus
+
+Apps register as Dock clients from AppKit `_NSDoOneTimeDockRegistration` through
+HIToolbox `_RegisterSharedDockClientWithRunLoop` and HIServices
+`CoreDockRegisterClientWithRunLoop`, which serves the callback port with MIG
+subsystem `DCXDockClientDefs` (IDs 0x17ae8–0x17af7) and sends that port to
+`com.apple.dock.server` in message 0x17907. The Dock asks the app for its menu
+on the callback port:
+
+| ID | Routine | Layout |
+| --- | --- | --- |
+| 0x17aed | CopyAppMenu | Request: 24-byte header. Reply: 64 bytes, complex; one out-of-line descriptor at +0x1c; +0x34 is 1, +0x38 the payload length, +0x3c the status |
+| 0x17af6 | DoMenuCommandWithDisplay | Request: 56 bytes; NDR at +0x18, command u32 at +0x20, tag u64 at +0x24, two u32 at +0x2c, display i32 at +0x34. Reply: status at +0x20 |
+
+The payload is HIServices AX serialization (`SerializeCFType`, magic `alea`),
+read with the exported `UnserializeCFType(data, length, &object)`. It holds the
+array AppKit `-[NSApplication _createDockMenu:]` flattens from the
+`AppleDockMenu` nib or `applicationDockMenu:`, followed by the window list.
+Each item is a dictionary: `name`; `command` 2 for an app item; `tag`, AppKit's
+index into the flattened menu (not `NSMenuItem.tag`); `mark` 2 when checked;
+`enabled` 0 when disabled; `separator` 1; `sub`, a nested array. The command
+reaches `_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:` with
+modifier flags 0, which runs the item. A modal app answers -50.
+
+`make probe-dock-menu` sends both messages through HIServices' own stubs in its
+own process, after admitting the AppKit UUID and method encodings and the
+subsystem's ID range, and checks the reply layout, the decoded items and the
+action. It does not obtain another app's callback port; the native Dock holds
+those from registration.
+
 ## Geometry and ownership
 
 DOCKProcessTile::render updates one tile. The geometry publisher at 0x10003572c

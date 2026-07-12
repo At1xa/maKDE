@@ -456,6 +456,12 @@ probe-menu-companions:
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-companion-probe.mm -framework AppKit -o research/local/menu-companions/probe
 	research/local/menu-companions/probe
 
+.PHONY: probe-dock-menu
+probe-dock-menu:
+	@mkdir -p research/local/dock-menu
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/dock-menu-probe.mm -framework AppKit -framework ApplicationServices -o research/local/dock-menu/probe
+	research/local/dock-menu/probe
+
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:
 	@mkdir -p research/local/status-lifecycle

@@ -43,7 +43,7 @@ to mak4. Empty, hidden, offscreen or transparent native windows are not retireme
 | `status.mm` | Adopts native item views/roots; leaves native placeholders/windows; uses original status windows for native event delivery and ordering; retains `NSStatusItem` registrations | Replace the original-window/action dependency, registration, persistence/order and wake/recreation lifecycle before teardown |
 | `icons.cpp` | Installs owned `NSStatusItem.view` artwork; reads native state/controllers and invokes native module actions | Keep required state/action service adapters without requiring native registered bar slots; cover clock lifecycle as well as visible artwork |
 | `status.mm` popup/module bridge | Uses native menu/module windows and event loops; composed frame comes with input or from host endpoint message 5 | Preserve menu/popover placement and interaction when original status windows/registrations are gone |
-| `menubar/runtime.cpp` and optional menu-bar commands | Can alter native backdrop/title opacity or replace native layer contents | Not a retirement mechanism; keep out of the supported replacement path |
+| `menubar/runtime.cpp` and optional menu-bar commands | Can alter native backdrop/title opacity or replace native layer contents | Not a retirement mechanism. The runtime refuses `set`, `set-over`, `refresh` and `titles-hide`/`titles-show` while outputs are retired, and `outputs-retire` while styling is applied; `mak4` refuses `menu-bar background on` while the panel runs and `panel on` while that styling is on |
 
 ## OBSERVED OWNERSHIP
 

@@ -298,7 +298,8 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  if(cmd=="height-restore"){serverHeight::restore(out);return 0;}
  // WindowServer's native menu-bar outputs (server-outputs.hpp); independent of
  // the layer styling, which has no outputs to attach to while they are retired.
- if(cmd=="outputs-retire"){serverOutputs::retire(out);return 0;}
+ // Styling attaches to native outputs; retiring them under it would let it re-attach on restore.
+ if(cmd=="outputs-retire"){need(!assets,"Menu-bar styling is active; turn menu-bar background off first");serverOutputs::retire(out);return 0;}
  if(cmd=="outputs-restore"){serverOutputs::restore(out);return 0;}
  if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}
  if(cmd=="outputs-trace"){serverOutputs::trace(out);return 0;}
@@ -318,6 +319,9 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  if(cmd=="input-on"){serverInput::install(serverOutputs::patch,out);return 0;}
  if(cmd=="input-off"){serverInput::remove(serverOutputs::patch,out);return 0;}
  if(cmd=="input-status"){serverInput::report(out);return 0;}
+ // Styling and title suppression act on Apple's bar, which the panel's retirement removed.
+ need(!serverOutputs::gated()||(cmd!="set"&&cmd!="set-over"&&cmd!="refresh"&&cmd!="titles-hide"&&cmd!="titles-show"),
+  "Native menu-bar outputs are retired by the panel; menu-bar styling is unavailable");
  begin();
  try{
   if(cmd=="set"||cmd=="set-over"){

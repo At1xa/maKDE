@@ -168,6 +168,7 @@ panel() { # on|off|status
         echo "PASS: panel size $2 points (saved in $PANEL_CONFIG)."
       fi ;;
     on)
+      ! is_on menu-bar/background || die 'menu-bar background styles Apple'\''s bar; turn it off before the panel replaces it'
       build "${PANEL_TARGETS[@]}"
       # A rebuilt executable does not change an existing process or injected image.
       local old_menus old_host
@@ -543,7 +544,11 @@ do_module() { # NAME VERB [ARGS]
   local name=$1 verb=$2; shift 2
   case $name in
     panel) panel "$verb" ;;
-    menu-bar/background) windowserver "$verb" ;;
+    menu-bar/background)
+      if [[ $verb == on ]] && is_on panel; then
+        echo "ERROR: the panel replaces Apple's bar; turn the panel off before styling it."; return 1
+      fi
+      windowserver "$verb" ;;
     menu-bar/extras) menubar_icons "$verb" "$@" ;;
     dock/background) dock_background "$verb" "$@" ;;
     dock/finder-icon) dock_tile finder "$verb" "$@" ;;
@@ -598,7 +603,8 @@ group_run() { # GROUP VERB: every part of a group, one after another
 # restores them last. On "on", menu-bar and
 # dock also go off before the panel, which takes over their runtimes, and the Finder
 # runtime is loaded before the remaining modules, relaunching Finder if it lacks it.
-# -v adds the time of each step.
+# -v adds the time of each step. With ONLY (a module or group), only its jobs run and
+# only its rows are reported; the global ordering steps above are skipped.
 now() { "$ROOT/build/mak4-stat" ms; } # monotonic ms (src/stat.c)
 row_spec() { # NAME -> SPEC: the processes NAME starts or injects into (src/report.c)
   case $1 in
@@ -610,14 +616,15 @@ row_spec() { # NAME -> SPEC: the processes NAME starts or injects into (src/repo
     *) SPEC=() ;;
   esac
 }
-run_all() {
-  local verb=$1 tmp name part failed=0 any=0 run_start step_at SPEC=() args=() jobs=() measure=()
-  case $verb in on) echo 'Starting mak4...' ;; off) echo 'Stopping mak4...' ;; *) echo 'Checking mak4...' ;; esac
+run_all() { # VERB [ONLY]
+  local verb=$1 only=${2:-} tmp name part failed=0 any=0 run_start step_at SPEC=() args=() jobs=() measure=()
+  included() { [[ -z $only || $1 == "$only" || $1 == "$only"/* ]]; }
+  case $verb in on) echo "Starting mak4${only:+ $only}..." ;; off) echo "Stopping mak4${only:+ $only}..." ;; *) echo "Checking mak4${only:+ $only}..." ;; esac
   run_start=$(now)
   begin() { printf '%s...' "$1"; step_at=$(now); }
   end() { if [[ -n ${MAK4_VERBOSE:-} ]]; then printf ' %d ms' $(($(now) - step_at)); fi; echo; }
   marks_ready
-  for name in "${MODULES[@]}"; do is_on "$name" && any=1; done
+  for name in "${MODULES[@]}"; do included "$name" && is_on "$name" && any=1; done
   # Administrator rights once, before any step needs them; nothing that is off needs them.
   if [[ $verb == on || $any == 1 ]]; then
     begin 'Requesting administrator rights'
@@ -633,16 +640,15 @@ run_all() {
     echo "$start $(now)" >"$tmp/$file.time"; echo $rc >"$tmp/$file.rc"
   }
   # Off stops the panel before anything else, even if a later build or admin step fails.
-  if [[ $verb == off ]]; then job panel off; fi
-  if [[ -z ${MAK4_BUILT:-} && ( $verb == on || $any == 1 ) ]]; then
+  if [[ $verb == off ]] && included panel; then job panel off; fi
+  if [[ -z $only && -z ${MAK4_BUILT:-} && ( $verb == on || $any == 1 ) ]]; then
     begin 'Building runtimes'
     make -s -C "$ROOT" all "${PANEL_TARGETS[@]}" >&2 || { echo; return 1; }
     end
     measure=("$ROOT/build/mak4-stat" peak)
   fi
-  export MAK4_BUILT=1
-  tidy_state
-  if [[ $verb == on ]]; then
+  [[ -n $only ]] || { export MAK4_BUILT=1; tidy_state; }
+  if [[ $verb == on && -z $only ]]; then
     job icon-theme on
     job finder/preferences on
     for name in "${MODULES[@]}"; do [[ $(wanted "$name") == on ]] || { job "$name" off & jobs+=($!); }; done
@@ -656,7 +662,8 @@ run_all() {
     grep -h '^relaunch ' "$tmp/finder-load" 2>/dev/null | sed -E 's/^relaunch ([^:]*): (.*)$/Relaunched \1 (\2)./; s/ \(org\.mak4[^)]*\)//' || true
   fi
   for name in "${MODULES[@]}"; do
-    [[ $verb != on || $(wanted "$name") == on ]] || continue
+    included "$name" || continue
+    [[ $verb != on || -n $only || $(wanted "$name") == on ]] || continue
     case $name in
       panel) [[ $verb != off ]] || continue ;;
       icon-theme) [[ $verb == status ]] || continue ;;
@@ -672,9 +679,10 @@ run_all() {
     job "$name" "$verb" & jobs+=($!)
   done
   for part in ${jobs[@]+"${jobs[@]}"}; do wait "$part" || true; done
-  [[ $verb != off ]] || job icon-theme off
+  [[ $verb != off ]] || ! included icon-theme || job icon-theme off
   # Rows in boot-log order: a group's row sums its parts, printed nested under it.
   for name in panel menu-bar dock finder window-buttons icon-theme; do
+    [[ -z $only || $name == "${only%%/*}" ]] || continue
     args=("$(label "$name")")
     case $name in
       panel)
@@ -737,7 +745,8 @@ case "$command" in
         panel_preview "$(env "MAK4_MENU_CONFIG=$(panel_config)" "$ROOT/build/panel-items" size "$ROOT")" "${2:-20}" ;;
       *)
         verb "${1:-}" 'panel'; [[ $# -le 1 ]] || die 'panel takes no arguments after on, off or status'
-        module_run panel "${1:-status}" ;;
+        # A run_all job reports in plain lines; at the terminal, the boot-log rows.
+        if [[ -n ${MAK4_RUN:-} ]]; then module_run panel "${1:-status}"; else run_all "${1:-status}" panel; fi ;;
     esac ;;
   menu-bar|dock|finder)
     if [[ " ${MODULES[*]} " == *" $command/${1:-} "* ]]; then

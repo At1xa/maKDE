@@ -50,7 +50,9 @@ Contracts and implementation boundaries:
    drag/hold semantics, accessibility and owner restart behaviour.
 3. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
-4. [ ] Isolate native styling/suppression commands from the replacement path.
+4. [x] Isolate native styling/suppression commands from the replacement path.
+   WindowServer refuses styling while outputs are retired and retirement while
+   styling is applied; `mak4` refuses either start over the other.
 5. [ ] Validate retirement and restoration together: no native outputs or slots,
    no producer recreation, preserved settings/order, owner restart recovery and
    exact `mak4 off` restoration.
@@ -59,6 +61,38 @@ Contracts and implementation boundaries:
    establish complete interaction or animation timing.
 7. [ ] Verify hosted source placement through Space switches, fullscreen reveal,
    Mission Control, popup anchoring and restoration.
+
+## DOCK RETIREMENT
+
+The panel replaces the Dock's tasks, so the Dock is retired the way the menu bar
+is: its production stops, not its visibility. Hiding, autohide, transparency or
+covering Dock windows do not establish retirement. Services the Dock hosts for
+the system (Spaces, Mission Control, wallpaper, Launchpad, app switching) keep
+running until a replacement owns them. Contracts are in
+[Dock compatibility](research/DOCK_COMPATIBILITY.md).
+
+1. [ ] Inventory the Dock's producers and services against the panel: tile
+   production and rendering, Dock windows, animation, geometry publication
+   (`SLSSetDockRectWithOrientation`) and reservations, `com.apple.dock.server`
+   routines, Spaces, Mission Control, wallpaper and Launchpad. Record which the
+   panel replaces and which stay native.
+2. [ ] **App Dock menus.** The Dock client contract is recovered: CopyAppMenu
+   (0x17aed) and DoMenuCommandWithDisplay (0x17af6) on each app's callback port
+   (`make probe-dock-menu`). Remaining: obtain the callback ports from client
+   registration (the native Dock's table while it runs, the replacement service
+   after), request the items for the panel's task context menu, and send the
+   chosen command, with submenus, states and separators.
+3. [ ] Retire the Dock's tile and window production and its geometry
+   publication while keeping the services above; prevent recreation on app
+   launch, Space, display and preference changes; restore exactly on `mak4 off`.
+4. [ ] Serve the remaining client-facing `com.apple.dock.server` routines
+   (badges, registration, getters) from the replacement so apps keep their Dock
+   APIs once native production stops.
+5. [ ] Stopping the Dock process requires transferring WindowServer universal
+   ownership (wallpaper, Spaces, Mission Control). It needs the
+   `com.apple.private.skylight.universal-owner` entitlement, which AMFI rejects
+   for mak4-signed binaries unless the `amfi_get_out_of_my_way=1` boot argument is
+   set.
 
 ## PANEL BUGS
 
@@ -146,8 +180,7 @@ Source inspection identifies these candidates; speedups require measurement.
 - Never call CG/SLS client display APIs inside WindowServer.
 - Preserve existing windows/settings and restore test state.
 - No app-specific exceptions or transparency-based producer shutdown.
-- Dock service ownership, wallpaper ownership and global menus in window
-  decorations are separate workstreams.
+- Global menus in window decorations are a separate workstream.
 - Apple-logo menus, hot corners, widgets and clock actions are excluded.
 
 ## SEE ALSO
