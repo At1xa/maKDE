@@ -14,7 +14,8 @@ Menu runtimes use src/menubar/control-port.hpp on the owner's main run loop;
 WindowServer uses an event-driven request file. Replaced WindowServer runtimes
 stay loaded, so menubar.dylib exports only menubar_run: weak header definitions
 would otherwise be coalesced with an older image's state. Runtime records
-include process birth time. scripts/install.sh installs binaries and assets by replacement.
+include process birth time. scripts/install.sh installs binaries from the explicit
+production manifest and runtime assets by replacement.
 
 `src/panel-process` exposes `alive FILE`, `stop FILE` and
 `spawn FILE LOG COMMAND [ARG...]`. Its LuaJIT module uses posix_spawn and
@@ -139,8 +140,10 @@ Backups retain originals, replacements and checksums; keep them for restoration.
 Before writing, restoration accepts only a cache matching the original or the
 installed replacement. A changed cache is rejected rather than overwritten.
 src/preview.hpp shares folder-thumbnail selection and rendering between the CLI
-and Finder. Four workers, directory FSEvents and a bounded cache support previews.
-ImageIO, Quick Look and ffmpeg supply thumbnails. Finder reloads changed views.
+and Finder. Directory FSEvents and a bounded cache support previews. Up to four
+workers start one per queued job, so small batches stay serial. ImageIO and Quick
+Look supply most thumbnails; ffmpeg covers containers they cannot open. Finder
+reloads changed views.
 
 ## Validation
 

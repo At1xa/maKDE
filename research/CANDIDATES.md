@@ -119,6 +119,12 @@ panel. Cached thumbnails can mask this difference, so compare uncached inputs
 when deciding whether the fallback is useful. Missing-thumbnail results are also
 cached, which must be accounted for when rechecking coverage.
 
+Measured on a disposable 10 s 1280x720 H.264 fixture: ffprobe took 30 ms, ffmpeg
+frame extraction with PNG output took 70-80 ms, and an FFmpeg process start alone
+took 30-50 ms. PNG encoding added no measurable time over raw RGBA output. Quick
+Look handles this fixture, so the measured path applies only to uncached
+containers native preview cannot open.
+
 **C/C++:** Linking the relevant FFmpeg libraries could replace spawning the tool,
 but retains FFmpeg and adds explicit demuxing, decoding, seek, conversion and
 cleanup code. An independent replacement needs a defined format/codec coverage
@@ -135,6 +141,9 @@ identify this path as a material cost.
 
 **Current reason:** `ffmpegFrame()` reads duration with ffprobe and seeks to 20%
 before extracting a frame. If ffprobe is absent, the code starts at zero.
+
+On the same fixture ffprobe measured 30 ms per invocation; direct demuxing would
+move that read into the decode process.
 
 **C/C++:** A direct demuxer integration could obtain duration and decode within one
 operation, eliminating this extra executable invocation. Hand-parsing every media

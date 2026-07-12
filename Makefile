@@ -13,8 +13,12 @@ DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.
 .PHONY: all production install cores dylibs test clean
 PREFIX ?= $(or $(HOMEBREW_PREFIX),$(shell cat build/.install-prefix 2>/dev/null),/usr/local)
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/top-windows
+# Installed artifacts only. Probes, benchmarks and test dylibs stay in build/.
+PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) build/mak4-dockd
 production: cores dylibs assets $(PANEL_RUNTIME) build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract assets/oxygen-tasks/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
 production: build/mak4-dockd build/dock-daemon-contract
+	@mkdir -p build
+	@printf '%s\n' $(PRODUCTION_ARTIFACTS) > build/.production-manifest
 all: production
 	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then bash scripts/install.sh "$$(cat build/.install-prefix)"; fi
 install: production

@@ -14,18 +14,30 @@ mkdir -p "$destination" "$destdir$prefix/bin" "$destdir$prefix/share/man/man1"
 # mak4-sync writes each file to a temporary and renames it into place, so loaded
 # dylibs retain their old inode until panel on reloads them. tree mirrors a
 # directory and drops entries the source lost; never delete backups on update.
-for directory in src assets config themes profiles; do
+for directory in src config themes profiles; do
   mkdir -p "$destination/$directory"
   "$sync" tree "$root/$directory" "$destination/$directory"
 done
+mkdir -p "$destination/assets"
+"$sync" tree "$root/assets" "$destination/assets"
+# Build-only inputs stay in the checkout.
+rm -rf "$destination/assets/sources" "$destination/assets/build-oxygen.sh" \
+  "$destination/assets/build-tray.sh" "$destination/assets/.DS_Store"
 mkdir -p "$destination/build" "$destination/research"
 receipt_files=(mak4)
-for binary in "$root"/build/*; do
-  [[ -f $binary && ( $binary == *.dylib || -x $binary ) ]] || continue
-  case $binary in *-test|*-fixture|*-export|*/transition-probe|*.o) continue;; esac
-  "$sync" into "$destination/build" "$binary"
-  receipt_files+=("${binary#"$root/"}")
+manifest=$root/build/.production-manifest
+[[ -f $manifest ]] || { echo "install: $manifest is missing; run make first" >&2; exit 1; }
+for binary in "$destination/build"/*; do
+  [[ -f $binary ]] || continue
+  grep -Fxq "build/${binary##*/}" "$manifest" || rm -f "$binary"
 done
+while IFS= read -r binary; do
+  [[ -n $binary ]] || continue
+  [[ $binary == build/* ]] || { echo "install: unexpected manifest entry: $binary" >&2; exit 1; }
+  [[ -f $root/$binary ]] || { echo "install: $root/$binary is missing; run make first" >&2; exit 1; }
+  "$sync" into "$destination/build" "$root/$binary"
+  receipt_files+=("$binary")
+done <"$manifest"
 "$sync" into "$destination/research" "$root/research/DOCK_COMPATIBILITY.md"
 if [[ ! -d $destination/backups ]]; then
   mkdir -p "$destination/backups"

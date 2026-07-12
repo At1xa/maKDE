@@ -32,6 +32,7 @@ using namespace preview;
 
 // Rendered sizes in pixels; a request uses the smallest that covers it.
 const int buckets[] = {32, 64, 128, 256, 512, 1024};
+const unsigned maxWorkers = 4;
 const size_t entryLimit = 4096;
 const size_t cacheLimit = 128u << 20; // bytes of rendered previews kept
 
@@ -58,7 +59,7 @@ std::vector<Job> jobs; // a stack: the newest request first
 size_t cacheBytes = 0;
 uint64_t useClock = 0, generation = 0;
 bool workersRunning = false;
-std::atomic<unsigned> workerCount{0};
+std::atomic<unsigned> workerCount{0}, busyWorkers{0};
 std::atomic<bool> enabled{false}, reloadPending{false};
 std::atomic<unsigned long> rendered{0};
 Method initMethod = nullptr;
@@ -297,6 +298,7 @@ void worker() {
       if (!workersRunning) { --workerCount; return; }
       job = jobs.back();
       jobs.pop_back();
+      ++busyWorkers;
     }
     void *pool = msg(cls("NSAutoreleasePool"), "new");
     try {
@@ -307,21 +309,30 @@ void worker() {
       if (it != entries.end() && it->second.gen == job.gen)
         it->second.queued.erase(job.size);
     }
+    --busyWorkers;
     msg<void>((id)pool, "drain");
+  }
+}
+
+// One worker per queued job, up to maxWorkers: small batches stay serial. Called
+// with lock held. A failed spawn leaves the job queued for the next request.
+void addWorkers() {
+  size_t want = std::min<size_t>(maxWorkers, busyWorkers + jobs.size());
+  while (workerCount < want) {
+    ++workerCount;
+    try {
+      std::thread(worker).detach();
+    } catch (...) {
+      --workerCount;
+      return;
+    }
   }
 }
 
 void startWorkers() {
   std::lock_guard<std::mutex> g(lock);
   workersRunning = true;
-  try {
-    while (workerCount < 4) {
-      ++workerCount;
-      try { std::thread(worker).detach(); } catch (...) { --workerCount; throw; }
-    }
-  } catch (...) {
-    workersRunning = false; wake.notify_all(); throw;
-  }
+  addWorkers();
 }
 void stopWorkers() {
   std::lock_guard<std::mutex> g(lock);
@@ -374,6 +385,7 @@ id previewImage(id self, SEL cmd, id descriptor) {
       if (!ready && !e.queued.count(size)) {
         e.queued.insert(size);
         jobs.push_back({key, size, e.gen});
+        addWorkers();
         wake.notify_one();
       }
       if (e.bag && !(ready && !e.reps[size])) {
@@ -512,6 +524,7 @@ void recheck(const std::string &path) {
     e.queued.insert(buckets[1]);
     jobs.push_back({path, buckets[1], e.gen});
   }
+  addWorkers();
   wake.notify_one();
 }
 

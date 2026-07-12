@@ -18,7 +18,6 @@
 #include <map>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <regex>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -279,8 +278,17 @@ inline std::set<std::string> cacheNames(id icon, bool warm,
   return result;
 }
 inline bool validName(const std::string &s) {
-  return std::regex_match(
-      s, std::regex("[A-F0-9]{8}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{12}\\.isdata"));
+  if (s.size() != 43 || s.compare(36, 7, ".isdata") != 0)
+    return false;
+  for (size_t i = 0; i < 36; i++) {
+    if (i == 8 || i == 13 || i == 18 || i == 23) {
+      if (s[i] != '-')
+        return false;
+    } else if (!((s[i] >= 'A' && s[i] <= 'F') || (s[i] >= '0' && s[i] <= '9'))) {
+      return false;
+    }
+  }
+  return true;
 }
 // Privileged: deletes the given cache bitmaps so IconServices re-renders them from
 // their source (the app bundle, type, …) on next access. Validates each is a regular

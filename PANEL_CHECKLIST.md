@@ -96,9 +96,10 @@ Panel blur is visually accepted. The implementation and regression probes are in
 
 Source inspection identifies these candidates; speedups require measurement.
 
-1. [ ] **Production install manifest.** Replace the build-directory scan with an
-   explicit production file list. Exclude probes, benchmarks and test dylibs;
-   make installed contents independent of earlier development builds.
+1. [x] **Production install manifest.** `make production` writes
+   `build/.production-manifest`; the installer copies only those entries. Probes,
+   benchmarks and test dylibs stay in `build/`, so earlier development builds do
+   not change installed contents.
 2. [ ] **Runtime orchestration.** Move Bash lifecycle and command logic to LuaJIT;
    use native process APIs for identity checks, readiness and termination.
    Panel spawning, readiness, PID-record checks and termination use
@@ -106,20 +107,13 @@ Source inspection identifies these candidates; speedups require measurement.
    status-owner discovery and the main dispatcher still need migration.
    Preserve birth-time validation,
    elevation, status output and restoration; measure on/off latency.
-3. [ ] **Cache filename validation.** Replace the per-call C++ regex in
-   `iconcache.hpp` with fixed-format UUID validation and remove its regex header.
-4. [ ] **Thumbnail subprocesses.** Profile video fallback frequency and the cost
-   of ffprobe, ffmpeg and PNG encode/decode. Evaluate a C interface returning
-   pixels while preserving codec coverage and negative-cache behaviour.
-5. [ ] **Finder cache eviction.** Measure full-map victim scans and queued-job
-   scans at the 4,096-entry limit; use indexed eviction/work tracking if material.
-6. [ ] **Icon workers.** Cap workers at the job count and use a serial path for
-   small batches. Consider pool reuse only after measuring repeated workloads.
-7. [ ] **Asset installation.** Audit required icon sizes and build-only inputs;
-   evaluate smaller installation profiles without losing runtime artwork.
-8. [ ] **Shared C++ utilities.** Measure binary size and compile time before
-   extracting filesystem, cache and image helpers into narrow C modules.
-   Keep Cocoa integration in Objective-C and GPU rendering native.
+3. [x] **Cache filename validation.** `iconcache.hpp` checks the fixed UUID
+   length, dashes and uppercase hex directly; `<regex>` is no longer included.
+4. [x] **Icon workers.** Workers start one per queued job up to four, so an empty
+   or single-job batch stays serial. The pool never exceeds four.
+5. [x] **Asset installation.** Runtime artwork totals 54 MiB. Installation removes
+   `assets/sources` (4.2 MiB) and the asset build scripts, which stay in the
+   checkout. All runtime icon sizes are retained.
 
 ## KDE THEMES
 
