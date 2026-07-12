@@ -2,6 +2,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include "../dock/app-menu.hpp"
+#include "dock-options.hpp"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -252,42 +253,54 @@ NSArray<NSDictionary *> *applications(){
     NSDictionary *item=nil;for(NSDictionary *candidate in _items)if([candidate[@"id"] isEqual:identity]){item=candidate;break;}
     if(!item || [item[@"role"] isEqual:@"spacer"])return nil;
     NSMenu *menu=[[NSMenu alloc] initWithTitle:item[@"label"] ?: @""];menu.autoenablesItems=NO;
-    auto add=[&](NSString *title,NSString *action,id window=nil,NSNumber *pid=nil){
+    NSURL *app=[NSURL URLWithString:item[@"url"] ?: @""];if(!app.isFileURL)app=nil;
+    NSString *bundle=item[@"bundleIdentifier"];bool running=[item[@"running"] boolValue];
+    auto add=[&](NSMenu *into,NSString *title,NSString *action,bool on=false,NSURL *document=nil){
         NSMenuItem *entry=[[NSMenuItem alloc] initWithTitle:title action:@selector(contextAction:) keyEquivalent:@""];
-        entry.target=self;NSMutableDictionary *payload=[@{@"id":identity,@"action":action} mutableCopy];
-        if(window)payload[@"window"]=window;if(pid)payload[@"pid"]=pid;entry.representedObject=payload;
-        [menu addItem:entry];
+        entry.target=self;entry.state=on?NSControlStateValueOn:NSControlStateValueOff;
+        entry.representedObject=document?@{@"id":identity,@"action":action,@"document":document}:@{@"id":identity,@"action":action};
+        [into addItem:entry];return entry;
     };
+    auto separate=[](NSMenu *into){if(into.numberOfItems && !into.itemArray.lastObject.isSeparatorItem)[into addItem:NSMenuItem.separatorItem];};
+    // The app's own Dock menu (its windows and custom items), asked on its Dock client port.
     for(NSNumber *pid in item[@"pids"]){
-        // The app's own Dock menu (its windows and custom items), asked on its Dock client port.
         mach_port_t port=appMenu::registry().port(pid.intValue);
-        NSArray *own=port?appMenu::copy(port,300):nil;
-        if(own.count){[self addAppItems:own to:menu pid:pid];continue;}
-        AXUIElementRef app=AXUIElementCreateApplication(pid.intValue);AXUIElementSetMessagingTimeout(app,.15);
-        CFTypeRef windows=nullptr;
-        if(AXUIElementCopyAttributeValue(app,kAXWindowsAttribute,&windows)==kAXErrorSuccess && windows && CFGetTypeID(windows)==CFArrayGetTypeID()){
-            for(id object in (__bridge NSArray *)windows){
-                if(menu.numberOfItems>=40)break;
-                CFTypeRef title=nullptr;
-                AXUIElementCopyAttributeValue((__bridge AXUIElementRef)object,kAXTitleAttribute,&title);
-                if(title && CFGetTypeID(title)==CFStringGetTypeID() && CFStringGetLength((CFStringRef)title))add((__bridge NSString *)title,@"window",object,pid);
-                if(title)CFRelease(title);
-            }
-        }
-        if(windows)CFRelease(windows);CFRelease(app);
+        if(NSArray *own=port?appMenu::copy(port,300):nil)[self addAppItems:own to:menu pid:pid];
     }
-    if(menu.numberOfItems)[menu addItem:NSMenuItem.separatorItem];
-    add(@"Open",@"open");
-    if([NSURL URLWithString:item[@"url"] ?: @""].isFileURL)add(@"Show in Finder",@"reveal");
-    if([item[@"running"] boolValue]){
-        [menu addItem:NSMenuItem.separatorItem];
-        add([item[@"hidden"] boolValue]?@"Show":@"Hide",[item[@"hidden"] boolValue]?@"show":@"hide");
-        if(![item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])add(@"Quit",@"quit");
+    if(!running)for(NSMenuItem *entry in dockOptions::pluginItems(app))[menu addItem:entry];
+    NSArray<NSURL *> *recents=dockOptions::recentDocuments(bundle,10);
+    if(recents.count)separate(menu);
+    for(NSURL *document in recents){
+        NSMenuItem *entry=add(menu,[NSFileManager.defaultManager displayNameAtPath:document.path],@"recent",false,document);
+        NSImage *icon=[[NSWorkspace.sharedWorkspace iconForFile:document.path] copy];icon.size=NSMakeSize(16,16);entry.image=icon;
     }
+    // Options, as the Dock offers them; kept apps are the panel's own tasks.
+    NSMenu *options=[[NSMenu alloc] initWithTitle:@"Options"];options.autoenablesItems=NO;
+    if(app){
+        add(options,@"Keep in Panel",@"keep",[item[@"persistent"] boolValue]);
+        add(options,@"Open at Login",@"login",dockOptions::opensAtLogin(app));
+        add(options,@"Show in Finder",@"reveal");
+    }
+    if(bundle.length){
+        separate(options);
+        [options addItemWithTitle:@"Assign To" action:nil keyEquivalent:@""].enabled=NO;
+        NSString *bound=dockOptions::binding(bundle),*here=dockOptions::currentSpace();
+        add(options,@"All Desktops",@"all",[bound isEqual:@"AllSpaces"]).indentationLevel=1;
+        add(options,@"This Desktop",@"this",bound && [bound isEqual:here]).indentationLevel=1;
+        add(options,@"None",@"none",!bound).indentationLevel=1;
+    }
+    if(options.numberOfItems){separate(menu);[menu addItemWithTitle:@"Options" action:nil keyEquivalent:@""].submenu=options;}
+    separate(menu);
+    if(running){
+        add(menu,@"Show All Windows",@"windows");
+        add(menu,[item[@"hidden"] boolValue]?@"Show":@"Hide",[item[@"hidden"] boolValue]?@"show":@"hide");
+        if(![bundle isEqual:@"com.apple.finder"])add(menu,@"Quit",@"quit");
+    }else add(menu,@"Open",@"open");
     return menu;
 }
-// CopyAppMenu items: name, command and tag to send back, mark 2 when checked, enabled 0 when
-// disabled, separator 1, sub for a submenu.
+// CopyAppMenu items: name, command (1 a window, 2 an app item) and tag to send back; mark 2 a
+// check, 3 a diamond; system-icon an IconServices type; enabled 0 when disabled; separator 1;
+// sub for a submenu.
 - (void)addAppItems:(NSArray *)items to:(NSMenu *)menu pid:(NSNumber *)pid {
     for(NSDictionary *item in items){
         if(![item isKindOfClass:NSDictionary.class])continue;
@@ -302,7 +315,13 @@ NSArray<NSDictionary *> *applications(){
             entry.representedObject=@{@"pid":pid,@"command":item[@"command"],@"tag":[item[@"tag"] isKindOfClass:NSNumber.class]?item[@"tag"]:@0};
         }
         entry.enabled=!item[@"enabled"] || [item[@"enabled"] boolValue];
-        if([item[@"mark"] intValue]==2)entry.state=NSControlStateValueOn;
+        int mark=[item[@"mark"] intValue];
+        if(mark==2)entry.state=NSControlStateValueOn;
+        else if(mark==3){entry.state=NSControlStateValueMixed;entry.mixedStateImage=[NSImage imageWithSystemSymbolName:@"diamond.fill" accessibilityDescription:nil];}
+        if([item[@"system-icon"] isKindOfClass:NSNumber.class]){
+            NSImage *icon=[[NSWorkspace.sharedWorkspace iconForFileType:NSFileTypeForHFSTypeCode([item[@"system-icon"] unsignedIntValue])] copy];
+            icon.size=NSMakeSize(16,16);entry.image=icon;
+        }
         [menu addItem:entry];
     }
 }
@@ -315,6 +334,16 @@ NSArray<NSDictionary *> *applications(){
     for(NSDictionary *candidate in _items)if([candidate[@"id"] isEqual:payload[@"id"]]){item=candidate;break;}
     if(!item)return;
     NSString *action=payload[@"action"];
+    NSURL *app=[NSURL URLWithString:item[@"url"] ?: @""];if(!app.isFileURL)app=nil;
+    NSString *bundle=item[@"bundleIdentifier"];
+    if([action isEqual:@"recent"] && app){
+        [NSWorkspace.sharedWorkspace openURLs:@[payload[@"document"]] withApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];return;
+    }
+    if([action isEqual:@"keep"]){dockOptions::setKept(app,bundle,item[@"label"],sender.state!=NSControlStateValueOn);return;}
+    if([action isEqual:@"login"]){dockOptions::setOpensAtLogin(app,sender.state!=NSControlStateValueOn);return;}
+    if([action isEqual:@"all"]){dockOptions::setBinding(bundle,@"AllSpaces");return;}
+    if([action isEqual:@"this"]){if(NSString *here=dockOptions::currentSpace())dockOptions::setBinding(bundle,here);return;}
+    if([action isEqual:@"none"]){dockOptions::setBinding(bundle,nil);return;}
     if([action isEqual:@"open"] || [action isEqual:@"reveal"]){
         [self performAction:[action isEqual:@"reveal"]?MAK4DockActionReveal:MAK4DockActionOpen item:item[@"id"] completion:^(NSError *error){if(error)fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);}];return;
     }
@@ -322,13 +351,10 @@ NSArray<NSDictionary *> *applications(){
         NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
         if(!app || app.terminated)continue;
         if(item[@"url"] && ![panelDock::normalizedURL(app.bundleURL.absoluteString) isEqual:panelDock::normalizedURL(item[@"url"])])continue;
+        if([action isEqual:@"windows"]){dockOptions::showAllWindows(app);return;}
         if([action isEqual:@"hide"])[app hide];
         else if([action isEqual:@"show"]){[app unhide];[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];}
         else if([action isEqual:@"quit"] && ![app.bundleIdentifier isEqual:@"com.apple.finder"])[app terminate];
-        else if([action isEqual:@"window"] && [pid isEqual:payload[@"pid"]]){
-            AXUIElementRef window=(__bridge AXUIElementRef)payload[@"window"];
-            if(window){AXUIElementSetAttributeValue(window,kAXMinimizedAttribute,kCFBooleanFalse);AXUIElementPerformAction(window,kAXRaiseAction);[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];}
-        }
     }
 }
 - (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *))completion {

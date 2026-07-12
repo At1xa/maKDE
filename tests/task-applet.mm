@@ -141,10 +141,12 @@ int main(int argc,char **argv){@autoreleasepool{try{
  actions.fixture=view.items;[actions refresh];
  NSMenu *(^context)(void)=[secondButton valueForKey:@"contextMenu"];
  NSMenu *menu=context?context():nil;
- check::that(menu.numberOfItems==2 && [[menu itemAtIndex:0].title isEqual:@"Open"] && [[menu itemAtIndex:1].title isEqual:@"Show in Finder"],"Task context menu is wired to the exact application with real actions");
- [menu performActionForItemAtIndex:1];
+ NSMenu *options=[menu itemWithTitle:@"Options"].submenu;NSInteger reveal=[options indexOfItemWithTitle:@"Show in Finder"];
+ check::that(options && reveal>=0 && [options itemWithTitle:@"Keep in Panel"] && [options itemWithTitle:@"Open at Login"] &&
+     [menu.itemArray.lastObject.title isEqual:@"Open"] && ![menu itemWithTitle:@"Quit"],"A task that is not running offers the Dock's options and Open");
+ [options performActionForItemAtIndex:reveal];
  check::that(actions.lastAction==MAK4DockActionReveal && [actions.lastTarget isEqual:second[@"id"]],"Context reveal dispatches through the exact task model identity");
- actions.fixture=@[first];[actions refresh];actions.lastTarget=nil;[menu performActionForItemAtIndex:0];
+ actions.fixture=@[first];[actions refresh];actions.lastTarget=nil;[menu performActionForItemAtIndex:menu.numberOfItems-1];
  check::that(!actions.lastTarget && !context(),"Stale context menus cannot act on a removed target");
  actions.fixture=view.items;[actions refresh];
  check::that([firstButton.accessibilityLabel isEqual:first[@"label"]] && firstButton.isAccessibilitySelected,"Task buttons expose native accessibility labels and selection");

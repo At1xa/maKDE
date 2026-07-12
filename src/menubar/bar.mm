@@ -2,7 +2,6 @@
 // Native bar reservation and status windows are intentionally separate milestones.
 #include "remote-surface.hpp"
 #include "popup-anchor.hpp"
-#include "../dock/app-menu.hpp"
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
@@ -941,10 +940,8 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 observe(NSApplicationDidChangeScreenParametersNotification,^(NSNotification *){retireNativeTitles(true);});
                 id spaces=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){if(installed && integrated){retireNativeTitles(true);visibility(NSApp.active);}}];
                 [appearanceObservers addObject:spaces];++observing;
-                // The panel host asks the app for its Dock menu on this app's own Dock client port.
-                appMenu::announce();
                 id request=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-request" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
-                    if(installed && integrated){publishedMenus=nil;publishMenus();appMenu::announce();if(NSApp.active)visibility(true);}
+                    if(installed && integrated){publishedMenus=nil;publishMenus();if(NSApp.active)visibility(true);}
                 }];
                 [appearanceObservers addObject:request];++observing;
                 id frontsObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.fronts" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){

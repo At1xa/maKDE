@@ -1,20 +1,17 @@
 // App Dock menus without the Dock (research/DOCK_COMPATIBILITY.md, App Dock menus).
-// Inside an app, the Global Menu runtime hands the app's Dock client callback port to
-// the panel host; the host sends CopyAppMenu and DoMenuCommandWithDisplay to it itself.
+// The panel host takes a send right to each app's Dock client callback port through the
+// app's task port and sends CopyAppMenu and DoMenuCommandWithDisplay to it itself.
 #pragma once
 #import <Foundation/Foundation.h>
-#include <bsm/libbsm.h>
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <ptrauth.h>
-#include <servers/bootstrap.h>
+#include <mach/mach_vm.h>
 #include <map>
 
-namespace { namespace appMenu {
-constexpr char service[]="org.mak4.panel.dock-clients";
-constexpr mach_msg_id_t announceMessage=0x6d6b3464; // 'mk4d'
+// Not anonymous: the host and its Dock item model share one registry.
+namespace appMenu {
 constexpr mach_msg_id_t copyAppMenu=0x17aed,doMenuCommand=0x17af6;
-struct Announce {mach_msg_header_t header;mach_msg_body_t body;mach_msg_port_descriptor_t port;};
 #pragma pack(push,4)
 struct MenuCommand {mach_msg_header_t header;NDR_record_t ndr;uint32_t command;uint64_t tag;uint32_t unused[2];int32_t display;};
 #pragma pack(pop)
@@ -41,68 +38,31 @@ inline const mach_port_t *clientPortSlot(){
     }
     return nullptr;
 }
-// The app's own Dock client port, a receive right in this process; null before AppKit registers.
-inline mach_port_t clientPort(){
-    const mach_port_t *slot=clientPortSlot();mach_port_type_t type=0;
-    if(!slot || !MACH_PORT_VALID(*slot) || mach_port_type(mach_task_self(),*slot,&type) || !(type&MACH_PORT_TYPE_RECEIVE))return MACH_PORT_NULL;
-    return *slot;
+// A send right to pid's Dock client port: the slot sits at the same shared-cache address in
+// every process, and the name it holds must be a receive right there. Null without one
+// (no task port, or an app that never registered with the Dock).
+inline mach_port_t takePort(pid_t pid){
+    const mach_port_t *slot=clientPortSlot();mach_port_t task=MACH_PORT_NULL,send=MACH_PORT_NULL;
+    if(!slot || task_for_pid(mach_task_self(),pid,&task)!=KERN_SUCCESS)return MACH_PORT_NULL;
+    mach_port_t name=MACH_PORT_NULL;mach_vm_size_t read=0;mach_port_type_t type=0;mach_msg_type_name_t acquired=0;
+    if(mach_vm_read_overwrite(task,(mach_vm_address_t)slot,sizeof name,(mach_vm_address_t)&name,&read)==KERN_SUCCESS && read==sizeof name &&
+       MACH_PORT_VALID(name) && mach_port_type(task,name,&type)==KERN_SUCCESS && (type&MACH_PORT_TYPE_RECEIVE))
+        mach_port_extract_right(task,name,MACH_MSG_TYPE_MAKE_SEND,&send,&acquired);
+    mach_port_deallocate(mach_task_self(),task);
+    return send;
 }
-// In the app: give the panel host a send right to the client port. False when either is missing
-// (no host, or a sandbox that cannot look the service up).
-inline bool announce(){
-    mach_port_t port=clientPort(),host=MACH_PORT_NULL;
-    if(!port || bootstrap_look_up(bootstrap_port,service,&host)!=KERN_SUCCESS)return false;
-    Announce message{};
-    message.header.msgh_bits=MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,0)|MACH_MSGH_BITS_COMPLEX;
-    message.header.msgh_size=sizeof message;message.header.msgh_remote_port=host;message.header.msgh_id=announceMessage;
-    message.body.msgh_descriptor_count=1;
-    message.port.name=port;message.port.disposition=MACH_MSG_TYPE_MAKE_SEND;message.port.type=MACH_MSG_PORT_DESCRIPTOR;
-    kern_return_t result=mach_msg(&message.header,MACH_SEND_MSG|MACH_SEND_TIMEOUT,sizeof message,0,MACH_PORT_NULL,100,MACH_PORT_NULL);
-    mach_port_deallocate(mach_task_self(),host);
-    return result==KERN_SUCCESS;
-}
-
-// In the panel host: each app's client port by the audited sender pid.
+// In the panel host: each app's client port by pid, taken on first use.
 class Registry {
-    mach_port_t receive=MACH_PORT_NULL;
-    dispatch_source_t source=nil;
     std::map<pid_t,mach_port_t> ports;
     void drop(pid_t pid){auto found=ports.find(pid);if(found==ports.end())return;mach_port_deallocate(mach_task_self(),found->second);ports.erase(found);}
-    void receiveOne(){
-        union {Announce message;uint8_t bytes[sizeof(Announce)+sizeof(mach_msg_audit_trailer_t)+64];} buffer{};
-        mach_msg_option_t options=MACH_RCV_MSG|MACH_RCV_TIMEOUT|MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0)|MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT);
-        if(mach_msg(&buffer.message.header,options,0,sizeof buffer,receive,0,MACH_PORT_NULL)!=KERN_SUCCESS)return;
-        Announce &message=buffer.message;
-        bool valid=message.header.msgh_id==announceMessage && message.header.msgh_size==sizeof(Announce) &&
-            (message.header.msgh_bits&MACH_MSGH_BITS_COMPLEX) && message.body.msgh_descriptor_count==1 &&
-            message.port.type==MACH_MSG_PORT_DESCRIPTOR && message.port.disposition==MACH_MSG_TYPE_PORT_SEND && MACH_PORT_VALID(message.port.name);
-        if(!valid){mach_msg_destroy(&message.header);return;}
-        auto trailer=(const mach_msg_audit_trailer_t *)((const uint8_t *)&message+round_msg(message.header.msgh_size));
-        pid_t pid=audit_token_to_pid(trailer->msgh_audit);
-        drop(pid);ports[pid]=message.port.name;
-    }
 public:
-    bool start(){
-        if(receive)return true;
-        if(mach_port_allocate(mach_task_self(),MACH_PORT_RIGHT_RECEIVE,&receive))return false;
-        mach_port_insert_right(mach_task_self(),receive,receive,MACH_MSG_TYPE_MAKE_SEND);
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-        // The unprivileged way to publish a name of our own in the user's session.
-        bool registered=bootstrap_register(bootstrap_port,(char *)service,receive)==KERN_SUCCESS;
-#pragma clang diagnostic pop
-        if(!registered){mach_port_mod_refs(mach_task_self(),receive,MACH_PORT_RIGHT_RECEIVE,-1);mach_port_deallocate(mach_task_self(),receive);receive=MACH_PORT_NULL;return false;}
-        source=dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,receive,0,dispatch_get_main_queue());
-        dispatch_source_set_event_handler(source,^{receiveOne();});
-        dispatch_resume(source);
-        return true;
-    }
-    // A send right to pid's client port, or null; a dead port is forgotten.
+    // A send right to pid's client port, or null; a dead port is taken again.
     mach_port_t port(pid_t pid){
-        auto found=ports.find(pid);if(found==ports.end())return MACH_PORT_NULL;
-        mach_port_type_t type=0;
-        if(mach_port_type(mach_task_self(),found->second,&type) || (type&MACH_PORT_TYPE_DEAD_NAME)){drop(pid);return MACH_PORT_NULL;}
-        return found->second;
+        auto found=ports.find(pid);mach_port_type_t type=0;
+        if(found!=ports.end() && (mach_port_type(mach_task_self(),found->second,&type) || (type&MACH_PORT_TYPE_DEAD_NAME)))drop(pid);
+        found=ports.find(pid);if(found!=ports.end())return found->second;
+        mach_port_t taken=takePort(pid);if(taken)ports[pid]=taken;
+        return taken;
     }
     size_t count() const {return ports.size();}
 
@@ -146,4 +106,4 @@ inline bool perform(mach_port_t port,uint32_t command,uint64_t tag){
     message.command=command;message.tag=tag;
     return mach_msg(&message.header,MACH_SEND_MSG|MACH_SEND_TIMEOUT,sizeof message,0,MACH_PORT_NULL,200,MACH_PORT_NULL)==KERN_SUCCESS;
 }
-}}
+}

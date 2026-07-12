@@ -14,6 +14,21 @@ inactive while hosted and restored with the original parent and frame on off.
 The legacy hosting path for unported custom status views retains their native tree;
 it is not claimed as a renderer replacement.
 
+## New owners
+
+WindowServer registers status items itself (`SystemStatusBarRegisterWindow`,
+SkyLight `_SLSTransactionSystemStatusBarRegister*`) and posts connection
+notification 0x335, without data, when an item registers or leaves; an
+ordinary window does not post it (own status-item and window fixtures with
+native outputs retired). The panel host registers for 0x335
+(`src/menubar/native-status-items.hpp`), coalesces each burst into one
+main-queue turn and compares the owners of layer-25 windows with
+`status.pids`. An owner not yet hosted gets the same `menubar-status on --pid`
+command `mak4 panel on` runs, with its output in `status.log` and the pid added
+to `status.pids` on success, so `panel off` restores it as well. An owner started
+with `MAK4_PANEL_CHANNEL` in its environment is a disposable owner (tests) and is
+left alone.
+
 ## KDE geometry
 
 Source: Plasma systemtray package/contents/ui/main.qml tasksGrid, items/AbstractItem.qml

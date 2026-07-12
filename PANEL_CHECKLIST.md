@@ -47,7 +47,9 @@ Contracts and implementation boundaries:
    `make test-panel-fade` checks it live.
 2. [ ] Replace status registration, ordering, assignment, replication and wake/
    recreation handling. Preserve item APIs, settings, custom views, actions,
-   drag/hold semantics, accessibility and owner restart behaviour.
+   drag/hold semantics, accessibility and owner restart behaviour. Owners that
+   register after `panel on`, including restarted ones, are hosted from
+   WindowServer's 0x335 status-bar notification ([tray](research/TRAY.md#new-owners)).
 3. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
 4. [x] Isolate native styling/suppression commands from the replacement path.

@@ -441,6 +441,7 @@ bool present(MAK4_STATUS_ENTRY *entry,NSMenu *popped=nil){
     bool topPanel=NSMidY(bar)>=NSMidY(screen);
     NSPoint anchor=popupAnchor::menuLocation(menu,NSMinX(rect),topPanel?NSMinY(bar):NSMaxY(bar),topPanel);
     if(panelMode && !std::isnan(entry->popupEdge))anchor=popupAnchor::menuLocation(menu,NSMinX(rect),entry->popupEdge,topPanel);
+    traceStatusEvent([NSString stringWithFormat:@"present/%@/edge%g/pad%g/at%g/h%g/popped%d",entry->item.autosaveName,entry->popupEdge,popupAnchor::menuTopPadding(menu),anchor.y,menu.size.height,popped!=nil]);
     ++presents;++tracking.depth;tracking.popups.push_back({entry,menu});
     entry->open=YES;setActive(entry,YES);
     bool hooked=tracking.depth==1 && panelMode && nativeMenuEvents::install(trayPassive,trayPassive,nullptr,nullptr,trayDown);
