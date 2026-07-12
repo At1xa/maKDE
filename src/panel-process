@@ -8,8 +8,12 @@ local ok, result = pcall(function()
 		process.spawn(path, arg[3], argv)
 		return true
 	end
+	if command == 'legacy' and path and #arg == 2 then
+		process.legacy(path)
+		return true
+	end
 	assert(path and (command == 'alive' or command == 'stop') and #arg == 2,
-		'usage: panel-process alive|stop FILE; panel-process spawn FILE LOG COMMAND [ARG...]')
+		'usage: panel-process alive|stop FILE; panel-process spawn FILE LOG COMMAND [ARG...]; panel-process legacy ROOT')
 	if command == 'alive' then return process.alive(path) end
 	process.stop(path)
 	return true

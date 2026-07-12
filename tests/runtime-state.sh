@@ -26,7 +26,7 @@ echo 'PASS: dead, malformed and unrelated-process state removed; empty/error/non
 
 (
   PANEL_STATE="$tmp/panel-identity"; mkdir "$PANEL_STATE"
-  printf '%s %s\n' "$$" "$(ps -o lstart= -p "$$" | xargs)" >"$PANEL_STATE/host.pid"
+  printf '%s %s\n' "$$" "$(LC_ALL=C ps -o lstart= -p "$$" | xargs)" >"$PANEL_STATE/host.pid"
   panel_alive host
   printf '%s wrong start time\n' "$$" >"$PANEL_STATE/host.pid"
   if panel_alive host; then exit 1; fi
@@ -42,7 +42,7 @@ echo 'PASS: panel identity accepts padded start times and rejects reused or abse
   panel_test_pid=$!
   trap 'kill -KILL "$panel_test_pid" 2>/dev/null || true; wait "$panel_test_pid" 2>/dev/null || true' EXIT
   sleep 0.1
-  printf '%s %s\n' "$panel_test_pid" "$(ps -o lstart= -p "$panel_test_pid" | xargs)" >"$PANEL_STATE/host.pid"
+  printf '%s %s\n' "$panel_test_pid" "$(LC_ALL=C ps -o lstart= -p "$panel_test_pid" | xargs)" >"$PANEL_STATE/host.pid"
   panel_stop host
   [[ ! -e "$PANEL_STATE/host.pid" ]]
   if kill -0 "$panel_test_pid" 2>/dev/null; then exit 1; fi
@@ -135,7 +135,7 @@ SH
   build() { :; }
   panel_stop() { :; }
   panel_stop_legacy_previews() { :; }
-  panel_status_owners() { :; }
+  panel_status() { :; }
   panel_spawn() { :; }
   dock_run() { :; }
   windowserver() { printf '%s\n' "$*" >>"$trace"; }

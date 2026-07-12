@@ -127,22 +127,16 @@ panel_stop() { # NAME
 }
 # Retire task-only strips left by the previous public preview command, too.
 panel_stop_legacy_previews() {
-  local pid command
-  while read -r pid command; do
-    case $command in
-      "$ROOT/build/panel-items preview $ROOT"|"$ROOT/build/panel-items preview $ROOT "*)
-        kill -TERM "$pid" 2>/dev/null || true ;;
-    esac
-  done < <(ps -U "$UID" -o pid=,command=)
+  luajit "$ROOT/src/panel-process" legacy "$ROOT"
 }
-# Processes that own native status-item windows (layer 25), any Space: Control
-# Centre, third-party items, input/Spotlight agents; exclude our host and the server.
-panel_status_owners() {
-  "$ROOT/build/top-windows" --all | awk '$1==25 {for(i=1;i<=NF;i++) if($i ~ /^pid=/){sub("pid=","",$i); print $i}}' | sort -u |
-    while read -r pid; do
-      case $(ps -o comm= -p "$pid") in */panel-items|*WindowServer*|'') continue ;; esac
-      echo "$pid"
-    done
+# Status owners (layer-25 windows, any Space; not our host or the server), all at once:
+# apply hosts each current owner's views and records it, restore returns recorded owners'.
+panel_status() { # apply|restore LOG STATUS-COMMAND...
+  local verb=$1 log=$2; shift 2
+  case $verb in
+    apply) luajit "$ROOT/src/status-owners" apply "$ROOT/build/top-windows" "$PANEL_STATE/status.pids" "$log" "$@" ;;
+    restore) luajit "$ROOT/src/status-owners" restore "$PANEL_STATE/status.pids" "$log" "$@" ;;
+  esac
 }
 panel() { # on|off|status
   local panel_config; panel_config=$(panel_config)
@@ -173,12 +167,7 @@ panel() { # on|off|status
       # Return owned views to their native parents before replacing the icon
       # runtime, so off restoration never races a detached hosted component.
       if [[ -f $PANEL_STATE/status.pids ]]; then
-        local previous_owner
-        for previous_owner in $(sort -u "$PANEL_STATE/status.pids"); do
-          if kill -0 "$previous_owner" 2>/dev/null; then
-            "${status_items[@]}" off --pid "$previous_owner" >>"$PANEL_STATE/status.log" 2>&1 || die 'status view restoration failed before reload'
-          fi
-        done
+        panel_status restore "$PANEL_STATE/status.log" "${status_items[@]}" || die 'status view restoration failed before reload'
         : > "$PANEL_STATE/status.pids"
       fi
       # The independent steps run together, so the panel step takes as long as the slowest:
@@ -209,12 +198,8 @@ panel() { # on|off|status
       (
         local tray_start; tray_start=$(part_start)
         [[ -n ${MAK4_ICONS_APPLIED:-} ]] || menubar_icons on "${MENUBAR_ICONS[@]}" >/dev/null || exit 2
-        local owner jobs=()
-        for owner in $(panel_status_owners); do
-          ( if "${status_items[@]}" on --pid "$owner" >>"$PANEL_STATE/status.log" 2>&1; then echo "$owner" >>"$PANEL_STATE/status.pids"
-            else echo "ERROR: status items of pid $owner could not update (see $PANEL_STATE/status.log)" >&2; exit 1; fi ) & jobs+=($!)
-        done
-        local failed=0 job; for job in ${jobs[@]+"${jobs[@]}"}; do wait "$job" || failed=1; done
+        local failed=0
+        panel_status apply "$PANEL_STATE/status.log" "${status_items[@]}" || failed=1
         part_time system-tray "$tray_start"
         exit $failed
       ) & local tray_job=$!
@@ -234,7 +219,7 @@ panel() { # on|off|status
       if ! wait "$tray_job"; then panel off || true; die 'panel update incomplete; replacement retired'; fi
       echo "PASS: KDE panel on${PANEL_EXCLUDE:+ (excluded from injection: $PANEL_EXCLUDE)}." ;;
     off)
-      local pid result=0 menu_stop host_stop
+      local result=0 menu_stop host_stop
       # Stop producers before restoring owners, so a watcher cannot re-enable them. Both stop at once.
       panel_stop menus & menu_stop=$!
       panel_stop host & host_stop=$!
@@ -244,11 +229,7 @@ panel() { # on|off|status
       panel_stop_legacy_previews
       # Then every native owner is restored at the same time: status owners, app menus, height.
       local jobs=() job
-      if [[ -f $PANEL_STATE/status.pids ]]; then
-        for pid in $(sort -u "$PANEL_STATE/status.pids"); do
-          if kill -0 "$pid" 2>/dev/null; then "${status_items[@]}" off --pid "$pid" >/dev/null 2>&1 & jobs+=($!); fi
-        done
-      fi
+      panel_status restore /dev/null "${status_items[@]}" & jobs+=($!)
       # The apps get their own menu titles back first: the height restore then tells them
       # (notification 127) to lay their bars out at Apple's height, which an app whose
       # titles are still retired ignores, keeping the panel's. Native outputs come back

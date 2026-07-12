@@ -13,6 +13,8 @@ void _exit(int);
 typedef void (*panel_signal)(int);
 panel_signal signal(int, panel_signal);
 int open(const char *, int, ...);
+int execv(const char *, char *const *);
+int dup2(int, int);
 ]]
 local path = os.tmpname()
 local child
@@ -93,6 +95,33 @@ local function test()
 	assert(not pcall(process.spawn, path, log, {'/nonexistent/mak4-fixture'}))
 	print('PASS: early exit, invalid acknowledgement, timeout and exec failures leave no child or PID record')
 	os.remove(log)
+	local root = '/nonexistent/mak4 legacy'
+	local function sleeper(third)
+		local pid = ffi.C.fork()
+		assert(pid >= 0)
+		if pid == 0 then
+			local null = ffi.C.open('/dev/null', 2)
+			ffi.C.dup2(null, 0); ffi.C.dup2(null, 1)
+			local argv = ffi.new('char *[4]', {ffi.cast('char *', root .. '/build/panel-items'),
+				ffi.cast('char *', 'preview'), ffi.cast('char *', third)})
+			ffi.C.execv(fixture, argv)
+			ffi.C._exit(127)
+		end
+		for _ = 1, 100 do
+			local argv = process.argv(pid)
+			if argv and argv[1] == root .. '/build/panel-items' then break end
+			ffi.C.usleep(10000)
+		end
+		return pid
+	end
+	local legacy, other = sleeper(root), sleeper(root .. '-other')
+	local found = process.legacy(root)
+	assert(#found == 1 and found[1] == legacy)
+	local status = ffi.new('int[1]')
+	assert(ffi.C.waitpid(legacy, status, 0) == legacy and status[0] == 15)
+	assert(ffi.C.kill(other, 0) == 0)
+	ffi.C.kill(other, 9); ffi.C.waitpid(other, nil, 0)
+	print('PASS: legacy preview stop matches executable, verb and root exactly')
 end
 local ok, err = pcall(test)
 if child and child > 0 then ffi.C.kill(child, 9); ffi.C.waitpid(child, nil, 0) end

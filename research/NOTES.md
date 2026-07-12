@@ -17,7 +17,7 @@ would otherwise be coalesced with an older image's state. Runtime records
 include process birth time. scripts/install.sh installs binaries from the explicit
 production manifest and runtime assets by replacement.
 
-`src/panel-process` exposes `alive FILE`, `stop FILE` and
+`src/panel-process` exposes `alive FILE`, `stop FILE`, `legacy ROOT` and
 `spawn FILE LOG COMMAND [ARG...]`. Its LuaJIT module uses posix_spawn and
 libproc/libc without a shell or a subprocess per shutdown poll. A startup pipe
 passes descriptor 3 to the child; the host and menu watcher acknowledge from
@@ -28,7 +28,18 @@ Other descriptors are excluded from inheritance. `panel-session` creates a
 separate session and ignores terminal hangup before executing the service.
 Records retain the reporting tool's PID/start-time format. Inspection failures
 retain records and prevent signalling; TERM precedes KILL, with identity
-rechecked before either signal.
+rechecked before either signal. `legacy` sends TERM to the user's processes
+whose `KERN_PROCARGS2` argv is `ROOT/build/panel-items preview ROOT`.
+
+`src/status-owners` lists the processes that own native status-item windows at
+layer 25. It runs `build/top-windows --all` through posix_spawn with no shell,
+drops duplicate PIDs, resolves each executable path with `proc_pidpath`, and
+excludes the panel host and WindowServer before printing the remaining PIDs.
+Missing paths mean the process exited. `apply TOOL RECORD LOG COMMAND...` runs
+`COMMAND on --pid PID` for every listed owner at once, appends output to LOG and
+the succeeding PIDs to RECORD, and reports each failure. `restore RECORD LOG
+COMMAND...` runs `COMMAND off --pid PID` at once for each unique recorded PID
+that still runs. Either exits nonzero if any owner fails.
 
 ## Panel
 

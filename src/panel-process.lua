@@ -30,6 +30,8 @@ struct pollfd { int fd; short events, revents; };
 int poll(struct pollfd *, unsigned int, int);
 struct timespec { long sec, nsec; };
 int clock_gettime(int, struct timespec *);
+int proc_listallpids(void *, int);
+int sysctl(int *, unsigned int, void *, size_t *, void *, size_t);
 ]]
 local M = {}
 local proc = ffi.load('proc')
@@ -141,6 +143,48 @@ function M.spawn(path, log, argv, timeout)
 		error(result, 0)
 	end
 	return result
+end
+-- nil means the process exited or belongs to another user.
+function M.argv(pid)
+	local mib, size = ffi.new('int[3]', {1, 49, pid}), ffi.new('size_t[1]')
+	if ffi.C.sysctl(mib, 3, nil, size, nil, 0) ~= 0 then return nil end
+	local buffer = ffi.new('char[?]', size[0])
+	if ffi.C.sysctl(mib, 3, buffer, size, nil, 0) ~= 0 or size[0] < 4 then return nil end
+	-- KERN_PROCARGS2: argc, the executable path and its NUL padding, then argv.
+	local text = ffi.string(buffer, size[0])
+	local argc = ffi.cast('int *', buffer)[0]
+	local at = text:find('\0', 5, true)
+	if not at then return nil end
+	at = text:find('[^%z]', at) or #text + 1
+	local argv = {}
+	while #argv < argc and at <= #text do
+		local stop = text:find('\0', at, true) or #text + 1
+		argv[#argv + 1] = text:sub(at, stop - 1)
+		at = stop + 1
+	end
+	return argv
+end
+-- Task-only strips from the earlier public preview command: panel-items preview ROOT.
+function M.legacy(root)
+	local count = proc.proc_listallpids(nil, 0)
+	assert(count > 0, 'Cannot list processes')
+	local pids = ffi.new('int[?]', count + 64)
+	count = proc.proc_listallpids(pids, ffi.sizeof(pids))
+	assert(count > 0, 'Cannot list processes')
+	local info, uid, found = ffi.new('struct proc_bsdinfo'), ffi.C.getuid(), {}
+	for i = 0, count - 1 do
+		local pid = pids[i]
+		if pid > 0 and proc.proc_pidinfo(pid, 3, 0, info, ffi.sizeof(info)) == ffi.sizeof(info)
+			and info.ruid == uid then
+			local argv = M.argv(pid)
+			if argv and argv[1] == root .. '/build/panel-items' and argv[2] == 'preview'
+				and argv[3] == root then
+				found[#found + 1] = pid
+				ffi.C.kill(pid, 15)
+			end
+		end
+	end
+	return found
 end
 function M.stop(path)
 	local pid, start = record(path)

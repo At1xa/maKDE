@@ -1,0 +1,30 @@
+#!/usr/bin/env luajit
+local owners = dofile((arg[0]:match('^(.*)/') or '.') .. '/status-owners.lua')
+local usage = 'usage: status-owners TOOL; status-owners apply TOOL RECORD LOG COMMAND...; '
+	.. 'status-owners restore RECORD LOG COMMAND...'
+local function command(from)
+	local argv = {}
+	for i = from, #arg do argv[#argv + 1] = arg[i] end
+	assert(#argv > 0, usage)
+	return argv
+end
+local ok, result = pcall(function()
+	if arg[1] == 'apply' then
+		local tool, record, log = arg[2], arg[3], arg[4]
+		local passed, failed = owners.run(command(5), 'on', owners.list(tool), log)
+		owners.append(record, passed)
+		for _, pid in ipairs(failed) do
+			io.stderr:write('ERROR: status items of pid ', pid, ' could not update (see ', log, ')\n')
+		end
+		return #failed == 0
+	elseif arg[1] == 'restore' then
+		local record, log = arg[2], arg[3]
+		local _, failed = owners.run(command(4), 'off', owners.recorded(record), log)
+		return #failed == 0
+	end
+	assert(#arg == 1, usage)
+	for _, pid in ipairs(owners.list(arg[1])) do io.write(pid, '\n') end
+	return true
+end)
+if not ok then io.stderr:write('status-owners: ', tostring(result), '\n') end
+os.exit(ok and result and 0 or 1)

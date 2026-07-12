@@ -39,6 +39,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <xlocale.h>
 
 #include "util.h"
 
@@ -275,7 +276,7 @@ byexe(const char *exe)
 
 /*
  * mak4 panel_alive: the recorded PID still runs and started at the recorded
- * time (ps -o lstart, spaces collapsed).
+ * time (C-locale ps -o lstart, spaces collapsed), whatever LC_TIME says.
  */
 static pid_t
 bypidfile(const char *file)
@@ -296,8 +297,8 @@ bypidfile(const char *file)
 	    sizeof(info)) == sizeof(info);
 	if (ok) {
 		t = (time_t)info.pbi_start_tvsec;
-		strftime(when, sizeof(when), "%a %b %e %H:%M:%S %Y",
-		    localtime(&t));
+		strftime_l(when, sizeof(when), "%a %b %e %H:%M:%S %Y",
+		    localtime(&t), LC_C_LOCALE);
 		for (w = o = when; *w; w++)
 			if (*w != ' ' || (o > when && o[-1] != ' '))
 				*o++ = *w;

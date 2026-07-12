@@ -630,6 +630,12 @@ test: test-research-tools
 test-panel-process: build/panel-session build/panel-process-fixture
 	luajit tests/panel-process.lua
 
+.PHONY: test-status-owners
+test-status-owners: build/top-windows
+	luajit tests/status-owners.lua
+
+test: test-status-owners
+
 build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
