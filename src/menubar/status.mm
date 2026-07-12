@@ -1157,7 +1157,7 @@ void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown){
 void announceWidth(CGFloat width,bool trayGrid){
     if(width==announcedWidth && trayGrid==announcedTrayGrid)return;
     announcedWidth=width;announcedTrayGrid=trayGrid;
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status" object:[NSString stringWithFormat:@"%d %.2f %d",getpid(),(double)width,trayGrid?1:0] userInfo:nil deliverImmediately:YES];
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:[NSString stringWithFormat:@"%d %.2f %d",getpid(),(double)width,trayGrid?1:0] userInfo:nil deliverImmediately:YES];
 }
 void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     NSMutableArray *surfaces=[NSMutableArray new];
@@ -1342,7 +1342,7 @@ void restore(bool keepPanelCache){
     for(id observer in panelObservers)[NSDistributedNotificationCenter.defaultCenter removeObserver:observer];
     panelObservers=nil;
     if(panelMode && announcedWidth>=0)
-        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status" object:[NSString stringWithFormat:@"%d -1",getpid()] userInfo:nil deliverImmediately:YES];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:[NSString stringWithFormat:@"%d -1",getpid()] userInfo:nil deliverImmediately:YES];
     if(panelMode)remoteSurface::publish(@"tray",remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[]}));
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
@@ -1469,9 +1469,9 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             panelObservers=[NSMutableArray new];
             if(panelMode){
                 NSDistributedNotificationCenter *center=NSDistributedNotificationCenter.defaultCenter;
-                [panelObservers addObject:[center addObserverForName:@"org.mak4.panel.status-layout" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){applyPanelLayout(note.object);}]];
+                [panelObservers addObject:[center addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){applyPanelLayout(note.object);}]];
                 // A (re)started panel host asks every owner for its width again.
-                [panelObservers addObject:[center addObserverForName:@"org.mak4.panel.status-request" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
+                [panelObservers addObject:[center addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-request") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
                     if(installed){announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();}
                 }]];
             }

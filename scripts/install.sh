@@ -46,7 +46,7 @@ fi
 "$sync" into "$destination" "$root/mak4" "$root/PANEL_CHECKLIST.md"
 printf '%s\n' "$root" >"$destination/.source-root"
 printf '%s\n' "$prefix" >"$destination/.installed"
-(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh src/panel-process src/panel-process.lua src/status-owners src/status-owners.lua config/*.json) >"$destination/.build-receipt"
+(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh src/*.lua src/panel-process src/status-owners src/runtime config/*.json) >"$destination/.build-receipt"
 # Quote the installed path for Bash, including prefixes containing spaces.
 printf '#!/bin/bash\nexec %q "$@"\n' "$prefix/libexec/mak4/mak4" >"$destdir$prefix/bin/.mak4.new"
 chmod 755 "$destdir$prefix/bin/.mak4.new"

@@ -1,4 +1,5 @@
-local owners = dofile('src/status-owners.lua')
+package.path = 'src/?.lua;' .. package.path
+local owners = require('status-owners')
 local function check(value, message) if not value then error(message, 2) end end
 local text = table.concat({
 	"25 Control Center pid=1024 'Status' x=0 y=0 w=1 h=1 alpha=1.00 #1",

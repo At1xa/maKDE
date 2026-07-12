@@ -6,7 +6,19 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 export MAK4_ROOT="$ROOT"
 if [[ -f $ROOT/.installed ]]; then export MAK4_BUILT=1; fi
 source "$ROOT/src/cli.sh"      # elevate_run, elevate
-source "$ROOT/src/inject.sh"   # dock_load, dock_run (Dock and Finder)
+# Dock, Finder and status-icon runtimes (src/runtime.lua).
+DOCK_CALL="$ROOT/build/dock-call"
+DOCK_STATE="${TMPDIR:-/tmp}/mak4"
+runtime() { luajit "$ROOT/src/runtime" "$ROOT" "$DOCK_STATE" "$@"; }
+tidy_state() { runtime tidy; }
+dock_load() { runtime load "$@"; } # NAME...; MAK4_RELAUNCH=1|wait|force relaunches the app
+dock_run() { runtime run "$@"; }   # NAME LOAD ARG...
+app_pid() { runtime pid "$1"; }
+launched_pid() { runtime launched "$1"; }
+runtime_app() { runtime app "$1"; }
+# make TARGET... unless "mak4 on/off/status" already built everything (MAK4_BUILT):
+# parallel features must not rebuild, or hash, a dylib another job is writing.
+build() { [[ -n ${MAK4_BUILT:-} ]] || make -s -C "$ROOT" "$@" >&2; }
 
 usage() {
   cat <<'HELP'
@@ -314,7 +326,7 @@ menubar_icons() { # verb [ICON...]
     [[ ${#icons[@]} -gt 0 ]] || continue
     app=$(runtime_app "$name")
     # TextInputMenuAgent runs only while the input menu is in the menu bar.
-    if ! pgrep -u "$UID" -x "$app" >/dev/null; then
+    if ! app_pid "$app" >/dev/null 2>&1; then
       echo "$app is not running: no ${icons[*]} in the menu bar."; continue
     fi
     case $cmd in

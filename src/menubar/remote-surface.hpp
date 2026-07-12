@@ -28,6 +28,11 @@ inline bool eventShape(NSWindow *window,NSRect local) {
     bool ok=!shape(connection(),(int)window.windowNumber,made);
     release(made);return ok;
 }
+// MAK4_PANEL_CHANNEL keeps a disposable owner (a test) apart from the session's panel host.
+inline NSString *channel(NSString *name) {
+    const char *suffix=getenv("MAK4_PANEL_CHANNEL");
+    return suffix && *suffix?[name stringByAppendingFormat:@".%s",suffix]:name;
+}
 inline NSString *encode(id value) {
     NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
     return data?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
@@ -37,26 +42,26 @@ inline id decode(NSString *text) {
     return [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
 }
 inline void publish(NSString *kind,NSString *message) {
-    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
+    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)channel(@"org.mak4.panel.host"));
     if(host){
         NSData *bytes=[encode(@{@"kind":kind,@"message":message}) dataUsingEncoding:NSUTF8StringEncoding];
         auto result=CFMessagePortSendRequest(host,4,(__bridge CFDataRef)bytes,.01,0,nullptr,nullptr);
         CFRelease(host);
         if(result==kCFMessagePortSuccess)return;
     }
-    NSString *name=[kind isEqual:@"tray"]?@"org.mak4.panel.tray-surfaces":@"org.mak4.panel.menu-surfaces";
+    NSString *name=channel([kind isEqual:@"tray"]?@"org.mak4.panel.tray-surfaces":@"org.mak4.panel.menu-surfaces");
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:name object:message userInfo:nil deliverImmediately:YES];
 }
 // A Global Menu owner's end and reveal ("PID END REVEAL SPACE") to the host's port; the
 // distributed notification only for an owner whose sandbox cannot reach that port.
 inline void announce(NSString *object) {
-    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.host"));
+    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)channel(@"org.mak4.panel.host"));
     if(host){
         auto result=CFMessagePortSendRequest(host,6,(__bridge CFDataRef)[object dataUsingEncoding:NSUTF8StringEncoding],.01,0,nullptr,nullptr);
         CFRelease(host);
         if(result==kCFMessagePortSuccess)return;
     }
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu" object:object userInfo:nil deliverImmediately:YES];
+    [NSDistributedNotificationCenter.defaultCenter postNotificationName:channel(@"org.mak4.panel.menu") object:object userInfo:nil deliverImmediately:YES];
 }
 inline uint32_t context(NSWindow *window) {
     window.contentView.wantsLayer=YES;

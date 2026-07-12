@@ -207,6 +207,8 @@ static bool nativeDragging(NSStatusItem *item){
 }
 int main(int argc,char **argv){@autoreleasepool{
     setvbuf(stdout,nullptr,_IONBF,0);
+    // Unique channel names keep a running panel host from adopting this process's items.
+    setenv("MAK4_PANEL_CHANNEL",[NSString stringWithFormat:@"test-%d",getpid()].UTF8String,1);
     if(argc<3){fputs("usage: menubar-status-test STATUS.dylib SECOND-BUILD.dylib\n",stderr);return 2;}
     [NSApplication sharedApplication];
     if(argc==4 && !strcmp(argv[3],"--owned-tray-only")){
@@ -236,7 +238,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(method_getImplementation(monitor)!=nativeMonitor,"hosted item presses still reach global monitors");
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 48 1",getpid(),NSMaxX(screen)-100,NSMaxY(screen)-100];
-        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:layout userInfo:nil deliverImmediately:YES];
         pumpUntil(^{return view.window!=native && NSWidth(view.bounds)==30 && NSHeight(view.bounds)==48;});
         require(!fixed.active && view.translatesAutoresizingMaskIntoConstraints,"native icon constraints still control owned hitbox");
         require(native.contentView==root && view.superview!=parent,"owned view did not leave native hierarchy");
@@ -896,7 +898,7 @@ int main(int argc,char **argv){@autoreleasepool{
         call("set",directory.UTF8String);
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 44 1",getpid(),NSMaxX(screen),NSMaxY(screen)-44];
-        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:layout userInfo:nil deliverImmediately:YES];
         pumpUntil(^{return menuItem.button.window.visible && NSHeight(menuItem.button.frame)==44;});
         require(NSMinY(menuItem.button.frame)==0 && NSHeight(menuNative.root.frame)==44,"standard button leaves a dead vertical strip");
         for(CGFloat y:{0.5,43.5}){
@@ -912,7 +914,7 @@ int main(int argc,char **argv){@autoreleasepool{
         call("set",directory.UTF8String);
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 56 1",getpid(),NSMaxX(screen),NSMaxY(screen)-56];
-        [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:layout userInfo:nil deliverImmediately:YES];
+        [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:layout userInfo:nil deliverImmediately:YES];
         pumpUntil(^{return customView.window!=customWindow && customView.window.visible;});
         NSWindow *host=customView.window;
         require(NSHeight(customRoot.frame)==NSHeight(customRootFrame),"native custom tree was resized");

@@ -1,50 +1,25 @@
 local ffi = require('ffi')
+package.path = (debug.getinfo(1, 'S').source:match('^@(.*)/') or '.') .. '/?.lua;' .. package.path
+local proc = require('proc')
 ffi.cdef[[
-struct proc_bsdinfo {
- uint32_t flags, status, xstatus, pid, ppid;
- uint32_t uid, gid, ruid, rgid, svuid, svgid, reserved;
- char comm[16], name[32];
- uint32_t nfiles, pgid, jobc, tdev, tpgid;
- int32_t nice;
- uint64_t start_sec, start_usec;
-};
-int proc_pidinfo(int, int, uint64_t, void *, int);
-int kill(int, int);
-int usleep(unsigned int);
-unsigned int getuid(void);
-char **environ;
-int pipe(int [2]);
-int close(int);
 int fcntl(int, int, ...);
-long read(int, void *, unsigned long);
-int waitpid(int, int *, int);
-int posix_spawn_file_actions_init(void **);
-int posix_spawn_file_actions_adddup2(void **, int, int);
-int posix_spawn_file_actions_addopen(void **, int, const char *, int, unsigned short);
-int posix_spawn_file_actions_destroy(void **);
-int posix_spawnattr_init(void **);
-int posix_spawnattr_setflags(void **, short);
-int posix_spawnattr_destroy(void **);
-int posix_spawnp(int *, const char *, void **, void *, char **, char **);
 struct pollfd { int fd; short events, revents; };
 int poll(struct pollfd *, unsigned int, int);
 struct timespec { long sec, nsec; };
 int clock_gettime(int, struct timespec *);
-int proc_listallpids(void *, int);
 int sysctl(int *, unsigned int, void *, size_t *, void *, size_t);
 ]]
 local M = {}
-local proc = ffi.load('proc')
 local function identity(pid)
 	pid = tonumber(pid)
 	if not pid or pid < 1 or pid > 2147483647 or pid % 1 ~= 0 then return nil end
 	local info = ffi.new('struct proc_bsdinfo')
-	if proc.proc_pidinfo(pid, 3, 0, info, ffi.sizeof(info)) ~= ffi.sizeof(info) then
+	if proc.lib.proc_pidinfo(pid, 3, 0, info, ffi.sizeof(info)) ~= ffi.sizeof(info) then
 		local err = ffi.errno()
 		if err == 3 then return nil end -- ESRCH: the process has exited.
 		error('Cannot inspect panel process ' .. pid .. ' (errno ' .. err .. ')')
 	end
-	if info.status == 5 or info.uid ~= ffi.C.getuid() then return nil end
+	if info.status == 5 or info.uid ~= proc.uid then return nil end
 	return os.date('%a %b %e %H:%M:%S %Y', tonumber(info.start_sec)):gsub(' +', ' ')
 end
 local function record(path)
@@ -166,16 +141,10 @@ function M.argv(pid)
 end
 -- Task-only strips from the earlier public preview command: panel-items preview ROOT.
 function M.legacy(root)
-	local count = proc.proc_listallpids(nil, 0)
-	assert(count > 0, 'Cannot list processes')
-	local pids = ffi.new('int[?]', count + 64)
-	count = proc.proc_listallpids(pids, ffi.sizeof(pids))
-	assert(count > 0, 'Cannot list processes')
-	local info, uid, found = ffi.new('struct proc_bsdinfo'), ffi.C.getuid(), {}
-	for i = 0, count - 1 do
-		local pid = pids[i]
-		if pid > 0 and proc.proc_pidinfo(pid, 3, 0, info, ffi.sizeof(info)) == ffi.sizeof(info)
-			and info.ruid == uid then
+	local found = {}
+	for _, pid in ipairs(proc.pids()) do
+		local info = proc.info(pid)
+		if info and info.ruid == proc.uid then
 			local argv = M.argv(pid)
 			if argv and argv[1] == root .. '/build/panel-items' and argv[2] == 'preview'
 				and argv[3] == root then

@@ -351,6 +351,11 @@ test-live: build/mak4-inject build/menubar-bar.dylib build/menubar-bar build/men
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
 	bash tests/menubar-status.sh
 
+# Live, with the installed panel on: Mission Control fade without native outputs.
+.PHONY: test-panel-fade
+test-panel-fade:
+	bash tests/panel-fade.sh
+
 clean:
 	rm -rf build
 
@@ -635,6 +640,12 @@ test-status-owners: build/top-windows
 	luajit tests/status-owners.lua
 
 test: test-status-owners
+
+.PHONY: test-runtime
+test-runtime:
+	luajit tests/runtime.lua
+
+test: test-runtime
 
 build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h
 	@mkdir -p build

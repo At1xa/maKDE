@@ -122,7 +122,8 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
  if(cmd=="fade-on"){if(!menubarFade::install())throw std::runtime_error(menubarFade::installError);out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
  if(cmd=="fade-off"){menubarFade::restore();out<<"PASS: panel fade released.\n";return;}
- if(cmd=="fade-status"){out<<(menubarFade::active()?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<menubarFade::fades<<", windows="<<menubarFade::windows.size()<<".\n";return;}
+ if(cmd=="fade-status"){out<<(menubarFade::active()?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<menubarFade::fades<<", clears="<<menubarFade::clears<<", applied="<<menubarFade::applied
+  <<", alpha="<<menubarFade::lastAlpha<<", minAlpha="<<menubarFade::minAlpha<<", windows="<<menubarFade::windows.size()<<".\n";return;}
  if(cmd=="set"){
   if(assets&&assetPath==args[1]&&layoutMethod&&method_getImplementation(layoutMethod)==(IMP)layout){
    // Already on: a quick check, or a full re-apply when the Dock rebuilt something.

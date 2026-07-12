@@ -105,6 +105,15 @@ transaction. Host endpoint message 3 publishes those pairs. Window levels
 are not an ownership test. The animation hooks perform no IPC, window
 discovery or event-loop pumping while the native transaction is open.
 
+The event source is the Dock's own Mission Control animation, a client-side
+transaction that does not read WindowServer's menu-bar outputs. With
+`outputs-retire` applied and no native output on any menu Space, opening and
+closing Mission Control still produces the set and clear calls, and the panel
+windows fade to alpha 0 and return to 1. `fade-status` reports set calls
+(`fades`), clears, window alpha updates (`applied`), the last and minimum alpha
+reaching panel windows since installation, and the registered windows.
+`make test-panel-fade` checks this live with the installed panel.
+
 For Dock UUID `485b91459ff03738b6fddc9d9eb50e6c`, the set-alpha import slot
 is `__auth_got + 0x2318` (unslid `0x100376318`). The read-only data page
 is replaced with an identical mapping containing the prepared slot.

@@ -41,7 +41,8 @@ inline ClearOverrides originalClear = nullptr;
 inline SetSystemAlpha setSystemAlpha = nullptr;
 inline std::vector<Window> windows; // the panel's windows for the fade in progress
 inline CFMessagePortRef registry = nullptr;
-inline unsigned long fades = 0;
+inline unsigned long fades = 0, clears = 0, applied = 0;
+inline float lastAlpha = 1, minAlpha = 1; // what reached the panel windows since install
 inline std::string installError;
 
 // Only the panel host can identify its output windows. Window levels are shared
@@ -84,11 +85,16 @@ inline void wrappedSet(void *transaction, uint64_t space, float alpha) {
     ++fades;
     // Space 0 is every Space; otherwise only that Space's windows (a window on every Space has 0).
     for (auto &window : windows)
-        if (!space || !window.space || window.space == space) setSystemAlpha(transaction, window.id, alpha);
+        if (!space || !window.space || window.space == space) {
+            setSystemAlpha(transaction, window.id, alpha);
+            ++applied; lastAlpha = alpha; if (alpha < minAlpha) minAlpha = alpha;
+        }
 }
 inline void wrappedClear(void *transaction) {
     originalClear(transaction);
+    ++clears;
     for (auto &window : windows) setSystemAlpha(transaction, window.id, 1);
+    if (!windows.empty()) lastAlpha = 1;
 }
 
 // The main executable's __auth_got slot that currently points at `target`.
@@ -141,5 +147,6 @@ inline void restore() {
     if (clearSlot.address) write(clearSlot.address, clearSlot.saved);
     setSlot = {}; clearSlot = {};
     windows.clear();releaseRegistry();
+    fades = clears = applied = 0; lastAlpha = minAlpha = 1;
 }
 } }

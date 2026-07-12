@@ -1,5 +1,6 @@
 #!/usr/bin/env luajit
-local process = dofile((arg[0]:match('^(.*)/') or '.') .. '/panel-process.lua')
+package.path = (arg[0]:match('^(.*)/') or '.') .. '/?.lua;' .. package.path
+local process = require('panel-process')
 local command, path = arg[1], arg[2]
 local ok, result = pcall(function()
 	if command == 'spawn' and path and #arg >= 4 then

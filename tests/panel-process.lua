@@ -1,5 +1,6 @@
 local ffi = require('ffi')
-local process = dofile('src/panel-process.lua')
+package.path = 'src/?.lua;' .. package.path
+local process = require('panel-process')
 ffi.cdef[[
 int getpid(void);
 int fork(void);

@@ -29,12 +29,12 @@ Current functionality:
 |---|---|---|
 | AppKit title windows | Admitted runtimes retire native title-window producers | Verify launch/relaunch, menu/display changes and owners unavailable to injection |
 | AppKit publication/presentation | Native menu data, actions and reveal machinery are reused | Separate required data/actions from native bar publication and recreation |
-| WindowServer outputs | `outputs-retire` gates the native output creator; panel lifecycle retires/restores outputs | Make status lifecycle and overview fade independent of native outputs |
+| WindowServer outputs | `outputs-retire` gates the native output creator; panel lifecycle retires/restores outputs | Make the status lifecycle independent of native outputs |
 | Height/work area | Server display metric and client visible-frame adapters publish panel height | Verify placement, drag limits, title-bar clearance and notifications after retirement |
 | Status registration/cloning | Original native registrations coexist with hosted content | Replace ordering, assignment, cloning, visibility, wake and recreation without losing settings or actions |
 | System menu owners | Control Center and input-source content are hosted | Retire native producers; inventory SystemUIServer, Spotlight and AirPlay ownership and preserve required services |
 | Fullscreen reveal | Native reveal drives host and companion placement | Cover fullscreen Spaces created after startup, display changes and split-screen tiles |
-| Mission Control | Dock alpha transactions drive the panel fade | Prove output-independent fade and replace the separate overview blur producer |
+| Mission Control | Dock alpha transactions fade the panel with native outputs retired | Replace the separate overview blur producer |
 
 Contracts and implementation boundaries:
 [native ownership](research/MENU_BAR_RETIREMENT.md),
@@ -42,7 +42,9 @@ Contracts and implementation boundaries:
 
 ## RETIREMENT
 
-1. [ ] Give the Mission Control fade an output-independent contract.
+1. [x] Give the Mission Control fade an output-independent contract. The Dock's
+   transaction fades the panel with every native output retired;
+   `make test-panel-fade` checks it live.
 2. [ ] Replace status registration, ordering, assignment, replication and wake/
    recreation handling. Preserve item APIs, settings, custom views, actions,
    drag/hold semantics, accessibility and owner restart behaviour.

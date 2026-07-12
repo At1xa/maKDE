@@ -90,18 +90,19 @@ if "$ROOT/build/mak4-inject" "$pid" "$TMP/invalid.dylib"; then exit 1; fi
 kill -0 "$pid"
 if "$ROOT/build/mak4-inject" invalid "$TMP/runtime.dylib"; then exit 1; fi
 if "$ROOT/build/mak4-inject" "$pid" relative.dylib; then exit 1; fi
-# Exercise the production shell loader, hashed image name, and real runtime port.
-source "$ROOT/src/inject.sh"
-DOCK_STATE="$TMP/state"
-TEST_PID=$pid
-runtime_app() { echo native-test; }
-app_pid() { echo "$TEST_PID"; }
-runtime_dylib() { echo "$ROOT/build/dock-background.dylib"; }
-dock_load native-test
-port=$(dock_loaded native-test "$pid")
+# Exercise the production loader, hashed image name, and real runtime port.
+cat >"$TMP/load.lua" <<'LUA'
+package.path = arg[1] .. '/src/?.lua;' .. package.path
+local runtime = require('runtime')
+runtime.setup(arg[1], arg[2])
+local options = {pid = tonumber(arg[3]), dylib = arg[1] .. '/build/dock-background.dylib'}
+os.exit(runtime.load({'native-test'}, '0', options) and 0 or 1)
+LUA
+luajit "$TMP/load.lua" "$ROOT" "$TMP/state" "$pid"
+port=$(luajit "$ROOT/src/runtime" "$ROOT" "$TMP/state" loaded native-test "$pid")
 "$ROOT/build/dock-call" "$port" ping
-# A second shell load uses the existing port, with no injection.
-dock_load native-test
+# A second load uses the existing port, with no injection.
+luajit "$TMP/load.lua" "$ROOT" "$TMP/state" "$pid"
 kill -0 "$pid"
 # WindowServer-style channel: native constructors install a vnode listener,
 # then requests execute on the child's main queue without another injection.

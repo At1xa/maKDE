@@ -41,6 +41,20 @@ the succeeding PIDs to RECORD, and reports each failure. `restore RECORD LOG
 COMMAND...` runs `COMMAND off --pid PID` at once for each unique recorded PID
 that still runs. Either exits nonzero if any owner fails.
 
+`src/runtime ROOT STATE` loads and calls the Dock, Finder and status-icon
+runtimes (`src/runtime.lua`). `finder-*` runtimes go into Finder,
+`menubar-icons-cc` into ControlCenter, `menubar-icons-input` into
+TextInputMenuAgent and the rest into the Dock. `load NAME...` copies each
+library to `STATE/NAME-MD5.dylib`, whose stem names its port
+`org.mak4.NAME-MD5`, releases the previous port and loads all missing copies
+with one `mak4-inject` call; a port that answers `ping` is not loaded again.
+`MAK4_RELAUNCH=1` relaunches the app when a runtime is missing, `force` always
+relaunches and `wait` waits for the next launch; LLDB stops the new process at
+NSApplicationMain and loads there. `run NAME 0|1 ARG...` sends ARG to the
+recorded port through `build/dock-call`. `tidy` drops records whose process,
+runtime name or port no longer answers, releases removed runtimes and deletes
+unrecorded copies. `src/proc.lua` holds the shared libproc and posix_spawn helpers.
+
 ## Panel
 
 src/panel/panel-host.mm coordinates per-Space output windows, task allocation,
@@ -52,7 +66,9 @@ tasks and clock share that window with CALayerHosts for menus and tray items.
 Task selection uses each panel's front-app record and matches grouped process IDs;
 Workspace activation updates the record without replacing it on Space-change events.
 remote-surface.hpp publishes source-window layer contexts; remote-view.hpp
-embeds them. Tray sources receive native pointer events; menu sources still use
+embeds them. `MAK4_PANEL_CHANNEL`, when set in an owner, suffixes the host port
+and the status/surface notification names that owner uses, so a disposable test
+owner is not adopted by the session's panel host. Tray sources receive native pointer events; menu sources still use
 the owner's event port without waiting for a reply.
 WindowServer's tagged hosted-input hook and the source-alpha probes are described
 in [HOSTED_INPUT.md](HOSTED_INPUT.md). Source suppression and native event delivery

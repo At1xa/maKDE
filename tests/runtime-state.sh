@@ -6,8 +6,6 @@ tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 sed -e '/^ROOT=/d' -e '/# --- dispatch/,$d' "$ROOT/mak4" > "$tmp/functions"
 source "$tmp/functions"
 DOCK_STATE="$tmp/state"; mkdir "$DOCK_STATE"
-DOCK_CALL="$tmp/call"
-printf '#!/bin/bash\nexit 3\n' > "$DOCK_CALL"; chmod +x "$DOCK_CALL"
 printf '%s org.mak4.dock-tile-old\n' "$$" > "$DOCK_STATE/dock-tile.loaded"
 printf 'bad org.mak4.finder-preview-old\n' > "$DOCK_STATE/finder-preview.loaded"
 printf '999999 org.mak4.finder-search-old\n' > "$DOCK_STATE/finder-search.loaded"
@@ -138,6 +136,7 @@ SH
   panel_status() { :; }
   panel_spawn() { :; }
   dock_run() { :; }
+  menubar_icons() { :; }
   windowserver() { printf '%s\n' "$*" >>"$trace"; }
   panel on >/dev/null
   panel off >/dev/null
