@@ -1,6 +1,8 @@
 // Independent menu surface. Keeps real menus in their owning process for actions.
 // Native bar reservation and status windows are intentionally separate milestones.
 #include "remote-surface.hpp"
+#include "popup-anchor.hpp"
+#include "../dock/app-menu.hpp"
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
@@ -110,13 +112,6 @@ void dropPopupWake(){
         if(event.subtype!=wakeSubtype || event.data1!=(NSInteger)&session)[others addObject:event];
     for(NSEvent *event in others.reverseObjectEnumerator)[NSApp postEvent:event atStart:YES];
 }
-// AppKit menus pad only their top and bottom edges (NSMenu _hasPaddingOnEdge:); with a nil
-// positioning item the location is the content frame's top-left, so the window sits this far above it.
-CGFloat menuTopPadding(NSMenu *menu){
-    // Verified NSContextMenuImpl: 5 pt iff _hasPaddingOnEdge:NSMaxYEdge, otherwise 0.
-    SEL selector=sel_registerName("_hasPaddingOnEdge:");
-    return [menu respondsToSelector:selector] && !((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(menu,selector,NSMaxYEdge)?0:5;
-}
 unsigned long rebuilds, lines, draws, observing;
 void retireNativeTitles(bool on){
     if(on){if(!nativeTitles::start())throw std::runtime_error("Native title producer retirement unavailable; integrated replacement cannot start.");}
@@ -185,6 +180,7 @@ bool cancelTrackingMenu(id);
     Model entries;
     NSRect screenFrame;
     NSRect hostedFrame; // the panel slot showing this window, pushed by the host; empty when not shown
+    CGFloat popupEdge;  // where the host's panel meets its popups (screen y); NaN without one
     BOOL remote;
     BOOL attached;
 }
@@ -258,7 +254,7 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
 @implementation MAK4_BAR_VIEW
 - (instancetype)initWithFrame:(NSRect)frame {
     if((self=[super initWithFrame:frame])){
-        _hovered=-1;
+        _hovered=-1;popupEdge=NAN;
         self.accessibilityRole=NSAccessibilityGroupRole;
         self.accessibilityLabel=@"mak4 application menus";
         [NSApp addObserver:self forKeyPath:@"mainMenu" options:0 context:&mainMenuKey];
@@ -423,10 +419,12 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
         // The location is the content frame's top-left; offset by the padding so the window
         // edge, not the first item, meets the bar. menu.size is the padded window size.
         NSRect screen=NSIsEmptyRect(screenFrame)?(self.window.screen ?: NSScreen.mainScreen).frame:screenFrame;
-        CGFloat padding=menuTopPadding(menu);
+        CGFloat padding=popupAnchor::menuTopPadding(menu);
+        bool topPanel=NSMidY(remote?hostedFrame:self.window.frame)>=NSMidY(screen);
         NSPoint anchor=NSMakePoint(NSMinX(rect),NSMinY(rect)-padding);
-        if(NSMidY(remote?hostedFrame:self.window.frame)<NSMidY(screen))anchor.y=NSMaxY(rect)+menu.size.height-padding;
+        if(!topPanel)anchor.y=NSMaxY(rect)+menu.size.height-padding;
         if(remote){anchor.x+=hostedFrame.origin.x;anchor.y+=hostedFrame.origin.y;}
+        if(remote && !std::isnan(popupEdge))anchor=popupAnchor::menuLocation(menu,anchor.x,popupEdge,topPanel);
         nativeMenuEvents::install(mouseTrackingEvent,keyTrackingEvent,beginTracking,cancelTrackingMenu,downTrackingEvent);
         @try {[menu popUpMenuPositioningItem:nil atLocation:anchor inView:remote?nil:self];}
         @finally {nativeMenuEvents::remove();session.menu=nil;session.sourceMenu=nil;session.tracker=nil;session.popup=nil;}
@@ -889,6 +887,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 NSDictionary *placement=nil;
                 for(NSDictionary *frame in frames)if([frame isKindOfClass:NSDictionary.class] && [frame[@"window"] integerValue]==panel.windowNumber){placement=frame;break;}
                 view->hostedFrame=placement?NSRectFromString(placement[@"frame"]):NSZeroRect;
+                view->popupEdge=[placement[@"popup"] isKindOfClass:NSNumber.class]?[placement[@"popup"] doubleValue]:NAN;
                 if(!placement)continue;
                 if(!source.hostedInput){
                     if(!remoteSurface::suppress(panel)){*response="ERROR: source suppression unavailable.\n";return;}
@@ -942,8 +941,10 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 observe(NSApplicationDidChangeScreenParametersNotification,^(NSNotification *){retireNativeTitles(true);});
                 id spaces=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){if(installed && integrated){retireNativeTitles(true);visibility(NSApp.active);}}];
                 [appearanceObservers addObject:spaces];++observing;
+                // The panel host asks the app for its Dock menu on this app's own Dock client port.
+                appMenu::announce();
                 id request=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-request" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
-                    if(installed && integrated){publishedMenus=nil;publishMenus();if(NSApp.active)visibility(true);}
+                    if(installed && integrated){publishedMenus=nil;publishMenus();appMenu::announce();if(NSApp.active)visibility(true);}
                 }];
                 [appearanceObservers addObject:request];++observing;
                 id frontsObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.fronts" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){

@@ -76,12 +76,13 @@ running until a replacement owns them. Contracts are in
    (`SLSSetDockRectWithOrientation`) and reservations, `com.apple.dock.server`
    routines, Spaces, Mission Control, wallpaper and Launchpad. Record which the
    panel replaces and which stay native.
-2. [ ] **App Dock menus.** The Dock client contract is recovered: CopyAppMenu
-   (0x17aed) and DoMenuCommandWithDisplay (0x17af6) on each app's callback port
-   (`make probe-dock-menu`). Remaining: obtain the callback ports from client
-   registration (the native Dock's table while it runs, the replacement service
-   after), request the items for the panel's task context menu, and send the
-   chosen command, with submenus, states and separators.
+2. [ ] **App Dock menus.** The panel talks to the apps itself; the Dock sends
+   nothing for it. The contract is recovered: CopyAppMenu (0x17aed) and
+   DoMenuCommandWithDisplay (0x17af6) on each app's Dock callback port
+   (`make probe-dock-menu`). Injected apps hand their callback port to the host,
+   which builds the task context menu from the app's reply and sends the chosen
+   command back. Remaining: live acceptance, and ports for apps without the
+   runtime or with sandboxes that cannot reach the host service.
 3. [ ] Retire the Dock's tile and window production and its geometry
    publication while keeping the services above; prevent recreation on app
    launch, Space, display and preference changes; restore exactly on `mak4 off`.
@@ -107,6 +108,14 @@ running until a replacement owns them. Contracts are in
 3. [ ] **System-catalog window buttons.** Catalogue previews supply regular Oxygen
    buttons. Complete reproducible reversible installation/restoration, Small,
    Mini and HUD sizes, and retire the runtime when catalogues are installed.
+4. [ ] **Popup spacing.** Task context menus, Global Menu menus, tray applet
+   popups, tray icon menus and Control Center modules attach at one edge the
+   host computes from KDE and publishes to every owner: PopupPlasmaWindow pads
+   the anchor to the panel window with margin 0, unless the panel prefers
+   floating applets (floating and not covered, Panel.qml), when the applet area
+   edge plus `Kirigami.Units.largeSpacing` applies (CompactApplet.qml).
+   `kdePanel::popupEdge` implements it; `panel-items status` reports the edge.
+   Remaining: visual acceptance of each popup kind, floating and docked.
 
 ## KWIN BLUR
 

@@ -248,8 +248,9 @@ int main(int argc,char **argv){@autoreleasepool{
         for(CGFloat x:{.5,29.5})for(CGFloat y:{.5,47.5})
             require([host.contentView hitTest:NSMakePoint(x,y)]==view,"KDE cell corner is not clickable");
         // WindowServer gives a source placed at its slot that slot's clicks; post them straight to it.
+        // The host publishes the popup edge with the slot: here a floating panel's, largeSpacing below.
         auto deliver=^(NSWindow *window,NSRect at,NSEventType type){
-            NSString *placed=remoteSurface::encode(@[@{@"window":@(window.windowNumber),@"frame":NSStringFromRect(at),@"visible":@YES}]);
+            NSString *placed=remoteSurface::encode(@[@{@"window":@(window.windowNumber),@"frame":NSStringFromRect(at),@"visible":@YES,@"popup":@(NSMinY(at)-8)}]);
             require(!strncmp(call("remote-layout",placed.UTF8String),"PASS:",5),"source layout failed");
             [NSApp postEvent:[NSEvent mouseEventWithType:type location:NSMakePoint(15,24) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
                 windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1] atStart:NO];
@@ -265,8 +266,8 @@ int main(int argc,char **argv){@autoreleasepool{
         call("refresh","");
         pumpUntil(^{return view.clicks>1;});
         require(view.module.visible,"hosted tray popup did not open");
-        // KDE: largeSpacing (8) below the floating panel's body; this module has no inset.
-        require(fabs(NSMaxY(view.module.frame)-(NSMinY(slot)-8))<.01,"tray popup is not largeSpacing below the panel body");
+        // The module meets the published edge; it has no inset.
+        require(fabs(NSMaxY(view.module.frame)-(NSMinY(slot)-8))<.01,"tray popup does not meet the host's popup edge");
         // Switching to another module item while this one's module is open.
         [view.module orderFrontRegardless];
         NSStatusItem *otherItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];

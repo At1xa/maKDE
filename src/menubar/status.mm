@@ -16,6 +16,7 @@
 #include "panel-background.hpp"
 #include "tray-geometry.hpp"
 #include "remote-surface.hpp"
+#include "popup-anchor.hpp"
 #include "native-events.hpp"
 #include "../panel/icon-highlight.hpp"
 #ifndef MAK4_STATUS_CLASS
@@ -195,6 +196,7 @@ namespace {void hostPointer(NSWindow *host,NSEvent *event);}
     NSMutableArray *observers;
     NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
     NSRect panelSlot;
+    CGFloat popupEdge; // where the host's panel meets its popups (screen y); NaN without one
     uint32_t context; // the host's published layer context, 0 until published
     CALayer *active;  // a native button's Icon.active copy
     BOOL hovered,open;
@@ -281,13 +283,6 @@ void dropWake(){
     for(NSEvent *event in others.reverseObjectEnumerator)[NSApp postEvent:event atStart:YES];
 }
 
-// AppKit menus pad only their top and bottom edges (NSMenu _hasPaddingOnEdge:); with a nil
-// positioning item the location is the content frame's top-left.
-CGFloat menuTopPadding(NSMenu *menu){
-    // Verified NSContextMenuImpl: 5 pt iff _hasPaddingOnEdge:NSMaxYEdge, otherwise 0.
-    SEL selector=sel_registerName("_hasPaddingOnEdge:");
-    return [menu respondsToSelector:selector] && !((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(menu,selector,NSMaxYEdge)?0:5;
-}
 // Calls a private object getter only when its runtime encoding matches the verified one.
 id getter(id object,const char *name){
     if(!object)return nil;
@@ -443,9 +438,9 @@ bool present(MAK4_STATUS_ENTRY *entry,NSMenu *popped=nil){
     NSView *source=button ?: entry->root;
     NSRect rect=[host convertRectToScreen:[source convertRect:source.bounds toView:nil]];
     NSRect bar=panelMode?entry->panelSlot:host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;
-    CGFloat padding=menuTopPadding(menu);
-    NSPoint anchor=NSMakePoint(NSMinX(rect),NSMinY(bar)-padding);
-    if(NSMidY(bar)<NSMidY(screen))anchor.y=NSMaxY(bar)+menu.size.height-padding;
+    bool topPanel=NSMidY(bar)>=NSMidY(screen);
+    NSPoint anchor=popupAnchor::menuLocation(menu,NSMinX(rect),topPanel?NSMinY(bar):NSMaxY(bar),topPanel);
+    if(panelMode && !std::isnan(entry->popupEdge))anchor=popupAnchor::menuLocation(menu,NSMinX(rect),entry->popupEdge,topPanel);
     ++presents;++tracking.depth;tracking.popups.push_back({entry,menu});
     entry->open=YES;setActive(entry,YES);
     bool hooked=tracking.depth==1 && panelMode && nativeMenuEvents::install(trayPassive,trayPassive,nullptr,nullptr,trayDown);
@@ -725,9 +720,7 @@ NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
     NSRect source=panelMode?entry->panelSlot:[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
     [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
     NSRect screen=(host.screen ?: NSScreen.mainScreen).frame;
-    // KDE places an applet popup against the panel's visible body (PopupPlasmaWindow::updatePosition,
-    // libplasma 6.4.6), BottomEdge for a top panel, with margin Kirigami.Units.largeSpacing while
-    // the panel prefers floating applets (floating and not covered, Panel.qml), else 0. Control
+    // KDE applet popups meet the panel at the host's popup edge (kdePanel::popupEdge). Control
     // Center's module window is transparent around its material; its visible top is the top of
     // the content views that do not fill the window (1 pt for a module, 6 pt for Control Center).
     if(panelMode && NSMidY(entry->panelSlot)>NSMidY(screen)){
@@ -737,10 +730,10 @@ NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
             CGFloat top=window.contentView.isFlipped?NSMinY(view.frame):NSHeight(window.contentView.bounds)-NSMaxY(view.frame);
             if(top>=0)inset=inset<0?top:std::min(inset,top); // views still above the window are mid-layout
         }
-        bool floating=NSMaxY(entry->panelSlot)<NSMaxY(screen)-.5;
+        CGFloat edge=std::isnan(entry->popupEdge)?NSMinY(entry->panelSlot):entry->popupEdge;
         CGFloat before=point.y;
-        point.y=NSMinY(entry->panelSlot)-(floating?kdePanel::largeSpacing:0)+std::max<CGFloat>(inset,0);
-        traceStatusEvent([NSString stringWithFormat:@"kde/inset%g/floating%d/%g->%g",inset,floating,before,point.y]);
+        point.y=edge+std::max<CGFloat>(inset,0);
+        traceStatusEvent([NSString stringWithFormat:@"kde/inset%g/edge%g/%g->%g",inset,edge,before,point.y]);
         // SwiftUI lays the content out after the first placement; place once more then.
         if(inset<0 && !objc_getAssociatedObject(window,&replacedKey)){
             objc_setAssociatedObject(window,&replacedKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -978,7 +971,7 @@ void host(NSWindow *window){
     // item reusing the window is eligible normally.
     NSHashTable *closed=objc_getAssociatedObject(window,closedKey());
     if([closed containsObject:item])return;
-    MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];
+    MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];entry->popupEdge=NAN;
     entry->spaceCopies.viewClass=MAK4_STATUS_COPY.class;
     NSView *owned=getter(item,"view");
     bool own=panelMode && flag(owned,"mak4OwnTrayView").value_or(false);
@@ -1425,6 +1418,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                 NSDictionary *placement=nil;
                 for(NSDictionary *frame in frames)if([frame[@"window"] integerValue]==entry->host.windowNumber){placement=frame;break;}
                 entry->slotVisible=placement && [placement[@"visible"] boolValue];
+                entry->popupEdge=[placement[@"popup"] isKindOfClass:NSNumber.class]?[placement[@"popup"] doubleValue]:NAN;
                 if(placement){
                     setSlot(entry,NSRectFromString(placement[@"frame"]));
                     if(entry->nativeInput && !NSEqualRects(entry->host.frame,entry->panelSlot))[entry->host setFrame:entry->panelSlot display:NO];

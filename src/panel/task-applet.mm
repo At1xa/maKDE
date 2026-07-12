@@ -3,6 +3,7 @@
 #include "task-image.hpp"
 #include "task-geometry.hpp"
 #include "task-badge.hpp"
+#include "../menubar/popup-anchor.hpp"
 #include <memory>
 namespace {
 // Views on different displays reuse decoded pieces and immutable frame images.
@@ -44,6 +45,8 @@ static NSRect taskIconContent(NSImage *image){
 @property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL active;
 @property(nonatomic,copy) NSMenu *(^contextMenu)(void);
+@property(nonatomic,copy) CGFloat (^popupEdge)(void);
+@property(nonatomic,copy) BOOL (^topEdge)(void);
 @property(nonatomic,readonly) MAK4DockAction dockAction;
 @end
 @implementation MAK4TaskButton {
@@ -137,7 +140,11 @@ static NSRect taskIconContent(NSImage *image){
 }
 - (void)rightMouseDown:(NSEvent *)event {
  NSMenu *menu=self.contextMenu?self.contextMenu():nil;
- if(menu)[NSMenu popUpContextMenu:menu withEvent:event forView:self];
+ if(!menu)return;
+ CGFloat edge=self.popupEdge?self.popupEdge():NAN;
+ if(std::isnan(edge) || !self.window){[NSMenu popUpContextMenu:menu withEvent:event forView:self];return;}
+ NSRect rect=[self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
+ [menu popUpMenuPositioningItem:nil atLocation:popupAnchor::menuLocation(menu,NSMinX(rect),edge,self.topEdge && self.topEdge()) inView:nil];
 }
 - (BOOL)accessibilityPerformShowMenu {
  NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!self.enabled || !menu)return NO;
@@ -171,7 +178,7 @@ static NSRect taskIconContent(NSImage *image){
  if((self=[super initWithFrame:NSMakeRect(0,0,0,24)])){
   _theme=taskTheme(directory.fileSystemRepresentation);
   _assetsDirectory=[directory copy];
-  _model=model;_buttons=[NSMutableDictionary new];_icons=[NSMutableDictionary new];_items=@[];_topEdge=YES;
+  _model=model;_buttons=[NSMutableDictionary new];_icons=[NSMutableDictionary new];_items=@[];_topEdge=YES;_popupEdge=NAN;
   self.accessibilityRole=NSAccessibilityGroupRole;self.accessibilityLabel=@"Applications";
  }
  return self;
@@ -206,6 +213,8 @@ static NSRect taskIconContent(NSImage *image){
    button.bordered=NO;button.focusRingType=NSFocusRingTypeNone;button.target=self;button.action=@selector(openTask:);
    __weak MAK4TaskApplet *weak=self;
    button.contextMenu=^NSMenu *{MAK4TaskApplet *owner=weak;return owner?[owner->_model contextMenuForItem:identity]:nil;};
+   button.popupEdge=^CGFloat{MAK4TaskApplet *owner=weak;return owner?owner.popupEdge:NAN;};
+   button.topEdge=^BOOL{return weak.topEdge;};
    _buttons[identity]=button;[self addSubview:button];
   }
   button.badgeText=item[@"badge"];button.badgeColors=_badgeColors;

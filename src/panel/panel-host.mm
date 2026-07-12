@@ -18,6 +18,7 @@
 #include "window-moves.hpp"
 #include "remote-view.hpp"
 #include "../dock/frame.hpp"
+#include "../dock/app-menu.hpp"
 #include <map>
 #include <string>
 #include <vector>
@@ -268,7 +269,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (NSString *)status {
  NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d nativeRevealEvents=%lu\n",getpid(),(unsigned long long)nativePresentation::space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,_overview.active(),_nativeRevealEvents];
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
- [report appendFormat:@"  nativeDock=%@ pid=%d replacement=pending\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier];
+ [report appendFormat:@"  nativeDock=%@ pid=%d replacement=pending appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,appMenu::registry().count()];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
  auto poses=[self poses];
  [report appendFormat:@"  nativeFrameEvents=%lu fractionalReveals=%lu\n",_nativeFrameEvents,_nativeFractionalReveals];
@@ -287,7 +288,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
     [trays appendFormat:@" %@={%g,%g %gx%g}",child.identifier,NSMinX(frame),top-NSMaxY(frame),NSWidth(frame),NSHeight(frame)];
    }else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
   }
-  [report appendFormat:@"    trayLayers=%lu menuLayers=%lu%@\n",(unsigned long)trayLayers,(unsigned long)menuLayers,trays];
+  // Top-left origin, like the tray rects.
+  [report appendFormat:@"    trayLayers=%lu menuLayers=%lu popupEdge=%g%@\n",(unsigned long)trayLayers,(unsigned long)menuLayers,NSMaxY(NSScreen.screens.firstObject.frame)-[self popupEdge:window],trays];
   // Live task geometry (points, view coordinates) for checking against KDE's rules.
   MAK4PanelPreview *view=[self viewIn:window];
   [report appendFormat:@"    tasks=%@ menuStart=%g statusWidth=%g trayRight=%g",NSStringFromRect(view.tasksFrame),view.menuStart,[self statusTotal],NSMinX(window.frame)+view.trayRight];
@@ -387,6 +389,18 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  return poses;
 }
+// The screen y where this panel's popups meet it (kdePanel::popupEdge), for every menu owner.
+// Plasma prefers floating applets on a floating panel no window covers; fullscreen is docked.
+- (CGFloat)popupEdge:(NSPanel *)window {
+ auto target=menuSpaces::target(window);
+ if(!target.screen)return NAN;
+ auto saved=_spaceDocked.find(target.key());
+ bool docked=target.fullscreen || (target.key()==_dockedSpace?_docked:saved!=_spaceDocked.end() && saved->second);
+ NSDictionary *presented=menuSurface::presentationConfiguration(_configuration,target.fullscreen);
+ auto config=menuSurface::panelConfig(presented);
+ auto surface=menuSurface::surface(_configuration,target.screen,target.fullscreen);
+ return NSMaxY(target.screen.frame)-kdePanel::popupEdge(config,surface.geometry,config.floating && !docked);
+}
 // A desktop switch makes the destination's own state current without animating it.
 - (void)adoptDesktop:(const std::string &)key {
  if(key==_dockedSpace)return;
@@ -427,6 +441,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(!NSEqualRects(view.frame,composition.bounds))view.frame=composition.bounds;
   pid_t owner=_panelOwners[target.key()];auto end=_menuEnds.find(owner);
   view.taskApplet.activePID=@(owner);
+  view.taskApplet.popupEdge=[self popupEdge:window];view.taskApplet.topEdge=menuSurface::panelConfig(_configuration).location==kdePanel::Location::Top;
   view.menuEnd=end!=_menuEnds.end()?end->second:[self fallbackIn:window].menuEnd;
   view.statusWidth=target.display==_spaceTargets.front().display?[self statusTotal]:0;
   [view layoutSubtreeIfNeeded];
@@ -684,7 +699,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
    if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
-   [layouts[remote.port] addObject:@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES}];
+   NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES} mutableCopy];
+   CGFloat edge=[self popupEdge:window];if(std::isfinite(edge))placement[@"popup"]=@(edge);
+   [layouts[remote.port] addObject:placement];
   }
  }
  for(NSString *port in layouts){
@@ -853,6 +870,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   }
   if(changed)[owner measure];
  });
+ // App Dock menus: injected owners hand over their Dock client ports when asked below.
+ if(!appMenu::registry().start())fputs("Panel: app Dock menu service unavailable\n",stderr);
  // Owners that started before this host announce their widths again.
  if(self.coordinatesStatus)[NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-request" object:nil userInfo:nil deliverImmediately:YES];
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];

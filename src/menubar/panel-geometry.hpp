@@ -97,6 +97,15 @@ inline Geometry layout(const Config &c, Rect screen, int contentLength, Insets f
                gap + std::min(spacing, fixed.right + smallSpacing), gap + std::min(spacing, fixed.bottom)};
   return g;
 }
+// Where every panel popup meets the panel, as a screen y (Qt, down from the top): libplasma
+// PopupPlasmaWindow pads the anchor to the panel window, with CompactApplet.qml's margin of
+// Kirigami.Units.largeSpacing beyond the applet area only while the panel prefers floating
+// applets (Panel.qml: floating and not covered by a window).
+inline int popupEdge(const Config &c, const Geometry &g, bool floatingApplets) {
+  if (c.location == Location::Top)
+    return floatingApplets ? g.window.y + g.window.h - g.content.bottom + largeSpacing : g.window.y + g.window.h;
+  return floatingApplets ? g.window.y + g.content.top - largeSpacing : g.window.y;
+}
 // KWin's panel shadow (plasma-workspace PanelShadows + kwin ShadowItem::buildQuads, 6.4.6).
 // Tiles are ordered top, topright, right, bottomright, bottom, bottomleft, left, topleft as in
 // PanelShadows::setupTiles(). Rectangles are in window coordinates (y down) and may extend

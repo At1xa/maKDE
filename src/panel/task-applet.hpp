@@ -18,6 +18,8 @@
 @property(nonatomic,copy) void (^activateItem)(NSString *identity);
 @property(nonatomic,copy) void (^activationFailed)(NSError *error);
 @property(nonatomic,strong) NSImage *finderIcon;
+// Screen y where context menus meet the panel (kdePanel::popupEdge); NaN opens them at the pointer.
+@property(nonatomic) CGFloat popupEdge;
 @property(nonatomic,readonly) NSArray<NSButton *> *taskButtons;
 @property(nonatomic,readonly) CGFloat minimumContentWidth;
 - (void)start;

@@ -1,6 +1,7 @@
 #import "dock-items.hpp"
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
+#include "../dock/app-menu.hpp"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -258,6 +259,10 @@ NSArray<NSDictionary *> *applications(){
         [menu addItem:entry];
     };
     for(NSNumber *pid in item[@"pids"]){
+        // The app's own Dock menu (its windows and custom items), asked on its Dock client port.
+        mach_port_t port=appMenu::registry().port(pid.intValue);
+        NSArray *own=port?appMenu::copy(port,300):nil;
+        if(own.count){[self addAppItems:own to:menu pid:pid];continue;}
         AXUIElementRef app=AXUIElementCreateApplication(pid.intValue);AXUIElementSetMessagingTimeout(app,.15);
         CFTypeRef windows=nullptr;
         if(AXUIElementCopyAttributeValue(app,kAXWindowsAttribute,&windows)==kAXErrorSuccess && windows && CFGetTypeID(windows)==CFArrayGetTypeID()){
@@ -280,6 +285,30 @@ NSArray<NSDictionary *> *applications(){
         if(![item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])add(@"Quit",@"quit");
     }
     return menu;
+}
+// CopyAppMenu items: name, command and tag to send back, mark 2 when checked, enabled 0 when
+// disabled, separator 1, sub for a submenu.
+- (void)addAppItems:(NSArray *)items to:(NSMenu *)menu pid:(NSNumber *)pid {
+    for(NSDictionary *item in items){
+        if(![item isKindOfClass:NSDictionary.class])continue;
+        if([item[@"separator"] boolValue]){[menu addItem:NSMenuItem.separatorItem];continue;}
+        NSString *name=[item[@"name"] isKindOfClass:NSString.class]?item[@"name"]:@"";
+        NSMenuItem *entry=[[NSMenuItem alloc] initWithTitle:name action:nil keyEquivalent:@""];
+        if([item[@"sub"] isKindOfClass:NSArray.class]){
+            NSMenu *submenu=[[NSMenu alloc] initWithTitle:name];submenu.autoenablesItems=NO;
+            [self addAppItems:item[@"sub"] to:submenu pid:pid];entry.submenu=submenu;
+        }else if([item[@"command"] isKindOfClass:NSNumber.class]){
+            entry.target=self;entry.action=@selector(appMenuAction:);
+            entry.representedObject=@{@"pid":pid,@"command":item[@"command"],@"tag":[item[@"tag"] isKindOfClass:NSNumber.class]?item[@"tag"]:@0};
+        }
+        entry.enabled=!item[@"enabled"] || [item[@"enabled"] boolValue];
+        if([item[@"mark"] intValue]==2)entry.state=NSControlStateValueOn;
+        [menu addItem:entry];
+    }
+}
+- (void)appMenuAction:(NSMenuItem *)sender {
+    NSDictionary *payload=sender.representedObject;
+    appMenu::perform(appMenu::registry().port([payload[@"pid"] intValue]),[payload[@"command"] unsignedIntValue],[payload[@"tag"] unsignedLongLongValue]);
 }
 - (void)contextAction:(NSMenuItem *)sender {
     NSDictionary *payload=sender.representedObject,*item=nil;

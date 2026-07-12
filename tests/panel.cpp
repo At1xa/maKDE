@@ -221,7 +221,25 @@ void run() {
 }
 }
 
+namespace geometry {
+static void popups() {
+    check::section("Popup edge");
+    auto c = panel(48, false);
+    check::equal(popupEdge(c, layout(c, screen, 0, oxygen), false), 48, "a docked panel's popups meet its window edge");
+    c = panel(48, true);
+    auto g = layout(c, screen, 0, oxygen);
+    // window 8+48+8; the applet area ends min(13, 6) below the frame: 64 - 14 + 8.
+    check::equal(popupEdge(c, g, true), 58, "floating applets: largeSpacing beyond the applet area");
+    check::equal(popupEdge(c, g, false), 64, "a floating panel without floating applets: its window edge");
+    c.location = Location::Bottom;
+    g = layout(c, screen, 0, oxygen);
+    check::equal(popupEdge(c, g, true), 900 - 64 + 14 - 8, "bottom panel: above the applet area");
+    check::equal(popupEdge(c, g, false), 900 - 64, "bottom panel: its window edge");
+}
+}
+
 int main() {
+    geometry::popups();
     geometry::docked();
     geometry::floating();
     geometry::shadows();

@@ -65,8 +65,19 @@ modifier flags 0, which runs the item. A modal app answers -50.
 `make probe-dock-menu` sends both messages through HIServices' own stubs in its
 own process, after admitting the AppKit UUID and method encodings and the
 subsystem's ID range, and checks the reply layout, the decoded items and the
-action. It does not obtain another app's callback port; the native Dock holds
-those from registration.
+action.
+
+The panel sends both messages itself (`src/dock/app-menu.hpp`).
+`CoreDockRegisterClientWithRunLoop` stores the client port in a global written
+right after `MSHGetMachPortFromSource` (`bl; adrp; str w0`); the Global Menu
+runtime decodes that store, checks the name is a receive right and sends a send
+right to the panel host's `org.mak4.panel.dock-clients` service when it starts
+and on `org.mak4.panel.menu-request`. The host records it under the sender's
+audited pid. The client's MIG source takes requests from any sender. A right
+click asks the app (300 ms timeout) and builds the task context menu from the
+reply; choosing an item sends its command and tag back. Apps without the
+runtime, or whose sandbox cannot look up the service, keep the accessibility
+window list.
 
 ## Geometry and ownership
 
