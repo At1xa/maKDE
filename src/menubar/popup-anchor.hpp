@@ -5,12 +5,19 @@
 #import <objc/message.h>
 
 namespace { namespace popupAnchor {
-// AppKit menus pad only their top and bottom edges (NSMenu _hasPaddingOnEdge:); with a nil
-// positioning item the location is the content frame's top-left, so the window sits this far above it.
+// A nil positioning item anchors the first item's top. A hidden first item
+// removes the padding between the anchor and the window's top.
 inline CGFloat menuTopPadding(NSMenu *menu){
+    if(menu.numberOfItems && [menu itemAtIndex:0].hidden)return 0;
     // Verified NSContextMenuImpl: 5 pt iff _hasPaddingOnEdge:NSMaxYEdge, otherwise 0.
     SEL selector=sel_registerName("_hasPaddingOnEdge:");
     return [menu respondsToSelector:selector] && !((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(menu,selector,NSMaxYEdge)?0:5;
+}
+// A delegate updates its menu in menuNeedsUpdate: before AppKit lays it out; run it first,
+// as AppKit does, so the measured menu is the one shown.
+inline void prepare(NSMenu *menu){
+    if([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)])[menu.delegate menuNeedsUpdate:menu];
+    [menu update];
 }
 // Screen location for popUpMenuPositioningItem:nil atLocation:inView:nil that puts the menu
 // window's panel-side edge on edge (Cocoa y), below a top panel or above a bottom one.

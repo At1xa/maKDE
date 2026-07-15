@@ -353,6 +353,16 @@ explain(const char *out)
 	const char *line, *next, *found = NULL, *last = out, *hit;
 	size_t i, n;
 
+	for (line = out; *line; line = next) {
+		next = line + strcspn(line, "\n");
+		if (((hit = strstr(line, "ERROR:")) && hit < next) ||
+		    !strncmp(line, "mak4:", 5)) {
+			found = line;
+			break;
+		}
+		if (*next)
+			next++;
+	}
 	for (line = out; *line && !found; line = next) {
 		next = line + strcspn(line, "\n");
 		if (next > line)

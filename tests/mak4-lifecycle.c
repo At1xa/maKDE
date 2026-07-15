@@ -1,0 +1,455 @@
+#define kill fixture_kill
+#define execvp fixture_execvp
+#define main mak4_main
+#include "../src/mak4.c"
+#undef main
+#undef kill
+#undef execvp
+
+#define CHECK(e) do { \
+        if (!(e)) { \
+                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
+                exit(1); \
+        } \
+} while (0)
+
+int
+fixture_kill(pid_t pid, int signal)
+{
+	FILE *trace = fopen(getenv("MAK4_FIXTURE_TRACE"), "a");
+
+	CHECK(trace);
+	CHECK(pid == 12345);
+	fprintf(trace, "signal\t%d\t%d\n", pid, signal);
+	CHECK(fclose(trace) == 0);
+	if (signal && getenv("MAK4_FIXTURE_FAIL") &&
+	    !strcmp(getenv("MAK4_FIXTURE_FAIL"), "restart")) {
+		errno = EPERM;
+		return -1;
+	}
+	if (!signal) {
+		errno = ESRCH;
+		return -1;
+	}
+	return 0;
+}
+
+int
+fixture_execvp(const char *file, char *const argv[])
+{
+	const char *tool = getenv("MAK4_FIXTURE_LAUNCHCTL");
+	char *paths, *part, *save = NULL, *path;
+	int error = ENOENT;
+
+	if (!strcmp(file, "/bin/launchctl") && tool)
+		return execv(tool, argv);
+	if (strchr(file, '/'))
+		return execv(file, argv);
+	paths = copy_string(getenv("PATH"));
+	for (part = strtok_r(paths, ":", &save); part;
+	     part = strtok_r(NULL, ":", &save)) {
+		path = pathf("%s/%s", part, file);
+		execv(path, argv);
+		error = errno;
+		free(path);
+		if (error != ENOENT && error != ENOTDIR)
+			break;
+	}
+	free(paths);
+	errno = error;
+	return -1;
+}
+
+static int
+fixture(int argc, char **argv)
+{
+	const char *name = strrchr(argv[0], '/');
+	const char *fail = getenv("MAK4_FIXTURE_FAIL");
+	FILE *trace;
+	int i;
+
+	name = name ? name + 1 : argv[0];
+	trace = fopen(getenv("MAK4_FIXTURE_TRACE"), "a");
+	CHECK(trace);
+	fprintf(trace, "%s", name);
+	for (i = 1; i < argc; i++)
+		fprintf(trace, "\t%s", argv[i]);
+	fputc('\n', trace);
+	CHECK(fclose(trace) == 0);
+	if (!strcmp(name, "mak4-root")) {
+		if (argc == 3)
+			return 0;
+		CHECK(argc > 3);
+		execv(argv[3], argv + 3);
+		return 127;
+	}
+	if (!strcmp(name, "mak4-report")) {
+		char *path, *text;
+		int status = 0;
+
+		if (argc >= 5 && !strcmp(argv[1], "row") &&
+		    !strcmp(argv[4], "icon-theme")) {
+			path = pathf("%s/icon-theme.rc", argv[2]);
+			text = read_text(path);
+			status = text ? atoi(text) : 0;
+			free(text);
+			free(path);
+		}
+		puts("PASS: fixture report");
+		return status;
+	}
+	if (!strcmp(name, "inject.sh")) {
+		CHECK(argc == 5);
+		CHECK(
+		    write_text(argv[4], fail && !strcmp(fail, argv[1])
+		                            ? "ERROR: fixture server failure\n"
+					    : "PASS: fixture server\n") == 0);
+		return fail && !strcmp(fail, argv[1]) ? 1 : 0;
+	}
+	if (!strcmp(name, "defaults")) {
+		CHECK(argc >= 4);
+		if (!strcmp(argv[3], "Absent"))
+			return 1;
+		if (!strcmp(argv[1], "write") && argc == 6 &&
+		    !strcmp(argv[4], "-bool") && strcmp(argv[5], "true") &&
+		    strcmp(argv[5], "false"))
+			return 2;
+		if (fail && !strcmp(fail, "defaults") &&
+		    !strcmp(argv[1], "write"))
+			return 1;
+		puts("1");
+		return 0;
+	}
+	if (!strcmp(name, "foldericon-core")) {
+		char *path, *body;
+
+		CHECK(argc >= 3);
+		if (!strcmp(argv[1], "prepare")) {
+			CHECK(argc == 6);
+			mkdir_p(argv[3]);
+			path = pathf("%s/manifest.tsv", argv[3]);
+			CHECK(write_text(path, "bitmap\tbefore\tafter\n") ==
+			      0);
+			free(path);
+			path = pathf("%s/fit.txt", argv[3]);
+			body = pathf("match\n%s\n%s\n", argv[2], argv[5]);
+			CHECK(write_text(path, body) == 0);
+			free(path);
+			free(body);
+		} else if (!strcmp(argv[1], "status")) {
+			for (i = 2; i < argc; i++)
+				printf("none\t%s\n", argv[i]);
+			return 0;
+		}
+		puts("PASS: fixture icon cache");
+		return 0;
+	}
+	if (!strcmp(name, "luajit")) {
+		CHECK(argc >= 3);
+		name = strrchr(argv[1], '/');
+		CHECK(name);
+		name++;
+		if (!strcmp(name, "runtime")) {
+			CHECK(argc >= 5);
+			if (!strcmp(argv[4], "tidy"))
+				return 0;
+			if (!strcmp(argv[4], "app")) {
+				puts("fixture-owner");
+				return 0;
+			}
+			if (!strcmp(argv[4], "pid") ||
+			    !strcmp(argv[4], "launched")) {
+				puts("12345");
+				return 0;
+			}
+			if (!strcmp(argv[4], "load")) {
+				CHECK(getenv("MAK4_RELAUNCH"));
+				if (getenv("MAK4_FIXTURE_AGGREGATE")) {
+					char *path =
+					    pathf("%s/mak4/restart-Finder",
+					          getenv("MAK4_ROOT"));
+
+					CHECK(!strcmp(getenv("MAK4_RELAUNCH"),
+					              file_exists(path)
+					                  ? "force"
+							  : "1"));
+					free(path);
+				}
+				return 0;
+			}
+			CHECK(!strcmp(argv[4], "run"));
+			CHECK(argc >= 8);
+			if (!strcmp(argv[5], "dock-background") &&
+			    !strcmp(argv[7], "fade-off")) {
+				puts("ERROR: absent fade runtime");
+				return 1;
+			}
+			if (fail && !strcmp(fail, "icons") &&
+			    !strncmp(argv[5], "menubar-icons-", 14)) {
+				fputs("ERROR: fixture icon failure\n", stderr);
+				return 1;
+			}
+			puts("PASS: fixture runtime");
+			return 0;
+		}
+		if (!strcmp(name, "panel-process")) {
+			if (!strcmp(argv[2], "legacy"))
+				return 0;
+			CHECK(argc >= 4);
+			if (!strcmp(argv[2], "alive"))
+				return file_exists(argv[3]) ? 0 : 1;
+			if (!strcmp(argv[2], "stop")) {
+				unlink(argv[3]);
+				return 0;
+			}
+			CHECK(!strcmp(argv[2], "spawn"));
+			CHECK(write_text(argv[3], "12345 fixture\n") == 0);
+			return 0;
+		}
+		CHECK(!strcmp(name, "status-owners"));
+		if (fail && !strcmp(fail, "status"))
+			return 1;
+		puts("PASS: fixture status owners");
+		return 0;
+	}
+	if (!strcmp(name, "panel-items")) {
+		CHECK(argc >= 2);
+		if (!strcmp(argv[1], "reserve"))
+			puts("48");
+		else if (!strcmp(argv[1], "displays"))
+			puts("1");
+		else if (!strcmp(argv[1], "blur"))
+			puts("0 100 1");
+		return 0;
+	}
+	puts("PASS: fixture native tool");
+	return 0;
+}
+
+static void
+link_fixture(const char *binary, const char *path)
+{
+	char *copy = copy_string(path);
+
+	mkdir_p(dirname(copy));
+	free(copy);
+	CHECK(symlink(binary, path) == 0);
+}
+
+static void
+check_reports(const char *directory)
+{
+	DIR *dir = opendir(directory);
+	struct dirent *entry;
+	char *path, *text;
+	size_t length, count = 0;
+
+	CHECK(dir);
+	while ((entry = readdir(dir))) {
+		length = strlen(entry->d_name);
+		if (length < 3 || strcmp(entry->d_name + length - 3, ".rc"))
+			continue;
+		path = pathf("%s/%s", directory, entry->d_name);
+		text = read_text(path);
+		CHECK(text && !strcmp(text, "0\n"));
+		free(path);
+		free(text);
+		count++;
+	}
+	closedir(dir);
+	CHECK(count > 0);
+}
+
+int
+main(int argc, char **argv)
+{
+	char tmp[] = "/private/tmp/mak4-lifecycle.XXXXXX";
+	char binary[PATH_MAX];
+	const char *tools[] = {"bin/luajit",
+	                       "bin/defaults",
+	                       "build/mak4-root",
+	                       "build/menubar-bar",
+	                       "build/menubar-status",
+	                       "build/panel-items",
+	                       "build/dock-call",
+	                       "build/window-buttons",
+	                       "build/foldericon-core",
+	                       "build/appicon-core",
+	                       "build/launchctl",
+	                       "build/mak4-report",
+	                       "src/menubar/inject.sh"};
+	char *path, *trace, *text, *backup, *features;
+	char *on[] = {"on"}, *off[] = {"off"};
+	size_t i;
+	pid_t child;
+
+	if (getenv("MAK4_FIXTURE_TRACE")) {
+		if (!strcmp(argv[0], getenv("MAK4_FIXTURE_BINARY")))
+			return mak4_main(argc, argv);
+		return fixture(argc, argv);
+	}
+	setvbuf(stdout, NULL, _IOLBF, 0);
+	argv0 = "mak4-lifecycle-test";
+	CHECK(realpath(argv[0], binary));
+	CHECK(mkdtemp(tmp));
+	path = copy_string(binary);
+	features = pathf("%s/mak4-report", dirname(path));
+	free(path);
+	path = pathf("%s/job", tmp);
+	CHECK(write_text(path, "5 apps checked, 0 unavailable.\n"
+	                       "ERROR: actual restoration failure\n") == 0);
+	free(path);
+	path = pathf("%s/job.rc", tmp);
+	CHECK(write_text(path, "1\n") == 0);
+	free(path);
+	CHECK(capture3((char *[]){features, "row", tmp, "Panel", "job", NULL},
+	               0, 0, &text) == 1);
+	CHECK(strstr(text, "actual restoration failure"));
+	CHECK(!strstr(text, "0 unavailable"));
+	free(text);
+	free(features);
+	root = tmp;
+	dock_state = pathf("%s/mak4", tmp);
+	panel_state = pathf("%s/panel", dock_state);
+	settings = pathf("%s/home/Library/Application Support/mak4", tmp);
+	panel_config = pathf("%s/panel.json", settings);
+	trace = pathf("%s/trace", tmp);
+	CHECK(setenv("MAK4_FIXTURE_TRACE", trace, 1) == 0);
+	CHECK(setenv("MAK4_FIXTURE_BINARY", binary, 1) == 0);
+	CHECK(setenv("MAK4_ROOT", tmp, 1) == 0);
+	CHECK(setenv("TMPDIR", tmp, 1) == 0);
+	path = pathf("%s/home", tmp);
+	CHECK(setenv("HOME", path, 1) == 0);
+	free(path);
+	CHECK(setenv("MAK4_BUILT", "1", 1) == 0);
+	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp);
+	CHECK(setenv("PATH", path, 1) == 0);
+	free(path);
+	for (i = 0; i < LEN(tools); i++) {
+		path = pathf("%s/%s", tmp, tools[i]);
+		link_fixture(binary, path);
+		free(path);
+	}
+	path = pathf("%s/build/launchctl", tmp);
+	CHECK(setenv("MAK4_FIXTURE_LAUNCHCTL", path, 1) == 0);
+	free(path);
+	path = pathf("%s/assets/oxygen-tray", tmp);
+	mkdir_p(path);
+	free(path);
+	path = pathf("%s/menubar-icons", dock_state);
+	mkdir_p(path);
+	free(path);
+
+	CHECK(panel_cmd(1, on) == 0);
+	CHECK(panel_alive("host") == 0);
+	CHECK(panel_alive("menus") == 0);
+	CHECK(panel_cmd(1, off) == 0);
+	CHECK(panel_alive("host") != 0);
+	CHECK(panel_alive("menus") != 0);
+	CHECK(!is_on("panel"));
+	CHECK(panel_cmd(1, off) == 0);
+	features = finder_features_on();
+	CHECK(has_word(features, "folderpreview"));
+	free(features);
+	CHECK(dock_load("force", 1, (char *[]){"finder-preview"}) == 0);
+	CHECK(getenv("MAK4_RELAUNCH") == NULL);
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "icons", 1) == 0);
+	child = fork_checked();
+	if (!child)
+		_exit(panel_cmd(1, on));
+	CHECK(wait_status(child) != 0);
+	CHECK(panel_alive("host") != 0);
+	CHECK(panel_alive("menus") != 0);
+	CHECK(is_on("panel"));
+	unsetenv("MAK4_FIXTURE_FAIL");
+	CHECK(panel_cmd(1, off) == 0);
+	CHECK(!is_on("panel"));
+
+	path = pathf("%s/backups/finder-tweaks", tmp);
+	mkdir_p(path);
+	free(path);
+	backup = pathf("%s/backups/finder-tweaks/previous", tmp);
+	CHECK(write_text(backup, "domain\tAbsent\t-bool\t<unset>\n"
+	                         "domain\tEmpty\t-string\t\n"
+	                         "domain\tEnabled\t-bool\t1\n"
+	                         "domain\tExisting\t-bool\t0\n") == 0);
+	CHECK(finder_tweaks("off") == 0);
+	CHECK(!file_exists(backup));
+	text = read_text(trace);
+	CHECK(text);
+	CHECK(!strstr(text, "defaults\tdelete\tdomain\tAbsent"));
+	CHECK(strstr(text, "defaults\twrite\tdomain\tEmpty\t-string\t\n"));
+	CHECK(
+	    strstr(text, "defaults\twrite\tdomain\tExisting\t-bool\tfalse\n"));
+	CHECK(strstr(text, "defaults\twrite\tdomain\tEnabled\t-bool\ttrue\n"));
+	free(text);
+
+	CHECK(write_text(backup, "domain\tExisting\t-bool\t0\n") == 0);
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "defaults", 1) == 0);
+	child = fork_checked();
+	if (!child)
+		_exit(finder_tweaks("off"));
+	CHECK(wait_status(child) != 0);
+	CHECK(file_exists(backup));
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0);
+	CHECK(panel_cmd(1, off) != 0);
+	CHECK(is_on("panel"));
+	unsetenv("MAK4_FIXTURE_FAIL");
+	CHECK(panel_cmd(1, off) == 0);
+	CHECK(!is_on("panel"));
+	path = pathf("%s/themes", tmp);
+	mkdir_p(path);
+	free(path);
+	path = pathf("%s/themes/oxygen.tsv", tmp);
+	CHECK(write_text(path, "place\tfolder\tplaces/folder\n") == 0);
+	free(path);
+	path = pathf("%s/assets/oxygen/places/folder", tmp);
+	mkdir_p(path);
+	free(path);
+	unlink(backup);
+	self = binary;
+	CHECK(setenv("MAK4_FIXTURE_AGGREGATE", "1", 1) == 0);
+	path = pathf("%s/reports-on", tmp);
+	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0);
+	CHECK(write_text(trace, "") == 0);
+	CHECK(run_all("on", NULL) == 0);
+	check_reports(path);
+	free(path);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "foldericon-core\tapply\t"));
+	CHECK(strstr(text, "defaults\twrite\t"));
+	CHECK(strstr(text, "signal\t12345\t15\n"));
+	CHECK(!strstr(strstr(text, "signal\t12345\t15\n") + 1,
+	              "signal\t12345\t15\n"));
+	CHECK(strstr(text, "foldericon-core\tapply\t") <
+	      strstr(text, "signal\t12345\t15\n"));
+	CHECK(strstr(text, "defaults\twrite\t") <
+	      strstr(text, "signal\t12345\t15\n"));
+	free(text);
+	path = pathf("%s/reports-off", tmp);
+	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0);
+	CHECK(write_text(trace, "") == 0);
+	CHECK(run_all("off", NULL) == 0);
+	check_reports(path);
+	free(path);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "foldericon-core\trestore\t"));
+	CHECK(strstr(text, "signal\t12345\t15\n"));
+	CHECK(strstr(text, "foldericon-core\trestore\t") <
+	      strstr(text, "signal\t12345\t15\n"));
+	free(text);
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "restart", 1) == 0);
+	CHECK(run_all("on", NULL) != 0);
+	CHECK(restart_requested("Dock"));
+	unsetenv("MAK4_FIXTURE_FAIL");
+	CHECK(run_all("status", NULL) != 0);
+	CHECK(run_all("on", NULL) == 0);
+	CHECK(!restart_requested("Dock"));
+	CHECK(run_all("off", NULL) == 0);
+	unsetenv("MAK4_FIXTURE_TRACE");
+	remove_tree(tmp);
+	free(backup);
+	free(trace);
+	puts("PASS: panel cycles, runtime arguments and Finder restoration");
+	return 0;
+}

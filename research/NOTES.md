@@ -5,6 +5,22 @@ UUIDs, instruction signatures and selector encodings for the running system.
 
 ## Loading and control
 
+The C front end (`src/mak4.c`) calls the native theme controller in
+`src/theme.c`. Theme tables, backup metadata, artwork dates and shared-bitmap
+ownership are read in-process. Native icon cores prepare replacements, write
+and restore selected manifests, and audit cache bytes and bitmap sizes. Failed
+writes cover newly cached variants before retrying. Preparation, cache coverage
+and size audits run with bounded parallelism. Foreign applied backups retain
+ownership of their targets.
+
+Aggregate toggles finish cache and preference writes before restarting their
+owners. Startup restarts Dock alongside Finder's launch-time runtime load;
+the debugger loads previews into that one new Finder at NSApplicationMain.
+Shutdown restores the cache and preferences before restarting Dock and Finder
+together. Individual module commands perform their own restarts immediately.
+Failed restarts stay recorded under the runtime state directory until a toggle
+completes them; status reports these pending requests.
+
 src/inject/main.cpp and bootstrap.S provide the arm64e Mach/pthread loader,
 scoped sandbox read extensions and authenticated calls. Content-hashed libraries
 remain mapped while in use. Unconfirmed worker exit retains mappings.

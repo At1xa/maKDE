@@ -434,7 +434,7 @@ bool present(MAK4_STATUS_ENTRY *entry,NSMenu *popped=nil){
     NSMenu *menu=popped ?: entry->item.menu;
     NSButton *button=entry->button;NSWindow *host=entry->host;
     if(!menu || !host)return false;
-    [menu update];
+    popupAnchor::prepare(menu);
     NSView *source=button ?: entry->root;
     NSRect rect=[host convertRectToScreen:[source convertRect:source.bounds toView:nil]];
     NSRect bar=panelMode?entry->panelSlot:host.frame,screen=(host.screen ?: NSScreen.mainScreen).frame;

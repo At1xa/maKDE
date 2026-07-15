@@ -24,7 +24,7 @@ mkdir -p "$destination/assets"
 rm -rf "$destination/assets/sources" "$destination/assets/build-oxygen.sh" \
   "$destination/assets/build-tray.sh" "$destination/assets/.DS_Store"
 mkdir -p "$destination/build" "$destination/research"
-receipt_files=(mak4)
+receipt_files=()
 manifest=$root/build/.production-manifest
 [[ -f $manifest ]] || { echo "install: $manifest is missing; run make first" >&2; exit 1; }
 for binary in "$destination/build"/*; do
@@ -43,13 +43,11 @@ if [[ ! -d $destination/backups ]]; then
   mkdir -p "$destination/backups"
   if [[ -z $destdir && -d $root/backups ]]; then "$sync" tree "$root/backups" "$destination/backups"; fi
 fi
-"$sync" into "$destination" "$root/mak4" "$root/PANEL_CHECKLIST.md"
+"$sync" into "$destination" "$root/build/mak4" "$root/PANEL_CHECKLIST.md"
 printf '%s\n' "$root" >"$destination/.source-root"
 printf '%s\n' "$prefix" >"$destination/.installed"
 (cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh src/*.lua src/panel-process src/status-owners src/runtime config/*.json) >"$destination/.build-receipt"
-# Quote the installed path for Bash, including prefixes containing spaces.
-printf '#!/bin/bash\nexec %q "$@"\n' "$prefix/libexec/mak4/mak4" >"$destdir$prefix/bin/.mak4.new"
-chmod 755 "$destdir$prefix/bin/.mak4.new"
+ln -sf ../libexec/mak4/mak4 "$destdir$prefix/bin/.mak4.new"
 mv -f "$destdir$prefix/bin/.mak4.new" "$destdir$prefix/bin/mak4"
 install -m 644 "$root/man/mak4.1" "$destdir$prefix/share/man/man1/mak4.1"
 if [[ -z $destdir ]]; then printf '%s\n' "$prefix" >"$root/build/.install-prefix"; fi

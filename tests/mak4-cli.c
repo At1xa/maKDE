@@ -1,0 +1,97 @@
+#define main mak4_main
+#include "../src/mak4.c"
+#undef main
+
+#define CHECK(e) do { \
+        if (!(e)) { \
+                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
+                exit(1); \
+        } \
+} while (0)
+
+int
+main(int argc, char **argv)
+{
+	char tmp[] = "/private/tmp/mak4-cli.XXXXXX";
+	char *text, *path;
+	struct vec a = {0};
+	pid_t pid;
+	int i;
+
+	if (argc > 1 && !strcmp(argv[1], "--fixture")) {
+		fputs("fixture output\n", stdout);
+		fputs("fixture error\n", stderr);
+		return 7;
+	}
+	CHECK(mkdtemp(tmp));
+	root = tmp;
+	dock_state = tmp;
+	panel_state = tmp;
+	panel_config = tmp;
+	settings = tmp;
+	argv0 = "mak4-cli-test";
+	CHECK(setenv("MAK4_BUILT", "1", 1) == 0);
+
+	for (i = 0; i < 64; i++) {
+		vpush_owned(&a, pathf("%d", i));
+		CHECK(a.n == (size_t)i + 1);
+		CHECK(vargv(&a)[a.n] == NULL);
+	}
+	CHECK(!strcmp(a.v[63], "63"));
+	vfree(&a);
+	text = title("finder/folder-previews");
+	CHECK(!strcmp(text, "Finder folder previews"));
+	free(text);
+	text = xml_text("/tmp/A&B/<apps>");
+	CHECK(!strcmp(text, "/tmp/A&amp;B/&lt;apps&gt;"));
+	free(text);
+	text = title("dock/background");
+	CHECK(!strcmp(text, "Dock background"));
+	free(text);
+
+	CHECK(capture3((char *[]){argv[0], "--fixture", NULL}, 1, 0, &text) ==
+	      7);
+	CHECK(strstr(text, "fixture output\n"));
+	CHECK(strstr(text, "fixture error\n"));
+	free(text);
+	CHECK(capture3((char *[]){argv[0], "--fixture", NULL}, 0, 1, &text) ==
+	      7);
+	CHECK(!strcmp(text, "fixture output\n"));
+	free(text);
+
+	path = pathf("%s/menubar-icons.on", tmp);
+	CHECK(write_text(path, "sound wifi keyboard\n") == 0);
+	CHECK(setenv("PATH", "/nonexistent", 1) == 0);
+	CHECK(menubar_icons("off", 1, (char *[]){"wifi"}) == 0);
+	text = read_text(path);
+	CHECK(text && !strcmp(text, "sound keyboard "));
+	free(text);
+	CHECK(menubar_icons("off", 0, NULL) == 0);
+	text = read_text(path);
+	CHECK(text && !*text);
+	free(text);
+	free(path);
+
+	pid = fork_checked();
+	if (!pid) {
+		char *args[] = {"mak4", NULL};
+
+		CHECK(setenv("MAK4_ROOT", tmp, 1) == 0);
+		silence_stdout();
+		_exit(mak4_main(1, args));
+	}
+	CHECK(wait_status(pid) == 0);
+	pid = fork_checked();
+	if (!pid) {
+		const char *targets[] = {"build/missing"};
+
+		unsetenv("MAK4_BUILT");
+		silence_stderr();
+		build_targets(targets, LEN(targets));
+		_exit(0);
+	}
+	CHECK(wait_status(pid) != 0);
+	remove_tree(tmp);
+	puts("PASS: CLI arguments, capture status, labels and icon state");
+	return 0;
+}
