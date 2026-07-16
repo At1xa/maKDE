@@ -42,7 +42,7 @@ static const char *verbs[] = {
 	"titles-hide", "titles-show", "height-restore",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
-	"kawase-trace", "input-on", "input-off", "input-status",
+	"kawase-trace",
 };
 
 static const char *patterns[] = {
@@ -569,16 +569,14 @@ needs_current(const char *cmd)
 {
 	return !strcmp(cmd, "toggle") || starts(cmd, "height ") ||
 	       starts(cmd, "outputs-") || starts(cmd, "track-") ||
-	       (starts(cmd, "kawase-") && strcmp(cmd, "kawase-off")) ||
-	       (starts(cmd, "input-") && strcmp(cmd, "input-off"));
+	       (starts(cmd, "kawase-") && strcmp(cmd, "kawase-off"));
 }
 
 static int
 is_restore(const char *cmd)
 {
 	return !strcmp(cmd, "restore") || !strcmp(cmd, "height-restore") ||
-	       !strcmp(cmd, "outputs-restore") || !strcmp(cmd, "kawase-off") ||
-	       !strcmp(cmd, "input-off");
+	       !strcmp(cmd, "outputs-restore") || !strcmp(cmd, "kawase-off");
 }
 
 /* Older builds are inert once restored; their files are not needed. */
@@ -623,7 +621,6 @@ replace(const char *cmd, const char *assets, const char *current,
 		run(loaded, "restore", loaded);
 		run(loaded, "height-restore", loaded);
 		run(loaded, "kawase-off", loaded);
-		run(loaded, "input-off", loaded);
 		if (held && !starts(cmd, "height ") &&
 		    run(current, held, loaded) == 0)
 			loaded = current;
@@ -693,8 +690,11 @@ main(int argc, char *argv[])
 		loaded = NULL;
 	}
 	if (!strcmp(cmd, "set") || !strcmp(cmd, "set-over") ||
-	    (needs_current(cmd) && (!loaded || strcmp(loaded, current))))
-		return replace(cmd, assets, current, loaded);
+	    (needs_current(cmd) && (!loaded || strcmp(loaded, current)))) {
+		status = replace(cmd, assets, current, loaded);
+		free(loaded);
+		return status;
+	}
 	if (!loaded && is_restore(cmd)) {
 		write_text(report, "PASS: Apple's menu bar (the Oxygen "
 		                   "runtime is not loaded).\n");
@@ -707,5 +707,6 @@ main(int argc, char *argv[])
 	}
 	if ((status = run(loaded, cmd, loaded)) == 0)
 		record(cmd);
+	free(loaded);
 	return status;
 }

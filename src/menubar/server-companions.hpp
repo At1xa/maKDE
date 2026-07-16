@@ -76,8 +76,8 @@ inline void walkCompanions(void *space,unsigned conn,double reveal){
  if(trace.size()<traceLimit){
   auto s=static_cast<uint8_t *>(space);int type=*reinterpret_cast<int *>(s+8);
   // Reveal fields: cur=current (+0x80), tgt=candidate target (+0x88), the two
-  // coordinated-reveal flag bytes (+0x134/+0x135) and the deferred target (+0x138).
-  double cur=*reinterpret_cast<double *>(s+0x80),tgt=*reinterpret_cast<double *>(s+0x88),defer=*reinterpret_cast<double *>(s+0x138);
+  // coordinated-reveal flag bytes (+0x134/+0x135).
+  double cur=*reinterpret_cast<double *>(s+0x80),tgt=*reinterpret_cast<double *>(s+0x88);
   void *ctx=*reinterpret_cast<void **>(s+0xc8); // PKGMenuBarContext, created only with the output
   // Front connection's app-bar-info holds the reveal target effective_reveal reads.
   void *info=conn?n.appBarInfo(conn,space):nullptr;

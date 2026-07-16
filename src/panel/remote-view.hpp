@@ -6,7 +6,6 @@
 @interface MAK4RemoteSurfaceView : NSView
 @property(nonatomic) pid_t owner;
 @property(nonatomic) NSInteger sourceWindow;
-@property(nonatomic) uint32_t contextId;
 @property(nonatomic,copy) NSString *port;
 @end
 @implementation MAK4RemoteSurfaceView

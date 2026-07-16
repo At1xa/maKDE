@@ -6,20 +6,6 @@
 #include <unistd.h>
 
 namespace remoteSurface {
-// The part of a source window that takes clicks, in window-local points; WindowServer
-// passes clicks elsewhere in the window to the window below.
-inline bool eventShape(NSWindow *window,NSRect local) {
-    using Connection=int (*)();using Shape=int (*)(int,int,void *);
-    using Region=int (*)(const CGRect *,void **);using Release=int (*)(void *);
-    static auto connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
-    static auto shape=(Shape)dlsym(RTLD_DEFAULT,"SLSSetWindowEventShape");
-    static auto region=(Region)dlsym(RTLD_DEFAULT,"CGSNewRegionWithRect");
-    static auto release=(Release)dlsym(RTLD_DEFAULT,"CGSReleaseRegion");
-    void *made=nullptr;
-    if(!connection || !shape || !region || !release || region(&local,&made) || !made)return false;
-    bool ok=!shape(connection(),(int)window.windowNumber,made);
-    release(made);return ok;
-}
 // MAK4_PANEL_CHANNEL keeps a disposable owner (a test) apart from the session's panel host.
 inline NSString *channel(NSString *name) {
     const char *suffix=getenv("MAK4_PANEL_CHANNEL");

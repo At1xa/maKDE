@@ -46,7 +46,7 @@ fi
 "$sync" into "$destination" "$root/build/mak4" "$root/PANEL_CHECKLIST.md"
 printf '%s\n' "$root" >"$destination/.source-root"
 printf '%s\n' "$prefix" >"$destination/.installed"
-(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/buttons/service.sh src/*.lua src/panel-process src/status-owners src/runtime config/*.json) >"$destination/.build-receipt"
+(cd "$root"; build/mak4-hash -a 256 "${receipt_files[@]}" src/*.sh src/cmd/*.sh src/*.lua src/panel-process src/status-owners src/runtime config/*.json) >"$destination/.build-receipt"
 ln -sf ../libexec/mak4/mak4 "$destdir$prefix/bin/.mak4.new"
 mv -f "$destdir$prefix/bin/.mak4.new" "$destdir$prefix/bin/mak4"
 install -m 644 "$root/man/mak4.1" "$destdir$prefix/share/man/man1/mak4.1"

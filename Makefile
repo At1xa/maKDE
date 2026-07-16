@@ -136,7 +136,7 @@ build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/server-input.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/server-kawase.o $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
@@ -343,15 +343,9 @@ test-status-tracking: build/menubar-status-test build/menubar-status-test.dylib 
 
 test: test-status-tracking
 
-build/server-input-test: tests/server-input.cpp tests/check.hpp src/menubar/server-input.hpp src/menubar/server-height.hpp
-	$(CXX) -arch arm64e $(CXXFLAGS) $< -framework CoreFoundation -framework CoreGraphics -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
-
-test: build/server-input-test
-
 test: all build/mak4 build/panel-preview-test build/panel-row-test build/task-applet-test build/panel-items-test build/panel-test build/panel-background-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test build/menubar-control-port-test assets/oxygen-panel/pieces.tsv assets/oxygen-panel/solid/pieces.tsv
 	./build/panel-preview-test "$(CURDIR)"
 	./build/panel-row-test
-	./build/server-input-test
 	./build/reveal-state-test
 	./build/dock-import-page-test
 	./build/space-windows-test

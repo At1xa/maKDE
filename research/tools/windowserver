@@ -1,6 +1,6 @@
 #!/bin/bash
 # windowserver COMMAND: one request to mak4's WindowServer runtime, for probes and
-# research (outputs-status, outputs-trace, input-status, kawase-on STRENGTH
+# research (outputs-status, outputs-trace, outputs-retire R G B, kawase-on STRENGTH
 # SATURATION NOISE, kawase-status, ...; src/windowserver.c lists them).
 set -euo pipefail
 root=$(cd -- "$(dirname -- "$0")/../.." && pwd)

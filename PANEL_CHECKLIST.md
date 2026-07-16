@@ -47,10 +47,13 @@ Contracts and implementation boundaries:
    transaction fades the panel with every native output retired;
    `make test-panel-fade` checks it live.
 2. [ ] Replace status registration, ordering, assignment, replication and wake/
-   recreation handling. Preserve item APIs, settings, custom views, actions,
-   drag/hold semantics, accessibility and owner restart behaviour. Owners that
-   register after `panel on`, including restarted ones, are hosted from
-   WindowServer's 0x335 status-bar notification ([tray](research/TRAY.md#new-owners)).
+   recreation handling with windowless status items drawn by the panel, in the
+   eleven stages of [status items](research/STATUS_ITEMS.md#stages): REA and
+   fixture, IOSurface transport, owned Oxygen views, input, third-party items,
+   Control Center modules, registration, accessibility and ordering, Global Menu
+   model windows, system icons from state, removal of interim paths. Preserve
+   item APIs, settings, custom views, actions, drag/hold semantics, accessibility
+   and owner restart behaviour.
 3. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
 4. [x] Isolate native styling/suppression commands from the replacement path.
@@ -163,14 +166,12 @@ The installed dispatcher and theme controller are `src/mak4.c` and
    contract, keep passwords out of logs and command arguments, and verify
    success, cancellation, no-GUI failure and subsequent broker reuse.
 5. [ ] **Shared elevation: `src/cli.sh`.** App-icon and folder-icon scripts
-   source it; the unused theme script also sources it. Reuse C elevation
+   source it. Reuse C elevation
    instead of porting another copy. Preserve source-checkout build checks,
    the root/UID-derived socket identity, broker argument handling and refused
    authorization behaviour. Remove it after its remaining consumers migrate.
-6. [ ] **Unused shell copies.** No current runtime caller was found for
-   `src/cmd/oxygen-theme.sh` or `src/buttons/service.sh`: theme orchestration
-   and `buttons_service()` already run in C. Verify CLI parity, then remove
-   these files and their installer receipt entries rather than port them again.
+6. [x] **Unused shell copies.** The theme and window-buttons shell copies are
+   removed; theme orchestration and `buttons_service()` run in C.
 7. [ ] **Shell inside C: `src/report.c:rss()`.** `popen()` runs `/bin/ps`
    through `/bin/sh` when `proc_pidinfo()` cannot read a task, including the
    root helper. Replace the shell with direct spawn/capture in C. Preserve the
@@ -209,6 +210,15 @@ Source inspection identifies these candidates; speedups require measurement.
 5. [x] **Asset installation.** Runtime artwork totals 54 MiB. Installation removes
    `assets/sources` (4.2 MiB) and the asset build scripts, which stay in the
    checkout. All runtime icon sizes are retained.
+6. [ ] **Blur under change.** Damage under the panel re-runs KWin's passes over
+   the whole backdrop (2848x96 px). Run them over the compositor clip expanded
+   by KWin's expandSize and aligned to 2^iterations texels, so the pixels inside
+   the clip are unchanged ([blur](research/KWIN_BLUR.md)); measure blur cost per
+   frame with a probe window updating under the panel.
+7. [ ] **panel-items memory.** Its footprint is 26 MB at idle (`footprint`, not RSS).
+   Replace growable containers with fixed caps where the domain is bounded (at
+   most 32 pinned applications) and drop caches the panel no longer reads;
+   measure footprint before and after.
 
 ## KDE THEMES
 

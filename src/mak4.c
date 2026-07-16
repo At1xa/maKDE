@@ -1538,8 +1538,6 @@ panel_off(struct vec *menus, struct vec *status_items)
 		if (wait_status(pid))
 			result = 1;
 	}
-	if (windowserver("input-off"))
-		result = 1;
 	if (!result)
 		unlink(pathf("%s/status.pids", panel_state));
 	if (result) {

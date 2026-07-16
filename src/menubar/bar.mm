@@ -38,13 +38,9 @@
 - (void)_setOcclusionStateIsVisible:(BOOL)visible;
 @end
 @interface MAK4_BAR_PANEL : NSPanel
-// Placed over the panel's menu slot: WindowServer does not draw it, so AppKit would
-// otherwise stop drawing the content the panel shows.
-@property(nonatomic) BOOL hostedInput;
 @end
 @implementation MAK4_BAR_PANEL
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
-- (void)_setOcclusionStateIsVisible:(BOOL)visible {[super _setOcclusionStateIsVisible:self.hostedInput?YES:visible];}
 @end
 
 struct Entry {
@@ -116,52 +112,6 @@ unsigned long rebuilds, lines, draws, observing;
 void retireNativeTitles(bool on){
     if(on){if(!nativeTitles::start())throw std::runtime_error("Native title producer retirement unavailable; integrated replacement cannot start.");}
     else nativeTitles::restore();
-}
-// Read-only: AppKit's own menu-bar windows in this process (NSMenuBarReplicantWindow,
-// excluded from CGWindowList); class, number, frame, visible, content view class.
-std::string nativeMenuBarWindows(){
-    std::string out;
-    NSMutableSet *windows=[NSMutableSet setWithArray:NSApp.windows];
-    for(NSNumber *number in [NSWindow windowNumbersWithOptions:NSWindowNumberListAllSpaces])
-        if(NSWindow *window=[NSApp windowWithWindowNumber:number.integerValue])[windows addObject:window];
-    // Replicants are excluded from both lists; reach them through the display windows' hosted list.
-    for(NSWindow *window in windows){
-        const char *name=object_getClassName(window);
-        if(!strstr(name,"MenuBar"))continue;
-        out+=std::string(" [")+name+" #"+std::to_string((long)window.windowNumber)+" "+NSStringFromRect(window.frame).UTF8String+
-            " visible="+std::to_string(window.visible?1:0)+" onActiveSpace="+std::to_string(window.onActiveSpace?1:0)+
-            " view="+(window.contentView?object_getClassName(window.contentView):"-")+"]";
-    }
-    // Object ivars of the main menu's implementation (read only: runtime ivar list,
-    // object_getIvar on '@'-typed ivars; no private method is called).
-    Class presentation=objc_getClass("NSMenuBarPresentationInstance");
-    Method getter=presentation?class_getClassMethod(presentation,sel_registerName("menuBarImpl")):nullptr;
-    id impl=getter && !strcmp(method_getTypeEncoding(getter),"@16@0:8")?((id(*)(id,SEL))objc_msgSend)(presentation,sel_registerName("menuBarImpl")):nil;
-    Ivar views=impl?class_getInstanceVariable(object_getClass(impl),"_displayIDToRepresentationView"):nullptr;
-    NSDictionary *byDisplay=views?object_getIvar(impl,views):nil;
-    if([byDisplay isKindOfClass:NSDictionary.class])for(id display in byDisplay){
-        id representation=byDisplay[display];
-        Ivar backing=class_getInstanceVariable(object_getClass(representation),"_backingViews");
-        NSArray *list=backing?object_getIvar(representation,backing):nil;
-        out+=std::string(" display ")+[[display description] UTF8String]+": backingViews="+std::to_string((long)list.count);
-        for(NSView *view in list){
-            NSWindow *window=[view isKindOfClass:NSView.class]?view.window:nil;
-            out+=std::string(" {view=")+object_getClassName(view)+" window="+(window?object_getClassName(window):"nil");
-            if(window)out+=std::string(" #")+std::to_string((long)window.windowNumber)+" "+NSStringFromRect(window.frame).UTF8String+" visible="+std::to_string(window.visible?1:0)+" level="+std::to_string((long)window.level)+" subviews="+std::to_string((long)window.contentView.subviews.count);
-            out+="}";
-        }
-    }
-    out+=std::string(" impl=")+(impl?object_getClassName(impl):"-");
-    for(Class c=impl?object_getClass(impl):Nil;c && c!=NSObject.class;c=class_getSuperclass(c)){
-        unsigned count=0;Ivar *ivars=class_copyIvarList(c,&count);
-        for(unsigned i=0;i<count;i++){
-            const char *type=ivar_getTypeEncoding(ivars[i]);if(!type || type[0]!='@')continue;
-            id value=object_getIvar(impl,ivars[i]);
-            out+=std::string(" ")+ivar_getName(ivars[i])+"="+(value?object_getClassName(value):"nil");
-        }
-        free(ivars);
-    }
-    return out.empty()?" none":out;
 }
 void scheduleRebuild();
 void drawClock(CGContextRef context,NSRect bounds,NSRect dirty);
@@ -539,8 +489,6 @@ void fitMenuRegion(NSPanel *panel){
     if(!integrated)return;
     NSRect frame=panel.frame;frame.size.width=std::max(1.0,(double)ceil(menuEnd()));
     if(!NSEqualRects(frame,panel.frame))[panel setFrame:frame display:panel.visible];
-    // Clicks on the leading padding belong to whatever the panel shows there.
-    if(((MAK4_BAR_PANEL *)panel).hostedInput)remoteSurface::eventShape(panel,NSMakeRect(start,0,std::max(0.0,(double)NSWidth(frame)-start),NSHeight(frame)));
 }
 // KDE's Digital Clock on the right of the panel. The compact representation is one
 // applet: its layout is kdeClock (DigitalClock.qml), its strings come from the locale.
@@ -569,7 +517,7 @@ NSRect displayedFrame(NSPanel *panel){
     return view->remote?view->hostedFrame:panel.frame;
 }
 NSPoint eventScreenPoint(NSEvent *event){
-    // A shown source sits at its slot, so its own frame converts to the screen.
+    // The event's own window (a popup, during tracking) converts it to the screen.
     return event.window?[event.window convertPointToScreen:event.locationInWindow]:NSEvent.mouseLocation;
 }
 bool downTrackingEvent(id tracking,NSEvent *event){
@@ -603,8 +551,10 @@ bool mouseTrackingEvent(id tracking,NSEvent *event){
     else if(event.CGEvent){CGPoint global=CGEventGetLocation(event.CGEvent);point=NSMakePoint(global.x,NSMaxY(NSScreen.screens.firstObject.frame)-global.y);}
     else point=NSEvent.mouseLocation;
     for(NSPanel *panel in panels){
-        if(!panel.visible || !panel.onActiveSpace || !NSPointInRect(point,displayedFrame(panel)))continue;
         MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
+        if(view->remote){if(NSIsEmptyRect(view->hostedFrame))continue;}
+        else if(!panel.visible || !panel.onActiveSpace)continue;
+        if(!NSPointInRect(point,displayedFrame(panel)))continue;
         NSInteger index=[view indexAtScreenPoint:point];const Entry *entry=entryAt(view,index);
         if(!entry || !entry->item.enabled){view.hovered=-1;return false;}
         view.hovered=index;
@@ -883,15 +833,20 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
     static thread_local std::string threadReply;
     std::string *response=&threadReply; // keep each injector worker's returned pointer independent
     auto action=^{
-        // A press on a title the panel draws ("WINDOW INDEX"): the same title closes its open
-        // menu, another opens through openIndex.
+        // A press on a title the panel draws ("WINDOW INDEX TIMESTAMP"), judged like mouseDown:
+        // tracking may already have acted on the same press (downTrackingEvent), which opened
+        // or closed a menu after the press's timestamp. The same title closes its open menu,
+        // another opens through openIndex.
         if(!strcmp(command,"remote-open")){
             NSArray<NSString *> *parts=[@(path) componentsSeparatedByString:@" "];
-            if(parts.count!=2){*response="ERROR: malformed remote-open.\n";return;}
+            if(parts.count!=3){*response="ERROR: malformed remote-open.\n";return;}
             NSInteger window=parts[0].integerValue,index=parts[1].integerValue;
+            NSTimeInterval pressed=parts[2].doubleValue;
             if(installed && integrated)for(NSPanel *panel in panels)if(panel.windowNumber==window){
                 MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
                 queuePopup(^{
+                    if(session.view && pressed<session.openedAt)return;
+                    if(!session.view && session.closedView==view && session.closedIndex==index && pressed<=session.closedAt)return;
                     if(session.view==view && session.index==index){session.pendingView=nil;session.pending=-1;cancelPopup();}
                     else [view openIndex:index];
                 });
@@ -905,13 +860,12 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             NSArray *frames=remoteSurface::decode(@(path));
             if(![frames isKindOfClass:NSArray.class]){*response="ERROR: malformed source layout.\n";return;}
             if(installed && integrated)for(NSPanel *panel in panels){
-                MAK4_BAR_PANEL *source=(MAK4_BAR_PANEL *)panel;MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
+                MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
                 NSDictionary *placement=nil;
                 for(NSDictionary *frame in frames)if([frame isKindOfClass:NSDictionary.class] && [frame[@"window"] integerValue]==panel.windowNumber){placement=frame;break;}
                 view->hostedFrame=placement?NSRectFromString(placement[@"frame"]):NSZeroRect;
                 view->popupEdge=[placement[@"popup"] isKindOfClass:NSNumber.class]?[placement[@"popup"] doubleValue]:NAN;
                 if(!placement)continue;
-                if(!source.hostedInput){source.hostedInput=YES;[panel _setOcclusionStateIsVisible:YES];}
                 if(!NSEqualRects(panel.frame,view->hostedFrame))[panel setFrame:view->hostedFrame display:NO];
                 fitMenuRegion(panel);
             }

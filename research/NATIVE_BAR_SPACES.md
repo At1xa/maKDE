@@ -133,4 +133,4 @@ page's protection, neighbouring bytes and restoration in-process.
 ## SEE ALSO
 
 [Panel tasks](../PANEL_CHECKLIST.md), [ownership](MENU_BAR_RETIREMENT.md),
-[hosted input](HOSTED_INPUT.md), [tray](TRAY.md), [analysis](REA.md).
+[tray](TRAY.md), [status items](STATUS_ITEMS.md), [analysis](REA.md).

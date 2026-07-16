@@ -12,7 +12,6 @@
 #include "server-outputs.hpp"
 #include "server-kawase.hpp"
 #include "server-tracking.hpp"
-#include "server-input.hpp"
 extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
 namespace {
@@ -321,10 +320,6 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  if(cmd=="kawase-off"){serverKawase::remove(serverOutputs::patch,out);return 0;}
  if(cmd=="kawase-status"){serverKawase::report(out);return 0;}
  if(cmd=="kawase-trace"){serverKawase::trace(out);return 0;}
- // Clicks for undrawn windows tagged as hosted (server-input.hpp).
- if(cmd=="input-on"){serverInput::install(serverOutputs::patch,out);return 0;}
- if(cmd=="input-off"){serverInput::remove(serverOutputs::patch,out);return 0;}
- if(cmd=="input-status"){serverInput::report(out);return 0;}
  // Styling and title suppression act on Apple's bar, which the panel's retirement removed.
  need(!serverOutputs::gated()||(cmd!="set"&&cmd!="set-over"&&cmd!="refresh"&&cmd!="titles-hide"&&cmd!="titles-show"),
   "Native menu-bar outputs are retired by the panel; menu-bar styling is unavailable");

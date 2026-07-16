@@ -73,7 +73,7 @@ int main(int argc,char **argv){@autoreleasepool{
         MAK4RemoteSurfaceView *view=[[MAK4RemoteSurfaceView alloc] initWithFrame:NSMakeRect(0,0,60,40)];
         check::that([view hitTest:NSMakePoint(30,20)]==nil,"the panel slot takes no clicks; the source at the slot takes them");
         view.owner=[description[@"pid"] intValue];view.sourceWindow=[description[@"window"] integerValue];view.port=description[@"port"];
-        host.contentView=view;view.contextId=[description[@"context"] unsignedIntValue];[host orderFrontRegardless];pump(.15);
+        host.contentView=view;[host orderFrontRegardless];pump(.15);
         check::that(view.layer.sublayers.count==0,"the panel slot holds no copy of the source; the source draws itself");
         NSString *fadeName=[NSString stringWithFormat:@"org.mak4.panel.fade-fixture.%d",view.owner];
         menubarFade::collect((__bridge CFStringRef)fadeName);

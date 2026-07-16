@@ -76,7 +76,9 @@ Each owner's source window draws itself at its panel slot and takes its own
 clicks, as a status window does over Apple's bar; the panel holds only the slot
 geometry it pushes to the owner. The window's convertRectToScreen: answers that
 frame, so Control Center computes module placement natively from the visible
-icon. Global monitors in a status owner do not receive presses on its own items,
+icon. These source windows are interim: [status items](STATUS_ITEMS.md) replaces
+them with windowless items drawn by the panel. Global monitors in a status owner
+do not receive presses on its own items,
 which WindowServer delivers natively to the source. Control Center
 switches modules through its own press path.
 While an item's menu tracks, a press anywhere on the panel closes it without

@@ -165,7 +165,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (void)mouseDown:(NSEvent *)event {
  NSPoint point=[self convertPoint:event.locationInWindow fromView:nil];
  for(NSDictionary *item in _items)if(NSPointInRect(point,[item[@"rect"] rectValue]) && [item[@"enabled"] boolValue]){
-  if(item[@"index"]){remoteSurface::command(_port,"remote-open",[NSString stringWithFormat:@"%ld %ld",(long)_sourceWindow,(long)[item[@"index"] integerValue]]);return;}
+  if(item[@"index"]){remoteSurface::command(_port,"remote-open",[NSString stringWithFormat:@"%ld %ld %.6f",(long)_sourceWindow,(long)[item[@"index"] integerValue],event.timestamp]);return;}
   // The app tracks its native menu in its own loop; never block the panel on it.
   id element=item[@"element"];
   _pressedElement=element;
@@ -708,7 +708,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];[[self compositionIn:window] addSubview:remote];}
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
-   remote.contextId=[item[@"context"] unsignedIntValue];
   }
   right-=_statusWidths[pid];
  }

@@ -28,10 +28,8 @@ request file. `loaded` and `height` records there are keyed by WindowServer
 PID; a replacement image restores the old one and reapplies the recorded height.
 The broker socket is named by the user ID and a SHA-256 prefix of the root path.
 
-`src/cmd/oxygen-theme.sh` and `src/buttons/service.sh` have no current runtime
-callers; their functionality is in `src/theme.c` and `src/mak4.c` respectively.
-The installer still copies them as part of the source directory and includes
-them in its receipt. Remaining migration work is in
+Theme orchestration runs in `src/theme.c` and the window-buttons service in
+`src/mak4.c`. Remaining migration work is in
 [runtime language migration](../PANEL_CHECKLIST.md#runtime-language-migration).
 
 Aggregate toggles finish cache and preference writes before restarting their
@@ -110,13 +108,13 @@ draw themselves at their slots.
 Task selection uses each panel's front-app record and matches grouped process IDs;
 Workspace activation updates the record without replacing it on Space-change events.
 remote-surface.hpp carries owner messages: menu titles, tray sources and
-pushed slot frames; remote-view.hpp holds a source's slot geometry. `MAK4_PANEL_CHANNEL`, when set in an owner, suffixes the host port
-and the status/surface notification names that owner uses, so a disposable test
-owner is not adopted by the session's panel host. Tray sources receive native pointer events; menu sources still use
-the owner's event port without waiting for a reply.
-WindowServer's tagged hosted-input hook and the source-alpha probes are described
-in [HOSTED_INPUT.md](HOSTED_INPUT.md). Source suppression and native event delivery
-are integrated for tray sources; menu sources remain offscreen.
+pushed slot frames; remote-view.hpp holds a source's slot geometry.
+`MAK4_PANEL_CHANNEL`, when set in an owner, suffixes the host port and the
+status/surface notification names that owner uses, so a disposable test owner is
+not adopted by the session's panel host. Tray sources receive native pointer
+events; a press on a panel-drawn menu title goes to the owner's control port
+without waiting for a reply. The windowless status-item plan that replaces the
+tray sources is in [status items](STATUS_ITEMS.md).
 The host's control endpoint receives context registrations directly (message 4)
 and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
 Window levels do not determine panel ownership or fade eligibility.

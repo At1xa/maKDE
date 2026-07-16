@@ -23,13 +23,6 @@ inline OpacityMode opacityMode(const char *name, bool adaptiveTransparency=true)
     if (name && !std::strcmp(name, "translucent")) return OpacityMode::Translucent;
     return OpacityMode::Adaptive;
 }
-inline const char *opacityModeName(OpacityMode mode) {
-    switch (mode) {
-    case OpacityMode::Opaque: return "opaque";
-    case OpacityMode::Translucent: return "translucent";
-    default: return "adaptive";
-    }
-}
 // The panel's inputs. floating is PanelView::setFloating (panelview.cpp:401-415); screenCovered
 // is Panel.qml:191 (a touching window of a NormalPanel, see the window list helper); compositing
 // is Panel.qml:190 and is always true on macOS; floatingApplets is containment.floatingApplets.

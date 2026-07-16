@@ -29,7 +29,7 @@ void cancel(id owner,SEL selector){
     }
     if(!handled)((void(*)(id,SEL))original)(owner,selector);
 }
-void cancelPresentation(NSMenu *menu){
+inline void cancelPresentation(NSMenu *menu){
     if(active && cancelMethod.original)((void(*)(id,SEL))cancelMethod.original)(menu,@selector(cancelTrackingWithoutAnimation));
     else [menu cancelTrackingWithoutAnimation];
 }
