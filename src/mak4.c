@@ -1003,18 +1003,6 @@ windowserver(const char *verb)
 	return status;
 }
 
-static int
-windowserver_quiet(const char *verb)
-{
-	pid_t pid = fork_checked();
-
-	if (pid == 0) {
-		silence_stdout();
-		_exit(windowserver(verb) ? 1 : 0);
-	}
-	return wait_status(pid);
-}
-
 static const char *panel_targets[] = {
     "build/panel-session",
     "build/panel-items",
@@ -1267,8 +1255,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		touch(pathf("%s/status.pids", panel_state));
 	}
 	ws_start = now_ms();
-	if (windowserver_quiet("input-on"))
-		die("WindowServer hosted input could not start");
 	{
 		struct vec a = {0};
 
@@ -1303,10 +1289,27 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 			free(h);
 			free(displays);
 		}
-		if (windowserver("outputs-retire"))
-			fputs("WARNING: native menu-bar outputs stayed; the "
-			      "panel does not replace Apple's bar.\n",
-			      stderr);
+		{
+			struct vec a = {0};
+			char *rgb, *retire;
+
+			vpush(&a, "env");
+			vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
+			vpush_owned(&a, pathf("%s/build/panel-items", root));
+			vpush(&a, "background");
+			vpush(&a, root);
+			rgb = capture_trim(vargv(&a));
+			vfree(&a);
+			retire = pathf("outputs-retire %s",
+			               rgb && *rgb ? rgb : "41 46 51");
+			if (windowserver(retire))
+				fputs("WARNING: native menu-bar outputs stayed; "
+				      "the panel does not replace Apple's "
+				      "bar.\n",
+				      stderr);
+			free(retire);
+			free(rgb);
+		}
 		{
 			struct vec a = {0};
 

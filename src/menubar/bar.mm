@@ -84,6 +84,7 @@ struct Session {
     NSTimeInterval closedAt=-1;
     bool woken=false;
 } session;
+void publishMenus(bool retiring=false);
 // A popup runs a nested event loop. Opening it from a main-dispatch block
 // prevents that loop from servicing AppKit's own main-queue dismissal work.
 // Run-loop blocks allow that reentrancy and still defer until tracking unwinds.
@@ -385,11 +386,13 @@ static const Entry *entryAt(MAK4_BAR_VIEW *view, NSInteger index){
     while(view && view->attached && entryAt(view,index)){
         session.view=view;session.index=index;session.pendingView=nil;session.pending=-1;
         session.openedAt=NSProcessInfo.processInfo.systemUptime;
+        publishMenus();
         [view track:index];
         session.closedView=view;session.closedIndex=index;session.closedAt=NSProcessInfo.processInfo.systemUptime;
         dropPopupWake();
         NSWindow *closing=session.closing;session.closing=nil;
         session.view=nil;session.index=-1;
+        publishMenus();
         view.hovered=[view indexAtScreenPoint:NSEvent.mouseLocation];
         [view setNeedsDisplay:YES];
         [closing orderOut:nil];[closing close];
@@ -453,14 +456,20 @@ bool installed, flushPending;
 bool integrated;
 NSString *publishedMenus;
 CGFloat menuEnd();
-void publishMenus(bool retiring=false){
+// The panel draws each Space's titles itself from these entries (panel-host.mm); a press there
+// comes back as remote-open, and the menu opens from this process at the pushed slot.
+void publishMenus(bool retiring){
     if(!integrated)return;
+    NSMutableArray *titles=[NSMutableArray new];
+    if(!retiring && model)for(const Entry &entry:*model)
+        [titles addObject:@{@"title":entry.title ?: @"",@"x":@(NSMinX(entry.rect)),@"width":@(NSWidth(entry.rect)),@"enabled":@(entry.item.enabled)}];
     NSMutableArray *surfaces=[NSMutableArray new];
     if(!retiring)for(NSPanel *panel in panels){
-        uint32_t context=remoteSurface::context(panel);
-        if(context)[surfaces addObject:@{@"window":@(panel.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
+        MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
+        [surfaces addObject:@{@"window":@(panel.windowNumber),@"port":remoteSurface::ownPort(),
             @"target":@(menuSpaces::target(panel).key().c_str()),@"width":@(NSWidth(panel.frame)),
-            @"height":@(NSHeight(panel.frame)),@"inset":@(start)}];
+            @"height":@(NSHeight(panel.frame)),@"inset":@(start),@"titles":titles,
+            @"open":@(session.view==view?session.index:-1)}];
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"end":@(retiring?-1:menuEnd()),@"surfaces":surfaces});
     if(![publishedMenus isEqual:message]){publishedMenus=message;
@@ -684,7 +693,6 @@ void applyReveal(){
         if(menuSpaces::signature(wanted)!=spaceWindowKey){layout();return;}
     }
     double amount=currentReveal();
-    NSUInteger sourceIndex=0;
     for(NSPanel *panel in panels){
         auto target=menuSpaces::target(panel);
         NSScreen *screen=target.screen ?: panel.screen ?: NSScreen.mainScreen;
@@ -695,11 +703,11 @@ void applyReveal(){
         if(integrated){
             MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
             view->remote=YES;
-            // The shown source sits over its slot (remote-layout); the others stay off screen.
-            frame.origin=!NSIsEmptyRect(view->hostedFrame)?view->hostedFrame.origin:NSMakePoint(-30000-(CGFloat)sourceIndex*1000,-30000);
-            ++sourceIndex;
-            if(!NSEqualRects(frame,panel.frame))[panel setFrame:frame display:NO];
-            panel.alphaValue=1;remoteSurface::context(panel);continue;
+            // The panel draws the titles; this window only holds the model and the pushed slot
+            // that anchors its popups, and is never on screen.
+            if(!NSIsEmptyRect(view->hostedFrame) && !NSEqualRects(view->hostedFrame,panel.frame))[panel setFrame:view->hostedFrame display:NO];
+            if(panel.visible)[panel orderOut:nil];
+            continue;
         }
         if(!NSEqualPoints(frame.origin,panel.frame.origin))[panel setFrameOrigin:frame.origin];
         panel.alphaValue=overviewActive?0:1;
@@ -875,9 +883,24 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
     static thread_local std::string threadReply;
     std::string *response=&threadReply; // keep each injector worker's returned pointer independent
     auto action=^{
+        // A press on a title the panel draws ("WINDOW INDEX"): the same title closes its open
+        // menu, another opens through openIndex.
+        if(!strcmp(command,"remote-open")){
+            NSArray<NSString *> *parts=[@(path) componentsSeparatedByString:@" "];
+            if(parts.count!=2){*response="ERROR: malformed remote-open.\n";return;}
+            NSInteger window=parts[0].integerValue,index=parts[1].integerValue;
+            if(installed && integrated)for(NSPanel *panel in panels)if(panel.windowNumber==window){
+                MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
+                queuePopup(^{
+                    if(session.view==view && session.index==index){session.pendingView=nil;session.pending=-1;cancelPopup();}
+                    else [view openIndex:index];
+                });
+                *response="PASS: menu opening.\n";return;
+            }
+            *response="ERROR: no such menu source.\n";return;
+        }
         // The slot of each source the host shows ([{window, frame}], screen points); a source
-        // not listed is not shown and goes off screen. WindowServer does not draw a tagged
-        // source but gives it clicks (server-input.hpp), so it takes them at its slot.
+        // not listed has no slot to anchor its popups.
         if(!strcmp(command,"remote-layout")){
             NSArray *frames=remoteSurface::decode(@(path));
             if(![frames isKindOfClass:NSArray.class]){*response="ERROR: malformed source layout.\n";return;}
@@ -888,13 +911,9 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 view->hostedFrame=placement?NSRectFromString(placement[@"frame"]):NSZeroRect;
                 view->popupEdge=[placement[@"popup"] isKindOfClass:NSNumber.class]?[placement[@"popup"] doubleValue]:NAN;
                 if(!placement)continue;
-                if(!source.hostedInput){
-                    if(!remoteSurface::suppress(panel)){*response="ERROR: source suppression unavailable.\n";return;}
-                    source.hostedInput=YES;[panel _setOcclusionStateIsVisible:YES];
-                }
+                if(!source.hostedInput){source.hostedInput=YES;[panel _setOcclusionStateIsVisible:YES];}
                 if(!NSEqualRects(panel.frame,view->hostedFrame))[panel setFrame:view->hostedFrame display:NO];
                 fitMenuRegion(panel);
-                if(!panel.visible)[panel orderFrontRegardless];
             }
             if(installed && integrated)applyReveal();
             *response="PASS: source layout applied.\n";return;

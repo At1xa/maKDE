@@ -277,7 +277,7 @@ struct Background {
             windows=next;screens=expanded;spaceTargets=*targets;
         }else if(!spaceTargets.empty()){clear();spaceTargets.clear();}
         while(windows.count>screens.count){[windows.lastObject orderOut:nil];[windows.lastObject close];[windows removeLastObject];}
-        NSColor *fallback=color(config[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
+        NSColor *fallback=background(config);
         Blur blur=blurSettings(config);
         bool shadows=config[@"shadow"]?[config[@"shadow"] boolValue]:true;
         menuPanel::Shadow tiles{};std::string error;

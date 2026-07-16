@@ -39,7 +39,7 @@ char *argv0 = "mak4-windowserver";
 
 static const char *verbs[] = {
 	"set", "set-over", "restore", "verify", "refresh", "toggle", "dump",
-	"titles-hide", "titles-show", "height-restore", "outputs-retire",
+	"titles-hide", "titles-show", "height-restore",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
 	"kawase-trace", "input-on", "input-off", "input-status",
@@ -48,6 +48,7 @@ static const char *verbs[] = {
 static const char *patterns[] = {
 	"^height [0-9]{2,3}( [0-9]{1,10}){1,32}$",
 	"^kawase-(on|passive) [0-9]{1,2} [0-9]{3} [0-9]{1,2}$",
+	"^outputs-retire [0-9]{1,3} [0-9]{1,3} [0-9]{1,3}$",
 };
 
 static pid_t ws;

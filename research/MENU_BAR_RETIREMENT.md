@@ -128,8 +128,8 @@ word, executes `rebuild_one_menu_bar`'s guarded return from that page, restores
 it and compares the whole page with the original. It does not rebuild Spaces,
 which needs WindowServer's session.
 
-`research/tools/windowserver outputs-retire` applies the gate in WindowServer and rebuilds every
-menu Space; it restores production and reports an error if any output remains.
+`research/tools/windowserver "outputs-retire R G B"` (the panel background,
+0-255 sRGB) applies the gate in WindowServer and rebuilds every menu Space; it restores production and reports an error if any output remains.
 `outputs-restore` removes the gate and rebuilds; `outputs-status` reports the
 gate, the number of outputs and, while placement is installed, its stub entries,
 placements and moved companion windows; `outputs-trace` adds the per-placement

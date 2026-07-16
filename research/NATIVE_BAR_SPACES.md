@@ -81,10 +81,9 @@ cloning of every item on every desktop or a generic transition notification.
 target desktop Spaces; fullscreen panels target WallSpaces. The parent managed
 Space, WallSpace and content tile are separate identities.
 
-The integrated host owns one composed panel per target. Menus and tray items
-publish live layer contexts. The host embeds them with CALayerHost and pushes
-source frames to match the visible slots. Tagged native sources receive input
-in their owners; source occlusion cannot discard hosted content.
+The integrated host owns one composed panel per target. Menu owners publish
+their titles, which the host draws; tray items' own windows sit at the visible
+slots and receive native input. The host pushes source frames to match the slots.
 
 Persistent target keys retain panel identities across topology changes.
 A transient empty topology does not destroy existing outputs. Fullscreen

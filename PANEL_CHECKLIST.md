@@ -16,7 +16,8 @@ Current functionality:
 
 - The host owns docking geometry, animation and each desktop's saved pose.
 - App menus reuse native models and actions with replacement labels and tracking.
-- Menus and tray items expose live hosted layers; source frames match their slots.
+- Global Menu titles are drawn by the panel from owner data; tray items' own windows
+  sit at their slots.
 - WindowServer publishes the configured panel height.
 - Fullscreen reveal and Mission Control fade follow native events.
 - Task highlights follow each Space's front-app record.

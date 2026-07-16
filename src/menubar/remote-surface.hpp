@@ -6,14 +6,6 @@
 #include <unistd.h>
 
 namespace remoteSurface {
-inline bool suppress(NSWindow *window) {
-    using Connection=int (*)();using Tags=int (*)(int,int,uint64_t *,int);
-    static auto connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
-    static auto tags=(Tags)dlsym(RTLD_DEFAULT,"SLSSetWindowTags");
-    if(!connection || !tags)return false;
-    uint64_t bits[2]={1ull<<61,0};
-    return !tags(connection(),(int)window.windowNumber,bits,64);
-}
 // The part of a source window that takes clicks, in window-local points; WindowServer
 // passes clicks elsewhere in the window to the window below.
 inline bool eventShape(NSWindow *window,NSRect local) {

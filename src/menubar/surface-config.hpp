@@ -95,4 +95,6 @@ inline NSColor *color(id values,NSColor *fallback){
     }
     return [NSColor colorWithSRGBRed:[values[0] doubleValue] green:[values[1] doubleValue] blue:[values[2] doubleValue] alpha:1];
 }
+// The panel background: the configured colour, otherwise Oxygen's.
+inline NSColor *background(NSDictionary *config){return color(config[@"background"],[NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);}
 }}

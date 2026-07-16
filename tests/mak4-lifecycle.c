@@ -220,6 +220,8 @@ fixture(int argc, char **argv)
 			puts("1");
 		else if (!strcmp(argv[1], "blur"))
 			puts("0 100 1");
+		else if (!strcmp(argv[1], "background"))
+			puts("41 46 51");
 		return 0;
 	}
 	puts("PASS: fixture native tool");

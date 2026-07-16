@@ -5,6 +5,7 @@ local images = {
 	SkyLight = '/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight',
 	AppKit = '/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit',
 	HIToolbox = '/System/Library/Frameworks/Carbon.framework/Versions/A/Frameworks/HIToolbox.framework/Versions/A/HIToolbox',
+	QuartzCore = '/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore',
 }
 local standalone = {
 	ControlCenter = '/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter',

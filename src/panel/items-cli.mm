@@ -30,6 +30,17 @@ int main(int argc,char **argv){@autoreleasepool{
         auto panel=menuSurface::surface(attached,screen);
         printf("%ld\n",lround(NSMaxY(screen)-NSMinY(panel.frame)));return 0;
     }
+    // The panel background as "R G B", 0-255 sRGB, for WindowServer's status-item
+    // appearance on retired menu Spaces (server-menu-status.hpp).
+    if(argc==3 && !strcmp(argv[1],"background")){
+        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
+        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
+        NSData *data=[NSData dataWithContentsOfFile:source];
+        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+        if(![parsed isKindOfClass:NSDictionary.class] || !menuSurface::validate(parsed).empty())return 1;
+        NSColor *background=menuSurface::background(parsed);
+        printf("%ld %ld %ld\n",lround(background.redComponent*255),lround(background.greenComponent*255),lround(background.blueComponent*255));return 0;
+    }
     // KWin's Effect-blur settings for WindowServer's Kawase hook (server-kawase.mm):
     // "STRENGTH SATURATION NOISE", strength 0 when the blur is off.
     if(argc==3 && !strcmp(argv[1],"blur")){

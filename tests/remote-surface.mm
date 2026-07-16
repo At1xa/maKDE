@@ -31,12 +31,6 @@ static void pump(double seconds) {
         if(event)[NSApp sendEvent:event];
     }
 }
-static NSColor *sample(NSWindow *window) {
-    CGImageRef image=CGWindowListCreateImage(CGRectNull,kCGWindowListOptionIncludingWindow,(CGWindowID)window.windowNumber,kCGWindowImageBoundsIgnoreFraming);
-    if(!image)return nil;
-    NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithCGImage:image];CGImageRelease(image);
-    return [[bitmap colorAtX:bitmap.pixelsWide/2 y:bitmap.pixelsHigh/2] colorUsingColorSpace:NSColorSpace.deviceRGBColorSpace];
-}
 int main(int argc,char **argv){@autoreleasepool{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];[NSApp finishLaunching];
     if(argc==3){
@@ -77,11 +71,10 @@ int main(int argc,char **argv){@autoreleasepool{
         host.releasedWhenClosed=NO;
         host.level=NSStatusWindowLevel+2;
         MAK4RemoteSurfaceView *view=[[MAK4RemoteSurfaceView alloc] initWithFrame:NSMakeRect(0,0,60,40)];
-        check::that([view hitTest:NSMakePoint(30,20)]==nil,"the panel copy takes no clicks; WindowServer gives them to the source at its slot");
+        check::that([view hitTest:NSMakePoint(30,20)]==nil,"the panel slot takes no clicks; the source at the slot takes them");
         view.owner=[description[@"pid"] intValue];view.sourceWindow=[description[@"window"] integerValue];view.port=description[@"port"];
         host.contentView=view;view.contextId=[description[@"context"] unsignedIntValue];[host orderFrontRegardless];pump(.15);
-        NSColor *before=sample(host);
-        check::that(before && before.blueComponent>before.greenComponent+.5,"the host displays the offscreen owner's blue content");
+        check::that(view.layer.sublayers.count==0,"the panel slot holds no copy of the source; the source draws itself");
         NSString *fadeName=[NSString stringWithFormat:@"org.mak4.panel.fade-fixture.%d",view.owner];
         menubarFade::collect((__bridge CFStringRef)fadeName);
         check::that(menubarFade::windows.size()==1 && menubarFade::windows.front().id==(uint32_t)view.sourceWindow,

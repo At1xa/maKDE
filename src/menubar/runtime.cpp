@@ -299,7 +299,13 @@ int execute(const std::string &command,const char *path,std::ostream &out){
  // WindowServer's native menu-bar outputs (server-outputs.hpp); independent of
  // the layer styling, which has no outputs to attach to while they are retired.
  // Styling attaches to native outputs; retiring them under it would let it re-attach on restore.
- if(cmd=="outputs-retire"){need(!assets,"Menu-bar styling is active; turn menu-bar background off first");serverOutputs::retire(out);return 0;}
+ // "outputs-retire R G B": the panel's background, 0-255 sRGB.
+ if(cmd.rfind("outputs-retire ",0)==0){
+  need(!assets,"Menu-bar styling is active; turn menu-bar background off first");
+  std::istringstream words(cmd.substr(15));int r,g,b;
+  need(bool(words>>r>>g>>b)&&r>=0&&r<256&&g>=0&&g<256&&b>=0&&b<256,"outputs-retire takes the panel background as R G B, 0-255");
+  const float background[3]={r/255.0f,g/255.0f,b/255.0f};serverOutputs::retire(background,out);return 0;
+ }
  if(cmd=="outputs-restore"){serverOutputs::restore(out);return 0;}
  if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}
  if(cmd=="outputs-trace"){serverOutputs::trace(out);return 0;}

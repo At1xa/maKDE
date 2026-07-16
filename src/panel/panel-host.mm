@@ -45,12 +45,17 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 @property(nonatomic,readonly) NSArray *menuItems;
 - (void)showItems:(NSArray *)items;
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen;
+- (void)showOwnerTitles:(NSArray *)titles port:(NSString *)port window:(NSInteger)window open:(NSInteger)open offset:(CGFloat)offset;
+- (BOOL)showsOwner;
 - (void)clear;
 - (void)cancelMenu;
 - (void)finishMenuWork;
 @end
 @implementation MAK4AXMenuView {
- NSMutableArray *_items; // {element,title,rect,enabled}
+ NSMutableArray *_items; // {element,title,rect,enabled} or, from an owner runtime, {index,title,rect,enabled}
+ NSArray *_owner; // the last owner titles shown, so an unchanged publish draws nothing
+ NSString *_port;
+ NSInteger _sourceWindow,_open;
  NSInteger _hovered;
  id _pressedElement;
  dispatch_group_t _menuWork;
@@ -59,7 +64,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  // menu later on the target's main loop, NSMenuItem accessibilityPerformAction:).
  std::atomic<unsigned long> _menuGeneration;
 }
-- (instancetype)initWithFrame:(NSRect)frame{if((self=[super initWithFrame:frame])){_items=[NSMutableArray new];_hovered=-1;_menuWork=dispatch_group_create();}return self;}
+- (instancetype)initWithFrame:(NSRect)frame{if((self=[super initWithFrame:frame])){_items=[NSMutableArray new];_hovered=-1;_open=-1;_menuWork=dispatch_group_create();}return self;}
 - (BOOL)isAccessibilityElement{return NO;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
 // Only titles take the mouse; tasks below keep their own input.
@@ -84,7 +89,23 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  });
 }
 - (void)finishMenuWork{dispatch_group_wait(_menuWork,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC));}
-- (void)clear{[self cancelMenu];if(!_items.count)return;[_items removeAllObjects];_hovered=-1;[self updateTrackingAreas];self.needsDisplay=YES;}
+- (BOOL)showsOwner{return _owner!=nil;}
+- (void)clear{[self cancelMenu];_owner=nil;_port=nil;_open=-1;if(!_items.count)return;[_items removeAllObjects];_hovered=-1;[self updateTrackingAreas];self.needsDisplay=YES;}
+// An owner runtime's titles (bar.mm publishMenus), at its own rects shifted by offset; a press
+// asks the owner to open that menu (remote-open), which it anchors at its pushed slot.
+- (void)showOwnerTitles:(NSArray *)titles port:(NSString *)port window:(NSInteger)window open:(NSInteger)open offset:(CGFloat)offset {
+ CGFloat height=NSHeight(self.superview.bounds); // the panel body, sized before the titles
+ NSArray *key=@[titles ?: @[],port ?: @"",@(window),@(open),@(offset),@(height)];
+ if([_owner isEqual:key])return;
+ [self clear];
+ for(NSUInteger i=0;i<titles.count;++i){
+  NSDictionary *title=titles[i];
+  NSRect rect=NSMakeRect([title[@"x"] doubleValue]+offset,0,[title[@"width"] doubleValue],height);
+  [_items addObject:@{@"index":@(i),@"title":title[@"title"] ?: @"",@"enabled":title[@"enabled"] ?: @YES,@"rect":[NSValue valueWithRect:rect]}];
+ }
+ _owner=key;_port=[port copy];_sourceWindow=window;_open=open;
+ [self updateTrackingAreas];self.needsDisplay=YES;
+}
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen {
  (void)screen;
  [self clear];NSMutableArray *items=[NSMutableArray new];
@@ -122,19 +143,29 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 }
 - (void)mouseEntered:(NSEvent *)event{_hovered=[event.trackingArea.userInfo[@"index"] integerValue];self.needsDisplay=YES;}
 - (void)mouseExited:(NSEvent *)event{if(_hovered==[event.trackingArea.userInfo[@"index"] integerValue]){_hovered=-1;self.needsDisplay=YES;}}
+// As the owner runtime draws its titles (bar.mm): KDE's 6 pt margin, the line centred on its
+// typographic height, the tray applets' Icon.active brightening while hovered or open.
 - (void)drawRect:(NSRect)dirty {
- (void)dirty;
+ CGContextRef context=NSGraphicsContext.currentContext.CGContext;
+ CGContextSaveGState(context);
+ CGContextSetTextMatrix(context,CGAffineTransformIdentity);
  for(NSUInteger i=0;i<_items.count;++i){
   NSDictionary *item=_items[i];NSRect rect=[item[@"rect"] rectValue];
-  NSColor *text=(NSInteger)i==_hovered?self.highlightedText:self.foreground;
-  NSDictionary *attributes=@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:[item[@"enabled"] boolValue]?text:[self.foreground colorWithAlphaComponent:0.45]};
-  NSSize size=[item[@"title"] sizeWithAttributes:attributes];
-  [item[@"title"] drawAtPoint:NSMakePoint(round(NSMidX(rect)-size.width/2),round(NSMidY(rect)-size.height/2)) withAttributes:attributes];
+  if(!NSIntersectsRect(rect,dirty))continue;
+  bool enabled=[item[@"enabled"] boolValue],highlighted=enabled && ((NSInteger)i==_hovered || (NSInteger)i==_open);
+  NSAttributedString *text=[[NSAttributedString alloc] initWithString:item[@"title"] attributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:highlighted?self.highlightedText:self.foreground}];
+  CTLineRef line=CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)text);
+  CGFloat ascent,descent;CTLineGetTypographicBounds(line,&ascent,&descent,nullptr);
+  CGContextSetAlpha(context,enabled?1:0.45);
+  CGContextSetTextPosition(context,NSMinX(rect)+6,round((NSHeight(self.bounds)-ascent-descent)/2+descent));
+  CTLineDraw(line,context);CFRelease(line);
  }
+ CGContextRestoreGState(context);
 }
 - (void)mouseDown:(NSEvent *)event {
  NSPoint point=[self convertPoint:event.locationInWindow fromView:nil];
  for(NSDictionary *item in _items)if(NSPointInRect(point,[item[@"rect"] rectValue]) && [item[@"enabled"] boolValue]){
+  if(item[@"index"]){remoteSurface::command(_port,"remote-open",[NSString stringWithFormat:@"%ld %ld",(long)_sourceWindow,(long)[item[@"index"] integerValue]]);return;}
   // The app tracks its native menu in its own loop; never block the panel on it.
   id element=item[@"element"];
   _pressedElement=element;
@@ -208,7 +239,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  std::string _dockedSpace;
  kdePanel::FloatingAnimation _floatingAnimation;
  BOOL _floatingFramePending;
- BOOL _sourcesStale; // source frames held while the panel moves
  std::map<std::string,pid_t> _panelOwners;
  std::vector<double> _panelReveals;
  unsigned long _animationFrames;
@@ -465,7 +495,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  menuSurface::floatingness=current;
  double commitStart=CACurrentMediaTime();[CATransaction commit];
- [self postSettledSources];
+ [self postSourceLayouts];
  if(getenv("MAK4_PROFILE_PANEL"))fprintf(stderr,"panel geometry: background %.3f content %.3f remote %.3f display %.3f commit %.3f total %.3f ms\n",(backgroundEnd-started)*1000,contentTime*1000,remoteTime*1000,displayTime*1000,(CACurrentMediaTime()-commitStart)*1000,(CACurrentMediaTime()-started)*1000);
 }
 - (void)animatePanel {
@@ -479,7 +509,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   [self layoutPanels];++_animationFrames;
   _animationMax=std::max(_animationMax,CACurrentMediaTime()-started);
  }
- if(_sourcesStale)[self postSettledSources];
 }
 - (void)measure {
  _measurePending=NO;
@@ -652,14 +681,16 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(NSDictionary *item in _menuSurfaces[@(pid)])if([item[@"target"] isEqual:@(target.key().c_str())]){selected=item;break;}
  MAK4RemoteSurfaceView *remote=nil;
  for(NSView *candidate in [self compositionIn:window].subviews)if([candidate.identifier isEqual:@"remote-menu"]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
- [self fallbackIn:window].hidden=selected!=nil;
- if(!selected){[remote removeFromSuperview];return;}
+ MAK4AXMenuView *titles=[self fallbackIn:window];
+ if(!selected){[remote removeFromSuperview];if(titles.showsOwner)[titles clear];titles.hidden=NO;return;}
  if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";[[self compositionIn:window] addSubview:remote];}
  remote.owner=pid;remote.port=[selected[@"port"] isKindOfClass:NSString.class]?selected[@"port"]:nil;remote.sourceWindow=[selected[@"window"] integerValue];
  MAK4PanelPreview *view=[self viewIn:window];
  remote.frame=NSMakeRect(view.menuStart-[selected[@"inset"] doubleValue],0,[selected[@"width"] doubleValue],[selected[@"height"] doubleValue]);
  remote.hidden=!view.contentFits;
- remote.contextId=[selected[@"context"] unsignedIntValue];
+ [titles showOwnerTitles:[selected[@"titles"] isKindOfClass:NSArray.class]?selected[@"titles"]:@[] port:remote.port window:remote.sourceWindow
+                    open:[selected[@"open"] integerValue] offset:titles.contentLeft-[selected[@"inset"] doubleValue]];
+ titles.hidden=!view.contentFits;
 }
 - (void)layoutRemoteTray:(NSPanel *)window {
  NSMutableSet<NSString *> *wanted=[NSMutableSet new];
@@ -684,13 +715,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(NSView *candidate in [[self compositionIn:window].subviews copy])
   if([candidate.identifier hasPrefix:@"tray/"] && ![wanted containsObject:candidate.identifier])[candidate removeFromSuperview];
 }
-// Sources follow only a settled panel: one push when the motion ends, not one per frame.
-- (void)postSettledSources {
- bool moving=_floatingAnimation.active(CACurrentMediaTime());
- for(double reveal:_panelReveals)moving=moving || (reveal>0 && reveal<1);
- _sourcesStale=moving;
- if(!moving)[self postSourceLayouts];
-}
+// Posted with every panel frame, motion included; an owner hears only a changed list.
 - (void)postSourceLayouts {
  NSMutableDictionary<NSString *,NSMutableArray *> *layouts=[NSMutableDictionary new];
  // Every owner's port gets its list, so a source no longer shown leaves its slot.
@@ -698,11 +723,15 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   NSString *port=item[@"port"];if([port isKindOfClass:NSString.class] && port.length && !layouts[port])layouts[port]=[NSMutableArray new];
  }
  if(_running && !_overview.active())for(NSPanel *window in _windows){
-  if(!window.visible || !menuSpaces::current(menuSpaces::target(window),_spaceTopology))continue;
+  if(!window.visible)continue;
+  // Tray sources are one window each and follow the current Space; every Space keeps its
+  // own menu owner placed, so a switch shows that Space's titles with their anchor ready.
+  bool current=menuSpaces::current(menuSpaces::target(window),_spaceTopology);
   for(NSView *child in [self compositionIn:window].subviews){
    if(![child isKindOfClass:MAK4RemoteSurfaceView.class])continue;
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
    if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
+   if([remote.identifier hasPrefix:@"tray/"] && !current)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
    NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES} mutableCopy];
    CGFloat edge=[self popupEdge:window];if(std::isfinite(edge))placement[@"popup"]=@(edge);

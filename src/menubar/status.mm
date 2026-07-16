@@ -1412,7 +1412,6 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             NSArray *frames=remoteSurface::decode(@(directory));
             if(![frames isKindOfClass:NSArray.class]){*response="ERROR: malformed source layout.\n";return;}
             if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in entries){
-                if(!entry->nativeInput && !remoteSurface::suppress(entry->host)){*response="ERROR: source suppression unavailable.\n";return;}
                 entry->nativeInput=YES;
                 ((MAK4_STATUS_PANEL *)entry->host).hostedInput=YES;
                 [entry->host _setOcclusionStateIsVisible:YES];
@@ -1424,9 +1423,11 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     setSlot(entry,NSRectFromString(placement[@"frame"]));
                     if(entry->nativeInput && !NSEqualRects(entry->host.frame,entry->panelSlot))[entry->host setFrame:entry->panelSlot display:NO];
                 }
+                // A source without a slot (hidden panel, other display) is off screen.
                 if(entry->nativeInput){
                     entry->host.ignoresMouseEvents=!entry->slotVisible;
-                    if(!entry->host.visible)[entry->host orderFrontRegardless];
+                    if(!entry->slotVisible){if(entry->host.visible)[entry->host orderOut:nil];}
+                    else if(!entry->host.visible)[entry->host orderFrontRegardless];
                 }
             }
             *response="PASS: source layout applied.\n";return;

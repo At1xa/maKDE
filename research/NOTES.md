@@ -104,12 +104,13 @@ src/panel/panel-host.mm coordinates per-Space output windows, task allocation,
 app-menu and status-owner layout, docking and fullscreen reveal. Configuration
 lives in config/panel.json. surface-config.hpp and panel-geometry.hpp translate
 Plasma geometry; panel-background.hpp embeds cached artwork, backdrop and shadow
-in the task-panel window. Each Space has one panel window: its background,
-tasks and clock share that window with CALayerHosts for menus and tray items.
+in the task-panel window. Each Space has one panel window holding its
+background, tasks, clock and the Global Menu titles; tray owners' status windows
+draw themselves at their slots.
 Task selection uses each panel's front-app record and matches grouped process IDs;
 Workspace activation updates the record without replacing it on Space-change events.
-remote-surface.hpp publishes source-window layer contexts; remote-view.hpp
-embeds them. `MAK4_PANEL_CHANNEL`, when set in an owner, suffixes the host port
+remote-surface.hpp carries owner messages: menu titles, tray sources and
+pushed slot frames; remote-view.hpp holds a source's slot geometry. `MAK4_PANEL_CHANNEL`, when set in an owner, suffixes the host port
 and the status/surface notification names that owner uses, so a disposable test
 owner is not adopted by the session's panel host. Tray sources receive native pointer events; menu sources still use
 the owner's event port without waiting for a reply.
@@ -125,9 +126,10 @@ Native ownership is documented separately in
 bar.mm draws application menu labels from NSMenuItem content and uses native
 NSMenu tracking for actions, validation and submenus. Scoped tracking hooks
 support switching, cancellation and accessibility. Native title ownership is
-handled by native-title-owner.hpp. Integrated menu sources stay offscreen and
-force AppKit occlusion visibility so their hosted layers keep updating. The
-panel host chooses the menu for each Space locally from its front-app map.
+handled by native-title-owner.hpp. Integrated menu sources stay off screen; the
+panel draws their published titles, and a press returns as `remote-open`, which
+opens the native menu at the pushed slot. The panel host chooses the menu for
+each Space locally from its front-app map.
 
 Each desktop keeps its own docked state and window pose; only the current desktop
 animates, and a switch makes the destination's state current without animation.
@@ -158,13 +160,11 @@ one live context per item instead of creating per-Space tray windows. The host
 packs application applets to the left of system tray grids, using the grid flag
 in each owner's width announcement rather than its application identity. The host
 pushes source frames through the owner's existing control port on layout changes.
-Tray and Global Menu sources sit over the current Space's slots at system alpha zero, with client
-alpha one and tag bit 61. WindowServer delivers native input while the panel
-shows only their hosted contexts. WindowServer's tag writer enforces zero
-system alpha through its internal setter; ordinary clients cannot set it.
-Hidden slots and Mission Control disable source input while keeping contexts
-mapped. Source occlusion cannot discard the mirrored content. The host never
-relays pointer events for these native sources.
+Tray sources draw themselves at the current Space's slots and take native input;
+a source without a slot is ordered out. Every Space keeps its Global Menu owner
+placed, so its popups anchor to that Space's slot. Source layouts are posted with
+each panel frame, animation included, and reach an owner only when its list
+changes.
 Restore returns roots, geometry, actions and child windows. Menu and module
 popups use the source's actual frame, which matches the visible panel slot.
 Source windows report the composed item frame from convertRectToScreen:, so

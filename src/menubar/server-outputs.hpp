@@ -22,6 +22,7 @@
 // (0x185cff7ec): rebuild_menu_bars_passing_test(0, test) (0x185cf6614) walks
 // PKGForEachManagedMenuSpace (0x185df9bf4), skips collapsing Spaces (+0x2b) and
 // flushes the window list.
+#include "server-menu-status.hpp"
 #include "server-visibility.hpp"
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
@@ -83,21 +84,23 @@ inline void rebuild(){
 }
 inline void report(std::ostream &out){
  out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows)":"Apple")
-  <<"; visibility answered by "<<(serverVisibility::installed()?"mak4 ("+std::to_string(serverVisibility::answers)+" answers, "+std::to_string(serverVisibility::visible)+" visible)":"Apple")<<".\n";
+  <<"; status state of "<<serverMenuStatus::updates<<" retired Space rebuild(s) updated ("<<(serverMenuStatus::appearance?"dark":"light")<<")"<<"; visibility answered by "<<(serverVisibility::installed()?"mak4 ("+std::to_string(serverVisibility::answers)+" answers, "+std::to_string(serverVisibility::visible)+" visible)":"Apple")<<".\n";
 }
-// Companion placement and the visibility answer are installed before any Space loses its
-// output and removed
-// after every output is back.
-inline void retire(std::ostream &out){
- serverCompanions::install(patch);serverVisibility::install(patch);write(retired);rebuild();
- if(unsigned left=outputs()){write(sessionByte);rebuild();serverVisibility::remove(patch);serverCompanions::remove(patch);throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
+// Companion placement, the visibility answer and the status state are installed before
+// any Space loses its output and removed after every output is back.
+// background: the panel's sRGB colour, which decides its status items' appearance.
+inline void retire(const float background[3],std::ostream &out){
+ serverCompanions::install(patch);serverVisibility::install(patch);serverMenuStatus::install(patch,background);write(retired);rebuild();
+ if(unsigned left=outputs()){write(sessionByte);rebuild();serverMenuStatus::remove(patch);serverVisibility::remove(patch);serverCompanions::remove(patch);throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
  report(out);
 }
 // Without the gate the outputs are already Apple's; a rebuild would only recreate them.
-inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}serverVisibility::remove(patch);serverCompanions::remove(patch);report(out);}
+inline void restore(std::ostream &out){if(gated()){write(sessionByte);rebuild();}serverMenuStatus::remove(patch);serverVisibility::remove(patch);serverCompanions::remove(patch);report(out);}
 // Per-placement companion trace since install: inputs and each window's move.
 inline void trace(std::ostream &out){
  report(out);
+ forEach(^(uint8_t *space){void *context,*output;memcpy(&context,space+0xc8,sizeof context);memcpy(&output,space+outputOffset,sizeof output);
+  out<<"space "<<(void *)space<<" type "<<*reinterpret_cast<uint32_t *>(space+8)<<" appearance "<<*reinterpret_cast<uint32_t *>(space+0xa4)<<" context "<<(context?"yes":"no")<<" output "<<(output?"yes":"no")<<"\n";});
  for(auto &line:serverCompanions::trace)out<<line<<"\n";
  out<<"("<<serverCompanions::trace.size()<<" trace lines)\n";
 }
