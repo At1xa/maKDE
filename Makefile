@@ -500,6 +500,26 @@ probe-dock-menu:
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/dock-menu-probe.mm -framework AppKit -framework ApplicationServices -o research/local/dock-menu/probe
 	research/local/dock-menu/probe
 
+build/status-surface-probe: research/tools/status-surface-probe.m
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -framework IOSurface -framework QuartzCore -lbsm -o $@
+
+.PHONY: probe-status-surface
+probe-status-surface: build/status-surface-probe
+	@pgrep -fl 'panel-items panel'; status=$$?; test "$$status" -le 1
+	@mkdir -p research/local/status-surface
+	@if test -e research/local/status-surface/result.json; then archive=$$(mktemp research/local/status-surface/result.json.previous.XXXXXX); mv research/local/status-surface/result.json "$$archive"; fi
+	./build/status-surface-probe research/local/status-surface/result.json
+	@test -s research/local/status-surface/result.json
+
+build/status-baseline-probe: research/tools/status-baseline-probe.m
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: probe-status-baseline
+probe-status-baseline: build/status-baseline-probe
+	bash tests/status-baseline.sh "$(PREFIX)/bin/mak4" research/local/status-baseline/result.json
+
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:
 	@mkdir -p research/local/status-lifecycle

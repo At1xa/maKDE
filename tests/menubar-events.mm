@@ -29,6 +29,8 @@ int main(){@autoreleasepool{try{
         for(NSTimer *timer in @[key,mouse,cancel])[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
         @try{[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(300,300) inView:nil];}
         @finally{for(NSTimer *timer in @[key,mouse,cancel])[timer invalidate];nativeMenuEvents::remove();}
+        if(keyCount!=keys+1 || mouseCount!=mice+1)
+            fprintf(stderr,"round=%u consume=%d matched keys=%u mice=%u; total hook keys=%lu mice=%lu\n",round,consume,keyCount-keys,mouseCount-mice,nativeMenuEvents::keyEvents,nativeMenuEvents::mouseEvents);
         require(keyCount==keys+1 && mouseCount==mice+1,"native menu events did not reach scoped callbacks");
         require(method_getImplementation(keyMethod)==keyOriginal && method_getImplementation(mouseMethod)==mouseOriginal,"stock tracking methods not exactly restored");
     }

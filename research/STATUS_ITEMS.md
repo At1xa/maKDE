@@ -187,17 +187,133 @@ Stage 6 must answer windowDidResize: observation and the module placement from
 the slot; stage 8 must deliver userRemovedStatusItem: and
 userReturnedStatusItemToBar: to these delegates.
 
+The arm64e slice SHA-256 is
+`32af71d6a5132ffeeeaa1923f86f4ee3f79e2c4d3d7a9055cc757128cdb1e36c`;
+the universal executable SHA-256 is
+`fd10ad9209aad312ef62fdc9e73e027e0517b00051749729887c8a11b4832d81`.
+The entries below come from the saved Ghidra exports, checked byte-for-byte
+against that UUID's arm64e slice (`__TEXT` VM address 0x100000000, file offset
+0). Encodings come from the saved live Objective-C labels. Words are listed as
+32-bit instruction values, from the entry through at most its first 16 bytes;
+shorter entries list their complete instruction range. These are static
+contract checks, not successful live fixture observations.
+
+| Method | Address | First words | Encoding |
+|---|---|---|---|
+| -[StatusItem init] | 0x1003508c4 | d503237f a9be4ff4 a9017bfd 910043fd | @16@0:8 |
+| -[ClockStatusItem init] | 0x100195f44 | d503237f a9be4ff4 a9017bfd 910043fd | @16@0:8 |
+| -[CompactClockStatusItem init] | 0x100196390 | d503237f a9be4ff4 a9017bfd 910043fd | @16@0:8 |
+| -[StatusItem windowDidResize:] | 0x100350540 | d503237f a9bc5ff8 a90157f6 a9024ff4 | v24@0:8@16 |
+| -[StatusItem _startStatusItemDrag:] | 0x10034f824 | d503237f a9be4ff4 a9017bfd 910043fd | v20@0:8B16 |
+| -[StatusItem _participatesInNavigationLoop] | 0x100350538 | 52800020 d65f03c0 | B16@0:8 |
+| -[StatusItem allowsVibrancy] | 0x10034f514 | 52800000 d65f03c0 | B16@0:8 |
+| -[StatusItem setAllowsVibrancy:] | 0x10034f524 | d65f03c0 | v20@0:8B16 |
+| -[StatusItemDelegateProxy userRemovedStatusItem:] | 0x1003506bc | d503237f a9be4ff4 a9017bfd 910043fd | v24@0:8@16 |
+| -[ModuleDragSession userRemovedStatusItem:] | 0x1003717ec | d503237f a9bd57f6 a9014ff4 a9027bfd | v24@0:8@16 |
+| -[ModuleDragSession userReturnedStatusItemToBar:] | 0x100371858 | d503237f a9bd57f6 a9014ff4 a9027bfd | v24@0:8@16 |
+| -[ModuleWindow _adjustWindowToScreen] | 0x100222d64 | d65f03c0 | v16@0:8 |
+| -[ModuleWindow _setModalWindowLevel] | 0x100222d94 | d503237f a9be4ff4 a9017bfd 910043fd | v16@0:8 |
+| -[ModuleWindow canBecomeMainWindow] | 0x100222d74 | 52800020 d65f03c0 | B16@0:8 |
+| -[ModuleWindow shadowOptions] | 0x100222de0 | d2800000 d65f03c0 | Q16@0:8 |
+
+Class names in the table omit the `ControlCenterApp` Swift namespace;
+StatusItemDelegateProxy is nested under StatusItem and ModuleDragSession has a
+private Swift discriminator. `_adjustWindowToScreen` is a no-op on this build;
+it does not compute the popup's position. Placement must use the separate
+status-window-frame path at 0x1000e1d00.
+
+### Own-process baseline fixture
+
+`make build/status-baseline-probe AUTO_INSTALL=0` builds the Objective-C
+fixture. Run
+`MAK4_PANEL_CHANNEL=status-baseline build/status-baseline-probe OUTPUT.json`
+in the logged-in graphical session after checking
+`pgrep -fl 'panel-items panel'`. The convenience target
+`make probe-status-baseline AUTO_INSTALL=0` uses
+`research/local/status-baseline/result.json`, archives an existing report under
+a unique `.previous.*` name, and checks the running panel. When the panel is
+running, test glue uses installed `mak4 panel off` to restore native outputs
+and height before the probe, then restores `mak4 panel on` on exit, including
+probe failure. A process-list error aborts the test before changing live state.
+The direct command requires the native bar to be restored already: with native
+outputs retired, AppKit may give the status window a zero-height frame, which
+cannot anchor the baseline popover.
+
+The fixture checks the AppKit UUID, `_window` encoding and both recovered
+instruction words before reading the status-window ivar at offset 0x20. It
+creates one native status item, observes its window before the button getter,
+checks stable button/window identity and target/action, opens and cancels the
+item's native menu, then shows and closes a popover anchored to the button.
+The report includes native window and button geometry and menu/popover lifecycle
+observations. Cleanup removes only its own status item and closes its popover.
+It installs no hooks and changes no production lifecycle or user settings.
+The channel is required at process launch so the running panel excludes this
+owner from status-item attachment. Reports include intermediate window states
+and `passed`; assertion failures preserve partial observations and an `error`.
+
+A successful run must produce the JSON report with `passed` true; process exit
+status alone does not establish success because AppKit can exit during
+application initialization.
+
+Verified on the admitted AppKit build with native outputs restored: creation
+allocates an NSStatusBarWindow before the button getter, initially with a zero
+frame. After settling, a 48-point item has a 64-by-24-point window and a
+48-by-22-point button. Target/action fires once. Native menu tracking opens and
+closes, then a button-anchored popover shows in its own _NSPopoverWindow and
+closes. The status item's window and the button's window retain their original
+identity across both operations. Native placement changes the window's origin
+during menu tracking; its initial origin is not a stable popup anchor.
+
+The live fixture and `make test AUTO_INSTALL=0` pass in the logged-in graphical
+session, installation succeeds, and the panel is restored afterward. Stage 1
+is complete.
+
+### IOSurface transport fixture
+
+`make probe-status-surface AUTO_INSTALL=0` builds and runs the stage 2 probe.
+It checks the running panel first, opens one disposable receiver window, and
+uses only its own per-process bootstrap service and child processes. Evidence
+is written to `research/local/status-surface/result.json`; existing evidence is
+archived under a unique `.previous.*` name before rerunning. Alternatively,
+invoke `build/status-surface-probe OUTPUT.json` with a new
+path after checking the panel state.
+
+The sender renders three 4-by-4 BGRA candidates: two identical buffers and one
+changed buffer. Byte comparison suppresses the identical rendering before
+surface allocation and publication. The two published IOSurfaces travel as
+Mach port descriptors; the receiver checks the kernel audit token against its
+own child PID, locks and compares the received pixels, and sets the IOSurface
+as a layer's contents in its visible window. Each message is acknowledged
+before the next candidate, so a sender cannot overwrite a frame being checked.
+Receipt, acknowledgement and child exit have bounded waits.
+Cleanup destroys the receiver's own receive right and checks that the service
+becomes unknown within two seconds. It does not register a null service port.
+
+A second sender installs the explicit sandbox profile
+`(version 1)(allow default)(deny mach-lookup)` and records whether it can look
+up the same service. This isolates denied service reachability; it is not a
+survey of App Sandbox entitlements or third-party owners. A denied lookup
+still needs a different transport path before supporting those owners.
+
+Live transfer publishes two frames from three candidates, verifies receiver
+layer contents and suppresses one identical rendering. The restricted sender's
+lookup returns 1100 (`BOOTSTRAP_NOT_PRIVILEGED`). The probe builds and passes
+static analysis. Destroying the receive right removes the service, verified by
+lookup result 1102 (`BOOTSTRAP_UNKNOWN_SERVICE`). The live probe passes and
+`make test AUTO_INSTALL=0` and installation succeed. Stage 2 is complete.
+
 ## STAGES
 
 Each stage builds, passes `make test AUTO_INSTALL=0`, is installed and checked
 live, and is committed on its own. Until a stage covers an owner, that owner
 keeps the current path; no stage adds a hidden or duplicate component.
 
-1. REA of the contracts above (AppKit and Control Center recorded; the own-
-   process fixture remains); record addresses, instruction words and type
-   encodings in this document. Own-process fixture: an app with one status item
+1. Complete: REA of the contracts above (AppKit, Control Center and the own-process
+   baseline fixture verified, full suite passed, installed); record addresses,
+   instruction words and type encodings in this document. Own-process fixture:
+   an app with one status item
    whose creation, button, menu and popover are observed without changes.
-2. Transport probe: two own processes hand an IOSurface over, the receiver shows
+2. Complete: transport probe: two own processes hand an IOSurface over, the receiver shows
    it as layer contents, an unchanged rendering sends nothing; a sandboxed
    sender's reachability is recorded.
 3. Panel drawing for mak4's owned Oxygen views (status.mm owned views): the owner
