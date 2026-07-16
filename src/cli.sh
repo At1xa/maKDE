@@ -6,7 +6,7 @@ fi
 # Root commands go through mak4-root (src/root.c): one password lasts until restart,
 # and covers only mak4. sudo's own ticket follows the terminal, or its
 # parent process without one, so agents and background jobs were asked every time.
-ROOT_SOCKET=/var/run/mak4/$UID-$(/sbin/md5 -qs "$ROOT").sock
+ROOT_SOCKET=/var/run/mak4/$UID-$(printf %s "$ROOT" | "$ROOT/build/mak4-hash" | cut -c1-32).sock
 # The administrator password, asked in a macOS dialog (src/askpass.sh) when mak4-root
 # is not already running.
 elevate_once() {

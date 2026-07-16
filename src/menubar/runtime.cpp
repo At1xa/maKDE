@@ -359,11 +359,11 @@ extern "C" int menubar_run(const char *command,const char *path,const char *repo
  std::ostringstream out;int rc=1;void *pool=objc_autoreleasePoolPush();
  try{rc=execute(command,path,out);}catch(const std::exception &e){out<<"ERROR: "<<e.what()<<"\n";}catch(...){out<<"ERROR: unexpected exception\n";}
  objc_autoreleasePoolPop(pool);
- // Written whole, then renamed: inject.sh may be polling for the report.
+ // Written whole, then renamed: mak4-windowserver may be polling for the report.
  auto part=std::string(report)+".part";std::ofstream(part)<<out.str();rename(part.c_str(),report);return rc;
 }
 // Control channel established by native loading. WindowServer's sandbox
-// won't register a Mach port, but it reads its own GPUBundles folder: root (inject.sh) writes
+// won't register a Mach port, but it reads its own GPUBundles folder: root (mak4-windowserver) writes
 // <dylib stem>.request there ("ID\nCOMMAND\nREPORT\n"); this runtime writes REPORT.ack on
 // pickup and then REPORT, running layer mutations on the main thread.
 namespace {

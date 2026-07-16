@@ -4,6 +4,7 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 
+#include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -835,18 +836,19 @@ usage(void)
 	    stdout);
 }
 
+/* One broker per user and checkout; the SHA-256 prefix also separates
+ * brokers whose command allowlist predates build/mak4-windowserver. */
 static char *
 root_socket(void)
 {
-	char *md5argv[] = {"/sbin/md5", "-qs", root, NULL};
-	char *hash = capture_trim(md5argv);
-	char *sock;
+	unsigned char md[CC_SHA256_DIGEST_LENGTH];
+	char hash[33];
+	int i;
 
-	if (!hash)
-		die("cannot compute administrator socket identity");
-	sock = pathf("/var/run/mak4/%d-%s.sock", (int)getuid(), hash);
-	free(hash);
-	return sock;
+	CC_SHA256(root, (CC_LONG)strlen(root), md);
+	for (i = 0; i < 16; i++)
+		snprintf(hash + 2 * i, 3, "%02x", md[i]);
+	return pathf("/var/run/mak4/%d-%s.sock", (int)getuid(), hash);
 }
 
 int
@@ -953,7 +955,8 @@ windowserver(const char *verb)
 	int status;
 
 	{
-		const char *t[] = {"build/menubar.dylib", "build/mak4-inject"};
+		const char *t[] = {"build/menubar.dylib", "build/mak4-inject",
+		                   "build/mak4-windowserver"};
 
 		build_targets(t, LEN(t));
 	}
@@ -961,7 +964,7 @@ windowserver(const char *verb)
 		die("mkdtemp:");
 	chmod(tmp, 0777);
 	report = pathf("%s/report", tmp);
-	argv[0] = pathf("%s/src/menubar/inject.sh", root);
+	argv[0] = pathf("%s/build/mak4-windowserver", root);
 	argv[1] = (char *)cmd;
 	argv[2] = pathf("%s/build/menubar.dylib", root);
 	argv[3] = pathf("%s/assets/oxygen-panel", root);

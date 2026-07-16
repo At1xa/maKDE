@@ -133,15 +133,54 @@ Panel blur is visually accepted. The implementation and regression probes are in
 
 ## RUNTIME LANGUAGE MIGRATION
 
-1. [ ] Replace remaining Bash runtime entry points: the checkout's `mak4`,
-   `src/cmd/{appicon,foldericon,oxygen-theme}.sh`, `src/menubar/inject.sh` and
-   `src/askpass.sh`. The installed front end and theme controller are
-   `src/mak4.c` and `src/theme.c`; single-icon and injection commands still
-   invoke script helpers. Preserve arguments, status
-   output, elevation, load order, process birth-time checks and restoration.
-   Bash remains build/install/test glue.
-2. [ ] Prefer C or Objective-C for native work. C++/Objective-C++ require a
-   significant advantage for the specific use case.
+The installed dispatcher and theme controller are `src/mak4.c` and
+`src/theme.c`. Remaining replacements, in implementation order:
+
+1. [x] **WindowServer controller.** `src/windowserver.c` replaces the shell
+   controller; `mak4-root` admits `build/mak4-windowserver`. Installed on/off
+   replaced a stale image, reapplied its height record and restored the bar.
+2. [ ] **Single app icons: `src/cmd/appicon.sh`.** The C dispatcher's
+   `app-icon` branch executes this script. Move argument parsing and lifecycle
+   into C, reusing `appicon-core`, `src/command.h` and the root broker.
+   Preserve small/large/match modes, size profiles, bundle IDs and paths,
+   default and explicit backups, login-user preparation, privileged writes,
+   verification, reset-list handling, refresh and update status 3 as a no-op.
+   Check every subcommand, malformed arguments, paths with spaces, failed
+   writes and restoration with disposable fixtures before live acceptance.
+3. [ ] **Single folder icons: `src/cmd/foldericon.sh`.** The `folder-icon`
+   branch executes it. Move dispatch and backup discovery into C, retaining
+   `foldericon-core`. Preserve match/canvas fitting, default folder artwork,
+   `--for` targets, the explicit-image requirement for other targets, applied
+   backup conflict checks, user/root separation, verification, update status
+   3 and refresh/restoration. Cover target aliases, argument errors, existing
+   backups and partial failure without changing shared-cache ownership.
+4. [ ] **Password prompt: `src/askpass.sh`.** Both C elevation and
+   `src/cli.sh` supply it as `SUDO_ASKPASS`. Replace it with a native askpass
+   executable; keep broker reuse, noninteractive sudo first, cancellation
+   and the per-run refusal flag. Objective-C is appropriate only for the Cocoa
+   secure-input dialog; keep broker/process logic in C. Preserve sudo's stdout
+   contract, keep passwords out of logs and command arguments, and verify
+   success, cancellation, no-GUI failure and subsequent broker reuse.
+5. [ ] **Shared elevation: `src/cli.sh`.** App-icon and folder-icon scripts
+   source it; the unused theme script also sources it. Reuse C elevation
+   instead of porting another copy. Preserve source-checkout build checks,
+   the root/UID-derived socket identity, broker argument handling and refused
+   authorization behaviour. Remove it after its remaining consumers migrate.
+6. [ ] **Unused shell copies.** No current runtime caller was found for
+   `src/cmd/oxygen-theme.sh` or `src/buttons/service.sh`: theme orchestration
+   and `buttons_service()` already run in C. Verify CLI parity, then remove
+   these files and their installer receipt entries rather than port them again.
+7. [ ] **Shell inside C: `src/report.c:rss()`.** `popen()` runs `/bin/ps`
+   through `/bin/sh` when `proc_pidinfo()` cannot read a task, including the
+   root helper. Replace the shell with direct spawn/capture in C. Preserve the
+   privileged-process fallback, KiB conversion and unavailable-value handling;
+   measure invocation counts before claiming a reporting speedup.
+
+Bash remains build/install/test glue: `scripts/install.sh`, asset exporters,
+tests and research probes are outside runtime migration. LuaJIT runtime and
+process modules already run without Bash and are not replacement candidates.
+Keep complete theme application, verification and restoration in on/off;
+measure end-to-end latency and child-process counts before and after each port.
 
 ## OPTIMIZATION
 
@@ -151,14 +190,15 @@ Source inspection identifies these candidates; speedups require measurement.
    `build/.production-manifest`; the installer copies only those entries. Probes,
    benchmarks and test dylibs stay in `build/`, so earlier development builds do
    not change installed contents.
-2. [ ] **Runtime orchestration.** Move Bash lifecycle and command logic to LuaJIT;
+2. [ ] **Runtime orchestration.** Complete the C replacements listed above;
    use native process APIs for identity checks, readiness and termination.
    Panel spawning, readiness, PID-record checks, termination and legacy
    preview cleanup use `src/panel-process.lua` through LuaJIT FFI to libproc/libc.
    Status-owner discovery, hosting and restoration use `src/status-owners.lua`:
    top-windows output, libproc executable paths and concurrent posix_spawn
    children, with no `ps`/`awk`/`sort` pipeline or Bash job fan-out.
-   Other services and the main dispatcher still need migration.
+   The main dispatcher, theme controller and window-buttons service are C;
+   remaining shell boundaries are listed under runtime language migration.
    Preserve birth-time validation,
    elevation, status output and restoration; measure on/off latency.
 3. [x] **Cache filename validation.** `iconcache.hpp` checks the fixed UUID

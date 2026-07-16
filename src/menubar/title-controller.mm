@@ -2,11 +2,13 @@
 #import <AppKit/AppKit.h>
 #include <CommonCrypto/CommonDigest.h>
 #include "../inject/api.hpp"
+#include "../cache-publish.h"
 #include <filesystem>
 #include <fstream>
 #include <libproc.h>
 #include <sys/proc_info.h>
 #include <cstdio>
+#include <cerrno>
 #include <atomic>
 #include <map>
 #include <stdexcept>
@@ -74,17 +76,29 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];CC_SHA256_Final(digest,&fingerprint);
         char hex[65];for(unsigned i=0;i<sizeof digest;i++)snprintf(hex+i*2,3,"%02x",digest[i]);
         fs::path cached=fs::path(style)/(std::string("panel-")+hex);
-        if(!fs::is_regular_file(cached/"pieces.tsv")){
-            fs::path temporary=cached.string()+"."+std::to_string(getpid());
-            fs::remove_all(temporary);fs::create_directories(temporary);
-            for(NSString *name in pieces){
-                fs::path file=temporary/name.UTF8String;
-                fs::create_directories(file.parent_path());
-                if(![pieces[name] writeToFile:@(file.c_str()) atomically:YES])
-                    throw std::runtime_error("cannot cache Oxygen panel piece");
+        bool complete=true;
+        for(NSString *name in pieces){
+            NSData *present=[NSData dataWithContentsOfFile:@((cached/name.UTF8String).c_str())];
+            if(![present isEqualToData:pieces[name]]){complete=false;break;}
+        }
+        if(!complete){
+            std::string pattern=cached.string()+".retired.XXXXXX";
+            std::vector<char> name(pattern.begin(),pattern.end());name.push_back(0);
+            if(!mkdtemp(name.data()))throw std::runtime_error("cannot create panel artwork cache directory");
+            fs::path temporary=name.data();
+            try{
+                for(NSString *piece in pieces){
+                    fs::path file=temporary/piece.UTF8String;
+                    fs::create_directories(file.parent_path());
+                    if(![pieces[piece] writeToFile:@(file.c_str()) atomically:YES])
+                        throw std::runtime_error("cannot cache Oxygen panel piece");
+                }
+                if(cache_publish(temporary.c_str(),cached.c_str())<0)
+                    throw fs::filesystem_error("publish panel artwork",temporary,cached,
+                        std::error_code(errno,std::generic_category()));
+            }catch(...){
+                std::error_code ignored;fs::remove_all(temporary,ignored);throw;
             }
-            try{fs::rename(temporary,cached);}
-            catch(...){fs::remove_all(temporary);if(!fs::is_regular_file(cached/"pieces.tsv"))throw;}
         }
         config[@"panelAssets"]=@(cached.c_str());
     }

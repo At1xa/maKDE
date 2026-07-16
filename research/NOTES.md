@@ -13,6 +13,27 @@ writes cover newly cached variants before retrying. Preparation, cache coverage
 and size audits run with bounded parallelism. Foreign applied backups retain
 ownership of their targets.
 
+The C command executes `src/cmd/appicon.sh` and `src/cmd/foldericon.sh` for
+single-icon operations; both source `src/cli.sh` for elevation. C elevation and
+the shell helper use `src/askpass.sh` for sudo's graphical password prompt.
+`src/report.c:rss()` uses a shell-backed `ps` fallback when libproc cannot read
+resident memory. These are the remaining active shell boundaries.
+
+`windowserver()` runs `build/mak4-windowserver` (`src/windowserver.c`) through
+`mak4-root`, whose executable allowlist admits that path. The controller finds
+WindowServer in the kernel process table, stages the content-hashed runtime and
+artwork under `/Library/GPUBundles/poc-menubar`, loads the image with
+`mak4-inject` (or LLDB when `MAK4_INJECTOR=lldb`), and controls it through the
+request file. `loaded` and `height` records there are keyed by WindowServer
+PID; a replacement image restores the old one and reapplies the recorded height.
+The broker socket is named by the user ID and a SHA-256 prefix of the root path.
+
+`src/cmd/oxygen-theme.sh` and `src/buttons/service.sh` have no current runtime
+callers; their functionality is in `src/theme.c` and `src/mak4.c` respectively.
+The installer still copies them as part of the source directory and includes
+them in its receipt. Remaining migration work is in
+[runtime language migration](../PANEL_CHECKLIST.md#runtime-language-migration).
+
 Aggregate toggles finish cache and preference writes before restarting their
 owners. Startup restarts Dock alongside Finder's launch-time runtime load;
 the debugger loads previews into that one new Finder at NSApplicationMain.
@@ -20,6 +41,12 @@ Shutdown restores the cache and preferences before restarting Dock and Finder
 together. Individual module commands perform their own restarts immediately.
 Failed restarts stay recorded under the runtime state directory until a toggle
 completes them; status reports these pending requests.
+
+Menu controllers validate cached artwork against every source piece. Complete
+generations are published by the C helper in `src/cache-publish.c` with an
+atomic directory exchange. Replaced generations stay readable for in-flight
+path lookups; parallel owners can publish the same content without removing
+one another's artwork.
 
 src/inject/main.cpp and bootstrap.S provide the arm64e Mach/pthread loader,
 scoped sandbox read extensions and authenticated calls. Content-hashed libraries
@@ -205,7 +232,7 @@ panel.
 | reveal-state.cpp | Reveal state and SkyLight travel rounding |
 | space-windows.mm, native-titles.mm, remote-surface.mm | Per-Space windows, title-window retirement, hosted surfaces |
 | menubar-*.mm, wifi-events.cpp, dock-import-page.cpp | Status/menu adapters, control port, Wi-Fi events, import-page writes |
-| backup.cpp, preview.cpp, folderpreview-smoke.sh, runtime-state.sh | Icon-cache backups, folder previews, command state cleanup |
+| backup.cpp, preview.cpp, folderpreview-smoke.sh, mak4-cli.c, mak4-lifecycle.c, report.sh | Icon-cache backups, folder previews, command lifecycle and reporting |
 | research-tools.lua | Research wrapper UUID/hash checks, JSON, process cleanup, MCP framing and evidence preservation |
 
 Opt-in suites run alone in an unlocked session and restore foreground state:

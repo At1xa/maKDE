@@ -31,7 +31,7 @@
 #define NFDS   3
 
 static const char *allowed[] = {
-	"src/menubar/inject.sh",
+	"build/mak4-windowserver",
 	"build/appicon-core",
 	"build/foldericon-core",
 };

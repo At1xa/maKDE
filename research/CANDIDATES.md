@@ -17,7 +17,7 @@ Native menu-bar retirement remains the priority.
 
 | Dependency | Use | Requirement |
 | --- | --- | --- |
-| Bash | Installed `mak4`, component scripts and service orchestration | Required by current command implementation |
+| Bash | Icon commands, administrator prompting, build and test glue | Required by remaining shell helpers |
 | zlib | Compressed icon-cache backups; linked with `-lz` | Runtime library, normally supplied by the platform |
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
@@ -26,7 +26,7 @@ Native menu-bar retirement remains the priority.
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
 See [preview.hpp](../src/preview.hpp), [iconcache.hpp](../src/iconcache.hpp),
-[mak4](../mak4) and [installer](../scripts/install.sh).
+[mak4](../src/mak4.c) and [installer](../scripts/install.sh).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
 been fully audited. Host-provided portable tools are listed by upstream name;
@@ -56,23 +56,14 @@ installation and test glue.
 
 ### Bash
 
-**Current reason:** [mak4](../mak4) and component scripts coordinate processes,
-installed paths, elevation, lifecycle ordering and command status. Bash directly
-expresses the existing command pipelines and environment setup.
+**Current reason:** The C [command](../src/mak4.c) still invokes Bash helpers
+for app icons, folder icons and administrator prompting. Theme orchestration
+and the WindowServer controller run in C; runtime loading and process helpers
+use LuaJIT. Build, installation and test glue also use Bash.
 
-**Current:** `run_all` starts the feature jobs and keeps the policy (elevation,
-builds, load order, which jobs run); [mak4-report](../src/report.c), built on the
-suckless template's `arg.h` and `util.c`, prints each job's row and the totals
-and finds processes through the kernel's process table and libproc. Before it,
-per-feature result collection forked Bash about ten times per feature and made
-`mak4 status` take 503-518 ms against 123-135 ms for the bare feature checks; it
-now takes 267-284 ms with the same output. The rest is job start-up and state
-tidying in Bash.
-
-**LuaJIT:** Required for runtime orchestration under project instructions. Port
-the installed command and component lifecycle together, preserving argument
-handling, elevation, load order, process identity and restoration. **Disposition:**
-replace runtime Bash with LuaJIT; keep build-time shell glue.
+**Disposition:** Replace remaining runtime Bash with C or LuaJIT, preserving
+argument handling, elevation, process identity and restoration. Keep build,
+installation and test glue in Bash.
 
 ### zlib
 

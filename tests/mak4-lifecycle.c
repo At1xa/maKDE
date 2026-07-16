@@ -98,7 +98,7 @@ fixture(int argc, char **argv)
 		puts("PASS: fixture report");
 		return status;
 	}
-	if (!strcmp(name, "inject.sh")) {
+	if (!strcmp(name, "mak4-windowserver")) {
 		CHECK(argc == 5);
 		CHECK(
 		    write_text(argv[4], fail && !strcmp(fail, argv[1])
@@ -277,7 +277,7 @@ main(int argc, char **argv)
 	                       "build/appicon-core",
 	                       "build/launchctl",
 	                       "build/mak4-report",
-	                       "src/menubar/inject.sh"};
+	                       "build/mak4-windowserver"};
 	char *path, *trace, *text, *backup, *features;
 	char *on[] = {"on"}, *off[] = {"off"};
 	size_t i;
