@@ -6,6 +6,7 @@
 #include <servers/bootstrap.h>
 #include <signal.h>
 #include <unistd.h>
+#include "../../src/menubar/status-pixels.h"
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -44,29 +45,21 @@ exchange(mach_port_t host, mach_port_t reply, IOSurfaceRef surface,
 		mach_msg_header_t header;
 		unsigned char bytes[256];
 	} response = {0};
-	mach_port_t port = MACH_PORT_NULL;
 	kern_return_t result;
 
+	if (surface) {
+		check(mak4_status_send_pixels(host, value, surface), @"send surface");
+		return;
+	}
 	message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
 	    MACH_MSG_TYPE_MAKE_SEND_ONCE);
 	message.header.msgh_remote_port = host;
 	message.header.msgh_local_port = reply;
 	message.header.msgh_size = sizeof(message);
-	message.header.msgh_id = surface ? SURFACE_MESSAGE : FINISH_MESSAGE;
+	message.header.msgh_id = FINISH_MESSAGE;
 	message.value = value;
-	if (surface) {
-		port = IOSurfaceCreateMachPort(surface);
-		require(MACH_PORT_VALID(port), @"create surface send right");
-		message.header.msgh_bits |= MACH_MSGH_BITS_COMPLEX;
-		message.body.msgh_descriptor_count = 1;
-		message.surface.name = port;
-		message.surface.type = MACH_MSG_PORT_DESCRIPTOR;
-		message.surface.disposition = MACH_MSG_TYPE_COPY_SEND;
-	}
 	result = mach_msg(&message.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
 	    sizeof(message), 0, MACH_PORT_NULL, 3000, MACH_PORT_NULL);
-	if (MACH_PORT_VALID(port))
-		mach_port_deallocate(mach_task_self(), port);
 	check(result, @"send surface or finish");
 	check(mach_msg(&response.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
 	    sizeof(response), reply, 3000, MACH_PORT_NULL), @"receive acknowledgement");
@@ -199,6 +192,7 @@ receiver(NSString *executable, NSString *output)
 				unsigned char bytes[512 + MAX_TRAILER_SIZE];
 			} message = {0};
 			struct Transfer *transfer;
+			struct Mak4StatusPixels *pixels;
 			mach_msg_audit_trailer_t *audit;
 			mach_msg_header_t ack = {0};
 			unsigned char expected[64];
@@ -209,26 +203,28 @@ receiver(NSString *executable, NSString *output)
 			    sizeof(message), port, 5000, MACH_PORT_NULL), @"receive sender message");
 			@try {
 				transfer = (struct Transfer *)&message;
-				require(message.header.msgh_size == sizeof(*transfer), @"transfer size");
+				require(message.header.msgh_size ==
+				    (message.header.msgh_id == MAK4_STATUS_PIXELS ? sizeof(*pixels) : sizeof(*transfer)), @"transfer size");
 				audit = (mach_msg_audit_trailer_t *)(message.bytes +
 				    round_msg(message.header.msgh_size));
 				require(audit->msgh_trailer_type == MACH_MSG_TRAILER_FORMAT_0 &&
 				    audit->msgh_trailer_size >= sizeof(*audit) &&
 				    audit_token_to_pid(audit->msgh_audit) == task.processIdentifier,
 				    @"message must come from own sender");
-				if (message.header.msgh_id == SURFACE_MESSAGE) {
+				if (message.header.msgh_id == MAK4_STATUS_PIXELS) {
+					pixels = (struct Mak4StatusPixels *)&message;
 					require(count < 2 && (message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
-					    transfer->body.msgh_descriptor_count == 1 &&
-					    transfer->surface.type == MACH_MSG_PORT_DESCRIPTOR &&
-					    transfer->surface.disposition == MACH_MSG_TYPE_PORT_SEND,
+					    pixels->body.msgh_descriptor_count == 1 &&
+					    pixels->surface.type == MACH_MSG_PORT_DESCRIPTOR &&
+					    pixels->surface.disposition == MACH_MSG_TYPE_PORT_SEND,
 					    @"surface descriptor ABI");
-					require(transfer->value == (count ? 0x22 : 0x11), @"changed pixels sequence");
-					surface = IOSurfaceLookupFromMachPort(transfer->surface.name);
+					require(pixels->identity == (count ? 0x22 : 0x11), @"changed pixels sequence");
+					surface = IOSurfaceLookupFromMachPort(pixels->surface.name);
 					require(surface && IOSurfaceGetWidth(surface) == 4 &&
 					    IOSurfaceGetHeight(surface) == 4 &&
 					    IOSurfaceGetBytesPerRow(surface) == 16, @"received surface dimensions");
 					check(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL), @"lock receiver surface");
-					memset(expected, transfer->value, sizeof(expected));
+					memset(expected, (int)pixels->identity, sizeof(expected));
 					require(!memcmp(expected, IOSurfaceGetBaseAddress(surface), sizeof(expected)),
 					    @"received pixels differ");
 					check(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL), @"unlock receiver surface");
@@ -243,6 +239,7 @@ receiver(NSString *executable, NSString *output)
 					CFRelease(surface);
 					surface = NULL;
 					count++;
+					continue;
 				} else {
 					require(message.header.msgh_id == FINISH_MESSAGE &&
 					    !(message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&

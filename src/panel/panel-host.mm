@@ -13,6 +13,7 @@
 #include "../menubar/native-overview.hpp"
 #include "../menubar/native-visibility.hpp"
 #include "../menubar/native-status-items.hpp"
+#include "../menubar/status-pixels.h"
 #include <libproc.h>
 #include <sys/sysctl.h>
 #include "applet-hover.hpp"
@@ -262,10 +263,21 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  id _trayObserver;
  id _remoteMenuObserver;
  NSMutableDictionary<NSNumber *,NSArray *> *_traySurfaces;
+ NSMutableDictionary<NSNumber *,NSMutableDictionary<NSNumber *,id> *> *_trayPixels;
+ NSMutableDictionary<NSNumber *,NSDictionary *> *_statusExitSources;
+ mach_port_t _trayPixelPort;
+ dispatch_source_t _trayPixelSource;
+ id _trayPixelRetryObserver;
  NSMutableDictionary<NSString *,NSString *> *_sourceLayouts;
  NSMutableDictionary<NSNumber *,NSArray *> *_menuSurfaces;
  NSUInteger _fallbackToken;
  nativePresentation::Overview _overview;
+}
+- (void)dealloc {
+ for(NSDictionary *watch in _statusExitSources.allValues)dispatch_source_cancel(watch[@"source"]);
+ if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
+ if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
+ if(MACH_PORT_VALID(_trayPixelPort))mak4_status_pixels_close(_trayPixelPort);
 }
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
  if((self=[super init])){
@@ -277,6 +289,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   }
   _configuration=config;_model=[MAK4DockItems new];_windows=[NSMutableArray new];_coordinatesStatus=YES;
   _traySurfaces=[NSMutableDictionary new];
+  _trayPixels=[NSMutableDictionary new];
+  _statusExitSources=[NSMutableDictionary new];
   _sourceLayouts=[NSMutableDictionary new];
   _menuSurfaces=[NSMutableDictionary new];
  }
@@ -312,11 +326,12 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
   [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_moves.watched(),_snapshots];
-  NSUInteger trayLayers=0,menuLayers=0;
+  NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
    if([child.identifier hasPrefix:@"tray/"]){
     ++trayLayers;
+    if(((MAK4RemoteSurfaceView *)child).pixels)++rasterLayers;
     // Screen rect, top-left origin as CGWindowList and click tools use it.
     NSRect frame=[window convertRectToScreen:[child convertRect:child.bounds toView:nil]];
     CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
@@ -324,7 +339,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    }else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
   }
   // Top-left origin, like the tray rects.
-  [report appendFormat:@"    trayLayers=%lu menuLayers=%lu popupEdge=%g%@\n",(unsigned long)trayLayers,(unsigned long)menuLayers,NSMaxY(NSScreen.screens.firstObject.frame)-[self popupEdge:window],trays];
+  [report appendFormat:@"    trayLayers=%lu rasterLayers=%lu menuLayers=%lu popupEdge=%g%@\n",(unsigned long)trayLayers,(unsigned long)rasterLayers,(unsigned long)menuLayers,NSMaxY(NSScreen.screens.firstObject.frame)-[self popupEdge:window],trays];
   // Live task geometry (points, view coordinates) for checking against KDE's rules.
   MAK4PanelPreview *view=[self viewIn:window];
   [report appendFormat:@"    tasks=%@ menuStart=%g statusWidth=%g trayRight=%g",NSStringFromRect(view.tasksFrame),view.menuStart,[self statusTotal],NSMinX(window.frame)+view.trayRight];
@@ -667,7 +682,12 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(![data isKindOfClass:NSDictionary.class] || ![data[@"pid"] isKindOfClass:NSNumber.class] ||
     ![data[@"surfaces"] isKindOfClass:NSArray.class])return;
  pid_t pid=[data[@"pid"] intValue];if(pid<=0)return;
- if([kind isEqual:@"tray"]){if(self.coordinatesStatus)_traySurfaces[@(pid)]=data[@"surfaces"];}
+ if([kind isEqual:@"tray"]){if(self.coordinatesStatus){
+  _traySurfaces[@(pid)]=data[@"surfaces"];
+  NSMutableSet *wanted=[NSMutableSet new];
+  for(NSDictionary *item in data[@"surfaces"])if([item[@"raster"] boolValue])[wanted addObject:item[@"window"]];
+  for(NSNumber *key in [_trayPixels[@(pid)].allKeys copy])if(![wanted containsObject:key])[_trayPixels[@(pid)] removeObjectForKey:key];
+ }}
  else if([kind isEqual:@"menu"]){
   if(![data[@"end"] isKindOfClass:NSNumber.class])return;
   if([data[@"end"] doubleValue]<0){[_menuSurfaces removeObjectForKey:@(pid)];_menuEnds.erase(pid);}
@@ -707,6 +727,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
     if([candidate.identifier isEqual:key]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
    if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];[[self compositionIn:window] addSubview:remote];}
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
+   remote.pixelsScale=[item[@"scale"] doubleValue];
+   remote.raster=[item[@"raster"] boolValue];
+   remote.pixels=remote.raster?_trayPixels[@(pid)][item[@"window"]]:nil;
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
   }
   right-=_statusWidths[pid];
@@ -732,10 +755,20 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
    if([remote.identifier hasPrefix:@"tray/"] && !current)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
-   NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES} mutableCopy];
+   NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES,@"scale":@(window.backingScaleFactor)} mutableCopy];
    CGFloat edge=[self popupEdge:window];if(std::isfinite(edge))placement[@"popup"]=@(edge);
    [layouts[remote.port] addObject:placement];
   }
+ }
+ // A raster item publishes once the host knows it, shown or not: its pixels
+ // do not depend on the slot, and a hidden panel must not leave it blank.
+ if(_running)for(NSNumber *pid in _traySurfaces)for(NSDictionary *item in _traySurfaces[pid]){
+  NSString *port=item[@"port"];
+  if(![item[@"raster"] boolValue] || ![port isKindOfClass:NSString.class] || !layouts[port])continue;
+  bool placed=false;
+  for(NSDictionary *placement in layouts[port])if([placement[@"window"] isEqual:item[@"window"]]){placed=true;break;}
+  if(!placed)[layouts[port] addObject:@{@"window":item[@"window"],@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,
+   @"scale":@(_windows.count?_windows.firstObject.backingScaleFactor:NSScreen.mainScreen.backingScaleFactor)}];
  }
  for(NSString *port in layouts){
   NSString *encoded=remoteSurface::encode(layouts[port]);
@@ -762,16 +795,37 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:@(message) userInfo:nil deliverImmediately:YES];
  }
 }
+- (void)watchStatusOwner:(pid_t)pid {
+ NSNumber *key=@(pid);NSDictionary *old=_statusExitSources[key];
+ if(old)dispatch_source_cancel(old[@"source"]);
+ dispatch_source_t source=dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,(uintptr_t)pid,DISPATCH_PROC_EXIT,dispatch_get_main_queue());
+ if(!source){[_statusExitSources removeObjectForKey:key];return;}
+ NSObject *token=[NSObject new];
+ _statusExitSources[key]=@{@"source":source,@"token":token};
+ __weak MAK4PanelHost *weak=self;
+ dispatch_source_set_event_handler(source,^{
+  MAK4PanelHost *owner=weak;
+  if(owner && owner->_statusExitSources[key][@"token"]==token)[owner statusChanged:[NSString stringWithFormat:@"%d -1",pid]];
+ });
+ dispatch_resume(source);
+}
 - (void)statusChanged:(NSString *)object {
  NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2 && parts.count!=3)return;
  pid_t pid=(pid_t)parts[0].intValue;double width=parts[1].doubleValue;if(pid<=0 || !std::isfinite(width))return;
  auto known=std::find(_statusOrder.begin(),_statusOrder.end(),pid);
- if(width<0){if(known!=_statusOrder.end())_statusOrder.erase(known);_statusWidths.erase(pid);_statusTrayGrid.erase(pid);_statusSent.erase(pid);[_traySurfaces removeObjectForKey:@(pid)];}
+ if(width<0){
+  if(known!=_statusOrder.end())_statusOrder.erase(known);
+  _statusWidths.erase(pid);_statusTrayGrid.erase(pid);_statusSent.erase(pid);
+  [_traySurfaces removeObjectForKey:@(pid)];[_trayPixels removeObjectForKey:@(pid)];
+  NSDictionary *watch=_statusExitSources[@(pid)];if(watch)dispatch_source_cancel(watch[@"source"]);
+  [_statusExitSources removeObjectForKey:@(pid)];
+ }
  else {
   if(known==_statusOrder.end())_statusOrder.push_back(pid);
   _statusTrayGrid[pid]=parts.count==3 && parts[2].boolValue;
   std::stable_partition(_statusOrder.begin(),_statusOrder.end(),[&](pid_t owner){return _statusTrayGrid[owner];});
   _statusWidths[pid]=width;_statusSent.erase(pid);
+  [self watchStatusOwner:pid];
  }
  [self scheduleRevealMeasure];
 }
@@ -873,7 +927,41 @@ static bool disposableOwner(pid_t pid){
   if(![task launchAndReturnError:&error]){[_statusPending removeObject:pid];fprintf(stderr,"Panel: %s\n",error.localizedDescription.UTF8String);}
  }
 }
+- (void)readTrayPixels {
+ for(unsigned i=0;i<32 && MACH_PORT_VALID(_trayPixelPort);++i){
+  pid_t pid=0;uint64_t identity=0;IOSurfaceRef surface=nullptr;
+  kern_return_t result=mak4_status_receive_pixels(_trayPixelPort,0,&pid,&identity,&surface);
+  if(result==MACH_RCV_TIMED_OUT)break;
+  if(result!=KERN_SUCCESS)continue;
+  bool known=false;
+  for(NSDictionary *item in _traySurfaces[@(pid)])if([item[@"raster"] boolValue] && [item[@"window"] unsignedLongLongValue]==identity){known=true;break;}
+  if(!known || _statusWidths.find(pid)==_statusWidths.end()){CFRelease(surface);continue;}
+  if(!_trayPixels[@(pid)])_trayPixels[@(pid)]=[NSMutableDictionary new];
+  _trayPixels[@(pid)][@(identity)]=(__bridge id)surface;
+  for(NSPanel *window in _windows)for(NSView *view in [self compositionIn:window].subviews)
+   if([view isKindOfClass:MAK4RemoteSurfaceView.class]){
+    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)view;
+    if(remote.owner==pid && remote.sourceWindow==(NSInteger)identity)remote.pixels=(__bridge id)surface;
+   }
+  CFRelease(surface);
+ }
+}
+- (void)startTrayPixels {
+ NSString *name=remoteSurface::channel(@"org.mak4.panel.status-pixels");
+ need(mak4_status_pixels_listen(name.UTF8String,&_trayPixelPort)==KERN_SUCCESS,"Cannot register status-pixel receiver");
+ _trayPixelSource=dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,_trayPixelPort,0,dispatch_get_main_queue());
+ need(_trayPixelSource,"Cannot create status-pixel event source");
+ __weak MAK4PanelHost *weak=self;
+ dispatch_source_set_event_handler(_trayPixelSource,^{[weak readTrayPixels];});
+ dispatch_resume(_trayPixelSource);
+ _trayPixelRetryObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-pixels-retry") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+  MAK4PanelHost *owner=weak;if(!owner || ![note.object isKindOfClass:NSString.class] || [note.object intValue]<=0)return;
+  [owner readTrayPixels];
+  [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:note.object userInfo:nil deliverImmediately:YES];
+ }];
+}
 - (void)start {
+ if(self.ownsSessionEndpoint)[self startTrayPixels];
  _running=YES;
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations.start(^{[weak statusItemsChanged];});
@@ -963,6 +1051,12 @@ static bool disposableOwner(pid_t pid){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ for(NSDictionary *watch in _statusExitSources.allValues)dispatch_source_cancel(watch[@"source"]);
+ [_statusExitSources removeAllObjects];
+ if(_trayPixelRetryObserver){[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];_trayPixelRetryObserver=nil;}
+ if(_trayPixelSource){dispatch_source_cancel(_trayPixelSource);_trayPixelSource=nil;}
+ if(MACH_PORT_VALID(_trayPixelPort)){mak4_status_pixels_close(_trayPixelPort);_trayPixelPort=MACH_PORT_NULL;}
+ [_trayPixels removeAllObjects];
  _running=NO;
  [self postSourceLayouts];
  _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;_touchWaiting=NO;++_touchGeneration;_spaceDocked.clear();_dockedSpace.clear();

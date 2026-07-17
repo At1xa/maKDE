@@ -1,0 +1,47 @@
+#ifndef MAK4_STATUS_PIXELS_H
+#define MAK4_STATUS_PIXELS_H
+
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurfaceRef.h>
+#include <mach/mach.h>
+#include <stdint.h>
+#include <sys/types.h>
+
+enum { MAK4_STATUS_PIXELS = 0x4d345350 };
+
+#pragma pack(push, 4)
+struct Mak4StatusPixels {
+	mach_msg_header_t header;
+	mach_msg_body_t body;
+	mach_msg_port_descriptor_t surface;
+	uint64_t identity;
+};
+#pragma pack(pop)
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+IOSurfaceRef mak4_status_pixels_create(size_t width, size_t height)
+    CF_RETURNS_RETAINED;
+/* Clears the surface and returns an owned context while locked. */
+CGContextRef mak4_status_pixels_lock(IOSurfaceRef surface) CF_RETURNS_RETAINED;
+int mak4_status_pixels_unlock(IOSurfaceRef surface,
+    CGContextRef CF_CONSUMED context);
+/* One for equal, zero for different, minus one for a lock failure. */
+int mak4_status_pixels_equal(IOSurfaceRef a, IOSurfaceRef b);
+kern_return_t mak4_status_send_pixels(mach_port_t host, uint64_t identity,
+    IOSurfaceRef surface);
+/* Retains sent frames in current; published is zero for identical pixels. */
+kern_return_t mak4_status_publish_pixels(const char *service,
+    mach_port_t *host, uint64_t identity, IOSurfaceRef candidate,
+    IOSurfaceRef *current, int *published);
+/* On success, surface is retained; the caller releases it. */
+kern_return_t mak4_status_receive_pixels(mach_port_t port,
+    mach_msg_timeout_t timeout, pid_t *owner, uint64_t *identity,
+    IOSurfaceRef *surface);
+kern_return_t mak4_status_pixels_listen(const char *name, mach_port_t *port);
+kern_return_t mak4_status_pixels_close(mach_port_t port);
+#ifdef __cplusplus
+}
+#endif
+#endif

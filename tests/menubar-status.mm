@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include "../src/menubar/remote-surface.hpp"
+#include "../src/menubar/status-pixels.h"
 using Call=const char *(*)(const char *,const char *);
 static unsigned actions;
 static double menuClosed; // uptime of the last tracked status menu's close
@@ -61,9 +62,13 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @property(weak) CustomStatusView *previous;
 @property BOOL trackRelease, releaseInside, currentEventMatches;
 @property BOOL ownedTray;
+@property BOOL windowlessTray,alternate;
 @end
 @implementation CustomStatusView
 - (BOOL)mak4OwnTrayView{return self.ownedTray;}
+- (BOOL)mak4WindowlessTrayView{return self.windowlessTray;}
+- (BOOL)wantsUpdateLayer{return self.windowlessTray;}
+- (void)updateLayer{if(self.windowlessTray)self.layer.backgroundColor=(self.alternate?NSColor.blueColor:NSColor.redColor).CGColor;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
 - (void)mouseDown:(NSEvent *)event{
     ++self.clicks;
@@ -211,6 +216,93 @@ int main(int argc,char **argv){@autoreleasepool{
     setenv("MAK4_PANEL_CHANNEL",[NSString stringWithFormat:@"test-%d",getpid()].UTF8String,1);
     if(argc<3){fputs("usage: menubar-status-test STATUS.dylib SECOND-BUILD.dylib\n",stderr);return 2;}
     [NSApplication sharedApplication];
+    if(argc==4 && !strcmp(argv[3],"--windowless-tray-only")){
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        mach_port_t receiver=MACH_PORT_NULL;
+        require(mak4_status_pixels_listen(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
+        void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
+        Call call=(Call)dlsym(library,"mak4_menubar_status_call");
+        NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+        NSStatusItem *item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(0,0,22,22)];view.ownedTray=YES;view.windowlessTray=YES;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        item.view=view;
+#pragma clang diagnostic pop
+        NSWindow *native=view.window;NSView *parent=view.superview;NSRect saved=view.frame;
+        require(native && parent,"fixture native item missing");
+        [native orderFrontRegardless];
+        NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
+        NSSet *before=[NSSet setWithArray:NSApp.windows];
+        __block BOOL retryNeeded=NO;
+        id retryObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-pixels-retry") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){if([note.object intValue]==getpid())retryNeeded=YES;}];
+        @try{
+            writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
+            require(strncmp(call("set",directory.UTF8String),"ERROR",5),"windowless status set failed");
+            NSString *layout=[NSString stringWithFormat:@"%d 1000 800 48 1",getpid()];
+            call("remote-status-layout",layout.UTF8String);
+            // A hidden panel acknowledges the item without a slot; it must still publish.
+            NSString *hidden=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(native.backingScaleFactor)}]);
+            call("remote-layout",hidden.UTF8String);
+            __block IOSurfaceRef surface=nullptr;__block pid_t owner=0;__block uint64_t identity=0;
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            catch(const std::exception &){fprintf(stderr,"first frame: view=%s frame=%s window=%p\n%s",object_getClassName(view),NSStringFromRect(view.frame).UTF8String,view.window,call("verify",""));throw;}
+            require(surface && owner==getpid() && identity==(uint64_t)native.windowNumber,"owner surface missing or identity changed");
+            require(view.window==nil && view.superview==nil,"converted view still has a window or parent");
+            // Owners draw item backgrounds through lockFocus (Control Center on menu-bar visibility changes).
+            @try{[view lockFocus];[view unlockFocus];}
+            @catch(NSException *){require(false,"converted view lockFocus threw");}
+            require(!fixed.active && view.translatesAutoresizingMaskIntoConstraints,"native constraints still control converted view");
+            require(NSWidth(view.frame)==30 && NSHeight(view.frame)==48,"windowless KDE cell geometry differs");
+            require(IOSurfaceGetWidth(surface)==(size_t)ceil(30*native.backingScaleFactor),"surface scale differs from owner");
+            CFRelease(surface);surface=nullptr;
+            NSString *slot=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
+            call("remote-layout",slot.UTF8String);
+            [view setNeedsDisplay:YES];settle();
+            require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==MACH_RCV_TIMED_OUT,"unchanged pixels were republished");
+            view.alternate=YES;[view setNeedsDisplay:YES];
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            catch(const std::exception &){fprintf(stderr,"changed frame: %s",call("verify",""));throw;}
+            require(surface,"changed view did not publish");
+            require(IOSurfaceLock(surface,kIOSurfaceLockReadOnly,nullptr)==kIOReturnSuccess,"changed surface lock failed");
+            const unsigned char *bytes=(const unsigned char *)IOSurfaceGetBaseAddress(surface);
+            require(bytes[0]==255 && bytes[2]==0 && bytes[3]==255,"changed surface does not contain blue pixels");
+            IOSurfaceUnlock(surface,kIOSurfaceLockReadOnly,nullptr);CFRelease(surface);surface=nullptr;
+            mach_port_limits_t limits={1};
+            require(mach_port_set_attributes(mach_task_self(),receiver,MACH_PORT_LIMITS_INFO,(mach_port_info_t)&limits,MACH_PORT_LIMITS_INFO_COUNT)==KERN_SUCCESS,"cannot limit fixture queue");
+            view.alternate=NO;[view setNeedsDisplay:YES];settle();
+            view.alternate=YES;[view setNeedsDisplay:YES];
+            pumpUntil(^{return retryNeeded;});
+            require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS,"queued frame missing during pressure test");
+            CFRelease(surface);surface=nullptr;
+            [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:[NSString stringWithFormat:@"%d",getpid()] userInfo:nil deliverImmediately:YES];
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            require(surface,"queue-pressure retry did not publish the latest frame");
+            CFRelease(surface);surface=nullptr;
+            unsigned idleRenders=counter(call,"pixelRenders");settle();
+            require(counter(call,"pixelRenders")==idleRenders,"idle windowless owner keeps rendering");
+            require([[NSSet setWithArray:NSApp.windows] isEqual:before],"conversion created an AppKit source window");
+            require(strstr(call("verify",""),"sourceContexts=0"),"conversion published a source layer context");
+            // A forwarded press on an item with a menu presents it from the slot.
+            NSMenu *menu=[NSMenu new];[menu addItemWithTitle:@"Fixture" action:nil keyEquivalent:@""];item.menu=menu;
+            NSTimer *cancel=[NSTimer timerWithTimeInterval:.2 repeats:NO block:^(NSTimer *){[menu cancelTracking];}];
+            [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSRunLoopCommonModes];
+            unsigned presented=counter(call,"presents");
+            NSString *press=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
+            require(!strncmp(call("remote-input",press.UTF8String),"PASS:",5),"remote-input press failed");
+            require(counter(call,"presents")==presented+1,"forwarded press did not present the item's menu");
+            item.menu=nil;
+            call("restore","");
+            require(view.window==native && view.superview==parent && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
+        }@finally{
+            [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];
+            call("restore","");[NSStatusBar.systemStatusBar removeStatusItem:item];
+            mak4_status_pixels_close(receiver);
+            [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        }
+        puts("PASS: windowless owned status view publishes changed IOSurfaces, suppresses identical pixels, creates no source window/context and restores its native parent and constraints");return 0;
+    }
     if(argc==4 && !strcmp(argv[3],"--owned-tray-only")){
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         Class module=objc_allocateClassPair(NSPanel.class,"ControlCenterApp.ModuleWindow",0);

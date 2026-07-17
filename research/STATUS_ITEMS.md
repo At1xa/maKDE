@@ -183,8 +183,7 @@ Labels: research/local/ControlCenter-runtime-methods.tsv.
   options. Placement from the status window frame is at 0x1000e1d00
   ([tray](TRAY.md#native-activation)).
 
-Stage 6 must answer windowDidResize: observation and the module placement from
-the slot; stage 8 must deliver userRemovedStatusItem: and
+Stage 6 must answer the module placement from the slot; stage 8 must deliver userRemovedStatusItem: and
 userReturnedStatusItemToBar: to these delegates.
 
 The arm64e slice SHA-256 is
@@ -221,6 +220,20 @@ StatusItemDelegateProxy is nested under StatusItem and ModuleDragSession has a
 private Swift discriminator. `_adjustWindowToScreen` is a no-op on this build;
 it does not compute the popup's position. Placement must use the separate
 status-window-frame path at 0x1000e1d00.
+
+The resize delegate at 0x100350540 calls the background update at 0x10034f048.
+That path obtains `view` through the selector stub at 0x100520780, calls
+`lockFocus` at 0x100350e34, then calls
+`drawBackgroundInRect:inView:highlight:` at 0x100350e64 through stub 0x1005204a0.
+The same update runs from other triggers: AppKit's menu-bar visibility change
+(`_MenuBarVisChangeCompleted`, entering or leaving fullscreen) and a module
+notification path (0x10015c3d8). `-[NSView lockFocus]` throws for a view with no
+window, which aborted Control Center twice on this build. The raster subclass of
+a converted view therefore answers `lockFocus` and `unlockFocus` with a one-pixel
+scratch context, whatever the trigger; the panel draws the item and
+`drawStatusBarBackgroundInRect:withHighlight:` already turns the native
+highlight into Icon.active. `make test-status-drawing` locks and unlocks focus on
+a converted view.
 
 ### Own-process baseline fixture
 
@@ -283,9 +296,10 @@ changed buffer. Byte comparison suppresses the identical rendering before
 surface allocation and publication. The two published IOSurfaces travel as
 Mach port descriptors; the receiver checks the kernel audit token against its
 own child PID, locks and compares the received pixels, and sets the IOSurface
-as a layer's contents in its visible window. Each message is acknowledged
-before the next candidate, so a sender cannot overwrite a frame being checked.
-Receipt, acknowledgement and child exit have bounded waits.
+as a layer's contents in its visible window. Published surfaces are immutable;
+the queued Mach descriptors retain them until receipt. The sender waits for a
+final acknowledgement after the receiver verifies both frames. Sends are
+nonblocking; receipt, acknowledgement and child exit have bounded waits.
 Cleanup destroys the receiver's own receive right and checks that the service
 becomes unknown within two seconds. It does not register a null service port.
 
@@ -302,6 +316,108 @@ static analysis. Destroying the receive right removes the service, verified by
 lookup result 1102 (`BOOTSTRAP_UNKNOWN_SERVICE`). The live probe passes and
 `make test AUTO_INSTALL=0` and installation succeed. Stage 2 is complete.
 
+### Owned-view rendering fixture
+
+`make build/menubar-icon-host-test AUTO_INSTALL=0` builds the existing renderer
+test with its windowless prerequisite check. Run
+`build/menubar-icon-host-test --windowless-only` from the checkout after checking
+the panel process. This mode creates no status item and does not toggle the
+panel. It instantiates the real Oxygen Wi-Fi view with no window, renders its
+layer into an IOSurface, checks nonempty pixels and byte stability for unchanged
+artwork, then checks that hover changes and restores those pixels. The view's
+window remains nil and AppKit's window list must remain unchanged.
+
+The fixture builds and passes live: unchanged artwork is byte-stable, hover
+changes and restores the pixels, and rendering creates no AppKit window.
+The reusable allocation, surface locks, byte comparison and Mach publication
+live in the C99 module `src/menubar/status-pixels.c`. The Cocoa layer-rendering
+adapter is Objective-C (`status-view.m`); the existing Objective-C++ fixture
+uses it to exercise the actual C++ Oxygen renderer. Both fixtures now link the
+shared C implementation; this refactoring builds and passes static analysis,
+the C-only test (`make test-status-pixels AUTO_INSTALL=0`), and the windowless
+Oxygen fixture. The C test checks allocation, byte comparison, BGRA contents,
+the Mach packet and queued-surface lifetime after the sender releases its own
+reference. The two-process receiver also passes with the shared C packet.
+Queue-full and invalid-destination checks verify that failed sends return all
+temporary Mach rights without increasing caller reference counts.
+
+### Owned-view publication
+
+In integrated mode, a view declaring both `mak4OwnTrayView` and
+`mak4WindowlessTrayView` is detached into a windowless hierarchy. The runtime
+creates no source NSPanel for it. Its native parent, constraints and class are
+retained for exact restoration. A scoped subclass observes `setNeedsDisplay:`;
+bursts coalesce into one layout pass and only dirty views render. The production
+Oxygen renderer declares this capability; other views retain their current path.
+
+Geometry metadata identifies the item by its existing native window number.
+Publication starts after the host returns that identity in a slot layout, so
+the receiver can reject frames for unknown or retired items. The host returns
+every raster item it knows, with an empty frame and `visible` false when no
+panel shows its slot (hidden fullscreen panel, another Space), so a hidden
+panel does not leave the item unpublished. Changed surfaces
+travel through `org.mak4.panel.status-pixels`; the C receiver verifies the kernel
+audit token's effective UID and derives the owner PID from it. Pixel delivery
+updates only that item's layer contents. It does not trigger a panel layout or
+backdrop redraw. Unchanged renderings publish nothing. Queue-full sends request
+a pushed retry after the host drains its queue; no idle timer polls either side.
+An owner containing only converted views needs no native Space-topology query
+for pixel updates: its layers already move with the panel.
+The host watches each status owner's kernel process-exit event, including
+background agents without Workspace application notifications. Exit drops its
+geometry, item metadata, surface cache and watch source without polling. Watch
+tokens prevent a canceled callback from retiring a newer registration.
+
+`make test-status-drawing AUTO_INSTALL=0` exercises the owner runtime with an
+isolated receiver, including a first frame from a hidden-slot acknowledgement,
+changed and unchanged pixels, absence of a source window/context, and native
+restoration. The panel receiver model test checks
+layer contents, cache retirement and rejection of late frames. C tests and the
+receiver model and owner-runtime fixture pass. The process-exit check also
+passes in its own fixture.
+
+Installed, with the panel on: all six Control Center Oxygen items are raster,
+pixel-bound; each panel window holds six raster layers; no mak4
+source panel exists for them. Over 20 idle seconds the owner rendered and
+published nothing; WindowServer used 3.0 %, Control Center 1.0 % and the panel
+0.0 %. Their zero-size NSStatusBarWindows remain: AppKit status registration
+is retired in stage 7. Stage 3 is complete.
+
+### Input for converted items
+
+A raster slot view (remote-view.hpp) takes the presses, releases, scrolling
+and crossings over its slot and sends them through the owner's control port as
+`remote-input WINDOW TYPE X Y TIMESTAMP DELTA`, in the item root's points with
+the panel event's time. The owner (status.mm deliverInput) gives presses and
+scrolling to the view under the point and crossings to the root, counts the
+press and makes the item the pressed entry for module placement. A press on a
+visible raster slot is withheld from Control Center's dismissing global
+monitor, as a press on a source window is.
+
+The delivered event belongs to the item's native status window and is
+NSApp.currentEvent while delivered, as AppKit makes a dispatched event current.
+Control Center's status action (0x10036a970) passes `[NSApp currentEvent]` to
+its menu coordinator (0x10036a500), which judges the press by the event's type
+and timestamp (0x10036a7f0); with a stale current event it opened no module.
+
+A press on an item with a menu presents that menu from the slot instead, and
+popUpStatusItemMenu: presents from the slot while the slot is shown, as for a
+source window (status.mm present); `make test-status-drawing` checks a forwarded
+press presenting a converted item's menu.
+
+With no window, `NSAccessibilityFrameInView` on the item view returns the view's
+own bounds, so Control Center places the module relative to the root (a live
+press requested -36,24). boundModule translates from that frame to the slot for a
+raster item, as it translates from the source window's frame otherwise.
+
+Live, with the six Control Center Oxygen views converted: crossings re-render
+and publish the hovered artwork; a press on Battery, Wi-Fi or Sound opens its
+module with its top at the panel's popup edge (CG y 55 on a desktop Space with
+edge 58, 47 on a fullscreen Space with edge 48), clamped to the screen's right
+edge plus the module's shadow margin; a second press closes it. The Oxygen
+views declare `mak4WindowlessTrayView` and the icon fixture checks its encoding.
+Stage 4 is complete.
+
 ## STAGES
 
 Each stage builds, passes `make test AUTO_INSTALL=0`, is installed and checked
@@ -316,10 +432,10 @@ keeps the current path; no stage adds a hidden or duplicate component.
 2. Complete: transport probe: two own processes hand an IOSurface over, the receiver shows
    it as layer contents, an unchanged rendering sends nothing; a sandboxed
    sender's reachability is recorded.
-3. Panel drawing for mak4's owned Oxygen views (status.mm owned views): the owner
+3. Complete: panel drawing for mak4's owned Oxygen views (status.mm owned views): the owner
    renders on change and publishes; the panel draws the item. The owner's source
    window for those items is no longer created.
-4. Input for converted items: press, release, hover and scroll with timestamps;
+4. Complete: input for converted items: press, release, hover and scroll with timestamps;
    native actions and menus; popUpStatusItemMenu: at the slot.
 5. Third-party items: custom views and SwiftUI (fixtures first, then Caffeine and
    Control Center's own items).

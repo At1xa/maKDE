@@ -366,6 +366,7 @@ void makeClasses() {
   snprintf(name, sizeof name, "MAK4StatusIcon_%lx", (unsigned long)(uintptr_t)&makeClasses);
   overlayClass = objc_allocateClassPair(objc_getClass("NSView"), name, 0);
   class_addMethod(overlayClass, sel_registerName("wantsUpdateLayer"), (IMP)wantsUpdateLayer, "B@:");
+  class_addMethod(overlayClass, sel_registerName("mak4WindowlessTrayView"), (IMP)ownTrayView, "B16@0:8");
   class_addMethod(overlayClass, sel_registerName("updateLayer"), (IMP)updateLayer, "v@:");
   class_addMethod(overlayClass, sel_registerName("drawRect:"), (IMP)drawRect, "v@:{CGRect={CGPoint=dd}{CGSize=dd}}");
   class_addMethod(overlayClass, sel_registerName("updateTrackingAreas"),(IMP)updateTracking,"v@:");
@@ -424,6 +425,7 @@ bool attached(const Item &item) {
   // status owner, and do not detach the overlay merely because its window changed.
   bool owned=window && item.window && (window==item.window ||
       (identifier && CFEqual((CFTypeRef)identifier,CFSTR("mak4.status-preview"))));
+  if(!window && item.window && item.overlay && objc_getAssociatedObject(item.overlay,sel_registerName("mak4WindowlessTray")))owned=true;
   return item.overlay && item.nativeView && owned && msg(msg(item.window,"statusItem"),"view")==item.overlay;
 }
 

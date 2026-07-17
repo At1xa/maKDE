@@ -39,5 +39,43 @@ int main(){@autoreleasepool{
     [view clear];check::that(view.menuEnd==0 && !view.trackingAreas.count,"Clearing the fallback releases its menu slots and tracking areas");
     check::that(other.menuItems.count==2 && other.menuEnd>24,"Clearing one Space preserves another Space's menu snapshot");
     [other showItems:other.menuItems];check::that(other.menuItems.count==2,"Relayout can safely reuse the same view's snapshot");
+    MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:NSFileManager.defaultManager.currentDirectoryPath configuration:@{}];
+    NSNumber *pid=@(getpid());
+    [host statusChanged:[NSString stringWithFormat:@"%@ 30 1",pid]];
+    NSString *metadata=remoteSurface::encode(@{@"pid":pid,@"surfaces":@[@{@"window":@4321,@"raster":@YES} ]});
+    [host remoteChanged:metadata kind:@"tray"];
+    mach_port_t port=MACH_PORT_NULL;
+    check::that(mach_port_allocate(mach_task_self(),MACH_PORT_RIGHT_RECEIVE,&port)==KERN_SUCCESS &&
+        mach_port_insert_right(mach_task_self(),port,port,MACH_MSG_TYPE_MAKE_SEND)==KERN_SUCCESS,"Own receive port is available for panel pixel delivery");
+    [host setValue:@(port) forKey:@"_trayPixelPort"];
+    IOSurfaceRef surface=mak4_status_pixels_create(44,96);
+    check::that(surface && mak4_status_send_pixels(port,4321,surface)==KERN_SUCCESS,"Changed frame reaches the panel's C transport");
+    [host readTrayPixels];
+    NSDictionary *cache=[host valueForKey:@"_trayPixels"];
+    id pixels=cache[pid][@4321];
+    check::that(pixels && CFGetTypeID((__bridge CFTypeRef)pixels)==IOSurfaceGetTypeID(),"Panel admits pixels only for an announced raster item");
+    MAK4RemoteSurfaceView *slot=[[MAK4RemoteSurfaceView alloc] initWithFrame:NSMakeRect(0,0,22,48)];
+    slot.pixelsScale=2;slot.pixels=pixels;
+    check::that(slot.window==nil && slot.layer.contents==pixels && slot.layer.contentsScale==2,"Panel slot uses IOSurface layer contents without a source window");
+    [host remoteChanged:remoteSurface::encode(@{@"pid":pid,@"surfaces":@[]}) kind:@"tray"];
+    check::that([cache[pid] count]==0,"Retiring item metadata releases its cached surface");
+    check::that(mak4_status_send_pixels(port,4321,surface)==KERN_SUCCESS,"Late frame queued for retired item");
+    [host readTrayPixels];
+    check::that([cache[pid] count]==0,"Late frame cannot resurrect a retired item");
+    [host statusChanged:[NSString stringWithFormat:@"%@ -1",pid]];
+    check::that(cache[pid]==nil,"Owner retirement releases its raster cache");
+    slot.pixels=nil;CFRelease(surface);
+    mak4_status_pixels_close(port);[host setValue:@0 forKey:@"_trayPixelPort"];
+    NSTask *background=[NSTask new];background.executableURL=[NSURL fileURLWithPath:@"/bin/sleep"];background.arguments=@[@"1"];
+    BOOL launched=[background launchAndReturnError:nil];
+    check::that(launched,"Background-process exit fixture launches without an app or status window");
+    if(launched){
+        [host statusChanged:[NSString stringWithFormat:@"%d 180 1",background.processIdentifier]];
+        [background waitUntilExit];
+        NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+        while([host statusTotal]>0 && deadline.timeIntervalSinceNow>0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
+        check::that([host statusTotal]==0 && ![[host valueForKey:@"_statusExitSources"] count],"Kernel process-exit notification removes phantom tray widths and releases its watcher");
+    }
     return check::finish("Fallback menu model");
 }}

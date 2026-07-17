@@ -103,8 +103,9 @@ app-menu and status-owner layout, docking and fullscreen reveal. Configuration
 lives in config/panel.json. surface-config.hpp and panel-geometry.hpp translate
 Plasma geometry; panel-background.hpp embeds cached artwork, backdrop and shadow
 in the task-panel window. Each Space has one panel window holding its
-background, tasks, clock and the Global Menu titles; tray owners' status windows
-draw themselves at their slots.
+background, tasks, clock, the Global Menu titles and the
+layers of converted tray items. Other tray owners' status windows draw
+themselves at their slots.
 Task selection uses each panel's front-app record and matches grouped process IDs;
 Workspace activation updates the record without replacing it on Space-change events.
 remote-surface.hpp carries owner messages: menu titles, tray sources and
@@ -151,7 +152,17 @@ The nine rounded Oxygen poses are prepared at setup and retained in the bounded
 artwork cache. The clock has a small text backing under the shared body, rather
 than forcing a full-width bitmap to resize on every animation step.
 
-status.mm moves native status roots into source panels. Standard buttons
+status.mm detaches owned views declaring `mak4WindowlessTrayView` without
+creating a source window. `status-pixels.c` handles IOSurface allocation, locks,
+comparison and audited Mach delivery; `status-view.m` bridges Cocoa layer drawing
+to that C core. Dirty view notifications coalesce, unchanged pixels send
+nothing, and the panel changes only the matching layer's contents. Accepted
+item metadata bounds the host's surface cache; retired items reject late frames.
+Native parents, constraints and classes are saved for restoration. The staged
+validation and remaining input/lifecycle work are in
+[status items](STATUS_ITEMS.md).
+
+For unconverted items, status.mm moves native status roots into source panels. Standard buttons
 retain actions; custom views retain their native class. Distributed layout
 messages carry destination Space and overview state. Integrated mode publishes
 one live context per item instead of creating per-Space tray windows. The host
