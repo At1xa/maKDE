@@ -246,33 +246,43 @@ Composite composites[KindCount];
 void releaseComposite(Kind k) { if (composites[k].image) CGImageRelease(composites[k].image); composites[k] = {}; }
 bool expanderExpanded=false;
 id expanderWindow=nil,expanderObserver=nil;
-void expanderState(bool expanded){
-  if(expanderExpanded==expanded)return;expanderExpanded=expanded;
+// ExpanderArrow.qml: both icons rotate by 180 degrees and cross-fade, using
+// RotationAnimation/NumberAnimation's linear easing and Units.shortDuration (100 ms in
+// Kirigami platform/units.cpp). The phase runs from 0 (collapsed) to 1 (expanded) and is set
+// on the layers frame by frame: a windowless overlay has no render context in which Core
+// Animation could run it, and each step redraws the item.
+double expanderPhase=0;
+dispatch_source_t expanderTimer=nullptr;
+uint64_t expanderLast=0;
+void expanderLayers(){
   auto &item=items[ControlCenter];id layer=item.overlay?msg(item.overlay,"layer"):nil;
   id layers=layer?msg(layer,"sublayers"):nil;if(msg<unsigned long>(layers,"count")!=2)return;
-  // ExpanderArrow.qml: both icons rotate by 180 degrees and cross-fade, using
-  // RotationAnimation/NumberAnimation's linear easing and Units.shortDuration
-  // (100 ms in Kirigami platform/units.cpp).
   msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);
   for(unsigned long index=0;index<2;++index){
     id glyph=msg(layers,"objectAtIndex:",index);
-    double beforeRotation=index?(expanded?-M_PI:0):(expanded?0:M_PI);
-    double afterRotation=index?(expanded?0:-M_PI):(expanded?M_PI:0);
-    double afterOpacity=(index==unsigned(expanded))?1:0;
-    for(const char *property:{"transform.rotation","opacity"}){
-      bool rotation=property[0]=='t';
-      id presentation=msg(glyph,"presentationLayer");
-      id from=presentation?msg(presentation,"valueForKeyPath:",str(property)):msg(cls("NSNumber"),"numberWithDouble:",rotation?beforeRotation:1-afterOpacity);
-      id to=msg(cls("NSNumber"),"numberWithDouble:",rotation?afterRotation:afterOpacity);
-      id animation=msg(cls("CABasicAnimation"),"animationWithKeyPath:",str(property));
-      msg<void>(animation,"setFromValue:",from);msg<void>(animation,"setToValue:",to);
-      msg<void>(animation,"setDuration:",0.1);
-      msg<void>(animation,"setTimingFunction:",msg(cls("CAMediaTimingFunction"),"functionWithName:",str("linear")));
-      msg<void>(glyph,"setValue:forKeyPath:",to,str(property));
-      msg<void>(glyph,"addAnimation:forKey:",animation,str(property));
-    }
+    double rotation=index?(expanderPhase-1)*M_PI:expanderPhase*M_PI;
+    msg<void>(glyph,"setValue:forKeyPath:",msg(cls("NSNumber"),"numberWithDouble:",rotation),str("transform.rotation"));
+    msg<void>(glyph,"setOpacity:",float(index?expanderPhase:1-expanderPhase));
   }
   msg<void>(cls("CATransaction"),"commit");
+  msg<void>(item.overlay,"setNeedsDisplay:",true);
+}
+void expanderStep(){
+  uint64_t now=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  double step=(now-expanderLast)/1e9/0.1,target=expanderExpanded?1:0;
+  expanderLast=now;
+  expanderPhase=target>expanderPhase?std::min(target,expanderPhase+step):std::max(target,expanderPhase-step);
+  expanderLayers();
+  if(expanderPhase==target && expanderTimer){dispatch_source_cancel(expanderTimer);expanderTimer=nullptr;}
+}
+void expanderState(bool expanded){
+  if(expanderExpanded==expanded)return;expanderExpanded=expanded;
+  if(expanderTimer)return;
+  expanderLast=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+  expanderTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+  dispatch_source_set_timer(expanderTimer,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/60),NSEC_PER_SEC/60,NSEC_PER_SEC/600);
+  dispatch_source_set_event_handler(expanderTimer,^{expanderStep();});
+  dispatch_resume(expanderTimer);
 }
 
 bool wantsUpdateLayer(id, SEL) { return true; }
@@ -316,8 +326,8 @@ void updateLayer(id self, SEL) {
       msg<void>(glyph,"setPosition:",CGPointMake(size.width/2,size.height/2));
       msg<void>(glyph,"setContentsScale:",arrow?CGImageGetWidth(arrow)/22.:scale);
       if(fresh){
-        msg<void>(glyph,"setValue:forKeyPath:",msg(cls("NSNumber"),"numberWithDouble:",index?(expanderExpanded?0:-M_PI):(expanderExpanded?M_PI:0)),str("transform.rotation"));
-        msg<void>(glyph,"setOpacity:",float(index==unsigned(expanderExpanded)?1:0));
+        msg<void>(glyph,"setValue:forKeyPath:",msg(cls("NSNumber"),"numberWithDouble:",index?(expanderPhase-1)*M_PI:expanderPhase*M_PI),str("transform.rotation"));
+        msg<void>(glyph,"setOpacity:",float(index?expanderPhase:1-expanderPhase));
       }
     }
     msg<void>(cls("CATransaction"),"commit");return;

@@ -295,6 +295,28 @@ int main(int argc,char **argv){@autoreleasepool{
             item.menu=nil;
             call("restore","");
             require(view.window==native && view.superview==parent && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
+            // A third-party custom view, declaring nothing, converts with customViews.
+            view.ownedTray=NO;view.windowlessTray=NO;
+            require(strncmp(call("set",directory.UTF8String),"ERROR",5),"custom status set failed");
+            call("remote-status-layout",layout.UTF8String);
+            call("remote-layout",slot.UTF8String);
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            catch(const std::exception &){fprintf(stderr,"custom frame: %s",call("verify",""));throw;}
+            require(counter(call,"raster")==1 && view.window==nil && view.superview==nil,"third-party custom view did not convert");
+            CFRelease(surface);surface=nullptr;
+            unsigned clicked=view.clicks;
+            NSString *customPress=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
+            require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
+            require(view.clicks==clicked+1,"forwarded press did not reach the custom view");
+            // Its popover shows from the slot through an anchor WindowServer does not know.
+            settle();
+            NSWindow *bubble=view.popover.contentViewController.view.window;
+            require(view.popover.shown && bubble.visible,"custom view popover did not show from the slot");
+            require(fabs(NSMidX(bubble.frame)-(970+NSWidth(view.frame)/2))<=1,"custom view popover is not centred on its item");
+            require(bubble.parentWindow && bubble.parentWindow.windowNumber<=0,"popover anchor has a WindowServer window");
+            [view.popover close];
+            call("restore","");
+            require(view.window==native && view.superview==parent && fixed.active,"custom view restoration differs");
         }@finally{
             [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];
             call("restore","");[NSStatusBar.systemStatusBar removeStatusItem:item];
@@ -386,16 +408,14 @@ int main(int argc,char **argv){@autoreleasepool{
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
         legacyItem.view=legacy;
 #pragma clang diagnostic pop
+        // A third-party custom view is drawn by the panel: no source window, input forwarded.
+        NSInteger legacyNative=legacy.window.windowNumber;
         call("refresh","");
-        pumpUntil(^{return legacy.window && [legacy.window isKindOfClass:host.class];});
-        NSView *legacyRoot=legacy.window.contentView.subviews.firstObject;
-        NSView *legacyContent=legacy;while(legacyContent.superview && legacyContent.superview!=legacyRoot)legacyContent=legacyContent.superview;
-        NSRect clipped=NSMakeRect(0,24,NSWidth(legacyRoot.frame),0),contentFrame=legacyContent.frame;
-        legacyRoot.frame=clipped;legacyContent.frame=NSMakeRect(NSMinX(contentFrame),-11,NSWidth(contentFrame),22);
+        pumpUntil(^{return legacy.window==nil && legacy.superview==nil;});
         unsigned legacyClicks=legacy.clicks;
-        for(NSEventType type:{NSEventTypeLeftMouseDown,NSEventTypeLeftMouseUp})deliver(legacy.window,NSMakeRect(600,500,30,48),type);
-        pumpUntil(^{return legacy.clicks>legacyClicks;});
-        require(legacy.clicks>legacyClicks,"a press on a clipped custom item's slot did not reach its view");
+        NSString *legacyPress=[NSString stringWithFormat:@"%ld 1 15 24 0 0",(long)legacyNative];
+        require(!strncmp(call("remote-input",legacyPress.UTF8String),"PASS:",5),"remote-input to a custom item failed");
+        require(legacy.clicks>legacyClicks,"a forwarded press on a custom item did not reach its view");
         [legacy.popover close];
         [NSStatusBar.systemStatusBar removeStatusItem:legacyItem];
         NSStatusItem *menuItem=[NSStatusBar.systemStatusBar statusItemWithLength:30];

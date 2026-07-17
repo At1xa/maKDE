@@ -405,10 +405,27 @@ popUpStatusItemMenu: presents from the slot while the slot is shown, as for a
 source window (status.mm present); `make test-status-drawing` checks a forwarded
 press presenting a converted item's menu.
 
-With no window, `NSAccessibilityFrameInView` on the item view returns the view's
-own bounds, so Control Center places the module relative to the root (a live
-press requested -36,24). boundModule translates from that frame to the slot for a
-raster item, as it translates from the source window's frame otherwise.
+Modules are placed as libplasma places an applet popup (popup-anchor.hpp `place`,
+from TransientPlacementHelper::popupRect, 6.8.2): content centred on the slot,
+its panel-side edge on the host's popup edge (kdePanel::popupEdge, shared through
+`edgeTop` with the Global Menu and task menus), slid inside the screen less the
+system tray's margin, `largeSpacing` while the panel prefers floating applets
+(sent as `popupSpacing` with each placement). The module window's transparent
+margins are measured from its content views after laying them out, so a module
+is placed once; nothing is specific to Control Center. The owner's requested point only identifies which item's module it is:
+with no window, `NSAccessibilityFrameInView` on the item view returns the view's
+own bounds, so boundModule compares against the root's bounds for a raster item
+and against the source window's frame otherwise.
+
+Core Animation does not run in a windowless tree (no presentation layer; the
+animation is dropped at the next transaction), so animated owned artwork steps
+itself: the Oxygen expander's 100 ms linear phase is set per frame on the main
+queue and each step publishes one frame.
+
+The host accepts a frame for any raster item in the owner's published surfaces.
+Owner widths arrive on a separate channel; requiring them dropped frames that
+arrived first after a panel restart, leaving slots empty. `pixelRejects` in the
+host status counts rejected frames.
 
 Live, with the six Control Center Oxygen views converted: crossings re-render
 and publish the hovered artwork; a press on Battery, Wi-Fi or Sound opens its
@@ -417,6 +434,31 @@ edge 58, 47 on a fullscreen Space with edge 48), clamped to the screen's right
 edge plus the module's shadow margin; a second press closes it. The Oxygen
 views declare `mak4WindowlessTrayView` and the icon fixture checks its encoding.
 Stage 4 is complete.
+
+### Third-party custom views
+
+Under `customViews`, a custom item view that declares nothing converts like an
+owned view (root = the item's view); its owner draws it and the panel shows its
+pixels. Presses, menus and popUpStatusItemMenu: work as for owned views.
+
+Such views often open an NSPopover relative to themselves. On AppKit 14.5,
+`-[NSPopover showRelativeToRect:ofView:preferredEdge:]` (encoding
+`v64@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48Q56`) raises unless the view has a
+window, logs and returns unless that window `isVisible`, places the popover from
+the window's frame and screen (`_NSPopoverGetPositioningRect`,
+`_NSPopoverGetPositionOnScreen`) and attaches it as a child window. The native
+status window cannot anchor it: with native outputs retired it is zero-height.
+
+A raster item answers with an anchor: a deferred NSWindow object framed at the
+item's slot that reports itself visible and is never ordered in, so WindowServer
+has no window for it (window number -1). The popover is AppKit's own, placed and
+shown from that geometry; no window is added per item. Without a shown slot the
+popover is not shown, rather than raising in the owner. `make test-status-drawing`
+converts a custom view, forwards a press, and checks that its popover shows
+centred on the item from an anchor with no WindowServer window.
+
+Live: Caffeine's custom view is converted (one raster layer per panel window)
+and has no on-screen window. SwiftUI status views remain for this stage.
 
 ## STAGES
 
@@ -437,7 +479,7 @@ keeps the current path; no stage adds a hidden or duplicate component.
    window for those items is no longer created.
 4. Complete: input for converted items: press, release, hover and scroll with timestamps;
    native actions and menus; popUpStatusItemMenu: at the slot.
-5. Third-party items: custom views and SwiftUI (fixtures first, then Caffeine and
+5. In progress: third-party items: custom views and SwiftUI (fixtures first, then Caffeine and
    Control Center's own items).
 6. Control Center modules: placement from the slot frame; switching between
    modules as today (research/TRAY.md#panel-placement-and-switching).

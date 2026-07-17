@@ -104,7 +104,15 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require(glyphs.count==2 && [[glyphs[0] valueForKey:@"opacity"] floatValue]==1,"collapsed expander incorrect");
     hoverEntered(arrow,nullptr,nil);updateLayer(arrow,nullptr);
     require(control.hovered,"hover state not shared with artwork");hoverExited(arrow,nullptr,nil);
-    expanderState(true);require([[glyphs[1] valueForKey:@"opacity"] floatValue]==1,"expanded expander incorrect");expanderState(false);
+    // The 100 ms ExpanderArrow animation steps on the main queue.
+    auto runFor=[](double seconds){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];};
+    expanderState(true);runFor(.05);
+    float midway=[[glyphs[1] valueForKey:@"opacity"] floatValue];
+    require(midway>0 && midway<1,"expander does not animate");
+    runFor(.15);
+    require([[glyphs[1] valueForKey:@"opacity"] floatValue]==1 && [[glyphs[0] valueForKey:@"opacity"] floatValue]==0,"expanded expander incorrect");
+    expanderState(false);runFor(.2);
+    require([[glyphs[0] valueForKey:@"opacity"] floatValue]==1,"collapsed expander incorrect after animation");
     [control.trackingView removeTrackingArea:control.tracking];[control.tracking release];[control.trackingView release];
     control={};[arrow removeFromSuperview];[arrow release];[container release];clearIcons();
     NSView *clockView=[[NSView alloc] initWithFrame:NSMakeRect(0,0,100,48)];
