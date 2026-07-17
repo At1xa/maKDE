@@ -10,6 +10,7 @@
 #include <string>
 #include "../src/menubar/remote-surface.hpp"
 #include "../src/menubar/status-pixels.h"
+#include "../src/menubar/status-view.h"
 using Call=const char *(*)(const char *,const char *);
 static unsigned actions;
 static double menuClosed; // uptime of the last tracked status menu's close
@@ -51,6 +52,12 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context{(void)path;(void)object;(void)change;(void)context;}
 @end
 // A custom status view like Control Center's: it handles its own clicks and opens a popover.
+// Observes nothing; observing a view gives it a runtime NSKVONotifying_ class, as apps do.
+@interface KVOSink : NSObject
+@end
+@implementation KVOSink
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context{(void)path;(void)object;(void)change;(void)context;}
+@end
 @interface CustomStatusView : NSView
 @property unsigned clicks;
 @property NSPopover *popover;
@@ -69,6 +76,7 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 - (BOOL)mak4WindowlessTrayView{return self.windowlessTray;}
 - (BOOL)wantsUpdateLayer{return self.windowlessTray;}
 - (void)updateLayer{if(self.windowlessTray)self.layer.backgroundColor=(self.alternate?NSColor.blueColor:NSColor.redColor).CGColor;}
+- (void)drawRect:(NSRect)dirty{(void)dirty;if(!self.windowlessTray && self.ownedTray==NO && self.alternate){[NSColor.blueColor setFill];NSRectFill(self.bounds);}}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
 - (void)mouseDown:(NSEvent *)event{
     ++self.clicks;
@@ -250,6 +258,11 @@ int main(int argc,char **argv){@autoreleasepool{
             catch(const std::exception &){fprintf(stderr,"first frame: view=%s frame=%s window=%p\n%s",object_getClassName(view),NSStringFromRect(view.frame).UTF8String,view.window,call("verify",""));throw;}
             require(surface && owner==getpid() && identity==(uint64_t)native.windowNumber,"owner surface missing or identity changed");
             require(view.window==nil && view.superview==nil,"converted view still has a window or parent");
+            // The converted item leaves WindowServer's system status bar, also when shown again.
+            auto registered=[&]{return [[object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
+            require(!registered() && counter(call,"retired")==1,"converted item is still registered with WindowServer");
+            item.visible=NO;settle();item.visible=YES;settle();
+            require(!registered(),"showing a converted item registered it again");
             // Owners draw item backgrounds through lockFocus (Control Center on menu-bar visibility changes).
             @try{[view lockFocus];[view unlockFocus];}
             @catch(NSException *){require(false,"converted view lockFocus threw");}
@@ -295,8 +308,10 @@ int main(int argc,char **argv){@autoreleasepool{
             item.menu=nil;
             call("restore","");
             require(view.window==native && view.superview==parent && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
+            require(registered(),"restored item is not registered with WindowServer again");
             // A third-party custom view, declaring nothing, converts with customViews.
-            view.ownedTray=NO;view.windowlessTray=NO;
+            view.ownedTray=NO;view.windowlessTray=NO;view.alternate=NO;view.layer.backgroundColor=nil;
+            KVOSink *sink=[KVOSink new];[view addObserver:sink forKeyPath:@"alternate" options:0 context:nullptr];
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"custom status set failed");
             call("remote-status-layout",layout.UTF8String);
             call("remote-layout",slot.UTF8String);
@@ -304,6 +319,17 @@ int main(int argc,char **argv){@autoreleasepool{
             catch(const std::exception &){fprintf(stderr,"custom frame: %s",call("verify",""));throw;}
             require(counter(call,"raster")==1 && view.window==nil && view.superview==nil,"third-party custom view did not convert");
             CFRelease(surface);surface=nullptr;
+            // A drawRect: view under KVO repaints into a new frame when its state changes.
+            view.alternate=YES;[view setNeedsDisplay:YES];
+
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            catch(const std::exception &){fprintf(stderr,"custom repaint: %s",call("verify",""));throw;}
+            require(IOSurfaceLock(surface,kIOSurfaceLockReadOnly,nullptr)==kIOReturnSuccess,"custom repaint lock failed");
+            const unsigned char *painted=(const unsigned char *)IOSurfaceGetBaseAddress(surface);
+            bool blue=painted[0]==255 && painted[2]==0 && painted[3]==255;
+            IOSurfaceUnlock(surface,kIOSurfaceLockReadOnly,nullptr);CFRelease(surface);surface=nullptr;
+            require(blue,"custom drawRect: repaint did not reach the panel");
+            view.alternate=NO;
             unsigned clicked=view.clicks;
             NSString *customPress=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
             require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
@@ -315,6 +341,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(fabs(NSMidX(bubble.frame)-(970+NSWidth(view.frame)/2))<=1,"custom view popover is not centred on its item");
             require(bubble.parentWindow && bubble.parentWindow.windowNumber<=0,"popover anchor has a WindowServer window");
             [view.popover close];
+            [view removeObserver:sink forKeyPath:@"alternate"];
             call("restore","");
             require(view.window==native && view.superview==parent && fixed.active,"custom view restoration differs");
         }@finally{

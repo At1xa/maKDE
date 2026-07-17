@@ -228,9 +228,10 @@ That path obtains `view` through the selector stub at 0x100520780, calls
 The same update runs from other triggers: AppKit's menu-bar visibility change
 (`_MenuBarVisChangeCompleted`, entering or leaving fullscreen) and a module
 notification path (0x10015c3d8). `-[NSView lockFocus]` throws for a view with no
-window, which aborted Control Center twice on this build. The raster subclass of
-a converted view therefore answers `lockFocus` and `unlockFocus` with a one-pixel
-scratch context, whatever the trigger; the panel draws the item and
+window, which aborted Control Center twice on this build. For a windowless view
+inside a converted item, NSView's `lockFocus` and `unlockFocus` therefore answer
+with a one-pixel scratch context, whatever the trigger (not during the runtime's
+own render); the panel draws the item and
 `drawStatusBarBackgroundInRect:withHighlight:` already turns the native
 highlight into Icon.active. `make test-status-drawing` locks and unlocks focus on
 a converted view.
@@ -345,10 +346,19 @@ temporary Mach rights without increasing caller reference counts.
 
 In integrated mode, a view declaring both `mak4OwnTrayView` and
 `mak4WindowlessTrayView` is detached into a windowless hierarchy. The runtime
-creates no source NSPanel for it. Its native parent, constraints and class are
-retained for exact restoration. A scoped subclass observes `setNeedsDisplay:`;
-bursts coalesce into one layout pass and only dirty views render. The production
-Oxygen renderer declares this capability; other views retain their current path.
+creates no source NSPanel for it. Its native parent and constraints are retained
+for exact restoration. The AppKit answers below are in status-views.m; the status
+runtime only tells it which converted item holds a view. Converted views keep
+their own classes: KVO's
+`NSKVONotifying_` setters key on the object's exact class, and changing it
+stopped an observed view (Caffeine) from repainting. While panel mode is on,
+NSView's `setNeedsDisplay:` and `setNeedsDisplayInRect:` mark the item when a
+windowless view inside it, the root or a subview, needs display; views in a
+window return after one check. Bursts coalesce into one layout pass and only
+dirty items render. Views with `updateLayer` render their layer tree; others
+draw through `displayRectIgnoringOpacity:inContext:`, since a windowless view
+gets no display cycle to refresh its layer. The status report lists each raster
+item's renders and publishes (`rasterItems`) and `rasterMarks`.
 
 Geometry metadata identifies the item by its existing native window number.
 Publication starts after the host returns that identity in a slot layout, so
@@ -405,10 +415,10 @@ popUpStatusItemMenu: presents from the slot while the slot is shown, as for a
 source window (status.mm present); `make test-status-drawing` checks a forwarded
 press presenting a converted item's menu.
 
-Modules are placed as libplasma places an applet popup (popup-anchor.hpp `place`,
+Modules are placed as libplasma places an applet popup (popup-place.c `popup_place`,
 from TransientPlacementHelper::popupRect, 6.8.2): content centred on the slot,
 its panel-side edge on the host's popup edge (kdePanel::popupEdge, shared through
-`edgeTop` with the Global Menu and task menus), slid inside the screen less the
+`popup_edge_top` with the Global Menu and task menus), slid inside the screen less the
 system tray's margin, `largeSpacing` while the panel prefers floating applets
 (sent as `popupSpacing` with each placement). The module window's transparent
 margins are measured from its content views after laying them out, so a module
@@ -458,7 +468,39 @@ converts a custom view, forwards a press, and checks that its popover shows
 centred on the item from an anchor with no WindowServer window.
 
 Live: Caffeine's custom view is converted (one raster layer per panel window)
-and has no on-screen window. SwiftUI status views remain for this stage.
+and has no on-screen window. SwiftUI status views remain for this stage: a
+fixture needs Swift (NSHostingView cannot be built from Objective-C), which the
+language policy excludes, and the only live SwiftUI items, Control Center's, are
+replaced by the Oxygen views; they convert through the same path when present.
+
+### Registration
+
+AppKit 14.5 registers an item with WindowServer through its NSCGSStatusItem
+(`_cgsItem`, NSStatusItem ivar at offset 8; replicants keep their own in
+`_replicants`). `-[NSCGSStatusItem setInstalled:]` (`v20@0:8B16`) marks it in
+an AppKit transaction (`NSCGSStatusItemMark_`); the commit calls
+`SLSTransactionSystemStatusBarRegisterSortedWindow` (replicants:
+`...RegisterReplicantWindow`) while installed and
+`SLSTransactionSystemStatusBarUnregisterWindow` otherwise. Hiding and showing an
+item installs it again; length and content changes do not.
+
+Own-process probe with the native bar restored: a registered item is laid out by
+WindowServer (x 972); uninstalled, a length change leaves it unplaced; installed
+again it is laid out (x 962). No client query reports the registration:
+`SLSSystemStatusBarGetWindowPreferredPosition` returns FLT_MAX for a registered
+item too.
+
+status-registration.m uninstalls a converted item and its replicants and keeps
+`setInstalled:` at NO for registrations whose window or replicant parent belongs
+to one, so showing the item does not register it again; unhosting installs it as
+AppKit had it (when visible). `make test-status-drawing` checks retirement, a
+hide/show and restoration; the status report counts `retired` items. Live, the
+seven converted items (six Control Center, Caffeine) are retired; `panel off`
+lays all native items out in Apple's bar in their order.
+
+The converted items' NSStatusBarWindows still exist, and owner discovery reads
+layer-25 windows after WindowServer's 0x335 notification; both remain for
+stage 7.
 
 ## STAGES
 
@@ -481,9 +523,11 @@ keeps the current path; no stage adds a hidden or duplicate component.
    native actions and menus; popUpStatusItemMenu: at the slot.
 5. In progress: third-party items: custom views and SwiftUI (fixtures first, then Caffeine and
    Control Center's own items).
-6. Control Center modules: placement from the slot frame; switching between
-   modules as today (research/TRAY.md#panel-placement-and-switching).
-7. Registration replacement: owners create no AppKit status window and register
+6. Complete: Control Center modules: placement from the slot frame; switching
+   between modules as today (research/TRAY.md#panel-placement-and-switching).
+   Modules use popup_place from the slot; a switch re-places the old module where
+   it stands and places the new one once (traced live).
+7. In progress: registration replacement: owners create no AppKit status window and register
    nothing with WindowServer. Owners started after `panel on` and restarted owners
    announce themselves to the host instead of WindowServer's 0x335 notification.
    `panel off` re-creates the native items exactly (order, visibility, autosave).

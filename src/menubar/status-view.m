@@ -28,7 +28,13 @@ mak4_status_render(NSView *view, CGFloat scale)
 	}
 	@try {
 		CGContextScaleCTM(context, scale, scale);
-		[view.layer renderInContext:context];
+		/* A windowless view gets no display cycle: drawRect: views draw here. */
+		if (view.wantsUpdateLayer)
+			[view.layer renderInContext:context];
+		else
+			[view displayRectIgnoringOpacity:view.bounds
+			    inContext:[NSGraphicsContext graphicsContextWithCGContext:context
+			    flipped:NO]];
 	} @catch (NSException *exception) {
 		mak4_status_pixels_unlock(surface, context);
 		CFRelease(surface);

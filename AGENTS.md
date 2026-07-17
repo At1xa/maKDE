@@ -27,6 +27,10 @@ be used for build, installation and test glue. Use C by default for native work,
 and Objective-C for native Cocoa integration. C++ and Objective-C++ are allowed
 only when they offer a significant, concrete advantage over C or Objective-C in
 that use case; state the advantage before choosing them.
+The codebase is migrating to C. Write new code as C modules (Objective-C only
+where Cocoa requires it) with plain headers, not as additions to existing C++
+or Objective-C++ files. When changing C++ or Objective-C++ code, move the logic
+you touch into such modules and leave the C++ side as thin glue.
 Use exact-build REA and the smallest own-process/live probe to validate private
 contracts before implementation.
 Never call CG/SLS client display APIs from WindowServer. No app-specific rules.

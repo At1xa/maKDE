@@ -17,6 +17,8 @@
 #include "tray-geometry.hpp"
 #include "remote-surface.hpp"
 #include "status-view.h"
+#include "status-views.h"
+#include "status-registration.h"
 #include "popup-anchor.hpp"
 #include "native-events.hpp"
 #include "../panel/icon-highlight.hpp"
@@ -30,7 +32,7 @@
 #define MAK4_STATUS_PANEL MAK4_JOIN(MAK4_STATUS_CLASS,_Panel)
 #define MAK4_STATUS_ENTRY MAK4_JOIN(MAK4_STATUS_CLASS,_Entry)
 #define MAK4_STATUS_COPY MAK4_JOIN(MAK4_STATUS_CLASS,_Copy)
-#define MAK4_STATUS_ANCHOR MAK4_JOIN(MAK4_STATUS_CLASS,_Anchor)
+
 
 // Press diagnostics for the status command: presses that reached a host, and for the last
 // ones the view hit, whether the host was key and whether this app was active.
@@ -204,25 +206,16 @@ static void setCurrentEvent(NSEvent *event) {
     NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
     NSRect panelSlot;
     CGFloat popupEdge; // where the host's panel meets its popups (screen y); NaN without one
-    CGFloat popupSpacing; // the popup's distance from the screen edges (popupAnchor::place)
+    CGFloat popupSpacing; // the popup's distance from the screen edges (popup_place)
     uint32_t context; // the host's published layer context, 0 until published
     CALayer *active;  // a native button's Icon.active copy
     BOOL hovered,open;
     BOOL nativeInput,slotVisible;
-    BOOL raster,dirty,pixelBound;
-    Class rootClass,rootProxy;
+    BOOL raster,dirty,pixelBound,retired;
     IOSurfaceRef pixels;
     CGFloat pixelScale,slotScale;
-    NSWindow *anchor; // a raster item's popover anchor at its slot (showPopover)
+    unsigned long renders,publishes;
 }
-@end
-// A raster item's answer where AppKit needs the item's window: deferred and never ordered
-// in, so WindowServer has no window for it; it holds the slot frame and screen.
-@interface MAK4_STATUS_ANCHOR : NSWindow
-@end
-@implementation MAK4_STATUS_ANCHOR
-- (BOOL)isVisible {return YES;}
-- (BOOL)canBecomeKeyWindow {return NO;}
 @end
 @implementation MAK4_STATUS_ENTRY
 - (void)dealloc {if(pixels)CFRelease(pixels);}
@@ -385,55 +378,29 @@ Class base(id object){
 void forward(id self,SEL selector,id argument){
     ((void(*)(id,SEL,id))class_getMethodImplementation(base(self),selector))(self,selector,argument);
 }
-void rasterNeedsDisplay(id self,SEL selector,BOOL value){
-    Class type=object_getClass(self);
-    while(type && class_getMethodImplementation(type,selector)!=(IMP)rasterNeedsDisplay)type=class_getSuperclass(type);
-    while(type && class_getSuperclass(type) && class_getMethodImplementation(class_getSuperclass(type),selector)==(IMP)rasterNeedsDisplay)type=class_getSuperclass(type);
-    Class parent=type?class_getSuperclass(type):NSView.class;
-    IMP original=class_getMethodImplementation(parent,selector);
-    ((void(*)(id,SEL,BOOL))original)(self,selector,value);
-    if(value && installed)for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && entry->root==self){entry->dirty=YES;scheduleLayout();break;}
+// Converted items for status-views.m, which answers AppKit for their windowless views.
+MAK4_STATUS_ENTRY *rasterOwner(NSView *view){
+    if(!installed)return nil;
+    for(;view;view=view.superview)if(objc_getAssociatedObject(view,sel_registerName("mak4WindowlessTray")))
+        for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && entry->root==view)return entry;
+    return nil;
 }
-// A windowless item view has no window to focus, and AppKit throws from lockFocus. Owners
-// draw an item background through it (Control Center 0x10034f048, on resize and menu-bar
-// visibility changes); the panel draws the item, so that drawing goes to one scratch pixel.
-CGContextRef rasterScratch;
-void rasterLockFocus(NSView *self,SEL){
-    if(!rasterScratch){
-        CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
-        rasterScratch=CGBitmapContextCreate(nullptr,1,1,8,4,space,kCGImageAlphaPremultipliedFirst|kCGBitmapByteOrder32Little);
-        CGColorSpaceRelease(space);
-    }
-    [NSGraphicsContext saveGraphicsState];
-    if(rasterScratch){
-        CGContextSaveGState(rasterScratch);
-        NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:rasterScratch flipped:self.isFlipped];
-    }
+unsigned long displayRequests,rasterMarks;
+NSView *rasterRoot(NSView *view,NSRect *slot){
+    ++displayRequests;
+    MAK4_STATUS_ENTRY *entry=rasterOwner(view);
+    if(entry && slot)*slot=entry->panelSlot;
+    return entry?entry->root:nil;
 }
-void rasterUnlockFocus(NSView *,SEL){
-    if(rasterScratch)CGContextRestoreGState(rasterScratch);
-    [NSGraphicsContext restoreGraphicsState];
+void rasterMark(NSView *root){
+    if(MAK4_STATUS_ENTRY *entry=rasterOwner(root);entry && !entry->dirty){entry->dirty=YES;++rasterMarks;scheduleLayout();}
 }
-Class rasterProxy(Class type){
-    NSString *name=[NSString stringWithFormat:@"%s_Pixels_%p",MAK4_TEXT(MAK4_STATUS_CLASS),type];
-    Class proxy=objc_getClass(name.UTF8String);
-    if(!proxy){
-        Method setter=class_getInstanceMethod(type,@selector(setNeedsDisplay:));
-        if(!setter)return Nil;
-        proxy=objc_allocateClassPair(type,name.UTF8String,0);
-        if(!proxy)return Nil;
-        class_addMethod(proxy,@selector(setNeedsDisplay:),(IMP)rasterNeedsDisplay,method_getTypeEncoding(setter));
-        class_addMethod(proxy,@selector(lockFocus),(IMP)rasterLockFocus,"v16@0:8");
-        class_addMethod(proxy,@selector(unlockFocus),(IMP)rasterUnlockFocus,"v16@0:8");
-        objc_registerClassPair(proxy);
-    }
-    [proxies addObject:proxy];return proxy;
-}
+const struct StatusViewCalls rasterCalls={rasterRoot,rasterMark};
 void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
     if(NSIsEmptyRect(frame))return;
     entry->panelSlot=frame;
     if([entry->host isKindOfClass:MAK4_STATUS_PANEL.class])((MAK4_STATUS_PANEL *)entry->host).composedFrame=frame;
-    if(entry->anchor && !NSEqualRects(entry->anchor.frame,frame))[entry->anchor setFrame:frame display:NO];
+    if(entry->raster)mak4_status_views_slot(entry->root,frame);
 }
 // StatusNotifierItem.qml binds Icon.active to the pointer; the Global Menu keeps its open
 // title active too. A native status button gets that Kirigami highlight as a copy drawn
@@ -800,7 +767,7 @@ NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
     NSRect source=panelMode?entry->panelSlot:[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
     [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
     NSRect screen=slotScreen(entry).frame;
-    // Placed as every panel popup (popupAnchor::place). The window is transparent around its
+    // Placed as every panel popup (popup_place). The window is transparent around its
     // content: the content views that do not fill it, unless still outside it mid-layout.
     if(panelMode){
         // Measure the content as it will be shown; a later re-placement would move the window.
@@ -813,12 +780,12 @@ NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
         }
         if(NSIsEmptyRect(content)){content=bounds;laidOut=false;}
         bool flipped=window.contentView.isFlipped;
-        NSEdgeInsets margin=NSEdgeInsetsMake(flipped?NSMinY(content):NSHeight(bounds)-NSMaxY(content),NSMinX(content),
-            flipped?NSHeight(bounds)-NSMaxY(content):NSMinY(content),NSWidth(bounds)-NSMaxX(content));
+        struct PopupMargin margin={flipped?NSMinY(content):NSHeight(bounds)-NSMaxY(content),NSMinX(content),
+            flipped?NSHeight(bounds)-NSMaxY(content):NSMinY(content),NSWidth(bounds)-NSMaxX(content)};
         bool topPanel=NSMidY(entry->panelSlot)>=NSMidY(screen);
         CGFloat edge=!std::isnan(entry->popupEdge)?entry->popupEdge:topPanel?NSMinY(entry->panelSlot):NSMaxY(entry->panelSlot);
         NSPoint requested=point;
-        point=popupAnchor::place(entry->panelSlot,edge,screen,window.frame.size,margin,entry->popupSpacing);
+        point=popup_place(entry->panelSlot,edge,screen,window.frame.size,margin,entry->popupSpacing);
         if(!NSEqualPoints(point,requested))++bounded;
         traceStatusEvent([NSString stringWithFormat:@"place/edge%g/margin%g,%g/%g,%g->%g,%g",edge,margin.left,margin.top,requested.x,requested.y,point.x,point.y]);
         // SwiftUI lays the content out after the first placement; place once more then.
@@ -902,35 +869,6 @@ void hookPopUps(){
 void unhookPopUps(){
     if(!popUpHook.hooked || method_getImplementation(popUpHook.method)!=(IMP)popUpStatusItemMenu)return;
     method_setImplementation(popUpHook.method,popUpHook.original);popUpHook.hooked=false;
-}
-// -[NSPopover showRelativeToRect:ofView:preferredEdge:] needs the view's window: its frame,
-// screen and visibility place the popover (_NSPopoverGetPositioningRect) and the popover
-// attaches to it. A view in a raster item has none; it shows from the item's anchor instead.
-struct {Method method=nullptr;IMP original=nullptr;bool hooked=false;} popoverHook;
-void showPopover(NSPopover *self,SEL selector,NSRect rect,NSView *view,NSRectEdge edge){
-    if(installed && panelMode && view && !view.window)for(MAK4_STATUS_ENTRY *entry in entries){
-        if(!entry->raster || ![view isDescendantOf:entry->root])continue;
-        // With no slot shown there is nothing to anchor to; AppKit would raise in the owner.
-        if(NSIsEmptyRect(entry->panelSlot)){traceStatusEvent(@"popover/no-slot");return;}
-        if(!entry->anchor){
-            entry->anchor=[[MAK4_STATUS_ANCHOR alloc] initWithContentRect:entry->panelSlot styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
-            entry->anchor.releasedWhenClosed=NO;
-        }
-        rect=[view convertRect:rect toView:entry->root];view=entry->anchor.contentView;
-        break;
-    }
-    ((void(*)(id,SEL,NSRect,NSView *,NSRectEdge))popoverHook.original)(self,selector,rect,view,edge);
-}
-void hookPopovers(){
-    if(popoverHook.hooked)return;
-    Method method=class_getInstanceMethod(NSPopover.class,@selector(showRelativeToRect:ofView:preferredEdge:));
-    if(!method || strcmp(method_getTypeEncoding(method),"v64@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48Q56"))return;
-    popoverHook={method,method_getImplementation(method),true};
-    method_setImplementation(method,(IMP)showPopover);
-}
-void unhookPopovers(){
-    if(!popoverHook.hooked || method_getImplementation(popoverHook.method)!=(IMP)showPopover)return;
-    method_setImplementation(popoverHook.method,popoverHook.original);popoverHook.hooked=false;
 }
 void hookMonitors(){
     if(monitorHook.hooked)return;
@@ -1095,15 +1033,14 @@ void host(NSWindow *window){
     bool own=panelMode && flag(owned,"mak4OwnTrayView").value_or(false);
     // The panel draws owned views that declare it and third-party custom views.
     bool candidate=own?flag(owned,"mak4WindowlessTrayView").value_or(false):panelMode && hostCustom && !button && owned;
-    Class rasterClass=candidate?rasterProxy(object_getClass(owned)):Nil;
-    NSView *root=own || rasterClass?owned:window.contentView;
+    bool rasterize=candidate && mak4_status_views_hooked();
+    NSView *root=own || rasterize?owned:window.contentView;
     entry->original=window;entry->root=root;entry->button=button;entry->item=item;
     entry->buttonClass=button?object_getClass(button):Nil;entry->proxy=proxy;
     entry->savedFrame=root.frame;entry->savedButtonFrame=button.frame;entry->savedMask=root.autoresizingMask;entry->savedPosts=root.postsFrameChangedNotifications;
     entry->savedTranslates=root.translatesAutoresizingMaskIntoConstraints;
     entry->observers=[NSMutableArray new];entry->native=NSZeroRect;
-    bool windowless=rasterClass!=Nil;
-    if(windowless){entry->rootClass=object_getClass(root);entry->rootProxy=rasterClass;}
+    bool windowless=rasterize;
     if(windowless){
         entry->raster=YES;entry->dirty=YES;entry->button=nil;
         entry->nativeParent=root.superview;
@@ -1116,7 +1053,9 @@ void host(NSWindow *window){
         [root removeFromSuperview];root.translatesAutoresizingMaskIntoConstraints=YES;
         root.postsFrameChangedNotifications=YES;
         objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [entries addObject:entry];object_setClass(root,entry->rootProxy);
+        [entries addObject:entry];
+        // Drawn by the panel, the item leaves WindowServer's system status bar.
+        entry->retired=mak4_status_registration_retire(item);
         watch(entry,NSViewFrameDidChangeNotification,root,^{if(!laying)scheduleLayout();});
         __weak MAK4_STATUS_ENTRY *weak=entry;
         watch(entry,NSWindowWillCloseNotification,window,^{if(weak)unhost(weak);});
@@ -1211,9 +1150,9 @@ void unhost(MAK4_STATUS_ENTRY *entry){
     observing-=entry->observers.count;entry->observers=nil;
     if(entry->raster){
         NSView *root=entry->root;
+        if(entry->retired){mak4_status_registration_restore(entry->item);entry->retired=NO;}
         if(!root){[entries removeObject:entry];return;}
         bool owns=getter(entry->item,"view")==root;
-        if(object_getClass(root)==entry->rootProxy)object_setClass(root,entry->rootClass);
         objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if(owns && entry->nativeParent)[entry->nativeParent addSubview:root];
         root.frame=entry->savedFrame;root.autoresizingMask=entry->savedMask;
@@ -1352,12 +1291,16 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             if(entry->dirty && entry->pixelBound){
                 entry->root.wantsLayer=YES;
                 if(entry->root.wantsUpdateLayer)[entry->root updateLayer];
-                IOSurfaceRef surface=mak4_status_render(entry->root,scale);++pixelRenders;
+                IOSurfaceRef surface=nullptr;
+                mak4_status_views_rendering(1);
+                @try{surface=mak4_status_render(entry->root,scale);}
+                @finally{mak4_status_views_rendering(0);}
+                ++pixelRenders;++entry->renders;
                 if(surface){
                     int published=0;
                     pixelLastResult=mak4_status_publish_pixels(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&pixelHost,
                         (uint64_t)entry->original.windowNumber,surface,&entry->pixels,&published);
-                    if(pixelLastResult==KERN_SUCCESS){entry->dirty=NO;if(published)++pixelPublishes;else ++pixelUnchanged;}
+                    if(pixelLastResult==KERN_SUCCESS){entry->dirty=NO;if(published){++pixelPublishes;++entry->publishes;}else ++pixelUnchanged;}
                     else{
                         ++pixelFailures;
                         if(pixelLastResult==MACH_SEND_TIMED_OUT && !pixelRetryPending){
@@ -1532,7 +1475,7 @@ void restore(bool keepPanelCache){
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
-    unhookModules();unhookModuleKey();unhookMonitors();unhookPopUps();unhookPopovers();unhookBackgrounds();moduleState="off";
+    unhookModules();unhookModuleKey();unhookMonitors();unhookPopUps();mak4_status_views_unhook();mak4_status_registration_unhook();unhookBackgrounds();moduleState="off";
     if(!keepPanelCache)menuPanel::clear();
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1568,9 +1511,15 @@ void observeNewItems(){
 }
 std::string status(){
     NSUInteger inert=0;
-    NSUInteger raster=0,boundPixels=0,capable=0;
+    NSUInteger raster=0,boundPixels=0,capable=0,retiredItems=0;
+    NSMutableString *rasterItems=[NSMutableString new];
     for(MAK4_STATUS_ENTRY *entry in entries){
-        if(entry->raster)++raster;
+        if(entry->retired)++retiredItems;
+        if(entry->raster){
+            ++raster;
+            [rasterItems appendFormat:@" %@:%lu/%lu%@",entry->item.autosaveName.length?entry->item.autosaveName:@(entry->original.windowNumber).stringValue,
+                entry->renders,entry->publishes,entry->dirty?@"*":@""];
+        }
         if(entry->pixelBound)++boundPixels;
         if(flag(entry->root,"mak4WindowlessTrayView").value_or(false))++capable;
     }
@@ -1582,7 +1531,7 @@ std::string status(){
     }
     for(NSDictionary *clock in inertClocks)if([clock[@"window"] ignoresMouseEvents] && [clock[@"root"] isAccessibilityHidden])++inert;
     return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+", custom="+std::to_string(customs)+
-        ", raster="+std::to_string(raster)+", pixelRenders="+std::to_string(pixelRenders)+", pixelPublishes="+std::to_string(pixelPublishes)+", pixelUnchanged="+std::to_string(pixelUnchanged)+", pixelFailures="+std::to_string(pixelFailures)+
+        ", raster="+std::to_string(raster)+", rasterItems="+rasterItems.UTF8String+", retired="+std::to_string(retiredItems)+", displayRequests="+std::to_string(displayRequests)+", rasterMarks="+std::to_string(rasterMarks)+", pixelRenders="+std::to_string(pixelRenders)+", pixelPublishes="+std::to_string(pixelPublishes)+", pixelUnchanged="+std::to_string(pixelUnchanged)+", pixelFailures="+std::to_string(pixelFailures)+
         ", integrated="+std::to_string(panelMode)+", pixelBound="+std::to_string(boundPixels)+", pixelCapable="+std::to_string(capable)+", announcedWidth="+std::to_string(announcedWidth)+
         ", pixelLastResult="+std::to_string(pixelLastResult)+
         ", nativeInputs="+std::to_string(nativeInputs)+", visibleInputs="+std::to_string(visibleInputs)+", inputFrames="+sourceFrames.UTF8String+
@@ -1752,7 +1701,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     if(installed && [note.object intValue]==getpid()){pixelRetryPending=false;for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && entry->dirty){scheduleLayout();break;}}
                 }]];
             }
-            if(panelMode){hookMonitors();hookPopUps();hookPopovers();hookBackgrounds();}
+            if(panelMode){hookMonitors();hookPopUps();mak4_status_views_hook(&rasterCalls);mak4_status_registration_hook();hookBackgrounds();}
             if(hostCustom && hookModules()){
                 if(panelMode)hookModuleKey(objc_getClass(moduleClassName));
                 moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];
