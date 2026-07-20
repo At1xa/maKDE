@@ -1,5 +1,6 @@
 #pragma once
 #include "../menubar/remote-surface.hpp"
+#include "tray-applets.h"
 
 // A panel slot for an owner's item. A source window draws itself at the slot and
 // takes its own clicks, so the view only holds the slot's geometry. A raster item
@@ -12,6 +13,11 @@
 @property(nonatomic,strong) id pixels;
 @property(nonatomic) CGFloat pixelsScale;
 @property(nonatomic) BOOL raster;
+// A system applet the panel draws from state (tray-applets.c) instead of the owner's pixels.
+@property(nonatomic,copy) NSString *applet;
+@property(nonatomic,strong) NSColor *appletColor;
+@property(nonatomic) BOOL appletHovered;
+- (void)drawApplet;
 @end
 @implementation MAK4RemoteSurfaceView
 @synthesize pixels=_pixels,raster=_raster;
@@ -22,6 +28,15 @@
  self.layer.contents=pixels;
  self.layer.contentsGravity=kCAGravityResize;
  self.layer.contentsScale=self.pixelsScale>0?self.pixelsScale:1;
+}
+- (void)drawApplet {
+ if(!self.applet || NSIsEmptyRect(self.bounds))return;
+ CGFloat scale=self.window.backingScaleFactor ?: self.pixelsScale ?: 1;
+ CGImageRef image=tray_applets_create_image(self.applet.UTF8String,NSWidth(self.bounds),NSHeight(self.bounds),scale,self.appletHovered,self.appletColor.CGColor);
+ if(!image)return;
+ self.wantsLayer=YES;
+ self.layer.contents=(__bridge id)image;self.layer.contentsGravity=kCAGravityResize;self.layer.contentsScale=scale;
+ CGImageRelease(image);
 }
 - (void)setRaster:(BOOL)raster {
  if(_raster==raster)return;
@@ -47,6 +62,6 @@
 - (void)rightMouseDown:(NSEvent *)event {[self forward:event];}
 - (void)rightMouseUp:(NSEvent *)event {[self forward:event];}
 - (void)scrollWheel:(NSEvent *)event {[self forward:event];}
-- (void)mouseEntered:(NSEvent *)event {[self forward:event];}
-- (void)mouseExited:(NSEvent *)event {[self forward:event];}
+- (void)mouseEntered:(NSEvent *)event {if(self.applet){self.appletHovered=YES;[self drawApplet];}[self forward:event];}
+- (void)mouseExited:(NSEvent *)event {if(self.applet){self.appletHovered=NO;[self drawApplet];}[self forward:event];}
 @end

@@ -498,9 +498,15 @@ hide/show and restoration; the status report counts `retired` items. Live, the
 seven converted items (six Control Center, Caffeine) are retired; `panel off`
 lays all native items out in Apple's bar in their order.
 
-The converted items' NSStatusBarWindows still exist, and owner discovery reads
-layer-25 windows after WindowServer's 0x335 notification; both remain for
-stage 7.
+The converted items' NSStatusBarWindows still exist. With native outputs retired
+WindowServer gives a status window zero size at the display edge and reports it
+off screen from creation (own-process probe: x 1440, 0 by 0, onscreen 0), so it
+is composited nowhere; ordering it out changes nothing server-side. It remains
+AppKit's item object and the item identity of the panel protocol (its window
+number). Removing it means answering every AppKit reader of `_fWindow` (button
+creation, replicants, menus, drag, autosave) from the slot; owner discovery
+also reads layer-25 windows after WindowServer's 0x335 notification. Both remain
+for stage 7.
 
 ## STAGES
 

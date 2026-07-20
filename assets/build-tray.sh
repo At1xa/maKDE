@@ -24,7 +24,7 @@ NAMES=(audio-volume-high audio-volume-medium audio-volume-low audio-volume-muted
   network-wireless-connected-75 network-wireless-connected-100
   network-wireless-disconnected network-wireless-off
   network-bluetooth network-bluetooth-activated network-bluetooth-inactive
-  battery-100-charged battery-missing media-playback-playing media-playback-paused
+  battery-missing media-playback-playing media-playback-paused
   input-keyboard
   arrow-down arrow-up) # ExpanderArrow.qml, TopEdge: "Show hidden icons" and its flip
 for level in 000 010 020 030 040 050 060 070 080 090 100; do NAMES+=(battery-$level battery-$level-charging); done

@@ -211,7 +211,7 @@ static void setCurrentEvent(NSEvent *event) {
     CALayer *active;  // a native button's Icon.active copy
     BOOL hovered,open;
     BOOL nativeInput,slotVisible;
-    BOOL raster,dirty,pixelBound,retired;
+    BOOL raster,dirty,pixelBound,retired,panelDrawn;
     IOSurfaceRef pixels;
     CGFloat pixelScale,slotScale;
     unsigned long renders,publishes;
@@ -396,6 +396,21 @@ void rasterMark(NSView *root){
     if(MAK4_STATUS_ENTRY *entry=rasterOwner(root);entry && !entry->dirty){entry->dirty=YES;++rasterMarks;scheduleLayout();}
 }
 const struct StatusViewCalls rasterCalls={rasterRoot,rasterMark};
+// A view naming a system applet (mak4TrayApplet) is drawn by the panel from state when the
+// host says so; the view is told, so it stops tracking and drawing (icons.cpp).
+NSString *trayApplet(NSView *root){
+    SEL selector=sel_registerName("mak4TrayApplet");
+    if(![root respondsToSelector:selector])return nil;
+    id applet=((id(*)(id,SEL))objc_msgSend)(root,selector);
+    return [applet isKindOfClass:NSString.class]?applet:nil;
+}
+void setPanelDrawn(MAK4_STATUS_ENTRY *entry,BOOL drawn){
+    if(entry->panelDrawn==drawn)return;
+    entry->panelDrawn=drawn;
+    SEL selector=sel_registerName("mak4PanelDraws:");
+    if([entry->root respondsToSelector:selector])((void(*)(id,SEL,BOOL))objc_msgSend)(entry->root,selector,drawn);
+    if(!drawn){entry->dirty=YES;scheduleLayout();}
+}
 void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
     if(NSIsEmptyRect(frame))return;
     entry->panelSlot=frame;
@@ -1151,6 +1166,7 @@ void unhost(MAK4_STATUS_ENTRY *entry){
     if(entry->raster){
         NSView *root=entry->root;
         if(entry->retired){mak4_status_registration_restore(entry->item);entry->retired=NO;}
+        if(root)setPanelDrawn(entry,NO);
         if(!root){[entries removeObject:entry];return;}
         bool owns=getter(entry->item,"view")==root;
         objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1288,7 +1304,7 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             if(scale<=0)scale=1;
             if(!NSEqualRects(entry->root.frame,frame)){entry->root.frame=frame;entry->dirty=YES;}
             if(entry->pixelScale!=scale){entry->pixelScale=scale;entry->dirty=YES;}
-            if(entry->dirty && entry->pixelBound){
+            if(entry->dirty && entry->pixelBound && !entry->panelDrawn){
                 entry->root.wantsLayer=YES;
                 if(entry->root.wantsUpdateLayer)[entry->root updateLayer];
                 IOSurfaceRef surface=nullptr;
@@ -1312,8 +1328,10 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
                 }else ++pixelFailures;
 
             }
-            [surfaces addObject:@{@"window":@(entry->original.windowNumber),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
-                @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)}];
+            NSMutableDictionary *surface=[@{@"window":@(entry->original.windowNumber),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
+                @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)} mutableCopy];
+            if(NSString *applet=trayApplet(entry->root))surface[@"applet"]=applet;
+            [surfaces addObject:surface];
             continue;
         }
         NSRect sourceFrame=entry->nativeInput && !NSIsEmptyRect(entry->panelSlot)?entry->panelSlot:NSMakeRect(-20000-(CGFloat)gridIndex*1000,-20000,size.width,height);
@@ -1518,7 +1536,7 @@ std::string status(){
         if(entry->raster){
             ++raster;
             [rasterItems appendFormat:@" %@:%lu/%lu%@",entry->item.autosaveName.length?entry->item.autosaveName:@(entry->original.windowNumber).stringValue,
-                entry->renders,entry->publishes,entry->dirty?@"*":@""];
+                entry->renders,entry->publishes,entry->panelDrawn?@"=panel":entry->dirty?@"*":@""];
         }
         if(entry->pixelBound)++boundPixels;
         if(flag(entry->root,"mak4WindowlessTrayView").value_or(false))++capable;
@@ -1628,7 +1646,8 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                         if(std::isfinite(scale) && scale>0 && scale!=entry->slotScale){entry->slotScale=scale;entry->dirty=YES;}
                         entry->pixelBound=YES;entry->slotVisible=[frame[@"visible"] boolValue];setSlot(entry,NSRectFromString(frame[@"frame"]));
                         entry->popupEdge=[frame[@"popup"] isKindOfClass:NSNumber.class]?[frame[@"popup"] doubleValue]:NAN;
-                        entry->popupSpacing=[frame[@"popupSpacing"] doubleValue];break;
+                        entry->popupSpacing=[frame[@"popupSpacing"] doubleValue];
+                        setPanelDrawn(entry,[frame[@"drawn"] boolValue]);break;
                     }
                     if(entry->dirty)scheduleLayout();
                     continue;

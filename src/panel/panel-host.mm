@@ -327,12 +327,13 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
   [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_moves.watched(),_snapshots];
-  NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0;
+  NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0,appletLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
    if([child.identifier hasPrefix:@"tray/"]){
     ++trayLayers;
     if(((MAK4RemoteSurfaceView *)child).pixels)++rasterLayers;
+    if(((MAK4RemoteSurfaceView *)child).applet && child.layer.contents)++appletLayers;
     // Screen rect, top-left origin as CGWindowList and click tools use it.
     NSRect frame=[window convertRectToScreen:[child convertRect:child.bounds toView:nil]];
     CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
@@ -340,7 +341,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    }else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
   }
   // Top-left origin, like the tray rects.
-  [report appendFormat:@"    trayLayers=%lu rasterLayers=%lu pixelRejects=%lu menuLayers=%lu popupEdge=%g%@\n",(unsigned long)trayLayers,(unsigned long)rasterLayers,_trayPixelRejects,(unsigned long)menuLayers,NSMaxY(NSScreen.screens.firstObject.frame)-[self popupEdge:window],trays];
+  [report appendFormat:@"    trayLayers=%lu rasterLayers=%lu appletLayers=%lu pixelRejects=%lu menuLayers=%lu popupEdge=%g%@\n",(unsigned long)trayLayers,(unsigned long)rasterLayers,(unsigned long)appletLayers,_trayPixelRejects,(unsigned long)menuLayers,NSMaxY(NSScreen.screens.firstObject.frame)-[self popupEdge:window],trays];
   // Live task geometry (points, view coordinates) for checking against KDE's rules.
   MAK4PanelPreview *view=[self viewIn:window];
   [report appendFormat:@"    tasks=%@ menuStart=%g statusWidth=%g trayRight=%g",NSStringFromRect(view.tasksFrame),view.menuStart,[self statusTotal],NSMinX(window.frame)+view.trayRight];
@@ -736,8 +737,11 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.pixelsScale=[item[@"scale"] doubleValue];
    remote.raster=[item[@"raster"] boolValue];
-   remote.pixels=remote.raster?_trayPixels[@(pid)][item[@"window"]]:nil;
+   NSString *applet=[item[@"applet"] isKindOfClass:NSString.class] && tray_applets_known([item[@"applet"] UTF8String])?item[@"applet"]:nil;
+   remote.applet=applet;
+   remote.pixels=remote.raster && !applet?_trayPixels[@(pid)][item[@"window"]]:nil;
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
+   if(applet){remote.appletColor=[self fallbackIn:window].foreground;[remote drawApplet];}
   }
   right-=_statusWidths[pid];
  }
@@ -763,6 +767,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    if([remote.identifier hasPrefix:@"tray/"] && !current)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
    NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES,@"scale":@(window.backingScaleFactor)} mutableCopy];
+   if(remote.applet)placement[@"drawn"]=@YES;
    CGFloat edge=[self popupEdge:window];if(std::isfinite(edge))placement[@"popup"]=@(edge);
    placement[@"popupSpacing"]=@([self popupSpacing:window]);
    [layouts[remote.port] addObject:placement];
@@ -776,7 +781,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   bool placed=false;
   for(NSDictionary *placement in layouts[port])if([placement[@"window"] isEqual:item[@"window"]]){placed=true;break;}
   if(!placed)[layouts[port] addObject:@{@"window":item[@"window"],@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,
-   @"scale":@(_windows.count?_windows.firstObject.backingScaleFactor:NSScreen.mainScreen.backingScaleFactor)}];
+   @"scale":@(_windows.count?_windows.firstObject.backingScaleFactor:NSScreen.mainScreen.backingScaleFactor),
+   @"drawn":@([item[@"applet"] isKindOfClass:NSString.class] && tray_applets_known([item[@"applet"] UTF8String]))}];
  }
  for(NSString *port in layouts){
   NSString *encoded=remoteSurface::encode(layouts[port]);
@@ -969,8 +975,15 @@ static bool disposableOwner(pid_t pid){
   [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:note.object userInfo:nil deliverImmediately:YES];
  }];
 }
+// System applets the panel draws from state (tray-applets.c) follow their state.
+static void appletsChanged(void *context){
+ MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;
+ for(NSPanel *window in host->_windows)for(NSView *view in [host compositionIn:window].subviews)
+  if([view isKindOfClass:MAK4RemoteSurfaceView.class] && ((MAK4RemoteSurfaceView *)view).applet)[(MAK4RemoteSurfaceView *)view drawApplet];
+}
 - (void)start {
  if(self.ownsSessionEndpoint)[self startTrayPixels];
+ tray_applets_watch([_root stringByAppendingPathComponent:@"assets/oxygen-tray"].fileSystemRepresentation,appletsChanged,(__bridge void *)self);
  _running=YES;
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations.start(^{[weak statusItemsChanged];});
@@ -1060,6 +1073,7 @@ static bool disposableOwner(pid_t pid){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ tray_applets_unwatch();
  for(NSDictionary *watch in _statusExitSources.allValues)dispatch_source_cancel(watch[@"source"]);
  [_statusExitSources removeAllObjects];
  if(_trayPixelRetryObserver){[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];_trayPixelRetryObserver=nil;}
