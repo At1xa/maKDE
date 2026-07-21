@@ -41,6 +41,12 @@ kern_return_t mak4_status_receive_pixels(mach_port_t port,
     IOSurfaceRef *surface);
 kern_return_t mak4_status_pixels_listen(const char *name, mach_port_t *port);
 kern_return_t mak4_status_pixels_close(mach_port_t port);
+/*
+ * Kirigami's Icon.active (icon.frag, highlight_amount 0.7) in place on
+ * premultiplied pixels whose alpha is the fourth byte.
+ */
+void mak4_status_pixels_highlight(unsigned char *pixels, size_t stride,
+    size_t width, size_t height);
 #ifdef __cplusplus
 }
 #endif

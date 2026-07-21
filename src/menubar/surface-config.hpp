@@ -30,7 +30,7 @@ inline std::string validate(NSDictionary *config){
     if(config[@"saturation"] && ([config[@"saturation"] doubleValue]<100 || [config[@"saturation"] doubleValue]>500))return "ERROR: saturation is KWin's blur Saturation, 100 to 500.\n";
     if(config[@"noiseStrength"] && [config[@"noiseStrength"] doubleValue]>14)return "ERROR: noiseStrength is KWin's blur NoiseStrength, 0 to 14.\n";
     if(config[@"contrast"])return "ERROR: contrast was KWin's backgroundcontrast effect, which Plasma 6.8 no longer has; the blur's saturation replaces it.\n";
-    for(NSString *key in @[@"floating",@"customViews",@"shadow",@"clock",@"integrated",@"fullscreenReveal"]){
+    for(NSString *key in @[@"floating",@"customViews",@"windowlessButtons",@"shadow",@"clock",@"integrated",@"fullscreenReveal"]){
         id v=config[key];
         if(v && v!=(id)kCFBooleanTrue && v!=(id)kCFBooleanFalse)return "ERROR: "+std::string(key.UTF8String)+" must be a boolean.\n";
     }

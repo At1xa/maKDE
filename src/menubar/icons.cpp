@@ -934,6 +934,9 @@ void keyboard(bool on) {
     realAlternateImage = method_setImplementation(alternateImageMethod, (IMP)alternateImage);
   }
   items[Keyboard].on = on;
+  // The panel draws the layout from the input source itself (tray-keyboard.c) while this is on.
+  if (id button = inputButton())
+    objc_setAssociatedObject(button, sel_registerName("mak4TrayApplet"), on ? str("keyboard") : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   if (!on && keyboardImage) { msg<void>(keyboardImage, "release"); keyboardImage = nil; keyboardSource.clear(); }
   refreshInputItem();
 }

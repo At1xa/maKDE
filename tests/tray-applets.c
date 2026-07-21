@@ -53,6 +53,13 @@ main(int argc, char **argv)
 	CHECK(drew(tray_cell_draw(cell, "wifi", "network-bluetooth", "x",
 	    30, 56, 2, 1, black)));
 	CHECK(!strcmp(tray_cell_icon(cell), "network-bluetooth"));
+	/* A label alone draws, and names the cell. */
+	CHECK(tray_applets_known("keyboard"));
+	CHECK(drew(tray_cell_draw(cell, "keyboard", "", "en", 30, 56, 2, 1,
+	    black)));
+	CHECK(!strcmp(tray_cell_icon(cell), "en"));
+	CHECK(!drew(tray_cell_draw(cell, "keyboard", "", "", 30, 56, 2, 1,
+	    black)));
 	tray_cell_free(cell);
 	CGColorRelease(white);
 	CGColorRelease(black);

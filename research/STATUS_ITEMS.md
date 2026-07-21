@@ -39,25 +39,28 @@ Stages 1 to 4 and 6 are complete. Stages 5, 7 and 10 are in progress. Stages 8,
 
 Working now, with the panel on:
 
-- Control Center's six Oxygen items and Caffeine's custom view are windowless,
-  drawn as layers of the panel window and retired from WindowServer's status
-  bar. They take input, menus, popovers and module placement from their slot.
+- Control Center's six Oxygen items, Caffeine's custom view and plain status
+  buttons ([plain buttons](#plain-status-buttons)) are windowless, drawn as
+  layers of the panel window and retired from WindowServer's status bar. They
+  take input, menus, popovers and module placement from their slot.
 - All six Control Center items are drawn by the panel: Battery, Sound and Now
   Playing from its own state; Wi-Fi, Bluetooth and the expander from the icon
   Control Center reports ([system icons](#system-icons-from-state)). Control
   Center renders one frame per item at conversion and none after.
-- The keyboard layout and the clock are not converted.
+- The keyboard layout is rendered by TextInputMenuAgent as a plain button.
+  Apple's clock item stays inert; the panel draws its own clock.
 
 Still native: every converted item's NSStatusBarWindow (zero size, composited
 nowhere), SwiftUI status views, accessibility, ordering and drag removal, and
-the Global Menu's model windows.
+the Global Menu's model windows. The hosted source-window path remains for
+items the windowless paths do not cover.
 
 Status-item code by language:
 
 | Language | Files |
 |---|---|
-| C | status-pixels.c (surfaces, Mach transport), popup-place.c (popup placement), tray-applets.c, tray-art.c, tray-battery.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
-| Objective-C | status-view.m, status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), tray-expander.m (expander animation) |
+| C | status-pixels.c (surfaces, Mach transport, Icon.active), popup-place.c (popup placement), tray-applets.c, tray-art.c, tray-battery.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
+| Objective-C | status-view.m (rendering), status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), tray-expander.m (expander animation) |
 | Objective-C++ | status.mm (owner runtime), panel-host.mm and remote-view.hpp (panel side) |
 | C++ | icons.cpp (Oxygen views; Wi-Fi, Bluetooth, expander, keyboard and clock state), tray-geometry.hpp, remote-surface.hpp |
 
@@ -512,6 +515,43 @@ fixture needs Swift (NSHostingView cannot be built from Objective-C), which the
 language policy excludes, and the only live SwiftUI items, Control Center's, are
 replaced by the Oxygen views; they convert through the same path when present.
 
+### Plain status buttons
+
+A plain NSStatusBarButton converts too, while the panel configuration's
+`windowlessButtons` is true (the default). On AppKit 14.5 the button sits alone
+in a wrapper NSView inside NSStatusBarContentView. The wrapper's width
+constraint (priority 501) is the item's length, which AppKit updates for title,
+image and length changes even with the wrapper out of the window; its height
+constraint is 22 pt at priority 250 (own-process probe). The wrapper is the
+windowless root: its constraints to the content view are deactivated, a
+required 22 pt height is added so layout cannot stretch it, and it keeps the
+bar's appearance (vibrant dark), so template images tint as natively. The
+wrapper itself draws nothing; the button is rendered, centred on whole device
+pixels in a cell of the root's width and the panel's height
+(mak4_status_render_cell).
+
+The button never receives mouseDown: NSControl tracks a press in a loop that
+waits for this process's own release, which goes to the panel. The runtime
+judges the press as the cell would (status.mm buttonInput): the action on the
+events its `sendActionOn:` mask names (read by setting it back), with the
+delivered event current, nothing while disabled, and Icon.active while held,
+open or hovered. Icon.active is applied to the rendered pixels in place
+(mak4_status_pixels_highlight): a 64 KB table of one byte per alpha and
+component, built once, replaces icon.frag's pow per component. Menus,
+popUpStatusItemMenu: and AppKit's highlight go through the same proxies as a
+hosted button. Restoration removes the added height and appearance, gives back
+the button's and cell's classes, re-parents the wrapper and reactivates its
+constraints.
+
+`make test-status-drawing` converts a plain item and checks: no parent or new
+window, retired registration, a 48 pt cell with the button centred, Icon.active
+on press, one action per release, right presses only with a right-mouse mask,
+a wider cell after a longer title, and exact restoration. Fixtures that test
+the hosted path set `windowlessButtons` false.
+
+Live: TextInputMenuAgent's item is windowless and retired; with the input menu
+hidden it renders nothing.
+
 ### Registration
 
 AppKit 14.5 registers an item with WindowServer through its NSCGSStatusItem
@@ -634,8 +674,8 @@ keeps the current path; no stage adds a hidden or duplicate component.
    window for those items is no longer created.
 4. Complete: input for converted items: press, release, hover and scroll with timestamps;
    native actions and menus; popUpStatusItemMenu: at the slot.
-5. In progress: third-party items: custom views and SwiftUI (fixtures first, then Caffeine and
-   Control Center's own items).
+5. In progress: third-party items: custom views and plain buttons are
+   windowless (fixtures, Caffeine, TextInputMenuAgent); SwiftUI views remain.
 6. Complete: Control Center modules: placement from the slot frame; switching
    between modules as today (research/TRAY.md#panel-placement-and-switching).
    Modules use popup_place from the slot; a switch re-places the old module where
@@ -649,7 +689,7 @@ keeps the current path; no stage adds a hidden or duplicate component.
    the panel-drawn titles.
 10. In progress: system icons from state in the panel, in C (icons.cpp logic
     moved to the host). Control Center's six items are drawn by the panel; the
-    keyboard layout and the clock remain.
+    keyboard layout remains.
 11. Removal of the interim paths: owner source windows (status.mm hostedInput,
     entry->host), DesktopCopies (space-windows.hpp), layer-context publication
     (remoteSurface::context) and MAK4RemoteSurfaceView slot geometry for the tray.

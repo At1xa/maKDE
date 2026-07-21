@@ -25,7 +25,7 @@ void tray_cell_free(TrayCell *cell);
 CGImageRef tray_cell_draw(TrayCell *cell, const char *applet,
     const char *icon, const char *label, double width, double height,
     double scale, int hovered, CGColorRef color) CF_RETURNS_RETAINED;
-/* The icon last drawn; "" before the first. */
+/* The icon last drawn, or its label without one; "" before the first. */
 const char *tray_cell_icon(const TrayCell *cell);
 #ifdef __cplusplus
 }

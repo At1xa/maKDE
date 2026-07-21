@@ -344,13 +344,106 @@ int main(int argc,char **argv){@autoreleasepool{
             [view removeObserver:sink forKeyPath:@"alternate"];
             call("restore","");
             require(view.window==native && view.superview==parent && fixed.active,"custom view restoration differs");
+            // A plain button is drawn by the panel too: no window, its width from the item's
+            // length, centred in the cell, the press judged as its cell would, exact restoration.
+            NSStatusItem *plain=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+            plain.button.title=@"Plain";
+            StatusAction *target=[StatusAction new];plain.button.target=target;plain.button.action=@selector(invoke:);
+            settle();
+            NSButton *button=plain.button;NSView *wrapper=button.superview,*wrapperParent=wrapper.superview;
+            NSWindow *plainNative=button.window;Class buttonClass=object_getClass(button);
+            require(plainNative && wrapperParent && wrapper.subviews.count==1,"fixture plain item missing");
+            CGFloat plainWidth=NSWidth(wrapper.frame),scale=plainNative.backingScaleFactor;
+            NSSet *plainBefore=[NSSet setWithArray:NSApp.windows];
+            require(strncmp(call("set",directory.UTF8String),"ERROR",5),"plain button set failed");
+            call("remote-status-layout",layout.UTF8String);
+            auto plainSlot=^NSString *(CGFloat width){
+                return remoteSurface::encode(@[@{@"window":@(plainNative.windowNumber),@"frame":NSStringFromRect(NSMakeRect(900,800,width,48)),@"visible":@YES,@"scale":@(scale)}]);
+            };
+            call("remote-layout",plainSlot(plainWidth).UTF8String);
+            // Frames of this item only, newest last.
+            auto plainFrame=^IOSurfaceRef(void){
+                __block IOSurfaceRef got=nullptr;
+                pumpUntil(^{
+                    IOSurfaceRef next=nullptr;
+                    while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next)==KERN_SUCCESS){
+                        if(identity==(uint64_t)plainNative.windowNumber){if(got)CFRelease(got);got=next;}else CFRelease(next);
+                    }
+                    return got!=nullptr;
+                });
+                return got;
+            };
+            auto ink=^unsigned long(IOSurfaceRef frame,size_t *top){
+                IOSurfaceLock(frame,kIOSurfaceLockReadOnly,nullptr);
+                const unsigned char *p=(const unsigned char *)IOSurfaceGetBaseAddress(frame);
+                size_t row=IOSurfaceGetBytesPerRow(frame);unsigned long sum=0;*top=SIZE_MAX;
+                for(size_t y=0;y<IOSurfaceGetHeight(frame);y++)for(size_t x=0;x<IOSurfaceGetWidth(frame);x++)
+                    if(p[y*row+x*4+3]){sum+=p[y*row+x*4]+p[y*row+x*4+1]+p[y*row+x*4+2];if(*top==SIZE_MAX)*top=y;}
+                IOSurfaceUnlock(frame,kIOSurfaceLockReadOnly,nullptr);
+                return sum;
+            };
+            IOSurfaceRef frame;
+            try{frame=plainFrame();}
+            catch(const std::exception &){fprintf(stderr,"plain frame: %s",call("verify",""));throw;}
+            require(wrapper.superview==nil && [[NSSet setWithArray:NSApp.windows] isEqual:plainBefore],"plain button kept a parent or made a window");
+            require(IOSurfaceGetWidth(frame)==(size_t)ceil(plainWidth*scale) && IOSurfaceGetHeight(frame)==(size_t)ceil(48*scale),"plain button cell size differs");
+            size_t top=0;unsigned long plainInk=ink(frame,&top);
+            require(plainInk>0 && top>=(size_t)(12*scale),"plain button is not drawn centred in its cell");
+            CFRelease(frame);
+            auto plainRegistered=[&]{return [[object_getIvar(plain,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
+            require(!plainRegistered(),"a windowless plain button is still registered with WindowServer");
+            // A press lights the cell (Icon.active) and the release sends the action once.
+            unsigned acted=actions;
+            NSString *down=[NSString stringWithFormat:@"%ld 1 10 24 1 0",(long)plainNative.windowNumber];
+            NSString *up=[NSString stringWithFormat:@"%ld 2 10 24 1.1 0",(long)plainNative.windowNumber];
+            require(!strncmp(call("remote-input",down.UTF8String),"PASS:",5),"plain button press failed");
+            require(actions==acted,"plain button acted on the press with a release mask");
+            frame=plainFrame();require(ink(frame,&top)>plainInk,"a held plain button is not drawn with Icon.active");CFRelease(frame);
+            require(!strncmp(call("remote-input",up.UTF8String),"PASS:",5),"plain button release failed");
+            require(actions==acted+1,"plain button release did not send its action once");
+            frame=plainFrame();require(ink(frame,&top)==plainInk,"Icon.active stayed on after release");CFRelease(frame);
+            // A right press acts only when the button's mask names it.
+            NSString *rightDown=[NSString stringWithFormat:@"%ld 3 10 24 2 0",(long)plainNative.windowNumber];
+            NSString *rightUp=[NSString stringWithFormat:@"%ld 4 10 24 2.1 0",(long)plainNative.windowNumber];
+            call("remote-input",rightDown.UTF8String);call("remote-input",rightUp.UTF8String);
+            require(actions==acted+1,"a right press acted without a right-mouse mask");
+            [button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
+            call("remote-input",rightDown.UTF8String);call("remote-input",rightUp.UTF8String);
+            require(actions==acted+2,"a right release did not act with a right-mouse mask");
+            while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&frame)==KERN_SUCCESS)CFRelease(frame);
+            // A longer title widens the item without a window.
+            plain.button.title=@"Plain and longer";settle();
+            CGFloat wider=NSWidth(wrapper.frame);
+            require(wider>plainWidth,"a windowless plain button did not follow its title's length");
+            call("remote-layout",plainSlot(wider).UTF8String);
+            frame=plainFrame();
+            require(IOSurfaceGetWidth(frame)==(size_t)ceil(wider*scale),"a wider plain button kept its old cell");
+            CFRelease(frame);
+            // A button naming a panel applet (an associated object, as icons.cpp sets on the
+            // input menu's) publishes it, and once the host draws it nothing renders.
+            __block NSString *trayMessage=nil;
+            id trayObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.tray-surfaces") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){trayMessage=note.object;}];
+            objc_setAssociatedObject(button,sel_registerName("mak4TrayApplet"),@"keyboard",OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [button setNeedsDisplay:YES];
+            pumpUntil(^{return (BOOL)[trayMessage containsString:@"\"applet\":\"keyboard\""];});
+            [NSDistributedNotificationCenter.defaultCenter removeObserver:trayObserver];
+            NSString *drawn=remoteSurface::encode(@[@{@"window":@(plainNative.windowNumber),@"frame":NSStringFromRect(NSMakeRect(900,800,wider,48)),@"visible":@YES,@"scale":@(scale),@"drawn":@YES}]);
+            call("remote-layout",drawn.UTF8String);settle();
+            unsigned panelRenders=counter(call,"pixelRenders");
+            plain.button.title=@"Plain";settle();
+            require(counter(call,"pixelRenders")==panelRenders && strstr(call("verify",""),"=panel"),"a panel-drawn plain button still renders");
+            objc_setAssociatedObject(button,sel_registerName("mak4TrayApplet"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            call("restore","");
+            require(wrapper.superview==wrapperParent && button.window==plainNative && object_getClass(button)==buttonClass,"plain button restoration differs");
+            require(wrapper.appearance==nil && plainRegistered(),"restored plain button kept panel state");
+            [NSStatusBar.systemStatusBar removeStatusItem:plain];
         }@finally{
             [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];
             call("restore","");[NSStatusBar.systemStatusBar removeStatusItem:item];
             mak4_status_pixels_close(receiver);
             [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
         }
-        puts("PASS: windowless owned status view publishes changed IOSurfaces, suppresses identical pixels, creates no source window/context and restores its native parent and constraints");return 0;
+        puts("PASS: windowless owned, custom and plain-button status items publish changed IOSurfaces, suppress identical pixels, create no source window/context, judge presses and restore their native parents and constraints");return 0;
     }
     if(argc==4 && !strcmp(argv[3],"--owned-tray-only")){
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -372,7 +465,7 @@ int main(int argc,char **argv){@autoreleasepool{
         NSWindow *native=view.window;NSView *parent=view.superview,*root=native.contentView;NSRect frame=view.frame;
         NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
         [native orderFrontRegardless];
-        writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
+        writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"windowlessButtons":@NO,@"customViews":@YES});
         Method monitor=class_getClassMethod(NSEvent.class,@selector(addGlobalMonitorForEventsMatchingMask:handler:));
         IMP nativeMonitor=method_getImplementation(monitor);
         require(strncmp(call("set",directory.UTF8String),"ERROR",5),"owned tray set failed");
@@ -1034,7 +1127,7 @@ int main(int argc,char **argv){@autoreleasepool{
     });
     check("integrated status buttons use the full panel hitbox and restore",[&]{
         call("restore","");settle();
-        writeConfig(directory,@{@"location":@"top",@"thickness":@44,@"integrated":@YES});
+        writeConfig(directory,@{@"location":@"top",@"thickness":@44,@"integrated":@YES,@"windowlessButtons":@NO});
         call("set",directory.UTF8String);
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 44 1",getpid(),NSMaxX(screen),NSMaxY(screen)-44];
@@ -1050,7 +1143,7 @@ int main(int argc,char **argv){@autoreleasepool{
     });
     check("integrated custom status padding forwards clicks into the native tree",[&]{
         call("restore","");settle();
-        writeConfig(directory,@{@"location":@"top",@"thickness":@56,@"integrated":@YES,@"customViews":@YES});
+        writeConfig(directory,@{@"location":@"top",@"thickness":@56,@"integrated":@YES,@"windowlessButtons":@NO,@"customViews":@YES});
         call("set",directory.UTF8String);
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 56 1",getpid(),NSMaxX(screen),NSMaxY(screen)-56];

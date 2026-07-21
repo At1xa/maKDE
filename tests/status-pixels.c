@@ -1,6 +1,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <mach/mach.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -34,7 +35,17 @@ main(void)
 	IOSurfaceRef current = NULL, candidate;
 	mach_port_t cached;
 	int published;
+	unsigned char px[12] = {64, 128, 255, 255, 10, 20, 30, 40, 9, 9, 9, 0};
+	double e;
 
+	/* Icon.active is icon.frag's pow per component; alpha stays. */
+	mak4_status_pixels_highlight(px, sizeof(px), 3, 1);
+	CHECK(px[3] == 255 && px[7] == 40 && px[8] == 9 && px[11] == 0);
+	e = 1 / (2 * fmax(0.25, 0.7 * 40 / 255.0) + 0.5);
+	CHECK(px[4] == (unsigned char)lround(pow(10 / 255.0, e) * 255));
+	e = 1 / (2 * 0.7 + 0.5);
+	CHECK(px[0] == (unsigned char)lround(pow(64 / 255.0, e) * 255));
+	CHECK(px[2] == 255);
 	CHECK(!mak4_status_pixels_create(0, 7));
 	CHECK(!mak4_status_pixels_create(7, 0));
 	a = mak4_status_pixels_create(11, 7);

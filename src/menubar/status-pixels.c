@@ -2,6 +2,7 @@
 #include <IOSurface/IOSurfaceRef.h>
 #include <mach/mach.h>
 #include <bsm/libbsm.h>
+#include <math.h>
 #include <servers/bootstrap.h>
 #include <stdint.h>
 #include <string.h>
@@ -263,4 +264,50 @@ mak4_status_pixels_close(mach_port_t port)
 	if (result != KERN_SUCCESS)
 		return result;
 	return mach_port_deallocate(mach_task_self(), port);
+}
+
+/*
+ * One byte per alpha and component, built on first use: the shader's pow is
+ * a table read per component instead of a pow per component per pixel.
+ */
+static uint8_t active[256][256];
+static int activebuilt;
+
+static void
+buildactive(void)
+{
+	double exponent, v;
+	int a, c;
+
+	for (a = 1; a < 256; a++) {
+		exponent = 1 / (2 * fmax(0.25, 0.7 * a / 255.0) + 0.5);
+		for (c = 0; c < 256; c++) {
+			v = pow(c / 255.0, exponent);
+			active[a][c] = (uint8_t)lround(fmin(1, v) * 255);
+		}
+	}
+	activebuilt = 1;
+}
+
+void
+mak4_status_pixels_highlight(unsigned char *pixels, size_t stride,
+    size_t width, size_t height)
+{
+	unsigned char *p, *end;
+	const uint8_t *row;
+	size_t y;
+
+	if (!activebuilt)
+		buildactive();
+	for (y = 0; y < height; y++) {
+		p = pixels + y * stride;
+		for (end = p + width * 4; p < end; p += 4) {
+			if (!p[3])
+				continue;
+			row = active[p[3]];
+			p[0] = row[p[0]];
+			p[1] = row[p[1]];
+			p[2] = row[p[2]];
+		}
+	}
 }

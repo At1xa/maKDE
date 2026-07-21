@@ -11,11 +11,13 @@
 #include "tray-applets.h"
 #include "tray-art.h"
 #include "tray-battery.h"
+#include "tray-keyboard.h"
 #include "tray-playing.h"
 #include "tray-sound.h"
 
 enum {
 	BATTERY,
+	KEYBOARD,
 	PLAYING,
 	SOUND
 };
@@ -41,11 +43,14 @@ static int samecell(const TrayCell *c, const char *icon, const char *label,
 static void set(Applet *a, const char *icon, const char *label);
 static void batterychanged(const char *icon, const char *label,
     void *context);
+static void keyboardchanged(const char *icon, const char *label,
+    void *context);
 static void playingchanged(const char *icon, void *context);
 static void soundchanged(const char *icon, void *context);
 
 static Applet applets[] = {
 	[BATTERY] = { "battery", "", "" },
+	[KEYBOARD] = { "keyboard", "", "" },
 	[PLAYING] = { "nowplaying", "", "" },
 	[SOUND] = { "sound", "", "" }
 };
@@ -82,6 +87,13 @@ batterychanged(const char *icon, const char *label, void *context)
 }
 
 static void
+keyboardchanged(const char *icon, const char *label, void *context)
+{
+	(void)context;
+	set(&applets[KEYBOARD], icon, label);
+}
+
+static void
 playingchanged(const char *icon, void *context)
 {
 	(void)context;
@@ -114,6 +126,7 @@ tray_applets_watch(const char *artdir, void (*changed)(void *),
 	tray_battery_read(a->icon, sizeof(a->icon), a->label,
 	    sizeof(a->label));
 	tray_battery_start(batterychanged, NULL);
+	tray_keyboard_start(keyboardchanged, NULL);
 	tray_playing_start(playingchanged, NULL);
 	tray_sound_start(soundchanged, NULL);
 }
@@ -122,6 +135,7 @@ void
 tray_applets_unwatch(void)
 {
 	tray_battery_stop();
+	tray_keyboard_stop();
 	tray_playing_stop();
 	tray_sound_stop();
 	notify = NULL;
@@ -162,7 +176,7 @@ tray_cell_draw(TrayCell *cell, const char *applet, const char *icon,
     int hovered, CGColorRef color)
 {
 	Applet *a;
-	CGImageRef image;
+	CGImageRef image, art;
 
 	if (!icon) {
 		if (!(a = find(applet)))
@@ -172,11 +186,13 @@ tray_cell_draw(TrayCell *cell, const char *applet, const char *icon,
 	}
 	if (!label)
 		label = "";
-	if (!*icon || samecell(cell, icon, label, width, height, scale,
-	    hovered, color))
+	if (!*icon && !*label)
 		return NULL;
-	if (!(image = tray_art_create_cell(width, height, scale,
-	    tray_art(icon, scale > 1, hovered), label, color)))
+	if (samecell(cell, icon, label, width, height, scale, hovered, color))
+		return NULL;
+	art = *icon ? tray_art(icon, scale > 1, hovered) : NULL;
+	if (!(image = tray_art_create_cell(width, height, scale, art, label,
+	    color)))
 		return NULL;
 	strlcpy(cell->icon, icon, sizeof(cell->icon));
 	strlcpy(cell->label, label, sizeof(cell->label));
@@ -194,5 +210,5 @@ tray_cell_draw(TrayCell *cell, const char *applet, const char *icon,
 const char *
 tray_cell_icon(const TrayCell *cell)
 {
-	return cell->icon;
+	return *cell->icon ? cell->icon : cell->label;
 }

@@ -9,13 +9,16 @@
 
 static void changed(const char *icon, void *context);
 
-static int reports;
+static int reports, repeats;
 static const char *last;
 
+/* Media may really start or stop meanwhile; each report is a change. */
 static void
 changed(const char *icon, void *context)
 {
 	(void)context;
+	if (last && !strcmp(last, icon))
+		repeats++;
 	reports++;
 	last = icon;
 }
@@ -23,23 +26,25 @@ changed(const char *icon, void *context)
 int
 main(void)
 {
-	int i;
+	int i, seen;
 
 	CHECK(!strcmp(tray_playing_icon(1), "media-playback-playing"));
 	CHECK(!strcmp(tray_playing_icon(0), "media-playback-paused"));
-	/* Starting reports the current icon once, on the main queue. */
+	/* Starting reports the current icon, on the main queue. */
 	tray_playing_start(changed, NULL);
 	for (i = 0; i < 40 && !reports; i++)
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, 1);
-	CHECK(reports == 1 && !strncmp(last, "media-playback-", 15));
+	CHECK(reports >= 1 && !strncmp(last, "media-playback-", 15));
 	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, 0);
-	CHECK(reports == 1);
+	CHECK(!repeats);
 	/* A reply arriving after stop reports nothing. */
 	tray_playing_start(changed, NULL);
 	tray_playing_stop();
+	seen = reports;
 	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, 0);
-	CHECK(reports == 1);
+	CHECK(reports == seen);
 	tray_playing_stop();
-	printf("PASS: now playing %s: one report per change, stop\n", last);
+	printf("PASS: now playing %s: reports only changes, nothing after "
+	    "stop\n", last);
 	return 0;
 }

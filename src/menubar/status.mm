@@ -212,6 +212,13 @@ static void setCurrentEvent(NSEvent *event) {
     BOOL hovered,open;
     BOOL nativeInput,slotVisible;
     BOOL raster,dirty,pixelBound,retired,panelDrawn;
+    // A windowless plain button: root is its wrapper view, sized by AppKit's length constraint;
+    // the runtime pins its height and draws Icon.active itself while pressed, open or hovered.
+    NSLayoutConstraint *buttonHeight;
+    NSAppearance *savedAppearance;
+    BOOL highlighted;
+    uint8_t pressedButton; // the press in flight: 0 none, 1 left, 2 right
+    NSSize rendered; // the cell size of the last render
     IOSurfaceRef pixels;
     CGFloat pixelScale,slotScale;
     unsigned long renders,publishes;
@@ -242,6 +249,7 @@ bool installed, layoutPending, laying;
 unsigned long generation;
 unsigned long layouts, presents, unsupported, drags, skipped, observing, keptClasses, customs;
 bool hostCustom; // bar.json customViews: also rehost item.view owners (SwiftUI system items)
+bool hostButtons=true; // bar.json windowlessButtons: plain status buttons drawn by the panel
 // KDE panel placement (bar.json "integrated"): native content trees are hosted in
 // packed into the panel's status area instead of following native slots. The panel
 // host allocates owners: each announces "PID WIDTH" and receives
@@ -344,7 +352,7 @@ void carry(NSWindow *from,NSWindow *to,NSPoint before,NSPoint after){
 }
 
 MAK4_STATUS_ENTRY *hosted(id button){
-    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->button==button && button && [button window]==entry->host)return entry;
+    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->button==button && button && (entry->raster || [button window]==entry->host))return entry;
     return nil;
 }
 // Apple's replicant model: a press on an item's copy belongs to the real item. The real
@@ -399,10 +407,10 @@ const struct StatusViewCalls rasterCalls={rasterRoot,rasterMark};
 // A view naming a system applet (mak4TrayApplet) is drawn by the panel when the host says
 // so: from the panel's own state, or from the icon and label the view reports. The view is
 // told (icons.cpp), and the runtime renders nothing for it.
+// A plain button, whose class is AppKit's, names its applet as an associated object instead.
 NSString *viewString(NSView *root,const char *name){
     SEL selector=sel_registerName(name);
-    if(![root respondsToSelector:selector])return nil;
-    id value=((id(*)(id,SEL))objc_msgSend)(root,selector);
+    id value=[root respondsToSelector:selector]?((id(*)(id,SEL))objc_msgSend)(root,selector):objc_getAssociatedObject(root,selector);
     return [value isKindOfClass:NSString.class]?value:nil;
 }
 void setPanelDrawn(MAK4_STATUS_ENTRY *entry,BOOL drawn){
@@ -423,6 +431,11 @@ void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
 // above it, instead of AppKit's selection box. The app's button is left unchanged.
 bool ownTray(MAK4_STATUS_ENTRY *entry){return flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false);}
 void setActive(MAK4_STATUS_ENTRY *entry,bool active){
+    // A windowless button has no host to hold a copy layer: its next render carries Icon.active.
+    if(entry->raster){
+        if(entry->button && entry->highlighted!=active){entry->highlighted=active;entry->dirty=YES;scheduleLayout();}
+        return;
+    }
     // Owned tray views draw Icon.active themselves (icons.cpp).
     NSView *button=entry->button ?: entry->root,*container=entry->container;
     if(!button || !container || button==container || ownTray(entry))return;
@@ -592,15 +605,15 @@ void proxyHighlight(id self,SEL selector,BOOL flag){
     ((void(*)(id,SEL,BOOL))class_getMethodImplementation(base(self),selector))(self,selector,flag);
 }
 void proxySetFrame(id self,SEL selector,NSRect frame){
-    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self))frame=entry->container.bounds;
+    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self);entry && !entry->raster)frame=entry->container.bounds;
     ((void(*)(id,SEL,NSRect))class_getMethodImplementation(base(self),selector))(self,selector,frame);
 }
 void proxySetFrameSize(id self,SEL selector,NSSize size){
-    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self))size=entry->container.bounds.size;
+    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self);entry && !entry->raster)size=entry->container.bounds.size;
     ((void(*)(id,SEL,NSSize))class_getMethodImplementation(base(self),selector))(self,selector,size);
 }
 void proxySetFrameOrigin(id self,SEL selector,NSPoint point){
-    if(panelMode && hosted(self))point=NSZeroPoint;
+    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self);entry && !entry->raster)point=NSZeroPoint;
     ((void(*)(id,SEL,NSPoint))class_getMethodImplementation(base(self),selector))(self,selector,point);
 }
 // One scoped subclass per native button class; menu-less buttons fall through to it.
@@ -1018,6 +1031,44 @@ void watch(MAK4_STATUS_ENTRY *entry,NSString *name,id object,void (^callback)(vo
     }];
     [entry->observers addObject:token];++observing;
 }
+// A plain button, drawn by the panel with no window. The root is its wrapper, the view AppKit
+// sizes to the item's length (verified own-process, AppKit 14.5); detached, it keeps following
+// length and content changes. Its weak 22 pt height gets a required twin, so layout cannot
+// stretch it, and the bar's appearance stays on it, so template images tint as natively.
+void hostButton(MAK4_STATUS_ENTRY *entry,NSWindow *window,NSStatusItem *item,NSButton *button,Class proxy){
+    NSView *root=button.superview;
+    entry->original=window;entry->root=root;entry->button=button;entry->item=item;
+    entry->buttonClass=object_getClass(button);entry->proxy=proxy;
+    entry->savedFrame=root.frame;entry->savedButtonFrame=button.frame;entry->savedMask=root.autoresizingMask;
+    entry->savedPosts=root.postsFrameChangedNotifications;entry->savedTranslates=root.translatesAutoresizingMaskIntoConstraints;
+    entry->savedAppearance=root.appearance;
+    entry->observers=[NSMutableArray new];entry->native=NSZeroRect;
+    entry->raster=YES;entry->dirty=YES;entry->nativeParent=root.superview;
+    NSMutableArray *constraints=[NSMutableArray new];
+    for(NSView *ancestor=root.superview;ancestor;ancestor=ancestor.superview)
+        for(NSLayoutConstraint *constraint in ancestor.constraints)
+            if(constraint.firstItem==root || constraint.secondItem==root)[constraints addObject:constraint];
+    entry->nativeConstraints=constraints;
+    NSAppearance *appearance=root.effectiveAppearance;
+    [NSLayoutConstraint deactivateConstraints:constraints];
+    [root removeFromSuperview];
+    root.appearance=appearance;
+    entry->buttonHeight=[root.heightAnchor constraintEqualToConstant:NSHeight(entry->savedFrame)>0?NSHeight(entry->savedFrame):22];
+    entry->buttonHeight.active=YES;
+    root.postsFrameChangedNotifications=YES;
+    object_setClass(button,proxy);
+    id cell=button.cell;entry->cellClass=cell?object_getClass(cell):Nil;
+    entry->cellProxy=cell?cellProxyFor(entry->cellClass):Nil;
+    if(entry->cellProxy)object_setClass(cell,entry->cellProxy);
+    objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [entries addObject:entry];
+    entry->retired=mak4_status_registration_retire(item);
+    watch(entry,NSViewFrameDidChangeNotification,root,^{if(!laying)scheduleLayout();});
+    __weak MAK4_STATUS_ENTRY *weak=entry;
+    watch(entry,NSWindowWillCloseNotification,window,^{if(weak)unhost(weak);});
+    for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
+        watch(entry,name,window,^{scheduleLayout();});
+}
 void host(NSWindow *window){
     NSButton *button=nil;NSStatusItem *item=nativeItem(window,&button,true);
     Class proxy=item?proxyFor(object_getClass(button)):nil;
@@ -1046,6 +1097,12 @@ void host(NSWindow *window){
     MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];entry->popupEdge=NAN;
     entry->spaceCopies.viewClass=MAK4_STATUS_COPY.class;
     NSView *owned=getter(item,"view");
+    NSView *wrapper=button.superview;
+    if(panelMode && hostButtons && button && proxy && !owned && mak4_status_views_hooked() && wrapper.superview &&
+       wrapper.subviews.count==1 && wrapper.subviews.firstObject==button){
+        hostButton(entry,window,item,button,proxy);
+        return;
+    }
     bool own=panelMode && flag(owned,"mak4OwnTrayView").value_or(false);
     // The panel draws owned views that declare it and third-party custom views.
     bool candidate=own?flag(owned,"mak4WindowlessTrayView").value_or(false):panelMode && hostCustom && !button && owned;
@@ -1169,6 +1226,20 @@ void unhost(MAK4_STATUS_ENTRY *entry){
         if(entry->retired){mak4_status_registration_restore(entry->item);entry->retired=NO;}
         if(root)setPanelDrawn(entry,NO);
         if(!root){[entries removeObject:entry];return;}
+        if(NSButton *button=(NSButton *)entry->button){
+            entry->buttonHeight.active=NO;entry->buttonHeight=nil;
+            entry->highlighted=NO;entry->pressedButton=0;
+            if(object_getClass(button)==entry->proxy)object_setClass(button,entry->buttonClass);
+            else ++keptClasses;
+            if(entry->cellProxy && object_getClass(button.cell)==entry->cellProxy)object_setClass(button.cell,entry->cellClass);
+            objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            root.appearance=entry->savedAppearance;
+            root.postsFrameChangedNotifications=entry->savedPosts;
+            root.translatesAutoresizingMaskIntoConstraints=entry->savedTranslates;
+            if(entry->nativeParent && root.superview!=entry->nativeParent)[entry->nativeParent addSubview:root];
+            [NSLayoutConstraint activateConstraints:entry->nativeConstraints];
+            [entries removeObject:entry];return;
+        }
         bool owns=getter(entry->item,"view")==root;
         objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if(owns && entry->nativeParent)[entry->nativeParent addSubview:root];
@@ -1266,6 +1337,8 @@ void announceWidth(CGFloat width,bool trayGrid){
 }
 void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     NSMutableArray *surfaces=[NSMutableArray new];
+    // A windowless button's width is its wrapper's, which AppKit's constraints resolve on request.
+    for(MAK4_STATUS_ENTRY *entry:shown)if(entry->raster && entry->button)[entry->root layoutSubtreeIfNeeded];
     // Apple's right-to-left order: the native windows keep their (off-screen) slots.
     std::stable_sort(shown.begin(),shown.end(),[](MAK4_STATUS_ENTRY *a,MAK4_STATUS_ENTRY *b){return NSMaxX(a->original.frame)>NSMaxX(b->original.frame);});
     bool ownGrid=!shown.empty();
@@ -1303,14 +1376,17 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             NSRect frame=NSMakeRect(0,0,size.width,height);
             CGFloat scale=entry->slotScale>0?entry->slotScale:entry->original.backingScaleFactor;
             if(scale<=0)scale=1;
-            if(!NSEqualRects(entry->root.frame,frame)){entry->root.frame=frame;entry->dirty=YES;}
+            // A windowless button keeps the size its constraints give it and is drawn centred in the cell.
+            if(entry->button){if(!NSEqualSizes(entry->rendered,frame.size)){entry->rendered=frame.size;entry->dirty=YES;}}
+            else if(!NSEqualRects(entry->root.frame,frame)){entry->root.frame=frame;entry->dirty=YES;}
             if(entry->pixelScale!=scale){entry->pixelScale=scale;entry->dirty=YES;}
             if(entry->dirty && entry->pixelBound && !entry->panelDrawn){
                 entry->root.wantsLayer=YES;
                 if(entry->root.wantsUpdateLayer)[entry->root updateLayer];
                 IOSurfaceRef surface=nullptr;
                 mak4_status_views_rendering(1);
-                @try{surface=mak4_status_render(entry->root,scale);}
+                @try{surface=entry->button?mak4_status_render_cell(entry->button,NSWidth(frame),NSHeight(frame),scale,entry->highlighted):
+                    mak4_status_render(entry->root,scale);}
                 @finally{mak4_status_views_rendering(0);}
                 ++pixelRenders;++entry->renders;
                 if(surface){
@@ -1332,10 +1408,10 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             if(entry->panelDrawn)entry->dirty=NO;
             NSMutableDictionary *surface=[@{@"window":@(entry->original.windowNumber),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
                 @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)} mutableCopy];
-            if(NSString *applet=viewString(entry->root,"mak4TrayApplet")){
+            if(NSString *applet=viewString(entry->button?:entry->root,"mak4TrayApplet")){
                 surface[@"applet"]=applet;
-                if(NSString *icon=viewString(entry->root,"mak4TrayAppletIcon"))surface[@"icon"]=icon;
-                if(NSString *label=viewString(entry->root,"mak4TrayAppletLabel"))surface[@"label"]=label;
+                if(NSString *icon=viewString(entry->button?:entry->root,"mak4TrayAppletIcon"))surface[@"icon"]=icon;
+                if(NSString *label=viewString(entry->button?:entry->root,"mak4TrayAppletLabel"))surface[@"label"]=label;
             }
             [surfaces addObject:surface];
             continue;
@@ -1393,7 +1469,7 @@ void layout(){
         NSStatusItem *item=entry->item;
         // Released by the app without removeStatusItem:; its window normally closes first.
         if(!item){unhost(entry);continue;}
-        if(entry->raster && getter(item,"view")!=entry->root){NSWindow *window=entry->original;unhost(entry);host(window);scheduleLayout();continue;}
+        if(entry->raster && !entry->button && getter(item,"view")!=entry->root){NSWindow *window=entry->original;unhost(entry);host(window);scheduleLayout();continue;}
         if(!item.visible){[entry->host orderOut:nil];entry->spaceCopies.clear();continue;}
         shown.push_back(entry);
     }
@@ -1577,6 +1653,29 @@ void applyPanelLayout(id object){
 // Input on a raster item's panel slot, in the root view's points with the panel event's
 // time, delivered as the item's window would: presses and scrolling to the view under the
 // point, crossings to the root.
+// A windowless button never gets mouseDown: NSControl would track the press in a loop waiting
+// for this process's own release, which goes to the panel instead. The press is judged here,
+// as the button's cell would: Icon.active while held, the action on the events its
+// sendActionOn: mask names, with the delivered event current.
+void buttonInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSEvent *event){
+    NSButton *button=(NSButton *)entry->button;
+    if(type==NSEventTypeMouseEntered || type==NSEventTypeMouseExited){
+        entry->hovered=type==NSEventTypeMouseEntered;
+        if(!entry->hovered)entry->pressedButton=0;
+        setActive(entry,entry->hovered || entry->open || entry->pressedButton);return;
+    }
+    if(type==NSEventTypeScrollWheel){[button scrollWheel:event];return;}
+    if(!button.enabled)return;
+    uint8_t which=type==NSEventTypeLeftMouseDown || type==NSEventTypeLeftMouseUp?1:2;
+    bool down=type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown;
+    // -[NSControl sendActionOn:] returns the mask it replaces.
+    NSEventMask mask=(NSEventMask)[button sendActionOn:NSEventMaskLeftMouseUp];[button sendActionOn:mask];
+    if(down)entry->pressedButton=which;
+    else if(entry->pressedButton==which)entry->pressedButton=0;
+    else return;
+    setActive(entry,entry->pressedButton || entry->hovered || entry->open);
+    if(mask & NSEventMaskFromType(type))[button sendAction:button.action to:button.target];
+}
 void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTimeInterval time,CGFloat delta){
     NSView *root=entry->root;
     NSView *view=[root hitTest:point] ?: root;
@@ -1613,6 +1712,7 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
     if((type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown) && present(entry)){
         setCurrentEvent(previous);return;
     }
+    if(entry->button){buttonInput(entry,type,event);setCurrentEvent(previous);return;}
     switch(type){
     case NSEventTypeLeftMouseDown:[view mouseDown:event];break;
     case NSEventTypeLeftMouseUp:[view mouseUp:event];break;
@@ -1708,6 +1808,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             }
             if(NSScreen *first=NSScreen.screens.firstObject)height=menuSurface::surface(parsed,first).thickness;
             hostCustom=[parsed[@"customViews"] boolValue];
+            hostButtons=parsed[@"windowlessButtons"]?[parsed[@"windowlessButtons"] boolValue]:YES;
             panelMode=[parsed[@"integrated"] boolValue];panelRight=-1;announcedWidth=-1;panelVisible=false;panelSpace=0;panelOverview=false;
             panelObservers=[NSMutableArray new];
             if(panelMode){

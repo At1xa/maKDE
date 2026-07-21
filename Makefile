@@ -419,8 +419,8 @@ test-preview-capture: build/preview-capture-test
 test: test-preview-capture
 
 # System applets the panel draws from state (src/panel/tray-applets.c).
-TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
-TRAY_APPLET_LIBS := -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
+TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
+TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
@@ -536,11 +536,15 @@ build/tray-playing.o: src/panel/tray-playing.c src/panel/tray-playing.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
+build/tray-keyboard.o: src/panel/tray-keyboard.c src/panel/tray-keyboard.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
 build/tray-expander.o: src/panel/tray-expander.m src/panel/tray-expander.h src/panel/tray-art.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/tray-applets.o: src/panel/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h src/panel/tray-battery.h src/panel/tray-sound.h src/panel/tray-playing.h
+build/tray-applets.o: src/panel/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h src/panel/tray-battery.h src/panel/tray-sound.h src/panel/tray-playing.h src/panel/tray-keyboard.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
@@ -567,6 +571,14 @@ build/tray-playing-test: tests/tray-playing.c src/panel/tray-playing.h build/tra
 test-tray-playing: build/tray-playing-test
 	./build/tray-playing-test
 test: test-tray-playing
+
+build/tray-keyboard-test: tests/tray-keyboard.c src/panel/tray-keyboard.h build/tray-keyboard.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-keyboard.o -framework Carbon -o $@
+
+.PHONY: test-tray-keyboard
+test-tray-keyboard: build/tray-keyboard-test
+	./build/tray-keyboard-test
+test: test-tray-keyboard
 
 build/tray-applets-test: tests/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h $(TRAY_APPLETS)
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< $(TRAY_APPLETS) -framework CoreFoundation -framework CoreGraphics $(TRAY_APPLET_LIBS) -o $@
