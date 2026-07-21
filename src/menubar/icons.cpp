@@ -277,6 +277,10 @@ void expanderStep(){
 }
 void expanderState(bool expanded){
   if(expanderExpanded==expanded)return;expanderExpanded=expanded;
+  // The panel animates its own arrows (tray-expander.m); the change is only reported.
+  if(items[ControlCenter].panelDrawn){
+    expanderPhase=expanded;if(items[ControlCenter].overlay)msg<void>(items[ControlCenter].overlay,"setNeedsDisplay:",true);return;
+  }
   if(expanderTimer)return;
   expanderLast=clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
   expanderTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
@@ -370,8 +374,8 @@ void drawRect(id self, SEL, CGRect) {
 }
 
 // The applet the panel draws instead of this view (tray-applets.c). It tracks
-// battery, sound and media itself; for Wi-Fi and Bluetooth it draws the icon and
-// label this view reports, so their state stays tracked here.
+// battery, sound and media itself; for Wi-Fi, Bluetooth and the expander it draws
+// the icon and label this view reports, so their state stays tracked here.
 bool panelTracks(Kind k){return k==Battery || k==Sound || k==NowPlaying;}
 id trayApplet(id self,SEL){
   auto item=itemOf(self);if(!item)return nil;
@@ -381,11 +385,13 @@ id trayApplet(id self,SEL){
   case NowPlaying: return (id)CFSTR("nowplaying");
   case Wifi: return (id)CFSTR("wifi");
   case Bluetooth: return (id)CFSTR("bluetooth");
+  case ControlCenter: return (id)CFSTR("controlcenter");
   default: return nil;
   }
 }
 id trayAppletIcon(id self,SEL){
   auto item=itemOf(self);
+  if(item==&items[ControlCenter])return str(expanderExpanded?"arrow-up":"arrow-down");
   return item && !panelTracks(Kind(item-items)) && !item->icon.empty()?str(item->icon.c_str()):nil;
 }
 id trayAppletLabel(id self,SEL){
@@ -397,6 +403,10 @@ void panelDraws(id self,SEL,BOOL drawn){
   auto item=itemOf(self);if(!item || item->panelDrawn==bool(drawn))return;
   item->panelDrawn=drawn;
   auto k=Kind(item-items);
+  if(k==ControlCenter){
+    if(expanderTimer){dispatch_source_cancel(expanderTimer);expanderTimer=nullptr;}
+    expanderPhase=expanderExpanded;if(!drawn)expanderLayers();
+  }
   if(!panelTracks(k)){if(!drawn)msg<void>(self,"setNeedsDisplay:",true);return;}
   if(drawn){track(k,false);return;}
   item->icon.clear();track(k,true);msg<void>(self,"setNeedsDisplay:",true);

@@ -421,11 +421,13 @@ test: test-preview-capture
 # System applets the panel draws from state (src/panel/tray-applets.c).
 TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
 TRAY_APPLET_LIBS := -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
+# The panel side adds the Core Animation expander (src/panel/tray-expander.m).
+PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/native-status-items.hpp src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
-build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp $(TRAY_APPLETS)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore $(TRAY_APPLETS) $(TRAY_APPLET_LIBS) -o $@
+build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp $(PANEL_TRAY)
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore $(PANEL_TRAY) $(TRAY_APPLET_LIBS) -o $@
 .PHONY: test-remote-surface
 test-remote-surface: build/remote-surface-test
 	./build/remote-surface-test
@@ -507,7 +509,7 @@ build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(TRAY_APPLETS) src/panel/tray-applets.h
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h
 
 build/status-registration.o: src/menubar/status-registration.m src/menubar/status-registration.h
@@ -533,6 +535,10 @@ build/tray-sound.o: src/panel/tray-sound.c src/panel/tray-sound.h
 build/tray-playing.o: src/panel/tray-playing.c src/panel/tray-playing.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/tray-expander.o: src/panel/tray-expander.m src/panel/tray-expander.h src/panel/tray-art.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
 build/tray-applets.o: src/panel/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h src/panel/tray-battery.h src/panel/tray-sound.h src/panel/tray-playing.h
 	@mkdir -p build
@@ -569,6 +575,14 @@ build/tray-applets-test: tests/tray-applets.c src/panel/tray-applets.h src/panel
 test-tray-applets: build/tray-applets-test assets
 	./build/tray-applets-test assets/oxygen-tray
 test: test-tray-applets
+
+build/tray-expander-test: tests/tray-expander.m src/panel/tray-expander.h src/panel/tray-art.h build/tray-expander.o build/tray-art.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/tray-expander.o build/tray-art.o -framework QuartzCore -framework CoreGraphics -framework Foundation -framework CoreText -framework ImageIO -o $@
+
+.PHONY: test-tray-expander
+test-tray-expander: build/tray-expander-test assets
+	./build/tray-expander-test assets/oxygen-tray
+test: test-tray-expander
 
 build/battery-icon.o: src/menubar/battery-icon.c src/menubar/battery-icon.h
 	@mkdir -p build
@@ -776,7 +790,7 @@ TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/d
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.hpp).
 build/panel-items: src/panel/items-cli.mm src/panel/panel-host.mm src/menubar/surface-config.hpp src/panel/preview.mm src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.hpp src/panel/applet-render.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(TRAY_APPLETS) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 build/panel-items-test: tests/panel-items.mm tests/check.hpp src/panel/dock-items.mm src/panel/dock-items.hpp
@@ -784,7 +798,7 @@ build/panel-items-test: tests/panel-items.mm tests/check.hpp src/panel/dock-item
 	$(CXX) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm src/panel/dock-items.mm -framework AppKit -o $@
 
 build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(TRAY_APPLETS) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
 
 .PHONY: test-panel-host
 test-panel-host: build/panel-host-test assets
@@ -828,10 +842,10 @@ build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fa
 test: test-panel-process
 
 build/panel-fallback-test: tests/panel-fallback.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(TRAY_APPLETS) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
 .PHONY: test-panel-fallback
 build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(TRAY_APPLETS) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm -o $@
 .PHONY: test-panel-fallback-model
 test-panel-fallback-model: build/panel-fallback-model-test
 	./build/panel-fallback-model-test

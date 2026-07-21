@@ -143,7 +143,9 @@
  _clockEnd=geometry.content.right;
  CGFloat menuStart=geometry.content.left+(slots.fits?slots.menu.x:0);
  if(_menuStart!=menuStart){_menuStart=menuStart;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
- _backgroundRect=NSMakeRect(geometry.frame.x,height-geometry.frame.y-geometry.frame.h,geometry.frame.w,geometry.frame.h);
+ NSRect backgroundRect=NSMakeRect(geometry.frame.x,height-geometry.frame.y-geometry.frame.h,geometry.frame.w,geometry.frame.h);
+ // The background is redrawn only when its rect or image changes; a moved subview needs no parent redraw.
+ BOOL redraw=!NSEqualRects(backgroundRect,_backgroundRect);_backgroundRect=backgroundRect;
  // Row allocator: the clock is the trailing slot; status sits 4 pt (smallSpacing) left of it.
  CGFloat trayRight=width-geometry.content.right-(_clockFits?_clock.content.width+4:0);
  if(trayRight!=_trayRight){_trayRight=trayRight;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
@@ -163,14 +165,15 @@
   }
   _lastImageError=nil;
   _background=[[NSImage alloc] initWithCGImage:image size:_backgroundRect.size];CGImageRelease(image);
-  _backgroundSize=self.bounds.size;_backgroundScale=scale;
+  _backgroundSize=self.bounds.size;_backgroundScale=scale;redraw=YES;
  }
  NSMutableArray *children=[NSMutableArray new];if(_contentFits)[children addObject:_tasks];if(_clockFits)[children addObject:_clockElement];self.accessibilityChildren=children;
- self.needsDisplay=YES;
+ if(redraw)self.needsDisplay=YES;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
 - (BOOL)wantsUpdateLayer{return !_drawsBackground;}
-- (void)updateLayer{self.layer.contents=nil;self.layer.backgroundColor=nil;}
+// Writes only a change, so a layout leaves this full-panel layer untouched.
+- (void)updateLayer{if(self.layer.contents)self.layer.contents=nil;if(self.layer.backgroundColor)self.layer.backgroundColor=nil;}
 - (void)drawRect:(NSRect)dirty {
  (void)dirty;
  [_background drawInRect:_backgroundRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];

@@ -1,6 +1,7 @@
 #pragma once
 #include "../menubar/remote-surface.hpp"
 #include "tray-applets.h"
+#include "tray-expander.h"
 
 // A panel slot for an owner's item. A source window draws itself at the slot and
 // takes its own clicks, so the view only holds the slot's geometry. A raster item
@@ -29,7 +30,7 @@
 @synthesize pixels=_pixels,raster=_raster,applet=_applet;
 - (void)dealloc {tray_cell_free(_cell);}
 // Whatever replaces the layer's contents makes the next applet draw a full one.
-- (void)forgetCell {tray_cell_free(_cell);_cell=NULL;}
+- (void)forgetCell {tray_cell_free(_cell);_cell=NULL;tray_expander_clear((__bridge void *)self.layer);}
 - (void)setPixels:(id)pixels {
  if(_pixels==pixels)return;
  _pixels=pixels;[self forgetCell];
@@ -42,12 +43,18 @@
  if(_applet==applet || [_applet isEqual:applet])return;
  _applet=[applet copy];[self forgetCell];
 }
-- (const char *)appletShown {return _cell?tray_cell_icon(_cell):"";}
+- (const char *)appletShown {return _cell?tray_cell_icon(_cell):self.appletIcon?self.appletIcon.UTF8String:"";}
 // Renders only when the cell would differ from the one shown.
 - (void)drawApplet {
  if(!self.applet || NSIsEmptyRect(self.bounds))return;
- if(!_cell && !(_cell=tray_cell_new()))return;
  CGFloat scale=self.window.backingScaleFactor ?: self.pixelsScale ?: 1;
+ // The expander animates its two arrows in sublayers (tray-expander.m).
+ if([self.applet isEqual:@"controlcenter"]){
+  self.wantsLayer=YES;if(self.layer.contents)self.layer.contents=nil;
+  tray_expander_show((__bridge void *)self.layer,NSWidth(self.bounds),NSHeight(self.bounds),scale,[self.appletIcon isEqual:@"arrow-up"],self.appletHovered);
+  return;
+ }
+ if(!_cell && !(_cell=tray_cell_new()))return;
  CGImageRef image=tray_cell_draw(_cell,self.applet.UTF8String,self.appletIcon.UTF8String,self.appletLabel.UTF8String,
   NSWidth(self.bounds),NSHeight(self.bounds),scale,self.appletHovered,self.appletColor.CGColor);
  if(!image)return;
