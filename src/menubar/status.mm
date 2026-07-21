@@ -396,13 +396,14 @@ void rasterMark(NSView *root){
     if(MAK4_STATUS_ENTRY *entry=rasterOwner(root);entry && !entry->dirty){entry->dirty=YES;++rasterMarks;scheduleLayout();}
 }
 const struct StatusViewCalls rasterCalls={rasterRoot,rasterMark};
-// A view naming a system applet (mak4TrayApplet) is drawn by the panel from state when the
-// host says so; the view is told, so it stops tracking and drawing (icons.cpp).
-NSString *trayApplet(NSView *root){
-    SEL selector=sel_registerName("mak4TrayApplet");
+// A view naming a system applet (mak4TrayApplet) is drawn by the panel when the host says
+// so: from the panel's own state, or from the icon and label the view reports. The view is
+// told (icons.cpp), and the runtime renders nothing for it.
+NSString *viewString(NSView *root,const char *name){
+    SEL selector=sel_registerName(name);
     if(![root respondsToSelector:selector])return nil;
-    id applet=((id(*)(id,SEL))objc_msgSend)(root,selector);
-    return [applet isKindOfClass:NSString.class]?applet:nil;
+    id value=((id(*)(id,SEL))objc_msgSend)(root,selector);
+    return [value isKindOfClass:NSString.class]?value:nil;
 }
 void setPanelDrawn(MAK4_STATUS_ENTRY *entry,BOOL drawn){
     if(entry->panelDrawn==drawn)return;
@@ -1328,9 +1329,14 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
                 }else ++pixelFailures;
 
             }
+            if(entry->panelDrawn)entry->dirty=NO;
             NSMutableDictionary *surface=[@{@"window":@(entry->original.windowNumber),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
                 @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height)} mutableCopy];
-            if(NSString *applet=trayApplet(entry->root))surface[@"applet"]=applet;
+            if(NSString *applet=viewString(entry->root,"mak4TrayApplet")){
+                surface[@"applet"]=applet;
+                if(NSString *icon=viewString(entry->root,"mak4TrayAppletIcon"))surface[@"icon"]=icon;
+                if(NSString *label=viewString(entry->root,"mak4TrayAppletLabel"))surface[@"label"]=label;
+            }
             [surfaces addObject:surface];
             continue;
         }

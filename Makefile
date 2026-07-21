@@ -141,9 +141,9 @@ build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/s
 	$(CXX) $(DYLIB) $< build/server-kawase.o $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
-build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h build/battery-icon.o
+build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/battery-icon.o $(CACHE_LIBS) -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+	$(CXX) $(DYLIB) $< build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(CACHE_LIBS) -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 build/mak4: src/mak4.c src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
@@ -419,8 +419,8 @@ test-preview-capture: build/preview-capture-test
 test: test-preview-capture
 
 # System applets the panel draws from state (src/panel/tray-applets.c).
-TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-art.o build/battery-icon.o
-TRAY_APPLET_LIBS := -framework CoreText -framework ImageIO -framework IOKit
+TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
+TRAY_APPLET_LIBS := -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/native-status-items.hpp src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
@@ -526,7 +526,15 @@ build/tray-battery.o: src/panel/tray-battery.c src/panel/tray-battery.h src/menu
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/tray-applets.o: src/panel/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h src/panel/tray-battery.h
+build/tray-sound.o: src/panel/tray-sound.c src/panel/tray-sound.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/tray-playing.o: src/panel/tray-playing.c src/panel/tray-playing.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/tray-applets.o: src/panel/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h src/panel/tray-battery.h src/panel/tray-sound.h src/panel/tray-playing.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
@@ -537,6 +545,30 @@ build/tray-battery-test: tests/tray-battery.c src/panel/tray-art.h src/panel/tra
 test-tray-battery: build/tray-battery-test assets
 	./build/tray-battery-test assets/oxygen-tray
 test: test-tray-battery
+
+build/tray-sound-test: tests/tray-sound.c src/panel/tray-sound.h build/tray-sound.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-sound.o -framework CoreFoundation -framework CoreAudio -o $@
+
+.PHONY: test-tray-sound
+test-tray-sound: build/tray-sound-test
+	./build/tray-sound-test
+test: test-tray-sound
+
+build/tray-playing-test: tests/tray-playing.c src/panel/tray-playing.h build/tray-playing.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-playing.o -framework CoreFoundation -o $@
+
+.PHONY: test-tray-playing
+test-tray-playing: build/tray-playing-test
+	./build/tray-playing-test
+test: test-tray-playing
+
+build/tray-applets-test: tests/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h $(TRAY_APPLETS)
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< $(TRAY_APPLETS) -framework CoreFoundation -framework CoreGraphics $(TRAY_APPLET_LIBS) -o $@
+
+.PHONY: test-tray-applets
+test-tray-applets: build/tray-applets-test assets
+	./build/tray-applets-test assets/oxygen-tray
+test: test-tray-applets
 
 build/battery-icon.o: src/menubar/battery-icon.c src/menubar/battery-icon.h
 	@mkdir -p build
@@ -720,16 +752,16 @@ build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/contr
 
 
 
-build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h build/battery-icon.o src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/status-pixels.h src/menubar/status-view.h build/status-pixels.o build/status-view.o
+build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/status-pixels.h src/menubar/status-view.h build/status-pixels.o build/status-view.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-pixels.o build/status-view.o build/battery-icon.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-pixels.o build/status-view.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp src/panel/DigitalClock.hpp src/menubar/clock.hpp
 
 
-build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h build/battery-icon.o
+build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/battery-icon.o $(CACHE_LIBS) -framework Foundation -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(CACHE_LIBS) -framework Foundation -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
 
 

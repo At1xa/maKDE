@@ -31,6 +31,12 @@
 // Posted by bar.mm in integrated mode; object "PID END REVEAL SPACE", END in panel-local points
 // (negative when the runtime retires). Sandboxed owners may post object strings.
 static NSString *const menuNotification=@"org.mak4.panel.menu";
+// The applet the panel draws for a tray item: one it tracks itself, or one whose
+// icon the owner sends; nil when the owner's pixels show.
+static NSString *drawnApplet(NSDictionary *item){
+ NSString *applet=[item[@"applet"] isKindOfClass:NSString.class]?item[@"applet"]:nil;
+ return applet && ([item[@"icon"] isKindOfClass:NSString.class] || tray_applets_known(applet.UTF8String))?applet:nil;
+}
 
 // Fallback for a frontmost app without the Global Menu runtime (excluded or
 // refused injection): its native AX menu bar items, laid out like bar.mm (the
@@ -338,6 +344,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
     NSRect frame=[window convertRectToScreen:[child convertRect:child.bounds toView:nil]];
     CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
     [trays appendFormat:@" %@={%g,%g %gx%g}",child.identifier,NSMinX(frame),top-NSMaxY(frame),NSWidth(frame),NSHeight(frame)];
+    if(((MAK4RemoteSurfaceView *)child).applet)[trays appendFormat:@"=%s",((MAK4RemoteSurfaceView *)child).appletShown];
    }else if([child.identifier isEqual:@"remote-menu"])++menuLayers;
   }
   // Top-left origin, like the tray rects.
@@ -737,8 +744,10 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.pixelsScale=[item[@"scale"] doubleValue];
    remote.raster=[item[@"raster"] boolValue];
-   NSString *applet=[item[@"applet"] isKindOfClass:NSString.class] && tray_applets_known([item[@"applet"] UTF8String])?item[@"applet"]:nil;
+   NSString *applet=drawnApplet(item);
    remote.applet=applet;
+   remote.appletIcon=applet && [item[@"icon"] isKindOfClass:NSString.class]?item[@"icon"]:nil;
+   remote.appletLabel=remote.appletIcon && [item[@"label"] isKindOfClass:NSString.class]?item[@"label"]:nil;
    remote.pixels=remote.raster && !applet?_trayPixels[@(pid)][item[@"window"]]:nil;
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
    if(applet){remote.appletColor=[self fallbackIn:window].foreground;[remote drawApplet];}
@@ -782,7 +791,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   for(NSDictionary *placement in layouts[port])if([placement[@"window"] isEqual:item[@"window"]]){placed=true;break;}
   if(!placed)[layouts[port] addObject:@{@"window":item[@"window"],@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,
    @"scale":@(_windows.count?_windows.firstObject.backingScaleFactor:NSScreen.mainScreen.backingScaleFactor),
-   @"drawn":@([item[@"applet"] isKindOfClass:NSString.class] && tray_applets_known([item[@"applet"] UTF8String]))}];
+   @"drawn":@(drawnApplet(item)!=nil)}];
  }
  for(NSString *port in layouts){
   NSString *encoded=remoteSurface::encode(layouts[port]);

@@ -1,0 +1,45 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../src/panel/tray-playing.h"
+
+#define CHECK(e) do { if (!(e)) { printf("%s:%d: failed %s\n", __FILE__, \
+    __LINE__, #e); return 1; } } while (0)
+
+static void changed(const char *icon, void *context);
+
+static int reports;
+static const char *last;
+
+static void
+changed(const char *icon, void *context)
+{
+	(void)context;
+	reports++;
+	last = icon;
+}
+
+int
+main(void)
+{
+	int i;
+
+	CHECK(!strcmp(tray_playing_icon(1), "media-playback-playing"));
+	CHECK(!strcmp(tray_playing_icon(0), "media-playback-paused"));
+	/* Starting reports the current icon once, on the main queue. */
+	tray_playing_start(changed, NULL);
+	for (i = 0; i < 40 && !reports; i++)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, 1);
+	CHECK(reports == 1 && !strncmp(last, "media-playback-", 15));
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, 0);
+	CHECK(reports == 1);
+	/* A reply arriving after stop reports nothing. */
+	tray_playing_start(changed, NULL);
+	tray_playing_stop();
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.5, 0);
+	CHECK(reports == 1);
+	tray_playing_stop();
+	printf("PASS: now playing %s: one report per change, stop\n", last);
+	return 0;
+}

@@ -21,11 +21,49 @@ actions; nothing of theirs is on screen, hidden, transparent or parked off scree
   transparency, alpha zero, off-screen placement or covering.
 - Idle cost: with nothing changing, the panel and the processes it touches do no
   work; it redraws once a minute for the clock.
-- Performance must at least match Apple's bar; the panel does less work than the
-  native path wherever it can.
-- C first, Objective-C where Cocoa is required, C++ only with a stated concrete
-  advantage. Private contracts are recovered by exact-build REA and validated by
-  the smallest own-process probe before use.
+- Performance must at least surpass Apple's bar: on every path the panel and
+  the owners do less work than the native path; parity is the floor.
+- C for status-item logic, to remove runtime and dispatch overhead from the hot
+  paths. New code, and any change larger than a minimal edit, is a C99 module
+  with a plain header. Objective-C only where Cocoa requires it (AppKit
+  overrides, NSView rendering). The Objective-C++ and C++ files (status.mm,
+  panel-host.mm, remote-view.hpp, icons.cpp) take only minimal glue edits;
+  logic changed there moves into C. C++ only with a stated concrete advantage.
+  Private contracts are recovered by exact-build REA and validated by the
+  smallest own-process probe before use.
+
+### Reimplementation status
+
+Stages 1 to 4 and 6 are complete. Stages 5, 7 and 10 are in progress. Stages 8,
+9 and 11 have not started ([stages](#stages)).
+
+Working now, with the panel on:
+
+- Control Center's six Oxygen items and Caffeine's custom view are windowless,
+  drawn as layers of the panel window and retired from WindowServer's status
+  bar. They take input, menus, popovers and module placement from their slot.
+- Battery and Sound are drawn by the panel from system state
+  ([system icons](#system-icons-from-state)). Control Center renders and
+  publishes nothing for them.
+- Wi-Fi, Bluetooth, Now Playing and the expander are still rendered by Control
+  Center and published as pixels.
+
+Still native: every converted item's NSStatusBarWindow (zero size, composited
+nowhere), SwiftUI status views, accessibility, ordering and drag removal, and
+the Global Menu's model windows.
+
+Status-item code by language:
+
+| Language | Files |
+|---|---|
+| C | status-pixels.c (surfaces, Mach transport), popup-place.c (popup placement), tray-applets.c, tray-art.c, tray-battery.c, tray-sound.c, battery-icon.c (system icons) |
+| Objective-C | status-view.m, status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement) |
+| Objective-C++ | status.mm (owner runtime), panel-host.mm and remote-view.hpp (panel side) |
+| C++ | icons.cpp (Oxygen views; Wi-Fi, Bluetooth, Now Playing, keyboard and clock state), tray-geometry.hpp, remote-surface.hpp |
+
+Stage 10 moves the remaining state in icons.cpp into C modules; stage 11
+removes the interim paths from status.mm and panel-host.mm. Logic left in the
+Objective-C++ and C++ files moves into C as later stages change it.
 
 ### Why the panel draws status items itself
 
@@ -508,6 +546,51 @@ creation, replicants, menus, drag, autosave) from the slot; owner discovery
 also reads layer-25 windows after WindowServer's 0x335 notification. Both remain
 for stage 7.
 
+### System icons from state
+
+A converted view that answers `mak4TrayApplet` (`@16@0:8`) with an applet name
+is drawn by the panel from system state, as Plasma's applets draw from theirs.
+The owner runtime adds the name as `applet` to the item's published slot
+metadata. When the host draws that applet (`tray_applets_known`) it shows its
+own image in the slot instead of the owner's pixels and returns `drawn` true in
+the item's slot layout. The runtime then calls `mak4PanelDraws:` (`v20@0:8B16`)
+on the view and renders and publishes nothing for the item; `drawn` false, or
+unhosting, makes the view track and draw again. Input, menus and module
+placement go to the owner unchanged.
+
+The panel side is C:
+
+- tray-applets.c keeps each applet's icon and label, notifies the host once per
+  change and draws the cell (tray_applets_create_image): the 22 pt Oxygen icon
+  with its label before it, centred in the slot, system font at 13 pt, 3 pt gap.
+  Hover uses the Icon.active variant.
+- tray-art.c loads the Oxygen tray artwork (assets/oxygen-tray NAME/22.png and
+  44.png), caches it and makes Kirigami's Icon.active variant.
+- tray-battery.c: the internal battery, named by battery-icon.c as Plasma's
+  BatteryIcon.qml names it. notify(3) posts on a percentage, power-source or
+  battery-set change; a burst is read once on a later main-queue turn. Control
+  Center's BatteryShowPercentage adds the percentage label.
+- tray-sound.c: the default output's volume and mute, by plasma-pa's thresholds
+  (muted or 0, up to 25 %, up to 75 %, the rest). CoreAudio listeners and reads
+  run on a private serial queue and read only the property that changed; the
+  main queue hears only an icon change.
+
+The host redraws the applet layers only on a notification from these modules
+or a crossing over the slot. icons.cpp uses tray-battery.c and tray-sound.c for
+the same items when it draws them itself (menu-bar extras without the panel).
+
+Control Center's Oxygen Battery and Sound views name `battery` and `sound`.
+`make test-tray-battery` and `make test-tray-sound` check artwork, cells,
+thresholds and one report per change. In the host status each applet slot
+ends in its current icon (`tray/PID/WINDOW={...}=audio-volume-low`), and the
+owner's `rasterItems` mark panel-drawn items `=panel`.
+
+Live: every panel window draws Battery and Sound; Control Center reports 0
+renders and 0 publishes for both. Volume and mute changes reach the slot icon
+(medium at 50 %, muted, low at 12 %). In a quiet 30-second sample Control Center
+made no marks, renders or layouts; WindowServer used 4.0 %, Control Center 1.7 %
+and the panel 0.0 %.
+
 ## STAGES
 
 Each stage builds, passes `make test AUTO_INSTALL=0`, is installed and checked
@@ -540,7 +623,9 @@ keeps the current path; no stage adds a hidden or duplicate component.
 8. Accessibility, drag removal, ordering and visibility from the panel.
 9. Global Menu model windows replaced by the same slot answer; accessibility of
    the panel-drawn titles.
-10. System icons from state in the panel (icons.cpp logic moved to the host).
+10. In progress: system icons from state in the panel, in C (icons.cpp logic
+    moved to the host). Battery and Sound are done; Wi-Fi, Bluetooth, Now
+    Playing, the expander, the keyboard layout and the clock remain.
 11. Removal of the interim paths: owner source windows (status.mm hostedInput,
     entry->host), DesktopCopies (space-windows.hpp), layer-context publication
     (remoteSurface::context) and MAK4RemoteSurfaceView slot geometry for the tray.

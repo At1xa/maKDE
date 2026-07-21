@@ -13,26 +13,43 @@
 @property(nonatomic,strong) id pixels;
 @property(nonatomic) CGFloat pixelsScale;
 @property(nonatomic) BOOL raster;
-// A system applet the panel draws from state (tray-applets.c) instead of the owner's pixels.
+// A system applet the panel draws (tray-applets.c) instead of the owner's pixels:
+// from the panel's own state, or from appletIcon and appletLabel the owner sends.
 @property(nonatomic,copy) NSString *applet;
+@property(nonatomic,copy) NSString *appletIcon;
+@property(nonatomic,copy) NSString *appletLabel;
 @property(nonatomic,strong) NSColor *appletColor;
 @property(nonatomic) BOOL appletHovered;
+@property(nonatomic,readonly) const char *appletShown;
 - (void)drawApplet;
 @end
-@implementation MAK4RemoteSurfaceView
-@synthesize pixels=_pixels,raster=_raster;
+@implementation MAK4RemoteSurfaceView {
+ TrayCell *_cell;
+}
+@synthesize pixels=_pixels,raster=_raster,applet=_applet;
+- (void)dealloc {tray_cell_free(_cell);}
+// Whatever replaces the layer's contents makes the next applet draw a full one.
+- (void)forgetCell {tray_cell_free(_cell);_cell=NULL;}
 - (void)setPixels:(id)pixels {
  if(_pixels==pixels)return;
- _pixels=pixels;
+ _pixels=pixels;[self forgetCell];
  if(pixels)self.wantsLayer=YES;
  self.layer.contents=pixels;
  self.layer.contentsGravity=kCAGravityResize;
  self.layer.contentsScale=self.pixelsScale>0?self.pixelsScale:1;
 }
+- (void)setApplet:(NSString *)applet {
+ if(_applet==applet || [_applet isEqual:applet])return;
+ _applet=[applet copy];[self forgetCell];
+}
+- (const char *)appletShown {return _cell?tray_cell_icon(_cell):"";}
+// Renders only when the cell would differ from the one shown.
 - (void)drawApplet {
  if(!self.applet || NSIsEmptyRect(self.bounds))return;
+ if(!_cell && !(_cell=tray_cell_new()))return;
  CGFloat scale=self.window.backingScaleFactor ?: self.pixelsScale ?: 1;
- CGImageRef image=tray_applets_create_image(self.applet.UTF8String,NSWidth(self.bounds),NSHeight(self.bounds),scale,self.appletHovered,self.appletColor.CGColor);
+ CGImageRef image=tray_cell_draw(_cell,self.applet.UTF8String,self.appletIcon.UTF8String,self.appletLabel.UTF8String,
+  NSWidth(self.bounds),NSHeight(self.bounds),scale,self.appletHovered,self.appletColor.CGColor);
  if(!image)return;
  self.wantsLayer=YES;
  self.layer.contents=(__bridge id)image;self.layer.contentsGravity=kCAGravityResize;self.layer.contentsScale=scale;
