@@ -2,7 +2,8 @@
 // renderer. Runs inside WindowServer (runtime.cpp). A backdrop whose filters hold a
 // gaussianBlur becomes KWin's blur-behind: dual Kawase, the Saturation matrix and noise,
 // with KWin's Effect-blur settings, captured at device scale; Apple's other filters in that
-// backdrop are dropped. Blurs of a layer's own content keep QuartzCore's Gaussian.
+// backdrop are dropped only after replacement succeeds. Blurs of a layer's own content
+// and chains with colour filters before the Gaussian keep QuartzCore's filters.
 //
 // REA (QuartzCore UUID 5b8ceda1-6957-3595-9775-333dde684699):
 // A backdrop's prepared filters reach CA::OGL::emit_filter (0x188893a24) one node at a
@@ -39,6 +40,7 @@
 // instructions followed by a branch to the fifth (or, for emit_filter, may return at once).
 #import <Metal/Metal.h>
 #include "server-kawase.hpp"
+#include "filter-chain.h"
 #include "server-height.hpp"
 #include <atomic>
 #include <cmath>
@@ -408,7 +410,9 @@ inline void remember(int width,int height,double ratio,double device,bool kwin){
 // Set by emit_filter for a blurred backdrop's gaussianBlur node, cleared on every other call:
 // the GaussianBlurFilter::render that emit_filter then calls takes it.
 inline thread_local bool backdropBlur=false;
-struct Mark {void *surface=nullptr;double radius=0;};
+inline thread_local uint64_t backdropHead=0;
+inline thread_local Mak4FilterChain filterChain{};
+struct Mark {void *surface=nullptr;double radius=0;uint64_t head=0;};
 inline thread_local Mark pending;
 inline thread_local unsigned char params[paramsSize];
 // The pool surface the original composes, released once blur_surface returns.
@@ -447,7 +451,7 @@ extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_render(ui
  if(!backdrop||!filter)return;
  void *surface=reinterpret_cast<void *>(regs[4]);
  auto keys=reinterpret_cast<void *>(field(filter,0x38));
- pending={surface,keys?floatValue(keys,0x127,0):0};
+ pending={surface,keys?floatValue(keys,0x127,0):0,backdropHead};
 }
 extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur(uint64_t *regs) noexcept {
  using namespace serverKawase;
@@ -488,6 +492,7 @@ extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur(uint
   result={context,out};
   regs[1]=uint64_t(out);
  }
+ mak4_filter_chain_replaced(&filterChain,mark.head);
  float zero[2]={0,0};memcpy(params,zero,sizeof zero);
  memset(params+0x10,0,16);memset(params+0x28,0,4);params[0x30]&=~8;
  regs[2]=uint64_t(params);
@@ -500,9 +505,8 @@ extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur_done
 }
 // regs: x0-x8 at [0..8], the caller's x25 at [9], the caller's sp at [10], q0 at [12], q1 at
 // [14], the caller's lr at [29]. Returns non-zero to skip the original. In a backdrop whose
-// chain holds a gaussianBlur, the blur node is marked for blur_surface and every other node
-// (Apple's colour filters, applied in place on the surface) is skipped; a capture below
-// device scale (s1 < 1 on filter_backdrop's path) keeps Apple's whole chain.
+// chain starts with gaussianBlur, later colour nodes are skipped only after blur_surface
+// replaces it. Refused replacements keep QuartzCore's whole chain.
 extern "C" __attribute__((used,visibility("hidden"))) int mak4_kawase_emit(uint64_t *regs) noexcept {
  using namespace serverKawase;
  backdropBlur=false;
@@ -527,8 +531,9 @@ extern "C" __attribute__((used,visibility("hidden"))) int mak4_kawase_emit(uint6
   memcpy(&c->s0,&regs[12],4);c->s1=s1;
   return 0;
  }
- if(s1!=1.0f)return 0;
- if(gaussian(regs[1])){backdropBlur=true;return 0;}
+ int action=mak4_filter_chain_emit(&filterChain,head,regs[1],gaussian(head),gaussian(regs[1]),s1);
+ if(action==MAK4_FILTER_MARK){backdropHead=head;backdropBlur=true;}
+ if(action!=MAK4_FILTER_SKIP)return 0;
  ++dropped;
  return 1;
 }

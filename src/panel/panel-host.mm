@@ -3,6 +3,8 @@
 // for the complete panel. Source processes receive screen anchors on demand.
 #import "preview.hpp"
 #include "ready.h"
+#include "status-record.h"
+#include "tray-layout.h"
 #include <atomic>
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
@@ -264,6 +266,8 @@ static NSString *drawnApplet(NSDictionary *item){
  std::vector<pid_t> _statusOrder;
  std::map<pid_t,double> _statusWidths;
  std::map<pid_t,bool> _statusTrayGrid;
+ NSArray *_trayLayout;
+ double _trayWidth;
  std::map<pid_t,std::string> _statusSent;
  id _statusObserver;
  id _trayObserver;
@@ -284,7 +288,6 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSDictionary *watch in _statusExitSources.allValues)dispatch_source_cancel(watch[@"source"]);
  if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
  if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
- if(MACH_PORT_VALID(_trayPixelPort))mak4_status_pixels_close(_trayPixelPort);
 }
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
  if((self=[super init])){
@@ -691,7 +694,15 @@ static NSString *drawnApplet(NSDictionary *item){
  _frontsSent=message;
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.fronts" object:message userInfo:nil deliverImmediately:YES];
 }
-- (double)statusTotal{double total=0;for(auto &entry:_statusWidths)total+=entry.second;return total;}
+- (NSArray *)trayLayout {
+ if(!_trayLayout){
+  NSMutableArray *groups=[NSMutableArray new];
+  for(pid_t pid:_statusOrder)[groups addObject:@{@"pid":@(pid),@"width":@(_statusWidths[pid]),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
+  _trayLayout=mak4_tray_layout(groups,&_trayWidth);
+ }
+ return _trayLayout;
+}
+- (double)statusTotal{[self trayLayout];return _trayWidth;}
 - (void)remoteChanged:(NSString *)message kind:(NSString *)kind {
  NSDictionary *data=remoteSurface::decode(message);
  if(![data isKindOfClass:NSDictionary.class] || ![data[@"pid"] isKindOfClass:NSNumber.class] ||
@@ -699,6 +710,7 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t pid=[data[@"pid"] intValue];if(pid<=0)return;
  if([kind isEqual:@"tray"]){if(self.coordinatesStatus){
   _traySurfaces[@(pid)]=data[@"surfaces"];
+  _trayLayout=nil;
   NSMutableSet *wanted=[NSMutableSet new];
   for(NSDictionary *item in data[@"surfaces"])if([item[@"raster"] boolValue])[wanted addObject:item[@"window"]];
   for(NSNumber *key in [_trayPixels[@(pid)].allKeys copy])if(![wanted containsObject:key])[_trayPixels[@(pid)] removeObjectForKey:key];
@@ -734,8 +746,8 @@ static NSString *drawnApplet(NSDictionary *item){
  double bottom=0;
  auto target=menuSpaces::target(window);
  if(!_spaceTargets.empty() && target.display==_spaceTargets.front().display && view.contentFits)
- for(pid_t pid:_statusOrder){
-  for(NSDictionary *item in _traySurfaces[@(pid)]){
+ for(NSDictionary *item in [self trayLayout]){
+   pid_t pid=[item[@"pid"] intValue];
    NSString *key=[NSString stringWithFormat:@"tray/%d/%@",pid,item[@"window"]];[wanted addObject:key];
    MAK4RemoteSurfaceView *remote=nil;
    for(NSView *candidate in [self compositionIn:window].subviews)
@@ -749,10 +761,9 @@ static NSString *drawnApplet(NSDictionary *item){
    remote.appletIcon=applet && [item[@"icon"] isKindOfClass:NSString.class]?item[@"icon"]:nil;
    remote.appletLabel=remote.appletIcon && [item[@"label"] isKindOfClass:NSString.class]?item[@"label"]:nil;
    remote.pixels=remote.raster && !applet?_trayPixels[@(pid)][item[@"window"]]:nil;
+   if(applet)[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
    if(applet){remote.appletColor=[self fallbackIn:window].foreground;[remote drawApplet];}
-  }
-  right-=_statusWidths[pid];
  }
  for(NSView *candidate in [[self compositionIn:window].subviews copy])
   if([candidate.identifier hasPrefix:@"tray/"] && ![wanted containsObject:candidate.identifier])[candidate removeFromSuperview];
@@ -818,6 +829,10 @@ static NSString *drawnApplet(NSDictionary *item){
    [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-layout" object:@(message) userInfo:nil deliverImmediately:YES];
  }
 }
+- (void)statusOwnerExited:(pid_t)pid {
+ mak4_status_record_forget([[[self statusState] stringByAppendingPathComponent:@"status.pids"] fileSystemRepresentation],pid);
+ [self statusChanged:[NSString stringWithFormat:@"%d -1",pid]];
+}
 - (void)watchStatusOwner:(pid_t)pid {
  NSNumber *key=@(pid);NSDictionary *old=_statusExitSources[key];
  if(old)dispatch_source_cancel(old[@"source"]);
@@ -828,7 +843,7 @@ static NSString *drawnApplet(NSDictionary *item){
  __weak MAK4PanelHost *weak=self;
  dispatch_source_set_event_handler(source,^{
   MAK4PanelHost *owner=weak;
-  if(owner && owner->_statusExitSources[key][@"token"]==token)[owner statusChanged:[NSString stringWithFormat:@"%d -1",pid]];
+  if(owner && owner->_statusExitSources[key][@"token"]==token)[owner statusOwnerExited:pid];
  });
  dispatch_resume(source);
 }
@@ -836,6 +851,7 @@ static NSString *drawnApplet(NSDictionary *item){
  NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2 && parts.count!=3)return;
  pid_t pid=(pid_t)parts[0].intValue;double width=parts[1].doubleValue;if(pid<=0 || !std::isfinite(width))return;
  auto known=std::find(_statusOrder.begin(),_statusOrder.end(),pid);
+ _trayLayout=nil;
  if(width<0){
   if(known!=_statusOrder.end())_statusOrder.erase(known);
   _statusWidths.erase(pid);_statusTrayGrid.erase(pid);_statusSent.erase(pid);
@@ -927,6 +943,7 @@ static bool disposableOwner(pid_t pid){
   if([hosted containsObject:pid] || [_statusPending containsObject:pid] || pid.intValue==getpid())continue;
   char path[PROC_PIDPATHINFO_MAXSIZE]={0};
   if(proc_pidpath(pid.intValue,path,sizeof path)<=0 || strstr(path,"WindowServer") || disposableOwner(pid.intValue))continue;
+  uint64_t birth=mak4_status_owner_birth(pid.intValue);if(!birth)continue;
   NSFileHandle *log=[NSFileHandle fileHandleForWritingAtPath:[state stringByAppendingPathComponent:@"status.log"]];[log seekToEndOfFile];
   NSTask *task=[NSTask new];
   task.executableURL=[NSURL fileURLWithPath:[_root stringByAppendingPathComponent:@"build/menubar-status"]];
@@ -941,6 +958,7 @@ static bool disposableOwner(pid_t pid){
     MAK4PanelHost *owner=weak;if(!owner)return;
     [owner->_statusPending removeObject:pid];
     if(status){fprintf(stderr,"Panel: status items of pid %d could not update\n",pid.intValue);return;}
+    if(mak4_status_owner_birth(pid.intValue)!=birth)return;
     NSFileHandle *out=[NSFileHandle fileHandleForWritingAtPath:record];
     if(!out){[NSFileManager.defaultManager createFileAtPath:record contents:nil attributes:nil];out=[NSFileHandle fileHandleForWritingAtPath:record];}
     [out seekToEndOfFile];[out writeData:[[pid.stringValue stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];[out closeFile];
@@ -956,10 +974,12 @@ static bool disposableOwner(pid_t pid){
   kern_return_t result=mak4_status_receive_pixels(_trayPixelPort,0,&pid,&identity,&surface);
   if(result==MACH_RCV_TIMED_OUT)break;
   if(result!=KERN_SUCCESS)continue;
-  bool known=false;
-  for(NSDictionary *item in _traySurfaces[@(pid)])if([item[@"raster"] boolValue] && [item[@"window"] unsignedLongLongValue]==identity){known=true;break;}
+  bool known=false,drawn=false;
+  for(NSDictionary *item in _traySurfaces[@(pid)])if([item[@"raster"] boolValue] && [item[@"window"] unsignedLongLongValue]==identity){known=true;drawn=drawnApplet(item)!=nil;break;}
   // Owner exit removes its surfaces, so its late frames are unknown here too.
   if(!known){++_trayPixelRejects;CFRelease(surface);continue;}
+  // A frame sent before the owner heard that the panel draws the item is neither kept nor shown.
+  if(drawn){CFRelease(surface);continue;}
   if(!_trayPixels[@(pid)])_trayPixels[@(pid)]=[NSMutableDictionary new];
   _trayPixels[@(pid)][@(identity)]=(__bridge id)surface;
   for(NSPanel *window in _windows)for(NSView *view in [self compositionIn:window].subviews)
@@ -977,6 +997,8 @@ static bool disposableOwner(pid_t pid){
  need(_trayPixelSource,"Cannot create status-pixel event source");
  __weak MAK4PanelHost *weak=self;
  dispatch_source_set_event_handler(_trayPixelSource,^{[weak readTrayPixels];});
+ mach_port_t port=_trayPixelPort;
+ dispatch_source_set_cancel_handler(_trayPixelSource,^{mak4_status_pixels_close(port);});
  dispatch_resume(_trayPixelSource);
  _trayPixelRetryObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-pixels-retry") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   MAK4PanelHost *owner=weak;if(!owner || ![note.object isKindOfClass:NSString.class] || [note.object intValue]<=0)return;
@@ -1047,7 +1069,7 @@ static void appletsChanged(void *context){
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   MAK4PanelHost *owner=weak;if(!owner)return;
   pid_t gone=[note.userInfo[NSWorkspaceApplicationKey] processIdentifier];owner->_moves.forget(gone);for(auto i=owner->_fronts.begin();i!=owner->_fronts.end();)if(i->second==gone)i=owner->_fronts.erase(i);else ++i;[owner postFronts];[owner menuChanged:[NSString stringWithFormat:@"%d -1",gone]];
-  [owner statusChanged:[NSString stringWithFormat:@"%d -1",gone]];[owner scheduleMeasure];
+  [owner statusOwnerExited:gone];[owner scheduleMeasure];
  }]];
  _moves.start(^{[weak scheduleMeasure];});
  [self seedFronts];
@@ -1087,7 +1109,7 @@ static void appletsChanged(void *context){
  [_statusExitSources removeAllObjects];
  if(_trayPixelRetryObserver){[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];_trayPixelRetryObserver=nil;}
  if(_trayPixelSource){dispatch_source_cancel(_trayPixelSource);_trayPixelSource=nil;}
- if(MACH_PORT_VALID(_trayPixelPort)){mak4_status_pixels_close(_trayPixelPort);_trayPixelPort=MACH_PORT_NULL;}
+ _trayPixelPort=MACH_PORT_NULL;
  [_trayPixels removeAllObjects];
  _running=NO;
  [self postSourceLayouts];
@@ -1103,6 +1125,7 @@ static void appletsChanged(void *context){
  if(_statusObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_statusObserver];_statusObserver=nil;
  if(_trayObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayObserver];_trayObserver=nil;
  [_traySurfaces removeAllObjects];
+ _trayLayout=nil;
  if(_remoteMenuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_remoteMenuObserver];_remoteMenuObserver=nil;
  [_menuSurfaces removeAllObjects];
  if(_menuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_menuObserver];_menuObserver=nil;

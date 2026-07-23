@@ -41,6 +41,7 @@ struct Scene {
 	int frames = 3;
 	bool partial = false, mover = false; // see the mover below
 	double radius = 30; // Apple's inputRadius, which also dilates the damage QuartzCore recaptures
+	double stretch = 1;
 };
 
 // The pattern at the given scale under a backdrop with a gaussianBlur (and optionally an
@@ -61,7 +62,7 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 	root.frame = CGRectMake(0, 0, W, H);
 	box.bounds = content.frame = CGRectMake(0, 0, W / s.scale, H / s.scale);
 	box.anchorPoint = CGPointZero;
-	box.transform = CATransform3DMakeScale(s.scale, s.scale, 1);
+	box.transform = CATransform3DMakeScale(s.scale * s.stretch, s.scale, 1);
 	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	CGContextRef bc = CGBitmapContextCreate((void *)img.data(), W, H, 8, W * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
 	CGImageRef ci = CGBitmapContextCreateImage(bc);
@@ -214,11 +215,16 @@ int main()
 		content.backdrop = false;
 		content.contentBlur = true;
 		auto stock = render(img, scene2), stockContent = render(img, content);
+		Scene refused = scene2;
+		refused.stretch = 1.125;
+		refused.appleMatrix = true;
+		auto stockRefused = render(img, refused);
 		auto under2 = render(img, plain2), under1 = render(img, plain1);
 		install(serverKawase::Passive, 15, 150, 0, out);
 		ok &= compare("passive backdrop vs stock", render(img, scene2), stock, 0);
 		install(serverKawase::Active, 15, 150, 0, out);
 		ok &= compare("active: content blur vs stock", render(img, content), stockContent, 0);
+		ok &= compare("refused blur retains Apple colour chain", render(img, refused), stockRefused, 0);
 		for (int scale : {1, 2})
 			for (int s : {1, 5, 10, 15}) {
 				install(serverKawase::Active, s, 100, 0, out);

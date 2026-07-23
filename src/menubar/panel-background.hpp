@@ -359,7 +359,7 @@ struct Background {
             CGImageRef rendered=image(config,s,scale,error);
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
-            blur.strength=rendered?std::clamp(blur.strength,0,15):0;double sigma=blurSigma[blur.strength];
+            double sigma=blurSigma[rendered?std::clamp(blur.strength,0,15):0];
             CGImageRef shape=sigma?menuPanel::mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
             NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];

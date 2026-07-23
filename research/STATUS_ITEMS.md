@@ -34,7 +34,7 @@ actions; nothing of theirs is on screen, hidden, transparent or parked off scree
 
 ### Reimplementation status
 
-Stages 1 to 4 and 6 are complete. Stages 5, 7 and 10 are in progress. Stages 8,
+Stages 1 to 4, 6 and 10 are complete. Stages 5 and 7 are in progress. Stages 8,
 9 and 11 have not started ([stages](#stages)).
 
 Working now, with the panel on:
@@ -47,8 +47,9 @@ Working now, with the panel on:
   Playing from its own state; Wi-Fi, Bluetooth and the expander from the icon
   Control Center reports ([system icons](#system-icons-from-state)). Control
   Center renders one frame per item at conversion and none after.
-- The keyboard layout is rendered by TextInputMenuAgent as a plain button.
-  Apple's clock item stays inert; the panel draws its own clock.
+- The keyboard layout is drawn by the panel from the input source while mak4's
+  keyboard icon is on. Apple's clock item stays inert; the panel draws its own
+  clock.
 
 Still native: every converted item's NSStatusBarWindow (zero size, composited
 nowhere), SwiftUI status views, accessibility, ordering and drag removal, and
@@ -59,14 +60,13 @@ Status-item code by language:
 
 | Language | Files |
 |---|---|
-| C | status-pixels.c (surfaces, Mach transport, Icon.active), popup-place.c (popup placement), tray-applets.c, tray-art.c, tray-battery.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
+| C | status-pixels.c (surfaces, Mach transport, Icon.active), popup-place.c (popup placement), tray-applets.c, tray-art.c, tray-battery.c, tray-keyboard.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
 | Objective-C | status-view.m (rendering), status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), tray-expander.m (expander animation) |
 | Objective-C++ | status.mm (owner runtime), panel-host.mm and remote-view.hpp (panel side) |
-| C++ | icons.cpp (Oxygen views; Wi-Fi, Bluetooth, expander, keyboard and clock state), tray-geometry.hpp, remote-surface.hpp |
+| C++ | icons.cpp (Oxygen views; Wi-Fi, Bluetooth and expander state), tray-geometry.hpp, remote-surface.hpp |
 
-Stage 10 moves the remaining drawing in icons.cpp to the panel; stage 11
-removes the interim paths from status.mm and panel-host.mm. Logic left in the
-Objective-C++ and C++ files moves into C as later stages change it.
+Stage 11 removes the interim paths from status.mm and panel-host.mm. Logic
+left in the Objective-C++ and C++ files moves into C as later stages change it.
 
 ### Why the panel draws status items itself
 
@@ -110,6 +110,11 @@ Panel side (panel-host.mm):
 
 - One layer per item in the panel window, its contents the owner's IOSurface,
   placed by the KDE tray geometry (tray-geometry.hpp).
+- The Control Centre expander occupies the rightmost tray slot, immediately
+  left of the clock, across all owners. `tray-order.c` moves its slot while
+  preserving the order of other items; a shared grid column keeps its remaining
+  cells and reserves a separate full-height expander slot. `tray-layout.m`
+  caches the arranged metadata until owner widths or item metadata change.
 - Presses, releases, hover and scrolling go to the owner with their timestamps
   and are judged as the owner's own events, as remote-open is for the Global Menu.
 - Accessibility is exposed by the panel and forwards actions to the owner.
@@ -603,8 +608,12 @@ placement go to the owner unchanged.
 
 Two sources of state:
 
-- Panel-tracked: battery, sound and nowplaying. The view stops tracking while
-  the panel draws it; the host's C modules follow the system.
+- Panel-tracked: battery, sound, nowplaying and keyboard. The view stops
+  tracking while the panel draws it; the host's C modules follow the system.
+  TextInputMenuAgent's item is a plain button of AppKit's class, so icons.cpp
+  names its applet with an associated object (`mak4TrayApplet`) while its
+  keyboard icon is on; the runtime reads one where the view has no such
+  selector, asking the button rather than its wrapper.
 - Owner-tracked: wifi, bluetooth and controlcenter. Wi-Fi and Bluetooth state
   needs Control Center's privacy entitlements (CoreWLAN, IOBluetooth); the
   expander's is whether Control Center's module is open. The view keeps
@@ -630,6 +639,10 @@ The panel side is C:
   (muted or 0, up to 25 %, up to 75 %, the rest). CoreAudio listeners and reads
   run on a private serial queue and read only the property that changed; the
   main queue hears only an icon change.
+- tray-keyboard.c: the selected input source, read on HIToolbox's change
+  notification (distributed center, main run loop): the first language's code
+  without its region as the label, or the input-keyboard icon without one. A
+  label-only cell draws no artwork.
 - tray-playing.c: MediaRemote's playing state, read on its change notification
   through the local notification center. At most one request to mediaremoted is
   in flight; a burst costs one more read. The registration is never undone,
@@ -645,10 +658,10 @@ icons.cpp uses tray-battery.c, tray-sound.c and tray-playing.c for the same
 items when it draws them itself (menu-bar extras without the panel).
 
 `make test-tray-battery`, `test-tray-sound`, `test-tray-playing`,
-`test-tray-applets` and `test-tray-expander` check artwork, thresholds, one
-report per change, stopping, that a cell draws only on a change, and the
-expander's turn. In the host status each applet slot
-ends in the icon it shows (`tray/PID/WINDOW={...}=audio-volume-low`); the
+`test-tray-keyboard`, `test-tray-applets` and `test-tray-expander` check
+artwork, thresholds, one report per change, stopping, that a cell draws only on
+a change, and the expander's turn. In the host status each applet slot ends in
+the icon it shows (`tray/PID/WINDOW={...}=audio-volume-low`); the
 owner's `rasterItems` mark panel-drawn items `=panel`.
 
 Live: every panel window draws all six Control Center items; Control Center
@@ -687,14 +700,16 @@ keeps the current path; no stage adds a hidden or duplicate component.
 8. Accessibility, drag removal, ordering and visibility from the panel.
 9. Global Menu model windows replaced by the same slot answer; accessibility of
    the panel-drawn titles.
-10. In progress: system icons from state in the panel, in C (icons.cpp logic
-    moved to the host). Control Center's six items are drawn by the panel; the
-    keyboard layout remains.
+10. Complete: system icons from state in the panel, in C: Control Center's six
+    items and the keyboard layout.
 11. Removal of the interim paths: owner source windows (status.mm hostedInput,
     entry->host), DesktopCopies (space-windows.hpp), layer-context publication
     (remoteSurface::context) and MAK4RemoteSurfaceView slot geometry for the tray.
 
 ## VERIFICATION
+
+Failure recovery, close handling, method-wrapper ownership and receive-port
+lifetime are specified in [runtime failures](RUNTIME_FAILURES.md).
 
 - Idle: quiet measurement as in the reasons above; WindowServer, the panel and
   every owner at or below Apple's bar; kawase-status blur renders 0 per second.

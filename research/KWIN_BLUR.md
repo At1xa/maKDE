@@ -21,8 +21,10 @@ uses `blurStrength`, `saturation` and `noiseStrength`; panel startup passes
 these settings to the runtime.
 
 The hook replaces admitted Gaussian backdrop chains, including system materials
-that reach those callers. Their colour filters are skipped because KWin's final
-pass supplies saturation and noise. Ordinary content blurs retain QuartzCore's
+that reach those callers. Later colour filters are skipped only after KWin's
+replacement succeeds, since its final pass supplies saturation and noise.
+Refused replacements and chains with colour filters before the Gaussian keep
+the native chain. Ordinary content blurs retain QuartzCore's
 pipeline. Mission Control's overview blur takes a separate, unidentified path
 and remains native.
 

@@ -13,6 +13,7 @@ void mak4_status_registration_unhook(void);
 int mak4_status_registration_retire(NSStatusItem *item);
 /* Register it again, as AppKit had it. */
 void mak4_status_registration_restore(NSStatusItem *item);
+void mak4_status_registration_closed(NSWindow *window, NSStatusItem *item);
 #ifdef __cplusplus
 }
 #endif

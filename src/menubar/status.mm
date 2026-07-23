@@ -401,7 +401,7 @@ NSView *rasterRoot(NSView *view,NSRect *slot){
     return entry?entry->root:nil;
 }
 void rasterMark(NSView *root){
-    if(MAK4_STATUS_ENTRY *entry=rasterOwner(root);entry && !entry->dirty){entry->dirty=YES;++rasterMarks;scheduleLayout();}
+    if(MAK4_STATUS_ENTRY *entry=rasterOwner(root)){entry->dirty=YES;++rasterMarks;scheduleLayout();}
 }
 const struct StatusViewCalls rasterCalls={rasterRoot,rasterMark};
 // A view naming a system applet (mak4TrayApplet) is drawn by the panel when the host says
@@ -416,6 +416,8 @@ NSString *viewString(NSView *root,const char *name){
 void setPanelDrawn(MAK4_STATUS_ENTRY *entry,BOOL drawn){
     if(entry->panelDrawn==drawn)return;
     entry->panelDrawn=drawn;
+    // The last published frame is kept only to compare the next one against.
+    if(drawn && entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}
     SEL selector=sel_registerName("mak4PanelDraws:");
     if([entry->root respondsToSelector:selector])((void(*)(id,SEL,BOOL))objc_msgSend)(entry->root,selector,drawn);
     if(!drawn){entry->dirty=YES;scheduleLayout();}
@@ -1031,6 +1033,13 @@ void watch(MAK4_STATUS_ENTRY *entry,NSString *name,id object,void (^callback)(vo
     }];
     [entry->observers addObject:token];++observing;
 }
+void watchClose(MAK4_STATUS_ENTRY *entry,NSWindow *window){
+    __weak MAK4_STATUS_ENTRY *weak=entry;
+    watch(entry,NSWindowWillCloseNotification,window,^{if(MAK4_STATUS_ENTRY *strong=weak){
+        mak4_status_registration_closed(window,strong->item);
+        unhost(strong);[window orderOut:nil];
+    }});
+}
 // A plain button, drawn by the panel with no window. The root is its wrapper, the view AppKit
 // sizes to the item's length (verified own-process, AppKit 14.5); detached, it keeps following
 // length and content changes. Its weak 22 pt height gets a required twin, so layout cannot
@@ -1064,8 +1073,7 @@ void hostButton(MAK4_STATUS_ENTRY *entry,NSWindow *window,NSStatusItem *item,NSB
     [entries addObject:entry];
     entry->retired=mak4_status_registration_retire(item);
     watch(entry,NSViewFrameDidChangeNotification,root,^{if(!laying)scheduleLayout();});
-    __weak MAK4_STATUS_ENTRY *weak=entry;
-    watch(entry,NSWindowWillCloseNotification,window,^{if(weak)unhost(weak);});
+    watchClose(entry,window);
     for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
         watch(entry,name,window,^{scheduleLayout();});
 }
@@ -1130,8 +1138,7 @@ void host(NSWindow *window){
         // Drawn by the panel, the item leaves WindowServer's system status bar.
         entry->retired=mak4_status_registration_retire(item);
         watch(entry,NSViewFrameDidChangeNotification,root,^{if(!laying)scheduleLayout();});
-        __weak MAK4_STATUS_ENTRY *weak=entry;
-        watch(entry,NSWindowWillCloseNotification,window,^{if(weak)unhost(weak);});
+        watchClose(entry,window);
         for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
             watch(entry,name,window,^{scheduleLayout();});
         return;
@@ -1181,13 +1188,7 @@ void host(NSWindow *window){
     // AppKit also moves the native window when item.visible changes, so that arrives here too.
     for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
         watch(entry,name,window,^{scheduleLayout();});
-    __weak MAK4_STATUS_ENTRY *weak=entry;
-    watch(entry,NSWindowWillCloseNotification,window,^{if(MAK4_STATUS_ENTRY *strong=weak){
-        NSHashTable *closed=objc_getAssociatedObject(window,closedKey());
-        if(!closed){closed=[NSHashTable weakObjectsHashTable];objc_setAssociatedObject(window,closedKey(),closed,OBJC_ASSOCIATION_RETAIN_NONATOMIC);}
-        if(strong->item)[closed addObject:strong->item];
-        unhost(strong);[window orderOut:nil];
-    }});
+    watchClose(entry,window);
 }
 // Windows host() turned down this installation, so occlusion events do not retry them; weak.
 NSHashTable<NSWindow *> *rejected;
@@ -1381,12 +1382,9 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             else if(!NSEqualRects(entry->root.frame,frame)){entry->root.frame=frame;entry->dirty=YES;}
             if(entry->pixelScale!=scale){entry->pixelScale=scale;entry->dirty=YES;}
             if(entry->dirty && entry->pixelBound && !entry->panelDrawn){
-                entry->root.wantsLayer=YES;
-                if(entry->root.wantsUpdateLayer)[entry->root updateLayer];
                 IOSurfaceRef surface=nullptr;
                 mak4_status_views_rendering(1);
-                @try{surface=entry->button?mak4_status_render_cell(entry->button,NSWidth(frame),NSHeight(frame),scale,entry->highlighted):
-                    mak4_status_render(entry->root,scale);}
+                @try{surface=mak4_status_render_prepared(entry->root,entry->button?:entry->root,NSWidth(frame),NSHeight(frame),scale,entry->highlighted);}
                 @finally{mak4_status_views_rendering(0);}
                 ++pixelRenders;++entry->renders;
                 if(surface){

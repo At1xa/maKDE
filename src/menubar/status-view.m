@@ -5,6 +5,21 @@
 #include "status-view.h"
 
 IOSurfaceRef
+mak4_status_render_prepared(NSView *root, NSView *view, CGFloat width, CGFloat height,
+    CGFloat scale, int highlight)
+{
+	@try {
+		root.wantsLayer = YES;
+		if (root.wantsUpdateLayer)
+			[root updateLayer];
+		return mak4_status_render_cell(view, width, height, scale, highlight);
+	} @catch (NSException *exception) {
+		(void)exception;
+		return NULL;
+	}
+}
+
+IOSurfaceRef
 mak4_status_render(NSView *view, CGFloat scale)
 {
 	return mak4_status_render_cell(view, view.bounds.size.width,
@@ -52,7 +67,8 @@ mak4_status_render_cell(NSView *view, CGFloat width, CGFloat height,
 	} @catch (NSException *exception) {
 		mak4_status_pixels_unlock(surface, context);
 		CFRelease(surface);
-		@throw exception;
+		(void)exception;
+		return NULL;
 	}
 	if (highlight) {
 		CGContextFlush(context);

@@ -20,6 +20,17 @@ static AXError fixtureAttribute(AXUIElementRef element,CFStringRef attribute,CFT
 }
 int main(){@autoreleasepool{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    double width=0;
+    NSArray *ordered=mak4_tray_layout(@[
+        @{@"pid":@10,@"width":@20,@"surfaces":@[@{@"window":@1,@"x":@-20,@"width":@20,@"height":@48}]},
+        @{@"pid":@20,@"width":@60,@"surfaces":@[
+            @{@"window":@2,@"x":@-30,@"width":@30,@"height":@48,@"applet":@"wifi"},
+            @{@"window":@3,@"x":@-60,@"width":@30,@"height":@48,@"applet":@"controlcenter",@"port":@"fixture"}]}],&width);
+    check::that(width==80 && [ordered[2][@"x"] doubleValue]==-30 &&
+        [ordered[0][@"x"] doubleValue]==-50 && [ordered[1][@"x"] doubleValue]==-80,
+        "Control Centre follows every owner's tray items immediately before the clock");
+    check::that([ordered[2][@"pid"] intValue]==20 && [ordered[2][@"window"] intValue]==3 &&
+        [ordered[2][@"port"] isEqual:@"fixture"],"Reordered slots retain their owner and input destination");
     fixtureItems=@[@{@"title":@"Apple",@"enabled":@YES},@{@"title":@"File",@"enabled":@YES},@{@"title":@"Edit",@"enabled":@NO}];
     MAK4AXMenuView *view=[[MAK4AXMenuView alloc] initWithFrame:NSMakeRect(0,0,800,48)];
     view.font=[NSFont menuBarFontOfSize:14];view.contentLeft=10;
@@ -76,6 +87,22 @@ int main(){@autoreleasepool{
         while([host statusTotal]>0 && deadline.timeIntervalSinceNow>0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
         check::that([host statusTotal]==0 && ![[host valueForKey:@"_statusExitSources"] count],"Kernel process-exit notification removes phantom tray widths and releases its watcher");
+    }
+    setenv("MAK4_PANEL_CHANNEL",[[NSString stringWithFormat:@"cancel-%d",getpid()] UTF8String],1);
+    for(BOOL stop : {NO,YES}){
+        @autoreleasepool{
+            MAK4PanelHost *receiver=[[MAK4PanelHost alloc] initWithRoot:NSFileManager.defaultManager.currentDirectoryPath configuration:@{}];
+            [receiver startTrayPixels];
+            mach_port_t receive=[[receiver valueForKey:@"_trayPixelPort"] unsignedIntValue];
+            if(stop)[receiver stop];
+            receiver=nil;
+            mach_port_type_t type=0;
+            check::that(mach_port_type(mach_task_self(),receive,&type)==KERN_SUCCESS && (type&MACH_PORT_TYPE_RECEIVE),"Cancel leaves the receive right alive until dispatch unregisters it");
+            NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
+            while(mach_port_type(mach_task_self(),receive,&type)==KERN_SUCCESS && deadline.timeIntervalSinceNow>0)
+                [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+            check::that(mach_port_type(mach_task_self(),receive,&type)!=KERN_SUCCESS,"Cancel handler closes the status-pixel port after stop or deallocation");
+        }
     }
     return check::finish("Fallback menu model");
 }}

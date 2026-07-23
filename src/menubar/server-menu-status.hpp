@@ -106,14 +106,14 @@ inline void continuation(){
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),const float background[3]){
  auto dark=(bool (*)(simd_float4))serverHeight::resolve(colorIsDark);
  appearance=dark(simd_make_float4(background[0],background[1],background[2],1))?1:0;
- if(installed())return;
- serverHeight::resolve(rebuild);
+ auto entry=uint64_t(ptrauth_strip((void *)&mak4_menu_status_entry,ptrauth_key_function_pointer));
+ if(installed() && !memcmp(at(rebuild.address)+2,&entry,sizeof entry))return;
+ if(!installed())serverHeight::resolve(rebuild);
  front=(uint32_t (*)(void *,bool))serverHeight::resolve(frontConnection);
  info=(void *(*)(uint32_t,void *))serverHeight::resolve(appBarInfo);
  update=(void (*)(uint32_t,void *,void *,double))serverHeight::resolve(updateStatus);
  assign=(void (*)(void *))serverHeight::resolve(assignSpaces);
  continuation();updates=0;
- auto entry=uint64_t(ptrauth_strip((void *)&mak4_menu_status_entry,ptrauth_key_function_pointer));
  uint32_t words[4]={jump[0],jump[1],uint32_t(entry),uint32_t(entry>>32)};
  patch(at(rebuild.address),words,4);
 }

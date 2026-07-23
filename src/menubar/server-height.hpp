@@ -140,19 +140,19 @@ inline void publish(){
 // (ids is declared before publish(), which posts to each of them.)
 // Applies target to every active display; returns whether any value changed.
 inline bool apply(){
- bool changed=false;std::map<CGDirectDisplayID,Override> next;
+ bool changed=false;size_t admitted=0;
  for(auto id:ids){
   Display display(id);auto height=display.height();if(!height)continue;
+  ++admitted;
   int current=*height;
   auto found=displays.find(id);
   Override entry=found!=displays.end()&&found->second.applied==current?found->second:Override{current,0};
   if(entry.original<20||entry.original>64)throw std::runtime_error("Unexpected native menu-bar height "+std::to_string(entry.original));
   entry.applied=std::max(target,entry.original); // a notch bar is never made shorter
+  displays[id]=entry;
   if(current!=entry.applied){*height=entry.applied;changed=true;}
-  next[id]=entry;
  }
- displays=std::move(next);
- if(displays.empty())throw std::runtime_error("No admitted WS::Displays::SLCADisplay for the given display IDs; nothing written");
+ if(!admitted)throw std::runtime_error("No admitted WS::Displays::SLCADisplay for the given display IDs; nothing written");
  return changed;
 }
 inline void set(int height,std::vector<CGDirectDisplayID> displayIds,std::ostream &out){
@@ -167,6 +167,7 @@ inline void set(int height,std::vector<CGDirectDisplayID> displayIds,std::ostrea
 }
 inline void restore(std::ostream &out){
  target=0;bool changed=false;
+ ids.clear();for(const auto &[id,entry]:displays)ids.push_back(id);
  for(auto &[id,entry]:displays){
   Display display(id);auto height=display.height();
   if(height&&*height==entry.applied&&entry.applied!=entry.original){*height=entry.original;changed=true;}

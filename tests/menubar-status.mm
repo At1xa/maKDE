@@ -69,14 +69,15 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @property(weak) CustomStatusView *previous;
 @property BOOL trackRelease, releaseInside, currentEventMatches;
 @property BOOL ownedTray;
-@property BOOL windowlessTray,alternate;
+@property BOOL windowlessTray,alternate,failUpdate,failDraw;
 @end
 @implementation CustomStatusView
 - (BOOL)mak4OwnTrayView{return self.ownedTray;}
 - (BOOL)mak4WindowlessTrayView{return self.windowlessTray;}
 - (BOOL)wantsUpdateLayer{return self.windowlessTray;}
-- (void)updateLayer{if(self.windowlessTray)self.layer.backgroundColor=(self.alternate?NSColor.blueColor:NSColor.redColor).CGColor;}
+- (void)updateLayer{if(self.failUpdate)[NSException raise:@"FixtureRenderFailure" format:@"updateLayer"];if(self.windowlessTray)self.layer.backgroundColor=(self.alternate?NSColor.blueColor:NSColor.redColor).CGColor;}
 - (void)drawRect:(NSRect)dirty{(void)dirty;if(!self.windowlessTray && self.ownedTray==NO && self.alternate){[NSColor.blueColor setFill];NSRectFill(self.bounds);}}
+- (void)displayRectIgnoringOpacity:(NSRect)rect inContext:(NSGraphicsContext *)context{if(self.failDraw)[NSException raise:@"FixtureRenderFailure" format:@"displayRect"];[super displayRectIgnoringOpacity:rect inContext:context];}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
 - (void)mouseDown:(NSEvent *)event{
     ++self.clicks;
@@ -282,6 +283,16 @@ int main(int argc,char **argv){@autoreleasepool{
             const unsigned char *bytes=(const unsigned char *)IOSurfaceGetBaseAddress(surface);
             require(bytes[0]==255 && bytes[2]==0 && bytes[3]==255,"changed surface does not contain blue pixels");
             IOSurfaceUnlock(surface,kIOSurfaceLockReadOnly,nullptr);CFRelease(surface);surface=nullptr;
+            unsigned failed=counter(call,"pixelFailures");
+            view.failUpdate=YES;view.alternate=NO;[view setNeedsDisplay:YES];settle();
+            require(counter(call,"pixelFailures")>failed,"throwing updateLayer did not reach the failure path");
+            view.failUpdate=NO;[view setNeedsDisplay:YES];
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            require(surface,"content change after render failure did not recover");
+            CFRelease(surface);surface=nullptr;
+            view.alternate=YES;[view setNeedsDisplay:YES];
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            CFRelease(surface);surface=nullptr;
             mach_port_limits_t limits={1};
             require(mach_port_set_attributes(mach_task_self(),receiver,MACH_PORT_LIMITS_INFO,(mach_port_info_t)&limits,MACH_PORT_LIMITS_INFO_COUNT)==KERN_SUCCESS,"cannot limit fixture queue");
             view.alternate=NO;[view setNeedsDisplay:YES];settle();
@@ -329,6 +340,13 @@ int main(int argc,char **argv){@autoreleasepool{
             bool blue=painted[0]==255 && painted[2]==0 && painted[3]==255;
             IOSurfaceUnlock(surface,kIOSurfaceLockReadOnly,nullptr);CFRelease(surface);surface=nullptr;
             require(blue,"custom drawRect: repaint did not reach the panel");
+            failed=counter(call,"pixelFailures");
+            view.failDraw=YES;view.alternate=NO;[view setNeedsDisplay:YES];settle();
+            require(counter(call,"pixelFailures")>failed,"throwing render did not reach the failure path");
+            view.failDraw=NO;[view setNeedsDisplay:YES];
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            require(surface,"content change after drawing exception did not recover");
+            CFRelease(surface);surface=nullptr;
             view.alternate=NO;
             unsigned clicked=view.clicks;
             NSString *customPress=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
@@ -342,6 +360,10 @@ int main(int argc,char **argv){@autoreleasepool{
             require(bubble.parentWindow && bubble.parentWindow.windowNumber<=0,"popover anchor has a WindowServer window");
             [view.popover close];
             [view removeObserver:sink forKeyPath:@"alternate"];
+            [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:native];
+            require(!native.visible && view.superview==parent,"raster close did not restore and order out its source");
+            [native orderFrontRegardless];settle();
+            require(view.superview==parent,"retained closed raster was readopted");
             call("restore","");
             require(view.window==native && view.superview==parent && fixed.active,"custom view restoration differs");
             // A plain button is drawn by the panel too: no window, its width from the item's
@@ -436,6 +458,12 @@ int main(int argc,char **argv){@autoreleasepool{
             call("restore","");
             require(wrapper.superview==wrapperParent && button.window==plainNative && object_getClass(button)==buttonClass,"plain button restoration differs");
             require(wrapper.appearance==nil && plainRegistered(),"restored plain button kept panel state");
+            require(strncmp(call("set",directory.UTF8String),"ERROR",5),"plain close fixture set failed");
+            [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:plainNative];
+            require(!plainNative.visible && wrapper.superview==wrapperParent,"plain close did not restore and order out its source");
+            [plainNative orderFrontRegardless];settle();
+            require(wrapper.superview==wrapperParent,"retained closed plain item was readopted");
+            call("restore","");
             [NSStatusBar.systemStatusBar removeStatusItem:plain];
         }@finally{
             [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];

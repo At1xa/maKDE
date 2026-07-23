@@ -93,9 +93,10 @@ mak4_status_registration_hook(void)
 void
 mak4_status_registration_unhook(void)
 {
-	if (method && method_getImplementation(method) == (IMP)setinstalled)
+	if (method && method_getImplementation(method) == (IMP)setinstalled) {
 		method_setImplementation(method, original);
-	method = NULL;
+		method = NULL;
+	}
 }
 
 static void
@@ -110,6 +111,21 @@ install(NSStatusItem *item, BOOL value)
 		if ((cgs = object_getIvar(replicant, cgsivar)))
 			((void (*)(id, SEL, BOOL))original)(cgs,
 			    @selector(setInstalled:), value);
+}
+
+void
+mak4_status_registration_closed(NSWindow *window, NSStatusItem *item)
+{
+	const void *key = sel_registerName("mak4MenubarStatusClosedItems");
+	NSHashTable *closed = objc_getAssociatedObject(window, key);
+
+	if (!closed) {
+		closed = [NSHashTable weakObjectsHashTable];
+		objc_setAssociatedObject(window, key, closed,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+	if (item)
+		[closed addObject:item];
 }
 
 int

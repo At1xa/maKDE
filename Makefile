@@ -132,13 +132,27 @@ build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconca
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hpp src/menubar/server-height.hpp
+SERVER_BLUR := build/server-kawase.o build/filter-chain.o
+
+build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/filter-chain-test: tests/filter-chain.c build/filter-chain.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/filter-chain.o -o $@
+
+.PHONY: test-filter-chain
+test-filter-chain: build/filter-chain-test
+	./build/filter-chain-test
+test: test-filter-chain
+
+build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/filter-chain.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp build/server-kawase.o src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/server-kawase.o $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CXX) $(DYLIB) $< $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
@@ -422,7 +436,35 @@ test: test-preview-capture
 TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
-PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o
+PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-order.o build/tray-layout.o
+
+build/tray-order.o: src/panel/tray-order.c src/panel/tray-order.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/tray-layout.o: src/panel/tray-layout.m src/panel/tray-layout.h src/panel/tray-order.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/tray-order-test: tests/tray-order.c build/tray-order.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-order.o -o $@
+
+.PHONY: test-tray-order
+test-tray-order: build/tray-order-test
+	./build/tray-order-test
+test: test-tray-order
+
+build/status-record.o: src/panel/status-record.c src/panel/status-record.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/status-record-test: tests/status-record.c build/status-record.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-record.o -o $@
+
+.PHONY: test-status-record
+test-status-record: build/status-record-test
+	./build/status-record-test
+test: test-status-record
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/native-status-items.hpp src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
@@ -515,6 +557,14 @@ build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-
 build/status-registration.o: src/menubar/status-registration.m src/menubar/status-registration.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/status-registration-test: tests/status-registration.m build/status-registration.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-registration.o -framework AppKit -o $@
+
+.PHONY: test-status-registration
+test-status-registration: build/status-registration-test
+	./build/status-registration-test
+test: test-status-registration
 
 build/status-views.o: src/menubar/status-views.m src/menubar/status-views.h
 	@mkdir -p build
@@ -685,9 +735,9 @@ probe-kawase-metal:
 
 # The WindowServer Kawase hook (server-kawase.mm) in an own-process CARenderer, against KWin.
 .PHONY: probe-kawase-hook
-probe-kawase-hook: build/server-kawase.o
+probe-kawase-hook: $(SERVER_BLUR)
 	@mkdir -p research/local/kawase-hook
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iresearch/tools research/tools/kawase-hook-probe.mm build/server-kawase.o -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o research/local/kawase-hook/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iresearch/tools research/tools/kawase-hook-probe.mm $(SERVER_BLUR) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o research/local/kawase-hook/probe
 	research/local/kawase-hook/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
@@ -792,9 +842,9 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 
-build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/server-kawase.o src/dock/frame.hpp src/iconcache.hpp
+build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp $(SERVER_BLUR) src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/server-kawase.o $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(SERVER_BLUR) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
