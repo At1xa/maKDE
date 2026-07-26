@@ -133,6 +133,9 @@ without waiting for a reply. The windowless status-item plan that replaces the
 tray sources is in [status items](STATUS_ITEMS.md).
 The host's control endpoint receives context registrations directly (message 4)
 and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
+`fade-sources.m` adds hosted tray windows after validating their declared PID
+against WindowServer. Membership queries run only on source changes or a later
+metadata retry; Dock animation frames use the cached registry without IPC.
 Window levels do not determine panel ownership or fade eligibility.
 Native ownership is documented separately in
 [MENU_BAR_RETIREMENT.md](MENU_BAR_RETIREMENT.md) and [NATIVE_BAR_SPACES.md](NATIVE_BAR_SPACES.md).

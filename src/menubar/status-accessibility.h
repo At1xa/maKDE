@@ -1,0 +1,15 @@
+#ifndef MAK4_STATUS_ACCESSIBILITY_H
+#define MAK4_STATUS_ACCESSIBILITY_H
+
+/* Requires AppKit/AppKit.h. Main thread only. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+NSDictionary *mak4_status_accessibility(NSView *view, int menu);
+int mak4_status_accessibility_press(NSView *view);
+int mak4_status_accessibility_activate(NSView *view, int menu,
+    BOOL (^present)(void));
+#ifdef __cplusplus
+}
+#endif
+#endif

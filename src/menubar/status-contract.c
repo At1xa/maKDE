@@ -1,5 +1,8 @@
 #include <dlfcn.h>
+#include <float.h>
+#include <math.h>
 #include <mach-o/loader.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
 #include <stddef.h>
@@ -67,4 +70,31 @@ mak4_status_contract(void)
 			return 0;
 	}
 	return 1;
+}
+
+/*
+ * -[NSStatusItem _preferredPosition] (AppKit 0x18457137c): the autosaved
+ * distance from the bar's trailing edge, FLT_MAX without one, as
+ * _wakeStatusItem registers it. HUGE_VAL without a position or contract.
+ */
+double
+mak4_status_preferred_position(void *item)
+{
+	static int admitted = -1;
+	SEL selector;
+	Method method;
+	float position;
+
+	selector = sel_registerName("_preferredPosition");
+	if (admitted < 0) {
+		method = class_getInstanceMethod(objc_getClass("NSStatusItem"),
+		    selector);
+		admitted = method &&
+		    !strcmp(method_getTypeEncoding(method), "f16@0:8") &&
+		    mak4_status_contract();
+	}
+	if (!admitted || !item)
+		return HUGE_VAL;
+	position = ((float (*)(void *, SEL))objc_msgSend)(item, selector);
+	return isfinite(position) && position < FLT_MAX ? position : HUGE_VAL;
 }

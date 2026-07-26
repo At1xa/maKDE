@@ -53,7 +53,11 @@ Contracts and implementation boundaries:
    Control Center modules, registration, accessibility and ordering, Global Menu
    model windows, system icons from state, removal of interim paths. Preserve
    item APIs, settings, custom views, actions, drag/hold semantics, accessibility
-   and owner restart behaviour.
+   and owner restart behaviour. Converted slots expose accessibility labels and
+   presses; remaining Stage 8 work includes drag reordering with saved positions,
+   drag removal, rich custom accessibility, keyboard traversal and VoiceOver
+   acceptance. Verify panel applet top/bottom margins against plasma-desktop
+   6.8.2; the supplied 6.8.2 tree contains no plasma-desktop containment source.
 3. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
 4. [x] Isolate native styling/suppression commands from the replacement path.

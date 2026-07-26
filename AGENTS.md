@@ -3,7 +3,6 @@
 Keep development and validation independent of GitHub. Do not add or run GitHub
 Actions workflows. Use local build and test commands; preserve compatibility
 with a future self-hosted Git remote. Use the user's confirmed commit identity.
-Do not add AI co-author trailers to commits.
 Agent runners and repository snapshot managers are outside this project's scope.
 
 Always use the installed `suckless` and `antislop` skills when working on this

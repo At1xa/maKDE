@@ -2,12 +2,13 @@
 #include "../menubar/remote-surface.hpp"
 #include "tray-applets.h"
 #include "tray-expander.h"
+#include "tray-accessibility.h"
 
 // A panel slot for an owner's item. A source window draws itself at the slot and
 // takes its own clicks, so the view only holds the slot's geometry. A raster item
 // has no window: the view shows its pixels and sends the slot's input to the owner,
 // which delivers it to the item's own view (status.mm remote-input).
-@interface MAK4RemoteSurfaceView : NSView
+@interface MAK4RemoteSurfaceView : MAK4TrayAccessibleView
 @property(nonatomic) pid_t owner;
 @property(nonatomic) NSInteger sourceWindow;
 @property(nonatomic,copy) NSString *port;
@@ -66,6 +67,9 @@
 - (void)setRaster:(BOOL)raster {
  if(_raster==raster)return;
  _raster=raster;[self updateTrackingAreas];
+ __weak MAK4RemoteSurfaceView *weak=self;
+ if(raster)self.trayPress=^BOOL{MAK4RemoteSurfaceView *view=weak;return view && remoteSurface::command(view.port,"remote-ax",[@(view.sourceWindow) stringValue]);};
+ else self.trayPress=nil;
 }
 - (NSView *)hitTest:(NSPoint)point {return self.raster && NSPointInRect(point,self.frame)?self:nil;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}

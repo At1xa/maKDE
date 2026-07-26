@@ -1,10 +1,12 @@
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/menubar/status-contract.h"
 #include "../src/menubar/status-lifecycle.h"
 
 @interface NSStatusItem (LifecycleFixture)
@@ -64,6 +66,7 @@ main(void)
 		NSSet *windows;
 		NSMenu *menu;
 		NSDictionary *record;
+		NSString *key;
 		Method method;
 		Ivar window, cgs;
 		uint64_t identity;
@@ -111,6 +114,16 @@ main(void)
 		CHECK(!item.visible);
 		item.visible = YES;
 		CHECK(item.visible && changes > 0);
+		/* The saved position, read through the admitted contract. */
+		key = [@"NSStatusItem Preferred Position "
+		    stringByAppendingString:item.autosaveName];
+		[NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+		CHECK(isinf(mak4_status_preferred_position((__bridge void *)item)));
+		[NSUserDefaults.standardUserDefaults setFloat:123 forKey:key];
+		CHECK(mak4_status_preferred_position((__bridge void *)item) == 123);
+		[NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+		CHECK(isinf(mak4_status_preferred_position((__bridge void *)item)));
+		CHECK(isinf(mak4_status_preferred_position(NULL)));
 		menu = [NSMenu new];
 		[menu addItemWithTitle:@"Fixture"
 		                action:nil

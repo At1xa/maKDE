@@ -99,8 +99,10 @@ on the session (`+0x19c`, Space 0) or managed menu Space (`+0x98`).
 Menubar output and registered system-status windows.
 
 The replacement's Dock runtime intercepts the Dock's set/clear import slots
-and adds the same alpha to exact host window/Space pairs in the same
-transaction. Host endpoint message 3 publishes those pairs. Window levels
+and adds the same alpha to exact panel and hosted tray window/Space pairs in
+the same transaction. Host endpoint message 3 publishes those pairs;
+fade-sources.m validates hosted source IDs against their publishing PIDs.
+Unchanged declarations reuse the accepted set. Window levels
 are not an ownership test. The animation hooks perform no IPC, window
 discovery or event-loop pumping while the native transaction is open.
 

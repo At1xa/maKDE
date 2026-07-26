@@ -439,6 +439,21 @@ int main(int argc,char **argv){@autoreleasepool{
             CFRelease(frame);
             auto plainRegistered=[&]{return [[object_getIvar(plain,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
             require(!plainRegistered(),"a windowless plain button is still registered with WindowServer");
+            NSString *accessibleIdentity=@(plainNative.windowNumber).stringValue;
+            unsigned accessibleActions=actions;
+            button.enabled=NO;
+            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6) && actions==accessibleActions,"disabled accessibility action ran");
+            button.enabled=YES;
+            const char *axReply=call("remote-ax",accessibleIdentity.UTF8String);
+            if(strncmp(axReply,"PASS:",5))fprintf(stderr,"accessibility reply: %s",axReply);
+            require(!strncmp(axReply,"PASS:",5),"accessibility press was refused after enabling");
+            pumpUntil(^{return actions==accessibleActions+1;});
+            require(!strncmp(call("remote-ax","0 invalid"),"ERROR:",6) && actions==accessibleActions+1,"malformed accessibility identity acted");
+            plain.visible=NO;settle();
+            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"hidden item accepted accessibility action");
+            plain.visible=YES;settle();
+            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"PASS:",5),"accessibility press was refused after showing");
+            pumpUntil(^{return actions==accessibleActions+2;});
             // A press lights the cell (Icon.active) and the release sends the action once.
             unsigned acted=actions;
             NSString *down=[NSString stringWithFormat:@"%ld 1 10 24 1 0",(long)plainNative.windowNumber];
@@ -501,10 +516,12 @@ int main(int argc,char **argv){@autoreleasepool{
             objc_setAssociatedObject(button,sel_registerName("mak4TrayApplet"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             call("restore","");
             require(wrapper.superview==wrapperParent && button.window==plainNative && object_getClass(button)==buttonClass,"plain button restoration differs");
+            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"retired runtime accepted a stale accessibility request");
             require(wrapper.appearance==nil && plainRegistered(),"restored plain button kept panel state");
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"plain close fixture set failed");
             [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:plainNative];
             require(!plainNative.visible && wrapper.superview==wrapperParent,"plain close did not restore and order out its source");
+            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"removed item accepted a stale accessibility request");
             [plainNative orderFrontRegardless];settle();
             require(wrapper.superview==wrapperParent,"retained closed plain item was readopted");
             call("restore","");

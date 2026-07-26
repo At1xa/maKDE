@@ -20,6 +20,9 @@
 #include "status-views.h"
 #include "status-registration.h"
 #include "status-lifecycle.h"
+#include "status-contract.h"
+#include "status-order.h"
+#include "status-accessibility.h"
 #include "popup-anchor.hpp"
 #include "native-events.hpp"
 #include "../panel/icon-highlight.hpp"
@@ -1396,8 +1399,12 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     NSMutableArray *surfaces=[NSMutableArray new];
     // A windowless button's width is its wrapper's, which AppKit's constraints resolve on request.
     for(MAK4_STATUS_ENTRY *entry:shown)if(entry->raster && entry->button)[entry->root layoutSubtreeIfNeeded];
-    // Apple's right-to-left order: the native windows keep their (off-screen) slots.
-    std::stable_sort(shown.begin(),shown.end(),[](MAK4_STATUS_ENTRY *a,MAK4_STATUS_ENTRY *b){return NSMaxX(a->original.frame)>NSMaxX(b->original.frame);});
+    // Apple's order from the clock (status-order.c): retired native windows have no position.
+    std::vector<Mak4StatusOrder> order(shown.size());
+    for(size_t i=0;i<shown.size();++i)
+        order[i]={mak4_status_preferred_position((__bridge void *)shown[i]->item),itemIdentity(shown[i]),i,(__bridge void *)shown[i]};
+    mak4_status_order(order.data(),order.size());
+    for(size_t i=0;i<shown.size();++i)shown[i]=(__bridge MAK4_STATUS_ENTRY *)order[i].value;
     bool ownGrid=!shown.empty();
     for(MAK4_STATUS_ENTRY *entry:shown)ownGrid &= flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false);
     auto grid=kdeTray::grid((int)std::lround(panelHeight),(int)shown.size());
@@ -1474,6 +1481,9 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             if(entry->panelDrawn)entry->dirty=NO;
             NSMutableDictionary *surface=[@{@"window":@(itemIdentity(entry)),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
                 @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(ownTray(entry)?22:size.width)} mutableCopy];
+            [surface addEntriesFromDictionary:mak4_status_accessibility(entry->button?:entry->root,entry->item.menu!=nil)];
+            double position=mak4_status_preferred_position((__bridge void *)entry->item);
+            if(std::isfinite(position))surface[@"position"]=@(position);
             if(NSString *applet=viewString(entry->button?:entry->root,"mak4TrayApplet")){
                 surface[@"applet"]=applet;
                 if(NSString *icon=viewString(entry->button?:entry->root,"mak4TrayAppletIcon"))surface[@"icon"]=icon;
@@ -1502,8 +1512,13 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
         // length, not the status window's padded content view.
         NSView *content=own?ownView:ownView?:entry->button.superview!=entry->root?entry->button.superview:entry->button;
         CGFloat length=own?22:content?NSWidth(content.frame):size.width;
-        if(context)[surfaces addObject:@{@"window":@(entry->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
-            @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(length)}];
+        if(context){
+            NSMutableDictionary *surface=[@{@"window":@(entry->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
+                @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(length),@"sequence":@(itemIdentity(entry))} mutableCopy];
+            double position=mak4_status_preferred_position((__bridge void *)entry->item);
+            if(std::isfinite(position))surface[@"position"]=@(position);
+            [surfaces addObject:surface];
+        }
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":surfaces});
     if(![publishedSurfaces isEqual:message]){
@@ -1834,6 +1849,16 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
     std::string *response=&threadReply;
     auto action=^{
         if(!strcmp(command,"remote-status-layout")){applyPanelLayout(@(directory));*response="PASS: panel layout applied.\n";return;}
+        if(!strcmp(command,"remote-ax")){
+            *response="ERROR: no accessible status item.\n";
+            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in [entries copy])if(entry->raster && entry->item.visible && slotShown(entry) && [@(itemIdentity(entry)).stringValue isEqual:@(directory)]){
+                NSView *view=entry->button?:entry->root;
+                *response="ERROR: accessibility action unavailable.\n";
+                if(mak4_status_accessibility_activate(view,entry->item.menu!=nil,^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
+                return;
+            }
+            return;
+        }
         // "WINDOW TYPE X Y TIMESTAMP DELTA" from the host's raster slot (remote-view.hpp).
         if(!strcmp(command,"remote-input")){
             NSArray<NSString *> *parts=[@(directory) componentsSeparatedByString:@" "];

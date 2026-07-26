@@ -35,6 +35,14 @@ int main(){@autoreleasepool{
         [ordered[2][@"port"] isEqual:@"fixture"],"Reordered slots retain their owner and input destination");
     ordered=mak4_tray_layout(@[@{@"pid":@20,@"surfaces":@[@{@"window":@4,@"width":@38,@"height":@48}]}],48,&width);
     check::that(width==42 && [ordered[0][@"width"] doubleValue]==38,"An owner without content lengths keeps its reported width when wider than a cell");
+    // Apple's order across owners: saved positions from the clock, then unsaved items oldest window first.
+    ordered=mak4_tray_layout(@[
+        @{@"pid":@10,@"surfaces":@[@{@"window":@50,@"length":@22},@{@"window":@7,@"length":@22,@"position":@300},@{@"window":@60,@"sequence":@5,@"length":@22}]},
+        @{@"pid":@20,@"surfaces":@[@{@"window":@8,@"length":@22,@"position":@451},@{@"window":@9,@"length":@22,@"position":@158},
+            @{@"window":@40,@"length":@22}]}],48,&width);
+    NSArray *windows=[ordered valueForKey:@"window"];
+    check::that([windows isEqual:@[@9,@7,@8,@60,@40,@50]] && [ordered[0][@"x"] doubleValue]==-32 && [ordered[5][@"x"] doubleValue]==-182,
+        "Items of every owner follow Apple's saved positions, then unsaved items oldest first, a hosted one by its own identity");
     ordered=mak4_tray_layout(@[],48,&width);
     check::that(ordered.count==0 && width==0,"An empty tray takes no width");
     fixtureItems=@[@{@"title":@"Apple",@"enabled":@YES},@{@"title":@"File",@"enabled":@YES},@{@"title":@"Edit",@"enabled":@NO}];

@@ -5,6 +5,7 @@
 #include "ready.h"
 #include "status-record.h"
 #include "tray-layout.h"
+#include "fade-sources.h"
 #include <atomic>
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
@@ -267,6 +268,7 @@ static NSString *drawnApplet(NSDictionary *item){
  std::map<pid_t,double> _statusWidths;
  std::map<pid_t,bool> _statusTrayGrid;
  NSArray *_trayLayout;
+ MAK4FadeSources *_fadeSources;
  double _trayWidth;
  int _trayThickness;
  std::map<pid_t,std::string> _statusSent;
@@ -300,6 +302,7 @@ static NSString *drawnApplet(NSDictionary *item){
   }
   _configuration=config;_model=[MAK4DockItems new];_windows=[NSMutableArray new];_coordinatesStatus=YES;
   _traySurfaces=[NSMutableDictionary new];
+  _fadeSources=[MAK4FadeSources new];
   _trayPixels=[NSMutableDictionary new];
   _statusExitSources=[NSMutableDictionary new];
   _sourceLayouts=[NSMutableDictionary new];
@@ -312,18 +315,22 @@ static NSString *drawnApplet(NSDictionary *item){
 - (BOOL)overviewActive{return _overview.active();}
 - (NSString *)fadeWindows {
  NSMutableString *result=[NSMutableString new];
+ uint64_t current=0;
  for(NSPanel *window in _windows){
   auto target=menuSpaces::target(window);
+  if(!_spaceTargets.empty() && target.display==_spaceTargets.front().display && menuSpaces::current(target,_spaceTopology))current=target.parent;
   [result appendFormat:@"%u %llu\n",(uint32_t)window.windowNumber,(unsigned long long)target.parent];
  }
+ if(_running)[result appendString:[_fadeSources windowsOnSpace:current]];
  return result;
 }
 - (void)publishFadeWindows {
  if(!self.ownsSessionEndpoint)return;
+ _fadeSources.publicationPending=YES;
  CFMessagePortRef registry=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.fade"));
  if(!registry)return;
  NSData *data=[[self fadeWindows] dataUsingEncoding:NSUTF8StringEncoding];
- CFMessagePortSendRequest(registry,0,(__bridge CFDataRef)data,.01,0,nullptr,nullptr);
+ if(CFMessagePortSendRequest(registry,0,(__bridge CFDataRef)data,.01,0,nullptr,nullptr)==kCFMessagePortSuccess)_fadeSources.publicationPending=NO;
  CFRelease(registry);
 }
 - (NSString *)status {
@@ -724,6 +731,7 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t pid=[data[@"pid"] intValue];if(pid<=0)return;
  if([kind isEqual:@"tray"]){if(self.coordinatesStatus){
   _traySurfaces[@(pid)]=data[@"surfaces"];
+  if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
   _trayLayout=nil;
   // A publishing owner is listening: its next layout is sent again, however the last one went.
   for(NSDictionary *item in data[@"surfaces"])if([item isKindOfClass:NSDictionary.class] && [item[@"port"] isKindOfClass:NSString.class])[_sourceLayouts removeObjectForKey:item[@"port"]];
@@ -772,6 +780,8 @@ static NSString *drawnApplet(NSDictionary *item){
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.pixelsScale=[item[@"scale"] doubleValue];
    remote.raster=[item[@"raster"] boolValue];
+   remote.accessibilityLabel=[item[@"axLabel"] isKindOfClass:NSString.class]?item[@"axLabel"]:nil;
+   remote.accessibilityEnabled=[item[@"axEnabled"] isKindOfClass:NSNumber.class] && [item[@"axEnabled"] boolValue];
    NSString *applet=drawnApplet(item);
    remote.applet=applet;
    remote.appletIcon=applet && [item[@"icon"] isKindOfClass:NSString.class]?item[@"icon"]:nil;
@@ -883,6 +893,7 @@ static NSString *drawnApplet(NSDictionary *item){
   if(known!=_statusOrder.end())_statusOrder.erase(known);
   _statusWidths.erase(pid);_statusTrayGrid.erase(pid);_statusSent.erase(pid);
   [_traySurfaces removeObjectForKey:@(pid)];[_trayPixels removeObjectForKey:@(pid)];
+  if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
   NSDictionary *watch=_statusExitSources[@(pid)];if(watch)dispatch_source_cancel(watch[@"source"]);
   [_statusExitSources removeObjectForKey:@(pid)];
  }
@@ -1086,6 +1097,7 @@ static void appletsChanged(void *context){
   // supply fractional reveal updates. Native window events cover other owners.
   // Owners observe the Space change themselves and republish what changed.
   owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_ownerReveals.clear();owner->_coverageDirty=YES;owner->_appearanceSwitch=YES;[owner measure];
+  [owner publishFadeWindows];
   [owner scheduleFrameRefresh];
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];
@@ -1152,6 +1164,7 @@ static void appletsChanged(void *context){
  if(_statusObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_statusObserver];_statusObserver=nil;
  if(_trayObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayObserver];_trayObserver=nil;
  [_traySurfaces removeAllObjects];
+ [_fadeSources updateSurfaces:_traySurfaces];
  _trayLayout=nil;
  if(_remoteMenuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_remoteMenuObserver];_remoteMenuObserver=nil;
  [_menuSurfaces removeAllObjects];

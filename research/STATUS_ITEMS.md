@@ -34,8 +34,8 @@ actions; nothing of theirs is on screen, hidden, transparent or parked off scree
 
 ### Reimplementation status
 
-Stages 1 to 4, 6 and 10 are complete. Stages 5 and 7 are in progress. Stages 8,
-9 and 11 have not started ([stages](#stages)).
+Stages 1 to 4, 6 and 10 are complete. Stages 5, 7 and 8 are in progress.
+Stages 9 and 11 have not started ([stages](#stages)).
 
 Working now, with the panel on:
 
@@ -51,8 +51,8 @@ Working now, with the panel on:
   keyboard icon is on. Apple's clock item stays inert; the panel draws its own
   clock.
 
-Still native: every converted item's NSStatusBarWindow (zero size, composited
-nowhere), SwiftUI status views, accessibility, ordering and drag removal, and
+Still native: every pre-existing converted item's NSStatusBarWindow (zero size,
+composited nowhere), SwiftUI status views, drag removal, and
 the Global Menu's model windows. The hosted source-window path remains for
 items the windowless paths do not cover.
 
@@ -60,8 +60,8 @@ Status-item code by language:
 
 | Language | Files |
 |---|---|
-| C | status-pixels.c (surfaces, Mach transport, Icon.active), status-contract.c (native admission), popup-place.c (popup placement), tray-grid.c (tray cells), tray-applets.c, tray-art.c, tray-battery.c, tray-keyboard.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
-| Objective-C | status-view.m (rendering), status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), status-lifecycle.m (new item creation and restoration), icon-owner.m (weak item lookup), tray-expander.m (expander animation) |
+| C | status-pixels.c (surfaces, Mach transport, Icon.active), status-contract.c (native admission, saved positions), status-order.c (Apple's item order), popup-place.c (popup placement), tray-grid.c (tray cells), tray-applets.c, tray-art.c, tray-battery.c, tray-keyboard.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
+| Objective-C | status-view.m (rendering), status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), status-lifecycle.m (new item creation and restoration), status-accessibility.m (owner labels and actions), tray-accessibility.m (panel accessibility slots), icon-owner.m (weak item lookup), tray-expander.m (expander animation) |
 | Objective-C++ | status.mm (owner runtime), panel-host.mm and remote-view.hpp (panel side) |
 | C++ | icons.cpp (Oxygen views; Wi-Fi, Bluetooth and expander state), tray-geometry.hpp, remote-surface.hpp |
 
@@ -220,6 +220,7 @@ _wakeStatusItem; every reader above answers from the windowless host and slot.
 | -[NSStatusItem _uninstall] | 0x1845712f8 | d503237f a9be4ff4 a9017bfd 910043fd | v16@0:8 |
 | -[NSStatusItem _startStatusItemDrag:] | 0x184571918 | d503237f a9be4ff4 a9017bfd 910043fd | v20@0:8B16 |
 | -[NSStatusItem _autosavePosition] | 0x1845715c0 | d503237f 6dbd23e9 a9014ff4 a9027bfd | v16@0:8 |
+| -[NSStatusItem _preferredPosition] | 0x18457137c | d503237f a9be4ff4 a9017bfd 910043fd | f16@0:8 |
 | -[NSStatusBar removeStatusItem:] | 0x183f9c2d0 | 1440f04c (tail branch) | v24@0:8@16 |
 | -[NSStatusItem _updateReplicants] | 0x183f9d028 | d503237f d10443ff a90d5ff8 a90e57f6 | v16@0:8 |
 | -[NSStatusItem _removeAllReplicants] | 0x184572908 | d503237f d10483ff a90d6ffc a90e5ff8 | v16@0:8 |
@@ -642,6 +643,56 @@ and restoration of the same native button.
 weak owner lifetime and observer retirement. Icon shutdown restores the clock's
 original requested length before clearing its weak owner reference.
 
+### Ordering
+
+Tray items keep Apple's order, whose input is AppKit's saved position:
+`-[NSStatusItem _preferredPosition]` (`f16@0:8`) reads the item's
+`NSStatusItem Preferred Position NAME` default, the distance from the bar's
+trailing edge, or answers FLT_MAX without one; `_wakeStatusItem` registers it
+with WindowServer. Retired native windows all stand at the display edge, so
+their frames carry no order. `mak4_status_preferred_position`
+(status-contract.c) calls the method on the admitted AppKit build only.
+
+Owners order their items and report each saved position as `position` and
+the item's identity as `sequence` (a hosted item's `window` is its later
+host); the host orders every owner's items together before the tray grid
+(status-order.c): saved positions from the clock, then items without one by
+identity, oldest first, as WindowServer adds each new item at the far end.
+Native window numbers grow over time; items created windowless after the
+runtime started have larger identities. `make test-status-order` checks the
+order, `make test-status-lifecycle` the contract read with and without a
+saved position. Live: Control Centre's six items follow their saved
+positions, then Caffeine and ProtonVPN in creation order.
+
+### Accessibility
+
+Converted tray slots expose an accessibility button in the panel, named from
+the owner's accessibility label, button title, tooltip or process name.
+`status-accessibility.m` publishes the label and action availability with the
+item's surface metadata. Disabled controls and custom views with neither a
+menu nor an accessibility press implementation report an unavailable action.
+Label and action exceptions are contained in the owner; later updates can
+recover. No polling or additional rendering is scheduled for accessibility.
+
+`tray-accessibility.m` exposes only attached, visible, nonempty, labelled slots
+on the active Space.
+A press sends `remote-ax` with the opaque item identity to the runtime port
+published with that slot. The owner checks that it is still running in panel
+mode and that the matching item is rasterized, visible and placed. It opens
+the item's menu through the existing slot-based presenter, or invokes the
+custom view's accessibility press. A plain button sends its target/action
+directly: AppKit's NSStatusBarButton accessibility press refuses a windowless
+button. Neither path synthesizes a pointer gesture. Panel delivery is
+asynchronous: success means the control-port send succeeded, not that an
+owner action completed. Removed or replaced runtimes refuse stale requests.
+
+`make test-tray-accessibility` checks hidden, detached and disabled slots,
+unavailable delivery followed by recovery, and owner exceptions followed by
+recovery. `make test-status-drawing` checks a real converted status button's
+action, disabled rejection, malformed identity rejection, and hide/show
+recovery. Rich custom accessibility descendants, explicit keyboard traversal,
+and VoiceOver acceptance remain. Hosted sources retain their native path.
+
 ### System icons from state
 
 A converted view that answers `mak4TrayApplet` (`@16@0:8`) with an applet name
@@ -748,6 +799,10 @@ keeps the current path; no stage adds a hidden or duplicate component.
    announce themselves to the host instead of WindowServer's 0x335 notification.
    `panel off` re-creates the native items exactly (order, visibility, autosave).
 8. Accessibility, drag removal, ordering and visibility from the panel.
+   Ordering from saved positions is in place ([ordering](#ordering)); drag
+   reordering, which saves new positions, is not. Converted slots expose
+   labelled accessibility buttons and forward presses ([accessibility](#accessibility));
+   rich custom accessibility and explicit keyboard traversal remain.
 9. Global Menu model windows replaced by the same slot answer; accessibility of
    the panel-drawn titles.
 10. Complete: system icons from state in the panel, in C: Control Center's six

@@ -156,6 +156,19 @@ build/menubar.dylib: src/menubar/runtime.cpp $(SERVER_BLUR) src/menubar/server-k
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o
+STATUS_MODELS := build/status-lifecycle.o build/status-contract.o build/status-order.o build/status-accessibility.o
+
+build/status-order.o: src/menubar/status-order.c src/menubar/status-order.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/status-order-test: tests/status-order.c build/status-order.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-order.o -o $@
+
+.PHONY: test-status-order
+test-status-order: build/status-order-test
+	./build/status-order-test
+test: test-status-order
 
 build/status-contract.o: src/menubar/status-contract.c src/menubar/status-contract.h
 	@mkdir -p build
@@ -165,8 +178,8 @@ build/icon-owner.o: src/menubar/icon-owner.m src/menubar/icon-owner.h src/menuba
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/icon-owner-test: tests/icon-owner.m $(ICON_OWNER) build/status-lifecycle.o
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< $(ICON_OWNER) build/status-lifecycle.o -framework AppKit -o $@
+build/icon-owner-test: tests/icon-owner.m build/icon-owner.o $(STATUS_MODELS)
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/icon-owner.o $(STATUS_MODELS) -framework AppKit -o $@
 
 .PHONY: test-icon-owner
 test-icon-owner: build/icon-owner-test
@@ -455,13 +468,41 @@ test: test-preview-capture
 TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
-PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-grid.o build/tray-layout.o
+PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o
+
+build/fade-sources.o: src/panel/fade-sources.m src/panel/fade-sources.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/fade-sources-test: tests/fade-sources.m build/fade-sources.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/fade-sources.o -framework Foundation -framework CoreGraphics -o $@
+
+.PHONY: test-fade-sources
+test-fade-sources: build/fade-sources-test
+	./build/fade-sources-test
+test: test-fade-sources
+
+build/status-accessibility.o: src/menubar/status-accessibility.m src/menubar/status-accessibility.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/tray-accessibility.o: src/panel/tray-accessibility.m src/panel/tray-accessibility.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/tray-accessibility-test: tests/tray-accessibility.m build/status-accessibility.o build/tray-accessibility.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-accessibility.o build/tray-accessibility.o -framework AppKit -o $@
+
+.PHONY: test-tray-accessibility
+test-tray-accessibility: build/tray-accessibility-test
+	./build/tray-accessibility-test
+test: test-tray-accessibility
 
 build/tray-grid.o: src/panel/tray-grid.c src/panel/tray-grid.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/tray-layout.o: src/panel/tray-layout.m src/panel/tray-layout.h src/panel/tray-grid.h
+build/tray-layout.o: src/panel/tray-layout.m src/panel/tray-layout.h src/panel/tray-grid.h src/menubar/status-order.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
@@ -487,7 +528,7 @@ test: test-status-record
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/native-status-items.hpp src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
-build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp $(PANEL_TRAY)
+build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/panel/fade-sources.h src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp $(PANEL_TRAY)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore $(PANEL_TRAY) $(TRAY_APPLET_LIBS) -o $@
 .PHONY: test-remote-surface
 test-remote-surface: build/remote-surface-test
@@ -519,7 +560,7 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 
 build/menubar-status.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o build/status-lifecycle.o build/status-contract.o build/popup-place.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o -framework IOSurface -lbsm -o $@
 
 build/menubar-status: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
 	@mkdir -p build
@@ -571,14 +612,14 @@ build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
-build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o build/status-lifecycle.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h
+build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o build/status-lifecycle.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-order.h src/menubar/status-accessibility.h
 
 build/status-lifecycle.o: src/menubar/status-lifecycle.m src/menubar/status-lifecycle.h src/menubar/status-contract.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/status-lifecycle-test: tests/status-lifecycle.m build/status-lifecycle.o build/status-contract.o
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-lifecycle.o build/status-contract.o -framework AppKit -o $@
+build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS)
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< $(STATUS_MODELS) -framework AppKit -o $@
 
 .PHONY: test-status-lifecycle
 test-status-lifecycle: build/status-lifecycle-test
@@ -593,7 +634,7 @@ test-status-created: build/status-created-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=lifecycle-created ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib"
 test: test-status-created
 
-build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: build/status-contract.o
+build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: $(STATUS_MODELS)
 
 build/status-registration.o: src/menubar/status-registration.m src/menubar/status-registration.h
 	@mkdir -p build
@@ -854,12 +895,12 @@ test: test-status-drawing
 
 build/menubar-status-test.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o build/status-lifecycle.o build/status-contract.o build/popup-place.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o -framework IOSurface -lbsm -o $@
 
 # A second build with its own class names, as after an update while one is still loaded.
 build/menubar-status-second.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusSecond_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o build/status-lifecycle.o build/status-contract.o build/popup-place.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusSecond_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-view.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o -framework IOSurface -lbsm -o $@
 
 
 

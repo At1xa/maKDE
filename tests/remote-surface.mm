@@ -2,6 +2,7 @@
 #include "../src/panel/remote-view.hpp"
 #include "../src/dock/menubar-fade.hpp"
 #include "../src/menubar/control-port.hpp"
+#include "../src/panel/fade-sources.h"
 static NSWindow *sourceWindow;
 static NSWindow *ordinaryWindow;
 static unsigned forwardedSets,forwardedClears;
@@ -76,6 +77,10 @@ int main(int argc,char **argv){@autoreleasepool{
         host.contentView=view;[host orderFrontRegardless];pump(.15);
         check::that(view.layer.sublayers.count==0,"the panel slot holds no copy of the source; the source draws itself");
         NSString *fadeName=[NSString stringWithFormat:@"org.mak4.panel.fade-fixture.%d",view.owner];
+        MAK4FadeSources *sources=[MAK4FadeSources new];
+        [sources updateSurfaces:@{@(view.owner):@[description]}];
+        check::that([[sources windowsOnSpace:1] isEqual:[NSString stringWithFormat:@"%u 1\n",(uint32_t)view.sourceWindow]],
+                    "the host admits a live source from its declared owner, excluding unrelated windows");
         menubarFade::collect((__bridge CFStringRef)fadeName);
         check::that(menubarFade::windows.size()==1 && menubarFade::windows.front().id==(uint32_t)view.sourceWindow,
                     "fade discovery uses exact declared IDs and ignores unrelated windows at panel level");
