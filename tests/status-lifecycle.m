@@ -1,0 +1,160 @@
+#import <AppKit/AppKit.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "../src/menubar/status-lifecycle.h"
+
+@interface NSStatusItem (LifecycleFixture)
+- (instancetype)_initWithStatusBar:(NSStatusBar *)bar
+                            length:(double)length
+                          priority:(NSInteger)priority
+                 systemInsertOrder:(NSInteger)order;
+@end
+
+@interface LifecycleSubclass : NSStatusItem
+@end
+@implementation LifecycleSubclass
+@end
+
+#define CHECK(x) check(!!(x), __LINE__, #x)
+
+static void
+check(int value, int line, const char *expression)
+{
+	if (value)
+		return;
+	fprintf(stderr, "%s:%d: %s\n", __FILE__, line, expression);
+	exit(1);
+}
+
+static unsigned changes;
+static IMP allocation;
+static int failallocation;
+static id allocate(id self, SEL selector, NSZone *zone)
+    __attribute__((ns_returns_retained));
+
+static void
+changed(void)
+{
+	++changes;
+}
+
+static id
+allocate(id self, SEL selector, NSZone *zone)
+{
+	typedef id (*Alloc)(id, SEL, NSZone *)
+	    __attribute__((ns_returns_retained));
+
+	if (failallocation)
+		return nil;
+	return ((Alloc)allocation)(self, selector, zone);
+}
+
+int
+main(void)
+{
+	@autoreleasepool {
+		NSStatusItem *existing, *item, *custom, *next;
+		NSStatusBarButton *button;
+		NSView *view;
+		NSWindow *original;
+		NSSet *windows;
+		NSMenu *menu;
+		NSDictionary *record;
+		Method method;
+		Ivar window, cgs;
+		uint64_t identity;
+
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:
+		           NSApplicationActivationPolicyProhibited];
+		window =
+		    class_getInstanceVariable(NSStatusItem.class, "_fWindow");
+		cgs =
+		    class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
+		existing =
+		    [NSStatusBar.systemStatusBar statusItemWithLength:30];
+		original = object_getIvar(existing, window);
+		CHECK(original);
+		CHECK(mak4_status_lifecycle_hook(changed, 1));
+		@autoreleasepool {
+			NSStatusItem *subclass = [[LifecycleSubclass alloc]
+			    _initWithStatusBar:NSStatusBar.systemStatusBar
+			                length:22
+			              priority:1000
+			     systemInsertOrder:0];
+			CHECK(object_getIvar(subclass, window));
+			CHECK(!mak4_status_lifecycle_state(subclass));
+			[NSStatusBar.systemStatusBar removeStatusItem:subclass];
+		}
+		windows = [NSSet setWithArray:NSApp.windows];
+		item = [NSStatusBar.systemStatusBar statusItemWithLength:48];
+		CHECK(item && !object_getIvar(item, window) &&
+		      !object_getIvar(item, cgs));
+		button = item.button;
+		button.title = @"Windowless";
+		record = mak4_status_lifecycle_state(item);
+		CHECK(record && [record[@"root"] frame].size.width == 48);
+		identity = [record[@"identity"] unsignedLongLongValue];
+		CHECK(identity > UINT32_MAX && !button.window);
+		CHECK(item.button == button);
+		CHECK(object_getIvar(existing, window) == original);
+		item.length = 90;
+		CHECK([record[@"root"] frame].size.width == 90);
+		item.length = NSVariableStatusItemLength;
+		button.title = @"Longer variable status item";
+		CHECK([record[@"root"] frame].size.width > 90);
+		item.visible = NO;
+		CHECK(!item.visible);
+		item.visible = YES;
+		CHECK(item.visible && changes > 0);
+		menu = [NSMenu new];
+		[menu addItemWithTitle:@"Fixture"
+		                action:nil
+		         keyEquivalent:@""];
+		item.menu = menu;
+		custom = [NSStatusBar.systemStatusBar statusItemWithLength:24];
+		view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 24, 22)];
+		((void (*)(id, SEL, id))objc_msgSend)(
+		    custom, sel_registerName("setView:"), view);
+		CHECK(mak4_status_lifecycle_state(custom)[@"root"] == view);
+		CHECK(!custom.button && !view.window);
+		[NSStatusBar.systemStatusBar removeStatusItem:custom];
+		CHECK(mak4_status_lifecycle_items().count == 1);
+		CHECK([[NSSet setWithArray:NSApp.windows] isEqual:windows]);
+		method =
+		    class_getClassMethod(objc_getClass("NSStatusBarWindow"),
+		                         @selector(allocWithZone:));
+		allocation = method_setImplementation(method, (IMP)allocate);
+		failallocation = 1;
+		CHECK(!mak4_status_lifecycle_unhook());
+		CHECK(mak4_status_lifecycle_state(item) == record);
+		CHECK(!object_getIvar(item, window) && item.button == button);
+		failallocation = 0;
+		CHECK(mak4_status_lifecycle_unhook());
+		CHECK(object_getIvar(item, window) && button.window &&
+		      item.button == button);
+		CHECK(object_getIvar(item, cgs) && item.menu == menu &&
+		      item.visible);
+		CHECK(!object_getIvar(custom, window));
+		CHECK(mak4_status_lifecycle_hook(changed, 1));
+		CHECK(method_getImplementation(method) == (IMP)allocate);
+		next = [NSStatusBar.systemStatusBar statusItemWithLength:22];
+		CHECK(!object_getIvar(next, window));
+		CHECK([mak4_status_lifecycle_state(next)[@"identity"]
+		          unsignedLongLongValue] > identity);
+		[NSStatusBar.systemStatusBar removeStatusItem:next];
+		CHECK(mak4_status_lifecycle_unhook());
+		method_setImplementation(method, allocation);
+		CHECK(mak4_status_lifecycle_unhook());
+		[NSStatusBar.systemStatusBar removeStatusItem:item];
+		[NSStatusBar.systemStatusBar removeStatusItem:existing];
+		puts(
+		    "PASS: windowless creation, content/length/visibility, "
+		    "removal, failed restoration recovery and chained rehook");
+	}
+	return 0;
+}

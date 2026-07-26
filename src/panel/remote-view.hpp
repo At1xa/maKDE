@@ -36,7 +36,8 @@
  _pixels=pixels;[self forgetCell];
  if(pixels)self.wantsLayer=YES;
  self.layer.contents=pixels;
- self.layer.contentsGravity=kCAGravityResize;
+ // Owners render the whole cell; one rendered before its cell arrived stays unscaled.
+ self.layer.contentsGravity=kCAGravityCenter;
  self.layer.contentsScale=self.pixelsScale>0?self.pixelsScale:1;
 }
 - (void)setApplet:(NSString *)applet {

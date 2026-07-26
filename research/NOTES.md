@@ -98,6 +98,21 @@ unrecorded copies. `src/proc.lua` holds the shared libproc and posix_spawn helpe
 
 ## Panel
 
+`src/menubar/status-lifecycle.m` owns creation and restoration of main-thread
+base status items made after the integrated runtime starts. It admits AppKit's
+UUID, getter instructions, ivar layouts and hook encodings before interception. Those items
+have no native window or WindowServer registration; opaque identities address
+their published pixels and input slots. Existing items still use the conversion
+path in `status.mm`. Allocation failure during restoration retains windowless
+state and supports retry. Coverage is specified in
+[status lifecycle](STATUS_ITEMS.md#registration).
+
+`status-contract.c` checks the native build and layout for status consumers.
+`icon-owner.m` finds logical items in AppKit's admitted inventory and keeps weak
+owner references, so the icon runtime does not retain native status windows.
+Local lifecycle notifications cover windowless creation and replacement;
+native window notifications remain for uncovered owners.
+
 src/panel/panel-host.mm coordinates per-Space output windows, task allocation,
 app-menu and status-owner layout, docking and fullscreen reveal. Configuration
 lives in config/panel.json. surface-config.hpp and panel-geometry.hpp translate

@@ -5,7 +5,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-NSArray *mak4_tray_layout(NSArray *groups, double *width);
+/*
+ * Every owner's surfaces, in order, with the cell Plasma's system tray gives
+ * each one at thickness; width receives the tray's width.
+ */
+NSArray *mak4_tray_layout(NSArray *groups, int thickness, double *width);
 #ifdef __cplusplus
 }
 #endif

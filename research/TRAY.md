@@ -31,15 +31,36 @@ left alone.
 
 ## KDE geometry
 
-Source: Plasma systemtray package/contents/ui/main.qml tasksGrid, items/AbstractItem.qml
-and items/StatusNotifierItem.qml. Default scaleIconsToFit=false, iconSpacing=2,
-Kirigami smallSpacing=4 and smallMedium icon=22.
+Source: Plasma 6.8.2 applets/systemtray/qml/main.qml (tasksGrid, ExpanderArrow,
+Layout.minimumWidth) and main.xml, laid out by Qt 6.10 GridLayout
+(qtbase src/gui/util/qgridlayoutengine.cpp). Default scaleIconsToFit=false,
+iconSpacing=2, Kirigami smallSpacing=4 and smallMedium icon=22.
 
-Rows are bounded by item count and floor(thickness/(22+4)), with minimum one.
-Cell width is 22 below 22 pt thickness and 30 otherwise. Cell height is
-floor(thickness/rows). At 48 pt, six icons occupy six 30x48 cells; at 56 pt they
-occupy three columns of two 30x28 cells. src/menubar/tray-geometry.hpp owns this
-calculation. Complete cell bounds define both hover and clicks.
+One grid holds every owner's items; the Control Centre expander is not one of
+them. Rows are bounded by item count and floor(thickness/(22+4)), with minimum
+one. Cell width is 22 below 22 pt thickness and 22+4*iconSpacing = 30
+otherwise, whatever the item's own length; content wider than a cell, which
+Plasma's icon items never have, widens its column to that width. Cell height
+is floor(thickness/rows). Cells fill each column from the top; columns run
+from the clock. At 56 pt, six icons occupy three columns of two 30x28 cells.
+
+The expander (ExpanderArrow, implicitWidth = itemSize = 22) is a full-height
+column after the grid. The tray is smallSpacing wider than grid plus
+expander. Neither column fills, so Qt divides the 4 pt in proportion to their
+widths, rounds the column boundary with qround (floor(x+0.5)) and centres
+each item in its column, rounding its x the same way. Without an expander the
+grid is centred in the surplus.
+
+| Items at 48 pt | Tray | Grid x | Expander x |
+|---|---|---|---|
+| 1 + expander | 56 | 1 | 33 |
+| 2 + expander | 86 | 2 | 64 |
+| 7 + expander | 236 | 2 | 214 |
+| 3, no expander | 94 | 2 | none |
+
+src/panel/tray-grid.c owns this calculation (`make test-tray-grid`). The owner
+side's src/menubar/tray-geometry.hpp sizes owned views until the host's cells
+arrive. Complete cell bounds define both hover and clicks.
 
 ## Native activation
 

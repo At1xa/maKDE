@@ -268,6 +268,7 @@ static NSString *drawnApplet(NSDictionary *item){
  std::map<pid_t,bool> _statusTrayGrid;
  NSArray *_trayLayout;
  double _trayWidth;
+ int _trayThickness;
  std::map<pid_t,std::string> _statusSent;
  id _statusObserver;
  id _trayObserver;
@@ -694,11 +695,24 @@ static NSString *drawnApplet(NSDictionary *item){
  _frontsSent=message;
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.fronts" object:message userInfo:nil deliverImmediately:YES];
 }
+// Owners lay their items out at the current Space's thickness (postStatusLayout).
+- (int)trayThickness {
+ for(NSPanel *window in _windows){
+  auto target=menuSpaces::target(window);
+  if(menuSpaces::current(target,_spaceTopology))return menuSurface::surface(_configuration,target.screen,target.fullscreen).thickness;
+ }
+ return menuSurface::panelConfig(_configuration).thickness;
+}
 - (NSArray *)trayLayout {
+ int thickness=[self trayThickness];
+ if(thickness!=_trayThickness){_trayThickness=thickness;_trayLayout=nil;}
  if(!_trayLayout){
   NSMutableArray *groups=[NSMutableArray new];
-  for(pid_t pid:_statusOrder)[groups addObject:@{@"pid":@(pid),@"width":@(_statusWidths[pid]),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
-  _trayLayout=mak4_tray_layout(groups,&_trayWidth);
+  for(pid_t pid:_statusOrder){
+   auto grid=_statusTrayGrid.find(pid);
+   [groups addObject:@{@"pid":@(pid),@"grid":@(grid!=_statusTrayGrid.end() && grid->second),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
+  }
+  _trayLayout=mak4_tray_layout(groups,thickness,&_trayWidth);
  }
  return _trayLayout;
 }
@@ -711,6 +725,8 @@ static NSString *drawnApplet(NSDictionary *item){
  if([kind isEqual:@"tray"]){if(self.coordinatesStatus){
   _traySurfaces[@(pid)]=data[@"surfaces"];
   _trayLayout=nil;
+  // A publishing owner is listening: its next layout is sent again, however the last one went.
+  for(NSDictionary *item in data[@"surfaces"])if([item isKindOfClass:NSDictionary.class] && [item[@"port"] isKindOfClass:NSString.class])[_sourceLayouts removeObjectForKey:item[@"port"]];
   NSMutableSet *wanted=[NSMutableSet new];
   for(NSDictionary *item in data[@"surfaces"])if([item[@"raster"] boolValue])[wanted addObject:item[@"window"]];
   for(NSNumber *key in [_trayPixels[@(pid)].allKeys copy])if(![wanted containsObject:key])[_trayPixels[@(pid)] removeObjectForKey:key];
@@ -788,25 +804,36 @@ static NSString *drawnApplet(NSDictionary *item){
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
    NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES,@"scale":@(window.backingScaleFactor)} mutableCopy];
    if(remote.applet)placement[@"drawn"]=@YES;
+   if(remote.raster && [remote.identifier hasPrefix:@"tray/"])placement[@"cell"]=NSStringFromSize(remote.bounds.size);
    CGFloat edge=[self popupEdge:window];if(std::isfinite(edge))placement[@"popup"]=@(edge);
    placement[@"popupSpacing"]=@([self popupSpacing:window]);
    [layouts[remote.port] addObject:placement];
   }
  }
  // A raster item publishes once the host knows it, shown or not: its pixels
- // do not depend on the slot, and a hidden panel must not leave it blank.
- if(_running)for(NSNumber *pid in _traySurfaces)for(NSDictionary *item in _traySurfaces[pid]){
+ // depend only on its cell, and a hidden panel must not leave it blank.
+ // The layout passes before this keep the cached cells current.
+ if(_running)for(NSDictionary *item in _trayLayout?:[self trayLayout]){
   NSString *port=item[@"port"];
   if(![item[@"raster"] boolValue] || ![port isKindOfClass:NSString.class] || !layouts[port])continue;
   bool placed=false;
   for(NSDictionary *placement in layouts[port])if([placement[@"window"] isEqual:item[@"window"]]){placed=true;break;}
   if(!placed)[layouts[port] addObject:@{@"window":item[@"window"],@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,
    @"scale":@(_windows.count?_windows.firstObject.backingScaleFactor:NSScreen.mainScreen.backingScaleFactor),
-   @"drawn":@(drawnApplet(item)!=nil)}];
+   @"drawn":@(drawnApplet(item)!=nil),@"cell":NSStringFromSize(NSMakeSize([item[@"width"] doubleValue],[item[@"height"] doubleValue]))}];
  }
+ NSMutableSet *trayPorts=[NSMutableSet new];
+ for(NSNumber *pid in _traySurfaces)for(NSDictionary *item in _traySurfaces[pid])if([item[@"port"] isKindOfClass:NSString.class])[trayPorts addObject:item[@"port"]];
  for(NSString *port in layouts){
   NSString *encoded=remoteSurface::encode(layouts[port]);
-  if(![_sourceLayouts[port] isEqual:encoded] && remoteSurface::layout(port,layouts[port]))_sourceLayouts[port]=encoded;
+  if([_sourceLayouts[port] isEqual:encoded])continue;
+  if(remoteSurface::layout(port,layouts[port]))_sourceLayouts[port]=encoded;
+  // A sandboxed tray owner registers no control port; it hears its layout as a notification.
+  else if([trayPorts containsObject:port]){
+   [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.source-layout")
+    object:remoteSurface::encode(@{@"port":port,@"frames":layouts[port]}) userInfo:nil deliverImmediately:YES];
+   _sourceLayouts[port]=encoded;
+  }
  }
 }
 // Producer dimensions and lifecycle stay separate from pushed input frames.
@@ -817,11 +844,11 @@ static NSString *drawnApplet(NSDictionary *item){
  if(!window)return;
  MAK4PanelPreview *view=[self viewIn:window];
  auto target=menuSpaces::target(window);
- auto surface=menuSurface::surface(_configuration,target.screen,target.fullscreen);
+ int thickness=[self trayThickness];
  double bodyY=0,right=0;
  bool visible=window.visible && view.contentFits;
  for(pid_t pid:_statusOrder){
-  char message[160];snprintf(message,sizeof message,"%d %.2f %.2f %.2f %d %llu %d",pid,right,bodyY,(double)surface.thickness,visible?1:0,(unsigned long long)target.parent,_overview.active()?1:0);
+  char message[160];snprintf(message,sizeof message,"%d %.2f %.2f %.2f %d %llu %d",pid,right,bodyY,(double)thickness,visible?1:0,(unsigned long long)target.parent,_overview.active()?1:0);
   if(_statusSent[pid]==message)continue;_statusSent[pid]=message;
   // To the owner alone once its surfaces name its port; a broadcast reaches every owner.
   NSString *port=[_traySurfaces[@(pid)].firstObject[@"port"] isKindOfClass:NSString.class]?_traySurfaces[@(pid)].firstObject[@"port"]:nil;

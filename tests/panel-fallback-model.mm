@@ -22,15 +22,21 @@ int main(){@autoreleasepool{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     double width=0;
     NSArray *ordered=mak4_tray_layout(@[
-        @{@"pid":@10,@"width":@20,@"surfaces":@[@{@"window":@1,@"x":@-20,@"width":@20,@"height":@48}]},
-        @{@"pid":@20,@"width":@60,@"surfaces":@[
+        @{@"pid":@10,@"surfaces":@[@{@"window":@1,@"x":@-20,@"width":@20,@"height":@48,@"length":@20}]},
+        @{@"pid":@20,@"grid":@YES,@"surfaces":@[
             @{@"window":@2,@"x":@-30,@"width":@30,@"height":@48,@"applet":@"wifi"},
-            @{@"window":@3,@"x":@-60,@"width":@30,@"height":@48,@"applet":@"controlcenter",@"port":@"fixture"}]}],&width);
-    check::that(width==80 && [ordered[2][@"x"] doubleValue]==-30 &&
-        [ordered[0][@"x"] doubleValue]==-50 && [ordered[1][@"x"] doubleValue]==-80,
-        "Control Centre follows every owner's tray items immediately before the clock");
+            @{@"window":@3,@"x":@-60,@"width":@30,@"height":@48,@"applet":@"controlcenter",@"port":@"fixture"},
+            @"malformed"]}],48,&width);
+    check::that(ordered.count==3 && width==86 && [ordered[2][@"x"] doubleValue]==-22 && [ordered[2][@"width"] doubleValue]==22 &&
+        [ordered[0][@"x"] doubleValue]==-54 && [ordered[1][@"x"] doubleValue]==-84 &&
+        [ordered[0][@"width"] doubleValue]==30 && [ordered[1][@"width"] doubleValue]==30,
+        "Every owner's items take Plasma's tray cells; Control Centre's expander is nearest the clock");
     check::that([ordered[2][@"pid"] intValue]==20 && [ordered[2][@"window"] intValue]==3 &&
         [ordered[2][@"port"] isEqual:@"fixture"],"Reordered slots retain their owner and input destination");
+    ordered=mak4_tray_layout(@[@{@"pid":@20,@"surfaces":@[@{@"window":@4,@"width":@38,@"height":@48}]}],48,&width);
+    check::that(width==42 && [ordered[0][@"width"] doubleValue]==38,"An owner without content lengths keeps its reported width when wider than a cell");
+    ordered=mak4_tray_layout(@[],48,&width);
+    check::that(ordered.count==0 && width==0,"An empty tray takes no width");
     fixtureItems=@[@{@"title":@"Apple",@"enabled":@YES},@{@"title":@"File",@"enabled":@YES},@{@"title":@"Edit",@"enabled":@NO}];
     MAK4AXMenuView *view=[[MAK4AXMenuView alloc] initWithFrame:NSMakeRect(0,0,800,48)];
     view.font=[NSFont menuBarFontOfSize:14];view.contentLeft=10;

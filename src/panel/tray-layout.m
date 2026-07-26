@@ -1,49 +1,65 @@
 #import <Foundation/Foundation.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 
+#include "tray-grid.h"
 #include "tray-layout.h"
-#include "tray-order.h"
+
+#define ICON 22
+
+/*
+ * The content width an owner reports. An owner that predates "length" and
+ * draws its own tray grid has icon items.
+ */
+static double
+contentlength(NSDictionary *item, NSDictionary *group)
+{
+	if ([item[@"length"] isKindOfClass:NSNumber.class])
+		return [item[@"length"] doubleValue];
+	if ([group[@"grid"] boolValue])
+		return ICON;
+	return [item[@"width"] doubleValue];
+}
 
 NSArray *
-mak4_tray_layout(NSArray *groups, double *width)
+mak4_tray_layout(NSArray *groups, int thickness, double *width)
 {
 	NSMutableArray *items = [NSMutableArray new];
 	NSMutableDictionary *entry;
-	struct Mak4TraySlot *slots;
-	double right = 0;
-	size_t i, count, tail = SIZE_MAX;
+	struct TrayGridItem *cells;
+	size_t i, count, expander = SIZE_MAX;
 
+	*width = 0;
 	for (NSDictionary *group in groups) {
 		for (NSDictionary *item in group[@"surfaces"]) {
+			if (![item isKindOfClass:NSDictionary.class])
+				continue;
 			entry = [item mutableCopy];
 			entry[@"pid"] = group[@"pid"];
-			entry[@"x"] = @(right + [item[@"x"] doubleValue]);
+			entry[@"length"] = @(contentlength(item, group));
 			[items addObject:entry];
 		}
-		right -= [group[@"width"] doubleValue];
 	}
-	*width = -right;
-	count = items.count;
-	if (!count)
+	if (!(count = items.count))
 		return items;
-	if (!(slots = calloc(count, sizeof(*slots))))
+	if (!(cells = calloc(count, sizeof(*cells))))
 		abort();
 	for (i = 0; i < count; ++i) {
 		entry = items[i];
-		slots[i] = (struct Mak4TraySlot){[entry[@"x"] doubleValue],
-		    [entry[@"y"] doubleValue], [entry[@"width"] doubleValue],
-		    [entry[@"height"] doubleValue]};
-		if (tail == SIZE_MAX && [entry[@"applet"] isEqual:@"controlcenter"])
-			tail = i;
+		cells[i].length = [entry[@"length"] doubleValue];
+		if (expander == SIZE_MAX &&
+		    [entry[@"applet"] isEqual:@"controlcenter"])
+			expander = i;
 	}
-	*width += mak4_tray_order(slots, count, tail);
+	*width = tray_grid(cells, count, expander, thickness);
 	for (i = 0; i < count; ++i) {
 		entry = items[i];
-		entry[@"x"] = @(slots[i].x);
-		entry[@"y"] = @(slots[i].y);
-		entry[@"height"] = @(slots[i].height);
+		entry[@"x"] = @(cells[i].x);
+		entry[@"y"] = @(cells[i].y);
+		entry[@"width"] = @(cells[i].width);
+		entry[@"height"] = @(cells[i].height);
 	}
-	free(slots);
+	free(cells);
 	return items;
 }

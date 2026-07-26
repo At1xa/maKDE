@@ -223,6 +223,18 @@ done:
 	return result;
 }
 
+int
+mak4_status_pixels_denied(const char *service)
+{
+	mach_port_t port = MACH_PORT_NULL;
+	kern_return_t result;
+
+	result = bootstrap_look_up(bootstrap_port, service, &port);
+	if (result == KERN_SUCCESS)
+		mach_port_deallocate(mach_task_self(), port);
+	return result == BOOTSTRAP_NOT_PRIVILEGED;
+}
+
 kern_return_t
 mak4_status_pixels_listen(const char *name, mach_port_t *port)
 {

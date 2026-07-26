@@ -16,8 +16,8 @@ Current functionality:
 
 - The host owns docking geometry, animation and each desktop's saved pose.
 - App menus reuse native models and actions with replacement labels and tracking.
-- Global Menu titles are drawn by the panel from owner data; tray items' own windows
-  sit at their slots.
+- Global Menu titles and converted tray items are drawn by the panel from owner
+  data; uncovered tray views retain their hosted path.
 - WindowServer publishes the configured panel height.
 - Fullscreen reveal and Mission Control fade follow native events.
 - Task highlights follow each Space's front-app record.
@@ -32,8 +32,8 @@ Current functionality:
 | AppKit publication/presentation | Native menu data, actions and reveal machinery are reused | Separate required data/actions from native bar publication and recreation |
 | WindowServer outputs | `outputs-retire` gates the native output creator; panel lifecycle retires/restores outputs | Make the status lifecycle independent of native outputs |
 | Height/work area | Server display metric and client visible-frame adapters publish panel height | Verify placement, drag limits, title-bar clearance and notifications after retirement |
-| Status registration/cloning | Original native registrations coexist with hosted content | Replace ordering, assignment, cloning, visibility, wake and recreation without losing settings or actions |
-| System menu owners | Control Center and input-source content are hosted | Retire native producers; inventory SystemUIServer, Spotlight and AirPlay ownership and preserve required services |
+| Status registration/cloning | Converted items are unregistered; covered base constructors create no native window or registration | Retire pre-existing model windows; cover subclass constructors and complete ordering, assignment, visibility and restoration without losing settings or actions |
+| System menu owners | Control Center and keyboard icons are drawn from state by the panel | Remove retained native model windows; inventory SystemUIServer, Spotlight and AirPlay ownership and preserve required services |
 | Fullscreen reveal | Native reveal drives host and companion placement | Cover fullscreen Spaces created after startup, display changes and split-screen tiles |
 | Mission Control | Dock alpha transactions fade the panel with native outputs retired | Replace the separate overview blur producer |
 

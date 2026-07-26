@@ -60,8 +60,8 @@ Status-item code by language:
 
 | Language | Files |
 |---|---|
-| C | status-pixels.c (surfaces, Mach transport, Icon.active), popup-place.c (popup placement), tray-applets.c, tray-art.c, tray-battery.c, tray-keyboard.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
-| Objective-C | status-view.m (rendering), status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), tray-expander.m (expander animation) |
+| C | status-pixels.c (surfaces, Mach transport, Icon.active), status-contract.c (native admission), popup-place.c (popup placement), tray-grid.c (tray cells), tray-applets.c, tray-art.c, tray-battery.c, tray-keyboard.c, tray-playing.c, tray-sound.c, battery-icon.c (system icons) |
+| Objective-C | status-view.m (rendering), status-views.m (AppKit answers for windowless views), status-registration.m (registration retirement), status-lifecycle.m (new item creation and restoration), icon-owner.m (weak item lookup), tray-expander.m (expander animation) |
 | Objective-C++ | status.mm (owner runtime), panel-host.mm and remote-view.hpp (panel side) |
 | C++ | icons.cpp (Oxygen views; Wi-Fi, Bluetooth and expander state), tray-geometry.hpp, remote-surface.hpp |
 
@@ -108,13 +108,29 @@ Owner side, in the status runtime injected into each owner (status.mm):
 
 Panel side (panel-host.mm):
 
-- One layer per item in the panel window, its contents the owner's IOSurface,
-  placed by the KDE tray geometry (tray-geometry.hpp).
-- The Control Centre expander occupies the rightmost tray slot, immediately
-  left of the clock, across all owners. `tray-order.c` moves its slot while
-  preserving the order of other items; a shared grid column keeps its remaining
-  cells and reserves a separate full-height expander slot. `tray-layout.m`
-  caches the arranged metadata until owner widths or item metadata change.
+- One layer per item in the panel window, its contents the owner's IOSurface.
+  The host lays every owner's items out as one Plasma system tray
+  (`tray-grid.c`, [KDE geometry](TRAY.md#kde-geometry)): a cell per item, the
+  Control Centre expander as the tray's own column immediately left of the
+  clock, and the tray's smallSpacing surplus. `tray-layout.m` caches the cells
+  until item metadata, owners or the panel thickness change.
+- Each raster placement carries its `cell`, also for a hidden slot. The owner
+  renders the whole cell with its view centred, as mak4_status_render_cell
+  draws it, and keeps the view's own width. Input and popover anchors are
+  offset to where the view is drawn; the root's own origin stays zero, since
+  AppKit draws nothing for a parentless view moved off it. An owner reports
+  each item's content width as `length` (22 for an owned Oxygen view).
+  Malformed cells are ignored; an owner keeps the last valid one. A host
+  without cells leaves owners at their own sizes, and the panel shows a
+  surface of another size centred, unscaled.
+- A sandboxed owner (App Sandbox, e.g. ProtonVPN) registers no control port,
+  and the sandbox refuses it the pixel service (`BOOTSTRAP_NOT_PRIVILEGED`,
+  `mak4_status_pixels_denied`). Its items keep the hosted path, and the status
+  report shows `restricted=1`. The host sends such an owner its slots as the
+  `org.mak4.panel.source-layout` distributed notification, naming the
+  owner's port. The source window then takes its cell, content centred, and
+  its own clicks. An owner that publishes surfaces again gets its layout sent
+  again, so one that was not yet listening is not left unplaced.
 - Presses, releases, hover and scrolling go to the owner with their timestamps
   and are judged as the owner's own events, as remote-open is for the Global Menu.
 - Accessibility is exposed by the panel and forwards actions to the owner.
@@ -582,15 +598,49 @@ hide/show and restoration; the status report counts `retired` items. Live, the
 seven converted items (six Control Center, Caffeine) are retired; `panel off`
 lays all native items out in Apple's bar in their order.
 
-The converted items' NSStatusBarWindows still exist. With native outputs retired
+For items created before the runtime starts, the converted items'
+NSStatusBarWindows still exist. With native outputs retired
 WindowServer gives a status window zero size at the display edge and reports it
 off screen from creation (own-process probe: x 1440, 0 by 0, onscreen 0), so it
 is composited nowhere; ordering it out changes nothing server-side. It remains
 AppKit's item object and the item identity of the panel protocol (its window
 number). Removing it means answering every AppKit reader of `_fWindow` (button
 creation, replicants, menus, drag, autosave) from the slot; owner discovery
-also reads layer-25 windows after WindowServer's 0x335 notification. Both remain
-for stage 7.
+also reads layer-25 windows after WindowServer's 0x335 notification. Migrating
+those existing items and initial owner discovery remain for stage 7.
+
+Main-thread base `NSStatusItem` instances created after the runtime starts use
+`status-lifecycle.m`. Subclass constructors retain their current path until
+their window-dependent initialization is covered by a fixture.
+On the admitted AppKit build it suppresses `NSStatusBarWindow` allocation only
+inside the status-item constructor and replaces wake, replication and metrics
+for those items. AppKit still owns the item, native button, menu, target/action
+and visibility preference. The item has neither `_fWindow` nor `_cgsItem`.
+Its identity is a monotonic 64-bit value outside the native window-ID range;
+the host's slot and pixel protocol treat it as opaque data. Creation, content,
+length, visibility and removal notify the panel directly, without a native
+registration event. Older items retain their current path. Icon ownership is a
+weak item reference in `icon-owner.m`, independent of the native window. Its
+admitted `_statusItems` inventory finds logical owners, including windowless
+items, and observes local item changes alongside the remaining native-window
+path. `status-contract.c` owns shared build and ivar admission checks.
+
+Restoration allocates the required native windows before moving any view. A
+failed allocation retains the windowless models and hooks for a later retry;
+partial attachment is rolled back. Restoring assigns AppKit's manually managed
+object ivars with `object_setIvarWithStrongDefault`, restores the original button
+or custom view, then wakes the native item. Later method wrappers keep their
+predecessor across unhook/rehook. Views requiring `NSHostingView` retain the
+hosted path until their windowless rendering and input contract is covered.
+
+`make test-status-lifecycle` checks native-window-free construction, stable
+button identity, content/length/visibility, removal, failed restoration and
+wrapper rehooking. `make test-status-created` loads the runtime before creating
+an item and checks pixel publication, panel input, absence of a source window
+and restoration of the same native button.
+`make test-icon-owner` checks native inventory admission, windowless lookup,
+weak owner lifetime and observer retirement. Icon shutdown restores the clock's
+original requested length before clearing its weak owner reference.
 
 ### System icons from state
 

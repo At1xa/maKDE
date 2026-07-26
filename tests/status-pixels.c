@@ -3,7 +3,10 @@
 #include <mach/mach.h>
 #include <math.h>
 #include <stdint.h>
+#include <sandbox.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../src/menubar/status-pixels.h"
@@ -14,6 +17,40 @@
         return 1; \
     } \
 } while (0)
+
+/*
+ * A refused lookup, an absent service and a running one: only the first marks
+ * the owner restricted. The child takes the sandbox profile of the stage 2
+ * probe, as a sandboxed status owner would.
+ */
+static int
+denial(void)
+{
+	char name[64];
+	mach_port_t service;
+	pid_t child;
+	int status;
+
+	snprintf(name, sizeof(name), "org.mak4.test.denied.%d",
+	    (int)getpid());
+	CHECK(!mak4_status_pixels_denied(name));
+	CHECK(mak4_status_pixels_listen(name, &service) == KERN_SUCCESS);
+	CHECK(!mak4_status_pixels_denied(name));
+	CHECK((child = fork()) >= 0);
+	if (!child) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		if (sandbox_init("(version 1)(allow default)"
+		    "(deny mach-lookup)", 0, NULL))
+			_exit(2);
+#pragma clang diagnostic pop
+		_exit(mak4_status_pixels_denied(name) ? 0 : 1);
+	}
+	CHECK(waitpid(child, &status, 0) == child);
+	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+	CHECK(mak4_status_pixels_close(service) == KERN_SUCCESS);
+	return 0;
+}
 
 int
 main(void)
@@ -38,6 +75,8 @@ main(void)
 	unsigned char px[12] = {64, 128, 255, 255, 10, 20, 30, 40, 9, 9, 9, 0};
 	double e;
 
+	if (denial())
+		return 1;
 	/* Icon.active is icon.frag's pow per component; alpha stays. */
 	mak4_status_pixels_highlight(px, sizeof(px), 3, 1);
 	CHECK(px[3] == 255 && px[7] == 40 && px[8] == 9 && px[11] == 0);

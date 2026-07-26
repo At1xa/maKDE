@@ -1,0 +1,580 @@
+#import <AppKit/AppKit.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "status-lifecycle.h"
+#include "status-contract.h"
+
+@interface NSWindow (Mak4StatusLifecycle)
+- (instancetype)initForStatusItem:(NSStatusItem *)item;
+- (void)setStatusBarView:(NSView *)view;
+@end
+
+enum {
+	ALLOC,
+	INIT,
+	WAKE,
+	REPLICANTS,
+	METRICS,
+	ADJUST,
+	VISIBLE,
+	VIEW,
+	UNINSTALL,
+	AUTOSAVE,
+	CELL_ITEM,
+	HOOK_COUNT
+};
+struct Hook {
+	Class class;
+	SEL selector;
+	const char *encoding;
+	IMP replacement, original;
+	Method method;
+};
+
+typedef id (*Alloc)(id, SEL, NSZone *) __attribute__((ns_returns_retained));
+typedef id (*Init)(id __attribute__((ns_consumed)), SEL, id, double, NSInteger,
+                   NSInteger) __attribute__((ns_returns_retained));
+
+static struct Hook hooks[HOOK_COUNT];
+static Ivar windowfield, viewfield, cgsfield;
+static NSHashTable *items;
+static NSMapTable *cells;
+static void (*changed)(void);
+static int active, sizing, customviews;
+static __thread int constructing;
+static int restoreitems(NSArray *restore);
+static id allocate(id self, SEL selector, NSZone *zone)
+    __attribute__((ns_returns_retained));
+static id initialize(id __attribute__((ns_consumed)) self, SEL selector,
+                     id bar, double length, NSInteger priority,
+                     NSInteger order) __attribute__((ns_returns_retained));
+
+static int
+requireswindow(NSView *view)
+{
+	Class class;
+
+	for (class = view.class; class; class = class_getSuperclass(class))
+		if (strstr(class_getName(class), "NSHostingView"))
+			return 1;
+	for (NSView *child in view.subviews)
+		if (requireswindow(child))
+			return 1;
+	return 0;
+}
+
+static const void *
+statekey(void)
+{
+	return sel_registerName("mak4StatusLifecycleState");
+}
+
+static NSMutableDictionary *
+state(id item)
+{
+	NSMutableDictionary *entry;
+
+	entry = active ? objc_getAssociatedObject(item, statekey()) : nil;
+	return [entry[@"restoring"] boolValue] ? nil : entry;
+}
+
+static int
+admitted(void)
+{
+	if (!mak4_status_contract())
+		return 0;
+	windowfield =
+	    class_getInstanceVariable(NSStatusItem.class, "_fWindow");
+	viewfield = class_getInstanceVariable(NSStatusItem.class, "_fView");
+	cgsfield = class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
+	return 1;
+}
+
+static void
+notify(void)
+{
+	if (active && changed)
+		changed();
+}
+
+static void
+track(NSStatusItem *item)
+{
+	NSMutableDictionary *entry;
+	const void *key = sel_registerName("mak4StatusLifecycleNextIdentity");
+	uint64_t identity;
+
+	if (state(item))
+		return;
+	identity =
+	    [objc_getAssociatedObject(NSApp, key) unsignedLongLongValue];
+	if (identity < UINT64_C(0x100000000))
+		identity = UINT64_C(0x100000000);
+	if (identity == INT64_MAX)
+		abort();
+	objc_setAssociatedObject(NSApp, key, @(identity + 1),
+	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	entry = [@{@"identity" : @(identity)} mutableCopy];
+	objc_setAssociatedObject(item, statekey(), entry,
+	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	[items addObject:item];
+}
+
+static void
+syncitem(NSStatusItem *item)
+{
+	NSMutableDictionary *entry = state(item);
+	NSView *content, *root;
+	NSButton *button;
+	NSRect frame;
+	CGFloat width, thickness;
+
+	if (!entry || sizing || [entry[@"removed"] boolValue])
+		return;
+	sizing = 1;
+	@try {
+		content = ((id(*)(id, SEL))objc_msgSend)(
+		    item, sel_registerName("view"));
+		button = content ? nil : item.button;
+		content = content ?: button;
+		if (!content)
+			return;
+		if (entry[@"view"] != content) {
+			if ([entry[@"view"] isKindOfClass:NSButton.class])
+				[cells
+				    removeObjectForKey:[entry[@"view"] cell]];
+			[entry[@"root"] removeFromSuperview];
+			entry[@"view"] = content;
+			entry[@"frame"] =
+			    [NSValue valueWithRect:content.frame];
+			if (button) {
+				root = [[NSView alloc]
+				    initWithFrame:NSMakeRect(0, 0, 22, 22)];
+				[root addSubview:button];
+				[cells setObject:item forKey:button.cell];
+			} else {
+				root = content;
+			}
+			entry[@"root"] = root;
+		}
+		root = entry[@"root"];
+		if (button && button.superview != root)
+			[root addSubview:button];
+		thickness = item.statusBar.thickness;
+		if (!(thickness > 0))
+			thickness = 22;
+		width = item.length;
+		if (width == NSSquareStatusItemLength)
+			width = thickness;
+		else if (width == NSVariableStatusItemLength)
+			width = button ? button.cell.cellSize.width
+			               : NSWidth(content.frame);
+		if (!(width > 0))
+			width = 1;
+		frame = NSMakeRect(
+		    0, 0, width, button ? thickness : NSHeight(content.frame));
+		if (!NSEqualSizes(root.frame.size, frame.size))
+			[root setFrameSize:frame.size];
+		if (button && !NSEqualRects(button.frame, frame))
+			button.frame = frame;
+	} @finally {
+		sizing = 0;
+	}
+}
+
+static id
+allocate(id self, SEL selector, NSZone *zone)
+{
+	if (constructing && active)
+		return nil;
+	return ((Alloc)hooks[ALLOC].original)(self, selector, zone);
+}
+
+static id
+initialize(id __attribute__((ns_consumed)) self, SEL selector, id bar,
+           double length, NSInteger priority, NSInteger order)
+{
+	id item;
+	int previous = constructing;
+	int taking = NSThread.isMainThread && active &&
+	    object_getClass(self) == objc_getClass("NSStatusItem");
+
+	constructing = taking;
+	@try {
+		item = ((Init)hooks[INIT].original)(self, selector, bar,
+		                                    length, priority, order);
+	} @finally {
+		constructing = previous;
+	}
+	if (taking && item && !object_getIvar(item, windowfield))
+		track(item);
+	return item;
+}
+
+static void
+wake(id self, SEL selector)
+{
+	if (state(self)) {
+		notify();
+		return;
+	}
+	((void (*)(id, SEL))hooks[WAKE].original)(self, selector);
+}
+
+static void
+replicants(id self, SEL selector)
+{
+	if (!state(self))
+		((void (*)(id, SEL))hooks[REPLICANTS].original)(self,
+		                                                selector);
+}
+
+static void
+metrics(id self, SEL selector, id value)
+{
+	if (!state(self))
+		((void (*)(id, SEL, id))hooks[METRICS].original)(
+		    self, selector, value);
+}
+
+static void
+adjust(id self, SEL selector)
+{
+	if (state(self)) {
+		syncitem(self);
+		if (!sizing)
+			notify();
+		return;
+	}
+	((void (*)(id, SEL))hooks[ADJUST].original)(self, selector);
+}
+
+static void
+visible(id self, SEL selector, BOOL value)
+{
+	((void (*)(id, SEL, BOOL))hooks[VISIBLE].original)(self, selector,
+	                                                   value);
+	if (state(self))
+		notify();
+}
+
+static void
+setview(id self, SEL selector, id value)
+{
+	((void (*)(id, SEL, id))hooks[VIEW].original)(self, selector, value);
+	if (state(self)) {
+		if (value && (!customviews || requireswindow(value))) {
+			restoreitems(@[ self ]);
+			notify();
+			return;
+		}
+		syncitem(self);
+		notify();
+	}
+}
+
+static void
+uninstall(id self, SEL selector)
+{
+	NSMutableDictionary *entry = state(self);
+
+	if (entry) {
+		entry[@"removed"] = @YES;
+		[items removeObject:self];
+		notify();
+	}
+	((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
+}
+
+static void
+autosave(id self, SEL selector)
+{
+	if (!state(self))
+		((void (*)(id, SEL))hooks[AUTOSAVE].original)(self, selector);
+}
+
+static id
+cellitem(id self, SEL selector)
+{
+	NSStatusItem *item = active ? [cells objectForKey:self] : nil;
+
+	return item
+	           ?: ((id(*)(id, SEL))hooks[CELL_ITEM].original)(self,
+	                                                          selector);
+}
+
+int
+mak4_status_lifecycle_hook(void (*callback)(void), int custom)
+{
+	const struct Hook table[HOOK_COUNT] = {
+	    {Nil, @selector(allocWithZone:), "@24@0:8^{_NSZone=}16",
+	     (IMP)allocate, NULL, NULL},
+	    {Nil,
+	     sel_registerName(
+	         "_initWithStatusBar:length:priority:systemInsertOrder:"),
+	     "@48@0:8@16d24q32q40", (IMP)initialize, NULL, NULL},
+	    {Nil, sel_registerName("_wakeStatusItem"), "v16@0:8", (IMP)wake,
+	     NULL, NULL},
+	    {Nil, sel_registerName("_updateReplicants"), "v16@0:8",
+	     (IMP)replicants, NULL, NULL},
+	    {Nil, sel_registerName("_updateItemForMetrics:"), "v24@0:8@16",
+	     (IMP)metrics, NULL, NULL},
+	    {Nil, sel_registerName("_adjustLength"), "v16@0:8", (IMP)adjust,
+	     NULL, NULL},
+	    {Nil, @selector(setVisible:), "v20@0:8B16", (IMP)visible, NULL,
+	     NULL},
+	    {Nil, sel_registerName("setView:"), "v24@0:8@16", (IMP)setview,
+	     NULL, NULL},
+	    {Nil, sel_registerName("_uninstall"), "v16@0:8", (IMP)uninstall,
+	     NULL, NULL},
+	    {Nil, sel_registerName("_autosavePosition"), "v16@0:8",
+	     (IMP)autosave, NULL, NULL},
+	    {Nil, sel_registerName("_statusItem"), "@16@0:8", (IMP)cellitem,
+	     NULL, NULL}};
+	Method method;
+	Class class;
+	int i;
+
+	if (!admitted())
+		return 0;
+	for (i = 0; i < HOOK_COUNT; ++i) {
+		class =
+		    i == ALLOC
+		        ? object_getClass(objc_getClass("NSStatusBarWindow"))
+		    : i == CELL_ITEM ? objc_getClass("NSStatusBarButtonCell")
+		                     : NSStatusItem.class;
+		method = class_getInstanceMethod(class, table[i].selector);
+		if (!method ||
+		    strcmp(method_getTypeEncoding(method), table[i].encoding))
+			return 0;
+	}
+	if (!items)
+		items = [NSHashTable weakObjectsHashTable];
+	if (!cells)
+		cells = [NSMapTable weakToWeakObjectsMapTable];
+	for (i = 0; i < HOOK_COUNT; ++i) {
+		if (hooks[i].method)
+			continue;
+		hooks[i] = table[i];
+		class =
+		    i == ALLOC
+		        ? object_getClass(objc_getClass("NSStatusBarWindow"))
+		    : i == CELL_ITEM ? objc_getClass("NSStatusBarButtonCell")
+		                     : NSStatusItem.class;
+		method = class_getInstanceMethod(class, table[i].selector);
+		if (i == ALLOC) {
+			class_addMethod(class, table[i].selector,
+			                method_getImplementation(method),
+			                table[i].encoding);
+			method =
+			    class_getInstanceMethod(class, table[i].selector);
+		}
+		hooks[i].method = method;
+		hooks[i].original =
+		    method_setImplementation(method, table[i].replacement);
+	}
+	changed = callback;
+	customviews = custom;
+	active = 1;
+	return 1;
+}
+
+NSArray *
+mak4_status_lifecycle_items(void)
+{
+	return items.allObjects;
+}
+
+NSDictionary *
+mak4_status_lifecycle_state(NSStatusItem *item)
+{
+	syncitem(item);
+	return state(item);
+}
+
+void
+mak4_status_lifecycle_sync(Class class, NSArray *entries,
+                           const struct Mak4StatusLifecycleCalls *calls)
+{
+	NSArray *snapshot = items.allObjects;
+	NSMutableDictionary *record;
+	NSView *root;
+	NSButton *button;
+	Class original, proxy, celloriginal, cellproxy;
+	id entry;
+	int found, modified = 0;
+
+	for (id candidate in [entries copy]) {
+		if (![[candidate valueForKey:@"lifecycle"] boolValue])
+			continue;
+		record = state([candidate valueForKey:@"item"]);
+		if (![snapshot
+		        containsObject:[candidate valueForKey:@"item"]] ||
+		    record[@"root"] != [candidate valueForKey:@"root"])
+		{
+			calls->remove(candidate);
+			modified = 1;
+		}
+	}
+	for (NSStatusItem *item in snapshot) {
+		record = (id)mak4_status_lifecycle_state(item);
+		if (!record || !(root = record[@"root"]))
+			continue;
+		found = 0;
+		for (id candidate in entries)
+			if ([candidate valueForKey:@"item"] == item)
+				found = 1;
+		if (found)
+			continue;
+		entry = [class new];
+		button = [record[@"view"] isKindOfClass:NSButton.class]
+		             ? record[@"view"]
+		             : nil;
+		[entry setValuesForKeysWithDictionary:@{
+			@"item" : item,
+			@"root" : root,
+			@"button" : button ?: NSNull.null,
+			@"raster" : @YES,
+			@"lifecycle" : @YES,
+			@"dirty" : @YES,
+			@"identity" : record[@"identity"],
+			@"observers" : [NSMutableArray new],
+			@"savedFrame" : [NSValue valueWithRect:root.frame],
+			@"savedButtonFrame" :
+			    [NSValue valueWithRect:button.frame],
+			@"savedPosts" : @(root.postsFrameChangedNotifications),
+			@"savedTranslates" :
+			    @(root.translatesAutoresizingMaskIntoConstraints),
+			@"savedMask" : @(root.autoresizingMask),
+			@"popupEdge" : @(NAN),
+			@"savedAppearance" : root.appearance ?: NSNull.null
+		}];
+		if (button) {
+			original = object_getClass(button);
+			proxy = calls->buttonproxy(original);
+			celloriginal = object_getClass(button.cell);
+			cellproxy = calls->cellproxy(celloriginal);
+			[entry setValuesForKeysWithDictionary:@{
+				@"buttonClass" : original,
+				@"proxy" : (id)proxy ?: NSNull.null,
+				@"cellClass" : celloriginal,
+				@"cellProxy" : (id)cellproxy ?: NSNull.null
+			}];
+			if (proxy)
+				object_setClass(button, proxy);
+			if (cellproxy)
+				object_setClass(button.cell, cellproxy);
+		}
+		root.postsFrameChangedNotifications = YES;
+		objc_setAssociatedObject(
+		    root, sel_registerName("mak4WindowlessTray"), @YES,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		calls->add(entry);
+		modified = 1;
+	}
+	if (modified)
+		[NSNotificationCenter.defaultCenter postNotificationName:
+		    @"org.mak4.status-items.changed" object:nil];
+}
+
+static int
+restoreitems(NSArray *restore)
+{
+	NSMutableDictionary *entry;
+	NSWindow *window;
+	NSView *view;
+	NSRect frame;
+
+	@try {
+		for (NSStatusItem *item in restore) {
+			entry = objc_getAssociatedObject(item, statekey());
+			window = [[objc_getClass("NSStatusBarWindow") alloc]
+			    initForStatusItem:item];
+			if (!window)
+				@throw [NSException
+				    exceptionWithName:@"Mak4StatusRestore"
+				               reason:@"Cannot allocate "
+				                      @"native status window"
+				             userInfo:nil];
+			entry[@"restoreWindow"] = window;
+		}
+		for (NSStatusItem *item in restore) {
+			entry = objc_getAssociatedObject(item, statekey());
+			entry[@"restoring"] = @YES;
+			window = entry[@"restoreWindow"];
+			view =
+			    entry[@"view"] ?: object_getIvar(item, viewfield);
+			object_setIvarWithStrongDefault(item, windowfield,
+			                                window);
+			[view removeFromSuperview];
+			if (entry[@"frame"]) {
+				frame = [entry[@"frame"] rectValue];
+				frame.size.width = NSWidth(view.frame);
+				view.frame = frame;
+			}
+			[window setStatusBarView:view];
+			((void (*)(id, SEL))hooks[WAKE].original)(
+			    item, sel_registerName("_wakeStatusItem"));
+		}
+	} @catch (NSException *exception) {
+		for (NSStatusItem *item in restore) {
+			entry = objc_getAssociatedObject(item, statekey());
+			window = entry[@"restoreWindow"];
+			if (!window)
+				continue;
+			view =
+			    entry[@"view"] ?: object_getIvar(item, viewfield);
+			((void (*)(id, SEL, BOOL))objc_msgSend)(
+			    object_getIvar(item, cgsfield),
+			    @selector(setInstalled:), NO);
+			[view removeFromSuperview];
+			[window close];
+			object_setIvarWithStrongDefault(item, windowfield,
+			                                nil);
+			object_setIvarWithStrongDefault(item, cgsfield, nil);
+			entry[@"restoring"] = @NO;
+			[entry removeObjectForKey:@"restoreWindow"];
+			syncitem(item);
+		}
+		fprintf(stderr, "Status restoration: %s\n",
+		        exception.reason.UTF8String);
+		return 0;
+	}
+	for (NSStatusItem *item in restore) {
+		entry = objc_getAssociatedObject(item, statekey());
+		if ([entry[@"view"] isKindOfClass:NSButton.class])
+			[cells removeObjectForKey:[entry[@"view"] cell]];
+		objc_setAssociatedObject(item, statekey(), nil,
+		                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		[items removeObject:item];
+	}
+	return 1;
+}
+
+int
+mak4_status_lifecycle_unhook(void)
+{
+	int i;
+
+	if (!restoreitems(items.allObjects))
+		return 0;
+	active = 0;
+	changed = NULL;
+	[items removeAllObjects];
+	[cells removeAllObjects];
+	for (i = HOOK_COUNT - 1; i >= 0; --i) {
+		if (hooks[i].method &&
+		    method_getImplementation(hooks[i].method) ==
+		        hooks[i].replacement) {
+			method_setImplementation(hooks[i].method,
+			                         hooks[i].original);
+			hooks[i].method = NULL;
+		}
+	}
+	return 1;
+}

@@ -1,0 +1,23 @@
+#ifndef MAK4_STATUS_LIFECYCLE_H
+#define MAK4_STATUS_LIFECYCLE_H
+
+/* Requires AppKit/AppKit.h. */
+#ifdef __cplusplus
+extern "C" {
+#endif
+struct Mak4StatusLifecycleCalls {
+	Class (*buttonproxy)(Class type);
+	Class (*cellproxy)(Class type);
+	void (*add)(id entry);
+	void (*remove)(id entry);
+};
+int mak4_status_lifecycle_hook(void (*changed)(void), int custom);
+int mak4_status_lifecycle_unhook(void);
+NSArray *mak4_status_lifecycle_items(void);
+NSDictionary *mak4_status_lifecycle_state(NSStatusItem *item);
+void mak4_status_lifecycle_sync(Class type, NSArray *entries,
+    const struct Mak4StatusLifecycleCalls *calls);
+#ifdef __cplusplus
+}
+#endif
+#endif

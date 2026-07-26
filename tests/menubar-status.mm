@@ -60,6 +60,7 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @end
 @interface CustomStatusView : NSView
 @property unsigned clicks;
+@property NSPoint pressedAt;
 @property NSPopover *popover;
 // Non-zero: opens a module popup like Control Center's instead of the popover.
 @property NSSize moduleSize;
@@ -81,6 +82,7 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
 - (void)mouseDown:(NSEvent *)event{
     ++self.clicks;
+    self.pressedAt=[self convertPoint:event.locationInWindow fromView:nil];
     if(self.trackRelease){
         self.currentEventMatches=NSEqualPoints(NSApp.currentEvent.locationInWindow,event.locationInWindow);
         NSEvent *up=[NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:[NSDate dateWithTimeIntervalSinceNow:1]
@@ -348,15 +350,38 @@ int main(int argc,char **argv){@autoreleasepool{
             require(surface,"content change after drawing exception did not recover");
             CFRelease(surface);surface=nullptr;
             view.alternate=NO;
+            // The host's tray cell: the view keeps its width, centred where it is drawn, so input still lands on it.
+            CGFloat customWidth=NSWidth(view.frame),customCell=customWidth+10,customScale=native.backingScaleFactor;
+            auto cellSlot=^NSString *(id cell){
+                NSMutableDictionary *placement=[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,customCell,48)),@"visible":@YES,@"scale":@(customScale)} mutableCopy];
+                if(cell)placement[@"cell"]=cell;
+                return remoteSurface::encode(@[placement]);
+            };
+            call("remote-layout",cellSlot(NSStringFromSize(NSMakeSize(customCell,48))).UTF8String);
+            try{pumpUntil(^{
+                IOSurfaceRef next=nullptr;
+                while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next)==KERN_SUCCESS){
+                    if(IOSurfaceGetWidth(next)==(size_t)ceil(customCell*customScale)){if(surface)CFRelease(surface);surface=next;}else CFRelease(next);
+                }
+                return surface!=nullptr;
+            });}
+            catch(const std::exception &){fprintf(stderr,"custom cell: %s",call("verify",""));throw;}
+            CFRelease(surface);surface=nullptr;
+            require(NSWidth(view.frame)==customWidth,"a host cell resized a custom view");
+            // Malformed cells, or none from an older host, leave the last cell.
+            unsigned cellRenders=counter(call,"pixelRenders");
+            call("remote-layout",cellSlot(@"{-4, 48}").UTF8String);call("remote-layout",cellSlot(@7).UTF8String);call("remote-layout",cellSlot(nil).UTF8String);settle();
+            require(counter(call,"pixelRenders")==cellRenders,"a malformed cell changed the item");
             unsigned clicked=view.clicks;
             NSString *customPress=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
             require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
             require(view.clicks==clicked+1,"forwarded press did not reach the custom view");
+            require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==24,"a press in the cell missed where the custom view is drawn");
             // Its popover shows from the slot through an anchor WindowServer does not know.
             settle();
             NSWindow *bubble=view.popover.contentViewController.view.window;
             require(view.popover.shown && bubble.visible,"custom view popover did not show from the slot");
-            require(fabs(NSMidX(bubble.frame)-(970+NSWidth(view.frame)/2))<=1,"custom view popover is not centred on its item");
+            require(fabs(NSMidX(bubble.frame)-(970+customCell/2))<=1,"custom view popover is not centred on its item");
             require(bubble.parentWindow && bubble.parentWindow.windowNumber<=0,"popover anchor has a WindowServer window");
             [view.popover close];
             [view removeObserver:sink forKeyPath:@"alternate"];
@@ -441,6 +466,25 @@ int main(int argc,char **argv){@autoreleasepool{
             frame=plainFrame();
             require(IOSurfaceGetWidth(frame)==(size_t)ceil(wider*scale),"a wider plain button kept its old cell");
             CFRelease(frame);
+            // A host cell wider than the button: the button is drawn centred in all of it.
+            CGFloat plainCell=ceil(wider)+16;
+            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainNative.windowNumber),@"frame":NSStringFromRect(NSMakeRect(900,800,plainCell,48)),
+                @"visible":@YES,@"scale":@(scale),@"cell":NSStringFromSize(NSMakeSize(plainCell,48))}]).UTF8String);
+            frame=plainFrame();
+            size_t frameWidth=IOSurfaceGetWidth(frame),first=SIZE_MAX,last=0;
+            IOSurfaceLock(frame,kIOSurfaceLockReadOnly,nullptr);
+            const unsigned char *cellPixels=(const unsigned char *)IOSurfaceGetBaseAddress(frame);
+            for(size_t y=0;y<IOSurfaceGetHeight(frame);y++)for(size_t x=0;x<frameWidth;x++)
+                if(cellPixels[y*IOSurfaceGetBytesPerRow(frame)+x*4+3]){first=std::min(first,x);last=std::max(last,x);}
+            IOSurfaceUnlock(frame,kIOSurfaceLockReadOnly,nullptr);CFRelease(frame);
+            require(frameWidth==(size_t)ceil(plainCell*scale),"a plain button ignored its host cell");
+            NSViewController *bubbleContent=[NSViewController new];bubbleContent.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,160,60)];
+            NSPopover *plainPopover=[NSPopover new];plainPopover.contentViewController=bubbleContent;
+            plainPopover.behavior=NSPopoverBehaviorApplicationDefined;plainPopover.animates=NO;
+            [plainPopover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];settle();
+            NSRect plainBubble=bubbleContent.view.window.frame;bool plainShown=plainPopover.shown;[plainPopover close];
+            require(plainShown && fabs(NSMidX(plainBubble)-(900+plainCell/2))<=1 && NSMaxY(plainBubble)<=800+1,"plain button's popover is not under where it is drawn");
+            require(first!=SIZE_MAX && first>=(size_t)(7*scale) && labs((long)first-(long)(frameWidth-1-last))<=(long)ceil(scale)+1,"plain button is not centred in its host cell");
             // A button naming a panel applet (an associated object, as icons.cpp sets on the
             // input menu's) publishes it, and once the host draws it nothing renders.
             __block NSString *trayMessage=nil;
@@ -614,6 +658,12 @@ int main(int argc,char **argv){@autoreleasepool{
         require(NSEqualRects(host.frame,slot) && host.visible,"native source did not move to its composed slot");
         require(host.alphaValue==1 && !host.hasShadow,"native source changed client-context alpha or enabled a shadow");
         require(NSEqualRects([host convertRectToScreen:host.contentView.bounds],slot),"AppKit reports a different native source frame");
+        {NSRect cellSlot=NSMakeRect(NSMinX(slot)+200,NSMinY(slot),NSWidth(menuHost.frame)-8,NSHeight(slot));
+        call("remote-layout",remoteSurface::encode(@[@{@"window":@(menuHost.windowNumber),@"frame":NSStringFromRect(cellSlot),@"visible":@YES}]).UTF8String);settle();
+        // A cell narrower than the status window's padded content: the window takes the cell, the button centred.
+        NSRect shown=[menuItem.button convertRect:menuItem.button.bounds toView:nil];
+        require(NSEqualRects(menuHost.frame,cellSlot) && fabs(NSMidX(shown)-NSWidth(cellSlot)/2)<=1,"a hosted item did not centre in its narrower cell");
+        call("remote-layout",remoteSurface::encode(@[@{@"window":@(menuHost.windowNumber),@"frame":NSStringFromRect(slot),@"visible":@YES}]).UTF8String);settle();}
         call("remote-layout","[]");
         require(host.ignoresMouseEvents,"a source without a visible slot still receives input");
         require([[host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"]!=nil,"hiding input discarded the hosted context");

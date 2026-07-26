@@ -56,12 +56,12 @@ int main(int argc,char **argv){@autoreleasepool{try{
     NSWindow *window=original.window;require(window,"fixture has no status window");
     NSView *root=window.contentView;
     NSView *replacement=[[overlayClass alloc] initWithFrame:NSMakeRect(0,0,22,22)];
-    auto &item=items[Wifi];item.on=true;item.window=window;item.nativeView=original;item.host=replacement;item.overlay=replacement;
+    auto &item=items[Wifi];item.on=true;item.nativeView=original;item.overlay=replacement;mak4_icon_owner_set(Wifi,nativeItem);
     nativeItem.view=replacement;
     require(original.window==nil && original.superview==nil,"original renderer remains in a window");
     require(nativeItem.view==replacement && replacement.window==window,"replacement does not own native item content");
     require(original.alphaValue==1 && replacement.alphaValue==1,"replacement changed view opacity");
-    require(attached(item),"replacement ownership not recognised");
+    require(attached(Wifi),"replacement ownership not recognised");
     replacement.wantsLayer=YES;
     updateTracking(replacement,@selector(updateTrackingAreas));
     require(item.trackingView==replacement && [replacement.trackingAreas containsObject:item.tracking],"tracking is not owned by the movable tray view");
@@ -76,7 +76,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     NSPanel *host=[[NSPanel alloc] initWithContentRect:NSMakeRect(100,100,30,48) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     host.releasedWhenClosed=NO;host.identifier=@"mak4.status-preview";
     window.contentView=[[[NSView alloc] initWithFrame:root.frame] autorelease];host.contentView=root;
-    require(attached(item),"moving owned content lost its native item");
+    require(attached(Wifi),"moving owned content lost its native item");
     replacement.wantsLayer=YES;
     updateTracking(replacement,@selector(updateTrackingAreas));
     require(item.trackingView==replacement && [replacement.trackingAreas containsObject:item.tracking],"reparenting moved hover tracking away from the tray view");
@@ -85,7 +85,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require(item.hovered && replacement.layer.contents!=ordinary,"tray hover did not change the rendered artwork");
     hoverExited(replacement,nullptr,nil);updateLayer(replacement,nullptr);
     require(!item.hovered && replacement.layer.contents==ordinary,"tray hover artwork did not restore");
-    host.identifier=@"unrelated";require(!attached(item),"foreign window accepted");host.identifier=@"mak4.status-preview";
+    host.identifier=@"unrelated";require(!attached(Wifi),"foreign window accepted");host.identifier=@"mak4.status-preview";
     [item.trackingView removeTrackingArea:item.tracking];[item.tracking release];item.tracking=nil;
     [item.trackingView release];item.trackingView=nil;
     host.contentView=[[[NSView alloc] initWithFrame:root.frame] autorelease];window.contentView=root;
@@ -97,7 +97,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
 #pragma clang diagnostic pop
     NSView *arrow=[[overlayClass alloc] initWithFrame:NSMakeRect(0,0,34,48)];
     NSView *container=[[NSView alloc] initWithFrame:arrow.bounds];[container addSubview:arrow];
-    auto &control=items[ControlCenter];control.overlay=arrow;control.host=arrow;control.icon="arrow-down";
+    auto &control=items[ControlCenter];control.overlay=arrow;control.icon="arrow-down";
     arrow.wantsLayer=YES;updateLayer(arrow,nullptr);updateTracking(arrow,@selector(updateTrackingAreas));
     require(arrow.trackingAreas.count==1,"hover tracking missing");
     NSArray *glyphs=arrow.layer.sublayers;
@@ -126,6 +126,12 @@ int main(int argc,char **argv){@autoreleasepool{try{
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
         require(!clockTimer && !clockState.time,"a retired clock wake observer restarted rendering");
     }
+    NSStatusItem *clockOwner=[NSStatusBar.systemStatusBar statusItemWithLength:47];
+    mak4_icon_owner_set(Clock,clockOwner);trackClock(true);
+    require(clockLength>0 && clockOwner.length==clockLength,"clock owner length was not updated");
+    [clockView retain];turn(Clock,false);
+    require(clockOwner.length==47 && !mak4_icon_owner_get(Clock),"clock detached before restoring its original length");
+    [NSStatusBar.systemStatusBar removeStatusItem:clockOwner];
     clock={};[clockView release];clearIcons();
     windowlessOxygen();
     puts("PASS: clock restart/retirement releases observers, timers, text and formatters; wake cannot revive a retired clock");

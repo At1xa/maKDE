@@ -25,6 +25,7 @@
 #include <dispatch/dispatch.h>
 #include <unordered_set>
 #include "status-activation.hpp"
+#include "icon-owner.h"
 #include "../panel/tray-battery.h"
 #include "../panel/tray-playing.h"
 #include "../panel/tray-sound.h"
@@ -38,7 +39,7 @@ struct Item {
   bool on = false;            // wanted (set) in this process
   bool hovered = false;
   id tracking = nil, trackingView = nil;
-  id window = nil, host = nil, overlay = nil;
+  id overlay = nil;
   id nativeView=nil;
   double nativePadding=0;
   std::string icon, label;    // what it shows now
@@ -145,8 +146,7 @@ void clockBuild(double height) {
   clockState.build();
 }
 void clockResize() {
-  auto &item = items[Clock];
-  id status = item.window ? msg(item.window, "statusItem") : nil;
+  id status = mak4_icon_owner_get(Clock);
   if (!status || clockState.content.width <= 0) return;
   double length = std::ceil(clockState.content.width) + 4 + 1;
   if (length == clockLength) return;
@@ -185,8 +185,7 @@ void trackClock(bool start) {
   clockObservers.clear();
   if (clockTimer) { dispatch_source_cancel(clockTimer); clockTimer = nullptr; }
   if (!start) {
-    auto &item = items[Clock];
-    id status = item.window ? msg(item.window, "statusItem") : nil;
+    id status = mak4_icon_owner_get(Clock);
     if (status && clockLength) msg<void>(status, "setLength:", originalClockLength);
     clockLength = originalClockLength = 0;
     clockState.clear(); clockState.setFont(nullptr); clockState.setForeground(nullptr);panelClock::dateFormats().clear();
@@ -303,7 +302,7 @@ bool acceptsFirstMouse(id,SEL,id){return true;}
 bool ownTrayView(id,SEL){return true;}
 bool pressItem(id self){
   auto item=itemOf(self);if(!item || item==&items[Clock])return false;
-  id nativeItem=msg(item->window,"statusItem");
+  id nativeItem=mak4_icon_owner_get(unsigned(item-items));
   return activation.press(nativeItem);
 }
 void pressMouse(id self,SEL,id){pressItem(self);}
@@ -315,7 +314,7 @@ void updateLayer(id self, SEL) {
   id layer = msg(self, "layer");
   if (!item || !layer) return;
   auto k = Kind(item - items);
-  double scale = item->window ? msg<double>(item->window, "backingScaleFactor") : 2;
+  double scale = mak4_icon_owner_scale(k);
   CGImageRef icon = k == Clock ? nullptr : iconImage(item->icon, scale > 1,item->hovered);
   if(k==ControlCenter){
     id layers=msg(layer,"sublayers");
@@ -443,46 +442,8 @@ void makeClasses() {
   objc_registerClassPair(overlayClass);
 }
 
-// The status window of a ControlCenter item, and Apple's SwiftUI view in it.
-id statusWindow(const char *autosave) {
-  id windows = msg(msg(cls("NSApplication"), "sharedApplication"), "windows");
-  for (unsigned long i = 0, n = msg<unsigned long>(windows, "count"); i < n; i++) {
-    id w = msg(windows, "objectAtIndex:", i);
-    if (strcmp(object_getClassName(w), "NSStatusBarWindow")) continue;
-    id item = msg(w, "statusItem");
-    if (item && text(msg(item, "autosaveName")) == autosave) return w;
-  }
-  return nil;
-}
-id hostingView(id view, int depth = 0) {
-  if (strstr(object_getClassName(view), "NSHostingView")) return view;
-  if (depth > 3) return nil;
-  id subviews = msg(view, "subviews");
-  for (unsigned long i = 0, n = msg<unsigned long>(subviews, "count"); i < n; i++)
-    if (id found = hostingView(msg(subviews, "objectAtIndex:", i), depth + 1)) return found;
-  return nil;
-}
-// A replacement surface (status.mm) clears the native window's content view to an empty
-// placeholder and moves the intact tree into its own panel. The host is then found from the
-// status item's own view, which moved with the tree, instead of the window.
-id hostedHost(id item) {
-  if (!item) return nil;
-  id view = msg(item, "view");
-  if (!view) view = msg(item, "button");
-  if (view) if (id host = hostingView(view)) return host;
-  for (id node = view; node; node = msg(node, "superview"))
-    if (!strcmp(object_getClassName(node), "NSStatusBarContentView")) return hostingView(node);
-  return nil;
-}
-bool attached(const Item &item) {
-  id window=item.host ? msg(item.host,"window") : nil;
-  id identifier=window && window!=item.window ? msg(window,"identifier") : nil;
-  // A replacement surface moves the intact host/overlay tree. Keep its original
-  // status owner, and do not detach the overlay merely because its window changed.
-  bool owned=window && item.window && (window==item.window ||
-      (identifier && CFEqual((CFTypeRef)identifier,CFSTR("mak4.status-preview"))));
-  if(!window && item.window && item.overlay && objc_getAssociatedObject(item.overlay,sel_registerName("mak4WindowlessTray")))owned=true;
-  return item.overlay && item.nativeView && owned && msg(msg(item.window,"statusItem"),"view")==item.overlay;
+bool attached(Kind k) {
+  return items[k].nativeView && mak4_icon_owner_attached(k,items[k].overlay);
 }
 
 // --- state tracking -------------------------------------------------------------
@@ -772,7 +733,7 @@ void show(Kind k, const std::string &icon, const std::string &label) {
 void detach(Kind k) {
   auto &item = items[k];
   if(item.nativeView){
-    id nativeItem=msg(item.window,"statusItem");
+    id nativeItem=mak4_icon_owner_get(k);
     if(nativeItem && msg(nativeItem,"view")==item.overlay){
       msg<void>(nativeItem,"_setInternalItemPadding:",item.nativePadding);
       msg<void>(nativeItem,"setView:",item.nativeView);
@@ -786,31 +747,27 @@ void detach(Kind k) {
     msg<void>(item.overlay, "removeFromSuperview");
     msg<void>(item.overlay, "release");
   }
-  if (item.host) msg<void>(item.host,"release");
-  if (item.window) msg<void>(item.window, "release");
   track(k, false);
+  mak4_icon_owner_set(k,nil);
   releaseComposite(k);
-  item.window = item.host = item.overlay = nil;
+  item.overlay = nil;
   item.icon.clear(); item.label.clear(); item.hovered = false;
 }
 bool attach(Kind k) {
   auto &item = items[k];
-  if (attached(item)) return true;
-  if (item.window || item.overlay) detach(k); // Apple rebuilt the item
-  id window = statusWindow(autosaves[k]);
-  id host = window ? hostingView(msg(window, "contentView")) : nil;
-  if (!host && window) host = hostedHost(msg(window, "statusItem")); // moved by a replacement surface
+  if (attached(k)) return true;
+  if (mak4_icon_owner_get(k) || item.overlay) detach(k); // Apple rebuilt the item
+  id nativeItem=mak4_icon_owner_find(autosaves[k]);
+  id host=mak4_icon_owner_host(nativeItem);
   if (!host) return false; // not in the menu bar now; attached when it appears
-  id nativeItem=msg(window,"statusItem");
   if(!nativeItem || (k!=Clock && !activation.ready(nativeItem)))return false;
   Method padding=class_getInstanceMethod(object_getClass(nativeItem),sel_registerName("_setInternalItemPadding:"));
   Method paddingGetter=class_getInstanceMethod(object_getClass(nativeItem),sel_registerName("_internalItemPadding"));
   if(!padding || strcmp(method_getTypeEncoding(padding),"v24@0:8d16") || !paddingGetter || strcmp(method_getTypeEncoding(paddingGetter),"d16@0:8"))return false;
   makeClasses();
-  item.window = msg(window,"retain");item.nativeView=msg(msg(nativeItem,"view"),"retain");
+  mak4_icon_owner_set(k,nativeItem);item.nativeView=msg(msg(nativeItem,"view"),"retain");
   item.nativePadding=msg<double>(nativeItem,"_internalItemPadding");
   item.overlay = msg(msg((id)overlayClass, "alloc"), "initWithFrame:", CGRectMake(0,0,k==Clock?msg<CGRect>(host,"frame").size.width:22,22));
-  item.host=msg(item.overlay,"retain");
   msg<void>(item.overlay, "setWantsLayer:", true);
   msg<void>(item.overlay, "setLayerContentsRedrawPolicy:", 2L); // NSViewLayerContentsRedrawDuringViewResize
   msg<void>(item.overlay, "setAutoresizingMask:", 18UL);        // width and height follow Apple's view
@@ -830,9 +787,10 @@ bool attach(Kind k) {
 id windowObserver = nil;
 void reattach() {
   for (int k = 0; k < KindCount; k++)
-    if (items[k].on && autosaves[k] && !attached(items[k])) try { attach(Kind(k)); } catch (...) {}
+    if (items[k].on && autosaves[k] && !attached(Kind(k))) try { attach(Kind(k)); } catch (...) {}
 }
 void observeWindows(bool start) {
+  mak4_icon_owner_watch(start?reattach:nullptr);
   id center = msg(cls("NSNotificationCenter"), "defaultCenter");
   if(expanderObserver && !start){msg<void>(center,"removeObserver:",expanderObserver);msg<void>(expanderObserver,"release");expanderObserver=nil;}
   if(!start){if(expanderWindow)msg<void>(expanderWindow,"release");expanderWindow=nil;expanderState(false);}
@@ -973,7 +931,7 @@ std::string summary() {
   std::string on, waiting, off;
   for (int k = 0; k < KindCount; k++) {
     if (!serves(Kind(k))) continue;
-    auto &list = !items[k].on ? off : k == Keyboard || attached(items[k]) ? on : waiting;
+    auto &list = !items[k].on ? off : k == Keyboard || attached(Kind(k)) ? on : waiting;
     list += std::string(list.empty() ? "" : " ") + names[k];
   }
   std::string s;
@@ -1028,13 +986,13 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
       out << names[k] << "\t";
       if (!items[k].on) out << "Apple's";
       else if (k == Keyboard) out << "label " << keyboardSource;
-      else if (!attached(items[k])) out << "Oxygen once in the menu bar";
+      else if (!attached(Kind(k))) out << "Oxygen once in the menu bar";
       else if (k == Clock) {
-        id status = items[k].window ? msg(items[k].window, "statusItem") : nil;
+        id status = mak4_icon_owner_get(k),window=msg(status,"_window");
         out << "KDE clock " << clockState.content.width << "x" << clockState.content.height << " (requested length " << clockLength
             << ", item length " << (status ? msg<double>(status, "length") : -1) << ", original " << originalClockLength
-            << ", window width " << (items[k].window ? msg<CGRect>(items[k].window, "frame").size.width : -1)
-            << ", host width " << (items[k].host ? msg<CGRect>(items[k].host, "frame").size.width : -1) << ")";
+            << ", window width " << (window ? msg<CGRect>(window, "frame").size.width : -1)
+            << ", host width " << (items[k].overlay ? msg<CGRect>(items[k].overlay, "frame").size.width : -1) << ")";
       }
       else out << items[k].icon << (items[k].label.empty() ? "" : " " + items[k].label);
       if (k == Wifi && items[k].on && !wifiUnmonitored.empty()) out << " (not monitored: " << wifiUnmonitored << ")";
@@ -1059,8 +1017,8 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
         id button = inputButton();
         need(method_getImplementation(titleImageMethod) == (IMP)titleImage, "keyboard: the titleImage hook was replaced");
         need(!button || !keyboardImage || msg(button, "image") == keyboardImage, "keyboard: the status item shows another image");
-      } else if (items[k].window) {
-        need(attached(items[k]), std::string(names[k]) + ": Apple's icon is back; apply again");
+      } else if (mak4_icon_owner_get(k)) {
+        need(attached(k), std::string(names[k]) + ": Apple's icon is back; apply again");
       }
     }
     need(any, "No Oxygen status icons in this process");
