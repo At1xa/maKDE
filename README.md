@@ -1,0 +1,153 @@
+# MAK4(1)
+
+## NAME
+
+mak4 — KDE Plasma components and a replacement panel for macOS
+
+## SYNOPSIS
+
+```bash
+make install
+mak4 on
+mak4 panel size 48
+mak4 status
+mak4 off
+```
+
+## DESCRIPTION
+
+mak4 runs on Apple silicon macOS 14.5. It provides a KDE Plasma panel,
+application menus, tray, task icons and clock, together with independent Dock,
+Finder, window-button and icon-cache components. Private runtime interfaces are
+admitted against the supported system build.
+
+The panel renders the selected KDE Plasma theme. Oxygen is the default and
+fallback when no other theme is selected; it is not bundled with mak4. The
+current build still exports Oxygen artwork; general theme selection is tracked
+under KDE themes in the retirement checklist.
+
+The panel has one composed window per menu Space. The host owns its background,
+body geometry, docking animation and input placement. Application menus and tray
+owners supply live offscreen rendering contexts. Tasks, global menu, tray and
+inert clock share body coordinates and a single animation transaction.
+
+The default body is 48 points. Ordinary desktop panels float and dock when a
+window touches them; fullscreen reveal uses an attached panel. Geometry and
+artwork come from KDE/Plasma and the selected theme. The host prepares the
+rounded animation poses, caches artwork and keeps its native window envelope
+fixed during docking.
+
+## OWNERSHIP
+
+Apple's menu bar is not fully retired. Native application title windows are
+retired in the admitted app runtimes. WindowServer still produces native menu-bar
+outputs; native status registration and original status windows remain. Reveal
+and Mission Control fade still use native bar/Dock events. The replacement
+publishes its thickness through the native display-height metric.
+
+WindowServer remains the compositor. Full retirement requires replacing native
+bar production and recreation while retaining required system interfaces and
+restoration. See the retirement checklist and
+[mak4-menu-ownership(7)](man/man7/mak4-menu-ownership.7).
+
+## INSTALLATION
+
+Requirements: Xcode Command Line Tools, LuaJIT on PATH, supported macOS private
+interfaces, and injection permissions for the selected components.
+Dock/WindowServer loading requires SIP and library-validation settings compatible
+with the loader. Keep AMFI enabled. Run commands as the login user; elevation is
+requested as needed.
+
+`make install` uses `HOMEBREW_PREFIX`, an existing installation prefix, or
+`/usr/local`, in that order. Override it with `make install PREFIX=...`.
+After installation, `mak4 build` rebuilds and updates that installation from any
+directory. Default `make` updates a registered installation; `AUTO_INSTALL=0`
+keeps the build local. Use installed `mak4`; run `mak4 panel on` to reload changed
+panel runtimes. Installed runtimes operate without the checkout; rebuilding
+requires it.
+
+## COMMANDS
+
+| Command | Current purpose |
+|---|---|
+| `on`, `off`, `status`, `toggle` | Control the runtime group, including the panel |
+| `build` | Rebuild and update the registered installation |
+| `panel on\|off\|status\|toggle` | Control the composed replacement panel |
+| `panel size [POINTS]` | Read or save body thickness |
+| `panel test [SECONDS]` | Run the installed panel's foreground test |
+| `checklist` | Show current coverage and retirement work |
+| `dock-background`, `dock-icon`, `dock-trash` | Native Dock artwork components |
+| `windowbuttons` | Theme close/minimize/zoom artwork in application windows |
+| `folderpreview` | Finder folder-picture previews |
+| `menubar-icons` | Replacement status artwork and native state/action adapters |
+| `theme`, `appicon`, `foldericon` | IconServices theme and individual icon-cache operations |
+| `finder-tweaks` | Finder preference controls |
+
+`theme`, `appicon`, `foldericon` and `finder-tweaks` are controlled separately
+from the runtime group. Native menu-bar styling and individual menu/status/task
+previews are separate component commands; they do not establish bar retirement.
+See `mak4 --help` and `man mak4` for exact arguments and restoration commands.
+
+## CONFIGURATION
+
+`config/panel.json` supplies integrated defaults. Persistent panel settings live
+at `~/Library/Application Support/mak4/panel.json`. `MAK4_MENU_CONFIG` selects an
+explicit configuration. The integrated panel uses the full-width top edge.
+
+Panel settings include `thickness`, `floating`, `opacityMode`, `fontSize`, text
+colours and exported `panelAssets`/`taskAssets` theme directories. Independent
+previews also expose Plasma length/alignment settings. Arbitrary KDE theme
+selection is incomplete; Oxygen is the current default and fallback.
+
+Clock actions, the Apple-logo menu, widgets and hot corners/settings adapters
+are excluded from the replacement's scope. Native Dock service ownership is a
+separate workstream.
+
+## SOURCE LAYOUT
+
+| Path | Responsibility |
+|---|---|
+| `mak4`, `src/cmd/` | Installed command dispatch and component orchestration |
+| `src/panel/` | Composed panel, tasks, clock, input and popup placement |
+| `src/menubar/` | App-menu/status adapters, Space/display contracts and native ownership |
+| `src/inject/` | arm64e loader and runtime admission/loading |
+| `src/dock/` | Dock runtimes, service implementation and shared frame renderer |
+| `src/buttons/`, `src/finder/` | Window-button and Finder runtimes |
+| `src/iconcache.hpp`, `src/preview.hpp` | Icon cache/restore and folder-preview support |
+| `config/`, `themes/`, `profiles/`, `assets/` | Configuration and artwork inputs/outputs |
+| `tests/` | Component, native-contract and foreground fixtures |
+| `scripts/` | Analysis and probe programs; their output goes to `build/probe/` |
+| `man/` | Manuals, generated from Markdown by quire |
+| `build/` | Ignored build outputs |
+| `../mak4-research/` | Markdown sources of the manuals, the `work/` task lists, evidence and analysis state; `MAK4_RESEARCH` names another location |
+
+`make kde-sources` fetches the KDE checkouts at the commits pinned in the
+Makefile; `make assets` generates artwork.
+Preserve `backups/` for icon-cache restoration. Runtime libraries are loaded by
+content hash; menu/status control runs through owner main-loop message ports.
+
+## VALIDATION
+
+```bash
+make test AUTO_INSTALL=0
+make test-panel-host AUTO_INSTALL=0
+```
+
+Run foreground/native UI suites sequentially in an unlocked session. They can
+activate existing applications or open menus/Mission Control. Check the running
+panel before state-changing tests and restore foreground/test state. General tests
+do not certify complete native producer shutdown; the checklist separates
+implemented functionality from retirement and regression checks. See
+[AGENTS.md](AGENTS.md) for the working rules and
+[mak4-runtime-failures(7)](man/man7/mak4-runtime-failures.7) for recovery contracts.
+
+## SEE ALSO
+
+[Project instructions](AGENTS.md),
+[mak4-research-index(7)](man/man7/mak4-research-index.7),
+[mak4-implementation(7)](man/man7/mak4-implementation.7),
+[mak4-menu-ownership(7)](man/man7/mak4-menu-ownership.7),
+[mak4-research(7)](man/man7/mak4-research.7), [mak4-dock(7)](man/man7/mak4-dock.7).
+
+`make install` installs the manuals; read one with `man mak4-research-index`,
+or from the checkout with `man -M man mak4-research-index`.
