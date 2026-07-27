@@ -1,5 +1,6 @@
 #include "panel-image.hpp"
 #include "raster-cache.h"
+#include "raster-stretch.h"
 #include "../dock/frame.hpp"
 #include <list>
 #include <memory>
@@ -28,7 +29,7 @@ std::string sideOf(const std::string &location) {
 }
 }
 
-static CGImageRef cached(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, bool isMask, std::string &error) noexcept {
+static CGImageRef cached(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, unsigned isMask, std::string &error) noexcept {
   try {
     std::lock_guard<std::mutex> guard(lock);
     need(!directory.empty(), "Missing Oxygen panel directory");
@@ -41,6 +42,7 @@ static CGImageRef cached(const std::string &directory, const std::string &locati
     auto rendered = isMask ? oxygenPanel::renderMask(assets, side, width, height, scale, borders)
                            : oxygenPanel::render(assets, side, width, height, scale, borders);
     need(rendered, "Cannot render Oxygen panel");
+    if (isMask == 2) { auto compact = mak4_raster_stretch(rendered); CGImageRelease(rendered); rendered = compact; }
     mak4_raster_put(&images, &key, rendered, MAK4_RASTER_BUDGET, MAK4_RASTER_ENTRIES);
     error.clear();
     return rendered;
@@ -57,6 +59,9 @@ CGImageRef image(const std::string &directory, const std::string &location, unsi
 }
 CGImageRef mask(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, std::string &error) noexcept {
   return cached(directory, location, borders, width, height, scale, true, error);
+}
+CGImageRef stretchMask(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, std::string &error) noexcept {
+  return cached(directory, location, borders, width, height, scale, 2, error);
 }
 
 bool shadow(const std::string &directory, Shadow &out, std::string &error) noexcept {

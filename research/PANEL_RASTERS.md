@@ -2,7 +2,7 @@
 
 ## NAME
 
-mak4-panel-rasters - raster cache bounds and measurement
+mak4-panel-rasters - compact blur masks, cache bounds and measurement
 
 ## SYNOPSIS
 
@@ -10,7 +10,15 @@ mak4-panel-rasters - raster cache bounds and measurement
 
 `build/panel-raster-probe assets/oxygen-panel WIDTH SCALE [PIXELS]`
 
+`make build/panel-raster-compact-probe AUTO_INSTALL=0`
+
+`build/panel-raster-compact-probe assets/oxygen-panel WIDTH SCALE [PIXELS]`
+
+`make probe-panel-mask-stretch AUTO_INSTALL=0`
+
 `make test-raster-cache AUTO_INSTALL=0`
+
+`make test-raster-stretch AUTO_INSTALL=0`
 
 ## DESCRIPTION
 
@@ -21,7 +29,7 @@ references are separate resources; these limits do not bound total process
 memory. Eviction cannot invalidate displayed images. Failed rendering does
 not insert an entry; failed admission returns the rendered image uncached.
 
-The probe requests the nine rounded top-panel poses at 48 pt thickness, each
+The reference probe requests nine rounded top-panel poses at 48 pt thickness, each
 with translucent frame, opaque frame and mask. It prints actual requested and
 cache-owned raster bytes, cache counters, elapsed request/read time and
 TASK_VM_INFO resident, internal and physical-footprint bytes. Optional PIXELS
@@ -30,7 +38,7 @@ Physical-memory accounting can lag and differs from logical raster storage.
 The probe is a disposable own-process measurement, not an installed animation
 or interaction benchmark.
 
-Measured with the current shipped Oxygen assets:
+Full-width reference working sets with the current shipped Oxygen assets:
 
 | Width/scale | Nine-pose raster bytes | Warm requests |
 |---|---:|---|
@@ -38,19 +46,16 @@ Measured with the current shipped Oxygen assets:
 | 1440 pt / 2x | 22,270,464 | All 27 hit |
 | 3840 pt / 2x | 59,595,264 | All 27 hit |
 
-Complete first-pass provider buffers match the baseline implementation at all
-three sizes. At 3840 pt/2x, baseline and bounded-cache own-process physical
-footprints after writing pixels were 64,374,336 and 64,259,712 bytes; internal
-bytes were 91,340,800 and 91,209,728. Warm replay/read times were 0.044-0.073 ms
-and 0.052-0.062 ms. These individual runs establish neither a memory saving
-nor a speedup for a working set below the budget. The running installed
-baseline's footprint was 35 MiB, including 5,536 KiB of CG raster data; that
-category includes other artwork. After installed off/on, the new process
-reported 29 MiB and 5,472 KiB of CG raster data. The differing process ages,
-allocator reclamation and live system content prevent attributing that
-footprint difference to this cache change. The four Space panels, eight tray
-slots, five applet layers and one raster layer per panel remained present;
-the installed status endpoint reported no rejected pixels.
+The compact probe substitutes resizable blur masks in the same workload. At
+1440 pt/2x, retained mask bytes are 49,536 rather than 2,474,496, reducing
+total raster ownership from 22,270,464 to 19,845,504 bytes. All 27 requests hit
+on warm replay. In individual own-process runs after writing provider buffers,
+physical footprint was 26,248,960 bytes with full masks and 24,774,336 with
+compact masks; internal bytes were 53,166,080 and 51,707,904. Warm request/read
+times were 0.068-0.149 ms and 0.029-0.031 ms. These are workload observations,
+not installed interaction or compositor speedup measurements. A fresh-process
+footprint is not comparable to a long-running host without controlling
+allocator state and live content.
 
 ### Compact artwork
 
@@ -65,10 +70,37 @@ identical full-height columns is one pixel for the translucent frame, three
 for the opaque frame and 7,605 for the mask. The artwork is not a uniform
 middle strip. A single contentsCenter using repeated middle pixels is not an
 established pixel-equivalent replacement. Per-piece composition or a validated
-tiling/stretch representation remains necessary. Masks require separate
-validation through their actual consumer.
+tiling/stretch representation remains necessary for frame artwork.
 
-Remaining work: compact artwork in both consumers; endpoint/in-flight pose
+### Blur masks
+
+`raster-stretch.c` compacts only eight-bit masks with exactly repeated middle
+columns. Every varying column is retained in symmetric caps. One constant
+pixel guards each seam from filtering; the power-of-two compact image keeps
+two constant center columns. Decode values remain unchanged. Unsupported
+formats, nonuniform middles and creation failures retain the original image.
+No checksum substitutes for exact pixel equality.
+
+`mask-image.m` gives compact images their source size and point-sized left/right
+caps. NSVisualEffectView consumes these through its public resizable maskImage
+contract. Full-size fallback uses the ordinary image size without caps. The
+host uses full-size masks while its window backing scale differs from the
+target display, preserving the ordinary path during display migration. The
+cache distinguishes ordinary and compact mask requests. Frame rendering still
+uses its original temporary full-size mask, with unchanged frame pixels.
+
+`probe-panel-mask-stretch` checks 1,152 comparisons: north/south, 1x/2x,
+24/48 pt thickness, all nine gap poses and all 16 border sets. It obtains
+contents/cap settings from an actual NSVisualEffectView mask layer and renders
+them over opaque content with Core Animation's Metal renderer at the matching
+source/render scale. Exact output matches the full-image reference. Reference
+checks require opaque centers and transparent rounded corners. The aggregate
+source rasters are 148,469,760 bytes; compact masks are 1,695,168 bytes.
+The fixture briefly shows its own window behind existing windows, then closes
+it; it does not activate the app. A physical 1x display and display migration
+still require installed acceptance. renderInContext is not the GPU mask test.
+
+Remaining work: compact frame artwork in both consumers; endpoint/in-flight pose
 retention; measurements above the byte budget; installed transition/rendering
 and physical-memory comparisons. Native producer retirement is unchanged by
 cache ownership bounds.
@@ -77,10 +109,14 @@ cache ownership bounds.
 
 `src/menubar/raster-cache.c`, `raster-cache.h` - ownership and LRU policy.
 
+`src/menubar/raster-stretch.c`, `mask-image.m` - mask compaction and AppKit caps.
+
 `src/menubar/panel-image.cpp`, `runtime.cpp` - rendering and consumer glue.
 
 `research/tools/panel-raster.c`, `panel-raster-render.cpp` - C probe and
 existing-renderer bridge.
+
+`research/tools/panel-mask-stretch.m` - native mask and GPU equivalence fixture.
 
 ## SEE ALSO
 

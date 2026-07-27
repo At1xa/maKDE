@@ -105,10 +105,10 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [view start];NSUInteger reads=model.reads;[view start];
  check::that(model.reads==reads,"Repeated preview start keeps one model subscription");
  model.fixture=@[item(@"file:///Applications/OtherFixture.app")];
- [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];pump();[view layoutSubtreeIfNeeded];
+ [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();[view layoutSubtreeIfNeeded];
  check::that(model.reads==reads+1 && [view.taskApplet.items isEqual:model.fixture],"Running preview follows application snapshots through one subscription");
  [view stop];[view stop];reads=model.reads;
- [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];pump();
+ [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
  check::that(model.reads==reads,"Preview stop releases model collection and queued event delivery");
  weak=view;window.contentView=nil;view=nil;[window close];
  }

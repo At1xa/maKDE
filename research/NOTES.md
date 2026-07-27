@@ -183,6 +183,13 @@ Failed rendering or admission leaves displayed images valid; an image larger
 than the budget is returned without cache ownership. Clear releases only cache
 references. The panel serializes calls with its existing asset lock;
 WindowServer uses its serialized layer/control path.
+Panel blur masks use `raster-stretch.c`: an exact repeated middle becomes two
+constant columns between symmetric retained caps, with a constant-pixel filter
+guard. The compact image has power-of-two width. `mask-image.m` supplies its
+point-sized caps to NSVisualEffectView; full-width fallback keeps the ordinary
+image size and no caps. A host whose backing scale has not yet matched its
+target display uses the ordinary mask. Cache identity distinguishes compact from ordinary
+masks. Full-size masks used temporarily to render frame artwork are unchanged.
 The clock has a small text backing under the shared body, rather
 than forcing a full-width bitmap to resize on every animation step.
 
@@ -196,8 +203,9 @@ Native parents, constraints and classes are saved for restoration. The staged
 validation and remaining input/lifecycle work are in
 [status items](STATUS_ITEMS.md).
 
-For unconverted items, status.mm moves native status roots into source panels. Standard buttons
-retain actions; custom views retain their native class. Distributed layout
+For unconverted items, status.mm moves native status roots into live source
+panels, without a mak4 desktop capture/copy registry. Standard buttons retain
+actions; custom views retain their native class. Distributed layout
 messages carry destination Space and overview state. Integrated mode publishes
 one live context per item instead of creating per-Space tray windows. The host
 packs application applets to the left of system tray grids, using the grid flag
@@ -237,8 +245,25 @@ release. This preserves custom controls that dequeue events in their own loop.
 
 src/panel/dock-items.mm collects pinned/running targets through preferences and
 Workspace events. Open/reveal uses LaunchServices and bookmark resolution.
-task-applet.mm shares icon/frame caches and stable item views. DigitalClock.hpp
-and clock-renderer.hpp implement KDE clock geometry and cached text drawing.
+`task-model.m` separates activation from structural invalidation. Known active
+PID/bundle identities update only selection fields without enumerating apps or
+deep-comparing the model. Launch/termination, hide/unhide, preferences, badges
+and unknown or replaced PID identities retain full snapshot reconciliation.
+The model owns committed arrays; failed snapshots preserve them and structural
+dirty state for the next event. Revision checks reject a snapshot superseded by
+a nested publication. Scheduling and structural dirtiness remain independent.
+task-applet.mm shares icon/frame caches and stable item views.
+`task-theme.c` resolves the finite state/direction/hover prefix table and fixed
+margins once per shared theme. Integer identities share aliased prefixes in
+the existing 32-image LRU. `presentation-cache.m` retains each button's image
+wrappers until theme, state, dimensions, scale or direction changes. Failed
+wrapper preparation preserves the previous pair for retry. Item revisions
+replace the cached task-button accessibility array; clock date/time changes
+replace its cached accessibility string. Each button/preview clears its own
+retained presentation state on destruction. Artwork and rendering paths are
+unchanged.
+DigitalClock.hpp and clock-renderer.hpp implement KDE clock geometry and cached
+text drawing.
 Clock changes are event-driven with a timer to the next minute.
 Dock compatibility is defined in [DOCK_COMPATIBILITY.md](DOCK_COMPATIBILITY.md).
 

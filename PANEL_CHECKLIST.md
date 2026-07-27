@@ -202,9 +202,19 @@ window snapshots. Reveal uses amount-free owner wake-ups and host-owned amount
 reads/window movement; a host-only fractional event source still needs validation.
 Popup geometry, tray-child lookup and placement-field comparison are cached.
 Retain immutable published surfaces and off-screen discovery where required.
+Task artwork now resolves prefixes/margins once, shares integer-keyed cached
+images, and skips unchanged per-button frame requests. Task accessibility
+arrays follow item revisions; clock accessibility labels follow date/time
+content. Activation-only model updates copy only changed selection records;
+structural events retain full snapshots and exact comparison. Preview
+geometry/metrics remain open.
+The legacy mak4 desktop capture/copy producer and per-status-item copy
+registries are absent. Hosted source windows/contexts remain retirement work.
 Panel raster cache ownership is bounded to 64 MiB/64 entries; WindowServer's
-cache is bounded to 8 MiB/eight entries. Full-width rendering and warming every
-gap pose remain. Compact artwork and endpoint/in-flight retention are next;
+cache is bounded to 8 MiB/eight entries. Blur masks use compact exact repeated
+columns with resizable NSVisualEffectView caps. Full-width frame rendering and
+warming every gap pose remain. Compact frame artwork and endpoint/in-flight
+retention are next;
 the existing nonuniform frame cannot use an unverified single contentsCenter.
 
 1. [x] **Production install manifest.** `make production` writes

@@ -1,5 +1,7 @@
 #pragma once
 #import <AppKit/AppKit.h>
+#include <stdint.h>
+#include "task-model.h"
 
 namespace panelDock {
 // Immutable, serializable input/output for the panel's task applet. No Dock tile
@@ -14,7 +16,7 @@ typedef NS_ENUM(NSUInteger, MAK4DockAction) {
     MAK4DockActionReveal
 };
 
-@interface MAK4DockItems : NSObject
+@interface MAK4DockItems : NSObject <MAK4TaskModelSource>
 @property(nonatomic, readonly) NSArray<NSDictionary *> *items;
 @property(nonatomic, readonly) NSUInteger revision;
 // Application badge labels by process id (MAK4DockBadges); items carry "badge".

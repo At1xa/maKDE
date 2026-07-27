@@ -35,7 +35,6 @@
 #define MAK4_TEXT(a) MAK4_TEXT_INNER(a)
 #define MAK4_STATUS_PANEL MAK4_JOIN(MAK4_STATUS_CLASS,_Panel)
 #define MAK4_STATUS_ENTRY MAK4_JOIN(MAK4_STATUS_CLASS,_Entry)
-#define MAK4_STATUS_COPY MAK4_JOIN(MAK4_STATUS_CLASS,_Copy)
 
 
 // Press diagnostics for the status command: presses that reached a host, and for the last
@@ -206,7 +205,6 @@ static void setCurrentEvent(NSEvent *event) {
     NSAutoresizingMaskOptions savedMask;
     BOOL savedPosts;
     NSPanel *host;
-    menuSpaces::DesktopCopies spaceCopies;
     MAK4_STATUS_CLASS *container;
     NSMutableArray *observers;
     NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
@@ -234,16 +232,6 @@ static void setCurrentEvent(NSEvent *event) {
 @end
 @implementation MAK4_STATUS_ENTRY
 - (void)dealloc {if(pixels)CFRelease(pixels);}
-@end
-
-namespace {bool copyClicked(NSWindow *copy,NSEvent *event);}
-// The picture of an item on another desktop. A press on it goes to the real item.
-@interface MAK4_STATUS_COPY : NSImageView
-@end
-@implementation MAK4_STATUS_COPY
-- (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}
-- (void)mouseDown:(NSEvent *)event {if(!copyClicked(self.window,event))[super mouseDown:event];}
-- (void)rightMouseDown:(NSEvent *)event {if(!copyClicked(self.window,event))[super rightMouseDown:event];}
 @end
 
 namespace {
@@ -363,28 +351,6 @@ void carry(NSWindow *from,NSWindow *to,NSPoint before,NSPoint after){
 MAK4_STATUS_ENTRY *hosted(id button){
     for(MAK4_STATUS_ENTRY *entry in entries)if(entry->button==button && button && (entry->raster || [button window]==entry->host))return entry;
     return nil;
-}
-// Apple's replicant model: a press on an item's copy belongs to the real item. The real
-// item moves to this desktop (where the copy stands) and receives the same press.
-// Without this, a press before the panel's layout for this desktop arrived went
-// through the picture and nothing opened.
-bool copyClicked(NSWindow *copy,NSEvent *event){
-    for(MAK4_STATUS_ENTRY *entry in entries){
-        if(!entry->spaceCopies.owns(copy))continue;
-        NSArray *topology=nativePresentation::managedDisplays();
-        menuSpaces::Target active;
-        for(const auto &target:menuSpaces::targets(topology))if(menuSpaces::current(target,topology)){active=target;break;}
-        if(!active.space || active.fullscreen)return false;
-        entry->spaceCopies.prepare(entry->host,active);
-        [entry->host setFrame:copy.frame display:NO];
-        [entry->host orderFrontRegardless];
-        entry->spaceCopies.hideCurrent(active);
-        [entry->host sendEvent:[NSEvent mouseEventWithType:event.type location:event.locationInWindow
-            modifierFlags:event.modifierFlags timestamp:event.timestamp windowNumber:entry->host.windowNumber
-            context:nil eventNumber:event.eventNumber clickCount:event.clickCount pressure:event.pressure]];
-        return true;
-    }
-    return false;
 }
 // The native class under our proxy, also after restore or when KVO subclassed the proxy.
 Class base(id object){
@@ -1137,7 +1103,6 @@ void host(NSWindow *window){
     NSHashTable *closed=objc_getAssociatedObject(window,closedKey());
     if([closed containsObject:item])return;
     MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];entry->popupEdge=NAN;
-    entry->spaceCopies.viewClass=MAK4_STATUS_COPY.class;
     NSView *owned=getter(item,"view");
     NSView *wrapper=button.superview;
     if(panelMode && hostButtons && button && proxy && !owned && mak4_status_views_hooked() && !restrictedOwner() && wrapper.superview &&
@@ -1253,7 +1218,6 @@ void adopt(){
 }
 void unhost(MAK4_STATUS_ENTRY *entry){
     if(![entries containsObject:entry])return;
-    entry->spaceCopies.clear();
     for(id token in entry->observers)[NSNotificationCenter.defaultCenter removeObserver:token];
     observing-=entry->observers.count;entry->observers=nil;
     if(entry->raster){
@@ -1428,7 +1392,6 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     if(panelRight<0 || (!rasterOnly && (!active.space || (panelSpace && panelSpace!=active.parent))))return;
     NSUInteger gridIndex=0;
     for(MAK4_STATUS_ENTRY *entry:shown){
-        entry->spaceCopies.clear();
         NSSize size=entry->root.frame.size;
         if(flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false))size.width=grid.cellWidth;
         CGFloat height=ownGrid?grid.cellHeight:panelHeight;
@@ -1540,7 +1503,7 @@ void layout(){
         // Released by the app without removeStatusItem:; its window normally closes first.
         if(!item){unhost(entry);continue;}
         if(entry->raster && !entry->button && getter(item,"view")!=entry->root){NSWindow *window=entry->original;unhost(entry);host(window);scheduleLayout();continue;}
-        if(!item.visible){[entry->host orderOut:nil];entry->spaceCopies.clear();continue;}
+        if(!item.visible){[entry->host orderOut:nil];continue;}
         shown.push_back(entry);
     }
     if(panelMode){panelLayout(shown);laying=false;return;}

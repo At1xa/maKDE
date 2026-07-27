@@ -1,6 +1,7 @@
 #import "preview.hpp"
 #include "clock-renderer.hpp"
 #include "row-geometry.hpp"
+#include "presentation-cache.h"
 #include "../menubar/panel-image.hpp"
 #include "../menubar/panel-geometry.hpp"
 #include "../menubar/surface-config.hpp"
@@ -32,6 +33,7 @@
  NSRect _backgroundRect;
  CGFloat _backgroundScale,_clockEnd,_menuStart;
  NSAccessibilityElement *_clockElement;
+ mak4_clock_label _clockLabel;
  id _subscription;
  NSMutableArray *_observers;
  id _wakeObserver;
@@ -149,7 +151,7 @@
  // Row allocator: the clock is the trailing slot; status sits 4 pt (smallSpacing) left of it.
  CGFloat trayRight=width-geometry.content.right-(_clockFits?_clock.content.width+4:0);
  if(trayRight!=_trayRight){_trayRight=trayRight;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
- _clockElement.accessibilityValue=[NSString stringWithFormat:@"%@ %@",(__bridge NSString *)_clock.dateText ?: @"",(__bridge NSString *)_clock.timeText ?: @""];
+ _clockElement.accessibilityValue=mak4_panel_clock_label(&_clockLabel,_clock.dateText,_clock.timeText);
  _clockElement.accessibilityFrameInParentSpace=_clock.contentFrame(self.bounds,_clockEnd);
  NSRect clockFrame=NSMakeRect(width-_clockEnd-_clock.content.width,0,_clock.content.width,height);
  if(!NSEqualRects(_clockView.frame,clockFrame))_clockView.frame=clockFrame;
@@ -204,6 +206,7 @@
  if(_wakeObserver)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_wakeObserver];_wakeObserver=nil;
 }
 - (void)dealloc {
+ mak4_panel_clock_label_clear(&_clockLabel);
  if(_subscription)[_model unsubscribe:_subscription];[_minute invalidate];
  for(id observer in _observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
  if(_wakeObserver)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:_wakeObserver];

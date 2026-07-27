@@ -201,6 +201,22 @@ void run() {
     check::that(g != f, "after clear() nothing stale is returned");
     CGImageRelease(a); CGImageRelease(f); CGImageRelease(g);
 
+    check::section("Resizable mask cache recovery");
+    std::string maskError;
+    auto retry = root / "retry";
+    auto failedMask = menuPanel::stretchMask(retry, "top", AllBorders, 400, 24, 2, maskError);
+    check::that(!failedMask && !maskError.empty(), "a missing mask asset set fails without committing an image");
+    writeAssets(retry, {});
+    auto fullMask = menuPanel::mask(retry, "top", AllBorders, 400, 24, 2, maskError);
+    auto smallMask = menuPanel::stretchMask(retry, "top", AllBorders, 400, 24, 2, maskError);
+    auto sameMask = menuPanel::stretchMask(retry, "top", AllBorders, 400, 24, 2, maskError);
+    check::that(fullMask && smallMask && maskError.empty() && CGImageGetWidth(smallMask) < CGImageGetWidth(fullMask),
+                "later valid assets recover with separate full and compact mask entries");
+    check::that(sameMask == smallMask, "unchanged mask requests retain the compact cached image");
+    menuPanel::clear();
+    check::that(CGImageGetHeight(smallMask) == 48, "clearing leaves a consumer's compact mask valid");
+    CGImageRelease(fullMask); CGImageRelease(smallMask); CGImageRelease(sameMask);
+
     check::section("Oxygen renderer: margins and invalid input");
     double m[4];
     std::string error;

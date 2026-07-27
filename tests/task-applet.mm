@@ -132,7 +132,9 @@ int main(int argc,char **argv){@autoreleasepool{try{
  NSUInteger ownedAreas=0;for(NSTrackingArea *area in firstButton.trackingAreas)if(area.owner==firstButton)++ownedAreas;
  check::that(tracking && ownedAreas==1 && [firstButton.trackingAreas containsObject:tracking] && (tracking.options&NSTrackingInVisibleRect),"Task tracking updates reuse one area that follows the visible bounds");
  NSImage *normalFrame=[firstButton valueForKey:@"frameImage"],*hoverFrame=[firstButton valueForKey:@"hoverImage"];
+ NSArray *buttonArray=view.taskButtons;
  view.needsLayout=YES;[view layoutSubtreeIfNeeded];
+ check::that(view.taskButtons==buttonArray && view.accessibilityChildren==buttonArray,"Unchanged layouts and accessibility queries reuse the item-revision button array");
  check::that(normalFrame && hoverFrame && [firstButton valueForKey:@"frameImage"]==normalFrame && [firstButton valueForKey:@"hoverImage"]==hoverFrame,"Unchanged layouts reuse normal and hover NSImage wrappers");
  NSMutableDictionary *inactive=[first mutableCopy];inactive[@"active"]=@NO;
  view.items=@[inactive,second];[view layoutSubtreeIfNeeded];
@@ -203,7 +205,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [displayA start];[displayB start];
  check::that(shared.reads==1 && [displayA.items isEqual:displayB.items],"Two displays share one initial model read");
  shared.fixture=@[second];
- for(int i=0;i<4;++i)[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidActivateApplicationNotification object:nil];
+ for(int i=0;i<4;++i)[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];
  pump();check::that(shared.reads==2 && [displayA.items isEqual:shared.fixture] && displayA.items==displayB.items,"Shared event bursts update both applets with one snapshot");
  [displayA stop];shared.fixture=@[first,second];[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
  check::that(displayA.items.count==1 && displayB.items.count==2,"Stopping one display preserves collection for another");

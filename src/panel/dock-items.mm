@@ -147,12 +147,14 @@ NSArray<NSDictionary *> *applications(){
     NSMutableDictionary *_bookmarks;
     NSUInteger _revision,_generation;
     NSDictionary<NSNumber *,NSString *> *_badges;
+    mak4_task_model_state _modelState;
 }
 - (instancetype)init {if((self=[super init])){_items=@[];_subscribers=[NSMutableDictionary new];}return self;}
 - (NSArray<NSDictionary *> *)items{return _items;}
 - (NSUInteger)revision{return _revision;}
 - (NSDictionary *)readPreferences {return panelDock::preferences();}
 - (NSArray *)runningApplications {return panelDock::applications();}
+- (NSRunningApplication *)activeApplication{return NSWorkspace.sharedWorkspace.frontmostApplication;}
 - (NSArray *)snapshot {
     if(_preferencesDirty || !_cachedPreferences){_cachedPreferences=[self readPreferences];_preferencesDirty=NO;_bookmarksDirty=YES;}
     if(_bookmarksDirty || !_resolvedPreferences){
@@ -174,13 +176,13 @@ NSArray<NSDictionary *> *applications(){
 - (NSDictionary<NSNumber *,NSString *> *)badges{return _badges ?: @{};}
 - (void)setBadges:(NSDictionary<NSNumber *,NSString *> *)badges {
     NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
-    if([badges isEqual:_badges])return;_badges=[badges copy];[self schedule];
+    if([badges isEqual:_badges])return;_badges=[badges copy];mak4_task_model_changed(&_modelState);[self schedule];
 }
-- (void)refresh {_preferencesDirty=YES;[self publish];}
+- (void)refresh {_preferencesDirty=YES;mak4_task_model_changed(&_modelState);[self publish];}
 - (void)publish {
     NSAssert(NSThread.isMainThread,@"Panel model runs on the main thread");
-    NSArray *next=[self snapshot];
-    if([next isEqual:_items])return;
+    NSArray *next=nil;
+    if(!mak4_task_model_prepare(&_modelState,self,&next))return;
     _items=next;++_revision;if(self.changed)self.changed(_items,_revision);
     for(id token in [_subscribers.allKeys copy]){
         void (^callback)(NSArray *,NSUInteger)=_subscribers[token];if(callback)callback(_items,_revision);
@@ -194,7 +196,7 @@ NSArray<NSDictionary *> *applications(){
         owner->_pending=NO;if(owner->_started)[owner publish];
     });
 }
-- (void)preferencesChanged {_preferencesDirty=YES;[self schedule];}
+- (void)preferencesChanged {_preferencesDirty=YES;mak4_task_model_changed(&_modelState);[self schedule];}
 - (BOOL)preferencesFileChanged {
     struct stat current={};stat(_preferencesPath.fileSystemRepresentation,&current);
     BOOL changed=current.st_ino!=_preferencesStat.st_ino || current.st_size!=_preferencesStat.st_size ||
@@ -222,6 +224,7 @@ NSArray<NSDictionary *> *applications(){
         [_workspaceObservers addObject:[center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
             MAK4DockItems *owner=weak;if(!owner)return;
             if([name isEqual:NSWorkspaceDidLaunchApplicationNotification] || [name isEqual:NSWorkspaceDidTerminateApplicationNotification])owner->_bookmarksDirty=YES;
+            mak4_task_model_notice(&owner->_modelState,name);
             [owner schedule];}]];
     _preferencesObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.dock.prefchanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak preferencesChanged];}];
     // Watch the parent directory: cfprefsd replaces the plist atomically. Compare

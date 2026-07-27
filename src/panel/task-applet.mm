@@ -3,6 +3,7 @@
 #include "task-image.hpp"
 #include "task-geometry.hpp"
 #include "task-badge.hpp"
+#include "presentation-cache.h"
 #include "../menubar/popup-anchor.hpp"
 #include <memory>
 namespace {
@@ -33,7 +34,9 @@ static NSRect taskIconContent(NSImage *image){
  double sx=image.size.width/pw,sy=image.size.height/ph;
  return NSMakeRect(x*sx,(ph-top-side)*sy,side*sx,side*sy);
 }
-@interface MAK4TaskButton : NSButton
+@interface MAK4TaskButton : NSButton {
+@public struct mak4_task_frames frames;
+}
 @property(nonatomic,copy) NSString *identity;
 @property(nonatomic,readonly,strong) NSImage *frameImage;
 @property(nonatomic,readonly,strong) NSImage *hoverImage;
@@ -54,19 +57,13 @@ static NSRect taskIconContent(NSImage *image){
  BOOL _hover;
  NSEventModifierFlags _pressModifiers;
  NSImage *_highlighted;
- // Borrowed from the corresponding NSImage wrapper.
- CGImageRef _frameSource,_hoverSource;
  taskBadge::Layout _badge;
  NSString *_badgeString;
  NSRect _iconContent; // the artwork's square in image coordinates (NSZeroRect: whole image)
 }
-- (void)updateFrame:(CGImageRef)frame hover:(BOOL)hover size:(NSSize)size {
- NSImage *cached=hover?_hoverImage:_frameImage;
- CGImageRef previous=hover?_hoverSource:_frameSource;
- if(previous==frame && (!frame || NSEqualSizes(cached.size,size)))return;
- NSImage *image=frame?[[NSImage alloc] initWithCGImage:frame size:size]:nil;
- if(hover){_hoverImage=image;_hoverSource=frame;}else{_frameImage=image;_frameSource=frame;}
-}
+- (NSImage *)frameImage{return mak4_task_frames_image(&frames,0);}
+- (NSImage *)hoverImage{return mak4_task_frames_image(&frames,1);}
+- (void)dealloc{mak4_task_frames_clear(&frames);}
 - (void)setIconImage:(NSImage *)image{if(_iconImage==image)return;_iconImage=image;_iconContent=taskIconContent(image);_highlighted=nil;self.needsDisplay=YES;}
 - (void)invalidateBadge {_badge=taskBadge::Layout{};_badgeString=nil;}
 - (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;[self invalidateBadge];}
@@ -173,6 +170,8 @@ static NSRect taskIconContent(NSImage *image){
  NSMutableDictionary<NSString *,MAK4TaskButton *> *_buttons;
  NSMutableDictionary<NSString *,NSImage *> *_icons;
  id _subscription;
+ NSArray<NSButton *> *_taskButtons;
+ uint64_t _themeRevision;
 }
 - (instancetype)initWithAssets:(NSString *)directory model:(MAK4DockItems *)model {
  if((self=[super initWithFrame:NSMakeRect(0,0,0,24)])){
@@ -188,10 +187,11 @@ static NSRect taskIconContent(NSImage *image){
  if([_assetsDirectory isEqual:directory])return;
  auto theme=taskTheme(directory.fileSystemRepresentation);
  _assetsDirectory=[directory copy];_theme=std::move(theme);
+ ++_themeRevision;
  [self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;
 }
 - (NSArray<NSButton *> *)taskButtons {
- NSMutableArray *buttons=[NSMutableArray new];for(NSDictionary *item in _items)if(_buttons[item[@"id"]])[buttons addObject:_buttons[item[@"id"]]];return buttons;
+ return _taskButtons ?: @[];
 }
 - (BOOL)activeItem:(NSDictionary *)item {
  return _activePID?(_activePID.intValue>0 && [item[@"pids"] containsObject:_activePID]):[item[@"active"] boolValue];
@@ -229,6 +229,7 @@ static NSRect taskIconContent(NSImage *image){
   button.iconImage=icon;
  }
  for(NSString *identity in [_buttons.allKeys copy])if(![keep containsObject:identity]){MAK4TaskButton *removed=_buttons[identity];removed.enabled=NO;removed.target=nil;removed.action=nullptr;[removed removeFromSuperview];[_buttons removeObjectForKey:identity];[_icons removeObjectForKey:identity];}
+ _taskButtons=mak4_task_button_array(_items,_buttons);
  [self invalidateIntrinsicContentSize];self.needsLayout=YES;
 }
 - (void)setFinderIcon:(NSImage *)icon{_finderIcon=icon;for(NSDictionary *item in _items)if([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])_buttons[item[@"id"]].iconImage=icon ?: _icons[item[@"id"]];self.needsDisplay=YES;}
@@ -274,7 +275,8 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
    auto launcher=kdeTask::launcher(height,self.launcherInset,scale);
    if(button){
     button.frame=NSMakeRect(x,0,launcher.item.width,height);
-    [button updateFrame:nullptr hover:NO size:NSZeroSize];[button updateFrame:nullptr hover:YES size:NSZeroSize];
+    mak4_task_frame_key key{_themeRevision,UINT_MAX,_topEdge,launcher.item.width,height,scale};
+    if(!mak4_task_frames_match(&button->frames,&key))mak4_task_frames_set(&button->frames,&key,nullptr,nullptr);
     button.iconBox=NSMakeRect(launcher.item.x,launcher.item.y,launcher.item.width,launcher.item.height);
     button.scale=scale;button.iconRect=NSMakeRect(launcher.icon.x,launcher.icon.y,launcher.icon.size,launcher.icon.size);button.needsDisplay=YES;
    }
@@ -283,10 +285,11 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
   if(button){
    button.frame=NSMakeRect(x,0,width,height);
    auto state=button.active?oxygenTask::State::Focus:[item[@"running"] boolValue]?oxygenTask::State::Normal:oxygenTask::State::Launcher;
-   for(bool hover:{false,true}){
-    CGImageRef frame=_theme->image(_topEdge,state,hover,width,height,scale);
-    [button updateFrame:frame hover:hover size:NSMakeSize(width,height)];
-    if(frame)CGImageRelease(frame);
+   mak4_task_frame_key key{_themeRevision,unsigned(state),_topEdge,width,height,scale};
+   if(!mak4_task_frames_match(&button->frames,&key)){
+    oxygenPanel::Owned<CGImageRef,CGImageRelease> normal(_theme->image(_topEdge,state,false,width,height,scale));
+    oxygenPanel::Owned<CGImageRef,CGImageRelease> hover(_theme->image(_topEdge,state,true,width,height,scale));
+    mak4_task_frames_set(&button->frames,&key,normal,hover);
    }
    auto icon=kdeTask::icon(width,height,width,{m.left,m.top,m.right,m.bottom},scale);
    auto box=kdeTask::iconBox(width,height,width,{m.left,m.top,m.right,m.bottom});

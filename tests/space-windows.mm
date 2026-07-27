@@ -15,13 +15,6 @@ NSArray<NSNumber *> *spacesOf(NSWindow *window) {
     return CFBridgingRelease(spacesForWindows(mainConnection(), 7, (__bridge CFArrayRef)ids));
 }
 
-NSArray<NSWindow *> *copyWindows() {
-    NSMutableArray *found = [NSMutableArray new];
-    for (NSWindow *window in NSApp.windows)
-        if ([window.identifier isEqual:@"mak4.status-space-copy"]) [found addObject:window];
-    return found;
-}
-
 NSPanel *hiddenPanel() {
     NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 6, 6)
                                                 styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
@@ -55,48 +48,6 @@ void binding(NSPanel *source, const std::vector<menuSpaces::Target> &targets) {
     check::that(sameWindow, "it stays the same hidden window with the same content");
 }
 
-void copies(NSPanel *source, const std::vector<menuSpaces::Target> &targets, bool clickable) {
-    check::section(clickable ? "Tray copies that take clicks (Apple's replicant model)" : "Picture-only copies");
-    const auto &active = targets.front();
-    menuSpaces::DesktopCopies copies;
-    if (clickable) copies.viewClass = NSImageView.class;
-    copies.prepare(source, active);
-    copies.present(source, targets, active, NSMakeRect(0, 0, 6, 6), false);
-
-    size_t expected = 0;
-    for (const auto &target : targets)
-        if (!target.fullscreen && target.display == active.display) expected++;
-    NSArray<NSWindow *> *made = copyWindows();
-    check::equal(made.count, expected, "one copy per normal desktop on the display");
-
-    bool onOwnDesktop = true, hidden = true, mouse = true, owned = true;
-    for (NSWindow *window : made) {
-        NSArray *spaces = spacesOf(window);
-        if (spaces.count != 1 || [spaces.firstObject unsignedLongLongValue] != menuSpaces::target(window).parent) onOwnDesktop = false;
-        if (window.visible || window.isAccessibilityElement) hidden = false;
-        if (window.ignoresMouseEvents == clickable) mouse = false;
-        if (!copies.owns(window)) owned = false;
-    }
-    check::that(onOwnDesktop, "each copy is on its own desktop");
-    check::that(hidden, "copies stay hidden and out of accessibility while not presented");
-    check::that(mouse, clickable ? "copies receive presses (a press must reach the real item)"
-                                 : "picture-only copies let presses through");
-    check::that(owned, "the copies know they are theirs (a press finds its item)");
-    check::that(!copies.owns(source), "the real item's window is not mistaken for a copy");
-
-    NSMutableArray<NSNumber *> *numbers = [NSMutableArray new];
-    for (NSWindow *window : made) [numbers addObject:@(window.windowNumber)];
-    copies.clear();
-    check::equal(copyWindows().count, 0ul, "clearing closes every copy");
-    bool serverForgot = true;
-    for (NSNumber *number in numbers) {
-        NSArray *left = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow, number.unsignedIntValue));
-        for (NSDictionary *info in left)
-            if ([info[(id)kCGWindowNumber] isEqual:number]) serverForgot = false;
-    }
-    check::that(serverForgot, "WindowServer no longer has the closed copies");
-}
-
 int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -116,9 +67,9 @@ int main() {
         check::equal(keys.size(), targets.size(), "every desktop has a distinct identity");
 
         NSPanel *source = hiddenPanel();
+        NSUInteger windows = NSApp.windows.count;
         binding(source, targets);
-        copies(source, targets, false);
-        copies(source, targets, true);
+        check::equal(NSApp.windows.count, windows, "Space rebinding creates no capture windows");
         [source close];
         return check::finish("Per-desktop windows");
     }

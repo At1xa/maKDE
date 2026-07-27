@@ -13,6 +13,8 @@ __attribute__((visibility("hidden"))) CGImageRef image(const std::string &direct
 __attribute__((visibility("hidden"))) bool margins(const std::string &directory, const std::string &location, double out[4], std::string &error) noexcept;
 // The frame's mask (alpha only matters) for the same request; cached like image().
 __attribute__((visibility("hidden"))) CGImageRef mask(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, std::string &error) noexcept;
+// A losslessly compacted mask for the resizable NSVisualEffectView consumer.
+__attribute__((visibility("hidden"))) CGImageRef stretchMask(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, std::string &error) noexcept;
 // KWin panel shadow tiles in PanelShadows order (top, topright, right, bottomright, bottom,
 // bottomleft, left, topleft): images stay owned by the cache until clear(); sizes in points;
 // hints: shadow-hint-{left,top,right,bottom}-margin. False with error set.

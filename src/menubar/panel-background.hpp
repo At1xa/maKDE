@@ -10,6 +10,7 @@
 #include "panel-appearance.hpp"
 #include "panel-covered.hpp"
 #include "panel-image.hpp"
+#include "mask-image.h"
 #include "native-presentation.hpp"
 #include "space-windows.hpp"
 #include <string>
@@ -172,7 +173,6 @@ inline void applyKWinFilters(NSVisualEffectView *view,NSString *key,Blur blur,in
         if(NSVisualEffectView *strong=weak)applyKWinFilters(strong,key,blur,attempts-1);
     });
 }
-inline NSImage *maskImage(CGImageRef mask,NSSize size){return mask?[[NSImage alloc] initWithCGImage:mask size:size]:nil;}
 // One click-through window per display holding, bottom to top, what KWin draws for a panel:
 // the blurred backdrop inside the panel mask, the panel shadow
 // (PanelShadows tiles placed by ShadowItem), then the cached Oxygen frame. Layer contents are
@@ -242,7 +242,7 @@ struct Background {
             auto s=surface(pose,screen.frame,fixedMargins(config));std::string error;
             CGImageRef frame=image(pose,s,screen.backingScaleFactor,error);
             CGImageRef opaque=opaqueImage(pose,s,screen.backingScaleFactor,error);
-            CGImageRef mask=menuPanel::mask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),screen.backingScaleFactor,error);
+            CGImageRef mask=menuPanel::stretchMask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),screen.backingScaleFactor,error);
             if(frame)CGImageRelease(frame);if(opaque)CGImageRelease(opaque);if(mask)CGImageRelease(mask);
         }
     }
@@ -360,10 +360,11 @@ struct Background {
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
             double sigma=blurSigma[rendered?std::clamp(blur.strength,0,15):0];
-            CGImageRef shape=sigma?menuPanel::mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
+            auto mask=mak4_panel_mask_scale_matches(panel,scale)?menuPanel::stretchMask:menuPanel::mask;
+            CGImageRef shape=sigma?mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
             NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];
-            if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;effect.maskImage=maskImage(shape,panelRect.size);}
+            if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;effect.maskImage=mak4_panel_mask_image(shape,panelRect.size,scale);}
             if(shape)CGImageRelease(shape);
             for(int t=0;t<ShadowLayers;++t){
                 CALayer *tile=layers[t];const kdePanel::ShadowTile &st=shadow.tiles[t];
