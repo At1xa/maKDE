@@ -21,6 +21,11 @@ struct mak4_clock_label {
 	CFStringRef date, time, label;
 };
 
+struct mak4_task_counts {
+	NSUInteger tasks;
+	int launcher;
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -34,6 +39,7 @@ NSImage *mak4_task_frames_image(const struct mak4_task_frames *frames,
     int hover);
 void mak4_task_frames_clear(struct mak4_task_frames *frames);
 NSArray *mak4_task_button_array(NSArray *items, NSDictionary *buttons);
+struct mak4_task_counts mak4_task_count_items(NSArray *items);
 NSString *mak4_panel_clock_label(struct mak4_clock_label *cache,
     CFStringRef date, CFStringRef time);
 void mak4_panel_clock_label_clear(struct mak4_clock_label *cache);

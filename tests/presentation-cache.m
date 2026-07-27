@@ -86,6 +86,12 @@ main(void)
 		buttons = mak4_task_button_array(items, @{@"a":a, @"b":b});
 		CHECK(([buttons isEqual:@[b, a]]));
 		CHECK(!mak4_task_button_array(@[], @{}).count);
+		struct mak4_task_counts counts = mak4_task_count_items(@[
+		    @{@"bundleIdentifier":@"com.apple.finder"},
+		    @{@"bundleIdentifier":@"other"}, @{@"role":@"spacer"}]);
+		CHECK(counts.launcher && counts.tasks == 2);
+		counts = mak4_task_count_items(@[]);
+		CHECK(!counts.launcher && !counts.tasks);
 		puts("PASS: frame identity, retained lifetime, invalid-update"
 		    " recovery, scale/state/theme changes, clock values and AX order");
 	}

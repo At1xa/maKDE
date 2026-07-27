@@ -5,6 +5,21 @@
 
 #include "presentation-cache.h"
 
+struct mak4_task_counts
+mak4_task_count_items(NSArray *items)
+{
+	struct mak4_task_counts counts = {0};
+	NSDictionary *item;
+
+	for (item in items) {
+		if ([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])
+			counts.launcher = 1;
+		else
+			++counts.tasks;
+	}
+	return counts;
+}
+
 int
 mak4_task_frames_match(const struct mak4_task_frames *frames,
     const struct mak4_task_frame_key *key)

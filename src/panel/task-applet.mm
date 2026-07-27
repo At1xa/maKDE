@@ -172,6 +172,7 @@ static NSRect taskIconContent(NSImage *image){
  id _subscription;
  NSArray<NSButton *> *_taskButtons;
  uint64_t _themeRevision;
+ mak4_task_counts _counts;
 }
 - (instancetype)initWithAssets:(NSString *)directory model:(MAK4DockItems *)model {
  if((self=[super initWithFrame:NSMakeRect(0,0,0,24)])){
@@ -203,7 +204,7 @@ static NSRect taskIconContent(NSImage *image){
  self.needsLayout=YES;
 }
 - (void)setItems:(NSArray<NSDictionary *> *)items {
- if([_items isEqual:items])return;_items=[items copy];
+ if([_items isEqual:items])return;_items=[items copy];_counts=mak4_task_count_items(_items);
  NSMutableSet *keep=[NSMutableSet new];
  for(NSDictionary *item in _items){
   if([item[@"role"] isEqual:@"spacer"])continue;
@@ -242,13 +243,13 @@ static NSRect taskIconContent(NSImage *image){
 static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isEqual:@"com.apple.finder"];}
 // The launcher applet's width plus the containment spacing after it (0 without one).
 - (double)launcherSpace {
- for(NSDictionary *item in _items)if(isLauncher(item)){
+ if(_counts.launcher){
   auto launcher=kdeTask::launcher(NSHeight(self.bounds),self.launcherInset);
   return launcher.item.width+kdeTask::appletSpacing;
  }
  return 0;
 }
-- (NSUInteger)taskCount{NSUInteger count=0;for(NSDictionary *item in _items)if(!isLauncher(item))++count;return count;}
+- (NSUInteger)taskCount{return _counts.tasks;}
 - (void)setLauncherInset:(CGFloat)inset{if(_launcherInset==inset)return;_launcherInset=inset;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}
 - (NSSize)intrinsicContentSize {
  if(!_theme)return NSMakeSize(0,NSHeight(self.bounds));

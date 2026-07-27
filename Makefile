@@ -192,24 +192,29 @@ build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src
 	$(CXX) $(DYLIB) $< build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-build/mak4: src/mak4.c src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
+build/mak4: src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/theme.c src/util.c -o $@
-build/mak4-cli-test: tests/mak4-cli.c src/mak4.c src/theme.c src/theme.h src/command.h src/util.c src/util.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c src/util.c -o $@
+build/mak4-cli-test: tests/mak4-cli.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/theme.c src/util.c -o $@
-build/mak4-lifecycle-test: tests/mak4-lifecycle.c src/mak4.c src/theme.c src/theme.h src/command.h src/util.c src/util.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c src/util.c -o $@
+build/mak4-lifecycle-test: tests/mak4-lifecycle.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/theme.c src/util.c -o $@
-build/theme-test: tests/theme.c src/mak4.c src/theme.c src/theme.h src/command.h src/util.c src/util.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c src/util.c -o $@
+build/theme-test: tests/theme.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/theme.c src/util.c -o $@
-.PHONY: test-cli
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c src/util.c -o $@
+build/mak4-icons-test: tests/mak4-icons.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c src/util.c -o $@
+.PHONY: test-cli test-icons
 test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
 	./build/mak4-cli-test
 	./build/mak4-lifecycle-test
 	./build/theme-test
-test: test-cli
+test-icons: build/mak4-icons-test
+	./build/mak4-icons-test
+test: test-cli test-icons
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@

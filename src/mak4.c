@@ -22,6 +22,7 @@
 
 #include "util.h"
 #include "command.h"
+#include "icons.h"
 #include "theme.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -3729,21 +3730,6 @@ cmd_group(const char *command, int argc, char **argv)
 	return 1;
 }
 
-static int
-exec_script(const char *script, int argc, char **argv)
-{
-	struct vec a = {0};
-	int i;
-
-	vpush_owned(&a, pathf("%s/%s", root, script));
-	for (i = 0; i < argc; i++)
-		vpush(&a, argv[i]);
-	vargv(&a);
-	execv(a.v[0], a.v);
-	die("exec %s:", script);
-	return 1;
-}
-
 int
 main(int argc, char **argv)
 {
@@ -3816,10 +3802,18 @@ main(int argc, char **argv)
 			                  nrest > 1 ? rest + 1 : NULL);
 		}
 	}
-	if (!strcmp(command, "app-icon"))
-		return exec_script("src/cmd/appicon.sh", nrest, rest);
-	if (!strcmp(command, "folder-icon"))
-		return exec_script("src/cmd/foldericon.sh", nrest, rest);
+	if (!strcmp(command, "app-icon")) {
+		const char *targets[] = {"build/appicon-core"};
+
+		build_targets(targets, LEN(targets));
+		return app_icon(root, nrest, rest);
+	}
+	if (!strcmp(command, "folder-icon")) {
+		const char *targets[] = {"build/foldericon-core"};
+
+		build_targets(targets, LEN(targets));
+		return folder_icon(root, nrest, rest);
+	}
 	die("unknown command '%s' (try: mak4 --help)", command);
 	return 1;
 }

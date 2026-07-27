@@ -13,11 +13,12 @@ writes cover newly cached variants before retrying. Preparation, cache coverage
 and size audits run with bounded parallelism. Foreign applied backups retain
 ownership of their targets.
 
-The C command executes `src/cmd/appicon.sh` and `src/cmd/foldericon.sh` for
-single-icon operations; both source `src/cli.sh` for elevation. C elevation and
-the shell helper use `src/askpass.sh` for sudo's graphical password prompt.
-`src/report.c:rss()` uses a shell-backed `ps` fallback when libproc cannot read
-resident memory. These are the remaining active shell boundaries.
+The C command runs `build/appicon-core` and `build/foldericon-core` for
+single-icon operations through `src/icons.c`; argument parsing, backup
+discovery and lifecycle stay in C, and privileged writes use the same C broker.
+`src/askpass.sh` supplies sudo's graphical password prompt. `src/report.c:rss()`
+uses a shell-backed `ps` fallback when libproc cannot read resident memory.
+These are the remaining active shell boundaries.
 
 `windowserver()` runs `build/mak4-windowserver` (`src/windowserver.c`) through
 `mak4-root`, whose executable allowlist admits that path. The controller finds
@@ -104,8 +105,8 @@ UUID, getter instructions, ivar layouts and hook encodings before interception. 
 have no native window or WindowServer registration; opaque identities address
 their published pixels and input slots. Existing items still use the conversion
 path in `status.mm`. Allocation failure during restoration retains windowless
-state and supports retry. Coverage is specified in
-[status lifecycle](STATUS_ITEMS.md#registration).
+state and supports retry. Remaining lifecycle work is listed in the
+[status-item stages](STATUS_ITEMS.md#stages).
 
 `status-contract.c` checks the native build and layout for status consumers.
 `icon-owner.m` finds logical items in AppKit's admitted inventory and keeps weak
@@ -257,7 +258,9 @@ task-applet.mm shares icon/frame caches and stable item views.
 margins once per shared theme. Integer identities share aliased prefixes in
 the existing 32-image LRU. `presentation-cache.m` retains each button's image
 wrappers until theme, state, dimensions, scale or direction changes. Failed
-wrapper preparation preserves the previous pair for retry. Item revisions
+wrapper preparation preserves the previous pair for retry. Task counts and
+launcher presence are cached when items change, avoiding item walks in width
+queries and layout. Item revisions
 replace the cached task-button accessibility array; clock date/time changes
 replace its cached accessibility string. Each button/preview clears its own
 retained presentation state on destruction. Artwork and rendering paths are
