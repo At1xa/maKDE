@@ -22,6 +22,10 @@ retirement; the remaining stages are in [status items](STATUS_ITEMS.md#stages).
 | `server-menu-status.hpp`: runtime image replacement | A matching jump prefix alone does not identify this image's hook. A replacement image initializes its own continuation and callbacks and repoints the existing jump to its own entry. |
 | `status-record.c`, `panel-host.mm`: status-owner exit | Exit removes every matching PID from `status.pids`, preserving other owners. An injection completion checks the owner's birth time before appending, so a recycled PID cannot inherit an older task's result. |
 | `panel-background.hpp`: per-screen artwork failure | Select zero blur for the failed screen without mutating the configured strength used by later screens. |
+| `raster-cache.c`: admission failure, eviction or clear | Oversized images and key-allocation failures leave existing entries intact and return the rendered image uncached. Only admitted cache references are released by eviction/clear; caller and layer references stay valid. A later request can retry admission. |
+| `menu-signal.c`: absent or replaced host endpoint | Retain a valid remote endpoint and reusable buffer; failed sends release both for a later event to reconnect. Runtime restoration clears them after disabling callbacks. No reveal amount or owner geometry is transmitted. |
+| `source-layout.m`: placement delivery failure or cancellation | Compare typed fields before serialization. Commit only after successful delivery and only if the generation survives the send. Prune withdrawn ports; a later event retries an uncommitted placement without an idle timer. |
+| `composition-cache.m`: reveal or child replacement | Invalid reveal input preserves the window. Equal frame/visibility returns no change, so no anchor publication is required. Cleanup drops indexed children without removing a view that belongs to another parent. |
 
 The C modules own process-record maintenance and filter-chain decisions.
 Objective-C owns AppKit rendering and registration. Existing C++ files retain

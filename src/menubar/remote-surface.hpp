@@ -30,8 +30,8 @@ inline void publish(NSString *kind,NSString *message) {
     NSString *name=channel([kind isEqual:@"tray"]?@"org.mak4.panel.tray-surfaces":@"org.mak4.panel.menu-surfaces");
     [NSDistributedNotificationCenter.defaultCenter postNotificationName:name object:message userInfo:nil deliverImmediately:YES];
 }
-// A Global Menu owner's end and reveal ("PID END REVEAL SPACE") to the host's port; the
-// distributed notification only for an owner whose sandbox cannot reach that port.
+// Menu bounds ("PID END") or an amount-free wake-up ("PID rSPACE"). The
+// notification also carries wake-ups when the binary signal cannot reach the host.
 inline void announce(NSString *object) {
     CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)channel(@"org.mak4.panel.host"));
     if(host){

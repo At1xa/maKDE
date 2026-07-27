@@ -6,6 +6,10 @@
 #include "status-record.h"
 #include "tray-layout.h"
 #include "fade-sources.h"
+#include "source-layout.h"
+#include "composition-cache.h"
+#include "../menubar/menu-notice.h"
+#include "../menubar/menu-signal.h"
 #include <atomic>
 #import <ApplicationServices/ApplicationServices.h>
 #import <QuartzCore/QuartzCore.h>
@@ -203,6 +207,7 @@ static NSString *drawnApplet(NSDictionary *item){
 - (NSString *)status;
 - (NSString *)fadeWindows;
 - (void)publishFadeWindows;
+- (void)revealSpace:(uint64_t)space;
 - (void)remoteChanged:(NSString *)message kind:(NSString *)kind;
 - (NSString *)snapshot:(NSString *)directory;
 @end
@@ -219,6 +224,7 @@ static NSString *drawnApplet(NSDictionary *item){
  menuSurface::Background _background;
  std::map<pid_t,CGFloat> _menuEnds;
  NSArray *_spaceTopology;
+ NSIndexSet *_currentPanels;
  std::map<uint64_t,double> _nativeReveals;
  BOOL _running;
  unsigned long _nativeRevealEvents;
@@ -228,7 +234,6 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::StatusRegistrations _statusRegistrations;
  NSMutableSet<NSNumber *> *_statusPending;
  nativePresentation::MenuFrames _nativeFrames;
- std::map<std::pair<pid_t,uint64_t>,double> _ownerReveals;
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
  BOOL _measurePending;
@@ -282,7 +287,7 @@ static NSString *drawnApplet(NSDictionary *item){
  unsigned long _trayPixelRejects;
  dispatch_source_t _trayPixelSource;
  id _trayPixelRetryObserver;
- NSMutableDictionary<NSString *,NSString *> *_sourceLayouts;
+ MAK4SourceLayouts *_sourceLayouts;
  NSMutableDictionary<NSNumber *,NSArray *> *_menuSurfaces;
  NSUInteger _fallbackToken;
  nativePresentation::Overview _overview;
@@ -305,7 +310,7 @@ static NSString *drawnApplet(NSDictionary *item){
   _fadeSources=[MAK4FadeSources new];
   _trayPixels=[NSMutableDictionary new];
   _statusExitSources=[NSMutableDictionary new];
-  _sourceLayouts=[NSMutableDictionary new];
+  _sourceLayouts=[MAK4SourceLayouts new];
   _menuSurfaces=[NSMutableDictionary new];
  }
  return self;
@@ -468,15 +473,11 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 // The screen y where this panel's popups meet it (kdePanel::popupEdge), for every menu owner.
 - (CGFloat)popupEdge:(NSPanel *)window {
- auto target=menuSpaces::target(window);
- if(!target.screen)return NAN;
- auto config=menuSurface::panelConfig(menuSurface::presentationConfiguration(_configuration,target.fullscreen));
- auto surface=menuSurface::surface(_configuration,target.screen,target.fullscreen);
- return NSMaxY(target.screen.frame)-kdePanel::popupEdge(config,surface.geometry,[self prefersFloatingApplets:window]);
+ return mak4_panel_popup_edge(window);
 }
 // The system tray popup's margin (systemtray main.qml): largeSpacing while the panel prefers
 // floating applets, as for popupEdge.
-- (CGFloat)popupSpacing:(NSPanel *)window {return [self prefersFloatingApplets:window]?kdePanel::largeSpacing:0;}
+- (CGFloat)popupSpacing:(NSPanel *)window {return mak4_panel_popup_spacing(window);}
 // A desktop switch makes the destination's own state current without animating it.
 - (void)adoptDesktop:(const std::string &)key {
  if(key==_dockedSpace)return;
@@ -506,6 +507,9 @@ static NSString *drawnApplet(NSDictionary *item){
   NSPanel *window=_windows[i];const auto &target=_spaceTargets[i];
   menuSurface::floatingness=i<poses.size()?poses[i]:current;
   auto surface=menuSurface::surface(_configuration,_screens[i],target.fullscreen);
+  auto popupConfig=menuSurface::panelConfig(menuSurface::presentationConfiguration(_configuration,target.fullscreen));
+  bool floatingApplets=[self prefersFloatingApplets:window];
+  mak4_panel_popup_set(window,NSMaxY(target.screen.frame)-kdePanel::popupEdge(popupConfig,surface.geometry,floatingApplets),floatingApplets?kdePanel::largeSpacing:0);
   NSRect frame=_background.baseFrames[i];
   frame.origin.y+=menuReveal::travel(i<_panelReveals.size()?_panelReveals[i]:1,surface.thickness);
   if(!NSEqualRects(window.frame,frame))[window setFrame:frame display:NO];
@@ -564,16 +568,16 @@ static NSString *drawnApplet(NSDictionary *item){
  bool announced=_menuEnds.count(front);
  [self updateFallback:announced?0:front];
  _panelReveals.clear();
+ NSMutableIndexSet *current=[NSMutableIndexSet new];NSUInteger panelIndex=0;
  for(const auto &target:_spaceTargets){
   bool active=menuSpaces::current(target,_spaceTopology);
+  if(active)[current addIndex:panelIndex];++panelIndex;
   double reveal=1;
   if(target.fullscreen){
    reveal=0;
    if(active){
     auto state=_nativeReveals.find(target.space);
     reveal=state!=_nativeReveals.end()?state->second:nativePresentation::spaceReveal(target.space,nativePresentation::visible()?1:0);
-    auto ownerReveal=_ownerReveals.find({front,target.parent});
-    if(announced && ownerReveal!=_ownerReveals.end())reveal=ownerReveal->second;
    }
   }
   _panelReveals.push_back(reveal);
@@ -581,10 +585,8 @@ static NSString *drawnApplet(NSDictionary *item){
   pid_t owner=saved!=_fronts.end()?saved->second:(active?front:0);
   _panelOwners[target.key()]=owner;
  }
+ _currentPanels=current;
  [self layoutPanels];
- NSMutableIndexSet *current=[NSMutableIndexSet new];
- for(NSUInteger i=0;i<_spaceTargets.size();++i)
-  if(menuSpaces::current(_spaceTargets[i],_spaceTopology))[current addIndex:i];
  _background.applyAppearance(_configuration,_coverage,current,^bool(NSRect region,uint64_t space){
   return [self covers:_coverage region:region space:space];
  },!_appearanceSwitch);
@@ -734,7 +736,7 @@ static NSString *drawnApplet(NSDictionary *item){
   if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
   _trayLayout=nil;
   // A publishing owner is listening: its next layout is sent again, however the last one went.
-  for(NSDictionary *item in data[@"surfaces"])if([item isKindOfClass:NSDictionary.class] && [item[@"port"] isKindOfClass:NSString.class])[_sourceLayouts removeObjectForKey:item[@"port"]];
+  for(NSDictionary *item in data[@"surfaces"])if([item isKindOfClass:NSDictionary.class] && [item[@"port"] isKindOfClass:NSString.class])[_sourceLayouts forgetPort:item[@"port"]];
   NSMutableSet *wanted=[NSMutableSet new];
   for(NSDictionary *item in data[@"surfaces"])if([item[@"raster"] boolValue])[wanted addObject:item[@"window"]];
   for(NSNumber *key in [_trayPixels[@(pid)].allKeys copy])if(![wanted containsObject:key])[_trayPixels[@(pid)] removeObjectForKey:key];
@@ -772,11 +774,9 @@ static NSString *drawnApplet(NSDictionary *item){
  if(!_spaceTargets.empty() && target.display==_spaceTargets.front().display && view.contentFits)
  for(NSDictionary *item in [self trayLayout]){
    pid_t pid=[item[@"pid"] intValue];
-   NSString *key=[NSString stringWithFormat:@"tray/%d/%@",pid,item[@"window"]];[wanted addObject:key];
-   MAK4RemoteSurfaceView *remote=nil;
-   for(NSView *candidate in [self compositionIn:window].subviews)
-    if([candidate.identifier isEqual:key]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
-   if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=key;remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];[[self compositionIn:window] addSubview:remote];}
+   NSString *key=item[@"key"];[wanted addObject:key];
+   MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)mak4_panel_child([self compositionIn:window],key,^NSView *{return [MAK4RemoteSurfaceView new];});
+   remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.pixelsScale=[item[@"scale"] doubleValue];
    remote.raster=[item[@"raster"] boolValue];
@@ -787,12 +787,11 @@ static NSString *drawnApplet(NSDictionary *item){
    remote.appletIcon=applet && [item[@"icon"] isKindOfClass:NSString.class]?item[@"icon"]:nil;
    remote.appletLabel=remote.appletIcon && [item[@"label"] isKindOfClass:NSString.class]?item[@"label"]:nil;
    remote.pixels=remote.raster && !applet?_trayPixels[@(pid)][item[@"window"]]:nil;
-   if(applet)[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
+   if(applet && _trayPixels[@(pid)][item[@"window"]])[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
    if(applet){remote.appletColor=[self fallbackIn:window].foreground;[remote drawApplet];}
  }
- for(NSView *candidate in [[self compositionIn:window].subviews copy])
-  if([candidate.identifier hasPrefix:@"tray/"] && ![wanted containsObject:candidate.identifier])[candidate removeFromSuperview];
+ mak4_panel_remove_children([self compositionIn:window],wanted);
 }
 // Posted with every panel frame, motion included; an owner hears only a changed list.
 - (void)postSourceLayouts {
@@ -801,20 +800,21 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSDictionary *surfaces in @[_traySurfaces,_menuSurfaces])for(NSNumber *pid in surfaces)for(NSDictionary *item in surfaces[pid]){
   NSString *port=item[@"port"];if([port isKindOfClass:NSString.class] && port.length && !layouts[port])layouts[port]=[NSMutableArray new];
  }
- if(_running && !_overview.active())for(NSPanel *window in _windows){
+ if(_running && !_overview.active())for(NSUInteger windowIndex=0;windowIndex<_windows.count;++windowIndex){
+  NSPanel *window=_windows[windowIndex];
   if(!window.visible)continue;
   // Tray sources are one window each and follow the current Space; every Space keeps its
   // own menu owner placed, so a switch shows that Space's titles with their anchor ready.
-  bool current=menuSpaces::current(menuSpaces::target(window),_spaceTopology);
+  bool current=[_currentPanels containsIndex:windowIndex];
   for(NSView *child in [self compositionIn:window].subviews){
    if(![child isKindOfClass:MAK4RemoteSurfaceView.class])continue;
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)child;
    if(!([remote.identifier hasPrefix:@"tray/"] || [remote.identifier isEqual:@"remote-menu"]) || !remote.port.length || !layouts[remote.port] || remote.hidden)continue;
    if([remote.identifier hasPrefix:@"tray/"] && !current)continue;
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
-   NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":NSStringFromRect(frame),@"visible":@YES,@"scale":@(window.backingScaleFactor)} mutableCopy];
+   NSMutableDictionary *placement=[@{@"window":@(remote.sourceWindow),@"frame":[NSValue valueWithRect:frame],@"visible":@YES,@"scale":@(window.backingScaleFactor)} mutableCopy];
    if(remote.applet)placement[@"drawn"]=@YES;
-   if(remote.raster && [remote.identifier hasPrefix:@"tray/"])placement[@"cell"]=NSStringFromSize(remote.bounds.size);
+   if(remote.raster && [remote.identifier hasPrefix:@"tray/"])placement[@"cell"]=[NSValue valueWithSize:remote.bounds.size];
    CGFloat edge=[self popupEdge:window];if(std::isfinite(edge))placement[@"popup"]=@(edge);
    placement[@"popupSpacing"]=@([self popupSpacing:window]);
    [layouts[remote.port] addObject:placement];
@@ -828,23 +828,22 @@ static NSString *drawnApplet(NSDictionary *item){
   if(![item[@"raster"] boolValue] || ![port isKindOfClass:NSString.class] || !layouts[port])continue;
   bool placed=false;
   for(NSDictionary *placement in layouts[port])if([placement[@"window"] isEqual:item[@"window"]]){placed=true;break;}
-  if(!placed)[layouts[port] addObject:@{@"window":item[@"window"],@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,
+  if(!placed)[layouts[port] addObject:@{@"window":item[@"window"],@"frame":[NSValue valueWithRect:NSZeroRect],@"visible":@NO,
    @"scale":@(_windows.count?_windows.firstObject.backingScaleFactor:NSScreen.mainScreen.backingScaleFactor),
-   @"drawn":@(drawnApplet(item)!=nil),@"cell":NSStringFromSize(NSMakeSize([item[@"width"] doubleValue],[item[@"height"] doubleValue]))}];
+   @"drawn":@(drawnApplet(item)!=nil),@"cell":[NSValue valueWithSize:NSMakeSize([item[@"width"] doubleValue],[item[@"height"] doubleValue])]}];
  }
  NSMutableSet *trayPorts=[NSMutableSet new];
  for(NSNumber *pid in _traySurfaces)for(NSDictionary *item in _traySurfaces[pid])if([item[@"port"] isKindOfClass:NSString.class])[trayPorts addObject:item[@"port"]];
- for(NSString *port in layouts){
-  NSString *encoded=remoteSurface::encode(layouts[port]);
-  if([_sourceLayouts[port] isEqual:encoded])continue;
-  if(remoteSurface::layout(port,layouts[port]))_sourceLayouts[port]=encoded;
+ [_sourceLayouts publish:layouts sender:^BOOL(NSString *port,NSArray *frames){
+  if(remoteSurface::layout(port,frames))return YES;
   // A sandboxed tray owner registers no control port; it hears its layout as a notification.
-  else if([trayPorts containsObject:port]){
+  if([trayPorts containsObject:port]){
    [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.source-layout")
-    object:remoteSurface::encode(@{@"port":port,@"frames":layouts[port]}) userInfo:nil deliverImmediately:YES];
-   _sourceLayouts[port]=encoded;
+    object:remoteSurface::encode(@{@"port":port,@"frames":frames}) userInfo:nil deliverImmediately:YES];
+   return YES;
   }
- }
+  return NO;
+ }];
 }
 // Producer dimensions and lifecycle stay separate from pushed input frames.
 - (void)postStatusLayout {
@@ -942,13 +941,30 @@ static NSString *drawnApplet(NSDictionary *item){
  });CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (void)menuChanged:(NSString *)object {
- NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count<2 || parts.count>4)return;
- pid_t pid=(pid_t)parts[0].intValue;double end=parts[1].doubleValue,reveal=parts.count>=3?parts[2].doubleValue:1;
- uint64_t space=parts.count==4?strtoull(parts[3].UTF8String,nullptr,10):0;
- if(pid<=0 || !std::isfinite(end) || !std::isfinite(reveal))return;
- if(end<0){_menuEnds.erase(pid);for(auto i=_ownerReveals.begin();i!=_ownerReveals.end();)if(i->first.first==pid)i=_ownerReveals.erase(i);else ++i;}
- else{if(!_menuEnds.count(pid)){_frontsSent=nil;[self postFronts];}_menuEnds[pid]=end;if(space)_ownerReveals[{pid,space}]=std::clamp(reveal,0.0,1.0);}
- if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[self scheduleRevealMeasure];
+ struct Mak4MenuNotice notice;
+ if(!mak4_menu_notice(object.UTF8String,&notice))return;
+ pid_t pid=notice.pid;double end=notice.end;
+ if(!notice.bounds){if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[self revealSpace:notice.space];return;}
+ bool changed=!_menuEnds.count(pid) || _menuEnds[pid]!=end;
+ if(end<0){_menuEnds.erase(pid);[_menuSurfaces removeObjectForKey:@(pid)];}
+ else{if(!_menuEnds.count(pid)){_frontsSent=nil;[self postFronts];}_menuEnds[pid]=end;}
+ if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier){
+  if(changed)[self scheduleRevealMeasure];
+  else if(notice.reveal)[self revealSpace:notice.space];
+ }
+}
+- (void)revealSpace:(uint64_t)space {
+ if(!_running || _overview.active())return;
+ if(_panelReveals.size()!=_spaceTargets.size()){[self scheduleRevealMeasure];return;}
+ bool changed=false;
+ for(NSUInteger i=0;i<_spaceTargets.size();++i){
+  const auto &target=_spaceTargets[i];
+  if(!target.fullscreen || (target.space!=space && target.parent!=space) || ![_currentPanels containsIndex:i])continue;
+  double amount=nativePresentation::spaceReveal(target.space,-1);if(amount<0)continue;
+  _nativeReveals[target.space]=amount;_panelReveals[i]=amount;
+  changed|=mak4_panel_reveal(_windows[i],_background.baseFrames[i],amount,NSHeight([self compositionIn:_windows[i]].bounds));
+ }
+ if(changed)[self postSourceLayouts];
 }
 // The status-owner record mak4 panel on writes and panel off restores from.
 - (NSString *)statusState {
@@ -1096,7 +1112,7 @@ static void appletsChanged(void *context){
   // Seed directly from AppKit, then let the foreground owner's native callback
   // supply fractional reveal updates. Native window events cover other owners.
   // Owners observe the Space change themselves and republish what changed.
-  owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_ownerReveals.clear();owner->_coverageDirty=YES;owner->_appearanceSwitch=YES;[owner measure];
+  owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_coverageDirty=YES;owner->_appearanceSwitch=YES;[owner measure];
   [owner publishFadeWindows];
   [owner scheduleFrameRefresh];
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
@@ -1164,6 +1180,7 @@ static void appletsChanged(void *context){
  if(_statusObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_statusObserver];_statusObserver=nil;
  if(_trayObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayObserver];_trayObserver=nil;
  [_traySurfaces removeAllObjects];
+ [_sourceLayouts clear];
  [_fadeSources updateSurfaces:_traySurfaces];
  _trayLayout=nil;
  if(_remoteMenuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_remoteMenuObserver];_remoteMenuObserver=nil;
@@ -1193,6 +1210,11 @@ static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef reque
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;NSString *text=nil;
  if(message==1)text=[host status];
  if(message==3)text=[host fadeWindows];
+ if(message==7 && request){
+  struct Mak4MenuWake wake;
+  if(mak4_menu_signal_read(request,&wake) && wake.pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[host revealSpace:wake.space];
+  return nullptr;
+ }
  if(message==6 && request){[host menuChanged:[[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]];return nullptr;}
  if(message==4 && request){
   NSDictionary *data=remoteSurface::decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);

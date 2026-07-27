@@ -1,0 +1,106 @@
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <math.h>
+
+#include "composition-cache.h"
+
+@interface MAK4CompositionCache : NSObject
+@property(nonatomic, strong) NSMutableDictionary *children;
+@property(nonatomic) CGFloat edge, spacing;
+@end
+@implementation MAK4CompositionCache
+@end
+
+static MAK4CompositionCache *
+cache(id parent)
+{
+	MAK4CompositionCache *state;
+	SEL key = sel_registerName("mak4CompositionCache");
+
+	state = objc_getAssociatedObject(parent, key);
+	if (!state) {
+		state = [MAK4CompositionCache new];
+		state.children = [NSMutableDictionary new];
+		state.edge = NAN;
+		objc_setAssociatedObject(parent, key, state,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+	return state;
+}
+
+NSView *
+mak4_panel_child(NSView *parent, NSString *key, NSView *(^create)(void))
+{
+	MAK4CompositionCache *state;
+	NSView *child;
+
+	state = cache(parent);
+	child = state.children[key];
+	if (child.superview == parent && [child.identifier isEqual:key])
+		return child;
+	[state.children removeObjectForKey:key];
+	child = create ? create() : nil;
+	if (child) {
+		child.identifier = key;
+		[parent addSubview:child];
+		state.children[key] = child;
+	}
+	return child;
+}
+
+void
+mak4_panel_remove_children(NSView *parent, NSSet *wanted)
+{
+	MAK4CompositionCache *state = cache(parent);
+
+	for (NSString *key in state.children.allKeys)
+		if (![wanted containsObject:key]) {
+			if ([state.children[key] superview] == parent)
+				[state.children[key] removeFromSuperview];
+			[state.children removeObjectForKey:key];
+		}
+}
+
+void
+mak4_panel_popup_set(NSWindow *window, CGFloat edge, CGFloat spacing)
+{
+	MAK4CompositionCache *state = cache(window);
+
+	state.edge = edge;
+	state.spacing = spacing;
+}
+
+CGFloat
+mak4_panel_popup_edge(NSWindow *window)
+{
+	return cache(window).edge;
+}
+
+CGFloat
+mak4_panel_popup_spacing(NSWindow *window)
+{
+	return cache(window).spacing;
+}
+
+int
+mak4_panel_reveal(NSWindow *window, NSRect base, double amount, double height)
+{
+	int changed = 0;
+
+	if (!window || !isfinite(amount) || amount < 0 || amount > 1 ||
+	    !isfinite(height) || height <= 0)
+		return 0;
+	base.origin.y += round((1 - amount) * height);
+	if (!NSEqualRects(window.frame, base)) {
+		[window setFrame:base display:NO];
+		changed = 1;
+	}
+	if ((amount > 0) != window.visible) {
+		if (amount > 0)
+			[window orderFrontRegardless];
+		else
+			[window orderOut:nil];
+		changed = 1;
+	}
+	return changed;
+}

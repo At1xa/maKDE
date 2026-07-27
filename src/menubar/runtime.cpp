@@ -2,12 +2,12 @@
 // bar layer tree (SLMenuBarOnScreenRootLayer), directly above SLMenuBarBackdropLayer
 // and below the selection pills, menu titles and status items.
 #include "../dock/frame.hpp"
+#include "raster-cache.h"
 #include <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <memory>
 #include <atomic>
 #include <pthread.h>
-#include <tuple>
 #include "server-height.hpp"
 #include "server-outputs.hpp"
 #include "server-kawase.hpp"
@@ -19,16 +19,12 @@ const char *panelName = "oxygen-menubar-panel";
 struct Bar {id root=nil,backdrop=nil,panel=nil;Class rootClass=nullptr,backdropClass=nullptr;bool backdropHidden=false;float backdropOpacity=1;CGImageRef image=nullptr;CGSize size{};double scale=0;};
 std::unique_ptr<oxygenPanel::Assets> assets;
 std::vector<Bar> bars;
-using PanelKey=std::tuple<double,double,double>;
-std::map<PanelKey,CGImageRef> panelImages;
+mak4_raster_cache panelImages{};
 CGImageRef panelImage(CGSize size,double scale){
- auto key=PanelKey{size.width,size.height,scale};auto found=panelImages.find(key);
- if(found!=panelImages.end())return CGImageRetain(found->second);
+ mak4_raster_key key{"",0,oxygenPanel::BottomBorder,0,size.width,size.height,scale};
+ if(auto found=mak4_raster_get(&panelImages,&key))return found;
  auto image=oxygenPanel::render(*assets,"north",size.width,size.height,scale,oxygenPanel::BottomBorder);
- // Common display/Space dimensions share one bitmap. A retired size can remain
- // warm, but no more than eight variants are retained by the cache itself.
- if(panelImages.size()>=8){auto old=panelImages.begin();CGImageRelease(old->second);panelImages.erase(old);}
- panelImages.emplace(key,image);return CGImageRetain(image);
+ mak4_raster_put(&panelImages,&key,image,8UL*1024*1024,8);return image;
 }
 std::atomic<bool> hideMaterial{true};
 // Integrated panel: the frontmost app's Global Menu replaces Apple's title group
@@ -112,7 +108,7 @@ void restore(){
   msg<void>(b.backdrop,"setHidden:",b.backdropHidden);msg<void>(b.backdrop,"setOpacity:",b.backdropOpacity);msg<void>(b.panel,"removeFromSuperlayer");
   msg<void>(b.panel,"release");msg<void>(b.backdrop,"release");msg<void>(b.root,"release");if(b.image)CGImageRelease(b.image);
  }
- bars.clear();for(auto &[key,image]:panelImages){(void)key;CGImageRelease(image);}panelImages.clear();assets.reset();assetPath.clear();
+ bars.clear();mak4_raster_clear(&panelImages);assets.reset();assetPath.clear();
 }
 void verify(std::ostream &out){
  need(assets&&!bars.empty(),"No Oxygen menu bar in this WindowServer");

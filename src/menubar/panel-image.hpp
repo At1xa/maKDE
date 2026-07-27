@@ -20,4 +20,6 @@ struct Shadow { CGImageRef tiles[8]; double sizes[8][2]; int hints[4]; };
 __attribute__((visibility("hidden"))) bool shadow(const std::string &directory, Shadow &out, std::string &error) noexcept;
 // Releases cached images and decoded assets; images held by callers stay valid.
 __attribute__((visibility("hidden"))) void clear() noexcept;
+// Cache-owned raster bytes and entries, followed by hits, misses and evictions.
+__attribute__((visibility("hidden"))) void cacheUsage(size_t out[5]) noexcept;
 }

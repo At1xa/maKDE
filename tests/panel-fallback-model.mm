@@ -8,6 +8,14 @@ static AXError fixtureAttribute(AXUIElementRef,CFStringRef,CFTypeRef *);
 
 static NSArray *fixtureItems;
 static unsigned titleReads,enabledReads,geometryReads;
+@interface RevealNoticeFixture : MAK4PanelHost
+@property NSUInteger measures, signals;
+@property uint64_t signaledSpace;
+@end
+@implementation RevealNoticeFixture
+- (void)scheduleRevealMeasure {++_measures;}
+- (void)revealSpace:(uint64_t)space {++_signals;_signaledSpace=space;}
+@end
 static AXError fixtureAttribute(AXUIElementRef element,CFStringRef attribute,CFTypeRef *value){
     id result=nil;
     if(CFEqual(attribute,kAXMenuBarAttribute))result=@{};
@@ -20,6 +28,22 @@ static AXError fixtureAttribute(AXUIElementRef element,CFStringRef attribute,CFT
 }
 int main(){@autoreleasepool{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+    RevealNoticeFixture *notices=[[RevealNoticeFixture alloc] initWithRoot:@"/tmp" configuration:@{@"integrated":@YES}];
+    pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+    [notices menuChanged:[NSString stringWithFormat:@"%d 400",front]];
+    [notices menuChanged:[NSString stringWithFormat:@"%d 400",front]];
+    check::that(notices.measures==1,"Unchanged menu bounds do not schedule a full measure");
+    [notices menuChanged:[NSString stringWithFormat:@"%d 400 0.37 716",front]];
+    [notices menuChanged:[NSString stringWithFormat:@"%d 400 r717",front]];
+    check::that(notices.measures==1 && notices.signals==2 && notices.signaledSpace==717,
+        "Legacy reveal notices route to host reveal without a full measure");
+    [notices menuChanged:[NSString stringWithFormat:@"%d r718",front]];
+    check::that(notices.measures==1 && notices.signals==3 && notices.signaledSpace==718,
+        "An amount-free wake-up neither changes menu bounds nor measures layout");
+    [notices menuChanged:[NSString stringWithFormat:@"%d 400 r-1",front]];
+    check::that(notices.signals==3,"Malformed reveal identity leaves the current route intact");
+    [notices menuChanged:[NSString stringWithFormat:@"%d 410",front]];
+    check::that(notices.measures==2,"A changed title width still schedules layout");
     double width=0;
     NSArray *ordered=mak4_tray_layout(@[
         @{@"pid":@10,@"surfaces":@[@{@"window":@1,@"x":@-20,@"width":@20,@"height":@48,@"length":@20}]},

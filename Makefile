@@ -150,9 +150,9 @@ build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CXX) $(DYLIB) $< build/raster-cache.o $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o
@@ -334,9 +334,31 @@ build/panel-appearance-test: tests/panel-appearance.cpp tests/check.hpp src/menu
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -o $@
 
-build/menu-panel.o: src/menubar/panel-image.cpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp
+build/raster-cache.o: src/menubar/raster-cache.c src/menubar/raster-cache.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
+
+build/panel-image.o: src/menubar/panel-image.cpp src/menubar/panel-image.hpp src/menubar/raster-cache.h src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
+
+build/menu-panel.o: build/panel-image.o build/raster-cache.o
+	ld -arch $(ARCH) -r -keep_private_externs $^ -o $@
+
+build/raster-cache-test: tests/raster-cache.c build/raster-cache.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $^ -framework CoreGraphics -framework CoreFoundation -o $@
+
+.PHONY: test-raster-cache
+test-raster-cache: build/raster-cache-test
+	./build/raster-cache-test
+test: test-raster-cache
+
+build/panel-raster-probe.o: research/tools/panel-raster.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/panel-raster-probe: research/tools/panel-raster-render.cpp build/panel-raster-probe.o build/menu-panel.o
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS $^ $(CACHE_LIBS) -o $@
 
 build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.hpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
@@ -468,7 +490,46 @@ test: test-preview-capture
 TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
-PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o
+PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/menu-signal.o
+
+build/menu-notice.o: src/menubar/menu-notice.c src/menubar/menu-notice.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/source-layout.o: src/panel/source-layout.m src/panel/source-layout.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/composition-cache.o: src/panel/composition-cache.m src/panel/composition-cache.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+
+build/menu-signal.o: src/menubar/menu-signal.c src/menubar/menu-signal.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/menu-signal.o
+build/menubar-bar.dylib: build/menu-signal.o src/menubar/menu-signal.h
+
+build/menu-notice-test: tests/menu-notice.c build/menu-notice.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-notice.o -o $@
+
+build/source-layout-test: tests/source-layout.m build/source-layout.o build/composition-cache.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/source-layout.o build/composition-cache.o -framework AppKit -o $@
+
+.PHONY: test-menu-notice test-source-layout
+test-menu-notice: build/menu-notice-test
+	./build/menu-notice-test
+test-source-layout: build/source-layout-test
+	./build/source-layout-test
+test: test-menu-notice test-source-layout
+
+build/menu-signal-test: tests/menu-signal.c build/menu-signal.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-signal.o -framework CoreFoundation -o $@
+.PHONY: test-menu-signal
+test-menu-signal: build/menu-signal-test
+	./build/menu-signal-test
+test: test-menu-signal
 
 build/fade-sources.o: src/panel/fade-sources.m src/panel/fade-sources.h
 	@mkdir -p build
@@ -536,7 +597,7 @@ test-remote-surface: build/remote-surface-test
 test: test-remote-surface
 build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/work-area.hpp src/menubar/native-title-owner.hpp src/menubar/popup-menu.hpp src/menubar/reveal-state.hpp src/menubar/clock.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o build/menu-signal.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
 
 build/cache-publish.o: src/cache-publish.c src/cache-publish.h
 	@mkdir -p build
@@ -924,9 +985,9 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 
-build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp $(SERVER_BLUR) src/dock/frame.hpp src/iconcache.hpp
+build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/raster-cache.o $(SERVER_BLUR) src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< $(SERVER_BLUR) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/raster-cache.o $(SERVER_BLUR) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.

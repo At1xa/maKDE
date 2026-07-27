@@ -11,6 +11,7 @@
 #include "panel-background.hpp"
 #include "clock.hpp"
 #include "reveal-state.hpp"
+#include "menu-signal.h"
 #include "native-presentation.hpp"
 #include "work-area.hpp"
 #include "native-title-owner.hpp"
@@ -402,7 +403,7 @@ Model model;
 bool installed, flushPending;
 // Integrated panel (bar.json "integrated"): the panel host places tasks before
 // the menus, so each window covers only the menu region and its right edge is
-// announced with the native Space ID. Sandboxed owners post an object string.
+// announced as content width. Sandboxed owners post an object string.
 bool integrated;
 NSString *publishedMenus;
 CGFloat menuEnd();
@@ -434,7 +435,7 @@ CGFloat menuEnd(){return model && !model->empty()?NSMaxX(model->back().rect):sta
 void announce(bool retiring=false){
     if(!integrated)return;
     publishMenus(retiring);
-    NSString *object=[NSString stringWithFormat:@"%d %.2f %.3f %llu",getpid(),retiring?-1.0:(double)menuEnd(),currentReveal(),(unsigned long long)nativePresentation::space()];
+    NSString *object=[NSString stringWithFormat:@"%d %.2f",getpid(),retiring?-1.0:(double)menuEnd()];
     remoteSurface::announce(object);
 }
 // Fullscreen menu-bar reveal. Admission re-checks the
@@ -450,6 +451,7 @@ unsigned long reveals,fractionalReveals;
 unsigned long attributedTitles; // menu titles an app supplied as attributed strings
 unsigned long nativeRevealEvents,lastRevealSpace;
 menuReveal::State revealState;
+struct Mak4MenuSignal revealSignal;
 bool revealAdmitted(){
     Class space=objc_getClass("NSCGSSpace"),presentation=objc_getClass("NSMenuBarPresentationInstance");
     Method add=space?class_getClassMethod(space,sel_registerName("addMenuBarRevealChangedNotificationHandler:")):nullptr;
@@ -473,14 +475,10 @@ void watchReveal(){
     registered=true;
     RevealHandler handler=^(NSUInteger space,double amount){
         ++nativeRevealEvents;lastRevealSpace=space;
-        // Native events identify the fullscreen wall Space, not its parent
-        // managed desktop or the content tile used by the companion getter.
-        // The seed getter only returns booleans; preserve the native fractional
-        // event amount and reject a known different wall during Space switches.
+        // The host validates the wall and reads its current amount. The owner
+        // only wakes it, without a topology query or geometry decision.
         if(installed && integrated && NSApp.active){
-            uint64_t wall=nativePresentation::fullscreenWallSpace(NSScreen.mainScreen);
-            if(wall && wall!=space)return;
-            revealChanged(fullScreenApp()?amount:1);
+            revealChanged(amount);
         }
     };
     ((void(*)(id,SEL,id))objc_msgSend)(objc_getClass("NSCGSSpace"),sel_registerName("addMenuBarRevealChangedNotificationHandler:"),handler);
@@ -636,49 +634,34 @@ Model build(){
 void layout();
 // Desktop outputs persist on their own Space; fullscreen outputs start hidden.
 void applyReveal(){
-    NSArray *topology=integrated?nativePresentation::managedDisplays():nil;
     if(integrated){
-        auto wanted=menuSpaces::targets(topology);
-        if(wanted.empty())return;
-        if(menuSpaces::signature(wanted)!=spaceWindowKey){layout();return;}
+        for(NSPanel *panel in panels){
+            MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;view->remote=YES;
+            if(!NSIsEmptyRect(view->hostedFrame) && !NSEqualRects(view->hostedFrame,panel.frame))[panel setFrame:view->hostedFrame display:NO];
+            if(panel.visible)[panel orderOut:nil];
+        }
+        return;
     }
-    double amount=currentReveal();
+    double amount=1;
     for(NSPanel *panel in panels){
         auto target=menuSpaces::target(panel);
         NSScreen *screen=target.screen ?: panel.screen ?: NSScreen.mainScreen;
-        bool activeSpace=!integrated || menuSpaces::current(target,topology);
-        double reveal=integrated?(target.fullscreen?(activeSpace?amount:0):1):amount;
+        double reveal=amount;
         auto surface=menuSurface::surface(configuration,screen,target.fullscreen);
         NSRect frame=panel.frame;frame.origin.x=NSMinX(surface.frame);frame.origin.y=NSMinY(surface.frame)+menuReveal::travel(reveal,surface.thickness);
-        if(integrated){
-            MAK4_BAR_VIEW *view=(MAK4_BAR_VIEW *)panel.contentView;
-            view->remote=YES;
-            // The panel draws the titles; this window only holds the model and the pushed slot
-            // that anchors its popups, and is never on screen.
-            if(!NSIsEmptyRect(view->hostedFrame) && !NSEqualRects(view->hostedFrame,panel.frame))[panel setFrame:view->hostedFrame display:NO];
-            if(panel.visible)[panel orderOut:nil];
-            continue;
-        }
         if(!NSEqualPoints(frame.origin,panel.frame.origin))[panel setFrameOrigin:frame.origin];
         panel.alphaValue=overviewActive?0:1;
-        // The host owns row allocation. Never expose a fresh menu at the old
-        // left edge while its task-first placement is still in flight.
-        // Like WindowServer's per-Space menu bars: the current Space shows this menu while the app is
-        // active; any other Space keeps it while this app is that Space's front app, so it is already
-        // there when the Space slides in and nothing appears after the switch.
-        auto front=fronts.find(target.key());
-        bool owned=activeSpace?NSApp.active:(front!=fronts.end() && front->second==getpid());
+        bool owned=NSApp.active;
         if(!overviewActive && owned && reveal>0){if(!panel.visible)[panel orderFrontRegardless];}
-        else if(integrated && panel.visible)[panel orderOut:nil];
     }
-    if(integrated)publishMenus();
 }
 void revealChanged(double reveal){
     if(!revealState.enabled || !revealState.update(reveal))return;
     ++reveals;
     if(reveal>0 && reveal<1)++fractionalReveals;
     if(!installed || !integrated || !NSApp.active)return;
-    applyReveal();announce();
+    if(!mak4_menu_signal_send(&revealSignal,(__bridge CFStringRef)remoteSurface::channel(@"org.mak4.panel.host"),lastRevealSpace))
+        remoteSurface::announce([NSString stringWithFormat:@"%d r%llu",getpid(),(unsigned long long)lastRevealSpace]);
 }
 void flush(){
     flushPending=false;
@@ -699,6 +682,10 @@ void scheduleRebuild(){
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 void visibility(bool active){
+    if(integrated){
+        auto wanted=menuSpaces::targets();
+        if(!wanted.empty() && menuSpaces::signature(wanted)!=spaceWindowKey){layout();return;}
+    }
     if(active && clockState.enabled){
         if(clockDirty || floor(NSDate.date.timeIntervalSince1970/60.0)!=clockState.lastMinute)buildClock();
         scheduleClock();
@@ -804,6 +791,7 @@ void restore(bool keepPanelCache){
     workArea::reserve(0);
     retireNativeTitles(false);
     installed=false;integrated=false;revealState={};fronts.clear();
+    mak4_menu_signal_clear(&revealSignal);
     if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
     releaseClock();
     panelClock::dateFormats().clear();
@@ -901,7 +889,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             if(integrated && revealState.enabled){
                 watchReveal();
                 for(NSString *name in @[NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification])
-                    observe(name,^(NSNotification *){if(!NSApp.active)return;revealState.seed(fullScreenApp(),fullScreenApp()?fullScreenReveal():1);applyReveal();announce();});
+                    observe(name,^(NSNotification *){if(NSApp.active)visibility(true);});
             }
             objc_setAssociatedObject(NSApp,retireKey(),retireBlock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             observe(NSApplicationDidBecomeActiveNotification,^(NSNotification *){visibility(true);});

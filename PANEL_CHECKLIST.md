@@ -48,16 +48,19 @@ Contracts and implementation boundaries:
    `make test-panel-fade` checks it live.
 2. [ ] Replace status registration, ordering, assignment, replication and wake/
    recreation handling with windowless status items drawn by the panel, in the
-   eleven stages of [status items](research/STATUS_ITEMS.md#stages): REA and
+   stages of [status items](research/STATUS_ITEMS.md#stages): REA and
    fixture, IOSurface transport, owned Oxygen views, input, third-party items,
    Control Center modules, registration, accessibility and ordering, Global Menu
    model windows, system icons from state, removal of interim paths. Preserve
    item APIs, settings, custom views, actions, drag/hold semantics, accessibility
    and owner restart behaviour. Converted slots expose accessibility labels and
-   presses; remaining Stage 8 work includes drag reordering with saved positions,
-   drag removal, rich custom accessibility, keyboard traversal and VoiceOver
-   acceptance. Verify panel applet top/bottom margins against plasma-desktop
-   6.8.2; the supplied 6.8.2 tree contains no plasma-desktop containment source.
+   presses. Current priorities are sandboxed pixel/control transport,
+   pre-existing model-window retirement, redundant IPC/service work, Global Menu
+   anchor retirement and deletion of hosted/context paths. Preserve current
+   features; drag and richer accessibility compatibility remain after those
+   performance priorities. Plasma Desktop 6.8.2 source is in
+   research/local/plasma-6.8.2/plasma-desktop; port its panel containment margins
+   and CanFillArea handling before changing the tray's effective thickness.
 3. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
 4. [x] Isolate native styling/suppression commands from the replacement path.
@@ -191,6 +194,18 @@ measure end-to-end latency and child-process counts before and after each port.
 ## OPTIMIZATION
 
 Source inspection identifies these candidates; speedups require measurement.
+
+The [hot-path worklist](research/STATUS_ITEMS.md#hot-path-worklist) orders the
+remaining work: panel raster memory, WindowServer root discovery/name hooks,
+status allocation/copy work, task-model/theme/metrics caches and compatible
+window snapshots. Reveal uses amount-free owner wake-ups and host-owned amount
+reads/window movement; a host-only fractional event source still needs validation.
+Popup geometry, tray-child lookup and placement-field comparison are cached.
+Retain immutable published surfaces and off-screen discovery where required.
+Panel raster cache ownership is bounded to 64 MiB/64 entries; WindowServer's
+cache is bounded to 8 MiB/eight entries. Full-width rendering and warming every
+gap pose remain. Compact artwork and endpoint/in-flight retention are next;
+the existing nonuniform frame cannot use an unverified single contentsCenter.
 
 1. [x] **Production install manifest.** `make production` writes
    `build/.production-manifest`; the installer copies only those entries. Probes,

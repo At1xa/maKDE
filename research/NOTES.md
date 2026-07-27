@@ -133,6 +133,14 @@ without waiting for a reply. The windowless status-item plan that replaces the
 tray sources is in [status items](STATUS_ITEMS.md).
 The host's control endpoint receives context registrations directly (message 4)
 and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
+Reveal callbacks in menu owners send only owner/Space wake-ups through message 7
+using `menu-signal.c`'s retained endpoint and reusable packet buffer. The host
+reads the native amount, compares its actual frame/visibility and updates popup
+anchors only on geometry changes. Steady-state wake-ups do not run a full
+measure; a target-array mismatch schedules cold topology reconciliation.
+`composition-cache.m` indexes tray children and retains per-window popup geometry;
+`source-layout.m` commits typed placement snapshots only after successful delivery
+and prunes retired ports. A host-only fractional event source remains unverified.
 `fade-sources.m` adds hosted tray windows after validating their declared PID
 against WindowServer. Membership queries run only on source changes or a later
 metadata retry; Dock animation frames use the cached registry without IPC.
@@ -166,8 +174,16 @@ constant local content geometry and take their screen frame from their own
 source window, which sits at its slot. Tray dimension/lifecycle broadcasts are
 separate from the frame push. Menus and tray items switch in one click, in either
 direction.
-The nine rounded Oxygen poses are prepared at setup and retained in the bounded
-artwork cache. The clock has a small text backing under the shared body, rather
+The nine rounded Oxygen poses are prepared at setup. `raster-cache.c` owns the
+rendered-image LRU, bounded by 64 MiB and 64 entries in the panel, and 8 MiB and
+eight entries in WindowServer. Accounting uses CGImage row bytes times height;
+decoded assets, layer backing and caller-held images are outside that budget.
+Successful admission retains the image and copies its key before eviction.
+Failed rendering or admission leaves displayed images valid; an image larger
+than the budget is returned without cache ownership. Clear releases only cache
+references. The panel serializes calls with its existing asset lock;
+WindowServer uses its serialized layer/control path.
+The clock has a small text backing under the shared body, rather
 than forcing a full-width bitmap to resize on every animation step.
 
 status.mm detaches owned views declaring `mak4WindowlessTrayView` without

@@ -71,6 +71,8 @@ mak4_tray_layout(NSArray *groups, int thickness, double *width)
 				continue;
 			entry = [item mutableCopy];
 			entry[@"pid"] = group[@"pid"];
+			entry[@"key"] = [NSString stringWithFormat:@"tray/%@/%@",
+			    group[@"pid"], item[@"window"]];
 			entry[@"length"] = @(contentlength(item, group));
 			[items addObject:entry];
 		}
