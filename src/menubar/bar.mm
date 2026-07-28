@@ -16,7 +16,7 @@
 #include "work-area.hpp"
 #include "native-title-owner.hpp"
 #include "../panel/clock-renderer.hpp"
-#include "../panel/row-geometry.hpp"
+#include "../panel/row-geometry.h"
 #include "../panel/applet-hover.hpp"
 #include <dlfcn.h>
 #include <algorithm>
@@ -736,7 +736,7 @@ void clockEvent(){
 }
 void drawClock(CGContextRef context,NSRect bounds,NSRect dirty){
     const double menuWidth=model && !model->empty()?NSMaxX(model->back().rect)-start:0;
-    auto allocation=panelRow::layout(NSWidth(bounds)-start-end,{menuWidth,0,0,clockState.content.width});
+    auto allocation=mak4_row_layout(NSWidth(bounds)-start-end,{menuWidth,0,0,clockState.content.width});
     if(allocation.fits)clockState.draw(context,bounds,dirty,end);
 }
 

@@ -1,6 +1,20 @@
+#include <sys/types.h>
+#include <unistd.h>
+
+static unsigned launches;
+
+static pid_t
+countedfork(void)
+{
+	launches++;
+	return fork();
+}
+
+#define fork countedfork
 #define main report_main
 #include "../src/report.c"
 #undef main
+#undef fork
 
 #define CHECK(e) do { \
         if (!(e)) { \
@@ -13,12 +27,20 @@ int
 main(void)
 {
 	uint64_t bytes;
+	struct proc_taskinfo info;
 	pid_t child;
-	int i, status;
+	int i, status, readable;
 	char text[32];
 
 	CHECK(rss(getpid()) > 0);
+	CHECK(launches == 0);
+	readable = proc_pidinfo(1, PROC_PIDTASKINFO, 0, &info,
+	    sizeof(info)) == sizeof(info);
 	CHECK(rss(1) > 0);
+	CHECK(launches == (readable ? 0U : 1U));
+	launches = 0;
+	CHECK(rss(2147483647) == 0);
+	CHECK(launches == 0);
 	CHECK(setenv("PATH", "/nonexistent", 1) == 0);
 	for (i = 0; i < 8; i++) {
 		bytes = psrss(getpid());
@@ -36,7 +58,10 @@ main(void)
 	}
 	CHECK(waitpid(child, &status, 0) == child);
 	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
-	puts("PASS: native RSS, direct ps capture, KiB conversion, "
-	    "unavailable values and child cleanup");
+	launches = 0;
+	CHECK(rss(child) == 0);
+	CHECK(launches == 0);
+	puts("PASS: RSS subprocess counts, permission-only fallback, KiB "
+	    "conversion, unavailable values and child cleanup");
 	return 0;
 }

@@ -186,10 +186,10 @@ test-icon-owner: build/icon-owner-test
 	MAK4_PANEL_CHANNEL=icon-owner ./build/icon-owner-test
 test: test-icon-owner
 
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h
+build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h build/clock-line.o src/panel/clock-line.h
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+	$(CXX) $(DYLIB) $< build/clock-line.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 build/mak4: src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
@@ -399,7 +399,7 @@ test-task-model: build/task-model-test
 	./build/task-model-test
 test: test-task-model
 
-build/menu-panel.o: build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/presentation-cache.o build/task-theme.o build/task-model.o
+build/menu-panel.o: build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/presentation-cache.o build/task-theme.o build/task-model.o build/clock-line.o build/preview-metrics.o build/row-geometry.o
 	ld -arch $(ARCH) -r -keep_private_externs $^ -o $@
 
 build/presentation-cache-test: tests/presentation-cache.m build/presentation-cache.o
@@ -681,7 +681,7 @@ build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/rem
 test-remote-surface: build/remote-surface-test
 	./build/remote-surface-test
 test: test-remote-surface
-build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/work-area.hpp src/menubar/native-title-owner.hpp src/menubar/popup-menu.hpp src/menubar/reveal-state.hpp src/menubar/clock.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
+build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/work-area.hpp src/menubar/native-title-owner.hpp src/menubar/popup-menu.hpp src/menubar/reveal-state.hpp src/menubar/clock.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
 	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o build/menu-signal.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
 
@@ -1067,14 +1067,14 @@ build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/contr
 
 build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/status-pixels.h src/menubar/status-view.h build/status-pixels.o build/status-view.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-pixels.o build/status-view.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/status-pixels.o build/status-view.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp src/panel/DigitalClock.hpp src/menubar/clock.hpp
 
 
 build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
 
 
@@ -1085,7 +1085,7 @@ build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/task-badge.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.hpp src/panel/task-geometry.hpp src/dock/frame.hpp
+TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/task-badge.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.hpp src/panel/task-geometry.hpp src/dock/frame.hpp
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.hpp).
 build/panel-items: src/panel/items-cli.mm src/panel/panel-host.mm src/menubar/surface-config.hpp src/panel/preview.mm src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.hpp src/panel/applet-render.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	@mkdir -p build
@@ -1186,9 +1186,46 @@ build/panel-session: src/panel/session.c
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra $< -o $@
 
-build/panel-row-test: tests/panel-row.mm tests/check.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.hpp src/menubar/clock.hpp
+build/clock-line.o: src/panel/clock-line.c src/panel/clock-line.h
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework CoreText -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/preview-metrics.o: src/panel/preview-metrics.c src/panel/preview-metrics.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/preview-metrics-test: tests/preview-metrics.c build/preview-metrics.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/preview-metrics.o -framework CoreText -framework CoreFoundation -o $@
+.PHONY: test-preview-metrics
+test-preview-metrics: build/preview-metrics-test build/panel-preview-test
+	./build/preview-metrics-test
+	./build/panel-preview-test "$(CURDIR)"
+test: test-preview-metrics
+
+build/clock-line-test: tests/clock-line.c src/panel/clock-line.h build/clock-line.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/clock-line.o -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+.PHONY: test-clock-line
+test-clock-line: build/clock-line-test build/panel-row-test
+	./build/clock-line-test
+	./build/panel-row-test
+test: test-clock-line
+
+build/row-geometry.o: src/panel/row-geometry.c src/panel/row-geometry.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/row-geometry-test: tests/row-geometry.c build/row-geometry.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/row-geometry.o -o $@
+.PHONY: test-row-geometry
+test-row-geometry: build/row-geometry-test build/panel-row-test build/panel-preview-test
+	./build/row-geometry-test
+	./build/panel-row-test
+	./build/panel-preview-test "$(CURDIR)"
+test: test-row-geometry
+
+build/panel-row-test: tests/panel-row.mm tests/check.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/clock.hpp build/clock-line.o build/row-geometry.o
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/clock-line.o build/row-geometry.o -framework AppKit -framework CoreText -o $@
 
 .PHONY: test-menu-layout
 test-menu-layout: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test build/menubar-bar-test build/menubar-bar.dylib

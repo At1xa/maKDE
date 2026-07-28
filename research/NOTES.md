@@ -17,8 +17,11 @@ The C command runs `build/appicon-core` and `build/foldericon-core` for
 single-icon operations through `src/icons.c`; argument parsing, backup
 discovery and lifecycle stay in C, and privileged writes use the same C broker.
 `src/askpass.sh` supplies sudo's graphical password prompt, the remaining active
-shell boundary. `src/report.c:rss()` uses direct `/bin/ps` execution and pipe
-capture when libproc cannot read resident memory, including privileged tasks.
+shell boundary. `src/report.c:rss()` reads resident memory through libproc
+without starting a process. Direct `/bin/ps` execution is required when access
+is denied, including for the root helper; the system's setuid executable can
+read those tasks. Ordinary reads and missing tasks start no child process;
+only permission denial enters the `ps` path.
 
 `src/menubar/status-pixels.c` transports immutable IOSurface frames with an
 optional owner control receive port through one C send/receive API. The host
@@ -255,6 +258,27 @@ release. This preserves custom controls that dequeue events in their own loop.
 `make test-status-tracking` checks that contract without foreground activation.
 
 ## Tasks and clock
+
+`src/panel/clock-line.c` owns bounded CoreText line preparation for panel, menu
+surface and native-slot clock renderers. Each caller owns its returned line;
+clearing or replacing the cache leaves held lines valid. Text, current locale,
+font, colour, pixel size and fitting height form the key. Failed preparation
+preserves the prior cached line for retry. Renderer disable/clear releases its
+three cache entries.
+
+`preview-metrics.c` retains each preview's resolved frame, insets and borders
+across intrinsic-size and layout requests. Bounds-size changes miss the cache;
+successful surface-configuration changes invalidate it. Geometry remains
+independent of task and clock widths. The preview's clock paint record retains
+its lines and compares drawing dimensions and offsets before requesting a
+redraw. Clearing the record releases both line references.
+
+`row-geometry.c` supplies the shared C applet-row allocator. The preview keeps
+one row result keyed by available width, task minimum and menu/task/status/clock
+widths. It retains the natural required width separately from its compressed
+task layout, so intrinsic sizing cannot adopt a temporary compressed width.
+Input changes replace the cached row; invalid requests publish no overlapping
+slots and later valid requests can recover.
 
 src/panel/dock-items.mm collects pinned/running targets through preferences and
 Workspace events. Open/reveal uses LaunchServices and bookmark resolution.

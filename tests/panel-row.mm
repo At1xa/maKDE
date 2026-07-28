@@ -1,7 +1,7 @@
 // Panel row layout (tasks, menus, tray, clock) and the shared clock renderer.
 // Runs without a display: nothing is drawn on screen.
 #import <AppKit/AppKit.h>
-#include "../src/panel/row-geometry.hpp"
+#include "../src/panel/row-geometry.h"
 #include "../src/panel/clock-renderer.hpp"
 #include "../src/menubar/tray-geometry.hpp"
 #include "check.hpp"
@@ -58,7 +58,7 @@ unsigned leftColumnAlpha(NSData *pixels) {
 void rowLayout() {
     check::section("Row layout (widths: tasks 100, menus 200, tray 120, clock 80)");
 
-    auto row = panelRow::layout(600, {100, 200, 120, 80});
+    auto row = mak4_row_layout(600, {100, 200, 120, 80});
     check::that(row.fits, "fits in 600 points");
     check::equal(row.required, 512, "needs 512 points including Plasma applet spacing");
     check::equal(row.tasks.x, 0, "tasks lead");
@@ -66,22 +66,22 @@ void rowLayout() {
     check::equal(row.status.x, 396, "tray trails");
     check::equal(row.clock.x, 520, "clock is last");
 
-    auto exact = panelRow::layout(512, {100, 200, 120, 80});
+    auto exact = mak4_row_layout(512, {100, 200, 120, 80});
     check::that(exact.fits, "fits exactly in 512 points");
     check::equal(exact.menu.x + exact.menu.width + 4, exact.status.x, "exact fit keeps menus and tray apart");
 
-    auto tooNarrow = panelRow::layout(511, {100, 200, 120, 80});
+    auto tooNarrow = mak4_row_layout(511, {100, 200, 120, 80});
     check::that(!tooNarrow.fits, "does not fit in 511 points");
     check::that(!tooNarrow.tasks.width && !tooNarrow.clock.width, "an overflowing row publishes no overlapping slots");
 
-    auto clockOnly = panelRow::layout(100, {0, 0, 0, 80});
+    auto clockOnly = mak4_row_layout(100, {0, 0, 0, 80});
     check::equal(clockOnly.required, 80, "absent applets add no spacing");
     check::equal(clockOnly.clock.x, 20, "a lone clock sits at the right");
 
-    check::that(!panelRow::layout(-1, {}).fits, "negative width is rejected");
-    check::that(!panelRow::layout(100, {-1, 0, 0, 0}).fits, "negative applet width is rejected");
-    check::that(!panelRow::layout(100, {0, NAN, 0, 0}).fits, "NaN applet width is rejected");
-    check::that(!panelRow::layout(INFINITY, {}).fits, "infinite width is rejected");
+    check::that(!mak4_row_layout(-1, {}).fits, "negative width is rejected");
+    check::that(!mak4_row_layout(100, {-1, 0, 0, 0}).fits, "negative applet width is rejected");
+    check::that(!mak4_row_layout(100, {0, NAN, 0, 0}).fits, "NaN applet width is rejected");
+    check::that(!mak4_row_layout(INFINITY, {}).fits, "infinite width is rejected");
 }
 
 void clockFormatting() {

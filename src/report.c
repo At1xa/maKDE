@@ -363,10 +363,13 @@ rss(pid_t pid)
 {
 	struct proc_taskinfo info;
 
+	errno = 0;
 	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info,
 	    sizeof(info)) == sizeof(info))
 		return info.pti_resident_size;
-	return psrss(pid);
+	if (errno == EPERM || errno == EACCES)
+		return psrss(pid);
+	return 0;
 }
 
 /* mak4 mb: "12.3 MB", or "-" when nothing was measured. */

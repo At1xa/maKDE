@@ -43,10 +43,7 @@ Contracts and implementation boundaries:
 
 ## RETIREMENT
 
-1. [x] Give the Mission Control fade an output-independent contract. The Dock's
-   transaction fades the panel with every native output retired;
-   `make test-panel-fade` checks it live.
-2. [ ] Replace status registration, ordering, assignment, replication and wake/
+1. [ ] Replace status registration, ordering, assignment, replication and wake/
    recreation handling with windowless status items drawn by the panel, in the
    remaining stages of [status items](research/STATUS_ITEMS.md#stages): sandboxed
    transport, model-window retirement, remaining third-party content, tray
@@ -61,18 +58,15 @@ Contracts and implementation boundaries:
    performance priorities. Plasma Desktop 6.8.2 source is in
    research/local/plasma-6.8.2/plasma-desktop; port its panel containment margins
    and CanFillArea handling before changing the tray's effective thickness.
-3. [ ] Retire remaining app-side bar publication and the WindowServer producer;
+2. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
-4. [x] Isolate native styling/suppression commands from the replacement path.
-   WindowServer refuses styling while outputs are retired and retirement while
-   styling is applied; `mak4` refuses either start over the other.
-5. [ ] Validate retirement and restoration together: no native outputs or slots,
+3. [ ] Validate retirement and restoration together: no native outputs or slots,
    no producer recreation, preserved settings/order, owner restart recovery and
    exact `mak4 off` restoration.
-6. [ ] Measure installed interactions against 50 ms and on/off against 0.5 s each.
+4. [ ] Measure installed interactions against 50 ms and on/off against 0.5 s each.
    Report password-entry time separately. Cached layout timing alone does not
    establish complete interaction or animation timing.
-7. [ ] Verify hosted source placement through Space switches, fullscreen reveal,
+5. [ ] Verify hosted source placement through Space switches, fullscreen reveal,
    Mission Control, popup anchoring and restoration.
 
 ## DOCK RETIREMENT
@@ -147,36 +141,13 @@ Panel blur is visually accepted. The implementation and regression probes are in
 The installed dispatcher and theme controller are `src/mak4.c` and
 `src/theme.c`. Remaining replacements, in implementation order:
 
-1. [x] **WindowServer controller.** `src/windowserver.c` replaces the shell
-   controller; `mak4-root` admits `build/mak4-windowserver`. Installed on/off
-   replaced a stale image, reapplied its height record and restored the bar.
-2. [x] **Single app icons: `src/icons.c`.** The `app-icon` branch runs
-   `build/appicon-core` through the C root broker. It preserves small/large/match
-   modes, size profiles, bundle IDs and paths, default and explicit backups,
-   login-user preparation, privileged writes, verification, reset-list handling,
-   refresh and update status 3 as a no-op.
-3. [x] **Single folder icons: `src/icons.c`.** The `folder-icon` branch runs
-   `build/foldericon-core`. It preserves match/canvas fitting, default folder
-   artwork, `--for` targets, the explicit-image requirement for other targets,
-   applied backup conflict checks, user/root separation, verification, update
-   status 3 and refresh/restoration.
-4. [ ] **Password prompt: `src/askpass.sh`.** C elevation supplies it as
+1. [ ] **Password prompt: `src/askpass.sh`.** C elevation supplies it as
    `SUDO_ASKPASS`. Replace it with a native askpass executable; keep broker
    reuse, noninteractive sudo first, cancellation and the per-run refusal flag.
    Objective-C is appropriate only for the Cocoa secure-input dialog; keep
    broker/process logic in C. Preserve sudo's stdout contract, keep passwords
    out of logs and command arguments, and verify success, cancellation, no-GUI
    failure and subsequent broker reuse.
-5. [x] **Shared elevation: `src/cli.sh`.** Removed. App and folder icons reuse
-   C elevation with the root/UID-derived socket identity, broker argument
-   handling and refused authorization behaviour.
-6. [x] **Unused shell copies.** The theme and window-buttons shell copies are
-   removed; theme orchestration and `buttons_service()` run in C.
-7. [x] **Shell inside C: `src/report.c:rss()`.** Native task inspection falls
-   back to direct `/bin/ps` execution and pipe capture in C, including for the
-   root helper. KiB conversion and unavailable-value handling are preserved;
-   `make test-report` checks capture and child cleanup. No reporting speedup is
-   claimed.
 
 Bash remains build/asset/test glue: asset exporters,
 tests and research probes are outside runtime migration. LuaJIT runtime and
@@ -192,25 +163,20 @@ benchmark every change or require a significant measured uplift. Use targeted
 measurement when it resolves an implementation choice; report only verified
 performance claims. Keep native producer retirement as the architectural goal.
 
-1. [ ] **Preview and clock metrics.** Cache resolved geometry and metrics in
-   `src/panel/preview.mm` across intrinsic sizing and layout. Invalidate from
-   size, surface configuration, font, locale and content changes. Avoid duplicate
-   layout calculations and unnecessary clock drawing rebuilds. Preserve
-   intrinsic sizing, resizing and accessibility values.
-2. [ ] **Retained state and transient allocations.** Check owner churn,
+1. [ ] **Retained state and transient allocations.** Check owner churn,
    replacement, restart and PID reuse for other retained state. Reduce remaining
    placement dictionaries/boxing in `src/panel/source-layout.m` where useful.
    Drop unused caches and use compact storage only where bounds are established.
    Check current cleanup paths before claiming growth; preserve retryable
    publication and cancellation. Do not narrow logical item identities.
-3. [ ] **Window snapshots.** Review `src/menubar/native-menu-frames.hpp`,
+2. [ ] **Window snapshots.** Review `src/menubar/native-menu-frames.hpp`,
    frame refresh and coverage in `src/panel/panel-host.mm`,
    `src/panel/fade-sources.m` and background coverage. Share compatible snapshots
    within an event batch or query exact window IDs. Preserve off-screen native
    discovery and ownership validation; do not globally use OnScreenOnly.
    Keep coverage invalidation separate from reveal movement. Preserve
    registration/removal, Space/display changes and failed-validation recovery.
-4. [ ] **Panel raster memory.** In `src/menubar/panel-image.cpp`,
+3. [ ] **Panel raster memory.** In `src/menubar/panel-image.cpp`,
    `panel-background.hpp`, `runtime.cpp` and the underlying theme renderer,
    replace full-width translucent/opaque frame artwork with compact stretchable
    or tiled artwork where pixel equivalence is established. Cover panel and
@@ -220,7 +186,7 @@ performance claims. Keep native producer retirement as the architectural goal.
    for the current nonuniform frame. Verify transition behavior and pixel
    equivalence; use retained-byte and physical/dirty-memory checks when choosing
    the representation. See [panel rasters](research/PANEL_RASTERS.md).
-5. [ ] **WindowServer roots and mutation hooks.** Rework `roots()`, `collect()`,
+4. [ ] **WindowServer roots and mutation hooks.** Rework `roots()`, `collect()`,
    `reattach()`, `verify()`, `setName:` and root-class `setSublayers:` handling in
    `src/menubar/runtime.cpp` together. Retain discovered roots and validate them
    cheaply; rediscover on display/context changes or failed validation. Compare
@@ -229,7 +195,7 @@ performance claims. Keep native producer retirement as the architectural goal.
    to be interned. Avoid unnecessary reattachment scheduling. Establish the real
    tree-depth bound before reducing 40. Preserve replacement and temporary
    absence recovery. Never call CG/SLS client display APIs from WindowServer.
-6. [ ] **Status rendering.** Review `src/menubar/status-view.m`,
+5. [ ] **Status rendering.** Review `src/menubar/status-view.m`,
    `status-pixels.c` and per-entry publication state in `status.mm`. Reduce
    surface/context allocation, clearing and full-buffer comparison while keeping
    published frames immutable. Owner and host IOSurface references share backing
@@ -238,15 +204,15 @@ performance claims. Keep native producer retirement as the architectural goal.
    hash-assisted exact comparison are options; unchecked hashes cannot suppress
    publication. Preserve unchanged-frame suppression, failure recovery,
    queue-pressure behavior and idle behavior.
-7. [ ] **Runtime orchestration.** Complete the C replacements listed under
+6. [ ] **Runtime orchestration.** Complete the C replacements listed under
    runtime language migration. Use native process APIs for identity checks,
    readiness and termination. Preserve birth-time validation, elevation, status
    output and restoration; keep runtime scripts in LuaJIT where still needed.
-8. [ ] **Blur under change.** Restrict KWin passes to compositor damage expanded
+7. [ ] **Blur under change.** Restrict KWin passes to compositor damage expanded
    by KWin's expandSize and aligned to 2^iterations texels. Preserve pixels inside
    the clip and verify changing content under the panel. See
    [blur](research/KWIN_BLUR.md).
-9. [ ] **Independent fullscreen reveal notifications.** Investigate a concrete
+8. [ ] **Independent fullscreen reveal notifications.** Investigate a concrete
    host event contract for fractional reveal, including with native outputs
    retired. Establish timing, scope, cancellation, restart and Space-switch
    behavior with an admitted-build probe. A non-owning probe receiving no

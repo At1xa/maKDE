@@ -2,6 +2,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
+#include "clock-line.h"
 #include "../menubar/clock.hpp"
 #include "DigitalClock.hpp"
 #include <cmath>
@@ -49,39 +50,14 @@ struct Renderer {
 
     CTFontRef font = nullptr;        // family source (retained)
     CGColorRef foreground = nullptr; // text and separator colour (retained)
+    mak4_clock_line lines[3]{};
     Renderer()=default;
     Renderer(const Renderer&)=delete;Renderer&operator=(const Renderer&)=delete;
     ~Renderer(){clear();setFont(nullptr);setForeground(nullptr);}
 void setFont(CTFontRef value){if(value)CFRetain(value);if(font)CFRelease(font);font=value;}
 void setForeground(CGColorRef value){if(value)CGColorRetain(value);if(foreground)CGColorRelease(foreground);foreground=value;}
-// The clock's font keeps the menu font's family at KDE's pixel sizes (DigitalClock.qml:627-630
-// sets fontHelper.font.family to Kirigami.Theme.defaultFont.family).
-CTFontRef clockFont(double pixel){
-    return font?CTFontCreateCopyWithAttributes(font,pixel,nullptr,nullptr):CTFontCreateUIFontForLanguage(kCTFontUIFontSystem,pixel,nullptr);
-}
-CTLineRef clockLine(CFStringRef text,CTFontRef face,double *width,double *ascent,double *descent){
-    CGColorRef color=foreground?CGColorRetain(foreground):CGColorCreateGenericGray(0,1);
-    const void *keys[]={kCTFontAttributeName,kCTForegroundColorAttributeName},*values[]={face,color};
-    CFDictionaryRef attributes=CFDictionaryCreate(nullptr,keys,values,2,&kCFTypeDictionaryKeyCallBacks,&kCFTypeDictionaryValueCallBacks);
-    CFAttributedStringRef string=CFAttributedStringCreate(nullptr,text,attributes);
-    CTLineRef line=CTLineCreateWithAttributedString(string);
-    CFRelease(string);CFRelease(attributes);CGColorRelease(color);CFRelease(face);
-    CGFloat above=0,below=0;double w=CTLineGetTypographicBounds(line,&above,&below,nullptr);
-    if(width)*width=w;if(ascent)*ascent=above;if(descent)*descent=below;
-    return line;
-}
-// One line uses fontSizeMode VerticalFit (DigitalClock.qml:290,306): shrink the font until the
-// line fits the applet height. Two lines set font.pixelSize directly (188,207).
-CTLineRef clockFitted(CFStringRef text,double pixel,double band,double *width,double *ascent,double *descent){
-    CTLineRef line=clockLine(text,clockFont(pixel),width,ascent,descent);
-    if(line && band>0 && *ascent+*descent>band){
-        double scaled=pixel*band/(*ascent+*descent);
-        CFRelease(line);
-        line=clockLine(text,clockFont(scaled),width,ascent,descent);
-    }
-    return line;
-}
-void clear(){
+void clear(){clearText();for(auto &line:lines)mak4_clock_line_clear(&line);}
+void clearText(){
     if(this->time)CFRelease(this->time);
     if(this->date)CFRelease(this->date);
     if(this->timeText)CFRelease(this->timeText);
@@ -100,8 +76,8 @@ static CFStringRef format(CFAbsoluteTime when,bool date){
 }
 // unixTime NAN: now.
 void build(double unixTime=NAN){
-    clear();
-    if(!this->enabled || this->contentHeight<=0)return;
+    clearText();
+    if(!this->enabled || this->contentHeight<=0){clear();return;}
     CFAbsoluteTime now=std::isfinite(unixTime)?unixTime-kCFAbsoluteTimeIntervalSince1970:CFAbsoluteTimeGetCurrent();
     // Qt.formatTime/formatDate with the locale short formats (DigitalClock.qml:551,718); the
     // compact representation never shows seconds (showSeconds 1 is the tooltip's, 546).
@@ -116,13 +92,13 @@ void build(double unixTime=NAN){
     this->oneLine=kdeClock::oneLine(metrics);
     this->timeHeight=fonts.timeHeight;this->dateHeight=fonts.dateHeight;
     if(this->oneLine){
-        this->time=clockFitted(this->timeText,fonts.time,this->timeHeight,&this->timeWidth,&this->timeAscent,&this->timeDescent);
-        this->date=clockFitted(this->dateText,fonts.date,this->dateHeight,&this->dateWidth,&this->dateAscent,&this->dateDescent);
-        CTLineRef space=clockLine(CFSTR(" "),clockFont(this->dateHeight),&this->spaceAdvance,nullptr,nullptr);
+        this->time=mak4_clock_line_prepare(&lines[0],timeText,font,foreground,fonts.time,timeHeight,&timeWidth,&timeAscent,&timeDescent);
+        this->date=mak4_clock_line_prepare(&lines[1],dateText,font,foreground,fonts.date,dateHeight,&dateWidth,&dateAscent,&dateDescent);
+        CTLineRef space=mak4_clock_line_prepare(&lines[2],CFSTR(" "),font,foreground,dateHeight,0,&spaceAdvance,nullptr,nullptr);
         if(space)CFRelease(space);
     }else{
-        this->time=clockLine(this->timeText,clockFont(fonts.time),&this->timeWidth,&this->timeAscent,&this->timeDescent);
-        this->date=clockLine(this->dateText,clockFont(fonts.date),&this->dateWidth,&this->dateAscent,&this->dateDescent);
+        this->time=mak4_clock_line_prepare(&lines[0],timeText,font,foreground,fonts.time,0,&timeWidth,&timeAscent,&timeDescent);
+        this->date=mak4_clock_line_prepare(&lines[1],dateText,font,foreground,fonts.date,0,&dateWidth,&dateAscent,&dateDescent);
     }
     kdeClock::Widths widths{this->timeWidth,0,this->dateWidth};
     kdeClock::Content content=kdeClock::content(metrics,fonts,widths,this->spaceAdvance);

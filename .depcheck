@@ -1,6 +1,7 @@
 AppKit/
 CoreGraphics/
 CoreFoundation/
+CoreText/
 Foundation/
 libproc.h
 objc/
