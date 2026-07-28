@@ -111,7 +111,6 @@ separate workstream.
 | `tests/` | Component, native-contract and foreground fixtures |
 | `research/` | Implementation contracts, ownership checklist and analysis tools |
 | `research/local/`, `build/` | Ignored native-analysis artifacts and build outputs |
-| `scripts/` | Installation support |
 
 `make kde-sources` fetches the KDE checkouts at the commits pinned in the
 Makefile; `make assets` generates artwork.

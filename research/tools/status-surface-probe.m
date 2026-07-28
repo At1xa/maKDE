@@ -48,7 +48,8 @@ exchange(mach_port_t host, mach_port_t reply, IOSurfaceRef surface,
 	kern_return_t result;
 
 	if (surface) {
-		check(mak4_status_send_pixels(host, value, surface), @"send surface");
+		check(mak4_status_send_pixels(host, value, surface, MACH_PORT_NULL),
+		    @"send surface");
 		return;
 	}
 	message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,

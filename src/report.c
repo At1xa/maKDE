@@ -28,6 +28,7 @@
  */
 #include <sys/sysctl.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 
 #include <errno.h>
 #include <libproc.h>
@@ -314,23 +315,58 @@ bypidfile(const char *file)
  * readable here; setuid ps reads it.
  */
 static uint64_t
+psrss(pid_t pid)
+{
+	char number[32];
+	char *args[] = {"/bin/ps", "-o", "rss=", "-p", number, NULL};
+	FILE *ps;
+	unsigned long long kb = 0;
+	pid_t child, waited;
+	int fd[2], status;
+
+	snprintf(number, sizeof(number), "%d", (int)pid);
+	if (pipe(fd) < 0)
+		return 0;
+	child = fork();
+	if (!child) {
+		close(fd[0]);
+		if (dup2(fd[1], STDOUT_FILENO) < 0)
+			_exit(127);
+		if (fd[1] != STDOUT_FILENO)
+			close(fd[1]);
+		execv(args[0], args);
+		_exit(127);
+	}
+	close(fd[1]);
+	if (child < 0) {
+		close(fd[0]);
+		return 0;
+	}
+	if ((ps = fdopen(fd[0], "r"))) {
+		if (fscanf(ps, "%llu", &kb) != 1)
+			kb = 0;
+		fclose(ps);
+	} else {
+		close(fd[0]);
+	}
+	do {
+		waited = waitpid(child, &status, 0);
+	} while (waited < 0 && errno == EINTR);
+	if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) ||
+	    kb > UINT64_MAX / 1024)
+		return 0;
+	return (uint64_t)kb * 1024;
+}
+
+static uint64_t
 rss(pid_t pid)
 {
 	struct proc_taskinfo info;
-	char cmd[64];
-	FILE *ps;
-	unsigned long long kb = 0;
 
 	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info,
 	    sizeof(info)) == sizeof(info))
 		return info.pti_resident_size;
-	snprintf(cmd, sizeof(cmd), "/bin/ps -o rss= -p %d", (int)pid);
-	if ((ps = popen(cmd, "r"))) {
-		if (fscanf(ps, "%llu", &kb) != 1)
-			kb = 0;
-		pclose(ps);
-	}
-	return (uint64_t)kb * 1024;
+	return psrss(pid);
 }
 
 /* mak4 mb: "12.3 MB", or "-" when nothing was measured. */

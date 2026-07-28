@@ -16,9 +16,21 @@ ownership of their targets.
 The C command runs `build/appicon-core` and `build/foldericon-core` for
 single-icon operations through `src/icons.c`; argument parsing, backup
 discovery and lifecycle stay in C, and privileged writes use the same C broker.
-`src/askpass.sh` supplies sudo's graphical password prompt. `src/report.c:rss()`
-uses a shell-backed `ps` fallback when libproc cannot read resident memory.
-These are the remaining active shell boundaries.
+`src/askpass.sh` supplies sudo's graphical password prompt, the remaining active
+shell boundary. `src/report.c:rss()` uses direct `/bin/ps` execution and pipe
+capture when libproc cannot read resident memory, including privileged tasks.
+
+`src/menubar/status-pixels.c` transports immutable IOSurface frames with an
+optional owner control receive port through one C send/receive API. The host
+receives an owned send right, allowing layout and input without a named owner
+service. A session retains that right, allowing subsequent frames to omit it.
+Callers that decline the return right release it during message cleanup.
+Failed sends release any reply right returned by
+Mach's pseudo-receive without consuming the owner's receive right.
+`make probe-status-capability` tests task-inserted host send rights and the
+pixel-carried return capability with lookup and registration denied in an
+isolated owner. Production capability wiring remains in
+[status transport](STATUS_ITEMS.md#stages).
 
 `windowserver()` runs `build/mak4-windowserver` (`src/windowserver.c`) through
 `mak4-root`, whose executable allowlist admits that path. The controller finds
@@ -56,7 +68,7 @@ Menu runtimes use src/menubar/control-port.hpp on the owner's main run loop;
 WindowServer uses an event-driven request file. Replaced WindowServer runtimes
 stay loaded, so menubar.dylib exports only menubar_run: weak header definitions
 would otherwise be coalesced with an older image's state. Runtime records
-include process birth time. scripts/install.sh installs binaries from the explicit
+include process birth time. build/mak4-install installs binaries from the explicit
 production manifest and runtime assets by replacement.
 
 `src/panel-process` exposes `alive FILE`, `stop FILE`, `legacy ROOT` and

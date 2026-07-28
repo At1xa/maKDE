@@ -257,7 +257,7 @@ int main(int argc,char **argv){@autoreleasepool{
             NSString *hidden=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(native.backingScaleFactor)}]);
             call("remote-layout",hidden.UTF8String);
             __block IOSurfaceRef surface=nullptr;__block pid_t owner=0;__block uint64_t identity=0;
-            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
             catch(const std::exception &){fprintf(stderr,"first frame: view=%s frame=%s window=%p\n%s",object_getClassName(view),NSStringFromRect(view.frame).UTF8String,view.window,call("verify",""));throw;}
             require(surface && owner==getpid() && identity==(uint64_t)native.windowNumber,"owner surface missing or identity changed");
             require(view.window==nil && view.superview==nil,"converted view still has a window or parent");
@@ -276,9 +276,9 @@ int main(int argc,char **argv){@autoreleasepool{
             NSString *slot=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             call("remote-layout",slot.UTF8String);
             [view setNeedsDisplay:YES];settle();
-            require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==MACH_RCV_TIMED_OUT,"unchanged pixels were republished");
+            require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==MACH_RCV_TIMED_OUT,"unchanged pixels were republished");
             view.alternate=YES;[view setNeedsDisplay:YES];
-            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
             catch(const std::exception &){fprintf(stderr,"changed frame: %s",call("verify",""));throw;}
             require(surface,"changed view did not publish");
             require(IOSurfaceLock(surface,kIOSurfaceLockReadOnly,nullptr)==kIOReturnSuccess,"changed surface lock failed");
@@ -289,21 +289,21 @@ int main(int argc,char **argv){@autoreleasepool{
             view.failUpdate=YES;view.alternate=NO;[view setNeedsDisplay:YES];settle();
             require(counter(call,"pixelFailures")>failed,"throwing updateLayer did not reach the failure path");
             view.failUpdate=NO;[view setNeedsDisplay:YES];
-            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});
             require(surface,"content change after render failure did not recover");
             CFRelease(surface);surface=nullptr;
             view.alternate=YES;[view setNeedsDisplay:YES];
-            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});
             CFRelease(surface);surface=nullptr;
             mach_port_limits_t limits={1};
             require(mach_port_set_attributes(mach_task_self(),receiver,MACH_PORT_LIMITS_INFO,(mach_port_info_t)&limits,MACH_PORT_LIMITS_INFO_COUNT)==KERN_SUCCESS,"cannot limit fixture queue");
             view.alternate=NO;[view setNeedsDisplay:YES];settle();
             view.alternate=YES;[view setNeedsDisplay:YES];
             pumpUntil(^{return retryNeeded;});
-            require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS,"queued frame missing during pressure test");
+            require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS,"queued frame missing during pressure test");
             CFRelease(surface);surface=nullptr;
             [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:[NSString stringWithFormat:@"%d",getpid()] userInfo:nil deliverImmediately:YES];
-            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});
             require(surface,"queue-pressure retry did not publish the latest frame");
             CFRelease(surface);surface=nullptr;
             unsigned idleRenders=counter(call,"pixelRenders");settle();
@@ -328,14 +328,14 @@ int main(int argc,char **argv){@autoreleasepool{
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"custom status set failed");
             call("remote-status-layout",layout.UTF8String);
             call("remote-layout",slot.UTF8String);
-            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
             catch(const std::exception &){fprintf(stderr,"custom frame: %s",call("verify",""));throw;}
             require(counter(call,"raster")==1 && view.window==nil && view.superview==nil,"third-party custom view did not convert");
             CFRelease(surface);surface=nullptr;
             // A drawRect: view under KVO repaints into a new frame when its state changes.
             view.alternate=YES;[view setNeedsDisplay:YES];
 
-            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});}
+            try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
             catch(const std::exception &){fprintf(stderr,"custom repaint: %s",call("verify",""));throw;}
             require(IOSurfaceLock(surface,kIOSurfaceLockReadOnly,nullptr)==kIOReturnSuccess,"custom repaint lock failed");
             const unsigned char *painted=(const unsigned char *)IOSurfaceGetBaseAddress(surface);
@@ -346,7 +346,7 @@ int main(int argc,char **argv){@autoreleasepool{
             view.failDraw=YES;view.alternate=NO;[view setNeedsDisplay:YES];settle();
             require(counter(call,"pixelFailures")>failed,"throwing render did not reach the failure path");
             view.failDraw=NO;[view setNeedsDisplay:YES];
-            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface)==KERN_SUCCESS;});
+            pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});
             require(surface,"content change after drawing exception did not recover");
             CFRelease(surface);surface=nullptr;
             view.alternate=NO;
@@ -360,7 +360,7 @@ int main(int argc,char **argv){@autoreleasepool{
             call("remote-layout",cellSlot(NSStringFromSize(NSMakeSize(customCell,48))).UTF8String);
             try{pumpUntil(^{
                 IOSurfaceRef next=nullptr;
-                while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next)==KERN_SUCCESS){
+                while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next,nullptr)==KERN_SUCCESS){
                     if(IOSurfaceGetWidth(next)==(size_t)ceil(customCell*customScale)){if(surface)CFRelease(surface);surface=next;}else CFRelease(next);
                 }
                 return surface!=nullptr;
@@ -413,7 +413,7 @@ int main(int argc,char **argv){@autoreleasepool{
                 __block IOSurfaceRef got=nullptr;
                 pumpUntil(^{
                     IOSurfaceRef next=nullptr;
-                    while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next)==KERN_SUCCESS){
+                    while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next,nullptr)==KERN_SUCCESS){
                         if(identity==(uint64_t)plainNative.windowNumber){if(got)CFRelease(got);got=next;}else CFRelease(next);
                     }
                     return got!=nullptr;
@@ -472,7 +472,7 @@ int main(int argc,char **argv){@autoreleasepool{
             [button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
             call("remote-input",rightDown.UTF8String);call("remote-input",rightUp.UTF8String);
             require(actions==acted+2,"a right release did not act with a right-mouse mask");
-            while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&frame)==KERN_SUCCESS)CFRelease(frame);
+            while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&frame,nullptr)==KERN_SUCCESS)CFRelease(frame);
             // A longer title widens the item without a window.
             plain.button.title=@"Plain and longer";settle();
             CGFloat wider=NSWidth(wrapper.frame);

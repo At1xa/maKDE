@@ -26,7 +26,7 @@ Native menu-bar retirement remains the priority.
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
 See [preview.hpp](../src/preview.hpp), [iconcache.hpp](../src/iconcache.hpp),
-[mak4](../src/mak4.c) and [installer](../scripts/install.sh).
+[mak4](../src/mak4.c) and [installer](../src/install.c).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
 been fully audited. Host-provided portable tools are listed by upstream name;

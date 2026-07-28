@@ -26,6 +26,22 @@ Only unfinished work is listed, in implementation order.
    own-process sandbox fixture first. Keep each hosted item working until its
    windowless replacement can publish and receive required layout/input. Cover
    publisher restart, failed delivery and later recovery.
+
+   A windowless owner retains its app actions and must receive layout and input.
+   Pixel messages can carry a send right to its control receiver without
+   registering a named owner service. A host can retain the right for its
+   session, so subsequent pixel frames need not resend it. Frames with and
+   without the right use one C packet API; current production owners still
+   require migration to this control path.
+
+   `make probe-status-capability AUTO_INSTALL=0` admits task-inserted host send
+   rights and pixel-carried return capabilities on macOS 14.5 (23F79), with
+   lookup and registration denied. It checks pixels, control payloads, dead
+   endpoints, endpoint replacement and a fresh owner process. The fixture
+   acquires its enrollment endpoint and initializes graphics before restriction;
+   it supplies the task right that the injector would already hold. Production
+   injector/host wiring, real layout/input commands and additional sandbox
+   profiles remain unimplemented. Hosted items remain required.
 2. [ ] **Status model-window retirement.** Remove pre-existing native model
    windows and cover subclass initialization, window readers, replication,
    assignment, visibility, wake/recreation and restoration. Make discovery and

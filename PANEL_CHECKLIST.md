@@ -172,13 +172,13 @@ The installed dispatcher and theme controller are `src/mak4.c` and
    handling and refused authorization behaviour.
 6. [x] **Unused shell copies.** The theme and window-buttons shell copies are
    removed; theme orchestration and `buttons_service()` run in C.
-7. [ ] **Shell inside C: `src/report.c:rss()`.** `popen()` runs `/bin/ps`
-   through `/bin/sh` when `proc_pidinfo()` cannot read a task, including the
-   root helper. Replace the shell with direct spawn/capture in C. Preserve the
-   privileged-process fallback, KiB conversion and unavailable-value handling;
-   measure invocation counts before claiming a reporting speedup.
+7. [x] **Shell inside C: `src/report.c:rss()`.** Native task inspection falls
+   back to direct `/bin/ps` execution and pipe capture in C, including for the
+   root helper. KiB conversion and unavailable-value handling are preserved;
+   `make test-report` checks capture and child cleanup. No reporting speedup is
+   claimed.
 
-Bash remains build/install/test glue: `scripts/install.sh`, asset exporters,
+Bash remains build/asset/test glue: asset exporters,
 tests and research probes are outside runtime migration. LuaJIT runtime and
 process modules already run without Bash and are not replacement candidates.
 Keep complete theme application, verification and restoration in on/off;

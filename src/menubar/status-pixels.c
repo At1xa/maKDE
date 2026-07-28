@@ -107,19 +107,23 @@ mak4_status_pixels_equal(IOSurfaceRef a, IOSurfaceRef b)
 
 kern_return_t
 mak4_status_send_pixels(mach_port_t host, uint64_t identity,
-    IOSurfaceRef surface)
+    IOSurfaceRef surface, mach_port_t control)
 {
 	struct Mak4StatusPixels message;
 	mach_port_t port;
 	kern_return_t result;
 
+	if (control != MACH_PORT_NULL && !MACH_PORT_VALID(control))
+		return KERN_INVALID_RIGHT;
 	memset(&message, 0, sizeof(message));
 	port = IOSurfaceCreateMachPort(surface);
 	if (!MACH_PORT_VALID(port))
 		return KERN_RESOURCE_SHORTAGE;
-	message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0) |
+	message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
+	    control != MACH_PORT_NULL ? MACH_MSG_TYPE_MAKE_SEND : 0) |
 	    MACH_MSGH_BITS_COMPLEX;
 	message.header.msgh_remote_port = host;
+	message.header.msgh_local_port = control;
 	message.header.msgh_size = sizeof(message);
 	message.header.msgh_id = MAK4_STATUS_PIXELS;
 	message.body.msgh_descriptor_count = 1;
@@ -129,8 +133,16 @@ mak4_status_send_pixels(mach_port_t host, uint64_t identity,
 	message.identity = identity;
 	result = mach_msg(&message.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
 	    sizeof(message), 0, MACH_PORT_NULL, 0, MACH_PORT_NULL);
-	if (result != MACH_MSG_SUCCESS)
+	if (result != MACH_MSG_SUCCESS) {
+		/* Pseudo-receive leaves the made reply in the local field. */
+		if (MACH_MSGH_BITS_LOCAL(message.header.msgh_bits) ==
+		    MACH_MSG_TYPE_PORT_SEND &&
+		    MACH_PORT_VALID(message.header.msgh_local_port))
+			mach_port_deallocate(mach_task_self(),
+			    message.header.msgh_local_port);
+		message.header.msgh_local_port = MACH_PORT_NULL;
 		mach_msg_destroy(&message.header);
+	}
 	mach_port_deallocate(mach_task_self(), port);
 	return result;
 }
@@ -156,7 +168,8 @@ mak4_status_publish_pixels(const char *service, mach_port_t *host,
 		if (result != KERN_SUCCESS)
 			return result;
 	}
-	result = mak4_status_send_pixels(*host, identity, candidate);
+	result = mak4_status_send_pixels(*host, identity, candidate,
+	    MACH_PORT_NULL);
 	if (result == KERN_SUCCESS) {
 		CFRetain(candidate);
 		if (*current)
@@ -172,7 +185,8 @@ mak4_status_publish_pixels(const char *service, mach_port_t *host,
 
 kern_return_t
 mak4_status_receive_pixels(mach_port_t port, mach_msg_timeout_t timeout,
-    pid_t *owner, uint64_t *identity, IOSurfaceRef *surface)
+    pid_t *owner, uint64_t *identity, IOSurfaceRef *surface,
+    mach_port_t *control)
 {
 	union {
 		mach_msg_header_t header;
@@ -186,6 +200,8 @@ mak4_status_receive_pixels(mach_port_t port, mach_msg_timeout_t timeout,
 	*surface = NULL;
 	*owner = 0;
 	*identity = 0;
+	if (control)
+		*control = MACH_PORT_NULL;
 	result = mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
 	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
 	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0,
@@ -200,6 +216,11 @@ mak4_status_receive_pixels(mach_port_t port, mach_msg_timeout_t timeout,
 	    frame->body.msgh_descriptor_count != 1 ||
 	    frame->surface.type != MACH_MSG_PORT_DESCRIPTOR ||
 	    frame->surface.disposition != MACH_MSG_TYPE_PORT_SEND)
+		goto done;
+	if (message.header.msgh_remote_port != MACH_PORT_NULL &&
+	    (!MACH_PORT_VALID(message.header.msgh_remote_port) ||
+	    MACH_MSGH_BITS_REMOTE(message.header.msgh_bits) !=
+	    MACH_MSG_TYPE_PORT_SEND))
 		goto done;
 	audit = (mach_msg_audit_trailer_t *)(message.bytes +
 	    round_msg(message.header.msgh_size));
@@ -217,6 +238,10 @@ mak4_status_receive_pixels(mach_port_t port, mach_msg_timeout_t timeout,
 	}
 	*owner = audit_token_to_pid(audit->msgh_audit);
 	*identity = frame->identity;
+	if (control) {
+		*control = message.header.msgh_remote_port;
+		message.header.msgh_remote_port = MACH_PORT_NULL;
+	}
 	result = KERN_SUCCESS;
 done:
 	mach_msg_destroy(&message.header);

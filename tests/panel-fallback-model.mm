@@ -98,7 +98,7 @@ int main(){@autoreleasepool{
         mach_port_insert_right(mach_task_self(),port,port,MACH_MSG_TYPE_MAKE_SEND)==KERN_SUCCESS,"Own receive port is available for panel pixel delivery");
     [host setValue:@(port) forKey:@"_trayPixelPort"];
     IOSurfaceRef surface=mak4_status_pixels_create(44,96);
-    check::that(surface && mak4_status_send_pixels(port,4321,surface)==KERN_SUCCESS,"Changed frame reaches the panel's C transport");
+    check::that(surface && mak4_status_send_pixels(port,4321,surface,MACH_PORT_NULL)==KERN_SUCCESS,"Changed frame reaches the panel's C transport");
     [host readTrayPixels];
     NSDictionary *cache=[host valueForKey:@"_trayPixels"];
     id pixels=cache[pid][@4321];
@@ -108,7 +108,7 @@ int main(){@autoreleasepool{
     check::that(slot.window==nil && slot.layer.contents==pixels && slot.layer.contentsScale==2,"Panel slot uses IOSurface layer contents without a source window");
     [host remoteChanged:remoteSurface::encode(@{@"pid":pid,@"surfaces":@[]}) kind:@"tray"];
     check::that([cache[pid] count]==0,"Retiring item metadata releases its cached surface");
-    check::that(mak4_status_send_pixels(port,4321,surface)==KERN_SUCCESS,"Late frame queued for retired item");
+    check::that(mak4_status_send_pixels(port,4321,surface,MACH_PORT_NULL)==KERN_SUCCESS,"Late frame queued for retired item");
     [host readTrayPixels];
     check::that([cache[pid] count]==0,"Late frame cannot resurrect a retired item");
     [host statusChanged:[NSString stringWithFormat:@"%@ -1",pid]];

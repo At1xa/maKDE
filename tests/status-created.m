@@ -165,7 +165,7 @@ main(int argc, char **argv)
 			pump(^int {
 			  return surface || mak4_status_receive_pixels(
 				                receiver, 0, &owner, &identity,
-				                &surface) == KERN_SUCCESS;
+				                &surface, NULL) == KERN_SUCCESS;
 			});
 			require(
 			    identity == expected && owner == getpid() &&

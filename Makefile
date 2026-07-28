@@ -19,10 +19,10 @@ production: cores dylibs assets $(PANEL_RUNTIME) build/dock-client-probe build/d
 production: build/mak4-dockd build/dock-daemon-contract
 	@mkdir -p build
 	@printf '%s\n' $(PRODUCTION_ARTIFACTS) > build/.production-manifest
-all: production
-	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then bash scripts/install.sh "$$(cat build/.install-prefix)"; fi
-install: production
-	bash scripts/install.sh "$(PREFIX)" "$(DESTDIR)"
+all: production build/mak4-install
+	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then build/mak4-install "$$(cat build/.install-prefix)"; fi
+install: production build/mak4-install
+	build/mak4-install "$(PREFIX)" "$(DESTDIR)"
 cores: $(CORES)
 dylibs: $(DYLIBS)
 
@@ -207,14 +207,19 @@ build/theme-test: tests/theme.c src/mak4.c src/icons.c src/icons.h src/theme.c s
 build/mak4-icons-test: tests/mak4-icons.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c src/util.c -o $@
-.PHONY: test-cli test-icons
+.PHONY: test-cli test-icons test-install
 test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
 	./build/mak4-cli-test
 	./build/mak4-lifecycle-test
 	./build/theme-test
 test-icons: build/mak4-icons-test
 	./build/mak4-icons-test
-test: test-cli test-icons
+build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-install.c src/util.c -o $@
+test-install: build/mak4-install-test build/mak4-sync build/mak4-hash
+	./build/mak4-install-test "$(CURDIR)/build/mak4-sync" "$(CURDIR)/build/mak4-hash"
+test: test-cli test-icons test-install
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
@@ -227,12 +232,23 @@ build/mak4-hash: src/hash.c
 build/mak4-sync: src/sync.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+build/mak4-install: src/install.c src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/install.c src/util.c -o $@
 build/mak4-windowserver: src/windowserver.c src/util.c src/util.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/windowserver.c src/util.c -o $@
 build/mak4-report: src/report.c src/util.c src/util.h src/arg.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra src/report.c src/util.c -o $@
+build/report-test: tests/report.c src/report.c src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/report.c src/util.c -o $@
+.PHONY: test-report
+test-report: build/report-test build/mak4-report
+	./build/report-test
+	/bin/bash tests/report.sh
+test: test-report
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call: src/dock/call.cpp
@@ -503,7 +519,6 @@ test: all build/mak4 build/panel-preview-test build/panel-row-test build/task-ap
 	bash tests/menubar-control-port.sh
 	./build/backup-test
 	./build/preview-test
-	/bin/bash tests/report.sh
 
 # Live checks: foreground windows, real menus and signed disposable owners. Run alone, with the
 # native bar visible.
@@ -887,6 +902,14 @@ build/status-pixels-test: tests/status-pixels.c src/menubar/status-pixels.h buil
 test-status-pixels: build/status-pixels-test
 	./build/status-pixels-test
 test: test-status-pixels
+
+build/status-capability-probe: research/tools/status-capability-probe.c src/menubar/status-pixels.h build/status-pixels.o
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
+
+.PHONY: probe-status-capability
+probe-status-capability: build/status-capability-probe
+	./build/status-capability-probe
 
 build/status-surface-probe: research/tools/status-surface-probe.m src/menubar/status-pixels.h build/status-pixels.o
 	@mkdir -p build

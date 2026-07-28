@@ -1025,7 +1025,7 @@ static bool disposableOwner(pid_t pid){
 - (void)readTrayPixels {
  for(unsigned i=0;i<32 && MACH_PORT_VALID(_trayPixelPort);++i){
   pid_t pid=0;uint64_t identity=0;IOSurfaceRef surface=nullptr;
-  kern_return_t result=mak4_status_receive_pixels(_trayPixelPort,0,&pid,&identity,&surface);
+  kern_return_t result=mak4_status_receive_pixels(_trayPixelPort,0,&pid,&identity,&surface,nullptr);
   if(result==MACH_RCV_TIMED_OUT)break;
   if(result!=KERN_SUCCESS)continue;
   bool known=false,drawn=false;
