@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "fade-sources.h"
+#include "window-query.h"
 
 static int
 identifier(id value, uint64_t maximum)
@@ -25,10 +26,10 @@ identifier(id value, uint64_t maximum)
 	BOOL _dirty;
 }
 
-- (NSArray *)snapshot
+- (NSArray *)snapshot:(NSArray *)windows
 {
-	return CFBridgingRelease(CGWindowListCopyWindowInfo(
-	    kCGWindowListOptionAll, kCGNullWindowID));
+	return CFBridgingRelease(mak4_window_descriptions(
+	    (__bridge CFArrayRef)windows));
 }
 
 - (BOOL)updateSurfaces:(NSDictionary *)surfaces
@@ -68,7 +69,7 @@ identifier(id value, uint64_t maximum)
 		if ([_accepted[window] isEqual:declared[window]])
 			accepted[window] = declared[window];
 	/* A failed snapshot can keep known survivors, never a removed ID. */
-	snapshot = declared.count ? [self snapshot] : @[];
+	snapshot = declared.count ? [self snapshot:declared.allKeys] : @[];
 	if (snapshot) {
 		owners = [NSMutableDictionary new];
 		for (NSDictionary *info in snapshot)

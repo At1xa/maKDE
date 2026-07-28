@@ -150,16 +150,22 @@ static void animation(NSDictionary *docked, std::vector<menuSpaces::Target> &tar
     menuSurface::Background background;
     NSMutableDictionary *config = [merged(docked, @{@"integrated": @YES, @"floating": @YES}) mutableCopy];
     NSScreen *screen = targets[0].screen;
+    menuPanel::clear();
     background.prepare(config);
+    size_t initial[5], repeated[5];menuPanel::cacheUsage(initial);
+    check::that(initial[1]>0 && initial[1]<=NSScreen.screens.count*6,
+                "Preparation retains only endpoint frame/opaque/mask sets per display");
     CGImageRef prepared[9]{};
-    for (int gap = 0; gap <= 8; ++gap) {
+    for (int gap : {0,8}) {
         menuSurface::floatingness = gap / 8.0;
         std::string error;
         prepared[gap] = menuSurface::image(config, menuSurface::surface(config, screen, false), screen.backingScaleFactor, error);
     }
     background.prepare(config);
+    menuPanel::cacheUsage(repeated);
+    check::that(repeated[3]==initial[3],"Repeated endpoint preparation renders no new images");
     bool cached = true;
-    for (int gap = 0; gap <= 8; ++gap) {
+    for (int gap : {0,8}) {
         menuSurface::floatingness = gap / 8.0;
         std::string error;
         CGImageRef again = menuSurface::image(config, menuSurface::surface(config, screen, false), screen.backingScaleFactor, error);
@@ -167,17 +173,25 @@ static void animation(NSDictionary *docked, std::vector<menuSpaces::Target> &tar
         if (again) CGImageRelease(again);
         if (prepared[gap]) CGImageRelease(prepared[gap]);
     }
-    check::that(cached, "prepare() keeps all nine poses cached; preparing again evicts none");
+    check::that(cached, "Both prepared endpoints remain cached");
 
     menuSurface::floatingness = 1;
     background.update(config, nil, NSStatusWindowLevel, &targets, @[host]);
     NSView *artwork = background.content(host);
     NSArray *layers = layersOf(background, host);
     NSRect envelope = host.frame;
-    bool fixed = true, reused = true, thickness = true;
+    bool fixed = true, reused = true, thickness = true, pixels=true;
+    double maximum=0;
     for (int gap = 8; gap >= 0; --gap) {
         menuSurface::floatingness = gap / 8.0;
+        double started=CACurrentMediaTime();
         background.update(config, nil, NSStatusWindowLevel, &targets, @[host]);
+        maximum=std::max(maximum,CACurrentMediaTime()-started);
+        std::string error;
+        CGImageRef expected=menuSurface::image(config,menuSurface::surface(config,screen,false),screen.backingScaleFactor,error);
+        CALayer *shown=layers[menuSurface::Background::ShadowLayers];
+        pixels&=expected && (__bridge CGImageRef)shown.contents==expected;
+        if(expected)CGImageRelease(expected);
         fixed &= NSEqualRects(host.frame, envelope);
         reused &= background.content(host) == artwork && [layersOf(background, host) isEqual:layers];
         thickness &= NSHeight(menuSurface::surface(config, screen, false).frame) == 48;
@@ -185,6 +199,8 @@ static void animation(NSDictionary *docked, std::vector<menuSpaces::Target> &tar
     check::that(fixed, "the host window frame stays fixed while docking");
     check::that(reused, "artwork view and layers are reused for every pose");
     check::that(thickness, "the body stays 48 pt for every pose");
+    check::that(pixels,"All nine poses show the expected artwork on their first transition");
+    printf("  First-transition CPU update maximum: %.3f ms\n",maximum*1000);
     menuSurface::floatingness = 1;
     background.clear();
 }

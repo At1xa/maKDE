@@ -6,6 +6,7 @@
 #include <sandbox.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -76,6 +77,8 @@ main(void)
 	int published;
 	unsigned char px[12] = {64, 128, 255, 255, 10, 20, 30, 40, 9, 9, 9, 0};
 	double e;
+	size_t bytes, allocated, offset;
+	unsigned char *base;
 
 	if (denial())
 		return 1;
@@ -94,6 +97,20 @@ main(void)
 	CHECK(a && b);
 	CHECK(IOSurfaceGetWidth(a) == 11 && IOSurfaceGetHeight(a) == 7);
 	CHECK(IOSurfaceGetPixelFormat(a) == 0x42475241);
+	CHECK(IOSurfaceLock(a, 0, NULL) == kIOReturnSuccess);
+	base = IOSurfaceGetBaseAddress(a);
+	bytes = IOSurfaceGetBytesPerRow(a) * IOSurfaceGetHeight(a);
+	allocated = IOSurfaceGetAllocSize(a);
+	CHECK(bytes <= allocated);
+	memset(base, 0xa5, allocated);
+	CHECK(IOSurfaceUnlock(a, 0, NULL) == kIOReturnSuccess);
+	context = mak4_status_pixels_lock(a);
+	CHECK(context);
+	for (offset = 0; offset < bytes; offset++)
+		CHECK(base[offset] == 0);
+	for (; offset < allocated; offset++)
+		CHECK(base[offset] == 0xa5);
+	CHECK(mak4_status_pixels_unlock(a, context));
 	for (i = 0; i < 2; i++) {
 		context = mak4_status_pixels_lock(i ? b : a);
 		CHECK(context);

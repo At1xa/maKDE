@@ -10,6 +10,7 @@
 #include "panel-appearance.hpp"
 #include "panel-covered.hpp"
 #include "panel-image.hpp"
+#include "raster-cache.h"
 #include "mask-image.h"
 #include "native-presentation.hpp"
 #include "space-windows.hpp"
@@ -237,13 +238,19 @@ struct Background {
     void prepare(NSDictionary *config){
         if(!assets(config))return;
         NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
-        for(NSScreen *screen in NSScreen.screens)for(int gap=0;gap<=kdePanel::floatingGap;++gap){
-            pose[@"floatingness"]=@(double(gap)/kdePanel::floatingGap);
-            auto s=surface(pose,screen.frame,fixedMargins(config));std::string error;
-            CGImageRef frame=image(pose,s,screen.backingScaleFactor,error);
-            CGImageRef opaque=opaqueImage(pose,s,screen.backingScaleFactor,error);
-            CGImageRef mask=menuPanel::stretchMask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),screen.backingScaleFactor,error);
+        struct Request {__unsafe_unretained NSMutableDictionary *pose;__unsafe_unretained NSScreen *screen;};
+        auto render=[](double value,void *context){
+            auto &r=*static_cast<Request *>(context);
+            NSMutableDictionary *pose=r.pose;
+            pose[@"floatingness"]=@(value);
+            auto s=surface(pose,r.screen.frame,fixedMargins(pose));std::string error;
+            CGImageRef frame=image(pose,s,r.screen.backingScaleFactor,error);
+            CGImageRef opaque=opaqueImage(pose,s,r.screen.backingScaleFactor,error);
+            CGImageRef mask=menuPanel::stretchMask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),r.screen.backingScaleFactor,error);
             if(frame)CGImageRelease(frame);if(opaque)CGImageRelease(opaque);if(mask)CGImageRelease(mask);
+        };
+        for(NSScreen *screen in NSScreen.screens){
+            Request request{pose,screen};mak4_raster_prepare_endpoints(render,&request);
         }
     }
     NSView *content(NSPanel *panel) const {

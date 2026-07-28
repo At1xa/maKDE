@@ -26,9 +26,19 @@ image(void)
 	return result;
 }
 
+static void
+prepare(double pose, void *context)
+{
+	unsigned *calls = context;
+
+	CHECK(pose == (*calls == 0 ? 0 : 1));
+	++*calls;
+}
+
 int
 main(void)
 {
+	unsigned calls = 0;
 	struct mak4_raster_cache cache = {0};
 	struct mak4_raster_key key = {"artwork", 0, 2, 1, 16, 8, 1};
 	CGImageRef a, held, found;
@@ -36,6 +46,8 @@ main(void)
 	size_t bytes, i;
 	char directory[] = "artwork";
 
+	mak4_raster_prepare_endpoints(prepare, &calls);
+	CHECK(calls == 2);
 	a = image();
 	bytes = CGImageGetBytesPerRow(a) * CGImageGetHeight(a);
 	key.directory = directory;

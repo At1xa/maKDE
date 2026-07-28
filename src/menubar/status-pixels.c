@@ -65,7 +65,7 @@ mak4_status_pixels_lock(IOSurfaceRef surface)
 		return NULL;
 	}
 	memset(IOSurfaceGetBaseAddress(surface), 0,
-	    IOSurfaceGetAllocSize(surface));
+	    IOSurfaceGetBytesPerRow(surface) * IOSurfaceGetHeight(surface));
 	return context;
 }
 

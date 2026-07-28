@@ -33,6 +33,9 @@ int mak4_raster_put(struct mak4_raster_cache *cache,
     const struct mak4_raster_key *key, CGImageRef image, size_t budget,
     size_t limit);
 void mak4_raster_clear(struct mak4_raster_cache *cache);
+/* Intermediate floating poses are rendered on demand by the ordinary cache. */
+void mak4_raster_prepare_endpoints(void (*prepare)(double, void *),
+    void *context);
 
 #ifdef __cplusplus
 }

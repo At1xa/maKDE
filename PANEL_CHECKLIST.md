@@ -165,13 +165,13 @@ performance claims. Keep native producer retirement as the architectural goal.
 
 1. [ ] **Retained state and transient allocations.** Check owner churn,
    replacement, restart and PID reuse for other retained state. Reduce remaining
-   placement dictionaries/boxing in `src/panel/source-layout.m` where useful.
+   placement construction and boxing in `src/panel/panel-host.mm` where useful.
    Drop unused caches and use compact storage only where bounds are established.
    Check current cleanup paths before claiming growth; preserve retryable
    publication and cancellation. Do not narrow logical item identities.
 2. [ ] **Window snapshots.** Review `src/menubar/native-menu-frames.hpp`,
    frame refresh and coverage in `src/panel/panel-host.mm`,
-   `src/panel/fade-sources.m` and background coverage. Share compatible snapshots
+   and background coverage. Share compatible snapshots
    within an event batch or query exact window IDs. Preserve off-screen native
    discovery and ownership validation; do not globally use OnScreenOnly.
    Keep coverage invalidation separate from reveal movement. Preserve
@@ -180,8 +180,9 @@ performance claims. Keep native producer retirement as the architectural goal.
    `panel-background.hpp`, `runtime.cpp` and the underlying theme renderer,
    replace full-width translucent/opaque frame artwork with compact stretchable
    or tiled artwork where pixel equivalence is established. Cover panel and
-   WindowServer consumers; retain necessary endpoint/in-flight poses instead
-   of warming every gap pose. Preserve exact corners, borders, tiling, masks,
+   WindowServer consumers; bound retention of demand-rendered intermediate
+   poses while preserving endpoints and live-layer references. Preserve exact
+   corners, borders, tiling, masks,
    scale, opacity and theme semantics. A single contentsCenter is not admitted
    for the current nonuniform frame. Verify transition behavior and pixel
    equivalence; use retained-byte and physical/dirty-memory checks when choosing
@@ -197,8 +198,9 @@ performance claims. Keep native producer retirement as the architectural goal.
    absence recovery. Never call CG/SLS client display APIs from WindowServer.
 5. [ ] **Status rendering.** Review `src/menubar/status-view.m`,
    `status-pixels.c` and per-entry publication state in `status.mm`. Reduce
-   surface/context allocation, clearing and full-buffer comparison while keeping
-   published frames immutable. Owner and host IOSurface references share backing
+   surface/context allocation, image-row clearing and full-buffer comparison
+   while keeping published frames immutable. Owner and host IOSurface references
+   share backing
    storage. Reuse requires a proven receiver/queue lifetime or acknowledgement
    contract; do not blindly alternate two surfaces. Pooling, dirty regions or
    hash-assisted exact comparison are options; unchecked hashes cannot suppress

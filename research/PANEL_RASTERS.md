@@ -29,6 +29,14 @@ references are separate resources; these limits do not bound total process
 memory. Eviction cannot invalidate displayed images. Failed rendering does
 not insert an entry; failed admission returns the rendered image uncached.
 
+Background preparation requests only docked and floating endpoints through
+`mak4_raster_prepare_endpoints`. Intermediate poses use the unchanged renderer
+on first demand and then the ordinary LRU. At 1440 pt/2x with the shipped Oxygen
+assets, endpoint preparation owns 4,405,632 raster bytes in six entries rather
+than the nine-pose workload's 19,845,504 bytes in 27 entries with compact masks.
+This reduces eager startup work. Visiting intermediate poses can grow the cache
+again; the reduction is not a permanent process-memory saving.
+
 The reference probe requests nine rounded top-panel poses at 48 pt thickness, each
 with translucent frame, opaque frame and mask. It prints actual requested and
 cache-owned raster bytes, cache counters, elapsed request/read time and

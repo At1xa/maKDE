@@ -14,12 +14,14 @@
 @interface FadeFixture : MAK4FadeSources
 @property(nonatomic) unsigned queries;
 @property(nonatomic, strong) NSArray *inventory;
+@property(nonatomic, copy) NSArray *requested;
 @end
 
 @implementation FadeFixture
-- (NSArray *)snapshot
+- (NSArray *)snapshot:(NSArray *)windows
 {
 	++self.queries;
+	self.requested = windows;
 	return self.inventory;
 }
 @end
@@ -46,6 +48,8 @@ main(void)
 		    @{@"window": @12, @"context": @3},
 		    @{@"window": @10, @"context": @1}]};
 		CHECK([sources updateSurfaces:first]);
+		CHECK(([[sources.requested sortedArrayUsingSelector:@selector(compare:)]
+		    isEqual:@[@10, @12]]));
 		CHECK([[sources windowsOnSpace:7] isEqual:@"10 7\n"]);
 		CHECK([[sources windowsOnSpace:8] isEqual:@"10 8\n"]);
 		CHECK([[sources windowsOnSpace:0] isEqual:@""]);

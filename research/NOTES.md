@@ -155,11 +155,17 @@ reads the native amount, compares its actual frame/visibility and updates popup
 anchors only on geometry changes. Steady-state wake-ups do not run a full
 measure; a target-array mismatch schedules cold topology reconciliation.
 `composition-cache.m` indexes tray children and retains per-window popup geometry;
-`source-layout.m` commits typed placement snapshots only after successful delivery
-and prunes retired ports. A host-only fractional event source remains unverified.
+`source-layout.m` commits placement snapshots only after successful delivery
+and prunes retired ports. `source-layout-state.c` stores each owner's frame
+counts and retained key/value pairs in one allocation, without copied placement
+dictionaries. All keys and full-width numeric identities retain Foundation
+equality semantics. Snapshot allocation failure preserves the prior committed
+state; cancellation or reentrant publication prevents stale commit. A host-only
+fractional event source remains unverified.
 `fade-sources.m` adds hosted tray windows after validating their declared PID
-against WindowServer. Membership queries run only on source changes or a later
-metadata retry; Dock animation frames use the cached registry without IPC.
+against WindowServer. The C query requests only declared native window IDs,
+including off-screen windows. Membership queries run only on source changes or
+a later metadata retry; Dock animation frames use the cached registry without IPC.
 Window levels do not determine panel ownership or fade eligibility.
 Native ownership is documented separately in
 [MENU_BAR_RETIREMENT.md](MENU_BAR_RETIREMENT.md) and [NATIVE_BAR_SPACES.md](NATIVE_BAR_SPACES.md).
@@ -211,8 +217,10 @@ than forcing a full-width bitmap to resize on every animation step.
 
 status.mm detaches owned views declaring `mak4WindowlessTrayView` without
 creating a source window. `status-pixels.c` handles IOSurface allocation, locks,
-comparison and audited Mach delivery; `status-view.m` bridges Cocoa layer drawing
-to that C core. Dirty view notifications coalesce, unchanged pixels send
+comparison and audited Mach delivery. Rendering clears image rows, including row
+padding, without touching allocation padding after the last row.
+`status-view.m` bridges Cocoa layer drawing to that C core. Dirty view
+notifications coalesce, unchanged pixels send
 nothing, and the panel changes only the matching layer's contents. Accepted
 item metadata bounds the host's surface cache; retired items reject late frames.
 Native parents, constraints and classes are saved for restoration. The staged
