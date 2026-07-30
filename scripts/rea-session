@@ -1,0 +1,52 @@
+#!/usr/bin/env luajit
+local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
+local readonly = {}
+for name in ([[open_binary close_binary binary_overview binary_session
+list_names list_procedures list_strings list_documents search_procedures search_strings
+search_bytes xrefs procedure_pseudo_code procedure_assembly procedure_info
+procedure_callers procedure_callees procedure_references analyze_function batch_decompile
+analyze_swift_types get_objc_classes get_objc_protocols find_xrefs_to_name
+inspect_native_dispatch_metadata inspect_native_load_image resolve_native_call_targets
+trace_native_values read_bytes address_to_file_offset export_evidence_bundle]]):gmatch('%S+') do readonly[name] = true end
+R.main(function()
+	assert(#arg == 2, 'usage: rea-session PLAN.json OUTPUT_DIRECTORY')
+	local plan = R.decode(R.read(arg[1]))
+	assert(type(plan) == 'table' and getmetatable(plan) == getmetatable(R.array()), 'plan must be a JSON array')
+	for _, call in ipairs(plan) do assert(readonly[call.name], 'This research runner does not admit ' .. tostring(call.name)) end
+	local output = R.absolute(arg[2]); R.mkdir(output)
+	for _, name in ipairs({'server.log', 'tools.json', 'initialize.json'}) do
+		assert(not R.exists(output .. '/' .. name), 'Existing session evidence preserved in ' .. output .. '; select a new directory')
+	end
+	local child = R.spawn({R.dirname(R.absolute(arg[0])) .. '/rea', 'mcp'}, {pipe = true, group = true, err = output .. '/server.log'})
+	local sequence = 0
+	local function request(method, params)
+		sequence = sequence + 1
+		child:write(R.encode({jsonrpc = '2.0', id = sequence, method = method, params = params}) .. '\n')
+		local deadline = R.now() + 900
+		while true do
+			local line = child:line(deadline - R.now())
+			assert(line, 'REA exited before response ' .. sequence .. '; inspect ' .. output .. '/server.log')
+			local response = R.decode(line)
+			assert(type(response) == 'table', 'REA response must be an object')
+			if response.id == sequence then
+				assert(not response.error, response.error and R.encode(response.error) or '')
+				assert(response.result ~= nil, 'REA response has no result')
+				return response.result
+			end
+		end
+	end
+	local ok, err = pcall(function()
+		R.json(output .. '/initialize.json', request('initialize', {protocolVersion = '2024-11-05', capabilities = {}, clientInfo = {name = 'mak4-research', version = '1'}}))
+		child:write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+		R.json(output .. '/tools.json', request('tools/list', {}))
+		for index, call in ipairs(plan) do
+			print(index .. '/' .. #plan .. ' ' .. call.name); io.flush()
+			local result = request('tools/call', {name = call.name, arguments = call.arguments or {}})
+			R.json(output .. '/' .. string.format('%02d', index - 1) .. '-' .. call.name .. '.json', result)
+			assert(not result.isError, call.name .. ' failed; complete response saved in ' .. output)
+		end
+	end)
+	local code = child:finish(30)
+	if not ok then error(err, 0) end
+	assert(code == 0, 'REA exited ' .. code .. '; inspect ' .. output .. '/server.log')
+end)

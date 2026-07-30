@@ -1,0 +1,38 @@
+#!/usr/bin/env luajit
+local dir = arg[0]:match('^(.*)/') or '.'
+local R = dofile(dir .. '/research.lua')
+local tools = dofile(dir .. '/research-tools.lua')
+local source = R.localdir .. '/rea'
+local revision = '3ec1bdf19e8c5c89231a7c1ad3a459b0512e884e'
+local function environment()
+	local ghidra = tools.locate(R.localdir, 'ghidra')
+	local java = tools.locate(R.localdir, 'java')
+	R.setenv('GHIDRA_INSTALL_DIR', ghidra)
+	R.setenv('JAVA_HOME', java .. '/Contents/Home')
+	R.defaultenv('GHIDRA_HEADLESS_MAXMEM', '4G')
+	R.defaultenv('REA_GHIDRA_STARTUP_TIMEOUT_MS', '900000')
+	R.setenv('HUSKY', '0')
+	if not os.getenv('SDKROOT') then R.setenv('SDKROOT', R.capture({'xcrun', '--sdk', 'macosx', '--show-sdk-path'}):match('^%s*(.-)%s*$')) end
+end
+R.main(function()
+	if #arg == 1 and arg[1] == 'setup' then
+		if not R.exists(source) then
+			R.mkdir(R.localdir)
+			R.run({'git', 'clone', 'https://github.com/morluto/rea', source})
+			R.run({'git', 'checkout', '--detach', revision}, {cwd = source})
+		else
+			local actual = R.capture({'git', 'rev-parse', 'HEAD'}, {cwd = source}):match('^%s*(.-)%s*$')
+			if actual ~= revision then
+				R.run({'git', 'fetch', 'origin'}, {cwd = source})
+				R.run({'git', 'checkout', '--detach', revision}, {cwd = source})
+			end
+		end
+		environment()
+		R.run({'npm', 'ci'}, {cwd = source}); R.run({'npm', 'run', 'build:cached'}, {cwd = source})
+		return
+	end
+	environment()
+	local argv = {'node', source .. '/scripts/rea.mjs'}
+	if #arg == 0 then argv[#argv + 1] = '--help' else for _, value in ipairs(arg) do argv[#argv + 1] = value end end
+	R.exec(argv)
+end)
