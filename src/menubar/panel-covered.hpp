@@ -10,6 +10,7 @@
 #pragma once
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include "window-coverage.h"
 namespace { namespace menuSurface {
 // PanelView::dogdeGeometryByDistance (plasma-workspace/shell/panelview.cpp:760-766, 812-830):
 // the panel rectangle moved `distance` px in from its own screen edge, intersected with the
@@ -25,21 +26,10 @@ inline NSRect dodgeRegion(NSRect window,NSRect screen,const char *location,int d
 // are not on the list or are skipped; our own surfaces sit above layer 0.
 // The caller shares one WindowServer snapshot across all displays in an update.
 inline NSArray *coverageWindows(){
-    return (__bridge_transfer NSArray *)CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly|kCGWindowListExcludeDesktopElements,kCGNullWindowID);
+    return CFBridgingRelease(mak4_coverage_windows());
 }
 inline bool windowCovers(NSArray *list,NSRect region,double primaryHeight){
-    if(!list || NSIsEmptyRect(region))return false;
-    for(NSDictionary *info in list){
-        if([info[(__bridge NSString *)kCGWindowLayer] intValue]!=0)continue; // the Dock, menu bar, our surfaces
-        // A background owner can also have ordinary application windows. Filter
-        // our surfaces by their layer, not by excluding the entire owner process.
-        if([info[(__bridge NSString *)kCGWindowAlpha] doubleValue]<=0)continue;
-        CGRect bounds=CGRectNull;
-        if(!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(__bridge NSString *)kCGWindowBounds],&bounds))continue;
-        NSRect frame=NSMakeRect(bounds.origin.x,primaryHeight-bounds.origin.y-bounds.size.height,bounds.size.width,bounds.size.height);
-        if(NSIntersectsRect(frame,region))return true;
-    }
-    return false;
+    return mak4_windows_cover((__bridge CFArrayRef)list,NSRectToCGRect(region),primaryHeight);
 }
 // The primary display's height, the reference both coordinate systems share.
 inline double primaryHeight(){NSScreen *first=NSScreen.screens.firstObject;return first?NSMaxY(first.frame):0;}

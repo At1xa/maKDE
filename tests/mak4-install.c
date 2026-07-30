@@ -124,8 +124,8 @@ main(int argc, char **argv)
 	CHECK(setenv("MAK4_ROOT", root_tmp, 1) == 0);
 
 	/* Populate required directories in root */
-	path = pathf("%s/src/askpass.sh", root_tmp);
-	put_file(path, "#!/bin/sh\nexit 0\n");
+	path = pathf("%s/src/askpass.c", root_tmp);
+	put_file(path, "int main(void) { return 0; }\n");
 	free(path);
 	path = pathf("%s/src/panel-process.lua", root_tmp);
 	put_file(path, "-- panel\n");
@@ -184,7 +184,11 @@ main(int argc, char **argv)
 
 	/* Add manifest and binaries */
 	path = pathf("%s/build/.production-manifest", root_tmp);
-	put_file(path, "build/mak4\nbuild/core-a\nbuild/core-b\n");
+	put_file(path, "build/mak4\nbuild/mak4-askpass\n"
+	    "build/core-a\nbuild/core-b\n");
+	free(path);
+	path = pathf("%s/build/mak4-askpass", root_tmp);
+	put_file(path, "binary-askpass\n");
 	free(path);
 
 	path = pathf("%s/build/mak4", root_tmp);
@@ -207,7 +211,7 @@ main(int argc, char **argv)
 	CHECK(rc == 0);
 
 	/* Check synced trees */
-	path = pathf("%s/opt/mak4/libexec/mak4/src/askpass.sh", dest_tmp);
+	path = pathf("%s/opt/mak4/libexec/mak4/build/mak4-askpass", dest_tmp);
 	CHECK(is_file(path));
 	free(path);
 	path = pathf("%s/opt/mak4/libexec/mak4/config/panel.json", dest_tmp);

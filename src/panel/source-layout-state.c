@@ -14,6 +14,56 @@ struct mak4_layout_snapshot {
 	struct field *fields;
 };
 
+CFDictionaryRef
+mak4_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
+    CFTypeRef spacing, CFTypeRef popup, CFTypeRef cell, int visible, int drawn)
+{
+	const void *keys[8] = {
+		CFSTR("window"), CFSTR("frame"), CFSTR("visible"),
+		CFSTR("scale")
+	};
+	const void *values[8] = {
+		window, frame, visible ? kCFBooleanTrue : kCFBooleanFalse,
+		scale
+	};
+	CFIndex count = 4;
+
+	if (spacing) {
+		keys[count] = CFSTR("popupSpacing");
+		values[count++] = spacing;
+	}
+	if (popup) {
+		keys[count] = CFSTR("popup");
+		values[count++] = popup;
+	}
+	if (cell) {
+		keys[count] = CFSTR("cell");
+		values[count++] = cell;
+	}
+	if (drawn || !visible) {
+		keys[count] = CFSTR("drawn");
+		values[count++] = drawn ? kCFBooleanTrue : kCFBooleanFalse;
+	}
+	return CFDictionaryCreate(NULL, keys, values, count,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+}
+
+int
+mak4_layout_has_window(CFArrayRef placements, CFTypeRef window)
+{
+	CFIndex i, count = CFArrayGetCount(placements);
+	CFDictionaryRef placement;
+	CFTypeRef value;
+
+	for (i = 0; i < count; i++) {
+		placement = CFArrayGetValueAtIndex(placements, i);
+		value = CFDictionaryGetValue(placement, CFSTR("window"));
+		if (value && CFEqual(value, window))
+			return 1;
+	}
+	return 0;
+}
+
 static void
 copy_field(const void *key, const void *value, void *context)
 {

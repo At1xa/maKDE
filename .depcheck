@@ -2,6 +2,7 @@ AppKit/
 CoreGraphics/
 CoreFoundation/
 CoreText/
+Security/
 Foundation/
 libproc.h
 objc/

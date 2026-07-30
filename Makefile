@@ -7,7 +7,7 @@ ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
 DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
-CORES := build/mak4 build/mak4-root build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-windowserver build/window-buttons
+CORES := build/mak4 build/mak4-root build/mak4-askpass build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-windowserver build/window-buttons
 DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
@@ -201,6 +201,9 @@ build/mak4-cli-test: tests/mak4-cli.c src/mak4.c src/icons.c src/icons.h src/the
 build/mak4-lifecycle-test: tests/mak4-lifecycle.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c src/util.c -o $@
+build/mak4-elevation-test: tests/mak4-elevation.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c src/util.c -o $@
 build/theme-test: tests/theme.c src/mak4.c src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c src/util.c -o $@
@@ -223,6 +226,19 @@ test: test-cli test-icons test-install
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+build/mak4-askpass: src/askpass.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework CoreFoundation -framework Security -o $@
+build/askpass-test: tests/askpass.c src/askpass.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework CoreFoundation -framework Security -o $@
+.PHONY: test-askpass probe-askpass-dialog
+test-askpass: build/askpass-test build/mak4-askpass build/mak4-elevation-test
+	./build/askpass-test
+	./build/mak4-elevation-test
+probe-askpass-dialog: build/askpass-test
+	./build/askpass-test --live-cancel
+test: test-askpass
 build/mak4-stat: src/stat.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
@@ -399,7 +415,17 @@ test-task-model: build/task-model-test
 	./build/task-model-test
 test: test-task-model
 
-build/menu-panel.o: build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/presentation-cache.o build/task-theme.o build/task-model.o build/clock-line.o build/preview-metrics.o build/row-geometry.o
+build/window-coverage.o: src/menubar/window-coverage.c src/menubar/window-coverage.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/window-coverage-test: tests/window-coverage.m build/window-coverage.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $^ -framework Foundation -framework CoreGraphics -o $@
+.PHONY: test-window-coverage
+test-window-coverage: build/window-coverage-test
+	./build/window-coverage-test
+test: test-window-coverage
+
+build/menu-panel.o: build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/presentation-cache.o build/task-theme.o build/task-model.o build/clock-line.o build/preview-metrics.o build/row-geometry.o build/window-coverage.o
 	ld -arch $(ARCH) -r -keep_private_externs $^ -o $@
 
 build/presentation-cache-test: tests/presentation-cache.m build/presentation-cache.o

@@ -1,0 +1,63 @@
+#include <CoreGraphics/CoreGraphics.h>
+#include <math.h>
+
+#include "window-coverage.h"
+
+CFArrayRef
+mak4_coverage_windows(void)
+{
+	return CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
+	    kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+}
+
+static double
+number(CFDictionaryRef info, CFStringRef key)
+{
+	CFTypeRef value = CFDictionaryGetValue(info, key);
+	double result = 0;
+
+	if (!value)
+		return 0;
+	if (CFGetTypeID(value) == CFBooleanGetTypeID())
+		return CFBooleanGetValue(value);
+	if (CFGetTypeID(value) == CFNumberGetTypeID())
+		CFNumberGetValue(value, kCFNumberDoubleType, &result);
+	return result;
+}
+
+int
+mak4_window_covers(CFDictionaryRef info, CGRect region,
+    double primary_height)
+{
+	CFDictionaryRef description;
+	CGRect bounds;
+
+	if (!info || region.size.width <= 0 || region.size.height <= 0 ||
+	    trunc(number(info, kCGWindowLayer)) != 0 ||
+	    number(info, kCGWindowAlpha) <= 0)
+		return 0;
+	description = CFDictionaryGetValue(info, kCGWindowBounds);
+	if (!description ||
+	    CFGetTypeID(description) != CFDictionaryGetTypeID() ||
+	    !CGRectMakeWithDictionaryRepresentation(description, &bounds) ||
+	    bounds.size.width <= 0 || bounds.size.height <= 0)
+		return 0;
+	bounds.origin.y = primary_height - bounds.origin.y -
+	    bounds.size.height;
+	return CGRectIntersectsRect(bounds, region);
+}
+
+int
+mak4_windows_cover(CFArrayRef windows, CGRect region, double primary_height)
+{
+	CFIndex i, count;
+
+	if (!windows || region.size.width <= 0 || region.size.height <= 0)
+		return 0;
+	count = CFArrayGetCount(windows);
+	for (i = 0; i < count; i++)
+		if (mak4_window_covers(CFArrayGetValueAtIndex(windows, i),
+		    region, primary_height))
+			return 1;
+	return 0;
+}

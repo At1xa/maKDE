@@ -3,11 +3,63 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "../src/panel/source-layout.h"
+#include "../src/panel/source-layout-state.h"
 #include "../src/panel/composition-cache.h"
 
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); \
 } } while (0)
+
+static void
+placements(void)
+{
+	NSNumber *identity = @(UINT64_MAX), *scale = @1.5, *spacing = @8;
+	NSNumber *popup = @123.25;
+	NSValue *frame = [NSValue valueWithRect:NSMakeRect(-12, 3, 40, 48)];
+	NSValue *cell = [NSValue valueWithSize:NSMakeSize(40, 48)];
+	NSMutableDictionary *expected;
+	NSDictionary *actual;
+	unsigned flags;
+
+	for (flags = 0; flags < 8; flags++) {
+		expected = [@{@"window": identity, @"frame": frame,
+		    @"visible": @YES, @"scale": scale,
+		    @"popupSpacing": spacing} mutableCopy];
+		if (flags & 1)
+			expected[@"popup"] = popup;
+		if (flags & 2)
+			expected[@"cell"] = cell;
+		if (flags & 4)
+			expected[@"drawn"] = @YES;
+		actual = CFBridgingRelease(mak4_layout_placement(
+		    (__bridge CFTypeRef)identity, (__bridge CFTypeRef)frame,
+		    (__bridge CFTypeRef)scale, (__bridge CFTypeRef)spacing,
+		    flags & 1 ? (__bridge CFTypeRef)popup : NULL,
+		    flags & 2 ? (__bridge CFTypeRef)cell : NULL, 1, flags & 4));
+		CHECK([actual isEqual:expected]);
+		CHECK(actual[@"scale"] == scale);
+		CHECK([actual[@"window"] unsignedLongLongValue] == UINT64_MAX);
+	}
+	frame = [NSValue valueWithRect:NSZeroRect];
+	for (flags = 0; flags < 2; flags++) {
+		expected = [@{@"window": identity, @"frame": frame,
+		    @"visible": @NO, @"scale": scale, @"cell": cell,
+		    @"drawn": @(flags != 0)} mutableCopy];
+		actual = CFBridgingRelease(mak4_layout_placement(
+		    (__bridge CFTypeRef)identity, (__bridge CFTypeRef)frame,
+		    (__bridge CFTypeRef)scale, NULL, NULL,
+		    (__bridge CFTypeRef)cell, 0, flags));
+		CHECK([actual isEqual:expected]);
+		CHECK(mak4_layout_has_window((__bridge CFArrayRef)@[actual],
+		    (__bridge CFTypeRef)@(UINT64_MAX)));
+		CHECK(!mak4_layout_has_window((__bridge CFArrayRef)@[actual],
+		    (__bridge CFTypeRef)@(UINT64_MAX - 1)));
+	}
+	CHECK(mak4_layout_has_window((__bridge CFArrayRef)@[@{@"window": @1}],
+	    (__bridge CFTypeRef)@1.0));
+	CHECK(!mak4_layout_has_window((__bridge CFArrayRef)@[],
+	    (__bridge CFTypeRef)@1));
+}
 
 static void
 snapshot_values(void)
@@ -102,6 +154,7 @@ main(void)
 		NSRect base;
 		unsigned i;
 
+		placements();
 		snapshot_values();
 		frames = @{@"port": @[@{@"window": @99,
 		    @"frame": [NSValue valueWithRect:NSMakeRect(10, 20, 30, 48)],

@@ -863,7 +863,7 @@ elevate_once(void)
 	if (getenv("MAK4_ADMIN_REFUSED") && *getenv("MAK4_ADMIN_REFUSED"))
 		return 1;
 	if (!file_exists(pathf("%s/.installed", root))) {
-		const char *t[] = {"build/mak4-root"};
+		const char *t[] = {"build/mak4-root", "build/mak4-askpass"};
 
 		build_targets(t, LEN(t));
 	}
@@ -902,7 +902,7 @@ elevate_once(void)
 		struct vec a = {0};
 
 		vpush(&a, "/usr/bin/env");
-		vpush_owned(&a, pathf("SUDO_ASKPASS=%s/src/askpass.sh", root));
+		vpush_owned(&a, pathf("SUDO_ASKPASS=%s/build/mak4-askpass", root));
 		vpush(&a, "/usr/bin/sudo");
 		vpush(&a, "-A");
 		vpush_owned(&a, pathf("%s/build/mak4-root", root));

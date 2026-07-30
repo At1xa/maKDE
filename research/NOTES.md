@@ -16,8 +16,13 @@ ownership of their targets.
 The C command runs `build/appicon-core` and `build/foldericon-core` for
 single-icon operations through `src/icons.c`; argument parsing, backup
 discovery and lifecycle stay in C, and privileged writes use the same C broker.
-`src/askpass.sh` supplies sudo's graphical password prompt, the remaining active
-shell boundary. `src/report.c:rss()` reads resident memory through libproc
+`src/askpass.c` supplies sudo's graphical password prompt through a native
+CFUserNotification secure text field. A session without graphics fails before
+creating a dialog; cancellation emits nothing and returns failure. Successful
+responses write only UTF-8 password bytes and a newline to sudo, then clear the
+helper's conversion buffer. The dispatcher reuses the broker and tries
+noninteractive sudo before setting `SUDO_ASKPASS` to `build/mak4-askpass`.
+`src/report.c:rss()` reads resident memory through libproc
 without starting a process. Direct `/bin/ps` execution is required when access
 is denied, including for the root helper; the system's setuid executable can
 read those tasks. Ordinary reads and missing tasks start no child process;
@@ -156,7 +161,11 @@ anchors only on geometry changes. Steady-state wake-ups do not run a full
 measure; a target-array mismatch schedules cold topology reconciliation.
 `composition-cache.m` indexes tray children and retains per-window popup geometry;
 `source-layout.m` commits placement snapshots only after successful delivery
-and prunes retired ports. `source-layout-state.c` stores each owner's frame
+and prunes retired ports. `source-layout-state.c` builds visible and hidden
+placements in one dictionary each and checks existing window identities with
+Foundation equality. Boxed scale and popup values are shared within each window
+pass; hidden raster placements share their zero rectangle and scale.
+It stores each owner's frame
 counts and retained key/value pairs in one allocation, without copied placement
 dictionaries. All keys and full-width numeric identities retain Foundation
 equality semantics. Snapshot allocation failure preserves the prior committed
@@ -184,6 +193,9 @@ Fullscreen clears the active desktop owner, preserves its saved docked pose and
 invalidates pending coverage callbacks. Returning adopts that pose directly.
 Coverage counts only windows on the evaluated desktop (SLSCopySpacesForWindows),
 because WindowServer shows both desktops' windows during a switch.
+`window-coverage.c` owns the client-side coverage query and the layer, alpha and
+rectangle rules. The host checks individual descriptors without allocating
+singleton arrays; background consumers use the same C rule for a full snapshot.
 Adaptive opacity uses the same per-Space coverage contract, updates only current
 panels and settles immediately on Space changes. Ordinary coverage changes animate.
 The host is the sole geometry and animation owner. Every output has a fixed

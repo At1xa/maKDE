@@ -136,25 +136,6 @@ Panel blur is visually accepted. The implementation and regression probes are in
    captured display-space values rather than sRGB, and validate in a session
    with screen-capture access.
 
-## RUNTIME LANGUAGE MIGRATION
-
-The installed dispatcher and theme controller are `src/mak4.c` and
-`src/theme.c`. Remaining replacements, in implementation order:
-
-1. [ ] **Password prompt: `src/askpass.sh`.** C elevation supplies it as
-   `SUDO_ASKPASS`. Replace it with a native askpass executable; keep broker
-   reuse, noninteractive sudo first, cancellation and the per-run refusal flag.
-   Objective-C is appropriate only for the Cocoa secure-input dialog; keep
-   broker/process logic in C. Preserve sudo's stdout contract, keep passwords
-   out of logs and command arguments, and verify success, cancellation, no-GUI
-   failure and subsequent broker reuse.
-
-Bash remains build/asset/test glue: asset exporters,
-tests and research probes are outside runtime migration. LuaJIT runtime and
-process modules already run without Bash and are not replacement candidates.
-Keep complete theme application, verification and restoration in on/off;
-measure end-to-end latency and child-process counts before and after each port.
-
 ## OPTIMIZATION
 
 Remaining work only, numbered in implementation order. Take straightforward
@@ -164,14 +145,13 @@ measurement when it resolves an implementation choice; report only verified
 performance claims. Keep native producer retirement as the architectural goal.
 
 1. [ ] **Retained state and transient allocations.** Check owner churn,
-   replacement, restart and PID reuse for other retained state. Reduce remaining
-   placement construction and boxing in `src/panel/panel-host.mm` where useful.
+   replacement, restart and PID reuse for other retained state.
    Drop unused caches and use compact storage only where bounds are established.
    Check current cleanup paths before claiming growth; preserve retryable
    publication and cancellation. Do not narrow logical item identities.
 2. [ ] **Window snapshots.** Review `src/menubar/native-menu-frames.hpp`,
-   frame refresh and coverage in `src/panel/panel-host.mm`,
-   and background coverage. Share compatible snapshots
+   frame refresh and coverage-query scheduling in `src/panel/panel-host.mm`,
+   and background snapshot acquisition. Share compatible snapshots
    within an event batch or query exact window IDs. Preserve off-screen native
    discovery and ownership validation; do not globally use OnScreenOnly.
    Keep coverage invalidation separate from reveal movement. Preserve
@@ -206,15 +186,11 @@ performance claims. Keep native producer retirement as the architectural goal.
    hash-assisted exact comparison are options; unchecked hashes cannot suppress
    publication. Preserve unchanged-frame suppression, failure recovery,
    queue-pressure behavior and idle behavior.
-6. [ ] **Runtime orchestration.** Complete the C replacements listed under
-   runtime language migration. Use native process APIs for identity checks,
-   readiness and termination. Preserve birth-time validation, elevation, status
-   output and restoration; keep runtime scripts in LuaJIT where still needed.
-7. [ ] **Blur under change.** Restrict KWin passes to compositor damage expanded
+6. [ ] **Blur under change.** Restrict KWin passes to compositor damage expanded
    by KWin's expandSize and aligned to 2^iterations texels. Preserve pixels inside
    the clip and verify changing content under the panel. See
    [blur](research/KWIN_BLUR.md).
-8. [ ] **Independent fullscreen reveal notifications.** Investigate a concrete
+7. [ ] **Independent fullscreen reveal notifications.** Investigate a concrete
    host event contract for fractional reveal, including with native outputs
    retired. Establish timing, scope, cancellation, restart and Space-switch
    behavior with an admitted-build probe. A non-owning probe receiving no
@@ -247,6 +223,7 @@ performance claims. Keep native producer retirement as the architectural goal.
 - Use admitted-build REA and own-process probes for private contracts.
 - Never call CG/SLS client display APIs inside WindowServer.
 - Preserve existing windows/settings and restore test state.
+- Runtime scripting uses LuaJIT; Bash remains build/asset/test glue.
 - No app-specific exceptions or transparency-based producer shutdown.
 - Global menus in window decorations are a separate workstream.
 - Apple-logo menus, hot corners, widgets and clock actions are excluded.
