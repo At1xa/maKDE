@@ -144,14 +144,14 @@ benchmark every change or require a significant measured uplift. Use targeted
 measurement when it resolves an implementation choice; report only verified
 performance claims. Keep native producer retirement as the architectural goal.
 
-1. [ ] **Retained state and transient allocations.** Check owner churn,
-   replacement, restart and PID reuse for other retained state.
-   Drop unused caches and use compact storage only where bounds are established.
-   Check current cleanup paths before claiming growth; preserve retryable
-   publication and cancellation. Do not narrow logical item identities.
-2. [ ] **Window snapshots.** Review `src/menubar/native-menu-frames.hpp`,
-   frame refresh and coverage-query scheduling in `src/panel/panel-host.mm`,
-   and background snapshot acquisition. Share compatible snapshots
+1. [ ] **Owner lifetime.** Audit PID-keyed menu/tray content and Space-keyed
+   front/pose caches in `src/panel/panel-host.mm` for churn, replacement and
+   stop/restart. Verify process identity before reusing cached owner content
+   and bound caches to live owners and Spaces. Preserve retryable publication
+   and cancellation; do not narrow logical item identities.
+2. [ ] **Window snapshots.** Review discovery in
+   `src/menubar/native-menu-frames.hpp` and background snapshot acquisition.
+   Share compatible snapshots
    within an event batch or query exact window IDs. Preserve off-screen native
    discovery and ownership validation; do not globally use OnScreenOnly.
    Keep coverage invalidation separate from reveal movement. Preserve
@@ -160,8 +160,8 @@ performance claims. Keep native producer retirement as the architectural goal.
    `panel-background.hpp`, `runtime.cpp` and the underlying theme renderer,
    replace full-width translucent/opaque frame artwork with compact stretchable
    or tiled artwork where pixel equivalence is established. Cover panel and
-   WindowServer consumers; bound retention of demand-rendered intermediate
-   poses while preserving endpoints and live-layer references. Preserve exact
+   WindowServer consumers; reduce peak intermediate raster storage during active
+   transitions while preserving endpoints and live-layer references. Preserve exact
    corners, borders, tiling, masks,
    scale, opacity and theme semantics. A single contentsCenter is not admitted
    for the current nonuniform frame. Verify transition behavior and pixel

@@ -182,6 +182,7 @@ static void animation(NSDictionary *docked, std::vector<menuSpaces::Target> &tar
     NSRect envelope = host.frame;
     bool fixed = true, reused = true, thickness = true, pixels=true;
     double maximum=0;
+    size_t peakBytes=initial[0],usage[5];
     for (int gap = 8; gap >= 0; --gap) {
         menuSurface::floatingness = gap / 8.0;
         double started=CACurrentMediaTime();
@@ -195,12 +196,26 @@ static void animation(NSDictionary *docked, std::vector<menuSpaces::Target> &tar
         fixed &= NSEqualRects(host.frame, envelope);
         reused &= background.content(host) == artwork && [layersOf(background, host) isEqual:layers];
         thickness &= NSHeight(menuSurface::surface(config, screen, false).frame) == 48;
+        menuPanel::cacheUsage(usage);peakBytes=std::max(peakBytes,usage[0]);
     }
     check::that(fixed, "the host window frame stays fixed while docking");
     check::that(reused, "artwork view and layers are reused for every pose");
     check::that(thickness, "the body stays 48 pt for every pose");
     check::that(pixels,"All nine poses show the expected artwork on their first transition");
     printf("  First-transition CPU update maximum: %.3f ms\n",maximum*1000);
+    menuPanel::cacheUsage(usage);
+    check::that(usage[0]<peakBytes,"Settling releases intermediate raster storage");
+    size_t settledBytes=usage[0];double repeatedMaximum=0;
+    for(int cycle=0;cycle<2;++cycle)for(int step=0;step<17;++step){
+        int gap=step<=8?step:16-step;menuSurface::floatingness=gap/8.0;
+        double started=CACurrentMediaTime();
+        background.update(config,nil,NSStatusWindowLevel,&targets,@[host]);
+        repeatedMaximum=std::max(repeatedMaximum,CACurrentMediaTime()-started);
+    }
+    menuPanel::cacheUsage(usage);
+    check::that(usage[0]==settledBytes,"Repeated transitions do not retain intermediate rasters after settling");
+    check::that(repeatedMaximum<.05,"Repeated cold-pose CPU updates stay below 50 ms in the fixture");
+    printf("  Settled raster bytes: %zu; repeated CPU maximum: %.3f ms\n",settledBytes,repeatedMaximum*1000);
     menuSurface::floatingness = 1;
     background.clear();
 }

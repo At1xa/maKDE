@@ -9,6 +9,9 @@
 #include "source-layout.h"
 #include "composition-cache.h"
 #include "source-layout-state.h"
+#include "update-schedule.h"
+#include "retired-keys.h"
+#include "owner-watch.h"
 #include "../menubar/menu-notice.h"
 #include "../menubar/menu-signal.h"
 #include <atomic>
@@ -230,14 +233,13 @@ static NSString *drawnApplet(NSDictionary *item){
  BOOL _running;
  unsigned long _nativeRevealEvents;
  unsigned long _nativeFrameEvents,_nativeFractionalReveals;
- BOOL _frameRefreshPending;
+ struct mak4_update_schedule _updates;
  nativePresentation::MenuVisibility _nativeVisibility;
  nativePresentation::StatusRegistrations _statusRegistrations;
  NSMutableSet<NSNumber *> *_statusPending;
  nativePresentation::MenuFrames _nativeFrames;
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
- BOOL _measurePending;
  BOOL _appearanceSwitch;
  // Plasma's touching window (updateTouching): the AX window events that can change it, whether
  // the panel is docked now, and the 10 ms debounce in flight / elapsed.
@@ -263,7 +265,6 @@ static NSString *drawnApplet(NSDictionary *item){
  // app, Space or display events. Reveal frames reuse them: a snapshot waits ~12 ms for pending
  // window changes, which made every fullscreen reveal frame late.
  NSArray *_coverage;
- BOOL _coverageDirty;
  NSMutableDictionary<NSNumber *,NSArray *> *_coverageSpaces;
  unsigned long _snapshots;
  unsigned long _dockings;
@@ -271,7 +272,6 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t _fallbackPid;
  // Packed right to left: system tray grids, then application applets.
  std::vector<pid_t> _statusOrder;
- std::map<pid_t,double> _statusWidths;
  std::map<pid_t,bool> _statusTrayGrid;
  NSArray *_trayLayout;
  MAK4FadeSources *_fadeSources;
@@ -283,7 +283,7 @@ static NSString *drawnApplet(NSDictionary *item){
  id _remoteMenuObserver;
  NSMutableDictionary<NSNumber *,NSArray *> *_traySurfaces;
  NSMutableDictionary<NSNumber *,NSMutableDictionary<NSNumber *,id> *> *_trayPixels;
- NSMutableDictionary<NSNumber *,NSDictionary *> *_statusExitSources;
+ NSMutableDictionary<NSNumber *,NSValue *> *_statusExitSources;
  mach_port_t _trayPixelPort;
  unsigned long _trayPixelRejects;
  dispatch_source_t _trayPixelSource;
@@ -294,7 +294,7 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::Overview _overview;
 }
 - (void)dealloc {
- for(NSDictionary *watch in _statusExitSources.allValues)dispatch_source_cancel(watch[@"source"]);
+ for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
  if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
 }
@@ -557,12 +557,12 @@ static NSString *drawnApplet(NSDictionary *item){
  }
 }
 - (void)measure {
- _measurePending=NO;
+ mak4_update_begin(&_updates,MAK4_UPDATE_MEASURE,0);
  if(!_running || _overview.active())return;
  auto wanted=menuSpaces::targets(_spaceTopology);
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
  [self adoptDesktop:[self currentDesktop]];
- if(_coverageDirty){_coverageDirty=NO;++_snapshots;_coverageSpaces=[NSMutableDictionary new];_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
+ if(mak4_update_coverage(&_updates)){++_snapshots;_coverageSpaces=[NSMutableDictionary new];_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
  menuSurface::floatingness=_floatingAnimation.value(CACurrentMediaTime());
  [self scheduleFloatingFrame];
  pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -740,7 +740,9 @@ static NSString *drawnApplet(NSDictionary *item){
   for(NSDictionary *item in data[@"surfaces"])if([item isKindOfClass:NSDictionary.class] && [item[@"port"] isKindOfClass:NSString.class])[_sourceLayouts forgetPort:item[@"port"]];
   NSMutableSet *wanted=[NSMutableSet new];
   for(NSDictionary *item in data[@"surfaces"])if([item[@"raster"] boolValue])[wanted addObject:item[@"window"]];
-  for(NSNumber *key in [_trayPixels[@(pid)].allKeys copy])if(![wanted containsObject:key])[_trayPixels[@(pid)] removeObjectForKey:key];
+  NSMutableDictionary *pixels=_trayPixels[@(pid)];
+  NSArray *retired=CFBridgingRelease(mak4_retired_set_keys((__bridge CFDictionaryRef)pixels,(__bridge CFSetRef)wanted));
+  if(retired.count)[pixels removeObjectsForKeys:retired];
  }}
  else if([kind isEqual:@"menu"]){
   if(![data[@"end"] isKindOfClass:NSNumber.class])return;
@@ -887,18 +889,15 @@ static NSString *drawnApplet(NSDictionary *item){
  [self statusChanged:[NSString stringWithFormat:@"%d -1",pid]];
 }
 - (void)watchStatusOwner:(pid_t)pid {
- NSNumber *key=@(pid);NSDictionary *old=_statusExitSources[key];
- if(old)dispatch_source_cancel(old[@"source"]);
- dispatch_source_t source=dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,(uintptr_t)pid,DISPATCH_PROC_EXIT,dispatch_get_main_queue());
- if(!source){[_statusExitSources removeObjectForKey:key];return;}
- NSObject *token=[NSObject new];
- _statusExitSources[key]=@{@"source":source,@"token":token};
+ NSNumber *key=@(pid);NSValue *old=_statusExitSources[key];
+ auto previous=(struct mak4_owner_watch *)old.pointerValue;
  __weak MAK4PanelHost *weak=self;
- dispatch_source_set_event_handler(source,^{
+ auto watch=mak4_owner_watch_update(previous,pid,^(const struct mak4_owner_watch *token){
   MAK4PanelHost *owner=weak;
-  if(owner && owner->_statusExitSources[key][@"token"]==token)[owner statusOwnerExited:pid];
+  if(owner && [owner->_statusExitSources[key] pointerValue]==token)[owner statusOwnerExited:pid];
  });
- dispatch_resume(source);
+ if(!watch)[_statusExitSources removeObjectForKey:key];
+ else if(watch!=previous)_statusExitSources[key]=[NSValue valueWithPointer:watch];
 }
 - (void)statusChanged:(NSString *)object {
  NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2 && parts.count!=3)return;
@@ -907,17 +906,17 @@ static NSString *drawnApplet(NSDictionary *item){
  _trayLayout=nil;
  if(width<0){
   if(known!=_statusOrder.end())_statusOrder.erase(known);
-  _statusWidths.erase(pid);_statusTrayGrid.erase(pid);_statusSent.erase(pid);
+  _statusTrayGrid.erase(pid);_statusSent.erase(pid);
   [_traySurfaces removeObjectForKey:@(pid)];[_trayPixels removeObjectForKey:@(pid)];
   if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
-  NSDictionary *watch=_statusExitSources[@(pid)];if(watch)dispatch_source_cancel(watch[@"source"]);
+  NSValue *watch=_statusExitSources[@(pid)];mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
   [_statusExitSources removeObjectForKey:@(pid)];
  }
  else {
   if(known==_statusOrder.end())_statusOrder.push_back(pid);
   _statusTrayGrid[pid]=parts.count==3 && parts[2].boolValue;
   std::stable_partition(_statusOrder.begin(),_statusOrder.end(),[&](pid_t owner){return _statusTrayGrid[owner];});
-  _statusWidths[pid]=width;_statusSent.erase(pid);
+  _statusSent.erase(pid);
   [self watchStatusOwner:pid];
  }
  [self scheduleRevealMeasure];
@@ -941,20 +940,28 @@ static NSString *drawnApplet(NSDictionary *item){
   [owner scheduleMeasure];
  });
 }
+- (BOOL)coverageDirty {return _updates.coverage_dirty!=0;}
 // After an event that can move, show or hide windows: re-reads them.
-- (void)scheduleMeasure {_coverageDirty=YES;[self scheduleRevealMeasure];}
+- (void)scheduleMeasure {mak4_update_invalidate(&_updates);[self scheduleRevealMeasure];}
 // Reveal progress only: panel positions move, the windows under them do not.
 - (void)scheduleRevealMeasure {
- if(_measurePending)return;_measurePending=YES;
- __weak MAK4PanelHost *weak=self;
- CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{[weak measure];});CFRunLoopWakeUp(CFRunLoopGetMain());
-}
-- (void)scheduleFrameRefresh {
- if(_frameRefreshPending)return;_frameRefreshPending=YES;
+ uint64_t ticket=mak4_update_request(&_updates,MAK4_UPDATE_MEASURE,0);
+ if(!ticket)return;
  __weak MAK4PanelHost *weak=self;
  CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
-  MAK4PanelHost *owner=weak;if(!owner)return;owner->_frameRefreshPending=NO;
-  if(owner->_running){owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeFrames.refresh();[owner scheduleMeasure];}
+  MAK4PanelHost *owner=weak;
+  if(owner && mak4_update_begin(&owner->_updates,MAK4_UPDATE_MEASURE,ticket))[owner measure];
+ });CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+- (void)scheduleFrameRefresh {[self scheduleFrameRefreshWithCoverage:YES];}
+- (void)scheduleFrameRefreshWithCoverage:(BOOL)changed {
+ uint64_t ticket=mak4_update_request(&_updates,MAK4_UPDATE_FRAMES,changed);
+ if(!ticket)return;
+ __weak MAK4PanelHost *weak=self;
+ CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
+  MAK4PanelHost *owner=weak;
+  if(!owner || !mak4_update_begin(&owner->_updates,MAK4_UPDATE_FRAMES,ticket))return;
+  if(owner->_running){owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeFrames.refresh();[owner scheduleRevealMeasure];}
  });CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (void)menuChanged:(NSString *)object {
@@ -1106,7 +1113,7 @@ static void appletsChanged(void *context){
   MAK4PanelHost *owner=weak;if(!owner)return;
   if(active)for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
   [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:active?@"1":@"0" userInfo:nil deliverImmediately:YES];
-  owner->_coverageDirty=YES;[owner measure];[owner postSourceLayouts];
+  mak4_update_invalidate(&owner->_updates);[owner measure];[owner postSourceLayouts];
  });
  if(self.coordinatesStatus)_statusObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.status" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   if([note.object isKindOfClass:NSString.class])[weak statusChanged:note.object];
@@ -1129,9 +1136,9 @@ static void appletsChanged(void *context){
   // Seed directly from AppKit, then let the foreground owner's native callback
   // supply fractional reveal updates. Native window events cover other owners.
   // Owners observe the Space change themselves and republish what changed.
-  owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();owner->_coverageDirty=YES;owner->_appearanceSwitch=YES;[owner measure];
+  owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();mak4_update_invalidate(&owner->_updates);owner->_appearanceSwitch=YES;[owner measure];
   [owner publishFadeWindows];
-  [owner scheduleFrameRefresh];
+  [owner scheduleFrameRefreshWithCoverage:NO];
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
@@ -1177,7 +1184,7 @@ static void appletsChanged(void *context){
 }
 - (void)stop {
  tray_applets_unwatch();
- for(NSDictionary *watch in _statusExitSources.allValues)dispatch_source_cancel(watch[@"source"]);
+ for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  [_statusExitSources removeAllObjects];
  if(_trayPixelRetryObserver){[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];_trayPixelRetryObserver=nil;}
  if(_trayPixelSource){dispatch_source_cancel(_trayPixelSource);_trayPixelSource=nil;}
@@ -1190,7 +1197,7 @@ static void appletsChanged(void *context){
  _fronts.clear();_frontsSent=nil;
  _nativeVisibility.stop();
  _statusRegistrations.stop();
- _nativeFrames.stop();_frameRefreshPending=NO;
+ _nativeFrames.stop();mak4_update_cancel(&_updates);
  ++_generation;
  _overview.stop();
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:@"0" userInfo:nil deliverImmediately:YES];

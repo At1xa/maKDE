@@ -4,6 +4,7 @@
 
 #include "source-layout.h"
 #include "source-layout-state.h"
+#include "retired-keys.h"
 
 @interface MAK4SourceSnapshot : NSObject {
 @public struct mak4_layout_snapshot *state;
@@ -44,10 +45,12 @@
 	NSMutableArray *wire;
 	MAK4SourceSnapshot *snapshot;
 	NSMutableDictionary *encoded;
-	NSArray *frames;
+	NSArray *frames, *retired;
 	uint64_t generation;
 
-	for (NSString *port in _sent.allKeys)
+	retired = CFBridgingRelease(mak4_retired_dictionary_keys(
+	    (__bridge CFDictionaryRef)_sent, (__bridge CFDictionaryRef)layouts));
+	for (NSString *port in retired)
 		if (!layouts[port])
 			[self forgetPort:port];
 	generation = ++_generation;

@@ -35,6 +35,64 @@ prepare(double pose, void *context)
 	++*calls;
 }
 
+static void
+transitions(void)
+{
+	struct mak4_raster_cache cache = {0};
+	struct mak4_raster_transition active = {0}, settled = {0};
+	struct mak4_raster_key key = {"artwork", 0, 2, 1, 16, 8, 1};
+	CGImageRef endpoint, intermediate, ordinary, other, found;
+	CFDataRef pixels;
+	size_t bytes;
+
+	endpoint = image();
+	intermediate = image();
+	ordinary = image();
+	other = image();
+	bytes = CGImageGetBytesPerRow(endpoint) * CGImageGetHeight(endpoint);
+	CHECK(mak4_raster_put(&cache, &key, endpoint, bytes * 3, 64));
+	mak4_raster_transition_use(&cache, NULL, endpoint, 8, 8);
+	key.width++;
+	CHECK(mak4_raster_put(&cache, &key, intermediate, bytes * 3, 64));
+	mak4_raster_transition_use(&cache, &active, intermediate, 4, 8);
+	key.width++;
+	CHECK(mak4_raster_put(&cache, &key, ordinary, bytes * 3, 64));
+	mak4_raster_transition_settle(&cache, &active);
+	CHECK(cache.count == 3 && cache.bytes == bytes * 3);
+	mak4_raster_transition_settle(&cache, &settled);
+	CHECK(cache.count == 2 && cache.bytes == bytes * 2);
+	pixels = CGDataProviderCopyData(CGImageGetDataProvider(intermediate));
+	CHECK(pixels && CFDataGetBytePtr(pixels)[0] == 127);
+	CFRelease(pixels);
+	key.width = 16;
+	found = mak4_raster_get(&cache, &key);
+	CHECK(found == endpoint);
+	CGImageRelease(found);
+	/* A shared endpoint image never becomes transient again. */
+	mak4_raster_transition_use(&cache, NULL, endpoint, 3, 8);
+	mak4_raster_transition_settle(&cache, &settled);
+	CHECK(cache.count == 2);
+	key.width = 19;
+	CHECK(mak4_raster_put(&cache, &key, other, bytes * 2, 64));
+	key.width = 16;
+	found = mak4_raster_get(&cache, &key);
+	CHECK(found == endpoint);
+	CGImageRelease(found);
+	key.width = 18;
+	CHECK(!mak4_raster_get(&cache, &key));
+	mak4_raster_clear(&cache);
+	CHECK(mak4_raster_put(&cache, &key, endpoint, bytes, 64));
+	mak4_raster_transition_use(&cache, NULL, endpoint, 0, 8);
+	key.width++;
+	CHECK(mak4_raster_put(&cache, &key, other, bytes, 64));
+	CHECK(cache.count == 1 && cache.bytes == bytes);
+	mak4_raster_clear(&cache);
+	CGImageRelease(endpoint);
+	CGImageRelease(intermediate);
+	CGImageRelease(ordinary);
+	CGImageRelease(other);
+}
+
 int
 main(void)
 {
@@ -48,6 +106,7 @@ main(void)
 
 	mak4_raster_prepare_endpoints(prepare, &calls);
 	CHECK(calls == 2);
+	transitions();
 	a = image();
 	bytes = CGImageGetBytesPerRow(a) * CGImageGetHeight(a);
 	key.directory = directory;

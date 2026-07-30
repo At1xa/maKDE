@@ -15,7 +15,10 @@ struct mak4_raster_entry {
 	struct mak4_raster_key key;
 	CGImageRef image;
 	size_t bytes;
+	unsigned retention;
 };
+
+struct mak4_raster_transition { int active; };
 
 struct mak4_raster_cache {
 	struct mak4_raster_entry entries[MAK4_RASTER_ENTRIES];
@@ -33,7 +36,12 @@ int mak4_raster_put(struct mak4_raster_cache *cache,
     const struct mak4_raster_key *key, CGImageRef image, size_t budget,
     size_t limit);
 void mak4_raster_clear(struct mak4_raster_cache *cache);
-/* Intermediate floating poses are rendered on demand by the ordinary cache. */
+void mak4_raster_transition_use(struct mak4_raster_cache *cache,
+    struct mak4_raster_transition *transition, CGImageRef image,
+    int gap, int full_gap);
+void mak4_raster_transition_settle(struct mak4_raster_cache *cache,
+    const struct mak4_raster_transition *transition);
+/* Intermediate floating poses are rendered on demand. */
 void mak4_raster_prepare_endpoints(void (*prepare)(double, void *),
     void *context);
 

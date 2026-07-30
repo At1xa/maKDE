@@ -375,7 +375,7 @@ build/raster-cache.o: src/menubar/raster-cache.c src/menubar/raster-cache.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
 
-build/panel-image.o: src/menubar/panel-image.cpp src/menubar/panel-image.hpp src/menubar/raster-cache.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp
+build/panel-image.o: src/menubar/panel-image.cpp src/menubar/panel-image.hpp src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
 
@@ -471,6 +471,11 @@ build/panel-raster-probe: research/tools/panel-raster-render.cpp build/panel-ras
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
 build/panel-raster-compact-probe: research/tools/panel-raster-render.cpp build/panel-raster-probe.o build/menu-panel.o
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $^ $(CACHE_LIBS) -framework AppKit -o $@
+
+build/raster-settle.o: research/tools/raster-settle.c src/menubar/raster-cache.h src/menubar/raster-policy.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/raster-settle: research/tools/panel-raster-render.cpp build/raster-settle.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
 build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.hpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp
@@ -602,13 +607,36 @@ test: test-preview-capture
 TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
-PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/menu-signal.o
+PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/menu-signal.o build/update-schedule.o build/owner-watch.o
+
+build/owner-watch.o: src/panel/owner-watch.c src/panel/owner-watch.h src/panel/status-record.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+build/owner-watch-fixture.o: src/panel/owner-watch.c src/panel/owner-watch.h src/panel/status-record.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -Dcalloc=fixture_calloc -Dfree=fixture_free -Dmak4_status_owner_birth=fixture_birth -c $< -o $@
+build/owner-watch-test: tests/owner-watch.m build/owner-watch-fixture.o build/status-record.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $^ -framework Foundation -o $@
+.PHONY: test-owner-watch
+test-owner-watch: build/owner-watch-test
+	./build/owner-watch-test
+test: test-owner-watch
+
+build/update-schedule.o: src/panel/update-schedule.c src/panel/update-schedule.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/update-schedule-test: tests/update-schedule.c build/update-schedule.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $^ -o $@
+.PHONY: test-update-schedule
+test-update-schedule: build/update-schedule-test
+	./build/update-schedule-test
+test: test-update-schedule
 
 build/menu-notice.o: src/menubar/menu-notice.c src/menubar/menu-notice.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/source-layout-bridge.o: src/panel/source-layout.m src/panel/source-layout.h src/panel/source-layout-state.h
+build/source-layout-bridge.o: src/panel/source-layout.m src/panel/source-layout.h src/panel/source-layout-state.h src/panel/retired-keys.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
@@ -616,10 +644,20 @@ build/source-layout-state.o: src/panel/source-layout-state.c src/panel/source-la
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
-build/source-layout.o: build/source-layout-bridge.o build/source-layout-state.o
+build/retired-keys.o: src/panel/retired-keys.c src/panel/retired-keys.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/retired-keys-test: tests/retired-keys.m src/panel/retired-keys.c src/panel/retired-keys.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework Foundation -o $@
+.PHONY: test-retired-keys
+test-retired-keys: build/retired-keys-test
+	./build/retired-keys-test
+test: test-retired-keys
+
+build/source-layout.o: build/source-layout-bridge.o build/source-layout-state.o build/retired-keys.o
 	ld -arch $(ARCH) -r -keep_private_externs $^ -o $@
 
-build/composition-cache.o: src/panel/composition-cache.m src/panel/composition-cache.h
+build/composition-cache.o: src/panel/composition-cache.m src/panel/composition-cache.h src/panel/retired-keys.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
@@ -1155,6 +1193,16 @@ test-panel-host: build/panel-host-test assets
 .PHONY: test-panel-state
 test-panel-state: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --docking-state-only
+
+.PHONY: test-panel-updates
+test-panel-updates: build/panel-host-test
+	./build/panel-host-test "$(CURDIR)" --update-schedule-only
+test: test-panel-updates
+
+.PHONY: test-panel-owner-watch
+test-panel-owner-watch: build/panel-host-test
+	./build/panel-host-test "$(CURDIR)" --owner-watch-only
+test: test-panel-owner-watch
 
 test: test-panel-state
 

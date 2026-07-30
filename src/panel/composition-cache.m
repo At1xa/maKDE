@@ -3,6 +3,7 @@
 #include <math.h>
 
 #include "composition-cache.h"
+#include "retired-keys.h"
 
 @interface MAK4CompositionCache : NSObject
 @property(nonatomic, strong) NSMutableDictionary *children;
@@ -12,15 +13,14 @@
 @end
 
 static MAK4CompositionCache *
-cache(id parent)
+cache(id parent, int create)
 {
 	MAK4CompositionCache *state;
 	SEL key = sel_registerName("mak4CompositionCache");
 
 	state = objc_getAssociatedObject(parent, key);
-	if (!state) {
+	if (!state && create) {
 		state = [MAK4CompositionCache new];
-		state.children = [NSMutableDictionary new];
 		state.edge = NAN;
 		objc_setAssociatedObject(parent, key, state,
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -34,13 +34,16 @@ mak4_panel_child(NSView *parent, NSString *key, NSView *(^create)(void))
 	MAK4CompositionCache *state;
 	NSView *child;
 
-	state = cache(parent);
+	state = cache(parent, 0);
 	child = state.children[key];
 	if (child.superview == parent && [child.identifier isEqual:key])
 		return child;
 	[state.children removeObjectForKey:key];
 	child = create ? create() : nil;
 	if (child) {
+		state = cache(parent, 1);
+		if (!state.children)
+			state.children = [NSMutableDictionary new];
 		child.identifier = key;
 		[parent addSubview:child];
 		state.children[key] = child;
@@ -51,20 +54,26 @@ mak4_panel_child(NSView *parent, NSString *key, NSView *(^create)(void))
 void
 mak4_panel_remove_children(NSView *parent, NSSet *wanted)
 {
-	MAK4CompositionCache *state = cache(parent);
+	MAK4CompositionCache *state = cache(parent, 0);
+	NSArray *retired;
+	NSView *child;
 
-	for (NSString *key in state.children.allKeys)
+	retired = CFBridgingRelease(mak4_retired_set_keys(
+	    (__bridge CFDictionaryRef)state.children, (__bridge CFSetRef)wanted));
+	for (NSString *key in retired)
 		if (![wanted containsObject:key]) {
-			if ([state.children[key] superview] == parent)
-				[state.children[key] removeFromSuperview];
-			[state.children removeObjectForKey:key];
+			child = state.children[key];
+			if (child.superview == parent)
+				[child removeFromSuperview];
+			if (state.children[key] == child)
+				[state.children removeObjectForKey:key];
 		}
 }
 
 void
 mak4_panel_popup_set(NSWindow *window, CGFloat edge, CGFloat spacing)
 {
-	MAK4CompositionCache *state = cache(window);
+	MAK4CompositionCache *state = cache(window, 1);
 
 	state.edge = edge;
 	state.spacing = spacing;
@@ -73,13 +82,15 @@ mak4_panel_popup_set(NSWindow *window, CGFloat edge, CGFloat spacing)
 CGFloat
 mak4_panel_popup_edge(NSWindow *window)
 {
-	return cache(window).edge;
+	MAK4CompositionCache *state = cache(window, 0);
+
+	return state ? state.edge : NAN;
 }
 
 CGFloat
 mak4_panel_popup_spacing(NSWindow *window)
 {
-	return cache(window).spacing;
+	return cache(window, 0).spacing;
 }
 
 int

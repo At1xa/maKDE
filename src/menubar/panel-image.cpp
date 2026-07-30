@@ -1,5 +1,6 @@
 #include "panel-image.hpp"
 #include "raster-cache.h"
+#include "raster-policy.h"
 #include "raster-stretch.h"
 #include "../dock/frame.hpp"
 #include <list>
@@ -119,4 +120,19 @@ void cacheUsage(size_t out[5]) noexcept {
   out[0] = images.bytes; out[1] = images.count; out[2] = images.hits;
   out[3] = images.misses; out[4] = images.evictions;
 }
+}
+
+extern "C" void
+mak4_panel_raster_use(struct mak4_raster_transition *transition,
+                     CGImageRef image, int gap, int full_gap)
+{
+  std::lock_guard<std::mutex> guard(menuPanel::lock);
+  mak4_raster_transition_use(&menuPanel::images, transition, image, gap, full_gap);
+}
+
+extern "C" void
+mak4_panel_raster_settle(const struct mak4_raster_transition *transition)
+{
+  std::lock_guard<std::mutex> guard(menuPanel::lock);
+  mak4_raster_transition_settle(&menuPanel::images, transition);
 }

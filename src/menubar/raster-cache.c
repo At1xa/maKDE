@@ -5,6 +5,8 @@
 
 #include "raster-cache.h"
 
+enum { RasterUnclassified, RasterEndpoint, RasterTransient };
+
 void
 mak4_raster_prepare_endpoints(void (*prepare)(double, void *), void *context)
 {
@@ -22,15 +24,15 @@ equal(const struct mak4_raster_key *a, const struct mak4_raster_key *b)
 }
 
 static void
-remove_first(struct mak4_raster_cache *cache)
+remove_entry(struct mak4_raster_cache *cache, size_t index)
 {
-	struct mak4_raster_entry *entry = &cache->entries[0];
+	struct mak4_raster_entry *entry = &cache->entries[index];
 
 	cache->bytes -= entry->bytes;
 	free((void *)entry->key.directory);
 	CGImageRelease(entry->image);
 	--cache->count;
-	memmove(entry, entry + 1, cache->count * sizeof(*entry));
+	memmove(entry, entry + 1, (cache->count - index) * sizeof(*entry));
 	memset(&cache->entries[cache->count], 0, sizeof(*entry));
 }
 
@@ -81,7 +83,10 @@ mak4_raster_put(struct mak4_raster_cache *cache,
 		return 0;
 	while (cache->count && (cache->count >= limit ||
 	    cache->bytes > budget - bytes)) {
-		remove_first(cache);
+		for (i = 0; i < cache->count; i++)
+			if (cache->entries[i].retention != RasterEndpoint)
+				break;
+		remove_entry(cache, i == cache->count ? 0 : i);
 		++cache->evictions;
 	}
 	entry = &cache->entries[cache->count++];
@@ -89,6 +94,7 @@ mak4_raster_put(struct mak4_raster_cache *cache,
 	entry->key.directory = directory;
 	entry->image = CGImageRetain(image);
 	entry->bytes = bytes;
+	entry->retention = RasterUnclassified;
 	cache->bytes += bytes;
 	return 1;
 }
@@ -97,6 +103,40 @@ void
 mak4_raster_clear(struct mak4_raster_cache *cache)
 {
 	while (cache->count)
-		remove_first(cache);
+		remove_entry(cache, 0);
 	memset(cache, 0, sizeof(*cache));
+}
+
+void
+mak4_raster_transition_use(struct mak4_raster_cache *cache,
+    struct mak4_raster_transition *transition, CGImageRef image,
+    int gap, int full_gap)
+{
+	size_t i;
+	unsigned retention = gap == 0 || gap == full_gap ?
+	    RasterEndpoint : RasterTransient;
+
+	if (transition && retention == RasterTransient)
+		transition->active = 1;
+	for (i = 0; image && i < cache->count; i++)
+		if (cache->entries[i].image == image &&
+		    cache->entries[i].retention != RasterEndpoint)
+			cache->entries[i].retention = retention;
+}
+
+void
+mak4_raster_transition_settle(struct mak4_raster_cache *cache,
+    const struct mak4_raster_transition *transition)
+{
+	size_t i = 0;
+
+	if (transition->active)
+		return;
+	while (i < cache->count)
+		if (cache->entries[i].retention == RasterTransient) {
+			remove_entry(cache, i);
+			++cache->evictions;
+		} else {
+			i++;
+		}
 }

@@ -160,6 +160,17 @@ reads the native amount, compares its actual frame/visibility and updates popup
 anchors only on geometry changes. Steady-state wake-ups do not run a full
 measure; a target-array mismatch schedules cold topology reconciliation.
 `composition-cache.m` indexes tray children and retains per-window popup geometry;
+read-only lookups create no state, and a child dictionary is allocated only for
+an actual child. `retired-keys.c` scans committed owners, child caches and pixel
+caches without copying every key. It allocates a retained key list only when
+entries become obsolete; allocation failure leaves the cache for a later retry.
+Child cleanup preserves a replacement installed reentrantly during removal.
+`owner-watch.c` retains one native exit subscription per announced PID and birth
+time. Matching announcements reuse it without copying a new callback; a changed
+or unknown birth replaces it. Cancellation releases the copied callback and
+watch only after queued source handlers finish. Weak host callbacks compare the
+current watch token before removing an owner, so a retired watch cannot remove
+its replacement.
 `source-layout.m` commits placement snapshots only after successful delivery
 and prunes retired ports. `source-layout-state.c` builds visible and hidden
 placements in one dictionary each and checks existing window identities with
@@ -196,6 +207,12 @@ because WindowServer shows both desktops' windows during a switch.
 `window-coverage.c` owns the client-side coverage query and the layer, alpha and
 rectangle rules. The host checks individual descriptors without allocating
 singleton arrays; background consumers use the same C rule for a full snapshot.
+`update-schedule.c` coalesces measurement and native-frame work independently.
+Window events invalidate coverage when queued; completing discovery reuses it.
+A Space switch measures synchronously and retains that coverage through its
+queued discovery. New window events still invalidate a pending batch. Tickets
+reject callbacks consumed synchronously or cancelled by stop, including after
+restart.
 Adaptive opacity uses the same per-Space coverage contract, updates only current
 panels and settles immediately on Space changes. Ordinary coverage changes animate.
 The host is the sole geometry and animation owner. Every output has a fixed
@@ -208,7 +225,11 @@ constant local content geometry and take their screen frame from their own
 source window, which sits at its slot. Tray dimension/lifecycle broadcasts are
 separate from the frame push. Menus and tray items switch in one click, in either
 direction.
-The nine rounded Oxygen poses are prepared at setup. `raster-cache.c` owns the
+Only docked and floating endpoints are prepared at setup. Other rounded poses
+render on demand. Once every output reaches an endpoint, the C retention policy
+releases tagged intermediate cache references while displayed images stay held
+by their layers. Endpoint entries have eviction priority within the hard budget.
+`raster-cache.c` owns the
 rendered-image LRU, bounded by 64 MiB and 64 entries in the panel, and 8 MiB and
 eight entries in WindowServer. Accounting uses CGImage row bytes times height;
 decoded assets, layer backing and caller-held images are outside that budget.

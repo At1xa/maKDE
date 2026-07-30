@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,6 +10,45 @@
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); \
 } } while (0)
+
+@interface ReplacingChild : NSView
+@property(nonatomic, copy) void (^removed)(void);
+@end
+@implementation ReplacingChild
+- (void)removeFromSuperview
+{
+	void (^callback)(void) = self.removed;
+
+	self.removed = nil;
+	[super removeFromSuperview];
+	if (callback)
+		callback();
+}
+@end
+
+static void
+child_cache(void)
+{
+	NSView *parent = [NSView new];
+	ReplacingChild *child;
+	__block NSView *replacement;
+	SEL key = sel_registerName("mak4CompositionCache");
+
+	CHECK(!mak4_panel_child(parent, @"missing", nil));
+	mak4_panel_remove_children(parent, [NSSet set]);
+	CHECK(!objc_getAssociatedObject(parent, key));
+	child = (ReplacingChild *)mak4_panel_child(parent, @"replace",
+	    ^NSView *{ return [ReplacingChild new]; });
+	child.removed = ^{
+		replacement = mak4_panel_child(parent, @"replace",
+		    ^NSView *{ return [NSView new]; });
+	};
+	mak4_panel_remove_children(parent, [NSSet set]);
+	CHECK(replacement && replacement.superview == parent);
+	CHECK(mak4_panel_child(parent, @"replace", nil) == replacement);
+	mak4_panel_remove_children(parent, [NSSet set]);
+	CHECK(!parent.subviews.count);
+}
 
 static void
 placements(void)
@@ -155,6 +195,7 @@ main(void)
 		unsigned i;
 
 		placements();
+		child_cache();
 		snapshot_values();
 		frames = @{@"port": @[@{@"window": @99,
 		    @"frame": [NSValue valueWithRect:NSMakeRect(10, 20, 30, 48)],
@@ -241,6 +282,8 @@ main(void)
 		mak4_panel_popup_set(window, 300, 8);
 		CHECK(mak4_panel_popup_edge(window) == 300);
 		CHECK(mak4_panel_popup_spacing(window) == 8);
+		CHECK(![objc_getAssociatedObject(window,
+		    sel_registerName("mak4CompositionCache")) valueForKey:@"children"]);
 		[window orderOut:nil];
 		[window close];
 	}

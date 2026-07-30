@@ -20,6 +20,10 @@ mak4-panel-rasters - compact blur masks, cache bounds and measurement
 
 `make test-raster-stretch AUTO_INSTALL=0`
 
+`make build/raster-settle AUTO_INSTALL=0`
+
+`build/raster-settle assets/oxygen-panel WIDTH SCALE 0|1`
+
 ## DESCRIPTION
 
 The panel uses a 64 MiB, 64-entry raster LRU. WindowServer uses the same C
@@ -28,14 +32,37 @@ by CGImageGetBytesPerRow times CGImageGetHeight. Assets and caller/layer
 references are separate resources; these limits do not bound total process
 memory. Eviction cannot invalidate displayed images. Failed rendering does
 not insert an entry; failed admission returns the rendered image uncached.
+Client backgrounds tag endpoint and intermediate images. Once every output in
+an update has endpoint geometry, the C policy releases tagged intermediate cache
+references. Unknown callers' entries are retained. Admission evicts non-endpoint
+entries first; if endpoints alone exceed the hard budget, ordinary LRU eviction
+still enforces it. Caller and layer references stay valid after eviction.
 
 Background preparation requests only docked and floating endpoints through
 `mak4_raster_prepare_endpoints`. Intermediate poses use the unchanged renderer
-on first demand and then the ordinary LRU. At 1440 pt/2x with the shipped Oxygen
+on demand. At 1440 pt/2x with the shipped Oxygen
 assets, endpoint preparation owns 4,405,632 raster bytes in six entries rather
 than the nine-pose workload's 19,845,504 bytes in 27 entries with compact masks.
-This reduces eager startup work. Visiting intermediate poses can grow the cache
-again; the reduction is not a permanent process-memory saving.
+During transitions intermediate images grow the cache; settling releases them.
+Unchanged endpoints stay warm, but later transitions render intermediate poses
+again. Compact frame artwork and active-transition peak storage remain open.
+
+The settle probe prepares both endpoints, runs three 17-pose round trips, touches
+every provider page and reports settled storage and task accounting. Mode 0 keeps
+intermediates for comparison; mode 1 applies the production settlement policy.
+In individual fresh-process runs after the third cycle:
+
+| Width/scale | Retain: raster bytes / footprint | Settle: raster bytes / footprint | Settle: maximum pose CPU |
+|---|---:|---:|---:|
+| 1440 pt / 2x | 19,845,504 / 23,365,056 | 4,405,632 / 10,716,800 | 10.7 ms |
+| 3840 pt / 2x | 53,023,104 / 56,722,880 | 11,778,432 / 17,876,608 | 23.5 ms |
+
+Retaining intermediates made these warm round trips 0.3-1.2 ms; settlement cost
+93-101 ms at 1440 pt and 217-226 ms at 3840 pt per round trip. This policy trades
+rerendering work for lower settled memory. The host background fixture also
+checks repeated transitions with fixed windows/layers and observed a 22 ms
+maximum CPU update at 1440 pt/2x. These are own-process observations, not installed
+animation, GPU, total-panel memory or interaction measurements.
 
 The reference probe requests nine rounded top-panel poses at 48 pt thickness, each
 with translucent frame, opaque frame and mask. It prints actual requested and
@@ -108,8 +135,8 @@ The fixture briefly shows its own window behind existing windows, then closes
 it; it does not activate the app. A physical 1x display and display migration
 still require installed acceptance. renderInContext is not the GPU mask test.
 
-Remaining work: compact frame artwork in both consumers; endpoint/in-flight pose
-retention; measurements above the byte budget; installed transition/rendering
+Remaining work: compact frame artwork in both consumers; active-transition peak
+storage; measurements above the byte budget; installed transition/rendering
 and physical-memory comparisons. Native producer retirement is unchanged by
 cache ownership bounds.
 
@@ -123,6 +150,9 @@ cache ownership bounds.
 
 `research/tools/panel-raster.c`, `panel-raster-render.cpp` - C probe and
 existing-renderer bridge.
+
+`research/tools/raster-settle.c`, `src/menubar/raster-policy.h` - repeated-pose
+measurement and serialized bridge to the C retention policy.
 
 `research/tools/panel-mask-stretch.m` - native mask and GPU equivalence fixture.
 

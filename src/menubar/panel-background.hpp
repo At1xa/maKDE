@@ -11,6 +11,7 @@
 #include "panel-covered.hpp"
 #include "panel-image.hpp"
 #include "raster-cache.h"
+#include "raster-policy.h"
 #include "mask-image.h"
 #include "native-presentation.hpp"
 #include "space-windows.hpp"
@@ -247,6 +248,7 @@ struct Background {
             CGImageRef frame=image(pose,s,r.screen.backingScaleFactor,error);
             CGImageRef opaque=opaqueImage(pose,s,r.screen.backingScaleFactor,error);
             CGImageRef mask=menuPanel::stretchMask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),r.screen.backingScaleFactor,error);
+            for(CGImageRef image:{frame,opaque,mask})mak4_panel_raster_use(nullptr,image,s.geometry.frame.x,kdePanel::floatingGap);
             if(frame)CGImageRelease(frame);if(opaque)CGImageRelease(opaque);if(mask)CGImageRelease(mask);
         };
         for(NSScreen *screen in NSScreen.screens){
@@ -292,6 +294,7 @@ struct Background {
         [regions removeAllObjects];
         baseFrames.clear();
         const double shared=floatingness;
+        mak4_raster_transition transition{};
         for(NSUInteger i=0;i<screens.count;++i){
             if(i<poses.size())floatingness=poses[i];
             NSScreen *screen=screens[i];Surface s=targets?surface(config,screen,(*targets)[i].fullscreen):surface(config,screen);
@@ -364,11 +367,13 @@ struct Background {
             [regions addObject:[NSValue valueWithRect:dodgeRegion(s.window,screen.frame,location(config),1)]];
             CGFloat scale=screen.backingScaleFactor;
             CGImageRef rendered=image(config,s,scale,error);
+            mak4_panel_raster_use(&transition,rendered,s.geometry.frame.x,kdePanel::floatingGap);
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
             double sigma=blurSigma[rendered?std::clamp(blur.strength,0,15):0];
             auto mask=mak4_panel_mask_scale_matches(panel,scale)?menuPanel::stretchMask:menuPanel::mask;
             CGImageRef shape=sigma?mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
+            mak4_panel_raster_use(&transition,shape,s.geometry.frame.x,kdePanel::floatingGap);
             NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];
             if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;effect.maskImage=mak4_panel_mask_image(shape,panelRect.size,scale);}
@@ -395,6 +400,7 @@ struct Background {
             opaqueLayer.contentsScale=scale;opaqueLayer.hidden=NO;
             std::string opaqueError;
             CGImageRef opaque=opaqueImage(config,s,scale,opaqueError);
+            mak4_panel_raster_use(&transition,opaque,s.geometry.frame.x,kdePanel::floatingGap);
             if(opaque){
                 if((__bridge id)opaque!=opaqueLayer.contents){opaqueLayer.contents=(__bridge id)opaque;++renders;}
                 CGImageRelease(opaque);
@@ -407,6 +413,7 @@ struct Background {
             if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,blur);
         }
         floatingness=shared;
+        mak4_panel_raster_settle(&transition);
         if(updateAppearance)applyAppearance(config);
     }
     // panelOpacity for every display: Panel.qml's target from the opacity setting, the floating
