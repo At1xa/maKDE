@@ -2,7 +2,7 @@
 
 ## NAME
 
-mak4 — KDE 6 Oxygen components and a replacement panel for macOS
+mak4 — KDE Plasma components and a replacement panel for macOS
 
 ## SYNOPSIS
 
@@ -16,10 +16,15 @@ mak4 off
 
 ## DESCRIPTION
 
-mak4 runs on Apple silicon macOS 14.5. It provides an Oxygen panel, application
-menus, tray, task icons and clock, together with independent Dock, Finder,
-window-button and icon-cache components. Private runtime interfaces are admitted
-against the supported system build.
+mak4 runs on Apple silicon macOS 14.5. It provides a KDE Plasma panel,
+application menus, tray, task icons and clock, together with independent Dock,
+Finder, window-button and icon-cache components. Private runtime interfaces are
+admitted against the supported system build.
+
+The panel renders the selected KDE Plasma theme. Oxygen is the default and
+fallback when no other theme is selected; it is not bundled with mak4. The
+current build still exports Oxygen artwork; general theme selection is tracked in
+[KDE themes](PANEL_CHECKLIST.md#kde-themes).
 
 The panel has one composed window per menu Space. The host owns its background,
 body geometry, docking animation and input placement. Application menus and tray
@@ -28,17 +33,17 @@ inert clock share body coordinates and a single animation transaction.
 
 The default body is 48 points. Ordinary desktop panels float and dock when a
 window touches them; fullscreen reveal uses an attached panel. Geometry and
-artwork come from KDE/Plasma and Oxygen. The host prepares the rounded animation
-poses, caches artwork and keeps its native window envelope fixed during docking.
+artwork come from KDE/Plasma and the selected theme. The host prepares the
+rounded animation poses, caches artwork and keeps its native window envelope
+fixed during docking.
 
 ## OWNERSHIP
 
-The replacement is functional, but Apple's menu bar is not fully retired.
-Native application title windows are retired in the admitted app runtimes.
-WindowServer still produces native menu-bar outputs; native status registration
-and original status windows remain. Reveal and Mission Control fade still use
-native bar/Dock events. The replacement publishes its thickness through the
-native display-height metric.
+Apple's menu bar is not fully retired. Native application title windows are
+retired in the admitted app runtimes. WindowServer still produces native menu-bar
+outputs; native status registration and original status windows remain. Reveal
+and Mission Control fade still use native bar/Dock events. The replacement
+publishes its thickness through the native display-height metric.
 
 WindowServer remains the compositor. Full retirement requires replacing native
 bar production and recreation while retaining required system interfaces and
@@ -47,18 +52,19 @@ restoration. See the [retirement checklist](PANEL_CHECKLIST.md) and
 
 ## INSTALLATION
 
-Requirements: Xcode Command Line Tools, LuaJIT on PATH, supported macOS private interfaces, and
-injection permissions for the selected components. Dock/WindowServer loading
-requires SIP and library-validation settings compatible with the loader. Keep
-AMFI enabled. Run commands as the login user; elevation is requested as needed.
+Requirements: Xcode Command Line Tools, LuaJIT on PATH, supported macOS private
+interfaces, and injection permissions for the selected components.
+Dock/WindowServer loading requires SIP and library-validation settings compatible
+with the loader. Keep AMFI enabled. Run commands as the login user; elevation is
+requested as needed.
 
 `make install` uses `HOMEBREW_PREFIX`, an existing installation prefix, or
 `/usr/local`, in that order. Override it with `make install PREFIX=...`.
-After installation,
-`mak4 build` rebuilds and updates that installation from any directory. Default
-`make` updates a registered installation; `AUTO_INSTALL=0` keeps the build local.
-Use installed `mak4`; run `mak4 panel on` to reload changed panel runtimes.
-Installed runtimes operate without the checkout; rebuilding requires it.
+After installation, `mak4 build` rebuilds and updates that installation from any
+directory. Default `make` updates a registered installation; `AUTO_INSTALL=0`
+keeps the build local. Use installed `mak4`; run `mak4 panel on` to reload changed
+panel runtimes. Installed runtimes operate without the checkout; rebuilding
+requires it.
 
 ## COMMANDS
 
@@ -71,7 +77,7 @@ Installed runtimes operate without the checkout; rebuilding requires it.
 | `panel test [SECONDS]` | Run the installed panel's foreground test |
 | `checklist` | Show current coverage and retirement work |
 | `dock-background`, `dock-icon`, `dock-trash` | Native Dock artwork components |
-| `windowbuttons` | Oxygen close/minimize/zoom artwork in application windows |
+| `windowbuttons` | Theme close/minimize/zoom artwork in application windows |
 | `folderpreview` | Finder folder-picture previews |
 | `menubar-icons` | Replacement status artwork and native state/action adapters |
 | `theme`, `appicon`, `foldericon` | IconServices theme and individual icon-cache operations |
@@ -89,8 +95,9 @@ at `~/Library/Application Support/mak4/panel.json`. `MAK4_MENU_CONFIG` selects a
 explicit configuration. The integrated panel uses the full-width top edge.
 
 Panel settings include `thickness`, `floating`, `opacityMode`, `fontSize`, text
-colours and exported `panelAssets`/`taskAssets`. Independent previews also expose
-Plasma length/alignment settings. Full arbitrary KDE theme support is incomplete.
+colours and exported `panelAssets`/`taskAssets` theme directories. Independent
+previews also expose Plasma length/alignment settings. Arbitrary KDE theme
+selection is incomplete; Oxygen is the current default and fallback.
 
 Clock actions, the Apple-logo menu, widgets and hot corners/settings adapters
 are excluded from the replacement's scope. Native Dock service ownership is a
@@ -126,9 +133,11 @@ make test-panel-host AUTO_INSTALL=0
 
 Run foreground/native UI suites sequentially in an unlocked session. They can
 activate existing applications or open menus/Mission Control. Check the running
-panel before state-changing tests, restore foreground/test state.
-General tests do not certify complete native producer shutdown. The checklist
-separates implemented functionality from retirement and regression checks.
+panel before state-changing tests and restore foreground/test state. General tests
+do not certify complete native producer shutdown; the checklist separates
+implemented functionality from retirement and regression checks. See
+[AGENTS.md](AGENTS.md) for the working rules and
+[runtime failures](research/RUNTIME_FAILURES.md) for recovery contracts.
 
 ## SEE ALSO
 

@@ -20,15 +20,17 @@ Other current dependencies and proposed tools are in [CANDIDATES.md](CANDIDATES.
 | Standard C/C++ libraries and POSIX interfaces | Native programs and injected runtimes | Toolchain/platform prerequisites |
 | make | Build, asset generation, tests and installation; [Makefile](../Makefile) | Retained for now |
 | Git | Source acquisition, pinned KDE checkouts and commits | Retained for now |
-| KDE oxygen | Panel theme, colors and source artwork; pin `4ac6bae59ccc4140cad2dc585f2946aa78f99b7f` | Retained for now |
-| KDE oxygen-icons | Tray and folder artwork; pin `acf76c74a1ab863a6cdf31d36ec29bbc710eed58` | Retained for now |
+| KDE oxygen | Oxygen fallback theme artwork and colours; pin `4ac6bae59ccc4140cad2dc585f2946aa78f99b7f` | Retained for now |
+| KDE oxygen-icons | Oxygen fallback tray and folder artwork; pin `acf76c74a1ab863a6cdf31d36ec29bbc710eed58` | Retained for now |
 | KDE kguiaddons | KColorUtils/KColorSpaces source compiled into button exporter; pin `3309faa29c96ee580b313c7b4ab0ac08038386c1` | Retained for now |
 | KDE libplasma | Geometry/reference source; Makefile selects `refs/tags/v6.4.6` | Retained for now |
 | Homebrew | Research tool setup and formula-prefix discovery; not required by the running panel | Retained for now |
 
 KDE repositories supply source/assets rather than requiring a running KDE desktop.
-Generated assets ship with the installation. Pins are defined in the
-[Makefile](../Makefile). The top-level build uses make, without CMake.
+Generated fallback assets ship with the installation; the running system supplies
+the selected theme. Oxygen is the default and fallback, not a bundled theme.
+Pins are defined in the [Makefile](../Makefile). The top-level build uses make,
+without CMake.
 
 ## RESEARCH TOOLING
 

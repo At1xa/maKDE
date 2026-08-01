@@ -2,7 +2,21 @@
 // Oxygen frame and KWin shadow layers, the floating animation, panelOpacity, KWin's blur
 // saturation matrix and the window-coverage rule. Uses an unshown window of this process only.
 #import <AppKit/AppKit.h>
+#include "../src/menubar/window-coverage.h"
+static NSWindow *queryWindow;
+static NSRect queryBefore;
+static unsigned coverageQueries;
+static bool queryOrdered=true;
+static CFArrayRef observeCoverage(CFDictionaryRef config){
+    if(queryWindow && mak4_coverage_needed(config)){
+        ++coverageQueries;
+        queryOrdered &= NSEqualRects(queryWindow.frame,queryBefore);
+    }
+    return mak4_background_coverage(config);
+}
+#define mak4_background_coverage observeCoverage
 #include "../src/menubar/panel-background.hpp"
+#undef mak4_background_coverage
 #include "../src/dock/frame.hpp"
 #include "check.hpp"
 
@@ -293,6 +307,20 @@ static void coverage() {
                 "no snapshot or an empty region never covers");
 }
 
+static void snapshotOrdering(NSDictionary *docked,std::vector<menuSpaces::Target> &targets,NSPanel *host){
+    menuSurface::Background background;
+    background.update(merged(docked,@{@"opacityMode":@"opaque"}),nil,NSStatusWindowLevel,&targets,@[host]);
+    queryWindow=host;queryBefore=host.frame;coverageQueries=0;queryOrdered=true;
+    background.update(merged(docked,@{@"opacityMode":@"adaptive",@"thickness":@32}),nil,NSStatusWindowLevel,&targets,@[host]);
+    check::that(coverageQueries==1 && queryOrdered && !NSEqualRects(host.frame,queryBefore),"One adaptive snapshot precedes the background's own window mutations");
+    queryBefore=host.frame;coverageQueries=0;
+    background.update(merged(docked,@{@"opacityMode":@"adaptive"}),nil,NSStatusWindowLevel,&targets,@[host],false);
+    check::that(coverageQueries==0,"Host animation updates acquire no background snapshot");
+    background.update(merged(docked,@{@"opacityMode":@"adaptive",@"panelCovered":@NO}),nil,NSStatusWindowLevel,&targets,@[host]);
+    check::that(coverageQueries==0,"Pinned coverage acquires no snapshot");
+    queryWindow=nil;background.clear();
+}
+
 int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -313,6 +341,7 @@ int main() {
         [root addSubview:tasks];
 
         validation(docked);
+        snapshotOrdering(docked,targets,host);
         composition(docked, targets, host, root, tasks);
         animation(docked, targets, host);
         opacity(docked, targets, host);

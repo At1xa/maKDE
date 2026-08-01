@@ -264,6 +264,7 @@ struct Background {
     // Layers of one window: [8 shadow tiles, frame, opaque frame].
     enum {ShadowLayers=8};
     void update(NSDictionary *config,NSIndexSet *visibleScreens=nil,NSInteger level=backgroundLevel,const std::vector<menuSpaces::Target> *targets=nullptr,NSArray<NSPanel *> *hosts=nil,bool updateAppearance=true){
+        NSArray *coverageSnapshot=updateAppearance?coverage(config):nil;
         if(embedded!=(hosts!=nil)){clear();embedded=hosts!=nil;}
         NSArray<NSScreen *> *screens=NSScreen.screens;
         if(hosts){
@@ -414,7 +415,7 @@ struct Background {
         }
         floatingness=shared;
         mak4_panel_raster_settle(&transition);
-        if(updateAppearance)applyAppearance(config);
+        if(updateAppearance)applyAppearance(config,coverageSnapshot);
     }
     // panelOpacity for every display: Panel.qml's target from the opacity setting, the floating
     // flag and whether a window covers the panel. Putting panelCovered in the config pins the
@@ -425,9 +426,7 @@ struct Background {
     // windows: the query first waits for those pending changes to commit (~12 ms),
     // and coverage only counts ordinary application windows, never these surfaces.
     static NSArray *coverage(NSDictionary *config){
-        if(!config || config[@"panelCovered"])return nil;
-        id mode=config[@"opacityMode"];
-        return kdePanel::opacityMode(mode?[mode UTF8String]:nullptr)==kdePanel::OpacityMode::Adaptive?coverageWindows():nil;
+        return CFBridgingRelease(mak4_background_coverage((__bridge CFDictionaryRef)config));
     }
     void applyAppearance(NSDictionary *config){applyAppearance(config,coverage(config));}
     void applyAppearance(NSDictionary *config,NSArray *coverage,NSIndexSet *indices=nil,

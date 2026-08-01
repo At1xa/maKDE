@@ -10,6 +10,19 @@
 
 #include "status-pixels.h"
 
+size_t
+mak4_status_pixels_row(size_t width, size_t height)
+{
+	size_t row;
+
+	if (!width || !height || width > UINT32_MAX / 4 || height > UINT32_MAX)
+		return 0;
+	row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4);
+	if (!row || height > INT64_MAX / row || height > SIZE_MAX / row)
+		return 0;
+	return row;
+}
+
 IOSurfaceRef
 mak4_status_pixels_create(size_t width, size_t height)
 {
@@ -23,10 +36,8 @@ mak4_status_pixels_create(size_t width, size_t height)
 	IOSurfaceRef surface;
 	size_t row, i;
 
-	if (!width || !height || width > UINT32_MAX / 4 || height > UINT32_MAX)
-		return NULL;
-	row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4);
-	if (!row || height > INT64_MAX / row)
+	row = mak4_status_pixels_row(width, height);
+	if (!row)
 		return NULL;
 	values[0] = width;
 	values[1] = height;

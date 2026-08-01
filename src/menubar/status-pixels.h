@@ -21,6 +21,7 @@ struct Mak4StatusPixels {
 #ifdef __cplusplus
 extern "C" {
 #endif
+size_t mak4_status_pixels_row(size_t width, size_t height);
 IOSurfaceRef mak4_status_pixels_create(size_t width, size_t height)
     CF_RETURNS_RETAINED;
 /* Clears the surface and returns an owned context while locked. */

@@ -3,6 +3,26 @@
 
 #include "window-coverage.h"
 
+int
+mak4_coverage_needed(CFDictionaryRef configuration)
+{
+	CFTypeRef mode;
+
+	if (!configuration || CFDictionaryContainsKey(configuration,
+	    CFSTR("panelCovered")))
+		return 0;
+	mode = CFDictionaryGetValue(configuration, CFSTR("opacityMode"));
+	return !mode || (!CFEqual(mode, CFSTR("opaque")) &&
+	    !CFEqual(mode, CFSTR("translucent")));
+}
+
+CFArrayRef
+mak4_background_coverage(CFDictionaryRef configuration)
+{
+	return mak4_coverage_needed(configuration) ?
+	    mak4_coverage_windows() : NULL;
+}
+
 CFArrayRef
 mak4_coverage_windows(void)
 {

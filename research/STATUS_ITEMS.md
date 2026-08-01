@@ -29,17 +29,13 @@ Only unfinished work is listed, in implementation order.
 
    A windowless owner retains its app actions and must receive layout and input.
    Pixel messages can carry a send right to its control receiver without
-   registering a named owner service. A host can retain the right for its
-   session, so subsequent pixel frames need not resend it. Frames with and
-   without the right use one C packet API; current production owners still
-   require migration to this control path.
+   registering a named owner service; a host can retain that right for its
+   session. Frames with and without the right use one C packet API.
 
    `make probe-status-capability AUTO_INSTALL=0` admits task-inserted host send
    rights and pixel-carried return capabilities on macOS 14.5 (23F79), with
    lookup and registration denied. It checks pixels, control payloads, dead
-   endpoints, endpoint replacement and a fresh owner process. The fixture
-   acquires its enrollment endpoint and initializes graphics before restriction;
-   it supplies the task right that the injector would already hold. Production
+   endpoints, endpoint replacement and a fresh owner process. Production
    injector/host wiring, real layout/input commands and additional sandbox
    profiles remain unimplemented. Hosted items remain required.
 2. [ ] **Status model-window retirement.** Remove pre-existing native model
@@ -96,11 +92,9 @@ Only unfinished work is listed, in implementation order.
 
 ### Hot-path worklist
 
-Use the numbered [remaining optimization work](../PANEL_CHECKLIST.md#optimization)
-for metrics, retained state, window snapshots, raster artwork, WindowServer
-roots/hooks, status rendering, runtime orchestration, blur and independent
-fullscreen reveal notifications. Take straightforward reductions first; do not
-benchmark every change or gate useful reductions on significant measured uplift.
+Use the numbered [remaining optimization work](../PANEL_CHECKLIST.md#optimization).
+Take straightforward reductions first; do not benchmark every change or gate
+useful reductions on significant measured uplift.
 
 ### Validation requirements
 
@@ -110,12 +104,11 @@ probe before implementation. KDE geometry must come from the installed Plasma
 Never call CG/SLS client display APIs from WindowServer.
 
 Before changing live state, run `pgrep -fl 'panel-items panel'`. Clear inherited
-MMAK4_PEAK, MAK4_MENU_CONFIG, MAK4_MENUBAR_RC, MAK4_ICONS_RC and MAK4_NO_RELAUNCH
-for tests. Each runtime change requires focused behavioral regressions,
-`make test AUTO_INSTALL=0`, `make install`, installed `mak4 panel off/on`,
-`/opt/homebrew/libexec/mak4/build/panel-items status`, a separate adversarial diff
-review and a focused commit. Preserve user windows/settings and restore test
-state. Use local validation, not GitHub Actions.
+MAK4_PEAK, MAK4_MENU_CONFIG, MAK4_MENUBAR_RC, MAK4_ICONS_RC and MAK4_NO_RELAUNCH
+for tests. For each runtime change run focused behavioral regressions,
+`make test AUTO_INSTALL=0`, `make install`, installed `mak4 panel off/on`, and
+`/opt/homebrew/libexec/mak4/build/panel-items status`; preserve user
+windows/settings and restore test state. Use local validation, not GitHub Actions.
 
 Cover failure followed by recovery, partial success, reentrancy, cancellation,
 repeated calls, removal, restart, PID reuse and runtime replacement. Preserve

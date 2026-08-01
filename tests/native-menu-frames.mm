@@ -19,19 +19,29 @@ int main(){@autoreleasepool{
  window.releasedWhenClosed=NO;window.title=@"Menubar";window.level=24;
  [window orderFrontRegardless];pump(.1);
  uint32_t identifier=window.windowNumber;
- nativePresentation::MenuFrames frames;__block unsigned moves=0;
+ FrameEventFixture *additional=nil;
+ NSMutableSet *announced=[NSMutableSet new];
+ nativePresentation::MenuFrames frames;__block unsigned moves=0,createdMoves=0;
+ __block uint32_t createdID=0;
  bool pass=false;
  @try{
-  if(!frames.start(^(uint32_t type,uint32_t window){if(type==0x326 && window==identifier)++moves;}))return 2;
+  if(!frames.start(^(uint32_t type,uint32_t window){if(type==0x32b)[announced addObject:@(window)];if(type==0x326 && window==identifier)++moves;if(type==0x326 && window==createdID)++createdMoves;}))return 2;
   [window setFrameOrigin:NSMakePoint(-2010,-2000)];pump(.2);
   bool moved=moves>0,hidden=!frames.visibleWindow(identifier);
+  additional=[[FrameEventFixture alloc] initWithContentRect:NSMakeRect(-2100,-2000,1,1) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+  additional.releasedWhenClosed=NO;additional.title=@"Menubar";additional.level=24;
+  createdID=additional.windowNumber;[additional orderFrontRegardless];pump(.1);
+  frames.refresh();
+  [additional setFrameOrigin:NSMakePoint(-2110,-2000)];pump(.2);
+  bool discovered=createdMoves>0 && !frames.visibleWindow(createdID) && [announced containsObject:@(createdID)];
+  [additional close];additional=nil;frames.refresh();
   frames.stop();pump(.1);unsigned stopped=moves;
   [window setFrameOrigin:NSMakePoint(-2020,-2000)];pump(.2);
   bool removed=moves==stopped;
   bool restarted=frames.start(^(uint32_t type,uint32_t window){if(type==0x326 && window==identifier)++moves;});
   [window setFrameOrigin:NSMakePoint(-2030,-2000)];pump(.2);
-  pass=moved && hidden && removed && restarted && moves>stopped;
-  printf("%s: native movement callbacks, offscreen filtering, unregister and restart\n",pass?"PASS":"FAIL");
- }@finally{frames.stop();[window close];}
+  pass=moved && hidden && discovered && removed && restarted && moves>stopped;
+  printf("%s: native movement, new-window discovery, offscreen filtering, unregister and restart\n",pass?"PASS":"FAIL");
+ }@finally{frames.stop();if(additional)[additional close];[window close];}
  return pass?0:1;
 }}

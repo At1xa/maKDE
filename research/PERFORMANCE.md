@@ -21,6 +21,10 @@ cache. Clock timers align with the next minute and are disabled when unused.
 Status source hosts keep layout active for gesture correctness; do not freeze an
 interactive host as a rendering optimization.
 
+`MAK4_PROFILE_PANEL=1` logs background/content/remote/display/commit durations;
+`panel status` reports animationFrames and animationMaxMs. These are own-process
+timings, not whole-desktop measurements.
+
 Run `make test` for functional safeguards. Record the machine, scenario and
 sample count with a measurement. A short idle observation or synthetic click
 fixture does not establish whole-desktop performance.

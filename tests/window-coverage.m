@@ -76,6 +76,16 @@ main(void)
 			}
 		}
 		CHECK(!mak4_windows_cover(NULL, CGRectMake(0, 0, 10, 10), 900));
+		CHECK(!mak4_coverage_needed(NULL));
+		CHECK(mak4_coverage_needed((__bridge CFDictionaryRef)@{}));
+		CHECK(mak4_coverage_needed((__bridge CFDictionaryRef)
+		    @{@"opacityMode": @"adaptive"}));
+		for (NSDictionary *configuration in @[
+		    @{@"panelCovered": @NO}, @{@"panelCovered": @YES},
+		    @{@"opacityMode": @"opaque"}, @{@"opacityMode": @"translucent"}]) {
+			CHECK(!mak4_coverage_needed((__bridge CFDictionaryRef)configuration));
+			CHECK(!mak4_background_coverage((__bridge CFDictionaryRef)configuration));
+		}
 		CHECK(!mak4_window_covers((__bridge CFDictionaryRef)@{},
 		    CGRectMake(0, 0, 10, 10), 900));
 		live = CFBridgingRelease(mak4_coverage_windows());

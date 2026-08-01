@@ -21,7 +21,7 @@ Current functionality:
 - WindowServer publishes the configured panel height.
 - Fullscreen reveal and Mission Control fade follow native events.
 - Task highlights follow each Space's front-app record.
-- KWin panel blur is visually accepted. Mission Control blur remains native.
+- KWin panel blur is visually accepted; Mission Control blur remains native.
 - Installed on/off/status commands and native restoration are implemented.
 
 ## NATIVE OWNERSHIP
@@ -37,29 +37,18 @@ Current functionality:
 | Fullscreen reveal | Native reveal drives host and companion placement | Cover fullscreen Spaces created after startup, display changes and split-screen tiles |
 | Mission Control | Dock alpha transactions fade the panel with native outputs retired | Replace the separate overview blur producer |
 
-Contracts and implementation boundaries:
-[native ownership](research/MENU_BAR_RETIREMENT.md),
+Contracts: [native ownership](research/MENU_BAR_RETIREMENT.md),
 [Space lifecycle](research/NATIVE_BAR_SPACES.md), [tray](research/TRAY.md).
 
 ## RETIREMENT
 
-1. [ ] Replace status registration, ordering, assignment, replication and wake/
-   recreation handling with windowless status items drawn by the panel, in the
-   remaining stages of [status items](research/STATUS_ITEMS.md#stages): sandboxed
-   transport, model-window retirement, remaining third-party content, tray
-   containment geometry, owner/state work, Global Menu anchors, interim-path
-   cleanup and compatibility acceptance. Preserve
-   item APIs, settings, custom views, actions, drag/hold semantics, accessibility
-   and owner restart behaviour. Converted slots expose accessibility labels and
-   presses. Current priorities are sandboxed pixel/control transport,
-   pre-existing model-window retirement, redundant IPC/service work, Global Menu
-   anchor retirement and deletion of hosted/context paths. Preserve current
-   features; drag and richer accessibility compatibility remain after those
-   performance priorities. Plasma Desktop 6.8.2 source is in
-   research/local/plasma-6.8.2/plasma-desktop; port its panel containment margins
-   and CanFillArea handling before changing the tray's effective thickness.
+1. [ ] Replace status registration, ordering, assignment, replication and
+   wake/recreation handling with windowless items drawn by the panel. Stages,
+   priorities and compatibility requirements are in
+   [status items](research/STATUS_ITEMS.md#stages).
 2. [ ] Retire remaining app-side bar publication and the WindowServer producer;
    prevent recreation on new desktop, fullscreen, display and appearance events.
+   See [native menu ownership](research/MENU_BAR_RETIREMENT.md).
 3. [ ] Validate retirement and restoration together: no native outputs or slots,
    no producer recreation, preserved settings/order, owner restart recovery and
    exact `mak4 off` restoration.
@@ -81,26 +70,21 @@ running until a replacement owns them. Contracts are in
 1. [ ] Inventory the Dock's producers and services against the panel: tile
    production and rendering, Dock windows, animation, geometry publication
    (`SLSSetDockRectWithOrientation`) and reservations, `com.apple.dock.server`
-   routines, Spaces, Mission Control, wallpaper and Launchpad. Record which the
-   panel replaces and which stay native.
+   routines, Spaces, Mission Control, wallpaper and Launchpad.
 2. [ ] **App Dock menus.** The panel talks to the apps itself; the Dock sends
-   nothing for it. The contract is recovered: CopyAppMenu (0x17aed) and
-   DoMenuCommandWithDisplay (0x17af6) on each app's Dock callback port
-   (`make probe-dock-menu`). Injected apps hand their callback port to the host,
-   which builds the task context menu from the app's reply and sends the chosen
-   command back. Remaining: live acceptance, and ports for apps without the
-   runtime or with sandboxes that cannot reach the host service.
-3. [ ] Retire the Dock's tile and window production and its geometry
-   publication while keeping the services above; prevent recreation on app
-   launch, Space, display and preference changes; restore exactly on `mak4 off`.
+   nothing for it. CopyAppMenu (0x17aed) and DoMenuCommandWithDisplay (0x17af6)
+   on each app's Dock callback port are recovered (`make probe-dock-menu`).
+   Remaining: live acceptance, and ports for apps without the runtime or with
+   sandboxes that cannot reach the host service.
+3. [ ] Retire the Dock's tile and window production and its geometry publication
+   while keeping the services above; prevent recreation on app launch, Space,
+   display and preference changes; restore exactly on `mak4 off`.
 4. [ ] Serve the remaining client-facing `com.apple.dock.server` routines
-   (badges, registration, getters) from the replacement so apps keep their Dock
-   APIs once native production stops.
+   (badges, registration, getters) from the replacement.
 5. [ ] Stopping the Dock process requires transferring WindowServer universal
    ownership (wallpaper, Spaces, Mission Control). It needs the
    `com.apple.private.skylight.universal-owner` entitlement, which AMFI rejects
-   for mak4-signed binaries unless the `amfi_get_out_of_my_way=1` boot argument is
-   set.
+   for mak4-signed binaries unless `amfi_get_out_of_my_way=1` is set.
 
 ## PANEL BUGS
 
@@ -110,93 +94,66 @@ running until a replacement owns them. Contracts are in
    `server-companions.hpp` placement.
 2. [ ] **Docked pose after fullscreen.** The host saves the desktop pose and
    invalidates its coverage debounce on entering fullscreen. Returning adopts the
-   saved pose directly. `make test-panel-state` covers the state transitions;
-   confirm the installed panel's first displayed frame live.
-3. [ ] **System-catalog window buttons.** Catalogue previews supply regular Oxygen
-   buttons. Complete reproducible reversible installation/restoration, Small,
-   Mini and HUD sizes, and retire the runtime when catalogues are installed.
+   saved pose directly. `make test-panel-state` covers the transitions; confirm
+   the installed panel's first displayed frame live.
+3. [ ] **System-catalog window buttons.** Catalogue previews supply regular
+   theme buttons. Complete reproducible reversible installation/restoration,
+   Small, Mini and HUD sizes, and retire the runtime when catalogues are installed.
 4. [ ] **Popup spacing.** Task context menus, Global Menu menus, tray applet
-   popups, tray icon menus and Control Center modules attach at one edge the
-   host computes from KDE and publishes to every owner: PopupPlasmaWindow pads
-   the anchor to the panel window with margin 0, unless the panel prefers
-   floating applets (floating and not covered, Panel.qml), when the applet area
-   edge plus `Kirigami.Units.largeSpacing` applies (CompactApplet.qml).
-   `kdePanel::popupEdge` implements it; `panel-items status` reports the edge.
-   Remaining: visual acceptance of each popup kind, floating and docked.
+   popups, tray icon menus and Control Center modules attach at one host-computed
+   edge. `kdePanel::popupEdge` implements the KDE rules and `panel-items status`
+   reports the edge. Remaining: visual acceptance of each popup kind, floating
+   and docked.
 
 ## KWIN BLUR
 
-Panel blur is visually accepted. The implementation and regression probes are in
-[the blur reference](research/KWIN_BLUR.md).
+Panel blur is visually accepted. The implementation, native contract and probes
+are in [the blur reference](research/KWIN_BLUR.md).
 
 1. [ ] **Mission Control blur.** Identify its native producer and KDE overview
-   behaviour, then apply KWin blur to that path. The current backdrop hook does
-   not cover it.
+   behaviour, then apply KWin blur to that path; the backdrop hook does not cover
+   it.
 2. [ ] **Live display-encoding comparison.** Update `probe-backdrop-kwin` to model
-   captured display-space values rather than sRGB, and validate in a session
-   with screen-capture access.
+   captured display-space values rather than sRGB, and validate in a session with
+   screen-capture access.
 
 ## OPTIMIZATION
 
 Remaining work only, numbered in implementation order. Take straightforward
 reductions first; correctness and visual fidelity remain requirements. Do not
-benchmark every change or require a significant measured uplift. Use targeted
-measurement when it resolves an implementation choice; report only verified
-performance claims. Keep native producer retirement as the architectural goal.
+benchmark every change or require a significant measured uplift. Keep native
+producer retirement as the architectural goal.
 
-1. [ ] **Owner lifetime.** Audit PID-keyed menu/tray content and Space-keyed
-   front/pose caches in `src/panel/panel-host.mm` for churn, replacement and
-   stop/restart. Verify process identity before reusing cached owner content
-   and bound caches to live owners and Spaces. Preserve retryable publication
-   and cancellation; do not narrow logical item identities.
-2. [ ] **Window snapshots.** Review discovery in
-   `src/menubar/native-menu-frames.hpp` and background snapshot acquisition.
-   Share compatible snapshots
-   within an event batch or query exact window IDs. Preserve off-screen native
-   discovery and ownership validation; do not globally use OnScreenOnly.
-   Keep coverage invalidation separate from reveal movement. Preserve
-   registration/removal, Space/display changes and failed-validation recovery.
-3. [ ] **Panel raster memory.** In `src/menubar/panel-image.cpp`,
-   `panel-background.hpp`, `runtime.cpp` and the underlying theme renderer,
-   replace full-width translucent/opaque frame artwork with compact stretchable
-   or tiled artwork where pixel equivalence is established. Cover panel and
-   WindowServer consumers; reduce peak intermediate raster storage during active
-   transitions while preserving endpoints and live-layer references. Preserve exact
-   corners, borders, tiling, masks,
-   scale, opacity and theme semantics. A single contentsCenter is not admitted
-   for the current nonuniform frame. Verify transition behavior and pixel
-   equivalence; use retained-byte and physical/dirty-memory checks when choosing
-   the representation. See [panel rasters](research/PANEL_RASTERS.md).
-4. [ ] **WindowServer roots and mutation hooks.** Rework `roots()`, `collect()`,
-   `reattach()`, `verify()`, `setName:` and root-class `setSublayers:` handling in
-   `src/menubar/runtime.cpp` together. Retain discovered roots and validate them
-   cheaply; rediscover on display/context changes or failed validation. Compare
-   native strings without a std::string allocation per visited layer. Use cheap
-   identity/type gates with native equality fallback; names are not guaranteed
-   to be interned. Avoid unnecessary reattachment scheduling. Establish the real
-   tree-depth bound before reducing 40. Preserve replacement and temporary
-   absence recovery. Never call CG/SLS client display APIs from WindowServer.
-5. [ ] **Status rendering.** Review `src/menubar/status-view.m`,
-   `status-pixels.c` and per-entry publication state in `status.mm`. Reduce
-   surface/context allocation, image-row clearing and full-buffer comparison
-   while keeping published frames immutable. Owner and host IOSurface references
-   share backing
-   storage. Reuse requires a proven receiver/queue lifetime or acknowledgement
-   contract; do not blindly alternate two surfaces. Pooling, dirty regions or
-   hash-assisted exact comparison are options; unchecked hashes cannot suppress
-   publication. Preserve unchanged-frame suppression, failure recovery,
-   queue-pressure behavior and idle behavior.
-6. [ ] **Blur under change.** Restrict KWin passes to compositor damage expanded
-   by KWin's expandSize and aligned to 2^iterations texels. Preserve pixels inside
-   the clip and verify changing content under the panel. See
-   [blur](research/KWIN_BLUR.md).
-7. [ ] **Independent fullscreen reveal notifications.** Investigate a concrete
-   host event contract for fractional reveal, including with native outputs
-   retired. Establish timing, scope, cancellation, restart and Space-switch
-   behavior with an admitted-build probe. A non-owning probe receiving no
-   callbacks does not settle availability. Preserve the wake-up-only owner path
-   until a replacement is validated; do not send reveal amounts or restore
-   owner-side geometry gates.
+1. [ ] **Owner lifetime.** Audit PID-keyed menu/tray content and surviving
+   Space-keyed front/pose caches in `src/panel/panel-host.mm`; verify process
+   identity, bound caches to live owners and Spaces, and preserve retryable
+   publication and cancellation. Do not narrow logical item identities.
+2. [ ] **Panel raster memory.** Replace full-width frame artwork with compact
+   stretchable or tiled artwork where pixel equivalence is established, covering
+   panel and WindowServer consumers and reducing peak transition storage. See
+   [panel rasters](research/PANEL_RASTERS.md#compact-artwork).
+3. [ ] **WindowServer roots and mutation hooks.** Rework `roots()`, `collect()`,
+   `reattach()`, `verify()`, `setName:` and root-class `setSublayers:` together in
+   `src/menubar/runtime.cpp`: retain and cheaply validate roots, rediscover on
+   change, and avoid per-layer string allocation. This path serves only the
+   legacy styled-native-bar mode; confirm that mode's fate first. Never call
+   CG/SLS client display APIs from WindowServer.
+4. [ ] **Status rendering.** Reduce image-row clearing and full-buffer comparison
+   in `status-canvas.c` and `status-pixels.c` while keeping published frames
+   immutable and preserving unchanged-frame suppression, failure recovery and
+   queue-pressure behavior. Surface reuse needs a proven receiver/queue lifetime;
+   unchecked hashes cannot suppress publication. See
+   [status items](research/STATUS_ITEMS.md).
+5. [ ] **Blur under change.** Restrict KWin passes to compositor damage expanded
+   by KWin's expandSize and aligned to 2^iterations texels; verify changing
+   content under the panel. See [blur](research/KWIN_BLUR.md).
+6. [ ] **Independent fullscreen reveal notifications.** Establish a concrete host
+   event contract for fractional reveal, including with native outputs retired,
+   with timing, scope, cancellation, restart and Space-switch behavior admitted by
+   probe. A non-owning probe that receives no callbacks does not establish
+   availability. Preserve the wake-up-only owner path until validated; do not send
+   reveal amounts or restore owner-side geometry gates. See
+   [Space lifecycle](research/NATIVE_BAR_SPACES.md).
 
 ## KDE THEMES
 
@@ -213,23 +170,14 @@ performance claims. Keep native producer retirement as the architectural goal.
 ## MEDIA FALLBACK
 
 1. [ ] Evaluate a smaller local thumbnail backend using disposable fixtures.
-   Verify codec/container coverage, image selection, HDR/colour handling,
-   latency, memory and negative-cache behaviour before replacing FFmpeg.
-   The detailed proposal is in [media candidates](research/CANDIDATES.md#smaller-media-backend).
-
-## SCOPE
-
-- Keep WindowServer and non-bar system services running.
-- Use admitted-build REA and own-process probes for private contracts.
-- Never call CG/SLS client display APIs inside WindowServer.
-- Preserve existing windows/settings and restore test state.
-- Runtime scripting uses LuaJIT; Bash remains build/asset/test glue.
-- No app-specific exceptions or transparency-based producer shutdown.
-- Global menus in window decorations are a separate workstream.
-- Apple-logo menus, hot corners, widgets and clock actions are excluded.
+   Verify codec/container coverage, image selection, HDR/colour handling, latency,
+   memory and negative-cache behaviour before replacing FFmpeg. See
+   [media candidates](research/CANDIDATES.md#smaller-media-backend).
 
 ## SEE ALSO
 
 [Implementation map](research/NOTES.md), [blur](research/KWIN_BLUR.md),
 [native ownership](research/MENU_BAR_RETIREMENT.md),
-[Space lifecycle](research/NATIVE_BAR_SPACES.md), [native analysis](research/REA.md).
+[Space lifecycle](research/NATIVE_BAR_SPACES.md),
+[Dock services](research/DOCK_COMPATIBILITY.md),
+[native analysis](research/REA.md).

@@ -37,35 +37,28 @@ SkyLight's encoder (`0x185f64c90`) emits command `0x60`; its decoder
 
 ### Server outputs and reveal
 
-`rebuild_one_menu_bar` (`0x185cf6a30`) creates a native Menubar output with
-`WSWindowCreate` (`0x185cf6ba0`), configures its context, level and tags, and
-attaches it through `managed_space_add_window` (`0x185dfc588`).
-Fullscreen managed Spaces resolve through their `+0x140` menu-space member.
-These are server objects, not numeric client Space IDs.
+`rebuild_one_menu_bar` creates a native Menubar output and attaches it to the
+menu Space; `reposition_one_menu_bar` reads the output at Space `+0x60`,
+companion height, maximum offset and native stationary policy. Fullscreen
+managed Spaces resolve through their `+0x140` menu-space member. These are
+server objects, not numeric client Space IDs. The admitted addresses and the
+output decision are in the
+[native contract index](MENU_BAR_RETIREMENT.md#verified-native-contracts).
 
-`reposition_one_menu_bar` (`0x185cf94cc`) reads the output at Space `+0x60`,
-companion height, maximum offset and native stationary policy before moving
-the output. Native stationary policy is distinct from a client's
-`NSWindowCollectionBehaviorStationary`.
-
-The reveal arithmetic in `reveal-state.hpp` implements float32 companion
-conversion, NaN/tie selection and FRINTA half-away rounding from
-`0x185cf9564..0x185cf95b8`. The differential test admits the UUID and
-instruction fingerprint before executing the isolated arithmetic in its own
-process. It does not certify producer retirement or live transition behaviour.
+`reveal-state.hpp` implements the native reveal arithmetic and is checked
+bit-for-bit by `make test-native-reveal`; the admitted range and travel contract
+are in [companion placement](MENU_BAR_RETIREMENT.md#fullscreen-companion-placement).
+The test does not certify producer retirement or live transition behaviour.
 
 Fullscreen companions belong to tile Spaces (type 5) whose parent is a managed
 fullscreen menu Space. Their transaction is
 `PKGTransactionSetMenuBarCompanionWindow` (`0x185ca698c`).
 Companions are not a desktop-panel assignment mechanism.
-[Companion placement](MENU_BAR_RETIREMENT.md#fullscreen-companion-placement)
-documents the output-independent server path and client offset contract.
 
 ### Status assignment and cloning
 
-`PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning` (`0x185e9ce40`)
-assigns and cleans up windows, collects changed Spaces, then repositions,
-clips and updates visibility for them (`0x185e9d044`).
+Native status placement and cloning remain active; the assignment routine is in
+the [native contract index](MENU_BAR_RETIREMENT.md#verified-native-contracts).
 
 `CreateCloneOfWindow` (`0x185e9d284`) creates a level-25
 SystemStatusItemClone and installs a capture surface. The callback

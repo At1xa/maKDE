@@ -1,0 +1,108 @@
+#include <string.h>
+
+#include "status-canvas.h"
+
+void
+mak4_status_canvas_clear(struct Mak4StatusCanvas *canvas)
+{
+	if (canvas->context)
+		CGContextRelease(canvas->context);
+	memset(canvas, 0, sizeof(*canvas));
+}
+
+CGContextRef
+mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
+    size_t width, size_t height)
+{
+	CGColorSpaceRef space;
+	CGContextRef context;
+	size_t row;
+
+	row = mak4_status_pixels_row(width, height);
+	if (!row || canvas->drawing)
+		return NULL;
+	context = canvas->context;
+	if (!context || CGBitmapContextGetWidth(context) != width ||
+	    CGBitmapContextGetHeight(context) != height ||
+	    CGBitmapContextGetBytesPerRow(context) != row) {
+		space = CGColorSpaceCreateDeviceRGB();
+		if (!space)
+			return NULL;
+		context = CGBitmapContextCreate(NULL, width, height, 8, row,
+		    space, kCGImageAlphaPremultipliedFirst |
+		    kCGBitmapByteOrder32Little);
+		CGColorSpaceRelease(space);
+		if (!context)
+			return NULL;
+		mak4_status_canvas_clear(canvas);
+		canvas->context = context;
+	}
+	CGContextSaveGState(context);
+	/* Paths and text matrices are outside the saved graphics state. */
+	CGContextBeginPath(context);
+	CGContextSetTextMatrix(context, CGAffineTransformIdentity);
+	CGContextSetTextPosition(context, 0, 0);
+	/* Detach any image snapshots before writing the bitmap directly. */
+	CGContextClearRect(context, CGRectMake(0, 0, width, height));
+	memset(CGBitmapContextGetData(context), 0, row * height);
+	canvas->drawing = 1;
+	return context;
+}
+
+IOSurfaceRef
+mak4_status_canvas_finish(struct Mak4StatusCanvas *canvas,
+    IOSurfaceRef current)
+{
+	CGContextRef context;
+	IOSurfaceRef surface;
+	void *pixels;
+	size_t width, height, row;
+	int equal;
+	kern_return_t result;
+
+	if (!canvas->drawing)
+		return NULL;
+	context = canvas->context;
+	CGContextFlush(context);
+	CGContextRestoreGState(context);
+	canvas->drawing = 0;
+	width = CGBitmapContextGetWidth(context);
+	height = CGBitmapContextGetHeight(context);
+	row = CGBitmapContextGetBytesPerRow(context);
+	pixels = CGBitmapContextGetData(context);
+	if (current && IOSurfaceGetWidth(current) == width &&
+	    IOSurfaceGetHeight(current) == height &&
+	    IOSurfaceGetBytesPerRow(current) == row) {
+		if (IOSurfaceLock(current, kIOSurfaceLockReadOnly, NULL) !=
+		    kIOReturnSuccess)
+			return NULL;
+		equal = !memcmp(pixels, IOSurfaceGetBaseAddress(current),
+		    row * height);
+		result = IOSurfaceUnlock(current,
+		    kIOSurfaceLockReadOnly, NULL);
+		if (result != kIOReturnSuccess)
+			return NULL;
+		if (equal)
+			return (IOSurfaceRef)CFRetain(current);
+	}
+	surface = mak4_status_pixels_create(width, height);
+	if (!surface)
+		return NULL;
+	if (IOSurfaceGetWidth(surface) != width ||
+	    IOSurfaceGetHeight(surface) != height ||
+	    IOSurfaceGetBytesPerRow(surface) != row) {
+		CFRelease(surface);
+		return NULL;
+	}
+	if (IOSurfaceLock(surface, 0, NULL) != kIOReturnSuccess) {
+		CFRelease(surface);
+		return NULL;
+	}
+	memcpy(IOSurfaceGetBaseAddress(surface), pixels, row * height);
+	result = IOSurfaceUnlock(surface, 0, NULL);
+	if (result != kIOReturnSuccess) {
+		CFRelease(surface);
+		return NULL;
+	}
+	return surface;
+}

@@ -5,7 +5,7 @@
 src/menubar/icons.cpp installs an owned NSView through NSStatusItem.view.
 The original SwiftUI icon view is detached and retained only for off restoration.
 No opacity changes, layout-blocking hooks or transparent native icon duplicates
-are used. The owned view draws Oxygen artwork from native service state observers.
+are used. The owned view draws theme artwork from native service state observers.
 Native status registration and WindowServer menu production are separate ownership
 work; replacing a renderer does not establish retirement of those services.
 
@@ -136,7 +136,7 @@ conflicts with AppKit's constraint.
 -[NSStatusItem popUpStatusItemMenu:], which custom views call for their own menus,
 anchors to that clipped window at the display's edge; for a hosted item the menu is
 presented from its panel slot instead, as an item's menu property is.
-Hosted sources receive native pointer movement. Their owned Oxygen views receive
+Hosted sources receive native pointer movement. Their owned theme views receive
 mouseEntered: and mouseExited:, which drive Icon.active hover.
 AppKit highlights a status button's cell for the whole menu tracking
 (-[NSControl mouseDown:] -> -[NSButtonCell highlight:withFrame:inView:]); hosted

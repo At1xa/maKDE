@@ -35,6 +35,14 @@ service. A session retains that right, allowing subsequent frames to omit it.
 Callers that decline the return right release it during message cleanup.
 Failed sends release any reply right returned by
 Mach's pseudo-receive without consuming the owner's receive right.
+`status-canvas.c` keeps one private bitmap context per raster status entry.
+Redraws clear and reuse that bitmap, then compare exact bytes against the last
+published frame. Identical pixels retain that immutable frame without creating
+an IOSurface; changed pixels copy into a newly allocated IOSurface. Private
+bitmap storage is never sent to the host. Graphics state, paths and text
+matrices reset between draws; clearing detaches retained image snapshots before
+direct bitmap writes. Entry destruction releases the private context. Failed
+draws, allocations and surface locks preserve the last published frame for retry.
 `make probe-status-capability` tests task-inserted host send rights and the
 pixel-carried return capability with lookup and registration denied in an
 isolated owner. Production capability wiring remains in
@@ -50,8 +58,9 @@ PID; a replacement image restores the old one and reapplies the recorded height.
 The broker socket is named by the user ID and a SHA-256 prefix of the root path.
 
 Theme orchestration runs in `src/theme.c` and the window-buttons service in
-`src/mak4.c`. Remaining migration work is in
-[runtime language migration](../PANEL_CHECKLIST.md#runtime-language-migration).
+`src/mak4.c`. Remaining theme and language migration work is in
+[KDE themes](../PANEL_CHECKLIST.md#kde-themes) and
+[project instructions](../AGENTS.md).
 
 Aggregate toggles finish cache and preference writes before restarting their
 owners. Startup restarts Dock alongside Finder's launch-time runtime load;
@@ -207,6 +216,16 @@ because WindowServer shows both desktops' windows during a switch.
 `window-coverage.c` owns the client-side coverage query and the layer, alpha and
 rectangle rules. The host checks individual descriptors without allocating
 singleton arrays; background consumers use the same C rule for a full snapshot.
+Background updates acquire one adaptive snapshot before changing their own
+windows/layers and share it across outputs. Fixed/pinned opacity and host
+animation-only updates do not issue that query.
+`menu-window-set.c` keeps sorted native menu-window IDs in reusable committed and
+scratch buffers. Discovery includes off-screen windows; reveal queries address
+only a registered native window ID and require it to be on screen. Failed
+queries, buffer growth and subscription updates preserve the committed set;
+successful empty discovery unregisters it. Stop frees both buffers.
+Discovery's all-window snapshot and coverage's on-screen, non-desktop snapshot
+serve different scopes; they are not substituted for each other.
 `update-schedule.c` coalesces measurement and native-frame work independently.
 Window events invalidate coverage when queued; completing discovery reuses it.
 A Space switch measures synchronously and retains that coverage through its
@@ -225,68 +244,40 @@ constant local content geometry and take their screen frame from their own
 source window, which sits at its slot. Tray dimension/lifecycle broadcasts are
 separate from the frame push. Menus and tray items switch in one click, in either
 direction.
-Only docked and floating endpoints are prepared at setup. Other rounded poses
-render on demand. Once every output reaches an endpoint, the C retention policy
-releases tagged intermediate cache references while displayed images stay held
-by their layers. Endpoint entries have eviction priority within the hard budget.
-`raster-cache.c` owns the
-rendered-image LRU, bounded by 64 MiB and 64 entries in the panel, and 8 MiB and
-eight entries in WindowServer. Accounting uses CGImage row bytes times height;
-decoded assets, layer backing and caller-held images are outside that budget.
-Successful admission retains the image and copies its key before eviction.
-Failed rendering or admission leaves displayed images valid; an image larger
-than the budget is returned without cache ownership. Clear releases only cache
-references. The panel serializes calls with its existing asset lock;
-WindowServer uses its serialized layer/control path.
-Panel blur masks use `raster-stretch.c`: an exact repeated middle becomes two
-constant columns between symmetric retained caps, with a constant-pixel filter
-guard. The compact image has power-of-two width. `mask-image.m` supplies its
-point-sized caps to NSVisualEffectView; full-width fallback keeps the ordinary
-image size and no caps. A host whose backing scale has not yet matched its
-target display uses the ordinary mask. Cache identity distinguishes compact from ordinary
-masks. Full-size masks used temporarily to render frame artwork are unchanged.
-The clock has a small text backing under the shared body, rather
-than forcing a full-width bitmap to resize on every animation step.
+Only docked and floating endpoints are prepared at setup; other rounded poses
+render on demand, and settling releases tagged intermediate cache references.
+`raster-cache.c` owns the bounded rendered-image LRU; compact blur masks use
+`raster-stretch.c` and `mask-image.m`. Cache bounds, mask compaction, retained
+bytes, measurement and remaining compact-artwork work are in
+[panel rasters](PANEL_RASTERS.md). The clock keeps a small text backing under the
+shared body instead of resizing a full-width bitmap on every animation step.
 
 status.mm detaches owned views declaring `mak4WindowlessTrayView` without
-creating a source window. `status-pixels.c` handles IOSurface allocation, locks,
-comparison and audited Mach delivery. Rendering clears image rows, including row
-padding, without touching allocation padding after the last row.
-`status-view.m` bridges Cocoa layer drawing to that C core. Dirty view
-notifications coalesce, unchanged pixels send
-nothing, and the panel changes only the matching layer's contents. Accepted
+creating a source window. `status-canvas.c`, `status-pixels.c` and
+`status-view.m` own the private canvas, IOSurface allocation/comparison, audited
+Mach delivery and Cocoa layer drawing. Dirty notifications coalesce, unchanged
+pixels send nothing, and the panel changes only the matching layer. Accepted
 item metadata bounds the host's surface cache; retired items reject late frames.
-Native parents, constraints and classes are saved for restoration. The staged
+Native parents, constraints and classes are saved for restoration. Staged
 validation and remaining input/lifecycle work are in
 [status items](STATUS_ITEMS.md).
 
 For unconverted items, status.mm moves native status roots into live source
-panels, without a mak4 desktop capture/copy registry. Standard buttons retain
-actions; custom views retain their native class. Distributed layout
-messages carry destination Space and overview state. Integrated mode publishes
-one live context per item instead of creating per-Space tray windows. The host
-packs application applets to the left of system tray grids, using the grid flag
-in each owner's width announcement rather than its application identity. The host
-pushes source frames through the owner's existing control port on layout changes.
-Tray sources draw themselves at the current Space's slots and take native input;
-a source without a slot is ordered out. Every Space keeps its Global Menu owner
-placed, so its popups anchor to that Space's slot. Source layouts are posted with
-each panel frame, animation included, and reach an owner only when its list
-changes.
-Restore returns roots, geometry, actions and child windows. Menu and module
-popups use the source's actual frame, which matches the visible panel slot.
-Source windows report the composed item frame from convertRectToScreen:, so
-owners anchor popups to the visible icon; global monitors in an owner ignore
-presses on its own hosted items. See [TRAY.md](TRAY.md).
+panels; standard buttons retain actions and custom views retain their class.
+Integrated mode publishes one live context per item, and the host packs
+application applets left of system tray grids. Tray sources draw at the current
+Space's slots, take native input and receive frame pushes through their control
+port. Restore returns roots, geometry, actions and child windows. Popup anchors,
+source geometry, switching and hover behavior are in [TRAY.md](TRAY.md).
 Restoration reads WindowServer's current height into AppKit's named active and
 cached presentation-height fields before rebuilding native title windows, then
-refreshes the screen configuration. Hidden presentation state is preserved.
+refreshes the screen configuration.
 
 The WindowServer Kawase runtime replaces admitted Gaussian backdrop chains with
-KWin's passes, saturation and noise in the display encoding. QuartzCore supplies
-and recycles the result surfaces. Content blur retains native processing;
-Mission Control's separate blur producer remains outside the hook.
-The native contract and validation commands are in [KWIN_BLUR.md](KWIN_BLUR.md).
+KWin's passes, saturation and noise in the display encoding; QuartzCore supplies
+and recycles the result surfaces. Content blur retains native processing, and
+Mission Control's separate blur producer remains outside the hook. The native
+contract and probes are in [KWIN_BLUR.md](KWIN_BLUR.md).
 
 icons.cpp owns replacement icon views and state observers. Native icon views are
 detached; opacity and native layout are not used as rendering gates. Owned views
@@ -350,8 +341,9 @@ Dock compatibility is defined in [DOCK_COMPATIBILITY.md](DOCK_COMPATIBILITY.md).
 ## Other runtimes
 
 src/buttons/runtime.cpp replaces window-button artwork, with appearance derived
-per window. src/dock/frame.hpp composes Oxygen FrameSvg pieces. src/dock/runtime.cpp
-provides native Dock styling; service ownership is a separate component.
+per window. src/dock/frame.hpp composes theme FrameSvg pieces (Oxygen default).
+src/dock/runtime.cpp provides native Dock styling; service ownership is a
+separate component.
 
 src/iconcache.hpp reads IconServices variants and validates cache writes.
 Backups retain originals, replacements and checksums; keep them for restoration.
@@ -365,27 +357,11 @@ reloads changed views.
 
 ## Validation
 
-Tests are C, C++, Objective-C++, LuaJIT or Bash. A failure names the property it checks
-and exits non-zero; tests/check.hpp prints one line per check. No test writes
-images or reports for later inspection. Scope is the integrated full-width top
-panel.
-
-`make test` needs no foreground activation:
-
-| Program | Checks |
-|---|---|
-| panel.cpp, panel-appearance.cpp, clock.cpp, panel-row.mm | Plasma geometry, docking curves, opacity states, clock and row layout as arithmetic |
-| panel-background.mm | Background layers inside the host window, fixed envelope while docking, panelOpacity, coverage |
-| panel-preview.mm, task-applet.mm, panel-items.mm | Content view slots, task frames/badges/actions, task model, theme asset loading |
-| reveal-state.cpp | Reveal state and SkyLight travel rounding |
-| space-windows.mm, native-titles.mm, remote-surface.mm | Per-Space windows, title-window retirement, hosted surfaces |
-| menubar-*.mm, wifi-events.cpp, dock-import-page.cpp | Status/menu adapters, control port, Wi-Fi events, import-page writes |
-| backup.cpp, preview.cpp, folderpreview-smoke.sh, mak4-cli.c, mak4-lifecycle.c, report.sh | Icon-cache backups, folder previews, command lifecycle and reporting |
-| research-tools.lua | Research wrapper UUID/hash checks, JSON, process cleanup, MCP framing and evidence preservation |
-
-Opt-in suites run alone in an unlocked session and restore foreground state:
-`test-panel-host`, `test-panel-integrated`, `test-panel-fullscreen`,
-`test-panel-reopen`, `test-panel-fallback`, `test-menu-layout` and `test-live`
-drive real windows, menus or Mission Control. `test-native-reveal` compares
-travel() bit-for-bit with the extracted SkyLight instructions. Live acceptance
-remains with the user.
+Tests are C, C++, Objective-C++, LuaJIT or Bash. A failure names the property it
+checks and exits non-zero; `tests/check.hpp` prints one line per check. No test
+writes images or reports for later inspection. `make test` needs no foreground
+activation and covers panel geometry, background/coverage, task/clock layout,
+reveal arithmetic, Space windows, status/menu adapters, backups, previews and
+research tools. Opt-in suites drive real windows, menus or Mission Control in an
+unlocked session and restore foreground state; live acceptance remains with the
+user. See [validation](../README.md#validation) and the [Makefile](../Makefile).

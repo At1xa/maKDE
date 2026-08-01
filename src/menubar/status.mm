@@ -226,12 +226,13 @@ static void setCurrentEvent(NSEvent *event) {
     NSSize cell; // the host's tray cell, zero until it sends one
     NSPoint drawnOrigin; // where the root's pixels lie in the cell
     IOSurfaceRef pixels;
+    struct Mak4StatusCanvas canvas;
     CGFloat pixelScale,slotScale;
     unsigned long renders,publishes;
 }
 @end
 @implementation MAK4_STATUS_ENTRY
-- (void)dealloc {if(pixels)CFRelease(pixels);}
+- (void)dealloc {mak4_status_canvas_clear(&canvas);if(pixels)CFRelease(pixels);}
 @end
 
 namespace {
@@ -1422,7 +1423,7 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             if(entry->dirty && entry->pixelBound && !entry->panelDrawn){
                 IOSurfaceRef surface=nullptr;
                 mak4_status_views_rendering(1);
-                @try{surface=mak4_status_render_prepared(entry->root,entry->button?:entry->root,NSWidth(frame),NSHeight(frame),scale,entry->highlighted);}
+                @try{surface=mak4_status_render_cached(&entry->canvas,entry->root,entry->button?:entry->root,NSWidth(frame),NSHeight(frame),scale,entry->highlighted,entry->pixels);}
                 @finally{mak4_status_views_rendering(0);}
                 ++pixelRenders;++entry->renders;
                 if(surface){

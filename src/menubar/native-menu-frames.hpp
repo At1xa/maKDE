@@ -1,7 +1,6 @@
 #pragma once
 #include "native-presentation.hpp"
-#include <set>
-#include <vector>
+#include "menu-window-set.h"
 #include <initializer_list>
 namespace nativePresentation {
 // REA: SLSRequestNotificationsForWindows 0x185cc2830 takes a connection,
@@ -16,8 +15,8 @@ class MenuFrames {
  Register remove=nullptr;
  Request request=nullptr;
  uint32_t connection=0;
- bool watching=false,requested=false;
- std::set<uint32_t> windows;
+ bool watching=false;
+ mak4_menu_window_set windows{};
  __strong void (^changed)(uint32_t,uint32_t)=nil;
  static void receive(uint32_t type,void *bytes,uint32_t size,void *context){
   if(!bytes || size!=sizeof(uint32_t))return;
@@ -46,24 +45,18 @@ class MenuFrames {
  }
  void refresh(){
   if(!watching)return;
-  std::set<uint32_t> next;
   NSArray *all=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll,kCGNullWindowID));
-  for(NSDictionary *entry in all)if([entry[(id)kCGWindowName] isEqual:@"Menubar"] && [entry[(id)kCGWindowLayer] intValue]==24)
-   next.insert([entry[(id)kCGWindowNumber] unsignedIntValue]);
-  if(next==windows)return;
-  std::vector<uint32_t> ids(next.begin(),next.end());
-  if(!request(connection,ids.data(),(uint32_t)ids.size())){windows=std::move(next);requested=true;}
+  mak4_menu_windows_refresh(&windows,(__bridge CFArrayRef)all,connection,request);
  }
  NSDictionary *visibleWindow(uint32_t window)const{
-  if(!windows.count(window))return nil;
+  if(!mak4_menu_windows_contains(&windows,window))return nil;
   NSArray *list=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionIncludingWindow,window));
-  for(NSDictionary *entry in list)if([entry[(id)kCGWindowNumber] unsignedIntValue]==window && [entry[(id)kCGWindowIsOnscreen] boolValue])return entry;
-  return nil;
+  return (__bridge NSDictionary *)mak4_menu_window_visible((__bridge CFArrayRef)list,window);
  }
  void stop(){
   changed=nil;
-  if(watching){for(uint32_t type:{0x326u,0x32bu,0x32fu})remove(connection,receive,type,this);if(requested)request(connection,nullptr,0);watching=false;requested=false;}
-  windows.clear();
+  if(watching){for(uint32_t type:{0x326u,0x32bu,0x32fu})remove(connection,receive,type,this);watching=false;}
+  mak4_menu_windows_stop(&windows,connection,request);
  }
  ~MenuFrames(){stop();}
 };

@@ -40,7 +40,7 @@ still enforces it. Caller and layer references stay valid after eviction.
 
 Background preparation requests only docked and floating endpoints through
 `mak4_raster_prepare_endpoints`. Intermediate poses use the unchanged renderer
-on demand. At 1440 pt/2x with the shipped Oxygen
+on demand. At 1440 pt/2x with the shipped default-theme
 assets, endpoint preparation owns 4,405,632 raster bytes in six entries rather
 than the nine-pose workload's 19,845,504 bytes in 27 entries with compact masks.
 During transitions intermediate images grow the cache; settling releases them.
@@ -73,7 +73,7 @@ Physical-memory accounting can lag and differs from logical raster storage.
 The probe is a disposable own-process measurement, not an installed animation
 or interaction benchmark.
 
-Full-width reference working sets with the current shipped Oxygen assets:
+Full-width reference working sets with the current shipped default-theme assets:
 
 | Width/scale | Nine-pose raster bytes | Warm requests |
 |---|---:|---|

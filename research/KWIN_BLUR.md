@@ -36,7 +36,7 @@ matrix and repeating 256-by-256 noise texture.
 
 KWin 6.8 has no backgroundcontrast effect. The panel's effect view uses a
 Gaussian fallback with matching width, normalised edges and saturation when the
-hook is inactive. Oxygen's translucent artwork and solid opacity twin are
+hook is inactive. The theme's translucent artwork and solid opacity twin are
 composed over the backdrop.
 
 ### Native contract
