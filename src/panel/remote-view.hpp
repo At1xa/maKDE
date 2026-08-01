@@ -12,6 +12,8 @@
 @property(nonatomic) pid_t owner;
 @property(nonatomic) NSInteger sourceWindow;
 @property(nonatomic,copy) NSString *port;
+@property(nonatomic,copy) BOOL (^statusCommand)(const char *,NSString *);
+- (BOOL)sendStatusCommand:(const char *)verb argument:(NSString *)argument;
 @property(nonatomic,strong) id pixels;
 @property(nonatomic) CGFloat pixelsScale;
 @property(nonatomic) BOOL raster;
@@ -68,7 +70,7 @@
  if(_raster==raster)return;
  _raster=raster;[self updateTrackingAreas];
  __weak MAK4RemoteSurfaceView *weak=self;
- if(raster)self.trayPress=^BOOL{MAK4RemoteSurfaceView *view=weak;return view && remoteSurface::command(view.port,"remote-ax",[@(view.sourceWindow) stringValue]);};
+ if(raster)self.trayPress=^BOOL{MAK4RemoteSurfaceView *view=weak;return view && [view sendStatusCommand:"remote-ax" argument:[@(view.sourceWindow) stringValue]];};
  else self.trayPress=nil;
 }
 - (NSView *)hitTest:(NSPoint)point {return self.raster && NSPointInRect(point,self.frame)?self:nil;}
@@ -83,8 +85,11 @@
  if(!self.raster)return;
  NSPoint point=[self convertPoint:event.locationInWindow fromView:nil];
  double delta=event.type==NSEventTypeScrollWheel?event.deltaY:0;
- remoteSurface::command(self.port,"remote-input",[NSString stringWithFormat:@"%ld %lu %.3f %.3f %.6f %.3f",
-  (long)self.sourceWindow,(unsigned long)event.type,point.x,point.y,event.timestamp,delta]);
+ [self sendStatusCommand:"remote-input" argument:[NSString stringWithFormat:@"%ld %lu %.3f %.3f %.6f %.3f",
+  (long)self.sourceWindow,(unsigned long)event.type,point.x,point.y,event.timestamp,delta]];
+}
+- (BOOL)sendStatusCommand:(const char *)verb argument:(NSString *)argument {
+ return self.statusCommand?self.statusCommand(verb,argument):remoteSurface::command(self.port,verb,argument);
 }
 - (void)mouseDown:(NSEvent *)event {[self forward:event];}
 - (void)mouseUp:(NSEvent *)event {[self forward:event];}

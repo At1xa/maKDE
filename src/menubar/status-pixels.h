@@ -33,6 +33,10 @@ int mak4_status_pixels_equal(IOSurfaceRef a, IOSurfaceRef b);
 /* control is an optional receive right; the receiver gets a send right. */
 kern_return_t mak4_status_send_pixels(mach_port_t host, uint64_t identity,
     IOSurfaceRef surface, mach_port_t control);
+/* Direct capabilities require no service lookup; current belongs to this session. */
+kern_return_t mak4_status_publish_pixels_to(mach_port_t host,
+    mach_port_t control, uint64_t identity, IOSurfaceRef candidate,
+    IOSurfaceRef *current, int *published);
 /* Retains sent frames in current; published is zero for identical pixels. */
 kern_return_t mak4_status_publish_pixels(const char *service,
     mach_port_t *host, uint64_t identity, IOSurfaceRef candidate,

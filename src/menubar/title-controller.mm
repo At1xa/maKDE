@@ -15,6 +15,10 @@
 #include <vector>
 #include "control-port.hpp"
 #include "../panel/ready.h"
+#ifdef MAK4_STATUS_CAPABILITY
+#include <servers/bootstrap.h>
+#include "status-offer.h"
+#endif
 extern "C" char *sandbox_extension_issue_file(const char *, const char *, unsigned);
 namespace fs = std::filesystem;
 #ifndef MAK4_MENU_RUNTIME
@@ -135,6 +139,18 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
                 selected=recordedPath;
         }
         std::string reply;
+#ifdef MAK4_STATUS_CAPABILITY
+        if(command=="set"){
+            NSString *service=@"org.mak4.panel.status-control";
+            const char *channel=getenv("MAK4_PANEL_CHANNEL");
+            if(channel && *channel)service=[service stringByAppendingFormat:@".%s",channel];
+            auto offered=mak4_status_offer(pid,service.UTF8String,^int(mach_port_t port){
+                try{auto result=injection::run(pid,selected,"remote-capability",std::to_string(port),extension,"",MAK4_MENU_ENTRY);if(result.rfind("PASS:",0)==0)return 1;fprintf(stderr,"%s [%d]: %s",name,pid,result.c_str());return 0;}
+                catch(const std::exception &error){fprintf(stderr,"%s [%d]: status capability: %s\n",name,pid,error.what());return 0;}
+            });
+            if(offered!=KERN_SUCCESS && offered!=BOOTSTRAP_UNKNOWN_SERVICE)fprintf(stderr,"%s [%d]: status capability offer: %s (%d)\n",name,pid,mach_error_string(offered),offered);
+        }
+#endif
         if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
             if(command=="set" || command=="inspect"){
                 // Loading and the command are separate: a completed dlopen can

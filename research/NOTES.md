@@ -43,9 +43,26 @@ bitmap storage is never sent to the host. Graphics state, paths and text
 matrices reset between draws; clearing detaches retained image snapshots before
 direct bitmap writes. Entry destruction releases the private context. Failed
 draws, allocations and surface locks preserve the last published frame for retry.
-`make probe-status-capability` tests task-inserted host send rights and the
-pixel-carried return capability with lookup and registration denied in an
-isolated owner. Production capability wiring remains in
+`status-offer.c` inserts a host-control send right into a target task for the
+status controller. The target borrows the inserted right during binding and
+retains its own reference for a successful session. `status-transport.c` owns
+the unnamed owner receiver, authenticated handshake and direct layout/input
+delivery. Host entries bind the runtime's port key, control capability and
+process birth time; unconfirmed replacements leave the existing entry usable.
+The initial panel layout routes by authenticated owner PID before surface
+metadata exists; owners can then publish their surfaces without a named port
+lookup or a notification bootstrap dependency.
+Width, surface metadata and withdrawal share that ordered channel; bound owners'
+legacy notifications cannot overwrite it. Full queues retain publication state
+for a coalesced retry, while dead-host announcements can discover a new host.
+The host returns a pixel send right during enrollment and checks the return
+capability on subsequent frames. Session replacement invalidates frame caches.
+`src/panel/status-launch.m` runs the installed status controller for new owners
+and for metadata publishers whose host capability needs rebinding.
+`make test-status-transport` exercises these production modules with explicit
+Mach denial and deny-default sandbox profiles, fresh publisher processes and
+replacement control/pixel receivers on the same service. Graphics initialize
+before the fixture applies its sandbox. Remaining acceptance requirements are in
 [status transport](STATUS_ITEMS.md#stages).
 
 `windowserver()` runs `build/mak4-windowserver` (`src/windowserver.c`) through

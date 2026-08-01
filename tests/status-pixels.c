@@ -236,6 +236,23 @@ main(void)
 	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a,
 	    &current, &published) == MACH_SEND_TIMED_OUT);
 	CHECK(published == 0 && current == candidate);
+	CHECK(mak4_status_publish_pixels_to(port, control, 1128, a,
+	    &current, &published) == MACH_SEND_TIMED_OUT);
+	CHECK(!published && current == candidate);
+	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity,
+	    &received, NULL) == KERN_SUCCESS);
+	CFRelease(received);
+	CHECK(mak4_status_publish_pixels_to(port, control, 1128, a,
+	    &current, &published) == KERN_SUCCESS);
+	CHECK(published && current == a);
+	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity,
+	    &received, &returned) == KERN_SUCCESS);
+	CHECK(returned == control && identity == 1128);
+	CFRelease(received);
+	CHECK(mach_port_deallocate(mach_task_self(), returned) ==
+	    KERN_SUCCESS);
+	CHECK(mak4_status_send_pixels(port, 1, a, MACH_PORT_NULL) ==
+	    MACH_MSG_SUCCESS);
 	for (i = 0; i < 8; i++) {
 		kern_return_t result;
 		result = mak4_status_send_pixels(port, 2, a, control);

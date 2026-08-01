@@ -32,12 +32,60 @@ Only unfinished work is listed, in implementation order.
    registering a named owner service; a host can retain that right for its
    session. Frames with and without the right use one C packet API.
 
+   `mak4_status_publish_pixels_to` publishes through a supplied host capability
+   and includes the owner's optional control receiver. It retains successful
+   frames, suppresses unchanged frames and preserves the current frame after
+   failed delivery. Each host/control session owns its frame cache; discard that
+   cache when either endpoint changes so the new session receives a first frame.
+
    `make probe-status-capability AUTO_INSTALL=0` admits task-inserted host send
    rights and pixel-carried return capabilities on macOS 14.5 (23F79), with
    lookup and registration denied. It checks pixels, control payloads, dead
-   endpoints, endpoint replacement and a fresh owner process. Production
-   injector/host wiring, real layout/input commands and additional sandbox
-   profiles remain unimplemented. Hosted items remain required.
+   endpoints, endpoint replacement and a fresh owner process.
+
+   The status controller inserts a host-control send right into each target
+   task before configuration. `status-transport.c` binds an unnamed owner
+   receiver, authenticates the handshake, and receives the pixel capability in
+   return. Layout, pointer and accessibility commands use that receiver. The
+   first layout routes by authenticated owner PID before metadata names its
+   runtime port, breaking the initial layout/publication dependency. A
+   replacement handshake commits before the old endpoint is retired; failed
+   handshakes preserve the existing session. The host rejects pixel return
+   capabilities belonging to a different session or process lifetime. Host
+   restart requests a controller rebind from published owner metadata, including
+   owners without native status windows.
+
+   Width, surface metadata and withdrawal messages share the authenticated
+   owner-to-host stream. Bound owners' legacy publications are ignored, so an
+   old notification cannot remove the replacement's current content. Failed
+   queue delivery retains unpublished metadata and coalesces a delayed retry;
+   a dead host permits legacy announcements to initiate rebinding.
+   While the host capability is live, layout and input are accepted only through
+   the owner receiver; queued legacy commands and notifications cannot change a
+   replacement session's slots.
+
+   A frame received before its metadata is rejected with an authenticated retry
+   command. The owner invalidates that frame's publication cache and republishes
+   metadata and width, so an enqueued but rejected frame cannot remain suppressed.
+   A full owner control queue leaves host layouts uncommitted. One delayed retry
+   per current endpoint requests fresh geometry; input actions are never replayed.
+   Pixel-rejection commands deferred by that queue coalesce into an owner-wide
+   frame invalidation. Endpoint replacement and host cancellation suppress
+   delayed callbacks without retaining pointers to retired endpoint records.
+
+   `make test-status-transport AUTO_INSTALL=0` exercises the production offer,
+   layout/input payloads, failed handshake, same-owner endpoint replacement,
+   queue pressure in both directions, deferred frame rejection and cleanup.
+   It replaces both host receivers on the same service name, verifies that
+   unchanged pixels cannot suppress a dead-host failure, and restarts the
+   publisher in a fresh process. Each owner has occupied low port names.
+
+   The fixture uses explicit lookup/registration denial and a deny-default
+   profile permitting file access. Both refuse owner registration and host
+   lookup. Graphics initialize before sandboxing; these checks admit capability
+   transport rather than post-sandbox Cocoa rendering. Installed host-only
+   restart and application interaction acceptance remain required. Hosted items
+   remain the fallback when the capability handshake fails.
 2. [ ] **Status model-window retirement.** Remove pre-existing native model
    windows and cover subclass initialization, window readers, replication,
    assignment, visibility, wake/recreation and restoration. Make discovery and

@@ -117,9 +117,11 @@ owner(const char *name)
 	struct Enrollment enrollment = {0};
 	mach_port_t bootstrap, control, host, denied = MACH_PORT_NULL;
 	IOSurfaceRef surface;
+	IOSurfaceRef current = NULL;
 	CGContextRef context;
 	char *error = NULL;
 	unsigned round;
+	int published;
 
 	check(bootstrap_look_up(bootstrap_port, name, &bootstrap),
 	    "fixture enrollment lookup");
@@ -161,8 +163,14 @@ owner(const char *name)
 	    "drop fixture enrollment capability");
 	for (round = 1; round <= 2; round++) {
 		host = (mach_port_t)receivecommand(control, OFFER);
-		check(mak4_status_send_pixels(host, round, surface, control),
+		check(mak4_status_publish_pixels_to(host, control, round,
+		    surface, &current, &published),
 		    "publish through injected capability");
+		require(published && current == surface,
+		    "retain published session frame");
+		check(mak4_status_publish_pixels_to(host, control, round,
+		    surface, &current, &published), "suppress unchanged frame");
+		require(!published, "unchanged frame not queued");
 		require(receivecommand(control, LAYOUT) == round,
 		    "receive layout/input through return capability");
 		check(mak4_status_send_pixels(host, round + 10, surface,
@@ -170,9 +178,13 @@ owner(const char *name)
 		    "acknowledge applied control");
 		require(receivecommand(control, RECONNECT) == round,
 		    "host retirement command");
-		require(mak4_status_send_pixels(host, round + 20, surface,
-		    MACH_PORT_NULL) ==
+		require(mak4_status_publish_pixels_to(host, control, round + 20,
+		    surface, &current, &published) ==
 		    MACH_SEND_INVALID_DEST, "dead host must fail delivery");
+		require(!published && current == surface,
+		    "failed delivery preserves session frame");
+		CFRelease(current);
+		current = NULL;
 		check(mach_port_deallocate(mach_task_self(), host),
 		    "drop retired capability");
 	}

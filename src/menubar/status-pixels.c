@@ -159,6 +159,42 @@ mak4_status_send_pixels(mach_port_t host, uint64_t identity,
 }
 
 kern_return_t
+mak4_status_publish_pixels_to(mach_port_t host, mach_port_t control,
+    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
+    int *published)
+{
+	int equal;
+	kern_return_t result;
+	mach_port_type_t type;
+
+	*published = 0;
+	if (!candidate)
+		return KERN_INVALID_ARGUMENT;
+	result = mach_port_type(mach_task_self(), host, &type);
+	if (result != KERN_SUCCESS || !(type & MACH_PORT_TYPE_SEND))
+		return MACH_SEND_INVALID_DEST;
+	if (control != MACH_PORT_NULL) {
+		result = mach_port_type(mach_task_self(), control, &type);
+		if (result != KERN_SUCCESS || !(type & MACH_PORT_TYPE_RECEIVE))
+			return KERN_INVALID_RIGHT;
+	}
+	equal = mak4_status_pixels_equal(candidate, *current);
+	if (equal < 0)
+		return KERN_MEMORY_ERROR;
+	if (equal)
+		return KERN_SUCCESS;
+	result = mak4_status_send_pixels(host, identity, candidate, control);
+	if (result == KERN_SUCCESS) {
+		CFRetain(candidate);
+		if (*current)
+			CFRelease(*current);
+		*current = candidate;
+		*published = 1;
+	}
+	return result;
+}
+
+kern_return_t
 mak4_status_publish_pixels(const char *service, mach_port_t *host,
     uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
     int *published)

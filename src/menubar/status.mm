@@ -23,6 +23,7 @@
 #include "status-contract.h"
 #include "status-order.h"
 #include "status-accessibility.h"
+#include "status-transport.h"
 #include "popup-anchor.hpp"
 #include "native-events.hpp"
 #include "../panel/icon-highlight.hpp"
@@ -255,6 +256,7 @@ bool hostButtons=true; // bar.json windowlessButtons: plain status buttons drawn
 bool panelMode;
 NSString *publishedSurfaces;
 mach_port_t pixelHost=MACH_PORT_NULL;
+struct mak4_status_owner *pixelTransport;
 bool pixelRetryPending=false;
 unsigned long pixelRenders,pixelPublishes,pixelUnchanged,pixelFailures;
 kern_return_t pixelLastResult=KERN_SUCCESS;
@@ -1030,9 +1032,9 @@ void lifecycleAdded(id value){
 }
 void lifecycleRemoved(id value){unhost(value);}
 const struct Mak4StatusLifecycleCalls lifecycleCalls={proxyFor,cellProxyFor,lifecycleAdded,lifecycleRemoved};
-// A sandboxed owner registers no control port and is refused the pixel service, so the
-// host could neither place nor show a windowless item: its items keep the hosted path.
+// Owners without either transport retain hosted sources.
 bool restrictedOwner(){
+    if(mak4_status_owner_live(pixelTransport))return false;
     static int restricted=-1;
     if(restricted<0){
         CFMessagePortRef own=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)remoteSurface::ownPort());
@@ -1357,8 +1359,11 @@ void placeSource(MAK4_STATUS_ENTRY *entry,NSRect frame,NSSize size){
 }
 void announceWidth(CGFloat width,bool trayGrid){
     if(width==announcedWidth && trayGrid==announcedTrayGrid)return;
+    NSString *message=[NSString stringWithFormat:@"%d %.2f %d",getpid(),(double)width,trayGrid?1:0];
+    auto result=mak4_status_owner_message(pixelTransport,"status",message.UTF8String);
+    if(result==MACH_SEND_TIMED_OUT)return;
     announcedWidth=width;announcedTrayGrid=trayGrid;
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:[NSString stringWithFormat:@"%d %.2f %d",getpid(),(double)width,trayGrid?1:0] userInfo:nil deliverImmediately:YES];
+    if(result!=KERN_SUCCESS)[NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:message userInfo:nil deliverImmediately:YES];
 }
 void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     NSMutableArray *surfaces=[NSMutableArray new];
@@ -1428,8 +1433,8 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
                 ++pixelRenders;++entry->renders;
                 if(surface){
                     int published=0;
-                    pixelLastResult=mak4_status_publish_pixels(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&pixelHost,
-                        itemIdentity(entry),surface,&entry->pixels,&published);
+                    pixelLastResult=pixelTransport?mak4_status_owner_publish(pixelTransport,itemIdentity(entry),surface,&entry->pixels,&published):
+                        mak4_status_publish_pixels(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&pixelHost,itemIdentity(entry),surface,&entry->pixels,&published);
                     if(pixelLastResult==KERN_SUCCESS){entry->dirty=NO;if(published){++pixelPublishes;++entry->publishes;}else ++pixelUnchanged;}
                     else{
                         ++pixelFailures;
@@ -1486,8 +1491,10 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     }
     NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":surfaces});
     if(![publishedSurfaces isEqual:message]){
+        auto result=mak4_status_owner_message(pixelTransport,"tray",message.UTF8String);
+        if(result==MACH_SEND_TIMED_OUT)return;
         publishedSurfaces=message;++trayPublishes;
-        remoteSurface::publish(@"tray",message);
+        if(result!=KERN_SUCCESS)remoteSurface::publish(@"tray",message);
     }
 }
 // Items keep the native right-to-left order and right inset, packed by their current widths.
@@ -1604,14 +1611,20 @@ bool restore(bool keepPanelCache){
     inertClocks=nil;
     for(id observer in panelObservers)[NSDistributedNotificationCenter.defaultCenter removeObserver:observer];
     panelObservers=nil;
-    if(panelMode && announcedWidth>=0)
-        [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:[NSString stringWithFormat:@"%d -1",getpid()] userInfo:nil deliverImmediately:YES];
-    if(panelMode)remoteSurface::publish(@"tray",remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[]}));
+    if(panelMode && announcedWidth>=0){
+        NSString *message=[NSString stringWithFormat:@"%d -1",getpid()];
+        if(pixelTransport)mak4_status_owner_message(pixelTransport,"status",message.UTF8String);
+        else [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:message userInfo:nil deliverImmediately:YES];
+    }
+    if(panelMode){
+        NSString *message=remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[]});
+        if(pixelTransport)mak4_status_owner_message(pixelTransport,"tray",message.UTF8String);else remoteSurface::publish(@"tray",message);
+    }
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
     unhookModules();unhookModuleKey();unhookMonitors();unhookPopUps();mak4_status_views_unhook();mak4_status_registration_unhook();unhookBackgrounds();moduleState="off";
-    if(!keepPanelCache)menuPanel::clear();
+    if(!keepPanelCache){mak4_status_owner_stop(pixelTransport);pixelTransport=nullptr;menuPanel::clear();}
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return true;
@@ -1669,7 +1682,7 @@ std::string status(){
     return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+", custom="+std::to_string(customs)+
         ", raster="+std::to_string(raster)+", rasterItems="+rasterItems.UTF8String+", retired="+std::to_string(retiredItems)+", displayRequests="+std::to_string(displayRequests)+", rasterMarks="+std::to_string(rasterMarks)+", pixelRenders="+std::to_string(pixelRenders)+", pixelPublishes="+std::to_string(pixelPublishes)+", pixelUnchanged="+std::to_string(pixelUnchanged)+", pixelFailures="+std::to_string(pixelFailures)+
         ", integrated="+std::to_string(panelMode)+", pixelBound="+std::to_string(boundPixels)+", pixelCapable="+std::to_string(capable)+", restricted="+std::to_string(restrictedOwner())+", announcedWidth="+std::to_string(announcedWidth)+
-        ", pixelLastResult="+std::to_string(pixelLastResult)+
+        ", directTransport="+std::to_string(pixelTransport!=nullptr)+", pixelLastResult="+std::to_string(pixelLastResult)+
         ", nativeInputs="+std::to_string(nativeInputs)+", visibleInputs="+std::to_string(visibleInputs)+", inputFrames="+sourceFrames.UTF8String+
         ", inertClocks="+std::to_string(inert)+", trayRight="+std::to_string((long long)llround(panelRight))+", panelSpace="+std::to_string(panelSpace)+
         ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presses="+std::to_string(hostPresses)+", modulePlacements="+std::to_string(modulePlacements)+", recentPresses="+std::string(recentPresses?[recentPresses componentsJoinedByString:@","].UTF8String:"")+", presents="+std::to_string(presents)+
@@ -1812,6 +1825,22 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
     // Another caller must not invalidate that pointer while its worker is copying.
     std::string *response=&threadReply;
     auto action=^{
+        if(!strncmp(command,"remote-",7) && strcmp(command,"remote-capability") && mak4_status_owner_live(pixelTransport) && !mak4_status_owner_receiving(pixelTransport)){*response="ERROR: direct status session requires its control capability.\n";return;}
+        if(!strcmp(command,"remote-transport-retry")){if(installed)scheduleLayout();*response="PASS: owner publication retry scheduled.\n";return;}
+        if(!strcmp(command,"remote-pixels-retry") || !strcmp(command,"remote-pixels-retry-all")){
+            bool all=!strcmp(command,"remote-pixels-retry-all");
+            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && (all || itemIdentity(entry)==strtoull(directory,nullptr,10))){
+                if(entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}entry->dirty=YES;
+                announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();if(!all)break;
+            }
+            *response="PASS: rejected status frame scheduled for publication.\n";return;
+        }
+        if(!strcmp(command,"remote-capability")){
+            if(!mak4_status_owner_replace(&pixelTransport,directory,remoteSurface::ownPort().UTF8String,^(const char *verb,const char *argument){mak4_menubar_status_call(verb,argument);})){*response="ERROR: status capability handshake failed.\n";return;}
+            for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster){if(entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}entry->dirty=YES;entry->pixelBound=NO;}
+            if(installed){announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();}
+            *response="PASS: status pixel and control capabilities bound.\n";return;
+        }
         if(!strcmp(command,"remote-status-layout")){applyPanelLayout(@(directory));*response="PASS: panel layout applied.\n";return;}
         if(!strcmp(command,"remote-ax")){
             *response="ERROR: no accessible status item.\n";
@@ -1873,9 +1902,10 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             panelObservers=[NSMutableArray new];
             if(panelMode){
                 NSDistributedNotificationCenter *center=NSDistributedNotificationCenter.defaultCenter;
-                [panelObservers addObject:[center addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){applyPanelLayout(note.object);}]];
+                [panelObservers addObject:[center addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){if(!mak4_status_owner_live(pixelTransport))applyPanelLayout(note.object);}]];
                 // An owner without a control port hears its slots here (panel-host.mm postSourceLayouts).
                 [panelObservers addObject:[center addObserverForName:remoteSurface::channel(@"org.mak4.panel.source-layout") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+                    if(mak4_status_owner_live(pixelTransport))return;
                     NSDictionary *layout=[note.object isKindOfClass:NSString.class]?remoteSurface::decode(note.object):nil;
                     if([layout isKindOfClass:NSDictionary.class] && [layout[@"port"] isEqual:remoteSurface::ownPort()] && [layout[@"frames"] isKindOfClass:NSArray.class])
                         applySourceLayout(layout[@"frames"]);
