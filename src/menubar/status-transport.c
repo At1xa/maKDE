@@ -1,4 +1,5 @@
 #include <Block.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <bsm/libbsm.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -651,7 +652,29 @@ mak4_status_owner_live(struct mak4_status_owner *owner)
 
 	return owner && !owner->stopped &&
 	    mach_port_type(mach_task_self(), owner->host, &type) ==
+	    KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND) &&
+	    mach_port_type(mach_task_self(), owner->pixels, &type) ==
 	    KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND);
+}
+
+int
+mak4_status_transport_available(struct mak4_status_owner *owner,
+    const char *local, const char *service)
+{
+	CFStringRef name;
+	CFMessagePortRef port;
+
+	if (mak4_status_owner_live(owner))
+		return 1;
+	name = CFStringCreateWithCString(NULL, local, kCFStringEncodingUTF8);
+	if (!name)
+		return 0;
+	port = CFMessagePortCreateRemote(NULL, name);
+	CFRelease(name);
+	if (!port)
+		return 0;
+	CFRelease(port);
+	return mak4_status_pixels_available(service);
 }
 
 int

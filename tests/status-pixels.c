@@ -35,8 +35,10 @@ denial(void)
 	snprintf(name, sizeof(name), "org.mak4.test.denied.%d",
 	    (int)getpid());
 	CHECK(!mak4_status_pixels_denied(name));
+	CHECK(!mak4_status_pixels_available(name));
 	CHECK(mak4_status_pixels_listen(name, &service) == KERN_SUCCESS);
 	CHECK(!mak4_status_pixels_denied(name));
+	CHECK(mak4_status_pixels_available(name));
 	CHECK((child = fork()) >= 0);
 	if (!child) {
 #pragma clang diagnostic push
@@ -45,7 +47,8 @@ denial(void)
 		    "(deny mach-lookup)", 0, NULL))
 			_exit(2);
 #pragma clang diagnostic pop
-		_exit(mak4_status_pixels_denied(name) ? 0 : 1);
+		_exit(mak4_status_pixels_denied(name) &&
+		    !mak4_status_pixels_available(name) ? 0 : 1);
 	}
 	CHECK(waitpid(child, &status, 0) == child);
 	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);

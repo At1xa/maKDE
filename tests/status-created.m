@@ -61,6 +61,7 @@ main(int argc, char **argv)
 		NSString *directory, *notification, *service, *layout,
 		    *message;
 		NSStatusItem *item = nil;
+		NSStatusItem *unbound = nil;
 		NSStatusBarButton *button;
 		CreatedAction *action = [CreatedAction new];
 		NSSet *windows;
@@ -91,6 +92,30 @@ main(int argc, char **argv)
 			call =
 			    (Call)dlsym(library, "mak4_menubar_status_call");
 			require(call != NULL, @"runtime entry missing");
+			[encode(@{
+				@"location" : @"top",
+				@"thickness" : @48,
+				@"integrated" : @YES,
+				@"customViews" : @YES
+			}) writeToFile:
+			        [directory stringByAppendingPathComponent:
+			            @"bar.json"]
+			    atomically:YES encoding:NSUTF8StringEncoding
+			    error:nil];
+			require(!strncmp(call("set", directory.UTF8String),
+			    "PASS:", 5),
+			    @"unbound runtime start failed");
+			unbound = [NSStatusBar.systemStatusBar
+			    statusItemWithLength:80];
+			field = class_getInstanceVariable(NSStatusItem.class,
+			    "_fWindow");
+			require(object_getIvar(unbound, field) &&
+			    unbound.button.window,
+			    @"absent host retired the native constructor");
+			[NSStatusBar.systemStatusBar removeStatusItem:unbound];
+			unbound = nil;
+			require(!strncmp(call("restore", ""), "PASS:", 5),
+			    @"unbound runtime restoration failed");
 			service =
 			    [NSString stringWithFormat:
 			                  @"org.mak4.panel.status-pixels.%s",
@@ -119,17 +144,6 @@ main(int argc, char **argv)
 				      if ([data[@"pid"] intValue] == getpid())
 					      metadata = data[@"surfaces"];
 			            }];
-			[encode(@{
-				@"location" : @"top",
-				@"thickness" : @48,
-				@"integrated" : @YES,
-				@"customViews" : @YES
-			}) writeToFile:
-			        [directory
-			            stringByAppendingPathComponent:@"bar.json"]
-			    atomically:YES
-			      encoding:NSUTF8StringEncoding
-			         error:nil];
 			require(!strncmp(call("set", directory.UTF8String),
 			                 "PASS:", 5),
 			        @"runtime start failed");
@@ -165,7 +179,8 @@ main(int argc, char **argv)
 			pump(^int {
 			  return surface || mak4_status_receive_pixels(
 				                receiver, 0, &owner, &identity,
-				                &surface, NULL) == KERN_SUCCESS;
+				                &surface, NULL) ==
+			         KERN_SUCCESS;
 			});
 			require(
 			    identity == expected && owner == getpid() &&
@@ -204,6 +219,9 @@ main(int argc, char **argv)
 			if (item)
 				[NSStatusBar.systemStatusBar
 				    removeStatusItem:item];
+			if (unbound)
+				[NSStatusBar.systemStatusBar
+				    removeStatusItem:unbound];
 			if (surface)
 				CFRelease(surface);
 			if (observer)

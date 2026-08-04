@@ -53,6 +53,8 @@ kern_return_t mak4_status_receive_pixels(mach_port_t port,
  * service is not a refusal: the host may not be running yet.
  */
 int mak4_status_pixels_denied(const char *service);
+/* A receiver exists now and this process can look it up. */
+int mak4_status_pixels_available(const char *service);
 kern_return_t mak4_status_pixels_listen(const char *name, mach_port_t *port);
 kern_return_t mak4_status_pixels_close(mach_port_t port);
 /*

@@ -536,6 +536,8 @@ int main(int argc,char **argv){@autoreleasepool{
     }
     if(argc==4 && !strcmp(argv[3],"--owned-tray-only")){
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        mach_port_t receiver=MACH_PORT_NULL;
+        require(mak4_status_pixels_listen(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
         Class module=objc_allocateClassPair(NSPanel.class,"ControlCenterApp.ModuleWindow",0);
         require(module,"cannot create disposable module window class");
         class_addMethod(module,@selector(constrainFrameRect:toScreen:),imp_implementationWithBlock(^NSRect(id,NSRect frame,NSScreen *){return frame;}),
@@ -691,6 +693,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(view.superview==parent && native.contentView==root && fixed.active && NSEqualRects(view.frame,frame),"owned view constraints or parent did not restore exactly");
         [NSStatusBar.systemStatusBar removeStatusItem:item];
         [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        mach_port_mod_refs(mach_task_self(),receiver,MACH_PORT_RIGHT_RECEIVE,-1);
         puts("PASS: 30x48 KDE-owned tray cell, all corners clickable, native constraints retired and restored");return 0;
     }
     if(argc==4 && !strcmp(argv[3],"--tracking-only")){

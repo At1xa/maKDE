@@ -1034,14 +1034,8 @@ void lifecycleRemoved(id value){unhost(value);}
 const struct Mak4StatusLifecycleCalls lifecycleCalls={proxyFor,cellProxyFor,lifecycleAdded,lifecycleRemoved};
 // Owners without either transport retain hosted sources.
 bool restrictedOwner(){
-    if(mak4_status_owner_live(pixelTransport))return false;
-    static int restricted=-1;
-    if(restricted<0){
-        CFMessagePortRef own=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)remoteSurface::ownPort());
-        restricted=!own || mak4_status_pixels_denied(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String);
-        if(own)CFRelease(own);
-    }
-    return restricted;
+    return !mak4_status_transport_available(pixelTransport,remoteSurface::ownPort().UTF8String,
+        remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String);
 }
 // A plain button, drawn by the panel with no window. The root is its wrapper, the view AppKit
 // sizes to the item's length (verified own-process, AppKit 14.5); detached, it keeps following
@@ -1847,7 +1841,9 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in [entries copy])if(entry->raster && entry->item.visible && slotShown(entry) && [@(itemIdentity(entry)).stringValue isEqual:@(directory)]){
                 NSView *view=entry->button?:entry->root;
                 *response="ERROR: accessibility action unavailable.\n";
-                if(mak4_status_accessibility_activate(view,entry->item.menu!=nil,^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
+                pressedEntry=entry;
+                if(mak4_status_accessibility_activate_context(view,entry->item.menu!=nil,entry->original.windowNumber,
+                    ^(NSEvent *event){setCurrentEvent(event);},^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
                 return;
             }
             return;
@@ -1931,7 +1927,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             }
             else if(hostCustom)moduleState="unavailable";
             installed=true;
-            if(panelMode && hostButtons)mak4_status_lifecycle_hook(scheduleLayout,hostCustom);
+            if(panelMode && hostButtons && !restrictedOwner())mak4_status_lifecycle_hook(scheduleLayout,hostCustom);
             objc_setAssociatedObject(NSApp,retireKey(),retireBlock,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             observe(NSNotificationCenter.defaultCenter,NSApplicationDidChangeScreenParametersNotification);
             observe(NSWorkspace.sharedWorkspace.notificationCenter,NSWorkspaceActiveSpaceDidChangeNotification);

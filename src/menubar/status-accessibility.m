@@ -73,3 +73,27 @@ mak4_status_accessibility_activate(NSView *view, int menu,
 		return 0;
 	}
 }
+
+int
+mak4_status_accessibility_activate_context(NSView *view, int menu,
+    NSInteger window, void (^set_event)(NSEvent *), BOOL (^present)(void))
+{
+	NSEvent *previous, *event;
+	NSPoint point;
+
+	if (!view || !set_event)
+		return 0;
+	previous = NSApp.currentEvent;
+	point = NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds));
+	event = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+	    location:point modifierFlags:0
+	    timestamp:NSProcessInfo.processInfo.systemUptime
+	    windowNumber:window
+	    context:nil eventNumber:0 clickCount:1 pressure:1];
+	@try {
+		set_event(event);
+		return mak4_status_accessibility_activate(view, menu, present);
+	} @finally {
+		set_event(previous);
+	}
+}

@@ -12,6 +12,7 @@ retirement; the remaining stages are in [status items](STATUS_ITEMS.md#stages).
 
 | Path | Required failure behaviour |
 |---|---|
+| `status.mm`, `status-pixels.c`: unavailable owner transport | Keep native construction when there is no live capability and the named control/pixel pair is unavailable. Do not cache receiver absence as a sandbox refusal; a later configuration can admit the receiver and convert items. |
 | `status-transport.c`, `status-offer.c`: capability replacement | Keep the current owner session when a new handshake fails. Commit authenticated enrollment before allowing publication. Release the controller's borrowed task right independently of the session's retained reference. Host entries check process birth and pixel return capabilities; owner exit and restoration release them. |
 | `status-transport.c`, `source-layout.m`: full owner control queue | Preserve uncommitted placement state and coalesce a retry against the current endpoint. Recompute geometry instead of replaying input. Deferred frame-rejection commands invalidate all owner frames once delivery recovers. Delayed work owns its host and send-right references and ignores stopped hosts or replaced endpoints. |
 | `status-view.m`, `status.mm`: raster render exceptions | Preparation and rendering return no surface on an Objective-C exception. Surface locks and rendering guards unwind, layout publishes the other items and clears its active flag. |

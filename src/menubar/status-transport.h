@@ -32,6 +32,8 @@ struct mak4_status_owner *mak4_status_owner_bind(mach_port_t offered,
     const char *name, void (^command)(const char *, const char *));
 void mak4_status_owner_stop(struct mak4_status_owner *owner);
 int mak4_status_owner_live(struct mak4_status_owner *owner);
+int mak4_status_transport_available(struct mak4_status_owner *owner,
+    const char *local, const char *service);
 int mak4_status_owner_receiving(struct mak4_status_owner *owner);
 kern_return_t mak4_status_owner_message(struct mak4_status_owner *owner,
     const char *command, const char *argument);

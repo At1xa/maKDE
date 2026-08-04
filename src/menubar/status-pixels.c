@@ -295,8 +295,8 @@ done:
 	return result;
 }
 
-int
-mak4_status_pixels_denied(const char *service)
+static kern_return_t
+lookup(const char *service)
 {
 	mach_port_t port = MACH_PORT_NULL;
 	kern_return_t result;
@@ -304,7 +304,19 @@ mak4_status_pixels_denied(const char *service)
 	result = bootstrap_look_up(bootstrap_port, service, &port);
 	if (result == KERN_SUCCESS)
 		mach_port_deallocate(mach_task_self(), port);
-	return result == BOOTSTRAP_NOT_PRIVILEGED;
+	return result;
+}
+
+int
+mak4_status_pixels_denied(const char *service)
+{
+	return lookup(service) == BOOTSTRAP_NOT_PRIVILEGED;
+}
+
+int
+mak4_status_pixels_available(const char *service)
+{
+	return lookup(service) == KERN_SUCCESS;
 }
 
 kern_return_t

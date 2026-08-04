@@ -872,6 +872,15 @@ test-status-transport: build/status-transport-test
 	./build/status-transport-test
 test: test-status-transport
 
+build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/status-offer.o build/status-pixels.o src/menubar/status-transport.h src/menubar/status-offer.h
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks $< build/status-transport.o build/status-offer.o build/status-pixels.o -framework AppKit -framework IOSurface -framework CoreGraphics -lbsm -o $@
+	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
+
+.PHONY: test-status-transport-app
+test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib
+	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
+test: test-status-transport-app
+
 build/menubar-status: build/status-offer.o src/menubar/status-offer.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-transport.o src/menubar/status-transport.h
 

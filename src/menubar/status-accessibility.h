@@ -9,6 +9,8 @@ NSDictionary *mak4_status_accessibility(NSView *view, int menu);
 int mak4_status_accessibility_press(NSView *view);
 int mak4_status_accessibility_activate(NSView *view, int menu,
     BOOL (^present)(void));
+int mak4_status_accessibility_activate_context(NSView *view, int menu,
+    NSInteger window, void (^set_event)(NSEvent *), BOOL (^present)(void));
 #ifdef __cplusplus
 }
 #endif
