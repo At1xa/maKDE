@@ -145,14 +145,29 @@ unrecorded copies. `src/proc.lua` holds the shared libproc and posix_spawn helpe
 
 ## Panel
 
-`src/menubar/status-lifecycle.m` owns creation and restoration of main-thread
-base status items made after the integrated runtime starts. It admits AppKit's
+`src/menubar/status-lifecycle.m` owns creation, retirement and restoration of
+main-thread base status items, including KVO-wrapped existing items. It admits AppKit's
 UUID, getter instructions, ivar layouts and hook encodings before interception. Those items
 have no native window or WindowServer registration; opaque identities address
-their published pixels and input slots. Existing items still use the conversion
-path in `status.mm`. Allocation failure during restoration retains windowless
+their published pixels and input slots. Existing base buttons release native
+view observation and constraints, unregister replicas, and destroy their model
+window. Restoration creates a native window around the same button. Uncovered
+subclasses and custom views retain the conversion path in `status.mm`.
+Allocation failure during restoration retains windowless
 state and supports retry. Remaining lifecycle work is listed in the
 [status-item stages](STATUS_ITEMS.md#stages).
+
+Subclasses that inherit initialization unchanged use the same windowless
+constructor. Classes declaring an initializer and native replicants retain
+native construction; subclass initialization may require its window after
+calling super. The lifecycle fixture checks that boundary, and the runtime
+creation fixture checks inherited-subclass pixels, input and restoration.
+
+The host's accepted slot also supplies `_approximatedWindowFrame` for
+lifecycle-owned items. Before placement it returns an empty frame; invalid or
+empty updates preserve the last valid slot. Other items retain AppKit's getter.
+The native `screen` reader resolves the screen with the largest intersection
+with that slot, without retaining a screen object across display changes.
 
 `status-contract.c` checks the native build and layout for status consumers.
 `icon-owner.m` finds logical items in AppKit's admitted inventory and keeps weak

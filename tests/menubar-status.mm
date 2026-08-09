@@ -403,9 +403,17 @@ int main(int argc,char **argv){@autoreleasepool{
             CGFloat plainWidth=NSWidth(wrapper.frame),scale=plainNative.backingScaleFactor;
             NSSet *plainBefore=[NSSet setWithArray:NSApp.windows];
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"plain button set failed");
+            auto lifecycleState=(NSDictionary *(*)(NSStatusItem *))dlsym(library,"mak4_status_lifecycle_state");
+            require(lifecycleState,"lifecycle state entry unavailable");
+            NSDictionary *plainState=lifecycleState(plain);
+            uint64_t plainIdentity=[plainState[@"identity"] unsignedLongLongValue];
+            require(plainIdentity>UINT32_MAX,"plain item identity depends on its native window");
+            wrapper=plainState[@"root"];
             call("remote-status-layout",layout.UTF8String);
+            __block CGFloat expectedPlainWidth=plainWidth;
             auto plainSlot=^NSString *(CGFloat width){
-                return remoteSurface::encode(@[@{@"window":@(plainNative.windowNumber),@"frame":NSStringFromRect(NSMakeRect(900,800,width,48)),@"visible":@YES,@"scale":@(scale)}]);
+                expectedPlainWidth=width;
+                return remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,width,48)),@"cell":NSStringFromSize(NSMakeSize(width,48)),@"visible":@YES,@"scale":@(scale)}]);
             };
             call("remote-layout",plainSlot(plainWidth).UTF8String);
             // Frames of this item only, newest last.
@@ -414,7 +422,7 @@ int main(int argc,char **argv){@autoreleasepool{
                 pumpUntil(^{
                     IOSurfaceRef next=nullptr;
                     while(mak4_status_receive_pixels(receiver,0,&owner,&identity,&next,nullptr)==KERN_SUCCESS){
-                        if(identity==(uint64_t)plainNative.windowNumber){if(got)CFRelease(got);got=next;}else CFRelease(next);
+                        if(identity==plainIdentity && IOSurfaceGetWidth(next)==(size_t)ceil(expectedPlainWidth*scale)){if(got)CFRelease(got);got=next;}else CFRelease(next);
                     }
                     return got!=nullptr;
                 });
@@ -432,14 +440,14 @@ int main(int argc,char **argv){@autoreleasepool{
             IOSurfaceRef frame;
             try{frame=plainFrame();}
             catch(const std::exception &){fprintf(stderr,"plain frame: %s",call("verify",""));throw;}
-            require(wrapper.superview==nil && [[NSSet setWithArray:NSApp.windows] isEqual:plainBefore],"plain button kept a parent or made a window");
+            require(wrapper.superview==nil && !button.window && [[NSSet setWithArray:NSApp.windows] isSubsetOfSet:plainBefore],"plain button kept a parent or made a window");
             require(IOSurfaceGetWidth(frame)==(size_t)ceil(plainWidth*scale) && IOSurfaceGetHeight(frame)==(size_t)ceil(48*scale),"plain button cell size differs");
             size_t top=0;unsigned long plainInk=ink(frame,&top);
             require(plainInk>0 && top>=(size_t)(12*scale),"plain button is not drawn centred in its cell");
             CFRelease(frame);
             auto plainRegistered=[&]{return [[object_getIvar(plain,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
             require(!plainRegistered(),"a windowless plain button is still registered with WindowServer");
-            NSString *accessibleIdentity=@(plainNative.windowNumber).stringValue;
+            NSString *accessibleIdentity=@(plainIdentity).stringValue;
             unsigned accessibleActions=actions;
             button.enabled=NO;
             require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6) && actions==accessibleActions,"disabled accessibility action ran");
@@ -456,8 +464,8 @@ int main(int argc,char **argv){@autoreleasepool{
             pumpUntil(^{return actions==accessibleActions+2;});
             // A press lights the cell (Icon.active) and the release sends the action once.
             unsigned acted=actions;
-            NSString *down=[NSString stringWithFormat:@"%ld 1 10 24 1 0",(long)plainNative.windowNumber];
-            NSString *up=[NSString stringWithFormat:@"%ld 2 10 24 1.1 0",(long)plainNative.windowNumber];
+            NSString *down=[NSString stringWithFormat:@"%ld 1 10 24 1 0",(long)plainIdentity];
+            NSString *up=[NSString stringWithFormat:@"%ld 2 10 24 1.1 0",(long)plainIdentity];
             require(!strncmp(call("remote-input",down.UTF8String),"PASS:",5),"plain button press failed");
             require(actions==acted,"plain button acted on the press with a release mask");
             frame=plainFrame();require(ink(frame,&top)>plainInk,"a held plain button is not drawn with Icon.active");CFRelease(frame);
@@ -465,8 +473,8 @@ int main(int argc,char **argv){@autoreleasepool{
             require(actions==acted+1,"plain button release did not send its action once");
             frame=plainFrame();require(ink(frame,&top)==plainInk,"Icon.active stayed on after release");CFRelease(frame);
             // A right press acts only when the button's mask names it.
-            NSString *rightDown=[NSString stringWithFormat:@"%ld 3 10 24 2 0",(long)plainNative.windowNumber];
-            NSString *rightUp=[NSString stringWithFormat:@"%ld 4 10 24 2.1 0",(long)plainNative.windowNumber];
+            NSString *rightDown=[NSString stringWithFormat:@"%ld 3 10 24 2 0",(long)plainIdentity];
+            NSString *rightUp=[NSString stringWithFormat:@"%ld 4 10 24 2.1 0",(long)plainIdentity];
             call("remote-input",rightDown.UTF8String);call("remote-input",rightUp.UTF8String);
             require(actions==acted+1,"a right press acted without a right-mouse mask");
             [button sendActionOn:NSEventMaskLeftMouseUp|NSEventMaskRightMouseUp];
@@ -483,7 +491,8 @@ int main(int argc,char **argv){@autoreleasepool{
             CFRelease(frame);
             // A host cell wider than the button: the button is drawn centred in all of it.
             CGFloat plainCell=ceil(wider)+16;
-            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainNative.windowNumber),@"frame":NSStringFromRect(NSMakeRect(900,800,plainCell,48)),
+            expectedPlainWidth=plainCell;
+            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,plainCell,48)),
                 @"visible":@YES,@"scale":@(scale),@"cell":NSStringFromSize(NSMakeSize(plainCell,48))}]).UTF8String);
             frame=plainFrame();
             size_t frameWidth=IOSurfaceGetWidth(frame),first=SIZE_MAX,last=0;
@@ -508,24 +517,21 @@ int main(int argc,char **argv){@autoreleasepool{
             [button setNeedsDisplay:YES];
             pumpUntil(^{return (BOOL)[trayMessage containsString:@"\"applet\":\"keyboard\""];});
             [NSDistributedNotificationCenter.defaultCenter removeObserver:trayObserver];
-            NSString *drawn=remoteSurface::encode(@[@{@"window":@(plainNative.windowNumber),@"frame":NSStringFromRect(NSMakeRect(900,800,wider,48)),@"visible":@YES,@"scale":@(scale),@"drawn":@YES}]);
+            NSString *drawn=remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,wider,48)),@"visible":@YES,@"scale":@(scale),@"drawn":@YES}]);
             call("remote-layout",drawn.UTF8String);settle();
             unsigned panelRenders=counter(call,"pixelRenders");
             plain.button.title=@"Plain";settle();
             require(counter(call,"pixelRenders")==panelRenders && strstr(call("verify",""),"=panel"),"a panel-drawn plain button still renders");
             objc_setAssociatedObject(button,sel_registerName("mak4TrayApplet"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             call("restore","");
-            require(wrapper.superview==wrapperParent && button.window==plainNative && object_getClass(button)==buttonClass,"plain button restoration differs");
+            require(button.window && button.window!=plainNative && plain.button==button && object_getClass(button)==buttonClass,"plain button restoration differs");
             require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"retired runtime accepted a stale accessibility request");
             require(wrapper.appearance==nil && plainRegistered(),"restored plain button kept panel state");
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"plain close fixture set failed");
-            [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:plainNative];
-            require(!plainNative.visible && wrapper.superview==wrapperParent,"plain close did not restore and order out its source");
-            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"removed item accepted a stale accessibility request");
-            [plainNative orderFrontRegardless];settle();
-            require(wrapper.superview==wrapperParent,"retained closed plain item was readopted");
-            call("restore","");
             [NSStatusBar.systemStatusBar removeStatusItem:plain];
+            call("refresh","");
+            require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"removed item accepted a stale accessibility request");
+            call("restore","");
         }@finally{
             [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];
             call("restore","");[NSStatusBar.systemStatusBar removeStatusItem:item];

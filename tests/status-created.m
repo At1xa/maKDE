@@ -10,6 +10,29 @@
 
 typedef const char *(*Call)(const char *, const char *);
 
+@interface NSStatusItem (CreatedFixture)
+- (NSScreen *)screen;
+- (NSRect)_approximatedWindowFrame;
+- (instancetype)_initWithStatusBar:(NSStatusBar *)bar
+    length:(double)length priority:(NSInteger)priority
+    systemInsertOrder:(NSInteger)order;
+@end
+
+@interface CreatedSubclass : NSStatusItem
+@end
+@implementation CreatedSubclass
+@end
+
+static NSStatusItem *
+createitem(int subclass)
+{
+	if (subclass)
+		return [[CreatedSubclass alloc]
+		    _initWithStatusBar:NSStatusBar.systemStatusBar
+		    length:80 priority:1000 systemInsertOrder:0];
+	return [NSStatusBar.systemStatusBar statusItemWithLength:80];
+}
+
 static void
 require(int value, NSString *reason)
 {
@@ -63,6 +86,7 @@ main(int argc, char **argv)
 		NSStatusItem *item = nil;
 		NSStatusItem *unbound = nil;
 		NSStatusBarButton *button;
+		NSScreen *screen;
 		CreatedAction *action = [CreatedAction new];
 		NSSet *windows;
 		Ivar field;
@@ -75,7 +99,9 @@ main(int argc, char **argv)
 		uint64_t expected;
 		int result = 1;
 
-		if (argc != 2 || !getenv("MAK4_PANEL_CHANNEL"))
+		if ((argc != 2 && (argc != 3 ||
+		    strcmp(argv[2], "subclass"))) ||
+		    !getenv("MAK4_PANEL_CHANNEL"))
 			return 2;
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:
@@ -148,8 +174,7 @@ main(int argc, char **argv)
 			                 "PASS:", 5),
 			        @"runtime start failed");
 			windows = [NSSet setWithArray:NSApp.windows];
-			item = [NSStatusBar.systemStatusBar
-			    statusItemWithLength:80];
+			item = createitem(argc == 3);
 			button = item.button;
 			button.title = @"Created";
 			button.target = action;
@@ -176,6 +201,13 @@ main(int argc, char **argv)
 				@"scale" : @1
 			} ]);
 			call("remote-layout", layout.UTF8String);
+			require(NSEqualRects([item _approximatedWindowFrame],
+			    NSMakeRect(1000, 800, 80, 48)),
+			    @"native frame reader ignored the published slot");
+			screen = [item screen];
+			require(screen && NSIntersectsRect(screen.frame,
+			    NSMakeRect(1000, 800, 80, 48)),
+			    @"native screen differs from slot");
 			pump(^int {
 			  return surface || mak4_status_receive_pixels(
 				                receiver, 0, &owner, &identity,

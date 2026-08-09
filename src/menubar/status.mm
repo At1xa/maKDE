@@ -411,6 +411,7 @@ void setPanelDrawn(MAK4_STATUS_ENTRY *entry,BOOL drawn){
 void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
     if(NSIsEmptyRect(frame))return;
     entry->panelSlot=frame;
+    if(entry->lifecycle)mak4_status_lifecycle_place(entry->item,frame);
     if([entry->host isKindOfClass:MAK4_STATUS_PANEL.class])((MAK4_STATUS_PANEL *)entry->host).composedFrame=frame;
     if(entry->raster)mak4_status_views_slot(entry->root,drawnSlot(entry));
 }
@@ -1104,6 +1105,7 @@ void host(NSWindow *window){
     NSView *wrapper=button.superview;
     if(panelMode && hostButtons && button && proxy && !owned && mak4_status_views_hooked() && !restrictedOwner() && wrapper.superview &&
        wrapper.subviews.count==1 && wrapper.subviews.firstObject==button){
+        if(mak4_status_lifecycle_retire(item))return;
         hostButton(entry,window,item,button,proxy);
         return;
     }

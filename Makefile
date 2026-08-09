@@ -909,6 +909,7 @@ build/status-created-test: tests/status-created.m build/status-pixels.o
 .PHONY: test-status-created
 test-status-created: build/status-created-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=lifecycle-created ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib"
+	MAK4_PANEL_CHANNEL=lifecycle-subclass ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib" subclass
 test: test-status-created
 
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: $(STATUS_MODELS)

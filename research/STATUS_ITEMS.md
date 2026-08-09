@@ -116,6 +116,23 @@ Only unfinished work is listed, in implementation order.
    actions. Failed restoration must preserve working state for retry; partial
    attachment must roll back. Keep native window IDs distinct from logical
    item identities.
+
+   Covered base buttons, including KVO subclasses of the base item, release
+   their pre-existing native model windows. The sandboxed AppKit fixture checks
+   deallocation, removal of the old WindowServer ID, opaque logical identity,
+   pixels, actions and restoration of the original button in a new native
+   window. Inherited subclass constructors also create no native window;
+   runtime tests cover their pixels, actions and restoration. Subclasses with
+   declared initializers retain native construction until their window reads
+   are replaced. Remaining window readers and uncovered owners still require
+   retirement.
+
+   `_approximatedWindowFrame` reads the host's current slot for lifecycle-owned
+   items rather than deriving a zero-size screen-edge frame from a nil native
+   window. Base and inherited-subclass runtime fixtures verify the accepted
+   layout reaches that getter. Other native-window readers remain uncovered.
+   The native `screen` reader also uses the published slot for these items;
+   unplaced items return nil and other items retain native behavior.
 3. [ ] **Remaining third-party content.** Cover SwiftUI/NSHostingView-dependent
    content with equivalent windowless rendering, input and lifecycle. Preserve
    custom views, target/action, event masks, disabled state, menu tracking,

@@ -44,6 +44,8 @@ static NSButton *buttons[2];
 static NSSet *windows;
 static NSString *directory;
 static Ivar windowfield;
+static __weak NSWindow *retiredwindow;
+static NSInteger retirednumber;
 static int checking;
 static double checktime;
 
@@ -162,6 +164,21 @@ reply(unsigned kind, unsigned flags)
 }
 
 static void
+checkretirement(void)
+{
+	NSArray *list;
+
+	require(!retiredwindow && !object_getIvar(items[0], windowfield) &&
+	    !buttons[0].window, "pre-existing native window destroyed");
+	list = CFBridgingRelease(CGWindowListCopyWindowInfo(
+	    kCGWindowListOptionAll, kCGNullWindowID));
+	for (NSDictionary *entry in list)
+		require([entry[(id)kCGWindowNumber] integerValue] !=
+		    retirednumber,
+		    "old native window absent from WindowServer");
+}
+
+static void
 tick(void)
 {
 	struct instruction instruction;
@@ -180,6 +197,7 @@ tick(void)
 	    NSProcessInfo.processInfo.systemUptime - checktime >= .1)) {
 		unsigned kind = checking;
 
+		checkretirement();
 		if (kind == CHECK_AX)
 			require(NSApp.currentEvent != action.activationEvent,
 			    "accessibility activation restored prior event");
@@ -202,7 +220,14 @@ tick(void)
 		require(!strncmp(runtime("set", directory.UTF8String),
 		    "PASS:", 5),
 		    "runtime configuration after binding");
-		windows = [NSSet setWithArray:NSApp.windows];
+		{
+			NSMutableSet *baseline =
+			    [NSMutableSet setWithArray:NSApp.windows];
+
+			if (retiredwindow)
+				[baseline removeObject:retiredwindow];
+			windows = [baseline copy];
+		}
 		items[1] = [NSStatusBar.systemStatusBar
 		    statusItemWithLength:80];
 		buttons[1] = items[1].button;
@@ -332,24 +357,33 @@ runowner(int argc, char **argv)
 	require(runtime != NULL, "runtime entry");
 	require(!strncmp(runtime("set", directory.UTF8String), "PASS:", 5),
 	    "unbound configuration");
-	action = [TransportAction new];
-	items[0] = [NSStatusBar.systemStatusBar statusItemWithLength:80];
-	buttons[0] = items[0].button;
-	buttons[0].title = @"Fallback";
-	buttons[0].accessibilityLabel = @"Fallback";
-	buttons[0].target = action;
-	buttons[0].action = @selector(press:);
-	windowfield = class_getInstanceVariable(NSStatusItem.class,
-	    "_fWindow");
-	require(windowfield != NULL, "admitted status window field");
-	native = object_getIvar(items[0], windowfield);
-	require(native && buttons[0].window, "unbound native window");
+	@autoreleasepool {
+		action = [TransportAction new];
+		items[0] = [NSStatusBar.systemStatusBar
+		    statusItemWithLength:80];
+		buttons[0] = items[0].button;
+		buttons[0].title = @"Fallback";
+		buttons[0].accessibilityLabel = @"Fallback";
+		buttons[0].target = action;
+		buttons[0].action = @selector(press:);
+		windowfield = class_getInstanceVariable(NSStatusItem.class,
+		    "_fWindow");
+		require(windowfield != NULL, "admitted status window field");
+		native = object_getIvar(items[0], windowfield);
+		require(native && buttons[0].window, "unbound native window");
+		retiredwindow = native;
+		retirednumber = native.windowNumber;
+		native = nil;
+	}
 	flags = fcntl(inputfd, F_GETFL);
 	require(flags >= 0 && !fcntl(inputfd, F_SETFL, flags | O_NONBLOCK),
 	    "owner instruction polling");
 	reply(READY, NATIVE);
 	[NSRunLoop.mainRunLoop addTimer:[NSTimer timerWithTimeInterval:0.005
-	    repeats:YES block:^(NSTimer *timer){(void)timer;tick();}]
+	    repeats:YES block:^(NSTimer *timer){
+		(void)timer;
+		@autoreleasepool { tick(); }
+	}]
 	    forMode:NSRunLoopCommonModes];
 	[NSApp run];
 	return 0;
