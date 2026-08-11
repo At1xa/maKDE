@@ -3,7 +3,7 @@
 
 #include <stddef.h>
 
-#define NMODULEICONS 9
+#define NMODULEICONS 10
 
 /* name (CLI), Control Center's status item autosave name, theme icon */
 typedef struct {

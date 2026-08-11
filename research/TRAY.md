@@ -11,10 +11,10 @@ work; replacing a renderer does not establish retirement of those services.
 
 Control Center modules without state of their own to show (accessibility,
 AirDrop, display, hearing, keyboard brightness, music recognition, screen
-mirroring, Stage Manager, user switcher) take one fixed icon, that of the
-nearest Plasma applet, from src/menubar/module-icons.c. Names without Oxygen
-symbolic artwork use KIconLoader's fallbacks: a shorter name, or the plain icon
-at its 22 px design (assets/build-tray.sh).
+mirroring, Stage Manager, user switcher) take one fixed icon from
+src/menubar/module-icons.c. Each is one of Oxygen's symbolic tray icons
+(applets/22x22), the nearest Plasma applet's where one exists; plain
+application or mimetype icons are not used in the tray.
 
 src/menubar/status.mm hosts owned views directly. Native parent constraints are
 inactive while hosted and restored with the original parent and frame on off.

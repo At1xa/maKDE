@@ -1,5 +1,7 @@
 #include "check.hpp"
 #include "../src/dock/import-page.hpp"
+#include <mach/mach_vm.h>
+#include <sys/mman.h>
 #include <vector>
 
 int main() {

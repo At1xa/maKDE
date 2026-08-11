@@ -1,6 +1,7 @@
 #include "frame.hpp"
 #include "port.hpp"
 #include "menubar-fade.hpp"
+#include "frame-gate.h"
 #include <dispatch/dispatch.h>
 #include <memory>
 #include <atomic>
@@ -120,6 +121,10 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  need(args.size()==2,"usage: COMMAND ASSET_DIR");
  std::string cmd=args[0];if(cmd=="toggle")cmd=assets?"restore":"set";
  // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
+ // The panel replaces the Dock's tiles: the Dock's own frames stop (frame-gate.c).
+ if(cmd=="frames-retire"){const char *error=nullptr;if(dock_frames_retire(&error))throw std::runtime_error(error);out<<"PASS: Dock frame production retired.\n";return;}
+ if(cmd=="frames-restore"){dock_frames_restore();out<<"PASS: Dock frame production restored.\n";return;}
+ if(cmd=="frames-status"){out<<(dock_frames_retired()?"PASS: Dock frame production retired":"ERROR: Dock frame production active")<<", held="<<dock_frames_held()<<", refused="<<dock_frames_refused()<<".\n";return;}
  if(cmd=="fade-on"){if(!menubarFade::install())throw std::runtime_error(menubarFade::installError);out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
  if(cmd=="fade-off"){menubarFade::restore();out<<"PASS: panel fade released.\n";return;}
  if(cmd=="fade-status"){out<<(menubarFade::active()?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<menubarFade::fades<<", clears="<<menubarFade::clears<<", applied="<<menubarFade::applied
@@ -154,4 +159,4 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  else if(cmd=="verify"&&!state.layer)out<<"PASS: Oxygen Dock background armed; the hidden Dock applies it when first shown.\n";
  else if(cmd!="restore")out<<"PASS: Oxygen "<<sideOf(state.orientation)<<" frame "<<state.frame.size.width<<"x"<<state.frame.size.height<<"pt @"<<state.scale<<"x; original material, rim and shadow hidden; geometry hook active.\n";
 }
-void runtime::release(){menubarFade::restore();if(assets)restore();}
+void runtime::release(){dock_frames_restore();menubarFade::restore();if(assets)restore();}

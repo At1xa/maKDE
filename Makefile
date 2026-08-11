@@ -52,9 +52,17 @@ build/dock-tile.dylib: src/dock/tile.cpp src/dock/image.hpp src/dock/port.hpp sr
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp
+build/import-page.o: src/dock/import-page.c src/dock/import-page.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/import-page.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp build/import-page.o build/frame-gate.o
+	@mkdir -p build
+	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o $(CACHE_LIBS) -o $@
 
 build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
@@ -524,8 +532,8 @@ build/native-titles-test: tests/native-titles.mm src/menubar/native-title-owner.
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.hpp
-	$(CXX) $(CXXFLAGS) $< -o $@
+build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.hpp src/dock/import-page.h build/import-page.o
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/import-page.o -o $@
 
 test: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
 
@@ -787,8 +795,8 @@ test: test-status-record
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/native-status-items.hpp src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
-build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/panel/fade-sources.h src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp $(PANEL_TRAY)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore $(PANEL_TRAY) $(TRAY_APPLET_LIBS) -o $@
+build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/panel/fade-sources.h src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp build/import-page.o $(PANEL_TRAY)
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore build/import-page.o $(PANEL_TRAY) $(TRAY_APPLET_LIBS) -o $@
 .PHONY: test-remote-surface
 test-remote-surface: build/remote-surface-test
 	./build/remote-surface-test
