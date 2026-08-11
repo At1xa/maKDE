@@ -153,9 +153,18 @@ their published pixels and input slots. Existing base buttons release native
 view observation and constraints, unregister replicas, and destroy their model
 window. Restoration creates a native window around the same button. Uncovered
 subclasses and custom views retain the conversion path in `status.mm`.
+An existing owned view that explicitly declares `mak4WindowlessTrayView` also
+retires its model window, including when its item has a custom initializer.
+Its self-size constraints and original view frame return on native restoration.
 Allocation failure during restoration retains windowless
 state and supports retry. Remaining lifecycle work is listed in the
 [status-item stages](STATUS_ITEMS.md#stages).
+
+Partial attachment failure removes native view observation, registration and
+temporary windows for every prepared item, then restores manual button sizing
+and the existing windowless roots. The lifecycle module enables ARC exception
+cleanup. The failure fixture throws after the second native attachment and
+checks leak-free rollback, continued length updates and successful retry.
 
 Subclasses that inherit initialization unchanged use the same windowless
 constructor. Classes declaring an initializer and native replicants retain

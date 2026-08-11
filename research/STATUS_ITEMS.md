@@ -127,12 +127,23 @@ Only unfinished work is listed, in implementation order.
    are replaced. Remaining window readers and uncovered owners still require
    retirement.
 
+   Existing owned views declaring `mak4WindowlessTrayView` also release their
+   native model windows. A custom-initializer subclass fixture checks actual
+   deallocation, view identity and self-size constraint restoration; the raster
+   fixture checks pixels, input, menu presentation and retry behavior with an
+   opaque item identity. Non-opted-in custom owners retain their existing path.
+
    `_approximatedWindowFrame` reads the host's current slot for lifecycle-owned
    items rather than deriving a zero-size screen-edge frame from a nil native
    window. Base and inherited-subclass runtime fixtures verify the accepted
    layout reaches that getter. Other native-window readers remain uncovered.
    The native `screen` reader also uses the published slot for these items;
    unplaced items return nil and other items retain native behavior.
+
+   Restoration rollback covers allocation failure and an exception after
+   multiple native attachments. The fixture checks that no temporary window
+   or registration survives, both original buttons return to their windowless
+   roots, length changes still work and native restoration can be retried.
 3. [ ] **Remaining third-party content.** Cover SwiftUI/NSHostingView-dependent
    content with equivalent windowless rendering, input and lifecycle. Preserve
    custom views, target/action, event masks, disabled state, menu tracking,

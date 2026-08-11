@@ -24,6 +24,7 @@
 #include "command.h"
 #include "icons.h"
 #include "theme.h"
+#include "menubar/module-icons.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 
@@ -794,6 +795,9 @@ usage(void)
 	    "    extras [EXTRA...]        status icons: sound wifi bluetooth "
 	    "battery\n"
 	    "                             nowplaying controlcenter keyboard\n"
+	    "                             accessibility airdrop display hearing\n"
+	    "                             keyboardbrightness musicrecognition\n"
+	    "                             screenmirroring stagemanager userswitcher\n"
 	    "  dock                       Oxygen look for Apple's Dock, "
 	    "without the panel\n"
 	    "    background [DIR]         the Dock's background\n"
@@ -1346,13 +1350,8 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 
 		if (!(getenv("MAK4_ICONS_APPLIED") &&
 		      *getenv("MAK4_ICONS_APPLIED"))) {
-			char *icons[] = {"sound",      "wifi",
-			                 "bluetooth",  "battery",
-			                 "nowplaying", "controlcenter",
-			                 "keyboard"};
-
 			silence_stdout();
-			if (menubar_icons("on", LEN(icons), icons))
+			if (menubar_icons("on", 0, NULL))
 				_exit(2);
 		}
 		if (panel_status("apply", pathf("%s/status.log", panel_state),
@@ -1721,6 +1720,15 @@ static const char *menubar_icon_names[] = {
     "sound",      "wifi",          "bluetooth", "battery",
     "nowplaying", "controlcenter", "keyboard",
 };
+#define NICONS (LEN(menubar_icon_names) + NMODULEICONS)
+
+static const char *
+icon_name(size_t i)
+{
+	return i < LEN(menubar_icon_names)
+	           ? menubar_icon_names[i]
+	           : module_icons[i - LEN(menubar_icon_names)].name;
+}
 
 static const char *
 icon_runtime(const char *icon)
@@ -1734,8 +1742,8 @@ icon_known(const char *icon)
 {
 	size_t i;
 
-	for (i = 0; i < LEN(menubar_icon_names); i++)
-		if (!strcmp(icon, menubar_icon_names[i]))
+	for (i = 0; i < NICONS; i++)
+		if (!strcmp(icon, icon_name(i)))
 			return 1;
 	return 0;
 }
@@ -1818,10 +1826,8 @@ menubar_icons(const char *verb, int argc, char **argv)
 		struct vec icons = {0};
 		char *app;
 
-		for (i = 0; i < (argc ? argc : (int)LEN(menubar_icon_names));
-		     i++) {
-			const char *icon =
-			    argc ? argv[i] : menubar_icon_names[i];
+		for (i = 0; i < (argc ? argc : (int)NICONS); i++) {
+			const char *icon = argc ? argv[i] : icon_name(i);
 
 			if (strcmp(icon_runtime(icon), runtimes[j]))
 				continue;
@@ -1890,8 +1896,8 @@ menubar_icons(const char *verb, int argc, char **argv)
 			for (i = 0; i < argc; i++)
 				vpush(&on, argv[i]);
 		} else {
-			for (i = 0; i < (int)LEN(menubar_icon_names); i++)
-				vpush(&on, menubar_icon_names[i]);
+			for (i = 0; i < (int)NICONS; i++)
+				vpush(&on, icon_name(i));
 		}
 	} else if (!strcmp(cmd, "restore")) {
 		struct vec kept = {0};

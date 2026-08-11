@@ -782,13 +782,15 @@ static NSString *drawnApplet(NSDictionary *item){
  titles.hidden=!view.contentFits;
 }
 - (void)layoutRemoteTray:(NSPanel *)window {
- NSMutableSet<NSString *> *wanted=[NSMutableSet new];
  MAK4PanelPreview *view=[self viewIn:window];
  double right=view.trayRight;
  double bottom=0;
  auto target=menuSpaces::target(window);
- if(!_spaceTargets.empty() && target.display==_spaceTargets.front().display && view.contentFits)
- for(NSDictionary *item in [self trayLayout]){
+ NSArray *items=!_spaceTargets.empty() && target.display==_spaceTargets.front().display?[self trayLayout]:@[];
+ NSColor *color=[self fallbackIn:window].foreground;
+ if(!mak4_panel_tray_changed([self compositionIn:window],items,NSMakeRect(right,bottom,NSWidth(view.bounds),NSHeight(view.bounds)),color))return;
+ NSMutableSet<NSString *> *wanted=[NSMutableSet new];
+ for(NSDictionary *item in items){
    pid_t pid=[item[@"pid"] intValue];
    NSString *key=item[@"key"];[wanted addObject:key];
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)mak4_panel_child([self compositionIn:window],key,^NSView *{return [MAK4RemoteSurfaceView new];});
@@ -809,7 +811,7 @@ static NSString *drawnApplet(NSDictionary *item){
    }
    if(applet && _trayPixels[@(pid)][item[@"window"]])[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
-   if(applet){remote.appletColor=[self fallbackIn:window].foreground;[remote drawApplet];}
+   if(applet){remote.appletColor=color;[remote drawApplet];}
  }
  mak4_panel_remove_children([self compositionIn:window],wanted);
 }
@@ -888,11 +890,10 @@ static NSString *drawnApplet(NSDictionary *item){
  NSPanel *window=nil;
  for(NSPanel *candidate in _windows)if(menuSpaces::current(menuSpaces::target(candidate),_spaceTopology)){window=candidate;break;}
  if(!window)return;
- MAK4PanelPreview *view=[self viewIn:window];
  auto target=menuSpaces::target(window);
  int thickness=[self trayThickness];
  double bodyY=0,right=0;
- bool visible=window.visible && view.contentFits;
+ bool visible=window.visible;
  for(pid_t pid:_statusOrder){
   char message[160];snprintf(message,sizeof message,"%d %.2f %.2f %.2f %d %llu %d",pid,right,bodyY,(double)thickness,visible?1:0,(unsigned long long)target.parent,_overview.active()?1:0);
   if(_statusSent[pid]==message)continue;

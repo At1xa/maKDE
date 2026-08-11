@@ -26,7 +26,11 @@ NAMES=(audio-volume-high audio-volume-medium audio-volume-low audio-volume-muted
   network-bluetooth network-bluetooth-activated network-bluetooth-inactive
   battery-missing media-playback-playing media-playback-paused
   input-keyboard
-  arrow-down arrow-up) # ExpanderArrow.qml, TopEdge: "Show hidden icons" and its flip
+  arrow-down arrow-up # ExpanderArrow.qml, TopEdge: "Show hidden icons" and its flip
+  kdeconnect-tray brightness-high audio-headphones preferences-desktop-display user-identity) # src/menubar/module-icons.c
+# Module icons without symbolic artwork, as KIconLoader falls back to them: the
+# plain icon at its 22 px design (scalable/CATEGORY/small/22x22), not recoloured.
+PLAIN=(apps/preferences-desktop-accessibility mimetypes/audio-x-generic apps/preferences-system-windows)
 for level in 000 010 020 030 040 050 060 070 080 090 100; do NAMES+=(battery-$level battery-$level-charging); done
 
 # The panel's text colour, as KSvg substitutes it for the icons' current-color-scheme.
@@ -53,6 +57,14 @@ for name in "${NAMES[@]}"; do
     "$ROOT/build/svg-filter" color "$hex" "$src" | rsvg-convert -w $size -h $size -o "$OUT/$name/$size.png"
   done
 done
+for icon in "${PLAIN[@]}"; do
+  name=${icon#*/} src="${ICONS%/applets/22x22}/scalable/${icon%%/*}/small/22x22/${icon#*/}.svgz"
+  [[ -f $src ]] || { echo "Missing $src" >&2; exit 1; }
+  mkdir -p "$OUT/$name"
+  for size in 22 44; do
+    rsvg-convert -w $size -h $size -o "$OUT/$name/$size.png" "$src"
+  done
+done
 cp "$ROOT/oxygen-icons/COPYING.LIB" "$OUT/COPYING"
 printf "text=%s\nbackground=%s\nhighlight=%s\n" "$text" "$background" "$highlight" >"$OUT/colors" # labels (keyboard layout, battery percentage) use text too
 {
@@ -60,4 +72,4 @@ printf "text=%s\nbackground=%s\nhighlight=%s\n" "$text" "$background" "$highligh
   echo "coloured with the Oxygen Plasma theme from KDE oxygen ($(git -C "$ROOT/oxygen" log -1 --format=%h 2>/dev/null || echo '?')), text $hex."
   echo "LGPL-3.0-or-later; see COPYING. Regenerate with assets/build-tray.sh (or make update-oxygen)."
 } >"$OUT/SOURCE.txt"
-echo "${#NAMES[@]} icons in $OUT (text $hex)"
+echo "$((${#NAMES[@]} + ${#PLAIN[@]})) icons in $OUT (text $hex)"

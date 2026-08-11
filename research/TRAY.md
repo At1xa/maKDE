@@ -9,6 +9,13 @@ are used. The owned view draws theme artwork from native service state observers
 Native status registration and WindowServer menu production are separate ownership
 work; replacing a renderer does not establish retirement of those services.
 
+Control Center modules without state of their own to show (accessibility,
+AirDrop, display, hearing, keyboard brightness, music recognition, screen
+mirroring, Stage Manager, user switcher) take one fixed icon, that of the
+nearest Plasma applet, from src/menubar/module-icons.c. Names without Oxygen
+symbolic artwork use KIconLoader's fallbacks: a shorter name, or the plain icon
+at its 22 px design (assets/build-tray.sh).
+
 src/menubar/status.mm hosts owned views directly. Native parent constraints are
 inactive while hosted and restored with the original parent and frame on off.
 The legacy hosting path for unported custom status views retains their native tree;
@@ -93,6 +100,19 @@ raw spans. Image SHA256 is
 
 ## Panel placement and switching
 
+Tray lifetime is independent of the foreground application's menu and task
+width allocation. Menu overflow does not remove tray children. The composition
+cache skips tray layout when the published items, cell area and theme color
+are unchanged; activation alone does not refresh status owners or redraw cells.
+Task selection updates the changed selection states and Global Menu follows
+the foreground owner. Coverage checks still follow activation for panel reveal
+and appearance.
+
+Module popups use the largest visible contained content child for their body
+margins. Smaller keyboard helper views do not shift the horizontal anchor.
+The shared popup placement calculation centres that body on the clicked cell
+and preserves the shared vertical popup edge.
+
 Each owner's source window draws itself at its panel slot and takes its own
 clicks, as a status window does over Apple's bar; the panel holds only the slot
 geometry it pushes to the owner. The window's convertRectToScreen: answers that
@@ -152,6 +172,19 @@ uses the same module activation bridge. Native action admission and model
 transitions are verified separately from popup visibility and live acceptance.
 
 ## Verification
+
+All tray owners use the shared cell layout. `tray-placement.h` centres both
+panel artwork and owner-rendered content on device pixels; the same placement
+also supplies raster input offsets. Generic custom views keep their natural
+height inside the cell. Flipped layer-backed views are normalized before pixel
+publication. `make test-status-render` checks asymmetric artwork from flipped
+and unflipped drawRect and layer-backed views at 1x and 2x.
+
+Window-dependent custom content, including NSHostingView trees, uses the
+hosted source path so clicks pass through native window dispatch. Its natural
+content height remains centred in the shared cell, and native view ownership
+restores on removal. `make test-status-window-input` checks the window-dependent
+path, centred click coordinates and restoration without an item-specific action.
 
 `make test-status-tracking` checks tracked release coordinates, full owned-cell
 hitboxes and exact constraint restoration without needing the native menu bar.

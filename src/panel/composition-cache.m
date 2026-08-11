@@ -8,6 +8,9 @@
 @interface MAK4CompositionCache : NSObject
 @property(nonatomic, strong) NSMutableDictionary *children;
 @property(nonatomic) CGFloat edge, spacing;
+@property(nonatomic, strong) NSArray *tray;
+@property(nonatomic, strong) NSColor *trayColor;
+@property(nonatomic) NSRect trayArea;
 @end
 @implementation MAK4CompositionCache
 @end
@@ -26,6 +29,23 @@ cache(id parent, int create)
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	}
 	return state;
+}
+
+int
+mak4_panel_tray_changed(NSView *parent, NSArray *items, NSRect area,
+    NSColor *color)
+{
+	MAK4CompositionCache *state = cache(parent, 1);
+
+	if (state.tray && (state.tray == items ||
+	    [state.tray isEqual:items]) &&
+	    NSEqualRects(state.trayArea, area) &&
+	    (state.trayColor == color || [state.trayColor isEqual:color]))
+		return 0;
+	state.tray = items;
+	state.trayArea = area;
+	state.trayColor = color;
+	return 1;
 }
 
 NSView *

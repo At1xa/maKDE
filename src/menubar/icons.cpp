@@ -26,15 +26,19 @@
 #include <unordered_set>
 #include "status-activation.hpp"
 #include "icon-owner.h"
+#include "module-icons.h"
 #include "../panel/tray-battery.h"
 #include "../panel/tray-playing.h"
 #include "../panel/tray-sound.h"
 
 namespace {
-enum Kind { Sound, Wifi, Bluetooth, Battery, NowPlaying, ControlCenter, Keyboard, Clock, KindCount };
+// Module and after: Control Center modules with one fixed icon (module-icons.c).
+enum Kind { Sound, Wifi, Bluetooth, Battery, NowPlaying, ControlCenter, Keyboard, Clock, Module, KindCount = Module + NMODULEICONS };
 // name (CLI), ControlCenter's status item autosave name
-const char *names[KindCount] = {"sound", "wifi", "bluetooth", "battery", "nowplaying", "controlcenter", "keyboard", "clock"};
-const char *autosaves[KindCount] = {"Sound", "WiFi", "Bluetooth", "Battery", "NowPlaying", "BentoBox", nullptr, "Clock"};
+const char *names[Module] = {"sound", "wifi", "bluetooth", "battery", "nowplaying", "controlcenter", "keyboard", "clock"};
+const char *autosaves[Module] = {"Sound", "WiFi", "Bluetooth", "Battery", "NowPlaying", "BentoBox", nullptr, "Clock"};
+const char *kindName(Kind k) { return k < Module ? names[k] : module_icons[k - Module].name; }
+const char *autosave(Kind k) { return k < Module ? autosaves[k] : module_icons[k - Module].autosave; }
 struct Item {
   bool on = false;            // wanted (set) in this process
   bool hovered = false;
@@ -308,7 +312,7 @@ bool pressItem(id self){
 void pressMouse(id self,SEL,id){pressItem(self);}
 bool accessibilityPress(id self,SEL){return pressItem(self);}
 id accessibilityRole(id,SEL){return str("AXButton");}
-id accessibilityLabel(id self,SEL){auto item=itemOf(self);return item?str(names[item-items]):nil;}
+id accessibilityLabel(id self,SEL){auto item=itemOf(self);return item?str(kindName(Kind(item-items))):nil;}
 void updateLayer(id self, SEL) {
   Item *item = itemOf(self);
   id layer = msg(self, "layer");
@@ -385,7 +389,7 @@ id trayApplet(id self,SEL){
   case Wifi: return (id)CFSTR("wifi");
   case Bluetooth: return (id)CFSTR("bluetooth");
   case ControlCenter: return (id)CFSTR("controlcenter");
-  default: return nil;
+  default: return item>=&items[Module]?str(kindName(Kind(item-items))):nil;
   }
 }
 id trayAppletIcon(id self,SEL){
@@ -719,7 +723,7 @@ void track(Kind k, bool start) {
   case NowPlaying: trackPlaying(start); break;
   case ControlCenter: if (start) show(ControlCenter, "arrow-down"); break; // ExpanderArrow.qml, TopEdge
   case Clock: trackClock(start); break;
-  default: break;
+  default: if (start && k >= Module) show(k, module_icons[k - Module].icon); break;
   }
 }
 
@@ -757,7 +761,7 @@ bool attach(Kind k) {
   auto &item = items[k];
   if (attached(k)) return true;
   if (mak4_icon_owner_get(k) || item.overlay) detach(k); // Apple rebuilt the item
-  id nativeItem=mak4_icon_owner_find(autosaves[k]);
+  id nativeItem=mak4_icon_owner_find(autosave(k));
   id host=mak4_icon_owner_host(nativeItem);
   if (!host) return false; // not in the menu bar now; attached when it appears
   if(!nativeItem || (k!=Clock && !activation.ready(nativeItem)))return false;
@@ -787,7 +791,7 @@ bool attach(Kind k) {
 id windowObserver = nil;
 void reattach() {
   for (int k = 0; k < KindCount; k++)
-    if (items[k].on && autosaves[k] && !attached(Kind(k))) try { attach(Kind(k)); } catch (...) {}
+    if (items[k].on && autosave(Kind(k)) && !attached(Kind(k))) try { attach(Kind(k)); } catch (...) {}
 }
 void observeWindows(bool start) {
   mak4_icon_owner_watch(start?reattach:nullptr);
@@ -913,7 +917,7 @@ std::vector<Kind> selected(const std::vector<std::string> &args, size_t from) {
   std::vector<Kind> kinds;
   for (size_t i = from; i < args.size(); i++) {
     int k = 0;
-    while (k < KindCount && args[i] != names[k]) k++;
+    while (k < KindCount && args[i] != kindName(Kind(k))) k++;
     need(k < KindCount, "Unknown status icon: " + args[i]);
     if (serves(Kind(k))) kinds.push_back(Kind(k));
   }
@@ -932,7 +936,7 @@ std::string summary() {
   for (int k = 0; k < KindCount; k++) {
     if (!serves(Kind(k))) continue;
     auto &list = !items[k].on ? off : k == Keyboard || attached(Kind(k)) ? on : waiting;
-    list += std::string(list.empty() ? "" : " ") + names[k];
+    list += std::string(list.empty() ? "" : " ") + kindName(Kind(k));
   }
   std::string s;
   auto add = [&](const char *what, const std::string &list) { if (!list.empty()) s += (s.empty() ? "" : "; ") + std::string(what) + list; };
@@ -983,7 +987,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   } else if (cmd == "list") { // what each icon shows now
     for (int k = 0; k < KindCount; k++) {
       if (!serves(Kind(k))) continue;
-      out << names[k] << "\t";
+      out << kindName(Kind(k)) << "\t";
       if (!items[k].on) out << "Apple's";
       else if (k == Keyboard) out << "label " << keyboardSource;
       else if (!attached(Kind(k))) out << "Oxygen once in the menu bar";
@@ -1010,7 +1014,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     auto kinds = selected(args, 1);
     bool any = false;
     for (auto k : kinds) {
-      if (args.size() > 1) need(items[k].on, std::string(names[k]) + " is Apple's");
+      if (args.size() > 1) need(items[k].on, std::string(kindName(k)) + " is Apple's");
       if (!items[k].on) continue;
       any = true;
       if (k == Keyboard) {
@@ -1018,14 +1022,14 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
         need(method_getImplementation(titleImageMethod) == (IMP)titleImage, "keyboard: the titleImage hook was replaced");
         need(!button || !keyboardImage || msg(button, "image") == keyboardImage, "keyboard: the status item shows another image");
       } else if (mak4_icon_owner_get(k)) {
-        need(attached(k), std::string(names[k]) + ": Apple's icon is back; apply again");
+        need(attached(k), std::string(kindName(k)) + ": Apple's icon is back; apply again");
       }
     }
     need(any, "No Oxygen status icons in this process");
     out << "PASS: status icons: " << summary() << ".";
     // Hover state and tracking, so input delivery can be checked without screenshots.
     for (auto k : kinds) if (items[k].on && items[k].overlay && k != Clock)
-      out << " " << names[k] << "(hover=" << items[k].hovered << ",tracking=" << (items[k].tracking ? 1 : 0)
+      out << " " << kindName(k) << "(hover=" << items[k].hovered << ",tracking=" << (items[k].tracking ? 1 : 0)
           << ",window=" << (msg(items[k].overlay, "window") ? 1 : 0)
           << ",shown=" << (k == ControlCenter || !items[k].label.empty() ? "composite"
                : msg(msg(items[k].overlay, "layer"), "contents") == (id)iconImage(items[k].icon, true, true) ? "active"

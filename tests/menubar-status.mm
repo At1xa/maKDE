@@ -247,23 +247,27 @@ int main(int argc,char **argv){@autoreleasepool{
         NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
         NSSet *before=[NSSet setWithArray:NSApp.windows];
         __block BOOL retryNeeded=NO;
+        KVOSink *sink=nil;
         id retryObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-pixels-retry") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){if([note.object intValue]==getpid())retryNeeded=YES;}];
         @try{
             writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"windowless status set failed");
+            auto ownState=(NSDictionary *(*)(NSStatusItem *))dlsym(library,"mak4_status_lifecycle_state");
+            uint64_t ownedIdentity=[ownState(item)[@"identity"] unsignedLongLongValue];
+            require(ownedIdentity>UINT32_MAX,"owned identity depends on a native model window");
             NSString *layout=[NSString stringWithFormat:@"%d 1000 800 48 1",getpid()];
             call("remote-status-layout",layout.UTF8String);
             // A hidden panel acknowledges the item without a slot; it must still publish.
-            NSString *hidden=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(native.backingScaleFactor)}]);
+            NSString *hidden=remoteSurface::encode(@[@{@"window":@(ownedIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(native.backingScaleFactor)}]);
             call("remote-layout",hidden.UTF8String);
             __block IOSurfaceRef surface=nullptr;__block pid_t owner=0;__block uint64_t identity=0;
             try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
             catch(const std::exception &){fprintf(stderr,"first frame: view=%s frame=%s window=%p\n%s",object_getClassName(view),NSStringFromRect(view.frame).UTF8String,view.window,call("verify",""));throw;}
-            require(surface && owner==getpid() && identity==(uint64_t)native.windowNumber,"owner surface missing or identity changed");
+            require(surface && owner==getpid() && identity==ownedIdentity,"owner surface missing or identity changed");
             require(view.window==nil && view.superview==nil,"converted view still has a window or parent");
             // The converted item leaves WindowServer's system status bar, also when shown again.
             auto registered=[&]{return [[object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
-            require(!registered() && counter(call,"retired")==1,"converted item is still registered with WindowServer");
+            require(!registered() && !object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_fWindow")),"converted item kept its native model window");
             item.visible=NO;settle();item.visible=YES;settle();
             require(!registered(),"showing a converted item registered it again");
             // Owners draw item backgrounds through lockFocus (Control Center on menu-bar visibility changes).
@@ -273,7 +277,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(NSWidth(view.frame)==30 && NSHeight(view.frame)==48,"windowless KDE cell geometry differs");
             require(IOSurfaceGetWidth(surface)==(size_t)ceil(30*native.backingScaleFactor),"surface scale differs from owner");
             CFRelease(surface);surface=nullptr;
-            NSString *slot=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
+            NSString *slot=remoteSurface::encode(@[@{@"window":@(ownedIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             call("remote-layout",slot.UTF8String);
             [view setNeedsDisplay:YES];settle();
             require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==MACH_RCV_TIMED_OUT,"unchanged pixels were republished");
@@ -308,29 +312,32 @@ int main(int argc,char **argv){@autoreleasepool{
             CFRelease(surface);surface=nullptr;
             unsigned idleRenders=counter(call,"pixelRenders");settle();
             require(counter(call,"pixelRenders")==idleRenders,"idle windowless owner keeps rendering");
-            require([[NSSet setWithArray:NSApp.windows] isEqual:before],"conversion created an AppKit source window");
+            require([[NSSet setWithArray:NSApp.windows] isSubsetOfSet:before],"conversion created an AppKit source window");
             require(strstr(call("verify",""),"sourceContexts=0"),"conversion published a source layer context");
             // A forwarded press on an item with a menu presents it from the slot.
             NSMenu *menu=[NSMenu new];[menu addItemWithTitle:@"Fixture" action:nil keyEquivalent:@""];item.menu=menu;
             NSTimer *cancel=[NSTimer timerWithTimeInterval:.2 repeats:NO block:^(NSTimer *){[menu cancelTracking];}];
             [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSRunLoopCommonModes];
             unsigned presented=counter(call,"presents");
-            NSString *press=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
+            NSString *press=[NSString stringWithFormat:@"%llu 1 10 24 0 0",ownedIdentity];
             require(!strncmp(call("remote-input",press.UTF8String),"PASS:",5),"remote-input press failed");
             require(counter(call,"presents")==presented+1,"forwarded press did not present the item's menu");
             item.menu=nil;
             call("restore","");
-            require(view.window==native && view.superview==parent && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
+            require(view.window && view.window!=native && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
+            native=view.window;parent=view.superview;
+            slot=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             require(registered(),"restored item is not registered with WindowServer again");
             // A third-party custom view, declaring nothing, converts with customViews.
             view.ownedTray=NO;view.windowlessTray=NO;view.alternate=NO;view.layer.backgroundColor=nil;
-            KVOSink *sink=[KVOSink new];[view addObserver:sink forKeyPath:@"alternate" options:0 context:nullptr];
+            sink=[KVOSink new];[view addObserver:sink forKeyPath:@"alternate" options:0 context:nullptr];
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"custom status set failed");
             call("remote-status-layout",layout.UTF8String);
             call("remote-layout",slot.UTF8String);
             try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
             catch(const std::exception &){fprintf(stderr,"custom frame: %s",call("verify",""));throw;}
             require(counter(call,"raster")==1 && view.window==nil && view.superview==nil,"third-party custom view did not convert");
+            require(NSHeight(view.bounds)==NSHeight(saved),"generic tray content was stretched instead of centred");
             CFRelease(surface);surface=nullptr;
             // A drawRect: view under KVO repaints into a new frame when its state changes.
             view.alternate=YES;[view setNeedsDisplay:YES];
@@ -339,7 +346,8 @@ int main(int argc,char **argv){@autoreleasepool{
             catch(const std::exception &){fprintf(stderr,"custom repaint: %s",call("verify",""));throw;}
             require(IOSurfaceLock(surface,kIOSurfaceLockReadOnly,nullptr)==kIOReturnSuccess,"custom repaint lock failed");
             const unsigned char *painted=(const unsigned char *)IOSurfaceGetBaseAddress(surface);
-            bool blue=painted[0]==255 && painted[2]==0 && painted[3]==255;
+            size_t centre=(IOSurfaceGetHeight(surface)/2)*IOSurfaceGetBytesPerRow(surface);
+            bool blue=painted[centre]==255 && painted[centre+2]==0 && painted[centre+3]==255;
             IOSurfaceUnlock(surface,kIOSurfaceLockReadOnly,nullptr);CFRelease(surface);surface=nullptr;
             require(blue,"custom drawRect: repaint did not reach the panel");
             failed=counter(call,"pixelFailures");
@@ -376,7 +384,7 @@ int main(int argc,char **argv){@autoreleasepool{
             NSString *customPress=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
             require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
             require(view.clicks==clicked+1,"forwarded press did not reach the custom view");
-            require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==24,"a press in the cell missed where the custom view is drawn");
+            require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==NSMidY(view.bounds),"a press in the cell missed where the custom view is drawn");
             // Its popover shows from the slot through an anchor WindowServer does not know.
             settle();
             NSWindow *bubble=view.popover.contentViewController.view.window;
@@ -385,6 +393,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(bubble.parentWindow && bubble.parentWindow.windowNumber<=0,"popover anchor has a WindowServer window");
             [view.popover close];
             [view removeObserver:sink forKeyPath:@"alternate"];
+            sink=nil;
             [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:native];
             require(!native.visible && view.superview==parent,"raster close did not restore and order out its source");
             [native orderFrontRegardless];settle();
@@ -533,6 +542,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(!strncmp(call("remote-ax",accessibleIdentity.UTF8String),"ERROR:",6),"removed item accepted a stale accessibility request");
             call("restore","");
         }@finally{
+            if(sink)[view removeObserver:sink forKeyPath:@"alternate"];
             [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];
             call("restore","");[NSStatusBar.systemStatusBar removeStatusItem:item];
             mak4_status_pixels_close(receiver);

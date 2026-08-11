@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "tray-art.h"
+#include "tray-placement.h"
 
 #define ARTMAX 96
 
@@ -120,6 +121,7 @@ tray_art_create_cell(double width, double height, double scale,
 	CGContextRef context;
 	CGImageRef image;
 	CTFontRef font;
+	CGRect placement;
 	CFDictionaryRef attributes;
 	CFStringRef string;
 	CFAttributedStringRef text;
@@ -156,7 +158,9 @@ tray_art_create_cell(double width, double height, double scale,
 		CFRelease(font);
 	}
 	total = (icon ? side : 0) + (line ? textwidth + (icon ? gap : 0) : 0);
-	x = round((width - total) / 2);
+	placement = tray_content_rect(CGSizeMake(width, height),
+	    CGSizeMake(total, side), scale);
+	x = placement.origin.x;
 	if (line) {
 		CTLineGetTypographicBounds(line, &ascent, &descent, NULL);
 		CGContextSetTextPosition(context, x,
@@ -168,8 +172,8 @@ tray_art_create_cell(double width, double height, double scale,
 	if (icon) {
 		CGContextSetInterpolationQuality(context,
 		    kCGInterpolationHigh);
-		CGContextDrawImage(context, CGRectMake(x,
-		    round((height - side) / 2), side, side), icon);
+		CGContextDrawImage(context,
+		    CGRectMake(x, placement.origin.y, side, side), icon);
 	}
 	image = CGBitmapContextCreateImage(context);
 	CGContextRelease(context);

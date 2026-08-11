@@ -48,6 +48,15 @@ child_cache(void)
 	CHECK(mak4_panel_child(parent, @"replace", nil) == replacement);
 	mak4_panel_remove_children(parent, [NSSet set]);
 	CHECK(!parent.subviews.count);
+	CHECK(mak4_panel_tray_changed(parent, @[@1], NSZeroRect, nil));
+	CHECK(!mak4_panel_tray_changed(parent, @[@1], NSZeroRect, nil));
+	CHECK(mak4_panel_tray_changed(parent, @[@2], NSZeroRect, nil));
+	CHECK(mak4_panel_tray_changed(parent, @[@2],
+	    NSMakeRect(1, 0, 0, 0), nil));
+	CHECK(mak4_panel_tray_changed(parent, @[@2],
+	    NSMakeRect(1, 0, 0, 0), NSColor.whiteColor));
+	CHECK(!mak4_panel_tray_changed(parent, @[@2],
+	    NSMakeRect(1, 0, 0, 0), NSColor.whiteColor));
 }
 
 static void
