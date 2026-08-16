@@ -15,7 +15,7 @@ inline const char *objectBytes(id item){
 #endif
 }
 // ControlCenter StatusItemView action: 100350be4 -> 10036a970. REA evidence and
-// symbolic context: research/TRAY.md. The source view is NSStatusItem.view;
+// symbolic context: mak4-tray(7). The source view is NSStatusItem.view;
 // the activation routine does not require a SwiftUI renderer.
 struct Bridge {
     uintptr_t base=0;

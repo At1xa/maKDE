@@ -166,13 +166,10 @@ main(int argc, char **argv)
 	put_file(path, "ds_store\n");
 	free(path);
 
-	path = pathf("%s/PANEL_CHECKLIST.md", root_tmp);
-	put_file(path, "# Checklist\n");
+	path = pathf("%s/man/man7/mak4-dock.7", root_tmp);
+	put_file(path, ".TH MAK4-DOCK 7\n");
 	free(path);
-	path = pathf("%s/research/DOCK_COMPATIBILITY.md", root_tmp);
-	put_file(path, "# Dock\n");
-	free(path);
-	path = pathf("%s/man/mak4.1", root_tmp);
+	path = pathf("%s/man/man1/mak4.1", root_tmp);
 	put_file(path, ".TH MAK4 1\n");
 	free(path);
 
@@ -259,11 +256,7 @@ main(int argc, char **argv)
 	path = pathf("%s/opt/mak4/libexec/mak4/mak4", dest_tmp);
 	CHECK(is_file(path));
 	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/PANEL_CHECKLIST.md", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/research/DOCK_COMPATIBILITY.md",
-	             dest_tmp);
+	path = pathf("%s/opt/mak4/share/man/man7/mak4-dock.7", dest_tmp);
 	CHECK(is_file(path));
 	free(path);
 

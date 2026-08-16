@@ -1,0 +1,614 @@
+.Dd $Mdocdate$
+.Dt MAK4-MENU-OWNERSHIP 7
+.Os mak4
+.Sh NAME
+.Nm mak4-menu-ownership
+.Nd current Apple bar dependencies and retirement boundaries
+.Sh DESCRIPTION
+The replacement has its own composed output window per menu Space.
+WindowServer
+composites these ordinary client-owned windows through its general window/Space
+services.
+This is already a WindowServer connection; it is not ownership of
+WindowServer's separate native menu-bar producer.
+.Pp
+Native application title-window retirement is implemented on the admitted AppKit
+build.
+Native WindowServer outputs, status registrations and reveal production
+remain.
+Stopping WindowServer, ControlCenter or every related agent is not a bar
+shutdown plan: those processes also provide unrelated compositor/system services.
+.Pp
+A replacement may keep \f(CRNSMenu\fR/\f(CRNSStatusItem\fR as application-facing compatibility
+APIs and retain system state/action providers.
+Their Apple bar windows,
+registration/publication and recreation lifecycles must be retired or redirected
+to mak4.
+Empty, hidden, offscreen or transparent native windows are not retirement.
+.Sh CURRENT DEPENDENCY MAP
+.TS
+tab(|) expand allbox;
+lb lb lb
+ l l l.
+T{
+Source
+T}|T{
+Connection to Apple / WindowServer
+T}|T{
+Required boundary
+T}
+T{
+\f(CRnative-title-owner.hpp\fR
+T}|T{
+Replaces \f(CRNSMenuBarDisplayWindow._ensureReplicantWindows\fR; calls \f(CR_removeAllReplicants\fR; restores through display/layout methods
+T}|T{
+Keep validated producer retirement and exact rebuild; extend coverage to new owners and configuration changes
+T}
+T{
+\f(CRbar.mm::retireNativeTitles\fR
+T}|T{
+Requires admitted producer retirement; unsupported integrated setup returns an error before changing the active runtime
+T}|T{
+Preserve rejection and exact restoration; no title-view suppression path
+T}
+T{
+\f(CRbar.mm\fR menu model and tracking
+T}|T{
+Reads \f(CRNSMenu\fR/\f(CRNSMenuItem\fR; uses native popup tracking, menu presentation and scoped input hooks
+T}|T{
+Preserve data/actions/shortcuts; identify presentation/publication paths that still require native bar objects
+T}
+T{
+\f(CRpanel-host.mm::MAK4AXMenuView\fR
+T}|T{
+Queries the uninjected app's native AX menu bar and invokes AX actions
+T}|T{
+Establish a model/action adapter independent of native rendered bars for owners not covered by title retirement
+T}
+T{
+\f(CRnative-presentation.hpp\fR
+T}|T{
+Reads menu height, managed Spaces, front-bar visibility and per-Space native reveal; uses AppKit menu/fullscreen presentation objects
+T}|T{
+Keep general Space/display queries; replace bar-specific visibility/reveal inputs before shutdown
+T}
+T{
+\f(CRnative-visibility.hpp\fR
+T}|T{
+Registers SkyLight connection notifications \f(CR0x515\fR/\f(CR0x516\fR emitted by native menu visibility policy
+T}|T{
+Prove or replace notification production without native bar outputs
+T}
+T{
+\f(CRnative-menu-frames.hpp\fR
+T}|T{
+Finds native \f(CRMenubar\fR windows and watches \f(CR0x326\fR/\f(CR0x32b\fR/\f(CR0x32f\fR; host reads their movement/reveal for owners without a menu runtime
+T}|T{
+Remove this dependency through an output-independent reveal contract
+T}
+T{
+\f(CRnative-overview.hpp\fR
+T}|T{
+Observes Dock's native AX overview notifications
+T}|T{
+May retain overview service, but verify behavior without Apple's bar producer
+T}
+T{
+\f(CRdock/menubar-fade.hpp\fR
+T}|T{
+Wraps Dock imports \f(CRSLSTransactionSetMenuBarSystemOverrideAlpha\fR and \f(CRSLSTransactionClearMenuBarSystemOverrideAlphas\fR; applies window alpha to exact mak4 output IDs in the same transaction
+T}|T{
+Independent of native outputs: the Dock's transaction fades the panel with every output retired (\f(CRmake test-panel-fade\fR); this fade is not native bar retirement
+T}
+T{
+\f(CRspace-windows.hpp\fR
+T}|T{
+Uses \f(CRSLSAddWindowsToSpaces\fR/\f(CRSLSRemoveWindowsFromSpaces\fR; maps desktops/fullscreen walls from managed Space dictionaries
+T}|T{
+General WindowServer integration to retain; it does not retire native menu packages
+T}
+T{
+\f(CRpanel-host.mm\fR
+T}|T{
+Records each Space's front app using Workspace/AX/window data; owns composition, geometry, input and popup anchors
+T}|T{
+Continue with native bar outputs absent; validate unvisited/new Spaces and app/owner restarts
+T}
+T{
+\f(CRserver-height.hpp\fR
+T}|T{
+Writes the admitted server display menu-height field, rebuilds display configuration and posts safe-aperture notification 127
+T}|T{
+Preserve independent native metric publication and restoration after producer shutdown
+T}
+T{
+\f(CRserver-outputs.hpp\fR
+T}|T{
+Gates \f(CRrebuild_one_menu_bar\fR's output decision into its null-output branch through a remapped SkyLight code page, marks every menu Space for recreation and rebuilds them; requests \f(CRoutputs-retire\fR, \f(CRoutputs-restore\fR, \f(CRoutputs-status\fR; installs \f(CRserver-companions.hpp\fR with the gate
+T}|T{
+Verified live and run by \f(CRpanel on\fR/\f(CRoff\fR; status windows and the overview fade still need an output-independent contract
+T}
+T{
+\f(CRserver-companions.hpp\fR
+T}|T{
+Patches \f(CRreposition_one_menu_bar\fR's null-output block to place fullscreen companions with Apple's walk and the published height
+T}|T{
+Verified live: with outputs retired, real pointer-at-top reveals the title bar to y=48 and back; placement tracks the native animation (\f(CRoutputs-trace\fR)
+T}
+T{
+\f(CRwork-area.hpp\fR
+T}|T{
+Hooks \f(CRNSScreen.visibleFrame\fR in injected apps to reserve thickness
+T}|T{
+Determine whether native metric publication makes this redundant; verify uninjected and fullscreen apps before removal
+T}
+T{
+\f(CRstatus.mm\fR
+T}|T{
+Adopts native item views/roots; leaves native placeholders/windows; uses original status windows for native event delivery and ordering; retains \f(CRNSStatusItem\fR registrations
+T}|T{
+Replace the original-window/action dependency, registration, persistence/order and wake/recreation lifecycle before teardown
+T}
+T{
+\f(CRicons.cpp\fR
+T}|T{
+Installs owned \f(CRNSStatusItem.view\fR artwork; reads native state/controllers and invokes native module actions
+T}|T{
+Keep required state/action service adapters without requiring native registered bar slots; cover clock lifecycle as well as visible artwork
+T}
+T{
+\f(CRstatus.mm\fR popup/module bridge
+T}|T{
+Uses native menu/module windows and event loops; composed frame comes with input or from host endpoint message 5
+T}|T{
+Preserve menu/popover placement and interaction when original status windows/registrations are gone
+T}
+T{
+\f(CRmenubar/runtime.cpp\fR and optional menu-bar commands
+T}|T{
+Can alter native backdrop/title opacity or replace native layer contents
+T}|T{
+Not a retirement mechanism. The runtime refuses \f(CRset\fR, \f(CRset-over\fR, \f(CRrefresh\fR and \f(CRtitles-hide\fR/\f(CRtitles-show\fR while outputs are retired, and \f(CRoutputs-retire\fR while styling is applied; \f(CRmak4\fR refuses \f(CRmenu-bar background on\fR while the panel runs and \f(CRpanel on\fR while that styling is on
+T}
+.TE
+.Sh OBSERVED OWNERSHIP
+The current installed census finds seven native WindowServer \f(CRMenubar\fR windows and
+nine original system slots: eight belonging to ControlCenter and one to
+TextInputMenuAgent.
+The display metric reports the configured 48 pt thickness.
+All six loaded app-menu runtimes report \f(CRnativeTitlesRetired=1\fR,
+\f(CRnativeTitleWindows=0\fR.
+.Pp
+ControlCenter reports seven hosted entries, including one inert clock entry;
+TextInputMenuAgent reports one.
+SystemUIServer is running but has no responding
+status runtime in the live query.
+Spotlight and AirPlayUIAgent are running;
+that alone does not establish whether either has a separate active bar producer.
+.Pp
+These observations do not prove coverage of all apps, extras or future items.
+The current window census uses selected owner/name/level classifications.
+Use
+producer-level registration and teardown evidence for retirement acceptance.
+.Sh VERIFIED NATIVE CONTRACTS
+Admitted SkyLight UUID: \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
+Admitted AppKit UUID: \f(CR61f710be91323cc2883d066365fba1ad\fR.
+Addresses identify the analysed images, not portable callable ABIs.
+Existing REA
+exports and runtime admission checks support this map; live shutdown is not yet verified.
+.TS
+tab(|) expand allbox;
+lb lb
+ l l.
+T{
+Native interface
+T}|T{
+Established contract / remaining limit
+T}
+T{
+\f(CRNSMenuBarDisplayWindow._ensureReplicantWindows\fR, \f(CR0x184b6b204\fR
+T}|T{
+Lazy title-source producer; current hook gates it and retires replicants
+T}
+T{
+\f(CRSLSTransactionSetMenuBars\fR, encoder \f(CR0x185f64c90\fR, decoder \f(CR0x185d5727c\fR
+T}|T{
+Publishes per-bar/global settings and source window IDs; source publication is distinct from the server's final output
+T}
+T{
+\f(CRrebuild_one_menu_bar\fR, \f(CR0x185cf6a30\fR
+T}|T{
+Creates native \f(CRMenubar\fR output through \f(CRWSWindowCreate\fR; server-owned menu Space stores its output at \f(CR+0x60\fR. The only other \f(CR0x1814\fR creator, \f(CR0x185c7b498\fR, is the privacy indicator
+T}
+T{
+Output decision, \f(CR0x185cf6b60..0x185cf6b78\fR
+T}|T{
+Reached when bar bounds change or Space \f(CR+0xb2\fR is set. Reads byte \f(CR+0x150\fR of the session object at \f(CR+0x20 → +0x90\fR, which only \f(CRsession_will_destroy\fR (\f(CR0x185dd905c\fR) writes. When set: stores a null output, releases the previous one, invalidates menu capture, clears \f(CR+0xb2\fR, then still runs reveal and status visibility; later output uses in the function are null-checked. \f(CRserver-outputs.hpp\fR takes this branch by replacing the byte load at \f(CR0x185cf6b6c\fR, without touching the session
+T}
+T{
+Space \f(CR+0xb2\fR
+T}|T{
+Recreate flag; Apple sets it when a Space's appearance changes (\f(CR0x185c5c424\fR)
+T}
+T{
+Rebuild reveal, \f(CR0x185cf76a8..\fR
+T}|T{
+\f(CReffective_reveal\fR gives the target (Space \f(CR+0x88\fR); the current value (\f(CR+0x80\fR) animates through \f(CRmanaged_menu_space_synchronized_set_menu_bar_reveal\fR (\f(CR0x185e07918\fR). Begin/end post \f(CR0x524\fR/\f(CR0x525\fR. Fullscreen tiled Spaces post a coordinated notification to tile connections; other Spaces rebuild on each step
+T}
+T{
+\f(CRrebuild_menu_bars_passing_test\fR, \f(CR0x185cf6614\fR
+T}|T{
+\f(CR(type, BOOL(\(ha)(space))\fR: walks \f(CRPKGForEachManagedMenuSpace\fR (\f(CR0x185df9bf4\fR), skips collapsing Spaces (\f(CR+0x2b\fR), rebuilds and flushes. \f(CRCGXSetProcessListWantsToHideMenuBar\fR (\f(CR0x185cff7ec\fR) calls it with type 0 and a block returning 1
+T}
+T{
+\f(CRmanaged_menu_space_clear_menu_data\fR, \f(CR0x185e03e80\fR
+T}|T{
+Releases the output and destroys the context at Space \f(CR+0xc8\fR, but also resets reveal state, other windows and animation; it is not an established selective teardown
+T}
+T{
+\f(CRPKGMenuBarContext::\(tiPKGMenuBarContext\fR, \f(CR0x185cfdd70\fR
+T}|T{
+Releases fourteen object fields and leaves allocation disposal to its caller; selective teardown and restoration in WindowServer remain unverified
+T}
+T{
+Rebuild reveal setup, \f(CR0x185cf76a8\fR
+T}|T{
+The rebuild starts synchronized reveal updates and animation callbacks after the \f(CR+0xb3\fR return; suppressing the whole function also suppresses this setup
+T}
+T{
+\f(CRmanaged_space_add_window\fR, \f(CR0x185dfc588\fR
+T}|T{
+Internal server-object contract; cannot be called with a client's numeric Space ID
+T}
+T{
+\f(CRreposition_one_menu_bar\fR, \f(CR0x185cf94cc\fR
+T}|T{
+Returns when Space \f(CR+0x60\fR is null; replacement ports its movement arithmetic, not ownership
+T}
+T{
+\f(CRupdate_menu_bar_alpha_on_space\fR, \f(CR0x185cfa954\fR
+T}|T{
+Returns when Space \f(CR+0x60\fR is null, before walking status items; status alpha updates therefore also stop on this path
+T}
+T{
+Rebuild flush, \f(CR0x185cf921c\fR / \f(CR0x185ddd6e0\fR
+T}|T{
+Flush-region calculation asks for the output's canonical resolution; a null output logs and returns zero. The batch flush skips null window entries. Other consumers and complete rebuild behavior still need proof
+T}
+T{
+\f(CRPKGManagedSpaceSetFrontConnection\fR, \f(CR0x185e02334\fR
+T}|T{
+Can set Space \f(CR+0xb3\fR when front-connection handling defers a rebuild; explicit rebuild and divest paths clear it and request a rebuild. This byte is not a durable retirement gate
+T}
+T{
+Coordinated fullscreen reveal, \f(CR0x185e07918\fR
+T}|T{
+Builds its notification recipient list from fullscreen tile-entry connections (\f(CR0x185e0827c\fR) and posts to that list (\f(CR0x185d1a2c8\fR). A non-tile panel host cannot assume it receives these events; live delivery remains to be verified
+T}
+T{
+\f(CRupdate_menu_status_on_space\fR, \f(CR0x185cf9b94\fR
+T}|T{
+Emits visibility notifications \f(CR0x515\fR/\f(CR0x516\fR; both known calls are inside \f(CRrebuild_one_menu_bar\fR, after its \f(CR+0xb3\fR return. Suppressing rebuild through that guard also skips these calls
+T}
+T{
+\f(CRPKGSystemStatusBarUpdateSpaceAssignmentAndPositioning\fR, \f(CR0x185e9ce40\fR
+T}|T{
+Native status placement, cleanup and clone lifecycle remain active
+T}
+T{
+Transactional system-status registration, \f(CR0x185ca983c\fR / \f(CR0x185e9d894\fR
+T}|T{
+Registers native status windows and schedules rebuild; general client-window creation is not equivalent registration
+T}
+T{
+\f(CRNSStatusItem._uninstall\fR, \f(CR0x1845712f8\fR
+T}|T{
+Invalidates navigation, can clear autosaved state, closes the original window and removes replicants; not safe to invoke blindly as a detach operation
+T}
+T{
+\f(CRNSStatusItem._wakeStatusItem\fR, \f(CR0x184570110\fR
+T}|T{
+Native registration/window recreation path requiring a replacement policy
+T}
+T{
+\f(CRWSDisplayGetMenubarHeight\fR, \f(CR0x185e97a7c\fR
+T}|T{
+Reads server \f(CRDisplay+0xd8\fR
+T}
+T{
+\f(CRSLSGetDisplayMenubarHeight\fR, \f(CR0x185eac5bc\fR
+T}|T{
+Reads the published shared display metric
+T}
+T{
+\f(CR_CGXSpaceResetMenuBar\fR, \f(CR0x185f75714\fR
+T}|T{
+Updates native menu packages; does not establish retirement
+T}
+.TE
+.Pp
+A producer gate alone does not retire existing outputs.
+Destroying existing
+outputs alone does not prevent recreation.
+Recover both contracts, including
+consumers that assume a native output exists, before choosing a shutdown hook.
+Do not infer safe teardown or null-output handling from decompiler names.
+.Pp
+\f(CRmake probe-menu-null\fR checks the admitted SkyLight UUID and instruction bytes,
+then executes the two null-output branches, null resolution and flush, and the
+\f(CR+0xb3\fR rebuild guard with own-process fixtures.
+A guarded rebuild leaves the
+existing output pointer unchanged, so the guard alone does not tear it down.
+The probe does not exercise other consumers, active server state, teardown,
+recreation or restoration.
+The alpha result does not establish that registered
+status items continue to fade without an output.
+.Pp
+\f(CRmake probe-menu-creation\fR checks the admitted \f(CRWSWindowCreate\fR call site and
+remaps a modified copy of its SkyLight code page in its own process, preserving
+all other page bytes.
+It does not execute the changed instruction or establish
+that the technique works or is safe in WindowServer.
+A creation gate must also
+retire the existing menu context and preserve reveal and restoration.
+.Pp
+\f(CRmake probe-menu-context\fR checks the SkyLight UUID and SHA-256 of the destructor
+at \f(CR0x185cfdd70..0x185cfde04\fR and clear routine at
+\f(CR0x185e03e80..0x185e04028\fR.
+With synthetic objects it confirms that the
+destructor releases fourteen fields, and that clearing menu data removes the
+output/context pointers and resets reveal to one.
+It does not exercise a server
+context or the release of an actual server window.
+.Pp
+\f(CRmake probe-menu-gate\fR runs \f(CRserverOutputs::write\fR in its own process: it checks
+the decision bytes and routine prefixes, remaps the gate page with the changed
+word, executes \f(CRrebuild_one_menu_bar\fR's guarded return from that page, restores
+it and compares the whole page with the original.
+It does not rebuild Spaces,
+which needs WindowServer's session.
+.Pp
+\f(CRscripts/windowserver \(dqoutputs-retire R G B\(dq\fR (the panel background,
+0-255 sRGB) applies the gate in WindowServer and rebuilds every menu Space; it restores production and reports an error if any output remains.
+\f(CRoutputs-restore\fR removes the gate and rebuilds; \f(CRoutputs-status\fR reports the
+gate, the number of outputs and, while placement is installed, its stub entries,
+placements and moved companion windows; \f(CRoutputs-trace\fR adds the per-placement
+detail.
+A WindowServer restart starts without the gate.
+.Pp
+Live result with the installed panel: WindowServer keeps running, no \f(CRMenubar\fR
+window is recreated across desktop, fullscreen and Mission Control changes, and
+the published 48 pt height, window placement, global menu and tasks continue.
+Two consumers interact with the output:
+.Pp
+.Bl -bullet -compact
+.It
+\f(CRreposition_one_menu_bar\fR (\f(CR0x185cf94cc\fR) returns at its null-output check,
+before computing travel and before \f(CRPKGManagedMenuSpaceWalkMenuBarCompanionWindows\fR
+places companions.
+Without placement, fullscreen title bars stay at the top
+edge, as if the bar had no height.
+\f(CRoutputs-retire\fR installs WindowServer-side
+placement for this path (
+.Sx FULLSCREEN COMPANION PLACEMENT ).
+Verified live
+with a physical mouse: with outputs retired, the native reveal fires on
+pointer-at-top and mak4's placement tracks it frame by frame, the title-bar
+companion animating from \f(CRy=-44\fR (hidden) down to \f(CRy=48\fR (under the 48 pt panel)
+and back.
+\f(CRoutputs-trace\fR shows \f(CRreveal\fR/\f(CRcur\fR ramping 0→1→0 with \f(CRtgt=1\fR,
+\f(CRf134=1\fR.
+.It
+System-status placement clips every original status window to 0×0 at the
+display's right edge; owners also create zero-size windows.
+Hosted items keep
+their actions.
+Restoring returns the windows to their slots; one zero-size,
+Space-less ControlCenter window may remain.
+.It
+\f(CR_XIsMenuBarVisibleOnSpace\fR (\f(CR0x185fdc740\fR) answers \(dqnot visible\(dq for a Space
+without an output.
+AppKit's \f(CR+[NSMenu _requestMenuBarVisibility:alreadyInState:
+completionBlock:]\fR then waits for a reveal that never completes, and Control
+Center presents modules only from that block, so no popup opened.
+\f(CRoutputs-retire\fR installs WindowServer's answer from the reveal
+(
+.Sx MENU BAR VISIBILITY ).
+.El
+.Pp
+The reveal trigger survives retirement.
+WindowServer's menu-bar cursor tracking
+is driven by HID input, not the output: \f(CRtrack-status\fR shows the tracking rect
+armed to the full display \f(CR{0,0,1440,900}\fR with and without outputs, and the
+rebuild reveal gate (\f(CRmanagedDisplay +0x190\fR/\f(CR+0x198\fR/\f(CR+0x1a8\fR) clear in both, so
+the gated rebuild reaches \f(CReffective_reveal\fR (\f(CR0x185cf9330\fR) and a real
+pointer-at-top sets the front connection's reveal target normally.
+Earlier
+\f(CRoutputs-trace\fR runs that showed \f(CRreveal\fR/\f(CRcur\fR stuck at 0 used synthetic
+\f(CRCGEvent\fR/\f(CRCGWarp\fR motion, which does not drive that HID tracking; the user's
+first 0 px report predated the per-image state fix.
+\f(CRnative-menu-frames.hpp\fR
+still receives no movement, but the panel host's own reveal is driven by
+\f(CR0x515\fR/\f(CR0x516\fR, which are posted once a real reveal begins.
+The gate is installed by \f(CRpanel on\fR and removed by \f(CRpanel off\fR; fullscreen
+companion placement, reveal and the visibility answer are verified live; every
+Control Center item opens its module with outputs retired.
+The original status
+windows still exist, clipped to 0×0, so the status lifecycle still needs an
+output-independent contract.
+.Sh MENU BAR VISIBILITY
+\f(CR+[NSMenuBarPresentationInstance _isFrontMenuBarVisible]\fR asks
+\f(CRCGSIsMenuBarVisibleOnSpace\fR (MIG \f(CR0x7334\fR) for the active Space.
+The server
+handler \f(CR_XIsMenuBarVisibleOnSpace\fR (\f(CR0x185fdc740\fR) loads the Space's output at
+\f(CR0x185fdc7a4\fR and branches to the reply store \f(CR0x185fdc824\fR with 0 when it is null.
+With an output it answers the output window's flag (\f(CR+0x87c\fR bit 9) and, for a
+stationary bar, \f(CRmin(reveal Space+0x80, session +0x20 → +0xe0 → +0x290 → +0xe0) > 0\fR.
+.Pp
+\f(CRserver-visibility.hpp\fR replaces the four words at \f(CR0x185fdc7a4\fR with a branch to a
+stub.
+A Space with an output runs Apple's words and resumes at \f(CR0x185fdc7b4\fR; one
+without answers from the reveal (stationary: the same minimum; otherwise the reveal
+alone), the flag being the replacement panel's.
+\f(CRoutputs-retire\fR installs it after
+companion placement and before the gate; \f(CRoutputs-restore\fR removes it once outputs
+are back.
+\f(CRoutputs-status\fR counts output-less answers.
+Measured with outputs
+retired: \f(CR_isFrontMenuBarVisible\fR 0 and \f(CRalreadyInState\fR 0 before, 1 and 1 after,
+as with Apple's outputs.
+.Sh FULLSCREEN COMPANION PLACEMENT
+Fullscreen title bars and toolbars are menu-bar companion windows.
+WindowServer
+places them in \f(CRreposition_one_menu_bar\fR (\f(CR0x185cf94cc\fR), reached from every
+menu-bar rebuild, including \f(CRmanaged_tiled_space_move_menu_bar\fR (\f(CR0x185e084f4\fR)
+after a coordinated fullscreen reveal step.
+With outputs retired the function
+returns at its null-output check, so companions are never moved.
+.Pp
+\f(CRserver-companions.hpp\fR places companions inside WindowServer while outputs are
+retired; this is the only supported method:
+.Pp
+.Bl -bullet -compact
+.It
+Both null checks (\f(CR0x185cf9510\fR Space, \f(CR0x185cf951c\fR output) branch to the
+block at \f(CR0x185cf95bc\fR, which loads the rect behind GOT \f(CR0x1ed552a70\fR
+(\f(CRCGRectZero\fR) into \f(CRd8/d14/d9/d10\fR and jumps to the epilogue \f(CR0x185cf9b10\fR.
+The block becomes \f(CRldr x16,#8; br x16; .quad stub\fR.
+The stub receives the
+untouched \f(CRx0\fR (Space) and \f(CRd0\fR (reveal), places companions for a non-null
+Space, loads the same rect and continues at the epilogue.
+The return value
+and travel output (\f(CRx2\fR, never written) stay as the native null path leaves
+them; Spaces with an output never reach the block.
+.It
+Inputs are the native ones: \f(CRcalculate_menu_bar_max_companion_height\fR
+(\f(CR0x185cfc0c4\fR), \f(CRmenu_bar_bounds_for_space\fR (\f(CR0x185cf8e94\fR, from the published
+\f(CRDisplay+0xd8\fR height), \f(CRPKGManagedMenuSpaceGetMaximumCompanionWindowOffset\fR
+(\f(CR0x185e08af4\fR), \f(CRPKGManagedMenuSpaceUsesStationaryMenuBar\fR (\f(CR0x185e08854\fR) and
+the reveal passed to the function.
+Travel is \f(CRmenuReveal::travel\fR, which
+\f(CRmake test-native-reveal\fR matches bit for bit with \f(CR0x185cf9564..0x185cf95b4\fR.
+.It
+Placement is Apple's: \f(CRPKGManagedMenuSpaceWalkMenuBarCompanionWindows\fR
+(\f(CR0x185e081d0\fR) with the companion block \f(CR0x185cfc1a8\fR, whose captures are mode
+(\f(CR+0x20\fR, session \f(CR+0x20 → +0xe0 → +0x290 → +0x10\fR), bar bounds
+(\f(CR+0x28..+0x40\fR), travel (\f(CR+0x48\fR) and Space (\f(CR+0x50\fR).
+None of these read the
+output.
+The invoke takes \f(CR(block, PKGSpace, CGXWindow)\fR and reads only those
+captures, so a compiler block calls it with a literal holding them.
+The walk
+acts only on tiled (fullscreen) Spaces.
+.It
+The maximum companion offset is client-supplied.
+On the admitted SkyLight build,
+the getter's block (\f(CR0x185e08bdc..0x185e08bf8\fR) takes the maximum float at each
+tile entry's \f(CR+0x58\fR, starting from zero.
+\f(CRPKGTileSpaceSetMenuBarCompanionWindow\fR
+stores the companion at \f(CR+0x48\fR and its supplied offset at \f(CR+0x58\fR
+(\f(CR0x185e10be0..0x185e10be4\fR), then rebuilds the Space's menu bar.
+A zero limit
+does not establish that output creation omitted initialization.
+.It
+\f(CRoutputs-retire\fR installs it before the gate; \f(CRoutputs-restore\fR removes it
+after outputs are rebuilt, and a failed retire removes it with the gate.
+Installation admits the SkyLight UUID, the null checks, null block, epilogue,
+mode load, capture stores and each routine's first instructions.
+A
+replacement runtime re-points the stub to its own image.
+.It
+\f(CRoutputs-trace\fR reports, since install, each placement's Space, type, reveal,
+bar rect, companion height, offset, stationary flag, mode and travel, and each
+moved companion window's frame before and after, bounded at 200 lines.
+.El
+.Pp
+\f(CRmake probe-menu-companions\fR patches the null block in its own process, calls
+\f(CRreposition_one_menu_bar\fR with an output-less Space and a recorder in place of
+placement, and checks that the Space and reveal reach it, the null-Space path
+skips it, the native rect returns and travel is not written.
+Removal restores the
+page byte for byte.
+Placement on real tiled Spaces needs WindowServer and is not
+exercised by the probe.
+.Pp
+Not used: placement by app runtimes (AppKit) or by the panel host (accessibility
+or client window moves), keeping or hiding a native output, and session state.
+Those would miss apps without a runtime, add a cross-process move per reveal frame
+and lag the native frame; the WindowServer path costs one placement walk inside
+a rebuild that already runs.
+.Sh STATUS LIFECYCLE PROBE
+\f(CRmake probe-status-lifecycle\fR creates and removes an item in its own prohibited-
+activation process.
+It admits AppKit UUID, selector encoding and SHA-256 of the
+first 16 instruction bytes for \f(CR_uninstall\fR and \f(CR_wakeStatusItem\fR.
+Results are
+written to ignored \f(CRbuild/probe/status-lifecycle/result.json\fR.
+.Pp
+On the admitted build, \f(CR_uninstall\fR clears \f(CR_cgsItem\fR; the retained button and
+its action remain usable without restoring registration.
+The button getter and
+public visibility toggle do not restore registration in this fixture.
+\f(CR_wakeStatusItem\fR does restore it.
+The original native window remains in the
+WindowServer census after \f(CR_uninstall\fR, although no longer visible.
+Thus that
+call alone does not retire native production or the original window.
+The probe
+uses no autosave name and does not establish saved-order/settings preservation.
+A generic compatibility lifecycle and native-window teardown still need proof.
+In an own-process fixture, closing the retained window again leaves its window ID
+listed and wake reuses that ID.
+Clearing \f(CR_fWindow\fR before wake causes AppKit's
+status registration to trap, so that field cannot simply be cleared as teardown.
+\f(CRmake probe-status-window\fR removes the own-process window from AppKit's window
+list, requests its release, constructs a new \f(CRNSStatusBarWindow\fR, attaches the
+retained button and wakes registration with a new window ID.
+The button action
+still fires, but the original window remains listed.
+This does not establish
+saved settings, custom-view behavior or a complete restoration contract.
+.Sh IMPLEMENTATION GATES
+.Bl -enum -compact
+.It
+Prove output-independent reveal/fade, display metrics and Space lifecycle
+with the smallest admitted-build probe.
+Keep normal WindowServer services.
+.It
+Implement an item compatibility lifecycle that preserves APIs, actions,
+settings/order, custom views, accessibility and owner restarts without native
+status registration/windows/clones.
+.It
+Implement validated native producer gates and teardown/restoration for app
+publication, native status production and WindowServer menu outputs.
+.It
+Test creation pressure: new app, item, Space, fullscreen wall, display/scale,
+appearance and front-app changes must not recreate native bar production.
+.It
+Verify exact restoration and recovery, including persistent item settings,
+off/on, partial failure, host/owner restart and native metric restoration.
+.El
+.Sh VALIDATION
+\f(CRbuild/menu-retirement-audit PANEL_HEIGHT\fR inventories native outputs/selected
+system slots and compares published height.
+It deliberately never certifies
+retirement from an empty census.
+Controller \f(CRstatus\fR queries report only the
+owners that respond; do not use \f(CRinspect\fR as a read-only substitute when it may
+load a runtime.
+Save raw probe artifacts under ignored \f(CRbuild/probe\fR.
+.Pp
+Before changing live state, check the running panel.
+Never call CG/SLS client
+display APIs inside WindowServer or use session teardown to retire the bar.
+.Sh SEE ALSO
+Panel checklist
+.Pq Pa ../PANEL_CHECKLIST.md ,
+implementation map
+.Pq Xr mak4-implementation 7 ,
+native Space contracts
+.Pq Xr mak4-spaces 7 ,
+native analysis
+.Pq Xr mak4-research 7 ,
+tray contract
+.Pq Xr mak4-tray 7 .

@@ -1,0 +1,318 @@
+// The WindowServer Kawase hook (src/menubar/server-kawase.mm) in this process: a CARenderer
+// draws coloured bands under a CABackdropLayer while the hook is off, passive and active,
+// and the backdrop is compared with QuartzCore's own output and with KWin 6.8's blur
+// (kawase.hpp) of the pixels under it, at 1x and 2x. A content blur must stay QuartzCore's.
+// No window, no WindowServer.
+#import <Metal/Metal.h>
+#import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
+#include <sstream>
+#include "kawase.hpp"
+#include "../src/menubar/server-kawase.hpp"
+#include "../src/menubar/server-outputs.hpp"
+
+static const int W = 512, H = 192, BX = 64, BY = 48, BW = 384, BH = 96; // backdrop, device px
+static id<MTLDevice> device;
+static id<MTLCommandQueue> queue;
+
+// Bands that vary across and along, BGRA, opaque.
+static std::vector<uint8_t> pattern()
+{
+	std::vector<uint8_t> img(W * H * 4);
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			uint8_t *p = &img[(y * W + x) * 4];
+			int i = x / 23, j = y / 17;
+			p[2] = (i * 53 + j * 31) % 97 * 255 / 96;
+			p[1] = (i * 29 + j * 17) % 89 * 255 / 88;
+			p[0] = (i * 71 + j * 7) % 83 * 255 / 82;
+			p[3] = 255;
+		}
+	return img;
+}
+
+static id filter(NSString *type) { return ((id(*)(Class, SEL, NSString *))objc_msgSend)(NSClassFromString(@"CAFilter"), sel_registerName("filterWithType:"), type); }
+
+struct Scene {
+	int scale = 2;
+	bool backdrop = true, appleMatrix = false, contentBlur = false;
+	double captureScale = 1;
+	CGColorSpaceRef target = nullptr;
+	int frames = 3;
+	bool partial = false, mover = false; // see the mover below
+	double radius = 30; // Apple's inputRadius, which also dilates the damage QuartzCore recaptures
+	double stretch = 1;
+};
+
+// The pattern at the given scale under a backdrop with a gaussianBlur (and optionally an
+// Apple-style colour matrix after it). With a target space, the output is converted back
+// to sRGB as a screen capture is, and the target's own values are kept in targetValues.
+static std::vector<float> targetValues; // RGBA
+static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene &s)
+{
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:s.target ? MTLPixelFormatRGBA16Float : MTLPixelFormatBGRA8Unorm width:W height:H mipmapped:NO];
+	d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+	d.storageMode = MTLStorageModeShared;
+	id<MTLTexture> t = [device newTextureWithDescriptor:d];
+	NSMutableDictionary *options = [NSMutableDictionary dictionaryWithObject:queue forKey:kCARendererMetalCommandQueue];
+	if (s.target)
+		options[kCARendererColorSpace] = (__bridge id)s.target;
+	CARenderer *r = [CARenderer rendererWithMTLTexture:t options:options];
+	CALayer *root = [CALayer layer], *box = [CALayer layer], *content = [CALayer layer];
+	root.frame = CGRectMake(0, 0, W, H);
+	box.bounds = content.frame = CGRectMake(0, 0, W / s.scale, H / s.scale);
+	box.anchorPoint = CGPointZero;
+	box.transform = CATransform3DMakeScale(s.scale * s.stretch, s.scale, 1);
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGContextRef bc = CGBitmapContextCreate((void *)img.data(), W, H, 8, W * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+	CGImageRef ci = CGBitmapContextCreateImage(bc);
+	content.contents = (__bridge id)ci;
+	content.contentsScale = s.scale;
+	if (s.contentBlur) {
+		id blur = filter(@"gaussianBlur");
+		[blur setValue:@20 forKey:@"inputRadius"];
+		content.filters = @[blur];
+	}
+	[box addSublayer:content];
+	// A small layer under the backdrop, inside the redrawn strip: at its final place from the
+	// start (mover), or moved there after the first frame as a dragged window is (partial).
+	CALayer *mover = nil;
+	if (s.mover || s.partial) {
+		mover = [CALayer layer];
+		mover.backgroundColor = CGColorGetConstantColor(kCGColorWhite);
+		mover.frame = CGRectMake(s.partial ? 97 : 103, 40, 4, 4);
+		[box addSublayer:mover];
+	}
+	if (s.backdrop) {
+		CALayer *b = [NSClassFromString(@"CABackdropLayer") layer];
+		b.frame = CGRectMake(BX / s.scale, BY / s.scale, BW / s.scale, BH / s.scale);
+		id blur = filter(@"gaussianBlur");
+		[blur setValue:@(s.radius) forKey:@"inputRadius"];
+		NSMutableArray *filters = [NSMutableArray arrayWithObject:blur];
+		if (s.appleMatrix) {
+			id matrix = filter(@"colorMatrix");
+			kawase::ColorMatrix m{};
+			for (int k = 0; k < 3; k++)
+				m.m[k * 5 + k] = 0.6f, m.m[k * 5 + 4] = 0.3f; // a material's tint: dimmed, lifted
+			m.m[18] = 1;
+			[matrix setValue:((NSValue * (*)(Class, SEL, kawase::ColorMatrix)) objc_msgSend)(NSValue.class, sel_registerName("valueWithCAColorMatrix:"), m) forKey:@"inputColorMatrix"];
+			[filters addObject:matrix];
+		}
+		b.filters = filters;
+		[b setValue:@(s.captureScale) forKey:@"scale"];
+		[box addSublayer:b];
+	}
+	[root addSublayer:box];
+	r.layer = root;
+	r.bounds = root.frame;
+	[CATransaction flush];
+	for (int f = 0; f < s.frames; f++) {
+		if (s.partial && f == 1) {
+			[CATransaction begin];
+			[CATransaction setDisableActions:YES];
+			mover.frame = CGRectMake(103, 40, 4, 4);
+			[CATransaction commit];
+			[CATransaction flush];
+		}
+		[r beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
+		[r addUpdateRect:s.partial && f ? CGRectMake(BX + BW / 3, 0, 24, H) : r.bounds];
+		[r render];
+		[r endFrame];
+	}
+	id<MTLCommandBuffer> cb = [queue commandBuffer];
+	[cb commit];
+	[cb waitUntilCompleted];
+	std::vector<uint8_t> out(W * H * 4);
+	// A half-float target keeps quantization to the final 8-bit sRGB conversion.
+	std::vector<uint16_t> wide(s.target ? W * H * 4 : 0);
+	if (s.target) {
+		[t getBytes:wide.data() bytesPerRow:W * 8 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+		targetValues.assign(reinterpret_cast<const __fp16 *>(wide.data()), reinterpret_cast<const __fp16 *>(wide.data()) + wide.size());
+		CGContextRef tc = CGBitmapContextCreate(wide.data(), W, H, 16, W * 8, s.target, kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder16Little);
+		CGImageRef ti = CGBitmapContextCreateImage(tc);
+		CGContextRef sc = CGBitmapContextCreate(out.data(), W, H, 8, W * 4, cs, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+		CGContextDrawImage(sc, CGRectMake(0, 0, W, H), ti);
+		CGContextRelease(sc);
+		CGImageRelease(ti);
+		CGContextRelease(tc);
+	} else
+		[t getBytes:out.data() bytesPerRow:W * 4 fromRegion:MTLRegionMake2D(0, 0, W, H) mipmapLevel:0];
+	CGImageRelease(ci);
+	CGContextRelease(bc);
+	CGColorSpaceRelease(cs);
+	return out;
+}
+
+// The rows of the output that hold the backdrop (the renderer's output is flipped).
+static bool inside(int x, int y) { return x >= BX && x < BX + BW && H - 1 - y >= BY && H - 1 - y < BY + BH; }
+
+static bool compare(const char *tag, const std::vector<uint8_t> &a, const std::vector<uint8_t> &b, double limit, bool backdropOnly = false)
+{
+	double worst = 0, sq = 0;
+	size_t n = 0, at = 0;
+	for (int y = 0; y < H; y++)
+		for (int x = 0; x < W; x++) {
+			if (backdropOnly && !inside(x, y))
+				continue;
+			for (int c = 0; c < 3; c++) {
+				size_t i = (size_t)(y * W + x) * 4 + c;
+				double e = std::fabs((double)a[i] - b[i]);
+				if (e > worst)
+					at = i;
+				worst = std::max(worst, e);
+				sq += e * e;
+				n++;
+			}
+		}
+	bool ok = worst <= limit;
+	printf("%-4s %-46s max %5.1f rms %5.2f\n", ok ? "ok" : "FAIL", tag, worst, std::sqrt(sq / n));
+	if (!ok)
+		printf("     worst at x %zu y %zu: BGR %d %d %d, want %d %d %d\n", at / 4 % W, at / 4 / W, a[at / 4 * 4], a[at / 4 * 4 + 1], a[at / 4 * 4 + 2], b[at / 4 * 4], b[at / 4 * 4 + 1], b[at / 4 * 4 + 2]);
+	return ok;
+}
+
+// KWin of the backdrop's pixels in the unblurred output, 8-bit, saturation as given.
+static std::vector<uint8_t> model(const std::vector<uint8_t> &plain, int scale, int strength, double saturation)
+{
+	std::vector<uint8_t> out(plain);
+	std::vector<kawase::Image> blurred;
+	for (int c = 0; c < 3; c++) {
+		kawase::Image in(BW, BH);
+		for (int y = 0; y < BH; y++)
+			for (int x = 0; x < BW; x++)
+				in.p[(size_t)y * BW + x] = plain[((H - 1 - (BY + y)) * W + BX + x) * 4 + c];
+		blurred.push_back(kawase::kwin(in, scale, strength));
+	}
+	const kawase::ColorMatrix M = kawase::saturationMatrix(saturation);
+	for (int y = 0; y < BH; y++)
+		for (int x = 0; x < BW; x++) {
+			size_t i = (size_t)y * BW + x, o = (size_t)((H - 1 - (BY + y)) * W + BX + x) * 4;
+			for (int c = 0; c < 3; c++) {
+				int k = 2 - c; // BGRA against the matrix's R, G, B rows
+				double v = 255 * (M.m[k * 5] * blurred[2].p[i] / 255 + M.m[k * 5 + 1] * blurred[1].p[i] / 255 + M.m[k * 5 + 2] * blurred[0].p[i] / 255);
+				out[o + c] = (uint8_t)std::lround(std::clamp(v, 0.0, 255.0));
+			}
+		}
+	return out;
+}
+
+static void install(serverKawase::Mode mode, int strength, int saturation, int noise, std::ostringstream &out)
+{
+	serverKawase::install(serverOutputs::patch, mode, {strength, saturation, noise}, out);
+}
+
+int main()
+{
+	@autoreleasepool {
+		device = MTLCreateSystemDefaultDevice();
+		queue = [device newCommandQueue];
+		auto img = pattern();
+		bool ok = true;
+		std::ostringstream out;
+		Scene plain2, plain1, scene2, scene1, content;
+		plain2.backdrop = plain1.backdrop = false;
+		plain1.scale = scene1.scale = 1;
+		content.backdrop = false;
+		content.contentBlur = true;
+		auto stock = render(img, scene2), stockContent = render(img, content);
+		Scene refused = scene2;
+		refused.stretch = 1.125;
+		refused.appleMatrix = true;
+		auto stockRefused = render(img, refused);
+		auto under2 = render(img, plain2), under1 = render(img, plain1);
+		install(serverKawase::Passive, 15, 150, 0, out);
+		ok &= compare("passive backdrop vs stock", render(img, scene2), stock, 0);
+		install(serverKawase::Active, 15, 150, 0, out);
+		ok &= compare("active: content blur vs stock", render(img, content), stockContent, 0);
+		ok &= compare("refused blur retains Apple colour chain", render(img, refused), stockRefused, 0);
+		for (int scale : {1, 2})
+			for (int s : {1, 5, 10, 15}) {
+				install(serverKawase::Active, s, 100, 0, out);
+				char tag[64];
+				snprintf(tag, sizeof tag, "%dx backdrop: strength %2d vs KWin", scale, s);
+				ok &= compare(tag, render(img, scale == 1 ? scene1 : scene2), model(scale == 1 ? under1 : under2, scale, s, 1), 1);
+			}
+		install(serverKawase::Active, 15, 150, 0, out);
+		Scene apple = scene2;
+		apple.appleMatrix = true;
+		ok &= compare("2x Apple matrix dropped, Saturation 150", render(img, apple), model(under2, 2, 15, 1.5), 1);
+		// QuartzCore keeps a backdrop's capture and recaptures only the damaged part, as when a
+		// window moves under a blur: a partial redraw must equal the full one, up to the blur
+		// reaching past the damage QuartzCore dilates by Apple's radius (2 here).
+		Scene partial = scene2;
+		partial.partial = true;
+		partial.radius = 2;
+		Scene full = scene2;
+		full.radius = 2;
+		full.mover = true;
+		ok &= compare("2x partial redraws vs full redraw", render(img, partial), render(img, full), 1);
+		Scene low = scene2;
+		low.captureScale = 0.25;
+		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);
+		// WindowServer composites in the display's space and KWin blurs in its output's encoding:
+		// on a Display P3 half-float target, KWin of the target's own values, in levels of 255.
+		{
+			CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+			Scene plainP3 = plain2, sceneP3 = scene2;
+			plainP3.target = sceneP3.target = p3;
+			render(img, plainP3);
+			std::vector<float> under = targetValues;
+			render(img, sceneP3);
+			std::vector<kawase::Image> blurred;
+			for (int c = 0; c < 3; c++) {
+				kawase::Image in(BW, BH);
+				for (int y = 0; y < BH; y++)
+					for (int x = 0; x < BW; x++)
+						in.p[(size_t)y * BW + x] = 255 * under[((H - 1 - (BY + y)) * W + BX + x) * 4 + c];
+				blurred.push_back(kawase::kwin(in, 2, 15));
+			}
+			const kawase::ColorMatrix M = kawase::saturationMatrix(1.5);
+			double worst = 0, sq = 0;
+			for (int y = 0; y < BH; y++)
+				for (int x = 0; x < BW; x++)
+					for (int k = 0; k < 3; k++) {
+						size_t i = (size_t)y * BW + x;
+						double want = M.m[k * 5] * blurred[0].p[i] + M.m[k * 5 + 1] * blurred[1].p[i] + M.m[k * 5 + 2] * blurred[2].p[i];
+						double e = std::fabs(255 * targetValues[((H - 1 - (BY + y)) * W + BX + x) * 4 + k] - want);
+						worst = std::max(worst, e);
+						sq += e * e;
+					}
+			bool fine = worst <= 1;
+			printf("%-4s %-46s max %5.1f rms %5.2f\n", fine ? "ok" : "FAIL", "2x P3 backdrop: Saturation 150 vs KWin in P3", worst, std::sqrt(sq / (BW * BH * 3)));
+			ok &= fine;
+			CGColorSpaceRelease(p3);
+		}
+		// KWin's noise adds rand() % 5 levels (0-4) per pixel inside the backdrop, nothing outside.
+		{
+			install(serverKawase::Active, 15, 150, 0, out);
+			auto quiet = render(img, scene2);
+			install(serverKawase::Active, 15, 150, 5, out);
+			auto noisy = render(img, scene2);
+			double sum = 0;
+			int lo = 255, hi = -255, outside = 0;
+			size_t n = 0;
+			for (int y = 0; y < H; y++)
+				for (int x = 0; x < W; x++)
+					for (int c = 0; c < 3; c++) {
+						int d = noisy[(y * W + x) * 4 + c] - quiet[(y * W + x) * 4 + c];
+						if (!inside(x, y)) {
+							outside = std::max(outside, std::abs(d));
+							continue;
+						}
+						sum += d;
+						n++;
+						lo = std::min(lo, d);
+						hi = std::max(hi, d);
+					}
+			double mean = sum / n;
+			bool fine = lo >= 0 && hi <= 4 && std::fabs(mean - 2) < 0.1 && outside == 0;
+			printf("%-4s %-46s range %d..%d mean %.2f, outside %d\n", fine ? "ok" : "FAIL", "noise 5 minus noise 0", lo, hi, mean, outside);
+			ok &= fine;
+		}
+		serverKawase::report(out);
+		serverKawase::remove(serverOutputs::patch, out);
+		ok &= compare("removed backdrop vs stock", render(img, scene2), stock, 0);
+		fputs(out.str().c_str(), stdout);
+		return ok ? 0 : 1;
+	}
+}

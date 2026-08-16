@@ -3,7 +3,7 @@
 #include <cmath>
 
 // AppKit reveal policy, not a KDE visual rule. Handler ABI and seed query:
-// research/NATIVE_BAR_SPACES.md (macOS 14.5).
+// mak4-spaces(7) (macOS 14.5).
 namespace menuReveal {
 // SkyLight UUID 995bcbdd56563d16bfa10ab357c2a13e:
 // reposition_one_menu_bar, 0x185cf9564..0x185cf95b4. FRINTA rounds

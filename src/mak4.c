@@ -672,6 +672,22 @@ dock_run(int argc, char **argv)
 	return rc;
 }
 
+/*
+ * Runs one of the panel's commands in the Dock's background runtime.
+ * A load of "1" loads the runtime first.
+ */
+static int
+dock_panel(const char *load, const char *cmd)
+{
+	char *argv[] = {(char *)"dock-background", (char *)load, (char *)cmd,
+	                pathf("%s/assets/oxygen-panel", root)};
+	int rc;
+
+	rc = dock_run(4, argv);
+	free(argv[3]);
+	return rc;
+}
+
 static int
 app_pid(const char *name)
 {
@@ -1363,15 +1379,14 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	fflush(stdout);
 	fade_job = fork_checked();
 	if (fade_job == 0) {
-		char *bg[] = {(char *)"dock-background", (char *)"1",
-		              (char *)"fade-on",
-		              pathf("%s/assets/oxygen-panel", root)};
-
-		if (dock_run(4, bg))
+		if (dock_panel("1", "fade-on"))
 			fputs("WARNING: the panel does not follow the Mission "
 			      "Control fade.\n",
 			      stderr);
-		free(bg[3]);
+		/* The panel has the tasks: the Dock stops drawing its own. */
+		if (dock_panel("0", "frames-retire"))
+			fputs("WARNING: the Dock still draws its own frames.\n",
+			      stderr);
 		_exit(0);
 	}
 	menu_start = now_ms();
@@ -1515,14 +1530,10 @@ panel_off(struct vec *menus, struct vec *status_items)
 	fflush(stdout);
 	pid = fork_checked();
 	if (pid == 0) {
-		char *bg[] = {(char *)"dock-background", (char *)"0",
-		              (char *)"fade-off",
-		              pathf("%s/assets/oxygen-panel", root)};
-
 		silence_stdout();
 		silence_stderr();
-		dock_run(4, bg);
-		free(bg[3]);
+		dock_panel("0", "frames-restore");
+		dock_panel("0", "fade-off");
 		_exit(0);
 	}
 	jpush(&jobs, pid);
@@ -2839,12 +2850,10 @@ restart_dock_finder(void)
 	if (getenv("MAK4_RUN") && *getenv("MAK4_RUN"))
 		return 0;
 	if (panel_alive("host") == 0) {
-		char *bg[] = {"dock-background", "1", "fade-on",
-		              pathf("%s/assets/oxygen-panel", root)};
-
-		if (dock_run(4, bg))
+		if (dock_panel("1", "fade-on"))
 			result = 1;
-		free(bg[3]);
+		if (dock_panel("0", "frames-retire"))
+			result = 1;
 	}
 	for (i = 0; i < LEN(reapply); i++)
 		if (is_on(reapply[i]) && do_module(reapply[i], "on", 0, NULL))

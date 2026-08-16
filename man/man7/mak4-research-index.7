@@ -1,0 +1,95 @@
+.Dd $Mdocdate$
+.Dt MAK4-RESEARCH-INDEX 7
+.Os mak4
+.Sh NAME
+.Nm mak4-research-index
+.Nd current architecture, native contracts and analysis tools
+.Sh DESCRIPTION
+Each manual describes the current implementation, a native contract, or a
+review record.
+Implementation details belong in source comments beside their code.
+.Pp
+Read in this order for current work:
+.Pp
+.Bl -enum -compact
+.It
+Panel checklist
+.Pq Pa ../PANEL_CHECKLIST.md
+- remaining work and acceptance criteria.
+.It
+.Xr mak4-status-items 7
+- current retirement stages and priorities.
+.It
+The manual for the task, from the list below.
+.It
+.Xr mak4-implementation 7
+- implementation map and ownership.
+.It
+.Xr mak4-runtime-failures 7
+- failure and recovery contracts.
+.El
+.Pp
+The manuals are:
+.Bl -tag -width Ds
+.It Xr mak4-status-items 7
+Status-item retirement stages.
+.It Xr mak4-implementation 7
+Implementation map and ownership.
+.It Xr mak4-tray 7
+Renderer ownership, KDE cells and native activation.
+.It Xr mak4-menu-ownership 7
+Native menu production and display-height contracts.
+.It Xr mak4-spaces 7
+Space assignment and reveal lifecycle.
+.It Xr mak4-dock 7
+Dock service contracts and implementation coverage.
+.It Xr mak4-blur 7
+Backdrop rendering, native admission and regression probes.
+.It Xr mak4-panel-rasters 7
+Compact masks, cache bounds and measurement.
+.It Xr mak4-runtime-failures 7
+Panel and menu-bar failure recovery contracts.
+.It Xr mak4-research 7
+Native-analysis workflow and evidence requirements.
+.It Xr mak4-performance 7
+Performance constraints and measurement commands.
+A reference record,
+not current work.
+.El
+.Pp
+Analysis programs are in the checkout's \f(CRscripts/\fR; their output goes to \f(CRbuild/probe/\fR.
+.Sh FILES
+The research directory is outside the checkout, at \f(CR$MAK4_RESEARCH\fR or
+\f(CR../mak4-research\fR.
+.Bl -tag -width Ds
+.It \f(CRman/\fR
+The Markdown sources of these manuals.
+.It \f(CRPANEL_CHECKLIST.md\fR
+Remaining work and acceptance criteria.
+.It \f(CRCANDIDATES.md\fR
+Dependencies to examine for replacement and proposed tools.
+A reference record.
+.It \f(CRDEPENDENCIES.md\fR
+Dependencies retained for the current replacement review.
+A reference record.
+.It \f(CRevidence/\fR
+Unique findings and reproducibility inputs, with hashes and a path map in
+\f(CRlocal/evidence\fR.
+Raw inputs are not working instructions.
+.It \f(CRlocal/\fR
+Tooling state: extracted binaries, saved analysis projects, decompilations
+and tool dependencies.
+.El
+.Sh SEE ALSO
+.Xr mak4 1 ,
+.Xr mak4-blur 7 ,
+.Xr mak4-dock 7 ,
+.Xr mak4-implementation 7 ,
+.Xr mak4-menu-ownership 7 ,
+.Xr mak4-panel-rasters 7 ,
+.Xr mak4-performance 7 ,
+.Xr mak4-research 7 ,
+.Xr mak4-runtime-failures 7 ,
+.Xr mak4-spaces 7 ,
+.Xr mak4-status-items 7 ,
+.Xr mak4-tray 7

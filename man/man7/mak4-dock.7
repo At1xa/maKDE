@@ -1,0 +1,207 @@
+.Dd $Mdocdate$
+.Dt MAK4-DOCK 7
+.Os mak4
+.Sh NAME
+.Nm mak4-dock
+.Nd Dock production and service compatibility
+.Sh DESCRIPTION
+The panel task applet supplies the task strip.
+Apple's Dock owns system services, Spaces and Mission Control.
+.Pa src/dock/compat-daemon.mm
+implements a partial service without owning production bootstrap registrations.
+Rendering and service ownership are separate responsibilities.
+.Sh Service contract
+Dock checks in \f(CRcom.apple.dock.server\fR and serves MIG IDs \f(CR0x178f4–0x17927\fR through \f(CRMSHCreateMIGServerSource\fR.
+The queue limit is 1024; startup broadcasts notification \f(CR0x4b0\fR.
+The 42 native routines are listed in
+dock-server-routines.tsv
+.Pq Pa ../dock-server-routines.tsv .
+Synchronous replies use request ID+100.
+.Pp
+Getters must answer before native shutdown because clients otherwise stall until timeout.
+Orientation, workspace and corner getters use a 24-byte header.
+Typed getters add NDR and an int32 key, for 36 bytes.
+Replies contain header, NDR, RetCode and values.
+.Pp
+Typed replies are 44 bytes; orientation 48; workspaces 44; corners 56.
+\f(CRCoreDockGetOrientationAndPinning\fR uses request \f(CR0x1790e\fR and reply \f(CR0x17972\fR.
+\f(CRCoreDockGetTileSize\fR uses \f(CR0x1790a\fR.
+Per-connection subsystem \f(CR0xa8750–0xa875a\fR and Swift subsystem \f(CR0x41–0x48\fR are separate from the bootstrap service.
+.Pp
+Getter state is not necessarily a direct read of a similarly named preference.
+.Sh Implementation coverage
+.Bl -tag -width Ds
+.It Sy Labels, badges and initial client registration
+.Pa src/dock/label-protocol.hpp
+and
+.Pa src/dock/registration-protocol.hpp .
+.It Sy Workspace count and orientation
+.Pa src/dock/compat-daemon.mm ,
+.Pa src/dock/native-spaces.hpp
+and
+.Pa src/dock/native-geometry.hpp .
+.It Sy Spring preferences and native notification
+.Pa src/dock/spring-preferences.hpp .
+.It Sy Preference wire decoding
+.Pa src/dock/preference-protocol.hpp .
+.It Sy Task targets, opening and revealing
+.Pa src/panel/dock-items.mm .
+.It Sy Task item views and artwork
+.Pa src/panel/task-applet.mm .
+.It Sy Wallpaper
+.Pa src/panel/wallpaper.mm .
+.El
+.Pp
+Admitted constant boolean getters and native no-op setters are also implemented.
+Source dispatch and fixtures define exact coverage.
+Preference support does not implement drag-hover spring loading.
+Unimplemented messages remain compatibility work; drawing a task strip does not establish service coverage.
+.Sh App Dock menus
+Apps register as Dock clients from AppKit \f(CR_NSDoOneTimeDockRegistration\fR through HIToolbox \f(CR_RegisterSharedDockClientWithRunLoop\fR and HIServices \f(CRCoreDockRegisterClientWithRunLoop\fR.
+HIServices serves the callback port with MIG subsystem \f(CRDCXDockClientDefs\fR, IDs \f(CR0x17ae8–0x17af7\fR.
+Message \f(CR0x17907\fR sends that port to \f(CRcom.apple.dock.server\fR.
+The Dock asks the app for its menu on the callback port.
+.Bl -tag -width Ds
+.It Li CopyAppMenu , \&ID Li 0x17aed
+The request is a 24-byte header.
+The complex reply is 64 bytes, with an out-of-line descriptor at \f(CR+0x1c\fR.
+Field \f(CR+0x34\fR is 1; \f(CR+0x38\fR is the payload length; \f(CR+0x3c\fR is the status.
+.It Li DoMenuCommandWithDisplay , \&ID Li 0x17af6
+The request is 56 bytes.
+NDR starts at \f(CR+0x18\fR; command u32 at \f(CR+0x20\fR; tag u64 at \f(CR+0x24\fR.
+Two u32 fields start at \f(CR+0x2c\fR; display i32 at \f(CR+0x34\fR.
+Reply status is at \f(CR+0x20\fR.
+.El
+.Pp
+The payload uses HIServices AX serialization: \f(CRSerializeCFType\fR, magic \f(CRalea\fR.
+The exported \f(CRUnserializeCFType(data, length, &object)\fR reads that payload.
+AppKit \f(CR-[NSApplication _createDockMenu:]\fR flattens the \f(CRAppleDockMenu\fR nib or \f(CRapplicationDockMenu:\fR result, followed by the window list.
+.Pp
+Each item is a dictionary.
+\f(CRname\fR holds the label; \f(CRcommand\fR is 2 for an app item.
+\f(CRtag\fR holds AppKit's flattened-menu index, which differs from \f(CRNSMenuItem.tag\fR.
+\f(CRmark\fR is 2 when checked; \f(CRenabled\fR is 0 when disabled; \f(CRseparator\fR is 1; \f(CRsub\fR holds a nested array.
+.Pp
+The command reaches \f(CR_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:\fR with modifier flags 0, which runs the item.
+A modal app answers -50.
+.Sy make probe-dock-menu
+sends both messages through HIServices' stubs in the probe's own process.
+The probe admits the AppKit UUID, method encodings and subsystem ID range, then checks reply layouts, decoded items and the action.
+.Pp
+The panel sends both messages through
+.Pa src/dock/app-menu.hpp .
+\f(CRCoreDockRegisterClientWithRunLoop\fR stores the client port in a global written after \f(CRMSHGetMachPortFromSource\fR: \f(CRbl; adrp; str w0\fR.
+That global has the same shared-cache address in every process.
+.Pp
+The panel host has the debugger entitlement and reads the global through the app's task port.
+The host checks for a receive right and extracts a send right; sandboxed apps use the same path.
+The client's MIG source accepts any sender.
+A right click asks the app with a 300 ms timeout and builds the task context menu from the reply.
+.Pp
+Choosing an item sends its command and tag back.
+Window items carry command 1 and mark 2 for the key window, or 3 for a diamond.
+Window items use \f(CRsystem-icon\fR value \f(CRgwin\fR.
+App items carry command 2 and may carry Carbon \f(CRmodifiers\fR.
+.Pp
+An app without a Dock menu or windows answers with no items.
+Documents listed by the native Dock for such apps belong to the Dock's own model.
+A closed app's menu comes from the dock tile plug-in named by \f(CRNSDockTilePlugIn\fR in
+.Pa Contents/PlugIns .
+The Dock loads those plug-ins in \f(CRcom.apple.dock.extra\fR.
+.Pp
+The plug-in reads its menu once \f(CRsetDockTile:\fR supplies a tile.
+System Settings reads
+.Pa \(ti/Library/Caches/com.apple.systemsettings.menucache .
+The first \f(CRdockMenu\fR call then answers.
+The panel host loads a closed app's plug-in on the first right click and keeps the plug-in.
+.Pp
+The host copies the menu items, whose actions target the plug-in.
+.Sh Dock production
+.Sy mak4 panel on
+retires the native Dock strip through
+.Fn dock_frames_retire .
+.Sy mak4 panel off
+restores the strip through
+.Fn dock_frames_restore .
+The Dock process continues serving Spaces, Mission Control, Launchpad and wallpaper.
+.Pp
+The admitted image is Dock arm64e \f(CR485B9145-9FF0-3738-B6FD-DC9D9EB50E6C\fR.
+The gate checks method signatures, implementation addresses and instruction bytes before changing production.
+.Ss Animation
+AnimationThreadProc at \f(CR0x100018364\fR waits on condition variable \f(CR0x1003d3668\fR.
+StartAnimation at \f(CR0x100030608\fR sets flag \f(CR0x1003e2c78\fR and signals that variable.
+.Pa src/dock/frame-gate.c
+intercepts the Dock's \f(CRpthread_cond_signal\fR import and holds only that signal.
+.Pp
+The mutex import gate parks the animation thread before the update at \f(CR0x10005a33c\fR.
+Retirement wakes an idle thread and waits for acknowledgement at that gate before releasing windows.
+Restoration rebuilds the strip, resumes the parked thread and calls native StartAnimation.
+.Ss App tiles
+.Pa src/dock/lifecycle.c
+refuses these initializers before tile construction:
+.Bl -tag -width Ds
+.It Li DOCKProcessTile initWithPSN:url:bookmark:name:useProcessName:
+\f(CR0x10005d6b4\fR; a new running app.
+.It Li DOCKProcessTile initWithTile:psn:
+\f(CR0x10005dae8\fR; conversion from an existing tile.
+.It Li DOCKFileTile initWithPSN:url:bookmark:
+\f(CR0x10005bac0\fR; a running app shown among recent apps.
+.El
+.Pp
+Restoration enumerates foreground apps through \f(CR_LSCopyMatchingApplicationsWithItems\fR.
+The Dock's startup helper at \f(CR0x1000174d8\fR reconciles those apps with the retained tile model.
+An app launched during retirement therefore receives a tile when the strip returns.
+.Ss Minimized windows
+\f(CRDSMinimizeWindowWithTitle\fR at \f(CR0x1000633c0\fR completes a minimize into an app tile on a separate timer.
+Other minimizes create a \f(CRDOCKWindowTile\fR and wait for its animation to finish.
+The gate refuses \f(CRDOCKWindowTile initWithWindow:psn:tid:parentTile:\fR.
+The Dock then completes the minimize without an animation.
+Unminimizing uses the native path.
+.Ss Strip windows
+Global \f(CR0x1003ec258\fR owns the strip's \f(CRDock.WALayerKitWindow\fR.
+Global \f(CR0x1003ec260\fR owns a display-transition \f(CRDock.DockWindowCopy\fR.
+Retirement detaches the floor layer, clears both owners and releases both windows.
+The gate refuses \f(CRDock.DockWindowCopy init\fR at \f(CR0x10019b85c\fR to prevent recreation during display transitions.
+.Pp
+Restoration reconstructs the strip with the current display frame, connection, tags and level from native startup.
+The floor layer attaches to the new window, which joins the native window collection.
+System-service windows remain owned by the Dock.
+.Ss Edge input
+The active strip edge comes from the background event region, set at \f(CR0x1000181c8\fR.
+The gate clears the strip connection's event mask and shape through \f(CRCGSSetBackgroundEventMaskAndShape\fR.
+Subsequent writes from the Dock's import are refused for that connection.
+The separate connection used to drag between Spaces remains active.
+.Pp
+The \f(CRCGSAddTrackingRegion\fR wrapper at \f(CR0x1002ce8b0\fR has no code callers in the admitted image.
+The wrapper is not the active strip-edge producer.
+.Ss Published geometry
+The publisher at \f(CR0x10003572c\fR updates the cached rectangle, broadcasts \f(CR0x4b1\fR and calls \f(CRSLSSetDockRectWithOrientation\fR.
+Retirement publishes a zero rectangle and verifies the result through \f(CRSLSGetDockRectWithOrientation\fR.
+The import gates suppress subsequent strip-rectangle broadcasts and writes.
+The native cached rectangle is also zero, so newly registered clients receive zero geometry.
+The gate retains the latest native rectangle, reason and orientation for restoration.
+.Pp
+Autohide preferences are not changed by retirement.
+.Ss Checks
+.Sy make test-dock-retirement-live AUTO_INSTALL=0
+checks the installed runtime with the panel already on.
+The check disables autohide and verifies window destruction, the zero rectangle, tile refusal, minimize completion and app reconciliation.
+The check restores the previous autohide value.
+The fixture owns its windows and restores the retired strip state before exit.
+Outputs are under
+.Pa build/probe/dock-retirement/ .
+.Pp
+.Sy make build/dock-lifecycle-probe.dylib AUTO_INSTALL=0
+builds a read-only method, ivar and window census.
+Loading that probe with the installed injector writes
+.Pa build/probe/dock-retirement/census.txt .
+.Sh Geometry and ownership
+Fullscreen parent, wall and content Spaces differ.
+See
+Space contracts
+.Pq Xr mak4-spaces 7 .
+Native client-service ownership remains separate from strip production.
+.Pp
+Stopping the Dock process requires bootstrap and WindowServer ownership transfer with AMFI enabled.
+Client registration, reservations and crash recovery must be implemented before native services stop.
+Hot corners, widgets, clock actions and the Apple-logo menu are outside scope.

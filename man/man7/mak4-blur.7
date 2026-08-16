@@ -1,0 +1,143 @@
+.Dd $Mdocdate$
+.Dt MAK4-BLUR 7
+.Os mak4
+.Sh NAME
+.Nm mak4-blur
+.Nd KWin backdrop rendering and validation
+.Sh SYNOPSIS
+\f(CRmak4 panel on|off|status\fR
+.Pp
+\f(CRscripts/windowserver kawase-on [STRENGTH SATURATION NOISE]\fR
+.Pp
+\f(CRscripts/windowserver kawase-off|kawase-status|kawase-trace\fR
+.Sh DESCRIPTION
+The WindowServer runtime implements KWin 6.8's dual Kawase backdrop blur.
+BlurStrength ranges from 1 to 15 (default 15), Saturation from 100 to 500
+(default 150), and NoiseStrength from 0 to 14 (default 5).
+Panel configuration
+uses \f(CRblurStrength\fR, \f(CRsaturation\fR and \f(CRnoiseStrength\fR; panel startup passes
+these settings to the runtime.
+.Pp
+The hook replaces admitted Gaussian backdrop chains, including system materials
+that reach those callers.
+Later colour filters are skipped only after KWin's
+replacement succeeds, since its final pass supplies saturation and noise.
+Refused replacements and chains with colour filters before the Gaussian keep
+the native chain.
+Ordinary content blurs retain QuartzCore's
+pipeline.
+Mission Control's overview blur takes a separate, unidentified path
+and remains native.
+.Pp
+KWin blurs in the output's blending encoding.
+The passes operate directly on
+QuartzCore's display-space capture and preserve its pixel format.
+The source
+region is copied to logical resolution, downsampled, upsampled and written at
+device resolution with clamped sampling.
+The last pass applies KWin's saturation
+matrix and repeating 256-by-256 noise texture.
+.Pp
+KWin 6.8 has no backgroundcontrast effect.
+The panel's effect view uses a
+Gaussian fallback with matching width, normalised edges and saturation when the
+hook is inactive.
+The theme's translucent artwork and solid opacity twin are
+composed over the backdrop.
+.Ss Native contract
+The admitted QuartzCore UUID is \f(CR5b8ceda1-6957-3595-9775-333dde684699\fR.
+Installation validates the exact instructions and private call sites used by
+\f(CRsrc/menubar/server-kawase.mm\fR:
+.Pp
+.Bl -bullet -compact
+.It
+\f(CRCA::OGL::emit_filter\fR identifies Gaussian nodes in backdrop chains from the
+admitted backdrop visitor and \f(CRfilter_backdrop\fR callers.
+.It
+\f(CRGaussianBlurFilter::render\fR associates the pending surface and input radius
+with \f(CRCA::OGL::Context::blur_surface\fR.
+.It
+The capture-scale instruction makes backdrop captures use device resolution.
+.It
+\f(CRContext::array_flush\fR and \f(CRMetalContext::stop_encoders\fR finish QuartzCore's
+current batch before the Kawase passes use its command buffer.
+.It
+\f(CRMetalContext::create_surface\fR supplies the result surface with QuartzCore's
+format/usage flags; the original compositor consumes it with zero blur radius.
+\f(CRContext::release_surface\fR returns it to the native pool after composition.
+.El
+.Pp
+Source captures are read-only.
+QuartzCore retains and damages them across frames.
+Intermediate textures are reused per command queue.
+Regions too small for the
+required downsample levels remain unblurred.
+Nonuniform or incompatible capture
+scales retain QuartzCore's filter chain.
+.Pp
+Disabling the hook restores the original instructions.
+Loaded continuations stay
+mapped while a thread could still be executing them.
+.Ss Validation
+Panel blur has passed live visual acceptance, including the panel edges.
+Retain the algorithm/restore regression checks when changing the renderer:
+.TS
+tab(|) expand allbox;
+lb lb
+ l l.
+T{
+Command
+T}|T{
+Contract
+T}
+T{
+\f(CRmake probe-kawase-hook\fR
+T}|T{
+Own-process CARenderer: inactive/restored equivalence, backdrop rendering, saturation/noise, partial redraw, capture scale and P3 output
+T}
+T{
+\f(CRmake probe-kawase-metal\fR
+T}|T{
+Metal passes against the KWin mathematical model
+T}
+T{
+\f(CRmake probe-panel-kwin\fR
+T}|T{
+Read-only live panel comparison; requires screen capture
+T}
+T{
+\f(CRmake probe-backdrop-kwin\fR
+T}|T{
+Live strip comparison; its reference encoding still needs correction
+T}
+T{
+\f(CRmake probe-blur-cost\fR
+T}|T{
+GPU cost comparison on a controlled pattern
+T}
+.TE
+.Pp
+These probes do not require stored desktop screenshots.
+GPU checks use local
+patterns and the model in \f(CRscripts/kawase.hpp\fR.
+Live probes need an
+unlocked session and screen-capture access.
+The panel comparison reads artwork
+from \f(CRMAK4_PANEL_ASSETS\fR or the checkout-relative \f(CRassets/oxygen-panel\fR directory.
+.Pp
+\f(CRkawase-status\fR reports hook state, render/fallback counts, settings and GPU
+timing.
+\f(CRkawase-trace\fR reports bounded recent capture and destination details.
+.Sh FILES
+\f(CRsrc/menubar/server-kawase.mm\fR - WindowServer/QuartzCore integration and GPU passes.
+.Pp
+\f(CRsrc/menubar/panel-background.hpp\fR - panel effect view, artwork and fallback filters.
+.Pp
+\f(CRscripts/kawase.hpp\fR - KWin reference model.
+.Sh SEE ALSO
+Panel tasks
+.Pq Pa ../PANEL_CHECKLIST.md ,
+implementation map
+.Pq Xr mak4-implementation 7 ,
+native analysis
+.Pq Xr mak4-research 7 .

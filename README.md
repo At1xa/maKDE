@@ -23,8 +23,8 @@ admitted against the supported system build.
 
 The panel renders the selected KDE Plasma theme. Oxygen is the default and
 fallback when no other theme is selected; it is not bundled with mak4. The
-current build still exports Oxygen artwork; general theme selection is tracked in
-[KDE themes](PANEL_CHECKLIST.md#kde-themes).
+current build still exports Oxygen artwork; general theme selection is tracked
+under KDE themes in the retirement checklist.
 
 The panel has one composed window per menu Space. The host owns its background,
 body geometry, docking animation and input placement. Application menus and tray
@@ -47,8 +47,8 @@ publishes its thickness through the native display-height metric.
 
 WindowServer remains the compositor. Full retirement requires replacing native
 bar production and recreation while retaining required system interfaces and
-restoration. See the [retirement checklist](PANEL_CHECKLIST.md) and
-[dependency map](research/MENU_BAR_RETIREMENT.md).
+restoration. See the retirement checklist and
+[mak4-menu-ownership(7)](man/man7/mak4-menu-ownership.7).
 
 ## INSTALLATION
 
@@ -116,8 +116,10 @@ separate workstream.
 | `src/iconcache.hpp`, `src/preview.hpp` | Icon cache/restore and folder-preview support |
 | `config/`, `themes/`, `profiles/`, `assets/` | Configuration and artwork inputs/outputs |
 | `tests/` | Component, native-contract and foreground fixtures |
-| `research/` | Implementation contracts, ownership checklist and analysis tools |
-| `research/local/`, `build/` | Ignored native-analysis artifacts and build outputs |
+| `scripts/` | Analysis and probe programs; their output goes to `build/probe/` |
+| `man/` | Manuals, generated from Markdown by quire |
+| `build/` | Ignored build outputs |
+| `../mak4-research/` | Markdown sources of the manuals, `PANEL_CHECKLIST.md`, evidence and analysis state; `MAK4_RESEARCH` names another location |
 
 `make kde-sources` fetches the KDE checkouts at the commits pinned in the
 Makefile; `make assets` generates artwork.
@@ -137,11 +139,15 @@ panel before state-changing tests and restore foreground/test state. General tes
 do not certify complete native producer shutdown; the checklist separates
 implemented functionality from retirement and regression checks. See
 [AGENTS.md](AGENTS.md) for the working rules and
-[runtime failures](research/RUNTIME_FAILURES.md) for recovery contracts.
+[mak4-runtime-failures(7)](man/man7/mak4-runtime-failures.7) for recovery contracts.
 
 ## SEE ALSO
 
-[Project instructions](AGENTS.md), [implementation map](research/NOTES.md),
-[retirement checklist](PANEL_CHECKLIST.md),
-[native menu ownership](research/MENU_BAR_RETIREMENT.md),
-[REA workflow](research/REA.md), [Dock services](research/DOCK_COMPATIBILITY.md).
+[Project instructions](AGENTS.md),
+[mak4-research-index(7)](man/man7/mak4-research-index.7),
+[mak4-implementation(7)](man/man7/mak4-implementation.7),
+[mak4-menu-ownership(7)](man/man7/mak4-menu-ownership.7),
+[mak4-research(7)](man/man7/mak4-research.7), [mak4-dock(7)](man/man7/mak4-dock.7).
+
+`make install` installs the manuals; read one with `man mak4-research-index`,
+or from the checkout with `man -M man mak4-research-index`.

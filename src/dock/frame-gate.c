@@ -28,15 +28,18 @@
 #include <ptrauth.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 
 #include "frame-gate.h"
 #include "import-page.h"
+#include "lifecycle.h"
 
 #define BASE 0x100000000ULL
 #define START 0x100030608ULL
 #define COND 0x1003d3668ULL
 
 typedef int (*Signal)(pthread_cond_t *);
+typedef int (*Lock)(pthread_mutex_t *);
 typedef struct {
 	unsigned int high, low;
 } Psn;
@@ -53,6 +56,12 @@ static const uint32_t start[] = {
 	0xa9417bfd, 0xa8c24ff4, 0xd50323ff, 0xca1e07d0, 0xb6f00050,
 	0xd4388e20, 0x140ae301
 };
+static const uint32_t threadstart[] = {
+	0xd503237f, 0xd10543ff, 0x6d0b3bef, 0x6d0c33ed
+};
+static const uint32_t updatestart[] = {
+	0xd503237f, 0xa9bd57f6, 0xa9014ff4, 0xa9027bfd
+};
 
 static void **slot;
 static void *saved;
@@ -62,6 +71,52 @@ static volatile unsigned long held;
 static Method tileinit;
 static IMP tileoriginal;
 static unsigned long refused;
+static pthread_mutex_t *animationmutex;
+static void (*startanimation)(void);
+static void **lockslot;
+static void *locksaved;
+static Lock originallock;
+static pthread_t mainthread, animationthread;
+static int animationknown, blocking;
+static pthread_cond_t parked = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t settled = PTHREAD_COND_INITIALIZER;
+static int quiescent;
+
+static int
+animation(void)
+{
+	pthread_t self;
+	char name[64];
+
+	self = pthread_self();
+	if (pthread_equal(self, mainthread))
+		return 0;
+	if (__atomic_load_n(&animationknown, __ATOMIC_ACQUIRE))
+		return pthread_equal(self, animationthread);
+	if (pthread_getname_np(self, name, sizeof(name)) ||
+	    strcmp(name, "com.apple.dock.animation"))
+		return 0;
+	animationthread = self;
+	__atomic_store_n(&animationknown, 1, __ATOMIC_RELEASE);
+	return 1;
+}
+
+static int
+lockgate(pthread_mutex_t *mutex)
+{
+	int result;
+
+	result = originallock(mutex);
+	if (result || mutex != animationmutex || !animation())
+		return result;
+	while (__atomic_load_n(&blocking, __ATOMIC_ACQUIRE)) {
+		quiescent = 1;
+		pthread_cond_signal(&settled);
+		pthread_cond_wait(&parked, mutex);
+	}
+	quiescent = 0;
+	return 0;
+}
 
 static int
 admitted(const struct mach_header_64 *header)
@@ -126,6 +181,8 @@ dock_frames_retire(const char **error)
 	const struct mach_header_64 *header;
 	intptr_t slide;
 	void *value;
+	struct timespec deadline;
+	int result;
 
 	if (slot)
 		return 0;
@@ -136,7 +193,11 @@ dock_frames_retire(const char **error)
 	}
 	slide = _dyld_get_image_vmaddr_slide(0);
 	if ((uintptr_t)header != BASE + slide ||
-	    memcmp((const void *)(START + slide), start, sizeof(start))) {
+	    memcmp((const void *)(START + slide), start, sizeof(start)) ||
+	    memcmp((const void *)(0x100018364ULL + slide), threadstart,
+	    sizeof(threadstart)) ||
+	    memcmp((const void *)(0x10005a33cULL + slide), updatestart,
+	    sizeof(updatestart))) {
 		*error = "Dock StartAnimation differs from the admitted build";
 		return -1;
 	}
@@ -153,8 +214,22 @@ dock_frames_retire(const char **error)
 		*error = "Dock does not import pthread_cond_signal";
 		return -1;
 	}
+	originallock = (Lock)dlsym(RTLD_DEFAULT, "pthread_mutex_lock");
+	if (!originallock || !(lockslot = findslot(header,
+	    (void *)originallock))) {
+		slot = NULL;
+		*error = "Dock does not import pthread_mutex_lock";
+		return -1;
+	}
+	animationmutex = (pthread_mutex_t *)(0x1003d35c0ULL + slide);
+	startanimation = ptrauth_sign_unauthenticated((void *)(START + slide),
+	    ptrauth_key_function_pointer, 0);
+	mainthread = pthread_self();
+	animationknown = 0;
+	__atomic_store_n(&blocking, 1, __ATOMIC_RELEASE);
 	cond = (pthread_cond_t *)(COND + slide);
 	saved = *slot;
+	locksaved = *lockslot;
 	held = refused = 0;
 	value = ptrauth_sign_unauthenticated(ptrauth_strip((void *)gate,
 	    ptrauth_key_asia), ptrauth_key_asia, slot);
@@ -163,7 +238,39 @@ dock_frames_retire(const char **error)
 		*error = "cannot write the Dock import page";
 		return -1;
 	}
+	value = ptrauth_sign_unauthenticated(ptrauth_strip((void *)lockgate,
+	    ptrauth_key_asia), ptrauth_key_asia, lockslot);
+	if (import_page_write(lockslot, value) != KERN_SUCCESS) {
+		import_page_write(slot, saved);
+		slot = NULL;
+		startanimation();
+		*error = "cannot write the Dock mutex import page";
+		return -1;
+	}
 	tileoriginal = method_setImplementation(tileinit, (IMP)refusetile);
+	/* An idle thread must acknowledge retirement too. */
+	startanimation();
+	original(cond);
+	pthread_mutex_lock(animationmutex);
+	clock_gettime(CLOCK_REALTIME, &deadline);
+	deadline.tv_sec += 2;
+	while (!quiescent) {
+		result = pthread_cond_timedwait(&settled, animationmutex,
+		    &deadline);
+		if (result) {
+			pthread_mutex_unlock(animationmutex);
+			dock_frames_restore();
+			*error = "Dock animation thread did not reach "
+			    "its gate";
+			return -1;
+		}
+	}
+	if (dock_lifecycle_retire(slide, error)) {
+		pthread_mutex_unlock(animationmutex);
+		dock_frames_restore();
+		return -1;
+	}
+	pthread_mutex_unlock(animationmutex);
 	return 0;
 }
 
@@ -172,18 +279,23 @@ dock_frames_restore(void)
 {
 	if (!slot)
 		return;
+	pthread_mutex_lock(animationmutex);
+	dock_lifecycle_restore();
 	method_setImplementation(tileinit, tileoriginal);
+	__atomic_store_n(&blocking, 0, __ATOMIC_RELEASE);
+	pthread_cond_broadcast(&parked);
+	import_page_write(lockslot, locksaved);
 	import_page_write(slot, saved);
 	slot = NULL;
-	/* The flag is still set: one signal runs what was asked for. */
-	if (held)
-		original(cond);
+	pthread_mutex_unlock(animationmutex);
+	/* The reconstructed strip needs a frame even without a held wake. */
+	startanimation();
 }
 
 int
 dock_frames_retired(void)
 {
-	return slot != NULL;
+	return slot != NULL && dock_lifecycle_retired();
 }
 
 unsigned long
@@ -196,4 +308,22 @@ unsigned long
 dock_frames_refused(void)
 {
 	return refused;
+}
+
+unsigned long
+dock_frames_tiles(void)
+{
+	return dock_lifecycle_tiles();
+}
+
+unsigned long
+dock_frames_regions(void)
+{
+	return dock_lifecycle_regions();
+}
+
+unsigned long
+dock_frames_rectangles(void)
+{
+	return dock_lifecycle_rectangles();
 }

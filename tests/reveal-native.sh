@@ -1,11 +1,11 @@
 #!/bin/bash
 # Differential check of menuReveal::travel against SkyLight's own instructions.
 # Executes only the hash-verified arithmetic span, in this disposable process.
-# Needs the extracted SkyLight under research/local/binaries (see research/REA.md).
+# Needs the extracted SkyLight in the research directory (see mak4-research(7)).
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-skylight="$ROOT/research/local/binaries/SkyLight"
-out="$ROOT/research/local/native-reveal-differential"
+skylight="${MAK4_RESEARCH:-$ROOT/../mak4-research}/local/binaries/SkyLight"
+out="$ROOT/build/probe/native-reveal-differential"
 start=0x185CF9564 end=0x185CF95BC
 want_uuid=995BCBDD-5656-3D16-BFA1-0AB357C2A13E
 want_sha=b89fc8833b5cc4c3b6af6f9302c95f8cd4493277b500b033b09a1dca47e31948

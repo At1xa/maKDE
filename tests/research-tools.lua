@@ -1,5 +1,5 @@
 #!/usr/bin/env luajit
-local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/../research/tools/research.lua')
+local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/../scripts/research.lua')
 local passed = 0
 local function check(ok, message) assert(ok, message); passed = passed + 1; print('PASS: ' .. message) end
 local directory = R.trim(R.capture({'/usr/bin/mktemp', '-d', '/private/tmp/mak4-research.XXXXXX'}))
@@ -58,8 +58,8 @@ local function test()
 	check(rejects(function() R.capture({'/bin/sleep', '10'}, {timeout = .03}) end) and R.now() - started < 2, 'Timed-out children are terminated and reaped within a bound')
 	R.run({'/bin/sh', '-c', 'printf out; printf err >&2'}, {out = path('combined'), err = path('combined')})
 	check(R.read(path('combined')) == 'outerr', 'Combined stdout and stderr share one file offset')
-	local tools = path('fixture/research/tools'); R.mkdir(tools)
-	for _, name in ipairs({'research.lua', 'rea-session', 'rea-control-center', 'reverse'}) do R.write(tools .. '/' .. name, R.read(R.root .. '/research/tools/' .. name)) end
+	local tools = path('fixture/scripts'); R.mkdir(tools)
+	for _, name in ipairs({'research.lua', 'rea-session', 'rea-control-center', 'reverse'}) do R.write(tools .. '/' .. name, R.read(R.root .. '/scripts/' .. name)) end
 	R.write(tools .. '/rea', [[#!/usr/bin/env luajit
 local R = dofile((arg[0]:match('^(.*)/')) .. '/research.lua')
 if arg[1] == 'inspect-native-dispatch-metadata' then
@@ -106,9 +106,9 @@ end
 	_, status = session('early-exit', {{name = 'binary_overview', arguments = {exit = true}}})
 	check(status ~= 0, 'Early server exit cannot be mistaken for a successful analysis')
 	local fixture = path('fixture')
-	R.mkdir(fixture .. '/bin'); R.mkdir(fixture .. '/research/local/binaries')
+	R.setenv('MAK4_RESEARCH', fixture .. '/research'); R.mkdir(fixture .. '/bin'); R.mkdir(fixture .. '/research/local/binaries')
 	R.write(fixture .. '/bin/xcrun', [[#!/usr/bin/env luajit
-local R=dofile((arg[0]:match('^(.*)/')) .. '/../research/tools/research.lua')
+local R=dofile((arg[0]:match('^(.*)/')) .. '/../scripts/research.lua')
 if arg[1]=='lipo' then R.write(arg[6],R.read(arg[2]))
 elseif arg[1]=='llvm-objdump' then print('0000000100252038\n00000001000e1d00')
 else os.exit(1) end
@@ -149,7 +149,7 @@ else os.exit(1) end
 	R.setenv('HOMEBREW_PREFIX', path('custom brew prefix'))
 	check(R.brewprefix() == path('custom brew prefix'), 'Research toolchain lookup honours a custom Homebrew prefix')
 	if previousPrefix then R.setenv('HOMEBREW_PREFIX', previousPrefix) else ffi.C.unsetenv('HOMEBREW_PREFIX') end
-	for _, name in ipairs({'rea', 'rea-session', 'rea-swiftc', 'rea-control-center', 'reverse', 'research.lua'}) do check(loadfile(R.root .. '/research/tools/' .. name) ~= nil, name .. ' parses as Lua') end
+	for _, name in ipairs({'rea', 'rea-session', 'rea-swiftc', 'rea-control-center', 'reverse', 'research.lua'}) do check(loadfile(R.root .. '/scripts/' .. name) ~= nil, name .. ' parses as Lua') end
 end
 local ok, err = pcall(test)
 R.run({'/bin/rm', '-rf', directory})

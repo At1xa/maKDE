@@ -1,5 +1,5 @@
 // Horizontal compact DigitalClock.qml geometry, Plasma 6.4.6.
-// Source: research/local/kde/plasma-workspace/applets/digital-clock/package/
+// Source: $MAK4_RESEARCH/local/kde/plasma-workspace/applets/digital-clock/package/
 // contents/ui/DigitalClock.qml:569-582. Coordinates are relative to contentItem,
 // with y down as in QML. Keep fractional values until the drawing boundary.
 #pragma once

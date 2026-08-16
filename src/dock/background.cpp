@@ -122,9 +122,9 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  std::string cmd=args[0];if(cmd=="toggle")cmd=assets?"restore":"set";
  // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
  // The panel replaces the Dock's tiles: the Dock's own frames stop (frame-gate.c).
- if(cmd=="frames-retire"){const char *error=nullptr;if(dock_frames_retire(&error))throw std::runtime_error(error);out<<"PASS: Dock frame production retired.\n";return;}
- if(cmd=="frames-restore"){dock_frames_restore();out<<"PASS: Dock frame production restored.\n";return;}
- if(cmd=="frames-status"){out<<(dock_frames_retired()?"PASS: Dock frame production retired":"ERROR: Dock frame production active")<<", held="<<dock_frames_held()<<", refused="<<dock_frames_refused()<<".\n";return;}
+ if(cmd=="frames-retire"){const char *error=nullptr;if(dock_frames_retire(&error))throw std::runtime_error(error);out<<"PASS: Dock production retired.\n";return;}
+ if(cmd=="frames-restore"){dock_frames_restore();out<<"PASS: Dock production restored.\n";return;}
+ if(cmd=="frames-status"){out<<(dock_frames_retired()?"PASS: Dock production retired":"ERROR: Dock production active")<<", held="<<dock_frames_held()<<", minimized="<<dock_frames_refused()<<", tiles="<<dock_frames_tiles()<<", regions="<<dock_frames_regions()<<", rectangles="<<dock_frames_rectangles()<<".\n";return;}
  if(cmd=="fade-on"){if(!menubarFade::install())throw std::runtime_error(menubarFade::installError);out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
  if(cmd=="fade-off"){menubarFade::restore();out<<"PASS: panel fade released.\n";return;}
  if(cmd=="fade-status"){out<<(menubarFade::active()?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<menubarFade::fades<<", clears="<<menubarFade::clears<<", applied="<<menubarFade::applied

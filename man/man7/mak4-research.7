@@ -1,0 +1,112 @@
+.Dd $Mdocdate$
+.Dt MAK4-RESEARCH 7
+.Os mak4
+.Sh NAME
+.Nm mak4-research
+.Nd exact-build native analysis and project-owned REA wrappers
+.Sh SYNOPSIS
+\f(CRscripts/rea [COMMAND ...]\fR
+.Pp
+\f(CRscripts/rea-session PLAN.json OUTPUT_DIRECTORY\fR
+.Pp
+\f(CRscripts/rea-swiftc [SWIFTC_ARGUMENT ...]\fR
+.Pp
+\f(CRscripts/rea-control-center [OUTPUT_DIRECTORY] [--placement]\fR
+.Pp
+\f(CRscripts/reverse setup|extract|ui\fR
+.Pp
+\f(CRscripts/reverse analyze|decompile|symbols|label TARGET [ARGUMENT ...]\fR
+.Sh DESCRIPTION
+Recover native behavior from the exact running binary.
+Do not infer producer
+shutdown from rendering changes or substitute client-side visuals for ownership.
+Use verified instruction bytes and own-process differential fixtures wherever
+native computations can be isolated.
+Keep Apple bytes out of shipped code.
+.Pp
+The wrappers are maintained by this project in LuaJIT.
+They do not come from
+REA.
+REA's pinned upstream checkout and packages remain under ignored
+\f(CR$MAK4_RESEARCH/local/rea\fR.
+The shared \f(CRscripts/research.lua\fR module provides
+JSON, argument-vector process execution, bounded child cleanup, SHA-256 and
+Mach-O UUID validation without third-party Lua modules.
+Research toolchain paths follow \f(CRHOMEBREW_PREFIX\fR or \f(CRbrew --prefix\fR; the
+checkout location is derived from the wrapper's path.
+.Pp
+.Bl -bullet -compact
+.It
+\f(CRscripts/reverse\fR manages extraction and saved Ghidra projects.
+.It
+\f(CRscripts/rea\fR runs the pinned checkout-local REA CLI/MCP.
+.It
+\f(CRscripts/rea-session PLAN.json OUTPUT_DIRECTORY\fR executes a plan in one
+persistent server.
+Plans contain objects with \f(CRname\fR and \f(CRarguments\fR; an empty
+plan discovers schemas.
+Outputs include errors and tool schemas.
+.It
+\f(CRbuild/objc-address\fR resolves implementations and image UUIDs without invoking
+the selected method.
+\f(CRbuild/appkit-selectors\fR reports runtime encodings.
+.It
+\f(CRscripts/rea-swiftc\fR supplies the SDK and local module-map overlay.
+.El
+.Pp
+Tool dependencies and extracted images live in directories under \f(CR$MAK4_RESEARCH/local\fR:
+rea, kde, binaries, projects, decompiled and tools.
+Save current probe artifacts
+under a descriptive topic directory in local.
+Do not add dated status reports,
+agent transcripts, benchmark snapshots or duplicate documentation to the research directory.
+.Pp
+Record image UUID, architecture, SHA-256, address and exact instruction range.
+Distinguish direct REA imports, saved-project exports, live own-process reads and
+inferences.
+A tool error is not successful analysis.
+Validate assembly when a
+decompiler loses ABI, rounding, pointer authentication or lifecycle detail.
+Never call discovered methods merely because their names sound suitable.
+.Pp
+Before installing a private hook, verify the target class, signature and relevant
+instruction bytes.
+Respect process ownership and use own-process probes first.
+WindowServer code must use server objects; CG/SLS client display APIs assert in
+that process.
+Never use session teardown as menu-bar retirement.
+.Pp
+The session runner accepts only its read-only tool allowlist, preserves complete
+responses and refuses an output directory containing prior session evidence.
+MCP requests have a 900-second response deadline; EOF initiates server cleanup.
+\f(CRreverse decompile\fR requires a matching saved project and exports it read-only.
+Live Control Center labels require an explicit positive PID and matching UUID.
+.Sh OPTIONS
+\f(CRreverse --analysis-seconds N\fR sets a positive Ghidra per-file analysis timeout
+(default 300 seconds).
+\f(CRreverse label --pid PID\fR selects the live Control Center
+owner.
+\f(CRreverse label --classes CLASS ...\fR adds AppKit class-name filters.
+\f(CRrea-control-center --placement\fR selects the admitted-build popup-placement survey;
+other image UUIDs are rejected before using its fixed addresses.
+.Sh FILES
+\f(CR$MAK4_RESEARCH/local/\fR holds dependencies, extracted binaries, saved projects and
+evidence.
+These files are ignored by Git.
+.Pp
+\f(CRscripts/homebrew/\fR holds research toolchain formulas.
+.Sh EXIT STATUS
+Zero indicates success.
+Invalid arguments, rejected operations, mismatched UUIDs,
+child failures, malformed responses and analysis errors produce a nonzero status.
+.Sh EXAMPLES
+\f(CRmake test-research-tools AUTO_INSTALL=0\fR
+.Pp
+\f(CRscripts/reverse decompile SkyLight 0x185e08bdc\fR
+.Sh SEE ALSO
+Menu-bar ownership
+.Pq Xr mak4-menu-ownership 7 ,
+Space contracts
+.Pq Xr mak4-spaces 7 ,
+Dock compatibility
+.Pq Xr mak4-dock 7 .

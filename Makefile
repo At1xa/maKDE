@@ -56,31 +56,57 @@ build/import-page.o: src/dock/import-page.c src/dock/import-page.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/import-page.h
+build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/import-page.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp build/import-page.o build/frame-gate.o
+build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/import-page.h src/dock/lifecycle.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o $(CACHE_LIBS) -o $@
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp build/import-page.o build/frame-gate.o build/dock-lifecycle.o
+	@mkdir -p build
+	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o build/dock-lifecycle.o $(CACHE_LIBS) -o $@
+
+build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
+	codesign --force --sign - $@
+
+build/dock-lifecycle-probe.dylib: scripts/dock-lifecycle-probe.c
+	@mkdir -p build/probe/dock-retirement
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/census.txt"' $< -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
+	codesign --force --sign - $@
+
+build/dock-retirement-client: tests/dock-retirement-client.m
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+
+build/dock-autohide-probe: scripts/dock-autohide-probe.c
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -o $@
+
+.PHONY: test-dock-retirement-live
+test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe
+	luajit tests/dock-retirement.lua
 
 build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/dock-client-probe: research/tools/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp
+build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< -framework AppKit -o $@
 
 # Read-only contract recovery against native Dock; never part of production.
-build/dock-registration-test: research/tools/dock-registration-probe.mm src/dock/registration-protocol.hpp
+build/dock-registration-test: scripts/dock-registration-probe.mm src/dock/registration-protocol.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations $< -framework AppKit -framework Carbon -o $@
 .PHONY: test-dock-registration
 test-dock-registration: build/dock-registration-test
 	./build/dock-registration-test
 
-build/dock-label-redirect.dylib: research/tools/dock-label-redirect.cpp
+build/dock-label-redirect.dylib: scripts/dock-label-redirect.cpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< -o $@
 
@@ -158,9 +184,13 @@ build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/raster-cache.o $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) $(DYLIB) $< build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
@@ -295,11 +325,11 @@ build/dock-call: src/dock/call.cpp
 	$(CXX) $(CXXFLAGS) $< -framework CoreFoundation -o $@
 
 # Read-only native reservation diagnostic, admitted only for the analyzed SkyLight UUID.
-build/dock-reservation-probe: research/tools/dock-reservation-probe.mm
+build/dock-reservation-probe: scripts/dock-reservation-probe.mm
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/transition-probe: research/tools/transition-probe.mm src/menubar/native-overview.hpp
+build/transition-probe: scripts/transition-probe.mm src/menubar/native-overview.hpp
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
 
 # --- KDE sources and the artwork made from them ---------------------------------
@@ -363,13 +393,13 @@ BUTTON_CARS_LIGHT := Aqua AquaAX Graphite GraphiteAX VibrantLight VibrantLightGr
 BUTTON_CARS_DARK := DarkAqua DarkAquaAX DarkGraphite DarkGraphiteAX VibrantDark VibrantDarkGraphite
 .PHONY: preview-button-catalog
 preview-button-catalog: build/buttons-catalog build/buttons-export
-	@mkdir -p research/local/button-catalog/cars
-	QT_QPA_PLATFORM=offscreen ./build/buttons-export research/local/button-catalog/oxygen-14 14
-	@for c in $(BUTTON_CARS_LIGHT); do ./build/buttons-catalog patch /System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/$$c.car research/local/button-catalog/cars/$$c.car research/local/button-catalog/oxygen-14 dark dark || exit 1; done
-	@for c in $(BUTTON_CARS_DARK); do ./build/buttons-catalog patch /System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/$$c.car research/local/button-catalog/cars/$$c.car research/local/button-catalog/oxygen-14 light dark || exit 1; done
-	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/button-catalog-preview.mm -framework AppKit -o research/local/button-catalog/preview
+	@mkdir -p build/probe/button-catalog/cars
+	QT_QPA_PLATFORM=offscreen ./build/buttons-export build/probe/button-catalog/oxygen-14 14
+	@for c in $(BUTTON_CARS_LIGHT); do ./build/buttons-catalog patch /System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/$$c.car build/probe/button-catalog/cars/$$c.car build/probe/button-catalog/oxygen-14 dark dark || exit 1; done
+	@for c in $(BUTTON_CARS_DARK); do ./build/buttons-catalog patch /System/Library/CoreServices/SystemAppearance.bundle/Contents/Resources/$$c.car build/probe/button-catalog/cars/$$c.car build/probe/button-catalog/oxygen-14 light dark || exit 1; done
+	$(CXX) $(CXXFLAGS) -fobjc-arc scripts/button-catalog-preview.mm -framework AppKit -o build/probe/button-catalog/preview
 	@! pgrep -qf 'build/window-buttons .* watch' || echo 'mak4 window-buttons is on: its runtime replaces these buttons in the preview; turn it off first.'
-	research/local/button-catalog/preview research/local/button-catalog/cars $(SECONDS)
+	build/probe/button-catalog/preview build/probe/button-catalog/cars $(SECONDS)
 
 build/svg-filter: src/svg-filter.cpp
 	@mkdir -p build
@@ -475,30 +505,30 @@ test-raster-stretch: build/raster-stretch-test
 	./build/raster-stretch-test
 test: test-raster-stretch
 
-build/panel-mask-stretch.o: research/tools/panel-mask-stretch.m src/menubar/mask-image.h src/menubar/raster-stretch.h
+build/panel-mask-stretch.o: scripts/panel-mask-stretch.m src/menubar/mask-image.h src/menubar/raster-stretch.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -fobjc-arc -O2 -Wall -Wextra -c $< -o $@
 
-build/panel-mask-stretch: research/tools/panel-raster-render.cpp build/panel-mask-stretch.o build/menu-panel.o
+build/panel-mask-stretch: scripts/panel-raster-render.cpp build/panel-mask-stretch.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $^ $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework Metal -o $@
 
 .PHONY: probe-panel-mask-stretch
 probe-panel-mask-stretch: build/panel-mask-stretch
 	./build/panel-mask-stretch assets/oxygen-panel
 
-build/panel-raster-probe.o: research/tools/panel-raster.c
+build/panel-raster-probe.o: scripts/panel-raster.c
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/panel-raster-probe: research/tools/panel-raster-render.cpp build/panel-raster-probe.o build/menu-panel.o
+build/panel-raster-probe: scripts/panel-raster-render.cpp build/panel-raster-probe.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
-build/panel-raster-compact-probe: research/tools/panel-raster-render.cpp build/panel-raster-probe.o build/menu-panel.o
+build/panel-raster-compact-probe: scripts/panel-raster-render.cpp build/panel-raster-probe.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
-build/raster-settle.o: research/tools/raster-settle.c src/menubar/raster-cache.h src/menubar/raster-policy.h
+build/raster-settle.o: scripts/raster-settle.c src/menubar/raster-cache.h src/menubar/raster-policy.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
-build/raster-settle: research/tools/panel-raster-render.cpp build/raster-settle.o build/menu-panel.o
+build/raster-settle: scripts/panel-raster-render.cpp build/raster-settle.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
 build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.hpp src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp
@@ -840,39 +870,39 @@ build/menubar-bar-test: tests/menubar-bar.mm
 
 .PHONY: probe-menu-null
 probe-menu-null:
-	@mkdir -p research/local/menu-null
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-null-probe.mm -framework AppKit -o research/local/menu-null/probe
-	research/local/menu-null/probe
+	@mkdir -p build/probe/menu-null
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-null-probe.mm -framework AppKit -o build/probe/menu-null/probe
+	build/probe/menu-null/probe
 
 .PHONY: probe-menu-creation
 probe-menu-creation:
-	@mkdir -p research/local/menu-creation
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-creation-probe.mm -framework AppKit -o research/local/menu-creation/probe
-	research/local/menu-creation/probe
+	@mkdir -p build/probe/menu-creation
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-creation-probe.mm -framework AppKit -o build/probe/menu-creation/probe
+	build/probe/menu-creation/probe
 
 .PHONY: probe-menu-context
 probe-menu-context:
-	@mkdir -p research/local/menu-context-test
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-context-probe.mm -framework AppKit -o research/local/menu-context-test/probe
-	research/local/menu-context-test/probe
+	@mkdir -p build/probe/menu-context-test
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-context-probe.mm -framework AppKit -o build/probe/menu-context-test/probe
+	build/probe/menu-context-test/probe
 
 .PHONY: probe-menu-gate
 probe-menu-gate:
-	@mkdir -p research/local/menu-gate
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-gate-probe.mm -framework AppKit -o research/local/menu-gate/probe
-	research/local/menu-gate/probe
+	@mkdir -p build/probe/menu-gate
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-gate-probe.mm -framework AppKit -o build/probe/menu-gate/probe
+	build/probe/menu-gate/probe
 
 .PHONY: probe-menu-companions
-probe-menu-companions:
-	@mkdir -p research/local/menu-companions
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/menu-companion-probe.mm -framework AppKit -o research/local/menu-companions/probe
-	research/local/menu-companions/probe
+probe-menu-companions: build/companion-policy.o
+	@mkdir -p build/probe/menu-companions
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-companion-probe.mm build/companion-policy.o -framework AppKit -o build/probe/menu-companions/probe
+	build/probe/menu-companions/probe
 
 .PHONY: probe-dock-menu
 probe-dock-menu:
-	@mkdir -p research/local/dock-menu
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/dock-menu-probe.mm -framework AppKit -framework ApplicationServices -o research/local/dock-menu/probe
-	research/local/dock-menu/probe
+	@mkdir -p build/probe/dock-menu
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/dock-menu-probe.mm -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
+	build/probe/dock-menu/probe
 
 build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
 	@mkdir -p build
@@ -1087,7 +1117,7 @@ test-status-pixels: build/status-pixels-test
 	./build/status-pixels-test
 test: test-status-pixels
 
-build/status-capability-probe: research/tools/status-capability-probe.c src/menubar/status-pixels.h build/status-pixels.o
+build/status-capability-probe: scripts/status-capability-probe.c src/menubar/status-pixels.h build/status-pixels.o
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
 
@@ -1095,47 +1125,47 @@ build/status-capability-probe: research/tools/status-capability-probe.c src/menu
 probe-status-capability: build/status-capability-probe
 	./build/status-capability-probe
 
-build/status-surface-probe: research/tools/status-surface-probe.m src/menubar/status-pixels.h build/status-pixels.o
+build/status-surface-probe: scripts/status-surface-probe.m src/menubar/status-pixels.h build/status-pixels.o
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-pixels.o -framework AppKit -framework IOSurface -framework QuartzCore -lbsm -o $@
 
 .PHONY: probe-status-surface
 probe-status-surface: build/status-surface-probe
 	@pgrep -fl 'panel-items panel'; status=$$?; test "$$status" -le 1
-	@mkdir -p research/local/status-surface
-	@if test -e research/local/status-surface/result.json; then archive=$$(mktemp research/local/status-surface/result.json.previous.XXXXXX); mv research/local/status-surface/result.json "$$archive"; fi
-	./build/status-surface-probe research/local/status-surface/result.json
-	@test -s research/local/status-surface/result.json
+	@mkdir -p build/probe/status-surface
+	@if test -e build/probe/status-surface/result.json; then archive=$$(mktemp build/probe/status-surface/result.json.previous.XXXXXX); mv build/probe/status-surface/result.json "$$archive"; fi
+	./build/status-surface-probe build/probe/status-surface/result.json
+	@test -s build/probe/status-surface/result.json
 
-build/status-baseline-probe: research/tools/status-baseline-probe.m
+build/status-baseline-probe: scripts/status-baseline-probe.m
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
 .PHONY: probe-status-baseline
 probe-status-baseline: build/status-baseline-probe
-	bash tests/status-baseline.sh "$(PREFIX)/bin/mak4" research/local/status-baseline/result.json
+	bash tests/status-baseline.sh "$(PREFIX)/bin/mak4" build/probe/status-baseline/result.json
 
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:
-	@mkdir -p research/local/status-lifecycle
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/status-lifecycle-probe.mm -framework AppKit -framework ApplicationServices -o research/local/status-lifecycle/probe
+	@mkdir -p build/probe/status-lifecycle
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/status-lifecycle-probe.mm -framework AppKit -framework ApplicationServices -o build/probe/status-lifecycle/probe
 	pgrep -fl 'panel-items panel' || true
-	research/local/status-lifecycle/probe > research/local/status-lifecycle/result.json
+	build/probe/status-lifecycle/probe > build/probe/status-lifecycle/result.json
 
 .PHONY: probe-status-window
 probe-status-window:
-	@mkdir -p research/local/status-window
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc research/tools/status-window-probe.mm -framework AppKit -framework ApplicationServices -o research/local/status-window/probe
+	@mkdir -p build/probe/status-window
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/status-window-probe.mm -framework AppKit -framework ApplicationServices -o build/probe/status-window/probe
 	pgrep -fl 'panel-items panel' || true
-	research/local/status-window/probe > research/local/status-window/result.json
+	build/probe/status-window/probe > build/probe/status-window/result.json
 
-# Explicit-PID geometry/click probe in Control Center (research/tools/controlcenter-probe).
-CC_PROBE := research/local/controlcenter-probe
-$(CC_PROBE)/probe.dylib: research/tools/controlcenter-probe.mm src/menubar/status-activation.hpp src/menubar/control-port.hpp
+# Explicit-PID geometry/click probe in Control Center (scripts/controlcenter-probe).
+CC_PROBE := build/probe/controlcenter-probe
+$(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.hpp src/menubar/control-port.hpp
 	@mkdir -p $(@D)
 	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< -framework AppKit -o $@
 	codesign --force --sign - $@
-$(CC_PROBE)/client: research/tools/controlcenter-probe-client.mm src/inject/api.hpp src/menubar/control-port.hpp src/inject/main.cpp src/inject/bootstrap.S src/inject/entitlements.plist
+$(CC_PROBE)/client: scripts/controlcenter-probe-client.mm src/inject/api.hpp src/menubar/control-port.hpp src/inject/main.cpp src/inject/bootstrap.S src/inject/entitlements.plist
 	@mkdir -p $(@D)
 	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -DMAK4_INJECT_LIBRARY $< src/inject/main.cpp src/inject/bootstrap.S -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
@@ -1143,76 +1173,76 @@ $(CC_PROBE)/client: research/tools/controlcenter-probe-client.mm src/inject/api.
 # KWin's dual Kawase blur as Gaussian sigmas (blurSigma), and its edge difference.
 .PHONY: kawase-sigma
 kawase-sigma:
-	@mkdir -p research/local/kawase-sigma
-	$(CXX) $(CXXFLAGS) research/tools/kawase-sigma.cpp -o research/local/kawase-sigma/kawase-sigma
-	research/local/kawase-sigma/kawase-sigma
+	@mkdir -p build/probe/kawase-sigma
+	$(CXX) $(CXXFLAGS) scripts/kawase-sigma.cpp -o build/probe/kawase-sigma/kawase-sigma
+	build/probe/kawase-sigma/kawase-sigma
 
 # The Metal dual-Kawase port (KWin blur shaders) against the kawase.hpp CPU model.
 .PHONY: probe-kawase-metal
 probe-kawase-metal:
-	@mkdir -p research/local/kawase-metal
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc -Iresearch/tools research/tools/kawase-metal-probe.mm -framework Metal -framework Foundation -framework QuartzCore -o research/local/kawase-metal/probe
-	research/local/kawase-metal/probe
+	@mkdir -p build/probe/kawase-metal
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc -Iscripts scripts/kawase-metal-probe.mm -framework Metal -framework Foundation -framework QuartzCore -o build/probe/kawase-metal/probe
+	build/probe/kawase-metal/probe
 
 # The WindowServer Kawase hook (server-kawase.mm) in an own-process CARenderer, against KWin.
 .PHONY: probe-kawase-hook
 probe-kawase-hook: $(SERVER_BLUR)
-	@mkdir -p research/local/kawase-hook
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iresearch/tools research/tools/kawase-hook-probe.mm $(SERVER_BLUR) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o research/local/kawase-hook/probe
-	research/local/kawase-hook/probe
+	@mkdir -p build/probe/kawase-hook
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iscripts scripts/kawase-hook-probe.mm $(SERVER_BLUR) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
+	build/probe/kawase-hook/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
 .PHONY: probe-backdrop-edge
 probe-backdrop-edge:
-	@mkdir -p research/local/backdrop-edge
-	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-edge-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-edge/probe
-	research/local/backdrop-edge/probe
+	@mkdir -p build/probe/backdrop-edge
+	$(CXX) $(CXXFLAGS) -fobjc-arc scripts/backdrop-edge-probe.mm -framework AppKit -framework QuartzCore -o build/probe/backdrop-edge/probe
+	build/probe/backdrop-edge/probe
 
 # Live: WindowServer's backdrops, with the Kawase hook, against KWin's blur of the same background,
 # at strengths 1, 5, 10 and 15 (NoiseStrength 0); the panel's own settings come back afterwards.
 .PHONY: probe-backdrop-kwin
 probe-backdrop-kwin: build/panel-items
-	@mkdir -p research/local/backdrop-kwin
-	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/backdrop-kwin-probe.mm -framework AppKit -framework QuartzCore -o research/local/backdrop-kwin/probe
-	@status=0; for s in 1 5 10 15; do research/tools/windowserver "kawase-on $$s 150 0" >/dev/null || exit 1; research/local/backdrop-kwin/probe $$s 150 || status=1; done; \
+	@mkdir -p build/probe/backdrop-kwin
+	$(CXX) $(CXXFLAGS) -fobjc-arc scripts/backdrop-kwin-probe.mm -framework AppKit -framework QuartzCore -o build/probe/backdrop-kwin/probe
+	@status=0; for s in 1 5 10 15; do scripts/windowserver "kawase-on $$s 150 0" >/dev/null || exit 1; build/probe/backdrop-kwin/probe $$s 150 || status=1; done; \
 	 config="$$HOME/Library/Application Support/mak4/panel.json"; [ -f "$$config" ] || config=config/panel.json; \
-	 research/tools/windowserver "kawase-on $$(MAK4_MENU_CONFIG="$$config" build/panel-items blur .)" >/dev/null; exit $$status
+	 scripts/windowserver "kawase-on $$(MAK4_MENU_CONFIG="$$config" build/panel-items blur .)" >/dev/null; exit $$status
 
 # Read-only: the live top panel against KWin's blur and contrast of the pixels below it.
 .PHONY: probe-panel-kwin
 probe-panel-kwin: build/menu-panel.o
-	@mkdir -p research/local/panel-kwin
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc research/tools/panel-kwin-compare.mm build/menu-panel.o -framework AppKit $(CACHE_LIBS) -o research/local/panel-kwin/compare
-	research/local/panel-kwin/compare
+	@mkdir -p build/probe/panel-kwin
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc scripts/panel-kwin-compare.mm build/menu-panel.o -framework AppKit $(CACHE_LIBS) -o build/probe/panel-kwin/compare
+	build/probe/panel-kwin/compare
 
 # GPU cost of Core Animation's gaussianBlur and KWin's dual Kawase at equal width.
 .PHONY: probe-blur-cost
 probe-blur-cost:
-	@mkdir -p research/local/blur-cost
-	$(CXX) $(CXXFLAGS) -fobjc-arc research/tools/blur-cost-probe.mm -framework AppKit -framework Metal -framework QuartzCore -o research/local/blur-cost/probe
-	research/local/blur-cost/probe
+	@mkdir -p build/probe/blur-cost
+	$(CXX) $(CXXFLAGS) -fobjc-arc scripts/blur-cost-probe.mm -framework AppKit -framework Metal -framework QuartzCore -o build/probe/blur-cost/probe
+	build/probe/blur-cost/probe
 
 # Read-only: CoreWLANKit's signal bars against mak4's KDE Wi-Fi levels.
 .PHONY: probe-wifi-scale
 probe-wifi-scale:
-	@mkdir -p research/local/wifi-scale
-	$(CXX) $(CXXFLAGS) research/tools/wifi-scale.mm -framework Foundation -framework CoreWLAN -o research/local/wifi-scale/probe
-	research/local/wifi-scale/probe
+	@mkdir -p build/probe/wifi-scale
+	$(CXX) $(CXXFLAGS) scripts/wifi-scale.mm -framework Foundation -framework CoreWLAN -o build/probe/wifi-scale/probe
+	build/probe/wifi-scale/probe
 
 
-build/menubar-geometry: research/tools/menubar-geometry.mm
+build/menubar-geometry: scripts/menubar-geometry.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/status-probe: research/tools/status-probe.mm
+build/status-probe: scripts/status-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/objc-symbols: research/tools/objc-symbols.mm
+build/objc-symbols: scripts/objc-symbols.mm
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/menu-event-probe: research/tools/menu-event-probe.mm
+build/menu-event-probe: scripts/menu-event-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
@@ -1309,6 +1339,15 @@ test-research-tools: build/mak4-hash
 
 test: test-research-tools
 
+# Generated manuals must match their sources when the research directory and
+# quire are present; a plain checkout only lints the committed pages.
+.PHONY: test-manuals
+test-manuals:
+	mandoc -T lint -W warning man/man*/*
+	@if command -v quire >/dev/null && test -d "$${MAK4_RESEARCH:-../mak4-research}/man"; then quire check; fi
+
+test: test-manuals
+
 .PHONY: test-panel-process
 test-panel-process: build/panel-session build/panel-process-fixture
 	luajit tests/panel-process.lua
@@ -1373,8 +1412,8 @@ build/panel-reopen-test: tests/panel-reopen.mm src/panel/dock-items.mm src/panel
 	$(CXX) $(CXXFLAGS) -fobjc-arc tests/panel-reopen.mm src/panel/dock-items.mm -framework AppKit -framework ApplicationServices -o $@
 .PHONY: test-panel-reopen
 test-panel-reopen: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test
-	@mkdir -p research/local/panel-reopen
-	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/research/local/panel-reopen"
+	@mkdir -p build/probe/panel-reopen
+	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/build/probe/panel-reopen"
 
 build/panel-session: src/panel/session.c
 	@mkdir -p build
@@ -1423,14 +1462,14 @@ build/panel-row-test: tests/panel-row.mm tests/check.hpp src/panel/clock-rendere
 
 .PHONY: test-menu-layout
 test-menu-layout: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test build/menubar-bar-test build/menubar-bar.dylib
-	@mkdir -p research/local/menu-layout
-	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/research/local/menu-layout" "$(CURDIR)/build/menubar-bar-test" "$(CURDIR)/build/menubar-bar.dylib"
+	@mkdir -p build/probe/menu-layout
+	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/build/probe/menu-layout" "$(CURDIR)/build/menubar-bar-test" "$(CURDIR)/build/menubar-bar.dylib"
 
 build/panel-preview-test: tests/panel-preview.mm tests/check.hpp src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) -o $@
 
-build/top-windows: research/tools/top-windows.mm
+build/top-windows: scripts/top-windows.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
@@ -1440,21 +1479,21 @@ build/panel-integrated-live-test: tests/panel-integrated-live.mm
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
 .PHONY: test-panel-integrated
 test-panel-integrated: build/panel-items build/menubar-bar build/menubar-bar.dylib build/panel-integrated-live-test build/PanelReopen.app/Contents/MacOS/PanelReopen
-	@mkdir -p research/local/panel-integrated
-	./build/panel-integrated-live-test "$(CURDIR)" "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/research/local/panel-integrated"
-build/overview-probe: research/tools/overview-probe.mm
+	@mkdir -p build/probe/panel-integrated
+	./build/panel-integrated-live-test "$(CURDIR)" "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/build/probe/panel-integrated"
+build/overview-probe: scripts/overview-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/appkit-selectors: research/tools/appkit-selectors.mm
+build/appkit-selectors: scripts/appkit-selectors.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/objc-address: research/tools/objc-address.mm
+build/objc-address: scripts/objc-address.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/reveal-probe: research/tools/reveal-probe.mm
+build/reveal-probe: scripts/reveal-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/app-windows: research/tools/app-windows.mm
+build/app-windows: scripts/app-windows.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
@@ -1466,31 +1505,31 @@ build/panel-fullscreen-live-test: tests/panel-fullscreen-live.mm
 .PHONY: test-panel-fullscreen
 test-panel-fullscreen: build/panel-items build/menubar-bar build/menubar-bar.dylib build/panel-fullscreen-live-test
 	./build/panel-fullscreen-live-test "$(CURDIR)" "$(FULLSCREEN_APP)"
-build/mc-probe: research/tools/mc-probe.mm
+build/mc-probe: scripts/mc-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
-build/window-capture: research/tools/window-capture.mm
+build/window-capture: scripts/window-capture.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/svg-groups: research/tools/svg-groups.cpp
+build/svg-groups: scripts/svg-groups.cpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
-build/overview-fade-check: research/tools/overview-fade-check.mm
+build/overview-fade-check: scripts/overview-fade-check.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/objc-ivars: research/tools/objc-ivars.mm
+build/objc-ivars: scripts/objc-ivars.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
-build/ax-extras: research/tools/ax-extras.mm
+build/ax-extras: scripts/ax-extras.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
-build/ax-press: research/tools/ax-press.mm
+build/ax-press: scripts/ax-press.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
-build/ax-extra-press: research/tools/ax-extra-press.mm
+build/ax-extra-press: scripts/ax-extra-press.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework ApplicationServices -o $@
-build/click: research/tools/click.mm
+build/click: scripts/click.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 

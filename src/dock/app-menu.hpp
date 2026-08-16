@@ -1,4 +1,4 @@
-// App Dock menus without the Dock (research/DOCK_COMPATIBILITY.md, App Dock menus).
+// App Dock menus without the Dock (mak4-dock(7), App Dock menus).
 // The panel host takes a send right to each app's Dock client callback port through the
 // app's task port and sends CopyAppMenu and DoMenuCommandWithDisplay to it itself.
 #pragma once

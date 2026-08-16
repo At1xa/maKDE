@@ -19,6 +19,9 @@
 #include "reveal-state.hpp"
 #include "server-height.hpp"
 #include <cstddef>
+extern "C" {
+#include "companion-policy.h"
+}
 
 namespace serverCompanions {
 using serverHeight::Routine;
@@ -141,6 +144,7 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  n.walk=(void (*)(void *,void (^)(void *,void *)))resolve(walk);n.invoke=(void (*)(Literal *,void *,void *))resolve(invoke);
  n.windowBounds=(CGRect (*)(void *))resolve(windowBounds);
  n.appBarInfo=(void *(*)(unsigned,void *))resolve(appBarInfo);
+ if(!mak4_companion_policy(serverHeight::slide(),1,patch))throw std::runtime_error("SkyLight companion visibility policy does not match its recovered instructions");
  resume={*reinterpret_cast<const CGRect **>(nullRect+serverHeight::slide()),uintptr_t(epilogue+serverHeight::slide())};
  if(!place)place=walkCompanions;
  if(!installed()){entries=nullSpaces=placements=moves=0;trace.clear();}
@@ -148,5 +152,8 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};
  patch(block,words,4);
 }
-inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){if(installed())patch(site(),nullWords,4);}
+inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){
+ if(!mak4_companion_policy(serverHeight::slide(),0,patch))throw std::runtime_error("SkyLight companion visibility policy does not match its recovered instructions");
+ if(installed())patch(site(),nullWords,4);
+}
 }

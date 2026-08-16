@@ -5,8 +5,8 @@
 extern "C" {
 #endif
 /*
- * Stops the Dock's animation thread from being woken and its minimized-window
- * tiles from being made, so the Dock produces no frames. 0 on success;
+ * Stops Dock frames and new app/minimized tiles, releases its strip windows,
+ * clears its edge region and published geometry. 0 on success;
  * otherwise *error says why and nothing changed.
  */
 int dock_frames_retire(const char **error);
@@ -17,6 +17,9 @@ int dock_frames_retired(void);
 unsigned long dock_frames_held(void);
 /* Minimized-window tiles refused since retirement. */
 unsigned long dock_frames_refused(void);
+unsigned long dock_frames_tiles(void);
+unsigned long dock_frames_regions(void);
+unsigned long dock_frames_rectangles(void);
 #ifdef __cplusplus
 }
 #endif
