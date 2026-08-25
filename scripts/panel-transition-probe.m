@@ -1,168 +1,207 @@
 #import <AppKit/AppKit.h>
-#import <objc/runtime.h>
+#include <dlfcn.h>
+#include <mach-o/loader.h>
 #include <stdio.h>
 
 static NSWindow *fixture;
 static NSRunningApplication *previous;
 static CGPoint cursor;
 static FILE *report;
-static int awaiting_desktop, reported_desktop;
-static void (*register_companion)(id, SEL, unsigned, double);
+static double started;
+static double expected_height;
+static int stage, docked, failed;
+static id delegate;
+static uint32_t connection, watched;
+static int (*request_windows)(uint32_t, const uint32_t *, uint32_t);
+static int (*read_height)(uint32_t, int32_t *);
+static int (*remove_notice)(uint32_t,
+    void (*)(uint32_t, void *, uint32_t, void *), uint32_t, void *);
+
+static void advance(CFRunLoopObserverRef, CFRunLoopActivity, void *);
 
 static void
-registration(id space, SEL selector, unsigned window, double offset)
+notice(uint32_t type, void *bytes, uint32_t size, void *context)
 {
-	fprintf(report, "registration window=%u offset=%.1f\n", window, offset);
-	register_companion(space, selector, window, offset);
+	(void)type;
+	(void)bytes;
+	(void)size;
+	(void)context;
+	dispatch_async(dispatch_get_main_queue(), ^{ advance(NULL, 0, NULL); });
 }
 
-static NSString *
-panelinfo(void)
+static int
+admitted(void *symbol)
 {
-	CFMessagePortRef port;
-	CFDataRef reply = NULL;
-	NSString *text;
+	static const unsigned char uuid[16] = {
+		0x99, 0x5b, 0xcb, 0xdd, 0x56, 0x56, 0x3d, 0x16,
+		0xbf, 0xa1, 0x0a, 0xb3, 0x57, 0xc2, 0xa1, 0x3e
+	};
+	Dl_info info;
+	const struct mach_header_64 *header;
+	const struct load_command *command;
+	const char *cursor, *end;
+	uint32_t i;
 
-	port = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
-	if (!port)
-		return @"unavailable";
-	CFMessagePortSendRequest(port, 1, NULL, .1, .1,
-	    kCFRunLoopDefaultMode, &reply);
-	CFRelease(port);
-	if (!reply)
-		return @"unavailable";
-	text = [[NSString alloc] initWithData:(__bridge NSData *)reply
-	    encoding:NSUTF8StringEncoding];
-	CFRelease(reply);
-	return text;
+	if (!symbol || !dladdr(symbol, &info))
+		return 0;
+	header = info.dli_fbase;
+	if (header->magic != MH_MAGIC_64)
+		return 0;
+	cursor = (const char *)(header + 1);
+	end = cursor + header->sizeofcmds;
+	for (i = 0; i < header->ncmds && cursor + sizeof(*command) <= end; i++) {
+		command = (const struct load_command *)cursor;
+		if (command->cmdsize < sizeof(*command) ||
+		    command->cmdsize > (size_t)(end - cursor))
+			return 0;
+		if (command->cmd == LC_UUID &&
+		    command->cmdsize >= sizeof(struct uuid_command))
+			return !memcmp(((const struct uuid_command *)command)->uuid,
+			    uuid, sizeof(uuid));
+		cursor += command->cmdsize;
+	}
+	return 0;
 }
 
 static void
-screeninfo(void)
-{
-	NSScreen *screen = fixture.screen;
-	SEL has = sel_registerName("_hasMenuBar:");
-	SEL height = sel_registerName("_revealedMenuBarHeight");
-	Method hm = class_getInstanceMethod(NSScreen.class, has);
-	Method rm = class_getInstanceMethod(NSScreen.class, height);
-	BOOL auxiliary = NO;
-	BOOL present;
-	double revealed;
-
-	if (!hm || !rm || strcmp(method_getTypeEncoding(hm), "B24@0:8^B16") ||
-	    strcmp(method_getTypeEncoding(rm), "d16@0:8"))
-		abort();
-	present = ((BOOL (*)(id, SEL, BOOL *))method_getImplementation(hm))
-	    (screen, has, &auxiliary);
-	revealed = ((double (*)(id, SEL))method_getImplementation(rm))
-	    (screen, height);
-	fprintf(report, "screen hasMenuBar=%d auxiliary=%d revealedHeight=%.1f\n",
-	    present, auxiliary, revealed);
-}
-
-@interface PanelTransitionProbe : NSObject
-- (void)enter:(NSTimer *)timer;
-- (void)reveal:(NSTimer *)timer;
-- (void)sample:(NSTimer *)timer;
-- (void)leave:(NSTimer *)timer;
-- (void)poll:(NSTimer *)timer;
-@end
-
-@implementation PanelTransitionProbe
-- (void)enter:(NSTimer *)timer
+move(CGPoint point)
 {
 	CGEventRef event;
-	CGRect display;
 
-	(void)timer;
-	screeninfo();
-	fprintf(report, "before-fullscreen %s\n", panelinfo().UTF8String);
-	display = CGDisplayBounds(CGMainDisplayID());
-	event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved,
-	    CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display)),
+	event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, point,
 	    kCGMouseButtonLeft);
 	CGEventPost(kCGHIDEventTap, event);
 	CFRelease(event);
-	[fixture toggleFullScreen:nil];
 }
-- (void)reveal:(NSTimer *)timer
-{
-	CGEventRef event;
-	CGRect display;
 
-	(void)timer;
-	display = CGDisplayBounds(CGMainDisplayID());
-	event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved,
-	    CGPointMake(CGRectGetMidX(display), 0), kCGMouseButtonLeft);
-	CGEventPost(kCGHIDEventTap, event);
-	CFRelease(event);
-}
-- (void)sample:(NSTimer *)timer
+static void
+finish(int failure)
 {
-	(void)timer;
-	screeninfo();
-	fprintf(report, "fullscreen=%d\n",
-	    (fixture.styleMask & NSWindowStyleMaskFullScreen) != 0);
-	fprintf(report, "sample-panel %s\n", panelinfo().UTF8String);
-	for (NSWindow *window in NSApp.windows) {
-		NSRect rect = window.frame;
-		NSArray *records = CFBridgingRelease(CGWindowListCopyWindowInfo(
-		    kCGWindowListOptionIncludingWindow, (CGWindowID)window.windowNumber));
-		CGRect bounds = CGRectZero;
-		if (records.count)
-			CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)
-			    records[0][(__bridge NSString *)kCGWindowBounds], &bounds);
-		fprintf(report, "window=%ld class=%s visible=%d "
-		    "frame=%.0f,%.0f,%.0f,%.0f\n", (long)window.windowNumber,
-		    NSStringFromClass(window.class).UTF8String, window.visible,
-		    rect.origin.x, rect.origin.y, rect.size.width, rect.size.height);
-		fprintf(report, "  serverBounds=%.0f,%.0f,%.0f,%.0f\n",
-		    bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height);
-	}
-	fflush(report);
+	failed = failure;
+	fprintf(report, "finished time=%.3f failure=%d\n",
+	    NSDate.timeIntervalSinceReferenceDate - started, failure);
+	[NSApp stop:nil];
+	[NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
+	    location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0
+	    context:nil subtype:0 data1:0 data2:0] atStart:NO];
 }
-- (void)leave:(NSTimer *)timer
-{
-	(void)timer;
-	if (fixture.styleMask & NSWindowStyleMaskFullScreen)
-		[fixture toggleFullScreen:nil];
-	awaiting_desktop = 1;
-}
-- (void)poll:(NSTimer *)timer
-{
-	NSString *text;
 
-	(void)timer;
-	if (!awaiting_desktop || reported_desktop)
-		return;
-	text = panelinfo();
-	if ([text containsString:@"visible=1 onSpace=1 fullscreen=0"]) {
-		fprintf(report, "first-desktop-panel %s\n", text.UTF8String);
-		reported_desktop = 1;
-	}
+@interface ProbeDelegate : NSObject<NSWindowDelegate>
+@end
+@implementation ProbeDelegate
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)window
+{
+	(void)window;
+	fputs("AppKit rejected fullscreen entry\n", report);
+	finish(1);
 }
 @end
+
+static void
+closebutton(void)
+{
+	NSButton *button = [fixture standardWindowButton:NSWindowCloseButton];
+
+	fprintf(report, "close-button action=%s time=%.3f\n",
+	    NSStringFromSelector(button.action).UTF8String,
+	    NSDate.timeIntervalSinceReferenceDate - started);
+	if (!button || !button.enabled) {
+		finish(1);
+		return;
+	}
+	[button performClick:nil];
+}
+
+static void
+advance(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *context)
+{
+	CGRect display, bounds;
+	NSArray *records;
+	double height;
+	int32_t native_height;
+
+	(void)observer;
+	(void)activity;
+	(void)context;
+	if (!stage && NSApp.active && fixture.keyWindow) {
+		stage = 1;
+		[NSApp updateWindows];
+		[fixture displayIfNeeded];
+		if (read_height(CGMainDisplayID(), &native_height) ||
+		    native_height <= 0) {
+			finish(1);
+			return;
+		}
+		expected_height = native_height;
+		fprintf(report, "enter time=%.3f expected=%.0f\n",
+		    NSDate.timeIntervalSinceReferenceDate - started, expected_height);
+		display = CGDisplayBounds(CGMainDisplayID());
+		move(CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display)));
+		[fixture toggleFullScreen:nil];
+	} else if (stage == 2) {
+		for (NSWindow *window in NSApp.windows) {
+			if (![NSStringFromClass(window.class)
+			    isEqualToString:@"NSToolbarFullScreenWindow"])
+				continue;
+			if (watched != (uint32_t)window.windowNumber) {
+				watched = (uint32_t)window.windowNumber;
+				if (request_windows(connection, &watched, 1)) {
+					finish(1);
+					return;
+				}
+			}
+			records = CFBridgingRelease(CGWindowListCopyWindowInfo(
+			    kCGWindowListOptionIncludingWindow, (CGWindowID)window.windowNumber));
+			if (!records.count || !CGRectMakeWithDictionaryRepresentation(
+			    (__bridge CFDictionaryRef)records[0][(__bridge NSString *)
+			    kCGWindowBounds], &bounds))
+				continue;
+			height = expected_height;
+			if (bounds.origin.y != height)
+				continue;
+			fprintf(report, "revealed y=%.0f height=%.0f time=%.3f\n",
+			    bounds.origin.y, bounds.size.height,
+			    NSDate.timeIntervalSinceReferenceDate - started);
+			stage = 3;
+			if (docked)
+				[fixture toggleFullScreen:nil];
+			else
+				closebutton();
+			break;
+		}
+	}
+}
 
 int
 main(int argc, char **argv)
 {
 	@autoreleasepool {
-		PanelTransitionProbe *probe;
 		CGEventRef event;
-		NSDate *end;
-		Method registration_method;
+		CFRunLoopObserverRef observer;
+		CFRunLoopObserverContext context = {0};
+		CFRunLoopTimerRef deadline;
+		int (*add)(uint32_t,
+		    void (*)(uint32_t, void *, uint32_t, void *), uint32_t, void *);
+		uint32_t (*main_connection)(void);
 
 		if ((argc != 2 && argc != 3) || !(report = fopen(argv[1], "w")))
 			return 2;
+		docked = argc == 3 && !strcmp(argv[2], "docked");
+		started = NSDate.timeIntervalSinceReferenceDate;
 		[NSApplication sharedApplication];
-		registration_method = class_getInstanceMethod(
-		    NSClassFromString(@"NSCGSSpace"),
-		    sel_registerName("setMenuBarCompanionWindow:offset:"));
-		if (!registration_method || strcmp(method_getTypeEncoding(
-		    registration_method), "v28@0:8I16d20"))
-			abort();
-		register_companion = (void (*)(id, SEL, unsigned, double))
-		    method_setImplementation(registration_method, (IMP)registration);
+		add = dlsym(RTLD_DEFAULT, "SLSRegisterConnectionNotifyProc");
+		remove_notice = dlsym(RTLD_DEFAULT, "SLSRemoveConnectionNotifyProc");
+		request_windows = dlsym(RTLD_DEFAULT, "SLSRequestNotificationsForWindows");
+		main_connection = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
+		read_height = dlsym(RTLD_DEFAULT, "SLSGetDisplayMenubarHeight");
+		if (!admitted((void *)add) || !admitted((void *)remove_notice) ||
+		    !admitted((void *)request_windows) ||
+		    !admitted((void *)main_connection) || !admitted((void *)read_height))
+			return 2;
+		connection = main_connection();
+		if (add(connection, notice, 0x326, NULL) ||
+		    add(connection, notice, 0x32b, NULL))
+			return 2;
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
 		[NSApp finishLaunching];
 		previous = NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -170,44 +209,64 @@ main(int argc, char **argv)
 		cursor = CGEventGetLocation(event);
 		CFRelease(event);
 		fixture = [[NSWindow alloc] initWithContentRect:
-		    NSMakeRect(120, argc == 3 ? 490 : 120, 600, 360)
-		    styleMask:NSWindowStyleMaskTitled |
-		    NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
-		    NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+		    NSMakeRect(120, docked ? 490 : 120, 600, 360)
+		    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+		    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+		    backing:NSBackingStoreBuffered defer:NO];
 		fixture.releasedWhenClosed = NO;
+		delegate = [ProbeDelegate new];
+		fixture.delegate = delegate;
 		fixture.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
 		fixture.title = @"Panel transition probe";
+		[NSNotificationCenter.defaultCenter addObserverForName:
+		    NSWindowDidEnterFullScreenNotification object:fixture queue:nil
+		    usingBlock:^(NSNotification *note) {
+			CGRect display = CGDisplayBounds(CGMainDisplayID());
+			(void)note;
+			stage = 2;
+			fprintf(report, "entered time=%.3f\n",
+			    NSDate.timeIntervalSinceReferenceDate - started);
+			move(CGPointMake(CGRectGetMidX(display), display.origin.y));
+		}];
+		[NSNotificationCenter.defaultCenter addObserverForName:
+		    NSWindowDidExitFullScreenNotification object:fixture queue:nil
+		    usingBlock:^(NSNotification *note) {
+			(void)note;
+			fprintf(report, "exited time=%.3f\n",
+			    NSDate.timeIntervalSinceReferenceDate - started);
+			if (docked)
+				closebutton();
+			finish(0);
+		}];
+		[NSNotificationCenter.defaultCenter addObserverForName:
+		    NSWindowWillCloseNotification object:fixture queue:nil
+		    usingBlock:^(NSNotification *note) {
+			(void)note;
+			fprintf(report, "closed time=%.3f\n",
+			    NSDate.timeIntervalSinceReferenceDate - started);
+		}];
+		observer = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting,
+		    true, 0, advance, &context);
+		CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+		/* Failure deadline only; successful transitions end on their event. */
+		deadline = CFRunLoopTimerCreateWithHandler(NULL,
+		    CFAbsoluteTimeGetCurrent() + 5, 0, 0, 0,
+		    ^(CFRunLoopTimerRef timer) { (void)timer; finish(1); });
+		CFRunLoopAddTimer(CFRunLoopGetMain(), deadline, kCFRunLoopCommonModes);
 		[fixture makeKeyAndOrderFront:nil];
 		[NSApp activateIgnoringOtherApps:YES];
-		probe = [PanelTransitionProbe new];
-		[NSTimer scheduledTimerWithTimeInterval:3 target:probe
-		    selector:@selector(enter:) userInfo:nil repeats:NO];
-		[NSTimer scheduledTimerWithTimeInterval:6 target:probe
-		    selector:@selector(reveal:) userInfo:nil repeats:NO];
-		[NSTimer scheduledTimerWithTimeInterval:8 target:probe
-		    selector:@selector(sample:) userInfo:nil repeats:NO];
-		[NSTimer scheduledTimerWithTimeInterval:9 target:probe
-		    selector:@selector(leave:) userInfo:nil repeats:NO];
-		[NSTimer scheduledTimerWithTimeInterval:.02 target:probe
-		    selector:@selector(poll:) userInfo:nil repeats:YES];
-		end = [NSDate dateWithTimeIntervalSinceNow:12];
-		while (end.timeIntervalSinceNow > 0) {
-			NSEvent *next = [NSApp nextEventMatchingMask:NSEventMaskAny
-			    untilDate:[NSDate dateWithTimeIntervalSinceNow:.02]
-			    inMode:NSDefaultRunLoopMode dequeue:YES];
-			if (next)
-				[NSApp sendEvent:next];
-		}
-		fprintf(report, "final-panel %s\n", panelinfo().UTF8String);
-		fprintf(report, "restored-fixture=%s\n",
-		    NSStringFromRect(fixture.frame).UTF8String);
+		[NSApp run];
+		CFRunLoopObserverInvalidate(observer);
+		CFRelease(observer);
+		CFRunLoopTimerInvalidate(deadline);
+		CFRelease(deadline);
+		request_windows(connection, NULL, 0);
+		remove_notice(connection, notice, 0x326, NULL);
+		remove_notice(connection, notice, 0x32b, NULL);
 		[fixture close];
-		event = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, cursor,
-		    kCGMouseButtonLeft);
-		CGEventPost(kCGHIDEventTap, event);
-		CFRelease(event);
+		move(cursor);
 		[previous activateWithOptions:0];
 		fclose(report);
 	}
-	return 0;
+	return failed;
 }

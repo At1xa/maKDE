@@ -1,0 +1,233 @@
+#include <Block.h>
+#include <CommonCrypto/CommonDigest.h>
+#include <copyfile.h>
+#include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <signal.h>
+#include <spawn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include "dock-session.h"
+
+extern char **environ;
+
+struct mak4_dock_session {
+	char *root, *state;
+	char copy[PATH_MAX], port[128], oldport[128];
+	pid_t dock, child;
+	unsigned int references;
+	int stopped, stage;
+	void (^finished)(int);
+};
+
+static void advance(struct mak4_dock_session *);
+
+static void
+release(struct mak4_dock_session *session)
+{
+	if (--session->references)
+		return;
+	Block_release(session->finished);
+	free(session->root);
+	free(session->state);
+	free(session);
+}
+
+static int
+prepare(struct mak4_dock_session *session)
+{
+	CC_MD5_CTX hash;
+	unsigned char digest[CC_MD5_DIGEST_LENGTH], bytes[16384];
+	char source[PATH_MAX], temporary[PATH_MAX], record[PATH_MAX];
+	char sum[CC_MD5_DIGEST_LENGTH * 2 + 1];
+	FILE *file;
+	int oldpid, ready;
+	ssize_t count;
+	int fd;
+	size_t i;
+
+	if (snprintf(source, sizeof(source), "%s/build/dock-background.dylib",
+	    session->root) >= (int)sizeof(source))
+		return 0;
+	if ((fd = open(source, O_RDONLY | O_CLOEXEC)) < 0)
+		return 0;
+	CC_MD5_Init(&hash);
+	while ((count = read(fd, bytes, sizeof(bytes))) != 0) {
+		if (count < 0) {
+			if (errno == EINTR)
+				continue;
+			close(fd);
+			return 0;
+		}
+		CC_MD5_Update(&hash, bytes, (CC_LONG)count);
+	}
+	close(fd);
+	CC_MD5_Final(digest, &hash);
+	for (i = 0; i < sizeof(digest); i++)
+		snprintf(sum + i * 2, 3, "%02x", digest[i]);
+	if (snprintf(session->copy, sizeof(session->copy),
+	    "%s/dock-background-%s.dylib", session->state, sum) >=
+	    (int)sizeof(session->copy))
+		return 0;
+	snprintf(session->port, sizeof(session->port),
+	    "org.mak4.dock-background-%s", sum);
+	snprintf(temporary, sizeof(temporary), "%s/.dock-background.%d.%d",
+	    session->state, getpid(), session->dock);
+	unlink(temporary);
+	if (copyfile(source, temporary, NULL, COPYFILE_DATA | COPYFILE_EXCL))
+		return 0;
+	ready = !link(temporary, session->copy) || errno == EEXIST;
+	unlink(temporary);
+	if (!ready)
+		return 0;
+	session->stage = 1;
+	snprintf(record, sizeof(record), "%s/dock-background.loaded",
+	    session->state);
+	if ((file = fopen(record, "r"))) {
+		if (fscanf(file, "%d %127s", &oldpid,
+		    session->oldport) == 2 &&
+		    oldpid == session->dock &&
+		    !strncmp(session->oldport,
+		    "org.mak4.dock-background-", 25) &&
+		    strcmp(session->oldport, session->port))
+			session->stage = 0;
+		fclose(file);
+	}
+	return 1;
+}
+
+static void
+complete(struct mak4_dock_session *session, int success)
+{
+	char path[PATH_MAX], temporary[PATH_MAX];
+	FILE *file;
+
+	if (session->stopped)
+		return;
+	if (success) {
+		snprintf(path, sizeof(path), "%s/dock-background.loaded",
+		    session->state);
+		snprintf(temporary, sizeof(temporary), "%s/dock-background.%d",
+		    session->state, getpid());
+		if ((file = fopen(temporary, "w"))) {
+			fprintf(file, "%d %s\n", session->dock, session->port);
+			if (fclose(file) || rename(temporary, path))
+				success = 0;
+			unlink(temporary);
+		} else {
+			success = 0;
+		}
+	}
+	session->finished(success);
+}
+
+static void
+advance(struct mak4_dock_session *session)
+{
+	char executable[PATH_MAX], assets[PATH_MAX], pid[32];
+	char *argv[6];
+	dispatch_source_t exit;
+	pid_t child;
+	int error;
+
+	if (session->stopped)
+		return;
+	if (session->stage == 4) {
+		complete(session, 1);
+		return;
+	}
+	snprintf(executable, sizeof(executable), "%s/build/%s", session->root,
+	    session->stage == 1 ? "mak4-inject" : "dock-call");
+	snprintf(assets, sizeof(assets), "%s/assets/oxygen-panel",
+	    session->root);
+	snprintf(pid, sizeof(pid), "%d", session->dock);
+	argv[0] = executable;
+	argv[1] = !session->stage ? session->oldport :
+	    session->stage == 1 ? pid : session->port;
+	argv[2] = !session->stage ? "release" : session->stage == 1 ?
+	    session->copy : session->stage == 2 ? "fade-on" : "frames-retire";
+	argv[3] = session->stage > 1 ? assets : NULL;
+	argv[4] = NULL;
+	error = posix_spawn(&child, executable, NULL, NULL, argv, environ);
+	if (error) {
+		complete(session, 0);
+		return;
+	}
+	session->child = child;
+	++session->references;
+	exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+	    (uintptr_t)child, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+	if (!exit)
+		abort();
+	dispatch_source_set_event_handler(exit, ^{
+		int status;
+		pid_t reaped;
+
+		do {
+			reaped = waitpid(child, &status, WNOHANG);
+		} while (reaped < 0 && errno == EINTR);
+		session->child = 0;
+		dispatch_source_cancel(exit);
+		if (!session->stopped) {
+			if (reaped == child && WIFEXITED(status) &&
+			    (!WEXITSTATUS(status) ||
+			    (!session->stage && WEXITSTATUS(status) == 3))) {
+				++session->stage;
+				advance(session);
+			} else {
+				complete(session, 0);
+			}
+		}
+	});
+	dispatch_source_set_cancel_handler(exit, ^{
+		dispatch_release(exit);
+		release(session);
+	});
+	dispatch_resume(exit);
+}
+
+struct mak4_dock_session *
+mak4_dock_session_start(const char *root, const char *state, pid_t pid,
+    void (^finished)(int))
+{
+	struct mak4_dock_session *session;
+
+	if (!(session = calloc(1, sizeof(*session))) ||
+	    !(session->root = strdup(root)) ||
+	    !(session->state = strdup(state)))
+		abort();
+	session->dock = pid;
+	session->references = 2;
+	session->finished = Block_copy(finished);
+	dispatch_async(dispatch_get_global_queue(
+	    QOS_CLASS_USER_INITIATED, 0), ^{
+		int ready = prepare(session);
+
+		dispatch_async(dispatch_get_main_queue(), ^{
+			if (ready)
+				advance(session);
+			else
+				complete(session, 0);
+			release(session);
+		});
+	});
+	return session;
+}
+
+void
+mak4_dock_session_stop(struct mak4_dock_session *session)
+{
+	if (!session || session->stopped)
+		return;
+	session->stopped = 1;
+	if (session->child)
+		kill(session->child, SIGKILL);
+	release(session);
+}

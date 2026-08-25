@@ -78,6 +78,19 @@ build/dock-lifecycle-probe.dylib: scripts/dock-lifecycle-probe.c
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/census.txt"' $< -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
 	codesign --force --sign - $@
 
+build/dock-order-probe.dylib: scripts/dock-order-probe.c build/import-page.o
+	@mkdir -p build/probe/dock-retirement
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/order.txt"' $< build/import-page.o -lobjc -o $@
+	codesign --force --sign - $@
+
+build/window-notice-probe: scripts/window-notice-probe.m
+	@mkdir -p build/probe/window-notice
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+
+build/panel-transition-probe: scripts/panel-transition-probe.m
+	@mkdir -p build/probe/panel-transition
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+
 build/dock-retirement-client: tests/dock-retirement-client.m
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
@@ -614,8 +627,12 @@ test-live: build/mak4-inject build/menubar-bar.dylib build/menubar-bar build/men
 
 # Live, with the installed panel on: Mission Control fade without native outputs.
 .PHONY: test-panel-fade
-test-panel-fade:
-	bash tests/panel-fade.sh
+build/panel-fade-test: tests/panel-fade.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations -fblocks $< -framework ApplicationServices -framework CoreServices -o $@
+
+test-panel-fade: build/panel-fade-test
+	./build/panel-fade-test "$(PREFIX)/libexec/mak4"
 
 clean:
 	rm -rf build
@@ -661,6 +678,40 @@ TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o 
 TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -framework ImageIO -framework IOKit
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/menu-signal.o build/update-schedule.o build/owner-watch.o build/menu-window-set.o
+
+PANEL_TRAY += build/docking.o build/dock-session.o build/menu-query.o
+
+build/menu-query.o: src/panel/menu-query.c src/panel/menu-query.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+
+build/menu-query-test: tests/menu-query.c build/menu-query.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/menu-query.o -framework ApplicationServices -o $@
+
+.PHONY: test-menu-query
+test-menu-query: build/menu-query-test
+	./build/menu-query-test
+test: test-menu-query
+
+build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/menu-query.h
+
+build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -Wno-deprecated-declarations -fblocks -c $< -o $@
+
+build/dock-session-test: tests/dock-session.c build/dock-session.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/dock-session.o -framework CoreFoundation -o $@
+
+.PHONY: test-dock-session
+test-dock-session: build/dock-session-test
+	./build/dock-session-test
+test: test-dock-session
+
+build/docking.o: src/panel/docking.c src/panel/docking.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/panel-items build/panel-host-test: build/docking.o src/panel/docking.h build/dock-session.o src/panel/dock-session.h
 
 build/menu-window-set.o: src/menubar/menu-window-set.c src/menubar/menu-window-set.h
 	@mkdir -p build

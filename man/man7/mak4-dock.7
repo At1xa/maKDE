@@ -125,6 +125,12 @@ restores the strip through
 .Fn dock_frames_restore .
 The Dock process continues serving Spaces, Mission Control, Launchpad and wallpaper.
 .Pp
+.Pa src/panel/dock-session.c
+reapplies retirement and the Mission Control fade when the Dock launches.
+The panel host observes the workspace running-application registry and process-exit events.
+The injector and command helpers advance on child-exit events, without polling or fixed delays.
+Startup readiness is published after both hooks are installed.
+.Pp
 The admitted image is Dock arm64e \f(CR485B9145-9FF0-3738-B6FD-DC9D9EB50E6C\fR.
 The gate checks method signatures, implementation addresses and instruction bytes before changing production.
 .Ss Animation
@@ -134,8 +140,11 @@ StartAnimation at \f(CR0x100030608\fR sets flag \f(CR0x1003e2c78\fR and signals 
 intercepts the Dock's \f(CRpthread_cond_signal\fR import and holds only that signal.
 .Pp
 The mutex import gate parks the animation thread before the update at \f(CR0x10005a33c\fR.
-Retirement wakes an idle thread and waits for acknowledgement at that gate before releasing windows.
-Restoration rebuilds the strip, resumes the parked thread and calls native StartAnimation.
+Retirement wakes an idle thread and waits for acknowledgement at that gate before emptying the strip.
+Restoration refills the strip, resumes the parked thread and calls native StartAnimation.
+.Pp
+On quit, StopAnimation at \f(CR0x10005a2fc\fR clears running flag \f(CR0x1003d3698\fR, calls StartAnimation and joins the animation thread.
+The gate passes a signal sent while that flag is clear and releases the parked thread.
 .Ss App tiles
 .Pa src/dock/lifecycle.c
 refuses these initializers before tile construction:
@@ -149,8 +158,8 @@ refuses these initializers before tile construction:
 .El
 .Pp
 Restoration enumerates foreground apps through \f(CR_LSCopyMatchingApplicationsWithItems\fR.
-The Dock's startup helper at \f(CR0x1000174d8\fR reconciles those apps with the retained tile model.
-An app launched during retirement therefore receives a tile when the strip returns.
+The Dock's startup helper at \f(CR0x1000174d8\fR adds a tile for each app passed to the helper.
+Restoration passes only apps without a tile in \f(CR0x1003ec0d0\fR, so each app has one tile.
 .Ss Minimized windows
 \f(CRDSMinimizeWindowWithTitle\fR at \f(CR0x1000633c0\fR completes a minimize into an app tile on a separate timer.
 Other minimizes create a \f(CRDOCKWindowTile\fR and wait for its animation to finish.
@@ -160,11 +169,20 @@ Unminimizing uses the native path.
 .Ss Strip windows
 Global \f(CR0x1003ec258\fR owns the strip's \f(CRDock.WALayerKitWindow\fR.
 Global \f(CR0x1003ec260\fR owns a display-transition \f(CRDock.DockWindowCopy\fR.
-Retirement detaches the floor layer, clears both owners and releases both windows.
+Retirement detaches the floor layer, releases the copy window and orders the strip window out.
 The gate refuses \f(CRDock.DockWindowCopy init\fR at \f(CR0x10019b85c\fR to prevent recreation during display transitions.
 .Pp
-Restoration reconstructs the strip with the current display frame, connection, tags and level from native startup.
-The floor layer attaches to the new window, which joins the native window collection.
+The strip window object stays because the Space transition at \f(CR0x1001dc6cc\fR traps on a nil strip.
+While retired, two imports refuse to order the strip in:
+.Bl -tag -width Ds
+.It Li CGSOrderWindow
+the Dock's reorder of an ordered-out strip.
+.It Li SLSTransactionOrderWindowGroup
+the show path at \f(CR0x100071c40\fR, which a fullscreen exit reaches.
+.El
+.Pp
+Restoration attaches the floor layer and orders the strip in.
+An autohide change made while retired can hide the restored strip.
 System-service windows remain owned by the Dock.
 .Ss Edge input
 The active strip edge comes from the background event region, set at \f(CR0x1000181c8\fR.
@@ -185,7 +203,10 @@ Autohide preferences are not changed by retirement.
 .Ss Checks
 .Sy make test-dock-retirement-live AUTO_INSTALL=0
 checks the installed runtime with the panel already on.
-The check disables autohide and verifies window destruction, the zero rectangle, tile refusal, minimize completion and app reconciliation.
+The check disables autohide while the strip is restored.
+The check verifies the ordered-out strip, zero rectangle, tile refusal and minimize completion.
+The strip must stay out through a fullscreen round trip, and each app has one tile after restoration.
+.Pp
 The check restores the previous autohide value.
 The fixture owns its windows and restores the retired strip state before exit.
 Outputs are under
@@ -195,6 +216,11 @@ Outputs are under
 builds a read-only method, ivar and window census.
 Loading that probe with the installed injector writes
 .Pa build/probe/dock-retirement/census.txt .
+.Pp
+.Sy make build/dock-order-probe.dylib AUTO_INSTALL=0
+builds a probe logging the calls that order the strip in or out.
+The probe is injected while the strip is restored and writes
+.Pa build/probe/dock-retirement/order.txt .
 .Sh Geometry and ownership
 Fullscreen parent, wall and content Spaces differ.
 See

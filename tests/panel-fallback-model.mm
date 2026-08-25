@@ -72,7 +72,9 @@ int main(){@autoreleasepool{
     fixtureItems=@[@{@"title":@"Apple",@"enabled":@YES},@{@"title":@"File",@"enabled":@YES},@{@"title":@"Edit",@"enabled":@NO}];
     MAK4AXMenuView *view=[[MAK4AXMenuView alloc] initWithFrame:NSMakeRect(0,0,800,48)];
     view.font=[NSFont menuBarFontOfSize:14];view.contentLeft=10;
-    [view showApplication:getpid() screen:NSZeroRect];
+    AXUIElementRef app=AXUIElementCreateApplication(getpid());
+    NSArray *queried=CFBridgingRelease(mak4_menu_query_items(app,fixtureAttribute));
+    CFRelease(app);[view showItems:queried];
     NSArray *items=[view valueForKey:@"_items"];
     check::that(items.count==2 && [items[0][@"title"] isEqual:@"File"] && [items[1][@"title"] isEqual:@"Edit"],"Fallback keeps application menu order and excludes the Apple menu");
     check::that([items[0][@"enabled"] boolValue] && ![items[1][@"enabled"] boolValue],"Fallback preserves native enabled states");

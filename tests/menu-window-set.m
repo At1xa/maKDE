@@ -63,6 +63,7 @@ main(void)
 		NSArray *snapshot, *changed;
 		NSMutableArray *many = [NSMutableArray new];
 		NSDictionary *visible;
+		uint32_t extra[3];
 		unsigned i, before;
 
 		[name appendString:@"bar"];
@@ -117,9 +118,30 @@ main(void)
 		CHECK(!mak4_menu_window_visible((__bridge CFArrayRef)snapshot,
 		    UINT32_MAX));
 		CHECK(!mak4_menu_window_visible(NULL, 2));
+		extra[0] = 30, extra[1] = 12, extra[2] = 30;
+		CHECK(mak4_menu_windows_extra(&windows, extra, 3, 17,
+		    request) == 1);
+		CHECK(last_count == 11 && last[1] == 11 && last[2] == 12);
+		CHECK(last[3] == 13 && last[10] == 30);
+		CHECK(mak4_menu_windows_extra_contains(&windows, 30));
+		CHECK(!mak4_menu_windows_contains(&windows, 30));
+		CHECK(!mak4_menu_windows_extra_contains(&windows, 11));
+		before = requests;
+		CHECK(mak4_menu_windows_extra(&windows, extra, 3, 17,
+		    request) == 0);
+		CHECK(requests == before);
+		fail = 1;
+		CHECK(mak4_menu_windows_extra(&windows, extra, 1, 17,
+		    request) < 0);
+		CHECK(windows.extra_count == 2);
+		fail = 0;
 		CHECK(mak4_menu_windows_refresh(&windows,
 		    (__bridge CFArrayRef)@[], 17, request) == 1);
-		CHECK(last_count == 0 && windows.count == 0);
+		CHECK(last_count == 2 && last[0] == 12 && last[1] == 30);
+		CHECK(windows.count == 0);
+		CHECK(mak4_menu_windows_extra(&windows, NULL, 0, 17,
+		    request) == 1);
+		CHECK(last_count == 0);
 		before = requests;
 		mak4_menu_windows_stop(&windows, 17, request);
 		CHECK(requests == before + 1 && !windows.ids && !windows.scratch);
@@ -129,7 +151,8 @@ main(void)
 		    (__bridge CFArrayRef)snapshot, 17, request) == 1);
 		mak4_menu_windows_stop(&windows, 17, request);
 		puts("PASS: sorted/deduplicated native IDs, off-screen discovery, "
-		    "1000 buffer-reusing refreshes, failure recovery and restart");
+		    "1000 buffer-reusing refreshes, extra windows requested "
+		    "with them, failure recovery and restart");
 	}
 	return 0;
 }

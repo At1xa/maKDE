@@ -10,6 +10,9 @@ static FILE *report;
 - (void)restore:(NSTimer *)timer;
 - (void)stop:(NSTimer *)timer;
 - (void)check:(NSTimer *)timer;
+- (void)enter:(NSTimer *)timer;
+- (void)leave:(NSTimer *)timer;
+- (void)settle:(NSTimer *)timer;
 @end
 
 @implementation RetirementFixture
@@ -33,6 +36,26 @@ static FILE *report;
 	fprintf(report, "restored=%d\n", !window.miniaturized);
 	fflush(report);
 }
+- (void)enter:(NSTimer *)timer
+{
+	(void)timer;
+	[window toggleFullScreen:nil];
+}
+- (void)leave:(NSTimer *)timer
+{
+	(void)timer;
+	fprintf(report, "fullscreen=%d\n",
+	    (window.styleMask & NSWindowStyleMaskFullScreen) != 0);
+	[window toggleFullScreen:nil];
+	fflush(report);
+}
+- (void)settle:(NSTimer *)timer
+{
+	(void)timer;
+	fprintf(report, "windowed=%d\n",
+	    !(window.styleMask & NSWindowStyleMaskFullScreen));
+	fflush(report);
+}
 - (void)stop:(NSTimer *)timer
 {
 	(void)timer;
@@ -54,8 +77,10 @@ main(int argc, char **argv)
 		[NSApp finishLaunching];
 		window = [[NSWindow alloc] initWithContentRect:NSMakeRect(80, 80,
 		    240, 100) styleMask:NSWindowStyleMaskTitled |
-		    NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered
-		    defer:NO];
+		    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
+		    backing:NSBackingStoreBuffered defer:NO];
+		window.collectionBehavior =
+		    NSWindowCollectionBehaviorFullScreenPrimary;
 		window.releasedWhenClosed = NO;
 		window.title = @"Dock retirement fixture";
 		[window orderBack:nil];
@@ -67,7 +92,13 @@ main(int argc, char **argv)
 		    selector:@selector(restore:) userInfo:nil repeats:NO];
 		[NSTimer scheduledTimerWithTimeInterval:3 target:fixture
 		    selector:@selector(check:) userInfo:nil repeats:NO];
-		[NSTimer scheduledTimerWithTimeInterval:12 target:fixture
+		[NSTimer scheduledTimerWithTimeInterval:4 target:fixture
+		    selector:@selector(enter:) userInfo:nil repeats:NO];
+		[NSTimer scheduledTimerWithTimeInterval:6 target:fixture
+		    selector:@selector(leave:) userInfo:nil repeats:NO];
+		[NSTimer scheduledTimerWithTimeInterval:8 target:fixture
+		    selector:@selector(settle:) userInfo:nil repeats:NO];
+		[NSTimer scheduledTimerWithTimeInterval:14 target:fixture
 		    selector:@selector(stop:) userInfo:nil repeats:NO];
 		fprintf(report, "pid=%d\n", getpid());
 		fflush(report);

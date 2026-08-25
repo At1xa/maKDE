@@ -1,7 +1,11 @@
 AppKit/
+ApplicationServices/
 Block.h
+CommonCrypto/
+copyfile.h
 CoreGraphics/
 CoreFoundation/
+CoreServices/
 CoreText/
 dispatch/
 Security/

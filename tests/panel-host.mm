@@ -38,7 +38,7 @@ static void raiseApplication(NSRunningApplication *application){
 static int dockingState(NSString *root){
  MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:root configuration:@{@"integrated":@YES,@"floating":@YES}];
  [host adoptDesktop:std::string("desktop-a")];
- [host setValue:@YES forKey:@"touchSettled"];[host setTouching:true];
+ [host setTouching:true];
  check::that([[host valueForKey:@"docked"] boolValue],"A touching window docks its desktop");
  [host adoptDesktop:std::string()];
  [host updateTouching:@[]];[host setTouching:false];
@@ -52,14 +52,15 @@ static int dockingState(NSString *root){
  check::that([[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==0,
              "Switching desktops preserves the saved docked pose");
  [host setTouching:false];
- check::that([[host valueForKey:@"touchWaiting"] boolValue],"Coverage changes within a desktop retain the debounce");
+ check::that(![[host valueForKey:@"docked"] boolValue],"Coverage changes apply without waiting for a timer");
+ [host setTouching:true];
  [host adoptDesktop:std::string()];
- [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.03]];
- check::that(![[host valueForKey:@"touchSettled"] boolValue] && ![[host valueForKey:@"touchWaiting"] boolValue],
-             "A callback from the previous Space cannot settle fullscreen coverage");
+ [host setTouching:false];
+ check::that(![[host valueForKey:@"docked"] boolValue],
+             "Fullscreen has no desktop coverage state");
  [host adoptDesktop:std::string("desktop-a")];
  check::that([[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==0,
-             "An interrupted undock leaves the saved desktop docked");
+             "Fullscreen coverage cannot overwrite the saved desktop pose");
  return check::finish("Panel docking state");
 }
 static int updateSchedule(NSString *root){

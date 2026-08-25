@@ -1237,7 +1237,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
 	uint64_t ws_start, menu_start;
 	pid_t old_menus, old_host, watcher_spawn, host_spawn;
-	pid_t height_job, tray_job, fade_job;
+	pid_t height_job, tray_job;
 	char *reserve, *displays, *blur;
 	int rc;
 
@@ -1376,19 +1376,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		part_time("system-tray", tray_start);
 		_exit(f);
 	}
-	fflush(stdout);
-	fade_job = fork_checked();
-	if (fade_job == 0) {
-		if (dock_panel("1", "fade-on"))
-			fputs("WARNING: the panel does not follow the Mission "
-			      "Control fade.\n",
-			      stderr);
-		/* The panel has the tasks: the Dock stops drawing its own. */
-		if (dock_panel("0", "frames-retire"))
-			fputs("WARNING: the Dock still draws its own frames.\n",
-			      stderr);
-		_exit(0);
-	}
 	menu_start = now_ms();
 	{
 		struct vec a = {0};
@@ -1436,7 +1423,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		wait_status(host_spawn);
 		wait_status(height_job);
 		wait_status(tray_job);
-		wait_status(fade_job);
 		{
 			char *off[] = {(char *)"off"};
 
@@ -1448,7 +1434,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	if (wait_status(host_spawn)) {
 		wait_status(height_job);
 		wait_status(tray_job);
-		wait_status(fade_job);
 		{
 			char *off[] = {(char *)"off"};
 
@@ -1456,7 +1441,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		}
 		die("panel host failed");
 	}
-	wait_status(fade_job);
 	part_time("window", menu_start);
 	wait_status(height_job);
 	if (wait_status(tray_job)) {

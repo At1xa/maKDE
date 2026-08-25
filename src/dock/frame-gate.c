@@ -37,6 +37,8 @@
 #define BASE 0x100000000ULL
 #define START 0x100030608ULL
 #define COND 0x1003d3668ULL
+#define STOP 0x10005a2fcULL
+#define RUNNING 0x1003d3698ULL
 
 typedef int (*Signal)(pthread_cond_t *);
 typedef int (*Lock)(pthread_mutex_t *);
@@ -62,6 +64,12 @@ static const uint32_t threadstart[] = {
 static const uint32_t updatestart[] = {
 	0xd503237f, 0xa9bd57f6, 0xa9014ff4, 0xa9027bfd
 };
+/* StopAnimation: running = 0, StartAnimation, join the thread. */
+static const uint32_t stop[] = {
+	0xd503237f, 0xd10083ff, 0xa9017bfd, 0x910043fd, 0xb0001bc8,
+	0x911a6108, 0x089ffd1f, 0x97ff58bc
+};
+static volatile uint8_t *running;
 
 static void **slot;
 static void *saved;
@@ -137,13 +145,23 @@ admitted(const struct mach_header_64 *header)
 	return 0;
 }
 
+/*
+ * A quitting Dock clears its running flag, wakes the animation thread and
+ * joins it (StopAnimation); the parked thread is released so it can exit.
+ */
 static int
 gate(pthread_cond_t *c)
 {
-	if (c == cond) {
+	if (c != cond)
+		return original(c);
+	if (__atomic_load_n(running, __ATOMIC_ACQUIRE)) {
 		held++;
 		return 0;
 	}
+	pthread_mutex_lock(animationmutex);
+	__atomic_store_n(&blocking, 0, __ATOMIC_RELEASE);
+	pthread_cond_broadcast(&parked);
+	pthread_mutex_unlock(animationmutex);
 	return original(c);
 }
 
@@ -197,7 +215,8 @@ dock_frames_retire(const char **error)
 	    memcmp((const void *)(0x100018364ULL + slide), threadstart,
 	    sizeof(threadstart)) ||
 	    memcmp((const void *)(0x10005a33cULL + slide), updatestart,
-	    sizeof(updatestart))) {
+	    sizeof(updatestart)) ||
+	    memcmp((const void *)(STOP + slide), stop, sizeof(stop))) {
 		*error = "Dock StartAnimation differs from the admitted build";
 		return -1;
 	}
@@ -228,6 +247,7 @@ dock_frames_retire(const char **error)
 	animationknown = 0;
 	__atomic_store_n(&blocking, 1, __ATOMIC_RELEASE);
 	cond = (pthread_cond_t *)(COND + slide);
+	running = (volatile uint8_t *)(RUNNING + slide);
 	saved = *slot;
 	locksaved = *lockslot;
 	held = refused = 0;

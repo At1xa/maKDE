@@ -5,8 +5,8 @@
 extern "C" {
 #endif
 /*
- * Stops Dock frames and new app/minimized tiles, releases its strip windows,
- * clears its edge region and published geometry. 0 on success;
+ * Stops Dock frames and new app/minimized tiles, empties and orders out its
+ * strip window, clears its edge region and published geometry. 0 on success;
  * otherwise *error says why and nothing changed.
  */
 int dock_frames_retire(const char **error);

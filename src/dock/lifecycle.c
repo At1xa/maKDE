@@ -18,6 +18,8 @@ typedef struct { unsigned int high, low; } Psn;
 typedef int (*Mask)(uint32_t, uint32_t, void *);
 typedef int (*PublishRect)(uint32_t, CGRect, int, int);
 typedef int (*Broadcast)(uint32_t, const void *, uint32_t);
+typedef int (*Order)(uint32_t, uint32_t, int, uint32_t);
+typedef int (*OrderGroup)(CFTypeRef, uint32_t, int, uint32_t);
 
 struct hook {
 	const char *class, *selector, *encoding;
@@ -41,6 +43,10 @@ static id refusecopy(id self, SEL selector);
 static int maskregion(uint32_t cid, uint32_t mask, void *region);
 static int publishrect(uint32_t cid, CGRect rect, int reason, int orientation);
 static int broadcast(uint32_t code, const void *data, uint32_t size);
+static int orderwindow(uint32_t cid, uint32_t wid, int place,
+    uint32_t relative);
+static int ordergroup(CFTypeRef transaction, uint32_t wid, int place,
+    uint32_t relative);
 
 static struct hook hooks[] = {
 	{"DOCKProcessTile", "initWithPSN:url:bookmark:name:useProcessName:",
@@ -65,6 +71,10 @@ static struct import imports[] = {
 	{"SLSSetDockRectWithOrientation", (void *)publishrect,
 	 NULL, NULL, NULL},
 	{"CGSPostBroadcastNotification", (void *)broadcast,
+	 NULL, NULL, NULL},
+	{"CGSOrderWindow", (void *)orderwindow,
+	 NULL, NULL, NULL},
+	{"SLSTransactionOrderWindowGroup", (void *)ordergroup,
 	 NULL, NULL, NULL}
 };
 static intptr_t image_slide;
@@ -73,8 +83,12 @@ static unsigned long tiles, regions, rectangles;
 static Mask originalmask;
 static PublishRect originalrect;
 static Broadcast originalbroadcast;
+static Order originalorder;
+static OrderGroup originalgroup;
+static int (*orderedin)(uint32_t, uint32_t, unsigned char *);
 static void (*readrect)(uint32_t, CGRect *, int *, int *);
 static CFArrayRef (*runningapps)(int, CFIndex, const void **, const void **);
+static void (*asnparts)(CFTypeRef, unsigned int *, unsigned int *);
 static const void **applicationtype, **foregroundtype;
 static CGRect native_rect;
 static int native_reason, native_orientation;
@@ -196,6 +210,25 @@ broadcast(uint32_t code, const void *data, uint32_t size)
 	return originalbroadcast(code, data, size);
 }
 
+/* The Dock orders its strip in again when it finds the window ordered out. */
+static int
+orderwindow(uint32_t cid, uint32_t wid, int place, uint32_t relative)
+{
+	if (active && place && cid == connection() &&
+	    wid == windowid(get(0x1003ec258)))
+		return 0;
+	return originalorder(cid, wid, place, relative);
+}
+
+/* Showing the Dock (0x100071c40) orders the strip in through a transaction. */
+static int
+ordergroup(CFTypeRef transaction, uint32_t wid, int place, uint32_t relative)
+{
+	if (active && place && wid == windowid(get(0x1003ec258)))
+		return 0;
+	return originalgroup(transaction, wid, place, relative);
+}
+
 static void **
 findslot(void *target)
 {
@@ -246,12 +279,8 @@ prepare(const char **error)
 		    objc_getClass(hooks[i].class),
 		    sel_registerName(hooks[i].selector));
 	}
-	if (!method("Dock.WALayerKitWindow",
-	    "initWithFrame:connection:display:tags:level:",
-	    "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16I48I52Q56i64",
-	    0x100222a10) || !method("Dock.WAWindow", "wid", "I16@0:8",
-	    0x1001b1a1c) || !method("Dock.WALayerKitWindow", "dealloc",
-	    "v16@0:8", 0x100222ae0)) {
+	if (!method("Dock.WAWindow", "wid", "I16@0:8", 0x1001b1a1c) ||
+	    !get(0x1003ec258)) {
 		*error = "Dock window lifecycle differs from admitted build";
 		return -1;
 	}
@@ -267,18 +296,47 @@ prepare(const char **error)
 	originalmask = (Mask)imports[0].original;
 	originalrect = (PublishRect)imports[1].original;
 	originalbroadcast = (Broadcast)imports[2].original;
+	originalorder = (Order)imports[3].original;
+	originalgroup = (OrderGroup)imports[4].original;
+	orderedin = dlsym(RTLD_DEFAULT, "CGSWindowIsOrderedIn");
 	readrect = dlsym(RTLD_DEFAULT, "SLSGetDockRectWithOrientation");
 	runningapps = dlsym(RTLD_DEFAULT,
 	    "_LSCopyMatchingApplicationsWithItems");
+	asnparts = dlsym(RTLD_DEFAULT, "_LSASNExtractHighAndLowParts");
 	applicationtype = dlsym(RTLD_DEFAULT, "_kLSApplicationTypeKey");
 	foregroundtype = dlsym(RTLD_DEFAULT,
 	    "_kLSApplicationForegroundTypeKey");
-	if (!readrect || !runningapps || !applicationtype || !foregroundtype ||
-	    !dlsym(RTLD_DEFAULT, "CGSSetWindowProperty") ||
-	    !dlsym(RTLD_DEFAULT, "CGSOrderWindow") ||
-	    !dlsym(RTLD_DEFAULT, "SLSWindowSetTrustedForObscuring")) {
+	if (!readrect || !runningapps || !asnparts || !applicationtype ||
+	    !foregroundtype ||
+	    !orderedin) {
 		*error = "Dock restoration symbols unavailable";
 		return -1;
+	}
+	return 0;
+}
+
+/* Apps running since before retirement kept their tiles. */
+static int
+hastile(id contents, CFTypeRef app)
+{
+	Psn psn, *candidate;
+	unsigned long count, i;
+	id tile;
+
+	asnparts(app, &psn.high, &psn.low);
+	count = ((unsigned long (*)(id, SEL))objc_msgSend)(contents,
+	    sel_registerName("count"));
+	for (i = 0; i < count; i++) {
+		tile = ((id (*)(id, SEL, unsigned long))objc_msgSend)(contents,
+		    sel_registerName("objectAtIndex:"), i);
+		if (!class_respondsToSelector(object_getClass(tile),
+		    sel_registerName("psn")))
+			continue;
+		candidate = ((Psn *(*)(id, SEL))objc_msgSend)(tile,
+		    sel_registerName("psn"));
+		if (candidate && candidate->high == psn.high &&
+		    candidate->low == psn.low)
+			return 1;
 	}
 	return 0;
 }
@@ -288,6 +346,7 @@ restoreapps(void)
 {
 	CFArrayRef apps;
 	CFIndex i, index;
+	CFTypeRef app;
 	id contents;
 	uintptr_t (*add)(CFTypeRef, uintptr_t, int, unsigned long);
 
@@ -299,59 +358,49 @@ restoreapps(void)
 	    sel_registerName("indexOfObjectIdenticalTo:"), get(0x1003ec0a8));
 	add = ptrauth_sign_unauthenticated(address(0x1000174d8),
 	    ptrauth_key_function_pointer, 0);
-	for (i = 0; i < CFArrayGetCount(apps); i++)
-		index = add(CFArrayGetValueAtIndex(apps, i), index, 0, 1);
+	for (i = 0; i < CFArrayGetCount(apps); i++) {
+		app = CFArrayGetValueAtIndex(apps, i);
+		if (!hastile(contents, app))
+			index = add(app, index, 0, 1);
+	}
 	CFRelease(apps);
 }
 
+/*
+ * The Dock's Space transitions unwrap the strip window (0x1001dc6cc traps on
+ * nil), so the window object stays: emptied and ordered out.
+ */
 static void
-destroywindows(void)
+emptywindow(void)
 {
-	id old;
+	id copy;
 
 	send(get(0x1003ec268), "removeFromSuperlayer");
-	old = get(0x1003ec260);
+	copy = get(0x1003ec260);
 	*(id *)address(0x1003ec260) = nil;
-	send(old, "release");
-	old = get(0x1003ec258);
-	*(id *)address(0x1003ec258) = nil;
-	send(old, "release");
+	send(copy, "release");
+	originalorder(connection(), windowid(get(0x1003ec258)), 0, 0);
 }
 
 static void
-createwindow(void)
+fillwindow(void)
 {
-	id window, layer, collection;
-	uint32_t cid, display, wid;
-	CGRect frame;
-	int (*property)(uint32_t, uint32_t, CFStringRef, CFStringRef);
-	int (*order)(uint32_t, uint32_t, int, uint32_t);
-	int (*trusted)(uint32_t, int);
+	id window;
 
-	cid = connection();
-	display = *(uint32_t *)address(0x1003ebf3c);
-	frame = *(CGRect *)address(0x1003ebfe8);
-	window = object((id)objc_getClass("Dock.WALayerKitWindow"), "alloc");
-	window = ((id (*)(id, SEL, CGRect, uint32_t, uint32_t, uint64_t,
-	    int))objc_msgSend)(window, sel_registerName(
-	    "initWithFrame:connection:display:tags:level:"), frame, cid,
-	    display, 0x20000000000ULL, 20);
-	*(id *)address(0x1003ec258) = window;
-	layer = object(window, "layer");
-	((void (*)(id, SEL, unsigned char))objc_msgSend)(layer,
-	    sel_registerName("setAllowsGroupBlending:"), 0);
-	((void (*)(id, SEL, id, unsigned int))objc_msgSend)(layer,
-	    sel_registerName("insertSublayer:atIndex:"), get(0x1003ec268), 0);
-	wid = windowid(window);
-	property = dlsym(RTLD_DEFAULT, "CGSSetWindowProperty");
-	order = dlsym(RTLD_DEFAULT, "CGSOrderWindow");
-	trusted = dlsym(RTLD_DEFAULT, "SLSWindowSetTrustedForObscuring");
-	property(cid, wid, CFSTR("kCGSWindowTitle"), CFSTR("Dock"));
-	trusted(wid, 1);
-	collection = get(0x1003ec2a8);
-	((void (*)(id, SEL, uint32_t, uint32_t))objc_msgSend)(collection,
-	    sel_registerName("addWindow:usingConnection:"), wid, cid);
-	order(cid, wid, 1, 0);
+	window = get(0x1003ec258);
+	((void (*)(id, SEL, id, unsigned int))objc_msgSend)(object(window,
+	    "layer"), sel_registerName("insertSublayer:atIndex:"),
+	    get(0x1003ec268), 0);
+	originalorder(connection(), windowid(window), 1, 0);
+}
+
+static int
+windowshown(void)
+{
+	unsigned char shown = 1;
+
+	orderedin(connection(), windowid(get(0x1003ec258)), &shown);
+	return shown;
 }
 
 static void
@@ -421,7 +470,7 @@ dock_lifecycle_retire(intptr_t slide, const char **error)
 	tiles = regions = rectangles = 0;
 	active = 1;
 	cache(CGRectZero, 0, native_orientation);
-	destroywindows();
+	emptywindow();
 	return 0;
 
 rollback:
@@ -440,8 +489,7 @@ dock_lifecycle_restore(void)
 	for (i = 0; i < sizeof(hooks) / sizeof(*hooks); i++)
 		method_setImplementation(hooks[i].method, hooks[i].original);
 	cache(native_rect, native_reason, native_orientation);
-	if (!get(0x1003ec258))
-		createwindow();
+	fillwindow();
 	restoreapps();
 	active = 0;
 	cache(native_rect, native_reason, native_orientation);
@@ -455,7 +503,7 @@ dock_lifecycle_restore(void)
 int
 dock_lifecycle_retired(void)
 {
-	return active && !get(0x1003ec258) && !get(0x1003ec260);
+	return active && !windowshown() && !get(0x1003ec260);
 }
 
 unsigned long

@@ -15,14 +15,15 @@ static intptr_t slide;
 static uint32_t previous;
 
 static int
-exists(uint32_t wid)
+visible(uint32_t wid)
 {
 	CFArrayRef windows;
 	CFDictionaryRef window;
 	CFIndex i;
 	int number, found = 0;
 
-	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, 0);
+	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly,
+	    kCGNullWindowID);
 	for (i = 0; windows && i < CFArrayGetCount(windows); i++) {
 		window = CFArrayGetValueAtIndex(windows, i);
 		CFNumberGetValue(CFDictionaryGetValue(window, kCGWindowNumber),
@@ -36,12 +37,13 @@ exists(uint32_t wid)
 }
 
 static int
-hastile(int pid)
+tilecount(int pid)
 {
 	struct psn { unsigned int high, low; } psn, *candidate;
 	int (*getpsn)(int, void *);
 	id contents, tile;
 	unsigned long count, i;
+	int found = 0;
 
 	getpsn = dlsym(RTLD_DEFAULT, "GetProcessForPID");
 	if (!getpsn || getpsn(pid, &psn))
@@ -55,9 +57,9 @@ hastile(int pid)
 		candidate = ((struct psn *(*)(id, SEL))objc_msgSend)(tile,
 		    sel_registerName("psn"));
 		if (candidate && !memcmp(candidate, &psn, sizeof(psn)))
-			return 1;
+			found++;
 	}
-	return 0;
+	return found;
 }
 
 static CFDataRef
@@ -81,7 +83,7 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *info)
 	if (!strcmp(command, "remember"))
 		previous = ((uint32_t (*)(id, SEL))objc_msgSend)(window,
 		    sel_registerName("wid"));
-	else if (!strcmp(command, "copy") && !window && !copy) {
+	else if (!strcmp(command, "copy") && !copy) {
 		created = ((id (*)(id, SEL))objc_msgSend)(
 		    (id)objc_getClass("Dock.DockWindowCopy"),
 		    sel_registerName("new"));
@@ -90,13 +92,14 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *info)
 		    sel_registerName("release"));
 	}
 	else if (sscanf(command, "tile:%d", &pid) == 1 && pid > 0)
-		found = hastile(pid);
+		found = tilecount(pid);
 	else if (strcmp(command, "status"))
-		status = 1, error = "expected remember, tile:PID or status";
+		status = 1,
+		    error = "expected remember, copy, tile:PID or status";
 	length = snprintf(report + 1, sizeof(report) - 1,
-	    "%s window=%p copy=%p previous=%u previous_alive=%d "
+	    "%s window=%p copy=%p previous=%u previous_visible=%d "
 	    "found=%d cached_zero=%d %s\n", status ? "ERROR:" : "PASS:",
-	    (void *)window, (void *)copy, previous, exists(previous), found,
+	    (void *)window, (void *)copy, previous, visible(previous), found,
 	    CGRectEqualToRect(*(CGRect *)(0x1003e2cb8ULL + slide), CGRectZero),
 	    error ? error : "");
 	pthread_mutex_unlock(mutex);

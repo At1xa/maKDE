@@ -13,10 +13,13 @@
 #include "update-schedule.h"
 #include "retired-keys.h"
 #include "owner-watch.h"
+#include "docking.h"
+#include "dock-session.h"
 #include "../menubar/menu-notice.h"
 #include "../menubar/menu-signal.h"
 #include <atomic>
 #import <ApplicationServices/ApplicationServices.h>
+#include "menu-query.h"
 #import <QuartzCore/QuartzCore.h>
 #include "../menubar/surface-config.hpp"
 #include "../menubar/panel-image.hpp"
@@ -65,6 +68,7 @@ static NSString *drawnApplet(NSDictionary *item){
 @property(nonatomic,readonly) NSArray *menuItems;
 - (void)showItems:(NSArray *)items;
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen;
+- (void)showApplication:(pid_t)pid screen:(NSRect)screen finished:(void (^)(void))finished;
 - (void)showOwnerTitles:(NSArray *)titles port:(NSString *)port window:(NSInteger)window open:(NSInteger)open offset:(CGFloat)offset;
 - (BOOL)showsOwner;
 - (void)clear;
@@ -72,6 +76,7 @@ static NSString *drawnApplet(NSDictionary *item){
 - (void)finishMenuWork;
 @end
 @implementation MAK4AXMenuView {
+ struct mak4_menu_query *_query;
  NSMutableArray *_items; // {element,title,rect,enabled} or, from an owner runtime, {index,title,rect,enabled}
  NSArray *_owner; // the last owner titles shown, so an unchanged publish draws nothing
  NSString *_port;
@@ -86,6 +91,7 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 - (instancetype)initWithFrame:(NSRect)frame{if((self=[super initWithFrame:frame])){_items=[NSMutableArray new];_hovered=-1;_open=-1;_menuWork=dispatch_group_create();}return self;}
 - (BOOL)isAccessibilityElement{return NO;}
+- (void)dealloc{mak4_menu_query_stop(_query);}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
 // Only titles take the mouse; tasks below keep their own input.
 - (NSView *)hitTest:(NSPoint)point {
@@ -110,7 +116,7 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 - (void)finishMenuWork{dispatch_group_wait(_menuWork,dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC));}
 - (BOOL)showsOwner{return _owner!=nil;}
-- (void)clear{[self cancelMenu];_owner=nil;_port=nil;_open=-1;if(!_items.count)return;[_items removeAllObjects];_hovered=-1;[self updateTrackingAreas];self.needsDisplay=YES;}
+- (void)clear{mak4_menu_query_stop(_query);_query=nullptr;[self cancelMenu];_owner=nil;_port=nil;_open=-1;if(!_items.count)return;[_items removeAllObjects];_hovered=-1;[self updateTrackingAreas];self.needsDisplay=YES;}
 // An owner runtime's titles (bar.mm publishMenus), at its own rects shifted by offset; a press
 // asks the owner to open that menu (remote-open), which it anchors at its pushed slot.
 - (void)showOwnerTitles:(NSArray *)titles port:(NSString *)port window:(NSInteger)window open:(NSInteger)open offset:(CGFloat)offset {
@@ -127,24 +133,15 @@ static NSString *drawnApplet(NSDictionary *item){
  [self updateTrackingAreas];self.needsDisplay=YES;
 }
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen {
+ [self showApplication:pid screen:screen finished:nil];
+}
+- (void)showApplication:(pid_t)pid screen:(NSRect)screen finished:(void (^)(void))finished {
  (void)screen;
- [self clear];NSMutableArray *items=[NSMutableArray new];
- AXUIElementRef app=AXUIElementCreateApplication(pid);AXUIElementSetMessagingTimeout(app,0.5);
- CFTypeRef bar=nullptr,children=nullptr;
- if(AXUIElementCopyAttributeValue(app,kAXMenuBarAttribute,&bar)==kAXErrorSuccess && bar &&
-    AXUIElementCopyAttributeValue((AXUIElementRef)bar,kAXChildrenAttribute,&children)==kAXErrorSuccess && children){
-  for(id element in (__bridge NSArray *)children){
-   AXUIElementRef item=(__bridge AXUIElementRef)element;CFTypeRef title=nullptr,enabled=nullptr;
-   AXUIElementCopyAttributeValue(item,kAXTitleAttribute,&title);AXUIElementCopyAttributeValue(item,kAXEnabledAttribute,&enabled);
-   NSString *text=title && CFGetTypeID(title)==CFStringGetTypeID()?(__bridge NSString *)title:nil;
-   if(text.length && ![text isEqual:@"Apple"]){
-    [items addObject:@{@"element":element,@"title":text,@"enabled":@(!enabled || CFBooleanGetValue((CFBooleanRef)enabled))}];
-   }
-   for(CFTypeRef value:{title,enabled})if(value)CFRelease(value);
-  }
- }
- if(children)CFRelease(children);if(bar)CFRelease(bar);CFRelease(app);
- [self showItems:items];
+ [self clear];__weak MAK4AXMenuView *weak=self;
+ _query=mak4_menu_query_start(pid,AXUIElementCopyAttributeValue,^(CFArrayRef items){
+  MAK4AXMenuView *owner=weak;if(!owner)return;
+  [owner showItems:(__bridge NSArray *)items];if(finished)finished();
+ });
 }
 - (void)showItems:(NSArray *)items {
  items=[items copy];[self clear];double x=self.contentLeft;
@@ -205,6 +202,7 @@ static NSString *drawnApplet(NSDictionary *item){
 
 @interface MAK4PanelHost : NSObject
 @property(nonatomic,readonly) BOOL overviewActive;
+- (void)repairDock:(NSRunningApplication *)app;
 @property(nonatomic) BOOL coordinatesStatus;
 @property(nonatomic) BOOL ownsSessionEndpoint;
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration;
@@ -243,20 +241,22 @@ static NSString *drawnApplet(NSDictionary *item){
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
  BOOL _appearanceSwitch;
- // Plasma's touching window (updateTouching): the AX window events that can change it, whether
- // the panel is docked now, and the 10 ms debounce in flight / elapsed.
+ // Window events update coverage without a timed debounce.
  panelWindows::WindowMoves _moves;
  // The front app of each Space (target key), as WindowServer's per-Space front connection
  // (PKGManagedSpaceSetFrontConnection): set when an app becomes frontmost on that Space.
  std::map<std::string,pid_t> _fronts;
  NSString *_frontsSent;
- BOOL _docked,_touchWaiting,_touchSettled;
- NSUInteger _touchGeneration;
+ BOOL _docked;
  // Each desktop keeps its own docked state; only the current desktop animates.
  // Another desktop's window keeps its last pose, so a switch shows the
  // destination as it was instead of animating it from the previous desktop.
- std::map<std::string,bool> _spaceDocked;
- std::string _dockedSpace;
+ struct mak4_docking _docking;
+ struct mak4_dock_session *_dockSession;
+ struct mak4_owner_watch *_dockWatch;
+ pid_t _dockPid;
+ BOOL _dockReady;
+ BOOL _watchingApplications;
  kdePanel::FloatingAnimation _floatingAnimation;
  BOOL _floatingFramePending;
  std::map<std::string,pid_t> _panelOwners;
@@ -270,8 +270,11 @@ static NSString *drawnApplet(NSDictionary *item){
  NSMutableDictionary<NSNumber *,NSArray *> *_coverageSpaces;
  unsigned long _snapshots;
  unsigned long _dockings;
+ unsigned long _coverageNotices;
  NSUInteger _generation;
  pid_t _fallbackPid;
+ NSArray *_fallbackItems;
+ struct mak4_menu_query *_fallbackQuery;
  // Packed right to left: system tray grids, then application applets.
  std::vector<pid_t> _statusOrder;
  std::map<pid_t,bool> _statusTrayGrid;
@@ -299,6 +302,11 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::Overview _overview;
 }
 - (void)dealloc {
+ mak4_menu_query_stop(_fallbackQuery);
+ if(_watchingApplications)[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];
+ mak4_dock_session_stop(_dockSession);
+ mak4_owner_watch_stop(_dockWatch);
+ mak4_docking_clear(&_docking);
  mak4_status_host_stop(_trayTransport);
  for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
@@ -349,14 +357,14 @@ static NSString *drawnApplet(NSDictionary *item){
 - (NSString *)status {
  NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d nativeRevealEvents=%lu\n",getpid(),(unsigned long long)nativePresentation::space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,_overview.active(),_nativeRevealEvents];
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
- [report appendFormat:@"  nativeDock=%@ pid=%d replacement=pending appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,appMenu::registry().count()];
+ [report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,_dockReady?@"retired":@"pending",appMenu::registry().count()];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
  auto poses=[self poses];
  [report appendFormat:@"  nativeFrameEvents=%lu fractionalReveals=%lu\n",_nativeFrameEvents,_nativeFractionalReveals];
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
-  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_moves.watched(),_snapshots];
+  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,_moves.watched(),_snapshots];
   NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0,appletLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -416,7 +424,6 @@ static NSString *drawnApplet(NSDictionary *item){
  _background.prepare(_configuration);
  // Reuse the complete Plasma compositor: shadow tiles extend beyond the panel,
  // and the masked backdrop and solid/translucent frames are composed once.
- NSArray *fallbackItems=nil;
  for(const auto &target:_spaceTargets){
   NSScreen *screen=target.screen;
   NSPanel *existing=nil;
@@ -446,10 +453,7 @@ static NSString *drawnApplet(NSDictionary *item){
   fallback.panelAssets=_configuration[@"panelAssets"];
   fallback.highlightedText=appletHover::foreground(fallback.foreground);
   fallback.contentLeft=surface.geometry.content.left-surface.geometry.frame.x;
-  if(_fallbackPid>0){
-   if(!fallbackItems){[fallback showApplication:_fallbackPid screen:screen.frame];fallbackItems=fallback.menuItems;}
-   else [fallback showItems:fallbackItems];
-  }
+  if(_fallbackPid>0)[fallback showItems:_fallbackItems ?: @[]];
   [composition addSubview:view];[composition addSubview:fallback];window.contentView=clip;[view start];
   [_windows addObject:window];_displays.push_back(screen.frame);
  }
@@ -467,16 +471,14 @@ static NSString *drawnApplet(NSDictionary *item){
 - (std::vector<double>)poses {
  std::vector<double> poses;double now=_floatingAnimation.value(CACurrentMediaTime());
  for(const auto &target:_spaceTargets){
-  auto saved=_spaceDocked.find(target.key());
-  poses.push_back(target.key()==_dockedSpace?now:saved!=_spaceDocked.end() && saved->second?0:1);
+  poses.push_back(mak4_docking_current(&_docking,target.key().c_str())?now:mak4_docking_saved(&_docking,target.key().c_str())?0:1);
  }
  return poses;
 }
 // Plasma prefers floating applets on a floating panel no window covers; fullscreen is docked.
 - (bool)prefersFloatingApplets:(NSPanel *)window {
  auto target=menuSpaces::target(window);
- auto saved=_spaceDocked.find(target.key());
- bool docked=target.fullscreen || (target.key()==_dockedSpace?_docked:saved!=_spaceDocked.end() && saved->second);
+ bool docked=target.fullscreen || mak4_docking_saved(&_docking,target.key().c_str());
  return menuSurface::panelConfig(menuSurface::presentationConfiguration(_configuration,target.fullscreen)).floating && !docked;
 }
 // The screen y where this panel's popups meet it (kdePanel::popupEdge), for every menu owner.
@@ -488,13 +490,9 @@ static NSString *drawnApplet(NSDictionary *item){
 - (CGFloat)popupSpacing:(NSPanel *)window {return mak4_panel_popup_spacing(window);}
 // A desktop switch makes the destination's own state current without animating it.
 - (void)adoptDesktop:(const std::string &)key {
- if(key==_dockedSpace)return;
- if(!_dockedSpace.empty())_spaceDocked[_dockedSpace]=_docked;
- _dockedSpace=key;
- auto saved=_spaceDocked.find(key);
- _docked=saved!=_spaceDocked.end() && saved->second;menuSurface::docked=_docked;
+ if(!mak4_docking_adopt(&_docking,key.c_str()))return;
+ _docked=_docking.docked;menuSurface::docked=_docked;
  _floatingAnimation={};_floatingAnimation.from=_floatingAnimation.target=_docked?0:1;
- _touchWaiting=NO;_touchSettled=NO;++_touchGeneration;
  menuSurface::floatingness=_floatingAnimation.target;
 }
 // Every visible component uses body-local coordinates. Only this compositor
@@ -611,27 +609,42 @@ static NSString *drawnApplet(NSDictionary *item){
 // During a Space switch WindowServer shows both desktops' windows. Only windows of
 // the evaluated desktop can touch its panel; the destination's would dock it in passing.
 - (bool)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space {
+ return [self covers:list region:region space:space touching:nullptr];
+}
+// With touching, collects every window that covers instead of stopping at the first.
+- (bool)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space touching:(std::vector<uint32_t> *)touching {
  using Spaces=CFArrayRef(*)(uint32_t,uint32_t,CFArrayRef);using Connection=uint32_t(*)();
  static Spaces spacesFor=(Spaces)dlsym(RTLD_DEFAULT,"SLSCopySpacesForWindows");
  static Connection connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
  static bool admitted=spacesFor && connection && nativePresentation::matchingSkyLight((void *)spacesFor);
  double reference=menuSurface::primaryHeight();
+ bool covered=false;
  for(NSDictionary *info in list){
   if(!mak4_window_covers((__bridge CFDictionaryRef)info,NSRectToCGRect(region),reference))continue;
-  if(!admitted || !space)return true;
   NSNumber *window=info[(id)kCGWindowNumber];
-  NSArray *spaces=_coverageSpaces[window];
-  if(!spaces){
-   spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)@[window])) ?: @[];
-   _coverageSpaces[window]=spaces;
+  bool here=!admitted || !space;
+  if(!here){
+   NSArray *spaces=_coverageSpaces[window];
+   if(!spaces){
+    spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)@[window])) ?: @[];
+    _coverageSpaces[window]=spaces;
+   }
+   for(NSNumber *candidate in spaces)if(candidate.unsignedLongLongValue==space)here=true;
   }
-  for(NSNumber *candidate in spaces)if(candidate.unsignedLongLongValue==space)return true;
+  if(!here)continue;
+  covered=true;
+  if(!touching)return true;
+  touching->push_back(window.unsignedIntValue);
  }
- return false;
+ return covered;
 }
+// AppKit's fullscreen exit leaves a display-sized transition window up as the Space
+// changes, and closing a window may raise no AX event: no window moves, so the
+// touching windows are watched and leaving the screen re-measures (0x330, 0x324).
 - (void)updateTouching:(NSArray *)coverage {
- if(_dockedSpace.empty())return;
+ if(!_docking.desktop || !*_docking.desktop)return;
  bool touching=false;
+ std::vector<uint32_t> windows;
  if([_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue]){
   NSArray *list=coverage ?: menuSurface::coverageWindows();
   for(const auto &target:_spaceTargets){
@@ -639,27 +652,15 @@ static NSString *drawnApplet(NSDictionary *item){
    NSRect screen=target.screen.frame;
    auto floating=menuSurface::surface(_configuration,screen,menuSurface::fixedMargins(_configuration));
    NSRect region=menuSurface::dodgeRegion(floating.window,screen,menuSurface::location(_configuration),1);
-   touching=touching || [self covers:list region:region space:target.space];
+   touching=[self covers:list region:region space:target.space touching:&windows] || touching;
   }
  }
+ _nativeFrames.watchCoverage(windows.data(),windows.size());
  [self setTouching:touching];
 }
 - (void)setTouching:(bool)touching {
- if(_dockedSpace.empty())return;
- if(touching==_docked){_touchSettled=NO;return;}
- if(!_touchSettled){
-  if(_touchWaiting)return;
-  _touchWaiting=YES;
-  NSUInteger generation=_touchGeneration;
-  __weak MAK4PanelHost *weak=self;
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,10*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-   MAK4PanelHost *owner=weak;if(!owner || owner->_touchGeneration!=generation)return;
-   owner->_touchWaiting=NO;owner->_touchSettled=YES;[owner scheduleMeasure];
-  });
-  return;
- }
- _touchSettled=NO;_docked=touching;menuSurface::docked=touching;++_dockings;
- if(!_dockedSpace.empty())_spaceDocked[_dockedSpace]=touching;
+ if(!mak4_docking_touch(&_docking,touching))return;
+ _docked=_docking.docked;menuSurface::docked=_docked;++_dockings;
  _floatingAnimation.retarget(touching,CACurrentMediaTime());
 }
 - (void)scheduleFloatingFrame {
@@ -949,21 +950,23 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 // A runtime announces on activation within milliseconds; only an app that stays
 // silent for this grace period gets the AX fallback (no flash for injected apps).
+// The menu query runs off the main thread, so an unresponsive application never
+// holds coverage or rendering.
 - (void)updateFallback:(pid_t)pid {
  if(pid==_fallbackPid)return;
+ mak4_menu_query_stop(_fallbackQuery);_fallbackQuery=nullptr;_fallbackItems=nil;
  _fallbackPid=pid;NSUInteger token=++_fallbackToken;
  for(NSPanel *window in _windows)[[self fallbackIn:window] clear];
  if(!pid || pid==getpid())return;
  __weak MAK4PanelHost *weak=self;
  dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
   MAK4PanelHost *owner=weak;if(!owner || owner->_fallbackToken!=token || owner->_menuEnds.count(pid))return;
-  NSArray *items=nil;
-  for(NSPanel *window in owner->_windows){
-   MAK4AXMenuView *fallback=[owner fallbackIn:window];
-   if(!items){[fallback showApplication:pid screen:(window.screen ?: NSScreen.mainScreen).frame];items=fallback.menuItems;}
-   else [fallback showItems:items];
-  }
-  [owner scheduleMeasure];
+  owner->_fallbackQuery=mak4_menu_query_start(pid,AXUIElementCopyAttributeValue,^(CFArrayRef items){
+   MAK4PanelHost *host=weak;if(!host || host->_fallbackToken!=token || host->_menuEnds.count(pid))return;
+   host->_fallbackItems=(__bridge NSArray *)items;
+   for(NSPanel *window in host->_windows)[[host fallbackIn:window] showItems:host->_fallbackItems];
+   [host scheduleMeasure];
+  });
  });
 }
 - (BOOL)coverageDirty {return _updates.coverage_dirty!=0;}
@@ -1123,6 +1126,31 @@ static bool disposableOwner(pid_t pid){
   [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:note.object userInfo:nil deliverImmediately:YES];
  }];
 }
+- (void)repairDock:(NSRunningApplication *)app {
+ if(!self.ownsSessionEndpoint || !_running)return;
+ if(!app)app=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
+ if(![app.bundleIdentifier isEqual:@"com.apple.dock"] || app.terminated || app.processIdentifier==_dockPid)return;
+ pid_t pid=app.processIdentifier;
+ mak4_dock_session_stop(_dockSession);_dockSession=nullptr;_dockReady=NO;_dockPid=pid;
+ __weak MAK4PanelHost *weak=self;
+ _dockWatch=mak4_owner_watch_update(_dockWatch,pid,^(const struct mak4_owner_watch *watch){
+  MAK4PanelHost *owner=weak;if(!owner || owner->_dockWatch!=watch)return;
+  mak4_owner_watch_stop(owner->_dockWatch);owner->_dockWatch=nullptr;
+  mak4_dock_session_stop(owner->_dockSession);owner->_dockSession=nullptr;
+  owner->_dockPid=0;owner->_dockReady=NO;[owner repairDock:nil];
+ });
+ _dockSession=mak4_dock_session_start(_root.fileSystemRepresentation,
+  [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
+   MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;
+   owner->_dockReady=success;owner->_overview.refresh();
+   if(success){[owner publishFadeWindows];mak4_panel_ready();}
+   else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
+  });
+}
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+ if(object==NSWorkspace.sharedWorkspace && [key isEqual:@"runningApplications"]){[self repairDock:nil];return;}
+ [super observeValueForKeyPath:key ofObject:object change:change context:context];
+}
 // System applets the panel draws from state (tray-applets.c) follow their state.
 static void appletsChanged(void *context){
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;
@@ -1133,6 +1161,11 @@ static void appletsChanged(void *context){
  if(self.ownsSessionEndpoint)[self startTrayPixels];
  tray_applets_watch([_root stringByAppendingPathComponent:@"assets/oxygen-tray"].fileSystemRepresentation,appletsChanged,(__bridge void *)self);
  _running=YES;
+ if(self.ownsSessionEndpoint && !_watchingApplications){
+  [NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:nullptr];
+  _watchingApplications=YES;
+ }
+ [self repairDock:nil];
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations.start(^{[weak statusItemsChanged];});
  _nativeVisibility.start(^(bool visible){
@@ -1181,7 +1214,7 @@ static void appletsChanged(void *context){
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-  MAK4PanelHost *owner=weak;if(owner){owner->_overview.refresh();owner->_moves.watch(note.userInfo[NSWorkspaceApplicationKey]);}
+  MAK4PanelHost *owner=weak;if(owner){owner->_overview.refresh();owner->_moves.watch(note.userInfo[NSWorkspaceApplicationKey]);[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
   [weak scheduleMeasure];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
@@ -1197,6 +1230,11 @@ static void appletsChanged(void *context){
  _nativeFrames.start(^(uint32_t type,uint32_t window){
   MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
   if(type==0x32b){[owner scheduleFrameRefresh];return;}
+  if(owner->_nativeFrames.coverageWindow(window)){
+   if(type==0x324 || type==0x326 || type==0x330){++owner->_coverageNotices;[owner scheduleMeasure];}
+   return;
+  }
+  if(type==0x324 || type==0x330)return;
   // Keep the existing injected-owner path. This listener supplies progress
   // only to apps that have no injected menu owner.
   pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
@@ -1222,6 +1260,10 @@ static void appletsChanged(void *context){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ mak4_menu_query_stop(_fallbackQuery);_fallbackQuery=nullptr;_fallbackItems=nil;
+ if(_watchingApplications){[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];_watchingApplications=NO;}
+ mak4_dock_session_stop(_dockSession);_dockSession=nullptr;
+ mak4_owner_watch_stop(_dockWatch);_dockWatch=nullptr;_dockPid=0;_dockReady=NO;
  [_statusRebinds removeAllObjects];
  tray_applets_unwatch();
  for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
@@ -1233,7 +1275,7 @@ static void appletsChanged(void *context){
  [_trayPixels removeAllObjects];
  _running=NO;
  [self postSourceLayouts];
- _moves.stop();_docked=NO;menuSurface::docked=false;_touchSettled=NO;_touchWaiting=NO;++_touchGeneration;_spaceDocked.clear();_dockedSpace.clear();
+ _moves.stop();_docked=NO;menuSurface::docked=false;mak4_docking_clear(&_docking);
  _floatingAnimation={};menuSurface::floatingness=1;
  _fronts.clear();_frontsSent=nil;
  _nativeVisibility.stop();
@@ -1318,7 +1360,6 @@ int runIntegratedPanel(NSString *root,double duration,int thickness){
  CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);
  [host start];
  fprintf(stderr,"Oxygen integrated panel, build %s %s, %d pt body, %s desktop / attached fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",__DATE__,__TIME__,config.thickness,config.floating?"floating":"attached");
- CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{mak4_panel_ready();});
  runUntilStopped(duration);
  [host stop];CFMessagePortInvalidate(port);CFRunLoopRemoveSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);CFRelease(port);menuPanel::clear();return 0;
 }
