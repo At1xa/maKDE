@@ -123,6 +123,15 @@ static NSString *drawnApplet(NSDictionary *item){
  CGFloat height=NSHeight(self.superview.bounds); // the panel body, sized before the titles
  NSArray *key=@[titles ?: @[],port ?: @"",@(window),@(open),@(offset),@(height)];
  if([_owner isEqual:key])return;
+ // A menu opening or closing changes only the open title: keep the titles, tracking
+ // areas and hover, and redraw the two titles involved.
+ if(_owner){
+  bool same=true;for(NSUInteger i=0;same && i<key.count;++i)same=i==3 || [_owner[i] isEqual:key[i]];
+  if(same){
+   for(NSInteger index:{_open,open})if(index>=0 && (NSUInteger)index<_items.count)[self setNeedsDisplayInRect:[_items[(NSUInteger)index][@"rect"] rectValue]];
+   _open=open;_owner=key;return;
+  }
+ }
  [self clear];
  for(NSUInteger i=0;i<titles.count;++i){
   NSDictionary *title=titles[i];
@@ -130,6 +139,9 @@ static NSString *drawnApplet(NSDictionary *item){
   [_items addObject:@{@"index":@(i),@"title":title[@"title"] ?: @"",@"enabled":title[@"enabled"] ?: @YES,@"rect":[NSValue valueWithRect:rect]}];
  }
  _owner=key;_port=[port copy];_sourceWindow=window;_open=open;
+ // New tracking areas send no entry for a pointer already inside one.
+ NSPoint pointer=self.window?[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]:NSMakePoint(-1,-1);
+ for(NSUInteger i=0;i<_items.count;++i)if(NSPointInRect(pointer,[_items[i][@"rect"] rectValue]))_hovered=(NSInteger)i;
  [self updateTrackingAreas];self.needsDisplay=YES;
 }
 - (void)showApplication:(pid_t)pid screen:(NSRect)screen {

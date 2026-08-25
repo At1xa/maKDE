@@ -5,8 +5,8 @@
 .Nm mak4-status-lifecycle
 .Nd native status-item registration, windows and wake
 .Sh DESCRIPTION
-Native status registration, placement and cloning stay active while the panel runs.
-With the menu outputs retired, the original status windows still exist, clipped to 0×0.
+While the panel runs, the items the panel draws leave the native registration, placement and cloning.
+An item on the hosted path keeps its original status window, clipped to 0×0.
 The stages of status-item retirement are in
 .Xr mak4-status-items 7 .
 .Bl -tag -width 15n -compact
@@ -29,6 +29,13 @@ Closes the original window and removes the replicants.
 The method is not a safe detach operation.
 .It Li NSStatusItem._wakeStatusItem , Li 0x184570110
 Registers the item again and creates the window again.
+.It Li NSStatusItem._updateItemForMetrics:
+Runs on each metrics notification from WindowServer, such as a Space change or a fullscreen transition.
+Creates a replica per display through \f(CR_NSStatusItemMetricsEnumerateDisplays\fR and \f(CRNSStatusItemReplicant _initWithStatusBar:parent:\fR.
+.Pa status-lifecycle.m
+skips the method for retired and inert items; an inert item also loses its replicas.
+.Pa scripts/status-replicant-probe.m
+logs each replica with its creating stack.
 .El
 .Sh PROBES
 .Bl -tag -width Ds

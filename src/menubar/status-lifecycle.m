@@ -44,7 +44,7 @@ typedef id (*Init)(id __attribute__((ns_consumed)), SEL, id, double, NSInteger,
 
 static struct Hook hooks[HOOK_COUNT];
 static Ivar windowfield, viewfield, cgsfield;
-static NSHashTable *items;
+static NSHashTable *items, *inert;
 static NSMapTable *cells;
 static void (*changed)(void);
 static int active, sizing, customviews;
@@ -272,12 +272,22 @@ replicants(id self, SEL selector)
 		                                                selector);
 }
 
+/*
+ * -[NSStatusItem _updateItemForMetrics:] creates a replica per display and
+ * Space (_NSStatusItemMetricsEnumerateDisplays); an inert item gets none.
+ */
 static void
 metrics(id self, SEL selector, id value)
 {
-	if (!state(self))
-		((void (*)(id, SEL, id))hooks[METRICS].original)(
-		    self, selector, value);
+	if (state(self))
+		return;
+	if ([inert containsObject:self]) {
+		((void (*)(id, SEL))objc_msgSend)(self,
+		    sel_registerName("_removeAllReplicants"));
+		return;
+	}
+	((void (*)(id, SEL, id))hooks[METRICS].original)(self, selector,
+	    value);
 }
 
 static void
@@ -554,6 +564,18 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 	return 1;
 }
 
+void
+mak4_status_lifecycle_inert(NSStatusItem *item)
+{
+	if (!active || !item)
+		return;
+	if (!inert)
+		inert = [NSHashTable weakObjectsHashTable];
+	[inert addObject:item];
+	((void (*)(id, SEL))objc_msgSend)(item,
+	    sel_registerName("_removeAllReplicants"));
+}
+
 NSDictionary *
 mak4_status_lifecycle_state(NSStatusItem *item)
 {
@@ -737,6 +759,7 @@ mak4_status_lifecycle_unhook(void)
 	active = 0;
 	changed = NULL;
 	[items removeAllObjects];
+	[inert removeAllObjects];
 	[cells removeAllObjects];
 	for (i = HOOK_COUNT - 1; i >= 0; --i) {
 		if (hooks[i].method &&

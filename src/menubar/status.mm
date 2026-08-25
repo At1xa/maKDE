@@ -1086,7 +1086,7 @@ void host(NSWindow *window){
         }
         if(!saved){
             NSMutableDictionary *record=[@{@"window":window,@"root":window.contentView,@"ignore":@(window.ignoresMouseEvents),@"ax":@(window.contentView.accessibilityHidden)} mutableCopy];
-            if(!retired && logical && mak4_status_registration_retire(logical))record[@"item"]=logical;
+            if(!retired && logical && mak4_status_registration_retire(logical)){record[@"item"]=logical;mak4_status_lifecycle_inert(logical);}
             [inertClocks addObject:record];
         }
         window.ignoresMouseEvents=YES;window.contentView.accessibilityHidden=YES;

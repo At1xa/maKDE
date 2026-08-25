@@ -83,6 +83,11 @@ build/dock-order-probe.dylib: scripts/dock-order-probe.c build/import-page.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/order.txt"' $< build/import-page.o -lobjc -o $@
 	codesign --force --sign - $@
 
+build/status-replicant-probe.dylib: scripts/status-replicant-probe.m
+	@mkdir -p build/probe/status-replicant
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -dynamiclib -DMAK4_REPLICANT_PROBE_OUTPUT='"$(CURDIR)/build/probe/status-replicant/log.txt"' $< -framework AppKit -o $@
+	codesign --force --sign - $@
+
 build/window-notice-probe: scripts/window-notice-probe.m
 	@mkdir -p build/probe/window-notice
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
@@ -619,7 +624,8 @@ build/panel-retirement-test: tests/panel-retirement.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -framework ApplicationServices -o $@
 
-test-panel-retirement: build/panel-retirement-test
+test-panel-retirement: build/panel-retirement-test build/panel-transition-probe
+	./build/panel-transition-probe build/probe/panel-transition/retirement.txt docked
 	./build/panel-retirement-test "$(PREFIX)/libexec/mak4"
 
 clean:
@@ -768,7 +774,19 @@ build/menu-signal.o: src/menubar/menu-signal.c src/menubar/menu-signal.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/menu-signal.o
-build/menubar-bar.dylib: build/menu-signal.o src/menubar/menu-signal.h
+build/menubar-bar.dylib: build/menu-signal.o src/menubar/menu-signal.h build/menu-sources.o src/menubar/menu-sources.h
+
+build/menu-sources.o: src/menubar/menu-sources.c src/menubar/menu-sources.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/menu-sources-test: tests/menu-sources.c build/menu-sources.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-sources.o -framework CoreGraphics -o $@
+
+.PHONY: test-menu-sources
+test-menu-sources: build/menu-sources-test
+	./build/menu-sources-test
+test: test-menu-sources
 
 build/menu-notice-test: tests/menu-notice.c build/menu-notice.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-notice.o -o $@
@@ -872,7 +890,7 @@ test-remote-surface: build/remote-surface-test
 test: test-remote-surface
 build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/work-area.hpp src/menubar/native-title-owner.hpp src/menubar/popup-menu.hpp src/menubar/reveal-state.hpp src/menubar/clock.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o build/menu-signal.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_BAR_VIEW=MAK4BarView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o build/menu-signal.o build/menu-sources.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
 
 build/cache-publish.o: src/cache-publish.c src/cache-publish.h
 	@mkdir -p build
