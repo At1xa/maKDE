@@ -56,7 +56,8 @@ endpoints, endpoint replacement and a fresh owner process.
 .Pp
 The status controller inserts a host-control send right into each target
 task before configuration.
-\f(CRstatus-transport.c\fR binds an unnamed owner
+.Pa status-transport.c
+binds an unnamed owner
 receiver, authenticates the handshake, and receives the pixel capability in
 return.
 Layout, pointer and accessibility commands use that receiver.
@@ -248,7 +249,7 @@ composition; preserve the native fade transaction.
 Eliminate the separate
 overview blur producer through the
 panel work
-.Pq Pa ../PANEL_CHECKLIST.md .
+.Pq Pa ../work/blur.md .
 Move touched logic from status.mm, panel-host.mm, remote-view.hpp and icons.cpp
 into C modules with plain headers, using Objective-C where Cocoa requires it.
 .It
@@ -277,7 +278,7 @@ configurations when evaluating the complete performance result.
 .Ss Hot-path worklist
 Use the numbered
 remaining optimization work
-.Pq Pa ../PANEL_CHECKLIST.md .
+.Pq Pa ../work/optimization.md .
 Take straightforward reductions first; do not benchmark every change or gate
 useful reductions on significant measured uplift.
 .Ss Validation requirements
@@ -307,7 +308,7 @@ runtime failure contracts
 .Pq Xr mak4-runtime-failures 7 .
 .Sh SEE ALSO
 Panel checklist
-.Pq Pa ../PANEL_CHECKLIST.md ,
+.Pq Pa ../work/README.md ,
 architecture
 .Pq Xr mak4-implementation 7 ,
 tray

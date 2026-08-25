@@ -24,10 +24,12 @@ Each module turns on and off on its own; a module
 made of parts turns all of them on or off, and each part can be addressed alone.
 .Pp
 The panel is experimental.
-Apple's Dock and status-item registration stay in
-use; the panel retires WindowServer's native menu-bar outputs while it runs.
+Apple's Dock process and status-item registration
+stay in use.
+While the panel runs, WindowServer makes no native menu-bar
+outputs and the Dock draws no frames of its own.
 .Sh COMMANDS
-.Bl -tag -width Ds
+.Bl -tag -width 13n
 .It Nm Cm on
 Turn on the panel, Finder, window buttons and the icon theme, and turn off the
 theme look for Apple's menu bar and Dock, which the panel replaces.
@@ -55,7 +57,7 @@ administrator requests until restart.
 realtime is the wall-clock time of the
 whole run, whose modules run in parallel, its largest peak, and the memory of
 everything mak4 leaves running.
-.Bl -tag -width Ds
+.Bl -tag -width 12n
 .It Nm Cm build
 Build and install from the registered source checkout.
 Requires the checkout
@@ -167,7 +169,7 @@ rendering and size-audit commands.
 Their refresh commands restart Dock and
 Finder to reload cached artwork.
 .Sh OPTIONS
-.Bl -tag -width Ds
+.Bl -tag -width 12n -compact
 .It Fl h , Fl -help
 Print a short command overview.
 .It Fl v
@@ -206,9 +208,9 @@ Keep its backups until every
 icon change has been restored.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
-.It \f(CRMAK4_PANEL_CONFIG\fR
+.It Ev MAK4_PANEL_CONFIG
 Override the persistent panel settings file.
-.It \f(CRMAK4_MENU_CONFIG\fR
+.It Ev MAK4_MENU_CONFIG
 Use an explicit panel configuration for a session or preview.
 .El
 .Sh FILES
@@ -218,20 +220,20 @@ Saved panel settings; config/panel.json supplies defaults.
 panelAssets and taskAssets select exported theme directories containing
 pieces.tsv and PNG artwork.
 Absolute paths may point outside the installation.
-.It Ar $TMPDIR/mak4/on/
+.It Pa $TMPDIR/mak4/on/
 Which modules are on; a restart clears it with the modules.
 .It Ar \(ti/Library/Application Support/mak4/on/
 Whether the icon theme is on.
-.It Ar $TMPDIR/mak4/panel/
+.It Pa $TMPDIR/mak4/panel/
 Panel process records and logs.
-.It Ar /var/run/mak4/
+.It Pa /var/run/mak4/
 Socket of mak4-root, which runs mak4's own root commands after one password
 until restart.
-.It Ar PREFIX/libexec/mak4/build/mak4-askpass
+.It Pa PREFIX/libexec/mak4/build/mak4-askpass
 Native secure-input helper for sudo.
 Cancellation and sessions without graphics
 return failure without writing a password.
-.It Ar PREFIX/libexec/mak4/backups/
+.It Pa PREFIX/libexec/mak4/backups/
 Backups for icon and Finder preference changes.
 Updates preserve them.
 .El

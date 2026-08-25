@@ -1,4 +1,4 @@
-// buttons-export OUTDIR [SIZE] : renders the Oxygen window buttons (close, minimize,
+// buttons-export OUTDIR : renders the Oxygen window buttons (close, minimize,
 // maximize, restore) for every state as OUTDIR/NAME_STATE[_dark]@{1x,2x}.png.
 //
 // The drawing follows KDE 4.11 Oxygen (KDE 4.14 workspace):
@@ -222,7 +222,7 @@ void drawIcon(QPainter &p, Kind kind) { // KDE 4 Button::drawIcon in a 22-unit w
 
 // Button::paint without animation. States: active, inactive (window not key),
 // hover, pressed (hovered and sunken), disabled (button not available).
-// SIZE is the button size in points: KDE 4's ButtonDefault is 20, macOS's window buttons 14.
+// size is the button size in points: KDE 4's ButtonDefault is 20.
 QImage render(Kind kind, const QString &state, int size, int scale, const Scheme &scheme) {
   const bool active = state != "inactive";
   const bool hovered = state == "hover" || state == "pressed";
@@ -283,15 +283,11 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
 
 int main(int argc, char **argv) {
   QGuiApplication app(argc, argv);
-  if (argc != 2 && argc != 3) {
-    fprintf(stderr, "usage: buttons-export OUTDIR [SIZE]\n");
+  if (argc != 2) {
+    fprintf(stderr, "usage: buttons-export OUTDIR\n");
     return 2;
   }
-  const int size = argc == 3 ? atoi(argv[2]) : 20;
-  if (size < 8 || size > 64) {
-    fprintf(stderr, "buttons-export: SIZE must be 8..64 points\n");
-    return 2;
-  }
+  const int size = 20;
   QDir().mkpath(argv[1]);
   const char *kinds[] = {"close", "minimize", "maximize", "restore"};
   int count = 0;

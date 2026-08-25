@@ -184,7 +184,8 @@ established pixel-equivalent replacement.
 Per-piece composition or a validated
 tiling/stretch representation remains necessary for frame artwork.
 .Ss Blur masks
-\f(CRraster-stretch.c\fR compacts only eight-bit masks with exactly repeated middle
+.Pa raster-stretch.c
+compacts only eight-bit masks with exactly repeated middle
 columns.
 Every varying column is retained in symmetric caps.
 One constant
@@ -195,7 +196,8 @@ Unsupported
 formats, nonuniform middles and creation failures retain the original image.
 No checksum substitutes for exact pixel equality.
 .Pp
-\f(CRmask-image.m\fR gives compact images their source size and point-sized left/right
+.Pa mask-image.m
+gives compact images their source size and point-sized left/right
 caps.
 NSVisualEffectView consumes these through its public resizable maskImage
 contract.
@@ -231,23 +233,34 @@ and physical-memory comparisons.
 Native producer retirement is unchanged by
 cache ownership bounds.
 .Sh FILES
-\f(CRsrc/menubar/raster-cache.c\fR, \f(CRraster-cache.h\fR - ownership and LRU policy.
+.Pa src/menubar/raster-cache.c ,
+.Pa raster-cache.h
+- ownership and LRU policy.
 .Pp
-\f(CRsrc/menubar/raster-stretch.c\fR, \f(CRmask-image.m\fR - mask compaction and AppKit caps.
+.Pa src/menubar/raster-stretch.c ,
+.Pa mask-image.m
+- mask compaction and AppKit caps.
 .Pp
-\f(CRsrc/menubar/panel-image.cpp\fR, \f(CRruntime.cpp\fR - rendering and consumer glue.
+.Pa src/menubar/panel-image.cpp ,
+.Pa runtime.cpp
+- rendering and consumer glue.
 .Pp
-\f(CRscripts/panel-raster.c\fR, \f(CRpanel-raster-render.cpp\fR - C probe and
+.Pa scripts/panel-raster.c ,
+.Pa panel-raster-render.cpp
+- C probe and
 existing-renderer bridge.
 .Pp
-\f(CRscripts/raster-settle.c\fR, \f(CRsrc/menubar/raster-policy.h\fR - repeated-pose
+.Pa scripts/raster-settle.c ,
+.Pa src/menubar/raster-policy.h
+- repeated-pose
 measurement and serialized bridge to the C retention policy.
 .Pp
-\f(CRscripts/panel-mask-stretch.m\fR - native mask and GPU equivalence fixture.
+.Pa scripts/panel-mask-stretch.m
+- native mask and GPU equivalence fixture.
 .Sh SEE ALSO
 Status items
 .Pq Xr mak4-status-items 7 ,
 architecture
 .Pq Xr mak4-implementation 7 ,
 remaining work
-.Pq Pa ../PANEL_CHECKLIST.md .
+.Pq Pa ../work/README.md .

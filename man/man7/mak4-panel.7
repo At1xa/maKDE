@@ -1,0 +1,158 @@
+.Dd $Mdocdate$
+.Dt MAK4-PANEL 7
+.Os mak4
+.Sh NAME
+.Nm mak4-panel
+.Nd the panel host
+.Sh DESCRIPTION
+The panel host draws one panel window in each Space.
+Only the panel host changes the geometry and the animation of the panel.
+.Pa config/panel.json
+configures the panel host.
+.Ss Window
+A panel window holds one composition with five parts:
+.Pp
+.Bl -enum -compact
+.It
+The background: artwork, backdrop and shadow.
+.It
+The tasks.
+.It
+The clock.
+.It
+The Global Menu titles.
+.It
+The layers of the converted tray items.
+.El
+.Pp
+The status windows of other tray owners draw at the slots of those windows.
+The frame of a panel window is fixed.
+The composition moves inside the frame.
+.Ss Owners
+.Bl -tag -width 15n -compact
+.It Owner to host
+The menu titles and the tray sources of the owner.
+.It Host to owner
+The frame of each slot of the owner.
+.El
+.Pp
+The host sends a frame one time, after the panel settles.
+The host does not wait for a reply.
+The host does not send an unchanged frame.
+.Pp
+Tray sources receive native pointer events.
+A press on a menu title goes to the control port of the owner.
+One click changes from a menu to a tray item, and from a tray item to a menu.
+.Ss Messages
+The control endpoint of the host accepts three messages:
+.Bl -tag -width 3n -compact
+.It 3
+Publishes each panel window with the Space of the window, for the Dock fade hook.
+.It 4
+Registers a context.
+.It 7
+Wakes the host for one owner and one Space when a reveal changes.
+.El
+.Pp
+Message 7 holds no amount.
+The host reads the native amount.
+The host then compares the amount with the frame and the visibility of the panel window.
+The host moves the popup anchors only after a geometry change.
+.Ss Tasks
+Each panel records the front app of the Space.
+The record selects the highlighted task.
+The record matches grouped process IDs.
+.Bl -tag -width Ds
+.It Workspace activation
+Updates the record.
+.It Space change
+Keeps the record.
+.El
+.Ss Desktops
+Each desktop keeps a docked state and a window pose.
+.Bl -tag -width 18n -compact
+.It Current desktop
+Animates.
+.It Other desktops
+Do not animate.
+.It Desktop switch
+Makes the state of the destination current, without animation.
+.It Fullscreen entry
+Keeps the saved pose of the desktop.
+Fullscreen coverage cannot change that saved state.
+.It Fullscreen exit
+Adopts the saved pose directly.
+.El
+.Ss Coverage
+With adaptive opacity, the opacity of the panel depends on whether a window covers the panel.
+The host counts only the windows on the evaluated desktop.
+During a desktop switch, WindowServer shows the windows of the two desktops.
+.Bl -tag -width Ds
+.It Window event
+Marks the coverage as changed.
+The next measure makes a new query and applies the touching state without a timed debounce.
+.It Space switch
+Measures immediately.
+The queued measure uses the same result.
+.It Touching window leaves
+The host watches each window touching a panel through its WindowServer connection.
+Notices \f(CR0x330\fR (off screen), \f(CR0x324\fR (destroyed) and \f(CR0x326\fR (moved) mark the coverage as changed.
+AppKit's fullscreen exit shows a display-sized transition window while the Space changes; its removal undocks the panel at once.
+.It Coverage change
+Animates, except during a Space change.
+.It Fixed opacity, animation step
+No coverage query.
+.El
+.Pp
+One query serves every panel window of an update.
+.Bl -tag -width 7n -compact
+.It Rule
+.Xr mak4-window-coverage 3
+.It Queue
+.Xr mak4-update-schedule 3
+.El
+.Ss Animation
+One transaction, with actions disabled, updates the artwork and the composition.
+An animation step uses cached surfaces.
+An animation step makes no coverage query and does not rebuild the list of Spaces.
+.Bl -tag -width Ds
+.It Docked pose, floating pose
+Prepared at setup.
+.It Other poses
+Rendered on demand.
+Released when the panel settles.
+.El
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev MAK4_PANEL_CHANNEL
+A suffix for the host port and for the notification names of an owner.
+A test owner sets the variable.
+The host of the session then does not adopt the test owner.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/panel/panel-host.mm
+The host.
+.It Pa config/panel.json
+The configuration of the host.
+.It Pa surface-config.hpp , Pa panel-geometry.hpp
+Convert Plasma geometry.
+.It Pa panel-background.hpp
+Puts the cached artwork, backdrop and shadow in the panel window.
+.It Pa remote-surface.hpp
+The messages of an owner.
+.It Pa remote-view.hpp
+The slot geometry of one source.
+.It Pa menu-signal.c
+Sends message 7.
+.El
+.Sh SEE ALSO
+.Xr mak4-composition-cache 3 ,
+.Xr mak4-fade-sources 3 ,
+.Xr mak4-owner-watch 3 ,
+.Xr mak4-retired-keys 3 ,
+.Xr mak4-source-layout 3 ,
+.Xr mak4-update-schedule 3 ,
+.Xr mak4-window-coverage 3 ,
+.Xr mak4-implementation 7 ,
+.Xr mak4-terms 7

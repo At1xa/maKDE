@@ -7,7 +7,7 @@ Git host. Agent runners and repository snapshot managers are out of scope.
 Commit with the user's confirmed identity.
 
 Research is outside the checkout, in `$MAK4_RESEARCH` or `../mak4-research`:
-`PANEL_CHECKLIST.md` holds remaining work and `man/` the manuals' sources,
+`work/` holds remaining work, one list per area, and `man/` the manuals' sources,
 read and written through quire. Start at mak4-research-index(7). Analysis
 programs are in `scripts/`; their output goes to `build/probe/`.
 

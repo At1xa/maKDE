@@ -1,0 +1,107 @@
+.Dd $Mdocdate$
+.Dt MAK4-MENU-VISIBILITY 9
+.Os mak4
+.Sh NAME
+.Nm mak4-menu-visibility
+.Nd the WindowServer answer for the visibility of a menu bar
+.Sh DESCRIPTION
+AppKit asks WindowServer whether the menu bar of the active Space is visible.
+WindowServer answers \(dqnot visible\(dq for a Space without an output.
+.Pa server-visibility.hpp
+supplies the answer while the outputs are retired.
+.Pp
+Control Center depends on the answer:
+.Pp
+.Bl -enum -compact
+.It
+\f(CR+[NSMenu _requestMenuBarVisibility:alreadyInState:completionBlock:]\fR waits for a reveal when the bar is not visible.
+.It
+Without an output, that reveal never completes.
+.It
+Control Center presents a module only from the completion block.
+.It
+No popup opens.
+.El
+.Pp
+The addresses belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
+.Sh NATIVE QUERY
+\f(CR+[NSMenuBarPresentationInstance _isFrontMenuBarVisible]\fR calls \f(CRCGSIsMenuBarVisibleOnSpace\fR, MIG \f(CR0x7334\fR.
+The server handler is
+.Fn _XIsMenuBarVisibleOnSpace ,
+at \f(CR0x185fdc740\fR.
+The handler loads the output of the Space at \f(CR0x185fdc7a4\fR.
+.Bl -tag -width 13n -compact
+.It Null output
+The handler branches to the reply store \f(CR0x185fdc824\fR and answers 0.
+.It Output
+The handler answers the flag of the output window, \f(CR+0x87c\fR bit 9.
+.El
+.Pp
+A stationary bar must also satisfy this condition:
+.Bd -literal -offset indent
+min(reveal Space+0x80, session +0x20 → +0xe0 → +0x290 → +0xe0) > 0
+.Ed
+.Sh REPLACEMENT
+.Pa server-visibility.hpp
+replaces the four words at \f(CR0x185fdc7a4\fR with a branch to a stub.
+.Bl -tag -width Ds
+.It Space with an output
+The stub runs the four Apple words and continues at \f(CR0x185fdc7b4\fR.
+.It Space without an output, stationary bar
+The stub answers from the same minimum.
+.It Space without an output, other bar
+The stub answers from the reveal alone.
+.El
+.Pp
+The flag is the flag of the replacement panel.
+.Bl -tag -width 17n -compact
+.It Sy outputs-retire
+Installs the stub after the companion placement and before the gate.
+.It Sy outputs-restore
+Removes the stub after the outputs return.
+.It Sy outputs-status
+Counts the answers for Spaces without an output.
+.El
+.Pp
+Measured values with the outputs retired:
+.TS
+tab(|) expand allbox;
+lb lb lb
+ l l l.
+T{
+Value
+T}|T{
+Without the stub
+T}|T{
+With the stub
+T}
+T{
+\f(CR_isFrontMenuBarVisible\fR
+T}|T{
+0
+T}|T{
+1
+T}
+T{
+\f(CRalreadyInState\fR
+T}|T{
+0
+T}|T{
+1
+T}
+.TE
+.Pp
+The values with the stub equal the values with the Apple outputs.
+.Sh NOTIFICATIONS
+.Fn update_menu_status_on_space ,
+at \f(CR0x185cf9b94\fR, sends the visibility notifications \f(CR0x515\fR and \f(CR0x516\fR.
+The two known calls are in
+.Fn rebuild_one_menu_bar ,
+after the \f(CR+0xb3\fR return.
+A rebuild that stops at that return also omits the two calls.
+.Pa native-visibility.hpp
+registers for the two notifications.
+.Sh SEE ALSO
+.Xr mak4-menu-ownership 7 ,
+.Xr mak4-spaces 7 ,
+.Xr mak4-menu-outputs 9

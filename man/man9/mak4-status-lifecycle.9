@@ -1,0 +1,100 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-LIFECYCLE 9
+.Os mak4
+.Sh NAME
+.Nm mak4-status-lifecycle
+.Nd native status-item registration, windows and wake
+.Sh DESCRIPTION
+Native status registration, placement and cloning stay active while the panel runs.
+With the menu outputs retired, the original status windows still exist, clipped to 0×0.
+The stages of status-item retirement are in
+.Xr mak4-status-items 7 .
+.Bl -tag -width 15n -compact
+.It AppKit UUID
+\f(CR61f710be91323cc2883d066365fba1ad\fR
+.It SkyLight UUID
+\f(CR995bcbdd56563d16bfa10ab357c2a13e\fR
+.El
+.Sh NATIVE INTERFACES
+.Bl -tag -width Ds
+.It Li PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning , Li 0x185e9ce40
+Places, removes and clones the native status windows.
+The routine stays active.
+.It Transactional system-status registration , Li 0x185ca983c and Li 0x185e9d894
+Registers a native status window and schedules a rebuild.
+The creation of a general client window is not an equal registration.
+.It Li NSStatusItem._uninstall , Li 0x1845712f8
+Invalidates navigation and can clear the autosaved state.
+Closes the original window and removes the replicants.
+The method is not a safe detach operation.
+.It Li NSStatusItem._wakeStatusItem , Li 0x184570110
+Registers the item again and creates the window again.
+.El
+.Sh PROBES
+.Bl -tag -width Ds
+.It Sy make probe-status-lifecycle
+Creates and removes an item in a process that cannot activate.
+Checks the AppKit UUID and the selector encoding.
+Checks the SHA-256 of the first 16 instruction bytes of \f(CR_uninstall\fR and \f(CR_wakeStatusItem\fR.
+Writes
+.Pa build/probe/status-lifecycle/result.json .
+.It Sy make probe-status-window
+Removes the window of the probe from the AppKit window list and requests the release.
+Constructs a new \f(CRNSStatusBarWindow\fR and attaches the retained button.
+Wakes the registration with a new window ID.
+.El
+.Sh RESULTS
+Results of
+.Sy probe-status-lifecycle :
+.Pp
+.Bl -enum -compact
+.It
+\f(CR_uninstall\fR clears \f(CR_cgsItem\fR.
+.It
+The retained button and the action of the button stay usable without registration.
+.It
+The button getter and the public visibility toggle do not restore registration.
+.It
+\f(CR_wakeStatusItem\fR restores registration.
+.It
+After \f(CR_uninstall\fR, the original native window stays in the WindowServer list, not visible.
+.It
+A second close of the retained window keeps the window ID in the list.
+Wake uses the same ID again.
+.It
+With \f(CR_fWindow\fR cleared before wake, the AppKit status registration traps.
+.El
+.Pp
+\f(CR_uninstall\fR alone retires neither the native production nor the original window.
+A cleared \f(CR_fWindow\fR is not a teardown.
+.Pp
+Results of
+.Sy probe-status-window :
+.Pp
+.Bl -enum -compact
+.It
+The button action fires on the new window.
+.It
+The original window stays in the list.
+.El
+.Sh EXAMPLES
+Run the lifecycle probe and read the result:
+.Bd -literal -offset indent
+make probe-status-lifecycle
+cat build/probe/status-lifecycle/result.json
+.Ed
+.Sh SEE ALSO
+.Xr mak4-menu-ownership 7 ,
+.Xr mak4-status-items 7 ,
+.Xr mak4-tray 7 ,
+.Xr mak4-menu-outputs 9
+.Sh CAVEATS
+.Sy probe-status-lifecycle
+uses no autosave name.
+The probe does not show that the saved order and the saved settings survive.
+.Pp
+.Sy probe-status-window
+does not show saved settings or custom-view behavior.
+The probe does not show a complete restoration.
+.Pp
+A general compatibility lifecycle and a teardown of the native window are not proved.

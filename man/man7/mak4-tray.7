@@ -33,11 +33,14 @@ notification 0x335, without data, when an item registers or leaves; an
 ordinary window does not post it (own status-item and window fixtures with
 native outputs retired).
 The panel host registers for 0x335
-(\f(CRsrc/menubar/native-status-items.hpp\fR), coalesces each burst into one
+.Pa ( src/menubar/native-status-items.hpp ) ,
+coalesces each burst into one
 main-queue turn and compares the owners of layer-25 windows with
 \f(CRstatus.pids\fR.
 An owner not yet hosted gets the same \f(CRmenubar-status on --pid\fR
-command \f(CRmak4 panel on\fR runs, with its output in \f(CRstatus.log\fR and the pid added
+command \f(CRmak4 panel on\fR runs, with its output in
+.Pa status.log
+and the pid added
 to \f(CRstatus.pids\fR on success, so \f(CRpanel off\fR restores it as well.
 An owner started
 with \f(CRMAK4_PANEL_CHANNEL\fR in its environment is a disposable owner (tests) and is
@@ -209,7 +212,9 @@ T}|T{
 T}
 .TE
 .Pp
-REA evidence is under \f(CR$MAK4_RESEARCH/local/current-analysis\fR: full-image controlcenter analysis,
+REA evidence is under
+.Pa $MAK4_RESEARCH/local/current-analysis :
+full-image controlcenter analysis,
 raw status-controller, status-activate, module-toggle, module-press and module-gate
 sessions.
 Saved-project symbolic exports corroborate external names omitted by
@@ -316,7 +321,8 @@ Native action admission and model
 transitions are verified separately from popup visibility and live acceptance.
 .Sh Verification
 All tray owners use the shared cell layout.
-\f(CRtray-placement.h\fR centres both
+.Pa tray-placement.h
+centres both
 panel artwork and owner-rendered content on device pixels; the same placement
 also supplies raster input offsets.
 Generic custom views keep their natural

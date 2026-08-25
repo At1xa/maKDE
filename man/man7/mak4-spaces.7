@@ -42,14 +42,15 @@ These are
 server objects, not numeric client Space IDs.
 The admitted addresses and the
 output decision are in the
-native contract index
-.Pq Xr mak4-menu-ownership 7 .
+output production contract
+.Pq Xr mak4-menu-outputs 9 .
 .Pp
-\f(CRreveal-state.hpp\fR implements the native reveal arithmetic and is checked
+.Pa reveal-state.hpp
+implements the native reveal arithmetic and is checked
 bit-for-bit by \f(CRmake test-native-reveal\fR; the admitted range and travel contract
 are in
 companion placement
-.Pq Xr mak4-menu-ownership 7 .
+.Pq Xr mak4-menu-companions 9 .
 The test does not certify producer retirement or live transition behaviour.
 .Pp
 Fullscreen companions belong to tile Spaces (type 5) whose parent is a managed
@@ -59,9 +60,7 @@ Their transaction is
 Companions are not a desktop-panel assignment mechanism.
 .Ss Status assignment and cloning
 Native status placement and cloning remain active; the assignment routine is in
-the
-native contract index
-.Pq Xr mak4-menu-ownership 7 .
+.Xr mak4-status-lifecycle 9 .
 .Pp
 \f(CRCreateCloneOfWindow\fR (\f(CR0x185e9d284\fR) creates a level-25
 SystemStatusItemClone and installs a capture surface.
@@ -72,7 +71,8 @@ on reveal, clone, display and appearance state.
 This does not establish eager
 cloning of every item on every desktop or a generic transition notification.
 .Ss Replacement windows
-\f(CRspace-windows.hpp\fR assigns owned windows through UUID-admitted
+.Pa space-windows.hpp
+assigns owned windows through UUID-admitted
 \f(CRSLSAddWindowsToSpaces\fR and \f(CRSLSRemoveWindowsFromSpaces\fR.
 Ordinary panels
 target desktop Spaces; fullscreen panels target WallSpaces.
@@ -126,19 +126,25 @@ The read-only data page
 is replaced with an identical mapping containing the prepared slot.
 Neighbouring slots retain their bytes and addresses, preserving pointer
 authentication discriminators.
-\f(CRtests/dock-import-page.cpp\fR checks the
+.Pa tests/dock-import-page.cpp
+checks the
 page's protection, neighbouring bytes and restoration in-process.
 .Sh FILES
-\f(CRsrc/menubar/space-windows.hpp\fR - owned output assignment and target identities.
+.Pa src/menubar/space-windows.hpp
+- owned output assignment and target identities.
 .Pp
-\f(CRsrc/menubar/native-presentation.hpp\fR - native topology and presentation queries.
+.Pa src/menubar/native-presentation.hpp
+- native topology and presentation queries.
 .Pp
-\f(CRsrc/menubar/reveal-state.hpp\fR - native reveal arithmetic.
+.Pa src/menubar/reveal-state.hpp
+- native reveal arithmetic.
 .Pp
-\f(CRsrc/dock/menubar-fade.hpp\fR, \f(CRsrc/dock/import-page.hpp\fR - Dock transaction integration.
+.Pa src/dock/menubar-fade.hpp ,
+.Pa src/dock/import-page.hpp
+- Dock transaction integration.
 .Sh SEE ALSO
 Panel tasks
-.Pq Pa ../PANEL_CHECKLIST.md ,
+.Pq Pa ../work/README.md ,
 ownership
 .Pq Xr mak4-menu-ownership 7 ,
 tray

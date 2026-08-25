@@ -1,0 +1,219 @@
+.Dd $Mdocdate$
+.Dt MAK4-MENU-COMPANIONS 9
+.Os mak4
+.Sh NAME
+.Nm mak4-menu-companions
+.Nd fullscreen title-bar placement while menu outputs are retired
+.Sh DESCRIPTION
+WindowServer places the companions in
+.Fn reposition_one_menu_bar ,
+at \f(CR0x185cf94cc\fR.
+Every menu-bar rebuild calls that function.
+\f(CRmanaged_tiled_space_move_menu_bar\fR, at \f(CR0x185e084f4\fR, also calls that function after a coordinated fullscreen reveal step.
+.Pp
+With the outputs retired, the function returns at the null-output check and moves no companion.
+The fullscreen title bars then stay at the top edge, as with a bar of no height.
+.Pa server-companions.hpp
+places the companions in WindowServer while the outputs are retired.
+No other method is supported.
+.Pp
+Rejected methods:
+.Bl -tag -width Ds
+.It App runtimes through AppKit
+Do not reach an app without a runtime.
+.It Panel host through accessibility or client window moves
+Adds one cross-process move for each reveal frame.
+Lags the native frame.
+.It A kept or hidden native output, session state
+Not retirement.
+.El
+.Pp
+The WindowServer method costs one placement pass inside an existing rebuild.
+.Pp
+The addresses belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
+.Sh PATCH
+Two null checks branch to the block at \f(CR0x185cf95bc\fR.
+.Bl -tag -width 14n -compact
+.It Space check
+\f(CR0x185cf9510\fR
+.It Output check
+\f(CR0x185cf951c\fR
+.El
+.Pp
+The native block does two things:
+.Pp
+.Bl -enum -compact
+.It
+Loads the rect behind GOT \f(CR0x1ed552a70\fR, \f(CRCGRectZero\fR, into \f(CRd8/d14/d9/d10\fR.
+.It
+Jumps to the epilogue at \f(CR0x185cf9b10\fR.
+.El
+.Pp
+The patch changes the block to \f(CRldr x16,#8; br x16; .quad stub\fR.
+The stub receives the unchanged \f(CRx0\fR, the Space, and \f(CRd0\fR, the reveal.
+.Pp
+.Bl -enum -compact
+.It
+The stub places the companions of a non-null Space.
+.It
+The stub loads the same rect.
+.It
+The stub continues at the epilogue.
+.El
+.Pp
+The return value stays as on the native null path.
+So does the travel output \f(CRx2\fR, which no instruction writes.
+A Space with an output never reaches the block.
+.Pp
+The native rebuild also forces zero reveal when the output is absent.
+.Pa src/menubar/companion-policy.c
+replaces its \f(CRcbz x8\fR at \f(CR0x185cf8914\fR with a \f(CRnop\fR.
+The following AppMenuBarInfo visibility checks still decide whether to hide.
+This prevents a correct reveal placement being overwritten by the fallback at \f(CR0x185cf8960\fR.
+.Sh INPUTS
+The stub calls the Apple routines through constants in
+.Pa server-companions.hpp .
+Each entry gives the constant, then the Apple name and the address.
+.Bl -tag -width 17n -compact
+.It Li companionHeight
+\f(CRcalculate_menu_bar_max_companion_height\fR, \f(CR0x185cfc0c4\fR.
+.It Li barBounds
+.Fn menu_bar_bounds_for_space ,
+\f(CR0x185cf8e94\fR.
+Uses the published \f(CRDisplay+0xd8\fR height.
+.It Li maximumOffset
+\f(CRPKGManagedMenuSpaceGetMaximumCompanionWindowOffset\fR, \f(CR0x185e08af4\fR.
+.It Li stationary
+\f(CRPKGManagedMenuSpaceUsesStationaryMenuBar\fR, \f(CR0x185e08854\fR.
+.It Li walk
+\f(CRPKGManagedMenuSpaceWalkMenuBarCompanionWindows\fR, \f(CR0x185e081d0\fR.
+.It Li invoke
+The companion block, \f(CR0x185cfc1a8\fR.
+.El
+.Pp
+The reveal is the reveal that
+.Fn reposition_one_menu_bar
+receives.
+The travel is
+.Fn menuReveal::travel .
+.Sy make test-native-reveal
+matches the travel bit for bit with \f(CR0x185cf9564..0x185cf95b4\fR.
+.Pp
+The client supplies the maximum companion offset.
+The block of the getter, at \f(CR0x185e08bdc..0x185e08bf8\fR, takes the maximum float at \f(CR+0x58\fR of each tile entry.
+The first value is zero.
+.Pp
+\f(CRPKGTileSpaceSetMenuBarCompanionWindow\fR stores the companion at \f(CR+0x48\fR and the offset at \f(CR+0x58\fR.
+The two stores are at \f(CR0x185e10be0..0x185e10be4\fR.
+The routine then rebuilds the menu bar of the Space.
+.Sh PLACEMENT
+The placement is the Apple placement.
+The stub calls \f(CRwalk\fR with \f(CRinvoke\fR.
+\f(CRinvoke\fR captures four values:
+.Bl -tag -width 12n -compact
+.It Mode
+\f(CR+0x20\fR, from session \f(CR+0x20 → +0xe0 → +0x290 → +0x10\fR.
+.It Bar bounds
+\f(CR+0x28..+0x40\fR.
+.It Travel
+\f(CR+0x48\fR.
+.It Space
+\f(CR+0x50\fR.
+.El
+.Pp
+No captured value reads the output.
+\f(CRinvoke\fR takes \f(CR(block, PKGSpace, CGXWindow)\fR and reads only the four captures.
+A compiler block therefore calls \f(CRinvoke\fR with a literal that holds the four captures.
+\f(CRwalk\fR acts only on tiled, fullscreen Spaces.
+.Sh LIFECYCLE
+.Bl -tag -width 17n
+.It Sy outputs-retire
+Installs the placement before the gate.
+A failed retire removes the placement with the gate.
+.It Sy outputs-restore
+Removes the placement after the rebuild of the outputs.
+.It Sy outputs-trace
+Reports each placement since the installation, at most 1024 lines.
+.El
+.Pp
+The installation checks the SkyLight UUID and six groups of instructions:
+.Pp
+.Bl -enum -compact
+.It
+The null checks.
+.It
+The null block.
+.It
+The epilogue.
+.It
+The mode load.
+.It
+The capture stores.
+.It
+The first instructions of each routine.
+.El
+.Pp
+A replacement runtime points the stub at the image of the replacement.
+.Pp
+A trace line for a placement holds the Space, type, reveal, bar rect, companion height, offset, stationary flag, mode and travel.
+A trace line for a moved companion window holds the frame before and after.
+.Sh VERIFICATION
+Live result with a physical mouse and the outputs retired:
+.Pp
+.Bl -enum -compact
+.It
+The native reveal fires when the pointer reaches the top edge.
+.It
+The placement follows the reveal frame by frame.
+.It
+The title-bar companion animates from \f(CRy=-44\fR, hidden, to \f(CRy=48\fR, under the 48 pt panel, and back.
+.It
+.Sy outputs-trace
+shows \f(CRreveal\fR and \f(CRcur\fR from 0 to 1 to 0, with \f(CRtgt=1\fR and \f(CRf134=1\fR.
+.El
+.Pp
+.Sy make probe-menu-companions
+patches the null block in the process of the probe.
+The probe calls
+.Fn reposition_one_menu_bar
+with a Space without an output.
+A recorder replaces the placement.
+The probe checks four results:
+.Pp
+.Bl -enum -compact
+.It
+The Space and the reveal reach the recorder.
+.It
+The null-Space path skips the recorder.
+.It
+The native rect returns.
+.It
+No instruction writes the travel.
+.El
+.Pp
+The probe also executes the native output-presence branch with null and non-null outputs.
+Retirement lets both reach the visibility checks; restoration recovers the native branch.
+The removal of the patches restores their original instructions.
+.Sh EXAMPLES
+Check the patch without WindowServer:
+.Bd -literal -offset indent
+make probe-menu-companions
+make test-native-reveal
+.Ed
+.Pp
+List the placements since the retirement of the outputs:
+.Bd -literal -offset indent
+scripts/windowserver outputs-trace
+.Ed
+.Sh SEE ALSO
+.Xr mak4-menu-ownership 7 ,
+.Xr mak4-spaces 7 ,
+.Xr mak4-menu-outputs 9
+.Sh CAVEATS
+The probe does not test placement on real tiled Spaces.
+That test needs WindowServer.
+A zero offset limit does not show that output creation omitted an initialization.
+.Pp
+The coordinated fullscreen reveal, at \f(CR0x185e07918\fR, notifies only the connections of fullscreen tile entries.
+The routine builds the recipient list at \f(CR0x185e0827c\fR and posts to the list at \f(CR0x185d1a2c8\fR.
+A panel host without a tile cannot expect these events.

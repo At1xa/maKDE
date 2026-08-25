@@ -119,7 +119,7 @@ separate workstream.
 | `scripts/` | Analysis and probe programs; their output goes to `build/probe/` |
 | `man/` | Manuals, generated from Markdown by quire |
 | `build/` | Ignored build outputs |
-| `../mak4-research/` | Markdown sources of the manuals, `PANEL_CHECKLIST.md`, evidence and analysis state; `MAK4_RESEARCH` names another location |
+| `../mak4-research/` | Markdown sources of the manuals, the `work/` task lists, evidence and analysis state; `MAK4_RESEARCH` names another location |
 
 `make kde-sources` fetches the KDE checkouts at the commits pinned in the
 Makefile; `make assets` generates artwork.

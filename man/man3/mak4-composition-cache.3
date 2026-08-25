@@ -1,0 +1,152 @@
+.Dd $Mdocdate$
+.Dt MAK4-COMPOSITION-CACHE 3
+.Os mak4
+.Sh NAME
+.Nm mak4-composition-cache
+.Nd child views, tray state and popup geometry kept on the panel's views
+.Sh SYNOPSIS
+.Bd -literal
+#import <AppKit/AppKit.h>
+#include \(dqcomposition-cache.h\(dq
+
+NSView *
+mak4_panel_child(NSView *parent, NSString *key, NSView *(\(hacreate)(void));
+
+void
+mak4_panel_remove_children(NSView *parent, NSSet *wanted);
+
+int
+mak4_panel_tray_changed(NSView *parent, NSArray *items, NSRect area,
+    NSColor *color);
+
+void
+mak4_panel_popup_set(NSWindow *window, CGFloat edge, CGFloat spacing);
+
+CGFloat
+mak4_panel_popup_edge(NSWindow *window);
+
+CGFloat
+mak4_panel_popup_spacing(NSWindow *window);
+
+int
+mak4_panel_reveal(NSWindow *window, NSRect base, double amount,
+    double height);
+.Ed
+.Sh DESCRIPTION
+Each function keeps state on the view or window that the caller gives.
+The state lives as long as that view or window.
+Call the functions on the main thread.
+.Ss Children
+.Fn mak4_panel_child
+returns the subview of
+.Em parent
+that has the name
+.Em key .
+Without such a subview, the function calls
+.Em create ,
+adds the new view to
+.Em parent
+and stores the view.
+With a null
+.Em create ,
+the function only finds a stored view and allocates nothing.
+.Pp
+.Fn mak4_panel_remove_children
+removes each stored subview whose key is not in
+.Em wanted .
+The function keeps a view that replaces a removed view during the removal.
+.Ss Tray
+.Fn mak4_panel_tray_changed
+records the
+.Em items ,
+.Em area
+and
+.Em color
+of the tray.
+The result tells whether one of the three differs from the last record.
+.Ss Popups
+.Fn mak4_panel_popup_set
+records the popup
+.Em edge
+and
+.Em spacing
+of
+.Em window .
+.Fn mak4_panel_popup_edge
+and
+.Fn mak4_panel_popup_spacing
+return the two values.
+.Ss Reveal
+.Fn mak4_panel_reveal
+places
+.Em window
+for a reveal
+.Em amount
+from 0 to 1.
+.TS
+tab(|) expand allbox;
+lb lb lb
+ l l l.
+T{
+Amount
+T}|T{
+Frame
+T}|T{
+Visible
+T}
+T{
+1
+T}|T{
+\fIbase\fR
+T}|T{
+yes
+T}
+T{
+between 0 and 1
+T}|T{
+\fIbase\fR, raised
+T}|T{
+yes
+T}
+T{
+0
+T}|T{
+\fIbase\fR, raised by \fIheight\fR
+T}|T{
+no
+T}
+.TE
+.Pp
+The raise is \f(CR(1 - amount) * height\fR, rounded.
+.Sh RETURN VALUES
+.Bl -tag -width Ds
+.It Fn mak4_panel_child
+The view.
+Nil when no view is stored and
+.Em create
+is null or returns nil.
+.It Fn mak4_panel_tray_changed
+1 when the record changed.
+0 otherwise.
+.It Fn mak4_panel_popup_edge
+The edge.
+NaN when no edge is set.
+.It Fn mak4_panel_popup_spacing
+The spacing.
+0 when no spacing is set.
+.It Fn mak4_panel_reveal
+1 when the frame or the visibility changed.
+0 otherwise.
+.El
+.Pp
+.Fn mak4_panel_reveal
+changes nothing and returns 0 for a null
+.Em window .
+The same applies to an
+.Em amount
+outside 0 to 1 and to a
+.Em height
+of 0 or less.
+.Sh SEE ALSO
+.Xr mak4-retired-keys 3 ,
+.Xr mak4-panel 7

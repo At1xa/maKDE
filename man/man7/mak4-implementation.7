@@ -9,8 +9,10 @@ Target: macOS 14.5 on Apple silicon.
 Private runtime hooks require validated
 UUIDs, instruction signatures and selector encodings for the running system.
 .Sh Loading and control
-The C front end (\f(CRsrc/mak4.c\fR) calls the native theme controller in
-\f(CRsrc/theme.c\fR.
+The C front end
+.Pa ( src/mak4.c )
+calls the native theme controller in
+.Pa src/theme.c .
 Theme tables, backup metadata, artwork dates and shared-bitmap
 ownership are read in-process.
 Native icon cores prepare replacements, write
@@ -22,10 +24,17 @@ and size audits run with bounded parallelism.
 Foreign applied backups retain
 ownership of their targets.
 .Pp
-The C command runs \f(CRbuild/appicon-core\fR and \f(CRbuild/foldericon-core\fR for
-single-icon operations through \f(CRsrc/icons.c\fR; argument parsing, backup
+The C command runs
+.Pa build/appicon-core
+and
+.Pa build/foldericon-core
+for
+single-icon operations through
+.Pa src/icons.c ;
+argument parsing, backup
 discovery and lifecycle stay in C, and privileged writes use the same C broker.
-\f(CRsrc/askpass.c\fR supplies sudo's graphical password prompt through a native
+.Pa src/askpass.c
+supplies sudo's graphical password prompt through a native
 CFUserNotification secure text field.
 A session without graphics fails before
 creating a dialog; cancellation emits nothing and returns failure.
@@ -33,16 +42,20 @@ Successful
 responses write only UTF-8 password bytes and a newline to sudo, then clear the
 helper's conversion buffer.
 The dispatcher reuses the broker and tries
-noninteractive sudo before setting \f(CRSUDO_ASKPASS\fR to \f(CRbuild/mak4-askpass\fR.
+noninteractive sudo before setting \f(CRSUDO_ASKPASS\fR to
+.Pa build/mak4-askpass .
 \f(CRsrc/report.c:rss()\fR reads resident memory through libproc
 without starting a process.
-Direct \f(CR/bin/ps\fR execution is required when access
+Direct
+.Pa /bin/ps
+execution is required when access
 is denied, including for the root helper; the system's setuid executable can
 read those tasks.
 Ordinary reads and missing tasks start no child process;
 only permission denial enters the \f(CRps\fR path.
 .Pp
-\f(CRsrc/menubar/status-pixels.c\fR transports immutable IOSurface frames with an
+.Pa src/menubar/status-pixels.c
+transports immutable IOSurface frames with an
 optional owner control receive port through one C send/receive API.
 The host
 receives an owned send right, allowing layout and input without a named owner
@@ -51,7 +64,8 @@ A session retains that right, allowing subsequent frames to omit it.
 Callers that decline the return right release it during message cleanup.
 Failed sends release any reply right returned by
 Mach's pseudo-receive without consuming the owner's receive right.
-\f(CRstatus-canvas.c\fR keeps one private bitmap context per raster status entry.
+.Pa status-canvas.c
+keeps one private bitmap context per raster status entry.
 Redraws clear and reuse that bitmap, then compare exact bytes against the last
 published frame.
 Identical pixels retain that immutable frame without creating
@@ -64,11 +78,13 @@ direct bitmap writes.
 Entry destruction releases the private context.
 Failed
 draws, allocations and surface locks preserve the last published frame for retry.
-\f(CRstatus-offer.c\fR inserts a host-control send right into a target task for the
+.Pa status-offer.c
+inserts a host-control send right into a target task for the
 status controller.
 The target borrows the inserted right during binding and
 retains its own reference for a successful session.
-\f(CRstatus-transport.c\fR owns
+.Pa status-transport.c
+owns
 the unnamed owner receiver, authenticated handshake and direct layout/input
 delivery.
 Host entries bind the runtime's port key, control capability and
@@ -83,7 +99,8 @@ for a coalesced retry, while dead-host announcements can discover a new host.
 The host returns a pixel send right during enrollment and checks the return
 capability on subsequent frames.
 Session replacement invalidates frame caches.
-\f(CRsrc/panel/status-launch.m\fR runs the installed status controller for new owners
+.Pa src/panel/status-launch.m
+runs the installed status controller for new owners
 and for metadata publishers whose host capability needs rebinding.
 \f(CRmake test-status-transport\fR exercises these production modules with explicit
 Mach denial and deny-default sandbox profiles, fresh publisher processes and
@@ -94,24 +111,33 @@ Remaining acceptance requirements are in
 status transport
 .Pq Xr mak4-status-items 7 .
 .Pp
-\f(CRwindowserver()\fR runs \f(CRbuild/mak4-windowserver\fR (\f(CRsrc/windowserver.c\fR) through
+.Fn windowserver
+runs
+.Pa build/mak4-windowserver
+.Pa ( src/windowserver.c )
+through
 \f(CRmak4-root\fR, whose executable allowlist admits that path.
 The controller finds
 WindowServer in the kernel process table, stages the content-hashed runtime and
-artwork under \f(CR/Library/GPUBundles/poc-menubar\fR, loads the image with
+artwork under
+.Pa /Library/GPUBundles/poc-menubar ,
+loads the image with
 \f(CRmak4-inject\fR (or LLDB when \f(CRMAK4_INJECTOR=lldb\fR), and controls it through the
 request file.
 \f(CRloaded\fR and \f(CRheight\fR records there are keyed by WindowServer
 PID; a replacement image restores the old one and reapplies the recorded height.
 The broker socket is named by the user ID and a SHA-256 prefix of the root path.
 .Pp
-Theme orchestration runs in \f(CRsrc/theme.c\fR and the window-buttons service in
-\f(CRsrc/mak4.c\fR.
+Theme orchestration runs in
+.Pa src/theme.c
+and the window-buttons service in
+.Pa src/mak4.c .
 Remaining theme and language migration work is in
 KDE themes
-.Pq Pa ../PANEL_CHECKLIST.md
+.Pq Pa ../work/themes.md
 and
-project instructions (\f(CRAGENTS.md\fR).
+project instructions
+.Pa ( AGENTS.md ) .
 .Pp
 Aggregate toggles finish cache and preference writes before restarting their
 owners.
@@ -125,7 +151,9 @@ completes them; status reports these pending requests.
 .Pp
 Menu controllers validate cached artwork against every source piece.
 Complete
-generations are published by the C helper in \f(CRsrc/cache-publish.c\fR with an
+generations are published by the C helper in
+.Pa src/cache-publish.c
+with an
 atomic directory exchange.
 Replaced generations stay readable for in-flight
 path lookups; parallel owners can publish the same content without removing
@@ -148,7 +176,8 @@ include process birth time.
 build/mak4-install installs binaries from the explicit
 production manifest and runtime assets by replacement.
 .Pp
-\f(CRsrc/panel-process\fR exposes \f(CRalive FILE\fR, \f(CRstop FILE\fR, \f(CRlegacy ROOT\fR and
+.Pa src/panel-process
+exposes \f(CRalive FILE\fR, \f(CRstop FILE\fR, \f(CRlegacy ROOT\fR and
 \f(CRspawn FILE LOG COMMAND [ARG...]\fR.
 Its LuaJIT module uses posix_spawn and
 libproc/libc without a shell or a subprocess per shutdown poll.
@@ -169,7 +198,8 @@ rechecked before either signal.
 \f(CRlegacy\fR sends TERM to the user's processes
 whose \f(CRKERN_PROCARGS2\fR argv is \f(CRROOT/build/panel-items preview ROOT\fR.
 .Pp
-\f(CRsrc/status-owners\fR lists the processes that own native status-item windows at
+.Pa src/status-owners
+lists the processes that own native status-item windows at
 layer 25.
 It runs \f(CRbuild/top-windows --all\fR through posix_spawn with no shell,
 drops duplicate PIDs, resolves each executable path with \f(CRproc_pidpath\fR, and
@@ -184,25 +214,31 @@ that still runs.
 Either exits nonzero if any owner fails.
 .Pp
 \f(CRsrc/runtime ROOT STATE\fR loads and calls the Dock, Finder and status-icon
-runtimes (\f(CRsrc/runtime.lua\fR).
+runtimes
+.Pa ( src/runtime.lua ) .
 \f(CRfinder-*\fR runtimes go into Finder,
 \f(CRmenubar-icons-cc\fR into ControlCenter, \f(CRmenubar-icons-input\fR into
 TextInputMenuAgent and the rest into the Dock.
 \f(CRload NAME...\fR copies each
-library to \f(CRSTATE/NAME-MD5.dylib\fR, whose stem names its port
+library to
+.Pa STATE/NAME-MD5.dylib ,
+whose stem names its port
 \f(CRorg.mak4.NAME-MD5\fR, releases the previous port and loads all missing copies
 with one \f(CRmak4-inject\fR call; a port that answers \f(CRping\fR is not loaded again.
 \f(CRMAK4_RELAUNCH=1\fR relaunches the app when a runtime is missing, \f(CRforce\fR always
 relaunches and \f(CRwait\fR waits for the next launch; LLDB stops the new process at
 NSApplicationMain and loads there.
 \f(CRrun NAME 0|1 ARG...\fR sends ARG to the
-recorded port through \f(CRbuild/dock-call\fR.
+recorded port through
+.Pa build/dock-call .
 \f(CRtidy\fR drops records whose process,
 runtime name or port no longer answers, releases removed runtimes and deletes
 unrecorded copies.
-\f(CRsrc/proc.lua\fR holds the shared libproc and posix_spawn helpers.
+.Pa src/proc.lua
+holds the shared libproc and posix_spawn helpers.
 .Sh Panel
-\f(CRsrc/menubar/status-lifecycle.m\fR owns creation, retirement and restoration of
+.Pa src/menubar/status-lifecycle.m
+owns creation, retirement and restoration of
 main-thread base status items, including KVO-wrapped existing items.
 It admits AppKit's
 UUID, getter instructions, ivar layouts and hook encodings before interception.
@@ -214,7 +250,8 @@ view observation and constraints, unregister replicas, and destroy their model
 window.
 Restoration creates a native window around the same button.
 Uncovered
-subclasses and custom views retain the conversion path in \f(CRstatus.mm\fR.
+subclasses and custom views retain the conversion path in
+.Pa status.mm .
 An existing owned view that explicitly declares \f(CRmak4WindowlessTrayView\fR also
 retires its model window, including when its item has a custom initializer.
 Its self-size constraints and original view frame return on native restoration.
@@ -248,93 +285,16 @@ Other items retain AppKit's getter.
 The native \f(CRscreen\fR reader resolves the screen with the largest intersection
 with that slot, without retaining a screen object across display changes.
 .Pp
-\f(CRstatus-contract.c\fR checks the native build and layout for status consumers.
-\f(CRicon-owner.m\fR finds logical items in AppKit's admitted inventory and keeps weak
+.Pa status-contract.c
+checks the native build and layout for status consumers.
+.Pa icon-owner.m
+finds logical items in AppKit's admitted inventory and keeps weak
 owner references, so the icon runtime does not retain native status windows.
 Local lifecycle notifications cover windowless creation and replacement;
 native window notifications remain for uncovered owners.
 .Pp
-src/panel/panel-host.mm coordinates per-Space output windows, task allocation,
-app-menu and status-owner layout, docking and fullscreen reveal.
-Configuration
-lives in config/panel.json.
-surface-config.hpp and panel-geometry.hpp translate
-Plasma geometry; panel-background.hpp embeds cached artwork, backdrop and shadow
-in the task-panel window.
-Each Space has one panel window holding its
-background, tasks, clock, the Global Menu titles and the
-layers of converted tray items.
-Other tray owners' status windows draw
-themselves at their slots.
-Task selection uses each panel's front-app record and matches grouped process IDs;
-Workspace activation updates the record without replacing it on Space-change events.
-remote-surface.hpp carries owner messages: menu titles, tray sources and
-pushed slot frames; remote-view.hpp holds a source's slot geometry.
-\f(CRMAK4_PANEL_CHANNEL\fR, when set in an owner, suffixes the host port and the
-status/surface notification names that owner uses, so a disposable test owner is
-not adopted by the session's panel host.
-Tray sources receive native pointer
-events; a press on a panel-drawn menu title goes to the owner's control port
-without waiting for a reply.
-The windowless status-item plan that replaces the
-tray sources is in
-status items
-.Pq Xr mak4-status-items 7 .
-The host's control endpoint receives context registrations directly (message 4)
-and publishes exact output-window/Space pairs for the Dock fade hook (message 3).
-Reveal callbacks in menu owners send only owner/Space wake-ups through message 7
-using \f(CRmenu-signal.c\fR's retained endpoint and reusable packet buffer.
-The host
-reads the native amount, compares its actual frame/visibility and updates popup
-anchors only on geometry changes.
-Steady-state wake-ups do not run a full
-measure; a target-array mismatch schedules cold topology reconciliation.
-\f(CRcomposition-cache.m\fR indexes tray children and retains per-window popup geometry;
-read-only lookups create no state, and a child dictionary is allocated only for
-an actual child.
-\f(CRretired-keys.c\fR scans committed owners, child caches and pixel
-caches without copying every key.
-It allocates a retained key list only when
-entries become obsolete; allocation failure leaves the cache for a later retry.
-Child cleanup preserves a replacement installed reentrantly during removal.
-\f(CRowner-watch.c\fR retains one native exit subscription per announced PID and birth
-time.
-Matching announcements reuse it without copying a new callback; a changed
-or unknown birth replaces it.
-Cancellation releases the copied callback and
-watch only after queued source handlers finish.
-Weak host callbacks compare the
-current watch token before removing an owner, so a retired watch cannot remove
-its replacement.
-\f(CRsource-layout.m\fR commits placement snapshots only after successful delivery
-and prunes retired ports.
-\f(CRsource-layout-state.c\fR builds visible and hidden
-placements in one dictionary each and checks existing window identities with
-Foundation equality.
-Boxed scale and popup values are shared within each window
-pass; hidden raster placements share their zero rectangle and scale.
-It stores each owner's frame
-counts and retained key/value pairs in one allocation, without copied placement
-dictionaries.
-All keys and full-width numeric identities retain Foundation
-equality semantics.
-Snapshot allocation failure preserves the prior committed
-state; cancellation or reentrant publication prevents stale commit.
-A host-only
-fractional event source remains unverified.
-\f(CRfade-sources.m\fR adds hosted tray windows after validating their declared PID
-against WindowServer.
-The C query requests only declared native window IDs,
-including off-screen windows.
-Membership queries run only on source changes or
-a later metadata retry; Dock animation frames use the cached registry without IPC.
-Window levels do not determine panel ownership or fade eligibility.
-Native ownership is documented separately in
-MENU_BAR_RETIREMENT.md
-.Pq Xr mak4-menu-ownership 7
-and
-NATIVE_BAR_SPACES.md
-.Pq Xr mak4-spaces 7 .
+The panel host and its modules are in
+.Xr mak4-panel 7 .
 .Pp
 bar.mm draws application menu labels from NSMenuItem content and uses native
 NSMenu tracking for actions, validation and submenus.
@@ -348,62 +308,11 @@ opens the native menu at the pushed slot.
 The panel host chooses the menu for
 each Space locally from its front-app map.
 .Pp
-Each desktop keeps its own docked state and window pose; only the current desktop
-animates, and a switch makes the destination's state current without animation.
-Fullscreen clears the active desktop owner, preserves its saved docked pose and
-invalidates pending coverage callbacks.
-Returning adopts that pose directly.
-Coverage counts only windows on the evaluated desktop (SLSCopySpacesForWindows),
-because WindowServer shows both desktops' windows during a switch.
-\f(CRwindow-coverage.c\fR owns the client-side coverage query and the layer, alpha and
-rectangle rules.
-The host checks individual descriptors without allocating
-singleton arrays; background consumers use the same C rule for a full snapshot.
-Background updates acquire one adaptive snapshot before changing their own
-windows/layers and share it across outputs.
-Fixed/pinned opacity and host
-animation-only updates do not issue that query.
-\f(CRmenu-window-set.c\fR keeps sorted native menu-window IDs in reusable committed and
-scratch buffers.
-Discovery includes off-screen windows; reveal queries address
-only a registered native window ID and require it to be on screen.
-Failed
-queries, buffer growth and subscription updates preserve the committed set;
-successful empty discovery unregisters it.
-Stop frees both buffers.
-Discovery's all-window snapshot and coverage's on-screen, non-desktop snapshot
-serve different scopes; they are not substituted for each other.
-\f(CRupdate-schedule.c\fR coalesces measurement and native-frame work independently.
-Window events invalidate coverage when queued; completing discovery reuses it.
-A Space switch measures synchronously and retains that coverage through its
-queued discovery.
-New window events still invalidate a pending batch.
-Tickets
-reject callbacks consumed synchronously or cancelled by stop, including after
-restart.
-Adaptive opacity uses the same per-Space coverage contract, updates only current
-panels and settles immediately on Space changes.
-Ordinary coverage changes animate.
-The host is the sole geometry and animation owner.
-Every output has a fixed
-native envelope and one body-local composition containing tasks, clock, menu
-and tray.
-One disabled-actions transaction updates artwork and the body; the
-animation path uses cached surfaces without querying window coverage or rebuilding
-Space topology.
-Changed source frames are pushed once per owner without a reply,
-and only once the panel settles; unchanged frames send nothing.
-Producers retain
-constant local content geometry and take their screen frame from their own
-source window, which sits at its slot.
-Tray dimension/lifecycle broadcasts are
-separate from the frame push.
-Menus and tray items switch in one click, in either
-direction.
-Only docked and floating endpoints are prepared at setup; other rounded poses
-render on demand, and settling releases tagged intermediate cache references.
-\f(CRraster-cache.c\fR owns the bounded rendered-image LRU; compact blur masks use
-\f(CRraster-stretch.c\fR and \f(CRmask-image.m\fR.
+.Pa raster-cache.c
+owns the bounded rendered-image LRU; compact blur masks use
+.Pa raster-stretch.c
+and
+.Pa mask-image.m .
 Cache bounds, mask compaction, retained
 bytes, measurement and remaining compact-artwork work are in
 panel rasters
@@ -413,8 +322,11 @@ shared body instead of resizing a full-width bitmap on every animation step.
 .Pp
 status.mm detaches owned views declaring \f(CRmak4WindowlessTrayView\fR without
 creating a source window.
-\f(CRstatus-canvas.c\fR, \f(CRstatus-pixels.c\fR and
-\f(CRstatus-view.m\fR own the private canvas, IOSurface allocation/comparison, audited
+.Pa status-canvas.c ,
+.Pa status-pixels.c
+and
+.Pa status-view.m
+own the private canvas, IOSurface allocation/comparison, audited
 Mach delivery and Cocoa layer drawing.
 Dirty notifications coalesce, unchanged
 pixels send nothing, and the panel changes only the matching layer.
@@ -468,7 +380,8 @@ release.
 This preserves custom controls that dequeue events in their own loop.
 \f(CRmake test-status-tracking\fR checks that contract without foreground activation.
 .Sh Tasks and clock
-\f(CRsrc/panel/clock-line.c\fR owns bounded CoreText line preparation for panel, menu
+.Pa src/panel/clock-line.c
+owns bounded CoreText line preparation for panel, menu
 surface and native-slot clock renderers.
 Each caller owns its returned line;
 clearing or replacing the cache leaves held lines valid.
@@ -479,7 +392,8 @@ preserves the prior cached line for retry.
 Renderer disable/clear releases its
 three cache entries.
 .Pp
-\f(CRpreview-metrics.c\fR retains each preview's resolved frame, insets and borders
+.Pa preview-metrics.c
+retains each preview's resolved frame, insets and borders
 across intrinsic-size and layout requests.
 Bounds-size changes miss the cache;
 successful surface-configuration changes invalidate it.
@@ -490,7 +404,8 @@ its lines and compares drawing dimensions and offsets before requesting a
 redraw.
 Clearing the record releases both line references.
 .Pp
-\f(CRrow-geometry.c\fR supplies the shared C applet-row allocator.
+.Pa row-geometry.c
+supplies the shared C applet-row allocator.
 The preview keeps
 one row result keyed by available width, task minimum and menu/task/status/clock
 widths.
@@ -502,7 +417,8 @@ slots and later valid requests can recover.
 src/panel/dock-items.mm collects pinned/running targets through preferences and
 Workspace events.
 Open/reveal uses LaunchServices and bookmark resolution.
-\f(CRtask-model.m\fR separates activation from structural invalidation.
+.Pa task-model.m
+separates activation from structural invalidation.
 Known active
 PID/bundle identities update only selection fields without enumerating apps or
 deep-comparing the model.
@@ -514,11 +430,13 @@ Revision checks reject a snapshot superseded by
 a nested publication.
 Scheduling and structural dirtiness remain independent.
 task-applet.mm shares icon/frame caches and stable item views.
-\f(CRtask-theme.c\fR resolves the finite state/direction/hover prefix table and fixed
+.Pa task-theme.c
+resolves the finite state/direction/hover prefix table and fixed
 margins once per shared theme.
 Integer identities share aliased prefixes in
 the existing 32-image LRU.
-\f(CRpresentation-cache.m\fR retains each button's image
+.Pa presentation-cache.m
+retains each button's image
 wrappers until theme, state, dimensions, scale or direction changes.
 Failed
 wrapper preparation preserves the previous pair for retry.
@@ -559,17 +477,6 @@ ImageIO and Quick
 Look supply most thumbnails; ffmpeg covers containers they cannot open.
 Finder
 reloads changed views.
-.Sh Validation
-Tests are C, C++, Objective-C++, LuaJIT or Bash.
-A failure names the property it
-checks and exits non-zero; \f(CRtests/check.hpp\fR prints one line per check.
-No test
-writes images or reports for later inspection.
-\f(CRmake test\fR needs no foreground
-activation and covers panel geometry, background/coverage, task/clock layout,
-reveal arithmetic, Space windows, status/menu adapters, backups, previews and
-research tools.
-Opt-in suites drive real windows, menus or Mission Control in an
-unlocked session and restore foreground state; live acceptance remains with the
-user.
-See validation in \f(CRREADME.md\fR and the \f(CRMakefile\fR.
+.Sh SEE ALSO
+.Xr mak4-terms 7 ,
+.Xr mak4-tests 8

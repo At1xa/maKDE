@@ -1,0 +1,116 @@
+.Dd $Mdocdate$
+.Dt MAK4-WINDOW-COVERAGE 3
+.Os mak4
+.Sh NAME
+.Nm mak4-window-coverage
+.Nd tell whether a window covers a region of the screen
+.Sh SYNOPSIS
+.Bd -literal
+#include <CoreGraphics/CoreGraphics.h>
+#include \(dqwindow-coverage.h\(dq
+
+CFArrayRef
+mak4_coverage_windows(void);
+
+int
+mak4_coverage_needed(CFDictionaryRef configuration);
+
+CFArrayRef
+mak4_background_coverage(CFDictionaryRef configuration);
+
+int
+mak4_window_covers(CFDictionaryRef info, CGRect region,
+    double primary_height);
+
+int
+mak4_windows_cover(CFArrayRef windows, CGRect region,
+    double primary_height);
+.Ed
+.Sh DESCRIPTION
+With adaptive opacity, the opacity of the panel depends on whether a window covers the panel.
+The functions list the windows and apply the rule.
+.Ss The list
+.Fn mak4_coverage_windows
+returns the description of every window on screen.
+The list omits desktop elements.
+A description uses the keys of \f(CRCGWindowListCopyWindowInfo\fR.
+.Pp
+.Fn mak4_coverage_needed
+tells whether
+.Em configuration
+needs the list.
+.Em configuration
+does not need the list in two cases:
+.Pp
+.Bl -enum -compact
+.It
+The key \f(CRpanelCovered\fR is present.
+.It
+The value of \f(CRopacityMode\fR is \f(CRopaque\fR or \f(CRtranslucent\fR.
+.El
+.Pp
+.Fn mak4_background_coverage
+returns the list when
+.Em configuration
+needs the list.
+.Ss The rule
+.Fn mak4_window_covers
+tells whether the window
+.Em info
+covers
+.Em region .
+A window covers
+.Em region
+when the window passes four tests:
+.Pp
+.Bl -enum -compact
+.It
+The layer is 0.
+.It
+The alpha is above 0.
+.It
+The bounds are not empty.
+.It
+The bounds intersect
+.Em region .
+.El
+.Pp
+The origin of
+.Em region
+is at the bottom left.
+.Em primary_height
+is the height of the primary display.
+The function uses
+.Em primary_height
+to flip the bounds of the window.
+.Pp
+.Fn mak4_windows_cover
+tells whether one window of
+.Em windows
+covers
+.Em region .
+.Sh RETURN VALUES
+.Bl -tag -width Ds
+.It Fn mak4_coverage_windows
+A new array.
+The caller releases the array.
+.It Fn mak4_background_coverage
+A new array.
+NULL when
+.Em configuration
+does not need the list.
+.It Fn mak4_coverage_needed , Fn mak4_window_covers , Fn mak4_windows_cover
+1 for yes.
+0 for no, for a null argument and for an empty
+.Em region .
+.El
+.Sh SEE ALSO
+.Xr mak4-update-schedule 3 ,
+.Xr mak4-panel 7
+.Sh CAVEATS
+Call
+.Fn mak4_coverage_windows
+and
+.Fn mak4_background_coverage
+in a client process only.
+Do not make the query in WindowServer.

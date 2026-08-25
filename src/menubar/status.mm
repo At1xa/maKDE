@@ -1071,15 +1071,24 @@ void host(NSWindow *window){
     Class proxy=item?proxyFor(object_getClass(button)):nil;
     if(!item && hostCustom)item=customItem(window);
     if(!proxy && (button || !item)){++skipped;return;}
-    // The clock stays Apple's and inert, including its per-Space replicas: match the
-    // logical (parent) item, not only the autosave name of the first window seen.
+    // The panel draws its own clock. Apple's stays inert, including its per-Space
+    // replicas, and leaves WindowServer's status bar: match the logical (parent) item,
+    // not only the autosave name of the first window seen.
     NSStatusItem *logical=logicalItem(item);
     bool clock=[logical.autosaveName isEqual:@"Clock"];
     for(NSDictionary *saved in inertClocks)if(logical && logicalItem(getter(saved[@"window"],"statusItem"))==logical)clock=true;
     if(panelMode && clock){
         if(!inertClocks)inertClocks=[NSMutableArray new];
-        bool saved=false;for(NSDictionary *clock in inertClocks)if(clock[@"window"]==window)saved=true;
-        if(!saved)[inertClocks addObject:@{@"window":window,@"root":window.contentView,@"ignore":@(window.ignoresMouseEvents),@"ax":@(window.contentView.accessibilityHidden)}];
+        bool saved=false,retired=false;
+        for(NSDictionary *clock in inertClocks){
+            if(clock[@"window"]==window)saved=true;
+            if(clock[@"item"]==logical)retired=true;
+        }
+        if(!saved){
+            NSMutableDictionary *record=[@{@"window":window,@"root":window.contentView,@"ignore":@(window.ignoresMouseEvents),@"ax":@(window.contentView.accessibilityHidden)} mutableCopy];
+            if(!retired && logical && mak4_status_registration_retire(logical))record[@"item"]=logical;
+            [inertClocks addObject:record];
+        }
         window.ignoresMouseEvents=YES;window.contentView.accessibilityHidden=YES;
         ++skipped;return;
     }
@@ -1593,6 +1602,7 @@ bool restore(bool keepPanelCache){
     for(NSDictionary *clock in inertClocks){
         NSWindow *window=clock[@"window"];NSView *root=clock[@"root"];
         window.ignoresMouseEvents=[clock[@"ignore"] boolValue];root.accessibilityHidden=[clock[@"ax"] boolValue];
+        if(clock[@"item"])mak4_status_registration_restore(clock[@"item"]);
     }
     inertClocks=nil;
     for(id observer in panelObservers)[NSDistributedNotificationCenter.defaultCenter removeObserver:observer];
@@ -1664,13 +1674,17 @@ std::string status(){
         ++nativeInputs;if(entry->slotVisible && !entry->host.ignoresMouseEvents)++visibleInputs;
         [sourceFrames appendFormat:@" %ld=%@",(long)entry->host.windowNumber,NSStringFromRect(entry->host.frame)];
     }
-    for(NSDictionary *clock in inertClocks)if([clock[@"window"] ignoresMouseEvents] && [clock[@"root"] isAccessibilityHidden])++inert;
+    unsigned retiredClocks=0;
+    for(NSDictionary *clock in inertClocks){
+        if([clock[@"window"] ignoresMouseEvents] && [clock[@"root"] isAccessibilityHidden])++inert;
+        if(clock[@"item"])++retiredClocks;
+    }
     return (installed?"PASS: ":"ERROR: ")+std::string("status preview ")+(installed?"on":"off")+", hosted="+std::to_string(entries.count)+", custom="+std::to_string(customs)+
         ", raster="+std::to_string(raster)+", rasterItems="+rasterItems.UTF8String+", retired="+std::to_string(retiredItems)+", displayRequests="+std::to_string(displayRequests)+", rasterMarks="+std::to_string(rasterMarks)+", pixelRenders="+std::to_string(pixelRenders)+", pixelPublishes="+std::to_string(pixelPublishes)+", pixelUnchanged="+std::to_string(pixelUnchanged)+", pixelFailures="+std::to_string(pixelFailures)+
         ", integrated="+std::to_string(panelMode)+", pixelBound="+std::to_string(boundPixels)+", pixelCapable="+std::to_string(capable)+", restricted="+std::to_string(restrictedOwner())+", announcedWidth="+std::to_string(announcedWidth)+
         ", directTransport="+std::to_string(pixelTransport!=nullptr)+", pixelLastResult="+std::to_string(pixelLastResult)+
         ", nativeInputs="+std::to_string(nativeInputs)+", visibleInputs="+std::to_string(visibleInputs)+", inputFrames="+sourceFrames.UTF8String+
-        ", inertClocks="+std::to_string(inert)+", trayRight="+std::to_string((long long)llround(panelRight))+", panelSpace="+std::to_string(panelSpace)+
+        ", inertClocks="+std::to_string(inert)+", retiredClocks="+std::to_string(retiredClocks)+", trayRight="+std::to_string((long long)llround(panelRight))+", panelSpace="+std::to_string(panelSpace)+
         ", skipped="+std::to_string(skipped)+", adopted="+std::to_string(autoAdopted)+", layouts="+std::to_string(layouts)+", packedGroups="+std::to_string(packedGroups)+", presses="+std::to_string(hostPresses)+", modulePlacements="+std::to_string(modulePlacements)+", recentPresses="+std::string(recentPresses?[recentPresses componentsJoinedByString:@","].UTF8String:"")+", presents="+std::to_string(presents)+
         ", unsupported="+std::to_string(unsupported)+", drags="+std::to_string(drags)+", keptClasses="+std::to_string(keptClasses)+
         ", moduleHook="+moduleState+", bounded="+std::to_string(bounded)+", sourceContexts="+std::to_string(sourceContexts)+", trayPublishes="+std::to_string(trayPublishes)+", observers="+std::to_string(observing)+", backgrounds="+std::to_string(panelBackground.windows.count)+", opacity="+std::to_string((int)std::lround(panelBackground.panelOpacity()*100))+"%, recentEvents="+std::string(recentEvents?[recentEvents componentsJoinedByString:@","].UTF8String:"")+".\n";

@@ -1,0 +1,59 @@
+.Dd $Mdocdate$
+.Dt MAK4-WINDOW-BUTTONS 7
+.Os mak4
+.Sh NAME
+.Nm mak4-window-buttons
+.Nd Oxygen close, minimize and zoom buttons in AppKit windows
+.Sh DESCRIPTION
+.Sy mak4 window-buttons on
+draws the KDE 4 Oxygen window buttons in running apps.
+.Sy mak4 window-buttons off
+restores the macOS buttons.
+See
+.Xr mak4 1 .
+.Ss Artwork
+.Pa src/buttons/export.cpp
+follows the Oxygen window decoration of KDE 4.11.
+The program renders each button at 20 points in five states, light and dark, at two scales.
+The images are committed under
+.Pa assets/oxygen-buttons .
+.Ss Controller
+.Pa src/buttons/controller.mm
+loads the runtime into each eligible app.
+.Bl -tag -width 15n -compact
+.It Eligible app
+A regular app, or an accessory \f(CR.app\fR outside the system directories.
+.It Sandboxed app
+Receives sandbox read extensions for the runtime and the artwork.
+.It Command port
+\f(CRorg.mak4.NAME.PID\fR takes \f(CRset\fR, \f(CRrestore\fR and \f(CRverify\fR.
+.El
+.Pp
+The controller observes the running applications, so a new app receives the buttons at launch.
+.Ss Runtime
+.Pa src/buttons/runtime.cpp
+replaces \f(CRupdateLayerWithFrame:inView:\fR of \f(CR_NSThemeWidgetCell\fR.
+The replacement sets the Oxygen image for the state of the button as the layer contents.
+AppKit lights all three buttons when the pointer enters the group.
+Oxygen highlights only the button under the pointer.
+A tracking area on each button redraws that button on entry and exit.
+.Ss Appearance catalogs
+AppKit reads the macOS button artwork from the catalogs in \f(CRSystemAppearance.bundle\fR.
+That bundle is on the sealed system volume.
+No user setting or environment variable redirects the bundle path.
+.Pp
+Replacing the catalogs needs authenticated root turned off, and a macOS update restores the originals.
+A redirect inside each app needs the same loading as the runtime.
+AppKit would then also light all three buttons together.
+mak4 therefore keeps the runtime and does not patch catalogs.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa assets/oxygen-buttons/
+The button images, named \f(CRKIND_STATE[_dark]@SCALEx.png\fR.
+.It Pa build/window-buttons.dylib
+The runtime.
+.El
+.Sh SEE ALSO
+.Xr mak4 1 ,
+.Xr mak4-implementation 7 ,
+.Xr mak4-research-index 7

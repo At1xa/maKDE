@@ -1,0 +1,76 @@
+.Dd $Mdocdate$
+.Dt MAK4-OWNER-WATCH 3
+.Os mak4
+.Sh NAME
+.Nm mak4-owner-watch
+.Nd call a block when an owner process exits
+.Sh SYNOPSIS
+.Bd -literal
+#include <sys/types.h>
+#include \(dqowner-watch.h\(dq
+
+struct mak4_owner_watch *
+mak4_owner_watch_update(struct mak4_owner_watch *old, pid_t pid,
+    void (\(haexited)(const struct mak4_owner_watch *));
+
+void
+mak4_owner_watch_stop(struct mak4_owner_watch *watch);
+.Ed
+.Sh DESCRIPTION
+A watch calls a block on the main queue when one process exits.
+The panel host keeps one watch for each owner.
+Call both functions on the main queue.
+.Pp
+.Fn mak4_owner_watch_update
+returns the watch for
+.Em pid .
+.Bl -tag -width 15n -compact
+.It Same process
+The function returns
+.Em old .
+.Em old
+keeps the block that
+.Em old
+holds.
+.It Other process
+The function stops
+.Em old
+and returns a new watch that calls
+.Em exited .
+.El
+.Pp
+.Em old
+watches the same process when the PID and a nonzero birth time are equal.
+.Pp
+.Fn mak4_owner_watch_stop
+cancels
+.Em watch .
+The queued handlers run first.
+The function then releases the block and the watch.
+The function ignores a null watch and a stopped watch.
+.Pp
+The
+.Em exited
+block receives the watch that fired.
+A stopped watch can fire one more time.
+Compare the argument with the current watch before the removal of an owner.
+.Sh RETURN VALUES
+.Fn mak4_owner_watch_update
+returns the watch.
+The function stops
+.Em old
+and returns NULL in three cases:
+.Pp
+.Bl -enum -compact
+.It
+.Em pid
+is not positive.
+.It
+.Em exited
+is NULL.
+.It
+An allocation fails.
+.El
+.Sh SEE ALSO
+.Xr mak4-panel 7 ,
+.Xr mak4-terms 7

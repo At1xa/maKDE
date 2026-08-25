@@ -1,0 +1,118 @@
+.Dd $Mdocdate$
+.Dt MAK4-TESTS 8
+.Os mak4
+.Sh NAME
+.Nm mak4-tests
+.Nd run and write the tests
+.Sh SYNOPSIS
+.Cm make test
+.Op Cm AUTO_INSTALL=0
+.Pp
+.Cm make
+.Ar target
+.Op Cm AUTO_INSTALL=0
+.Sh DESCRIPTION
+.Cm make test
+builds and runs every test that needs no live session.
+.Cm make test
+stops at the first failure.
+.Pp
+A test is one program in
+.Pa tests/ .
+A test calls the functions of one module.
+No test writes an image or a report for a later inspection.
+.Pp
+A build installs mak4 when
+.Pa build/.install-prefix
+exists.
+.Cm AUTO_INSTALL=0
+prevents that installation.
+.Ss Failures
+A failed check prints the checked property.
+The test then exits with a nonzero status.
+.Pp
+A C test prints the file, the line and the failed expression:
+.Bd -literal -offset indent
+tests/clock-line.c:42: width == 96
+.Ed
+.Pp
+A test that includes
+.Pa tests/check.hpp
+prints one line for each check, then the totals:
+.Bd -literal -offset indent
+== Clock
+  PASS  the row fits in 600 points
+  FAIL  menus start right after the tasks
+        got 210, expected 204
+
+Panel row: 1 passed, 1 failed
+.Ed
+.Ss Targets
+.Bl -tag -width Ds
+.It Cm make test
+Every test that needs no live session, and
+.Cm test-manuals .
+.It Cm make test-manuals
+Checks the manuals in
+.Pa man/
+with mandoc.
+With quire and the Markdown sources, the target also compares the manuals with the sources.
+.It Cm make test-live
+Foreground windows, real menus and signed test owners.
+Run the target alone, with the native bar visible.
+.It Cm make test-panel-fade
+The Mission Control fade without native outputs.
+Run the target with the installed panel on.
+.It Cm make test-panel-retirement
+No \f(CRMenubar\fR output, no status window on screen and the native clock retired.
+Run the target with the installed panel on.
+.It Cm make probe- Ar name
+A probe of one native routine.
+See
+.Xr mak4-terms 7 .
+.El
+.Ss Live suites
+A live suite can activate applications, open menus and start Mission Control.
+.Pp
+.Bl -enum -compact
+.It
+Unlock the session.
+.It
+Find a running panel with \f(CRpgrep -fl 'panel-items panel'\fR.
+.It
+Run one suite at a time.
+.It
+Restore the foreground and the state that the suite changed.
+.El
+.Pp
+Only the user accepts live behavior.
+A passed live suite is not an acceptance.
+.Sh FILES
+.Bl -tag -width 17n -compact
+.It Pa tests/
+One program for each test.
+.It Pa tests/check.hpp
+Check helpers that print PASS or FAIL.
+.It Pa tests/lib.sh
+Shell helpers that build signed test apps.
+.It Pa build/probe/
+Output of the probes.
+.El
+.Sh EXIT STATUS
+.Cm make test
+exits with a nonzero status when a test fails.
+.Sh EXAMPLES
+Run the tests without an installation:
+.Bd -literal -offset indent
+make test AUTO_INSTALL=0
+.Ed
+.Pp
+Run one suite:
+.Bd -literal -offset indent
+make test-panel-host AUTO_INSTALL=0
+.Ed
+.Sh SEE ALSO
+.Xr mak4-runtime-failures 7 ,
+.Xr mak4-terms 7
+.Sh CAVEATS
+A passed test does not show that a native producer is retired.

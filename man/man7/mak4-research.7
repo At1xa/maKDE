@@ -28,8 +28,10 @@ The wrappers are maintained by this project in LuaJIT.
 They do not come from
 REA.
 REA's pinned upstream checkout and packages remain under ignored
-\f(CR$MAK4_RESEARCH/local/rea\fR.
-The shared \f(CRscripts/research.lua\fR module provides
+.Pa $MAK4_RESEARCH/local/rea .
+The shared
+.Pa scripts/research.lua
+module provides
 JSON, argument-vector process execution, bounded child cleanup, SHA-256 and
 Mach-O UUID validation without third-party Lua modules.
 Research toolchain paths follow \f(CRHOMEBREW_PREFIX\fR or \f(CRbrew --prefix\fR; the
@@ -37,9 +39,11 @@ checkout location is derived from the wrapper's path.
 .Pp
 .Bl -bullet -compact
 .It
-\f(CRscripts/reverse\fR manages extraction and saved Ghidra projects.
+.Pa scripts/reverse
+manages extraction and saved Ghidra projects.
 .It
-\f(CRscripts/rea\fR runs the pinned checkout-local REA CLI/MCP.
+.Pa scripts/rea
+runs the pinned checkout-local REA CLI/MCP.
 .It
 \f(CRscripts/rea-session PLAN.json OUTPUT_DIRECTORY\fR executes a plan in one
 persistent server.
@@ -47,14 +51,18 @@ Plans contain objects with \f(CRname\fR and \f(CRarguments\fR; an empty
 plan discovers schemas.
 Outputs include errors and tool schemas.
 .It
-\f(CRbuild/objc-address\fR resolves implementations and image UUIDs without invoking
+.Pa build/objc-address
+resolves implementations and image UUIDs without invoking
 the selected method.
-\f(CRbuild/appkit-selectors\fR reports runtime encodings.
+.Pa build/appkit-selectors
+reports runtime encodings.
 .It
-\f(CRscripts/rea-swiftc\fR supplies the SDK and local module-map overlay.
+.Pa scripts/rea-swiftc
+supplies the SDK and local module-map overlay.
 .El
 .Pp
-Tool dependencies and extracted images live in directories under \f(CR$MAK4_RESEARCH/local\fR:
+Tool dependencies and extracted images live in directories under
+.Pa $MAK4_RESEARCH/local :
 rea, kde, binaries, projects, decompiled and tools.
 Save current probe artifacts
 under a descriptive topic directory in local.
@@ -90,11 +98,13 @@ owner.
 \f(CRrea-control-center --placement\fR selects the admitted-build popup-placement survey;
 other image UUIDs are rejected before using its fixed addresses.
 .Sh FILES
-\f(CR$MAK4_RESEARCH/local/\fR holds dependencies, extracted binaries, saved projects and
+.Pa $MAK4_RESEARCH/local/
+holds dependencies, extracted binaries, saved projects and
 evidence.
 These files are ignored by Git.
 .Pp
-\f(CRscripts/homebrew/\fR holds research toolchain formulas.
+.Pa scripts/homebrew/
+holds research toolchain formulas.
 .Sh EXIT STATUS
 Zero indicates success.
 Invalid arguments, rejected operations, mismatched UUIDs,

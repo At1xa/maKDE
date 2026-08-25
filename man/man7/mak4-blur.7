@@ -47,7 +47,7 @@ composed over the backdrop.
 .Ss Native contract
 The admitted QuartzCore UUID is \f(CR5b8ceda1-6957-3595-9775-333dde684699\fR.
 Installation validates the exact instructions and private call sites used by
-\f(CRsrc/menubar/server-kawase.mm\fR:
+.Pa src/menubar/server-kawase.mm :
 .Pp
 .Bl -bullet -compact
 .It
@@ -119,24 +119,30 @@ T}
 .Pp
 These probes do not require stored desktop screenshots.
 GPU checks use local
-patterns and the model in \f(CRscripts/kawase.hpp\fR.
+patterns and the model in
+.Pa scripts/kawase.hpp .
 Live probes need an
 unlocked session and screen-capture access.
 The panel comparison reads artwork
-from \f(CRMAK4_PANEL_ASSETS\fR or the checkout-relative \f(CRassets/oxygen-panel\fR directory.
+from \f(CRMAK4_PANEL_ASSETS\fR or the checkout-relative
+.Pa assets/oxygen-panel
+directory.
 .Pp
 \f(CRkawase-status\fR reports hook state, render/fallback counts, settings and GPU
 timing.
 \f(CRkawase-trace\fR reports bounded recent capture and destination details.
 .Sh FILES
-\f(CRsrc/menubar/server-kawase.mm\fR - WindowServer/QuartzCore integration and GPU passes.
+.Pa src/menubar/server-kawase.mm
+- WindowServer/QuartzCore integration and GPU passes.
 .Pp
-\f(CRsrc/menubar/panel-background.hpp\fR - panel effect view, artwork and fallback filters.
+.Pa src/menubar/panel-background.hpp
+- panel effect view, artwork and fallback filters.
 .Pp
-\f(CRscripts/kawase.hpp\fR - KWin reference model.
+.Pa scripts/kawase.hpp
+- KWin reference model.
 .Sh SEE ALSO
 Panel tasks
-.Pq Pa ../PANEL_CHECKLIST.md ,
+.Pq Pa ../work/blur.md ,
 implementation map
 .Pq Xr mak4-implementation 7 ,
 native analysis
