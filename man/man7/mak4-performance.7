@@ -48,6 +48,15 @@ Both
 and
 .Sy mak4 on
 have a 500 ms budget.
+.Pp
+Panel startup reads height, displays, background and blur in one
+.Sy panel-items server-settings
+process.
+The configuration is parsed once;
+WindowServer setup runs alongside the host and tray startup.
+A failed settings
+read or server command fails startup and restores the panel state.
+.Pp
 .Sy make test-panel-command
 measures three installed cycles with a monotonic
 clock and fails if any complete command exceeds the budget or returns an error.

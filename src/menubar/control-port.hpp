@@ -7,6 +7,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include "control-client.h"
 
 namespace menuControl {
 inline std::string name(const std::string &path, pid_t pid) {
@@ -21,15 +22,10 @@ inline CFStringRef portName(const std::string &path,pid_t pid){
 // False means no endpoint exists. A delivery error is never silently replayed:
 // a timed-out command might already have changed the runtime.
 inline bool send(const std::string &path,pid_t pid,const std::string &command,const std::string &argument,std::string &reply){
-    CFStringRef name=portName(path,pid);
-    CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,name);CFRelease(name);
-    if(!port)return false;
-    std::string bytes=command+'\0'+argument+'\0';
-    CFDataRef request=CFDataCreate(nullptr,(const UInt8 *)bytes.data(),bytes.size()),response=nullptr;
-    SInt32 result=CFMessagePortSendRequest(port,0,request,5,15,kCFRunLoopDefaultMode,&response);
-    CFRelease(request);CFRelease(port);
-    if(result!=kCFMessagePortSuccess || !response){
-        if(response)CFRelease(response);
+    CFDataRef response=nullptr;
+    int result=mak4_control_send(name(path,pid).c_str(),command.c_str(),argument.c_str(),&response);
+    if(!result)return false;
+    if(result<0){
         throw std::runtime_error("menu runtime delivery failed ("+std::to_string(result)+"); command was not replayed");
     }
     if(CFDataGetLength(response))reply.assign((const char *)CFDataGetBytePtr(response),CFDataGetLength(response));

@@ -214,7 +214,12 @@ fixture(int argc, char **argv)
 	}
 	if (!strcmp(name, "panel-items")) {
 		CHECK(argc >= 2);
-		if (!strcmp(argv[1], "reserve"))
+		if (!strcmp(argv[1], "server-settings")) {
+			if (fail && !strcmp(fail, "server-settings"))
+				return 1;
+			puts("height 48 1\noutputs-retire 41 46 51\nkawase-off");
+		}
+		else if (!strcmp(argv[1], "reserve"))
 			puts("48");
 		else if (!strcmp(argv[1], "displays"))
 			puts("1");
@@ -366,6 +371,16 @@ main(int argc, char **argv)
 	unsetenv("MAK4_FIXTURE_FAIL");
 	CHECK(panel_cmd(1, off) == 0);
 	CHECK(!is_on("panel"));
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "server-settings", 1) == 0);
+	child = fork_checked();
+	if (!child)
+		_exit(panel_cmd(1, on));
+	CHECK(wait_status(child) != 0);
+	CHECK(panel_alive("host") != 0);
+	CHECK(panel_alive("menus") != 0);
+	unsetenv("MAK4_FIXTURE_FAIL");
+	CHECK(panel_cmd(1, on) == 0);
+	CHECK(panel_cmd(1, off) == 0);
 
 	path = pathf("%s/backups/finder-tweaks", tmp);
 	mkdir_p(path);

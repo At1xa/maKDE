@@ -2,6 +2,7 @@
 #include "applet-render.hpp"
 #include "preview.hpp"
 #include "../menubar/surface-config.hpp"
+#include "server-settings.h"
 #include <cstdio>
 int main(int argc,char **argv){@autoreleasepool{
     if(argc==2 && !strcmp(argv[1],"status"))return panelHostStatus();
@@ -14,43 +15,9 @@ int main(int argc,char **argv){@autoreleasepool{
         for(uint32_t i=0;i<count;++i)printf(i?" %u":"%u",ids[i]);
         printf("\n");return 0;
     }
-    // The menu-bar height WindowServer must use (server-height.hpp): Plasma's exclusive zone,
-    // the attached panel's lower edge (updateExclusiveZone reserves thickness(), panelview.cpp:
-    // 1543-1571). A window reaching a floating panel's gap docks it (panel-host updateTouching).
-    // 0 for a bottom panel.
-    if(argc==3 && !strcmp(argv[1],"reserve")){
-        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
-        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
-        NSData *data=[NSData dataWithContentsOfFile:source];
-        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        if(![parsed isKindOfClass:NSDictionary.class] || !NSScreen.screens.count)return 1;
-        if(menuSurface::panelConfig(parsed).location!=kdePanel::Location::Top){puts("0");return 0;}
-        NSRect screen=NSScreen.screens[0].frame;
-        NSMutableDictionary *attached=[parsed mutableCopy];attached[@"floating"]=@NO;
-        auto panel=menuSurface::surface(attached,screen);
-        printf("%ld\n",lround(NSMaxY(screen)-NSMinY(panel.frame)));return 0;
-    }
-    // The panel background as "R G B", 0-255 sRGB, for WindowServer's status-item
-    // appearance on retired menu Spaces (server-menu-status.hpp).
-    if(argc==3 && !strcmp(argv[1],"background")){
-        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
-        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
-        NSData *data=[NSData dataWithContentsOfFile:source];
-        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        if(![parsed isKindOfClass:NSDictionary.class] || !menuSurface::validate(parsed).empty())return 1;
-        NSColor *background=menuSurface::background(parsed);
-        printf("%ld %ld %ld\n",lround(background.redComponent*255),lround(background.greenComponent*255),lround(background.blueComponent*255));return 0;
-    }
-    // KWin's Effect-blur settings for WindowServer's Kawase hook (server-kawase.mm):
-    // "STRENGTH SATURATION NOISE", strength 0 when the blur is off.
-    if(argc==3 && !strcmp(argv[1],"blur")){
-        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
-        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
-        NSData *data=[NSData dataWithContentsOfFile:source];
-        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-        if(![parsed isKindOfClass:NSDictionary.class] || !menuSurface::validate(parsed).empty())return 1;
-        auto blur=menuSurface::blurSettings(parsed);
-        printf("%d %d %d\n",blur.strength,blur.saturation,blur.noise);return 0;
+    if(argc==3){
+        int result=mak4_panel_server_settings(argv[1],argv[2]);
+        if(result>=0)return result;
     }
     if(argc==3 && !strcmp(argv[1],"size")){
         NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");

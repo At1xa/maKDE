@@ -1249,7 +1249,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	uint64_t ws_start, menu_start, host_start;
 	pid_t old_menus, old_host, watcher_spawn, host_spawn;
 	pid_t height_job, tray_job;
-	char *reserve, *displays, *blur;
 	int rc;
 
 	if (is_on("menu-bar/background"))
@@ -1287,87 +1286,39 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		touch(pathf("%s/status.pids", panel_state));
 	}
 	ws_start = now_ms();
-	{
-		struct vec a = {0};
-
-		vpush(&a, "env");
-		vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
-		vpush_owned(&a, pathf("%s/build/panel-items", root));
-		vpush(&a, "reserve");
-		vpush(&a, root);
-		reserve = capture_trim(vargv(&a));
-		vfree(&a);
-	}
 	fflush(stdout);
+	/* WindowServer settings do not hold up the tray or the host. */
 	height_job = fork_checked();
 	if (height_job == 0) {
-		if (reserve && !strcmp(reserve, "0")) {
-			windowserver("height-restore");
-		} else if (reserve) {
-			struct vec a = {0};
-			char *h;
+		char *settings, *command, *save = NULL;
+		int failed = 0;
 
-			vpush_owned(&a, pathf("%s/build/panel-items", root));
-			vpush(&a, "displays");
-			displays = capture_trim(vargv(&a));
-			vfree(&a);
-			h = pathf("height %s %s", reserve,
-			          displays ? displays : "1");
-			if (windowserver(h))
-				fputs("WARNING: WindowServer menu-bar height "
-				      "unchanged; windows and notifications "
-				      "still clear only Apple's bar.\n",
-				      stderr);
-			free(h);
-			free(displays);
-		}
-		{
-			struct vec a = {0};
-			char *rgb, *retire;
-
-			vpush(&a, "env");
-			vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
-			vpush_owned(&a, pathf("%s/build/panel-items", root));
-			vpush(&a, "background");
-			vpush(&a, root);
-			rgb = capture_trim(vargv(&a));
-			vfree(&a);
-			retire = pathf("outputs-retire %s",
-			               rgb && *rgb ? rgb : "41 46 51");
-			if (windowserver(retire))
-				fputs("WARNING: native menu-bar outputs stayed; "
-				      "the panel does not replace Apple's "
-				      "bar.\n",
-				      stderr);
-			free(retire);
-			free(rgb);
-		}
 		{
 			struct vec a = {0};
 
 			vpush(&a, "env");
-			vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
-			vpush_owned(&a, pathf("%s/build/panel-items", root));
-			vpush(&a, "blur");
+			vpush_owned(&a,
+			            pathf("MAK4_MENU_CONFIG=%s", cfg));
+			vpush_owned(&a,
+			            pathf("%s/build/panel-items", root));
+			vpush(&a, "server-settings");
 			vpush(&a, root);
-			blur = capture_trim(vargv(&a));
+			settings = capture_trim(vargv(&a));
 			vfree(&a);
 		}
-		if (blur && !strncmp(blur, "0 ", 2)) {
-			windowserver("kawase-off");
-		} else if (blur && *blur) {
-			char *cmd = pathf("kawase-on %s", blur);
-
-			if (windowserver(cmd))
-				fputs("WARNING: backdrops keep QuartzCore's "
-				      "Gaussian blur, not KWin's.\n",
-				      stderr);
-			free(cmd);
-		}
+		if (!settings || !*settings)
+			failed = 1;
+		command = settings ? strtok_r(settings, "\n", &save) : NULL;
+		for (; command; command = strtok_r(NULL, "\n", &save))
+			if (windowserver(command)) {
+				fprintf(stderr,
+				        "WindowServer setup failed: %s\n",
+				        command);
+				failed = 1;
+			}
 		part_time("windowserver", ws_start);
-		free(reserve);
-		free(blur);
-		_exit(0);
+		free(settings);
+		_exit(failed);
 	}
 	fflush(stdout);
 	tray_job = fork_checked();
@@ -1459,8 +1410,8 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		die("panel host failed");
 	}
 	part_time("window", host_start);
-	wait_status(height_job);
-	if (wait_status(tray_job)) {
+	rc = wait_status(height_job);
+	if (wait_status(tray_job) || rc) {
 		char *off[] = {(char *)"off"};
 
 		panel_cmd(1, off);

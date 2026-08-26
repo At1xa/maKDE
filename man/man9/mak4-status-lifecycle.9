@@ -9,6 +9,29 @@ While the panel runs, the items the panel draws leave the native registration, p
 An item on the hosted path keeps its original status window, clipped to 0×0.
 The stages of status-item retirement are in
 .Xr mak4-status-items 7 .
+.Pp
+.Fn mak4_status_dispose_backings
+releases backing resources of closed,
+detached base status-button models after both native item fields have been cleared.
+The function also finds earlier orphan models belonging to the same item.
+The disposal contract and instruction hash are checked before calling native code.
+Custom item subclasses and custom views require separate teardown admission.
+.Pp
+.Pa status-lifecycle.m
+keeps a failed disposal pending and retries when reading
+the item state.
+Reentrant callbacks cannot start a second disposal.
+Restoration rollback also disposes its detached temporary models.
+.Pp
+An owner with a live command endpoint binds the offer through that endpoint;
+injection is used when the endpoint is absent.
+A delivery error is not replayed.
+.Pp
+An unconfirmed injected capability offer keeps the offered target right alive.
+The delayed worker can finish binding without using a name already revoked
+by the controller.
+Completed rejection releases the offered reference.
+An unconfirmed offer's retained reference lasts until the owner exits.
 .Bl -tag -width 15n -compact
 .It AppKit UUID
 \f(CR61f710be91323cc2883d066365fba1ad\fR
@@ -71,6 +94,11 @@ Detaches and unregisters that item, closes and
 disposes the retained old model, and drains temporary backing references.
 Checks removal of the original server ID and repeated disposal.
 Reconstructs a fresh native model and registration with the original button.
+.It Sy make test-status-lifecycle
+Checks retained model backing and earlier orphan models with the production
+C function.
+Covers unsupported methods, a reentrant disposal exception,
+retry, repeated disposal and native restoration with the original button.
 .El
 .Sh RESULTS
 Results of

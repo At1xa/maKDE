@@ -5,7 +5,9 @@
 extern "C" {
 #endif
 int mak4_status_contract(void);
-/* An NSStatusItem's saved position from the trailing edge; HUGE_VAL if none. */
+/* Main thread: 1 disposed, 0 retry, -1 unsupported item or content. */
+int mak4_status_dispose_backings(void *item, void *retired_window);
+/* Saved position from the trailing edge; HUGE_VAL if none. */
 double mak4_status_preferred_position(void *item);
 #ifdef __cplusplus
 }

@@ -9,6 +9,10 @@
 #include "../src/menubar/status-contract.h"
 #include "../src/menubar/status-lifecycle.h"
 
+@interface NSWindow (BackingFixture)
+- (instancetype)initForStatusItem:(NSStatusItem *)item;
+@end
+
 @interface NSStatusItem (LifecycleFixture)
 - (NSScreen *)screen;
 - (NSRect)_approximatedWindowFrame;
@@ -96,6 +100,117 @@ attach(id self, SEL selector, id view)
 	if (view && failattachment && ++attachments == 2)
 		@throw [NSException exceptionWithName:@"FixtureAttachment"
 		    reason:@"Second attachment failed" userInfo:nil];
+}
+
+static unsigned unexpecteddispose;
+static NSStatusItem *disposalitem;
+
+static void
+unsupporteddispose(id self, SEL selector)
+{
+	(void)self;
+	(void)selector;
+	++unexpecteddispose;
+}
+
+static void
+rejectnumber(id self, SEL selector, NSInteger number)
+{
+	(void)self;
+	(void)selector;
+	CHECK(number == -1);
+	CHECK(mak4_status_lifecycle_state(disposalitem)[@"retiredWindow"]);
+	@throw [NSException exceptionWithName:@"FixtureDisposal"
+	    reason:@"Backing disposal failed" userInfo:nil];
+}
+
+static int
+serverwindow(NSInteger number)
+{
+	NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+	    kCGWindowListOptionAll, kCGNullWindowID));
+
+	CHECK(windows);
+	for (NSDictionary *window in windows)
+		if ([window[(id)kCGWindowNumber] integerValue] == number)
+			return 1;
+	return 0;
+}
+
+static void
+retainedmodels(void)
+{
+	NSStatusItem *item;
+	NSWindow *original, *orphan;
+	NSButton *button;
+	Class base, unsupported, rejecting;
+	Ivar window;
+	NSInteger originalid, orphanid;
+	unsigned i;
+
+	@autoreleasepool {
+		item = [NSStatusBar.systemStatusBar statusItemWithLength:32];
+		button = item.button;
+		original = button.window;
+		CHECK(original);
+		originalid = original.windowNumber;
+		orphan = [[objc_getClass("NSStatusBarWindow") alloc]
+		    initForStatusItem:item];
+		orphanid = orphan.windowNumber;
+	}
+	CHECK(originalid > 0 && orphanid > 0 && originalid != orphanid);
+	CHECK(!mak4_status_dispose_backings((__bridge void *)item,
+	    (__bridge void *)original));
+	CHECK(original.windowNumber == originalid);
+	base = object_getClass(original);
+	unsupported = objc_allocateClassPair(base,
+	    "LifecycleUnsupportedBacking", 0);
+	rejecting = objc_allocateClassPair(base,
+	    "LifecycleRejectBacking", 0);
+	CHECK(unsupported && rejecting);
+	CHECK(class_addMethod(unsupported,
+	    sel_registerName("_termWindowIfOwner"),
+	    (IMP)unsupporteddispose, "v16@0:8"));
+	CHECK(class_addMethod(rejecting,
+	    sel_registerName("_setWindowNumber:"),
+	    (IMP)rejectnumber, "v24@0:8q16"));
+	objc_registerClassPair(unsupported);
+	objc_registerClassPair(rejecting);
+	object_setClass(original, unsupported);
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	@autoreleasepool {
+		CHECK(mak4_status_lifecycle_retire(item));
+		CHECK(mak4_status_lifecycle_state(item)[@"retiredWindow"] ==
+		    original);
+	}
+	CHECK(!unexpecteddispose && original.windowNumber == originalid);
+	CHECK(serverwindow(originalid));
+	object_setClass(original, rejecting);
+	disposalitem = item;
+	@autoreleasepool {
+		CHECK(mak4_status_lifecycle_state(item)[@"retiredWindow"] ==
+		    original);
+	}
+	CHECK(original.windowNumber == originalid);
+	disposalitem = nil;
+	object_setClass(original, base);
+	@autoreleasepool {
+		CHECK(!mak4_status_lifecycle_state(item)[@"retiredWindow"]);
+	}
+	for (i = 0; i < 10 &&
+	    (serverwindow(originalid) || serverwindow(orphanid)); i++)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, NO);
+	CHECK(original.windowNumber == -1 && orphan.windowNumber == -1);
+	CHECK(!serverwindow(originalid) && !serverwindow(orphanid));
+	CHECK(mak4_status_dispose_backings((__bridge void *)item,
+	    (__bridge void *)original));
+	CHECK(mak4_status_lifecycle_unhook());
+	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
+	CHECK(object_getIvar(item, window) == button.window);
+	CHECK(item.button == button && button.window != original);
+	CHECK(button.window.windowNumber > 0);
+	CHECK(serverwindow(button.window.windowNumber));
+	[NSStatusBar.systemStatusBar removeStatusItem:item];
 }
 
 int
@@ -306,6 +421,11 @@ main(void)
 		puts(
 		    "PASS: windowless creation, content/length/visibility, "
 		    "removal, failed restoration recovery and chained rehook");
+	}
+	@autoreleasepool {
+		retainedmodels();
+		puts("PASS: retained model backing, orphan cleanup, "
+		    "contract rejection and reentrant disposal recovery");
 	}
 	return 0;
 }

@@ -85,6 +85,27 @@ state(id item)
 	return [entry[@"restoring"] boolValue] ? nil : entry;
 }
 
+static void
+disposebackings(NSStatusItem *item)
+{
+	NSMutableDictionary *entry = state(item);
+	NSWindow *window = entry[@"retiredWindow"];
+
+	if (!window || [entry[@"disposing"] boolValue])
+		return;
+	entry[@"disposing"] = @YES;
+	@try {
+		if (mak4_status_dispose_backings((__bridge void *)item,
+		    (__bridge void *)window) != 0)
+			[entry removeObjectForKey:@"retiredWindow"];
+	} @catch (NSException *exception) {
+		fprintf(stderr, "Status backing disposal: %s\n",
+		    exception.reason.UTF8String);
+	} @finally {
+		[entry removeObjectForKey:@"disposing"];
+	}
+}
+
 static int
 admitted(void)
 {
@@ -560,6 +581,8 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 		    exception.reason.UTF8String);
 		return 0;
 	}
+	state(item)[@"retiredWindow"] = window;
+	disposebackings(item);
 	notify();
 	return 1;
 }
@@ -579,6 +602,7 @@ mak4_status_lifecycle_inert(NSStatusItem *item)
 NSDictionary *
 mak4_status_lifecycle_state(NSStatusItem *item)
 {
+	disposebackings(item);
 	syncitem(item);
 	return state(item);
 }
@@ -731,6 +755,8 @@ restoreitems(NSArray *restore)
 			                                nil);
 			object_setIvarWithStrongDefault(item, cgsfield, nil);
 			entry[@"restoring"] = @NO;
+			entry[@"retiredWindow"] = window;
+			disposebackings(item);
 			[entry removeObjectForKey:@"restoreWindow"];
 			syncitem(item);
 		}

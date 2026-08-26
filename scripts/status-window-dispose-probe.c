@@ -128,14 +128,15 @@ main(void)
 	object_setIvarWithStrongDefault(item, windowfield, nil);
 	perform(window, "close");
 	printf("closed=%ld listed=%d\n", number(window), listed(original));
-	perform(window, "_termWindowIfOwner");
+	object_setIvarWithStrongDefault(item, cgsfield, nil);
+	CHECK(mak4_status_dispose_backings(item, window));
 	objc_autoreleasePoolPop(lifecycle);
 	for (i = 0; i < 10 && listed(original); i++)
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0);
 	printf("disposed=%ld originalListed=%d\n", number(window),
 	    listed(original));
 	CHECK(number(window) == -1 && !listed(original));
-	perform(window, "_termWindowIfOwner");
+	CHECK(mak4_status_dispose_backings(item, window));
 	CHECK(number(window) == -1 && !listed(original));
 	object_setIvarWithStrongDefault(item, cgsfield, nil);
 	replacement = object((id)objc_getClass("NSStatusBarWindow"), "alloc");

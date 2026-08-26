@@ -166,7 +166,13 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
             const char *channel=getenv("MAK4_PANEL_CHANNEL");
             if(channel && *channel)service=[service stringByAppendingFormat:@".%s",channel];
             auto offered=mak4_status_offer(pid,service.UTF8String,^int(mach_port_t port){
-                try{auto result=injection::run(pid,selected,"remote-capability",std::to_string(port),extension,"",MAK4_MENU_ENTRY);if(result.rfind("PASS:",0)==0)return 1;fprintf(stderr,"%s [%d]: %s",name,pid,result.c_str());return 0;}
+                try{
+                    std::string result;
+                    if(!menuControl::send(selected,pid,"remote-capability",std::to_string(port),result))
+                        result=injection::run(pid,selected,"remote-capability",std::to_string(port),extension,"",MAK4_MENU_ENTRY);
+                    if(result.rfind("PASS:",0)==0)return 1;
+                    fprintf(stderr,"%s [%d]: %s",name,pid,result.c_str());return 0;
+                }
                 catch(const std::exception &error){fprintf(stderr,"%s [%d]: status capability: %s\n",name,pid,error.what());return -1;}
             });
             if(offered!=KERN_SUCCESS && offered!=BOOTSTRAP_UNKNOWN_SERVICE)fprintf(stderr,"%s [%d]: status capability offer: %s (%d)\n",name,pid,mach_error_string(offered),offered);

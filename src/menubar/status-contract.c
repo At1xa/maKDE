@@ -1,3 +1,5 @@
+#include <CommonCrypto/CommonDigest.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <float.h>
 #include <math.h>
@@ -5,11 +7,120 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
+#include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "status-contract.h"
+
+static int
+iskind(id object, Class base)
+{
+	Class class;
+
+	for (class = object_getClass(object); class;
+	    class = class_getSuperclass(class))
+		if (class == base)
+			return 1;
+	return 0;
+}
+
+static id
+object(id value, const char *name)
+{
+	return ((id (*)(id, SEL))objc_msgSend)(value, sel_registerName(name));
+}
+
+static int
+dispose(id item, id window)
+{
+	static const unsigned char expected[CC_SHA256_DIGEST_LENGTH] = {
+		0x01, 0x35, 0x62, 0xd2, 0xe3, 0xc6, 0x1d, 0xb3,
+		0xf5, 0x84, 0x13, 0xa0, 0x3c, 0x52, 0xf6, 0x0b,
+		0x3d, 0x71, 0xbd, 0x50, 0x57, 0xfe, 0x93, 0xa7,
+		0x8f, 0xb0, 0x0e, 0xd7, 0x4a, 0x19, 0x2b, 0x22
+	};
+	unsigned char hash[sizeof(expected)];
+	Method method;
+	SEL selector;
+	const void *code;
+	long number;
+
+	if (!iskind(window, objc_getClass("NSStatusBarWindow")))
+		return 0;
+	selector = sel_registerName("statusItem");
+	method = class_getInstanceMethod(object_getClass(window), selector);
+	if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8") ||
+	    object(window, "statusItem") != item)
+		return 0;
+	if (((signed char (*)(id, SEL))objc_msgSend)(window,
+	    sel_registerName("isVisible")))
+		return 0;
+	selector = sel_registerName("windowNumber");
+	number = ((long (*)(id, SEL))objc_msgSend)(window, selector);
+	if (number < 0)
+		return 1;
+	selector = sel_registerName("_termWindowIfOwner");
+	method = class_getInstanceMethod(object_getClass(window), selector);
+	if (!method || strcmp(method_getTypeEncoding(method), "v16@0:8"))
+		return 0;
+	code = ptrauth_strip((void *)method_getImplementation(method),
+	    ptrauth_key_function_pointer);
+	CC_SHA256(code, 0x10c, hash);
+	if (memcmp(hash, expected, sizeof(hash)))
+		return 0;
+	((void (*)(id, SEL))objc_msgSend)(window, selector);
+	return ((long (*)(id, SEL))objc_msgSend)(window,
+	    sel_registerName("windowNumber")) == -1;
+}
+
+int
+mak4_status_dispose_backings(void *value, void *retired_window)
+{
+	id item = value, window, application;
+	Class base = objc_getClass("NSStatusItem");
+	CFArrayRef windows;
+	CFIndex i;
+	Method method;
+	Ivar field;
+	const char *fields[] = {"_fWindow", "_cgsItem"};
+	size_t j;
+	int result = 1;
+
+	if (!pthread_main_np() || !iskind(item, base) ||
+	    !mak4_status_contract())
+		return 0;
+	field = class_getInstanceVariable(base, "_fView");
+	if ((Class)object(item, "class") != base ||
+	    !iskind(object_getIvar(item, field),
+	    objc_getClass("NSStatusBarButton")))
+		return -1;
+	for (j = 0; j < sizeof(fields) / sizeof(*fields); j++) {
+		field = class_getInstanceVariable(base, fields[j]);
+		if (object_getIvar(item, field))
+			return 0;
+	}
+	if (retired_window && !dispose(item, retired_window))
+		result = 0;
+	application = object((id)objc_getClass("NSApplication"),
+	    "sharedApplication");
+	windows = (CFArrayRef)object(application, "windows");
+	for (i = 0; windows && i < CFArrayGetCount(windows); i++) {
+		window = (id)CFArrayGetValueAtIndex(windows, i);
+		if (window == retired_window ||
+		    !iskind(window, objc_getClass("NSStatusBarWindow")))
+			continue;
+		method = class_getInstanceMethod(object_getClass(window),
+		    sel_registerName("statusItem"));
+		if (method &&
+		    !strcmp(method_getTypeEncoding(method), "@16@0:8") &&
+		    object(window, "statusItem") == item &&
+		    !dispose(item, window))
+			result = 0;
+	}
+	return result;
+}
 
 int
 mak4_status_contract(void)
