@@ -19,6 +19,7 @@
 #include <map>
 #include <mutex>
 #include "api.hpp"
+#include "launch.h"
 extern "C" const unsigned char mak4_bootstrap[], mak4_worker[], mak4_bootstrap_end[];
 struct Request {
     uint64_t create, worker, open, path, handle, pthread;
@@ -230,7 +231,22 @@ std::string injection::run(pid_t pid, const std::string &path, const std::string
 }
 #ifndef MAK4_INJECT_LIBRARY
 int main(int argc, char **argv) {
-    if (argc < 3) { fprintf(stderr, "usage: mak4-inject PID DYLIB...\n"); return 2; }
+    if (argc < 3) { fprintf(stderr, "usage: mak4-inject PID DYLIB...\n       mak4-inject --launch NAME OLDPID DYLIB...\n"); return 2; }
+    // A launching process: caught once its libSystem is initialized, before its main code.
+    if (!strcmp(argv[1], "--launch")) {
+        if (argc < 5) { fprintf(stderr, "usage: mak4-inject --launch NAME OLDPID DYLIB...\n"); return 2; }
+        const char *error = nullptr;
+        pid_t pid = mak4_launch_wait(argv[2], (pid_t)atoi(argv[3]), 10000, &error);
+        if (pid < 0) { fprintf(stderr, "mak4-inject: %s\n", error); return 1; }
+        try {
+            for (int i = 4; i < argc; ++i) injection::run(pid, argv[i]);
+            printf("%d\n", pid);
+            return 0;
+        } catch (const std::exception &e) {
+            fprintf(stderr, "mak4-inject: %s\n", e.what());
+            return 1;
+        }
+    }
     char *end = nullptr;
     long pid = strtol(argv[1], &end, 10);
     if (!*argv[1] || *end || pid <= 0 || pid > INT32_MAX || pid == getpid()) {

@@ -94,14 +94,15 @@ void prepare(const fs::path &app, const fs::path &image, const fs::path &output,
   CGRect body = size == "small" ? opaqueBounds(cg) : CGRectZero;
   auto names = cacheNames(app, true);
   need(!names.empty(), "No icon cache entries resolved");
-  std::map<std::string, Bytes> originals, replacements;
+  std::map<std::string, std::string> before;
+  std::map<std::string, Bytes> replacements;
   for (auto &name : names) {
     need(validName(name), "Unexpected cache filename");
     auto p = store / name;
     if (!fs::exists(p))
       continue;
     auto old = read(p);
-    originals[name] = old;
+    before[name] = hash(old);
     if (size == "small") {
       auto target = targetBounds(header(old), profile);
       replacements[name] = repaint(old, cg, &target, &body);
@@ -109,7 +110,7 @@ void prepare(const fs::path &app, const fs::path &image, const fs::path &output,
       replacements[name] = repaint(old, cg);
   }
   CGImageRelease(cg);
-  saveBackup(output, originals, replacements);
+  saveBackup(output, before, replacements);
   std::ofstream meta(output / "app.txt");
   meta << app.string() << '\n';
   meta.close();
@@ -118,7 +119,7 @@ void prepare(const fs::path &app, const fs::path &image, const fs::path &output,
   sizing.close();
   if (size == "small")
     write(output / "reference-profile.tsv", read(profilePath));
-  std::cout << "Prepared " << originals.size() << " cache images for " << app
+  std::cout << "Prepared " << before.size() << " cache images for " << app
             << "\nArtwork size: " << size
             << (size == "small" ? " (measured stock Settings body bounds)"
                                 : " (original canvas fit)")

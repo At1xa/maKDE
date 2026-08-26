@@ -238,7 +238,7 @@ main(int argc, char **argv)
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
 	text = read_text(trace);
 	CHECK(text && strstr(text, "\tupdate-cached\t"));
-	CHECK(strstr(text, "\tverify\t"));
+	CHECK(!strstr(text, "\tverify\t")); /* apply checks before writing */
 	free(text);
 	CHECK(theme_run(root, "verify", 0, NULL) == 0);
 	CHECK(theme_run(root, "list", 1, (char *[]){"type:test"}) == 0);

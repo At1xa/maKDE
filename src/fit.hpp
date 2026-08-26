@@ -162,7 +162,7 @@ inline FitInfo readFit(const fs::path &dir) {
 // Plans replacements for the named live bitmaps, then (re)writes the backup with
 // them plus any kept entries from an earlier run of the same backup.
 inline void writePlan(const fs::path &output, const FitInfo &info,
-                      const std::set<std::string> &names, std::map<std::string, Bytes> originals,
+                      const std::set<std::string> &names, std::map<std::string, std::string> before,
                       std::map<std::string, Bytes> replacements,
                       std::vector<std::string> layoutLines) {
   auto all = sources(info.image);
@@ -172,10 +172,11 @@ inline void writePlan(const fs::path &output, const FitInfo &info,
     auto p = store / name;
     if (!fs::exists(p))
       continue;
-    originals[name] = read(p);
-    auto plan = fitRepaint(originals[name], all, info.fit == "match");
+    auto original = read(p);
+    before[name] = hash(original);
+    auto plan = fitRepaint(original, all, info.fit == "match");
     replacements[name] = std::move(plan.pixels);
-    auto h = header(originals[name]);
+    auto h = header(original);
     auto &r = plan.reference, &q = plan.placed;
     std::ostringstream line;
     line << name << '\t' << h.width << '@' << h.scale << '\t' << r.origin.x << ' ' << r.origin.y
@@ -186,7 +187,7 @@ inline void writePlan(const fs::path &output, const FitInfo &info,
   }
   for (auto &s : all)
     CGImageRelease(s.image);
-  saveBackup(output, originals, replacements);
+  saveBackup(output, before, replacements);
   std::ofstream layout(output / "layout.tsv");
   layout << "# name\tpoints@scale\treference x y w h\tplaced x y w h\tsource\n";
   std::sort(layoutLines.begin(), layoutLines.end());
@@ -199,7 +200,7 @@ inline void writePlan(const fs::path &output, const FitInfo &info,
   meta.close();
   need(bool(meta), "Cannot write fit.txt");
   std::cout << "Prepared " << planned << " cache images for " << info.target << " ("
-            << originals.size() << " in backup)\nFit: " << info.fit
+            << before.size() << " in backup)\nFit: " << info.fit
             << (info.fit == "match" ? " (each bitmap's measured Apple body)"
                                     : " (whole source canvas)")
             << "\nBackup: " << output << "\n";
@@ -219,7 +220,8 @@ inline void prepareFit(const FitInfo &info, const fs::path &output) {
 // nothing, which takes it about two seconds per target after the cache changed.
 inline bool updateFit(const fs::path &dir, bool warm = true) {
   auto info = readFit(dir);
-  std::map<std::string, Bytes> originals, replacements;
+  std::map<std::string, std::string> before;
+  std::map<std::string, Bytes> replacements;
   std::set<std::string> kept, stale;
   for (auto &r : records(dir)) {
     auto p = store / r.name;
@@ -229,10 +231,9 @@ inline bool updateFit(const fs::path &dir, bool warm = true) {
       stale.insert(r.name);
       continue;
     }
-    originals[r.name] = read(dir / "original" / r.name);
+    before[r.name] = r.before;
     replacements[r.name] = read(dir / "replacement" / r.name);
-    need(hash(originals[r.name]) == r.before && hash(replacements[r.name]) == r.after,
-         "Backup checksum mismatch: " + r.name);
+    need(hash(replacements[r.name]) == r.after, "Backup checksum mismatch: " + r.name);
     kept.insert(r.name);
   }
   std::vector<std::string> layoutLines;
@@ -255,7 +256,7 @@ inline bool updateFit(const fs::path &dir, bool warm = true) {
               << " cache images.\n";
     return false;
   }
-  writePlan(dir, info, names, originals, replacements, layoutLines);
+  writePlan(dir, info, names, before, replacements, layoutLines);
   return true;
 }
 // IconServices stores bitmaps by content, so two targets whose Apple artwork is
@@ -263,7 +264,8 @@ inline bool updateFit(const fs::path &dir, bool warm = true) {
 // can win: this removes NAMES from a not-yet-applied backup and records them in
 // exclude.txt so update does not add them back.
 inline void forgetNames(const fs::path &dir, const std::set<std::string> &names) {
-  std::map<std::string, Bytes> originals, replacements;
+  std::map<std::string, std::string> before;
+  std::map<std::string, Bytes> replacements;
   for (auto &r : records(dir)) {
     if (names.count(r.name)) {
       auto p = store / r.name;
@@ -271,7 +273,7 @@ inline void forgetNames(const fs::path &dir, const std::set<std::string> &names)
            "Bitmap is applied from this backup; restore it first: " + r.name);
       continue;
     }
-    originals[r.name] = read(dir / "original" / r.name);
+    before[r.name] = r.before;
     replacements[r.name] = read(dir / "replacement" / r.name);
   }
   std::vector<std::string> layoutLines;
@@ -286,7 +288,7 @@ inline void forgetNames(const fs::path &dir, const std::set<std::string> &names)
     fs::remove(dir / "original" / (name + ".gz"));
     fs::remove(dir / "replacement" / (name + ".gz"));
   }
-  saveBackup(dir, originals, replacements);
+  saveBackup(dir, before, replacements);
   std::ofstream layout(dir / "layout.tsv");
   layout << "# name\tpoints@scale\treference x y w h\tplaced x y w h\tsource\n";
   for (auto &line : layoutLines)
@@ -318,7 +320,8 @@ inline Moments moments(const unsigned char *rgba, int w, int h) {
 }
 // Two-part size audit for measured backups; never writes.
 // 1. Plan: the planned body rectangle (layout.tsv) against the body measured
-//    from Apple's original bitmap. It fills Apple's body on one axis exactly,
+//    from Apple's original bitmap when the backup was prepared (layout.tsv
+//    reference; the bitmap itself is not kept). It fills Apple's body on one axis exactly,
 //    stays inside it, and is centred to within the half pixel lost by
 //    whole-pixel placement.
 // 2. Rendering: the bitmap (live cache, or for check-size the prepared
@@ -334,7 +337,7 @@ inline void verifyFitSize(const fs::path &dir, bool prepared) {
   if (!prepared)
     reportVerify(verify(dir, false));
   struct Planned {
-    CGRect rect;
+    CGRect rect, apple;
     std::string source;
   };
   std::map<std::string, Planned> planned;
@@ -346,20 +349,19 @@ inline void verifyFitSize(const fs::path &dir, bool prepared) {
     std::string name, size, source;
     double rx, ry, rw, rh, x, y, w, h;
     if (row >> name >> size >> rx >> ry >> rw >> rh >> x >> y >> w >> h >> source)
-      planned[name] = {CGRectMake(x, y, w, h), source};
+      planned[name] = {CGRectMake(x, y, w, h), CGRectMake(rx, ry, rw, rh), source};
   }
   std::map<std::string, Source> sourceCache;
   std::map<std::string, Moments> sourceMoments;
   size_t good = 0, total = 0;
   for (auto &r : records(dir)) {
-    auto original = read(dir / "original" / r.name),
-         now = read(prepared ? dir / "replacement" / r.name : store / r.name);
+    auto now = read(prepared ? dir / "replacement" / r.name : store / r.name);
     auto h = header(now);
     int w = int(h.width * h.scale), ht = int(h.height * h.scale);
-    CGRect a = cacheBounds(original, bodyAlpha);
-    need(!CGRectIsNull(a), "Original bitmap has no visible artwork: " + r.name);
     need(planned.count(r.name), "No planned layout for " + r.name);
     auto &plan = planned[r.name];
+    CGRect a = plan.apple;
+    need(!CGRectIsEmpty(a), "No measured Apple body for " + r.name);
     CGRect p = plan.rect;
     double l = p.origin.x - a.origin.x, t = p.origin.y - a.origin.y;
     double rr = CGRectGetMaxX(a) - CGRectGetMaxX(p), bb = CGRectGetMaxY(a) - CGRectGetMaxY(p);

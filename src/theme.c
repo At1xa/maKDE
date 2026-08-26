@@ -372,7 +372,11 @@ theme_resolve(struct theme *theme, struct vec *pending)
 	char *path, *line = NULL, *name, *before, *after;
 	size_t ntiles = 0, nconflicts = 0, capacity = 0, i, j, k;
 
-	theme_load_backups(theme, 1);
+	/*
+	 * States come from theme_apply's load; the store has not changed since.
+	 * Backups prepared since have no state and arrive in PENDING.
+	 */
+	theme_collect_backups(theme, theme->state);
 	for (i = 0; i < theme->nbackups; i++)
 		if (theme->backups[i].state == THEME_APPLIED)
 			vpush(&dirs, theme->backups[i].dir);
@@ -532,7 +536,6 @@ static int
 theme_write(struct theme *theme, struct vec *dirs)
 {
 	struct vec args = {0};
-	char *output, *last;
 	size_t i;
 	int rc, bad = 0;
 
@@ -565,18 +568,13 @@ theme_write(struct theme *theme, struct vec *dirs)
 		rc = elevate_run(vargv(&args), 1);
 	}
 	vfree(&args);
-	if (rc)
-		return rc;
-	vpush(&args, theme->core);
-	vpush(&args, "verify");
-	for (i = 0; i < dirs->n; i++)
-		vpush(&args, dirs->v[i]);
-	rc = capture3(vargv(&args), 0, 0, &output);
-	vfree(&args);
-	chomp(output);
-	last = strrchr(output, '\n');
-	puts(last ? last + 1 : output);
-	free(output);
+	/*
+	 * No verify pass: apply checks every bitmap against the manifest and
+	 * the live cache before writing it whole (iconcache.hpp change).
+	 * mak4 icon-theme status still verifies byte for byte.
+	 */
+	if (!rc)
+		printf("Applied %zu targets.\n", dirs->n);
 	return rc;
 }
 
@@ -596,7 +594,8 @@ theme_apply(struct theme *theme)
 		die("run icon-theme as your login user; only cache writes are "
 		    "elevated");
 	mkdir_p(theme->state);
-	theme_load_backups(theme, 0);
+	/* Every backup's state, once: resolve reuses them. */
+	theme_load_backups(theme, 1);
 	if (cpus < 1)
 		cpus = 1;
 	for (i = 0; i < theme->nentries; i++) {

@@ -18,6 +18,7 @@
 #include <map>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -339,18 +340,19 @@ inline std::vector<Record> records(const fs::path &dir) {
   need(f.eof() && !r.empty() && r.size() < 1000, "Invalid/empty manifest");
   return r;
 }
-// Writes BACKUP/original, BACKUP/replacement, and manifest.tsv (name, before, after hashes).
-inline void saveBackup(const fs::path &output, const std::map<std::string, Bytes> &originals,
+// Writes BACKUP/replacement and manifest.tsv (name, before, after hashes). Apple's
+// bitmaps are not kept: deleted, IconServices renders them again from the app's own
+// icon, byte for byte (restore below).
+inline void saveBackup(const fs::path &output, const std::map<std::string, std::string> &before,
                        const std::map<std::string, Bytes> &replacements) {
-  need(!originals.empty(), "No accessible rendered cache entries");
-  fs::create_directories(output / "original");
-  fs::create_directory(output / "replacement");
+  need(!before.empty(), "No accessible rendered cache entries");
+  fs::create_directories(output / "replacement");
+  fs::remove_all(output / "original"); // copies earlier versions kept
   chmod(output.c_str(), 0700);
   std::ofstream manifest(output / "manifest.tsv");
-  for (auto &[name, b] : originals) {
-    write(output / "original" / name, b);
+  for (auto &[name, sum] : before) {
     write(output / "replacement" / name, replacements.at(name));
-    manifest << name << '\t' << hash(b) << '\t' << hash(replacements.at(name)) << '\n';
+    manifest << name << '\t' << sum << '\t' << hash(replacements.at(name)) << '\n';
   }
   manifest.close();
   need(bool(manifest), "Cannot finish manifest");
@@ -372,25 +374,60 @@ inline void overwrite(int fd, const Bytes &b) {
   // No fsync: IconServices reads these through the page cache and re-renders any bitmap
   // it finds damaged; one fsync per bitmap made a theme take seconds.
 }
-// Privileged: writes a backup's replacement (or original, for restore) bitmaps in place.
+// Backups can share a bitmap with identical bytes, and apply and restore handle the
+// backups in parallel: the first to claim a name creates or deletes it, the others
+// leave it, so no thread meets a file another has just unlinked.
+inline bool claim(const std::string &name) {
+  static std::mutex lock;
+  static std::set<std::string> claimed;
+  std::lock_guard<std::mutex> guard(lock);
+  return claimed.insert(name).second;
+}
+// Creates a bitmap IconServices has not rendered again since restore deleted it, owned
+// and readable like the store's own (_iconservices, mode 0644).
+inline int createEntry(int dir, const std::string &name) {
+  struct stat owner{};
+  need(fstat(dir, &owner) == 0, "Cannot inspect the icon cache store");
+  int fd = openat(dir, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+  if (fd < 0)
+    return -1;
+  if (fchown(fd, owner.st_uid, owner.st_gid) || fchmod(fd, 0644)) {
+    close(fd);
+    unlinkat(dir, name.c_str(), 0);
+    throw std::runtime_error("Cannot give the new cache entry the store's owner: " + name);
+  }
+  return fd;
+}
+// Privileged. Apply writes a backup's replacement bitmaps whole, over Apple's or into
+// entries IconServices has not rendered again yet. Restore deletes the bitmaps that
+// still hold the replacement; IconServices renders Apple's again on demand, byte for
+// byte. A bitmap holding anything else is not ours and is left alone.
 inline size_t change(const fs::path &dir, bool restore) {
   need(geteuid() == 0, "Administrator access required to write the shared icon cache.");
   auto rs = records(dir);
+  int storefd = open(store.c_str(), O_DIRECTORY | O_CLOEXEC);
+  need(storefd >= 0, "Cannot open the icon cache store");
   std::vector<Change> changes;
+  size_t removed = 0;
   try {
     for (auto &r : rs) {
-      if (!owned(r))
+      if (!owned(r) || !claim(r.name))
         continue;
-      auto next = read(dir / (restore ? "original" : "replacement") / r.name);
-      need(hash(next) == (restore ? r.before : r.after), "Backup checksum mismatch: " + r.name);
-      header(next);
-      int fd = open((store / r.name).c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
-      if (fd < 0 && restore && errno == ENOENT)
+      int fd = openat(storefd, r.name.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+      if (fd < 0 && errno == ENOENT) {
+        if (restore)
+          continue;
+        auto next = read(dir / "replacement" / r.name);
+        need(hash(next) == r.after, "Backup checksum mismatch: " + r.name);
+        header(next);
+        fd = createEntry(storefd, r.name);
+        need(fd >= 0, "Cannot create cache: " + r.name + ": " + strerror(errno));
+        changes.push_back({fd, r.name, {}, std::move(next)});
         continue;
+      }
       need(fd >= 0, "Cannot open cache: " + r.name + ": " + strerror(errno));
       struct stat st{};
-      if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
-          st.st_size != (off_t)next.size()) {
+      if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
         close(fd);
         throw std::runtime_error("Cache layout changed: " + r.name);
       }
@@ -401,9 +438,25 @@ inline size_t change(const fs::path &dir, bool restore) {
         throw std::runtime_error("Cannot read current cache");
       }
       auto h = hash(old);
+      if (restore) {
+        close(fd);
+        if (h != r.after)
+          continue;
+        need(unlinkat(storefd, r.name.c_str(), 0) == 0 || errno == ENOENT,
+             "Cannot delete cache: " + r.name + ": " + strerror(errno));
+        removed++;
+        continue;
+      }
       if (h != r.before && h != r.after) {
         close(fd);
         throw std::runtime_error("Cache changed since backup; refusing to overwrite " + r.name);
+      }
+      auto next = read(dir / "replacement" / r.name);
+      need(hash(next) == r.after, "Backup checksum mismatch: " + r.name);
+      header(next);
+      if ((size_t)st.st_size != next.size()) {
+        close(fd);
+        throw std::runtime_error("Cache layout changed: " + r.name);
       }
       changes.push_back({fd, r.name, std::move(old), std::move(next)});
     }
@@ -416,7 +469,10 @@ inline size_t change(const fs::path &dir, bool restore) {
     } catch (...) {
       for (size_t i = 0; i < started; i++) {
         try {
-          overwrite(changes[i].fd, changes[i].old);
+          if (changes[i].old.empty())
+            unlinkat(storefd, changes[i].name.c_str(), 0);
+          else
+            overwrite(changes[i].fd, changes[i].old);
         } catch (...) {
           std::cerr << "Rollback failed for " << changes[i].name << "; use restore.\n";
         }
@@ -426,11 +482,13 @@ inline size_t change(const fs::path &dir, bool restore) {
   } catch (...) {
     for (auto &c : changes)
       close(c.fd);
+    close(storefd);
     throw;
   }
   for (auto &c : changes)
     close(c.fd);
-  return changes.size();
+  close(storefd);
+  return restore ? removed : changes.size();
 }
 // Runs body(i) for every i < n, one per core at a time: backups hold hundreds of MB of
 // compressed bitmaps to inflate and hash. Every i runs; the first failure in order is
@@ -454,7 +512,8 @@ template <class F> void eachParallel(int n, F body) {
     need(e.empty(), e);
 }
 inline void reportChange(size_t n, bool restore) {
-  std::cout << (restore ? "Restored " : "Replaced ") << n << " shared cache bitmaps.\n";
+  std::cout << (restore ? "Removed " : "Replaced ") << n << " shared cache bitmaps"
+            << (restore ? "; macOS renders Apple's again.\n" : ".\n");
 }
 inline size_t verify(const fs::path &dir, bool restored) {
   auto rs = records(dir);
@@ -463,6 +522,11 @@ inline size_t verify(const fs::path &dir, bool restored) {
     if (!owned(r))
       continue;
     auto p = store / r.name;
+    // Restored: deleted, or rendered by IconServices again as Apple's.
+    if (restored && !fs::exists(p)) {
+      good++;
+      continue;
+    }
     need(fs::exists(p), "Cache entry was evicted: " + r.name);
     need(hash(read(p)) == (restored ? r.before : r.after), "Cache verification failed: " + r.name);
     good++;

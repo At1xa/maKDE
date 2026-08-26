@@ -88,6 +88,10 @@ build/status-replicant-probe.dylib: scripts/status-replicant-probe.m
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -dynamiclib -DMAK4_REPLICANT_PROBE_OUTPUT='"$(CURDIR)/build/probe/status-replicant/log.txt"' $< -framework AppKit -o $@
 	codesign --force --sign - $@
 
+build/menu-window-probe: scripts/menu-window-probe.m
+	@mkdir -p build/probe/menu-window
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -framework QuartzCore -o $@
+
 build/window-notice-probe: scripts/window-notice-probe.m
 	@mkdir -p build/probe/window-notice
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
@@ -632,9 +636,13 @@ clean:
 	rm -rf build
 
 # arm64e enables Apple's authenticated thread-state setters and pthread pointers.
-build/mak4-inject: src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+build/inject-launch.o: src/inject/launch.c src/inject/launch.h
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) src/inject/main.cpp src/inject/bootstrap.S -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/mak4-inject: src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/launch.h build/inject-launch.o src/inject/entitlements.plist
+	@mkdir -p build
+	$(CXX) -arch arm64e $(CXXFLAGS) src/inject/main.cpp src/inject/bootstrap.S build/inject-launch.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 
@@ -1350,9 +1358,9 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 
-build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/raster-cache.o $(SERVER_BLUR) src/dock/frame.hpp src/iconcache.hpp
+build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/raster-cache.o $(SERVER_BLUR) src/dock/frame.hpp src/iconcache.hpp build/companion-policy.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/raster-cache.o $(SERVER_BLUR) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.

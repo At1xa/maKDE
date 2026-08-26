@@ -163,6 +163,18 @@ end
 -- relaunched app late if the early stop is missed. OLD nil quits nothing and
 -- waits for the next launch, however long it takes.
 local function relaunch(app, old, load, dylibs, log)
+	-- The native loader catches the new process once its libSystem is
+	-- initialized (mak4-inject --launch), before the app's own code runs and
+	-- well before it draws; no debugger start-up or attach wait.
+	if old ~= nil and (os.getenv('MAK4_INJECTOR') or 'native') == 'native' then
+		local argv = {root .. '/build/mak4-inject', '--launch', app, tostring(old)}
+		for _, dylib in ipairs(dylibs) do argv[#argv + 1] = dylib end
+		local ok, catcher = pcall(proc.spawn, argv, {stdout = log, stderr = 'stdout'})
+		if ok then
+			proc.signal(old, 15)
+			return proc.wait(catcher) == 0
+		end
+	end
 	local commands = os.tmpname()
 	local lines = {}
 	for _, line in ipairs(LLDB_FAST) do lines[#lines + 1] = line end
