@@ -1,6 +1,7 @@
 AppKit/
 ApplicationServices/
 Block.h
+bsm/libbsm.h
 CommonCrypto/
 copyfile.h
 CoreGraphics/
@@ -13,3 +14,5 @@ Foundation/
 libproc.h
 objc/
 ptrauth.h
+sandbox.h
+servers/bootstrap.h

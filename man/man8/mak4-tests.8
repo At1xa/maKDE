@@ -72,6 +72,29 @@ See
 .Xr mak4-terms 7 .
 .El
 .Ss Live suites
+.Cm make test-panel-retirement
+checks the current retirement boundary, which
+permits Control Centre's remaining off-screen clock window.
+.Cm make test-panel-retirement-complete
+also rejects off-screen layer-25
+candidates in every Space.
+The layer is a conservative screen, not a producer
+identity; inspect surviving candidates before attributing those windows to the native
+bar.
+An empty census still needs separate producer recreation and restoration
+checks before retirement can be accepted.
+.Pp
+.Cm make test-panel-command
+measures three installed
+.Cm mak4 off
+and
+.Cm mak4 on
+cycles against 500 ms per command and saves the command logs in
+.Pa build/probe/ .
+The test requires a running panel and restores the panel after each off attempt,
+including a failed off command.
+Run the test after building and installing.
+.Pp
 A live suite can activate applications, open menus and start Mission Control.
 .Pp
 .Bl -enum -compact

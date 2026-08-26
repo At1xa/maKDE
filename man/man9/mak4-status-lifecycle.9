@@ -36,6 +36,13 @@ Creates a replica per display through \f(CR_NSStatusItemMetricsEnumerateDisplays
 skips the method for retired and inert items; an inert item also loses its replicas.
 .Pa scripts/status-replicant-probe.m
 logs each replica with its creating stack.
+.It Li NSWindow._termWindowIfOwner , Li 0x183f7e518
+Clears the window number and the backing association during deallocation.
+The 268-byte instruction range has SHA-256
+\f(CR013562d2e3c61db3f58413a03c52f60b3d71bd5057fe93a78fb00ed74a192b22\fR.
+REA assembly and the saved AppKit project identify the same routine.
+Temporary backing references must drain before the server window disappears.
+\f(CRNSWindow._destroyRealWindow:\fR is a no-op on this build.
 .El
 .Sh PROBES
 .Bl -tag -width Ds
@@ -49,6 +56,21 @@ Writes
 Removes the window of the probe from the AppKit window list and requests the release.
 Constructs a new \f(CRNSStatusBarWindow\fR and attaches the retained button.
 Wakes the registration with a new window ID.
+.It Sy make probe-status-owner-census
+Validates the C census on an own-process status item.
+.Sy make build/status-owner-census.dylib
+builds the read-only owner probe.
+The census records status-window classes, logical autosave names, native
+model and registration fields, and view classes without reading app content.
+Output files are in
+.Pa build/probe/status-owner-census/ .
+.It Sy make probe-status-window-dispose
+Checks the AppKit contract and complete disposal instruction hash before
+touching an own-process item.
+Detaches and unregisters that item, closes and
+disposes the retained old model, and drains temporary backing references.
+Checks removal of the original server ID and repeated disposal.
+Reconstructs a fresh native model and registration with the original button.
 .El
 .Sh RESULTS
 Results of
@@ -104,4 +126,11 @@ The probe does not show that the saved order and the saved settings survive.
 does not show saved settings or custom-view behavior.
 The probe does not show a complete restoration.
 .Pp
-A general compatibility lifecycle and a teardown of the native window are not proved.
+Complete compatibility and retirement across owners remain unproved.
+.Pp
+.Sy probe-status-window-dispose
+proves backing teardown and fresh-model
+restoration for an own-process base item.
+The probe does not admit disposing
+a live SwiftUI clock or arbitrary custom views.
+The disposed model cannot be reused as the restored native window.

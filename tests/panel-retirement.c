@@ -1,8 +1,9 @@
 /*
- * Live, with the installed panel on: Apple's menu bar produces nothing.
+ * Live, with the installed panel on: check the current retirement boundary.
  * WindowServer has no Menubar output, no status-item window is on screen,
  * and Control Centre keeps only its retired, unregistered clock window.
- * Usage: panel-retirement-test LIBEXEC
+ * --complete rejects remaining layer-25 candidates, off screen too.
+ * Usage: panel-retirement-test LIBEXEC [--complete]
  */
 #include <ApplicationServices/ApplicationServices.h>
 #include <stdio.h>
@@ -83,11 +84,15 @@ main(int argc, char **argv)
 	CFBooleanRef onscreen;
 	CFIndex i;
 	int controlcentre, layer, owner, outputs = 0, shown = 0, kept = 0;
+	int complete, slots = 0;
 
-	if (argc != 2) {
-		fputs("usage: panel-retirement-test LIBEXEC\n", stderr);
+	if (argc < 2 || argc > 3 ||
+	    (argc == 3 && strcmp(argv[2], "--complete"))) {
+		fputs("usage: panel-retirement-test LIBEXEC [--complete]\n",
+		    stderr);
 		return 2;
 	}
+	complete = argc == 3;
 	CHECK(pid("panel-items"));
 	CHECK((controlcentre = pid("ControlCenter")));
 	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll,
@@ -104,15 +109,31 @@ main(int argc, char **argv)
 			shown++;
 		if (layer == 25 && owner == controlcentre)
 			kept++;
+		if (layer == 25) {
+			slots++;
+			if (complete)
+				printf("layer25Candidate=%d owner=%d "
+				    "onscreen=%d\n",
+				    integer(window, kCGWindowNumber), owner,
+				    onscreen && CFBooleanGetValue(onscreen));
+		}
 	}
 	CFRelease(windows);
 	printf("menubarOutputs=%d shownStatusWindows=%d "
-	    "controlCentreStatusWindows=%d\n", outputs, shown, kept);
+	    "controlCentreStatusWindows=%d layer25Candidates=%d\n",
+	    outputs, shown, kept, slots);
 	CHECK(outputs == 0);
 	CHECK(shown == 0);
+	if (complete) {
+		CHECK(slots == 0);
+		puts("PASS: no menu output or layer-25 candidate "
+		    "in any Space.");
+		puts("Producer and restoration checks are still required.");
+		return 0;
+	}
 	CHECK(kept <= 1);
 	CHECK(retiredclocks(argv[1], controlcentre) == 1);
-	puts("PASS: no Menubar output, no status window on screen, "
-	    "Control Centre's clock retired from the status bar.");
+	puts("PASS: current retirement boundary; no Menubar output or "
+	    "on-screen status window. Off-screen windows remain permitted.");
 	return 0;
 }

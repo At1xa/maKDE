@@ -12,10 +12,10 @@ Panel coverage takes a shared snapshot on window, application, Space and display
 events.
 Reveal frames use scheduleRevealMeasure rather than scheduleMeasure;
 windowSnapshots reports actual coverage snapshots.
-AX move/resize observations
+AX move and resize observations
 and the Plasma touch debounce drive docking without polling.
 .Pp
-Background opacity uses Core Animation and cached translucent/solid frames.
+Background opacity uses Core Animation and cached translucent and solid frames.
 Unchanged targets preserve the existing animation.
 Docking animation must reuse
 background windows and stretch artwork instead of rebuilding surfaces per frame.
@@ -32,7 +32,7 @@ Clock timers align with the next minute and are disabled when unused.
 Status source hosts keep layout active for gesture correctness; do not freeze an
 interactive host as a rendering optimization.
 .Pp
-\f(CRMAK4_PROFILE_PANEL=1\fR logs background/content/remote/display/commit durations;
+\f(CRMAK4_PROFILE_PANEL=1\fR logs background, content, remote, display and commit durations;
 \f(CRpanel status\fR reports animationFrames and animationMaxMs.
 These are own-process
 timings, not whole-desktop measurements.
@@ -42,3 +42,16 @@ Record the machine, scenario and
 sample count with a measurement.
 A short idle observation or synthetic click
 fixture does not establish whole-desktop performance.
+.Pp
+Both
+.Sy mak4 off
+and
+.Sy mak4 on
+have a 500 ms budget.
+.Sy make test-panel-command
+measures three installed cycles with a monotonic
+clock and fails if any complete command exceeds the budget or returns an error.
+The test requires the installed panel to be running, restores the panel after each off
+attempt, and saves each command's output under \f(CRbuild/probe/panel-command.*\fR.
+Authentication remains included in the whole-command measurement; report
+password-entry time separately when a prompt occurs.

@@ -541,8 +541,12 @@ mak4_status_owner_bind(mach_port_t offered, const char *name,
 	struct mak4_status_owner *owner;
 	struct received received;
 	kern_return_t result;
+	mach_port_type_t type;
 
 	if (!command || !MACH_PORT_VALID(offered))
+		return NULL;
+	if (mach_port_type(mach_task_self(), offered, &type) != KERN_SUCCESS ||
+	    !(type & MACH_PORT_TYPE_SEND))
 		return NULL;
 	owner = calloc(1, sizeof(*owner));
 	if (!owner)

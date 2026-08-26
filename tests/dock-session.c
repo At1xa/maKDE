@@ -25,11 +25,20 @@ helper(int argc, char **argv)
 	*end = '\0';
 	strcat(path, "/steps");
 	step = strstr(argv[0], "mak4-inject") ? "I" :
+	    !strcmp(argv[2], "ping") ? "P" :
 	    !strcmp(argv[2], "fade-on") ? "F" : "R";
 	if (!(file = fopen(path, "a")))
 		return 2;
 	fputs(step, file);
 	fclose(file);
+	strcpy(end, "/loaded");
+	if (*step == 'I') {
+		if (!(file = fopen(path, "w")))
+			return 2;
+		fclose(file);
+	}
+	if (*step == 'P')
+		return access(path, F_OK) ? 3 : 0;
 	strcpy(end, "/fail");
 	return *step == 'R' && !access(path, F_OK) ? 17 : 0;
 }
@@ -53,6 +62,20 @@ cleanup(const char *directory)
 	}
 	closedir(dir);
 	rmdir(directory);
+}
+
+static int
+sequence(const char *root, const char *expected)
+{
+	char path[PATH_MAX], steps[64] = {0};
+	FILE *file;
+
+	snprintf(path, sizeof(path), "%s/steps", root);
+	if (!(file = fopen(path, "r")))
+		return 0;
+	fread(steps, 1, sizeof(steps) - 1, file);
+	fclose(file);
+	return !strcmp(steps, expected);
 }
 
 static int
@@ -85,7 +108,7 @@ int
 main(int argc, char **argv)
 {
 	char root[] = "/private/tmp/mak4-dock-session.XXXXXX";
-	char path[PATH_MAX], state[PATH_MAX], self[PATH_MAX], steps[8] = {0};
+	char path[PATH_MAX], state[PATH_MAX], self[PATH_MAX];
 	FILE *file;
 	int success = 0;
 
@@ -111,12 +134,13 @@ main(int argc, char **argv)
 	snprintf(state, sizeof(state), "%s/state", root);
 	if (mkdir(state, 0700) || !trial(root, state, 1))
 		goto done;
-	snprintf(path, sizeof(path), "%s/steps", root);
-	if (!(file = fopen(path, "r")))
+	if (!sequence(root, "IFR"))
 		goto done;
-	fread(steps, 1, sizeof(steps) - 1, file);
-	fclose(file);
-	if (strcmp(steps, "IFR"))
+	if (!trial(root, state, 1) || !sequence(root, "IFRPFR"))
+		goto done;
+	snprintf(path, sizeof(path), "%s/loaded", root);
+	if (unlink(path) || !trial(root, state, 1) ||
+	    !sequence(root, "IFRPFRPIFR"))
 		goto done;
 	snprintf(path, sizeof(path), "%s/dock-background.loaded", state);
 	if (access(path, F_OK))
@@ -137,8 +161,8 @@ done:
 	snprintf(path, sizeof(path), "%s/build", root);
 	cleanup(path);
 	cleanup(root);
-	printf("%s: event-driven load, fade, retirement, atomic record "
-	    "and failure\n",
+	printf("%s: event-driven load, reuse, stale-endpoint recovery, fade, "
+	    "retirement, atomic record and failure\n",
 	    success ? "PASS" : "FAIL");
 	return !success;
 }

@@ -23,7 +23,7 @@ struct mak4_dock_session {
 	char copy[PATH_MAX], port[128], oldport[128];
 	pid_t dock, child;
 	unsigned int references;
-	int stopped, stage;
+	int stopped, stage, reuse;
 	void (^finished)(int);
 };
 
@@ -92,12 +92,14 @@ prepare(struct mak4_dock_session *session)
 	    session->state);
 	if ((file = fopen(record, "r"))) {
 		if (fscanf(file, "%d %127s", &oldpid,
-		    session->oldport) == 2 &&
-		    oldpid == session->dock &&
+		    session->oldport) == 2 && oldpid == session->dock &&
 		    !strncmp(session->oldport,
-		    "org.mak4.dock-background-", 25) &&
-		    strcmp(session->oldport, session->port))
-			session->stage = 0;
+		    "org.mak4.dock-background-", 25)) {
+			if (strcmp(session->oldport, session->port))
+				session->stage = 0;
+			else
+				session->reuse = 1;
+		}
 		fclose(file);
 	}
 	return 1;
@@ -144,15 +146,17 @@ advance(struct mak4_dock_session *session)
 		return;
 	}
 	snprintf(executable, sizeof(executable), "%s/build/%s", session->root,
-	    session->stage == 1 ? "mak4-inject" : "dock-call");
+	    session->stage == 1 && !session->reuse
+	        ? "mak4-inject" : "dock-call");
 	snprintf(assets, sizeof(assets), "%s/assets/oxygen-panel",
 	    session->root);
 	snprintf(pid, sizeof(pid), "%d", session->dock);
 	argv[0] = executable;
 	argv[1] = !session->stage ? session->oldport :
-	    session->stage == 1 ? pid : session->port;
+	    session->stage == 1 && !session->reuse ? pid : session->port;
 	argv[2] = !session->stage ? "release" : session->stage == 1 ?
-	    session->copy : session->stage == 2 ? "fade-on" : "frames-retire";
+	    session->reuse ? "ping" : session->copy :
+	    session->stage == 2 ? "fade-on" : "frames-retire";
 	argv[3] = session->stage > 1 ? assets : NULL;
 	argv[4] = NULL;
 	error = posix_spawn(&child, executable, NULL, NULL, argv, environ);
@@ -180,6 +184,11 @@ advance(struct mak4_dock_session *session)
 			    (!WEXITSTATUS(status) ||
 			    (!session->stage && WEXITSTATUS(status) == 3))) {
 				++session->stage;
+				advance(session);
+			} else if (reaped == child && WIFEXITED(status) &&
+			    session->stage == 1 && session->reuse) {
+				/* A saved record may name a dead endpoint. */
+				session->reuse = 0;
 				advance(session);
 			} else {
 				complete(session, 0);

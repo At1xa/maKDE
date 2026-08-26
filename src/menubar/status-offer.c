@@ -50,6 +50,7 @@ mak4_status_offer(pid_t pid, const char *service, int (^bind)(mach_port_t))
 	mach_msg_type_name_t type;
 	kern_return_t result;
 	unsigned i;
+	int bound;
 
 	if (!bind || pid <= 0)
 		return KERN_INVALID_ARGUMENT;
@@ -76,7 +77,11 @@ mak4_status_offer(pid_t pid, const char *service, int (^bind)(mach_port_t))
 	}
 	if (result != KERN_SUCCESS)
 		goto done;
-	result = bind(remote) ? KERN_SUCCESS : KERN_FAILURE;
+	bound = bind(remote);
+	result = bound > 0 ? KERN_SUCCESS : KERN_FAILURE;
+	/* An unconfirmed worker may still use this name. */
+	if (bound < 0)
+		goto done;
 	/* The target may release the name before the controller returns. */
 	if (mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND,
 	    &extracted, &type) == KERN_SUCCESS) {

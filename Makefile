@@ -632,6 +632,17 @@ test-panel-retirement: build/panel-retirement-test build/panel-transition-probe
 	./build/panel-transition-probe build/probe/panel-transition/retirement.txt docked
 	./build/panel-retirement-test "$(PREFIX)/libexec/mak4"
 
+.PHONY: test-panel-retirement-complete test-panel-command
+test-panel-retirement-complete: build/panel-retirement-test
+	./build/panel-retirement-test "$(PREFIX)/libexec/mak4" --complete
+
+build/panel-command-test: tests/panel-command.c
+	@mkdir -p build/probe
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
+
+test-panel-command: build/panel-command-test
+	./build/panel-command-test "$(PREFIX)/bin/mak4"
+
 clean:
 	rm -rf build
 
@@ -1555,6 +1566,27 @@ build/appkit-selectors: scripts/appkit-selectors.mm
 build/objc-address: scripts/objc-address.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+
+build/status-owner-census: scripts/status-owner-census.c build/status-contract.o
+	@mkdir -p build/probe/status-owner-census
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_STATUS_CENSUS_MAIN -DMAK4_STATUS_CENSUS_OUTPUT='"$(CURDIR)/build/probe/status-owner-census/own"' $< build/status-contract.o -framework AppKit -lobjc -o $@
+
+build/status-owner-census.dylib: scripts/status-owner-census.c build/status-contract.o
+	@mkdir -p build/probe/status-owner-census
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_STATUS_CENSUS_OUTPUT='"$(CURDIR)/build/probe/status-owner-census/live"' $< build/status-contract.o -framework AppKit -lobjc -o $@
+
+build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o
+	@mkdir -p build/probe/status-owner-census
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o -framework AppKit -lobjc -o $@
+
+.PHONY: probe-status-owner-census probe-status-window-dispose
+probe-status-owner-census: build/status-owner-census
+	./build/status-owner-census
+
+probe-status-window-dispose: build/status-window-dispose-probe
+	./build/status-window-dispose-probe > build/probe/status-owner-census/dispose.txt
+	cat build/probe/status-owner-census/dispose.txt
+
 build/reveal-probe: scripts/reveal-probe.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@

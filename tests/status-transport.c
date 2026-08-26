@@ -498,6 +498,44 @@ restartwhenready(void)
 	offer();
 }
 
+static void
+offerlifetime(void)
+{
+	mach_port_t capability, dead;
+	__block mach_port_t delayed = MACH_PORT_NULL;
+	mach_port_urefs_t before, after;
+
+	require(bootstrap_look_up(bootstrap_port, service, &capability) ==
+	    KERN_SUCCESS, "inspect offer lifetime");
+	require(mach_port_get_refs(mach_task_self(), capability,
+	    MACH_PORT_RIGHT_SEND, &before) == KERN_SUCCESS,
+	    "initial capability references");
+	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port){
+		delayed = port;
+		return -1;
+	}) == KERN_FAILURE, "unconfirmed offer fails");
+	require(delayed == capability && mach_port_get_refs(mach_task_self(),
+	    delayed, MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
+	    after == before + 1, "delayed target retains its offered name");
+	mach_port_deallocate(mach_task_self(), delayed);
+	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port){
+		(void)port;
+		return 0;
+	}) == KERN_FAILURE, "completed rejection fails");
+	require(mach_port_get_refs(mach_task_self(), capability,
+	    MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS && after == before,
+	    "completed rejection releases its offered reference");
+	mach_port_deallocate(mach_task_self(), capability);
+	require(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_DEAD_NAME,
+	    &dead) == KERN_SUCCESS, "dead offered name");
+	require(!mak4_status_owner_bind(dead, "invalid.dead",
+	    ^(const char *verb, const char *argument){
+		(void)verb;
+		(void)argument;
+	}), "dead capability is rejected before retaining it");
+	mach_port_deallocate(mach_task_self(), dead);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -568,6 +606,7 @@ main(int argc, char **argv)
 	startpixels();
 	host = starthost(pixels);
 	require(host != NULL, "host capability endpoint");
+	offerlifetime();
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC),
 	    dispatch_get_main_queue(), ^{require(0, "fixture timeout");});
 	offer();

@@ -128,8 +128,10 @@ The Dock process continues serving Spaces, Mission Control, Launchpad and wallpa
 .Pa src/panel/dock-session.c
 reapplies retirement and the Mission Control fade when the Dock launches.
 The panel host observes the workspace running-application registry and process-exit events.
-The injector and command helpers advance on child-exit events, without polling or fixed delays.
+Helpers advance on child-exit events without polling or fixed delays.
 Startup readiness is published after both hooks are installed.
+.Pp
+Matching runtimes are pinged before reuse; failures trigger injection.
 .Pp
 The admitted image is Dock arm64e \f(CR485B9145-9FF0-3738-B6FD-DC9D9EB50E6C\fR.
 The gate checks method signatures, implementation addresses and instruction bytes before changing production.

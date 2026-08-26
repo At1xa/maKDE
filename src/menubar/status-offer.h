@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* The callback borrows the target's inserted send right until it returns. */
+/* Negative callback results leave the right for possibly unfinished work. */
 kern_return_t mak4_status_offer(pid_t pid, const char *service,
     int (^bind)(mach_port_t));
 #ifdef __cplusplus
