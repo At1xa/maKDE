@@ -167,12 +167,13 @@ local function relaunch(app, old, load, dylibs, log)
 	-- The native loader catches the new process once its libSystem is
 	-- initialized (mak4-inject --launch), before the app's own code runs and
 	-- well before it draws; no debugger start-up or attach wait.
-	if old ~= nil and (os.getenv('MAK4_INJECTOR') or 'native') == 'native' then
-		local argv = {root .. '/build/mak4-inject', '--launch', app, tostring(old)}
+	-- With OLD nil it takes the next launch, within the loader's 10 s.
+	if (os.getenv('MAK4_INJECTOR') or 'native') == 'native' then
+		local argv = {root .. '/build/mak4-inject', '--launch', app, tostring(old or 0)}
 		for _, dylib in ipairs(dylibs) do argv[#argv + 1] = dylib end
 		local ok, catcher = pcall(proc.spawn, argv, {stdout = log, stderr = 'stdout'})
 		if ok then
-			proc.signal(old, 15)
+			if old then proc.signal(old, 15) end
 			return proc.wait(catcher) == 0
 		end
 	end
@@ -240,8 +241,15 @@ function M.load(names, mode, options)
 	local app = M.app(names[1])
 	local pid
 	if mode ~= 'wait' then
-		pid = options.pid or M.pid(app)
-		if not pid then return false end
+		pid = options.pid or proc.find(app)
+		-- An app mak4 has just restarted can still be held back by launchd's
+		-- throttle; a relaunching load takes its next launch instead.
+		if not pid and (mode == '1' or mode == 'force') then
+			mode = 'wait'
+		elseif not pid then
+			M.pid(app) -- says it is not running
+			return false
+		end
 	end
 	local targets = {'build/dock-call', 'build/mak4-inject'}
 	for _, name in ipairs(names) do

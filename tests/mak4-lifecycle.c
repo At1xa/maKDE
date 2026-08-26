@@ -179,6 +179,23 @@ fixture(int argc, char **argv)
 			}
 			CHECK(!strcmp(argv[4], "run"));
 			CHECK(argc >= 8);
+			if (getenv("MAK4_FIXTURE_ICON_BARRIER") &&
+			    !strncmp(argv[5], "menubar-icons-", 14)) {
+				const char *directory =
+				    getenv("MAK4_FIXTURE_ICON_BARRIER");
+				char *own, *other;
+
+				own = pathf("%s/%s", directory, argv[5]);
+				other = pathf("%s/%s", directory,
+				    !strcmp(argv[5], "menubar-icons-cc")
+				        ? "menubar-icons-input" : "menubar-icons-cc");
+				CHECK(write_text(own, "ready\n") == 0);
+				for (i = 0; i < 200 && !file_exists(other); i++)
+					usleep(10000);
+				CHECK(file_exists(other));
+				free(own);
+				free(other);
+			}
 			if (!strcmp(argv[5], "dock-background") &&
 			    !strcmp(argv[7], "fade-off")) {
 				puts("ERROR: absent fade runtime");
@@ -345,6 +362,14 @@ main(int argc, char **argv)
 	free(path);
 	path = pathf("%s/menubar-icons", dock_state);
 	mkdir_p(path);
+	free(path);
+	path = pathf("%s/icon-barrier", tmp);
+	mkdir_p(path);
+	CHECK(setenv("MAK4_FIXTURE_ICON_BARRIER", path, 1) == 0);
+	CHECK(menubar_icons("on", 0, NULL) == 0);
+	unsetenv("MAK4_FIXTURE_ICON_BARRIER");
+	CHECK(menubar_icons("off", 0, NULL) == 0);
+	remove_tree(path);
 	free(path);
 
 	CHECK(panel_cmd(1, on) == 0);

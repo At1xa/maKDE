@@ -36,6 +36,7 @@ static id filter(NSString *type) { return ((id(*)(Class, SEL, NSString *))objc_m
 struct Scene {
 	int scale = 2;
 	bool backdrop = true, appleMatrix = false, contentBlur = false;
+	bool leadingMatrix = false; // the matrix before the Gaussian, as Mission Control's materials
 	double captureScale = 1;
 	CGColorSpaceRef target = nullptr;
 	int frames = 3;
@@ -96,7 +97,10 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 				m.m[k * 5 + k] = 0.6f, m.m[k * 5 + 4] = 0.3f; // a material's tint: dimmed, lifted
 			m.m[18] = 1;
 			[matrix setValue:((NSValue * (*)(Class, SEL, kawase::ColorMatrix)) objc_msgSend)(NSValue.class, sel_registerName("valueWithCAColorMatrix:"), m) forKey:@"inputColorMatrix"];
-			[filters addObject:matrix];
+			if (s.leadingMatrix)
+				[filters insertObject:matrix atIndex:0];
+			else
+				[filters addObject:matrix];
 		}
 		b.filters = filters;
 		[b setValue:@(s.captureScale) forKey:@"scale"];
@@ -219,12 +223,16 @@ int main()
 		refused.stretch = 1.125;
 		refused.appleMatrix = true;
 		auto stockRefused = render(img, refused);
+		Scene refusedLeading = refused;
+		refusedLeading.leadingMatrix = true;
+		auto stockRefusedLeading = render(img, refusedLeading);
 		auto under2 = render(img, plain2), under1 = render(img, plain1);
 		install(serverKawase::Passive, 15, 150, 0, out);
 		ok &= compare("passive backdrop vs stock", render(img, scene2), stock, 0);
 		install(serverKawase::Active, 15, 150, 0, out);
 		ok &= compare("active: content blur vs stock", render(img, content), stockContent, 0);
 		ok &= compare("refused blur retains Apple colour chain", render(img, refused), stockRefused, 0);
+		ok &= compare("refused blur retains a leading colour node", render(img, refusedLeading), stockRefusedLeading, 0);
 		for (int scale : {1, 2})
 			for (int s : {1, 5, 10, 15}) {
 				install(serverKawase::Active, s, 100, 0, out);
@@ -236,6 +244,9 @@ int main()
 		Scene apple = scene2;
 		apple.appleMatrix = true;
 		ok &= compare("2x Apple matrix dropped, Saturation 150", render(img, apple), model(under2, 2, 15, 1.5), 1);
+		Scene leading = apple;
+		leading.leadingMatrix = true;
+		ok &= compare("2x leading Apple matrix dropped, Saturation 150", render(img, leading), model(under2, 2, 15, 1.5), 1);
 		// QuartzCore keeps a backdrop's capture and recaptures only the damaged part, as when a
 		// window moves under a blur: a partial redraw must equal the full one, up to the blur
 		// reaching past the damage QuartzCore dilates by Apple's radius (2 here).

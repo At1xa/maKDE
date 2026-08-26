@@ -84,7 +84,7 @@ inline std::atomic<int> mode{Off};
 inline std::atomic<unsigned> renders{0},surfaces{0},marked{0},blurred{0},fallbacks{0},unblurred{0};
 inline std::atomic<uint64_t> gpuNanos{0};inline std::atomic<unsigned> gpuBlurs{0};
 // While passive, emit_filter's callers with a blur in their chain (at most eight).
-struct Caller {uint64_t site=0;unsigned calls=0,blurs=0;int surface[2]{},bounds[4]{},dest[4]{};double scale=0;float s0=0,s1=0;};
+struct Caller {uint64_t site=0;unsigned calls=0,blurs=0,colourFirst=0;int surface[2]{},bounds[4]{},dest[4]{};double scale=0;float s0=0,s1=0;};
 inline std::mutex callersLock;
 inline std::vector<Caller> callers;
 struct Last {int strength=0,width=0,height=0,logicalWidth=0,logicalHeight=0;double ratio=0;unsigned long format=0,blurFormat=0;bool matrixed=false;int noise=0;};
@@ -429,6 +429,23 @@ inline double gstateScale(void *context){
  if(!transform||((*reinterpret_cast<uint8_t *>(transform+0x90)>>4)&1))return 0;
  return *reinterpret_cast<double *>(transform+0x80);
 }
+// Whether blur() will run KWin's passes on SURFACE in CONTEXT, judged before the chain
+// runs with blur()'s own size checks: a colour node leading the Gaussian goes only then.
+// The context's transform supplies the texels per point blur() takes from the radius.
+inline bool fits(void *context,void *surface){
+ id<MTLTexture> source=surface?(__bridge id<MTLTexture>)(void *)field(surface,0x60):nil;
+ auto dest=context?(void *)field(context,0x118):nullptr;
+ double ratio=gstateScale(context);
+ if(!source||!dest||!(ratio>0)||!std::isfinite(ratio))return false;
+ auto b=reinterpret_cast<const int *>(static_cast<char *>(surface)+0x20),d=reinterpret_cast<const int *>(static_cast<char *>(dest)+0x20);
+ int w=std::min({b[0]+b[2],d[0]+d[2],b[0]+int(source.width)})-std::max(b[0],d[0]);
+ int h=std::min({b[1]+b[3],d[1]+d[3],b[1]+int(source.height)})-std::max(b[1],d[1]);
+ if(w<=0||h<=0)return false;
+ int iterations=strength(settingStrength).iterations;
+ int lw=int(std::lround(w/ratio)),lh=int(std::lround(h/ratio));
+ int limit=[source.device supportsFamily:MTLGPUFamilyApple3]?16384:8192;
+ return iterations&&std::lround(lw/double(1<<iterations))>=1&&std::lround(lh/double(1<<iterations))>=1&&lw<=limit&&lh<=limit;
+}
 // colorTransformMatrix(Saturation / 100, 1.0) in CAColorMatrix order, or null at 100.
 inline const float *saturationMatrix(float out[20]){
  int value=settingSaturation;if(value==100)return nullptr;
@@ -506,7 +523,8 @@ extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur_done
 // regs: x0-x8 at [0..8], the caller's x25 at [9], the caller's sp at [10], q0 at [12], q1 at
 // [14], the caller's lr at [29]. Returns non-zero to skip the original. In a backdrop whose
 // chain starts with gaussianBlur, later colour nodes are skipped only after blur_surface
-// replaces it. Refused replacements keep QuartzCore's whole chain.
+// replaces it. A colour node directly before the Gaussian (Mission Control's materials)
+// is skipped when KWin's passes will fit. Refused replacements keep QuartzCore's chain.
 extern "C" __attribute__((used,visibility("hidden"))) int mak4_kawase_emit(uint64_t *regs) noexcept {
  using namespace serverKawase;
  backdropBlur=false;
@@ -524,14 +542,21 @@ extern "C" __attribute__((used,visibility("hidden"))) int mak4_kawase_emit(uint6
   int width=0;if(surface){id<MTLTexture> t=(__bridge id<MTLTexture>)(void *)field(surface,0x60);width=int(t.width);}
   auto c=std::find_if(callers.begin(),callers.end(),[&](const Caller &x){return x.site==site&&x.surface[0]==width;});
   if(c==callers.end()){if(callers.size()>=8)return 0;callers.push_back({});c=callers.end()-1;c->site=site;}
-  c->calls++;if(gaussian(regs[1]))c->blurs++;
+  c->calls++;if(gaussian(regs[1])){c->blurs++;if(!gaussian(head))c->colourFirst++;}
   auto context=regs[0]?reinterpret_cast<void *>(field(reinterpret_cast<void *>(regs[0]),0)):nullptr;
   if(surface){id<MTLTexture> t=(__bridge id<MTLTexture>)(void *)field(surface,0x60);c->surface[0]=int(t.width);c->surface[1]=int(t.height);memcpy(c->bounds,static_cast<char *>(surface)+0x20,16);}
   if(context){if(auto dest=field(context,0x118))memcpy(c->dest,reinterpret_cast<char *>(dest)+0x20,16);c->scale=gstateScale(context);}
   memcpy(&c->s0,&regs[12],4);c->s1=s1;
   return 0;
  }
- int action=mak4_filter_chain_emit(&filterChain,head,regs[1],gaussian(head),gaussian(regs[1]),s1);
+ // Decided once per chain, at its head: a colour node directly before the Gaussian.
+ static thread_local bool colourLed=false;
+ if(regs[1]==head){
+  auto context=regs[0]?reinterpret_cast<void *>(field(reinterpret_cast<void *>(regs[0]),0)):nullptr;
+  uint64_t next=head?field(reinterpret_cast<void *>(head),0):0;
+  colourLed=!gaussian(head)&&gaussian(next)&&fits(context,surface);
+ }
+ int action=mak4_filter_chain_emit(&filterChain,head,regs[1],gaussian(head),colourLed,gaussian(regs[1]),s1);
  if(action==MAK4_FILTER_MARK){backdropHead=head;backdropBlur=true;}
  if(action!=MAK4_FILTER_SKIP)return 0;
  ++dropped;
@@ -700,7 +725,7 @@ void report(std::ostream &out){
  {std::lock_guard<std::mutex> hold(recentLock);
   for(auto &r:recent)out<<"  backdrop blur "<<r.width<<"x"<<r.height<<": "<<r.count<<" frame(s), "<<r.ratio<<" px/pt at device "<<r.device<<", "<<(r.kwin?"KWin's passes":"left to QuartzCore")<<"\n";}
  {std::lock_guard<std::mutex> hold(callersLock);
-  for(auto &c:callers)out<<"  emit_filter from 0x"<<std::hex<<c.site<<std::dec<<": "<<c.calls<<" call(s) in blur chains, "<<c.blurs<<" blur(s); surface "<<c.surface[0]<<"x"<<c.surface[1]<<" bounds "<<c.bounds[0]<<","<<c.bounds[1]<<" "<<c.bounds[2]<<"x"<<c.bounds[3]<<", dest "<<c.dest[0]<<","<<c.dest[1]<<" "<<c.dest[2]<<"x"<<c.dest[3]<<", scale "<<c.scale<<", s0 "<<c.s0<<" s1 "<<c.s1<<"\n";}
+  for(auto &c:callers)out<<"  emit_filter from 0x"<<std::hex<<c.site<<std::dec<<": "<<c.calls<<" call(s) in blur chains, "<<c.blurs<<" blur(s), "<<c.colourFirst<<" after a colour node; surface "<<c.surface[0]<<"x"<<c.surface[1]<<" bounds "<<c.bounds[0]<<","<<c.bounds[1]<<" "<<c.bounds[2]<<"x"<<c.bounds[3]<<", dest "<<c.dest[0]<<","<<c.dest[1]<<" "<<c.dest[2]<<"x"<<c.dest[3]<<", scale "<<c.scale<<", s0 "<<c.s0<<" s1 "<<c.s1<<"\n";}
 }
 void trace(std::ostream &out){
  std::lock_guard<std::mutex> hold(callsLock);

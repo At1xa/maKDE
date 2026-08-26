@@ -56,6 +56,9 @@ The configuration is parsed once;
 WindowServer setup runs alongside the host and tray startup.
 A failed settings
 read or server command fails startup and restores the panel state.
+Control Centre and input-agent icon changes run concurrently.
+The command waits
+for both owners before recording the selected icons and reporting success.
 .Pp
 .Sy make test-panel-command
 measures three installed cycles with a monotonic

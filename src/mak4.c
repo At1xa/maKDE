@@ -56,7 +56,7 @@ static int restart_dock_finder(void);
 static int restart_requested(const char *app);
 static int request_restart(const char *app);
 static void restart_complete(const char *app);
-static int restart_applications(unsigned mask);
+static int restart_applications(unsigned mask, int wait);
 
 static pid_t
 fork_checked(void)
@@ -1743,8 +1743,9 @@ menubar_icons(const char *verb, int argc, char **argv)
 	const char *assets = pathf("%s/menubar-icons", dock_state);
 	struct vec on = {0};
 	const char *runtimes[] = {"menubar-icons-cc", "menubar-icons-input"};
+	pid_t jobs[LEN(runtimes)] = {0};
 	char *text;
-	int i, j, status = 0;
+	int i, j, parallel, status = 0;
 
 	if (strcmp(verb, "on") && strcmp(verb, "off") &&
 	    strcmp(verb, "status") && strcmp(verb, "list"))
@@ -1752,6 +1753,7 @@ menubar_icons(const char *verb, int argc, char **argv)
 	for (i = 0; i < argc; i++)
 		if (!icon_known(argv[i]))
 			die("unknown status icon '%s'", argv[i]);
+	parallel = !strcmp(cmd, "set") || !strcmp(cmd, "restore");
 
 	{
 		const char *t[] = {"build/menubar-icons.dylib",
@@ -1843,17 +1845,34 @@ menubar_icons(const char *verb, int argc, char **argv)
 			}
 			for (i = 0; i < (int)icons.n; i++)
 				vpush(&a, icons.v[i]);
+			if (parallel) {
+				fflush(NULL);
+				jobs[j] = fork_checked();
+				if (jobs[j]) {
+					vfree(&a);
+					free(app);
+					vfree(&icons);
+					continue;
+				}
+			}
 			rc = runtime_capture((int)a.n, a.v, &out, 1);
 			vfree(&a);
 			if (out)
 				fputs(out, rc ? stderr : stdout);
 			free(out);
+			if (parallel) {
+				fflush(NULL);
+				_exit(rc != 0);
+			}
 			if (rc && strcmp(cmd, "list"))
 				status = 1;
 		}
 		free(app);
 		vfree(&icons);
 	}
+	for (j = 0; j < (int)LEN(jobs); j++)
+		if (jobs[j] && wait_status(jobs[j]))
+			status = 1;
 	if (!strcmp(cmd, "set")) {
 		if (argc) {
 			for (i = 0; i < argc; i++)
@@ -2742,7 +2761,7 @@ restart_complete(const char *app)
 }
 
 static int
-restart_applications(unsigned mask)
+restart_applications(unsigned mask, int wait)
 {
 	const char *apps[] = {"Dock", "Finder"};
 	pid_t old[LEN(apps)] = {0};
@@ -2776,7 +2795,12 @@ restart_applications(unsigned mask)
 		      stderr);
 		return 1;
 	}
-	for (i = 0; i < LEN(apps); i++)
+	/*
+	 * launchd starts each again (KeepAlive), but holds back a process
+	 * that ran under a second (ThrottleInterval 1): a command ending in
+	 * a restart need not wait for that.
+	 */
+	for (i = 0; wait && i < LEN(apps); i++)
 		if ((mask & (1U << i)) && launched_pid(apps[i]))
 			return 1;
 	for (i = 0; i < LEN(apps); i++)
@@ -2797,7 +2821,7 @@ restart_dock_finder(void)
 		request_restart("Finder");
 		return 0;
 	}
-	if (restart_applications(RESTART_DOCK | RESTART_FINDER))
+	if (restart_applications(RESTART_DOCK | RESTART_FINDER, 1))
 		return 1;
 	if (getenv("MAK4_RUN") && *getenv("MAK4_RUN"))
 		return 0;
@@ -3401,7 +3425,7 @@ run_all(const char *verb, const char *only)
 	jwait(&early, NULL);
 	phase("module jobs");
 	if (dock_late) {
-		if (restart_applications(RESTART_DOCK))
+		if (restart_applications(RESTART_DOCK, 0))
 			restart_failure(
 			    "icon-theme",
 			    "Dock restart after theme application failed");
@@ -3417,7 +3441,7 @@ run_all(const char *verb, const char *only)
 		    (restart_requested("Finder") ? RESTART_FINDER : 0);
 
 		unsetenv("MAK4_RESTART_DIR");
-		if (mask && restart_applications(mask))
+		if (mask && restart_applications(mask, 0))
 			restart_failure(mask & RESTART_DOCK
 			                    ? "icon-theme"
 					    : "finder/preferences",
