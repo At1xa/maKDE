@@ -122,6 +122,27 @@ static bool eligible(NSRunningApplication *app) {
 #endif
     return !app.terminated && app.processIdentifier != getpid() && policy;
 }
+// The process's start time, which with the pid names one process; "" once it exited.
+static std::string birthOf(pid_t pid) {
+    proc_bsdinfo identity{};
+    if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&identity,sizeof identity) != sizeof identity) return "";
+    return std::to_string(identity.pbi_start_tvsec)+"."+std::to_string(identity.pbi_start_tvusec);
+}
+// Whether this process already took the runtime (its record names its birth).
+static bool loaded(pid_t pid) {
+    std::ifstream input(stateDirectory+"/"+std::to_string(pid)+".loaded");
+    std::string recorded;
+    return std::getline(input,recorded) && !recorded.empty() && recorded==birthOf(pid);
+}
+// Whether the owner quit: a terminated app closes its ports before it exits,
+// so a failed command waits up to a second for the exit.
+static bool ownerExited(pid_t pid) {
+    for (int i = 0; i < 100; i++) {
+        if (kill(pid, 0) < 0 && errno == ESRCH) return true;
+        usleep(10000);
+    }
+    return false;
+}
 static bool apply(pid_t pid, const char *name, const std::string &command) {
     try {
         proc_bsdinfo identity{};
@@ -181,6 +202,11 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
         if (command == "restore" && std::string(error.what()).rfind("runtime unavailable:", 0) == 0) {
             printf("%s [%d]: PASS: already using native menu titles.\n", name, pid); return true;
         }
+        // An owner that quit meanwhile, such as a relaunched Finder, needs nothing;
+        // the watcher loads its successor.
+        if (ownerExited(pid)) {
+            printf("%s [%d]: PASS: exited before the runtime command.\n", name, pid); return true;
+        }
         fprintf(stderr,"%s [%d]: %s\n",name,pid,error.what()); return false;
     }
 }
@@ -195,7 +221,8 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
         if (!eligible(app)) continue;
         pid_t pid=app.processIdentifier; current[pid]=true;
-        if (!seen.count(pid) && !(first && getenv("MAK4_MENU_INITIALIZED"))) {
+        // After `on`, the first pass loads only owners that started since or that it missed.
+        if (!seen.count(pid) && !(first && getenv("MAK4_MENU_INITIALIZED") && loaded(pid))) {
             NSString *name=app.localizedName ?: @"App";
             dispatch_async(workQueue,^{ @autoreleasepool { apply(pid,name.UTF8String,"set"); } });
         }

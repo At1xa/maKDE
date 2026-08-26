@@ -129,11 +129,12 @@ function M.pid(app)
 end
 
 -- The pid of an app mak4 has just relaunched, waiting up to 10 s for it to appear.
+-- launchd starts it within tens of milliseconds; the process table is cheap to read.
 function M.launched(app)
-	for _ = 1, 50 do
+	for _ = 1, 1000 do
 		local pid = proc.find(app)
 		if pid then return pid end
-		proc.sleep(0.2)
+		proc.sleep(0.01)
 	end
 	warn(app, ' is not running.')
 	return nil

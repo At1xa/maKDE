@@ -2,7 +2,9 @@
 #import <AppKit/AppKit.h>
 #include <CommonCrypto/CommonDigest.h>
 #include "../inject/api.hpp"
+#include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -39,6 +41,17 @@ static std::string portCall(pid_t pid, const std::string &command) {
     std::string result((const char *)bytes + 1, CFDataGetLength(reply) - 1);
     CFRelease(reply); return result;
 }
+#ifndef MAK4_OWNER_EXITED
+// Whether the owner quit: a terminated app closes its ports before it exits,
+// so a failed command waits up to a second for the exit.
+static bool ownerExited(pid_t pid) {
+    for (int i = 0; i < 100; i++) {
+        if (kill(pid, 0) < 0 && errno == ESRCH) return true;
+        usleep(10000);
+    }
+    return false;
+}
+#endif
 static bool apply(pid_t pid, const std::string &name, const std::string &command, std::string *report = nullptr) {
     if (pid == getpid()) return true;
     auto begin = std::chrono::steady_clock::now();
@@ -65,6 +78,12 @@ static bool apply(pid_t pid, const std::string &name, const std::string &command
     } catch (const std::exception &e) {
         if (command == "restore" && std::string(e.what()).rfind("runtime unavailable:", 0) == 0) {
             auto line = name + " [" + std::to_string(pid) + "]: PASS: already using macOS buttons.\n";
+            if (report) *report += line; else fputs(line.c_str(), stdout); return true;
+        }
+        // An app that quit meanwhile, such as a relaunched Finder, needs nothing;
+        // the watcher loads its successor.
+        if (ownerExited(pid)) {
+            auto line = name + " [" + std::to_string(pid) + "]: PASS: exited before the runtime command.\n";
             if (report) *report += line; else fputs(line.c_str(), stdout); return true;
         }
         auto line = name + " [" + std::to_string(pid) + "]: " + e.what() + "\n";

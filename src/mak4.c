@@ -403,6 +403,17 @@ now_ms(void)
 	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
+static uint64_t phase_start;
+
+/* MAK4_TIMING=1: milliseconds since mak4 on/off started, at each phase. */
+static void
+phase(const char *name)
+{
+	if (getenv("MAK4_TIMING") && *getenv("MAK4_TIMING"))
+		fprintf(stderr, "%6llu ms %s\n",
+		    (unsigned long long)(now_ms() - phase_start), name);
+}
+
 static void
 redirect(int target, int spec)
 {
@@ -1235,7 +1246,7 @@ static int
 panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 {
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
-	uint64_t ws_start, menu_start;
+	uint64_t ws_start, menu_start, host_start;
 	pid_t old_menus, old_host, watcher_spawn, host_spawn;
 	pid_t height_job, tray_job;
 	char *reserve, *displays, *blur;
@@ -1376,6 +1387,22 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		part_time("system-tray", tray_start);
 		_exit(f);
 	}
+	/*
+	 * The host does not wait for the Global Menu: starting, it asks every
+	 * owner to publish (org.mak4.panel.menu-request).
+	 */
+	host_start = now_ms();
+	{
+		struct vec a = {0};
+
+		vpush(&a, "env");
+		vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
+		vpush_owned(&a, pathf("%s/build/panel-items", root));
+		vpush(&a, "panel");
+		vpush(&a, root);
+		host_spawn = panel_spawn_start("host", (int)a.n, a.v);
+		vfree(&a);
+	}
 	menu_start = now_ms();
 	{
 		struct vec a = {0};
@@ -1388,6 +1415,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		vfree(&a);
 	}
 	if (rc) {
+		wait_status(host_spawn);
 		wait_status(height_job);
 		wait_status(tray_job);
 		{
@@ -1406,17 +1434,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 			vpush(&a, menus->v[i]);
 		vpush(&a, "watch");
 		watcher_spawn = panel_spawn_start("menus", (int)a.n, a.v);
-		vfree(&a);
-	}
-	{
-		struct vec a = {0};
-
-		vpush(&a, "env");
-		vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
-		vpush_owned(&a, pathf("%s/build/panel-items", root));
-		vpush(&a, "panel");
-		vpush(&a, root);
-		host_spawn = panel_spawn_start("host", (int)a.n, a.v);
 		vfree(&a);
 	}
 	if (wait_status(watcher_spawn)) {
@@ -1441,7 +1458,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		}
 		die("panel host failed");
 	}
-	part_time("window", menu_start);
+	part_time("window", host_start);
 	wait_status(height_job);
 	if (wait_status(tray_job)) {
 		char *off[] = {(char *)"off"};
@@ -2225,13 +2242,13 @@ finder_relaunch(void)
 			free(was);
 			return 1;
 		}
-		for (i = 0; i < 100; i++) {
+		for (i = 0; i < 1000; i++) {
 			if (!old || kill(old, 0))
 				break;
-			usleep(50000);
+			usleep(5000);
 		}
 		free(pids);
-		if (i == 100 || launched_pid("Finder")) {
+		if (i == 1000 || launched_pid("Finder")) {
 			rc = 1;
 			goto done;
 		}
@@ -2416,7 +2433,7 @@ buttons_service(const char *verb)
 			free(domain);
 			/* Commands race the watcher's first pass until it
 			 * listens. */
-			for (i = 0; i < 100; i++) {
+			for (i = 0; i < 500; i++) {
 				char *ping[4];
 				int rc;
 
@@ -2430,9 +2447,9 @@ buttons_service(const char *verb)
 				free(ping[1]);
 				if (rc == 0)
 					break;
-				usleep(50000);
+				usleep(10000);
 			}
-			if (i == 100)
+			if (i == 500)
 				die("window button launch watcher did not "
 				    "become ready");
 			fputs("Window buttons will also apply to future GUI "
@@ -2793,14 +2810,14 @@ restart_applications(unsigned mask)
 		if (old[i] > 0 && kill(old[i], SIGTERM) < 0 && errno != ESRCH)
 			return 1;
 	}
-	for (n = 0; n < 100; n++) {
+	for (n = 0; n < 1000; n++) {
 		alive = 0;
 		for (i = 0; i < LEN(old); i++)
 			if (old[i] > 0 && kill(old[i], 0) == 0)
 				alive = 1;
 		if (!alive)
 			break;
-		usleep(50000);
+		usleep(5000);
 	}
 	if (alive) {
 		fputs("ERROR: Dock or Finder did not exit before runtime "
@@ -3232,7 +3249,8 @@ report_rows(const char *only, int *failed)
 static int
 run_all(const char *verb, const char *only)
 {
-	struct jobs jobs = {0};
+	struct jobs jobs = {0}, early = {0};
+	int panel_early = 0, buttons_early = 0, icons_early = 0, dock_late = 0;
 	uint64_t run_start;
 	int any = 0, failed = 0, rc = 0;
 	size_t i;
@@ -3247,7 +3265,7 @@ run_all(const char *verb, const char *only)
 		printf("Checking mak4%s%s...\n", only && *only ? " " : "",
 		       only && *only ? only : "");
 	fflush(stdout);
-	run_start = now_ms();
+	run_start = phase_start = now_ms();
 	marks_ready();
 	for (i = 0; i < LEN(modules); i++)
 		if (included(modules[i], only) && is_on(modules[i]))
@@ -3260,6 +3278,7 @@ run_all(const char *verb, const char *only)
 		}
 		end();
 	}
+	phase("administrator rights");
 	{
 		const char *tmp = getenv("TMPDIR");
 
@@ -3272,8 +3291,19 @@ run_all(const char *verb, const char *only)
 		return 1;
 	}
 	have_measure = file_executable(pathf("%s/build/mak4-stat", root));
-	if (!strcmp(verb, "off") && included("panel", only))
+	/*
+	 * Off: the icon cache restore needs neither the panel nor the other
+	 * modules; it runs alongside them, its restarts deferred to the end.
+	 */
+	if (!strcmp(verb, "off") && (!only || !*only)) {
+		setenv("MAK4_RESTART_DIR", run_tmp, 1);
+		jpush(&early, job_start("icon-theme", "off"));
+		icons_early = 1;
+	}
+	if (!strcmp(verb, "off") && included("panel", only)) {
 		job_sync("panel", "off");
+		phase("panel off");
+	}
 	if ((!only || !*only) &&
 	    !(getenv("MAK4_BUILT") && *getenv("MAK4_BUILT")) &&
 	    (!strcmp(verb, "on") || any)) {
@@ -3304,28 +3334,44 @@ run_all(const char *verb, const char *only)
 		setenv("MAK4_BUILT", "1", 1);
 		tidy_state();
 	}
+	phase("build and tidy");
 	if ((!only || !*only) && strcmp(verb, "status"))
 		setenv("MAK4_RESTART_DIR", run_tmp, 1);
 	if (!strcmp(verb, "on") && (!only || !*only)) {
 		char *finder_load = pathf("%s/finder-load", run_tmp);
-		pid_t dock_job = 0;
 		int force_finder;
 
-		job_sync("icon-theme", "on");
-		job_sync("finder/preferences", "on");
+		/*
+		 * The panel and window buttons do not depend on the icon cache
+		 * or on Finder: they start now. The Dock session re-retires the
+		 * Dock and the watchers load into the relaunched Finder.
+		 */
+		jpush(&early, job_start("panel", "on"));
+		jpush(&early, job_start("window-buttons", "on"));
+		panel_early = buttons_early = 1;
+		/*
+		 * Finder preferences and the unused modules' off only record
+		 * their Dock and Finder restarts here: they run beside the
+		 * icon theme.
+		 */
+		jpush(&jobs, job_start("finder/preferences", "on"));
 		for (i = 0; i < LEN(modules); i++) {
 			if (wanted(modules[i]))
 				continue;
 			jpush(&jobs, job_start(modules[i], "off"));
 		}
+		job_sync("icon-theme", "on");
+		phase("icon theme on");
 		jwait(&jobs, NULL);
+		phase("Finder preferences and unused modules off");
 		unsetenv("MAK4_RESTART_DIR");
 		force_finder = restart_requested("Finder");
-		if (restart_requested("Dock")) {
-			dock_job = fork_checked();
-			if (!dock_job)
-				_exit(restart_applications(RESTART_DOCK));
-		}
+		/*
+		 * The Dock restarts last, once the panel is up: restarting it
+		 * while the panel starts made the panel wait for the new Dock.
+		 * The panel's Dock session retires the new one.
+		 */
+		dock_late = restart_requested("Dock");
 		begin("Loading Finder runtime");
 		{
 			struct vec a = {0};
@@ -3357,10 +3403,7 @@ run_all(const char *verb, const char *only)
 				free(error);
 			}
 		}
-		if (dock_job && wait_status(dock_job))
-			restart_failure(
-			    "icon-theme",
-			    "Dock restart after theme application failed");
+		phase("Finder runtime loaded");
 		end();
 		print_relaunches(finder_load);
 		free(finder_load);
@@ -3373,8 +3416,10 @@ run_all(const char *verb, const char *only)
 		if (!strcmp(verb, "on") && (!only || !*only) && !wanted(name))
 			continue;
 		if (!strcmp(name, "panel")) {
-			if (!strcmp(verb, "off"))
+			if (!strcmp(verb, "off") || panel_early)
 				continue;
+		} else if (!strcmp(name, "window-buttons") && buttons_early) {
+			continue;
 		} else if (!strcmp(name, "icon-theme")) {
 			if (strcmp(verb, "status"))
 				continue;
@@ -3402,8 +3447,19 @@ run_all(const char *verb, const char *only)
 		jpush(&jobs, job_start(name, verb));
 	}
 	jwait(&jobs, NULL);
-	if (!strcmp(verb, "off") && included("icon-theme", only))
+	jwait(&early, NULL);
+	phase("module jobs");
+	if (dock_late) {
+		if (restart_applications(RESTART_DOCK))
+			restart_failure(
+			    "icon-theme",
+			    "Dock restart after theme application failed");
+		phase("Dock restarted");
+	}
+	if (!strcmp(verb, "off") && included("icon-theme", only) && !icons_early) {
 		job_sync("icon-theme", "off");
+		phase("icon theme off");
+	}
 	if ((!only || !*only) && !strcmp(verb, "off")) {
 		unsigned mask =
 		    (restart_requested("Dock") ? RESTART_DOCK : 0) |
@@ -3415,6 +3471,7 @@ run_all(const char *verb, const char *only)
 			                    ? "icon-theme"
 					    : "finder/preferences",
 			                "restart after restoration failed");
+		phase("Dock and Finder restarted");
 	}
 
 	/* Rows in boot-log order. */

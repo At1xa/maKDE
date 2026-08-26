@@ -3,6 +3,12 @@
 // for the complete panel. Source processes receive screen anchors on demand.
 #import "preview.hpp"
 #include "ready.h"
+// MAK4_TIMING=1: milliseconds since the host's main at each start-up milestone.
+static double hostStarted;
+static void milestone(const char *name){
+ if(!getenv("MAK4_TIMING") || !*getenv("MAK4_TIMING"))return;
+ fprintf(stderr,"panel host %6.1f ms %s\n",(NSProcessInfo.processInfo.systemUptime-hostStarted)*1000,name);
+}
 #include "status-record.h"
 #include "status-launch.h"
 #include "tray-layout.h"
@@ -1155,7 +1161,7 @@ static bool disposableOwner(pid_t pid){
   [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
    MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;
    owner->_dockReady=success;owner->_overview.refresh();
-   if(success){[owner publishFadeWindows];mak4_panel_ready();}
+   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready();}
    else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
   });
 }
@@ -1357,6 +1363,7 @@ int panelHostStatus(int message,NSString *argument){
  fwrite(CFDataGetBytePtr(reply),1,CFDataGetLength(reply),stdout);CFRelease(reply);return 0;
 }
 int runIntegratedPanel(NSString *root,double duration,int thickness){
+ hostStarted=NSProcessInfo.processInfo.systemUptime;
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited]; // never takes launch activation; panels still get first mouse
  NSDictionary *configuration=panelConfiguration(root);
  if(thickness){NSMutableDictionary *override=[configuration mutableCopy];override[@"thickness"]=@(thickness);configuration=override;}
@@ -1367,10 +1374,10 @@ int runIntegratedPanel(NSString *root,double duration,int thickness){
  CFMessagePortContext context{0,(__bridge void *)host,nullptr,nullptr,nullptr};
  CFMessagePortRef port=CFMessagePortCreateLocal(nullptr,hostPortName,hostStatusReply,&context,nullptr);
  need(port,"Another panel host already owns the session endpoint");
- host.ownsSessionEndpoint=YES;
+ host.ownsSessionEndpoint=YES;milestone("configured");
  CFRunLoopSourceRef source=CFMessagePortCreateRunLoopSource(nullptr,port,0);
  CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);
- [host start];
+ [host start];milestone("started");
  fprintf(stderr,"Oxygen integrated panel, build %s %s, %d pt body, %s desktop / attached fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",__DATE__,__TIME__,config.thickness,config.floating?"floating":"attached");
  runUntilStopped(duration);
  [host stop];CFMessagePortInvalidate(port);CFRunLoopRemoveSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);CFRelease(source);CFRelease(port);menuPanel::clear();return 0;

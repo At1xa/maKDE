@@ -23,7 +23,11 @@
 #include <sstream>
 #include <thread>
 #include <stdexcept>
+#include <spawn.h>
+#include <sys/clonefile.h>
+#include <sys/wait.h>
 #include <sys/stat.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 #include <vector>
 #include <zlib.h>
@@ -112,8 +116,50 @@ inline Bytes read(const fs::path &p) {
   need(bool(f), "Read failed: " + p.string());
   return b;
 }
+// A replacement bitmap carries this attribute, its SHA-256; the cache entries cloned
+// from it inherit it with the replacement's size and modification time.
+inline const char *const themeTag = "org.mak4.icon-theme";
+inline std::string hash(const Bytes &b);
+extern "C" char **environ;
+// Stores P with APFS transparent compression (ditto keeps its attributes and times):
+// readers, IconServices included, see the plain bytes, and clones stay compressed.
+inline void compress(const fs::path &p) {
+  auto tmp = p.string() + ".compressed";
+  const char *argv[] = {"/usr/bin/ditto", "--hfsCompression", p.c_str(), tmp.c_str(), nullptr};
+  pid_t pid;
+  int status = 0;
+  if (posix_spawn(&pid, argv[0], nullptr, nullptr, (char *const *)argv, environ) != 0)
+    throw std::runtime_error("Cannot run ditto for " + p.string());
+  while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+  if (!WIFEXITED(status) || WEXITSTATUS(status) || rename(tmp.c_str(), p.c_str())) {
+    unlink(tmp.c_str());
+    throw std::runtime_error("Cannot compress " + p.string());
+  }
+}
 inline void write(const fs::path &p, const Bytes &b) {
-  if (p.parent_path().filename() == "original" || p.parent_path().filename() == "replacement") {
+  if (p.parent_path().filename() == "replacement") {
+    // Uncompressed, so applying clones it into the cache instead of copying.
+    std::string tmp = p.string() + ".XXXXXX";
+    std::vector<char> name(tmp.begin(), tmp.end()); name.push_back(0);
+    int fd = mkstemp(name.data()); need(fd >= 0, "Cannot create backup: " + p.string());
+    size_t pos = 0;
+    while (pos < b.size()) {
+      auto n = ::write(fd, b.data() + pos, b.size() - pos);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) { close(fd); unlink(name.data()); throw std::runtime_error("Cannot write backup: " + p.string()); }
+      pos += n;
+    }
+    auto sum = hash(b);
+    bool ok = fchmod(fd, 0644) == 0 && fsetxattr(fd, themeTag, sum.data(), sum.size(), 0, 0) == 0;
+    ok = close(fd) == 0 && ok;
+    if (!ok || rename(name.data(), p.c_str())) {
+      unlink(name.data()); throw std::runtime_error("Cannot finish backup: " + p.string());
+    }
+    unlink((p.string() + ".gz").c_str());
+    compress(p);
+    return;
+  }
+  if (p.parent_path().filename() == "original") {
     std::string tmp = p.string() + ".XXXXXX";
     std::vector<char> name(tmp.begin(), tmp.end()); name.push_back(0);
     int fd = mkstemp(name.data()); need(fd >= 0, "Cannot create backup: " + p.string());
@@ -356,23 +402,32 @@ inline void saveBackup(const fs::path &output, const std::map<std::string, std::
   }
   manifest.close();
   need(bool(manifest), "Cannot finish manifest");
+  std::ofstream(output / ".compressed").close();
 }
-struct Change {
-  int fd;
-  std::string name;
-  Bytes old, next;
-};
-inline void overwrite(int fd, const Bytes &b) {
-  size_t pos = 0;
-  while (pos < b.size()) {
-    auto n = pwrite(fd, b.data() + pos, b.size() - pos, pos);
-    if (n < 0 && errno == EINTR)
-      continue;
-    need(n > 0, "Cache write failed: " + std::string(strerror(errno)));
-    pos += n;
-  }
-  // No fsync: IconServices reads these through the page cache and re-renders any bitmap
-  // it finds damaged; one fsync per bitmap made a theme take seconds.
+// The tag a file carries, or "".
+inline std::string tag(const fs::path &p) {
+  char value[65];
+  auto n = getxattr(p.c_str(), themeTag, value, sizeof(value) - 1, 0, XATTR_NOFOLLOW);
+  if (n != 64)
+    return "";
+  value[n] = 0;
+  return value;
+}
+// Whether the cache entry STATED is a clone of this record's replacement: same tag,
+// size and modification time. A file IconServices rewrote has other times.
+inline bool ourClone(const fs::path &dir, const Record &r, const fs::path &entry, const struct stat &st) {
+  struct stat source{};
+  return tag(entry) == r.after && stat((dir / "replacement" / r.name).c_str(), &source) == 0 &&
+         source.st_size == st.st_size && source.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec &&
+         source.st_mtimespec.tv_nsec == st.st_mtimespec.tv_nsec;
+}
+// Whether the live entry holds this record's replacement.
+inline bool applied(const fs::path &dir, const Record &r) {
+  auto p = store / r.name;
+  struct stat st{};
+  if (lstat(p.c_str(), &st) || !S_ISREG(st.st_mode))
+    return false;
+  return ourClone(dir, r, p, st) || hash(read(p)) == r.after;
 }
 // Backups can share a bitmap with identical bytes, and apply and restore handle the
 // backups in parallel: the first to claim a name creates or deletes it, the others
@@ -383,112 +438,102 @@ inline bool claim(const std::string &name) {
   std::lock_guard<std::mutex> guard(lock);
   return claimed.insert(name).second;
 }
-// Creates a bitmap IconServices has not rendered again since restore deleted it, owned
-// and readable like the store's own (_iconservices, mode 0644).
-inline int createEntry(int dir, const std::string &name) {
-  struct stat owner{};
-  need(fstat(dir, &owner) == 0, "Cannot inspect the icon cache store");
-  int fd = openat(dir, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
-  if (fd < 0)
-    return -1;
-  if (fchown(fd, owner.st_uid, owner.st_gid) || fchmod(fd, 0644)) {
+// Puts the replacement at the cache entry: an APFS clone sharing its blocks, or a copy
+// when cloning is impossible, owned and readable like the store's own entries.
+inline void cloneEntry(int storefd, const struct stat &owner, const fs::path &dir, const Record &r) {
+  auto source = dir / "replacement" / r.name;
+  if (clonefileat(AT_FDCWD, source.c_str(), storefd, r.name.c_str(), CLONE_NOFOLLOW) != 0) {
+    auto next = read(source);
+    need(hash(next) == r.after, "Backup checksum mismatch: " + r.name);
+    header(next);
+    int fd = openat(storefd, r.name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    need(fd >= 0, "Cannot create cache: " + r.name + ": " + strerror(errno));
+    size_t pos = 0;
+    while (pos < next.size()) {
+      auto n = pwrite(fd, next.data() + pos, next.size() - pos, pos);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) { close(fd); unlinkat(storefd, r.name.c_str(), 0); throw std::runtime_error("Cache write failed: " + r.name); }
+      pos += n;
+    }
     close(fd);
-    unlinkat(dir, name.c_str(), 0);
-    throw std::runtime_error("Cannot give the new cache entry the store's owner: " + name);
   }
-  return fd;
+  if (fchownat(storefd, r.name.c_str(), owner.st_uid, owner.st_gid, AT_SYMLINK_NOFOLLOW) ||
+      fchmodat(storefd, r.name.c_str(), 0644, AT_SYMLINK_NOFOLLOW)) {
+    unlinkat(storefd, r.name.c_str(), 0);
+    throw std::runtime_error("Cannot give the cache entry the store's owner: " + r.name);
+  }
 }
-// Privileged. Apply writes a backup's replacement bitmaps whole, over Apple's or into
-// entries IconServices has not rendered again yet. Restore deletes the bitmaps that
-// still hold the replacement; IconServices renders Apple's again on demand, byte for
-// byte. A bitmap holding anything else is not ours and is left alone.
+// Privileged. Apply clones a backup's replacement bitmaps into the cache, over Apple's
+// or into entries IconServices has not rendered again yet. Restore deletes the entries
+// that hold the replacement; IconServices renders Apple's again on demand, byte for
+// byte. An entry holding anything else is not ours: apply refuses it, restore leaves it.
 inline size_t change(const fs::path &dir, bool restore) {
   need(geteuid() == 0, "Administrator access required to write the shared icon cache.");
   auto rs = records(dir);
   int storefd = open(store.c_str(), O_DIRECTORY | O_CLOEXEC);
   need(storefd >= 0, "Cannot open the icon cache store");
-  std::vector<Change> changes;
-  size_t removed = 0;
+  struct stat owner{};
+  std::vector<std::string> created;
+  size_t count = 0;
   try {
+    need(fstat(storefd, &owner) == 0, "Cannot inspect the icon cache store");
     for (auto &r : rs) {
       if (!owned(r) || !claim(r.name))
         continue;
-      int fd = openat(storefd, r.name.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
-      if (fd < 0 && errno == ENOENT) {
-        if (restore)
-          continue;
-        auto next = read(dir / "replacement" / r.name);
-        need(hash(next) == r.after, "Backup checksum mismatch: " + r.name);
-        header(next);
-        fd = createEntry(storefd, r.name);
-        need(fd >= 0, "Cannot create cache: " + r.name + ": " + strerror(errno));
-        changes.push_back({fd, r.name, {}, std::move(next)});
-        continue;
-      }
-      need(fd >= 0, "Cannot open cache: " + r.name + ": " + strerror(errno));
+      auto entry = store / r.name;
       struct stat st{};
-      if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1) {
-        close(fd);
-        throw std::runtime_error("Cache layout changed: " + r.name);
-      }
-      Bytes old(st.st_size);
-      auto n = pread(fd, old.data(), old.size(), 0);
-      if (n != (ssize_t)old.size()) {
-        close(fd);
-        throw std::runtime_error("Cannot read current cache");
-      }
-      auto h = hash(old);
+      bool present = fstatat(storefd, r.name.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
+      need(present || errno == ENOENT, "Cannot inspect cache: " + r.name + ": " + strerror(errno));
+      need(!present || (S_ISREG(st.st_mode) && st.st_nlink == 1), "Cache layout changed: " + r.name);
+      bool ours = present && (ourClone(dir, r, entry, st) || hash(read(entry)) == r.after);
       if (restore) {
-        close(fd);
-        if (h != r.after)
+        if (!ours)
           continue;
         need(unlinkat(storefd, r.name.c_str(), 0) == 0 || errno == ENOENT,
              "Cannot delete cache: " + r.name + ": " + strerror(errno));
-        removed++;
+        count++;
         continue;
       }
-      if (h != r.before && h != r.after) {
-        close(fd);
-        throw std::runtime_error("Cache changed since backup; refusing to overwrite " + r.name);
+      if (ours && ourClone(dir, r, entry, st))
+        continue;
+      if (present) {
+        need(ours || hash(read(entry)) == r.before,
+             "Cache changed since backup; refusing to overwrite " + r.name);
+        need(unlinkat(storefd, r.name.c_str(), 0) == 0, "Cannot replace cache: " + r.name);
       }
-      auto next = read(dir / "replacement" / r.name);
-      need(hash(next) == r.after, "Backup checksum mismatch: " + r.name);
-      header(next);
-      if ((size_t)st.st_size != next.size()) {
-        close(fd);
-        throw std::runtime_error("Cache layout changed: " + r.name);
-      }
-      changes.push_back({fd, r.name, std::move(old), std::move(next)});
-    }
-    size_t started = 0;
-    try {
-      for (auto &c : changes) {
-        started++;
-        overwrite(c.fd, c.next);
-      }
-    } catch (...) {
-      for (size_t i = 0; i < started; i++) {
-        try {
-          if (changes[i].old.empty())
-            unlinkat(storefd, changes[i].name.c_str(), 0);
-          else
-            overwrite(changes[i].fd, changes[i].old);
-        } catch (...) {
-          std::cerr << "Rollback failed for " << changes[i].name << "; use restore.\n";
-        }
-      }
-      throw;
+      cloneEntry(storefd, owner, dir, r);
+      created.push_back(r.name);
+      count++;
     }
   } catch (...) {
-    for (auto &c : changes)
-      close(c.fd);
+    for (auto &name : created)
+      unlinkat(storefd, name.c_str(), 0);
     close(storefd);
     throw;
   }
-  for (auto &c : changes)
-    close(c.fd);
   close(storefd);
-  return restore ? removed : changes.size();
+  return count;
+}
+// Rewrites the gzip or untagged replacements of earlier versions as tagged files with
+// transparent compression, so applying clones them; once per backup (.compressed).
+// Runs as the backup's owner.
+inline size_t expand(const fs::path &dir) {
+  size_t done = 0;
+  bool stamped = fs::exists(dir / ".compressed");
+  for (auto &r : records(dir)) {
+    auto plain = dir / "replacement" / r.name;
+    if (fs::exists(plain) && tag(plain) == r.after) {
+      if (!stamped)
+        compress(plain);
+      continue;
+    }
+    auto bytes = read(plain);
+    need(hash(bytes) == r.after, "Backup checksum mismatch: " + r.name);
+    write(plain, bytes);
+    done++;
+  }
+  std::ofstream(dir / ".compressed").close();
+  return done;
 }
 // Runs body(i) for every i < n, one per core at a time: backups hold hundreds of MB of
 // compressed bitmaps to inflate and hash. Every i runs; the first failure in order is
@@ -528,7 +573,7 @@ inline size_t verify(const fs::path &dir, bool restored) {
       continue;
     }
     need(fs::exists(p), "Cache entry was evicted: " + r.name);
-    need(hash(read(p)) == (restored ? r.before : r.after), "Cache verification failed: " + r.name);
+    need(restored ? hash(read(p)) == r.before : applied(dir, r), "Cache verification failed: " + r.name);
     good++;
   }
   return good;
@@ -545,8 +590,7 @@ inline const char *applyState(const fs::path &dir) {
       if (!owned(r))
         continue;
       total++;
-      auto p = store / r.name;
-      if (fs::exists(p) && hash(read(p)) == r.after)
+      if (applied(dir, r))
         ours++;
     }
     return ours == total ? "applied" : ours ? "partial" : "none";

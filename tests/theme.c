@@ -109,6 +109,8 @@ fixture(int argc, char **argv)
 		free(path);
 		return 0;
 	}
+	if (!strcmp(argv[1], "expand"))
+		return 0;
 	if (!strcmp(argv[1], "apply")) {
 		path = pathf("%s/retry", getenv("MAK4_THEME_ROOT"));
 		if (file_exists(path)) {
@@ -239,6 +241,7 @@ main(int argc, char **argv)
 	text = read_text(trace);
 	CHECK(text && strstr(text, "\tupdate-cached\t"));
 	CHECK(!strstr(text, "\tverify\t")); /* apply checks before writing */
+	CHECK(strstr(text, "\texpand\t")); /* plain replacements to clone */
 	free(text);
 	CHECK(theme_run(root, "verify", 0, NULL) == 0);
 	CHECK(theme_run(root, "list", 1, (char *[]){"type:test"}) == 0);

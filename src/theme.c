@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "util.h"
@@ -300,6 +301,22 @@ theme_foreign(struct theme *theme, const char *target)
 	return NULL;
 }
 
+/* MAK4_TIMING=1: milliseconds since the theme command began, per step. */
+static void
+theme_step(const char *name)
+{
+	static struct timespec start;
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	if (!start.tv_sec)
+		start = now;
+	if (getenv("MAK4_TIMING") && *getenv("MAK4_TIMING"))
+		fprintf(stderr, "icon theme %6.1f ms %s\n",
+		    (now.tv_sec - start.tv_sec) * 1e3 +
+		    (now.tv_nsec - start.tv_nsec) / 1e6, name);
+}
+
 static int
 theme_newer(const char *path, const struct timespec *time)
 {
@@ -558,6 +575,15 @@ theme_write(struct theme *theme, struct vec *dirs)
 	}
 	if (elevate_once())
 		return 1;
+	/* As the user: replacements become tagged plain files apply clones. */
+	vpush(&args, theme->core);
+	vpush(&args, "expand");
+	for (i = 0; i < dirs->n; i++)
+		vpush(&args, dirs->v[i]);
+	rc = run_null(vargv(&args));
+	vfree(&args);
+	if (rc)
+		return rc;
 	vpush(&args, theme->core);
 	vpush(&args, "apply");
 	for (i = 0; i < dirs->n; i++)
@@ -593,9 +619,11 @@ theme_apply(struct theme *theme)
 	if (geteuid() == 0)
 		die("run icon-theme as your login user; only cache writes are "
 		    "elevated");
+	theme_step("start");
 	mkdir_p(theme->state);
 	/* Every backup's state, once: resolve reuses them. */
 	theme_load_backups(theme, 1);
+	theme_step("states");
 	if (cpus < 1)
 		cpus = 1;
 	for (i = 0; i < theme->nentries; i++) {
@@ -708,9 +736,12 @@ theme_apply(struct theme *theme)
 		vpush(&pending, entry->dir);
 		prepared++;
 	}
+	theme_step("prepared");
 	if (pending.n)
 		theme_resolve(theme, &pending);
+	theme_step("resolved");
 	rc = theme_write(theme, &pending);
+	theme_step("written");
 	printf("Themed %zu targets; %zu kept or not installed; %d failed.\n",
 	       prepared, skipped, failed);
 	vfree(&pending);

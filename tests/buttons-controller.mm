@@ -1,4 +1,9 @@
+#include <sys/types.h>
 #define main buttonsControllerMain
+// Fixture pids are not processes: only the one named here has exited.
+#define MAK4_OWNER_EXITED
+static pid_t exitedFixture;
+static bool ownerExited(pid_t pid) { return pid == exitedFixture; }
 #include "../src/buttons/controller.mm"
 #undef main
 #include "check.hpp"
@@ -46,6 +51,9 @@ int main(){@autoreleasepool{
         lifecycle&=applyAll(apps,command,&report)==1 && calls==4 && arguments==4;
     }
     check::that(lifecycle,"On and off preserve per-owner results and command arguments");
+    report.clear();exitedFixture=500003;
+    check::that(applyAll(apps,"set",&report)==0 && report.find("Fixture500003 [500003]: PASS: exited")!=std::string::npos,"An owner that quit during its command is not a failure");
+    exitedFixture=0;
     report.clear();calls=0;
     check::that(applyAll({},"verify",&report)==0 && report.empty() && calls==0,"An empty application group performs no runtime calls");
     return check::finish("Window-button controller");

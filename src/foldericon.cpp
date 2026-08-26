@@ -15,7 +15,11 @@ int main(int argc, char **argv) {
     else if (command == "update-cached" && argc >= 3) // new|same<TAB>DIR per backup
       for (int i = 2; i < argc; i++)
         std::cout << (updateFit(fs::absolute(argv[i]), false) ? "new" : "same") << '\t' << argv[i] << '\n';
-    else if ((command == "apply" || command == "restore") && argc >= 3) {
+    else if (command == "expand" && argc >= 3) {
+      // As the backup's owner: tagged plain replacements, so apply clones them.
+      std::vector<size_t> counts(argc - 2);
+      eachParallel(argc - 2, [&](int i) { counts[i] = expand(fs::absolute(argv[i + 2])); });
+    } else if ((command == "apply" || command == "restore") && argc >= 3) {
       std::vector<size_t> counts(argc - 2);
       eachParallel(argc - 2, [&](int i) { counts[i] = change(fs::absolute(argv[i + 2]), command == "restore"); });
       for (auto n : counts)
@@ -42,7 +46,7 @@ int main(int argc, char **argv) {
     else
       throw std::runtime_error(
           "Usage: foldericon-core prepare IMAGE|DIR BACKUP_DIR [match|canvas] [TARGET] | update "
-          "BACKUP_DIR | update-cached BACKUP_DIR... | forget BACKUP_DIR NAME... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... | "
+          "BACKUP_DIR | update-cached BACKUP_DIR... | forget BACKUP_DIR NAME... | expand BACKUP_DIR... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... | "
           "verify-restored BACKUP_DIR... | status BACKUP_DIR... | verify-size BACKUP_DIR | check-size BACKUP_DIR | "
           "render OUTPUT.png [SIZE] [TARGET] | inspect [TARGET]\n"
           "TARGET: folder (default) | type:UTI | app:PATH | PATH");

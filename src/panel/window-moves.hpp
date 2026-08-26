@@ -28,14 +28,24 @@ public:
         AXUIElementRef application = AXUIElementCreateApplication(pid);
         // A busy app must not hold the panel: AX would otherwise wait up to 6 s per call.
         AXUIElementSetMessagingTimeout(application, 0.5);
-        // Registered on the application element, these arrive for all of its windows.
-        // Closing a window moves focus, which stands in for the closed window itself.
-        for (CFStringRef name : {kAXWindowMovedNotification, kAXWindowResizedNotification, kAXWindowCreatedNotification,
-                                 kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
-                                 kAXFocusedWindowChangedNotification})
-            AXObserverAddNotification(observer, application, name, this);
         CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
         observers[pid] = {observer, application};
+        // Each registration is a round trip to the app, and one that is launching or
+        // quitting answers late: register off the main thread. Notices still arrive on
+        // the main run loop. Registered on the application element, these arrive for all
+        // of its windows; closing a window moves focus, which stands in for the closed
+        // window itself.
+        static dispatch_queue_t queue = dispatch_queue_create("org.mak4.panel.window-moves", DISPATCH_QUEUE_SERIAL);
+        CFRetain(observer);
+        CFRetain(application);
+        dispatch_async(queue, ^{
+            for (CFStringRef name : {kAXWindowMovedNotification, kAXWindowResizedNotification, kAXWindowCreatedNotification,
+                                     kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification,
+                                     kAXFocusedWindowChangedNotification})
+                AXObserverAddNotification(observer, application, name, this);
+            CFRelease(observer);
+            CFRelease(application);
+        });
     }
     void forget(pid_t pid) {
         auto found = observers.find(pid);

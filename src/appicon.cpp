@@ -177,6 +177,9 @@ int main(int argc, char **argv) {
       unlinkEntries(std::set<std::string>(argv + 2, argv + argc));
     else if (command == "update" && argc == 3)
       status = updateFit(fs::absolute(argv[2])) ? 0 : 3; // 3: nothing new to apply
+    else if (command == "expand" && argc >= 3)
+      for (int i = 2; i < argc; i++)
+        expand(fs::absolute(argv[i]));
     else if ((command == "apply" || command == "restore") && argc >= 3)
       for (int i = 2; i < argc; i++)
         reportChange(change(fs::absolute(argv[i]), command == "restore"), command == "restore");
@@ -203,7 +206,7 @@ int main(int argc, char **argv) {
       throw std::runtime_error(
           "Usage: appicon-core prepare APP IMAGE BACKUP_DIR [small|large|match] [PROFILE.tsv] | "
           "reset-list APP | reset-delete NAME... | "
-          "update BACKUP_DIR | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... "
+          "update BACKUP_DIR | expand BACKUP_DIR... | apply BACKUP_DIR... | restore BACKUP_DIR... | verify BACKUP_DIR... "
           "| verify-size BACKUP_DIR | check-size BACKUP_DIR | verify-restored BACKUP_DIR... | "
           "render APP OUTPUT.png | inspect APP");
   });
