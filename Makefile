@@ -96,6 +96,10 @@ build/window-notice-probe: scripts/window-notice-probe.m
 	@mkdir -p build/probe/window-notice
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
+build/clock-detach-probe.dylib: scripts/clock-detach-probe.m
+	@mkdir -p build
+	clang -arch arm64e -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-arc-performSelector-leaks -fobjc-arc -dynamiclib $< -framework AppKit -o $@
+
 build/display-mode-probe: scripts/display-mode-probe.c
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework ApplicationServices -o $@
