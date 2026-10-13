@@ -1,0 +1,142 @@
+.Dd $Mdocdate$
+.Dt MAK4-PERFORMANCE 7
+.Os mak4
+.Sh NAME
+.Nm mak4-performance
+.Nd performance constraints
+.Sh DESCRIPTION
+Drawing uses cached artwork and text; no file reads, application queries or global
+window enumeration belong in drawing or per-frame reveal updates.
+.Pp
+Panel coverage takes a shared snapshot on window, application, Space and display
+events.
+Reveal frames use scheduleRevealMeasure rather than scheduleMeasure;
+windowSnapshots reports actual coverage snapshots.
+AX move and resize observations
+and the Plasma touch debounce drive docking without polling.
+.Pp
+Background opacity uses Core Animation and cached translucent and solid frames.
+Unchanged targets preserve the existing animation.
+Docking animation must reuse
+background windows and stretch artwork instead of rebuilding surfaces per frame.
+.Pp
+Task views share immutable artwork and icon caches.
+Workspace/preference events
+coalesce updates; unchanged snapshots preserve existing views.
+Bookmark resolution
+is cached and refreshed only for relevant model changes or explicit actions.
+.Pp
+Folder previews use four workers, directory-level FSEvents and a bounded image
+cache.
+Clock timers align with the next minute and are disabled when unused.
+Status source hosts keep layout active for gesture correctness; do not freeze an
+interactive host as a rendering optimization.
+.Pp
+Pixel publication shares one C implementation for named and capability
+endpoints.
+Equal surface identity avoids geometry queries and buffer comparison.
+Capability endpoints remain validated before unchanged-frame suppression.
+Only successful sends replace the retained current frame; queue pressure keeps
+the current frame and endpoint for retry.
+.Pp
+Space front discovery
+.Pq Xr mak4-space-fronts 3
+caches owner policy within
+one startup scan and stops once every target has a front.
+Known fronts
+require no window snapshot.
+.Pp
+Mask compaction intersects constant spans with contiguous row reads.
+Exact
+pixel reconstruction, padded rows and row-dependent cap widths are checked by
+.Sy make test-raster-stretch .
+Uniform frame centers use the
+frame-piece classifier
+.Pq Xr mak4-frame-piece 3 .
+.Pp
+The WindowServer runtime retires native outputs and leaves panel artwork to
+the panel host.
+Runtime replacement replays the recorded retirement settings.
+.Pp
+\f(CRMAK4_PROFILE_PANEL=1\fR logs background, content, remote, display and commit durations;
+\f(CRpanel status\fR reports animationFrames and animationMaxMs.
+These are own-process
+timings, not whole-desktop measurements.
+.Pp
+Run \f(CRmake test\fR for functional safeguards.
+Record the machine, scenario and
+sample count with a measurement.
+A short idle observation or synthetic click
+fixture does not establish whole-desktop performance.
+.Pp
+\f(CRMAK4_TIMING=1\fR also records capability preparation and binding durations in
+the status-owner log.
+Module jobs with \f(CRMAK4_PARTS\fR set write separate
+\f(CRpanel-icons.time\fR, \f(CRpanel-transport.time\fR and \f(CRpanel-status.time\fR records.
+These isolate icon setup, host transport readiness and status adoption.
+.Pp
+Both
+.Sy mak4 off
+and
+.Sy mak4 on
+have a 500 ms budget.
+.Pp
+Panel startup reads height, displays, background and blur in one
+.Sy panel-items server-settings
+process.
+The configuration is parsed once;
+WindowServer setup, Global Menu initialization and host startup run concurrently.
+Status adoption waits for the host run loop to service its registered transport,
+WindowServer setup and icon updates.
+Registration alone cannot acknowledge
+transport readiness while synchronous host setup still blocks capability handshakes.
+.Pp
+The C readiness module queues transport acknowledgement onto the main run loop
+and keeps final readiness after that acknowledgement.
+Owner setup overlaps the remaining host preparation.
+Startup
+joins every job, including final host readiness and the Global Menu watcher,
+before returning success or restoring the panel after a failure.
+.Pp
+Initial status adoption owns owner configuration while the host defers recovery.
+One controller stages the runtime and artwork once for an explicit PID batch.
+The C owner-batch module validates the entire list before starting concurrent
+applications and joins every callback before reporting partial failure.
+The restore record includes every attempted owner, so rollback also reaches
+owners configured before another owner failed.
+.Pp
+A per-process completion notification releases recovery after initial adoption joins
+its controllers.
+Controller exit also releases recovery; a process-lifetime check
+rejects a reused PID.
+Final host readiness waits for both Dock setup and this
+initial status pass.
+.Pp
+Failed readiness first terminates the owned supervisor and allows 250 ms for
+child reaping.
+Unresponsive processes retain the group-wide forced termination
+fallback; the launcher reaps its direct child before returning failure.
+.Pp
+Control Centre and input-agent icon changes run concurrently.
+The command waits
+for both owners before recording the selected icons and reporting success.
+.Pp
+.Sy make test-panel-command
+measures three installed cycles with a monotonic
+clock and fails if any complete command exceeds the budget or returns an error.
+The test requires the installed panel to be running, restores the panel after each off
+attempt, and saves each command's output under \f(CRbuild/probe/panel-command.*\fR.
+Authentication remains included in the whole-command measurement; report
+password-entry time separately when a prompt occurs.
+.Pp
+.Sy make test-panel-startup
+measures three installed
+.Sy mak4 panel off
+and
+.Sy mak4 panel on
+cycles with the same whole-command clock and budget.
+Other modules keep their current state.
+This check covers panel startup only.
+.Sh SEE ALSO
+.Xr mak4-frame-piece 3 ,
+.Xr mak4-space-fronts 3

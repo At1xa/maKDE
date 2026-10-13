@@ -1,0 +1,63 @@
+.Dd $Mdocdate$
+.Dt MAK4-TERMS 7
+.Os mak4
+.Sh NAME
+.Nm mak4-terms
+.Nd words the mak4 manuals use
+.Sh DESCRIPTION
+The last line of an entry names the place of the word in the code.
+.Bl -tag -width 16n
+.It admitted build
+An Apple image that passed the checks of mak4.
+mak4 checks the UUID and the instruction bytes before a patch or a call.
+Every address in the manuals belongs to an admitted build.
+Code: \f(CRadmitted\fR, \f(CRadmittedImage\fR.
+.It companion
+A fullscreen title bar or toolbar window.
+WindowServer moves a companion with the menu bar.
+Code: \f(CRserverCompanions\fR.
+.It gate
+A patch that stops the production of one native routine.
+Code: \f(CRgate\fR in
+.Pa server-outputs.hpp .
+.It hosted
+Shown in a slot of the panel, not in the bar of Apple.
+The word applies to a status item and to a menu window.
+Code: \f(CRhostedFrame\fR.
+.It menu Space
+The WindowServer object for a Space that has a menu bar.
+A menu Space is not the numeric Space ID of a client.
+Code: \f(CRmenuSpaces\fR.
+.It output
+The native \f(CRMenubar\fR window that WindowServer creates for a menu Space.
+Code: \f(CRserverOutputs\fR.
+.It owner
+The process that owns a menu or a status item.
+Code: \f(CRowner\fR.
+.It panel
+The mak4 replacement for the menu bar of Apple.
+Code:
+.Pa panel-host.mm .
+.It probe
+A program that checks one native routine in the process of the probe.
+A probe changes no live state.
+Command: \fBmake probe-\fR\fIname\fR.
+.It replicant
+A copy that AppKit makes of a title window or of a status item.
+AppKit does the layout of each copy again on every update.
+Code: \f(CRNSStatusItemReplicant\fR, \f(CR_removeAllReplicants\fR.
+.It retire
+Stop the production, registration and recreation of a part of the Apple bar.
+A hidden part or a covered part is not a retired part.
+Code:
+.Fn retireNativeTitles .
+.It reveal
+The fraction of the menu bar that a fullscreen Space shows, from 0 to 1.
+Code: \f(CRrevealState\fR.
+.It runtime
+Code that mak4 loads into a different process.
+Code: \f(CRruntime\fR.
+.El
+.Sh SEE ALSO
+.Xr mak4-menu-ownership 7 ,
+.Xr mak4-research-index 7
