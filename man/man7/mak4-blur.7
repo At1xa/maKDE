@@ -1,0 +1,199 @@
+.Dd $Mdocdate$
+.Dt MAK4-BLUR 7
+.Os mak4
+.Sh NAME
+.Nm mak4-blur
+.Nd KWin backdrop rendering and validation
+.Sh SYNOPSIS
+\f(CRmak4 panel on|off|status\fR
+.Pp
+\f(CRscripts/windowserver kawase-on [STRENGTH SATURATION NOISE]\fR
+.Pp
+\f(CRscripts/windowserver kawase-off|kawase-status|kawase-trace\fR
+.Sh DESCRIPTION
+The WindowServer runtime implements KWin 6.8's dual Kawase backdrop blur.
+BlurStrength ranges from 1 to 15 (default 15), Saturation from 100 to 500
+(default 150), and NoiseStrength from 0 to 14 (default 5).
+Panel configuration
+uses \f(CRblurStrength\fR, \f(CRsaturation\fR and \f(CRnoiseStrength\fR; panel startup passes
+these settings to the runtime.
+.Pp
+The hook replaces admitted Gaussian backdrop chains, including system materials
+that reach those callers.
+Later colour filters are skipped only after KWin's
+replacement succeeds, since its final pass supplies saturation and noise.
+A single colour filter directly before the Gaussian is skipped when KWin's
+passes will fit the region, judged with the replacement's own size checks.
+Refused replacements and other chains with colour filters before the Gaussian
+keep the native chain.
+Ordinary content blurs retain QuartzCore's
+pipeline.
+.Pp
+Mission Control's blurs are the Dock's small backdrop materials: label
+cartouches, round buttons and thin pieces.
+Each chain has a colour filter
+before the Gaussian and a capture scale of 1/8 or 1/4.
+The chains reach the
+grouped-backdrop caller of \f(CRemit_filter\fR, as the panel's does.
+KWin's blur
+replaces these chains, and the capture-scale instruction captures the chains at
+device resolution.
+Passive mode counts these chains per caller, as blurs after a
+colour node.
+.Pp
+KWin blurs in the output's blending encoding.
+The passes operate directly on
+QuartzCore's display-space capture and preserve its pixel format.
+The source
+region is copied to logical resolution, downsampled, upsampled and written at
+device resolution with clamped sampling.
+The last pass applies KWin's saturation
+matrix and repeating 256-by-256 noise texture.
+.Pp
+KWin 6.8 has no backgroundcontrast effect.
+The panel's effect view uses a
+Gaussian fallback with matching width, normalised edges and saturation when the
+hook is inactive.
+The theme's translucent artwork and solid opacity twin are
+composed over the backdrop.
+.Ss Native contract
+The admitted QuartzCore UUID is \f(CR5b8ceda1-6957-3595-9775-333dde684699\fR.
+Installation validates the exact instructions and private call sites used by
+.Pa src/menubar/kawase.c :
+.Bl -tag -width Ds
+.It Li CA::OGL::emit_filter
+Identifies Gaussian nodes in backdrop chains from the admitted backdrop
+visitor and \f(CRfilter_backdrop\fR callers.
+.It Li GaussianBlurFilter::render
+Associates the pending surface and input radius with
+\f(CRCA::OGL::Context::blur_surface\fR.
+.It Capture-scale instruction
+Makes backdrop captures use device resolution.
+.It Li Context::array_flush and Li MetalContext::stop_encoders
+Finish QuartzCore's current batch before the Kawase passes use QuartzCore's
+command buffer.
+.It Li MetalContext::create_surface
+Supplies the result surface with QuartzCore's format and usage flags; the
+original compositor consumes that surface with zero blur radius.
+.It Li Context::release_surface
+Returns the result surface to the native pool after composition.
+.It Li BlurFilter::DOD
+On the damage path from \f(CRUpdater::FilterOp::apply_filter\fR, grows the damage
+under a replaced backdrop Gaussian by KWin's expandSize.
+KWin grows its repaints
+below a blur the same way; Apple's reach falls short of expandSize for small
+radii.
+.El
+.Pp
+Source captures are read-only.
+QuartzCore retains and damages each capture
+across frames.
+.Pp
+The passes blur the capture clipped to the destination, as KWin blurs its
+background rectangle.
+Each downsample level keeps at least one texel, so a
+region thinner than the levels require is still blurred.
+.Pp
+The last pass draws only inside the clip that QuartzCore composes.
+Every level
+still covers the whole region, as in KWin.
+.Pp
+Applet popups take the panel's body over the same blur.
+A popup's outermost material is a backdrop, one solid
+fill and a chameleon layer.
+The status runtime gives that fill the theme
+background at 70% and hides the chameleon layer.
+Nested materials keep their own tint.
+.Pp
+Intermediate textures are reused per command queue at sizes rounded up to 64
+texels.
+Each level fills a corner of its texture, and every tap is clamped to
+that corner, as GL_CLAMP_TO_EDGE clamps a texture of the level's size.
+.Pp
+Level 0 retains the capture texture and matches the native render layer,
+source bounds, clipped region, logical size and capture scale.
+A matching
+capture refreshes the bounding rectangle of the current native damage, grown
+by one logical texel for bilinear sampling.
+The copy pass loads the existing
+texture outside that rectangle.
+A new capture or changed geometry receives a
+full copy.
+Every downsample and upsample level still covers the whole region.
+.Pp
+A replaced capture reference lives through the current command buffer, whose
+queue orders the reference after earlier users.
+Cache overflow on a new queue
+keeps the native pipeline.
+Final runtime retirement releases capture references
+after GPU callbacks drain; see
+.Xr mak4-server-retirement 7 .
+.Pp
+Nonuniform or incompatible capture
+scales retain QuartzCore's filter chain.
+.Pp
+Disabling the hook restores the original instructions.
+Loaded continuations stay
+mapped while a thread could still be executing those continuations.
+.Ss Validation
+Panel blur has passed live visual acceptance, including the panel edges.
+Retain the algorithm and restoration regression checks when changing the
+renderer:
+.Bl -tag -width Ds
+.It Li make probe-kawase-hook
+Own-process CARenderer: inactive and restored equivalence, backdrop
+rendering, saturation and noise, partial redraw, capture scale and P3 output.
+A dirty-copy fixture supplies a known changed rectangle and compares the
+retained capture with a full redraw at strengths 1 and 15.
+Production uses
+the native gstate clip.
+.It Li make probe-blur-damage
+Live native material over a moving layer in two disposable windows.
+Closes
+the windows and restores the foreground application.
+Inspect \f(CRkawase-status\fR
+for copied logical texels and partial-copy counts.
+The installed renderer
+recorded 13 partial copies in the controlled damage run.
+.It Li make probe-kawase-metal
+Metal passes against the KWin mathematical model.
+.It Li make probe-panel-kwin
+Read-only live panel comparison; requires screen capture.
+.It Li make probe-backdrop-kwin
+Live strip comparison; the reference encoding still needs correction.
+.It Li make probe-blur-cost
+GPU cost comparison on a controlled pattern.
+.El
+.Pp
+These probes do not require stored desktop screenshots.
+GPU checks use local
+patterns and the model in
+.Pa scripts/kawase.hpp .
+Live probes need an
+unlocked session and screen-capture access.
+The panel comparison reads artwork
+from \f(CRMAK4_PANEL_ASSETS\fR or the checkout-relative
+.Pa assets/panel
+directory.
+.Pp
+\f(CRkawase-status\fR reports hook state, render and fallback counts, settings and GPU
+timing.
+Capture-copy counters report copied logical texels, the full-copy
+equivalent and the number of partial copies.
+\f(CRkawase-trace\fR reports bounded recent capture and destination details.
+.Sh FILES
+.Pa src/menubar/kawase.c
+- WindowServer/QuartzCore integration and GPU passes.
+.Pp
+.Pa src/menubar/panel-background.hpp
+- panel effect view, artwork and fallback filters.
+.Pp
+.Pa scripts/kawase.hpp
+- KWin reference model.
+.Sh SEE ALSO
+.Xr mak4-implementation 7 ,
+.Xr mak4-research 7 ,
+.Xr mak4-server-retirement 7
+.Pp
+Panel tasks
+.Pq Pa ../work/blur.md .
