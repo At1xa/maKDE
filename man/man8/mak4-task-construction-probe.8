@@ -1,0 +1,32 @@
+.Dd $Mdocdate$
+.Dt MAK4-TASK-CONSTRUCTION-PROBE 8
+.Os mak4
+.Sh NAME
+.Nm mak4-task-construction-probe
+.Nd measure task-view construction without windows
+.Sh SYNOPSIS
+.Cm build/task-construction-probe
+.Ar ROOT
+.Sh DESCRIPTION
+The probe reads the regular running applications and constructs three task
+views from one immutable item array.
+The output separates view initialization
+from item population, in milliseconds measured with the Core Animation clock.
+.Ar ROOT
+supplies the checkout's task artwork.
+.Pp
+The probe creates no windows, starts no model subscription and invokes no
+application actions.
+The retained views are released when the probe exits.
+These timings isolate task-view work from panel background rendering, host
+readiness and complete command latency.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa scripts/task-construction-probe.m
+Probe source.
+.It Pa src/panel/task-applet.mm
+Task view implementation.
+.El
+.Sh SEE ALSO
+.Xr mak4-panel 7 ,
+.Xr mak4-performance 7

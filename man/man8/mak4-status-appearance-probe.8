@@ -1,0 +1,37 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-APPEARANCE-PROBE 8
+.Os mak4
+.Sh NAME
+.Nm mak4-status-appearance-probe
+.Nd verify appearance changes in retired SwiftUI items
+.Sh SYNOPSIS
+.Cm make probe-status-swiftui-appearance AUTO_INSTALL=0
+.Sh DESCRIPTION
+The extended SwiftUI fixture sets only its retained window appearance to Aqua,
+Dark Aqua and Aqua again.
+Each change must reach the hosting view, publish
+different pixels and preserve visible button text.
+A subsequent control action
+must update state and publish another changed frame.
+.Pp
+The C receiver hashes active pixel bytes without row padding.
+Each stage
+requires the same unbacked window model and cleared native registration fields.
+The fixture restores the original window appearance before native restoration.
+.Pp
+A separate own-process accessibility client enables the fixture's SwiftUI tree.
+The requester must already have accessibility access.
+The probe changes no
+system appearance or accessibility preferences.
+.Sh EXIT STATUS
+Zero means every appearance, action, pixel and restoration assertion passed.
+Nonzero means a build, requester or fixture assertion failed.
+.Sh SEE ALSO
+.Xr mak4-status-swiftui-probe 8 ,
+.Xr mak4-status-lifecycle 9
+.Sh CAVEATS
+The probe covers an explicit model-window override.
+System-wide appearance
+propagation remains unverified.
+Native status windows can use a menu-bar
+appearance independently of the application's appearance.
