@@ -5,9 +5,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Negative callback results leave the right for possibly unfinished work. */
+/* TASK is borrowed for the callback; set *owned on completion ownership. */
+/* A negative result without transfer retains the right for pending work. */
 kern_return_t mak4_status_offer(pid_t pid, const char *service,
-    int (^bind)(mach_port_t));
+    int (^bind)(mach_port_t, task_t task, int *owned));
 #ifdef __cplusplus
 }
 #endif

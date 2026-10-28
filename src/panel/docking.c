@@ -64,6 +64,28 @@ mak4_docking_touch(struct mak4_docking *state, int touching)
 }
 
 void
+mak4_docking_prune(struct mak4_docking *state,
+    int (*keep)(const char *, void *), void *context)
+{
+	struct mak4_docking_entry **link = &state->entries, *entry;
+
+	while ((entry = *link)) {
+		if (keep(entry->key, context)) {
+			link = &entry->next;
+			continue;
+		}
+		*link = entry->next;
+		free(entry->key);
+		free(entry);
+	}
+	if (state->desktop && !keep(state->desktop, context)) {
+		free(state->desktop);
+		state->desktop = NULL;
+		state->docked = 0;
+	}
+}
+
+void
 mak4_docking_clear(struct mak4_docking *state)
 {
 	struct mak4_docking_entry *entry, *next;

@@ -1,0 +1,75 @@
+.Dd $Mdocdate$
+.Dt MAK4-SPACE-STATE 3
+.Os mak4
+.Sh NAME
+.Nm mak4-space-state
+.Nd retain panel owners and docking poses for live Spaces
+.Sh SYNOPSIS
+\f(CR#include <CoreFoundation/CoreFoundation.h>\fR
+.Pp
+\f(CR#include <sys/types.h>\fR
+.Pp
+\f(CR#include \(dqsrc/panel/space-state.h\(dq\fR
+.Pp
+\f(CRvoid mak4_space_retain(struct mak4_space_state *state, struct mak4_docking *docking, CFSetRef keys);\fR
+.Pp
+\f(CRCFStringRef mak4_space_fronts(const struct mak4_space_state *state);\fR
+.Pp
+\f(CRvoid mak4_space_forget_pid(struct mak4_space_state *state, pid_t pid);\fR
+.Pp
+\f(CRvoid mak4_space_clear(struct mak4_space_state *state);\fR
+.Sh DESCRIPTION
+The panel records the front application and selected layout owner for each
+native menu-Space target key.
+The state starts zeroed and is used only on the host's main thread.
+.Pp
+.Sy mak4_space_retain
+removes owner entries and saved docking poses whose
+keys are absent from a valid, nonempty set of current target keys.
+A null or empty set preserves all state, since a transient topology failure
+must not discard the user's surviving Space state.
+Removing the current docking target clears its current pose too.
+The next measure adopts the surviving current desktop.
+.Pp
+.Sy mak4_space_set_front
+records an application's PID for a target key.
+.Sy mak4_space_front
+and
+.Sy mak4_space_owner
+return zero for unknown keys.
+.Sy mak4_space_select_owner
+uses a saved front when available, otherwise
+the caller's fallback, and records that selection.
+.Sy mak4_space_count
+reports the number of retained target entries.
+.Pp
+.Sy mak4_space_fronts
+returns a retained string in the existing
+\f(CRKEY=PID KEY=PID\fR wire format, sorted by key.
+Targets without a front are omitted.
+The caller releases the returned string.
+.Pp
+.Sy mak4_space_forget_pid
+clears both owner fields matching an exiting PID.
+.Sy mak4_space_clear
+frees every target entry and can be called repeatedly.
+Allocation failure aborts rather than publishing partial state.
+.Sh TESTS
+.Sy make test-space-state AUTO_INSTALL=0
+checks pruning, surviving poses,
+empty topology, deterministic publication and owner exit.
+One thousand transient target keys are created and removed while the
+retained target count stays at one.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/panel/space-state.c
+Owner storage, publication and live-target retention.
+.It Pa src/panel/docking.c
+Saved poses and pruning by target key.
+.It Pa tests/space-state.c
+Own-process state and lifetime checks.
+.El
+.Sh SEE ALSO
+.Xr mak4-update-schedule 3 ,
+.Xr mak4-spaces 7 ,
+.Xr mak4-tests 8

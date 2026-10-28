@@ -697,8 +697,12 @@ main(int argc, char **argv)
 			kern_return_t result;
 
 			result = mak4_status_offer(child, service,
-			    ^int(mach_port_t port){
-				struct reply response = instruct(BIND, port);
+			    ^int(mach_port_t port, task_t task, int *owned){
+				struct reply response;
+
+				(void)owned;
+				(void)task;
+				response = instruct(BIND, port);
 
 				return response.flags == WINDOWLESS;
 			});

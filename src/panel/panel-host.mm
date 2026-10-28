@@ -20,6 +20,7 @@ static void milestone(const char *name){
 #include "retired-keys.h"
 #include "owner-watch.h"
 #include "docking.h"
+#include "space-state.h"
 #include "dock-session.h"
 #include "../menubar/menu-notice.h"
 #include "../menubar/menu-signal.h"
@@ -263,7 +264,7 @@ static NSString *drawnApplet(NSDictionary *item){
  panelWindows::WindowMoves _moves;
  // The front app of each Space (target key), as WindowServer's per-Space front connection
  // (PKGManagedSpaceSetFrontConnection): set when an app becomes frontmost on that Space.
- std::map<std::string,pid_t> _fronts;
+ struct mak4_space_state _spaceState;
  NSString *_frontsSent;
  BOOL _docked;
  // Each desktop keeps its own docked state; only the current desktop animates.
@@ -277,7 +278,6 @@ static NSString *drawnApplet(NSDictionary *item){
  BOOL _watchingApplications;
  kdePanel::FloatingAnimation _floatingAnimation;
  BOOL _floatingFramePending;
- std::map<std::string,pid_t> _panelOwners;
  std::vector<double> _panelReveals;
  unsigned long _animationFrames;
  double _animationMax;
@@ -325,6 +325,7 @@ static NSString *drawnApplet(NSDictionary *item){
  mak4_dock_session_stop(_dockSession);
  mak4_owner_watch_stop(_dockWatch);
  mak4_docking_clear(&_docking);
+ mak4_space_clear(&_spaceState);
  mak4_status_host_stop(_trayTransport);
  for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
@@ -437,7 +438,9 @@ static NSString *drawnApplet(NSDictionary *item){
  _windows=[NSMutableArray new];_displays.clear();_presentationKey=nil;
  _spaceTargets=std::move(targets);
  NSMutableArray<NSScreen *> *expanded=[NSMutableArray new];
- for(const auto &target:_spaceTargets)[expanded addObject:target.screen];
+ NSMutableSet *liveSpaces=[NSMutableSet new];
+ for(const auto &target:_spaceTargets){[expanded addObject:target.screen];[liveSpaces addObject:@(target.key().c_str())];}
+ mak4_space_retain(&_spaceState,&_docking,(__bridge CFSetRef)liveSpaces);[self postFronts];
  _screens=expanded;
  _background.prepare(_configuration);
  // Reuse the complete Plasma compositor: shadow tiles extend beyond the panel,
@@ -543,7 +546,7 @@ static NSString *drawnApplet(NSDictionary *item){
   if(!NSEqualRects(composition.frame,body))composition.frame=body;
   MAK4PanelPreview *view=[self viewIn:window];
   if(!NSEqualRects(view.frame,composition.bounds))view.frame=composition.bounds;
-  pid_t owner=_panelOwners[target.key()];auto end=_menuEnds.find(owner);
+  pid_t owner=mak4_space_owner(&_spaceState,target.key().c_str());auto end=_menuEnds.find(owner);
   view.taskApplet.activePID=@(owner);
   view.taskApplet.popupEdge=[self popupEdge:window];view.taskApplet.topEdge=menuSurface::panelConfig(_configuration).location==kdePanel::Location::Top;
   view.menuEnd=end!=_menuEnds.end()?end->second:[self fallbackIn:window].menuEnd;
@@ -605,9 +608,7 @@ static NSString *drawnApplet(NSDictionary *item){
    }
   }
   _panelReveals.push_back(reveal);
-  auto saved=_fronts.find(target.key());
-  pid_t owner=saved!=_fronts.end()?saved->second:(active?front:0);
-  _panelOwners[target.key()]=owner;
+  mak4_space_select_owner(&_spaceState,target.key().c_str(),active?front:0);
  }
  _currentPanels=current;
  [self layoutPanels];
@@ -697,7 +698,7 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  if(pid<=0)return;
  for(const auto &target:menuSpaces::targets(_spaceTopology))
-  if(menuSpaces::current(target,_spaceTopology))_fronts[target.key()]=pid;
+  if(menuSpaces::current(target,_spaceTopology))mak4_space_set_front(&_spaceState,target.key().c_str(),pid);
  [self postFronts];
 }
 // Spaces not visited since the host started: the owner of each Space's topmost ordinary
@@ -716,7 +717,7 @@ static NSString *drawnApplet(NSDictionary *item){
    NSArray *ids=@[info[(id)kCGWindowNumber]];
    NSArray *spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)ids));
    for(NSNumber *space in spaces)for(const auto &target:targets)
-    if(target.space==space.unsignedLongLongValue && !_fronts.count(target.key()))_fronts[target.key()]=pid;
+    if(target.space==space.unsignedLongLongValue && !mak4_space_front(&_spaceState,target.key().c_str()))mak4_space_set_front(&_spaceState,target.key().c_str(),pid);
   }
  }
  [self recordFront];
@@ -724,9 +725,7 @@ static NSString *drawnApplet(NSDictionary *item){
 // "KEY=PID ..." to every Global Menu runtime: each keeps its menu on the Spaces it fronts, so a
 // Space already shows its menu while it slides in (as WindowServer's per-Space menu bars do).
 - (void)postFronts {
- NSMutableArray *parts=[NSMutableArray new];
- for(auto &[key,pid]:_fronts)[parts addObject:[NSString stringWithFormat:@"%s=%d",key.c_str(),pid]];
- NSString *message=[parts componentsJoinedByString:@" "];
+ NSString *message=CFBridgingRelease(mak4_space_fronts(&_spaceState));
  if([message isEqual:_frontsSent])return;
  _frontsSent=message;
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.fronts" object:message userInfo:nil deliverImmediately:YES];
@@ -1237,7 +1236,7 @@ static void appletsChanged(void *context){
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   MAK4PanelHost *owner=weak;if(!owner)return;
-  pid_t gone=[note.userInfo[NSWorkspaceApplicationKey] processIdentifier];owner->_moves.forget(gone);for(auto i=owner->_fronts.begin();i!=owner->_fronts.end();)if(i->second==gone)i=owner->_fronts.erase(i);else ++i;[owner postFronts];[owner menuChanged:[NSString stringWithFormat:@"%d -1",gone]];
+  pid_t gone=[note.userInfo[NSWorkspaceApplicationKey] processIdentifier];owner->_moves.forget(gone);mak4_space_forget_pid(&owner->_spaceState,gone);[owner postFronts];[owner menuChanged:[NSString stringWithFormat:@"%d -1",gone]];
   [owner statusOwnerExited:gone];[owner scheduleMeasure];
  }]];
  _moves.start(^{[weak scheduleMeasure];});
@@ -1295,7 +1294,7 @@ static void appletsChanged(void *context){
  [self postSourceLayouts];
  _moves.stop();_docked=NO;menuSurface::docked=false;mak4_docking_clear(&_docking);
  _floatingAnimation={};menuSurface::floatingness=1;
- _fronts.clear();_frontsSent=nil;
+ mak4_space_clear(&_spaceState);_frontsSent=nil;
  _nativeVisibility.stop();
  _statusRegistrations.stop();
  _nativeFrames.stop();mak4_update_cancel(&_updates);

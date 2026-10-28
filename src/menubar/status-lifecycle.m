@@ -669,6 +669,7 @@ mak4_status_lifecycle_active(NSStatusItem *item)
 	NSDictionary *saved = item ? [detached objectForKey:item] : nil;
 	NSWindow *window = saved[@"window"], *fresh;
 	NSView *view = saved[@"view"];
+	NSRect frame = view.frame;
 	SEL content = sel_registerName("setStatusBarView:");
 
 	[inert removeObject:item];
@@ -686,6 +687,10 @@ mak4_status_lifecycle_active(NSStatusItem *item)
 		fresh.title = window.title;
 		object_setIvarWithStrongDefault(item, windowfield, fresh);
 		((void (*)(id, SEL, id))objc_msgSend)(fresh, content, view);
+		if (item.length == NSVariableStatusItemLength)
+			view.frame = frame;
+		((void (*)(id, SEL))objc_msgSend)(item,
+		    sel_registerName("_adjustLength"));
 		((void (*)(id, SEL))objc_msgSend)(item,
 		    sel_registerName("_wakeStatusItem"));
 	} @catch (NSException *exception) {
@@ -795,6 +800,7 @@ restoreitems(NSArray *restore)
 	NSMutableDictionary *entry;
 	NSWindow *window;
 	NSView *view;
+	NSValue *savedframe;
 	NSRect frame;
 
 	@try {
@@ -819,15 +825,23 @@ restoreitems(NSArray *restore)
 			object_setIvarWithStrongDefault(item, windowfield,
 			                                window);
 			[view removeFromSuperview];
-			if (entry[@"frame"]) {
-				frame = [entry[@"frame"] rectValue];
+			savedframe = entry[@"frame"];
+			if (savedframe) {
+				frame = savedframe.rectValue;
 				if (![entry[@"ownedModel"] boolValue])
 					frame.size.width = NSWidth(view.frame);
 				view.frame = frame;
 			}
 			[window setStatusBarView:view];
+			if (item.length == NSVariableStatusItemLength &&
+			    savedframe)
+				view.frame = frame;
 			[NSLayoutConstraint
 			    activateConstraints:entry[@"constraints"]];
+		}
+		for (NSStatusItem *item in restore) {
+			((void (*)(id, SEL))hooks[ADJUST].original)(
+			    item, sel_registerName("_adjustLength"));
 			((void (*)(id, SEL))hooks[WAKE].original)(
 			    item, sel_registerName("_wakeStatusItem"));
 		}
@@ -842,6 +856,8 @@ restoreitems(NSArray *restore)
 			((void (*)(id, SEL, BOOL))objc_msgSend)(
 			    object_getIvar(item, cgsfield),
 			    @selector(setInstalled:), NO);
+			((void (*)(id, SEL))objc_msgSend)(item,
+			    sel_registerName("_removeAllReplicants"));
 			[window setStatusBarView:nil];
 			[NSLayoutConstraint deactivateConstraints:
 			    entry[@"constraints"]];

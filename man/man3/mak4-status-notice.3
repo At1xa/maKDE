@@ -1,0 +1,66 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-NOTICE 3
+.Os mak4
+.Sh NAME
+.Nm mak4-status-notice
+.Nd coalesce status registration notices on the main queue
+.Sh SYNOPSIS
+.Bd -literal
+#include \(dqstatus-notice.h\(dq
+
+struct mak4_status_notice *
+mak4_status_notice_create(void (\(hachanged)(void));
+
+void
+mak4_status_notice_receive(unsigned type, void *bytes, unsigned size,
+    void *context);
+
+void
+mak4_status_notice_stop(struct mak4_status_notice *notice);
+.Ed
+.Sh DESCRIPTION
+.Fn mak4_status_notice_create
+saves the
+.Em changed
+block.
+Create and stop a notice on the main queue.
+.Pp
+.Fn mak4_status_notice_receive
+queues a call to
+.Em changed
+on the main queue.
+Pass the notice as
+.Em context .
+The function ignores
+.Em type ,
+.Em bytes
+and
+.Em size .
+Notices received in one queue turn share one call to the block.
+.Pp
+.Fn mak4_status_notice_stop
+cancels pending delivery and releases the block.
+Unregister the native callback before stopping its notice.
+Queued work retains its notice until the queued work finishes.
+The block can stop its own notice.
+.Pp
+A stopped notice cannot be reused or stopped again.
+A new notice has its own pending delivery state.
+.Sh RETURN VALUES
+.Fn mak4_status_notice_create
+returns the notice, or NULL if the block is
+NULL or an allocation fails.
+.Fn mak4_status_notice_stop
+accepts NULL.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/panel/status-notice.c
+Queued delivery and cancellation.
+.It Pa src/menubar/native-status-items.hpp
+Native registration and unregistration.
+.It Pa tests/status-notice.c
+Burst, cancellation, restart and callback lifetime checks.
+.El
+.Sh SEE ALSO
+.Xr mak4-panel 7 ,
+.Xr mak4-runtime-failures 7

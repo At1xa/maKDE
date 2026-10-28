@@ -291,9 +291,11 @@ offer(void)
 		kern_return_t result;
 
 		result = mak4_status_offer(child, service,
-		    ^int(mach_port_t port){
+		    ^int(mach_port_t port, task_t task, int *owned){
 			int accepted;
 
+			(void)owned;
+			(void)task;
 			transfer(outputfd, &port, sizeof(port), 1);
 			transfer(inputfd, &accepted, sizeof(accepted), 0);
 			return accepted;
@@ -510,7 +512,10 @@ offerlifetime(void)
 	require(mach_port_get_refs(mach_task_self(), capability,
 	    MACH_PORT_RIGHT_SEND, &before) == KERN_SUCCESS,
 	    "initial capability references");
-	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port){
+	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port,
+	    task_t task, int *owned){
+		(void)owned;
+		(void)task;
 		delayed = port;
 		return -1;
 	}) == KERN_FAILURE, "unconfirmed offer fails");
@@ -518,13 +523,41 @@ offerlifetime(void)
 	    delayed, MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
 	    after == before + 1, "delayed target retains its offered name");
 	mach_port_deallocate(mach_task_self(), delayed);
-	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port){
+	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port,
+	    task_t task, int *owned){
 		(void)port;
+		(void)owned;
+		(void)task;
 		return 0;
 	}) == KERN_FAILURE, "completed rejection fails");
 	require(mach_port_get_refs(mach_task_self(), capability,
 	    MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS && after == before,
 	    "completed rejection releases its offered reference");
+	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port,
+	    task_t task, int *owned){
+		pid_t target = 0;
+
+		require(pid_for_task(task, &target) == KERN_SUCCESS &&
+		    target == getpid(), "callback borrows the original task");
+		*owned = 1;
+		delayed = port;
+		return 1;
+	}) == KERN_SUCCESS, "completion-owned offer succeeds");
+	require(mach_port_get_refs(mach_task_self(), capability,
+	    MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS &&
+	    after == before + 1,
+	    "completion owner retains exactly one offered reference");
+	mach_port_deallocate(mach_task_self(), delayed);
+	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port,
+	    task_t task, int *owned){
+		(void)task;
+		*owned = 1;
+		mach_port_deallocate(mach_task_self(), port);
+		return 0;
+	}) == KERN_FAILURE, "completed owner can reject the offer");
+	require(mach_port_get_refs(mach_task_self(), capability,
+	    MACH_PORT_RIGHT_SEND, &after) == KERN_SUCCESS && after == before,
+	    "controller does not release a completion-owned reference twice");
 	mach_port_deallocate(mach_task_self(), capability);
 	require(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_DEAD_NAME,
 	    &dead) == KERN_SUCCESS, "dead offered name");

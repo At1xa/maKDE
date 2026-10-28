@@ -246,7 +246,8 @@ main(void)
 		@autoreleasepool {
 			owned = [[LifecycleWindowSubclass alloc]
 			    _initWithStatusBar:NSStatusBar.systemStatusBar
-			    length:22 priority:1000 systemInsertOrder:0];
+			    length:NSVariableStatusItemLength
+			    priority:1000 systemInsertOrder:0];
 			ownedview = [[LifecycleOwnedView alloc]
 			    initWithFrame:NSMakeRect(0, 0, 22, 22)];
 			((void (*)(id, SEL, id))objc_msgSend)(owned,
@@ -267,6 +268,9 @@ main(void)
 		    ownedview);
 		CHECK(mak4_status_lifecycle_unhook());
 		CHECK(ownedview.window && fixed.active);
+		[ownedview.window layoutIfNeeded];
+		CHECK(NSWidth(ownedview.window.frame) >= 22 &&
+		    NSHeight(ownedview.window.frame) > 0);
 		CHECK(object_getIvar(owned, window) == ownedview.window);
 		[NSStatusBar.systemStatusBar removeStatusItem:owned];
 		CHECK(mak4_status_lifecycle_hook(changed, 1));
@@ -405,6 +409,9 @@ main(void)
 		      item.visible);
 		CHECK(!object_getIvar(custom, window));
 		CHECK(next.button == nextbutton && nextbutton.window);
+		[nextbutton.window layoutIfNeeded];
+		CHECK(NSWidth(nextbutton.window.frame) >= 60 &&
+		    NSHeight(nextbutton.window.frame) > 0);
 		[NSStatusBar.systemStatusBar removeStatusItem:next];
 		CHECK(mak4_status_lifecycle_hook(changed, 1));
 		CHECK(method_getImplementation(method) == (IMP)allocate);

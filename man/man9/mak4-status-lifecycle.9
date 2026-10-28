@@ -117,11 +117,23 @@ Detaches and unregisters that item, closes and
 disposes the retained old model, and drains temporary backing references.
 Checks removal of the original server ID and repeated disposal.
 Reconstructs a fresh native model and registration with the original button.
+Initializes the native length before wake and checks identical server geometry.
 .It Sy make test-status-lifecycle
 Checks retained model backing and earlier orphan models with the production
 C function.
 Covers unsupported methods, a reentrant disposal exception,
 retry, repeated disposal and native restoration with the original button.
+Checks nonzero native window geometry after layout.
+.It Sy make probe-status-custom-model
+Checks the complete instruction hashes of \f(CR_termWindowIfOwner\fR and
+\f(CR_commonAwake\fR before touching an own-process custom status item.
+Observes the item length and custom-view frame through KVO.
+Disposes the server backing, then restores a new server ID on the same
+native window model through \f(CR_commonAwake\fR and \f(CR_wakeStatusItem\fR.
+Checks identical server geometry, the original view and window identities,
+the KVO classes and delivery of length changes after restoration.
+Writes
+.Pa build/probe/status-model-rebuild/custom-kvo.txt .
 .El
 .Sh RESULTS
 Results of
@@ -184,4 +196,9 @@ proves backing teardown and fresh-model
 restoration for an own-process base item.
 The probe does not admit disposing
 a live SwiftUI clock or arbitrary custom views.
-The disposed model cannot be reused as the restored native window.
+.Sy probe-status-custom-model
+admits same-model restoration for the probe's
+plain custom view with KVO observation on this build.
+The probe does not exercise painting, actions, callbacks during retirement
+or repeated cycles.
+SwiftUI backing disposal and restoration remain unproved.

@@ -822,7 +822,7 @@ int main(int argc,char **argv){@autoreleasepool{
     check("set hosts menu and action items, leaves custom view",[&]{
         writeConfig(directory,@{@"location":@"bottom",@"thickness":@40,@"background":@[@0.16,@0.18,@0.2]});
         std::string reply=call("set",directory.UTF8String);
-        require(reply.find("hosted=2")!=std::string::npos && reply.find("skipped=1")!=std::string::npos,"unexpected host counts");
+        require(reply.find("hosted=2")!=std::string::npos && reply.find("custom=0")!=std::string::npos,reply.c_str());
         require(customView.window==customWindow && customWindow.contentView!=nil,"custom view moved");
         NSWindow *host=menuItem.button.window;NSScreen *screen=host.screen ?: NSScreen.mainScreen;
         require([host.identifier isEqual:@"mak4.status-preview"] && host.visible,"menu button not in visible host");
@@ -1089,7 +1089,7 @@ int main(int argc,char **argv){@autoreleasepool{
         require(!strncmp(call("set",directory.UTF8String),"ERROR",5),"non-boolean customViews accepted");
         config[@"customViews"]=@YES;writeConfig(directory,config);
         std::string reply=call("set",directory.UTF8String);
-        require(reply.find("hosted=3")!=std::string::npos && reply.find("custom=1")!=std::string::npos && reply.find("skipped=0")!=std::string::npos,"custom view not hosted");
+        require(reply.find("hosted=3")!=std::string::npos && reply.find("custom=1")!=std::string::npos,reply.c_str());
         NSWindow *host=customView.window;
         require([host.identifier isEqual:@"mak4.status-preview"] && host.visible && customWindow.contentView!=customRoot,"custom root not rehosted");
         require(customRoot.frame.origin.y==round((40-customRootFrame.size.height)/2) && NSEqualRects(customView.frame,customFrame),"custom content not centred unchanged");
@@ -1246,8 +1246,8 @@ int main(int argc,char **argv){@autoreleasepool{
         NSRect screen=NSScreen.mainScreen.frame;
         NSString *layout=[NSString stringWithFormat:@"%d %g %g 44 1",getpid(),NSMaxX(screen),NSMaxY(screen)-44];
         [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-layout") object:layout userInfo:nil deliverImmediately:YES];
-        pumpUntil(^{return menuItem.button.window.visible && NSHeight(menuItem.button.frame)==44;});
-        require(NSMinY(menuItem.button.frame)==0 && NSHeight(menuNative.root.frame)==44,"standard button leaves a dead vertical strip");
+        pumpUntil(^{return menuItem.button.window.visible && NSHeight(menuItem.button.window.frame)==44;});
+        require(NSEqualSizes(menuItem.button.frame.size,menuNative.buttonFrame.size),"panel slot stretched the native button");
         for(CGFloat y:{0.5,43.5}){
             NSPoint p=NSMakePoint(NSMidX(menuItem.button.frame),y);
             NSView *hit=[menuItem.button.window.contentView hitTest:p];
