@@ -1,8 +1,11 @@
 /*
  * Loaded into Control Centre: detaches the clock status item from its window
- * for 20 s: both native item fields cleared, the window closed and its
- * backing terminated with the admitted _termWindowIfOwner, and AppKit's
- * automatic termination disabled meanwhile. Then restores with a
+ * for 20 s: both native item fields cleared, the view taken out of the
+ * window (a width change would otherwise resize the terminated window, whose
+ * frame-change handler in Control Centre then locks focus on the view and
+ * raises), the window closed and its backing terminated with the admitted
+ * _termWindowIfOwner, and AppKit's automatic termination disabled meanwhile.
+ * A forced frame change on the old window stands in for a width change. Then restores with a
  * fresh NSStatusBarWindow holding the same view and _wakeStatusItem, as the
  * status bar creates one. Reports to /private/tmp/mak4-clock-detach.txt where
  * the clock is before and after, and each exception.
@@ -89,14 +92,14 @@ place(NSWindow *w)
 	    NSStringFromRect(w.frame), w.visible];
 }
 
+static NSView *view;
+
 static void
 restore(long number)
 {
 	NSWindow *fresh;
-	NSView *view = item.view;
 
 	@try {
-		[window performSelector:sel_registerName("setStatusBarView:") withObject:nil];
 		fresh = [[NSClassFromString(@"NSStatusBarWindow") alloc]
 		    performSelector:sel_registerName("initForStatusItem:")
 		    withObject:item];
@@ -160,6 +163,9 @@ detach(void)
 		window.releasedWhenClosed = NO;
 		object_setIvarWithStrongDefault(item, windowfield, nil);
 		object_setIvarWithStrongDefault(item, cgsfield, nil);
+		view = item.view;
+		[window performSelector:sel_registerName("setStatusBarView:")
+		    withObject:nil];
 		[window close];
 		if (!window.visible && admitted("_termWindowIfOwner", 0x10c,
 		    "013562d2e3c61db3f58413a03c52f60b3"
@@ -174,6 +180,17 @@ detach(void)
 	say([NSString stringWithFormat:@"detached: listed=%d windowNumber=%ld "
 	    "viewWindow=%@", listed(number), (long)window.windowNumber,
 	    item.view.window]);
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+	    dispatch_get_main_queue(), ^{
+		@try {
+			NSRect frame = window.frame;
+			frame.size.width += 20;
+			[window setFrame:frame display:NO];
+			say(@"forced a frame change on the old window");
+		} @catch (NSException *exception) {
+			uncaught(exception);
+		}
+	});
 	for (int t = 10; t <= 20; t += 10)
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
 		    (int64_t)t * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

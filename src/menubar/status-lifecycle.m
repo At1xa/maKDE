@@ -45,6 +45,8 @@ typedef id (*Init)(id __attribute__((ns_consumed)), SEL, id, double, NSInteger,
 static struct Hook hooks[HOOK_COUNT];
 static Ivar windowfield, viewfield, cgsfield;
 static NSHashTable *items, *inert;
+/* Inert item -> its detached window. */
+static NSMapTable *detached;
 static NSMapTable *cells;
 static void (*changed)(void);
 static int active, sizing, customviews;
@@ -587,6 +589,61 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 	return 1;
 }
 
+/*
+ * An inert item draws nothing anywhere, so it also gives up its window: both
+ * native fields are cleared, the view taken out (its width changes would
+ * resize the dead window, and Control Centre's frame-change handler then
+ * locks focus on the view, which raises), the window is closed and its
+ * WindowServer window terminated. A window that cannot be terminated is put back, so the item
+ * only stays inert. An owner left without windows (Control Centre once its
+ * clock goes) would be ended by AppKit's automatic termination, which
+ * launchd does not restart: it is disabled while a window is detached.
+ */
+static void
+detach(NSStatusItem *item)
+{
+	NSWindow *window = object_getIvar(item, windowfield);
+	id registration = object_getIvar(item, cgsfield);
+	SEL content = sel_registerName("setStatusBarView:");
+	NSView *view;
+	BOOL visible, released;
+
+	if (!window || [detached objectForKey:item])
+		return;
+	view = ((id(*)(id, SEL))objc_msgSend)(item, sel_registerName("view")) ?:
+	    item.button;
+	if (!view || ![window respondsToSelector:content])
+		return;
+	visible = window.visible;
+	released = window.releasedWhenClosed;
+	@try {
+		window.releasedWhenClosed = NO;
+		object_setIvarWithStrongDefault(item, windowfield, nil);
+		object_setIvarWithStrongDefault(item, cgsfield, nil);
+		((void (*)(id, SEL, id))objc_msgSend)(window, content, nil);
+		[window close];
+		if (mak4_status_window_term((__bridge void *)item,
+		    (__bridge void *)window) == 1) {
+			if (!detached)
+				detached = [NSMapTable weakToStrongObjectsMapTable];
+			[NSProcessInfo.processInfo
+			    disableAutomaticTermination:@"mak4 status window"];
+			[detached setObject:@{@"window": window, @"view": view}
+			    forKey:item];
+			return;
+		}
+	} @catch (NSException *exception) {
+		fprintf(stderr, "Status inert window: %s\n",
+		    exception.reason.UTF8String);
+	}
+	object_setIvarWithStrongDefault(item, windowfield, window);
+	object_setIvarWithStrongDefault(item, cgsfield, registration);
+	window.releasedWhenClosed = released;
+	((void (*)(id, SEL, id))objc_msgSend)(window, content, view);
+	if (visible)
+		[window orderFront:nil];
+}
+
 void
 mak4_status_lifecycle_inert(NSStatusItem *item)
 {
@@ -597,6 +654,46 @@ mak4_status_lifecycle_inert(NSStatusItem *item)
 	[inert addObject:item];
 	((void (*)(id, SEL))objc_msgSend)(item,
 	    sel_registerName("_removeAllReplicants"));
+	detach(item);
+}
+
+/*
+ * The terminated window cannot serve again (woken, the status bar neither
+ * places nor recognises it): the item gets a fresh status window holding the
+ * same view, and waking the item registers it, as when the status bar
+ * creates one.
+ */
+int
+mak4_status_lifecycle_active(NSStatusItem *item)
+{
+	NSDictionary *saved = item ? [detached objectForKey:item] : nil;
+	NSWindow *window = saved[@"window"], *fresh;
+	NSView *view = saved[@"view"];
+	SEL content = sel_registerName("setStatusBarView:");
+
+	[inert removeObject:item];
+	if (!saved)
+		return 1;
+	[detached removeObjectForKey:item];
+	[NSProcessInfo.processInfo
+	    enableAutomaticTermination:@"mak4 status window"];
+	@try {
+		fresh = ((id(*)(id, SEL, id))objc_msgSend)(
+		    [NSClassFromString(@"NSStatusBarWindow") alloc],
+		    sel_registerName("initForStatusItem:"), item);
+		if (!fresh)
+			return 0;
+		fresh.title = window.title;
+		object_setIvarWithStrongDefault(item, windowfield, fresh);
+		((void (*)(id, SEL, id))objc_msgSend)(fresh, content, view);
+		((void (*)(id, SEL))objc_msgSend)(item,
+		    sel_registerName("_wakeStatusItem"));
+	} @catch (NSException *exception) {
+		fprintf(stderr, "Status inert window: %s\n",
+		    exception.reason.UTF8String);
+		return 0;
+	}
+	return object_getIvar(item, cgsfield) != nil;
 }
 
 NSDictionary *
@@ -782,6 +879,8 @@ mak4_status_lifecycle_unhook(void)
 
 	if (!restoreitems(items.allObjects))
 		return 0;
+	for (NSStatusItem *item in detached.keyEnumerator.allObjects)
+		mak4_status_lifecycle_active(item);
 	active = 0;
 	changed = NULL;
 	[items removeAllObjects];

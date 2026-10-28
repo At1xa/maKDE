@@ -64,7 +64,8 @@ Run the target alone, with the native bar visible.
 The Mission Control fade without native outputs.
 Run the target with the installed panel on.
 .It Cm make test-panel-retirement
-No \f(CRMenubar\fR output, no status window on screen and the native clock retired.
+No \f(CRMenubar\fR output, no status window on screen, no Control Centre status
+window and the native clock retired.
 Run the target with the installed panel on.
 .It Cm make probe- Ar name
 A probe of one native routine.
@@ -73,16 +74,15 @@ See
 .El
 .Ss Live suites
 .Cm make test-panel-retirement
-checks the current retirement boundary, which
-permits Control Centre's remaining off-screen clock window.
+checks the current retirement boundary.
 .Cm make test-panel-retirement-complete
-also rejects off-screen layer-25
-candidates in every Space.
-The layer is a conservative screen, not a producer
-identity; inspect surviving candidates before attributing those windows to the native
-bar.
-An empty census still needs separate producer recreation and restoration
-checks before retirement can be accepted.
+also rejects off-screen status windows
+in every Space.
+A layer-25 window counts when its owner's status inventory lists
+that window, since the layer alone does not identify a producer.
+An empty census
+still needs separate producer recreation and restoration checks before
+retirement can be accepted.
 .Pp
 .Cm make test-panel-command
 measures three installed

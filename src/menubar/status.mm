@@ -1602,7 +1602,9 @@ bool restore(bool keepPanelCache){
     for(NSDictionary *clock in inertClocks){
         NSWindow *window=clock[@"window"];NSView *root=clock[@"root"];
         window.ignoresMouseEvents=[clock[@"ignore"] boolValue];root.accessibilityHidden=[clock[@"ax"] boolValue];
-        if(clock[@"item"])mak4_status_registration_restore(clock[@"item"]);
+        // A detached clock gets a fresh window, registered as it wakes; otherwise
+        // its retired registration is installed again.
+        if(clock[@"item"]){mak4_status_registration_restore(clock[@"item"]);mak4_status_lifecycle_active(clock[@"item"]);}
     }
     inertClocks=nil;
     for(id observer in panelObservers)[NSDistributedNotificationCenter.defaultCenter removeObserver:observer];

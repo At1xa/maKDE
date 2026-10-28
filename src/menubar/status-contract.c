@@ -123,6 +123,14 @@ mak4_status_dispose_backings(void *value, void *retired_window)
 }
 
 int
+mak4_status_window_term(void *item, void *window)
+{
+	if (!pthread_main_np() || !mak4_status_contract())
+		return 0;
+	return dispose(item, window);
+}
+
+int
 mak4_status_contract(void)
 {
 	static const uint8_t uuid[16] = {0x61, 0xf7, 0x10, 0xbe, 0x91, 0x32,

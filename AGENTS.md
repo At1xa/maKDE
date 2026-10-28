@@ -4,7 +4,8 @@ Use the `suckless` and `antislop` skills.
 
 No GitHub: no Actions workflows, local build and test only, nothing tied to one
 Git host. Agent runners and repository snapshot managers are out of scope.
-Commit with the user's confirmed identity.
+Use the existing Git identity for commits. Do not ask for confirmation or repeat
+the identity unless it is missing or the user requests a change.
 
 Research is outside the checkout, in `$MAK4_RESEARCH` or `../mak4-research`:
 `work/` holds remaining work, one list per area, and `man/` the manuals' sources,

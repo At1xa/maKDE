@@ -14,8 +14,12 @@ struct Mak4StatusLifecycleCalls {
 int mak4_status_lifecycle_hook(void (*changed)(void), int custom);
 int mak4_status_lifecycle_unhook(void);
 int mak4_status_lifecycle_retire(NSStatusItem *item);
-/* An inert item keeps its window; it has no replicas or metrics updates. */
+/*
+ * An inert item has no replicas, metrics updates or WindowServer window;
+ * active gives it a fresh, registered window (0 on failure).
+ */
 void mak4_status_lifecycle_inert(NSStatusItem *item);
+int mak4_status_lifecycle_active(NSStatusItem *item);
 int mak4_status_requires_window(NSView *view);
 void mak4_status_lifecycle_place(NSStatusItem *item, NSRect frame);
 NSArray *mak4_status_lifecycle_items(void);

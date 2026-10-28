@@ -17,6 +17,29 @@ The function also finds earlier orphan models belonging to the same item.
 The disposal contract and instruction hash are checked before calling native code.
 Custom item subclasses and custom views require separate teardown admission.
 .Pp
+.Fn mak4_status_lifecycle_inert
+also retires the window of an inert item, the
+clock the panel draws itself.
+Both native fields are cleared and the view is
+taken out of the window.
+The window is closed, and
+.Fn mak4_status_window_term
+ends the window's WindowServer window with the admitted \f(CR_termWindowIfOwner\fR.
+.Pp
+The view comes out first, because a width change would resize the dead window.
+Control Centre's frame-change handler then locks focus on the view, which
+raises.
+AppKit's automatic termination stays disabled while a window is
+detached, since an owner left without windows is ended and not restarted.
+.Pp
+.Fn mak4_status_lifecycle_active
+restores the clock with a fresh status window
+holding the same view.
+Waking the item registers the fresh window, and the
+status bar places the fresh window.
+A woken terminated window is neither
+placed nor recognised.
+.Pp
 .Pa status-lifecycle.m
 keeps a failed disposal pending and retries when reading
 the item state.
