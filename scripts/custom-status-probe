@@ -28,5 +28,9 @@ id=$({ cat "$SOURCE"; "${compiler[@]}" --version 2>/dev/null; printf '%s\n' "${f
   "$ROOT/build/mak4-hash" -a 256 | cut -c1-16)
 binary=$DIR/probe-$id
 [[ -x $binary ]] || "${compiler[@]}" -parse-as-library ${flags[@]+"${flags[@]}"} "$SOURCE" -o "$binary"
+if [[ ${MAK4_CUSTOM_STATUS_BUILD_ONLY:-0} == 1 ]]; then
+  echo "$binary"
+  exit 0
+fi
 "$binary" "$output"
 echo "$output"

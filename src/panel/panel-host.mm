@@ -256,6 +256,7 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::MenuVisibility _nativeVisibility;
  nativePresentation::StatusRegistrations _statusRegistrations;
  NSMutableSet<NSNumber *> *_statusPending;
+ struct mak4_status_launches *_statusLaunches;
  nativePresentation::MenuFrames _nativeFrames;
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
@@ -274,7 +275,7 @@ static NSString *drawnApplet(NSDictionary *item){
  struct mak4_dock_session *_dockSession;
  struct mak4_owner_watch *_dockWatch;
  pid_t _dockPid;
- BOOL _dockReady;
+ BOOL _dockReady,_watchingApplets;
  BOOL _watchingApplications;
  kdePanel::FloatingAnimation _floatingAnimation;
  BOOL _floatingFramePending;
@@ -320,12 +321,14 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::Overview _overview;
 }
 - (void)dealloc {
+ if(_watchingApplets)tray_applets_unwatch();
  mak4_menu_query_stop(_fallbackQuery);
  if(_watchingApplications)[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];
  mak4_dock_session_stop(_dockSession);
  mak4_owner_watch_stop(_dockWatch);
  mak4_docking_clear(&_docking);
  mak4_space_clear(&_spaceState);
+ mak4_status_launches_stop(_statusLaunches);
  mak4_status_host_stop(_trayTransport);
  for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
@@ -949,6 +952,7 @@ static NSString *drawnApplet(NSDictionary *item){
  auto known=std::find(_statusOrder.begin(),_statusOrder.end(),pid);
  _trayLayout=nil;
  if(width<0){
+  [_statusRebinds removeObjectForKey:@(pid)];
   if(known!=_statusOrder.end())_statusOrder.erase(known);
   _statusTrayGrid.erase(pid);_statusSent.erase(pid);
   [_traySurfaces removeObjectForKey:@(pid)];[_trayPixels removeObjectForKey:@(pid)];
@@ -1073,8 +1077,9 @@ static bool disposableOwner(pid_t pid){
   if(port.length && [_statusRebinds[pid] unsignedLongLongValue]==birth)continue;
   if(port.length)_statusRebinds[pid]=@(birth);
   [_statusPending addObject:pid];
+  [self watchStatusOwner:pid.intValue];
   __weak MAK4PanelHost *weak=self;
-  if(!mak4_status_launch(_root,state,pid.intValue,^{MAK4PanelHost *owner=weak;if(owner)[owner->_statusPending removeObject:pid];})){[_statusPending removeObject:pid];[_statusRebinds removeObjectForKey:pid];}
+  if(!mak4_status_launch(_statusLaunches,_root,state,pid.intValue,^(int success){MAK4PanelHost *owner=weak;if(owner){[owner->_statusPending removeObject:pid];if(!success)[owner->_statusRebinds removeObjectForKey:pid];}})){[_statusPending removeObject:pid];[_statusRebinds removeObjectForKey:pid];}
  }
 }
 - (void)readTrayPixels {
@@ -1160,7 +1165,7 @@ static bool disposableOwner(pid_t pid){
   [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
    MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;
    owner->_dockReady=success;owner->_overview.refresh();
-   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready();}
+   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready();[owner watchApplets];}
    else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
   });
 }
@@ -1174,15 +1179,24 @@ static void appletsChanged(void *context){
  for(NSPanel *window in host->_windows)for(NSView *view in [host compositionIn:window].subviews)
   if([view isKindOfClass:MAK4RemoteSurfaceView.class] && ((MAK4RemoteSurfaceView *)view).applet)[(MAK4RemoteSurfaceView *)view drawApplet];
 }
-- (void)start {
- if(self.ownsSessionEndpoint)[self startTrayPixels];
+- (void)watchApplets {
+ if(_watchingApplets || !_running)return;
+ _watchingApplets=YES;
  tray_applets_watch([_root stringByAppendingPathComponent:@"assets/oxygen-tray"].fileSystemRepresentation,appletsChanged,(__bridge void *)self);
+}
+- (void)start {
+ __weak MAK4PanelHost *weakApplets=self;
+ if(self.ownsSessionEndpoint){_statusLaunches=mak4_status_launches_create();need(_statusLaunches,"Cannot create status-launch session");}
+ milestone("start");if(self.ownsSessionEndpoint)[self startTrayPixels];milestone("tray pixels");
+ // The applets' first reads (input source, now playing, audio) take 100-200 ms: they
+ // start once the panel is ready, or after a second if it never reports ready.
+ dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[weakApplets watchApplets];});
  _running=YES;
  if(self.ownsSessionEndpoint && !_watchingApplications){
   [NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:nullptr];
   _watchingApplications=YES;
  }
- [self repairDock:nil];
+ milestone("applets");[self repairDock:nil];milestone("Dock session");
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations.start(^{[weak statusItemsChanged];});
  _nativeVisibility.start(^(bool visible){
@@ -1198,7 +1212,7 @@ static void appletsChanged(void *context){
   }
   [owner measure];
  });
- _overview.start(^(bool active){
+ milestone("visibility");_overview.start(^(bool active){
   MAK4PanelHost *owner=weak;if(!owner)return;
   if(active)for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
   [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:active?@"1":@"0" userInfo:nil deliverImmediately:YES];
@@ -1239,11 +1253,11 @@ static void appletsChanged(void *context){
   pid_t gone=[note.userInfo[NSWorkspaceApplicationKey] processIdentifier];owner->_moves.forget(gone);mak4_space_forget_pid(&owner->_spaceState,gone);[owner postFronts];[owner menuChanged:[NSString stringWithFormat:@"%d -1",gone]];
   [owner statusOwnerExited:gone];[owner scheduleMeasure];
  }]];
- _moves.start(^{[weak scheduleMeasure];});
- [self seedFronts];
+ milestone("observers");_moves.start(^{[weak scheduleMeasure];});milestone("moves");
+ [self seedFronts];milestone("fronts");
  _observers=[NSMutableArray new];
  [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak buildWindows];}]];
- [self buildWindows];
+ milestone("before windows");[self buildWindows];milestone("windows built");
  _nativeFrames.start(^(uint32_t type,uint32_t window){
   MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
   if(type==0x32b){[owner scheduleFrameRefresh];return;}
@@ -1277,12 +1291,15 @@ static void appletsChanged(void *context){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ _running=NO;
+ auto launches=_statusLaunches;_statusLaunches=nullptr;mak4_status_launches_stop(launches);
+ [_statusPending removeAllObjects];
  mak4_menu_query_stop(_fallbackQuery);_fallbackQuery=nullptr;_fallbackItems=nil;
  if(_watchingApplications){[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];_watchingApplications=NO;}
  mak4_dock_session_stop(_dockSession);_dockSession=nullptr;
  mak4_owner_watch_stop(_dockWatch);_dockWatch=nullptr;_dockPid=0;_dockReady=NO;
  [_statusRebinds removeAllObjects];
- tray_applets_unwatch();
+ if(_watchingApplets){tray_applets_unwatch();_watchingApplets=NO;}
  for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  [_statusExitSources removeAllObjects];
  mak4_status_host_stop(_trayTransport);_trayTransport=nullptr;
@@ -1290,7 +1307,6 @@ static void appletsChanged(void *context){
  if(_trayPixelSource){dispatch_source_cancel(_trayPixelSource);_trayPixelSource=nil;}
  _trayPixelPort=MACH_PORT_NULL;
  [_trayPixels removeAllObjects];
- _running=NO;
  [self postSourceLayouts];
  _moves.stop();_docked=NO;menuSurface::docked=false;mak4_docking_clear(&_docking);
  _floatingAnimation={};menuSurface::floatingness=1;

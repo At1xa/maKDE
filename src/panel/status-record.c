@@ -24,6 +24,36 @@ mak4_status_owner_birth(pid_t pid)
 }
 
 int
+mak4_status_record_add(const char *path, pid_t pid)
+{
+	char line[32];
+	ssize_t count;
+	size_t size, written = 0;
+	int fd, result = -1;
+
+	if (pid <= 0)
+		return -1;
+	size = (size_t)snprintf(line, sizeof(line), "%d\n", pid);
+	if ((fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC,
+	    0600)) < 0)
+		return -1;
+	if (flock(fd, LOCK_EX) < 0)
+		goto done;
+	while (written < size) {
+		count = write(fd, line + written, size - written);
+		if (count < 0 && errno == EINTR)
+			continue;
+		if (count <= 0)
+			goto done;
+		written += (size_t)count;
+	}
+	result = 0;
+done:
+	close(fd);
+	return result;
+}
+
+int
 mak4_status_record_forget(const char *path, pid_t pid)
 {
 	struct stat st;

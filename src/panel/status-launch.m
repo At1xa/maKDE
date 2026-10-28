@@ -1,29 +1,82 @@
 #import <Foundation/Foundation.h>
 #include <libproc.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "status-launch.h"
 #include "status-record.h"
 
-static void
-recordowner(NSString *state, pid_t pid)
-{
-	NSString *record;
-	NSFileHandle *out;
-	NSData *line;
+struct mak4_status_launches {
+	CFMutableSetRef tasks;
+	unsigned refs;
+	int stopped;
+};
 
-	record = [state stringByAppendingPathComponent:@"status.pids"];
-	out = [NSFileHandle fileHandleForWritingAtPath:record];
-	if (!out) {
-		[NSFileManager.defaultManager createFileAtPath:record
-		    contents:nil attributes:nil];
-		out = [NSFileHandle fileHandleForWritingAtPath:record];
+static void
+release(struct mak4_status_launches *launches)
+{
+	if (--launches->refs)
+		return;
+	CFRelease(launches->tasks);
+	free(launches);
+}
+
+struct mak4_status_launches *
+mak4_status_launches_create(void)
+{
+	struct mak4_status_launches *launches = calloc(1, sizeof(*launches));
+
+	if (!launches)
+		return NULL;
+	launches->tasks = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+	if (!launches->tasks) {
+		free(launches);
+		return NULL;
 	}
-	line = [[@(pid).stringValue stringByAppendingString:@"\n"]
-	    dataUsingEncoding:NSUTF8StringEncoding];
-	[out seekToEndOfFile];
-	[out writeData:line];
-	[out closeFile];
+	launches->refs = 1;
+	return launches;
+}
+
+void
+mak4_status_launches_stop(struct mak4_status_launches *launches)
+{
+	if (!launches)
+		return;
+	launches->stopped = 1;
+	for (NSTask *task in [(__bridge NSSet *)launches->tasks allObjects])
+		while (task.running)
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, false);
+	release(launches);
+}
+
+static int
+track(struct mak4_status_launches *launches, NSTask *task,
+    void (^completed)(int))
+{
+	NSError *error = nil;
+
+	if (!launches || launches->stopped || !completed)
+		return 0;
+	CFSetAddValue(launches->tasks, (__bridge CFTypeRef)task);
+	launches->refs++;
+	task.terminationHandler = ^(NSTask *finished) {
+		int code = finished.terminationStatus;
+
+		CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+			CFSetRemoveValue(launches->tasks,
+			    (__bridge CFTypeRef)finished);
+			if (!launches->stopped)
+				completed(code);
+			release(launches);
+		});
+		CFRunLoopWakeUp(CFRunLoopGetMain());
+	};
+	if ([task launchAndReturnError:&error])
+		return 1;
+	CFSetRemoveValue(launches->tasks, (__bridge CFTypeRef)task);
+	launches->refs--;
+	fprintf(stderr, "Panel: %s\n", error.localizedDescription.UTF8String);
+	return 0;
 }
 
 static NSTask *
@@ -47,34 +100,30 @@ task(NSString *state, NSString *executable, NSArray *arguments)
 }
 
 static int
-launchstatus(NSString *root, NSString *state, pid_t pid, uint64_t birth,
-    void (^finished)(void))
+launchstatus(struct mak4_status_launches *launches, NSString *root,
+    NSString *state, pid_t pid, uint64_t birth,
+    void (^finished)(int))
 {
 	NSTask *status;
-	NSError *error = nil;
+
+	if (launches->stopped || mak4_status_owner_birth(pid) != birth)
+		return 0;
 
 	status = task(state, [root stringByAppendingPathComponent:
 	    @"build/menubar-status"], @[root, @"on", @"--pid",
 	    @(pid).stringValue]);
-	status.terminationHandler = ^(NSTask *completed) {
-		int code = completed.terminationStatus;
-
-		dispatch_async(dispatch_get_main_queue(), ^{
-			finished();
-			if (code) {
-				fprintf(stderr, "Panel: pid %d status update "
-				    "failed\n", pid);
-				return;
-			}
-			if (mak4_status_owner_birth(pid) != birth)
-				return;
-			recordowner(state, pid);
-		});
-	};
-	if ([status launchAndReturnError:&error])
-		return 1;
-	fprintf(stderr, "Panel: %s\n", error.localizedDescription.UTF8String);
-	return 0;
+	/* Off reads this record only after the host has drained its launches. */
+	if (mak4_status_record_add([[state stringByAppendingPathComponent:
+	    @"status.pids"] fileSystemRepresentation], pid)) {
+		fprintf(stderr, "Panel: cannot record status owner %d\n", pid);
+		return 0;
+	}
+	return track(launches, status, ^(int code) {
+		finished(!code && mak4_status_owner_birth(pid) == birth);
+		if (code)
+			fprintf(stderr, "Panel: pid %d status update "
+			    "failed\n", pid);
+	});
 }
 
 /*
@@ -128,32 +177,28 @@ icons(NSString *root, NSString *state, pid_t pid)
 }
 
 int
-mak4_status_launch(NSString *root, NSString *state, pid_t pid,
-    void (^finished)(void))
+mak4_status_launch(struct mak4_status_launches *launches,
+    NSString *root, NSString *state, pid_t pid,
+    void (^finished)(int))
 {
 	uint64_t birth;
 	NSTask *load;
-	NSError *error = nil;
 
+	if (!launches || launches->stopped || !finished)
+		return 0;
 	birth = mak4_status_owner_birth(pid);
 	if (!birth)
 		return 0;
 	if (!(load = icons(root, state, pid)))
-		return launchstatus(root, state, pid, birth, finished);
-	load.terminationHandler = ^(NSTask *completed) {
-		int code = completed.terminationStatus;
-
-		dispatch_async(dispatch_get_main_queue(), ^{
-			if (code)
-				fprintf(stderr, "Panel: pid %d icon runtime "
-				    "failed\n", pid);
-			if (mak4_status_owner_birth(pid) != birth ||
-			    !launchstatus(root, state, pid, birth, finished))
-				finished();
-		});
-	};
-	if ([load launchAndReturnError:&error])
+		return launchstatus(launches, root, state, pid, birth, finished);
+	if (track(launches, load, ^(int code) {
+		if (code)
+			fprintf(stderr, "Panel: pid %d icon runtime "
+			    "failed\n", pid);
+		if (mak4_status_owner_birth(pid) != birth ||
+		    !launchstatus(launches, root, state, pid, birth, finished))
+			finished(0);
+	}))
 		return 1;
-	fprintf(stderr, "Panel: %s\n", error.localizedDescription.UTF8String);
-	return launchstatus(root, state, pid, birth, finished);
+	return launchstatus(launches, root, state, pid, birth, finished);
 }

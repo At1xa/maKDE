@@ -89,6 +89,12 @@ static int ownerWatch(NSString *root){
   bool same=token.pointerValue!=nullptr;
   for(unsigned i=0;i<1000;++i){[host watchStatusOwner:getpid()];same&=watches[@(getpid())]==token;}
   check::that(same && watches.count==1,"Host announcements retain one watcher and one token for an unchanged process");
+  NSMutableDictionary *rebinds=[host valueForKey:@"statusRebinds"];
+  rebinds[@(getpid())]=@123;
+  [host statusChanged:[NSString stringWithFormat:@"%d -1",getpid()]];
+  check::that(rebinds.count==0 && watches.count==0,"Retired status owners release rebind state and their exit watcher");
+  [host statusChanged:[NSString stringWithFormat:@"%d 0",getpid()]];
+  check::that(watches.count==1,"A retired owner can announce a new item and receive a fresh watcher");
  }
  pump(.04);
  check::that(released==nil,"Exit watcher callbacks do not retain the host after teardown");

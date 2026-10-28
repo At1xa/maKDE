@@ -95,6 +95,15 @@ The test requires a running panel and restores the panel after each off attempt,
 including a failed off command.
 Run the test after building and installing.
 .Pp
+.Pa build/native-menu-geometry-probe
+records the foreground application's
+native menu bar and title bounds through accessibility.
+Build with
+.Cm make build/native-menu-geometry-probe AUTO_INSTALL=0 .
+The probe prints the owner PID and geometry without menu text or activation.
+Compare output before on and after off to check restored native menu geometry.
+The probe requires accessibility access and a visible native menu bar.
+.Pp
 A live suite can activate applications, open menus and start Mission Control.
 .Pp
 .Bl -enum -compact

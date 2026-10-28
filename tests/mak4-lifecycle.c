@@ -87,9 +87,8 @@ fixture(int argc, char **argv)
 		char *path, *text;
 		int status = 0;
 
-		if (argc >= 5 && !strcmp(argv[1], "row") &&
-		    !strcmp(argv[4], "icon-theme")) {
-			path = pathf("%s/icon-theme.rc", argv[2]);
+		if (argc >= 5 && !strcmp(argv[1], "row")) {
+			path = pathf("%s/%s.rc", argv[2], argv[4]);
 			text = read_text(path);
 			status = text ? atoi(text) : 0;
 			free(text);
@@ -215,15 +214,27 @@ fixture(int argc, char **argv)
 			CHECK(argc >= 4);
 			if (!strcmp(argv[2], "alive"))
 				return file_exists(argv[3]) ? 0 : 1;
-			if (!strcmp(argv[2], "stop")) {
+			if (!strcmp(argv[2], "stop") || !strcmp(argv[2], "drain")) {
+				CHECK(!strcmp(argv[2], strstr(argv[3], "/host.pid") ?
+				    "drain" : "stop"));
 				unlink(argv[3]);
 				return 0;
 			}
 			CHECK(!strcmp(argv[2], "spawn"));
+			if (getenv("MAK4_FIXTURE_HOST_DELAY") &&
+			    strstr(argv[3], "/host.pid"))
+				usleep(400000);
 			CHECK(write_text(argv[3], "12345 fixture\n") == 0);
 			return 0;
 		}
 		CHECK(!strcmp(name, "status-owners"));
+		if (!strcmp(argv[2], "apply")) {
+			char *host = pathf("%s/mak4/panel/host.pid",
+			    getenv("MAK4_ROOT"));
+
+			CHECK(file_exists(host));
+			free(host);
+		}
 		if (fail && !strcmp(fail, "status"))
 			return 1;
 		puts("PASS: fixture status owners");
@@ -372,10 +383,21 @@ main(int argc, char **argv)
 	remove_tree(path);
 	free(path);
 
+	CHECK(setenv("MAK4_FIXTURE_HOST_DELAY", "1", 1) == 0);
 	CHECK(panel_cmd(1, on) == 0);
+	unsetenv("MAK4_FIXTURE_HOST_DELAY");
 	CHECK(panel_alive("host") == 0);
 	CHECK(panel_alive("menus") == 0);
+	CHECK(write_text(trace, "") == 0);
 	CHECK(panel_cmd(1, off) == 0);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "mak4-windowserver\theight-restore\t"));
+	path = pathf("menubar-bar\t%s\toff\n", root);
+	CHECK(strstr(text, path));
+	CHECK(strstr(text, "mak4-windowserver\theight-restore\t") <
+	    strstr(text, path));
+	free(path);
+	free(text);
 	CHECK(panel_alive("host") != 0);
 	CHECK(panel_alive("menus") != 0);
 	CHECK(!is_on("panel"));
@@ -487,6 +509,15 @@ main(int argc, char **argv)
 	CHECK(run_all("status", NULL) != 0);
 	CHECK(run_all("on", NULL) == 0);
 	CHECK(!restart_requested("Dock"));
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0);
+	CHECK(write_text(trace, "") == 0);
+	CHECK(run_all("off", NULL) != 0);
+	CHECK(panel_alive("host") != 0);
+	CHECK(panel_alive("menus") != 0);
+	text = read_text(trace);
+	CHECK(text && !strstr(text, "\tspawn\t"));
+	free(text);
+	unsetenv("MAK4_FIXTURE_FAIL");
 	CHECK(run_all("off", NULL) == 0);
 	unsetenv("MAK4_FIXTURE_TRACE");
 	remove_tree(tmp);

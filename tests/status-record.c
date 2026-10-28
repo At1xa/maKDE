@@ -34,6 +34,15 @@ main(void)
 	fclose(file);
 	CHECK(unlink(path) == 0);
 	CHECK(mak4_status_record_forget(path, 42) == 0);
+	CHECK(mak4_status_record_add(path, 42) == 0);
+	CHECK(mak4_status_record_add(path, 7) == 0);
+	CHECK(mak4_status_record_add(path, 0) != 0);
+	CHECK((file = fopen(path, "r")) != NULL);
+	memset(data, 0, sizeof(data));
+	CHECK(fread(data, 1, sizeof(data), file) == 5);
+	CHECK(!strcmp(data, "42\n7\n"));
+	fclose(file);
+	CHECK(unlink(path) == 0);
 	puts("PASS: status record removes exited PIDs and preserves peers");
 	return 0;
 }

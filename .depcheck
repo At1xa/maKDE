@@ -14,5 +14,6 @@ Foundation/
 libproc.h
 objc/
 ptrauth.h
+QuartzCore/
 sandbox.h
 servers/bootstrap.h

@@ -1,0 +1,73 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-LAUNCH 3
+.Os mak4
+.Sh NAME
+.Nm mak4-status-launch
+.Nd own status-injection subprocesses through panel shutdown
+.Sh SYNOPSIS
+\f(CR#include <Foundation/Foundation.h>\fR
+.Pp
+\f(CR#include \(dqsrc/panel/status-launch.h\(dq\fR
+.Pp
+\f(CRstruct mak4_status_launches *mak4_status_launches_create(void);\fR
+.Pp
+\f(CRint mak4_status_launch(struct mak4_status_launches *launches, NSString *root, NSString *state, pid_t pid, void (\(hafinished)(int success));\fR
+.Pp
+\f(CRvoid mak4_status_launches_stop(struct mak4_status_launches *launches);\fR
+.Sh DESCRIPTION
+Each panel host owns a launch session used only on the main thread.
+Creation returns null on allocation failure.
+Launching returns nonzero after starting a subprocess and zero on failure.
+.Pp
+Before starting the status controller, the launcher appends the target PID
+to \f(CRstatus.pids\fR under the same file lock used for owner removal.
+A record failure prevents injection.
+The record remains available for restoration even if the command fails.
+.Pp
+Completion runs on the main run loop and reports success only when the command
+succeeded and the target's birth time still matches.
+The host clears its pending launch and allows a failed rebind to retry on
+a later owner notice.
+.Pp
+Stop marks the session stopped, prevents later icon-to-status stages and
+waits for launched subprocesses to exit while servicing the main run loop.
+The running status transport remains available during this drain.
+Stopped sessions do not invoke the caller's completion block.
+Stop releases the session, and null is accepted.
+Queued completion blocks retain the session until discarded.
+.Pp
+The host's process supervisor uses \f(CRpanel-process drain FILE\fR on shutdown.
+Drain sends TERM and waits up to 30 seconds without sending KILL.
+If the host remains alive, drain returns failure and retains its PID record.
+Other supervised processes keep the ordinary TERM-then-KILL stop policy.
+.Pp
+\f(CRmak4 panel off\fR waits for host shutdown before restoring recorded status
+owners, so a pending subprocess cannot publish a new status record after
+restoration starts.
+If a native injection times out with a worker still running, its controller
+waits for that worker's exit before returning the exception.
+The host's drain therefore retains ownership through late target work too.
+.Sh TESTS
+.Sy make test-status-launch AUTO_INSTALL=0
+uses disposable subprocesses to
+check pending records, shutdown during each stage, suppressed callbacks,
+failure reporting and a fresh session after stop.
+The test also stops a session from its completion callback.
+.Pp
+.Sy make test-panel-process AUTO_INSTALL=0
+checks that a drain timeout
+retains the live child and its ownership record.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/panel/status-launch.m
+Foundation subprocess handling and launch-session lifetime.
+.It Pa src/panel/status-record.c
+Locked append and removal of restoration PIDs.
+.It Pa tests/status-launch.m
+Disposable icon and status subprocess fixtures.
+.El
+.Sh SEE ALSO
+.Xr mak4-owner-watch 3 ,
+.Xr mak4-panel 7 ,
+.Xr mak4-runtime-failures 7 ,
+.Xr mak4-tests 8

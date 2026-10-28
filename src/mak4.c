@@ -1098,7 +1098,7 @@ panel_stop_start(const char *name)
 
 	vpush(&a, "luajit");
 	vpush_owned(&a, pathf("%s/src/panel-process", root));
-	vpush(&a, "stop");
+	vpush(&a, !strcmp(name, "host") ? "drain" : "stop");
 	vpush_owned(&a, panel_pid(name));
 	pid = spawn_exec(vargv(&a), -1, -1);
 	vfree(&a);
@@ -1246,10 +1246,10 @@ static int
 panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 {
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
-	uint64_t ws_start, menu_start, host_start;
+	uint64_t ws_start, menu_start, host_start, tray_start;
 	pid_t old_menus, old_host, watcher_spawn, host_spawn;
 	pid_t height_job, tray_job;
-	int rc;
+	int rc, icon_rc;
 
 	if (is_on("menu-bar/background"))
 		die("menu-bar background styles Apple's bar; turn it off "
@@ -1321,22 +1321,16 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		_exit(failed);
 	}
 	fflush(stdout);
+	tray_start = now_ms();
 	tray_job = fork_checked();
 	if (tray_job == 0) {
-		uint64_t tray_start = now_ms();
-		int f = 0;
-
 		if (!(getenv("MAK4_ICONS_APPLIED") &&
 		      *getenv("MAK4_ICONS_APPLIED"))) {
 			silence_stdout();
 			if (menubar_icons("on", 0, NULL))
 				_exit(2);
 		}
-		if (panel_status("apply", pathf("%s/status.log", panel_state),
-		                 (int)status_items->n, status_items->v))
-			f = 1;
-		part_time("system-tray", tray_start);
-		_exit(f);
+		_exit(0);
 	}
 	/*
 	 * The host does not wait for the Global Menu: starting, it asks every
@@ -1411,12 +1405,23 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	}
 	part_time("window", host_start);
 	rc = wait_status(height_job);
-	if (wait_status(tray_job) || rc) {
+	icon_rc = wait_status(tray_job);
+	if (icon_rc || rc) {
 		char *off[] = {(char *)"off"};
 
+		fprintf(stderr, "Panel setup: WindowServer exit %d, "
+		    "icons exit %d\n", rc, icon_rc);
 		panel_cmd(1, off);
 		die("panel update incomplete; replacement retired");
 	}
+	if (panel_status("apply", pathf("%s/status.log", panel_state),
+	                 (int)status_items->n, status_items->v)) {
+		char *off[] = {(char *)"off"};
+
+		panel_cmd(1, off);
+		die("status update incomplete; replacement retired");
+	}
+	part_time("system-tray", tray_start);
 	if (exclude && *exclude)
 		printf("PASS: KDE panel on (excluded from injection: %s).\n",
 		       exclude);
@@ -1460,6 +1465,8 @@ panel_off(struct vec *menus, struct vec *status_items)
 		size_t i;
 
 		silence_stdout();
+		if (windowserver("height-restore"))
+			restore = 1;
 		for (i = 0; i < menus->n; i++)
 			vpush(&a, menus->v[i]);
 		vpush(&a, "off");
@@ -1473,8 +1480,6 @@ panel_off(struct vec *menus, struct vec *status_items)
 		if (windowserver("kawase-off"))
 			restore = 1;
 		if (windowserver("outputs-restore"))
-			restore = 1;
-		if (windowserver("height-restore"))
 			restore = 1;
 		_exit(restore);
 	}

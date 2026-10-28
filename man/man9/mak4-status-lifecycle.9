@@ -46,15 +46,11 @@ the item state.
 Reentrant callbacks cannot start a second disposal.
 Restoration rollback also disposes its detached temporary models.
 .Pp
-An owner with a live command endpoint binds the offer through that endpoint;
-injection is used when the endpoint is absent.
-A delivery error is not replayed.
-.Pp
-An unconfirmed injected capability offer keeps the offered target right alive.
-The delayed worker can finish binding without using a name already revoked
-by the controller.
-Completed rejection releases the offered reference.
-An unconfirmed offer's retained reference lasts until the owner exits.
+The controller injects capability offers using the original borrowed task.
+Cleanup owns one offered reference through worker exit, including rejection.
+An unconfirmed call waits for worker exit before propagating its exception.
+See
+.Xr mak4-reclaim 8 .
 .Bl -tag -width 15n -compact
 .It AppKit UUID
 \f(CR61f710be91323cc2883d066365fba1ad\fR
@@ -89,6 +85,11 @@ The 268-byte instruction range has SHA-256
 REA assembly and the saved AppKit project identify the same routine.
 Temporary backing references must drain before the server window disappears.
 \f(CRNSWindow._destroyRealWindow:\fR is a no-op on this build.
+.It Li NSWindow._commonAwake , Li 0x183e7777c
+Recreates backing on a terminated retained window model.
+Status registration and placement still require \f(CR_wakeStatusItem\fR.
+The 1784-byte instruction range has SHA-256
+\f(CR9224ec5d8248fc3513fd2a2a42ca0ae4673605b072b88f90bbd67385ccbf51c0\fR.
 .El
 .Sh PROBES
 .Bl -tag -width Ds
@@ -124,6 +125,7 @@ C function.
 Covers unsupported methods, a reentrant disposal exception,
 retry, repeated disposal and native restoration with the original button.
 Checks nonzero native window geometry after layout.
+Native placement must be active for the geometry checks.
 .It Sy make probe-status-custom-model
 Checks the complete instruction hashes of \f(CR_termWindowIfOwner\fR and
 \f(CR_commonAwake\fR before touching an own-process custom status item.
@@ -134,6 +136,39 @@ Checks identical server geometry, the original view and window identities,
 the KVO classes and delivery of length changes after restoration.
 Writes
 .Pa build/probe/status-model-rebuild/custom-kvo.txt .
+.It Sy make probe-status-custom-cycles
+Checks eight backing teardown and restoration cycles on a retained custom
+window model with a drawing view and KVO observation.
+Retired phases require no own-process layer-25 window, no native item window
+field and no registration after wake, metrics, replication and frame pressure.
+Drawing, direct mouse callbacks and window-resize notifications stay active.
+Restoration preserves the view, window and KVO classes and exact server bounds.
+Autorelease pools drain between phases so temporary backing references do not
+cross a cycle boundary.
+.Pp
+The probe requires native placement to be active; stop the installed panel
+before running and restore its prior state afterward.
+Output is
+.Pa build/probe/status-model-rebuild/custom-cycles.txt .
+Restore-call timing excludes the separate event-drain timing.
+The attached constraint count must remain stable across cycles.
+.It Sy make probe-status-swiftui-model
+Runs the existing SwiftUI fixture with a backing-lifecycle probe injected
+into that fixture alone.
+Requires native placement, with the installed panel stopped and its prior
+state restored afterward.
+The fixture's synchronous setup has an explicit autorelease-pool boundary
+before retirement so temporary backing references drain.
+The fixture's closed rehosting panel also gives up its server backing.
+.Pp
+Checks zero own-process layer-25 windows during retirement, detached
+hosting-view rendering under wake and replication pressure.
+Restoration preserves the window model and hosting view with a fresh server ID.
+The fixture also checks popover anchoring before the retirement experiment.
+Writes
+.Pa build/probe/status-model-rebuild/swift.txt
+and
+.Pa build/probe/status-model-rebuild/swift-fixture.json .
 .El
 .Sh RESULTS
 Results of
@@ -196,9 +231,19 @@ proves backing teardown and fresh-model
 restoration for an own-process base item.
 The probe does not admit disposing
 a live SwiftUI clock or arbitrary custom views.
+.Pp
 .Sy probe-status-custom-model
 admits same-model restoration for the probe's
 plain custom view with KVO observation on this build.
 The probe does not exercise painting, actions, callbacks during retirement
 or repeated cycles.
-SwiftUI backing disposal and restoration remain unproved.
+.Pp
+.Sy probe-status-custom-cycles
+covers those operations for its own drawing view.
+Neither custom probe admits arbitrary application view behavior or SwiftUI.
+.Pp
+.Sy probe-status-swiftui-model
+covers backing disposal, detached rendering
+and restoration for the existing fixture's hosting view.
+The probe does not prove live state updates, input, accessibility or popup anchoring
+while the hosting view is detached, or arbitrary application compatibility.

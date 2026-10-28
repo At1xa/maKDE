@@ -155,14 +155,15 @@ function M.legacy(root)
 	end
 	return found
 end
-function M.stop(path)
+function M.stop(path, drain)
 	local pid, start = record(path)
 	local function alive() return pid ~= nil and identity(pid) == start end
-	for _, signal in ipairs({15, 9}) do
+	assert(not drain or (drain > 0 and drain < math.huge), 'Invalid drain timeout')
+	for _, signal in ipairs(drain and {15} or {15, 9}) do
 		if not alive() then break end
 		assert(ffi.C.kill(pid, signal) == 0 or ffi.errno() == 3,
 			'Cannot signal panel process ' .. pid)
-		for _ = 1, 100 do
+		for _ = 1, math.ceil((drain or 1) * 100) do
 			if not alive() then break end
 			ffi.C.usleep(10000)
 		end
