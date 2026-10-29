@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../src/menubar/status-contract.h"
+#include "../src/menubar/status-model.h"
 
 #define CHECK(e) do { \
         if (!(e)) { \
@@ -23,8 +24,8 @@ extern void *objc_autoreleasePoolPush(void);
 extern void objc_autoreleasePoolPop(void *);
 
 static unsigned observations;
-static id pauseditem, pausedwindow;
-static IMP savedwake, savedmetrics, savedreplicas, savedadjust, savedawake;
+static id pauseditem;
+static IMP savedwake, savedmetrics, savedreplicas, savedadjust;
 static unsigned blocked, actions;
 static unsigned resizeobservations;
 
@@ -95,15 +96,6 @@ gateadjust(id self, SEL selector)
 		blocked++;
 	else
 		((void (*)(id, SEL))savedadjust)(self, selector);
-}
-
-static void
-gateawake(id self, SEL selector)
-{
-	if (self == pausedwindow)
-		blocked++;
-	else
-		((void (*)(id, SEL))savedawake)(self, selector);
 }
 
 static void
@@ -309,7 +301,7 @@ static void
 customcycles(id item, id view, id window, id observer)
 {
 	Ivar windowfield, cgsfield;
-	id registration, center;
+	id registration, center, orphan = nil;
 	Class itemclass = object_getClass(item);
 	Class viewclass = object_getClass(view);
 	CGRect before, after, frame, moved;
@@ -317,7 +309,7 @@ customcycles(id item, id view, id window, id observer)
 	long original, restored;
 	unsigned cycle, i, constraints = 0;
 	double start, retiremax = 0, restoremax = 0, restorecallmax = 0;
-	Method wake, metrics, replicas, adjust, awake;
+	Method wake, metrics, replicas, adjust;
 
 	windowfield = class_getInstanceVariable(objc_getClass("NSStatusItem"),
 	    "_fWindow");
@@ -328,12 +320,11 @@ customcycles(id item, id view, id window, id observer)
 	    "v24@0:8@16");
 	replicas = method("NSStatusItem", "_updateReplicants", "v16@0:8");
 	adjust = method("NSStatusItem", "_adjustLength", "v16@0:8");
-	awake = method("NSWindow", "_commonAwake", "v16@0:8");
+	CHECK(mak4_status_model_hold(window));
 	savedwake = method_setImplementation(wake, (IMP)gatewake);
 	savedmetrics = method_setImplementation(metrics, (IMP)gatemetrics);
 	savedreplicas = method_setImplementation(replicas, (IMP)gatereplicas);
 	savedadjust = method_setImplementation(adjust, (IMP)gateadjust);
-	savedawake = method_setImplementation(awake, (IMP)gateawake);
 	center = object((id)objc_getClass("NSNotificationCenter"),
 	    "defaultCenter");
 	((void (*)(id, SEL, id, SEL, id, id))objc_msgSend)(center,
@@ -343,6 +334,15 @@ customcycles(id item, id view, id window, id observer)
 	object(view, "retain");
 	for (cycle = 0; cycle < 8; cycle++) {
 		pool = objc_autoreleasePoolPush();
+		if (!cycle) {
+			method("NSStatusBarWindow", "initForStatusItem:",
+			    "@24@0:8@16");
+			orphan = ((id (*)(id, SEL, id))objc_msgSend)(
+			    object((id)objc_getClass("NSStatusBarWindow"),
+			        "alloc"),
+			    sel_registerName("initForStatusItem:"), item);
+			CHECK(orphan && number(orphan) > 0);
+		}
 		for (i = 0; i < 10; i++)
 			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0);
 		original = number(window);
@@ -357,7 +357,7 @@ customcycles(id item, id view, id window, id observer)
 		start = milliseconds();
 		pool = objc_autoreleasePoolPush();
 		pauseditem = item;
-		pausedwindow = window;
+		mak4_status_model_pause(window);
 		registration = object_getIvar(item, cgsfield);
 		CHECK(registration);
 		((void (*)(id, SEL, signed char))objc_msgSend)(registration,
@@ -368,13 +368,14 @@ customcycles(id item, id view, id window, id observer)
 		object_setIvarWithStrongDefault(item, windowfield, nil);
 		object_setIvarWithStrongDefault(item, cgsfield, nil);
 		perform(window, "close");
-		CHECK(mak4_status_window_term(item, window));
+		CHECK(mak4_status_model_dispose(item, window));
 		objc_autoreleasePoolPop(pool);
 		for (i = 0; i < 20 && listed(original); i++)
 			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0);
 		printf("retireCycle=%u number=%ld listed=%d\n", cycle,
 		    number(window), listed(original));
 		CHECK(number(window) == -1 && !listed(original));
+		CHECK(number(orphan) == -1);
 		CHECK(statuswindows() == 0);
 		if (milliseconds() - start > retiremax)
 			retiremax = milliseconds() - start;
@@ -411,11 +412,10 @@ customcycles(id item, id view, id window, id observer)
 		start = milliseconds();
 		pool = objc_autoreleasePoolPush();
 		object_setIvarWithStrongDefault(item, windowfield, window);
-		((void (*)(id, SEL))savedawake)(window,
-		    sel_registerName("_commonAwake"));
+		mak4_status_model_awake(window);
 		((void (*)(id, SEL, id))objc_msgSend)(window,
 		    sel_registerName("setStatusBarView:"), view);
-		pauseditem = pausedwindow = nil;
+		pauseditem = nil;
 		perform(item, "_adjustLength");
 		perform(item, "_wakeStatusItem");
 		if (milliseconds() - start > restorecallmax)
@@ -440,7 +440,7 @@ customcycles(id item, id view, id window, id observer)
 		    cycle, original, restored, observations, actions);
 		objc_autoreleasePoolPop(pool);
 	}
-	CHECK(actions == 64 && observations >= 64 && blocked >= 320);
+	CHECK(actions == 64 && observations >= 64 && blocked >= 256);
 	CHECK(resizeobservations >= 64);
 	((void (*)(id, SEL, id, id, id))objc_msgSend)(center,
 	    sel_registerName("removeObserver:name:object:"), observer,
@@ -449,7 +449,10 @@ customcycles(id item, id view, id window, id observer)
 	method_setImplementation(metrics, savedmetrics);
 	method_setImplementation(replicas, savedreplicas);
 	method_setImplementation(adjust, savedadjust);
-	method_setImplementation(awake, savedawake);
+	mak4_status_model_forget(orphan);
+	perform(orphan, "release");
+	mak4_status_model_forget(window);
+	mak4_status_model_unhook();
 	perform(view, "release");
 	printf("PASS: custom model cycles preserve pixels, actions, KVO and "
 	    "native geometry; constraints=%u resizeCallbacks=%u "

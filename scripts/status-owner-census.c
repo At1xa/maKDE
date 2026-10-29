@@ -65,8 +65,13 @@ itemfields(FILE *file, id item)
 	for (i = 0; i < sizeof(fields) / sizeof(*fields); i++) {
 		field = class_getInstanceVariable(base, fields[i]);
 		value = object_getIvar(item, field);
-		fprintf(file, "  %s=%s\n", fields[i],
-		    value ? object_getClassName(value) : "none");
+		fprintf(file, "  %s=%s pointer=%p", fields[i],
+		    value ? object_getClassName(value) : "none",
+		    (void *)value);
+		if (!i && value)
+			fprintf(file, " window=%ld",
+			    number(value, "windowNumber"));
+		fputc('\n', file);
 	}
 }
 
@@ -99,10 +104,12 @@ census(void)
 		if (name)
 			CFStringGetCString((CFStringRef)name, autosave,
 			    sizeof(autosave), kCFStringEncodingUTF8);
-		fprintf(file, "window=%ld class=%s item=%s autosave=%s\n",
+		fprintf(file, "window=%ld class=%s item=%s pointer=%p "
+		    "autosave=%s\n",
 		    number(window, "windowNumber"),
 		    object_getClassName(window),
-		    item ? object_getClassName(item) : "none", autosave);
+		    item ? object_getClassName(item) : "none", (void *)item,
+		    autosave);
 		itemfields(file, item);
 		view = object(window, "contentView");
 		views(file, view, 1);

@@ -1,0 +1,88 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-SWIFTUI-PROBE 8
+.Os mak4
+.Sh NAME
+.Nm mak4-status-swiftui-probe
+.Nd check SwiftUI status models without server windows
+.Sh SYNOPSIS
+.Cm make probe-status-swiftui-model
+.Pp
+.Cm make probe-status-swiftui-state
+.Pp
+.Cm make probe-status-swiftui-popup
+.Pp
+.Cm make probe-status-swiftui-input
+.Sh DESCRIPTION
+The probes run
+.Pa scripts/custom-status-probe.swift
+with the C backing probe
+injected into that fixture alone.
+Native placement must be active: stop the installed panel before running and
+restore its prior state afterward.
+The fixture's synchronous setup has an explicit autorelease-pool boundary
+so temporary backing references drain.
+The closed rehosting panel also gives up its server backing.
+.Bl -tag -width Ds
+.It Cm probe-status-swiftui-model
+Checks zero own-process layer-25 windows during retirement and detached
+hosting-view rendering under wake and replication pressure.
+Restores the same window model and hosting view with a fresh server ID.
+.It Cm probe-status-swiftui-state
+Keeps the hosting view attached to its original window model without server
+backing while the fixture changes its observed state.
+Checks zero own-process layer-25 windows, changed fitting width and changed
+raster contents before restoration.
+Restores both original window models before the fixture's popup checks.
+The fixture must then pass its existing anchoring, movement and restoration
+checks too.
+.It Cm probe-status-swiftui-popup
+Keeps both source windows retired through the fixture's first popup.
+The unbacked model reports logical visibility so SwiftUI presents the popup.
+Checks that the real popup's parent is that model and that neither native
+registration nor source backing returns.
+The source census excludes only the window obtained from that popup.
+.It Cm probe-status-swiftui-input
+Forwards a mouse press and release directly to the hosting view while both
+source windows remain retired.
+Requires the button's action to open the popup before the fixture sets its
+presentation binding.
+Restores native backing before the subsequent movement and restoration checks.
+.El
+.Pp
+\f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.
+The measurement excludes completion of the native popup animation.
+.Pp
+The native routines, instruction hashes and build admission are documented in
+.Xr mak4-status-lifecycle 9 .
+.Sh ENVIRONMENT
+.Bl -tag -width Ds
+.It Ev MAK4_SWIFT_STATUS_STATE
+.Cm attached
+selects the state probe with an unbacked model.
+.Cm detached
+tests the same state mutation with no window object attached.
+The detached diagnostic exits nonzero when the view fails to reflect the
+state change.
+.It Ev MAK4_SWIFT_STATUS_POPUP
+A nonempty value selects the popup probe.
+.It Ev MAK4_SWIFT_STATUS_INPUT
+A nonempty value selects the input and popup probe.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa build/probe/status-model-rebuild/swift.txt
+Backing, state and restoration results, including state-update timing.
+.It Pa build/probe/status-model-rebuild/swift-fixture.json
+The fixture's popup, movement and restoration results.
+.El
+.Sh EXIT STATUS
+Zero means the selected probe and the fixture both passed.
+Nonzero means an assertion, fixture check, load or child process failed.
+.Sh SEE ALSO
+.Xr mak4-status-items 7 ,
+.Xr mak4-status-lifecycle 9
+.Sh CAVEATS
+The probes cover one fixture.
+Accessibility, other event types and movement during retirement remain unproved.
+The state probe restores native backing before popup checks; popup and input
+probes restore backing before movement checks.

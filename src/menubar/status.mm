@@ -1114,7 +1114,7 @@ void host(NSWindow *window){
     // The panel draws owned views that declare it and third-party custom views.
     bool candidate=own?flag(owned,"mak4WindowlessTrayView").value_or(false):panelMode && hostCustom && !button && owned;
     bool rasterize=candidate && !windowed && mak4_status_views_hooked() && !restrictedOwner();
-    if(rasterize && own && mak4_status_lifecycle_retire(item))return;
+    if(rasterize && mak4_status_lifecycle_retire(item))return;
     NSView *root=own || rasterize || windowed?owned:window.contentView;
     entry->original=window;entry->root=root;entry->button=button;entry->item=item;
     entry->buttonClass=button?object_getClass(button):Nil;entry->proxy=proxy;

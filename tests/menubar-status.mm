@@ -324,7 +324,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(counter(call,"presents")==presented+1,"forwarded press did not present the item's menu");
             item.menu=nil;
             call("restore","");
-            require(view.window && view.window!=native && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
+            require(view.window==native && native.windowNumber>0 && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
             native=view.window;parent=view.superview;
             slot=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             require(registered(),"restored item is not registered with WindowServer again");
@@ -332,6 +332,9 @@ int main(int argc,char **argv){@autoreleasepool{
             view.ownedTray=NO;view.windowlessTray=NO;view.alternate=NO;view.layer.backgroundColor=nil;
             sink=[KVOSink new];[view addObserver:sink forKeyPath:@"alternate" options:0 context:nullptr];
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"custom status set failed");
+            uint64_t customIdentity=[ownState(item)[@"identity"] unsignedLongLongValue];
+            require(customIdentity>UINT32_MAX,"custom identity depends on a native model window");
+            slot=remoteSurface::encode(@[@{@"window":@(customIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             call("remote-status-layout",layout.UTF8String);
             call("remote-layout",slot.UTF8String);
             try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
@@ -361,7 +364,7 @@ int main(int argc,char **argv){@autoreleasepool{
             // The host's tray cell: the view keeps its width, centred where it is drawn, so input still lands on it.
             CGFloat customWidth=NSWidth(view.frame),customCell=customWidth+10,customScale=native.backingScaleFactor;
             auto cellSlot=^NSString *(id cell){
-                NSMutableDictionary *placement=[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,customCell,48)),@"visible":@YES,@"scale":@(customScale)} mutableCopy];
+                NSMutableDictionary *placement=[@{@"window":@(customIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,customCell,48)),@"visible":@YES,@"scale":@(customScale)} mutableCopy];
                 if(cell)placement[@"cell"]=cell;
                 return remoteSurface::encode(@[placement]);
             };
@@ -381,7 +384,7 @@ int main(int argc,char **argv){@autoreleasepool{
             call("remote-layout",cellSlot(@"{-4, 48}").UTF8String);call("remote-layout",cellSlot(@7).UTF8String);call("remote-layout",cellSlot(nil).UTF8String);settle();
             require(counter(call,"pixelRenders")==cellRenders,"a malformed cell changed the item");
             unsigned clicked=view.clicks;
-            NSString *customPress=[NSString stringWithFormat:@"%ld 1 10 24 0 0",(long)native.windowNumber];
+            NSString *customPress=[NSString stringWithFormat:@"%llu 1 10 24 0 0",customIdentity];
             require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
             require(view.clicks==clicked+1,"forwarded press did not reach the custom view");
             require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==NSMidY(view.bounds),"a press in the cell missed where the custom view is drawn");
@@ -395,9 +398,9 @@ int main(int argc,char **argv){@autoreleasepool{
             [view removeObserver:sink forKeyPath:@"alternate"];
             sink=nil;
             [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:native];
-            require(!native.visible && view.superview==parent,"raster close did not restore and order out its source");
+            require(!native.visible && !view.window && native.windowNumber==-1,"raster close recreated its retired source");
             [native orderFrontRegardless];settle();
-            require(view.superview==parent,"retained closed raster was readopted");
+            require(!view.window && native.windowNumber==-1,"retained raster recreated native backing");
             call("restore","");
             require(view.window==native && view.superview==parent && fixed.active,"custom view restoration differs");
             // A plain button is drawn by the panel too: no window, its width from the item's

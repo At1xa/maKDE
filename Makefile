@@ -237,7 +237,11 @@ build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companio
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
-STATUS_MODELS := build/status-lifecycle.o build/status-contract.o build/status-order.o build/status-accessibility.o build/popup-content.o
+STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-contract.o build/status-order.o build/status-accessibility.o build/popup-content.o
+
+build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/popup-content.o: src/menubar/popup-content.m src/menubar/popup-content.h src/menubar/popup-place.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
@@ -1129,7 +1133,7 @@ test: test-status-launch
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: build/status-pixels.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o build/status-lifecycle.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-order.h src/menubar/status-accessibility.h
 
-build/status-lifecycle.o: src/menubar/status-lifecycle.m src/menubar/status-lifecycle.h src/menubar/status-contract.h
+build/status-lifecycle.o: src/menubar/status-lifecycle.m src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-model.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions -c $< -o $@
 
@@ -1692,9 +1696,9 @@ build/status-owner-census.dylib: scripts/status-owner-census.c build/status-cont
 	@mkdir -p build/probe/status-owner-census
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_STATUS_CENSUS_OUTPUT='"$(CURDIR)/build/probe/status-owner-census/live"' $< build/status-contract.o -framework AppKit -lobjc -o $@
 
-build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o
+build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o build/status-model.o
 	@mkdir -p build/probe/status-owner-census
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o -framework AppKit -lobjc -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o build/status-model.o -framework AppKit -lobjc -o $@
 
 build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_SWIFT_STATUS_MAIN -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< -framework AppKit -lobjc -o $@
@@ -1702,11 +1706,18 @@ build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 build/status-swiftui-dispose-probe.dylib: scripts/status-swiftui-dispose-probe.c build/status-contract.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< build/status-contract.o -framework AppKit -lobjc -o $@
 
-.PHONY: probe-status-swiftui-model
-probe-status-swiftui-model: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
+.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input
+probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
 	@mkdir -p build/probe/status-model-rebuild
 	fixture=$$(MAK4_CUSTOM_STATUS_BUILD_ONLY=1 scripts/custom-status-probe); \
-	MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
+	state=$${MAK4_SWIFT_STATUS_STATE-}; \
+	popup=$${MAK4_SWIFT_STATUS_POPUP-}; input=$${MAK4_SWIFT_STATUS_INPUT-}; \
+	case "$@" in \
+	probe-status-swiftui-state) state=attached;; \
+	probe-status-swiftui-popup) state=attached; popup=1;; \
+	probe-status-swiftui-input) state=attached; popup=1; input=1;; \
+	esac; \
+	MAK4_SWIFT_STATUS_STATE="$$state" MAK4_SWIFT_STATUS_POPUP="$$popup" MAK4_SWIFT_STATUS_INPUT="$$input" MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
 
 .PHONY: probe-status-owner-census probe-status-window-dispose
 probe-status-owner-census: build/status-owner-census

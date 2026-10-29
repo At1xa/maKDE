@@ -30,10 +30,6 @@
 @interface LifecycleOwnedView : NSView
 @end
 @implementation LifecycleOwnedView
-- (BOOL)mak4WindowlessTrayView
-{
-	return YES;
-}
 @end
 
 @interface LifecycleWindowSubclass : NSStatusItem
@@ -262,12 +258,14 @@ main(void)
 		@autoreleasepool {
 			CHECK(mak4_status_lifecycle_retire(owned));
 		}
-		CHECK(!ownedwindow && !ownedview.window);
+		CHECK(ownedwindow && ownedwindow.windowNumber == -1 &&
+		    !ownedview.window);
 		CHECK(!object_getIvar(owned, window) && !fixed.active);
 		CHECK(mak4_status_lifecycle_state(owned)[@"root"] ==
 		    ownedview);
 		CHECK(mak4_status_lifecycle_unhook());
 		CHECK(ownedview.window && fixed.active);
+		CHECK(ownedview.window == ownedwindow);
 		[ownedview.window layoutIfNeeded];
 		CHECK(NSWidth(ownedview.window.frame) >= 22 &&
 		    NSHeight(ownedview.window.frame) > 0);
