@@ -26,7 +26,21 @@ Restoration rebuilds backing on the same model, attaches the original custom
 view, then adjusts and wakes the item to restore registration and placement.
 .Pp
 Custom views require no windowless opt-in method.
-Views containing an \f(CRNSHostingView\fR keep the hosted fallback.
+Views containing an \f(CRNSHostingView\fR retain their original unbacked window
+model as a layout and event context.
+The C model adapter gives the view a container with public layout anchors,
+keeps its live constraints, and reports logical visibility only for marked
+models.
+.Pp
+Other windows retain native visibility behavior.
+The renderer updates model geometry and pixel-aligned content placement only
+when geometry or placement changes.
+Hidden slots reject input; visible slots translate cell
+coordinates to the model's window coordinates.
+No server backing or native item registration is retained.
+.Pp
+Restoration removes the container and restores model geometry before waking
+native backing.
 Removed items release their retained model while the recreation gate remains
 active until lifecycle shutdown.
 .Pp

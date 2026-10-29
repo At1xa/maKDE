@@ -106,6 +106,7 @@ int main(){@autoreleasepool{
     id pixels=cache[pid][@4321];
     check::that(pixels && CFGetTypeID((__bridge CFTypeRef)pixels)==IOSurfaceGetTypeID(),"Panel admits pixels only for an announced raster item");
     MAK4RemoteSurfaceView *slot=[[MAK4RemoteSurfaceView alloc] initWithFrame:NSMakeRect(0,0,22,48)];
+    slot.pixels=pixels;
     slot.pixelsScale=2;slot.pixels=pixels;
     check::that(slot.window==nil && slot.layer.contents==pixels && slot.layer.contentsScale==2,"Panel slot uses IOSurface layer contents without a source window");
     [host remoteChanged:remoteSurface::encode(@{@"pid":pid,@"surfaces":@[]}) kind:@"tray"];

@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "status-views.h"
+#include "status-model.h"
 
 enum {
 	HOOK_NEEDS_DISPLAY,
@@ -62,7 +63,8 @@ static NSMapTable *anchors; /* weak item root -> MAK4StatusAnchor */
 static NSView *
 itemroot(NSView *view, NSRect *slot)
 {
-	if (!calls.root || !view || view.window)
+	if (!calls.root || !view || (view.window &&
+	    !mak4_status_model_context((__bridge void *)view.window)))
 		return nil;
 	return calls.root(view, slot);
 }

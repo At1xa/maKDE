@@ -1,5 +1,6 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGGeometry.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
@@ -12,6 +13,261 @@
 static Method awake;
 static IMP original;
 static int termination;
+static Method visibility;
+static IMP originalvisibility;
+static const void *contextkey;
+static const void *rootkey;
+static const void *containerkey, *framekey;
+
+static id
+object(id value, const char *name)
+{
+	return ((id (*)(id, SEL))objc_msgSend)(value, sel_registerName(name));
+}
+
+void
+mak4_status_model_detach(void *window)
+{
+	id root, container;
+	CFDataRef saved;
+	CGRect frame;
+
+	if (!contextkey)
+		return;
+	root = objc_getAssociatedObject(window, rootkey);
+	container = objc_getAssociatedObject(window, containerkey);
+	objc_setAssociatedObject(window, contextkey, nil,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	if (root)
+		((void (*)(id, SEL))objc_msgSend)(root,
+		    sel_registerName("removeFromSuperview"));
+	if (container)
+		((void (*)(id, SEL))objc_msgSend)(container,
+		    sel_registerName("removeFromSuperview"));
+	objc_setAssociatedObject(window, rootkey, nil,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	objc_setAssociatedObject(window, containerkey, nil,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	saved = (CFDataRef)objc_getAssociatedObject(window, framekey);
+	if (saved) {
+		CFDataGetBytes(saved, CFRangeMake(0, sizeof(frame)),
+		    (UInt8 *)&frame);
+		objc_setAssociatedObject(window, framekey, nil,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		((void (*)(id, SEL, CGRect, signed char))objc_msgSend)(window,
+		    sel_registerName("setFrame:display:"), frame, 0);
+	}
+}
+
+void
+mak4_status_model_place(void *window, double x, double y,
+    double width, double height)
+{
+	id root, container;
+	CGRect frame;
+
+	if (!mak4_status_model_context(window))
+		return;
+	root = objc_getAssociatedObject(window, rootkey);
+	container = objc_getAssociatedObject(window, containerkey);
+	frame = ((CGRect (*)(id, SEL))objc_msgSend)(window,
+	    sel_registerName("frame"));
+	if (!CGRectEqualToRect(frame, CGRectMake(x, y, width, height)))
+		((void (*)(id, SEL, CGRect, signed char))objc_msgSend)(window,
+		    sel_registerName("setFrame:display:"),
+		    CGRectMake(x, y, width, height), 0);
+	frame = ((CGRect (*)(id, SEL))objc_msgSend)(root,
+	    sel_registerName("frame"));
+	frame.origin.x = (width - frame.size.width) / 2;
+	frame.origin.y = (height - frame.size.height) / 2;
+	if (!CGRectEqualToRect(frame,
+	    ((CGRect (*)(id, SEL))objc_msgSend)(container,
+	        sel_registerName("frame"))))
+		((void (*)(id, SEL, CGRect))objc_msgSend)(container,
+		    sel_registerName("setFrame:"), frame);
+}
+
+int
+mak4_status_model_input(void *value, double *x, double *y)
+{
+	id view = value;
+	CGPoint point;
+
+	if (!mak4_status_model_context(object(view, "window")))
+		return 1;
+	if (objc_getAssociatedObject(object(view, "window"), contextkey) !=
+	    (id)kCFBooleanTrue)
+		return 0;
+	point = ((CGPoint (*)(id, SEL, CGPoint, id))objc_msgSend)(view,
+	    sel_registerName("convertPoint:toView:"),
+	    CGPointMake(*x, *y), nil);
+	*x = point.x;
+	*y = point.y;
+	return 1;
+}
+
+void
+mak4_status_model_show(void *value, int shown)
+{
+	id window, item, flag;
+
+	window = object(value, "window");
+	if (!mak4_status_model_context(window))
+		return;
+	item = object(window, "statusItem");
+	shown = shown && ((signed char (*)(id, SEL))objc_msgSend)(item,
+	    sel_registerName("isVisible"));
+	flag = (id)(shown ? kCFBooleanTrue : kCFBooleanFalse);
+	if (objc_getAssociatedObject(window, contextkey) != flag)
+		objc_setAssociatedObject(window, contextkey, flag,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void *
+mak4_status_model_hit(void *value, double x, double y)
+{
+	id view = value, hit;
+	CGPoint point = CGPointMake(x, y);
+
+	if (mak4_status_model_context(object(view, "window")))
+		point = ((CGPoint (*)(id, SEL, CGPoint, id))objc_msgSend)(view,
+		    sel_registerName("convertPoint:toView:"), point,
+		    object(view, "superview"));
+	hit = ((id (*)(id, SEL, CGPoint))objc_msgSend)(view,
+	    sel_registerName("hitTest:"), point);
+	return hit ? hit : view;
+}
+
+void
+mak4_status_model_align(void *value, double x, double y)
+{
+	id view = value, window, container;
+	CGRect frame, next;
+
+	window = object(view, "window");
+	if (!mak4_status_model_context(window))
+		return;
+	container = objc_getAssociatedObject(window, containerkey);
+	frame = ((CGRect (*)(id, SEL))objc_msgSend)(container,
+	    sel_registerName("frame"));
+	next = frame;
+	next.origin = CGPointMake(x, y);
+	if (!CGRectEqualToRect(frame, next))
+		((void (*)(id, SEL, CGRect))objc_msgSend)(container,
+		    sel_registerName("setFrame:"), next);
+}
+
+static signed char
+visible(id self, SEL selector)
+{
+	id value;
+
+	value = objc_getAssociatedObject(self, contextkey);
+	if (value)
+		return value == (id)kCFBooleanTrue;
+	return ((signed char (*)(id, SEL))originalvisibility)(self, selector);
+}
+
+int
+mak4_status_model_context(void *window)
+{
+	return contextkey &&
+	    objc_getAssociatedObject(window, contextkey) != nil;
+}
+
+int
+mak4_status_model_attach(void *window, void *view)
+{
+	Method method;
+	id content, container, constraints[4];
+	const char *anchors[] = {"widthAnchor", "heightAnchor",
+	    "centerXAnchor", "centerYAnchor"};
+	CFArrayRef active;
+	CFDataRef saved;
+	CGRect frame, native;
+	size_t i;
+
+	if (!window || !view || !pthread_main_np() ||
+	    objc_getAssociatedObject(window,
+	        sel_registerName("mak4StatusModelPaused")) !=
+	        (id)kCFBooleanTrue ||
+	    ((long (*)(id, SEL))objc_msgSend)(window,
+	        sel_registerName("windowNumber")) != -1)
+		return 0;
+	if (!visibility) {
+		method = class_getInstanceMethod(objc_getClass("NSWindow"),
+		    sel_registerName("isVisible"));
+		if (!method ||
+		    strcmp(method_getTypeEncoding(method), "B16@0:8"))
+			return 0;
+		contextkey = sel_registerName("mak4StatusModelContext");
+		rootkey = sel_registerName("mak4StatusModelRoot");
+		containerkey = sel_registerName("mak4StatusModelContainer");
+		framekey = sel_registerName("mak4StatusModelFrame");
+		visibility = method;
+		originalvisibility = method_setImplementation(method,
+		    (IMP)visible);
+	}
+	content = ((id (*)(id, SEL))objc_msgSend)(window,
+	    sel_registerName("contentView"));
+	if (!content)
+		return 0;
+	if (objc_getAssociatedObject(window, rootkey) == view)
+		return object(view, "window") == window;
+	mak4_status_model_detach(window);
+	frame = ((CGRect (*)(id, SEL))objc_msgSend)(view,
+	    sel_registerName("frame"));
+	frame.origin = CGPointZero;
+	container = ((id (*)(id, SEL, CGRect))objc_msgSend)(
+	    object((id)objc_getClass("NSView"), "alloc"),
+	    sel_registerName("initWithFrame:"), frame);
+	if (!container)
+		return 0;
+	object(container, "autorelease");
+	native = ((CGRect (*)(id, SEL))objc_msgSend)(window,
+	    sel_registerName("frame"));
+	saved = CFDataCreate(NULL, (const UInt8 *)&native, sizeof(native));
+	if (!saved)
+		return 0;
+	objc_setAssociatedObject(window, framekey, (id)saved,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	CFRelease(saved);
+	objc_setAssociatedObject(window, containerkey, container,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	objc_setAssociatedObject(window, rootkey, view,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	objc_setAssociatedObject(window, contextkey, (id)kCFBooleanTrue,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	((void (*)(id, SEL, id))objc_msgSend)(content,
+	    sel_registerName("addSubview:"), container);
+	((void (*)(id, SEL, id))objc_msgSend)(container,
+	    sel_registerName("addSubview:"), view);
+	((void (*)(id, SEL, signed char))objc_msgSend)(view,
+	    sel_registerName("setTranslatesAutoresizingMaskIntoConstraints:"),
+	    0);
+	for (i = 0; i < sizeof(anchors) / sizeof(*anchors); i++)
+		constraints[i] = ((id (*)(id, SEL, id))objc_msgSend)(
+		    object(view, anchors[i]),
+		    sel_registerName("constraintEqualToAnchor:"),
+		    object(container, anchors[i]));
+	active = CFArrayCreate(NULL, (const void **)constraints, 4,
+	    &kCFTypeArrayCallBacks);
+	if (!active) {
+		mak4_status_model_detach(window);
+		return 0;
+	}
+	CFAutorelease(active);
+	((void (*)(id, SEL, id))objc_msgSend)(
+	    (id)objc_getClass("NSLayoutConstraint"),
+	    sel_registerName("activateConstraints:"), (id)active);
+	if (object(view, "window") != window ||
+	    ((long (*)(id, SEL))objc_msgSend)(window,
+	        sel_registerName("windowNumber")) != -1) {
+		mak4_status_model_detach(window);
+		return 0;
+	}
+	return 1;
+}
 
 static void
 automatictermination(int disable)
@@ -144,6 +400,7 @@ mak4_status_model_awake(void *window)
 {
 	if (!window || !objc_getAssociatedObject(window, key()))
 		return;
+	mak4_status_model_detach(window);
 	objc_setAssociatedObject(window, key(), (id)kCFBooleanFalse,
 	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	((void (*)(id, SEL))original)(window,
@@ -160,6 +417,7 @@ mak4_status_model_pause(void *window)
 void
 mak4_status_model_forget(void *window)
 {
+	mak4_status_model_detach(window);
 	objc_setAssociatedObject(window, key(), nil,
 	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -167,6 +425,11 @@ mak4_status_model_forget(void *window)
 void
 mak4_status_model_unhook(void)
 {
+	if (visibility &&
+	    method_getImplementation(visibility) == (IMP)visible) {
+		method_setImplementation(visibility, originalvisibility);
+		visibility = NULL;
+	}
 	if (awake && method_getImplementation(awake) == (IMP)awaken) {
 		method_setImplementation(awake, original);
 		awake = NULL;

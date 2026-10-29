@@ -1168,7 +1168,7 @@ test-status-registration: build/status-registration-test
 	./build/status-registration-test
 test: test-status-registration
 
-build/status-views.o: src/menubar/status-views.m src/menubar/status-views.h
+build/status-views.o: src/menubar/status-views.m src/menubar/status-views.h src/menubar/status-model.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
@@ -1282,8 +1282,8 @@ test-status-render: build/status-render-test
 	MAK4_PANEL_CHANNEL=render ./build/status-render-test
 test: test-status-render
 
-build/status-window-input-test: tests/status-window-input.m
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+build/status-window-input-test: tests/status-window-input.c build/status-pixels.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
 
 .PHONY: test-status-window-input
 test-status-window-input: build/status-window-input-test build/menubar-status-test.dylib
@@ -1703,21 +1703,26 @@ build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/s
 build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_SWIFT_STATUS_MAIN -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< -framework AppKit -lobjc -o $@
 
-build/status-swiftui-dispose-probe.dylib: scripts/status-swiftui-dispose-probe.c build/status-contract.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< build/status-contract.o -framework AppKit -lobjc -o $@
+build/status-swiftui-dispose-probe.dylib: scripts/status-swiftui-dispose-probe.c $(STATUS_MODELS) build/status-pixels.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< $(STATUS_MODELS) build/status-pixels.o -framework AppKit -framework IOSurface -lobjc -lbsm -o $@
 
-.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input
-probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
-	@mkdir -p build/probe/status-model-rebuild
+.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime
+probe-status-swiftui-runtime: build/menubar-status-test.dylib
+probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
+	@mkdir -p build/probe/status-model-rebuild/runtime
 	fixture=$$(MAK4_CUSTOM_STATUS_BUILD_ONLY=1 scripts/custom-status-probe); \
 	state=$${MAK4_SWIFT_STATUS_STATE-}; \
 	popup=$${MAK4_SWIFT_STATUS_POPUP-}; input=$${MAK4_SWIFT_STATUS_INPUT-}; \
+	lifecycle=$${MAK4_SWIFT_STATUS_LIFECYCLE-}; \
+	runtime=$${MAK4_SWIFT_STATUS_RUNTIME-}; \
 	case "$@" in \
 	probe-status-swiftui-state) state=attached;; \
 	probe-status-swiftui-popup) state=attached; popup=1;; \
 	probe-status-swiftui-input) state=attached; popup=1; input=1;; \
+	probe-status-swiftui-lifecycle) state=attached; popup=1; input=1; lifecycle=1;; \
+	probe-status-swiftui-runtime) state=attached; popup=1; input=1; lifecycle=1; runtime="$(CURDIR)/build/menubar-status-test.dylib";; \
 	esac; \
-	MAK4_SWIFT_STATUS_STATE="$$state" MAK4_SWIFT_STATUS_POPUP="$$popup" MAK4_SWIFT_STATUS_INPUT="$$input" MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
+	MAK4_SWIFT_STATUS_RUNTIME="$$runtime" MAK4_SWIFT_STATUS_STATE="$$state" MAK4_SWIFT_STATUS_POPUP="$$popup" MAK4_SWIFT_STATUS_INPUT="$$input" MAK4_SWIFT_STATUS_LIFECYCLE="$$lifecycle" MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
 
 .PHONY: probe-status-owner-census probe-status-window-dispose
 probe-status-owner-census: build/status-owner-census

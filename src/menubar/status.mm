@@ -20,6 +20,7 @@
 #include "status-views.h"
 #include "status-registration.h"
 #include "status-lifecycle.h"
+#include "status-model.h"
 #include "status-contract.h"
 #include "status-order.h"
 #include "status-accessibility.h"
@@ -1067,6 +1068,7 @@ void hostButton(MAK4_STATUS_ENTRY *entry,NSWindow *window,NSStatusItem *item,NSB
         watch(entry,name,window,^{scheduleLayout();});
 }
 void host(NSWindow *window){
+    if(mak4_status_model_context((__bridge void *)window))return;
     NSButton *button=nil;NSStatusItem *item=nativeItem(window,&button,true);
     Class proxy=item?proxyFor(object_getClass(button)):nil;
     if(!item && hostCustom)item=customItem(window);
@@ -1113,8 +1115,9 @@ void host(NSWindow *window){
     bool windowed=panelMode && owned && mak4_status_requires_window(owned);
     // The panel draws owned views that declare it and third-party custom views.
     bool candidate=own?flag(owned,"mak4WindowlessTrayView").value_or(false):panelMode && hostCustom && !button && owned;
-    bool rasterize=candidate && !windowed && mak4_status_views_hooked() && !restrictedOwner();
+    bool rasterize=candidate && mak4_status_views_hooked() && !restrictedOwner();
     if(rasterize && mak4_status_lifecycle_retire(item))return;
+    rasterize &= !windowed;
     NSView *root=own || rasterize || windowed?owned:window.contentView;
     entry->original=window;entry->root=root;entry->button=button;entry->item=item;
     entry->buttonClass=button?object_getClass(button):Nil;entry->proxy=proxy;
@@ -1418,6 +1421,7 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
             // A parentless root keeps a zero origin: AppKit draws nothing for one moved off it.
             NSView *drawn=entry->button?:entry->root;
             NSPoint origin=mak4_status_content_origin(entry->root,drawn,cell,scale);
+            mak4_status_model_align((__bridge void *)entry->root,origin.x,origin.y);
             if(!NSEqualPoints(origin,entry->drawnOrigin)){entry->drawnOrigin=origin;mak4_status_views_slot(entry->root,drawnSlot(entry));}
             if(entry->pixelScale!=scale){entry->pixelScale=scale;entry->dirty=YES;}
             if(entry->dirty && entry->pixelBound && !entry->panelDrawn){
@@ -1505,6 +1509,7 @@ void layout(){
         NSStatusItem *item=entry->item;
         // Released by the app without removeStatusItem:; its window normally closes first.
         if(!item){unhost(entry);continue;}
+        mak4_status_model_show((__bridge void *)entry->root,entry->slotVisible);
         if(entry->raster && !entry->button && getter(item,"view")!=entry->root){NSWindow *window=entry->original;unhost(entry);host(window);scheduleLayout();continue;}
         if(!item.visible){[entry->host orderOut:nil];continue;}
         shown.push_back(entry);
@@ -1731,7 +1736,8 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
     NSView *root=entry->root;
     point.x-=entry->drawnOrigin.x;point.y-=entry->drawnOrigin.y; // cell to root
     if(!std::isfinite(point.x) || !std::isfinite(point.y))return;
-    NSView *view=[root hitTest:point] ?: root;
+    NSView *view=(__bridge NSView *)mak4_status_model_hit((__bridge void *)root,point.x,point.y);
+    if(!mak4_status_model_input((__bridge void *)root,&point.x,&point.y))return;
     NSEvent *event=nil;
     switch(type){
     case NSEventTypeLeftMouseDown:
@@ -1793,6 +1799,7 @@ void applySourceLayout(NSArray *frames){
                 entry->popupSpacing=[frame[@"popupSpacing"] doubleValue];
                 setPanelDrawn(entry,[frame[@"drawn"] boolValue]);break;
             }
+            mak4_status_model_show((__bridge void *)entry->root,entry->slotVisible);
             if(entry->dirty)scheduleLayout();
             continue;
         }

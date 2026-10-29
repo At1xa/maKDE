@@ -12,6 +12,10 @@
 .Cm make probe-status-swiftui-popup
 .Pp
 .Cm make probe-status-swiftui-input
+.Pp
+.Cm make probe-status-swiftui-lifecycle
+.Pp
+.Cm make probe-status-swiftui-runtime
 .Sh DESCRIPTION
 The probes run
 .Pa scripts/custom-status-probe.swift
@@ -47,6 +51,22 @@ source windows remain retired.
 Requires the button's action to open the popup before the fixture sets its
 presentation binding.
 Restores native backing before the subsequent movement and restoration checks.
+.It Cm probe-status-swiftui-lifecycle
+Uses the production C lifecycle to retire and restore the fixture's item.
+Keeps live hosting-view constraints through state mutation and requires the
+updated fitting width to survive native restoration.
+.It Cm probe-status-swiftui-runtime
+Loads the status runtime and receives its actual IOSurface publications.
+Requires a changed frame after observed state changes, before manual drawing
+or input can mask a stale renderer.
+Sends mouse input through \f(CRremote-input\fR and checks popup presentation
+without source backing.
+.Pp
+Moves the slot by -250,-300 points and opens a second popup at the new
+anchor before native restoration.
+Checks zero source backings at each popup and after movement.
+Waits for the second popup's dismissal before restoring the same native
+model and view parent.
 .El
 .Pp
 \f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.
@@ -67,6 +87,12 @@ state change.
 A nonempty value selects the popup probe.
 .It Ev MAK4_SWIFT_STATUS_INPUT
 A nonempty value selects the input and popup probe.
+.It Ev MAK4_SWIFT_STATUS_LIFECYCLE
+A nonempty value selects the production lifecycle for the input probe.
+.It Ev MAK4_SWIFT_STATUS_RUNTIME
+Path to the status runtime dylib; selects the complete rendering and input
+path.
+The runtime make target sets this path to the local test dylib.
 .El
 .Sh FILES
 .Bl -tag -width Ds
@@ -83,6 +109,7 @@ Nonzero means an assertion, fixture check, load or child process failed.
 .Xr mak4-status-lifecycle 9
 .Sh CAVEATS
 The probes cover one fixture.
-Accessibility, other event types and movement during retirement remain unproved.
+Accessibility and other event types remain unproved.
+The runtime probe covers a moved slot, not Space or display transitions.
 The state probe restores native backing before popup checks; popup and input
 probes restore backing before movement checks.

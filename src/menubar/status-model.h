@@ -12,6 +12,15 @@ void mak4_status_model_awake(void *window);
 void mak4_status_model_pause(void *window);
 void mak4_status_model_forget(void *window);
 void mak4_status_model_unhook(void);
+int mak4_status_model_context(void *window);
+int mak4_status_model_attach(void *window, void *view);
+void mak4_status_model_detach(void *window);
+void mak4_status_model_place(void *window, double x, double y,
+    double width, double height);
+int mak4_status_model_input(void *view, double *x, double *y);
+void mak4_status_model_show(void *view, int shown);
+void *mak4_status_model_hit(void *view, double x, double y);
+void mak4_status_model_align(void *view, double x, double y);
 int mak4_status_view_requires_window(void *view);
 #ifdef __cplusplus
 }

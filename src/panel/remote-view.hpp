@@ -30,7 +30,7 @@
 @implementation MAK4RemoteSurfaceView {
  TrayCell *_cell;
 }
-@synthesize pixels=_pixels,raster=_raster,applet=_applet;
+@synthesize pixels=_pixels,pixelsScale=_pixelsScale,raster=_raster,applet=_applet;
 - (void)dealloc {tray_cell_free(_cell);}
 // Whatever replaces the layer's contents makes the next applet draw a full one.
 - (void)forgetCell {tray_cell_free(_cell);_cell=NULL;tray_expander_clear((__bridge void *)self.layer);}
@@ -42,6 +42,11 @@
  // Owners render the whole cell; one rendered before its cell arrived stays unscaled.
  self.layer.contentsGravity=kCAGravityCenter;
  self.layer.contentsScale=self.pixelsScale>0?self.pixelsScale:1;
+}
+- (void)setPixelsScale:(CGFloat)scale {
+ if(_pixelsScale==scale)return;
+ _pixelsScale=scale;
+ if(_pixels && !self.applet)self.layer.contentsScale=scale>0?scale:1;
 }
 - (void)setApplet:(NSString *)applet {
  if(_applet==applet || [_applet isEqual:applet])return;

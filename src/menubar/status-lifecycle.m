@@ -94,9 +94,16 @@ disposebackings(NSStatusItem *item)
 		    mak4_status_model_dispose((__bridge void *)item,
 		        (__bridge void *)window) :
 		    mak4_status_dispose_backings((__bridge void *)item,
-		        (__bridge void *)window) != 0)
+		    (__bridge void *)window) != 0) {
+			if ([entry[@"modelContext"] boolValue] &&
+			    !mak4_status_model_attach((__bridge void *)window,
+			        (__bridge void *)entry[@"root"]))
+				return;
 			[entry removeObjectForKey:@"retiredWindow"];
+		}
 	} @catch (NSException *exception) {
+		if ([entry[@"modelContext"] boolValue])
+			mak4_status_model_detach((__bridge void *)window);
 		fprintf(stderr, "Status backing disposal: %s\n",
 		    exception.reason.UTF8String);
 	} @finally {
@@ -336,12 +343,24 @@ setview(id self, SEL selector, id value)
 	((void (*)(id, SEL, id))hooks[VIEW].original)(self, selector, value);
 	if (state(self)) {
 		if (value && (!customviews ||
-		    mak4_status_requires_window(value))) {
+		    (mak4_status_requires_window(value) &&
+		    !state(self)[@"modelWindow"]))) {
+			syncitem(self);
 			restoreitems(@[ self ]);
 			notify();
 			return;
 		}
 		syncitem(self);
+		if (state(self)[@"modelWindow"]) {
+			state(self)[@"modelContext"] =
+			    @(mak4_status_requires_window(value));
+			mak4_status_model_detach(
+			    (__bridge void *)state(self)[@"modelWindow"]);
+			if ([state(self)[@"modelContext"] boolValue])
+				mak4_status_model_attach(
+				    (__bridge void *)state(self)[@"modelWindow"],
+				    (__bridge void *)state(self)[@"root"]);
+		}
 		notify();
 	}
 }
@@ -352,6 +371,7 @@ uninstall(id self, SEL selector)
 	NSMutableDictionary *entry = state(self);
 
 	if (entry) {
+		mak4_status_model_detach((__bridge void *)entry[@"modelWindow"]);
 		[entry removeObjectForKey:@"modelWindow"];
 		[entry removeObjectForKey:@"retiredWindow"];
 		entry[@"removed"] = @YES;
@@ -508,6 +528,8 @@ mak4_status_lifecycle_place(NSStatusItem *item, NSRect frame)
 	    NSIsEmptyRect(frame))
 		return;
 	entry[@"slot"] = [NSValue valueWithRect:frame];
+	mak4_status_model_place((__bridge void *)entry[@"modelWindow"],
+	    frame.origin.x, frame.origin.y, frame.size.width, frame.size.height);
 }
 
 int
@@ -518,7 +540,7 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 	id registration;
 	NSMutableDictionary *entry;
 	NSMutableArray *constraints;
-	int custom;
+	int custom, context;
 
 	if (!active || !NSThread.isMainThread || state(item))
 		return 0;
@@ -535,23 +557,28 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 		content = item.button;
 	}
 	registration = object_getIvar(item, cgsfield);
-	if (!window || !content || mak4_status_requires_window(content))
+	if (!window || !content)
 		return 0;
-	if (custom && !mak4_status_model_hold((__bridge void *)window))
+	context = mak4_status_requires_window(content);
+	if ((custom || context) &&
+	    !mak4_status_model_hold((__bridge void *)window))
 		return 0;
 	constraints = [NSMutableArray new];
-	for (NSLayoutConstraint *constraint in content.constraints)
-		if (constraint.active && constraint.firstItem == content &&
-		    !constraint.secondItem)
-			[constraints addObject:constraint];
+	if (!context)
+		for (NSLayoutConstraint *constraint in content.constraints)
+			if (constraint.active && constraint.firstItem == content &&
+			    !constraint.secondItem)
+				[constraints addObject:constraint];
 	@try {
 		[NSLayoutConstraint deactivateConstraints:constraints];
 		[window setStatusBarView:nil];
-		manual(content);
+		if (!context)
+			manual(content);
 		track(item);
 		state(item)[@"constraints"] = constraints;
 		state(item)[@"ownedModel"] = @(custom);
-		if (custom)
+		state(item)[@"modelContext"] = @(context);
+		if (custom || context)
 			state(item)[@"modelWindow"] = window;
 		syncitem(item);
 		((void (*)(id, SEL, BOOL))objc_msgSend)(registration,
@@ -565,7 +592,7 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 		entry = objc_getAssociatedObject(item, statekey());
 		entry[@"restoring"] = @YES;
 		object_setIvarWithStrongDefault(item, windowfield, window);
-		if (custom)
+		if (custom || context)
 			mak4_status_model_awake((__bridge void *)window);
 		object_setIvarWithStrongDefault(item, cgsfield, registration);
 		[content removeFromSuperview];
@@ -578,7 +605,7 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 		[items removeObject:item];
 		objc_setAssociatedObject(item, statekey(), nil,
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		if (custom)
+		if (custom || context)
 			mak4_status_model_forget((__bridge void *)window);
 		fprintf(stderr, "Status retirement: %s\n",
 		    exception.reason.UTF8String);
@@ -586,6 +613,10 @@ mak4_status_lifecycle_retire(NSStatusItem *item)
 	}
 	state(item)[@"retiredWindow"] = window;
 	disposebackings(item);
+	if (context && !mak4_status_model_context((__bridge void *)window)) {
+		restoreitems(@[ item ]);
+		return 0;
+	}
 	notify();
 	return 1;
 }
@@ -866,7 +897,8 @@ restoreitems(NSArray *restore)
 			[window setStatusBarView:nil];
 			[NSLayoutConstraint deactivateConstraints:
 			    entry[@"constraints"]];
-			manual(view);
+			if (![entry[@"modelContext"] boolValue])
+				manual(view);
 			[view removeFromSuperview];
 			if (entry[@"modelWindow"])
 				mak4_status_model_pause((__bridge void *)window);
