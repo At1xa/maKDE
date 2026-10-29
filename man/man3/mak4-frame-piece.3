@@ -1,0 +1,33 @@
+.Dd $Mdocdate$
+.Dt MAK4-FRAME-PIECE 3
+.Os mak4
+.Sh NAME
+.Nm mak4-frame-piece
+.Nd classify a frame center as a uniform sRGB colour
+.Sh SYNOPSIS
+\f(CRmak4_frame_piece(image, rgba)\fR
+.Sh DESCRIPTION
+The frame-piece module measures
+.Em image
+in premultiplied sRGB pixels.
+A uniform image returns \f(CR1\fR and writes straight RGB and alpha to
+.Em rgba .
+The caller can fill the center with that colour instead of resampling an image.
+Transparent and translucent uniform images follow the same contract as opaque
+images.
+Nonuniform images return \f(CR0\fR and keep their original bitmap.
+.Pp
+The input image is borrowed.
+Temporary bitmap storage is released before return.
+A null image, dimensions outside \f(CR1..8192\fR or a failed allocation returns \f(CR-1\fR.
+The output colour is unspecified unless the return value is \f(CR1\fR.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/dock/frame-piece.c
+Pixel measurement and colour conversion.
+.It Pa src/dock/frame.hpp
+Remaining frame renderer and asset ownership.
+.El
+.Sh SEE ALSO
+.Xr mak4-panel-rasters 7 ,
+.Xr mak4-performance 7
