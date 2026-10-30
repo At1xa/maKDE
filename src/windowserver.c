@@ -549,19 +549,23 @@ record_for(const char *path)
 	return rest;
 }
 
-/* The height override belongs to the image that applied it, so the last
- * height request is applied again by a replacement image. */
+/* The height override and the blur belong to the image that applied them,
+ * so the last height and blur requests are applied again by a replacement
+ * image. */
 static void
 record(const char *cmd)
 {
 	char text[256];
 
-	if (starts(cmd, "height ")) {
-		snprintf(text, sizeof(text), "%d %s\n", (int)ws, cmd);
+	snprintf(text, sizeof(text), "%d %s\n", (int)ws, cmd);
+	if (starts(cmd, "height "))
 		write_text(DEST "/height", text);
-	} else if (!strcmp(cmd, "height-restore")) {
+	else if (!strcmp(cmd, "height-restore"))
 		unlink(DEST "/height");
-	}
+	else if (starts(cmd, "kawase-on") || starts(cmd, "kawase-passive"))
+		write_text(DEST "/kawase", text);
+	else if (!strcmp(cmd, "kawase-off"))
+		unlink(DEST "/kawase");
 }
 
 static int
@@ -608,13 +612,14 @@ static int
 replace(const char *cmd, const char *assets, const char *current,
         const char *loaded)
 {
-	char *held, text[PATH_MAX + 32];
+	char *held, *blur, text[PATH_MAX + 32];
 	int status;
 
 	if (!strcmp(cmd, "toggle"))
 		cmd = "set";
 	sync_assets(assets);
 	held = record_for(DEST "/height");
+	blur = record_for(DEST "/kawase");
 	/* A rebuilt runtime is a new image; the old one gives the menu bar
 	 * back first (it may already be off). */
 	if (loaded && strcmp(loaded, current)) {
@@ -624,8 +629,13 @@ replace(const char *cmd, const char *assets, const char *current,
 		if (held && !starts(cmd, "height ") &&
 		    run(current, held, loaded) == 0)
 			loaded = current;
+		if (blur && !starts(cmd, "kawase-on") &&
+		    !starts(cmd, "kawase-passive") &&
+		    run(current, blur, loaded) == 0)
+			loaded = current;
 	}
 	free(held);
+	free(blur);
 	if ((status = run(current, cmd, loaded)) == 0) {
 		record(cmd);
 		snprintf(text, sizeof(text), "%d %s\n", (int)ws, current);

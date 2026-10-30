@@ -43,6 +43,7 @@ struct Scene {
 	bool partial = false, mover = false; // see the mover below
 	double radius = 30; // Apple's inputRadius, which also dilates the damage QuartzCore recaptures
 	double stretch = 1;
+	int height = BH; // device px, from BY
 };
 
 // The pattern at the given scale under a backdrop with a gaussianBlur (and optionally an
@@ -86,7 +87,7 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 	}
 	if (s.backdrop) {
 		CALayer *b = [NSClassFromString(@"CABackdropLayer") layer];
-		b.frame = CGRectMake(BX / s.scale, BY / s.scale, BW / s.scale, BH / s.scale);
+		b.frame = CGRectMake(BX / s.scale, BY / s.scale, BW / s.scale, s.height / s.scale);
 		id blur = filter(@"gaussianBlur");
 		[blur setValue:@(s.radius) forKey:@"inputRadius"];
 		NSMutableArray *filters = [NSMutableArray arrayWithObject:blur];
@@ -260,6 +261,24 @@ int main()
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);
+		// A backdrop 8 px tall at 2x, as Mission Control's Spaces strip starts and ends its
+		// animation: KWin's levels of 4 / 16 logical px round to none, kept at one texel instead,
+		// so it is blurred as every other frame is, not left sharp.
+		{
+			Scene thin = scene2;
+			thin.height = 8;
+			auto blurred = render(img, thin);
+			double worst = 0;
+			for (int y = BY; y < BY + 8; y++)
+				for (int x = BX; x < BX + BW; x++)
+					for (int c = 0; c < 3; c++) {
+						size_t i = (size_t)(y * W + x) * 4 + c;
+						worst = std::max(worst, std::fabs((double)blurred[i] - under2[i]));
+					}
+			bool fine = worst > 16;
+			printf("%-4s %-46s max %5.1f from unblurred\n", fine ? "ok" : "FAIL", "2x 8 px backdrop is blurred", worst);
+			ok &= fine;
+		}
 		// WindowServer composites in the display's space and KWin blurs in its output's encoding:
 		// on a Display P3 half-float target, KWin of the target's own values, in levels of 255.
 		{

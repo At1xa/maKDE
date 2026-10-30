@@ -82,9 +82,16 @@ Returns the result surface to the native pool after composition.
 Source captures are read-only.
 QuartzCore retains and damages each capture
 across frames.
-Intermediate textures are reused per command queue.
-Regions too small for the
-required downsample levels remain unblurred.
+.Pp
+The passes blur the capture clipped to the destination, as KWin blurs its
+background rectangle.
+Each downsample level keeps at least one texel, so a
+region thinner than the levels require is still blurred.
+.Pp
+Intermediate textures are reused per command queue at sizes rounded up to 64
+texels.
+Each level fills a corner of its texture, and every tap is clamped to
+that corner, as GL_CLAMP_TO_EDGE clamps a texture of the level's size.
 Nonuniform or incompatible capture
 scales retain QuartzCore's filter chain.
 .Pp

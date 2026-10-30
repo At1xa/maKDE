@@ -108,7 +108,8 @@ inline Image pass(const Image &src, int w, int h, double offset, bool down)
 	return out;
 }
 // blur.cpp on a device-pixel background at the given scale: a GL_LINEAR blit to logical
-// size, levels of qRound(size / 2^i), the last upsample at device size.
+// size, levels of qRound(size / 2^i) (at least one texel, as the hook keeps them), the last
+// upsample at device size.
 inline Image kwin(const Image &device, int scale, int strength)
 {
 	auto [iterations, offset] = strengths()[strength - 1];
@@ -124,7 +125,7 @@ inline Image kwin(const Image &device, int scale, int strength)
 		}
 	std::vector<Image> levels{logical};
 	for (int i = 1; i <= iterations; i++)
-		levels.push_back(pass(levels.back(), (int)std::lround(lw / double(1 << i)), (int)std::lround(lh / double(1 << i)), offset, true));
+		levels.push_back(pass(levels.back(), std::max(1, (int)std::lround(lw / double(1 << i))), std::max(1, (int)std::lround(lh / double(1 << i))), offset, true));
 	Image cur = levels[iterations];
 	for (int i = iterations; i > 1; i--)
 		cur = pass(cur, levels[i - 1].w, levels[i - 1].h, offset, false);
