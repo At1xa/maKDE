@@ -77,6 +77,8 @@
  __weak MAK4RemoteSurfaceView *weak=self;
  if(raster)self.trayPress=^BOOL{MAK4RemoteSurfaceView *view=weak;return view && [view sendStatusCommand:"remote-ax" argument:[@(view.sourceWindow) stringValue]];};
  else self.trayPress=nil;
+ if(raster)self.trayControlPress=^BOOL(NSString *identity){MAK4RemoteSurfaceView *view=weak;return view && [view sendStatusCommand:"remote-ax" argument:mak4_tray_accessibility_command(view.sourceWindow,identity)];};
+ else self.trayControlPress=nil;
 }
 - (NSView *)hitTest:(NSPoint)point {return self.raster && NSPointInRect(point,self.frame)?self:nil;}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {(void)event;return YES;}

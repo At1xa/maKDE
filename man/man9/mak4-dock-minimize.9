@@ -1,0 +1,62 @@
+.Dd $Mdocdate$
+.Dt MAK4-DOCK-MINIMIZE 9
+.Os mak4
+.Sh NAME
+.Nm mak4-dock-minimize
+.Nd window ordering while the Dock animation thread is retired
+.Sh DESCRIPTION
+A refused \f(CRDOCKWindowTile\fR completes the app's minimize request without the animation
+frame that normally orders the window out.
+AppKit reports the window minimized
+while its content remains onscreen.
+Apps that hide their title bar on minimize
+then lose their window buttons.
+.Pp
+.Pa src/dock/frame-gate.c
+orders each refused tile's window out through the Dock
+connection, using \f(CRCGSOrderWindow(connection, window, 0, 0)\fR.
+.Pp
+The restore MIG routine slot at \f(CR0x10037c548\fR is wrapped while retired.
+The native routine at \f(CR0x1001191dc\fR still validates the request, removes its
+minimized-list entry and delivers the client completion.
+After a successful 56-byte simple request, the wrapper applies the requested ordering:
+\f(CRwindow\fR at \f(CR+0x28\fR, \f(CRrelative\fR at \f(CR+0x2c\fR and \f(CRorder\fR at \f(CR+0x30\fR.
+With no relative window, native restore uses order \f(CR1\fR.
+The wrapper then calls \f(CRCGSReleaseWindow\fR, as native restore completion at
+\f(CR0x100054be4\fR does, so the app regains its window after the ordering frame.
+.Pp
+Restoration removes the wrapper along with the frame gate.
+Installation checks Dock UUID \f(CR485b91459ff03738b6fddc9d9eb50e6c\fR, the routine
+pointer and its validation instructions.
+These addresses belong to macOS 14.5 build 23F79.
+No client display API runs inside WindowServer.
+.Sh VERIFICATION
+An own-process AppKit fixture reproduced \f(CRminiaturized=1\fR with the window still
+onscreen before the ordering fix.
+A bounded live Dock probe supplied both ordering
+steps and observed onscreen states \f(CR1\fR, \f(CR0\fR, \f(CR1\fR across show, minimize and restore.
+.Pp
+.Sy make test-dock-minimize-live AUTO_INSTALL=0
+checks AppKit minimized state,
+WindowServer onscreen state and restored button visibility.
+The fixture must leave the screen while minimized and return with its buttons.
+.Sy make test-dock-retirement-live AUTO_INSTALL=0
+also checks the Dock strip
+stays retired across fullscreen transitions.
+.Pp
+REA evidence under
+.Pa build/probe/minimize-rea-native
+contains exact-build native
+minimize assembly.
+REA analysis of \f(CR0x100063c18\fR establishes restore's no-relative-window ordering rule.
+.Pa build/probe/restore-finish-rea-native
+records the native release step.
+The live probe validates the request slot and
+ordering behavior; neither result alone establishes the other contract.
+.Sh SEE ALSO
+Dock production and services
+.Pq Xr mak4-dock 7 ,
+Oxygen window buttons
+.Pq Xr mak4-window-buttons 7 ,
+Research tools
+.Pq Xr mak4-research 7

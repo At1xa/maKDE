@@ -14,6 +14,8 @@
  * it on that thread, and the app waits for completion (0x17aec on its Dock
  * client port) until a timeout. When the tile cannot be made, the Dock sends
  * that completion at once without animating, so window tiles are refused.
+ * Their windows are ordered out here; restore requests retain native handling
+ * and explicitly order the window back in without an animation frame.
  *
  * Admitted: Dock arm64e 485B9145-9FF0-3738-B6FD-DC9D9EB50E6C, StartAnimation
  * instructions 0x100030608..0x100030660.
@@ -22,11 +24,14 @@
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
+#include <mach/mig.h>
+#include <mach/ndr.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <pthread.h>
 #include <ptrauth.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <time.h>
 
@@ -45,6 +50,14 @@ typedef int (*Lock)(pthread_mutex_t *);
 typedef struct {
 	unsigned int high, low;
 } Psn;
+typedef struct {
+	mach_msg_header_t header;
+	NDR_record_t ndr;
+	Psn psn;
+	uint32_t window, relative;
+	int32_t order;
+	uint32_t transaction;
+} RestoreRequest;
 
 static const uint8_t uuid[16] = {
 	0x48, 0x5b, 0x91, 0x45, 0x9f, 0xf0, 0x37, 0x38,
@@ -89,6 +102,37 @@ static int animationknown, blocking;
 static pthread_cond_t parked = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t settled = PTHREAD_COND_INITIALIZER;
 static int quiescent;
+static void **restoreslot, *restoresaved;
+static void (*restorenative)(const RestoreRequest *, mig_reply_error_t *);
+static int (*orderwindow)(uint32_t, uint32_t, int, uint32_t);
+static int (*releasewindow)(uint32_t, uint32_t);
+static uint32_t *connection;
+
+static void
+order(uint32_t window, int place, uint32_t relative)
+{
+	int result;
+
+	result = orderwindow(*connection, window, place, relative);
+	if (result)
+		fprintf(stderr, "mak4: window %u ordering failed: %d\n",
+		    window, result);
+}
+
+/* Keep native validation, minimized-list removal and client completion. */
+static void
+restorewindow(const RestoreRequest *request, mig_reply_error_t *reply)
+{
+	restorenative(request, reply);
+	if (request->header.msgh_size != sizeof(*request) ||
+	    (request->header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+	    reply->RetCode != KERN_SUCCESS)
+		return;
+	order(request->window, request->relative ? request->order : 1,
+	    request->relative);
+	/* Native endMinMax releases the window after its ordering frame. */
+	releasewindow(*connection, request->window);
+}
 
 static int
 animation(void)
@@ -170,7 +214,9 @@ static id
 refusetile(id self, SEL selector, unsigned int window, Psn psn,
     unsigned int tid, id parent)
 {
-	(void)selector, (void)window, (void)psn, (void)tid, (void)parent;
+	(void)selector, (void)psn, (void)tid, (void)parent;
+	/* A nil tile completes without running the ordering frame. */
+	order(window, 0, 0);
 	refused++;
 	((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("release"));
 	return nil;
@@ -201,6 +247,11 @@ dock_frames_retire(const char **error)
 	void *value;
 	struct timespec deadline;
 	int result;
+	static const uint32_t restorestart[] = {
+		0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd,
+		0xaa0103f3, 0xb9400008, 0x37f80188, 0xb9400408,
+		0x7100e11f, 0x54000121
+	};
 
 	if (slot)
 		return 0;
@@ -210,6 +261,21 @@ dock_frames_retire(const char **error)
 		return -1;
 	}
 	slide = _dyld_get_image_vmaddr_slide(0);
+	restoreslot = (void **)(0x10037c548ULL + slide);
+	if ((uintptr_t)ptrauth_strip(*restoreslot, ptrauth_key_asia) !=
+	    0x1001191dcULL + slide ||
+	    memcmp((const void *)(0x1001191dcULL + slide), restorestart,
+	    sizeof(restorestart)) || sizeof(RestoreRequest) != 56) {
+		*error = "Dock restore request differs from admitted build";
+		return -1;
+	}
+	orderwindow = dlsym(RTLD_DEFAULT, "CGSOrderWindow");
+	releasewindow = dlsym(RTLD_DEFAULT, "CGSReleaseWindow");
+	if (!orderwindow || !releasewindow) {
+		*error = "Dock window ordering is unavailable";
+		return -1;
+	}
+	connection = (uint32_t *)(0x1003ebee0ULL + slide);
 	if ((uintptr_t)header != BASE + slide ||
 	    memcmp((const void *)(START + slide), start, sizeof(start)) ||
 	    memcmp((const void *)(0x100018364ULL + slide), threadstart,
@@ -290,6 +356,18 @@ dock_frames_retire(const char **error)
 		dock_frames_restore();
 		return -1;
 	}
+	restoresaved = *restoreslot;
+	restorenative = ptrauth_sign_unauthenticated(
+	    ptrauth_strip(restoresaved, ptrauth_key_asia),
+	    ptrauth_key_function_pointer, 0);
+	if (import_page_write(restoreslot, (void *)restorewindow) !=
+	    KERN_SUCCESS) {
+		restoresaved = NULL;
+		pthread_mutex_unlock(animationmutex);
+		dock_frames_restore();
+		*error = "cannot write the Dock restore request slot";
+		return -1;
+	}
 	pthread_mutex_unlock(animationmutex);
 	return 0;
 }
@@ -300,6 +378,10 @@ dock_frames_restore(void)
 	if (!slot)
 		return;
 	pthread_mutex_lock(animationmutex);
+	if (restoresaved) {
+		import_page_write(restoreslot, restoresaved);
+		restoresaved = NULL;
+	}
 	dock_lifecycle_restore();
 	method_setImplementation(tileinit, tileoriginal);
 	__atomic_store_n(&blocking, 0, __ATOMIC_RELEASE);

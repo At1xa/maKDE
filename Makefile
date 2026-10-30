@@ -120,6 +120,10 @@ build/dock-autohide-probe: scripts/dock-autohide-probe.c
 test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retirement-client build/dock-reservation-probe build/dock-autohide-probe
 	luajit tests/dock-retirement.lua
 
+.PHONY: test-dock-minimize-live
+test-dock-minimize-live: build/dock-retirement-client
+	luajit tests/dock-minimize.lua
+
 build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
@@ -237,7 +241,7 @@ build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companio
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
-STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-contract.o build/status-order.o build/status-accessibility.o build/popup-content.o
+STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o
 
 build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h
 	@mkdir -p build
@@ -941,7 +945,19 @@ test-fade-sources: build/fade-sources-test
 	./build/fade-sources-test
 test: test-fade-sources
 
-build/status-accessibility.o: src/menubar/status-accessibility.m src/menubar/status-accessibility.h
+build/status-ax-target.o: src/menubar/status-ax-target.c src/menubar/status-ax-target.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/status-ax-target-test: tests/status-ax-target.c build/status-ax-target.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-ax-target.o -framework AppKit -o $@
+
+.PHONY: test-status-ax-target
+test-status-ax-target: build/status-ax-target-test
+	./build/status-ax-target-test
+test: test-status-ax-target
+
+build/status-accessibility.o: src/menubar/status-accessibility.m src/menubar/status-accessibility.h src/menubar/status-ax-target.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
@@ -949,13 +965,21 @@ build/tray-accessibility.o: src/panel/tray-accessibility.m src/panel/tray-access
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/tray-accessibility-test: tests/tray-accessibility.m build/status-accessibility.o build/tray-accessibility.o
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-accessibility.o build/tray-accessibility.o -framework AppKit -o $@
+build/tray-accessibility-test: tests/tray-accessibility.m build/status-accessibility.o build/status-ax-target.o build/tray-accessibility.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-accessibility.o build/status-ax-target.o build/tray-accessibility.o -framework AppKit -o $@
 
 .PHONY: test-tray-accessibility
 test-tray-accessibility: build/tray-accessibility-test
 	./build/tray-accessibility-test
 test: test-tray-accessibility
+
+build/status-accessibility-runtime-test: tests/status-accessibility-runtime.m build/status-pixels.o build/tray-accessibility.o
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-pixels.o build/tray-accessibility.o -framework AppKit -framework IOSurface -lbsm -o $@
+
+.PHONY: test-status-accessibility-runtime
+test-status-accessibility-runtime: build/status-accessibility-runtime-test build/menubar-status-test.dylib
+	./build/status-accessibility-runtime-test "$(CURDIR)/build/menubar-status-test.dylib"
+test: test-status-accessibility-runtime
 
 build/tray-grid.o: src/panel/tray-grid.c src/panel/tray-grid.h
 	@mkdir -p build
@@ -1706,23 +1730,25 @@ build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 build/status-swiftui-dispose-probe.dylib: scripts/status-swiftui-dispose-probe.c $(STATUS_MODELS) build/status-pixels.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< $(STATUS_MODELS) build/status-pixels.o -framework AppKit -framework IOSurface -lobjc -lbsm -o $@
 
-.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime
-probe-status-swiftui-runtime: build/menubar-status-test.dylib
-probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
+.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime probe-status-swiftui-accessibility
+probe-status-swiftui-runtime probe-status-swiftui-accessibility: build/menubar-status-test.dylib
+probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime probe-status-swiftui-accessibility: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
 	@mkdir -p build/probe/status-model-rebuild/runtime
 	fixture=$$(MAK4_CUSTOM_STATUS_BUILD_ONLY=1 scripts/custom-status-probe); \
 	state=$${MAK4_SWIFT_STATUS_STATE-}; \
 	popup=$${MAK4_SWIFT_STATUS_POPUP-}; input=$${MAK4_SWIFT_STATUS_INPUT-}; \
 	lifecycle=$${MAK4_SWIFT_STATUS_LIFECYCLE-}; \
 	runtime=$${MAK4_SWIFT_STATUS_RUNTIME-}; \
+	ax=$${MAK4_SWIFT_STATUS_AX-}; \
 	case "$@" in \
 	probe-status-swiftui-state) state=attached;; \
 	probe-status-swiftui-popup) state=attached; popup=1;; \
 	probe-status-swiftui-input) state=attached; popup=1; input=1;; \
 	probe-status-swiftui-lifecycle) state=attached; popup=1; input=1; lifecycle=1;; \
 	probe-status-swiftui-runtime) state=attached; popup=1; input=1; lifecycle=1; runtime="$(CURDIR)/build/menubar-status-test.dylib";; \
+	probe-status-swiftui-accessibility) state=attached; popup=1; input=1; lifecycle=1; runtime="$(CURDIR)/build/menubar-status-test.dylib"; ax=1;; \
 	esac; \
-	MAK4_SWIFT_STATUS_RUNTIME="$$runtime" MAK4_SWIFT_STATUS_STATE="$$state" MAK4_SWIFT_STATUS_POPUP="$$popup" MAK4_SWIFT_STATUS_INPUT="$$input" MAK4_SWIFT_STATUS_LIFECYCLE="$$lifecycle" MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
+	MAK4_SWIFT_STATUS_AX="$$ax" MAK4_SWIFT_STATUS_RUNTIME="$$runtime" MAK4_SWIFT_STATUS_STATE="$$state" MAK4_SWIFT_STATUS_POPUP="$$popup" MAK4_SWIFT_STATUS_INPUT="$$input" MAK4_SWIFT_STATUS_LIFECYCLE="$$lifecycle" MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
 
 .PHONY: probe-status-owner-census probe-status-window-dispose
 probe-status-owner-census: build/status-owner-census

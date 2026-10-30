@@ -819,8 +819,7 @@ static NSString *drawnApplet(NSDictionary *item){
    remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
    remote.pixelsScale=[item[@"scale"] doubleValue];
    remote.raster=[item[@"raster"] boolValue];
-   remote.accessibilityLabel=[item[@"axLabel"] isKindOfClass:NSString.class]?item[@"axLabel"]:nil;
-   remote.accessibilityEnabled=[item[@"axEnabled"] isKindOfClass:NSNumber.class] && [item[@"axEnabled"] boolValue];
+   mak4_tray_accessibility_metadata(remote,item);
    NSString *applet=drawnApplet(item);
    remote.applet=applet;
    remote.appletIcon=applet && [item[@"icon"] isKindOfClass:NSString.class]?item[@"icon"]:nil;

@@ -1852,12 +1852,14 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
         }
         if(!strcmp(command,"remote-status-layout")){applyPanelLayout(@(directory));*response="PASS: panel layout applied.\n";return;}
         if(!strcmp(command,"remote-ax")){
+            NSArray<NSString *> *parts=mak4_status_accessibility_request(directory);
+            if(!parts){*response="ERROR: malformed accessibility action.\n";return;}
             *response="ERROR: no accessible status item.\n";
-            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in [entries copy])if(entry->raster && entry->item.visible && slotShown(entry) && [@(itemIdentity(entry)).stringValue isEqual:@(directory)]){
+            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in [entries copy])if(entry->raster && entry->item.visible && slotShown(entry) && [@(itemIdentity(entry)).stringValue isEqual:parts[0]]){
                 NSView *view=entry->button?:entry->root;
                 *response="ERROR: accessibility action unavailable.\n";
                 pressedEntry=entry;
-                if(mak4_status_accessibility_activate_context(view,entry->item.menu!=nil,entry->original.windowNumber,
+                if(mak4_status_accessibility_request_context(view,entry->item.menu!=nil,parts,entry->original.windowNumber,
                     ^(NSEvent *event){setCurrentEvent(event);},^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
                 return;
             }

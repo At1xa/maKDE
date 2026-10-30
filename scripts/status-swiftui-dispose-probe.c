@@ -1,3 +1,4 @@
+#include <ApplicationServices/ApplicationServices.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
@@ -46,8 +47,10 @@ main(int argc, char **argv)
 	id previous, workspace;
 	char line[1024];
 	FILE *file;
-	int status, passed = 0;
+	int status, passed = 0, axunavailable = 0;
 	pid_t waited;
+	AXUIElementRef accessible = NULL;
+	CFTypeRef children = NULL;
 
 	if (argc != 4) {
 		fputs("usage: status-swiftui-dispose-probe "
@@ -74,9 +77,31 @@ main(int argc, char **argv)
 		execl(argv[2], argv[2], argv[3], (char *)NULL);
 		_exit(127);
 	}
+	if (child > 0 && getenv("MAK4_SWIFT_STATUS_AX") &&
+	    *getenv("MAK4_SWIFT_STATUS_AX"))
+		accessible = AXUIElementCreateApplication(child);
 	do {
-		waited = child > 0 ? waitpid(child, &status, 0) : -1;
-	} while (waited < 0 && errno == EINTR);
+		waited = child > 0 ? waitpid(child, &status,
+		    accessible ? WNOHANG : 0) : -1;
+		if (!waited && accessible) {
+			AXError error;
+
+			error = AXUIElementCopyAttributeValue(accessible,
+			    kAXChildrenAttribute, &children);
+			if (children) {
+				CFRelease(children);
+				children = NULL;
+			}
+			if (error == kAXErrorAPIDisabled && !axunavailable) {
+				fputs("AX requester is not trusted.\n",
+				    stderr);
+				axunavailable = 1;
+			}
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, 0);
+		}
+	} while (!waited || (waited < 0 && errno == EINTR));
+	if (accessible)
+		CFRelease(accessible);
 	((signed char (*)(id, SEL, unsigned long))objc_msgSend)(previous,
 	    sel_registerName("activateWithOptions:"), 0);
 	((void (*)(id, SEL))objc_msgSend)(previous,
@@ -120,6 +145,7 @@ static IMP showpopup, movepanel;
 static id statepopupwindow;
 static id statepopover;
 static int inputmode;
+static int axmode;
 static CFAbsoluteTime inputstart;
 static int lifecyclemode;
 static int (*lifecyclehook)(void (*)(void), int);
@@ -128,6 +154,7 @@ static int (*lifecycleunhook)(void);
 static const char *(*runtimecall)(const char *, const char *);
 static void (*runtimeunhook)(void);
 static CFDictionaryRef (*runtimestate)(void *);
+static CFDictionaryRef (*runtimeaccessibility)(void *, int);
 static mach_port_t runtimepixels;
 static uint64_t runtimeidentity, runtimehash;
 static unsigned runtimeframes;
@@ -145,11 +172,12 @@ runtimeinit(void)
 	CHECK(library);
 	runtimecall = dlsym(library, "mak4_menubar_status_call");
 	runtimestate = dlsym(library, "mak4_status_lifecycle_state");
+	runtimeaccessibility = dlsym(library, "mak4_status_accessibility");
 	lifecycleretire = dlsym(library, "mak4_status_lifecycle_retire");
 	lifecycleunhook = dlsym(library, "mak4_status_lifecycle_unhook");
 	runtimeunhook = dlsym(library, "mak4_status_model_unhook");
 	CHECK(runtimecall && runtimestate && lifecycleretire &&
-	    lifecycleunhook && runtimeunhook);
+	    lifecycleunhook && runtimeunhook && runtimeaccessibility);
 	snprintf(service, sizeof(service), "org.mak4.panel.status-pixels.%s",
 	    getenv("MAK4_PANEL_CHANNEL"));
 	CHECK(mak4_status_pixels_listen(service, &runtimepixels) ==
@@ -585,6 +613,28 @@ clickmodel(void)
 	unsigned before = popups;
 	double time;
 
+	if (axmode) {
+		char identity[32];
+		CFDictionaryRef metadata;
+		CFStringRef label;
+
+		CHECK(runtimecall);
+		metadata = runtimeaccessibility(stateview, 0);
+		CHECK(metadata && ((signed char (*)(id, SEL))objc_msgSend)(
+		    (id)CFDictionaryGetValue(metadata, CFSTR("axEnabled")),
+		    sel_registerName("boolValue")));
+		label = CFDictionaryGetValue(metadata, CFSTR("axLabel"));
+		CHECK(label && CFStringHasPrefix(label, CFSTR("M4 ")));
+		snprintf(identity, sizeof(identity), "%llu",
+		    (unsigned long long)runtimeidentity);
+		inputstart = CFAbsoluteTimeGetCurrent();
+		fprintf(report, "accessibilityResult=%s",
+		    runtimecall("remote-ax", identity));
+		fflush(report);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .05, 0);
+		CHECK(popups == before + 1 && !statuswindows());
+		return;
+	}
 	application = object((id)objc_getClass("NSApplication"),
 	    "sharedApplication");
 	bounds = ((CGRect (*)(id, SEL))objc_msgSend)(stateview,
@@ -1098,6 +1148,8 @@ start(void)
 	    *getenv("MAK4_SWIFT_STATUS_POPUP");
 	inputmode = getenv("MAK4_SWIFT_STATUS_INPUT") &&
 	    *getenv("MAK4_SWIFT_STATUS_INPUT");
+	axmode = getenv("MAK4_SWIFT_STATUS_AX") &&
+	    *getenv("MAK4_SWIFT_STATUS_AX");
 	lifecyclemode = getenv("MAK4_SWIFT_STATUS_LIFECYCLE") &&
 	    *getenv("MAK4_SWIFT_STATUS_LIFECYCLE");
 	runtimepath = getenv("MAK4_SWIFT_STATUS_RUNTIME");

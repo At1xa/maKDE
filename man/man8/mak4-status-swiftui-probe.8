@@ -16,6 +16,8 @@
 .Cm make probe-status-swiftui-lifecycle
 .Pp
 .Cm make probe-status-swiftui-runtime
+.Pp
+.Cm make probe-status-swiftui-accessibility
 .Sh DESCRIPTION
 The probes run
 .Pa scripts/custom-status-probe.swift
@@ -67,6 +69,13 @@ anchor before native restoration.
 Checks zero source backings at each popup and after movement.
 Waits for the second popup's dismissal before restoring the same native
 model and view parent.
+.It Cm probe-status-swiftui-accessibility
+Uses a separate public AX client to enable the fixture's accessibility tree.
+Checks the actual button label and enabled state from runtime metadata.
+Invokes \f(CRremote-ax\fR before and after slot movement, requires two anchored
+popups without native source backing, and checks native restoration.
+The requester must already have accessibility access; the probe changes no
+permissions and requests no permission prompt.
 .El
 .Pp
 \f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.
@@ -93,6 +102,8 @@ A nonempty value selects the production lifecycle for the input probe.
 Path to the status runtime dylib; selects the complete rendering and input
 path.
 The runtime make target sets this path to the local test dylib.
+.It Ev MAK4_SWIFT_STATUS_AX
+A nonempty value selects accessibility activation in the runtime probe.
 .El
 .Sh FILES
 .Bl -tag -width Ds
@@ -109,7 +120,9 @@ Nonzero means an assertion, fixture check, load or child process failed.
 .Xr mak4-status-lifecycle 9
 .Sh CAVEATS
 The probes cover one fixture.
-Accessibility and other event types remain unproved.
+The accessibility probe covers one button, not a complete forwarded
+accessibility hierarchy or navigation among multiple controls.
+Other event types remain unproved.
 The runtime probe covers a moved slot, not Space or display transitions.
 The state probe restores native backing before popup checks; popup and input
 probes restore backing before movement checks.

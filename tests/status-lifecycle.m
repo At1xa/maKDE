@@ -220,6 +220,7 @@ main(void)
 		NSLayoutConstraint *fixed;
 		__weak NSWindow *ownedwindow;
 		NSWindow *original;
+		NSRect ownedframe, viewframe;
 		NSSet *windows;
 		NSMenu *menu;
 		NSDictionary *record;
@@ -253,6 +254,8 @@ main(void)
 			fixed = [ownedview.heightAnchor
 			    constraintEqualToConstant:22];
 			fixed.active = YES;
+			ownedframe = ownedwindow.frame;
+			viewframe = ownedview.frame;
 		}
 		CHECK(mak4_status_lifecycle_hook(changed, 1));
 		@autoreleasepool {
@@ -267,8 +270,8 @@ main(void)
 		CHECK(ownedview.window && fixed.active);
 		CHECK(ownedview.window == ownedwindow);
 		[ownedview.window layoutIfNeeded];
-		CHECK(NSWidth(ownedview.window.frame) >= 22 &&
-		    NSHeight(ownedview.window.frame) > 0);
+		CHECK(NSEqualSizes(ownedview.window.frame.size, ownedframe.size));
+		CHECK(NSEqualRects(ownedview.frame, viewframe));
 		CHECK(object_getIvar(owned, window) == ownedview.window);
 		[NSStatusBar.systemStatusBar removeStatusItem:owned];
 		CHECK(mak4_status_lifecycle_hook(changed, 1));
@@ -409,7 +412,8 @@ main(void)
 		CHECK(next.button == nextbutton && nextbutton.window);
 		[nextbutton.window layoutIfNeeded];
 		CHECK(NSWidth(nextbutton.window.frame) >= 60 &&
-		    NSHeight(nextbutton.window.frame) > 0);
+		    NSHeight(nextbutton.window.frame) == NSHeight(original.frame));
+		CHECK(NSWidth(nextbutton.frame) == 60);
 		[NSStatusBar.systemStatusBar removeStatusItem:next];
 		CHECK(mak4_status_lifecycle_hook(changed, 1));
 		CHECK(method_getImplementation(method) == (IMP)allocate);
