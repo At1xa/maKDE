@@ -41,6 +41,7 @@ struct Scene {
 	CGColorSpaceRef target = nullptr;
 	int frames = 3;
 	bool partial = false, mover = false; // see the mover below
+	bool bar = false, damaged = false; // a full-height mover; redraw only QuartzCore's damage
 	double radius = 30; // Apple's inputRadius, which also dilates the damage QuartzCore recaptures
 	double stretch = 1;
 	int height = BH; // device px, from BY
@@ -82,7 +83,7 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 	if (s.mover || s.partial) {
 		mover = [CALayer layer];
 		mover.backgroundColor = CGColorGetConstantColor(kCGColorWhite);
-		mover.frame = CGRectMake(s.partial ? 97 : 103, 40, 4, 4);
+		mover.frame = CGRectMake(s.partial ? 97 : 103, s.bar ? 0 : 40, 4, s.bar ? H / s.scale : 4);
 		[box addSublayer:mover];
 	}
 	if (s.backdrop) {
@@ -115,12 +116,12 @@ static std::vector<uint8_t> render(const std::vector<uint8_t> &img, const Scene 
 		if (s.partial && f == 1) {
 			[CATransaction begin];
 			[CATransaction setDisableActions:YES];
-			mover.frame = CGRectMake(103, 40, 4, 4);
+			mover.frame = CGRectMake(103, s.bar ? 0 : 40, 4, s.bar ? H / s.scale : 4);
 			[CATransaction commit];
 			[CATransaction flush];
 		}
 		[r beginFrameAtTime:CACurrentMediaTime() timeStamp:NULL];
-		[r addUpdateRect:s.partial && f ? CGRectMake(BX + BW / 3, 0, 24, H) : r.bounds];
+		[r addUpdateRect:s.partial && f ? s.damaged ? r.updateBounds : CGRectMake(BX + BW / 3, 0, 24, H) : r.bounds];
 		[r render];
 		[r endFrame];
 	}
@@ -258,6 +259,13 @@ int main()
 		full.radius = 2;
 		full.mover = true;
 		ok &= compare("2x partial redraws vs full redraw", render(img, partial), render(img, full), 1);
+		// A full-height bar moving under the backdrop, redrawn over only the damage QuartzCore
+		// derives: KWin's blur reaches past Apple's radius-2 dilation, so that damage must grow
+		// to KWin's expandSize, as KWin grows its repaints below a blur.
+		Scene barPartial = partial, barFull = full;
+		barPartial.bar = barFull.bar = true;
+		barPartial.damaged = true;
+		ok &= compare("2x moving bar, QuartzCore's damage vs full", render(img, barPartial), render(img, barFull), 1);
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);
@@ -277,6 +285,42 @@ int main()
 					}
 			bool fine = worst > 16;
 			printf("%-4s %-46s max %5.1f from unblurred\n", fine ? "ok" : "FAIL", "2x 8 px backdrop is blurred", worst);
+			ok &= fine;
+		}
+		// Mission Control's Spaces strip grows and shrinks a few pixels a frame from one
+		// edge. KWin's blur of the exact region changes smoothly with its height, so the
+		// backdrop must equal KWin at every height it passes through, through one reused set
+		// of level textures, or its brightness pulses as it animates.
+		{
+			const kawase::ColorMatrix M = kawase::saturationMatrix(1.5);
+			double worst = 0;
+			int at = 0;
+			for (int h = 4; h <= 96; h += 4) {
+				Scene grow = scene2;
+				grow.height = h;
+				auto o = render(img, grow);
+				std::vector<kawase::Image> blurred;
+				for (int c = 0; c < 3; c++) {
+					kawase::Image in(BW, h);
+					for (int y = 0; y < h; y++)
+						for (int x = 0; x < BW; x++)
+							in.p[(size_t)y * BW + x] = under2[((BY + y) * W + BX + x) * 4 + c];
+					blurred.push_back(kawase::kwin(in, 2, 15));
+				}
+				for (int y = 0; y < h; y++)
+					for (int x = 0; x < BW; x++)
+						for (int c = 0; c < 3; c++) {
+							int k = 2 - c;
+							size_t i = (size_t)y * BW + x;
+							double v = 255 * (M.m[k * 5] * blurred[2].p[i] / 255 + M.m[k * 5 + 1] * blurred[1].p[i] / 255 + M.m[k * 5 + 2] * blurred[0].p[i] / 255);
+							double e = std::fabs(std::clamp(v, 0.0, 255.0) - o[((BY + y) * W + BX + x) * 4 + c]);
+							if (e > worst)
+								worst = e, at = h;
+						}
+			}
+			// Unrounded: the 8-bit levels of this target each lose up to half a level.
+			bool fine = worst < 2;
+			printf("%-4s %-46s max %5.1f (at %d px)\n", fine ? "ok" : "FAIL", "2x growing backdrop vs KWin, 4-96 px", worst, at);
 			ok &= fine;
 		}
 		// WindowServer composites in the display's space and KWin blurs in its output's encoding:

@@ -18,6 +18,7 @@
 #include "remote-surface.hpp"
 #include "status-view.h"
 #include "status-views.h"
+#include "popup-material.h"
 #include "status-registration.h"
 #include "status-lifecycle.h"
 #include "status-model.h"
@@ -1626,7 +1627,7 @@ bool restore(bool keepPanelCache){
     publishedSurfaces=nil;panelMode=false;announcedWidth=-1;panelRight=-1;
     panelBackground.clear();
     entries=nil;rejected=nil;configuration=nil;skipped=0;hostCustom=false;
-    unhookModules();unhookModuleKey();unhookMonitors();unhookPopUps();mak4_status_views_unhook();mak4_status_registration_unhook();unhookBackgrounds();moduleState="off";
+    unhookModules();unhookModuleKey();unhookMonitors();unhookPopUps();mak4_status_views_unhook();mak4_status_registration_unhook();unhookBackgrounds();mak4_popup_material_remove();moduleState="off";
     if(!keepPanelCache){mak4_status_owner_stop(pixelTransport);pixelTransport=nullptr;menuPanel::clear();}
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1936,7 +1937,14 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     if(installed && [note.object intValue]==getpid()){pixelRetryPending=false;for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && entry->dirty){scheduleLayout();break;}}
                 }]];
             }
-            if(panelMode){hookMonitors();hookPopUps();mak4_status_views_hook(&rasterCalls);mak4_status_registration_hook();hookBackgrounds();}
+            if(panelMode){
+                hookMonitors();hookPopUps();mak4_status_views_hook(&rasterCalls);mak4_status_registration_hook();hookBackgrounds();
+                // Popups over KWin's blur take the panel's body: the theme background at Oxygen's
+                // 70% (panel-background.hpp).
+                NSArray *background=parsed[@"background"];
+                if([background isKindOfClass:NSArray.class] && background.count==3)
+                    mak4_popup_material_install([background[0] doubleValue],[background[1] doubleValue],[background[2] doubleValue],0.7);
+            }
             if(hostCustom && hookModules()){
                 if(panelMode)hookModuleKey(objc_getClass(moduleClassName));
                 moduleState="on";modules=[NSMapTable weakToWeakObjectsMapTable];

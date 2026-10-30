@@ -1,6 +1,7 @@
 // Selected Control Center status-item interaction and window geometry only.
 // No app content, network settings, Swift offsets or private callable prototypes.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <string>
@@ -133,6 +134,76 @@ extern "C" const char *mak4_controlcenter_probe_call(const char *command,const c
                 [NSApp postEvent:[NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
                     windowNumber:window.windowNumber context:nil characters:@"\x1b" charactersIgnoringModifiers:@"\x1b" isARepeat:NO keyCode:53] atStart:NO];
             if(previousApp){[previousApp activateWithOptions:0];previousApp=nil;}
+        }else if(!strcmp(command,"theme")){
+            // Four seconds from now, the solid fills and chameleon layer directly above each
+            // window's outermost material backdrop take the panel's 70% background; reports
+            // the layers changed, then again what they hold one second later.
+            NSString *path=[NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4-theme.txt"];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,4*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                NSMutableArray<CALayer *> *changed=[NSMutableArray new];
+                CGColorRef fill=CGColorCreateSRGB(0.16,0.18,0.20,1);
+                for(NSWindow *window in NSApp.windows){
+                    if(!window.visible||!window.contentView.layer)continue;
+                    NSMutableArray<CALayer *> *queue=[NSMutableArray arrayWithObject:window.contentView.layer];
+                    while(queue.count){
+                        CALayer *layer=queue.firstObject;[queue removeObjectAtIndex:0];
+                        NSArray<CALayer *> *children=layer.sublayers;
+                        // A material: exactly a backdrop, one solid fill, and the chameleon layer.
+                        bool material=children.count==3&&[children[0] isKindOfClass:NSClassFromString(@"CABackdropLayer")]&&
+                            children[1].backgroundColor&&!children[1].sublayers.count&&[children[2] isKindOfClass:NSClassFromString(@"CAChameleonLayer")];
+                        if(material){
+                            children[1].backgroundColor=fill;children[1].opacity=0.7;children[2].opacity=0;
+                            [changed addObjectsFromArray:@[children[1],children[2]]];
+                            break;
+                        }
+                        [queue addObjectsFromArray:children?:@[]];
+                    }
+                }
+                CGColorRelease(fill);
+                NSMutableString *out=[NSMutableString new];
+                for(CALayer *c in changed)[out appendFormat:@"set %@ opacity %.2f fill %@\n",NSStringFromClass(c.class),c.opacity,c.backgroundColor?[NSColor colorWithCGColor:c.backgroundColor]:@"none"];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                    for(CALayer *c in changed)[out appendFormat:@"later %@ opacity %.2f fill %@\n",NSStringFromClass(c.class),c.opacity,c.backgroundColor?[NSColor colorWithCGColor:c.backgroundColor]:@"none"];
+                    [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                });
+            });
+            reply=path.UTF8String;reply+='\n';return reply.c_str();
+        }else if(!strcmp(command,"layers")){
+            // Each visible window's layer tree two seconds from now, written to this process's
+            // temporary directory: class, frame, opacity, fill, compositing filter, and a
+            // backdrop's group, scale and filters with their inputs.
+            NSString *path=[NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4-layers.txt"];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),dispatch_get_main_queue(),^{
+                NSMutableString *out=[NSMutableString new];
+                __block __weak void (^weakWalk)(CALayer *,int);
+                void (^walk)(CALayer *,int)=^(CALayer *layer,int depth){
+                    [out appendFormat:@"%*s%@ %@ opacity %.2f",depth*2,"",NSStringFromClass(layer.class),NSStringFromRect(layer.frame),layer.opacity];
+                    if(layer.hidden)[out appendString:@" hidden"];
+                    if(layer.backgroundColor)[out appendFormat:@" fill %@",[NSColor colorWithCGColor:layer.backgroundColor]];
+                    if(layer.compositingFilter)[out appendFormat:@" compositing %@",[layer.compositingFilter description]];
+                    if([layer isKindOfClass:NSClassFromString(@"CABackdropLayer")])
+                        [out appendFormat:@" group %@ scale %@",[layer valueForKey:@"groupName"],[layer valueForKey:@"scale"]];
+                    for(id f in layer.filters){
+                        [out appendFormat:@"\n%*s  filter %@",depth*2,"",[f valueForKey:@"type"]];
+                        for(NSString *key in @[@"inputRadius",@"inputAmount",@"inputColorMatrix",@"inputNormalizeEdges",@"inputHardEdges"]){
+                            id v=nil;@try{v=[f valueForKey:key];}@catch(id){}
+                            if(v)[out appendFormat:@" %@=%@",key,v];
+                        }
+                    }
+                    [out appendString:@"\n"];
+                    for(CALayer *child in layer.sublayers)weakWalk(child,depth+1);
+                };
+                weakWalk=walk;
+                for(NSWindow *window in NSApp.windows){
+                    if(!window.visible||!window.contentView.layer)continue;
+                    [out appendFormat:@"window %@ %@ level %ld\n",NSStringFromClass(window.class),NSStringFromRect(window.frame),(long)window.level];
+                    CALayer *root=window.contentView.layer;
+                    while(root.superlayer)root=root.superlayer;
+                    walk(root,1);
+                }
+                [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            });
+            reply=path.UTF8String;reply+='\n';return reply.c_str();
         }else if(strcmp(command,"inspect")) {reply="ERROR: unknown probe command.\n";return reply.c_str();}
         NSData *json=[NSJSONSerialization dataWithJSONObject:inventory() options:NSJSONWritingSortedKeys error:nil];
         reply.assign((const char *)json.bytes,json.length);reply+='\n';

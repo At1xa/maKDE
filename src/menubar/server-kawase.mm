@@ -72,6 +72,13 @@ constexpr uint64_t metalContextVtable=0x1ed67cc20;
 constexpr Routine emitFilter{0x188893a24,{0xd503237f,0xd10643ff,0x6d112beb,0x6d1223e9}};
 // emit_filter calls the node's implementation through vtable +0x68, returning to 0x188893b2c.
 constexpr uint64_t gaussianVtable=0x1ed67ae10,backdropReturn=0x1887b8a5c,groupReturn=0x1889ce500,renderReturn=0x188893b2c;
+// CA::OGL::BlurFilter::DOD(Render::Filter const*, Render::Layer const*, Rect&) (x0 the
+// subclass, x1 the filter, x3 the rect in the layer's units) grows the rect by inputRadius
+// times the subclass's reach, about 2.8 for a Gaussian. Render::Filter::apply_dod tail-calls
+// it; from Updater::FilterOp::apply_filter it returns to 0x188897680, where the change under a
+// filtered layer becomes the region QuartzCore redraws.
+constexpr Routine dod{0x1888917f8,{0xd503237f,0xd101c3ff,0x6d0323e9,0xa90457f6}};
+constexpr uint64_t damageReturn=0x188897680;
 // capture_backdrop sizes each capture by its group's scale, read at 0x1887b4ed0 as
 // "ldr s0,[x21,#0x3c]" (x21 the Render::BackdropGroup) and clamped to at most 1 into the
 // OGL group (+0x18) that the capture and filter_backdrop use; Apple's materials ask for 1/8.
@@ -434,6 +441,16 @@ inline thread_local bool backdropBlur=false;
 inline thread_local uint64_t backdropHead=0;
 // What emit_filter did with the current chain's leading colour node, for kawase-trace.
 inline thread_local const char *leading="none";
+// The Render::Filters of the backdrop Gaussians KWin's passes take, the last 32: the render
+// tree keeps a layer's filter across frames, so its next damage is grown by KWin's reach.
+constexpr size_t backdropSlots=32;
+inline std::atomic<uint64_t> backdropFilters[backdropSlots];
+inline std::atomic<unsigned> backdropNext{0};
+inline bool backdropFilter(uint64_t filter){
+ for(auto &f:backdropFilters)if(f==filter)return true;
+ return false;
+}
+inline std::atomic<unsigned> grown{0};
 inline thread_local Mak4FilterChain filterChain{};
 struct Mark {void *surface=nullptr;double radius=0;uint64_t head=0;};
 inline thread_local Mark pending;
@@ -531,11 +548,36 @@ extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur(uint
  memset(params+0x10,0,16);memset(params+0x28,0,4);params[0x30]&=~8;
  regs[2]=uint64_t(params);
 }
-extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur_done() noexcept {
+extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur_done(uint64_t *) noexcept {
  using namespace serverKawase;
  if(!result.surface)return;
  releaseSurfaceTo(result.context,result.surface);
  result={};
+}
+// KWin grows the repaint below a blur by its expandSize (blur.cpp,
+// setPixelsToExpandRepaintsBelowOpaqueRegions); QuartzCore grows the damage under a backdrop
+// by Apple's Gaussian reach, which for Mission Control's materials falls short of KWin's, so
+// a change under them left the blur past that reach a frame behind. The damage path's DOD
+// of a Gaussian KWin's passes replace also covers the rect grown by expandSize.
+struct Grow {double *rect=nullptr;double from[4]{};};
+static thread_local Grow growing;
+extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_dod(uint64_t *regs) noexcept {
+ using namespace serverKawase;
+ growing={};
+ if(mode!=Active||regs[27]-slide()!=damageReturn||!backdropFilter(regs[1])||!regs[3])return;
+ auto rect=reinterpret_cast<double *>(regs[3]);
+ if(!(rect[2]>0&&rect[3]>0&&rect[2]<1e300&&rect[3]<1e300))return;
+ growing.rect=rect;memcpy(growing.from,rect,sizeof growing.from);
+}
+extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_dod_done(uint64_t *) noexcept {
+ using namespace serverKawase;
+ static const double expandSize[4]={10,20,50,150};
+ if(!growing.rect)return;
+ double *r=growing.rect,e=expandSize[strength(settingStrength).iterations-1];
+ double x0=std::min(r[0],growing.from[0]-e),y0=std::min(r[1],growing.from[1]-e);
+ double x1=std::max(r[0]+r[2],growing.from[0]+growing.from[2]+e),y1=std::max(r[1]+r[3],growing.from[1]+growing.from[3]+e);
+ if(r[2]>0&&r[3]>0){r[0]=x0;r[1]=y0;r[2]=x1-x0;r[3]=y1-y0;++grown;}
+ growing={};
 }
 // regs: x0-x8 at [0..8], the caller's x25 at [9], the caller's sp at [10], q0 at [12], q1 at
 // [14], the caller's lr at [29]. Returns non-zero to skip the original. In a backdrop whose
@@ -575,13 +617,16 @@ extern "C" __attribute__((used,visibility("hidden"))) int mak4_kawase_emit(uint6
   leading=gaussian(head)?"none":colourLed?"dropped":"kept";
  }
  int action=mak4_filter_chain_emit(&filterChain,head,regs[1],gaussian(head),colourLed,gaussian(regs[1]),s1);
- if(action==MAK4_FILTER_MARK){backdropHead=head;backdropBlur=true;}
+ if(action==MAK4_FILTER_MARK){
+  backdropHead=head;backdropBlur=true;
+  if(uint64_t filter=field(reinterpret_cast<void *>(regs[1]),0x10);!backdropFilter(filter))backdropFilters[backdropNext++%backdropSlots]=filter;
+ }
  if(action!=MAK4_FILTER_SKIP)return 0;
  ++dropped;
  return 1;
 }
-extern "C" void *mak4_kawase_render_resume,*mak4_kawase_blur_resume,*mak4_kawase_emit_resume;
-__attribute__((used,visibility("hidden"))) void *mak4_kawase_render_resume,*mak4_kawase_blur_resume,*mak4_kawase_emit_resume;
+extern "C" void *mak4_kawase_render_resume,*mak4_kawase_blur_resume,*mak4_kawase_emit_resume,*mak4_kawase_dod_resume;
+__attribute__((used,visibility("hidden"))) void *mak4_kawase_render_resume,*mak4_kawase_blur_resume,*mak4_kawase_emit_resume,*mak4_kawase_dod_resume;
 // x29/x30 frame for backtraces; x0-x8 and q0-q7 (arguments, indirect result) saved.
 asm(R"(
  .macro MAK4_KAWASE_ENTRY name, handler, resume
@@ -659,7 +704,8 @@ asm(R"(
  ldr x16,[x16,\resume@PAGEOFF]
  br x16
  .endm
- // As MAK4_KAWASE_ENTRY, but calls the original and then \done before returning to the caller.
+ // As MAK4_KAWASE_ENTRY, but calls the original and then \done, with the saved registers (x0,
+ // x1, q0 and q1 holding the original's results), before returning to the caller.
  // The continuation starts with the original's pacibsp, which signs this entry's return.
  .macro MAK4_KAWASE_WRAP_ENTRY name, handler, done, resume
  .text
@@ -694,6 +740,7 @@ asm(R"(
  blr x16
  stp x0,x1,[sp]
  stp q0,q1,[sp,#80]
+ mov x0,sp
  bl \done
  ldp x0,x1,[sp]
  ldp q0,q1,[sp,#80]
@@ -704,12 +751,13 @@ asm(R"(
  MAK4_KAWASE_ENTRY _mak4_kawase_render_entry, _mak4_kawase_render, _mak4_kawase_render_resume
  MAK4_KAWASE_WRAP_ENTRY _mak4_kawase_blur_entry, _mak4_kawase_blur, _mak4_kawase_blur_done, _mak4_kawase_blur_resume
  MAK4_KAWASE_SKIP_ENTRY _mak4_kawase_emit_entry, _mak4_kawase_emit, _mak4_kawase_emit_resume
+ MAK4_KAWASE_WRAP_ENTRY _mak4_kawase_dod_entry, _mak4_kawase_dod, _mak4_kawase_dod_done, _mak4_kawase_dod_resume
 )");
-extern "C" void mak4_kawase_render_entry(),mak4_kawase_blur_entry(),mak4_kawase_emit_entry();
+extern "C" void mak4_kawase_render_entry(),mak4_kawase_blur_entry(),mak4_kawase_emit_entry(),mak4_kawase_dod_entry();
 
 namespace serverKawase {
 struct Site {const Routine &routine;void (*entry)();void **resume;};
-inline const Site sites[]={{render,mak4_kawase_render_entry,&mak4_kawase_render_resume},{blurSurface,mak4_kawase_blur_entry,&mak4_kawase_blur_resume},{emitFilter,mak4_kawase_emit_entry,&mak4_kawase_emit_resume}};
+inline const Site sites[]={{render,mak4_kawase_render_entry,&mak4_kawase_render_resume},{blurSurface,mak4_kawase_blur_entry,&mak4_kawase_blur_resume},{emitFilter,mak4_kawase_emit_entry,&mak4_kawase_emit_resume},{dod,mak4_kawase_dod_entry,&mak4_kawase_dod_resume}};
 inline void stub(const Site &s,uint32_t words[4]){
  auto entry=uint64_t(ptrauth_strip((void *)s.entry,ptrauth_key_function_pointer));
  words[0]=jump[0];words[1]=jump[1];words[2]=uint32_t(entry);words[3]=uint32_t(entry>>32);
@@ -736,7 +784,7 @@ void report(std::ostream &out){
  original&=*at(captureScale)==captureScaleWord;
  if(mode==Off&&!original){out<<"ERROR: Kawase blur off, but QuartzCore's blur entry points are not its original instructions.\n";return;}
  out<<"PASS: Kawase blur "<<name()<<(original?" (QuartzCore's original instructions)":"")<<"; "<<renders<<" gaussianBlur render(s), "<<surfaces<<" blur_surface call(s), "<<marked<<" marked, "<<blurred<<" with KWin's passes, "<<fallbacks<<" left to QuartzCore";
- out<<", "<<levelSets<<" blur pyramid(s) allocated";
+ out<<", "<<levelSets<<" blur pyramid(s) allocated, "<<grown<<" damage rect(s) grown to KWin's reach";
  if(unsigned n=gpuBlurs)out<<"; GPU "<<gpuNanos/n/1e6<<" ms per blur (mean of "<<n<<")";
  if(last.strength)out<<"; last marked: strength "<<last.strength<<", "<<last.width<<"x"<<last.height<<" px at "<<last.ratio<<" px/pt ("<<last.logicalWidth<<"x"<<last.logicalHeight<<" logical), pixel format "<<last.format<<(last.width?", blurred in format "+std::to_string(last.blurFormat):std::string())<<(last.matrixed?", colour matrix applied":"")<<(last.width?", noise "+std::to_string(last.noise):std::string());
  out<<"; "<<dropped<<" Apple backdrop filter(s) dropped, "<<(captured()?"captures at device scale":"captures at Apple's scales")<<"; settings: BlurStrength "<<settingStrength<<", Saturation "<<settingSaturation<<", NoiseStrength "<<settingNoise;
@@ -762,7 +810,7 @@ void install(Patch patch,Mode m,Settings settings,std::ostream &out){
  if(*at(captureScale)!=captureScaleWord&&!captured())throw std::runtime_error("QuartzCore's backdrop capture scale does not match its recovered instruction");
  flush=(Flush)admit(arrayFlush);stop=(Flush)admit(stopEncoders);floatValue=(FloatKey)admit(floatKey);
  newSurface=(CreateSurface)admit(createSurface);releaseSurfaceTo=(ReleaseSurface)admit(releaseSurface);
- if(mode==Off){renders=surfaces=marked=blurred=fallbacks=gpuBlurs=levelSets=0;gpuNanos=0;last={};dropped=0;std::lock_guard<std::mutex> held(callersLock);callers.clear();std::lock_guard<std::mutex> kept(recentLock);recent.clear();std::lock_guard<std::mutex> traced(callsLock);calls.clear();}
+ if(mode==Off){renders=surfaces=marked=blurred=fallbacks=gpuBlurs=levelSets=grown=0;gpuNanos=0;last={};dropped=0;std::lock_guard<std::mutex> held(callersLock);callers.clear();std::lock_guard<std::mutex> kept(recentLock);recent.clear();std::lock_guard<std::mutex> traced(callsLock);calls.clear();}
  for(auto &s:sites)continuation(s);
  mode=m;
  for(auto &s:sites)if(!hooked(s)){uint32_t words[4];stub(s,words);patch(at(s.routine.address),words,4);}

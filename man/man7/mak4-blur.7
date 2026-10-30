@@ -77,6 +77,12 @@ Supplies the result surface with QuartzCore's format and usage flags; the
 original compositor consumes that surface with zero blur radius.
 .It Li Context::release_surface
 Returns the result surface to the native pool after composition.
+.It Li BlurFilter::DOD
+On the damage path from \f(CRUpdater::FilterOp::apply_filter\fR, grows the damage
+under a replaced backdrop Gaussian by KWin's expandSize.
+KWin grows its repaints
+below a blur the same way; Apple's reach falls short of expandSize for small
+radii.
 .El
 .Pp
 Source captures are read-only.

@@ -4,7 +4,10 @@ CXX := clang++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra
 # Injected dylibs must be arm64e (boot-args -arm64e_preview_abi).
 ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
-DYLIB := -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -dynamiclib
+# Injected images are loaded by content hash and a loaded image stays mapped, so a rebuild of
+# the same source must give the same bytes: clang's loop vectorizer orders some lanes
+# differently from run to run, and the linked debug map names clang's temporary objects.
+DYLIB := -arch $(ARCH) -std=c++17 -O2 -Wall -Wextra -dynamiclib -fno-vectorize -Wl,-S
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
 CORES := build/mak4 build/mak4-root build/mak4-askpass build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons
@@ -246,6 +249,9 @@ STATUS_MODELS := build/status-lifecycle.o build/status-model.o build/status-cont
 build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/popup-material.o: src/menubar/popup-material.m src/menubar/popup-material.h
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
 build/popup-content.o: src/menubar/popup-content.m src/menubar/popup-content.h src/menubar/popup-place.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
@@ -1059,7 +1065,7 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 
 build/menubar-status.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
 
 build/menubar-status: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
 	@mkdir -p build
@@ -1178,7 +1184,7 @@ test-status-created: build/status-created-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=lifecycle-subclass ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib" subclass
 test: test-status-created
 
-build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: $(STATUS_MODELS)
+build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-second.dylib: $(STATUS_MODELS) build/popup-material.o src/menubar/popup-material.h
 
 build/status-registration.o: src/menubar/status-registration.m src/menubar/status-registration.h
 	@mkdir -p build
@@ -1376,7 +1382,7 @@ probe-status-window:
 CC_PROBE := build/probe/controlcenter-probe
 $(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.hpp src/menubar/control-port.hpp
 	@mkdir -p $(@D)
-	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< -framework AppKit -o $@
+	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< -framework AppKit -framework QuartzCore -o $@
 	codesign --force --sign - $@
 $(CC_PROBE)/client: scripts/controlcenter-probe-client.mm src/inject/api.hpp src/menubar/control-port.hpp src/inject/main.cpp src/inject/bootstrap.S src/inject/entitlements.plist build/control-client.o src/menubar/control-client.h build/inject-reclaim.o build/mak4-reclaim src/inject/request.h src/inject/reclaim.h
 	@mkdir -p $(@D)
@@ -1477,12 +1483,12 @@ test: test-status-drawing
 
 build/menubar-status-test.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
 
 # A second build with its own class names, as after an update while one is still loaded.
 build/menubar-status-second.dylib: src/menubar/status.mm src/menubar/native-events.hpp src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusSecond_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusSecond_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/status-view.o build/status-canvas.o build/status-views.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
 
 
 
