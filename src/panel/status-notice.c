@@ -13,14 +13,6 @@ struct mak4_status_notice {
 };
 
 static void
-retain(struct mak4_status_notice *notice)
-{
-	pthread_mutex_lock(&notice->lock);
-	++notice->references;
-	pthread_mutex_unlock(&notice->lock);
-}
-
-static void
 release(struct mak4_status_notice *notice)
 {
 	unsigned remaining;
@@ -64,25 +56,31 @@ mak4_status_notice_receive(unsigned type, void *bytes, unsigned size,
 	(void)type;
 	(void)bytes;
 	(void)size;
-	retain(notice);
-	dispatch_async(dispatch_get_main_queue(), ^{
-		if (!notice->queued && notice->changed) {
-			notice->queued = 1;
-			retain(notice);
-			dispatch_async(dispatch_get_main_queue(), ^{
-				void (^changed)(void) = NULL;
+	pthread_mutex_lock(&notice->lock);
+	if (notice->queued) {
+		pthread_mutex_unlock(&notice->lock);
+		return;
+	}
+	notice->queued = 1;
+	++notice->references;
+	pthread_mutex_unlock(&notice->lock);
 
-				notice->queued = 0;
-				if (notice->changed)
-					changed = Block_copy(notice->changed);
-				if (changed) {
-					changed();
-					Block_release(changed);
-				}
-				release(notice);
-			});
-		}
-		release(notice);
+	/* Two queue turns let an already queued stop cancel delivery. */
+	dispatch_async(dispatch_get_main_queue(), ^{
+		dispatch_async(dispatch_get_main_queue(), ^{
+			void (^changed)(void) = NULL;
+
+			pthread_mutex_lock(&notice->lock);
+			notice->queued = 0;
+			pthread_mutex_unlock(&notice->lock);
+			if (notice->changed)
+				changed = Block_copy(notice->changed);
+			if (changed) {
+				changed();
+				Block_release(changed);
+			}
+			release(notice);
+		});
 	});
 }
 

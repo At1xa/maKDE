@@ -1111,14 +1111,6 @@ panel_stop(const char *name)
 	return wait_status(panel_stop_start(name));
 }
 
-static int
-panel_stop_legacy_previews(void)
-{
-	char *argv[2] = {(char *)"legacy", root};
-
-	return panel_process(2, argv);
-}
-
 static pid_t
 panel_spawn_start(const char *name, int argc, char **argv)
 {
@@ -1277,7 +1269,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		die("previous Global Menu watcher did not stop");
 	if (wait_status(old_host))
 		die("previous panel host did not stop");
-	panel_stop_legacy_previews();
 	if (file_exists(pathf("%s/status.pids", panel_state))) {
 		if (panel_status("restore",
 		                 pathf("%s/status.log", panel_state),
@@ -1446,7 +1437,6 @@ panel_off(struct vec *menus, struct vec *status_items)
 		result = 1;
 	if (result)
 		return 1;
-	panel_stop_legacy_previews();
 
 	fflush(stdout);
 	pid = fork_checked();

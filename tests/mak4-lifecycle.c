@@ -209,8 +209,6 @@ fixture(int argc, char **argv)
 			return 0;
 		}
 		if (!strcmp(name, "panel-process")) {
-			if (!strcmp(argv[2], "legacy"))
-				return 0;
 			CHECK(argc >= 4);
 			if (!strcmp(argv[2], "alive"))
 				return file_exists(argv[3]) ? 0 : 1;

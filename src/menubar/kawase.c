@@ -113,6 +113,7 @@ enum {
 	MTLStorageModeShared = 0,
 	MTLStorageModePrivate = 2,
 	MTLLoadActionDontCare = 0,
+	MTLLoadActionLoad = 1,
 	MTLStoreActionStore = 1,
 	MTLPrimitiveTypeTriangle = 3,
 	MTLCounterSamplingPointAtStageBoundary = 0,
@@ -206,6 +207,23 @@ static int mode;
 static unsigned renders, surfaces, marked, blurred, fallbacks, gpublurs;
 static unsigned levelsets, grown, dropped;
 static uint64_t gpunanos;
+static uint64_t copiedtexels, fulltexels;
+static unsigned partialcopies;
+#ifdef MAK4_KAWASE_PROBE
+static const int *probedirty;
+
+void
+mak4_kawase_probe_dirty(const int *rect)
+{
+	probedirty = rect;
+}
+
+unsigned
+mak4_kawase_probe_partial(void)
+{
+	return __atomic_load_n(&partialcopies, __ATOMIC_RELAXED);
+}
+#endif
 static int settingstrength = 15, settingsaturation = 150, settingnoise = 5;
 static Flush flush, stop;
 static FloatKey floatvalue;
@@ -272,6 +290,7 @@ struct Mark {
 	void *surface;
 	double radius;
 	uint64_t head;
+	uint64_t layer;
 };
 struct Result {
 	void *context, *surface;
@@ -295,6 +314,7 @@ struct Local {
 	 */
 	int backdropblur;
 	uint64_t backdrophead;
+	uint64_t backdroplayer;
 	/* What emit_filter did with the chain's leading colour node. */
 	const char *leading;
 	/* Decided once per chain, at its head. */
@@ -952,11 +972,19 @@ levelsize(int n, int i)
  * QuartzCore's earlier buffers on that queue may not retain it.
  */
 #define MAX_LEVELS 8
+/* A retained texture and its Render::Layer, coordinate system and sample grid.
+ */
+struct Capture {
+	uint64_t source, layer;
+	int bounds[4], clip[4], logical[2];
+	double ratio;
+};
 struct Levels {
 	void *queue;
 	NSUInteger format;
 	int width, height, iterations;
 	id textures[MAX_LEVELS + 1];
+	struct Capture capture;
 };
 static pthread_mutex_t levelslock = PTHREAD_MUTEX_INITIALIZER;
 static struct Levels levelcache[32];
@@ -969,6 +997,7 @@ dropset(struct Levels *set)
 
 	for (i = 0; i <= set->iterations; i++)
 		release(set->textures[i]);
+	release((id)(void *)set->capture.source);
 	free(set);
 }
 
@@ -976,12 +1005,13 @@ dropset(struct Levels *set)
  */
 static int
 levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
-          id out[MAX_LEVELS + 1])
+          id out[MAX_LEVELS + 1], const struct Capture *capture, int *kept)
 {
 	struct Levels set, *evicted;
 	size_t i, oldest = (size_t)-1, onqueue = 0;
 	void *queue;
 	id descriptor;
+	id previous;
 	int k;
 
 	if (iterations > MAX_LEVELS)
@@ -995,13 +1025,36 @@ levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
 		    l->width == width && l->height == height &&
 		    l->iterations == iterations) {
 			set = *l;
+			*kept =
+			    capture->layer &&
+			    !memcmp(&set.capture, capture, sizeof(*capture));
+			if (!*kept) {
+				previous = (id)(void *)set.capture.source;
+				get((id)(void *)capture->source, sel.retain);
+				set.capture = *capture;
+				dispatch_group_enter(mak4_calls());
+				put(
+				    buffer, sel.addcompleted,
+				    (id) ^ (id done) {
+					    (void)done;
+					    release(previous);
+					    dispatch_group_leave(mak4_calls());
+				    });
+			}
 			memmove(l, l + 1, (nlevels - i - 1) * sizeof(*l));
 			levelcache[nlevels - 1] = set;
 			memcpy(out, set.textures, sizeof(set.textures));
 			pthread_mutex_unlock(&levelslock);
 			return 1;
 		}
+		if (l->queue == queue)
+			onqueue++;
 	}
+	if (nlevels == LEN(levelcache) && !onqueue) {
+		pthread_mutex_unlock(&levelslock);
+		return 0;
+	}
+	onqueue = 0;
 	__atomic_add_fetch(&levelsets, 1, __ATOMIC_RELAXED);
 	memset(&set, 0, sizeof(set));
 	set.queue = queue;
@@ -1029,6 +1082,9 @@ levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
 			return 0;
 		}
 	}
+	set.capture = *capture;
+	get((id)(void *)capture->source, sel.retain);
+	*kept = 0;
 	for (i = 0; i < nlevels; i++)
 		if (levelcache[i].queue == queue) {
 			if (oldest == (size_t)-1)
@@ -1037,7 +1093,13 @@ levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
 		}
 	if ((onqueue >= 4 || nlevels == LEN(levelcache)) &&
 	    oldest != (size_t)-1) {
-		if ((evicted = malloc(sizeof(*evicted)))) {
+		if (!(evicted = malloc(sizeof(*evicted)))) {
+			for (k = 0; k <= iterations; k++)
+				release(set.textures[k]);
+			release((id)(void *)set.capture.source);
+			pthread_mutex_unlock(&levelslock);
+			return 0;
+		} else {
 			*evicted = levelcache[oldest];
 			dispatch_group_enter(mak4_calls());
 			put(
@@ -1067,7 +1129,7 @@ levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
 static void
 pass(id buffer, id state, id from, const float uv[4], MTLSize used, id to,
      MTLRegion torect, double offset, const struct Colour *colour, id samples,
-     NSUInteger start, NSUInteger end, id noise)
+     NSUInteger start, NSUInteger end, id noise, int preserve)
 {
 	struct {
 		float x, y, offset, pad, lo[2], hi[2];
@@ -1087,7 +1149,8 @@ pass(id buffer, id state, id from, const float uv[4], MTLSize used, id to,
 	}
 	attachment = item(get(rp, sel.colorattachments), sel.subscript, 0);
 	put(attachment, sel.settexture, to);
-	putnumber(attachment, sel.setloadaction, MTLLoadActionDontCare);
+	putnumber(attachment, sel.setloadaction,
+	          preserve ? MTLLoadActionLoad : MTLLoadActionDontCare);
 	putnumber(attachment, sel.setstoreaction, MTLStoreActionStore);
 	e = with(buffer, sel.encoder, rp);
 	put(e, sel.setpipeline, state);
@@ -1242,7 +1305,8 @@ timed(id buffer, struct Timer *timer, id samples, NSUInteger slot)
  */
 static void *
 blur(struct Local *l, void *context, void *surface, int value,
-     int noisestrength, double ratio, const float *matrix, uint32_t flags)
+     int noisestrength, double ratio, const float *matrix, uint32_t flags,
+     uint64_t layer)
 {
 	id source = (id)(void *)field(surface, 0x60), buffer, target, samples;
 	id levels[MAX_LEVELS + 1];
@@ -1251,12 +1315,13 @@ blur(struct Local *l, void *context, void *surface, int value,
 	const struct Pipelines *p;
 	struct Timer *timer;
 	struct Colour colour;
+	struct Capture capture = {0};
 	MTLSize sizes[MAX_LEVELS + 1];
 	NSUInteger slot;
 	double offset;
 	float r[4], part[4], copyrect[4], sw, sh;
 	int iterations, clip[4], logical[2], x0, y0, x1, y1, w, h, lw, lh;
-	int bounds[4], c[4], s[4], i, k, j, cx0, cy0, cx1, cy1;
+	int bounds[4], c[4], s[4], q[4], kept, partial, i, k, j, cx0, cy0, cx1, cy1;
 	uint64_t gstate, shape;
 
 	if (!source || !dest || !(ratio > 0) || !isfinite(ratio)) {
@@ -1298,11 +1363,17 @@ blur(struct Local *l, void *context, void *surface, int value,
 	p = target ? pipelinesfor(get(source, sel.device),
 	                          number(target, sel.pixelformat))
 	           : NULL;
-	if (!p ||
+	capture.source = (uint64_t)source;
+	capture.layer = layer;
+	memcpy(capture.bounds, b, sizeof(capture.bounds));
+	memcpy(capture.clip, clip, sizeof(capture.clip));
+	memcpy(capture.logical, logical, sizeof(capture.logical));
+	capture.ratio = ratio;
+	if (!p || number(target, sel.width) < (NSUInteger)w ||
+	    number(target, sel.height) < (NSUInteger)h ||
 	    !levelsfor(buffer, number(target, sel.pixelformat),
-	               (lw + 63) & ~63, (lh + 63) & ~63, iterations, levels) ||
-	    number(target, sel.width) < (NSUInteger)w ||
-	    number(target, sel.height) < (NSUInteger)h) {
+	               (lw + 63) & ~63, (lh + 63) & ~63, iterations, levels,
+	               &capture, &kept)) {
 		if (out)
 			releasesurfaceto(context, out);
 		l->refused = "no blur surface";
@@ -1336,43 +1407,6 @@ blur(struct Local *l, void *context, void *surface, int value,
 	colour.lo[1] = (float)(y0 - b[1] + 0.5) / sh;
 	colour.hi[0] = (float)(x1 - b[0] - 0.5) / sw;
 	colour.hi[1] = (float)(y1 - b[1] - 0.5) / sh;
-	flush(context);
-	stop(context);
-	for (i = 0; i <= iterations; i++)
-		sizes[i] = (MTLSize){(NSUInteger)levelsize(lw, i),
-		                     (NSUInteger)levelsize(lh, i), 1};
-	copyrect[0] = (float)(x0 - b[0]) / sw;
-	copyrect[1] = (float)(y0 - b[1]) / sh;
-	copyrect[2] = (float)w / sw;
-	copyrect[3] = (float)h / sh;
-	timer = timerfor(get(source, sel.device));
-	samples = timer ? timer->samples : nil;
-	slot = timer ? __atomic_fetch_add(&timer->next, 1, __ATOMIC_RELAXED) %
-	                   TIMER_SLOTS * 2
-	             : 0;
-#define CORNER(i) ((MTLRegion){{0, 0, 0}, sizes[i]})
-#define UV(i, r)                                                              \
-    ((r)[0] = (r)[1] = 0, \
-     (r)[2] = (float)sizes[i].width / number(levels[i], sel.width), \
-     (r)[3] = (float)sizes[i].height / number(levels[i], sel.height), \
-     (r))
-	pass(buffer, p->copy, source, copyrect,
-	     (MTLSize){(NSUInteger)sw, (NSUInteger)sh, 1}, levels[0],
-	     CORNER(0), 0, &colour, samples, slot, MTLCounterDontSample, nil);
-	for (i = 0; i < iterations; i++)
-		pass(buffer, p->down, levels[i], UV(i, r), sizes[i],
-		     levels[i + 1], CORNER(i + 1), offset, NULL, nil,
-		     MTLCounterDontSample, MTLCounterDontSample, nil);
-	for (i = iterations; i > 1; i--)
-		pass(buffer, p->up, levels[i], UV(i, r), sizes[i],
-		     levels[i - 1], CORNER(i - 1), offset, NULL, nil,
-		     MTLCounterDontSample, MTLCounterDontSample, nil);
-	/*
-	 * The original composes the result only inside the gstate's clip
-	 * (Context+0x108, Shape at +8), so the last pass, at device size,
-	 * draws only there; at least one texel keeps its timestamp. As KWin,
-	 * every level still covers the whole region.
-	 */
 	c[0] = x0;
 	c[1] = y0;
 	c[2] = w;
@@ -1393,6 +1427,73 @@ blur(struct Local *l, void *context, void *surface, int value,
 			c[1] = y0;
 		}
 	}
+	flush(context);
+	stop(context);
+	for (i = 0; i <= iterations; i++)
+		sizes[i] = (MTLSize){(NSUInteger)levelsize(lw, i),
+		                     (NSUInteger)levelsize(lh, i), 1};
+	q[0] = 0;
+	q[1] = 0;
+	q[2] = lw;
+	q[3] = lh;
+	if (kept) {
+		/* QuartzCore's destination damage includes the replacement's
+		 * DOD. One logical texel beyond its edges covers bilinear
+		 * sample support. */
+		memcpy(s, c, sizeof(s));
+#ifdef MAK4_KAWASE_PROBE
+		if (probedirty)
+			memcpy(s, probedirty, sizeof(s));
+#endif
+		q[0] = imax(0, (int)floor((s[0] - x0) * (double)lw / w) - 1);
+		q[1] = imax(0, (int)floor((s[1] - y0) * (double)lh / h) - 1);
+		q[2] = imin(
+		    lw, (int)ceil((s[0] + s[2] - x0) * (double)lw / w) + 1);
+		q[3] = imin(
+		    lh, (int)ceil((s[1] + s[3] - y0) * (double)lh / h) + 1);
+	}
+	copyrect[0] = (float)(x0 - b[0] + q[0] * (double)w / lw) / sw;
+	copyrect[1] = (float)(y0 - b[1] + q[1] * (double)h / lh) / sh;
+	copyrect[2] = (float)((q[2] - q[0]) * (double)w / lw) / sw;
+	copyrect[3] = (float)((q[3] - q[1]) * (double)h / lh) / sh;
+	__atomic_add_fetch(&copiedtexels,
+	                   (uint64_t)(q[2] - q[0]) * (q[3] - q[1]),
+	                   __ATOMIC_RELAXED);
+	__atomic_add_fetch(&fulltexels, (uint64_t)lw * lh, __ATOMIC_RELAXED);
+	partial = q[2] - q[0] < lw || q[3] - q[1] < lh;
+	if (partial)
+		bump(&partialcopies);
+	timer = timerfor(get(source, sel.device));
+	samples = timer ? timer->samples : nil;
+	slot = timer ? __atomic_fetch_add(&timer->next, 1, __ATOMIC_RELAXED) %
+	                   TIMER_SLOTS * 2
+	             : 0;
+#define CORNER(i) ((MTLRegion){{0, 0, 0}, sizes[i]})
+#define UV(i, r)                                                              \
+    ((r)[0] = (r)[1] = 0,                                                 \
+     (r)[2] = (float)sizes[i].width / number(levels[i], sel.width),       \
+     (r)[3] = (float)sizes[i].height / number(levels[i], sel.height),     \
+     (r))
+	pass(buffer, p->copy, source, copyrect,
+	     (MTLSize){(NSUInteger)sw, (NSUInteger)sh, 1}, levels[0],
+	     (MTLRegion){
+	         {(NSUInteger)q[0], (NSUInteger)q[1], 0},
+	         {(NSUInteger)(q[2] - q[0]), (NSUInteger)(q[3] - q[1]), 1}},
+	     0, &colour, samples, slot, MTLCounterDontSample, nil, partial);
+	for (i = 0; i < iterations; i++)
+		pass(buffer, p->down, levels[i], UV(i, r), sizes[i],
+		     levels[i + 1], CORNER(i + 1), offset, NULL, nil,
+		     MTLCounterDontSample, MTLCounterDontSample, nil, 0);
+	for (i = iterations; i > 1; i--)
+		pass(buffer, p->up, levels[i], UV(i, r), sizes[i],
+		     levels[i - 1], CORNER(i - 1), offset, NULL, nil,
+		     MTLCounterDontSample, MTLCounterDontSample, nil, 0);
+	/*
+	 * The original composes the result only inside the gstate's clip
+	 * (Context+0x108, Shape at +8), so the last pass, at device size,
+	 * draws only there; at least one texel keeps its timestamp. As KWin,
+	 * every level still covers the whole region.
+	 */
 	memcpy(l->composed, c, sizeof(l->composed));
 	UV(1, r);
 	part[0] = r[0] + r[2] * (c[0] - x0) / w;
@@ -1403,7 +1504,7 @@ blur(struct Local *l, void *context, void *surface, int value,
 	     (MTLRegion){{(NSUInteger)(c[0] - x0), (NSUInteger)(c[1] - y0), 0},
 	                 {(NSUInteger)c[2], (NSUInteger)c[3], 1}},
 	     offset, &colour, samples, MTLCounterDontSample, slot + 1,
-	     noisefor(get(source, sel.device), noisestrength));
+	     noisefor(get(source, sel.device), noisestrength), 0);
 #undef CORNER
 #undef UV
 	if (samples)
@@ -1554,6 +1655,7 @@ mak4_kawase_render(uint64_t *regs)
 			l->pending.radius =
 			    keys ? floatvalue(keys, 0x127, 0) : 0;
 			l->pending.head = l->backdrophead;
+			l->pending.layer = l->backdroplayer;
 		}
 	}
 	dispatch_group_leave(mak4_calls());
@@ -1632,7 +1734,7 @@ mak4_kawase_blur(uint64_t *regs)
 
 		out = blur(l, context, mark.surface, setting(&settingstrength),
 		           setting(&settingnoise), ratio,
-		           saturationmatrix(matrix), flags);
+		           saturationmatrix(matrix), flags, mark.layer);
 		objc_autoreleasePoolPop(pool);
 	}
 	call.leading = l->leading;
@@ -1840,6 +1942,7 @@ emit(uint64_t *regs)
 	                                gaussian(regs[1]), s1);
 	if (action == MAK4_FILTER_MARK) {
 		l->backdrophead = head;
+		l->backdroplayer = regs[2] ? field((void *)regs[2], 0x10) : 0;
 		l->backdropblur = 1;
 		filter = field((void *)regs[1], 0x10);
 		if (!backdropfilter(filter))
@@ -2170,6 +2273,13 @@ mak4_kawase_report(FILE *out)
 	                   : "captures at Apple's scales",
 	        setting(&settingstrength), setting(&settingsaturation),
 	        setting(&settingnoise));
+	fprintf(
+	    out,
+	    "Capture copy: %llu of %llu logical texels, %u partial copies.\n",
+	    (unsigned long long)__atomic_load_n(&copiedtexels,
+	                                        __ATOMIC_RELAXED),
+	    (unsigned long long)__atomic_load_n(&fulltexels, __ATOMIC_RELAXED),
+	    load(&partialcopies));
 	pthread_mutex_lock(&recentlock);
 	for (i = 0; i < nrecent; i++)
 		fprintf(out,
@@ -2269,6 +2379,8 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 		renders = surfaces = marked = blurred = fallbacks = 0;
 		gpublurs = levelsets = grown = dropped = 0;
 		gpunanos = 0;
+		copiedtexels = fulltexels = 0;
+		partialcopies = 0;
 		memset(&last, 0, sizeof(last));
 		pthread_mutex_lock(&callerslock);
 		ncallers = 0;
@@ -2324,9 +2436,11 @@ mak4_kawase_destroy(void)
 	size_t i;
 	int k;
 
-	for (i = 0; i < nlevels; i++)
+	for (i = 0; i < nlevels; i++) {
 		for (k = 0; k <= levelcache[i].iterations; k++)
 			release(levelcache[i].textures[k]);
+		release((id)(void *)levelcache[i].capture.source);
+	}
 	nlevels = 0;
 	for (i = 0; i < npipelines; i++) {
 		release(pipelines[i].down);

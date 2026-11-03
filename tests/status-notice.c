@@ -62,6 +62,15 @@ main(void)
 	mak4_status_notice_receive(0, NULL, 0, self);
 	drain();
 	CHECK(!self && calls == 12);
+	old = mak4_status_notice_create(^{ ++calls; });
+	CHECK(old);
+	dispatch_apply(1000, dispatch_get_global_queue(0, 0), ^(size_t i) {
+		(void)i;
+		mak4_status_notice_receive(0, NULL, 0, old);
+	});
+	drain();
+	CHECK(calls == 13);
+	mak4_status_notice_stop(old);
 	puts("PASS: notification bursts, stopped queued delivery, restart "
 	    "and callback-owned cancellation");
 	return 0;

@@ -58,6 +58,11 @@ Repeats the cycle
 three times with the same path.
 .It Sy make probe-kawase-hook AUTO_INSTALL=0
 Checks the renderer against the KWin model and exact restored native output.
+.It Sy make probe-kawase-unload AUTO_INSTALL=0
+Loads the actual runtime into the CARenderer probe, runs the renderer
+comparisons with active GPU resources, retires the image and checks the
+image is unmapped.
+A subsequent render equals stock output exactly.
 .El
 .Sh FILES
 .Bl -tag -width Ds

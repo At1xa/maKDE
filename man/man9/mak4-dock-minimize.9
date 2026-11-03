@@ -3,60 +3,112 @@
 .Os mak4
 .Sh NAME
 .Nm mak4-dock-minimize
-.Nd window ordering while the Dock animation thread is retired
+.Nd animate windows toward replacement panel icons
 .Sh DESCRIPTION
-A refused \f(CRDOCKWindowTile\fR completes the app's minimize request without the animation
-frame that normally orders the window out.
-AppKit reports the window minimized
-while its content remains onscreen.
-Apps that hide their title bar on minimize
-then lose their window buttons.
+While the panel runs, both native minimize entry points animate toward the
+owning app's painted task icon.
+Dock strip production remains retired.
+The native window animation and completion duration remain active.
 .Pp
+The panel publishes icon and screen rectangles keyed by Process Serial Number.
+The token comes from \f(CRGetProcessForPID\fR, so a recycled PID cannot inherit an
+old target.
+Publication follows panel geometry updates and includes each active
+display.
+Rectangles use WindowServer's top-left coordinates.
+.Pp
+The Dock selects the target on the screen with the greatest source-window
+overlap.
+A missing target retains native lookup behavior.
+The selected target
+is stored at offset \f(CR0x138\fR in an ordinary retained object, matching the only
+parent field read by the admitted native animation routine.
+The descriptor is not a Dock tile and creates no native output window.
+Four points of padding compensate for the native animation's inset.
+.Pp
+Both minimize routines keep native request decoding, minimized-list handling,
+window animation and completion delivery.
+The replacement changes parent lookup
+and selects the app-target animation branch while retired.
+The saved
+minimize-to-application and animation-style preferences remain unchanged.
+A restore of Dock production restores all four instruction sites before the
+runtime can unload.
+.Ss Admitted native contract
+The addresses belong to Dock UUID \f(CR485b91459ff03738b6fddc9d9eb50e6c\fR, macOS
+14.5 build 23F79.
+.Bl -tag -width Ds
+.It Grouped minimize , Li 0x1000510a8
+Parent lookup and retain at \f(CR0x1000511a4\fR, result in \f(CRx24\fR.
+Preference branch at \f(CR0x1000511e0\fR selects \f(CR0x100051348\fR.
+.It Minimize with title , Li 0x1000633c0
+Parent lookup and retain at \f(CR0x100063454\fR, result in \f(CRx22\fR.
+Preference branch at \f(CR0x100063494\fR selects \f(CR0x100063508\fR.
+.It Parent lookup , Li 0x10005fb50
+Takes the contents, Process Serial Number and source window ID.
+.It Native animation , Li 0x10006369c
+Reads \f(CRTile::fGlobalBounds\fR at \f(CR+0x138\fR, insets four points and calls
+the native minimized-window animation.
+Native style and duration selection
+remain in this routine.
+.El
+.Pp
+Installation validates both lookup blocks, both preference branches, the parent
+and animation routine prefixes, and the native bounds offset.
+The parent object is released by the original minimize routines.
+.Ss Window ordering and restoration
+A refused window tile cannot run the frame that orders its window out.
 .Pa src/dock/frame-gate.c
-orders each refused tile's window out through the Dock
-connection, using \f(CRCGSOrderWindow(connection, window, 0, 0)\fR.
+supplies that order for the fallback path through
+\f(CRCGSOrderWindow(connection, window, 0, 0)\fR.
 .Pp
-The restore MIG routine slot at \f(CR0x10037c548\fR is wrapped while retired.
-The native routine at \f(CR0x1001191dc\fR still validates the request, removes its
-minimized-list entry and delivers the client completion.
-After a successful 56-byte simple request, the wrapper applies the requested ordering:
-\f(CRwindow\fR at \f(CR+0x28\fR, \f(CRrelative\fR at \f(CR+0x2c\fR and \f(CRorder\fR at \f(CR+0x30\fR.
+The restore MIG slot at \f(CR0x10037c548\fR retains native validation at
+\f(CR0x1001191dc\fR, minimized-list removal and completion.
+After a successful
+56-byte simple request, the wrapper applies the requested window ordering.
+The window is at \f(CR+0x28\fR, relative window at \f(CR+0x2c\fR and order at \f(CR+0x30\fR.
 With no relative window, native restore uses order \f(CR1\fR.
-The wrapper then calls \f(CRCGSReleaseWindow\fR, as native restore completion at
-\f(CR0x100054be4\fR does, so the app regains its window after the ordering frame.
+The wrapper calls \f(CRCGSReleaseWindow\fR, as native completion at \f(CR0x100054be4\fR
+does, so the app regains its window.
 .Pp
-Restoration removes the wrapper along with the frame gate.
-Installation checks Dock UUID \f(CR485b91459ff03738b6fddc9d9eb50e6c\fR, the routine
-pointer and its validation instructions.
-These addresses belong to macOS 14.5 build 23F79.
-No client display API runs inside WindowServer.
+All target selection and native animation calls run in the Dock.
+No client
+display API runs inside WindowServer.
+Target data is cached before animation;
+no host IPC runs inside the native animation transaction.
 .Sh VERIFICATION
-An own-process AppKit fixture reproduced \f(CRminiaturized=1\fR with the window still
-onscreen before the ordering fix.
-A bounded live Dock probe supplied both ordering
-steps and observed onscreen states \f(CR1\fR, \f(CR0\fR, \f(CR1\fR across show, minimize and restore.
+.Bl -tag -width Ds
+.It Sy make test-minimize-target AUTO_INSTALL=0
+Exercises the actual single-window and grouped assembly entries with a
+controlled target.
+Checks native bounds layout, inset compensation, negative
+display coordinates and ordinary object ownership.
+.It Sy make test-minimize-latency-live AUTO_INSTALL=0
+Runs six cycles for an app launched during retirement and six for an app
+with a native tile before retirement.
+Measures actual window disappearance,
+rejects instant disappearance and checks consistent completion timing.
+Restores Dock retirement, the foreground app and disposable window state.
+.It Sy make test-dock-minimize-live AUTO_INSTALL=0
+Checks AppKit minimized state, WindowServer onscreen state and restored
+button visibility.
+.It Sy make test-dock-retirement-live AUTO_INSTALL=0
+Checks Dock strip retirement through fullscreen transitions.
+.El
 .Pp
-.Sy make test-dock-minimize-live AUTO_INSTALL=0
-checks AppKit minimized state,
-WindowServer onscreen state and restored button visibility.
-The fixture must leave the screen while minimized and return with its buttons.
-.Sy make test-dock-retirement-live AUTO_INSTALL=0
-also checks the Dock strip
-stays retired across fullscreen transitions.
-.Pp
-REA evidence under
-.Pa build/probe/minimize-rea-native
-contains exact-build native
-minimize assembly.
-REA analysis of \f(CR0x100063c18\fR establishes restore's no-relative-window ordering rule.
-.Pa build/probe/restore-finish-rea-native
-records the native release step.
-The live probe validates the request slot and
-ordering behavior; neither result alone establishes the other contract.
+Exact-build assembly and pseudocode are in
+.Pa build/probe/minimize-latency-rea
+and the admitted Dock analysis.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/dock/minimize-target.c
+Native animation target adapter and target registry.
+.It Pa src/panel/minimize-targets.c
+Painted task-icon geometry and publication.
+.It Pa scripts/minimize-latency
+Live fixture orchestration in LuaJIT.
+.El
 .Sh SEE ALSO
-Dock production and services
-.Pq Xr mak4-dock 7 ,
-Oxygen window buttons
-.Pq Xr mak4-window-buttons 7 ,
-Research tools
-.Pq Xr mak4-research 7
+.Xr mak4-dock 7 ,
+.Xr mak4-research 7 ,
+.Xr mak4-window-buttons 7

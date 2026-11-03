@@ -7,6 +7,8 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include <sstream>
+#include <mach-o/dyld.h>
+#include <unistd.h>
 #include "kawase.hpp"
 #include "../src/menubar/kawase.h"
 #include "../src/menubar/server-outputs.hpp"
@@ -14,6 +16,32 @@
 static const int W = 512, H = 192, BX = 64, BY = 48, BW = 384, BH = 96; // backdrop, device px
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
+#ifdef MAK4_KAWASE_DYNAMIC
+static int (*request)(const char *, const char *, const char *);
+static char runtimePath[PATH_MAX], reportPath[PATH_MAX];
+
+static void runtimeCommand(const char *command)
+{
+	int result = request(command, ".", reportPath);
+	FILE *file = fopen(reportPath, "r");
+	char line[1024];
+	if (file) {
+		while (fgets(line, sizeof(line), file))
+			fputs(line, stdout);
+		fclose(file);
+	}
+	if (result)
+		throw std::runtime_error("runtime command failed");
+}
+
+static bool runtimeMapped()
+{
+	for (uint32_t i = 0; i < _dyld_image_count(); i++)
+		if (!strcmp(_dyld_get_image_name(i), runtimePath))
+			return true;
+	return false;
+}
+#endif
 
 // Bands that vary across and along, BGRA, opaque.
 static std::vector<uint8_t> pattern()
@@ -204,14 +232,30 @@ static std::vector<uint8_t> model(const std::vector<uint8_t> &plain, int scale, 
 
 static void install(int mode, int strength, int saturation, int noise, FILE *out)
 {
+#ifdef MAK4_KAWASE_DYNAMIC
+	(void)out;
+	char command[128];
+	snprintf(command, sizeof(command), "%s %d %d %d", mode == MAK4_KAWASE_ACTIVE ? "kawase-on" : "kawase-passive", strength, saturation, noise);
+	runtimeCommand(command);
+#else
 	Mak4KawaseSettings settings{strength, saturation, noise};
 	if (const char *error = mak4_kawase_install(serverOutputs::patch, mode, &settings, out))
 		throw std::runtime_error(error);
+#endif
 }
 
-int main()
+int main(int argc, char **argv)
 {
 	@autoreleasepool {
+#ifdef MAK4_KAWASE_DYNAMIC
+		if (argc != 2 || !realpath(argv[1], runtimePath))return 2;
+		void *runtime = dlopen(runtimePath, RTLD_NOW | RTLD_LOCAL);
+		request = runtime ? (int (*)(const char *, const char *, const char *))dlsym(runtime, "menubar_run") : nullptr;
+		if (!request){fprintf(stderr,"%s\n",dlerror());return 2;}
+		snprintf(reportPath,sizeof(reportPath),"/private/tmp/mak4-kawase-unload-%d",getpid());
+#else
+		(void)argc;(void)argv;
+#endif
 		device = MTLCreateSystemDefaultDevice();
 		queue = [device newCommandQueue];
 		auto img = pattern();
@@ -272,7 +316,29 @@ int main()
 		// blur's reach.
 		install(MAK4_KAWASE_ACTIVE, 1, 150, 0, out);
 		ok &= compare("2x moving bar at strength 1, damage vs full", render(img, barPartial), render(img, barFull), 1);
+#ifndef MAK4_KAWASE_DYNAMIC
+		{
+			const int dirty[] = {190, BY, 36, BH};
+			unsigned before = mak4_kawase_probe_partial();
+			mak4_kawase_probe_dirty(dirty);
+			auto changed = render(img, barPartial);
+			mak4_kawase_probe_dirty(nullptr);
+			ok &= compare("2x retained capture, dirty copy vs full", changed, render(img, barFull), 1);
+			bool copied = mak4_kawase_probe_partial() > before;
+			printf("%-4s dirty-copy path executed\n", copied ? "ok" : "FAIL");
+			ok &= copied;
+		}
+#endif
 		install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
+#ifndef MAK4_KAWASE_DYNAMIC
+		{
+			const int dirty[] = {190, BY, 36, BH};
+			mak4_kawase_probe_dirty(dirty);
+			auto changed = render(img, barPartial);
+			mak4_kawase_probe_dirty(nullptr);
+			ok &= compare("2x retained capture at strength 15 vs full", changed, render(img, barFull), 1);
+		}
+#endif
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);
@@ -390,9 +456,20 @@ int main()
 			printf("%-4s %-46s range %d..%d mean %.2f, outside %d\n", fine ? "ok" : "FAIL", "noise 5 minus noise 0", lo, hi, mean, outside);
 			ok &= fine;
 		}
+#ifdef MAK4_KAWASE_DYNAMIC
+		runtimeCommand("retire");
+		double deadline = CACurrentMediaTime() + 4;
+		while (runtimeMapped() && CACurrentMediaTime() < deadline)
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+		bool unloaded = !runtimeMapped();
+		printf("%-4s active renderer drains GPU work and unloads\n", unloaded ? "ok" : "FAIL");
+		ok &= unloaded;
+		unlink(reportPath);
+#else
 		mak4_kawase_report(out);
 		if (const char *error = mak4_kawase_remove(serverOutputs::patch, out))
 			throw std::runtime_error(error);
+#endif
 		ok &= compare("removed backdrop vs stock", render(img, scene2), stock, 0);
 		return ok ? 0 : 1;
 	}

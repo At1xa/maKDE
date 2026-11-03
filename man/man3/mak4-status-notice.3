@@ -36,7 +36,9 @@ The function ignores
 .Em bytes
 and
 .Em size .
-Notices received in one queue turn share one call to the block.
+Concurrent notices coalesce before dispatch, with two main-queue blocks
+per pending burst.
+Delivery waits two queue turns so an already queued stop cancels delivery.
 .Pp
 .Fn mak4_status_notice_stop
 cancels pending delivery and releases the block.

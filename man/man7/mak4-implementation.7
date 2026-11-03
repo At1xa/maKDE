@@ -177,7 +177,7 @@ build/mak4-install installs binaries from the explicit
 production manifest and runtime assets by replacement.
 .Pp
 .Pa src/panel-process
-exposes \f(CRalive FILE\fR, \f(CRstop FILE\fR, \f(CRlegacy ROOT\fR and
+exposes \f(CRalive FILE\fR, \f(CRstop FILE\fR, \f(CRdrain FILE\fR and
 \f(CRspawn FILE LOG COMMAND [ARG...]\fR.
 Its LuaJIT module uses posix_spawn and
 libproc/libc without a shell or a subprocess per shutdown poll.
@@ -195,8 +195,6 @@ Records retain the reporting tool's PID/start-time format.
 Inspection failures
 retain records and prevent signalling; TERM precedes KILL, with identity
 rechecked before either signal.
-\f(CRlegacy\fR sends TERM to the user's processes
-whose \f(CRKERN_PROCARGS2\fR argv is \f(CRROOT/build/panel-items preview ROOT\fR.
 .Pp
 .Pa src/status-owners
 lists the processes that own native status-item windows at

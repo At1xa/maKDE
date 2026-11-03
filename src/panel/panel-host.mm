@@ -22,6 +22,7 @@ static void milestone(const char *name){
 #include "docking.h"
 #include "space-state.h"
 #include "dock-session.h"
+#include "minimize-targets.h"
 #include "../menubar/menu-notice.h"
 #include "../menubar/menu-signal.h"
 #include <atomic>
@@ -573,6 +574,7 @@ static NSString *drawnApplet(NSDictionary *item){
  menuSurface::floatingness=current;
  double commitStart=CACurrentMediaTime();[CATransaction commit];
  [self postSourceLayouts];
+ if(self.ownsSessionEndpoint)mak4_minimize_publish((__bridge void *)self);
  if(getenv("MAK4_PROFILE_PANEL"))fprintf(stderr,"panel geometry: background %.3f content %.3f remote %.3f display %.3f commit %.3f total %.3f ms\n",(backgroundEnd-started)*1000,contentTime*1000,remoteTime*1000,displayTime*1000,(CACurrentMediaTime()-commitStart)*1000,(CACurrentMediaTime()-started)*1000);
 }
 - (void)animatePanel {
@@ -1314,6 +1316,7 @@ static void appletsChanged(void *context){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ if(self.ownsSessionEndpoint)mak4_minimize_publish_stop();
  _running=NO;
  auto launches=_statusLaunches;_statusLaunches=nullptr;mak4_status_launches_stop(launches);
  [_statusPending removeAllObjects];
@@ -1374,6 +1377,7 @@ static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef reque
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;NSString *text=nil;
  if(message==1)text=[host status];
  if(message==3)text=[host fadeWindows];
+ if(message==8)return mak4_minimize_targets((__bridge void *)host);
  if(message==7 && request){
   struct Mak4MenuWake wake;
   if(mak4_menu_signal_read(request,&wake) && wake.pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[host revealSpace:wake.space];

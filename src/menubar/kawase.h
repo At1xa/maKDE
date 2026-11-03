@@ -35,6 +35,10 @@ void mak4_kawase_trace(FILE *out);
 int mak4_kawase_hooked(void);
 /* After hooks are removed and the image's call group has drained. */
 void mak4_kawase_destroy(void);
+#ifdef MAK4_KAWASE_PROBE
+void mak4_kawase_probe_dirty(const int *rect);
+unsigned mak4_kawase_probe_partial(void);
+#endif
 #ifdef __cplusplus
 }
 #endif

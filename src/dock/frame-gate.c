@@ -20,6 +20,7 @@
  * Admitted: Dock arm64e 485B9145-9FF0-3738-B6FD-DC9D9EB50E6C, StartAnimation
  * instructions 0x100030608..0x100030660.
  */
+#include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -40,6 +41,7 @@
 #include "../inject/calls.h"
 #include "import-page.h"
 #include "lifecycle.h"
+#include "minimize-target.h"
 
 #define BASE 0x100000000ULL
 #define START 0x100030608ULL
@@ -378,6 +380,10 @@ dock_frames_retire(const char **error)
 		return -1;
 	}
 	tileoriginal = method_setImplementation(tileinit, (IMP)refusetile);
+	if (mak4_minimize_start(slide, error)) {
+		dock_frames_restore();
+		return -1;
+	}
 	/* An idle thread must acknowledge retirement too. */
 	startanimation();
 	original(cond);
@@ -422,6 +428,11 @@ dock_frames_restore(void)
 	if (!slot)
 		return;
 	pthread_mutex_lock(animationmutex);
+	if (mak4_minimize_stop()) {
+		pthread_mutex_unlock(animationmutex);
+		fprintf(stderr, "mak4: cannot restore minimize animation hooks\n");
+		return;
+	}
 	if (restoresaved) {
 		import_page_write(restoreslot, restoresaved);
 		restoresaved = NULL;

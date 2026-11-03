@@ -67,13 +67,13 @@ build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/impor
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
+build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/minimize-target.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o build/minimize-target.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -781,7 +781,7 @@ TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/menu-signal.o build/update-schedule.o build/owner-watch.o build/menu-window-set.o build/status-notice.o
 
-PANEL_TRAY += build/docking.o build/space-state.o build/dock-session.o build/menu-query.o
+PANEL_TRAY += build/minimize-targets.o build/docking.o build/space-state.o build/dock-session.o build/menu-query.o
 
 build/space-state.o: src/panel/space-state.c src/panel/space-state.h src/panel/docking.h
 	@mkdir -p build
@@ -1432,9 +1432,9 @@ probe-kawase-metal:
 
 # The WindowServer Kawase hook (kawase.c) in an own-process CARenderer, against KWin.
 .PHONY: probe-kawase-hook
-probe-kawase-hook: $(SERVER_OBJECTS)
+probe-kawase-hook: build/kawase-probe.o build/filter-chain.o build/calls.o
 	@mkdir -p build/probe/kawase-hook
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iscripts scripts/kawase-hook-probe.mm $(SERVER_OBJECTS) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_PROBE -Iscripts scripts/kawase-hook-probe.mm build/kawase-probe.o build/filter-chain.o build/calls.o -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
 	build/probe/kawase-hook/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
@@ -1876,3 +1876,51 @@ build/server-unload-test: tests/server-unload.c
 test-server-unload: build/server-unload-test build/menubar.dylib
 	./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
 test: test-server-unload
+
+build/kawase-probe.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -DMAK4_KAWASE_PROBE -c $< -o $@
+
+build/probe/blur-damage-live: scripts/blur-damage-live.m
+	@mkdir -p build/probe
+	$(CC) -arch $(ARCH) -fobjc-arc -O2 -Wall -Wextra $< -framework AppKit -framework QuartzCore -o $@
+
+.PHONY: probe-blur-damage
+probe-blur-damage: build/probe/blur-damage-live
+	pgrep -fl 'panel-items panel'
+	build/probe/blur-damage-live
+
+.PHONY: probe-kawase-unload
+probe-kawase-unload: build/menubar.dylib
+	@mkdir -p build/probe/kawase-unload
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_DYNAMIC -Iscripts scripts/kawase-hook-probe.mm -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-unload/probe
+	build/probe/kawase-unload/probe "$(CURDIR)/build/menubar.dylib"
+
+build/minimize-latency-fixture: scripts/minimize-latency.m
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -fobjc-arc -O2 -Wall -Wextra $< -framework AppKit -framework QuartzCore -o $@
+
+.PHONY: test-minimize-latency-live
+test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement-client
+	luajit scripts/minimize-latency
+
+build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/inject/calls.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/minimize-target-test: tests/minimize-target.c build/minimize-target-probe.o build/calls.o
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/minimize-target-probe.o build/calls.o -DMAK4_MINIMIZE_PROBE -framework Foundation -framework CoreGraphics -o $@
+
+.PHONY: test-minimize-target
+test-minimize-target: build/minimize-target-test
+	./build/minimize-target-test
+test: test-minimize-target
+
+build/minimize-target-probe.o: src/dock/minimize-target.c src/dock/minimize-target.h src/inject/calls.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -DMAK4_MINIMIZE_PROBE -c $< -o $@
