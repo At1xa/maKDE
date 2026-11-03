@@ -18,7 +18,11 @@ mak4_owner_watch_stop(struct mak4_owner_watch *watch);
 .Ed
 .Sh DESCRIPTION
 A watch calls a block on the main queue when one process exits.
-The panel host keeps one watch for each owner.
+The panel host keeps one watch for each owner with menu or tray content.
+The exit removes all of that content, as the termination of an app does.
+A late notice from an exiting owner therefore leaves no content behind.
+The host stops the watch when the owner retires its last content.
+.Pp
 Call both functions on the main queue.
 .Pp
 .Fn mak4_owner_watch_update

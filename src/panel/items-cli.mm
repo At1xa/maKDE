@@ -7,14 +7,6 @@
 int main(int argc,char **argv){@autoreleasepool{
     if(argc==2 && !strcmp(argv[1],"status"))return panelHostStatus();
     if(argc==3 && !strcmp(argv[1],"snapshot"))return panelHostStatus(2,@(argv[2]));
-    // Active CGDirectDisplayIDs for WindowServer's menu-bar height (server-height.hpp),
-    // which cannot list displays from inside WindowServer.
-    if(argc==2 && !strcmp(argv[1],"displays")){
-        uint32_t count=0;CGDirectDisplayID ids[32];
-        if(CGGetActiveDisplayList(32,ids,&count)!=kCGErrorSuccess || !count)return 1;
-        for(uint32_t i=0;i<count;++i)printf(i?" %u":"%u",ids[i]);
-        printf("\n");return 0;
-    }
     if(argc==3){
         int result=mak4_panel_server_settings(argv[1],argv[2]);
         if(result>=0)return result;

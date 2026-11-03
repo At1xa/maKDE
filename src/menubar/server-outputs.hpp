@@ -24,13 +24,15 @@
 // flushes the window list.
 #include "server-menu-status.hpp"
 #include "server-visibility.hpp"
+#include <ostream>
+#include <string>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
 
 namespace serverOutputs {
-using serverHeight::Routine;
+using skylight::Routine;
 constexpr uint64_t decision=0x185cf6b60,gate=0x185cf6b6c;
 constexpr uint32_t decisionWords[]={0xf9419ea8,0xf9401108,0xf9404908,0x39454108,0x34000068,0xd280001c,0x140001e8};
 constexpr uint32_t sessionByte=0x39454108,retired=0x52800028; // ldrb w8,[x8,#0x150] / mov w8,#1
@@ -39,7 +41,7 @@ constexpr Routine forEachMenuSpace{0x185df9bf4,{0xd503237f,0xd10303ff,0x6d0823e9
 constexpr size_t outputOffset=0x60,recreateOffset=0xb2;
 
 inline uint32_t *site(){
- auto s=serverHeight::slide();if(!s)throw std::runtime_error("SkyLight is not the reverse-engineered build; menu-bar outputs left to WindowServer");
+ auto s=skylight::slide();if(!s)throw std::runtime_error("SkyLight is not the reverse-engineered build; menu-bar outputs left to WindowServer");
  auto words=reinterpret_cast<uint32_t *>(decision+s);
  uint32_t expected[sizeof decisionWords/sizeof *decisionWords];memcpy(expected,decisionWords,sizeof expected);
  expected[(gate-decision)/4]=words[(gate-decision)/4]==retired?retired:sessionByte;
@@ -69,7 +71,7 @@ inline void patch(uint32_t *target,const uint32_t *words,size_t count){
 }
 inline void write(uint32_t word){patch(site(),&word,1);}
 inline void forEach(void (^body)(uint8_t *)){
- ((void (*)(void (^)(void *)))serverHeight::resolve(forEachMenuSpace))(^(void *space){if(space)body(static_cast<uint8_t *>(space));});
+ ((void (*)(void (^)(void *)))skylight::resolve(forEachMenuSpace))(^(void *space){if(space)body(static_cast<uint8_t *>(space));});
 }
 inline unsigned outputs(){
  __block unsigned count=0;
@@ -78,19 +80,20 @@ inline unsigned outputs(){
 }
 // Every menu Space recreates its output: with the gate, that is no output.
 inline void rebuild(){
- auto passing=(void (*)(int,bool (^)(void *)))serverHeight::resolve(rebuildPassing);
+ auto passing=(void (*)(int,bool (^)(void *)))skylight::resolve(rebuildPassing);
  forEach(^(uint8_t *space){space[recreateOffset]=1;});
  passing(0,^bool(void *){return true;});
 }
 inline void report(std::ostream &out){
- out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows)":"Apple")
+ out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows, bar "+std::to_string(int(serverCompanions::barHeight))+" pt, "+std::to_string(serverCompanions::revealPosts)+" reveal wake-ups, "+std::to_string(serverCompanions::revealFailures)+" refused)":"Apple")
   <<"; status state of "<<serverMenuStatus::updates<<" retired Space rebuild(s) updated ("<<(serverMenuStatus::appearance?"dark":"light")<<")"<<"; visibility answered by "<<(serverVisibility::installed()?"mak4 ("+std::to_string(serverVisibility::answers)+" answers, "+std::to_string(serverVisibility::visible)+" visible)":"Apple")<<".\n";
 }
 // Companion placement, the visibility answer and the status state are installed before
 // any Space loses its output and removed after every output is back.
 // background: the panel's sRGB colour, which decides its status items' appearance.
-inline void retire(const float background[3],std::ostream &out){
- serverCompanions::install(patch);serverVisibility::install(patch);serverMenuStatus::install(patch,background);write(retired);rebuild();
+// bar: the panel's top strip in points, under which fullscreen companions reveal.
+inline void retire(const float background[3],double bar,std::ostream &out){
+ serverCompanions::install(patch,bar);serverVisibility::install(patch);serverMenuStatus::install(patch,background);write(retired);rebuild();
  if(unsigned left=outputs()){write(sessionByte);rebuild();serverMenuStatus::remove(patch);serverVisibility::remove(patch);serverCompanions::remove(patch);throw std::runtime_error(std::to_string(left)+" native menu-bar output(s) remained; production restored");}
  report(out);
 }

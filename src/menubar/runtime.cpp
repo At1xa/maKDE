@@ -8,7 +8,7 @@
 #include <memory>
 #include <atomic>
 #include <pthread.h>
-#include "server-height.hpp"
+#include "server-skylight.hpp"
 #include "server-outputs.hpp"
 #include "server-kawase.hpp"
 #include "server-tracking.hpp"
@@ -283,23 +283,17 @@ void stopWatching(){
 int execute(const std::string &command,const char *path,std::ostream &out){
  std::string cmd=command=="toggle"?(assets?"restore":"set"):command;
  if(cmd=="dump"){for(auto r:roots())dumpLayer(out,r,0);return 0;}
- // "height N ID...": WindowServer's own menu-bar height (server-height.hpp) on the
- // listed CGDirectDisplayIDs; independent of the layer styling.
- if(cmd.rfind("height ",0)==0){
-  std::istringstream words(cmd.substr(7));int height=0;words>>height;
-  std::vector<CGDirectDisplayID> ids;for(uint32_t id;words>>id;)ids.push_back(id);
-  serverHeight::set(height,std::move(ids),out);return 0;
- }
- if(cmd=="height-restore"){serverHeight::restore(out);return 0;}
  // WindowServer's native menu-bar outputs (server-outputs.hpp); independent of
  // the layer styling, which has no outputs to attach to while they are retired.
  // Styling attaches to native outputs; retiring them under it would let it re-attach on restore.
- // "outputs-retire R G B": the panel's background, 0-255 sRGB.
+ // "outputs-retire R G B BAR": the panel's background, 0-255 sRGB, and its top
+ // strip in points for fullscreen companions (0 keeps Apple's bar).
  if(cmd.rfind("outputs-retire ",0)==0){
   need(!assets,"Menu-bar styling is active; turn menu-bar background off first");
-  std::istringstream words(cmd.substr(15));int r,g,b;
-  need(bool(words>>r>>g>>b)&&r>=0&&r<256&&g>=0&&g<256&&b>=0&&b<256,"outputs-retire takes the panel background as R G B, 0-255");
-  const float background[3]={r/255.0f,g/255.0f,b/255.0f};serverOutputs::retire(background,out);return 0;
+  std::istringstream words(cmd.substr(15));int r,g,b,bar;
+  need(bool(words>>r>>g>>b>>bar)&&r>=0&&r<256&&g>=0&&g<256&&b>=0&&b<256&&bar>=0&&bar<=256,
+   "outputs-retire takes the panel background as R G B, 0-255, and its top strip, 0-256 pt");
+  const float background[3]={r/255.0f,g/255.0f,b/255.0f};serverOutputs::retire(background,bar,out);return 0;
  }
  if(cmd=="outputs-restore"){serverOutputs::restore(out);return 0;}
  if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}

@@ -11,26 +11,28 @@
 // by a menu-bar output; set_menu_bars (0x185cff9a0) arms it through the tracking
 // handler 0x185d1d9d4. With the output retired the handler leaves it zero, so the
 // hook never sees the pointer at the top and no reveal begins.
-#include "server-height.hpp"
+#include "server-skylight.hpp"
+#include <CoreGraphics/CoreGraphics.h>
+#include <ostream>
 
 namespace serverTracking {
-using serverHeight::Routine;
+using skylight::Routine;
 constexpr uint64_t rectAddr=0x1e708e318,guardAddr=0x1e708e338;
 constexpr Routine writer{0x185d1e280,{0xd503237f,0x6dbc2beb,0x6d0123e9,0xa9024ff4}};
 
 inline CGRect *rect(){
- auto s=serverHeight::slide();if(!s)throw std::runtime_error("SkyLight is not the reverse-engineered build; tracking rect unavailable");
- serverHeight::resolve(writer); // admit the known writer before touching its global
+ auto s=skylight::slide();if(!s)throw std::runtime_error("SkyLight is not the reverse-engineered build; tracking rect unavailable");
+ skylight::resolve(writer); // admit the known writer before touching its global
  return reinterpret_cast<CGRect *>(rectAddr+s);
 }
-inline uint8_t guard(){return *reinterpret_cast<uint8_t *>(guardAddr+serverHeight::slide());}
+inline uint8_t guard(){return *reinterpret_cast<uint8_t *>(guardAddr+skylight::slide());}
 
 // The managed-display object, *(*(ctrl+0x20)+0xe0). rebuild_one_menu_bar forces the
 // fullscreen reveal target to 0 unless both +0x190 and +0x198 are clear
 // (0x185cf76b0..); +0x1a8 is the override reveal it otherwise applies.
 constexpr uint64_t sessionControlRef=0x1e7090338;
 inline uint8_t *managedDisplay(){
- auto s=serverHeight::slide();auto ctrl=*reinterpret_cast<uint8_t **>(sessionControlRef+s);
+ auto s=skylight::slide();auto ctrl=*reinterpret_cast<uint8_t **>(sessionControlRef+s);
  if(!ctrl)return nullptr;auto a=*reinterpret_cast<uint8_t **>(ctrl+0x20);if(!a)return nullptr;
  return *reinterpret_cast<uint8_t **>(a+0xe0);
 }

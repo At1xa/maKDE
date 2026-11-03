@@ -39,16 +39,15 @@ char *argv0 = "mak4-windowserver";
 
 static const char *verbs[] = {
 	"set", "set-over", "restore", "verify", "refresh", "toggle", "dump",
-	"titles-hide", "titles-show", "height-restore",
+	"titles-hide", "titles-show",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
 	"kawase-trace",
 };
 
 static const char *patterns[] = {
-	"^height [0-9]{2,3}( [0-9]{1,10}){1,32}$",
 	"^kawase-(on|passive) [0-9]{1,2} [0-9]{3} [0-9]{1,2}$",
-	"^outputs-retire [0-9]{1,3} [0-9]{1,3} [0-9]{1,3}$",
+	"^outputs-retire [0-9]{1,3} [0-9]{1,3} [0-9]{1,3} [0-9]{1,3}$",
 };
 
 static pid_t ws;
@@ -549,20 +548,15 @@ record_for(const char *path)
 	return rest;
 }
 
-/* The height override and the blur belong to the image that applied them,
- * so the last height and blur requests are applied again by a replacement
- * image. */
+/* The blur belongs to the image that applied it, so the last blur request
+ * is applied again by a replacement image. */
 static void
 record(const char *cmd)
 {
 	char text[256];
 
 	snprintf(text, sizeof(text), "%d %s\n", (int)ws, cmd);
-	if (starts(cmd, "height "))
-		write_text(DEST "/height", text);
-	else if (!strcmp(cmd, "height-restore"))
-		unlink(DEST "/height");
-	else if (starts(cmd, "kawase-on") || starts(cmd, "kawase-passive"))
+	if (starts(cmd, "kawase-on") || starts(cmd, "kawase-passive"))
 		write_text(DEST "/kawase", text);
 	else if (!strcmp(cmd, "kawase-off"))
 		unlink(DEST "/kawase");
@@ -571,16 +565,16 @@ record(const char *cmd)
 static int
 needs_current(const char *cmd)
 {
-	return !strcmp(cmd, "toggle") || starts(cmd, "height ") ||
-	       starts(cmd, "outputs-") || starts(cmd, "track-") ||
+	return !strcmp(cmd, "toggle") || starts(cmd, "outputs-") ||
+	       starts(cmd, "track-") ||
 	       (starts(cmd, "kawase-") && strcmp(cmd, "kawase-off"));
 }
 
 static int
 is_restore(const char *cmd)
 {
-	return !strcmp(cmd, "restore") || !strcmp(cmd, "height-restore") ||
-	       !strcmp(cmd, "outputs-restore") || !strcmp(cmd, "kawase-off");
+	return !strcmp(cmd, "restore") || !strcmp(cmd, "outputs-restore") ||
+	       !strcmp(cmd, "kawase-off");
 }
 
 /* Older builds are inert once restored; their files are not needed. */
@@ -612,29 +606,23 @@ static int
 replace(const char *cmd, const char *assets, const char *current,
         const char *loaded)
 {
-	char *held, *blur, text[PATH_MAX + 32];
+	char *blur, text[PATH_MAX + 32];
 	int status;
 
 	if (!strcmp(cmd, "toggle"))
 		cmd = "set";
 	sync_assets(assets);
-	held = record_for(DEST "/height");
 	blur = record_for(DEST "/kawase");
 	/* A rebuilt runtime is a new image; the old one gives the menu bar
 	 * back first (it may already be off). */
 	if (loaded && strcmp(loaded, current)) {
 		run(loaded, "restore", loaded);
-		run(loaded, "height-restore", loaded);
 		run(loaded, "kawase-off", loaded);
-		if (held && !starts(cmd, "height ") &&
-		    run(current, held, loaded) == 0)
-			loaded = current;
 		if (blur && !starts(cmd, "kawase-on") &&
 		    !starts(cmd, "kawase-passive") &&
 		    run(current, blur, loaded) == 0)
 			loaded = current;
 	}
-	free(held);
 	free(blur);
 	if ((status = run(current, cmd, loaded)) == 0) {
 		record(cmd);

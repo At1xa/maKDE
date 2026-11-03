@@ -36,8 +36,8 @@ int main(){@autoreleasepool{
  try{
   auto block=serverCompanions::site();
   if(!policy(0)){puts("FAIL: native missing-output branch");return 1;}
-  if(*reinterpret_cast<const CGRect **>(serverCompanions::nullRect+serverHeight::slide())!=&CGRectZero){puts("FAIL: null block's rect is not CGRectZero");return 1;}
-  auto reposition=(CGRect (*)(void *,unsigned,double,double *))serverHeight::resolve(serverCompanions::reposition);
+  if(*reinterpret_cast<const CGRect **>(serverCompanions::nullRect+skylight::slide())!=&CGRectZero){puts("FAIL: null block's rect is not CGRectZero");return 1;}
+  auto reposition=(CGRect (*)(void *,unsigned,double,double *))skylight::resolve(serverCompanions::reposition);
   auto page=uintptr_t(block)&~uintptr_t(vm_page_size-1);
   std::vector<uint8_t> original(vm_page_size);memcpy(original.data(),(void *)page,vm_page_size);
   alignas(16) unsigned char space[0x200]{};
@@ -47,13 +47,13 @@ int main(){@autoreleasepool{
    return CGRectEqualToRect(r,CGRectZero)&&travel==42;
   };
   serverCompanions::place=record;
-  serverCompanions::install(serverOutputs::patch);
+  serverCompanions::install(serverOutputs::patch,0);
   if(!policy(1)){puts("FAIL: retired output still forces hidden companions");return 1;}
   if(!serverCompanions::installed()){puts("FAIL: null block not patched");return 1;}
   if(!call(space,0.25)||calls!=1||seenSpace!=space||seenReveal!=0.25){puts("FAIL: patched null path");return 1;}
   if(!call(nullptr,0.5)||calls){puts("FAIL: patched null-Space path");return 1;}
   puts("PASS: patched null block places for the Space and returns the native rect through the epilogue");
-  serverCompanions::install(serverOutputs::patch);
+  serverCompanions::install(serverOutputs::patch,0);
   if(!call(space,1)||calls!=1){puts("FAIL: repeated install");return 1;}
   serverCompanions::remove(serverOutputs::patch);
   if(!policy(0)){puts("FAIL: native missing-output branch not restored");return 1;}

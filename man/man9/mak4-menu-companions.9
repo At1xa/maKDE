@@ -74,13 +74,14 @@ This prevents a correct reveal placement being overwritten by the fallback at \f
 The stub calls the Apple routines through constants in
 .Pa server-companions.hpp .
 Each entry gives the constant, then the Apple name and the address.
-.Bl -tag -width 17n -compact
+.Bl -tag -width 17n
 .It Li companionHeight
 \f(CRcalculate_menu_bar_max_companion_height\fR, \f(CR0x185cfc0c4\fR.
 .It Li barBounds
 .Fn menu_bar_bounds_for_space ,
 \f(CR0x185cf8e94\fR.
 Uses the published \f(CRDisplay+0xd8\fR height.
+The stub raises that height to the panel's top strip; \f(CRDisplay+0xd8\fR stays Apple's.
 .It Li maximumOffset
 \f(CRPKGManagedMenuSpaceGetMaximumCompanionWindowOffset\fR, \f(CR0x185e08af4\fR.
 .It Li stationary
@@ -121,14 +122,33 @@ The stub calls \f(CRwalk\fR with \f(CRinvoke\fR.
 \f(CR+0x50\fR.
 .El
 .Pp
+\f(CRinvoke\fR moves the window's top to the bar's top plus its height, less the travel.
+With the panel's strip as the bar height, a revealed companion sits under the panel.
+The travel spans the same height, so a hidden companion stays where Apple's bar leaves the companion.
+The height is not published: AppKit caches \f(CRDisplay+0xd8\fR in every app, where a changed
+value outlives its restore.
+.Pp
 No captured value reads the output.
 \f(CRinvoke\fR takes \f(CR(block, PKGSpace, CGXWindow)\fR and reads only the four captures.
 A compiler block therefore calls \f(CRinvoke\fR with a literal that holds the four captures.
 \f(CRwalk\fR acts only on tiled, fullscreen Spaces.
+.Sh REVEAL WAKE-UP
+Every reveal step of every Space reaches the stub, fullscreen or not.
+When the reveal of a Space changes, the stub posts the Darwin notification
+\f(CRorg.mak4.panel.reveal\fR.
+The system profile in the WindowServer sandbox allows the notification center.
+.Pp
+The panel host then reads the reveal of each current fullscreen target.
+A fullscreen app without a runtime reveals the panel the same way.
+.Sy outputs-status
+counts the posts and the refusals; the host status reports
+\f(CRserverReveals\fR.
 .Sh LIFECYCLE
-.Bl -tag -width 17n
-.It Sy outputs-retire
+.Bl -tag -width Ds
+.It Sy outputs-retire Em R G B BAR
 Installs the placement before the gate.
+.Em BAR
+is the top panel's docked strip in points; 0, a bottom panel, keeps Apple's bar.
 A failed retire removes the placement with the gate.
 .It Sy outputs-restore
 Removes the placement after the rebuild of the outputs.

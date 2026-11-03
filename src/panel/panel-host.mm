@@ -38,6 +38,7 @@ static void milestone(const char *name){
 #include "../menubar/status-pixels.h"
 #include "../menubar/status-transport.h"
 #include <libproc.h>
+#include <notify.h>
 #include <sys/sysctl.h>
 #include "applet-hover.hpp"
 #include "../menubar/native-menu-frames.hpp"
@@ -288,6 +289,7 @@ static NSString *drawnApplet(NSDictionary *item){
  NSArray *_coverage;
  NSMutableDictionary<NSNumber *,NSArray *> *_coverageSpaces;
  unsigned long _snapshots;
+ int _serverRevealToken;bool _serverRevealWatched;unsigned long _serverReveals; // WindowServer reveal wake-ups (server-companions.hpp)
  unsigned long _dockings;
  unsigned long _coverageNotices;
  NSUInteger _generation;
@@ -307,7 +309,7 @@ static NSString *drawnApplet(NSDictionary *item){
  id _remoteMenuObserver;
  NSMutableDictionary<NSNumber *,NSArray *> *_traySurfaces;
  NSMutableDictionary<NSNumber *,NSMutableDictionary<NSNumber *,id> *> *_trayPixels;
- NSMutableDictionary<NSNumber *,NSValue *> *_statusExitSources;
+ NSMutableDictionary<NSNumber *,NSValue *> *_ownerExits;
  mach_port_t _trayPixelPort;
  struct mak4_status_host *_trayTransport;
  BOOL _receivingStatusCapability;
@@ -330,7 +332,7 @@ static NSString *drawnApplet(NSDictionary *item){
  mak4_space_clear(&_spaceState);
  mak4_status_launches_stop(_statusLaunches);
  mak4_status_host_stop(_trayTransport);
- for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
+ for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
  if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
 }
@@ -347,7 +349,7 @@ static NSString *drawnApplet(NSDictionary *item){
   _fadeSources=[MAK4FadeSources new];
   _trayPixels=[NSMutableDictionary new];
   _statusRebinds=[NSMutableDictionary new];
-  _statusExitSources=[NSMutableDictionary new];
+  _ownerExits=[NSMutableDictionary new];
   _sourceLayouts=[MAK4SourceLayouts new];
   _menuSurfaces=[NSMutableDictionary new];
  }
@@ -386,7 +388,7 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
-  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,_moves.watched(),_snapshots];
+  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu serverReveals=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,_moves.watched(),_snapshots,_serverReveals];
   NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0,appletLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -766,7 +768,7 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t pid=[data[@"pid"] intValue];if(pid<=0)return;
  if([kind isEqual:@"tray"] && !_receivingStatusCapability && mak4_status_host_has_pid(_trayTransport,pid))return;
  if([kind isEqual:@"tray"]){if(self.coordinatesStatus){
-  _traySurfaces[@(pid)]=data[@"surfaces"];
+  _traySurfaces[@(pid)]=data[@"surfaces"];[self watchOwner:pid];
   if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
   _trayLayout=nil;
   // A publishing owner is listening: its next layout is sent again, however the last one went.
@@ -780,8 +782,8 @@ static NSString *drawnApplet(NSDictionary *item){
  }}
  else if([kind isEqual:@"menu"]){
   if(![data[@"end"] isKindOfClass:NSNumber.class])return;
-  if([data[@"end"] doubleValue]<0){[_menuSurfaces removeObjectForKey:@(pid)];_menuEnds.erase(pid);}
-  else{_menuSurfaces[@(pid)]=data[@"surfaces"];_menuEnds[pid]=[data[@"end"] doubleValue];}
+  if([data[@"end"] doubleValue]<0){[_menuSurfaces removeObjectForKey:@(pid)];_menuEnds.erase(pid);[self releaseIdleOwner:pid];}
+  else{_menuSurfaces[@(pid)]=data[@"surfaces"];_menuEnds[pid]=[data[@"end"] doubleValue];[self watchOwner:pid];}
  }else return;
  [self scheduleRevealMeasure];
 }
@@ -927,22 +929,40 @@ static NSString *drawnApplet(NSDictionary *item){
   }
  }
 }
+- (void)ownerExited:(pid_t)pid {
+ NSValue *watch=_ownerExits[@(pid)];mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
+ [_ownerExits removeObjectForKey:@(pid)];
+ _moves.forget(pid);mak4_space_forget_pid(&_spaceState,pid);[self postFronts];
+ [self menuChanged:[NSString stringWithFormat:@"%d -1",pid]];
+ [self statusOwnerExited:pid];[self scheduleMeasure];
+}
 - (void)statusOwnerExited:(pid_t)pid {
  [_statusRebinds removeObjectForKey:@(pid)];
  mak4_status_host_forget(_trayTransport,pid);
  mak4_status_record_forget([[[self statusState] stringByAppendingPathComponent:@"status.pids"] fileSystemRepresentation],pid);
  [self statusChanged:[NSString stringWithFormat:@"%d -1",pid]];
 }
-- (void)watchStatusOwner:(pid_t)pid {
- NSNumber *key=@(pid);NSValue *old=_statusExitSources[key];
+// Every PID that leaves menu or tray content here is watched until it exits, so the
+// content is bounded to live owners even when a notification races the exit. The
+// watch checks the PID's birth, so a reused PID is a new owner.
+- (void)watchOwner:(pid_t)pid {
+ NSNumber *key=@(pid);NSValue *old=_ownerExits[key];
  auto previous=(struct mak4_owner_watch *)old.pointerValue;
  __weak MAK4PanelHost *weak=self;
  auto watch=mak4_owner_watch_update(previous,pid,^(const struct mak4_owner_watch *token){
   MAK4PanelHost *owner=weak;
-  if(owner && [owner->_statusExitSources[key] pointerValue]==token)[owner statusOwnerExited:pid];
+  if(owner && [owner->_ownerExits[key] pointerValue]==token)[owner ownerExited:pid];
  });
- if(!watch)[_statusExitSources removeObjectForKey:key];
- else if(watch!=previous)_statusExitSources[key]=[NSValue valueWithPointer:watch];
+ if(!watch)[_ownerExits removeObjectForKey:key];
+ else if(watch!=previous)_ownerExits[key]=[NSValue valueWithPointer:watch];
+}
+// An owner with no menu or tray content left needs no watch.
+- (void)releaseIdleOwner:(pid_t)pid {
+ NSNumber *key=@(pid);
+ if(_menuEnds.count(pid) || _menuSurfaces[key] || _traySurfaces[key] || _trayPixels[key] ||
+    std::find(_statusOrder.begin(),_statusOrder.end(),pid)!=_statusOrder.end())return;
+ NSValue *watch=_ownerExits[key];mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
+ [_ownerExits removeObjectForKey:key];
 }
 - (void)statusChanged:(NSString *)object {
  NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2 && parts.count!=3)return;
@@ -956,15 +976,14 @@ static NSString *drawnApplet(NSDictionary *item){
   _statusTrayGrid.erase(pid);_statusSent.erase(pid);
   [_traySurfaces removeObjectForKey:@(pid)];[_trayPixels removeObjectForKey:@(pid)];
   if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
-  NSValue *watch=_statusExitSources[@(pid)];mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
-  [_statusExitSources removeObjectForKey:@(pid)];
+  [self releaseIdleOwner:pid];
  }
  else {
   if(known==_statusOrder.end())_statusOrder.push_back(pid);
   _statusTrayGrid[pid]=parts.count==3 && parts[2].boolValue;
   std::stable_partition(_statusOrder.begin(),_statusOrder.end(),[&](pid_t owner){return _statusTrayGrid[owner];});
   _statusSent.erase(pid);
-  [self watchStatusOwner:pid];
+  [self watchOwner:pid];
  }
  [self scheduleRevealMeasure];
 }
@@ -1019,20 +1038,21 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t pid=notice.pid;double end=notice.end;
  if(!notice.bounds){if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[self revealSpace:notice.space];return;}
  bool changed=!_menuEnds.count(pid) || _menuEnds[pid]!=end;
- if(end<0){_menuEnds.erase(pid);[_menuSurfaces removeObjectForKey:@(pid)];}
- else{if(!_menuEnds.count(pid)){_frontsSent=nil;[self postFronts];}_menuEnds[pid]=end;}
+ if(end<0){_menuEnds.erase(pid);[_menuSurfaces removeObjectForKey:@(pid)];[self releaseIdleOwner:pid];}
+ else{if(!_menuEnds.count(pid)){_frontsSent=nil;[self postFronts];}_menuEnds[pid]=end;[self watchOwner:pid];}
  if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier){
   if(changed)[self scheduleRevealMeasure];
   else if(notice.reveal)[self revealSpace:notice.space];
  }
 }
+// Space 0: every current fullscreen target, for a wake-up that names no Space.
 - (void)revealSpace:(uint64_t)space {
  if(!_running || _overview.active())return;
  if(_panelReveals.size()!=_spaceTargets.size()){[self scheduleRevealMeasure];return;}
  bool changed=false;
  for(NSUInteger i=0;i<_spaceTargets.size();++i){
   const auto &target=_spaceTargets[i];
-  if(!target.fullscreen || (target.space!=space && target.parent!=space) || ![_currentPanels containsIndex:i])continue;
+  if(!target.fullscreen || (space && target.space!=space && target.parent!=space) || ![_currentPanels containsIndex:i])continue;
   double amount=nativePresentation::spaceReveal(target.space,-1);if(amount<0)continue;
   _nativeReveals[target.space]=amount;_panelReveals[i]=amount;
   changed|=mak4_panel_reveal(_windows[i],_background.baseFrames[i],amount,NSHeight([self compositionIn:_windows[i]].bounds));
@@ -1076,7 +1096,7 @@ static bool disposableOwner(pid_t pid){
   if(port.length && [_statusRebinds[pid] unsignedLongLongValue]==birth)continue;
   if(port.length)_statusRebinds[pid]=@(birth);
   [_statusPending addObject:pid];
-  [self watchStatusOwner:pid.intValue];
+  [self watchOwner:pid.intValue];
   __weak MAK4PanelHost *weak=self;
   if(!mak4_status_launch(_statusLaunches,_root,state,pid.intValue,^(int success){MAK4PanelHost *owner=weak;if(owner){[owner->_statusPending removeObject:pid];if(!success)[owner->_statusRebinds removeObjectForKey:pid];}})){[_statusPending removeObject:pid];[_statusRebinds removeObjectForKey:pid];}
  }
@@ -1121,7 +1141,7 @@ static bool disposableOwner(pid_t pid){
   MAK4PanelHost *host=weak;if(!host)return;
   [host->_trayPixels removeObjectForKey:@(pid)];
   host->_statusSent.erase(pid);[host->_sourceLayouts forgetPort:@(port)];
-  [host watchStatusOwner:pid];[host scheduleRevealMeasure];
+  [host watchOwner:pid];[host scheduleRevealMeasure];
  },^(pid_t pid,const char *verb,const char *argument){
   MAK4PanelHost *host=weak;if(!host)return;
   host->_receivingStatusCapability=YES;
@@ -1223,6 +1243,12 @@ static void appletsChanged(void *context){
  if(self.coordinatesStatus)_trayObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.tray-surfaces" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   [weak remoteChanged:note.object kind:@"tray"];
  }];
+ // WindowServer wakes the host on every changed reveal, so a fullscreen app without a
+ // runtime reveals the panel too.
+ _serverRevealWatched=notify_register_dispatch("org.mak4.panel.reveal",&_serverRevealToken,dispatch_get_main_queue(),^(int){
+  MAK4PanelHost *owner=weak;if(!owner)return;
+  ++owner->_serverReveals;[owner revealSpace:0];
+ })==NOTIFY_STATUS_OK;
  _remoteMenuObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-surfaces" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   [weak remoteChanged:note.object kind:@"menu"];
  }];
@@ -1248,9 +1274,7 @@ static void appletsChanged(void *context){
   [weak scheduleMeasure];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-  MAK4PanelHost *owner=weak;if(!owner)return;
-  pid_t gone=[note.userInfo[NSWorkspaceApplicationKey] processIdentifier];owner->_moves.forget(gone);mak4_space_forget_pid(&owner->_spaceState,gone);[owner postFronts];[owner menuChanged:[NSString stringWithFormat:@"%d -1",gone]];
-  [owner statusOwnerExited:gone];[owner scheduleMeasure];
+  [weak ownerExited:[note.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
  }]];
  milestone("observers");_moves.start(^{[weak scheduleMeasure];});milestone("moves");
  [self seedFronts];milestone("fronts");
@@ -1299,8 +1323,8 @@ static void appletsChanged(void *context){
  mak4_owner_watch_stop(_dockWatch);_dockWatch=nullptr;_dockPid=0;_dockReady=NO;
  [_statusRebinds removeAllObjects];
  if(_watchingApplets){tray_applets_unwatch();_watchingApplets=NO;}
- for(NSValue *watch in _statusExitSources.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
- [_statusExitSources removeAllObjects];
+ for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
+ [_ownerExits removeAllObjects];
  mak4_status_host_stop(_trayTransport);_trayTransport=nullptr;
  if(_trayPixelRetryObserver){[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];_trayPixelRetryObserver=nil;}
  if(_trayPixelSource){dispatch_source_cancel(_trayPixelSource);_trayPixelSource=nil;}
@@ -1322,6 +1346,7 @@ static void appletsChanged(void *context){
  [_sourceLayouts clear];
  [_fadeSources updateSurfaces:_traySurfaces];
  _trayLayout=nil;
+ if(_serverRevealWatched)notify_cancel(_serverRevealToken);_serverRevealWatched=false;
  if(_remoteMenuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_remoteMenuObserver];_remoteMenuObserver=nil;
  [_menuSurfaces removeAllObjects];
  if(_menuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_menuObserver];_menuObserver=nil;

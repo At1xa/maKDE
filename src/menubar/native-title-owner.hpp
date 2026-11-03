@@ -92,45 +92,8 @@ NSUInteger windowCount(){
     }
     return count;
 }
-void refreshHeights(){
-    Class presentation=objc_getClass("NSMenuBarPresentationInstance");
-    Class configuration=objc_getClass("NSCGSDisplayConfiguration");
-    Class screens=objc_getClass("_NSScreenConfiguration");
-    Method lookup=method(presentation,"_activeInstanceOnDisplay:space:ignoringFullScreenSpaces:","@32@0:8I16Q20B28",true);
-    Method update=method(configuration,"updateAndNotifyIfNeeded","v16@0:8",true);
-    Method invalidate=method(screens,"invalidateConfigurationForReason:","v24@0:8Q16",true);
-    Method calculate=method(presentation,"_calcBounds","v16@0:8");
-    Method layout=method(presentation,"_setBoundsAndUpdateResolution","v16@0:8");
-    Ivar activeHeight=class_getInstanceVariable(presentation,"_activeMenuBarHeight");
-    Ivar cachedHeight=class_getInstanceVariable(presentation,"_cachedActiveMenuBarHeight");
-    auto height=(int(*)(uint32_t,int32_t *))dlsym(RTLD_DEFAULT,"SLSGetDisplayMenubarHeight");
-    if(!lookup || !update || !invalidate || !calculate || !layout || !height || !activeHeight || !cachedHeight ||
-       strcmp(ivar_getTypeEncoding(activeHeight),"d") || strcmp(ivar_getTypeEncoding(cachedHeight),"d"))return;
-    perform(configuration,"updateAndNotifyIfNeeded");
-    NSMutableSet *refreshed=[NSMutableSet new];
-    for(NSScreen *screen in NSScreen.screens){
-        uint32_t display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];int32_t current=0;
-        if(height(display,&current) || current<=0)continue;
-        for(BOOL fullscreen:{NO,YES}){
-            id instance=((id(*)(id,SEL,uint32_t,uint64_t,BOOL))objc_msgSend)(presentation,method_getName(lookup),display,0,fullscreen);
-            if(!instance || [refreshed containsObject:instance])continue;
-            [refreshed addObject:instance];
-            // AppKit retains the last shown height across display changes (0x184a80a64).
-            for(Ivar field:{activeHeight,cachedHeight}){
-                auto value=(double *)((char *)(__bridge void *)instance+ivar_getOffset(field));
-                if(*value>0)*value=current;
-            }
-        }
-    }
-    ((void(*)(id,SEL,NSUInteger))objc_msgSend)(screens,method_getName(invalidate),1);
-    for(id instance in refreshed){
-        perform(instance,"_calcBounds");
-        perform(instance,"_setBoundsAndUpdateResolution");
-    }
-}
 void restore(){
     if(!active)return;
-    refreshHeights();
     active=false;
     if(producer && method_getImplementation(producer)==(IMP)ensure)
         method_setImplementation(producer,original);

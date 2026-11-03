@@ -127,7 +127,7 @@ int main(){@autoreleasepool{
         NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
         while([host statusTotal]>0 && deadline.timeIntervalSinceNow>0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];
-        check::that([host statusTotal]==0 && ![[host valueForKey:@"_statusExitSources"] count],"Kernel process-exit notification removes phantom tray widths and releases its watcher");
+        check::that([host statusTotal]==0 && ![[host valueForKey:@"_ownerExits"] count],"Kernel process-exit notification removes phantom tray widths and releases its watcher");
     }
     setenv("MAK4_PANEL_CHANNEL",[[NSString stringWithFormat:@"cancel-%d",getpid()] UTF8String],1);
     for(BOOL stop : {NO,YES}){

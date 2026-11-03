@@ -9,9 +9,9 @@
 // is not exercised here.
 int main(){@autoreleasepool{
  try{
-  serverOutputs::site();serverHeight::resolve(serverOutputs::rebuildPassing);serverHeight::resolve(serverOutputs::forEachMenuSpace);
-  const serverHeight::Routine rebuildOne{0x185cf6a30,{0xd503237f,0x6db63bef,0x6d0133ed,0x6d022beb}};
-  auto rebuild=(void (*)(void *,void *,bool,int))serverHeight::resolve(rebuildOne);
+  serverOutputs::site();skylight::resolve(serverOutputs::rebuildPassing);skylight::resolve(serverOutputs::forEachMenuSpace);
+  const skylight::Routine rebuildOne{0x185cf6a30,{0xd503237f,0x6db63bef,0x6d0133ed,0x6d022beb}};
+  auto rebuild=(void (*)(void *,void *,bool,int))skylight::resolve(rebuildOne);
   auto page=uintptr_t(serverOutputs::site())&~uintptr_t(vm_page_size-1);
   if((uintptr_t(ptrauth_strip((void *)rebuild,ptrauth_key_function_pointer))&~uintptr_t(vm_page_size-1))!=page){puts("FAIL: rebuild entry is not on the gate page");return 2;}
   std::vector<uint8_t> original(vm_page_size);memcpy(original.data(),(void *)page,vm_page_size);

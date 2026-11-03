@@ -1466,8 +1466,6 @@ panel_off(struct vec *menus, struct vec *status_items)
 		size_t i;
 
 		silence_stdout();
-		if (windowserver("height-restore"))
-			restore = 1;
 		for (i = 0; i < menus->n; i++)
 			vpush(&a, menus->v[i]);
 		vpush(&a, "off");

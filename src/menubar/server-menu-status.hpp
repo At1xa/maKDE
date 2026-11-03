@@ -20,14 +20,14 @@
 // (0x185e9ce40) republishes the metrics. The update's d0 only selects the status visibility
 // notification (0x515 for 0, 0x516 above 0), posted when it differs from session +0x20 ->
 // +0xd8 -> +8 -> [0] +0x34; passing the current state posts none.
-#include "server-height.hpp"
+#include "server-skylight.hpp"
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <simd/simd.h>
 #include <sys/mman.h>
 
 namespace serverMenuStatus {
-using serverHeight::Routine;
+using skylight::Routine;
 constexpr Routine rebuild{0x185cf6a30,{0xd503237f,0x6db63bef,0x6d0133ed,0x6d022beb}};
 constexpr Routine frontConnection{0x185cf8e14,{0xd503237f,0xa9bd57f6,0xa9014ff4,0xa9027bfd}};
 constexpr Routine appBarInfo{0x185cf5e5c,{0xd503237f,0xd10543ff,0xa9134ff4,0xa9147bfd}};
@@ -44,9 +44,9 @@ inline void (*assign)(void *)=nullptr;
 inline uint32_t appearance=0; // the panel's: 1 dark, 0 light
 inline unsigned updates=0; // retired Spaces updated since install, for outputs-status
 
-inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+serverHeight::slide());}
+inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
 inline bool statusShown(){
- auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+serverHeight::slide());
+ auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+skylight::slide());
  for(size_t off:{size_t(0x20),size_t(0xd8),size_t(8),size_t(0)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
  return chain && chain[0x34];
 }
@@ -104,15 +104,15 @@ inline void continuation(){
 }
 // background: the panel's sRGB colour.
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),const float background[3]){
- auto dark=(bool (*)(simd_float4))serverHeight::resolve(colorIsDark);
+ auto dark=(bool (*)(simd_float4))skylight::resolve(colorIsDark);
  appearance=dark(simd_make_float4(background[0],background[1],background[2],1))?1:0;
  auto entry=uint64_t(ptrauth_strip((void *)&mak4_menu_status_entry,ptrauth_key_function_pointer));
  if(installed() && !memcmp(at(rebuild.address)+2,&entry,sizeof entry))return;
- if(!installed())serverHeight::resolve(rebuild);
- front=(uint32_t (*)(void *,bool))serverHeight::resolve(frontConnection);
- info=(void *(*)(uint32_t,void *))serverHeight::resolve(appBarInfo);
- update=(void (*)(uint32_t,void *,void *,double))serverHeight::resolve(updateStatus);
- assign=(void (*)(void *))serverHeight::resolve(assignSpaces);
+ if(!installed())skylight::resolve(rebuild);
+ front=(uint32_t (*)(void *,bool))skylight::resolve(frontConnection);
+ info=(void *(*)(uint32_t,void *))skylight::resolve(appBarInfo);
+ update=(void (*)(uint32_t,void *,void *,double))skylight::resolve(updateStatus);
+ assign=(void (*)(void *))skylight::resolve(assignSpaces);
  continuation();updates=0;
  uint32_t words[4]={jump[0],jump[1],uint32_t(entry),uint32_t(entry>>32)};
  patch(at(rebuild.address),words,4);

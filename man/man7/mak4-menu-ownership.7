@@ -101,9 +101,11 @@ and
 Finds desktops and fullscreen walls in the managed Space dictionaries.
 General WindowServer integration.
 Stays.
-.It Pa server-height.hpp
-Writes the admitted menu-height field of the server display.
-Rebuilds the display configuration and posts safe-aperture notification 127.
+.It Pa server-skylight.hpp
+Admits the SkyLight image, its slide and the recovered routines the other
+server headers call.
+The menu-bar height stays Apple's: AppKit caches a published height in
+every app, where a changed one outlived its restore.
 .It Pa server-outputs.hpp
 Gates native output creation and rebuilds every menu Space.
 See

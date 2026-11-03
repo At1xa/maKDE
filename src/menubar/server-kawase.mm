@@ -41,7 +41,7 @@
 #import <Metal/Metal.h>
 #include "server-kawase.hpp"
 #include "filter-chain.h"
-#include "server-height.hpp"
+#include "server-skylight.hpp"
 #include <atomic>
 #include <cmath>
 #include <map>
@@ -51,7 +51,7 @@
 #include <libkern/OSCacheControl.h>
 
 namespace serverKawase {
-using serverHeight::Routine;
+using skylight::Routine;
 constexpr uint8_t uuid[16]={0x5b,0x8c,0xed,0xa1,0x69,0x57,0x35,0x95,0x97,0x75,0x33,0x3d,0xde,0x68,0x46,0x99};
 constexpr uint64_t anchor=0x1887261b0; // CACurrentMediaTime, exported
 constexpr Routine render{0x188891124,{0xd503237f,0xd10483ff,0x6d0a2beb,0x6d0b23e9}};
@@ -107,7 +107,7 @@ inline CreateSurface newSurface=nullptr;inline ReleaseSurface releaseSurfaceTo=n
 inline intptr_t slide(){
  static intptr_t value=[]()->intptr_t{
   void *symbol=dlsym(RTLD_DEFAULT,"CACurrentMediaTime");
-  if(!symbol||!serverHeight::admittedImage(symbol,uuid))return 0;
+  if(!symbol||!skylight::admittedImage(symbol,uuid))return 0;
   return intptr_t(ptrauth_strip(symbol,ptrauth_key_function_pointer))-intptr_t(anchor);
  }();
  return value;

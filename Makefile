@@ -230,7 +230,7 @@ test-filter-chain: build/filter-chain-test
 	./build/filter-chain-test
 test: test-filter-chain
 
-build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/filter-chain.h
+build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hpp src/menubar/server-skylight.hpp src/menubar/filter-chain.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
@@ -238,7 +238,7 @@ build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-p
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-height.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 

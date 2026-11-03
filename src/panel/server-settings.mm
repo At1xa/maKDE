@@ -1,27 +1,32 @@
 #include "../menubar/surface-config.hpp"
 #include "server-settings.h"
 
-/* Bridge to the existing shared geometry until that module moves to C. */
+/* Bridge to the shared panel configuration until that module moves to C. */
 int
-mak4_panel_settings_values(void *value, int need_reserve, long *reserve,
-    long rgb[3], int blur_values[3])
+mak4_panel_settings_values(void *value, long rgb[3], long *bar,
+    int blur_values[3])
 {
 	NSDictionary *config = (__bridge NSDictionary *)value;
 	if (![config isKindOfClass:NSDictionary.class] ||
 	    !menuSurface::validate(config).empty())
 		return 1;
-	if (need_reserve) {
-		if (!NSScreen.screens.count)
+	/*
+	 * A top panel's strip: fullscreen docks it, and WindowServer reveals
+	 * fullscreen companions under it.
+	 */
+	*bar = 0;
+	if (menuSurface::panelConfig(config).location ==
+	    kdePanel::Location::Top) {
+		NSScreen *first = NSScreen.screens.firstObject;
+		NSMutableDictionary *docked = [config mutableCopy];
+		NSRect screen;
+
+		if (!first)
 			return 1;
-		*reserve = 0;
-		if (menuSurface::panelConfig(config).location ==
-		    kdePanel::Location::Top) {
-			NSRect screen = NSScreen.screens[0].frame;
-			NSMutableDictionary *attached = [config mutableCopy];
-			attached[@"floating"] = @NO;
-			auto panel = menuSurface::surface(attached, screen);
-			*reserve = lround(NSMaxY(screen) - NSMinY(panel.frame));
-		}
+		screen = first.frame;
+		docked[@"floating"] = @NO;
+		*bar = lround(NSMaxY(screen) -
+		    NSMinY(menuSurface::surface(docked, screen).frame));
 	}
 	NSColor *background = menuSurface::background(config);
 	rgb[0] = lround(background.redComponent * 255);

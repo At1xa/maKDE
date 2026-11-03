@@ -27,25 +27,6 @@ int main(){@autoreleasepool{try{
     uint32_t displayID=[NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
     id host=((id(*)(id,SEL,id,uint32_t))objc_msgSend)([display alloc],sel_registerName("initWithImpl:onDisplay:"),impl,displayID);
     require([object(host,"replicantWindows") count]==4,"missing baseline title windows");
-    Method lookup=nativeTitles::method(objc_getClass("NSMenuBarPresentationInstance"),"_activeInstanceOnDisplay:space:ignoringFullScreenSpaces:","@32@0:8I16Q20B28",true);
-    id instance=((id(*)(id,SEL,uint32_t,uint64_t,BOOL))objc_msgSend)(objc_getClass("NSMenuBarPresentationInstance"),method_getName(lookup),displayID,0,YES);
-    require(instance!=nil,"no native presentation for height-cache regression");
-    Ivar activeHeight=class_getInstanceVariable(object_getClass(instance),"_activeMenuBarHeight");
-    Ivar cachedHeight=class_getInstanceVariable(object_getClass(instance),"_cachedActiveMenuBarHeight");
-    auto activeValue=(double *)((char *)(__bridge void *)instance+ivar_getOffset(activeHeight));
-    auto cachedValue=(double *)((char *)(__bridge void *)instance+ivar_getOffset(cachedHeight));
-    int32_t serverHeight=0;
-    auto getHeight=(int(*)(uint32_t,int32_t *))dlsym(RTLD_DEFAULT,"SLSGetDisplayMenubarHeight");
-    require(getHeight && !getHeight(displayID,&serverHeight),"cannot read baseline server height");
-    *activeValue=serverHeight+24;*cachedValue=serverHeight+24;
-    nativeTitles::refreshHeights();
-    require(*activeValue==serverHeight && *cachedValue==serverHeight,"native presentation retained a stale panel height");
-    *activeValue=0;*cachedValue=serverHeight+24;
-    Ivar visible=class_getInstanceVariable(object_getClass(instance),"_isVisible");
-    auto visibility=(BOOL *)((char *)(__bridge void *)instance+ivar_getOffset(visible));
-    BOOL wasVisible=*visibility;
-    nativeTitles::refreshHeights();
-    require(*cachedValue==serverHeight && *visibility==wasVisible,"height refresh changed native menu visibility");
     for(unsigned cycle=0;cycle<8;++cycle){
         require(nativeTitles::start(),"title lifecycle admission failed");
         @try{

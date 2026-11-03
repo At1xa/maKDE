@@ -30,10 +30,10 @@ constexpr uint64_t session=0x185fdc7d0;
 constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
 inline unsigned answers=0,visible=0; // output-less answers since install, for outputs-status
 
-inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+serverHeight::slide());}
+inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
 inline bool installed(){return !memcmp(at(block),jump,sizeof jump);}
 inline uint32_t *site(){
- if(!serverHeight::slide())throw std::runtime_error("SkyLight is not the reverse-engineered build; menu-bar visibility left to WindowServer");
+ if(!skylight::slide())throw std::runtime_error("SkyLight is not the reverse-engineered build; menu-bar visibility left to WindowServer");
  auto same=[](uint64_t address,const uint32_t *words,size_t size){return !memcmp(at(address),words,size);};
  if((!installed()&&!same(block,blockWords,sizeof blockWords))||!same(resumeOutput,afterWords,sizeof afterWords)||
     !same(reply,replyWords,sizeof replyWords)||!same(session,sessionWords,sizeof sessionWords))
@@ -49,7 +49,7 @@ extern "C" __attribute__((used,visibility("hidden"))) bool mak4_visibility_answe
  ++answers;
  double reveal=*reinterpret_cast<double *>(space+0x80);
  if(serverCompanions::native.stationary(space)){
-  auto chain=*reinterpret_cast<uint8_t **>(serverCompanions::sessionControlRef+serverHeight::slide());
+  auto chain=*reinterpret_cast<uint8_t **>(serverCompanions::sessionControlRef+skylight::slide());
   for(size_t off:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
   if(!chain)return false;
   double limit=*reinterpret_cast<double *>(chain+0xe0);
@@ -91,7 +91,7 @@ namespace serverVisibility {
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  auto target=site();
  if(!serverCompanions::native.stationary)throw std::runtime_error("Menu-bar visibility needs companion placement installed");
- mak4_visibility_output=uintptr_t(resumeOutput+serverHeight::slide());mak4_visibility_reply=uintptr_t(reply+serverHeight::slide());
+ mak4_visibility_output=uintptr_t(resumeOutput+skylight::slide());mak4_visibility_reply=uintptr_t(reply+skylight::slide());
  if(!installed())answers=visible=0;
  auto stub=uint64_t(ptrauth_strip((void *)&mak4_visibility_stub,ptrauth_key_function_pointer));
  uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};

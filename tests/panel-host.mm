@@ -83,11 +83,11 @@ static int ownerWatch(NSString *root){
  @autoreleasepool{
   MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:root configuration:@{}];
   released=host;
-  [host watchStatusOwner:getpid()];
-  NSDictionary *watches=[host valueForKey:@"statusExitSources"];
+  [host watchOwner:getpid()];
+  NSDictionary *watches=[host valueForKey:@"ownerExits"];
   NSValue *token=watches[@(getpid())];
   bool same=token.pointerValue!=nullptr;
-  for(unsigned i=0;i<1000;++i){[host watchStatusOwner:getpid()];same&=watches[@(getpid())]==token;}
+  for(unsigned i=0;i<1000;++i){[host watchOwner:getpid()];same&=watches[@(getpid())]==token;}
   check::that(same && watches.count==1,"Host announcements retain one watcher and one token for an unchanged process");
   NSMutableDictionary *rebinds=[host valueForKey:@"statusRebinds"];
   rebinds[@(getpid())]=@123;
@@ -95,6 +95,22 @@ static int ownerWatch(NSString *root){
   check::that(rebinds.count==0 && watches.count==0,"Retired status owners release rebind state and their exit watcher");
   [host statusChanged:[NSString stringWithFormat:@"%d 0",getpid()]];
   check::that(watches.count==1,"A retired owner can announce a new item and receive a fresh watcher");
+  [host statusChanged:[NSString stringWithFormat:@"%d -1",getpid()]];
+ }
+ @autoreleasepool{
+  // An owner that publishes and exits, with no width or retirement notice of its own.
+  UpdateScheduleFixture *host=[[UpdateScheduleFixture alloc] initWithRoot:root configuration:@{}];
+  NSTask *transient=[NSTask launchedTaskWithLaunchPath:@"/bin/sleep" arguments:@[@"0.2"]];
+  pid_t gone=transient.processIdentifier;
+  host.coordinatesStatus=YES;
+  [host remoteChanged:remoteSurface::encode(@{@"pid":@(gone),@"surfaces":@[@{@"window":@125,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48}]}) kind:@"tray"];
+  [host remoteChanged:remoteSurface::encode(@{@"pid":@(gone),@"end":@100,@"surfaces":@[]}) kind:@"menu"];
+  NSDictionary *tray=[host valueForKey:@"traySurfaces"],*menus=[host valueForKey:@"menuSurfaces"],*watches=[host valueForKey:@"ownerExits"];
+  check::that(tray[@(gone)] && menus[@(gone)] && watches[@(gone)],"A publishing owner's tray and menu content is held and watched");
+  [transient waitUntilExit];
+  for(int i=0;i<100 && (tray[@(gone)] || menus[@(gone)]);++i)pump(.02);
+  check::that(!tray[@(gone)] && !menus[@(gone)] && !watches[@(gone)],"An owner's tray and menu content leaves with its process");
+  host.coordinatesStatus=NO;
  }
  pump(.04);
  check::that(released==nil,"Exit watcher callbacks do not retain the host after teardown");

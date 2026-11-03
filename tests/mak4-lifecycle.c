@@ -245,12 +245,8 @@ fixture(int argc, char **argv)
 		if (!strcmp(argv[1], "server-settings")) {
 			if (fail && !strcmp(fail, "server-settings"))
 				return 1;
-			puts("height 48 1\noutputs-retire 41 46 51\nkawase-off");
+			puts("outputs-retire 41 46 51 48\nkawase-off");
 		}
-		else if (!strcmp(argv[1], "reserve"))
-			puts("48");
-		else if (!strcmp(argv[1], "displays"))
-			puts("1");
 		else if (!strcmp(argv[1], "blur"))
 			puts("0 100 1");
 		else if (!strcmp(argv[1], "background"))
@@ -391,11 +387,10 @@ main(int argc, char **argv)
 	CHECK(write_text(trace, "") == 0);
 	CHECK(panel_cmd(1, off) == 0);
 	text = read_text(trace);
-	CHECK(text && strstr(text, "mak4-windowserver\theight-restore\t"));
+	/* The panel never changes WindowServer's menu-bar height. */
+	CHECK(text && !strstr(text, "height"));
 	path = pathf("menubar-bar\t%s\toff\n", root);
 	CHECK(strstr(text, path));
-	CHECK(strstr(text, "mak4-windowserver\theight-restore\t") <
-	    strstr(text, path));
 	free(path);
 	free(text);
 	CHECK(panel_alive("host") != 0);

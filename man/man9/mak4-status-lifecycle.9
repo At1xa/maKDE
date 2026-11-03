@@ -55,34 +55,32 @@ windows during drawing or layout.
 .Fn mak4_status_lifecycle_inert
 also retires the window of an inert item, the
 clock the panel draws itself.
-Both native fields are cleared and the view is
-taken out of the window.
-The window is closed, and
+Both native fields are cleared, the view is
+taken out and the window closed;
 .Fn mak4_status_window_term
-ends the window's WindowServer window with the admitted \f(CR_termWindowIfOwner\fR.
+ends its
+WindowServer window with the admitted \f(CR_termWindowIfOwner\fR.
 .Pp
 The view comes out first, because a width change would resize the dead window.
 Control Centre's frame-change handler then locks focus on the view, which
 raises.
-AppKit's automatic termination stays disabled while a window is
-detached, since an owner left without windows is ended and not restarted.
+Automatic termination stays disabled while a window is detached.
 .Pp
-The same handler runs when a hosted item goes back into its status window.
-The window resizes while the item's subviews are still detached.
-While the status runtime is active,
+Restoring a hosted item runs that handler before its subviews have a window,
+so
 .Pa status-views.m
-draws focus on any windowless view into a scratch pixel, so the handler
-cannot raise.
-The runtime's restoration returns every other item and removes every hook
-even when one item raises, then reports the failure.
+focuses windowless views on a scratch pixel.
 .Pp
 .Fn mak4_status_lifecycle_active
 restores the clock with a fresh status window
-holding the same view.
-Waking the item registers the fresh window, and the
-status bar places the fresh window.
-A woken terminated window is neither
-placed nor recognised.
+holding the same view, registered on wake and placed by the status bar.
+A woken terminated window is neither placed nor recognised.
+.Pp
+A failed restoration leaves the item inert and detached for a retry, and
+.Fn mak4_status_lifecycle_unhook
+then fails with its hooks kept.
+Removing an
+inert item drops its detached window.
 .Pp
 .Pa status-lifecycle.m
 keeps a failed disposal pending and retries when reading

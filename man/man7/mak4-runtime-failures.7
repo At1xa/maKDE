@@ -41,11 +41,6 @@ T}|T{
 Preparation and rendering return no surface on an Objective-C exception. Surface locks and rendering guards unwind, layout publishes the other items and clears its active flag.
 T}
 T{
-\f(CRserver-height.hpp\fR: successive height requests
-T}|T{
-Retain overrides for omitted displays. Record each admitted override before writing its height; a rejected display or a later exception cannot erase earlier writes. Restore notifies every tracked display.
-T}
-T{
 \f(CRstatus.mm\fR, \f(CRstatus-registration.m\fR: native window closure
 T}|T{
 Plain buttons, custom rasters and hosted sources share a handler. Record the removed item weakly before unhosting and order the window out afterward; a retained window cannot readopt the same item.
@@ -145,7 +140,6 @@ do not reproduce a physical display disconnect or a WindowServer image reload.
 .Pa src/menubar/status-view.m ,
 .Pa src/menubar/status-registration.m ,
 .Pa src/menubar/filter-chain.c ,
-.Pa src/menubar/server-height.hpp ,
 .Pa src/menubar/server-menu-status.hpp ,
 .Pa src/menubar/server-kawase.mm ,
 .Pa src/menubar/panel-background.hpp ,
