@@ -38,7 +38,7 @@ extern char **environ;
 char *argv0 = "mak4-windowserver";
 
 static const char *verbs[] = {
-	"set", "set-over", "restore", "verify", "refresh", "toggle", "dump",
+	"set", "set-over", "restore", "verify", "refresh", "toggle", "dump", "retire",
 	"titles-hide", "titles-show",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
@@ -616,8 +616,12 @@ replace(const char *cmd, const char *assets, const char *current,
 	/* A rebuilt runtime is a new image; the old one gives the menu bar
 	 * back first (it may already be off). */
 	if (loaded && strcmp(loaded, current)) {
-		run(loaded, "restore", loaded);
-		run(loaded, "kawase-off", loaded);
+		if (run(loaded, "retire", loaded)) {
+			/* Images predating retirement have only the restore commands. */
+			run(loaded, "restore", loaded);
+			run(loaded, "kawase-off", loaded);
+			run(loaded, "outputs-restore", loaded);
+		}
 		if (blur && !starts(cmd, "kawase-on") &&
 		    !starts(cmd, "kawase-passive") &&
 		    run(current, blur, loaded) == 0)

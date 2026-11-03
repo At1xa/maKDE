@@ -57,7 +57,8 @@ void census(bool reset,bool advance,std::ostringstream &out){
 }
 }
 namespace runtime {
-static void release(){baseline.clear();}
+// Nothing hooked: released, the image unloads itself (unload.h).
+static void release(){baseline.clear();unload();}
 static void handle(const std::vector<std::string> &args,std::ostringstream &out){
  need(args.size()==1,"dock-services takes snapshot, diff, verify or restore");
  if(args[0]=="snapshot")census(true,true,out);

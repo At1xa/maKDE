@@ -1,0 +1,68 @@
+.Dd $Mdocdate$
+.Dt MAK4-WINDOW-DRAG 9
+.Os mak4
+.Sh NAME
+.Nm mak4-window-drag
+.Nd WindowServer drag exclusion under the replacement panel
+.Sh DESCRIPTION
+The panel reserves its docked top strip in WindowServer's native drag exclusion
+region.
+Native menu height stays unchanged.
+AppKit caches the published height;
+changing that height leaves native menus misplaced after panel shutdown.
+.Pp
+The contract belongs to SkyLight UUID
+\f(CR995bcbdd-5656-3d16-bfa1-0ab357c2a13e\fR.
+.Pp
+\f(CRwindowDragCreateAllowedAndMenuBarRegions\fR builds the allowed region from the
+window's eligible Spaces and unions menu rectangles into an exclusion region.
+Its menu block at \f(CR0x185dca2e0\fR calls \f(CRmenu_bar_bounds_for_space\fR at
+\f(CR0x185dca384\fR.
+Instructions at \f(CR0x185dca388\fR save the returned rectangle in
+\f(CRd10\fR, \f(CRd9\fR, \f(CRd8\fR and \f(CRd11\fR, adding one point to the height.
+.Pp
+.Pa src/menubar/window-drag.c
+replaces those four instructions.
+The entry keeps
+the returned origin and width, takes the greater of native height and the
+panel's docked top strip, then executes the displaced instructions.
+The native
+addition of one point remains.
+Native Space eligibility, hidden fullscreen
+menu behavior and cross-display clipping remain in the original caller.
+.Pp
+.Sy outputs-retire
+installs the exclusion with the configured top strip.
+.Sy outputs-restore
+restores the original instructions.
+.Pp
+The entry calls no client display APIs.
+Display \f(CR+0xd8\fR stays unchanged.
+.Sh VALIDATION
+.Bl -tag -width Ds
+.It Sy make probe-window-drag AUTO_INSTALL=0
+Admits the SkyLight UUID, rectangle instructions and adjacent call site.
+Exercises the entry with a negative display origin, a taller panel, a smaller
+panel and zero reservation.
+Remaps the own-process code page and compares
+the entire restored page with its original bytes.
+.It Sy build/probe/window-drag/live Em height
+Drags a disposable Cocoa window toward the top of the primary display.
+Restores the pointer and foreground application and closes the window.
+Requires event-posting access.
+A 48 pt panel stopped the window at 49 pt;
+the native baseline stopped the window at 25 pt.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/window-drag.c
+Drag rectangle entry and instruction admission.
+.It Pa scripts/window-drag-probe.c
+Own-process entry and page-restoration probe.
+.It Pa scripts/window-drag-live.m
+Live drag probe with a disposable window.
+.El
+.Sh SEE ALSO
+.Xr mak4-menu-ownership 7 ,
+.Xr mak4-menu-companions 9 ,
+.Xr mak4-menu-outputs 9

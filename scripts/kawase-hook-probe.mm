@@ -1,4 +1,4 @@
-// The WindowServer Kawase hook (src/menubar/server-kawase.mm) in this process: a CARenderer
+// The WindowServer Kawase hook (src/menubar/kawase.c) in this process: a CARenderer
 // draws coloured bands under a CABackdropLayer while the hook is off, passive and active,
 // and the backdrop is compared with QuartzCore's own output and with KWin 6.8's blur
 // (kawase.hpp) of the pixels under it, at 1x and 2x. A content blur must stay QuartzCore's.
@@ -8,7 +8,7 @@
 #import <objc/message.h>
 #include <sstream>
 #include "kawase.hpp"
-#include "../src/menubar/server-kawase.hpp"
+#include "../src/menubar/kawase.h"
 #include "../src/menubar/server-outputs.hpp"
 
 static const int W = 512, H = 192, BX = 64, BY = 48, BW = 384, BH = 96; // backdrop, device px
@@ -202,9 +202,11 @@ static std::vector<uint8_t> model(const std::vector<uint8_t> &plain, int scale, 
 	return out;
 }
 
-static void install(serverKawase::Mode mode, int strength, int saturation, int noise, std::ostringstream &out)
+static void install(int mode, int strength, int saturation, int noise, FILE *out)
 {
-	serverKawase::install(serverOutputs::patch, mode, {strength, saturation, noise}, out);
+	Mak4KawaseSettings settings{strength, saturation, noise};
+	if (const char *error = mak4_kawase_install(serverOutputs::patch, mode, &settings, out))
+		throw std::runtime_error(error);
 }
 
 int main()
@@ -214,7 +216,7 @@ int main()
 		queue = [device newCommandQueue];
 		auto img = pattern();
 		bool ok = true;
-		std::ostringstream out;
+		FILE *out = stdout;
 		Scene plain2, plain1, scene2, scene1, content;
 		plain2.backdrop = plain1.backdrop = false;
 		plain1.scale = scene1.scale = 1;
@@ -229,20 +231,20 @@ int main()
 		refusedLeading.leadingMatrix = true;
 		auto stockRefusedLeading = render(img, refusedLeading);
 		auto under2 = render(img, plain2), under1 = render(img, plain1);
-		install(serverKawase::Passive, 15, 150, 0, out);
+		install(MAK4_KAWASE_PASSIVE, 15, 150, 0, out);
 		ok &= compare("passive backdrop vs stock", render(img, scene2), stock, 0);
-		install(serverKawase::Active, 15, 150, 0, out);
+		install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
 		ok &= compare("active: content blur vs stock", render(img, content), stockContent, 0);
 		ok &= compare("refused blur retains Apple colour chain", render(img, refused), stockRefused, 0);
 		ok &= compare("refused blur retains a leading colour node", render(img, refusedLeading), stockRefusedLeading, 0);
 		for (int scale : {1, 2})
 			for (int s : {1, 5, 10, 15}) {
-				install(serverKawase::Active, s, 100, 0, out);
+				install(MAK4_KAWASE_ACTIVE, s, 100, 0, out);
 				char tag[64];
 				snprintf(tag, sizeof tag, "%dx backdrop: strength %2d vs KWin", scale, s);
 				ok &= compare(tag, render(img, scale == 1 ? scene1 : scene2), model(scale == 1 ? under1 : under2, scale, s, 1), 1);
 			}
-		install(serverKawase::Active, 15, 150, 0, out);
+		install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
 		Scene apple = scene2;
 		apple.appleMatrix = true;
 		ok &= compare("2x Apple matrix dropped, Saturation 150", render(img, apple), model(under2, 2, 15, 1.5), 1);
@@ -268,9 +270,9 @@ int main()
 		ok &= compare("2x moving bar, QuartzCore's damage vs full", render(img, barPartial), render(img, barFull), 1);
 		// At strength 1 KWin's expandSize is 10 points: the grown damage must still cover the
 		// blur's reach.
-		install(serverKawase::Active, 1, 150, 0, out);
+		install(MAK4_KAWASE_ACTIVE, 1, 150, 0, out);
 		ok &= compare("2x moving bar at strength 1, damage vs full", render(img, barPartial), render(img, barFull), 1);
-		install(serverKawase::Active, 15, 150, 0, out);
+		install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);
@@ -363,9 +365,9 @@ int main()
 		}
 		// KWin's noise adds rand() % 5 levels (0-4) per pixel inside the backdrop, nothing outside.
 		{
-			install(serverKawase::Active, 15, 150, 0, out);
+			install(MAK4_KAWASE_ACTIVE, 15, 150, 0, out);
 			auto quiet = render(img, scene2);
-			install(serverKawase::Active, 15, 150, 5, out);
+			install(MAK4_KAWASE_ACTIVE, 15, 150, 5, out);
 			auto noisy = render(img, scene2);
 			double sum = 0;
 			int lo = 255, hi = -255, outside = 0;
@@ -388,10 +390,10 @@ int main()
 			printf("%-4s %-46s range %d..%d mean %.2f, outside %d\n", fine ? "ok" : "FAIL", "noise 5 minus noise 0", lo, hi, mean, outside);
 			ok &= fine;
 		}
-		serverKawase::report(out);
-		serverKawase::remove(serverOutputs::patch, out);
+		mak4_kawase_report(out);
+		if (const char *error = mak4_kawase_remove(serverOutputs::patch, out))
+			throw std::runtime_error(error);
 		ok &= compare("removed backdrop vs stock", render(img, scene2), stock, 0);
-		fputs(out.str().c_str(), stdout);
 		return ok ? 0 : 1;
 	}
 }

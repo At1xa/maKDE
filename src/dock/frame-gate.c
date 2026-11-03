@@ -20,6 +20,7 @@
  * Admitted: Dock arm64e 485B9145-9FF0-3738-B6FD-DC9D9EB50E6C, StartAnimation
  * instructions 0x100030608..0x100030660.
  */
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -36,6 +37,7 @@
 #include <time.h>
 
 #include "frame-gate.h"
+#include "../inject/calls.h"
 #include "import-page.h"
 #include "lifecycle.h"
 
@@ -121,7 +123,7 @@ order(uint32_t window, int place, uint32_t relative)
 
 /* Keep native validation, minimized-list removal and client completion. */
 static void
-restorewindow(const RestoreRequest *request, mig_reply_error_t *reply)
+restorewindowcall(const RestoreRequest *request, mig_reply_error_t *reply)
 {
 	restorenative(request, reply);
 	if (request->header.msgh_size != sizeof(*request) ||
@@ -132,6 +134,14 @@ restorewindow(const RestoreRequest *request, mig_reply_error_t *reply)
 	    request->relative);
 	/* Native endMinMax releases the window after its ordering frame. */
 	releasewindow(*connection, request->window);
+}
+
+static void
+restorewindow(const RestoreRequest *request, mig_reply_error_t *reply)
+{
+	dispatch_group_enter(mak4_calls());
+	restorewindowcall(request, reply);
+	dispatch_group_leave(mak4_calls());
 }
 
 static int
@@ -154,7 +164,7 @@ animation(void)
 }
 
 static int
-lockgate(pthread_mutex_t *mutex)
+lockgatecall(pthread_mutex_t *mutex)
 {
 	int result;
 
@@ -168,6 +178,17 @@ lockgate(pthread_mutex_t *mutex)
 	}
 	quiescent = 0;
 	return 0;
+}
+
+static int
+lockgate(pthread_mutex_t *mutex)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = lockgatecall(mutex);
+	dispatch_group_leave(mak4_calls());
+	return result;
 }
 
 static int
@@ -194,7 +215,7 @@ admitted(const struct mach_header_64 *header)
  * joins it (StopAnimation); the parked thread is released so it can exit.
  */
 static int
-gate(pthread_cond_t *c)
+gatecall(pthread_cond_t *c)
 {
 	if (c != cond)
 		return original(c);
@@ -209,9 +230,20 @@ gate(pthread_cond_t *c)
 	return original(c);
 }
 
+static int
+gate(pthread_cond_t *c)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = gatecall(c);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
 /* -[DOCKWindowTile initWithWindow:psn:tid:parentTile:] */
 static id
-refusetile(id self, SEL selector, unsigned int window, Psn psn,
+refusetilecall(id self, SEL selector, unsigned int window, Psn psn,
     unsigned int tid, id parent)
 {
 	(void)selector, (void)psn, (void)tid, (void)parent;
@@ -220,6 +252,18 @@ refusetile(id self, SEL selector, unsigned int window, Psn psn,
 	refused++;
 	((void (*)(id, SEL))objc_msgSend)(self, sel_registerName("release"));
 	return nil;
+}
+
+static id
+refusetile(id self, SEL selector, unsigned int window, Psn psn,
+    unsigned int tid, id parent)
+{
+	id result;
+
+	dispatch_group_enter(mak4_calls());
+	result = refusetilecall(self, selector, window, psn, tid, parent);
+	dispatch_group_leave(mak4_calls());
+	return result;
 }
 
 static void **

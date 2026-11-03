@@ -200,6 +200,23 @@ void uninstall() {
   if (installed && method_getImplementation(updateMethod) == (IMP)update) method_setImplementation(updateMethod, realUpdate);
   installed = false;
 }
+// Retired, the image unloads itself. Tracking areas do not retain their owner, so
+// the tracker class stays registered; at the unload its methods leave the image
+// for libobjc's -[NSObject self], which ignores the event.
+int readyToUnload() {
+  if (enabled || (updateMethod && method_getImplementation(updateMethod) == (IMP)update)) return 0;
+  if (tracker) {
+    IMP ignore = method_getImplementation(class_getInstanceMethod(objc_getClass("NSObject"), sel_registerName("self")));
+    if (!ignore) return 0;
+    class_replaceMethod(tracker, sel_registerName("mouseEntered:"), ignore, "v@:@");
+    class_replaceMethod(tracker, sel_registerName("mouseExited:"), ignore, "v@:@");
+  }
+  return 1;
+}
+void unloadImage() {
+  if (updateMethod && method_getImplementation(updateMethod) == (IMP)update) return;
+  runtime::unload(nullptr, readyToUnload);
+}
 } // namespace
 
 // args: set ASSETDIR | restore | verify
@@ -220,7 +237,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   } else if (args[0] == "restore") {
     enabled = false;
     redrawAll();
-    uninstall(); clearImages();
+    uninstall(); clearImages(); unloadImage();
     out << "PASS: window buttons are macOS's again.\n";
   } else if (args[0] == "verify") {
     need(enabled && installed && method_getImplementation(updateMethod) == (IMP)update, "Window buttons are macOS's");
@@ -229,20 +246,24 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     throw std::runtime_error("Unknown command: " + args[0]);
 }
 void runtime::release() {
-  enabled = false; redrawAll(); uninstall(); clearImages();
+  enabled = false; redrawAll(); uninstall(); clearImages(); unloadImage();
 }
 
 // Native workers and LLDB callers share the same entry point. AppKit mutations
-// always happen on the main queue; replies belong to the calling thread.
+// always happen on the main queue. Each call gets its own reply slot, which stays
+// valid while its caller copies it; thread-local storage would pin the image.
 extern "C" __attribute__((visibility("default"))) const char *mak4_buttons_call(const char *command,
                                                                                  const char *arg) {
-  thread_local std::string reply;
+  static std::string replies[16];
+  static std::atomic<unsigned> next{0};
+  std::string &reply = replies[next++ % 16];
   struct Call { const char *command, *arg; std::string *reply; } call{command, arg, &reply};
   auto perform = [](void *context) {
     auto &c = *static_cast<Call *>(context);
     void *pool = msg(cls("NSAutoreleasePool"), "new");
     try {
       std::ostringstream out;
+      if (runtime::unloading == 2) throw std::runtime_error("runtime unloading");
       if (!strcmp(c.command, "release")) { runtime::release(); out << "PASS: released window buttons.\n"; }
       else {
         std::vector<std::string> args{c.command};

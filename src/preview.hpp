@@ -9,6 +9,7 @@
 #include <crt_externs.h>
 #include <dlfcn.h>
 #include <dirent.h>
+#include <mutex>
 #include <fcntl.h>
 #include <pthread.h>
 #include <spawn.h>
@@ -39,7 +40,7 @@ struct Random {
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
-// Borrowed UTIs remain valid until eviction or thread exit.
+// UTIs by extension, at most limit of them; utiFor retains what it hands out.
 struct UtiCache {
   struct Entry { CFStringRef uti; uint64_t used; };
   std::map<std::string, Entry> entries;
@@ -72,9 +73,22 @@ struct UtiCache {
     return uti;
   }
 };
-inline CFStringRef utiFor(const std::string &ext) {
-  static thread_local UtiCache cache;
-  return cache.get(ext);
+// A retained UTI, released with the holder. The cache is shared and locked, so
+// another thread may evict an entry; thread-local storage would keep the Finder
+// runtime from unloading.
+struct Uti {
+  CFStringRef ref = nullptr;
+  Uti(CFStringRef value) : ref(value) {}
+  Uti(const Uti &) = delete;
+  Uti &operator=(const Uti &) = delete;
+  ~Uti() { if (ref) CFRelease(ref); }
+};
+inline Uti utiFor(const std::string &ext) {
+  static UtiCache cache;
+  static std::mutex lock;
+  std::lock_guard<std::mutex> guard(lock);
+  CFStringRef uti = cache.get(ext);
+  return Uti(uti ? (CFStringRef)CFRetain(uti) : nullptr);
 }
 // The file types the preview shows: every thumbnailer KDE enables by default (all of
 // them except text). Here: images (incl. raw, HEIF, AVIF, WebP, SVG, EXR, PSD), videos,
@@ -82,7 +96,8 @@ inline CFStringRef utiFor(const std::string &ext) {
 // source code are not.
 inline bool previewable(const fs::path &file) {
   auto ext = file.extension().string();
-  auto uti = utiFor(ext);
+  Uti held = utiFor(ext);
+  CFStringRef uti = held.ref;
   if (!uti)
     return false;
   bool ok = false;
@@ -108,8 +123,8 @@ inline bool previewable(const fs::path &file) {
 }
 inline bool isVideo(const fs::path &file) {
   auto ext = file.extension().string();
-  auto uti = utiFor(ext);
-  bool movie = uti && UTTypeConformsTo(uti, CFSTR("public.movie"));
+  Uti uti = utiFor(ext);
+  bool movie = uti.ref && UTTypeConformsTo(uti.ref, CFSTR("public.movie"));
   for (auto &c : ext)
     c = char(tolower(c));
   return movie || ext == ".mkv" || ext == ".webm" || ext == ".avi" || ext == ".flv" ||
@@ -186,24 +201,23 @@ inline Bytes capture(const std::vector<std::string> &args) {
   } else close(out[0]);
   return data;
 }
-inline const char *ffmpegTool(const char *name) {
+// The tool's path, or empty when neither prefix has it.
+inline std::string ffmpegTool(const char *name) {
   for (auto dir : {"/opt/homebrew/bin/", "/usr/local/bin/"}) {
-    static thread_local std::string path;
-    path = std::string(dir) + name;
+    std::string path = std::string(dir) + name;
     if (access(path.c_str(), X_OK) == 0)
-      return path.c_str();
+      return path;
   }
-  return nullptr;
+  return {};
 }
 // Videos Quick Look can't open (e.g. Matroska, WebM): one frame with ffmpeg, like KDE's
 // ffmpegthumbs (a frame 20% in, skipping to a representative one with "thumbnail").
 inline CGImageRef ffmpegFrame(const fs::path &file, int maxPixels) {
-  auto ffmpeg = ffmpegTool("ffmpeg");
-  if (!ffmpeg)
+  std::string ff = ffmpegTool("ffmpeg");
+  if (ff.empty())
     return nullptr;
-  std::string ff = ffmpeg;
   double at = 0;
-  if (auto probe = ffmpegTool("ffprobe")) {
+  if (auto probe = ffmpegTool("ffprobe"); !probe.empty()) {
     auto d = capture({probe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
                       file.string()});
     if (!d.empty())
@@ -232,8 +246,8 @@ inline CGImageRef ffmpegFrame(const fs::path &file, int maxPixels) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 inline bool conformsTo(const fs::path &file, CFStringRef type) {
-  auto uti = utiFor(file.extension().string());
-  return uti && UTTypeConformsTo(uti, type);
+  Uti uti = utiFor(file.extension().string());
+  return uti.ref && UTTypeConformsTo(uti.ref, type);
 }
 #pragma clang diagnostic pop
 inline CGImageRef decodeImage(const unsigned char *data, size_t length, int maxPixels) {
@@ -323,7 +337,7 @@ inline CGImageRef avfoundationCover(const fs::path &file, int maxPixels) {
 // An attached picture via ffmpeg (Ogg, Opus, WMA, ...).
 inline CGImageRef ffmpegCover(const fs::path &file, int maxPixels) {
   auto ffmpeg = ffmpegTool("ffmpeg");
-  if (!ffmpeg)
+  if (ffmpeg.empty())
     return nullptr;
   auto png = capture({ffmpeg, "-v", "error", "-i", file.string(), "-map", "0:v:0", "-frames:v", "1",
                       "-f", "image2pipe", "-vcodec", "png", "-"});

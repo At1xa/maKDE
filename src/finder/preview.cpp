@@ -24,7 +24,6 @@
 #include <mutex>
 #include <memory>
 #include <sys/mount.h>
-#include <thread>
 #include <unordered_map>
 
 namespace {
@@ -62,6 +61,9 @@ bool workersRunning = false;
 std::atomic<unsigned> workerCount{0}, busyWorkers{0};
 std::atomic<bool> enabled{false}, reloadPending{false};
 std::atomic<unsigned long> rendered{0};
+// Every piece of work that runs this image's code off the caller: workers, folder
+// callbacks and deferred reloads. Unloading waits for all of it (unload.h).
+dispatch_group_t work = dispatch_group_create();
 Method initMethod = nullptr;
 IMP realInit = nullptr;
 Class iconClass = nil;
@@ -195,10 +197,13 @@ void reloadViews(void * = nullptr) {
     msg<void>(c, "reloadIconsInView");
   msg<void>((id)pool, "drain");
 }
+void reloadLater(void *) { reloadViews(); dispatch_group_leave(work); }
 void scheduleReload() { // coalesces bursts of finished renders
-  if (!reloadPending.exchange(true))
+  if (!reloadPending.exchange(true)) {
+    dispatch_group_enter(work);
     dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 150 * NSEC_PER_MSEC),
-                     dispatch_get_main_queue(), nullptr, reloadViews);
+                     dispatch_get_main_queue(), nullptr, reloadLater);
+  }
 }
 
 // The folder's own icon at size x size pixels.
@@ -287,9 +292,7 @@ void render(const Job &job) {
     scheduleReload();
 }
 
-void worker() {
-  // Below Finder's own work: rendering never competes with the UI for CPU.
-  pthread_set_qos_class_self_np(QOS_CLASS_UTILITY, 0);
+void worker(void *) {
   for (;;) {
     Job job;
     {
@@ -315,17 +318,13 @@ void worker() {
 }
 
 // One worker per queued job, up to maxWorkers: small batches stay serial. Called
-// with lock held. A failed spawn leaves the job queued for the next request.
+// with lock held. Workers run at utility QoS, below Finder's own work, in the
+// work group, so an unload waits until each has returned.
 void addWorkers() {
   size_t want = std::min<size_t>(maxWorkers, busyWorkers + jobs.size());
   while (workerCount < want) {
     ++workerCount;
-    try {
-      std::thread(worker).detach();
-    } catch (...) {
-      --workerCount;
-      return;
-    }
+    dispatch_group_async_f(work, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), nullptr, worker);
   }
 }
 
@@ -363,7 +362,7 @@ uint64_t requestKey(SEL cmd, id descriptor) {
 // Finder asks for the same images over and over while drawing. Each answer is kept
 // per request size, so a repeat costs a map lookup (IconServices' own folder icon
 // takes ~19 us per request; a bag resamples in-between sizes at ~50 us).
-id previewImage(id self, SEL cmd, id descriptor) {
+id previewImageCall(id self, SEL cmd, id descriptor) {
   id path = objc_getAssociatedObject(self, &pathKey);
   uint64_t rkey = requestKey(cmd, descriptor);
   id bag = nil;
@@ -463,7 +462,7 @@ id makeIcon(const std::string &path, id base) {
 }
 
 // [ISIconFactory initWithURL:] hook. Returns +1 like init.
-id iconForURL(id self, SEL cmd, id u) {
+id iconForURLCall(id self, SEL cmd, id u) {
   id icon = ((id(*)(id, SEL, id))realInit)(self, cmd, u);
   static Class generic = objc_getClass("ISGenericFolderIcon");
   if (!icon || !u || !generic || !msg<bool>(icon, "isKindOfClass:", generic) ||
@@ -567,35 +566,57 @@ std::string stats() {
   return s.str();
 }
 
+// Finder's icon threads run the hooks; each call is in the work group, so an
+// unload also waits for calls already under way.
+id previewImage(id self, SEL cmd, id descriptor) {
+  dispatch_group_enter(work);
+  id image = previewImageCall(self, cmd, descriptor);
+  dispatch_group_leave(work);
+  return image;
+}
+id iconForURL(id self, SEL cmd, id u) {
+  dispatch_group_enter(work);
+  id icon = iconForURLCall(self, cmd, u);
+  dispatch_group_leave(work);
+  return icon;
+}
+
 bool install() {
   initMethod = class_getInstanceMethod(objc_getClass("ISIconFactory"), sel_registerName("initWithURL:"));
   Class bag = objc_getClass("ISImageBagIcon");
   if (!initMethod || !bag || !objc_getClass("IFImage"))
     return false;
   // One class per loaded build: a rebuilt runtime loads beside the old one.
-  char name[64];
-  snprintf(name, sizeof name, "MAK4FolderPreviewIcon_%lx", (unsigned long)(uintptr_t)&install);
-  iconClass = objc_allocateClassPair(bag, name, 0);
-  if (!iconClass)
-    return false;
-  for (auto sel : {"imageForDescriptor:", "imageForImageDescriptor:"})
-    class_addMethod(iconClass, sel_registerName(sel), (IMP)previewImage, "@@:@");
-  objc_registerClassPair(iconClass);
-  realInit = method_setImplementation(initMethod, (IMP)iconForURL);
+  if (!iconClass) {
+    char name[64];
+    snprintf(name, sizeof name, "MAK4FolderPreviewIcon_%lx", (unsigned long)(uintptr_t)&install);
+    iconClass = objc_allocateClassPair(bag, name, 0);
+    if (!iconClass)
+      return false;
+    for (auto sel : {"imageForDescriptor:", "imageForImageDescriptor:"})
+      class_addMethod(iconClass, sel_registerName(sel), (IMP)previewImage, "@@:@");
+    objc_registerClassPair(iconClass);
+  }
+  // Released and enabled again before the unload: hooked once more.
+  if (method_getImplementation(initMethod) != (IMP)iconForURL)
+    realInit = method_setImplementation(initMethod, (IMP)iconForURL);
   return true;
 }
 // After the globals above (a constructor would run before their initializers, and
 // Finder's icon threads may call the hook while this image loads).
-const bool installed = install();
+bool installed = install();
 
 } // namespace
 
 // args: COMMAND (set, restore, verify).
 void runtime::handle(const std::vector<std::string> &args, std::ostringstream &out) {
   need(args.size() == 1, "usage: set|restore|verify");
-  need(installed && realInit && method_getImplementation(initMethod) == (IMP)iconForURL,
-       "Folder preview hook is not installed in this Finder");
   auto &command = args[0];
+  if (command == "set" && initMethod && method_getImplementation(initMethod) != (IMP)iconForURL)
+    installed = install();
+  if (command != "restore")
+    need(installed && realInit && method_getImplementation(initMethod) == (IMP)iconForURL,
+         "Folder preview hook is not installed in this Finder");
   if (command == "set") {
     if (!enabled.load()) {
       need(folderWatch.start(CFSTR("/"), changed), "Cannot watch folder changes");
@@ -605,11 +626,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     }
     out << "PASS: Finder draws folder previews (" << stats() << ").\n";
   } else if (command == "restore") {
-    enabled = false;
-    folderWatch.stop();
-    stopWorkers();
-    dropAll();
-    reloadViews();
+    runtime::release();
     out << "PASS: Finder folder previews off; folders show their own icons.\n";
   } else if (command == "verify") {
     need(enabled, "Folder previews are off in this Finder");
@@ -617,12 +634,30 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   } else
     throw std::runtime_error("Unknown command: " + command);
 }
+// Released, the image unloads itself once its work has returned. Finder may still
+// hold icons of this build's class, so at the unload its methods go back to the
+// image bag's own.
+static int readyToUnload() {
+  if (enabled || (initMethod && method_getImplementation(initMethod) == (IMP)iconForURL)) return 0;
+  if (iconClass) {
+    Class bag = class_getSuperclass(iconClass);
+    for (auto name : {"imageForDescriptor:", "imageForImageDescriptor:"}) {
+      SEL selector = sel_registerName(name);
+      Method own = class_getInstanceMethod(bag, selector);
+      if (!own) return 0;
+      class_replaceMethod(iconClass, selector, method_getImplementation(own), method_getTypeEncoding(own));
+    }
+  }
+  return 1;
+}
 void runtime::release() {
   enabled = false;
-  folderWatch.stop();
+  folderWatch.stop(work);
   stopWorkers();
   if (initMethod && realInit && method_getImplementation(initMethod) == (IMP)iconForURL)
     method_setImplementation(initMethod, realInit);
   dropAll();
   reloadViews();
+  if (initMethod && method_getImplementation(initMethod) == (IMP)iconForURL) return;
+  runtime::unload(work, readyToUnload);
 }

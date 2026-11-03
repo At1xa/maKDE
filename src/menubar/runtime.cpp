@@ -10,7 +10,10 @@
 #include <pthread.h>
 #include "server-skylight.hpp"
 #include "server-outputs.hpp"
-#include "server-kawase.hpp"
+#include "kawase.h"
+#include "window-drag.h"
+#include "server-channel.h"
+#include "../inject/calls.h"
 #include "server-tracking.hpp"
 extern "C" void *objc_autoreleasePoolPush(void);
 extern "C" void objc_autoreleasePoolPop(void *);
@@ -174,24 +177,24 @@ std::map<Class,Class> rootClasses,backdropClasses;
 void scheduleReattach(){
  if(!assets||refreshQueued)return;
  refreshQueued=true;
- dispatch_async(dispatch_get_main_queue(),^{refreshQueued=false;reattach();});
+ dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{refreshQueued=false;reattach();});
 }
 void named(id self,SEL selector,id value){
  ((void(*)(id,SEL,id))originalName)(self,selector,value);
  if(watching&&value&&(msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarOnScreenRootLayer")) || msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarBackdropLayer"))))
-  dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
+  dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});
 }
 void sublayers(id self,SEL selector,id value){
  auto original=class_getSuperclass(object_getClass(self));
  while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)sublayers)original=class_getSuperclass(original);
  ((void(*)(id,SEL,id))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,value);
- if(watching)dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
+ if(watching)dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});
 }
 void resized(id self,SEL selector,CGRect bounds){
  auto original=class_getSuperclass(object_getClass(self));
  while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)resized)original=class_getSuperclass(original);
  ((void(*)(id,SEL,CGRect))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,bounds);
- if(!pthread_main_np()){dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});return;}
+ if(!pthread_main_np()){dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});return;}
  if(updating||!assets)return;
  for(auto &bar:bars)if(bar.root==self){
   if(bounds.size.width==bar.size.width&&bounds.size.height==bar.size.height)return;
@@ -214,7 +217,7 @@ void backdropContents(id self,SEL selector,id value){
  auto original=class_getSuperclass(object_getClass(self));
  while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)backdropContents)original=class_getSuperclass(original);
  ((void(*)(id,SEL,id))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,value);
- if(!pthread_main_np()){dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});return;}
+ if(!pthread_main_np()){dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});return;}
  if(!assets||!value||CFGetTypeID((CFTypeRef)value)!=IOSurfaceGetTypeID())return;
  for(auto &bar:bars)if(bar.backdrop==self){
   if(IOSurfaceGetWidth((IOSurfaceRef)value)!=bar.size.width*bar.scale)scheduleReattach();
@@ -263,7 +266,7 @@ void unwatchLayers(Bar &b){
 }
 void displayChanged(CGDirectDisplayID,CGDisplayChangeSummaryFlags flags,void*){
  if(flags&kCGDisplayBeginConfigurationFlag)return;
- dispatch_async(dispatch_get_main_queue(),^{scheduleReattach();});
+ dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});
 }
 void startWatching(){
  if(watching)return;
@@ -280,8 +283,33 @@ void stopWatching(){
  if(method_getImplementation(nameMethod)==(IMP)named)method_setImplementation(nameMethod,originalName);
  CGDisplayRemoveReconfigurationCallback(displayChanged,nullptr);
 }
+// A kawase.c call: its report into out, its refusal thrown.
+template<class Call> void kawase(std::ostream &out,Call call){
+ char *text=nullptr;size_t size=0;FILE *f=open_memstream(&text,&size);
+ need(f,"Cannot buffer the blur report");
+ const char *error=call(f);fclose(f);
+ if(text){out<<text;free(text);}
+ if(error)throw std::runtime_error(error);
+}
+int retired(){
+ if(assets||watching||refreshQueued||mak4_kawase_hooked()||mak4_window_drag_installed())return 0;
+ if(nameMethod&&method_getImplementation(nameMethod)!=originalName)return 0;
+ for(auto &pair:rootClasses)mak4_server_class_restore(pair.second);
+ for(auto &pair:backdropClasses)mak4_server_class_restore(pair.second);
+ rootClasses.clear();backdropClasses.clear();
+ mak4_kawase_destroy();return 1;
+}
 int execute(const std::string &command,const char *path,std::ostream &out){
+ need(!mak4_server_channel_closed(),"WindowServer runtime is retiring");
  std::string cmd=command=="toggle"?(assets?"restore":"set"):command;
+ if(cmd=="retire"){
+  if(assets){begin();restore();commit();}
+  if(serverOutputs::gated())serverOutputs::restore(out);
+  mak4_window_drag_remove(serverOutputs::patch);
+  kawase(out,[](FILE *f){return mak4_kawase_remove(serverOutputs::patch,f);});
+  need(mak4_server_channel_retire(retired),"Cannot schedule WindowServer runtime retirement");
+  out<<"PASS: WindowServer runtime retiring after outstanding calls.\n";return 0;
+ }
  if(cmd=="dump"){for(auto r:roots())dumpLayer(out,r,0);return 0;}
  // WindowServer's native menu-bar outputs (server-outputs.hpp); independent of
  // the layer styling, which has no outputs to attach to while they are retired.
@@ -293,23 +321,28 @@ int execute(const std::string &command,const char *path,std::ostream &out){
   std::istringstream words(cmd.substr(15));int r,g,b,bar;
   need(bool(words>>r>>g>>b>>bar)&&r>=0&&r<256&&g>=0&&g<256&&b>=0&&b<256&&bar>=0&&bar<=256,
    "outputs-retire takes the panel background as R G B, 0-255, and its top strip, 0-256 pt");
-  const float background[3]={r/255.0f,g/255.0f,b/255.0f};serverOutputs::retire(background,bar,out);return 0;
+  const char *error=mak4_window_drag_install(skylight::slide(),bar,serverOutputs::patch);
+  if(error)throw std::runtime_error(error);
+  const float background[3]={r/255.0f,g/255.0f,b/255.0f};
+  try{serverOutputs::retire(background,bar,out);}catch(...){mak4_window_drag_remove(serverOutputs::patch);throw;}
+  return 0;
  }
- if(cmd=="outputs-restore"){serverOutputs::restore(out);return 0;}
- if(cmd=="outputs-status"){serverOutputs::report(out);return 0;}
+ if(cmd=="outputs-restore"){serverOutputs::restore(out);mak4_window_drag_remove(serverOutputs::patch);return 0;}
+ if(cmd=="outputs-status"){serverOutputs::report(out);out<<"Window drag exclusion "<<(mak4_window_drag_installed()?"installed":"native")<<", "<<mak4_window_drag_calls()<<" rectangle(s).\n";return 0;}
  if(cmd=="outputs-trace"){serverOutputs::trace(out);return 0;}
  if(cmd=="track-status"){serverTracking::report(out);return 0;}
- // KWin's blur for every blurred backdrop (server-kawase.mm); independent of the layer styling.
+ // KWin's blur for every blurred backdrop (kawase.c); independent of the layer styling.
  // "kawase-on|kawase-passive [STRENGTH SATURATION NOISE]": KWin's Effect-blur settings, its defaults without.
  if(cmd.rfind("kawase-on",0)==0||cmd.rfind("kawase-passive",0)==0){
-  std::istringstream words(cmd);std::string verb;serverKawase::Settings settings;words>>verb;
+  std::istringstream words(cmd);std::string verb;Mak4KawaseSettings settings{15,150,5};words>>verb;
   if(verb!="kawase-on"&&verb!="kawase-passive")throw std::runtime_error("Unknown command: "+cmd);
   int strength,saturation,noise;if(words>>strength>>saturation>>noise)settings={strength,saturation,noise};
-  serverKawase::install(serverOutputs::patch,verb=="kawase-on"?serverKawase::Active:serverKawase::Passive,settings,out);return 0;
+  int mode=verb=="kawase-on"?MAK4_KAWASE_ACTIVE:MAK4_KAWASE_PASSIVE;
+  kawase(out,[&](FILE *f){return mak4_kawase_install(serverOutputs::patch,mode,&settings,f);});return 0;
  }
- if(cmd=="kawase-off"){serverKawase::remove(serverOutputs::patch,out);return 0;}
- if(cmd=="kawase-status"){serverKawase::report(out);return 0;}
- if(cmd=="kawase-trace"){serverKawase::trace(out);return 0;}
+ if(cmd=="kawase-off"){kawase(out,[](FILE *f){return mak4_kawase_remove(serverOutputs::patch,f);});return 0;}
+ if(cmd=="kawase-status"){kawase(out,[](FILE *f){mak4_kawase_report(f);return (const char *)nullptr;});return 0;}
+ if(cmd=="kawase-trace"){kawase(out,[](FILE *f){mak4_kawase_trace(f);return (const char *)nullptr;});return 0;}
  // Styling and title suppression act on Apple's bar, which the panel's retirement removed.
  need(!serverOutputs::gated()||(cmd!="set"&&cmd!="set-over"&&cmd!="refresh"&&cmd!="titles-hide"&&cmd!="titles-show"),
   "Native menu-bar outputs are retired by the panel; menu-bar styling is unavailable");
@@ -353,32 +386,6 @@ extern "C" int menubar_run(const char *command,const char *path,const char *repo
  // Written whole, then renamed: mak4-windowserver may be polling for the report.
  auto part=std::string(report)+".part";std::ofstream(part)<<out.str();rename(part.c_str(),report);return rc;
 }
-// Control channel established by native loading. WindowServer's sandbox
-// won't register a Mach port, but it reads its own GPUBundles folder: root (mak4-windowserver) writes
-// <dylib stem>.request there ("ID\nCOMMAND\nREPORT\n"); this runtime writes REPORT.ack on
-// pickup and then REPORT, running layer mutations on the main thread.
 namespace {
-std::string requestPath,assetDir,lastId;
-bool readRequest(std::string &id,std::string &command,std::string &report){
- std::ifstream in(requestPath);return std::getline(in,id)&&std::getline(in,command)&&std::getline(in,report);
-}
-void serve(){
- std::string id,command,report;
- if(!readRequest(id,command,report)||id==lastId)return;
- lastId=id;std::ofstream(report+".ack");
- dispatch_async(dispatch_get_main_queue(),^{menubar_run(command.c_str(),assetDir.c_str(),report.c_str());});
-}
-void listen(){
- Dl_info info;if(!dladdr((void*)&listen,&info)||!info.dli_fname)return;
- fs::path self(info.dli_fname);
- requestPath=(self.parent_path()/(self.stem().string()+".request")).string();assetDir=(self.parent_path()/"oxygen").string();
- std::string command,report;readRequest(lastId,command,report); // a request left from an earlier WindowServer is stale
- int fd=open(self.parent_path().c_str(),O_EVTONLY);if(fd<0)return; // the loader reports a missing channel
- auto queue=dispatch_queue_create("org.mak4.menubar",nullptr);
- auto source=dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE,fd,DISPATCH_VNODE_WRITE,queue);
- dispatch_source_set_event_handler(source,^{serve();});
- dispatch_resume(source); // lives as long as WindowServer
-}
-// A static initializer, not __attribute__((constructor)): those run before the strings above are constructed.
-const bool listening=(listen(),true);
+const bool listening=(mak4_server_channel_listen(menubar_run),true);
 }

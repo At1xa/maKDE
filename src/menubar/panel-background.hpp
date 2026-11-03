@@ -112,7 +112,7 @@ inline bool ownsBackground(NSDictionary *config){
 // the Gaussian sigma of KWin's blur at each strength, measured on an impulse with KWin's
 // shaders (make kawase-sigma; radius 2/4/8/16 pt -> sigma 3.6/7.5/15.5/31.4 px at 2x).
 constexpr double blurSigma[16]={0,2.01,2.61,6.97,8.23,14.79,18.09,21.51,24.64,27.85,43.65,52.38,61.63,71.02,80.08,89.54};
-// WindowServer's Kawase hook (server-kawase.mm), when on, renders every blurred backdrop,
+// WindowServer's Kawase hook (kawase.c), when on, renders every blurred backdrop,
 // this one included, with KWin's own passes, saturation and noise instead. The
 // backdrop is captured at device resolution, as KWin's render target, which blur.cpp copies to
 // logical size itself. KWin reads only the blur shape's bounding rect, with clamp-to-edge

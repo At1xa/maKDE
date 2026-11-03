@@ -1,0 +1,190 @@
+/*
+ * A retired runtime leaves its owner: loaded, applied and restored, the image
+ * is unmapped, and the owner's windows and icons keep working.
+ * usage: runtime-unload DYLIB ENTRY|port RESTORE [ARGUMENT]
+ *   ENTRY  an exported call (command, argument); port: the runtime's control
+ *          port (port.hpp), org.mak4.<file stem>; idle: that port, sending
+ *          only RESTORE to a runtime that was never applied
+ */
+#import <AppKit/AppKit.h>
+#include <dlfcn.h>
+#include <libgen.h>
+#include <mach-o/dyld.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(x) do { if (!(x)) { \
+    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
+    exit(1); \
+} } while (0)
+
+typedef const char *(*Call)(const char *, const char *);
+typedef id (*Init)(id __attribute__((ns_consumed)), SEL, id)
+    __attribute__((ns_returns_retained));
+
+static int
+mapped(const char *path)
+{
+	uint32_t i;
+
+	for (i = 0; i < _dyld_image_count(); i++)
+		if (!strcmp(_dyld_get_image_name(i), path))
+			return 1;
+	return 0;
+}
+
+static void
+drain(double seconds)
+{
+	NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+
+	while (until.timeIntervalSinceNow > 0)
+		[NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode
+		    beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
+}
+
+/* The classes the runtime left registered, by name prefix. */
+static Class
+leftover(const char *prefix)
+{
+	unsigned count, i;
+	Class *classes = objc_copyClassList(&count), found = Nil;
+
+	for (i = 0; i < count; i++)
+		if (!strncmp(class_getName(classes[i]), prefix, strlen(prefix)))
+			found = classes[i];
+	free(classes);
+	return found;
+}
+
+/*
+ * A command through the runtime's port: "command\0argument". The port is
+ * served on this main run loop, so the request runs on a second thread.
+ */
+static int
+request(const char *path, const char *command, const char *argument)
+{
+	char stem[PATH_MAX], name[PATH_MAX + 16], body[PATH_MAX + 64];
+	__block int passed = 0;
+	__block BOOL done = NO;
+	size_t length;
+	char *dot;
+
+	snprintf(stem, sizeof(stem), "%s", basename((char *)path));
+	if ((dot = strrchr(stem, '.')))
+		*dot = 0;
+	snprintf(name, sizeof(name), "org.mak4.%s", stem);
+	length = strlen(command) + 1;
+	memcpy(body, command, length);
+	if (argument && *argument) {
+		memcpy(body + length, argument, strlen(argument) + 1);
+		length += strlen(argument) + 1;
+	}
+	NSString *service = @(name);
+	NSData *data = [NSData dataWithBytes:body length:length];
+	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		CFMessagePortRef port = CFMessagePortCreateRemote(NULL,
+		    (__bridge CFStringRef)service);
+		CFDataRef reply = NULL;
+
+		if (port && CFMessagePortSendRequest(port, 0,
+		    (__bridge CFDataRef)data, 5, 5, kCFRunLoopDefaultMode,
+		    &reply) == kCFMessagePortSuccess && reply &&
+		    CFDataGetLength(reply) > 0)
+			passed = CFDataGetBytePtr(reply)[0] == 0;
+		if (reply)
+			CFRelease(reply);
+		if (port)
+			CFRelease(port);
+		done = YES;
+	});
+	while (!done)
+		drain(.01);
+	return passed;
+}
+
+int
+main(int argc, char **argv)
+{
+	@autoreleasepool {
+		char path[PATH_MAX];
+		const char *argument = argc == 5 ? argv[4] : "";
+		void *image;
+		NSWindow *window;
+		NSButton *close;
+		NSURL *folder;
+		Class tracker, factory;
+		id owner, icon;
+
+		CHECK((argc == 4 || argc == 5) && realpath(argv[1], path));
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+		window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
+		    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+		    NSWindowStyleMaskMiniaturizable
+		    backing:NSBackingStoreBuffered defer:NO];
+		window.releasedWhenClosed = NO;
+		[window orderFrontRegardless];
+		drain(.1);
+		close = [window standardWindowButton:NSWindowCloseButton];
+
+		image = dlopen(path, RTLD_NOW);
+		CHECK(image && mapped(path));
+		if (!strcmp(argv[2], "idle")) {
+			CHECK(request(path, argv[3], ""));
+		} else if (!strcmp(argv[2], "port")) {
+			CHECK(request(path, "set", argument));
+			drain(.1);
+			/* Enabled again within the grace second, the image stays. */
+			CHECK(request(path, argv[3], ""));
+			CHECK(request(path, "set", argument));
+			drain(1.5);
+			CHECK(mapped(path) && request(path, "verify", argument));
+			CHECK(request(path, argv[3], ""));
+		} else {
+			Call call = (Call)dlsym(image, argv[2]);
+
+			CHECK(call);
+			CHECK(!strncmp(call("set", argument), "PASS", 4));
+			[close display];
+			drain(.1);
+			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
+			CHECK(!strncmp(call("set", argument), "PASS", 4));
+			drain(1.5);
+			CHECK(mapped(path) && !strncmp(call("verify", ""), "PASS", 4));
+			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
+		}
+		dlclose(image);
+		/* The unload waits a grace second (unload.h). */
+		drain(1.5);
+		CHECK(!mapped(path));
+
+		/* AppKit's own drawing again, and a stale tracking event is ignored. */
+		[close setNeedsDisplay:YES];
+		[close display];
+		tracker = leftover("MAK4ButtonTracker_");
+		if (tracker) {
+			owner = [[tracker alloc] init];
+			((void (*)(id, SEL, id))objc_msgSend)(owner,
+			    sel_registerName("mouseEntered:"), nil);
+			((void (*)(id, SEL, id))objc_msgSend)(owner,
+			    sel_registerName("mouseExited:"), nil);
+		}
+		/* IconServices answers without the folder hook. */
+		factory = objc_getClass("ISIconFactory");
+		folder = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+		if (factory) {
+			icon = ((Init)objc_msgSend)([factory alloc],
+			    sel_registerName("initWithURL:"), folder);
+			CHECK(icon);
+		}
+		drain(.1);
+		[window close];
+		printf("PASS: %s unloads after %s and its owner keeps working\n",
+		    basename(path), argv[3]);
+	}
+	return 0;
+}

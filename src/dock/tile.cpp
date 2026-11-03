@@ -10,8 +10,14 @@
 // saved original. Only Trash adds the empty/full state hook.
 #include "image.hpp"
 #include "port.hpp"
+#include "../inject/calls.h"
 
 namespace {
+// The Dock runs the hooks inside the image's call group (calls.h).
+struct Call {
+  Call() { dispatch_group_enter(mak4_calls()); }
+  ~Call() { dispatch_group_leave(mak4_calls()); }
+};
 
 // --- shared tile helpers ---------------------------------------------------
 
@@ -86,10 +92,12 @@ void apply(id tile) {
   targetTile = tile;
 }
 void removed(id self, SEL cmd) {
+  Call call;
   ((void(*)(id, SEL))originalRemove)(self, cmd);
   if (!ours && expected && isFinder(self)) try { apply(self); reapplied++; } catch (...) {}
 }
 void imageSet(id self, SEL cmd, id image) {
+  Call call;
   ((void(*)(id, SEL, id))originalImage)(self, cmd, image);
   if (!ours && expected && isFinder(self)) try {
     if (self != targetTile || !equal(currentImage(self), expected)) { apply(self); reapplied++; }
@@ -174,6 +182,7 @@ void apply() {
   msg<void>(cls("CATransaction"), "flush");
 }
 void change(id self, SEL cmd, bool value) {
+  Call call;
   ((void(*)(id, SEL, bool))originalChange)(self, cmd, value);
   if (self == target) try { apply(); } catch (const std::exception &e) { error = e.what(); }
 }
@@ -250,9 +259,12 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   else if (args[0] == "trash") trash::execute(args[1], args[2].c_str(), out);
   else throw std::runtime_error("Unknown tile kind: " + args[0]);
 }
+// Released with nothing hooked, the image unloads itself (unload.h).
+static int readyToUnload() { return !finder::removeMethod && !finder::imageMethod && !trash::changeMethod; }
 void runtime::release() {
   std::ostringstream ignored;
   if (finder::expected) finder::execute("restore", "", ignored);
   else finder::unhook();
   if (trash::target) trash::restore();
+  if (readyToUnload()) runtime::unload(mak4_calls(), readyToUnload);
 }

@@ -51,25 +51,29 @@ build/native-menu-frames-test: tests/native-menu-frames.mm src/menubar/native-me
 test-native-menu-frames: build/native-menu-frames-test
 	./build/native-menu-frames-test
 
-build/dock-tile.dylib: src/dock/tile.cpp src/dock/image.hpp src/dock/port.hpp src/iconcache.hpp
+build/dock-tile.dylib: src/dock/tile.cpp src/dock/image.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/calls.o $(CACHE_LIBS) -o $@
 
 build/import-page.o: src/dock/import-page.c src/dock/import-page.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/import-page.h
+build/calls.o: src/inject/calls.c src/inject/calls.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/import-page.h src/dock/lifecycle.h
+build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/import-page.h src/inject/calls.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/iconcache.hpp build/import-page.o build/frame-gate.o build/dock-lifecycle.o
+build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o build/dock-lifecycle.o $(CACHE_LIBS) -o $@
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/dock-background.dylib: src/dock/background.cpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/dock-lifecycle.o build/calls.o
+	@mkdir -p build
+	$(CXX) $(DYLIB) $< build/import-page.o build/frame-gate.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -127,7 +131,7 @@ test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retireme
 test-dock-minimize-live: build/dock-retirement-client
 	luajit tests/dock-minimize.lua
 
-build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/iconcache.hpp
+build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
@@ -181,7 +185,7 @@ test-dock-label-contract: build/dock-client-probe build/dock-label-redirect.dyli
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" ""
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" "7 • Küçük 🐧"
 
-build/finder-preview.dylib: src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/iconcache.hpp
+build/finder-preview.dylib: src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
@@ -192,14 +196,29 @@ test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
 test: test-folder-watch
 
-build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/iconcache.hpp
+build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
 	./build/folder-workers-test
 test: test-folder-workers
 
-build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconcache.hpp
+build/runtime-unload-test: tests/runtime-unload.m
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+
+.PHONY: test-runtime-unload
+test-runtime-unload: build/runtime-unload-test build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
+	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore assets/oxygen-buttons
+	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call release assets/oxygen-buttons
+	./build/runtime-unload-test build/finder-preview.dylib port restore
+	./build/runtime-unload-test build/finder-preview.dylib port release
+	./build/runtime-unload-test build/dock-services.dylib idle release
+	./build/runtime-unload-test build/dock-tile.dylib idle release
+	./build/runtime-unload-test build/dock-background.dylib idle release
+test: test-runtime-unload
+
+build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconcache.hpp src/inject/unload.h
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
@@ -216,7 +235,7 @@ probe-buttons-restore: build/buttons-restore-probe
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(PREFIX)/libexec/mak4/build/window-buttons.dylib" "$(PREFIX)/libexec/mak4/assets/oxygen-buttons" > build/probe/buttons-restore.txt
 
-SERVER_BLUR := build/server-kawase.o build/filter-chain.o
+SERVER_OBJECTS := build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
 
 build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
 	@mkdir -p build
@@ -230,17 +249,17 @@ test-filter-chain: build/filter-chain-test
 	./build/filter-chain-test
 test: test-filter-chain
 
-build/server-kawase.o: src/menubar/server-kawase.mm src/menubar/server-kawase.hpp src/menubar/server-skylight.hpp src/menubar/filter-chain.h
+build/kawase.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) -std=c++17 -g -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+	clang -arch $(ARCH) -std=c99 -g -O2 -Wall -Wextra -c $< -o $@
 
 build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) src/menubar/server-kawase.hpp src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CXX) $(DYLIB) $< build/raster-cache.o build/companion-policy.o $(SERVER_OBJECTS) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
@@ -297,7 +316,7 @@ test-module-icons: build/module-icons-test assets/oxygen-tray/colors
 test: test-module-icons
 
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o src/panel/clock-line.h
-build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
+build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/clock-line.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
@@ -1017,8 +1036,8 @@ test: test-status-record
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/native-status-items.hpp src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.hpp src/menubar/panel-background.hpp src/menubar/panel-appearance.hpp src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
-build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/panel/fade-sources.h src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp build/import-page.o $(PANEL_TRAY)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore build/import-page.o $(PANEL_TRAY) $(TRAY_APPLET_LIBS) -o $@
+build/remote-surface-test: tests/remote-surface.mm tests/check.hpp src/panel/remote-view.hpp src/panel/fade-sources.h src/menubar/remote-surface.hpp src/dock/menubar-fade.hpp src/dock/import-page.hpp src/inject/calls.h build/import-page.o build/calls.o $(PANEL_TRAY)
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -framework QuartzCore build/import-page.o build/calls.o $(PANEL_TRAY) $(TRAY_APPLET_LIBS) -o $@
 .PHONY: test-remote-surface
 test-remote-surface: build/remote-surface-test
 	./build/remote-surface-test
@@ -1411,11 +1430,11 @@ probe-kawase-metal:
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -std=c++20 -fobjc-arc -Iscripts scripts/kawase-metal-probe.mm -framework Metal -framework Foundation -framework QuartzCore -o build/probe/kawase-metal/probe
 	build/probe/kawase-metal/probe
 
-# The WindowServer Kawase hook (server-kawase.mm) in an own-process CARenderer, against KWin.
+# The WindowServer Kawase hook (kawase.c) in an own-process CARenderer, against KWin.
 .PHONY: probe-kawase-hook
-probe-kawase-hook: $(SERVER_BLUR)
+probe-kawase-hook: $(SERVER_OBJECTS)
 	@mkdir -p build/probe/kawase-hook
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iscripts scripts/kawase-hook-probe.mm $(SERVER_BLUR) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -Iscripts scripts/kawase-hook-probe.mm $(SERVER_OBJECTS) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
 	build/probe/kawase-hook/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
@@ -1506,23 +1525,23 @@ build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/contr
 
 
 
-build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/status-pixels.h src/menubar/status-view.h build/status-pixels.o build/status-view.o build/status-canvas.o
+build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/status-pixels.h src/menubar/status-view.h build/status-pixels.o build/status-view.o build/status-canvas.o
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/status-pixels.o build/status-view.o build/status-canvas.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp src/panel/DigitalClock.hpp src/menubar/clock.hpp
 
 
-build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
+build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -o $@
 
 
 
 
-build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/raster-cache.o $(SERVER_BLUR) src/dock/frame.hpp src/iconcache.hpp build/companion-policy.o
+build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/raster-cache.o $(SERVER_OBJECTS) src/dock/frame.hpp src/iconcache.hpp build/companion-policy.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/raster-cache.o build/companion-policy.o $(SERVER_BLUR) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/raster-cache.o build/companion-policy.o $(SERVER_OBJECTS) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
@@ -1834,3 +1853,26 @@ build/status-canvas-test: tests/status-canvas.c src/menubar/status-canvas.c src/
 test-status-canvas: build/status-canvas-test
 	./build/status-canvas-test
 test: test-status-canvas
+
+build/window-drag.o: src/menubar/window-drag.c src/menubar/window-drag.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+.PHONY: probe-window-drag
+probe-window-drag: build/window-drag.o
+	@mkdir -p build/probe/window-drag
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra scripts/window-drag-probe.c build/window-drag.o -framework CoreFoundation -framework CoreGraphics -o build/probe/window-drag/probe
+	build/probe/window-drag/probe
+
+build/server-channel.o: src/menubar/server-channel.c src/menubar/server-channel.h src/inject/calls.h src/inject/unload.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/server-unload-test: tests/server-unload.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -o $@
+
+.PHONY: test-server-unload
+test-server-unload: build/server-unload-test build/menubar.dylib
+	./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
+test: test-server-unload

@@ -12,6 +12,7 @@ dispatch/
 Security/
 Foundation/
 libproc.h
+libkern/OSCacheControl.h
 objc/
 ptrauth.h
 QuartzCore/

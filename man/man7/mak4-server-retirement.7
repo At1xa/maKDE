@@ -1,0 +1,74 @@
+.Dd $Mdocdate$
+.Dt MAK4-SERVER-RETIREMENT 7
+.Os mak4
+.Sh NAME
+.Nm mak4-server-retirement
+.Nd lifetime of rebuilt WindowServer runtimes
+.Sh DESCRIPTION
+A replacement WindowServer runtime retires the previous image before loading
+its replacement.
+Retirement restores menu output production and drag geometry,
+removes blur hooks and stops the previous image's request channel.
+.Pp
+The channel in
+.Pa src/menubar/server-channel.c
+owns its directory descriptor,
+dispatch source and queue.
+Source cancellation closes the descriptor and drops
+the source's reference to the image's call group.
+Each queued request enters
+the same group until the request handler returns.
+Deferred styling work enters
+the group as well.
+.Pp
+The shared unload sequence waits a grace second and drains the call group.
+GPU timing and cache-eviction callbacks enter that group.
+The final main-queue
+check refuses retirement while styling, blur hooks or drag hooks remain.
+Registered layer subclasses receive their superclass implementations before
+unload, so retained class records contain no implementation in the retired
+image.
+A chained external name-setter hook prevents unload.
+.Pp
+After the group drains, \f(CRmak4_kawase_destroy\fR releases cached textures, shader
+pipelines, timestamp buffers, noise textures and render-thread records.
+The
+runtime deletes its pthread key.
+The continuation pages remain mapped because
+the tail continuations can still be executing native instructions; those pages
+contain no pointers into the retired image.
+.Pp
+The unload sequence queues only system functions after its final callback,
+then drops the load references.
+The image contains no Objective-C metadata or
+thread-local variables.
+.Pp
+Images predating the retirement command keep their restore-only path.
+The
+loader cannot add unloading support to an image already mapped by an older
+build.
+Per-app menu and tray runtimes still contain Objective-C metadata and
+require migration before unloading.
+.Sh VALIDATION
+.Bl -tag -width Ds
+.It Sy make test-server-unload AUTO_INSTALL=0
+Loads the actual WindowServer runtime in the test process, retires the
+runtime, drains the channel and checks dyld's image list.
+Repeats the cycle
+three times with the same path.
+.It Sy make probe-kawase-hook AUTO_INSTALL=0
+Checks the renderer against the KWin model and exact restored native output.
+.El
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/server-channel.c
+Request ownership, cancellation and unload scheduling.
+.It Pa src/menubar/kawase.c
+Renderer resources and final release.
+.It Pa src/windowserver.c
+Retires the previous runtime during replacement.
+.El
+.Sh SEE ALSO
+.Xr mak4-blur 7 ,
+.Xr mak4-runtime-failures 7 ,
+.Xr mak4-reclaim 8

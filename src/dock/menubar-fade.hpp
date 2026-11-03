@@ -27,6 +27,7 @@
 #include <string>
 #include <sstream>
 #include "import-page.hpp"
+#include "../inject/calls.h"
 
 namespace { namespace menubarFade {
 using SetOverride = void (*)(void *transaction, uint64_t space, float alpha);
@@ -80,7 +81,10 @@ inline void collect(CFStringRef hostName=CFSTR("org.mak4.panel.host")) {
     if(result==kCFMessagePortSuccess && response)registerWindows(response);
     if(response)CFRelease(response);
 }
+// The Dock reaches both wrappers through its import slots; each call is in the
+// image's call group (calls.h), so an unload waits for it.
 inline void wrappedSet(void *transaction, uint64_t space, float alpha) {
+    dispatch_group_enter(mak4_calls());
     originalSet(transaction, space, alpha);
     ++fades;
     // Space 0 is every Space; otherwise only that Space's windows (a window on every Space has 0).
@@ -89,12 +93,15 @@ inline void wrappedSet(void *transaction, uint64_t space, float alpha) {
             setSystemAlpha(transaction, window.id, alpha);
             ++applied; lastAlpha = alpha; if (alpha < minAlpha) minAlpha = alpha;
         }
+    dispatch_group_leave(mak4_calls());
 }
 inline void wrappedClear(void *transaction) {
+    dispatch_group_enter(mak4_calls());
     originalClear(transaction);
     ++clears;
     for (auto &window : windows) setSystemAlpha(transaction, window.id, 1);
     if (!windows.empty()) lastAlpha = 1;
+    dispatch_group_leave(mak4_calls());
 }
 
 // The main executable's __auth_got slot that currently points at `target`.

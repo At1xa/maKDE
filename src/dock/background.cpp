@@ -90,7 +90,10 @@ void attachFloor(id floor){
  state.floor=msg(floor,"retain");state.layer=msg(msg(cls("CALayer"),"layer"),"retain");
  msg<void>(state.layer,"setName:",str("oxygen-panel-background"));msg<void>(floor,"insertSublayer:atIndex:",state.layer,0u);
 }
+// The Dock's layout runs this hook inside the image's call group (calls.h).
 void layout(id self,SEL cmd){
+ dispatch_group_enter(mak4_calls());
+ struct Leave{~Leave(){dispatch_group_leave(mak4_calls());}}leave;
  ((void(*)(id,SEL))originalLayout)(self,cmd);
  if(!assets)return;
  try{if(!state.floor && text(msg(self,"name"))=="floor")attachFloor(self);if(self==state.floor)update();}catch(const std::exception&e){fail(e);}
@@ -159,4 +162,6 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  else if(cmd=="verify"&&!state.layer)out<<"PASS: Oxygen Dock background armed; the hidden Dock applies it when first shown.\n";
  else if(cmd!="restore")out<<"PASS: Oxygen "<<sideOf(state.orientation)<<" frame "<<state.frame.size.width<<"x"<<state.frame.size.height<<"pt @"<<state.scale<<"x; original material, rim and shadow hidden; geometry hook active.\n";
 }
-void runtime::release(){dock_frames_restore();menubarFade::restore();if(assets)restore();}
+// Released with nothing hooked, the image unloads itself (unload.h).
+static int readyToUnload(){return !assets && !layoutMethod && !menubarFade::active() && !dock_frames_retired();}
+void runtime::release(){dock_frames_restore();menubarFade::restore();if(assets)restore();if(readyToUnload())runtime::unload(mak4_calls(),readyToUnload);}

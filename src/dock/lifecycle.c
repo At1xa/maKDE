@@ -1,5 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -11,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../inject/calls.h"
 #include "import-page.h"
 #include "lifecycle.h"
 
@@ -148,7 +150,7 @@ refuse(id self)
 }
 
 static id
-refuseprocess(id self, SEL selector, Psn psn, id url, id bookmark,
+refuseprocesscall(id self, SEL selector, Psn psn, id url, id bookmark,
     id name, unsigned char processname)
 {
 	(void)selector, (void)psn, (void)url, (void)bookmark;
@@ -157,29 +159,74 @@ refuseprocess(id self, SEL selector, Psn psn, id url, id bookmark,
 }
 
 static id
-refuseclone(id self, SEL selector, id tile, Psn psn)
+refuseprocess(id self, SEL selector, Psn psn, id url, id bookmark,
+    id name, unsigned char processname)
+{
+	id result;
+
+	dispatch_group_enter(mak4_calls());
+	result = refuseprocesscall(self, selector, psn, url, bookmark, name, processname);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
+static id
+refuseclonecall(id self, SEL selector, id tile, Psn psn)
 {
 	(void)selector, (void)tile, (void)psn;
 	return refuse(self);
 }
 
 static id
-refusefile(id self, SEL selector, Psn psn, id url, id bookmark)
+refuseclone(id self, SEL selector, id tile, Psn psn)
+{
+	id result;
+
+	dispatch_group_enter(mak4_calls());
+	result = refuseclonecall(self, selector, tile, psn);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
+static id
+refusefilecall(id self, SEL selector, Psn psn, id url, id bookmark)
 {
 	(void)selector, (void)psn, (void)url, (void)bookmark;
 	return refuse(self);
 }
 
 static id
-refusecopy(id self, SEL selector)
+refusefile(id self, SEL selector, Psn psn, id url, id bookmark)
+{
+	id result;
+
+	dispatch_group_enter(mak4_calls());
+	result = refusefilecall(self, selector, psn, url, bookmark);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
+static id
+refusecopycall(id self, SEL selector)
 {
 	(void)selector;
 	send(self, "release");
 	return nil;
 }
 
+static id
+refusecopy(id self, SEL selector)
+{
+	id result;
+
+	dispatch_group_enter(mak4_calls());
+	result = refusecopycall(self, selector);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
 static int
-maskregion(uint32_t cid, uint32_t mask, void *region)
+maskregioncall(uint32_t cid, uint32_t mask, void *region)
 {
 	if (active && cid == connection()) {
 		regions++;
@@ -189,7 +236,18 @@ maskregion(uint32_t cid, uint32_t mask, void *region)
 }
 
 static int
-publishrect(uint32_t cid, CGRect rect, int reason, int orientation)
+maskregion(uint32_t cid, uint32_t mask, void *region)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = maskregioncall(cid, mask, region);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
+static int
+publishrectcall(uint32_t cid, CGRect rect, int reason, int orientation)
 {
 	if (active && cid == connection()) {
 		rectangles++;
@@ -203,16 +261,38 @@ publishrect(uint32_t cid, CGRect rect, int reason, int orientation)
 }
 
 static int
-broadcast(uint32_t code, const void *data, uint32_t size)
+publishrect(uint32_t cid, CGRect rect, int reason, int orientation)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = publishrectcall(cid, rect, reason, orientation);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
+static int
+broadcastcall(uint32_t code, const void *data, uint32_t size)
 {
 	if (active && code == 0x4b1)
 		return 0;
 	return originalbroadcast(code, data, size);
 }
 
+static int
+broadcast(uint32_t code, const void *data, uint32_t size)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = broadcastcall(code, data, size);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
 /* The Dock orders its strip in again when it finds the window ordered out. */
 static int
-orderwindow(uint32_t cid, uint32_t wid, int place, uint32_t relative)
+orderwindowcall(uint32_t cid, uint32_t wid, int place, uint32_t relative)
 {
 	if (active && place && cid == connection() &&
 	    wid == windowid(get(0x1003ec258)))
@@ -220,13 +300,35 @@ orderwindow(uint32_t cid, uint32_t wid, int place, uint32_t relative)
 	return originalorder(cid, wid, place, relative);
 }
 
+static int
+orderwindow(uint32_t cid, uint32_t wid, int place, uint32_t relative)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = orderwindowcall(cid, wid, place, relative);
+	dispatch_group_leave(mak4_calls());
+	return result;
+}
+
 /* Showing the Dock (0x100071c40) orders the strip in through a transaction. */
 static int
-ordergroup(CFTypeRef transaction, uint32_t wid, int place, uint32_t relative)
+ordergroupcall(CFTypeRef transaction, uint32_t wid, int place, uint32_t relative)
 {
 	if (active && place && wid == windowid(get(0x1003ec258)))
 		return 0;
 	return originalgroup(transaction, wid, place, relative);
+}
+
+static int
+ordergroup(CFTypeRef transaction, uint32_t wid, int place, uint32_t relative)
+{
+	int result;
+
+	dispatch_group_enter(mak4_calls());
+	result = ordergroupcall(transaction, wid, place, relative);
+	dispatch_group_leave(mak4_calls());
+	return result;
 }
 
 static void **
