@@ -1451,7 +1451,8 @@ panel_off(struct vec *menus, struct vec *status_items)
 	fflush(stdout);
 	pid = fork_checked();
 	if (pid == 0) {
-		_exit(panel_status("restore", "/dev/null",
+		_exit(panel_status("restore",
+		                   pathf("%s/status.log", panel_state),
 		                   (int)status_items->n, status_items->v)
 		          ? 1
 			  : 0);
@@ -1509,9 +1510,9 @@ panel_off(struct vec *menus, struct vec *status_items)
 	if (!result)
 		unlink(pathf("%s/status.pids", panel_state));
 	if (result) {
-		fputs("ERROR: panel processes stopped, but native runtime "
-		      "restoration failed.\n",
-		      stderr);
+		fprintf(stderr, "ERROR: panel processes stopped, but native "
+		        "runtime restoration failed (see %s/status.log).\n",
+		        panel_state);
 		return 1;
 	}
 	fputs(

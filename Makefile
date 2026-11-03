@@ -1202,6 +1202,14 @@ build/status-views.o: src/menubar/status-views.m src/menubar/status-views.h src/
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
+build/status-views-test: tests/status-views.m build/status-views.o $(STATUS_MODELS)
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions $< build/status-views.o $(STATUS_MODELS) -framework AppKit -o $@
+
+.PHONY: test-status-views
+test-status-views: build/status-views-test
+	./build/status-views-test
+test: test-status-views
+
 build/tray-art.o: src/panel/tray-art.c src/panel/tray-art.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@

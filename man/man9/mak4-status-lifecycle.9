@@ -67,6 +67,15 @@ raises.
 AppKit's automatic termination stays disabled while a window is
 detached, since an owner left without windows is ended and not restarted.
 .Pp
+The same handler runs when a hosted item goes back into its status window.
+The window resizes while the item's subviews are still detached.
+While the status runtime is active,
+.Pa status-views.m
+draws focus on any windowless view into a scratch pixel, so the handler
+cannot raise.
+The runtime's restoration returns every other item and removes every hook
+even when one item raises, then reports the failure.
+.Pp
 .Fn mak4_status_lifecycle_active
 restores the clock with a fresh status window
 holding the same view.

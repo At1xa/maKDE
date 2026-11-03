@@ -94,6 +94,17 @@ background rectangle.
 Each downsample level keeps at least one texel, so a
 region thinner than the levels require is still blurred.
 .Pp
+The last pass draws only inside the clip that QuartzCore composes.
+Every level
+still covers the whole region, as in KWin.
+.Pp
+Applet popups take the panel's body over the same blur.
+A popup's outermost material is a backdrop, one solid
+fill and a chameleon layer.
+The status runtime gives that fill the theme
+background at 70% and hides the chameleon layer.
+Nested materials keep their own tint.
+.Pp
 Intermediate textures are reused per command queue at sizes rounded up to 64
 texels.
 Each level fills a corner of its texture, and every tap is clamped to

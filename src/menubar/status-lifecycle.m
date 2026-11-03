@@ -379,6 +379,13 @@ uninstall(id self, SEL selector)
 		notify();
 	}
 	((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
+	/* Removal is final: unhooking must not give the item a window. */
+	[inert removeObject:self];
+	if ([detached objectForKey:self]) {
+		[detached removeObjectForKey:self];
+		[NSProcessInfo.processInfo
+		    enableAutomaticTermination:@"mak4 status window"];
+	}
 }
 
 static void
@@ -693,13 +700,14 @@ mak4_status_lifecycle_inert(NSStatusItem *item)
  * The terminated window cannot serve again (woken, the status bar neither
  * places nor recognises it): the item gets a fresh status window holding the
  * same view, and waking the item registers it, as when the status bar
- * creates one.
+ * creates one. Until that window is registered the item stays detached, so a
+ * failure can be retried.
  */
 int
 mak4_status_lifecycle_active(NSStatusItem *item)
 {
 	NSDictionary *saved = item ? [detached objectForKey:item] : nil;
-	NSWindow *window = saved[@"window"], *fresh;
+	NSWindow *window = saved[@"window"], *fresh = nil;
 	NSView *view = saved[@"view"];
 	NSRect frame = view.frame;
 	SEL content = sel_registerName("setStatusBarView:");
@@ -707,30 +715,52 @@ mak4_status_lifecycle_active(NSStatusItem *item)
 	[inert removeObject:item];
 	if (!saved)
 		return 1;
-	[detached removeObjectForKey:item];
-	[NSProcessInfo.processInfo
-	    enableAutomaticTermination:@"mak4 status window"];
 	@try {
 		fresh = ((id(*)(id, SEL, id))objc_msgSend)(
 		    [NSClassFromString(@"NSStatusBarWindow") alloc],
 		    sel_registerName("initForStatusItem:"), item);
-		if (!fresh)
-			return 0;
-		fresh.title = window.title;
-		object_setIvarWithStrongDefault(item, windowfield, fresh);
-		((void (*)(id, SEL, id))objc_msgSend)(fresh, content, view);
-		if (item.length == NSVariableStatusItemLength)
-			view.frame = frame;
-		((void (*)(id, SEL))objc_msgSend)(item,
-		    sel_registerName("_adjustLength"));
-		((void (*)(id, SEL))objc_msgSend)(item,
-		    sel_registerName("_wakeStatusItem"));
+		if (fresh) {
+			fresh.title = window.title;
+			object_setIvarWithStrongDefault(item, windowfield,
+			    fresh);
+			((void (*)(id, SEL, id))objc_msgSend)(fresh, content,
+			    view);
+			if (item.length == NSVariableStatusItemLength)
+				view.frame = frame;
+			((void (*)(id, SEL))objc_msgSend)(item,
+			    sel_registerName("_adjustLength"));
+			((void (*)(id, SEL))objc_msgSend)(item,
+			    sel_registerName("_wakeStatusItem"));
+		}
 	} @catch (NSException *exception) {
 		fprintf(stderr, "Status inert window: %s\n",
 		    exception.reason.UTF8String);
-		return 0;
 	}
-	return object_getIvar(item, cgsfield) != nil;
+	if (fresh && object_getIvar(item, cgsfield)) {
+		[detached removeObjectForKey:item];
+		[NSProcessInfo.processInfo
+		    enableAutomaticTermination:@"mak4 status window"];
+		return 1;
+	}
+	[inert addObject:item];
+	if (!fresh)
+		return 0;
+	@try {
+		((void (*)(id, SEL, BOOL))objc_msgSend)(
+		    object_getIvar(item, cgsfield), @selector(setInstalled:),
+		    NO);
+		((void (*)(id, SEL))objc_msgSend)(item,
+		    sel_registerName("_removeAllReplicants"));
+		((void (*)(id, SEL, id))objc_msgSend)(fresh, content, nil);
+		fresh.releasedWhenClosed = NO;
+		[fresh close];
+	} @catch (NSException *exception) {
+		fprintf(stderr, "Status inert window: %s\n",
+		    exception.reason.UTF8String);
+	}
+	object_setIvarWithStrongDefault(item, windowfield, nil);
+	object_setIvarWithStrongDefault(item, cgsfield, nil);
+	return 0;
 }
 
 NSDictionary *
@@ -931,13 +961,15 @@ restoreitems(NSArray *restore)
 int
 mak4_status_lifecycle_unhook(void)
 {
-	int i;
+	int i, restored = 1;
 
 	if (!restoreitems(items.allObjects))
 		return 0;
-	mak4_status_model_unhook();
 	for (NSStatusItem *item in detached.keyEnumerator.allObjects)
-		mak4_status_lifecycle_active(item);
+		restored &= mak4_status_lifecycle_active(item);
+	if (!restored)
+		return 0;
+	mak4_status_model_unhook();
 	active = 0;
 	changed = NULL;
 	[items removeAllObjects];

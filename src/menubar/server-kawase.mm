@@ -61,6 +61,9 @@ constexpr Routine stopEncoders{0x18876c168,{0xd503237f,0xd10283ff,0xa9046ffc,0xa
 constexpr Routine floatKey{0x18879e594,{0xd503237f,0x6dbd23e9,0xa9014ff4,0xa9027bfd}};
 constexpr Routine createSurface{0x1887814d8,{0xd503237f,0xd102c3ff,0x6d0423e9,0xa9056ffc}};
 constexpr Routine releaseSurface{0x188771aec,{0xd503237f,0xd101c3ff,0xa9035ff8,0xa90457f6}};
+// CA::Shape::get_bounds(Bounds&) (0x188756670): a shape's bounding {x, y, w, h}, a tagged pointer
+// holding one rect inline.
+constexpr Routine shapeBounds{0x188756670,{0x37000100,0xb9400408,0x7100311f,0x54000180}};
 // MetalContext's vtable address point: create_surface is called directly only on one.
 constexpr uint64_t metalContextVtable=0x1ed67cc20;
 // CA::OGL::emit_filter(Renderer&, Filter const&, Layer const&, float, Surface*, float, bool,
@@ -97,9 +100,9 @@ inline std::vector<Caller> callers;
 struct Last {int strength=0,width=0,height=0,logicalWidth=0,logicalHeight=0;double ratio=0;unsigned long format=0,blurFormat=0;bool matrixed=false;int noise=0;};
 inline Last last;
 using Flush=void (*)(void *);using FloatKey=double (*)(void *,unsigned,double);
-using CreateSurface=void *(*)(void *,int,const int *,uint32_t);using ReleaseSurface=void (*)(void *,void *);
+using CreateSurface=void *(*)(void *,int,const int *,uint32_t);using ReleaseSurface=void (*)(void *,void *);using ShapeBounds=void (*)(uint64_t,int *);
 inline Flush flush=nullptr,stop=nullptr;inline FloatKey floatValue=nullptr;
-inline CreateSurface newSurface=nullptr;inline ReleaseSurface releaseSurfaceTo=nullptr;
+inline CreateSurface newSurface=nullptr;inline ReleaseSurface releaseSurfaceTo=nullptr;inline ShapeBounds boundsOf=nullptr;
 
 inline intptr_t slide(){
  static intptr_t value=[]()->intptr_t{
@@ -340,8 +343,10 @@ inline void pass(id<MTLCommandBuffer> buffer,id<MTLRenderPipelineState> state,id
 inline uint64_t field(const void *base,size_t offset){uint64_t v;memcpy(&v,static_cast<const char *>(base)+offset,sizeof v);return v;}
 // Why the last blur() call on this thread left a backdrop to QuartzCore.
 inline thread_local const char *refused=nullptr;
+// The device rect the last blur() on this thread drew its last pass over: x, y, width, height.
+inline thread_local int composed[4];
 // The last marked blur_surface calls, oldest first, for kawase-trace.
-struct Call {const char *result;int texture[2],bounds[4],dest[4],destTexture[2];double ratio,device;float radius[2];uint32_t flags=0;int out[3]{};const char *leading="none";float offset[2]{},s0=0,s1=0;};
+struct Call {const char *result;int texture[2],bounds[4],dest[4],destTexture[2];double ratio,device;float radius[2];uint32_t flags=0;int out[3]{},clip[4]{};const char *leading="none";float offset[2]{},s0=0,s1=0;};
 inline std::mutex callsLock;
 inline std::vector<Call> calls;
 inline void record(const Call &c){
@@ -409,7 +414,20 @@ inline void *blur(void *context,void *surface,int value,int noiseStrength,double
  pass(buffer,p->copy,source,copyRect,MTLSizeMake(source.width,source.height,1),levels[0],corner(0),0,&colour,samples,slot);
  for(int i=0;i<iterations;i++)pass(buffer,p->down,levels[i],uv(i,r),size(i),levels[i+1],corner(i+1),offset);
  for(int i=iterations;i>1;i--)pass(buffer,p->up,levels[i],uv(i,r),size(i),levels[i-1],corner(i-1),offset);
- pass(buffer,p->last,levels[1],uv(1,r),size(1),target,MTLRegionMake2D(0,0,w,h),offset,&colour,samples,MTLCounterDontSample,slot+1,noiseFor(source.device,noiseStrength));
+ // The original composes the result only inside the gstate's clip (Context+0x108, Shape at
+ // +8), so the last pass, at device size, draws only there; at least one texel keeps its
+ // timestamp. As KWin, every level still covers the whole region.
+ int c[4]={x0,y0,w,h};
+ if(uint64_t gstate=field(context,0x108))if(uint64_t shape=field(reinterpret_cast<void *>(gstate),8)){
+  int s[4];boundsOf(shape,s);
+  int cx0=std::max(x0,s[0]),cy0=std::max(y0,s[1]),cx1=std::min(x1,s[0]+s[2]),cy1=std::min(y1,s[1]+s[3]);
+  c[0]=cx0;c[1]=cy0;c[2]=std::max(1,cx1-cx0);c[3]=std::max(1,cy1-cy0);
+  if(cx1<=cx0||cy1<=cy0){c[0]=x0;c[1]=y0;}
+ }
+ memcpy(composed,c,sizeof composed);
+ uv(1,r);
+ const float part[4]={r[0]+r[2]*(c[0]-x0)/w,r[1]+r[3]*(c[1]-y0)/h,r[2]*c[2]/w,r[3]*c[3]/h};
+ pass(buffer,p->last,levels[1],part,size(1),target,MTLRegionMake2D(c[0]-x0,c[1]-y0,c[2],c[3]),offset,&colour,samples,MTLCounterDontSample,slot+1,noiseFor(source.device,noiseStrength));
  if(samples)[buffer addCompletedHandler:^(id<MTLCommandBuffer>){
   NSData *data=[samples resolveCounterRange:NSMakeRange(slot,2)];
   auto ts=static_cast<const MTLCounterResultTimestamp *>(data.bytes);
@@ -531,7 +549,7 @@ extern "C" __attribute__((used,visibility("hidden"))) void mak4_kawase_blur(uint
  uint32_t format;memcpy(&format,static_cast<char *>(mark.surface)+0x44,4);
  uint32_t flags=(uint32_t(params[0x30]&4)<<15^0x20000)|extra|(format&0x30);
  void *out=refused?nullptr:blur(context,mark.surface,settingStrength,settingNoise,ratio,saturationMatrix(matrix),flags);
- call.leading=leading;
+ call.leading=leading;if(out)memcpy(call.clip,composed,sizeof composed);
  call.flags=flags;memcpy(call.offset,params+8,8);memcpy(&call.s0,&regs[10],4);memcpy(&call.s1,&regs[12],4);
  if(out)if(id<MTLTexture> t=(__bridge id<MTLTexture>)(void *)field(out,0x60)){call.out[0]=int(t.width);call.out[1]=int(t.height);call.out[2]=int(t.pixelFormat);}
  if(!out){
@@ -799,7 +817,7 @@ void trace(std::ostream &out){
  out<<calls.size()<<" marked backdrop(s), oldest first:\n";
  for(auto &c:calls)out<<"  "<<(c.result?c.result:"failed")<<": texture "<<c.texture[0]<<"x"<<c.texture[1]<<" bounds "<<c.bounds[0]<<","<<c.bounds[1]<<" "<<c.bounds[2]<<"x"<<c.bounds[3]
   <<", dest "<<c.dest[0]<<","<<c.dest[1]<<" "<<c.dest[2]<<"x"<<c.dest[3]<<" texture "<<c.destTexture[0]<<"x"<<c.destTexture[1]
-  <<", radius "<<c.radius[0]<<","<<c.radius[1]<<", "<<c.ratio<<" px/pt, device "<<c.device<<", flags 0x"<<std::hex<<c.flags<<std::dec<<", out "<<c.out[0]<<"x"<<c.out[1]<<" format "<<c.out[2]<<", leading colour "<<c.leading<<", offset "<<c.offset[0]<<","<<c.offset[1]<<", s0 "<<c.s0<<" s1 "<<c.s1<<"\n";
+  <<", radius "<<c.radius[0]<<","<<c.radius[1]<<", "<<c.ratio<<" px/pt, device "<<c.device<<", flags 0x"<<std::hex<<c.flags<<std::dec<<", out "<<c.out[0]<<"x"<<c.out[1]<<" format "<<c.out[2]<<", drawn "<<c.clip[0]<<","<<c.clip[1]<<" "<<c.clip[2]<<"x"<<c.clip[3]<<", leading colour "<<c.leading<<", offset "<<c.offset[0]<<","<<c.offset[1]<<", s0 "<<c.s0<<" s1 "<<c.s1<<"\n";
 }
 // Admits the image and both functions (original or hooked by this image), then hooks them.
 void install(Patch patch,Mode m,Settings settings,std::ostream &out){
@@ -809,7 +827,7 @@ void install(Patch patch,Mode m,Settings settings,std::ostream &out){
  for(auto &s:sites)if(!hooked(s))admit(s.routine);
  if(*at(captureScale)!=captureScaleWord&&!captured())throw std::runtime_error("QuartzCore's backdrop capture scale does not match its recovered instruction");
  flush=(Flush)admit(arrayFlush);stop=(Flush)admit(stopEncoders);floatValue=(FloatKey)admit(floatKey);
- newSurface=(CreateSurface)admit(createSurface);releaseSurfaceTo=(ReleaseSurface)admit(releaseSurface);
+ newSurface=(CreateSurface)admit(createSurface);releaseSurfaceTo=(ReleaseSurface)admit(releaseSurface);boundsOf=(ShapeBounds)admit(shapeBounds);
  if(mode==Off){renders=surfaces=marked=blurred=fallbacks=gpuBlurs=levelSets=grown=0;gpuNanos=0;last={};dropped=0;std::lock_guard<std::mutex> held(callersLock);callers.clear();std::lock_guard<std::mutex> kept(recentLock);recent.clear();std::lock_guard<std::mutex> traced(callsLock);calls.clear();}
  for(auto &s:sites)continuation(s);
  mode=m;

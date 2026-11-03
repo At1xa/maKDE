@@ -1602,7 +1602,16 @@ bool restore(bool keepPanelCache){
     installed=false;layoutPending=false;
     for(NSArray *pair in observers)[pair[0] removeObserver:pair[1]];
     observing-=observers.count;observers=nil;
-    for(MAK4_STATUS_ENTRY *entry in [entries copy])unhost(entry);
+    // An owner callback can raise while an item goes back; the others and every hook still
+    // must, or the owner keeps routing its items to a panel that is gone.
+    bool restored=true;
+    for(MAK4_STATUS_ENTRY *entry in [entries copy]){
+        @try{unhost(entry);}
+        @catch(NSException *exception){
+            fprintf(stderr,"Status restoration: %s\n",exception.reason.UTF8String);
+            [entries removeObject:entry];restored=false;
+        }
+    }
     if(MACH_PORT_VALID(pixelHost))mach_port_deallocate(mach_task_self(),pixelHost);
     pixelHost=MACH_PORT_NULL;pixelRetryPending=false;
     for(NSDictionary *clock in inertClocks){
@@ -1631,7 +1640,7 @@ bool restore(bool keepPanelCache){
     if(!keepPanelCache){mak4_status_owner_stop(pixelTransport);pixelTransport=nullptr;menuPanel::clear();}
     if(objc_getAssociatedObject(NSApp,retireKey())==(id)retireBlock)
         objc_setAssociatedObject(NSApp,retireKey(),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return true;
+    return restored;
 }
 void observe(NSNotificationCenter *center,NSString *name){
     id token=[center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note){

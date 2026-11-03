@@ -266,6 +266,11 @@ int main()
 		barPartial.bar = barFull.bar = true;
 		barPartial.damaged = true;
 		ok &= compare("2x moving bar, QuartzCore's damage vs full", render(img, barPartial), render(img, barFull), 1);
+		// At strength 1 KWin's expandSize is 10 points: the grown damage must still cover the
+		// blur's reach.
+		install(serverKawase::Active, 1, 150, 0, out);
+		ok &= compare("2x moving bar at strength 1, damage vs full", render(img, barPartial), render(img, barFull), 1);
+		install(serverKawase::Active, 15, 150, 0, out);
 		Scene low = scene2;
 		low.captureScale = 0.25;
 		ok &= compare("2x capture scale 0.25 -> device scale", render(img, low), model(under2, 2, 15, 1.5), 1);

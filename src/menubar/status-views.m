@@ -4,7 +4,10 @@
  * NSView and NSPopover methods answer instead, only for those views:
  * - needing display marks the item for a render, the root or a subview;
  * - lockFocus draws into one scratch pixel: AppKit throws without a window,
- *   and owners draw item backgrounds through it (Control Center 0x10034f048);
+ *   and owners draw item backgrounds through it (Control Center 0x10034f048).
+ *   Any windowless view does, not only a converted one: restoring a hosted
+ *   item resizes its window while the item's subviews are still detached,
+ *   and Control Center's frame-change handler focuses one of them;
  * - a popover shows from an anchor at the item's slot: a deferred NSWindow,
  *   never ordered in, so WindowServer has no window for it.
  */
@@ -95,12 +98,18 @@ needsdisplayinrect(NSView *self, SEL selector, NSRect rect)
 	mark(self);
 }
 
+static int
+scratchfocus(NSView *self)
+{
+	return !rendering && (!self.window || itemroot(self, NULL));
+}
+
 static void
 lockfocus(NSView *self, SEL selector)
 {
 	CGColorSpaceRef space;
 
-	if (rendering || !itemroot(self, NULL)) {
+	if (!scratchfocus(self)) {
 		((void (*)(id, SEL))hooks[HOOK_LOCK_FOCUS].original)(self,
 		    selector);
 		return;
@@ -122,7 +131,7 @@ lockfocus(NSView *self, SEL selector)
 static void
 unlockfocus(NSView *self, SEL selector)
 {
-	if (rendering || !itemroot(self, NULL)) {
+	if (!scratchfocus(self)) {
 		((void (*)(id, SEL))hooks[HOOK_UNLOCK_FOCUS].original)(self,
 		    selector);
 		return;
