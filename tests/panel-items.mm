@@ -70,6 +70,8 @@ int main(){@autoreleasepool{
     __block BOOL opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();
     check::that(opened && [model.lastKind isEqual:@"application"] && [model.lastURL.absoluteString isEqual:@"file:///Apps/A.app"],"Running app clicks use application open/reopen delivery");
     check::that(!model.lastConfiguration.createsNewApplicationInstance && !model.lastConfiguration.allowsRunningApplicationSubstitution,"Activation reuses the selected installation and cannot substitute another version");
+    check::that([model.lastConfiguration.environment[@"ELECTRON_RUN_AS_NODE"] isEqual:@""],"Application launches override an inherited Electron worker mode");
+    check::that([model.lastConfiguration.environment[@"PATH"] isEqual:NSProcessInfo.processInfo.environment[@"PATH"]],"Application launches preserve the user's executable search path");
     opened=NO;[model openItem:@"https://example.org/" completion:^(NSError *error){opened=error==nil;}];pump();
     check::that(opened && [model.lastKind isEqual:@"url"] && model.lastConfiguration.allowsRunningApplicationSubstitution,"Non-application targets retain the native URL-opening policy");
     opened=NO;[model performAction:MAK4DockActionReveal item:a[@"id"] completion:^(NSError *error){opened=error==nil;}];

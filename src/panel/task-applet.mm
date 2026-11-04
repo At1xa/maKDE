@@ -84,7 +84,7 @@ static NSRect taskIconContent(NSImage *image){
  [NSGraphicsContext saveGraphicsState];NSGraphicsContext.currentContext=graphics;
  [_iconImage drawInRect:NSMakeRect(0,0,w,h) fromRect:_iconContent operation:NSCompositingOperationCopy fraction:1];
  [NSGraphicsContext restoreGraphicsState];
- oxygenTask::highlight((uint8_t *)CGBitmapContextGetData(context),w*h);
+ mak4_icon_highlight((uint8_t *)CGBitmapContextGetData(context),w*h,0.7);
  oxygenPanel::Owned<CGImageRef,CGImageRelease> image(CGBitmapContextCreateImage(context));
  _highlighted=[[NSImage alloc] initWithCGImage:image size:_iconRect.size];return _highlighted;
 }

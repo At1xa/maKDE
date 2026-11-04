@@ -28,6 +28,14 @@ The layers of the converted tray items.
 The status windows of other tray owners draw at the slots of those windows.
 The frame of a panel window is fixed.
 The composition moves inside the frame.
+The input region follows the visible panel body and excludes shadow padding.
+Clicks beneath the body reach application title bars, including while docked.
+.Pp
+Application launches override \f(CRELECTRON_RUN_AS_NODE\fR with an empty value in
+the launch environment.
+This keeps a panel started by a Node worker from
+launching desktop applications as workers.
+Other environment values remain.
 .Ss Owners
 .Bl -tag -width 15n -compact
 .It Owner to host
@@ -133,6 +141,10 @@ The host of the session then does not adopt the test owner.
 .Bl -tag -width Ds
 .It Pa src/panel/panel-host.mm
 The host.
+.It Pa src/panel/input-region.c
+Sets the panel body's event shape independently of its shadow.
+.It Pa src/panel/launch-environment.c
+Overrides inherited worker mode for application launches.
 .It Pa config/panel.json
 The configuration of the host.
 .It Pa surface-config.hpp , Pa panel-geometry.hpp

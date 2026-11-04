@@ -24,7 +24,8 @@ main(void)
 		return 1;
 	memcpy(&bounds, (const char *)descriptor + 0x138, sizeof(bounds));
 	ok = CGRectEqualToRect(CGRectInset(bounds, 4, 4), icon);
-	ok &= object_getClass(descriptor) == objc_getClass("NSObject");
+	ok &= class_getSuperclass(object_getClass(descriptor)) ==
+	      objc_getClass("NSObject");
 #ifdef MAK4_MINIMIZE_PROBE
 	ok &= entries();
 #endif
@@ -41,11 +42,13 @@ main(void)
 }
 
 #ifdef MAK4_MINIMIZE_PROBE
-void mak4_minimize_probe(uintptr_t single, uintptr_t group);
+void mak4_minimize_probe(uintptr_t single, uintptr_t group, uintptr_t restoring);
 void *singlecall(void *contents, uint64_t psn, uint32_t window);
 void *groupcall(void *contents, uint64_t psn, uint32_t window);
 void singleresume(void);
 void groupresume(void);
+void *restorecall(void *contents, uint64_t psn, uint32_t window);
+void restoreresume(void);
 __asm__(".text\n.p2align 2\n"
         "_singlecall:\n"
         " stp x22,x24,[sp,#-32]!\n str x30,[sp,#16]\n"
@@ -56,7 +59,12 @@ __asm__(".text\n.p2align 2\n"
         " stp x22,x24,[sp,#-32]!\n str x30,[sp,#16]\n"
         " b _mak4_minimize_group_entry\n"
         "_groupresume:\n"
-        " mov x0,x24\n ldr x30,[sp,#16]\n ldp x22,x24,[sp],#32\n ret\n");
+        " mov x0,x24\n ldr x30,[sp,#16]\n ldp x22,x24,[sp],#32\n ret\n"
+        "_restorecall:\n"
+        " stp x20,x30,[sp,#-16]!\n"
+        " b _mak4_minimize_restore_entry\n"
+        "_restoreresume:\n"
+        " mov x0,x20\n ldp x20,x30,[sp],#16\n ret\n");
 
 static int
 entries(void)
@@ -72,15 +80,20 @@ entries(void)
 	    (uintptr_t)ptrauth_strip((void *)singleresume,
 	                             ptrauth_key_function_pointer),
 	    (uintptr_t)ptrauth_strip((void *)groupresume,
+	                             ptrauth_key_function_pointer),
+	    (uintptr_t)ptrauth_strip((void *)restoreresume,
 	                             ptrauth_key_function_pointer));
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < 3; i++) {
 		object =
+		    i == 2 ? restorecall(NULL, psn, 1) :
 		    i ? groupcall(NULL, psn, 1) : singlecall(NULL, psn, 1);
 		if (!object)
 			return 0;
 		memcpy(&bounds, (const char *)object + 0x138, sizeof(bounds));
 		ok &= CGRectEqualToRect(CGRectInset(bounds, 4, 4),
 		                        CGRectMake(-1200, 12, 32, 32));
+		ok &= !memcmp(((void *(*)(id, SEL))objc_msgSend)(
+		    object, sel_registerName("psn")), &psn, sizeof(psn));
 		((void (*)(id, SEL))objc_msgSend)(object,
 		                                  sel_registerName("release"));
 	}

@@ -7,6 +7,7 @@
 .Sh DESCRIPTION
 While the panel runs, both native minimize entry points animate toward the
 owning app's painted task icon.
+Restore animation starts at that icon.
 Dock strip production remains retired.
 The native window animation and completion duration remain active.
 .Pp
@@ -23,6 +24,9 @@ A missing target retains native lookup behavior.
 The selected target
 is stored at offset \f(CR0x138\fR in an ordinary retained object, matching the only
 parent field read by the admitted native animation routine.
+Its \f(CRpsn\fR method
+returns the owning Process Serial Number for native window-mode checks.
+.Pp
 The descriptor is not a Dock tile and creates no native output window.
 Four points of padding compensate for the native animation's inset.
 .Pp
@@ -32,8 +36,9 @@ The replacement changes parent lookup
 and selects the app-target animation branch while retired.
 The saved
 minimize-to-application and animation-style preferences remain unchanged.
-A restore of Dock production restores all four instruction sites before the
+A restore of Dock production restores all five instruction sites before the
 runtime can unload.
+The descriptor class is disposed after the native callers release their objects.
 .Ss Admitted native contract
 The addresses belong to Dock UUID \f(CR485b91459ff03738b6fddc9d9eb50e6c\fR, macOS
 14.5 build 23F79.
@@ -46,6 +51,9 @@ Parent lookup and retain at \f(CR0x100063454\fR, result in \f(CRx22\fR.
 Preference branch at \f(CR0x100063494\fR selects \f(CR0x100063508\fR.
 .It Parent lookup , Li 0x10005fb50
 Takes the contents, Process Serial Number and source window ID.
+.It Restore , Li 0x100063c18
+Parent lookup and retain at \f(CR0x100063cbc\fR, result in \f(CRx20\fR.
+Uses the same target selection as minimize.
 .It Native animation , Li 0x10006369c
 Reads \f(CRTile::fGlobalBounds\fR at \f(CR+0x138\fR, insets four points and calls
 the native minimized-window animation.
@@ -53,9 +61,9 @@ Native style and duration selection
 remain in this routine.
 .El
 .Pp
-Installation validates both lookup blocks, both preference branches, the parent
+Installation validates all three lookup blocks, both preference branches, the parent
 and animation routine prefixes, and the native bounds offset.
-The parent object is released by the original minimize routines.
+The parent object is released by the original native callers.
 .Ss Window ordering and restoration
 A refused window tile cannot run the frame that orders its window out.
 .Pa src/dock/frame-gate.c
@@ -79,7 +87,7 @@ no host IPC runs inside the native animation transaction.
 .Sh VERIFICATION
 .Bl -tag -width Ds
 .It Sy make test-minimize-target AUTO_INSTALL=0
-Exercises the actual single-window and grouped assembly entries with a
+Exercises the actual single-window, grouped and restore assembly entries with a
 controlled target.
 Checks native bounds layout, inset compensation, negative
 display coordinates and ordinary object ownership.
@@ -92,6 +100,10 @@ Restores Dock retirement, the foreground app and disposable window state.
 .It Sy make test-dock-minimize-live AUTO_INSTALL=0
 Checks AppKit minimized state, WindowServer onscreen state and restored
 button visibility.
+.It Sy make build/finder-animation-probe AUTO_INSTALL=0
+Builds the live Finder check.
+The probe opens a disposable empty folder,
+minimizes and restores the window, then closes the window and restores foreground.
 .It Sy make test-dock-retirement-live AUTO_INSTALL=0
 Checks Dock strip retirement through fullscreen transitions.
 .El

@@ -246,9 +246,7 @@ int main(int argc,char **argv){@autoreleasepool{
         [native orderFrontRegardless];
         NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
         NSSet *before=[NSSet setWithArray:NSApp.windows];
-        __block BOOL retryNeeded=NO;
         KVOSink *sink=nil;
-        id retryObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-pixels-retry") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){if([note.object intValue]==getpid())retryNeeded=YES;}];
         @try{
             writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"windowless status set failed");
@@ -302,11 +300,11 @@ int main(int argc,char **argv){@autoreleasepool{
             mach_port_limits_t limits={1};
             require(mach_port_set_attributes(mach_task_self(),receiver,MACH_PORT_LIMITS_INFO,(mach_port_info_t)&limits,MACH_PORT_LIMITS_INFO_COUNT)==KERN_SUCCESS,"cannot limit fixture queue");
             view.alternate=NO;[view setNeedsDisplay:YES];settle();
+            unsigned failures=counter(call,"pixelFailures");
             view.alternate=YES;[view setNeedsDisplay:YES];
-            pumpUntil(^{return retryNeeded;});
+            pumpUntil(^{return counter(call,"pixelFailures")>failures;});
             require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS,"queued frame missing during pressure test");
             CFRelease(surface);surface=nullptr;
-            [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:[NSString stringWithFormat:@"%d",getpid()] userInfo:nil deliverImmediately:YES];
             pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});
             require(surface,"queue-pressure retry did not publish the latest frame");
             CFRelease(surface);surface=nullptr;
@@ -546,7 +544,6 @@ int main(int argc,char **argv){@autoreleasepool{
             call("restore","");
         }@finally{
             if(sink)[view removeObserver:sink forKeyPath:@"alternate"];
-            [NSDistributedNotificationCenter.defaultCenter removeObserver:retryObserver];
             call("restore","");[NSStatusBar.systemStatusBar removeStatusItem:item];
             mak4_status_pixels_close(receiver);
             [NSFileManager.defaultManager removeItemAtPath:directory error:nil];

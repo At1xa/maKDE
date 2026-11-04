@@ -3,6 +3,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include "../dock/app-menu.hpp"
 #include "dock-options.hpp"
+#include "launch-environment.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
@@ -375,6 +376,7 @@ NSArray<NSDictionary *> *applications(){
         [self revealURL:url];completion(nil);return;
     }
     NSWorkspaceOpenConfiguration *configuration=NSWorkspaceOpenConfiguration.configuration;
+    configuration.environment=CFBridgingRelease(mak4_launch_environment((__bridge CFDictionaryRef)NSProcessInfo.processInfo.environment));
     configuration.createsNewApplicationInstance=NO;
     // Different installed versions remain distinct targets. LaunchServices owns
     // activation and application open/reopen delivery, including windowless apps.

@@ -3,14 +3,9 @@
 #include <cmath>
 #include <cstdint>
 #include <ImageIO/ImageIO.h>
-#include "icon-highlight.hpp"
+#include "icon-highlight.h"
 #include "task-theme.h"
 namespace oxygenTask {
-// kirigami primitives/shaders/icon.frag highlight (Icon.active, Task.qml binds
-// it to task.highlighted with Icon's 0.7 amount): on premultiplied RGB,
-// rgb = pow(rgb, 1/(2*max(0.25,amount*a)+0.5)). Zero amount is the identity.
-// Like the shader, results are not clamped to alpha (additive over-brightening).
-using kirigamiIcon::highlight;
 enum class State { Launcher,Normal,Focus,Minimized,Attention };
 // Task.qml and code/tools.js (Plasma 6.4.6): prefer directional state/hover
 // prefixes, fall back to generic prefixes, then the non-hovered state.

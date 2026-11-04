@@ -981,8 +981,6 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
         }
         if(!strcmp(command,"restore")){restore();*response="PASS: menu preview removed; native title lifecycle restored, nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+".\n";return;}
         if(!strcmp(command,"set")){
-            using Call=const char *(*)(const char *,const char *);
-            Call previous=(Call)dlsym(RTLD_DEFAULT,"mak4_menubar_bar_call");
             NSString *file=[[NSString stringWithUTF8String:path ?: ""] stringByAppendingPathComponent:@"bar.json"];
             NSData *data=[NSData dataWithContentsOfFile:file];NSError *error=nil;
             id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:&error]:nil;
@@ -993,11 +991,8 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             // The Digital Clock is part of the replacement surface; KDE's own default is shown
             // unless the configuration switches it off.
             clockState.enabled=parsed[@"clock"]?[parsed[@"clock"] boolValue]:true;
-            // Retire whichever build is live through the shared slot; dlsym only finds the first
-            // loaded image, which still covers builds that predate the slot.
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
             if(live && live!=retireBlock)live();
-            if(previous && previous!=&mak4_menubar_bar_call)previous("restore","");
             restore(true);
             if([parsed[@"integrated"] boolValue] && !nativeTitles::start()){*response="ERROR: native title producer retirement unavailable; native titles left intact.\n";return;}
             configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;

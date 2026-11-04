@@ -18,7 +18,8 @@
 #include "../dock/port.hpp"
 #include "wifi-events.hpp"
 #include "../panel/clock-renderer.hpp"
-#include "../panel/icon-highlight.hpp"
+#include "../panel/icon-highlight.h"
+#include "../panel/tray-art.h"
 #include <Carbon/Carbon.h>
 #include <CoreText/CoreText.h>
 #include <atomic>
@@ -73,7 +74,7 @@ CGImageRef iconImage(const std::string &name, bool retina,bool hovered=false) {
     auto context=CGBitmapContextCreate(nullptr,width,height,8,width*4,space,kCGImageAlphaPremultipliedLast);
     CGColorSpaceRelease(space);if(!context)return source;
     CGContextDrawImage(context,CGRectMake(0,0,width,height),source);
-    kirigamiIcon::highlight((uint8_t *)CGBitmapContextGetData(context),width*height);
+    mak4_icon_highlight((uint8_t *)CGBitmapContextGetData(context),width*height,0.7);
     image=CGBitmapContextCreateImage(context);CGContextRelease(context);
     return icons[key]=image;
   }
@@ -94,38 +95,6 @@ CGColorRef labelColor() {
   std::ifstream in(assets + "/colors");
   for (std::string line; std::getline(in, line);) sscanf(line.c_str(), "text=%d,%d,%d", &r, &g, &b);
   return textColor = CGColorCreateSRGB(r / 255.0, g / 255.0, b / 255.0, 1);
-}
-
-// The icon (22 pt) with an optional label before it, centred in w x h points; a
-// label alone (the keyboard layout) when there is no icon.
-void drawGroup(CGContextRef ctx, double w, double h, CGImageRef icon, const std::string &label) {
-  const double side = 22, gap = 3;
-  CTLineRef line = nullptr;
-  double textWidth = 0;
-  if (!label.empty()) {
-    auto font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, nullptr);
-    const void *keys[] = {kCTFontAttributeName, kCTForegroundColorAttributeName};
-    const void *values[] = {font, labelColor()};
-    auto attrs = CFDictionaryCreate(nullptr, keys, values, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    auto string = CFStringCreateWithCString(nullptr, label.c_str(), kCFStringEncodingUTF8);
-    auto attributed = CFAttributedStringCreate(nullptr, string, attrs);
-    line = CTLineCreateWithAttributedString(attributed);
-    textWidth = CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr);
-    CFRelease(attributed); CFRelease(string); CFRelease(attrs); CFRelease(font);
-  }
-  double total = (icon ? side : 0) + (line ? textWidth + (icon ? gap : 0) : 0), x = std::round((w - total) / 2);
-  if (line) {
-    CGFloat ascent, descent;
-    CTLineGetTypographicBounds(line, &ascent, &descent, nullptr);
-    CGContextSetTextPosition(ctx, x, std::round((h - ascent + descent) / 2));
-    CTLineDraw(line, ctx);
-    CFRelease(line);
-    x += textWidth + gap;
-  }
-  if (icon) {
-    CGContextSetInterpolationQuality(ctx, kCGInterpolationHigh);
-    CGContextDrawImage(ctx, CGRectMake(x, std::round((h - side) / 2), side, side), icon);
-  }
 }
 
 // --- clock: Plasma's Digital Clock in the native Clock slot ---------------------
@@ -358,7 +327,7 @@ void updateLayer(id self, SEL) {
     if (!ctx) return;
     CGContextScaleCTM(ctx, scale, scale);
     if (k == Clock) drawClock(ctx, size.width, size.height);
-    else drawGroup(ctx, size.width, size.height, icon, item->label);
+    else tray_art_draw_cell(ctx, size.width, size.height, 1, icon, item->label.c_str(), labelColor());
     c.image = CGBitmapContextCreateImage(ctx); c.key = key;
     CGContextRelease(ctx);
   }
@@ -373,7 +342,7 @@ void drawRect(id self, SEL, CGRect) {
   auto ctx = msg<CGContextRef>(context, "CGContext");
   auto size = msg<CGRect>(self, "bounds").size;
   if (item == &items[Clock]) drawClock(ctx, size.width, size.height);
-  else drawGroup(ctx, size.width, size.height, iconImage(item==&items[ControlCenter] && expanderExpanded?"arrow-up":item->icon, true,item->hovered), item->label);
+  else tray_art_draw_cell(ctx, size.width, size.height, 1, iconImage(item==&items[ControlCenter] && expanderExpanded?"arrow-up":item->icon, true,item->hovered), item->label.c_str(), labelColor());
 }
 
 // The applet the panel draws instead of this view (tray-applets.c). It tracks
@@ -844,7 +813,7 @@ id titleImage(id self, SEL cmd) {
   counts.shown++;
   CGImageRef icon = label.empty() ? iconImage("input-keyboard", true) : nullptr;
   double width = 22;
-  if (!label.empty()) { // measure the label as drawGroup lays it out
+  if (!label.empty()) { // measure the label as tray_art_draw_cell lays it out
     auto font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, nullptr);
     const void *keys[] = {kCTFontAttributeName}, *values[] = {font};
     auto attrs = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -857,7 +826,7 @@ id titleImage(id self, SEL cmd) {
   // Drawn when AppKit draws the button.
   BOOL (^draw)(CGRect) = ^BOOL(CGRect rect) {
     auto ctx = msg<CGContextRef>(msg(cls("NSGraphicsContext"), "currentContext"), "CGContext");
-    drawGroup(ctx, rect.size.width, rect.size.height, icon, label);
+    tray_art_draw_cell(ctx, rect.size.width, rect.size.height, 1, icon, label.c_str(), labelColor());
     return YES;
   };
   if (keyboardImage) msg<void>(keyboardImage, "release");

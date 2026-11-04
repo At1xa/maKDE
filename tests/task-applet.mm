@@ -101,8 +101,8 @@ int main(int argc,char **argv){@autoreleasepool{try{
  auto colors=taskBadge::colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
  check::that(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
  uint8_t px[8]={128,128,128,255, 64,0,0,128};uint8_t same[8];memcpy(same,px,8);
- oxygenTask::highlight(same,2,0);check::that(!memcmp(same,px,8),"Zero highlight amount is the shader identity");
- oxygenTask::highlight(px,2);
+ mak4_icon_highlight(same,2,0);check::that(!memcmp(same,px,8),"Zero highlight amount is the shader identity");
+ mak4_icon_highlight(px,2,0.7);
  check::that(px[0]==(uint8_t)lround(pow(128/255.,1/1.9)*255) && px[3]==255 && px[7]==128 && px[4]==(uint8_t)lround(pow(64/255.,1/(2*std::max(.25,.7*128/255.)+.5))*255),"Hover highlight matches Kirigami icon.frag per-pixel gamma");
  AppletFixtureModel *actions=[AppletFixtureModel new];
  MAK4TaskApplet *view=[[MAK4TaskApplet alloc] initWithAssets:directory model:actions];

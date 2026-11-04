@@ -20,6 +20,7 @@ Keep the current owner session when a new handshake fails.
 Commit authenticated enrollment before allowing publication.
 Release the controller's borrowed task right independently of the session's retained reference.
 Host entries check process birth and pixel return capabilities; owner exit and restoration release those capabilities.
+Bound owners reject legacy control after disconnection and wait for a new capability.
 .It Pa status-transport.c , Pa source-layout.m : full owner control queue
 Preserve uncommitted placement state and coalesce a retry against the current endpoint.
 Recompute geometry instead of replaying input.
@@ -42,14 +43,18 @@ Stop clears the host's port field; stop and deallocation cancel without destroyi
 Successful receives transfer one send right when requested; otherwise message cleanup releases the send right.
 Failed sends reclaim the made reply right returned by pseudo-receive while preserving the owner's receive right.
 Failed receives clear all requested outputs.
-.It Pa status.mm : raster failure followed by a content change
-Dirty means pixels still need rendering.
-The separate layout-pending flag deduplicates scheduling.
-Every content change schedules a pass, including when rendering or a non-timeout send failed.
-Queue pressure retains the receiver-ready handshake; idle failure causes no polling loop.
+.It Pa status.mm , Pa status-transport.c : raster failure followed by a content change
+Dirty content schedules a layout pass; the layout-pending flag deduplicates scheduling.
+Queue pressure schedules one local retry after 20 ms.
+Successful delivery clears dirty state; later layout passes do not render unchanged content.
+Restoration and host discovery cancel queued retries before replacing the session.
 .It Pa status-registration.m : chained method wrappers
 Unhook clears the saved method only when its implementation can be removed directly.
 If a later wrapper still chains through the implementation, preserve the original predecessor across rehook.
+.It Pa bar.mm , Pa status.mm : owner runtime replacement
+A shared ownership slot identifies the current build.
+A new build retires that owner before applying its configuration.
+Failed status restoration retains the working owner and refuses replacement.
 .It Pa server-menu-status.hpp : runtime image replacement
 A matching jump prefix alone does not identify this image's hook.
 A replacement image initializes its own continuation and callbacks and repoints the existing jump to its own entry.

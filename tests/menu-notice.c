@@ -19,23 +19,22 @@ main(void)
 	CHECK(n.bounds);
 	CHECK(mak4_menu_notice("123 r716", &n));
 	CHECK(n.space == 716 && n.reveal && !n.bounds);
-	CHECK(mak4_menu_notice("123 400 r716", &n));
-	CHECK(n.space == 716 && n.reveal);
-	CHECK(mak4_menu_notice("123 400 0.37 716", &n));
-	CHECK(n.space == 716 && n.reveal);
-	CHECK(mak4_menu_notice("123 -1 0", &n) && n.end == -1);
-	CHECK(mak4_menu_notice("123 -1 0 0", &n) && !n.reveal);
+	CHECK(mak4_menu_notice("123 -1", &n) && n.end == -1);
 	saved = n;
+	CHECK(!mak4_menu_notice("123 400 r716", &n));
+	CHECK(!mak4_menu_notice("123 400 0.37 716", &n));
+	CHECK(!mak4_menu_notice("123 -1 0", &n));
+	CHECK(!mak4_menu_notice("123 -1 0 0", &n));
 	CHECK(!mak4_menu_notice("123 nan", &n));
-	CHECK(!mak4_menu_notice("123 400 r-1", &n));
-	CHECK(!mak4_menu_notice("123 400 r0", &n));
-	CHECK(!mak4_menu_notice("123 400 r1 extra", &n));
-	CHECK(!mak4_menu_notice("123 400 r18446744073709551616", &n));
+	CHECK(!mak4_menu_notice("123 r-1", &n));
+	CHECK(!mak4_menu_notice("123 r0", &n));
+	CHECK(!mak4_menu_notice("123 r1 extra", &n));
+	CHECK(!mak4_menu_notice("123 r18446744073709551616", &n));
 	CHECK(!mak4_menu_notice("123 400 nan 716", &n));
 	CHECK(!mak4_menu_notice("0 400", &n));
 	CHECK(n.pid == saved.pid && n.end == saved.end);
-	CHECK(mak4_menu_notice("123 400 r717", &n));
-	puts("PASS: notice parsing, legacy compatibility, failure recovery "
+	CHECK(mak4_menu_notice("123 r717", &n));
+	puts("PASS: notice parsing, obsolete-format rejection, failure recovery "
 	    "and amount-free reveal wake-ups");
 	return 0;
 }

@@ -15,6 +15,31 @@
 
 enum { CONTROL = 0x4d345343, CAPACITY = 16384 };
 
+void
+mak4_status_retry_cancel(struct mak4_status_retry *retry)
+{
+	++retry->generation;
+	retry->pending = 0;
+}
+
+void
+mak4_status_retry_schedule(struct mak4_status_retry *retry,
+    void (*changed)(void))
+{
+	unsigned long generation = retry->generation;
+
+	if (retry->pending)
+		return;
+	retry->pending = 1;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC),
+	    dispatch_get_main_queue(), ^{
+		if (generation != retry->generation)
+			return;
+		retry->pending = 0;
+		changed();
+	});
+}
+
 struct packet {
 	mach_msg_header_t header;
 	uint32_t length;

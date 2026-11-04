@@ -6,6 +6,7 @@
 #include <objc/runtime.h>
 #include <poll.h>
 #include <sandbox.h>
+#include <servers/bootstrap.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -20,7 +21,7 @@
 
 enum {
 	READY, BIND, CHECK, DISABLE, CHECK_DISABLED, RIGHT, CHECK_RIGHT,
-	ACCESSIBLE, CHECK_AX, MENU, CHECK_MENU, RESTORE, FINISH
+	ACCESSIBLE, CHECK_AX, MENU, CHECK_MENU, DISCONNECTED, RESTORE, FINISH
 };
 enum { NATIVE = 1, WINDOWLESS = 2, NO_SOURCE = 4, RESTORED = 8 };
 
@@ -272,6 +273,13 @@ tick(void)
 		items[1].menu.delegate = action;
 		reply(MENU, 0);
 		break;
+	case DISCONNECTED:
+		require(strstr(runtime("remote-layout", "[]"),
+		    "control capability") != NULL,
+		    "dead capability cannot reactivate legacy layout");
+		reply(DISCONNECTED, !buttons[0].window && !buttons[1].window ?
+		    WINDOWLESS : 0);
+		break;
 	case RESTORE:
 		require(!strncmp(runtime("restore", ""), "PASS:", 5),
 		    "runtime restoration");
@@ -440,6 +448,9 @@ checkactions(void)
 		struct reply response;
 		int status;
 		pid_t waited;
+		__block mach_port_t retiredhost;
+		mach_port_type_t type;
+		dispatch_semaphore_t retired = dispatch_semaphore_create(0);
 
 		response = instruct(CHECK, MACH_PORT_NULL);
 		require(response.presses[0] == 1 && response.presses[1] == 1 &&
@@ -490,7 +501,26 @@ checkactions(void)
 		require(response.presses[0] == 3 && response.presses[1] == 3 &&
 		    (response.flags & WINDOWLESS),
 		    "menu opens and cancels without invoking button action");
-		dispatch_sync(dispatch_get_main_queue(), ^{withdrawing = 1;});
+		dispatch_sync(dispatch_get_main_queue(), ^{
+			withdrawing = 1;
+			require(bootstrap_look_up(bootstrap_port, service,
+			    &retiredhost) == KERN_SUCCESS, "retain old host");
+			mak4_status_host_stop(host);
+			host = NULL;
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+			    20 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+				dispatch_semaphore_signal(retired);
+			});
+		});
+		require(!dispatch_semaphore_wait(retired,
+		    dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) &&
+		    mach_port_type(mach_task_self(), retiredhost, &type) ==
+		    KERN_SUCCESS && (type & MACH_PORT_TYPE_DEAD_NAME),
+		    "host control receiver retired");
+		mach_port_deallocate(mach_task_self(), retiredhost);
+		response = instruct(DISCONNECTED, MACH_PORT_NULL);
+		require(response.flags == WINDOWLESS,
+		    "disconnection preserves windowless items");
 		response = instruct(RESTORE, MACH_PORT_NULL);
 		require(response.flags == RESTORED, "native buttons restored");
 		instruct(FINISH, MACH_PORT_NULL);

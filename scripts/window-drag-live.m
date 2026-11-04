@@ -52,15 +52,23 @@ main(int argc, char **argv)
 		NSRect frame;
 		double primary, top, expected;
 		int i, ok, fullscreen;
+		int (*connection)(void) = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
+		int (*find)(int, int, int, int, CGPoint *, CGPoint *, unsigned *, int *) = dlsym(RTLD_DEFAULT, "SLSFindWindowAndOwner");
+		unsigned hit;
+		int owner;
+		CGPoint local;
 
 		if (argc != 2 && argc != 3)
 			return 2;
 		fullscreen = argc == 3 && !strcmp(argv[2], "fullscreen");
+		if (argc == 3 && !fullscreen && !freopen(argv[2], "w", stdout))
+			return 2;
 		expected = strtod(argv[1], NULL);
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:fullscreen ?
 		    NSApplicationActivationPolicyAccessory :
 		    NSApplicationActivationPolicyRegular];
+		[NSApp finishLaunching];
 		front = NSWorkspace.sharedWorkspace.frontmostApplication;
 		event = CGEventCreate(NULL);
 		pointer = CGEventGetLocation(event);
@@ -75,6 +83,11 @@ main(int argc, char **argv)
 		[window makeKeyAndOrderFront:nil];
 		[NSApp activateIgnoringOtherApps:YES];
 		pump(0.3);
+		if (argc == 3 && !fullscreen) {
+			pump(4);
+			[window setFrameTopLeftPoint:NSMakePoint(400, primary - expected)];
+			pump(1);
+		}
 		printf("Probe Space type %d (0 desktop, 4 fullscreen)\n", spacetype());
 		if (spacetype() != (fullscreen ? 4 : 0)) {
 			[window close];
@@ -83,20 +96,34 @@ main(int argc, char **argv)
 			return 2;
 		}
 		frame = window.frame;
-		start = CGPointMake(NSMinX(frame) + 120,
-		    primary - NSMaxY(frame) + 11);
-		mouse(kCGEventMouseMoved, start);
-		mouse(kCGEventLeftMouseDown, start);
-		for (i = 1; i <= 20; i++) {
-			end = CGPointMake(start.x, start.y + (5 - start.y) * i / 20);
-			mouse(kCGEventLeftMouseDragged, end);
+		if (argc != 3 || fullscreen) {
+			start = CGPointMake(NSMinX(frame) + 120,
+			    primary - NSMaxY(frame) + 11);
+			mouse(kCGEventMouseMoved, start);
+			mouse(kCGEventLeftMouseDown, start);
+			for (i = 1; i <= 20; i++) {
+				end = CGPointMake(start.x, start.y + (5 - start.y) * i / 20);
+				mouse(kCGEventLeftMouseDragged, end);
+			}
+			mouse(kCGEventLeftMouseUp, end);
+			pump(0.2);
 		}
-		mouse(kCGEventLeftMouseUp, end);
-		pump(0.2);
 		top = primary - NSMaxY(window.frame);
 		ok = top >= expected && top < expected + 3;
-		printf("%s: dragged window top %.1f pt; expected %.1f..%.1f\n",
+		printf("%s: window top %.1f pt; expected %.1f..%.1f\n",
 		    ok ? "PASS" : "FAIL", top, expected, expected + 3);
+		frame = window.frame;
+		for (i = 2; argc == 3 && !fullscreen && i <= 18; i += 8) {
+			start = CGPointMake(NSMinX(frame) + 150,
+			    primary - NSMaxY(frame) + i);
+			hit = 0;
+			if (!find || !connection || find(connection(), 0, 1, 0,
+			    &start, &local, &hit, &owner))
+				ok = 0;
+			ok &= hit == (unsigned)window.windowNumber;
+			printf("%s: title-bar input at %d pt below its top\n",
+			    hit == (unsigned)window.windowNumber ? "PASS" : "FAIL", i);
+		}
 		[window close];
 		mouse(kCGEventMouseMoved, pointer);
 		[front activateWithOptions:0];

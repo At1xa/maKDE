@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../src/panel/tray-art.h"
+#include "../src/panel/icon-highlight.h"
 #include "../src/panel/tray-battery.h"
 
 #define CHECK(e) do { if (!(e)) { printf("%s:%d: failed %s\n", __FILE__, \
@@ -37,7 +38,7 @@ main(int argc, char **argv)
 	CGImageRelease(cell);
 	CGColorRelease(color);
 	/* Icon.active brightens colour, keeps alpha, skips transparent. */
-	tray_art_highlight(px, 2, 0.7);
+	mak4_icon_highlight(px, 2, 0.7);
 	CHECK(px[0] > 64 && px[1] > 128 && px[2] == 255 && px[3] == 255);
 	CHECK(!px[4] && !px[7]);
 	printf("PASS: battery %s%s%s: Oxygen artwork loads and highlights\n",

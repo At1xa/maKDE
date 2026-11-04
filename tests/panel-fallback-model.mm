@@ -34,14 +34,15 @@ int main(){@autoreleasepool{
     [notices menuChanged:[NSString stringWithFormat:@"%d 400",front]];
     check::that(notices.measures==1,"Unchanged menu bounds do not schedule a full measure");
     [notices menuChanged:[NSString stringWithFormat:@"%d 400 0.37 716",front]];
-    [notices menuChanged:[NSString stringWithFormat:@"%d 400 r717",front]];
-    check::that(notices.measures==1 && notices.signals==2 && notices.signaledSpace==717,
-        "Legacy reveal notices route to host reveal without a full measure");
+    check::that(notices.signals==0,"Obsolete reveal amounts are rejected");
+    [notices menuChanged:[NSString stringWithFormat:@"%d r717",front]];
+    check::that(notices.measures==1 && notices.signals==1 && notices.signaledSpace==717,
+        "Reveal notices route to host reveal without a full measure");
     [notices menuChanged:[NSString stringWithFormat:@"%d r718",front]];
-    check::that(notices.measures==1 && notices.signals==3 && notices.signaledSpace==718,
+    check::that(notices.measures==1 && notices.signals==2 && notices.signaledSpace==718,
         "An amount-free wake-up neither changes menu bounds nor measures layout");
-    [notices menuChanged:[NSString stringWithFormat:@"%d 400 r-1",front]];
-    check::that(notices.signals==3,"Malformed reveal identity leaves the current route intact");
+    [notices menuChanged:[NSString stringWithFormat:@"%d r-1",front]];
+    check::that(notices.signals==2,"Malformed reveal identity leaves the current route intact");
     [notices menuChanged:[NSString stringWithFormat:@"%d 410",front]];
     check::that(notices.measures==2,"A changed title width still schedules layout");
     double width=0;

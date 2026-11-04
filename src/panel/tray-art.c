@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "tray-art.h"
+#include "icon-highlight.h"
 #include "tray-placement.h"
 
 #define ARTMAX 96
@@ -64,25 +65,6 @@ load(const char *name, int size)
 	return image;
 }
 
-void
-tray_art_highlight(unsigned char *rgba, size_t count, double amount)
-{
-	double alpha, value;
-	size_t i;
-	int c;
-
-	for (i = 0; i < count; i++, rgba += 4) {
-		if (!rgba[3])
-			continue;
-		alpha = rgba[3] / 255.0;
-		for (c = 0; c < 3; c++) {
-			value = pow(rgba[c] / 255.0,
-			    1 / (2 * fmax(0.25, amount * alpha) + 0.5));
-			rgba[c] = (unsigned char)lround(fmin(1, value) * 255);
-		}
-	}
-}
-
 static CGImageRef
 brighten(CGImageRef source)
 {
@@ -100,7 +82,7 @@ brighten(CGImageRef source)
 	if (!context)
 		return NULL;
 	CGContextDrawImage(context, CGRectMake(0, 0, width, height), source);
-	tray_art_highlight(CGBitmapContextGetData(context), width * height,
+	mak4_icon_highlight(CGBitmapContextGetData(context), width * height,
 	    0.7);
 	image = CGBitmapContextCreateImage(context);
 	CGContextRelease(context);
@@ -111,15 +93,12 @@ brighten(CGImageRef source)
  * As the Oxygen system icons were drawn in Control Center: system font at
  * 13 pt, 3 pt between label and icon.
  */
-CGImageRef
-tray_art_create_cell(double width, double height, double scale,
-    CGImageRef icon, const char *label, CGColorRef color)
+void
+tray_art_draw_cell(CGContextRef context, double width, double height,
+    double scale, CGImageRef icon, const char *label, CGColorRef color)
 {
 	const double side = 22, gap = 3;
 	const void *keys[2], *values[2];
-	CGColorSpaceRef space;
-	CGContextRef context;
-	CGImageRef image;
 	CTFontRef font;
 	CGRect placement;
 	CFDictionaryRef attributes;
@@ -129,14 +108,6 @@ tray_art_create_cell(double width, double height, double scale,
 	CGFloat ascent, descent;
 	double textwidth = 0, total, x;
 
-	space = CGColorSpaceCreateDeviceRGB();
-	context = CGBitmapContextCreate(NULL, (size_t)ceil(width * scale),
-	    (size_t)ceil(height * scale), 8, 0, space,
-	    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-	CGColorSpaceRelease(space);
-	if (!context)
-		return NULL;
-	CGContextScaleCTM(context, scale, scale);
 	if (label && *label && color) {
 		font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13,
 		    NULL);
@@ -175,6 +146,25 @@ tray_art_create_cell(double width, double height, double scale,
 		CGContextDrawImage(context,
 		    CGRectMake(x, placement.origin.y, side, side), icon);
 	}
+}
+
+CGImageRef
+tray_art_create_cell(double width, double height, double scale,
+    CGImageRef icon, const char *label, CGColorRef color)
+{
+	CGColorSpaceRef space;
+	CGContextRef context;
+	CGImageRef image;
+
+	space = CGColorSpaceCreateDeviceRGB();
+	context = CGBitmapContextCreate(NULL, (size_t)ceil(width * scale),
+	    (size_t)ceil(height * scale), 8, 0, space,
+	    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+	CGColorSpaceRelease(space);
+	if (!context)
+		return NULL;
+	CGContextScaleCTM(context, scale, scale);
+	tray_art_draw_cell(context, width, height, scale, icon, label, color);
 	image = CGBitmapContextCreateImage(context);
 	CGContextRelease(context);
 	return image;

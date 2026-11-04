@@ -1,7 +1,8 @@
 /*
  * Dock 14.5, 485b9145-9ff0-3738-b6fd-dc9d9eb50e6c.
  * Parent lookup/retain: grouped minimize 0x1000511a4 (x24), with title
- * 0x100063454 (x22). Both select the animation at 0x10006369c, which reads
+ * 0x100063454 (x22), restore 0x100063cbc (x20). Minimize uses the
+ * animation at 0x10006369c, which reads
  * only Tile::fGlobalBounds from the parent, at +0x138, then insets 4 pt.
  * A retained NSObject with indexed storage supplies that rectangle without
  * creating a native tile. Native minimized-list and completion work remain.
@@ -31,11 +32,14 @@ static const uint32_t lookup[] = {0x97fff1bf, 0xaa1d03fd, 0x940a16fd,
                                   0xaa0003f6};
 static const uint32_t grouped[] = {0x94003a6b, 0xaa1d03fd, 0x940a5fa9,
                                    0xaa0003f8};
+static const uint32_t restore[] = {0x97ffefa5, 0xaa1d03fd, 0x940a14e3,
+                                   0xaa0003f4};
 static CFMessagePortRef registry;
 static struct Mak4MinimizeTarget *targets;
 static size_t ntargets;
 static intptr_t image_slide;
 static int active;
+static Class descriptorclass;
 static id (*original)(id, uint64_t, uint32_t);
 static id (*retainreturn)(id);
 static int (*windowbounds)(uint32_t, uint32_t, CGRect *);
@@ -45,6 +49,7 @@ static uint32_t lastwindow;
 static CGRect lasticon;
 __attribute__((visibility("hidden"))) uintptr_t mak4_minimize_resume;
 __attribute__((visibility("hidden"))) uintptr_t mak4_minimize_group_resume;
+__attribute__((visibility("hidden"))) uintptr_t mak4_minimize_restore_resume;
 
 static int
 patch(uint32_t *target, const uint32_t *words, size_t count)
@@ -115,16 +120,38 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context)
 	return NULL;
 }
 
+static void *
+descriptorpsn(id object, SEL selector)
+{
+	(void)selector;
+	return (char *)object + BOUNDS + sizeof(CGRect);
+}
+
 void *
 mak4_minimize_descriptor(CGRect icon)
 {
-	Class class = objc_getClass("NSObject");
-	size_t size = class_getInstanceSize(class);
+	Class class = descriptorclass;
+	size_t size;
 	id object;
 
+	if (!class) {
+		class = objc_allocateClassPair(objc_getClass("NSObject"),
+		                              "MAK4PanelMinimizeTarget", 0);
+		if (!class)
+			return NULL;
+		if (!class_addMethod(class, sel_registerName("psn"),
+		                     (IMP)descriptorpsn, "^v@:")) {
+			objc_disposeClassPair(class);
+			return NULL;
+		}
+		objc_registerClassPair(class);
+		descriptorclass = class;
+	}
+	size = class_getInstanceSize(class);
 	if (size > BOUNDS || !validrect(icon))
 		return NULL;
-	object = class_createInstance(class, BOUNDS + sizeof(icon) - size);
+	object = class_createInstance(class,
+	    BOUNDS + sizeof(icon) + sizeof(uint64_t) - size);
 	if (object) {
 		icon = CGRectInset(icon, -4, -4);
 		memcpy((char *)object + BOUNDS, &icon, sizeof(icon));
@@ -161,6 +188,8 @@ mak4_minimize_parent(id contents, uint64_t psn, uint32_t window)
 		fallbacks++;
 		parent = retainreturn(original(contents, psn, window));
 	} else {
+		memcpy((char *)parent + BOUNDS + sizeof(CGRect), &psn,
+		       sizeof(psn));
 		routed++;
 		lastwindow = window;
 		lasticon = targets[selected].icon;
@@ -184,6 +213,7 @@ mak4_minimize_status(void)
 
 void mak4_minimize_entry(void);
 void mak4_minimize_group_entry(void);
+void mak4_minimize_restore_entry(void);
 __asm__(".text\n.p2align 2\n.private_extern _mak4_minimize_entry\n"
         "_mak4_minimize_entry:\n"
         " stp x29,x30,[sp,#-16]!\n"
@@ -201,6 +231,15 @@ __asm__(".text\n.p2align 2\n.private_extern _mak4_minimize_entry\n"
         " ldp x29,x30,[sp],#16\n"
         " adrp x16,_mak4_minimize_group_resume@PAGE\n"
         " ldr x16,[x16,_mak4_minimize_group_resume@PAGEOFF]\n"
+        " br x16\n"
+        ".p2align 2\n.private_extern _mak4_minimize_restore_entry\n"
+        "_mak4_minimize_restore_entry:\n"
+        " stp x29,x30,[sp,#-16]!\n"
+        " bl _mak4_minimize_parent\n"
+        " mov x20,x0\n"
+        " ldp x29,x30,[sp],#16\n"
+        " adrp x16,_mak4_minimize_restore_resume@PAGE\n"
+        " ldr x16,[x16,_mak4_minimize_restore_resume@PAGEOFF]\n"
         " br x16\n");
 
 int
@@ -224,6 +263,8 @@ mak4_minimize_start(intptr_t slide, const char **error)
 	if (memcmp(site, lookup, sizeof(lookup)) ||
 	    memcmp((void *)(0x1000511a4ULL + slide), grouped,
 	           sizeof(grouped)) ||
+	    memcmp((void *)(0x100063cbcULL + slide), restore,
+	           sizeof(restore)) ||
 	    *(uint32_t *)(0x1000511e0ULL + slide) != 0x37080b49 ||
 	    memcmp((void *)(0x10006369cULL + slide), effect, sizeof(effect)) ||
 	    memcmp((void *)(0x10005fb50ULL + slide), findparent,
@@ -253,6 +294,7 @@ mak4_minimize_start(intptr_t slide, const char **error)
 	    (void *)(0x10005fb50ULL + slide), ptrauth_key_function_pointer, 0);
 	mak4_minimize_resume = (uintptr_t)(site + 4);
 	mak4_minimize_group_resume = 0x1000511b4ULL + slide;
+	mak4_minimize_restore_resume = 0x100063cccULL + slide;
 	source = CFMessagePortCreateRunLoopSource(NULL, registry, 0);
 	if (!source) {
 		CFMessagePortInvalidate(registry);
@@ -287,6 +329,11 @@ mak4_minimize_start(intptr_t slide, const char **error)
 	if (!patch((uint32_t *)(0x1000511a4ULL + slide), jump, 4) ||
 	    !patch((uint32_t *)(0x1000511e0ULL + slide), &animate_group, 1))
 		goto rollback;
+	entry = (uintptr_t)ptrauth_strip((void *)mak4_minimize_restore_entry,
+	                                 ptrauth_key_function_pointer);
+	memcpy(jump + 2, &entry, sizeof(entry));
+	if (!patch((uint32_t *)(0x100063cbcULL + slide), jump, 4))
+		goto rollback;
 	return 0;
 
 rollback:
@@ -314,7 +361,8 @@ mak4_minimize_stop(void)
 	           1) ||
 	    !patch((uint32_t *)(0x1000511a4ULL + image_slide), grouped, 4) ||
 	    !patch((uint32_t *)(0x1000511e0ULL + image_slide),
-	           &group_preference, 1))
+	           &group_preference, 1) ||
+	    !patch((uint32_t *)(0x100063cbcULL + image_slide), restore, 4))
 		return -1;
 	CFMessagePortInvalidate(registry);
 	CFRelease(registry);
@@ -322,6 +370,9 @@ mak4_minimize_stop(void)
 	free(targets);
 	targets = NULL;
 	ntargets = 0;
+	if (descriptorclass)
+		objc_disposeClassPair(descriptorclass);
+	descriptorclass = Nil;
 	active = 0;
 	return 0;
 }
@@ -336,7 +387,7 @@ probebounds(uint32_t cid, uint32_t window, CGRect *rect)
 }
 
 void
-mak4_minimize_probe(uintptr_t single, uintptr_t group)
+mak4_minimize_probe(uintptr_t single, uintptr_t group, uintptr_t restoring)
 {
 	static uint32_t cid;
 	struct Mak4MinimizeTarget target = {
@@ -354,5 +405,6 @@ mak4_minimize_probe(uintptr_t single, uintptr_t group)
 	windowbounds = probebounds;
 	mak4_minimize_resume = single;
 	mak4_minimize_group_resume = group;
+	mak4_minimize_restore_resume = restoring;
 }
 #endif

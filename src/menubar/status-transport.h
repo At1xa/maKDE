@@ -4,10 +4,18 @@
 /* Requires status-pixels.h and Blocks. All endpoints run on the main queue. */
 struct mak4_status_host;
 struct mak4_status_owner;
+struct mak4_status_retry {
+	unsigned long generation;
+	int pending;
+};
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+/* State outlives queued work; cancel before retiring a session. */
+void mak4_status_retry_cancel(struct mak4_status_retry *retry);
+void mak4_status_retry_schedule(struct mak4_status_retry *retry,
+    void (*changed)(void));
 struct mak4_status_host *mak4_status_host_start(const char *service,
     mach_port_t pixels, void (^connected)(pid_t, const char *),
     void (^message)(pid_t, const char *, const char *));
@@ -18,7 +26,7 @@ int mak4_status_host_has_pid(struct mak4_status_host *host, pid_t pid);
 int mak4_status_owner_replace(struct mak4_status_owner **owner,
     const char *offered, const char *name,
     void (^command)(const char *, const char *));
-/* Minus one means no capability; zero means a known endpoint failed delivery. */
+/* Minus one: no capability. Zero: a known endpoint failed delivery. */
 int mak4_status_host_command(struct mak4_status_host *host, const char *name,
     const char *command, const char *argument);
 int mak4_status_host_command_pid(struct mak4_status_host *host, pid_t pid,

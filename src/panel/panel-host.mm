@@ -23,6 +23,7 @@ static void milestone(const char *name){
 #include "space-state.h"
 #include "dock-session.h"
 #include "minimize-targets.h"
+#include "input-region.h"
 #include "../menubar/menu-notice.h"
 #include "../menubar/menu-signal.h"
 #include <atomic>
@@ -317,7 +318,6 @@ static NSString *drawnApplet(NSDictionary *item){
  NSMutableDictionary<NSNumber *,NSNumber *> *_statusRebinds;
  unsigned long _trayPixelRejects;
  dispatch_source_t _trayPixelSource;
- id _trayPixelRetryObserver;
  MAK4SourceLayouts *_sourceLayouts;
  NSMutableDictionary<NSNumber *,NSArray *> *_menuSurfaces;
  NSUInteger _fallbackToken;
@@ -334,7 +334,6 @@ static NSString *drawnApplet(NSDictionary *item){
  mak4_status_launches_stop(_statusLaunches);
  mak4_status_host_stop(_trayTransport);
  for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
- if(_trayPixelRetryObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];
  if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
 }
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
@@ -545,10 +544,12 @@ static NSString *drawnApplet(NSDictionary *item){
   mak4_panel_popup_set(window,NSMaxY(target.screen.frame)-kdePanel::popupEdge(popupConfig,surface.geometry,floatingApplets),floatingApplets?kdePanel::largeSpacing:0);
   NSRect frame=_background.baseFrames[i];
   frame.origin.y+=menuReveal::travel(i<_panelReveals.size()?_panelReveals[i]:1,surface.thickness);
-  if(!NSEqualRects(window.frame,frame))[window setFrame:frame display:NO];
+  bool inputChanged=!NSEqualRects(window.frame,frame);
+  if(inputChanged)[window setFrame:frame display:NO];
   NSView *composition=[self compositionIn:window];
   double contentStart=CACurrentMediaTime();
   NSRect body=NSMakeRect(NSMinX(surface.frame)-NSMinX(_background.baseFrames[i]),NSMinY(surface.frame)-NSMinY(_background.baseFrames[i]),NSWidth(surface.frame),surface.thickness);
+  if((inputChanged || !NSEqualRects(composition.frame,body)) && mak4_panel_input_region((uint32_t)window.windowNumber,CGRectMake(NSMinX(body),NSHeight(window.frame)-NSMaxY(body),NSWidth(body),NSHeight(body))))throw std::runtime_error("Cannot set panel input region");
   if(!NSEqualRects(composition.frame,body))composition.frame=body;
   MAK4PanelPreview *view=[self viewIn:window];
   if(!NSEqualRects(view.frame,composition.bounds))view.frame=composition.bounds;
@@ -1163,11 +1164,6 @@ static bool disposableOwner(pid_t pid){
  mach_port_t port=_trayPixelPort;
  dispatch_source_set_cancel_handler(_trayPixelSource,^{mak4_status_pixels_close(port);});
  dispatch_resume(_trayPixelSource);
- _trayPixelRetryObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.status-pixels-retry") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-  MAK4PanelHost *owner=weak;if(!owner || ![note.object isKindOfClass:NSString.class] || [note.object intValue]<=0)return;
-  [owner readTrayPixels];
-  [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status-pixels-ready") object:note.object userInfo:nil deliverImmediately:YES];
- }];
 }
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;
@@ -1329,7 +1325,6 @@ static void appletsChanged(void *context){
  for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  [_ownerExits removeAllObjects];
  mak4_status_host_stop(_trayTransport);_trayTransport=nullptr;
- if(_trayPixelRetryObserver){[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayPixelRetryObserver];_trayPixelRetryObserver=nil;}
  if(_trayPixelSource){dispatch_source_cancel(_trayPixelSource);_trayPixelSource=nil;}
  _trayPixelPort=MACH_PORT_NULL;
  [_trayPixels removeAllObjects];

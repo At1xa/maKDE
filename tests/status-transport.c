@@ -37,6 +37,8 @@ static unsigned ownerbindings;
 static int restarting;
 static const char *program;
 static unsigned ownerstarts, offers;
+static struct mak4_status_retry pixelretry;
+static unsigned retrycalls;
 
 static void
 require(int value, const char *message)
@@ -53,6 +55,18 @@ require(int value, const char *message)
 }
 
 static void transfer(int fd, void *bytes, size_t size, int writing);
+
+static void
+retrychanged(void)
+{
+	++retrycalls;
+}
+
+static void
+retrycancelled(void)
+{
+	require(0, "cancelled pixel retry ran in a replacement session");
+}
 
 static void
 startowner(void)
@@ -375,6 +389,7 @@ ownerfinished(void)
 	Block_release(pixelhandler);
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
 	    dispatch_get_main_queue(), ^{
+		require(retrycalls == 1, "coalesced local pixel retry");
 		puts("PASS: two sandbox profiles, control/pixel restart, "
 		    "publisher restart and bidirectional queue recovery");
 		exit(0);
@@ -572,8 +587,15 @@ offerlifetime(void)
 int
 main(int argc, char **argv)
 {
+	unsigned i;
+
 	if (argc > 1 && !strcmp(argv[1], "--owner"))
 		return runowner(argc, argv);
+	for (i = 0; i < 1000; i++)
+		mak4_status_retry_schedule(&pixelretry, retrycancelled);
+	mak4_status_retry_cancel(&pixelretry);
+	for (i = 0; i < 1000; i++)
+		mak4_status_retry_schedule(&pixelretry, retrychanged);
 	snprintf(service, sizeof(service), "org.mak4.transport.%d", getpid());
 	program = argv[0];
 	startowner();
