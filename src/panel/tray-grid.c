@@ -8,25 +8,11 @@
 
 #include "tray-grid.h"
 
-#define ICON         22 /* Kirigami.Units.iconSizes.smallMedium */
-#define SMALLSPACING 4  /* Kirigami.Units.smallSpacing */
-#define ICONSPACING  2  /* main.xml iconSpacing */
-
 /* Qt's qround: a half-pixel position moves right. */
 static double
 qround(double f)
 {
 	return floor(f + 0.5);
-}
-
-/* tasksGrid cellWidth; only content wider than a cell widens its column. */
-static double
-celllength(double length, int thickness)
-{
-	double cell;
-
-	cell = thickness < ICON ? ICON : ICON + SMALLSPACING * ICONSPACING;
-	return isfinite(length) && length > cell ? length : cell;
 }
 
 /* Gives items first..last one column; returns its left edge. */
@@ -53,18 +39,17 @@ tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
 	double grid, column, cell, right, width, cut, gridx, expanderx;
 	double expanderwidth, cellheight, base;
 	size_t i, k, n, rows, first;
+	struct TrayGridMetrics metrics;
 
 	if (!count || thickness <= 0)
 		return 0;
 	n = count - (expander < count);
-	rows = (size_t)thickness / (ICON + SMALLSPACING);
-	if (rows > n)
-		rows = n;
-	if (rows < 1)
-		rows = 1;
-	cellheight = floor((double)thickness / rows);
+	metrics = tray_grid_metrics(thickness, n);
+	rows = metrics.rows;
+	cellheight = metrics.cellHeight;
 
 	grid = column = 0;
+	/* Placement only overwrites cells whose normalized width was read. */
 	for (i = k = 0; i < count; ++i) {
 		if (i == expander)
 			continue;
@@ -72,8 +57,11 @@ tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
 			grid += column;
 			column = 0;
 		}
-		if ((cell = celllength(items[i].length, thickness)) > column)
-			column = cell;
+		cell = items[i].length;
+		items[i].width = isfinite(cell) && cell > metrics.cellWidth ?
+		    cell : metrics.cellWidth;
+		if (items[i].width > column)
+			column = items[i].width;
 	}
 	grid += column;
 
@@ -83,12 +71,12 @@ tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
 	 * surplus to both in proportion to their widths (an empty grid counts
 	 * as 1) and centres each in its cell.
 	 */
-	expanderwidth = expander < count ? ICON : 0;
-	width = grid + expanderwidth + SMALLSPACING;
+	expanderwidth = expander < count ? TRAY_ICON : 0;
+	width = grid + expanderwidth + TRAY_SMALL_SPACING;
 	if (expanderwidth > 0) {
 		base = grid > 0 ? grid : 1;
 		cut = qround(grid +
-		    SMALLSPACING * base / (base + expanderwidth));
+		    TRAY_SMALL_SPACING * base / (base + expanderwidth));
 		gridx = qround((cut - grid) / 2);
 		expanderx = qround(cut + (width - cut - expanderwidth) / 2);
 	} else {
@@ -103,7 +91,7 @@ tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
 	for (i = k = 0; i < count; ++i) {
 		if (i == expander)
 			continue;
-		if ((cell = celllength(items[i].length, thickness)) > column)
+		if ((cell = items[i].width) > column)
 			column = cell;
 		items[i].y = thickness - (k % rows + 1) * cellheight;
 		if (++k % rows == 0 || k == n) {

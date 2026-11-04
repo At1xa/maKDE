@@ -12,6 +12,23 @@ retirement; the remaining stages are in
 status items
 .Pq Xr mak4-status-items 7 .
 .Bl -tag -width Ds
+.It Pa status-canvas.c : bitmap clearing
+CoreGraphics clears pixel bytes and detaches image snapshots before drawing.
+Direct buffer writes clear only row padding, preserving full-buffer comparisons
+without clearing each pixel twice.
+Published IOSurfaces remain immutable.
+.It Pa tray-metrics.c , Pa tray-grid.c : tray cells
+Status owners and the panel use the same C row and cell metrics.
+Status injection links only the metrics object.
+The panel allocator normalizes
+each content width once and reuses that width during column placement.
+.It Pa window-moves.c : application window notices
+The host selects regular applications; the C watcher owns one AX observer
+per process and registers six window notifications off the main thread.
+Cancellation removes the run-loop source immediately and clears the owner.
+A pending registration retains its record until main-queue completion, so
+notices cannot call a destroyed host.
+Callback teardown may destroy its owner.
 .It Pa panel-geometry.c : layout , shadows and floating animation
 One C module computes window and content frames, enabled borders, popup
 anchors and shadow tile crops.
@@ -23,12 +40,9 @@ the host initializes and resets its animation values explicitly.
 .It Pa panel-appearance.c : panel appearance policy
 The C module resolves opacity and floating state from the mode, coverage,
 compositing and applet settings.
-Animation curves and padding retain the
-same values.
 Task model, theme, presentation and preview caches link only
 into panel consumers; menu injection libraries omit these caches.
 .It Pa task-badge.c , Pa task-geometry.c : task badge rendering
-Geometry, colors, CoreText fitting and badge drawing use plain C modules.
 Each button owns one badge layout, its text line and three immutable rounded paths.
 Repaints reuse the paths; cleanup releases the line and paths together.
 Failed preparation preserves the current layout and retries on a later draw.

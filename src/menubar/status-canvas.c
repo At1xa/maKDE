@@ -16,7 +16,8 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
 {
 	CGColorSpaceRef space;
 	CGContextRef context;
-	size_t row;
+	size_t row, used, y;
+	unsigned char *pixels;
 
 	row = mak4_status_pixels_row(width, height);
 	if (!row || canvas->drawing)
@@ -44,7 +45,12 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
 	CGContextSetTextPosition(context, 0, 0);
 	/* Detach any image snapshots before writing the bitmap directly. */
 	CGContextClearRect(context, CGRectMake(0, 0, width, height));
-	memset(CGBitmapContextGetData(context), 0, row * height);
+	used = width * 4;
+	if (row > used) {
+		pixels = CGBitmapContextGetData(context);
+		for (y = 0; y < height; y++)
+			memset(pixels + y * row + used, 0, row - used);
+	}
 	canvas->drawing = 1;
 	return context;
 }

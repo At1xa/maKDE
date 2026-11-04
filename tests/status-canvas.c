@@ -160,6 +160,35 @@ verify(void)
 }
 
 static void
+clear_padding(void)
+{
+	struct Mak4StatusCanvas canvas = {0};
+	CGContextRef context;
+	IOSurfaceRef surface;
+	size_t width, row, height = 7, i;
+	unsigned char *pixels;
+
+	for (width = 1; width <= 80; width++) {
+		context = mak4_status_canvas_begin(&canvas, width, height);
+		CHECK(context);
+		row = CGBitmapContextGetBytesPerRow(context);
+		memset(CGBitmapContextGetData(context), 0xff, row * height);
+		surface = mak4_status_canvas_finish(&canvas, NULL);
+		CHECK(surface);
+		CFRelease(surface);
+		context = mak4_status_canvas_begin(&canvas, width, height);
+		CHECK(context);
+		pixels = CGBitmapContextGetData(context);
+		for (i = 0; i < row * height; i++)
+			CHECK(!pixels[i]);
+		surface = mak4_status_canvas_finish(&canvas, NULL);
+		CHECK(surface);
+		CFRelease(surface);
+	}
+	mak4_status_canvas_clear(&canvas);
+}
+
+static void
 benchmark(int cached, int changing)
 {
 	struct Mak4StatusCanvas canvas = {0};
@@ -201,6 +230,7 @@ int
 main(void)
 {
 	verify();
+	clear_padding();
 	benchmark(0, 0);
 	benchmark(1, 0);
 	benchmark(0, 1);

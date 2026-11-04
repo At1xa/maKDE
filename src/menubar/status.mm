@@ -14,7 +14,7 @@
 #include <vector>
 #include "surface-config.hpp"
 #include "panel-background.hpp"
-#include "tray-geometry.hpp"
+#include "../panel/tray-grid.h"
 #include "remote-surface.hpp"
 #include "status-view.h"
 #include "status-views.h"
@@ -1378,8 +1378,8 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     for(size_t i=0;i<shown.size();++i)shown[i]=(__bridge MAK4_STATUS_ENTRY *)order[i].value;
     bool ownGrid=!shown.empty();
     for(MAK4_STATUS_ENTRY *entry:shown)ownGrid &= flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false);
-    auto grid=kdeTray::grid((int)std::lround(panelHeight),(int)shown.size());
-    CGFloat total=ownGrid?grid.width():0;
+    auto grid=tray_grid_metrics((int)std::lround(panelHeight),shown.size());
+    CGFloat total=ownGrid?(grid.columns*grid.cellWidth):0;
     if(!ownGrid)for(MAK4_STATUS_ENTRY *entry:shown)total+=flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false)?grid.cellWidth:entry->root.frame.size.width;
     announceWidth(total);
     CGFloat x=panelRight;

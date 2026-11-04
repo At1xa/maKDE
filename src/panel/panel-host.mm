@@ -45,7 +45,7 @@ static void milestone(const char *name){
 #include "applet-hover.hpp"
 #include "../menubar/native-menu-frames.hpp"
 #include "../menubar/reveal-state.hpp"
-#include "window-moves.hpp"
+#include "window-moves.h"
 #include "remote-view.hpp"
 #include "../dock/frame.hpp"
 #include "../dock/app-menu.hpp"
@@ -229,6 +229,7 @@ static NSString *drawnApplet(NSDictionary *item){
 @property(nonatomic) BOOL ownsSessionEndpoint;
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration;
 - (void)start;
+- (void)watchApplication:(NSRunningApplication *)app;
 - (void)stop;
 - (NSString *)status;
 - (NSString *)fadeWindows;
@@ -265,7 +266,7 @@ static NSString *drawnApplet(NSDictionary *item){
  id _menuObserver;
  BOOL _appearanceSwitch;
  // Window events update coverage without a timed debounce.
- panelWindows::WindowMoves _moves;
+ struct mak4_window_moves *_moves;
  // The front app of each Space (target key), as WindowServer's per-Space front connection
  // (PKGManagedSpaceSetFrontConnection): set when an app becomes frontmost on that Space.
  struct mak4_space_state _spaceState;
@@ -322,6 +323,7 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::Overview _overview;
 }
 - (void)dealloc {
+ mak4_window_moves_destroy(_moves);
  if(_watchingApplets)tray_applets_unwatch();
  mak4_menu_query_stop(_fallbackQuery);
  if(_watchingApplications)[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];
@@ -333,6 +335,9 @@ static NSString *drawnApplet(NSDictionary *item){
  mak4_status_host_stop(_trayTransport);
  for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
+}
+- (void)watchApplication:(NSRunningApplication *)app {
+ if(app.activationPolicy==NSApplicationActivationPolicyRegular)mak4_window_moves_watch(_moves,app.processIdentifier);
 }
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
  if((self=[super init])){
@@ -387,7 +392,7 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
-  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu serverReveals=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,_moves.watched(),_snapshots,_serverReveals];
+  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu serverReveals=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,mak4_window_moves_count(_moves),_snapshots,_serverReveals];
   NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0,appletLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -933,7 +938,7 @@ static NSString *drawnApplet(NSDictionary *item){
 - (void)ownerExited:(pid_t)pid {
  NSValue *watch=_ownerExits[@(pid)];mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  [_ownerExits removeObjectForKey:@(pid)];
- _moves.forget(pid);mak4_space_forget_pid(&_spaceState,pid);[self postFronts];
+ mak4_window_moves_forget(_moves,pid);mak4_space_forget_pid(&_spaceState,pid);[self postFronts];
  [self menuChanged:[NSString stringWithFormat:@"%d -1",pid]];
  [self statusOwnerExited:pid];[self scheduleMeasure];
 }
@@ -1264,13 +1269,15 @@ static void appletsChanged(void *context){
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-  MAK4PanelHost *owner=weak;if(owner){owner->_overview.refresh();owner->_moves.watch(note.userInfo[NSWorkspaceApplicationKey]);[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
+  MAK4PanelHost *owner=weak;if(owner){owner->_overview.refresh();[owner watchApplication:note.userInfo[NSWorkspaceApplicationKey]];[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
   [weak scheduleMeasure];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   [weak ownerExited:[note.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
  }]];
- milestone("observers");_moves.start(^{[weak scheduleMeasure];});milestone("moves");
+ milestone("observers");mak4_window_moves_destroy(_moves);_moves=mak4_window_moves_create(^{[weak scheduleMeasure];});
+ for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications)[self watchApplication:app];
+ milestone("moves");
  [self seedFronts];milestone("fronts");
  _observers=[NSMutableArray new];
  [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak buildWindows];}]];
@@ -1325,7 +1332,7 @@ static void appletsChanged(void *context){
  _trayPixelPort=MACH_PORT_NULL;
  [_trayPixels removeAllObjects];
  [self postSourceLayouts];
- _moves.stop();_docked=NO;menuSurface::docked=false;mak4_docking_clear(&_docking);
+ mak4_window_moves_destroy(_moves);_moves=nullptr;_docked=NO;menuSurface::docked=false;mak4_docking_clear(&_docking);
  _floatingAnimation={1,1,0};menuSurface::floatingness=1;
  mak4_space_clear(&_spaceState);_frontsSent=nil;
  _nativeVisibility.stop();

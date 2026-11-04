@@ -3,7 +3,7 @@
 #import <AppKit/AppKit.h>
 #include "../src/panel/row-geometry.h"
 #include "../src/panel/clock-renderer.hpp"
-#include "../src/menubar/tray-geometry.hpp"
+#include "../src/panel/tray-grid.h"
 #include "check.hpp"
 #include <algorithm>
 #include <cmath>
@@ -165,11 +165,11 @@ int main() {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         rowLayout();
-        auto tray=kdeTray::grid(48,6);
-        check::that(tray.rows==1 && tray.cellWidth==30 && tray.cellHeight==48 && tray.width()==180,"48 pt tray uses six 30x48 KDE cells");
-        tray=kdeTray::grid(56,6);
-        check::that(tray.rows==2 && tray.columns==3 && tray.cellHeight==28 && tray.width()==90,"56 pt tray uses KDE's two-row threshold");
-        tray=kdeTray::grid(20,6);
+        auto tray=tray_grid_metrics(48,6);
+        check::that(tray.rows==1 && tray.cellWidth==30 && tray.cellHeight==48 && (tray.columns*tray.cellWidth)==180,"48 pt tray uses six 30x48 KDE cells");
+        tray=tray_grid_metrics(56,6);
+        check::that(tray.rows==2 && tray.columns==3 && tray.cellHeight==28 && (tray.columns*tray.cellWidth)==90,"56 pt tray uses KDE's two-row threshold");
+        tray=tray_grid_metrics(20,6);
         check::that(tray.cellWidth==22 && tray.rows==1,"thin tray omits icon spacing below 22 pt");
         clockFormatting();clockRendering();
         return check::finish("Panel row");
