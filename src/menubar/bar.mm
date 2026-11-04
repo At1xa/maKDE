@@ -9,7 +9,8 @@
 #include "native-events.hpp"
 #include "surface-config.hpp"
 #include "panel-background.hpp"
-#include "reveal-state.hpp"
+#include "reveal-state.h"
+#include "hosted-panel.h"
 #include "menu-signal.h"
 #include "menu-sources.h"
 #include "native-presentation.hpp"
@@ -32,18 +33,11 @@
 #endif
 #define MAK4_JOIN_INNER(a,b) a##b
 #define MAK4_JOIN(a,b) MAK4_JOIN_INNER(a,b)
-#define MAK4_BAR_PANEL MAK4_JOIN(MAK4_BAR_VIEW,_Panel)
 #define MAK4_BAR_ITEM MAK4_JOIN(MAK4_BAR_VIEW,_Item)
 #include "popup-menu.hpp"
 @interface NSWindow (MAK4HostedMenuSource)
 - (void)_setOcclusionStateIsVisible:(BOOL)visible;
 @end
-@interface MAK4_BAR_PANEL : NSPanel
-@end
-@implementation MAK4_BAR_PANEL
-- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
-@end
-
 struct Entry {
     __strong NSMenuItem *item;
     __strong id source;      // title or attributed title the line was built from
@@ -538,7 +532,7 @@ typedef void (^RevealHandler)(NSUInteger space,double reveal);
 unsigned long reveals,fractionalReveals;
 unsigned long attributedTitles; // menu titles an app supplied as attributed strings
 unsigned long nativeRevealEvents,lastRevealSpace;
-menuReveal::State revealState;
+Mak4RevealState revealState;
 struct Mak4MenuSignal revealSignal;
 bool revealAdmitted(){
     Class space=objc_getClass("NSCGSSpace"),presentation=objc_getClass("NSMenuBarPresentationInstance");
@@ -555,7 +549,7 @@ double fullScreenReveal(){
     return nativePresentation::spaceReveal(nativePresentation::fullscreenWallSpace(NSScreen.mainScreen),full);
 }
 bool fullScreenApp(){return nativePresentation::fullscreen([NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]);}
-double currentReveal(){return revealState.reveal(integrated,fullScreenApp());}
+double currentReveal(){return mak4_reveal_amount(&revealState, integrated, fullScreenApp());}
 void revealChanged(double reveal);
 void watchReveal(){
     static bool registered;
@@ -736,7 +730,7 @@ void applyReveal(){
         NSScreen *screen=target.screen ?: panel.screen ?: NSScreen.mainScreen;
         double reveal=amount;
         auto surface=menuSurface::surface(configuration,screen,target.fullscreen);
-        NSRect frame=panel.frame;frame.origin.x=NSMinX(surface.frame);frame.origin.y=NSMinY(surface.frame)+menuReveal::travel(reveal,surface.thickness);
+        NSRect frame=panel.frame;frame.origin.x=NSMinX(surface.frame);frame.origin.y=NSMinY(surface.frame)+mak4_reveal_travel(reveal,surface.thickness,0,0,0);
         if(!NSEqualPoints(frame.origin,panel.frame.origin))[panel setFrameOrigin:frame.origin];
         panel.alphaValue=overviewActive?0:1;
         bool owned=NSApp.active;
@@ -744,7 +738,7 @@ void applyReveal(){
     }
 }
 void revealChanged(double reveal){
-    if(!revealState.enabled || !revealState.update(reveal))return;
+    if(!revealState.enabled || !mak4_reveal_update(&revealState, reveal))return;
     ++reveals;
     if(reveal>0 && reveal<1)++fractionalReveals;
     if(!installed || !integrated || !NSApp.active)return;
@@ -779,7 +773,7 @@ void visibility(bool active){
         if(clockDirty || floor(NSDate.date.timeIntervalSince1970/60.0)!=clockState.lastMinute)buildClock();
         scheduleClock();
     }else if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
-    if(active && integrated && revealState.enabled)revealState.seed(fullScreenApp(),fullScreenApp()?fullScreenReveal():1);
+    if(active && integrated && revealState.enabled)mak4_reveal_seed(&revealState, fullScreenApp(),fullScreenApp()?fullScreenReveal():1);
     // Resolve the destination Space's geometry/visibility before ordering a
     // previously hidden window in. Showing its previous desktop frame first
     // exposes the floating bar briefly during fullscreen activation.
@@ -883,7 +877,8 @@ void layout(){
     else for(const auto &target:targets){
         NSScreen *screen=target.screen;
         NSRect frame=menuSurface::surface(configuration,screen,target.fullscreen).frame;
-        NSPanel *panel=[[MAK4_BAR_PANEL alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        NSPanel *panel=mak4_hosted_panel_create(frame,nullptr);
+        if(!panel)throw std::runtime_error("Cannot create hosted menu panel");
         panel.identifier=@"mak4.menu-preview";panel.level=menuSurface::menuLevel;
         panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
         panel.hidesOnDeactivate=NO;panel.releasedWhenClosed=NO;panel.hasShadow=NO;

@@ -3,6 +3,7 @@
 // and below the selection pills, menu titles and status items.
 #include "../dock/frame.hpp"
 #include "raster-cache.h"
+#include "layer-roots.h"
 #include <IOSurface/IOSurfaceRef.h>
 #include <dispatch/dispatch.h>
 #include <memory>
@@ -41,21 +42,12 @@ void unwatchLayers(Bar &b);
 void startWatching();
 void stopWatching();
 void rebindBackdrop(Bar &b);
-std::string name(id layer){return text(msg(layer,"name"));}
-id child(id layer,const std::string &wanted){
- auto children=msg(layer,"sublayers");
- for(unsigned long i=0;i<msg<unsigned long>(children,"count");i++){auto c=msg(children,"objectAtIndex:",i);if(name(c)==wanted)return c;}
- return nil;
-}
-void collect(id layer,std::vector<id>&out,int depth=0){
- if(name(layer)=="SLMenuBarOnScreenRootLayer"){out.push_back(layer);return;}
- if(depth>40)return;
- auto children=msg(layer,"sublayers");
- for(unsigned long i=0;i<msg<unsigned long>(children,"count");i++)collect(msg(children,"objectAtIndex:",i),out,depth+1);
-}
+mak4_layer_roots layerRoots{};
+id child(id layer,const char *wanted){return mak4_layer_child(layer,wanted);}
 std::vector<id> roots(){
- std::vector<id> out;auto all=msg(cls("CAContext"),"allContexts");
- for(unsigned long i=0;i<msg<unsigned long>(all,"count");i++){auto l=msg(msg(all,"objectAtIndex:",i),"layer");if(l)collect(l,out);}
+ auto found=mak4_layer_roots_get(&layerRoots);need(found,"Cannot collect menu-bar roots");
+ std::vector<id> out;auto count=CFArrayGetCount(found);out.reserve(count);
+ for(CFIndex i=0;i<count;i++)out.push_back((id)CFArrayGetValueAtIndex(found,i));
  return out;
 }
 // Device pixels per point of this bar, from the IOSurface WindowServer renders the titles into.
@@ -111,7 +103,7 @@ void restore(){
   msg<void>(b.backdrop,"setHidden:",b.backdropHidden);msg<void>(b.backdrop,"setOpacity:",b.backdropOpacity);msg<void>(b.panel,"removeFromSuperlayer");
   msg<void>(b.panel,"release");msg<void>(b.backdrop,"release");msg<void>(b.root,"release");if(b.image)CGImageRelease(b.image);
  }
- bars.clear();mak4_raster_clear(&panelImages);assets.reset();assetPath.clear();
+ bars.clear();mak4_layer_roots_clear(&layerRoots);mak4_raster_clear(&panelImages);assets.reset();assetPath.clear();
 }
 void verify(std::ostream &out){
  need(assets&&!bars.empty(),"No Oxygen menu bar in this WindowServer");
@@ -131,7 +123,8 @@ void verify(std::ostream &out){
 }
 void dumpLayer(std::ostream &out,id l,int depth){
  auto r=msg<CGRect>(l,"frame");auto c=msg(l,"contents");
- out<<std::string(depth*2,' ')<<object_getClassName(l)<<" "<<(name(l).empty()?"-":name(l))<<" "<<r.origin.x<<","<<r.origin.y<<" "<<r.size.width<<"x"<<r.size.height
+ auto label=text(msg(l,"name"));
+ out<<std::string(depth*2,' ')<<object_getClassName(l)<<" "<<(label.empty()?"-":label)<<" "<<r.origin.x<<","<<r.origin.y<<" "<<r.size.width<<"x"<<r.size.height
     <<" hidden="<<msg<bool>(l,"isHidden")<<" opacity="<<msg<float>(l,"opacity")<<" contents="<<(c?object_getClassName(c):"-");
  if(c&&CFGetTypeID((CFTypeRef)c)==IOSurfaceGetTypeID())out<<" "<<IOSurfaceGetWidth((IOSurfaceRef)c)<<"x"<<IOSurfaceGetHeight((IOSurfaceRef)c);
  out<<"\n";auto children=msg(l,"sublayers");
@@ -180,15 +173,16 @@ void scheduleReattach(){
  dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{refreshQueued=false;reattach();});
 }
 void named(id self,SEL selector,id value){
+ bool wasRoot=watching&&mak4_layer_named(self,"SLMenuBarOnScreenRootLayer");
  ((void(*)(id,SEL,id))originalName)(self,selector,value);
- if(watching&&value&&(msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarOnScreenRootLayer")) || msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarBackdropLayer"))))
-  dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});
+ if(watching&&(wasRoot || (value&&(msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarOnScreenRootLayer")) || msg<bool>(value,"isEqualToString:",(id)CFSTR("SLMenuBarBackdropLayer"))))))
+  dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{layerRoots.dirty=1;scheduleReattach();});
 }
 void sublayers(id self,SEL selector,id value){
  auto original=class_getSuperclass(object_getClass(self));
  while(original&&method_getImplementation(class_getInstanceMethod(original,selector))==(IMP)sublayers)original=class_getSuperclass(original);
  ((void(*)(id,SEL,id))method_getImplementation(class_getInstanceMethod(original,selector)))(self,selector,value);
- if(watching)dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});
+ if(watching)dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{layerRoots.dirty=1;scheduleReattach();});
 }
 void resized(id self,SEL selector,CGRect bounds){
  auto original=class_getSuperclass(object_getClass(self));
@@ -264,24 +258,17 @@ void unwatchLayers(Bar &b){
  if(b.rootClass&&object_getClass(b.root)==rootClasses[b.rootClass])object_setClass(b.root,b.rootClass);
  if(b.backdropClass&&object_getClass(b.backdrop)==backdropClasses[b.backdropClass])object_setClass(b.backdrop,b.backdropClass);
 }
-void displayChanged(CGDirectDisplayID,CGDisplayChangeSummaryFlags flags,void*){
- if(flags&kCGDisplayBeginConfigurationFlag)return;
- dispatch_group_async(mak4_calls(),dispatch_get_main_queue(),^{scheduleReattach();});
-}
 void startWatching(){
  if(watching)return;
  nameMethod=class_getInstanceMethod(objc_getClass("CALayer"),sel_registerName("setName:"));
  need(nameMethod,"CALayer lacks setName:");
  originalName=method_setImplementation(nameMethod,(IMP)named);
- auto result=CGDisplayRegisterReconfigurationCallback(displayChanged,nullptr);
- if(result!=kCGErrorSuccess){method_setImplementation(nameMethod,originalName);throw std::runtime_error("Cannot watch menu-bar display changes");}
  watching=true;
 }
 void stopWatching(){
  if(!watching)return;
  watching=false;
  if(method_getImplementation(nameMethod)==(IMP)named)method_setImplementation(nameMethod,originalName);
- CGDisplayRemoveReconfigurationCallback(displayChanged,nullptr);
 }
 // A kawase.c call: its report into out, its refusal thrown.
 template<class Call> void kawase(std::ostream &out,Call call){
@@ -297,6 +284,7 @@ int retired(){
  for(auto &pair:rootClasses)mak4_server_class_restore(pair.second);
  for(auto &pair:backdropClasses)mak4_server_class_restore(pair.second);
  rootClasses.clear();backdropClasses.clear();
+ mak4_layer_roots_clear(&layerRoots);
  mak4_kawase_destroy();return 1;
 }
 int execute(const std::string &command,const char *path,std::ostream &out){

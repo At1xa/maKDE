@@ -1,5 +1,5 @@
 #!/bin/bash
-# Differential check of menuReveal::travel against SkyLight's own instructions.
+# Differential check of mak4_reveal_travel against SkyLight's own instructions.
 # Executes only the hash-verified arithmetic span, in this disposable process.
 # Needs the extracted SkyLight in the research directory (see mak4-research(7)).
 set -euo pipefail
@@ -60,5 +60,5 @@ _originalTravel:
  ldp d10, d11, [sp], #48
  ret
 ASM
-(cd "$out" && clang++ -std=c++17 -O2 -Wall -Wextra -Werror "$ROOT/tests/reveal-native.cpp" oracle.S -o differential)
+(cd "$out" && clang++ -arch arm64e -std=c++17 -O2 -Wall -Wextra -Werror "$ROOT/tests/reveal-native.cpp" oracle.S "$ROOT/build/reveal-state.o" -o differential)
 "$out/differential"

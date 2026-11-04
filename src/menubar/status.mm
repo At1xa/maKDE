@@ -18,6 +18,8 @@
 #include "remote-surface.hpp"
 #include "status-view.h"
 #include "status-views.h"
+#include "status-slot.h"
+#include "hosted-panel.h"
 #include "popup-material.h"
 #include "status-registration.h"
 #include "status-lifecycle.h"
@@ -37,7 +39,6 @@
 #define MAK4_JOIN(a,b) MAK4_JOIN_INNER(a,b)
 #define MAK4_TEXT_INNER(a) #a
 #define MAK4_TEXT(a) MAK4_TEXT_INNER(a)
-#define MAK4_STATUS_PANEL MAK4_JOIN(MAK4_STATUS_CLASS,_Panel)
 #define MAK4_STATUS_ENTRY MAK4_JOIN(MAK4_STATUS_CLASS,_Entry)
 
 
@@ -54,142 +55,22 @@ static void traceStatusEvent(NSString *event) {
     if(recentEvents.count>24)[recentEvents removeObjectAtIndex:0];
 }
 namespace {void hostPointer(NSWindow *host,NSEvent *event);}
-// AppKit makes the event it dispatches NSApp.currentEvent; tracking clients and owners'
-// actions read it (Control Center judges a status press by its type and time, 0x10036a970).
-static void setCurrentEvent(NSEvent *event) {
-    SEL setter=sel_registerName("_setCurrentEvent:");
-    Method method=class_getInstanceMethod(NSApplication.class,setter);
-    if(method && !strcmp(method_getTypeEncoding(method),"v24@0:8@16"))
-        ((void(*)(id,SEL,id))objc_msgSend)(NSApp,setter,event);
-}
 @interface NSWindow (MAK4HostedSource)
 - (void)_setOcclusionStateIsVisible:(BOOL)visible;
 @end
-@interface MAK4_STATUS_PANEL : NSPanel
-// A custom item's content view: the native window's -itemContentView (an ivar getter).
-@property(nonatomic,weak) NSView *itemContent;
-@property(nonatomic) NSTimeInterval lastPointerEvent;
-@property(nonatomic,strong) id pressMonitor;
-// The item's frame in the panel host's composition; empty outside the panel.
-@property(nonatomic) NSRect composedFrame;
-@property(nonatomic) BOOL hostedInput;
-- (NSEvent *)retargetItemEvent:(NSEvent *)event;
-@end
-@implementation MAK4_STATUS_PANEL
-- (void)_setOcclusionStateIsVisible:(BOOL)visible {
-    [super _setOcclusionStateIsVisible:self.hostedInput?YES:visible];
-}
-- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {(void)screen;return frame;}
-// Owners anchor popups to the item through this conversion: Control Center places a
-// module at CGRectInset(NSAccessibilityFrameInView(item view), -2 or -10, 0)
-// (0x10034f438, UUID 222bb887), and NSAccessibilityFrameInView is
-// [view.window convertRectToScreen:[view convertRect:rect toView:nil]] (AppKit 14.5).
-// The source stays offscreen; the conversion answers where the item is drawn.
-- (NSRect)convertRectToScreen:(NSRect)rect {
-    if(NSIsEmptyRect(self.composedFrame))return [super convertRectToScreen:rect];
-    return NSOffsetRect(rect,NSMinX(self.composedFrame),NSMinY(self.composedFrame));
-}
-// -[NSStatusBarWindow _retargetEventIfNeeded:] (AppKit, macOS 14.5): a mouse press, release or
-// drag inside the window goes to the nearest point of the item content view, x in
-// [minX, maxX-1] and y in [minY+1, maxY]. Apple runs it in sendEvent: on the press and, until the
-// release, from an early local monitor for the window's own events. So a press anywhere
-// on the panel slot reaches the item, as anywhere on Apple's bar slot does. Command-presses stay
-// native: they start item dragging (watchDrags).
-- (void)sendEvent:(NSEvent *)event {
-    if(event.type==NSEventTypeMouseMoved || event.type==NSEventTypeMouseEntered || event.type==NSEventTypeMouseExited){
-        self.lastPointerEvent=event.timestamp;hostPointer(self,event);
-    }
-    if(event.type==NSEventTypeLeftMouseDown || event.type==NSEventTypeLeftMouseUp){
-        traceStatusEvent([NSString stringWithFormat:@"%@/w%ld/t%.3f/x%.1f/y%.1f/c%ld/pointerMs%.1f",
-            event.type==NSEventTypeLeftMouseDown?@"down":@"up",(long)self.windowNumber,event.timestamp,
-            event.locationInWindow.x,event.locationInWindow.y,(long)event.clickCount,
-            self.lastPointerEvent?1000*(event.timestamp-self.lastPointerEvent):-1]);
-    }
+static void tracePanelPress(NSPanel *panel,NSEvent *event,double lastPointerEvent) {
+    traceStatusEvent([NSString stringWithFormat:@"%@/w%ld/t%.3f/x%.1f/y%.1f/c%ld/pointerMs%.1f",
+        event.type==NSEventTypeLeftMouseDown?@"down":@"up",(long)panel.windowNumber,event.timestamp,
+        event.locationInWindow.x,event.locationInWindow.y,(long)event.clickCount,
+        lastPointerEvent?1000*(event.timestamp-lastPointerEvent):-1]);
     if(event.type==NSEventTypeLeftMouseDown){
         ++hostPresses;
-        NSView *hit=[self.contentView hitTest:[self.contentView.superview convertPoint:event.locationInWindow fromView:nil]];
+        NSView *hit=[panel.contentView hitTest:[panel.contentView.superview convertPoint:event.locationInWindow fromView:nil]];
         if(!recentPresses)recentPresses=[NSMutableArray new];
-        [recentPresses addObject:[NSString stringWithFormat:@"%s/key%d/active%d/clicks%ld",hit?object_getClassName(hit):"none",self.keyWindow,NSApp.active,(long)event.clickCount]];
+        [recentPresses addObject:[NSString stringWithFormat:@"%s/key%d/active%d/clicks%ld",hit?object_getClassName(hit):"none",panel.keyWindow,NSApp.active,(long)event.clickCount]];
         if(recentPresses.count>6)[recentPresses removeObjectAtIndex:0];
     }
-    NSEvent *original=event;
-    event=[self retargetItemEvent:event];
-    if(event!=original){
-        // NSStatusBarWindow sendEvent: +128: tracking clients read currentEvent too.
-        setCurrentEvent(event);
-    }
-    if(!self.pressMonitor && self.itemContent &&
-       (event.type==NSEventTypeLeftMouseDown || event.type==NSEventTypeRightMouseDown)){
-        // Native sendEvent: +268 uses placement 1, before events reach a view's
-        // nextEventMatchingMask: tracking loop. Correcting only in sendEvent: is too late.
-        BOOL right=event.type==NSEventTypeRightMouseDown;
-        NSEventMask mask=right?(NSEventMaskRightMouseUp|NSEventMaskRightMouseDragged|NSEventMaskPressure):
-            (NSEventMaskLeftMouseUp|NSEventMaskLeftMouseDragged|NSEventMaskPressure);
-        __weak MAK4_STATUS_PANEL *weak=self;
-        NSEvent *(^handler)(NSEvent *)=^NSEvent *(NSEvent *next){
-            MAK4_STATUS_PANEL *panel=weak;
-            if(!panel || next.window!=panel)return next;
-            if(next.type==(right?NSEventTypeRightMouseUp:NSEventTypeLeftMouseUp)){
-                [NSEvent removeMonitor:panel.pressMonitor];panel.pressMonitor=nil;
-            }
-            return [panel retargetItemEvent:next];
-        };
-        SEL selector=sel_registerName("addLocalMonitorForEventsMatchingMask:placement:handler:");
-        Method method=class_getClassMethod(NSEvent.class,selector);
-        if(method && !strcmp(method_getTypeEncoding(method),"@40@0:8Q16q24@?32"))
-            self.pressMonitor=((id(*)(id,SEL,NSEventMask,NSInteger,id))objc_msgSend)(NSEvent.class,selector,mask,1,handler);
-    }
-    [super sendEvent:event];
 }
-- (void)close {
-    if(self.pressMonitor){[NSEvent removeMonitor:self.pressMonitor];self.pressMonitor=nil;}
-    [super close];
-}
-- (NSEvent *)retargetItemEvent:(NSEvent *)event {
-    NSView *content=self.itemContent;
-    switch(event.type){
-        case NSEventTypeLeftMouseDown:case NSEventTypeLeftMouseUp:case NSEventTypeLeftMouseDragged:
-        case NSEventTypeRightMouseDown:case NSEventTypeRightMouseUp:case NSEventTypeRightMouseDragged:{
-            if(!content || content.window!=self || (event.modifierFlags & NSEventModifierFlagCommand))break;
-            NSPoint point=event.locationInWindow;
-            if(!NSPointInRect(point,[self.contentView convertRect:self.contentView.bounds toView:nil]))break;
-            NSRect bounds=content.bounds;NSPoint local=[content convertPoint:point fromView:nil];
-            local.x=std::max(NSMinX(bounds),std::min(local.x,NSMaxX(bounds)-1));
-            local.y=std::max(NSMinY(bounds)+1,std::min(local.y,NSMaxY(bounds)));
-            point=[content convertPoint:local toView:nil];
-            event=[NSEvent mouseEventWithType:event.type location:point modifierFlags:event.modifierFlags
-                timestamp:event.timestamp windowNumber:self.windowNumber context:nil eventNumber:event.eventNumber
-                clickCount:event.clickCount pressure:event.pressure];
-            break;
-        }
-        default:break;
-    }
-    return event;
-}
-@end
-
-// Transparent container above the shared panel background. The native content view keeps its
-// own height and is centred inside it.
-@interface MAK4_STATUS_CLASS : NSView
-@property(nonatomic,weak) NSButton *slotButton;
-@end
-@implementation MAK4_STATUS_CLASS
-- (BOOL)isOpaque {return NO;}
-- (NSView *)hitTest:(NSPoint)point {
-    NSPoint local=[self convertPoint:point fromView:self.superview];
-    // NSStatusBarContentView confines its hit test to the native bar height.
-    // The replacement owns this full slot; route it straight to its native button.
-    if(self.slotButton && !self.slotButton.hidden && NSPointInRect(local,self.bounds))return self.slotButton;
-    // A custom item's root follows the original status window, which WindowServer clips to 0x0
-    // without native menu-bar outputs (AppKit keeps a height == 0 constraint on it). Its content
-    // still draws centred, but no hit test enters a 0-high root; the slot goes to the content,
-    // at the point retargetItemEvent: already clamped into it.
-    NSView *content=[self.window isKindOfClass:MAK4_STATUS_PANEL.class]?((MAK4_STATUS_PANEL *)self.window).itemContent:nil;
-    if(!self.slotButton && content.window==self.window && content!=self && NSPointInRect(local,self.bounds))
-        if(NSView *hit=[content hitTest:[content.superview convertPoint:point fromView:self.superview]])return hit;
-    return [super hitTest:point];
-}
-@end
 
 // Everything needed to put one native status window back exactly as it was.
 @interface MAK4_STATUS_ENTRY : NSObject {
@@ -209,7 +90,7 @@ static void setCurrentEvent(NSEvent *event) {
     NSAutoresizingMaskOptions savedMask;
     BOOL savedPosts;
     NSPanel *host;
-    MAK4_STATUS_CLASS *container;
+    NSView *container;
     NSMutableArray *observers;
     NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
     NSRect panelSlot;
@@ -414,7 +295,7 @@ void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
     if(NSIsEmptyRect(frame))return;
     entry->panelSlot=frame;
     if(entry->lifecycle)mak4_status_lifecycle_place(entry->item,frame);
-    if([entry->host isKindOfClass:MAK4_STATUS_PANEL.class])((MAK4_STATUS_PANEL *)entry->host).composedFrame=frame;
+    mak4_hosted_panel_frame(entry->host,frame);
     if(entry->raster)mak4_status_views_slot(entry->root,drawnSlot(entry));
 }
 // StatusNotifierItem.qml binds Icon.active to the pointer; the Global Menu keeps its open
@@ -1147,15 +1028,18 @@ void host(NSWindow *window){
         return;
     }
     NSRect frame=NSMakeRect(0,0,root.frame.size.width,height);
-    NSPanel *panel=[[MAK4_STATUS_PANEL alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+    Mak4HostedPanelCalls calls{hostPointer,tracePanelPress};
+    NSPanel *panel=mak4_hosted_panel_create(frame,&calls);
+    if(!panel)throw std::runtime_error("Cannot create hosted status panel");
     panel.identifier=@"mak4.status-preview";panel.level=menuSurface::statusLevel;
     panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;
     panel.hidesOnDeactivate=NO;panel.releasedWhenClosed=NO;panel.hasShadow=NO;
     panel.acceptsMouseMovedEvents=YES;
     panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
-    MAK4_STATUS_CLASS *container=[[MAK4_STATUS_CLASS alloc] initWithFrame:frame];
-    if(panelMode)container.slotButton=button;
-    if(panelMode && !button)((MAK4_STATUS_PANEL *)panel).itemContent=windowed?root:getter(window,"itemContentView") ?: root;
+    NSView *content=panelMode && !button?(windowed?root:getter(window,"itemContentView") ?: root):nil;
+    mak4_hosted_panel_content(panel,content);
+    NSView *container=mak4_status_slot_create(frame,panelMode?button:nil,content);
+    if(!container)throw std::runtime_error("Cannot create status slot view");
     panel.contentView=container;
     entry->host=panel;entry->container=container;
     // A container keeps the host at the bar height; as a direct content view AppKit forces 24 pt.
@@ -1772,12 +1656,12 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
         traceStatusEvent([NSString stringWithFormat:@"raster-down/w%ld/t%.3f/%s",(long)entry->original.windowNumber,time,object_getClassName(view)]);
     }
     NSEvent *previous=NSApp.currentEvent;
-    setCurrentEvent(event);
+    mak4_hosted_current_event(event);
     // An item with a menu opens it on a press, as a source-window item does (proxyMouseDown).
     if((type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown) && present(entry)){
-        setCurrentEvent(previous);return;
+        mak4_hosted_current_event(previous);return;
     }
-    if(entry->button){buttonInput(entry,type,event);setCurrentEvent(previous);return;}
+    if(entry->button){buttonInput(entry,type,event);mak4_hosted_current_event(previous);return;}
     switch(type){
     case NSEventTypeLeftMouseDown:[view mouseDown:event];break;
     case NSEventTypeLeftMouseUp:[view mouseUp:event];break;
@@ -1787,7 +1671,7 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
     case NSEventTypeMouseExited:[root mouseExited:event];break;
     default:[view scrollWheel:event];break;
     }
-    setCurrentEvent(previous);
+    mak4_hosted_current_event(previous);
 }
 // The host's slot for each item, from the control port or, for an owner without one, a notification.
 void applySourceLayout(NSArray *frames){
@@ -1810,7 +1694,7 @@ void applySourceLayout(NSArray *frames){
             continue;
         }
         entry->nativeInput=YES;
-        ((MAK4_STATUS_PANEL *)entry->host).hostedInput=YES;
+        mak4_hosted_panel_input(entry->host,YES);
         [entry->host _setOcclusionStateIsVisible:YES];
         NSDictionary *placement=nil;
         for(NSDictionary *frame in frames)if([frame[@"window"] integerValue]==entry->host.windowNumber){placement=frame;break;}
@@ -1867,7 +1751,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                 *response="ERROR: accessibility action unavailable.\n";
                 pressedEntry=entry;
                 if(mak4_status_accessibility_request_context(view,entry->item.menu!=nil,parts,entry->original.windowNumber,
-                    ^(NSEvent *event){setCurrentEvent(event);},^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
+                    ^(NSEvent *event){mak4_hosted_current_event(event);},^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
                 return;
             }
             return;

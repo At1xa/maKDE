@@ -1,0 +1,68 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-SLOT 3
+.Os mak4
+.Sh NAME
+.Nm mak4-status-slot
+.Nd hosted tray hit testing and dynamic slot class lifetime
+.Sh SYNOPSIS
+\f(CRNSView *mak4_status_slot_create(NSRect frame, NSButton *button, NSView *content);\fR
+.Pp
+\f(CRint mak4_status_slot_clear(void);\fR
+.Sh DESCRIPTION
+.Fn mak4_status_slot_create
+creates a transparent view with a dynamic NSView
+subclass belonging to the loaded runtime.
+Creation and class disposal run on the main thread.
+The view holds weak references to
+.Em button
+and
+.Em content
+in its own ivars.
+.Bl -tag -width 9n
+.It Em button
+The entire slot routes input to a visible button, including areas outside the
+button's native height.
+Disabled buttons retain their native action policy.
+.It Em content
+When no button exists, hit testing enters custom content directly, including
+content below a native root with zero height.
+Content must remain in the slot's window.
+.El
+.Pp
+If neither target accepts the hit, the slot uses the inherited NSView hit test.
+The view does not retain either target.
+The C runtime bridge in
+.Pa src/menubar/weak-ivar.c
+explicitly registers weak
+references and clears those references when targets disappear.
+.Pp
+.Fn mak4_status_slot_clear
+disposes the class only after every slot has gone.
+Call after owner callbacks and autorelease pools have drained.
+A retained slot delays disposal until a later call, including while autorelease
+references remain.
+Creation after disposal registers a fresh class.
+.Sh RETURN VALUES
+.Fn mak4_status_slot_create
+returns a new view, or nil if class or view allocation
+fails.
+.Pp
+.Fn mak4_status_slot_clear
+returns zero while any slot still uses the class and
+one after disposal, including repeated calls without a class.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/status-slot.m
+Dynamic class, weak target ivars and hit testing.
+.It Pa src/menubar/status-slot.h
+Factory and disposal API.
+.It Pa tests/status-slot.m
+Full-slot button input, custom roots, weak targets, disposal and recreation.
+.El
+.Sh SEE ALSO
+Runtime failures
+.Pq Xr mak4-runtime-failures 7 ,
+hosted panels
+.Pq Xr mak4-hosted-panel 3 ,
+tray
+.Pq Xr mak4-tray 7

@@ -11,6 +11,7 @@
 #include "../src/menubar/remote-surface.hpp"
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-view.h"
+#include "../src/menubar/hosted-panel.h"
 using Call=const char *(*)(const char *,const char *);
 static unsigned actions;
 static double menuClosed; // uptime of the last tracked status menu's close
@@ -715,13 +716,8 @@ int main(int argc,char **argv){@autoreleasepool{
     if(argc==4 && !strcmp(argv[3],"--tracking-only")){
         // No native bar or foreground activation needed for the host's tracking contract.
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        require(dlopen(argv[1],RTLD_NOW|RTLD_LOCAL),"status runtime load failed");
-        unsigned count=0;Class *classes=objc_copyClassList(&count);Class panelClass=Nil;
-        for(unsigned i=0;i<count;++i){NSString *name=NSStringFromClass(classes[i]);
-            if([name hasPrefix:@"MAK4StatusTest_"] && [name hasSuffix:@"_Panel"])panelClass=classes[i];}
-        free(classes);require(panelClass,"status panel class missing");
-        NSPanel *host=[[panelClass alloc] initWithContentRect:NSMakeRect(-10000,-10000,52,56)
-            styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        NSPanel *host=mak4_hosted_panel_create(NSMakeRect(-10000,-10000,52,56),nullptr);
+        require(host,"status panel creation failed");
         host.releasedWhenClosed=NO;
         [host orderFrontRegardless];
         CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(10,17,30,22)];

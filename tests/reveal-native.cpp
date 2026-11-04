@@ -1,5 +1,5 @@
 // Optional oracle generated from hash-verified native bytes; no Apple code committed.
-#include "../src/menubar/reveal-state.hpp"
+#include "../src/menubar/reveal-state.h"
 #include <cstdio>
 #include <cstring>
 #include <limits>
@@ -9,7 +9,7 @@ extern "C" double originalTravel(double,double,double,float,bool);
 int main(){
  unsigned long checked=0;
  auto check=[&](double amount,double height,double companion,float maximum,bool stationary){
-  double actual=menuReveal::travel(amount,height,companion,maximum,stationary);
+  double actual=mak4_reveal_travel(amount,height,companion,maximum,stationary);
   double expected=originalTravel(amount,height,companion,maximum,stationary);
   ++checked;
   if(!memcmp(&actual,&expected,sizeof actual))return true;

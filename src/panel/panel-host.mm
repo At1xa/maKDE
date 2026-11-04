@@ -44,7 +44,7 @@ static void milestone(const char *name){
 #include <sys/sysctl.h>
 #include "applet-hover.hpp"
 #include "../menubar/native-menu-frames.hpp"
-#include "../menubar/reveal-state.hpp"
+#include "../menubar/reveal-state.h"
 #include "window-moves.h"
 #include "remote-view.hpp"
 #include "../dock/frame.hpp"
@@ -547,7 +547,7 @@ static NSString *drawnApplet(NSDictionary *item){
   bool floatingApplets=[self prefersFloatingApplets:window];
   mak4_panel_popup_set(window,NSMaxY(target.screen.frame)-mak4_panel_geometry_popup_edge(popupConfig.location,surface.geometry,floatingApplets),floatingApplets?MAK4_PANEL_LARGE_SPACING:0);
   NSRect frame=_background.baseFrames[i];
-  frame.origin.y+=menuReveal::travel(i<_panelReveals.size()?_panelReveals[i]:1,surface.thickness);
+  frame.origin.y+=mak4_reveal_travel(i<_panelReveals.size()?_panelReveals[i]:1,surface.thickness,0,0,0);
   bool inputChanged=!NSEqualRects(window.frame,frame);
   if(inputChanged)[window setFrame:frame display:NO];
   NSView *composition=[self compositionIn:window];

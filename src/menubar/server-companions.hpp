@@ -11,7 +11,7 @@
 // That block becomes "ldr x16,#8; br x16; .quad stub"; the stub places
 // companions for a non-null space, loads the same rect and continues at the
 // epilogue.
-// Placement repeats 0x185cf9530..0x185cf95b4 (menuReveal::travel) and
+// Placement repeats 0x185cf9530..0x185cf95b4 (mak4_reveal_travel) and
 // 0x185cf95d4..0x185cf95f8 (mode), then walks companions as 0x185cf97e8..
 // 0x185cf9844 does. Its block invoke 0x185cfc1a8 takes (block, PKGSpace,
 // CGXWindow) and reads only the captures: mode +0x20, bar bounds +0x28..+0x40,
@@ -20,7 +20,7 @@
 // revealed companion under the panel; travel spans the same height, so a hidden
 // companion stays where Apple's bar leaves it. Display+0xd8, Apple's height,
 // is not changed: every app's AppKit caches it.
-#include "reveal-state.hpp"
+#include "reveal-state.h"
 #include "server-skylight.hpp"
 #include <CoreGraphics/CoreGraphics.h>
 #include <notify.h>
@@ -93,7 +93,7 @@ inline void walkCompanions(void *space,unsigned conn,double reveal){
  double height=n.height(space);CGRect bar=n.bounds(space);float offset=n.offset(space);int stationary=n.stationary(space);
  if(barHeight>bar.size.height)bar.size.height=barHeight;
  Literal literal{};
- literal.travel=menuReveal::travel(reveal,bar.size.height,height,offset,stationary);
+ literal.travel=mak4_reveal_travel(reveal,bar.size.height,height,offset,stationary);
  literal.bar=bar;literal.space=space;
  auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+skylight::slide());
  for(size_t off:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
