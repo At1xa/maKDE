@@ -1,0 +1,77 @@
+.Dd $Mdocdate$
+.Dt MAK4-STATUS-ENTRY 3
+.Os mak4
+.Sh NAME
+.Nm mak4-status-entry
+.Nd typed status-item storage and resource ownership
+.Sh SYNOPSIS
+\f(CRNSObject *mak4_status_entry_create(void);\fR
+.Pp
+\f(CRstruct Mak4StatusEntry *mak4_status_entry_data(NSObject *entry);\fR
+.Pp
+\f(CRint mak4_status_entry_clear(void);\fR
+.Sh DESCRIPTION
+The module registers a dynamic NSObject subclass whose inline data records
+everything needed to render or restore one status item.
+Creation, access and class disposal run on the main thread.
+.Pp
+.Fn mak4_status_entry_create
+returns a new zeroed entry with a NaN popup edge.
+The popup edge remains unavailable until a host supplies placement.
+.Pp
+.Fn mak4_status_entry_data
+returns borrowed typed storage for that entry's
+lifetime.
+The inline accessor uses the registered class's data offset without a message
+send or function call at each field access.
+Pass only an entry created by this module.
+.Ss Ownership
+Strong fields retain native windows, root views, constraints, buttons, hosted
+panels, observers, appearance and highlight layers.
+The status item itself is weak, so the application can remove the item while
+the runtime retains its entry.
+Compiler-generated ownership operations manage the typed strong and weak fields.
+.Pp
+The entry owns its canvas context and published pixel reference.
+Destruction clears the canvas, releases the surface and clears every object
+field before completing NSObject teardown.
+Other consumers retaining a published surface keep a valid immutable frame.
+The live-instance count covers superclass teardown, including reentrant releases.
+.Pp
+.Pa status-lifecycle.m
+initializes and reads the same storage through the runtime's
+factory and data callbacks.
+Lifecycle synchronization uses direct typed fields instead of KVC dictionaries
+and boxed geometry values.
+The callbacks preserve each loaded runtime's storage offset.
+.Ss Class lifetime
+.Fn mak4_status_entry_clear
+disposes the class only when no entries remain.
+Call after callbacks and autorelease pools have drained.
+A retained entry delays disposal until a later call.
+Creation after disposal registers a fresh class.
+.Sh RETURN VALUES
+.Fn mak4_status_entry_create
+returns a new entry, or nil on class or object
+allocation failure.
+.Pp
+.Fn mak4_status_entry_clear
+returns zero while entries remain and one after
+disposal, including repeated calls without a registered class.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/status-entry.h
+Typed storage and inline accessor.
+.It Pa src/menubar/status-entry.m
+Dynamic class, resource cleanup and class disposal.
+.It Pa tests/status-entry.m
+Weak item, retained roots, canvas and pixel ownership, reentrant destruction
+and class recreation.
+.El
+.Sh SEE ALSO
+Hosted panels
+.Pq Xr mak4-hosted-panel 3 ,
+status lifecycle
+.Pq Xr mak4-status-lifecycle 9 ,
+runtime failures
+.Pq Xr mak4-runtime-failures 7

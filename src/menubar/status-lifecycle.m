@@ -2,6 +2,7 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,8 @@
 #include "status-lifecycle.h"
 #include "status-contract.h"
 #include "status-model.h"
+#include "status-canvas.h"
+#include "status-entry.h"
 
 @interface NSWindow (Mak4StatusLifecycle)
 - (instancetype)initForStatusItem:(NSStatusItem *)item;
@@ -772,7 +775,7 @@ mak4_status_lifecycle_state(NSStatusItem *item)
 }
 
 void
-mak4_status_lifecycle_sync(Class class, NSArray *entries,
+mak4_status_lifecycle_sync(NSArray *entries,
                            const struct Mak4StatusLifecycleCalls *calls)
 {
 	NSArray *snapshot = items.allObjects;
@@ -781,15 +784,17 @@ mak4_status_lifecycle_sync(Class class, NSArray *entries,
 	NSButton *button;
 	Class original, proxy, celloriginal, cellproxy;
 	id entry;
+	struct Mak4StatusEntry *data;
+	NSStatusItem *owner;
 	int found, modified = 0;
 
 	for (id candidate in [entries copy]) {
-		if (![[candidate valueForKey:@"lifecycle"] boolValue])
+		data = calls->data(candidate);
+		if (!data->lifecycle)
 			continue;
-		record = state([candidate valueForKey:@"item"]);
-		if (![snapshot
-		        containsObject:[candidate valueForKey:@"item"]] ||
-		    record[@"root"] != [candidate valueForKey:@"root"])
+		owner = data->item;
+		record = state(owner);
+		if (![snapshot containsObject:owner] || record[@"root"] != data->root)
 		{
 			calls->remove(candidate);
 			modified = 1;
@@ -801,44 +806,39 @@ mak4_status_lifecycle_sync(Class class, NSArray *entries,
 			continue;
 		found = 0;
 		for (id candidate in entries)
-			if ([candidate valueForKey:@"item"] == item)
+			if (calls->data(candidate)->item == item)
 				found = 1;
 		if (found)
 			continue;
-		entry = [class new];
+		entry = calls->create();
+		if (!entry)
+			[NSException raise:NSMallocException
+			    format:@"Cannot create status entry"];
+		data = calls->data(entry);
 		button = [record[@"view"] isKindOfClass:NSButton.class]
 		             ? record[@"view"]
 		             : nil;
-		[entry setValuesForKeysWithDictionary:@{
-			@"item" : item,
-			@"root" : root,
-			@"button" : button ?: NSNull.null,
-			@"raster" : @YES,
-			@"lifecycle" : @YES,
-			@"dirty" : @YES,
-			@"identity" : record[@"identity"],
-			@"observers" : [NSMutableArray new],
-			@"savedFrame" : [NSValue valueWithRect:root.frame],
-			@"savedButtonFrame" :
-			    [NSValue valueWithRect:button.frame],
-			@"savedPosts" : @(root.postsFrameChangedNotifications),
-			@"savedTranslates" :
-			    @(root.translatesAutoresizingMaskIntoConstraints),
-			@"savedMask" : @(root.autoresizingMask),
-			@"popupEdge" : @(NAN),
-			@"savedAppearance" : root.appearance ?: NSNull.null
-		}];
+		data->item = item;
+		data->root = root;
+		data->button = button;
+		data->raster = data->lifecycle = data->dirty = YES;
+		data->identity = [record[@"identity"] unsignedLongLongValue];
+		data->observers = [NSMutableArray new];
+		data->savedFrame = root.frame;
+		data->savedButtonFrame = button.frame;
+		data->savedPosts = root.postsFrameChangedNotifications;
+		data->savedTranslates = root.translatesAutoresizingMaskIntoConstraints;
+		data->savedMask = root.autoresizingMask;
+		data->savedAppearance = root.appearance;
 		if (button) {
 			original = object_getClass(button);
 			proxy = calls->buttonproxy(original);
 			celloriginal = object_getClass(button.cell);
 			cellproxy = calls->cellproxy(celloriginal);
-			[entry setValuesForKeysWithDictionary:@{
-				@"buttonClass" : original,
-				@"proxy" : (id)proxy ?: NSNull.null,
-				@"cellClass" : celloriginal,
-				@"cellProxy" : (id)cellproxy ?: NSNull.null
-			}];
+			data->buttonClass = original;
+			data->proxy = proxy;
+			data->cellClass = celloriginal;
+			data->cellProxy = cellproxy;
 			if (proxy)
 				object_setClass(button, proxy);
 			if (cellproxy)

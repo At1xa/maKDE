@@ -17,6 +17,7 @@
 #include "../panel/tray-grid.h"
 #include "remote-surface.hpp"
 #include "status-view.h"
+#include "status-entry.h"
 #include "status-views.h"
 #include "status-slot.h"
 #include "hosted-panel.h"
@@ -35,11 +36,8 @@
 #ifndef MAK4_STATUS_CLASS
 #define MAK4_STATUS_CLASS MAK4StatusView
 #endif
-#define MAK4_JOIN_INNER(a,b) a##b
-#define MAK4_JOIN(a,b) MAK4_JOIN_INNER(a,b)
 #define MAK4_TEXT_INNER(a) #a
 #define MAK4_TEXT(a) MAK4_TEXT_INNER(a)
-#define MAK4_STATUS_ENTRY MAK4_JOIN(MAK4_STATUS_CLASS,_Entry)
 
 
 // Press diagnostics for the status command: presses that reached a host, and for the last
@@ -72,56 +70,10 @@ static void tracePanelPress(NSPanel *panel,NSEvent *event,double lastPointerEven
     }
 }
 
-// Everything needed to put one native status window back exactly as it was.
-@interface MAK4_STATUS_ENTRY : NSObject {
-@public
-    NSWindow *original;
-    uint64_t identity;
-    BOOL lifecycle;
-    NSView *root, *placeholder;
-    NSView *nativeParent;
-    NSArray<NSLayoutConstraint *> *nativeConstraints;
-    BOOL savedTranslates;
-    NSButton *button; // nil for a custom view, which handles its own events
-    // Weak: the app owns its item, and releasing it must still remove it while hosted.
-    __weak NSStatusItem *item;
-    Class buttonClass, proxy, cellClass, cellProxy;
-    NSRect savedFrame,savedButtonFrame;
-    NSAutoresizingMaskOptions savedMask;
-    BOOL savedPosts;
-    NSPanel *host;
-    NSView *container;
-    NSMutableArray *observers;
-    NSRect native; // WindowServer frame in Cocoa coordinates, empty when not on screen
-    NSRect panelSlot;
-    CGFloat popupEdge; // where the host's panel meets its popups (screen y); NaN without one
-    CGFloat popupSpacing; // the popup's distance from the screen edges (popup_place)
-    uint32_t context; // the host's published layer context, 0 until published
-    CALayer *active;  // a native button's Icon.active copy
-    BOOL hovered,open;
-    BOOL nativeInput,slotVisible;
-    BOOL raster,dirty,pixelBound,retired,panelDrawn;
-    // A windowless plain button: root is its wrapper view, sized by AppKit's length constraint;
-    // the runtime pins its height and draws Icon.active itself while pressed, open or hovered.
-    NSLayoutConstraint *buttonHeight;
-    NSAppearance *savedAppearance;
-    BOOL highlighted;
-    uint8_t pressedButton; // the press in flight: 0 none, 1 left, 2 right
-    NSSize rendered; // the cell size of the last render
-    NSSize cell; // the host's tray cell, zero until it sends one
-    NSPoint drawnOrigin; // where the root's pixels lie in the cell
-    IOSurfaceRef pixels;
-    struct Mak4StatusCanvas canvas;
-    CGFloat pixelScale,slotScale;
-    unsigned long renders,publishes;
-}
-@end
-@implementation MAK4_STATUS_ENTRY
-- (void)dealloc {mak4_status_canvas_clear(&canvas);if(pixels)CFRelease(pixels);}
-@end
+static inline Mak4StatusEntry *entryData(__unsafe_unretained NSObject *entry){return mak4_status_entry_data(entry);}
 
 namespace {
-NSMutableArray<MAK4_STATUS_ENTRY *> *entries;
+NSMutableArray<NSObject *> *entries;
 NSMutableArray *observers;
 NSMutableSet *proxies; // button subclasses created by any build, shared through NSApp
 NSDictionary *configuration;
@@ -153,11 +105,11 @@ unsigned long packedGroups; // narrow/unknown native slots that require local co
 id dragMonitor;  // app-local; exists only while a custom view is hosted
 // The custom item whose Cmd-press in its host started a native drag. Its view never saw that
 // press, so the rest of the gesture goes where it goes natively, to the native window.
-__weak MAK4_STATUS_ENTRY *draggingEntry;
+__weak NSObject *draggingEntry;
 // The custom item whose host took the last ordinary left press, until a module popup is placed
 // for it or another press happens.
-__weak MAK4_STATUS_ENTRY *pressedEntry;
-NSMapTable<NSWindow *,MAK4_STATUS_ENTRY *> *modules; // weak popup window -> weak entry it is bounded for
+__weak NSObject *pressedEntry;
+NSMapTable<NSWindow *,NSObject *> *modules; // weak popup window -> weak entry it is bounded for
 // The native requested top and source root's screen y before bounding. Retaining
 // these lets restore undo our vertical placement without guessing a Swift ABI.
 NSMapTable<NSWindow *,NSValue *> *moduleAnchors;
@@ -168,7 +120,7 @@ const char *moduleState="off";
 // A popup runs a nested loop that services the main queue, so restore/set can arrive while it
 // tracks. Hosts released meanwhile stay alive until the popup and its event dispatch return.
 struct Popup {
-    __strong MAK4_STATUS_ENTRY *entry;
+    __strong NSObject *entry;
     __strong NSMenu *menu;
 };
 struct Tracking {
@@ -217,10 +169,10 @@ std::optional<bool> flag(id object,const char *name){
     return ((BOOL(*)(id,SEL))objc_msgSend)(object,selector);
 }
 void scheduleLayout();
-void unhost(MAK4_STATUS_ENTRY *entry);
-uint64_t itemIdentity(MAK4_STATUS_ENTRY *entry){return entry->identity ?: (uint64_t)entry->original.windowNumber;}
+void unhost(NSObject *entry);
+uint64_t itemIdentity(NSObject *entry){return entryData(entry)->identity ?: (uint64_t)entryData(entry)->original.windowNumber;}
 const void *closedKey(){return (const void *)sel_registerName("mak4MenubarStatusClosedItems");}
-void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown);
+void nativeFrames(const std::vector<NSObject *> &shown);
 // Popovers anchored to a hosted item are child windows of its host. On restore, move the open
 // ones with the root so they stay attached and open, as when a native status window moves.
 // (Hosting the other way needs nothing: AppKit itself closes a popover whose view leaves its
@@ -234,8 +186,8 @@ void carry(NSWindow *from,NSWindow *to,NSPoint before,NSPoint after){
     }
 }
 
-MAK4_STATUS_ENTRY *hosted(id button){
-    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->button==button && button && (entry->raster || [button window]==entry->host))return entry;
+NSObject *hosted(id button){
+    for(NSObject *entry in entries)if(entryData(entry)->button==button && button && (entryData(entry)->raster || [button window]==entryData(entry)->host))return entry;
     return nil;
 }
 // The native class under our proxy, also after restore or when KVO subclassed the proxy.
@@ -249,28 +201,28 @@ void forward(id self,SEL selector,id argument){
 }
 // A raster root's popover anchor: the columns its pixels are drawn in, the cell's full
 // height, so a popover meets the panel's edge as an applet popup does.
-NSRect drawnSlot(MAK4_STATUS_ENTRY *entry){
-    if(NSIsEmptyRect(entry->panelSlot))return entry->panelSlot;
-    NSRect slot=entry->panelSlot;
-    slot.origin.x+=entry->drawnOrigin.x;slot.size.width=NSWidth(entry->root.bounds);
+NSRect drawnSlot(NSObject *entry){
+    if(NSIsEmptyRect(entryData(entry)->panelSlot))return entryData(entry)->panelSlot;
+    NSRect slot=entryData(entry)->panelSlot;
+    slot.origin.x+=entryData(entry)->drawnOrigin.x;slot.size.width=NSWidth(entryData(entry)->root.bounds);
     return slot;
 }
 // Converted items for status-views.m, which answers AppKit for their windowless views.
-MAK4_STATUS_ENTRY *rasterOwner(NSView *view){
+NSObject *rasterOwner(NSView *view){
     if(!installed)return nil;
     for(;view;view=view.superview)if(objc_getAssociatedObject(view,sel_registerName("mak4WindowlessTray")))
-        for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && entry->root==view)return entry;
+        for(NSObject *entry in entries)if(entryData(entry)->raster && entryData(entry)->root==view)return entry;
     return nil;
 }
 unsigned long displayRequests,rasterMarks;
 NSView *rasterRoot(NSView *view,NSRect *slot){
     ++displayRequests;
-    MAK4_STATUS_ENTRY *entry=rasterOwner(view);
+    NSObject *entry=rasterOwner(view);
     if(entry && slot)*slot=drawnSlot(entry);
-    return entry?entry->root:nil;
+    return entry?entryData(entry)->root:nil;
 }
 void rasterMark(NSView *root){
-    if(MAK4_STATUS_ENTRY *entry=rasterOwner(root)){entry->dirty=YES;++rasterMarks;scheduleLayout();}
+    if(NSObject *entry=rasterOwner(root)){entryData(entry)->dirty=YES;++rasterMarks;scheduleLayout();}
 }
 const struct StatusViewCalls rasterCalls={rasterRoot,rasterMark};
 // A view naming a system applet (mak4TrayApplet) is drawn by the panel when the host says
@@ -282,36 +234,36 @@ NSString *viewString(NSView *root,const char *name){
     id value=[root respondsToSelector:selector]?((id(*)(id,SEL))objc_msgSend)(root,selector):objc_getAssociatedObject(root,selector);
     return [value isKindOfClass:NSString.class]?value:nil;
 }
-void setPanelDrawn(MAK4_STATUS_ENTRY *entry,BOOL drawn){
-    if(entry->panelDrawn==drawn)return;
-    entry->panelDrawn=drawn;
+void setPanelDrawn(NSObject *entry,BOOL drawn){
+    if(entryData(entry)->panelDrawn==drawn)return;
+    entryData(entry)->panelDrawn=drawn;
     // The last published frame is kept only to compare the next one against.
-    if(drawn && entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}
+    if(drawn && entryData(entry)->pixels){CFRelease(entryData(entry)->pixels);entryData(entry)->pixels=nullptr;}
     SEL selector=sel_registerName("mak4PanelDraws:");
-    if([entry->root respondsToSelector:selector])((void(*)(id,SEL,BOOL))objc_msgSend)(entry->root,selector,drawn);
-    if(!drawn){entry->dirty=YES;scheduleLayout();}
+    if([entryData(entry)->root respondsToSelector:selector])((void(*)(id,SEL,BOOL))objc_msgSend)(entryData(entry)->root,selector,drawn);
+    if(!drawn){entryData(entry)->dirty=YES;scheduleLayout();}
 }
-void setSlot(MAK4_STATUS_ENTRY *entry,NSRect frame){
+void setSlot(NSObject *entry,NSRect frame){
     if(NSIsEmptyRect(frame))return;
-    entry->panelSlot=frame;
-    if(entry->lifecycle)mak4_status_lifecycle_place(entry->item,frame);
-    mak4_hosted_panel_frame(entry->host,frame);
-    if(entry->raster)mak4_status_views_slot(entry->root,drawnSlot(entry));
+    entryData(entry)->panelSlot=frame;
+    if(entryData(entry)->lifecycle)mak4_status_lifecycle_place(entryData(entry)->item,frame);
+    mak4_hosted_panel_frame(entryData(entry)->host,frame);
+    if(entryData(entry)->raster)mak4_status_views_slot(entryData(entry)->root,drawnSlot(entry));
 }
 // StatusNotifierItem.qml binds Icon.active to the pointer; the Global Menu keeps its open
 // title active too. A native status button gets that Kirigami highlight as a copy drawn
 // above it, instead of AppKit's selection box. The app's button is left unchanged.
-bool ownTray(MAK4_STATUS_ENTRY *entry){return flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false);}
-void setActive(MAK4_STATUS_ENTRY *entry,bool active){
+bool ownTray(NSObject *entry){return flag(getter(entryData(entry)->item,"view"),"mak4OwnTrayView").value_or(false);}
+void setActive(NSObject *entry,bool active){
     // A windowless button has no host to hold a copy layer: its next render carries Icon.active.
-    if(entry->raster){
-        if(entry->button && entry->highlighted!=active){entry->highlighted=active;entry->dirty=YES;scheduleLayout();}
+    if(entryData(entry)->raster){
+        if(entryData(entry)->button && entryData(entry)->highlighted!=active){entryData(entry)->highlighted=active;entryData(entry)->dirty=YES;scheduleLayout();}
         return;
     }
     // Owned tray views draw Icon.active themselves (icons.cpp).
-    NSView *button=entry->button ?: entry->root,*container=entry->container;
+    NSView *button=entryData(entry)->button ?: entryData(entry)->root,*container=entryData(entry)->container;
     if(!button || !container || button==container || ownTray(entry))return;
-    if(!active){entry->active.hidden=YES;return;}
+    if(!active){entryData(entry)->active.hidden=YES;return;}
     NSRect bounds=button.bounds;
     NSBitmapImageRep *rep=[button bitmapImageRepForCachingDisplayInRect:bounds];
     if(!rep)return;
@@ -325,26 +277,26 @@ void setActive(MAK4_STATUS_ENTRY *entry,bool active){
     CGImageRef image=CGBitmapContextCreateImage(context);CGContextRelease(context);
     if(!image)return;
     container.wantsLayer=YES;
-    if(!entry->active){entry->active=[CALayer layer];entry->active.zPosition=1;}
-    if(entry->active.superlayer!=container.layer)[container.layer addSublayer:entry->active];
+    if(!entryData(entry)->active){entryData(entry)->active=[CALayer layer];entryData(entry)->active.zPosition=1;}
+    if(entryData(entry)->active.superlayer!=container.layer)[container.layer addSublayer:entryData(entry)->active];
     [CATransaction begin];[CATransaction setDisableActions:YES];
-    entry->active.frame=[button convertRect:bounds toView:container];
-    entry->active.contents=(__bridge_transfer id)image;
-    entry->active.contentsScale=width/std::max(1.0,(double)NSWidth(bounds));
-    entry->active.hidden=NO;
+    entryData(entry)->active.frame=[button convertRect:bounds toView:container];
+    entryData(entry)->active.contents=(__bridge_transfer id)image;
+    entryData(entry)->active.contentsScale=width/std::max(1.0,(double)NSWidth(bounds));
+    entryData(entry)->active.hidden=NO;
     [CATransaction commit];
 }
 void hostPointer(NSWindow *host,NSEvent *event){
-    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->host==host){
-        BOOL inside=NSPointInRect(event.locationInWindow,[entry->container convertRect:entry->container.bounds toView:nil]);
-        if(inside==entry->hovered)return;
-        entry->hovered=inside;
+    for(NSObject *entry in entries)if(entryData(entry)->host==host){
+        BOOL inside=NSPointInRect(event.locationInWindow,[entryData(entry)->container convertRect:entryData(entry)->container.bounds toView:nil]);
+        if(inside==entryData(entry)->hovered)return;
+        entryData(entry)->hovered=inside;
         // Owned Oxygen views draw Icon.active from their tracking area; an offscreen source
         // never contains the real pointer, so the forwarded pointer drives it.
         if(ownTray(entry)){
-            NSView *own=getter(entry->item,"view");
+            NSView *own=getter(entryData(entry)->item,"view");
             if(inside)[own mouseEntered:event];else [own mouseExited:event];
-        }else if(!entry->open)setActive(entry,inside);
+        }else if(!entryData(entry)->open)setActive(entry,inside);
         return;
     }
 }
@@ -367,34 +319,34 @@ bool trayDown(id,NSEvent *event){
     return true;
 }
 bool trayPassive(id,NSEvent *){return false;}
-bool slotShown(MAK4_STATUS_ENTRY *entry){return entry->raster?entry->slotVisible:entry->host.visible;}
-NSScreen *slotScreen(MAK4_STATUS_ENTRY *entry){
-    for(NSScreen *screen in NSScreen.screens)if(NSIntersectsRect(screen.frame,entry->panelSlot))return screen;
-    return entry->host.screen ?: NSScreen.mainScreen;
+bool slotShown(NSObject *entry){return entryData(entry)->raster?entryData(entry)->slotVisible:entryData(entry)->host.visible;}
+NSScreen *slotScreen(NSObject *entry){
+    for(NSScreen *screen in NSScreen.screens)if(NSIntersectsRect(screen.frame,entryData(entry)->panelSlot))return screen;
+    return entryData(entry)->host.screen ?: NSScreen.mainScreen;
 }
 // Presents the item's real menu (or the one it pops up itself) from the rehosted item, in
 // screen coordinates; a raster item has no window and presents from its panel slot.
-bool present(MAK4_STATUS_ENTRY *entry,NSMenu *popped=nil){
-    NSMenu *menu=popped ?: entry->item.menu;
-    NSButton *button=entry->button;NSWindow *host=entry->host;
-    if(!menu || !(host || entry->raster))return false;
+bool present(NSObject *entry,NSMenu *popped=nil){
+    NSMenu *menu=popped ?: entryData(entry)->item.menu;
+    NSButton *button=entryData(entry)->button;NSWindow *host=entryData(entry)->host;
+    if(!menu || !(host || entryData(entry)->raster))return false;
     popupAnchor::prepare(menu);
-    NSView *source=button ?: entry->root;
-    NSRect rect=host?[host convertRectToScreen:[source convertRect:source.bounds toView:nil]]:entry->panelSlot;
-    NSRect bar=panelMode?entry->panelSlot:host.frame,screen=slotScreen(entry).frame;
+    NSView *source=button ?: entryData(entry)->root;
+    NSRect rect=host?[host convertRectToScreen:[source convertRect:source.bounds toView:nil]]:entryData(entry)->panelSlot;
+    NSRect bar=panelMode?entryData(entry)->panelSlot:host.frame,screen=slotScreen(entry).frame;
     bool topPanel=NSMidY(bar)>=NSMidY(screen);
     NSPoint anchor=popupAnchor::menuLocation(menu,NSMinX(rect),topPanel?NSMinY(bar):NSMaxY(bar),topPanel);
-    if(panelMode && !std::isnan(entry->popupEdge))anchor=popupAnchor::menuLocation(menu,NSMinX(rect),entry->popupEdge,topPanel);
-    traceStatusEvent([NSString stringWithFormat:@"present/%@/edge%g/pad%g/at%g/h%g/popped%d",entry->item.autosaveName,entry->popupEdge,popupAnchor::menuTopPadding(menu),anchor.y,menu.size.height,popped!=nil]);
+    if(panelMode && !std::isnan(entryData(entry)->popupEdge))anchor=popupAnchor::menuLocation(menu,NSMinX(rect),entryData(entry)->popupEdge,topPanel);
+    traceStatusEvent([NSString stringWithFormat:@"present/%@/edge%g/pad%g/at%g/h%g/popped%d",entryData(entry)->item.autosaveName,entryData(entry)->popupEdge,popupAnchor::menuTopPadding(menu),anchor.y,menu.size.height,popped!=nil]);
     ++presents;++tracking.depth;tracking.popups.push_back({entry,menu});
-    entry->open=YES;setActive(entry,YES);
+    entryData(entry)->open=YES;setActive(entry,YES);
     bool hooked=tracking.depth==1 && panelMode && nativeMenuEvents::install(trayPassive,trayPassive,nullptr,nullptr,trayDown);
     @try {[menu popUpMenuPositioningItem:nil atLocation:anchor inView:nil];}
     @finally {
         if(hooked)nativeMenuEvents::remove();
-        entry->open=NO;
-        entry->hovered=NSPointInRect(NSEvent.mouseLocation,entry->panelSlot);
-        setActive(entry,entry->hovered);
+        entryData(entry)->open=NO;
+        entryData(entry)->hovered=NSPointInRect(NSEvent.mouseLocation,entryData(entry)->panelSlot);
+        setActive(entry,entryData(entry)->hovered);
         tracking.popups.pop_back();
         if(tracking.depth==1){
             // Draining wake events services the main queue, so restore/set can run here; the
@@ -424,28 +376,28 @@ enum class Drag {started, refused, click};
 // host over the native bar). Elsewhere the press is refused, as before.
 // A host mouse event at the same point of the item in its native window, where the placeholder
 // stands for the root.
-NSEvent *retarget(MAK4_STATUS_ENTRY *entry,NSEvent *event){
-    NSView *root=entry->root,*placeholder=entry->placeholder;
+NSEvent *retarget(NSObject *entry,NSEvent *event){
+    NSView *root=entryData(entry)->root,*placeholder=entryData(entry)->placeholder;
     NSPoint point=[root convertPoint:event.locationInWindow fromView:nil];
     if(root.isFlipped!=placeholder.isFlipped)point.y=NSHeight(root.bounds)-point.y;
     return [NSEvent mouseEventWithType:event.type location:[placeholder convertPoint:point toView:nil] modifierFlags:event.modifierFlags
-        timestamp:event.timestamp windowNumber:entry->original.windowNumber context:nil eventNumber:event.eventNumber clickCount:event.clickCount pressure:event.pressure];
+        timestamp:event.timestamp windowNumber:entryData(entry)->original.windowNumber context:nil eventNumber:event.eventNumber clickCount:event.clickCount pressure:event.pressure];
 }
-Drag nativeDrag(MAK4_STATUS_ENTRY *entry,NSEvent *event){
-    NSStatusItem *item=entry->item;
+Drag nativeDrag(NSObject *entry,NSEvent *event){
+    NSStatusItem *item=entryData(entry)->item;
     auto dragging=flag(item,"_isDragging");
     if(!item || !dragging || *dragging)return Drag::refused;
     nativeFrames({entry});
     NSPoint cursor=[event.window convertPointToScreen:event.locationInWindow];
-    if(NSIsEmptyRect(entry->native) || cursor.y<NSMinY(entry->native) || cursor.y>NSMaxY(entry->native))return Drag::refused;
-    [entry->original sendEvent:retarget(entry,event)];
+    if(NSIsEmptyRect(entryData(entry)->native) || cursor.y<NSMinY(entryData(entry)->native) || cursor.y>NSMaxY(entryData(entry)->native))return Drag::refused;
+    [entryData(entry)->original sendEvent:retarget(entry,event)];
     // Not draggable (its behavior or kind): native passed the press to its content, here the
     // empty placeholder, so the host handles it as the ordinary click it is natively.
     if(!flag(item,"_isDragging").value_or(false))return Drag::click;
     ++drags;return Drag::started;
 }
 void proxyMouseDown(id self,SEL selector,NSEvent *event){
-    if(MAK4_STATUS_ENTRY *entry=hosted(self)){
+    if(NSObject *entry=hosted(self)){
         if(dragGesture(event))switch(nativeDrag(entry,event)){
             case Drag::started:return;
             case Drag::refused:++unsupported;return;
@@ -456,36 +408,36 @@ void proxyMouseDown(id self,SEL selector,NSEvent *event){
     forward(self,selector,event);
 }
 void proxyRightMouseDown(id self,SEL selector,NSEvent *event){
-    MAK4_STATUS_ENTRY *entry=hosted(self);
+    NSObject *entry=hosted(self);
     if(entry && present(entry))return;
     forward(self,selector,event);
 }
 void proxyPerformClick(id self,SEL selector,id sender){
-    MAK4_STATUS_ENTRY *entry=hosted(self);
+    NSObject *entry=hosted(self);
     if(entry && present(entry))return;
     forward(self,selector,sender);
 }
 // Like KVO, the proxy reports the native class so app-side class checks are unchanged.
 Class proxyClass(id self,SEL selector){(void)selector;return base(self);}
-void setActive(MAK4_STATUS_ENTRY *entry,bool active);
+void setActive(NSObject *entry,bool active);
 // AppKit highlights a status button while the item's own menu tracks
 // (popUpStatusItemMenu: and the menu property: highlighted=1, state=1). On the panel
 // that is Icon.active, as on Plasma's tray items, never AppKit's selection.
 void proxyHighlight(id self,SEL selector,BOOL flag){
-    MAK4_STATUS_ENTRY *entry=panelMode?hosted(self):nil;
-    if(entry){entry->open=flag;setActive(entry,flag || entry->hovered);flag=NO;}
+    NSObject *entry=panelMode?hosted(self):nil;
+    if(entry){entryData(entry)->open=flag;setActive(entry,flag || entryData(entry)->hovered);flag=NO;}
     ((void(*)(id,SEL,BOOL))class_getMethodImplementation(base(self),selector))(self,selector,flag);
 }
 void proxySetFrame(id self,SEL selector,NSRect frame){
-    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self);entry && !entry->raster)frame=entry->container.bounds;
+    if(panelMode)if(NSObject *entry=hosted(self);entry && !entryData(entry)->raster)frame=entryData(entry)->container.bounds;
     ((void(*)(id,SEL,NSRect))class_getMethodImplementation(base(self),selector))(self,selector,frame);
 }
 void proxySetFrameSize(id self,SEL selector,NSSize size){
-    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self);entry && !entry->raster)size=entry->container.bounds.size;
+    if(panelMode)if(NSObject *entry=hosted(self);entry && !entryData(entry)->raster)size=entryData(entry)->container.bounds.size;
     ((void(*)(id,SEL,NSSize))class_getMethodImplementation(base(self),selector))(self,selector,size);
 }
 void proxySetFrameOrigin(id self,SEL selector,NSPoint point){
-    if(panelMode)if(MAK4_STATUS_ENTRY *entry=hosted(self);entry && !entry->raster)point=NSZeroPoint;
+    if(panelMode)if(NSObject *entry=hosted(self);entry && !entryData(entry)->raster)point=NSZeroPoint;
     ((void(*)(id,SEL,NSPoint))class_getMethodImplementation(base(self),selector))(self,selector,point);
 }
 // One scoped subclass per native button class; menu-less buttons fall through to it.
@@ -517,8 +469,8 @@ Class proxyFor(Class type){
 // Icon.active instead, as for buttons.
 struct {Method method=nullptr;IMP original=nullptr;bool hooked=false;} backgroundHook;
 void itemBackground(NSStatusItem *self,SEL selector,NSRect rect,BOOL highlight){
-    if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in entries)if(entry->item==self){
-        if(entry->open!=highlight){entry->open=highlight;setActive(entry,highlight || entry->hovered);}
+    if(installed && panelMode)for(NSObject *entry in entries)if(entryData(entry)->item==self){
+        if(entryData(entry)->open!=highlight){entryData(entry)->open=highlight;setActive(entry,highlight || entryData(entry)->hovered);}
         highlight=NO;break;
     }
     ((void(*)(id,SEL,NSRect,BOOL))backgroundHook.original)(self,selector,rect,highlight);
@@ -540,8 +492,8 @@ Class cellBase(id cell){
 }
 Class proxyCellClass(id self,SEL){return cellBase(self);}
 void proxyCellHighlight(id self,SEL selector,BOOL flag,NSRect frame,NSView *view){
-    MAK4_STATUS_ENTRY *entry=panelMode?hosted(view):nil;
-    if(entry){entry->open=flag;setActive(entry,flag || entry->hovered);flag=NO;}
+    NSObject *entry=panelMode?hosted(view):nil;
+    if(entry){entryData(entry)->open=flag;setActive(entry,flag || entryData(entry)->hovered);flag=NO;}
     ((void(*)(id,SEL,BOOL,NSRect,NSView *))class_getMethodImplementation(cellBase(self),selector))(self,selector,flag,frame,view);
 }
 Class cellProxyFor(Class type){
@@ -602,14 +554,14 @@ void watchDrags(){
     if(dragMonitor)return;
     dragMonitor=[NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown|NSEventMaskLeftMouseDragged|NSEventMaskLeftMouseUp handler:^NSEvent *(NSEvent *event){
         if(!event.window)return event;
-        if(MAK4_STATUS_ENTRY *entry=draggingEntry;entry && event.window==entry->host && event.type!=NSEventTypeLeftMouseDown){
+        if(NSObject *entry=draggingEntry;entry && event.window==entryData(entry)->host && event.type!=NSEventTypeLeftMouseDown){
             // The native drag completes on this release (measured: dropping it leaves the drag on).
             if(event.type==NSEventTypeLeftMouseUp)draggingEntry=nil;
             return retarget(entry,event);
         }
         if(event.type!=NSEventTypeLeftMouseDown)return event;
         pressedEntry=nil;
-        for(MAK4_STATUS_ENTRY *entry in entries)if(!entry->button && entry->host==event.window){
+        for(NSObject *entry in entries)if(!entryData(entry)->button && entryData(entry)->host==event.window){
             if(dragGesture(event))switch(nativeDrag(entry,event)){
                 case Drag::started:draggingEntry=entry;return nil;
                 case Drag::refused:++unsupported;return nil;
@@ -637,35 +589,35 @@ struct {
 const char replacedKey=0; // a module placed again once its content is laid out
 // The frame Control Center places a module from (NSAccessibilityFrameInView of the item
 // view): the source window's, or for a windowless raster item the root's own bounds.
-NSRect placementFrame(MAK4_STATUS_ENTRY *entry){return entry->raster?entry->root.bounds:entry->host.frame;}
+NSRect placementFrame(NSObject *entry){return entryData(entry)->raster?entryData(entry)->root.bounds:entryData(entry)->host.frame;}
 NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
     // Switching items re-places the open module before the new one; the press
     // belongs to the new window. Control Center creates a window per module, so only a
     // window placed for the first time takes the press; the old one, hidden while it is
     // dismissed, keeps its item.
-    MAK4_STATUS_ENTRY *known=pressedEntry && fresh?nil:[modules objectForKey:window];
-    MAK4_STATUS_ENTRY *remote=known ?: pressedEntry;
+    NSObject *known=pressedEntry && fresh?nil:[modules objectForKey:window];
+    NSObject *remote=known ?: pressedEntry;
     NSRect native=remote?placementFrame(remote):NSZeroRect;
     if(panelMode && remote && point.y>=NSMinY(native)-8 && point.y<=NSMaxY(native)){
-        point.x+=remote->panelSlot.origin.x-native.origin.x;
-        point.y+=remote->panelSlot.origin.y-native.origin.y;
+        point.x+=entryData(remote)->panelSlot.origin.x-native.origin.x;
+        point.y+=entryData(remote)->panelSlot.origin.y-native.origin.y;
     }
     // The coordinator places the popup's top at the item's window; anything else is not ours.
-    auto anchored=[&](MAK4_STATUS_ENTRY *entry){
-        if(!entry || !(entry->raster || entry->host))return false;
-        NSRect frame=panelMode?entry->panelSlot:placementFrame(entry);
+    auto anchored=[&](NSObject *entry){
+        if(!entry || !(entryData(entry)->raster || entryData(entry)->host))return false;
+        NSRect frame=panelMode?entryData(entry)->panelSlot:placementFrame(entry);
         return slotShown(entry) && [entries containsObject:entry] && point.y>=NSMinY(frame)-8 && point.y<=NSMaxY(frame);
     };
-    MAK4_STATUS_ENTRY *entry=known?nil:pressedEntry;
+    NSObject *entry=known?nil:pressedEntry;
     if(anchored(entry)){
         pressedEntry=nil;[modules setObject:entry forKey:window];
         // The icon runtime follows the actual module window, including dismissal
         // outside the item. No click-only toggle that can drift out of sync.
-        [NSNotificationCenter.defaultCenter postNotificationName:@"org.mak4.tray.popup-window" object:window userInfo:@{@"expander":@([entry->item.autosaveName isEqual:@"BentoBox"])}];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"org.mak4.tray.popup-window" object:window userInfo:@{@"expander":@([entryData(entry)->item.autosaveName isEqual:@"BentoBox"])}];
     }
     else {entry=known;if(!anchored(entry))return point;}
-    NSWindow *host=entry->host;
-    NSRect source=panelMode?entry->panelSlot:[host convertRectToScreen:[entry->root convertRect:entry->root.bounds toView:nil]];
+    NSWindow *host=entryData(entry)->host;
+    NSRect source=panelMode?entryData(entry)->panelSlot:[host convertRectToScreen:[entryData(entry)->root convertRect:entryData(entry)->root.bounds toView:nil]];
     [moduleAnchors setObject:[NSValue valueWithPoint:NSMakePoint(point.y,NSMinY(source))] forKey:window];
     NSRect screen=slotScreen(entry).frame;
     // Placed as every panel popup (popup_place). The window is transparent around its
@@ -673,10 +625,10 @@ NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
     if(panelMode){
         int laidOut;
         struct PopupMargin margin=mak4_popup_content(window,&laidOut);
-        bool topPanel=NSMidY(entry->panelSlot)>=NSMidY(screen);
-        CGFloat edge=!std::isnan(entry->popupEdge)?entry->popupEdge:topPanel?NSMinY(entry->panelSlot):NSMaxY(entry->panelSlot);
+        bool topPanel=NSMidY(entryData(entry)->panelSlot)>=NSMidY(screen);
+        CGFloat edge=!std::isnan(entryData(entry)->popupEdge)?entryData(entry)->popupEdge:topPanel?NSMinY(entryData(entry)->panelSlot):NSMaxY(entryData(entry)->panelSlot);
         NSPoint requested=point;
-        point=popup_place(entry->panelSlot,edge,screen,window.frame.size,margin,entry->popupSpacing);
+        point=popup_place(entryData(entry)->panelSlot,edge,screen,window.frame.size,margin,entryData(entry)->popupSpacing);
         if(!NSEqualPoints(point,requested))++bounded;
         traceStatusEvent([NSString stringWithFormat:@"place/edge%g/margin%g,%g/%g,%g->%g,%g",edge,margin.left,margin.top,requested.x,requested.y,point.x,point.y]);
         // SwiftUI lays the content out after the first placement; place once more then.
@@ -696,7 +648,7 @@ NSPoint boundModule(NSWindow *window,NSPoint point,bool fresh){
     if(width<=NSWidth(screen)+20)
         point.x=std::max(NSMinX(screen)-10,std::min(point.x,NSMaxX(screen)+10-width));
     // Below the screen: above the host when the whole popup fits there, else clamped inside.
-    NSRect slot=panelMode?entry->panelSlot:host.frame;
+    NSRect slot=panelMode?entryData(entry)->panelSlot:host.frame;
     if(point.y-height<NSMinY(screen) && NSMaxY(slot)+height<=NSMaxY(screen))point.y=NSMaxY(slot)+height;
     else point.y=std::min(NSMaxY(screen),std::max(point.y,NSMinY(screen)+height));
     if(!NSEqualPoints(point,requested))++bounded;
@@ -730,8 +682,8 @@ bool ownsGlobalPress(NSEvent *event){
     for(NSScreen *candidate in NSScreen.screens)if(NSPointInRect(point,candidate.frame)){screen=candidate;break;}
     // The panel holds the top edge; nothing below it can be an item.
     if(!screen || point.y<NSMaxY(screen.frame)-panelHeight-2*MAK4_PANEL_FLOATING_GAP-1)return false;
-    for(MAK4_STATUS_ENTRY *entry in entries)if(NSPointInRect(point,entry->panelSlot) &&
-        (entry->raster?entry->slotVisible:entry->host.visible && !entry->host.ignoresMouseEvents))return true;
+    for(NSObject *entry in entries)if(NSPointInRect(point,entryData(entry)->panelSlot) &&
+        (entryData(entry)->raster?entryData(entry)->slotVisible:entryData(entry)->host.visible && !entryData(entry)->host.ignoresMouseEvents))return true;
     return false;
 }
 id addGlobalMonitor(id self,SEL selector,NSEventMask mask,id handler){
@@ -746,8 +698,8 @@ id addGlobalMonitor(id self,SEL selector,NSEventMask mask,id handler){
 // hosted item's own menu opens from its panel slot instead, as its menu property does.
 struct {Method method=nullptr;IMP original=nullptr;bool hooked=false;} popUpHook;
 void popUpStatusItemMenu(id self,SEL selector,NSMenu *menu){
-    if(installed && panelMode && menu)for(MAK4_STATUS_ENTRY *entry in entries)
-        if(entry->item==self && slotShown(entry) && present(entry,menu))return;
+    if(installed && panelMode && menu)for(NSObject *entry in entries)
+        if(entryData(entry)->item==self && slotShown(entry) && present(entry,menu))return;
     ((void(*)(id,SEL,NSMenu *))popUpHook.original)(self,selector,menu);
 }
 void hookPopUps(){
@@ -853,7 +805,7 @@ std::string inventory(){
         NSButton *button=nil;NSStatusItem *item=getter(window,"statusItem");
         bool standard=nativeItem(window,&button,false)!=nil;
         NSView *root=window.contentView;
-        for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window){root=entry->root;standard=entry->button!=nil;item=entry->item;}
+        for(NSObject *entry in entries)if(entryData(entry)->original==window){root=entryData(entry)->root;standard=entryData(entry)->button!=nil;item=entryData(entry)->item;}
         unsigned remaining=128;
         NSMutableDictionary *record=[@{@"windowClass":NSStringFromClass(object_getClass(window)),
             @"visible":@(window.visible),@"standard":@(standard),@"viewTree":viewTree(root,0,remaining)} mutableCopy];
@@ -886,26 +838,26 @@ std::string inventory(){
     }while(true);
     return "PASS: native status inventory; views unchanged.\n"+std::string(json?[[[NSString alloc] initWithData:json encoding:NSUTF8StringEncoding] UTF8String]:"{}")+"\n";
 }
-void watch(MAK4_STATUS_ENTRY *entry,NSString *name,id object,void (^callback)(void)){
-    __weak MAK4_STATUS_ENTRY *weak=entry;
+void watch(NSObject *entry,NSString *name,id object,void (^callback)(void)){
+    __weak NSObject *weak=entry;
     id token=[NSNotificationCenter.defaultCenter addObserverForName:name object:object queue:nil usingBlock:^(NSNotification *note){
         (void)note;if(installed && weak && [entries containsObject:weak])callback();
     }];
-    [entry->observers addObject:token];++observing;
+    [entryData(entry)->observers addObject:token];++observing;
 }
-void watchClose(MAK4_STATUS_ENTRY *entry,NSWindow *window){
-    __weak MAK4_STATUS_ENTRY *weak=entry;
-    watch(entry,NSWindowWillCloseNotification,window,^{if(MAK4_STATUS_ENTRY *strong=weak){
-        mak4_status_registration_closed(window,strong->item);
+void watchClose(NSObject *entry,NSWindow *window){
+    __weak NSObject *weak=entry;
+    watch(entry,NSWindowWillCloseNotification,window,^{if(NSObject *strong=weak){
+        mak4_status_registration_closed(window,entryData(strong)->item);
         unhost(strong);[window orderOut:nil];
     }});
 }
 void lifecycleAdded(id value){
-    MAK4_STATUS_ENTRY *entry=value;[entries addObject:entry];
-    watch(entry,NSViewFrameDidChangeNotification,entry->root,^{if(!laying)scheduleLayout();});
+    NSObject *entry=value;[entries addObject:entry];
+    watch(entry,NSViewFrameDidChangeNotification,entryData(entry)->root,^{if(!laying)scheduleLayout();});
 }
 void lifecycleRemoved(id value){unhost(value);}
-const struct Mak4StatusLifecycleCalls lifecycleCalls={proxyFor,cellProxyFor,lifecycleAdded,lifecycleRemoved};
+const struct Mak4StatusLifecycleCalls lifecycleCalls={proxyFor,cellProxyFor,lifecycleAdded,lifecycleRemoved,mak4_status_entry_create,mak4_status_entry_data};
 // Owners without either transport retain hosted sources.
 bool restrictedOwner(){
     return !mak4_status_transport_available(pixelTransport,remoteSurface::ownPort().UTF8String,
@@ -915,34 +867,34 @@ bool restrictedOwner(){
 // sizes to the item's length (verified own-process, AppKit 14.5); detached, it keeps following
 // length and content changes. Its weak 22 pt height gets a required twin, so layout cannot
 // stretch it, and the bar's appearance stays on it, so template images tint as natively.
-void hostButton(MAK4_STATUS_ENTRY *entry,NSWindow *window,NSStatusItem *item,NSButton *button,Class proxy){
+void hostButton(NSObject *entry,NSWindow *window,NSStatusItem *item,NSButton *button,Class proxy){
     NSView *root=button.superview;
-    entry->original=window;entry->root=root;entry->button=button;entry->item=item;
-    entry->buttonClass=object_getClass(button);entry->proxy=proxy;
-    entry->savedFrame=root.frame;entry->savedButtonFrame=button.frame;entry->savedMask=root.autoresizingMask;
-    entry->savedPosts=root.postsFrameChangedNotifications;entry->savedTranslates=root.translatesAutoresizingMaskIntoConstraints;
-    entry->savedAppearance=root.appearance;
-    entry->observers=[NSMutableArray new];entry->native=NSZeroRect;
-    entry->raster=YES;entry->dirty=YES;entry->nativeParent=root.superview;
+    entryData(entry)->original=window;entryData(entry)->root=root;entryData(entry)->button=button;entryData(entry)->item=item;
+    entryData(entry)->buttonClass=object_getClass(button);entryData(entry)->proxy=proxy;
+    entryData(entry)->savedFrame=root.frame;entryData(entry)->savedButtonFrame=button.frame;entryData(entry)->savedMask=root.autoresizingMask;
+    entryData(entry)->savedPosts=root.postsFrameChangedNotifications;entryData(entry)->savedTranslates=root.translatesAutoresizingMaskIntoConstraints;
+    entryData(entry)->savedAppearance=root.appearance;
+    entryData(entry)->observers=[NSMutableArray new];entryData(entry)->native=NSZeroRect;
+    entryData(entry)->raster=YES;entryData(entry)->dirty=YES;entryData(entry)->nativeParent=root.superview;
     NSMutableArray *constraints=[NSMutableArray new];
     for(NSView *ancestor=root.superview;ancestor;ancestor=ancestor.superview)
         for(NSLayoutConstraint *constraint in ancestor.constraints)
             if(constraint.firstItem==root || constraint.secondItem==root)[constraints addObject:constraint];
-    entry->nativeConstraints=constraints;
+    entryData(entry)->nativeConstraints=constraints;
     NSAppearance *appearance=root.effectiveAppearance;
     [NSLayoutConstraint deactivateConstraints:constraints];
     [root removeFromSuperview];
     root.appearance=appearance;
-    entry->buttonHeight=[root.heightAnchor constraintEqualToConstant:NSHeight(entry->savedFrame)>0?NSHeight(entry->savedFrame):22];
-    entry->buttonHeight.active=YES;
+    entryData(entry)->buttonHeight=[root.heightAnchor constraintEqualToConstant:NSHeight(entryData(entry)->savedFrame)>0?NSHeight(entryData(entry)->savedFrame):22];
+    entryData(entry)->buttonHeight.active=YES;
     root.postsFrameChangedNotifications=YES;
     object_setClass(button,proxy);
-    id cell=button.cell;entry->cellClass=cell?object_getClass(cell):Nil;
-    entry->cellProxy=cell?cellProxyFor(entry->cellClass):Nil;
-    if(entry->cellProxy)object_setClass(cell,entry->cellProxy);
+    id cell=button.cell;entryData(entry)->cellClass=cell?object_getClass(cell):Nil;
+    entryData(entry)->cellProxy=cell?cellProxyFor(entryData(entry)->cellClass):Nil;
+    if(entryData(entry)->cellProxy)object_setClass(cell,entryData(entry)->cellProxy);
     objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [entries addObject:entry];
-    entry->retired=mak4_status_registration_retire(item);
+    entryData(entry)->retired=mak4_status_registration_retire(item);
     watch(entry,NSViewFrameDidChangeNotification,root,^{if(!laying)scheduleLayout();});
     watchClose(entry,window);
     for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
@@ -983,7 +935,8 @@ void host(NSWindow *window){
     // item reusing the window is eligible normally.
     NSHashTable *closed=objc_getAssociatedObject(window,closedKey());
     if([closed containsObject:item])return;
-    MAK4_STATUS_ENTRY *entry=[MAK4_STATUS_ENTRY new];entry->popupEdge=NAN;
+    NSObject *entry=mak4_status_entry_create();
+    if(!entry)throw std::runtime_error("Cannot create status entry");
     NSView *owned=getter(item,"view");
     NSView *wrapper=button.superview;
     if(panelMode && hostButtons && button && proxy && !owned && mak4_status_views_hooked() && !restrictedOwner() && wrapper.superview &&
@@ -1000,27 +953,27 @@ void host(NSWindow *window){
     if(rasterize && mak4_status_lifecycle_retire(item))return;
     rasterize &= !windowed;
     NSView *root=own || rasterize || windowed?owned:window.contentView;
-    entry->original=window;entry->root=root;entry->button=button;entry->item=item;
-    entry->buttonClass=button?object_getClass(button):Nil;entry->proxy=proxy;
-    entry->savedFrame=root.frame;entry->savedButtonFrame=button.frame;entry->savedMask=root.autoresizingMask;entry->savedPosts=root.postsFrameChangedNotifications;
-    entry->savedTranslates=root.translatesAutoresizingMaskIntoConstraints;
-    entry->observers=[NSMutableArray new];entry->native=NSZeroRect;
+    entryData(entry)->original=window;entryData(entry)->root=root;entryData(entry)->button=button;entryData(entry)->item=item;
+    entryData(entry)->buttonClass=button?object_getClass(button):Nil;entryData(entry)->proxy=proxy;
+    entryData(entry)->savedFrame=root.frame;entryData(entry)->savedButtonFrame=button.frame;entryData(entry)->savedMask=root.autoresizingMask;entryData(entry)->savedPosts=root.postsFrameChangedNotifications;
+    entryData(entry)->savedTranslates=root.translatesAutoresizingMaskIntoConstraints;
+    entryData(entry)->observers=[NSMutableArray new];entryData(entry)->native=NSZeroRect;
     bool windowless=rasterize;
     if(windowless){
-        entry->raster=YES;entry->dirty=YES;entry->button=nil;
-        entry->nativeParent=root.superview;
+        entryData(entry)->raster=YES;entryData(entry)->dirty=YES;entryData(entry)->button=nil;
+        entryData(entry)->nativeParent=root.superview;
         NSMutableArray *constraints=[NSMutableArray new];
         for(NSView *ancestor=root;ancestor;ancestor=ancestor.superview)
             for(NSLayoutConstraint *constraint in ancestor.constraints)
                 if(constraint.firstItem==root || constraint.secondItem==root)[constraints addObject:constraint];
-        entry->nativeConstraints=constraints;
+        entryData(entry)->nativeConstraints=constraints;
         [NSLayoutConstraint deactivateConstraints:constraints];
         [root removeFromSuperview];root.translatesAutoresizingMaskIntoConstraints=YES;
         root.postsFrameChangedNotifications=YES;
         objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [entries addObject:entry];
         // Drawn by the panel, the item leaves WindowServer's system status bar.
-        entry->retired=mak4_status_registration_retire(item);
+        entryData(entry)->retired=mak4_status_registration_retire(item);
         watch(entry,NSViewFrameDidChangeNotification,root,^{if(!laying)scheduleLayout();});
         watchClose(entry,window);
         for(NSString *name in @[NSWindowDidMoveNotification,NSWindowDidResizeNotification,NSWindowDidChangeScreenNotification])
@@ -1041,21 +994,21 @@ void host(NSWindow *window){
     NSView *container=mak4_status_slot_create(frame,panelMode?button:nil,content);
     if(!container)throw std::runtime_error("Cannot create status slot view");
     panel.contentView=container;
-    entry->host=panel;entry->container=container;
+    entryData(entry)->host=panel;entryData(entry)->container=container;
     // A container keeps the host at the bar height; as a direct content view AppKit forces 24 pt.
-    entry->placeholder=[[NSView alloc] initWithFrame:root.frame];
+    entryData(entry)->placeholder=[[NSView alloc] initWithFrame:root.frame];
     if(own || windowed){
-        entry->nativeParent=root.superview;
+        entryData(entry)->nativeParent=root.superview;
         NSMutableArray *constraints=[NSMutableArray new];
         for(NSView *ancestor=root;ancestor;ancestor=ancestor.superview)
             for(NSLayoutConstraint *constraint in ancestor.constraints)
                 if(constraint.firstItem==root || constraint.secondItem==root)[constraints addObject:constraint];
-        entry->nativeConstraints=constraints;
+        entryData(entry)->nativeConstraints=constraints;
         [NSLayoutConstraint deactivateConstraints:constraints];
         [root removeFromSuperview];
-        [entry->nativeParent addSubview:entry->placeholder];
+        [entryData(entry)->nativeParent addSubview:entryData(entry)->placeholder];
         root.translatesAutoresizingMaskIntoConstraints=YES;
-    }else window.contentView=entry->placeholder;
+    }else window.contentView=entryData(entry)->placeholder;
     [container addSubview:root];
     // Width must stay flexible: item length changes reach the root through the host's constraint
     // pass, which grows the window and relies on autoresizing to widen the root.
@@ -1063,9 +1016,9 @@ void host(NSWindow *window){
     root.postsFrameChangedNotifications=YES;
     if(button){
         object_setClass(button,proxy);
-        id cell=button.cell;entry->cellClass=cell?object_getClass(cell):Nil;
-        entry->cellProxy=panelMode && cell?cellProxyFor(entry->cellClass):Nil;
-        if(entry->cellProxy)object_setClass(cell,entry->cellProxy);
+        id cell=button.cell;entryData(entry)->cellClass=cell?object_getClass(cell):Nil;
+        entryData(entry)->cellProxy=panelMode && cell?cellProxyFor(entryData(entry)->cellClass):Nil;
+        if(entryData(entry)->cellProxy)object_setClass(cell,entryData(entry)->cellProxy);
     }
     else {++customs;watchDrags();}
     [entries addObject:entry];
@@ -1085,7 +1038,7 @@ void adoptWindow(NSWindow *window){
     static Class windowClass=objc_getClass("NSStatusBarWindow");
     // A removed item's window is closed and ordered out before its last occlusion event.
     if(!windowClass || ![window isKindOfClass:windowClass] || !window.visible || [rejected containsObject:window])return;
-    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window)return;
+    for(NSObject *entry in entries)if(entryData(entry)->original==window)return;
     NSUInteger count=entries.count;
     host(window);
     if(entries.count==count)[rejected addObject:window];
@@ -1100,70 +1053,70 @@ void adopt(){
         // A removed item's window is closed but can stay listed while something retains it.
         if(![window isKindOfClass:windowClass] || !window.visible)continue;
         bool known=false;
-        for(MAK4_STATUS_ENTRY *entry in entries)known=known || entry->original==window;
+        for(NSObject *entry in entries)known=known || entryData(entry)->original==window;
         if(!known)host(window);
     }
 }
-void unhost(MAK4_STATUS_ENTRY *entry){
+void unhost(NSObject *entry){
     if(![entries containsObject:entry])return;
-    for(id token in entry->observers)[NSNotificationCenter.defaultCenter removeObserver:token];
-    observing-=entry->observers.count;entry->observers=nil;
-    if(entry->raster){
-        NSView *root=entry->root;
-        if(entry->retired){mak4_status_registration_restore(entry->item);entry->retired=NO;}
+    for(id token in entryData(entry)->observers)[NSNotificationCenter.defaultCenter removeObserver:token];
+    observing-=entryData(entry)->observers.count;entryData(entry)->observers=nil;
+    if(entryData(entry)->raster){
+        NSView *root=entryData(entry)->root;
+        if(entryData(entry)->retired){mak4_status_registration_restore(entryData(entry)->item);entryData(entry)->retired=NO;}
         if(root)setPanelDrawn(entry,NO);
         if(!root){[entries removeObject:entry];return;}
-        if(NSButton *button=(NSButton *)entry->button){
-            entry->buttonHeight.active=NO;entry->buttonHeight=nil;
-            entry->highlighted=NO;entry->pressedButton=0;
-            if(object_getClass(button)==entry->proxy)object_setClass(button,entry->buttonClass);
+        if(NSButton *button=(NSButton *)entryData(entry)->button){
+            entryData(entry)->buttonHeight.active=NO;entryData(entry)->buttonHeight=nil;
+            entryData(entry)->highlighted=NO;entryData(entry)->pressedButton=0;
+            if(object_getClass(button)==entryData(entry)->proxy)object_setClass(button,entryData(entry)->buttonClass);
             else ++keptClasses;
-            if(entry->cellProxy && object_getClass(button.cell)==entry->cellProxy)object_setClass(button.cell,entry->cellClass);
+            if(entryData(entry)->cellProxy && object_getClass(button.cell)==entryData(entry)->cellProxy)object_setClass(button.cell,entryData(entry)->cellClass);
             objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            root.appearance=entry->savedAppearance;
-            root.postsFrameChangedNotifications=entry->savedPosts;
-            root.translatesAutoresizingMaskIntoConstraints=entry->savedTranslates;
-            if(entry->nativeParent && root.superview!=entry->nativeParent)[entry->nativeParent addSubview:root];
-            [NSLayoutConstraint activateConstraints:entry->nativeConstraints];
+            root.appearance=entryData(entry)->savedAppearance;
+            root.postsFrameChangedNotifications=entryData(entry)->savedPosts;
+            root.translatesAutoresizingMaskIntoConstraints=entryData(entry)->savedTranslates;
+            if(entryData(entry)->nativeParent && root.superview!=entryData(entry)->nativeParent)[entryData(entry)->nativeParent addSubview:root];
+            [NSLayoutConstraint activateConstraints:entryData(entry)->nativeConstraints];
             [entries removeObject:entry];return;
         }
-        bool owns=getter(entry->item,"view")==root;
+        bool owns=getter(entryData(entry)->item,"view")==root;
         objc_setAssociatedObject(root,sel_registerName("mak4WindowlessTray"),nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if(owns && entry->nativeParent)[entry->nativeParent addSubview:root];
-        root.frame=entry->savedFrame;root.autoresizingMask=entry->savedMask;
-        root.postsFrameChangedNotifications=entry->savedPosts;
-        root.translatesAutoresizingMaskIntoConstraints=entry->savedTranslates;
-        if(owns)[NSLayoutConstraint activateConstraints:entry->nativeConstraints];
+        if(owns && entryData(entry)->nativeParent)[entryData(entry)->nativeParent addSubview:root];
+        root.frame=entryData(entry)->savedFrame;root.autoresizingMask=entryData(entry)->savedMask;
+        root.postsFrameChangedNotifications=entryData(entry)->savedPosts;
+        root.translatesAutoresizingMaskIntoConstraints=entryData(entry)->savedTranslates;
+        if(owns)[NSLayoutConstraint activateConstraints:entryData(entry)->nativeConstraints];
         [entries removeObject:entry];return;
     }
     // Someone else (KVO) subclassed the proxy: keep its isa, the proxy forwards when unhosted.
-    if(!entry->button){
+    if(!entryData(entry)->button){
         if(!--customs && dragMonitor){[NSEvent removeMonitor:dragMonitor];dragMonitor=nil;draggingEntry=nil;pressedEntry=nil;}
-    }else if(object_getClass(entry->button)==entry->proxy)object_setClass(entry->button,entry->buttonClass);
+    }else if(object_getClass(entryData(entry)->button)==entryData(entry)->proxy)object_setClass(entryData(entry)->button,entryData(entry)->buttonClass);
     else ++keptClasses;
-    if(entry->button && entry->cellProxy && object_getClass(entry->button.cell)==entry->cellProxy)object_setClass(entry->button.cell,entry->cellClass);
-    [entry->active removeFromSuperlayer];entry->active=nil;
-    NSView *root=entry->root;
-    root.postsFrameChangedNotifications=entry->savedPosts;
-    root.autoresizingMask=entry->savedMask;
-    NSPanel *panel=entry->host;entry->host=nil;
+    if(entryData(entry)->button && entryData(entry)->cellProxy && object_getClass(entryData(entry)->button.cell)==entryData(entry)->cellProxy)object_setClass(entryData(entry)->button.cell,entryData(entry)->cellClass);
+    [entryData(entry)->active removeFromSuperlayer];entryData(entry)->active=nil;
+    NSView *root=entryData(entry)->root;
+    root.postsFrameChangedNotifications=entryData(entry)->savedPosts;
+    root.autoresizingMask=entryData(entry)->savedMask;
+    NSPanel *panel=entryData(entry)->host;entryData(entry)->host=nil;
     // Popovers anchored to the item are children of the host; they would stay behind.
     bool children=panel.childWindows.count;
     NSPoint hostedOrigin=[panel convertRectToScreen:[root convertRect:root.bounds toView:nil]].origin;
-    if(root.superview==entry->container){
+    if(root.superview==entryData(entry)->container){
         NSSize size=root.frame.size;
-        if(entry->nativeParent){
-            [root removeFromSuperview];[entry->placeholder removeFromSuperview];
-            [entry->nativeParent addSubview:root];root.translatesAutoresizingMaskIntoConstraints=entry->savedTranslates;
-        }else entry->original.contentView=root;
+        if(entryData(entry)->nativeParent){
+            [root removeFromSuperview];[entryData(entry)->placeholder removeFromSuperview];
+            [entryData(entry)->nativeParent addSubview:root];root.translatesAutoresizingMaskIntoConstraints=entryData(entry)->savedTranslates;
+        }else entryData(entry)->original.contentView=root;
         // Keep a length the item set while hosted; the native window follows the root.
-        NSRect frame=entry->nativeParent?entry->savedFrame:NSMakeRect(entry->savedFrame.origin.x,entry->savedFrame.origin.y,size.width,entry->savedFrame.size.height);
+        NSRect frame=entryData(entry)->nativeParent?entryData(entry)->savedFrame:NSMakeRect(entryData(entry)->savedFrame.origin.x,entryData(entry)->savedFrame.origin.y,size.width,entryData(entry)->savedFrame.size.height);
         if(!NSEqualRects(root.frame,frame))root.frame=frame;
-        if(entry->nativeParent)[NSLayoutConstraint activateConstraints:entry->nativeConstraints];
-        if(entry->button){
-            NSRect button=entry->savedButtonFrame;
-            button.size.width+=NSWidth(root.frame)-NSWidth(entry->savedFrame);
-            entry->button.frame=button;
+        if(entryData(entry)->nativeParent)[NSLayoutConstraint activateConstraints:entryData(entry)->nativeConstraints];
+        if(entryData(entry)->button){
+            NSRect button=entryData(entry)->savedButtonFrame;
+            button.size.width+=NSWidth(root.frame)-NSWidth(entryData(entry)->savedFrame);
+            entryData(entry)->button.frame=button;
         }
     }
     NSMutableArray<NSWindow *> *openModules=[NSMutableArray new];
@@ -1172,8 +1125,8 @@ void unhost(MAK4_STATUS_ENTRY *entry){
     if(children || openModules.count){
         // NSWindow.frame of a status window can be stale; ask WindowServer once.
         nativeFrames({entry});
-        NSRect native=NSIsEmptyRect(entry->native)?entry->original.frame:entry->native;
-        carry(panel,entry->original,hostedOrigin,NSMakePoint(NSMinX(native)+NSMinX(root.frame),NSMinY(native)+NSMinY(root.frame)));
+        NSRect native=NSIsEmptyRect(entryData(entry)->native)?entryData(entry)->original.frame:entryData(entry)->native;
+        carry(panel,entryData(entry)->original,hostedOrigin,NSMakePoint(NSMinX(native)+NSMinX(root.frame),NSMinY(native)+NSMinY(root.frame)));
         for(NSWindow *window in openModules){
             NSValue *value=[moduleAnchors objectForKey:window];
             [modules removeObjectForKey:window];[moduleAnchors removeObjectForKey:window];
@@ -1199,11 +1152,11 @@ void unhost(MAK4_STATUS_ENTRY *entry){
 }
 // NSWindow.frame of a status window can be stale; WindowServer owns its real position.
 // One WindowServer query for exactly these windows; never a global window list.
-void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown){
+void nativeFrames(const std::vector<NSObject *> &shown){
     std::vector<const void *> numbers;
-    for(MAK4_STATUS_ENTRY *entry:shown){
-        entry->native=NSZeroRect;
-        if(entry->original.windowNumber>0)numbers.push_back((const void *)(uintptr_t)entry->original.windowNumber);
+    for(NSObject *entry:shown){
+        entryData(entry)->native=NSZeroRect;
+        if(entryData(entry)->original.windowNumber>0)numbers.push_back((const void *)(uintptr_t)entryData(entry)->original.windowNumber);
     }
     if(numbers.empty())return;
     CFArrayRef ids=CFArrayCreate(nullptr,numbers.data(),numbers.size(),nullptr);
@@ -1212,34 +1165,34 @@ void nativeFrames(const std::vector<MAK4_STATUS_ENTRY *> &shown){
     for(NSDictionary *info in (__bridge NSArray *)list){
         CGRect bounds;NSInteger number=[info[(id)kCGWindowNumber] integerValue];
         if(![info[(id)kCGWindowIsOnscreen] boolValue] || !CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)info[(id)kCGWindowBounds],&bounds))continue;
-        for(MAK4_STATUS_ENTRY *entry:shown)if(entry->original.windowNumber==number)
-            entry->native=NSMakeRect(bounds.origin.x,primary-bounds.origin.y-bounds.size.height,bounds.size.width,bounds.size.height);
+        for(NSObject *entry:shown)if(entryData(entry)->original.windowNumber==number)
+            entryData(entry)->native=NSMakeRect(bounds.origin.x,primary-bounds.origin.y-bounds.size.height,bounds.size.width,bounds.size.height);
     }
     if(list)CFRelease(list);
 }
 // A source window takes its whole cell, its content centred in it, both where panelLayout
 // places it and where only the host's layout reaches the owner (applySourceLayout).
-void placeSource(MAK4_STATUS_ENTRY *entry,NSRect frame,NSSize size){
-    if(!NSEqualRects(entry->host.frame,frame))[entry->host setFrame:frame display:NO];
+void placeSource(NSObject *entry,NSRect frame,NSSize size){
+    if(!NSEqualRects(entryData(entry)->host.frame,frame))[entryData(entry)->host setFrame:frame display:NO];
     // Standard status buttons own their whole KDE slot, including the top
     // and bottom edge. Custom native view trees retain their measured height.
-    NSView *ownView=getter(entry->item,"view");
+    NSView *ownView=getter(entryData(entry)->item,"view");
     bool own=flag(ownView,"mak4OwnTrayView").value_or(false);
-    CGFloat innerHeight=(entry->button || own)?NSHeight(frame):size.height;
+    CGFloat innerHeight=(entryData(entry)->button || own)?NSHeight(frame):size.height;
     NSRect inner=NSMakeRect(round((NSWidth(frame)-size.width)/2),round((NSHeight(frame)-innerHeight)/2),size.width,innerHeight);
-    if(!NSEqualRects(entry->root.frame,inner))entry->root.frame=inner;
-    if(own && ownView!=entry->root){
+    if(!NSEqualRects(entryData(entry)->root.frame,inner))entryData(entry)->root.frame=inner;
+    if(own && ownView!=entryData(entry)->root){
         NSView *wrapper=ownView.superview;
-        if(wrapper!=entry->root)wrapper.frame=NSMakeRect((size.width-22)/2,0,22,innerHeight);
+        if(wrapper!=entryData(entry)->root)wrapper.frame=NSMakeRect((size.width-22)/2,0,22,innerHeight);
         ownView.frame=NSMakeRect(0,0,22,innerHeight);
     }
     // Only a button that is the slot's direct child takes the full slot. Some owners
     // wrap it (Qt: a 22x22 container centred in the slot); resizing such a button to
     // the slot moved its image up by the container's offset. It keeps its own frame;
     // the container's hitTest still routes the whole slot to it.
-    if(entry->button){
-        NSRect button=entry->button.superview==entry->root?NSMakeRect(0,0,size.width,innerHeight):entry->savedButtonFrame;
-        if(!NSEqualRects(entry->button.frame,button))entry->button.frame=button;
+    if(entryData(entry)->button){
+        NSRect button=entryData(entry)->button.superview==entryData(entry)->root?NSMakeRect(0,0,size.width,innerHeight):entryData(entry)->savedButtonFrame;
+        if(!NSEqualRects(entryData(entry)->button.frame,button))entryData(entry)->button.frame=button;
     }
 }
 void announceWidth(CGFloat width){
@@ -1250,24 +1203,24 @@ void announceWidth(CGFloat width){
     announcedWidth=width;
     if(result!=KERN_SUCCESS)[NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:message userInfo:nil deliverImmediately:YES];
 }
-void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
+void panelLayout(std::vector<NSObject *> &shown){
     NSMutableArray *surfaces=[NSMutableArray new];
     // A windowless button's width is its wrapper's, which AppKit's constraints resolve on request.
-    for(MAK4_STATUS_ENTRY *entry:shown)if(entry->raster && entry->button)[entry->root layoutSubtreeIfNeeded];
+    for(NSObject *entry:shown)if(entryData(entry)->raster && entryData(entry)->button)[entryData(entry)->root layoutSubtreeIfNeeded];
     // Apple's order from the clock (status-order.c): retired native windows have no position.
     std::vector<Mak4StatusOrder> order(shown.size());
     for(size_t i=0;i<shown.size();++i)
-        order[i]={mak4_status_preferred_position((__bridge void *)shown[i]->item),itemIdentity(shown[i]),i,(__bridge void *)shown[i]};
+        order[i]={mak4_status_preferred_position((__bridge void *)entryData(shown[i])->item),itemIdentity(shown[i]),i,(__bridge void *)shown[i]};
     mak4_status_order(order.data(),order.size());
-    for(size_t i=0;i<shown.size();++i)shown[i]=(__bridge MAK4_STATUS_ENTRY *)order[i].value;
+    for(size_t i=0;i<shown.size();++i)shown[i]=(__bridge NSObject *)order[i].value;
     bool ownGrid=!shown.empty();
-    for(MAK4_STATUS_ENTRY *entry:shown)ownGrid &= flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false);
+    for(NSObject *entry:shown)ownGrid &= flag(getter(entryData(entry)->item,"view"),"mak4OwnTrayView").value_or(false);
     auto grid=tray_grid_metrics((int)std::lround(panelHeight),shown.size());
     CGFloat total=ownGrid?(grid.columns*grid.cellWidth):0;
-    if(!ownGrid)for(MAK4_STATUS_ENTRY *entry:shown)total+=flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false)?grid.cellWidth:entry->root.frame.size.width;
+    if(!ownGrid)for(NSObject *entry:shown)total+=flag(getter(entryData(entry)->item,"view"),"mak4OwnTrayView").value_or(false)?grid.cellWidth:entryData(entry)->root.frame.size.width;
     announceWidth(total);
     CGFloat x=panelRight;
-    bool rasterOnly=!shown.empty();for(MAK4_STATUS_ENTRY *entry:shown)rasterOnly &= entry->raster;
+    bool rasterOnly=!shown.empty();for(NSObject *entry:shown)rasterOnly &= entryData(entry)->raster;
     menuSpaces::Target active;
     if(!rasterOnly){
         NSArray *topology=nativePresentation::managedDisplays();
@@ -1279,46 +1232,46 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     // visible frame to the fullscreen wall for one compositor frame. Such a pass
     // keeps the published surfaces: publishing fewer would make the host drop
     // and recreate every tray layer on each desktop switch.
-    if(panelRight<0){for(MAK4_STATUS_ENTRY *entry:shown){[entry->host orderOut:nil];entry->context=0;}}
+    if(panelRight<0){for(NSObject *entry:shown){[entryData(entry)->host orderOut:nil];entryData(entry)->context=0;}}
     if(panelRight<0 || (!rasterOnly && (!active.space || (panelSpace && panelSpace!=active.parent))))return;
     NSUInteger gridIndex=0;
-    for(MAK4_STATUS_ENTRY *entry:shown){
-        NSSize size=entry->root.frame.size;
-        if(flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false))size.width=grid.cellWidth;
+    for(NSObject *entry:shown){
+        NSSize size=entryData(entry)->root.frame.size;
+        if(flag(getter(entryData(entry)->item,"view"),"mak4OwnTrayView").value_or(false))size.width=grid.cellWidth;
         CGFloat height=ownGrid?grid.cellHeight:panelHeight;
         if(ownGrid){size.width=grid.cellWidth;x=panelRight-(gridIndex/grid.rows+1)*grid.cellWidth;}
         else x-=size.width;
         CGFloat y=ownGrid?panelY+panelHeight-(gridIndex%grid.rows+1)*height:panelY;
         ++gridIndex;
-        if(entry->raster){
-            NSSize cell=entry->cell.width>0?entry->cell:NSMakeSize(size.width,height);
+        if(entryData(entry)->raster){
+            NSSize cell=entryData(entry)->cell.width>0?entryData(entry)->cell:NSMakeSize(size.width,height);
             NSRect frame=NSMakeRect(0,0,cell.width,cell.height);
-            CGFloat scale=entry->slotScale>0?entry->slotScale:entry->original.backingScaleFactor;
+            CGFloat scale=entryData(entry)->slotScale>0?entryData(entry)->slotScale:entryData(entry)->original.backingScaleFactor;
             if(scale<=0)scale=1;
             // A windowless button keeps the size its constraints give it and is drawn centred in the cell.
-            if(entry->button){if(!NSEqualSizes(entry->rendered,frame.size)){entry->rendered=frame.size;entry->dirty=YES;}}
+            if(entryData(entry)->button){if(!NSEqualSizes(entryData(entry)->rendered,frame.size)){entryData(entry)->rendered=frame.size;entryData(entry)->dirty=YES;}}
             else{
                 // A custom view keeps its width; an owned view is the whole cell.
-                if(mak4_status_content_place(entry->root,size,cell,ownTray(entry)))entry->dirty=YES;
+                if(mak4_status_content_place(entryData(entry)->root,size,cell,ownTray(entry)))entryData(entry)->dirty=YES;
             }
             // Where mak4_status_render_cell centres the drawn view, as root coordinates in the cell.
             // A parentless root keeps a zero origin: AppKit draws nothing for one moved off it.
-            NSView *drawn=entry->button?:entry->root;
-            NSPoint origin=mak4_status_content_origin(entry->root,drawn,cell,scale);
-            mak4_status_model_align((__bridge void *)entry->root,origin.x,origin.y);
-            if(!NSEqualPoints(origin,entry->drawnOrigin)){entry->drawnOrigin=origin;mak4_status_views_slot(entry->root,drawnSlot(entry));}
-            if(entry->pixelScale!=scale){entry->pixelScale=scale;entry->dirty=YES;}
-            if(entry->dirty && entry->pixelBound && !entry->panelDrawn){
+            NSView *drawn=entryData(entry)->button?:entryData(entry)->root;
+            NSPoint origin=mak4_status_content_origin(entryData(entry)->root,drawn,cell,scale);
+            mak4_status_model_align((__bridge void *)entryData(entry)->root,origin.x,origin.y);
+            if(!NSEqualPoints(origin,entryData(entry)->drawnOrigin)){entryData(entry)->drawnOrigin=origin;mak4_status_views_slot(entryData(entry)->root,drawnSlot(entry));}
+            if(entryData(entry)->pixelScale!=scale){entryData(entry)->pixelScale=scale;entryData(entry)->dirty=YES;}
+            if(entryData(entry)->dirty && entryData(entry)->pixelBound && !entryData(entry)->panelDrawn){
                 IOSurfaceRef surface=nullptr;
                 mak4_status_views_rendering(1);
-                @try{surface=mak4_status_render_cached(&entry->canvas,entry->root,entry->button?:entry->root,NSWidth(frame),NSHeight(frame),scale,entry->highlighted,entry->pixels);}
+                @try{surface=mak4_status_render_cached(&entryData(entry)->canvas,entryData(entry)->root,entryData(entry)->button?:entryData(entry)->root,NSWidth(frame),NSHeight(frame),scale,entryData(entry)->highlighted,entryData(entry)->pixels);}
                 @finally{mak4_status_views_rendering(0);}
-                ++pixelRenders;++entry->renders;
+                ++pixelRenders;++entryData(entry)->renders;
                 if(surface){
                     int published=0;
-                    pixelLastResult=pixelTransport?mak4_status_owner_publish(pixelTransport,itemIdentity(entry),surface,&entry->pixels,&published):
-                        mak4_status_publish_pixels(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&pixelHost,itemIdentity(entry),surface,&entry->pixels,&published);
-                    if(pixelLastResult==KERN_SUCCESS){entry->dirty=NO;if(published){++pixelPublishes;++entry->publishes;}else ++pixelUnchanged;}
+                    pixelLastResult=pixelTransport?mak4_status_owner_publish(pixelTransport,itemIdentity(entry),surface,&entryData(entry)->pixels,&published):
+                        mak4_status_publish_pixels(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&pixelHost,itemIdentity(entry),surface,&entryData(entry)->pixels,&published);
+                    if(pixelLastResult==KERN_SUCCESS){entryData(entry)->dirty=NO;if(published){++pixelPublishes;++entryData(entry)->publishes;}else ++pixelUnchanged;}
                     else{
                         ++pixelFailures;
                         if(pixelLastResult==MACH_SEND_TIMED_OUT)mak4_status_retry_schedule(&pixelRetry,scheduleLayout);
@@ -1327,44 +1280,44 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
                 }else ++pixelFailures;
 
             }
-            if(entry->panelDrawn)entry->dirty=NO;
+            if(entryData(entry)->panelDrawn)entryData(entry)->dirty=NO;
             NSMutableDictionary *surface=[@{@"window":@(itemIdentity(entry)),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
                 @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(ownTray(entry)?22:size.width)} mutableCopy];
-            [surface addEntriesFromDictionary:mak4_status_accessibility(entry->button?:entry->root,entry->item.menu!=nil)];
-            double position=mak4_status_preferred_position((__bridge void *)entry->item);
+            [surface addEntriesFromDictionary:mak4_status_accessibility(entryData(entry)->button?:entryData(entry)->root,entryData(entry)->item.menu!=nil)];
+            double position=mak4_status_preferred_position((__bridge void *)entryData(entry)->item);
             if(std::isfinite(position))surface[@"position"]=@(position);
-            if(NSString *applet=viewString(entry->button?:entry->root,"mak4TrayApplet")){
+            if(NSString *applet=viewString(entryData(entry)->button?:entryData(entry)->root,"mak4TrayApplet")){
                 surface[@"applet"]=applet;
-                if(NSString *icon=viewString(entry->button?:entry->root,"mak4TrayAppletIcon"))surface[@"icon"]=icon;
-                if(NSString *label=viewString(entry->button?:entry->root,"mak4TrayAppletLabel"))surface[@"label"]=label;
+                if(NSString *icon=viewString(entryData(entry)->button?:entryData(entry)->root,"mak4TrayAppletIcon"))surface[@"icon"]=icon;
+                if(NSString *label=viewString(entryData(entry)->button?:entryData(entry)->root,"mak4TrayAppletLabel"))surface[@"label"]=label;
             }
             [surfaces addObject:surface];
             continue;
         }
         // A placed source takes its whole host cell; its content is centred in it.
-        bool placed=entry->nativeInput && !NSIsEmptyRect(entry->panelSlot);
-        NSRect sourceFrame=placed?entry->panelSlot:NSMakeRect(-20000-(CGFloat)gridIndex*1000,-20000,size.width,height);
+        bool placed=entryData(entry)->nativeInput && !NSIsEmptyRect(entryData(entry)->panelSlot);
+        NSRect sourceFrame=placed?entryData(entry)->panelSlot:NSMakeRect(-20000-(CGFloat)gridIndex*1000,-20000,size.width,height);
         if(!placed)sourceFrame.size=NSMakeSize(size.width,height);
         placeSource(entry,sourceFrame,size);
-        NSView *ownView=getter(entry->item,"view");
+        NSView *ownView=getter(entryData(entry)->item,"view");
         bool own=flag(ownView,"mak4OwnTrayView").value_or(false);
-        entry->host.alphaValue=1;
+        entryData(entry)->host.alphaValue=1;
         // The live context keeps updating; only a new or hidden source needs one.
-        uint32_t live=[[[entry->host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"] unsignedIntValue];
-        if(!entry->context || live!=entry->context || (!entry->nativeInput && (!entry->host.visible || !(entry->host.occlusionState&NSWindowOcclusionStateVisible)))){
+        uint32_t live=[[[entryData(entry)->host.contentView.layer valueForKey:@"context"] valueForKey:@"contextId"] unsignedIntValue];
+        if(!entryData(entry)->context || live!=entryData(entry)->context || (!entryData(entry)->nativeInput && (!entryData(entry)->host.visible || !(entryData(entry)->host.occlusionState&NSWindowOcclusionStateVisible)))){
             ++sourceContexts;
-            entry->context=remoteSurface::context(entry->host);
+            entryData(entry)->context=remoteSurface::context(entryData(entry)->host);
         }
-        uint32_t context=entry->context;
-        if(entry->nativeInput)entry->host.ignoresMouseEvents=!entry->slotVisible;
+        uint32_t context=entryData(entry)->context;
+        if(entryData(entry)->nativeInput)entryData(entry)->host.ignoresMouseEvents=!entryData(entry)->slotVisible;
         // The tray cell holds the item's content: its own view, or the wrapper AppKit sizes to its
         // length, not the status window's padded content view.
-        NSView *content=own?ownView:ownView?:entry->button.superview!=entry->root?entry->button.superview:entry->button;
+        NSView *content=own?ownView:ownView?:entryData(entry)->button.superview!=entryData(entry)->root?entryData(entry)->button.superview:entryData(entry)->button;
         CGFloat length=own?22:content?NSWidth(content.frame):size.width;
         if(context){
-            NSMutableDictionary *surface=[@{@"window":@(entry->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
+            NSMutableDictionary *surface=[@{@"window":@(entryData(entry)->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
                 @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(length),@"sequence":@(itemIdentity(entry))} mutableCopy];
-            double position=mak4_status_preferred_position((__bridge void *)entry->item);
+            double position=mak4_status_preferred_position((__bridge void *)entryData(entry)->item);
             if(std::isfinite(position))surface[@"position"]=@(position);
             [surfaces addObject:surface];
         }
@@ -1383,30 +1336,30 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
 void layout(){
     layoutPending=false;
     if(!installed)return;
-    if(panelMode)mak4_status_lifecycle_sync(MAK4_STATUS_ENTRY.class,entries,&lifecycleCalls);
+    if(panelMode)mak4_status_lifecycle_sync(entries,&lifecycleCalls);
     ++layouts;laying=true;packedGroups=0;
-    std::vector<MAK4_STATUS_ENTRY *> shown;
-    for(MAK4_STATUS_ENTRY *entry in [entries copy]){
-        NSStatusItem *item=entry->item;
+    std::vector<NSObject *> shown;
+    for(NSObject *entry in [entries copy]){
+        NSStatusItem *item=entryData(entry)->item;
         // Released by the app without removeStatusItem:; its window normally closes first.
         if(!item){unhost(entry);continue;}
-        mak4_status_model_show((__bridge void *)entry->root,entry->slotVisible);
-        if(entry->raster && !entry->button && getter(item,"view")!=entry->root){NSWindow *window=entry->original;unhost(entry);host(window);scheduleLayout();continue;}
-        if(!item.visible){[entry->host orderOut:nil];continue;}
+        mak4_status_model_show((__bridge void *)entryData(entry)->root,entryData(entry)->slotVisible);
+        if(entryData(entry)->raster && !entryData(entry)->button && getter(item,"view")!=entryData(entry)->root){NSWindow *window=entryData(entry)->original;unhost(entry);host(window);scheduleLayout();continue;}
+        if(!item.visible){[entryData(entry)->host orderOut:nil];continue;}
         shown.push_back(entry);
     }
     if(panelMode){panelLayout(shown);laying=false;return;}
     nativeFrames(shown);
-    std::map<NSUInteger,std::vector<MAK4_STATUS_ENTRY *>> groups;
+    std::map<NSUInteger,std::vector<NSObject *>> groups;
     NSArray<NSScreen *> *screens=NSScreen.screens;
-    for(MAK4_STATUS_ENTRY *entry:shown){
+    for(NSObject *entry:shown){
         // item.visible expresses the application's preference, not whether the
         // native bar is revealed in this Space. An offscreen/unplaced native
         // slot must not create a permanently visible replacement in fullscreen.
         NSUInteger index=NSNotFound;
-        if(!NSIsEmptyRect(entry->native))for(NSUInteger i=0;i<screens.count;++i)
-            if(NSIntersectsRect(entry->native,screens[i].frame)){index=i;break;}
-        if(index==NSNotFound){[entry->host orderOut:nil];continue;}
+        if(!NSIsEmptyRect(entryData(entry)->native))for(NSUInteger i=0;i<screens.count;++i)
+            if(NSIntersectsRect(entryData(entry)->native,screens[i].frame)){index=i;break;}
+        if(index==NSNotFound){[entryData(entry)->host orderOut:nil];continue;}
         groups[index].push_back(entry);
     }
     NSMutableIndexSet *backgroundScreens=[NSMutableIndexSet new];
@@ -1414,7 +1367,7 @@ void layout(){
         if(group.first>=screens.count)continue;
         // Plasma's applet area: along the panel inside the content insets, across it the frame.
         NSScreen *screen=screens[group.first];menuSurface::Surface surface=menuSurface::surface(configuration,screen);
-        if(!menuSurface::sharesNativeBackground(surface.frame,screen.frame,NSHeight(group.second.front()->native)))
+        if(!menuSurface::sharesNativeBackground(surface.frame,screen.frame,NSHeight(entryData(group.second.front())->native)))
             [backgroundScreens addIndex:group.first];
         // Native slots keep their exact WindowServer positions relative to the frame's right edge,
         // so a full-width docked panel places every item where macOS does. Locally packed items
@@ -1422,12 +1375,12 @@ void layout(){
         NSRect bar=NSMakeRect(NSMinX(surface.content),NSMinY(surface.frame),NSWidth(surface.content),NSHeight(surface.frame));
         NSRect slotArea=NSMakeRect(NSMinX(surface.frame),NSMinY(surface.frame),NSWidth(surface.frame),NSHeight(surface.frame));
         auto &list=group.second;
-        std::stable_sort(list.begin(),list.end(),[](MAK4_STATUS_ENTRY *a,MAK4_STATUS_ENTRY *b){return NSMaxX(a->native)>NSMaxX(b->native);});
-        CGFloat inset=NSIsEmptyRect(list.front()->native)?0:std::max(0.0,(double)(NSMaxX(screen.frame)-NSMaxX(list.front()->native)));
+        std::stable_sort(list.begin(),list.end(),[](NSObject *a,NSObject *b){return NSMaxX(entryData(a)->native)>NSMaxX(entryData(b)->native);});
+        CGFloat inset=NSIsEmptyRect(entryData(list.front())->native)?0:std::max(0.0,(double)(NSMaxX(screen.frame)-NSMaxX(entryData(list.front())->native)));
         // A narrow floating surface may not have room for the native bar's empty
         // slots. Preserve the inset only while this owner's items still fit.
         CGFloat occupied=0;
-        for(MAK4_STATUS_ENTRY *entry:list)occupied+=entry->root.frame.size.width;
+        for(NSObject *entry:list)occupied+=entryData(entry)->root.frame.size.width;
         inset=std::min(inset,std::max(0.0,(double)(bar.size.width-occupied)));
         CGFloat x=NSMaxX(bar)-inset;
         // Preserve each WindowServer slot, including gaps belonging to another
@@ -1436,25 +1389,25 @@ void layout(){
         // that fallback is reported, because cross-owner compaction needs a broker.
         bool slots=true;
         CGFloat shift=NSMaxX(slotArea)-NSMaxX(screen.frame),previous=NSMaxX(slotArea);
-        for(MAK4_STATUS_ENTRY *entry:list){
-            CGFloat right=NSMaxX(entry->native)+shift,left=right-entry->root.frame.size.width;
-            if(NSIsEmptyRect(entry->native) || left<NSMinX(slotArea)-0.5 || right>previous+0.5)slots=false;
+        for(NSObject *entry:list){
+            CGFloat right=NSMaxX(entryData(entry)->native)+shift,left=right-entryData(entry)->root.frame.size.width;
+            if(NSIsEmptyRect(entryData(entry)->native) || left<NSMinX(slotArea)-0.5 || right>previous+0.5)slots=false;
             previous=left;
         }
         if(!slots)++packedGroups;
-        for(MAK4_STATUS_ENTRY *entry:list){
-            NSView *root=entry->root;NSSize size=root.frame.size;
-            if(slots)x=NSMaxX(entry->native)+shift-size.width;else x-=size.width;
+        for(NSObject *entry:list){
+            NSView *root=entryData(entry)->root;NSSize size=root.frame.size;
+            if(slots)x=NSMaxX(entryData(entry)->native)+shift-size.width;else x-=size.width;
             CGFloat hostHeight=NSHeight(bar);
             NSRect frame=NSMakeRect(x,NSMinY(bar),size.width,hostHeight);
             // An attached top preview moves with the native reveal animation,
             // rather than snapping back to the fully revealed top strip.
             if([configuration[@"location"] isEqual:@"top"] || !configuration[@"location"])
-                frame.origin.y+=NSMinY(entry->native)-(NSMaxY(screen.frame)-NSHeight(entry->native));
-            if(!NSEqualRects(entry->host.frame,frame))[entry->host setFrame:frame display:NO];
+                frame.origin.y+=NSMinY(entryData(entry)->native)-(NSMaxY(screen.frame)-NSHeight(entryData(entry)->native));
+            if(!NSEqualRects(entryData(entry)->host.frame,frame))[entryData(entry)->host setFrame:frame display:NO];
             NSRect inner=NSMakeRect(0,round((hostHeight-size.height)/2),size.width,size.height);
             if(!NSEqualRects(root.frame,inner))root.frame=inner;
-            if(!entry->host.visible)[entry->host orderFrontRegardless];
+            if(!entryData(entry)->host.visible)[entryData(entry)->host orderFrontRegardless];
         }
     }
     if(menuSurface::ownsBackground(configuration)){
@@ -1485,7 +1438,7 @@ bool restore(bool keepPanelCache){
     // An owner callback can raise while an item goes back; the others and every hook still
     // must, or the owner keeps routing its items to a panel that is gone.
     bool restored=true;
-    for(MAK4_STATUS_ENTRY *entry in [entries copy]){
+    for(NSObject *entry in [entries copy]){
         @try{unhost(entry);}
         @catch(NSException *exception){
             fprintf(stderr,"Status restoration: %s\n",exception.reason.UTF8String);
@@ -1541,7 +1494,7 @@ void observeNewItems(){
         id token=[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note){
             NSWindow *window=note.object;
             if(!installed || installation!=generation || ![window isKindOfClass:windowClass] || [rejected containsObject:window])return;
-            for(MAK4_STATUS_ENTRY *entry in entries)if(entry->original==window){scheduleLayout();return;}
+            for(NSObject *entry in entries)if(entryData(entry)->original==window){scheduleLayout();return;}
             __weak NSWindow *weak=window;
             CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
                 if(installed && installation==generation)if(NSWindow *strong=weak)adoptWindow(strong);
@@ -1555,21 +1508,21 @@ std::string status(){
     NSUInteger inert=0;
     NSUInteger raster=0,boundPixels=0,capable=0,retiredItems=0;
     NSMutableString *rasterItems=[NSMutableString new];
-    for(MAK4_STATUS_ENTRY *entry in entries){
-        if(entry->retired)++retiredItems;
-        if(entry->raster){
+    for(NSObject *entry in entries){
+        if(entryData(entry)->retired)++retiredItems;
+        if(entryData(entry)->raster){
             ++raster;
-            [rasterItems appendFormat:@" %@:%lu/%lu%@",entry->item.autosaveName.length?entry->item.autosaveName:@(itemIdentity(entry)).stringValue,
-                entry->renders,entry->publishes,entry->panelDrawn?@"=panel":entry->dirty?@"*":@""];
+            [rasterItems appendFormat:@" %@:%lu/%lu%@",entryData(entry)->item.autosaveName.length?entryData(entry)->item.autosaveName:@(itemIdentity(entry)).stringValue,
+                entryData(entry)->renders,entryData(entry)->publishes,entryData(entry)->panelDrawn?@"=panel":entryData(entry)->dirty?@"*":@""];
         }
-        if(entry->pixelBound)++boundPixels;
-        if(flag(entry->root,"mak4WindowlessTrayView").value_or(false))++capable;
+        if(entryData(entry)->pixelBound)++boundPixels;
+        if(flag(entryData(entry)->root,"mak4WindowlessTrayView").value_or(false))++capable;
     }
     NSUInteger nativeInputs=0,visibleInputs=0;
     NSMutableString *sourceFrames=[NSMutableString new];
-    for(MAK4_STATUS_ENTRY *entry in entries)if(entry->nativeInput){
-        ++nativeInputs;if(entry->slotVisible && !entry->host.ignoresMouseEvents)++visibleInputs;
-        [sourceFrames appendFormat:@" %ld=%@",(long)entry->host.windowNumber,NSStringFromRect(entry->host.frame)];
+    for(NSObject *entry in entries)if(entryData(entry)->nativeInput){
+        ++nativeInputs;if(entryData(entry)->slotVisible && !entryData(entry)->host.ignoresMouseEvents)++visibleInputs;
+        [sourceFrames appendFormat:@" %ld=%@",(long)entryData(entry)->host.windowNumber,NSStringFromRect(entryData(entry)->host.frame)];
     }
     unsigned retiredClocks=0;
     for(NSDictionary *clock in inertClocks){
@@ -1603,12 +1556,12 @@ void applyPanelLayout(id object){
 // for this process's own release, which goes to the panel instead. The press is judged here,
 // as the button's cell would: Icon.active while held, the action on the events its
 // sendActionOn: mask names, with the delivered event current.
-void buttonInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSEvent *event){
-    NSButton *button=(NSButton *)entry->button;
+void buttonInput(NSObject *entry,NSEventType type,NSEvent *event){
+    NSButton *button=(NSButton *)entryData(entry)->button;
     if(type==NSEventTypeMouseEntered || type==NSEventTypeMouseExited){
-        entry->hovered=type==NSEventTypeMouseEntered;
-        if(!entry->hovered)entry->pressedButton=0;
-        setActive(entry,entry->hovered || entry->open || entry->pressedButton);return;
+        entryData(entry)->hovered=type==NSEventTypeMouseEntered;
+        if(!entryData(entry)->hovered)entryData(entry)->pressedButton=0;
+        setActive(entry,entryData(entry)->hovered || entryData(entry)->open || entryData(entry)->pressedButton);return;
     }
     if(type==NSEventTypeScrollWheel){[button scrollWheel:event];return;}
     if(!button.enabled)return;
@@ -1616,15 +1569,15 @@ void buttonInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSEvent *event){
     bool down=type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown;
     // -[NSControl sendActionOn:] returns the mask it replaces.
     NSEventMask mask=(NSEventMask)[button sendActionOn:NSEventMaskLeftMouseUp];[button sendActionOn:mask];
-    if(down)entry->pressedButton=which;
-    else if(entry->pressedButton==which)entry->pressedButton=0;
+    if(down)entryData(entry)->pressedButton=which;
+    else if(entryData(entry)->pressedButton==which)entryData(entry)->pressedButton=0;
     else return;
-    setActive(entry,entry->pressedButton || entry->hovered || entry->open);
+    setActive(entry,entryData(entry)->pressedButton || entryData(entry)->hovered || entryData(entry)->open);
     if(mask & NSEventMaskFromType(type))[button sendAction:button.action to:button.target];
 }
-void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTimeInterval time,CGFloat delta){
-    NSView *root=entry->root;
-    point.x-=entry->drawnOrigin.x;point.y-=entry->drawnOrigin.y; // cell to root
+void deliverInput(NSObject *entry,NSEventType type,NSPoint point,NSTimeInterval time,CGFloat delta){
+    NSView *root=entryData(entry)->root;
+    point.x-=entryData(entry)->drawnOrigin.x;point.y-=entryData(entry)->drawnOrigin.y; // cell to root
     if(!std::isfinite(point.x) || !std::isfinite(point.y))return;
     NSView *view=(__bridge NSView *)mak4_status_model_hit((__bridge void *)root,point.x,point.y);
     if(!mak4_status_model_input((__bridge void *)root,&point.x,&point.y))return;
@@ -1634,12 +1587,12 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
     case NSEventTypeLeftMouseUp:
     case NSEventTypeRightMouseDown:
     case NSEventTypeRightMouseUp:
-        event=[NSEvent mouseEventWithType:type location:point modifierFlags:NSEvent.modifierFlags timestamp:time windowNumber:entry->original.windowNumber context:nil eventNumber:0 clickCount:1
+        event=[NSEvent mouseEventWithType:type location:point modifierFlags:NSEvent.modifierFlags timestamp:time windowNumber:entryData(entry)->original.windowNumber context:nil eventNumber:0 clickCount:1
             pressure:type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown];
         break;
     case NSEventTypeMouseEntered:
     case NSEventTypeMouseExited:
-        event=[NSEvent enterExitEventWithType:type location:point modifierFlags:NSEvent.modifierFlags timestamp:time windowNumber:entry->original.windowNumber context:nil eventNumber:0 trackingNumber:0 userData:nil];
+        event=[NSEvent enterExitEventWithType:type location:point modifierFlags:NSEvent.modifierFlags timestamp:time windowNumber:entryData(entry)->original.windowNumber context:nil eventNumber:0 trackingNumber:0 userData:nil];
         break;
     case NSEventTypeScrollWheel:{
         CGEventRef scroll=CGEventCreateScrollWheelEvent(nullptr,kCGScrollEventUnitLine,1,0);
@@ -1653,7 +1606,7 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
     }
     if(type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown){
         ++hostPresses;pressedEntry=entry;
-        traceStatusEvent([NSString stringWithFormat:@"raster-down/w%ld/t%.3f/%s",(long)entry->original.windowNumber,time,object_getClassName(view)]);
+        traceStatusEvent([NSString stringWithFormat:@"raster-down/w%ld/t%.3f/%s",(long)entryData(entry)->original.windowNumber,time,object_getClassName(view)]);
     }
     NSEvent *previous=NSApp.currentEvent;
     mak4_hosted_current_event(event);
@@ -1661,7 +1614,7 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
     if((type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown) && present(entry)){
         mak4_hosted_current_event(previous);return;
     }
-    if(entry->button){buttonInput(entry,type,event);mak4_hosted_current_event(previous);return;}
+    if(entryData(entry)->button){buttonInput(entry,type,event);mak4_hosted_current_event(previous);return;}
     switch(type){
     case NSEventTypeLeftMouseDown:[view mouseDown:event];break;
     case NSEventTypeLeftMouseUp:[view mouseUp:event];break;
@@ -1675,46 +1628,46 @@ void deliverInput(MAK4_STATUS_ENTRY *entry,NSEventType type,NSPoint point,NSTime
 }
 // The host's slot for each item, from the control port or, for an owner without one, a notification.
 void applySourceLayout(NSArray *frames){
-    if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in entries){
-        if(entry->raster){
-            entry->slotVisible=NO;
+    if(installed && panelMode)for(NSObject *entry in entries){
+        if(entryData(entry)->raster){
+            entryData(entry)->slotVisible=NO;
             for(NSDictionary *frame in frames)if([frame[@"window"] unsignedLongLongValue]==itemIdentity(entry)){
                 CGFloat scale=[frame[@"scale"] doubleValue];
-                if(std::isfinite(scale) && scale>0 && scale!=entry->slotScale){entry->slotScale=scale;entry->dirty=YES;}
+                if(std::isfinite(scale) && scale>0 && scale!=entryData(entry)->slotScale){entryData(entry)->slotScale=scale;entryData(entry)->dirty=YES;}
                 // A host without cells leaves the owner's own sizes.
                 NSSize cell=[frame[@"cell"] isKindOfClass:NSString.class]?NSSizeFromString(frame[@"cell"]):NSZeroSize;
-                if(std::isfinite(cell.width) && std::isfinite(cell.height) && cell.width>0 && cell.height>0 && !NSEqualSizes(cell,entry->cell)){entry->cell=cell;entry->dirty=YES;}
-                entry->pixelBound=YES;entry->slotVisible=[frame[@"visible"] boolValue];setSlot(entry,NSRectFromString(frame[@"frame"]));
-                entry->popupEdge=[frame[@"popup"] isKindOfClass:NSNumber.class]?[frame[@"popup"] doubleValue]:NAN;
-                entry->popupSpacing=[frame[@"popupSpacing"] doubleValue];
+                if(std::isfinite(cell.width) && std::isfinite(cell.height) && cell.width>0 && cell.height>0 && !NSEqualSizes(cell,entryData(entry)->cell)){entryData(entry)->cell=cell;entryData(entry)->dirty=YES;}
+                entryData(entry)->pixelBound=YES;entryData(entry)->slotVisible=[frame[@"visible"] boolValue];setSlot(entry,NSRectFromString(frame[@"frame"]));
+                entryData(entry)->popupEdge=[frame[@"popup"] isKindOfClass:NSNumber.class]?[frame[@"popup"] doubleValue]:NAN;
+                entryData(entry)->popupSpacing=[frame[@"popupSpacing"] doubleValue];
                 setPanelDrawn(entry,[frame[@"drawn"] boolValue]);break;
             }
-            mak4_status_model_show((__bridge void *)entry->root,entry->slotVisible);
-            if(entry->dirty)scheduleLayout();
+            mak4_status_model_show((__bridge void *)entryData(entry)->root,entryData(entry)->slotVisible);
+            if(entryData(entry)->dirty)scheduleLayout();
             continue;
         }
-        entry->nativeInput=YES;
-        mak4_hosted_panel_input(entry->host,YES);
-        [entry->host _setOcclusionStateIsVisible:YES];
+        entryData(entry)->nativeInput=YES;
+        mak4_hosted_panel_input(entryData(entry)->host,YES);
+        [entryData(entry)->host _setOcclusionStateIsVisible:YES];
         NSDictionary *placement=nil;
-        for(NSDictionary *frame in frames)if([frame[@"window"] integerValue]==entry->host.windowNumber){placement=frame;break;}
-        entry->slotVisible=placement && [placement[@"visible"] boolValue];
-        entry->popupEdge=[placement[@"popup"] isKindOfClass:NSNumber.class]?[placement[@"popup"] doubleValue]:NAN;
-        entry->popupSpacing=[placement[@"popupSpacing"] doubleValue];
+        for(NSDictionary *frame in frames)if([frame[@"window"] integerValue]==entryData(entry)->host.windowNumber){placement=frame;break;}
+        entryData(entry)->slotVisible=placement && [placement[@"visible"] boolValue];
+        entryData(entry)->popupEdge=[placement[@"popup"] isKindOfClass:NSNumber.class]?[placement[@"popup"] doubleValue]:NAN;
+        entryData(entry)->popupSpacing=[placement[@"popupSpacing"] doubleValue];
         if(placement){
             setSlot(entry,NSRectFromString(placement[@"frame"]));
-            if(entry->nativeInput){
-                NSView *ownView=getter(entry->item,"view");
+            if(entryData(entry)->nativeInput){
+                NSView *ownView=getter(entryData(entry)->item,"view");
                 bool own=flag(ownView,"mak4OwnTrayView").value_or(false);
-                placeSource(entry,entry->panelSlot,own?entry->panelSlot.size:entry->root.frame.size);
+                placeSource(entry,entryData(entry)->panelSlot,own?entryData(entry)->panelSlot.size:entryData(entry)->root.frame.size);
             }
 
         }
         // A source without a slot (hidden panel, other display) is off screen.
-        if(entry->nativeInput){
-            entry->host.ignoresMouseEvents=!entry->slotVisible;
-            if(!entry->slotVisible){if(entry->host.visible)[entry->host orderOut:nil];}
-            else if(!entry->host.visible)[entry->host orderFrontRegardless];
+        if(entryData(entry)->nativeInput){
+            entryData(entry)->host.ignoresMouseEvents=!entryData(entry)->slotVisible;
+            if(!entryData(entry)->slotVisible){if(entryData(entry)->host.visible)[entryData(entry)->host orderOut:nil];}
+            else if(!entryData(entry)->host.visible)[entryData(entry)->host orderFrontRegardless];
         }
     }
 }
@@ -1728,8 +1681,8 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
         if(!strcmp(command,"remote-transport-retry")){if(installed)scheduleLayout();*response="PASS: owner publication retry scheduled.\n";return;}
         if(!strcmp(command,"remote-pixels-retry") || !strcmp(command,"remote-pixels-retry-all")){
             bool all=!strcmp(command,"remote-pixels-retry-all");
-            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && (all || itemIdentity(entry)==strtoull(directory,nullptr,10))){
-                if(entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}entry->dirty=YES;
+            if(installed && panelMode)for(NSObject *entry in entries)if(entryData(entry)->raster && (all || itemIdentity(entry)==strtoull(directory,nullptr,10))){
+                if(entryData(entry)->pixels){CFRelease(entryData(entry)->pixels);entryData(entry)->pixels=nullptr;}entryData(entry)->dirty=YES;
                 announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();if(!all)break;
             }
             *response="PASS: rejected status frame scheduled for publication.\n";return;
@@ -1737,7 +1690,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
         if(!strcmp(command,"remote-capability")){
             if(!mak4_status_owner_replace(&pixelTransport,directory,remoteSurface::ownPort().UTF8String,^(const char *verb,const char *argument){mak4_menubar_status_call(verb,argument);})){*response="ERROR: status capability handshake failed.\n";return;}
             mak4_status_retry_cancel(&pixelRetry);
-            for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster){if(entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}entry->dirty=YES;entry->pixelBound=NO;}
+            for(NSObject *entry in entries)if(entryData(entry)->raster){if(entryData(entry)->pixels){CFRelease(entryData(entry)->pixels);entryData(entry)->pixels=nullptr;}entryData(entry)->dirty=YES;entryData(entry)->pixelBound=NO;}
             if(installed){announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();}
             *response="PASS: status pixel and control capabilities bound.\n";return;
         }
@@ -1746,11 +1699,11 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
             NSArray<NSString *> *parts=mak4_status_accessibility_request(directory);
             if(!parts){*response="ERROR: malformed accessibility action.\n";return;}
             *response="ERROR: no accessible status item.\n";
-            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in [entries copy])if(entry->raster && entry->item.visible && slotShown(entry) && [@(itemIdentity(entry)).stringValue isEqual:parts[0]]){
-                NSView *view=entry->button?:entry->root;
+            if(installed && panelMode)for(NSObject *entry in [entries copy])if(entryData(entry)->raster && entryData(entry)->item.visible && slotShown(entry) && [@(itemIdentity(entry)).stringValue isEqual:parts[0]]){
+                NSView *view=entryData(entry)->button?:entryData(entry)->root;
                 *response="ERROR: accessibility action unavailable.\n";
                 pressedEntry=entry;
-                if(mak4_status_accessibility_request_context(view,entry->item.menu!=nil,parts,entry->original.windowNumber,
+                if(mak4_status_accessibility_request_context(view,entryData(entry)->item.menu!=nil,parts,entryData(entry)->original.windowNumber,
                     ^(NSEvent *event){mak4_hosted_current_event(event);},^BOOL{return present(entry);}))*response="PASS: accessibility press delivered.\n";
                 return;
             }
@@ -1760,7 +1713,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
         if(!strcmp(command,"remote-input")){
             NSArray<NSString *> *parts=[@(directory) componentsSeparatedByString:@" "];
             if(parts.count!=6){*response="ERROR: malformed remote-input.\n";return;}
-            if(installed && panelMode)for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster && itemIdentity(entry)==(uint64_t)parts[0].longLongValue){
+            if(installed && panelMode)for(NSObject *entry in entries)if(entryData(entry)->raster && itemIdentity(entry)==(uint64_t)parts[0].longLongValue){
                 deliverInput(entry,(NSEventType)parts[1].integerValue,NSMakePoint(parts[2].doubleValue,parts[3].doubleValue),parts[4].doubleValue,parts[5].doubleValue);
                 *response="PASS: input delivered.\n";return;
             }
@@ -1816,7 +1769,7 @@ extern "C" const char *mak4_menubar_status_call(const char *command,const char *
                     if(installed){
                         if(MACH_PORT_VALID(pixelHost))mach_port_deallocate(mach_task_self(),pixelHost);
                         pixelHost=MACH_PORT_NULL;mak4_status_retry_cancel(&pixelRetry);
-                        for(MAK4_STATUS_ENTRY *entry in entries)if(entry->raster){if(entry->pixels){CFRelease(entry->pixels);entry->pixels=nullptr;}entry->dirty=YES;entry->pixelBound=NO;}
+                        for(NSObject *entry in entries)if(entryData(entry)->raster){if(entryData(entry)->pixels){CFRelease(entryData(entry)->pixels);entryData(entry)->pixels=nullptr;}entryData(entry)->dirty=YES;entryData(entry)->pixelBound=NO;}
                         announcedWidth=-1;publishedSurfaces=nil;scheduleLayout();
                     }
                 }]];

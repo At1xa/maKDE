@@ -12,6 +12,7 @@ dispatch/
 Security/
 Foundation/
 ImageIO/
+IOSurface/
 libproc.h
 libkern/OSCacheControl.h
 objc/

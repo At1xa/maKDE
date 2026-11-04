@@ -94,12 +94,14 @@ mak4_status_pixels_equal(IOSurfaceRef a, IOSurfaceRef b)
 	int equal;
 	kern_return_t first, second;
 
-	if (!a || !b || IOSurfaceGetWidth(a) != IOSurfaceGetWidth(b) ||
-	    IOSurfaceGetHeight(a) != IOSurfaceGetHeight(b) ||
-	    IOSurfaceGetBytesPerRow(a) != IOSurfaceGetBytesPerRow(b))
+	if (!a || !b)
 		return 0;
 	if (a == b)
 		return 1;
+	if (IOSurfaceGetWidth(a) != IOSurfaceGetWidth(b) ||
+	    IOSurfaceGetHeight(a) != IOSurfaceGetHeight(b) ||
+	    IOSurfaceGetBytesPerRow(a) != IOSurfaceGetBytesPerRow(b))
+		return 0;
 	if (IOSurfaceLock(a, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess)
 		return -1;
 	second = IOSurfaceLock(b, kIOSurfaceLockReadOnly, NULL);
@@ -158,8 +160,8 @@ mak4_status_send_pixels(mach_port_t host, uint64_t identity,
 	return result;
 }
 
-kern_return_t
-mak4_status_publish_pixels_to(mach_port_t host, mach_port_t control,
+static kern_return_t
+publish(const char *service, mach_port_t *host, mach_port_t control,
     uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
     int *published)
 {
@@ -170,28 +172,50 @@ mak4_status_publish_pixels_to(mach_port_t host, mach_port_t control,
 	*published = 0;
 	if (!candidate)
 		return KERN_INVALID_ARGUMENT;
-	result = mach_port_type(mach_task_self(), host, &type);
-	if (result != KERN_SUCCESS || !(type & MACH_PORT_TYPE_SEND))
-		return MACH_SEND_INVALID_DEST;
-	if (control != MACH_PORT_NULL) {
-		result = mach_port_type(mach_task_self(), control, &type);
-		if (result != KERN_SUCCESS || !(type & MACH_PORT_TYPE_RECEIVE))
-			return KERN_INVALID_RIGHT;
+	/* Direct endpoints must remain live even for an unchanged frame. */
+	if (!service) {
+		result = mach_port_type(mach_task_self(), *host, &type);
+		if (result != KERN_SUCCESS || !(type & MACH_PORT_TYPE_SEND))
+			return MACH_SEND_INVALID_DEST;
+		if (control != MACH_PORT_NULL) {
+			result = mach_port_type(mach_task_self(), control,
+			    &type);
+			if (result != KERN_SUCCESS ||
+			    !(type & MACH_PORT_TYPE_RECEIVE))
+				return KERN_INVALID_RIGHT;
+		}
 	}
 	equal = mak4_status_pixels_equal(candidate, *current);
 	if (equal < 0)
 		return KERN_MEMORY_ERROR;
 	if (equal)
 		return KERN_SUCCESS;
-	result = mak4_status_send_pixels(host, identity, candidate, control);
+	if (service && !MACH_PORT_VALID(*host)) {
+		result = bootstrap_look_up(bootstrap_port, service, host);
+		if (result != KERN_SUCCESS)
+			return result;
+	}
+	result = mak4_status_send_pixels(*host, identity, candidate, control);
 	if (result == KERN_SUCCESS) {
 		CFRetain(candidate);
 		if (*current)
 			CFRelease(*current);
 		*current = candidate;
 		*published = 1;
+	} else if (service && result != MACH_SEND_TIMED_OUT) {
+		mach_port_deallocate(mach_task_self(), *host);
+		*host = MACH_PORT_NULL;
 	}
 	return result;
+}
+
+kern_return_t
+mak4_status_publish_pixels_to(mach_port_t host, mach_port_t control,
+    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
+    int *published)
+{
+	return publish(NULL, &host, control, identity, candidate, current,
+	    published);
 }
 
 kern_return_t
@@ -199,35 +223,8 @@ mak4_status_publish_pixels(const char *service, mach_port_t *host,
     uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
     int *published)
 {
-	int equal;
-	kern_return_t result;
-
-	*published = 0;
-	if (!candidate)
-		return KERN_INVALID_ARGUMENT;
-	equal = mak4_status_pixels_equal(candidate, *current);
-	if (equal < 0)
-		return KERN_MEMORY_ERROR;
-	if (equal)
-		return KERN_SUCCESS;
-	if (!MACH_PORT_VALID(*host)) {
-		result = bootstrap_look_up(bootstrap_port, service, host);
-		if (result != KERN_SUCCESS)
-			return result;
-	}
-	result = mak4_status_send_pixels(*host, identity, candidate,
-	    MACH_PORT_NULL);
-	if (result == KERN_SUCCESS) {
-		CFRetain(candidate);
-		if (*current)
-			CFRelease(*current);
-		*current = candidate;
-		*published = 1;
-	} else if (result != MACH_SEND_TIMED_OUT) {
-		mach_port_deallocate(mach_task_self(), *host);
-		*host = MACH_PORT_NULL;
-	}
-	return result;
+	return publish(service, host, MACH_PORT_NULL, identity, candidate,
+	    current, published);
 }
 
 kern_return_t

@@ -198,6 +198,14 @@ main(void)
 	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a,
 	    &current, &published) == KERN_SUCCESS);
 	CHECK(published == 1 && current == a);
+	CHECK(mak4_status_pixels_equal(NULL, NULL) == 0);
+	CHECK(mak4_status_pixels_equal(a, a) == 1);
+	CHECK(mak4_status_publish_pixels_to(MACH_PORT_NULL, control, 1128, a,
+	    &current, &published) == MACH_SEND_INVALID_DEST);
+	CHECK(!published && current == a);
+	CHECK(mak4_status_publish_pixels_to(port, MACH_PORT_DEAD, 1128, a,
+	    &current, &published) == KERN_INVALID_RIGHT);
+	CHECK(!published && current == a);
 	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity,
 	    &received, NULL) == KERN_SUCCESS);
 	CFRelease(received);

@@ -191,7 +191,10 @@ int main(int argc,char **argv){@autoreleasepool{try{
     // Geometry and cached drawing.
     set(@{@"location":@"top",@"thickness":@10});
     require(panel().frame.size.height==20,"thickness below 20 not clamped to 20");
-    set(@{@"location":@"top",@"thickness":@40,@"fontSize":@16});
+    NSMutableDictionary *geometry=[@{@"location":@"top",@"thickness":@40,@"fontSize":@16} mutableCopy];
+    // Icon.active leaves white unchanged; hover pixel checks need midtone text.
+    if(getenv("MAK4_MENU_TRACKING_ONLY"))geometry[@"text"]=@[@0.5,@0.5,@0.5];
+    set(geometry);
     NSPanel *top=panel();require(top,"no panel");
     require(top.frame.size.height==40 && fabs(NSMaxY(top.frame)-NSMaxY(top.screen.frame))<0.01,"top geometry wrong");
     require(NSApp.mainMenu==main,"native menu model replaced");

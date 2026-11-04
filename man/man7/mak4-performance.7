@@ -32,6 +32,13 @@ Clock timers align with the next minute and are disabled when unused.
 Status source hosts keep layout active for gesture correctness; do not freeze an
 interactive host as a rendering optimization.
 .Pp
+Pixel publication shares one C implementation for named and capability
+endpoints.
+Equal surface identity avoids geometry queries and buffer comparison.
+Capability endpoints remain validated before unchanged-frame suppression.
+Only successful sends replace the retained current frame; queue pressure keeps
+the current frame and endpoint for retry.
+.Pp
 Native menu-bar styling retains context, top-layer and root snapshots in
 .Pa src/menubar/layer-roots.c .
 Unchanged inventories validate root names and ancestry without walking sibling
