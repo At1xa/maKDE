@@ -4,7 +4,7 @@
 #include "presentation-cache.h"
 #include "preview-metrics.h"
 #include "../menubar/panel-image.hpp"
-#include "../menubar/panel-geometry.hpp"
+#include "../menubar/panel-geometry.h"
 #include "../menubar/surface-config.hpp"
 #include "../menubar/space-windows.hpp"
 #include "../dock/frame.hpp"
@@ -33,7 +33,7 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
  MAK4TaskApplet *_tasks;
  std::string _assets;
  NSString *_defaultPanelAssets,*_defaultTaskAssets;
- kdePanel::Insets _margins;
+ mak4_panel_insets _margins;
  panelClock::Renderer _clock;
  MAK4PanelClockView *_clockView;
  NSImage *_background;
@@ -117,9 +117,9 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
 - (void)setFrameSize:(NSSize)size {[super setFrameSize:size];self.needsLayout=YES;}
 - (void)viewDidChangeBackingProperties {[super viewDidChangeBackingProperties];self.needsLayout=YES;}
 - (void)resolveGeometry:(struct mak4_preview_geometry *)out width:(double)width height:(double)height {
- kdePanel::Config config=menuSurface::panelConfig(_surfaceConfiguration ?: @{});
- config.thickness=(int)std::lround(height)-(config.floating?2*int(std::round(kdePanel::floatingGap*config.floatingness)):0);
- auto geometry=kdePanel::layout(config,{0,0,(int)std::lround(width),std::max(900,(int)height*2)},0,_margins);
+ mak4_panel_config config=menuSurface::panelConfig(_surfaceConfiguration ?: @{});
+ config.thickness=(int)std::lround(height)-(config.floating?2*int(std::round(MAK4_PANEL_FLOATING_GAP*config.floatingness)):0);
+ auto geometry=mak4_panel_layout(config,{0,0,(int)std::lround(width),std::max(900,(int)height*2)},0,_margins,0);
  out->frame={geometry.frame.x,geometry.frame.y,geometry.frame.w,geometry.frame.h};
  out->content={geometry.content.left,geometry.content.top,geometry.content.right,geometry.content.bottom};
  out->borders=geometry.borders;

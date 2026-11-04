@@ -472,7 +472,7 @@ void hostPointer(NSWindow *host,NSEvent *event){
 // forwards the press, which opens the pressed item after this loop unwinds.
 bool panelPress(NSPoint point){
     for(NSScreen *screen in NSScreen.screens)if(NSPointInRect(point,screen.frame))
-        return point.y>=NSMaxY(screen.frame)-panelHeight-2*kdePanel::floatingGap-1;
+        return point.y>=NSMaxY(screen.frame)-panelHeight-2*MAK4_PANEL_FLOATING_GAP-1;
     return false;
 }
 bool trayDown(id,NSEvent *event){
@@ -848,7 +848,7 @@ bool ownsGlobalPress(NSEvent *event){
     NSScreen *screen=nil;
     for(NSScreen *candidate in NSScreen.screens)if(NSPointInRect(point,candidate.frame)){screen=candidate;break;}
     // The panel holds the top edge; nothing below it can be an item.
-    if(!screen || point.y<NSMaxY(screen.frame)-panelHeight-2*kdePanel::floatingGap-1)return false;
+    if(!screen || point.y<NSMaxY(screen.frame)-panelHeight-2*MAK4_PANEL_FLOATING_GAP-1)return false;
     for(MAK4_STATUS_ENTRY *entry in entries)if(NSPointInRect(point,entry->panelSlot) &&
         (entry->raster?entry->slotVisible:entry->host.visible && !entry->host.ignoresMouseEvents))return true;
     return false;

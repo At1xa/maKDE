@@ -127,7 +127,7 @@ static void composition(NSDictionary *docked, std::vector<menuSpaces::Target> &t
     // KWin shadow: Oxygen's 8 pt hint margin below a docked top panel only.
     check::that(NSEqualRects(host.frame, NSMakeRect(NSMinX(s.window), NSMinY(s.window) - 8, NSWidth(s.window), NSHeight(s.window) + 8)),
                 "host frame is the panel plus the 8 pt shadow margin below it");
-    check::equal(s.borders, unsigned(kdePanel::BottomBorder), "docked full-width panel draws only its bottom border");
+    check::equal(s.borders, unsigned(MAK4_PANEL_BOTTOM), "docked full-width panel draws only its bottom border");
     NSArray<CALayer *> *layers = layersOf(background, host);
     CALayer *frame = layers[menuSurface::Background::ShadowLayers], *opaque = layers[menuSurface::Background::ShadowLayers + 1];
     check::that(NSEqualRects(frame.frame, NSMakeRect(0, 8, NSWidth(s.window), 48)), "frame layer sits above the shadow band");

@@ -1,7 +1,6 @@
 #pragma once
 #import "preview.hpp"
 #include "../menubar/panel-image.hpp"
-#include "../menubar/panel-geometry.hpp"
 #include "../dock/frame.hpp"
 // Offscreen artwork check. No window is ordered front, no app is activated and
 // no native UI/service is disabled. The result retains Oxygen's transparency.

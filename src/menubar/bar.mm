@@ -627,7 +627,7 @@ bool downTrackingEvent(id tracking,NSEvent *event){
     }
     // Elsewhere on the panel (tray, tasks, clock) the host acts on the press; close at once.
     if(integrated)for(NSScreen *screen in NSScreen.screens)if(NSPointInRect(point,screen.frame) &&
-        point.y>=NSMaxY(screen.frame)-height-2*kdePanel::floatingGap-1){
+        point.y>=NSMaxY(screen.frame)-height-2*MAK4_PANEL_FLOATING_GAP-1){
         session.pendingView=nil;session.pending=-1;cancelPopup();
         return true;
     }
@@ -997,7 +997,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;
             integrated=[parsed[@"integrated"] boolValue];
             // Windows keep clear of the panel's thickness, as under a Plasma panel.
-            if(integrated){auto panel=menuSurface::panelConfig(parsed);workArea::reserve(panel.location==kdePanel::Location::Top?panel.thickness:0);}
+            if(integrated){auto panel=menuSurface::panelConfig(parsed);workArea::reserve(panel.location==MAK4_PANEL_LOCATION_TOP?panel.thickness:0);}
             revealState.enabled=[parsed[@"fullscreenReveal"] boolValue]; // Opt-in; absent defaults off.
             if(integrated && revealState.enabled){
                 watchReveal();

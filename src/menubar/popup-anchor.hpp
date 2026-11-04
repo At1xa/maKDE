@@ -1,5 +1,5 @@
 #pragma once
-// Menus that open from the panel meet it at the host's popup edge (kdePanel::popupEdge),
+// Menus that open from the panel meet it at the host's popup edge (mak4_panel_geometry_popup_edge),
 // which the host publishes with every source layout.
 #import <AppKit/AppKit.h>
 #import <objc/message.h>

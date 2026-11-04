@@ -7,7 +7,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include "surface-config.hpp"
-#include "panel-appearance.hpp"
+#include "panel-appearance.h"
 #include "panel-covered.hpp"
 #include "panel-image.hpp"
 #include "raster-cache.h"
@@ -42,7 +42,7 @@ inline NSString *opaqueAssets(NSDictionary *config){
 }
 inline const char *location(NSDictionary *config){return [config[@"location"] isEqual:@"bottom"]?"bottom":"top";}
 // KSvg fixed margins of the panel's frame; none without Oxygen assets.
-inline kdePanel::Insets fixedMargins(NSDictionary *config,std::string *error=nullptr){
+inline mak4_panel_insets fixedMargins(NSDictionary *config,std::string *error=nullptr){
     double m[4]={};std::string failure;
     if(assets(config) && !menuPanel::margins([assets(config) UTF8String],location(config),m,failure) && error)*error=failure;
     return {(int)std::lround(m[0]),(int)std::lround(m[1]),(int)std::lround(m[2]),(int)std::lround(m[3])};
@@ -194,8 +194,8 @@ inline void animateOpacity(CALayer *layer,double target){
     if(std::fabs(from-target)<1e-6){[layer removeAnimationForKey:@"panelOpacity"];return;}
     CABasicAnimation *animation=[CABasicAnimation animationWithKeyPath:@"opacity"];
     animation.fromValue=@(from);animation.toValue=@(target);
-    animation.duration=kdePanel::longDuration/1000.0;
-    animation.timingFunction=[CAMediaTimingFunction functionWithControlPoints:(float)kdePanel::outCubicControl[0] :(float)kdePanel::outCubicControl[1] :(float)kdePanel::outCubicControl[2] :(float)kdePanel::outCubicControl[3]];
+    animation.duration=MAK4_PANEL_LONG_DURATION/1000.0;
+    animation.timingFunction=[CAMediaTimingFunction functionWithControlPoints:(float)mak4_panel_out_cubic[0] :(float)mak4_panel_out_cubic[1] :(float)mak4_panel_out_cubic[2] :(float)mak4_panel_out_cubic[3]];
     [layer addAnimation:animation forKey:@"panelOpacity"];
 }
 // Panel.qml:151-179 keeps the translucent frame at full opacity during a fade,
@@ -223,7 +223,7 @@ inline void animatePanelOpacity(CALayer *translucent,CALayer *opaque,double targ
     if(!visible && [opaque animationForKey:@"panelOpacity"]){
         CAKeyframeAnimation *hold=[CAKeyframeAnimation animationWithKeyPath:@"opacity"];
         hold.values=@[@1,@0];hold.keyTimes=@[@0,@1];hold.calculationMode=kCAAnimationDiscrete;
-        hold.duration=kdePanel::longDuration/1000.0;
+        hold.duration=MAK4_PANEL_LONG_DURATION/1000.0;
         [translucent addAnimation:hold forKey:@"translucentVisibility"];
     }
     [CATransaction commit];
@@ -248,7 +248,7 @@ struct Background {
             CGImageRef frame=image(pose,s,r.screen.backingScaleFactor,error);
             CGImageRef opaque=opaqueImage(pose,s,r.screen.backingScaleFactor,error);
             CGImageRef mask=menuPanel::stretchMask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),r.screen.backingScaleFactor,error);
-            for(CGImageRef image:{frame,opaque,mask})mak4_panel_raster_use(nullptr,image,s.geometry.frame.x,kdePanel::floatingGap);
+            for(CGImageRef image:{frame,opaque,mask})mak4_panel_raster_use(nullptr,image,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             if(frame)CGImageRelease(frame);if(opaque)CGImageRelease(opaque);if(mask)CGImageRelease(mask);
         };
         for(NSScreen *screen in NSScreen.screens){
@@ -299,25 +299,25 @@ struct Background {
         for(NSUInteger i=0;i<screens.count;++i){
             if(i<poses.size())floatingness=poses[i];
             NSScreen *screen=screens[i];Surface s=targets?surface(config,screen,(*targets)[i].fullscreen):surface(config,screen);
-            kdePanel::Shadow shadow{};
+            mak4_panel_shadow shadow{};
             if(haveShadow){
-                kdePanel::Size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};
-                shadow=kdePanel::shadow(s.geometry,sizes,{tiles.hints[0],tiles.hints[1],tiles.hints[2],tiles.hints[3]});
+                mak4_panel_size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};
+                shadow=mak4_panel_shadow_layout(s.geometry,sizes,{tiles.hints[0],tiles.hints[1],tiles.hints[2],tiles.hints[3]});
             }
-            const kdePanel::Insets p=shadow.padding;
+            const mak4_panel_insets p=shadow.padding;
             // The window grows by the shadow padding; Plasma's y-down rectangles map into it.
             NSRect frame=NSMakeRect(NSMinX(s.window)-p.left,NSMinY(s.window)-p.bottom,NSWidth(s.window)+p.left+p.right,NSHeight(s.window)+p.top+p.bottom);
             // Embedded panels keep one native window envelope for the entire
             // floating transition. Only its composed contents change geometry.
             if(embedded && [config[@"floating"] boolValue] && !(*targets)[i].fullscreen){
                 NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
-                for(int gap=0;gap<=kdePanel::floatingGap;++gap){
-                    pose[@"floatingness"]=@(double(gap)/kdePanel::floatingGap);
+                for(int gap=0;gap<=MAK4_PANEL_FLOATING_GAP;++gap){
+                    pose[@"floatingness"]=@(double(gap)/MAK4_PANEL_FLOATING_GAP);
                     Surface candidate=surface(pose,screen.frame,fixedMargins(config));
-                    kdePanel::Insets padding{};
+                    mak4_panel_insets padding{};
                     if(haveShadow){
-                        kdePanel::Size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};
-                        padding=kdePanel::shadow(candidate.geometry,sizes,{tiles.hints[0],tiles.hints[1],tiles.hints[2],tiles.hints[3]}).padding;
+                        mak4_panel_size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};
+                        padding=mak4_panel_shadow_layout(candidate.geometry,sizes,{tiles.hints[0],tiles.hints[1],tiles.hints[2],tiles.hints[3]}).padding;
                     }
                     NSRect extent=NSMakeRect(NSMinX(candidate.window)-padding.left,NSMinY(candidate.window)-padding.bottom,
                         NSWidth(candidate.window)+padding.left+padding.right,NSHeight(candidate.window)+padding.top+padding.bottom);
@@ -368,20 +368,20 @@ struct Background {
             [regions addObject:[NSValue valueWithRect:dodgeRegion(s.window,screen.frame,location(config),1)]];
             CGFloat scale=screen.backingScaleFactor;
             CGImageRef rendered=image(config,s,scale,error);
-            mak4_panel_raster_use(&transition,rendered,s.geometry.frame.x,kdePanel::floatingGap);
+            mak4_panel_raster_use(&transition,rendered,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
             double sigma=blurSigma[rendered?std::clamp(blur.strength,0,15):0];
             auto mask=mak4_panel_mask_scale_matches(panel,scale)?menuPanel::stretchMask:menuPanel::mask;
             CGImageRef shape=sigma?mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
-            mak4_panel_raster_use(&transition,shape,s.geometry.frame.x,kdePanel::floatingGap);
+            mak4_panel_raster_use(&transition,shape,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];
             if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;effect.maskImage=mak4_panel_mask_image(shape,panelRect.size,scale);}
             if(shape)CGImageRelease(shape);
             for(int t=0;t<ShadowLayers;++t){
-                CALayer *tile=layers[t];const kdePanel::ShadowTile &st=shadow.tiles[t];
-                if(!haveShadow || !st.dest.valid()){tile.contents=nil;tile.hidden=YES;continue;}
+                CALayer *tile=layers[t];const mak4_panel_shadow_tile &st=shadow.tiles[t];
+                if(!haveShadow || !(st.dest.w>0 && st.dest.h>0)){tile.contents=nil;tile.hidden=YES;continue;}
                 tile.hidden=NO;
                 tile.frame=local(st.dest.x,st.dest.y,st.dest.w,st.dest.h);
                 tile.contents=(__bridge id)tiles.tiles[t];
@@ -401,7 +401,7 @@ struct Background {
             opaqueLayer.contentsScale=scale;opaqueLayer.hidden=NO;
             std::string opaqueError;
             CGImageRef opaque=opaqueImage(config,s,scale,opaqueError);
-            mak4_panel_raster_use(&transition,opaque,s.geometry.frame.x,kdePanel::floatingGap);
+            mak4_panel_raster_use(&transition,opaque,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             if(opaque){
                 if((__bridge id)opaque!=opaqueLayer.contents){opaqueLayer.contents=(__bridge id)opaque;++renders;}
                 CGImageRelease(opaque);
@@ -432,9 +432,9 @@ struct Background {
     void applyAppearance(NSDictionary *config,NSArray *coverage,NSIndexSet *indices=nil,
         bool (^covered)(NSRect,uint64_t)=nil,bool animate=true){
         if(!config || windows.count!=regions.count)return;
-        kdePanel::Appearance appearance;
+        struct mak4_panel_appearance appearance={MAK4_PANEL_ADAPTIVE,0,0,1,0};
         id mode=config[@"opacityMode"];
-        appearance.mode=kdePanel::opacityMode(mode?[mode UTF8String]:nullptr);
+        appearance.mode=mak4_panel_opacity_mode(mode?[mode UTF8String]:nullptr,1);
         const bool pinned=config[@"panelCovered"]!=nil;
         const bool pinnedCovered=[config[@"panelCovered"] boolValue];
         const double reference=menuSurface::primaryHeight();
@@ -446,7 +446,7 @@ struct Background {
             uint64_t space=i<spaceTargets.size()?spaceTargets[i].space:0;
             appearance.screenCovered=pinned?pinnedCovered:covered?covered(regions[i].rectValue,space):menuSurface::windowCovers(coverage,regions[i].rectValue,reference);
             NSArray<CALayer *> *layers=content(windows[i]).subviews.lastObject.layer.sublayers;
-            animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],kdePanel::resolve(appearance).opaque?1.0:0.0,animate);
+            animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],mak4_panel_appearance_resolve(appearance).opaque?1.0:0.0,animate);
         }
     }
     void clear(){for(NSPanel *panel in windows){if(embedded)[content(panel) removeFromSuperview];else {[panel orderOut:nil];[panel close];}}[windows removeAllObjects];[regions removeAllObjects];spaceTargets.clear();baseFrames.clear();}

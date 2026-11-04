@@ -75,7 +75,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
   [window setContentSize:NSMakeSize(800,56+2*gap)];[view layoutSubtreeIfNeeded];
   NSRect clockFrame=[window convertRectFromScreen:[view.accessibilityChildren[1] accessibilityFrame]];
   auto config=menuSurface::panelConfig(view.surfaceConfiguration);config.thickness=56;
-  auto geometry=kdePanel::layout(config,{0,0,800,900},0,{6,6,6,6});
+  auto geometry=mak4_panel_layout(config,{0,0,800,900},0,{6,6,6,6},0);
   check::that(NSMinY(clockFrame)==geometry.content.bottom && NSHeight(clockFrame)==56-12 && NSHeight(view.tasksFrame)==56,
         "Clock drawing and accessibility follow animated padding at constant content height in both directions");
  }
@@ -98,7 +98,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
  for(NSValue *display in @[[NSValue valueWithRect:NSMakeRect(0,0,1440,900)],[NSValue valueWithRect:NSMakeRect(-1920,-180,1920,1080)]]){
   NSRect screen=display.rectValue;
   auto surface=menuSurface::surface(@{@"thickness":@48},screen);
-  check::that(NSMaxY(surface.window)==NSMaxY(screen) && NSHeight(surface.window)==48 && NSMinX(surface.window)==NSMinX(screen) && NSWidth(surface.window)==NSWidth(screen) && surface.borders==kdePanel::BottomBorder,
+  check::that(NSMaxY(surface.window)==NSMaxY(screen) && NSHeight(surface.window)==48 && NSMinX(surface.window)==NSMinX(screen) && NSWidth(surface.window)==NSWidth(screen) && surface.borders==MAK4_PANEL_BOTTOM,
         "Thick attached placement uses the display top and only the desktop-facing Oxygen border");
  }
  view.menuEnd=0;view.statusStart=0;view.drawsChrome=YES;[view layoutSubtreeIfNeeded];

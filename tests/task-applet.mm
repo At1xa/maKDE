@@ -3,13 +3,13 @@
 // unshown window with a fixture model.
 #import "../src/panel/task-applet.hpp"
 #include "../src/panel/task-image.hpp"
-#include "../src/panel/task-geometry.hpp"
-#include "../src/panel/task-badge.hpp"
+#include "../src/panel/task-geometry.h"
+#include "../src/panel/task-badge.h"
 #include "../src/panel/badge-text.h"
 #include "check.hpp"
 @interface NSButton (BadgeLayoutTest)
-- (const taskBadge::Layout &)badgeLayout;
-- (void)setBadgeColors:(taskBadge::Colors)colors;
+- (const struct mak4_badge_layout *)badgeLayout;
+- (void)setBadgeColors:(struct mak4_badge_colors)colors;
 @end
 static NSDictionary *item(NSString *identity,bool running,bool active){return @{@"id":identity,@"url":identity,@"label":identity,@"role":@"application",@"running":@(running),@"active":@(active)};}
 static NSData *capture(NSView *view){
@@ -64,21 +64,21 @@ int main(int argc,char **argv){@autoreleasepool{try{
  auto replaced=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
  check::that(replaced!=cold && theme.cached()==32,"Cache evicts an unused frame while retaining its 32-frame bound");
  CGImageRelease(replaced);CGImageRelease(cold);CGImageRelease(hot);
- auto margins=theme.margins(true);auto icon=kdeTask::icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom});
+ auto margins=theme.margins(true);auto icon=mak4_task_icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom},1);
  check::that(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
- check::that(kdeTask::roundedIconSize(15)==15 && kdeTask::roundedIconSize(18)==16 && kdeTask::roundedIconSize(31)==22 && kdeTask::roundedIconSize(47)==32 && kdeTask::roundedIconSize(63)==48 && kdeTask::roundedIconSize(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
- auto thin=kdeTask::icon(24,22,24,{2,3.01361,2,1},2);
+ check::that(mak4_task_rounded_icon_size(15)==15 && mak4_task_rounded_icon_size(18)==16 && mak4_task_rounded_icon_size(31)==22 && mak4_task_rounded_icon_size(47)==32 && mak4_task_rounded_icon_size(63)==48 && mak4_task_rounded_icon_size(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
+ auto thin=mak4_task_icon(24,22,24,{2,3.01361,2,1},2);
  check::that(thin.size==16 && thin.x==4 && fabs(thin.y-(3.01361+(22-3.01361-1-16)/2))<1e-9,"Kirigami centres the rounded icon inside Task.qml's icon box");
- auto wide=kdeTask::icon(28,24,24,{4,0,4,0},2);
+ auto wide=mak4_task_icon(28,24,24,{4,0,4,0},2);
  check::that(wide.size==16,"Task.qml standalone state subtracts horizontal frame margins before rounding");
- auto badgeBox=kdeTask::iconBox(48,48,48,{4,4,4,4});auto badgeIcon=kdeTask::icon(48,48,48,{4,4,4,4});
- auto placed=kdeTask::badge(badgeBox,kdeTask::badgeHeight(badgeIcon),kdeTask::badgeWidth(kdeTask::badgeHeight(badgeIcon),5));
- check::that(badgeIcon.size==32 && kdeTask::badgeHeight(badgeIcon)==14 && placed.badge.x+placed.badge.width==badgeBox.x+badgeBox.width && placed.badge.y==badgeBox.y+2
+ auto badgeBox=mak4_task_icon_box(48,48,48,{4,4,4,4});auto badgeIcon=mak4_task_icon(48,48,48,{4,4,4,4},1);
+ auto placed=mak4_task_badge_geometry(badgeBox,mak4_task_badge_height(badgeIcon),mak4_task_badge_width(mak4_task_badge_height(badgeIcon),5));
+ check::that(badgeIcon.size==32 && mak4_task_badge_height(badgeIcon)==14 && placed.badge.x+placed.badge.width==badgeBox.x+badgeBox.width && placed.badge.y==badgeBox.y+2
   && placed.mask.x==placed.badge.x-2 && placed.mask.y==badgeBox.y && placed.mask.width==placed.badge.width+4 && placed.mask.height==18,"Badge geometry follows TaskBadgeOverlay.qml (right edge, offset, grown mask)");
- check::that(kdeTask::badgeWidth(14,5)==14 && kdeTask::badgeWidth(14,30)==34 && !kdeTask::badgeVisible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
+ check::that(mak4_task_badge_width(14,5)==14 && mak4_task_badge_width(14,30)==34 && !mak4_task_badge_visible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
  auto badgeText=[](NSString *label){struct mak4_badge_text cache{};CFStringRef text=mak4_badge_text(&cache,(__bridge CFStringRef)label,NULL);NSString *result=text?[(__bridge NSString *)text copy]:nil;mak4_badge_text_clear(&cache);return result;};
  check::that([badgeText(@"7") isEqual:@"7"] && [badgeText(@"10000") isEqual:@"9,999+"] && [badgeText(@"-2") isEqual:@"—"] && [badgeText(@"•") isEqual:@"•"] && !badgeText(@"") && !badgeText(nil),"Badge text uses Badge.qml number rules and keeps macOS text labels");
- auto colors=taskBadge::colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
+ auto colors=mak4_badge_colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
  check::that(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
  uint8_t px[8]={128,128,128,255, 64,0,0,128};uint8_t same[8];memcpy(same,px,8);
  mak4_icon_highlight(same,2,0);check::that(!memcmp(same,px,8),"Zero highlight amount is the shader identity");
@@ -153,21 +153,21 @@ int main(int argc,char **argv){@autoreleasepool{try{
  NSMutableDictionary *badged=[first mutableCopy];badged[@"badge"]=@"3";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
  NSData *withBadge=capture(firstButton);
  check::that(withBadge.length && ![withBadge isEqual:normal],"A task badge changes the rendered task");
- CTLineRef badgeLine=[firstButton badgeLayout].line;CFRetain(badgeLine);
- check::that([capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout].line==badgeLine,"Repeated badge repaints reuse CoreText layout and preserve pixels");
+ CTLineRef badgeLine=[firstButton badgeLayout]->line;CFRetain(badgeLine);
+ check::that([capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout]->line==badgeLine,"Repeated badge repaints reuse CoreText layout and preserve pixels");
  badged=[badged mutableCopy];badged[@"badge"]=@"4";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
- check::that(![capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout].line!=badgeLine,"Changed badge text replaces the cached layout");
+ check::that(![capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout]->line!=badgeLine,"Changed badge text replaces the cached layout");
  CFRelease(badgeLine);
  NSValue *iconRect=[firstButton valueForKey:@"iconRect"];
- badgeLine=[firstButton badgeLayout].line;CFRetain(badgeLine);
+ badgeLine=[firstButton badgeLayout]->line;CFRetain(badgeLine);
  NSRect smaller=iconRect.rectValue;smaller.size.width-=2;smaller.size.height-=2;
  [firstButton setValue:[NSValue valueWithRect:smaller] forKey:@"iconRect"];
- check::that([firstButton badgeLayout].line!=badgeLine,"Changed icon geometry rebuilds badge layout");
+ check::that([firstButton badgeLayout]->line!=badgeLine,"Changed icon geometry rebuilds badge layout");
  CFRelease(badgeLine);[firstButton setValue:iconRect forKey:@"iconRect"];
- badgeLine=[firstButton badgeLayout].line;CFRetain(badgeLine);
- taskBadge::Colors changedColors=colors;changedColors.text[0]=1;
+ badgeLine=[firstButton badgeLayout]->line;CFRetain(badgeLine);
+ struct mak4_badge_colors changedColors=colors;changedColors.text[0]=1;
  [firstButton setBadgeColors:changedColors];
- check::that([firstButton badgeLayout].line!=badgeLine,"Changed badge colours replace the cached CoreText line");
+ check::that([firstButton badgeLayout]->line!=badgeLine,"Changed badge colours replace the cached CoreText line");
  CFRelease(badgeLine);[firstButton setBadgeColors:colors];
  view.items=@[first,second];[view layoutSubtreeIfNeeded];check::that([capture(firstButton) isEqual:normal],"Clearing the badge restores the exact task appearance");
  view.items=@[second,first];[view layoutSubtreeIfNeeded];

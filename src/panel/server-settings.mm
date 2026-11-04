@@ -16,7 +16,7 @@ mak4_panel_settings_values(void *value, long rgb[3], long *bar,
 	 */
 	*bar = 0;
 	if (menuSurface::panelConfig(config).location ==
-	    kdePanel::Location::Top) {
+	    MAK4_PANEL_LOCATION_TOP) {
 		NSScreen *first = NSScreen.screens.firstObject;
 		NSMutableDictionary *docked = [config mutableCopy];
 		NSRect screen;

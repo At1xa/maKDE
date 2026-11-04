@@ -4,7 +4,7 @@
 // Oxygen panel background for replacement menu bar surfaces, rendered from the
 // assets/oxygen-panel layout by the shared Dock frame renderer.
 namespace menuPanel {
-// location: "top" (north artwork) or "bottom" (south artwork). borders: kdePanel::Border flags,
+// location: "top" (north artwork) or "bottom" (south artwork). borders: MAK4_PANEL_* border flags,
 // as PanelView::updateEnabledBorders() computes them. Returns a retained image (caller
 // releases) and clears error, or nullptr with error set. Identical requests return the same
 // immutable image while it stays cached.

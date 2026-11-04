@@ -2,7 +2,7 @@
 // the resulting geometry. Every owner computes the same panel from the same file.
 #pragma once
 #import <AppKit/AppKit.h>
-#include "panel-geometry.hpp"
+#include "panel-geometry.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -48,13 +48,13 @@ inline Blur blurSettings(NSDictionary *config){
     if(config[@"noiseStrength"])blur.noise=(int)std::lround([config[@"noiseStrength"] doubleValue]);
     return blur;
 }
-inline kdePanel::Config panelConfig(NSDictionary *config){
-    kdePanel::Config c;
-    c.location=[config[@"location"] isEqual:@"bottom"]?kdePanel::Location::Bottom:kdePanel::Location::Top;
+inline mak4_panel_config panelConfig(NSDictionary *config){
+    mak4_panel_config c=mak4_panel_default_config;
+    c.location=[config[@"location"] isEqual:@"bottom"]?MAK4_PANEL_LOCATION_BOTTOM:MAK4_PANEL_LOCATION_TOP;
     if(config[@"thickness"])c.thickness=(int)std::lround([config[@"thickness"] doubleValue]);
     NSString *length=config[@"lengthMode"],*align=config[@"alignment"];
-    c.length=[length isEqual:@"fit"]?kdePanel::Length::Fit:[length isEqual:@"custom"]?kdePanel::Length::Custom:kdePanel::Length::Fill;
-    c.align=[align isEqual:@"left"]?kdePanel::Align::Left:[align isEqual:@"right"]?kdePanel::Align::Right:kdePanel::Align::Center;
+    c.length=[length isEqual:@"fit"]?MAK4_PANEL_FIT:[length isEqual:@"custom"]?MAK4_PANEL_CUSTOM:MAK4_PANEL_FILL;
+    c.align=[align isEqual:@"left"]?MAK4_PANEL_ALIGN_LEFT:[align isEqual:@"right"]?MAK4_PANEL_ALIGN_RIGHT:MAK4_PANEL_ALIGN_CENTER;
     c.offset=(int)std::lround([config[@"offset"] doubleValue]);
     c.minLength=(int)std::lround([config[@"minLength"] doubleValue]);
     c.maxLength=(int)std::lround([config[@"maxLength"] doubleValue]);
@@ -67,19 +67,19 @@ struct Surface {
     NSRect window;     // the panel window, floating gaps included
     NSRect frame;      // the Oxygen background
     NSRect content;    // where applets (menus, status items) go
-    unsigned borders;  // kdePanel::Border
+    unsigned borders;  // MAK4_PANEL_* border
     CGFloat thickness;
-    kdePanel::Geometry geometry; // the same panel in Plasma's window coordinates (y down)
+    mak4_panel_geometry geometry; // the same panel in Plasma's window coordinates (y down)
 };
 // fixed: the side prefix's KSvg fixed margins. Content length is not shared between owners
 // yet, so fit and custom panels take their longest allowed length.
-inline Surface surface(NSDictionary *config,NSRect screen,kdePanel::Insets fixed={}){
-    kdePanel::Rect display{(int)std::lround(NSMinX(screen)),0,(int)std::lround(NSWidth(screen)),(int)std::lround(NSHeight(screen))};
-    auto g=kdePanel::layout(panelConfig(config),display,display.w,fixed);
+inline Surface surface(NSDictionary *config,NSRect screen,mak4_panel_insets fixed={}){
+    mak4_panel_rect display{(int)std::lround(NSMinX(screen)),0,(int)std::lround(NSWidth(screen)),(int)std::lround(NSHeight(screen))};
+    auto g=mak4_panel_layout(panelConfig(config),display,display.w,fixed,0);
     // Qt's y grows down from the screen's top edge; Cocoa's up from its bottom.
-    auto cocoa=[&](kdePanel::Rect r){return NSMakeRect(r.x,NSMaxY(screen)-r.y-r.h,r.w,r.h);};
+    auto cocoa=[&](mak4_panel_rect r){return NSMakeRect(r.x,NSMaxY(screen)-r.y-r.h,r.w,r.h);};
     NSRect window=cocoa(g.window);
-    auto inner=[&](kdePanel::Rect r){return NSMakeRect(NSMinX(window)+r.x,NSMaxY(window)-r.y-r.h,r.w,r.h);};
+    auto inner=[&](mak4_panel_rect r){return NSMakeRect(NSMinX(window)+r.x,NSMaxY(window)-r.y-r.h,r.w,r.h);};
     Surface s{window,inner(g.frame),NSZeroRect,g.borders,(CGFloat)g.frame.h,g};
     s.content=NSMakeRect(NSMinX(window)+g.content.left,NSMinY(window)+g.content.bottom,
         NSWidth(window)-g.content.left-g.content.right,NSHeight(window)-g.content.top-g.content.bottom);

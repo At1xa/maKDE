@@ -12,6 +12,27 @@ retirement; the remaining stages are in
 status items
 .Pq Xr mak4-status-items 7 .
 .Bl -tag -width Ds
+.It Pa panel-geometry.c : layout , shadows and floating animation
+One C module computes window and content frames, enabled borders, popup
+anchors and shadow tile crops.
+Each panel owns its animation state; a reversal
+starts at the current value and uses the shared appearance easing function.
+Callers use C structs directly.
+Configuration starts from shared defaults;
+the host initializes and resets its animation values explicitly.
+.It Pa panel-appearance.c : panel appearance policy
+The C module resolves opacity and floating state from the mode, coverage,
+compositing and applet settings.
+Animation curves and padding retain the
+same values.
+Task model, theme, presentation and preview caches link only
+into panel consumers; menu injection libraries omit these caches.
+.It Pa task-badge.c , Pa task-geometry.c : task badge rendering
+Geometry, colors, CoreText fitting and badge drawing use plain C modules.
+Each button owns one badge layout, its text line and three immutable rounded paths.
+Repaints reuse the paths; cleanup releases the line and paths together.
+Failed preparation preserves the current layout and retries on a later draw.
+An absent label or an icon box shorter than 16 points clears the layout.
 .It Pa badge-text.c : task badge text
 Each task button owns its label snapshot, formatted text and number formatter.
 Unchanged labels and locales reuse the same text without number formatting.

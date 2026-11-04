@@ -280,7 +280,7 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t _dockPid;
  BOOL _dockReady,_watchingApplets;
  BOOL _watchingApplications;
- kdePanel::FloatingAnimation _floatingAnimation;
+ mak4_panel_motion _floatingAnimation;
  BOOL _floatingFramePending;
  std::vector<double> _panelReveals;
  unsigned long _animationFrames;
@@ -336,6 +336,7 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
  if((self=[super init])){
+  _floatingAnimation={1,1,0};
   _root=root;NSMutableDictionary *config=[configuration mutableCopy];
   for(NSString *key in @[@"panelAssets",@"taskAssets"]){
    NSString *path=config[key] ?: ([key isEqual:@"panelAssets"]?@"assets/oxygen-panel":@"assets/oxygen-tasks");
@@ -493,7 +494,7 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 // The current desktop follows the docking animation; others keep their own state.
 - (std::vector<double>)poses {
- std::vector<double> poses;double now=_floatingAnimation.value(CACurrentMediaTime());
+ std::vector<double> poses;double now=mak4_panel_motion_value(_floatingAnimation,CACurrentMediaTime());
  for(const auto &target:_spaceTargets){
   poses.push_back(mak4_docking_current(&_docking,target.key().c_str())?now:mak4_docking_saved(&_docking,target.key().c_str())?0:1);
  }
@@ -505,7 +506,7 @@ static NSString *drawnApplet(NSDictionary *item){
  bool docked=target.fullscreen || mak4_docking_saved(&_docking,target.key().c_str());
  return menuSurface::panelConfig(menuSurface::presentationConfiguration(_configuration,target.fullscreen)).floating && !docked;
 }
-// The screen y where this panel's popups meet it (kdePanel::popupEdge), for every menu owner.
+// The screen y where this panel's popups meet it (mak4_panel_geometry_popup_edge), for every menu owner.
 - (CGFloat)popupEdge:(NSPanel *)window {
  return mak4_panel_popup_edge(window);
 }
@@ -516,7 +517,7 @@ static NSString *drawnApplet(NSDictionary *item){
 - (void)adoptDesktop:(const std::string &)key {
  if(!mak4_docking_adopt(&_docking,key.c_str()))return;
  _docked=_docking.docked;menuSurface::docked=_docked;
- _floatingAnimation={};_floatingAnimation.from=_floatingAnimation.target=_docked?0:1;
+ _floatingAnimation={1,1,0};_floatingAnimation.from=_floatingAnimation.target=_docked?0:1;
  menuSurface::floatingness=_floatingAnimation.target;
 }
 // Every visible component uses body-local coordinates. Only this compositor
@@ -526,7 +527,7 @@ static NSString *drawnApplet(NSDictionary *item){
  [CATransaction begin];[CATransaction setDisableActions:YES];
  auto poses=[self poses];double current=menuSurface::floatingness;
  NSMutableString *key=[NSMutableString new];
- for(double pose:poses)[key appendFormat:@"%d,",int(std::round(kdePanel::floatingGap*pose))];
+ for(double pose:poses)[key appendFormat:@"%d,",int(std::round(MAK4_PANEL_FLOATING_GAP*pose))];
  if(![_presentationKey isEqual:key]){
   _presentationKey=key;
   _background.poses=poses;
@@ -539,7 +540,7 @@ static NSString *drawnApplet(NSDictionary *item){
   auto surface=menuSurface::surface(_configuration,_screens[i],target.fullscreen);
   auto popupConfig=menuSurface::panelConfig(menuSurface::presentationConfiguration(_configuration,target.fullscreen));
   bool floatingApplets=[self prefersFloatingApplets:window];
-  mak4_panel_popup_set(window,NSMaxY(target.screen.frame)-kdePanel::popupEdge(popupConfig,surface.geometry,floatingApplets),floatingApplets?kdePanel::largeSpacing:0);
+  mak4_panel_popup_set(window,NSMaxY(target.screen.frame)-mak4_panel_geometry_popup_edge(popupConfig.location,surface.geometry,floatingApplets),floatingApplets?MAK4_PANEL_LARGE_SPACING:0);
   NSRect frame=_background.baseFrames[i];
   frame.origin.y+=menuReveal::travel(i<_panelReveals.size()?_panelReveals[i]:1,surface.thickness);
   bool inputChanged=!NSEqualRects(window.frame,frame);
@@ -553,7 +554,7 @@ static NSString *drawnApplet(NSDictionary *item){
   if(!NSEqualRects(view.frame,composition.bounds))view.frame=composition.bounds;
   pid_t owner=mak4_space_owner(&_spaceState,target.key().c_str());auto end=_menuEnds.find(owner);
   view.taskApplet.activePID=@(owner);
-  view.taskApplet.popupEdge=[self popupEdge:window];view.taskApplet.topEdge=menuSurface::panelConfig(_configuration).location==kdePanel::Location::Top;
+  view.taskApplet.popupEdge=[self popupEdge:window];view.taskApplet.topEdge=menuSurface::panelConfig(_configuration).location==MAK4_PANEL_LOCATION_TOP;
   view.menuEnd=end!=_menuEnds.end()?end->second:[self fallbackIn:window].menuEnd;
   view.statusWidth=target.display==_spaceTargets.front().display?[self statusTotal]:0;
   [view layoutSubtreeIfNeeded];
@@ -579,9 +580,9 @@ static NSString *drawnApplet(NSDictionary *item){
 - (void)animatePanel {
  if(!_running || _overview.active())return;
  double started=CACurrentMediaTime();
- int previous=int(std::round(kdePanel::floatingGap*menuSurface::floatingness));
- menuSurface::floatingness=_floatingAnimation.value(started);
- int next=int(std::round(kdePanel::floatingGap*menuSurface::floatingness));
+ int previous=int(std::round(MAK4_PANEL_FLOATING_GAP*menuSurface::floatingness));
+ menuSurface::floatingness=mak4_panel_motion_value(_floatingAnimation,started);
+ int next=int(std::round(MAK4_PANEL_FLOATING_GAP*menuSurface::floatingness));
  [self scheduleFloatingFrame];
  if(previous!=next){
   [self layoutPanels];++_animationFrames;
@@ -595,7 +596,7 @@ static NSString *drawnApplet(NSDictionary *item){
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
  [self adoptDesktop:[self currentDesktop]];
  if(mak4_update_coverage(&_updates)){++_snapshots;_coverageSpaces=[NSMutableDictionary new];_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
- menuSurface::floatingness=_floatingAnimation.value(CACurrentMediaTime());
+ menuSurface::floatingness=mak4_panel_motion_value(_floatingAnimation,CACurrentMediaTime());
  [self scheduleFloatingFrame];
  pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  bool announced=_menuEnds.count(front);
@@ -686,10 +687,10 @@ static NSString *drawnApplet(NSDictionary *item){
 - (void)setTouching:(bool)touching {
  if(!mak4_docking_touch(&_docking,touching))return;
  _docked=_docking.docked;menuSurface::docked=_docked;++_dockings;
- _floatingAnimation.retarget(touching,CACurrentMediaTime());
+ mak4_panel_motion_retarget(&_floatingAnimation,touching,CACurrentMediaTime());
 }
 - (void)scheduleFloatingFrame {
- if(_floatingFramePending || !_floatingAnimation.active(CACurrentMediaTime()))return;
+ if(_floatingFramePending || !mak4_panel_motion_active(_floatingAnimation,CACurrentMediaTime()))return;
  _floatingFramePending=YES;
  NSUInteger generation=_generation;
  __weak MAK4PanelHost *weak=self;
@@ -1325,7 +1326,7 @@ static void appletsChanged(void *context){
  [_trayPixels removeAllObjects];
  [self postSourceLayouts];
  _moves.stop();_docked=NO;menuSurface::docked=false;mak4_docking_clear(&_docking);
- _floatingAnimation={};menuSurface::floatingness=1;
+ _floatingAnimation={1,1,0};menuSurface::floatingness=1;
  mak4_space_clear(&_spaceState);_frontsSent=nil;
  _nativeVisibility.stop();
  _statusRegistrations.stop();
@@ -1402,7 +1403,7 @@ int runIntegratedPanel(NSString *root,double duration,int thickness){
  if(thickness){NSMutableDictionary *override=[configuration mutableCopy];override[@"thickness"]=@(thickness);configuration=override;}
  need(NSScreen.screens.count,"No display available");
  auto config=menuSurface::panelConfig(configuration);
- need(config.location==kdePanel::Location::Top && config.length==kdePanel::Length::Fill,"The replacement panel uses the full-width top edge");
+ need(config.location==MAK4_PANEL_LOCATION_TOP && config.length==MAK4_PANEL_FILL,"The replacement panel uses the full-width top edge");
  MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:root configuration:configuration];
  CFMessagePortContext context{0,(__bridge void *)host,nullptr,nullptr,nullptr};
  CFMessagePortRef port=CFMessagePortCreateLocal(nullptr,hostPortName,hostStatusReply,&context,nullptr);
