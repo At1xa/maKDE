@@ -125,12 +125,12 @@ static NSRect measure(NSView *view,NSUInteger index){
     require(!NSIsEmptyRect(frame),"popup window not found on screen");
     return frame;
 }
-// A copy of the dylib whose generated class names differ, standing in for a later build.
+// A copy with a different dynamic class stem, standing in for a later build.
 static std::string variant(const char *path,const char *tag){
     std::ifstream in(path,std::ios::binary);std::string bytes((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
-    const std::string prefix="MAK4BarView_";unsigned patched=0;
+    const std::string prefix="MAK4MenuView_";unsigned patched=0;
     for(size_t at=bytes.find(prefix);at!=std::string::npos;at=bytes.find(prefix,at+1))
-        if(at+prefix.size()+16<=bytes.size() && isxdigit((unsigned char)bytes[at+prefix.size()])){bytes.replace(at+prefix.size(),2,tag);++patched;}
+        {bytes.replace(at+prefix.size()-4,3,std::string("_")+tag);++patched;}
     require(patched>0,"dylib class names not found");
     std::string out=std::string(NSTemporaryDirectory().UTF8String)+"mak4-bar-"+tag+"-"+std::to_string(getpid())+".dylib";
     std::ofstream(out,std::ios::binary).write(bytes.data(),(std::streamsize)bytes.size());
@@ -162,6 +162,11 @@ int main(int argc,char **argv){@autoreleasepool{try{
     NSApp.mainMenu=main;
     void *image=dlopen(argv[1],RTLD_NOW|RTLD_GLOBAL);require(image,dlerror());
     Call call=(Call)dlsym(image,"mak4_menubar_bar_call");require(call,"entry missing");
+    Class popupClass=objc_getClass("NSPopupMenuWindow");
+    Method popupClose=class_getInstanceMethod(popupClass,@selector(close));
+    Method popupVisible=class_getInstanceMethod(popupClass,sel_registerName("_setVisible:"));
+    require(popupClose && popupVisible,"popup window contracts unavailable");
+    IMP nativePopupClose=method_getImplementation(popupClose),nativePopupVisible=method_getImplementation(popupVisible);
     // One worker keeps its response while another command is delivered on the main queue.
     dispatch_group_t workers=dispatch_group_create();
     dispatch_semaphore_t ready=dispatch_semaphore_create(0),release=dispatch_semaphore_create(0);
@@ -598,6 +603,8 @@ int main(int argc,char **argv){@autoreleasepool{try{
     require(strstr(class_getName([panel().contentView class]),"_vC")!=nullptr,"live panels are not the third build");
     require(!strncmp(third("restore",""),"PASS:",5) && !panel(),"third build restore failed");
     require(!objc_getAssociatedObject(NSApp,sel_registerName("mak4MenubarBarRetire")),"retire slot not cleared");
+    require(method_getImplementation(class_getInstanceMethod(popupClass,@selector(close)))==nativePopupClose &&
+        method_getImplementation(popupVisible)==nativePopupVisible,"popup close/visibility hooks remained after restore");
     [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
     puts("PASS: independent menu geometry, popup anchoring, visibility, NSMenu actions, accessibility press/cancel/withdraw/identity/frames, menu switching, coalesced rebuilds, teardown during tracking, three-build retire, legacy key rejection, invalid configuration, exact removal.");
     return 0;
