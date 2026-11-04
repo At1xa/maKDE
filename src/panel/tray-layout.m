@@ -8,22 +8,6 @@
 #include "tray-grid.h"
 #include "tray-layout.h"
 
-#define ICON 22
-
-/*
- * The content width an owner reports. An owner that predates "length" and
- * draws its own tray grid has icon items.
- */
-static double
-contentlength(NSDictionary *item, NSDictionary *group)
-{
-	if ([item[@"length"] isKindOfClass:NSNumber.class])
-		return [item[@"length"] doubleValue];
-	if ([group[@"grid"] boolValue])
-		return ICON;
-	return [item[@"width"] doubleValue];
-}
-
 /*
  * Apple's order across owners: saved positions from the clock, then the
  * rest by item identity: native window numbers grow over time, and an
@@ -67,13 +51,13 @@ mak4_tray_layout(NSArray *groups, int thickness, double *width)
 	*width = 0;
 	for (NSDictionary *group in groups) {
 		for (NSDictionary *item in group[@"surfaces"]) {
-			if (![item isKindOfClass:NSDictionary.class])
+			if (![item isKindOfClass:NSDictionary.class] ||
+			    ![item[@"length"] isKindOfClass:NSNumber.class])
 				continue;
 			entry = [item mutableCopy];
 			entry[@"pid"] = group[@"pid"];
 			entry[@"key"] = [NSString stringWithFormat:@"tray/%@/%@",
 			    group[@"pid"], item[@"window"]];
-			entry[@"length"] = @(contentlength(item, group));
 			[items addObject:entry];
 		}
 	}

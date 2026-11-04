@@ -4,51 +4,12 @@
 #include <CoreText/CoreText.h>
 #include "task-geometry.hpp"
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <string>
 #include <utility>
 // Task badges: plasma-desktop 6.4.6 taskmanager TaskBadgeOverlay.qml and Badge.qml,
 // with kdeclarative's BadgeEffect (badge.frag: icon * (1 - mask.alpha)).
 // Drawing uses y-down task coordinates, as kdeTask geometry does.
 namespace taskBadge {
-struct NumberFormatter {
- CFLocaleRef locale=nullptr;
- CFNumberFormatterRef formatter=nullptr;
- NumberFormatter()=default;
- NumberFormatter(const NumberFormatter&)=delete;NumberFormatter&operator=(const NumberFormatter&)=delete;
- ~NumberFormatter(){if(formatter)CFRelease(formatter);if(locale)CFRelease(locale);}
- CFStringRef format(long long number,CFLocaleRef current){
-  if(current!=locale || !formatter){
-   if(current)CFRetain(current);
-   if(formatter)CFRelease(formatter);if(locale)CFRelease(locale);
-   locale=current;formatter=CFNumberFormatterCreate(nullptr,locale,kCFNumberFormatterDecimalStyle);
-  }
-  return CFNumberFormatterCreateStringWithValue(nullptr,formatter,kCFNumberLongLongType,&number);
- }
-};
-// Plasma reads counts (Unity LauncherEntry); macOS application badges are free
-// text. Integer labels take Badge.qml's number rules, other labels show as sent.
-// Returns null when no badge is visible (countVisible false). Caller releases.
-inline CFStringRef text(CFStringRef label){
- if(!label || !CFStringGetLength(label))return nullptr;
- char buffer[32];
- if(CFStringGetLength(label)<20 && CFStringGetCString(label,buffer,sizeof buffer,kCFStringEncodingASCII)){
-  const char *digits=buffer+(buffer[0]=='-');
-  bool integer=*digits && strspn(digits,"0123456789")==strlen(digits);
-  if(integer){
-   long long number=strtoll(buffer,nullptr,10);
-   if(number<0)return CFSTR("—");   // i18nc "Invalid number of new messages"
-   if(number>9999)return CFSTR("9,999+"); // i18nc "Over 9999 new messages"
-   // number.toLocaleString(Qt.locale(), 'f', 0)
-   static thread_local NumberFormatter formatter;
-   CFLocaleRef locale=CFLocaleCopyCurrent();CFStringRef result=formatter.format(number,locale);
-   CFRelease(locale);return result;
-  }
- }
- return (CFStringRef)CFRetain(label);
-}
-
 // Kirigami.Theme in the panel's Plasma theme colour scheme (Window set):
 // backgroundColor, highlightColor (Selection), textColor. Defaults are Oxygen's
 // colors file, where Selection has no BackgroundNormal and KColorScheme falls

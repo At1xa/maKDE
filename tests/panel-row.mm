@@ -85,7 +85,7 @@ void rowLayout() {
 }
 
 void clockFormatting() {
-    panelClock::DateFormats formats;bool same=true;
+    mak4_clock_formats formats{};bool same=true;
     for(CFStringRef identifier:{CFSTR("en_US"),CFSTR("de_DE"),CFSTR("ar_EG")}){
         CFLocaleRef locale=CFLocaleCreate(nullptr,identifier);
         for(CFStringRef name:{CFSTR("America/New_York"),CFSTR("Asia/Tokyo")}){
@@ -94,7 +94,7 @@ void clockFormatting() {
                 CFAbsoluteTime when=unixTime-kCFAbsoluteTimeIntervalSince1970;
                 CFDateFormatterRef fresh=CFDateFormatterCreate(nullptr,locale,date?kCFDateFormatterShortStyle:kCFDateFormatterNoStyle,date?kCFDateFormatterNoStyle:kCFDateFormatterShortStyle);
                 CFDateFormatterSetProperty(fresh,kCFDateFormatterTimeZone,zone);
-                CFStringRef expected=CFDateFormatterCreateStringWithAbsoluteTime(nullptr,fresh,when),actual=formats.format(when,date,locale,zone);
+                CFStringRef expected=CFDateFormatterCreateStringWithAbsoluteTime(nullptr,fresh,when),actual=mak4_clock_format(&formats,when,date,locale,zone);
                 same&=CFEqual(expected,actual);
                 CFRelease(actual);CFRelease(expected);CFRelease(fresh);
             }
@@ -104,9 +104,9 @@ void clockFormatting() {
     }
     check::that(same,"Cached clock formatting matches fresh formatters across locales, time zones and DST transitions");
     CFDateFormatterRef previous=formats.formatters[0];CFRetain(previous);
-    CFStringRef text=formats.format(0,false,formats.locale,formats.timezone);CFRelease(text);
+    CFStringRef text=mak4_clock_format(&formats,0,0,formats.locale,formats.timezone);CFRelease(text);
     check::that(formats.formatters[0]==previous,"Unchanged locale and time zone reuse the clock formatter");CFRelease(previous);
-    formats.clear();
+    mak4_clock_formats_clear(&formats);
     check::that(!formats.locale && !formats.timezone && !formats.formatters[0] && !formats.formatters[1],"Clock preference events can release both cached formats before rebuilding");
 }
 
@@ -114,6 +114,13 @@ void clockRendering() {
     check::section("Clock rendering");
 
     panelClock::Renderer clock;
+    panelClock::Renderer other;
+    other.enabled=true;other.contentHeight=22;other.build(0);
+    CFDateFormatterRef independent=other.formats.formatters[0];
+    clock.enabled=true;clock.contentHeight=22;clock.build(0);
+    clock.clearFormats();
+    check::that(other.formats.formatters[0]==independent && other.timeText,
+        "Clearing one renderer preserves another renderer's formatters and text");
     clock.enabled = true;
     clock.setFont((__bridge CTFontRef)[NSFont menuBarFontOfSize:14]);
     clock.setForeground(NSColor.whiteColor.CGColor);

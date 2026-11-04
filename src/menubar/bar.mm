@@ -9,7 +9,6 @@
 #include "native-events.hpp"
 #include "surface-config.hpp"
 #include "panel-background.hpp"
-#include "clock.hpp"
 #include "reveal-state.hpp"
 #include "menu-signal.h"
 #include "menu-sources.h"
@@ -911,7 +910,7 @@ void restore(bool keepPanelCache){
     mak4_menu_signal_clear(&revealSignal);
     if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
     releaseClock();
-    panelClock::dateFormats().clear();
+    clockState.clearFormats();
     nativeMenuEvents::remove();
     for(id observer in observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
     observing-=observers.count;observers=nil;
@@ -1040,8 +1039,8 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             }
             if(clockState.enabled){
                 for(NSString *name in @[NSCurrentLocaleDidChangeNotification,NSSystemTimeZoneDidChangeNotification,NSSystemClockDidChangeNotification])
-                    observe(name,^(NSNotification *){panelClock::dateFormats().clear();clockEvent();});
-                id wake=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){panelClock::dateFormats().clear();clockEvent();}];
+                    observe(name,^(NSNotification *){clockState.clearFormats();clockEvent();});
+                id wake=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){clockState.clearFormats();clockEvent();}];
                 [appearanceObservers addObject:wake];++observing;
             }
             for(NSString *name in @[NSMenuDidAddItemNotification,NSMenuDidRemoveItemNotification,NSMenuDidChangeItemNotification])

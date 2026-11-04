@@ -208,13 +208,14 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
  [NSRunLoop.mainRunLoop addTimer:_minute forMode:NSRunLoopCommonModes];
 }
 - (void)clockChanged {_clock.build();[self updateClockDisplay];[self invalidateIntrinsicContentSize];self.needsLayout=YES;[self scheduleMinute];}
+- (void)clockPreferencesChanged {_clock.clearFormats();[self clockChanged];}
 - (void)start {
  if(_subscription)return;__weak MAK4PanelPreview *weak=self;
  _subscription=[_model subscribe:^(NSArray *items,NSUInteger){MAK4PanelPreview *owner=weak;if(owner){owner->_tasks.items=items;owner.needsLayout=YES;}}];
  _observers=[NSMutableArray new];
  for(NSString *name in @[NSCurrentLocaleDidChangeNotification,NSSystemTimeZoneDidChangeNotification,NSSystemClockDidChangeNotification])
-  [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){panelClock::dateFormats().clear();[weak clockChanged];}]];
- _wakeObserver=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){panelClock::dateFormats().clear();[weak clockChanged];}];
+  [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak clockPreferencesChanged];}]];
+ _wakeObserver=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak clockPreferencesChanged];}];
  [self clockChanged];
 }
 - (void)stop {

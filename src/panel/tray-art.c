@@ -16,29 +16,18 @@
 #include "icon-highlight.h"
 #include "tray-placement.h"
 
-#define ARTMAX 96
-
-struct Art {
-	char name[64];
-	int retina, active;
-	CGImageRef image;
-};
-
 static CGImageRef load(const char *name, int size);
 static CGImageRef brighten(CGImageRef source);
 
 static char root[PATH_MAX];
-static struct Art cache[ARTMAX];
-static int cached;
+static CFMutableDictionaryRef cache;
 
 void
 tray_art_root(const char *dir)
 {
-	int i;
-
-	for (i = 0; i < cached; i++)
-		CGImageRelease(cache[i].image);
-	cached = 0;
+	if (cache)
+		CFRelease(cache);
+	cache = NULL;
 	snprintf(root, sizeof(root), "%s", dir);
 }
 
@@ -174,26 +163,35 @@ CGImageRef
 tray_art(const char *name, int retina, int active)
 {
 	CGImageRef image, plain;
-	int i;
+	CFStringRef key;
 
-	for (i = 0; i < cached; i++)
-		if (cache[i].retina == retina && cache[i].active == active &&
-		    !strcmp(cache[i].name, name))
-			return cache[i].image;
-	if (strlen(name) >= sizeof(cache[0].name) || cached == ARTMAX)
+	if (!cache)
+		cache = CFDictionaryCreateMutable(NULL, 0,
+		    &kCFTypeDictionaryKeyCallBacks,
+		    &kCFTypeDictionaryValueCallBacks);
+	if (!cache)
 		return NULL;
-	if (active) {
-		if (!(plain = tray_art(name, retina, 0)))
-			return NULL;
-		image = brighten(plain);
-	} else if (!(image = load(name, retina ? 44 : 22))) {
-		image = load(name, retina ? 22 : 44);
+	key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%s/%d/%d"),
+	    name, retina != 0, active != 0);
+	if (!key)
+		return NULL;
+	image = (CGImageRef)CFDictionaryGetValue(cache, key);
+	if (!image) {
+		if (active) {
+			plain = tray_art(name, retina, 0);
+			image = plain ? brighten(plain) : NULL;
+			if (plain && !image) {
+				CFRelease(key);
+				return plain;
+			}
+		} else if (!(image = load(name, retina ? 44 : 22))) {
+			image = load(name, retina ? 22 : 44);
+		}
+		if (image) {
+			CFDictionarySetValue(cache, key, image);
+			CGImageRelease(image);
+		}
 	}
-	if (!image)
-		return NULL;
-	snprintf(cache[cached].name, sizeof(cache[cached].name), "%s", name);
-	cache[cached].retina = retina;
-	cache[cached].active = active;
-	cache[cached].image = image;
-	return cache[cached++].image;
+	CFRelease(key);
+	return image;
 }

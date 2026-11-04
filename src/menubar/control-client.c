@@ -1,7 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <limits.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "control-client.h"
@@ -12,9 +11,9 @@ mak4_control_send(const char *endpoint, const char *command,
 {
 	CFStringRef name;
 	CFMessagePortRef port;
-	CFDataRef request;
+	CFMutableDataRef request;
 	size_t a, b, length;
-	char *bytes;
+	UInt8 *bytes;
 	SInt32 result;
 
 	*reply = NULL;
@@ -34,19 +33,15 @@ mak4_control_send(const char *endpoint, const char *command,
 		return kCFMessagePortTransportError;
 	}
 	length = a + b + 2;
-	bytes = malloc(length);
-	if (!bytes) {
-		CFRelease(port);
-		return kCFMessagePortTransportError;
-	}
-	memcpy(bytes, command, a + 1);
-	memcpy(bytes + a + 1, argument, b + 1);
-	request = CFDataCreate(NULL, (const UInt8 *)bytes, (CFIndex)length);
-	free(bytes);
+	request = CFDataCreateMutable(NULL, (CFIndex)length);
 	if (!request) {
 		CFRelease(port);
 		return kCFMessagePortTransportError;
 	}
+	CFDataSetLength(request, (CFIndex)length);
+	bytes = CFDataGetMutableBytePtr(request);
+	memcpy(bytes, command, a + 1);
+	memcpy(bytes + a + 1, argument, b + 1);
 	result = CFMessagePortSendRequest(port, 0, request, 5, 15,
 	    kCFRunLoopDefaultMode, reply);
 	CFRelease(request);

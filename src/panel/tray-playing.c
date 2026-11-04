@@ -26,7 +26,7 @@ static void notified(CFNotificationCenterRef center, void *observer,
 
 static GetPlaying getplaying;
 static CFStringRef changename;
-static int loaded, registered;
+static int loaded;
 /* Used on the main queue only. */
 static TrayPlayingChanged changed;
 static void *changedcontext;
@@ -59,10 +59,8 @@ load(void)
 	    "kMRMediaRemoteNowPlayingApplicationIsPlaying"
 	    "DidChangeNotification");
 	changename = name ? *name : NULL;
-	if (reg && !registered) {
+	if (reg)
 		reg(dispatch_get_main_queue());
-		registered = 1;
-	}
 	return getplaying != NULL;
 }
 

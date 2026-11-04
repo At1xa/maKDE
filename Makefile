@@ -291,10 +291,10 @@ test-module-icons: build/module-icons-test assets/oxygen-tray/colors
 	./build/module-icons-test assets/oxygen-tray
 test: test-module-icons
 
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
+build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/menubar/clock.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/clock-line.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) $(DYLIB) $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
@@ -447,9 +447,9 @@ build/wifi-events-test: tests/wifi-events.cpp src/menubar/wifi-events.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -o $@
 
-build/clock-test: tests/clock.cpp tests/check.hpp src/menubar/clock.hpp src/panel/DigitalClock.hpp
+build/clock-test: tests/clock.cpp tests/check.hpp src/menubar/clock.hpp src/panel/DigitalClock.hpp build/clock-layout.o
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $< -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/clock-layout.o -o $@
 
 build/panel-appearance-test: tests/panel-appearance.cpp tests/check.hpp src/menubar/panel-appearance.hpp
 	@mkdir -p build
@@ -497,7 +497,7 @@ test-window-coverage: build/window-coverage-test
 	./build/window-coverage-test
 test: test-window-coverage
 
-build/menu-panel.o: build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/presentation-cache.o build/task-theme.o build/task-model.o build/clock-line.o build/preview-metrics.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o
+build/menu-panel.o: build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/presentation-cache.o build/task-theme.o build/task-model.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/preview-metrics.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/badge-text.o
 	ld -arch $(ARCH) -r -keep_private_externs $^ -o $@
 
 build/presentation-cache-test: tests/presentation-cache.m build/presentation-cache.o
@@ -674,7 +674,7 @@ build/mak4-inject: src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp
 	$(CXX) -arch arm64e $(CXXFLAGS) src/inject/main.cpp src/inject/bootstrap.S build/inject-launch.o build/inject-reclaim.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/inject-reclaim.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h
+build/inject-reclaim.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/process.h
 
 build/mak4-reclaim: src/inject/reclaim-main.c build/inject-reclaim.o src/inject/entitlements.plist
 	@mkdir -p build
@@ -689,7 +689,7 @@ build/inject-reclaim-probe: scripts/inject-reclaim-probe.c scripts/inject-reclai
 	codesign --force --sign - --entitlements scripts/inject-reclaim-probe.plist $@
 
 .PHONY: probe-inject-reclaim
-build/inject-reclaim-fault.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h
+build/inject-reclaim-fault.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/process.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -Dthread_terminate=mak4_probe_thread_terminate -c $< -o $@
 
 build/inject-bootstrap-probe: scripts/inject-bootstrap-probe.c scripts/inject-reclaim-probe.plist src/inject/reclaim.h src/inject/request.h build/inject-reclaim-fault.o
@@ -961,7 +961,7 @@ test-tray-grid: build/tray-grid-test
 	./build/tray-grid-test
 test: test-tray-grid
 
-build/status-record.o: src/panel/status-record.c src/panel/status-record.h
+build/status-record.o: src/panel/status-record.c src/panel/status-record.h src/process.h
 
 build/status-record-test: tests/status-record.c build/status-record.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-record.o -o $@
@@ -1068,7 +1068,7 @@ probe-dock-menu:
 
 build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
 
-build/status-transport.o: src/menubar/status-transport.c src/menubar/status-transport.h src/menubar/status-pixels.h
+build/status-transport.o: src/menubar/status-transport.c src/menubar/status-transport.h src/menubar/status-pixels.h src/process.h
 
 build/status-offer.o: src/menubar/status-offer.c src/menubar/status-offer.h
 
@@ -1428,14 +1428,14 @@ build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/contr
 
 build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/status-pixels.h src/menubar/status-view.h build/status-pixels.o build/status-view.o build/status-canvas.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/status-pixels.o build/status-view.o build/status-canvas.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/status-pixels.o build/status-view.o build/status-canvas.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework IOSurface -framework QuartzCore -lbsm build/icon-highlight.o build/tray-art.o -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp src/panel/DigitalClock.hpp src/menubar/clock.hpp
 
 
 build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 
 
@@ -1446,7 +1446,7 @@ build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/task-badge.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.hpp src/dock/frame.hpp
+TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/task-badge.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.hpp src/dock/frame.hpp src/panel/badge-text.h
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.hpp).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h
 
@@ -1547,9 +1547,9 @@ assets/oxygen-tasks/pieces.tsv: build/tasks-export | kde-sources
 	QT_QPA_PLATFORM=offscreen ./build/tasks-export oxygen/desktoptheme/oxygen/widgets/tasks.svg assets/oxygen-tasks
 	QT_QPA_PLATFORM=offscreen ./build/tasks-export --frames oxygen/desktoptheme/oxygen/widgets/tasks.svg assets/oxygen-tasks 16 96
 
-build/task-applet-test: tests/task-applet.mm tests/check.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/presentation-cache.o build/task-theme.o build/raster-cache.o build/task-model.o build/icon-highlight.o build/launch-environment.o
+build/task-applet-test: tests/task-applet.mm tests/check.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/presentation-cache.o build/task-theme.o build/raster-cache.o build/task-model.o build/icon-highlight.o build/launch-environment.o build/badge-text.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm src/panel/dock-items.mm src/panel/task-applet.mm build/presentation-cache.o build/task-theme.o build/raster-cache.o build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm src/panel/dock-items.mm src/panel/task-applet.mm build/presentation-cache.o build/task-theme.o build/raster-cache.o build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o build/badge-text.o -o $@
 
 # Foreground integration: only this signed windowless fixture is opened/terminated.
 build/PanelReopen.app/Contents/MacOS/PanelReopen: tests/panel-reopen-fixture.mm
@@ -1584,8 +1584,8 @@ test-preview-metrics: build/preview-metrics-test build/panel-preview-test
 	./build/panel-preview-test "$(CURDIR)"
 test: test-preview-metrics
 
-build/clock-line-test: tests/clock-line.c src/panel/clock-line.h build/clock-line.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/clock-line.o -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
+build/clock-line-test: tests/clock-line.c src/panel/clock-line.h build/clock-line.o build/clock-renderer.o build/clock-layout.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/clock-line.o build/clock-renderer.o build/clock-layout.o -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
 .PHONY: test-clock-line
 test-clock-line: build/clock-line-test build/panel-row-test
 	./build/clock-line-test
@@ -1603,9 +1603,9 @@ test-row-geometry: build/row-geometry-test build/panel-row-test build/panel-prev
 	./build/panel-preview-test "$(CURDIR)"
 test: test-row-geometry
 
-build/panel-row-test: tests/panel-row.mm tests/check.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/clock.hpp build/clock-line.o build/row-geometry.o
+build/panel-row-test: tests/panel-row.mm tests/check.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/clock.hpp build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/clock-line.o build/row-geometry.o -framework AppKit -framework CoreText -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o -framework AppKit -framework CoreText -o $@
 
 .PHONY: test-menu-layout
 test-menu-layout: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test build/menubar-bar-test build/menubar-bar.dylib
@@ -1868,3 +1868,20 @@ build/window-query.o build/status-canvas.o:
 build/status-transport.o build/status-offer.o:
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+
+build/clock-renderer.o: src/panel/clock-renderer.c src/panel/clock-renderer.h src/panel/clock-line.h src/panel/clock-layout.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/clock-layout.o: src/panel/clock-layout.c src/panel/clock-layout.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/badge-text.o: src/panel/badge-text.c src/panel/badge-text.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/badge-text-test: tests/badge-text.c src/panel/badge-text.c src/panel/badge-text.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework CoreFoundation -o $@
+
+.PHONY: test-badge-text
+test-badge-text: build/badge-text-test
+	./build/badge-text-test
+test: test-badge-text

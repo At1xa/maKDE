@@ -48,9 +48,9 @@ int main(){@autoreleasepool{
     double width=0;
     NSArray *ordered=mak4_tray_layout(@[
         @{@"pid":@10,@"surfaces":@[@{@"window":@1,@"x":@-20,@"width":@20,@"height":@48,@"length":@20}]},
-        @{@"pid":@20,@"grid":@YES,@"surfaces":@[
-            @{@"window":@2,@"x":@-30,@"width":@30,@"height":@48,@"applet":@"wifi"},
-            @{@"window":@3,@"x":@-60,@"width":@30,@"height":@48,@"applet":@"controlcenter",@"port":@"fixture"},
+        @{@"pid":@20,@"surfaces":@[
+            @{@"window":@2,@"x":@-30,@"width":@30,@"height":@48,@"length":@22,@"applet":@"wifi"},
+            @{@"window":@3,@"x":@-60,@"width":@30,@"height":@48,@"length":@22,@"applet":@"controlcenter",@"port":@"fixture"},
             @"malformed"]}],48,&width);
     check::that(ordered.count==3 && width==86 && [ordered[2][@"x"] doubleValue]==-22 && [ordered[2][@"width"] doubleValue]==22 &&
         [ordered[0][@"x"] doubleValue]==-54 && [ordered[1][@"x"] doubleValue]==-84 &&
@@ -58,8 +58,8 @@ int main(){@autoreleasepool{
         "Every owner's items take Plasma's tray cells; Control Centre's expander is nearest the clock");
     check::that([ordered[2][@"pid"] intValue]==20 && [ordered[2][@"window"] intValue]==3 &&
         [ordered[2][@"port"] isEqual:@"fixture"],"Reordered slots retain their owner and input destination");
-    ordered=mak4_tray_layout(@[@{@"pid":@20,@"surfaces":@[@{@"window":@4,@"width":@38,@"height":@48}]}],48,&width);
-    check::that(width==42 && [ordered[0][@"width"] doubleValue]==38,"An owner without content lengths keeps its reported width when wider than a cell");
+    ordered=mak4_tray_layout(@[@{@"pid":@20,@"surfaces":@[@{@"window":@4,@"length":@38,@"height":@48}]}],48,&width);
+    check::that(width==42 && [ordered[0][@"width"] doubleValue]==38,"Content wider than a cell expands its column");
     // Apple's order across owners: saved positions from the clock, then unsaved items oldest window first.
     ordered=mak4_tray_layout(@[
         @{@"pid":@10,@"surfaces":@[@{@"window":@50,@"length":@22},@{@"window":@7,@"length":@22,@"position":@300},@{@"window":@60,@"sequence":@5,@"length":@22}]},
@@ -70,6 +70,13 @@ int main(){@autoreleasepool{
         "Items of every owner follow Apple's saved positions, then unsaved items oldest first, a hosted one by its own identity");
     ordered=mak4_tray_layout(@[],48,&width);
     check::that(ordered.count==0 && width==0,"An empty tray takes no width");
+    ordered=mak4_tray_layout(@[
+        @{@"pid":@20,@"surfaces":@[@{@"window":@8,@"length":@22}]},
+        @{@"pid":@10,@"surfaces":@[@{@"window":@8,@"length":@22}]}],48,&width);
+    check::that([ordered[0][@"pid"] intValue]==20 && [ordered[1][@"pid"] intValue]==10,
+        "Equal unsaved identities retain owner arrival order");
+    ordered=mak4_tray_layout(@[@{@"pid":@20,@"surfaces":@[@{@"window":@4,@"width":@38}]}],48,&width);
+    check::that(!ordered.count && !width,"Obsolete metadata without content length is rejected");
     fixtureItems=@[@{@"title":@"Apple",@"enabled":@YES},@{@"title":@"File",@"enabled":@YES},@{@"title":@"Edit",@"enabled":@NO}];
     MAK4AXMenuView *view=[[MAK4AXMenuView alloc] initWithFrame:NSMakeRect(0,0,800,48)];
     view.font=[NSFont menuBarFontOfSize:14];view.contentLeft=10;
@@ -93,7 +100,7 @@ int main(){@autoreleasepool{
     [other showItems:other.menuItems];check::that(other.menuItems.count==2,"Relayout can safely reuse the same view's snapshot");
     MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:NSFileManager.defaultManager.currentDirectoryPath configuration:@{}];
     NSNumber *pid=@(getpid());
-    [host statusChanged:[NSString stringWithFormat:@"%@ 30 1",pid]];
+    [host statusChanged:[NSString stringWithFormat:@"%@ 30",pid]];
     NSString *metadata=remoteSurface::encode(@{@"pid":pid,@"surfaces":@[@{@"window":@4321,@"raster":@YES} ]});
     [host remoteChanged:metadata kind:@"tray"];
     mach_port_t port=MACH_PORT_NULL;
@@ -123,7 +130,7 @@ int main(){@autoreleasepool{
     BOOL launched=[background launchAndReturnError:nil];
     check::that(launched,"Background-process exit fixture launches without an app or status window");
     if(launched){
-        [host statusChanged:[NSString stringWithFormat:@"%d 180 1",background.processIdentifier]];
+        [host statusChanged:[NSString stringWithFormat:@"%d 180",background.processIdentifier]];
         [background waitUntilExit];
         NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:2];
         while([host statusTotal]>0 && deadline.timeIntervalSinceNow>0)

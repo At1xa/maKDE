@@ -166,7 +166,7 @@ int main(int argc,char **argv){@autoreleasepool{
   [host remoteChanged:remoteSurface::encode(@{@"pid":@(fixtureOwner),@"end":@200,@"surfaces":menuFixtures}) kind:@"menu"];
   host.coordinatesStatus=YES;
   [host statusChanged:[NSString stringWithFormat:@"%d 32",getpid()]];
-  [host remoteChanged:remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[@{@"window":@124,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48}]}) kind:@"tray"];
+  [host remoteChanged:remoteSurface::encode(@{@"pid":@(getpid()),@"surfaces":@[@{@"window":@124,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48,@"length":@32}]}) kind:@"tray"];
   [host measure];
   snapshots=[[host valueForKey:@"snapshots"] unsignedLongValue];
   double worstComposition=0;bool unified=true;

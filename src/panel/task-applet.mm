@@ -3,6 +3,7 @@
 #include "task-image.hpp"
 #include "task-geometry.hpp"
 #include "task-badge.hpp"
+#include "badge-text.h"
 #include "presentation-cache.h"
 #include "../menubar/popup-anchor.hpp"
 #include <memory>
@@ -58,12 +59,13 @@ static NSRect taskIconContent(NSImage *image){
  NSEventModifierFlags _pressModifiers;
  NSImage *_highlighted;
  taskBadge::Layout _badge;
+ struct mak4_badge_text _badgeTextCache;
  NSString *_badgeString;
  NSRect _iconContent; // the artwork's square in image coordinates (NSZeroRect: whole image)
 }
 - (NSImage *)frameImage{return mak4_task_frames_image(&frames,0);}
 - (NSImage *)hoverImage{return mak4_task_frames_image(&frames,1);}
-- (void)dealloc{mak4_task_frames_clear(&frames);}
+- (void)dealloc{mak4_task_frames_clear(&frames);mak4_badge_text_clear(&_badgeTextCache);}
 - (void)setIconImage:(NSImage *)image{if(_iconImage==image)return;_iconImage=image;_iconContent=taskIconContent(image);_highlighted=nil;self.needsDisplay=YES;}
 - (void)invalidateBadge {_badge=taskBadge::Layout{};_badgeString=nil;}
 - (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;[self invalidateBadge];}
@@ -98,14 +100,13 @@ static NSRect taskIconContent(NSImage *image){
 - (void)mouseEntered:(NSEvent *)event{(void)event;_hover=YES;self.needsDisplay=YES;}
 - (void)mouseExited:(NSEvent *)event{(void)event;_hover=NO;self.needsDisplay=YES;}
 - (const taskBadge::Layout &)badgeLayout {
- CFStringRef text=taskBadge::text((__bridge CFStringRef)_badgeText);
+ CFStringRef text=mak4_badge_text(&_badgeTextCache,(__bridge CFStringRef)_badgeText,NULL);
  NSString *label=(__bridge NSString *)text;
  if(label!=_badgeString && ![label isEqual:_badgeString]){
   kdeTask::Rect box{NSMinX(_iconBox),NSMinY(_iconBox),NSWidth(_iconBox),NSHeight(_iconBox)};
   _badge=taskBadge::layout(text,box,{NSMinX(_iconRect),NSMinY(_iconRect),NSWidth(_iconRect)},nullptr,_badgeColors);
   _badgeString=[label copy];
  }
- if(text)CFRelease(text);
  return _badge;
 }
 - (void)drawRect:(NSRect)dirty {

@@ -46,7 +46,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     if(argc!=1 && !windowlessOnly){fputs("usage: menubar-icon-host-test [--windowless-only]\n",stderr);return 2;}
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     require(!activation.ready(nil),"native action bridge admitted an unrelated process");
-    makeClasses();assets="assets/oxygen-tray";
+    makeClasses();assets="assets/oxygen-tray";clearIcons();
     if(windowlessOnly){windowlessOxygen();return 0;}
     NSStatusItem *nativeItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSView *original=[[NSView alloc] initWithFrame:NSMakeRect(0,0,22,22)];
@@ -121,7 +121,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
         trackClock(true);
         require(clockObservers.size()==4 && clockTimer && clockState.time,"clock startup did not register its observers and timer");
         trackClock(false);
-        require(clockObservers.empty() && !clockTimer && !clockState.time && !panelClock::dateFormats().formatters[0] && !panelClock::dateFormats().formatters[1],"clock retirement retained its timer, text or formatters");
+        require(clockObservers.empty() && !clockTimer && !clockState.time && !clockState.formats.formatters[0] && !clockState.formats.formatters[1],"clock retirement retained its timer, text or formatters");
         [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidWakeNotification object:nil];
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
         require(!clockTimer && !clockState.time,"a retired clock wake observer restarted rendering");

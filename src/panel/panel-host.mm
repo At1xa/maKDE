@@ -298,9 +298,7 @@ static NSString *drawnApplet(NSDictionary *item){
  pid_t _fallbackPid;
  NSArray *_fallbackItems;
  struct mak4_menu_query *_fallbackQuery;
- // Packed right to left: system tray grids, then application applets.
  std::vector<pid_t> _statusOrder;
- std::map<pid_t,bool> _statusTrayGrid;
  NSArray *_trayLayout;
  MAK4FadeSources *_fadeSources;
  double _trayWidth;
@@ -752,8 +750,7 @@ static NSString *drawnApplet(NSDictionary *item){
  if(!_trayLayout){
   NSMutableArray *groups=[NSMutableArray new];
   for(pid_t pid:_statusOrder){
-   auto grid=_statusTrayGrid.find(pid);
-   [groups addObject:@{@"pid":@(pid),@"grid":@(grid!=_statusTrayGrid.end() && grid->second),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
+   [groups addObject:@{@"pid":@(pid),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
   }
   _trayLayout=mak4_tray_layout(groups,thickness,&_trayWidth);
  }
@@ -968,7 +965,7 @@ static NSString *drawnApplet(NSDictionary *item){
  [_ownerExits removeObjectForKey:key];
 }
 - (void)statusChanged:(NSString *)object {
- NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2 && parts.count!=3)return;
+ NSArray<NSString *> *parts=[object componentsSeparatedByString:@" "];if(parts.count!=2)return;
  pid_t pid=(pid_t)parts[0].intValue;double width=parts[1].doubleValue;if(pid<=0 || !std::isfinite(width))return;
  if(!_receivingStatusCapability && mak4_status_host_has_pid(_trayTransport,pid))return;
  auto known=std::find(_statusOrder.begin(),_statusOrder.end(),pid);
@@ -976,15 +973,13 @@ static NSString *drawnApplet(NSDictionary *item){
  if(width<0){
   [_statusRebinds removeObjectForKey:@(pid)];
   if(known!=_statusOrder.end())_statusOrder.erase(known);
-  _statusTrayGrid.erase(pid);_statusSent.erase(pid);
+  _statusSent.erase(pid);
   [_traySurfaces removeObjectForKey:@(pid)];[_trayPixels removeObjectForKey:@(pid)];
   if([_fadeSources updateSurfaces:_traySurfaces])[self publishFadeWindows];
   [self releaseIdleOwner:pid];
  }
  else {
   if(known==_statusOrder.end())_statusOrder.push_back(pid);
-  _statusTrayGrid[pid]=parts.count==3 && parts[2].boolValue;
-  std::stable_partition(_statusOrder.begin(),_statusOrder.end(),[&](pid_t owner){return _statusTrayGrid[owner];});
   _statusSent.erase(pid);
   [self watchOwner:pid];
  }

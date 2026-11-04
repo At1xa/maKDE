@@ -13,11 +13,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "../process.h"
 #include "reclaim.h"
 #include "request.h"
 
@@ -35,17 +37,6 @@ mak4_inject_release_right(task_t task, mach_port_t port)
 		mach_port_deallocate(task, port);
 }
 
-static uint64_t
-birth(pid_t pid)
-{
-	struct proc_bsdinfo info;
-
-	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) !=
-	    sizeof(info))
-		return 0;
-	return info.pbi_start_tvsec * UINT64_C(1000000) +
-	    info.pbi_start_tvusec;
-}
 
 static int
 dead(thread_t thread)
@@ -262,18 +253,18 @@ mak4_inject_reclaim(pid_t pid, uint64_t identity, mach_vm_address_t code,
 	task_t task = MACH_PORT_NULL;
 	int result;
 
-	if (!identity || birth(pid) != identity)
+	if (!identity || mak4_process_birth(pid, 0) != identity)
 		return 0;
 	if (task_for_pid(mach_task_self(), pid, &task) != KERN_SUCCESS)
 		return 1;
-	if (birth(pid) != identity) {
+	if (mak4_process_birth(pid, 0) != identity) {
 		mak4_inject_release_right(mach_task_self(), task);
 		return 0;
 	}
 	result = reclaim(task, code, code_size, data, data_size, offered,
 	    bootstrap, MACH_PORT_NULL, stack, stack_size);
 	mak4_inject_release_right(mach_task_self(), task);
-	return !result || birth(pid) != identity ? 0 : 1;
+	return !result || mak4_process_birth(pid, 0) != identity ? 0 : 1;
 }
 
 static int
@@ -309,7 +300,7 @@ defer(const struct mak4_inject_memory *memory)
 		strcpy(slash + 1, "mak4-reclaim");
 	}
 	numbers[0] = target;
-	numbers[1] = birth(target);
+	numbers[1] = mak4_process_birth(target, 0);
 	numbers[2] = memory->code;
 	numbers[3] = memory->code_size;
 	numbers[4] = memory->data;
@@ -369,7 +360,7 @@ finish(const struct mak4_inject_memory *memory)
 	    memory->bootstrap, memory->stack, memory->stack_size);
 
 	if (result && (pid_for_task(memory->task, &pid) != KERN_SUCCESS ||
-	    pid <= 0 || !birth(pid)))
+	    pid <= 0 || !mak4_process_birth(pid, 0)))
 		return 0;
 	return result;
 }

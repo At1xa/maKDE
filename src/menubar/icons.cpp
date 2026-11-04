@@ -18,7 +18,6 @@
 #include "../dock/port.hpp"
 #include "wifi-events.hpp"
 #include "../panel/clock-renderer.hpp"
-#include "../panel/icon-highlight.h"
 #include "../panel/tray-art.h"
 #include <Carbon/Carbon.h>
 #include <CoreText/CoreText.h>
@@ -61,31 +60,12 @@ bool controlCenter = false, inputAgent = false;
 // assets/oxygen-tray/NAME/{22,44}.png (Oxygen's 22 px design at 1x and 2x), decoded
 // once each. Labels take the theme's text colour (assets/oxygen-tray/colors), as
 // Plasma draws them on its panel.
-std::map<std::string, CGImageRef> icons;
 CGImageRef iconImage(const std::string &name, bool retina,bool hovered=false) {
-  auto key = name + (retina ? "@2" : "@1")+(hovered?"-active":"");
-  auto it = icons.find(key);
-  if (it != icons.end()) return it->second;
-  CGImageRef image = nullptr;
-  if(hovered){
-    CGImageRef source=iconImage(name,retina);if(!source)return nullptr;
-    size_t width=CGImageGetWidth(source),height=CGImageGetHeight(source);
-    auto space=CGColorSpaceCreateDeviceRGB();
-    auto context=CGBitmapContextCreate(nullptr,width,height,8,width*4,space,kCGImageAlphaPremultipliedLast);
-    CGColorSpaceRelease(space);if(!context)return source;
-    CGContextDrawImage(context,CGRectMake(0,0,width,height),source);
-    mak4_icon_highlight((uint8_t *)CGBitmapContextGetData(context),width*height,0.7);
-    image=CGBitmapContextCreateImage(context);CGContextRelease(context);
-    return icons[key]=image;
-  }
-  for (auto size : retina ? std::vector<int>{44, 22} : std::vector<int>{22, 44})
-    try { image = loadImage(assets + "/" + name + "/" + std::to_string(size) + ".png"); break; } catch (...) {}
-  return icons[key] = image;
+  return tray_art(name.c_str(),retina,hovered);
 }
 CGColorRef textColor = nullptr;
 void clearIcons() {
-  for (auto &[k, v] : icons) if (v) CGImageRelease(v);
-  icons.clear();
+  tray_art_root(assets.c_str());
   if (textColor) CGColorRelease(textColor);
   textColor = nullptr;
 }
@@ -161,10 +141,10 @@ void trackClock(bool start) {
     id status = mak4_icon_owner_get(Clock);
     if (status && clockLength) msg<void>(status, "setLength:", originalClockLength);
     clockLength = originalClockLength = 0;
-    clockState.clear(); clockState.setFont(nullptr); clockState.setForeground(nullptr);panelClock::dateFormats().clear();
+    clockState.clear(); clockState.setFont(nullptr); clockState.setForeground(nullptr);clockState.clearFormats();
     return;
   }
-  void (^changed)(id) = ^(id) { panelClock::dateFormats().clear();clockRefresh(); };
+  void (^changed)(id) = ^(id) { clockState.clearFormats();clockRefresh(); };
   for (const char *name : {"NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification", "NSCurrentLocaleDidChangeNotification"})
     clockObservers.push_back(msg(msg(center, "addObserverForName:object:queue:usingBlock:", str(name), nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain"));
   clockObservers.push_back(msg(msg(workspace, "addObserverForName:object:queue:usingBlock:", str("NSWorkspaceDidWakeNotification"), nil, msg(cls("NSOperationQueue"), "mainQueue"), changed), "retain"));
@@ -938,7 +918,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     auto kinds = selected(args, 2);
     // The copied artwork keeps its path across updates, so every set reloads it.
     // Composites and layer contents hold the old artwork until redrawn.
-    clearIcons(); assets = args[1];
+    assets = args[1]; clearIcons();
     for (int k = 0; k < KindCount; k++) {
       releaseComposite(Kind(k));
       if (items[k].overlay) msg<void>(items[k].overlay, "setNeedsDisplay:", true);

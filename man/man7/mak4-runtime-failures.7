@@ -12,6 +12,26 @@ retirement; the remaining stages are in
 status items
 .Pq Xr mak4-status-items 7 .
 .Bl -tag -width Ds
+.It Pa badge-text.c : task badge text
+Each task button owns its label snapshot, formatted text and number formatter.
+Unchanged labels and locales reuse the same text without number formatting.
+Locale changes rebuild the formatter; empty labels and button destruction release the cache.
+Mutable labels are copied before caching, so later changes cannot suppress an update.
+.It Pa clock-renderer.c , Pa clock-layout.c : clock ownership
+Each renderer owns its date formatters, text lines, font and foreground references.
+Locale, timezone and wake events clear that renderer's formatters before rebuilding.
+A build reads the current locale and timezone once for both labels.
+Clear releases text and formatting caches; destroy also releases font and foreground references.
+Layout and drawing use the same compact clock geometry in every consumer.
+.It Pa tray-art.c : artwork cache
+Native icon views and panel cells use the same image cache.
+A root change clears cached images; callers that retain images keep valid references.
+Missing images are not cached and can load on a later request.
+A failed highlight returns the plain icon without caching the failed variant.
+.It Pa status.mm , Pa tray-layout.m : tray metadata
+Each item supplies its content length; the host owns grid geometry.
+Saved positions determine order, followed by item identities and arrival order for ties.
+Metadata without a numeric content length is ignored.
 .It Pa status.mm , Pa status-pixels.c : unavailable owner transport
 Keep native construction when there is no live capability and the named control and pixel pair is unavailable.
 Do not cache receiver absence as a sandbox refusal; a later configuration can admit the receiver and convert items.

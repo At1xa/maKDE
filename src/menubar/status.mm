@@ -264,7 +264,6 @@ struct mak4_status_retry pixelRetry;
 unsigned long pixelRenders,pixelPublishes,pixelUnchanged,pixelFailures;
 kern_return_t pixelLastResult=KERN_SUCCESS;
 CGFloat panelRight=-1,panelY=0,panelHeight=0,announcedWidth=-1;
-bool announcedTrayGrid=false;
 bool panelVisible=false,panelOverview=false;
 uint64_t panelSpace=0;
 NSMutableArray *panelObservers;
@@ -1359,12 +1358,12 @@ void placeSource(MAK4_STATUS_ENTRY *entry,NSRect frame,NSSize size){
         if(!NSEqualRects(entry->button.frame,button))entry->button.frame=button;
     }
 }
-void announceWidth(CGFloat width,bool trayGrid){
-    if(width==announcedWidth && trayGrid==announcedTrayGrid)return;
-    NSString *message=[NSString stringWithFormat:@"%d %.2f %d",getpid(),(double)width,trayGrid?1:0];
+void announceWidth(CGFloat width){
+    if(width==announcedWidth)return;
+    NSString *message=[NSString stringWithFormat:@"%d %.2f",getpid(),(double)width];
     auto result=mak4_status_owner_message(pixelTransport,"status",message.UTF8String);
     if(result==MACH_SEND_TIMED_OUT)return;
-    announcedWidth=width;announcedTrayGrid=trayGrid;
+    announcedWidth=width;
     if(result!=KERN_SUCCESS)[NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.status") object:message userInfo:nil deliverImmediately:YES];
 }
 void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
@@ -1382,7 +1381,7 @@ void panelLayout(std::vector<MAK4_STATUS_ENTRY *> &shown){
     auto grid=kdeTray::grid((int)std::lround(panelHeight),(int)shown.size());
     CGFloat total=ownGrid?grid.width():0;
     if(!ownGrid)for(MAK4_STATUS_ENTRY *entry:shown)total+=flag(getter(entry->item,"view"),"mak4OwnTrayView").value_or(false)?grid.cellWidth:entry->root.frame.size.width;
-    announceWidth(total,ownGrid);
+    announceWidth(total);
     CGFloat x=panelRight;
     bool rasterOnly=!shown.empty();for(MAK4_STATUS_ENTRY *entry:shown)rasterOnly &= entry->raster;
     menuSpaces::Target active;

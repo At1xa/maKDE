@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libproc.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,18 +10,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../process.h"
 #include "status-record.h"
 
 uint64_t
 mak4_status_owner_birth(pid_t pid)
 {
-	struct proc_bsdinfo info;
-
-	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) !=
-	    sizeof(info) || info.pbi_status == SZOMB)
-		return 0;
-	return info.pbi_start_tvsec * UINT64_C(1000000) +
-	    info.pbi_start_tvusec;
+	return mak4_process_birth(pid, 1);
 }
 
 int

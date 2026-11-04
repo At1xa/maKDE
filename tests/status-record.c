@@ -1,8 +1,13 @@
+#include <libproc.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/proc.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
+#include "../src/process.h"
 #include "../src/panel/status-record.h"
 
 #define CHECK(x) do { if (!(x)) { \
@@ -17,8 +22,18 @@ main(void)
 	char data[80] = {0};
 	FILE *file;
 	int fd;
+	pid_t child;
+	siginfo_t exited;
 
 	CHECK(mak4_status_owner_birth(getpid()) != 0);
+	CHECK((child = fork()) >= 0);
+	if (!child)
+		_exit(0);
+	CHECK(waitid(P_PID, child, &exited, WEXITED | WNOWAIT) == 0);
+	CHECK(!mak4_process_birth(child, 1));
+	CHECK(!mak4_status_owner_birth(child));
+	CHECK(waitpid(child, NULL, 0) == child);
+	CHECK(!mak4_process_birth(child, 0));
 	CHECK((fd = mkstemp(path)) >= 0);
 	CHECK((file = fdopen(fd, "w+")) != NULL);
 	CHECK(fputs("42\n142\n42\n7\n42", file) >= 0);

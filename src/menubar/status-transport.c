@@ -4,12 +4,14 @@
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <libproc.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/proc.h>
 #include <unistd.h>
 
+#include "../process.h"
 #include "status-pixels.h"
 #include "status-transport.h"
 
@@ -87,17 +89,6 @@ struct received {
 	mach_port_t control;
 };
 
-static uint64_t
-birth(pid_t pid)
-{
-	struct proc_bsdinfo info;
-
-	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) !=
-	    sizeof(info) || info.pbi_status == SZOMB)
-		return 0;
-	return info.pbi_start_tvsec * UINT64_C(1000000) +
-	    info.pbi_start_tvusec;
-}
 
 static void
 release(mach_port_t port)
@@ -229,7 +220,7 @@ retryendpoint(struct mak4_status_host *host, struct endpoint *endpoint)
 		    current->control != control))
 			current = current->next;
 		if (!host->stopped && current &&
-		    current->birth == birth(pid)) {
+		    current->birth == mak4_process_birth(pid, 1)) {
 			current->retry = 0;
 			if (current->refresh) {
 				result = sendpacket(control, MACH_PORT_NULL,
@@ -304,7 +295,8 @@ enroll(struct mak4_status_host *host, struct received *received)
 			    endpoint->pid == received->pid &&
 			    endpoint->control == received->control &&
 			    !strcmp(endpoint->name, received->argument) &&
-			    endpoint->birth == birth(received->pid))
+			    endpoint->birth ==
+			    mak4_process_birth(received->pid, 1))
 				break;
 		if (!endpoint || sendpacket(received->control, MACH_PORT_NULL,
 		    "bound", received->argument) != KERN_SUCCESS)
@@ -334,7 +326,7 @@ enroll(struct mak4_status_host *host, struct received *received)
 		return;
 	cursor = &host->endpoints;
 	while ((old = *cursor)) {
-		if (old->birth == birth(old->pid) &&
+		if (old->birth == mak4_process_birth(old->pid, 1) &&
 		    mach_port_type(mach_task_self(), old->control, &type) ==
 		    KERN_SUCCESS &&
 		    (type & MACH_PORT_TYPE_SEND) &&
@@ -354,7 +346,7 @@ enroll(struct mak4_status_host *host, struct received *received)
 	if (!endpoint)
 		return;
 	endpoint->name = strdup(received->argument);
-	endpoint->birth = birth(received->pid);
+	endpoint->birth = mak4_process_birth(received->pid, 1);
 	if (!endpoint->name || !endpoint->birth ||
 	    sendpacket(received->control, host->pixels, "ready",
 	    received->argument) != KERN_SUCCESS) {
@@ -455,7 +447,7 @@ mak4_status_host_has(struct mak4_status_host *host, const char *name)
 		return 0;
 	for (endpoint = host->endpoints; endpoint; endpoint = endpoint->next)
 		if (!endpoint->pending && !strcmp(endpoint->name, name) &&
-		    endpoint->birth == birth(endpoint->pid) &&
+		    endpoint->birth == mak4_process_birth(endpoint->pid, 1) &&
 		    mach_port_type(mach_task_self(), endpoint->control,
 		    &type) ==
 		    KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND))
@@ -489,7 +481,7 @@ mak4_status_host_command(struct mak4_status_host *host, const char *name,
 	for (endpoint = host->endpoints; endpoint; endpoint = endpoint->next) {
 		if (endpoint->pending || strcmp(endpoint->name, name))
 			continue;
-		if (endpoint->birth != birth(endpoint->pid))
+		if (endpoint->birth != mak4_process_birth(endpoint->pid, 1))
 			return 0;
 		result = sendpacket(endpoint->control, MACH_PORT_NULL,
 		    command, argument);
@@ -528,7 +520,7 @@ mak4_status_host_accepts(struct mak4_status_host *host, pid_t pid,
 	for (endpoint = host->endpoints; endpoint; endpoint = endpoint->next)
 		if (!endpoint->pending && endpoint->pid == pid &&
 		    endpoint->control == control &&
-		    endpoint->birth == birth(pid))
+		    endpoint->birth == mak4_process_birth(pid, 1))
 			return 1;
 	return 0;
 }

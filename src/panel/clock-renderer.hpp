@@ -2,159 +2,22 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
-#include "clock-line.h"
-#include "../menubar/clock.hpp"
-#include "DigitalClock.hpp"
 #include <cmath>
-// Shared drawing for the menu surface, the combined panel and the native Clock slot
-// (C++: also used inside Control Centre's runtime). The owner controls scheduling;
-// drawing reads only cached CoreText lines and resolved geometry.
+#include "clock-line.h"
+#include "clock-renderer.h"
+
 namespace { namespace panelClock {
-struct DateFormats {
-    CFLocaleRef locale=nullptr;
-    CFTimeZoneRef timezone=nullptr;
-    CFDateFormatterRef formatters[2]{};
-    DateFormats()=default;
-    DateFormats(const DateFormats&)=delete;DateFormats&operator=(const DateFormats&)=delete;
-    ~DateFormats(){clear();}
-    void clear(){
-        for(auto &formatter:formatters){if(formatter)CFRelease(formatter);formatter=nullptr;}
-        if(locale)CFRelease(locale);if(timezone)CFRelease(timezone);locale=nullptr;timezone=nullptr;
-    }
-    CFStringRef format(CFAbsoluteTime when,bool date,CFLocaleRef current,CFTimeZoneRef zone){
-        if(locale!=current || timezone!=zone){
-            if(current)CFRetain(current);if(zone)CFRetain(zone);
-            clear();locale=current;timezone=zone;
-        }
-        auto &formatter=formatters[date?1:0];
-        if(!formatter){
-            formatter=CFDateFormatterCreate(nullptr,locale,date?kCFDateFormatterShortStyle:kCFDateFormatterNoStyle,date?kCFDateFormatterNoStyle:kCFDateFormatterShortStyle);
-            CFDateFormatterSetProperty(formatter,kCFDateFormatterTimeZone,timezone);
-        }
-        return CFDateFormatterCreateStringWithAbsoluteTime(nullptr,formatter,when);
-    }
-};
-inline DateFormats &dateFormats(){static thread_local DateFormats formats;return formats;}
-struct Renderer {
-
-    bool enabled = false, oneLine = false;
-    double smallFont = 11, defaultFont = 13; // Qt's small/default font pixel sizes
-    double contentHeight = 0, contentBottom = 0; // the panel content area the applet sits in
-    CTLineRef time = nullptr, date = nullptr;
-    CFStringRef timeText = nullptr, dateText = nullptr;
-    double timeWidth = 0, dateWidth = 0, spaceAdvance = 0, separator = 0;
-    double timeHeight = 0, dateHeight = 0;
-    double timeAscent = 0, timeDescent = 0, dateAscent = 0, dateDescent = 0;
-    CGSize content = {0, 0};
-    double lastMinute = -1; // Unix minute of the last build
-
-    CTFontRef font = nullptr;        // family source (retained)
-    CGColorRef foreground = nullptr; // text and separator colour (retained)
-    mak4_clock_line lines[3]{};
-    Renderer()=default;
-    Renderer(const Renderer&)=delete;Renderer&operator=(const Renderer&)=delete;
-    ~Renderer(){clear();setFont(nullptr);setForeground(nullptr);}
-void setFont(CTFontRef value){if(value)CFRetain(value);if(font)CFRelease(font);font=value;}
-void setForeground(CGColorRef value){if(value)CGColorRetain(value);if(foreground)CGColorRelease(foreground);foreground=value;}
-void clear(){clearText();for(auto &line:lines)mak4_clock_line_clear(&line);}
-void clearText(){
-    if(this->time)CFRelease(this->time);
-    if(this->date)CFRelease(this->date);
-    if(this->timeText)CFRelease(this->timeText);
-    if(this->dateText)CFRelease(this->dateText);
-    this->time=this->date=nullptr;this->timeText=this->dateText=nullptr;
-    this->timeWidth=this->dateWidth=this->spaceAdvance=this->separator=0;
-    this->timeHeight=this->dateHeight=0;
-    this->timeAscent=this->timeDescent=this->dateAscent=this->dateDescent=0;
-    this->content=CGSizeZero;
-}
-static CFStringRef format(CFAbsoluteTime when,bool date){
-    CFLocaleRef locale=CFLocaleCopyCurrent();
-    CFTimeZoneRef timezone=CFTimeZoneCopyDefault();
-    CFStringRef text=dateFormats().format(when,date,locale,timezone);
-    CFRelease(timezone);CFRelease(locale);return text;
-}
-// unixTime NAN: now.
-void build(double unixTime=NAN){
-    clearText();
-    if(!this->enabled || this->contentHeight<=0){clear();return;}
-    CFAbsoluteTime now=std::isfinite(unixTime)?unixTime-kCFAbsoluteTimeIntervalSince1970:CFAbsoluteTimeGetCurrent();
-    // Qt.formatTime/formatDate with the locale short formats (DigitalClock.qml:551,718); the
-    // compact representation never shows seconds (showSeconds 1 is the tooltip's, 546).
-    this->timeText=format(now,false);
-    this->dateText=format(now,true);
-    // The compact representation's defaults: adaptive, date shown, no time zone (the Local zone
-    // with showLocalTimezone false, main.xml:9-12,22-25,106-114).
-    kdeClock::Metrics metrics;
-    metrics.height=this->contentHeight;metrics.smallFont=this->smallFont;metrics.defaultFont=this->defaultFont;
-    metrics.showDate=true;metrics.timezoneVisible=false;metrics.horizontal=true;metrics.display=kdeClock::DateDisplay::Adaptive;
-    kdeClock::Fonts fonts=kdeClock::fonts(metrics);
-    this->oneLine=kdeClock::oneLine(metrics);
-    this->timeHeight=fonts.timeHeight;this->dateHeight=fonts.dateHeight;
-    if(this->oneLine){
-        this->time=mak4_clock_line_prepare(&lines[0],timeText,font,foreground,fonts.time,timeHeight,&timeWidth,&timeAscent,&timeDescent);
-        this->date=mak4_clock_line_prepare(&lines[1],dateText,font,foreground,fonts.date,dateHeight,&dateWidth,&dateAscent,&dateDescent);
-        CTLineRef space=mak4_clock_line_prepare(&lines[2],CFSTR(" "),font,foreground,dateHeight,0,&spaceAdvance,nullptr,nullptr);
-        if(space)CFRelease(space);
-    }else{
-        this->time=mak4_clock_line_prepare(&lines[0],timeText,font,foreground,fonts.time,0,&timeWidth,&timeAscent,&timeDescent);
-        this->date=mak4_clock_line_prepare(&lines[1],dateText,font,foreground,fonts.date,0,&dateWidth,&dateAscent,&dateDescent);
-    }
-    kdeClock::Widths widths{this->timeWidth,0,this->dateWidth};
-    kdeClock::Content content=kdeClock::content(metrics,fonts,widths,this->spaceAdvance);
-    this->content=CGSizeMake(ceil(content.width),ceil(content.height));
-    this->separator=content.separator;
-    this->lastMinute=floor((now+kCFAbsoluteTimeIntervalSince1970)/60.0);
-}
-CGRect contentFrame(CGRect bounds,double end=0) const {
-    return CGRectMake(bounds.size.width-end-content.width,contentBottom,content.width,contentHeight);
-}
-void draw(CGContextRef context,CGRect bounds,CGRect dirty,double end=0){
-    if(!this->enabled || (!this->time && !this->date) || this->content.width<=0)return;
-    double width=this->content.width,y=this->contentBottom,blockHeight=this->content.height;
-    CGRect block=contentFrame(bounds,end);block.size.height=blockHeight;
-    if(!CGRectIntersectsRect(block,dirty))return;
-    CGAffineTransform previousText=CGContextGetTextMatrix(context);
-    CGContextSaveGState(context);CGContextSetAlpha(context,1);
-    // AppKit can leave an inverted text matrix in a view drawing context.
-    // CoreText uses our upright, unflipped panel coordinates.
-    CGContextSetTextMatrix(context,CGAffineTransformIdentity);
-    CGContextClipToRect(context,CGRectMake(block.origin.x,this->contentBottom,width,this->contentHeight));
-    auto baseline=[&](double bottom,double band,double ascent,double descent){
-        return round(bottom+(band-ascent-descent)/2+descent);
-    };
-    if(!this->oneLine){
-        // DigitalClock.qml:165-215: the time stacked above the date, both centred, the
-        // largeSpacing split evenly by the centring.
-        if(this->time){
-            CGContextSetTextPosition(context,block.origin.x+round((width-this->timeWidth)/2),baseline(y+this->dateHeight,this->timeHeight,this->timeAscent,this->timeDescent));
-            CTLineDraw(this->time,context);
-        }
-        if(this->date){
-            CGContextSetTextPosition(context,block.origin.x+round((width-this->dateWidth)/2),baseline(y,this->dateHeight,this->dateAscent,this->dateDescent));
-            CTLineDraw(this->date,context);
-        }
-    }else{
-        // DigitalClock.qml:252,565-578: the date, a separator, then the time at the right.
-        if(this->date){
-            CGContextSetTextPosition(context,block.origin.x,baseline(y,blockHeight,this->dateAscent,this->dateDescent));
-            CTLineDraw(this->date,context);
-        }
-        if(this->date && this->separator>0){
-            const auto separator=kdeClock::separatorGeometry(this->timeHeight,blockHeight,this->dateWidth,this->spaceAdvance,this->oneLine,true);
-            if(foreground)CGContextSetFillColorWithColor(context,foreground);else CGContextSetGrayFillColor(context,0,1);
-            CGRect rect=CGRectMake(block.origin.x+separator.x,y+blockHeight-separator.y-separator.height,separator.width,separator.height);
-            CGPathRef path=CGPathCreateWithRoundedRect(rect,separator.radius,separator.radius,nullptr);
-            CGContextAddPath(context,path);CGContextFillPath(context);CGPathRelease(path);
-        }
-        if(this->time){
-            CGContextSetTextPosition(context,block.origin.x+width-this->timeWidth,baseline(y,blockHeight,this->timeAscent,this->timeDescent));
-            CTLineDraw(this->time,context);
-        }
-    }
-    CGContextRestoreGState(context);
-    // Quartz does not include the text matrix in its saved graphics state.
-    CGContextSetTextMatrix(context,previousText);
-}
+struct Renderer : mak4_clock_renderer {
+ Renderer(){mak4_clock_init(this);}
+ Renderer(const Renderer&)=delete;
+ Renderer&operator=(const Renderer&)=delete;
+ ~Renderer(){mak4_clock_destroy(this);}
+ void setFont(CTFontRef value){mak4_clock_set_font(this,value);}
+ void setForeground(CGColorRef value){mak4_clock_set_foreground(this,value);}
+ void clear(){mak4_clock_clear(this);}
+ void clearFormats(){mak4_clock_formats_clear(&formats);}
+ void build(double when=NAN){mak4_clock_build(this,when);}
+ CGRect contentFrame(CGRect bounds,double end=0)const{return mak4_clock_content_frame(this,bounds,end);}
+ void draw(CGContextRef context,CGRect bounds,CGRect dirty,double end=0){mak4_clock_draw(this,context,bounds,dirty,end);}
 };
 }}
