@@ -4,24 +4,12 @@
 #import <objc/message.h>
 #include <cstring>
 #include <cstdint>
-#include <cmath>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
+#include "skylight-build.h"
 
 namespace nativePresentation {
-inline bool matchingSkyLight(void *symbol){
- Dl_info info{};if(!symbol || !dladdr(symbol,&info))return false;
- auto header=static_cast<const mach_header_64 *>(info.dli_fbase);if(!header || header->magic!=MH_MAGIC_64)return false;
- const uint8_t expected[]={0x99,0x5b,0xcb,0xdd,0x56,0x56,0x3d,0x16,0xbf,0xa1,0x0a,0xb3,0x57,0xc2,0xa1,0x3e};
- const char *cursor=(const char *)(header+1),*end=cursor+header->sizeofcmds;
- for(uint32_t i=0;i<header->ncmds && cursor+sizeof(load_command)<=end;++i){
-  auto command=reinterpret_cast<const load_command *>(cursor);
-  if(command->cmdsize<sizeof(load_command) || command->cmdsize>size_t(end-cursor))return false;
-  if(command->cmd==LC_UUID && command->cmdsize>=sizeof(uuid_command))return !memcmp(reinterpret_cast<const uuid_command *>(command)->uuid,expected,sizeof expected);
-  cursor+=command->cmdsize;
- }
- return false;
-}
+inline bool matchingSkyLight(void *symbol){return mak4_skylight_build(symbol);}
 // REA 0x185eac5bc: a display id and int32 output, read from WindowServer's
 // shared display metrics. This is the native contract, not panel geometry.
 inline int menuBarHeight(uint32_t display){
@@ -69,17 +57,12 @@ inline bool fullscreen(uint32_t display){
 }
 // AppKit's _isFrontMenuBarVisible (REA 0x184a82334) obtains the current Space
 // through +[NSMenuUtils activeSpaceOnDisplay:] with a null display output pointer.
-// Check the runtime encodings before using either private query.
+// Check the runtime encoding before querying the active Space.
 inline uint64_t space(){
  Class c=objc_getClass("NSMenuUtils");SEL s=sel_registerName("activeSpaceOnDisplay:");
  Method m=c?class_getClassMethod(c,s):nullptr;
  if(!m || strcmp(method_getTypeEncoding(m),"Q24@0:8^I16"))return 0;
  return ((uint64_t(*)(id,SEL,uint32_t *))objc_msgSend)(c,s,nullptr);
-}
-inline bool visible(){
- Class c=objc_getClass("NSMenuBarPresentationInstance");SEL s=sel_registerName("_isFrontMenuBarVisible");
- Method m=c?class_getClassMethod(c,s):nullptr;
- return m && !strcmp(method_getTypeEncoding(m),"B16@0:8") && ((BOOL(*)(id,SEL))objc_msgSend)(c,s);
 }
 inline uint64_t fullscreenSpaceID(NSScreen *screen,const char *name){
  Class c=objc_getClass("_NSFullScreenSpace");SEL s=sel_registerName("visibleFullScreenSpaceOnScreen:");
@@ -91,16 +74,4 @@ inline uint64_t fullscreenSpaceID(NSScreen *screen,const char *name){
 }
 inline uint64_t fullscreenTileSpace(NSScreen *screen){return fullscreenSpaceID(screen,"tileSpaceID");}
 inline uint64_t fullscreenWallSpace(NSScreen *screen){return fullscreenSpaceID(screen,"wallSpaceID");}
-// AppKit _synchronizeMenuBarReveal (0x1844c6c44) passes a Space ID in x0
-// and consumes d0. SkyLight 0x185d58ec8 returns that Space's float as double.
-// Restrict this C ABI to the inspected image, not merely a matching symbol name.
-inline double spaceReveal(uint64_t space,double fallback){
- using Getter=double(*)(uint64_t);
- static Getter getter=[]()->Getter{
-  void *symbol=dlsym(RTLD_DEFAULT,"SLSGetSpaceMenuBarReveal");
-  return matchingSkyLight(symbol)?reinterpret_cast<Getter>(symbol):nullptr;
- }();
- if(!getter || !space)return fallback;double value=getter(space);
- return std::isfinite(value) && value>=0 && value<=1?value:fallback;
-}
 }

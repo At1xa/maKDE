@@ -1,5 +1,8 @@
 // Own-process status-window release and reconstruction probe.
-#include "../src/menubar/native-title-owner.hpp"
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include "../src/menubar/appkit-method.h"
 #include "../src/menubar/native-presentation.hpp"
 #import <CommonCrypto/CommonDigest.h>
 #include <ptrauth.h>
@@ -39,11 +42,11 @@ int main(){@autoreleasepool{
     NSStatusItem *item=nil;
     @try{try{
         [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];[NSApp finishLaunching];
-        Method uninstall=nativeTitles::method(NSStatusItem.class,"_uninstall","v16@0:8");
+        Method uninstall=mak4_appkit_method(NSStatusItem.class,"_uninstall","v16@0:8",0);
         require(uninstall,"unsupported AppKit status uninstall ABI/UUID");
         NSString *hash=prefixHash(method_getImplementation(uninstall));
         require([hash isEqual:@"38bcb13f72f538f64686dd080e835e7dfab4c04de7543c2757b61bfd06282b87"],"status uninstall instruction mismatch");
-        Method wake=nativeTitles::method(NSStatusItem.class,"_wakeStatusItem","v16@0:8");
+        Method wake=mak4_appkit_method(NSStatusItem.class,"_wakeStatusItem","v16@0:8",0);
         require(wake,"unsupported AppKit status wake ABI/UUID");
         NSString *wakeHash=prefixHash(method_getImplementation(wake));
         require([wakeHash isEqual:@"e18de28eeb4c5f23a6d681cab26c317ade3a5333a416d016e8cae843ea184813"],"status wake instruction mismatch");
@@ -61,13 +64,13 @@ int main(){@autoreleasepool{
         originalNumber=original.windowNumber;
         require(originalNumber>0 && listed(originalNumber),"native status window missing before uninstall");
         [button performClick:nil];require(target.presses==1,"baseline button action failed");
-        nativeTitles::perform(item,"_uninstall");
+        ((void(*)(id,SEL))objc_msgSend)(item,sel_registerName("_uninstall"));
         windowStillListed=listed(originalNumber);windowVisible=original.visible;
         registrationCleared=object_getIvar(item,registration)==nil;
         [button removeFromSuperview];
         original.contentView=nil;
         require(windowField && ivar_getOffset(windowField)==32,"unexpected status window field");
-        Method removeWindow=nativeTitles::method(NSApplication.class,"_removeWindow:","v24@0:8@16");
+        Method removeWindow=mak4_appkit_method(NSApplication.class,"_removeWindow:","v24@0:8@16",0);
         require(removeWindow,"unsupported application window removal");
         require([prefixHash(method_getImplementation(removeWindow)) isEqual:@"65d7ba44b98e055e8cb254eb402005b0767118df7b265a5f74aa2b83bd1ee869"],"window removal instruction mismatch");
         ((void(*)(id,SEL,id))objc_msgSend)(NSApp,method_getName(removeWindow),original);
@@ -92,17 +95,17 @@ int main(){@autoreleasepool{
         item.visible=NO;item.visible=YES;
         bool publicWake=object_getIvar(item,registration)!=nil;
         Class windowClass=objc_getClass("NSStatusBarWindow");
-        Method initialize=nativeTitles::method(windowClass,"initForStatusItem:","@24@0:8@16");
+        Method initialize=mak4_appkit_method(windowClass,"initForStatusItem:","@24@0:8@16",0);
         require(initialize,"unsupported status window initializer");
         require([prefixHash(method_getImplementation(initialize)) isEqual:@"8bd84b2e6eded6657387b1a8dd73902edec0552b37c5ba1214d5e9c76188b296"],"window initializer instruction mismatch");
         id replacement=((id(*)(id,SEL,id))objc_msgSend)([windowClass alloc],method_getName(initialize),item);
         require(replacement,"status window initializer failed");
         object_setIvar(item,windowField,replacement);
-        Method attach=nativeTitles::method(windowClass,"setStatusBarView:","v24@0:8@16");
+        Method attach=mak4_appkit_method(windowClass,"setStatusBarView:","v24@0:8@16",0);
         require(attach,"unsupported status view attachment");
         require([prefixHash(method_getImplementation(attach)) isEqual:@"3d6495cb095f35452c11c0c33ea099bf558dd40c7ad73cbe346c520e775472d7"],"view attachment instruction mismatch");
         ((void(*)(id,SEL,id))objc_msgSend)(replacement,method_getName(attach),button);
-        nativeTitles::perform(item,"_wakeStatusItem");
+        ((void(*)(id,SEL))objc_msgSend)(item,sel_registerName("_wakeStatusItem"));
         bool nativeWake=object_getIvar(item,registration)!=nil;
         NSWindow *newWindow=replacement;
         NSInteger newNumber=newWindow.windowNumber;

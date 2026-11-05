@@ -3,66 +3,74 @@
 .Os mak4
 .Sh NAME
 .Nm mak4-status-notice
-.Nd coalesce status registration notices on the main queue
+.Nd watch and coalesce status registration notices
 .Sh SYNOPSIS
 .Bd -literal
 #include \(dqstatus-notice.h\(dq
 
 struct mak4_status_notice *
-mak4_status_notice_create(void (\(hachanged)(void));
-
-void
-mak4_status_notice_receive(unsigned type, void *bytes, unsigned size,
-    void *context);
+mak4_status_notice_start(void (\(hachanged)(void));
 
 void
 mak4_status_notice_stop(struct mak4_status_notice *notice);
 .Ed
 .Sh DESCRIPTION
-.Fn mak4_status_notice_create
-saves the
+.Fn mak4_status_notice_start
+admits the SkyLight image and registers for
+connection notification \f(CR0x335\fR, saving the
 .Em changed
 block.
-Create and stop a notice on the main queue.
+Start and stop a notice on the main queue.
+The notification has no payload and reports changes to the native status list.
 .Pp
-.Fn mak4_status_notice_receive
-queues a call to
-.Em changed
-on the main queue.
-Pass the notice as
-.Em context .
-The function ignores
-.Em type ,
-.Em bytes
-and
-.Em size .
+On SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR,
+\f(CRResortStatusBarItems\fR (\f(CR0x185e9b0d0\fR) and \f(CRRemoveCondemnedStatusItems\fR
+(\f(CR0x185e9b4b8\fR) post the notification without reading a menu output window.
+General status registration remains available when menu outputs are retired.
+.Pp
 Concurrent notices coalesce before dispatch, with two main-queue blocks
 per pending burst.
 Delivery waits two queue turns so an already queued stop cancels delivery.
+Each registration has a unique callback token, resolved under a lock before
+accessing its notice.
+A late callback for a stopped registration cannot reach a replacement notice.
 .Pp
 .Fn mak4_status_notice_stop
+retires the token, unregisters the native callback,
 cancels pending delivery and releases the block.
-Unregister the native callback before stopping its notice.
 Queued work retains its notice until the queued work finishes.
 The block can stop its own notice.
 .Pp
 A stopped notice cannot be reused or stopped again.
 A new notice has its own pending delivery state.
 .Sh RETURN VALUES
-.Fn mak4_status_notice_create
-returns the notice, or NULL if the block is
-NULL or an allocation fails.
+.Fn mak4_status_notice_start
+returns the notice, or NULL if admission,
+registration or allocation fails, or the block is NULL.
 .Fn mak4_status_notice_stop
 accepts NULL.
+.Sh TESTS
+.Sy make test-status-notice AUTO_INSTALL=0
+checks burst coalescing,
+registration failure, late callbacks, restart, callback-owned cancellation
+and concurrent shutdown.
+The test uses mocked native registration with the production callback code.
+.Pp
+.Sy make test-status-notice-live AUTO_INSTALL=0
+creates and removes an
+own-process status item and receives native list notifications.
+An ordinary own-process window produces no status notification.
+The fixture has no autosave name and does not activate.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa src/panel/status-notice.c
-Queued delivery and cancellation.
-.It Pa src/menubar/native-status-items.hpp
-Native registration and unregistration.
+Native registration, token lifetime and queued delivery.
 .It Pa tests/status-notice.c
 Burst, cancellation, restart and callback lifetime checks.
+.It Pa tests/status-notice-live.m
+Native registration and removal fixture.
 .El
 .Sh SEE ALSO
 .Xr mak4-panel 7 ,
-.Xr mak4-runtime-failures 7
+.Xr mak4-runtime-failures 7 ,
+.Xr mak4-tray 7

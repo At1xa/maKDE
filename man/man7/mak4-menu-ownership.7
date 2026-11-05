@@ -55,9 +55,13 @@ An address identifies a place in an admitted image, not a portable interface.
 .Sh NATIVE DEPENDENCIES
 Each entry names a source file and the parts of the Apple bar or of WindowServer that the file uses.
 .Bl -tag -width Ds
-.It Pa native-title-owner.hpp
+.It Pa src/menubar/native-titles.m
 Replaces \f(CRNSMenuBarDisplayWindow._ensureReplicantWindows\fR and calls \f(CR_removeAllReplicants\fR.
 Restores through the display methods and the layout methods.
+Global policy and per-bar reveal, display and status-space metadata remain native.
+Source-ID publication remains coupled to native policy; see
+Space publication
+.Pq Xr mak4-spaces 7 .
 .It Li bar.mm::retireNativeTitles
 Requires the admitted retirement of the title producer.
 An unsupported integrated setup returns an error before a change of the active runtime.
@@ -71,11 +75,14 @@ Starts AX actions.
 Records the front app of each Space from Workspace, AX and window data.
 Controls composition, geometry, input and popup anchors.
 .It Pa native-presentation.hpp
-Reads the menu height, the managed Spaces, the front-bar visibility and the native reveal of each Space.
-Uses the AppKit presentation objects for menus and fullscreen.
-.It Pa native-visibility.hpp
-Registers for the SkyLight connection notifications \f(CR0x515\fR and \f(CR0x516\fR.
-The native menu visibility policy sends the two notifications.
+Reads the published menu height and general Space topology.
+Uses AppKit fullscreen Space identities and the active Space query.
+.It Pa src/panel/space-reveal.c
+Reads the Space reveal through an admitted client request independent of
+native output windows.
+See
+Space lifecycle
+.Pq Xr mak4-spaces 7 .
 .It Pa src/panel/window-events.c
 Watches the coverage windows selected by the host.
 The host reads reveal

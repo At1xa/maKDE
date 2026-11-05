@@ -99,8 +99,11 @@ The two known calls are in
 .Fn rebuild_one_menu_bar ,
 after the \f(CR+0xb3\fR return.
 A rebuild that stops at that return also omits the two calls.
-.Pa native-visibility.hpp
-registers for the two notifications.
+The panel host uses the server reveal notification described in
+Space lifecycle
+.Pq Xr mak4-spaces 7 ,
+without subscribing to these notifications
+or querying front-bar visibility.
 .Sh SEE ALSO
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-spaces 7 ,

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../menubar/skylight-build.h"
 #include "window-events.h"
 
 typedef void (*Notice)(uint32_t, void *, uint32_t, void *);
@@ -32,40 +33,6 @@ static const uint32_t types[] = {0x324, 0x326, 0x32b, 0x330};
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct mak4_window_events *current;
 static uintptr_t serial;
-
-static int
-admitted(void *symbol)
-{
-	const uint8_t uuid[] = {0x99, 0x5b, 0xcb, 0xdd, 0x56, 0x56,
-	    0x3d, 0x16, 0xbf, 0xa1, 0x0a, 0xb3, 0x57, 0xc2, 0xa1, 0x3e};
-	const struct mach_header_64 *header;
-	const struct load_command *command;
-	const char *end;
-	Dl_info image;
-	uint32_t i;
-
-	if (!symbol || !dladdr(symbol, &image))
-		return 0;
-	header = image.dli_fbase;
-	if (!header || header->magic != MH_MAGIC_64)
-		return 0;
-	command = (const void *)(header + 1);
-	end = (const char *)command + header->sizeofcmds;
-	for (i = 0; i < header->ncmds; i++) {
-		if ((const char *)(command + 1) > end ||
-		    command->cmdsize < sizeof(*command) ||
-		    command->cmdsize > (size_t)(end - (const char *)command))
-			return 0;
-		if (command->cmd == LC_UUID &&
-		    command->cmdsize >= sizeof(struct uuid_command))
-			return !memcmp(
-			    ((const struct uuid_command *)command)->uuid,
-			    uuid, sizeof(uuid));
-		command = (const void *)((const char *)command +
-		    command->cmdsize);
-	}
-	return 0;
-}
 
 static int
 compare(const void *a, const void *b)
@@ -133,8 +100,8 @@ mak4_window_events_start(void (^changed)(uint32_t, uint32_t))
 	remove = dlsym(RTLD_DEFAULT, "SLSRemoveConnectionNotifyProc");
 	request = dlsym(RTLD_DEFAULT, "SLSRequestNotificationsForWindows");
 	connection = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-	if (!admitted(add) || !admitted(remove) || !admitted(request) ||
-	    !admitted(connection))
+	if (!mak4_skylight_build(add) || !mak4_skylight_build(remove) || !mak4_skylight_build(request) ||
+	    !mak4_skylight_build(connection))
 		return NULL;
 	events = calloc(1, sizeof(*events));
 	if (!events)

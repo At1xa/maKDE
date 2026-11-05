@@ -7,6 +7,8 @@
 .Sh SYNOPSIS
 \f(CR#include <CoreFoundation/CoreFoundation.h>\fR
 .Pp
+\f(CR#include <stdint.h>\fR
+.Pp
 \f(CR#include <sys/types.h>\fR
 .Pp
 \f(CR#include \(dqsrc/panel/space-state.h\(dq\fR
@@ -18,6 +20,12 @@
 \f(CRvoid mak4_space_forget_pid(struct mak4_space_state *state, pid_t pid);\fR
 .Pp
 \f(CRvoid mak4_space_clear(struct mak4_space_state *state);\fR
+.Pp
+\f(CRdouble mak4_space_reveal(struct mak4_space_state *state, const char *key, uint64_t space, int refresh);\fR
+.Pp
+\f(CRvoid mak4_space_reveals_invalidate(struct mak4_space_state *state);\fR
+.Pp
+\f(CRvoid mak4_space_reveals_reset(struct mak4_space_state *state);\fR
 .Sh DESCRIPTION
 The panel records the front application and selected layout owner for each
 native menu-Space target key.
@@ -54,16 +62,38 @@ clears both owner fields matching an exiting PID.
 .Sy mak4_space_clear
 frees every target entry and can be called repeatedly.
 Allocation failure aborts rather than publishing partial state.
+.Pp
+.Sy mak4_space_reveal
+returns the cached reveal amount for a target and Space.
+An unknown or changed Space starts hidden and reads the admitted getter.
+A nonzero
+.Em refresh
+forces a read; invalid values preserve the last amount.
+The cache accepts only amounts from zero through one.
+.Pp
+.Sy mak4_space_reveals_invalidate
+preserves amounts and forces the next read.
+.Sy mak4_space_reveals_reset
+also clears every amount to hidden.
+Target pruning and
+.Sy mak4_space_clear
+release reveal state with owner state.
 .Sh TESTS
 .Sy make test-space-state AUTO_INSTALL=0
 checks pruning, surviving poses,
-empty topology, deterministic publication and owner exit.
+empty topology, deterministic publication, owner exit and reveal cache lifecycle.
 One thousand transient target keys are created and removed while the
 retained target count stays at one.
+.Pp
+.Sy make test-space-reveal AUTO_INSTALL=0
+checks image admission, invalid amounts
+and symbol lookup reuse.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa src/panel/space-state.c
 Owner storage, publication and live-target retention.
+.It Pa src/panel/space-reveal.c
+Admitted client reveal getter.
 .It Pa src/panel/docking.c
 Saved poses and pruning by target key.
 .It Pa tests/space-state.c

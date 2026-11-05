@@ -1,5 +1,8 @@
 // Own-process probe: native status teardown, action survival and public wake.
-#include "../src/menubar/native-title-owner.hpp"
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include "../src/menubar/appkit-method.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <ptrauth.h>
 #include <cstdio>
@@ -38,11 +41,11 @@ int main(){@autoreleasepool{
     NSStatusItem *item=nil;
     @try{try{
         [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];[NSApp finishLaunching];
-        Method uninstall=nativeTitles::method(NSStatusItem.class,"_uninstall","v16@0:8");
+        Method uninstall=mak4_appkit_method(NSStatusItem.class,"_uninstall","v16@0:8",0);
         require(uninstall,"unsupported AppKit status uninstall ABI/UUID");
         NSString *hash=prefixHash(method_getImplementation(uninstall));
         require([hash isEqual:@"38bcb13f72f538f64686dd080e835e7dfab4c04de7543c2757b61bfd06282b87"],"status uninstall instruction mismatch");
-        Method wake=nativeTitles::method(NSStatusItem.class,"_wakeStatusItem","v16@0:8");
+        Method wake=mak4_appkit_method(NSStatusItem.class,"_wakeStatusItem","v16@0:8",0);
         require(wake,"unsupported AppKit status wake ABI/UUID");
         NSString *wakeHash=prefixHash(method_getImplementation(wake));
         require([wakeHash isEqual:@"e18de28eeb4c5f23a6d681cab26c317ade3a5333a416d016e8cae843ea184813"],"status wake instruction mismatch");
@@ -55,7 +58,7 @@ int main(){@autoreleasepool{
         NSInteger originalNumber=original.windowNumber;
         require(originalNumber>0 && listed(originalNumber),"native status window missing before uninstall");
         [button performClick:nil];require(target.presses==1,"baseline button action failed");
-        nativeTitles::perform(item,"_uninstall");
+        ((void(*)(id,SEL))objc_msgSend)(item,sel_registerName("_uninstall"));
         bool windowStillListed=listed(originalNumber),windowVisible=original.visible;
         bool registrationCleared=object_getIvar(item,registration)==nil;
         [button performClick:nil];
@@ -65,7 +68,7 @@ int main(){@autoreleasepool{
         bool getterRegisters=object_getIvar(item,registration)!=nil;
         item.visible=NO;item.visible=YES;
         bool publicWake=object_getIvar(item,registration)!=nil;
-        nativeTitles::perform(item,"_wakeStatusItem");
+        ((void(*)(id,SEL))objc_msgSend)(item,sel_registerName("_wakeStatusItem"));
         bool nativeWake=object_getIvar(item,registration)!=nil;
         NSDictionary *result=@{
             @"appKitUUID":@"61f710be91323cc2883d066365fba1ad",

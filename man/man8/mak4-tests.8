@@ -74,7 +74,13 @@ See
 .El
 .Ss Live suites
 .Cm make test-panel-retirement
-checks the current retirement boundary.
+first creates a disposable toolbar window,
+enters fullscreen and checks revealed companion placement against the installed
+panel height.
+The fixture exits fullscreen, checks the unchanged published native
+menu height, closes through the close button, and restores the foreground and cursor.
+.Pp
+The census then checks the current retirement boundary.
 .Cm make test-panel-retirement-complete
 also rejects off-screen status windows
 in every Space.

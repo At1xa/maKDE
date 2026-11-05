@@ -1,15 +1,20 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/types.h>
 
 #include "docking.h"
 #include "space-state.h"
+#include "space-reveal.h"
 
 struct mak4_space_entry {
 	struct mak4_space_entry *next;
 	char *key;
 	pid_t front, owner;
+	uint64_t reveal_space;
+	double reveal;
+	int reveal_valid;
 };
 
 static struct mak4_space_entry *
@@ -38,6 +43,48 @@ insert(struct mak4_space_state *state, const char *key)
 	entry->next = *link;
 	*link = entry;
 	return entry;
+}
+
+double
+mak4_space_reveal(struct mak4_space_state *state, const char *key,
+    uint64_t space, int refresh)
+{
+	struct mak4_space_entry *entry = insert(state, key);
+	double value;
+
+	if (entry->reveal_space != space) {
+		entry->reveal_space = space;
+		entry->reveal = 0;
+		entry->reveal_valid = 0;
+	}
+	if (refresh || !entry->reveal_valid) {
+		value = mak4_space_reveal_read(space);
+		if (value >= 0 && value <= 1) {
+			entry->reveal = value;
+			entry->reveal_valid = 1;
+		}
+	}
+	return entry->reveal;
+}
+
+void
+mak4_space_reveals_invalidate(struct mak4_space_state *state)
+{
+	struct mak4_space_entry *entry;
+
+	for (entry = state->entries; entry; entry = entry->next)
+		entry->reveal_valid = 0;
+}
+
+void
+mak4_space_reveals_reset(struct mak4_space_state *state)
+{
+	struct mak4_space_entry *entry;
+
+	for (entry = state->entries; entry; entry = entry->next) {
+		entry->reveal = 0;
+		entry->reveal_valid = 0;
+	}
 }
 
 pid_t

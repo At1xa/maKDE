@@ -9,6 +9,7 @@ static CGPoint cursor;
 static FILE *report;
 static double started;
 static double expected_height;
+static int32_t original_height;
 static int stage, docked, failed;
 static id delegate;
 static uint32_t connection, watched;
@@ -18,6 +19,33 @@ static int (*remove_notice)(uint32_t,
     void (*)(uint32_t, void *, uint32_t, void *), uint32_t, void *);
 
 static void advance(CFRunLoopObserverRef, CFRunLoopActivity, void *);
+
+static double
+panelheight(void)
+{
+	CFMessagePortRef host;
+	CFDataRef reply = NULL;
+	NSString *status = nil;
+	NSRange field;
+	double height = 0;
+
+	host = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
+	if (!host)
+		return 0;
+	if (CFMessagePortSendRequest(host, 1, NULL, .2, .2,
+	    kCFRunLoopDefaultMode, &reply) == kCFMessagePortSuccess && reply)
+		status = [[NSString alloc] initWithData:(__bridge NSData *)reply
+		    encoding:NSUTF8StringEncoding];
+	if (reply)
+		CFRelease(reply);
+	CFRelease(host);
+	if (!status)
+		return 0;
+	field = [status rangeOfString:@"panelHeight="];
+	if (field.location != NSNotFound)
+		height = [[status substringFromIndex:NSMaxRange(field)] doubleValue];
+	return height;
+}
 
 static void
 notice(uint32_t type, void *bytes, uint32_t size, void *context)
@@ -132,9 +160,17 @@ advance(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *context
 			finish(1);
 			return;
 		}
-		expected_height = native_height;
-		fprintf(report, "enter time=%.3f expected=%.0f\n",
-		    NSDate.timeIntervalSinceReferenceDate - started, expected_height);
+		expected_height = panelheight();
+		if (expected_height <= 0) {
+			fputs("Installed panel height unavailable\n", report);
+			finish(1);
+			return;
+		}
+		expected_height = MAX(expected_height, native_height);
+		original_height = native_height;
+		fprintf(report, "enter time=%.3f expected=%.0f native=%d\n",
+		    NSDate.timeIntervalSinceReferenceDate - started, expected_height,
+		    native_height);
 		display = CGDisplayBounds(CGMainDisplayID());
 		move(CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display)));
 		[fixture toggleFullScreen:nil];
@@ -218,6 +254,8 @@ main(int argc, char **argv)
 		fixture.delegate = delegate;
 		fixture.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
 		fixture.title = @"Panel transition probe";
+		fixture.toolbar = [[NSToolbar alloc]
+		    initWithIdentifier:@"mak4.transition.test"];
 		[NSNotificationCenter.defaultCenter addObserverForName:
 		    NSWindowDidEnterFullScreenNotification object:fixture queue:nil
 		    usingBlock:^(NSNotification *note) {
@@ -231,9 +269,17 @@ main(int argc, char **argv)
 		[NSNotificationCenter.defaultCenter addObserverForName:
 		    NSWindowDidExitFullScreenNotification object:fixture queue:nil
 		    usingBlock:^(NSNotification *note) {
+			int32_t height = 0;
+
 			(void)note;
 			fprintf(report, "exited time=%.3f\n",
 			    NSDate.timeIntervalSinceReferenceDate - started);
+			if (read_height(CGMainDisplayID(), &height) ||
+			    height != original_height) {
+				fputs("Published native height changed\n", report);
+				finish(1);
+				return;
+			}
 			if (docked)
 				closebutton();
 			finish(0);

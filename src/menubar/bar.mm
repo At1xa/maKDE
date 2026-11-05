@@ -20,7 +20,7 @@
 #include "menu-sources.h"
 #include "native-presentation.hpp"
 #include "work-area.hpp"
-#include "native-title-owner.hpp"
+#include "native-titles.h"
 #include "../panel/clock-renderer.hpp"
 #include "../panel/row-geometry.h"
 #include "../panel/applet-hover.hpp"
@@ -50,8 +50,8 @@ unsigned long rebuilds, lines, draws, observing;
 // when its queued open starts, prepared when the menu is handed to AppKit.
 struct OpenTiming {double pressed=-1, delivered=0, deliveryMs=-1, prepareMs=-1, totalMs=-1, maxMs=0; unsigned long opens=0;} timing;
 void retireNativeTitles(bool on){
-    if(on){if(!nativeTitles::start())throw std::runtime_error("Native title producer retirement unavailable; integrated replacement cannot start.");}
-    else nativeTitles::restore();
+    if(on){if(!mak4_native_titles_start())throw std::runtime_error("Native title producer retirement unavailable; integrated replacement cannot start.");}
+    else mak4_native_titles_restore();
 }
 void scheduleRebuild();
 void drawClock(CGContextRef context,NSRect bounds,NSRect dirty);
@@ -497,7 +497,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             }
             *response="PASS: source layout applied.\n";return;
         }
-        if(!strcmp(command,"restore")){restore();*response="PASS: menu preview removed; native title lifecycle restored, nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+".\n";return;}
+        if(!strcmp(command,"restore")){restore();*response="PASS: menu preview removed; native title lifecycle restored, nativeTitleWindows="+std::to_string(mak4_native_titles_windows())+".\n";return;}
         if(!strcmp(command,"set")){
             NSString *file=[[NSString stringWithUTF8String:path ?: ""] stringByAppendingPathComponent:@"bar.json"];
             NSData *data=[NSData dataWithContentsOfFile:file];NSError *error=nil;
@@ -505,14 +505,14 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             if(![parsed isKindOfClass:NSDictionary.class]){*response="ERROR: missing or invalid bar.json.\n";return;}
             if(parsed[@"font"] && ![parsed[@"font"] isKindOfClass:NSString.class]){*response="ERROR: invalid font.\n";return;}
             if(auto error=menuSurface::validatePanel(parsed);!error.empty()){*response=error;return;}
-            if([parsed[@"integrated"] boolValue] && !nativeTitles::admitted(true)){*response="ERROR: native title producer retirement unavailable; integrated replacement not applied.\n";return;}
+            if([parsed[@"integrated"] boolValue] && !mak4_native_titles_admitted(true)){*response="ERROR: native title producer retirement unavailable; integrated replacement not applied.\n";return;}
             // The Digital Clock is part of the replacement surface; KDE's own default is shown
             // unless the configuration switches it off.
             clockState.enabled=parsed[@"clock"]?[parsed[@"clock"] boolValue]:true;
             void (^live)(void)=objc_getAssociatedObject(NSApp,retireKey());
             if(live && live!=retireBlock)live();
             restore(true);
-            if([parsed[@"integrated"] boolValue] && !nativeTitles::start()){*response="ERROR: native title producer retirement unavailable; native titles left intact.\n";return;}
+            if([parsed[@"integrated"] boolValue] && !mak4_native_titles_start()){*response="ERROR: native title producer retirement unavailable; native titles left intact.\n";return;}
             configuration=parsed;panels=[NSMutableArray new];observers=[NSMutableArray new];installed=true;
             integrated=[parsed[@"integrated"] boolValue];
             // Windows keep clear of the panel's thickness, as under a Plasma panel.
@@ -585,8 +585,8 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 ", managedSpace="+std::to_string(nativePresentation::space())+
                 ", tileSpace="+std::to_string(nativePresentation::fullscreenTileSpace(NSScreen.mainScreen))+
                 ", wallSpace="+std::to_string(nativePresentation::fullscreenWallSpace(NSScreen.mainScreen))+
-                ", nativeTitlesRetired="+std::to_string(nativeTitles::active?1:0)+", nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+
-                ", retiredTitleWindows="+std::to_string(nativeTitles::retired)+", blockedTitleCreates="+std::to_string(nativeTitles::blocked)+
+                ", nativeTitlesRetired="+std::to_string(mak4_native_titles_active()?1:0)+", nativeTitleWindows="+std::to_string(mak4_native_titles_windows())+
+                ", retiredTitleWindows="+std::to_string(mak4_native_titles_retired())+", blockedTitleCreates="+std::to_string(mak4_native_titles_blocked())+
                 ", opens="+std::to_string(timing.opens)+", menuSwitches="+std::to_string(mak4_popup_hold_status().switches)+", switchShown="+std::to_string(mak4_popup_hold_status().shown)+", switchEarly="+std::to_string(mak4_popup_hold_status().early)+", closesHeld="+std::to_string(mak4_popup_hold_status().count)+", openDeliveryMs="+std::to_string(timing.deliveryMs)+", openPrepareMs="+std::to_string(timing.prepareMs)+
                 ", openTotalMs="+std::to_string(timing.totalMs)+", openMaxMs="+std::to_string(timing.maxMs)+
                 ", fullScreen="+std::to_string(nativePresentation::fullscreen([NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"] unsignedIntValue])?1:0)+".\n";

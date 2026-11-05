@@ -1,14 +1,28 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/types.h>
 
 #include "../src/panel/docking.h"
 #include "../src/panel/space-state.h"
+#include "../src/panel/space-reveal.h"
 
 #define CHECK(x) do { if (!(x)) { \
         fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
         exit(1); } } while (0)
+
+static double amount;
+static unsigned reads;
+
+double
+mak4_space_reveal_read(uint64_t space)
+{
+	CHECK(space == 100 || space == 101);
+	++reads;
+	return amount;
+}
 
 static void
 message(struct mak4_space_state *state, CFStringRef expected)
@@ -31,6 +45,31 @@ main(void)
 	unsigned i;
 
 	CHECK(live && empty);
+	amount = .25;
+	CHECK(mak4_space_reveal(&state, "display:2", 100, 0) == .25);
+	CHECK(reads == 1);
+	amount = .75;
+	CHECK(mak4_space_reveal(&state, "display:2", 100, 0) == .25);
+	CHECK(reads == 1);
+	CHECK(mak4_space_reveal(&state, "display:2", 100, 1) == .75);
+	CHECK(reads == 2);
+	amount = NAN;
+	CHECK(mak4_space_reveal(&state, "display:2", 100, 1) == .75);
+	mak4_space_reveals_invalidate(&state);
+	CHECK(mak4_space_reveal(&state, "display:2", 100, 0) == .75);
+	amount = 1;
+	CHECK(mak4_space_reveal(&state, "display:2", 100, 0) == 1);
+	amount = INFINITY;
+	CHECK(mak4_space_reveal(&state, "display:2", 101, 0) == 0);
+	amount = .5;
+	CHECK(mak4_space_reveal(&state, "display:2", 101, 0) == .5);
+	mak4_space_reveals_reset(&state);
+	amount = -1;
+	CHECK(mak4_space_reveal(&state, "display:2", 101, 0) == 0);
+	amount = 0;
+	CHECK(mak4_space_reveal(&state, "display:2", 101, 0) == 0);
+	puts("PASS: reveal cache, refresh, invalidation, recovery "
+	    "and visit reset");
 	mak4_space_set_front(&state, "display:2", 22);
 	mak4_space_set_front(&state, "display:1", 11);
 	CHECK(mak4_space_select_owner(&state, "display:1", 99) == 11);

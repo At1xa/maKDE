@@ -2,7 +2,11 @@
 // Sends CopyAppMenu (0x17aed) and DoMenuCommandWithDisplay (0x17af6) through
 // HIServices' own MIG stubs and checks the reply layout, the decoded items and
 // that the chosen item's action runs. No Dock, port lookup or other process.
-#include "../src/menubar/native-title-owner.hpp"
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include "../src/menubar/appkit-method.h"
+#include <dlfcn.h>
 #include <mach/mach.h>
 #include <ptrauth.h>
 #include <cstdio>
@@ -54,8 +58,8 @@ int main(){@autoreleasepool{
         NSApplication *application=[NSApplication sharedApplication];
         application.activationPolicy=NSApplicationActivationPolicyProhibited;
         DockMenuProbe *probe=[DockMenuProbe new];application.delegate=probe;[application finishLaunching];
-        require(nativeTitles::method(NSApplication.class,"_createDockMenu:","^{__CFArray=}20@0:8B16"),"unsupported AppKit Dock menu ABI/UUID");
-        require(nativeTitles::method(NSApplication.class,"_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:","i40@0:8I16Q20Q28i36"),
+        require(mak4_appkit_method(NSApplication.class,"_createDockMenu:","^{__CFArray=}20@0:8B16",0),"unsupported AppKit Dock menu ABI/UUID");
+        require(mak4_appkit_method(NSApplication.class,"_sendDockMenuCommand:withTag:modifierFlags:originatingDisplay:","i40@0:8I16Q20Q28i36",0),
             "unsupported AppKit Dock menu command ABI/UUID");
         auto unserialize=(int (*)(const void *,uint64_t,CFTypeRef *))dlsym(RTLD_DEFAULT,"UnserializeCFType");
         const Subsystem *subsystem=clientSubsystem();

@@ -229,7 +229,7 @@ int main(int argc,char **argv){@autoreleasepool{
   }
   check::that(spaceWindows.size()==menuSpaces::targets().size(),"All native menu Spaces have an output before first arrival");
   MAK4PanelPreview *view=[host viewIn:panel];
-  check::that(panel.visible && nativePresentation::visible(),"Host uses native visibility on the ordinary desktop");
+  check::that(panel.visible,"Ordinary desktop panel visibility is independent of the native bar");
   check::that(panel.onActiveSpace,"Panel belongs to the current ordinary Space");
   check::that(NSHeight(panel.frame)>NSHeight(view.tasksFrame),"Oxygen shadow surrounds the body inside its floating margins");
   check::that(!view.drawsBackground && view.drawsChrome,"Host draws one shared background and one KDE clock");
