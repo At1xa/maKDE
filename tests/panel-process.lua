@@ -16,10 +16,12 @@ panel_signal signal(int, panel_signal);
 int open(const char *, int, ...);
 int execv(const char *, char *const *);
 int dup2(int, int);
+int access(const char *, int);
 ]]
 local path = os.tmpname()
 local child
 local inherited
+local listener
 local function put(text)
 	local file = assert(io.open(path, 'w'))
 	assert(file:write(text))
@@ -88,9 +90,41 @@ local function test()
 	process.stop(path)
 	assert(ffi.C.waitpid(child, nil, 0) == child); child = nil
 	print('PASS: readiness, detached session, ignored HUP, literal arguments and descriptor isolation')
-	for _, mode in ipairs({'exit', 'wrong', 'silent'}) do
-		local started, failure = pcall(process.spawn, path, log, {helper, fixture, mode}, 0.1)
-		assert(not started and failure:find(mode == 'silent' and 'timed out' or 'before ready', 1, true))
+	local serving = ffi.new('int[2]')
+	assert(ffi.C.pipe(serving) == 0)
+	local gate = path .. '.gate'
+	listener = ffi.C.fork()
+	assert(listener >= 0)
+	if listener == 0 then
+		ffi.C.close(serving[1])
+		local byte = ffi.new('char[1]')
+		if ffi.C.read(serving[0], byte, 1) ~= 1 or byte[0] ~= 83 or
+		    ffi.C.access(path, 0) == 0 then ffi.C._exit(1) end
+		local fd = ffi.C.open(gate, 0x201, ffi.new('int', 384))
+		if fd < 0 then ffi.C._exit(1) end
+		ffi.C.close(fd)
+		ffi.C._exit(0)
+	end
+	child = process.spawn(path, log, {helper, fixture, 'serving', gate}, 1, serving[1])
+	ffi.C.close(serving[0])
+	local status = ffi.new('int[1]')
+	assert(ffi.C.waitpid(listener, status, 0) == listener and status[0] == 0)
+	listener = nil
+	assert(process.alive(path))
+	process.stop(path)
+	assert(ffi.C.waitpid(child, nil, 0) == child); child = nil
+	os.remove(gate)
+	print('PASS: transport acknowledgement permits setup before final readiness and PID publication')
+	for _, mode in ipairs({'exit', 'wrong', 'silent', 'serving-exit', 'serving-duplicate', 'serving-silent'}) do
+		assert(ffi.C.pipe(serving) == 0)
+		local started, failure = pcall(process.spawn, path, log, {helper, fixture, mode}, 0.1, serving[1])
+		assert(not started and failure:find(mode:find('silent', 1, true) and 'timed out' or 'before ready', 1, true))
+		local byte = ffi.new('char[1]')
+		local count = ffi.C.read(serving[0], byte, 1)
+		assert(mode:match('^serving') and count == 1 and byte[0] == 83 or
+		    not mode:match('^serving') and count == 0)
+		assert(ffi.C.read(serving[0], byte, 1) == 0)
+		ffi.C.close(serving[0])
 		file = assert(io.open(log)); text = file:read('*a'); file:close()
 		local pid = tonumber(text:match('pid=(%d+)'))
 		assert(pid and ffi.C.kill(pid, 0) ~= 0 and not process.alive(path))
@@ -103,7 +137,9 @@ local function test()
 end
 local ok, err = pcall(test)
 if child and child > 0 then ffi.C.kill(child, 9); ffi.C.waitpid(child, nil, 0) end
+if listener and listener > 0 then ffi.C.kill(listener, 9); ffi.C.waitpid(listener, nil, 0) end
 if inherited then ffi.C.close(inherited) end
 os.remove(path)
 os.remove(path .. '.log')
+os.remove(path .. '.gate')
 assert(ok, err)

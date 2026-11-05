@@ -59,8 +59,8 @@ running(void)
 }
 
 static int
-command(const char *program, const char *verb, const char *directory,
-    long sample, double *elapsed)
+command(const char *program, const char *module, const char *verb,
+    const char *directory, long sample, double *elapsed)
 {
 	char path[PATH_MAX];
 	double start;
@@ -86,7 +86,10 @@ command(const char *program, const char *verb, const char *directory,
 		    dup2(output, STDERR_FILENO) < 0)
 			_exit(127);
 		close(output);
-		execl(program, program, verb, (char *)NULL);
+		if (module)
+			execl(program, program, module, verb, (char *)NULL);
+		else
+			execl(program, program, verb, (char *)NULL);
 		_exit(127);
 	}
 	close(output);
@@ -104,6 +107,7 @@ main(int argc, char **argv)
 	    "MAK4_PEAK", "MAK4_MENU_CONFIG", "MAK4_MENUBAR_RC",
 	    "MAK4_ICONS_RC", "MAK4_NO_RELAUNCH"
 	};
+	const char *module = argc == 4 ? argv[3] : NULL;
 	struct sigaction action = {0};
 	char *end, directory[] = "build/probe/panel-command.XXXXXX";
 	double elapsed;
@@ -111,14 +115,16 @@ main(int argc, char **argv)
 	size_t i;
 	int failed = 0, result, restore;
 
-	if (argc == 3) {
+	if (argc >= 3) {
 		errno = 0;
 		samples = strtol(argv[2], &end, 10);
 		if (errno || !*argv[2] || *end || samples < 1 || samples > 100)
 			samples = 0;
 	}
-	if (argc < 2 || argc > 3 || !samples || argv[1][0] != '/') {
-		fputs("usage: panel-command-test INSTALLED_MAK4 [SAMPLES]\n",
+	if (argc < 2 || argc > 4 || !samples || argv[1][0] != '/' ||
+	    (module && strcmp(module, "panel"))) {
+		fputs("usage: panel-command-test INSTALLED_MAK4 "
+		    "[SAMPLES [panel]]\n",
 		    stderr);
 		return 2;
 	}
@@ -138,21 +144,25 @@ main(int argc, char **argv)
 	sigaction(SIGINT, &action, NULL);
 	sigaction(SIGTERM, &action, NULL);
 	sigaction(SIGHUP, &action, NULL);
-	printf("logs=%s budgetMs=500 timing=whole-command\n", directory);
+	printf("logs=%s budgetMs=500 timing=whole-command module=%s\n",
+	    directory,
+	    module ? module : "all");
 	puts("sample\tcommand\telapsedMs\texit\tbudget");
 	for (sample = 1; sample <= samples && !interrupted; sample++) {
 		if (!running()) {
 			failed = 1;
 			break;
 		}
-		result = command(argv[1], "off", directory, sample, &elapsed);
+		result = command(argv[1], module, "off", directory, sample,
+		    &elapsed);
 		failed |= result != 0 || elapsed > 500;
 		/* Restore even after a failed or interrupted off. */
-		restore = command(argv[1], "on", directory, sample, &elapsed);
+		restore = command(argv[1], module, "on", directory, sample,
+		    &elapsed);
 		failed |= restore != 0 || elapsed > 500;
 		if (restore && !interrupted) {
 			fputs("Retrying panel restoration.\n", stderr);
-			restore = command(argv[1], "on", directory, 0,
+			restore = command(argv[1], module, "on", directory, 0,
 			    &elapsed);
 		}
 		if (result || restore)

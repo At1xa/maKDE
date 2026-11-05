@@ -36,13 +36,13 @@ int main(){@autoreleasepool{
     [notices menuChanged:[NSString stringWithFormat:@"%d 400 0.37 716",front]];
     check::that(notices.signals==0,"Obsolete reveal amounts are rejected");
     [notices menuChanged:[NSString stringWithFormat:@"%d r717",front]];
-    check::that(notices.measures==1 && notices.signals==1 && notices.signaledSpace==717,
-        "Reveal notices route to host reveal without a full measure");
+    check::that(notices.measures==1 && notices.signals==0,
+        "Retired owner reveal notices cannot wake the host");
     [notices menuChanged:[NSString stringWithFormat:@"%d r718",front]];
-    check::that(notices.measures==1 && notices.signals==2 && notices.signaledSpace==718,
-        "An amount-free wake-up neither changes menu bounds nor measures layout");
+    check::that(notices.measures==1 && notices.signals==0,
+        "Retired owner wake-ups cannot change menu bounds or measure layout");
     [notices menuChanged:[NSString stringWithFormat:@"%d r-1",front]];
-    check::that(notices.signals==2,"Malformed reveal identity leaves the current route intact");
+    check::that(notices.signals==0,"Malformed reveal identity cannot wake the host");
     [notices menuChanged:[NSString stringWithFormat:@"%d 410",front]];
     check::that(notices.measures==2,"A changed title width still schedules layout");
     double width=0;

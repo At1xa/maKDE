@@ -94,6 +94,12 @@ cycles against 500 ms per command and saves the command logs in
 The test requires a running panel and restores the panel after each off attempt,
 including a failed off command.
 Run the test after building and installing.
+.Cm make test-panel-startup
+limits the cycles to
+.Cm mak4 panel off
+and
+.Cm mak4 panel on ,
+preserving the state of other modules.
 .Pp
 .Pa build/native-menu-geometry-probe
 records the foreground application's

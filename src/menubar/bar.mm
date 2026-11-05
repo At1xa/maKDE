@@ -17,7 +17,6 @@
 #include "menu-model.h"
 #include "menu-view.h"
 #include "menu-session.h"
-#include "menu-signal.h"
 #include "menu-sources.h"
 #include "native-presentation.hpp"
 #include "work-area.hpp"
@@ -206,7 +205,6 @@ bool overviewActive;
 
 // The front app of each Space (target key -> pid), from the panel host (panel-host.mm recordFront).
 std::map<std::string,pid_t> fronts;
-double currentReveal();
 CGFloat menuEnd(){return mak4_menu_model_end(model,start);}
 void announce(bool retiring=false){
     if(!integrated)return;
@@ -214,51 +212,7 @@ void announce(bool retiring=false){
     NSString *object=[NSString stringWithFormat:@"%d %.2f",getpid(),retiring?-1.0:(double)menuEnd()];
     remoteSurface::announce(object);
 }
-// Fullscreen menu-bar reveal. Admission re-checks the
-// analyzed encodings of +[NSCGSSpace addMenuBarRevealChangedNotificationHandler:]
-// (v24@0:8@?16) and +[NSMenuBarPresentationInstance _getReveal:fullScreenRevealPtr:]
-// (v32@0:8^d16^d24). AppKit's observer block (descriptor v16@?0@"NSNotification"8)
-// reads userInfo "space" (unsignedIntegerValue) and "reveal" (doubleValue) and calls
-// the registered handler as (block, x1=space, d0=reveal) inside its own
-// CATransaction (disassembled __57+[NSCGSSpace ...]_block_invoke, macOS 14.5).
-// The observer descriptor is NOT the handler type: retaining x1 crashed LibreWolf.
-typedef void (^RevealHandler)(NSUInteger space,double reveal);
-unsigned long reveals,fractionalReveals;
-unsigned long attributedTitles; // menu titles an app supplied as attributed strings
-unsigned long nativeRevealEvents,lastRevealSpace;
-Mak4RevealState revealState;
-struct Mak4MenuSignal revealSignal;
-bool revealAdmitted(){
-    Class space=objc_getClass("NSCGSSpace"),presentation=objc_getClass("NSMenuBarPresentationInstance");
-    Method add=space?class_getClassMethod(space,sel_registerName("addMenuBarRevealChangedNotificationHandler:")):nullptr;
-    Method get=presentation?class_getClassMethod(presentation,sel_registerName("_getReveal:fullScreenRevealPtr:")):nullptr;
-    return add && get && !strcmp(method_getTypeEncoding(add),"v24@0:8@?16") && !strcmp(method_getTypeEncoding(get),"v32@0:8^d16^d24");
-}
-// Whether the native bar is currently revealed over this app's fullscreen Space.
-double fullScreenReveal(){
-    double user=0,full=0;if(!revealState.enabled || !revealAdmitted())return 0;
-    ((void(*)(id,SEL,double *,double *))objc_msgSend)(objc_getClass("NSMenuBarPresentationInstance"),sel_registerName("_getReveal:fullScreenRevealPtr:"),&user,&full);
-    // Follow the native menu on the wall Space, rather than the independently
-    // revealed toolbar/content tile used by AppKit's companion controller.
-    return nativePresentation::spaceReveal(nativePresentation::fullscreenWallSpace(NSScreen.mainScreen),full);
-}
-bool fullScreenApp(){return nativePresentation::fullscreen([NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]);}
-double currentReveal(){return mak4_reveal_amount(&revealState, integrated, fullScreenApp());}
-void revealChanged(double reveal);
-void watchReveal(){
-    static bool registered;
-    if(!revealState.enabled || registered || !revealAdmitted())return;
-    registered=true;
-    RevealHandler handler=^(NSUInteger space,double amount){
-        ++nativeRevealEvents;lastRevealSpace=space;
-        // The host validates the wall and reads its current amount. The owner
-        // only wakes it, without a topology query or geometry decision.
-        if(installed && integrated && NSApp.active){
-            revealChanged(amount);
-        }
-    };
-    ((void(*)(id,SEL,id))objc_msgSend)(objc_getClass("NSCGSSpace"),sel_registerName("addMenuBarRevealChangedNotificationHandler:"),handler);
-}
+unsigned long attributedTitles;
 NSView *sourceView(uint32_t id){
     for(NSView *view in sourceViews)if(viewData(view)->source==id)return view;
     return nil;
@@ -317,14 +271,6 @@ void applyReveal(){
         if(!overviewActive && owned && reveal>0){if(!panel.visible)[panel orderFrontRegardless];}
     }
 }
-void revealChanged(double reveal){
-    if(!revealState.enabled || !mak4_reveal_update(&revealState, reveal))return;
-    ++reveals;
-    if(reveal>0 && reveal<1)++fractionalReveals;
-    if(!installed || !integrated || !NSApp.active)return;
-    if(!mak4_menu_signal_send(&revealSignal,(__bridge CFStringRef)remoteSurface::channel(@"org.mak4.panel.host"),lastRevealSpace))
-        remoteSurface::announce([NSString stringWithFormat:@"%d r%llu",getpid(),(unsigned long long)lastRevealSpace]);
-}
 void flush(){
     flushPending=false;
     if(!installed)return;
@@ -353,13 +299,12 @@ void visibility(bool active){
         if(clockDirty || floor(NSDate.date.timeIntervalSince1970/60.0)!=clockState.lastMinute)buildClock();
         scheduleClock();
     }else if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
-    if(active && integrated && revealState.enabled)mak4_reveal_seed(&revealState, fullScreenApp(),fullScreenApp()?fullScreenReveal():1);
     // Resolve the destination Space's geometry/visibility before ordering a
     // previously hidden window in. Showing its previous desktop frame first
     // exposes the floating bar briefly during fullscreen activation.
     if(integrated){applyReveal();if(active)retireNativeTitles(true);}
     for(NSPanel *panel in panels){
-        if(active){[panel.contentView setNeedsDisplay:YES];if(!integrated && currentReveal()>0)[panel orderFrontRegardless];}
+        if(active){[panel.contentView setNeedsDisplay:YES];if(!integrated)[panel orderFrontRegardless];}
         else if(!integrated)[panel orderOut:nil];
     }
     if(active)announce();
@@ -481,8 +426,7 @@ void restore(bool keepPanelCache){
     if(installed)announce(true);
     workArea::reserve(0);
     retireNativeTitles(false);
-    installed=false;integrated=false;revealState={};fronts.clear();
-    mak4_menu_signal_clear(&revealSignal);
+    installed=false;integrated=false;fronts.clear();
     if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
     releaseClock();
     clockState.clearFormats();
@@ -573,9 +517,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
             integrated=[parsed[@"integrated"] boolValue];
             // Windows keep clear of the panel's thickness, as under a Plasma panel.
             if(integrated){auto panel=menuSurface::panelConfig(parsed);workArea::reserve(panel.location==MAK4_PANEL_LOCATION_TOP?panel.thickness:0);}
-            revealState.enabled=[parsed[@"fullscreenReveal"] boolValue]; // Opt-in; absent defaults off.
-            if(integrated && revealState.enabled){
-                watchReveal();
+            if(integrated){
                 for(NSString *name in @[NSWindowDidEnterFullScreenNotification,NSWindowDidExitFullScreenNotification])
                     observe(name,^(NSNotification *){if(NSApp.active)visibility(true);});
             }
@@ -638,17 +580,16 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 ", rebuilds="+std::to_string(rebuilds)+", lines="+std::to_string(lines)+", draws="+std::to_string(draws)+", observers="+std::to_string(observing)+
                 ", mouseEvents="+std::to_string(mak4_native_events_counts().mouse)+", keyEvents="+std::to_string(mak4_native_events_counts().key)+
                 ", backgrounds="+std::to_string(background.windows.count)+", opacity="+std::to_string((int)std::lround(background.panelOpacity()*100))+"%"+", clock="+std::to_string(clockState.enabled?1:0)+
-                ", clockWidth="+std::to_string((long long)llround(clockState.content.width))+", clockTimers="+std::to_string(clockTimer.valid?1:0)+", workArea="+std::to_string((long long)llround(workArea::reserved))+", integrated="+std::to_string(integrated?1:0)+", menuEnd="+std::to_string((long long)llround(menuEnd()))+", reveals="+std::to_string(reveals)+", attributedTitles="+std::to_string(attributedTitles)+
-                ", nativeRevealEvents="+std::to_string(nativeRevealEvents)+", lastRevealSpace="+std::to_string(lastRevealSpace)+
+                ", clockWidth="+std::to_string((long long)llround(clockState.content.width))+", clockTimers="+std::to_string(clockTimer.valid?1:0)+", workArea="+std::to_string((long long)llround(workArea::reserved))+", integrated="+std::to_string(integrated?1:0)+", menuEnd="+std::to_string((long long)llround(menuEnd()))+", attributedTitles="+std::to_string(attributedTitles)+
                 ", active="+std::to_string(NSApp.active?1:0)+", overview="+std::to_string(overviewActive?1:0)+
                 ", managedSpace="+std::to_string(nativePresentation::space())+
-                ", tileSpace="+std::to_string(nativePresentation::fullscreenTileSpace(NSScreen.mainScreen))+", fractionalReveals="+std::to_string(fractionalReveals)+
+                ", tileSpace="+std::to_string(nativePresentation::fullscreenTileSpace(NSScreen.mainScreen))+
                 ", wallSpace="+std::to_string(nativePresentation::fullscreenWallSpace(NSScreen.mainScreen))+
                 ", nativeTitlesRetired="+std::to_string(nativeTitles::active?1:0)+", nativeTitleWindows="+std::to_string(nativeTitles::windowCount())+
                 ", retiredTitleWindows="+std::to_string(nativeTitles::retired)+", blockedTitleCreates="+std::to_string(nativeTitles::blocked)+
                 ", opens="+std::to_string(timing.opens)+", menuSwitches="+std::to_string(mak4_popup_hold_status().switches)+", switchShown="+std::to_string(mak4_popup_hold_status().shown)+", switchEarly="+std::to_string(mak4_popup_hold_status().early)+", closesHeld="+std::to_string(mak4_popup_hold_status().count)+", openDeliveryMs="+std::to_string(timing.deliveryMs)+", openPrepareMs="+std::to_string(timing.prepareMs)+
                 ", openTotalMs="+std::to_string(timing.totalMs)+", openMaxMs="+std::to_string(timing.maxMs)+
-                ", fullScreen="+std::to_string(fullScreenApp()?1:0)+", reveal="+std::to_string(currentReveal())+".\n";
+                ", fullScreen="+std::to_string(nativePresentation::fullscreen([NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"] unsignedIntValue])?1:0)+".\n";
         }else *response="ERROR: unknown menu preview command.\n";
     };
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);

@@ -32,20 +32,9 @@ mak4_menu_notice(const char *text, struct Mak4MenuNotice *notice)
 		return 0;
 	next.pid = (pid_t)pid;
 	p = space(end);
-	if (*p == 'r') {
-		++p;
-		if (!isdigit((unsigned char)*p))
-			return 0;
-		next.space = strtoull(p, &end, 10);
-		if (errno || !next.space)
-			return 0;
-		next.reveal = 1;
-	} else {
-		next.end = strtod(p, &end);
-		if (errno || end == p || !isfinite(next.end))
-			return 0;
-		next.bounds = 1;
-	}
+	next.end = strtod(p, &end);
+	if (errno || end == p || !isfinite(next.end))
+		return 0;
 	if (*space(end))
 		return 0;
 	*notice = next;

@@ -25,7 +25,6 @@ static void milestone(const char *name){
 #include "minimize-targets.h"
 #include "input-region.h"
 #include "../menubar/menu-notice.h"
-#include "../menubar/menu-signal.h"
 #include <atomic>
 #import <ApplicationServices/ApplicationServices.h>
 #include "menu-query.h"
@@ -43,7 +42,7 @@ static void milestone(const char *name){
 #include <notify.h>
 #include <sys/sysctl.h>
 #include "applet-hover.hpp"
-#include "../menubar/native-menu-frames.hpp"
+#include "window-events.h"
 #include "../menubar/reveal-state.h"
 #include "window-moves.h"
 #include "remote-view.hpp"
@@ -255,13 +254,12 @@ static NSString *drawnApplet(NSDictionary *item){
  std::map<uint64_t,double> _nativeReveals;
  BOOL _running;
  unsigned long _nativeRevealEvents;
- unsigned long _nativeFrameEvents,_nativeFractionalReveals;
  struct mak4_update_schedule _updates;
  nativePresentation::MenuVisibility _nativeVisibility;
  nativePresentation::StatusRegistrations _statusRegistrations;
  NSMutableSet<NSNumber *> *_statusPending;
  struct mak4_status_launches *_statusLaunches;
- nativePresentation::MenuFrames _nativeFrames;
+ struct mak4_window_events *_windowEvents;
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
  BOOL _appearanceSwitch;
@@ -323,6 +321,7 @@ static NSString *drawnApplet(NSDictionary *item){
  nativePresentation::Overview _overview;
 }
 - (void)dealloc {
+ mak4_window_events_stop(_windowEvents);
  mak4_window_moves_destroy(_moves);
  if(_watchingApplets)tray_applets_unwatch();
  mak4_menu_query_stop(_fallbackQuery);
@@ -388,7 +387,6 @@ static NSString *drawnApplet(NSDictionary *item){
  [report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,_dockReady?@"retired":@"pending",appMenu::registry().count()];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
  auto poses=[self poses];
- [report appendFormat:@"  nativeFrameEvents=%lu fractionalReveals=%lu\n",_nativeFrameEvents,_nativeFractionalReveals];
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
@@ -686,7 +684,7 @@ static NSString *drawnApplet(NSDictionary *item){
    touching=[self covers:list region:region space:target.space touching:&windows] || touching;
   }
  }
- _nativeFrames.watchCoverage(windows.data(),windows.size());
+ mak4_window_events_watch(_windowEvents,windows.data(),windows.size());
  [self setTouching:touching];
 }
 - (void)setTouching:(bool)touching {
@@ -1033,20 +1031,18 @@ static NSString *drawnApplet(NSDictionary *item){
  CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
   MAK4PanelHost *owner=weak;
   if(!owner || !mak4_update_begin(&owner->_updates,MAK4_UPDATE_FRAMES,ticket))return;
-  if(owner->_running){owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeFrames.refresh();[owner scheduleRevealMeasure];}
+  if(owner->_running){owner->_spaceTopology=nativePresentation::managedDisplays();[owner scheduleRevealMeasure];}
  });CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (void)menuChanged:(NSString *)object {
  struct Mak4MenuNotice notice;
  if(!mak4_menu_notice(object.UTF8String,&notice))return;
  pid_t pid=notice.pid;double end=notice.end;
- if(!notice.bounds){if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[self revealSpace:notice.space];return;}
  bool changed=!_menuEnds.count(pid) || _menuEnds[pid]!=end;
  if(end<0){_menuEnds.erase(pid);[_menuSurfaces removeObjectForKey:@(pid)];[self releaseIdleOwner:pid];}
  else{if(!_menuEnds.count(pid)){_frontsSent=nil;[self postFronts];}_menuEnds[pid]=end;[self watchOwner:pid];}
  if(pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier){
   if(changed)[self scheduleRevealMeasure];
-  else if(notice.reveal)[self revealSpace:notice.space];
  }
 }
 // Space 0: every current fullscreen target, for a wake-up that names no Space.
@@ -1165,6 +1161,7 @@ static bool disposableOwner(pid_t pid){
  mach_port_t port=_trayPixelPort;
  dispatch_source_set_cancel_handler(_trayPixelSource,^{mak4_status_pixels_close(port);});
  dispatch_resume(_trayPixelSource);
+ mak4_panel_serving();
 }
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;
@@ -1220,8 +1217,7 @@ static void appletsChanged(void *context){
  _nativeVisibility.start(^(bool visible){
   MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
   ++owner->_nativeRevealEvents;owner->_spaceTopology=nativePresentation::managedDisplays();
-  // Seed the current native amount rather than jumping to an endpoint. Window
-  // movement events supply subsequent progress for uninjected applications.
+  // Seed the current amount; WindowServer wake-ups supply subsequent progress.
   for(NSScreen *screen in owner->_screens){
    uint32_t display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
    if([nativePresentation::displaySpace(owner->_spaceTopology,display)[@"id64"] unsignedLongLongValue]!=nativePresentation::space())continue;
@@ -1260,8 +1256,7 @@ static void appletsChanged(void *context){
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
   MAK4PanelHost *owner=weak;if(!owner)return;
   // Never reuse the reveal left by a previous visit to a fullscreen Space.
-  // Seed directly from AppKit, then let the foreground owner's native callback
-  // supply fractional reveal updates. Native window events cover other owners.
+  // Seed from the destination Space; WindowServer supplies reveal progress.
   // Owners observe the Space change themselves and republish what changed.
   owner->_spaceTopology=nativePresentation::managedDisplays();owner->_nativeReveals.clear();mak4_update_invalidate(&owner->_updates);owner->_appearanceSwitch=YES;[owner measure];
   [owner publishFadeWindows];
@@ -1281,35 +1276,13 @@ static void appletsChanged(void *context){
  [self seedFronts];milestone("fronts");
  _observers=[NSMutableArray new];
  [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak buildWindows];}]];
- milestone("before windows");[self buildWindows];milestone("windows built");
- _nativeFrames.start(^(uint32_t type,uint32_t window){
-  MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
-  if(type==0x32b){[owner scheduleFrameRefresh];return;}
-  if(owner->_nativeFrames.coverageWindow(window)){
-   if(type==0x324 || type==0x326 || type==0x330){++owner->_coverageNotices;[owner scheduleMeasure];}
-   return;
-  }
-  if(type==0x324 || type==0x330)return;
-  // Keep the existing injected-owner path. This listener supplies progress
-  // only to apps that have no injected menu owner.
-  pid_t front=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-  if(owner->_menuEnds.count(front) || owner->_overview.active())return;
-  NSDictionary *entry=owner->_nativeFrames.visibleWindow(window);if(!entry)return;
-  CGRect bounds;
-  if(!CGRectMakeWithDictionaryRepresentation((__bridge CFDictionaryRef)entry[(id)kCGWindowBounds],&bounds))return;
-  bool changed=false;
-  for(NSScreen *screen in owner->_screens){
-   uint32_t display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-   if(!CGRectIntersectsRect(bounds,CGDisplayBounds(display)) || !nativePresentation::fullscreen(display))continue;
-   uint64_t wall=nativePresentation::wallSpace(owner->_spaceTopology,display);
-   double amount=nativePresentation::spaceReveal(wall,-1);if(amount<0)return;
-   ++owner->_nativeFrameEvents;
-   if(amount>0 && amount<1)++owner->_nativeFractionalReveals;
-   auto old=owner->_nativeReveals.find(wall);
-   if(old==owner->_nativeReveals.end() || old->second!=amount){owner->_nativeReveals[wall]=amount;changed=true;}
-  }
-  if(changed)[owner measure];
+ mak4_window_events_stop(_windowEvents);_windowEvents=nullptr;
+ _windowEvents=mak4_window_events_start(^(uint32_t type,uint32_t window){
+  (void)window;MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
+  if(type==0x32b)[owner scheduleFrameRefresh];
+  else{++owner->_coverageNotices;[owner scheduleMeasure];}
  });
+ milestone("before windows");[self buildWindows];milestone("windows built");
  // Owners that started before this host announce their widths again.
  if(self.coordinatesStatus)[NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-request" object:nil userInfo:nil deliverImmediately:YES];
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
@@ -1337,7 +1310,7 @@ static void appletsChanged(void *context){
  mak4_space_clear(&_spaceState);_frontsSent=nil;
  _nativeVisibility.stop();
  _statusRegistrations.stop();
- _nativeFrames.stop();mak4_update_cancel(&_updates);
+ mak4_window_events_stop(_windowEvents);_windowEvents=nullptr;mak4_update_cancel(&_updates);
  ++_generation;
  _overview.stop();
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:@"0" userInfo:nil deliverImmediately:YES];
@@ -1376,11 +1349,6 @@ static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef reque
  if(message==1)text=[host status];
  if(message==3)text=[host fadeWindows];
  if(message==8)return mak4_minimize_targets((__bridge void *)host);
- if(message==7 && request){
-  struct Mak4MenuWake wake;
-  if(mak4_menu_signal_read(request,&wake) && wake.pid==NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)[host revealSpace:wake.space];
-  return nullptr;
- }
  if(message==6 && request){[host menuChanged:[[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]];return nullptr;}
  if(message==4 && request){
   NSDictionary *data=remoteSurface::decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);

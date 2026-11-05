@@ -195,8 +195,8 @@ Sets the reveal target of the front connection.
 Does not drive the cursor tracking.
 .El
 .Pp
-.Pa native-menu-frames.hpp
-receives no movement while the outputs are retired.
+The host receives reveal progress from WindowServer companion-placement
+notifications, independently of native output-window movement.
 The notifications \f(CR0x515\fR and \f(CR0x516\fR drive the reveal of the panel host.
 WindowServer posts the two notifications when a real reveal starts.
 .Sh PROBES

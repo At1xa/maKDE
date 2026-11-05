@@ -9,6 +9,13 @@ The panel host draws one panel window in each Space.
 Only the panel host changes the geometry and the animation of the panel.
 .Pa config/panel.json
 configures the panel host.
+.Ss Startup
+The host acknowledges transport registration after creating both status
+receivers.
+Owner setup can then begin while the host finishes its windows and
+Dock session.
+The launcher records the PID only after final readiness; the
+command joins all startup jobs before success or rollback.
 .Ss Window
 A panel window holds one composition with five parts:
 .Pp
@@ -52,18 +59,16 @@ Tray sources receive native pointer events.
 A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
 .Ss Messages
-The control endpoint of the host accepts three messages:
+The composition and fade messages of the host are:
 .Bl -tag -width 3n -compact
 .It 3
 Publishes each panel window with the Space of the window, for the Dock fade hook.
 .It 4
 Registers a context.
-.It 7
-Wakes the host for one owner and one Space when a reveal changes.
 .El
 .Pp
-Message 7 holds no amount.
-The host reads the native amount.
+WindowServer wakes the host through a Darwin notification.
+The host reads the native amount for each current fullscreen WallSpace.
 The host then compares the amount with the frame and the visibility of the panel window.
 The host moves the popup anchors only after a geometry change.
 .Ss Tasks
@@ -155,8 +160,6 @@ Puts the cached artwork, backdrop and shadow in the panel window.
 The messages of an owner.
 .It Pa remote-view.hpp
 The slot geometry of one source.
-.It Pa menu-signal.c
-Sends message 7.
 .El
 .Sh SEE ALSO
 .Xr mak4-composition-cache 3 ,

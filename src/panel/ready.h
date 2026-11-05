@@ -6,9 +6,9 @@
 #include <stdlib.h>
 #include <unistd.h>
 
-/* A launcher waits for this acknowledgement from the service's event loop. */
+/* Transport registration permits setup; final readiness permits success. */
 static inline void
-mak4_panel_ready(void)
+mak4_panel_acknowledge(char byte, int final)
 {
 	const char *value;
 	ssize_t count;
@@ -19,15 +19,29 @@ mak4_panel_ready(void)
 		fputs("panel readiness: invalid descriptor\n", stderr);
 		exit(1);
 	}
-	unsetenv("MAK4_PANEL_READY_FD");
+	if (final)
+		unsetenv("MAK4_PANEL_READY_FD");
 	do {
-		count = write(3, "R", 1);
+		count = write(3, &byte, 1);
 	} while (count < 0 && errno == EINTR);
-	close(3);
+	if (final)
+		close(3);
 	if (count != 1) {
 		fputs("panel readiness: acknowledgement failed\n", stderr);
 		exit(1);
 	}
+}
+
+static inline void
+mak4_panel_serving(void)
+{
+	mak4_panel_acknowledge('S', 0);
+}
+
+static inline void
+mak4_panel_ready(void)
+{
+	mak4_panel_acknowledge('R', 1);
 }
 
 #endif

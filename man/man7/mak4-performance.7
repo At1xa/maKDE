@@ -77,9 +77,14 @@ Panel startup reads height, displays, background and blur in one
 .Sy panel-items server-settings
 process.
 The configuration is parsed once;
-WindowServer setup runs alongside the host and tray startup.
-A failed settings
-read or server command fails startup and restores the panel state.
+WindowServer setup, Global Menu initialization and host startup run concurrently.
+Status adoption waits for host transport registration, WindowServer setup and
+icon updates.
+Owner setup overlaps the remaining host preparation.
+Startup
+joins every job, including final host readiness and the Global Menu watcher,
+before returning success or restoring the panel after a failure.
+.Pp
 Control Centre and input-agent icon changes run concurrently.
 The command waits
 for both owners before recording the selected icons and reporting success.
@@ -91,3 +96,12 @@ The test requires the installed panel to be running, restores the panel after ea
 attempt, and saves each command's output under \f(CRbuild/probe/panel-command.*\fR.
 Authentication remains included in the whole-command measurement; report
 password-entry time separately when a prompt occurs.
+.Pp
+.Sy make test-panel-startup
+measures three installed
+.Sy mak4 panel off
+and
+.Sy mak4 panel on
+cycles with the same whole-command clock and budget.
+Other modules keep their current state.
+This check covers panel startup only.

@@ -76,12 +76,14 @@ Uses the AppKit presentation objects for menus and fullscreen.
 .It Pa native-visibility.hpp
 Registers for the SkyLight connection notifications \f(CR0x515\fR and \f(CR0x516\fR.
 The native menu visibility policy sends the two notifications.
-.It Pa native-menu-frames.hpp
-Finds the native \f(CRMenubar\fR windows and watches \f(CR0x326\fR, \f(CR0x32b\fR and \f(CR0x32f\fR.
-The host reads the movement and the reveal for an owner without a menu runtime.
-The same connection watches the windows touching a panel for \f(CR0x324\fR and \f(CR0x330\fR.
+.It Pa src/panel/window-events.c
+Watches the coverage windows selected by the host.
+The host reads reveal
+progress from WindowServer notifications, independently of native output
+windows.
 See
-.Xr mak4-panel 7 .
+window events
+.Pq Xr mak4-window-events 3 .
 .It Pa native-overview.hpp
 Observes the native AX overview notifications of the Dock.
 .It Pa dock/menubar-fade.hpp

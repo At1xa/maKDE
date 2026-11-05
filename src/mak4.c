@@ -1112,12 +1112,16 @@ panel_stop(const char *name)
 }
 
 static pid_t
-panel_spawn_start(const char *name, int argc, char **argv)
+panel_spawn_start(const char *name, int argc, char **argv, int serving)
 {
 	struct vec a = {0};
 	pid_t pid;
 	int i;
 
+	if (serving >= 0) {
+		vpush(&a, "env");
+		vpush_owned(&a, pathf("MAK4_PANEL_SERVING_FD=%d", serving));
+	}
 	vpush(&a, "luajit");
 	vpush_owned(&a, pathf("%s/src/panel-process", root));
 	vpush(&a, "spawn");
@@ -1134,7 +1138,7 @@ panel_spawn_start(const char *name, int argc, char **argv)
 static int
 panel_spawn(const char *name, int argc, char **argv)
 {
-	return wait_status(panel_spawn_start(name, argc, argv));
+	return wait_status(panel_spawn_start(name, argc, argv, -1));
 }
 
 static int
@@ -1239,9 +1243,11 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 {
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
 	uint64_t ws_start, menu_start, host_start, tray_start;
-	pid_t old_menus, old_host, watcher_spawn, host_spawn;
+	pid_t old_menus, old_host, menu_job, host_spawn;
 	pid_t height_job, tray_job;
-	int rc, icon_rc;
+	int rc, icon_rc, host_rc, menu_rc, status_rc, serving[2];
+	ssize_t acknowledged;
+	char byte;
 
 	if (is_on("menu-bar/background"))
 		die("menu-bar background styles Apple's bar; turn it off "
@@ -1328,6 +1334,9 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	 * owner to publish (org.mak4.panel.menu-request).
 	 */
 	host_start = now_ms();
+	if (pipe(serving) ||
+	    fcntl(serving[0], F_SETFD, FD_CLOEXEC) < 0)
+		die("panel transport pipe:");
 	{
 		struct vec a = {0};
 
@@ -1336,83 +1345,61 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		vpush_owned(&a, pathf("%s/build/panel-items", root));
 		vpush(&a, "panel");
 		vpush(&a, root);
-		host_spawn = panel_spawn_start("host", (int)a.n, a.v);
+		host_spawn = panel_spawn_start("host", (int)a.n, a.v,
+		    serving[1]);
 		vfree(&a);
 	}
+	close(serving[1]);
 	menu_start = now_ms();
-	{
+	fflush(stdout);
+	menu_job = fork_checked();
+	if (!menu_job) {
 		struct vec a = {0};
 		size_t i;
+		int failed;
 
 		for (i = 0; i < menus->n; i++)
 			vpush(&a, menus->v[i]);
 		vpush(&a, "on");
-		rc = run_inherit(vargv(&a));
+		failed = run_inherit(vargv(&a));
 		vfree(&a);
-	}
-	if (rc) {
-		wait_status(host_spawn);
-		wait_status(height_job);
-		wait_status(tray_job);
-		{
-			char *off[] = {(char *)"off"};
-
-			panel_cmd(1, off);
+		if (!failed) {
+			for (i = 0; i < menus->n; i++)
+				vpush(&a, menus->v[i]);
+			vpush(&a, "watch");
+			failed = panel_spawn("menus", (int)a.n, a.v);
+			vfree(&a);
 		}
-		die("Global Menu update failed");
+		part_time("global-menu", menu_start);
+		fflush(NULL);
+		_exit(failed != 0);
 	}
-	fflush(stdout);
-	{
-		struct vec a = {0};
-		size_t i;
-
-		for (i = 0; i < menus->n; i++)
-			vpush(&a, menus->v[i]);
-		vpush(&a, "watch");
-		watcher_spawn = panel_spawn_start("menus", (int)a.n, a.v);
-		vfree(&a);
-	}
-	if (wait_status(watcher_spawn)) {
-		wait_status(host_spawn);
-		wait_status(height_job);
-		wait_status(tray_job);
-		{
-			char *off[] = {(char *)"off"};
-
-			panel_cmd(1, off);
-		}
-		die("Global Menu watcher failed");
-	}
-	part_time("global-menu", menu_start);
-	if (wait_status(host_spawn)) {
-		wait_status(height_job);
-		wait_status(tray_job);
-		{
-			char *off[] = {(char *)"off"};
-
-			panel_cmd(1, off);
-		}
-		die("panel host failed");
-	}
-	part_time("window", host_start);
+	do {
+		acknowledged = read(serving[0], &byte, 1);
+	} while (acknowledged < 0 && errno == EINTR);
+	close(serving[0]);
 	rc = wait_status(height_job);
 	icon_rc = wait_status(tray_job);
-	if (icon_rc || rc) {
+	status_rc = acknowledged == 1 && byte == 'S' ? 0 : 1;
+	if (!status_rc && !rc && !icon_rc)
+		status_rc = panel_status("apply",
+		    pathf("%s/status.log", panel_state),
+		    (int)status_items->n, status_items->v);
+	part_time("system-tray", tray_start);
+	/* Join every starter before rollback can stop its processes. */
+	host_rc = wait_status(host_spawn);
+	part_time("window", host_start);
+	menu_rc = wait_status(menu_job);
+	if (host_rc || rc || icon_rc || status_rc || menu_rc) {
 		char *off[] = {(char *)"off"};
 
-		fprintf(stderr, "Panel setup: WindowServer exit %d, "
-		    "icons exit %d\n", rc, icon_rc);
+		fprintf(stderr, "Panel setup: host exit %d, "
+		    "WindowServer exit %d, icons exit %d, "
+		    "status exit %d, menus exit %d\n",
+		    host_rc, rc, icon_rc, status_rc, menu_rc);
 		panel_cmd(1, off);
 		die("panel update incomplete; replacement retired");
 	}
-	if (panel_status("apply", pathf("%s/status.log", panel_state),
-	                 (int)status_items->n, status_items->v)) {
-		char *off[] = {(char *)"off"};
-
-		panel_cmd(1, off);
-		die("status update incomplete; replacement retired");
-	}
-	part_time("system-tray", tray_start);
 	if (exclude && *exclude)
 		printf("PASS: KDE panel on (excluded from injection: %s).\n",
 		       exclude);

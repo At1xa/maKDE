@@ -213,15 +213,50 @@ fixture(int argc, char **argv)
 			if (!strcmp(argv[2], "alive"))
 				return file_exists(argv[3]) ? 0 : 1;
 			if (!strcmp(argv[2], "stop") || !strcmp(argv[2], "drain")) {
+				char *serving = pathf("%s.serving", argv[3]);
+
 				CHECK(!strcmp(argv[2], strstr(argv[3], "/host.pid") ?
 				    "drain" : "stop"));
 				unlink(argv[3]);
+				unlink(serving);
+				free(serving);
 				return 0;
 			}
 			CHECK(!strcmp(argv[2], "spawn"));
-			if (getenv("MAK4_FIXTURE_HOST_DELAY") &&
-			    strstr(argv[3], "/host.pid"))
-				usleep(400000);
+			if (strstr(argv[3], "/host.pid")) {
+				const char *descriptor =
+				    getenv("MAK4_PANEL_SERVING_FD");
+				char *serving = pathf("%s.serving", argv[3]);
+				const char *barrier =
+				    getenv("MAK4_FIXTURE_MENU_BARRIER");
+
+				if (fail && !strcmp(fail, "host-start")) {
+					free(serving);
+					return 1;
+				}
+				CHECK(write_text(serving, "ready\n") == 0);
+				free(serving);
+				if (descriptor) {
+					int fd = atoi(descriptor);
+
+					CHECK(write(fd, "S", 1) == 1);
+					close(fd);
+				}
+				if (getenv("MAK4_FIXTURE_HOST_DELAY") &&
+				    barrier) {
+					serving = pathf("%s/status", barrier);
+					for (i = 0; i < 200 &&
+					    !file_exists(serving); i++)
+						usleep(10000);
+					CHECK(file_exists(serving));
+					free(serving);
+				}
+				if (fail && !strcmp(fail, "host-ready"))
+					return 1;
+			}
+			if (getenv("MAK4_FIXTURE_MENU_BARRIER") &&
+			    strstr(argv[3], "/menus.pid"))
+				usleep(200000);
 			CHECK(write_text(argv[3], "12345 fixture\n") == 0);
 			return 0;
 		}
@@ -229,9 +264,21 @@ fixture(int argc, char **argv)
 		if (!strcmp(argv[2], "apply")) {
 			char *host = pathf("%s/mak4/panel/host.pid",
 			    getenv("MAK4_ROOT"));
+			const char *barrier =
+			    getenv("MAK4_FIXTURE_MENU_BARRIER");
 
+			if (getenv("MAK4_FIXTURE_HOST_DELAY"))
+				CHECK(!file_exists(host));
+			free(host);
+			host = pathf("%s/mak4/panel/host.pid.serving",
+			    getenv("MAK4_ROOT"));
 			CHECK(file_exists(host));
 			free(host);
+			if (barrier) {
+				host = pathf("%s/status", barrier);
+				CHECK(write_text(host, "ready\n") == 0);
+				free(host);
+			}
 		}
 		if (fail && !strcmp(fail, "status"))
 			return 1;
@@ -250,6 +297,21 @@ fixture(int argc, char **argv)
 		else if (!strcmp(argv[1], "background"))
 			puts("41 46 51");
 		return 0;
+	}
+	if (!strcmp(name, "menubar-bar") && argc >= 3 &&
+	    !strcmp(argv[2], "on")) {
+		const char *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER");
+		char *path;
+
+		if (barrier) {
+			path = pathf("%s/status", barrier);
+			for (i = 0; i < 200 && !file_exists(path); i++)
+				usleep(10000);
+			CHECK(file_exists(path));
+			free(path);
+		}
+		if (fail && !strcmp(fail, "menus"))
+			return 1;
 	}
 	puts("PASS: fixture native tool");
 	return 0;
@@ -377,9 +439,15 @@ main(int argc, char **argv)
 	remove_tree(path);
 	free(path);
 
+	path = pathf("%s/menu-barrier", tmp);
+	mkdir_p(path);
+	CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", path, 1) == 0);
 	CHECK(setenv("MAK4_FIXTURE_HOST_DELAY", "1", 1) == 0);
 	CHECK(panel_cmd(1, on) == 0);
 	unsetenv("MAK4_FIXTURE_HOST_DELAY");
+	unsetenv("MAK4_FIXTURE_MENU_BARRIER");
+	remove_tree(path);
+	free(path);
 	CHECK(panel_alive("host") == 0);
 	CHECK(panel_alive("menus") == 0);
 	CHECK(write_text(trace, "") == 0);
@@ -411,6 +479,48 @@ main(int argc, char **argv)
 	unsetenv("MAK4_FIXTURE_FAIL");
 	CHECK(panel_cmd(1, off) == 0);
 	CHECK(!is_on("panel"));
+	for (i = 0; i < 2; i++) {
+		path = pathf("%s/menu-barrier", tmp);
+		mkdir_p(path);
+		CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", path, 1) == 0);
+		CHECK(setenv("MAK4_FIXTURE_FAIL", i ? "status" : "menus",
+		    1) == 0);
+		child = fork_checked();
+		if (!child)
+			_exit(panel_cmd(1, on));
+		CHECK(wait_status(child) != 0);
+		CHECK(panel_alive("host") != 0);
+		CHECK(panel_alive("menus") != 0);
+		unsetenv("MAK4_FIXTURE_FAIL");
+		unsetenv("MAK4_FIXTURE_MENU_BARRIER");
+		remove_tree(path);
+		free(path);
+	}
+	for (i = 0; i < 2; i++) {
+		path = pathf("%s/host-barrier", tmp);
+		mkdir_p(path);
+		CHECK(write_text(trace, "") == 0);
+		if (i) {
+			CHECK(setenv("MAK4_FIXTURE_HOST_DELAY", "1", 1) == 0);
+			CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", path, 1) == 0);
+		}
+		CHECK(setenv("MAK4_FIXTURE_FAIL", i ? "host-ready" :
+		    "host-start", 1) == 0);
+		child = fork_checked();
+		if (!child)
+			_exit(panel_cmd(1, on));
+		CHECK(wait_status(child) != 0);
+		CHECK(panel_alive("host") != 0);
+		CHECK(panel_alive("menus") != 0);
+		text = read_text(trace);
+		CHECK(text && (strstr(text, "\tapply\t") != NULL) == (i != 0));
+		free(text);
+		unsetenv("MAK4_FIXTURE_FAIL");
+		unsetenv("MAK4_FIXTURE_HOST_DELAY");
+		unsetenv("MAK4_FIXTURE_MENU_BARRIER");
+		remove_tree(path);
+		free(path);
+	}
 	CHECK(setenv("MAK4_FIXTURE_FAIL", "server-settings", 1) == 0);
 	child = fork_checked();
 	if (!child)

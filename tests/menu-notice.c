@@ -15,10 +15,8 @@ main(void)
 	struct Mak4MenuNotice n = {0}, saved;
 
 	CHECK(mak4_menu_notice("123 400", &n));
-	CHECK(n.pid == 123 && n.end == 400 && !n.reveal);
-	CHECK(n.bounds);
-	CHECK(mak4_menu_notice("123 r716", &n));
-	CHECK(n.space == 716 && n.reveal && !n.bounds);
+	CHECK(n.pid == 123 && n.end == 400);
+	CHECK(!mak4_menu_notice("123 r716", &n));
 	CHECK(mak4_menu_notice("123 -1", &n) && n.end == -1);
 	saved = n;
 	CHECK(!mak4_menu_notice("123 400 r716", &n));
@@ -33,8 +31,8 @@ main(void)
 	CHECK(!mak4_menu_notice("123 400 nan 716", &n));
 	CHECK(!mak4_menu_notice("0 400", &n));
 	CHECK(n.pid == saved.pid && n.end == saved.end);
-	CHECK(mak4_menu_notice("123 r717", &n));
+	CHECK(mak4_menu_notice("123 717", &n));
 	puts("PASS: notice parsing, obsolete-format rejection, failure recovery "
-	    "and amount-free reveal wake-ups");
+	    "and owner geometry notices");
 	return 0;
 }

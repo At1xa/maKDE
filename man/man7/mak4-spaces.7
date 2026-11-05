@@ -89,8 +89,22 @@ The host pushes source frames to match the slots.
 Persistent target keys retain panel identities across topology changes.
 A transient empty topology does not destroy existing outputs.
 Fullscreen
-panels begin hidden; getters seed native reveal state and callbacks supply
-fractional progress with the relevant Space ID.
+panels begin hidden.
+WindowServer posts a Darwin notification on changed reveal
+amounts; the host reads each current fullscreen WallSpace and applies its amount.
+Menu owners register no reveal observers and send no reveal wake-ups.
+.Pp
+.Sy make test-panel-reveal
+creates a disposable fullscreen window with a real
+AppKit event loop.
+The test checks reveal, hide and server wake-ups both without
+a menu runtime and with the installed runtime loaded.
+Discovery pauses during
+the checks and resumes afterward.
+Each fixture closes its window and restores
+the cursor and foreground.
+The bottom of the revealed toolbar keeps the panel
+visible without changing the published native menu height.
 .Ss Mission Control fade
 The native override-alpha transaction uses commands \f(CR0x24\fR (set) and \f(CR0x25\fR
 (clear).

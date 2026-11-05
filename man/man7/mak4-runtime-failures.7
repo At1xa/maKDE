@@ -12,6 +12,13 @@ retirement; the remaining stages are in
 status items
 .Pq Xr mak4-status-items 7 .
 .Bl -tag -width Ds
+.It Pa src/mak4.c : panel startup failure
+Global Menu setup runs independently of status adoption.
+Startup joins every
+job before rollback, so a delayed watcher cannot start after restoration.
+A transport acknowledgement starts owner setup; final readiness publishes the
+PID.
+Missing final readiness fails startup.
 .It Pa status-canvas.c : bitmap clearing
 CoreGraphics clears pixel bytes and detaches image snapshots before drawing.
 Direct buffer writes clear only row padding, preserving full-buffer comparisons
@@ -134,10 +141,6 @@ Failed renders do not enter the image cache.
 Frame-wrapper preparation commits both images and their key together; invalid geometry or an exception preserves the old pair for retry on a later layout.
 Cache eviction or clear leaves images held by buttons valid.
 Removed buttons retain their disabled-action contract.
-.It Pa menu-signal.c : absent or replaced host endpoint
-Retain a valid remote endpoint and reusable buffer; failed sends release both for a later event to reconnect.
-Runtime restoration clears the endpoint and buffer after disabling callbacks.
-No reveal amount or owner geometry is transmitted.
 .It Pa source-layout.m , Pa source-layout-state.c : placement delivery failure or cancellation
 Compare all fields before serialization.
 Allocation failure preserves committed state.

@@ -114,6 +114,17 @@ static int ownerWatch(NSString *root){
  }
  pump(.04);
  check::that(released==nil,"Exit watcher callbacks do not retain the host after teardown");
+ @autoreleasepool{
+  MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:root configuration:@{}];
+  auto events=mak4_window_events_start(^(uint32_t type,uint32_t window){(void)type;(void)window;});
+  Ivar field=class_getInstanceVariable(MAK4PanelHost.class,"_windowEvents");
+  check::that(events && field,"Coverage watcher can belong to an unstarted host");
+  if(events && field)memcpy((char *)(__bridge void *)host+ivar_getOffset(field),&events,sizeof events);
+  else mak4_window_events_stop(events);
+ }
+ auto events=mak4_window_events_start(^(uint32_t type,uint32_t window){(void)type;(void)window;});
+ check::that(events!=nullptr,"Host deallocation releases coverage subscriptions without an explicit stop");
+ mak4_window_events_stop(events);
  return check::finish("Panel owner watcher");
 }
 int main(int argc,char **argv){@autoreleasepool{

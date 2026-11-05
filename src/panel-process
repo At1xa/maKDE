@@ -6,7 +6,11 @@ local ok, result = pcall(function()
 	if command == 'spawn' and path and #arg >= 4 then
 		local argv = {}
 		for i = 4, #arg do argv[#argv + 1] = arg[i] end
-		process.spawn(path, arg[3], argv)
+		local value = os.getenv('MAK4_PANEL_SERVING_FD')
+		local serving = value and tonumber(value)
+		assert(not value or (serving and serving >= 3 and serving % 1 == 0),
+			'Invalid transport acknowledgement descriptor')
+		process.spawn(path, arg[3], argv, nil, serving)
 		return true
 	end
 	assert(path and (command == 'alive' or command == 'stop' or command == 'drain') and #arg == 2,

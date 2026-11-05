@@ -24,6 +24,24 @@ main(int argc, char *argv[])
 	fflush(stdout);
 	if (!strcmp(argv[1], "exit"))
 		return 23;
+	if (!strncmp(argv[1], "serving", 7)) {
+		mak4_panel_serving();
+		if (!strcmp(argv[1], "serving-exit"))
+			return 23;
+		if (!strcmp(argv[1], "serving-duplicate"))
+			mak4_panel_serving();
+		if (!strcmp(argv[1], "serving-silent"))
+			for (;;)
+				pause();
+		if (!strcmp(argv[1], "serving")) {
+			if (argc != 3)
+				return 2;
+			for (i = 0; i < 200 && access(argv[2], F_OK); i++)
+				usleep(10000);
+			if (access(argv[2], F_OK))
+				return 1;
+		}
+	}
 	if (!strcmp(argv[1], "delayed"))
 		usleep(120000);
 	if (!strcmp(argv[1], "wrong")) {
