@@ -25,6 +25,8 @@ so removing an owner's last server window does not end that owner.
 Restoration rebuilds backing on the same model, attaches the original custom
 view, then adjusts and wakes the item to restore registration and placement.
 .Pp
+Main-thread construction suppression restores state on exceptions.
+.Pp
 Custom views require no windowless opt-in method.
 Views containing an \f(CRNSHostingView\fR retain their original unbacked window
 model as a layout and event context.

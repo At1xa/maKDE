@@ -42,6 +42,9 @@ struct mak4_menu_source *mak4_menu_sources_find(
 void mak4_menu_sources_unplace(struct mak4_menu_sources *sources);
 int mak4_menu_sources_place(struct mak4_menu_sources *sources, uint32_t id,
     CGRect slot, double popup);
+/* First placed source containing POINT; LOCAL is relative to its slot. */
+const struct mak4_menu_source *mak4_menu_sources_at(
+    const struct mak4_menu_sources *sources, CGPoint point, CGPoint *local);
 /*
  * The title under a screen point: titles are X[i]..X[i]+WIDTH[i] across the
  * slot, from its left edge, and HEIGHT tall. Returns the index and sets

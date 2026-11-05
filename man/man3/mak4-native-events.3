@@ -1,0 +1,74 @@
+.Dd $Mdocdate$
+.Dt MAK4-NATIVE-EVENTS 3
+.Os mak4
+.Sh NAME
+.Nm mak4-native-events
+.Nd scope native menu event hooks to popup tracking
+.Sh SYNOPSIS
+\f(CRint mak4_native_events_install(const struct Mak4NativeEventCalls *calls);\fR
+.Pp
+\f(CRint mak4_native_events_remove(void);\fR
+.Pp
+\f(CRvoid mak4_native_events_cancel(NSMenu *menu);\fR
+.Pp
+\f(CRstruct Mak4NativeEventCounts mak4_native_events_counts(void);\fR
+.Sh DESCRIPTION
+The module routes AppKit menu mouse, key, tracking-begin and cancellation
+methods to callbacks while a replacement popup tracks.
+Calls and callbacks run on the main thread.
+Installation copies the callback table; the caller may use a local table.
+.Pp
+.Fn mak4_native_events_install
+validates the native method encodings before
+installing wrappers.
+Mouse, key and optional mouse-down methods take one object argument and
+return a native boolean.
+Optional begin and cancellation methods use the \f(CRv16@0:8\fR encoding.
+A callback returning nonzero consumes an event or cancellation request.
+A zero result calls the saved native implementation.
+.Pp
+.Fn mak4_native_events_cancel
+bypasses the module's cancellation callback
+and calls the saved cancellation method when hooked.
+This avoids recursive cancellation when a callback closes its popup.
+A recursive cancellation request also passes to the saved method.
+.Pp
+.Fn mak4_native_events_remove
+disables callbacks before restoring methods.
+Each wrapper preserves its predecessor before calling user code, so removal
+inside a callback still permits native pass-through.
+A later wrapper is left installed and its predecessor is retained.
+Reinstallation under that wrapper preserves the original predecessor.
+The owner must drain running calls and obtain successful removal before
+unloading the module.
+.Pp
+.Fn mak4_native_events_counts
+returns cumulative mouse and key wrapper counts.
+Removal and reinstallation preserve the counters.
+.Sh RETURN VALUES
+.Fn mak4_native_events_install
+returns one after installing the requested
+hooks and zero if a required native contract is unavailable.
+A failed admission leaves existing hooks and callbacks unchanged.
+.Pp
+.Fn mak4_native_events_remove
+returns one when all hooks have retired,
+including repeated removal, and zero while a later wrapper still chains
+through the module.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/native-events.m
+Method admission, wrappers, cancellation and retirement.
+.It Pa tests/menubar-events.m
+Native consume and pass-through events, repeat installation, foreign
+wrapper chains, reentrant retirement and exact restoration.
+.It Pa scripts/menu-event-probe.mm
+Native menu-event routing probe.
+.El
+.Sh SEE ALSO
+Menu session
+.Pq Xr mak4-menu-session 3 ,
+popup hold
+.Pq Xr mak4-popup-hold 3 ,
+runtime failures
+.Pq Xr mak4-runtime-failures 7

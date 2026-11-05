@@ -1,3 +1,4 @@
+#include "command-reply.h"
 // Independent menu surface. Keeps real menus in their owning process for actions.
 // Native bar reservation and status windows are intentionally separate milestones.
 #include "remote-surface.hpp"
@@ -6,7 +7,8 @@
 #import <CoreText/CoreText.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
-#include "native-events.hpp"
+#include "native-events.h"
+#include "menu-input.h"
 #include "surface-config.hpp"
 #include "panel-background.hpp"
 #include "reveal-state.h"
@@ -43,7 +45,6 @@ using Model=NSObject *;
 namespace {
 auto &session=mak4_menu_session;
 void publishMenus(bool retiring=false);
-bool ourTrackingSession(id tracking);
 void cancelPopup(){mak4_menu_session_cancel(0);}
 unsigned long rebuilds, lines, draws, observing;
 // A panel press's timeline (systemUptime, as the press event's timestamp): delivered
@@ -58,11 +59,7 @@ void drawClock(CGContextRef context,NSRect bounds,NSRect dirty);
 void buildClock();
 void scheduleClock();
 void clockEvent();
-bool mouseTrackingEvent(id,NSEvent *);
-bool keyTrackingEvent(id,NSEvent *);
-bool downTrackingEvent(id,NSEvent *);
-void beginTracking(id);
-bool cancelTrackingMenu(id);
+void readMenuInput(Mak4MenuInput *state);
 // Integrated: the panel host draws the titles. Each Space target is a windowless source
 // (menu-sources.c) whose view keeps the model and opens the menus at the pushed slot.
 struct mak4_menu_sources sources;
@@ -108,7 +105,7 @@ static void openView(NSView *self,NSInteger index);
 static void viewObserver(int delta){observing+=delta;}
 static void viewClock(CGContextRef context,NSRect bounds,NSRect dirty){drawClock(context,bounds,dirty);++draws;}
 static void sessionPublish(){publishMenus();}
-static const Mak4MenuSessionCalls sessionCalls{trackView,sessionPublish,nativeMenuEvents::cancelPresentation};
+static const Mak4MenuSessionCalls sessionCalls{trackView,sessionPublish,mak4_native_events_cancel};
 static void viewPress(NSView *view,NSInteger index,double timestamp){
     mak4_menu_session_press(view,index,timestamp,&sessionCalls);
 }
@@ -146,7 +143,8 @@ static void trackView(NSView *self,NSInteger index) {
         if(!topPanel)anchor.y=NSMaxY(rect)+menu.size.height-padding;
         if(viewData(self)->remote){anchor.x+=slot.origin.x;anchor.y+=slot.origin.y;}
         if(viewData(self)->remote && !std::isnan(edge))anchor=popupAnchor::menuLocation(menu,anchor.x,edge,topPanel);
-        nativeMenuEvents::install(mouseTrackingEvent,keyTrackingEvent,beginTracking,cancelTrackingMenu,downTrackingEvent);
+        mak4_menu_input_configure(readMenuInput);
+        mak4_native_events_install(&mak4_menu_input_events);
         if(timing.pressed>=0){
             double shown=NSProcessInfo.processInfo.systemUptime;
             timing.deliveryMs=(timing.delivered-timing.pressed)*1000;timing.prepareMs=(shown-timing.delivered)*1000;
@@ -154,7 +152,7 @@ static void trackView(NSView *self,NSInteger index) {
             ++timing.opens;timing.pressed=-1;
         }
         @try {[menu popUpMenuPositioningItem:nil atLocation:anchor inView:viewData(self)->remote?nil:self];}
-        @finally {nativeMenuEvents::remove();mak4_menu_session_presentation_end();}
+        @finally {mak4_native_events_remove();mak4_menu_session_presentation_end();}
     }else if(NSMenu *menu=item.menu){
         // Goes through NSMenu so NSMenuWillSendAction/DidSendAction observers still fire.
         NSInteger position=[menu indexOfItem:item];
@@ -265,109 +263,15 @@ NSView *sourceView(uint32_t id){
     for(NSView *view in sourceViews)if(viewData(view)->source==id)return view;
     return nil;
 }
-// The integrated source and title under a screen point (menu-sources.c); -1 for none.
-NSInteger titleAt(NSPoint point,NSView **view){
-    std::vector<double> x,width;
-    uint32_t id=0;
-    if(model)for(NSUInteger i=0;i<mak4_menu_model_count(model);++i){
-        const Entry &entry=*mak4_menu_model_entry(model,i);
-        x.push_back(NSMinX(entry.rect));width.push_back(NSWidth(entry.rect));
-    }
-    long index=mak4_menu_sources_hit(&sources,NSPointToCGPoint(point),x.data(),width.data(),x.size(),height,&id);
-    *view=id?sourceView(id):nil;
-    return *view?index:-1;
-}
 // KDE's Digital Clock on the right of the panel. The compact representation is one
 // applet: its layout is kdeClock (DigitalClock.qml), its strings come from the locale.
 // Lines are prepared once per minute and drawn per display, so all screens agree.
 panelClock::Renderer clockState;
 NSTimer *clockTimer = nil;
 bool clockDirty=true;
-bool ourTrackingSession(id tracking){
-    if(!session.view || !session.menu)return false;
-    if(tracking && tracking==session.tracker)return true;
-    // _firstContextualImpl follows the item under the pointer and can be nil
-    // after leaving the popup. The session's root menu remains stable throughout
-    // tracking. Read the named object ivar; never depend on a fixed offset.
-    Ivar root=tracking?class_getInstanceVariable(object_getClass(tracking),"_rootMenu"):nullptr;
-    if(root && ivar_getTypeEncoding(root)[0]=='@' && object_getIvar(tracking,root)==session.menu)return true;
-    SEL contextual=sel_registerName("_firstContextualImpl");
-    if(![tracking respondsToSelector:contextual])return false;
-    id impl=((id(*)(id,SEL))objc_msgSend)(tracking,contextual);
-    SEL getter=sel_registerName("menu");
-    return [impl respondsToSelector:getter] && ((id(*)(id,SEL))objc_msgSend)(impl,getter)==session.menu;
-}
-void beginTracking(id tracking){if(ourTrackingSession(tracking))session.tracker=tracking;}
-bool cancelTrackingMenu(id menu){if(menu!=session.menu && !mak4_popup_menu_owns(session.popup,menu))return false;cancelPopup();return true;}
-NSPoint eventScreenPoint(NSEvent *event){
-    // The event's own window (a popup, during tracking) converts it to the screen.
-    return event.window?[event.window convertPointToScreen:event.locationInWindow]:NSEvent.mouseLocation;
-}
-bool downTrackingEvent(id tracking,NSEvent *event){
-    if(!ourTrackingSession(tracking))return false;
-    if(event.timestamp<session.openedAt)return true;
-    NSPoint point=eventScreenPoint(event);
-    NSView *view=nil;NSInteger index=-1;
-    if(integrated)index=titleAt(point,&view);
-    else for(NSPanel *panel in panels){
-        if(!panel.visible || !panel.onActiveSpace || !NSPointInRect(point,panel.frame))continue;
-        view=(NSView *)panel.contentView;index=[view indexAtScreenPoint:point];break;
-    }
-    if(const Entry *entry=entryAt(view,index);entry && entry->item.enabled){
-        viewPress(view,index,event.timestamp);
-        return true; // Do not repost this press and immediately reopen the title.
-    }
-    // Elsewhere on the panel (tray, tasks, clock) the host acts on the press; close at once.
-    if(integrated)for(NSScreen *screen in NSScreen.screens)if(NSPointInRect(point,screen.frame) &&
-        point.y>=NSMaxY(screen.frame)-height-2*MAK4_PANEL_FLOATING_GAP-1){
-        mak4_menu_session_cancel(1);
-        return true;
-    }
-    return false; // Popup selection and outside-click behavior remain AppKit's.
-}
-bool mouseTrackingEvent(id tracking,NSEvent *event){
-    if(!ourTrackingSession(tracking))return false;
-    NSPoint point;
-    if(event.window)point=eventScreenPoint(event);
-    else if(event.CGEvent){CGPoint global=CGEventGetLocation(event.CGEvent);point=NSMakePoint(global.x,NSMaxY(NSScreen.screens.firstObject.frame)-global.y);}
-    else point=NSEvent.mouseLocation;
-    // Root popup selection changes only on a press or explicit keyboard/AX
-    // navigation. Consume movement over the bar without replacing the popup.
-    if(integrated){
-        NSView *view=nil;NSInteger index=titleAt(point,&view);
-        const Entry *entry=entryAt(view,index);
-        return entry && entry->item.enabled;
-    }
-    for(NSPanel *panel in panels){
-        NSView *view=(NSView *)panel.contentView;
-        if(!panel.visible || !panel.onActiveSpace || !NSPointInRect(point,panel.frame))continue;
-        NSInteger index=[view indexAtScreenPoint:point];const Entry *entry=entryAt(view,index);
-        if(!entry || !entry->item.enabled){view.hovered=-1;return false;}
-        view.hovered=index;
-        return true;
-    }
-    for(NSPanel *panel in panels)((NSView *)panel.contentView).hovered=-1;
-    return false;
-}
-bool keyTrackingEvent(id tracking,NSEvent *event){
-    if(!ourTrackingSession(tracking) || (event.keyCode!=123 && event.keyCode!=124))return false;
-    NSMenuItem *selected=session.menu.highlightedItem;
-    if(selected.view)return false;
-    bool right=event.keyCode==124;
-    if(right && selected.submenu)return false; // Native Right opens the selected nested submenu.
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-    if(!right && session.menu.attachedMenu)return false; // Native Left first closes an open nested submenu.
-#pragma clang diagnostic pop
-    NSView *view=session.view;if(!viewData(view)->entries || !mak4_menu_model_count(viewData(view)->entries))return false;
-    NSInteger count=mak4_menu_model_count(viewData(view)->entries),step=right?1:-1;
-    if(NSApp.userInterfaceLayoutDirection==NSUserInterfaceLayoutDirectionRightToLeft)step=-step;
-    NSInteger next=session.index;
-    for(NSInteger tried=0;tried<count;++tried){
-        next=(next+step+count)%count;
-        if(mak4_menu_model_entry(viewData(view)->entries,next)->item.enabled){if(next!=session.index)[view openIndex:next];return true;}
-    }
-    return false;
+void readMenuInput(Mak4MenuInput *state){
+    state->panels=panels;state->views=sourceViews;state->model=model;state->sources=&sources;
+    state->integrated=integrated;state->height=height;
 }
 id source(NSMenuItem *item, int first){
     if(item.attributedTitle.length)return item.attributedTitle;
@@ -582,7 +486,7 @@ void restore(bool keepPanelCache){
     if(clockTimer){[clockTimer invalidate];clockTimer=nil;}
     releaseClock();
     clockState.clearFormats();
-    nativeMenuEvents::remove();
+    mak4_native_events_remove();
     for(id observer in observers)[NSNotificationCenter.defaultCenter removeObserver:observer];
     observing-=observers.count;observers=nil;
     for(id observer in appearanceObservers){
@@ -607,8 +511,8 @@ void observe(NSString *name, void (^callback)(NSNotification *)){
 }
 }
 extern "C" const char *mak4_menubar_bar_call(const char *command,const char *path){
-    static thread_local std::string threadReply;
-    std::string *response=&threadReply; // keep each injector worker's returned pointer independent
+    std::string reply;
+    std::string *response=&reply;
     auto action=^{
         // A press on a title the panel draws ("WINDOW INDEX TIMESTAMP"), judged like mouseDown:
         // tracking may already have acted on the same press (downTrackingEvent), which opened
@@ -732,7 +636,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
         if(!strcmp(command,"verify") || !strcmp(command,"set")){
             *response=(installed?"PASS: ":"ERROR: ")+std::string("menu preview ")+(installed?"on":"off")+", panels="+std::to_string(panels.count)+", sources="+std::to_string(sources.n)+
                 ", rebuilds="+std::to_string(rebuilds)+", lines="+std::to_string(lines)+", draws="+std::to_string(draws)+", observers="+std::to_string(observing)+
-                ", mouseEvents="+std::to_string(nativeMenuEvents::mouseEvents)+", keyEvents="+std::to_string(nativeMenuEvents::keyEvents)+
+                ", mouseEvents="+std::to_string(mak4_native_events_counts().mouse)+", keyEvents="+std::to_string(mak4_native_events_counts().key)+
                 ", backgrounds="+std::to_string(background.windows.count)+", opacity="+std::to_string((int)std::lround(background.panelOpacity()*100))+"%"+", clock="+std::to_string(clockState.enabled?1:0)+
                 ", clockWidth="+std::to_string((long long)llround(clockState.content.width))+", clockTimers="+std::to_string(clockTimer.valid?1:0)+", workArea="+std::to_string((long long)llround(workArea::reserved))+", integrated="+std::to_string(integrated?1:0)+", menuEnd="+std::to_string((long long)llround(menuEnd()))+", reveals="+std::to_string(reveals)+", attributedTitles="+std::to_string(attributedTitles)+
                 ", nativeRevealEvents="+std::to_string(nativeRevealEvents)+", lastRevealSpace="+std::to_string(lastRevealSpace)+
@@ -748,7 +652,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
         }else *response="ERROR: unknown menu preview command.\n";
     };
     if(NSThread.isMainThread)action();else dispatch_sync(dispatch_get_main_queue(),action);
-    return response->c_str();
+    return mak4_command_reply("bar",response->c_str());
 }
 #define MAK4_MENU_CONTROL_CALL mak4_menubar_bar_call
 #include "control-port.hpp"

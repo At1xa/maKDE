@@ -84,32 +84,43 @@ mak4_menu_sources_place(struct mak4_menu_sources *sources, uint32_t id,
 	return 1;
 }
 
-long
-mak4_menu_sources_hit(const struct mak4_menu_sources *sources,
-    CGPoint point, const double *x, const double *width, size_t count,
-    double height, uint32_t *source)
+const struct mak4_menu_source *
+mak4_menu_sources_at(const struct mak4_menu_sources *sources,
+    CGPoint point, CGPoint *local)
 {
 	const struct mak4_menu_source *s;
-	double px, py;
-	size_t i, j;
+	size_t i;
 
 	for (i = 0; i < sources->n; i++) {
 		s = &sources->v[i];
 		if (CGRectIsEmpty(s->slot) ||
 		    !CGRectContainsPoint(s->slot, point))
 			continue;
-		px = point.x - s->slot.origin.x;
-		py = point.y - s->slot.origin.y;
-		/* As NSPointInRect: left and bottom in, right and top out. */
-		for (j = 0; j < count; j++)
-			if (px >= x[j] && px < x[j] + width[j] && py >= 0 &&
-			    py < height) {
-				*source = s->id;
-				return (long)j;
-			}
-		*source = s->id;
-		return -1;
+		*local = CGPointMake(point.x - s->slot.origin.x,
+		    point.y - s->slot.origin.y);
+		return s;
 	}
+	return NULL;
+}
+
+long
+mak4_menu_sources_hit(const struct mak4_menu_sources *sources,
+    CGPoint point, const double *x, const double *width, size_t count,
+    double height, uint32_t *source)
+{
+	const struct mak4_menu_source *s;
+	CGPoint local;
+	size_t j;
+
+	s = mak4_menu_sources_at(sources, point, &local);
+	if (!s)
+		return -1;
+	*source = s->id;
+	/* As NSPointInRect: left and bottom in, right and top out. */
+	for (j = 0; j < count; j++)
+		if (local.x >= x[j] && local.x < x[j] + width[j] &&
+		    local.y >= 0 && local.y < height)
+			return (long)j;
 	return -1;
 }
 

@@ -25,6 +25,7 @@ main(void)
 	};
 	double x[] = {10, 60, 110}, width[] = {50, 50, 40};
 	uint32_t first, second, hit = 0;
+	CGPoint local = CGPointMake(-1, -1);
 
 	CHECK(mak4_menu_sources_sync(&sources, two, screens, 2) == 1);
 	CHECK(sources.n == 2);
@@ -38,6 +39,10 @@ main(void)
 	CHECK(mak4_menu_sources_place(&sources, first,
 	    CGRectMake(100, 852, 150, 48), 852));
 	CHECK(!mak4_menu_sources_place(&sources, 999, CGRectZero, 0));
+	CHECK(mak4_menu_sources_at(&sources, CGPointMake(100, 852), &local) ==
+	    &sources.v[0] && local.x == 0 && local.y == 0);
+	CHECK(!mak4_menu_sources_at(&sources, CGPointMake(250, 860), &local));
+	CHECK(!mak4_menu_sources_at(&sources, CGPointMake(115, 900), &local));
 	CHECK(mak4_menu_sources_hit(&sources, CGPointMake(115, 860), x, width,
 	    3, 48, &hit) == 0 && hit == first);
 	CHECK(mak4_menu_sources_hit(&sources, CGPointMake(170, 899), x, width,

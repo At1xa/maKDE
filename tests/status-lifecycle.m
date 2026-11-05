@@ -2,6 +2,7 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -96,6 +97,120 @@ attach(id self, SEL selector, id view)
 	if (view && failattachment && ++attachments == 2)
 		@throw [NSException exceptionWithName:@"FixtureAttachment"
 		    reason:@"Second attachment failed" userInfo:nil];
+}
+
+static unsigned workerallocations;
+static int constructiondepth, constructionthrows;
+static id constructfixture(id __attribute__((ns_consumed)) self, SEL selector,
+    id bar, double length, NSInteger priority, NSInteger order)
+    __attribute__((ns_returns_retained));
+
+static id
+backingfixture(id self, SEL selector, NSZone *zone)
+    __attribute__((ns_returns_retained));
+
+static id
+backingfixture(id self, SEL selector, NSZone *zone)
+{
+	(void)self; (void)selector; (void)zone;
+	return [NSObject new];
+}
+
+static void *
+constructworker(void *context)
+{
+	id backing, item;
+
+	(void)context;
+	@autoreleasepool {
+		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		CHECK(backing);
+		workerallocations++;
+		item = [[NSStatusItem alloc] _initWithStatusBar:nil length:22
+		    priority:0 systemInsertOrder:0];
+		CHECK(!item);
+	}
+	return NULL;
+}
+
+static id
+constructfixture(id __attribute__((ns_consumed)) self, SEL selector,
+    id bar, double length, NSInteger priority, NSInteger order)
+{
+	pthread_t worker;
+	id backing, nested;
+
+	(void)self; (void)selector; (void)bar; (void)length;
+	(void)priority; (void)order;
+	if (!NSThread.isMainThread)
+		return nil;
+	if (constructiondepth) {
+		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		CHECK(backing);
+		return nil;
+	}
+	constructiondepth++;
+	@try {
+		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		CHECK(!backing);
+		CHECK(!pthread_create(&worker, NULL, constructworker, NULL));
+		CHECK(!pthread_join(worker, NULL));
+		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		CHECK(!backing);
+		nested = [[LifecycleWindowSubclass alloc] _initWithStatusBar:nil
+		    length:22 priority:0 systemInsertOrder:0];
+		CHECK(!nested);
+		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		CHECK(!backing);
+		if (constructionthrows)
+			[NSException raise:@"ConstructionFixture" format:@"init failed"];
+	} @finally {
+		constructiondepth--;
+	}
+	return nil;
+}
+
+static void
+constructionthreads(void)
+{
+	Method allocate, initialize;
+	IMP oldallocate, oldinitialize;
+	id item, backing;
+	int caught = 0;
+
+	allocate = class_getClassMethod(objc_getClass("NSStatusBarWindow"),
+	    @selector(allocWithZone:));
+	CHECK(allocate);
+	class_addMethod(object_getClass(objc_getClass("NSStatusBarWindow")),
+	    @selector(allocWithZone:), method_getImplementation(allocate),
+	    method_getTypeEncoding(allocate));
+	allocate = class_getClassMethod(objc_getClass("NSStatusBarWindow"),
+	    @selector(allocWithZone:));
+	initialize = class_getInstanceMethod(NSStatusItem.class,
+	    @selector(_initWithStatusBar:length:priority:systemInsertOrder:));
+	CHECK(allocate && initialize);
+	oldallocate = method_setImplementation(allocate, (IMP)backingfixture);
+	oldinitialize = method_setImplementation(initialize, (IMP)constructfixture);
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	item = [[NSStatusItem alloc] _initWithStatusBar:nil length:22
+	    priority:0 systemInsertOrder:0];
+	CHECK(!item && workerallocations == 1);
+	constructionthrows = 1;
+	@try {
+		item = [[NSStatusItem alloc] _initWithStatusBar:nil length:22
+		    priority:0 systemInsertOrder:0];
+	} @catch (NSException *exception) {
+		CHECK([exception.name isEqual:@"ConstructionFixture"]);
+		caught = 1;
+	}
+	CHECK(caught && workerallocations == 2);
+	backing = [objc_getClass("NSStatusBarWindow") alloc];
+	CHECK(backing);
+	CHECK(mak4_status_lifecycle_unhook());
+	CHECK(method_getImplementation(allocate) == (IMP)backingfixture);
+	CHECK(method_getImplementation(initialize) == (IMP)constructfixture);
+	method_setImplementation(allocate, oldallocate);
+	method_setImplementation(initialize, oldinitialize);
 }
 
 static unsigned unexpecteddispose;
@@ -268,6 +383,7 @@ main(void)
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:
 		           NSApplicationActivationPolicyProhibited];
+		constructionthreads();
 		window =
 		    class_getInstanceVariable(NSStatusItem.class, "_fWindow");
 		cgs =

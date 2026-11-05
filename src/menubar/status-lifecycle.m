@@ -53,8 +53,7 @@ static NSHashTable *items, *inert;
 static NSMapTable *detached;
 static NSMapTable *cells;
 static void (*changed)(void);
-static int active, sizing, customviews;
-static __thread int constructing;
+static int active, sizing, customviews, constructing;
 static int restoreitems(NSArray *restore);
 static id allocate(id self, SEL selector, NSZone *zone)
     __attribute__((ns_returns_retained));
@@ -229,7 +228,7 @@ syncitem(NSStatusItem *item)
 static id
 allocate(id self, SEL selector, NSZone *zone)
 {
-	if (constructing && active)
+	if (NSThread.isMainThread && constructing && active)
 		return nil;
 	return ((Alloc)hooks[ALLOC].original)(self, selector, zone);
 }
@@ -267,9 +266,13 @@ initialize(id __attribute__((ns_consumed)) self, SEL selector, id bar,
            double length, NSInteger priority, NSInteger order)
 {
 	id item;
-	int previous = constructing;
-	int taking = NSThread.isMainThread && active &&
-	    inheritedinit(object_getClass(self));
+	int previous, taking;
+
+	if (!NSThread.isMainThread)
+		return ((Init)hooks[INIT].original)(self, selector, bar,
+		    length, priority, order);
+	previous = constructing;
+	taking = active && inheritedinit(object_getClass(self));
 
 	constructing = taking;
 	@try {
