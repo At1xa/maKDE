@@ -79,6 +79,33 @@ int main() {
     check::that(previewable(tree / "pic.png") && !previewable(tree / "note.txt"), "pictures yes, text no");
     check::that(previewable("clip.mkv") && isVideo("clip.mkv"), "videos without a registered type are previewable");
 
+    if (access("/opt/homebrew/bin/ffmpeg", X_OK) == 0) {
+        check::section("Media helper (mak4-thumbnail) on ffmpeg-made fixtures");
+        auto made = [&](const char *name, const std::string &args) {
+            auto path = tmp / name;
+            std::string cmd = "/opt/homebrew/bin/ffmpeg -v error -y " + args + " '" + path.string() + "'";
+            return system(cmd.c_str()) == 0 ? path : fs::path();
+        };
+        auto webm = made("clip.webm", "-f lavfi -i testsrc2=size=640x360:rate=25:duration=2 -c:v libvpx-vp9");
+        auto art = made("art.png", "-f lavfi -i testsrc2=size=300x300 -frames:v 1");
+        auto cover = made("cover.mka", "-f lavfi -i sine=duration=1 -i '" + art.string() +
+                          "' -map 0 -map 1 -c:a libopus -c:v png -disposition:v attached_pic");
+        auto bare = made("bare.opus", "-f lavfi -i sine=duration=1 -c:a libopus");
+        std::ofstream(tmp / "junk.mkv") << std::string(4096, 'x');
+        auto frame = mediaThumbnail(webm, 128, false);
+        check::that(frame && CGImageGetWidth(frame) == 128 && CGImageGetHeight(frame) == 72,
+                    "a WebM frame fits 128 px with its aspect ratio");
+        auto picture = mediaThumbnail(cover, 128, true);
+        check::that(picture && CGImageGetWidth(picture) == 128 && CGImageGetHeight(picture) == 128,
+                    "an attached cover is read and shrunk to 128 px");
+        auto small = mediaThumbnail(cover, 512, true);
+        check::that(small && CGImageGetWidth(small) == 300, "a cover is never enlarged");
+        check::that(!mediaThumbnail(bare, 128, true), "audio without a cover has no thumbnail");
+        check::that(!mediaThumbnail(tmp / "junk.mkv", 128, false), "an unreadable file has no thumbnail");
+        for (auto image : {frame, picture, small})
+            if (image) CGImageRelease(image);
+    }
+
     CGImageRelease(folder);
     msg<void>((id)pool, "drain");
     fs::remove_all(tmp);

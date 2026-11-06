@@ -201,45 +201,52 @@ inline Bytes capture(const std::vector<std::string> &args) {
   } else close(out[0]);
   return data;
 }
-// The tool's path, or empty when neither prefix has it.
-inline std::string ffmpegTool(const char *name) {
-  for (auto dir : {"/opt/homebrew/bin/", "/usr/local/bin/"}) {
-    std::string path = std::string(dir) + name;
-    if (access(path.c_str(), X_OK) == 0)
-      return path;
-  }
-  return {};
+// mak4-thumbnail (src/thumbnail.c): beside this image, or in an install prefix.
+inline std::string thumbnailTool() {
+  static const std::string tool = [] {
+    Dl_info info{};
+    std::vector<std::string> paths;
+    if (dladdr((void *)&thumbnailTool, &info) && info.dli_fname)
+      paths.push_back((fs::path(info.dli_fname).parent_path() / "mak4-thumbnail").string());
+    for (auto prefix : {"/opt/homebrew", "/usr/local"})
+      paths.push_back(std::string(prefix) + "/libexec/mak4/build/mak4-thumbnail");
+    for (auto &path : paths)
+      if (access(path.c_str(), X_OK) == 0)
+        return path;
+    return std::string();
+  }();
+  return tool;
 }
-// Videos Quick Look can't open (e.g. Matroska, WebM): one frame with ffmpeg, like KDE's
-// ffmpegthumbs (a frame 20% in, skipping to a representative one with "thumbnail").
-inline CGImageRef ffmpegFrame(const fs::path &file, int maxPixels) {
-  std::string ff = ffmpegTool("ffmpeg");
-  if (ff.empty())
+// Media Quick Look can't open, from the helper's BGRA reply: a video frame
+// (e.g. Matroska, WebM), like KDE's ffmpegthumbs, or with cover an attached
+// picture (Ogg, Opus, WMA, ...). The helper runs out of process, so a corrupt
+// file cannot take its decoder into the caller.
+inline CGImageRef mediaThumbnail(const fs::path &file, int maxPixels, bool cover) {
+  auto tool = thumbnailTool();
+  if (tool.empty())
     return nullptr;
-  double at = 0;
-  if (auto probe = ffmpegTool("ffprobe"); !probe.empty()) {
-    auto d = capture({probe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0",
-                      file.string()});
-    if (!d.empty())
-      at = atof(std::string(d.begin(), d.end()).c_str()) * 0.2;
-  }
-  auto scale = "thumbnail=20,scale=" + std::to_string(maxPixels) + ":" + std::to_string(maxPixels) +
-               ":force_original_aspect_ratio=decrease";
-  for (double t : {at, 0.0}) {
-    auto png = capture({ff, "-v", "error", "-ss", std::to_string(t), "-i", file.string(), "-frames:v",
-                        "1", "-vf", scale, "-f", "image2pipe", "-vcodec", "png", "-"});
-    if (png.empty())
-      continue;
-    auto data = CFDataCreate(nullptr, png.data(), png.size());
-    auto src = CGImageSourceCreateWithData(data, nullptr);
-    CFRelease(data);
-    CGImageRef image = src ? CGImageSourceCreateImageAtIndex(src, 0, nullptr) : nullptr;
-    if (src)
-      CFRelease(src);
-    if (image)
-      return image;
-  }
-  return nullptr;
+  std::vector<std::string> args{tool};
+  if (cover)
+    args.push_back("-c");
+  args.push_back(file.string());
+  args.push_back(std::to_string(maxPixels));
+  auto reply = capture(args);
+  unsigned w = 0, h = 0;
+  int header = 0;
+  std::string head(reply.begin(), reply.begin() + std::min<size_t>(reply.size(), 64));
+  if (sscanf(head.c_str(), "mak4-thumbnail %u %u\n%n", &w, &h, &header) != 2 || !header || !w || !h ||
+      w > 16384 || h > 16384 || reply.size() != size_t(header) + size_t(w) * h * 4)
+    return nullptr;
+  auto data = CFDataCreate(nullptr, reply.data() + header, CFIndex(size_t(w) * h * 4));
+  auto provider = CGDataProviderCreateWithCFData(data);
+  CFRelease(data);
+  auto space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+  CGImageRef image = CGImageCreate(w, h, 8, 32, size_t(w) * 4, space,
+                                   kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little, provider,
+                                   nullptr, false, kCGRenderingIntentDefault);
+  CGColorSpaceRelease(space);
+  CGDataProviderRelease(provider);
+  return image;
 }
 
 // True when the file's type conforms to type (e.g. public.image).
@@ -334,15 +341,6 @@ inline CGImageRef avfoundationCover(const fs::path &file, int maxPixels) {
   msg<void>((id)pool, "drain");
   return image;
 }
-// An attached picture via ffmpeg (Ogg, Opus, WMA, ...).
-inline CGImageRef ffmpegCover(const fs::path &file, int maxPixels) {
-  auto ffmpeg = ffmpegTool("ffmpeg");
-  if (ffmpeg.empty())
-    return nullptr;
-  auto png = capture({ffmpeg, "-v", "error", "-i", file.string(), "-map", "0:v:0", "-frames:v", "1",
-                      "-f", "image2pipe", "-vcodec", "png", "-"});
-  return png.empty() ? nullptr : decodeImage(png.data(), png.size(), maxPixels);
-}
 // Cover art, like KDE's audiothumbnail: a file without one has no thumbnail (Quick
 // Look would answer with a generic note instead).
 inline CGImageRef audioCover(const fs::path &file, int maxPixels) {
@@ -355,7 +353,7 @@ inline CGImageRef audioCover(const fs::path &file, int maxPixels) {
     return image;
   if (ext == ".mp3" || ext == ".m4a" || ext == ".aac" || ext == ".aiff" || ext == ".aif" || ext == ".wav")
     return nullptr; // AVFoundation reads these fully
-  return ffmpegCover(file, maxPixels);
+  return mediaThumbnail(file, maxPixels, true);
 }
 // The file's ordinary icon (IconServices, so themed icons apply): the fallback when
 // a folder has fewer than four real pictures.
@@ -436,7 +434,7 @@ inline CGImageRef thumbnail(const fs::path &file, int size) {
     image = audioCover(file, size);
   else {
     // ImageIO decodes images directly (faster than Quick Look, and it reads raw
-    // formats); Quick Look covers the rest, then ffmpeg for videos it cannot open.
+    // formats); Quick Look covers the rest, then mak4-thumbnail for videos it cannot open.
     if (conformsTo(file, CFSTR("public.image"))) {
       auto source = CGImageSourceCreateWithURL((CFURLRef)url(file), nullptr);
       if (source) {
@@ -451,7 +449,7 @@ inline CGImageRef thumbnail(const fs::path &file, int size) {
     }
     if (!image) image = quickLook(file, size);
     if (!image && isVideo(file))
-      image = ffmpegFrame(file, size);
+      image = mediaThumbnail(file, size, false);
   }
   store(cached, image, src);
   return image;

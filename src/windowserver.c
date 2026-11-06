@@ -552,8 +552,8 @@ record_for(const char *path)
 	return rest;
 }
 
-/* The blur belongs to the image that applied it, so the last blur request
- * is applied again by a replacement image. */
+/* The blur and the menu-bar retirement belong to the image that applied
+ * them, so their last requests are applied again by a replacement image. */
 static void
 record(const char *cmd)
 {
@@ -564,6 +564,10 @@ record(const char *cmd)
 		write_text(DEST "/kawase", text);
 	else if (!strcmp(cmd, "kawase-off"))
 		unlink(DEST "/kawase");
+	if (starts(cmd, "outputs-retire"))
+		write_text(DEST "/outputs", text);
+	else if (!strcmp(cmd, "outputs-restore") || !strcmp(cmd, "restore"))
+		unlink(DEST "/outputs");
 }
 
 static int
@@ -610,13 +614,14 @@ static int
 replace(const char *cmd, const char *assets, const char *current,
         const char *loaded)
 {
-	char *blur, text[PATH_MAX + 32];
+	char *blur, *outputs, text[PATH_MAX + 32];
 	int status;
 
 	if (!strcmp(cmd, "toggle"))
 		cmd = "set";
 	sync_assets(assets);
 	blur = record_for(DEST "/kawase");
+	outputs = record_for(DEST "/outputs");
 	/* A rebuilt runtime is a new image; the old one gives the menu bar
 	 * back first (it may already be off). */
 	if (loaded && strcmp(loaded, current)) {
@@ -630,8 +635,12 @@ replace(const char *cmd, const char *assets, const char *current,
 		    !starts(cmd, "kawase-passive") &&
 		    run(current, blur, loaded) == 0)
 			loaded = current;
+		if (outputs && !starts(cmd, "outputs-") && !is_restore(cmd) &&
+		    run(current, outputs, loaded) == 0)
+			loaded = current;
 	}
 	free(blur);
+	free(outputs);
 	if ((status = run(current, cmd, loaded)) == 0) {
 		record(cmd);
 		snprintf(text, sizeof(text), "%d %s\n", (int)ws, current);

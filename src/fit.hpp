@@ -1,6 +1,10 @@
 // Measured fitting shared by appicon (--size match) and foldericon.
 #pragma once
 #include "iconcache.hpp"
+#include <climits>
+#include <cstdio>
+#include <cstring>
+#include "asset-path.h"
 // Pixels at or above half opacity count as the artwork body; this excludes soft
 // drop shadows. The same rule measures Apple's bitmaps and the replacement source.
 inline const int bodyAlpha = 128;
@@ -154,7 +158,9 @@ inline FitInfo readFit(const fs::path &dir) {
   FitInfo f;
   need(bool(std::getline(meta, f.fit)) && bool(std::getline(meta, f.image)),
        "Missing fit.txt; not a measured-fit backup");
-  f.image = resolvePath(f.image);
+  // Backups made before artwork moved to role directories name assets/oxygen.
+  char legacy[PATH_MAX];
+  f.image = resolvePath(mak4_asset_path(f.image.c_str(), legacy, sizeof legacy));
   if (!std::getline(meta, f.target) || f.target.empty())
     f.target = "folder"; // backups made before targets existed
   return f;

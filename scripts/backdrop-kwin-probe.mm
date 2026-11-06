@@ -3,10 +3,11 @@
 // noise is random, so NoiseStrength is 0 here). KWin (plugins/blur/blur.cpp) blurs only the
 // blur shape's bounding rect: the screen under it is copied at logical size, downsampled
 // and upsampled with GL_CLAMP_TO_EDGE textures, and the last pass, at device size,
-// multiplies the sRGB-encoded result by the saturation matrix. A coloured, structured
-// background window is read without the strip; the model (kawase.hpp) runs on its sRGB
-// encoding, and the result, converted to the display's space, is compared with the screen's
-// display-space pixels in R, G and B (the screen quantizes in display space, not in sRGB).
+// multiplies the result by the saturation matrix, all in the output's blending encoding.
+// WindowServer's passes likewise run on QuartzCore's display-space capture. A coloured,
+// structured background window is read without the strip; the model (kawase.hpp) runs on
+// those captured display-space values and is compared with the screen's pixels in R, G
+// and B.
 // Two backdrops: a plain gaussianBlur, and AppKit's own Menu material with Apple's filters
 // and capture scale (its tint sublayers hidden), which the hook makes KWin's as well.
 // The strip sits inside a larger window, as the panel inside its shadow envelope. Shows two
@@ -67,10 +68,9 @@ static NSPanel *panel(NSRect frame, NSInteger level)
 	return p;
 }
 
-// A screen region in device pixels: the display-space values on screen, 0-255, and the
-// same pixels as sRGB at float precision (CoreGraphics' matching), the encoding KWin blends in.
+// A screen region in device pixels: the display-space values on screen, 0-255.
 struct Shot {
-	std::vector<kawase::Image> display, srgb;
+	std::vector<kawase::Image> display;
 	CGColorSpaceRef space = nullptr;
 };
 static std::vector<kawase::Image> draw(CGImageRef image, CGColorSpaceRef space)
@@ -99,32 +99,9 @@ static Shot capture(CGRect region)
 	Shot shot;
 	shot.space = CGColorSpaceRetain(CGImageGetColorSpace(image));
 	shot.display = draw(image, shot.space);
-	CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
-	shot.srgb = draw(image, srgb);
-	CGColorSpaceRelease(srgb);
 	CGImageRelease(image);
 	return shot;
 }
-// sRGB values, 0-255, in the display's space at float precision.
-static std::vector<kawase::Image> toDisplay(const std::vector<kawase::Image> &rgb, CGColorSpaceRef space)
-{
-	int w = rgb[0].w, h = rgb[0].h;
-	std::vector<float> px((size_t)w * h * 4);
-	for (size_t i = 0; i < (size_t)w * h; i++) {
-		for (int k = 0; k < 3; k++)
-			px[i * 4 + k] = float(rgb[k].p[i] / 255);
-		px[i * 4 + 3] = 1;
-	}
-	CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
-	CGContextRef c = CGBitmapContextCreate(px.data(), w, h, 32, w * 16, srgb, kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder32Little);
-	CGImageRef image = CGBitmapContextCreateImage(c);
-	auto out = draw(image, space);
-	CGImageRelease(image);
-	CGContextRelease(c);
-	CGColorSpaceRelease(srgb);
-	return out;
-}
-
 int main(int argc, char **argv)
 {
 	@autoreleasepool {
@@ -153,14 +130,13 @@ int main(int argc, char **argv)
 		Shot background = capture(region);
 		std::vector<kawase::Image> blurred, want;
 		for (int k = 0; k < 3; k++)
-			blurred.push_back(kawase::kwin(background.srgb[k], scale, strength));
+			blurred.push_back(kawase::kwin(background.display[k], scale, strength));
 		const kawase::ColorMatrix M = kawase::saturationMatrix(saturation);
 		want = blurred;
 		size_t n = want[0].p.size();
 		for (size_t i = 0; i < n; i++)
 			for (int k = 0; k < 3; k++)
 				want[k].p[i] = 255 * std::clamp(M.m[k * 5] * blurred[0].p[i] / 255 + M.m[k * 5 + 1] * blurred[1].p[i] / 255 + M.m[k * 5 + 2] * blurred[2].p[i] / 255, 0.0, 1.0);
-		want = toDisplay(want, background.space);
 		bool accepted = true;
 		printf("strength %2d, saturation %.2f:", strength, saturation);
 		for (int material = 0; material < 2; material++) {

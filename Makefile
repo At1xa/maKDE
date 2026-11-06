@@ -10,7 +10,17 @@ ARCH := $(shell uname -m | sed 's/^arm64$$/arm64e/')
 DYLIB := -arch $(ARCH) -std=c++17 -O2 -Wall -Wextra -dynamiclib -fno-vectorize -Wl,-S
 CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz
 
-CORES := build/mak4 build/mak4-root build/mak4-askpass build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons
+CORES := build/mak4 build/mak4-root build/mak4-askpass build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons build/mak4-thumbnail
+
+# Media thumbnails for files Quick Look cannot open, from FFmpeg's libraries
+# (the host architecture: Homebrew builds them without arm64e).
+build/mak4-thumbnail: src/thumbnail.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< $$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -o $@
+.PHONY: probe-thumbnail
+probe-thumbnail: build/mak4-thumbnail
+	@mkdir -p build/probe
+	luajit scripts/thumbnail-compare.lua build/mak4-thumbnail | tee build/probe/thumbnail.txt
 DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
@@ -746,7 +756,7 @@ build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -o $@
 
-build/preview-test: tests/preview.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp
+build/preview-test: tests/preview.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp build/mak4-thumbnail
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
