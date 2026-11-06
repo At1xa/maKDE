@@ -90,7 +90,7 @@ folder_usage(void)
 	      "Replaces the generic macOS folder icon (every plain folder) in "
 	      "the shared\n"
 	      "IconServices cache. IMAGE defaults to the Oxygen folder in "
-	      "assets/oxygen/places/folder.\n"
+	      "assets/icons/places/folder.\n"
 	      "TARGET: folder (default, every plain folder); type:UTI for "
 	      "special folders and\n"
 	      "devices (type:com.apple.home-folder, "
@@ -574,7 +574,7 @@ folder_set(const char *root, const char *core, int argc, char **argv)
 		goto out;
 	}
 	image = pos.n >= 1 ? copy_string(pos.v[0])
-	                   : pathf("%s/assets/oxygen/places/folder", root);
+	                   : pathf("%s/assets/icons/places/folder", root);
 	backup = pos.n == 2 ? copy_string(pos.v[1]) : default_backup(root);
 	vpush(&a, core);
 	vpush(&a, "prepare");

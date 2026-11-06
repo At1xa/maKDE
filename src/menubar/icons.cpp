@@ -57,8 +57,8 @@ struct { unsigned long skipped = 0, shown = 0; } counts;
 bool controlCenter = false, inputAgent = false;
 
 // --- artwork ----------------------------------------------------------------
-// assets/oxygen-tray/NAME/{22,44}.png (Oxygen's 22 px design at 1x and 2x), decoded
-// once each. Labels take the theme's text colour (assets/oxygen-tray/colors), as
+// assets/tray/NAME/{22,44}.png (Oxygen's 22 px design at 1x and 2x), decoded
+// once each. Labels take the theme's text colour (assets/tray/colors), as
 // Plasma draws them on its panel.
 CGImageRef iconImage(const std::string &name, bool retina,bool hovered=false) {
   return tray_art(name.c_str(),retina,hovered);

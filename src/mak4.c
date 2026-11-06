@@ -591,8 +591,8 @@ static char *
 tile_default_img(const char *kind)
 {
 	if (!strcmp(kind, "finder"))
-		return pathf("%s/assets/oxygen/apps/kde/256.png", root);
-	return pathf("%s/assets/oxygen/places", root);
+		return pathf("%s/assets/icons/apps/kde/256.png", root);
+	return pathf("%s/assets/icons/places", root);
 }
 
 static int
@@ -691,7 +691,7 @@ static int
 dock_panel(const char *load, const char *cmd)
 {
 	char *argv[] = {(char *)"dock-background", (char *)load, (char *)cmd,
-	                pathf("%s/assets/oxygen-panel", root)};
+	                pathf("%s/assets/panel", root)};
 	int rc;
 
 	rc = dock_run(4, argv);
@@ -781,7 +781,7 @@ dock_background(const char *verb, const char *dir)
 	if (dir && *dir) {
 		use = dir;
 	} else {
-		def = pathf("%s/assets/oxygen-panel", root);
+		def = pathf("%s/assets/panel", root);
 		use = def;
 	}
 	argv[0] = (char *)"dock-background";
@@ -999,7 +999,7 @@ windowserver(const char *verb)
 	argv[0] = pathf("%s/build/mak4-windowserver", root);
 	argv[1] = (char *)cmd;
 	argv[2] = pathf("%s/build/menubar.dylib", root);
-	argv[3] = pathf("%s/assets/oxygen-panel", root);
+	argv[3] = pathf("%s/assets/panel", root);
 	argv[4] = report;
 	argv[5] = NULL;
 	status = elevate_run(argv, 1);
@@ -1044,9 +1044,9 @@ static const char *panel_targets[] = {
     "build/menubar-status.dylib",
     "build/menubar-icons.dylib",
     "build/top-windows",
-    "assets/oxygen-tasks/pieces.tsv",
-    "assets/oxygen-panel/pieces.tsv",
-    "assets/oxygen-panel/solid/pieces.tsv",
+    "assets/tasks/pieces.tsv",
+    "assets/panel/pieces.tsv",
+    "assets/panel/solid/pieces.tsv",
 };
 
 static char *
@@ -1261,9 +1261,9 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		                   "build/menubar-status.dylib",
 		                   "build/menubar-icons.dylib",
 		                   "build/top-windows",
-		                   "assets/oxygen-tasks/pieces.tsv",
-		                   "assets/oxygen-panel/pieces.tsv",
-		                   "assets/oxygen-panel/solid/pieces.tsv"};
+		                   "assets/tasks/pieces.tsv",
+		                   "assets/panel/pieces.tsv",
+		                   "assets/panel/solid/pieces.tsv"};
 
 		if (build_targets(t, LEN(t)))
 			return 1;
@@ -1749,7 +1749,7 @@ menubar_icons(const char *verb, int argc, char **argv)
 	}
 	if (!strcmp(cmd, "set")) {
 		char *diffargv[] = {"diff", "-rq",
-		                    pathf("%s/assets/oxygen-tray", root),
+		                    pathf("%s/assets/tray", root),
 		                    (char *)assets, NULL};
 		int differs;
 
@@ -1760,7 +1760,7 @@ menubar_icons(const char *verb, int argc, char **argv)
 			{
 				char *ditto[] = {
 				    "ditto",
-				    pathf("%s/assets/oxygen-tray", root),
+				    pathf("%s/assets/tray", root),
 				    (char *)assets, NULL};
 
 				run_inherit(ditto);

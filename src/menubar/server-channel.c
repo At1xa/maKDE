@@ -118,7 +118,7 @@ mak4_server_channel_listen(int (*handler)(const char *, const char *,
 	if (!slash)
 		return;
 	*slash = '\0';
-	snprintf(assets, sizeof(assets), "%s/oxygen", path);
+	snprintf(assets, sizeof(assets), "%s/panel", path);
 	if ((directory = open(path, O_EVTONLY)) < 0)
 		return;
 	queue = dispatch_queue_create("org.mak4.menubar", NULL);

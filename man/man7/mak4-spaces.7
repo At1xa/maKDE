@@ -33,13 +33,18 @@ settings through \f(CRSLSTransactionSetMenuBars\fR, then clears those settings.
 The per-bar builder at \f(CR0x184a7c188\fR calls
 \f(CR_replicantWindows:forHostingWindow:\fR (\f(CR0x184a7bf7c\fR) with four uninitialized
 ID slots.
-The getter writes only existing replicants; an empty retired array
-leaves those slots untouched.
-Zero-ID publication preserves the settings
-shape in-process but leaves the injected fullscreen panel revealed after the
-cursor exits.
-Source publication therefore requires a separate server contract
-before replacing the current path.
+The getter writes only existing replicants.
+While titles are retired,
+.Pa src/menubar/native-titles.m
+initializes all four
+slots to zero before forwarding to the native getter.
+AppKit still generates per-bar metadata and global policy.
+.Pp
+The companion replacement uses canonical Space reveal for placement and wake-ups,
+so temporary rebuild arguments cannot leave a partially revealed panel.
+.Sy make test-panel-source-reveal
+checks zero source IDs, policy preservation,
+native restoration and fullscreen reveal, toolbar hold and hide.
 .Pp
 SkyLight's encoder (\f(CR0x185f64c90\fR) emits command \f(CR0x60\fR; its decoder
 (\f(CR0x185d5727c\fR) accepts source window IDs, reveal and geometry data.
@@ -101,7 +106,7 @@ Persistent target keys retain panel identities across topology changes.
 A transient empty topology does not destroy existing outputs.
 Fullscreen
 panels begin hidden.
-WindowServer posts a Darwin notification on changed reveal
+WindowServer posts a Darwin notification on changed canonical reveal
 amounts; the host reads each current fullscreen WallSpace and applies its amount.
 Menu owners register no reveal observers and send no reveal wake-ups.
 .Pp

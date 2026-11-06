@@ -138,7 +138,7 @@ theme_entries(struct theme *theme, int argc, char **argv)
 		entry->kind = copy_string(kind);
 		entry->target = copy_string(target);
 		entry->image =
-		    pathf("%s/assets/oxygen/%s", theme->root, image);
+		    pathf("%s/assets/icons/%s", theme->root, image);
 		slug = theme_slug(target);
 		entry->dir = pathf("%s/%s", theme->state, slug);
 		free(slug);
@@ -632,7 +632,7 @@ theme_apply(struct theme *theme)
 		if (!dir_exists(entry->image)) {
 			fprintf(stderr,
 			        "skip %s: missing %s (run "
-			        "assets/build-oxygen.sh)\n",
+			        "assets/build-icons.sh)\n",
 			        entry->target, entry->image);
 			failed++;
 			continue;

@@ -156,7 +156,7 @@ main(int argc, char **argv)
 	path = pathf("%s/assets/sources/src.svg", root_tmp);
 	put_file(path, "svg\n");
 	free(path);
-	path = pathf("%s/assets/build-oxygen.sh", root_tmp);
+	path = pathf("%s/assets/build-icons.sh", root_tmp);
 	put_file(path, "build-oxygen\n");
 	free(path);
 	path = pathf("%s/assets/build-tray.sh", root_tmp);
@@ -228,7 +228,7 @@ main(int argc, char **argv)
 	path = pathf("%s/opt/mak4/libexec/mak4/assets/sources", dest_tmp);
 	CHECK(access(path, F_OK) < 0);
 	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/assets/build-oxygen.sh", dest_tmp);
+	path = pathf("%s/opt/mak4/libexec/mak4/assets/build-icons.sh", dest_tmp);
 	CHECK(access(path, F_OK) < 0);
 	free(path);
 	path = pathf("%s/opt/mak4/libexec/mak4/assets/build-tray.sh", dest_tmp);

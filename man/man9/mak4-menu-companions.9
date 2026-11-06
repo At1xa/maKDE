@@ -92,9 +92,10 @@ The stub raises that height to the panel's top strip; \f(CRDisplay+0xd8\fR stays
 The companion block, \f(CR0x185cfc1a8\fR.
 .El
 .Pp
-The reveal is the reveal that
-.Fn reposition_one_menu_bar
-receives.
+The replacement reads the canonical reveal through
+\f(CRPKGManagedMenuSpaceGetMenuBarReveal\fR at \f(CR0x185e078d8\fR.
+The getter returns the minimum of menu Space \f(CR+0x80\fR and the session reveal limit.
+Temporary rebuild arguments can differ from that state.
 The travel is
 .Fn mak4_reveal_travel .
 .Sy make test-native-reveal
@@ -134,8 +135,14 @@ A compiler block therefore calls \f(CRinvoke\fR with a literal that holds the fo
 \f(CRwalk\fR acts only on tiled, fullscreen Spaces.
 .Sh REVEAL WAKE-UP
 Every reveal step of every Space reaches the stub, fullscreen or not.
-When the reveal of a Space changes, the stub posts the Darwin notification
-\f(CRorg.mak4.panel.reveal\fR.
+.Pa src/menubar/reveal-notice.c
+places companions and compares canonical amounts
+before posting \f(CRorg.mak4.panel.reveal\fR.
+A temporary positioning argument cannot
+replace the cached amount and suppress the final hide notification.
+A refused notification remains eligible for retry.
+Without cache storage, the module sends uncached wake-ups.
+.Pp
 The system profile in the WindowServer sandbox allows the notification center.
 .Pp
 The panel host then reads the reveal of each current fullscreen target.
@@ -143,6 +150,10 @@ A fullscreen app without a runtime reveals the panel the same way.
 .Sy outputs-status
 counts the posts and the refusals; the host status reports
 \f(CRserverReveals\fR.
+.Pp
+.Sy make test-reveal-notice AUTO_INSTALL=0
+checks canonical placement, final
+hide delivery, independent Spaces, post failure and allocation recovery.
 .Sh LIFECYCLE
 .Bl -tag -width Ds
 .It Sy outputs-retire Em R G B BAR

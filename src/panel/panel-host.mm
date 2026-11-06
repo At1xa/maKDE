@@ -51,6 +51,7 @@ static void milestone(const char *name){
 #include <string>
 #include <vector>
 #include <algorithm>
+#include "../asset-path.h"
 
 // Posted by bar.mm in integrated mode; object "PID END REVEAL SPACE", END in panel-local points
 // (negative when the runtime retires). Sandboxed owners may post object strings.
@@ -340,8 +341,9 @@ static NSString *drawnApplet(NSDictionary *item){
   _floatingAnimation={1,1,0};
   _root=root;NSMutableDictionary *config=[configuration mutableCopy];
   for(NSString *key in @[@"panelAssets",@"taskAssets"]){
-   NSString *path=config[key] ?: ([key isEqual:@"panelAssets"]?@"assets/oxygen-panel":@"assets/oxygen-tasks");
+   NSString *path=config[key] ?: ([key isEqual:@"panelAssets"]?@"assets/panel":@"assets/tasks");
    need([path isKindOfClass:NSString.class] && path.length,"theme asset directory must be a path");
+   char legacy[PATH_MAX];path=@(mak4_asset_path(path.fileSystemRepresentation,legacy,sizeof legacy));
    config[key]=path.isAbsolutePath?path:[root stringByAppendingPathComponent:path];
   }
   _configuration=config;_model=[MAK4DockItems new];_windows=[NSMutableArray new];_coordinatesStatus=YES;
@@ -1194,7 +1196,7 @@ static void appletsChanged(void *context){
 - (void)watchApplets {
  if(_watchingApplets || !_running)return;
  _watchingApplets=YES;
- tray_applets_watch([_root stringByAppendingPathComponent:@"assets/oxygen-tray"].fileSystemRepresentation,appletsChanged,(__bridge void *)self);
+ tray_applets_watch([_root stringByAppendingPathComponent:@"assets/tray"].fileSystemRepresentation,appletsChanged,(__bridge void *)self);
 }
 - (void)start {
  __weak MAK4PanelHost *weakApplets=self;

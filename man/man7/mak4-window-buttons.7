@@ -16,7 +16,7 @@ See
 follows the Oxygen window decoration of KDE 4.11.
 The program renders each button at 20 points in five states, light and dark, at two scales.
 The images are committed under
-.Pa assets/oxygen-buttons .
+.Pa assets/buttons .
 .Ss Controller
 .Pa src/buttons/controller.mm
 loads the runtime into each eligible app.
@@ -48,7 +48,7 @@ AppKit would then also light all three buttons together.
 mak4 therefore keeps the runtime and does not patch catalogs.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa assets/oxygen-buttons/
+.It Pa assets/buttons/
 The button images, named \f(CRKIND_STATE[_dark]@SCALEx.png\fR.
 .It Pa build/window-buttons.dylib
 The runtime.

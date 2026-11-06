@@ -442,7 +442,7 @@ main(int argc, char **argv)
 
 		CHECK(folder_icon(root, LEN(args), args) == 0);
 	}
-	line = pathf("foldericon-core\tprepare\t%s/assets/oxygen/places/folder"
+	line = pathf("foldericon-core\tprepare\t%s/assets/icons/places/folder"
 	             "\t",
 	             tmp);
 	expect(line);

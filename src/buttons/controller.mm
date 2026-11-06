@@ -91,7 +91,7 @@ static bool apply(pid_t pid, const std::string &name, const std::string &command
     }
 }
 static void prepare(const std::string &root) {
-    assets = root + "/assets/oxygen-buttons";
+    assets = root + "/assets/buttons";
     state = std::string(NSTemporaryDirectory().UTF8String) + "mak4/global-buttons";
     fs::create_directories(state);
     NSData *data = [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:(root + "/build/window-buttons.dylib").c_str()]];

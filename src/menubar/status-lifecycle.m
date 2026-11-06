@@ -12,6 +12,7 @@
 #include "status-model.h"
 #include "status-canvas.h"
 #include "status-entry.h"
+#include "status-order-key.h"
 
 @interface NSWindow (Mak4StatusLifecycle)
 - (instancetype)initForStatusItem:(NSStatusItem *)item;
@@ -27,6 +28,7 @@ enum {
 	ADJUST,
 	VISIBLE,
 	VIEW,
+	NAME,
 	UNINSTALL,
 	AUTOSAVE,
 	CELL_ITEM,
@@ -138,6 +140,8 @@ track(NSStatusItem *item)
 	NSMutableDictionary *entry;
 	const void *key = sel_registerName("mak4StatusLifecycleNextIdentity");
 	uint64_t identity;
+	NSWindow *window;
+	NSInteger number;
 
 	if (state(item))
 		return;
@@ -149,7 +153,11 @@ track(NSStatusItem *item)
 		abort();
 	objc_setAssociatedObject(NSApp, key, @(identity + 1),
 	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	entry = [@{@"identity" : @(identity)} mutableCopy];
+	window = object_getIvar(item, windowfield);
+	number = window.windowNumber;
+	entry = [@{@"identity" : @(identity), @"sequence" :
+	    @(mak4_status_order_key((__bridge void *)item,
+	    number > 0 ? (uint32_t)number : 0, identity))} mutableCopy];
 	objc_setAssociatedObject(item, statekey(), entry,
 	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	[items addObject:item];
@@ -339,8 +347,16 @@ visible(id self, SEL selector, BOOL value)
 {
 	((void (*)(id, SEL, BOOL))hooks[VISIBLE].original)(self, selector,
 	                                                   value);
-	if (state(self))
-		notify();
+	/* Hosted window-backed items are untracked but still change the layout. */
+	notify();
+}
+
+/* A new autosave name selects a new saved preferred position. */
+static void
+setname(id self, SEL selector, id value)
+{
+	((void (*)(id, SEL, id))hooks[NAME].original)(self, selector, value);
+	notify();
 }
 
 static void
@@ -465,6 +481,8 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 	    {Nil, @selector(setVisible:), "v20@0:8B16", (IMP)visible, NULL,
 	     NULL},
 	    {Nil, sel_registerName("setView:"), "v24@0:8@16", (IMP)setview,
+	     NULL, NULL},
+	    {Nil, @selector(setAutosaveName:), "v24@0:8@16", (IMP)setname,
 	     NULL, NULL},
 	    {Nil, sel_registerName("_uninstall"), "v16@0:8", (IMP)uninstall,
 	     NULL, NULL},
@@ -826,6 +844,7 @@ mak4_status_lifecycle_sync(NSArray *entries,
 		data->button = button;
 		data->raster = data->lifecycle = data->dirty = YES;
 		data->identity = [record[@"identity"] unsignedLongLongValue];
+		data->sequence = [record[@"sequence"] unsignedLongLongValue];
 		data->observers = [NSMutableArray new];
 		data->savedFrame = root.frame;
 		data->savedButtonFrame = button.frame;

@@ -78,7 +78,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check::that(mak4_task_badge_width(14,5)==14 && mak4_task_badge_width(14,30)==34 && !mak4_task_badge_visible({0,0,20,15}),"Badge width follows Badge.qml implicitWidth; tiny icon boxes show no badge");
  auto badgeText=[](NSString *label){struct mak4_badge_text cache{};CFStringRef text=mak4_badge_text(&cache,(__bridge CFStringRef)label,NULL);NSString *result=text?[(__bridge NSString *)text copy]:nil;mak4_badge_text_clear(&cache);return result;};
  check::that([badgeText(@"7") isEqual:@"7"] && [badgeText(@"10000") isEqual:@"9,999+"] && [badgeText(@"-2") isEqual:@"—"] && [badgeText(@"•") isEqual:@"•"] && !badgeText(@"") && !badgeText(nil),"Badge text uses Badge.qml number rules and keeps macOS text labels");
- auto colors=mak4_badge_colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"oxygen-tray/colors"].fileSystemRepresentation);
+ auto colors=mak4_badge_colors([directory.stringByDeletingLastPathComponent stringByAppendingPathComponent:@"tray/colors"].fileSystemRepresentation);
  check::that(colors.background[0]==0 && fabs(colors.highlight[2]-233/255.)<1e-9 && fabs(colors.text[0]-230/255.)<1e-9,"Badge colours come from the Oxygen Plasma theme");
  uint8_t px[8]={128,128,128,255, 64,0,0,128};uint8_t same[8];memcpy(same,px,8);
  mak4_icon_highlight(same,2,0);check::that(!memcmp(same,px,8),"Zero highlight amount is the shader identity");

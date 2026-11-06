@@ -32,8 +32,8 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [files createDirectoryAtPath:themeRoot withIntermediateDirectories:YES attributes:nil error:nil];
  @try {
   NSString *panel=[themeRoot stringByAppendingPathComponent:@"panel"],*tasks=[themeRoot stringByAppendingPathComponent:@"tasks"];
-  check::that([files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/oxygen-panel"] toPath:panel error:nil] &&
-        [files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/oxygen-tasks"] toPath:tasks error:nil],"Prepared an external theme bundle whose path contains spaces");
+  check::that([files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/panel"] toPath:panel error:nil] &&
+        [files copyItemAtPath:[root stringByAppendingPathComponent:@"assets/tasks"] toPath:tasks error:nil],"Prepared an external theme bundle whose path contains spaces");
   view.surfaceConfiguration=@{@"panelAssets":panel,@"taskAssets":tasks};[view layoutSubtreeIfNeeded];
   check::that([view.taskApplet.assetsDirectory isEqual:tasks] && capture(view).length>0,"Custom panel and task assets render from outside the installation");
   bool rejected=false;

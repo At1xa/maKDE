@@ -527,7 +527,7 @@ install_main(int argc, char **argv)
 {
 	static const char *dirs[] = {"src", "config", "themes", "profiles"};
 	static const char *unwanted[] = {
-		"sources", "build-oxygen.sh", "build-tray.sh", ".DS_Store"
+		"sources", "build-icons.sh", "build-tray.sh", ".DS_Store"
 	};
 	const char *destdir, *env_hash, *env_sync, *prefix;
 	struct vec manifest = {0}, receipt = {0}, sources = {0};

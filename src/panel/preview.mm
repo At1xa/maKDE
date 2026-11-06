@@ -54,14 +54,14 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
 }
 - (instancetype)initWithRoot:(NSString *)root model:(MAK4DockItems *)model {
  if((self=[super initWithFrame:NSMakeRect(0,0,800,24)])){
-  _model=model;_defaultPanelAssets=[root stringByAppendingPathComponent:@"assets/oxygen-panel"];
-  _defaultTaskAssets=[root stringByAppendingPathComponent:@"assets/oxygen-tasks"];
+  _model=model;_defaultPanelAssets=[root stringByAppendingPathComponent:@"assets/panel"];
+  _defaultTaskAssets=[root stringByAppendingPathComponent:@"assets/tasks"];
   _assets=_defaultPanelAssets.UTF8String;
   std::string error;double fixed[4];need(menuPanel::margins(_assets,"top",fixed,error),error);
   _margins={(int)std::lround(fixed[0]),(int)std::lround(fixed[1]),(int)std::lround(fixed[2]),(int)std::lround(fixed[3])};
-  _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/oxygen-tasks"] model:model];
-  _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/oxygen-tray/colors"];
-  _tasks.finderIcon=[[NSImage alloc] initWithContentsOfFile:[root stringByAppendingPathComponent:@"assets/oxygen/apps/kde/256.png"]];
+  _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/tasks"] model:model];
+  _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/tray/colors"];
+  _tasks.finderIcon=[[NSImage alloc] initWithContentsOfFile:[root stringByAppendingPathComponent:@"assets/icons/apps/kde/256.png"]];
   _tasks.activationFailed=^(NSError *error){fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);};
   [self addSubview:_tasks];
   _tasks.items=model.items;

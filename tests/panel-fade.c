@@ -99,7 +99,7 @@ main(int argc, char **argv)
 	CFRelease(name);
 	if (!runtime)
 		return 2;
-	snprintf(path, sizeof(path), "%s/assets/oxygen-panel", argv[1]);
+	snprintf(path, sizeof(path), "%s/assets/panel", argv[1]);
 	data = CFDataCreateMutable(NULL, 0);
 	CFDataAppendBytes(data, (const UInt8 *)"fade-status", 12);
 	CFDataAppendBytes(data, (const UInt8 *)path,

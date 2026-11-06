@@ -8,11 +8,26 @@
 
 #include "status-canvas.h"
 #include "status-entry.h"
+#include "status-order-key.h"
 
 ptrdiff_t mak4_status_entry_offset;
 static Class entryclass;
 /* Includes superclass teardown, whose releases can reenter retirement. */
 static unsigned long live;
+
+uint64_t
+mak4_status_entry_sequence(NSObject *entry)
+{
+	struct Mak4StatusEntry *data = mak4_status_entry_data(entry);
+	NSInteger window;
+
+	if (!data->sequence) {
+		window = data->original.windowNumber;
+		data->sequence = mak4_status_order_key((__bridge void *)data->item,
+		    window > 0 ? (uint32_t)window : 0, data->identity);
+	}
+	return data->sequence;
+}
 
 static void
 destroy(__unsafe_unretained id entry, SEL selector)

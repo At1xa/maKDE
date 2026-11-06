@@ -148,7 +148,7 @@ advance(struct mak4_dock_session *session)
 	snprintf(executable, sizeof(executable), "%s/build/%s", session->root,
 	    session->stage == 1 && !session->reuse
 	        ? "mak4-inject" : "dock-call");
-	snprintf(assets, sizeof(assets), "%s/assets/oxygen-panel",
+	snprintf(assets, sizeof(assets), "%s/assets/panel",
 	    session->root);
 	snprintf(pid, sizeof(pid), "%d", session->dock);
 	argv[0] = executable;

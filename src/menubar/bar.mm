@@ -586,7 +586,7 @@ extern "C" const char *mak4_menubar_bar_call(const char *command,const char *pat
                 ", tileSpace="+std::to_string(nativePresentation::fullscreenTileSpace(NSScreen.mainScreen))+
                 ", wallSpace="+std::to_string(nativePresentation::fullscreenWallSpace(NSScreen.mainScreen))+
                 ", nativeTitlesRetired="+std::to_string(mak4_native_titles_active()?1:0)+", nativeTitleWindows="+std::to_string(mak4_native_titles_windows())+
-                ", retiredTitleWindows="+std::to_string(mak4_native_titles_retired())+", blockedTitleCreates="+std::to_string(mak4_native_titles_blocked())+
+                ", retiredTitleWindows="+std::to_string(mak4_native_titles_retired())+", blockedTitleCreates="+std::to_string(mak4_native_titles_blocked())+", retiredTitlePublications="+std::to_string(mak4_native_titles_publications())+
                 ", opens="+std::to_string(timing.opens)+", menuSwitches="+std::to_string(mak4_popup_hold_status().switches)+", switchShown="+std::to_string(mak4_popup_hold_status().shown)+", switchEarly="+std::to_string(mak4_popup_hold_status().early)+", closesHeld="+std::to_string(mak4_popup_hold_status().count)+", openDeliveryMs="+std::to_string(timing.deliveryMs)+", openPrepareMs="+std::to_string(timing.prepareMs)+
                 ", openTotalMs="+std::to_string(timing.totalMs)+", openMaxMs="+std::to_string(timing.maxMs)+
                 ", fullScreen="+std::to_string(nativePresentation::fullscreen([NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"] unsignedIntValue])?1:0)+".\n";

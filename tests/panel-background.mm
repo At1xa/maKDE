@@ -326,7 +326,7 @@ int main() {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         spaceOpacity();
-        NSString *assets = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
+        NSString *assets = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/panel"];
         maskStorage(assets.fileSystemRepresentation);
         // No blur: the effect view stays hidden, so results do not depend on a visible window.
         NSDictionary *docked = @{@"panelAssets": assets, @"location": @"top", @"thickness": @48, @"blurStrength": @0};

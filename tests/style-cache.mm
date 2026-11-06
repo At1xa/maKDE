@@ -69,7 +69,7 @@ main(int argc, char **argv)
             char *created=mkdtemp(pattern);
             check(created,"fixture directory failed");
             fs::path root=created;
-            fs::path assets=root/"assets/oxygen-panel";
+            fs::path assets=root/"assets/panel";
             fs::path state=root/"state";
             fs::create_directories(state);
             for (auto name : {"pieces.tsv","piece.png","solid/pieces.tsv",

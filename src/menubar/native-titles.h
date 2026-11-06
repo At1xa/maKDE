@@ -12,6 +12,7 @@ void mak4_native_titles_restore(void);
 NSUInteger mak4_native_titles_windows(void);
 int mak4_native_titles_active(void);
 unsigned long mak4_native_titles_blocked(void);
+unsigned long mak4_native_titles_publications(void);
 unsigned long mak4_native_titles_retired(void);
 #ifdef __cplusplus
 }

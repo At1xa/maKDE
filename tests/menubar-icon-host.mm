@@ -46,7 +46,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     if(argc!=1 && !windowlessOnly){fputs("usage: menubar-icon-host-test [--windowless-only]\n",stderr);return 2;}
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     require(!activation.ready(nil),"native action bridge admitted an unrelated process");
-    makeClasses();assets="assets/oxygen-tray";clearIcons();
+    makeClasses();assets="assets/tray";clearIcons();
     if(windowlessOnly){windowlessOxygen();return 0;}
     NSStatusItem *nativeItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSView *original=[[NSView alloc] initWithFrame:NSMakeRect(0,0,22,22)];

@@ -19,13 +19,14 @@
 #include <servers/bootstrap.h>
 #include "status-offer.h"
 #endif
+#include "../asset-path.h"
 extern "C" char *sandbox_extension_issue_file(const char *, const char *, unsigned);
 namespace fs = std::filesystem;
 #ifndef MAK4_MENU_RUNTIME
 #define MAK4_MENU_RUNTIME "menubar-titles"
 #define MAK4_MENU_ENTRY "mak4_menubar_titles_call"
 #define MAK4_MENU_STATE "menu-titles"
-#define MAK4_MENU_STYLE "/assets/oxygen-tray/colors"
+#define MAK4_MENU_STYLE "/assets/tray/colors"
 #define MAK4_MENU_STYLE_FILE "colors"
 #endif
 static constexpr const char *runtimeName=MAK4_MENU_RUNTIME;
@@ -54,10 +55,11 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
     else {
         id configured=config[@"panelAssets"];
         if(configured && ![configured isKindOfClass:NSString.class])throw std::runtime_error("panelAssets must be a path");
-        fs::path directory=configured?fs::path([configured UTF8String]):root/"assets/oxygen-panel";
+        char legacy[PATH_MAX];
+        fs::path directory=configured?fs::path(mak4_asset_path([configured UTF8String],legacy,sizeof legacy)):root/"assets/panel";
         if(configured && directory.is_relative())directory=root/directory;
         if(!configured && !fs::is_regular_file(directory/"pieces.tsv"))
-            directory=fs::canonical(sourceLibrary).parent_path().parent_path()/"assets/oxygen-panel";
+            directory=fs::canonical(sourceLibrary).parent_path().parent_path()/"assets/panel";
         NSMutableDictionary<NSString *,NSData *> *pieces=[NSMutableDictionary new];
         CC_SHA256_CTX fingerprint;CC_SHA256_Init(&fingerprint);
         // The theme's solid/ override holds the opaque panel twin (panel-background.hpp), so it

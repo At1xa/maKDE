@@ -201,10 +201,10 @@ main(int argc, char **argv)
 	             app);
 	put(table, body);
 	free(body);
-	path = pathf("%s/assets/oxygen/places/red/16.png", tmp);
+	path = pathf("%s/assets/icons/places/red/16.png", tmp);
 	put(path, "red");
 	free(path);
-	path = pathf("%s/assets/oxygen/places/blue/16.png", tmp);
+	path = pathf("%s/assets/icons/places/blue/16.png", tmp);
 	put(path, "blue");
 	free(path);
 	path = pathf("%s/.installed", tmp);
@@ -258,7 +258,7 @@ main(int argc, char **argv)
 	CHECK(theme_run(root, "apply", 0, NULL) != 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
-	path = pathf("%s/assets/oxygen/places/blue/16.png", tmp);
+	path = pathf("%s/assets/icons/places/blue/16.png", tmp);
 	put(path, "new blue artwork");
 	free(path);
 	CHECK(theme_run(root, "apply", 0, NULL) != 0);

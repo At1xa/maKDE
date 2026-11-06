@@ -6,7 +6,7 @@ local out = R.absolute('build/probe/minimize-latency-live')
 local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
 local function dock(command)
 	return R.capture({'luajit', installed .. '/src/runtime', installed, state,
-	    'run', 'dock-background', '0', command, installed .. '/assets/oxygen-panel'})
+	    'run', 'dock-background', '0', command, installed .. '/assets/panel'})
 end
 local function waitfor(test, seconds)
 	local deadline = R.now() + seconds

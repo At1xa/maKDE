@@ -59,7 +59,12 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 Replaces \f(CRNSMenuBarDisplayWindow._ensureReplicantWindows\fR and calls \f(CR_removeAllReplicants\fR.
 Restores through the display methods and the layout methods.
 Global policy and per-bar reveal, display and status-space metadata remain native.
-Source-ID publication remains coupled to native policy; see
+.Pp
+Retired source-ID requests start with four zero IDs before forwarding to AppKit.
+Native policy generation continues without publishing title-window resources.
+.Sy status
+counts intercepted source requests as \f(CRretiredTitlePublications\fR.
+See
 Space publication
 .Pq Xr mak4-spaces 7 .
 .It Li bar.mm::retireNativeTitles

@@ -355,12 +355,16 @@ unlink_entry(const char *path, const struct stat *st, int type,
 static void
 sync_assets(const char *assets)
 {
-	if (same_tree(assets, DEST "/oxygen"))
-		return;
+	/* Earlier installs named the copy after its theme. */
 	if (nftw(DEST "/oxygen", unlink_entry, 16, FTW_DEPTH | FTW_PHYS) < 0 &&
 	    errno != ENOENT)
 		die("remove " DEST "/oxygen:");
-	copy_tree(assets, DEST "/oxygen");
+	if (same_tree(assets, DEST "/panel"))
+		return;
+	if (nftw(DEST "/panel", unlink_entry, 16, FTW_DEPTH | FTW_PHYS) < 0 &&
+	    errno != ENOENT)
+		die("remove " DEST "/panel:");
+	copy_tree(assets, DEST "/panel");
 }
 
 /* Runs ARGV with stdout and stderr in LOG (or inherited when NULL). */
@@ -481,7 +485,7 @@ lldb_call(const char *dylib, const char *cmd)
 	        "const char*,const char*))(void*)dlsym((void*)"
 	        "dlopen(\"%s\",2),\"menubar_run\"))(\"%s\",\"%s\",\"%s\")',"
 	        " options))\n",
-	        dylib, cmd, DEST "/oxygen", report);
+	        dylib, cmd, DEST "/panel", report);
 	fputs("process detach\nquit\n", fp);
 	if (fclose(fp))
 		die("write %s:", tmp);
@@ -681,7 +685,7 @@ main(int argc, char *argv[])
 		return 1;
 	}
 	make_dir(DEST);
-	make_dir(DEST "/oxygen");
+	make_dir(DEST "/panel");
 	fingerprint(runtime, hash);
 	snprintf(current, sizeof(current), DEST "/runtime-%s.dylib", hash);
 	if (access(current, F_OK) < 0)

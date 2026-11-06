@@ -424,7 +424,7 @@ main(int argc, char **argv)
 	path = pathf("%s/build/launchctl", tmp);
 	CHECK(setenv("MAK4_FIXTURE_LAUNCHCTL", path, 1) == 0);
 	free(path);
-	path = pathf("%s/assets/oxygen-tray", tmp);
+	path = pathf("%s/assets/tray", tmp);
 	mkdir_p(path);
 	free(path);
 	path = pathf("%s/menubar-icons", dock_state);
@@ -570,7 +570,7 @@ main(int argc, char **argv)
 	path = pathf("%s/themes/oxygen.tsv", tmp);
 	CHECK(write_text(path, "place\tfolder\tplaces/folder\n") == 0);
 	free(path);
-	path = pathf("%s/assets/oxygen/places/folder", tmp);
+	path = pathf("%s/assets/icons/places/folder", tmp);
 	mkdir_p(path);
 	free(path);
 	unlink(backup);

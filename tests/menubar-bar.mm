@@ -478,7 +478,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
     for(unsigned i=0;i<50;i++)[changed removeItemAtIndex:changed.numberOfItems-1];
     pump();
 
-    NSString *panelAssets=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/oxygen-panel"];
+    NSString *panelAssets=[NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/panel"];
     // The menu surface no longer draws a background: that is Plasma's single shared window.
     set(@{@"location":@"top",@"thickness":@24,@"clock":@NO});
     NSData *plain=pixels(panel().contentView,2);

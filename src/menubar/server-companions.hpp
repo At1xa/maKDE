@@ -21,6 +21,7 @@
 // companion stays where Apple's bar leaves it. Display+0xd8, Apple's height,
 // is not changed: every app's AppKit caches it.
 #include "reveal-state.h"
+#include "reveal-notice.h"
 #include "server-skylight.hpp"
 #include <CoreGraphics/CoreGraphics.h>
 #include <notify.h>
@@ -54,6 +55,7 @@ constexpr Routine stationary{0x185e08854,{0xd503237f,0xa9be4ff4,0xa9017bfd,0x910
 constexpr Routine walk{0x185e081d0,{0xd503237f,0xd10103ff,0xa9037bfd,0x9100c3fd}};
 constexpr Routine invoke{0x185cfc1a8,{0xd503237f,0xd10303ff,0x6d0633ed,0x6d072beb}};
 constexpr Routine windowBounds{0x185cfaa94,{0xd503237f,0xa9bf7bfd,0x910003fd,0x9033c2c8}};
+constexpr Routine canonicalReveal{0x185e078d8,{0xb0309448,0xf9419d08,0xb40000c8,0xf9401108}};
 constexpr Routine appBarInfo{0x185cf5e5c,{0xd503237f,0xd10543ff,0xa9134ff4,0xa9147bfd}};
 
 // Only the fields invoke 0x185cfc1a8 reads.
@@ -64,6 +66,7 @@ struct Native {
  double (*height)(void *);CGRect (*bounds)(void *);float (*offset)(void *);int (*stationary)(void *);
  void (*walk)(void *,void (^)(void *,void *));void (*invoke)(Literal *,void *,void *);CGRect (*windowBounds)(void *);
  void *(*appBarInfo)(unsigned,void *);
+ double (*reveal)(void *);
 };
 inline Native native;
 struct Resume {const CGRect *rect;uintptr_t epilogue;};
@@ -73,14 +76,8 @@ inline double barHeight=0; // the panel's top strip in points; 0 keeps Apple's b
 // Every reveal step of every Space passes through placement, so WindowServer wakes
 // the panel host itself (a Darwin notification, which its sandbox's system profile
 // allows); the host reads the reveal amount. Only a changed reveal posts.
-inline std::map<void *,double> reveals;
-inline unsigned long revealPosts=0,revealFailures=0;
-inline void announceReveal(void *space,double reveal){
- auto known=reveals.find(space);
- if(known!=reveals.end()&&known->second==reveal)return;
- reveals[space]=reveal;
- if(notify_post("org.mak4.panel.reveal")==NOTIFY_STATUS_OK)++revealPosts;else ++revealFailures;
-}
+inline struct mak4_reveal_notices reveals{};
+inline int postReveal(){return notify_post("org.mak4.panel.reveal");}
 inline unsigned entries=0,nullSpaces=0,placements=0,moves=0; // since install, for outputs-status
 // Bounded trace for outputs-trace: one line per placement and per moved window.
 inline std::vector<std::string> trace;
@@ -139,7 +136,8 @@ inline uint32_t *site(){
 
 extern "C" __attribute__((used,visibility("hidden"))) serverCompanions::Resume mak4_companion_place(void *space,unsigned conn,double reveal) noexcept {
  ++serverCompanions::entries;if(!space)++serverCompanions::nullSpaces;
- if(space&&serverCompanions::place){serverCompanions::place(space,conn,reveal);serverCompanions::announceReveal(space,reveal);}
+ if(space&&serverCompanions::place)mak4_reveal_step(&serverCompanions::reveals,space,conn,serverCompanions::native.reveal,serverCompanions::place,serverCompanions::postReveal);
+ (void)reveal;
  return serverCompanions::resume;
 }
 // Entered by branch from the patched null block, inside reposition_one_menu_bar's
@@ -168,10 +166,11 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),double hei
  n.walk=(void (*)(void *,void (^)(void *,void *)))resolve(walk);n.invoke=(void (*)(Literal *,void *,void *))resolve(invoke);
  n.windowBounds=(CGRect (*)(void *))resolve(windowBounds);
  n.appBarInfo=(void *(*)(unsigned,void *))resolve(appBarInfo);
+ n.reveal=(double (*)(void *))resolve(canonicalReveal);
  if(!mak4_companion_policy(skylight::slide(),1,patch))throw std::runtime_error("SkyLight companion visibility policy does not match its recovered instructions");
  resume={*reinterpret_cast<const CGRect **>(nullRect+skylight::slide()),uintptr_t(epilogue+skylight::slide())};
  if(!place)place=walkCompanions;
- if(!installed()){entries=nullSpaces=placements=moves=revealPosts=revealFailures=0;trace.clear();reveals.clear();}
+ if(!installed()){entries=nullSpaces=placements=moves=0;trace.clear();mak4_reveal_notices_clear(&reveals);reveals.posts=reveals.failures=0;}
  auto stub=uint64_t(ptrauth_strip((void *)&mak4_companion_stub,ptrauth_key_function_pointer));
  uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};
  patch(block,words,4);
@@ -179,6 +178,6 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),double hei
 inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  if(!mak4_companion_policy(skylight::slide(),0,patch))throw std::runtime_error("SkyLight companion visibility policy does not match its recovered instructions");
  if(installed())patch(site(),nullWords,4);
- barHeight=0;reveals.clear();
+ barHeight=0;mak4_reveal_notices_clear(&reveals);
 }
 }

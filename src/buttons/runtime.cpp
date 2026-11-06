@@ -1,5 +1,5 @@
 // Oxygen window buttons in a live AppKit app: the close / minimize / zoom "traffic
-// lights" show KDE Oxygen's buttons (assets/oxygen-buttons, see export.cpp).
+// lights" show KDE Oxygen's buttons (assets/buttons, see export.cpp).
 // Loaded by the native app controller (controller.mm); nothing on disk changes.
 //
 // The standard buttons are _NSThemeWidget views whose _NSThemeWidgetCell sets the

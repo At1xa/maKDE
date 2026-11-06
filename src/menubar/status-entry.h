@@ -4,7 +4,7 @@
 /* Requires AppKit, IOSurface, stddef.h, stdint.h and status-canvas.h. */
 struct Mak4StatusEntry {
 	__strong NSWindow *original;
-	uint64_t identity;
+	uint64_t identity, sequence;
 	BOOL lifecycle;
 	__strong NSView *root, *placeholder, *nativeParent;
 	__strong NSArray<NSLayoutConstraint *> *nativeConstraints;
@@ -43,6 +43,7 @@ extern "C" {
 
 extern ptrdiff_t mak4_status_entry_offset;
 NSObject *mak4_status_entry_create(void);
+uint64_t mak4_status_entry_sequence(NSObject *entry);
 /* The data pointer is borrowed for the lifetime of its entry. */
 static inline struct Mak4StatusEntry *
 mak4_status_entry_data(__unsafe_unretained NSObject *entry)

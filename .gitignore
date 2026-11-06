@@ -9,9 +9,9 @@ oxygen-icons/
 kguiaddons/
 libplasma/
 # and the artwork generated from them by `make assets`:
-assets/oxygen/
-assets/oxygen-panel/
-assets/oxygen-buttons/
-assets/oxygen-tray/
-assets/oxygen-tasks/
+assets/icons/
+assets/panel/
+assets/buttons/
+assets/tray/
+assets/tasks/
 

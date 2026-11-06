@@ -1,14 +1,14 @@
 #!/bin/bash
-# Builds assets/oxygen/CATEGORY/NAME/SIZE.png from KDE's oxygen-icons checkout.
-#   assets/build-oxygen.sh [CATEGORY/NAME...]   (default: every icon in themes/*.tsv)
+# Builds assets/icons/CATEGORY/NAME/SIZE.png from KDE's oxygen-icons checkout.
+#   assets/build-icons.sh [CATEGORY/NAME...]   (default: every icon in themes/*.tsv)
 # Per size: Oxygen's own PNG where one exists (the small ones are hand-hinted);
 # otherwise its hand-made small SVG for <=64 px, or its high-definition SVG
 # (falling back to the regular SVG), rendered with rsvg-convert. Up to 1024 px.
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 ROOT="$(dirname -- "$HERE")"
-ICONS="${OXYGEN_ICONS:-$ROOT/oxygen-icons}"
-OUT="$HERE/oxygen"
+ICONS="${ICON_DIR:-${OXYGEN_ICONS:-$ROOT/oxygen-icons}}"
+OUT="$HERE/icons"
 [[ -d "$ICONS/scalable" ]] || {
   echo "oxygen-icons checkout not found: $ICONS (set OXYGEN_ICONS)" >&2
   echo "git clone --depth 1 https://github.com/KDE/oxygen-icons.git" >&2

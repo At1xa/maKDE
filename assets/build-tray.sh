@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds assets/oxygen-tray/NAME/{22,44}.png, the menu bar status icons
+# Builds assets/tray/NAME/{22,44}.png, the menu bar status icons
 # (src/menubar/icons.cpp), the way Plasma draws its system tray with the Oxygen
 # look-and-feel (oxygen/lookandfeel/org.kde.oxygen: icon theme "oxygen", Plasma
 # theme "oxygen"): oxygen-icons' symbolic applet icons (applets/22x22), recoloured
@@ -10,11 +10,12 @@
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 ROOT="$(dirname -- "$HERE")"
-ICONS="${OXYGEN_ICONS:-$ROOT/oxygen-icons}/applets/22x22"
-COLORS="${OXYGEN:-$ROOT/oxygen}/desktoptheme/oxygen/colors"
-OUT="$HERE/oxygen-tray"
+ICONS="${ICON_DIR:-${OXYGEN_ICONS:-$ROOT/oxygen-icons}}/applets/22x22"
+COLORS="${PLASMA_DIR:-${OXYGEN:-$ROOT/oxygen}/desktoptheme/oxygen}/colors"
+OUT="$HERE/tray"
 [[ -d $ICONS ]] || { echo "oxygen-icons checkout not found: $ICONS (set OXYGEN_ICONS)" >&2; exit 1; }
-[[ -f $COLORS ]] || { echo "oxygen checkout not found: $COLORS (set OXYGEN)" >&2; exit 1; }
+SCHEME="${COLOR_FILE:-${OXYGEN:-$ROOT/oxygen}/color-schemes/Oxygen.colors}"
+[[ -f $COLORS || -f $SCHEME ]] || { echo "neither $COLORS nor $SCHEME exists (set PLASMA_DIR or COLOR_FILE)" >&2; exit 1; }
 command -v rsvg-convert >/dev/null || { echo 'rsvg-convert is required (brew install librsvg)' >&2; exit 1; }
 [[ -x $ROOT/build/svg-filter ]] || make -s -C "$ROOT" build/svg-filter
 
@@ -31,18 +32,20 @@ NAMES=(audio-volume-high audio-volume-medium audio-volume-low audio-volume-muted
   audio-input-microphone juk preferences-desktop-display user-desktop user-identity)
 for level in 000 010 020 030 040 050 060 070 080 090 100; do NAMES+=(battery-$level battery-$level-charging); done
 
-# The panel's text colour, as KSvg substitutes it for the icons' current-color-scheme.
-text=$(awk -F= '/^\[Colors:Window\]/{w=1;next} /^\[/{w=0} w&&$1=="ForegroundNormal"{print $2}' "$COLORS")
-[[ $text =~ ^[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "No [Colors:Window] ForegroundNormal in $COLORS" >&2; exit 1; }
-hex=$(IFS=,; set -- $text; printf '#%02x%02x%02x' "$1" "$2" "$3")
-# Badges (taskmanager Badge.qml) use Kirigami.Theme backgroundColor/highlightColor.
-# KColorScheme fills keys missing from the theme with its built-in defaults
-# (kcolorscheme.cpp defaultWindowColors/defaultSelectionColors).
+# KSvg reads the Plasma theme's colors, or the selected colour scheme for a theme
+# without one; KColorScheme fills missing keys with its built-in defaults
+# (kcolorscheme.cpp defaultWindowColors and defaultSelectionColors).
+[[ -f $COLORS ]] || COLORS=$SCHEME
 color() { # GROUP KEY DEFAULT
-  local value
-  value=$(awk -F= -v group="[Colors:$1]" -v key="$2" '$0==group{w=1;next} /^\[/{w=0} w&&$1==key{print $2}' "$COLORS")
+  local value file=$COLORS
+  value=$(awk -F= -v group="[Colors:$1]" -v key="$2" '$0==group{w=1;next} /^\[/{w=0} w&&$1==key{print $2}' "$file")
   echo "${value:-$3}"
 }
+# The panel's text colour, as KSvg substitutes it for the icons' current-color-scheme.
+text=$(color Window ForegroundNormal 35,38,41)
+[[ $text =~ ^[0-9]+,[0-9]+,[0-9]+$ ]] || { echo "bad [Colors:Window] ForegroundNormal: $text" >&2; exit 1; }
+hex=$(IFS=,; set -- $text; printf '#%02x%02x%02x' "$1" "$2" "$3")
+# Badges (taskmanager Badge.qml) use Kirigami.Theme backgroundColor/highlightColor.
 background=$(color Window BackgroundNormal 239,240,241)
 highlight=$(color Selection BackgroundNormal 61,174,233)
 
@@ -55,7 +58,7 @@ for name in "${NAMES[@]}"; do
     "$ROOT/build/svg-filter" color "$hex" "$src" | rsvg-convert -w $size -h $size -o "$OUT/$name/$size.png"
   done
 done
-cp "$ROOT/oxygen-icons/COPYING.LIB" "$OUT/COPYING"
+cp "${ICONS%/applets/22x22}/COPYING.LIB" "$OUT/COPYING"
 printf "text=%s\nbackground=%s\nhighlight=%s\n" "$text" "$background" "$highlight" >"$OUT/colors" # labels (keyboard layout, battery percentage) use text too
 {
   echo "Oxygen symbolic applet icons from KDE oxygen-icons ($(git -C "$ROOT/oxygen-icons" log -1 --format=%h 2>/dev/null || echo '?')),"

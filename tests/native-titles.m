@@ -92,10 +92,11 @@ checksettings(int native_sources)
 	    @"kSLMenuBarInactiveImageWindowDark"];
 
 	for (NSDictionary *settings in bars) {
-		if (native_sources) {
-			for (NSString *key in keys)
-				require([settings[key] unsignedIntValue] != 0,
-				    "restored title-source publication unavailable");
+		for (NSString *key in keys) {
+			require([settings[key] isKindOfClass:NSNumber.class],
+			    "source-ID metadata missing");
+			require(([settings[key] unsignedIntValue] != 0) == native_sources,
+			    "title-source IDs differ from the native lifecycle");
 		}
 		require(settings[@"kSLMenuBarIsRevealedKey"] != nil &&
 		    settings[@"kSLMenuBarRevealDurationKey"] != nil &&
@@ -187,6 +188,8 @@ main(void)
 			}
 			require(actions == 256, "actions or shortcuts lost");
 			require(mak4_native_titles_blocked() >= 128, "recreation gate unused");
+			require(mak4_native_titles_publications() >= 128,
+			    "source-ID initialization unused");
 			perform(host, "_removeAllReplicants");
 			puts("PASS: eight title retirement/restoration cycles, 128 menu changes; "
 			    "menu policy and actions preserved");

@@ -7,7 +7,7 @@
 using namespace preview;
 
 static void copyArtwork(const fs::path &to) {
-    fs::copy_file("assets/oxygen/places/folder/256.png", to);
+    fs::copy_file("assets/icons/places/folder/256.png", to);
 }
 // A valid PNG followed by 6 MiB of padding: decodable, and over any 5 MiB cap.
 static void makeBig(const fs::path &p) {
@@ -37,7 +37,7 @@ int main() {
     copyArtwork(outside / "real.png");
     fs::create_symlink(outside / "real.png", tree / "link.png");
     std::ofstream(tree / "note.txt") << "not a picture\n";
-    auto folder = loadImage("assets/oxygen/places/folder/256.png");
+    auto folder = loadImage("assets/icons/places/folder/256.png");
 
     check::section("Picking (pic.png, big.png > 5 MiB, link.png -> outside, note.txt)");
     auto pick = choose(tree);

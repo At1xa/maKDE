@@ -128,7 +128,7 @@ main(int argc, char **argv)
 		unsigned window = 0, candidate, i, intermediate = 0;
 		unsigned long long space = 0, parent;
 		unsigned long before = 0, after = 0;
-		unsigned long height;
+		unsigned long height, publications = 0;
 		double y = 0;
 		int shown = 0, hidden = 0, held = 0, result = 1;
 		int expected = argc == 3 && !strcmp(argv[1], "--runtime");
@@ -237,10 +237,20 @@ main(int argc, char **argv)
 			printf("nativeMenuHeight=%lu unchanged=%d\n", height,
 			    height > 0 && height != ULONG_MAX &&
 			    height == number(status, @"nativeMenuHeight="));
+			if (expected) {
+				const char *report = call("verify", "");
+				NSString *text = report ? @(report) : nil;
+
+				publications = number(text, @"retiredTitlePublications=");
+				printf("retiredTitlePublications=%lu\n", publications);
+				if (number(text, @"nativeTitlesRetired=") != 1 ||
+				    number(text, @"nativeTitleWindows=") != 0)
+					publications = 0;
+			}
 			result = shown && hidden && held && after > before &&
 			    height > 0 && height != ULONG_MAX &&
 			    height == number(status, @"nativeMenuHeight=") &&
-			    injected() == expected ? 0 : 1;
+			    injected() == expected && (!expected || publications > 0) ? 0 : 1;
 		} @catch (NSException *exception) {
 			fprintf(stderr, "%s\n", exception.reason.UTF8String);
 		} @finally {

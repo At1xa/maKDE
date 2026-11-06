@@ -1212,7 +1212,7 @@ void panelLayout(std::vector<NSObject *> &shown){
     // Apple's order from the clock (status-order.c): retired native windows have no position.
     std::vector<Mak4StatusOrder> order(shown.size());
     for(size_t i=0;i<shown.size();++i)
-        order[i]={mak4_status_preferred_position((__bridge void *)entryData(shown[i])->item),itemIdentity(shown[i]),i,(__bridge void *)shown[i]};
+        order[i]={mak4_status_preferred_position((__bridge void *)entryData(shown[i])->item),mak4_status_entry_sequence(shown[i]),i,(__bridge void *)shown[i]};
     mak4_status_order(order.data(),order.size());
     for(size_t i=0;i<shown.size();++i)shown[i]=(__bridge NSObject *)order[i].value;
     bool ownGrid=!shown.empty();
@@ -1283,7 +1283,7 @@ void panelLayout(std::vector<NSObject *> &shown){
 
             }
             if(entryData(entry)->panelDrawn)entryData(entry)->dirty=NO;
-            NSMutableDictionary *surface=[@{@"window":@(itemIdentity(entry)),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
+            NSMutableDictionary *surface=[@{@"window":@(itemIdentity(entry)),@"sequence":@(mak4_status_entry_sequence(entry)),@"port":remoteSurface::ownPort(),@"raster":@YES,@"scale":@(scale),
                 @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(ownTray(entry)?22:size.width)} mutableCopy];
             [surface addEntriesFromDictionary:mak4_status_accessibility(entryData(entry)->button?:entryData(entry)->root,entryData(entry)->item.menu!=nil)];
             double position=mak4_status_preferred_position((__bridge void *)entryData(entry)->item);
@@ -1318,7 +1318,7 @@ void panelLayout(std::vector<NSObject *> &shown){
         CGFloat length=own?22:content?NSWidth(content.frame):size.width;
         if(context){
             NSMutableDictionary *surface=[@{@"window":@(entryData(entry)->host.windowNumber),@"context":@(context),@"port":remoteSurface::ownPort(),
-                @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(length),@"sequence":@(itemIdentity(entry))} mutableCopy];
+                @"x":@(x-panelRight),@"y":@(y-panelY),@"width":@(size.width),@"height":@(height),@"length":@(length),@"sequence":@(mak4_status_entry_sequence(entry))} mutableCopy];
             double position=mak4_status_preferred_position((__bridge void *)entryData(entry)->item);
             if(std::isfinite(position))surface[@"position"]=@(position);
             [surfaces addObject:surface];

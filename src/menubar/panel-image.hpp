@@ -2,7 +2,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <string>
 // Oxygen panel background for replacement menu bar surfaces, rendered from the
-// assets/oxygen-panel layout by the shared Dock frame renderer.
+// assets/panel layout by the shared Dock frame renderer.
 namespace menuPanel {
 // location: "top" (north artwork) or "bottom" (south artwork). borders: MAK4_PANEL_* border flags,
 // as PanelView::updateEnabledBorders() computes them. Returns a retained image (caller
