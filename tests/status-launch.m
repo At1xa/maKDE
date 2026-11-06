@@ -1,7 +1,5 @@
 #import <Foundation/Foundation.h>
-#include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +45,7 @@ until(int (^ready)(void))
 	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 5;
 
 	while (!ready() && CFAbsoluteTimeGetCurrent() < deadline)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, false);
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .001, true);
 	CHECK(ready());
 }
 
@@ -74,7 +72,7 @@ releaseOnDrain(NSString *root)
 }
 
 int
-main(int argc, char **argv)
+main(void)
 {
 	@autoreleasepool {
 		char directory[] = "/private/tmp/mak4-status-launch.XXXXXX";
@@ -84,29 +82,7 @@ main(int argc, char **argv)
 		__block int success = -1;
 		void (^finished)(int) = ^(int value) { calls++; success = value; };
 
-		if ((argc == 5 && !strcmp(argv[2], "on")) ||
-		    (argc == 3 && !strcmp(argv[2], "icons"))) {
-			int icons = argc == 3;
-			int fd;
-			char byte;
-			struct pollfd waiting;
-
-			root = @(argv[1]);
-			fd = open([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, O_RDWR);
-			CHECK(fd >= 0 || errno == ENOENT);
-			writefile([root stringByAppendingPathComponent:
-			    icons ? @"icons.started" : @"status.started"], @"started");
-			if (fd >= 0) {
-				waiting = (struct pollfd){fd, POLLIN, 0};
-				CHECK(poll(&waiting, 1, 5000) == 1);
-				CHECK(read(fd, &byte, 1) == 1 && byte == 'x');
-				CHECK(close(fd) == 0);
-			}
-			writefile([root stringByAppendingPathComponent:
-			    icons ? @"icons.done" : @"status.done"], @"done");
-			return exists(root, @"fail") ? 7 : 0;
-		}
-		CHECK(argc == 1 && mkdtemp(directory));
+		CHECK(mkdtemp(directory));
 		root = @(directory);
 		state = [root stringByAppendingPathComponent:@"state"];
 		record = [state stringByAppendingPathComponent:@"status.pids"];
@@ -114,7 +90,7 @@ main(int argc, char **argv)
 			CHECK([NSFileManager.defaultManager createDirectoryAtPath:
 			    [root stringByAppendingPathComponent:name]
 			    withIntermediateDirectories:YES attributes:nil error:nil]);
-		executable = [NSURL fileURLWithPath:@(argv[0])].path;
+		executable = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"build/status-launch-child"];
 		CHECK([NSFileManager.defaultManager createSymbolicLinkAtPath:
 		    [root stringByAppendingPathComponent:@"build/menubar-status"]
 		    withDestinationPath:executable error:nil]);

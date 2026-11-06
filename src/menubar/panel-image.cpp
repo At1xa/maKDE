@@ -115,11 +115,6 @@ void clear() noexcept {
   assets.clear();
 }
 
-void cacheUsage(size_t out[5]) noexcept {
-  std::lock_guard<std::mutex> guard(lock);
-  out[0] = images.bytes; out[1] = images.count; out[2] = images.hits;
-  out[3] = images.misses; out[4] = images.evictions;
-}
 }
 
 extern "C" void

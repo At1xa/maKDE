@@ -231,7 +231,6 @@ inline void animatePanelOpacity(CALayer *translucent,CALayer *opaque,double targ
 struct Background {
     NSMutableArray<NSPanel *> *windows=[NSMutableArray new];
     NSMutableArray<NSValue *> *regions=[NSMutableArray new]; // per window, the coverage region
-    unsigned long renders=0;
     std::vector<menuSpaces::Target> spaceTargets;
     bool embedded=false;
     std::vector<NSRect> baseFrames;
@@ -392,7 +391,7 @@ struct Background {
             }
             if(!NSEqualRects(frameLayer.frame,panelRect))frameLayer.frame=panelRect;
             if(rendered){
-                if((__bridge id)rendered!=frameLayer.contents){frameLayer.contents=(__bridge id)rendered;++renders;}
+                if((__bridge id)rendered!=frameLayer.contents)frameLayer.contents=(__bridge id)rendered;
                 frameLayer.contentsScale=scale;frameLayer.backgroundColor=nil;
                 CGImageRelease(rendered);
             }else {frameLayer.contents=nil;frameLayer.backgroundColor=fallback.CGColor;}
@@ -403,7 +402,7 @@ struct Background {
             CGImageRef opaque=opaqueImage(config,s,scale,opaqueError);
             mak4_panel_raster_use(&transition,opaque,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             if(opaque){
-                if((__bridge id)opaque!=opaqueLayer.contents){opaqueLayer.contents=(__bridge id)opaque;++renders;}
+                if((__bridge id)opaque!=opaqueLayer.contents)opaqueLayer.contents=(__bridge id)opaque;
                 CGImageRelease(opaque);
             }else opaqueLayer.contents=nil;
             [CATransaction commit];

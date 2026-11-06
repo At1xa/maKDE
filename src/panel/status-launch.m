@@ -45,7 +45,7 @@ mak4_status_launches_stop(struct mak4_status_launches *launches)
 	launches->stopped = 1;
 	for (NSTask *task in [(__bridge NSSet *)launches->tasks allObjects])
 		while (task.running)
-			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, false);
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .001, true);
 	release(launches);
 }
 

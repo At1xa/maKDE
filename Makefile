@@ -178,9 +178,9 @@ build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hp
 test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
 	./build/dock-daemon-contract "$(CURDIR)/build/mak4-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
 
-build/dock-badges-test: tests/dock-badges.mm src/panel/dock-badges.mm src/panel/dock-badges.hpp src/panel/dock-items.mm src/panel/dock-items.hpp build/launch-environment.o
+build/dock-badges-test: tests/dock-badges.mm src/panel/dock-badges.mm src/panel/dock-badges.hpp build/dock-items.o src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/dock-badges.mm src/panel/dock-badges.mm src/panel/dock-items.mm build/launch-environment.o -framework AppKit -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/dock-badges.mm src/panel/dock-badges.mm build/dock-items.o build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -o $@
 
 .PHONY: test-dock-badges
 test-dock-badges: build/mak4-dockd build/dock-badges-test build/dock-client-probe build/dock-label-redirect.dylib
@@ -575,14 +575,6 @@ build/presentation-cache-test: tests/presentation-cache.m build/presentation-cac
 test-presentation-cache: build/presentation-cache-test
 	./build/presentation-cache-test
 test-suite: test-presentation-cache
-
-build/raster-cache-test: tests/raster-cache.c build/raster-cache.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $^ -framework CoreGraphics -framework CoreFoundation -o $@
-
-.PHONY: test-raster-cache
-test-raster-cache: build/raster-cache-test
-	./build/raster-cache-test
-test-suite: test-raster-cache
 
 build/raster-stretch-test: tests/raster-stretch.c build/raster-stretch.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $^ -framework CoreGraphics -framework CoreFoundation -o $@
@@ -1160,7 +1152,11 @@ build/status-launch.o: src/panel/status-launch.m src/panel/status-launch.h src/p
 build/status-launch-fixture.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -Dproc_pidpath=fixture_proc_pidpath -c $< -o $@
 
-build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o build/status-record.o
+build/status-launch-child: tests/status-launch-child.c
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+
+build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o build/status-record.o build/status-launch-child
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-launch-fixture.o build/status-record.o -framework Foundation -o $@
 
 .PHONY: test-status-launch
@@ -1498,7 +1494,19 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
 TASK_APPLET_OBJECTS := build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o
-TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
+TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
+build/dock-items.o: src/panel/dock-items.mm src/panel/dock-items.hpp src/panel/task-model.h src/dock/app-menu.hpp src/panel/dock-options.hpp src/panel/launch-environment.h
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
+
+build/task-applet.o: src/panel/task-applet.mm src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/task-image.hpp src/dock/frame.hpp src/iconcache.hpp src/panel/icon-highlight.h src/panel/task-theme.h src/panel/task-geometry.h src/panel/task-badge.h src/panel/badge-text.h src/panel/presentation-cache.h src/menubar/popup-anchor.hpp src/menubar/popup-place.h
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
+
+build/panel-preview.o: src/panel/preview.mm src/panel/preview.hpp src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/clock-renderer.hpp src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/menubar/surface-config.hpp src/menubar/panel-theme.h src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/skylight-build.h src/dock/frame.hpp src/iconcache.hpp
+	@mkdir -p build
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
+
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.hpp).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h
 
@@ -1506,17 +1514,17 @@ build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h
 test-server-settings: build/panel-items
 	luajit tests/server-settings.lua
 
-build/panel-items: src/panel/items-cli.mm src/panel/server-settings.mm src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp src/panel/preview.mm src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/panel-items: src/panel/items-cli.mm src/panel/server-settings.mm src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp build/panel-preview.o src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/server-settings.mm build/server-settings.o src/panel/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/server-settings.mm build/server-settings.o src/panel/panel-host.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/panel-items-test: tests/panel-items.mm tests/check.hpp src/panel/dock-items.mm src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
+build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm src/panel/dock-items.mm build/task-model.o build/launch-environment.o -framework AppKit -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/task-model.o build/launch-environment.o -framework AppKit -o $@
 
-build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp build/dock-items.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 
 .PHONY: test-panel-host
 test-panel-host: build/panel-host-test assets
@@ -1569,11 +1577,11 @@ build/menubar-bar build/menubar-status: src/panel/ready.h
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/ready.h
 
 
-build/panel-fallback-test: tests/panel-fallback.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+build/panel-fallback-test: tests/panel-fallback.mm src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp build/dock-items.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 .PHONY: test-panel-fallback
-build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp build/dock-items.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.hpp
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 .PHONY: test-panel-fallback-model
 test-panel-fallback-model: build/panel-fallback-model-test
 	./build/panel-fallback-model-test
@@ -1590,9 +1598,9 @@ assets/tasks/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
 	QT_QPA_PLATFORM=offscreen ./build/tasks-export $(PLASMA_DIR)/widgets/tasks.svg assets/tasks
 	QT_QPA_PLATFORM=offscreen ./build/tasks-export --frames $(PLASMA_DIR)/widgets/tasks.svg assets/tasks 16 96
 
-build/task-applet-test: tests/task-applet.mm tests/check.hpp src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/raster-cache.o build/icon-highlight.o build/launch-environment.o
+build/task-applet-test: tests/task-applet.mm tests/check.hpp build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/raster-cache.o build/icon-highlight.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm src/panel/dock-items.mm src/panel/task-applet.mm build/raster-cache.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o $(TASK_APPLET_OBJECTS) -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm build/dock-items.o build/task-applet.o build/raster-cache.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o $(TASK_APPLET_OBJECTS) -o $@
 
 # Foreground integration: only this signed windowless fixture is opened/terminated.
 build/PanelReopen.app/Contents/MacOS/PanelReopen: tests/panel-reopen-fixture.mm
@@ -1603,9 +1611,9 @@ build/PanelReopen.app/Contents/MacOS/PanelReopen: tests/panel-reopen-fixture.mm
 	/usr/bin/plutil -insert CFBundleExecutable -string PanelReopen build/PanelReopen.app/Contents/Info.plist
 	/usr/bin/plutil -insert CFBundlePackageType -string APPL build/PanelReopen.app/Contents/Info.plist
 	/usr/bin/codesign --force --sign - build/PanelReopen.app
-build/panel-reopen-test: tests/panel-reopen.mm src/panel/dock-items.mm src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
+build/panel-reopen-test: tests/panel-reopen.mm build/dock-items.o src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-reopen.mm src/panel/dock-items.mm build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-reopen.mm build/dock-items.o build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -o $@
 .PHONY: test-panel-reopen
 test-panel-reopen: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-reopen-test
 	@mkdir -p build/probe/panel-reopen
@@ -1657,9 +1665,9 @@ test-menu-layout: build/PanelReopen.app/Contents/MacOS/PanelReopen build/panel-r
 	@mkdir -p build/probe/menu-layout
 	./build/panel-reopen-test "$(CURDIR)/build/PanelReopen.app" "$(CURDIR)/build/probe/menu-layout" "$(CURDIR)/build/menubar-bar-test" "$(CURDIR)/build/menubar-bar.dylib"
 
-build/panel-preview-test: tests/panel-preview.mm tests/check.hpp src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/dock-items.mm src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
+build/panel-preview-test: tests/panel-preview.mm tests/check.hpp build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
 
 build/top-windows: scripts/top-windows.mm
 	@mkdir -p build

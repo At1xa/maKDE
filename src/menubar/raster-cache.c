@@ -50,10 +50,8 @@ mak4_raster_get(struct mak4_raster_cache *cache,
 		memmove(&cache->entries[i], &cache->entries[i + 1],
 		    (cache->count - i - 1) * sizeof(entry));
 		cache->entries[cache->count - 1] = entry;
-		++cache->hits;
 		return CGImageRetain(entry.image);
 	}
-	++cache->misses;
 	return NULL;
 }
 
@@ -87,7 +85,6 @@ mak4_raster_put(struct mak4_raster_cache *cache,
 			if (cache->entries[i].retention != RasterEndpoint)
 				break;
 		remove_entry(cache, i == cache->count ? 0 : i);
-		++cache->evictions;
 	}
 	entry = &cache->entries[cache->count++];
 	entry->key = *key;
@@ -135,7 +132,6 @@ mak4_raster_transition_settle(struct mak4_raster_cache *cache,
 	while (i < cache->count)
 		if (cache->entries[i].retention == RasterTransient) {
 			remove_entry(cache, i);
-			++cache->evictions;
 		} else {
 			i++;
 		}

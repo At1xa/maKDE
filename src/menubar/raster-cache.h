@@ -22,7 +22,7 @@ struct mak4_raster_transition { int active; };
 
 struct mak4_raster_cache {
 	struct mak4_raster_entry entries[MAK4_RASTER_ENTRIES];
-	size_t count, bytes, hits, misses, evictions;
+	size_t count, bytes;
 };
 
 #ifdef __cplusplus
