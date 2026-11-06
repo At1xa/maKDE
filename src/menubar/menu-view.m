@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #include "menu-accessibility.h"
+#include "../objc.h"
 #include "menu-model.h"
 #include "menu-view.h"
 

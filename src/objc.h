@@ -30,4 +30,30 @@
         sel_registerName(s), (a1), (a2), (a3), (a4))
 #define CLS(name) ((id)objc_getClass(name))
 
+/*
+ * An object field or parameter shared with Objective-C callers: typed and
+ * unowned for them, a plain id the C module retains and releases by hand.
+ */
+#if defined(__OBJC__) && __has_feature(objc_arc)
+#define OBJ(T) T *__unsafe_unretained
+#elif defined(__OBJC__)
+#define OBJ(T) T *
+#else
+#define OBJ(T) id
+#endif
+#if defined(__OBJC__) && __has_feature(objc_arc)
+#define PTR(o) ((__bridge void *)(o))
+#else
+#define PTR(o) ((void *)(o))
+#endif
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Runs work(context); nonzero when it threw (objc-try.cpp). */
+int mak4_try(void (*work)(void *), void *context);
+#ifdef __cplusplus
+}
+#endif
+
 #endif

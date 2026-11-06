@@ -17,6 +17,8 @@
 #include "panel-background.hpp"
 #include "../panel/tray-grid.h"
 #include "remote-surface.hpp"
+#include "status-pixels.h"
+#include "status-canvas.h"
 #include "status-view.h"
 #include "status-entry.h"
 #include "status-views.h"

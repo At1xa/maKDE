@@ -65,13 +65,14 @@ move(CGPoint point)
 static NSRunningApplication *
 fullscreenApp(CGPoint *toolbar, pid_t owner)
 {
-	CFTypeRef windows, value, button, position, size;
+	CFTypeRef windows, focused, value, button, position, size;
 	AXUIElementRef app;
 	CGPoint point;
 	CGSize extent;
 	BOOL fullscreen, located;
 	NSMutableArray *candidates;
 	NSRunningApplication *front;
+	NSMutableArray *ordered;
 
 	front = NSWorkspace.sharedWorkspace.frontmostApplication;
 	candidates = [NSWorkspace.sharedWorkspace.runningApplications mutableCopy];
@@ -85,8 +86,16 @@ fullscreenApp(CGPoint *toolbar, pid_t owner)
 		app = AXUIElementCreateApplication(candidate.processIdentifier);
 		windows = NULL;
 		AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
+		focused = NULL;
+		AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &focused);
 		CFRelease(app);
-		for (id entry in (__bridge NSArray *)windows) {
+		ordered = [(__bridge NSArray *)windows mutableCopy] ?: [NSMutableArray new];
+		if (focused) {
+			[ordered removeObject:(__bridge id)focused];
+			[ordered insertObject:(__bridge id)focused atIndex:0];
+			CFRelease(focused);
+		}
+		for (id entry in ordered) {
 			AXUIElementRef window = (__bridge AXUIElementRef)entry;
 
 			value = button = position = size = NULL;
@@ -194,21 +203,23 @@ main(int argc, char **argv)
 		}
 		height = number(status, @"nativeMenuHeight=");
 		original = NSWorkspace.sharedWorkspace.frontmostApplication;
+		existing = fullscreenApp(&toolbarPoint, 0);
 		[NSApplication sharedApplication];
-		[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+		[NSApp setActivationPolicy:existing ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular];
 		[NSApp finishLaunching];
+		if (!existing) {
 		menu = [[NSMenu alloc] initWithTitle:@"Main"];
 		application = [menu addItemWithTitle:@"Application" action:nil keyEquivalent:@""];
 		application.submenu = [[NSMenu alloc] initWithTitle:@"Application"];
 		[application.submenu addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
 		NSApp.mainMenu = menu;
+		}
 		event = CGEventCreate(NULL);
 		pointer = CGEventGetLocation(event);
 		CFRelease(event);
 		display = CGDisplayBounds(CGMainDisplayID());
 		away = CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display));
 		edge = CGPointMake(CGRectGetMidX(display), CGRectGetMinY(display));
-		existing = fullscreenApp(&toolbarPoint, 0);
 		if (!existing) {
 		fixture = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 600, 400)
 		    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -257,13 +268,16 @@ main(int argc, char **argv)
 			}
 			deadline = [NSDate dateWithTimeIntervalSinceNow:8];
 			while (deadline.timeIntervalSinceNow > 0 && (!entered || !space)) {
-				pump(.1);
-				if (!entered)
+				if (!entered) {
+					pump(.01);
 					continue;
+				}
 				status = request(1);
 				for (NSString *line in [status componentsSeparatedByString:@"\n"])
 					if ([line containsString:@"onSpace=1 fullscreen=1"])
 						sscanf(line.UTF8String, " display=%*u space=%llu", &space);
+				if (!space)
+					pump(.01);
 			}
 			if (!space)
 				@throw [NSException exceptionWithName:@"test" reason:@"No panel on the new fullscreen Space" userInfo:nil];
@@ -272,7 +286,8 @@ main(int argc, char **argv)
 				for (NSString *line in [request(3) componentsSeparatedByString:@"\n"])
 					if (sscanf(line.UTF8String, "%u %llu", &candidate, &parent) == 2 && parent == space && !window)
 						window = candidate;
-				pump(.01);
+				if (!window)
+					pump(.01);
 			}
 			printf("owner=%d window=%u reused=%d\n",
 			    existing ? existing.processIdentifier : getpid(), window, existing != nil);
@@ -304,7 +319,8 @@ main(int argc, char **argv)
 				}
 				move(toolbarPoint);
 				held = 1;
-				for (i = 0; i < 100; ++i) {
+				deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+				while (deadline.timeIntervalSinceNow > 0) {
 					pump(.01);
 					if (!sample(window, &y) || y != 0)
 						held = 0;

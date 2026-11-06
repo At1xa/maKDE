@@ -17,13 +17,14 @@ checks shipped product contracts without a live session.
 .Cm make test
 stops at the first failure.
 .Pp
-Production artifacts build before the test schedule starts.
-Independent
-contracts share at most five jobs, including lifetime fixtures.
-Cases using
-the same runtime control service stay serial.
-After a failure, make waits for
-fixtures already running and returns nonzero.
+Production artifacts and lifetime fixtures build first.
+The lifetime and panel
+preview group runs under a ten-second execution budget, then the remaining
+contracts share five jobs.
+Cases using the same runtime control service stay
+serial.
+After a failure, make waits for fixtures already running and returns
+nonzero.
 .Pp
 A test is one program in
 .Pa tests/ .
@@ -35,6 +36,80 @@ A build installs mak4 when
 exists.
 .Cm AUTO_INSTALL=0
 prevents that installation.
+.Ss Test execution budgets
+.Cm make test-performance AUTO_INSTALL=0
+builds the own-process fixtures, then
+checks these exact target combinations:
+.TS
+tab(|) expand allbox;
+lb lb
+ l l.
+T{
+Targets
+T}|T{
+Maximum wall time
+T}
+T{
+\f(CRtest-runtime-unload\fR
+T}|T{
+5 seconds
+T}
+T{
+\f(CRtest-lifetimes test-panel-preview\fR
+T}|T{
+10 seconds
+T}
+T{
+\f(CRtest-status-order-runtime test-window-events\fR
+T}|T{
+2 seconds
+T}
+T{
+\f(CRtest-status-launch\fR
+T}|T{
+0.10 seconds
+T}
+.TE
+.Pp
+.Cm make test-performance-live AUTO_INSTALL=0
+builds the live fixtures, then
+checks these targets with the installed panel running:
+.TS
+tab(|) expand allbox;
+lb lb
+ l l.
+T{
+Targets
+T}|T{
+Maximum wall time
+T}
+T{
+\f(CRtest-panel-reveal\fR (also \f(CRtest-panel-fullscreen\fR)
+T}|T{
+2 seconds
+T}
+T{
+\f(CRtest-live\fR
+T}|T{
+20 seconds
+T}
+.TE
+.Pp
+Budgets measure monotonic wall time.
+Compilation happens before the clock
+starts; test setup, execution and cleanup remain inside the clock.
+A slow or
+failed test returns nonzero.
+The runner waits for cleanup after an overrun.
+No duration is averaged and no failure is retried into a pass.
+.Pp
+The own-process budgets also apply during
+.Cm make test .
+Live budgets remain
+in explicit live targets.
+.Cm make test-time-budget
+checks the budget runner's
+successful completion, overrun rejection and preservation of child failures.
 .Ss Failures
 A failed check prints the checked property.
 The test then exits with a nonzero status.
@@ -63,7 +138,9 @@ Manual checks run separately with
 .Cm make test-manuals .
 .It Cm make test-panel-row , Cm make test-panel-preview
 Shared clock and row rendering and panel preview checks.
-Related module targets include these checks; a full run executes each once.
+A full run executes each fixture once.
+Arithmetic module targets run their
+own checks without repeating the panel content fixtures.
 .It Cm make test-lifetimes
 Runs runtime unload, server unload, folder watch, preview, status launch and
 panel process fixtures concurrently.
@@ -76,13 +153,19 @@ bound.
 .It Cm build/native-titles-test
 Preserves menu policy and actions across two retirement cycles and two menu
 changes per cycle.
-.It Cm make test-native-events-live
-Opens real menus to check native key and mouse tracking.
-The default suite checks event dispatch, forwarding and hook restoration
-in-process without opening menus.
+.It Cm make test-native-events
+Checks native key and mouse dispatch, forwarding and hook restoration
+in-process.
+The test opens no synthetic tracking menu.
 .It Cm make test-status-drawing
-Windowless tray pixels, forwarded clicks, popup anchors and restoration.
-Opens popups at simulated panel positions; run as a live check.
+Windowless tray pixels, forwarded clicks and restoration.
+No synthetic
+popup or popover is displayed.
+Popup placement and body-centering use
+.Cm test-popup-anchor
+and
+.Cm test-popup-content
+without ordering windows.
 .It Cm make test-manuals
 Checks the manuals in
 .Pa man/
@@ -99,9 +182,34 @@ Explicit restore, new retirement settings and another server PID cannot
 replay stale settings.
 The fixture never contacts WindowServer.
 .It Cm make test-live
-Foreground windows, real menus and signed test owners.
-Includes the windowless tray fixture that opens popups at simulated panel slots.
-Run the target alone, with the native bar visible.
+Runs the windowless tray and menu-owner contracts beside a signed injection
+child.
+The menu owner publishes into an isolated host endpoint without
+creating preview panels.
+No test menu or popover appears on the desktop.
+The installed panel stays running.
+.It Cm make test-panel-integrated
+Reads the installed host and WindowServer.
+Every declared panel output must
+have its reported frame, current visibility and task, menu and tray allocation.
+No test host, app or window is launched.
+.It Cm make test-panel-fallback
+Runs the same installed-host checks and requires the current app to use the
+AX fallback, with no integrated menu layer.
+The test does not unload an
+owner's runtime to manufacture that state.
+.It Cm make test-panel-host
+Combines installed composition checks with the existing Mission Control
+fade test.
+The test never launches a second panel.
+Mission Control is live
+state and returns to its initial state.
+.It Cm make test-menu-layout
+Uses the windowless global-menu owner contract: exact published titles,
+enabled state, source identity, host action delivery, three-build replacement
+and withdrawal.
+Menu model, view, session and popup tests cover arithmetic
+and lifecycle without standalone menu preview windows.
 .It Cm make test-panel-source-reveal
 Checks zero retired title-source IDs, native policy and restoration in-process,
 then runs fullscreen reveal with the installed runtime.
@@ -126,61 +234,30 @@ See
 .Xr mak4-terms 7 .
 .El
 .Ss Panel scope
-The panel is one visible composition window per display and Space.
-Tasks, application menus, tray applets, Control Centre and the clock share that
-window.
-Menus and popovers may open their own temporary windows after a press.
-An independently drawn status source over the panel does not satisfy this contract.
-.Bl -tag -width Ds
-.It Blur
-The filter-chain test checks filter selection.
-The background test checks
-masking and opacity.
-The Kawase probes compare rendering with the reference.
-These checks do not establish the installed panel's final blur appearance.
-.It Content and clicks
-Task model and applet tests check application loading, activation and context
-actions.
-Menu model, view and session tests check global-menu titles and actions.
-Tray applet tests check the system icons and Control Centre expander.
-Clock tests check formatting and rendering; the clock has no press action.
-The windowless tray fixture checks forwarded input and popup anchoring.
+Visible integration checks use the installed panel.
+Unit checks own their
+windowless models and never replace the host.
+Native event tests needing an
+owned WindowServer window place the window outside every display.
 .Pp
-Fixture results do not prove that every live system control loads or accepts
-every supported left and right click in the installed panel.
-.It Mission Control
-The panel fade live test checks disappearance and restoration through the
-native fade transaction.
-The host test checks composition geometry during
-overview.
-Client visibility alone does not establish the on-screen fade.
-.It Unified window
-The host test checks the shared body coordinates and absence of a separate
-artwork window.
-Status lifecycle tests require zero native status backings.
-These checks need the live retirement census to establish the installed state.
-.It Layout and scaling
-Row, geometry and preview checks prevent overlapping targets, clipped controls
-and incorrect placement on displays with different sizes and scale factors.
-.It Lifetime and restoration
-Process, transport, owner and teardown checks prevent stale icons, lost input,
-duplicate subscriptions and callbacks into unloaded code.
-Restoration checks
-preserve native behavior when the panel stops.
-.It Caches and idle work
-Cache and scheduling tests check reuse, bounded storage and unchanged-input
-suppression.
-These tests protect the panel from redundant rendering and polling.
-.It Accessibility
-Tray actions exercise the same owner controls through the panel's accessibility
-bridge.
-Disabled and removed controls must reject presses.
-Metadata and action
-tests use deferred windows without ordering the windows on screen.
-.It Other modules
-CLI, installation, window-button and Finder tests cover those shipped modules.
-Those tests are not panel acceptance checks.
-.El
+The installed composition check verifies output identity, WindowServer frames,
+current visibility and task, menu and tray allocation.
+The live retirement
+census is still required to establish native producer retirement.
+.Pp
+Menu and tray fixtures do not display synthetic popup menus or popovers.
+Popup model, content and anchoring checks remain deterministic; a live action
+check must start from a real installed-panel slot.
+Such unit results do not
+prove every system control accepts every left and right click.
+.Pp
+.Cm make test-panel-reopen
+presses the fixture task through the installed
+panel accessibility tree.
+The dedicated app creates a normal window only
+because reopening that app is the contract under test.
+No model or host is
+constructed beside the installed panel.
 .Ss Live suites
 .Cm make test-panel-retirement
 inspects the current retirement boundary

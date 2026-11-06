@@ -169,7 +169,7 @@ main(int argc, char **argv)
 			/* Enabled again within the grace second, the image stays. */
 			CHECK(request(path, argv[3], ""));
 			CHECK(request(path, "set", argument));
-			drain(1.5);
+			drain(1.01);
 			CHECK(mapped(path) && request(path, "verify", argument));
 			CHECK(request(path, argv[3], ""));
 		} else {
@@ -180,7 +180,7 @@ main(int argc, char **argv)
 			draw(close);
 			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
 			CHECK(!strncmp(call("set", argument), "PASS", 4));
-			drain(1.5);
+			drain(1.01);
 			CHECK(mapped(path) && !strncmp(call("verify", ""), "PASS", 4));
 			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
 		}

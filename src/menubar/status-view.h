@@ -1,16 +1,13 @@
-#import <AppKit/AppKit.h>
-#include "status-pixels.h"
-#include "status-canvas.h"
-
+/* Requires CoreGraphics, IOSurface, objc/runtime.h, status-pixels.h and
+ * status-canvas.h. */
 #ifdef __cplusplus
 extern "C" {
 #endif
-int mak4_status_content_place(NSView *view, NSSize natural, NSSize cell,
-    int fills);
-NSPoint mak4_status_content_origin(NSView *root, NSView *view, NSSize cell,
+int mak4_status_content_place(id view, CGSize natural, CGSize cell, int fills);
+CGPoint mak4_status_content_origin(id root, id view, CGSize cell,
     CGFloat scale);
 IOSurfaceRef mak4_status_render_cached(struct Mak4StatusCanvas *canvas,
-    NSView *root, NSView *view, CGFloat width, CGFloat height, CGFloat scale,
+    id root, id view, CGFloat width, CGFloat height, CGFloat scale,
     int highlight, IOSurfaceRef current) CF_RETURNS_RETAINED;
 #ifdef __cplusplus
 }

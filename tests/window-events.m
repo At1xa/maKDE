@@ -34,11 +34,16 @@ main(void)
 		uint32_t identifier;
 		__block unsigned moves = 0;
 		unsigned before;
+		CGFloat outside = 0;
 
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
 		[NSApp finishLaunching];
-		window = [[NSPanel alloc] initWithContentRect:NSMakeRect(100, 100, 1, 1)
+		for (NSScreen *screen in NSScreen.screens)
+			if (NSMaxX(screen.frame) > outside)
+				outside = NSMaxX(screen.frame);
+		outside += 100;
+		window = [[NSPanel alloc] initWithContentRect:NSMakeRect(outside, 0, 1, 1)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
 		window.releasedWhenClosed = NO;
 		window.ignoresMouseEvents = YES;
@@ -51,13 +56,13 @@ main(void)
 			});
 			CHECK(events);
 			CHECK(mak4_window_events_watch(events, &identifier, 1) == 1);
-			[window setFrameOrigin:NSMakePoint(110, 100)];
+			[window setFrameOrigin:NSMakePoint(outside + 10, 0)];
 			pump();
 			CHECK(moves > 0);
 			CHECK(mak4_window_events_watch(events, NULL, 0) == 1);
 			pump();
 			before = moves;
-			[window setFrameOrigin:NSMakePoint(120, 100)];
+			[window setFrameOrigin:NSMakePoint(outside + 20, 0)];
 			pump();
 			CHECK(moves == before);
 			mak4_window_events_stop(events);
@@ -67,7 +72,7 @@ main(void)
 			});
 			CHECK(events);
 			CHECK(mak4_window_events_watch(events, &identifier, 1) == 1);
-			[window setFrameOrigin:NSMakePoint(130, 100)];
+			[window setFrameOrigin:NSMakePoint(outside + 30, 0)];
 			pump();
 			CHECK(moves > before);
 			puts("PASS: own-window movement, withdrawal and restart without native menu windows");

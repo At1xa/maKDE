@@ -1,4 +1,4 @@
-/* Requires AppKit and CoreGraphics. */
+/* Requires CoreGraphics and objc/runtime.h. */
 #ifndef MAK4_MASK_IMAGE_H
 #define MAK4_MASK_IMAGE_H
 
@@ -6,8 +6,8 @@
 extern "C" {
 #endif
 
-NSImage *mak4_panel_mask_image(CGImageRef image, CGSize size, CGFloat scale);
-int mak4_panel_mask_scale_matches(NSWindow *window, CGFloat scale);
+id mak4_panel_mask_image(CGImageRef image, CGSize size, CGFloat scale);
+int mak4_panel_mask_scale_matches(id window, CGFloat scale);
 
 #ifdef __cplusplus
 }

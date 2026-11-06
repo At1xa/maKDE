@@ -1,11 +1,11 @@
 #ifndef MAK4_POPUP_HOLD_H
 #define MAK4_POPUP_HOLD_H
 
-/* Requires AppKit.
+/* Requires objc/runtime.h.
  * All calls and intercepted methods run on the main thread. */
 struct Mak4PopupHold {
 	unsigned long switches, shown, early;
-	NSUInteger count;
+	unsigned long count;
 	int holding;
 };
 

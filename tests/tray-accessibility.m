@@ -56,6 +56,7 @@
 
 @interface StatusWindow : NSWindow
 @property(nonatomic) BOOL active;
+@property(nonatomic) BOOL presented;
 @end
 
 static void
@@ -107,7 +108,7 @@ multiple_controls(void)
 	window.releasedWhenClosed = NO;
 	window.active = YES;
 	window.contentView = slot;
-	[window orderFront:nil];
+	window.presented = YES;
 	mak4_tray_accessibility_metadata(slot, metadata);
 	children = slot.accessibilityChildren;
 	CHECK(children.count == 2);
@@ -176,6 +177,10 @@ multiple_controls(void)
 }
 
 @implementation StatusWindow
+- (BOOL)isVisible
+{
+	return self.presented;
+}
 - (BOOL)isOnActiveSpace
 {
 	return self.active;
@@ -231,7 +236,7 @@ main(void)
 		    defer:YES];
 		window.contentView = slot;
 		window.active = YES;
-		[window orderFront:nil];
+		window.presented = YES;
 		CHECK(slot.isAccessibilityElement);
 		CHECK([slot.accessibilityRole isEqual:NSAccessibilityButtonRole]);
 		CHECK(![slot accessibilityPerformPress] && sent == 1);
@@ -252,7 +257,7 @@ main(void)
 		CHECK(!slot.isAccessibilityElement && ![slot accessibilityPerformPress]);
 		slot.trayPress = ^BOOL { ++sent; return YES; };
 		CHECK([slot accessibilityPerformPress] && sent == 4);
-		[window orderOut:nil];
+		window.presented = NO;
 		CHECK(!slot.isAccessibilityElement && ![slot accessibilityPerformPress]);
 		window.contentView = nil;
 		multiple_controls();

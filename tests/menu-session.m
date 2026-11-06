@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #include "../src/menubar/menu-accessibility.h"
+#include "../src/objc.h"
 #include "../src/menubar/menu-model.h"
 #include "../src/menubar/menu-view.h"
 #include "../src/menubar/menu-session.h"
@@ -26,6 +27,14 @@ static unsigned tracks, cancels, publications;
 static int mode;
 static NSWindow *panel;
 static const struct Mak4MenuSessionCalls calls;
+
+@interface SessionPanel : NSWindow
+@property(nonatomic) BOOL presented;
+@end
+@implementation SessionPanel
+- (BOOL)isVisible { return self.presented; }
+- (void)close { self.presented = NO; [super close]; }
+@end
 
 static void changed(void) {}
 static void observer(int delta) { (void)delta; }
@@ -297,11 +306,11 @@ run(void)
 	}
 	CHECK(caught && tracks == before && !mak4_menu_session.view);
 	mode = 4;
-	panel = [[NSWindow alloc] initWithContentRect:view.frame
+	panel = [[SessionPanel alloc] initWithContentRect:view.frame
 	    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered
-	    defer:NO];
+	    defer:YES];
 	panel.releasedWhenClosed = NO;
-	[panel orderFront:nil];
+	[(SessionPanel *)panel setPresented:YES];
 	openitem(view, 0);
 	CHECK(!panel.visible && !mak4_menu_session.closing);
 	panel = nil;

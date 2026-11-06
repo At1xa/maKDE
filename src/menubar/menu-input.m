@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "menu-accessibility.h"
+#include "../objc.h"
 #include "menu-model.h"
 #include "menu-session.h"
 #include "menu-sources.h"

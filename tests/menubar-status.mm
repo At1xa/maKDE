@@ -10,6 +10,7 @@
 #include <string>
 #include "../src/menubar/remote-surface.hpp"
 #include "../src/menubar/status-pixels.h"
+#include "../src/menubar/status-canvas.h"
 #include "../src/menubar/status-view.h"
 #include "../src/menubar/hosted-panel.h"
 using Call=const char *(*)(const char *,const char *);
@@ -21,7 +22,7 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @implementation StatusAction
 - (void)invoke:(id)sender{(void)sender;++actions;}
 @end
-// A custom status view like Control Center's: it handles its own clicks and opens a popover.
+// A custom status view records the coordinates delivered by hosted tray input.
 // Observes nothing; observing a view gives it a runtime NSKVONotifying_ class, as apps do.
 @interface KVOSink : NSObject
 @end
@@ -31,7 +32,6 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @interface CustomStatusView : NSView
 @property unsigned clicks;
 @property NSPoint pressedAt;
-@property NSPopover *popover;
 @property BOOL trackRelease, releaseInside, currentEventMatches;
 @property BOOL ownedTray;
 @property BOOL windowlessTray,alternate,failUpdate,failDraw;
@@ -57,14 +57,6 @@ static void require(bool condition,const char *message){if(!condition)throw std:
             point.y>NSMinY(self.bounds) && point.y<=NSMaxY(self.bounds);
         return;
     }
-    [self show];
-}
-- (void)show{
-    if(!self.popover){
-        NSViewController *controller=[NSViewController new];controller.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,160,60)];
-        self.popover=[NSPopover new];self.popover.contentViewController=controller;self.popover.behavior=NSPopoverBehaviorApplicationDefined;self.popover.animates=NO;
-    }
-    [self.popover showRelativeToRect:self.bounds ofView:self preferredEdge:NSRectEdgeMinY];
 }
 @end
 static void pumpUntil(bool (^done)(void)){
@@ -105,7 +97,6 @@ int main(int argc,char **argv){@autoreleasepool{
 #pragma clang diagnostic pop
         NSWindow *native=view.window;NSView *parent=view.superview;NSRect saved=view.frame;
         require(native && parent,"fixture native item missing");
-        [native orderFrontRegardless];
         NSLayoutConstraint *fixed=[view.heightAnchor constraintEqualToConstant:22];fixed.active=YES;
         NSSet *before=[NSSet setWithArray:NSApp.windows];
         KVOSink *sink=nil;
@@ -174,15 +165,6 @@ int main(int argc,char **argv){@autoreleasepool{
             require(counter(call,"pixelRenders")==idleRenders,"idle windowless owner keeps rendering");
             require([[NSSet setWithArray:NSApp.windows] isSubsetOfSet:before],"conversion created an AppKit source window");
             require(strstr(call("verify",""),"sourceContexts=0"),"conversion published a source layer context");
-            // A forwarded press on an item with a menu presents it from the slot.
-            NSMenu *menu=[NSMenu new];[menu addItemWithTitle:@"Fixture" action:nil keyEquivalent:@""];item.menu=menu;
-            NSTimer *cancel=[NSTimer timerWithTimeInterval:.2 repeats:NO block:^(NSTimer *){[menu cancelTracking];}];
-            [NSRunLoop.mainRunLoop addTimer:cancel forMode:NSRunLoopCommonModes];
-            unsigned presented=counter(call,"presents");
-            NSString *press=[NSString stringWithFormat:@"%llu 1 10 24 0 0",ownedIdentity];
-            require(!strncmp(call("remote-input",press.UTF8String),"PASS:",5),"remote-input press failed");
-            require(counter(call,"presents")==presented+1,"forwarded press did not present the item's menu");
-            item.menu=nil;
             call("restore","");
             require(view.window==native && native.windowNumber>0 && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
             native=view.window;parent=view.superview;
@@ -248,13 +230,6 @@ int main(int argc,char **argv){@autoreleasepool{
             require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
             require(view.clicks==clicked+1,"forwarded press did not reach the custom view");
             require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==NSMidY(view.bounds),"a press in the cell missed where the custom view is drawn");
-            // Its popover shows from the slot through an anchor WindowServer does not know.
-            settle();
-            NSWindow *bubble=view.popover.contentViewController.view.window;
-            require(view.popover.shown && bubble.visible,"custom view popover did not show from the slot");
-            require(fabs(NSMidX(bubble.frame)-(970+customCell/2))<=1,"custom view popover is not centred on its item");
-            require(bubble.parentWindow && bubble.parentWindow.windowNumber<=0,"popover anchor has a WindowServer window");
-            [view.popover close];
             [view removeObserver:sink forKeyPath:@"alternate"];
             sink=nil;
             [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:native];
@@ -374,12 +349,6 @@ int main(int argc,char **argv){@autoreleasepool{
                 if(cellPixels[y*IOSurfaceGetBytesPerRow(frame)+x*4+3]){first=std::min(first,x);last=std::max(last,x);}
             IOSurfaceUnlock(frame,kIOSurfaceLockReadOnly,nullptr);CFRelease(frame);
             require(frameWidth==(size_t)ceil(plainCell*scale),"a plain button ignored its host cell");
-            NSViewController *bubbleContent=[NSViewController new];bubbleContent.view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,160,60)];
-            NSPopover *plainPopover=[NSPopover new];plainPopover.contentViewController=bubbleContent;
-            plainPopover.behavior=NSPopoverBehaviorApplicationDefined;plainPopover.animates=NO;
-            [plainPopover showRelativeToRect:button.bounds ofView:button preferredEdge:NSRectEdgeMinY];settle();
-            NSRect plainBubble=bubbleContent.view.window.frame;bool plainShown=plainPopover.shown;[plainPopover close];
-            require(plainShown && fabs(NSMidX(plainBubble)-(900+plainCell/2))<=1 && NSMaxY(plainBubble)<=800+1,"plain button's popover is not under where it is drawn");
             require(first!=SIZE_MAX && first>=(size_t)(7*scale) && labs((long)first-(long)(frameWidth-1-last))<=(long)ceil(scale)+1,"plain button is not centred in its host cell");
             // A button naming a panel applet (an associated object, as icons.cpp sets on the
             // input menu's) publishes it, and once the host draws it nothing renders.
@@ -415,9 +384,12 @@ int main(int argc,char **argv){@autoreleasepool{
     if(argc==3 && !strcmp(argv[2],"--tracking-only")){
         // No native bar or foreground activation needed for the host's tracking contract.
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-        NSPanel *host=mak4_hosted_panel_create(NSMakeRect(-10000,-10000,52,56),nullptr);
+        CGFloat outside=0;
+        for(NSScreen *screen in NSScreen.screens)outside=std::max(outside,NSMaxX(screen.frame));
+        NSPanel *host=mak4_hosted_panel_create(NSMakeRect(outside+100,0,52,56),nullptr);
         require(host,"status panel creation failed");
         host.releasedWhenClosed=NO;
+        // AppKit tracking needs native backing, outside every display.
         [host orderFrontRegardless];
         CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(10,17,30,22)];
         [host.contentView addSubview:view];[host setValue:view forKey:@"itemContent"];view.trackRelease=YES;

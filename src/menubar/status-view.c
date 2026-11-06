@@ -1,0 +1,120 @@
+#include <CoreGraphics/CoreGraphics.h>
+#include <IOSurface/IOSurface.h>
+#include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdint.h>
+
+#include "../objc.h"
+#include "status-pixels.h"
+#include "status-canvas.h"
+#include "status-view.h"
+#include "../panel/tray-placement.h"
+
+int
+mak4_status_content_place(id view, CGSize natural, CGSize cell, int fills)
+{
+	CGRect frame = {CGPointZero, fills ? cell : natural};
+
+	if (CGRectEqualToRect(MSG(CGRect, view, "frame"), frame))
+		return 0;
+	MSG1(void, view, "setFrame:", CGRect, frame);
+	return 1;
+}
+
+CGPoint
+mak4_status_content_origin(id root, id view, CGSize cell, CGFloat scale)
+{
+	CGRect bounds = MSG(CGRect, view, "bounds");
+	CGPoint origin, inset = CGPointZero;
+
+	origin = tray_content_rect(cell, bounds.size, scale).origin;
+	if (view != root)
+		inset = MSG2(CGRect, view, "convertRect:toView:", CGRect, bounds,
+		    id, root).origin;
+	return CGPointMake(origin.x - inset.x, origin.y - inset.y);
+}
+
+struct Draw {
+	struct Mak4StatusCanvas *canvas;
+	id root, view;
+	CGFloat width, height, scale;
+	int highlight;
+	IOSurfaceRef current, result;
+};
+
+static void
+draw(void *context)
+{
+	struct Draw *d = context;
+	CGRect bounds;
+	CGSize size;
+	CGContextRef cg;
+	CGRect placement;
+	id graphics;
+
+	if (d->root) {
+		MSG1(void, d->root, "setWantsLayer:", BOOL, 1);
+		if (MSG(BOOL, d->root, "wantsUpdateLayer"))
+			MSG(void, d->root, "updateLayer");
+	}
+	bounds = MSG(CGRect, d->view, "bounds");
+	size = bounds.size;
+	if (!isfinite(d->scale) || d->scale <= 0 || !isfinite(d->width) ||
+	    !isfinite(d->height) || d->width <= 0 || d->height <= 0 ||
+	    !isfinite(size.width) || !isfinite(size.height) ||
+	    ceil(d->width * d->scale) > UINT32_MAX / 4 ||
+	    ceil(d->height * d->scale) > UINT32_MAX)
+		return;
+	cg = mak4_status_canvas_begin(d->canvas,
+	    (size_t)ceil(d->width * d->scale), (size_t)ceil(d->height * d->scale));
+	if (!cg)
+		return;
+	/* Centred on whole device pixels, as the native bar centres it. */
+	placement = tray_content_rect(CGSizeMake(d->width, d->height), size,
+	    d->scale);
+	CGContextScaleCTM(cg, d->scale, d->scale);
+	CGContextTranslateCTM(cg, placement.origin.x, placement.origin.y);
+	/* Windowless views have no display cycle. */
+	if (MSG(BOOL, d->view, "wantsUpdateLayer")) {
+		if (MSG(BOOL, d->view, "isFlipped")) {
+			CGContextTranslateCTM(cg, 0, size.height);
+			CGContextScaleCTM(cg, 1, -1);
+		}
+		MSG1(void, MSG(id, d->view, "layer"), "renderInContext:",
+		    CGContextRef, cg);
+	} else {
+		graphics = MSG2(id, CLS("NSGraphicsContext"),
+		    "graphicsContextWithCGContext:flipped:", CGContextRef, cg,
+		    BOOL, 0);
+		MSG2(void, d->view, "displayRectIgnoringOpacity:inContext:",
+		    CGRect, bounds, id, graphics);
+	}
+	if (d->highlight) {
+		CGContextFlush(cg);
+		mak4_status_pixels_highlight(CGBitmapContextGetData(cg),
+		    CGBitmapContextGetBytesPerRow(cg), CGBitmapContextGetWidth(cg),
+		    CGBitmapContextGetHeight(cg));
+	}
+	d->result = mak4_status_canvas_finish(d->canvas, d->current);
+}
+
+IOSurfaceRef
+mak4_status_render_cached(struct Mak4StatusCanvas *canvas, id root, id view,
+    CGFloat width, CGFloat height, CGFloat scale, int highlight,
+    IOSurfaceRef current)
+{
+	struct Draw d = {canvas, root, view, width, height, scale, highlight,
+	    current, NULL};
+
+	if (canvas->drawing)
+		return NULL;
+	/* Cocoa drawing may rebind and release the current frame. */
+	if (current)
+		CFRetain(current);
+	if (mak4_try(draw, &d))
+		mak4_status_canvas_clear(canvas);
+	if (current)
+		CFRelease(current);
+	return d.result;
+}

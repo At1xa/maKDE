@@ -1,8 +1,10 @@
-#import <AppKit/AppKit.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stddef.h>
 #include <stdio.h>
 
+#include "../objc.h"
 #include "status-slot.h"
 #include "weak-ivar.h"
 
@@ -12,50 +14,56 @@ static unsigned long live;
 static Ivar buttonivar, contentivar;
 
 static BOOL
-opaque(__unsafe_unretained id self, SEL selector)
+opaque(id self, SEL selector)
 {
 	(void)self;
 	(void)selector;
 	return NO;
 }
 
-static NSView *
-hit(__unsafe_unretained NSView *self, SEL selector, NSPoint point)
+static id
+weak(id self, Ivar ivar)
 {
-	NSButton *button;
-	NSView *content, *view;
-	NSPoint local;
-	struct objc_super super = {self, NSView.class};
+	return (id)mak4_weak_ivar_load(self, ivar_getOffset(ivar));
+}
 
-	local = [self convertPoint:point fromView:self.superview];
-	button = (__bridge id)mak4_weak_ivar_load((__bridge void *)self,
-	    ivar_getOffset(buttonivar));
+static id
+hit(id self, SEL selector, CGPoint point)
+{
+	struct objc_super super = {self, objc_getClass("NSView")};
+	id button, content, view, superview = MSG(id, self, "superview");
+	CGPoint local;
+	int inside;
+
+	local = MSG2(CGPoint, self, "convertPoint:fromView:", CGPoint, point,
+	    id, superview);
+	inside = CGRectContainsPoint(MSG(CGRect, self, "bounds"), local);
+	button = weak(self, buttonivar);
 	/* The native button's root can be shorter than the full panel slot. */
-	if (button && !button.hidden && NSPointInRect(local, self.bounds))
+	if (button && !MSG(BOOL, button, "isHidden") && inside)
 		return button;
-	content = (__bridge id)mak4_weak_ivar_load((__bridge void *)self,
-	    ivar_getOffset(contentivar));
+	content = weak(self, contentivar);
 	/* Retired native custom roots can have a zero-height frame. */
-	if (!button && content.window == self.window && content != self &&
-	    NSPointInRect(local, self.bounds)) {
-		view = [content hitTest:[content.superview convertPoint:point
-		    fromView:self.superview]];
+	if (!button && content &&
+	    MSG(id, content, "window") == MSG(id, self, "window") &&
+	    content != self && inside) {
+		view = MSG1(id, content, "hitTest:", CGPoint,
+		    MSG2(CGPoint, MSG(id, content, "superview"),
+		    "convertPoint:fromView:", CGPoint, point, id, superview));
 		if (view)
 			return view;
 	}
-	return ((NSView *(*)(struct objc_super *, SEL, NSPoint))
+	return ((id (*)(struct objc_super *, SEL, CGPoint))
 	    objc_msgSendSuper)(&super, selector, point);
 }
 
 static void
-destroy(__unsafe_unretained id self, SEL selector)
+destroy(id self, SEL selector)
 {
-	struct objc_super super = {self, NSView.class};
+	struct objc_super super = {self, objc_getClass("NSView")};
 
-	mak4_weak_ivar_store((__bridge void *)self, ivar_getOffset(buttonivar),
-	    NULL);
-	mak4_weak_ivar_store((__bridge void *)self, ivar_getOffset(contentivar),
-	    NULL);
+	mak4_weak_ivar_store(self, ivar_getOffset(buttonivar), NULL);
+	mak4_weak_ivar_store(self, ivar_getOffset(contentivar), NULL);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super,
 	    selector);
 	live--;
@@ -68,7 +76,7 @@ add(Class type, const char *name, IMP implementation)
 	Method method;
 
 	selector = sel_registerName(name);
-	method = class_getInstanceMethod(NSView.class, selector);
+	method = class_getInstanceMethod(objc_getClass("NSView"), selector);
 	return method && class_addMethod(type, selector, implementation,
 	    method_getTypeEncoding(method));
 }
@@ -87,13 +95,13 @@ createclass(void)
 		snprintf(name, sizeof(name), "MAK4StatusSlot_%p_%u",
 		    (void *)&slotclass, suffix++);
 	} while (objc_lookUpClass(name));
-	type = objc_allocateClassPair(NSView.class, name, 0);
+	type = objc_allocateClassPair(objc_getClass("NSView"), name, 0);
 	if (!type)
 		return Nil;
 	for (alignment = 0; ((size_t)1 << alignment) < sizeof(id); alignment++)
 		;
-	if (!class_addIvar(type, "button", sizeof(id), alignment, @encode(id)) ||
-	    !class_addIvar(type, "content", sizeof(id), alignment, @encode(id)) ||
+	if (!class_addIvar(type, "button", sizeof(id), alignment, "@") ||
+	    !class_addIvar(type, "content", sizeof(id), alignment, "@") ||
 	    !add(type, "isOpaque", (IMP)opaque) ||
 	    !add(type, "hitTest:", (IMP)hit) ||
 	    !add(type, "dealloc", (IMP)destroy)) {
@@ -107,23 +115,24 @@ createclass(void)
 	return type;
 }
 
-NSView *
-mak4_status_slot_create(NSRect frame, NSButton *button, NSView *content)
+/* Autoreleased, as ARC callers expect from a plain function. */
+id
+mak4_status_slot_create(CGRect frame, id button, id content)
 {
-	NSView *view;
+	id view;
 
 	if (!slotclass && !(slotclass = createclass()))
-		return nil;
-	view = [slotclass alloc];
+		return 0;
+	view = MSG(id, (id)slotclass, "alloc");
 	if (!view)
-		return nil;
+		return 0;
 	live++;
-	view = [view initWithFrame:frame];
-	mak4_weak_ivar_store((__bridge void *)view, ivar_getOffset(buttonivar),
-	    (__bridge void *)button);
-	mak4_weak_ivar_store((__bridge void *)view, ivar_getOffset(contentivar),
-	    (__bridge void *)content);
-	return view;
+	view = MSG1(id, view, "initWithFrame:", CGRect, frame);
+	if (!view)
+		return 0;
+	mak4_weak_ivar_store(view, ivar_getOffset(buttonivar), button);
+	mak4_weak_ivar_store(view, ivar_getOffset(contentivar), content);
+	return MSG(id, view, "autorelease");
 }
 
 int

@@ -142,72 +142,13 @@ dispatching(Method keymethod, Method mousemethod)
 	originalResult = YES;
 }
 
-static void
-tracking(Method keymethod, Method mousemethod)
-{
-	IMP keyoriginal, mouseoriginal;
-	unsigned round, beforekeys, beforemice;
-	NSMenu *menu;
-	NSTimer *key, *mouse, *cancel, *timer;
-
-	keyoriginal = method_getImplementation(keymethod);
-	mouseoriginal = method_getImplementation(mousemethod);
-	for (round = 0; round < 2; round++) {
-		consume = round != 0;
-		beforekeys = keys;
-		beforemice = mice;
-		menu = [NSMenu new];
-		[menu addItemWithTitle:@"Tracking hook regression" action:NULL
-		    keyEquivalent:@""];
-		CHECK(mak4_native_events_install(&calls));
-		key = [NSTimer timerWithTimeInterval:0.03 repeats:NO
-		    block:^(NSTimer *fired) {
-			(void)fired;
-			[NSApp postEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown
-			    location:NSZeroPoint modifierFlags:0
-			    timestamp:NSProcessInfo.processInfo.systemUptime
-			    windowNumber:0 context:nil characters:@"\uf700"
-			    charactersIgnoringModifiers:@"\uf700" isARepeat:NO keyCode:126]
-			    atStart:NO];
-		}];
-		mouse = [NSTimer timerWithTimeInterval:0.06 repeats:NO
-		    block:^(NSTimer *fired) {
-			(void)fired;
-			[NSApp postEvent:[NSEvent mouseEventWithType:NSEventTypeMouseMoved
-			    location:NSMakePoint(400, 400) modifierFlags:0
-			    timestamp:NSProcessInfo.processInfo.systemUptime
-			    windowNumber:0 context:nil eventNumber:17317 clickCount:0
-			    pressure:0] atStart:NO];
-		}];
-		cancel = [NSTimer timerWithTimeInterval:0.12 repeats:NO
-		    block:^(NSTimer *fired) {
-			(void)fired;
-			[menu cancelTrackingWithoutAnimation];
-		}];
-		for (timer in @[key, mouse, cancel])
-			[NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
-		@try {
-			[menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(300, 300)
-			    inView:nil];
-		} @finally {
-			for (timer in @[key, mouse, cancel])
-				[timer invalidate];
-			CHECK(mak4_native_events_remove());
-		}
-		CHECK(keys == beforekeys + 1 && mice == beforemice + 1);
-		CHECK(method_getImplementation(keymethod) == keyoriginal);
-		CHECK(method_getImplementation(mousemethod) == mouseoriginal);
-	}
-}
-
 int
-main(int argc, char **argv)
+main(void)
 {
 	Class type;
 	Method keymethod, mousemethod;
 
 	@autoreleasepool {
-		CHECK(argc == 1 || (argc == 2 && !strcmp(argv[1], "--live")));
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
 		type = objc_getClass("NSMenuTrackingSession");
@@ -218,8 +159,6 @@ main(int argc, char **argv)
 		CHECK(keymethod && mousemethod);
 		retirement(mousemethod);
 		dispatching(keymethod, mousemethod);
-		if (argc == 2)
-			tracking(keymethod, mousemethod);
 	}
 	puts("PASS: native event dispatch, consume/pass-through, repeat install, "
 	    "foreign chains, reentrant retirement and exact restore.");

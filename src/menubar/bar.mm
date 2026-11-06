@@ -14,6 +14,7 @@
 #include "reveal-state.h"
 #include "hosted-panel.h"
 #include "menu-accessibility.h"
+#include "../objc.h"
 #include "menu-model.h"
 #include "menu-view.h"
 #include "menu-session.h"

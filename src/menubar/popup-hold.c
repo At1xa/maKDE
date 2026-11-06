@@ -1,23 +1,25 @@
-#import <AppKit/AppKit.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdlib.h>
 #include <string.h>
 
+#include "../objc.h"
 #include "popup-hold.h"
 
 static Class hooked;
 static Method closemethod, visiblemethod;
 static IMP originalclose, originalvisible;
-static NSMutableArray<NSWindow *> *windows;
+static CFMutableArrayRef windows;
 static CFRunLoopTimerRef timer;
 static struct Mak4PopupHold stats;
 
 void
 mak4_popup_hold_end(int early)
 {
-	NSArray *pending;
-	NSWindow *window;
+	CFArrayRef pending;
 	IMP close;
+	CFIndex i, n;
 
 	if (early && stats.holding)
 		stats.early++;
@@ -28,29 +30,35 @@ mak4_popup_hold_end(int early)
 	}
 	stats.holding = 0;
 	pending = windows;
-	windows = nil;
+	windows = NULL;
+	if (!pending)
+		return;
 	close = originalclose;
-	for (window in pending)
-		((void (*)(id, SEL))close)(window, @selector(close));
+	n = CFArrayGetCount(pending);
+	for (i = 0; i < n; i++)
+		((void (*)(id, SEL))close)((id)CFArrayGetValueAtIndex(pending, i),
+		    sel_registerName("close"));
+	CFRelease(pending);
 }
 
 static void
-heldclose(NSWindow *window, SEL selector)
+heldclose(id window, SEL selector)
 {
-	if (stats.holding) {
-		[windows addObject:window];
+	if (stats.holding && windows) {
+		CFArrayAppendValue(windows, window);
 		return;
 	}
 	((void (*)(id, SEL))originalclose)(window, selector);
 }
 
 static void
-shown(NSWindow *window, SEL selector, BOOL visible)
+shown(id window, SEL selector, BOOL visible)
 {
 	((void (*)(id, SEL, BOOL))originalvisible)(window, selector, visible);
 	/* The new popup and the old popup's removal reach the same frame. */
-	if (visible && stats.holding && windows.count &&
-	    ![windows containsObject:window]) {
+	if (visible && stats.holding && windows && CFArrayGetCount(windows) &&
+	    !CFArrayContainsValue(windows,
+	    CFRangeMake(0, CFArrayGetCount(windows)), window)) {
 		stats.shown++;
 		mak4_popup_hold_end(0);
 	}
@@ -73,13 +81,13 @@ ownmethod(Class type, SEL selector)
 static int
 install(Class type)
 {
-	SEL visible;
+	SEL visible, closesel = sel_registerName("close");
 	Method close, own;
 
 	if (!type || (hooked && hooked != type))
 		return 0;
 	visible = sel_registerName("_setVisible:");
-	close = class_getInstanceMethod(type, @selector(close));
+	close = class_getInstanceMethod(type, closesel);
 	own = ownmethod(type, visible);
 	if (!close || strcmp(method_getTypeEncoding(close), "v16@0:8") ||
 	    !own || strcmp(method_getTypeEncoding(own), "v20@0:8B16"))
@@ -90,12 +98,11 @@ install(Class type)
 	}
 	if (!closemethod) {
 		originalclose = method_getImplementation(close);
-		if (!class_addMethod(type, @selector(close), (IMP)heldclose,
-		    "v16@0:8"))
+		if (!class_addMethod(type, closesel, (IMP)heldclose, "v16@0:8"))
 			originalclose = method_setImplementation(
-			    class_getInstanceMethod(type, @selector(close)),
+			    class_getInstanceMethod(type, closesel),
 			    (IMP)heldclose);
-		closemethod = class_getInstanceMethod(type, @selector(close));
+		closemethod = class_getInstanceMethod(type, closesel);
 	}
 	hooked = type;
 	return 1;
@@ -108,7 +115,7 @@ mak4_popup_hold_begin(Class popup)
 		return hooked == popup;
 	if (!install(popup))
 		return 0;
-	windows = [NSMutableArray new];
+	windows = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	stats.holding = 1;
 	stats.switches++;
 	/* A failed switch must not retain old popup windows indefinitely. */
@@ -153,6 +160,6 @@ mak4_popup_hold_status(void)
 	struct Mak4PopupHold result;
 
 	result = stats;
-	result.count = windows.count;
+	result.count = windows ? (unsigned long)CFArrayGetCount(windows) : 0;
 	return result;
 }
