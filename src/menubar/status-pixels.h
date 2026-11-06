@@ -37,7 +37,9 @@ kern_return_t mak4_status_send_pixels(mach_port_t host, uint64_t identity,
 kern_return_t mak4_status_publish_pixels_to(mach_port_t host,
     mach_port_t control, uint64_t identity, IOSurfaceRef candidate,
     IOSurfaceRef *current, int *published);
-/* Retains sent frames in current; published is zero for identical pixels. */
+/* Retains sent frames in current. CANDIDATE comes from mak4_status_canvas_finish
+ * against CURRENT, which returns CURRENT for identical pixels; published is zero
+ * for that unchanged frame. */
 kern_return_t mak4_status_publish_pixels(const char *service,
     mach_port_t *host, uint64_t identity, IOSurfaceRef candidate,
     IOSurfaceRef *current, int *published);

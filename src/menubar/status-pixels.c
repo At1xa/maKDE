@@ -165,7 +165,6 @@ publish(const char *service, mach_port_t *host, mach_port_t control,
     uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
     int *published)
 {
-	int equal;
 	kern_return_t result;
 	mach_port_type_t type;
 
@@ -185,10 +184,9 @@ publish(const char *service, mach_port_t *host, mach_port_t control,
 				return KERN_INVALID_RIGHT;
 		}
 	}
-	equal = mak4_status_pixels_equal(candidate, *current);
-	if (equal < 0)
-		return KERN_MEMORY_ERROR;
-	if (equal)
+	/* mak4_status_canvas_finish returns the current frame for equal
+	 * pixels, so a different surface is a changed frame. */
+	if (candidate == *current)
 		return KERN_SUCCESS;
 	if (service && !MACH_PORT_VALID(*host)) {
 		result = bootstrap_look_up(bootstrap_port, service, host);

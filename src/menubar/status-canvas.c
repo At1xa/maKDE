@@ -37,6 +37,13 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
 			return NULL;
 		mak4_status_canvas_clear(canvas);
 		canvas->context = context;
+		/* Drawing never writes the row padding, so clear it once. */
+		used = width * 4;
+		if (row > used) {
+			pixels = CGBitmapContextGetData(context);
+			for (y = 0; y < height; y++)
+				memset(pixels + y * row + used, 0, row - used);
+		}
 	}
 	CGContextSaveGState(context);
 	/* Paths and text matrices are outside the saved graphics state. */
@@ -45,12 +52,6 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
 	CGContextSetTextPosition(context, 0, 0);
 	/* Detach any image snapshots before writing the bitmap directly. */
 	CGContextClearRect(context, CGRectMake(0, 0, width, height));
-	used = width * 4;
-	if (row > used) {
-		pixels = CGBitmapContextGetData(context);
-		for (y = 0; y < height; y++)
-			memset(pixels + y * row + used, 0, row - used);
-	}
 	canvas->drawing = 1;
 	return context;
 }

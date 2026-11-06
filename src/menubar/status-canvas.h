@@ -11,7 +11,8 @@ struct Mak4StatusCanvas {
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* begin borrows the context; finish returns an immutable, owned frame. */
+/* begin borrows the context, cleared, whose rows' padding writers leave
+ * untouched; finish returns an immutable, owned frame. */
 CGContextRef mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
     size_t width, size_t height);
 IOSurfaceRef mak4_status_canvas_finish(struct Mak4StatusCanvas *canvas,

@@ -10,10 +10,12 @@
 set -euo pipefail
 HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 ROOT="$(dirname -- "$HERE")"
-ICONS="${ICON_DIR:-${OXYGEN_ICONS:-$ROOT/oxygen-icons}}/applets/22x22"
+ICONS="${ICON_DIR:-${OXYGEN_ICONS:-$ROOT/oxygen-icons}}"
+case $ICONS in /*) ;; *) ICONS="$ROOT/$ICONS" ;; esac
 COLORS="${PLASMA_DIR:-${OXYGEN:-$ROOT/oxygen}/desktoptheme/oxygen}/colors"
 OUT="$HERE/tray"
-[[ -d $ICONS ]] || { echo "oxygen-icons checkout not found: $ICONS (set OXYGEN_ICONS)" >&2; exit 1; }
+[[ -f $ICONS/index.theme ]] || { echo "icon theme not found: $ICONS (set ICON_DIR)" >&2; exit 1; }
+[[ -x $ROOT/build/icon-lookup ]] || make -s -C "$ROOT" build/icon-lookup
 SCHEME="${COLOR_FILE:-${OXYGEN:-$ROOT/oxygen}/color-schemes/Oxygen.colors}"
 [[ -f $COLORS || -f $SCHEME ]] || { echo "neither $COLORS nor $SCHEME exists (set PLASMA_DIR or COLOR_FILE)" >&2; exit 1; }
 command -v rsvg-convert >/dev/null || { echo 'rsvg-convert is required (brew install librsvg)' >&2; exit 1; }
@@ -51,17 +53,20 @@ highlight=$(color Selection BackgroundNormal 61,174,233)
 
 rm -rf "$OUT"
 for name in "${NAMES[@]}"; do
-  src="$ICONS/$name-symbolic.svg"
-  [[ -f $src ]] || { echo "Missing $src" >&2; exit 1; }
+  # The freedesktop lookup at the applets' 22 px design size.
+  src=$("$ROOT/build/icon-lookup" "$ICONS" "$name-symbolic" 22) ||
+    { echo "Missing $name-symbolic in $ICONS" >&2; exit 1; }
   mkdir -p "$OUT/$name"
   for size in 22 44; do
     "$ROOT/build/svg-filter" color "$hex" "$src" | rsvg-convert -w $size -h $size -o "$OUT/$name/$size.png"
   done
 done
-cp "${ICONS%/applets/22x22}/COPYING.LIB" "$OUT/COPYING"
+for license in COPYING.LIB COPYING LICENSE; do
+  [[ -f $ICONS/$license ]] && { cp "$ICONS/$license" "$OUT/COPYING"; break; }
+done
 printf "text=%s\nbackground=%s\nhighlight=%s\n" "$text" "$background" "$highlight" >"$OUT/colors" # labels (keyboard layout, battery percentage) use text too
 {
-  echo "Oxygen symbolic applet icons from KDE oxygen-icons ($(git -C "$ROOT/oxygen-icons" log -1 --format=%h 2>/dev/null || echo '?')),"
+  echo "Oxygen symbolic applet icons from KDE oxygen-icons ($(git -C "$ICONS" log -1 --format=%h 2>/dev/null || echo '?')),"
   echo "coloured with the Oxygen Plasma theme from KDE oxygen ($(git -C "$ROOT/oxygen" log -1 --format=%h 2>/dev/null || echo '?')), text $hex."
   echo "LGPL-3.0-or-later; see COPYING. Regenerate with assets/build-tray.sh (or make update-oxygen)."
 } >"$OUT/SOURCE.txt"

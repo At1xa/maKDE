@@ -434,7 +434,7 @@ struct Background {
         if(!config || windows.count!=regions.count)return;
         struct mak4_panel_appearance appearance={MAK4_PANEL_ADAPTIVE,0,0,1,0};
         id mode=config[@"opacityMode"];
-        appearance.mode=mak4_panel_opacity_mode(mode?[mode UTF8String]:nullptr,1);
+        appearance.mode=mak4_panel_opacity_mode(mode?[mode UTF8String]:nullptr,mak4_panel_theme_read([assets(config) fileSystemRepresentation]).adaptiveTransparency);
         const bool pinned=config[@"panelCovered"]!=nil;
         const bool pinnedCovered=[config[@"panelCovered"] boolValue];
         const double reference=menuSurface::primaryHeight();

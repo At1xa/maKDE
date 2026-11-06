@@ -16,12 +16,14 @@ LuaJIT must be available on PATH for panel lifecycle commands.
 .Pp
 mak4 replaces Apple's menu bar with a KDE panel and supplies the Dock's task
 strip.
-It gives Finder, window buttons and icons the selected KDE Plasma theme
+mak4 gives Finder, window buttons and icons the selected KDE Plasma theme
 look.
 Oxygen is the default and fallback theme when no other theme is selected;
-it is not bundled with mak4.
-Each module turns on and off on its own; a module
-made of parts turns all of them on or off, and each part can be addressed alone.
+Oxygen is not bundled with mak4.
+Each module turns on and off on its own.
+A
+module made of parts turns all of its parts on or off, and each part can be
+addressed alone.
 .Pp
 The panel is experimental.
 Apple's Dock process and status-item registration
@@ -31,7 +33,8 @@ outputs and the Dock draws no frames of its own.
 .Sh COMMANDS
 .Bl -tag -width 13n
 .It Nm Cm on
-Turn on the panel, Finder, window buttons and the icon theme, and turn off the
+Turn on the panel, Finder, window buttons and the icon theme.
+Turn off the
 theme look for Apple's menu bar and Dock, which the panel replaces.
 The icon
 theme and Finder preferences are left alone when already on.
@@ -43,20 +46,26 @@ Check every module that is on; modules that are off show as STOP without being
 contacted.
 .El
 .Pp
-These print one line per module, its parts nested below it, with the module's
-state (OK in green, FAIL in red, STOP in yellow for off; uncoloured when not
-writing to a terminal or when NO_COLOR is set), TIME, the PEAK RSS of the
-processes it ran (root commands included), the RSS of the mak4 processes it leaves running, and the
-PID and name of each process it started or injected into.
-A module or part
-that did nothing shows - for its time.
-Memory used inside Apple's processes is
-not separable and is not counted.
-Admin helper is mak4-root, which serves
-administrator requests until restart.
-realtime is the wall-clock time of the
-whole run, whose modules run in parallel, its largest peak, and the memory of
-everything mak4 leaves running.
+These commands print one line per module, with the module's parts nested below.
+Each line shows the state: OK in green, FAIL in red, STOP in yellow for off.
+Colour is omitted when not writing to a terminal or when NO_COLOR is set.
+.Pp
+Each line also shows TIME and the PEAK RSS of the processes the module ran, root
+commands included.
+Next comes the RSS of the mak4 processes the module leaves
+running.
+The last column lists the PID and name of each process the module started or
+injected into.
+.Pp
+A module or part that did nothing shows - for its time.
+Memory used inside
+Apple's processes is not separable and is not counted.
+Admin helper is
+mak4-root, which serves administrator requests until restart.
+realtime shows the
+wall-clock time of the whole run, whose modules run in parallel.
+realtime also
+shows the run's largest peak and the memory of everything mak4 leaves running.
 .Bl -tag -width 12n
 .It Nm Cm build
 Build and install from the registered source checkout.
@@ -66,36 +75,39 @@ Turn an active module on again to load its new
 build.
 .El
 .Ss Modules
-on turns a module or part on, off restores what it changed, and status checks
-it.
+on turns a module or part on, off restores what on changed, and status checks
+the module or part.
 A module or part that is off shows as STOP.
 .Bl -tag -width Ds
 .It Nm Cm panel on|off|status
 The KDE panel replacing Apple's menu bar and Dock: application tasks, the
 front application's menu (Global Menu), status items (System Tray) and a clock.
-Turning it on publishes its height to WindowServer, retires WindowServer's
-native menu-bar outputs and installs the panel's KWin blur; off restores them.
+Turning the panel on publishes the panel height to WindowServer, retires
+WindowServer's native menu-bar outputs and installs the panel's KWin blur.
+off
+restores the native outputs.
 Prints the panel's rows and the Admin helper row in the format of mak4 on.
 .It Nm Cm panel size Op Ar POINTS
 Read or save the panel thickness, from 20 to 256 points.
 The default is 48.
 Changing the size reloads an active panel.
 .It Nm Cm panel try Op Ar SECONDS
-Run the panel for SECONDS (default 20), then stop it and restore native state.
-Replaces any active panel; run mak4 panel on afterwards to keep it.
+Run the panel for SECONDS (default 20), then stop the panel and restore native
+state.
+Replaces any active panel; run mak4 panel on afterwards to keep the panel.
 .It Nm Cm menu-bar Op Cm background|extras Cm on|off|status
 The theme look for Apple's menu bar, for use without the panel.
 .It Nm Cm menu-bar background on|off|status
 The bar's background.
 Requests administrator access when needed.
 .It Nm Cm menu-bar extras on|off|status Op Ar EXTRA ...
-The status icons (menu bar extras): sound, wifi, bluetooth, battery,
-nowplaying, controlcenter and keyboard, and the Control Center modules
+The status icons (menu bar extras), each with an Oxygen tray icon: sound, wifi, bluetooth, battery,
+nowplaying, controlcenter and keyboard.
+The Control Center modules are
 audiovideo, accessibility, airdrop, display, hearing, keyboardbrightness,
-musicrecognition, screenmirroring, stagemanager and userswitcher, each with
-an Oxygen tray icon.
-Omit EXTRA for all of them; status
-without names checks those that are on.
+musicrecognition, screenmirroring, stagemanager and userswitcher.
+Omit EXTRA for all extras; status without names checks the
+extras that are on.
 off restores Apple's artwork and keeps
 the status item.
 The panel's System Tray shows the same icons.
@@ -104,7 +116,8 @@ The theme look for Apple's Dock, for use without the panel.
 .It Nm Cm dock background on|off|status Op Ar DIR
 The Dock's background.
 DIR selects exported panel artwork; the default fallback
-is assets/oxygen-panel.
+is
+.Pa assets/panel .
 .It Nm Cm dock finder-icon on|off|status Op Ar IMAGE
 The KDE logo on Finder's Dock tile.
 IMAGE replaces the bundled logo.
@@ -119,34 +132,34 @@ network and USB volumes.
 The previous values are kept and put back by off.
 Both relaunch Finder.
 .It Nm Cm finder folder-previews on|off|status
-Live previews of a folder's pictures drawn on its icon in Finder.
-Writes no
-custom icons.
-Turning it on may relaunch Finder.
+Live previews of a folder's pictures drawn on the folder's icon in Finder.
+Writes no custom icons.
+Turning folder previews on may relaunch Finder.
 .It Nm Cm window-buttons on|off|status Op Ar APP ...
 Theme close, minimize and maximize buttons.
 Without APP, every eligible
-application, and new ones as they start.
-With names, only those applications,
-for example
+application, and new applications at launch.
+With names, only those
+applications, for example
 \f(CRmak4 window-buttons on Finder\fR;
 --pid PID selects a process.
 .It Nm Cm icon-theme on|off|status Op Ar NAME ...
 Theme application and folder icons, written to the system's icon cache and
 kept across restarts.
 Omit NAME for the whole theme; a NAME selects targets
-containing it, for example Finder.
+containing that NAME, for example Finder.
 Backups keep Apple's artwork for off.
-Turning it on or off restarts Dock and Finder so they show the new icons.
+Turning the icon theme on or off restarts Dock and Finder so Dock and Finder
+show the new icons.
 .It Nm Cm icon-theme list
 List the theme's targets and their state.
 .It Nm Cm icon-theme update Op Ar NAME ...
 Cover icon variants macOS rendered since the theme was applied.
 .El
 .Ss Single icons
-These change the icon cache outside the icon theme.
+These commands change the icon cache outside the icon theme.
 Keep the backup
-directories they print to restore Apple's artwork.
+directories the commands print to restore Apple's artwork.
 .Bl -tag -width Ds
 .It Nm Cm app-icon set Op Fl -size Cm small|large|match Ar APP Ar IMAGE_OR_DIR Op Ar BACKUP_DIR
 Set one application's icon.
@@ -181,21 +194,26 @@ Print the installed build ID.
 From a source checkout, run
 \f(CRmake install\fR.
 The prefix follows HOMEBREW_PREFIX, an existing installation prefix, or
-/usr/local, in that order.
-Override it with
+.Pa /usr/local ,
+in that order.
+Override the prefix with
 \f(CRmake install PREFIX=/absolute/path\fR.
 The prefix must be writable by the installing user.
 .Pp
-The installation contains a launcher in bin, a runtime bundle in libexec/mak4,
-and this manual in share/man/man1.
-Runtime commands do not need the checkout.
+The installation contains a launcher in \f(CRbin\fR, a runtime bundle in
+.Pa libexec/mak4 ,
+and the mak4(1) page in
+.Pa share/man/man1 .
+Runtime commands do
+not need the checkout.
 After installation, a successful default
 .Cm make
 updates that installation.
 Use
 .Cm AUTO_INSTALL=0
 to build without installing.
-Explicit development/test targets do not update the installation; use
+.Pp
+Explicit development and test targets do not update the installation; use
 .Cm make install
 or
 .Nm Cm build
@@ -203,9 +221,21 @@ to install their changes.
 .Cm DESTDIR
 stages an install without enrolling automatic updates.
 .Pp
+The build generates theme artwork in
+.Pa assets/
+with
+.Pa assets/build-icons.sh .
+The build variables THEME_SOURCE (default oxygen), PLASMA_THEME (oxygen),
+ICON_THEME (oxygen-icons) and COLOR_SCHEME (Oxygen) select the sources.
+Changing these variables regenerates
+.Pa assets/ .
+Configurations that still name
+the old oxygen-ROLE directory names under \f(CRassets\fR, such as oxygen-panel,
+keep working.
+.Pp
 Run mak4 off before removing the installation.
-Keep its backups until every
-icon change has been restored.
+Keep the installation's backups
+until every icon change has been restored.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
 .It Ev MAK4_PANEL_CONFIG
@@ -216,12 +246,14 @@ Use an explicit panel configuration for a session or preview.
 .Sh FILES
 .Bl -tag -width Ds
 .It Ar \(ti/Library/Application Support/mak4/panel.json
-Saved panel settings; config/panel.json supplies defaults.
+Saved panel settings;
+.Pa config/panel.json
+supplies defaults.
 panelAssets and taskAssets select exported theme directories containing
 pieces.tsv and PNG artwork.
 Absolute paths may point outside the installation.
 .It Pa $TMPDIR/mak4/on/
-Which modules are on; a restart clears it with the modules.
+Which modules are on; a restart clears the record with the modules.
 .It Ar \(ti/Library/Application Support/mak4/on/
 Whether the icon theme is on.
 .It Pa $TMPDIR/mak4/panel/
@@ -235,7 +267,7 @@ Cancellation and sessions without graphics
 return failure without writing a password.
 .It Pa PREFIX/libexec/mak4/backups/
 Backups for icon and Finder preference changes.
-Updates preserve them.
+Updates preserve the backups.
 .El
 .Sh EXIT STATUS
 Zero on success.
@@ -258,8 +290,10 @@ mak4 off
 .Sh NOTES
 Some components require Accessibility permission or administrator access.
 Native injection also depends on macOS security settings.
-Keep AMFI enabled: disabling it can break Firefox and LibreWolf.
+Keep AMFI enabled: disabling AMFI can break Firefox and LibreWolf.
 mak4 off does not change system boot arguments.
-Every regular app gets the Global Menu runtime; apps listed in MAK4_PANEL_EXCLUDE (bundle identifiers, comma-separated) use the accessibility fallback instead.
+Every regular app gets the Global Menu runtime.
+.Pp
+Apps listed in MAK4_PANEL_EXCLUDE (bundle identifiers, comma-separated) use the accessibility fallback instead.
 .Sh SEE ALSO
 .Xr make 1

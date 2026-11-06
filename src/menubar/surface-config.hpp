@@ -3,6 +3,7 @@
 #pragma once
 #import <AppKit/AppKit.h>
 #include "panel-geometry.h"
+#include "panel-theme.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -46,6 +47,10 @@ inline Blur blurSettings(NSDictionary *config){
     if(config[@"blurStrength"])blur.strength=(int)std::lround([config[@"blurStrength"] doubleValue]);
     if(config[@"saturation"])blur.saturation=(int)std::lround([config[@"saturation"] doubleValue]);
     if(config[@"noiseStrength"])blur.noise=(int)std::lround([config[@"noiseStrength"] doubleValue]);
+    // A Plasma theme can turn KWin's blur behind its panel off (BlurBehindEffect).
+    id assets=config[@"panelAssets"];
+    if(![assets isKindOfClass:NSString.class])assets=nil;
+    if(!mak4_panel_theme_read([assets fileSystemRepresentation]).blurBehind)blur.strength=0;
     return blur;
 }
 inline mak4_panel_config panelConfig(NSDictionary *config){

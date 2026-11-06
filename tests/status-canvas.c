@@ -165,14 +165,19 @@ clear_padding(void)
 	struct Mak4StatusCanvas canvas = {0};
 	CGContextRef context;
 	IOSurfaceRef surface;
-	size_t width, row, height = 7, i;
+	size_t width, row, height = 7, i, y;
 	unsigned char *pixels;
 
 	for (width = 1; width <= 80; width++) {
 		context = mak4_status_canvas_begin(&canvas, width, height);
 		CHECK(context);
 		row = CGBitmapContextGetBytesPerRow(context);
-		memset(CGBitmapContextGetData(context), 0xff, row * height);
+		pixels = CGBitmapContextGetData(context);
+		for (i = 0; i < row * height; i++)
+			CHECK(!pixels[i]);
+		/* Writers stay within each row's width * 4 bytes. */
+		for (y = 0; y < height; y++)
+			memset(pixels + y * row, 0xff, width * 4);
 		surface = mak4_status_canvas_finish(&canvas, NULL);
 		CHECK(surface);
 		CFRelease(surface);

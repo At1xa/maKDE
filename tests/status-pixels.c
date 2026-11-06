@@ -209,16 +209,12 @@ main(void)
 	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity,
 	    &received, NULL) == KERN_SUCCESS);
 	CFRelease(received);
-	candidate = mak4_status_pixels_create(11, 7);
-	CHECK(candidate);
-	context = mak4_status_pixels_lock(candidate);
-	CHECK(context);
-	CGContextSetRGBFillColor(context, 1, 0, 0, 1);
-	CGContextFillRect(context, CGRectMake(0, 0, 11, 7));
-	CHECK(mak4_status_pixels_unlock(candidate, context));
-	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, candidate,
+	/* The canvas returns the current frame for unchanged pixels. */
+	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a,
 	    &current, &published) == KERN_SUCCESS);
 	CHECK(published == 0 && current == a);
+	candidate = mak4_status_pixels_create(11, 7);
+	CHECK(candidate);
 	CHECK(mak4_status_receive_pixels(port, 0, &owner, &identity,
 	    &received, NULL) == MACH_RCV_TIMED_OUT);
 	context = mak4_status_pixels_lock(candidate);

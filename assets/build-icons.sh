@@ -9,11 +9,9 @@ HERE="$(cd -- "$(dirname -- "$0")" && pwd)"
 ROOT="$(dirname -- "$HERE")"
 ICONS="${ICON_DIR:-${OXYGEN_ICONS:-$ROOT/oxygen-icons}}"
 OUT="$HERE/icons"
-[[ -d "$ICONS/scalable" ]] || {
-  echo "oxygen-icons checkout not found: $ICONS (set OXYGEN_ICONS)" >&2
-  echo "git clone --depth 1 https://github.com/KDE/oxygen-icons.git" >&2
-  exit 1
-}
+case $ICONS in /*) ;; *) ICONS="$ROOT/$ICONS" ;; esac
+[[ -f "$ICONS/index.theme" ]] || { echo "icon theme not found: $ICONS (set ICON_DIR)" >&2; exit 1; }
+[[ -x $ROOT/build/icon-lookup ]] || make -s -C "$ROOT" build/icon-lookup
 command -v rsvg-convert >/dev/null || { echo 'rsvg-convert is required (brew install librsvg)' >&2; exit 1; }
 [[ -x $ROOT/build/svg-filter ]] || make -s -C "$ROOT" build/svg-filter
 svg() { # DIR NAME -> first existing .svgz/.svg
@@ -31,6 +29,17 @@ build() {
   rm -rf "$dir"
   mkdir -p "$dir"
   for size in 16 22 32 48 64 128 256 512 1024; do
+    # An installed theme: the freedesktop lookup, scaled to the size.
+    if [[ ! -d $ICONS/scalable ]]; then
+      src=$("$ROOT/build/icon-lookup" "$ICONS" "$name" "$size") || continue
+      case $src in
+      *.png) sips -z "$size" "$size" "$src" --out "$dir/$size.png" >/dev/null ;;
+      *) rsvg-convert -w "$size" -h "$size" -o "$dir/$size.png" "$src" ;;
+      esac
+      made=$((made + 1))
+      continue
+    fi
+    # Oxygen's source checkout keeps hand-hinted per-size artwork.
     src="$ICONS/${size}x${size}/$category/$name.png"
     if [[ -f "$src" ]]; then cp "$src" "$dir/$size.png"; made=$((made + 1)); continue; fi
     if (( size <= 64 )) && src="$(svg "$ICONS/scalable/$category/small/${size}x${size}" "$name")"; then :
@@ -41,7 +50,7 @@ build() {
     qt4svg "$src" | rsvg-convert -w "$size" -h "$size" -o "$dir/$size.png"
     made=$((made + 1))
   done
-  (( made > 0 )) || { rmdir "$dir"; echo "missing Oxygen icon: $1" >&2; return 1; }
+  (( made > 0 )) || { rmdir "$dir"; echo "missing icon: $1" >&2; return 1; }
   echo "$1: $made sizes"
 }
 if [[ $# -eq 0 ]]; then
@@ -49,7 +58,9 @@ if [[ $# -eq 0 ]]; then
 fi
 failed=0
 for icon in "$@"; do build "$icon" || failed=1; done
-cp "$ICONS/COPYING" "$OUT/COPYING"
+for license in COPYING COPYING.LIB LICENSE; do
+  [[ -f $ICONS/$license ]] && { cp "$ICONS/$license" "$OUT/COPYING"; break; }
+done
 printf 'Oxygen icons from KDE oxygen-icons (%s), LGPL-3.0-or-later; see COPYING.\n' \
   "$(git -C "$ICONS" log -1 --format='%h' 2>/dev/null || echo unknown)" >"$OUT/SOURCE.txt"
 exit "$failed"

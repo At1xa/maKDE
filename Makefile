@@ -431,6 +431,7 @@ build/panel-export: src/dock/export.cpp
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/panel/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 	./build/panel-export $(PLASMA_DIR)/widgets/panel-background.svg assets/panel
+	cp $(PLASMA_DIR)/plasmarc assets/panel/plasmarc
 # The opaque panel pixels Plasma cross-fades in as panelOpacity rises (Panel.qml:166-180):
 # solid/widgets/panel-background.svg is the same frame without the themed 70% body opacity, and
 # keeps the theme's solid/ override convention inside the panel assets directory.
@@ -444,11 +445,15 @@ build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | k
 assets/buttons/close_active@2x.png: build/buttons-export build/theme.stamp
 	QT_QPA_PLATFORM=offscreen ./build/buttons-export assets/buttons
 
+build/icon-lookup: src/icon-lookup.c src/arg.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
+
 build/svg-filter: src/svg-filter.cpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< -lz -o $@
 
-assets/tray/colors: assets/build-tray.sh build/svg-filter build/theme.stamp | kde-sources
+assets/tray/colors: assets/build-tray.sh build/svg-filter build/icon-lookup build/theme.stamp | kde-sources
 	$(THEME_ENV) bash assets/build-tray.sh
 
 assets/icons/places/folder/256.png: assets/build-icons.sh build/svg-filter build/theme.stamp | kde-sources
@@ -509,7 +514,7 @@ test-window-coverage: build/window-coverage-test
 	./build/window-coverage-test
 test: test-window-coverage
 
-MENU_PANEL_OBJECTS = build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-geometry.o
+MENU_PANEL_OBJECTS = build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-theme.o build/panel-geometry.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 
@@ -1864,7 +1869,7 @@ build/window-coverage.o build/inject-reclaim.o build/space-state.o \
     build/control-client.o build/server-settings.o build/clock-line.o \
     build/preview-metrics.o build/row-geometry.o build/icon-highlight.o \
     build/clock-renderer.o build/clock-layout.o build/badge-text.o \
-    build/task-geometry.o build/task-badge.o build/panel-appearance.o:
+    build/task-geometry.o build/task-badge.o build/panel-appearance.o build/panel-theme.o:
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
@@ -1907,6 +1912,7 @@ test-badge-render: build/badge-render-test
 test: test-badge-render
 
 build/panel-appearance.o: src/menubar/panel-appearance.c src/menubar/panel-appearance.h
+build/panel-theme.o: src/menubar/panel-theme.c src/menubar/panel-theme.h
 
 build/panel-geometry.o: src/menubar/panel-geometry.c src/menubar/panel-geometry.h src/menubar/panel-appearance.h
 	@mkdir -p build
@@ -2122,3 +2128,22 @@ build/status-order-runtime-test: tests/status-order-runtime.m build/tray-layout.
 test-status-order-runtime: build/status-order-runtime-test build/menubar-status.dylib
 	MAK4_PANEL_CHANNEL=order-fixture ./build/status-order-runtime-test "$(CURDIR)/build/menubar-status.dylib"
 test: test-status-order-runtime
+
+build/panel-theme-test: tests/panel-theme.c build/panel-theme.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/panel-theme.o -o $@
+.PHONY: test-panel-theme
+test-panel-theme: build/panel-theme-test
+	./build/panel-theme-test
+test: test-panel-theme
+
+.PHONY: test-icon-lookup
+test-icon-lookup: build/icon-lookup
+	luajit tests/icon-lookup.lua build/icon-lookup
+test: test-icon-lookup
+
+build/probe-surface-inuse: scripts/probe-surface-inuse.c build/status-pixels.o
+	$(CC) -arch $(ARCH) -O2 -Isrc/menubar $< build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
+.PHONY: probe-surface-inuse
+probe-surface-inuse: build/probe-surface-inuse
+	@mkdir -p build/probe
+	./build/probe-surface-inuse > build/probe/surface-inuse.txt
