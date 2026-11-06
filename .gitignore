@@ -8,6 +8,7 @@ oxygen/
 oxygen-icons/
 kguiaddons/
 libplasma/
+ksvg/
 # and the artwork generated from them by `make assets`:
 assets/icons/
 assets/panel/

@@ -17,9 +17,12 @@
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
 #include <libavutil/imgutils.h>
+#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
 
+#ifndef CANDIDATES
 #define CANDIDATES 20
+#endif
 #define MAXSIDE 16384
 
 typedef struct {
@@ -34,6 +37,32 @@ die(const char *message)
 	exit(1);
 }
 
+/* A scaler from FRAME to W x H of FORMAT that converts with the frame's own
+ * colour matrix and range, as ffmpeg's scale filter does. */
+static struct SwsContext *
+scaler(const AVFrame *frame, int w, int h, enum AVPixelFormat format)
+{
+	struct SwsContext *sws;
+	const int *table, *inv;
+	int srcrange, dstrange, brightness, contrast, saturation;
+
+	sws = sws_getContext(frame->width, frame->height, frame->format, w, h,
+	    format, SWS_BICUBIC, NULL, NULL, NULL);
+	if (!sws)
+		die("unsupported pixel format");
+	if (frame->colorspace != AVCOL_SPC_UNSPECIFIED &&
+	    sws_getColorspaceDetails(sws, (int **)&inv, &srcrange,
+	    (int **)&table, &dstrange, &brightness, &contrast,
+	    &saturation) >= 0) {
+		if (frame->color_range != AVCOL_RANGE_UNSPECIFIED)
+			srcrange = frame->color_range == AVCOL_RANGE_JPEG;
+		sws_setColorspaceDetails(sws,
+		    sws_getCoefficients(frame->colorspace), srcrange, table,
+		    dstrange, brightness, contrast, saturation);
+	}
+	return sws;
+}
+
 /* An RGB24 copy of FRAME at W x H. */
 static uint8_t *
 convert(const AVFrame *frame, int w, int h)
@@ -44,10 +73,7 @@ convert(const AVFrame *frame, int w, int h)
 
 	if (!(rgb = malloc((size_t)w * h * 3)))
 		die("out of memory");
-	sws = sws_getContext(frame->width, frame->height, frame->format, w, h,
-	    AV_PIX_FMT_RGB24, SWS_BICUBIC, NULL, NULL, NULL);
-	if (!sws)
-		die("unsupported pixel format");
+	sws = scaler(frame, w, h, AV_PIX_FMT_RGB24);
 	dst[0] = rgb;
 	stride[0] = w * 3;
 	sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize, 0,
@@ -56,15 +82,43 @@ convert(const AVFrame *frame, int w, int h)
 	return rgb;
 }
 
-/* vf_thumbnail: per-channel histograms of the full frame. */
+/* vf_thumbnail: histograms of the decoded frame's own components. Planar
+ * formats count each of the first three planes at its subsampled size,
+ * deeper samples reduced to 8 bits; other formats are counted as RGB. */
 static void
 histogram(const AVFrame *frame, int *hist)
 {
+	const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(frame->format);
 	uint8_t *rgb;
 	size_t i, n = (size_t)frame->width * frame->height;
+	int c, x, y, w, h, shift, v;
 
-	rgb = convert(frame, frame->width, frame->height);
 	memset(hist, 0, 3 * 256 * sizeof(*hist));
+	if (d && (d->flags & AV_PIX_FMT_FLAG_PLANAR) &&
+	    !(d->flags & AV_PIX_FMT_FLAG_RGB) && d->nb_components >= 3) {
+		for (c = 0; c < 3; c++) {
+			const AVComponentDescriptor *cd = &d->comp[c];
+
+			w = c ? AV_CEIL_RSHIFT(frame->width, d->log2_chroma_w) :
+			    frame->width;
+			h = c ? AV_CEIL_RSHIFT(frame->height, d->log2_chroma_h) :
+			    frame->height;
+			shift = cd->depth > 8 ? cd->depth - 8 : 0;
+			for (y = 0; y < h; y++) {
+				const uint8_t *row = frame->data[cd->plane] +
+				    (size_t)y * frame->linesize[cd->plane];
+
+				for (x = 0; x < w; x++) {
+					v = cd->depth > 8 ?
+					    ((const uint16_t *)row)[x] >> shift :
+					    row[x * cd->step + cd->offset];
+					hist[c * 256 + (v & 255)]++;
+				}
+			}
+		}
+		return;
+	}
+	rgb = convert(frame, frame->width, frame->height);
 	for (i = 0; i < n; i++) {
 		hist[rgb[i * 3]]++;
 		hist[256 + rgb[i * 3 + 1]]++;
@@ -204,10 +258,7 @@ emit(const AVFrame *frame, int max, double rotation, int grow)
 	h = (turns % 2) ? fw : fh;
 	if (!(bgra = malloc((size_t)w * h * 4)))
 		die("out of memory");
-	sws = sws_getContext(frame->width, frame->height, frame->format, w, h,
-	    AV_PIX_FMT_BGRA, SWS_BICUBIC, NULL, NULL, NULL);
-	if (!sws)
-		die("unsupported pixel format");
+	sws = scaler(frame, w, h, AV_PIX_FMT_BGRA);
 	dst[0] = bgra;
 	stride[0] = w * 4;
 	sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize, 0,

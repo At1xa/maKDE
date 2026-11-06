@@ -26,6 +26,9 @@ local fixtures = {
 	{"h264.mkv", make("h264.mkv", src .. " -c:v libx264 -pix_fmt yuv420p")},
 	{"vp9.webm", make("vp9.webm", src .. " -c:v libvpx-vp9 -b:v 300k")},
 	{"rotated.mp4", make("rotated.mp4", "-display_rotation 90 " .. src .. " -c:v libx264 -pix_fmt yuv420p")},
+	{"hdr10.mkv", make("hdr10.mkv", src .. " -c:v libx265 -pix_fmt yuv420p10le -x265-params log-level=none -color_primaries bt2020 -color_trc smpte2084 -colorspace bt2020nc")},
+	{"fullrange.mkv", make("fullrange.mkv", src .. " -c:v libx264 -pix_fmt yuvj420p -color_range pc")},
+	{"av1.webm", make("av1.webm", src .. " -c:v libsvtav1 -pix_fmt yuv420p10le")},
 	{"odd.mkv", make("odd.mkv", "-f lavfi -i testsrc2=size=333x101:rate=10:duration=3 -c:v libx264 -pix_fmt yuv420p")},
 	{"cover.opus", (function()
 		local png = make("cover.png", "-f lavfi -i testsrc2=size=300x300 -frames:v 1")

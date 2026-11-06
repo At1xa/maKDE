@@ -4,7 +4,8 @@ namespace oxygenPanel {
 // solid: an opaque one-colour piece (the mask centers), filled instead of resampled
 // from 1024x1024 on every render; the result is identical and half the render time.
 // A solid piece keeps only its colour; its source bitmap is released.
-struct Piece { CGImageRef image=nullptr; double w=0,h=0; bool solid=false; CGFloat rgba[4]{}; };
+// tile: a centre KSvg repeats at its natural size (hint-tile-center) instead of stretching.
+struct Piece { CGImageRef image=nullptr; double w=0,h=0; bool solid=false; CGFloat rgba[4]{}; bool tile=false; };
 inline void findSolid(Piece &p){
  auto px=imagePixels(p.image);if(px[3]!=255)return;
  for(size_t i=4;i<px.size();i+=4)if(memcmp(&px[i],&px[0],4))return;
@@ -16,18 +17,26 @@ struct Margins { double left=0,top=0,right=0,bottom=0; };
 struct Assets {
  std::map<std::string,Piece> pieces;
  std::map<std::string,Margins> margins; // KSvg fixed margins per prefix (north, thick, ...)
+ std::map<std::string,Margins> insets; // KSvg hint-SIDE-inset per prefix, -1 where absent
+ std::set<std::string> composed; // sides whose centre composes over the borders
  Assets(const fs::path &dir,const std::string &only={}){
   try {
   std::ifstream f(dir/"pieces.tsv");need(bool(f),"Missing Oxygen piece manifest");
   bool found=only.empty()||only=="shadow"; // shadow tiles are not a frame
   auto wanted=[&](const std::string &n){return only.empty()||n.rfind(only+"-",0)==0||n.rfind("mask-"+only+"-",0)==0;};
-  bool compose=true;std::string name;while(f>>name){if(name=="frame"){std::string side;int flag;f>>side>>flag;need(flag==0||flag==1,"Unsupported frame composition");compose=flag;found|=side==only;continue;}
+  bool compose=true;std::set<std::string> tiled;std::string name;while(f>>name){
+   if(name=="tile"){std::string side;int flag;need(bool(f>>side>>flag),"Malformed tile hint");if(flag)tiled.insert(side);continue;}
+   if(name=="insets"){std::string prefix;Margins m;need(bool(f>>prefix>>m.left>>m.top>>m.right>>m.bottom),"Malformed insets");insets[prefix]=m;continue;}if(name=="frame"){std::string side;int flag;f>>side>>flag;need(flag==0||flag==1,"Unsupported frame composition");compose=flag;if(flag)composed.insert(side);found|=side==only;continue;}
    if(name=="margins"){std::string prefix;Margins m;need(bool(f>>prefix>>m.left>>m.top>>m.right>>m.bottom),"Malformed margins");margins[prefix]=m;continue;}
    double w,h;need(bool(f>>w>>h),"Malformed manifest");need(name.find('/')==std::string::npos,"Invalid piece name");
    if(!wanted(name))continue;
    bool fractional=!compose;
    auto &p=pieces.emplace(name,Piece{loadImage(dir/(name+".png")),fractional?w:std::round(w),fractional?h:std::round(h)}).first->second;
-   if(name.find("center")!=std::string::npos)findSolid(p);
+   if(name.find("center")!=std::string::npos){
+    auto side=name.rfind("mask-",0)==0?name.substr(5):name;side=side.substr(0,side.find('-'));
+    p.tile=tiled.count(side)>0;
+    findSolid(p);
+   }
   }
   need(found,"Missing Oxygen frame: "+only);
   } catch(...) {
@@ -61,8 +70,18 @@ inline std::map<std::string,CGRect> layout(const Assets&a,const std::string&p,do
  return out;
 }
 inline void draw(CGContextRef c,CGImageRef image,CGRect top,double height,double scale){CGContextDrawImage(c,CGRectMake(top.origin.x*scale,(height-top.origin.y-top.size.height)*scale,top.size.width*scale,top.size.height*scale),image);}
+// QPainter::drawTiledPixmap: whole tiles from the section's top-left, clipped to it.
+inline void tile(CGContextRef c,const Piece &p,CGRect top,double height,double scale){
+ need(p.w>0&&p.h>0,"Empty tiled piece");
+ CGContextSaveGState(c);
+ CGContextClipToRect(c,CGRectMake(top.origin.x*scale,(height-top.origin.y-top.size.height)*scale,top.size.width*scale,top.size.height*scale));
+ for(double y=0;y<top.size.height;y+=p.h)
+  for(double x=0;x<top.size.width;x+=p.w)
+   draw(c,p.image,CGRectMake(top.origin.x+x,top.origin.y+y,p.w,p.h),height,scale);
+ CGContextRestoreGState(c);
+}
 inline void draw(CGContextRef c,const Piece &p,CGRect top,double height,double scale){
- if(!p.solid)return draw(c,p.image,top,height,scale);
+ if(!p.solid)return p.tile?tile(c,p,top,height,scale):draw(c,p.image,top,height,scale);
  auto color=CGColorCreateSRGB(p.rgba[0],p.rgba[1],p.rgba[2],p.rgba[3]);CGContextSetFillColorWithColor(c,color);CGColorRelease(color);
  CGContextFillRect(c,CGRectMake(top.origin.x*scale,(height-top.origin.y-top.size.height)*scale,top.size.width*scale,top.size.height*scale));
 }
@@ -106,6 +125,8 @@ inline CGImageRef renderFrame(const Assets&a,const std::string&side,double w,dou
   auto out=CGBitmapContextCreateImage(c);need(out,"Cannot create Oxygen frame");return out;
 }
 inline CGImageRef render(const Assets&a,const std::string&side,double w,double h,double scale,unsigned borders=AllBorders){
+ // Without hint-compose-over-border (Breeze) KSvg paints the ordinary frame.
+ if(!a.composed.count(side))return renderFrame(a,side,w,h,scale,borders);
  Owned<CGImageRef,CGImageRelease> maskImage(renderMask(a,side,w,h,scale,borders));
  size_t pw=std::lround(w*scale),ph=std::lround(h*scale);
  Owned<CGContextRef,CGContextRelease> c(context(pw,ph));auto full=CGRectMake(0,0,w,h);

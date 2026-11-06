@@ -1,0 +1,33 @@
+#ifndef MAK4_OBJC_H
+#define MAK4_OBJC_H
+
+/*
+ * Requires objc/message.h and objc/runtime.h.
+ *
+ * Objective-C from C. A runtime image that uses Objective-C syntax carries
+ * __objc_imageinfo and selector references, and dyld never unloads it; the
+ * same calls made through objc_msgSend with registered selectors leave the
+ * image unloadable. Each macro casts objc_msgSend to the exact prototype:
+ * arm64 passes variadic arguments differently from fixed ones, and its
+ * objc_msgSend also returns structures.
+ *
+ * Memory is manual: MSG results follow Cocoa's naming rules, so alloc, new,
+ * copy and mutableCopy return owned references and everything else is
+ * autoreleased or borrowed.
+ */
+#define MSG(R, o, s) \
+    ((R (*)(id, SEL))objc_msgSend)((id)(o), sel_registerName(s))
+#define MSG1(R, o, s, T1, a1) \
+    ((R (*)(id, SEL, T1))objc_msgSend)((id)(o), sel_registerName(s), (a1))
+#define MSG2(R, o, s, T1, a1, T2, a2) \
+    ((R (*)(id, SEL, T1, T2))objc_msgSend)((id)(o), sel_registerName(s), \
+        (a1), (a2))
+#define MSG3(R, o, s, T1, a1, T2, a2, T3, a3) \
+    ((R (*)(id, SEL, T1, T2, T3))objc_msgSend)((id)(o), \
+        sel_registerName(s), (a1), (a2), (a3))
+#define MSG4(R, o, s, T1, a1, T2, a2, T3, a3, T4, a4) \
+    ((R (*)(id, SEL, T1, T2, T3, T4))objc_msgSend)((id)(o), \
+        sel_registerName(s), (a1), (a2), (a3), (a4))
+#define CLS(name) ((id)objc_getClass(name))
+
+#endif

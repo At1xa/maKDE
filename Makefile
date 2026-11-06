@@ -266,9 +266,10 @@ STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-
 
 build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h
 
-build/popup-material.o: src/menubar/popup-material.m src/menubar/popup-material.h
+build/popup-material.o: src/menubar/popup-material.c src/menubar/popup-material.h src/objc.h
 
-build/popup-content.o: src/menubar/popup-content.m src/menubar/popup-content.h src/menubar/popup-place.h
+build/popup-content.o: src/menubar/popup-content.c src/menubar/popup-content.h src/menubar/popup-place.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
 build/status-order.o: src/menubar/status-order.c src/menubar/status-order.h
 
@@ -403,10 +404,12 @@ build/transition-probe: scripts/transition-probe.mm src/menubar/native-overview.
 #   oxygen        Plasma theme, colours, look-and-feel   (panel frame)
 #   oxygen-icons  the icon theme                         (tray icons, folder icon)
 #   kguiaddons    KColorUtils                            (window buttons)
+#   ksvg          KSvg 6.19 FrameSvg and colour stylesheets (panel artwork)
 #   libplasma     Plasma 6.4.6 panel geometry            (panel layout)
 KDE_SOURCES := oxygen=https://invent.kde.org/plasma/oxygen.git@4ac6bae59ccc4140cad2dc585f2946aa78f99b7f \
                oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@acf76c74a1ab863a6cdf31d36ec29bbc710eed58 \
                kguiaddons=https://invent.kde.org/frameworks/kguiaddons.git@3309faa29c96ee580b313c7b4ab0ac08038386c1 \
+               ksvg=https://invent.kde.org/frameworks/ksvg.git@dc56f39510e68b916d64530f46dbb296beef95cc \
                libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.4.6
 .PHONY: kde-sources update-oxygen assets
 # The artwork's sources: the Plasma theme and colour scheme come from THEME_SOURCE,
@@ -415,10 +418,18 @@ THEME_SOURCE ?= oxygen
 PLASMA_THEME ?= oxygen
 ICON_THEME ?= oxygen-icons
 COLOR_SCHEME ?= Oxygen
+# An Aurorae decoration directory for the window buttons; empty draws Oxygen's.
+DECORATION ?=
 PLASMA_DIR := $(THEME_SOURCE)/desktoptheme/$(PLASMA_THEME)
 COLOR_FILE := $(THEME_SOURCE)/color-schemes/$(COLOR_SCHEME).colors
 THEME_ENV := PLASMA_DIR="$(PLASMA_DIR)" ICON_DIR="$(ICON_THEME)" COLOR_FILE="$(COLOR_FILE)"
-THEME_KEY := $(PLASMA_DIR) $(ICON_THEME) $(COLOR_FILE)
+THEME_KEY := $(PLASMA_DIR) $(ICON_THEME) $(COLOR_FILE) $(DECORATION)
+# KSvg falls back to Breeze for artwork a theme does not ship (Breeze Light and Dark
+# carry only colours), and recolours stylesheets with the theme's colours, or the
+# selected colour scheme for a theme without them.
+FALLBACK_DIR := libplasma/src/desktoptheme/breeze
+theme_svg = $(firstword $(wildcard $(PLASMA_DIR)/$(1)) $(FALLBACK_DIR)/$(1))
+THEME_COLORS := $(firstword $(wildcard $(PLASMA_DIR)/colors $(COLOR_FILE)))
 $(shell mkdir -p build; [ "$$(cat build/theme.stamp 2>/dev/null)" = "$(THEME_KEY)" ] || echo "$(THEME_KEY)" >build/theme.stamp)
 kde-sources:
 	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; spec=$${s#*=}; [ -d $$dir ] && continue; \
@@ -440,20 +451,28 @@ build/panel-export: src/dock/export.cpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/panel/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
-	./build/panel-export $(PLASMA_DIR)/widgets/panel-background.svg assets/panel
+	./build/panel-export $(call theme_svg,widgets/panel-background.svg) assets/panel $(THEME_COLORS)
 	cp $(PLASMA_DIR)/plasmarc assets/panel/plasmarc
 # The opaque panel pixels Plasma cross-fades in as panelOpacity rises (Panel.qml:166-180):
 # solid/widgets/panel-background.svg is the same frame without the themed 70% body opacity, and
 # keeps the theme's solid/ override convention inside the panel assets directory.
 assets/panel/solid/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
-	./build/panel-export $(PLASMA_DIR)/solid/widgets/panel-background.svg assets/panel/solid
+	./build/panel-export $(call theme_svg,solid/widgets/panel-background.svg) assets/panel/solid $(THEME_COLORS)
 
 KCOLORS := kguiaddons/src/colors
 build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | kde-sources
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Isrc/buttons -I$(KCOLORS) src/buttons/export.cpp $(KCOLORS)/kcolorutils.cpp $(KCOLORS)/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
-assets/buttons/close_active@2x.png: build/buttons-export build/theme.stamp
-	QT_QPA_PLATFORM=offscreen ./build/buttons-export assets/buttons
+assets/buttons/close_active@2x.png: $(if $(DECORATION),build/aurorae-export,build/buttons-export) build/theme.stamp
+	QT_QPA_PLATFORM=offscreen $(if $(DECORATION),./build/aurorae-export "$(DECORATION)",./build/buttons-export) assets/buttons
+
+build/aurorae-export: src/buttons/aurorae-export.cpp
+	@mkdir -p build
+	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
+.PHONY: test-aurorae-export
+test-aurorae-export: build/aurorae-export
+	luajit tests/aurorae-export.lua build/aurorae-export
+test: test-aurorae-export
 
 build/icon-lookup: src/icon-lookup.c src/arg.h
 	@mkdir -p build
@@ -581,6 +600,17 @@ build/raster-settle: scripts/panel-raster-render.cpp build/raster-settle.o build
 build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.h src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/menu-panel.o $(CACHE_LIBS) -framework AppKit -o $@
+
+# Breeze, Breeze Light and Breeze Dark through the exporter and frame.hpp.
+build/theme-frames-test: tests/theme-frames.cpp tests/check.hpp src/dock/frame.hpp src/iconcache.hpp
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< $(CACHE_LIBS) -o $@
+.PHONY: test-theme-frames
+test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
+	@mkdir -p build/probe/theme-frames
+	QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/breeze >/dev/null
+	for t in breeze-light breeze-dark; do QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
+	./build/theme-frames-test build/probe/theme-frames/breeze=239,240,241 build/probe/theme-frames/breeze-light=239,240,241 build/probe/theme-frames/breeze-dark=32,35,38
+test: test-theme-frames
 
 
 build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp build/menu-panel.o
@@ -1854,8 +1884,15 @@ build/layer-roots.o build/reveal-state.o build/companion-policy.o build/window-d
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/popup-material.o build/popup-content.o:
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
+build/popup-material.o:
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+
+build/popup-material-test: tests/popup-material.m build/popup-material.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/popup-material.o -framework AppKit -framework QuartzCore -o $@
+.PHONY: test-popup-material
+test-popup-material: build/popup-material-test
+	./build/popup-material-test
+test: test-popup-material
 
 build/icon-owner.o build/source-layout-bridge.o build/composition-cache.o \
     build/fade-sources.o build/status-accessibility.o \
@@ -2065,9 +2102,9 @@ build/menu-input.o: src/menubar/menu-input.m src/menubar/menu-sources.h src/menu
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions -fvisibility=hidden -c $< -o $@
 
-build/command-reply.o: src/menubar/command-reply.m src/menubar/command-reply.h
+build/command-reply.o: src/menubar/command-reply.c src/menubar/command-reply.h src/objc.h
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
 build/command-reply-test: tests/command-reply.m build/command-reply.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< build/command-reply.o -framework Foundation -o $@
@@ -2157,3 +2194,11 @@ build/probe-surface-inuse: scripts/probe-surface-inuse.c build/status-pixels.o
 probe-surface-inuse: build/probe-surface-inuse
 	@mkdir -p build/probe
 	./build/probe-surface-inuse > build/probe/surface-inuse.txt
+
+# Runtime objects converted to C. dyld never unloads an image with Objective-C
+# metadata, so these must stay free of it (optimization: per-app stale images).
+OBJC_FREE := build/command-reply.o build/popup-content.o build/popup-material.o
+.PHONY: test-objc-free
+test-objc-free: $(OBJC_FREE)
+	@for o in $(OBJC_FREE); do if otool -l $$o | grep -q __objc; then echo "FAIL: $$o has Objective-C metadata"; exit 1; fi; done; echo "PASS: $(words $(OBJC_FREE)) runtime objects carry no Objective-C metadata"
+test: test-objc-free
