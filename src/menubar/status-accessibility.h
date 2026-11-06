@@ -1,21 +1,22 @@
 #ifndef MAK4_STATUS_ACCESSIBILITY_H
 #define MAK4_STATUS_ACCESSIBILITY_H
 
-/* Requires AppKit/AppKit.h. Main thread only. */
+/* Requires objc/runtime.h and objc.h. Main thread only. Returned objects
+ * are autoreleased. */
 #ifdef __cplusplus
 extern "C" {
 #endif
-NSDictionary *mak4_status_accessibility(NSView *view, int menu);
-int mak4_status_accessibility_press(NSView *view);
-int mak4_status_accessibility_activate(NSView *view, int menu,
+id mak4_status_accessibility(id view, int menu);
+int mak4_status_accessibility_press(id view);
+int mak4_status_accessibility_activate(id view, int menu,
     BOOL (^present)(void));
-int mak4_status_accessibility_activate_context(NSView *view, int menu,
-    NSInteger window, void (^set_event)(NSEvent *), BOOL (^present)(void));
-int mak4_status_accessibility_control_context(NSView *view, NSString *identity,
-    NSInteger window, void (^set_event)(NSEvent *));
-NSArray *mak4_status_accessibility_request(const char *request);
-int mak4_status_accessibility_request_context(NSView *view, int menu,
-    NSArray *request, NSInteger window, void (^set_event)(NSEvent *),
+int mak4_status_accessibility_activate_context(id view, int menu,
+    long window, void (^set_event)(ARG(NSEvent)), BOOL (^present)(void));
+int mak4_status_accessibility_control_context(id view, id identity,
+    long window, void (^set_event)(ARG(NSEvent)));
+id mak4_status_accessibility_request(const char *request);
+int mak4_status_accessibility_request_context(id view, int menu,
+    id request, long window, void (^set_event)(ARG(NSEvent)),
     BOOL (^present)(void));
 #ifdef __cplusplus
 }

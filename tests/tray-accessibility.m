@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/status-accessibility.h"
 #include "../src/panel/tray-accessibility.h"
 
@@ -145,7 +146,7 @@ multiple_controls(void)
 	CHECK(!mak4_status_accessibility_request(""));
 	CHECK(!mak4_status_accessibility_request("1 "));
 	CHECK(!mak4_status_accessibility_request("1 2 3"));
-	CHECK(mak4_status_accessibility_request("1 2").count == 2);
+	CHECK([(NSArray *)mak4_status_accessibility_request("1 2") count] == 2);
 	CHECK(![firstproxy accessibilityPerformPress]);
 	slot.hidden = NO;
 	owner.controls = @[second];

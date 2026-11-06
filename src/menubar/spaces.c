@@ -1,0 +1,273 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <ColorSync/ColorSync.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
+#include <inttypes.h>
+#include <mach-o/loader.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "../objc.h"
+#include "skylight-build.h"
+#include "spaces.h"
+
+typedef int (*Height)(uint32_t, int32_t *);
+typedef CFArrayRef (*Copy)(uint32_t);
+typedef uint32_t (*Connection)(void);
+
+static void *
+skylight(const char *name)
+{
+	void *p = dlsym(RTLD_DEFAULT, name);
+
+	return mak4_skylight_build(p) ? p : NULL;
+}
+
+static id
+get(id dictionary, const char *key)
+{
+	return MSG1(id, dictionary, "objectForKey:", id, STR(key));
+}
+
+static int
+kind(id object, const char *name)
+{
+	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
+}
+
+static int
+same(id a, id b)
+{
+	return a && MSG1(BOOL, a, "isEqual:", id, b);
+}
+
+static int
+integer(id value)
+{
+	return value ? MSG(int, value, "intValue") : 0;
+}
+
+static uint64_t
+id64(id dictionary)
+{
+	id value = dictionary ? get(dictionary, "id64") : 0;
+
+	return value ? MSG(unsigned long long, value, "unsignedLongLongValue") :
+	    0;
+}
+
+static unsigned long
+count(id array)
+{
+	return array ? MSG(unsigned long, array, "count") : 0;
+}
+
+static id
+at(id array, unsigned long i)
+{
+	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
+}
+
+int
+mak4_native_menubar_height(uint32_t display)
+{
+	static Height getter;
+	static int looked;
+	int32_t height = 0;
+
+	if (!looked) {
+		getter = (Height)skylight("SLSGetDisplayMenubarHeight");
+		looked = 1;
+	}
+	return getter && getter(display, &height) == 0 && height > 0 ?
+	    height : -1;
+}
+
+id
+mak4_native_managed_displays(void)
+{
+	static Copy copy;
+	static Connection connection;
+	static int looked;
+	CFArrayRef result;
+
+	if (!looked) {
+		copy = (Copy)skylight("SLSCopyManagedDisplaySpaces");
+		connection = (Connection)skylight("SLSMainConnectionID");
+		looked = 1;
+	}
+	if (!copy || !connection || !(result = copy(connection())))
+		return 0;
+	MSG(id, (id)result, "autorelease");
+	return kind((id)result, "NSArray") ? (id)result : 0;
+}
+
+/* The display's UUID string, autoreleased, or 0. */
+static id
+identifier(uint32_t display)
+{
+	CFUUIDRef uuid = CGDisplayCreateUUIDFromDisplayID(display);
+	CFStringRef text;
+
+	if (!uuid)
+		return 0;
+	text = CFUUIDCreateString(NULL, uuid);
+	CFRelease(uuid);
+	return text ? MSG(id, (id)text, "autorelease") : 0;
+}
+
+static int
+matches(id displays, id entry, id name)
+{
+	id entryname = get(entry, "Display Identifier");
+
+	return same(entryname, name) || (count(displays) == 1 &&
+	    same(entryname, STR("Main")));
+}
+
+id
+mak4_native_display_space(id displays, uint32_t display)
+{
+	id name = identifier(display), entry, current;
+	unsigned long i;
+
+	if (!name)
+		return 0;
+	for (i = 0; i < count(displays); i++) {
+		entry = at(displays, i);
+		if (!kind(entry, "NSDictionary") || !matches(displays, entry, name))
+			continue;
+		current = get(entry, "Current Space");
+		return kind(current, "NSDictionary") ? current : 0;
+	}
+	return 0;
+}
+
+uint64_t
+mak4_native_wall_space(id displays, uint32_t display)
+{
+	id current = mak4_native_display_space(displays, display), wall;
+
+	if (!current || integer(get(current, "type")) != 4)
+		return 0;
+	wall = get(current, "WallSpace");
+	return kind(wall, "NSDictionary") && integer(get(wall, "type")) == 6 ?
+	    id64(wall) : 0;
+}
+
+int
+mak4_native_fullscreen(uint32_t display)
+{
+	id c = CLS("NSMenuUtils");
+	SEL s = sel_registerName("isDisplayFullScreen:");
+	Method m = c ? class_getClassMethod((Class)c, s) : NULL;
+
+	return m && !strcmp(method_getTypeEncoding(m), "B20@0:8I16") &&
+	    ((BOOL (*)(id, SEL, uint32_t))objc_msgSend)(c, s, display);
+}
+
+uint64_t
+mak4_native_space(void)
+{
+	id c = CLS("NSMenuUtils");
+	SEL s = sel_registerName("activeSpaceOnDisplay:");
+	Method m = c ? class_getClassMethod((Class)c, s) : NULL;
+
+	if (!m || strcmp(method_getTypeEncoding(m), "Q24@0:8^I16"))
+		return 0;
+	return ((uint64_t (*)(id, SEL, uint32_t *))objc_msgSend)(c, s, NULL);
+}
+
+uint64_t
+mak4_native_fullscreen_space(id screen, const char *name)
+{
+	id c = CLS("_NSFullScreenSpace"), instance;
+	SEL s = sel_registerName("visibleFullScreenSpaceOnScreen:"), tile;
+	Method m = c ? class_getClassMethod((Class)c, s) : NULL, getter;
+
+	if (!m || strcmp(method_getTypeEncoding(m), "@24@0:8@16"))
+		return 0;
+	instance = ((id (*)(id, SEL, id))objc_msgSend)(c, s, screen);
+	tile = sel_registerName(name);
+	getter = instance ? class_getInstanceMethod(object_getClass(instance),
+	    tile) : NULL;
+	return getter && !strcmp(method_getTypeEncoding(getter), "Q16@0:8") ?
+	    ((uint64_t (*)(id, SEL))objc_msgSend)(instance, tile) : 0;
+}
+
+uint32_t
+mak4_screen_display(id screen)
+{
+	id number = get(MSG(id, screen, "deviceDescription"), "NSScreenNumber");
+
+	return number ? MSG(unsigned int, number, "unsignedIntValue") : 0;
+}
+
+size_t
+mak4_space_targets(id topology, struct mak4_space_target *targets,
+    size_t capacity)
+{
+	id screens, screen, name, entry, spaces, space, wall;
+	unsigned long s, e, k;
+	uint64_t parent, output;
+	uint32_t display;
+	size_t n = 0;
+	int type;
+
+	if (!topology)
+		topology = mak4_native_managed_displays();
+	screens = MSG(id, CLS("NSScreen"), "screens");
+	for (s = 0; s < count(screens); s++) {
+		screen = at(screens, s);
+		display = mak4_screen_display(screen);
+		name = identifier(display);
+		for (e = 0; e < count(topology); e++) {
+			entry = at(topology, e);
+			if (!matches(topology, entry, name))
+				continue;
+			spaces = get(entry, "Spaces");
+			for (k = 0; k < count(spaces); k++) {
+				space = at(spaces, k);
+				type = integer(get(space, "type"));
+				parent = output = id64(space);
+				if (type == 4) {
+					wall = get(space, "WallSpace");
+					if (integer(get(wall, "type")) != 6)
+						continue;
+					output = id64(wall);
+				} else if (type != 0)
+					continue;
+				if (!parent || !output)
+					continue;
+				if (n < capacity)
+					targets[n] = (struct mak4_space_target){
+					    screen, MSG(CGRect, screen, "frame"),
+					    display, parent, output, type == 4};
+				n++;
+			}
+		}
+	}
+	return n;
+}
+
+int
+mak4_space_current(const struct mak4_space_target *target, id topology)
+{
+	if (!target->space)
+		return 1;
+	if (!topology)
+		topology = mak4_native_managed_displays();
+	return id64(mak4_native_display_space(topology, target->display)) ==
+	    target->parent;
+}
+
+void
+mak4_space_key(const struct mak4_space_target *target, char *key)
+{
+	snprintf(key, 48, "%" PRIu32 ":%" PRIu64, target->display,
+	    target->space);
+}

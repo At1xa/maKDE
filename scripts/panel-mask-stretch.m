@@ -3,6 +3,7 @@
 #import <Metal/Metal.h>
 #include <stdio.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/raster-stretch.h"
 #include "../src/menubar/mask-image.h"
 

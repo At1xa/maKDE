@@ -1,3 +1,4 @@
+#include "../objc.h"
 #include "command-reply.h"
 // Independent menu surface. Keeps real menus in their owning process for actions.
 // Native bar reservation and status windows are intentionally separate milestones.
@@ -14,7 +15,6 @@
 #include "reveal-state.h"
 #include "hosted-panel.h"
 #include "menu-accessibility.h"
-#include "../objc.h"
 #include "menu-model.h"
 #include "menu-view.h"
 #include "menu-session.h"
@@ -127,11 +127,10 @@ static void trackView(NSView *self,NSInteger index) {
     if(NSMenu *sourceMenu=item.submenu){
         [sourceMenu update];
         NSMenu *menu=[sourceMenu copy];
-        session.popup=mak4_popup_menu_create(sourceMenu,menu);
-        if(!session.popup)throw std::runtime_error("Cannot create popup menu");
-        menu=mak4_popup_menu_display(session.popup);
-        session.sourceMenu=sourceMenu;
-        session.menu=menu;
+        NSObject *popup=mak4_popup_menu_create(sourceMenu,menu);
+        if(!popup)throw std::runtime_error("Cannot create popup menu");
+        menu=mak4_popup_menu_display(popup);
+        mak4_menu_session_present(popup,sourceMenu,menu);
         [menu update];
         // The location is the content frame's top-left; offset by the padding so the window
         // edge, not the first item, meets the bar. menu.size is the padded window size.

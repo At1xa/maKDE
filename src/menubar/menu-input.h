@@ -1,11 +1,12 @@
 #ifndef MAK4_MENU_INPUT_H
 #define MAK4_MENU_INPUT_H
 
-/* Requires AppKit and native-events.h. Main-thread calls only. */
+/* Requires objc/runtime.h, objc.h and native-events.h. Main-thread calls
+ * only. */
 struct Mak4MenuInput {
-	__unsafe_unretained NSArray<NSPanel *> *panels;
-	__unsafe_unretained NSArray<NSView *> *views;
-	__unsafe_unretained NSObject *model;
+	OBJ(NSArray) panels;
+	OBJ(NSArray) views;
+	OBJ(NSObject) model;
 	const struct mak4_menu_sources *sources;
 	int integrated;
 	double height;

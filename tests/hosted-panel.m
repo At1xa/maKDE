@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/hosted-panel.h"
 
 #define CHECK(e) do { \

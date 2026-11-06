@@ -1,3 +1,4 @@
+#include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>

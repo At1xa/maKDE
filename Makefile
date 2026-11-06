@@ -56,7 +56,7 @@ build/menubar-icons.dylib build/menubar-icon-host-test: src/menubar/status-activ
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-metrics.o
 build/panel-row-test: src/panel/tray-grid.h build/tray-metrics.o
 build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.hpp src/panel/icon-highlight.h
-build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/window-moves.h build/window-moves.o src/menubar/native-presentation.hpp src/menubar/skylight-build.h src/panel/window-events.h
+build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/window-moves.h build/window-moves.o src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-events.h
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/menubar/reveal-state.h
 
 build/window-events-live-test: tests/window-events.m src/panel/window-events.h build/window-events.o
@@ -533,6 +533,8 @@ build/panel-image.o: src/menubar/panel-image.cpp src/menubar/panel-image.hpp src
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
 
 build/raster-stretch.o: src/menubar/raster-stretch.c src/menubar/raster-stretch.h
+build/surface.o: src/menubar/surface.c src/objc.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/panel-theme.h
+build/spaces.o: src/menubar/spaces.c src/objc.h src/menubar/spaces.h src/menubar/skylight-build.h
 
 build/mask-image.o: src/menubar/mask-image.c src/objc.h src/menubar/mask-image.h
 
@@ -566,7 +568,7 @@ test-window-coverage: build/window-coverage-test
 	./build/window-coverage-test
 test-suite: test-window-coverage
 
-MENU_PANEL_OBJECTS = build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-theme.o build/panel-geometry.o
+MENU_PANEL_OBJECTS = build/surface.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-theme.o build/panel-geometry.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 
@@ -628,7 +630,7 @@ test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
 test-suite: test-theme-frames
 
 
-build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp build/menu-panel.o
+build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
 
@@ -641,8 +643,8 @@ build/reveal-state-test: tests/reveal-state.c src/menubar/reveal-state.h build/r
 test-native-reveal: build/mak4-hash build/reveal-state.o
 	bash tests/reveal-native.sh
 
-build/space-windows-test: tests/space-windows.mm tests/check.hpp src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/skylight-build.h
-	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+build/space-windows-test: tests/space-windows.mm tests/check.hpp src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h build/spaces.o src/menubar/skylight-build.h
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/spaces.o -framework AppKit -o $@
 .PHONY: test-space-windows
 test-space-windows: build/space-windows-test
 	./build/space-windows-test
@@ -1005,7 +1007,7 @@ test-status-ax-target: build/status-ax-target-test
 	./build/status-ax-target-test
 test-suite: test-status-ax-target
 
-build/status-accessibility.o: src/menubar/status-accessibility.m src/menubar/status-accessibility.h src/menubar/status-ax-target.h
+build/status-accessibility.o: src/menubar/status-accessibility.c src/objc.h src/menubar/status-accessibility.h src/menubar/status-ax-target.h
 
 build/tray-accessibility.o: src/panel/tray-accessibility.m src/panel/tray-accessibility.h
 
@@ -1047,9 +1049,9 @@ test-status-record: build/status-record-test
 	./build/status-record-test
 test-suite: test-status-record
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
-MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/panel/status-notice.h src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/skylight-build.h src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o
+MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/panel/status-notice.h src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/remote-view.hpp
-build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/work-area.hpp src/menubar/native-titles.h build/native-titles.o build/appkit-method.o src/menubar/popup-menu.h build/popup-menu.o src/menubar/reveal-state.h src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/native-events.h build/native-events.o src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
+build/menubar-bar.dylib: src/menubar/bar.mm src/menubar/work-area.hpp src/menubar/native-titles.h build/native-titles.o build/appkit-method.o src/menubar/popup-menu.h build/popup-menu.o src/menubar/reveal-state.h src/panel/clock-renderer.hpp src/panel/row-geometry.h src/menubar/native-events.h build/native-events.o src/menubar/surface-config.hpp src/menubar/surface.h $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
 	$(CXX) $(DYLIB) -fobjc-arc $< build/command-reply.o build/native-titles.o build/appkit-method.o build/menu-panel.o build/hosted-panel.o build/weak-ivar.o build/menu-accessibility.o build/menu-model.o build/menu-view.o build/menu-session.o build/menu-input.o build/native-events.o build/popup-menu.o build/popup-hold.o build/reveal-state.o build/menu-sources.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -framework CoreText -o $@
 
@@ -1087,9 +1089,9 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/menubar-status.dylib: src/menubar/status.mm src/menubar/native-events.h build/native-events.o src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
+build/menubar-status.dylib: src/menubar/status.mm src/menubar/native-events.h build/native-events.o src/menubar/surface-config.hpp src/menubar/surface.h $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/command-reply.o build/menu-panel.o build/native-events.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/tray-metrics.o build/status-view.o build/objc-try.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusView_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/command-reply.o build/menu-panel.o build/native-events.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/tray-metrics.o build/status-view.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
 
 build/menubar-status: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
 	@mkdir -p build
@@ -1180,7 +1182,7 @@ test-status-launch: build/status-launch-test
 	luajit tests/time-budget.lua 0.10 test-status-launch -- ./build/status-launch-test
 
 build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
-build/menubar-status.dylib build/menubar-status-test.dylib: build/status-pixels.o build/status-view.o build/objc-try.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o build/status-lifecycle.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-order.h src/menubar/status-accessibility.h
+build/menubar-status.dylib build/menubar-status-test.dylib: build/status-pixels.o build/status-view.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o build/status-lifecycle.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-order.h src/menubar/status-accessibility.h
 
 build/status-lifecycle.o: src/menubar/status-lifecycle.m src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-model.h
 	@mkdir -p build
@@ -1215,7 +1217,7 @@ test-status-registration: build/status-registration-test
 	./build/status-registration-test
 test-suite: test-status-registration
 
-build/status-views.o: src/menubar/status-views.m src/menubar/status-views.h src/menubar/status-model.h
+build/status-views.o: src/menubar/status-views.c src/objc.h src/menubar/status-views.h src/menubar/status-model.h
 
 build/status-views-test: tests/status-views.m build/status-views.o $(STATUS_MODELS)
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions $< build/status-views.o $(STATUS_MODELS) -framework AppKit -o $@
@@ -1474,17 +1476,17 @@ test-native-events: build/menubar-events-test
 
 build/menubar-status-test: tests/menubar-status.mm build/hosted-panel.o build/weak-ivar.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< build/status-pixels.o build/status-view.o build/objc-try.o build/status-canvas.o build/hosted-panel.o build/weak-ivar.o -framework AppKit -framework IOSurface -framework QuartzCore -lbsm -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc $< build/status-pixels.o build/status-view.o build/status-canvas.o build/hosted-panel.o build/weak-ivar.o -framework AppKit -framework IOSurface -framework QuartzCore -lbsm -o $@
 
-build/menubar-status-test: build/status-pixels.o build/status-view.o build/objc-try.o build/status-canvas.o src/menubar/status-pixels.h src/menubar/status-view.h
+build/menubar-status-test: build/status-pixels.o build/status-view.o build/status-canvas.o src/menubar/status-pixels.h src/menubar/status-view.h
 
 .PHONY: test-status-drawing
 test-status-drawing: build/menubar-status-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --windowless-tray-only
 
-build/menubar-status-test.dylib: src/menubar/status.mm src/menubar/native-events.h build/native-events.o src/menubar/surface-config.hpp $(MENU_PANEL_DEPS) | build/mak4-hash
+build/menubar-status-test.dylib: src/menubar/status.mm src/menubar/native-events.h build/native-events.o src/menubar/surface-config.hpp src/menubar/surface.h $(MENU_PANEL_DEPS) | build/mak4-hash
 	@mkdir -p build
-	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/command-reply.o build/menu-panel.o build/native-events.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/tray-metrics.o build/status-view.o build/objc-try.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
+	$(CXX) $(DYLIB) -fobjc-arc -DMAK4_STATUS_CLASS=MAK4StatusTest_$$(build/mak4-hash -a 256 $^ | build/mak4-hash -a 256 | cut -c1-16) $< build/command-reply.o build/menu-panel.o build/native-events.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore build/status-pixels.o build/status-transport.o build/tray-metrics.o build/status-view.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o $(STATUS_MODELS) build/popup-place.o build/popup-material.o -framework IOSurface -lbsm -o $@
 
 build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/control-port.hpp
 	@mkdir -p build
@@ -1519,7 +1521,7 @@ build/task-applet.o: src/panel/task-applet.mm src/panel/task-applet.hpp src/pane
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
-build/panel-preview.o: src/panel/preview.mm src/panel/preview.hpp src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/clock-renderer.hpp src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/menubar/surface-config.hpp src/menubar/panel-theme.h src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/skylight-build.h src/dock/frame.hpp src/iconcache.hpp
+build/panel-preview.o: src/panel/preview.mm src/panel/preview.hpp src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/clock-renderer.hpp src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-theme.h src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
@@ -1530,7 +1532,7 @@ build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h
 test-server-settings: build/panel-items
 	luajit tests/server-settings.lua
 
-build/panel-items: src/panel/items-cli.mm src/panel/server-settings.mm src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp build/panel-preview.o src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/panel-items: src/panel/items-cli.mm src/panel/server-settings.mm src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp src/menubar/surface.h build/panel-preview.o src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm src/panel/server-settings.mm build/server-settings.o src/panel/panel-host.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
@@ -1539,7 +1541,7 @@ build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o 
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/task-model.o build/launch-environment.o -framework AppKit -o $@
 
-build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp build/dock-items.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/surface.h build/dock-items.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 
 .PHONY: test-panel-host
@@ -1679,7 +1681,7 @@ test-menu-layout: build/menubar-bar-test build/menubar-bar.dylib
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
 test-suite: test-menu-layout
 
-build/panel-preview-test: tests/panel-preview.mm tests/check.hpp build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
+build/panel-preview-test: tests/panel-preview.mm tests/check.hpp build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.hpp $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
 
@@ -1898,21 +1900,23 @@ test-popup-material: build/popup-material-test
 test-suite: test-popup-material
 
 build/icon-owner.o build/source-layout-bridge.o build/composition-cache.o \
-    build/fade-sources.o build/status-accessibility.o \
+    build/fade-sources.o \
     build/tray-accessibility.o build/tray-layout.o build/status-launch.o \
-    build/status-views.o build/tray-expander.o:
+    build/tray-expander.o:
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
-OBJC_C := build/status-view.o build/status-slot.o build/status-registration.o build/popup-hold.o build/menu-model.o build/native-titles.o
-$(OBJC_C):
+OBJC_C := build/status-view.o build/status-slot.o build/status-registration.o build/popup-hold.o build/menu-model.o build/native-titles.o build/native-events.o build/menu-accessibility.o build/menu-view.o build/menu-session.o build/menu-input.o build/popup-menu.o build/hosted-panel.o build/status-views.o build/status-accessibility.o build/surface.o build/spaces.o
+$(OBJC_C): build/objc-try.o
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fexceptions -fblocks -c $(filter %.c,$^) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fexceptions -fblocks -c $(filter %.c,$^) -o $@.c.o
+	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
+	rm -f $@.c.o
 
 build/objc-try.o: src/objc-try.cpp
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
+	$(CXX) -arch $(ARCH) -O2 -Wall -Wextra -c $< -o $@
 
 build/raster-stretch.o build/task-theme.o build/mask-image.o:
 	@mkdir -p build
@@ -2002,9 +2006,7 @@ test-status-slot: build/status-slot-test
 test-suite: test-status-slot
 
 build/menubar-bar.dylib: build/hosted-panel.o build/weak-ivar.o
-build/hosted-panel.o: src/menubar/hosted-panel.m src/menubar/hosted-panel.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fvisibility=hidden -c $< -o $@
+build/hosted-panel.o: src/menubar/hosted-panel.c src/objc.h src/menubar/hosted-panel.h
 
 build/hosted-panel-test: tests/hosted-panel.m build/hosted-panel.o build/weak-ivar.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< build/hosted-panel.o build/weak-ivar.o -framework AppKit -o $@
@@ -2018,9 +2020,7 @@ build/weak-ivar.o: src/menubar/weak-ivar.c src/menubar/weak-ivar.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fvisibility=hidden -c $< -o $@
 
 build/menubar-bar.dylib: build/menu-accessibility.o
-build/menu-accessibility.o: src/menubar/menu-accessibility.m src/menubar/menu-accessibility.h src/menubar/weak-ivar.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fvisibility=hidden -c $< -o $@
+build/menu-accessibility.o: src/menubar/menu-accessibility.c src/objc.h src/menubar/menu-accessibility.h src/menubar/weak-ivar.h
 
 build/menu-accessibility-test: tests/menu-accessibility.m build/menu-accessibility.o build/weak-ivar.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< build/menu-accessibility.o build/weak-ivar.o -framework AppKit -o $@
@@ -2029,9 +2029,7 @@ test-menu-accessibility: build/menu-accessibility-test
 	./build/menu-accessibility-test
 test-suite: test-menu-accessibility
 
-build/popup-menu.o: src/menubar/popup-menu.m src/menubar/popup-menu.h src/menubar/weak-ivar.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions -fvisibility=hidden -c $< -o $@
+build/popup-menu.o: src/menubar/popup-menu.c src/objc.h src/menubar/popup-menu.h src/menubar/weak-ivar.h
 
 build/popup-menu-test: tests/popup-menu.m build/popup-menu.o build/weak-ivar.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions $< build/popup-menu.o build/weak-ivar.o -framework AppKit -o $@
@@ -2064,9 +2062,7 @@ test-menu-model: build/menu-model-test
 test-suite: test-menu-model
 
 build/menubar-bar.dylib: build/menu-view.o
-build/menu-view.o: src/menubar/menu-view.m src/menubar/menu-view.h src/menubar/menu-model.h src/menubar/menu-accessibility.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions -fvisibility=hidden -c $< -o $@
+build/menu-view.o: src/menubar/menu-view.c src/objc.h src/menubar/menu-view.h src/menubar/menu-model.h src/menubar/menu-accessibility.h
 
 build/menu-view-test: tests/menu-view.m build/menu-view.o build/menu-model.o build/menu-accessibility.o build/weak-ivar.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions $< build/menu-view.o build/menu-model.o build/menu-accessibility.o build/weak-ivar.o -framework AppKit -framework CoreText -o $@
@@ -2086,9 +2082,7 @@ test-popup-hold: build/popup-hold-test
 test-suite: test-popup-hold
 
 build/menubar-bar.dylib: build/menu-session.o
-build/menu-session.o: src/menubar/menu-session.m src/menubar/menu-session.h src/menubar/menu-view.h src/menubar/menu-model.h src/menubar/popup-hold.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions -fvisibility=hidden -c $< -o $@
+build/menu-session.o: src/menubar/menu-session.c src/objc.h src/menubar/menu-session.h src/menubar/menu-view.h src/menubar/menu-model.h src/menubar/popup-hold.h
 
 build/menu-session-test: tests/menu-session.m build/menu-session.o build/menu-input.o build/menu-sources.o build/native-events.o build/popup-menu.o build/menu-view.o build/menu-model.o build/menu-accessibility.o build/weak-ivar.o build/popup-hold.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions $< build/menu-session.o build/menu-input.o build/menu-sources.o build/native-events.o build/popup-menu.o build/menu-view.o build/menu-model.o build/menu-accessibility.o build/weak-ivar.o build/popup-hold.o -framework AppKit -framework CoreText -o $@
@@ -2097,14 +2091,10 @@ test-menu-session: build/menu-session-test
 	./build/menu-session-test
 test-suite: test-menu-session
 
-build/native-events.o: src/menubar/native-events.m src/menubar/native-events.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions -fvisibility=hidden -c $< -o $@
+build/native-events.o: src/menubar/native-events.c src/objc.h src/menubar/native-events.h
 
 build/menubar-bar.dylib: build/menu-input.o
-build/menu-input.o: src/menubar/menu-input.m src/menubar/menu-sources.h src/menubar/menu-input.h src/menubar/menu-session.h src/menubar/menu-model.h src/menubar/menu-view.h src/menubar/native-events.h src/menubar/popup-menu.h src/menubar/panel-geometry.h
-	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions -fvisibility=hidden -c $< -o $@
+build/menu-input.o: src/menubar/menu-input.c src/objc.h src/menubar/menu-sources.h src/menubar/menu-input.h src/menubar/menu-session.h src/menubar/menu-model.h src/menubar/menu-view.h src/menubar/native-events.h src/menubar/popup-menu.h src/menubar/panel-geometry.h
 
 build/command-reply.o: src/menubar/command-reply.c src/menubar/command-reply.h src/objc.h
 	@mkdir -p build

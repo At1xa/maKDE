@@ -17,27 +17,12 @@ struct Target {
 };
 inline std::vector<Target> targets(NSArray *topology=nil) {
     if(!topology)topology=nativePresentation::managedDisplays();
+    size_t n=mak4_space_targets(topology,nullptr,0);
+    std::vector<mak4_space_target> found(n);
+    n=mak4_space_targets(topology,found.data(),n);
     std::vector<Target> result;
-    for(NSScreen *screen in NSScreen.screens){
-        uint32_t display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-        CFUUIDRef uuid=CGDisplayCreateUUIDFromDisplayID(display);
-        NSString *identifier=uuid?CFBridgingRelease(CFUUIDCreateString(nullptr,uuid)):nil;
-        if(uuid)CFRelease(uuid);
-        for(NSDictionary *entry in topology){
-            if(![entry[@"Display Identifier"] isEqual:identifier] &&
-               !(topology.count==1 && [entry[@"Display Identifier"] isEqual:@"Main"]))continue;
-            for(NSDictionary *space in entry[@"Spaces"]){
-                int type=[space[@"type"] intValue];
-                uint64_t parent=[space[@"id64"] unsignedLongLongValue],output=parent;
-                if(type==4){
-                    NSDictionary *wall=space[@"WallSpace"];
-                    if([wall[@"type"] intValue]!=6)continue;
-                    output=[wall[@"id64"] unsignedLongLongValue];
-                }else if(type!=0)continue;
-                if(parent && output)result.push_back({screen,display,parent,output,type==4});
-            }
-        }
-    }
+    for(size_t i=0;i<n && i<found.size();++i)
+        result.push_back({found[i].screen,found[i].display,found[i].parent,found[i].space,found[i].fullscreen!=0});
     return result;
 }
 inline const void *key(){return (const void *)sel_registerName("mak4OwnedMenuSpace");}
@@ -48,9 +33,8 @@ inline Target target(NSWindow *window){
         [value[@"fullscreen"] boolValue]};
 }
 inline bool current(const Target &target,NSArray *topology=nil){
-    if(!target.space)return true; // Nonintegrated previews retain their own policy.
-    if(!topology)topology=nativePresentation::managedDisplays();
-    return [nativePresentation::displaySpace(topology,target.display)[@"id64"] unsignedLongLongValue]==target.parent;
+    mak4_space_target t{target.screen,NSZeroRect,target.display,target.parent,target.space,target.fullscreen};
+    return mak4_space_current(&t,topology);
 }
 inline void bind(NSWindow *window,const Target &target){
     using Connection=uint32_t(*)();

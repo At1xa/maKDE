@@ -8,6 +8,7 @@
 #import <objc/message.h>
 #include "surface-config.hpp"
 #include "panel-appearance.h"
+#include "panel-theme.h"
 #include "panel-covered.hpp"
 #include "panel-image.hpp"
 #include "raster-cache.h"

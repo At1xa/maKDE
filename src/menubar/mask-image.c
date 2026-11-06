@@ -1,3 +1,4 @@
+#include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
 #include <objc/message.h>

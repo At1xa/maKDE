@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/status-registration.h"
 
 #define CHECK(x) do { if (!(x)) { \

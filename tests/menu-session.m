@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/menu-accessibility.h"
 #include "../src/objc.h"
 #include "../src/menubar/menu-model.h"
@@ -141,7 +142,7 @@ input(NSView *view)
 	IMP original;
 
 	menu = [InputMenu new];
-	s->menu = menu;
+	mak4_menu_session_present(nil, nil, menu);
 	tracker = [InputTracker new];
 	tracker->_rootMenu = menu;
 	foreign = [InputTracker new];
@@ -154,7 +155,7 @@ input(NSView *view)
 	CHECK(!events->key(foreign, arrow(124)));
 	CHECK(events->key(tracker, arrow(124)) && s->pending == 1);
 	mak4_menu_session_cancel(1);
-	s->tracker = nil;
+	mak4_menu_session_track(nil);
 	context = [InputContext new];
 	context.menu = menu;
 	events->begin(context);
@@ -225,7 +226,7 @@ track(NSView *view, NSInteger index)
 {
 	tracks++;
 	CHECK(mak4_menu_session_selected(view, index));
-	mak4_menu_session.menu = [NSMenu new];
+	mak4_menu_session_present(nil, nil, [NSMenu new]);
 	if (mode == 1 && index == 0) {
 		openitem(view, 1);
 		CHECK(mak4_menu_session.pending == 1);

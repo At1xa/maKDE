@@ -1,7 +1,9 @@
-#import <AppKit/AppKit.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <string.h>
 
+#include "../objc.h"
 #include "native-events.h"
 
 struct Hook {
@@ -24,64 +26,74 @@ begin(id owner, SEL selector)
 }
 
 static void
+reset(int **flag)
+{
+	**flag = 0;
+}
+
+/* The cleanup also runs while an exception unwinds (-fexceptions). */
+static int
+guarded(id owner)
+{
+	int *scope __attribute__((cleanup(reset))) = &canceling;
+
+	*scope = 1;
+	return calls.cancel(owner);
+}
+
+static void
 cancel(id owner, SEL selector)
 {
-	IMP original = selector == @selector(cancelTracking) ?
+	IMP original = selector == sel_registerName("cancelTracking") ?
 	    plainhook.original : cancelhook.original;
 	int handled = 0;
 
-	if (active && calls.cancel && !canceling) {
-		canceling = 1;
-		@try {
-			handled = calls.cancel(owner);
-		} @finally {
-			canceling = 0;
-		}
-	}
+	if (active && calls.cancel && !canceling)
+		handled = guarded(owner);
 	if (!handled)
 		((void (*)(id, SEL))original)(owner, selector);
 }
 
 void
-mak4_native_events_cancel(NSMenu *menu)
+mak4_native_events_cancel(ARG(NSMenu) menu)
 {
 	if (active && cancelhook.original)
 		((void (*)(id, SEL))cancelhook.original)(menu,
-		    @selector(cancelTrackingWithoutAnimation));
+		    sel_registerName("cancelTrackingWithoutAnimation"));
 	else
-		[menu cancelTrackingWithoutAnimation];
+		MSG(void, menu, "cancelTrackingWithoutAnimation");
 }
 
 static BOOL
-mouse(id owner, SEL selector, NSEvent *event)
+mouse(id owner, SEL selector, id event)
 {
 	IMP original = mousehook.original;
 
 	counts.mouse++;
 	if (active && calls.mouse && calls.mouse(owner, event))
 		return YES;
-	return ((BOOL (*)(id, SEL, NSEvent *))original)(owner, selector, event);
+	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
 }
 
 static BOOL
-key(id owner, SEL selector, NSEvent *event)
+key(id owner, SEL selector, id event)
 {
 	IMP original = keyhook.original;
 
 	counts.key++;
 	if (active && calls.key && calls.key(owner, event))
 		return YES;
-	return ((BOOL (*)(id, SEL, NSEvent *))original)(owner, selector, event);
+	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
 }
 
 static BOOL
-down(id owner, SEL selector, NSEvent *event)
+down(id owner, SEL selector, id event)
 {
 	IMP original = downhook.original;
 
 	if (active && calls.down && calls.down(owner, event))
 		return YES;
-	return ((BOOL (*)(id, SEL, NSEvent *))original)(owner, selector, event);
+	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
 }
 
 static int
@@ -152,9 +164,10 @@ mak4_native_events_install(const struct Mak4NativeEventCalls *callbacks)
 	    sel_registerName("_mouseDownEventHandler:"));
 	beginentry = class_getInstanceMethod(type,
 	    sel_registerName("beginTrackingSession"));
-	cancelentry = class_getInstanceMethod(NSMenu.class,
-	    @selector(cancelTrackingWithoutAnimation));
-	plainentry = class_getInstanceMethod(NSMenu.class, @selector(cancelTracking));
+	cancelentry = class_getInstanceMethod(objc_getClass("NSMenu"),
+	    sel_registerName("cancelTrackingWithoutAnimation"));
+	plainentry = class_getInstanceMethod(objc_getClass("NSMenu"),
+	    sel_registerName("cancelTracking"));
 	if (!callbacks || !valid(mouseentry) || !valid(keyentry) ||
 	    (callbacks->down && !valid(downentry)))
 		return 0;

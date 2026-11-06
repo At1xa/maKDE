@@ -1,30 +1,32 @@
 #ifndef MAK4_MENU_VIEW_H
 #define MAK4_MENU_VIEW_H
 
-/* Requires AppKit, CoreGraphics, stddef.h, stdint.h
- * and menu-accessibility.h. */
+/* Requires CoreGraphics, stddef.h, stdint.h, objc/runtime.h, objc.h and
+ * menu-accessibility.h. */
 struct Mak4MenuViewCalls {
 	void (*changed)(void);
 	void (*observer)(int delta);
-	void (*drawclock)(CGContextRef context, NSRect bounds, NSRect dirty);
-	int (*selected)(NSView *view, NSInteger index);
-	int (*active)(NSView *view);
-	NSRect (*slot)(NSView *view);
-	void (*press)(NSView *view, NSInteger index, double timestamp);
-	void (*open)(NSView *view, NSInteger index);
+	void (*drawclock)(CGContextRef context, CGRect bounds, CGRect dirty);
+	int (*selected)(ARG(NSView) view, long index);
+	int (*active)(ARG(NSView) view);
+	CGRect (*slot)(ARG(NSView) view);
+	void (*press)(ARG(NSView) view, long index, double timestamp);
+	void (*open)(ARG(NSView) view, long index);
 };
 
+/* The view owns entries and elements. */
 struct Mak4MenuView {
-	__strong NSObject *entries;
-	__strong NSArray *elements;
-	NSRect screenFrame;
+	OBJ(NSObject) entries;
+	OBJ(NSArray) elements;
+	CGRect screenFrame;
 	uint32_t source;
 	BOOL remote, attached;
-	NSInteger hovered;
+	long hovered;
 	const struct Mak4MenuViewCalls *calls;
 	const struct Mak4MenuAXCalls *ax;
 };
 
+#ifdef __OBJC__
 @interface NSView (Mak4MenuViewAPI)
 - (void)adopt:(NSObject *)model;
 - (void)detach;
@@ -34,6 +36,7 @@ struct Mak4MenuView {
 - (NSInteger)indexAtScreenPoint:(NSPoint)point;
 @property(nonatomic) NSInteger hovered;
 @end
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -41,14 +44,15 @@ extern "C" {
 
 extern ptrdiff_t mak4_menu_view_offset;
 static inline struct Mak4MenuView *
-mak4_menu_view_data(__unsafe_unretained NSView *view)
+mak4_menu_view_data(OBJ(NSView) view)
 {
-	return (struct Mak4MenuView *)((char *)(__bridge void *)view +
+	return (struct Mak4MenuView *)((char *)PTR(view) +
 	    mak4_menu_view_offset);
 }
-NSView *mak4_menu_view_create(NSRect frame,
+/* Autoreleased. */
+id mak4_menu_view_create(CGRect frame,
     const struct Mak4MenuViewCalls *calls, const struct Mak4MenuAXCalls *ax);
-int mak4_menu_view_managed(NSView *view);
+int mak4_menu_view_managed(id view);
 /* Call after callbacks and autorelease pools drain.
  * Zero means views remain. */
 int mak4_menu_view_clear(void);

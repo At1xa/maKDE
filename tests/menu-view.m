@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/menu-accessibility.h"
 #include "../src/objc.h"
 #include "../src/menubar/menu-model.h"

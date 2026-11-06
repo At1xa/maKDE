@@ -1,14 +1,15 @@
 #ifndef MAK4_POPUP_MENU_H
 #define MAK4_POPUP_MENU_H
 
-/* Requires AppKit. All calls run on the main thread. */
+/* Requires objc/runtime.h and objc.h. All calls run on the main thread. */
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-NSObject *mak4_popup_menu_create(NSMenu *source, NSMenu *snapshot);
-NSMenu *mak4_popup_menu_display(NSObject *popup);
-int mak4_popup_menu_owns(NSObject *popup, NSMenu *source);
+/* Autoreleased. */
+id mak4_popup_menu_create(id source, id snapshot);
+id mak4_popup_menu_display(OBJ(NSObject) popup);
+int mak4_popup_menu_owns(OBJ(NSObject) popup, id source);
 /* Call after callbacks and autorelease pools drain.
  * Zero means objects remain. */
 int mak4_popup_menu_clear(void);

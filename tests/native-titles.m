@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/native-titles.h"
 #include "../src/menubar/appkit-method.h"
 

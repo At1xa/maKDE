@@ -15,7 +15,7 @@ static Class modelclass;
 ptrdiff_t mak4_menu_model_offset;
 static unsigned long live;
 /* NSForegroundColorAttributeName: an NSColor, as AppKit sets it. */
-#define COLOR CFSTR("NSColor")
+#define COLOR ((CFStringRef)STR("NSColor"))
 
 static struct Mak4MenuModel *
 data(id model)

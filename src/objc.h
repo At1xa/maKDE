@@ -2,7 +2,7 @@
 #define MAK4_OBJC_H
 
 /*
- * Requires objc/message.h and objc/runtime.h.
+ * Requires CoreFoundation, objc/message.h and objc/runtime.h.
  *
  * Objective-C from C. A runtime image that uses Objective-C syntax carries
  * __objc_imageinfo and selector references, and dyld never unloads it; the
@@ -41,6 +41,30 @@
 #else
 #define OBJ(T) id
 #endif
+#if !__has_feature(objc_arc)
+/*
+ * A string Cocoa may keep: constant CFSTR literals live in this image and
+ * would dangle in caches once it unloads. Autoreleased.
+ */
+static inline id
+mak4_string(const char *s)
+{
+	return ((id (*)(id, SEL))objc_msgSend)((id)CFStringCreateWithCString(
+	    NULL, s, kCFStringEncodingUTF8), sel_registerName("autorelease"));
+}
+#define STR(s) mak4_string(s)
+#endif
+
+/* Exported by libobjc; unlike objc_loadWeak it leaves no autoreleased
+ * reference behind, as an ARC __weak read does not. */
+id objc_loadWeakRetained(id *location);
+
+/* A parameter type, where function pointer types must match. */
+#ifdef __OBJC__
+#define ARG(T) T *
+#else
+#define ARG(T) id
+#endif
 #if defined(__OBJC__) && __has_feature(objc_arc)
 #define PTR(o) ((__bridge void *)(o))
 #else
@@ -50,8 +74,10 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Runs work(context); nonzero when it threw (objc-try.cpp). */
-int mak4_try(void (*work)(void *), void *context);
+/* Runs work(context); nonzero when it threw (objc-try.cpp, linked into
+ * each converted module). */
+__attribute__((visibility("hidden"))) int mak4_try(void (*work)(void *),
+    void *context);
 #ifdef __cplusplus
 }
 #endif

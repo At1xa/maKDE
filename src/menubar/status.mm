@@ -1,3 +1,4 @@
+#include "../objc.h"
 #include "command-reply.h"
 // Opt-in status surface preview. Rehosts this process's native status item views in themed
 // panels on the configured bar edge. The native bar, its reservation and the original status
