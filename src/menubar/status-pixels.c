@@ -57,67 +57,6 @@ mak4_status_pixels_create(size_t width, size_t height)
 	return surface;
 }
 
-CGContextRef
-mak4_status_pixels_lock(IOSurfaceRef surface)
-{
-	CGColorSpaceRef space;
-	CGContextRef context;
-
-	if (!surface || IOSurfaceLock(surface, 0, NULL) != kIOReturnSuccess)
-		return NULL;
-	space = CGColorSpaceCreateDeviceRGB();
-	context = CGBitmapContextCreate(IOSurfaceGetBaseAddress(surface),
-	    IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), 8,
-	    IOSurfaceGetBytesPerRow(surface), space,
-	    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-	CFRelease(space);
-	if (!context) {
-		IOSurfaceUnlock(surface, 0, NULL);
-		return NULL;
-	}
-	memset(IOSurfaceGetBaseAddress(surface), 0,
-	    IOSurfaceGetBytesPerRow(surface) * IOSurfaceGetHeight(surface));
-	return context;
-}
-
-int
-mak4_status_pixels_unlock(IOSurfaceRef surface, CGContextRef context)
-{
-	CGContextFlush(context);
-	CGContextRelease(context);
-	return IOSurfaceUnlock(surface, 0, NULL) == kIOReturnSuccess;
-}
-
-int
-mak4_status_pixels_equal(IOSurfaceRef a, IOSurfaceRef b)
-{
-	int equal;
-	kern_return_t first, second;
-
-	if (!a || !b)
-		return 0;
-	if (a == b)
-		return 1;
-	if (IOSurfaceGetWidth(a) != IOSurfaceGetWidth(b) ||
-	    IOSurfaceGetHeight(a) != IOSurfaceGetHeight(b) ||
-	    IOSurfaceGetBytesPerRow(a) != IOSurfaceGetBytesPerRow(b))
-		return 0;
-	if (IOSurfaceLock(a, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess)
-		return -1;
-	second = IOSurfaceLock(b, kIOSurfaceLockReadOnly, NULL);
-	if (second != kIOReturnSuccess) {
-		IOSurfaceUnlock(a, kIOSurfaceLockReadOnly, NULL);
-		return -1;
-	}
-	equal = !memcmp(IOSurfaceGetBaseAddress(a), IOSurfaceGetBaseAddress(b),
-	    IOSurfaceGetBytesPerRow(a) * IOSurfaceGetHeight(a));
-	first = IOSurfaceUnlock(a, kIOSurfaceLockReadOnly, NULL);
-	second = IOSurfaceUnlock(b, kIOSurfaceLockReadOnly, NULL);
-	if (first != kIOReturnSuccess || second != kIOReturnSuccess)
-		return -1;
-	return equal;
-}
-
 kern_return_t
 mak4_status_send_pixels(mach_port_t host, uint64_t identity,
     IOSurfaceRef surface, mach_port_t control)
@@ -300,12 +239,6 @@ lookup(const char *service)
 	if (result == KERN_SUCCESS)
 		mach_port_deallocate(mach_task_self(), port);
 	return result;
-}
-
-int
-mak4_status_pixels_denied(const char *service)
-{
-	return lookup(service) == BOOTSTRAP_NOT_PRIVILEGED;
 }
 
 int

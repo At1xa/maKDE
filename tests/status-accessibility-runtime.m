@@ -14,6 +14,7 @@ typedef const char *(*Call)(const char *, const char *);
 @interface ControlHost : NSWindow
 @end
 @implementation ControlHost
+- (BOOL)isVisible { return YES; }
 - (BOOL)isOnActiveSpace { return YES; }
 @end
 
@@ -154,14 +155,11 @@ main(int argc, char **argv)
 				fprintf(stderr, "%s", response);
 			return !strncmp(response, "PASS:", 5);
 		};
-		host = [[ControlHost alloc] initWithContentRect:NSMakeRect(200, 200, 100, 48)
+		host = [[ControlHost alloc] initWithContentRect:NSMakeRect(0, 0, 100, 48)
 		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered
-		    defer:NO];
+		    defer:YES];
 		host.releasedWhenClosed = NO;
-		host.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces |
-		    NSWindowCollectionBehaviorFullScreenAuxiliary;
 		host.contentView = slot;
-		[host orderFront:nil];
 		mak4_tray_accessibility_metadata(slot, description);
 		children = slot.accessibilityChildren;
 		CHECK(children.count == 2);
@@ -169,6 +167,7 @@ main(int argc, char **argv)
 		CHECK([children[0] accessibilityPerformPress] && group.first == 1);
 		CHECK([children[1] accessibilityPerformPress] && group.second == 1);
 		CHECK(NSApp.currentEvent == previous && !sources());
+		CHECK(host.windowNumber == -1);
 		second.enabled = NO;
 		CHECK(![children[1] accessibilityPerformPress] && group.second == 1);
 		stale = description[@"axControls"][0][@"id"];

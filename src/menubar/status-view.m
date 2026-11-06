@@ -106,31 +106,3 @@ mak4_status_render_cached(struct Mak4StatusCanvas *canvas, NSView *root,
 	}
 	return result;
 }
-
-IOSurfaceRef
-mak4_status_render_prepared(NSView *root, NSView *view, CGFloat width,
-    CGFloat height, CGFloat scale, int highlight)
-{
-	struct Mak4StatusCanvas canvas = {0};
-	IOSurfaceRef surface;
-
-	surface = mak4_status_render_cached(&canvas, root, view, width,
-	    height, scale, highlight, NULL);
-	mak4_status_canvas_clear(&canvas);
-	return surface;
-}
-
-IOSurfaceRef
-mak4_status_render(NSView *view, CGFloat scale)
-{
-	return mak4_status_render_cell(view, view.bounds.size.width,
-	    view.bounds.size.height, scale, 0);
-}
-
-IOSurfaceRef
-mak4_status_render_cell(NSView *view, CGFloat width, CGFloat height,
-    CGFloat scale, int highlight)
-{
-	return mak4_status_render_prepared(nil, view, width, height, scale,
-	    highlight);
-}

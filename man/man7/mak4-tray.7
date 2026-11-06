@@ -291,8 +291,9 @@ Generic custom views keep their natural
 height inside the cell.
 Flipped layer-backed views are normalized before pixel
 publication.
-\f(CRmake test-status-render\fR checks asymmetric artwork from flipped
-and unflipped drawRect and layer-backed views at 1x and 2x.
+.Pp
+\f(CRmake test-status-view-exports\fR limits rendering exports to tray placement and
+cached publication.
 .Pp
 Window-dependent custom content, including NSHostingView trees, uses the
 hosted source path so clicks pass through native window dispatch.

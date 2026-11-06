@@ -8,7 +8,7 @@
 #include <unistd.h>
 
 static char image[PATH_MAX], report[PATH_MAX];
-static int cycles;
+static int cycles, polls;
 
 static void check(void *context);
 
@@ -28,7 +28,8 @@ load(void)
 		      stderr);
 		exit(1);
 	}
-	dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC),
+	polls = 0;
+	dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC),
 	                 dispatch_get_main_queue(), NULL, check);
 }
 
@@ -42,6 +43,12 @@ check(void *context)
 	for (i = 0; i < _dyld_image_count(); i++) {
 		name = _dyld_get_image_name(i);
 		if (name && !strcmp(name, image)) {
+			if (++polls < 100) {
+				dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,
+				    20 * NSEC_PER_MSEC), dispatch_get_main_queue(),
+				    NULL, check);
+				return;
+			}
 			fputs("FAIL: retired WindowServer runtime remains "
 			      "mapped\n",
 			      stderr);

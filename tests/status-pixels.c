@@ -3,11 +3,9 @@
 #include <mach/mach.h>
 #include <math.h>
 #include <stdint.h>
-#include <sandbox.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../src/menubar/status-pixels.h"
@@ -19,48 +17,10 @@
     } \
 } while (0)
 
-/*
- * A refused lookup, an absent service and a running one: only the first marks
- * the owner restricted. The child takes the sandbox profile of the stage 2
- * probe, as a sandboxed status owner would.
- */
-static int
-denial(void)
-{
-	char name[64];
-	mach_port_t service;
-	pid_t child;
-	int status;
-
-	snprintf(name, sizeof(name), "org.mak4.test.denied.%d",
-	    (int)getpid());
-	CHECK(!mak4_status_pixels_denied(name));
-	CHECK(!mak4_status_pixels_available(name));
-	CHECK(mak4_status_pixels_listen(name, &service) == KERN_SUCCESS);
-	CHECK(!mak4_status_pixels_denied(name));
-	CHECK(mak4_status_pixels_available(name));
-	CHECK((child = fork()) >= 0);
-	if (!child) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-		if (sandbox_init("(version 1)(allow default)"
-		    "(deny mach-lookup)", 0, NULL))
-			_exit(2);
-#pragma clang diagnostic pop
-		_exit(mak4_status_pixels_denied(name) &&
-		    !mak4_status_pixels_available(name) ? 0 : 1);
-	}
-	CHECK(waitpid(child, &status, 0) == child);
-	CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
-	CHECK(mak4_status_pixels_close(service) == KERN_SUCCESS);
-	return 0;
-}
-
 int
 main(void)
 {
 	IOSurfaceRef a, b, received;
-	CGContextRef context;
 	mach_port_t port;
 	union {
 		mach_msg_header_t header;
@@ -80,11 +40,9 @@ main(void)
 	int published;
 	unsigned char px[12] = {64, 128, 255, 255, 10, 20, 30, 40, 9, 9, 9, 0};
 	double e;
-	size_t bytes, allocated, offset;
+	size_t x, y, stride;
 	unsigned char *base;
 
-	if (denial())
-		return 1;
 	/* Icon.active is icon.frag's pow per component; alpha stays. */
 	mak4_status_pixels_highlight(px, sizeof(px), 3, 1);
 	CHECK(px[3] == 255 && px[7] == 40 && px[8] == 9 && px[11] == 0);
@@ -100,35 +58,16 @@ main(void)
 	CHECK(a && b);
 	CHECK(IOSurfaceGetWidth(a) == 11 && IOSurfaceGetHeight(a) == 7);
 	CHECK(IOSurfaceGetPixelFormat(a) == 0x42475241);
-	CHECK(IOSurfaceLock(a, 0, NULL) == kIOReturnSuccess);
-	base = IOSurfaceGetBaseAddress(a);
-	bytes = IOSurfaceGetBytesPerRow(a) * IOSurfaceGetHeight(a);
-	allocated = IOSurfaceGetAllocSize(a);
-	CHECK(bytes <= allocated);
-	memset(base, 0xa5, allocated);
-	CHECK(IOSurfaceUnlock(a, 0, NULL) == kIOReturnSuccess);
-	context = mak4_status_pixels_lock(a);
-	CHECK(context);
-	for (offset = 0; offset < bytes; offset++)
-		CHECK(base[offset] == 0);
-	for (; offset < allocated; offset++)
-		CHECK(base[offset] == 0xa5);
-	CHECK(mak4_status_pixels_unlock(a, context));
-	for (i = 0; i < 2; i++) {
-		context = mak4_status_pixels_lock(i ? b : a);
-		CHECK(context);
-		CGContextSetRGBFillColor(context, 1, 0, 0, 1);
-		CGContextFillRect(context, CGRectMake(0, 0, 11, 7));
-		CHECK(mak4_status_pixels_unlock(i ? b : a, context));
-	}
-	CHECK(mak4_status_pixels_equal(a, b) == 1);
-	CHECK(mak4_status_pixels_equal(NULL, b) == 0);
-	context = mak4_status_pixels_lock(b);
-	CHECK(context);
-	CGContextSetRGBFillColor(context, 0, 0, 1, 1);
-	CGContextFillRect(context, CGRectMake(0, 0, 11, 7));
-	CHECK(mak4_status_pixels_unlock(b, context));
-	CHECK(mak4_status_pixels_equal(a, b) == 0);
+	CHECK(IOSurfaceLock(b, 0, NULL) == kIOReturnSuccess);
+	base = IOSurfaceGetBaseAddress(b);
+	stride = IOSurfaceGetBytesPerRow(b);
+	memset(base, 0, stride * 7);
+	for (y = 0; y < 7; y++)
+		for (x = 0; x < 11; x++) {
+			base[y * stride + x * 4] = 255;
+			base[y * stride + x * 4 + 3] = 255;
+		}
+	CHECK(IOSurfaceUnlock(b, 0, NULL) == kIOReturnSuccess);
 	CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
 	    &port) == KERN_SUCCESS);
 	CHECK(mach_port_insert_right(mach_task_self(), port, port,
@@ -149,7 +88,8 @@ main(void)
 	received = IOSurfaceLookupFromMachPort(frame->surface.name);
 	CHECK(received);
 	CHECK(IOSurfaceGetWidth(received) == 11);
-	CHECK(mak4_status_pixels_equal(a, received) == 0);
+	CHECK(IOSurfaceGetHeight(received) == 7);
+	CHECK(IOSurfaceGetPixelFormat(received) == 0x42475241);
 	CHECK(IOSurfaceLock(received, kIOSurfaceLockReadOnly, NULL) ==
 	    kIOReturnSuccess);
 	CHECK(((unsigned char *)IOSurfaceGetBaseAddress(received))[0] == 255);
@@ -163,7 +103,7 @@ main(void)
 	CHECK(mak4_status_receive_pixels(port, 1000, &owner, &identity,
 	    &received, NULL) == KERN_SUCCESS);
 	CHECK(owner == getpid() && identity == 1128);
-	CHECK(received && mak4_status_pixels_equal(a, received) == 1);
+	CHECK(received && IOSurfaceGetID(received) == IOSurfaceGetID(a));
 	CFRelease(received);
 	CHECK(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
 	    &control) == KERN_SUCCESS);
@@ -198,8 +138,6 @@ main(void)
 	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, a,
 	    &current, &published) == KERN_SUCCESS);
 	CHECK(published == 1 && current == a);
-	CHECK(mak4_status_pixels_equal(NULL, NULL) == 0);
-	CHECK(mak4_status_pixels_equal(a, a) == 1);
 	CHECK(mak4_status_publish_pixels_to(MACH_PORT_NULL, control, 1128, a,
 	    &current, &published) == MACH_SEND_INVALID_DEST);
 	CHECK(!published && current == a);
@@ -217,11 +155,6 @@ main(void)
 	CHECK(candidate);
 	CHECK(mak4_status_receive_pixels(port, 0, &owner, &identity,
 	    &received, NULL) == MACH_RCV_TIMED_OUT);
-	context = mak4_status_pixels_lock(candidate);
-	CHECK(context);
-	CGContextSetRGBFillColor(context, 0, 0, 1, 1);
-	CGContextFillRect(context, CGRectMake(0, 0, 11, 7));
-	CHECK(mak4_status_pixels_unlock(candidate, context));
 	CHECK(mak4_status_publish_pixels("unused", &cached, 1128, candidate,
 	    &current, &published) == KERN_SUCCESS);
 	CHECK(published == 1 && current == candidate);

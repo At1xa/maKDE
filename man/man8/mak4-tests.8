@@ -52,13 +52,24 @@ Panel row: 1 passed, 1 failed
 .It Cm make test
 Every test that needs no live session, and
 .Cm test-manuals .
+.It Cm make test-panel-row , Cm make test-panel-preview
+Shared clock and row rendering and panel preview checks.
+Related module targets include these checks; a full run executes each once.
+.It Cm make test-status-drawing
+Windowless tray pixels, forwarded clicks, popup anchors and restoration.
+Opens popups at simulated panel positions; run as a live check.
 .It Cm make test-manuals
 Checks the manuals in
 .Pa man/
 with mandoc.
 With quire and the Markdown sources, the target also compares the manuals with the sources.
+.It Cm make test-objc-free
+Rejects Objective-C metadata in converted runtime objects, which must remain
+unloadable.
+An unreadable object also fails the check.
 .It Cm make test-live
 Foreground windows, real menus and signed test owners.
+Includes the windowless tray fixture that opens popups at simulated panel slots.
 Run the target alone, with the native bar visible.
 .It Cm make test-panel-source-reveal
 Checks zero retired title-source IDs, native policy and restoration in-process,
@@ -78,6 +89,62 @@ Run the target with the installed panel on.
 A probe of one native routine.
 See
 .Xr mak4-terms 7 .
+.El
+.Ss Panel scope
+The panel is one visible composition window per display and Space.
+Tasks, application menus, tray applets, Control Centre and the clock share that
+window.
+Menus and popovers may open their own temporary windows after a press.
+An independently drawn status source over the panel does not satisfy this contract.
+.Bl -tag -width Ds
+.It Blur
+The filter-chain test checks filter selection.
+The background test checks
+masking and opacity.
+The Kawase probes compare rendering with the reference.
+These checks do not establish the installed panel's final blur appearance.
+.It Content and clicks
+Task model and applet tests check application loading, activation and context
+actions.
+Menu model, view and session tests check global-menu titles and actions.
+Tray applet tests check the system icons and Control Centre expander.
+Clock tests check formatting and rendering; the clock has no press action.
+The windowless tray fixture checks forwarded input and popup anchoring.
+.Pp
+Fixture results do not prove that every live system control loads or accepts
+every supported left and right click in the installed panel.
+.It Mission Control
+The panel fade live test checks disappearance and restoration through the
+native fade transaction.
+The host test checks composition geometry during
+overview.
+Client visibility alone does not establish the on-screen fade.
+.It Unified window
+The host test checks the shared body coordinates and absence of a separate
+artwork window.
+Status lifecycle tests require zero native status backings.
+These checks need the live retirement census to establish the installed state.
+.It Layout and scaling
+Row, geometry and preview checks prevent overlapping targets, clipped controls
+and incorrect placement on displays with different sizes and scale factors.
+.It Lifetime and restoration
+Process, transport, owner and teardown checks prevent stale icons, lost input,
+duplicate subscriptions and callbacks into unloaded code.
+Restoration checks
+preserve native behavior when the panel stops.
+.It Caches and idle work
+Cache and scheduling tests check reuse, bounded storage and unchanged-input
+suppression.
+These tests protect the panel from redundant rendering and polling.
+.It Accessibility
+Tray actions exercise the same owner controls through the panel's accessibility
+bridge.
+Disabled and removed controls must reject presses.
+Metadata and action
+tests use deferred windows without ordering the windows on screen.
+.It Other modules
+CLI, installation, window-button and Finder tests cover those shipped modules.
+Those tests are not panel acceptance checks.
 .El
 .Ss Live suites
 .Cm make test-panel-retirement

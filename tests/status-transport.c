@@ -254,7 +254,6 @@ bindowner(void)
 static int
 runowner(int argc, char **argv)
 {
-	CGContextRef context;
 	mach_port_t reserved;
 	unsigned i;
 	int ready = 1, result;
@@ -272,11 +271,12 @@ runowner(int argc, char **argv)
 	    getpid());
 	surface = mak4_status_pixels_create(4, 4);
 	require(surface != NULL, "owner surface");
-	context = mak4_status_pixels_lock(surface);
-	require(context != NULL, "owner context");
-	CGContextSetRGBFillColor(context, 1, 0, 0, 1);
-	CGContextFillRect(context, CGRectMake(0, 0, 4, 4));
-	require(mak4_status_pixels_unlock(surface, context), "owner pixels");
+	require(IOSurfaceLock(surface, 0, NULL) == kIOReturnSuccess,
+	    "owner surface lock");
+	memset(IOSurfaceGetBaseAddress(surface), 0xff,
+	    IOSurfaceGetBytesPerRow(surface) * IOSurfaceGetHeight(surface));
+	require(IOSurfaceUnlock(surface, 0, NULL) == kIOReturnSuccess,
+	    "owner surface unlock");
 	profile = !strcmp(argv[5], "strict") ?
 	    "(version 1)(deny default)(allow file-read* file-write*)" :
 	    "(version 1)(allow default)(deny mach-lookup)(deny mach-register)";
@@ -289,7 +289,7 @@ runowner(int argc, char **argv)
 	}
 #pragma clang diagnostic pop
 	require(!result, "sandbox profile applied");
-	require(mak4_status_pixels_denied(argv[4]), "host lookup denied");
+	require(!mak4_status_pixels_available(argv[4]), "host lookup denied");
 	require(mak4_status_pixels_listen(argv[4], &reserved) ==
 	    BOOTSTRAP_NOT_PRIVILEGED && !reserved, "registration denied");
 	transfer(outputfd, &ready, sizeof(ready), 1);

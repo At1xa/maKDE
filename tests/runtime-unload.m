@@ -69,7 +69,7 @@ request(const char *path, const char *command, const char *argument)
 {
 	char stem[PATH_MAX], name[PATH_MAX + 16], body[PATH_MAX + 64];
 	__block int passed = 0;
-	__block BOOL done = NO;
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
 	size_t length;
 	char *dot;
 
@@ -99,9 +99,9 @@ request(const char *path, const char *command, const char *argument)
 			CFRelease(reply);
 		if (port)
 			CFRelease(port);
-		done = YES;
+		dispatch_semaphore_signal(done);
 	});
-	while (!done)
+	while (dispatch_semaphore_wait(done, DISPATCH_TIME_NOW))
 		drain(.01);
 	return passed;
 }
@@ -118,6 +118,7 @@ main(int argc, char **argv)
 		NSURL *folder;
 		Class tracker, factory;
 		id owner, icon;
+		NSDate *deadline;
 
 		CHECK((argc == 4 || argc == 5) && realpath(argv[1], path));
 		[NSApplication sharedApplication];
@@ -158,8 +159,10 @@ main(int argc, char **argv)
 			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
 		}
 		dlclose(image);
-		/* The unload waits a grace second (unload.h). */
-		drain(1.5);
+		/* Pump until retirement completes, including the grace second. */
+		deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+		while (mapped(path) && deadline.timeIntervalSinceNow > 0)
+			drain(.01);
 		CHECK(!mapped(path));
 
 		/* AppKit's own drawing again, and a stale tracking event is ignored. */

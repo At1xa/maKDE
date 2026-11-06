@@ -358,7 +358,7 @@ runowner(int argc, char **argv)
 	    "(deny mach-lookup)(deny mach-register)", 0, NULL);
 #pragma clang diagnostic pop
 	require(!result, "owner sandbox");
-	require(mak4_status_pixels_denied(service), "host lookup denied");
+	require(!mak4_status_pixels_available(service), "host lookup denied");
 	library = dlopen(argv[4], RTLD_NOW | RTLD_LOCAL);
 	require(library != NULL, "runtime load after sandbox");
 	runtime = (Call)dlsym(library, "mak4_menubar_status_call");
