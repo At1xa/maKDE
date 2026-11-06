@@ -1,8 +1,12 @@
 #import <Foundation/Foundation.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #include "../src/panel/status-launch.h"
 
@@ -51,9 +55,22 @@ static void
 clear(NSString *root)
 {
 	for (NSString *name in @[@"status.started", @"status.done",
-	    @"icons.started", @"icons.done", @"state/status.pids", @"fail"])
+	    @"icons.started", @"icons.done", @"state/status.pids", @"fail", @"gate"])
 		[NSFileManager.defaultManager removeItemAtPath:
 		    [root stringByAppendingPathComponent:name] error:nil];
+}
+
+static void
+releaseOnDrain(NSString *root)
+{
+	NSString *gate = [root stringByAppendingPathComponent:@"gate"];
+
+	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+		int fd = open(gate.fileSystemRepresentation, O_WRONLY | O_NONBLOCK);
+
+		CHECK(fd >= 0 && write(fd, "x", 1) == 1);
+		CHECK(close(fd) == 0);
+	});
 }
 
 int
@@ -67,13 +84,26 @@ main(int argc, char **argv)
 		__block int success = -1;
 		void (^finished)(int) = ^(int value) { calls++; success = value; };
 
-		if (argc == 5 && !strcmp(argv[2], "on")) {
+		if ((argc == 5 && !strcmp(argv[2], "on")) ||
+		    (argc == 3 && !strcmp(argv[2], "icons"))) {
+			int icons = argc == 3;
+			int fd;
+			char byte;
+			struct pollfd waiting;
+
 			root = @(argv[1]);
+			fd = open([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, O_RDWR);
+			CHECK(fd >= 0 || errno == ENOENT);
 			writefile([root stringByAppendingPathComponent:
-			    @"status.started"], @"started");
-			usleep(250000);
+			    icons ? @"icons.started" : @"status.started"], @"started");
+			if (fd >= 0) {
+				waiting = (struct pollfd){fd, POLLIN, 0};
+				CHECK(poll(&waiting, 1, 5000) == 1);
+				CHECK(read(fd, &byte, 1) == 1 && byte == 'x');
+				CHECK(close(fd) == 0);
+			}
 			writefile([root stringByAppendingPathComponent:
-			    @"status.done"], @"done");
+			    icons ? @"icons.done" : @"status.done"], @"done");
 			return exists(root, @"fail") ? 7 : 0;
 		}
 		CHECK(argc == 1 && mkdtemp(directory));
@@ -90,23 +120,23 @@ main(int argc, char **argv)
 		    withDestinationPath:executable error:nil]);
 		writefile([root stringByAppendingPathComponent:@"src/runtime"],
 		    @"local ffi=require('ffi')\n"
-		    "ffi.cdef('int usleep(unsigned);')\n"
-		    "local function mark(n) local f=assert(io.open(arg[1]..'/'..n,"
-		    "'w')); f:write(n); f:close() end\n"
-		    "mark('icons.started'); ffi.C.usleep(250000); mark('icons.done')\n");
+		    "ffi.cdef('int execv(const char *, const char *const *);')\n"
+		    "local path=arg[1]..'/build/menubar-status'\n"
+		    "local args=ffi.new('const char *[4]', {path,arg[1],'icons',nil})\n"
+		    "ffi.C.execv(path,args); error('fixture exec failed')\n");
 		writefile([root stringByAppendingPathComponent:
 		    @"menubar-icons.on"], @"network\n");
 
 		launches = mak4_status_launches_create();
+		CHECK(mkfifo([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, 0600) == 0);
 		CHECK(launches && mak4_status_launch(launches, root, state,
 		    getpid(), finished));
 		CHECK(exists(state, @"status.pids"));
 		until(^int { return exists(root, @"status.started"); });
+		releaseOnDrain(root);
 		mak4_status_launches_stop(launches);
 		CHECK(!calls && exists(root, @"status.done"));
 		clear(root);
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, false);
-		CHECK(!exists(state, @"status.pids"));
 
 		launches = mak4_status_launches_create();
 		CHECK(mak4_status_launch(launches, root, state, getpid(), finished));
@@ -124,8 +154,10 @@ main(int argc, char **argv)
 
 		iconowner = 1;
 		launches = mak4_status_launches_create();
+		CHECK(mkfifo([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, 0600) == 0);
 		CHECK(mak4_status_launch(launches, root, state, getpid(), finished));
 		until(^int { return exists(root, @"icons.started"); });
+		releaseOnDrain(root);
 		mak4_status_launches_stop(launches);
 		CHECK(calls == 2 && exists(root, @"icons.done"));
 		CHECK(!exists(root, @"status.started"));

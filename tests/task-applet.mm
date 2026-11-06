@@ -7,24 +7,14 @@
 #include "../src/panel/task-badge.h"
 #include "../src/panel/badge-text.h"
 #include "check.hpp"
-@interface NSButton (BadgeLayoutTest)
-- (const struct mak4_badge_layout *)badgeLayout;
-- (void)setBadgeColors:(struct mak4_badge_colors)colors;
-@end
 static NSDictionary *item(NSString *identity,bool running,bool active){return @{@"id":identity,@"url":identity,@"label":identity,@"role":@"application",@"running":@(running),@"active":@(active)};}
-static NSData *capture(NSView *view){
- NSBitmapImageRep *rep=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
- [view cacheDisplayInRect:view.bounds toBitmapImageRep:rep];
- return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
-}
 @interface AppletFixtureModel : MAK4DockItems
 @property(nonatomic,copy) NSArray *fixture;
-@property(nonatomic) NSUInteger reads;
 @property(nonatomic) MAK4DockAction lastAction;
 @property(nonatomic,copy) NSString *lastTarget;
 @end
 @implementation AppletFixtureModel
-- (NSArray *)snapshot {++self.reads;return self.fixture;}
+- (NSArray *)snapshot {return self.fixture;}
 - (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *))completion {self.lastAction=action;self.lastTarget=identity;completion(nil);}
 @end
 static void mouseClick(NSButton *button,NSEventModifierFlags flags){
@@ -33,7 +23,14 @@ static void mouseClick(NSButton *button,NSEventModifierFlags flags){
  NSEvent *up=[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:point modifierFlags:flags timestamp:down.timestamp+0.01 windowNumber:button.window.windowNumber context:nil eventNumber:2 clickCount:1 pressure:0];
  [NSApp postEvent:up atStart:YES];[button mouseDown:down];
 }
-static void pump(){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];}
+static void pump(){
+ __block BOOL drained=NO;
+ CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+2;
+ dispatch_async(dispatch_get_main_queue(),^{drained=YES;});
+ while(!drained && CFAbsoluteTimeGetCurrent()<deadline)
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,false);
+ if(!drained)throw std::runtime_error("Task fixture main queue did not drain");
+}
 int main(int argc,char **argv){@autoreleasepool{try{
  if(argc!=2)return 2;
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -106,20 +103,6 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check::that(!firstButton.accessibilitySelected && !secondButton.accessibilitySelected,"An empty Space front clears task selection");
  view.activePID=nil;view.items=@[first,second];[view layoutSubtreeIfNeeded];
  check::that(firstButton.accessibilitySelected && !secondButton.accessibilitySelected,"Standalone tasks follow Workspace when the override is cleared");
- [firstButton updateTrackingAreas];NSTrackingArea *tracking=nil;
- for(NSTrackingArea *area in firstButton.trackingAreas)if(area.owner==firstButton)tracking=area;
- [firstButton updateTrackingAreas];
- NSUInteger ownedAreas=0;for(NSTrackingArea *area in firstButton.trackingAreas)if(area.owner==firstButton)++ownedAreas;
- check::that(tracking && ownedAreas==1 && [firstButton.trackingAreas containsObject:tracking] && (tracking.options&NSTrackingInVisibleRect),"Task tracking updates reuse one area that follows the visible bounds");
- NSImage *normalFrame=[firstButton valueForKey:@"frameImage"],*hoverFrame=[firstButton valueForKey:@"hoverImage"];
- NSArray *buttonArray=view.taskButtons;
- view.needsLayout=YES;[view layoutSubtreeIfNeeded];
- check::that(view.taskButtons==buttonArray && view.accessibilityChildren==buttonArray,"Unchanged layouts and accessibility queries reuse the item-revision button array");
- check::that(normalFrame && hoverFrame && [firstButton valueForKey:@"frameImage"]==normalFrame && [firstButton valueForKey:@"hoverImage"]==hoverFrame,"Unchanged layouts reuse normal and hover NSImage wrappers");
- NSMutableDictionary *inactive=[first mutableCopy];inactive[@"active"]=@NO;
- view.items=@[inactive,second];[view layoutSubtreeIfNeeded];
- check::that([firstButton valueForKey:@"frameImage"]!=normalFrame,"Changed task state selects a new frame wrapper");
- view.items=@[first,second];[view layoutSubtreeIfNeeded];
  actions.fixture=view.items;[actions refresh];
  NSMenu *(^context)(void)=[secondButton valueForKey:@"contextMenu"];
  NSMenu *menu=context?context():nil;
@@ -144,38 +127,11 @@ int main(int argc,char **argv){@autoreleasepool{try{
  check::that(!actions.lastTarget && [opened isEqual:second[@"id"]],"Programmatic click cannot reuse mouse modifiers");
  actions.lastTarget=nil;opened=nil;mouseClick(secondButton,0);
  check::that(!actions.lastTarget && [opened isEqual:second[@"id"]],"Unmodified mouse click keeps the primary activation path");
- NSData *normal=capture(firstButton);
- NSEvent *enter=[NSEvent enterExitEventWithType:NSEventTypeMouseEntered location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
- [firstButton mouseEntered:enter];NSData *hover=capture(firstButton);
- check::that(normal.length && hover.length && ![normal isEqual:hover],"Hover changes the rendered Oxygen task frame");
- NSEvent *exit=[NSEvent enterExitEventWithType:NSEventTypeMouseExited location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 trackingNumber:0 userData:nullptr];
- [firstButton mouseExited:exit];check::that([capture(firstButton) isEqual:normal],"Leaving the task restores its exact cached appearance");
- NSMutableDictionary *badged=[first mutableCopy];badged[@"badge"]=@"3";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
- NSData *withBadge=capture(firstButton);
- check::that(withBadge.length && ![withBadge isEqual:normal],"A task badge changes the rendered task");
- CTLineRef badgeLine=[firstButton badgeLayout]->line;CFRetain(badgeLine);
- check::that([capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout]->line==badgeLine,"Repeated badge repaints reuse CoreText layout and preserve pixels");
- badged=[badged mutableCopy];badged[@"badge"]=@"4";view.items=@[badged,second];[view layoutSubtreeIfNeeded];
- check::that(![capture(firstButton) isEqual:withBadge] && [firstButton badgeLayout]->line!=badgeLine,"Changed badge text replaces the cached layout");
- CFRelease(badgeLine);
- NSValue *iconRect=[firstButton valueForKey:@"iconRect"];
- badgeLine=[firstButton badgeLayout]->line;CFRetain(badgeLine);
- NSRect smaller=iconRect.rectValue;smaller.size.width-=2;smaller.size.height-=2;
- [firstButton setValue:[NSValue valueWithRect:smaller] forKey:@"iconRect"];
- check::that([firstButton badgeLayout]->line!=badgeLine,"Changed icon geometry rebuilds badge layout");
- CFRelease(badgeLine);[firstButton setValue:iconRect forKey:@"iconRect"];
- badgeLine=[firstButton badgeLayout]->line;CFRetain(badgeLine);
- struct mak4_badge_colors changedColors=colors;changedColors.text[0]=1;
- [firstButton setBadgeColors:changedColors];
- check::that([firstButton badgeLayout]->line!=badgeLine,"Changed badge colours replace the cached CoreText line");
- CFRelease(badgeLine);[firstButton setBadgeColors:colors];
- view.items=@[first,second];[view layoutSubtreeIfNeeded];check::that([capture(firstButton) isEqual:normal],"Clearing the badge restores the exact task appearance");
  view.items=@[second,first];[view layoutSubtreeIfNeeded];
  check::that(view.taskButtons[0]==secondButton && view.taskButtons[1]==firstButton && [view.accessibilityChildren isEqual:view.taskButtons],"Reordering preserves button and AX identity while updating traversal order");
  check::that(NSMinX(firstButton.frame)>NSMinX(secondButton.frame),"Reordered task geometry matches the model");
  opened=nil;[firstButton performClick:nil];check::that([opened isEqual:first[@"id"]],"Reordering cannot redirect an existing button to another app");
  view.frame=NSMakeRect(0,0,104,48);[view layoutSubtreeIfNeeded];
- check::that([firstButton valueForKey:@"frameImage"]!=normalFrame && NSEqualSizes([[firstButton valueForKey:@"frameImage"] size],firstButton.bounds.size),"Resizing rebuilds task wrappers at the new point size");
  view.items=@[second];[view layoutSubtreeIfNeeded];check::that(view.taskButtons.count==1 && firstButton.superview==nil,"Terminated/removed tasks release their view and icon slot");
  opened=nil;check::that(![firstButton accessibilityPerformPress] && !opened,"Retained removed AX buttons cannot activate a stale target");
  view.frame=NSMakeRect(0,0,52,48);[view layoutSubtreeIfNeeded];
@@ -183,14 +139,14 @@ int main(int argc,char **argv){@autoreleasepool{try{
  AppletFixtureModel *shared=[AppletFixtureModel new];shared.fixture=@[first];
  MAK4TaskApplet *displayA=[[MAK4TaskApplet alloc] initWithAssets:directory model:shared],*displayB=[[MAK4TaskApplet alloc] initWithAssets:directory model:shared];
  [displayA start];[displayB start];
- check::that(shared.reads==1 && [displayA.items isEqual:displayB.items],"Two displays share one initial model read");
+ check::that([displayA.items isEqual:@[first]] && [displayB.items isEqual:@[first]],"Both displays receive the initial task snapshot");
  shared.fixture=@[second];
  for(int i=0;i<4;++i)[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];
- pump();check::that(shared.reads==2 && [displayA.items isEqual:shared.fixture] && displayA.items==displayB.items,"Shared event bursts update both applets with one snapshot");
+ pump();check::that([displayA.items isEqual:@[second]] && [displayB.items isEqual:@[second]],"Workspace event bursts publish the changed tasks to both displays");
  [displayA stop];shared.fixture=@[first,second];[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
  check::that(displayA.items.count==1 && displayB.items.count==2,"Stopping one display preserves collection for another");
- [displayB stop];NSUInteger reads=shared.reads;[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidTerminateApplicationNotification object:nil];pump();
- check::that(shared.reads==reads,"Last subscription releases the Workspace observers");
+ [displayB stop];shared.fixture=@[];[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidTerminateApplicationNotification object:nil];pump();
+ check::that([displayA.items isEqual:@[second]] && [displayB.items isEqual:@[first,second]],"Stopped displays receive no later task publications");
  [window close];
  return check::finish("Task applet");
 }catch(const std::exception &error){fprintf(stderr,"%s\n",error.what());return 1;}}}

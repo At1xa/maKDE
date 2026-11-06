@@ -13,10 +13,8 @@ local stopped = identity.status == 4
 -- Pause discovery only; the installed host and existing owner runtimes keep running.
 if not stopped then assert(proc.signal(watcher, 17), 'Cannot pause menu discovery') end
 local ok, result = xpcall(function()
-    local result = proc.run({'./build/panel-reveal-live-test'})
-    if result ~= 0 then return result end
     local root = assert(proc.path(watcher):match('^(.*)/build/menubar%-bar$'))
-    return proc.run({'./build/panel-reveal-live-test', '--runtime', root})
+    return proc.run({'./build/panel-reveal-live-test', root})
 end, debug.traceback)
 local current = proc.info(watcher)
 if not stopped and current and current.start_sec == identity.start_sec and

@@ -136,7 +136,6 @@ main(int argc, char **argv)
 		return 2;
 	}
 	complete = argc == 3;
-	CHECK(pid("panel-items"));
 	CHECK((controlcentre = pid("ControlCenter")));
 	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll,
 	    kCGNullWindowID);

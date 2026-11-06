@@ -33,7 +33,14 @@ static NSDictionary *find(NSArray *items,NSString *url){for(NSDictionary *item i
  self.lastKind=@"url";self.lastURL=url;self.lastConfiguration=configuration;completion(nil,nil);
 }
 @end
-static void pump(){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];}
+static void pump(){
+ __block BOOL drained=NO;
+ CFAbsoluteTime deadline=CFAbsoluteTimeGetCurrent()+2;
+ dispatch_async(dispatch_get_main_queue(),^{drained=YES;});
+ while(!drained && CFAbsoluteTimeGetCurrent()<deadline)
+  CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,false);
+ if(!drained)throw std::runtime_error("Task model main queue did not drain");
+}
 int main(){@autoreleasepool{
     NSDictionary *prefs=@{@"persistent-apps":@[row(@"file:///Apps/A.app/",@"test.a"),row(@"file:///Apps/B.app",@"test.b")],@"recent-apps":@[row(@"file:///Apps/A.app",@"test.a"),row(@"file:///Apps/C.app/",@"test.c")],@"persistent-others":@[row(@"file:///tmp/folder",@"",@"directory-tile"),row(@"https://example.org/",@"",@"url-tile"),row(@"file:///tmp/trash",@"",@"trash-tile")]};
     NSArray *running=@[app(@"file:///Apps/A.app",@"test.a",101,false,true),app(@"file:///Apps/A.app/",@"test.a",102,true,false),app(@"file:///Other/A.app",@"test.a",103),app(@"file:///Apps/D.app",@"test.d",104)];

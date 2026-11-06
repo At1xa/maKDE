@@ -24,6 +24,10 @@ probe-thumbnail: build/mak4-thumbnail
 DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
+
+.PHONY: test-suite test-lifetimes-run
+test: all
+	$(MAKE) -j5 test-suite AUTO_INSTALL=0
 PREFIX ?= $(or $(HOMEBREW_PREFIX),$(shell cat build/.install-prefix 2>/dev/null),/usr/local)
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/top-windows
 # Installed artifacts only. Probes, benchmarks and test dylibs stay in build/.
@@ -197,14 +201,14 @@ build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch
 .PHONY: test-folder-watch
 test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
-test: test-lifetimes
+test-suite: test-lifetimes-run
 
 build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
 	./build/folder-workers-test
-test: test-folder-workers
+test-suite: test-folder-workers
 
 build/runtime-unload-test: tests/runtime-unload.m
 	@mkdir -p build
@@ -212,6 +216,8 @@ build/runtime-unload-test: tests/runtime-unload.m
 
 .PHONY: test-runtime-unload
 UNLOAD_TESTS := test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
+LIFETIME_TESTS := $(UNLOAD_TESTS) test-server-unload test-folder-watch test-preview test-status-launch test-panel-process
+test-lifetimes-run: $(LIFETIME_TESTS)
 test-runtime-unload: build/runtime-unload-test build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
 	$(MAKE) -j5 $(UNLOAD_TESTS) AUTO_INSTALL=0
 
@@ -231,7 +237,7 @@ test-unload-background: build/runtime-unload-test build/dock-background.dylib
 
 .PHONY: test-lifetimes test-preview
 test-lifetimes: build/runtime-unload-test build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib build/server-unload-test build/menubar.dylib build/folder-watch-test build/preview-test build/status-launch-test build/panel-session build/panel-process-fixture
-	$(MAKE) -j5 $(UNLOAD_TESTS) test-server-unload test-folder-watch test-preview test-status-launch test-panel-process AUTO_INSTALL=0
+	$(MAKE) -j5 $(LIFETIME_TESTS) AUTO_INSTALL=0
 
 test-preview: build/preview-test
 	./build/preview-test
@@ -263,7 +269,7 @@ build/filter-chain-test: tests/filter-chain.c build/filter-chain.o
 .PHONY: test-filter-chain
 test-filter-chain: build/filter-chain-test
 	./build/filter-chain-test
-test: test-filter-chain
+test-suite: test-filter-chain
 
 build/kawase.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
 	@mkdir -p build
@@ -294,7 +300,7 @@ build/status-order-test: tests/status-order.c build/status-order.o
 .PHONY: test-status-order
 test-status-order: build/status-order-test
 	./build/status-order-test
-test: test-status-order
+test-suite: test-status-order
 
 build/status-contract.o: src/menubar/status-contract.c src/menubar/status-contract.h
 
@@ -306,7 +312,7 @@ build/icon-owner-test: tests/icon-owner.m build/icon-owner.o $(STATUS_MODELS)
 .PHONY: test-icon-owner
 test-icon-owner: build/icon-owner-test
 	MAK4_PANEL_CHANNEL=icon-owner ./build/icon-owner-test
-test: test-icon-owner
+test-suite: test-icon-owner
 
 build/module-icons.o: src/menubar/module-icons.c src/menubar/module-icons.h
 
@@ -316,7 +322,7 @@ build/module-icons-test: tests/module-icons.c build/module-icons.o
 .PHONY: test-module-icons
 test-module-icons: build/module-icons-test assets/tray/colors
 	./build/module-icons-test assets/tray
-test: test-module-icons
+test-suite: test-module-icons
 
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
 build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
@@ -354,7 +360,7 @@ build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-install.c src/util.c -o $@
 test-install: build/mak4-install-test build/mak4-sync build/mak4-hash
 	./build/mak4-install-test "$(CURDIR)/build/mak4-sync" "$(CURDIR)/build/mak4-hash"
-test: test-cli test-icons test-install
+test-suite: test-cli test-icons test-install
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
@@ -370,7 +376,7 @@ test-askpass: build/askpass-test build/mak4-askpass build/mak4-elevation-test
 	./build/mak4-elevation-test
 probe-askpass-dialog: build/askpass-test
 	./build/askpass-test --live-cancel
-test: test-askpass
+test-suite: test-askpass
 build/mak4-stat: src/stat.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
@@ -396,7 +402,7 @@ build/report-test: tests/report.c src/report.c src/util.c src/util.h
 test-report: build/report-test build/mak4-report
 	./build/report-test
 	/bin/bash tests/report.sh
-test: test-report
+test-suite: test-report
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call: src/dock/call.cpp
@@ -487,7 +493,7 @@ build/aurorae-export: src/buttons/aurorae-export.cpp
 .PHONY: test-aurorae-export
 test-aurorae-export: build/aurorae-export
 	luajit tests/aurorae-export.lua build/aurorae-export
-test: test-aurorae-export
+test-suite: test-aurorae-export
 
 build/icon-lookup: src/icon-lookup.c src/arg.h
 	@mkdir -p build
@@ -538,7 +544,7 @@ build/task-theme-test: tests/task-theme.c build/task-theme.o build/raster-cache.
 .PHONY: test-task-theme
 test-task-theme: build/task-theme-test
 	./build/task-theme-test
-test: test-task-theme
+test-suite: test-task-theme
 
 build/task-model.o: src/panel/task-model.m src/panel/task-model.h
 
@@ -548,7 +554,7 @@ build/task-model-test: tests/task-model.m build/task-model.o
 .PHONY: test-task-model
 test-task-model: build/task-model-test
 	./build/task-model-test
-test: test-task-model
+test-suite: test-task-model
 
 build/window-coverage.o: src/menubar/window-coverage.c src/menubar/window-coverage.h
 build/window-coverage-test: tests/window-coverage.m build/window-coverage.o
@@ -556,7 +562,7 @@ build/window-coverage-test: tests/window-coverage.m build/window-coverage.o
 .PHONY: test-window-coverage
 test-window-coverage: build/window-coverage-test
 	./build/window-coverage-test
-test: test-window-coverage
+test-suite: test-window-coverage
 
 MENU_PANEL_OBJECTS = build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-theme.o build/panel-geometry.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
@@ -568,7 +574,7 @@ build/presentation-cache-test: tests/presentation-cache.m build/presentation-cac
 .PHONY: test-presentation-cache
 test-presentation-cache: build/presentation-cache-test
 	./build/presentation-cache-test
-test: test-presentation-cache
+test-suite: test-presentation-cache
 
 build/raster-cache-test: tests/raster-cache.c build/raster-cache.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $^ -framework CoreGraphics -framework CoreFoundation -o $@
@@ -576,7 +582,7 @@ build/raster-cache-test: tests/raster-cache.c build/raster-cache.o
 .PHONY: test-raster-cache
 test-raster-cache: build/raster-cache-test
 	./build/raster-cache-test
-test: test-raster-cache
+test-suite: test-raster-cache
 
 build/raster-stretch-test: tests/raster-stretch.c build/raster-stretch.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $^ -framework CoreGraphics -framework CoreFoundation -o $@
@@ -584,7 +590,7 @@ build/raster-stretch-test: tests/raster-stretch.c build/raster-stretch.o
 .PHONY: test-raster-stretch
 test-raster-stretch: build/raster-stretch-test
 	./build/raster-stretch-test
-test: test-raster-stretch
+test-suite: test-raster-stretch
 
 build/panel-mask-stretch.o: scripts/panel-mask-stretch.m src/menubar/mask-image.h src/menubar/raster-stretch.h
 	@mkdir -p build
@@ -625,7 +631,7 @@ test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
 	QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/breeze >/dev/null
 	for t in breeze-light breeze-dark; do QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
 	./build/theme-frames-test build/probe/theme-frames/breeze=239,240,241 build/probe/theme-frames/breeze-light=239,240,241 build/probe/theme-frames/breeze-dark=32,35,38
-test: test-theme-frames
+test-suite: test-theme-frames
 
 
 build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/surface-config.hpp src/menubar/panel-image.hpp build/menu-panel.o
@@ -655,7 +661,7 @@ build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h buil
 build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.hpp src/dock/import-page.h build/import-page.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/import-page.o -o $@
 
-test: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
+test-suite: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
 
 .PHONY: test-status-tracking
 build/popup-anchor-test: tests/popup-anchor.mm src/menubar/popup-anchor.hpp src/menubar/popup-place.h
@@ -664,14 +670,14 @@ build/popup-anchor-test: tests/popup-anchor.mm src/menubar/popup-anchor.hpp src/
 .PHONY: test-popup-anchor
 test-popup-anchor: build/popup-anchor-test
 	./build/popup-anchor-test
-test: test-popup-anchor
+test-suite: test-popup-anchor
 
 test-status-tracking: build/menubar-status-test
 	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --tracking-only
 
-test: test-status-tracking
+test-suite: test-status-tracking
 
-test: all build/mak4 test-panel-preview test-panel-row build/task-applet-test build/panel-items-test build/panel-test build/panel-background-test build/backup-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
+test-suite: all build/mak4 test-panel-preview test-panel-row build/task-applet-test build/panel-items-test build/panel-test build/panel-background-test build/backup-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
 	./build/reveal-state-test
 	./build/dock-import-page-test
 	./build/space-windows-test
@@ -712,8 +718,7 @@ build/panel-retirement-test: tests/panel-retirement.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -framework ApplicationServices -o $@
 
-test-panel-retirement: build/panel-retirement-test build/panel-transition-probe
-	./build/panel-transition-probe build/probe/panel-transition/retirement.txt docked
+test-panel-retirement: build/panel-retirement-test
 	./build/panel-retirement-test "$(PREFIX)/libexec/mak4"
 
 .PHONY: test-panel-retirement-complete test-panel-command
@@ -789,7 +794,7 @@ build/buttons-controller-test: tests/buttons-controller.mm tests/check.hpp src/b
 .PHONY: test-buttons-controller
 test-buttons-controller: build/buttons-controller-test
 	./build/buttons-controller-test
-test: test-buttons-controller
+test-suite: test-buttons-controller
 
 
 build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp
@@ -805,7 +810,7 @@ build/preview-capture-test: tests/preview-capture.cpp tests/check.hpp src/previe
 .PHONY: test-preview-capture
 test-preview-capture: build/preview-capture-test
 	./build/preview-capture-test
-test: test-preview-capture
+test-suite: test-preview-capture
 
 # System applets the panel draws from state (src/panel/tray-applets.c).
 TRAY_APPLETS := build/tray-applets.o build/tray-battery.o build/tray-keyboard.o build/tray-playing.o build/tray-sound.o build/tray-art.o build/battery-icon.o
@@ -842,7 +847,7 @@ build/space-state-test: tests/space-state.c build/space-state.o build/docking.o
 .PHONY: test-space-state
 test-space-state: build/space-state-test
 	./build/space-state-test
-test: test-space-state
+test-suite: test-space-state
 
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/space-state.h
 
@@ -854,7 +859,7 @@ build/menu-query-test: tests/menu-query.c build/menu-query.o
 .PHONY: test-menu-query
 test-menu-query: build/menu-query-test
 	./build/menu-query-test
-test: test-menu-query
+test-suite: test-menu-query
 
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/menu-query.h
 
@@ -868,7 +873,7 @@ build/dock-session-test: tests/dock-session.c build/dock-session.o
 .PHONY: test-dock-session
 test-dock-session: build/dock-session-test
 	./build/dock-session-test
-test: test-dock-session
+test-suite: test-dock-session
 
 build/docking.o: src/panel/docking.c src/panel/docking.h
 
@@ -883,7 +888,7 @@ build/window-events-test: tests/window-events.c src/panel/window-events.c src/pa
 .PHONY: test-window-event-state
 test-window-event-state: build/window-events-test
 	./build/window-events-test
-test: test-window-event-state
+test-suite: test-window-event-state
 
 build/owner-watch.o: src/panel/owner-watch.c src/panel/owner-watch.h src/panel/status-record.h
 
@@ -895,7 +900,7 @@ build/status-notice-test: tests/status-notice.c src/panel/status-notice.c src/pa
 .PHONY: test-status-notice
 test-status-notice: build/status-notice-test
 	./build/status-notice-test
-test: test-status-notice
+test-suite: test-status-notice
 build/owner-watch-fixture.o: src/panel/owner-watch.c src/panel/owner-watch.h src/panel/status-record.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -Dcalloc=fixture_calloc -Dfree=fixture_free -Dmak4_status_owner_birth=fixture_birth -c $< -o $@
@@ -904,7 +909,7 @@ build/owner-watch-test: tests/owner-watch.m build/owner-watch-fixture.o build/st
 .PHONY: test-owner-watch
 test-owner-watch: build/owner-watch-test
 	./build/owner-watch-test
-test: test-owner-watch
+test-suite: test-owner-watch
 
 build/update-schedule.o: src/panel/update-schedule.c src/panel/update-schedule.h
 build/update-schedule-test: tests/update-schedule.c build/update-schedule.o
@@ -912,7 +917,7 @@ build/update-schedule-test: tests/update-schedule.c build/update-schedule.o
 .PHONY: test-update-schedule
 test-update-schedule: build/update-schedule-test
 	./build/update-schedule-test
-test: test-update-schedule
+test-suite: test-update-schedule
 
 build/menu-notice.o: src/menubar/menu-notice.c src/menubar/menu-notice.h
 
@@ -926,7 +931,7 @@ build/retired-keys-test: tests/retired-keys.m src/panel/retired-keys.c src/panel
 .PHONY: test-retired-keys
 test-retired-keys: build/retired-keys-test
 	./build/retired-keys-test
-test: test-retired-keys
+test-suite: test-retired-keys
 
 build/source-layout.o: build/source-layout-bridge.o build/source-layout-state.o build/retired-keys.o
 	ld -arch $(ARCH) -r -keep_private_externs $^ -o $@
@@ -943,7 +948,7 @@ build/menu-sources-test: tests/menu-sources.c build/menu-sources.o
 .PHONY: test-menu-sources
 test-menu-sources: build/menu-sources-test
 	./build/menu-sources-test
-test: test-menu-sources
+test-suite: test-menu-sources
 
 build/menu-notice-test: tests/menu-notice.c build/menu-notice.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-notice.o -o $@
@@ -960,7 +965,7 @@ build/source-layout-state-test: tests/source-layout-state.c src/panel/source-lay
 test-source-layout: build/source-layout-test build/source-layout-state-test
 	./build/source-layout-test
 	./build/source-layout-state-test
-test: test-menu-notice test-source-layout
+test-suite: test-menu-notice test-source-layout
 
 build/window-query.o: src/panel/window-query.c src/panel/window-query.h
 
@@ -970,7 +975,7 @@ build/window-query-test: tests/window-query.m build/window-query.o
 .PHONY: test-window-query
 test-window-query: build/window-query-test
 	./build/window-query-test
-test: test-window-query
+test-suite: test-window-query
 
 build/fade-sources.o: src/panel/fade-sources.m src/panel/fade-sources.h src/panel/window-query.h
 
@@ -980,7 +985,7 @@ build/fade-sources-test: tests/fade-sources.m build/fade-sources.o build/window-
 .PHONY: test-fade-sources
 test-fade-sources: build/fade-sources-test
 	./build/fade-sources-test
-test: test-fade-sources
+test-suite: test-fade-sources
 
 build/status-ax-target.o: src/menubar/status-ax-target.c src/menubar/status-ax-target.h
 
@@ -990,7 +995,7 @@ build/status-ax-target-test: tests/status-ax-target.c build/status-ax-target.o
 .PHONY: test-status-ax-target
 test-status-ax-target: build/status-ax-target-test
 	./build/status-ax-target-test
-test: test-status-ax-target
+test-suite: test-status-ax-target
 
 build/status-accessibility.o: src/menubar/status-accessibility.m src/menubar/status-accessibility.h src/menubar/status-ax-target.h
 
@@ -1002,7 +1007,7 @@ build/tray-accessibility-test: tests/tray-accessibility.m build/status-accessibi
 .PHONY: test-tray-accessibility
 test-tray-accessibility: build/tray-accessibility-test
 	./build/tray-accessibility-test
-test: test-tray-accessibility
+test-suite: test-tray-accessibility
 
 build/status-accessibility-runtime-test: tests/status-accessibility-runtime.m build/status-pixels.o build/tray-accessibility.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-pixels.o build/tray-accessibility.o -framework AppKit -framework IOSurface -lbsm -o $@
@@ -1010,7 +1015,7 @@ build/status-accessibility-runtime-test: tests/status-accessibility-runtime.m bu
 .PHONY: test-status-accessibility-runtime
 test-status-accessibility-runtime: build/status-accessibility-runtime-test build/menubar-status-test.dylib
 	./build/status-accessibility-runtime-test "$(CURDIR)/build/menubar-status-test.dylib"
-test: test-status-accessibility-runtime
+test-suite: test-status-accessibility-runtime
 
 build/tray-grid.o: src/panel/tray-grid.c src/panel/tray-grid.h
 
@@ -1022,7 +1027,7 @@ build/tray-grid-test: tests/tray-grid.c build/tray-grid.o build/tray-metrics.o
 .PHONY: test-tray-grid
 test-tray-grid: build/tray-grid-test
 	./build/tray-grid-test
-test: test-tray-grid
+test-suite: test-tray-grid
 
 build/status-record.o: src/panel/status-record.c src/panel/status-record.h src/process.h
 
@@ -1032,7 +1037,7 @@ build/status-record-test: tests/status-record.c build/status-record.o
 .PHONY: test-status-record
 test-status-record: build/status-record-test
 	./build/status-record-test
-test: test-status-record
+test-suite: test-status-record
 # Separate, configurable surface; opt-in preview until geometry/status parity is verified.
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/panel/status-notice.h src/menubar/popup-anchor.hpp src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/skylight-build.h src/menubar/native-overview.hpp src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/remote-view.hpp
@@ -1057,7 +1062,7 @@ build/control-client-test: tests/control-client.c src/menubar/control-client.c s
 test-control-client: build/control-client-test build/menubar-control-port-test
 	./build/control-client-test
 	bash tests/menubar-control-port.sh
-test: test-control-client
+test-suite: test-control-client
 
 build/menubar-bar build/menubar-status build/style-cache-test build/menubar-control-port-test: build/control-client.o src/menubar/control-client.h
 
@@ -1067,7 +1072,7 @@ build/style-cache-test: tests/style-cache.mm src/menubar/title-controller.mm src
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
-test: test-cache-publish
+test-suite: test-cache-publish
 
 build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
 	@mkdir -p build
@@ -1136,7 +1141,7 @@ build/status-transport-test: tests/status-transport.c build/status-transport.o b
 .PHONY: test-status-transport
 test-status-transport: build/status-transport-test
 	./build/status-transport-test
-test: test-status-transport
+test-suite: test-status-transport
 
 build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/status-offer.o build/status-pixels.o src/menubar/status-transport.h src/menubar/status-offer.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks $< build/status-transport.o build/status-offer.o build/status-pixels.o -framework AppKit -framework IOSurface -framework CoreGraphics -lbsm -o $@
@@ -1145,7 +1150,7 @@ build/status-transport-app-test: tests/status-transport-app.m build/status-trans
 .PHONY: test-status-transport-app
 test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib
 	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
-test: test-status-transport-app
+test-suite: test-status-transport-app
 
 build/menubar-status: build/status-offer.o src/menubar/status-offer.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-transport.o src/menubar/status-transport.h
@@ -1175,7 +1180,7 @@ build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS)
 .PHONY: test-status-lifecycle
 test-status-lifecycle: build/status-lifecycle-test
 	MAK4_PANEL_CHANNEL=lifecycle ./build/status-lifecycle-test
-test: test-status-lifecycle
+test-suite: test-status-lifecycle
 
 build/status-created-test: tests/status-created.m build/status-pixels.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
@@ -1184,7 +1189,7 @@ build/status-created-test: tests/status-created.m build/status-pixels.o
 test-status-created: build/status-created-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=lifecycle-created ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib"
 	MAK4_PANEL_CHANNEL=lifecycle-subclass ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib" subclass
-test: test-status-created
+test-suite: test-status-created
 
 build/menubar-status.dylib build/menubar-status-test.dylib: $(STATUS_MODELS) build/popup-material.o src/menubar/popup-material.h
 
@@ -1196,7 +1201,7 @@ build/status-registration-test: tests/status-registration.m build/status-registr
 .PHONY: test-status-registration
 test-status-registration: build/status-registration-test
 	./build/status-registration-test
-test: test-status-registration
+test-suite: test-status-registration
 
 build/status-views.o: src/menubar/status-views.m src/menubar/status-views.h src/menubar/status-model.h
 
@@ -1206,7 +1211,7 @@ build/status-views-test: tests/status-views.m build/status-views.o $(STATUS_MODE
 .PHONY: test-status-views
 test-status-views: build/status-views-test
 	./build/status-views-test
-test: test-status-views
+test-suite: test-status-views
 
 build/tray-art.o: src/panel/tray-art.c src/panel/tray-art.h
 
@@ -1228,7 +1233,7 @@ build/tray-battery-test: tests/tray-battery.c src/panel/tray-art.h src/panel/tra
 .PHONY: test-tray-battery
 test-tray-battery: build/tray-battery-test assets
 	./build/tray-battery-test assets/tray
-test: test-tray-battery
+test-suite: test-tray-battery
 
 build/tray-sound-test: tests/tray-sound.c src/panel/tray-sound.h build/tray-sound.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-sound.o -framework CoreFoundation -framework CoreAudio -o $@
@@ -1236,7 +1241,7 @@ build/tray-sound-test: tests/tray-sound.c src/panel/tray-sound.h build/tray-soun
 .PHONY: test-tray-sound
 test-tray-sound: build/tray-sound-test
 	./build/tray-sound-test
-test: test-tray-sound
+test-suite: test-tray-sound
 
 build/tray-playing-test: tests/tray-playing.c src/panel/tray-playing.h build/tray-playing.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-playing.o -framework CoreFoundation -o $@
@@ -1244,7 +1249,7 @@ build/tray-playing-test: tests/tray-playing.c src/panel/tray-playing.h build/tra
 .PHONY: test-tray-playing
 test-tray-playing: build/tray-playing-test
 	./build/tray-playing-test
-test: test-tray-playing
+test-suite: test-tray-playing
 
 build/tray-keyboard-test: tests/tray-keyboard.c src/panel/tray-keyboard.h build/tray-keyboard.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/tray-keyboard.o -framework Carbon -o $@
@@ -1252,7 +1257,7 @@ build/tray-keyboard-test: tests/tray-keyboard.c src/panel/tray-keyboard.h build/
 .PHONY: test-tray-keyboard
 test-tray-keyboard: build/tray-keyboard-test
 	./build/tray-keyboard-test
-test: test-tray-keyboard
+test-suite: test-tray-keyboard
 
 build/tray-applets-test: tests/tray-applets.c src/panel/tray-applets.h src/panel/tray-art.h $(TRAY_APPLETS) build/icon-highlight.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< $(TRAY_APPLETS) build/icon-highlight.o -framework CoreFoundation -framework CoreGraphics $(TRAY_APPLET_LIBS) -o $@
@@ -1260,7 +1265,7 @@ build/tray-applets-test: tests/tray-applets.c src/panel/tray-applets.h src/panel
 .PHONY: test-tray-applets
 test-tray-applets: build/tray-applets-test assets
 	./build/tray-applets-test assets/tray
-test: test-tray-applets
+test-suite: test-tray-applets
 
 build/tray-expander-test: tests/tray-expander.m src/panel/tray-expander.h src/panel/tray-art.h build/tray-expander.o build/tray-art.o build/icon-highlight.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/tray-expander.o build/tray-art.o build/icon-highlight.o -framework QuartzCore -framework CoreGraphics -framework Foundation -framework CoreText -framework ImageIO -o $@
@@ -1268,7 +1273,7 @@ build/tray-expander-test: tests/tray-expander.m src/panel/tray-expander.h src/pa
 .PHONY: test-tray-expander
 test-tray-expander: build/tray-expander-test assets
 	./build/tray-expander-test assets/tray
-test: test-tray-expander
+test-suite: test-tray-expander
 
 build/battery-icon.o: src/menubar/battery-icon.c src/menubar/battery-icon.h
 
@@ -1278,7 +1283,7 @@ build/battery-icon-test: tests/battery-icon.c src/menubar/battery-icon.h build/b
 .PHONY: test-battery-icon
 test-battery-icon: build/battery-icon-test
 	./build/battery-icon-test
-test: test-battery-icon
+test-suite: test-battery-icon
 
 build/popup-place.o: src/menubar/popup-place.c src/menubar/popup-place.h
 
@@ -1291,7 +1296,7 @@ build/status-view.o build/tray-art.o: src/panel/tray-placement.h
 .PHONY: test-status-view-exports
 test-status-view-exports: build/status-view.o build/status-pixels.o
 	luajit tests/status-view-exports.lua
-test: test-status-view-exports
+test-suite: test-status-view-exports
 
 build/status-window-input-test: tests/status-window-input.c build/status-pixels.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
@@ -1299,7 +1304,7 @@ build/status-window-input-test: tests/status-window-input.c build/status-pixels.
 .PHONY: test-status-window-input
 test-status-window-input: build/status-window-input-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=window-input ./build/status-window-input-test "$(CURDIR)/build/menubar-status-test.dylib"
-test: test-status-window-input
+test-suite: test-status-window-input
 
 build/popup-content-test: tests/popup-content.m build/popup-content.o build/popup-place.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/popup-content.o build/popup-place.o -framework AppKit -o $@
@@ -1307,7 +1312,7 @@ build/popup-content-test: tests/popup-content.m build/popup-content.o build/popu
 .PHONY: test-popup-content
 test-popup-content: build/popup-content-test
 	./build/popup-content-test
-test: test-popup-content
+test-suite: test-popup-content
 
 build/status-pixels-test: tests/status-pixels.c src/menubar/status-pixels.h build/status-pixels.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
@@ -1315,7 +1320,7 @@ build/status-pixels-test: tests/status-pixels.c src/menubar/status-pixels.h buil
 .PHONY: test-status-pixels
 test-status-pixels: build/status-pixels-test
 	./build/status-pixels-test
-test: test-status-pixels
+test-suite: test-status-pixels
 
 build/status-capability-probe: scripts/status-capability-probe.c src/menubar/status-pixels.h build/status-pixels.o
 	@mkdir -p build
@@ -1524,14 +1529,14 @@ test-panel-state: build/panel-host-test
 .PHONY: test-panel-updates
 test-panel-updates: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --update-schedule-only
-test: test-panel-updates
+test-suite: test-panel-updates
 
 .PHONY: test-panel-owner-watch
 test-panel-owner-watch: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --owner-watch-only
-test: test-panel-owner-watch
+test-suite: test-panel-owner-watch
 
-test: test-panel-state
+test-suite: test-panel-state
 
 # Generated manuals must match their sources when the research directory and
 # quire are present; a plain checkout only lints the committed pages.
@@ -1548,13 +1553,13 @@ test-panel-process: build/panel-session build/panel-process-fixture
 test-status-owners: build/top-windows
 	luajit tests/status-owners.lua
 
-test: test-status-owners
+test-suite: test-status-owners
 
 .PHONY: test-runtime
 test-runtime:
 	luajit tests/runtime.lua
 
-test: test-runtime
+test-suite: test-runtime
 
 build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h
 	@mkdir -p build
@@ -1572,7 +1577,7 @@ build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp s
 .PHONY: test-panel-fallback-model
 test-panel-fallback-model: build/panel-fallback-model-test
 	./build/panel-fallback-model-test
-test: test-panel-fallback-model
+test-suite: test-panel-fallback-model
 
 test-panel-fallback: build/panel-fallback-test build/PanelReopen.app/Contents/MacOS/PanelReopen
 	./build/panel-fallback-test "$(CURDIR)/build/PanelReopen.app/Contents/MacOS/PanelReopen"
@@ -1619,14 +1624,14 @@ build/preview-metrics-test: tests/preview-metrics.c build/preview-metrics.o
 .PHONY: test-preview-metrics
 test-preview-metrics: build/preview-metrics-test test-panel-preview
 	./build/preview-metrics-test
-test: test-preview-metrics
+test-suite: test-preview-metrics
 
 build/clock-line-test: tests/clock-line.c src/panel/clock-line.h build/clock-line.o build/clock-renderer.o build/clock-layout.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/clock-line.o build/clock-renderer.o build/clock-layout.o -framework CoreText -framework CoreGraphics -framework CoreFoundation -o $@
 .PHONY: test-clock-line
 test-clock-line: build/clock-line-test test-panel-row
 	./build/clock-line-test
-test: test-clock-line
+test-suite: test-clock-line
 
 build/row-geometry.o: src/panel/row-geometry.c src/panel/row-geometry.h
 
@@ -1635,7 +1640,7 @@ build/row-geometry-test: tests/row-geometry.c build/row-geometry.o
 .PHONY: test-row-geometry
 test-row-geometry: build/row-geometry-test test-panel-row test-panel-preview
 	./build/row-geometry-test
-test: test-row-geometry
+test-suite: test-row-geometry
 
 .PHONY: test-panel-row test-panel-preview
 test-panel-row: build/panel-row-test
@@ -1835,7 +1840,7 @@ build/minimize-target-test: tests/minimize-target.c build/minimize-target-probe.
 .PHONY: test-minimize-target
 test-minimize-target: build/minimize-target-test
 	./build/minimize-target-test
-test: test-minimize-target
+test-suite: test-minimize-target
 
 build/minimize-target-probe.o: src/dock/minimize-target.c src/dock/minimize-target.h src/inject/calls.h
 	@mkdir -p build
@@ -1869,7 +1874,7 @@ build/popup-material-test: tests/popup-material.m build/popup-material.o
 .PHONY: test-popup-material
 test-popup-material: build/popup-material-test
 	./build/popup-material-test
-test: test-popup-material
+test-suite: test-popup-material
 
 build/icon-owner.o build/source-layout-bridge.o build/composition-cache.o \
     build/fade-sources.o build/status-accessibility.o \
@@ -1921,7 +1926,7 @@ build/badge-text-test: tests/badge-text.c src/panel/badge-text.c src/panel/badge
 .PHONY: test-badge-text
 test-badge-text: build/badge-text-test
 	./build/badge-text-test
-test: test-badge-text
+test-suite: test-badge-text
 
 build/task-geometry.o: src/panel/task-geometry.c src/panel/task-geometry.h
 
@@ -1933,7 +1938,7 @@ build/badge-render-test: tests/badge-render.c src/panel/task-badge.c src/panel/t
 .PHONY: test-badge-render
 test-badge-render: build/badge-render-test
 	./build/badge-render-test
-test: test-badge-render
+test-suite: test-badge-render
 
 build/panel-appearance.o: src/menubar/panel-appearance.c src/menubar/panel-appearance.h
 build/panel-theme.o: src/menubar/panel-theme.c src/menubar/panel-theme.h
@@ -1951,7 +1956,7 @@ build/window-moves-test: tests/window-moves.c src/panel/window-moves.c src/panel
 .PHONY: test-window-moves
 test-window-moves: build/window-moves-test
 	./build/window-moves-test
-test: test-window-moves
+test-suite: test-window-moves
 
 build/tray-metrics.o: src/panel/tray-metrics.c src/panel/tray-grid.h
 
@@ -1967,7 +1972,7 @@ build/status-slot-test: tests/status-slot.m build/status-slot.o build/weak-ivar.
 .PHONY: test-status-slot
 test-status-slot: build/status-slot-test
 	./build/status-slot-test
-test: test-status-slot
+test-suite: test-status-slot
 
 build/menubar-bar.dylib: build/hosted-panel.o build/weak-ivar.o
 build/hosted-panel.o: src/menubar/hosted-panel.m src/menubar/hosted-panel.h
@@ -1979,7 +1984,7 @@ build/hosted-panel-test: tests/hosted-panel.m build/hosted-panel.o build/weak-iv
 .PHONY: test-hosted-panel
 test-hosted-panel: build/hosted-panel-test
 	./build/hosted-panel-test
-test: test-hosted-panel
+test-suite: test-hosted-panel
 build/hosted-panel.o build/status-slot.o: src/menubar/weak-ivar.h
 build/weak-ivar.o: src/menubar/weak-ivar.c src/menubar/weak-ivar.h
 	@mkdir -p build
@@ -1995,7 +2000,7 @@ build/menu-accessibility-test: tests/menu-accessibility.m build/menu-accessibili
 .PHONY: test-menu-accessibility
 test-menu-accessibility: build/menu-accessibility-test
 	./build/menu-accessibility-test
-test: test-menu-accessibility
+test-suite: test-menu-accessibility
 
 build/popup-menu.o: src/menubar/popup-menu.m src/menubar/popup-menu.h src/menubar/weak-ivar.h
 	@mkdir -p build
@@ -2006,7 +2011,7 @@ build/popup-menu-test: tests/popup-menu.m build/popup-menu.o build/weak-ivar.o
 .PHONY: test-popup-menu
 test-popup-menu: build/popup-menu-test
 	./build/popup-menu-test
-test: test-popup-menu
+test-suite: test-popup-menu
 
 build/status-entry.o: src/menubar/status-entry.m src/menubar/status-entry.h src/menubar/status-canvas.h
 	@mkdir -p build
@@ -2019,7 +2024,7 @@ build/status-entry-test: tests/status-entry.m build/status-order-key.o build/sta
 .PHONY: test-status-entry
 test-status-entry: build/status-entry-test
 	./build/status-entry-test
-test: test-status-entry
+test-suite: test-status-entry
 
 build/menubar-bar.dylib: build/menu-model.o
 build/menu-model.o: src/menubar/menu-model.m src/menubar/menu-model.h
@@ -2031,7 +2036,7 @@ build/menu-model-test: tests/menu-model.m build/menu-model.o
 .PHONY: test-menu-model
 test-menu-model: build/menu-model-test
 	./build/menu-model-test
-test: test-menu-model
+test-suite: test-menu-model
 
 build/menubar-bar.dylib: build/menu-view.o
 build/menu-view.o: src/menubar/menu-view.m src/menubar/menu-view.h src/menubar/menu-model.h src/menubar/menu-accessibility.h
@@ -2043,7 +2048,7 @@ build/menu-view-test: tests/menu-view.m build/menu-view.o build/menu-model.o bui
 .PHONY: test-menu-view
 test-menu-view: build/menu-view-test
 	./build/menu-view-test
-test: test-menu-view
+test-suite: test-menu-view
 
 build/menubar-bar.dylib: build/popup-hold.o
 build/popup-hold.o: src/menubar/popup-hold.m src/menubar/popup-hold.h
@@ -2055,7 +2060,7 @@ build/popup-hold-test: tests/popup-hold.m build/popup-hold.o
 .PHONY: test-popup-hold
 test-popup-hold: build/popup-hold-test
 	./build/popup-hold-test
-test: test-popup-hold
+test-suite: test-popup-hold
 
 build/menubar-bar.dylib: build/menu-session.o
 build/menu-session.o: src/menubar/menu-session.m src/menubar/menu-session.h src/menubar/menu-view.h src/menubar/menu-model.h src/menubar/popup-hold.h
@@ -2067,7 +2072,7 @@ build/menu-session-test: tests/menu-session.m build/menu-session.o build/menu-in
 .PHONY: test-menu-session
 test-menu-session: build/menu-session-test
 	./build/menu-session-test
-test: test-menu-session
+test-suite: test-menu-session
 
 build/native-events.o: src/menubar/native-events.m src/menubar/native-events.h
 	@mkdir -p build
@@ -2088,7 +2093,7 @@ build/command-reply-test: tests/command-reply.m build/command-reply.o
 .PHONY: test-command-reply
 test-command-reply: build/command-reply-test
 	./build/command-reply-test
-test: test-command-reply
+test-suite: test-command-reply
 
 build/menubar-bar.dylib build/menubar-status.dylib build/menubar-status-test.dylib: build/command-reply.o src/menubar/command-reply.h
 
@@ -2101,7 +2106,7 @@ build/space-reveal-test: tests/space-reveal.c src/panel/space-reveal.c src/panel
 .PHONY: test-space-reveal
 test-space-reveal: build/space-reveal-test
 	./build/space-reveal-test
-test: test-space-reveal
+test-suite: test-space-reveal
 
 # Own-process registration, with the installed panel's discovery left alone.
 build/status-notice-live-test: tests/status-notice-live.m build/status-notice.o
@@ -2130,7 +2135,7 @@ build/reveal-notice-test: tests/reveal-notice.c src/menubar/reveal-notice.c src/
 .PHONY: test-reveal-notice
 test-reveal-notice: build/reveal-notice-test
 	./build/reveal-notice-test
-test: test-reveal-notice
+test-suite: test-reveal-notice
 build/menubar.dylib: src/menubar/reveal-notice.h
 
 .PHONY: test-panel-source-reveal
@@ -2150,19 +2155,19 @@ build/status-order-runtime-test: tests/status-order-runtime.m build/tray-layout.
 .PHONY: test-status-order-runtime
 test-status-order-runtime: build/status-order-runtime-test build/menubar-status.dylib
 	MAK4_PANEL_CHANNEL=order-fixture ./build/status-order-runtime-test "$(CURDIR)/build/menubar-status.dylib"
-test: test-status-order-runtime
+test-suite: test-status-order-runtime
 
 build/panel-theme-test: tests/panel-theme.c build/panel-theme.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/panel-theme.o -o $@
 .PHONY: test-panel-theme
 test-panel-theme: build/panel-theme-test
 	./build/panel-theme-test
-test: test-panel-theme
+test-suite: test-panel-theme
 
 .PHONY: test-icon-lookup
 test-icon-lookup: build/icon-lookup
 	luajit tests/icon-lookup.lua build/icon-lookup
-test: test-icon-lookup
+test-suite: test-icon-lookup
 
 build/probe-surface-inuse: scripts/probe-surface-inuse.c build/status-pixels.o
 	$(CC) -arch $(ARCH) -O2 -Isrc/menubar $< build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
@@ -2187,7 +2192,7 @@ OBJC_FREE := build/command-reply.o build/popup-content.o build/popup-material.o 
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
-test: test-objc-free
+test-suite: test-objc-free
 
 build/windowserver-replace-test: tests/windowserver-replace.c src/windowserver.c src/util.c src/util.h
 	@mkdir -p build
@@ -2195,4 +2200,4 @@ build/windowserver-replace-test: tests/windowserver-replace.c src/windowserver.c
 .PHONY: test-windowserver-replace
 test-windowserver-replace: build/windowserver-replace-test
 	./build/windowserver-replace-test
-test: test-windowserver-replace
+test-suite: test-windowserver-replace

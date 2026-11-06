@@ -287,7 +287,7 @@ static NSString *drawnApplet(NSDictionary *item){
  NSArray *_coverage;
  NSMutableDictionary<NSNumber *,NSArray *> *_coverageSpaces;
  unsigned long _snapshots;
- int _serverRevealToken;bool _serverRevealWatched;unsigned long _serverReveals; // WindowServer reveal wake-ups (server-companions.hpp)
+ int _serverRevealToken;bool _serverRevealWatched; // WindowServer reveal wake-ups (server-companions.hpp)
  unsigned long _dockings;
  unsigned long _coverageNotices;
  NSUInteger _generation;
@@ -389,7 +389,7 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
-  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu serverReveals=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,mak4_window_moves_count(_moves),_snapshots,_serverReveals];
+  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,mak4_window_moves_count(_moves),_snapshots];
   NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0,appletLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -1230,7 +1230,7 @@ static void appletsChanged(void *context){
  // runtime reveals the panel too.
  _serverRevealWatched=notify_register_dispatch("org.mak4.panel.reveal",&_serverRevealToken,dispatch_get_main_queue(),^(int){
   MAK4PanelHost *owner=weak;if(!owner)return;
-  ++owner->_serverReveals;[owner revealSpace:0];
+  [owner revealSpace:0];
  })==NOTIFY_STATUS_OK;
  _remoteMenuObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-surfaces" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   [weak remoteChanged:note.object kind:@"menu"];

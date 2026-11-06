@@ -17,11 +17,13 @@ checks shipped product contracts without a live session.
 .Cm make test
 stops at the first failure.
 .Pp
-Independent lifetime fixtures run with at most five jobs.
-Cases using the same
-runtime control service stay serial.
-After a failure, make waits for fixtures
-already running and returns nonzero.
+Production artifacts build before the test schedule starts.
+Independent
+contracts share at most five jobs, including lifetime fixtures.
+Cases using
+the same runtime control service stay serial.
+After a failure, make waits for
+fixtures already running and returns nonzero.
 .Pp
 A test is one program in
 .Pa tests/ .
@@ -103,10 +105,14 @@ Run the target alone, with the native bar visible.
 .It Cm make test-panel-source-reveal
 Checks zero retired title-source IDs, native policy and restoration in-process,
 then runs fullscreen reveal with the installed runtime.
-The injected fixture requires active title retirement, no native title windows
-and intercepted source-ID requests.
-Checks reveal, hide, toolbar hold and
-unchanged native height through the production path.
+Reuses an existing fullscreen app when one exists and reads its installed
+runtime status without modifying that runtime.
+Otherwise the test creates a
+disposable fullscreen app and loads the installed runtime there.
+A single
+pass checks active title retirement, no native title windows, intercepted
+source-ID requests, reveal, hide, toolbar hold and unchanged native height.
+The foreground app and cursor are restored; existing fullscreen state is kept.
 .It Cm make test-panel-fade
 The Mission Control fade without native outputs.
 Run the target with the installed panel on.
@@ -177,13 +183,8 @@ Those tests are not panel acceptance checks.
 .El
 .Ss Live suites
 .Cm make test-panel-retirement
-first creates a disposable toolbar window,
-enters fullscreen and checks revealed companion placement against the installed
-panel height.
-The fixture exits fullscreen, checks the unchanged published native
-menu height, closes through the close button, and restores the foreground and cursor.
-.Pp
-The census then checks the current retirement boundary.
+inspects the current retirement boundary
+without creating a window or changing Spaces.
 .Cm make test-panel-retirement-complete
 also rejects off-screen status windows
 in every Space.

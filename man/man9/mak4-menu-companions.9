@@ -148,8 +148,9 @@ The system profile in the WindowServer sandbox allows the notification center.
 The panel host then reads the reveal of each current fullscreen target.
 A fullscreen app without a runtime reveals the panel the same way.
 .Sy outputs-status
-counts the posts and the refusals; the host status reports
-\f(CRserverReveals\fR.
+counts the posts and the refusals.
+The live reveal test
+checks the panel window itself rather than a host wake counter.
 .Pp
 .Sy make test-reveal-notice AUTO_INSTALL=0
 checks canonical placement, final
