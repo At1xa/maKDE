@@ -1249,9 +1249,6 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	ssize_t acknowledged;
 	char byte;
 
-	if (is_on("menu-bar/background"))
-		die("menu-bar background styles Apple's bar; turn it off "
-		    "before the panel replaces it");
 	{
 		const char *t[] = {"build/panel-session",
 		                   "build/panel-items",
@@ -2500,7 +2497,6 @@ window_buttons(const char *verb, int argc, char **argv)
 
 static const char *modules[] = {
     "panel",
-    "menu-bar/background",
     "menu-bar/extras",
     "dock/background",
     "dock/finder-icon",
@@ -2534,8 +2530,7 @@ label(const char *name)
 		return "Dock";
 	if (!strcmp(name, "finder"))
 		return "Finder";
-	if (!strcmp(name, "menu-bar/background") ||
-	    !strcmp(name, "dock/background"))
+	if (!strcmp(name, "dock/background"))
 		return "Background";
 	if (!strcmp(name, "menu-bar/extras"))
 		return "Extras";
@@ -2656,15 +2651,6 @@ do_module(const char *name, const char *verb, int argc, char **argv)
 		char *args[1] = {(char *)verb};
 
 		return panel_cmd(1, args);
-	}
-	if (!strcmp(name, "menu-bar/background")) {
-		if (!strcmp(verb, "on") && is_on("panel")) {
-			fputs("ERROR: the panel replaces Apple's bar; turn "
-			      "the panel off before styling it.\n",
-			      stdout);
-			return 1;
-		}
-		return windowserver(verb);
 	}
 	if (!strcmp(name, "menu-bar/extras"))
 		return menubar_icons(verb, argc, argv);
@@ -2832,7 +2818,6 @@ marks_ready(void)
 				const char *name = modules[i];
 
 				if (!strcmp(name, "panel") ||
-				    !strcmp(name, "menu-bar/background") ||
 				    !strcmp(name, "finder/preferences") ||
 				    !strcmp(name, "icon-theme"))
 					continue;
@@ -3066,10 +3051,7 @@ restart_failure(const char *module, const char *message)
 static void
 spec_only(struct vec *a, const char *module)
 {
-	if (!strcmp(module, "menu-bar/background")) {
-		vpush(a, "app");
-		vpush(a, "WindowServer");
-	} else if (!strcmp(module, "menu-bar/extras")) {
+	if (!strcmp(module, "menu-bar/extras")) {
 		vpush(a, "app");
 		vpush(a, "ControlCenter");
 		vpush(a, "app");

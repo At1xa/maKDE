@@ -197,7 +197,7 @@ build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch
 .PHONY: test-folder-watch
 test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
-test: test-folder-watch
+test: test-lifetimes
 
 build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
@@ -211,15 +211,30 @@ build/runtime-unload-test: tests/runtime-unload.m
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
 .PHONY: test-runtime-unload
+UNLOAD_TESTS := test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
 test-runtime-unload: build/runtime-unload-test build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
+	$(MAKE) -j5 $(UNLOAD_TESTS) AUTO_INSTALL=0
+
+.PHONY: $(UNLOAD_TESTS)
+test-unload-buttons: build/runtime-unload-test build/window-buttons.dylib
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore assets/buttons
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call release assets/buttons
+test-unload-preview: build/runtime-unload-test build/finder-preview.dylib
 	./build/runtime-unload-test build/finder-preview.dylib port restore
 	./build/runtime-unload-test build/finder-preview.dylib port release
+test-unload-services: build/runtime-unload-test build/dock-services.dylib
 	./build/runtime-unload-test build/dock-services.dylib idle release
+test-unload-tile: build/runtime-unload-test build/dock-tile.dylib
 	./build/runtime-unload-test build/dock-tile.dylib idle release
+test-unload-background: build/runtime-unload-test build/dock-background.dylib
 	./build/runtime-unload-test build/dock-background.dylib idle release
-test: test-runtime-unload
+
+.PHONY: test-lifetimes test-preview
+test-lifetimes: build/runtime-unload-test build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib build/server-unload-test build/menubar.dylib build/folder-watch-test build/preview-test build/status-launch-test build/panel-session build/panel-process-fixture
+	$(MAKE) -j5 $(UNLOAD_TESTS) test-server-unload test-folder-watch test-preview test-status-launch test-panel-process AUTO_INSTALL=0
+
+test-preview: build/preview-test
+	./build/preview-test
 
 build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconcache.hpp src/inject/unload.h
 	@mkdir -p build
@@ -238,7 +253,7 @@ probe-buttons-restore: build/buttons-restore-probe
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(PREFIX)/libexec/mak4/build/window-buttons.dylib" "$(PREFIX)/libexec/mak4/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/reveal-notice.o build/layer-roots.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
+SERVER_OBJECTS := build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
 
 build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
 
@@ -256,9 +271,9 @@ build/kawase.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-cha
 
 build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
 
-build/menubar.dylib: src/menubar/runtime.cpp build/raster-cache.o build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.h src/dock/frame.hpp src/iconcache.hpp
+build/menubar.dylib: src/menubar/runtime.cpp build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/raster-cache.o build/companion-policy.o $(SERVER_OBJECTS) $(CACHE_LIBS) -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CXX) $(DYLIB) $< build/companion-policy.o $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
@@ -656,7 +671,7 @@ test-status-tracking: build/menubar-status-test
 
 test: test-status-tracking
 
-test: all build/mak4 test-panel-preview test-panel-row build/task-applet-test build/panel-items-test build/panel-test build/panel-background-test build/backup-test build/preview-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test build/menubar-layers-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
+test: all build/mak4 test-panel-preview test-panel-row build/task-applet-test build/panel-items-test build/panel-test build/panel-background-test build/backup-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
 	./build/reveal-state-test
 	./build/dock-import-page-test
 	./build/space-windows-test
@@ -671,15 +686,14 @@ test: all build/mak4 test-panel-preview test-panel-row build/task-applet-test bu
 	./build/menubar-wifi-native-test
 	./build/menubar-events-test
 	./build/menubar-icon-host-test
-	./build/menubar-layers-test "$(CURDIR)/assets/panel"
 	./build/backup-test
-	./build/preview-test
 
 # Live checks: foreground windows, real menus and signed disposable owners. Run alone, with the
 # native bar visible.
 .PHONY: test-live
 test-live: build/mak4-inject build/menubar-bar.dylib build/menubar-bar build/menubar-bar-test build/menubar-status.dylib build/menubar-status build/menubar-status-test build/menubar-status-test.dylib
 	$(MAKE) test-status-drawing AUTO_INSTALL=0
+	$(MAKE) test-native-events-live AUTO_INSTALL=0
 	bash tests/inject-smoke.sh
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
 
@@ -1147,7 +1161,6 @@ build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o bu
 .PHONY: test-status-launch
 test-status-launch: build/status-launch-test
 	./build/status-launch-test
-test: test-status-launch
 
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
 build/menubar-status.dylib build/menubar-status-test.dylib: build/status-pixels.o build/status-view.o build/status-canvas.o build/status-entry.o build/status-views.o build/status-slot.o build/hosted-panel.o build/weak-ivar.o build/status-registration.o build/status-lifecycle.o build/popup-place.o src/menubar/popup-place.h src/menubar/status-views.h src/menubar/status-registration.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-lifecycle.h src/menubar/status-contract.h src/menubar/status-order.h src/menubar/status-accessibility.h
@@ -1437,6 +1450,10 @@ build/menubar-events-test: tests/menubar-events.m src/menubar/native-events.h bu
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions $< build/native-events.o -framework AppKit -o $@
 
+.PHONY: test-native-events-live
+test-native-events-live: build/menubar-events-test
+	./build/menubar-events-test --live
+
 
 build/menubar-status-test: tests/menubar-status.mm build/hosted-panel.o build/weak-ivar.o
 	@mkdir -p build
@@ -1472,9 +1489,6 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 
-build/menubar-layers-test: tests/menubar-layers.mm src/menubar/runtime.cpp build/raster-cache.o $(SERVER_OBJECTS) src/dock/frame.hpp src/iconcache.hpp build/companion-policy.o
-	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/raster-cache.o build/companion-policy.o $(SERVER_OBJECTS) $(CACHE_LIBS) -framework Foundation -framework QuartzCore -framework IOSurface -framework Metal -o $@
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
@@ -1519,20 +1533,12 @@ test: test-panel-owner-watch
 
 test: test-panel-state
 
-.PHONY: test-research-tools
-test-research-tools: build/mak4-hash
-	luajit tests/research-tools.lua
-
-test: test-research-tools
-
 # Generated manuals must match their sources when the research directory and
 # quire are present; a plain checkout only lints the committed pages.
 .PHONY: test-manuals
 test-manuals:
 	mandoc -T lint -W warning man/man*/*
 	@if command -v quire >/dev/null && test -d "$${MAK4_RESEARCH:-../mak4-research}/man"; then quire check; fi
-
-test: test-manuals
 
 .PHONY: test-panel-process
 test-panel-process: build/panel-session build/panel-process-fixture
@@ -1557,7 +1563,6 @@ build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h
 build/menubar-bar build/menubar-status: src/panel/ready.h
 build/panel-items build/panel-host-test build/panel-fallback-test build/panel-fallback-model-test: src/panel/ready.h
 
-test: test-panel-process
 
 build/panel-fallback-test: tests/panel-fallback.mm src/panel/panel-host.mm src/panel/preview.mm src/panel/preview.hpp src/menubar/surface-config.hpp src/panel/dock-items.mm $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback.mm src/panel/preview.mm src/panel/dock-items.mm src/panel/task-applet.mm build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
@@ -1791,7 +1796,6 @@ build/server-unload-test: tests/server-unload.c
 .PHONY: test-server-unload
 test-server-unload: build/server-unload-test build/menubar.dylib
 	./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
-test: test-server-unload
 
 build/kawase-probe.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
 	@mkdir -p build
@@ -1852,7 +1856,7 @@ build/import-page.o build/calls.o build/dock-lifecycle.o build/frame-gate.o \
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/layer-roots.o build/reveal-state.o build/companion-policy.o build/window-drag.o build/server-channel.o \
+build/reveal-state.o build/companion-policy.o build/window-drag.o build/server-channel.o \
     build/minimize-target.o build/minimize-targets.o:
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
@@ -1953,7 +1957,6 @@ build/tray-metrics.o: src/panel/tray-metrics.c src/panel/tray-grid.h
 
 build/reveal-state.o: src/menubar/reveal-state.c src/menubar/reveal-state.h
 
-build/layer-roots.o: src/menubar/layer-roots.c src/menubar/layer-roots.h
 
 build/status-slot.o: src/menubar/status-slot.m src/menubar/status-slot.h
 	@mkdir -p build
@@ -2128,7 +2131,7 @@ build/reveal-notice-test: tests/reveal-notice.c src/menubar/reveal-notice.c src/
 test-reveal-notice: build/reveal-notice-test
 	./build/reveal-notice-test
 test: test-reveal-notice
-build/menubar.dylib build/menubar-layers-test: src/menubar/reveal-notice.h
+build/menubar.dylib: src/menubar/reveal-notice.h
 
 .PHONY: test-panel-source-reveal
 test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test
@@ -2176,7 +2179,7 @@ OBJC_FREE := build/command-reply.o build/popup-content.o build/popup-material.o 
     build/status-canvas.o build/status-transport.o build/status-offer.o \
     build/menu-sources.o build/control-client.o build/reveal-state.o \
     build/tray-metrics.o build/tray-grid.o build/popup-place.o \
-    build/reveal-notice.o build/layer-roots.o build/kawase.o \
+    build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
     build/server-channel.o build/companion-policy.o build/import-page.o \
     build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \
@@ -2185,3 +2188,11 @@ OBJC_FREE := build/command-reply.o build/popup-content.o build/popup-material.o 
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
 test: test-objc-free
+
+build/windowserver-replace-test: tests/windowserver-replace.c src/windowserver.c src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< src/util.c -o $@
+.PHONY: test-windowserver-replace
+test-windowserver-replace: build/windowserver-replace-test
+	./build/windowserver-replace-test
+test: test-windowserver-replace

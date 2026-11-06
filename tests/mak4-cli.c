@@ -32,6 +32,26 @@ main(int argc, char **argv)
 	argv0 = "mak4-cli-test";
 	CHECK(setenv("MAK4_BUILT", "1", 1) == 0);
 
+	path = pathf("%s/rejected", tmp);
+	for (i = 0; i < 3; i++) {
+		pid = fork_checked();
+		if (!pid) {
+			FILE *error = fopen(path, "w");
+			char *parts[] = {"background", i == 0 ? "on" :
+			    i == 1 ? "off" : "status"};
+
+			CHECK(error && dup2(fileno(error), STDERR_FILENO) >= 0);
+			fclose(error);
+			_exit(cmd_group("menu-bar", 2, parts));
+		}
+		CHECK(wait_status(pid) == 1);
+		text = read_text(path);
+		CHECK(text && !strcmp(text, "mak4-cli-test: unknown menu-bar part "
+		    "'background' (see mak4 --help)\n"));
+		free(text);
+	}
+	free(path);
+
 	for (i = 0; i < 64; i++) {
 		vpush_owned(&a, pathf("%d", i));
 		CHECK(a.n == (size_t)i + 1);

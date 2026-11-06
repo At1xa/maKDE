@@ -13,6 +13,35 @@ static int cycles, polls;
 static void check(void *context);
 
 static void
+reject_styling(int (*run)(const char *, const char *, const char *))
+{
+	const char *commands[] = {"set", "set-over", "refresh", "toggle",
+	    "restore", "verify", "dump", "titles-hide", "titles-show"};
+	char actual[256], expected[256];
+	size_t i, count;
+	FILE *file;
+
+	for (i = 0; i < sizeof(commands) / sizeof(*commands); i++) {
+		if (run(commands[i], ".", report) != 1) {
+			fprintf(stderr, "FAIL: runtime accepted native styling command %s\n",
+			    commands[i]);
+			exit(1);
+		}
+		snprintf(expected, sizeof(expected), "ERROR: Unknown command: %s\n",
+		    commands[i]);
+		file = fopen(report, "r");
+		if (!file)
+			exit(1);
+		count = fread(actual, 1, sizeof(actual) - 1, file);
+		actual[count] = 0;
+		if (fclose(file) || strcmp(actual, expected)) {
+			fprintf(stderr, "FAIL: styling command %s: %s", commands[i], actual);
+			exit(1);
+		}
+	}
+}
+
+static void
 load(void)
 {
 	void *handle;
@@ -23,6 +52,8 @@ load(void)
 		fprintf(stderr, "load: %s\n", dlerror());
 		exit(1);
 	}
+	if (!cycles)
+		reject_styling(run);
 	if (run("retire", ".", report)) {
 		fputs("FAIL: WindowServer runtime retirement refused\n",
 		      stderr);

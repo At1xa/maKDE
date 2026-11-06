@@ -8,13 +8,21 @@
 #include <stdexcept>
 @interface PreviewFixture : MAK4DockItems
 @property(nonatomic,copy) NSArray *fixture;
-@property(nonatomic) NSUInteger reads;
 @end
 @implementation PreviewFixture
-- (NSArray *)snapshot {++self.reads;return self.fixture;}
+- (NSArray *)snapshot {return self.fixture;}
 @end
 static NSDictionary *item(NSString *url){return @{@"id":url,@"url":url,@"role":@"application",@"label":@"Fixture app",@"active":@YES,@"running":@YES};}
-static void pump(){[NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.05]];}
+static void pump(BOOL (^ready)(void)){
+ NSDate *end=[NSDate dateWithTimeIntervalSinceNow:3];
+ while(!ready() && end.timeIntervalSinceNow>0)CFRunLoopRunInMode(kCFRunLoopDefaultMode,.01,true);
+ if(!ready())throw std::runtime_error("panel preview did not publish its expected items");
+}
+static void drain(){
+ __block BOOL done=NO;
+ dispatch_async(dispatch_get_main_queue(),^{dispatch_async(dispatch_get_main_queue(),^{done=YES;});});
+ pump(^BOOL{return done;});
+}
 static NSData *capture(NSView *view){NSBitmapImageRep *bitmap=[view bitmapImageRepForCachingDisplayInRect:view.bounds];[view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];return [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];}
 int main(int argc,char **argv){@autoreleasepool{try{
  if(argc!=2)return 2;
@@ -102,14 +110,16 @@ int main(int argc,char **argv){@autoreleasepool{try{
         "Thick attached placement uses the display top and only the desktop-facing Oxygen border");
  }
  view.menuEnd=0;view.statusStart=0;view.drawsChrome=YES;[view layoutSubtreeIfNeeded];
- [view start];NSUInteger reads=model.reads;[view start];
- check::that(model.reads==reads,"Repeated preview start keeps one model subscription");
+ [view start];[view start];
+ check::that(view.taskApplet.taskButtons.count==1,"Repeated preview start keeps one visible task");
  model.fixture=@[item(@"file:///Applications/OtherFixture.app")];
- [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();[view layoutSubtreeIfNeeded];
- check::that(model.reads==reads+1 && [view.taskApplet.items isEqual:model.fixture],"Running preview follows application snapshots through one subscription");
- [view stop];[view stop];reads=model.reads;
- [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];pump();
- check::that(model.reads==reads,"Preview stop releases model collection and queued event delivery");
+ [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];
+ pump(^BOOL{return [view.taskApplet.items isEqual:model.fixture];});[view layoutSubtreeIfNeeded];
+ check::that([view.taskApplet.items isEqual:model.fixture] && view.taskApplet.taskButtons.count==1,"Running preview publishes the exact application snapshot");
+ [view stop];[view stop];NSArray *stopped=[view.taskApplet.items copy];
+ model.fixture=@[item(@"file:///Applications/StoppedFixture.app")];
+ [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidLaunchApplicationNotification object:nil];drain();
+ check::that([view.taskApplet.items isEqual:stopped],"Stopped preview rejects later application snapshots");
  weak=view;window.contentView=nil;view=nil;[window close];
  }
  check::that(weak==nil,"Stopped preview releases its view and clock observers without retention");

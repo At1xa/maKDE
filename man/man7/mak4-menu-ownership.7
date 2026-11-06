@@ -145,49 +145,9 @@ The composed frame arrives with input or in host endpoint message 5.
 Installs the \f(CRNSStatusItem.view\fR artwork of mak4.
 Reads native state and controllers and starts native module actions.
 .It Pa menubar/runtime.cpp
-Can change the opacity of the native backdrop and titles, and can replace native layer contents.
-Not a means of retirement.
+Retires native menu-bar outputs, manages companions and runs Kawase blur.
+Native layer styling and title opacity commands are rejected.
 .El
-.Pp
-.Pa menubar/runtime.cpp
-and
-.Sy mak4
-refuse five combinations:
-.TS
-tab(|) expand allbox;
-lb lb
- l l.
-T{
-Request
-T}|T{
-Refused while
-T}
-T{
-\fBset\fR, \fBset-over\fR, \fBrefresh\fR
-T}|T{
-the outputs are retired
-T}
-T{
-\fBtitles-hide\fR, \fBtitles-show\fR
-T}|T{
-the outputs are retired
-T}
-T{
-\fBoutputs-retire\fR
-T}|T{
-the styling is applied
-T}
-T{
-\fBmenu-bar background on\fR
-T}|T{
-the panel runs
-T}
-T{
-\fBpanel on\fR
-T}|T{
-the styling is on
-T}
-.TE
 .Sh NATIVE INTERFACES
 The interfaces of the output, visibility, companion and status paths are in the section 9 pages.
 .Bl -tag -width Ds

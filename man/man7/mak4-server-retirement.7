@@ -18,17 +18,11 @@ Source cancellation closes the descriptor and drops
 the source's reference to the image's call group.
 Each queued request enters
 the same group until the request handler returns.
-Deferred styling work enters
-the group as well.
 .Pp
 The shared unload sequence waits a grace second and drains the call group.
 GPU timing and cache-eviction callbacks enter that group.
 The final main-queue
-check refuses retirement while styling, blur hooks or drag hooks remain.
-Registered layer subclasses receive their superclass implementations before
-unload, so retained class records contain no implementation in the retired
-image.
-A chained external name-setter hook prevents unload.
+check refuses retirement while blur hooks or drag hooks remain.
 .Pp
 After the group drains, \f(CRmak4_kawase_destroy\fR releases cached textures, shader
 pipelines, timestamp buffers, noise textures and render-thread records.

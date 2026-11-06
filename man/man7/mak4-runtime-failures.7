@@ -116,7 +116,7 @@ If a later wrapper still chains through the implementation, preserve the origina
 .It Pa bar.mm , Pa status.mm : owner runtime replacement
 A shared ownership slot identifies the current build.
 A new build retires that owner before applying its configuration.
-.Pa src/menubar/command-reply.m
+.Pa src/menubar/command-reply.c
 keeps caller replies in Foundation thread storage,
 without C++ thread-local destructors.
 Failed status restoration retains the working owner and refuses replacement.

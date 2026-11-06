@@ -25,8 +25,6 @@ native computations can be isolated.
 Keep Apple bytes out of shipped code.
 .Pp
 The wrappers are maintained by this project in LuaJIT.
-They do not come from
-REA.
 REA's pinned upstream checkout and packages remain under ignored
 .Pa $MAK4_RESEARCH/local/rea .
 The shared
@@ -36,29 +34,21 @@ JSON, argument-vector process execution, bounded child cleanup, SHA-256 and
 Mach-O UUID validation without third-party Lua modules.
 Research toolchain paths follow \f(CRHOMEBREW_PREFIX\fR or \f(CRbrew --prefix\fR; the
 checkout location is derived from the wrapper's path.
-.Pp
-.Bl -bullet -compact
-.It
-.Pa scripts/reverse
-manages extraction and saved Ghidra projects.
-.It
-.Pa scripts/rea
-runs the pinned checkout-local REA CLI/MCP.
-.It
-\f(CRscripts/rea-session PLAN.json OUTPUT_DIRECTORY\fR executes a plan in one
-persistent server.
-Plans contain objects with \f(CRname\fR and \f(CRarguments\fR; an empty
-plan discovers schemas.
+.Bl -tag -width Ds
+.It Pa scripts/reverse
+Manages extraction and saved Ghidra projects.
+.It Pa scripts/rea
+Runs the pinned checkout-local REA CLI/MCP.
+.It Li scripts/rea-session PLAN.json OUTPUT_DIRECTORY
+Executes a plan in one persistent server.
+Plans contain objects with \f(CRname\fR and \f(CRarguments\fR; an empty plan discovers schemas.
 Outputs include errors and tool schemas.
-.It
-.Pa build/objc-address
-resolves implementations and image UUIDs without invoking
-the selected method.
+.It Pa build/objc-address
+Resolves implementations and image UUIDs without invoking the selected method.
 .Pa build/appkit-selectors
 reports runtime encodings.
-.It
-.Pa scripts/rea-swiftc
-supplies the SDK and local module-map overlay.
+.It Pa scripts/rea-swiftc
+Supplies the SDK and local module-map overlay.
 .El
 .Pp
 Tool dependencies and extracted images live in directories under
@@ -87,7 +77,7 @@ Never use session teardown as menu-bar retirement.
 The session runner accepts only its read-only tool allowlist, preserves complete
 responses and refuses an output directory containing prior session evidence.
 MCP requests have a 900-second response deadline; EOF initiates server cleanup.
-\f(CRreverse decompile\fR requires a matching saved project and exports it read-only.
+\f(CRreverse decompile\fR requires a matching saved project and exports the project read-only.
 Live Control Center labels require an explicit positive PID and matching UUID.
 .Sh OPTIONS
 \f(CRreverse --analysis-seconds N\fR sets a positive Ghidra per-file analysis timeout
@@ -110,8 +100,6 @@ Zero indicates success.
 Invalid arguments, rejected operations, mismatched UUIDs,
 child failures, malformed responses and analysis errors produce a nonzero status.
 .Sh EXAMPLES
-\f(CRmake test-research-tools AUTO_INSTALL=0\fR
-.Pp
 \f(CRscripts/reverse decompile SkyLight 0x185e08bdc\fR
 .Sh SEE ALSO
 Menu-bar ownership

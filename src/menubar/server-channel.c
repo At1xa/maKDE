@@ -4,7 +4,6 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -147,26 +146,4 @@ mak4_server_channel_retire(int (*ready)(void))
 	}
 	return mak4_unload_later((void *)mak4_server_channel_listen, NULL,
 	                         mak4_calls(), ready, &pending);
-}
-
-/* Registered classes remain valid after the implementation image leaves. */
-void
-mak4_server_class_restore(void *value)
-{
-	Class class = value, parent = class_getSuperclass(class);
-	Method *methods, inherited;
-	unsigned count, i;
-	SEL selector;
-
-	methods = class_copyMethodList(class, &count);
-	for (i = 0; i < count; i++) {
-		selector = method_getName(methods[i]);
-		inherited = class_getInstanceMethod(parent, selector);
-		if (inherited)
-			class_replaceMethod(
-			    class, selector,
-			    method_getImplementation(inherited),
-			    method_getTypeEncoding(inherited));
-	}
-	free(methods);
 }

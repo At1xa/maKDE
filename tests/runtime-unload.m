@@ -25,6 +25,28 @@ typedef const char *(*Call)(const char *, const char *);
 typedef id (*Init)(id __attribute__((ns_consumed)), SEL, id)
     __attribute__((ns_returns_retained));
 
+static char fixture[] = "/private/tmp/mak4-unload.XXXXXX";
+static int owned;
+
+static void
+cleanup(void)
+{
+	@autoreleasepool {
+		if (owned)
+			[NSFileManager.defaultManager removeItemAtPath:@(fixture) error:nil];
+	}
+}
+
+static void
+draw(NSView *view)
+{
+	NSBitmapImageRep *bitmap;
+
+	bitmap = [view bitmapImageRepForCachingDisplayInRect:view.bounds];
+	CHECK(bitmap);
+	[view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+}
+
 static int
 mapped(const char *path)
 {
@@ -110,7 +132,7 @@ int
 main(int argc, char **argv)
 {
 	@autoreleasepool {
-		char path[PATH_MAX];
+		char path[PATH_MAX], source[PATH_MAX];
 		const char *argument = argc == 5 ? argv[4] : "";
 		void *image;
 		NSWindow *window;
@@ -120,16 +142,22 @@ main(int argc, char **argv)
 		id owner, icon;
 		NSDate *deadline;
 
-		CHECK((argc == 4 || argc == 5) && realpath(argv[1], path));
+		CHECK((argc == 4 || argc == 5) && realpath(argv[1], source));
+		CHECK(mkdtemp(fixture));
+		owned = 1;
+		CHECK(atexit(cleanup) == 0);
+		CHECK(snprintf(path, sizeof(path), "%s/%s-fixture-%d.dylib",
+		    fixture, @(source).lastPathComponent.stringByDeletingPathExtension.UTF8String,
+		    getpid()) < (int)sizeof(path));
+		CHECK([NSFileManager.defaultManager copyItemAtPath:@(source)
+		    toPath:@(path) error:nil]);
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
 		window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 120)
 		    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
 		    NSWindowStyleMaskMiniaturizable
-		    backing:NSBackingStoreBuffered defer:NO];
+		    backing:NSBackingStoreBuffered defer:YES];
 		window.releasedWhenClosed = NO;
-		[window orderFrontRegardless];
-		drain(.1);
 		close = [window standardWindowButton:NSWindowCloseButton];
 
 		image = dlopen(path, RTLD_NOW);
@@ -138,7 +166,6 @@ main(int argc, char **argv)
 			CHECK(request(path, argv[3], ""));
 		} else if (!strcmp(argv[2], "port")) {
 			CHECK(request(path, "set", argument));
-			drain(.1);
 			/* Enabled again within the grace second, the image stays. */
 			CHECK(request(path, argv[3], ""));
 			CHECK(request(path, "set", argument));
@@ -150,8 +177,7 @@ main(int argc, char **argv)
 
 			CHECK(call);
 			CHECK(!strncmp(call("set", argument), "PASS", 4));
-			[close display];
-			drain(.1);
+			draw(close);
 			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
 			CHECK(!strncmp(call("set", argument), "PASS", 4));
 			drain(1.5);
@@ -167,7 +193,7 @@ main(int argc, char **argv)
 
 		/* AppKit's own drawing again, and a stale tracking event is ignored. */
 		[close setNeedsDisplay:YES];
-		[close display];
+		draw(close);
 		tracker = leftover("MAK4ButtonTracker_");
 		if (tracker) {
 			owner = [[tracker alloc] init];
@@ -184,10 +210,9 @@ main(int argc, char **argv)
 			    sel_registerName("initWithURL:"), folder);
 			CHECK(icon);
 		}
-		drain(.1);
 		[window close];
 		printf("PASS: %s unloads after %s and its owner keeps working\n",
-		    basename(path), argv[3]);
+		    basename(source), argv[3]);
 	}
 	return 0;
 }

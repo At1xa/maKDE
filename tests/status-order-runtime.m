@@ -61,12 +61,32 @@ forget(void)
 }
 
 static void
-pump(void)
+pump(BOOL (^ready)(void))
 {
-	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:.4];
+	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:3];
 
-	while (end.timeIntervalSinceNow > 0)
-		[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:end];
+	while (!ready() && end.timeIntervalSinceNow > 0)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, true);
+	check(ready(), "tray state did not reach its expected boundary");
+}
+
+static BOOL
+ordered(NSString *expected)
+{
+	NSMutableString *order = [NSMutableString new];
+	double width;
+
+	if ([group[@"surfaces"] count] != expected.length)
+		return NO;
+	for (NSDictionary *entry in mak4_tray_layout(@[group], 48, &width)) {
+		uint64_t identity = [entry[entry[@"raster"] ? @"window" :
+		    @"sequence"] unsignedLongLongValue];
+
+		[order appendString:identity == identities[0] ? @"A" :
+		    identity == identities[2] ? @"C" :
+		    identity == ids[1] && ![entry[@"raster"] boolValue] ? @"B" : @"?"];
+	}
+	return [order isEqual:expected];
 }
 
 static void
@@ -78,7 +98,7 @@ verify(Call call, NSString *expected)
 	unsigned rasters = 0, hosted = 0;
 
 	check(!strncmp(call("verify", ""), "PASS:", 5), "runtime verification failed");
-	pump();
+	pump(^BOOL { return ordered(expected); });
 	if ([group[@"surfaces"] count] != expected.length)
 		fprintf(stderr, "expected=%s count=%lu group=%s\n",
 		    expected.UTF8String, (unsigned long)[group[@"surfaces"] count],
@@ -191,7 +211,6 @@ main(int argc, char **argv)
 				    "runtime setup failed");
 				call("remote-status-layout", [NSString stringWithFormat:
 				    @"%d 1000 -20000 48 1", getpid()].UTF8String);
-				pump();
 				identities[0] = [state(first)[@"identity"] unsignedLongLongValue];
 				identities[1] = ids[1];
 				identities[2] = [state(last)[@"identity"] unsignedLongLongValue];
@@ -215,7 +234,9 @@ main(int argc, char **argv)
 				verify(call, @"ABC");
 				check(!strncmp(call("restore", ""), "PASS:", 5),
 				    "native restoration failed");
-				pump();
+				pump(^BOOL {
+					return first.button.window && view.window && last.button.window;
+				});
 				check(first.button.window && view.window && last.button.window,
 				    "native views did not return to windows");
 			}
@@ -232,7 +253,7 @@ main(int argc, char **argv)
 			[NSStatusBar.systemStatusBar removeStatusItem:first];
 			[NSStatusBar.systemStatusBar removeStatusItem:hosted];
 			[NSStatusBar.systemStatusBar removeStatusItem:last];
-			pump();
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
 			forget();
 			dlclose(library);
 			[NSFileManager.defaultManager removeItemAtPath:directory error:nil];

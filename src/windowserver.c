@@ -38,8 +38,7 @@ extern char **environ;
 char *argv0 = "mak4-windowserver";
 
 static const char *verbs[] = {
-	"set", "set-over", "restore", "verify", "refresh", "toggle", "dump", "retire",
-	"titles-hide", "titles-show",
+	"retire",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
 	"kawase-trace",
@@ -573,7 +572,7 @@ record(const char *cmd)
 static int
 needs_current(const char *cmd)
 {
-	return !strcmp(cmd, "toggle") || starts(cmd, "outputs-") ||
+	return starts(cmd, "outputs-") ||
 	       starts(cmd, "track-") ||
 	       (starts(cmd, "kawase-") && strcmp(cmd, "kawase-off"));
 }
@@ -617,8 +616,6 @@ replace(const char *cmd, const char *assets, const char *current,
 	char *blur, *outputs, text[PATH_MAX + 32];
 	int status;
 
-	if (!strcmp(cmd, "toggle"))
-		cmd = "set";
 	sync_assets(assets);
 	blur = record_for(DEST "/kawase");
 	outputs = record_for(DEST "/outputs");
@@ -704,8 +701,7 @@ main(int argc, char *argv[])
 		free(loaded);
 		loaded = NULL;
 	}
-	if (!strcmp(cmd, "set") || !strcmp(cmd, "set-over") ||
-	    (needs_current(cmd) && (!loaded || strcmp(loaded, current)))) {
+	if (needs_current(cmd) && (!loaded || strcmp(loaded, current))) {
 		status = replace(cmd, assets, current, loaded);
 		free(loaded);
 		return status;

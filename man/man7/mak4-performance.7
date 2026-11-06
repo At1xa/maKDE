@@ -39,22 +39,9 @@ Capability endpoints remain validated before unchanged-frame suppression.
 Only successful sends replace the retained current frame; queue pressure keeps
 the current frame and endpoint for retry.
 .Pp
-Native menu-bar styling retains context, top-layer and root snapshots in
-.Pa src/menubar/layer-roots.c .
-Unchanged inventories validate root names and ancestry without walking sibling
-trees.
-Layer naming and root child replacement invalidate discovery;
-geometry setters update existing bars directly.
-Context replacement, root removal and renaming force rediscovery.
-Restoration releases all retained discovery objects.
-.Pp
-Layer-name matching uses a stack buffer rather than allocated strings.
-The styling watcher uses layer hooks without client display callbacks in
-WindowServer.
-.Pp
-.Sy make test
-checks stable snapshot reuse, context and subtree replacement,
-renaming, removal, recovery and restoration with real Core Animation layers.
+The WindowServer runtime retires native outputs and leaves panel artwork to
+the panel host.
+Runtime replacement replays the recorded retirement settings.
 .Pp
 \f(CRMAK4_PROFILE_PANEL=1\fR logs background, content, remote, display and commit durations;
 \f(CRpanel status\fR reports animationFrames and animationMaxMs.
