@@ -86,8 +86,13 @@ Panel startup reads height, displays, background and blur in one
 process.
 The configuration is parsed once;
 WindowServer setup, Global Menu initialization and host startup run concurrently.
-Status adoption waits for host transport registration, WindowServer setup and
-icon updates.
+Status adoption waits for the host run loop to service its registered transport,
+WindowServer setup and icon updates.
+Registration alone cannot acknowledge
+transport readiness while synchronous host setup still blocks capability handshakes.
+.Pp
+The C readiness module queues transport acknowledgement onto the main run loop
+and keeps final readiness after that acknowledgement.
 Owner setup overlaps the remaining host preparation.
 Startup
 joins every job, including final host readiness and the Global Menu watcher,

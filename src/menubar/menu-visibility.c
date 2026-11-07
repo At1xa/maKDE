@@ -24,7 +24,7 @@ mak4_menu_visibility_answer(struct mak4_menu_visibility *state, void *space)
 		if (!chain)
 			return 0;
 		memcpy(&limit, chain + 0xe0, sizeof(limit));
-		if (limit < reveal)
+		if (!(reveal < limit))
 			reveal = limit;
 	}
 	shown = reveal > 0;

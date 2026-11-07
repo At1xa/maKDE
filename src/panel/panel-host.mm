@@ -1174,7 +1174,7 @@ static bool disposableOwner(pid_t pid){
  mach_port_t port=_trayPixelPort;
  dispatch_source_set_cancel_handler(_trayPixelSource,^{mak4_status_pixels_close(port);});
  dispatch_resume(_trayPixelSource);
- mak4_panel_serving();
+ mak4_panel_serving_schedule();
 }
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;

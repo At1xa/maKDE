@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <vector>
 #include "control-port.hpp"
+#include "owner-record.h"
 #include "../panel/ready.h"
 #ifdef MAK4_STATUS_CAPABILITY
 #include <servers/bootstrap.h>
@@ -124,17 +125,9 @@ static bool eligible(NSRunningApplication *app) {
 #endif
     return !app.terminated && app.processIdentifier != getpid() && policy;
 }
-// The process's start time, which with the pid names one process; "" once it exited.
-static std::string birthOf(pid_t pid) {
-    proc_bsdinfo identity{};
-    if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&identity,sizeof identity) != sizeof identity) return "";
-    return std::to_string(identity.pbi_start_tvsec)+"."+std::to_string(identity.pbi_start_tvusec);
-}
 // Whether this process already took the runtime (its record names its birth).
 static bool loaded(pid_t pid) {
-    std::ifstream input(stateDirectory+"/"+std::to_string(pid)+".loaded");
-    std::string recorded;
-    return std::getline(input,recorded) && !recorded.empty() && recorded==birthOf(pid);
+    return mak4_owner_record(stateDirectory.c_str(),pid)==1;
 }
 // Whether the owner quit: a terminated app closes its ports before it exits,
 // so a failed command waits up to a second for the exit.
@@ -145,7 +138,8 @@ static bool ownerExited(pid_t pid) {
     }
     return false;
 }
-static bool apply(pid_t pid, const char *name, const std::string &command) {
+static bool apply(pid_t pid, const char *name, const std::string &command, bool fallback=false) {
+    (void)fallback;
     try {
         proc_bsdinfo identity{};
         if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&identity,sizeof identity) != sizeof identity)
@@ -179,6 +173,10 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
         }
 #endif
         if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
+            if(command=="restore" && mak4_owner_record(stateDirectory.c_str(),pid)==0){
+                printf("%s [%d]: PASS: already using native menu titles.\n",name,pid);
+                return true;
+            }
             if(command=="set" || command=="inspect"){
                 // Loading and the command are separate: a completed dlopen can
                 // register its endpoint even when worker-exit verification fails.
@@ -205,6 +203,12 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
         printf("%s [%d]: %s", name, pid, reply.c_str()); fflush(stdout);
         return success;
     } catch (const std::exception &error) {
+#ifndef MAK4_STATUS_CAPABILITY
+        if (fallback && command=="set" && mak4_owner_menu_fallback(stateDirectory.c_str(),pid)) {
+            printf("%s [%d]: PASS: native menu actions available through accessibility; runtime unavailable: %s\n",name,pid,error.what());
+            return true;
+        }
+#endif
         if (command == "restore" && std::string(error.what()).rfind("runtime unavailable:", 0) == 0) {
             printf("%s [%d]: PASS: already using native menu titles.\n", name, pid); return true;
         }
@@ -304,7 +308,7 @@ int main(int argc,char **argv) { @autoreleasepool {
         std::atomic<unsigned> failures{0};auto *failed=&failures; // blocks capture the pointer
         dispatch_apply(targets.count,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t i){ @autoreleasepool {
             NSRunningApplication *app=targets[i];
-            if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command)) ++*failed;
+            if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command,argc==3)) ++*failed;
         } });
         if(!count) throw std::runtime_error("no matching menu owners");
         printf("%u apps checked, %u unavailable.\n",count,failures.load()); return failures.load()?1:0;

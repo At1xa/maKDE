@@ -100,6 +100,8 @@ checks reveal-only answers and
 stationary session limits.
 The test covers missing session links, nonfinite
 values and answer counters without native outputs or WindowServer requests.
+The stationary comparison runs against the recovered FCMP/FCSEL instructions,
+including NaN in either operand and signed zero.
 .Sh NOTIFICATIONS
 .Fn update_menu_status_on_space ,
 at \f(CR0x185cf9b94\fR, sends the visibility notifications \f(CR0x515\fR and \f(CR0x516\fR.

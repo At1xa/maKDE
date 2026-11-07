@@ -21,6 +21,7 @@
 // notification (0x515 for 0, 0x516 above 0), posted when it differs from session +0x20 ->
 // +0xd8 -> +8 -> [0] +0x34; passing the current state posts none.
 #include "server-skylight.hpp"
+#include "menu-status.h"
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
 #include <simd/simd.h>
@@ -35,34 +36,18 @@ constexpr Routine updateStatus{0x185cf9b94,{0xd503237f,0xd10143ff,0x6d0123e9,0xa
 constexpr Routine assignSpaces{0x185e9ce40,{0xd503237f,0xd10143ff,0xa9034ff4,0xa9047bfd}};
 constexpr Routine colorIsDark{0x185c5cbd8,{0xd503237f,0xd10183ff,0x6d012beb,0x6d0223e9}};
 constexpr uint64_t sessionControlRef=0x1e7090338;
-constexpr size_t outputOffset=0x60,appearanceOffset=0xa4,busyOffset=0xb3;
 constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
-inline uint32_t (*front)(void *,bool)=nullptr;
-inline void *(*info)(uint32_t,void *)=nullptr;
-inline void (*update)(uint32_t,void *,void *,double)=nullptr;
-inline void (*assign)(void *)=nullptr;
-inline uint32_t appearance=0; // the panel's: 1 dark, 0 light
-inline unsigned updates=0; // retired Spaces updated since install, for outputs-status
+inline struct mak4_menu_status state{};
+inline auto &appearance=state.appearance;
+inline auto &updates=state.updates;
+inline uint32_t (*frontConnectionCall)(void *,bool);
+inline uint32_t front(void *space){return frontConnectionCall(space,true);}
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
-inline bool statusShown(){
- auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+skylight::slide());
- for(size_t off:{size_t(0x20),size_t(0xd8),size_t(8),size_t(0)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
- return chain && chain[0x34];
-}
 }
 
 extern "C" __attribute__((used,visibility("hidden"))) void mak4_menu_status_rebuilt(uint8_t *space) noexcept {
- using namespace serverMenuStatus;
- void *output;
- if(!space || space[busyOffset] || !update)return;
- memcpy(&output,space+outputOffset,sizeof output);
- if(output)return;
- uint32_t connection=front(space,true);
- update(connection,space,info(connection,space),statusShown()?1:0);
- memcpy(space+appearanceOffset,&appearance,sizeof appearance);
- assign(space);
- ++updates;
+ mak4_menu_status_rebuild(&serverMenuStatus::state,space);
 }
 extern "C" uintptr_t mak4_menu_status_resume;
 __attribute__((used,visibility("hidden"))) uintptr_t mak4_menu_status_resume;
@@ -109,10 +94,12 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),const floa
  auto entry=uint64_t(ptrauth_strip((void *)&mak4_menu_status_entry,ptrauth_key_function_pointer));
  if(installed() && !memcmp(at(rebuild.address)+2,&entry,sizeof entry))return;
  if(!installed())skylight::resolve(rebuild);
- front=(uint32_t (*)(void *,bool))skylight::resolve(frontConnection);
- info=(void *(*)(uint32_t,void *))skylight::resolve(appBarInfo);
- update=(void (*)(uint32_t,void *,void *,double))skylight::resolve(updateStatus);
- assign=(void (*)(void *))skylight::resolve(assignSpaces);
+ frontConnectionCall=(uint32_t (*)(void *,bool))skylight::resolve(frontConnection);
+ state.front=front;
+ state.info=(void *(*)(uint32_t,void *))skylight::resolve(appBarInfo);
+ state.update=(void (*)(uint32_t,void *,void *,double))skylight::resolve(updateStatus);
+ state.assign=(void (*)(void *))skylight::resolve(assignSpaces);
+ state.session=reinterpret_cast<void **>(sessionControlRef+skylight::slide());
  continuation();updates=0;
  uint32_t words[4]={jump[0],jump[1],uint32_t(entry),uint32_t(entry>>32)};
  patch(at(rebuild.address),words,4);
