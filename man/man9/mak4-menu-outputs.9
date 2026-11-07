@@ -91,7 +91,14 @@ at \f(CR0x185cff7ec\fR, calls the routine with type 0 and a block that returns 1
 The flush-region calculation asks for the canonical resolution of the output.
 A null output logs and returns zero.
 The batch flush skips null window entries.
+The C probe checks batches of
+1, 8 and 32 null windows with an inaccessible region array and guarded
+array boundaries.
+Null outputs cause no region-array read.
 .El
+.Pp
+The native loop requires a positive count; zero-count caller behavior remains
+outside this result.
 .Ss Teardown
 The gate uses neither routine.
 .Bl -tag -width Ds
@@ -254,7 +261,20 @@ The alpha result does not show that registered status items fade without an outp
 Does not run the changed instruction.
 Does not show that the technique works or is safe in WindowServer.
 .It Sy probe-menu-context
-Does not test a server context or the release of a real server window.
+The C probe admits the image UUID, routine prefixes and complete routine hashes.
+Native teardown releases fourteen retained context objects with either a synthetic
+output or no output.
+Repeated clearing releases no object twice.
+Both cases reset reveal from 0.25 to 1, so this full clear is not
+established as selective context retirement.
+.El
+.Pp
+Isolated destruction and clearing of context \f(CR+0xc8\fR preserves every other
+synthetic Space byte through three context replacements, including both reveal
+amounts.
+The probe does not test a server context, context reconstruction or
+a real server window release.
+.Bl -tag -width 17n -compact
 .It Sy probe-menu-gate
 Does not rebuild a Space.
 A rebuild needs the WindowServer session.

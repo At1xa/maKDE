@@ -677,9 +677,9 @@ test-space-windows: build/space-windows-test
 	./build/space-windows-test
 
 
-build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h build/native-titles.o build/appkit-method.o
+build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h build/native-titles.o build/appkit-method.o build/image-uuid.o
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/native-titles.o build/appkit-method.o -framework AppKit -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/native-titles.o build/appkit-method.o build/image-uuid.o -framework AppKit -o $@
 
 build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.hpp src/dock/import-page.h build/import-page.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/import-page.o -o $@
@@ -1091,7 +1091,7 @@ MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/remote-view.hpp
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/command-reply.o build/native-titles.o \
-    build/appkit-method.o build/menu-panel.o build/weak-ivar.o \
+    build/appkit-method.o build/image-uuid.o build/menu-panel.o build/weak-ivar.o \
     build/menu-accessibility.o build/menu-model.o build/menu-view.o \
     build/menu-session.o build/menu-input.o build/native-events.o \
     build/popup-menu.o build/popup-hold.o build/menu-sources.o \
@@ -1193,9 +1193,9 @@ build/menubar-bar-test: tests/menubar-bar.m
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
 .PHONY: probe-menu-null
-probe-menu-null:
+probe-menu-null: build/image-uuid.o
 	@mkdir -p build/probe/menu-null
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-null-probe.mm -framework AppKit -o build/probe/menu-null/probe
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement scripts/menu-null-probe.c build/image-uuid.o -framework AppKit -o build/probe/menu-null/probe
 	build/probe/menu-null/probe
 
 .PHONY: probe-menu-creation
@@ -1205,9 +1205,9 @@ probe-menu-creation:
 	build/probe/menu-creation/probe
 
 .PHONY: probe-menu-context
-probe-menu-context:
+probe-menu-context: build/image-uuid.o
 	@mkdir -p build/probe/menu-context-test
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-context-probe.mm -framework AppKit -o build/probe/menu-context-test/probe
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement scripts/menu-context-probe.c build/image-uuid.o -framework AppKit -o build/probe/menu-context-test/probe
 	build/probe/menu-context-test/probe
 
 MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
@@ -1227,7 +1227,7 @@ probe-menu-companions: $(MENU_PATCH_OBJECTS)
 .PHONY: probe-dock-menu
 probe-dock-menu:
 	@mkdir -p build/probe/dock-menu
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/dock-menu-probe.mm build/appkit-method.o -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/dock-menu-probe.mm build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
 	build/probe/dock-menu/probe
 
 build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
@@ -1457,14 +1457,14 @@ probe-status-baseline: build/status-baseline-probe
 .PHONY: probe-status-lifecycle
 probe-status-lifecycle:
 	@mkdir -p build/probe/status-lifecycle
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/status-lifecycle-probe.mm build/appkit-method.o -framework AppKit -framework ApplicationServices -o build/probe/status-lifecycle/probe
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/status-lifecycle-probe.mm build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/status-lifecycle/probe
 	pgrep -fl 'panel-items panel' || true
 	build/probe/status-lifecycle/probe > build/probe/status-lifecycle/result.json
 
 .PHONY: probe-status-window
 probe-status-window:
 	@mkdir -p build/probe/status-window
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/status-window-probe.mm build/appkit-method.o -framework AppKit -framework ApplicationServices -o build/probe/status-window/probe
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/status-window-probe.mm build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/status-window/probe
 	pgrep -fl 'panel-items panel' || true
 	build/probe/status-window/probe > build/probe/status-window/result.json
 
@@ -2256,11 +2256,11 @@ test-status-notice-live: build/status-notice-live-test
 
 build/native-titles.o: src/menubar/native-titles.c src/objc.h src/menubar/native-titles.h src/menubar/appkit-method.h
 
-build/appkit-method.o: src/menubar/appkit-method.c src/menubar/appkit-method.h
+build/appkit-method.o: src/menubar/appkit-method.c src/menubar/appkit-method.h src/menubar/image-uuid.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
-probe-dock-menu probe-status-lifecycle probe-status-window: build/appkit-method.o
+probe-dock-menu probe-status-lifecycle probe-status-window: build/appkit-method.o build/image-uuid.o
 
 build/reveal-notice.o: src/menubar/reveal-notice.c src/menubar/reveal-notice.h
 	@mkdir -p build
