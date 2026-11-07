@@ -142,6 +142,15 @@ Each fixture closes its window and restores
 the cursor and foreground.
 The bottom of the revealed toolbar keeps the panel
 visible without changing the published native menu height.
+.Pp
+.Sy make test-panel-toolbar-hold AUTO_INSTALL=0
+samples the panel throughout a
+three-second hold over the revealed toolbar, then requires the panel to hide.
+The report includes the native WallSpace reveal at hold entry and at the first
+failed sample, distinguishing native hide progression from panel-only movement.
+The test restores the pointer and foreground and resumes owner discovery.
+The shorter reveal check retains its one-second hold for its existing timing budget.
+A sustained hold on one fullscreen owner does not prove display or Space transitions.
 .Ss Mission Control fade
 The native override-alpha transaction uses commands \f(CR0x24\fR (set) and \f(CR0x25\fR
 (clear).
@@ -209,4 +218,3 @@ status items
 .Pq Xr mak4-status-items 7 ,
 analysis
 .Pq Xr mak4-research 7 .
-1

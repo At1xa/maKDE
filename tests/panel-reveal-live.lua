@@ -29,7 +29,10 @@ local stopped = identity.status == 4
 if not stopped then assert(proc.signal(watcher, 17), 'Cannot pause menu discovery') end
 local ok, result = xpcall(function()
     local root = assert(proc.path(watcher):match('^(.*)/build/menubar%-bar$'))
-    return proc.run({'./build/panel-reveal-live-test', root})
+    local command = {'./build/panel-reveal-live-test', root}
+    if arg[1] then command[#command + 1] = arg[1] end
+    assert(#arg <= 1, 'usage: panel-reveal-live.lua [HOLD_SECONDS]')
+    return proc.run(command)
 end, debug.traceback)
 local current = proc.info(watcher)
 if not stopped and current and current.start_sec == identity.start_sec and

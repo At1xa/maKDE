@@ -7,6 +7,8 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "../src/panel/space-reveal.h"
+
 static void
 pump(double seconds)
 {
@@ -169,7 +171,7 @@ main(int argc, char **argv)
 {
 	@autoreleasepool {
 		NSRunningApplication *original, *existing;
-		NSWindow *fixture;
+		NSWindow *fixture = nil;
 		NSMenu *menu;
 		NSMenuItem *application;
 		NSView *buttons;
@@ -184,15 +186,20 @@ main(int argc, char **argv)
 		NSData *configuration;
 		NSDate *deadline;
 		unsigned window = 0, candidate, i;
-		unsigned long long space = 0, parent;
+		unsigned long long space = 0, parent, wall = 0;
 		unsigned long height, publications = 0;
-		double y = 0;
+		double y = 0, hold = 1;
+		char *end;
 		int shown = 0, hidden = 0, held = 0, result = 1;
 		__block BOOL entered = NO;
-		id entering;
+		id entering = nil;
 
-		if (argc != 2) {
-			fputs("usage: panel-reveal-live-test INSTALLED_ROOT\n", stderr);
+		if (argc == 3)
+			hold = strtod(argv[2], &end);
+		if ((argc != 2 && argc != 3) || (argc == 3 &&
+		    (!*argv[2] || *end || !isfinite(hold) || hold < 1 || hold > 30))) {
+			fputs("usage: panel-reveal-live-test INSTALLED_ROOT "
+			    "[HOLD_SECONDS]\n", stderr);
 			return 2;
 		}
 		root = @(argv[1]);
@@ -281,6 +288,13 @@ main(int argc, char **argv)
 			}
 			if (!space)
 				@throw [NSException exceptionWithName:@"test" reason:@"No panel on the new fullscreen Space" userInfo:nil];
+			for (NSString *line in [request(1) componentsSeparatedByString:@"\n"])
+				if ([line containsString:@"onSpace=1 fullscreen=1"]) {
+					NSRange field = [line rangeOfString:@"wall="];
+					if (field.location != NSNotFound)
+						wall = strtoull(line.UTF8String + field.location +
+						    field.length, NULL, 10);
+				}
 			deadline = [NSDate dateWithTimeIntervalSinceNow:2];
 			while (!window && deadline.timeIntervalSinceNow > 0) {
 				for (NSString *line in [request(3) componentsSeparatedByString:@"\n"])
@@ -332,19 +346,24 @@ main(int argc, char **argv)
 					    NSMaxY(NSScreen.screens.firstObject.frame) - NSMinY(toolbar) - 1);
 				}
 				move(toolbarPoint);
+				printf("toolbarRevealStart=%.6f wall=%llu\n",
+				    mak4_space_reveal_read(wall), wall);
 				printf("toolbarPoint={%.3f,%.3f}\n", toolbarPoint.x,
 				    toolbarPoint.y);
 				held = 1;
-				deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+				deadline = [NSDate dateWithTimeIntervalSinceNow:hold];
 				while (deadline.timeIntervalSinceNow > 0) {
 					pump(.01);
 					if (!sample(window, &y) || y != 0) {
 						if (held)
-							printf("toolbarHoldLost y=%.3f remaining=%.3f\n",
-							    y, deadline.timeIntervalSinceNow);
+							printf("toolbarHoldLost y=%.3f remaining=%.3f "
+							    "nativeReveal=%.6f\n", y,
+							    deadline.timeIntervalSinceNow,
+							    mak4_space_reveal_read(wall));
 						held = 0;
 					}
 				}
+				printf("toolbarHoldSeconds=%.3f held=%d\n", hold, held);
 			}
 			move(away);
 			for (i = 0; i < 250 && !hidden; ++i) {

@@ -267,7 +267,7 @@ probe-buttons-restore: build/buttons-restore-probe
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(PREFIX)/libexec/mak4/build/window-buttons.dylib" "$(PREFIX)/libexec/mak4/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/menu-output.o build/code-page.o build/menu-status.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
+SERVER_OBJECTS := build/image-uuid.o build/menu-output.o build/code-page.o build/menu-status.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
 
 build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
 
@@ -1210,7 +1210,7 @@ probe-menu-context:
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-context-probe.mm -framework AppKit -o build/probe/menu-context-test/probe
 	build/probe/menu-context-test/probe
 
-MENU_PATCH_OBJECTS = build/menu-output.o build/code-page.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
+MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
 
 .PHONY: probe-menu-gate
 probe-menu-gate: $(MENU_PATCH_OBJECTS)
@@ -1892,9 +1892,9 @@ build/app-windows: scripts/app-windows.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/panel-reveal-live-test: tests/panel-reveal-live.m
+build/panel-reveal-live-test: tests/panel-reveal-live.m build/space-reveal.o src/panel/space-reveal.h
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< -framework AppKit -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< build/space-reveal.o -framework AppKit -o $@
 .PHONY: test-panel-reveal test-panel-fullscreen
 test-panel-reveal: build/panel-reveal-live-test
 	pgrep -fl 'panel-items panel'
@@ -2324,6 +2324,17 @@ test-menu-output: build/menu-output-test
 	./build/menu-output-test
 test-suite: test-menu-output
 
+build/image-uuid.o: src/menubar/image-uuid.c src/menubar/image-uuid.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/menubar.dylib: src/menubar/image-uuid.h
+build/image-uuid-test: tests/image-uuid.c build/image-uuid.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/image-uuid.o -o $@
+.PHONY: test-image-uuid
+test-image-uuid: build/image-uuid-test
+	./build/image-uuid-test
+test-suite: test-image-uuid
+
 build/menu-status-test: tests/menu-status.c build/menu-status.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menu-status.o -o $@
 .PHONY: test-menu-status
@@ -2350,6 +2361,11 @@ test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test
 	MAK4_PANEL_CHANNEL=titles-fixture ./build/native-titles-test
 	pgrep -fl 'panel-items panel'
 	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua
+
+.PHONY: test-panel-toolbar-hold
+test-panel-toolbar-hold: build/panel-reveal-live-test
+	pgrep -fl 'panel-items panel'
+	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3
 
 build/status-order-key.o: src/menubar/status-order-key.c src/menubar/status-order-key.h
 	@mkdir -p build
@@ -2387,7 +2403,7 @@ probe-surface-inuse: build/probe-surface-inuse
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).
-OBJC_FREE := build/menu-output.o build/code-page.o build/command-reply.o build/popup-content.o build/popup-material.o \
+OBJC_FREE := build/image-uuid.o build/menu-output.o build/code-page.o build/command-reply.o build/popup-content.o build/popup-material.o \
     build/status-order-key.o build/status-model.o build/status-contract.o \
     build/status-order.o build/status-ax-target.o build/status-pixels.o \
     build/status-canvas.o build/status-transport.o build/status-offer.o \

@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
+#include "image-uuid.h"
 
 namespace skylight {
 struct Routine {uint64_t address;uint32_t words[4];};
@@ -21,16 +22,7 @@ constexpr uint64_t anchor=0x185eac5bc; // SLSGetDisplayMenubarHeight, exported
 constexpr uint8_t image[16]={0x99,0x5b,0xcb,0xdd,0x56,0x56,0x3d,0x16,0xbf,0xa1,0x0a,0xb3,0x57,0xc2,0xa1,0x3e};
 // Whether the image holding symbol has the expected LC_UUID.
 inline bool admittedImage(const void *symbol,const uint8_t (&expected)[16]=image){
- Dl_info info{};if(!symbol||!dladdr(symbol,&info))return false;
- auto header=static_cast<const mach_header_64 *>(info.dli_fbase);if(!header||header->magic!=MH_MAGIC_64)return false;
- auto cursor=reinterpret_cast<const char *>(header+1),end=cursor+header->sizeofcmds;
- for(uint32_t i=0;i<header->ncmds&&cursor+sizeof(load_command)<=end;++i){
-  auto command=reinterpret_cast<const load_command *>(cursor);
-  if(command->cmdsize<sizeof(load_command)||command->cmdsize>size_t(end-cursor))return false;
-  if(command->cmd==LC_UUID&&command->cmdsize>=sizeof(uuid_command))return !memcmp(reinterpret_cast<const uuid_command *>(command)->uuid,expected,sizeof expected);
-  cursor+=command->cmdsize;
- }
- return false;
+ return mak4_symbol_uuid(symbol,expected);
 }
 inline intptr_t slide(){
  static intptr_t value=[]()->intptr_t{
