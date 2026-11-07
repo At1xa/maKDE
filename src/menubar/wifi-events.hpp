@@ -12,6 +12,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include "wifi-level.h"
 
 // Tests land a report inside take() here (tests/wifi-events.cpp).
 #ifndef WIFI_TAKE_WINDOW
@@ -22,9 +23,7 @@ namespace wifi {
 // plasma-nm: NetworkManager's signal, 2 x (RSSI + 100) %, shown in quarters; -1 when
 // not joined (CoreWLAN reports RSSI 0).
 inline int level(long rssi) {
-  if (rssi >= 0) return -1;
-  int strength = std::clamp(int(2 * (rssi + 100)), 0, 100);
-  return strength < 13 ? 0 : strength < 38 ? 25 : strength < 63 ? 50 : strength < 88 ? 75 : 100;
+  return mak4_wifi_level(rssi);
 }
 
 class Channel {

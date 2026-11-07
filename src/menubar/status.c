@@ -3666,6 +3666,18 @@ doubleof(id value)
 }
 
 static void
+cancelinput(id entry)
+{
+	Entry *d = data(entry);
+
+	d->pressedButton = 0;
+	d->hovered = NO;
+	if (weakget(&pressedentry) == entry)
+		objc_storeWeak(&pressedentry, 0);
+	setactive(entry, d->open);
+}
+
+static void
 placeraster(id entry, id frames)
 {
 	Entry *d = data(entry);
@@ -3704,6 +3716,8 @@ placeraster(id entry, id frames)
 		setpaneldrawn(entry, MSG(BOOL, get(frame, "drawn"), "boolValue"));
 		break;
 	}
+	if (!d->slotVisible)
+		cancelinput(entry);
 	mak4_status_model_show(d->root, d->slotVisible);
 	if (d->dirty)
 		schedulelayout();

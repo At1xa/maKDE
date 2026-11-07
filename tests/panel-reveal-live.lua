@@ -6,6 +6,21 @@ assert(process.alive(record), 'Installed Global Menu watcher is not running')
 local file = assert(io.open(record))
 local watcher = assert(tonumber(file:read('*l'):match('^(%d+) ')))
 file:close()
+local path = assert(proc.path(watcher), 'Menu owner executable unavailable')
+if path:match('/panel%-session$') then
+    local supervisor = assert(proc.info(watcher))
+    assert(supervisor.uid == proc.uid, 'Menu supervisor ownership changed')
+    local found
+    for _, pid in ipairs(proc.children(watcher)) do
+        local info, executable = proc.info(pid), proc.path(pid)
+        if info and info.ppid == watcher and info.uid == proc.uid and
+            executable == path:gsub('/panel%-session$', '/menubar-bar') then
+            assert(not found, 'Multiple Global Menu watcher children')
+            found = pid
+        end
+    end
+    watcher = assert(found, 'Global Menu watcher child is unavailable')
+end
 local identity = assert(proc.info(watcher))
 assert(identity.uid == proc.uid and proc.path(watcher):match('/menubar%-bar$'),
     'Global Menu watcher identity changed')

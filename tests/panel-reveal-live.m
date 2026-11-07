@@ -318,12 +318,18 @@ main(int argc, char **argv)
 					    NSMaxY(NSScreen.screens.firstObject.frame) - NSMinY(toolbar) - 1);
 				}
 				move(toolbarPoint);
+				printf("toolbarPoint={%.3f,%.3f}\n", toolbarPoint.x,
+				    toolbarPoint.y);
 				held = 1;
 				deadline = [NSDate dateWithTimeIntervalSinceNow:1];
 				while (deadline.timeIntervalSinceNow > 0) {
 					pump(.01);
-					if (!sample(window, &y) || y != 0)
+					if (!sample(window, &y) || y != 0) {
+						if (held)
+							printf("toolbarHoldLost y=%.3f remaining=%.3f\n",
+							    y, deadline.timeIntervalSinceNow);
 						held = 0;
+					}
 				}
 			}
 			move(away);

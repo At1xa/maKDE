@@ -1,0 +1,29 @@
+.Dd $Mdocdate$
+.Dt MAK4-WIFI-LEVEL 3
+.Os mak4
+.Sh NAME
+.Nm mak4-wifi-level
+.Nd classify CoreWLAN signal strength for the tray
+.Sh SYNOPSIS
+\f(CRmak4_wifi_level(rssi)\fR
+.Sh DESCRIPTION
+The Wi-Fi level module converts CoreWLAN RSSI to the signal quarters used by
+Plasma's network icon.
+Nonnegative input means disconnected and returns \f(CR-1\fR.
+Negative input returns \f(CR0\fR, \f(CR25\fR, \f(CR50\fR, \f(CR75\fR or \f(CR100\fR.
+.Pp
+The transitions occur at RSSI values \f(CR-93\fR, \f(CR-81\fR, \f(CR-68\fR and \f(CR-56\fR.
+Classification uses comparisons, so every value representable by \f(CRlong\fR is
+accepted without arithmetic overflow.
+.Pp
+The event channel separately coalesces reports and rejects stale sessions.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/wifi-level.c
+Signal classification.
+.It Pa src/menubar/wifi-events.hpp
+Remaining event-channel adapter.
+.El
+.Sh SEE ALSO
+.Xr mak4-tray 7 ,
+.Xr mak4-tests 8

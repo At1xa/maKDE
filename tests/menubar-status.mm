@@ -405,6 +405,11 @@ int main(int argc,char **argv){@autoreleasepool{
                 !strncmp(call("remote-input",up.UTF8String),"ERROR:",6),"withdrawn slot accepted queued pointer input");
             require(actions==acted,"withdrawn slot activated an item");
             call("remote-layout",plainSlot(NSWidth(wrapper.frame)).UTF8String);
+            require(!strncmp(call("remote-input",down.UTF8String),"PASS:",5),"withdrawal fixture press failed");
+            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(scale)}]).UTF8String);
+            call("remote-layout",plainSlot(NSWidth(wrapper.frame)).UTF8String);
+            require(!strncmp(call("remote-input",up.UTF8String),"PASS:",5),"reshown slot release failed");
+            require(actions==acted,"withdrawn press survived slot recreation");
             require(!strncmp(call("remote-input",down.UTF8String),"PASS:",5),"plain button press failed");
             require(actions==acted,"plain button acted on the press with a release mask");
             frame=plainFrame();require(ink(frame,&top)>plainInk,"a held plain button is not drawn with Icon.active");CFRelease(frame);
