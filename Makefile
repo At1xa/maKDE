@@ -284,6 +284,8 @@ build/kawase.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-cha
 	clang -arch $(ARCH) -std=c99 -g -O2 -Wall -Wextra -c $< -o $@
 
 build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
+build/companion-code.o: src/menubar/companion-code.c src/menubar/companion-code.h
+SERVER_OBJECTS += build/companion-code.o
 
 build/menubar.dylib: src/menubar/runtime.cpp build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.h src/iconcache.hpp
 	@mkdir -p build
@@ -1210,7 +1212,7 @@ probe-menu-context: build/image-uuid.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement scripts/menu-context-probe.c build/image-uuid.o -framework AppKit -o build/probe/menu-context-test/probe
 	build/probe/menu-context-test/probe
 
-MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
+MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-code.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
 
 .PHONY: probe-menu-gate
 probe-menu-gate: $(MENU_PATCH_OBJECTS)
@@ -2005,7 +2007,7 @@ build/import-page.o build/calls.o build/dock-lifecycle.o build/frame-gate.o \
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/reveal-state.o build/companion-policy.o build/window-drag.o build/server-channel.o \
+build/reveal-state.o build/companion-policy.o build/companion-code.o build/window-drag.o build/server-channel.o \
     build/minimize-target.o build/minimize-targets.o:
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
@@ -2352,8 +2354,11 @@ test-suite: test-menu-visibility
 build/companions-test: tests/companions.c build/companions.o build/companion-trace.o build/reveal-state.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/companions.o build/companion-trace.o build/reveal-state.o -framework CoreGraphics -o $@
 .PHONY: test-companions
-test-companions: build/companions-test
+test-companions: build/companions-test build/companion-code-test
 	./build/companions-test
+	./build/companion-code-test
+build/companion-code-test: tests/companion-code.c build/companion-code.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/companion-code.o -o $@
 test-suite: test-companions
 
 .PHONY: test-panel-source-reveal
@@ -2411,7 +2416,7 @@ OBJC_FREE := build/image-uuid.o build/menu-output.o build/code-page.o build/comm
     build/tray-metrics.o build/tray-grid.o build/popup-place.o \
     build/menu-status.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
-    build/server-channel.o build/companion-policy.o build/import-page.o \
+    build/server-channel.o build/companion-policy.o build/companion-code.o build/import-page.o \
     build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \
     build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-test.o
 .PHONY: test-objc-free

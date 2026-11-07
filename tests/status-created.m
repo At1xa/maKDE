@@ -97,6 +97,7 @@ main(int argc, char **argv)
 		__block uint64_t identity = 0;
 		__block pid_t owner = 0;
 		uint64_t expected;
+		unsigned cycle;
 		int result = 1;
 
 		if ((argc != 2 && (argc != 3 ||
@@ -142,6 +143,17 @@ main(int argc, char **argv)
 			unbound = nil;
 			require(!strncmp(call("restore", ""), "PASS:", 5),
 			    @"unbound runtime restoration failed");
+			require(strstr(call("verify", ""), "observers=0,") != NULL,
+			    @"restored runtime still reports observers");
+			for (cycle = 0; cycle < 3; cycle++) {
+				require(!strncmp(call("set", directory.UTF8String),
+				    "PASS:", 5), @"repeated unbound setup failed");
+				require(!strncmp(call("restore", ""), "PASS:", 5),
+				    @"repeated unbound restore failed");
+				require(strstr(call("verify", ""),
+				    "observers=0,") != NULL,
+				    @"observer count accumulated across setup");
+			}
 			service =
 			    [NSString stringWithFormat:
 			                  @"org.mak4.panel.status-pixels.%s",
@@ -234,6 +246,8 @@ main(int argc, char **argv)
 			        @"created item allocated a source window");
 			require(!strncmp(call("restore", ""), "PASS:", 5),
 			        @"native restoration failed");
+			require(strstr(call("verify", ""), "observers=0,") != NULL,
+			    @"item observers survived native restoration");
 			require(item.button == button && button.window &&
 			            object_getIvar(item, field) ==
 			                button.window,

@@ -44,6 +44,27 @@ factory and data callbacks.
 Lifecycle synchronization uses direct typed fields instead of KVC dictionaries
 and boxed geometry values.
 The callbacks preserve each loaded runtime's storage offset.
+.Ss Custom view replacement
+A retired item owns the saved constraints and autoresizing translation setting
+of its current custom view.
+Replacement returns those settings to the departing
+view, then captures the replacement view settings.
+Native restoration activates
+only the current view constraints and restores that view's translation setting.
+.Pp
+The lifecycle fixture swaps two constrained custom views repeatedly, including
+transitions through a standard status button, without native backing.
+The
+fixture checks enabled and disabled translation, detached view settings and
+native restoration after an attachment failure and retry.
+.Ss Observer accounting
+The status report counts active entry, local, workspace and distributed
+notification subscriptions.
+Removing subscriptions decrements the same count.
+Restoration returns the count to zero; repeated setup cannot accumulate
+subscriptions in the report.
+The created-item fixture checks this invariant
+with and without a pixel receiver.
 .Ss Class lifetime
 .Fn mak4_status_entry_clear
 disposes the class only when no entries remain.
@@ -62,7 +83,7 @@ disposal, including repeated calls without a registered class.
 .Bl -tag -width Ds
 .It Pa src/menubar/status-entry.h
 Typed storage and inline accessor.
-.It Pa src/menubar/status-entry.m
+.It Pa src/menubar/status-entry.c
 Dynamic class, resource cleanup and class disposal.
 .It Pa tests/status-entry.m
 Weak item, retained roots, canvas and pixel ownership, reentrant destruction

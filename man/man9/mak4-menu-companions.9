@@ -15,8 +15,12 @@ With the outputs retired, the function returns at the null-output check and move
 The fullscreen title bars then stay at the top edge, as with a bar of no height.
 .Pa src/menubar/companions.c
 places the companions in WindowServer while the outputs are retired.
+.Pp
+.Pa src/menubar/companion-code.c
+admits the patch instructions, builds the branch to the stub
+and restores the native block.
 .Pa server-companions.hpp
-admits the native routines and installs the branch stub.
+admits the native routines and supplies the stub address.
 No other method is supported.
 .Pp
 Rejected methods:
@@ -241,6 +245,13 @@ No instruction writes the travel.
 The probe also executes the native output-presence branch with null and non-null outputs.
 Retirement lets both reach the visibility checks; restoration recovers the native branch.
 The removal of the patches restores their original instructions.
+.Pp
+The C admission fixture, included in
+.Sy make test-companions ,
+changes each
+guarded instruction separately and checks rejection without a patch write.
+The fixture checks both halves of the stub address, replacement of an installed branch,
+the untouched continuation and restoration of the native block.
 .Sh EXAMPLES
 Check the patch without WindowServer:
 .Bd -literal -offset indent

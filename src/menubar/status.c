@@ -3210,8 +3210,10 @@ removepairs(id *pairs)
 {
 	unsigned long i;
 
-	for (i = 0; *pairs && i + 1 < count(*pairs); i += 2)
+	for (i = 0; *pairs && i + 1 < count(*pairs); i += 2) {
 		MSG1(void, at(*pairs, i), "removeObserver:", id, at(*pairs, i + 1));
+		--observing;
+	}
 	assign(pairs, 0);
 }
 
@@ -3340,6 +3342,7 @@ watchpanel(const char *name, void (^callback)(id))
 		    "init");
 	MSG1(void, panelobservers, "addObject:", id, center);
 	MSG1(void, panelobservers, "addObject:", id, token);
+	++observing;
 }
 
 extern id NSWindowDidChangeOcclusionStateNotification;

@@ -417,6 +417,67 @@ creationpressure(void)
 	mak4_status_lifecycle_clear();
 }
 
+static void
+replacecustom(BOOL translates)
+{
+	NSStatusItem *item;
+	NSView *first, *second;
+	NSLayoutConstraint *firstwidth, *secondwidth;
+	Method method;
+
+	item = [NSStatusBar.systemStatusBar statusItemWithLength:24];
+	first = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 24, 22)];
+	second = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 32, 22)];
+	firstwidth = [first.widthAnchor constraintEqualToConstant:24];
+	secondwidth = [second.widthAnchor constraintEqualToConstant:32];
+	firstwidth.active = secondwidth.active = YES;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	item.view = first;
+	first.translatesAutoresizingMaskIntoConstraints = NO;
+	second.translatesAutoresizingMaskIntoConstraints = translates;
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	CHECK(mak4_status_lifecycle_retire(item));
+	CHECK(!firstwidth.active && !first.window);
+	item.view = second;
+	CHECK(mak4_status_lifecycle_state(item)[@"root"] == second);
+	CHECK(firstwidth.active);
+	CHECK(!first.translatesAutoresizingMaskIntoConstraints);
+	CHECK(!secondwidth.active && !second.window);
+	item.view = first;
+	CHECK(secondwidth.active && !firstwidth.active);
+	CHECK(second.translatesAutoresizingMaskIntoConstraints == translates);
+	CHECK(!first.window && !second.window);
+	item.view = second;
+	CHECK(firstwidth.active && !secondwidth.active);
+	item.view = nil;
+	CHECK(item.button && !item.button.window);
+	CHECK(firstwidth.active && secondwidth.active);
+	CHECK(second.translatesAutoresizingMaskIntoConstraints == translates);
+	item.view = second;
+	CHECK(!secondwidth.active && !second.window);
+	method = class_getInstanceMethod(objc_getClass("NSStatusBarWindow"),
+	    sel_registerName("setStatusBarView:"));
+	attachment = method_setImplementation(method, (IMP)attach);
+	attachments = 1;
+	failattachment = 1;
+	CHECK(!mak4_status_lifecycle_unhook());
+	CHECK(!secondwidth.active && !second.window);
+	CHECK(second.translatesAutoresizingMaskIntoConstraints);
+	failattachment = 0;
+	method_setImplementation(method, attachment);
+	CHECK(mak4_status_lifecycle_unhook());
+	CHECK(item.view == second && second.window);
+	CHECK(firstwidth.active && secondwidth.active);
+	CHECK(!first.translatesAutoresizingMaskIntoConstraints &&
+	    second.translatesAutoresizingMaskIntoConstraints == translates);
+#pragma clang diagnostic pop
+	[NSStatusBar.systemStatusBar removeStatusItem:item];
+	mak4_status_lifecycle_clear();
+	puts("PASS: custom-view replacement and restoration retry preserve "
+	    "constraints and autoresizing translation");
+}
+
 int
 main(void)
 {
@@ -656,6 +717,8 @@ main(void)
 	}
 	@autoreleasepool {
 		creationpressure();
+		replacecustom(NO);
+		replacecustom(YES);
 		puts("PASS: 128 custom items keep unique identities, no native "
 		    "backings and exact removal/restoration under creation pressure");
 	}

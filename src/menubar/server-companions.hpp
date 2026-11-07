@@ -29,21 +29,12 @@
 #include <notify.h>
 extern "C" {
 #include "companion-policy.h"
+#include "companion-code.h"
 }
 
 namespace serverCompanions {
 using skylight::Routine;
-constexpr uint64_t nullBlock=0x185cf95bc,epilogue=0x185cf9b10,sessionControlRef=0x1e7090338,nullRect=0x1ed552a70;
-// Null checks, null block and epilogue head; then the native walk's capture stores.
-constexpr uint64_t checks=0x185cf9510;
-constexpr uint32_t checkWords[]={0xb4000560,0xaa0003f5,0xf9403013,0xb4000513,0xaa0203f6,0x1e60400b};
-constexpr uint32_t nullWords[]={0xb033c2c8,0xf9453908,0x6d403908,0x6d412909,0x14000151};
-constexpr uint32_t epilogueWords[]={0xf85683a8,0xb033c2c9,0xf945a929,0xf9400129};
-constexpr uint64_t captures=0x185cf9828;
-constexpr uint32_t captureWords[]={0xf90027f8,0x6d0533e8,0x6d062be9,0xfd003beb,0xf9003ff5,0x9100a3e1,0xaa1503e0};
-constexpr uint64_t modeLoad=0x185cf95d4;
-constexpr uint32_t modeWords[]={0xf0309ca8,0xf9419d08,0xb4000148,0xf9401108,0xb4000108,0xf9407108,0xb40000c8,0xf9414908,0xb4000088,0xf9400918};
-constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
+constexpr uint64_t epilogue=0x185cf9b10,sessionControlRef=0x1e7090338,nullRect=0x1ed552a70;
 constexpr Routine reposition{0x185cf94cc,{0xd503237f,0xd10603ff,0x6d0e3bef,0x6d0f33ed}};
 constexpr Routine companionHeight{0x185cfc0c4,{0xd503237f,0xd101c3ff,0x6d0523e9,0xa9067bfd}};
 constexpr Routine barBounds{0x185cf8e94,{0xd503237f,0x6dbb2beb,0x6d0123e9,0xa90257f6}};
@@ -78,17 +69,15 @@ inline void walkCompanions(void *space,unsigned conn,double reveal){
 }
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
-inline bool installed(){return !memcmp(at(nullBlock),jump,sizeof jump);}
+inline bool installed(){return mak4_companion_installed(skylight::slide());}
 // Admits the image and every recovered instruction; returns the null block.
 inline uint32_t *site(){
  if(!skylight::slide())throw std::runtime_error("SkyLight is not the reverse-engineered build; companions left to WindowServer");
- auto same=[](uint64_t address,const uint32_t *words,size_t size){return !memcmp(at(address),words,size);};
- if(!same(checks,checkWords,sizeof checkWords)||!same(epilogue,epilogueWords,sizeof epilogueWords)||
-    !same(captures,captureWords,sizeof captureWords)||!same(modeLoad,modeWords,sizeof modeWords)||
-    (!installed()&&!same(nullBlock,nullWords,sizeof nullWords))||at(nullBlock)[4]!=nullWords[4])
+ auto block=mak4_companion_site(skylight::slide());
+ if(!block)
   throw std::runtime_error("SkyLight companion placement does not match its recovered instructions");
  skylight::resolve(reposition);
- return at(nullBlock);
+ return block;
 }
 }
 
@@ -116,7 +105,7 @@ extern "C" void mak4_companion_stub();
 namespace serverCompanions {
 // The stub branches to this image; a replacement image re-points it to itself.
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),double height){
- auto block=site();
+ site();
  barHeight=height;
  state.session=reinterpret_cast<void **>(sessionControlRef+skylight::slide());
  auto &n=native;using skylight::resolve;
@@ -131,12 +120,11 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),double hei
  if(!place)place=walkCompanions;
  if(!installed()){entries=nullSpaces=placements=moves=0;mak4_companion_trace_clear(&trace);mak4_reveal_notices_clear(&reveals);reveals.posts=reveals.failures=0;}
  auto stub=uint64_t(ptrauth_strip((void *)&mak4_companion_stub,ptrauth_key_function_pointer));
- uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};
- patch(block,words,4);
+ if(!mak4_companion_patch(skylight::slide(),stub,patch))throw std::runtime_error("SkyLight companion placement changed during installation");
 }
 inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  if(!mak4_companion_policy(skylight::slide(),0,patch))throw std::runtime_error("SkyLight companion visibility policy does not match its recovered instructions");
- if(installed())patch(site(),nullWords,4);
+ if(installed()){site();if(!mak4_companion_patch(skylight::slide(),0,patch))throw std::runtime_error("SkyLight companion placement changed during removal");}
  barHeight=0;mak4_reveal_notices_clear(&reveals);mak4_companion_trace_clear(&trace);
 }
 }
