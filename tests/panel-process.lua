@@ -1,6 +1,7 @@
 local ffi = require('ffi')
 package.path = 'src/?.lua;' .. package.path
 local process = require('panel-process')
+local proc = require('proc')
 ffi.cdef[[
 int getpid(void);
 int fork(void);
@@ -128,8 +129,18 @@ local function test()
 		ffi.C.close(serving[0])
 		file = assert(io.open(log)); text = file:read('*a'); file:close()
 		local pid = tonumber(text:match('pid=(%d+)'))
-		assert(pid and ffi.C.kill(pid, 0) ~= 0 and not process.alive(path))
+		local info = pid and proc.info(pid)
+		assert(pid and ffi.C.kill(pid, 0) ~= 0 and not process.alive(path),
+		    ('%s: pid=%s status=%s parent=%s log=%q'):format(mode, tostring(pid),
+		    info and tostring(info.status) or 'gone',
+		    info and tostring(info.ppid) or 'gone', text))
 	end
+	local started, failure = pcall(process.spawn, path, log,
+	    {fixture, 'wrong-stubborn'}, 0.1)
+	assert(not started and failure:find('before ready', 1, true))
+	file = assert(io.open(log)); text = file:read('*a'); file:close()
+	local stubborn = assert(tonumber(text:match('pid=(%d+)')))
+	assert(ffi.C.kill(stubborn, 0) ~= 0 and not process.alive(path))
 	assert(not pcall(process.spawn, path, log, {helper, '/nonexistent/mak4-fixture'}))
 	assert(not pcall(process.spawn, path, log, {'/nonexistent/mak4-fixture'}))
 	print('PASS: early exit, invalid acknowledgement, timeout and exec failures leave no child or PID record')

@@ -44,7 +44,9 @@ main(int argc, char *argv[])
 	}
 	if (!strcmp(argv[1], "delayed"))
 		usleep(120000);
-	if (!strcmp(argv[1], "wrong")) {
+	if (!strcmp(argv[1], "wrong-stubborn"))
+		signal(SIGTERM, SIG_IGN);
+	if (!strcmp(argv[1], "wrong") || !strcmp(argv[1], "wrong-stubborn")) {
 		if (write(3, "X", 1) != 1)
 			return 1;
 	} else if (strcmp(argv[1], "silent")) {

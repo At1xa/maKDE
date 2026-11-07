@@ -126,6 +126,16 @@ function M.spawn(path, log, argv, timeout, serving)
 			local status, reaped = ffi.new('int[1]')
 			repeat reaped = ffi.C.waitpid(pid[0], status, 1) until reaped >= 0 or ffi.errno() ~= 4
 			if reaped == 0 then
+				-- Let the supervisor reap its child before using a group-wide kill.
+				ffi.C.kill(pid[0], 15)
+				local deadline = now() + 0.25
+				repeat
+					repeat reaped = ffi.C.waitpid(pid[0], status, 1) until reaped >= 0 or ffi.errno() ~= 4
+					if reaped ~= 0 then break end
+					ffi.C.usleep(1000)
+				until now() >= deadline
+			end
+			if reaped == 0 then
 				assert(ffi.C.kill(-pid[0], 9) == 0 or ffi.C.kill(pid[0], 9) == 0 or ffi.errno() == 3,
 					result .. '; cannot terminate failed panel child ' .. pid[0])
 				repeat reaped = ffi.C.waitpid(pid[0], status, 0) until reaped >= 0 or ffi.errno() ~= 4

@@ -3,6 +3,7 @@
 // for the complete panel. Source processes receive screen anchors on demand.
 #import "preview.hpp"
 #include "ready.h"
+#include "status-startup.h"
 // MAK4_TIMING=1: milliseconds since the host's main at each start-up milestone.
 static double hostStarted;
 static void milestone(const char *name){
@@ -257,6 +258,10 @@ static NSString *drawnApplet(NSDictionary *item){
  struct mak4_status_notice *_statusRegistrations;
  NSMutableSet<NSNumber *> *_statusPending;
  struct mak4_status_launches *_statusLaunches;
+ struct mak4_status_startup _statusStartup;
+ struct mak4_owner_watch *_statusStartupWatch;
+ int _statusStartupToken;
+ BOOL _statusStartupWatched;
  struct mak4_window_events *_windowEvents;
  NSMutableArray *_observers,*_workspaceObservers;
  id _menuObserver;
@@ -1068,6 +1073,7 @@ static bool disposableOwner(pid_t pid){
 // owners present then did: the same command, log and record.
 - (void)statusItemsChanged {
  if(!_running || !self.coordinatesStatus)return;
+ if(mak4_status_startup_pending(&_statusStartup))return;
  NSString *state=[self statusState],*record=[state stringByAppendingPathComponent:@"status.pids"];
  NSMutableSet<NSNumber *> *hosted=[NSMutableSet new];
  for(NSString *line in [[NSString stringWithContentsOfFile:record encoding:NSUTF8StringEncoding error:nil] ?: @"" componentsSeparatedByString:@"\n"])
@@ -1212,9 +1218,25 @@ static void appletsChanged(void *context){
  _watchingApplets=YES;
  tray_applets_watch([_root stringByAppendingPathComponent:@"assets/tray"].fileSystemRepresentation,appletsChanged,(__bridge void *)self);
 }
+- (void)finishStatusStartup {
+ if(!mak4_status_startup_finish(&_statusStartup))return;
+ mak4_owner_watch_stop(_statusStartupWatch);_statusStartupWatch=nullptr;
+ if(_statusStartupWatched){notify_cancel(_statusStartupToken);_statusStartupWatched=NO;}
+ [self statusItemsChanged];mak4_panel_ready_release();
+}
+- (void)beginStatusStartup {
+  need(mak4_status_startup_begin(&_statusStartup,getenv("MAK4_STATUS_SETUP")),"Invalid status-startup token");
+  if(mak4_status_startup_pending(&_statusStartup)){
+   mak4_panel_ready_hold();__weak MAK4PanelHost *weak=self;
+   _statusStartupWatched=notify_register_dispatch(_statusStartup.notice,&_statusStartupToken,dispatch_get_main_queue(),^(int){[weak finishStatusStartup];})==NOTIFY_STATUS_OK;
+   need(_statusStartupWatched,"Cannot watch initial status setup");
+   _statusStartupWatch=mak4_owner_watch_update(nullptr,_statusStartup.controller,^(const struct mak4_owner_watch *watch){MAK4PanelHost *owner=weak;if(owner && owner->_statusStartupWatch==watch)[owner finishStatusStartup];});
+   need(_statusStartupWatch,"Cannot watch status-startup controller");
+  }
+}
 - (void)start {
  __weak MAK4PanelHost *weakApplets=self;
- if(self.ownsSessionEndpoint){_statusLaunches=mak4_status_launches_create();need(_statusLaunches,"Cannot create status-launch session");}
+ if(self.ownsSessionEndpoint){_statusLaunches=mak4_status_launches_create();need(_statusLaunches,"Cannot create status-launch session");[self beginStatusStartup];}
  milestone("start");if(self.ownsSessionEndpoint)[self startTrayPixels];milestone("tray pixels");
  // The applets' first reads (input source, now playing, audio) take 100-200 ms: they
  // start once the panel is ready, or after a second if it never reports ready.
@@ -1292,6 +1314,9 @@ static void appletsChanged(void *context){
 - (void)stop {
  if(self.ownsSessionEndpoint)mak4_minimize_publish_stop();
  _running=NO;
+ mak4_status_startup_finish(&_statusStartup);
+ mak4_owner_watch_stop(_statusStartupWatch);_statusStartupWatch=nullptr;
+ if(_statusStartupWatched){notify_cancel(_statusStartupToken);_statusStartupWatched=NO;}
  auto launches=_statusLaunches;_statusLaunches=nullptr;mak4_status_launches_stop(launches);
  [_statusPending removeAllObjects];
  mak4_menu_query_stop(_fallbackQuery);_fallbackQuery=nullptr;_fallbackItems=nil;

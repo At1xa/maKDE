@@ -267,7 +267,7 @@ probe-buttons-restore: build/buttons-restore-probe
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(PREFIX)/libexec/mak4/build/window-buttons.dylib" "$(PREFIX)/libexec/mak4/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/menu-status.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
+SERVER_OBJECTS := build/menu-output.o build/code-page.o build/menu-status.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
 
 build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
 
@@ -857,6 +857,7 @@ TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/tray-metrics.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/update-schedule.o build/owner-watch.o build/window-events.o build/status-notice.o
 
 PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/dock-session.o build/menu-query.o
+PANEL_TRAY += build/status-startup.o
 
 build/input-region.o: src/panel/input-region.c src/panel/input-region.h
 	@mkdir -p build
@@ -1209,16 +1210,18 @@ probe-menu-context:
 	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-context-probe.mm -framework AppKit -o build/probe/menu-context-test/probe
 	build/probe/menu-context-test/probe
 
+MENU_PATCH_OBJECTS = build/menu-output.o build/code-page.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
+
 .PHONY: probe-menu-gate
-probe-menu-gate:
+probe-menu-gate: $(MENU_PATCH_OBJECTS)
 	@mkdir -p build/probe/menu-gate
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-gate-probe.mm -framework AppKit -o build/probe/menu-gate/probe
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-gate-probe.mm $(MENU_PATCH_OBJECTS) -framework AppKit -o build/probe/menu-gate/probe
 	build/probe/menu-gate/probe
 
 .PHONY: probe-menu-companions
-probe-menu-companions: build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
+probe-menu-companions: $(MENU_PATCH_OBJECTS)
 	@mkdir -p build/probe/menu-companions
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-companion-probe.mm build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o -framework AppKit -o build/probe/menu-companions/probe
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-companion-probe.mm $(MENU_PATCH_OBJECTS) -framework AppKit -o build/probe/menu-companions/probe
 	build/probe/menu-companions/probe
 
 .PHONY: probe-dock-menu
@@ -1492,9 +1495,9 @@ probe-kawase-metal:
 
 # The WindowServer Kawase hook (kawase.c) in an own-process CARenderer, against KWin.
 .PHONY: probe-kawase-hook
-probe-kawase-hook: build/kawase-probe.o build/filter-chain.o build/calls.o
+probe-kawase-hook: build/kawase-probe.o build/filter-chain.o build/calls.o $(MENU_PATCH_OBJECTS)
 	@mkdir -p build/probe/kawase-hook
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_PROBE -Iscripts scripts/kawase-hook-probe.mm build/kawase-probe.o build/filter-chain.o build/calls.o -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_PROBE -Iscripts scripts/kawase-hook-probe.mm build/kawase-probe.o build/filter-chain.o build/calls.o $(MENU_PATCH_OBJECTS) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
 	build/probe/kawase-hook/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
@@ -1649,6 +1652,11 @@ test-panel-owner-watch: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --owner-watch-only
 test-suite: test-panel-owner-watch
 
+.PHONY: test-panel-status-startup
+test-panel-status-startup: build/panel-host-test
+	./build/panel-host-test "$(CURDIR)" --status-startup-only
+test-suite: test-panel-status-startup
+
 test-suite: test-panel-state
 
 # Generated manuals must match their sources when the research directory and
@@ -1691,6 +1699,19 @@ build/panel-ready-test: tests/panel-ready.c build/panel-ready.o
 test-panel-ready: build/panel-ready-test
 	./build/panel-ready-test
 test-suite: test-panel-ready
+
+build/status-startup.o: src/panel/status-startup.c src/panel/status-startup.h src/panel/status-record.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/status-startup-test: tests/status-startup.c build/status-startup.o build/status-record.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/status-startup.o build/status-record.o -o $@
+.PHONY: test-status-startup
+test-status-startup: build/status-startup-test
+	./build/status-startup-test
+test-suite: test-status-startup
+build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/status-startup.h build/status-startup.o
+
+build/mak4 build/mak4-cli-test build/mak4-lifecycle-test build/mak4-elevation-test build/theme-test build/mak4-icons-test: src/process.h
 
 
 .PHONY: test-panel-fallback
@@ -1939,9 +1960,9 @@ probe-blur-damage: build/probe/blur-damage-live
 	build/probe/blur-damage-live
 
 .PHONY: probe-kawase-unload
-probe-kawase-unload: build/menubar.dylib
+probe-kawase-unload: build/menubar.dylib $(MENU_PATCH_OBJECTS)
 	@mkdir -p build/probe/kawase-unload
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_DYNAMIC -Iscripts scripts/kawase-hook-probe.mm -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-unload/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_DYNAMIC -Iscripts scripts/kawase-hook-probe.mm $(MENU_PATCH_OBJECTS) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-unload/probe
 	build/probe/kawase-unload/probe "$(CURDIR)/build/menubar.dylib"
 
 build/minimize-latency-fixture: scripts/minimize-latency.m
@@ -2281,6 +2302,28 @@ build/menu-status.o: src/menubar/menu-status.c src/menubar/menu-status.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 build/menubar.dylib: src/menubar/menu-status.h
 
+build/code-page.o: src/menubar/code-page.c src/menubar/code-page.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/menubar.dylib: src/menubar/code-page.h
+build/code-page-test: tests/code-page.c build/code-page.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/code-page.o -o $@
+.PHONY: test-code-page
+test-code-page: build/code-page-test
+	./build/code-page-test
+test-suite: test-code-page
+
+build/menu-output.o: src/menubar/menu-output.c src/menubar/menu-output.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+build/menubar.dylib: src/menubar/menu-output.h
+build/menu-output-test: tests/menu-output.c build/menu-output.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/menu-output.o -o $@
+.PHONY: test-menu-output
+test-menu-output: build/menu-output-test
+	./build/menu-output-test
+test-suite: test-menu-output
+
 build/menu-status-test: tests/menu-status.c build/menu-status.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menu-status.o -o $@
 .PHONY: test-menu-status
@@ -2344,7 +2387,7 @@ probe-surface-inuse: build/probe-surface-inuse
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).
-OBJC_FREE := build/command-reply.o build/popup-content.o build/popup-material.o \
+OBJC_FREE := build/menu-output.o build/code-page.o build/command-reply.o build/popup-content.o build/popup-material.o \
     build/status-order-key.o build/status-model.o build/status-contract.o \
     build/status-order.o build/status-ax-target.o build/status-pixels.o \
     build/status-canvas.o build/status-transport.o build/status-offer.o \

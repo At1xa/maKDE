@@ -11,6 +11,12 @@
 - (void)postStatusLayout {}
 - (void)updateFallback:(pid_t)pid {(void)pid;}
 @end
+@interface StatusStartupFixture : MAK4PanelHost
+@property unsigned completions;
+@end
+@implementation StatusStartupFixture
+- (void)statusItemsChanged {++_completions;}
+@end
 static void pump(double seconds){
  NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:seconds];
  while(deadline.timeIntervalSinceNow>0){
@@ -111,11 +117,37 @@ static int ownerWatch(NSString *root){
  mak4_window_events_stop(events);
  return check::finish("Panel owner watcher");
 }
+static int statusStartup(NSString *root){
+ for(unsigned mode=0;mode<2;mode++){
+  pid_t controller=fork();
+  check::that(controller>=0,"Startup controller fixture starts");
+  if(controller<0)return check::finish("Panel initial status setup");
+  if(!controller){for(;;)pause();}
+  NSString *token=[NSString stringWithFormat:@"%d.%llu",controller,(unsigned long long)mak4_status_owner_birth(controller)];
+  setenv("MAK4_STATUS_SETUP",token.UTF8String,1);
+  StatusStartupFixture *host=[[StatusStartupFixture alloc] initWithRoot:root configuration:@{}];
+  [host beginStatusStartup];pump(.02);
+  check::that(host.completions==0,"Initial controller owns discovery before completion");
+  if(!mode){
+   NSString *notice=[@"org.mak4.panel.status-setup." stringByAppendingString:token];
+   notify_post(notice.UTF8String);pump(.05);
+   check::that(host.completions==1,"Setup completion resumes deferred discovery");
+   notify_post(notice.UTF8String);pump(.02);
+   check::that(host.completions==1,"Repeated completion does not rediscover owners");
+  }
+  kill(controller,SIGTERM);waitpid(controller,nullptr,0);pump(.05);
+  check::that(host.completions==1,mode?"Controller exit resumes deferred discovery":"Controller exit after completion does not rediscover owners");
+  [host stop];
+ }
+ unsetenv("MAK4_STATUS_SETUP");
+ return check::finish("Panel initial status setup");
+}
 int main(int argc,char **argv){@autoreleasepool{
  if(argc!=3)return 2;
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
  if(!strcmp(argv[2],"--docking-state-only"))return dockingState(@(argv[1]));
  if(!strcmp(argv[2],"--owner-watch-only"))return ownerWatch(@(argv[1]));
  if(!strcmp(argv[2],"--update-schedule-only"))return updateSchedule(@(argv[1]));
+ if(!strcmp(argv[2],"--status-startup-only"))return statusStartup(@(argv[1]));
  return 2;
 }}

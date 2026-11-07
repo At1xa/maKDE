@@ -55,6 +55,19 @@ main(void)
 	mak4_panel_ready();
 	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'R');
 	CHECK(!close(input));
+
+	input = channel();
+	mak4_panel_ready_hold();
+	mak4_panel_serving_schedule();
+	mak4_panel_ready();
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0);
+	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'S');
+	CHECK(read(input, bytes, sizeof(bytes)) < 0 && errno == EAGAIN);
+	mak4_panel_ready_release();
+	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'R');
+	mak4_panel_ready_release();
+	CHECK(read(input, bytes, sizeof(bytes)) == 0);
+	CHECK(!close(input));
 	puts("PASS: run-loop transport acknowledgement "
 	    "precedes final readiness");
 	return 0;

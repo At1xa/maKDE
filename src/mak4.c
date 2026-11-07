@@ -10,7 +10,9 @@
 #include <fcntl.h>
 #include <libgen.h>
 #include <limits.h>
+#include <libproc.h>
 #include <mach-o/dyld.h>
+#include <notify.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -19,12 +21,14 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <sys/proc.h>
 
 #include "util.h"
 #include "command.h"
 #include "icons.h"
 #include "theme.h"
 #include "menubar/module-icons.h"
+#include "process.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 
@@ -1250,7 +1254,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	pid_t height_job, tray_job;
 	int rc, icon_rc, host_rc, menu_rc, status_rc, serving[2];
 	ssize_t acknowledged;
-	char byte;
+	char byte, status_setup[64], status_notice[128];
 
 	{
 		const char *t[] = {"build/panel-session",
@@ -1335,6 +1339,10 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	 * owner to publish (org.mak4.panel.menu-request).
 	 */
 	host_start = now_ms();
+	snprintf(status_setup, sizeof(status_setup), "%d.%llu", getpid(),
+	    (unsigned long long)mak4_process_birth(getpid(), 1));
+	snprintf(status_notice, sizeof(status_notice),
+	    "org.mak4.panel.status-setup.%s", status_setup);
 	if (pipe(serving) ||
 	    fcntl(serving[0], F_SETFD, FD_CLOEXEC) < 0)
 		die("panel transport pipe:");
@@ -1343,6 +1351,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 
 		vpush(&a, "env");
 		vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
+		vpush_owned(&a, pathf("MAK4_STATUS_SETUP=%s", status_setup));
 		vpush_owned(&a, pathf("%s/build/panel-items", root));
 		vpush(&a, "panel");
 		vpush(&a, root);
@@ -1388,6 +1397,9 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		status_rc = panel_status("apply",
 		    pathf("%s/status.log", panel_state),
 		    (int)status_items->n, status_items->v);
+	if (acknowledged == 1 && byte == 'S' &&
+	    notify_post(status_notice) != NOTIFY_STATUS_OK)
+		status_rc = 1;
 	part_time("status", status_start);
 	part_time("system-tray", tray_start);
 	/* Join every starter before rollback can stop its processes. */
