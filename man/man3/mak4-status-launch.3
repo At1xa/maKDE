@@ -31,6 +31,15 @@ a later owner notice.
 .Pp
 Stop marks the session stopped, prevents later icon-to-status stages and
 waits for launched subprocesses to exit while servicing the main run loop.
+The C helper
+.Fn mak4_runloop_poll
+runs pending work with a zero run-loop
+timeout, then pauses for one millisecond.
+A timed enclosing run can lose its
+timeout when a callback drains a longer nested run.
+Polling without that
+timeout keeps shutdown and completion-driven stops able to return.
+.Pp
 The running status transport remains available during this drain.
 Stopped sessions do not invoke the caller's completion block.
 Stop releases the session, and null is accepted.
@@ -53,6 +62,10 @@ uses disposable subprocesses to
 check pending records, shutdown during each stage, suppressed callbacks,
 failure reporting and a fresh session after stop.
 The test also stops a session from its completion callback.
+The C run-loop fixture runs a longer nested call inside a poll, then checks
+that the poll returns and later queued work runs.
+A two-second alarm bounds
+the regression: the former timed poll remains asleep in this case.
 .Pp
 .Sy make test-panel-process AUTO_INSTALL=0
 checks that a drain timeout
@@ -63,6 +76,8 @@ retains the live child and its ownership record.
 Foundation subprocess handling and launch-session lifetime.
 .It Pa src/panel/status-record.c
 Locked append and removal of restoration PIDs.
+.It Pa src/panel/runloop-poll.c
+Run pending main-loop work without a nesting-sensitive timeout.
 .It Pa tests/status-launch.m
 Disposable icon and status subprocess fixtures.
 .El

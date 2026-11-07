@@ -285,7 +285,7 @@ build/kawase.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-cha
 
 build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
 build/companion-code.o: src/menubar/companion-code.c src/menubar/companion-code.h
-SERVER_OBJECTS += build/companion-code.o
+SERVER_OBJECTS += build/companion-code.o build/menu-context.o
 
 build/menubar.dylib: src/menubar/runtime.cpp build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.h src/iconcache.hpp
 	@mkdir -p build
@@ -1207,12 +1207,18 @@ probe-menu-creation:
 	build/probe/menu-creation/probe
 
 .PHONY: probe-menu-context
-probe-menu-context: build/image-uuid.o
+probe-companion-appearance: build/image-uuid.o build/code-page.o build/companion-policy.o
+	@mkdir -p build/probe/companion-appearance
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra scripts/companion-appearance-probe.c build/image-uuid.o build/code-page.o build/companion-policy.o -framework CoreGraphics -o build/probe/companion-appearance/probe
+	build/probe/companion-appearance/probe
+.PHONY: probe-companion-appearance
+probe-menu-context: build/image-uuid.o build/menu-context.o
 	@mkdir -p build/probe/menu-context-test
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement scripts/menu-context-probe.c build/image-uuid.o -framework AppKit -o build/probe/menu-context-test/probe
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks scripts/menu-context-probe.c build/image-uuid.o build/menu-context.o -framework AppKit -o build/probe/menu-context-test/probe
 	build/probe/menu-context-test/probe
 
 MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-code.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
+MENU_PATCH_OBJECTS += build/menu-context.o
 
 .PHONY: probe-menu-gate
 probe-menu-gate: $(MENU_PATCH_OBJECTS)
@@ -1259,20 +1265,27 @@ test-suite: test-status-transport-app
 build/menubar-status: build/status-offer.o src/menubar/status-offer.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-transport.o src/menubar/status-transport.h
 
-build/status-launch.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h
+build/status-launch.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/runloop-poll.h
 
-build/status-launch-fixture.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h
+build/status-launch-fixture.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/runloop-poll.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -Dproc_pidpath=fixture_proc_pidpath -c $< -o $@
 
 build/status-launch-child: tests/status-launch-child.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
 
-build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o build/status-record.o build/status-launch-child
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-launch-fixture.o build/status-record.o -framework Foundation -o $@
+build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o build/status-record.o build/runloop-poll.o build/status-launch-child
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-launch-fixture.o build/status-record.o build/runloop-poll.o -framework Foundation -o $@
+build/runloop-poll.o: src/panel/runloop-poll.c src/panel/runloop-poll.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+PANEL_TRAY += build/runloop-poll.o
+build/runloop-poll-test: tests/runloop-poll.c build/runloop-poll.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/runloop-poll.o -framework CoreFoundation -o $@
 
 .PHONY: test-status-launch
-test-status-launch: build/status-launch-test
+test-status-launch: build/status-launch-test build/runloop-poll-test
+	./build/runloop-poll-test
 	luajit tests/time-budget.lua 0.10 test-status-launch -- ./build/status-launch-test
 
 build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
@@ -2299,10 +2312,21 @@ build/menu-visibility.o: src/menubar/menu-visibility.c src/menubar/menu-visibili
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 build/menubar.dylib: src/menubar/menu-visibility.h
 
-build/menu-status.o: src/menubar/menu-status.c src/menubar/menu-status.h
+build/menu-status.o: src/menubar/menu-status.c src/menubar/menu-status.h src/menubar/menu-context.h
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
 build/menubar.dylib: src/menubar/menu-status.h
+
+build/menu-context.o: src/menubar/menu-context.c src/menubar/menu-context.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+build/menubar.dylib: src/menubar/menu-context.h
+build/menu-context-test: tests/menu-context.c build/menu-context.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/menu-context.o -o $@
+.PHONY: test-menu-context
+test-menu-context: build/menu-context-test
+	./build/menu-context-test
+test-suite: test-menu-context
 
 build/code-page.o: src/menubar/code-page.c src/menubar/code-page.h
 	@mkdir -p build
@@ -2337,8 +2361,8 @@ test-image-uuid: build/image-uuid-test
 	./build/image-uuid-test
 test-suite: test-image-uuid
 
-build/menu-status-test: tests/menu-status.c build/menu-status.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menu-status.o -o $@
+build/menu-status-test: tests/menu-status.c build/menu-status.o build/menu-context.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menu-status.o build/menu-context.o -o $@
 .PHONY: test-menu-status
 test-menu-status: build/menu-status-test
 	./build/menu-status-test
@@ -2371,6 +2395,11 @@ test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test
 test-panel-toolbar-hold: build/panel-reveal-live-test
 	pgrep -fl 'panel-items panel'
 	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3
+
+.PHONY: test-panel-new-space
+test-panel-new-space: build/panel-reveal-live-test
+	pgrep -fl 'panel-items panel'
+	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3 --new-space
 
 build/status-order-key.o: src/menubar/status-order-key.c src/menubar/status-order-key.h
 	@mkdir -p build
@@ -2414,9 +2443,9 @@ OBJC_FREE := build/image-uuid.o build/menu-output.o build/code-page.o build/comm
     build/status-canvas.o build/status-transport.o build/status-offer.o \
     build/menu-sources.o build/control-client.o build/reveal-state.o \
     build/tray-metrics.o build/tray-grid.o build/popup-place.o \
-    build/menu-status.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
+    build/menu-status.o build/menu-context.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
-    build/server-channel.o build/companion-policy.o build/companion-code.o build/import-page.o \
+    build/server-channel.o build/companion-policy.o build/companion-code.o build/import-page.o build/runloop-poll.o \
     build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \
     build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-test.o
 .PHONY: test-objc-free

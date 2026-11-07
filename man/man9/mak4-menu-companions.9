@@ -76,6 +76,33 @@ The native rebuild also forces zero reveal when the output is absent.
 replaces its \f(CRcbz x8\fR at \f(CR0x185cf8914\fR with a \f(CRnop\fR.
 The following AppMenuBarInfo visibility checks still decide whether to hide.
 This prevents a correct reveal placement being overwritten by the fallback at \f(CR0x185cf8960\fR.
+.Pp
+The following appearance selection at \f(CR0x185cf8918\fR reads Space \f(CR+0xa4\fR
+instead of context \f(CR+0x71\fR; status assignment maintains that value from the
+panel background.
+Native light and dark AppMenuBarInfo policy selection therefore
+continues after context teardown.
+Restoration recovers the original context
+load and null check.
+.Pp
+.Sy make probe-companion-appearance AUTO_INSTALL=0
+admits the image UUID and
+instruction sequence, executes both appearance selections with an inaccessible
+context pointer, and checks full code-page restoration.
+The probe runs in its
+own process, without a server connection.
+.Pp
+.Sy make test-panel-source-reveal AUTO_INSTALL=0
+and
+.Sy make test-panel-toolbar-hold AUTO_INSTALL=0
+passed on an existing fullscreen
+Space after context retirement, including a three-second toolbar hold.
+.Sy make test-panel-new-space AUTO_INSTALL=0
+creates a fixture fullscreen Space
+even when another fullscreen app exists.
+The fixture checks reveal, toolbar
+hold, hide, native title retirement and unchanged native menu height.
+Cleanup restores focus and pointer position and removes the fixture Space.
 .Sh INPUTS
 The stub calls the Apple routines through constants in
 .Pa server-companions.hpp .

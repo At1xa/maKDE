@@ -17,6 +17,13 @@ visibility, avoiding an extra visibility-change notification.
 The module then writes the panel appearance before calling native status assignment.
 The update count advances after assignment.
 .Pp
+The module then selectively destroys an existing drawing context through the
+admitted native destructor, frees its allocation and clears Space \f(CR+0xc8\fR.
+An output or busy Space retains its context.
+Repeated updates release nothing
+twice.
+The separate context counter counts actual releases.
+.Pp
 The session visibility byte follows pointers at offsets \f(CR0x20\fR, \f(CR0xd8\fR, \f(CR8\fR
 and \f(CR0\fR, then byte \f(CR0x34\fR.
 A missing link selects hidden state.

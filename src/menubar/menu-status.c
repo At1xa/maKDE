@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "menu-status.h"
+#include "menu-context.h"
 
 static int
 shown(struct mak4_menu_status *state)
@@ -37,4 +38,6 @@ mak4_menu_status_rebuild(struct mak4_menu_status *state, void *space)
 	memcpy(bytes + 0xa4, &state->appearance, sizeof(state->appearance));
 	state->assign(space);
 	++state->updates;
+	state->contexts += mak4_menu_context_clear(space,
+	    state->destroy_context);
 }

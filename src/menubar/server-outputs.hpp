@@ -26,6 +26,7 @@
 #include "server-visibility.hpp"
 #include "code-page.h"
 #include "menu-output.h"
+#include "menu-context.h"
 #include <ostream>
 #include <string>
 
@@ -62,13 +63,16 @@ inline void forEach(void (^body)(uint8_t *)){
 inline unsigned outputs(){
  return mak4_menu_output_count((void (*)(void (^)(void *)))skylight::resolve(forEachMenuSpace));
 }
+inline unsigned contexts(){
+ return mak4_menu_context_count((void (*)(void (^)(void *)))skylight::resolve(forEachMenuSpace));
+}
 // Every menu Space recreates its output: with the gate, that is no output.
 inline void rebuild(){
- auto passing=(void (*)(int,bool (^)(void *)))skylight::resolve(rebuildPassing);
- mak4_menu_output_recreate((void (*)(void (^)(void *)))skylight::resolve(forEachMenuSpace));
- passing(0,^bool(void *){return true;});
+ mak4_menu_output_rebuild((void (*)(void (^)(void *)))skylight::resolve(forEachMenuSpace),
+  (void (*)(int,bool (^)(void *)))skylight::resolve(rebuildPassing));
 }
 inline void report(std::ostream &out){
+ out<<"Native menu contexts: "<<contexts()<<" remaining, "<<serverMenuStatus::state.contexts<<" released.\n";
  out<<"PASS: native menu-bar outputs "<<(gated()?"retired":"produced")<<"; "<<outputs()<<" output(s) on menu Spaces; companions placed by "<<(serverCompanions::installed()?"mak4 ("+std::to_string(serverCompanions::entries)+" entries, "+std::to_string(serverCompanions::nullSpaces)+" without a Space, "+std::to_string(serverCompanions::placements)+" placements, "+std::to_string(serverCompanions::moves)+" windows, bar "+std::to_string(int(serverCompanions::barHeight))+" pt, "+std::to_string(serverCompanions::reveals.posts)+" reveal wake-ups, "+std::to_string(serverCompanions::reveals.failures)+" refused)":"Apple")
   <<"; status state of "<<serverMenuStatus::updates<<" retired Space rebuild(s) updated ("<<(serverMenuStatus::appearance?"dark":"light")<<")"<<"; visibility answered by "<<(serverVisibility::installed()?"mak4 ("+std::to_string(serverVisibility::answers)+" answers, "+std::to_string(serverVisibility::visible)+" visible)":"Apple")<<".\n";
 }

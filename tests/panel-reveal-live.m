@@ -191,15 +191,19 @@ main(int argc, char **argv)
 		double y = 0, hold = 1;
 		char *end;
 		int shown = 0, hidden = 0, held = 0, result = 1;
+		int new_space;
 		__block BOOL entered = NO;
 		id entering = nil;
 
+		new_space = argc > 2 && !strcmp(argv[argc - 1], "--new-space");
+		if (new_space)
+			argc--;
 		if (argc == 3)
 			hold = strtod(argv[2], &end);
 		if ((argc != 2 && argc != 3) || (argc == 3 &&
 		    (!*argv[2] || *end || !isfinite(hold) || hold < 1 || hold > 30))) {
 			fputs("usage: panel-reveal-live-test INSTALLED_ROOT "
-			    "[HOLD_SECONDS]\n", stderr);
+			    "[HOLD_SECONDS] [--new-space]\n", stderr);
 			return 2;
 		}
 		root = @(argv[1]);
@@ -210,7 +214,7 @@ main(int argc, char **argv)
 		}
 		height = number(status, @"nativeMenuHeight=");
 		original = NSWorkspace.sharedWorkspace.frontmostApplication;
-		existing = fullscreenApp(&toolbarPoint, 0);
+		existing = new_space ? nil : fullscreenApp(&toolbarPoint, 0);
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:existing ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular];
 		[NSApp finishLaunching];

@@ -10,7 +10,8 @@
     exit(1); \
 } } while (0)
 
-static unsigned char space[0xc0], links[5][0x100];
+static unsigned char space[0x140], links[5][0x100];
+static void *context;
 static unsigned calls;
 static double visibility;
 static uint32_t appearance;
@@ -49,14 +50,21 @@ assign(void *value)
 	CHECK(current == appearance);
 }
 
+static void
+destroy(void *value)
+{
+	CHECK(value == context && calls++ == 4);
+}
+
 int
 main(void)
 {
 	static const size_t offsets[] = {0x20, 0xd8, 8, 0};
 	void *session = links[0], *next;
 	struct mak4_menu_status state = {
-		front, info, update, assign, &session, 1, 0
+		front, info, update, assign, &session, 1, 0, NULL, 0
 	};
+	unsigned char expected[sizeof(space)];
 	size_t i;
 
 	appearance = 1;
@@ -95,7 +103,20 @@ main(void)
 	state.update = NULL;
 	mak4_menu_status_rebuild(&state, space);
 	CHECK(!calls && state.updates == 6);
+	context = malloc(120);
+	CHECK(context);
+	memcpy(space + 0xc8, &context, sizeof(context));
+	memcpy(expected, space, sizeof(space));
+	memset(expected + 0xc8, 0, sizeof(context));
+	state.update = update;
+	state.destroy_context = destroy;
+	mak4_menu_status_rebuild(&state, space);
+	CHECK(calls == 5 && state.contexts == 1 && state.updates == 7);
+	CHECK(!memcmp(space, expected, sizeof(space)));
+	calls = 0;
+	mak4_menu_status_rebuild(&state, space);
+	CHECK(calls == 4 && state.contexts == 1 && state.updates == 8);
 	puts("PASS: outputless status assignment, appearance "
-	    "and visibility state");
+	    "and visibility state precede selective context release");
 	return 0;
 }

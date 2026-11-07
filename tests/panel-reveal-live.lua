@@ -30,8 +30,9 @@ if not stopped then assert(proc.signal(watcher, 17), 'Cannot pause menu discover
 local ok, result = xpcall(function()
     local root = assert(proc.path(watcher):match('^(.*)/build/menubar%-bar$'))
     local command = {'./build/panel-reveal-live-test', root}
-    if arg[1] then command[#command + 1] = arg[1] end
-    assert(#arg <= 1, 'usage: panel-reveal-live.lua [HOLD_SECONDS]')
+    assert(#arg <= 2,
+        'usage: panel-reveal-live.lua [HOLD_SECONDS] [--new-space]')
+    for _, value in ipairs(arg) do command[#command + 1] = value end
     return proc.run(command)
 end, debug.traceback)
 local current = proc.info(watcher)

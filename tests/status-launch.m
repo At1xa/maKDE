@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 
 #include "../src/panel/status-launch.h"
+#include "../src/panel/runloop-poll.h"
 
 #define CHECK(x) do { if (!(x)) { \
         fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
@@ -45,7 +46,7 @@ until(int (^ready)(void))
 	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 5;
 
 	while (!ready() && CFAbsoluteTimeGetCurrent() < deadline)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .001, true);
+		mak4_runloop_poll();
 	CHECK(ready());
 }
 

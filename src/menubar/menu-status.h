@@ -10,6 +10,8 @@ struct mak4_menu_status {
 	void **session;
 	uint32_t appearance;
 	unsigned updates;
+	void (*destroy_context)(void *);
+	unsigned contexts;
 };
 
 #ifdef __cplusplus

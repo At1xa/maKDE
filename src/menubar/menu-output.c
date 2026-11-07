@@ -30,3 +30,14 @@ mak4_menu_output_recreate(void (*walk)(void (^)(void *)))
 			((unsigned char *)space)[0xb2] = 1;
 	});
 }
+
+void
+mak4_menu_output_rebuild(void (*walk)(void (^)(void *)),
+    void (*rebuild)(int, Mak4MenuOutputTest))
+{
+	mak4_menu_output_recreate(walk);
+	rebuild(0, ^_Bool(void *space) {
+		(void)space;
+		return 1;
+	});
+}

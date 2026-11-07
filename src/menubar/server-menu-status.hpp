@@ -35,6 +35,7 @@ constexpr Routine appBarInfo{0x185cf5e5c,{0xd503237f,0xd10543ff,0xa9134ff4,0xa91
 constexpr Routine updateStatus{0x185cf9b94,{0xd503237f,0xd10143ff,0x6d0123e9,0xa90257f6}};
 constexpr Routine assignSpaces{0x185e9ce40,{0xd503237f,0xd10143ff,0xa9034ff4,0xa9047bfd}};
 constexpr Routine colorIsDark{0x185c5cbd8,{0xd503237f,0xd10183ff,0x6d012beb,0x6d0223e9}};
+constexpr Routine contextDestructor{0x185cfdd70,{0xd503237f,0xa9be4ff4,0xa9017bfd,0x910043fd}};
 constexpr uint64_t sessionControlRef=0x1e7090338;
 constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
 inline struct mak4_menu_status state{};
@@ -99,8 +100,9 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),const floa
  state.info=(void *(*)(uint32_t,void *))skylight::resolve(appBarInfo);
  state.update=(void (*)(uint32_t,void *,void *,double))skylight::resolve(updateStatus);
  state.assign=(void (*)(void *))skylight::resolve(assignSpaces);
+ state.destroy_context=(void (*)(void *))skylight::resolve(contextDestructor);
  state.session=reinterpret_cast<void **>(sessionControlRef+skylight::slide());
- continuation();updates=0;
+ continuation();updates=0;state.contexts=0;
  uint32_t words[4]={jump[0],jump[1],uint32_t(entry),uint32_t(entry>>32)};
  patch(at(rebuild.address),words,4);
 }

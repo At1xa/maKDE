@@ -11,6 +11,21 @@
 } } while (0)
 
 static unsigned char spaces[3][0xc0];
+static unsigned rebuilds;
+
+static void
+rebuild(int type, Mak4MenuOutputTest test)
+{
+	unsigned i;
+
+	CHECK(type == 0);
+	CHECK(test(NULL));
+	for (i = 0; i < 3; i++) {
+		CHECK(spaces[i][0xb2] == 1);
+		CHECK(test(spaces[i]));
+	}
+	rebuilds++;
+}
 
 static void
 walk(void (^visit)(void *))
@@ -43,6 +58,9 @@ main(void)
 	CHECK(mak4_menu_output_count(walk) == 2);
 	memset(spaces, 0, sizeof(spaces));
 	CHECK(mak4_menu_output_count(walk) == 0);
+	mak4_menu_output_rebuild(walk, rebuild);
+	CHECK(rebuilds == 1);
+	CHECK(!mak4_menu_output_count(walk));
 	puts("PASS: menu output census and isolated recreate flags");
 	return 0;
 }
