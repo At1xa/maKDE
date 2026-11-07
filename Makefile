@@ -1523,6 +1523,7 @@ build/menubar-status-test: build/status-pixels.o build/status-view.o build/statu
 
 .PHONY: test-status-drawing
 test-status-drawing: build/menubar-status-test build/menubar-status-test.dylib
+	./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --hidden-item-only
 	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --windowless-tray-only
 
 
@@ -1611,6 +1612,7 @@ test-manuals:
 .PHONY: test-panel-process
 test-panel-process: build/panel-session build/panel-process-fixture
 	luajit tests/panel-process.lua
+	luajit tests/panel-guard.lua
 
 .PHONY: test-status-owners
 test-status-owners: build/top-windows

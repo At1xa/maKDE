@@ -5,7 +5,9 @@
 .Nm mak4-status-lifecycle
 .Nd native status-item registration, windows and wake
 .Sh DESCRIPTION
-While the panel runs, the items the panel draws leave the native registration, placement and cloning.
+Drawn and hidden items leave native registration, placement and
+cloning without changing visibility.
+Discovery rejects stale models.
 An item on the hosted path keeps its original status window, clipped to 0×0.
 The stages of status-item retirement are in
 .Xr mak4-status-items 7 .

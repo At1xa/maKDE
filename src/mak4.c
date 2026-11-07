@@ -1128,6 +1128,9 @@ panel_spawn_start(const char *name, int argc, char **argv, int serving)
 	vpush_owned(&a, panel_pid(name));
 	vpush_owned(&a, pathf("%s/%s.log", panel_state, name));
 	vpush_owned(&a, pathf("%s/build/panel-session", root));
+	/* Only the host's death leaves the desktop without a bar or Dock. */
+	if (!strcmp(name, "host"))
+		vpush(&a, "--guard");
 	for (i = 0; i < argc; i++)
 		vpush(&a, argv[i]);
 	pid = spawn_exec(vargv(&a), -1, -1);

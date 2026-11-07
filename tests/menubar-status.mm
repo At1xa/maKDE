@@ -16,6 +16,25 @@
 #include "../src/menubar/status-view.h"
 #include "../src/menubar/hosted-panel.h"
 using Call=const char *(*)(const char *,const char *);
+static const char *runtimePath;
+static const char *invoke(const char *command,const char *argument){
+    // Restore consumes the injected-load reference, so reacquire every call.
+    void *library=dlopen(runtimePath,RTLD_NOW|RTLD_NOLOAD);
+    if(!library && dlopen(runtimePath,RTLD_NOW|RTLD_LOCAL))
+        library=dlopen(runtimePath,RTLD_NOW|RTLD_NOLOAD);
+    if(!library)return "ERROR: fixture runtime load failed.";
+    Call entry=(Call)dlsym(library,"mak4_menubar_status_call");
+    const char *reply=entry?entry(command,argument):"ERROR: fixture entry missing.";
+    dlclose(library);
+    return reply;
+}
+static NSDictionary *itemState(NSStatusItem *item){
+    void *library=dlopen(runtimePath,RTLD_NOW|RTLD_LOCAL);
+    auto state=(NSDictionary *(*)(NSStatusItem *))dlsym(library,"mak4_status_lifecycle_state");
+    NSDictionary *result=state?state(item):nil;
+    if(library)dlclose(library);
+    return result;
+}
 static unsigned actions;
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
 @interface StatusAction : NSObject
@@ -82,16 +101,59 @@ int main(int argc,char **argv){@autoreleasepool{
     // Unique channel names keep a running panel host from adopting this process's items.
     setenv("MAK4_PANEL_CHANNEL",[NSString stringWithFormat:@"test-%d",getpid()].UTF8String,1);
     if(argc!=3){fputs("usage: menubar-status-test STATUS.dylib MODE\n",stderr);return 2;}
+    runtimePath=argv[1];
     [NSApplication sharedApplication];
+    if(!strcmp(argv[2],"--hidden-item-only")){
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        mach_port_t receiver=MACH_PORT_NULL;
+        require(mak4_status_pixels_listen(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
+        void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
+        Call call=invoke;
+        auto state=itemState;
+        NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+        NSStatusItem *item=[NSStatusBar.systemStatusBar statusItemWithLength:22];
+        item.autosaveName=[NSString stringWithFormat:@"mak4-hidden-test-%d",getpid()];
+        CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(0,0,22,22)];
+        view.ownedTray=YES;view.windowlessTray=YES;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        item.view=view;
+#pragma clang diagnostic pop
+        NSWindow *window=object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_fWindow"));
+        item.visible=NO;settle();[window orderOut:nil];
+        window.contentView=nil;
+        require(window && !window.visible,"hidden fixture still visible");
+        @try{
+            writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
+            require(strncmp(call("set",directory.UTF8String),"ERROR",5),"hidden status set failed");
+            require(state(item) && window.windowNumber==-1,"hidden item kept native backing");
+            require(!item.visible,"retirement changed item visibility");
+            item.visible=YES;settle();
+            require(window.windowNumber==-1 && !object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")),"show recreated native registration");
+            item.visible=NO;
+            require(strncmp(call("restore",""),"ERROR",5),"hidden restoration failed");
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            require(item.view==view && object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_fWindow")) && !item.visible,"hidden restoration changed view or visibility");
+#pragma clang diagnostic pop
+        }@finally{
+            call("restore","");item.visible=YES;[NSStatusBar.systemStatusBar removeStatusItem:item];
+            mak4_status_pixels_close(receiver);
+            [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        }
+        puts("PASS: preexisting hidden item retires backing, rejects recreation and restores view and visibility");return 0;
+    }
     if(argc==3 && !strcmp(argv[2],"--windowless-tray-only")){
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         mach_port_t receiver=MACH_PORT_NULL;
         require(mak4_status_pixels_listen(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
         void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
-        Call call=(Call)dlsym(library,"mak4_menubar_status_call");
+        Call call=invoke;
         NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
         [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
         NSStatusItem *item=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+        item.visible=YES;
         CustomStatusView *view=[[CustomStatusView alloc] initWithFrame:NSMakeRect(0,0,22,22)];view.ownedTray=YES;view.windowlessTray=YES;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -105,7 +167,7 @@ int main(int argc,char **argv){@autoreleasepool{
         @try{
             writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"windowless status set failed");
-            auto ownState=(NSDictionary *(*)(NSStatusItem *))dlsym(library,"mak4_status_lifecycle_state");
+            auto ownState=itemState;
             uint64_t ownedIdentity=[ownState(item)[@"identity"] unsignedLongLongValue];
             require(ownedIdentity>UINT32_MAX,"owned identity depends on a native model window");
             NSString *layout=[NSString stringWithFormat:@"%d 1000 800 48 1",getpid()];
@@ -243,6 +305,7 @@ int main(int argc,char **argv){@autoreleasepool{
             // A plain button is drawn by the panel too: no window, its width from the item's
             // length, centred in the cell, the press judged as its cell would, exact restoration.
             NSStatusItem *plain=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
+            plain.visible=YES;
             plain.button.title=@"Plain";
             StatusAction *target=[StatusAction new];plain.button.target=target;plain.button.action=@selector(invoke:);
             settle();
@@ -252,7 +315,7 @@ int main(int argc,char **argv){@autoreleasepool{
             CGFloat plainWidth=NSWidth(wrapper.frame),scale=plainNative.backingScaleFactor;
             NSSet *plainBefore=[NSSet setWithArray:NSApp.windows];
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"plain button set failed");
-            auto lifecycleState=(NSDictionary *(*)(NSStatusItem *))dlsym(library,"mak4_status_lifecycle_state");
+            auto lifecycleState=itemState;
             require(lifecycleState,"lifecycle state entry unavailable");
             NSDictionary *plainState=lifecycleState(plain);
             uint64_t plainIdentity=[plainState[@"identity"] unsignedLongLongValue];

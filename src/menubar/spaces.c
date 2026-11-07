@@ -18,6 +18,7 @@
 typedef int (*Height)(uint32_t, int32_t *);
 typedef CFArrayRef (*Copy)(uint32_t);
 typedef uint32_t (*Connection)(void);
+typedef void (*Assign)(uint32_t, CFArrayRef, CFArrayRef);
 
 static void *
 skylight(const char *name)
@@ -270,4 +271,109 @@ mak4_space_key(const struct mak4_space_target *target, char *key)
 {
 	snprintf(key, 48, "%" PRIu32 ":%" PRIu64, target->display,
 	    target->space);
+}
+
+static const void *
+binding_key(void)
+{
+	return sel_registerName("mak4OwnedMenuSpace");
+}
+
+static uint64_t
+number(id dictionary, const char *key)
+{
+	return MSG(unsigned long long, get(dictionary, key),
+	    "unsignedLongLongValue");
+}
+
+void
+mak4_space_binding(id window, struct mak4_space_target *target)
+{
+	id value = objc_getAssociatedObject(window, binding_key());
+
+	*target = (struct mak4_space_target){
+	    get(value, "screen"), CGRectZero,
+	    (uint32_t)number(value, "display"),
+	    number(value, "parent"), number(value, "space"),
+	    (int)number(value, "fullscreen")};
+}
+
+static void
+store(id dictionary, const char *key, uint64_t value)
+{
+	id n = MSG1(id, CLS("NSNumber"), "numberWithUnsignedLongLong:",
+	    unsigned long long, value);
+
+	MSG2(void, dictionary, "setObject:forKey:", id, n, id, STR(key));
+}
+
+int
+mak4_space_bind(id window, const struct mak4_space_target *target)
+{
+	static Connection connection;
+	static Assign add, remove;
+	static int looked;
+	struct mak4_space_target previous;
+	CFArrayRef windows, spaces;
+	CFNumberRef wid, sid;
+	int64_t windowid;
+	uint32_t cid;
+	id value;
+
+	if (!looked) {
+		connection = (Connection)skylight("SLSMainConnectionID");
+		add = (Assign)skylight("SLSAddWindowsToSpaces");
+		remove = (Assign)skylight("SLSRemoveWindowsFromSpaces");
+		looked = 1;
+	}
+	if (!window || !target->screen || !target->space ||
+	    !connection || !add || !remove)
+		return 0;
+	mak4_space_binding(window, &previous);
+	if (previous.space != target->space ||
+	    previous.display != target->display) {
+		MSG1(void, window, "orderOut:", id, 0);
+		/* Managed takes precedence over Stationary in AppKit. */
+		MSG1(void, window, "setCollectionBehavior:", unsigned long,
+		    (1UL << 4) | (1UL << 6));
+		windowid = MSG(long, window, "windowNumber");
+		wid = CFNumberCreate(NULL, kCFNumberSInt64Type, &windowid);
+		windows = CFArrayCreate(NULL, (const void **)&wid, 1,
+		    &kCFTypeArrayCallBacks);
+		sid = CFNumberCreate(NULL, kCFNumberSInt64Type,
+		    &target->space);
+		spaces = CFArrayCreate(NULL, (const void **)&sid, 1,
+		    &kCFTypeArrayCallBacks);
+		cid = connection();
+		add(cid, windows, spaces);
+		CFRelease(spaces);
+		CFRelease(sid);
+		if (previous.space && previous.space != target->space) {
+			sid = CFNumberCreate(NULL, kCFNumberSInt64Type,
+			    &previous.space);
+			spaces = CFArrayCreate(NULL, (const void **)&sid, 1,
+			    &kCFTypeArrayCallBacks);
+			remove(cid, windows, spaces);
+			CFRelease(spaces);
+			CFRelease(sid);
+		}
+		CFRelease(windows);
+		CFRelease(wid);
+	}
+	if (previous.space == target->space &&
+	    previous.display == target->display &&
+	    previous.screen == target->screen &&
+	    previous.parent == target->parent &&
+	    previous.fullscreen == target->fullscreen)
+		return 1;
+	value = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+	MSG2(void, value, "setObject:forKey:", id, target->screen,
+	    id, STR("screen"));
+	store(value, "display", target->display);
+	store(value, "parent", target->parent);
+	store(value, "space", target->space);
+	store(value, "fullscreen", target->fullscreen);
+	objc_setAssociatedObject(window, binding_key(), value,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	return 1;
 }

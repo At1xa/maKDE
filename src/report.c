@@ -279,6 +279,21 @@ byexe(const char *exe)
  * mak4 panel_alive: the recorded PID still runs and started at the recorded
  * time (C-locale ps -o lstart, spaces collapsed), whatever LC_TIME says.
  */
+/* The process a panel supervisor (session.c) runs, or pid itself. */
+static pid_t
+supervised(pid_t pid)
+{
+	char name[2 * MAXCOMLEN + 1];
+	pid_t children[4];
+	int n;
+
+	if (proc_name(pid, name, sizeof(name)) <= 0 ||
+	    strcmp(name, "panel-session"))
+		return pid;
+	n = proc_listchildpids(pid, children, sizeof(children));
+	return n > 0 ? children[0] : pid;
+}
+
 static pid_t
 bypidfile(const char *file)
 {
@@ -307,7 +322,7 @@ bypidfile(const char *file)
 		ok = !strcmp(when, start);
 	}
 	free(text);
-	return ok ? pid : 0;
+	return ok ? supervised(pid) : 0;
 }
 
 /*

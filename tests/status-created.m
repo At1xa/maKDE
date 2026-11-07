@@ -175,6 +175,7 @@ main(int argc, char **argv)
 			        @"runtime start failed");
 			windows = [NSSet setWithArray:NSApp.windows];
 			item = createitem(argc == 3);
+			item.visible = YES;
 			button = item.button;
 			button.title = @"Created";
 			button.target = action;

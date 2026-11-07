@@ -35,7 +35,7 @@ The per-bar builder at \f(CR0x184a7c188\fR calls
 ID slots.
 The getter writes only existing replicants.
 While titles are retired,
-.Pa src/menubar/native-titles.m
+.Pa src/menubar/native-titles.c
 initializes all four
 slots to zero before forwarding to the native getter.
 AppKit still generates per-bar metadata and global policy.
@@ -88,13 +88,15 @@ on reveal, clone, display and appearance state.
 This does not establish eager
 cloning of every item on every desktop or a generic transition notification.
 .Ss Replacement windows
-.Pa space-windows.hpp
+.Pa src/menubar/spaces.c
 assigns owned windows through UUID-admitted
 \f(CRSLSAddWindowsToSpaces\fR and \f(CRSLSRemoveWindowsFromSpaces\fR.
 Ordinary panels
 target desktop Spaces; fullscreen panels target WallSpaces.
 The parent managed
 Space, WallSpace and content tile are separate identities.
+Rebinding the same output refreshes its parent and fullscreen metadata.
+A display change with the same Space ID preserves that assignment.
 .Pp
 The integrated host owns one composed panel per target.
 Menu owners publish
@@ -181,8 +183,11 @@ authentication discriminators.
 checks the
 page's protection, neighbouring bytes and restoration in-process.
 .Sh FILES
-.Pa src/menubar/space-windows.hpp
+.Pa src/menubar/spaces.c
 - owned output assignment and target identities.
+.Pp
+.Pa src/menubar/space-windows.hpp
+- C++ caller adapter.
 .Pp
 .Pa src/menubar/native-presentation.hpp
 - native topology and presentation queries.

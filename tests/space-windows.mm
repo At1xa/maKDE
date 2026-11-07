@@ -69,6 +69,31 @@ int main() {
         NSPanel *source = hiddenPanel();
         NSUInteger windows = NSApp.windows.count;
         binding(source, targets);
+        auto updated = targets.front();
+        menuSpaces::bind(source, updated);
+        updated.parent++;
+        updated.fullscreen = !updated.fullscreen;
+        menuSpaces::bind(source, updated);
+        auto stored = menuSpaces::target(source);
+        check::equal(stored.parent, updated.parent,
+            "unchanged output refreshes its managed parent");
+        check::that(stored.fullscreen == updated.fullscreen,
+            "unchanged output refreshes fullscreen metadata");
+        updated.display ^= 1;
+        menuSpaces::bind(source, updated);
+        NSArray *assigned = spacesOf(source);
+        check::that(assigned.count == 1 &&
+            [assigned.firstObject unsignedLongLongValue] == targets.front().parent,
+            "display identity change preserves the same Space assignment");
+        menuSpaces::bind(source, targets.front());
+        stored = menuSpaces::target(source);
+        check::equal(stored.parent, targets.front().parent,
+            "restoring the binding restores its managed parent");
+        mak4_space_target invalid{};
+        check::that(!mak4_space_bind(source, &invalid),
+            "missing target is rejected without rebinding");
+        check::equal(menuSpaces::target(source).space, stored.space,
+            "invalid target preserves the binding");
         check::equal(NSApp.windows.count, windows, "Space rebinding creates no capture windows");
         [source close];
         return check::finish("Per-desktop windows");

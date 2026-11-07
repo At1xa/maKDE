@@ -126,7 +126,7 @@ function M.spawn(path, log, argv, timeout, serving)
 			local status, reaped = ffi.new('int[1]')
 			repeat reaped = ffi.C.waitpid(pid[0], status, 1) until reaped >= 0 or ffi.errno() ~= 4
 			if reaped == 0 then
-				assert(ffi.C.kill(pid[0], 9) == 0 or ffi.errno() == 3,
+				assert(ffi.C.kill(-pid[0], 9) == 0 or ffi.C.kill(pid[0], 9) == 0 or ffi.errno() == 3,
 					result .. '; cannot terminate failed panel child ' .. pid[0])
 				repeat reaped = ffi.C.waitpid(pid[0], status, 0) until reaped >= 0 or ffi.errno() ~= 4
 			end
@@ -135,13 +135,19 @@ function M.spawn(path, log, argv, timeout, serving)
 	end
 	return result
 end
+-- A supervised child leads its own process group (session.c): signalling
+-- the group reaches the host it forked too.
+local function signal(pid, number)
+	return ffi.C.kill(-pid, number) == 0 or ffi.C.kill(pid, number) == 0 or
+	    ffi.errno() == 3
+end
 function M.stop(path, drain)
 	local pid, start = record(path)
 	local function alive() return pid ~= nil and identity(pid) == start end
 	assert(not drain or (drain > 0 and drain < math.huge), 'Invalid drain timeout')
-	for _, signal in ipairs(drain and {15} or {15, 9}) do
+	for _, number in ipairs(drain and {15} or {15, 9}) do
 		if not alive() then break end
-		assert(ffi.C.kill(pid, signal) == 0 or ffi.errno() == 3,
+		assert(signal(pid, number),
 			'Cannot signal panel process ' .. pid)
 		for _ = 1, math.ceil((drain or 1) * 100) do
 			if not alive() then break end

@@ -31,6 +31,13 @@ number(id value, const char *name)
 	    sel_registerName(name));
 }
 
+static int
+visible(id value)
+{
+	return ((BOOL (*)(id, SEL))objc_msgSend)(value,
+	    sel_registerName("isVisible"));
+}
+
 static void
 views(FILE *file, id view, unsigned depth)
 {
@@ -111,6 +118,10 @@ census(void)
 		    item ? object_getClassName(item) : "none", (void *)item,
 		    autosave);
 		itemfields(file, item);
+		view = object(item, "view");
+		fprintf(file, "  visible=%d itemVisible=%d viewWindow=%ld\n",
+		    visible(window), visible(item),
+		    number(object(view, "window"), "windowNumber"));
 		view = object(window, "contentView");
 		views(file, view, 1);
 	}

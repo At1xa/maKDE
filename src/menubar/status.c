@@ -1294,14 +1294,18 @@ customitem(id window)
 	Class rootclass = objc_getClass("NSStatusBarContentView");
 	id root = MSG(id, window, "contentView"), item, candidate;
 
-	if (!rootclass || !root || object_getClass(root) != rootclass)
-		return 0;
 	item = getter(window, "statusItem");
 	if (!kind(item, "NSStatusItem"))
 		return 0;
+	if (!rootclass || (MSG(BOOL, item, "isVisible") &&
+	    (!root || object_getClass(root) != rootclass)))
+		return 0;
 	candidate = MSG(id, item, "view");
-	return candidate && candidate != root && MSG1(BOOL, candidate,
-	    "isDescendantOf:", id, root) ? item : 0;
+	return candidate && candidate != root &&
+	    ((root && MSG1(BOOL, candidate, "isDescendantOf:", id, root)) ||
+	    (!MSG(BOOL, item, "isVisible") &&
+	    (!MSG(id, candidate, "window") ||
+	    MSG(id, candidate, "window") == window))) ? item : 0;
 }
 
 /* Cmd-drag of a custom view goes to its native window like a button's.
@@ -2325,9 +2329,20 @@ host(id window)
 {
 	id button = 0, item, logical, closed, entry, owned, wrapper, root;
 	Class proxy;
+	Ivar registration;
 	int own, windowed, candidate, rasterize;
 
-	if (mak4_status_model_context(window))
+	if (MSG(long, window, "windowNumber") <= 0 ||
+	    mak4_status_model_context(window))
+		return;
+	item = getter(window, "statusItem");
+	if (!kind(item, "NSStatusItem") ||
+	    getter(item, "_window") != window)
+		return;
+	registration = class_getInstanceVariable(objc_getClass("NSStatusItem"),
+	    "_cgsItem");
+	if (!mak4_status_contract() || !registration ||
+	    !object_getIvar(item, registration))
 		return;
 	item = nativeitem(window, &button, 1);
 	proxy = item ? proxyfor(object_getClass(button)) : Nil;
@@ -2368,6 +2383,8 @@ host(id window)
 	    MSG(id, MSG(id, wrapper, "subviews"), "firstObject") == button) {
 		if (mak4_status_lifecycle_retire(item))
 			return;
+		if (!MSG(BOOL, window, "isVisible"))
+			return;
 		hostbutton(entry, window, item, button, proxy);
 		return;
 	}
@@ -2379,6 +2396,8 @@ host(id window)
 	    hostcustom && !button && owned;
 	rasterize = candidate && mak4_status_views_hooked() && !restrictedowner();
 	if (rasterize && mak4_status_lifecycle_retire(item))
+		return;
+	if (!MSG(BOOL, window, "isVisible"))
 		return;
 	rasterize = rasterize && !windowed;
 	root = own || rasterize || windowed ? owned :
@@ -2405,8 +2424,7 @@ known(id window)
 	return 0;
 }
 
-/* One window, from an event: hosts it if it is an unknown, visible,
- * supported status window. */
+/* Hidden items also need their native backing retired. */
 static void
 adoptwindow(id window)
 {
@@ -2414,15 +2432,16 @@ adoptwindow(id window)
 	unsigned long before;
 
 	if (!windowclass || !MSG1(BOOL, window, "isKindOfClass:", Class,
-	    windowclass) || !MSG(BOOL, window, "isVisible") ||
+	    windowclass) ||
 	    (rejected && MSG1(BOOL, rejected, "containsObject:", id, window)) ||
 	    known(window))
 		return;
 	before = count(entries);
 	host(window);
-	if (count(entries) == before)
-		MSG1(void, rejected, "addObject:", id, window);
-	else {
+	if (count(entries) == before) {
+		if (MSG(BOOL, window, "isVisible"))
+			MSG1(void, rejected, "addObject:", id, window);
+	} else {
 		++autoadopted;
 		schedulelayout();
 	}
@@ -2444,7 +2463,7 @@ adopt(void)
 	for (i = 0; i < count(windows); i++) {
 		window = at(windows, i);
 		if (MSG1(BOOL, window, "isKindOfClass:", Class, windowclass) &&
-		    MSG(BOOL, window, "isVisible") && !known(window))
+		    !known(window))
 			host(window);
 	}
 	CFRelease(windows);
