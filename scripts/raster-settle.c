@@ -78,6 +78,7 @@ main(int argc, char **argv)
 {
 	double width, scale, start, before, elapsed, maximum;
 	size_t usage[5];
+	size_t peak = 0;
 	int trim, pass, step;
 	char *end;
 
@@ -107,10 +108,14 @@ main(int argc, char **argv)
 			pose(argv[1], width, scale,
 			    step <= 8 ? step : 16 - step, trim);
 			elapsed = now() - before;
+			panel_raster_usage(usage);
+			if (usage[0] > peak)
+				peak = usage[0];
 			if (elapsed > maximum)
 				maximum = elapsed;
 		}
 		panel_raster_usage(usage);
+		printf("peak=%zu ", peak);
 		printf("pass=%d ms=%.3f maxPoseMs=%.3f bytes=%zu entries=%zu "
 		    "hits=%zu misses=%zu evictions=%zu\n", pass,
 		    (now() - start) * 1000, maximum * 1000, usage[0],

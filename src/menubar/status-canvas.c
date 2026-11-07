@@ -7,7 +7,20 @@ mak4_status_canvas_clear(struct Mak4StatusCanvas *canvas)
 {
 	if (canvas->context)
 		CGContextRelease(canvas->context);
+	if (canvas->spare)
+		CFRelease(canvas->spare);
 	memset(canvas, 0, sizeof(*canvas));
+}
+
+void
+mak4_status_canvas_recycle(struct Mak4StatusCanvas *canvas,
+    IOSurfaceRef surface)
+{
+	if (surface)
+		CFRetain(surface);
+	if (canvas->spare)
+		CFRelease(canvas->spare);
+	canvas->spare = surface;
 }
 
 CGContextRef
@@ -35,7 +48,8 @@ mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
 		CGColorSpaceRelease(space);
 		if (!context)
 			return NULL;
-		mak4_status_canvas_clear(canvas);
+		if (canvas->context)
+			CGContextRelease(canvas->context);
 		canvas->context = context;
 		/* Drawing never writes the row padding, so clear it once. */
 		used = width * 4;
@@ -92,8 +106,17 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *canvas,
 		if (equal)
 			return (IOSurfaceRef)CFRetain(current);
 	}
-	surface = mak4_status_pixels_create(width, height);
-	if (!surface)
+	/* A frame the receiver released is written again; otherwise a new
+	 * one, so a published frame never changes while it is held. */
+	surface = canvas->spare;
+	canvas->spare = NULL;
+	if (surface && (IOSurfaceGetWidth(surface) != width ||
+	    IOSurfaceGetHeight(surface) != height ||
+	    IOSurfaceGetBytesPerRow(surface) != row)) {
+		CFRelease(surface);
+		surface = NULL;
+	}
+	if (!surface && !(surface = mak4_status_pixels_create(width, height)))
 		return NULL;
 	if (IOSurfaceGetWidth(surface) != width ||
 	    IOSurfaceGetHeight(surface) != height ||

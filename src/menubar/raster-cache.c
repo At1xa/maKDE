@@ -115,10 +115,14 @@ mak4_raster_transition_use(struct mak4_raster_cache *cache,
 
 	if (transition && retention == RasterTransient)
 		transition->active = 1;
-	for (i = 0; image && i < cache->count; i++)
-		if (cache->entries[i].image == image &&
-		    cache->entries[i].retention != RasterEndpoint)
+	for (i = 0; image && i < cache->count; i++) {
+		if (cache->entries[i].image != image)
+			continue;
+		if (transition)
+			cache->entries[i].used = cache->update;
+		if (cache->entries[i].retention != RasterEndpoint)
 			cache->entries[i].retention = retention;
+	}
 }
 
 void
@@ -126,13 +130,17 @@ mak4_raster_transition_settle(struct mak4_raster_cache *cache,
     const struct mak4_raster_transition *transition)
 {
 	size_t i = 0;
+	int active = transition->active;
 
-	if (transition->active)
-		return;
+	/* Mid-transition the layers hold the poses they show: an intermediate
+	 * no output used in this update is not shown again unless the
+	 * transition reverses, which renders it again. Settled, none stays. */
 	while (i < cache->count)
-		if (cache->entries[i].retention == RasterTransient) {
+		if (cache->entries[i].retention == RasterTransient &&
+		    (!active || cache->entries[i].used != cache->update)) {
 			remove_entry(cache, i);
 		} else {
 			i++;
 		}
+	cache->update++;
 }

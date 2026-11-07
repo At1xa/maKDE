@@ -215,10 +215,10 @@ build/runtime-unload-test: tests/runtime-unload.m
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
 .PHONY: test-runtime-unload
-UNLOAD_TESTS := test-unload-bar test-unload-status test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
+UNLOAD_TESTS := test-unload-bar test-unload-status test-unload-icons test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
 LIFETIME_TESTS := test-runtime-unload test-server-unload test-folder-watch test-preview test-status-launch test-panel-process
 test-lifetimes-run: $(LIFETIME_TESTS)
-test-runtime-unload: build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
+test-runtime-unload: build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib build/menubar-icons.dylib build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
 	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) -j5 $(UNLOAD_TESTS) AUTO_INSTALL=0
 
 .PHONY: $(UNLOAD_TESTS)
@@ -226,6 +226,8 @@ test-unload-bar: build/runtime-unload-test build/menubar-bar.dylib
 	MAK4_PANEL_CHANNEL=unload-bar ./build/runtime-unload-test build/menubar-bar.dylib mak4_menubar_bar_call restore tests/bar-unload
 test-unload-status: build/runtime-unload-test build/menubar-status.dylib
 	MAK4_PANEL_CHANNEL=unload-status ./build/runtime-unload-test build/menubar-status.dylib mak4_menubar_status_call restore tests/status-unload
+test-unload-icons: build/runtime-unload-test build/menubar-icons.dylib
+	./build/runtime-unload-test build/menubar-icons.dylib idle release
 test-unload-buttons: build/runtime-unload-test build/window-buttons.dylib
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore assets/buttons
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call release assets/buttons
@@ -310,7 +312,7 @@ test-suite: test-status-order
 
 build/status-contract.o: src/menubar/status-contract.c src/menubar/status-contract.h
 
-build/icon-owner.o: src/menubar/icon-owner.m src/menubar/icon-owner.h src/menubar/status-contract.h
+build/icon-owner.o: src/menubar/icon-owner.c src/objc.h src/menubar/icon-owner.h src/menubar/status-contract.h
 
 build/icon-owner-test: tests/icon-owner.m build/icon-owner.o $(STATUS_MODELS)
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/icon-owner.o $(STATUS_MODELS) -framework AppKit -o $@
@@ -331,9 +333,9 @@ test-module-icons: build/module-icons-test assets/tray/colors
 test-suite: test-module-icons
 
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
-build/menubar-icons.dylib: src/menubar/icons.cpp src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
+build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.h src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) $(DYLIB) $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
@@ -1532,14 +1534,14 @@ build/menubar-control-port-test: tests/menubar-control-port.mm src/menubar/contr
 
 build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp
 
 
 build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 
 
@@ -1935,7 +1937,7 @@ test-popup-material: build/popup-material-test
 	./build/popup-material-test
 test-suite: test-popup-material
 
-build/icon-owner.o build/source-layout-bridge.o build/composition-cache.o \
+build/source-layout-bridge.o build/composition-cache.o \
     build/fade-sources.o \
     build/tray-accessibility.o build/tray-layout.o build/status-launch.o \
     build/tray-expander.o:
@@ -1943,7 +1945,7 @@ build/icon-owner.o build/source-layout-bridge.o build/composition-cache.o \
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
 # Runtime modules moved from Objective-C to C: Cocoa may throw through them.
-OBJC_C := build/status-view.o build/status-slot.o build/status-registration.o build/popup-hold.o build/menu-model.o build/native-titles.o build/native-events.o build/menu-accessibility.o build/menu-view.o build/menu-session.o build/menu-input.o build/popup-menu.o build/hosted-panel.o build/status-views.o build/status-accessibility.o build/surface.o build/spaces.o build/remote.o build/bar.o build/popup-anchor.o build/work-area.o build/applet-hover.o build/menu-control.o build/status-lifecycle.o build/status-entry.o
+OBJC_C := build/status-view.o build/status-slot.o build/status-registration.o build/popup-hold.o build/menu-model.o build/native-titles.o build/native-events.o build/menu-accessibility.o build/menu-view.o build/menu-session.o build/menu-input.o build/popup-menu.o build/hosted-panel.o build/status-views.o build/status-accessibility.o build/surface.o build/spaces.o build/remote.o build/bar.o build/popup-anchor.o build/work-area.o build/applet-hover.o build/menu-control.o build/status-lifecycle.o build/status-entry.o build/icon-owner.o
 $(OBJC_C): build/objc-try.o
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fexceptions -fblocks -c $(filter %.c,$^) -o $@.c.o
@@ -2077,6 +2079,13 @@ test-suite: test-popup-menu
 build/status-entry.o: src/menubar/status-entry.c src/objc.h src/menubar/status-entry.h src/menubar/status-canvas.h
 
 build/status-lifecycle.o: src/menubar/status-entry.h src/menubar/status-canvas.h
+
+build/status-canvas-test: tests/status-canvas.c build/status-canvas.o build/status-pixels.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-canvas.o build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
+.PHONY: test-status-canvas
+test-status-canvas: build/status-canvas-test
+	./build/status-canvas-test
+test-suite: test-status-canvas
 
 build/status-entry-test: tests/status-entry.m build/status-order-key.o build/status-entry.o build/status-canvas.o build/status-pixels.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -fobjc-arc-exceptions $< build/status-order-key.o build/status-entry.o build/status-canvas.o build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@

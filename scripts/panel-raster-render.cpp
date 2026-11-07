@@ -1,4 +1,5 @@
 #include "../src/menubar/panel-image.hpp"
+#include "../src/menubar/panel-image.h"
 
 extern "C" CGImageRef
 panel_raster_mask_side(const char *directory, unsigned south, double width,
@@ -33,11 +34,8 @@ panel_raster_render(const char *directory, unsigned mask, double width,
 extern "C" void
 panel_raster_usage(size_t out[5])
 {
-#ifdef MAK4_RASTER_STATS
-    menuPanel::cacheUsage(out);
-#else
     for (unsigned i = 0; i < 5; ++i) out[i] = 0;
-#endif
+    mak4_panel_cache_usage(&out[0], &out[1]);
 }
 
 extern "C" void panel_raster_clear(void) { menuPanel::clear(); }

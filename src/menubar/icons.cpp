@@ -26,6 +26,7 @@
 #include <unordered_set>
 #include "status-activation.hpp"
 #include "icon-owner.h"
+#include "../inject/calls.h"
 #include "module-icons.h"
 #include "../panel/tray-battery.h"
 #include "../panel/tray-playing.h"
@@ -161,6 +162,14 @@ void drawClock(CGContextRef ctx, double w, double h) {
 // contents (updateLayer), and through drawRect: when AppKit snapshots the item for
 // the menu bars of other displays.
 Class overlayClass = nil;
+// Live objects of the classes below, whose methods live in this image.
+unsigned long liveObjects = 0;
+// Shared dealloc for those classes: counts the object out after its teardown.
+void countedDealloc(id self, SEL selector) {
+  objc_super parent{self, class_getSuperclass(object_getClass(self))};
+  ((void(*)(objc_super *,SEL))objc_msgSendSuper)(&parent, selector);
+  --liveObjects;
+}
 Item *itemOf(id overlay) {
   for (auto &item : items) if (item.overlay == overlay) return &item;
   return nullptr;
@@ -392,6 +401,7 @@ void makeClasses() {
   class_addMethod(overlayClass,sel_registerName("accessibilityRole"),(IMP)accessibilityRole,"@@:");
   class_addMethod(overlayClass,sel_registerName("isAccessibilityElement"),(IMP)ownTrayView,"B16@0:8");
   class_addMethod(overlayClass,sel_registerName("accessibilityLabel"),(IMP)accessibilityLabel,"@@:");
+  class_addMethod(overlayClass, sel_registerName("dealloc"), (IMP)countedDealloc, "v");
   objc_registerClassPair(overlayClass);
 }
 
@@ -447,10 +457,13 @@ void wifiQuality(id self, SEL, id name, long rssi, double) {
     wifiLastQualityRSSI=rssi;
     ++wifiQualityReports;
   }
-  if (wifiChannel.post(sessionOf(self), name ? msg<const char *>(name, "UTF8String") : nullptr, wifi::level(rssi)))
+  if (wifiChannel.post(sessionOf(self), name ? msg<const char *>(name, "UTF8String") : nullptr, wifi::level(rssi))) {
+    dispatch_group_enter(mak4_calls());
     dispatch_async(dispatch_get_main_queue(), ^{
       if (auto level = wifiChannel.take(); level && wifiClient && items[Wifi].on) showWifi(*level);
+      dispatch_group_leave(mak4_calls());
     });
+  }
 }
 // Power, link, SSID and mode events, and ControlCenter's own (below), all ask for the same
 // fresh read: a burst from any mix of them is one updateWifi() on the main thread.
@@ -461,17 +474,21 @@ void queueWifiRead(uint32_t session) {
   uint32_t queued=wifiReadQueued;
   do { if(queued==session || queued>session)return; }
   while(!wifiReadQueued.compare_exchange_weak(queued,session));
+  dispatch_group_enter(mak4_calls());
   dispatch_async(dispatch_get_main_queue(), ^{
     uint32_t queued = session;
     wifiReadQueued.compare_exchange_strong(queued, 0); // before reading: a later event queues its own
     if (currentSession(session)) updateWifi();
+    dispatch_group_leave(mak4_calls());
   });
 }
 void wifiChanged(id self, SEL, id) { queueWifiRead(sessionOf(self)); }
 void wifiInterrupted(id self, SEL) {
   uint32_t session = sessionOf(self);
+  dispatch_group_enter(mak4_calls());
   dispatch_async(dispatch_get_main_queue(), ^{
     if (currentSession(session) && items[Wifi].on) { track(Wifi, false); track(Wifi, true); }
+    dispatch_group_leave(mak4_calls());
   });
 }
 // ControlCenter's own Wi-Fi client delegate also hears the system's Wi-Fi changes:
@@ -588,10 +605,12 @@ void trackWifi(bool start) {
       class_addMethod(wifiDelegate, sel_registerName(s), (IMP)wifiChanged, "v@:@");
     class_addMethod(wifiDelegate, sel_registerName("clientConnectionInterrupted"), (IMP)wifiInterrupted, "v@:");
     if (auto protocol = objc_getProtocol("CWEventDelegate")) class_addProtocol(wifiDelegate, protocol);
+    class_addMethod(wifiDelegate, sel_registerName("dealloc"), (IMP)countedDealloc, "v");
     objc_registerClassPair(wifiDelegate);
     wifiSessionIvar = class_getInstanceVariable(wifiDelegate, "session");
   }
   wifiDelegateObject = msg(msg((id)wifiDelegate, "alloc"), "init");
+  if (wifiDelegateObject) ++liveObjects;
   *(uint32_t *)((char *)wifiDelegateObject + ivar_getOffset(wifiSessionIvar)) = wifiChannel.start();
   wifiClient = msg(msg(cls("CWWiFiClient"), "alloc"), "init");
   msg<void>(wifiClient, "setDelegate:", wifiDelegateObject);
@@ -649,8 +668,10 @@ void trackBluetooth(bool start) {
     bluetoothClass = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
     class_addMethod(bluetoothClass, sel_registerName("connected:device:"), (IMP)bluetoothConnected, "v@:@@");
     class_addMethod(bluetoothClass, sel_registerName("disconnected:device:"), (IMP)bluetoothDisconnected, "v@:@@");
+    class_addMethod(bluetoothClass, sel_registerName("dealloc"), (IMP)countedDealloc, "v");
     objc_registerClassPair(bluetoothClass);
     bluetoothTarget = msg(msg((id)bluetoothClass, "alloc"), "init");
+    if (bluetoothTarget) ++liveObjects;
   }
   // Called at once for devices already connected, then for each new connection.
   if (id note = msg(cls("IOBluetoothDevice"), "registerForConnectNotifications:selector:", bluetoothTarget, sel_registerName("connected:device:")))
@@ -721,6 +742,7 @@ bool attach(Kind k) {
   mak4_icon_owner_set(k,nativeItem);item.nativeView=msg(msg(nativeItem,"view"),"retain");
   item.nativePadding=msg<double>(nativeItem,"_internalItemPadding");
   item.overlay = msg(msg((id)overlayClass, "alloc"), "initWithFrame:", CGRectMake(0,0,k==Clock?msg<CGRect>(host,"frame").size.width:22,22));
+  if (item.overlay) ++liveObjects;
   msg<void>(item.overlay, "setWantsLayer:", true);
   msg<void>(item.overlay, "setLayerContentsRedrawPolicy:", 2L); // NSViewLayerContentsRedrawDuringViewResize
   msg<void>(item.overlay, "setAutoresizingMask:", 18UL);        // width and height follow Apple's view
@@ -987,4 +1009,16 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   } else
     throw std::runtime_error("Unknown command: " + cmd);
 }
-void runtime::release() { releaseAll(); }
+// Released for good, the image unloads once queued Wi-Fi reads drain. It
+// stays while an icon is on again or an object of its classes lives on
+// (overlays can outlive the release in the owner's views and pools).
+static int unloadReady() {
+  for (int k = 0; k < KindCount; k++) if (items[k].on) return 0;
+  if (bluetoothTarget && bluetoothNotes.empty()) { msg<void>(bluetoothTarget, "release"); bluetoothTarget = nil; }
+  if (liveObjects) return 0;
+  for (Class *type : {&overlayClass, &wifiDelegate, &bluetoothClass})
+    if (*type) { objc_disposeClassPair(*type); *type = nil; }
+  mak4_icon_owner_clear();
+  return 1;
+}
+void runtime::release() { releaseAll(); unload(mak4_calls(), unloadReady); }

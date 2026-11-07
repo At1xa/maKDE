@@ -73,6 +73,8 @@ destroy(id entry, SEL selector)
 	mak4_status_canvas_clear(&s->canvas);
 	if (s->pixels)
 		CFRelease(s->pixels);
+	if (s->released)
+		CFRelease(s->released);
 	objc_storeWeak((id *)&s->item, 0);
 	for (i = 0; i < sizeof(fields) / sizeof(*fields); i++)
 		mak4_status_entry_assign(fields[i], 0);

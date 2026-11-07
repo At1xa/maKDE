@@ -1101,6 +1101,11 @@ static bool disposableOwner(pid_t pid){
  }
 }
 - (void)readTrayPixels {
+ // Replaced frames, acknowledged to their owners once the layers showing
+ // them have committed their successors (status-canvas.c reuses them).
+ struct Released {pid_t owner;uint64_t identity;uint32_t surface;};
+ std::vector<Released> released;
+ [CATransaction begin];
  for(unsigned i=0;i<32 && MACH_PORT_VALID(_trayPixelPort);++i){
   pid_t pid=0;uint64_t identity=0;IOSurfaceRef surface=nullptr;
   mach_port_t control=MACH_PORT_NULL;
@@ -1121,6 +1126,8 @@ static bool disposableOwner(pid_t pid){
   // A frame sent before the owner heard that the panel draws the item is neither kept nor shown.
   if(drawn){CFRelease(surface);continue;}
   if(!_trayPixels[@(pid)])_trayPixels[@(pid)]=[NSMutableDictionary new];
+  IOSurfaceRef old=(__bridge IOSurfaceRef)_trayPixels[@(pid)][@(identity)];
+  if(old && old!=surface)released.push_back({pid,identity,IOSurfaceGetID(old)});
   _trayPixels[@(pid)][@(identity)]=(__bridge id)surface;
   for(NSPanel *window in _windows)for(NSView *view in [self compositionIn:window].subviews)
    if([view isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -1129,6 +1136,22 @@ static bool disposableOwner(pid_t pid){
    }
   CFRelease(surface);
  }
+ if(!released.empty()){
+  __weak MAK4PanelHost *weak=self;
+  // The render server may show the old frame until the next refresh.
+  [CATransaction setCompletionBlock:^{
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,34*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
+    MAK4PanelHost *host=weak;
+    if(!host || !host->_trayTransport)return;
+    for(const auto &frame:released){
+     char argument[64];
+     snprintf(argument,sizeof(argument),"%llu %u",(unsigned long long)frame.identity,frame.surface);
+     mak4_status_host_command_pid(host->_trayTransport,frame.owner,"remote-pixels-released",argument);
+    }
+   });
+  }];
+ }
+ [CATransaction commit];
 }
 - (void)startTrayPixels {
  NSString *name=remoteSurface::channel(@"org.mak4.panel.status-pixels");

@@ -40,6 +40,9 @@ struct Mak4StatusEntry {
 	CGSize rendered, cell;
 	CGPoint drawnOrigin;
 	IOSurfaceRef pixels;
+	/* The frame pixels replaced, until the receiver acknowledges it let go
+	 * (remote-pixels-released); then the canvas writes it again. */
+	IOSurfaceRef released;
 	struct Mak4StatusCanvas canvas;
 	CGFloat pixelScale, slotScale;
 	unsigned long renders, publishes;

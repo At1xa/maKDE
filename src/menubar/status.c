@@ -210,6 +210,8 @@ static struct mak4_status_owner *pixeltransport;
 static struct mak4_status_retry pixelretry;
 static unsigned long pixelrenders, pixelpublishes, pixelunchanged;
 static unsigned long pixelfailures;
+/* Frames the receiver released and the canvas wrote again. */
+static unsigned long pixelrecycled;
 static kern_return_t pixellastresult = KERN_SUCCESS;
 static CGFloat panelright = -1, panely, panelheight, announcedwidth = -1;
 static int panelvisible, paneloverview;
@@ -2811,6 +2813,7 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 {
 	Entry *d = data(entry);
 	IOSurfaceRef surface;
+	IOSurfaceRef previous;
 	int published = 0;
 
 	mak4_status_views_rendering(1);
@@ -2824,6 +2827,7 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 		++pixelfailures;
 		return;
 	}
+	previous = d->pixels ? (IOSurfaceRef)CFRetain(d->pixels) : NULL;
 	pixellastresult = pixeltransport ?
 	    mak4_status_owner_publish(pixeltransport, itemidentity(entry), surface,
 	    &d->pixels, &published) :
@@ -2835,6 +2839,13 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 		if (published) {
 			++pixelpublishes;
 			++d->publishes;
+			/* The receiver holds the replaced frame until it acks. */
+			if (previous && previous != d->pixels) {
+				if (d->released)
+					CFRelease(d->released);
+				d->released = previous;
+				previous = NULL;
+			}
 		} else
 			++pixelunchanged;
 	} else {
@@ -2843,6 +2854,8 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 			mak4_status_retry_schedule(&pixelretry, schedulelayout);
 	}
 	CFRelease(surface);
+	if (previous)
+		CFRelease(previous);
 }
 
 static id
@@ -3420,7 +3433,8 @@ statusline(void)
 	if (asprintf(&result, "%s status preview %s, hosted=%lu, custom=%lu, "
 	    "raster=%lu, rasterItems=%s, retired=%lu, displayRequests=%lu, "
 	    "rasterMarks=%lu, pixelRenders=%lu, pixelPublishes=%lu, "
-	    "pixelUnchanged=%lu, pixelFailures=%lu, integrated=%d, "
+	    "pixelUnchanged=%lu, pixelFailures=%lu, pixelRecycled=%lu, "
+	    "integrated=%d, "
 	    "pixelBound=%lu, pixelCapable=%lu, restricted=%d, "
 	    "announcedWidth=%f, directTransport=%d, pixelLastResult=%d, "
 	    "nativeInputs=%lu, visibleInputs=%lu, inputFrames=%s, "
@@ -3433,7 +3447,7 @@ statusline(void)
 	    installed ? "on" : "off", count(entries), customs, rasters,
 	    text(raster), retireditems, displayrequests, rastermarks,
 	    pixelrenders, pixelpublishes, pixelunchanged, pixelfailures,
-	    installed, bound, capable, installed ? restrictedowner() : 0,
+	    pixelrecycled, installed, bound, capable, installed ? restrictedowner() : 0,
 	    (double)announcedwidth, pixeltransport != NULL, (int)pixellastresult,
 	    inputs, visible, text(frames), inert, retiredclocks,
 	    llround(panelright), (unsigned long long)panelspace, skipped,
@@ -3752,6 +3766,11 @@ resetpixels(int unbind)
 			CFRelease(d->pixels);
 			d->pixels = NULL;
 		}
+		/* A restarted receiver acknowledges nothing it held before. */
+		if (d->released) {
+			CFRelease(d->released);
+			d->released = NULL;
+		}
 		d->dirty = YES;
 		if (unbind)
 			d->pixelBound = NO;
@@ -3812,6 +3831,33 @@ remoteax(const char *argument)
 	}
 	CFRelease(copy);
 	return reply;
+}
+
+/* "IDENTITY SURFACE": the host no longer holds that published frame, the
+ * IOSurface ID of a frame since replaced, so it can be written again. */
+static const char *
+releasedpixels(const char *argument)
+{
+	unsigned long long identity, surface;
+	unsigned long i;
+	id entry;
+	Entry *d;
+
+	if (sscanf(argument, "%llu %llu", &identity, &surface) != 2)
+		return "ERROR: malformed remote-pixels-released.\n";
+	for (i = 0; installed && i < count(entries); i++) {
+		entry = at(entries, i);
+		d = data(entry);
+		if (!d->raster || itemidentity(entry) != identity || !d->released ||
+		    IOSurfaceGetID(d->released) != surface)
+			continue;
+		mak4_status_canvas_recycle(&d->canvas, d->released);
+		CFRelease(d->released);
+		d->released = NULL;
+		++pixelrecycled;
+		return "PASS: released frame recycled.\n";
+	}
+	return "PASS: released frame not held.\n";
 }
 
 /* "WINDOW TYPE X Y TIMESTAMP DELTA" from the host's raster slot. */
@@ -4080,6 +4126,8 @@ answer(void *context)
 		c->reply = remoteax(argument);
 	else if (!strcmp(command, "remote-input"))
 		c->reply = remoteinput(argument);
+	else if (!strcmp(command, "remote-pixels-released"))
+		c->reply = releasedpixels(argument);
 	else if (!strcmp(command, "remote-layout")) {
 		frames = mak4_remote_decode(STR(argument));
 		if (!kind(frames, "NSArray"))

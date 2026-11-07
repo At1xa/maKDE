@@ -16,6 +16,7 @@ struct mak4_raster_entry {
 	CGImageRef image;
 	size_t bytes;
 	unsigned retention;
+	unsigned long used;	/* the update that last showed it */
 };
 
 struct mak4_raster_transition { int active; };
@@ -23,6 +24,7 @@ struct mak4_raster_transition { int active; };
 struct mak4_raster_cache {
 	struct mak4_raster_entry entries[MAK4_RASTER_ENTRIES];
 	size_t count, bytes;
+	unsigned long update;	/* settled updates so far */
 };
 
 #ifdef __cplusplus

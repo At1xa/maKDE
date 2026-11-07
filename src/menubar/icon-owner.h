@@ -13,6 +13,8 @@ id mak4_icon_owner_host(id item);
 int mak4_icon_owner_attached(unsigned kind, id overlay);
 double mak4_icon_owner_scale(unsigned kind);
 void mak4_icon_owner_watch(void (*changed)(void));
+/* Stops watching and releases what this module owns. */
+void mak4_icon_owner_clear(void);
 #ifdef __cplusplus
 }
 #endif

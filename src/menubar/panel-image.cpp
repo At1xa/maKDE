@@ -139,3 +139,9 @@ extern "C" __attribute__((visibility("hidden"))) int mak4_panel_margins(const ch
     return menuPanel::margins(directory, location, out, error);
 }
 extern "C" __attribute__((visibility("hidden"))) void mak4_panel_cache_clear(void) { menuPanel::clear(); }
+// Cache-owned raster bytes and entries, for measurement probes.
+extern "C" __attribute__((visibility("hidden"))) void mak4_panel_cache_usage(size_t *bytes, size_t *entries) {
+    std::lock_guard<std::mutex> guard(menuPanel::lock);
+    *bytes = menuPanel::images.bytes;
+    *entries = menuPanel::images.count;
+}
