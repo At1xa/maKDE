@@ -180,6 +180,7 @@ static CFDictionaryRef (*runtimeaccessibility)(void *, int);
 static mach_port_t runtimepixels;
 static uint64_t runtimeidentity, runtimehash;
 static unsigned runtimeframes;
+static size_t runtimewidth, runtimeheight;
 static int runtimechanged;
 static const char *runtimepath;
 
@@ -232,6 +233,8 @@ drainpixels(void)
 		stride = IOSurfaceGetBytesPerRow(surface);
 		width = IOSurfaceGetWidth(surface) * 4;
 		height = IOSurfaceGetHeight(surface);
+		runtimewidth = width / 4;
+		runtimeheight = height;
 		hash = UINT64_C(14695981039346656037);
 		for (y = 0; y < height; y++)
 			for (x = 0; x < width; x++) {
@@ -793,6 +796,34 @@ hosting(id view)
 }
 
 static void
+scalelayout(unsigned scale)
+{
+	char layout[512];
+	unsigned i, previous = runtimeframes;
+
+	snprintf(layout, sizeof(layout),
+	    "[{\"window\":%llu,\"visible\":true,"
+	    "\"frame\":\"{{750,500},{80,48}}\","
+	    "\"cell\":\"{80,48}\",\"scale\":%u}]",
+	    (unsigned long long)runtimeidentity, scale);
+	CHECK(!strncmp(runtimecall("remote-layout", layout), "PASS:", 5));
+	for (i = 0; i < 100; i++) {
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0);
+		drainpixels();
+		if (runtimeframes > previous && runtimewidth == 80 * scale &&
+		    runtimeheight == 48 * scale)
+			break;
+	}
+	CHECK(i < 100 && !statuswindows());
+	CHECK(number(statewindow, "windowNumber") == -1);
+	CHECK(!object_getIvar(stateitem, class_getInstanceVariable(
+	    objc_getClass("NSStatusItem"), "_cgsItem")));
+	fprintf(report, "retiredScale=%u pixels=%zux%zu identity=%llu\n",
+	    scale, runtimewidth, runtimeheight,
+	    (unsigned long long)runtimeidentity);
+}
+
+static void
 shown(id self, SEL selector, CGRect rect, id view, unsigned long edge)
 {
 	((void (*)(id, SEL, CGRect, id, unsigned long))showpopup)(self,
@@ -858,6 +889,8 @@ moved(id self, SEL selector, CGPoint point)
 				    .01, 0);
 			}
 			CHECK(i < 20 && !statuswindows());
+			scalelayout(2);
+			scalelayout(1);
 			clickmodel();
 			CHECK(popups == 2 && statepopupwindow);
 			parent = object(statepopupwindow, "parentWindow");

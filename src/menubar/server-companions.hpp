@@ -20,14 +20,13 @@
 // revealed companion under the panel; travel spans the same height, so a hidden
 // companion stays where Apple's bar leaves it. Display+0xd8, Apple's height,
 // is not changed: every app's AppKit caches it.
-#include "reveal-state.h"
+#include <CoreGraphics/CoreGraphics.h>
+#include <stdint.h>
 #include "reveal-notice.h"
 #include "companion-trace.h"
+#include "companions.h"
 #include "server-skylight.hpp"
-#include <CoreGraphics/CoreGraphics.h>
 #include <notify.h>
-#include <initializer_list>
-#include <cstddef>
 extern "C" {
 #include "companion-policy.h"
 }
@@ -56,63 +55,26 @@ constexpr Routine windowBounds{0x185cfaa94,{0xd503237f,0xa9bf7bfd,0x910003fd,0x9
 constexpr Routine canonicalReveal{0x185e078d8,{0xb0309448,0xf9419d08,0xb40000c8,0xf9401108}};
 constexpr Routine appBarInfo{0x185cf5e5c,{0xd503237f,0xd10543ff,0xa9134ff4,0xa9147bfd}};
 
-// Only the fields invoke 0x185cfc1a8 reads.
-struct Literal {void *header[4];uint64_t mode;CGRect bar;double travel;void *space;};
-static_assert(offsetof(Literal,mode)==0x20&&offsetof(Literal,bar)==0x28&&offsetof(Literal,travel)==0x48&&offsetof(Literal,space)==0x50);
-
-struct Native {
- double (*height)(void *);CGRect (*bounds)(void *);float (*offset)(void *);int (*stationary)(void *);
- void (*walk)(void *,void (^)(void *,void *));void (*invoke)(Literal *,void *,void *);CGRect (*windowBounds)(void *);
- void *(*appBarInfo)(unsigned,void *);
- double (*reveal)(void *);
-};
-inline Native native;
+using Literal=mak4_companion_literal;
+inline struct mak4_companions state{};
+inline auto &native=state.native;
 struct Resume {const CGRect *rect;uintptr_t epilogue;};
 inline Resume resume{};
 inline void (*place)(void *space,unsigned conn,double reveal);
-inline double barHeight=0; // the panel's top strip in points; 0 keeps Apple's bar
+inline auto &barHeight=state.bar_height;
 // Every reveal step of every Space passes through placement, so WindowServer wakes
 // the panel host itself (a Darwin notification, which its sandbox's system profile
 // allows); the host reads the reveal amount. Only a changed reveal posts.
 inline struct mak4_reveal_notices reveals{};
 inline int postReveal(){return notify_post("org.mak4.panel.reveal");}
-inline unsigned entries=0,nullSpaces=0,placements=0,moves=0; // since install, for outputs-status
+inline unsigned entries=0,nullSpaces=0;
+inline auto &placements=state.placements;
+inline auto &moves=state.moves;
 // Bounded trace for outputs-trace: one line per placement and per moved window.
-inline struct mak4_companion_trace trace{};
+inline auto &trace=state.trace;
 
 inline void walkCompanions(void *space,unsigned conn,double reveal){
- auto &n=native;
- double height=n.height(space);CGRect bar=n.bounds(space);float offset=n.offset(space);int stationary=n.stationary(space);
- if(barHeight>bar.size.height)bar.size.height=barHeight;
- Literal literal{};
- literal.travel=mak4_reveal_travel(reveal,bar.size.height,height,offset,stationary);
- literal.bar=bar;literal.space=space;
- auto chain=*reinterpret_cast<uint8_t **>(sessionControlRef+skylight::slide());
- for(size_t off:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
- if(chain)literal.mode=*reinterpret_cast<uint64_t *>(chain+0x10);
- ++placements;
- if(trace.count<MAK4_COMPANION_TRACE_LIMIT){
-  auto s=static_cast<uint8_t *>(space);int type=*reinterpret_cast<int *>(s+8);
-  // Reveal fields: cur=current (+0x80), tgt=candidate target (+0x88), the two
-  // coordinated-reveal flag bytes (+0x134/+0x135).
-  double cur=*reinterpret_cast<double *>(s+0x80),tgt=*reinterpret_cast<double *>(s+0x88);
-  void *ctx=*reinterpret_cast<void **>(s+0xc8); // PKGMenuBarContext, created only with the output
-  // Front connection's app-bar-info holds the reveal target effective_reveal reads.
-  void *info=conn?n.appBarInfo(conn,space):nullptr;
-  double icur=info?*reinterpret_cast<double *>(static_cast<uint8_t *>(info)+0x20):-1;
-  double itgt=info?*reinterpret_cast<double *>(static_cast<uint8_t *>(info)+0x28):-1;
-  mak4_companion_trace_add(&trace,"space=%p type=%d ctx=%d conn=%u info=%d icur=%.3f itgt=%.3f reveal=%.3f cur=%.3f tgt=%.3f f134=%d f135=%d compH=%.1f travel=%.1f",
-   space,type,ctx!=nullptr,conn,info!=nullptr,icur,itgt,reveal,cur,tgt,int(s[0x134]),int(s[0x135]),height,literal.travel);
- }
- Literal *captured=&literal;auto invoke=n.invoke;auto windowBounds=n.windowBounds;
- n.walk(space,^(void *menuSpace,void *window){
-  ++moves;
-  if(trace.count<MAK4_COMPANION_TRACE_LIMIT){CGRect before=windowBounds(window);invoke(captured,menuSpace,window);CGRect after=windowBounds(window);
-   mak4_companion_trace_add(&trace,"  win=%llu {%.0f,%.0f,%.0f,%.0f} -> {%.0f,%.0f,%.0f,%.0f}",
-    (unsigned long long)(uintptr_t(window)&0xffffff),before.origin.x,before.origin.y,before.size.width,before.size.height,
-    after.origin.x,after.origin.y,after.size.width,after.size.height);}
-  else invoke(captured,menuSpace,window);
- });
+ mak4_companions_place(&state,space,conn,reveal);
 }
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
@@ -156,6 +118,7 @@ namespace serverCompanions {
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),double height){
  auto block=site();
  barHeight=height;
+ state.session=reinterpret_cast<void **>(sessionControlRef+skylight::slide());
  auto &n=native;using skylight::resolve;
  n.height=(double (*)(void *))resolve(companionHeight);n.bounds=(CGRect (*)(void *))resolve(barBounds);
  n.offset=(float (*)(void *))resolve(maximumOffset);n.stationary=(int (*)(void *))resolve(stationary);

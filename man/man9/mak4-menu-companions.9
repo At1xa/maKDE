@@ -13,8 +13,10 @@ Every menu-bar rebuild calls that function.
 .Pp
 With the outputs retired, the function returns at the null-output check and moves no companion.
 The fullscreen title bars then stay at the top edge, as with a bar of no height.
-.Pa server-companions.hpp
+.Pa src/menubar/companions.c
 places the companions in WindowServer while the outputs are retired.
+.Pa server-companions.hpp
+admits the native routines and installs the branch stub.
 No other method is supported.
 .Pp
 Rejected methods:
@@ -196,6 +198,13 @@ A replacement runtime points the stub at the image of the replacement.
 A trace line for a placement holds the Space, type, reveal, bar rect, companion height, offset, stationary flag, mode and travel.
 A trace line for a moved companion window holds the frame before and after.
 .Sh VERIFICATION
+.Sy make test-companions AUTO_INSTALL=0
+checks placement with two companion windows.
+The test covers panel height, native height restoration, reveal travel, stationary
+placement, missing session links and tracing saturation.
+The own-process patch probe supplies a fixture reveal reader because its
+synthetic Space has no WindowServer session.
+.Pp
 Live result with a physical mouse and the outputs retired:
 .Pp
 .Bl -enum -compact
@@ -255,4 +264,3 @@ A zero offset limit does not show that output creation omitted an initialization
 The coordinated fullscreen reveal, at \f(CR0x185e07918\fR, notifies only the connections of fullscreen tile entries.
 The routine builds the recipient list at \f(CR0x185e0827c\fR and posts to the list at \f(CR0x185d1a2c8\fR.
 A panel host without a tile cannot expect these events.
-1

@@ -19,6 +19,7 @@
 // it answers from the reveal, the flag being the replacement panel's, and resumes
 // at the reply store with w8.
 #include "server-companions.hpp"
+#include "menu-visibility.h"
 
 namespace serverVisibility {
 constexpr uint64_t block=0x185fdc7a4,resumeOutput=0x185fdc7b4,reply=0x185fdc824;
@@ -28,7 +29,9 @@ constexpr uint32_t replyWords[]={0x39009268,0xb900227f};
 constexpr uint32_t sessionWords[]={0x903085a9,0xf9419d29,0xf9401129,0xf9407129,0xf9414929,0xfd404280,0xfd407121,0x1e612000,0x1e614c00};
 constexpr uint64_t session=0x185fdc7d0;
 constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
-inline unsigned answers=0,visible=0; // output-less answers since install, for outputs-status
+inline struct mak4_menu_visibility state{};
+inline auto &answers=state.answers;
+inline auto &visible=state.visible;
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
 inline bool installed(){return !memcmp(at(block),jump,sizeof jump);}
@@ -45,19 +48,7 @@ inline uint32_t *site(){
 // The native answer without the output window: the reveal, limited for a stationary
 // bar by the session value the native comparison uses.
 extern "C" __attribute__((used,visibility("hidden"))) bool mak4_visibility_answer(uint8_t *space) noexcept {
- using namespace serverVisibility;
- ++answers;
- double reveal=*reinterpret_cast<double *>(space+0x80);
- if(serverCompanions::native.stationary(space)){
-  auto chain=*reinterpret_cast<uint8_t **>(serverCompanions::sessionControlRef+skylight::slide());
-  for(size_t off:{size_t(0x20),size_t(0xe0),size_t(0x290)})if(chain)chain=*reinterpret_cast<uint8_t **>(chain+off);
-  if(!chain)return false;
-  double limit=*reinterpret_cast<double *>(chain+0xe0);
-  if(limit<reveal)reveal=limit;
- }
- bool shown=reveal>0;
- if(shown)++visible;
- return shown;
+ return mak4_menu_visibility_answer(&serverVisibility::state,space);
 }
 extern "C" uintptr_t mak4_visibility_output,mak4_visibility_reply;
 __attribute__((used,visibility("hidden"))) uintptr_t mak4_visibility_output,mak4_visibility_reply;
@@ -91,6 +82,8 @@ namespace serverVisibility {
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  auto target=site();
  if(!serverCompanions::native.stationary)throw std::runtime_error("Menu-bar visibility needs companion placement installed");
+ state.session=serverCompanions::state.session;
+ state.stationary=serverCompanions::native.stationary;
  mak4_visibility_output=uintptr_t(resumeOutput+skylight::slide());mak4_visibility_reply=uintptr_t(reply+skylight::slide());
  if(!installed())answers=visible=0;
  auto stub=uint64_t(ptrauth_strip((void *)&mak4_visibility_stub,ptrauth_key_function_pointer));

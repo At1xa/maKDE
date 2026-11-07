@@ -632,7 +632,8 @@ replace(const char *cmd, const char *assets, const char *current,
 		    !starts(cmd, "kawase-passive") &&
 		    run(current, blur, loaded) == 0)
 			loaded = current;
-		if (outputs && !starts(cmd, "outputs-") && !is_restore(cmd) &&
+		if (outputs && !starts(cmd, "outputs-retire ") &&
+		    !is_restore(cmd) &&
 		    run(current, outputs, loaded) == 0)
 			loaded = current;
 	}

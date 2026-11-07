@@ -267,7 +267,7 @@ probe-buttons-restore: build/buttons-restore-probe
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(PREFIX)/libexec/mak4/build/window-buttons.dylib" "$(PREFIX)/libexec/mak4/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
+SERVER_OBJECTS := build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
 
 build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
 
@@ -1204,9 +1204,9 @@ probe-menu-gate:
 	build/probe/menu-gate/probe
 
 .PHONY: probe-menu-companions
-probe-menu-companions: build/companion-policy.o
+probe-menu-companions: build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o
 	@mkdir -p build/probe/menu-companions
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-companion-probe.mm build/companion-policy.o -framework AppKit -o build/probe/menu-companions/probe
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-companion-probe.mm build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o -framework AppKit -o build/probe/menu-companions/probe
 	build/probe/menu-companions/probe
 
 .PHONY: probe-dock-menu
@@ -1801,9 +1801,9 @@ build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 build/status-swiftui-dispose-probe.dylib: scripts/status-swiftui-dispose-probe.c $(STATUS_MODELS) build/status-pixels.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< $(STATUS_MODELS) build/status-pixels.o -framework AppKit -framework IOSurface -lobjc -lbsm -o $@
 
-.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime probe-status-swiftui-accessibility
-probe-status-swiftui-runtime probe-status-swiftui-accessibility: build/menubar-status-test.dylib
-probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime probe-status-swiftui-accessibility: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
+.PHONY: probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime probe-status-swiftui-accessibility probe-status-swiftui-late-accessibility
+probe-status-swiftui-runtime probe-status-swiftui-accessibility probe-status-swiftui-late-accessibility: build/menubar-status-test.dylib
+probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup probe-status-swiftui-input probe-status-swiftui-lifecycle probe-status-swiftui-runtime probe-status-swiftui-accessibility probe-status-swiftui-late-accessibility: build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib
 	@mkdir -p build/probe/status-model-rebuild/runtime
 	fixture=$$(MAK4_CUSTOM_STATUS_BUILD_ONLY=1 scripts/custom-status-probe); \
 	state=$${MAK4_SWIFT_STATUS_STATE-}; \
@@ -1818,6 +1818,7 @@ probe-status-swiftui-model probe-status-swiftui-state probe-status-swiftui-popup
 	probe-status-swiftui-lifecycle) state=attached; popup=1; input=1; lifecycle=1;; \
 	probe-status-swiftui-runtime) state=attached; popup=1; input=1; lifecycle=1; runtime="$(CURDIR)/build/menubar-status-test.dylib";; \
 	probe-status-swiftui-accessibility) state=attached; popup=1; input=1; lifecycle=1; runtime="$(CURDIR)/build/menubar-status-test.dylib"; ax=1;; \
+	probe-status-swiftui-late-accessibility) state=attached; popup=1; input=1; lifecycle=1; runtime="$(CURDIR)/build/menubar-status-test.dylib"; ax=1; export MAK4_SWIFT_STATUS_LATE_AX=1;; \
 	esac; \
 	MAK4_SWIFT_STATUS_AX="$$ax" MAK4_SWIFT_STATUS_RUNTIME="$$runtime" MAK4_SWIFT_STATUS_STATE="$$state" MAK4_SWIFT_STATUS_POPUP="$$popup" MAK4_SWIFT_STATUS_INPUT="$$input" MAK4_SWIFT_STATUS_LIFECYCLE="$$lifecycle" MAK4_PANEL_CHANNEL=retirement-probe ./build/status-swiftui-dispose-probe "$(CURDIR)/build/status-swiftui-dispose-probe.dylib" "$$fixture" "$(CURDIR)/build/probe/status-model-rebuild/swift-fixture.json"
 
@@ -2243,6 +2244,30 @@ test-companion-trace: build/companion-trace-test
 test-suite: test-companion-trace
 build/menubar.dylib: src/menubar/companion-trace.h
 
+build/companions.o: src/menubar/companions.c src/menubar/companions.h src/menubar/companion-trace.h src/menubar/reveal-state.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+build/menubar.dylib: src/menubar/companions.h
+
+build/menu-visibility.o: src/menubar/menu-visibility.c src/menubar/menu-visibility.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/menubar.dylib: src/menubar/menu-visibility.h
+
+build/menu-visibility-test: tests/menu-visibility.c build/menu-visibility.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menu-visibility.o -o $@
+.PHONY: test-menu-visibility
+test-menu-visibility: build/menu-visibility-test
+	./build/menu-visibility-test
+test-suite: test-menu-visibility
+
+build/companions-test: tests/companions.c build/companions.o build/companion-trace.o build/reveal-state.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/companions.o build/companion-trace.o build/reveal-state.o -framework CoreGraphics -o $@
+.PHONY: test-companions
+test-companions: build/companions-test
+	./build/companions-test
+test-suite: test-companions
+
 .PHONY: test-panel-source-reveal
 test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test
 	MAK4_PANEL_CHANNEL=titles-fixture ./build/native-titles-test
@@ -2291,7 +2316,7 @@ OBJC_FREE := build/command-reply.o build/popup-content.o build/popup-material.o 
     build/status-canvas.o build/status-transport.o build/status-offer.o \
     build/menu-sources.o build/control-client.o build/reveal-state.o \
     build/tray-metrics.o build/tray-grid.o build/popup-place.o \
-    build/reveal-notice.o build/kawase.o \
+    build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
     build/server-channel.o build/companion-policy.o build/import-page.o \
     build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \

@@ -18,6 +18,8 @@
 .Cm make probe-status-swiftui-runtime
 .Pp
 .Cm make probe-status-swiftui-accessibility
+.Pp
+.Cm make probe-status-swiftui-late-accessibility
 .Sh DESCRIPTION
 The probes run
 .Pa scripts/custom-status-probe.swift
@@ -67,6 +69,9 @@ without source backing.
 Moves the slot by -250,-300 points and opens a second popup at the new
 anchor before native restoration.
 Checks zero source backings at each popup and after movement.
+Changes slot scale from 1 to 2 and back before the second popup.
+Requires 160 by 96 and 80 by 48 pixel publications with unchanged logical
+identity, no source backing and no native registration.
 Waits for the second popup's dismissal before restoring the same native
 model and view parent.
 .It Cm probe-status-swiftui-accessibility
@@ -76,6 +81,11 @@ Invokes \f(CRremote-ax\fR before and after slot movement, requires two anchored
 popups without native source backing, and checks native restoration.
 The requester must already have accessibility access; the probe changes no
 permissions and requests no permission prompt.
+.It Cm probe-status-swiftui-late-accessibility
+Runs the accessibility probe with the first external AX request delayed
+until source retirement.
+Scale, movement, popup and native restoration checks
+remain active.
 .El
 .Pp
 \f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.
@@ -131,6 +141,7 @@ The probes cover one fixture.
 The accessibility probe covers one button, not a complete forwarded
 accessibility hierarchy or navigation among multiple controls.
 Other event types remain unproved.
-The runtime probe covers a moved slot, not Space or display transitions.
+The runtime probe covers moved slots and scale publications, not physical
+Space or display transitions.
 The state probe restores native backing before popup checks; popup and input
 probes restore backing before movement checks.

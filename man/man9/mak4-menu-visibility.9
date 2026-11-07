@@ -7,8 +7,10 @@
 .Sh DESCRIPTION
 AppKit asks WindowServer whether the menu bar of the active Space is visible.
 WindowServer answers \(dqnot visible\(dq for a Space without an output.
-.Pa server-visibility.hpp
+.Pa src/menubar/menu-visibility.c
 supplies the answer while the outputs are retired.
+.Pa server-visibility.hpp
+retains the instruction admission and branch stub.
 .Pp
 Control Center depends on the answer:
 .Pp
@@ -92,6 +94,12 @@ T}
 .TE
 .Pp
 The values with the stub equal the values with the Apple outputs.
+.Sh VERIFICATION
+.Sy make test-menu-visibility AUTO_INSTALL=0
+checks reveal-only answers and
+stationary session limits.
+The test covers missing session links, nonfinite
+values and answer counters without native outputs or WindowServer requests.
 .Sh NOTIFICATIONS
 .Fn update_menu_status_on_space ,
 at \f(CR0x185cf9b94\fR, sends the visibility notifications \f(CR0x515\fR and \f(CR0x516\fR.

@@ -233,6 +233,14 @@ main(void)
 
 	CHECK(replace("kawase-status", assets, current, current) == 0);
 	expect("runtime-new.request\tkawase-status\n");
+	CHECK(replace("outputs-status", assets, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	    "runtime-new.request\toutputs-retire 41 46 51 48\n"
+	    "runtime-new.request\toutputs-status\n");
+	CHECK(replace("outputs-trace", assets, current, old) == 0);
+	expect("runtime-old.request\tretire\n"
+	    "runtime-new.request\toutputs-retire 41 46 51 48\n"
+	    "runtime-new.request\toutputs-trace\n");
 	CHECK(replace("outputs-retire 10 20 30 48", assets, current,
 	    old) == 0);
 	expect("runtime-old.request\tretire\n"

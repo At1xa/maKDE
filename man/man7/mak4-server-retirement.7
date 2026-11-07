@@ -10,6 +10,13 @@ its replacement.
 Retirement restores menu output production and drag geometry,
 removes blur hooks and stops the previous image's request channel.
 .Pp
+The loader reapplies saved output retirement before a status or trace request
+against a replacement image.
+Only an explicit output restore or a new output
+retirement command supersedes the saved command.
+Saved records from another
+WindowServer process are ignored.
+.Pp
 The channel in
 .Pa src/menubar/server-channel.c
 owns its directory descriptor,
@@ -45,6 +52,9 @@ Per-app menu and tray runtimes still contain Objective-C metadata and
 require migration before unloading.
 .Sh VALIDATION
 .Bl -tag -width Ds
+.It Sy make test-windowserver-replace AUTO_INSTALL=0
+Checks saved retirement replay before status and trace requests, explicit
+restore, replacement settings and stale records without a live server.
 .It Sy make test-server-unload AUTO_INSTALL=0
 Loads the actual WindowServer runtime in the test process, retires the
 runtime, drains the channel and checks dyld's image list.

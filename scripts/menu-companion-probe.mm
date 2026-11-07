@@ -32,6 +32,7 @@ static bool policy(unsigned expected){
 // recorder stands in for it here.
 static void *seenSpace;static double seenReveal;static int calls;
 static void record(void *space,unsigned,double reveal){seenSpace=space;seenReveal=reveal;++calls;}
+static double fixtureReveal(void *space){double value;memcpy(&value,static_cast<unsigned char *>(space)+0x80,sizeof value);return value;}
 int main(){@autoreleasepool{
  try{
   auto block=serverCompanions::site();
@@ -43,17 +44,20 @@ int main(){@autoreleasepool{
   alignas(16) unsigned char space[0x200]{};
   auto call=[&](void *s,double reveal){
    double travel=42;calls=0;seenSpace=nullptr;
+   if(s)memcpy(static_cast<unsigned char *>(s)+0x80,&reveal,sizeof reveal);
    CGRect r=reposition(s,7,reveal,&travel);
    return CGRectEqualToRect(r,CGRectZero)&&travel==42;
   };
   serverCompanions::place=record;
   serverCompanions::install(serverOutputs::patch,0);
+  serverCompanions::native.reveal=fixtureReveal;
   if(!policy(1)){puts("FAIL: retired output still forces hidden companions");return 1;}
   if(!serverCompanions::installed()){puts("FAIL: null block not patched");return 1;}
   if(!call(space,0.25)||calls!=1||seenSpace!=space||seenReveal!=0.25){puts("FAIL: patched null path");return 1;}
   if(!call(nullptr,0.5)||calls){puts("FAIL: patched null-Space path");return 1;}
   puts("PASS: patched null block places for the Space and returns the native rect through the epilogue");
   serverCompanions::install(serverOutputs::patch,0);
+  serverCompanions::native.reveal=fixtureReveal;
   if(!call(space,1)||calls!=1){puts("FAIL: repeated install");return 1;}
   serverCompanions::remove(serverOutputs::patch);
   if(!policy(0)){puts("FAIL: native missing-output branch not restored");return 1;}
