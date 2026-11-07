@@ -234,18 +234,19 @@ Discovery is paused
 on the validated watcher child when the PID record names its supervisor,
 and resumed only if the watcher birth identity still matches.
 .Pp
-Reuses an existing fullscreen app when one exists and reads its installed
-runtime status without modifying that runtime.
-Otherwise the test creates a
-disposable fullscreen app and loads the installed runtime there.
+Uses the existing fullscreen window whenever one is present; no new fullscreen
+fixture is created in that state.
+Otherwise creates a disposable fullscreen
+app and loads the installed runtime.
 A single
 pass checks active title retirement, no native title windows, intercepted
 source-ID requests, reveal, hide, toolbar hold and unchanged native height.
 The foreground app and cursor are restored; existing fullscreen state is kept.
 .Pp
-The output records the toolbar point and the first hold loss, including
-panel position and remaining observation time, to distinguish coordinate
-changes from reveal failures.
+The existing toolbar point must stay inside the display and unchanged for
+ten samples before pointer movement.
+Output records the point, first hold
+loss, panel position and remaining observation time.
 .It Cm make test-panel-fade
 The Mission Control fade without native outputs.
 Run the target with the installed panel on.

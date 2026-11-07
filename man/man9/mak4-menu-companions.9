@@ -165,7 +165,13 @@ A failed retire removes the placement with the gate.
 .It Sy outputs-restore
 Removes the placement after the rebuild of the outputs.
 .It Sy outputs-trace
-Reports each placement since the installation, at most 1024 lines.
+Reports and drains at most 1024 placement lines retained since installation
+or the previous read.
+Read once before a gesture to discard old placements,
+then read again after the gesture.
+.Pa src/menubar/companion-trace.c
+owns the
+bounded records and releases the records on read and removal.
 .El
 .Pp
 The installation checks the SkyLight UUID and six groups of instructions:
@@ -233,7 +239,7 @@ make probe-menu-companions
 make test-native-reveal
 .Ed
 .Pp
-List the placements since the retirement of the outputs:
+Drain old placements, perform the gesture, then read its placements:
 .Bd -literal -offset indent
 scripts/windowserver outputs-trace
 .Ed

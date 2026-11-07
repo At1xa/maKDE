@@ -104,7 +104,9 @@ inline void trace(std::ostream &out){
  report(out);
  forEach(^(uint8_t *space){void *context,*output;memcpy(&context,space+0xc8,sizeof context);memcpy(&output,space+outputOffset,sizeof output);
   out<<"space "<<(void *)space<<" type "<<*reinterpret_cast<uint32_t *>(space+8)<<" appearance "<<*reinterpret_cast<uint32_t *>(space+0xa4)<<" context "<<(context?"yes":"no")<<" output "<<(output?"yes":"no")<<"\n";});
- for(auto &line:serverCompanions::trace)out<<line<<"\n";
- out<<"("<<serverCompanions::trace.size()<<" trace lines)\n";
+ auto &trace=serverCompanions::trace;
+ for(unsigned i=0;i<trace.count;++i)out<<trace.lines[i]<<"\n";
+ out<<"("<<trace.count<<" trace lines; drained)\n";
+ mak4_companion_trace_clear(&trace);
 }
 }

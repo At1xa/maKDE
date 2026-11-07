@@ -267,7 +267,7 @@ probe-buttons-restore: build/buttons-restore-probe
 	@mkdir -p build/probe
 	./build/buttons-restore-probe "$(PREFIX)/libexec/mak4/build/window-buttons.dylib" "$(PREFIX)/libexec/mak4/assets/buttons" > build/probe/buttons-restore.txt
 
-SERVER_OBJECTS := build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
+SERVER_OBJECTS := build/companion-trace.o build/reveal-notice.o build/reveal-state.o build/kawase.o build/filter-chain.o build/calls.o build/window-drag.o build/server-channel.o
 
 build/filter-chain.o: src/menubar/filter-chain.c src/menubar/filter-chain.h
 
@@ -2230,6 +2230,18 @@ test-reveal-notice: build/reveal-notice-test
 	./build/reveal-notice-test
 test-suite: test-reveal-notice
 build/menubar.dylib: src/menubar/reveal-notice.h
+
+build/companion-trace.o: src/menubar/companion-trace.c src/menubar/companion-trace.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/companion-trace-test: tests/companion-trace.c build/companion-trace.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/companion-trace.o -o $@
+.PHONY: test-companion-trace
+test-companion-trace: build/companion-trace-test
+	./build/companion-trace-test
+test-suite: test-companion-trace
+build/menubar.dylib: src/menubar/companion-trace.h
 
 .PHONY: test-panel-source-reveal
 test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test

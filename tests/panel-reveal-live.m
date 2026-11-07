@@ -308,7 +308,21 @@ main(int argc, char **argv)
 			}
 			if (shown) {
 				if (existing) {
-					if (!fullscreenApp(&toolbarPoint, existing.processIdentifier))
+					CGPoint previous = CGPointMake(NAN, NAN);
+					unsigned stable = 0;
+
+					deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+					while (stable < 10 && deadline.timeIntervalSinceNow > 0) {
+						if (!fullscreenApp(&toolbarPoint,
+						    existing.processIdentifier))
+							break;
+					stable = CGRectContainsPoint(display, toolbarPoint) &&
+					    CGPointEqualToPoint(previous, toolbarPoint) ?
+						    stable + 1 : 0;
+						previous = toolbarPoint;
+						pump(.01);
+					}
+					if (stable < 10)
 						@throw [NSException exceptionWithName:@"test" reason:@"Cannot locate existing fullscreen toolbar" userInfo:nil];
 				} else {
 					buttons = [fixture standardWindowButton:NSWindowCloseButton].superview;
