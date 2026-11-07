@@ -32,6 +32,22 @@ object(id value, const char *name)
 #ifdef MAK4_SWIFT_STATUS_MAIN
 static volatile sig_atomic_t interrupted, child;
 
+static int
+retired(void)
+{
+	FILE *file = fopen(MAK4_SWIFT_STATUS_OUTPUT, "r");
+	char line[1024];
+	int ready = 0;
+
+	if (!file)
+		return 0;
+	while (fgets(line, sizeof(line), file))
+		if (strstr(line, "lateAXReady=1"))
+			ready = 1;
+	fclose(file);
+	return ready;
+}
+
 static void
 stop(int signal)
 {
@@ -48,6 +64,9 @@ main(int argc, char **argv)
 	char line[1024];
 	FILE *file;
 	int status, passed = 0, axunavailable = 0;
+	int late = getenv("MAK4_SWIFT_STATUS_LATE_AX") != NULL;
+	int ax = getenv("MAK4_SWIFT_STATUS_AX") &&
+	    *getenv("MAK4_SWIFT_STATUS_AX");
 	pid_t waited;
 	AXUIElementRef accessible = NULL;
 	CFTypeRef children = NULL;
@@ -77,12 +96,15 @@ main(int argc, char **argv)
 		execl(argv[2], argv[2], argv[3], (char *)NULL);
 		_exit(127);
 	}
-	if (child > 0 && getenv("MAK4_SWIFT_STATUS_AX") &&
-	    *getenv("MAK4_SWIFT_STATUS_AX"))
+	if (child > 0 && ax && !late)
 		accessible = AXUIElementCreateApplication(child);
 	do {
+		if (child > 0 && ax && late && !accessible && retired())
+			accessible = AXUIElementCreateApplication(child);
 		waited = child > 0 ? waitpid(child, &status,
-		    accessible ? WNOHANG : 0) : -1;
+		    ax ? WNOHANG : 0) : -1;
+		if (!waited && !accessible && ax)
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, 0);
 		if (!waited && accessible) {
 			AXError error;
 
@@ -617,9 +639,18 @@ clickmodel(void)
 		char identity[32];
 		CFDictionaryRef metadata;
 		CFStringRef label;
+		unsigned attempt;
 
 		CHECK(runtimecall);
-		metadata = runtimeaccessibility(stateview, 0);
+		metadata = NULL;
+		for (attempt = 0; attempt < 100; attempt++) {
+			metadata = runtimeaccessibility(stateview, 0);
+			if (metadata && ((signed char (*)(id, SEL))objc_msgSend)(
+			    (id)CFDictionaryGetValue(metadata, CFSTR("axEnabled")),
+			    sel_registerName("boolValue")))
+				break;
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, 0);
+		}
 		CHECK(metadata && ((signed char (*)(id, SEL))objc_msgSend)(
 		    (id)CFDictionaryGetValue(metadata, CFSTR("axEnabled")),
 		    sel_registerName("boolValue")));
@@ -1006,6 +1037,10 @@ fronted(id self, SEL selector)
 	    kCFRunLoopCommonModes);
 	fputs("SwiftUI state mutation starts without native windows.\n",
 	    report);
+	if (getenv("MAK4_SWIFT_STATUS_LATE_AX")) {
+		CHECK(!statuswindows());
+		fputs("lateAXReady=1\n", report);
+	}
 	fflush(report);
 }
 

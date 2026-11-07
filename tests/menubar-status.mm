@@ -52,12 +52,19 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 @end
 @interface CustomStatusView : NSView
 @property unsigned clicks;
+@property unsigned rightPresses, enters, exits, scrolls;
+@property CGFloat lastDelta;
+@property BOOL inputWasCurrent;
 @property NSPoint pressedAt;
 @property BOOL trackRelease, releaseInside, currentEventMatches;
 @property BOOL ownedTray;
 @property BOOL windowlessTray,alternate,failUpdate,failDraw;
 @end
 @implementation CustomStatusView
+- (void)rightMouseDown:(NSEvent *)event{++self.rightPresses;self.inputWasCurrent=NSApp.currentEvent==event;self.pressedAt=[self convertPoint:event.locationInWindow fromView:nil];}
+- (void)mouseEntered:(NSEvent *)event{++self.enters;self.inputWasCurrent=NSApp.currentEvent==event;}
+- (void)mouseExited:(NSEvent *)event{++self.exits;self.inputWasCurrent=NSApp.currentEvent==event;}
+- (void)scrollWheel:(NSEvent *)event{++self.scrolls;self.lastDelta=event.scrollingDeltaY;self.inputWasCurrent=NSApp.currentEvent==event;}
 - (BOOL)mak4OwnTrayView{return self.ownedTray;}
 - (BOOL)mak4WindowlessTrayView{return self.windowlessTray;}
 - (BOOL)wantsUpdateLayer{return self.windowlessTray;}
@@ -294,6 +301,16 @@ int main(int argc,char **argv){@autoreleasepool{
             require(!strncmp(call("remote-input",customPress.UTF8String),"PASS:",5),"custom remote-input failed");
             require(view.clicks==clicked+1,"forwarded press did not reach the custom view");
             require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==NSMidY(view.bounds),"a press in the cell missed where the custom view is drawn");
+            NSEvent *previousEvent=NSApp.currentEvent;
+            for(unsigned type:{3u,8u,9u,22u}){
+                NSString *input=[NSString stringWithFormat:@"%llu %u 10 24 1.25 -2.5",customIdentity,type];
+                require(!strncmp(call("remote-input",input.UTF8String),"PASS:",5),"custom event delivery failed");
+                require(view.inputWasCurrent,"custom event did not become currentEvent");
+                require(NSApp.currentEvent==previousEvent,"custom event replaced the prior currentEvent");
+            }
+            require(view.rightPresses==1 && view.enters==1 && view.exits==1 && view.scrolls==1,"custom event type was not routed exactly once");
+            require(fabs(view.lastDelta+2.5)<0.001,"custom scroll delta changed");
+            require(view.pressedAt.x==10-round(5*customScale)/customScale && view.pressedAt.y==NSMidY(view.bounds),"right press lost cell coordinates");
             [view removeObserver:sink forKeyPath:@"alternate"];
             sink=nil;
             [NSNotificationCenter.defaultCenter postNotificationName:NSWindowWillCloseNotification object:native];
@@ -378,6 +395,16 @@ int main(int argc,char **argv){@autoreleasepool{
             unsigned acted=actions;
             NSString *down=[NSString stringWithFormat:@"%ld 1 10 24 1 0",(long)plainIdentity];
             NSString *up=[NSString stringWithFormat:@"%ld 2 10 24 1.1 0",(long)plainIdentity];
+            plain.visible=NO;settle();
+            require(!strncmp(call("remote-input",down.UTF8String),"ERROR:",6) &&
+                !strncmp(call("remote-input",up.UTF8String),"ERROR:",6),"hidden item accepted queued pointer input");
+            require(actions==acted,"hidden pointer input activated an item");
+            plain.visible=YES;settle();
+            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(scale)}]).UTF8String);
+            require(!strncmp(call("remote-input",down.UTF8String),"ERROR:",6) &&
+                !strncmp(call("remote-input",up.UTF8String),"ERROR:",6),"withdrawn slot accepted queued pointer input");
+            require(actions==acted,"withdrawn slot activated an item");
+            call("remote-layout",plainSlot(NSWidth(wrapper.frame)).UTF8String);
             require(!strncmp(call("remote-input",down.UTF8String),"PASS:",5),"plain button press failed");
             require(actions==acted,"plain button acted on the press with a release mask");
             frame=plainFrame();require(ink(frame,&top)>plainInk,"a held plain button is not drawn with Icon.active");CFRelease(frame);

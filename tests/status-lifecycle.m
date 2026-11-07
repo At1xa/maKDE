@@ -361,6 +361,62 @@ inertitems(void)
 	[NSStatusBar.systemStatusBar removeStatusItem:item];
 }
 
+static void
+creationpressure(void)
+{
+	NSMutableArray *items = [NSMutableArray new];
+	NSMutableArray *views = [NSMutableArray new];
+	NSStatusItem *item;
+	NSView *view;
+	Ivar window, cgs;
+	uint64_t previous = 0, identity;
+	unsigned i;
+
+	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
+	cgs = class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	for (i = 0; i < 128; i++) {
+		@autoreleasepool {
+			item = [NSStatusBar.systemStatusBar statusItemWithLength:24];
+			view = [[LifecycleOwnedView alloc]
+			    initWithFrame:NSMakeRect(0, 0, 24, 22)];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			item.view = view;
+#pragma clang diagnostic pop
+			item.visible = i % 2 == 0;
+			identity = [mak4_status_lifecycle_state(item)[@"identity"]
+			    unsignedLongLongValue];
+			CHECK(identity > previous);
+			previous = identity;
+			CHECK(!object_getIvar(item, window));
+			CHECK(!object_getIvar(item, cgs) && !view.window);
+			[items addObject:item];
+			[views addObject:view];
+		}
+	}
+	for (i = 0; i < 128; i += 2)
+		[NSStatusBar.systemStatusBar removeStatusItem:items[i]];
+	CHECK([mak4_status_lifecycle_items() count] == 64);
+	CHECK(mak4_status_lifecycle_unhook());
+	for (i = 0; i < 128; i++) {
+		item = items[i];
+		view = views[i];
+		if (i % 2 == 0) {
+			CHECK(!object_getIvar(item, window) && !view.window);
+			continue;
+		}
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		CHECK(item.view == view);
+#pragma clang diagnostic pop
+		CHECK(object_getIvar(item, window));
+		CHECK(!item.visible);
+		[NSStatusBar.systemStatusBar removeStatusItem:item];
+	}
+	mak4_status_lifecycle_clear();
+}
+
 int
 main(void)
 {
@@ -597,6 +653,11 @@ main(void)
 	@autoreleasepool {
 		inertitems();
 		puts("PASS: inert restoration retry and removed inert items");
+	}
+	@autoreleasepool {
+		creationpressure();
+		puts("PASS: 128 custom items keep unique identities, no native "
+		    "backings and exact removal/restoration under creation pressure");
 	}
 	return 0;
 }

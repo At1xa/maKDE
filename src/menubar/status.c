@@ -3884,7 +3884,7 @@ static const char *
 remoteinput(const char *argument)
 {
 	id parts = MSG1(id, STR(argument), "componentsSeparatedByString:", id,
-	    STR(" ")), entry;
+	    STR(" ")), entry, item;
 	unsigned long i;
 
 	if (count(parts) != 6)
@@ -3894,6 +3894,9 @@ remoteinput(const char *argument)
 		if (!data(entry)->raster || itemidentity(entry) != (uint64_t)MSG(
 		    long long, at(parts, 0), "longLongValue"))
 			continue;
+		item = itemof(entry);
+		if (!item || !MSG(BOOL, item, "isVisible") || !slotshown(entry))
+			return "ERROR: status item is not visible.\n";
 		deliverinput(entry, MSG(long, at(parts, 1), "integerValue"),
 		    CGPointMake(doubleof(at(parts, 2)), doubleof(at(parts, 3))),
 		    doubleof(at(parts, 4)), doubleof(at(parts, 5)));

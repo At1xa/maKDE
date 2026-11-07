@@ -104,6 +104,14 @@ path.
 The runtime make target sets this path to the local test dylib.
 .It Ev MAK4_SWIFT_STATUS_AX
 A nonempty value selects accessibility activation in the runtime probe.
+.It Ev MAK4_SWIFT_STATUS_LATE_AX
+A nonempty value delays the external AX request until the fixture confirms
+zero native status windows after retirement.
+Use with the accessibility
+target.
+The input check waits at most two seconds for enabled button metadata
+before invoking the action.
+Slot movement and restoration checks remain active.
 .El
 .Sh FILES
 .Bl -tag -width Ds
