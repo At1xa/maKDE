@@ -1,36 +1,44 @@
 #ifndef MAK4_STATUS_ENTRY_H
 #define MAK4_STATUS_ENTRY_H
 
-/* Requires AppKit, IOSurface, stddef.h, stdint.h and status-canvas.h. */
+/*
+ * Requires CoreGraphics, IOSurface, stddef.h, stdint.h, objc/message.h,
+ * objc/runtime.h, objc.h and status-canvas.h.
+ *
+ * A hosted status item. The entry owns its object fields (released when it
+ * deallocates; replace them with mak4_status_entry_assign) and holds the
+ * application's item weakly.
+ */
 struct Mak4StatusEntry {
-	__strong NSWindow *original;
+	OBJ(NSWindow) original;
 	uint64_t identity, sequence;
 	BOOL lifecycle;
-	__strong NSView *root, *placeholder, *nativeParent;
-	__strong NSArray<NSLayoutConstraint *> *nativeConstraints;
+	OBJ(NSView) root;
+	OBJ(NSView) placeholder;
+	OBJ(NSView) nativeParent;
+	OBJ(NSArray) nativeConstraints;
 	BOOL savedTranslates;
-	__strong NSButton *button;
-	/* The application owns the item. */
-	__weak NSStatusItem *item;
+	OBJ(NSButton) button;
+	void *item; /* weak NSStatusItem: the application owns it */
 	Class buttonClass, proxy, cellClass, cellProxy;
-	NSRect savedFrame, savedButtonFrame;
-	NSAutoresizingMaskOptions savedMask;
+	CGRect savedFrame, savedButtonFrame;
+	unsigned long savedMask;
 	BOOL savedPosts;
-	__strong NSPanel *host;
-	__strong NSView *container;
-	__strong NSMutableArray *observers;
-	NSRect native, panelSlot;
+	OBJ(NSPanel) host;
+	OBJ(NSView) container;
+	OBJ(NSMutableArray) observers;
+	CGRect native, panelSlot;
 	CGFloat popupEdge, popupSpacing;
 	uint32_t context;
-	__strong CALayer *active;
+	OBJ(CALayer) active;
 	BOOL hovered, open, nativeInput, slotVisible;
 	BOOL raster, dirty, pixelBound, retired, panelDrawn;
-	__strong NSLayoutConstraint *buttonHeight;
-	__strong NSAppearance *savedAppearance;
+	OBJ(NSLayoutConstraint) buttonHeight;
+	OBJ(NSAppearance) savedAppearance;
 	BOOL highlighted;
 	uint8_t pressedButton;
-	NSSize rendered, cell;
-	NSPoint drawnOrigin;
+	CGSize rendered, cell;
+	CGPoint drawnOrigin;
 	IOSurfaceRef pixels;
 	struct Mak4StatusCanvas canvas;
 	CGFloat pixelScale, slotScale;
@@ -42,15 +50,21 @@ extern "C" {
 #endif
 
 extern ptrdiff_t mak4_status_entry_offset;
-NSObject *mak4_status_entry_create(void);
-uint64_t mak4_status_entry_sequence(NSObject *entry);
+/* An entry, autoreleased. */
+id mak4_status_entry_create(void);
+uint64_t mak4_status_entry_sequence(id entry);
 /* The data pointer is borrowed for the lifetime of its entry. */
 static inline struct Mak4StatusEntry *
-mak4_status_entry_data(__unsafe_unretained NSObject *entry)
+mak4_status_entry_data(OBJ(NSObject) entry)
 {
-	return (struct Mak4StatusEntry *)((char *)(__bridge void *)entry +
+	return (struct Mak4StatusEntry *)((char *)PTR(entry) +
 	    mak4_status_entry_offset);
 }
+/* The item, autoreleased, or 0 once the application released it. */
+id mak4_status_entry_item(const struct Mak4StatusEntry *data);
+void mak4_status_entry_set_item(struct Mak4StatusEntry *data, id item);
+/* Replaces an owned object field. */
+void mak4_status_entry_assign(void *field, id value);
 /* Call after callbacks and autorelease pools drain.
  * Zero means entries remain. */
 int mak4_status_entry_clear(void);

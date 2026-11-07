@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/status-canvas.h"
 #include "../src/menubar/status-entry.h"
 
@@ -50,8 +51,8 @@ ownership(void)
 
 			view = root;
 			item = owner;
-			s->root = root;
-			s->item = owner;
+			mak4_status_entry_assign(&s->root, root);
+			mak4_status_entry_set_item(s, owner);
 		}
 		CHECK(view && !item && !s->item);
 		context = mak4_status_canvas_begin(&s->canvas, 30, 48);

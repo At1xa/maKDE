@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/icon-owner.h"
 #include "../src/menubar/status-contract.h"
 #include "../src/menubar/status-lifecycle.h"

@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../inject/calls.h"
 #include "../objc.h"
 #include "menu-accessibility.h"
 #include "weak-ivar.h"
@@ -165,8 +166,10 @@ press(id element, SEL selector)
 		return NO;
 	token = ++generation;
 	objc_storeWeak(&queued, element);
+	dispatch_group_enter(mak4_calls());
 	mak4_menu_defer(^{
 		opened(token);
+		dispatch_group_leave(mak4_calls());
 	});
 	return YES;
 }

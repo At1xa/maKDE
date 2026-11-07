@@ -1,4 +1,5 @@
 #include "panel-image.hpp"
+#include "panel-image.h"
 #include "raster-cache.h"
 #include "raster-policy.h"
 #include "raster-stretch.h"
@@ -131,3 +132,10 @@ mak4_panel_raster_settle(const struct mak4_raster_transition *transition)
   std::lock_guard<std::mutex> guard(menuPanel::lock);
   mak4_raster_transition_settle(&menuPanel::images, transition);
 }
+
+// The C interface (panel-image.h).
+extern "C" __attribute__((visibility("hidden"))) int mak4_panel_margins(const char *directory, const char *location, double out[4]) {
+    std::string error;
+    return menuPanel::margins(directory, location, out, error);
+}
+extern "C" __attribute__((visibility("hidden"))) void mak4_panel_cache_clear(void) { menuPanel::clear(); }

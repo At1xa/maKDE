@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "../src/objc.h"
 #include "../src/menubar/status-contract.h"
 #include "../src/menubar/status-lifecycle.h"
 
@@ -520,7 +521,7 @@ main(void)
 		CHECK(mak4_status_lifecycle_state(custom)[@"root"] == view);
 		CHECK(!custom.button && !view.window);
 		[NSStatusBar.systemStatusBar removeStatusItem:custom];
-		CHECK(mak4_status_lifecycle_items().count == 1);
+		CHECK([mak4_status_lifecycle_items() count] == 1);
 		CHECK([[NSSet setWithArray:NSApp.windows] isEqual:windows]);
 		method =
 		    class_getClassMethod(objc_getClass("NSStatusBarWindow"),

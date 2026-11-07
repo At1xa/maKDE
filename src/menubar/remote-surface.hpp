@@ -4,71 +4,16 @@
 #import <objc/message.h>
 #include <dlfcn.h>
 #include <unistd.h>
+#include "remote.h"
 
 namespace remoteSurface {
-// MAK4_PANEL_CHANNEL keeps a disposable owner (a test) apart from the session's panel host.
-inline NSString *channel(NSString *name) {
-    const char *suffix=getenv("MAK4_PANEL_CHANNEL");
-    return suffix && *suffix?[name stringByAppendingFormat:@".%s",suffix]:name;
-}
-inline NSString *encode(id value) {
-    NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
-    return data?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
-}
-inline id decode(NSString *text) {
-    if(![text isKindOfClass:NSString.class])return nil;
-    return [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-}
-inline void publish(NSString *kind,NSString *message) {
-    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)channel(@"org.mak4.panel.host"));
-    if(host){
-        NSData *bytes=[encode(@{@"kind":kind,@"message":message}) dataUsingEncoding:NSUTF8StringEncoding];
-        auto result=CFMessagePortSendRequest(host,4,(__bridge CFDataRef)bytes,.01,0,nullptr,nullptr);
-        CFRelease(host);
-        if(result==kCFMessagePortSuccess)return;
-    }
-    NSString *name=channel([kind isEqual:@"tray"]?@"org.mak4.panel.tray-surfaces":@"org.mak4.panel.menu-surfaces");
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:name object:message userInfo:nil deliverImmediately:YES];
-}
-// Menu bounds ("PID END") or an amount-free wake-up ("PID rSPACE"). The
-// notification also carries wake-ups when the binary signal cannot reach the host.
-inline void announce(NSString *object) {
-    CFMessagePortRef host=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)channel(@"org.mak4.panel.host"));
-    if(host){
-        auto result=CFMessagePortSendRequest(host,6,(__bridge CFDataRef)[object dataUsingEncoding:NSUTF8StringEncoding],.01,0,nullptr,nullptr);
-        CFRelease(host);
-        if(result==kCFMessagePortSuccess)return;
-    }
-    [NSDistributedNotificationCenter.defaultCenter postNotificationName:channel(@"org.mak4.panel.menu") object:object userInfo:nil deliverImmediately:YES];
-}
-inline uint32_t context(NSWindow *window) {
-    window.contentView.wantsLayer=YES;
-    if(!window.visible)[window orderFrontRegardless];
-    SEL visible=sel_registerName("_setOcclusionStateIsVisible:");
-    if(![window respondsToSelector:visible])return 0;
-    ((void(*)(id,SEL,BOOL))objc_msgSend)(window,visible,YES);
-    [window.contentView displayIfNeeded];[CATransaction flush];
-    id context=[window.contentView.layer valueForKey:@"context"];
-    return [[context valueForKey:@"contextId"] unsignedIntValue];
-}
-// The control port of the image this is compiled into (menuControl::name). Runtimes
-// load from content-hashed copies, so only the runtime itself knows the name.
-static inline NSString *ownPort() {
-    Dl_info image{};
-    if(!dladdr((void *)&ownPort,&image) || !image.dli_fname)return @"";
-    NSString *stem=@(image.dli_fname).lastPathComponent;
-    if([stem hasSuffix:@".dylib"])stem=[stem substringToIndex:stem.length-6];
-    return [NSString stringWithFormat:@"org.mak4.menu.%@.%d",stem,getpid()];
-}
-// One command to a runtime's control port, without waiting for a reply.
-inline bool command(NSString *name,const char *verb,NSString *argument) {
-    if(!name.length)return false;
-    CFMessagePortRef port=CFMessagePortCreateRemote(nullptr,(__bridge CFStringRef)name);
-    if(!port)return false;
-    NSMutableData *bytes=[NSMutableData dataWithBytes:verb length:strlen(verb)+1];
-    [bytes appendData:[argument dataUsingEncoding:NSUTF8StringEncoding]];[bytes appendBytes:"\0" length:1];
-    auto result=CFMessagePortSendRequest(port,0,(__bridge CFDataRef)bytes,0,0,nullptr,nullptr);
-    CFRelease(port);return result==kCFMessagePortSuccess;
-}
-inline bool layout(NSString *name,NSArray *frames) {return command(name,"remote-layout",encode(frames));}
+inline NSString *channel(NSString *name){return mak4_remote_channel(name.UTF8String);}
+inline NSString *encode(id value){return mak4_remote_encode(value);}
+inline id decode(NSString *text){return mak4_remote_decode(text);}
+inline void publish(NSString *kind,NSString *message){mak4_remote_publish(kind.UTF8String,message);}
+inline void announce(NSString *object){mak4_remote_announce(object);}
+inline uint32_t context(NSWindow *window){return mak4_remote_context(window);}
+inline NSString *ownPort(){return mak4_remote_own_port();}
+inline bool command(NSString *name,const char *verb,NSString *argument){return mak4_remote_command(name,verb,argument);}
+inline bool layout(NSString *name,NSArray *frames){return command(name,"remote-layout",encode(frames));}
 }

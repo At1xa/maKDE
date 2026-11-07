@@ -36,6 +36,13 @@ struct mak4_panel_config mak4_surface_config(id config);
 struct mak4_surface mak4_surface_layout(id config, CGRect screen,
     struct mak4_panel_insets fixed);
 struct mak4_blur mak4_surface_blur(id config);
+/* The KSvg fixed margins of the configured panel assets, zero without
+ * them. */
+struct mak4_panel_insets mak4_surface_margins(id config);
+/* A display's panel as an owner shows it: an integrated floating panel
+ * takes floatingness, or none on a fullscreen Space. */
+struct mak4_surface mak4_surface_for(id config, CGRect screen, int fullscreen,
+    double floatingness);
 /* An [r,g,b] array of finite sRGB components in [0,1] as an autoreleased
  * NSColor, otherwise fallback. */
 id mak4_surface_color(id values, id fallback);

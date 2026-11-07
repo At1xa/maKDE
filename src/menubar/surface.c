@@ -7,6 +7,7 @@
 
 #include "../objc.h"
 #include "panel-geometry.h"
+#include "panel-image.h"
 #include "panel-theme.h"
 #include "surface.h"
 
@@ -249,4 +250,36 @@ mak4_surface_color(id values, id fallback)
 	}
 	return MSG4(id, CLS("NSColor"), "colorWithSRGBRed:green:blue:alpha:",
 	    CGFloat, c[0], CGFloat, c[1], CGFloat, c[2], CGFloat, 1);
+}
+
+struct mak4_panel_insets
+mak4_surface_margins(id config)
+{
+	struct mak4_panel_insets insets = {0, 0, 0, 0};
+	id assets = get(config, "panelAssets");
+	double m[4] = {0, 0, 0, 0};
+
+	if (!kind(assets, "NSString"))
+		return insets;
+	mak4_panel_margins(MSG(const char *, assets, "UTF8String"),
+	    is(get(config, "location"), "bottom") ? "bottom" : "top", m);
+	insets.left = (int)lround(m[0]);
+	insets.top = (int)lround(m[1]);
+	insets.right = (int)lround(m[2]);
+	insets.bottom = (int)lround(m[3]);
+	return insets;
+}
+
+struct mak4_surface
+mak4_surface_for(id config, CGRect screen, int fullscreen, double floatingness)
+{
+	id resolved = config;
+
+	if (flag(get(config, "integrated")) && flag(get(config, "floating"))) {
+		resolved = MSG(id, MSG(id, config, "mutableCopy"), "autorelease");
+		MSG2(void, resolved, "setObject:forKey:", id, MSG1(id,
+		    CLS("NSNumber"), "numberWithDouble:", double, fullscreen ? 0 :
+		    floatingness), id, STR("floatingness"));
+	}
+	return mak4_surface_layout(resolved, screen, mak4_surface_margins(config));
 }

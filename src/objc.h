@@ -58,6 +58,8 @@ mak4_string(const char *s)
 /* Exported by libobjc; unlike objc_loadWeak it leaves no autoreleased
  * reference behind, as an ARC __weak read does not. */
 id objc_loadWeakRetained(id *location);
+void *objc_autoreleasePoolPush(void);
+void objc_autoreleasePoolPop(void *pool);
 
 /* A parameter type, where function pointer types must match. */
 #ifdef __OBJC__
