@@ -21,6 +21,7 @@ static void milestone(const char *name){
 #include "owner-watch.h"
 #include "docking.h"
 #include "space-state.h"
+#include "space-fronts.h"
 #include "dock-session.h"
 #include "minimize-targets.h"
 #include "input-region.h"
@@ -449,6 +450,7 @@ static NSString *drawnApplet(NSDictionary *item){
  mak4_space_retain(&_spaceState,&_docking,(__bridge CFSetRef)liveSpaces);[self postFronts];
  _screens=expanded;
  _background.prepare(_configuration);
+ milestone("background prepared");
  // Reuse the complete Plasma compositor: shadow tiles extend beyond the panel,
  // and the masked backdrop and solid/translucent frames are composed once.
  for(const auto &target:_spaceTargets){
@@ -463,10 +465,12 @@ static NSString *drawnApplet(NSDictionary *item){
   window.level=NSStatusWindowLevel+1;window.ignoresMouseEvents=NO; // = panel-background.hpp backgroundLevel
   window.acceptsMouseMovedEvents=YES;
   menuSpaces::bind(window,target);
+  milestone("panel window bound");
   NSView *clip=[[NSView alloc] initWithFrame:NSMakeRect(0,0,NSWidth(surface.window),NSHeight(surface.window))];
   NSView *composition=[[NSView alloc] initWithFrame:NSMakeRect(0,0,NSWidth(surface.frame),surface.thickness)];
   composition.identifier=@"mak4.panel-body";composition.wantsLayer=YES;[clip addSubview:composition];
   MAK4PanelPreview *view=[[MAK4PanelPreview alloc] initWithRoot:_root model:_model];
+  milestone("panel preview initialized");
   view.drawsChrome=YES;view.frame=composition.bounds;view.accessibilityLabel=@"Oxygen panel";
   view.drawsBackground=NO;
   NSMutableDictionary *bodyConfiguration=[_configuration mutableCopy];bodyConfiguration[@"floating"]=@NO;
@@ -482,11 +486,13 @@ static NSString *drawnApplet(NSDictionary *item){
   fallback.contentLeft=surface.geometry.content.left-surface.geometry.frame.x;
   if(_fallbackPid>0)[fallback showItems:_fallbackItems ?: @[]];
   [composition addSubview:view];[composition addSubview:fallback];window.contentView=clip;[view start];
+  milestone("panel preview started");
   [_windows addObject:window];_displays.push_back(screen.frame);
  }
  for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window orderOut:nil];[window close];}
  _background.poses=[self poses];
  _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
+ milestone("panel backgrounds updated");
  [self publishFadeWindows];
  [self scheduleFrameRefresh];[self scheduleMeasure];
 }
@@ -712,22 +718,7 @@ static NSString *drawnApplet(NSDictionary *item){
 // Spaces not visited since the host started: the owner of each Space's topmost ordinary
 // window, which is the app WindowServer makes active when the Space is entered.
 - (void)seedFronts {
- using Spaces=CFArrayRef(*)(uint32_t,uint32_t,CFArrayRef);using Connection=uint32_t(*)();
- static Spaces spacesFor=(Spaces)dlsym(RTLD_DEFAULT,"SLSCopySpacesForWindows");
- static Connection connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
- auto targets=menuSpaces::targets(_spaceTopology);
- if(spacesFor && connection && nativePresentation::matchingSkyLight((void *)spacesFor)){
-  NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll|kCGWindowListExcludeDesktopElements,kCGNullWindowID));
-  for(NSDictionary *info in windows){ // front to back
-   if([info[(id)kCGWindowLayer] intValue]!=0 || [info[(id)kCGWindowAlpha] doubleValue]<=0)continue;
-   pid_t pid=[info[(id)kCGWindowOwnerPID] intValue];
-   if([NSRunningApplication runningApplicationWithProcessIdentifier:pid].activationPolicy!=NSApplicationActivationPolicyRegular)continue;
-   NSArray *ids=@[info[(id)kCGWindowNumber]];
-   NSArray *spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)ids));
-   for(NSNumber *space in spaces)for(const auto &target:targets)
-    if(target.space==space.unsignedLongLongValue && !mak4_space_front(&_spaceState,target.key().c_str()))mak4_space_set_front(&_spaceState,target.key().c_str(),pid);
-  }
- }
+ mak4_space_seed_fronts(&_spaceState,_spaceTopology);
  [self recordFront];
 }
 // "KEY=PID ..." to every Global Menu runtime: each keeps its menu on the Spaces it fronts, so a

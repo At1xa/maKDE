@@ -1,29 +1,18 @@
 #pragma once
 // Commands reach an already loaded runtime on its main loop, without another
 // injected worker. Menu input and drawing remain entirely inside the owner.
-#import <Foundation/Foundation.h>
-#include <dlfcn.h>
-#include <unistd.h>
-#include <cstring>
+#include <CoreFoundation/CoreFoundation.h>
+#include <sys/types.h>
 #include <stdexcept>
 #include <string>
 #include "control-client.h"
 
 namespace menuControl {
-inline std::string name(const std::string &path, pid_t pid) {
-    auto begin=path.find_last_of('/');
-    auto stem=path.substr(begin==std::string::npos?0:begin+1);
-    if(stem.size()>6 && stem.compare(stem.size()-6,6,".dylib")==0)stem.resize(stem.size()-6);
-    return "org.mak4.menu."+stem+"."+std::to_string(pid);
-}
-inline CFStringRef portName(const std::string &path,pid_t pid){
-    return CFStringCreateWithCString(nullptr,name(path,pid).c_str(),kCFStringEncodingUTF8);
-}
 // False means no endpoint exists. A delivery error is never silently replayed:
 // a timed-out command might already have changed the runtime.
 inline bool send(const std::string &path,pid_t pid,const std::string &command,const std::string &argument,std::string &reply){
     CFDataRef response=nullptr;
-    int result=mak4_control_send(name(path,pid).c_str(),command.c_str(),argument.c_str(),&response);
+    int result=mak4_control_send_image(path.c_str(),pid,command.c_str(),argument.c_str(),&response);
     if(!result)return false;
     if(result<0){
         throw std::runtime_error("menu runtime delivery failed ("+std::to_string(result)+"); command was not replayed");
@@ -34,30 +23,4 @@ inline bool send(const std::string &path,pid_t pid,const std::string &command,co
     return true;
 }
 
-#ifdef MAK4_MENU_CONTROL_CALL
-static CFDataRef receive(CFMessagePortRef,SInt32,CFDataRef data,void *){
-    @autoreleasepool {
-        const char *reply="ERROR: malformed menu command.\n";
-        CFIndex length=data?CFDataGetLength(data):0;
-        if(length>=2){
-            const char *bytes=(const char *)CFDataGetBytePtr(data),*end=bytes+length;
-            const char *separator=(const char *)memchr(bytes,0,length);
-            if(separator && separator<end-1 && memchr(separator+1,0,end-separator-1)==end-1)
-                reply=MAK4_MENU_CONTROL_CALL(bytes,separator+1);
-        }
-        if(!reply)reply="ERROR: menu runtime returned no reply.\n";
-        return CFDataCreate(nullptr,(const UInt8 *)reply,strlen(reply));
-    }
-}
-__attribute__((constructor)) static void listen(){
-    Dl_info image{};
-    if(!dladdr((void *)&listen,&image) || !image.dli_fname)return;
-    CFStringRef name=portName(image.dli_fname,getpid());
-    CFMessagePortRef port=CFMessagePortCreateLocal(nullptr,name,receive,nullptr,nullptr);CFRelease(name);
-    if(!port)return; // The controller retains the native API path for restricted owners.
-    CFRunLoopSourceRef source=CFMessagePortCreateRunLoopSource(nullptr,port,0);
-    CFRunLoopAddSource(CFRunLoopGetMain(),source,kCFRunLoopCommonModes);
-    CFRelease(source);CFRelease(port);
-}
-#endif
 }

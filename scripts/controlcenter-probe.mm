@@ -210,5 +210,8 @@ extern "C" const char *mak4_controlcenter_probe_call(const char *command,const c
     }
     return reply.c_str();
 }
-#define MAK4_MENU_CONTROL_CALL mak4_controlcenter_probe_call
-#include "../src/menubar/control-port.hpp"
+#include "../src/menubar/menu-control.h"
+__attribute__((constructor)) static void listen_control(void){
+    CFMessagePortRef port=mak4_menu_control_listen((const void *)&listen_control,mak4_controlcenter_probe_call);
+    if(port)CFRelease(port);
+}

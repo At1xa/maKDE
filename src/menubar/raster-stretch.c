@@ -5,19 +5,6 @@
 
 #include "raster-stretch.h"
 
-static int
-same_column(const unsigned char *pixels, size_t row, size_t height,
-    size_t pixel, size_t a, size_t b)
-{
-	size_t y;
-
-	for (y = 0; y < height; ++y)
-		if (memcmp(pixels + y * row + a * pixel,
-		    pixels + y * row + b * pixel, pixel))
-			return 0;
-	return 1;
-}
-
 CGImageRef
 mak4_raster_stretch(CGImageRef image)
 {
@@ -25,9 +12,11 @@ mak4_raster_stretch(CGImageRef image)
 	CFMutableDataRef compact;
 	CGDataProviderRef provider;
 	CGImageRef result;
-	const unsigned char *source;
+	const unsigned char *source, *scan;
 	unsigned char *pixels;
-	size_t width, height, row, pixel, middle, left, right, cap, narrow, y;
+	size_t width, height, row, middle, left, right, cap, narrow, y;
+	size_t a, b;
+	unsigned char value;
 
 	if (!image)
 		return NULL;
@@ -37,10 +26,8 @@ mak4_raster_stretch(CGImageRef image)
 	width = CGImageGetWidth(image);
 	height = CGImageGetHeight(image);
 	row = CGImageGetBytesPerRow(image);
-	pixel = CGImageGetBitsPerPixel(image) / 8;
-	if (!width || !height || !row || !pixel ||
-	    CGImageGetBitsPerPixel(image) % 8 ||
-	    height > SIZE_MAX / row || width > row / pixel)
+	if (!width || !height || !row ||
+	    height > SIZE_MAX / row || width > row)
 		return CGImageRetain(image);
 	data = CGDataProviderCopyData(CGImageGetDataProvider(image));
 	if (!data)
@@ -51,13 +38,20 @@ mak4_raster_stretch(CGImageRef image)
 	}
 	source = CFDataGetBytePtr(data);
 	middle = width / 2;
-	left = right = middle;
-	while (left && same_column(source, row, height, pixel,
-	    middle, left - 1))
-		--left;
-	while (right + 1 < width && same_column(source, row, height, pixel,
-	    middle, right + 1))
-		++right;
+	left = 0;
+	right = width - 1;
+	/* Intersect each row's constant span using contiguous byte reads. */
+	for (y = 0; y < height; y++) {
+		scan = source + y * row;
+		value = scan[middle];
+		a = b = middle;
+		while (a > left && scan[a - 1] == value)
+			a--;
+		while (b < right && scan[b + 1] == value)
+			b++;
+		left = a;
+		right = b;
+	}
 	cap = left > width - right - 1 ? left : width - right - 1;
 	/* Keep the filter footprint inside constant pixels at each seam. */
 	++cap;
@@ -72,16 +66,15 @@ mak4_raster_stretch(CGImageRef image)
 	if (narrow >= width)
 		goto unchanged;
 	cap = narrow / 2 - 1;
-	compact = CFDataCreateMutable(NULL, narrow * pixel * height);
+	compact = CFDataCreateMutable(NULL, narrow * height);
 	if (!compact)
 		goto unchanged;
-	CFDataSetLength(compact, narrow * pixel * height);
+	CFDataSetLength(compact, narrow * height);
 	pixels = CFDataGetMutableBytePtr(compact);
 	for (y = 0; y < height; ++y) {
-		memcpy(pixels + y * narrow * pixel, source + y * row,
-		    (cap + 2) * pixel);
-		memcpy(pixels + (y * narrow + cap + 2) * pixel,
-		    source + y * row + (width - cap) * pixel, cap * pixel);
+		memcpy(pixels + y * narrow, source + y * row, cap + 2);
+		memcpy(pixels + y * narrow + cap + 2,
+		    source + y * row + width - cap, cap);
 	}
 	CFRelease(data);
 	provider = CGDataProviderCreateWithCFData(compact);

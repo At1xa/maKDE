@@ -1,0 +1,67 @@
+.Dd $Mdocdate$
+.Dt MAK4-MENU-CONTROL 3
+.Os mak4
+.Sh NAME
+.Nm mak4-menu-control
+.Nd commands between a controller and a loaded menu runtime
+.Sh SYNOPSIS
+\f(CRmak4_menu_control_listen(image, call)\fR
+.Pp
+\f(CRmak4_control_name(path, pid)\fR
+.Pp
+\f(CRmak4_control_send_image(path, pid, command, argument, reply)\fR
+.Pp
+\f(CRmak4_control_send(endpoint, command, argument, reply)\fR
+.Sh DESCRIPTION
+The menu control channel delivers commands on an owner's main run loop.
+A request contains a command, a zero byte, an argument and a final zero byte.
+The listener rejects missing terminators and extra trailing data before calling
+the runtime.
+.Bl -tag -width Ds
+.It Fn mak4_menu_control_listen
+Finds the image containing
+.Em image
+and registers a local message port.
+Returns an owned port, or \f(CRNULL\fR when registration fails.
+The caller invalidates and releases the port during retirement.
+The reply returned by
+.Em call
+must survive until the listener copies the reply.
+A null reply becomes an error response.
+.It Fn mak4_control_name
+Returns an owned name in the form \f(CRorg.mak4.menu.STEM.PID\fR.
+The stem is the UTF-8 basename of
+.Em path ,
+with a trailing \f(CR.dylib\fR removed.
+Invalid UTF-8, an empty basename or a nonpositive PID returns \f(CRNULL\fR.
+.It Fn mak4_control_send_image
+Builds the endpoint name with the same function as the listener, then sends
+one request.
+.It Fn mak4_control_send
+Sends one request to an explicit endpoint.
+.El
+.Pp
+The send functions set
+.Em reply
+to an owned data object on success and to \f(CRNULL\fR
+on failure.
+A return value of \f(CR1\fR means delivery completed; \f(CR0\fR means no endpoint
+exists.
+A negative result is a delivery error.
+The controller must not replay
+a delivery error because the command may already have changed the runtime.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/menubar/control-name.c
+Shared endpoint construction.
+.It Pa src/menubar/control-client.c
+Request framing and delivery.
+.It Pa src/menubar/menu-control.c
+Main-loop listener and request validation.
+.It Pa src/menubar/control-port.hpp
+String and exception adapter for remaining C++ callers.
+.El
+.Sh SEE ALSO
+.Xr mak4 1 ,
+.Xr mak4-research-index 7 ,
+.Xr mak4-runtime-failures 7

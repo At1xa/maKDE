@@ -1,15 +1,15 @@
 #pragma once
 #include "../iconcache.hpp"
+#include "frame-piece.h"
 namespace oxygenPanel {
-// solid: an opaque one-colour piece (the mask centers), filled instead of resampled
-// from 1024x1024 on every render; the result is identical and half the render time.
-// A solid piece keeps only its colour; its source bitmap is released.
+// Uniform centers use colour fills instead of image resampling.
 // tile: a centre KSvg repeats at its natural size (hint-tile-center) instead of stretching.
 struct Piece { CGImageRef image=nullptr; double w=0,h=0; bool solid=false; CGFloat rgba[4]{}; bool tile=false; };
-inline void findSolid(Piece &p){
- auto px=imagePixels(p.image);if(px[3]!=255)return;
- for(size_t i=4;i<px.size();i+=4)if(memcmp(&px[i],&px[0],4))return;
- p.solid=true;for(int k=0;k<4;k++)p.rgba[k]=px[k]/255.0;
+inline void prepareCenter(Piece &p){
+ double rgba[4];int result=mak4_frame_piece(p.image,rgba);
+ need(result>=0,"Cannot measure source artwork");
+ if(!result)return;
+ p.solid=true;for(int k=0;k<4;k++)p.rgba[k]=rgba[k];
  CGImageRelease(p.image);p.image=nullptr;
 }
 // only: when set, loads just that side's pieces and masks (e.g. "north").
@@ -35,7 +35,7 @@ struct Assets {
    if(name.find("center")!=std::string::npos){
     auto side=name.rfind("mask-",0)==0?name.substr(5):name;side=side.substr(0,side.find('-'));
     p.tile=tiled.count(side)>0;
-    findSolid(p);
+    prepareCenter(p);
    }
   }
   need(found,"Missing Oxygen frame: "+only);

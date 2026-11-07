@@ -5,6 +5,7 @@
 #include <unistd.h>
 
 #include "menu-control.h"
+#include "control-name.h"
 
 void *objc_autoreleasePoolPush(void);
 void objc_autoreleasePoolPop(void *pool);
@@ -46,18 +47,10 @@ mak4_menu_control_listen(const void *image,
 	CFRunLoopSourceRef source;
 	CFStringRef name;
 	Dl_info info;
-	const char *stem;
-	size_t n;
 
 	if (!dladdr(image, &info) || !info.dli_fname)
 		return NULL;
-	stem = strrchr(info.dli_fname, '/');
-	stem = stem ? stem + 1 : info.dli_fname;
-	n = strlen(stem);
-	if (n > 6 && !strcmp(stem + n - 6, ".dylib"))
-		n -= 6;
-	name = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.mak4.menu.%.*s.%d"),
-	    (int)n, stem, (int)getpid());
+	name = mak4_control_name(info.dli_fname, (int)getpid());
 	if (!name)
 		return NULL;
 	port = CFMessagePortCreateLocal(NULL, name, receive, &context, NULL);

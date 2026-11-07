@@ -1245,7 +1245,7 @@ static int
 panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 {
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
-	uint64_t ws_start, menu_start, host_start, tray_start;
+	uint64_t ws_start, menu_start, host_start, tray_start, status_start;
 	pid_t old_menus, old_host, menu_job, host_spawn;
 	pid_t height_job, tray_job;
 	int rc, icon_rc, host_rc, menu_rc, status_rc, serving[2];
@@ -1327,6 +1327,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 			if (menubar_icons("on", 0, NULL))
 				_exit(2);
 		}
+		part_time("icons", tray_start);
 		_exit(0);
 	}
 	/*
@@ -1378,13 +1379,16 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		acknowledged = read(serving[0], &byte, 1);
 	} while (acknowledged < 0 && errno == EINTR);
 	close(serving[0]);
+	part_time("transport", host_start);
 	rc = wait_status(height_job);
 	icon_rc = wait_status(tray_job);
 	status_rc = acknowledged == 1 && byte == 'S' ? 0 : 1;
+	status_start = now_ms();
 	if (!status_rc && !rc && !icon_rc)
 		status_rc = panel_status("apply",
 		    pathf("%s/status.log", panel_state),
 		    (int)status_items->n, status_items->v);
+	part_time("status", status_start);
 	part_time("system-tray", tray_start);
 	/* Join every starter before rollback can stop its processes. */
 	host_rc = wait_status(host_spawn);

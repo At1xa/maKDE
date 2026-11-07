@@ -1,8 +1,20 @@
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <sys/types.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 
 #include "status-offer.h"
+
+static double
+milliseconds(void)
+{
+	struct timespec t;
+
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec * 1000.0 + t.tv_nsec / 1000000.0;
+}
 
 static kern_return_t
 existing(task_t task, mach_port_t host, mach_port_t *remote)
@@ -52,6 +64,9 @@ mak4_status_offer(pid_t pid, const char *service,
 	kern_return_t result;
 	unsigned i;
 	int bound, owned = 0;
+	const char *profile = getenv("MAK4_TIMING");
+	int timing = profile && *profile;
+	double start = timing ? milliseconds() : 0, binding = 0;
 
 	if (!bind || pid <= 0)
 		return KERN_INVALID_ARGUMENT;
@@ -78,6 +93,8 @@ mak4_status_offer(pid_t pid, const char *service,
 	}
 	if (result != KERN_SUCCESS)
 		goto done;
+	if (timing)
+		binding = milliseconds();
 	bound = bind(remote, task, &owned);
 	result = bound > 0 ? KERN_SUCCESS : KERN_FAILURE;
 	/* Completion ownership and pending work outlive this callback. */
@@ -91,6 +108,11 @@ mak4_status_offer(pid_t pid, const char *service,
 		mach_port_deallocate(mach_task_self(), extracted);
 	}
 done:
+	if (timing)
+		fprintf(stderr, "status offer pid %d: prepare %.3f bind %.3f "
+		    "total %.3f ms\n", pid, binding ? binding - start : 0,
+		    binding ? milliseconds() - binding : 0,
+		    milliseconds() - start);
 	if (MACH_PORT_VALID(task))
 		mach_port_deallocate(mach_task_self(), task);
 	mach_port_deallocate(mach_task_self(), host);

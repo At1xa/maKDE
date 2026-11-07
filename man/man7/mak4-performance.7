@@ -39,6 +39,21 @@ Capability endpoints remain validated before unchanged-frame suppression.
 Only successful sends replace the retained current frame; queue pressure keeps
 the current frame and endpoint for retry.
 .Pp
+Space front discovery
+.Pq Xr mak4-space-fronts 3
+caches owner policy within
+one startup scan and stops once every target has a front.
+Known fronts
+require no window snapshot.
+.Pp
+Mask compaction intersects constant spans with contiguous row reads.
+Exact
+pixel reconstruction, padded rows and row-dependent cap widths are checked by
+.Sy make test-raster-stretch .
+Uniform frame centers use the
+frame-piece classifier
+.Pq Xr mak4-frame-piece 3 .
+.Pp
 The WindowServer runtime retires native outputs and leaves panel artwork to
 the panel host.
 Runtime replacement replays the recorded retirement settings.
@@ -53,6 +68,12 @@ Record the machine, scenario and
 sample count with a measurement.
 A short idle observation or synthetic click
 fixture does not establish whole-desktop performance.
+.Pp
+\f(CRMAK4_TIMING=1\fR also records capability preparation and binding durations in
+the status-owner log.
+Module jobs with \f(CRMAK4_PARTS\fR set write separate
+\f(CRpanel-icons.time\fR, \f(CRpanel-transport.time\fR and \f(CRpanel-status.time\fR records.
+These isolate icon setup, host transport readiness and status adoption.
 .Pp
 Both
 .Sy mak4 off

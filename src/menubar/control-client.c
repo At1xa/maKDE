@@ -4,12 +4,12 @@
 #include <string.h>
 
 #include "control-client.h"
+#include "control-name.h"
 
-int
-mak4_control_send(const char *endpoint, const char *command,
+static int
+send(CFStringRef name, const char *command,
     const char *argument, CFDataRef *reply)
 {
-	CFStringRef name;
 	CFMessagePortRef port;
 	CFMutableDataRef request;
 	size_t a, b, length;
@@ -17,12 +17,9 @@ mak4_control_send(const char *endpoint, const char *command,
 	SInt32 result;
 
 	*reply = NULL;
-	name = CFStringCreateWithCString(NULL, endpoint,
-	    kCFStringEncodingUTF8);
 	if (!name)
 		return kCFMessagePortTransportError;
 	port = CFMessagePortCreateRemote(NULL, name);
-	CFRelease(name);
 	if (!port)
 		return 0;
 	a = strlen(command);
@@ -53,4 +50,29 @@ mak4_control_send(const char *endpoint, const char *command,
 		return result ? result : kCFMessagePortTransportError;
 	}
 	return 1;
+}
+
+int
+mak4_control_send(const char *endpoint, const char *command,
+    const char *argument, CFDataRef *reply)
+{
+	CFStringRef name = CFStringCreateWithCString(NULL, endpoint,
+	    kCFStringEncodingUTF8);
+	int result = send(name, command, argument, reply);
+
+	if (name)
+		CFRelease(name);
+	return result;
+}
+
+int
+mak4_control_send_image(const char *path, int pid, const char *command,
+    const char *argument, CFDataRef *reply)
+{
+	CFStringRef name = mak4_control_name(path, pid);
+	int result = send(name, command, argument, reply);
+
+	if (name)
+		CFRelease(name);
+	return result;
 }
