@@ -5,6 +5,8 @@
 extern "C" {
 #endif
 int mak4_status_contract(void);
+/* Autoreleased native item snapshot, including unbacked logical models. */
+void *mak4_status_native_items(void);
 /* Main thread: 1 disposed, 0 retry, -1 unsupported item or content. */
 int mak4_status_dispose_backings(void *item, void *retired_window);
 /*

@@ -1,0 +1,381 @@
+// Extended SwiftUI status-item probe:
+// 1. Windowless creation of NSHostingView under menubar-status-test.dylib (zero native windows)
+// 2. Multi-control SwiftUI HStack (2 Buttons + Toggle) AX discovery & keyboard Tab/Space navigation
+// 3. Space & display/scale transitions (1x <-> 2x, moved slots, NSWorkspaceActiveSpaceDidChangeNotification)
+// 4. Other event types (right-click, other-click, mouseMoved, mouseDragged, 2D scroll, keyDown/Up, modifiers)
+// 5. Clean native restoration with continuous NSWindow identity.
+import AppKit
+import SwiftUI
+
+final class ExtendedState: ObservableObject {
+    @Published var alpha = 0
+    @Published var beta = 0
+    @Published var toggled = false
+    @Published var open = false
+}
+
+struct ExtendedContent: View {
+    @ObservedObject var state: ExtendedState
+    var body: some View {
+        HStack(spacing: 4) {
+            Button("A\(state.alpha)") { state.alpha += 1; state.open.toggle() }
+                .buttonStyle(.plain)
+                .popover(isPresented: $state.open, arrowEdge: .bottom) {
+                    Text("SwiftUI extended probe").padding(12)
+                }
+            Button("B\(state.beta)") { state.beta += 1 }
+                .buttonStyle(.plain)
+            Toggle("T", isOn: $state.toggled)
+                .toggleStyle(.checkbox)
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+final class TrackingHostingView<Content: View>: NSHostingView<Content> {
+    var rightDown = 0
+    var otherDown = 0
+    var moved = 0
+    var dragged = 0
+    var scrollCount = 0
+    var lastDeltaX: CGFloat = 0
+    var lastDeltaY: CGFloat = 0
+    var keyDowns = 0
+    var backingChanges = 0
+
+    override func rightMouseDown(with event: NSEvent) {
+        rightDown += 1
+        super.rightMouseDown(with: event)
+    }
+    override func otherMouseDown(with event: NSEvent) {
+        otherDown += 1
+        super.otherMouseDown(with: event)
+    }
+    override func mouseMoved(with event: NSEvent) {
+        moved += 1
+        super.mouseMoved(with: event)
+    }
+    override func mouseDragged(with event: NSEvent) {
+        dragged += 1
+        super.mouseDragged(with: event)
+    }
+    override func scrollWheel(with event: NSEvent) {
+        scrollCount += 1
+        lastDeltaX = event.deltaX
+        lastDeltaY = event.deltaY
+        super.scrollWheel(with: event)
+    }
+    override func keyDown(with event: NSEvent) {
+        keyDowns += 1
+        super.keyDown(with: event)
+    }
+    override func viewDidChangeBackingProperties() {
+        backingChanges += 1
+        super.viewDidChangeBackingProperties()
+    }
+}
+
+func check(_ cond: Bool, _ msg: String) {
+    if !cond {
+        fputs("FAIL: \(msg)\n", stderr)
+        exit(1)
+    }
+}
+
+func pump(_ seconds: TimeInterval = 0.05) {
+    let deadline = Date().addingTimeInterval(seconds)
+    while Date() < deadline {
+        if let e = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01),
+                                   inMode: .default, dequeue: true) {
+            NSApp.sendEvent(e)
+        }
+    }
+}
+
+final class FullscreenTransition: NSObject, NSWindowDelegate {
+    private(set) var restored = false
+    private var entered = false
+    private var exited = false
+    private var failed = false
+
+    func windowDidEnterFullScreen(_ notification: Notification) { entered = true }
+    func windowDidExitFullScreen(_ notification: Notification) { exited = true }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { failed = true }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { failed = true }
+
+    private func wait(_ condition: () -> Bool) -> Bool {
+        let deadline = Date().addingTimeInterval(8)
+        while !condition() && !failed && Date() < deadline { pump(0.01) }
+        return condition() && !failed
+    }
+
+    func run(space: () -> UInt64, validate: (String) -> Bool) -> Bool {
+        let previous = NSWorkspace.shared.frontmostApplication
+        let initialSpace = space()
+        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 480, height: 300),
+            styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: true)
+        window.title = "mak4 SwiftUI retirement fixture"
+        window.isReleasedWhenClosed = false
+        window.collectionBehavior = [.fullScreenPrimary]
+        window.delegate = self
+        defer {
+            if window.styleMask.contains(.fullScreen) {
+                failed = false
+                window.toggleFullScreen(nil)
+                _ = wait { self.exited }
+            }
+            window.close()
+            NSApp.setActivationPolicy(.prohibited)
+            previous?.activate(options: [])
+            restored = wait {
+                space() == initialSpace && (previous == nil || previous!.isTerminated ||
+                    NSWorkspace.shared.frontmostApplication?.processIdentifier == previous!.processIdentifier)
+            }
+        }
+        guard initialSpace != 0 else { return false }
+        NSApp.setActivationPolicy(.regular)
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        guard wait({ NSApp.isActive && window.isKeyWindow && window.isOnActiveSpace }) else {
+            fputs("fullscreen fixture did not become active\n", stderr)
+            return false
+        }
+        window.toggleFullScreen(nil)
+        guard wait({ self.entered && space() != initialSpace && space() != 0 }) else {
+            fputs("fullscreen fixture did not enter a new Space\n", stderr)
+            return false
+        }
+        print("live fullscreen Space=\(space()) from=\(initialSpace)")
+        pump(0.1)
+        guard validate("fullscreen") else { return false }
+        window.toggleFullScreen(nil)
+        guard wait({ self.exited && space() == initialSpace }) else {
+            fputs("fullscreen fixture did not return to its original Space\n", stderr)
+            return false
+        }
+        pump(0.1)
+        return validate("desktop")
+    }
+}
+
+@_silgen_name("mak4_status_pixels_listen")
+func mak4_status_pixels_listen(_ service: UnsafePointer<CChar>, _ port: UnsafeMutablePointer<mach_port_t>) -> kern_return_t
+@_silgen_name("mak4_status_pixels_close")
+func mak4_status_pixels_close(_ port: mach_port_t)
+@_silgen_name("mak4_status_transition_state")
+func mak4_status_transition_state(_ fullscreen: Int32, _ space: UInt64) -> Int32
+
+typealias CallFn = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?
+typealias StateFn = @convention(c) (AnyObject) -> AnyObject?
+typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
+
+@main struct SwiftUIExtendedProbe {
+    static func main() throws {
+        let live = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--fullscreen"
+        guard CommandLine.arguments.count == 3 || live else {
+            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen]\n", stderr)
+            exit(2)
+        }
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.finishLaunching()
+
+        let ch = ProcessInfo.processInfo.environment["MAK4_PANEL_CHANNEL"] ?? "swiftui-extended"
+        let service = "org.mak4.panel.status-pixels.\(ch)"
+        var receiver: mach_port_t = 0
+        let listened = service.withCString { mak4_status_pixels_listen($0, &receiver) }
+        check(listened == KERN_SUCCESS, "pixel receiver listen")
+        defer { mak4_status_pixels_close(receiver) }
+
+        let tmp = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("mak4-swiftui-ext-\(getpid())")
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try "{\"location\":\"top\",\"integrated\":true,\"thickness\":48,\"customViews\":true}"
+            .write(to: tmp.appendingPathComponent("bar.json"), atomically: true, encoding: .utf8)
+
+        guard let handle = dlopen(CommandLine.arguments[1], RTLD_NOW | RTLD_LOCAL),
+              let sym = dlsym(handle, "mak4_menubar_status_call"),
+              let stateSym = dlsym(handle, "mak4_status_lifecycle_state"),
+              let axSym = dlsym(handle, "mak4_status_accessibility") else {
+            fputs("FAIL: cannot load status test dylib\n", stderr)
+            exit(1)
+        }
+        let call = unsafeBitCast(sym, to: CallFn.self)
+        let stateFn = unsafeBitCast(stateSym, to: StateFn.self)
+        let axFn = unsafeBitCast(axSym, to: AxFn.self)
+        func run(_ verb: String, _ arg: String) -> String {
+            let ptr = verb.withCString { v in arg.withCString { a in call(v, a) } }
+            return ptr.map { String(cString: $0) } ?? ""
+        }
+
+        check(run("set", tmp.path).hasPrefix("PASS:"), "initial set")
+
+        // 1. Windowless SwiftUI status item creation (no native status window!)
+        let state = ExtendedState()
+        let hosting = TrackingHostingView(rootView: ExtendedContent(state: state))
+        hosting.frame = NSRect(x: 0, y: 0, width: 110, height: 22)
+        let item = NSStatusBar.system.statusItem(withLength: 110)
+        item.view = hosting
+        pump(0.1)
+
+        guard let modelWindow = hosting.window else {
+            check(false, "SwiftUI hosting view must get paused unbacked modelWindow")
+            exit(1)
+        }
+        check(modelWindow.windowNumber == -1, "SwiftUI modelWindow must be unbacked (windowNumber == -1)")
+        let fWindowIvar = class_getInstanceVariable(NSStatusItem.self, "_fWindow")!
+        let cgsIvar = class_getInstanceVariable(NSStatusItem.self, "_cgsItem")!
+        check(object_getIvar(item, fWindowIvar) == nil, "_fWindow must stay nil")
+        check(object_getIvar(item, cgsIvar) == nil, "_cgsItem must stay nil")
+
+        // 2. Discover multi-control SwiftUI AX elements
+        let requester = Process()
+        requester.executableURL = URL(fileURLWithPath: CommandLine.arguments[2])
+        requester.arguments = [String(getpid())]
+        try requester.run()
+        while requester.isRunning { pump(0.01) }
+        check(requester.terminationStatus == 0, "external AX request")
+        check(run("set", tmp.path).hasPrefix("PASS:"), "republish set")
+        pump(0.1)
+        guard let record = stateFn(item) as? [String: Any],
+              let wid = record["identity"] as? UInt64,
+              let axDesc = axFn(hosting, 0) as? [String: Any],
+              let controls = axDesc["axControls"] as? [[String: Any]] else {
+            check(false, "SwiftUI record and axControls published")
+            exit(1)
+        }
+        check(controls.count >= 3, "Expected >=3 SwiftUI controls (2 buttons + toggle), got \(controls.count)")
+
+        // Place on screen 1 at 2x scale
+        check(run("remote-status-layout", "\(getpid()) 1000 800 48 1").hasPrefix("PASS:"), "panel layout")
+        let layout1 = "[{\"window\":\(wid),\"frame\":\"{{300, 800}, {110, 48}}\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":2}]"
+        check(run("remote-layout", layout1).hasPrefix("PASS:"), "place slot 1")
+        pump(0.05)
+
+        // Activate every SwiftUI control independently via remote-ax
+        for ctrl in controls {
+            let cid = ctrl["id"] as! String
+            check(run("remote-ax", "\(wid) \(cid)").hasPrefix("PASS:"), "remote-ax \(cid)")
+            pump(0.05)
+        }
+        check(state.alpha >= 1 && state.beta >= 1 && state.toggled,
+              "All 3 SwiftUI controls activated independently (a=\(state.alpha) b=\(state.beta) t=\(state.toggled))")
+        state.open = false
+        pump(0.05)
+
+        // Multi-control keyboard Tab + Space navigation
+        let alphaBefore = state.alpha
+        let betaBefore = state.beta
+        check(run("remote-input", "\(wid) 10 10 24 1.0 0 0 1 0 0 48 09").hasPrefix("PASS:"), "Tab 1")
+        check(run("remote-input", "\(wid) 10 10 24 1.1 0 0 1 0 0 49 20").hasPrefix("PASS:"), "Space 1")
+        check(run("remote-input", "\(wid) 10 10 24 1.2 0 0 1 0 0 48 09").hasPrefix("PASS:"), "Tab 2")
+        check(run("remote-input", "\(wid) 10 10 24 1.3 0 0 1 0 0 49 20").hasPrefix("PASS:"), "Space 2")
+        pump(0.05)
+        check(state.alpha == alphaBefore + 1 && state.beta == betaBefore + 1,
+              "Tab+Space navigated across SwiftUI controls")
+        state.open = false
+        pump(0.05)
+
+        // 3. Space & display/scale transition (move slot + scale 2 -> 1 -> 2 + Space change notice)
+        let layout2 = "[{\"window\":\(wid),\"frame\":\"{{600, 700}, {110, 48}}\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":1}]"
+        check(run("remote-layout", layout2).hasPrefix("PASS:"), "transition slot 2 (1x)")
+        NSWorkspace.shared.notificationCenter.post(
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: NSWorkspace.shared)
+        pump(0.1)
+        check(modelWindow.frame.origin.x == 600 && modelWindow.frame.origin.y == 700,
+              "modelWindow followed display/Space transition")
+        let layout3 = "[{\"window\":\(wid),\"frame\":\"{{400, 820}, {110, 48}}\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":2}]"
+        check(run("remote-layout", layout3).hasPrefix("PASS:"), "transition slot 3 (2x)")
+        pump(0.1)
+        check(modelWindow.windowNumber == -1, "still unbacked after Space/display transitions")
+
+        // 4. Other event types after transition
+        check(run("remote-input", "\(wid) 3 55 24 2.0 0 0 1 1 524288 0 -").hasPrefix("PASS:"), "rightMouseDown")
+        check(run("remote-input", "\(wid) 25 55 24 2.1 0 0 1 2 524288 0 -").hasPrefix("PASS:"), "otherMouseDown")
+        check(run("remote-input", "\(wid) 5 55 24 2.2 0 0 1 0 0 0 -").hasPrefix("PASS:"), "mouseMoved")
+        check(run("remote-input", "\(wid) 6 56 24 2.3 0 0 1 0 0 0 -").hasPrefix("PASS:"), "mouseDragged")
+        check(run("remote-input", "\(wid) 22 55 24 2.4 2.5 -1.5 1 0 0 0 -").hasPrefix("PASS:"), "2D scrollWheel")
+        pump(0.05)
+        check(hosting.rightDown >= 1 && hosting.otherDown >= 1 && hosting.moved >= 1 &&
+              hosting.dragged >= 1 && hosting.scrollCount >= 1 &&
+              hosting.lastDeltaY > 2.0 && hosting.lastDeltaX < -1.0,
+              "Other event types delivered to SwiftUI hosting view after transition")
+
+        if live {
+            typealias SpaceFn = @convention(c) () -> UInt64
+            guard let symbol = dlsym(handle, "mak4_native_space") else {
+                check(false, "native Space query available")
+                return
+            }
+            let space = unsafeBitCast(symbol, to: SpaceFn.self)
+            let transition = FullscreenTransition()
+            let passed = transition.run(space: { space() }) { stage in
+                let deadline = Date().addingTimeInterval(2)
+                var placed = false
+                repeat {
+                    placed = mak4_status_transition_state(stage == "fullscreen" ? 1 : 0, space()) != 0
+                    if !placed { pump(0.05) }
+                } while !placed && Date() < deadline
+                guard placed else { return false }
+                guard hosting.window === modelWindow && modelWindow.windowNumber == -1 &&
+                    object_getIvar(item, fWindowIvar) == nil && object_getIvar(item, cgsIvar) == nil else {
+                    fputs("native status resources returned during \(stage)\n", stderr)
+                    return false
+                }
+                guard run("remote-layout", layout3).hasPrefix("PASS:") else { return false }
+                pump(0.1)
+                guard modelWindow.frame == NSRect(x: 400, y: 820, width: 110, height: 48),
+                    let metadata = axFn(hosting, 0) as? [String: Any],
+                    let currentControls = metadata["axControls"] as? [[String: Any]] else { return false }
+                let before = state.beta
+                for control in currentControls {
+                    guard let label = control["label"] as? String, label.hasPrefix("B"),
+                        let identity = control["id"] as? String else { continue }
+                    guard run("remote-ax", "\(wid) \(identity)").hasPrefix("PASS:") else { return false }
+                    pump(0.05)
+                    break
+                }
+                guard state.beta == before + 1 else {
+                    fputs("SwiftUI control failed after \(stage) transition\n", stderr)
+                    return false
+                }
+                print("PASS: SwiftUI unbacked model, geometry and action after live \(stage) transition")
+                return true
+            }
+            check(passed, "live SwiftUI fullscreen Space round trip")
+            check(transition.restored, "original Space and foreground restored")
+        }
+
+        // 5. Restore to native NSStatusBarWindow with continuous NSWindow identity
+        check(run("restore", "").hasPrefix("PASS:"), "restore")
+        pump(0.05)
+        check(hosting.window === modelWindow, "restored window keeps exact NSWindow identity")
+        check(modelWindow.windowNumber > 0, "restored window has real WindowServer windowNumber")
+        check(object_getIvar(item, fWindowIvar) != nil && object_getIvar(item, cgsIvar) != nil,
+              "native _fWindow and _cgsItem restored")
+        let nativeLayout = class_getInstanceMethod(NSWindow.self,
+            NSSelectorFromString("_changeWindowFrameFromConstraintsIfNecessary"))!
+        let restoredImplementation = method_getImplementation(nativeLayout)
+        check(run("set", tmp.path).hasPrefix("PASS:"), "second retirement")
+        check(hosting.window === modelWindow && modelWindow.windowNumber == -1,
+              "second retirement preserves unbacked model identity")
+        check(method_getImplementation(nativeLayout) != restoredImplementation,
+              "native layout gate reinstalls")
+        check(run("remote-status-layout", "\(getpid()) 1000 800 48 1").hasPrefix("PASS:"),
+              "second panel layout")
+        let secondIdentity = (stateFn(item) as! [String: Any])["identity"] as! UInt64
+        let secondLayout = "[{\"window\":\(secondIdentity),\"frame\":\"{{400, 820}, {110, 48}}\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":2}]"
+        check(run("remote-layout", secondLayout).hasPrefix("PASS:"), "second slot layout")
+        pump(0.1)
+        check(modelWindow.frame == NSRect(x: 400, y: 820, width: 110, height: 48),
+              "second retired model keeps panel geometry through layout")
+        check(run("restore", "").hasPrefix("PASS:"), "second restoration")
+        check(method_getImplementation(nativeLayout) == restoredImplementation,
+              "native layout implementation restored")
+        check(hosting.window === modelWindow && modelWindow.windowNumber > 0,
+              "second restoration preserves native model identity")
+        NSStatusBar.system.removeStatusItem(item)
+        print("PASS: SwiftUI windowless creation, multi-control AX/Tab navigation, Space/display transitions, extended events and native restoration")
+    }
+}

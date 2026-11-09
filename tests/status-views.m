@@ -45,6 +45,7 @@ main(void)
 		NSView *view = [[NSView alloc]
 		    initWithFrame:NSMakeRect(0, 0, 22, 22)];
 		NSGraphicsContext *context;
+		NSWindow *model;
 
 		[NSApplication sharedApplication];
 		/* The contract: AppKit raises for a windowless view. */
@@ -55,6 +56,18 @@ main(void)
 		context = NSGraphicsContext.currentContext;
 		CHECK(focuses(view));
 		CHECK(NSGraphicsContext.currentContext == context);
+		model = [[NSWindow alloc]
+		    initWithContentRect:NSMakeRect(0, 0, 22, 22)
+		    styleMask:NSWindowStyleMaskBorderless
+		    backing:NSBackingStoreBuffered defer:YES];
+		model.releasedWhenClosed = NO;
+		[model.contentView addSubview:view];
+		CHECK(view.window == model && model.windowNumber == -1);
+		CHECK(focuses(view));
+		CHECK(model.windowNumber == -1);
+		CHECK(NSGraphicsContext.currentContext == context);
+		[view removeFromSuperview];
+		[model close];
 		mak4_status_views_unhook();
 		CHECK(!mak4_status_views_hooked());
 		CHECK(!focuses(view));

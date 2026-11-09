@@ -9,6 +9,7 @@
 
 #include "status-contract.h"
 #include "status-model.h"
+#include "status-model-layout.h"
 
 static Method awake;
 static IMP original;
@@ -291,6 +292,8 @@ mak4_status_model_attach(void *window, void *view)
 	    sel_registerName("contentView"));
 	if (!content)
 		return 0;
+	if (!mak4_status_model_layout_hook())
+		return 0;
 	if (objc_getAssociatedObject(window, rootkey) == view)
 		return object(view, "window") == window;
 	mak4_status_model_detach(window);
@@ -535,6 +538,7 @@ mak4_status_model_forget(void *window)
 void
 mak4_status_model_unhook(void)
 {
+	mak4_status_model_layout_unhook();
 	if (visibility &&
 	    method_getImplementation(visibility) == (IMP)visible) {
 		method_setImplementation(visibility, originalvisibility);
@@ -594,8 +598,13 @@ mak4_status_view_requires_window(void *value)
 	Class class;
 	CFArrayRef children;
 	CFIndex i;
+	SEL windowless = sel_registerName("mak4WindowlessTrayView");
 
 	if (!view)
+		return 0;
+	if (((signed char (*)(id, SEL, SEL))objc_msgSend)(view,
+	    sel_registerName("respondsToSelector:"), windowless) &&
+	    ((signed char (*)(id, SEL))objc_msgSend)(view, windowless))
 		return 0;
 	class = object_getClass(view);
 	if (view_overrides_window_hooks(class))

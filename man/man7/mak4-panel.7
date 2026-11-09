@@ -58,6 +58,15 @@ The host does not send an unchanged frame.
 Tray sources receive native pointer events.
 A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
+.Pp
+For an owner without a runtime,
+.Pa ax-menu-view.m
+displays authoritative AX
+titles.
+Menu actions
+.Pq Xr mak4-menu-actions 3
+owns queued presses and
+cancellations without blocking the host.
 .Ss Messages
 The composition and fade messages of the host are:
 .Bl -tag -width 3n -compact
@@ -97,7 +106,8 @@ Fullscreen coverage cannot change that saved state.
 Adopts the saved pose directly.
 .El
 .Ss Coverage
-With adaptive opacity, the opacity of the panel depends on whether a window covers the panel.
+Adaptive opacity follows
+.Xr mak4-window-coverage 3 .
 The host counts only the windows on the evaluated desktop.
 During a desktop switch, WindowServer shows the windows of the two desktops.
 .Bl -tag -width Ds
@@ -158,12 +168,13 @@ Convert Plasma geometry.
 Puts the cached artwork, backdrop and shadow in the panel window.
 .It Pa remote-surface.hpp
 The messages of an owner.
-.It Pa remote-view.hpp
+.It Pa remote-view.m
 The slot geometry of one source.
 .El
 .Sh SEE ALSO
 .Xr mak4-composition-cache 3 ,
 .Xr mak4-fade-sources 3 ,
+.Xr mak4-menu-actions 3 ,
 .Xr mak4-owner-watch 3 ,
 .Xr mak4-retired-keys 3 ,
 .Xr mak4-source-layout 3 ,

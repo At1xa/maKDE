@@ -8,6 +8,14 @@
 #include "../src/menubar/icon-owner.h"
 #include "../src/menubar/status-contract.h"
 #include "../src/menubar/status-lifecycle.h"
+#include "../src/menubar/status-model.h"
+
+@interface WindowlessOwnerView : NSView
+@end
+@implementation WindowlessOwnerView
+- (BOOL)mak4WindowlessTrayView { return YES; }
+- (void)viewDidMoveToWindow { [super viewDidMoveToWindow]; }
+@end
 
 static unsigned notifications;
 
@@ -45,6 +53,10 @@ main(void)
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:
 		           NSApplicationActivationPolicyProhibited];
+		require(!mak4_status_view_requires_window(
+		    (__bridge void *)[WindowlessOwnerView new]),
+		    "explicit windowless view keeps its windowless contract "
+		    "despite window-change callbacks");
 		require(mak4_status_contract(), "admitted AppKit contract");
 		getter = class_getInstanceMethod(NSStatusItem.class,
 		                                 sel_registerName("_window"));

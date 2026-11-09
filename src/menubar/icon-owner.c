@@ -57,24 +57,13 @@ mak4_icon_owner_watch(void (*changed)(void))
 id
 mak4_icon_owner_find(const char *autosave)
 {
-	const uint32_t words[] = {0xf9400400, 0xd65f03c0};
-	Class bar = objc_getClass("NSStatusBar"), replicant;
-	Method method;
-	id items, all, item, name, wanted;
-	const void *code;
+	Class replicant;
+	id all, item, name, wanted;
 	unsigned long i, n;
 
-	if (!autosave || !mak4_status_contract() || !bar)
+	if (!autosave)
 		return 0;
-	method = class_getInstanceMethod(bar, sel_registerName("_statusItems"));
-	if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8"))
-		return 0;
-	code = ptrauth_strip((void *)method_getImplementation(method),
-	    ptrauth_key_function_pointer);
-	if (memcmp(code, words, sizeof(words)))
-		return 0;
-	items = MSG(id, MSG(id, (id)bar, "systemStatusBar"), "_statusItems");
-	all = items ? MSG(id, items, "allObjects") : 0;
+	all = mak4_status_native_items();
 	n = all ? MSG(unsigned long, all, "count") : 0;
 	replicant = objc_getClass("NSStatusItemReplicant");
 	wanted = STR(autosave);

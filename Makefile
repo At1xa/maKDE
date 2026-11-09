@@ -318,9 +318,20 @@ build/menubar.dylib: build/companion-policy.o $(SERVER_OBJECTS)
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
-STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-model.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o
+STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-model.o build/status-model-layout.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o
 
-build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h
+build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h src/menubar/status-model-layout.h
+
+build/status-model-layout.o: src/menubar/status-model-layout.c src/menubar/status-model-layout.h src/menubar/status-model.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/status-model-layout-test: tests/status-model-layout.m build/status-model-layout.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-model-layout.o -framework AppKit -o $@
+.PHONY: test-status-model-layout
+test-status-model-layout: build/status-model-layout-test
+	./build/status-model-layout-test
+test-suite: test-status-model-layout
 
 build/popup-material.o: src/menubar/popup-material.c src/menubar/popup-material.h src/objc.h
 
@@ -884,7 +895,7 @@ TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/tray-metrics.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/update-schedule.o build/owner-watch.o build/window-events.o build/status-notice.o
 
 PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/dock-session.o build/menu-query.o build/native-overview.o build/remote-view.o
-PANEL_TRAY += build/status-startup.o
+PANEL_TRAY += build/status-startup.o build/menu-actions.o build/ax-menu-view.o
 
 build/input-region.o: src/panel/input-region.c src/panel/input-region.h
 	@mkdir -p build
@@ -928,6 +939,21 @@ test-suite: test-space-state
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/space-state.h
 
 build/menu-query.o: src/panel/menu-query.c src/panel/menu-query.h
+
+build/menu-actions.o: src/panel/menu-actions.c src/panel/menu-actions.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+build/menu-actions-test: tests/menu-actions.c src/panel/menu-actions.c src/panel/menu-actions.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< -framework ApplicationServices -o $@
+.PHONY: test-menu-actions
+test-menu-actions: build/menu-actions-test
+	./build/menu-actions-test
+test-suite: test-menu-actions
+
+build/ax-menu-view.o: src/panel/ax-menu-view.m src/panel/ax-menu-view.h src/panel/menu-query.h src/panel/menu-actions.h src/menubar/remote.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
+
+build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/ax-menu-view.h
 
 build/menu-query-test: tests/menu-query.c build/menu-query.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/menu-query.o -framework ApplicationServices -o $@
@@ -1492,6 +1518,25 @@ test-status-extended-input: build/status-extended-input-test build/menubar-statu
 	MAK4_PANEL_CHANNEL=extended-input ./build/status-extended-input-test "$(CURDIR)/build/menubar-status-test.dylib"
 test-suite: test-status-extended-input
 
+.PHONY: probe-status-swiftui-extended
+build/status-ax-request: scripts/status-ax-request.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework ApplicationServices -o $@
+
+build/status-transition-state.o: scripts/status-transition-state.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+probe-status-swiftui-extended: build/menubar-status-test.dylib build/status-pixels.o build/status-ax-request build/status-transition-state.o
+	@mkdir -p build/probe/swiftui-extended
+	scripts/rea-swiftc -target arm64e-apple-macos14.0 -parse-as-library scripts/status-swiftui-extended.swift build/status-pixels.o build/status-transition-state.o -framework IOSurface -lbsm -o build/probe/swiftui-extended/probe
+	MAK4_PANEL_CHANNEL=swiftui-extended ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request"
+
+.PHONY: probe-status-swiftui-fullscreen
+probe-status-swiftui-fullscreen: probe-status-swiftui-extended
+	pgrep -fl 'panel-items panel'
+	MAK4_PANEL_CHANNEL=swiftui-fullscreen ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request" --fullscreen
+
 build/popup-content-test: tests/popup-content.m build/popup-content.o build/popup-place.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/popup-content.o build/popup-place.o -framework AppKit -o $@
 
@@ -1924,9 +1969,9 @@ build/status-owner-census.dylib: scripts/status-owner-census.c build/status-cont
 	@mkdir -p build/probe/status-owner-census
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_STATUS_CENSUS_OUTPUT='"$(CURDIR)/build/probe/status-owner-census/live"' $< build/status-contract.o -framework AppKit -lobjc -o $@
 
-build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o build/status-model.o
+build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o build/status-model.o build/status-model-layout.o
 	@mkdir -p build/probe/status-owner-census
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o build/status-model.o -framework AppKit -lobjc -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o build/status-model.o build/status-model-layout.o -framework AppKit -lobjc -o $@
 
 build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_SWIFT_STATUS_MAIN -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< -framework AppKit -lobjc -o $@

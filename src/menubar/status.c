@@ -2335,7 +2335,7 @@ host(id window)
 	Ivar registration;
 	int own, windowed, candidate, rasterize;
 
-	if (MSG(long, window, "windowNumber") <= 0 ||
+	if (MSG(long, window, "windowNumber") == 0 ||
 	    mak4_status_model_context(window))
 		return;
 	item = getter(window, "statusItem");
@@ -2455,13 +2455,22 @@ static void
 adopt(void)
 {
 	Class windowclass = objc_getClass("NSStatusBarWindow");
-	id windows, window;
+	id windows, window, native, item;
 	unsigned long i;
 
 	if (!windowclass)
 		return;
 	skipped = 0;
 	MSG(void, rejected, "removeAllObjects");
+	native = mak4_status_native_items();
+	for (i = 0; i < count(native); i++) {
+		item = at(native, i);
+		if (replicaitem(item))
+			continue;
+		window = getter(item, "_window");
+		if (window && !known(window))
+			host(window);
+	}
 	windows = MSG(id, MSG(id, NSApp, "windows"), "copy");
 	for (i = 0; i < count(windows); i++) {
 		window = at(windows, i);

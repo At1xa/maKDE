@@ -100,7 +100,13 @@ needsdisplayinrect(id self, SEL selector, CGRect rect)
 static int
 scratchfocus(id self)
 {
-	return !rendering && (!MSG(id, self, "window") || itemroot(self, NULL));
+	id window;
+
+	if (rendering)
+		return 0;
+	window = MSG(id, self, "window");
+	return !window || MSG(long, window, "windowNumber") == -1 ||
+	    itemroot(self, NULL);
 }
 
 static void

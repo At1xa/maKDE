@@ -130,6 +130,29 @@ mak4_status_window_term(void *item, void *window)
 	return dispose(item, window);
 }
 
+void *
+mak4_status_native_items(void)
+{
+	static const uint32_t words[] = {0xf9400400, 0xd65f03c0};
+	Class bar = objc_getClass("NSStatusBar");
+	Method method;
+	const void *code;
+	id owner, items;
+
+	if (!bar || !mak4_status_contract())
+		return NULL;
+	method = class_getInstanceMethod(bar, sel_registerName("_statusItems"));
+	if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8"))
+		return NULL;
+	code = ptrauth_strip((void *)method_getImplementation(method),
+	    ptrauth_key_function_pointer);
+	if (memcmp(code, words, sizeof(words)))
+		return NULL;
+	owner = object((id)bar, "systemStatusBar");
+	items = object(owner, "_statusItems");
+	return items ? object(items, "allObjects") : NULL;
+}
+
 int
 mak4_status_contract(void)
 {

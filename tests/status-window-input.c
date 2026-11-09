@@ -82,6 +82,7 @@ main(int argc, char **argv)
 {
 	const char *(*call)(const char *, const char *);
 	CFDictionaryRef (*state)(void *);
+	int (*terminate)(void *, void *);
 	char directory[] = "build/probe/status-window-input.XXXXXX";
 	char path[1024], channel[64], service[128], input[128], layout[512];
 	void *library, *pool, *creation, *operation;
@@ -111,7 +112,8 @@ main(int argc, char **argv)
 	CHECK(library);
 	call = dlsym(library, "mak4_menubar_status_call");
 	state = dlsym(library, "mak4_status_lifecycle_state");
-	CHECK(call && state);
+	terminate = dlsym(library, "mak4_status_window_term");
+	CHECK(call && state && terminate);
 	class = objc_allocateClassPair(objc_getClass("NSView"),
 	    "FixtureNSHostingView", 0);
 	CHECK(class && class_addMethod(class, sel_registerName("mouseDown:"),
@@ -131,6 +133,17 @@ main(int argc, char **argv)
 	parent = object(object(view, "superview"), "retain");
 	objc_autoreleasePoolPop(creation);
 	CHECK(native && parent && mkdtemp(directory));
+	/* A logical item may own a model without a native source window. */
+	operation = objc_autoreleasePoolPush();
+	((void (*)(id, SEL, signed char))objc_msgSend)(object_getIvar(item,
+	    class_getInstanceVariable(objc_getClass("NSStatusItem"),
+	    "_cgsItem")), sel_registerName("setInstalled:"), 0);
+	((void (*)(id, SEL, id))objc_msgSend)(native,
+	    sel_registerName("orderOut:"), nil);
+	CHECK(terminate(item, native));
+	CHECK(number(native, "windowNumber") == -1);
+	CHECK(object(item, "_window") == native);
+	objc_autoreleasePoolPop(operation);
 	snprintf(path, sizeof(path), "%s/bar.json", directory);
 	CHECK((file = fopen(path, "w")));
 	fputs("{\"integrated\":true,\"customViews\":true,"
@@ -159,8 +172,9 @@ main(int argc, char **argv)
 	}
 	CHECK(surface && owner == getpid() && received == (uint64_t)identity);
 	CFRelease(surface);
-	CHECK(object(view, "window") == native &&
-	    number(native, "windowNumber") == -1 && !sources());
+	CHECK(object(view, "window") == native);
+	CHECK(number(native, "windowNumber") == -1);
+	CHECK(!sources());
 	snprintf(input, sizeof(input), "%lld 1 15 24 1 0",
 	    (long long)identity);
 	CHECK(!strncmp(call("remote-input", input), "PASS:", 5));
