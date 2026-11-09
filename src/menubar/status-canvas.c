@@ -9,6 +9,8 @@ mak4_status_canvas_clear(struct Mak4StatusCanvas *canvas)
 		CGContextRelease(canvas->context);
 	if (canvas->spare)
 		CFRelease(canvas->spare);
+	if (canvas->bitmap)
+		CFRelease(canvas->bitmap);
 	memset(canvas, 0, sizeof(*canvas));
 }
 

@@ -5,6 +5,7 @@
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "../objc.h"
 #include "status-pixels.h"
@@ -45,14 +46,28 @@ struct Draw {
 };
 
 static id
-bitmap(CGSize size, CGFloat scale)
+bitmap(struct Mak4StatusCanvas *canvas, CGSize size, CGFloat scale)
 {
-	id result;
+	id result = canvas->bitmap;
+	long width, height;
+	unsigned char *bytes;
 
 	if (size.width <= 0 || size.height <= 0 ||
 	    ceil(size.width * scale) > UINT32_MAX / 4 ||
 	    ceil(size.height * scale) > UINT32_MAX)
 		return 0;
+	width = (long)ceil(size.width * scale);
+	height = (long)ceil(size.height * scale);
+	if (result && MSG(long, result, "pixelsWide") == width &&
+	    MSG(long, result, "pixelsHigh") == height &&
+	    CGSizeEqualToSize(MSG(CGSize, result, "size"), size)) {
+		bytes = MSG(unsigned char *, result, "bitmapData");
+		if (!bytes)
+			return 0;
+		memset(bytes, 0,
+		    (size_t)MSG(long, result, "bytesPerRow") * height);
+		return result;
+	}
 	result = ((id (*)(id, SEL, unsigned char **, long, long, long, long,
 	    BOOL, BOOL, id, long, long))objc_msgSend)(
 	    MSG(id, CLS("NSBitmapImageRep"), "alloc"),
@@ -62,7 +77,10 @@ bitmap(CGSize size, CGFloat scale)
 	    (long)ceil(size.height * scale), 8, 4, YES, NO,
 	    STR("NSDeviceRGBColorSpace"), 0, 0);
 	MSG1(void, result, "setSize:", CGSize, size);
-	return MSG(id, result, "autorelease");
+	if (canvas->bitmap)
+		CFRelease(canvas->bitmap);
+	canvas->bitmap = result;
+	return result;
 }
 
 static void
@@ -75,6 +93,7 @@ draw(void *context)
 	CGRect placement;
 	id rep, graphics;
 	CGImageRef image;
+	int layered, cached;
 
 	if (d->root) {
 		MSG1(void, d->root, "setWantsLayer:", BOOL, 1);
@@ -89,6 +108,13 @@ draw(void *context)
 	    ceil(d->width * d->scale) > UINT32_MAX / 4 ||
 	    ceil(d->height * d->scale) > UINT32_MAX)
 		return;
+	layered = MSG(BOOL, d->view, "wantsUpdateLayer");
+	cached = layered &&
+	    MSG(unsigned long, MSG(id, d->view, "subviews"), "count");
+	if (!cached && d->canvas->bitmap) {
+		CFRelease(d->canvas->bitmap);
+		d->canvas->bitmap = NULL;
+	}
 	cg = mak4_status_canvas_begin(d->canvas,
 	    (size_t)ceil(d->width * d->scale), (size_t)ceil(d->height * d->scale));
 	if (!cg)
@@ -99,9 +125,8 @@ draw(void *context)
 	CGContextScaleCTM(cg, d->scale, d->scale);
 	CGContextTranslateCTM(cg, placement.origin.x, placement.origin.y);
 	/* The bitmap cache includes subviews absent from the layer tree. */
-	if (MSG(BOOL, d->view, "wantsUpdateLayer") &&
-	    MSG(unsigned long, MSG(id, d->view, "subviews"), "count")) {
-		rep = bitmap(size, d->scale);
+	if (cached) {
+		rep = bitmap(d->canvas, size, d->scale);
 		if (rep) {
 			MSG2(void, d->view,
 			    "cacheDisplayInRect:toBitmapImageRep:",
@@ -115,7 +140,7 @@ draw(void *context)
 				    size.height), image);
 			}
 		}
-	} else if (MSG(BOOL, d->view, "wantsUpdateLayer")) {
+	} else if (layered) {
 		if (MSG(BOOL, d->view, "isFlipped")) {
 			CGContextTranslateCTM(cg, 0, size.height);
 			CGContextScaleCTM(cg, 1, -1);

@@ -44,7 +44,7 @@ static void workspaceSnapshots(){
  need(parse(mixed) && count==3,"workspace count spans displays and excludes fullscreen/wall spaces");
  need(parse(@[@{@"Spaces":@[@{@"type":@0,@"id64":@6}]}]) && count==1,"fresh snapshot removes departed workspaces without a stale cache");
  for(NSArray *bad in @[@[],@[@{}],@[@{@"Spaces":@[]}],@[@{@"Spaces":@[@{}]}],@[@{@"Spaces":@[@{@"type":@"0",@"id64":@1}]}],@[@{@"Spaces":@[@{@"type":@0,@"id64":@0}]}],@[@{@"Spaces":@[@{@"type":@0,@"id64":@1},@{@"type":@0,@"id64":@1}]}],@[@{@"Spaces":@[@{@"type":@4,@"id64":@2}]}]])
-  need(!parse(bad),"malformed, duplicate or unavailable workspace state cannot report success");
+  need(!parse(bad) && count==0,"malformed, duplicate or unavailable workspace state clears the count");
  puts("PASS: workspace snapshots cover multiple displays, fullscreen exclusion, changes and malformed state.");
 }
 static void workspaceContract(mach_port_t service,int32_t enabled,int32_t count){

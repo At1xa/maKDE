@@ -15,6 +15,7 @@
 @interface BitmapRoot : NSView
 @property BOOL inverted, failing;
 @property double captureScale;
+@property(strong) NSHashTable *captures;
 @end
 @implementation BitmapRoot
 - (BOOL)isFlipped { return self.inverted; }
@@ -24,6 +25,10 @@
 {
 	CHECK(rep.pixelsWide == (NSInteger)(rect.size.width * self.captureScale));
 	CHECK(rep.pixelsHigh == (NSInteger)(rect.size.height * self.captureScale));
+	if (!self.captures)
+		self.captures = [NSHashTable hashTableWithOptions:
+		    NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+	[self.captures addObject:rep];
 	if (self.failing)
 		[NSException raise:@"FixtureFailure" format:@"cache display"];
 	[super cacheDisplayInRect:rect toBitmapImageRep:rep];
@@ -86,10 +91,12 @@ check(int flipped, double scale)
 	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same == surface);
+	CHECK(root.captures.count == 1);
 	CFRelease(same);
 	root.failing = YES;
 	CHECK(!mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface));
 	CHECK(!canvas.drawing);
+	CHECK(!canvas.bitmap);
 	root.failing = NO;
 	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same == surface);
@@ -116,6 +123,16 @@ check(int flipped, double scale)
 			CHECK(bytes[y * row + x * 4 + 3] == 0);
 	CHECK(IOSurfaceUnlock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	CFRelease(same);
+	CFRelease(surface);
+	[child removeFromSuperview];
+	surface = mak4_status_render_cached(&canvas, root, root, 12, 12,
+	    scale, 0, NULL);
+	CHECK(surface && !canvas.bitmap);
+	CFRelease(surface);
+	[root addSubview:child];
+	surface = mak4_status_render_cached(&canvas, root, root, 12, 12,
+	    scale, 0, NULL);
+	CHECK(surface && canvas.bitmap);
 	CFRelease(surface);
 	mak4_status_canvas_clear(&canvas);
 

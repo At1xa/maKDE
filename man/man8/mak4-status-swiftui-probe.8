@@ -193,7 +193,11 @@ and unflipped views at 1x, 1.5x and 2x.
 The cache's actual pixel dimensions must
 match the panel request independently of the source window's scale.
 The test also checks premultiplied translucent content, transparent margins,
-empty redraws, unchanged pixels and exception recovery.
+empty redraws, unchanged pixels, bitmap reuse and exception recovery.
+.Pp
+Matching-size captures reuse one cleared bitmap; retirement and exceptions
+release that bitmap.
+Switching to direct rendering also releases the cache.
 A deferred window
 supplies view ownership without server backing.
 .El

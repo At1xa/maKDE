@@ -8,6 +8,7 @@ struct Mak4StatusCanvas {
 	int drawing;
 	/* A published frame the receiver let go of, written again next. */
 	IOSurfaceRef spare;
+	void *bitmap; /* owned Cocoa cache, released with the canvas */
 };
 
 #ifdef __cplusplus
