@@ -3,7 +3,7 @@
 // unexpected result: exit immediately so our connection and role are released.
 #import <AppKit/AppKit.h>
 #import <Security/SecTask.h>
-#include "../src/menubar/native-presentation.hpp"
+#include "../src/menubar/skylight-build.h"
 #include <cstdio>
 int main(int argc,char **argv){@autoreleasepool{
  if(argc!=2 || strcmp(argv[1],"--check-occupied-role")){
@@ -14,7 +14,7 @@ int main(int argc,char **argv){@autoreleasepool{
  pid_t nativePID=docks.firstObject.processIdentifier;
  auto connection=(uint32_t(*)())dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
  auto claim=(int(*)(uint32_t))dlsym(RTLD_DEFAULT,"SLSSetUniversalOwner");
- if(!nativePresentation::matchingSkyLight((void *)connection) || !nativePresentation::matchingSkyLight((void *)claim)){
+ if(!mak4_skylight_build((void *)connection) || !mak4_skylight_build((void *)claim)){
   fputs("Unsupported SkyLight image; no role request sent.\n",stderr);return 2;
  }
  SecTaskRef task=SecTaskCreateFromSelf(nullptr);

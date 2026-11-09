@@ -3,7 +3,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include "../src/menubar/appkit-method.h"
-#include "../src/menubar/native-presentation.hpp"
+#include "../src/menubar/skylight-build.h"
 #import <CommonCrypto/CommonDigest.h>
 #include <ptrauth.h>
 #include <cstdio>
@@ -76,7 +76,7 @@ int main(){@autoreleasepool{
         ((void(*)(id,SEL,id))objc_msgSend)(NSApp,method_getName(removeWindow),original);
         void *releaseSymbol=dlsym(RTLD_DEFAULT,"SLSReleaseWindow");
         void *connectionSymbol=dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
-        require(nativePresentation::matchingSkyLight(releaseSymbol) && nativePresentation::matchingSkyLight(connectionSymbol),"unsupported SkyLight release");
+        require(mak4_skylight_build(releaseSymbol) && mak4_skylight_build(connectionSymbol),"unsupported SkyLight release");
         const uint32_t releasePrefix[]={0xd503237f,0xa9be4ff4,0xa9017bfd,0x910043fd};
         require(!memcmp(ptrauth_strip(releaseSymbol,ptrauth_key_function_pointer),releasePrefix,sizeof releasePrefix),"unsupported release instructions");
         uint32_t connection=((uint32_t(*)())connectionSymbol)();

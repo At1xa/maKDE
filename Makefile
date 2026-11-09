@@ -51,12 +51,12 @@ build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/control-client.h
-build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.hpp src/panel/applet-hover.h src/panel/icon-highlight.h
+build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.h src/panel/icon-highlight.h
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/menubar/status-activation.h build/status-activation.o
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-metrics.o
 build/panel-row-test: src/panel/tray-grid.h build/tray-metrics.o
-build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.hpp src/panel/applet-hover.h src/panel/icon-highlight.h
-build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/window-moves.h build/window-moves.o src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-events.h
+build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.h src/panel/icon-highlight.h
+build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/window-moves.h build/window-moves.o src/menubar/spaces.h src/menubar/skylight-build.h src/panel/window-events.h
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/menubar/reveal-state.h
 
 build/window-events-live-test: tests/window-events.m src/panel/window-events.h build/window-events.o
@@ -79,9 +79,9 @@ build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/impor
 
 build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/minimize-target.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
 
-build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.hpp src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/frame-piece.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/frame-piece.o build/menubar-fade.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -718,7 +718,7 @@ build/reveal-state-test: tests/reveal-state.c src/menubar/reveal-state.h build/r
 test-native-reveal: build/mak4-hash build/reveal-state.o
 	bash tests/reveal-native.sh
 
-build/space-windows-test: tests/space-windows.mm tests/check.hpp src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h build/spaces.o src/menubar/skylight-build.h
+build/space-windows-test: tests/space-windows.mm tests/check.hpp src/menubar/space-windows.hpp src/menubar/spaces.h build/spaces.o src/menubar/skylight-build.h
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/spaces.o -framework AppKit -o $@
 .PHONY: test-space-windows
 test-space-windows: build/space-windows-test
@@ -1154,7 +1154,7 @@ build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overvi
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
 
-MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
+MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
 build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar/remote.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
@@ -1758,8 +1758,8 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_OBJECTS := build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o
-TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
+TASK_APPLET_OBJECTS := build/app-menu.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o
+TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.hpp src/dock/app-menu.h src/panel/dock-options.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
 
 build/dock-options.o: src/panel/dock-options.m src/panel/dock-options.h
 	@mkdir -p build
@@ -1775,7 +1775,7 @@ build/task-applet.o: src/panel/task-applet.mm src/dock/frame-piece.h src/panel/t
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
-build/panel-preview.o: src/panel/preview.mm src/panel/preview.hpp src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/clock-renderer.hpp src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-theme.h src/menubar/space-windows.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/dock/frame.hpp src/iconcache.hpp
+build/panel-preview.o: src/panel/preview.mm src/panel/preview.hpp src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/clock-renderer.hpp src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-theme.h src/menubar/space-windows.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
@@ -1795,9 +1795,9 @@ build/panel-items: src/panel/items-cli.mm build/server-settings-values.o src/pan
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm build/server-settings-values.o build/server-settings.o src/panel/panel-host.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o build/dock-options.o src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
+build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o build/app-menu.o build/dock-options.o src/panel/dock-items.hpp build/task-model.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/dock-options.o build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o -framework AppKit -framework ApplicationServices -o $@
 
 build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/surface.h build/dock-items.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
@@ -2715,6 +2715,12 @@ test-preference-protocol: build/preference-protocol-test
 test-suite: test-preference-protocol
 
 build/registration-protocol.o: src/dock/registration-protocol.c src/dock/registration-protocol.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/app-menu.o: src/dock/app-menu.c src/dock/app-menu.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/menubar-fade.o: src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/import-page.h src/inject/calls.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/registration-protocol-test: tests/registration-protocol.c build/registration-protocol.o src/dock/registration-protocol.h

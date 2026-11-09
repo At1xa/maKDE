@@ -1,5 +1,9 @@
 // Per-desktop windows (src/menubar/space-windows.hpp), using only this test's own
 // hidden windows: no desktop switches, no activation, no other app is touched.
+#import <AppKit/AppKit.h>
+#include <dlfcn.h>
+#include <mach-o/loader.h>
+#include "../src/menubar/skylight-build.h"
 #include "../src/menubar/space-windows.hpp"
 #include "check.hpp"
 #include <set>
@@ -55,7 +59,7 @@ int main() {
         [NSApp finishLaunching];
         spacesForWindows = (SpacesForWindows)dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows");
         mainConnection = (MainConnection)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-        if (!nativePresentation::matchingSkyLight((void *)spacesForWindows)) {
+        if (!mak4_skylight_build((void *)spacesForWindows)) {
             puts("SKIP: SkyLight is not the reverse-engineered build");
             return 2;
         }

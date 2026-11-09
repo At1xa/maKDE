@@ -14,7 +14,8 @@
 #include "raster-cache.h"
 #include "raster-policy.h"
 #include "mask-image.h"
-#include "native-presentation.hpp"
+#include "../objc.h"
+#include "spaces.h"
 #include "space-windows.hpp"
 #include <string>
 
@@ -61,7 +62,7 @@ inline NSDictionary *presentationConfiguration(NSDictionary *config,bool fullscr
     }
     return config;
 }
-inline NSDictionary *presentationConfiguration(NSDictionary *config,NSScreen *screen){return presentationConfiguration(config,nativePresentation::fullscreen([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]));}
+inline NSDictionary *presentationConfiguration(NSDictionary *config,NSScreen *screen){return presentationConfiguration(config,mak4_native_fullscreen([screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]));}
 inline Surface surface(NSDictionary *config,NSScreen *screen){return surface(presentationConfiguration(config,screen),screen.frame,fixedMargins(config));}
 inline Surface surface(NSDictionary *config,NSScreen *screen,bool fullscreen){return surface(presentationConfiguration(config,fullscreen),screen.frame,fixedMargins(config));}
 // Retained Oxygen background for a surface; nullptr without assets or on failure.

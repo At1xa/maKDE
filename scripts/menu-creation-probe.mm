@@ -1,5 +1,5 @@
 #import <AppKit/AppKit.h>
-#include "../src/menubar/native-presentation.hpp"
+#include "../src/menubar/skylight-build.h"
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
 #include <libkern/OSCacheControl.h>
@@ -10,7 +10,7 @@
 
 int main(){@autoreleasepool{
  void *symbol=dlsym(RTLD_DEFAULT,"SLSGetDisplayMenubarHeight");
- if(!nativePresentation::matchingSkyLight(symbol)){puts("FAIL: UUID");return 2;}
+ if(!mak4_skylight_build(symbol)){puts("FAIL: UUID");return 2;}
  intptr_t slide=(intptr_t)ptrauth_strip(symbol,ptrauth_key_function_pointer)-0x185eac5bc;
  uintptr_t site=slide+0x185cf6ba0,page=site&~(uintptr_t(vm_page_size)-1);
  uint32_t original[]={0x52830283,0x94038f70,0xaa0003fc,0xb4000073};

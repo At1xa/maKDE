@@ -1,5 +1,6 @@
 #pragma once
-#include "native-presentation.hpp"
+#include "../objc.h"
+#include "spaces.h"
 #include <string>
 #include <vector>
 #include <stdexcept>
@@ -16,7 +17,7 @@ struct Target {
     std::string key() const {return std::to_string(display)+":"+std::to_string(space);}
 };
 inline std::vector<Target> targets(NSArray *topology=nil) {
-    if(!topology)topology=nativePresentation::managedDisplays();
+    if(!topology)topology=mak4_native_managed_displays();
     size_t n=mak4_space_targets(topology,nullptr,0);
     std::vector<mak4_space_target> found(n);
     n=mak4_space_targets(topology,found.data(),n);

@@ -33,7 +33,11 @@ static void milestone(const char *name){
 #include "../menubar/surface-config.hpp"
 #include "../menubar/panel-image.hpp"
 #include "../menubar/panel-background.hpp"
-#include "../menubar/native-presentation.hpp"
+#include <dlfcn.h>
+#include <mach-o/loader.h>
+#include "../objc.h"
+#include "../menubar/skylight-build.h"
+#include "../menubar/spaces.h"
 #include "../menubar/native-overview.h"
 #include "status-notice.h"
 #include "../menubar/status-pixels.h"
@@ -41,7 +45,7 @@ static void milestone(const char *name){
 #include <libproc.h>
 #include <notify.h>
 #include <sys/sysctl.h>
-#include "applet-hover.hpp"
+#include "applet-hover.h"
 #include "window-events.h"
 #include "../menubar/reveal-state.h"
 #include "window-moves.h"
@@ -234,7 +238,7 @@ static NSString *drawnApplet(NSDictionary *item){
  CFRelease(registry);
 }
 - (NSString *)status {
- NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",getpid(),(unsigned long long)nativePresentation::space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,mak4_overview_active(&_overview)];
+ NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",getpid(),(unsigned long long)mak4_native_space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,mak4_overview_active(&_overview)];
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
  [report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,_dockReady?@"retired":@"pending",appMenu::registry().count()];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
@@ -242,7 +246,7 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSUInteger i=0;i<_windows.count;++i){
   NSPanel *window=_windows[i];uint32_t display=[_screens[i].deviceDescription[@"NSScreenNumber"] unsignedIntValue];
   [report appendFormat:@"  display=%u space=%llu visible=%d onSpace=%d fullscreen=%d wall=%llu frame=%@ pose=%g\n",display,(unsigned long long)_spaceTargets[i].parent,window.visible,window.onActiveSpace,_spaceTargets[i].fullscreen,(unsigned long long)(_spaceTargets[i].fullscreen?_spaceTargets[i].space:0),NSStringFromRect(window.frame),i<poses.size()?poses[i]:-1.0];
-  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,nativePresentation::menuBarHeight(display),_docked,_dockings,_coverageNotices,mak4_window_moves_count(_moves),_snapshots];
+  [report appendFormat:@"    panelHeight=%g nativeMenuHeight=%d docked=%d dockings=%lu coverageNotices=%lu watchedApps=%zu windowSnapshots=%lu\n",menuSurface::surface(_configuration,_screens[i]).thickness,mak4_native_menubar_height(display),_docked,_dockings,_coverageNotices,mak4_window_moves_count(_moves),_snapshots];
   NSUInteger trayLayers=0,menuLayers=0,rasterLayers=0,appletLayers=0;
   NSMutableString *trays=[NSMutableString new];
   for(NSView *child in [self compositionIn:window].subviews)if([child isKindOfClass:MAK4RemoteSurfaceView.class]){
@@ -287,7 +291,7 @@ static NSString *drawnApplet(NSDictionary *item){
 // Global Menu panels (menuLevel) and hosted status items (statusLevel).
 - (void)buildWindows {
  if(!_running)return;
- _spaceTopology=nativePresentation::managedDisplays();mak4_space_reveals_reset(&_spaceState);
+ _spaceTopology=mak4_native_managed_displays();mak4_space_reveals_reset(&_spaceState);
  auto targets=menuSpaces::targets(_spaceTopology);
  if(targets.empty()){
   if(_windows.count)return; // A transient topology query must not destroy outputs.
@@ -335,7 +339,7 @@ static NSString *drawnApplet(NSDictionary *item){
   fallback.font=[NSFont menuBarFontOfSize:std::clamp([_configuration[@"fontSize"] ?: @14 doubleValue],8.0,32.0)];
   fallback.foreground=menuSurface::color(_configuration[@"text"],NSColor.whiteColor);
   fallback.panelAssets=_configuration[@"panelAssets"];
-  fallback.highlightedText=appletHover::foreground(fallback.foreground);
+  fallback.highlightedText=mak4_applet_hover_foreground(fallback.foreground);
   fallback.contentLeft=surface.geometry.content.left-surface.geometry.frame.x;
   if(_fallbackPid>0)[fallback showItems:_fallbackItems ?: @[]];
   [composition addSubview:view];[composition addSubview:fallback];window.contentView=clip;[view start];
@@ -504,7 +508,7 @@ static NSString *drawnApplet(NSDictionary *item){
  using Spaces=CFArrayRef(*)(uint32_t,uint32_t,CFArrayRef);using Connection=uint32_t(*)();
  static Spaces spacesFor=(Spaces)dlsym(RTLD_DEFAULT,"SLSCopySpacesForWindows");
  static Connection connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
- static bool admitted=spacesFor && connection && nativePresentation::matchingSkyLight((void *)spacesFor);
+ static bool admitted=spacesFor && connection && mak4_skylight_build((void *)spacesFor);
  double reference=mak4_coverage_primary_height();
  bool covered=false;
  for(NSDictionary *info in list){
@@ -890,7 +894,7 @@ static NSString *drawnApplet(NSDictionary *item){
  CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
   MAK4PanelHost *owner=weak;
   if(!owner || !mak4_update_begin(&owner->_updates,MAK4_UPDATE_FRAMES,ticket))return;
-  if(owner->_running){owner->_spaceTopology=nativePresentation::managedDisplays();[owner scheduleRevealMeasure];}
+  if(owner->_running){owner->_spaceTopology=mak4_native_managed_displays();[owner scheduleRevealMeasure];}
  });CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (void)menuChanged:(NSString *)object {
@@ -1145,13 +1149,13 @@ static void appletsChanged(void *context){
  }];
  _workspaceObservers=[NSMutableArray new];NSNotificationCenter *workspace=NSWorkspace.sharedWorkspace.notificationCenter;
  for(NSString *name in @[NSWorkspaceDidActivateApplicationNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification])
-  [_workspaceObservers addObject:[workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){MAK4PanelHost *owner=weak;if(owner){owner->_spaceTopology=nativePresentation::managedDisplays();mak4_space_reveals_invalidate(&owner->_spaceState);[owner recordFront];}[weak scheduleFrameRefresh];[weak scheduleMeasure];}]];
+  [_workspaceObservers addObject:[workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){MAK4PanelHost *owner=weak;if(owner){owner->_spaceTopology=mak4_native_managed_displays();mak4_space_reveals_invalidate(&owner->_spaceState);[owner recordFront];}[weak scheduleFrameRefresh];[weak scheduleMeasure];}]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
   MAK4PanelHost *owner=weak;if(!owner)return;
   // Never reuse the reveal left by a previous visit to a fullscreen Space.
   // Seed from the destination Space; WindowServer supplies reveal progress.
   // Owners observe the Space change themselves and republish what changed.
-  owner->_spaceTopology=nativePresentation::managedDisplays();mak4_space_reveals_reset(&owner->_spaceState);mak4_update_invalidate(&owner->_updates);owner->_appearanceSwitch=YES;[owner measure];
+  owner->_spaceTopology=mak4_native_managed_displays();mak4_space_reveals_reset(&owner->_spaceState);mak4_update_invalidate(&owner->_updates);owner->_appearanceSwitch=YES;[owner measure];
   [owner publishFadeWindows];
   [owner scheduleFrameRefreshWithCoverage:NO];
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];

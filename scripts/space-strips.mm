@@ -8,7 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include "../src/menubar/native-presentation.hpp"
+#include "../src/menubar/spaces.h"
 
 static NSPanel *strip(NSRect frame, NSColor *color, NSString *label,
                       NSWindowCollectionBehavior behavior) {
@@ -66,8 +66,8 @@ int main(int argc, char **argv) {
         void (^populate)(void) = ^{
             if (!perDesktop) return;
             NSNumber *display = screen.deviceDescription[@"NSScreenNumber"];
-            NSDictionary *current = nativePresentation::displaySpace(
-                nativePresentation::managedDisplays(), display.unsignedIntValue);
+            NSDictionary *current = mak4_native_display_space(
+                mak4_native_managed_displays(), display.unsignedIntValue);
             NSNumber *identity = current[@"id64"];
             NSNumber *type = current[@"type"];
             if (!identity || !type || type.intValue != 0 || [visited containsObject:identity]) return;

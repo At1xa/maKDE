@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
-#include "../src/menubar/native-presentation.hpp"
+#include "../src/menubar/spaces.h"
 int main(int argc,char **argv){@autoreleasepool{
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
  NSRunningApplication *original=NSWorkspace.sharedWorkspace.frontmostApplication;
@@ -27,7 +27,7 @@ int main(int argc,char **argv){@autoreleasepool{
  printf("front=%s screens=%lu\n",NSWorkspace.sharedWorkspace.frontmostApplication.bundleIdentifier.UTF8String,(unsigned long)NSScreen.screens.count);
  Class utils=objc_getClass("NSMenuUtils");SEL active=sel_registerName("activeSpaceOnDisplay:");Method method=utils?class_getClassMethod(utils,active):nullptr;
  printf("activeSpaceOnDisplay: encoding=%s\n",method?method_getTypeEncoding(method):"missing");
- printf("nativeSpace=%llu\n",(unsigned long long)nativePresentation::space());
+ printf("nativeSpace=%llu\n",(unsigned long long)mak4_native_space());
  SEL activeBar=sel_registerName("activeOrUserMenuBar");Method barMethod=class_getClassMethod(c,activeBar);
  if(barMethod && !strcmp(method_getTypeEncoding(barMethod),"@16@0:8")){
   id bar=((id(*)(id,SEL))objc_msgSend)(c,activeBar);

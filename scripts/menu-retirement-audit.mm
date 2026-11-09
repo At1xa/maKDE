@@ -2,7 +2,7 @@
 // hidden native windows are still native production. Absence is not proof that
 // the lazy producers or reveal owner have been retired.
 #import <AppKit/AppKit.h>
-#include "../src/menubar/native-presentation.hpp"
+#include "../src/menubar/spaces.h"
 #include <cerrno>
 #include <cstdlib>
 
@@ -41,7 +41,7 @@ int main(int argc, char **argv) { @autoreleasepool {
     bool heightMismatch=false, heightUnknown=false;
     for(NSScreen *screen in NSScreen.screens) {
         uint32_t display=[screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
-        int published=nativePresentation::menuBarHeight(display);
+        int published=mak4_native_menubar_height(display);
         heightUnknown|=published<0;
         heightMismatch|=published>=0 && fabs(published-expected)>0.01;
         [displays addObject:@{@"display":@(display),@"nativePublishedHeight":@(published),
