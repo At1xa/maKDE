@@ -1,7 +1,11 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "../src/menubar/status-pixels.h"
@@ -80,6 +84,58 @@ mak4_status_transition_state(int fullscreen, uint64_t space)
 
 static uint64_t pixel_sequence, pixel_identity;
 static size_t pixel_width, pixel_height, pixel_ink;
+static size_t pixel_text;
+
+int
+mak4_status_transition_text_pixels(void)
+{
+	return pixel_text != 0;
+}
+
+static void
+dump(IOSurfaceRef surface)
+{
+	const char *directory = getenv("MAK4_SWIFTUI_PIXEL_DUMP");
+	char path[PATH_MAX];
+	CFURLRef url;
+	CGColorSpaceRef colors;
+	CGContextRef context;
+	CGImageRef image;
+	CGImageDestinationRef output;
+	int n;
+
+	if (!directory || !*directory)
+		return;
+	n = snprintf(path, sizeof(path), "%s/%llu.png", directory,
+	    (unsigned long long)pixel_sequence);
+	if (n < 0 || (size_t)n >= sizeof(path))
+		return;
+	url = CFURLCreateFromFileSystemRepresentation(NULL,
+	    (const UInt8 *)path, (CFIndex)strlen(path), false);
+	if (!url)
+		return;
+	colors = CGColorSpaceCreateDeviceRGB();
+	context = CGBitmapContextCreate(IOSurfaceGetBaseAddress(surface),
+	    IOSurfaceGetWidth(surface), IOSurfaceGetHeight(surface), 8,
+	    IOSurfaceGetBytesPerRow(surface), colors,
+	    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+	CGColorSpaceRelease(colors);
+	if (context) {
+		image = CGBitmapContextCreateImage(context);
+		output = CGImageDestinationCreateWithURL(url,
+		    CFSTR("public.png"), 1, NULL);
+		if (image && output) {
+			CGImageDestinationAddImage(output, image, NULL);
+			CGImageDestinationFinalize(output);
+		}
+		if (output)
+			CFRelease(output);
+		if (image)
+			CGImageRelease(image);
+		CGContextRelease(context);
+	}
+	CFRelease(url);
+}
 
 uint64_t
 mak4_status_transition_pixel_sequence(void)
@@ -91,7 +147,7 @@ static void
 measure(IOSurfaceRef surface)
 {
 	const unsigned char *bytes;
-	size_t width, height, stride, ink = 0, x, y;
+	size_t width, height, stride, ink = 0, text = 0, x, y;
 
 	if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) !=
 	    KERN_SUCCESS)
@@ -101,14 +157,20 @@ measure(IOSurfaceRef surface)
 	bytes = IOSurfaceGetBaseAddress(surface);
 	stride = IOSurfaceGetBytesPerRow(surface);
 	for (y = 0; bytes && y < height; y++)
-		for (x = 0; x < width; x++)
+		for (x = 0; x < width; x++) {
 			ink += bytes[y * stride + x * 4 + 3] != 0;
+			/* Fixture buttons precede the checkbox at x=62. */
+			if (x < width * 60 / 110)
+				text += bytes[y * stride + x * 4 + 3] != 0;
+		}
+	dump(surface);
 	if (IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) !=
 	    KERN_SUCCESS)
 		return;
 	pixel_width = width;
 	pixel_height = height;
 	pixel_ink = ink;
+	pixel_text = text;
 	pixel_sequence++;
 }
 
@@ -123,6 +185,7 @@ mak4_status_transition_pixels(mach_port_t port, uint64_t identity, int scale)
 	if (pixel_identity != identity) {
 		pixel_identity = identity;
 		pixel_width = pixel_height = pixel_ink = 0;
+		pixel_text = 0;
 		pixel_sequence = 0;
 	}
 	while (mak4_status_receive_pixels(port, 0, &owner, &received,

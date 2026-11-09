@@ -1539,7 +1539,7 @@ build/status-transition-state.o: scripts/status-transition-state.c src/menubar/s
 
 probe-status-swiftui-extended: build/menubar-status-test.dylib build/status-pixels.o build/status-ax-request build/status-transition-state.o
 	@mkdir -p build/probe/swiftui-extended
-	scripts/rea-swiftc -target arm64e-apple-macos14.0 -parse-as-library scripts/status-swiftui-extended.swift build/status-pixels.o build/status-transition-state.o -framework IOSurface -lbsm -o build/probe/swiftui-extended/probe
+	scripts/rea-swiftc -target arm64e-apple-macos14.0 -parse-as-library scripts/status-swiftui-extended.swift build/status-pixels.o build/status-transition-state.o -framework ImageIO -framework IOSurface -lbsm -o build/probe/swiftui-extended/probe
 	MAK4_PANEL_CHANNEL=swiftui-extended ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request"
 
 .PHONY: probe-status-swiftui-fullscreen
@@ -2651,3 +2651,10 @@ build/status-activation-test: tests/status-activation.c build/status-activation.
 test-status-activation: build/status-activation-test
 	./build/status-activation-test
 test-suite: test-status-activation
+
+build/status-bitmap-test: tests/status-bitmap.m build/status-view.o build/status-canvas.o build/status-pixels.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-view.o build/status-canvas.o build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
+.PHONY: test-status-bitmap
+test-status-bitmap: build/status-bitmap-test
+	./build/status-bitmap-test
+test-suite: test-status-bitmap

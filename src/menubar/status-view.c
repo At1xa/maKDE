@@ -44,6 +44,27 @@ struct Draw {
 	IOSurfaceRef current, result;
 };
 
+static id
+bitmap(CGSize size, CGFloat scale)
+{
+	id result;
+
+	if (size.width <= 0 || size.height <= 0 ||
+	    ceil(size.width * scale) > UINT32_MAX / 4 ||
+	    ceil(size.height * scale) > UINT32_MAX)
+		return 0;
+	result = ((id (*)(id, SEL, unsigned char **, long, long, long, long,
+	    BOOL, BOOL, id, long, long))objc_msgSend)(
+	    MSG(id, CLS("NSBitmapImageRep"), "alloc"),
+	    sel_registerName("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:"
+	    "bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:"
+	    "bytesPerRow:bitsPerPixel:"), NULL, (long)ceil(size.width * scale),
+	    (long)ceil(size.height * scale), 8, 4, YES, NO,
+	    STR("NSDeviceRGBColorSpace"), 0, 0);
+	MSG1(void, result, "setSize:", CGSize, size);
+	return MSG(id, result, "autorelease");
+}
+
 static void
 draw(void *context)
 {
@@ -52,7 +73,8 @@ draw(void *context)
 	CGSize size;
 	CGContextRef cg;
 	CGRect placement;
-	id graphics;
+	id rep, graphics;
+	CGImageRef image;
 
 	if (d->root) {
 		MSG1(void, d->root, "setWantsLayer:", BOOL, 1);
@@ -76,8 +98,24 @@ draw(void *context)
 	    d->scale);
 	CGContextScaleCTM(cg, d->scale, d->scale);
 	CGContextTranslateCTM(cg, placement.origin.x, placement.origin.y);
-	/* Windowless views have no display cycle. */
-	if (MSG(BOOL, d->view, "wantsUpdateLayer")) {
+	/* The bitmap cache includes subviews absent from the layer tree. */
+	if (MSG(BOOL, d->view, "wantsUpdateLayer") &&
+	    MSG(unsigned long, MSG(id, d->view, "subviews"), "count")) {
+		rep = bitmap(size, d->scale);
+		if (rep) {
+			MSG2(void, d->view,
+			    "cacheDisplayInRect:toBitmapImageRep:",
+			    CGRect, bounds, id, rep);
+			image = MSG(CGImageRef, rep, "CGImage");
+			if (image) {
+				CGContextTranslateCTM(cg, 0, size.height);
+				CGContextScaleCTM(cg, 1, -1);
+				CGContextDrawImage(cg,
+				    CGRectMake(0, 0, size.width,
+				    size.height), image);
+			}
+		}
+	} else if (MSG(BOOL, d->view, "wantsUpdateLayer")) {
 		if (MSG(BOOL, d->view, "isFlipped")) {
 			CGContextTranslateCTM(cg, 0, size.height);
 			CGContextScaleCTM(cg, 1, -1);

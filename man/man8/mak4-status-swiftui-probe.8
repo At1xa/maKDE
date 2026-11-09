@@ -178,12 +178,22 @@ Transparent frames are rejected.
 .Pp
 An unchanged-scale transition may reuse an existing frame.
 .It Cm probe-status-swiftui-repaint
-Requires a new pixel publication after a SwiftUI accessibility action, both
-before and after keyboard navigation.
-The diagnostic currently fails after
-navigation: observed state and accessibility labels change, but pixels stay
-unchanged.
-The diagnostic uses the isolated fixture and changes no displays.
+Requires visible button text and a new pixel publication after a SwiftUI
+accessibility action, both before and after keyboard navigation.
+Layer-updating
+views with children use AppKit's bitmap cache to capture native drawing
+subviews that are absent from the layer tree.
+Leaf layer views keep direct
+layer capture.
+The diagnostic changes no displays.
+.Pp
+.Cm make test-status-bitmap
+checks bitmap-capture orientation for flipped
+and unflipped views at 1x and 2x.
+The cache's actual pixel dimensions must
+match the panel request independently of the source window's scale.
+The test also checks transparent margins, unchanged pixels and exception
+recovery using a deferred window with no server backing.
 .El
 .Pp
 \f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.
@@ -220,6 +230,12 @@ target.
 The input check waits at most two seconds for enabled button metadata
 before invoking the action.
 Slot movement and restoration checks remain active.
+.It Ev MAK4_SWIFTUI_PIXEL_DUMP
+Optional existing directory for received fixture IOSurfaces, encoded as PNG
+files named by publication sequence.
+The C receiver saves pixels while holding
+the surface read lock.
+Captures contain only the fixture's own status content.
 .El
 .Sh FILES
 .Bl -tag -width Ds

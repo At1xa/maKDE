@@ -229,6 +229,9 @@ func mak4_status_transition_state(_ fullscreen: Int32, _ space: UInt64) -> Int32
 @_silgen_name("mak4_status_transition_pixels")
 func mak4_status_transition_pixels(_ port: mach_port_t, _ identity: UInt64, _ scale: Int32) -> Int32
 
+@_silgen_name("mak4_status_transition_text_pixels")
+func mak4_status_transition_text_pixels() -> Int32
+
 @_silgen_name("mak4_status_transition_pixel_sequence")
 func mak4_status_transition_pixel_sequence() -> UInt64
 
@@ -347,7 +350,11 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
             } while mak4_status_transition_pixel_sequence() == sequence && Date() < deadline
             return state.beta == before + 1 && mak4_status_transition_pixel_sequence() > sequence
         }
-        if repaint { check(repaintBeta(), "initial accessibility action repaints") }
+        if repaint {
+            check(repaintBeta(), "initial accessibility action repaints")
+            check(mak4_status_transition_text_pixels() != 0,
+                "SwiftUI button text appears in published pixels")
+        }
 
         // Multi-control keyboard Tab + Space navigation
         let alphaBefore = state.alpha
