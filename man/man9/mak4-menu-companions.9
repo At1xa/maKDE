@@ -19,7 +19,7 @@ places the companions in WindowServer while the outputs are retired.
 .Pa src/menubar/companion-code.c
 admits the patch instructions, builds the branch to the stub
 and restores the native block.
-.Pa server-companions.hpp
+.Pa src/menubar/companions.c
 admits the native routines and supplies the stub address.
 No other method is supported.
 .Pp
@@ -105,7 +105,7 @@ hold, hide, native title retirement and unchanged native menu height.
 Cleanup restores focus and pointer position and removes the fixture Space.
 .Sh INPUTS
 The stub calls the Apple routines through constants in
-.Pa server-companions.hpp .
+.Pa src/menubar/companions.c .
 Each entry gives the constant, then the Apple name and the address.
 .Bl -tag -width 17n
 .It Li companionHeight
@@ -293,6 +293,7 @@ scripts/windowserver outputs-trace
 .Sh SEE ALSO
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-spaces 7 ,
+.Xr mak4-reveal-recipient 8 ,
 .Xr mak4-menu-outputs 9
 .Sh CAVEATS
 The probe does not test placement on real tiled Spaces.
@@ -301,4 +302,8 @@ A zero offset limit does not show that output creation omitted an initialization
 .Pp
 The coordinated fullscreen reveal, at \f(CR0x185e07918\fR, notifies only the connections of fullscreen tile entries.
 The routine builds the recipient list at \f(CR0x185e0827c\fR and posts to the list at \f(CR0x185d1a2c8\fR.
-A panel host without a tile cannot expect these events.
+The non-tile host instead receives \f(CRorg.mak4.panel.reveal\fR.
+The live recipient check
+.Pq Xr mak4-reveal-recipient 8
+verifies wake-ups
+in a separate windowless process and panel reveal in a new fullscreen Space.

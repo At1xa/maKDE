@@ -1,0 +1,53 @@
+.Dd $Mdocdate$
+.Dt MAK4-REVEAL-RECIPIENT 8
+.Os mak4
+.Sh NAME
+.Nm mak4-reveal-recipient
+.Nd check fullscreen reveal delivery outside a tile
+.Sh SYNOPSIS
+.Cm make test-panel-new-space AUTO_INSTALL=0
+.Pp
+.Cm build/reveal-recipient-probe
+.Ar command
+.Op Ar argument ...
+.Sh DESCRIPTION
+The C recipient registers for \f(CRorg.mak4.panel.reveal\fR, starts the command
+and waits for the command to exit.
+The recipient creates no AppKit windows
+or fullscreen tile connection.
+A successful run requires a successful command,
+at least one reveal wake-up and no native menu-bar output before or afterward.
+.Pp
+.Cm test-panel-new-space
+runs the live panel reveal fixture through this
+recipient.
+The fixture creates a new fullscreen Space with its own window.
+The installed panel belongs to a separate process.
+The fixture checks the
+panel window at reveal, during a three-second toolbar hold and after hiding.
+Native menu height must stay unchanged and title source publication must stay
+retired.
+.Pp
+The fixture restores its foreground and pointer state and closes
+its fullscreen window.
+.Pp
+The WindowServer companion-placement hook posts the process-independent
+wake-up after canonical reveal changes.
+The panel subscribes to that wake-up
+and reads the current reveal through the admitted server request.
+Apple's coordinated fullscreen notifications still target tile connections;
+the bridge supplies the non-tile recipient path.
+.Sh EXIT STATUS
+Zero means the command succeeded, reveal notifications arrived and outputs
+stayed retired at the two censuses.
+Command failure, no notification,
+registration failure or a native output returns nonzero.
+.Sh SEE ALSO
+.Xr mak4-spaces 7 ,
+.Xr mak4-menu-companions 9 ,
+.Xr mak4-menu-outputs 9
+.Sh CAVEATS
+The two output censuses do not continuously observe native output creation.
+The recipient counts wake-ups, not rendered animation frames.
+The panel fixture checks the rendered window separately.
+Other display and tiled-Space transitions remain separate requirements.

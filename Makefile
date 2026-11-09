@@ -318,9 +318,19 @@ build/menubar.dylib: build/companion-policy.o $(SERVER_OBJECTS)
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
-STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-model.o build/status-model-layout.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o
+STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-model.o build/status-model-layout.o build/status-model-notify.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o
 
-build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h src/menubar/status-model-layout.h
+build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h src/menubar/status-model-layout.h src/menubar/status-model-notify.h
+
+build/status-model-notify.o: src/menubar/status-model-notify.c src/menubar/status-model-notify.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fexceptions -c $< -o $@
+build/status-model-notify-test: tests/status-model-notify.m build/status-model-notify.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions $< build/status-model-notify.o -framework AppKit -o $@
+.PHONY: test-status-model-notify
+test-status-model-notify: build/status-model-notify-test
+	./build/status-model-notify-test
+test-suite: test-status-model-notify
 
 build/status-model-layout.o: src/menubar/status-model-layout.c src/menubar/status-model-layout.h src/menubar/status-model.h
 	@mkdir -p build
@@ -1241,14 +1251,14 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 
 # The status runtime: C only, so its image can unload from the owner. Each
 # build names its button proxies after its own content.
-STATUS_OBJECTS := build/command-reply.o build/menu-panel.o \
+STATUS_OBJECTS := build/command-reply.o build/menu-panel.o build/status-input.o \
     build/native-events.o build/status-pixels.o build/status-transport.o \
     build/tray-metrics.o build/status-view.o build/status-canvas.o \
     build/status-entry.o build/status-views.o build/status-slot.o \
     build/hosted-panel.o build/weak-ivar.o build/status-registration.o \
     $(STATUS_MODELS) build/popup-place.o build/popup-material.o \
     build/menu-control.o build/control-name.o build/calls.o
-STATUS_SOURCES := src/menubar/status.c src/objc.h src/inject/calls.h \
+STATUS_SOURCES := src/menubar/status.c src/menubar/status-input.h src/objc.h src/inject/calls.h \
     src/inject/unload.h src/menubar/status-entry.h \
     src/menubar/status-lifecycle.h src/menubar/status-views.h \
     src/menubar/status-view.h src/menubar/status-transport.h \
@@ -1969,9 +1979,9 @@ build/status-owner-census.dylib: scripts/status-owner-census.c build/status-cont
 	@mkdir -p build/probe/status-owner-census
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -dynamiclib -DMAK4_STATUS_CENSUS_OUTPUT='"$(CURDIR)/build/probe/status-owner-census/live"' $< build/status-contract.o -framework AppKit -lobjc -o $@
 
-build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o build/status-model.o build/status-model-layout.o
+build/status-window-dispose-probe: scripts/status-window-dispose-probe.c build/status-contract.o build/status-model.o build/status-model-layout.o build/status-model-notify.o
 	@mkdir -p build/probe/status-owner-census
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o build/status-model.o build/status-model-layout.o -framework AppKit -lobjc -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/status-contract.o build/status-model.o build/status-model-layout.o build/status-model-notify.o -framework AppKit -lobjc -o $@
 
 build/status-swiftui-dispose-probe: scripts/status-swiftui-dispose-probe.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_SWIFT_STATUS_MAIN -DMAK4_SWIFT_STATUS_OUTPUT='"$(CURDIR)/build/probe/status-model-rebuild/swift.txt"' $< -framework AppKit -lobjc -o $@
@@ -2517,9 +2527,13 @@ test-panel-toolbar-hold: build/panel-reveal-live-test
 	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3
 
 .PHONY: test-panel-new-space
-test-panel-new-space: build/panel-reveal-live-test
+build/reveal-recipient-probe: scripts/reveal-recipient-probe.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< -framework CoreGraphics -framework CoreFoundation -o $@
+
+test-panel-new-space: build/panel-reveal-live-test build/reveal-recipient-probe
 	pgrep -fl 'panel-items panel'
-	env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3 --new-space
+	./build/reveal-recipient-probe env -u MAK4_PEAK -u MAK4_MENU_CONFIG -u MAK4_MENUBAR_RC -u MAK4_ICONS_RC -u MAK4_NO_RELAUNCH luajit tests/panel-reveal-live.lua 3 --new-space
 
 build/status-order-key.o: src/menubar/status-order-key.c src/menubar/status-order-key.h
 	@mkdir -p build
@@ -2603,3 +2617,13 @@ build/wifi-level-test: tests/wifi-level.c build/wifi-level.o
 test-wifi-level: build/wifi-level-test
 	./build/wifi-level-test
 test-suite: test-wifi-level
+
+build/status-input.o: src/menubar/status-input.c src/menubar/status-input.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/status-input-test: tests/status-input.c build/status-input.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-input.o -o $@
+.PHONY: test-status-input
+test-status-input: build/status-input-test
+	./build/status-input-test
+test-suite: test-status-input

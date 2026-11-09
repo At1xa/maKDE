@@ -212,6 +212,12 @@ main(int argc, char **argv)
 			fputs("Installed panel and event-posting access required\n", stderr);
 			return 2;
 		}
+		if (number(status, @"pid=") == (unsigned long)getpid()) {
+			fputs("Reveal host must be a separate process\n", stderr);
+			return 2;
+		}
+		printf("panelHost=%lu fixture=%d\n", number(status, @"pid="),
+		    getpid());
 		height = number(status, @"nativeMenuHeight=");
 		original = NSWorkspace.sharedWorkspace.frontmostApplication;
 		existing = new_space ? nil : fullscreenApp(&toolbarPoint, 0);

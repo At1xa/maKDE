@@ -10,6 +10,7 @@
 #include "status-contract.h"
 #include "status-model.h"
 #include "status-model-layout.h"
+#include "status-model-notify.h"
 
 static Method awake;
 static IMP original;
@@ -59,23 +60,6 @@ mak4_status_model_detach(void *window)
 		((void (*)(id, SEL, CGRect, signed char))objc_msgSend)(window,
 		    sel_registerName("setFrame:display:"), frame, 0);
 	}
-}
-
-static void
-notify_subtree(id view, SEL selector)
-{
-	CFArrayRef children;
-	CFIndex i;
-
-	if (!view)
-		return;
-	if (((signed char (*)(id, SEL, SEL))objc_msgSend)(view,
-	    sel_registerName("respondsToSelector:"), selector))
-		((void (*)(id, SEL))objc_msgSend)(view, selector);
-	children = (CFArrayRef)object(view, "subviews");
-	for (i = 0; children && i < CFArrayGetCount(children); i++)
-		notify_subtree((id)CFArrayGetValueAtIndex(children, i),
-		    selector);
 }
 
 static double
@@ -146,9 +130,8 @@ mak4_status_model_place(void *window, double x, double y,
 			    sel_registerName("numberWithDouble:"), scale),
 			    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 			if (prevscale)
-				notify_subtree(root,
-				    sel_registerName(
-				    "viewDidChangeBackingProperties"));
+				mak4_status_model_notify(root,
+				    "viewDidChangeBackingProperties");
 		}
 	}
 	if (appearancekey) {
@@ -158,9 +141,8 @@ mak4_status_model_place(void *window, double x, double y,
 			objc_setAssociatedObject(window, appearancekey, curapp,
 			    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 			if (prevapp)
-				notify_subtree(root,
-				    sel_registerName(
-				    "viewDidChangeEffectiveAppearance"));
+				mak4_status_model_notify(root,
+				    "viewDidChangeEffectiveAppearance");
 		}
 	}
 }

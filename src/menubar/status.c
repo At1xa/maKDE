@@ -39,6 +39,7 @@
 #include "spaces.h"
 #include "surface.h"
 #include "status-pixels.h"
+#include "status-input.h"
 #include "status-canvas.h"
 #include "status-view.h"
 #include "status-entry.h"
@@ -3562,17 +3563,6 @@ buttoninput(id entry, unsigned long type, id event)
 		    id, MSG(id, button, "target"));
 }
 
-struct InputEvent {
-	unsigned long type, flags;
-	CGPoint point;
-	double time;
-	CGFloat deltaY, deltaX;
-	long clicks, button;
-	unsigned keycode;
-	int hasflags;
-	const char *charshex;
-};
-
 static id
 decodehex(const char *hex)
 {
@@ -3596,7 +3586,7 @@ decodehex(const char *hex)
 }
 
 static id
-makeevent(id entry, const struct InputEvent *in)
+makeevent(id entry, const struct mak4_status_input *in)
 {
 	long window = MSG(long, data(entry)->original, "windowNumber");
 	unsigned long flags = in->hasflags ? in->flags :
@@ -3660,7 +3650,7 @@ makeevent(id entry, const struct InputEvent *in)
 }
 
 static int
-navigatecontrols(id root, const struct InputEvent *in, long window)
+navigatecontrols(id root, const struct mak4_status_input *in, long window)
 {
 	const void *focuskey = sel_registerName("mak4StatusFocusedControl");
 	id targets[256], current, target;
@@ -3715,7 +3705,7 @@ navigatecontrols(id root, const struct InputEvent *in, long window)
  * panel event's time, delivered as the item's window would: presses, drags,
  * moves and scrolling to the view under the point, crossings to the root. */
 static void
-deliverinput(id entry, struct InputEvent in)
+deliverinput(id entry, struct mak4_status_input in)
 {
 	Entry *d = data(entry);
 	id root = d->root, view, event, previous;
@@ -4052,33 +4042,15 @@ releasedpixels(const char *argument)
 static const char *
 remoteinput(const char *argument)
 {
-	id parts = MSG1(id, STR(argument), "componentsSeparatedByString:", id,
-	    STR(" ")), entry, item;
-	unsigned long i, n = count(parts);
-	struct InputEvent in;
+	id entry, item;
+	unsigned long i;
+	struct mak4_status_input in;
 
-	if (n != 6 && n != 12)
+	if (!mak4_status_input_parse(argument, &in))
 		return "ERROR: malformed remote-input.\n";
-	memset(&in, 0, sizeof(in));
-	in.type = (unsigned long)MSG(long, at(parts, 1), "integerValue");
-	in.point = CGPointMake(doubleof(at(parts, 2)), doubleof(at(parts, 3)));
-	in.time = doubleof(at(parts, 4));
-	in.deltaY = doubleof(at(parts, 5));
-	in.clicks = 1;
-	if (n == 12) {
-		in.deltaX = doubleof(at(parts, 6));
-		in.clicks = MSG(long, at(parts, 7), "integerValue");
-		in.button = MSG(long, at(parts, 8), "integerValue");
-		in.flags = (unsigned long)strtoull(
-		    MSG(const char *, at(parts, 9), "UTF8String"), NULL, 10);
-		in.hasflags = 1;
-		in.keycode = (unsigned)MSG(long, at(parts, 10), "integerValue");
-		in.charshex = MSG(const char *, at(parts, 11), "UTF8String");
-	}
 	for (i = 0; installed && i < count(entries); i++) {
 		entry = at(entries, i);
-		if (!data(entry)->raster || itemidentity(entry) != (uint64_t)MSG(
-		    long long, at(parts, 0), "longLongValue"))
+		if (!data(entry)->raster || itemidentity(entry) != in.identity)
 			continue;
 		item = itemof(entry);
 		if (!item || !MSG(BOOL, item, "isVisible") || !slotshown(entry))

@@ -3,41 +3,47 @@
 .Os mak4
 .Sh NAME
 .Nm mak4-owner-record
-.Nd identify configured menu owners across process lifetimes
+.Nd store and verify runtime owner lifetimes
 .Sh SYNOPSIS
-\f(CRint mak4_owner_record(const char *directory, int pid);\fR
-.Pp
-\f(CRint mak4_owner_menu_fallback(const char *directory, int pid);\fR
+.Pa src/menubar/owner-record.h
 .Sh DESCRIPTION
-.Sy mak4_owner_record
-reads the first line of
-.Em directory/PID.loaded
-and compares
-its process start time with
-.Sy proc_pidinfo .
-The return is 1 for the current process lifetime, 0 for an absent or stale
-record, and -1 for invalid records or read failures.
-A PID reused by another process does not inherit the recorded runtime.
+mak4_owner_read() classifies a process and its runtime record.
+A record contains the process birth time as decimal seconds and microseconds
+on the first line, then the runtime path on the second line.
+The record is named \f(CRPID.loaded\fR in the supplied directory.
 .Pp
-The title and status controllers first try the runtime endpoint during restoration.
-Without that endpoint or a current record, restoration leaves the native owner alone.
-A matching or unreadable record retains the existing restoration path.
+The birth time must match the current process lifetime.
+Malformed, overflowing
+or out-of-range microsecond fields are invalid.
+A valid timestamp from another
+lifetime is stale.
+An exited process requires no restoration.
 .Pp
-.Sy mak4_owner_menu_fallback
-requires an absent or stale record and readable
-accessibility menu data from the current owner.
-Batch title configuration can then use the panel's existing accessibility menu path
-when injection fails.
-Explicit owner commands still report injection failures.
-Status-item configuration does not use this menu fallback.
+An accepted runtime path names a regular file inside the supplied directory.
+Its basename must start with the requested runtime name followed by a hyphen.
 .Pp
-The fallback preserves menu data and actions; the fallback does not retire
-that owner's native publication.
-.Sh VERIFICATION
-.Sy make test-owner-record AUTO_INSTALL=0
-covers current and stale process
-lifetimes, missing records, invalid records and refusal to replace recorded owners
-with an accessibility fallback.
+mak4_owner_write() publishes the supplied owner birth time and runtime path.
+The writer creates a unique temporary file beside the destination, checks
+writing and closing, then renames the complete file over the record.
+Concurrent readers see a complete old or new record.
+Failed publication
+preserves the previous record and removes the temporary file.
+The writer returns 0 on success or -1 with errno on failure.
+.Pp
+mak4_owner_unsent() classifies a command that did not reach the runtime.
+Restoration accepts an unrecorded or stale owner as already native.
+For setup, the menu controller can accept authoritative AX menu actions
+when the runtime is unavailable; the status controller requires its runtime.
+.Pp
+The controller reports failed publication as a failed command, even when
+runtime setup already succeeded.
+Runtime restoration remains available
+through the active owner until a later attempt records that lifetime.
 .Sh SEE ALSO
-.Xr mak4-menu-ownership 7 ,
-.Xr mak4-runtime-failures 7
+.Xr mak4-menu-control 3 ,
+.Xr mak4-owner-set 3 ,
+.Xr mak4-menu-ownership 7
+.Sh CAVEATS
+Atomic publication does not make the record durable across power loss.
+The record identifies a process lifetime; the record does not prove native production
+has retired or that accessibility can replace publication lifecycle.

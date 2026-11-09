@@ -202,6 +202,15 @@ main(int argc, char **argv)
 		CHECK(reply && !strncmp(reply, "PASS:", 5));
 
 		/* Test all extended input event types on evview. */
+		for (NSString *packet in @[@"5x 20 24 1 0", @"5 nan 24 1 0",
+		    @"23 20 24 1 0", @"10 20 24 1 0 0 1 0 0 49 zz"]) {
+			msg = [NSString stringWithFormat:@"%llu %@",
+			    (unsigned long long)evid, packet];
+			reply = call_fn("remote-input", msg.UTF8String);
+			CHECK(reply && !strcmp(reply,
+			    "ERROR: malformed remote-input.\n"));
+		}
+		CHECK(!evview.moved && !evview.keyDowns && !evview.scrolls);
 		unsigned long optcmd = NSEventModifierFlagOption |
 		    NSEventModifierFlagCommand;
 		msg = [NSString stringWithFormat:

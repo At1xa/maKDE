@@ -5,14 +5,100 @@
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/proc.h>
 #include <sys/proc_info.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "owner-record.h"
 #include "../process.h"
 #include "../panel/menu-query.h"
+
+static int
+recordpath(char *path, size_t capacity, const char *directory, int pid)
+{
+	int n;
+
+	n = snprintf(path, capacity, "%s/%d.loaded", directory, pid);
+	if (n < 0 || (size_t)n >= capacity) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	return 0;
+}
+
+int
+mak4_owner_write(const char *directory, const struct mak4_owner *owner,
+    const char *library)
+{
+	char path[PATH_MAX], temporary[PATH_MAX];
+	FILE *file;
+	int fd, n, saved, failed;
+
+	if (!directory || !*directory || !owner || owner->pid <= 0 ||
+	    !owner->birth || !library || !*library || strchr(library, '\n') ||
+	    strchr(library, '\r')) {
+		errno = EINVAL;
+		return -1;
+	}
+	if (strlen(library) >= PATH_MAX) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if (recordpath(path, sizeof(path), directory, owner->pid) < 0)
+		return -1;
+	n = snprintf(temporary, sizeof(temporary), "%s.XXXXXX", path);
+	if (n < 0 || (size_t)n >= sizeof(temporary)) {
+		errno = ENAMETOOLONG;
+		return -1;
+	}
+	if ((fd = mkstemp(temporary)) < 0)
+		return -1;
+	if (!(file = fdopen(fd, "w"))) {
+		saved = errno;
+		close(fd);
+		goto remove;
+	}
+	failed = fprintf(file, "%llu.%llu\n%s\n",
+	    (unsigned long long)(owner->birth / 1000000),
+	    (unsigned long long)(owner->birth % 1000000), library) < 0;
+	saved = errno;
+	if (fclose(file)) {
+		failed = 1;
+		saved = errno;
+	}
+	if (!failed && !rename(temporary, path))
+		return 0;
+	if (!failed)
+		saved = errno;
+remove:
+	unlink(temporary);
+	errno = saved ? saved : EIO;
+	return -1;
+}
+
+static int
+birthtime(const char *text, uint64_t *birth)
+{
+	unsigned long long seconds, micros;
+	char *end;
+
+	if (*text < '0' || *text > '9')
+		return 0;
+	errno = 0;
+	seconds = strtoull(text, &end, 10);
+	if (errno || *end++ != '.' || *end < '0' || *end > '9')
+		return 0;
+	text = end;
+	micros = strtoull(text, &end, 10);
+	if (errno || strcmp(end, "\n") || micros >= 1000000 ||
+	    seconds > (UINT64_MAX - micros) / 1000000)
+		return 0;
+	*birth = seconds * 1000000 + micros;
+	return *birth != 0;
+}
 
 static void
 runtime(const char *directory, const char *name, const char *line,
@@ -43,10 +129,10 @@ int
 mak4_owner_read(const char *directory, const char *name, int pid,
     struct mak4_owner *owner)
 {
-	char path[PATH_MAX], recorded[128], line[PATH_MAX + 2], end, extra;
-	unsigned long long seconds, micros;
+	char path[PATH_MAX], recorded[128], line[PATH_MAX + 2];
+	uint64_t birth;
 	FILE *file;
-	int length, ok;
+	int ok;
 
 	owner->pid = pid;
 	owner->state = MAK4_OWNER_INVALID;
@@ -58,8 +144,7 @@ mak4_owner_read(const char *directory, const char *name, int pid,
 			owner->state = MAK4_OWNER_EXITED;
 		return owner->state;
 	}
-	length = snprintf(path, sizeof(path), "%s/%d.loaded", directory, pid);
-	if (length < 0 || (size_t)length >= sizeof(path))
+	if (recordpath(path, sizeof(path), directory, pid) < 0)
 		return owner->state;
 	if (!(file = fopen(path, "r"))) {
 		if (errno == ENOENT)
@@ -71,10 +156,9 @@ mak4_owner_read(const char *directory, const char *name, int pid,
 		line[0] = '\0';
 	if (fclose(file) || !ok || !strchr(recorded, '\n'))
 		return owner->state;
-	if (sscanf(recorded, "%llu.%llu%c%c", &seconds, &micros, &end,
-	    &extra) != 3 || end != '\n')
+	if (!birthtime(recorded, &birth))
 		return owner->state;
-	owner->state = seconds * 1000000 + micros == owner->birth ?
+	owner->state = birth == owner->birth ?
 	    MAK4_OWNER_LOADED : MAK4_OWNER_STALE;
 	if (owner->state == MAK4_OWNER_LOADED)
 		runtime(directory, name, line, owner->runtime,

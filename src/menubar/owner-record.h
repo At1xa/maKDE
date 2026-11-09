@@ -33,6 +33,10 @@ struct mak4_owner {
  * accepted directory/RUNTIME-* libraries. Returns owner->state. */
 int mak4_owner_read(const char *directory, const char *runtime, int pid,
     struct mak4_owner *owner);
+/* Atomically publishes a lifetime record; -1 with errno on failure.
+ * A failed publication preserves the previous record. */
+int mak4_owner_write(const char *directory, const struct mak4_owner *owner,
+    const char *runtime);
 /* Verdict for a command the runtime did not complete; unloaded reports
  * that the runtime is not in the owner and accessibility allows the
  * menu fallback for set. */

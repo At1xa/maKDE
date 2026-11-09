@@ -28,10 +28,9 @@ static void
 put(const fs::path &path, const char *text)
 {
     fs::create_directories(path.parent_path());
-    std::ofstream file(path, std::ios::binary);
-    file << text;
-    file.close();
-    check(!file.fail(), "fixture write failed");
+    FILE *file = fopen(path.c_str(), "wb");
+    check(file && fputs(text, file) >= 0, "fixture write failed");
+    check(!fclose(file), "fixture close failed");
 }
 
 static void

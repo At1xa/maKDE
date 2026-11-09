@@ -8,7 +8,6 @@
 #include "../inject/api.hpp"
 #include "../cache-publish.h"
 #include <filesystem>
-#include <fstream>
 #include <cstdio>
 #include <cerrno>
 #include <atomic>
@@ -209,9 +208,8 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
         }
         bool success=reply.rfind("PASS:", 0) == 0;
         if (success && (command == "set" || command == "verify")) {
-            auto temporary=record+"."+std::to_string(getpid())+".tmp";
-            std::ofstream(temporary) << owner.birth/1000000 << "." << owner.birth%1000000 << "\n" << selected << "\n";
-            fs::rename(temporary,record);
+            if(mak4_owner_write(stateDirectory.c_str(),&owner,selected.c_str())<0)
+                throw std::runtime_error(std::string("cannot record menu owner: ")+strerror(errno));
         } else if (success && command == "restore") fs::remove(record);
         printf("%s [%d]: %s", name, pid, reply.c_str()); fflush(stdout);
         return success;
