@@ -519,30 +519,57 @@ setname(id self, SEL selector, id value)
 	notify();
 }
 
+static CGRect slotof(id entry);
+
 static void
 setview(id self, SEL selector, id value)
 {
 	id entry, model, single;
+	CGRect slot;
 
 	((void (*)(id, SEL, id))hooks[VIEW].original)(self, selector, value);
 	if (!(entry = state(self)))
 		return;
 	model = get(entry, "modelWindow");
-	if (value && (!customviews || (mak4_status_requires_window(value) &&
-	    !model))) {
+	if (value && !customviews) {
 		syncitem(self);
 		single = MSG1(id, CLS("NSArray"), "arrayWithObject:", id, self);
 		restoreitems(single);
 		notify();
 		return;
 	}
+	if (value && mak4_status_requires_window(value) && !model) {
+		model = mak4_status_model_create(self);
+		if (!model) {
+			syncitem(self);
+			single = MSG1(id, CLS("NSArray"), "arrayWithObject:",
+			    id, self);
+			restoreitems(single);
+			notify();
+			return;
+		}
+		put(entry, "modelWindow", model);
+		put(entry, "ownedModel", flag(1));
+	}
 	syncitem(self);
 	if ((entry = state(self)) && (model = get(entry, "modelWindow"))) {
 		put(entry, "modelContext",
 		    flag(mak4_status_requires_window(value)));
 		mak4_status_model_detach(model);
-		if (yes(get(entry, "modelContext")))
-			mak4_status_model_attach(model, get(entry, "root"));
+		if (yes(get(entry, "modelContext"))) {
+			if (!mak4_status_model_attach(model, get(entry, "root"))) {
+				single = MSG1(id, CLS("NSArray"),
+				    "arrayWithObject:", id, self);
+				restoreitems(single);
+				notify();
+				return;
+			}
+			slot = slotof(entry);
+			if (slot.size.width > 0 && slot.size.height > 0)
+				mak4_status_model_place(model, slot.origin.x,
+				    slot.origin.y, slot.size.width,
+				    slot.size.height);
+		}
 	}
 	notify();
 }
@@ -800,7 +827,7 @@ mak4_status_lifecycle_retire(id item)
 		if (!customviews)
 			return 0;
 	} else {
-		if (MSG(Class, item, "class") != objc_getClass("NSStatusItem"))
+		if (!inheritedinit(object_getClass(item)))
 			return 0;
 		r.content = getter(item, "button");
 	}

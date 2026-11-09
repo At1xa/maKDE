@@ -40,27 +40,74 @@ mak4_status_ax_enabled(void *value)
 }
 
 static int
+actionable_role(id role)
+{
+	static CFStringRef const roles[] = {
+		CFSTR("AXButton"),
+		CFSTR("AXCheckBox"),
+		CFSTR("AXMenuButton"),
+		CFSTR("AXPopUpButton"),
+		CFSTR("AXRadioButton"),
+		CFSTR("AXSwitch"),
+		CFSTR("AXLink"),
+		CFSTR("AXSlider"),
+		CFSTR("AXIncrementor"),
+	};
+	size_t i;
+
+	if (!role)
+		return 0;
+	for (i = 0; i < sizeof(roles) / sizeof(*roles); i++)
+		if (((signed char (*)(id, SEL, id))objc_msgSend)(role,
+		    sel_registerName("isEqualToString:"), (id)roles[i]))
+			return 1;
+	return 0;
+}
+
+static int
+overrides_ax_action(Class class)
+{
+	static const char *const selectors[] = {
+		"accessibilityPerformPress",
+		"accessibilityPerformShowMenu",
+		"accessibilityPerformIncrement",
+		"accessibilityPerformDecrement",
+		"accessibilityPerformConfirm",
+	};
+	Class base = objc_getClass("NSView");
+	SEL sel;
+	size_t i;
+
+	for (i = 0; i < sizeof(selectors) / sizeof(*selectors); i++) {
+		sel = sel_registerName(selectors[i]);
+		if (class_getMethodImplementation(class, sel) !=
+		    class_getMethodImplementation(base, sel))
+			return 1;
+	}
+	return 0;
+}
+
+static int
 actionable(id value)
 {
 	id role;
 	Class class = object_getClass(value);
-	SEL press = sel_registerName("accessibilityPerformPress");
 
 	if (responds(value, "action"))
 		return object(value, "action") != nil;
-	if (!responds(value, "accessibilityPerformPress"))
+	if (!responds(value, "accessibilityPerformPress") &&
+	    !responds(value, "accessibilityPerformShowMenu") &&
+	    !responds(value, "accessibilityPerformIncrement") &&
+	    !responds(value, "accessibilityPerformConfirm"))
 		return 0;
 	if (responds(value, "accessibilityRole")) {
 		role = object(value, "accessibilityRole");
-		if (((signed char (*)(id, SEL, id))objc_msgSend)(role,
-		    sel_registerName("isEqualToString:"),
-		    (id)CFSTR("AXButton")))
+		if (actionable_role(role))
 			return 1;
 	}
 	return ((signed char (*)(id, SEL, Class))objc_msgSend)(value,
 	    sel_registerName("isKindOfClass:"), objc_getClass("NSView")) &&
-	    class_getMethodImplementation(class, press) !=
-	    class_getMethodImplementation(objc_getClass("NSView"), press);
+	    overrides_ax_action(class);
 }
 
 struct Walk {

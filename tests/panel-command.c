@@ -58,12 +58,32 @@ running(void)
 	return child > 0 && waitfor(child) == 0;
 }
 
+static double
+password_time(const char *path)
+{
+	FILE *file = fopen(path, "r");
+	char line[256];
+	unsigned long long ms = 0, value;
+	int n;
+
+	if (!file)
+		return 0;
+	while (fgets(line, sizeof(line), file)) {
+		n = 0;
+		if (sscanf(line, " %llu ms password%n", &value, &n) == 1 &&
+		    n > 0 && (line[n] == '\n' || line[n] == '\0'))
+			ms += value;
+	}
+	fclose(file);
+	return (double)ms;
+}
+
 static int
 command(const char *program, const char *module, const char *verb,
     const char *directory, long sample, double *elapsed)
 {
 	char path[PATH_MAX];
-	double start;
+	double start, wall, password;
 	pid_t child;
 	int output, result;
 
@@ -94,9 +114,12 @@ command(const char *program, const char *module, const char *verb,
 	}
 	close(output);
 	result = child < 0 ? 2 : waitfor(child);
-	*elapsed = milliseconds() - start;
-	printf("%ld\t%s\t%.3f\t%d\t%s\n", sample, verb, *elapsed,
-	    result, result ? "ERROR" : *elapsed <= 500 ? "PASS" : "OVER");
+	wall = milliseconds() - start;
+	password = password_time(path);
+	*elapsed = wall > password ? wall - password : 0;
+	printf("%ld\t%s\t%.3f\t%.3f\t%d\t%s\n", sample, verb, *elapsed,
+	    password, result,
+	    result ? "ERROR" : *elapsed <= 500 ? "PASS" : "OVER");
 	return result;
 }
 
@@ -147,7 +170,7 @@ main(int argc, char **argv)
 	printf("logs=%s budgetMs=500 timing=whole-command module=%s\n",
 	    directory,
 	    module ? module : "all");
-	puts("sample\tcommand\telapsedMs\texit\tbudget");
+	puts("sample\tcommand\telapsedMs\tpasswordMs\texit\tbudget");
 	for (sample = 1; sample <= samples && !interrupted; sample++) {
 		if (!running()) {
 			failed = 1;

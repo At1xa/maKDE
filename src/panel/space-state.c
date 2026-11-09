@@ -214,3 +214,19 @@ mak4_space_clear(struct mak4_space_state *state)
 	}
 	state->entries = NULL;
 }
+
+int
+mak4_space_merge_fronts(struct mak4_space_state *dst,
+    const struct mak4_space_state *src)
+{
+	struct mak4_space_entry *entry;
+	int changed = 0;
+
+	for (entry = src->entries; entry; entry = entry->next) {
+		if (entry->front > 0 && !mak4_space_front(dst, entry->key)) {
+			mak4_space_set_front(dst, entry->key, entry->front);
+			changed = 1;
+		}
+	}
+	return changed;
+}

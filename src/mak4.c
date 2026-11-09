@@ -407,7 +407,7 @@ now_ms(void)
 	return (uint64_t)ts.tv_sec * 1000 + (uint64_t)ts.tv_nsec / 1000000;
 }
 
-static uint64_t phase_start;
+static uint64_t phase_start, password_ms;
 
 /* MAK4_TIMING=1: milliseconds since mak4 on/off started, at each phase. */
 static void
@@ -500,12 +500,39 @@ run_into(char *const argv[], const char *path)
 	return rc;
 }
 
-int
-capture3(char *const argv[], int merge_err, int null_err, char **out)
+static char *
+read_fd(int fd)
 {
 	char *buf = NULL;
 	size_t cap = 0, n = 0;
 	ssize_t r;
+
+	for (;;) {
+		if (n + 4096 + 1 > cap) {
+			cap = cap ? cap * 2 : 8192;
+			buf = erealloc(buf, cap);
+		}
+		r = read(fd, buf + n, cap - n - 1);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			break;
+		}
+		if (r == 0)
+			break;
+		n += (size_t)r;
+	}
+	if (buf)
+		buf[n] = '\0';
+	else
+		buf = copy_string("");
+	return buf;
+}
+
+int
+capture3(char *const argv[], int merge_err, int null_err, char **out)
+{
+	char *buf;
 	pid_t pid;
 	int fd[2], rc;
 
@@ -518,26 +545,8 @@ capture3(char *const argv[], int merge_err, int null_err, char **out)
 	pid =
 	    spawn_exec(argv, fd[1], merge_err ? fd[1] : (null_err ? -2 : -1));
 	close(fd[1]);
-	for (;;) {
-		if (n + 4096 + 1 > cap) {
-			cap = cap ? cap * 2 : 8192;
-			buf = erealloc(buf, cap);
-		}
-		r = read(fd[0], buf + n, cap - n - 1);
-		if (r < 0) {
-			if (errno == EINTR)
-				continue;
-			break;
-		}
-		if (r == 0)
-			break;
-		n += r;
-	}
+	buf = read_fd(fd[0]);
 	close(fd[0]);
-	if (buf)
-		buf[n] = '\0';
-	else
-		buf = copy_string("");
 	rc = wait_status(pid);
 	*out = buf;
 	return rc;
@@ -826,9 +835,12 @@ usage(void)
 	    "    extras [EXTRA...]        status icons: sound wifi bluetooth "
 	    "battery\n"
 	    "                             nowplaying controlcenter keyboard\n"
-	    "                             audiovideo accessibility airdrop display\n"
-	    "                             hearing keyboardbrightness musicrecognition\n"
-	    "                             screenmirroring stagemanager userswitcher\n"
+	    "                             audiovideo accessibility airdrop "
+	    "display\n"
+	    "                             hearing keyboardbrightness "
+	    "musicrecognition\n"
+	    "                             screenmirroring stagemanager "
+	    "userswitcher\n"
 	    "  dock                       Oxygen look for Apple's Dock, "
 	    "without the panel\n"
 	    "    background [DIR]         the Dock's background\n"
@@ -935,9 +947,11 @@ elevate_once(void)
 	}
 	{
 		struct vec a = {0};
+		uint64_t prompt_start = now_ms();
 
 		vpush(&a, "/usr/bin/env");
-		vpush_owned(&a, pathf("SUDO_ASKPASS=%s/build/mak4-askpass", root));
+		vpush_owned(&a,
+		    pathf("SUDO_ASKPASS=%s/build/mak4-askpass", root));
 		vpush(&a, "/usr/bin/sudo");
 		vpush(&a, "-A");
 		vpush_owned(&a, pathf("%s/build/mak4-root", root));
@@ -947,6 +961,7 @@ elevate_once(void)
 		vpush(&a, root);
 		rc = run_null(vargv(&a));
 		vfree(&a);
+		password_ms += now_ms() - prompt_start;
 		if (rc == 0) {
 			free(sock);
 			return 0;
@@ -1251,10 +1266,11 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
 	uint64_t ws_start, menu_start, host_start, tray_start, status_start;
 	pid_t old_menus, old_host, menu_job, host_spawn;
-	pid_t height_job, tray_job;
-	int rc, icon_rc, host_rc, menu_rc, status_rc, serving[2];
+	pid_t height_job, tray_job, top_job;
+	int rc, icon_rc, host_rc, menu_rc, status_rc, top_rc, top_fd;
+	int serving[2];
 	ssize_t acknowledged;
-	char byte, status_setup[64], status_notice[128];
+	char byte, status_setup[64], status_notice[128], *top_path;
 
 	{
 		const char *t[] = {"build/panel-session",
@@ -1384,6 +1400,18 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		fflush(NULL);
 		_exit(failed != 0);
 	}
+	top_path = pathf("%s/top-windows.%d", panel_state, (int)getpid());
+	top_fd = open(top_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	top_job = -1;
+	if (top_fd >= 0) {
+		struct vec a = {0};
+
+		vpush_owned(&a, pathf("%s/build/top-windows", root));
+		vpush(&a, "--all");
+		top_job = spawn_exec(vargv(&a), top_fd, -2);
+		vfree(&a);
+		close(top_fd);
+	}
 	do {
 		acknowledged = read(serving[0], &byte, 1);
 	} while (acknowledged < 0 && errno == EINTR);
@@ -1391,12 +1419,19 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	part_time("transport", host_start);
 	rc = wait_status(height_job);
 	icon_rc = wait_status(tray_job);
+	top_rc = top_job > 0 ? wait_status(top_job) : 1;
 	status_rc = acknowledged == 1 && byte == 'S' ? 0 : 1;
 	status_start = now_ms();
-	if (!status_rc && !rc && !icon_rc)
+	if (!status_rc && !rc && !icon_rc) {
+		if (!top_rc)
+			setenv("MAK4_TOP_WINDOWS_FILE", top_path, 1);
 		status_rc = panel_status("apply",
 		    pathf("%s/status.log", panel_state),
 		    (int)status_items->n, status_items->v);
+		unsetenv("MAK4_TOP_WINDOWS_FILE");
+	}
+	unlink(top_path);
+	free(top_path);
 	if (acknowledged == 1 && byte == 'S' &&
 	    notify_post(status_notice) != NOTIFY_STATUS_OK)
 		status_rc = 1;
@@ -3223,6 +3258,7 @@ run_all(const char *verb, const char *only)
 		       only && *only ? only : "");
 	fflush(stdout);
 	run_start = phase_start = now_ms();
+	password_ms = 0;
 	marks_ready();
 	for (i = 0; i < LEN(modules); i++)
 		if (included(modules[i], only) && is_on(modules[i]))
@@ -3235,6 +3271,9 @@ run_all(const char *verb, const char *only)
 		}
 		end();
 	}
+	if (password_ms && getenv("MAK4_TIMING") && *getenv("MAK4_TIMING"))
+		fprintf(stderr, "%6llu ms password\n",
+		    (unsigned long long)password_ms);
 	phase("administrator rights");
 	{
 		const char *tmp = getenv("TMPDIR");
@@ -3300,8 +3339,8 @@ run_all(const char *verb, const char *only)
 
 		/*
 		 * The panel and window buttons do not depend on the icon cache
-		 * or on Finder: they start now. The Dock session re-retires the
-		 * Dock and the watchers load into the relaunched Finder.
+		 * or on Finder: they start now. The Dock session re-retires
+		 * the Dock and the watchers load into the relaunched Finder.
 		 */
 		jpush(&early, job_start("panel", "on"));
 		jpush(&early, job_start("window-buttons", "on"));
@@ -3413,7 +3452,8 @@ run_all(const char *verb, const char *only)
 			    "Dock restart after theme application failed");
 		phase("Dock restarted");
 	}
-	if (!strcmp(verb, "off") && included("icon-theme", only) && !icons_early) {
+	if (!strcmp(verb, "off") && included("icon-theme", only) &&
+	    !icons_early) {
 		job_sync("icon-theme", "off");
 		phase("icon theme off");
 	}
@@ -3459,13 +3499,16 @@ run_all(const char *verb, const char *only)
 		char start[32];
 
 		snprintf(start, sizeof(start), "%llu",
-		         (unsigned long long)run_start);
+		         (unsigned long long)(run_start + password_ms));
 		vpush_owned(&a, pathf("%s/build/mak4-report", root));
 		vpush(&a, "realtime");
 		vpush(&a, run_tmp);
 		vpush(&a, start);
 		run_inherit(vargv(&a));
 		vfree(&a);
+		if (password_ms)
+			printf("%-8s %-24s %5llu ms\n", "", "password",
+			    (unsigned long long)password_ms);
 	}
 	{
 		const char *dir = getenv("MAK4_REPORT_DIR");

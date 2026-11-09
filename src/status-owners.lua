@@ -27,8 +27,19 @@ function M.excluded(path)
 end
 
 function M.list(tool)
-	local status, text = proc.capture({tool, '--all'})
-	assert(status == 0, tool .. ' could not list status windows (status ' .. status .. ')')
+	local cached, text = os.getenv('MAK4_TOP_WINDOWS_FILE')
+	if cached and #cached > 0 then
+		local file = io.open(cached, 'r')
+		if file then
+			text = file:read('*a')
+			file:close()
+		end
+	end
+	if not text then
+		local status
+		status, text = proc.capture({tool, '--all'})
+		assert(status == 0, tool .. ' could not list status windows (status ' .. status .. ')')
+	end
 	local owners = {}
 	for _, pid in ipairs(M.parse(text)) do
 		if not M.excluded(proc.path(pid)) then owners[#owners + 1] = pid end

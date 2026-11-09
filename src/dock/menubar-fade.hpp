@@ -26,7 +26,7 @@
 #include <vector>
 #include <string>
 #include <sstream>
-#include "import-page.hpp"
+#include "import-page.h"
 #include "../inject/calls.h"
 
 namespace { namespace menubarFade {
@@ -116,7 +116,7 @@ inline void **findSlot(void *target) {
     return nullptr;
 }
 inline bool write(void **slot, void *value) {
-    auto result = importPage::write(slot, value);
+    auto result = import_page_write(slot, value);
     if (result != KERN_SUCCESS) {
         installError = "Cannot write Dock import page: " + std::to_string(result);
         return false;

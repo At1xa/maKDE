@@ -34,6 +34,75 @@
 @implementation LifecycleOwnedView
 @end
 
+@interface LifecycleWindowAwareView : NSView
+@property unsigned movedToWindow;
+@property unsigned backingChanges;
+@property unsigned appearanceChanges;
+@property NSInteger lastWindowNumber;
+@end
+@implementation LifecycleWindowAwareView
+- (void)viewDidMoveToWindow
+{
+	[super viewDidMoveToWindow];
+	if (self.window) {
+		self.movedToWindow++;
+		self.lastWindowNumber = self.window.windowNumber;
+	}
+}
+- (void)viewDidChangeBackingProperties
+{
+	[super viewDidChangeBackingProperties];
+	self.backingChanges++;
+}
+- (void)viewDidChangeEffectiveAppearance
+{
+	[super viewDidChangeEffectiveAppearance];
+	self.appearanceChanges++;
+}
+@end
+
+@interface LifecycleKVOView : NSView
+@property unsigned windowObservations;
+@property unsigned frameObservations;
+@end
+@implementation LifecycleKVOView {
+	BOOL _observing;
+}
+- (instancetype)initWithFrame:(NSRect)frame
+{
+	if ((self = [super initWithFrame:frame])) {
+		[self addObserver:self forKeyPath:@"window" options:0
+		    context:NULL];
+		[self addObserver:self forKeyPath:@"frame" options:0
+		    context:NULL];
+		_observing = YES;
+	}
+	return self;
+}
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
+                        change:(NSDictionary *)change context:(void *)context
+{
+	(void)object;
+	(void)change;
+	(void)context;
+	if ([key isEqual:@"window"])
+		self.windowObservations++;
+	else if ([key isEqual:@"frame"])
+		self.frameObservations++;
+}
+- (void)viewDidMoveToWindow
+{
+	[super viewDidMoveToWindow];
+}
+- (void)dealloc
+{
+	if (_observing) {
+		[self removeObserver:self forKeyPath:@"window"];
+		[self removeObserver:self forKeyPath:@"frame"];
+	}
+}
+@end
+
 @interface LifecycleWindowSubclass : NSStatusItem
 @property BOOL initializedWithWindow;
 @end
@@ -478,6 +547,135 @@ replacecustom(BOOL translates)
 	    "constraints and autoresizing translation");
 }
 
+static void
+arbitrarycustompressure(void)
+{
+	NSMutableArray *items = [NSMutableArray new];
+	NSMutableArray *views = [NSMutableArray new];
+	NSMutableArray *models = [NSMutableArray new];
+	NSStatusItem *item, *preexisting;
+	LifecycleWindowAwareView *aware;
+	LifecycleKVOView *kvo;
+	NSView *plain;
+	NSWindow *model;
+	Ivar window, cgs;
+	unsigned i;
+
+	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
+	cgs = class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
+	/* Pre-existing benign NSStatusItem subclass retires cleanly. */
+	preexisting = [[LifecycleSubclass alloc]
+	    _initWithStatusBar:NSStatusBar.systemStatusBar length:26
+	    priority:1000 systemInsertOrder:0];
+	CHECK(object_getIvar(preexisting, window));
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	CHECK(mak4_status_lifecycle_retire(preexisting));
+	CHECK(!object_getIvar(preexisting, window) &&
+	    !object_getIvar(preexisting, cgs));
+	/* Windowless creation with arbitrary window-aware & KVO custom views. */
+	for (i = 0; i < 64; i++) {
+		@autoreleasepool {
+			if (i % 4 == 3)
+				item = [[LifecycleSubclass alloc]
+				    _initWithStatusBar:NSStatusBar.systemStatusBar
+				    length:28 priority:1000
+				    systemInsertOrder:0];
+			else
+				item = [NSStatusBar.systemStatusBar
+				    statusItemWithLength:28];
+			CHECK(!object_getIvar(item, window) &&
+			    !object_getIvar(item, cgs));
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			if (i % 3 == 0) {
+				aware = [[LifecycleWindowAwareView alloc]
+				    initWithFrame:NSMakeRect(0, 0, 28, 22)];
+				item.view = aware;
+				CHECK(aware.window != nil);
+				CHECK(aware.window.windowNumber == -1);
+				CHECK(aware.movedToWindow > 0 &&
+				    aware.lastWindowNumber == -1);
+				CHECK(!object_getIvar(item, window) &&
+				    !object_getIvar(item, cgs));
+				mak4_status_lifecycle_place(item,
+				    NSMakeRect(100 + i * 2, 500, 28, 48));
+				CHECK(NSEqualRects(aware.window.frame,
+				    NSMakeRect(100 + i * 2, 500, 28, 48)));
+				[views addObject:aware];
+				[models addObject:aware.window];
+			} else if (i % 3 == 1) {
+				kvo = [[LifecycleKVOView alloc]
+				    initWithFrame:NSMakeRect(0, 0, 28, 22)];
+				item.view = kvo;
+				CHECK(kvo.window != nil &&
+				    kvo.window.windowNumber == -1);
+				CHECK(kvo.windowObservations > 0);
+				CHECK(!object_getIvar(item, window) &&
+				    !object_getIvar(item, cgs));
+				[views addObject:kvo];
+				[models addObject:kvo.window];
+			} else {
+				plain = [[LifecycleOwnedView alloc]
+				    initWithFrame:NSMakeRect(0, 0, 28, 22)];
+				item.view = plain;
+				CHECK(!plain.window);
+				CHECK(!object_getIvar(item, window) &&
+				    !object_getIvar(item, cgs));
+				[views addObject:plain];
+				[models addObject:NSNull.null];
+			}
+#pragma clang diagnostic pop
+			[items addObject:item];
+		}
+	}
+	/* Swap window-aware -> plain -> window-aware without native backing. */
+	item = items[0];
+	aware = views[0];
+	model = models[0];
+	plain = [[LifecycleOwnedView alloc]
+	    initWithFrame:NSMakeRect(0, 0, 24, 22)];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	item.view = plain;
+	CHECK(!plain.window && !object_getIvar(item, window));
+	item.view = aware;
+	CHECK(aware.window == model && model.windowNumber == -1);
+	CHECK(!object_getIvar(item, window) && !object_getIvar(item, cgs));
+#pragma clang diagnostic pop
+	for (i = 1; i < 64; i += 2) {
+		[NSStatusBar.systemStatusBar removeStatusItem:items[i]];
+		if (mak4_status_lifecycle_state(items[i]))
+			((void (*)(id, SEL))objc_msgSend)(items[i],
+			    sel_registerName("_uninstall"));
+	}
+	CHECK([mak4_status_lifecycle_items() count] == 33);
+	CHECK(mak4_status_lifecycle_unhook());
+	CHECK(object_getIvar(preexisting, window) &&
+	    object_getIvar(preexisting, cgs));
+	[NSStatusBar.systemStatusBar removeStatusItem:preexisting];
+	for (i = 0; i < 64; i++) {
+		item = items[i];
+		if (i % 2 == 1) {
+			CHECK(!object_getIvar(item, window));
+			continue;
+		}
+		CHECK(object_getIvar(item, window) &&
+		    object_getIvar(item, cgs));
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		CHECK(item.view == views[i]);
+		CHECK([views[i] window] == object_getIvar(item, window));
+		CHECK([views[i] window].windowNumber > 0);
+		if (models[i] != NSNull.null)
+			CHECK([views[i] window] == models[i]);
+#pragma clang diagnostic pop
+		[NSStatusBar.systemStatusBar removeStatusItem:item];
+	}
+	mak4_status_lifecycle_clear();
+	puts("PASS: arbitrary window-aware/KVO/subclass custom views stay "
+	    "unbacked under creation pressure and restore cleanly");
+}
+
 int
 main(void)
 {
@@ -717,6 +915,7 @@ main(void)
 	}
 	@autoreleasepool {
 		creationpressure();
+		arbitrarycustompressure();
 		replacecustom(NO);
 		replacecustom(YES);
 		puts("PASS: 128 custom items keep unique identities, no native "

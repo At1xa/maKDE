@@ -309,17 +309,37 @@ mak4_status_accessibility_press(id view)
 static int
 press(id target)
 {
+	static const char *const fallbacks[] = {
+		"accessibilityPerformPress",
+		"accessibilityPerformShowMenu",
+		"accessibilityPerformConfirm",
+		"accessibilityPerformIncrement",
+	};
 	SEL action;
+	size_t i;
 
 	if (!mak4_status_ax_enabled(target))
 		return 0;
-	/* AppKit refuses AX press on a windowless NSStatusBarButton. */
+	/* AppKit refuses AX press on a windowless NSButton or its NSActionCell. */
 	if (kind(target, "NSButton")) {
 		action = MSG(SEL, target, "action");
 		return action && MSG2(BOOL, target, "sendAction:to:", SEL, action,
 		    id, MSG(id, target, "target"));
 	}
-	return MSG(BOOL, target, "accessibilityPerformPress");
+	if (kind(target, "NSActionCell")) {
+		id ctrl = MSG(id, target, "controlView");
+		action = MSG(SEL, target, "action");
+		if (ctrl && action)
+			return MSG2(BOOL, ctrl, "sendAction:to:", SEL, action,
+			    id, MSG(id, target, "target"));
+	}
+	for (i = 0; i < sizeof(fallbacks) / sizeof(*fallbacks); i++) {
+		action = sel_registerName(fallbacks[i]);
+		if (MSG1(BOOL, target, "respondsToSelector:", SEL, action) &&
+		    ((BOOL (*)(id, SEL))objc_msgSend)(target, action))
+			return 1;
+	}
+	return 0;
 }
 
 static void

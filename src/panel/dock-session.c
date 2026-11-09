@@ -22,8 +22,10 @@ struct mak4_dock_session {
 	char *root, *state;
 	char copy[PATH_MAX], port[128], oldport[128];
 	pid_t dock, child;
+	dispatch_queue_t queue;
 	unsigned int references;
-	int stopped, stage, reuse;
+	volatile sig_atomic_t stopped;
+	int stage, reuse;
 	void (^finished)(int);
 };
 
@@ -32,9 +34,10 @@ static void advance(struct mak4_dock_session *);
 static void
 release(struct mak4_dock_session *session)
 {
-	if (--session->references)
+	if (__atomic_sub_fetch(&session->references, 1, __ATOMIC_ACQ_REL))
 		return;
 	Block_release(session->finished);
+	dispatch_release(session->queue);
 	free(session->root);
 	free(session->state);
 	free(session);
@@ -78,15 +81,19 @@ prepare(struct mak4_dock_session *session)
 		return 0;
 	snprintf(session->port, sizeof(session->port),
 	    "org.mak4.dock-background-%s", sum);
-	snprintf(temporary, sizeof(temporary), "%s/.dock-background.%d.%d",
-	    session->state, getpid(), session->dock);
-	unlink(temporary);
-	if (copyfile(source, temporary, NULL, COPYFILE_DATA | COPYFILE_EXCL))
-		return 0;
-	ready = !link(temporary, session->copy) || errno == EEXIST;
-	unlink(temporary);
-	if (!ready)
-		return 0;
+	if (access(session->copy, F_OK) != 0) {
+		snprintf(temporary, sizeof(temporary),
+		    "%s/.dock-background.%d.%d", session->state, getpid(),
+		    session->dock);
+		unlink(temporary);
+		if (copyfile(source, temporary, NULL,
+		    COPYFILE_DATA | COPYFILE_EXCL))
+			return 0;
+		ready = !link(temporary, session->copy) || errno == EEXIST;
+		unlink(temporary);
+		if (!ready)
+			return 0;
+	}
 	session->stage = 1;
 	snprintf(record, sizeof(record), "%s/dock-background.loaded",
 	    session->state);
@@ -127,7 +134,12 @@ complete(struct mak4_dock_session *session, int success)
 			success = 0;
 		}
 	}
-	session->finished(success);
+	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if (!session->stopped)
+			session->finished(success);
+		release(session);
+	});
 }
 
 static void
@@ -165,9 +177,9 @@ advance(struct mak4_dock_session *session)
 		return;
 	}
 	session->child = child;
-	++session->references;
+	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
 	exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
-	    (uintptr_t)child, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+	    (uintptr_t)child, DISPATCH_PROC_EXIT, session->queue);
 	if (!exit)
 		abort();
 	dispatch_source_set_event_handler(exit, ^{
@@ -207,25 +219,28 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
     void (^finished)(int))
 {
 	struct mak4_dock_session *session;
+	dispatch_queue_attr_t attr;
 
 	if (!(session = calloc(1, sizeof(*session))) ||
 	    !(session->root = strdup(root)) ||
 	    !(session->state = strdup(state)))
 		abort();
+	attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
+	    QOS_CLASS_USER_INITIATED, 0);
+	session->queue = dispatch_queue_create("org.mak4.dock-session", attr);
+	if (!session->queue)
+		abort();
 	session->dock = pid;
 	session->references = 2;
 	session->finished = Block_copy(finished);
-	dispatch_async(dispatch_get_global_queue(
-	    QOS_CLASS_USER_INITIATED, 0), ^{
-		int ready = prepare(session);
-
-		dispatch_async(dispatch_get_main_queue(), ^{
-			if (ready)
+	dispatch_async(session->queue, ^{
+		if (!session->stopped) {
+			if (prepare(session))
 				advance(session);
 			else
 				complete(session, 0);
-			release(session);
-		});
+		}
+		release(session);
 	});
 	return session;
 }
@@ -236,7 +251,9 @@ mak4_dock_session_stop(struct mak4_dock_session *session)
 	if (!session || session->stopped)
 		return;
 	session->stopped = 1;
-	if (session->child)
-		kill(session->child, SIGKILL);
-	release(session);
+	dispatch_async(session->queue, ^{
+		if (session->child)
+			kill(session->child, SIGKILL);
+		release(session);
+	});
 }

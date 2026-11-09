@@ -35,7 +35,7 @@ static void milestone(const char *name){
 #include "../menubar/panel-image.hpp"
 #include "../menubar/panel-background.hpp"
 #include "../menubar/native-presentation.hpp"
-#include "../menubar/native-overview.hpp"
+#include "../menubar/native-overview.h"
 #include "status-notice.h"
 #include "../menubar/status-pixels.h"
 #include "../menubar/status-transport.h"
@@ -46,7 +46,9 @@ static void milestone(const char *name){
 #include "window-events.h"
 #include "../menubar/reveal-state.h"
 #include "window-moves.h"
-#include "remote-view.hpp"
+#include "../menubar/remote-surface.hpp"
+#include "tray-applets.h"
+#import "remote-view.h"
 #include "../dock/frame.hpp"
 #include "../dock/app-menu.hpp"
 #include <map>
@@ -321,9 +323,11 @@ static NSString *drawnApplet(NSDictionary *item){
  MAK4SourceLayouts *_sourceLayouts;
  NSMutableDictionary<NSNumber *,NSArray *> *_menuSurfaces;
  NSUInteger _fallbackToken;
- nativePresentation::Overview _overview;
+ struct mak4_overview _overview;
+ dispatch_group_t _backgroundPrepare;
 }
 - (void)dealloc {
+ mak4_overview_stop(&_overview);
  mak4_status_notice_stop(_statusRegistrations);
  mak4_window_events_stop(_windowEvents);
  mak4_window_moves_destroy(_moves);
@@ -365,7 +369,7 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 - (NSView *)compositionIn:(NSPanel *)window{for(NSView *view in window.contentView.subviews)if([view.identifier isEqual:@"mak4.panel-body"])return view;return nil;}
 - (MAK4PanelPreview *)viewIn:(NSPanel *)window{for(NSView *view in [self compositionIn:window].subviews)if([view isKindOfClass:MAK4PanelPreview.class])return (MAK4PanelPreview *)view;return nil;}
-- (BOOL)overviewActive{return _overview.active();}
+- (BOOL)overviewActive{return mak4_overview_active(&_overview)!=0;}
 - (NSString *)fadeWindows {
  NSMutableString *result=[NSMutableString new];
  uint64_t current=0;
@@ -387,7 +391,7 @@ static NSString *drawnApplet(NSDictionary *item){
  CFRelease(registry);
 }
 - (NSString *)status {
- NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",getpid(),(unsigned long long)nativePresentation::space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,_overview.active()];
+ NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",getpid(),(unsigned long long)nativePresentation::space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,mak4_overview_active(&_overview)];
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
  [report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,_dockReady?@"retired":@"pending",appMenu::registry().count()];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
@@ -454,8 +458,9 @@ static NSString *drawnApplet(NSDictionary *item){
  for(const auto &target:_spaceTargets){[expanded addObject:target.screen];[liveSpaces addObject:@(target.key().c_str())];}
  mak4_space_retain(&_spaceState,&_docking,(__bridge CFSetRef)liveSpaces);[self postFronts];
  _screens=expanded;
- _background.prepare(_configuration);
- milestone("background prepared");
+ dispatch_group_t prepare=_backgroundPrepare;_backgroundPrepare=nil;
+ if(!prepare)prepare=menuSurface::Background::prepareAsync(_configuration);
+ milestone("background prepare queued");
  // Reuse the complete Plasma compositor: shadow tiles extend beyond the panel,
  // and the masked backdrop and solid/translucent frames are composed once.
  for(const auto &target:_spaceTargets){
@@ -495,6 +500,8 @@ static NSString *drawnApplet(NSDictionary *item){
   [_windows addObject:window];_displays.push_back(screen.frame);
  }
  for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window orderOut:nil];[window close];}
+ if(prepare)dispatch_group_wait(prepare,DISPATCH_TIME_FOREVER);
+ milestone("background prepared");
  _background.poses=[self poses];
  _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
  milestone("panel backgrounds updated");
@@ -591,7 +598,7 @@ static NSString *drawnApplet(NSDictionary *item){
  if(getenv("MAK4_PROFILE_PANEL"))fprintf(stderr,"panel geometry: background %.3f content %.3f remote %.3f display %.3f commit %.3f total %.3f ms\n",(backgroundEnd-started)*1000,contentTime*1000,remoteTime*1000,displayTime*1000,(CACurrentMediaTime()-commitStart)*1000,(CACurrentMediaTime()-started)*1000);
 }
 - (void)animatePanel {
- if(!_running || _overview.active())return;
+ if(!_running || mak4_overview_active(&_overview))return;
  double started=CACurrentMediaTime();
  int previous=int(std::round(MAK4_PANEL_FLOATING_GAP*menuSurface::floatingness));
  menuSurface::floatingness=mak4_panel_motion_value(_floatingAnimation,started);
@@ -604,7 +611,7 @@ static NSString *drawnApplet(NSDictionary *item){
 }
 - (void)measure {
  mak4_update_begin(&_updates,MAK4_UPDATE_MEASURE,0);
- if(!_running || _overview.active())return;
+ if(!_running || mak4_overview_active(&_overview))return;
  auto wanted=menuSpaces::targets(_spaceTopology);
  if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
  [self adoptDesktop:[self currentDesktop]];
@@ -723,8 +730,23 @@ static NSString *drawnApplet(NSDictionary *item){
 // Spaces not visited since the host started: the owner of each Space's topmost ordinary
 // window, which is the app WindowServer makes active when the Space is entered.
 - (void)seedFronts {
- mak4_space_seed_fronts(&_spaceState,_spaceTopology);
  [self recordFront];
+ id topology=_spaceTopology;
+ __weak MAK4PanelHost *weak=self;
+ dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+  struct mak4_space_state seeded={0};
+  mak4_space_seed_fronts(&seeded,topology);
+  struct mak4_space_entry *entries=seeded.entries;
+  dispatch_async(dispatch_get_main_queue(),^{
+   struct mak4_space_state incoming={entries};
+   MAK4PanelHost *owner=weak;
+   if(owner && owner->_running && mak4_space_merge_fronts(&owner->_spaceState,&incoming)){
+    [owner postFronts];
+    [owner scheduleMeasure];
+   }
+   mak4_space_clear(&incoming);
+  });
+ });
 }
 // "KEY=PID ..." to every Global Menu runtime: each keeps its menu on the Spaces it fronts, so a
 // Space already shows its menu while it slides in (as WindowServer's per-Space menu bars do).
@@ -842,7 +864,7 @@ static NSString *drawnApplet(NSDictionary *item){
  for(NSDictionary *surfaces in @[_traySurfaces,_menuSurfaces])for(NSNumber *pid in surfaces)for(NSDictionary *item in surfaces[pid]){
   NSString *port=item[@"port"];if([port isKindOfClass:NSString.class] && port.length && !layouts[port])layouts[port]=[NSMutableArray new];
  }
- if(_running && !_overview.active())for(NSUInteger windowIndex=0;windowIndex<_windows.count;++windowIndex){
+ if(_running && !mak4_overview_active(&_overview))for(NSUInteger windowIndex=0;windowIndex<_windows.count;++windowIndex){
   NSPanel *window=_windows[windowIndex];
   if(!window.visible)continue;
   NSNumber *scale=nil,*spacing=nil,*popup=nil;
@@ -915,7 +937,7 @@ static NSString *drawnApplet(NSDictionary *item){
  double bodyY=0,right=0;
  bool visible=window.visible;
  for(pid_t pid:_statusOrder){
-  char message[160];snprintf(message,sizeof message,"%d %.2f %.2f %.2f %d %llu %d",pid,right,bodyY,(double)thickness,visible?1:0,(unsigned long long)target.parent,_overview.active()?1:0);
+  char message[160];snprintf(message,sizeof message,"%d %.2f %.2f %.2f %d %llu %d",pid,right,bodyY,(double)thickness,visible?1:0,(unsigned long long)target.parent,mak4_overview_active(&_overview)?1:0);
   if(_statusSent[pid]==message)continue;
   // To the owner alone once its surfaces name its port; a broadcast reaches every owner.
   NSString *port=[_traySurfaces[@(pid)].firstObject[@"port"] isKindOfClass:NSString.class]?_traySurfaces[@(pid)].firstObject[@"port"]:nil;
@@ -1048,7 +1070,7 @@ static NSString *drawnApplet(NSDictionary *item){
   const auto &target=_spaceTargets[i];
   if(!target.fullscreen || (space && target.space!=space && target.parent!=space) || ![_currentPanels containsIndex:i])continue;
   double amount=mak4_space_reveal(&_spaceState,target.key().c_str(),target.space,1);
-  if(_overview.active())continue;
+  if(mak4_overview_active(&_overview))continue;
   _panelReveals[i]=amount;
   changed|=mak4_panel_reveal(_windows[i],_background.baseFrames[i],amount,NSHeight([self compositionIn:_windows[i]].bounds));
  }
@@ -1180,7 +1202,8 @@ static bool disposableOwner(pid_t pid){
  mach_port_t port=_trayPixelPort;
  dispatch_source_set_cancel_handler(_trayPixelSource,^{mak4_status_pixels_close(port);});
  dispatch_resume(_trayPixelSource);
- mak4_panel_serving_schedule();
+ // Mach ports are registered and kernel-queued; signal serving now so status owners start in parallel with buildWindows.
+ mak4_panel_serving();
 }
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;
@@ -1198,7 +1221,7 @@ static bool disposableOwner(pid_t pid){
  _dockSession=mak4_dock_session_start(_root.fileSystemRepresentation,
   [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
    MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;
-   owner->_dockReady=success;owner->_overview.refresh();
+   owner->_dockReady=success;mak4_overview_refresh(&owner->_overview,0);
    if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready();[owner watchApplets];}
    else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
   });
@@ -1222,7 +1245,9 @@ static void appletsChanged(void *context){
  if(!mak4_status_startup_finish(&_statusStartup))return;
  mak4_owner_watch_stop(_statusStartupWatch);_statusStartupWatch=nullptr;
  if(_statusStartupWatched){notify_cancel(_statusStartupToken);_statusStartupWatched=NO;}
- [self statusItemsChanged];mak4_panel_ready_release();
+ mak4_panel_ready_release();
+ __weak MAK4PanelHost *weak=self;
+ dispatch_async(dispatch_get_main_queue(),^{[weak statusItemsChanged];});
 }
 - (void)beginStatusStartup {
   need(mak4_status_startup_begin(&_statusStartup,getenv("MAK4_STATUS_SETUP")),"Invalid status-startup token");
@@ -1234,8 +1259,9 @@ static void appletsChanged(void *context){
    need(_statusStartupWatch,"Cannot watch status-startup controller");
   }
 }
-- (void)start {
+ - (void)start {
  __weak MAK4PanelHost *weakApplets=self;
+ _backgroundPrepare=menuSurface::Background::prepareAsync(_configuration);
  if(self.ownsSessionEndpoint){_statusLaunches=mak4_status_launches_create();need(_statusLaunches,"Cannot create status-launch session");[self beginStatusStartup];}
  milestone("start");if(self.ownsSessionEndpoint)[self startTrayPixels];milestone("tray pixels");
  // The applets' first reads (input source, now playing, audio) take 100-200 ms: they
@@ -1249,7 +1275,7 @@ static void appletsChanged(void *context){
  milestone("applets");[self repairDock:nil];milestone("Dock session");
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations=mak4_status_notice_start(^{[weak statusItemsChanged];});
- milestone("visibility");_overview.start(^(bool active){
+ milestone("visibility");mak4_overview_start(&_overview,0,^(int active){
   MAK4PanelHost *owner=weak;if(!owner)return;
   if(active)for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
   [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:active?@"1":@"0" userInfo:nil deliverImmediately:YES];
@@ -1288,7 +1314,7 @@ static void appletsChanged(void *context){
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-  MAK4PanelHost *owner=weak;if(owner){owner->_overview.refresh();[owner watchApplication:note.userInfo[NSWorkspaceApplicationKey]];[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
+  MAK4PanelHost *owner=weak;if(owner){mak4_overview_refresh(&owner->_overview,0);[owner watchApplication:note.userInfo[NSWorkspaceApplicationKey]];[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
   [weak scheduleMeasure];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
@@ -1312,6 +1338,7 @@ static void appletsChanged(void *context){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ if(_backgroundPrepare){dispatch_group_wait(_backgroundPrepare,DISPATCH_TIME_FOREVER);_backgroundPrepare=nil;}
  if(self.ownsSessionEndpoint)mak4_minimize_publish_stop();
  _running=NO;
  mak4_status_startup_finish(&_statusStartup);
@@ -1338,7 +1365,7 @@ static void appletsChanged(void *context){
  mak4_status_notice_stop(_statusRegistrations);_statusRegistrations=nullptr;
  mak4_window_events_stop(_windowEvents);_windowEvents=nullptr;mak4_update_cancel(&_updates);
  ++_generation;
- _overview.stop();
+ mak4_overview_stop(&_overview);
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:@"0" userInfo:nil deliverImmediately:YES];
  if(_statusObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_statusObserver];_statusObserver=nil;
  if(_trayObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_trayObserver];_trayObserver=nil;

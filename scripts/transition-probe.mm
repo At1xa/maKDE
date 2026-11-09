@@ -1,7 +1,7 @@
 // Compare native Dock transaction broadcasts with AX/Workspace events.
 // Event-driven; --overview opens and closes Mission Control once. No injection.
 #import <AppKit/AppKit.h>
-#include "../src/menubar/native-overview.hpp"
+#include "../src/menubar/native-overview.h"
 #include <dlfcn.h>
 #include <cstring>
 static CFAbsoluteTime started;
@@ -23,8 +23,8 @@ int main(int argc,char **argv){@autoreleasepool{
  cid=connection();printf("connection=%d\n",cid);
  const uint32_t types[]={0x4b0,0x4b1,0x4b2,0x4b3,0x4b4,0x4b5,0x515,0x516};
  for(uint32_t type:types)printf("register 0x%x -> %d\n",type,add(cid,received,type,nullptr));
- nativePresentation::Overview state;state.start(^(bool active){printf("%.6f AX overview=%d\n",CFAbsoluteTimeGetCurrent()-started,active);fflush(stdout);});
- if(state.active()){for(uint32_t type:types)remove(cid,received,type,nullptr);[window close];return 2;}
+ struct mak4_overview state={};mak4_overview_start(&state,1,^(int active){printf("%.6f AX overview=%d\n",CFAbsoluteTimeGetCurrent()-started,active);fflush(stdout);});
+ if(mak4_overview_active(&state)){for(uint32_t type:types)remove(cid,received,type,nullptr);[window close];return 2;}
  id token=[NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){printf("%.6f Workspace Space changed\n",CFAbsoluteTimeGetCurrent()-started);fflush(stdout);}];
  auto pump=[](double seconds){
   NSDate *until=[NSDate dateWithTimeIntervalSinceNow:seconds];
@@ -40,8 +40,8 @@ int main(int argc,char **argv){@autoreleasepool{
    pump(1.5);printf("%.6f request overview exit\n",CFAbsoluteTimeGetCurrent()-started);fflush(stdout);[NSWorkspace.sharedWorkspace openURL:mission];pump(1.5);
   }else pump(15);
  }@finally{
-  if(overview && state.active()){[NSWorkspace.sharedWorkspace openURL:mission];pump(1);}
-  [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token];state.stop();
+  if(overview && mak4_overview_active(&state)){[NSWorkspace.sharedWorkspace openURL:mission];pump(1);}
+  [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:token];mak4_overview_stop(&state);
   for(uint32_t type:types)remove(cid,received,type,nullptr);[window close];
  }
  return 0;

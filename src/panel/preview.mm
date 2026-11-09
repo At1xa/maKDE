@@ -52,6 +52,14 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
  NSTimer *_minute;
  BOOL _contentFits,_clockFits;
 }
+static NSImage *sharedFinderIcon(NSString *path){
+ static NSString *cachedPath;
+ static NSImage *cachedIcon;
+ if(cachedIcon && [cachedPath isEqual:path])return cachedIcon;
+ cachedIcon=[[NSImage alloc] initWithContentsOfFile:path];
+ cachedPath=[path copy];
+ return cachedIcon;
+}
 - (instancetype)initWithRoot:(NSString *)root model:(MAK4DockItems *)model {
  if((self=[super initWithFrame:NSMakeRect(0,0,800,24)])){
   _model=model;_defaultPanelAssets=[root stringByAppendingPathComponent:@"assets/panel"];
@@ -61,7 +69,7 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
   _margins={(int)std::lround(fixed[0]),(int)std::lround(fixed[1]),(int)std::lround(fixed[2]),(int)std::lround(fixed[3])};
   _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/tasks"] model:model];
   _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/tray/colors"];
-  _tasks.finderIcon=[[NSImage alloc] initWithContentsOfFile:[root stringByAppendingPathComponent:@"assets/icons/apps/kde/256.png"]];
+  _tasks.finderIcon=sharedFinderIcon([root stringByAppendingPathComponent:@"assets/icons/apps/kde/256.png"]);
   _tasks.activationFailed=^(NSError *error){fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);};
   [self addSubview:_tasks];
   _tasks.items=model.items;
@@ -161,7 +169,7 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
   if(!NSEqualRects(frame,_tasks.frame))_tasks.frame=frame;
  }
  _clockEnd=geometry.content.right;
- CGFloat menuStart=geometry.content.left+(slots.fits?slots.menu.x:0);
+ CGFloat menuStart=geometry.content.left+(slots.fits?(slots.menu.width>0?slots.menu.x:slots.tasks.width>0?slots.tasks.x+slots.tasks.width+4:0):0);
  if(_menuStart!=menuStart){_menuStart=menuStart;if(self.trayChanged)dispatch_async(dispatch_get_main_queue(),self.trayChanged);}
  NSRect backgroundRect=NSMakeRect(geometry.frame.x,height-geometry.frame.y-geometry.frame.h,geometry.frame.w,geometry.frame.h);
  // The background is redrawn only when its rect or image changes; a moved subview needs no parent redraw.

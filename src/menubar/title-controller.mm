@@ -1,5 +1,9 @@
 // Loads the title renderer into menu owners; observes app launches without polling.
+#ifdef MAK4_STATUS_CAPABILITY
+#import <Foundation/Foundation.h>
+#else
 #import <AppKit/AppKit.h>
+#endif
 #include <CommonCrypto/CommonDigest.h>
 #include "../inject/api.hpp"
 #include "../cache-publish.h"
@@ -8,7 +12,7 @@
 #include <cstdio>
 #include <cerrno>
 #include <atomic>
-#include <map>
+#include <err.h>
 #include <stdexcept>
 #include <vector>
 #include "control-port.hpp"
@@ -16,6 +20,7 @@
 #include <cstdint>
 #include "owner-record.h"
 #include "owner-batch.h"
+#include "owner-set.h"
 #include "../panel/ready.h"
 #ifdef MAK4_STATUS_CAPABILITY
 #include <servers/bootstrap.h>
@@ -113,6 +118,7 @@ static void copyStyle(const fs::path &root,const fs::path &sourceLibrary){
     NSData *encoded=[NSJSONSerialization dataWithJSONObject:config options:NSJSONWritingPrettyPrinted error:nil];
     if(!encoded || ![encoded writeToFile:@(target.c_str()) atomically:YES])throw std::runtime_error("cannot write bar configuration");
 }
+#ifndef MAK4_STATUS_CAPABILITY
 // MAK4_MENU_EXCLUDE: comma-separated bundle identifiers that are never injected.
 static bool excluded(NSRunningApplication *app){
     static NSSet *list=[NSSet setWithArray:[@(getenv("MAK4_MENU_EXCLUDE") ?: "") componentsSeparatedByString:@","]];
@@ -131,6 +137,7 @@ static bool loaded(pid_t pid) {
     mak4_owner owner;
     return mak4_owner_read(stateDirectory.c_str(),runtimeName,pid,&owner)==MAK4_OWNER_LOADED;
 }
+#endif
 // Whether the owner quit: a terminated app closes its ports before it exits,
 // so a failed command waits up to a second for the exit.
 static bool ownerExited(pid_t pid) {
@@ -221,28 +228,33 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
         fprintf(stderr,"%s [%d]: %s\n",name,pid,error.what()); return false;
     }
 }
+#ifndef MAK4_STATUS_CAPABILITY
 @interface MAK4MenuOwnerWatcher : NSObject
 @end
 @implementation MAK4MenuOwnerWatcher
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     (void)key; (void)object; (void)change; (void)context;
-    static std::map<pid_t, bool> seen;
+    static struct mak4_owner_set seen;
     static bool first=true;
-    std::map<pid_t, bool> current;
+    mak4_owner_set_begin(&seen);
     for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
         if (!eligible(app)) continue;
-        pid_t pid=app.processIdentifier; current[pid]=true;
+        pid_t pid=app.processIdentifier;
+        int added=mak4_owner_set_seen(&seen,pid);
+        if(added<0)err(1,"menu owner set");
         // After `on`, the first pass loads only owners that started since or that it missed.
-        if (!seen.count(pid) && !(first && getenv("MAK4_MENU_INITIALIZED") && loaded(pid))) {
+        if (added && !(first && getenv("MAK4_MENU_INITIALIZED") && loaded(pid))) {
             NSString *name=app.localizedName ?: @"App";
             dispatch_async(workQueue,^{ @autoreleasepool { apply(pid,name.UTF8String,"set"); } });
         }
     }
-    for(auto &[pid, ignored] : seen) { (void)ignored; if(!current.count(pid)) { pid_t exited=pid; dispatch_async(workQueue,^{ injection::forget(exited); fs::remove(stateDirectory+"/"+std::to_string(exited)+".loaded"); }); } }
-    seen=std::move(current);
+    mak4_owner_set_end(&seen,^(int pid) {
+        dispatch_async(workQueue,^{ injection::forget(pid); fs::remove(stateDirectory+"/"+std::to_string(pid)+".loaded"); });
+    });
     first=false;
 }
 @end
+#endif
 int main(int argc,char **argv) { @autoreleasepool {
     if(argc<3) {
 #ifdef MAK4_MENU_SUPPORT_REFRESH
@@ -282,6 +294,7 @@ int main(int argc,char **argv) { @autoreleasepool {
             }
         }
         std::string command=verb=="on"?"set":verb=="off"?"restore":verb=="refresh"?"refresh":verb=="inspect"?"inspect":"verify";
+#ifndef MAK4_STATUS_CAPABILITY
         if(verb=="watch") {
             if(argc!=3) throw std::runtime_error("watch observes all regular GUI app launches; no app arguments");
             workQueue=dispatch_queue_create("org.mak4.menu-titles",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));
@@ -291,6 +304,7 @@ int main(int argc,char **argv) { @autoreleasepool {
             CFRunLoopPerformBlock(CFRunLoopGetCurrent(),kCFRunLoopCommonModes,^{mak4_panel_ready();});
             [NSRunLoop.currentRunLoop run]; return 0;
         }
+#endif
         if(argc>=4 && (!strcmp(argv[3],"--pids") || !strcmp(argv[3],"--pid"))) {
             if(!strcmp(argv[3],"--pid") && argc!=5)throw std::runtime_error("one PID is required");
             int failed=mak4_owner_batch(argc-4,argv+4,^int(int pid){@autoreleasepool{
@@ -299,6 +313,9 @@ int main(int argc,char **argv) { @autoreleasepool {
             if(failed<0)throw std::runtime_error("invalid PID list");
             return failed?1:0;
         }
+#ifdef MAK4_STATUS_CAPABILITY
+        throw std::runtime_error("status runtime requires --pid or --pids");
+#else
         // Each app is its own process and channel: apply to all of them at once (the loader's task
         // table is mutex-guarded), so the whole step takes about as long as the slowest app.
         NSMutableArray<NSRunningApplication *> *targets=[NSMutableArray new];
@@ -316,5 +333,6 @@ int main(int argc,char **argv) { @autoreleasepool {
         } });
         if(!count) throw std::runtime_error("no matching menu owners");
         printf("%u apps checked, %u unavailable.\n",count,failures.load()); return failures.load()?1:0;
+#endif
     } catch(const std::exception &error) { fprintf(stderr,"%s: %s\n",runtimeName,error.what()); return 1; }
 } }

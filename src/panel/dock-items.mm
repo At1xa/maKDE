@@ -2,7 +2,7 @@
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include "../dock/app-menu.hpp"
-#include "dock-options.hpp"
+#import "dock-options.h"
 #include "launch-environment.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -271,8 +271,8 @@ NSArray<NSDictionary *> *applications(){
         mach_port_t port=appMenu::registry().port(pid.intValue);
         if(NSArray *own=port?appMenu::copy(port,300):nil)[self addAppItems:own to:menu pid:pid];
     }
-    if(!running)for(NSMenuItem *entry in dockOptions::pluginItems(app))[menu addItem:entry];
-    NSArray<NSURL *> *recents=dockOptions::recentDocuments(bundle,10);
+    if(!running)for(NSMenuItem *entry in mak4_dock_plugin_items(app))[menu addItem:entry];
+    NSArray<NSURL *> *recents=mak4_dock_recent_documents(bundle,10);
     if(recents.count)separate(menu);
     for(NSURL *document in recents){
         NSMenuItem *entry=add(menu,[NSFileManager.defaultManager displayNameAtPath:document.path],@"recent",false,document);
@@ -282,13 +282,13 @@ NSArray<NSDictionary *> *applications(){
     NSMenu *options=[[NSMenu alloc] initWithTitle:@"Options"];options.autoenablesItems=NO;
     if(app){
         add(options,@"Keep in Panel",@"keep",[item[@"persistent"] boolValue]);
-        add(options,@"Open at Login",@"login",dockOptions::opensAtLogin(app));
+        add(options,@"Open at Login",@"login",mak4_dock_opens_at_login(app));
         add(options,@"Show in Finder",@"reveal");
     }
     if(bundle.length){
         separate(options);
         [options addItemWithTitle:@"Assign To" action:nil keyEquivalent:@""].enabled=NO;
-        NSString *bound=dockOptions::binding(bundle),*here=dockOptions::currentSpace();
+        NSString *bound=mak4_dock_space_binding(bundle),*here=mak4_dock_current_space();
         add(options,@"All Desktops",@"all",[bound isEqual:@"AllSpaces"]).indentationLevel=1;
         add(options,@"This Desktop",@"this",bound && [bound isEqual:here]).indentationLevel=1;
         add(options,@"None",@"none",!bound).indentationLevel=1;
@@ -343,11 +343,11 @@ NSArray<NSDictionary *> *applications(){
     if([action isEqual:@"recent"] && app){
         [NSWorkspace.sharedWorkspace openURLs:@[payload[@"document"]] withApplicationAtURL:app configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];return;
     }
-    if([action isEqual:@"keep"]){dockOptions::setKept(app,bundle,item[@"label"],sender.state!=NSControlStateValueOn);return;}
-    if([action isEqual:@"login"]){dockOptions::setOpensAtLogin(app,sender.state!=NSControlStateValueOn);return;}
-    if([action isEqual:@"all"]){dockOptions::setBinding(bundle,@"AllSpaces");return;}
-    if([action isEqual:@"this"]){if(NSString *here=dockOptions::currentSpace())dockOptions::setBinding(bundle,here);return;}
-    if([action isEqual:@"none"]){dockOptions::setBinding(bundle,nil);return;}
+    if([action isEqual:@"keep"]){mak4_dock_set_kept(app,bundle,item[@"label"],sender.state!=NSControlStateValueOn);return;}
+    if([action isEqual:@"login"]){mak4_dock_set_opens_at_login(app,sender.state!=NSControlStateValueOn);return;}
+    if([action isEqual:@"all"]){mak4_dock_set_space_binding(bundle,@"AllSpaces");return;}
+    if([action isEqual:@"this"]){if(NSString *here=mak4_dock_current_space())mak4_dock_set_space_binding(bundle,here);return;}
+    if([action isEqual:@"none"]){mak4_dock_set_space_binding(bundle,nil);return;}
     if([action isEqual:@"open"] || [action isEqual:@"reveal"]){
         [self performAction:[action isEqual:@"reveal"]?MAK4DockActionReveal:MAK4DockActionOpen item:item[@"id"] completion:^(NSError *error){if(error)fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);}];return;
     }
@@ -355,7 +355,7 @@ NSArray<NSDictionary *> *applications(){
         NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
         if(!app || app.terminated)continue;
         if(item[@"url"] && ![panelDock::normalizedURL(app.bundleURL.absoluteString) isEqual:panelDock::normalizedURL(item[@"url"])])continue;
-        if([action isEqual:@"windows"]){dockOptions::showAllWindows(app);return;}
+        if([action isEqual:@"windows"]){mak4_dock_show_all_windows(app);return;}
         if([action isEqual:@"hide"])[app hide];
         else if([action isEqual:@"show"]){[app unhide];[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];}
         else if([action isEqual:@"quit"] && ![app.bundleIdentifier isEqual:@"com.apple.finder"])[app terminate];

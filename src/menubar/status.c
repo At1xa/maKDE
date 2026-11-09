@@ -51,6 +51,7 @@
 #include "status-contract.h"
 #include "status-order.h"
 #include "status-accessibility.h"
+#include "status-ax-target.h"
 #include "status-transport.h"
 #include "../panel/icon-highlight.h"
 #include "../panel/tray-grid.h"
@@ -65,6 +66,8 @@
 enum {
 	LEFTDOWN = 1, LEFTUP = 2, RIGHTDOWN = 3, RIGHTUP = 4, MOVED = 5,
 	LEFTDRAGGED = 6, RIGHTDRAGGED = 7, ENTERED = 8, EXITED = 9,
+	KEYDOWN = 10, KEYUP = 11, FLAGSCHANGED = 12, SCROLLWHEEL = 22,
+	OTHERUP = 26, OTHERDRAGGED = 27,
 	APPDEFINED = 15, OTHERDOWN = 25
 };
 #define MASK(type) (1ULL << (type))
@@ -3550,76 +3553,187 @@ buttoninput(id entry, unsigned long type, id event)
 		    id, MSG(id, button, "target"));
 }
 
+struct InputEvent {
+	unsigned long type, flags;
+	CGPoint point;
+	double time;
+	CGFloat deltaY, deltaX;
+	long clicks, button;
+	unsigned keycode;
+	int hasflags;
+	const char *charshex;
+};
+
 static id
-makeevent(id entry, unsigned long type, CGPoint point, double time,
-    CGFloat delta)
+decodehex(const char *hex)
+{
+	unsigned char out[65];
+	size_t i, n;
+	unsigned int byte;
+
+	if (!hex || !*hex || !strcmp(hex, "-"))
+		return STR("");
+	n = strlen(hex);
+	if (n % 2 != 0 || n / 2 > 64)
+		return STR("");
+	for (i = 0; i < n / 2; i++) {
+		if (sscanf(hex + i * 2, "%2x", &byte) != 1)
+			return STR("");
+		out[i] = (unsigned char)byte;
+	}
+	out[n / 2] = 0;
+	return MSG1(id, CLS("NSString"), "stringWithUTF8String:",
+	    const char *, (const char *)out) ?: STR("");
+}
+
+static id
+makeevent(id entry, const struct InputEvent *in)
 {
 	long window = MSG(long, data(entry)->original, "windowNumber");
-	unsigned long flags = MSG(unsigned long, CLS("NSEvent"),
-	    "modifierFlags");
+	unsigned long flags = in->hasflags ? in->flags :
+	    MSG(unsigned long, CLS("NSEvent"), "modifierFlags");
+	long clicks = in->clicks > 0 ? in->clicks : 1;
 	CGEventRef scroll;
-	id event;
+	id event, chars;
 
-	switch (type) {
+	switch (in->type) {
 	case LEFTDOWN:
 	case LEFTUP:
 	case RIGHTDOWN:
 	case RIGHTUP:
+	case OTHERDOWN:
+	case OTHERUP:
+	case LEFTDRAGGED:
+	case RIGHTDRAGGED:
+	case OTHERDRAGGED:
+	case MOVED:
 		return ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
 		    double, long, id, long, long, float))objc_msgSend)(
 		    CLS("NSEvent"), sel_registerName("mouseEventWithType:location:"
 		    "modifierFlags:timestamp:windowNumber:context:eventNumber:"
-		    "clickCount:pressure:"), type, point, flags, time, window, 0, 0,
-		    1, type == LEFTDOWN || type == RIGHTDOWN);
+		    "clickCount:pressure:"), in->type, in->point, flags,
+		    in->time, window, 0, in->button, clicks,
+		    in->type == LEFTDOWN || in->type == RIGHTDOWN ||
+		    in->type == OTHERDOWN ? 1.0f : 0.0f);
 	case ENTERED:
 	case EXITED:
 		return ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
 		    double, long, id, long, long, void *))objc_msgSend)(
 		    CLS("NSEvent"), sel_registerName("enterExitEventWithType:"
 		    "location:modifierFlags:timestamp:windowNumber:context:"
-		    "eventNumber:trackingNumber:userData:"), type, point, flags,
-		    time, window, 0, 0, 0, NULL);
-	case 22: /* NSEventTypeScrollWheel */
+		    "eventNumber:trackingNumber:userData:"), in->type,
+		    in->point, flags, in->time, window, 0, 0, 0, NULL);
+	case SCROLLWHEEL:
 		if (!(scroll = CGEventCreateScrollWheelEvent(NULL,
-		    kCGScrollEventUnitLine, 1, 0)))
+		    kCGScrollEventUnitLine, 2, 0, 0)))
 			return 0;
 		CGEventSetDoubleValueField(scroll,
-		    kCGScrollWheelEventFixedPtDeltaAxis1, delta);
-		event = MSG1(id, CLS("NSEvent"), "eventWithCGEvent:", CGEventRef,
-		    scroll);
+		    kCGScrollWheelEventFixedPtDeltaAxis1, in->deltaY);
+		CGEventSetDoubleValueField(scroll,
+		    kCGScrollWheelEventFixedPtDeltaAxis2, in->deltaX);
+		event = MSG1(id, CLS("NSEvent"), "eventWithCGEvent:",
+		    CGEventRef, scroll);
 		CFRelease(scroll);
 		return event;
+	case KEYDOWN:
+	case KEYUP:
+	case FLAGSCHANGED:
+		chars = decodehex(in->charshex);
+		return ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long,
+		    double, long, id, id, id, BOOL, unsigned short))objc_msgSend)(
+		    CLS("NSEvent"), sel_registerName("keyEventWithType:location:"
+		    "modifierFlags:timestamp:windowNumber:context:characters:"
+		    "charactersIgnoringModifiers:isARepeat:keyCode:"),
+		    in->type, in->point, flags, in->time, window, 0, chars,
+		    chars, NO, (unsigned short)in->keycode);
+	}
+	return 0;
+}
+
+static int
+navigatecontrols(id root, const struct InputEvent *in, long window)
+{
+	const void *focuskey = sel_registerName("mak4StatusFocusedControl");
+	id targets[256], current, target;
+	int count, index = -1, i;
+
+	if (in->type != KEYDOWN)
+		return 0;
+	count = mak4_status_ax_targets(root, targets, 256);
+	if (count <= 1)
+		return 0;
+	current = objc_getAssociatedObject(root, focuskey);
+	for (i = 0; i < count; i++)
+		if (targets[i] == current)
+			index = i;
+	/* Tab (48), Left (123), Right (124) cycle controls; Space (49)/Return (36) activate. */
+	if (in->keycode == 48 || in->keycode == 123 || in->keycode == 124) {
+		int back = in->keycode == 123 ||
+		    (in->keycode == 48 && (in->flags & (1UL << 17)));
+		if (index < 0)
+			index = back ? count - 1 : 0;
+		else
+			index = (index + (back ? count - 1 : 1)) % count;
+		objc_setAssociatedObject(root, focuskey, targets[index],
+		    OBJC_ASSOCIATION_ASSIGN);
+		return 1;
+	}
+	if ((in->keycode == 49 || in->keycode == 36) && index >= 0) {
+		target = targets[index];
+		if (MSG1(BOOL, target, "respondsToSelector:", SEL,
+		    sel_registerName("accessibilityPerformPress"))) {
+			id ax = mak4_status_accessibility(root, 0);
+			id list = MSG1(id, ax, "objectForKey:", id,
+			    STR("axControls"));
+			if (list && (unsigned long)index < MSG(unsigned long,
+			    list, "count")) {
+				id desc = MSG1(id, list, "objectAtIndex:",
+				    unsigned long, (unsigned long)index);
+				id cid = MSG1(id, desc, "objectForKey:", id,
+				    STR("id"));
+				if (cid)
+					return mak4_status_accessibility_control_context(
+					    root, cid, window, ^(id ev) {
+						mak4_hosted_current_event(ev);
+					    });
+			}
+		}
 	}
 	return 0;
 }
 
 /* Input on a raster item's panel slot, in the root view's points with the
- * panel event's time, delivered as the item's window would: presses and
- * scrolling to the view under the point, crossings to the root. */
+ * panel event's time, delivered as the item's window would: presses, drags,
+ * moves and scrolling to the view under the point, crossings to the root. */
 static void
-deliverinput(id entry, unsigned long type, CGPoint point, double time,
-    CGFloat delta)
+deliverinput(id entry, struct InputEvent in)
 {
 	Entry *d = data(entry);
 	id root = d->root, view, event, previous;
 	double x, y;
+	long window;
 
-	point.x -= d->drawnOrigin.x;	/* cell to root */
-	point.y -= d->drawnOrigin.y;
-	if (!isfinite(point.x) || !isfinite(point.y))
+	in.point.x -= d->drawnOrigin.x;	/* cell to root */
+	in.point.y -= d->drawnOrigin.y;
+	if (!isfinite(in.point.x) || !isfinite(in.point.y))
 		return;
-	view = mak4_status_model_hit(root, point.x, point.y);
-	x = point.x;
-	y = point.y;
+	view = mak4_status_model_hit(root, in.point.x, in.point.y);
+	x = in.point.x;
+	y = in.point.y;
 	if (!mak4_status_model_input(root, &x, &y))
 		return;
-	if (!(event = makeevent(entry, type, CGPointMake(x, y), time, delta)))
+	in.point = CGPointMake(x, y);
+	window = MSG(long, d->original, "windowNumber");
+	if (navigatecontrols(root, &in, window))
 		return;
-	if (type == LEFTDOWN || type == RIGHTDOWN) {
+	if (!(event = makeevent(entry, &in)))
+		return;
+	if (in.type == LEFTDOWN || in.type == RIGHTDOWN ||
+	    in.type == OTHERDOWN) {
 		++hostpresses;
 		objc_storeWeak(&pressedentry, entry);
-		trace(format("raster-down/w%ld/t%.3f/%s", MSG(long, d->original,
-		    "windowNumber"), time, view ? object_getClassName(view) : "nil"));
+		trace(format("raster-down/w%ld/t%.3f/%s", window, in.time,
+		    view ? object_getClassName(view) : "nil"));
 	}
 	previous = MSG(id, NSApp, "currentEvent");
 	if (previous)
@@ -3627,17 +3741,25 @@ deliverinput(id entry, unsigned long type, CGPoint point, double time,
 	mak4_hosted_current_event(event);
 	/* An item with a menu opens it on a press, as a source-window item
 	 * does (proxymousedown). */
-	if ((type == LEFTDOWN || type == RIGHTDOWN) && present(entry, 0))
+	if ((in.type == LEFTDOWN || in.type == RIGHTDOWN) && present(entry, 0))
 		;
-	else if (d->button)
-		buttoninput(entry, type, event);
+	else if (d->button && (in.type == LEFTDOWN || in.type == LEFTUP ||
+	    in.type == RIGHTDOWN || in.type == RIGHTUP ||
+	    in.type == ENTERED || in.type == EXITED))
+		buttoninput(entry, in.type, event);
 	else
-		switch (type) {
+		switch (in.type) {
 		case LEFTDOWN:
 			MSG1(void, view, "mouseDown:", id, event);
 			break;
 		case LEFTUP:
 			MSG1(void, view, "mouseUp:", id, event);
+			break;
+		case LEFTDRAGGED:
+			MSG1(void, view, "mouseDragged:", id, event);
+			break;
+		case MOVED:
+			MSG1(void, view, "mouseMoved:", id, event);
 			break;
 		case RIGHTDOWN:
 			MSG1(void, view, "rightMouseDown:", id, event);
@@ -3645,11 +3767,32 @@ deliverinput(id entry, unsigned long type, CGPoint point, double time,
 		case RIGHTUP:
 			MSG1(void, view, "rightMouseUp:", id, event);
 			break;
+		case RIGHTDRAGGED:
+			MSG1(void, view, "rightMouseDragged:", id, event);
+			break;
+		case OTHERDOWN:
+			MSG1(void, view, "otherMouseDown:", id, event);
+			break;
+		case OTHERUP:
+			MSG1(void, view, "otherMouseUp:", id, event);
+			break;
+		case OTHERDRAGGED:
+			MSG1(void, view, "otherMouseDragged:", id, event);
+			break;
 		case ENTERED:
 			MSG1(void, root, "mouseEntered:", id, event);
 			break;
 		case EXITED:
 			MSG1(void, root, "mouseExited:", id, event);
+			break;
+		case KEYDOWN:
+			MSG1(void, view, "keyDown:", id, event);
+			break;
+		case KEYUP:
+			MSG1(void, view, "keyUp:", id, event);
+			break;
+		case FLAGSCHANGED:
+			MSG1(void, view, "flagsChanged:", id, event);
 			break;
 		default:
 			MSG1(void, view, "scrollWheel:", id, event);
@@ -3896,16 +4039,33 @@ releasedpixels(const char *argument)
 	return "PASS: released frame not held.\n";
 }
 
-/* "WINDOW TYPE X Y TIMESTAMP DELTA" from the host's raster slot. */
+/* "WINDOW TYPE X Y TIMESTAMP DELTAY [DELTAX CLICKS BUTTON FLAGS KEYCODE CHARS]" */
 static const char *
 remoteinput(const char *argument)
 {
 	id parts = MSG1(id, STR(argument), "componentsSeparatedByString:", id,
 	    STR(" ")), entry, item;
-	unsigned long i;
+	unsigned long i, n = count(parts);
+	struct InputEvent in;
 
-	if (count(parts) != 6)
+	if (n != 6 && n != 12)
 		return "ERROR: malformed remote-input.\n";
+	memset(&in, 0, sizeof(in));
+	in.type = (unsigned long)MSG(long, at(parts, 1), "integerValue");
+	in.point = CGPointMake(doubleof(at(parts, 2)), doubleof(at(parts, 3)));
+	in.time = doubleof(at(parts, 4));
+	in.deltaY = doubleof(at(parts, 5));
+	in.clicks = 1;
+	if (n == 12) {
+		in.deltaX = doubleof(at(parts, 6));
+		in.clicks = MSG(long, at(parts, 7), "integerValue");
+		in.button = MSG(long, at(parts, 8), "integerValue");
+		in.flags = (unsigned long)strtoull(
+		    MSG(const char *, at(parts, 9), "UTF8String"), NULL, 10);
+		in.hasflags = 1;
+		in.keycode = (unsigned)MSG(long, at(parts, 10), "integerValue");
+		in.charshex = MSG(const char *, at(parts, 11), "UTF8String");
+	}
 	for (i = 0; installed && i < count(entries); i++) {
 		entry = at(entries, i);
 		if (!data(entry)->raster || itemidentity(entry) != (uint64_t)MSG(
@@ -3914,9 +4074,7 @@ remoteinput(const char *argument)
 		item = itemof(entry);
 		if (!item || !MSG(BOOL, item, "isVisible") || !slotshown(entry))
 			return "ERROR: status item is not visible.\n";
-		deliverinput(entry, MSG(long, at(parts, 1), "integerValue"),
-		    CGPointMake(doubleof(at(parts, 2)), doubleof(at(parts, 3))),
-		    doubleof(at(parts, 4)), doubleof(at(parts, 5)));
+		deliverinput(entry, in);
 		return "PASS: input delivered.\n";
 	}
 	return "ERROR: no such raster item.\n";

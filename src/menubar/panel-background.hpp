@@ -236,24 +236,46 @@ struct Background {
     bool embedded=false;
     std::vector<NSRect> baseFrames;
     std::vector<double> poses; // per window floatingness; empty uses the shared value
-    void prepare(NSDictionary *config){
-        if(!assets(config))return;
-        NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
-        struct Request {__unsafe_unretained NSMutableDictionary *pose;__unsafe_unretained NSScreen *screen;};
-        auto render=[](double value,void *context){
-            auto &r=*static_cast<Request *>(context);
-            NSMutableDictionary *pose=r.pose;
-            pose[@"floatingness"]=@(value);
-            auto s=surface(pose,r.screen.frame,fixedMargins(pose));std::string error;
-            CGImageRef frame=image(pose,s,r.screen.backingScaleFactor,error);
-            CGImageRef opaque=opaqueImage(pose,s,r.screen.backingScaleFactor,error);
-            CGImageRef mask=menuPanel::stretchMask([assets(pose) UTF8String],location(pose),s.borders,NSWidth(s.frame),NSHeight(s.frame),r.screen.backingScaleFactor,error);
-            for(CGImageRef image:{frame,opaque,mask})mak4_panel_raster_use(nullptr,image,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
-            if(frame)CGImageRelease(frame);if(opaque)CGImageRelease(opaque);if(mask)CGImageRelease(mask);
-        };
-        for(NSScreen *screen in NSScreen.screens){
-            Request request{pose,screen};mak4_raster_prepare_endpoints(render,&request);
+    struct ScreenSpec { NSRect frame; double scale; };
+    static void renderEndpoint(NSDictionary *config, const mak4_panel_insets &margins, const ScreenSpec &screen, double value, int kind) {
+        @autoreleasepool {
+            NSMutableDictionary *pose = [config mutableCopy];
+            pose[@"integrated"] = @NO;
+            pose[@"floatingness"] = @(value);
+            auto s = surface(pose, screen.frame, margins);
+            std::string error;
+            CGImageRef rendered = nullptr;
+            if (kind == 0) rendered = image(pose, s, screen.scale, error);
+            else if (kind == 1) rendered = opaqueImage(pose, s, screen.scale, error);
+            else rendered = menuPanel::stretchMask([assets(pose) UTF8String], location(pose), s.borders, NSWidth(s.frame), NSHeight(s.frame), screen.scale, error);
+            mak4_panel_raster_use(nullptr, rendered, s.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
+            if (rendered) CGImageRelease(rendered);
         }
+    }
+    static dispatch_group_t prepareAsync(NSDictionary *config) {
+        if (!assets(config)) return nil;
+        NSDictionary *snapshot = [config copy];
+        mak4_panel_insets margins = fixedMargins(snapshot);
+        std::vector<ScreenSpec> specs;
+        for (NSScreen *screen in NSScreen.screens)
+            specs.push_back({screen.frame, screen.backingScaleFactor});
+        if (specs.empty()) return nil;
+        dispatch_group_t group = dispatch_group_create();
+        dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+        size_t total = specs.size() * 6;
+        for (size_t i = 0; i < total; ++i) {
+            ScreenSpec spec = specs[i / 6];
+            double value = ((i % 6) / 3) ? 1.0 : 0.0;
+            int kind = int(i % 3);
+            dispatch_group_async(group, queue, ^{
+                renderEndpoint(snapshot, margins, spec, value, kind);
+            });
+        }
+        return group;
+    }
+    void prepare(NSDictionary *config){
+        dispatch_group_t group = prepareAsync(config);
+        if (group) dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
     }
     NSView *content(NSPanel *panel) const {
         if(!embedded)return panel.contentView;
@@ -311,9 +333,10 @@ struct Background {
             // floating transition. Only its composed contents change geometry.
             if(embedded && [config[@"floating"] boolValue] && !(*targets)[i].fullscreen){
                 NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
+                const mak4_panel_insets margins=fixedMargins(config);
                 for(int gap=0;gap<=MAK4_PANEL_FLOATING_GAP;++gap){
                     pose[@"floatingness"]=@(double(gap)/MAK4_PANEL_FLOATING_GAP);
-                    Surface candidate=surface(pose,screen.frame,fixedMargins(config));
+                    Surface candidate=surface(pose,screen.frame,margins);
                     mak4_panel_insets padding{};
                     if(haveShadow){
                         mak4_panel_size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};

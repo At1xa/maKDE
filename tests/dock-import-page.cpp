@@ -1,5 +1,5 @@
 #include "check.hpp"
-#include "../src/dock/import-page.hpp"
+#include "../src/dock/import-page.h"
 #include <mach/mach_vm.h>
 #include <sys/mman.h>
 #include <vector>
@@ -15,7 +15,7 @@ int main() {
     std::memcpy(saved.data(), page, vm_page_size);
     if (mprotect(page, vm_page_size, PROT_READ)) return 1;
     auto slot = slots + vm_page_size / sizeof(void *) - 1;
-    check::equal(importPage::write(slot, &replacement), KERN_SUCCESS,
+    check::equal(import_page_write(slot, &replacement), KERN_SUCCESS,
                  "replace a slot at the end of a read-only page");
     check::that(*slot == &replacement, "replacement is visible at the original address");
     check::that(std::memcmp(page, saved.data(), vm_page_size - sizeof(void *)) == 0,
@@ -30,7 +30,7 @@ int main() {
     check::equal(result, KERN_SUCCESS, "query the replacement mapping");
     check::equal(info.protection, VM_PROT_READ, "replacement mapping stays read-only");
     if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
-    check::equal(importPage::write(slot, &original), KERN_SUCCESS, "restore the original slot");
+    check::equal(import_page_write(slot, &original), KERN_SUCCESS, "restore the original slot");
     check::that(std::memcmp(page, saved.data(), vm_page_size) == 0,
                 "restoration preserves the entire original page");
     munmap(page, vm_page_size);

@@ -19,6 +19,8 @@ void mak4_space_reveals_reset(struct mak4_space_state *);
 pid_t mak4_space_owner(const struct mak4_space_state *, const char *);
 size_t mak4_space_count(const struct mak4_space_state *);
 void mak4_space_set_front(struct mak4_space_state *, const char *, pid_t);
+int mak4_space_merge_fronts(struct mak4_space_state *,
+    const struct mak4_space_state *);
 pid_t mak4_space_select_owner(struct mak4_space_state *, const char *, pid_t);
 void mak4_space_forget_pid(struct mak4_space_state *, pid_t);
 /* Empty or unavailable topology preserves all saved state. */

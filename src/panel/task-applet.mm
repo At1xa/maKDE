@@ -1,5 +1,6 @@
 #import "task-applet.hpp"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <objc/runtime.h>
 #include "task-image.hpp"
 #include "task-geometry.h"
 #include "task-badge.h"
@@ -22,18 +23,37 @@ std::shared_ptr<oxygenTask::Theme> taskTheme(const std::string &directory){
 // 256 px, squared about its centre and kept inside the image.
 static NSRect taskIconContent(NSImage *image){
  if(!image || image.size.width<=0 || image.size.height<=0)return NSZeroRect;
+ static const char contentKey=0;
+ if(NSValue *cached=objc_getAssociatedObject(image,&contentKey))return cached.rectValue;
  NSRect proposed=NSMakeRect(0,0,256,256);
  CGImageRef bitmap=[image CGImageForProposedRect:&proposed context:nil hints:nil];
  if(!bitmap)return NSZeroRect;
  double pw=CGImageGetWidth(bitmap),ph=CGImageGetHeight(bitmap);
  CGRect b;try{b=imageBounds(bitmap,96);}catch(...){return NSZeroRect;}
- if(CGRectIsEmpty(b))return NSZeroRect;
- double side=std::max(b.size.width,b.size.height),cx=CGRectGetMidX(b),cy=CGRectGetMidY(b);
- side=std::min(side,std::min(pw,ph));
- double x=std::clamp(cx-side/2,0.0,pw-side),top=std::clamp(cy-side/2,0.0,ph-side);
- // Pixel rows run top-down; NSImage coordinates run bottom-up in points.
- double sx=image.size.width/pw,sy=image.size.height/ph;
- return NSMakeRect(x*sx,(ph-top-side)*sy,side*sx,side*sy);
+ NSRect result=NSZeroRect;
+ if(!CGRectIsEmpty(b)){
+  double side=std::max(b.size.width,b.size.height),cx=CGRectGetMidX(b),cy=CGRectGetMidY(b);
+  side=std::min(side,std::min(pw,ph));
+  double x=std::clamp(cx-side/2,0.0,pw-side),top=std::clamp(cy-side/2,0.0,ph-side);
+  // Pixel rows run top-down; NSImage coordinates run bottom-up in points.
+  double sx=image.size.width/pw,sy=image.size.height/ph;
+  result=NSMakeRect(x*sx,(ph-top-side)*sy,side*sx,side*sy);
+ }
+ objc_setAssociatedObject(image,&contentKey,[NSValue valueWithRect:result],OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ return result;
+}
+static NSImage *sharedFileIcon(NSString *urlString){
+ static NSMutableDictionary<NSString *,NSImage *> *cache;
+ if(!cache)cache=[NSMutableDictionary new];
+ NSString *key=urlString ?: @"";
+ if(NSImage *cached=cache[key])return cached;
+ NSURL *url=[NSURL URLWithString:key];
+ NSImage *icon=url.isFileURL?[NSWorkspace.sharedWorkspace iconForFile:url.path]:[NSWorkspace.sharedWorkspace iconForContentType:[UTType typeWithFilenameExtension:@"webloc"]];
+ if(icon){
+  if(cache.count>=256)[cache removeAllObjects];
+  cache[key]=icon;
+ }
+ return icon;
 }
 @interface MAK4TaskButton : NSButton {
 @public struct mak4_task_frames frames;
@@ -223,8 +243,7 @@ static NSRect taskIconContent(NSImage *image){
   button.active=[self activeItem:item];button.toolTip=item[@"label"];button.accessibilityLabel=item[@"label"];
   NSImage *icon=_icons[identity];
   if(!icon){
-   NSURL *url=[NSURL URLWithString:item[@"url"] ?: @""];
-   icon=url.isFileURL?[NSWorkspace.sharedWorkspace iconForFile:url.path]:[NSWorkspace.sharedWorkspace iconForContentType:[UTType typeWithFilenameExtension:@"webloc"]];
+   icon=sharedFileIcon(item[@"url"]);
    if(icon)_icons[identity]=icon;
   }
   if([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"] && self.finderIcon)icon=self.finderIcon;

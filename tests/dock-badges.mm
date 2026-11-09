@@ -1,6 +1,6 @@
 // Badge path into the panel: a real AppKit client's NSDockTile label reaches
 // mak4-dockd (redirected to an isolated name), MAK4DockBadges and the task model.
-#import "../src/panel/dock-badges.hpp"
+#import "../src/panel/dock-badges.h"
 #import "../src/panel/dock-items.hpp"
 #include <servers/bootstrap.h>
 #include <cstdio>

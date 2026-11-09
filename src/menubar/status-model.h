@@ -6,6 +6,8 @@ extern "C" {
 #endif
 /* Main thread; admitted NSStatusBarWindow models only. */
 int mak4_status_model_hold(void *window);
+/* Allocates a paused unbacked NSStatusBarWindow (windowNumber == -1). */
+void *mak4_status_model_create(void *item);
 /* Both native item fields must be clear; also retires orphan backings. */
 int mak4_status_model_dispose(void *item, void *window);
 void mak4_status_model_awake(void *window);

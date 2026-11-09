@@ -14,16 +14,16 @@ namespace {
 constexpr size_t assetLimit = 4;
 std::mutex lock;
 mak4_raster_cache images{};
-std::list<std::pair<std::string, std::unique_ptr<oxygenPanel::Assets>>> assets;
+std::list<std::pair<std::string, std::shared_ptr<const oxygenPanel::Assets>>> assets;
 struct Pool { void *p = objc_autoreleasePoolPush(); ~Pool() { objc_autoreleasePoolPop(p); } };
-const oxygenPanel::Assets &load(const std::string &directory, const std::string &side) {
+std::shared_ptr<const oxygenPanel::Assets> load(const std::string &directory, const std::string &side) {
   auto id = directory + '\n' + side;
   for (auto i = assets.begin(); i != assets.end(); ++i)
-    if (i->first == id) { assets.splice(assets.end(), assets, i); return *assets.back().second; }
-  auto loaded = std::make_unique<oxygenPanel::Assets>(directory, side);
+    if (i->first == id) { assets.splice(assets.end(), assets, i); return assets.back().second; }
+  auto loaded = std::make_shared<oxygenPanel::Assets>(directory, side);
   if (assets.size() >= assetLimit) assets.pop_front();
-  assets.emplace_back(id, std::move(loaded));
-  return *assets.back().second;
+  assets.emplace_back(id, loaded);
+  return loaded;
 }
 std::string sideOf(const std::string &location) {
   need(location == "top" || location == "bottom", "Unsupported panel location: " + location);
@@ -33,19 +33,31 @@ std::string sideOf(const std::string &location) {
 
 static CGImageRef cached(const std::string &directory, const std::string &location, unsigned borders, double width, double height, double scale, unsigned isMask, std::string &error) noexcept {
   try {
-    std::lock_guard<std::mutex> guard(lock);
     need(!directory.empty(), "Missing Oxygen panel directory");
     std::string side = sideOf(location);
     borders &= oxygenPanel::AllBorders;
     mak4_raster_key key{directory.c_str(), unsigned(side == "south"), borders, unsigned(isMask), width, height, scale};
-    if (auto found = mak4_raster_get(&images, &key)) { error.clear(); return found; }
+    std::shared_ptr<const oxygenPanel::Assets> loaded;
+    {
+      std::lock_guard<std::mutex> guard(lock);
+      if (auto found = mak4_raster_get(&images, &key)) { error.clear(); return found; }
+      Pool pool;
+      loaded = load(directory, side);
+    }
     Pool pool;
-    auto &assets = load(directory, side);
-    auto rendered = isMask ? oxygenPanel::renderMask(assets, side, width, height, scale, borders)
-                           : oxygenPanel::render(assets, side, width, height, scale, borders);
+    auto rendered = isMask ? oxygenPanel::renderMask(*loaded, side, width, height, scale, borders)
+                           : oxygenPanel::render(*loaded, side, width, height, scale, borders);
     need(rendered, "Cannot render Oxygen panel");
     if (isMask == 2) { auto compact = mak4_raster_stretch(rendered); CGImageRelease(rendered); rendered = compact; }
-    mak4_raster_put(&images, &key, rendered, MAK4_RASTER_BUDGET, MAK4_RASTER_ENTRIES);
+    {
+      std::lock_guard<std::mutex> guard(lock);
+      if (auto existing = mak4_raster_get(&images, &key)) {
+        CGImageRelease(rendered);
+        error.clear();
+        return existing;
+      }
+      mak4_raster_put(&images, &key, rendered, MAK4_RASTER_BUDGET, MAK4_RASTER_ENTRIES);
+    }
     error.clear();
     return rendered;
   } catch (const std::exception &e) {
@@ -70,15 +82,15 @@ bool shadow(const std::string &directory, Shadow &out, std::string &error) noexc
   try {
     std::lock_guard<std::mutex> guard(lock);
     need(!directory.empty(), "Missing Oxygen panel directory");
-    auto &assets = load(directory, "shadow");
+    auto loaded = load(directory, "shadow");
     const char *names[8] = {"top", "topright", "right", "bottomright", "bottom", "bottomleft", "left", "topleft"};
     for (int i = 0; i < 8; i++) {
-      auto &piece = assets.at(std::string("shadow-") + names[i]);
+      auto &piece = loaded->at(std::string("shadow-") + names[i]);
       need(piece.image, "Unexpected solid shadow tile");
       out.tiles[i] = piece.image; out.sizes[i][0] = piece.w; out.sizes[i][1] = piece.h;
     }
-    auto found = assets.margins.find("shadow");
-    need(found != assets.margins.end(), "Oxygen panel manifest has no shadow margins; re-export assets");
+    auto found = loaded->margins.find("shadow");
+    need(found != loaded->margins.end(), "Oxygen panel manifest has no shadow margins; re-export assets");
     out.hints[0] = (int)std::lround(found->second.left); out.hints[1] = (int)std::lround(found->second.top);
     out.hints[2] = (int)std::lround(found->second.right); out.hints[3] = (int)std::lround(found->second.bottom);
     error.clear();
@@ -96,9 +108,9 @@ bool margins(const std::string &directory, const std::string &location, double o
     std::lock_guard<std::mutex> guard(lock);
     need(!directory.empty(), "Missing Oxygen panel directory");
     std::string side = sideOf(location);
-    auto &assets = load(directory, side);
-    auto found = assets.margins.find(side);
-    need(found != assets.margins.end(), "Oxygen panel manifest has no margins for " + side + "; re-export assets");
+    auto loaded = load(directory, side);
+    auto found = loaded->margins.find(side);
+    need(found != loaded->margins.end(), "Oxygen panel manifest has no margins for " + side + "; re-export assets");
     out[0] = found->second.left; out[1] = found->second.top; out[2] = found->second.right; out[3] = found->second.bottom;
     error.clear();
     return true;
