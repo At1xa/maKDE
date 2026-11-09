@@ -212,7 +212,7 @@ static void saturation() {
 static void coverage() {
     check::section("Coverage: the panel moved 1 pt in from its edge (panelview.cpp:812-830, Panel.qml:120)");
     NSRect screen = NSMakeRect(0, 0, 1440, 900), region = NSMakeRect(0, 875, 1440, 24);
-    check::that(NSEqualRects(menuSurface::dodgeRegion(NSMakeRect(0, 876, 1440, 24), screen, "top", 1), region), "a top panel's region is 1 pt lower");
+    check::that(NSEqualRects(NSRectFromCGRect(mak4_coverage_region(CGRectMake(0, 876, 1440, 24), NSRectToCGRect(screen), "top", 1)), region), "a top panel's region is 1 pt lower");
     auto window = [](NSRect frame, int level, double alpha) {
         CGRect cg = CGRectMake(NSMinX(frame), 900 - NSMaxY(frame), NSWidth(frame), NSHeight(frame));
         return @{(__bridge NSString *)kCGWindowBounds: (__bridge_transfer NSDictionary *)CGRectCreateDictionaryRepresentation(cg),
@@ -220,11 +220,11 @@ static void coverage() {
                  (__bridge NSString *)kCGWindowOwnerPID: @(getpid())};
     };
     NSDictionary *ordinary = window(NSMakeRect(0, 200, 1440, 680), 0, 1);
-    check::that(menuSurface::windowCovers(@[ordinary], region, 900), "an ordinary window reaching the region covers the panel, even our own");
-    check::that(!menuSurface::windowCovers(@[window(region, menuSurface::backgroundLevel, 1)], region, 900), "windows above layer 0 do not count");
-    check::that(!menuSurface::windowCovers(@[window(region, 0, 0)], region, 900), "transparent windows do not count");
-    check::that(!menuSurface::windowCovers(@[window(NSMakeRect(0, 20, 600, 400), 0, 1)], region, 900), "distant windows do not count");
-    check::that(!menuSurface::windowCovers(nil, region, 900) && !menuSurface::windowCovers(@[ordinary], NSZeroRect, 900),
+    check::that(mak4_windows_cover((__bridge CFArrayRef)@[ordinary], NSRectToCGRect(region), 900), "an ordinary window reaching the region covers the panel, even our own");
+    check::that(!mak4_windows_cover((__bridge CFArrayRef)@[window(region, menuSurface::backgroundLevel, 1)], NSRectToCGRect(region), 900), "windows above layer 0 do not count");
+    check::that(!mak4_windows_cover((__bridge CFArrayRef)@[window(region, 0, 0)], NSRectToCGRect(region), 900), "transparent windows do not count");
+    check::that(!mak4_windows_cover((__bridge CFArrayRef)@[window(NSMakeRect(0, 20, 600, 400), 0, 1)], NSRectToCGRect(region), 900), "distant windows do not count");
+    check::that(!mak4_windows_cover(nullptr, NSRectToCGRect(region), 900) && !mak4_windows_cover((__bridge CFArrayRef)@[ordinary], NSRectToCGRect(NSZeroRect), 900),
                 "no snapshot or an empty region never covers");
 }
 
@@ -245,6 +245,7 @@ static void snapshotOrdering(NSDictionary *docked,std::vector<menuSpaces::Target
 int main() {
     @autoreleasepool {
         [NSApplication sharedApplication];
+        check::that(mak4_coverage_primary_height() == NSMaxY(NSScreen.screens.firstObject.frame), "C coverage reference matches the primary Cocoa screen");
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         spaceOpacity();
         NSString *assets = [NSFileManager.defaultManager.currentDirectoryPath stringByAppendingPathComponent:@"assets/panel"];

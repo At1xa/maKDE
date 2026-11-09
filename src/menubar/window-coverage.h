@@ -8,6 +8,9 @@ extern "C" {
 
 /* Client processes only; never call this query in WindowServer. */
 CFArrayRef mak4_coverage_windows(void) CF_RETURNS_RETAINED;
+CGRect mak4_coverage_region(CGRect panel, CGRect screen,
+    const char *location, double distance);
+double mak4_coverage_primary_height(void);
 int mak4_coverage_needed(CFDictionaryRef configuration);
 CFArrayRef mak4_background_coverage(CFDictionaryRef configuration)
     CF_RETURNS_RETAINED;

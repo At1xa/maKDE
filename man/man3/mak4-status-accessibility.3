@@ -66,6 +66,24 @@ request cannot bypass a newly attached menu.
 .Pp
 The owner preserves the scoped current mouse event and native button dispatch.
 Application exceptions reject the action and restore the prior event.
+.Ss Keyboard navigation
+.Pa src/menubar/status-navigation.c
+cycles published control identities with
+Tab, Shift-Tab and Left or Right.
+Space and Return activate the focused
+identity through the same owner action context.
+Reordering preserves focus;
+removal or replacement invalidates activation until navigation selects a new
+control.
+Disabled controls are skipped in both directions; an all-disabled
+list clears focus.
+A retained identity string keeps no action object alive.
+.Pp
+The module uses the published descriptor list for both focus and activation,
+so targets omitted from metadata cannot shift the selected action.
+.Sy make test-status-navigation
+checks reordering, replacement, reverse cycling
+and disabled controls.
 .Ss Panel children
 .Pa tray-accessibility.m
 exposes a group with individual public accessibility

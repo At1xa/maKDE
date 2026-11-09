@@ -635,7 +635,7 @@ test-task-model: build/task-model-test
 	./build/task-model-test
 test-suite: test-task-model
 
-build/window-coverage.o: src/menubar/window-coverage.c src/menubar/window-coverage.h
+build/window-coverage.o: src/menubar/window-coverage.c src/menubar/window-coverage.h src/objc.h
 build/window-coverage-test: tests/window-coverage.m build/window-coverage.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $^ -framework Foundation -framework CoreGraphics -o $@
 .PHONY: test-window-coverage
@@ -705,7 +705,7 @@ test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
 test-suite: test-theme-frames
 
 
-build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp build/menu-panel.o
+build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
 
@@ -1154,7 +1154,7 @@ build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overvi
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
 
-MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.hpp src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-covered.hpp src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
+MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.hpp src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
 build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar/remote.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
@@ -1251,14 +1251,14 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 
 # The status runtime: C only, so its image can unload from the owner. Each
 # build names its button proxies after its own content.
-STATUS_OBJECTS := build/command-reply.o build/menu-panel.o build/status-input.o \
+STATUS_OBJECTS := build/status-navigation.o build/command-reply.o build/menu-panel.o build/status-input.o \
     build/native-events.o build/status-pixels.o build/status-transport.o \
     build/tray-metrics.o build/status-view.o build/status-canvas.o \
     build/status-entry.o build/status-views.o build/status-slot.o \
     build/hosted-panel.o build/weak-ivar.o build/status-registration.o \
     $(STATUS_MODELS) build/popup-place.o build/popup-material.o \
     build/menu-control.o build/control-name.o build/calls.o
-STATUS_SOURCES := src/menubar/status.c src/menubar/status-input.h src/objc.h src/inject/calls.h \
+STATUS_SOURCES := src/menubar/status-navigation.h src/menubar/status.c src/menubar/status-input.h src/objc.h src/inject/calls.h \
     src/inject/unload.h src/menubar/status-entry.h \
     src/menubar/status-lifecycle.h src/menubar/status-views.h \
     src/menubar/status-view.h src/menubar/status-transport.h \
@@ -2658,3 +2658,13 @@ build/status-bitmap-test: tests/status-bitmap.m build/status-view.o build/status
 test-status-bitmap: build/status-bitmap-test
 	./build/status-bitmap-test
 test-suite: test-status-bitmap
+
+build/status-navigation.o: src/menubar/status-navigation.c src/menubar/status-navigation.h src/menubar/status-accessibility.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -c $< -o $@
+
+build/status-navigation-test: tests/status-navigation.m build/status-navigation.o build/status-accessibility.o build/status-ax-target.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks $< build/status-navigation.o build/status-accessibility.o build/status-ax-target.o -framework AppKit -o $@
+.PHONY: test-status-navigation
+test-status-navigation: build/status-navigation-test
+	./build/status-navigation-test
+test-suite: test-status-navigation

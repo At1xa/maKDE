@@ -31,22 +31,26 @@
 @end
 
 @interface BitmapChild : NSView
-@property BOOL inverted;
+@property BOOL inverted, translucent, empty;
 @end
 @implementation BitmapChild
 - (BOOL)isFlipped { return self.inverted; }
 - (void)drawRect:(NSRect)dirty
 {
 	(void)dirty;
-	[NSColor.redColor setFill];
+	if (self.empty)
+		return;
+	[[NSColor.redColor colorWithAlphaComponent:
+	    self.translucent ? 0.5 : 1] setFill];
 	NSRectFill(NSMakeRect(0, 0, 8, 4));
-	[NSColor.blueColor setFill];
+	[[NSColor.blueColor colorWithAlphaComponent:
+	    self.translucent ? 0.5 : 1] setFill];
 	NSRectFill(NSMakeRect(0, 4, 8, 4));
 }
 @end
 
 static void
-check(int flipped, int scale)
+check(int flipped, double scale)
 {
 	struct Mak4StatusCanvas canvas = {0};
 	BitmapRoot *root;
@@ -54,7 +58,7 @@ check(int flipped, int scale)
 	NSWindow *window;
 	IOSurfaceRef surface, same;
 	unsigned char *bytes;
-	size_t row, red, blue;
+	size_t row, red, blue, x, y;
 
 	root = [[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0, 8, 8)];
 	root.inverted = flipped;
@@ -72,8 +76,10 @@ check(int flipped, int scale)
 	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
 	bytes = IOSurfaceGetBaseAddress(surface);
 	row = IOSurfaceGetBytesPerRow(surface);
-	red = (flipped ? 8 : 3) * scale * row + 4 * scale * 4;
-	blue = (flipped ? 3 : 8) * scale * row + 4 * scale * 4;
+	red = (size_t)((flipped ? 8 : 3) * scale) * row +
+	    (size_t)(4 * scale) * 4;
+	blue = (size_t)((flipped ? 3 : 8) * scale) * row +
+	    (size_t)(4 * scale) * 4;
 	CHECK(bytes[red + 2] > 200 && bytes[red] < 10);
 	CHECK(bytes[blue] > 200 && bytes[blue + 2] < 10);
 	CHECK(bytes[3] == 0);
@@ -88,8 +94,31 @@ check(int flipped, int scale)
 	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
 	CHECK(same == surface);
 	CFRelease(same);
+	child.translucent = YES;
+	child.needsDisplay = YES;
+	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	CHECK(same && same != surface);
+	CFRelease(surface);
+	surface = same;
+	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	bytes = IOSurfaceGetBaseAddress(surface);
+	CHECK(bytes[red + 3] >= 126 && bytes[red + 3] <= 129);
+	CHECK(bytes[red + 2] >= 126 && bytes[red + 2] <= 129);
+	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	child.empty = YES;
+	child.needsDisplay = YES;
+	same = mak4_status_render_cached(&canvas, root, root, 12, 12, scale, 0, surface);
+	CHECK(same && same != surface);
+	CHECK(IOSurfaceLock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	bytes = IOSurfaceGetBaseAddress(same);
+	for (y = 0; y < IOSurfaceGetHeight(same); y++)
+		for (x = 0; x < IOSurfaceGetWidth(same); x++)
+			CHECK(bytes[y * row + x * 4 + 3] == 0);
+	CHECK(IOSurfaceUnlock(same, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	CFRelease(same);
 	CFRelease(surface);
 	mak4_status_canvas_clear(&canvas);
+
 }
 
 int
@@ -101,6 +130,8 @@ main(void)
 		check(1, 1);
 		check(0, 2);
 		check(1, 2);
+		check(0, 1.5);
+		check(1, 1.5);
 	}
 	puts("PASS: bitmap child capture, orientation, transparency "
 	    "and exceptions");

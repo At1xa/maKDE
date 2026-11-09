@@ -9,6 +9,13 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include \(dqwindow-coverage.h\(dq
 
+CGRect
+mak4_coverage_region(CGRect panel, CGRect screen,
+    const char *location, double distance);
+
+double
+mak4_coverage_primary_height(void);
+
 CFArrayRef
 mak4_coverage_windows(void);
 
@@ -29,6 +36,21 @@ mak4_windows_cover(CFArrayRef windows, CGRect region,
 .Sh DESCRIPTION
 With adaptive opacity, the opacity of the panel depends on whether a window covers the panel.
 The functions list the windows and apply the rule.
+.Ss Panel geometry
+.Fn mak4_coverage_region
+moves the panel inward by
+.Em distance
+and intersects
+the result with
+.Em screen .
+A \f(CRbottom\fR location moves upward; other locations
+move downward.
+A disjoint region returns a zero rectangle.
+.Pp
+.Fn mak4_coverage_primary_height
+returns the top edge of AppKit's first screen,
+the shared reference for Cocoa and window-list coordinates.
+No screen returns zero.
 .Ss The list
 .Fn mak4_coverage_windows
 returns the description of every window on screen.

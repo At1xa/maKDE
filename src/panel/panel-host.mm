@@ -505,7 +505,7 @@ static NSString *drawnApplet(NSDictionary *item){
  static Spaces spacesFor=(Spaces)dlsym(RTLD_DEFAULT,"SLSCopySpacesForWindows");
  static Connection connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
  static bool admitted=spacesFor && connection && nativePresentation::matchingSkyLight((void *)spacesFor);
- double reference=menuSurface::primaryHeight();
+ double reference=mak4_coverage_primary_height();
  bool covered=false;
  for(NSDictionary *info in list){
   if(!mak4_window_covers((__bridge CFDictionaryRef)info,NSRectToCGRect(region),reference))continue;
@@ -534,12 +534,12 @@ static NSString *drawnApplet(NSDictionary *item){
  bool touching=false;
  std::vector<uint32_t> windows;
  if([_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue]){
-  NSArray *list=coverage ?: menuSurface::coverageWindows();
+  NSArray *list=coverage ?: CFBridgingRelease(mak4_coverage_windows());
   for(const auto &target:_spaceTargets){
    if(target.fullscreen || !target.screen || !menuSpaces::current(target,_spaceTopology))continue;
    NSRect screen=target.screen.frame;
    auto floating=menuSurface::surface(_configuration,screen,menuSurface::fixedMargins(_configuration));
-   NSRect region=menuSurface::dodgeRegion(floating.window,screen,menuSurface::location(_configuration),1);
+   NSRect region=NSRectFromCGRect(mak4_coverage_region(NSRectToCGRect(floating.window),NSRectToCGRect(screen),menuSurface::location(_configuration),1));
    touching=[self covers:list region:region space:target.space touching:&windows] || touching;
   }
  }

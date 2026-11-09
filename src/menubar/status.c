@@ -52,6 +52,7 @@
 #include "status-contract.h"
 #include "status-order.h"
 #include "status-accessibility.h"
+#include "status-navigation.h"
 #include "status-ax-target.h"
 #include "status-transport.h"
 #include "../panel/icon-highlight.h"
@@ -3649,58 +3650,6 @@ makeevent(id entry, const struct mak4_status_input *in)
 	return 0;
 }
 
-static int
-navigatecontrols(id root, const struct mak4_status_input *in, long window)
-{
-	const void *focuskey = sel_registerName("mak4StatusFocusedControl");
-	id targets[256], current, target;
-	int count, index = -1, i;
-
-	if (in->type != KEYDOWN)
-		return 0;
-	count = mak4_status_ax_targets(root, targets, 256);
-	if (count <= 1)
-		return 0;
-	current = objc_getAssociatedObject(root, focuskey);
-	for (i = 0; i < count; i++)
-		if (targets[i] == current)
-			index = i;
-	/* Tab (48), Left (123), Right (124) cycle controls; Space (49)/Return (36) activate. */
-	if (in->keycode == 48 || in->keycode == 123 || in->keycode == 124) {
-		int back = in->keycode == 123 ||
-		    (in->keycode == 48 && (in->flags & (1UL << 17)));
-		if (index < 0)
-			index = back ? count - 1 : 0;
-		else
-			index = (index + (back ? count - 1 : 1)) % count;
-		objc_setAssociatedObject(root, focuskey, targets[index],
-		    OBJC_ASSOCIATION_ASSIGN);
-		return 1;
-	}
-	if ((in->keycode == 49 || in->keycode == 36) && index >= 0) {
-		target = targets[index];
-		if (MSG1(BOOL, target, "respondsToSelector:", SEL,
-		    sel_registerName("accessibilityPerformPress"))) {
-			id ax = mak4_status_accessibility(root, 0);
-			id list = MSG1(id, ax, "objectForKey:", id,
-			    STR("axControls"));
-			if (list && (unsigned long)index < MSG(unsigned long,
-			    list, "count")) {
-				id desc = MSG1(id, list, "objectAtIndex:",
-				    unsigned long, (unsigned long)index);
-				id cid = MSG1(id, desc, "objectForKey:", id,
-				    STR("id"));
-				if (cid)
-					return mak4_status_accessibility_control_context(
-					    root, cid, window, ^(id ev) {
-						mak4_hosted_current_event(ev);
-					    });
-			}
-		}
-	}
-	return 0;
-}
-
 /* Input on a raster item's panel slot, in the root view's points with the
  * panel event's time, delivered as the item's window would: presses, drags,
  * moves and scrolling to the view under the point, crossings to the root. */
@@ -3723,7 +3672,8 @@ deliverinput(id entry, struct mak4_status_input in)
 		return;
 	in.point = CGPointMake(x, y);
 	window = MSG(long, d->original, "windowNumber");
-	if (navigatecontrols(root, &in, window))
+	if (mak4_status_navigate(root, in.type, in.keycode, in.flags, window,
+	    ^(id event) { mak4_hosted_current_event(event); }))
 		return;
 	if (!(event = makeevent(entry, &in)))
 		return;

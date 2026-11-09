@@ -54,6 +54,16 @@ main(void)
 		NSArray *list, *live;
 		unsigned i, j, h, checks = 0;
 		int expected;
+		CGRect screen = CGRectMake(-100, -200, 800, 600);
+
+		CHECK(CGRectEqualToRect(mak4_coverage_region(
+		    CGRectMake(-100, 376, 800, 24), screen, "top", 1),
+		    CGRectMake(-100, 375, 800, 24)));
+		CHECK(CGRectEqualToRect(mak4_coverage_region(
+		    CGRectMake(-100, -200, 800, 24), screen, "bottom", 1),
+		    CGRectMake(-100, -199, 800, 24)));
+		CHECK(CGRectEqualToRect(mak4_coverage_region(
+		    CGRectMake(1000, 1000, 20, 20), screen, NULL, 1), CGRectZero));
 
 		for (NSNumber *layer in layers) for (NSNumber *alpha in alphas)
 		for (i = 0; i < sizeof(rects) / sizeof(*rects); i++) {

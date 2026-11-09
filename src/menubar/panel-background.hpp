@@ -9,7 +9,7 @@
 #include "surface-config.hpp"
 #include "panel-appearance.h"
 #include "panel-theme.h"
-#include "panel-covered.hpp"
+#include "window-coverage.h"
 #include "panel-image.hpp"
 #include "raster-cache.h"
 #include "raster-policy.h"
@@ -388,7 +388,7 @@ struct Background {
             CALayer *frameLayer=layers[ShadowLayers];
             CALayer *opaqueLayer=layers[ShadowLayers+1];
             NSRect panelRect=local(s.geometry.frame.x,s.geometry.frame.y,s.geometry.frame.w,s.geometry.frame.h);
-            [regions addObject:[NSValue valueWithRect:dodgeRegion(s.window,screen.frame,location(config),1)]];
+            [regions addObject:[NSValue valueWithRect:NSRectFromCGRect(mak4_coverage_region(NSRectToCGRect(s.window),NSRectToCGRect(screen.frame),location(config),1))]];
             CGFloat scale=screen.backingScaleFactor;
             CGImageRef rendered=image(config,s,scale,error);
             mak4_panel_raster_use(&transition,rendered,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
@@ -460,14 +460,14 @@ struct Background {
         appearance.mode=mak4_panel_opacity_mode(mode?[mode UTF8String]:nullptr,mak4_panel_theme_read([assets(config) fileSystemRepresentation]).adaptiveTransparency);
         const bool pinned=config[@"panelCovered"]!=nil;
         const bool pinnedCovered=[config[@"panelCovered"] boolValue];
-        const double reference=menuSurface::primaryHeight();
+        const double reference=mak4_coverage_primary_height();
         NSArray<NSScreen *> *screens=NSScreen.screens;
         for(NSUInteger i=0;i<windows.count;++i){
             if(indices && ![indices containsIndex:i])continue;
             NSDictionary *resolved=i<spaceTargets.size()?presentationConfiguration(config,spaceTargets[i].fullscreen):i<screens.count?presentationConfiguration(config,screens[i]):config;
             appearance.floating=[resolved[@"floating"] boolValue];
             uint64_t space=i<spaceTargets.size()?spaceTargets[i].space:0;
-            appearance.screenCovered=pinned?pinnedCovered:covered?covered(regions[i].rectValue,space):menuSurface::windowCovers(coverage,regions[i].rectValue,reference);
+            appearance.screenCovered=pinned?pinnedCovered:covered?covered(regions[i].rectValue,space):mak4_windows_cover((__bridge CFArrayRef)coverage,NSRectToCGRect(regions[i].rectValue),reference);
             NSArray<CALayer *> *layers=content(windows[i]).subviews.lastObject.layer.sublayers;
             animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],mak4_panel_appearance_resolve(appearance).opaque?1.0:0.0,animate);
         }

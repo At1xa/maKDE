@@ -189,11 +189,13 @@ The diagnostic changes no displays.
 .Pp
 .Cm make test-status-bitmap
 checks bitmap-capture orientation for flipped
-and unflipped views at 1x and 2x.
+and unflipped views at 1x, 1.5x and 2x.
 The cache's actual pixel dimensions must
 match the panel request independently of the source window's scale.
-The test also checks transparent margins, unchanged pixels and exception
-recovery using a deferred window with no server backing.
+The test also checks premultiplied translucent content, transparent margins,
+empty redraws, unchanged pixels and exception recovery.
+A deferred window
+supplies view ownership without server backing.
 .El
 .Pp
 \f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.

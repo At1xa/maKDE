@@ -1,7 +1,30 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <string.h>
 
 #include "window-coverage.h"
+#include "../objc.h"
+
+CGRect
+mak4_coverage_region(CGRect panel, CGRect screen, const char *location,
+    double distance)
+{
+	panel.origin.y += location && !strcmp(location, "bottom") ?
+	    distance : -distance;
+	panel = CGRectIntersection(panel, screen);
+	return CGRectIsNull(panel) ? CGRectZero : panel;
+}
+
+double
+mak4_coverage_primary_height(void)
+{
+	id screens = MSG(id, CLS("NSScreen"), "screens");
+	id first = MSG(id, screens, "firstObject");
+
+	return first ? CGRectGetMaxY(MSG(CGRect, first, "frame")) : 0;
+}
 
 int
 mak4_coverage_needed(CFDictionaryRef configuration)
