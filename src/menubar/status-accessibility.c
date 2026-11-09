@@ -63,6 +63,12 @@ array(id *objects, unsigned long n)
 }
 
 static id
+at(id values, unsigned long index)
+{
+	return MSG1(id, values, "objectAtIndex:", unsigned long, index);
+}
+
+static id
 controls(id view)
 {
 	const void *key = sel_registerName("mak4StatusAccessibilityControls");
@@ -202,12 +208,16 @@ static void
 metadata(void *context)
 {
 	struct Metadata *m = context;
-	id targets[TARGETS], target, children, text;
+	id targets[TARGETS], target, children, text, role;
 	int count, enabled;
 
 	count = mak4_status_ax_targets(m->view, targets, TARGETS);
 	target = count == 1 ? targets[0] : 0;
-	children = !m->menu && count > 1 ? descriptors(m->view, targets, count) :
+	role = target ? MSG(id, target, "accessibilityRole") : 0;
+	children = !m->menu && (count > 1 ||
+	    MSG1(BOOL, role, "isEqual:", id, STR("AXSlider")) ||
+	    MSG1(BOOL, role, "isEqual:", id, STR("AXIncrementor"))) ?
+	    descriptors(m->view, targets, count) :
 	    MSG(id, CLS("NSArray"), "array");
 	text = MSG(id, m->view, "accessibilityLabel");
 	if (!length(text) && target)
@@ -241,8 +251,25 @@ mak4_status_accessibility(id view, int menu)
 	return m.result;
 }
 
+static int
+adjust(id target, id action)
+{
+	SEL selector;
+	int increment;
+
+	increment = MSG1(BOOL, action, "isEqual:", id, STR("increment"));
+	if (!increment && !MSG1(BOOL, action, "isEqual:", id, STR("decrement")))
+		return 0;
+	selector = sel_registerName(increment ? "accessibilityPerformIncrement" :
+	    "accessibilityPerformDecrement");
+	return mak4_status_ax_enabled(target) &&
+	    MSG1(BOOL, target, "respondsToSelector:", SEL, selector) &&
+	    ((BOOL (*)(id, SEL))objc_msgSend)(target, selector);
+}
+
 struct Control {
 	id view, identity;
+	id action;
 	long window;
 	void (^set_event)(id);
 	int result;
@@ -264,7 +291,10 @@ control(void *context)
 		if (MSG1(BOOL, MSG1(id, map, "objectForKey:", id, target),
 		    "isEqual:", id, c->identity)) {
 			c->result = event_context(c->view, c->window,
-			    c->set_event, ^BOOL { return press(target); });
+			    c->set_event, ^BOOL {
+				return c->action ? adjust(target, c->action) :
+				    press(target);
+			    });
 			return;
 		}
 	}
@@ -274,7 +304,7 @@ int
 mak4_status_accessibility_control_context(id view, id identity, long window,
     void (^set_event)(ARG(NSEvent)))
 {
-	struct Control c = {view, identity, window, set_event, 0};
+	struct Control c = {view, identity, 0, window, set_event, 0};
 
 	if (mak4_try(control, &c))
 		return 0;
@@ -422,9 +452,13 @@ mak4_status_accessibility_request(const char *request)
 	parts = MSG1(id, STR(request), "componentsSeparatedByString:", id,
 	    STR(" "));
 	n = MSG(unsigned long, parts, "count");
-	if (!n || n > 2 || !length(MSG1(id, parts, "objectAtIndex:",
-	    unsigned long, 0)) || (n == 2 && !length(MSG1(id, parts,
+	if (!n || n > 3 || !length(MSG1(id, parts, "objectAtIndex:",
+	    unsigned long, 0)) || (n >= 2 && !length(MSG1(id, parts,
 	    "objectAtIndex:", unsigned long, 1))))
+		return 0;
+	if (n == 3 && !MSG1(BOOL, at(parts, 2), "isEqual:", id,
+	    STR("increment")) && !MSG1(BOOL, at(parts, 2), "isEqual:", id,
+	    STR("decrement")))
 		return 0;
 	return parts;
 }
@@ -433,6 +467,14 @@ int
 mak4_status_accessibility_request_context(id view, int menu, id request,
     long window, void (^set_event)(ARG(NSEvent)), BOOL (^present)(void))
 {
+	if (request && MSG(unsigned long, request, "count") == 3) {
+		struct Control c = {view,
+		    MSG1(id, request, "objectAtIndex:", unsigned long, 1),
+		    MSG1(id, request, "objectAtIndex:", unsigned long, 2),
+		    window, set_event, 0};
+
+		return !menu && !mak4_try(control, &c) && c.result;
+	}
 	if (request && MSG(unsigned long, request, "count") == 2)
 		return !menu && mak4_status_accessibility_control_context(view,
 		    MSG1(id, request, "objectAtIndex:", unsigned long, 1),

@@ -52,7 +52,7 @@ build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar.dylib build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-bar build/menubar-status: src/menubar/control-port.hpp
 build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.hpp src/panel/applet-hover.h src/panel/icon-highlight.h
-build/menubar-icons.dylib build/menubar-icon-host-test: src/menubar/status-activation.hpp
+build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/menubar/status-activation.hpp src/menubar/status-activation.h build/status-activation.o
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-metrics.o
 build/panel-row-test: src/panel/tray-grid.h build/tray-metrics.o
 build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.hpp src/panel/applet-hover.h src/panel/icon-highlight.h
@@ -115,9 +115,9 @@ build/clock-detach-probe.dylib: scripts/clock-detach-probe.m
 	@mkdir -p build
 	clang -arch arm64e -O2 -Wall -Wextra -Wno-deprecated-declarations -Wno-arc-performSelector-leaks -fobjc-arc -dynamiclib $< -framework AppKit -o $@
 
-build/display-mode-probe: scripts/display-mode-probe.c
+build/display-mode-probe: scripts/display-mode-probe.c scripts/display-window-state.c scripts/display-window-state.h
 	@mkdir -p build
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework ApplicationServices -o $@
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< scripts/display-window-state.c -framework ApplicationServices -o $@
 
 build/panel-transition-probe: scripts/panel-transition-probe.m
 	@mkdir -p build/probe/panel-transition
@@ -383,7 +383,7 @@ test-suite: test-module-icons
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: build/wifi-level.o src/menubar/wifi-level.h $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
 build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.h src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) $(DYLIB) $< build/status-activation.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
@@ -1533,7 +1533,7 @@ build/status-ax-request: scripts/status-ax-request.c
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework ApplicationServices -o $@
 
-build/status-transition-state.o: scripts/status-transition-state.c
+build/status-transition-state.o: scripts/status-transition-state.c src/menubar/status-pixels.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
@@ -1546,6 +1546,20 @@ probe-status-swiftui-extended: build/menubar-status-test.dylib build/status-pixe
 probe-status-swiftui-fullscreen: probe-status-swiftui-extended
 	pgrep -fl 'panel-items panel'
 	MAK4_PANEL_CHANNEL=swiftui-fullscreen ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request" --fullscreen
+
+.PHONY: probe-status-swiftui-display
+probe-status-swiftui-display: probe-status-swiftui-extended build/display-mode-probe
+	pgrep -fl 'panel-items panel'
+	MAK4_PANEL_CHANNEL=swiftui-display ./build/probe/swiftui-extended/probe "$(PREFIX)/libexec/mak4/build/menubar-status.dylib" "$(CURDIR)/build/status-ax-request" --display
+
+.PHONY: probe-status-swiftui-scale
+probe-status-swiftui-scale: probe-status-swiftui-extended build/display-mode-probe
+	pgrep -fl 'panel-items panel'
+	MAK4_PANEL_CHANNEL=swiftui-scale ./build/probe/swiftui-extended/probe "$(PREFIX)/libexec/mak4/build/menubar-status.dylib" "$(CURDIR)/build/status-ax-request" --scale
+
+.PHONY: probe-status-swiftui-repaint
+probe-status-swiftui-repaint: probe-status-swiftui-extended
+	MAK4_PANEL_CHANNEL=swiftui-repaint ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request" --repaint
 
 build/popup-content-test: tests/popup-content.m build/popup-content.o build/popup-place.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/popup-content.o build/popup-place.o -framework AppKit -o $@
@@ -1607,9 +1621,9 @@ probe-status-window:
 
 # Explicit-PID geometry/click probe in Control Center (scripts/controlcenter-probe).
 CC_PROBE := build/probe/controlcenter-probe
-$(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.hpp build/menu-control.o build/control-name.o src/menubar/menu-control.h
+$(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.hpp src/menubar/status-activation.h build/status-activation.o build/menu-control.o build/control-name.o src/menubar/menu-control.h
 	@mkdir -p $(@D)
-	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< build/menu-control.o build/control-name.o -framework AppKit -framework QuartzCore -o $@
+	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< build/status-activation.o build/menu-control.o build/control-name.o -framework AppKit -framework QuartzCore -o $@
 	codesign --force --sign - $@
 $(CC_PROBE)/client: scripts/controlcenter-probe-client.mm src/inject/api.hpp src/menubar/control-port.hpp src/inject/main.cpp src/inject/bootstrap.S src/inject/entitlements.plist build/control-client.o build/control-name.o src/menubar/control-client.h build/inject-reclaim.o build/mak4-reclaim src/inject/request.h src/inject/reclaim.h
 	@mkdir -p $(@D)
@@ -1721,14 +1735,14 @@ build/menubar-control-port-test: tests/menubar-control-port.c build/menu-control
 
 build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp
 
 
 build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 
 
@@ -2627,3 +2641,13 @@ build/status-input-test: tests/status-input.c build/status-input.o
 test-status-input: build/status-input-test
 	./build/status-input-test
 test-suite: test-status-input
+
+build/status-activation.o: src/menubar/status-activation.c src/menubar/status-activation.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/status-activation-test: tests/status-activation.c build/status-activation.o src/menubar/status-activation.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-activation.o -framework Foundation -o $@
+.PHONY: test-status-activation
+test-status-activation: build/status-activation-test
+	./build/status-activation-test
+test-suite: test-status-activation

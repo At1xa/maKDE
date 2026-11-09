@@ -113,7 +113,7 @@
 			return view && [view sendStatusCommand:"remote-ax"
 			    argument:[@(view.sourceWindow) stringValue]];
 		};
-		self.trayControlPress = ^BOOL(NSString *identity) {
+		self.trayControlRequest = ^BOOL(NSString *identity) {
 			MAK4RemoteSurfaceView *view = weak;
 
 			return view && [view sendStatusCommand:"remote-ax"
@@ -122,7 +122,7 @@
 		};
 	} else {
 		self.trayPress = nil;
-		self.trayControlPress = nil;
+		self.trayControlRequest = nil;
 	}
 }
 

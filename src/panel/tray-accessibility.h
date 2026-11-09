@@ -4,7 +4,7 @@
 /* Requires AppKit/AppKit.h. */
 @interface MAK4TrayAccessibleView : NSView
 @property(nonatomic, copy) BOOL (^trayPress)(void);
-@property(nonatomic, copy) BOOL (^trayControlPress)(NSString *identity);
+@property(nonatomic, copy) BOOL (^trayControlRequest)(NSString *identity);
 @property(nonatomic, copy) NSArray *trayControls;
 @end
 

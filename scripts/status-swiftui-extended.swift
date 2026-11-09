@@ -158,12 +158,79 @@ final class FullscreenTransition: NSObject, NSWindowDelegate {
     }
 }
 
+func displayRoundTrip(probe: String, scale: Bool, validate: (String) -> Bool) -> Bool {
+    guard let screen = NSScreen.screens.first else { return false }
+    let original = screen.frame
+    let originalScale = screen.backingScaleFactor
+    let windowFrame = NSRect(x: 120, y: 120, width: 480, height: 300)
+    let window = NSWindow(contentRect: windowFrame,
+        styleMask: [.titled, .resizable, .closable], backing: .buffered, defer: true)
+    window.title = "mak4 display restoration fixture"
+    window.isReleasedWhenClosed = false
+    window.orderFrontRegardless()
+    let savedFrame = window.frame
+    var changedMode = false
+    let observer = NotificationCenter.default.addObserver(
+        forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+        if NSScreen.screens.first?.frame != original ||
+            NSScreen.screens.first?.backingScaleFactor != originalScale {
+            changedMode = true
+        } else if changedMode {
+            window.setFrame(NSRect(x: 200, y: 160, width: 420, height: 280), display: true)
+        }
+    }
+    defer {
+        NotificationCenter.default.removeObserver(observer)
+        window.close()
+    }
+
+
+    let previous = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: probe)
+    process.arguments = (scale ? ["--scale"] : []) + ["1", "/bin/sleep", "5"]
+    do { try process.run() } catch {
+        fputs("display probe launch failed: \(error)\n", stderr)
+        return false
+    }
+    defer {
+        if process.isRunning { process.terminate() }
+        while process.isRunning { pump(0.05) }
+    }
+    let deadline = Date().addingTimeInterval(8)
+    while process.isRunning && NSScreen.screens.first?.frame == original &&
+        NSScreen.screens.first?.backingScaleFactor == originalScale && Date() < deadline {
+        pump(0.05)
+    }
+    guard process.isRunning, let changed = NSScreen.screens.first?.frame,
+        changed != original || NSScreen.screens.first?.backingScaleFactor != originalScale else { return false }
+    if scale && NSScreen.screens.first?.backingScaleFactor == originalScale { return false }
+    print("live display frame \(original) -> \(changed), scale \(originalScale) -> \(NSScreen.screens.first!.backingScaleFactor)")
+    guard validate("display-mode") else { return false }
+    window.setFrame(NSRect(x: 200, y: 160, width: 420, height: 280), display: true)
+    guard window.frame != savedFrame else { return false }
+    let restoredDeadline = Date().addingTimeInterval(12)
+    while process.isRunning && Date() < restoredDeadline { pump(0.05) }
+    guard !process.isRunning, process.terminationStatus == 0 else { return false }
+    pump(0.2)
+    guard window.frame == savedFrame, NSScreen.screens.first?.frame == original,
+        NSScreen.screens.first?.backingScaleFactor == originalScale,
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == previous else { return false }
+    return validate("display-restored")
+}
+
 @_silgen_name("mak4_status_pixels_listen")
 func mak4_status_pixels_listen(_ service: UnsafePointer<CChar>, _ port: UnsafeMutablePointer<mach_port_t>) -> kern_return_t
 @_silgen_name("mak4_status_pixels_close")
 func mak4_status_pixels_close(_ port: mach_port_t)
 @_silgen_name("mak4_status_transition_state")
 func mak4_status_transition_state(_ fullscreen: Int32, _ space: UInt64) -> Int32
+
+@_silgen_name("mak4_status_transition_pixels")
+func mak4_status_transition_pixels(_ port: mach_port_t, _ identity: UInt64, _ scale: Int32) -> Int32
+
+@_silgen_name("mak4_status_transition_pixel_sequence")
+func mak4_status_transition_pixel_sequence() -> UInt64
 
 typealias CallFn = @convention(c) (UnsafePointer<CChar>, UnsafePointer<CChar>) -> UnsafePointer<CChar>?
 typealias StateFn = @convention(c) (AnyObject) -> AnyObject?
@@ -172,8 +239,11 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
 @main struct SwiftUIExtendedProbe {
     static func main() throws {
         let live = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--fullscreen"
-        guard CommandLine.arguments.count == 3 || live else {
-            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen]\n", stderr)
+        let repaint = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--repaint"
+        let scale = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--scale"
+        let display = scale || (CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--display")
+        guard CommandLine.arguments.count == 3 || live || display || repaint else {
+            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen|--display|--scale|--repaint]\n", stderr)
             exit(2)
         }
         let app = NSApplication.shared
@@ -264,18 +334,41 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
         state.open = false
         pump(0.05)
 
+        func repaintBeta() -> Bool {
+            _ = mak4_status_transition_pixels(receiver, wid, 0)
+            let sequence = mak4_status_transition_pixel_sequence()
+            let beta = controls.first { ($0["label"] as? String)?.hasPrefix("B") == true }!
+            let before = state.beta
+            guard run("remote-ax", "\(wid) \(beta["id"] as! String)").hasPrefix("PASS:") else { return false }
+            let deadline = Date().addingTimeInterval(2)
+            repeat {
+                pump(0.05)
+                _ = mak4_status_transition_pixels(receiver, wid, 0)
+            } while mak4_status_transition_pixel_sequence() == sequence && Date() < deadline
+            return state.beta == before + 1 && mak4_status_transition_pixel_sequence() > sequence
+        }
+        if repaint { check(repaintBeta(), "initial accessibility action repaints") }
+
         // Multi-control keyboard Tab + Space navigation
         let alphaBefore = state.alpha
         let betaBefore = state.beta
         check(run("remote-input", "\(wid) 10 10 24 1.0 0 0 1 0 0 48 09").hasPrefix("PASS:"), "Tab 1")
+        check(run("remote-input", "\(wid) 11 10 24 1.0 0 0 1 0 0 48 09").hasPrefix("PASS:"), "Tab 1 release")
         check(run("remote-input", "\(wid) 10 10 24 1.1 0 0 1 0 0 49 20").hasPrefix("PASS:"), "Space 1")
+        check(run("remote-input", "\(wid) 11 10 24 1.1 0 0 1 0 0 49 20").hasPrefix("PASS:"), "Space 1 release")
         check(run("remote-input", "\(wid) 10 10 24 1.2 0 0 1 0 0 48 09").hasPrefix("PASS:"), "Tab 2")
+        check(run("remote-input", "\(wid) 11 10 24 1.2 0 0 1 0 0 48 09").hasPrefix("PASS:"), "Tab 2 release")
         check(run("remote-input", "\(wid) 10 10 24 1.3 0 0 1 0 0 49 20").hasPrefix("PASS:"), "Space 2")
+        check(run("remote-input", "\(wid) 11 10 24 1.3 0 0 1 0 0 49 20").hasPrefix("PASS:"), "Space 2 release")
         pump(0.05)
         check(state.alpha == alphaBefore + 1 && state.beta == betaBefore + 1,
               "Tab+Space navigated across SwiftUI controls")
         state.open = false
         pump(0.05)
+
+        if repaint {
+            check(repaintBeta(), "accessibility action repaints after keyboard navigation")
+        }
 
         // 3. Space & display/scale transition (move slot + scale 2 -> 1 -> 2 + Space change notice)
         let layout2 = "[{\"window\":\(wid),\"frame\":\"{{600, 700}, {110, 48}}\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":1}]"
@@ -302,7 +395,7 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
               hosting.lastDeltaY > 2.0 && hosting.lastDeltaX < -1.0,
               "Other event types delivered to SwiftUI hosting view after transition")
 
-        if live {
+        if live || display {
             typealias SpaceFn = @convention(c) () -> UInt64
             guard let symbol = dlsym(handle, "mak4_native_space") else {
                 check(false, "native Space query available")
@@ -310,7 +403,7 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
             }
             let space = unsafeBitCast(symbol, to: SpaceFn.self)
             let transition = FullscreenTransition()
-            let passed = transition.run(space: { space() }) { stage in
+            let validate: (String) -> Bool = { stage in
                 let deadline = Date().addingTimeInterval(2)
                 var placed = false
                 repeat {
@@ -323,9 +416,16 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
                     fputs("native status resources returned during \(stage)\n", stderr)
                     return false
                 }
-                guard run("remote-layout", layout3).hasPrefix("PASS:") else { return false }
+                guard let screen = NSScreen.screens.first else { return false }
+                let pixelScale = Int32(screen.backingScaleFactor)
+                let expectedFrame = display ? NSRect(x: screen.frame.minX + 400,
+                    y: screen.frame.maxY - 80, width: 110, height: 48) :
+                    NSRect(x: 400, y: 820, width: 110, height: 48)
+                _ = mak4_status_transition_pixels(receiver, wid, 0)
+                let layout = display ? "[{\"window\":\(wid),\"frame\":\"\(NSStringFromRect(expectedFrame))\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":\(pixelScale)}]" : layout3
+                guard run("remote-layout", layout).hasPrefix("PASS:") else { return false }
                 pump(0.1)
-                guard modelWindow.frame == NSRect(x: 400, y: 820, width: 110, height: 48),
+                guard modelWindow.frame == expectedFrame,
                     let metadata = axFn(hosting, 0) as? [String: Any],
                     let currentControls = metadata["axControls"] as? [[String: Any]] else { return false }
                 let before = state.beta
@@ -340,11 +440,33 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
                     fputs("SwiftUI control failed after \(stage) transition\n", stderr)
                     return false
                 }
+                if display {
+                    let pixelsDeadline = Date().addingTimeInterval(2)
+                    var pixels = false
+                    repeat {
+                        pump(0.05)
+                        pixels = mak4_status_transition_pixels(receiver, wid, pixelScale) != 0
+                    } while !pixels && Date() < pixelsDeadline
+                    guard pixels else {
+                        fputs("SwiftUI frame publication failed after \(stage)\n\(run("verify", ""))", stderr)
+                        return false
+                    }
+                }
                 print("PASS: SwiftUI unbacked model, geometry and action after live \(stage) transition")
+
                 return true
             }
-            check(passed, "live SwiftUI fullscreen Space round trip")
-            check(transition.restored, "original Space and foreground restored")
+            if live {
+                check(transition.run(space: { space() }, validate: validate),
+                    "live SwiftUI fullscreen Space round trip")
+                check(transition.restored, "original Space and foreground restored")
+            } else {
+                let probe = URL(fileURLWithPath: CommandLine.arguments[2])
+                    .deletingLastPathComponent().appendingPathComponent("display-mode-probe").path
+                check(displayRoundTrip(probe: probe, scale: scale, validate: validate),
+                    "live SwiftUI display mode round trip, window frames and foreground restored")
+            }
+
         }
 
         // 5. Restore to native NSStatusBarWindow with continuous NSWindow identity

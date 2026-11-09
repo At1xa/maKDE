@@ -38,10 +38,12 @@ Disabled controls remain disabled.
 Missing enablement selectors do not disable an otherwise valid object.
 .Ss Owner metadata and action identity
 The Cocoa bridge in
-.Pa status-accessibility.m
+.Pa status-accessibility.c
 preserves an explicit root label
 and otherwise uses the unique target's label.
-Single-action items keep their existing slot action.
+Single press-action items keep their existing slot action.
+A single slider or
+incrementor publishes a child to preserve its role and adjustment actions.
 A multi-control item publishes \f(CRaxControls\fR: each control has an opaque identity,
 label, native role, scalar value, enabled state and frame in the rendered root.
 .Pp
@@ -56,7 +58,12 @@ requests even before replacement metadata reaches the host.
 .Pp
 \f(CRremote-ax\fR takes \f(CRITEM\fR for the unique action or menu, and \f(CRITEM CONTROL\fR for
 a published child action.
-A child request cannot bypass a newly attached menu.
+\f(CRITEM CONTROL increment\fR and \f(CRITEM CONTROL decrement\fR
+forward public adjustment actions.
+Other action names are rejected.
+A child
+request cannot bypass a newly attached menu.
+.Pp
 The owner preserves the scoped current mouse event and native button dispatch.
 Application exceptions reject the action and restore the prior event.
 .Ss Panel children
@@ -101,6 +108,8 @@ loads the real runtime and retires a
 custom owner with two controls.
 The fixture forwards both child actions and rejects
 disabled and stale requests.
+A single slider forwards increment and decrement,
+preserves the current event and rejects disabled or removed targets.
 Restoration returns the original window model and view parent.
 The fixture checks zero layer-25 source windows throughout retirement.
 .Pp
@@ -113,7 +122,9 @@ See
 .Xr mak4-status-swiftui-probe 8 ,
 .Xr mak4-status-lifecycle 9
 .Sh CAVEATS
-The adapter enumerates press actions, not every possible accessibility operation.
+The adapter forwards press, increment and decrement actions.
+Other accessibility
+operations are not yet forwarded.
 Late SwiftUI accessibility activation and live VoiceOver acceptance remain
 separate checks.
 The runtime fixture does not establish cross-Space placement.

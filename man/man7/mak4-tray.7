@@ -25,7 +25,7 @@ artwork
 using the nearest Plasma applet where available.
 The tray uses neither plain application nor mimetype icons.
 .Pp
-.Pa src/menubar/status.mm
+.Pa src/menubar/status.c
 hosts owned views directly.
 Native parent constraints are
 inactive while hosted and restored with the original parent and frame on off.
@@ -136,17 +136,19 @@ T}
 .Pp
 .Pa src/panel/tray-grid.c
 owns this calculation (\f(CRmake test-tray-grid\fR).
-.Pa src/menubar/status.mm
+.Pa src/menubar/status.c
 uses the shared grid metrics to size owned views
 until the host's cells arrive.
 Complete cell bounds define both hover and clicks.
 .Sh Native activation
-.Pa src/menubar/status-activation.hpp
+.Pa src/menubar/status-activation.c
 admits ControlCenter UUID
 222bb8872e443d95bed581f8c80d8805 and the activation entry's instruction signature.
 The module field is located through runtime ivar metadata.
 Swift weak storage
 lifetime and module ownership are preserved; unsupported images are rejected.
+.Sy make test-status-activation
+checks ownership and weak lifetime.
 .Bl -tag -width Ds
 .It Li 0x10034e410
 Constructs status item, module action closure and NSHostingView
@@ -223,7 +225,7 @@ WindowServer delivers those presses to the source.
 Control Center switches modules through its own press path.
 While an item's menu tracks, a panel press closes the menu without AppKit's
 outside-press fade, as Global Menu closes its titles.
-.Pp
+.Ss Module switching
 Control Center's presenter (\f(CR0x10036a500\fR) dismisses the open module
 (\f(CR0x10015cea4\fR) before creating the next (\f(CR0x10015b980\fR).
 With Apple's bar, the module takes key focus.
@@ -237,9 +239,8 @@ switches through its presenter.
 the stored press.
 Native press and release ordering stays intact.
 .Pp
-Module placement during a swap uses source frames pushed on layout changes,
-without a host round trip.
-Native and hosted switches replace the old module between consecutive 2 ms samples.
+Module swaps use published source frames.
+Native and hosted switches replace modules between 2 ms samples.
 Control Center re-places the hidden old module before the new module.
 Only a window placed for the first time takes the press; each module has a window.
 .Pp
@@ -252,7 +253,7 @@ Content views define the visible top: 1 pt inside a module window,
 A module placed before SwiftUI layout is placed again on the next main-queue turn.
 .Sy panel-items status
 lists tray layers' screen rects with top-left origins.
-.Pp
+.Ss Hosted input
 Without native menu outputs, WindowServer clips a custom item's status window
 to 0x0.
 AppKit holds the root at height 0 through a constraint.
@@ -316,3 +317,6 @@ supports \f(CR--window PID WINDOW_ID [X_FRACTION Y_FRACTION]\fR;
 the command rejects hidden or foreign targets.
 Synthetic events and model transitions alone
 do not prove reliable native popup behavior.
+.Sh SEE ALSO
+.Xr mak4-status-notice 3 ,
+.Xr mak4-status-items 7

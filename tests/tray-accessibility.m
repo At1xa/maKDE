@@ -96,12 +96,15 @@ multiple_controls(void)
 	identity = metadata[@"axControls"][0][@"id"];
 	slot = [[MAK4TrayAccessibleView alloc]
 	    initWithFrame:NSMakeRect(0, 0, 100, 48)];
-	slot.trayControlPress = ^BOOL(NSString *control) {
-		return available && mak4_status_accessibility_control_context(
-		    owner, control, -1, ^(NSEvent *event) {
+	slot.trayControlRequest = ^BOOL(NSString *control) {
+		id request = mak4_status_accessibility_request(
+		    [@"1 " stringByAppendingString:control].UTF8String);
+
+		return available && mak4_status_accessibility_request_context(
+		    owner, 0, request, -1, ^(NSEvent *event) {
 			(void)event;
 			++events;
-		});
+		}, nil);
 	};
 	window = [[StatusWindow alloc] initWithContentRect:
 	    NSMakeRect(100, 100, 100, 48) styleMask:NSWindowStyleMaskBorderless

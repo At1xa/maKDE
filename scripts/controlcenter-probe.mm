@@ -90,7 +90,7 @@ extern "C" const char *mak4_controlcenter_probe_call(const char *command,const c
                 ((void(*)(id,SEL,id))objc_msgSend)(NSApp,setter,press);
                 bridge.admit();
                 void *module=nullptr,*coordinator=nullptr;uintptr_t before=0,after=0;
-                memcpy(&module,statusActivation::objectBytes(found)+bridge.moduleOffset,sizeof module);
+                memcpy(&module,statusActivation::objectBytes(found)+bridge.module_offset,sizeof module);
                 memcpy(&coordinator,(void *)(bridge.base+0x6dcae8),sizeof coordinator);
                 if(coordinator)memcpy(&before,(char *)coordinator+0x30,sizeof before);
                 bool activated=bridge.press(found);

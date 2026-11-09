@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <unistd.h>
 
+#include "../src/menubar/status-pixels.h"
+
 static int
 integer(CFDictionaryRef window, CFStringRef key)
 {
@@ -74,4 +76,65 @@ mak4_status_transition_state(int fullscreen, uint64_t space)
 	    "nativeOutputs=%d ownStatusSources=%d\n",
 	    (unsigned long long)space, fullscreen, placed, outputs, sources);
 	return placed && !outputs && !sources;
+}
+
+static uint64_t pixel_sequence, pixel_identity;
+static size_t pixel_width, pixel_height, pixel_ink;
+
+uint64_t
+mak4_status_transition_pixel_sequence(void)
+{
+	return pixel_sequence;
+}
+
+static void
+measure(IOSurfaceRef surface)
+{
+	const unsigned char *bytes;
+	size_t width, height, stride, ink = 0, x, y;
+
+	if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) !=
+	    KERN_SUCCESS)
+		return;
+	width = IOSurfaceGetWidth(surface);
+	height = IOSurfaceGetHeight(surface);
+	bytes = IOSurfaceGetBaseAddress(surface);
+	stride = IOSurfaceGetBytesPerRow(surface);
+	for (y = 0; bytes && y < height; y++)
+		for (x = 0; x < width; x++)
+			ink += bytes[y * stride + x * 4 + 3] != 0;
+	if (IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) !=
+	    KERN_SUCCESS)
+		return;
+	pixel_width = width;
+	pixel_height = height;
+	pixel_ink = ink;
+	pixel_sequence++;
+}
+
+/* Drain publications and keep the newest own frame's measured geometry. */
+int
+mak4_status_transition_pixels(mach_port_t port, uint64_t identity, int scale)
+{
+	IOSurfaceRef surface;
+	pid_t owner;
+	uint64_t received;
+
+	if (pixel_identity != identity) {
+		pixel_identity = identity;
+		pixel_width = pixel_height = pixel_ink = 0;
+		pixel_sequence = 0;
+	}
+	while (mak4_status_receive_pixels(port, 0, &owner, &received,
+	    &surface, NULL) == KERN_SUCCESS) {
+		if (owner == getpid() && received == identity)
+			measure(surface);
+		CFRelease(surface);
+	}
+	if (!scale || !pixel_width)
+		return 0;
+	printf("transition pixels=%zux%zu scale=%d ink=%zu\n",
+	    pixel_width, pixel_height, scale, pixel_ink);
+	return pixel_ink && pixel_width == (size_t)(110 * scale) &&
+	    pixel_height == (size_t)(48 * scale);
 }

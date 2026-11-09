@@ -39,7 +39,32 @@ typedef const char *(*Call)(const char *, const char *);
 }
 @end
 
+@interface AdjustableControl : NSAccessibilityElement
+@property(nonatomic) NSInteger value;
+@property(nonatomic) BOOL disabled;
+@end
+@implementation AdjustableControl
+- (NSString *)accessibilityRole { return NSAccessibilitySliderRole; }
+- (NSString *)accessibilityLabel { return @"Level"; }
+- (id)accessibilityValue { return @(self.value); }
+- (NSRect)accessibilityFrame { return NSMakeRect(0, 0, 80, 22); }
+- (BOOL)isAccessibilityEnabled { return !self.disabled; }
+- (BOOL)accessibilityPerformIncrement
+{
+	CHECK(NSApp.currentEvent.type == NSEventTypeLeftMouseDown);
+	++self.value;
+	return YES;
+}
+- (BOOL)accessibilityPerformDecrement
+{
+	CHECK(NSApp.currentEvent.type == NSEventTypeLeftMouseDown);
+	--self.value;
+	return YES;
+}
+@end
+
 static NSString *
+
 json(id value)
 {
 	NSData *data = [NSJSONSerialization dataWithJSONObject:value
@@ -74,6 +99,8 @@ main(int argc, char **argv)
 		ControlGroup *group;
 		NSStatusItem *item;
 		NSButton *first, *second;
+		AdjustableControl *adjustable;
+		id proxy;
 		NSWindow *native, *host;
 		NSView *parent;
 		MAK4TrayAccessibleView *slot;
@@ -146,7 +173,7 @@ main(int argc, char **argv)
 		CHECK([description[@"axControls"] count] == 2 && !sources());
 		slot = [[MAK4TrayAccessibleView alloc]
 		    initWithFrame:NSMakeRect(0, 0, 100, 48)];
-		slot.trayControlPress = ^BOOL(NSString *control) {
+		slot.trayControlRequest = ^BOOL(NSString *control) {
 			const char *response = call("remote-ax",
 			    [NSString stringWithFormat:@"%@ %@", identity, control]
 			    .UTF8String);
@@ -176,7 +203,28 @@ main(int argc, char **argv)
 		    [NSString stringWithFormat:@"%@ %@", identity, stale].UTF8String),
 		    "PASS:", 5));
 		CHECK(group.first == 1 && !sources());
+		CHECK(![children[0] isAccessibilitySelectorAllowed:
+		    @selector(accessibilityPerformIncrement)]);
+		adjustable = [AdjustableControl new];
+		group.controls = @[adjustable];
+		description = metadata(group, 0);
+		CHECK([description[@"axControls"] count] == 1);
+		mak4_tray_accessibility_metadata(slot, description);
+		proxy = slot.accessibilityChildren[0];
+		CHECK([[proxy accessibilityRole] isEqual:NSAccessibilitySliderRole]);
+		CHECK([proxy isAccessibilitySelectorAllowed:
+		    @selector(accessibilityPerformIncrement)]);
+		CHECK([proxy accessibilityPerformIncrement] && adjustable.value == 1);
+		CHECK([proxy accessibilityPerformDecrement] && adjustable.value == 0);
+		CHECK(NSApp.currentEvent == previous && !sources());
+		adjustable.disabled = YES;
+		CHECK(![proxy accessibilityPerformIncrement] && adjustable.value == 0);
+		adjustable.disabled = NO;
+		group.controls = @[];
+		CHECK(![proxy accessibilityPerformDecrement] && adjustable.value == 0);
+		CHECK(NSApp.currentEvent == previous && !sources());
 		CHECK(!strncmp(call("restore", ""), "PASS:", 5));
+
 		CHECK(group.window == native && group.superview == parent);
 		[NSStatusBar.systemStatusBar removeStatusItem:item];
 		[host close];

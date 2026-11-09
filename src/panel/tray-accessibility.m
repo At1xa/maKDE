@@ -85,7 +85,7 @@ mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view,
 
 - (BOOL)isAccessibilityElement
 {
-	return shown(self.slot) && self.slot.trayControlPress &&
+	return shown(self.slot) && self.slot.trayControlRequest &&
 	    [self.slot.accessibilityChildren indexOfObjectIdenticalTo:self] !=
 	    NSNotFound && !NSIsEmptyRect(self.accessibilityFrame);
 }
@@ -140,8 +140,35 @@ mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view,
 	MAK4TrayAccessibleView *slot = self.slot;
 
 	return self.isAccessibilityElement && self.isAccessibilityEnabled &&
-	    slot.trayControlPress && slot.trayControlPress(self.descriptor[@"id"]);
+	    slot.trayControlRequest && slot.trayControlRequest(self.descriptor[@"id"]);
 }
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector
+{
+	NSString *role;
+
+	if (selector == @selector(accessibilityPerformIncrement) ||
+	    selector == @selector(accessibilityPerformDecrement)) {
+		role = self.accessibilityRole;
+		return [role isEqual:NSAccessibilitySliderRole] ||
+		    [role isEqual:NSAccessibilityIncrementorRole];
+	}
+	return [super isAccessibilitySelectorAllowed:selector];
+}
+
+- (BOOL)adjust:(NSString *)action
+{
+	MAK4TrayAccessibleView *slot = self.slot;
+
+	return self.isAccessibilityElement && self.isAccessibilityEnabled &&
+	    [self isAccessibilitySelectorAllowed:
+	    @selector(accessibilityPerformIncrement)] &&
+	    slot.trayControlRequest && slot.trayControlRequest(
+	    [NSString stringWithFormat:@"%@ %@", self.descriptor[@"id"], action]);
+}
+
+- (BOOL)accessibilityPerformIncrement { return [self adjust:@"increment"]; }
+- (BOOL)accessibilityPerformDecrement { return [self adjust:@"decrement"]; }
 @end
 
 @implementation MAK4TrayAccessibleView {
@@ -176,12 +203,12 @@ mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view,
 
 - (NSArray *)accessibilityChildren
 {
-	return shown(self) && self.trayControlPress ? _controls : @[];
+	return shown(self) && self.trayControlRequest ? _controls : @[];
 }
 
 - (BOOL)isAccessibilityElement
 {
-	return (self.trayPress || (_controls.count && self.trayControlPress)) &&
+	return (self.trayPress || (_controls.count && self.trayControlRequest)) &&
 	    self.accessibilityLabel.length && shown(self);
 }
 

@@ -1,0 +1,83 @@
+.Dd $Mdocdate$
+.Dt MAK4-DISPLAY-MODE-PROBE 8
+.Os mak4
+.Sh NAME
+.Nm mak4-display-mode-probe
+.Nd run a command under a temporary display mode
+.Sh SYNOPSIS
+.Cm build/display-mode-probe
+.Op Fl -scale
+.Ar seconds command
+.Op Ar argument ...
+.Pp
+.Cm build/display-mode-probe Fl -check
+.Pp
+.Cm build/display-mode-probe Fl -modes
+.Sh DESCRIPTION
+The probe switches the main display to the nearest usable mode with a different
+point width and the same refresh rate.
+The probe waits
+.Ar seconds ,
+runs
+.Ar command
+and
+restores the original session mode.
+The delay is 0 through 30 seconds.
+The probe does not change saved display preferences.
+.Pp
+Before switching, the probe saves application window frames through public
+accessibility APIs.
+The snapshot includes accessible off-screen windows and refuses to
+switch if a visible, nontransparent layer-zero window cannot be preserved.
+Windows must support position and size restoration.
+.Pp
+After the command exits, the probe restores the original display mode and
+verifies its native mode identifier.
+The probe restores changed window frames and
+checks every saved frame.
+Any restoration failure makes the command fail.
+.Pp
+SIGINT, SIGTERM and SIGHUP request cleanup through normal execution.
+An
+interrupted child receives SIGTERM, then SIGKILL if the child fails to exit within
+three seconds.
+The probe restores display and window state before exiting.
+.Sh OPTIONS
+.Bl -tag -width 9n
+.It Fl -scale
+Select a mode with a different pixel-to-point ratio.
+The nearest point width
+wins among usable modes with the original refresh rate.
+No suitable mode
+means failure before any display or window changes.
+.It Fl -modes
+List usable main-display modes with point size, pixel size, backing scale
+and refresh rate, without changing state.
+.It Fl -check
+Capture and release the window-frame snapshot without switching modes,
+moving windows or running a command.
+.El
+.Sh EXIT STATUS
+The command's exit status is returned when state restoration succeeds.
+One means preparation, switching or restoration failed; two means invalid
+arguments.
+An interrupted run returns 128 plus the signal number.
+.Sh EXAMPLES
+Build and check accessibility coverage before a live transition:
+.Bd -literal -offset indent
+make build/display-mode-probe AUTO_INSTALL=0
+build/display-mode-probe --check
+.Ed
+.Pp
+Keep the retired SwiftUI fixture alive across a display-mode round trip:
+.Bd -literal -offset indent
+make probe-status-swiftui-display AUTO_INSTALL=0
+.Ed
+.Sh SEE ALSO
+.Xr mak4-status-swiftui-probe 8
+.Sh CAVEATS
+Accessibility access must already be granted.
+The probe requests no prompt.
+The probe does not preserve inaccessible off-screen helper windows or windows created
+by the command.
+Physical display connection changes are outside its scope.

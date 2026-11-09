@@ -24,6 +24,12 @@
 .Cm make probe-status-swiftui-extended
 .Pp
 .Cm make probe-status-swiftui-fullscreen
+.Pp
+.Cm make probe-status-swiftui-display
+.Pp
+.Cm make probe-status-swiftui-scale
+.Pp
+.Cm make probe-status-swiftui-repaint
 .Sh DESCRIPTION
 The original backing probes run
 .Pa scripts/custom-status-probe.swift
@@ -137,6 +143,48 @@ application on success or a failed live assertion.
 The probe changes no display
 modes or saved settings and leaves the user's other windows alone.
 .El
+.Ss Live display fixture
+.Bl -tag -width Ds
+.It Cm probe-status-swiftui-display
+Loads the installed runtime and keeps the retired SwiftUI item alive while
+the main display changes resolution and returns to its original mode.
+Both stages check the unbacked model, clear registration, assigned slot
+geometry and a forwarded control action.
+The census requires the installed
+panel on the active Space, zero native menu outputs and zero fixture sources.
+.Pp
+The C
+display probe
+.Pq Xr mak4-display-mode-probe 8
+preserves application
+window frames and verifies display-mode restoration.
+A fixture-owned window
+changes size on display restoration to exercise the frame-restoration path.
+The fixture also checks
+the original display frame and foreground application before native model
+restoration.
+Accessibility access must already be available.
+.It Cm probe-status-swiftui-scale
+Runs the live display fixture with a required backing-scale change.
+Slot publication uses the actual screen scale.
+The C receiver records the
+newest frame's dimensions.
+Required sizes are 110 by 48 pixels at 1x and
+220 by 96 at 2x.
+.Pp
+Native registration and source
+backing must stay retired at both scales.
+Transparent frames are rejected.
+.Pp
+An unchanged-scale transition may reuse an existing frame.
+.It Cm probe-status-swiftui-repaint
+Requires a new pixel publication after a SwiftUI accessibility action, both
+before and after keyboard navigation.
+The diagnostic currently fails after
+navigation: observed state and accessibility labels change, but pixels stay
+unchanged.
+The diagnostic uses the isolated fixture and changes no displays.
+.El
 .Pp
 \f(CRinputToPopupMs\fR measures event forwarding through the return of popup presentation.
 The measurement excludes completion of the native popup animation.
@@ -185,6 +233,7 @@ Zero means the selected probe and the fixture both passed.
 Nonzero means an assertion, fixture check, load or child process failed.
 .Sh SEE ALSO
 .Xr mak4-status-items 7 ,
+.Xr mak4-display-mode-probe 8 ,
 .Xr mak4-status-lifecycle 9
 .Sh CAVEATS
 The probes cover their own fixtures.
@@ -195,6 +244,12 @@ VoiceOver or prove a complete forwarded accessibility hierarchy.
 .Pp
 The original runtime probe covers moved slots and scale publications.
 The live fullscreen fixture covers creation of a fullscreen Space and its
-desktop return; tiled Spaces and physical display transitions remain unproved.
+desktop return.
+The live display fixture covers a main-display resolution
+round trip.
+The live scale fixture covers a 2x-to-1x round trip.
+Tiled Spaces
+and display connection and disconnection remain unproved.
+.Pp
 The state probe restores native backing before popup checks; popup and input
 probes restore backing before movement checks.
