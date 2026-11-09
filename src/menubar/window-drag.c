@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "code-page.h"
 #include "window-drag.h"
 
 static const uintptr_t address = 0x185dca388;
@@ -54,8 +55,7 @@ jump(uint32_t words[4])
 
 	entry = (uintptr_t)ptrauth_strip((void *)mak4_drag_entry,
 	    ptrauth_key_function_pointer);
-	words[0] = 0x58000050;
-	words[1] = 0xd61f0200;
+	memcpy(words, mak4_code_jump, sizeof(mak4_code_jump));
 	memcpy(words + 2, &entry, sizeof(entry));
 }
 

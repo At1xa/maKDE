@@ -22,10 +22,8 @@
 // +0xd8 -> +8 -> [0] +0x34; passing the current state posts none.
 #include "server-skylight.hpp"
 #include "menu-status.h"
-#include <libkern/OSCacheControl.h>
-#include <mach/mach.h>
+#include "menu-status-code.h"
 #include <simd/simd.h>
-#include <sys/mman.h>
 
 namespace serverMenuStatus {
 using skylight::Routine;
@@ -37,7 +35,6 @@ constexpr Routine assignSpaces{0x185e9ce40,{0xd503237f,0xd10143ff,0xa9034ff4,0xa
 constexpr Routine colorIsDark{0x185c5cbd8,{0xd503237f,0xd10183ff,0x6d012beb,0x6d0223e9}};
 constexpr Routine contextDestructor{0x185cfdd70,{0xd503237f,0xa9be4ff4,0xa9017bfd,0x910043fd}};
 constexpr uint64_t sessionControlRef=0x1e7090338;
-constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
 inline struct mak4_menu_status state{};
 inline auto &appearance=state.appearance;
 inline auto &updates=state.updates;
@@ -45,55 +42,12 @@ inline uint32_t (*frontConnectionCall)(void *,bool);
 inline uint32_t front(void *space){return frontConnectionCall(space,true);}
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
-}
-
-extern "C" __attribute__((used,visibility("hidden"))) void mak4_menu_status_rebuilt(uint8_t *space) noexcept {
- mak4_menu_status_rebuild(&serverMenuStatus::state,space);
-}
-extern "C" uintptr_t mak4_menu_status_resume;
-__attribute__((used,visibility("hidden"))) uintptr_t mak4_menu_status_resume;
-// Calls the original through a private copy of its first four instructions, keeping the
-// Space in x19 (callee-saved); the copy's pacibsp signs this stub's return.
-asm(R"(
- .text
- .p2align 2
- .private_extern _mak4_menu_status_entry
-_mak4_menu_status_entry:
- stp x29,x30,[sp,#-32]!
- mov x29,sp
- str x19,[sp,#16]
- mov x19,x0
- adrp x16,_mak4_menu_status_resume@PAGE
- ldr x16,[x16,_mak4_menu_status_resume@PAGEOFF]
- blr x16
- mov x0,x19
- bl _mak4_menu_status_rebuilt
- ldr x19,[sp,#16]
- ldp x29,x30,[sp],#32
- ret
-)");
-extern "C" void mak4_menu_status_entry();
-
-namespace serverMenuStatus {
-inline bool installed(){return !memcmp(at(rebuild.address),jump,sizeof jump);}
-// The four original instructions, then "ldr x16,#8; br x16; .quad" the fifth; kept for the
-// life of the image, as a rebuild may still be running in it after removal.
-inline void continuation(){
- if(mak4_menu_status_resume)return;
- void *page=mmap(nullptr,vm_page_size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
- if(page==MAP_FAILED)throw std::runtime_error("Cannot allocate a SkyLight continuation");
- auto words=static_cast<uint32_t *>(page);uint64_t next=uint64_t(at(rebuild.address))+16;
- memcpy(words,rebuild.words,16);words[4]=jump[0];words[5]=jump[1];memcpy(words+6,&next,8);
- if(mprotect(page,vm_page_size,PROT_READ|PROT_EXEC)){munmap(page,vm_page_size);throw std::runtime_error("SkyLight continuation cannot be executable");}
- sys_icache_invalidate(page,vm_page_size);
- mak4_menu_status_resume=uintptr_t(page);
-}
+inline bool installed(){return mak4_menu_status_hooked(at(rebuild.address));}
 // background: the panel's sRGB colour.
 inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),const float background[3]){
  auto dark=(bool (*)(simd_float4))skylight::resolve(colorIsDark);
  appearance=dark(simd_make_float4(background[0],background[1],background[2],1))?1:0;
- auto entry=uint64_t(ptrauth_strip((void *)&mak4_menu_status_entry,ptrauth_key_function_pointer));
- if(installed() && !memcmp(at(rebuild.address)+2,&entry,sizeof entry))return;
+ if(mak4_menu_status_hook_owns(at(rebuild.address)))return;
  if(!installed())skylight::resolve(rebuild);
  frontConnectionCall=(uint32_t (*)(void *,bool))skylight::resolve(frontConnection);
  state.front=front;
@@ -102,9 +56,9 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t),const floa
  state.assign=(void (*)(void *))skylight::resolve(assignSpaces);
  state.destroy_context=(void (*)(void *))skylight::resolve(contextDestructor);
  state.session=reinterpret_cast<void **>(sessionControlRef+skylight::slide());
- continuation();updates=0;state.contexts=0;
- uint32_t words[4]={jump[0],jump[1],uint32_t(entry),uint32_t(entry>>32)};
- patch(at(rebuild.address),words,4);
+ updates=0;state.contexts=0;
+ if(const char *error=mak4_menu_status_hook(at(rebuild.address),rebuild.words,&state,patch))
+  throw std::runtime_error(error);
 }
 inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){if(installed())patch(at(rebuild.address),rebuild.words,4);}
 }

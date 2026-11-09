@@ -16,17 +16,15 @@ mak4_owner_record(const char *directory, int pid)
 	char path[PATH_MAX], recorded[128] = {0}, birth[128], end, extra;
 	unsigned long long seconds, micros;
 	FILE *file;
-	int length, result;
+	int length, ok;
 
 	length = snprintf(path, sizeof(path), "%s/%d.loaded", directory, pid);
 	if (length < 0 || (size_t)length >= sizeof(path))
 		return -1;
 	if (!(file = fopen(path, "r")))
 		return errno == ENOENT ? 0 : -1;
-	result = fgets(recorded, sizeof(recorded), file) ? 1 : -1;
-	if (fclose(file) || !strchr(recorded, '\n'))
-		result = -1;
-	if (result < 0)
+	ok = fgets(recorded, sizeof(recorded), file) != NULL;
+	if (fclose(file) || !ok || !strchr(recorded, '\n'))
 		return -1;
 	if (sscanf(recorded, "%llu.%llu%c%c", &seconds, &micros, &end,
 	    &extra) != 3 || end != '\n')

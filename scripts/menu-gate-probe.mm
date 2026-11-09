@@ -27,6 +27,13 @@ int main(){@autoreleasepool{
   if(serverOutputs::gated() || memcmp(original.data(),(void *)page,vm_page_size)){puts("FAIL: restored page differs");return 1;}
   if(!guarded()){puts("FAIL: restored page changed a guarded Space");return 1;}
   puts("PASS: restored page matches the original bytes and executes");
+  struct mak4_menu_status state{};
+  auto entry=static_cast<uint32_t *>(ptrauth_strip((void *)rebuild,ptrauth_key_function_pointer));
+  if(const char *error=mak4_menu_status_hook(entry,rebuildOne.words,&state,serverOutputs::patch))throw std::runtime_error(error);
+  if(!mak4_menu_status_hook_owns(entry) || !guarded()){puts("FAIL: C rebuild hook changed a guarded Space");return 1;}
+  serverOutputs::patch(entry,rebuildOne.words,4);
+  if(memcmp(original.data(),(void *)page,vm_page_size) || !guarded()){puts("FAIL: C rebuild hook did not restore");return 1;}
+  puts("PASS: C hook executes the admitted native rebuild prologue and restores its page");
  }catch(const std::exception &e){printf("FAIL: %s\n",e.what());return 2;}
  return 0;
 }}

@@ -79,9 +79,9 @@ build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/impor
 
 build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/minimize-target.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
 
-build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.hpp src/dock/import-page.hpp src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/frame-piece.o build/import-page.o build/frame-gate.o build/minimize-target.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/frame-piece.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -279,13 +279,24 @@ test-filter-chain: build/filter-chain-test
 	./build/filter-chain-test
 test-suite: test-filter-chain
 
-build/kawase.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
+build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
 	@mkdir -p build
 	clang -arch $(ARCH) -std=c99 -g -O2 -Wall -Wextra -c $< -o $@
 
 build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
 build/companion-code.o: src/menubar/companion-code.c src/menubar/companion-code.h
-SERVER_OBJECTS += build/companion-code.o build/menu-context.o
+SERVER_OBJECTS += build/companion-code.o build/menu-context.o build/menu-status-code.o
+
+build/menu-status-code.o: src/menubar/menu-status-code.c src/menubar/code-page.h src/menubar/menu-status-code.h src/menubar/menu-status.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+build/menubar.dylib: src/menubar/menu-status-code.h
+
+build/menu-status-code-test: tests/menu-status-code.c build/menu-status-code.o build/menu-status.o build/menu-context.o build/code-page.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-status-code.o build/menu-status.o build/menu-context.o build/code-page.o -o $@
+.PHONY: test-menu-status-code
+test-menu-status-code: build/menu-status-code-test
+	./build/menu-status-code-test
+test-suite: test-menu-status-code
 
 build/menubar.dylib: src/menubar/runtime.cpp build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.h src/iconcache.hpp
 	@mkdir -p build
@@ -1132,7 +1143,7 @@ test-suite: test-control-client
 
 build/menubar-bar build/menubar-status build/style-cache-test build/menubar-control-port-test: build/control-client.o build/control-name.o src/menubar/control-client.h
 
-build/menubar-bar build/menubar-status build/style-cache-test: build/owner-record.o build/menu-query.o src/menubar/owner-record.h
+build/menubar-bar build/menubar-status build/style-cache-test: build/owner-record.o build/owner-batch.o build/menu-query.o src/menubar/owner-record.h
 build/owner-record.o: src/menubar/owner-record.c src/menubar/owner-record.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
@@ -1144,9 +1155,21 @@ test-owner-record: build/owner-record-test
 	./build/owner-record-test
 test-suite: test-owner-record
 
+build/owner-batch.o: src/menubar/owner-batch.c src/menubar/owner-batch.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+build/menubar-bar build/menubar-status build/style-cache-test: build/owner-batch.o src/menubar/owner-batch.h
+
+build/owner-batch-test: tests/owner-batch.c build/owner-batch.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/owner-batch.o -o $@
+.PHONY: test-owner-batch
+test-owner-batch: build/owner-batch-test
+	./build/owner-batch-test
+test-suite: test-owner-batch
+
 build/style-cache-test: tests/style-cache.mm src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY tests/style-cache.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/control-name.o build/owner-record.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY tests/style-cache.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/control-name.o build/owner-record.o build/owner-batch.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
@@ -1154,7 +1177,7 @@ test-suite: test-cache-publish
 
 build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/control-name.o build/owner-record.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/control-name.o build/owner-record.o build/owner-batch.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # The status runtime: C only, so its image can unload from the owner. Each
@@ -1187,7 +1210,7 @@ build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS)
 
 build/menubar-status: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/control-name.o build/owner-record.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/control-name.o build/owner-record.o build/owner-batch.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 build/menubar-bar-test: tests/menubar-bar.m
@@ -1219,6 +1242,7 @@ probe-menu-context: build/image-uuid.o build/menu-context.o
 
 MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-code.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
 MENU_PATCH_OBJECTS += build/menu-context.o
+MENU_PATCH_OBJECTS += build/menu-status-code.o
 
 .PHONY: probe-menu-gate
 probe-menu-gate: $(MENU_PATCH_OBJECTS)
@@ -1265,27 +1289,27 @@ test-suite: test-status-transport-app
 build/menubar-status: build/status-offer.o src/menubar/status-offer.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-transport.o src/menubar/status-transport.h
 
-build/status-launch.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/runloop-poll.h
+build/status-launch.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/exit-wait.h
 
-build/status-launch-fixture.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/runloop-poll.h
+build/status-launch-fixture.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/exit-wait.h
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -Dproc_pidpath=fixture_proc_pidpath -c $< -o $@
 
 build/status-launch-child: tests/status-launch-child.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
 
-build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o build/status-record.o build/runloop-poll.o build/status-launch-child
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-launch-fixture.o build/status-record.o build/runloop-poll.o -framework Foundation -o $@
-build/runloop-poll.o: src/panel/runloop-poll.c src/panel/runloop-poll.h
+build/status-launch-test: tests/status-launch.m build/status-launch-fixture.o build/status-record.o build/exit-wait.o build/status-launch-child
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-launch-fixture.o build/status-record.o build/exit-wait.o -framework Foundation -o $@
+build/exit-wait.o: src/panel/exit-wait.c src/panel/exit-wait.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
-PANEL_TRAY += build/runloop-poll.o
-build/runloop-poll-test: tests/runloop-poll.c build/runloop-poll.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/runloop-poll.o -framework CoreFoundation -o $@
+PANEL_TRAY += build/exit-wait.o
+build/exit-wait-test: tests/exit-wait.c build/exit-wait.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/exit-wait.o -o $@
 
 .PHONY: test-status-launch
-test-status-launch: build/status-launch-test build/runloop-poll-test
-	./build/runloop-poll-test
+test-status-launch: build/status-launch-test build/exit-wait-test
+	./build/exit-wait-test
 	luajit tests/time-budget.lua 0.10 test-status-launch -- ./build/status-launch-test
 
 build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-pixels.o src/menubar/status-pixels.h src/panel/remote-view.hpp $(PANEL_TRAY) src/panel/tray-applets.h src/panel/tray-expander.h
@@ -1943,7 +1967,7 @@ build/click: scripts/click.mm
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
 
-build/window-drag.o: src/menubar/window-drag.c src/menubar/window-drag.h
+build/window-drag.o: src/menubar/window-drag.c src/menubar/window-drag.h src/menubar/code-page.h
 
 .PHONY: probe-window-drag
 probe-window-drag: build/window-drag.o
@@ -1988,20 +2012,20 @@ build/minimize-latency-fixture: scripts/minimize-latency.m
 test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement-client
 	luajit scripts/minimize-latency
 
-build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/inject/calls.h
+build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/menubar/code-page.h src/inject/calls.h
 
 build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h
 
-build/minimize-target-test: tests/minimize-target.c build/minimize-target-probe.o build/calls.o
+build/minimize-target-test: tests/minimize-target.c build/minimize-target-probe.o build/code-page.o build/calls.o
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/minimize-target-probe.o build/calls.o -DMAK4_MINIMIZE_PROBE -framework Foundation -framework CoreGraphics -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/minimize-target-probe.o build/code-page.o build/calls.o -DMAK4_MINIMIZE_PROBE -framework Foundation -framework CoreGraphics -o $@
 
 .PHONY: test-minimize-target
 test-minimize-target: build/minimize-target-test
 	./build/minimize-target-test
 test-suite: test-minimize-target
 
-build/minimize-target-probe.o: src/dock/minimize-target.c src/dock/minimize-target.h src/inject/calls.h
+build/minimize-target-probe.o: src/dock/minimize-target.c src/dock/minimize-target.h src/menubar/code-page.h src/inject/calls.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -DMAK4_MINIMIZE_PROBE -c $< -o $@
 
@@ -2443,9 +2467,9 @@ OBJC_FREE := build/image-uuid.o build/menu-output.o build/code-page.o build/comm
     build/status-canvas.o build/status-transport.o build/status-offer.o \
     build/menu-sources.o build/control-client.o build/reveal-state.o \
     build/tray-metrics.o build/tray-grid.o build/popup-place.o \
-    build/menu-status.o build/menu-context.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
+    build/menu-status.o build/menu-status-code.o build/menu-context.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
-    build/server-channel.o build/companion-policy.o build/companion-code.o build/import-page.o build/runloop-poll.o \
+    build/server-channel.o build/companion-policy.o build/companion-code.o build/import-page.o build/exit-wait.o \
     build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \
     build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-test.o
 .PHONY: test-objc-free

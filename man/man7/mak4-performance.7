@@ -99,6 +99,12 @@ joins every job, including final host readiness and the Global Menu watcher,
 before returning success or restoring the panel after a failure.
 .Pp
 Initial status adoption owns owner configuration while the host defers recovery.
+One controller stages the runtime and artwork once for an explicit PID batch.
+The C owner-batch module validates the entire list before starting concurrent
+applications and joins every callback before reporting partial failure.
+The restore record includes every attempted owner, so rollback also reaches
+owners configured before another owner failed.
+.Pp
 A per-process completion notification releases recovery after initial adoption joins
 its controllers.
 Controller exit also releases recovery; a process-lifetime check

@@ -15,6 +15,7 @@
 #include <vector>
 #include "control-port.hpp"
 #include "owner-record.h"
+#include "owner-batch.h"
 #include "../panel/ready.h"
 #ifdef MAK4_STATUS_CAPABILITY
 #include <servers/bootstrap.h>
@@ -245,9 +246,9 @@ static bool apply(pid_t pid, const char *name, const std::string &command, bool 
 int main(int argc,char **argv) { @autoreleasepool {
     if(argc<3) {
 #ifdef MAK4_MENU_SUPPORT_REFRESH
-        fprintf(stderr,"usage: %s ROOT on|off|status|refresh|inspect (--pid PID | APP...)\n",runtimeName);
+        fprintf(stderr,"usage: %s ROOT on|off|status|refresh|inspect (--pid PID | --pids PID... | APP...)\n",runtimeName);
 #else
-        fprintf(stderr,"usage: %s ROOT on|off|status|watch [--pid PID | APP...]\n",runtimeName);
+        fprintf(stderr,"usage: %s ROOT on|off|status|watch [--pid PID | --pids PID... | APP...]\n",runtimeName);
 #endif
         return 2;
     }
@@ -290,10 +291,13 @@ int main(int argc,char **argv) { @autoreleasepool {
             CFRunLoopPerformBlock(CFRunLoopGetCurrent(),kCFRunLoopCommonModes,^{mak4_panel_ready();});
             [NSRunLoop.currentRunLoop run]; return 0;
         }
-        if(argc==5 && !strcmp(argv[3],"--pid")) {
-            char *end=nullptr; long pid=strtol(argv[4],&end,10);
-            if(!*argv[4] || *end || pid<=0 || pid>INT32_MAX) throw std::runtime_error("invalid PID");
-            return apply((pid_t)pid,"App",command)?0:1;
+        if(argc>=4 && (!strcmp(argv[3],"--pids") || !strcmp(argv[3],"--pid"))) {
+            if(!strcmp(argv[3],"--pid") && argc!=5)throw std::runtime_error("one PID is required");
+            int failed=mak4_owner_batch(argc-4,argv+4,^int(int pid){@autoreleasepool{
+                return apply(pid,"App",command)?1:0;
+            }});
+            if(failed<0)throw std::runtime_error("invalid PID list");
+            return failed?1:0;
         }
         // Each app is its own process and channel: apply to all of them at once (the loader's task
         // table is mutex-guarded), so the whole step takes about as long as the slowest app.

@@ -53,3 +53,16 @@ file = assert(io.open(record)); text = file:read('*a'); file:close()
 check(text == '1\n3\n', 'successful owners are recorded')
 os.remove(record); os.remove(log)
 print('PASS: status-owner records, concurrent apply/restore and failures')
+
+check(owners.batch({'/bin/false'}, 'on', {}, record, log),
+	'an empty batch launches nothing')
+check(owners.batch({'/bin/sh', '-c', 'echo "$@"', 'owner'},
+	'on', {1, 2, 3}, record, log), 'one command accepts explicit owners')
+file = assert(io.open(log)); text = file:read('*a'); file:close()
+check(text == 'on --pids 1 2 3\n', 'batch command contains every owner')
+check(not owners.batch({'/bin/false'}, 'on', {4, 5}, record, log),
+	'a failed batch reports failure')
+file = assert(io.open(record)); text = file:read('*a'); file:close()
+check(text == '1\n2\n3\n4\n5\n', 'every attempted owner can be restored')
+os.remove(record); os.remove(log)
+print('PASS: batched adoption, empty lists and partial-failure restoration')

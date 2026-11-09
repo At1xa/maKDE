@@ -7,7 +7,6 @@
 #include <sys/stat.h>
 
 #include "../src/panel/status-launch.h"
-#include "../src/panel/runloop-poll.h"
 
 #define CHECK(x) do { if (!(x)) { \
         fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
@@ -46,7 +45,7 @@ until(int (^ready)(void))
 	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 5;
 
 	while (!ready() && CFAbsoluteTimeGetCurrent() < deadline)
-		mak4_runloop_poll();
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .001, true);
 	CHECK(ready());
 }
 
@@ -60,16 +59,14 @@ clear(NSString *root)
 }
 
 static void
-releaseOnDrain(NSString *root)
+release_gate(NSString *root)
 {
 	NSString *gate = [root stringByAppendingPathComponent:@"gate"];
+	int fd = open(gate.fileSystemRepresentation, O_WRONLY | O_NONBLOCK);
 
-	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
-		int fd = open(gate.fileSystemRepresentation, O_WRONLY | O_NONBLOCK);
-
-		CHECK(fd >= 0 && write(fd, "x", 1) == 1);
-		CHECK(close(fd) == 0);
-	});
+	/* Stopping runs no run loop, so the gate opens before it. */
+	CHECK(fd >= 0 && write(fd, "x", 1) == 1);
+	CHECK(close(fd) == 0);
 }
 
 int
@@ -110,7 +107,7 @@ main(void)
 		    getpid(), finished));
 		CHECK(exists(state, @"status.pids"));
 		until(^int { return exists(root, @"status.started"); });
-		releaseOnDrain(root);
+		release_gate(root);
 		mak4_status_launches_stop(launches);
 		CHECK(!calls && exists(root, @"status.done"));
 		clear(root);
@@ -134,7 +131,7 @@ main(void)
 		CHECK(mkfifo([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, 0600) == 0);
 		CHECK(mak4_status_launch(launches, root, state, getpid(), finished));
 		until(^int { return exists(root, @"icons.started"); });
-		releaseOnDrain(root);
+		release_gate(root);
 		mak4_status_launches_stop(launches);
 		CHECK(calls == 2 && exists(root, @"icons.done"));
 		CHECK(!exists(root, @"status.started"));

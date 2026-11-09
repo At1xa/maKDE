@@ -11,9 +11,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
-#include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -22,9 +20,9 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/mman.h>
 
 #include "../inject/calls.h"
+#include "../menubar/code-page.h"
 #include "minimize-target.h"
 
 #define BOUNDS 0x138
@@ -50,39 +48,6 @@ static CGRect lasticon;
 __attribute__((visibility("hidden"))) uintptr_t mak4_minimize_resume;
 __attribute__((visibility("hidden"))) uintptr_t mak4_minimize_group_resume;
 __attribute__((visibility("hidden"))) uintptr_t mak4_minimize_restore_resume;
-
-static int
-patch(uint32_t *target, const uint32_t *words, size_t count)
-{
-	uintptr_t base = (uintptr_t)target & ~(uintptr_t)(vm_page_size - 1);
-	mach_vm_address_t page = base;
-	vm_prot_t current, maximum;
-	void *copy;
-	kern_return_t result = KERN_PROTECTION_FAILURE;
-
-	if ((uintptr_t)(target + count) > base + vm_page_size)
-		return 0;
-	if (!memcmp(target, words, count * 4))
-		return 1;
-	copy = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
-	            MAP_PRIVATE | MAP_ANON, -1, 0);
-	if (copy == MAP_FAILED)
-		return 0;
-	memcpy(copy, (void *)base, vm_page_size);
-	memcpy((char *)copy + (uintptr_t)target - base, words, count * 4);
-	if (!mprotect(copy, vm_page_size, PROT_READ | PROT_EXEC)) {
-		sys_icache_invalidate(copy, vm_page_size);
-		result =
-		    mach_vm_remap(mach_task_self(), &page, vm_page_size, 0,
-		                  VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
-		                  mach_task_self(), (mach_vm_address_t)copy, 0,
-		                  &current, &maximum, VM_INHERIT_NONE);
-		if (result == KERN_SUCCESS)
-			sys_icache_invalidate((void *)base, vm_page_size);
-	}
-	munmap(copy, vm_page_size);
-	return result == KERN_SUCCESS;
-}
 
 static int
 validrect(CGRect rect)
@@ -246,7 +211,7 @@ int
 mak4_minimize_start(intptr_t slide, const char **error)
 {
 	uint32_t *site = (uint32_t *)(0x100063454ULL + slide);
-	uint32_t jump[4] = {0x58000050, 0xd61f0200, 0, 0};
+	uint32_t jump[4] = {mak4_code_jump[0], mak4_code_jump[1], 0, 0};
 	uint32_t animate = 0x1400001d;
 	uint32_t animate_group = 0x1400005a;
 	static const uint32_t effect[] = {0xd503237f, 0xd10443ff, 0x6d0933ed,
@@ -320,19 +285,23 @@ mak4_minimize_start(intptr_t slide, const char **error)
 	                                 ptrauth_key_function_pointer);
 	memcpy(jump + 2, &entry, sizeof(entry));
 	active = 1;
-	if (!patch(site, jump, 4) ||
-	    !patch((uint32_t *)(0x100063494ULL + slide), &animate, 1))
+	if (mak4_code_page_patch(site, jump, 4, NULL) ||
+	    mak4_code_page_patch((uint32_t *)(0x100063494ULL + slide),
+	    &animate, 1, NULL))
 		goto rollback;
 	entry = (uintptr_t)ptrauth_strip((void *)mak4_minimize_group_entry,
 	                                 ptrauth_key_function_pointer);
 	memcpy(jump + 2, &entry, sizeof(entry));
-	if (!patch((uint32_t *)(0x1000511a4ULL + slide), jump, 4) ||
-	    !patch((uint32_t *)(0x1000511e0ULL + slide), &animate_group, 1))
+	if (mak4_code_page_patch((uint32_t *)(0x1000511a4ULL + slide), jump,
+	    4, NULL) ||
+	    mak4_code_page_patch((uint32_t *)(0x1000511e0ULL + slide),
+	    &animate_group, 1, NULL))
 		goto rollback;
 	entry = (uintptr_t)ptrauth_strip((void *)mak4_minimize_restore_entry,
 	                                 ptrauth_key_function_pointer);
 	memcpy(jump + 2, &entry, sizeof(entry));
-	if (!patch((uint32_t *)(0x100063cbcULL + slide), jump, 4))
+	if (mak4_code_page_patch((uint32_t *)(0x100063cbcULL + slide), jump,
+	    4, NULL))
 		goto rollback;
 	return 0;
 
@@ -356,13 +325,16 @@ mak4_minimize_stop(void)
 
 	if (!active)
 		return 0;
-	if (!patch((uint32_t *)(0x100063454ULL + image_slide), lookup, 4) ||
-	    !patch((uint32_t *)(0x100063494ULL + image_slide), &preference,
-	           1) ||
-	    !patch((uint32_t *)(0x1000511a4ULL + image_slide), grouped, 4) ||
-	    !patch((uint32_t *)(0x1000511e0ULL + image_slide),
-	           &group_preference, 1) ||
-	    !patch((uint32_t *)(0x100063cbcULL + image_slide), restore, 4))
+	if (mak4_code_page_patch((uint32_t *)(0x100063454ULL + image_slide),
+	    lookup, 4, NULL) ||
+	    mak4_code_page_patch((uint32_t *)(0x100063494ULL + image_slide),
+	    &preference, 1, NULL) ||
+	    mak4_code_page_patch((uint32_t *)(0x1000511a4ULL + image_slide),
+	    grouped, 4, NULL) ||
+	    mak4_code_page_patch((uint32_t *)(0x1000511e0ULL + image_slide),
+	    &group_preference, 1, NULL) ||
+	    mak4_code_page_patch((uint32_t *)(0x100063cbcULL + image_slide),
+	    restore, 4, NULL))
 		return -1;
 	CFMessagePortInvalidate(registry);
 	CFRelease(registry);

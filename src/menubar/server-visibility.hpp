@@ -20,6 +20,7 @@
 // at the reply store with w8.
 #include "server-companions.hpp"
 #include "menu-visibility.h"
+#include "code-page.h"
 
 namespace serverVisibility {
 constexpr uint64_t block=0x185fdc7a4,resumeOutput=0x185fdc7b4,reply=0x185fdc824;
@@ -28,13 +29,12 @@ constexpr uint32_t afterWords[]={0xb9487916,0xaa1403e0,0x97f8b026};
 constexpr uint32_t replyWords[]={0x39009268,0xb900227f};
 constexpr uint32_t sessionWords[]={0x903085a9,0xf9419d29,0xf9401129,0xf9407129,0xf9414929,0xfd404280,0xfd407121,0x1e612000,0x1e614c00};
 constexpr uint64_t session=0x185fdc7d0;
-constexpr uint32_t jump[]={0x58000050,0xd61f0200}; // ldr x16,#8; br x16
 inline struct mak4_menu_visibility state{};
 inline auto &answers=state.answers;
 inline auto &visible=state.visible;
 
 inline uint32_t *at(uint64_t address){return reinterpret_cast<uint32_t *>(address+skylight::slide());}
-inline bool installed(){return !memcmp(at(block),jump,sizeof jump);}
+inline bool installed(){return !memcmp(at(block),mak4_code_jump,sizeof mak4_code_jump);}
 inline uint32_t *site(){
  if(!skylight::slide())throw std::runtime_error("SkyLight is not the reverse-engineered build; menu-bar visibility left to WindowServer");
  auto same=[](uint64_t address,const uint32_t *words,size_t size){return !memcmp(at(address),words,size);};
@@ -87,7 +87,7 @@ inline void install(void (*patch)(uint32_t *,const uint32_t *,size_t)){
  mak4_visibility_output=uintptr_t(resumeOutput+skylight::slide());mak4_visibility_reply=uintptr_t(reply+skylight::slide());
  if(!installed())answers=visible=0;
  auto stub=uint64_t(ptrauth_strip((void *)&mak4_visibility_stub,ptrauth_key_function_pointer));
- uint32_t words[4]={jump[0],jump[1],uint32_t(stub),uint32_t(stub>>32)};
+ uint32_t words[4]={mak4_code_jump[0],mak4_code_jump[1],uint32_t(stub),uint32_t(stub>>32)};
  patch(target,words,4);
 }
 inline void remove(void (*patch)(uint32_t *,const uint32_t *,size_t)){if(installed())patch(site(),blockWords,4);}

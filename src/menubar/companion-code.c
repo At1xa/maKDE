@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "code-page.h"
 #include "companion-code.h"
 
 /* SkyLight 995bcbdd56563d16bfa10ab357c2a13e, null-output path of
@@ -10,12 +11,12 @@ static const uintptr_t block = 0x185cf95bc;
 static const uint32_t original[] = {
 	0xb033c2c8, 0xf9453908, 0x6d403908, 0x6d412909, 0x14000151
 };
-static const uint32_t jump[] = {0x58000050, 0xd61f0200};
 
 int
 mak4_companion_installed(intptr_t slide)
 {
-	return !memcmp((void *)(slide + block), jump, sizeof(jump));
+	return !memcmp((void *)(slide + block), mak4_code_jump,
+	    sizeof(mak4_code_jump));
 }
 
 uint32_t *
@@ -59,8 +60,8 @@ mak4_companion_patch(intptr_t slide, uintptr_t target,
 	if (!(site = mak4_companion_site(slide)))
 		return 0;
 	if (target) {
-		words[0] = jump[0];
-		words[1] = jump[1];
+		words[0] = mak4_code_jump[0];
+		words[1] = mak4_code_jump[1];
 		words[2] = target;
 		words[3] = target >> 32;
 		patch(site, words, 4);

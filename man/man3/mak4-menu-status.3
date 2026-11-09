@@ -31,7 +31,11 @@ Space output, busy and appearance fields are at \f(CR0x60\fR, \f(CR0xb3\fR and \
 These contracts belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
 .Pp
 .Pa server-menu-status.hpp
-admits native routines and installs the rebuild stub.
+admits native routines.
+The C \f(CRmenu-status-code\fR module installs the rebuild stub and owns its executable
+continuation.
+The continuation survives hook removal until image unload, so an
+in-flight native rebuild can still return through the original instructions.
 The stub calls the original rebuild before the C module.
 The C module makes no client display requests.
 .Sh VERIFICATION
@@ -41,6 +45,15 @@ update and assignment order, appearance, visibility and missing session links.
 The callbacks in this own-process fixture replace native routines.
 The fixture does not establish live wake or recreation independence for every
 hosted source.
+.Pp
+.Sy make test-menu-status-code AUTO_INSTALL=0
+executes an authenticated
+own-process fixture through the hook, proving that original execution precedes
+status assignment.
+Reinstall and removal preserve execution and original bytes.
+.Sy make probe-menu-gate AUTO_INSTALL=0
+also runs the admitted native rebuild's
+guarded path through the C hook and checks full page restoration.
 .Pp
 Installed off/on and fullscreen reveal checks passed with the C module.
 The installed status report showed zero native menu outputs and five retired

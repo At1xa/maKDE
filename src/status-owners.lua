@@ -78,4 +78,16 @@ function M.append(record, pids)
 	for _, pid in ipairs(pids) do assert(file:write(pid, '\n')) end
 	assert(file:close())
 end
+
+function M.batch(command, verb, pids, record, log)
+	if #pids == 0 then return true end
+	local argv = {}
+	for _, value in ipairs(command) do argv[#argv + 1] = value end
+	argv[#argv + 1] = verb
+	argv[#argv + 1] = '--pids'
+	for _, pid in ipairs(pids) do argv[#argv + 1] = tostring(pid) end
+	-- A failed batch may have configured some owners before returning.
+	M.append(record, pids)
+	return proc.run(argv, {stdout = log, stderr = 'stdout'}) == 0
+end
 return M

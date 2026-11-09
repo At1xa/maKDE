@@ -59,3 +59,31 @@ mak4_code_page_patch(uint32_t *target, const uint32_t *words, size_t count,
 	return memcmp(target, words, size) ?
 	    "SkyLight code page did not change" : NULL;
 }
+
+/*
+ * Four original instructions, then a jump to next, on a fresh executable
+ * page. Returns 0 or a MAK4_CONTINUATION_ error; callers word it.
+ */
+int
+mak4_code_page_continuation(const uint32_t original[4], uintptr_t next,
+    void **page)
+{
+	uint32_t *words;
+	void *copy;
+
+	copy = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
+	    MAP_PRIVATE | MAP_ANON, -1, 0);
+	if (copy == MAP_FAILED)
+		return MAK4_CONTINUATION_ALLOC;
+	words = copy;
+	memcpy(words, original, 4 * sizeof(*words));
+	memcpy(words + 4, mak4_code_jump, sizeof(mak4_code_jump));
+	memcpy(words + 6, &next, sizeof(next));
+	if (mprotect(copy, vm_page_size, PROT_READ | PROT_EXEC)) {
+		munmap(copy, vm_page_size);
+		return MAK4_CONTINUATION_EXEC;
+	}
+	sys_icache_invalidate(copy, vm_page_size);
+	*page = copy;
+	return 0;
+}

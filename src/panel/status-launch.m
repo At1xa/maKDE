@@ -5,7 +5,7 @@
 
 #include "status-launch.h"
 #include "status-record.h"
-#include "runloop-poll.h"
+#include "exit-wait.h"
 
 struct mak4_status_launches {
 	CFMutableSetRef tasks;
@@ -45,8 +45,8 @@ mak4_status_launches_stop(struct mak4_status_launches *launches)
 		return;
 	launches->stopped = 1;
 	for (NSTask *task in [(__bridge NSSet *)launches->tasks allObjects])
-		while (task.running)
-			mak4_runloop_poll();
+		if (task.running)
+			mak4_exit_wait(task.processIdentifier, -1);
 	release(launches);
 }
 

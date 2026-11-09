@@ -72,6 +72,7 @@
 #include <sys/time.h>
 
 #include "../inject/calls.h"
+#include "code-page.h"
 #include "filter-chain.h"
 #include "kawase.h"
 
@@ -193,8 +194,6 @@ static const uint64_t damagereturn = 0x188897680;
 static const uint64_t capturescale = 0x1887b4ed0;
 static const uint32_t capturescaleword = 0xbd403ea0;
 static const uint32_t devicescaleword = 0x1e2e1000;
-static const uint32_t jump[] = {0x58000050,
-                                0xd61f0200}; /* ldr x16,#8; br x16 */
 #define PARAMS_SIZE 0x38
 
 typedef void (*Flush)(void *);
@@ -2130,8 +2129,8 @@ stub(const struct Site *s, uint32_t words[4])
 	uint64_t entry = (uint64_t)ptrauth_strip((void *)s->entry,
 	                                         ptrauth_key_function_pointer);
 
-	words[0] = jump[0];
-	words[1] = jump[1];
+	words[0] = mak4_code_jump[0];
+	words[1] = mak4_code_jump[1];
 	words[2] = (uint32_t)entry;
 	words[3] = (uint32_t)(entry >> 32);
 }
@@ -2153,27 +2152,19 @@ hooked(const struct Site *s)
 static const char *
 continuation(const struct Site *s)
 {
-	uint32_t *words;
-	uint64_t following;
+	uintptr_t following;
 	void *page;
 
 	if (*s->resume)
 		return NULL;
-	page = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
-	            MAP_PRIVATE | MAP_ANON, -1, 0);
-	if (page == MAP_FAILED)
+	following = (uintptr_t)at(s->routine->address) + 16;
+	switch (mak4_code_page_continuation(s->routine->words, following,
+	            &page)) {
+	case MAK4_CONTINUATION_ALLOC:
 		return "Cannot allocate a QuartzCore continuation";
-	words = page;
-	following = (uint64_t)at(s->routine->address) + 16;
-	memcpy(words, s->routine->words, 16);
-	words[4] = jump[0];
-	words[5] = jump[1];
-	memcpy(words + 6, &following, 8);
-	if (mprotect(page, vm_page_size, PROT_READ | PROT_EXEC)) {
-		munmap(page, vm_page_size);
+	case MAK4_CONTINUATION_EXEC:
 		return "QuartzCore continuation cannot be executable";
 	}
-	sys_icache_invalidate(page, vm_page_size);
 	*s->resume = page;
 	return NULL;
 }

@@ -12,12 +12,11 @@ end
 local ok, result = pcall(function()
 	if arg[1] == 'apply' then
 		local tool, record, log = arg[2], arg[3], arg[4]
-		local passed, failed = owners.run(command(5), 'on', owners.list(tool), log)
-		owners.append(record, passed)
-		for _, pid in ipairs(failed) do
-			io.stderr:write('ERROR: status items of pid ', pid, ' could not update (see ', log, ')\n')
+		local ok = owners.batch(command(5), 'on', owners.list(tool), record, log)
+		if not ok then
+			io.stderr:write('ERROR: status owner batch failed (see ', log, ')\n')
 		end
-		return #failed == 0
+		return ok
 	elseif arg[1] == 'restore' then
 		local record, log = arg[2], arg[3]
 		local _, failed = owners.run(command(4), 'off', owners.recorded(record), log)

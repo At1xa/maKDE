@@ -126,9 +126,10 @@ function M.spawn(path, log, argv, timeout, serving)
 			local status, reaped = ffi.new('int[1]')
 			repeat reaped = ffi.C.waitpid(pid[0], status, 1) until reaped >= 0 or ffi.errno() ~= 4
 			if reaped == 0 then
-				-- Let the supervisor reap its child before using a group-wide kill.
+				-- The supervisor stops and reaps its host, then exits; the
+				-- group-wide kill is the last resort.
 				ffi.C.kill(pid[0], 15)
-				local deadline = now() + 0.25
+				local deadline = now() + timeout
 				repeat
 					repeat reaped = ffi.C.waitpid(pid[0], status, 1) until reaped >= 0 or ffi.errno() ~= 4
 					if reaped ~= 0 then break end

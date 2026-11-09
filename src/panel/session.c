@@ -7,7 +7,8 @@
  * started it) has mak4 put the native menu bar and Dock back. A stop
  * (SIGTERM, as panel off and reload send) reaches the host and restores
  * nothing here; panel off does that itself. A host that fails while starting
- * is left to the panel on that started it.
+ * is left to the panel on that started it, which stops this supervisor:
+ * it ends once the host it stopped has been reaped.
  */
 #include <errno.h>
 #include <libgen.h>
@@ -71,6 +72,7 @@ int
 main(int argc, char **argv)
 {
 	struct sigaction action = {0};
+	sigset_t block, old;
 	time_t started;
 	int status;
 	int guard = 0;
@@ -90,6 +92,11 @@ main(int argc, char **argv)
 		fprintf(stderr, "panel session: %s\n", strerror(errno));
 		return 1;
 	}
+	/* A stop before the host exists is held until it can reach it. */
+	sigemptyset(&block);
+	sigaddset(&block, SIGTERM);
+	sigaddset(&block, SIGINT);
+	sigprocmask(SIG_BLOCK, &block, &old);
 	action.sa_handler = stop;
 	sigaction(SIGTERM, &action, NULL);
 	sigaction(SIGINT, &action, NULL);
@@ -101,10 +108,12 @@ main(int argc, char **argv)
 	if (host == 0) {
 		signal(SIGTERM, SIG_DFL);
 		signal(SIGINT, SIG_DFL);
+		sigprocmask(SIG_SETMASK, &old, NULL);
 		execvp(argv[1], argv + 1);
 		fprintf(stderr, "panel session exec: %s\n", strerror(errno));
 		_exit(127);
 	}
+	sigprocmask(SIG_SETMASK, &old, NULL);
 	while (waitpid(host, &status, 0) < 0)
 		if (errno != EINTR)
 			return 1;
