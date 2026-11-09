@@ -246,11 +246,12 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
     static func main() throws {
         let live = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--fullscreen"
         let appearance = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--appearance"
+        let topology = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--topology"
         let repaint = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--repaint"
         let scale = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--scale"
         let display = scale || (CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--display")
-        guard CommandLine.arguments.count == 3 || live || display || repaint || appearance else {
-            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen|--display|--scale|--repaint|--appearance]\n", stderr)
+        guard CommandLine.arguments.count == 3 || live || display || repaint || appearance || topology else {
+            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen|--display|--scale|--repaint|--appearance|--topology]\n", stderr)
             exit(2)
         }
         let app = NSApplication.shared
@@ -424,6 +425,96 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
             modelWindow.appearance = savedAppearance
             pump(0.1)
             check(modelWindow.appearance === savedAppearance, "original window appearance restored")
+        }
+
+        if topology {
+            guard let descCls = NSClassFromString("CGVirtualDisplayDescriptor") as? NSObject.Type,
+                  let dispCls = NSClassFromString("CGVirtualDisplay") as? NSObject.Type,
+                  let modeCls = NSClassFromString("CGVirtualDisplayMode") as? NSObject.Type,
+                  let settCls = NSClassFromString("CGVirtualDisplaySettings") as? NSObject.Type else {
+                check(false, "CGVirtualDisplay classes available")
+                return
+            }
+            let initialScreens = NSScreen.screens.count
+            var screenChanges = 0
+            let token = NotificationCenter.default.addObserver(
+                forName: NSApplication.didChangeScreenParametersNotification,
+                object: nil, queue: .main) { _ in screenChanges += 1 }
+            defer { NotificationCenter.default.removeObserver(token) }
+
+            let desc = descCls.init()
+            desc.setValue("mak4-swiftui-topology", forKey: "name")
+            desc.setValue(1280, forKey: "maxPixelsWide")
+            desc.setValue(720, forKey: "maxPixelsHigh")
+            desc.setValue(NSValue(size: NSSize(width: 300, height: 170)), forKey: "sizeInMillimeters")
+            desc.setValue(0x1234, forKey: "productID")
+            desc.setValue(0x5678, forKey: "vendorID")
+            desc.setValue(1, forKey: "serialNum")
+
+            typealias InitDispFn = @convention(c) (UnsafeMutableRawPointer, Selector, AnyObject) -> Unmanaged<AnyObject>?
+            typealias ApplyFn = @convention(c) (AnyObject, Selector, AnyObject) -> ObjCBool
+            let initSel = NSSelectorFromString("initWithDescriptor:")
+            let applySel = NSSelectorFromString("applySettings:")
+            let allocObj = (dispCls as AnyObject).perform(NSSelectorFromString("alloc"))!
+            let initImp = class_getMethodImplementation(dispCls, initSel)!
+            var virtualDisplay: AnyObject? = unsafeBitCast(initImp, to: InitDispFn.self)(allocObj.toOpaque(), initSel, desc)?.takeRetainedValue()
+            defer { virtualDisplay = nil }
+            check(virtualDisplay != nil, "CGVirtualDisplay created")
+
+            let mode = modeCls.init()
+            mode.setValue(1280, forKey: "width")
+            mode.setValue(720, forKey: "height")
+            mode.setValue(60.0, forKey: "refreshRate")
+            let sett = settCls.init()
+            sett.setValue([mode], forKey: "modes")
+            sett.setValue(0, forKey: "hiDPI")
+            let applyImp = class_getMethodImplementation(dispCls, applySel)!
+            check(unsafeBitCast(applyImp, to: ApplyFn.self)(virtualDisplay!, applySel, sett).boolValue,
+                  "CGVirtualDisplay settings applied")
+
+            let connectDeadline = Date().addingTimeInterval(3)
+            while (NSScreen.screens.count != initialScreens + 1 || screenChanges == 0) && Date() < connectDeadline {
+                pump(0.05)
+            }
+            check(NSScreen.screens.count == initialScreens + 1 && screenChanges >= 1,
+                  "virtual display connected and AppKit notified")
+            check(hosting.window === modelWindow && modelWindow.windowNumber == -1 &&
+                  object_getIvar(item, fWindowIvar) == nil && object_getIvar(item, cgsIvar) == nil,
+                  "display connect creates no native status resources")
+
+            let vScreen = NSScreen.screens.last!
+            let vScale = Int32(vScreen.backingScaleFactor)
+            let vFrame = NSRect(x: vScreen.frame.minX + 200, y: vScreen.frame.maxY - 80, width: 110, height: 48)
+            _ = mak4_status_transition_pixels(receiver, wid, 0)
+            let vLayout = "[{\"window\":\(wid),\"frame\":\"\(NSStringFromRect(vFrame))\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":\(vScale)}]"
+            check(run("remote-layout", vLayout).hasPrefix("PASS:"), "slot layout on connected display")
+            pump(0.1)
+            check(modelWindow.frame == vFrame, "model frame matches connected display slot")
+            check(repaintBeta(), "control action repaints on connected display")
+            print("PASS: retired SwiftUI display connect")
+
+            let changesBeforeDisconnect = screenChanges
+            virtualDisplay = nil
+            let disconnectDeadline = Date().addingTimeInterval(3)
+            while (NSScreen.screens.count != initialScreens || screenChanges == changesBeforeDisconnect) && Date() < disconnectDeadline {
+                pump(0.05)
+            }
+            check(NSScreen.screens.count == initialScreens && screenChanges > changesBeforeDisconnect,
+                  "virtual display disconnected and AppKit notified")
+            check(hosting.window === modelWindow && modelWindow.windowNumber == -1 &&
+                  object_getIvar(item, fWindowIvar) == nil && object_getIvar(item, cgsIvar) == nil,
+                  "display disconnect creates no native status resources")
+
+            let mainScreen = NSScreen.screens.first!
+            let mainScale = Int32(mainScreen.backingScaleFactor)
+            let mainFrame = NSRect(x: mainScreen.frame.minX + 400, y: mainScreen.frame.maxY - 80, width: 110, height: 48)
+            _ = mak4_status_transition_pixels(receiver, wid, 0)
+            let mainLayout = "[{\"window\":\(wid),\"frame\":\"\(NSStringFromRect(mainFrame))\",\"cell\":\"{110, 48}\",\"visible\":true,\"scale\":\(mainScale)}]"
+            check(run("remote-layout", mainLayout).hasPrefix("PASS:"), "slot layout after display disconnect")
+            pump(0.1)
+            check(modelWindow.frame == mainFrame, "model frame matches main display slot after disconnect")
+            check(repaintBeta(), "control action repaints after display disconnect")
+            print("PASS: retired SwiftUI display disconnect")
         }
 
         // 4. Other event types after transition

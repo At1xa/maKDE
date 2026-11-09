@@ -30,6 +30,8 @@
 .Cm make probe-status-swiftui-scale
 .Pp
 .Cm make probe-status-swiftui-repaint
+.Pp
+.Cm make probe-status-swiftui-topology
 .Sh DESCRIPTION
 The original backing probes run
 .Pa scripts/custom-status-probe.swift
@@ -270,8 +272,10 @@ desktop return.
 The live display fixture covers a main-display resolution
 round trip.
 The live scale fixture covers a 2x-to-1x round trip.
-Tiled Spaces
-and display connection and disconnection remain unproved.
+The topology
+fixture covers virtual display connection and disconnection via
+\f(CRCGVirtualDisplay\fR.
+Tiled Spaces remain unproved.
 .Pp
 The state probe restores native backing before popup checks; popup and input
 probes restore backing before movement checks.

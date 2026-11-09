@@ -30,13 +30,17 @@ The host clears its pending launch and allows a failed rebind to retry on
 a later owner notice.
 .Pp
 Stop marks the session stopped, prevents later icon-to-status stages and
-waits for each launched subprocess to exit.
+waits for launched subprocesses to exit while servicing the main run loop.
 The C helper
-.Fn mak4_exit_wait
-waits on a kqueue process-exit event and does not run the main run loop,
-so no queued work runs during teardown.
+.Fn mak4_runloop_poll
+runs pending work with a zero run-loop
+timeout, then pauses for one millisecond.
+A timed enclosing run can lose its
+timeout when a callback drains a longer nested run.
+Polling without that
+timeout keeps shutdown and completion-driven stops able to return.
 .Pp
-The running status transport remains available while stop waits.
+The running status transport remains available during this drain.
 Stopped sessions do not invoke the caller's completion block.
 Stop releases the session, and null is accepted.
 Queued completion blocks retain the session until discarded.
@@ -72,8 +76,8 @@ retains the live child and its ownership record.
 Foundation subprocess handling and launch-session lifetime.
 .It Pa src/panel/status-record.c
 Locked append and removal of restoration PIDs.
-.It Pa src/panel/exit-wait.c
-Wait for a process to exit through kqueue without reaping it.
+.It Pa src/panel/runloop-poll.c
+Run pending main-loop work without a nesting-sensitive timeout.
 .It Pa tests/status-launch.m
 Disposable icon and status subprocess fixtures.
 .El

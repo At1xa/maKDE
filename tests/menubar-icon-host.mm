@@ -6,7 +6,7 @@
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
 int main(void){@autoreleasepool{try{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-    require(!activation.ready(nil),"native action bridge admitted an unrelated process");
+    require(!mak4_status_activation_ready(&activation, nil),"native action bridge admitted an unrelated process");
     makeClasses();assets="assets/tray";clearIcons();
     NSStatusItem *nativeItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSView *original=[[NSView alloc] initWithFrame:NSMakeRect(0,0,22,22)];

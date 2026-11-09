@@ -24,7 +24,7 @@
 #include <atomic>
 #include <dispatch/dispatch.h>
 #include <unordered_set>
-#include "status-activation.hpp"
+#include "status-activation.h"
 #include "icon-owner.h"
 #include "../inject/calls.h"
 #include "module-icons.h"
@@ -52,7 +52,7 @@ struct Item {
 };
 Item items[KindCount];
 std::string assets;
-statusActivation::Bridge activation;
+mak4_status_activation activation = {};
 // For list: Apple renders skipped (SwiftUI layouts, input-source images), icon changes shown.
 struct { unsigned long skipped = 0, shown = 0; } counts;
 bool controlCenter = false, inputAgent = false;
@@ -265,7 +265,7 @@ bool ownTrayView(id,SEL){return true;}
 bool pressItem(id self){
   auto item=itemOf(self);if(!item || item==&items[Clock])return false;
   id nativeItem=mak4_icon_owner_get(unsigned(item-items));
-  return activation.press(nativeItem);
+  return mak4_status_activation_press(&activation, nativeItem);
 }
 void pressMouse(id self,SEL,id){pressItem(self);}
 bool accessibilityPress(id self,SEL){return pressItem(self);}
@@ -727,7 +727,7 @@ bool attach(Kind k) {
   id nativeItem=mak4_icon_owner_find(autosave(k));
   id host=mak4_icon_owner_host(nativeItem);
   if (!host) return false; // not in the menu bar now; attached when it appears
-  if(!nativeItem || (k!=Clock && !activation.ready(nativeItem)))return false;
+  if(!nativeItem || (k!=Clock && !mak4_status_activation_ready(&activation, nativeItem)))return false;
   Method padding=class_getInstanceMethod(object_getClass(nativeItem),sel_registerName("_setInternalItemPadding:"));
   Method paddingGetter=class_getInstanceMethod(object_getClass(nativeItem),sel_registerName("_internalItemPadding"));
   if(!padding || strcmp(method_getTypeEncoding(padding),"v24@0:8d16") || !paddingGetter || strcmp(method_getTypeEncoding(paddingGetter),"d16@0:8"))return false;

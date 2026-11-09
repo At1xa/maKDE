@@ -58,12 +58,15 @@ preparation owns 4,405,632 raster bytes in six entries.
 The nine-pose workload
 with compact masks owns 19,845,504 bytes in 27 entries.
 .Pp
-During transitions intermediate images grow the cache; settling releases the
-intermediate images.
-Unchanged endpoints stay warm, but later transitions render
-intermediate poses again.
-Compact frame artwork and active-transition peak
-storage remain open.
+During a transition each settle evicts the intermediate images that no output
+used in that update: layers hold the poses they show, and a reversed transition
+renders a pose again.
+Settling at the end releases the rest.
+Unchanged endpoints
+stay warm.
+At 2x the 17-pose round trip peaks at 6,620,544 cache bytes rather
+than 19,845,504 at 1440 pt, and 17,679,744 rather than 53,023,104 at 3840 pt,
+in the same time.
 .Pp
 The settle probe prepares both endpoints, runs three 17-pose round trips, touches
 every provider page and reports settled storage and task accounting.
@@ -179,6 +182,16 @@ middle pixels is not an established pixel-equivalent replacement.
 .Pp
 Per-piece composition or a validated tiling or stretch representation remains
 necessary for frame artwork.
+None is pixel-equivalent with the shipped
+assets:
+.Pa scripts/frame-period.c
+finds no exactly periodic centre up to 512
+pixels at 1440 pt and 2x.
+Every column step of the middle half differs, by at
+most two in one channel of one row, which is resampling from the renderer's
+stretch.
+Neither a tile nor a Core Animation stretch reproduces it byte for byte,
+so frame artwork stays full width.
 .Ss Blur masks
 .Pa raster-stretch.c
 compacts only eight-bit masks with exactly repeated middle
@@ -260,9 +273,8 @@ measurement and serialized bridge to the C retention policy.
 .Pa scripts/panel-mask-stretch.m
 - native mask and GPU equivalence fixture.
 .Sh SEE ALSO
-Status items
-.Pq Xr mak4-status-items 7 ,
-architecture
-.Pq Xr mak4-implementation 7 ,
+.Xr mak4-implementation 7 ,
+.Xr mak4-status-items 7
+.Pp
 remaining work
 .Pq Pa ../work/README.md .

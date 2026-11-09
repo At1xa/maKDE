@@ -7,7 +7,7 @@
 #include <string>
 #include <cstring>
 #include <vector>
-#include "../src/menubar/status-activation.hpp"
+#include "../src/menubar/status-activation.h"
 static NSRunningApplication *previousApp;
 static NSDictionary *viewTree(NSView *view){
     NSMutableArray *children=[NSMutableArray new];
@@ -25,7 +25,7 @@ static id statusItem(NSWindow *window){
     return [item isKindOfClass:NSStatusItem.class]?item:nil;
 }
 static NSDictionary *inventory(){
-    static statusActivation::Bridge activation;
+    static struct mak4_status_activation activation = {};
     NSMutableArray *items=[NSMutableArray new],*windows=[NSMutableArray new];
     // AppKit can retain stale/offscreen frames for native status windows. Record
     // WindowServer's actual visibility and bounds alongside those local frames.
@@ -55,7 +55,7 @@ static NSDictionary *inventory(){
                 @"hostID":@(view.window.windowNumber),@"nativeFrame":NSStringFromRect(window.frame),
                 @"sourceFrame":NSStringFromRect([view.window convertRectToScreen:[view convertRect:view.bounds toView:nil]]),
                 @"hostFrame":NSStringFromRect(view.window.frame),@"tree":viewTree(view.window.contentView),
-                @"nativeActionReady":@(activation.ready(item)),@"actionImageAdmitted":@(activation.base!=0)}];
+                @"nativeActionReady":@(mak4_status_activation_ready(&activation, item)),@"actionImageAdmitted":@(activation.base!=0)}];
         }
         if(window.visible)[windows addObject:@{@"id":@(window.windowNumber),@"class":NSStringFromClass(object_getClass(window)),
             @"frame":NSStringFromRect(window.frame),@"level":@(window.level),@"key":@(window.keyWindow),
@@ -76,8 +76,8 @@ extern "C" const char *mak4_controlcenter_probe_call(const char *command,const c
             }
             if(!found){reply="ERROR: selected status module not found.\n";return reply.c_str();}
             if(!strcmp(command,"native-press")){
-                statusActivation::Bridge bridge;
-                if(!bridge.ready(found)){reply="ERROR: native action bridge not admitted.\n";return reply.c_str();}
+                struct mak4_status_activation bridge = {};
+                if(!mak4_status_activation_ready(&bridge, found)){reply="ERROR: native action bridge not admitted.\n";return reply.c_str();}
                 if(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier!=getpid())previousApp=NSWorkspace.sharedWorkspace.frontmostApplication;
                 [NSApp activateIgnoringOtherApps:YES];
                 NSView *source=[found view];
@@ -88,16 +88,16 @@ extern "C" const char *mak4_controlcenter_probe_call(const char *command,const c
                 SEL setter=sel_registerName("_setCurrentEvent:");Method method=class_getInstanceMethod(NSApplication.class,setter);
                 if(!method || strcmp(method_getTypeEncoding(method),"v24@0:8@16")){reply="ERROR: currentEvent setter not admitted.\n";return reply.c_str();}
                 ((void(*)(id,SEL,id))objc_msgSend)(NSApp,setter,press);
-                bridge.admit();
+                mak4_status_activation_admit(&bridge);
                 void *module=nullptr,*coordinator=nullptr;uintptr_t before=0,after=0;
-                memcpy(&module,statusActivation::objectBytes(found)+bridge.module_offset,sizeof module);
+                memcpy(&module,(const char *)(__bridge const void *)found+bridge.module_offset,sizeof module);
                 memcpy(&coordinator,(void *)(bridge.base+0x6dcae8),sizeof coordinator);
                 if(coordinator)memcpy(&before,(char *)coordinator+0x30,sizeof before);
-                bool activated=bridge.press(found);
+                bool activated=mak4_status_activation_press(&bridge, found);
                 NSEvent *release=[NSEvent mouseEventWithType:NSEventTypeLeftMouseUp location:point modifierFlags:0
                     timestamp:press.timestamp+.03 windowNumber:source.window.windowNumber context:nil eventNumber:1 clickCount:1 pressure:0];
                 ((void(*)(id,SEL,id))objc_msgSend)(NSApp,setter,release);
-                activated=bridge.press(found) && activated;
+                activated=mak4_status_activation_press(&bridge, found) && activated;
                 using Refresh=void __attribute__((swiftcall))(void *__attribute__((swift_context)));
                 const uint32_t refreshSignature[]={0xd503237f,0xa9bb67fa,0xa9015ff8,0xa90257f6};
                 if(!memcmp((void *)(bridge.base+0x34f220),refreshSignature,sizeof refreshSignature)){
@@ -106,7 +106,7 @@ extern "C" const char *mak4_controlcenter_probe_call(const char *command,const c
                 }
                 if(coordinator)memcpy(&after,(char *)coordinator+0x30,sizeof after);
                 void *popover=nullptr;Ivar popoverIvar=class_getInstanceVariable(object_getClass(found),"popover");
-                if(popoverIvar)memcpy(&popover,statusActivation::objectBytes(found)+ivar_getOffset(popoverIvar),sizeof popover);
+                if(popoverIvar)memcpy(&popover,(const char *)(__bridge const void *)found+ivar_getOffset(popoverIvar),sizeof popover);
                 ((void(*)(id,SEL,id))objc_msgSend)(NSApp,setter,previous);
                 if(!activated){reply="ERROR: native action bridge not admitted.\n";return reply.c_str();}
                 NSMutableDictionary *result=[inventory() mutableCopy];

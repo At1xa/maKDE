@@ -6,7 +6,7 @@
 #include "task-badge.h"
 #include "badge-text.h"
 #include "presentation-cache.h"
-#include "../menubar/popup-anchor.hpp"
+#include "../menubar/popup-anchor.h"
 #include <memory>
 namespace {
 // Views on different displays reuse decoded pieces and immutable frame images.
@@ -161,7 +161,7 @@ static NSImage *sharedFileIcon(NSString *urlString){
  CGFloat edge=self.popupEdge?self.popupEdge():NAN;
  if(std::isnan(edge) || !self.window){[NSMenu popUpContextMenu:menu withEvent:event forView:self];return;}
  NSRect rect=[self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
- [menu popUpMenuPositioningItem:nil atLocation:popupAnchor::menuLocation(menu,NSMinX(rect),edge,self.topEdge && self.topEdge()) inView:nil];
+ [menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,NSMinX(rect),edge,self.topEdge && self.topEdge()) inView:nil];
 }
 - (BOOL)accessibilityPerformShowMenu {
  NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!self.enabled || !menu)return NO;

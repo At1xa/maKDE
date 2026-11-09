@@ -4,8 +4,7 @@ Use the `suckless` and `antislop` skills.
 
 No GitHub: no Actions workflows, local build and test only, nothing tied to one
 Git host. Agent runners and repository snapshot managers are out of scope.
-Use the existing Git identity for commits. Do not ask for confirmation or repeat
-the identity unless it is missing or the user requests a change.
+Use the existing Git identity for commits.
 
 Research is outside the checkout, in `$MAK4_RESEARCH` or `../mak4-research`:
 `work/` holds remaining work, one list per area, and `man/` the manuals' sources,
@@ -16,11 +15,10 @@ The priority is native menu-bar retirement: replace native production and
 lifecycle. Transparency, hidden views, placeholders and covering the native bar
 are not retirement. Keep general WindowServer and system services running.
 
-Native code is C, with Objective-C only where Cocoa requires it; C++ needs a
-stated, concrete advantage. The codebase is migrating off C++ and
+Native code is C, with Objective-C only where Cocoa requires it. The codebase is migrating off C++ and
 Objective-C++: write new code as C modules with plain headers, and when you
 change C++ move that logic into such a module, leaving thin glue. Runtime
-scripting is LuaJIT; Bash is for build, install and test glue only.
+scripting is LuaJIT; the codebase is migrating off bash.
 
 Validate private contracts with exact-build REA and the smallest own-process or
 live probe before implementing. Never call CG/SLS client display APIs from

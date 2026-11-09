@@ -52,7 +52,7 @@ build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar.dylib build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-bar build/menubar-status: src/menubar/control-port.hpp
 build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.hpp src/panel/applet-hover.h src/panel/icon-highlight.h
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/menubar/status-activation.hpp src/menubar/status-activation.h build/status-activation.o
+build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/menubar/status-activation.h build/status-activation.o
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-metrics.o
 build/panel-row-test: src/panel/tray-grid.h build/tray-metrics.o
 build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.hpp src/panel/applet-hover.h src/panel/icon-highlight.h
@@ -159,21 +159,21 @@ build/dock-label-redirect.dylib: scripts/dock-label-redirect.cpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< -o $@
 
-build/dock-label-contract: tests/dock-label-contract.mm src/dock/label-protocol.hpp
+build/dock-label-contract: tests/dock-label-contract.mm src/dock/label-protocol.hpp src/dock/label-protocol.h build/label-protocol.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework Foundation -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/label-protocol.o -framework Foundation -lbsm -o $@
 
 build/mak4-wallpaper: src/panel/wallpaper.m
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< -framework AppKit -framework QuartzCore -framework ImageIO -o $@
 
-build/mak4-dockd: src/dock/compat-daemon.mm src/dock/label-protocol.hpp src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h
+build/mak4-dockd: src/dock/compat-daemon.mm src/dock/label-protocol.hpp src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework Security -framework ApplicationServices -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework Security -framework ApplicationServices -lbsm -o $@
 
-build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h
+build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework ApplicationServices -o $@
 
 .PHONY: test-dock-daemon
 test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
@@ -735,7 +735,7 @@ build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock
 test-suite: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
 
 .PHONY: test-status-tracking
-build/popup-anchor-test: tests/popup-anchor.mm src/menubar/popup-anchor.hpp src/menubar/popup-anchor.h src/menubar/popup-place.h build/popup-anchor.o
+build/popup-anchor-test: tests/popup-anchor.mm src/menubar/popup-anchor.h src/menubar/popup-place.h build/popup-anchor.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/popup-anchor.o -framework AppKit -o $@
 .PHONY: test-popup-anchor
@@ -1154,7 +1154,7 @@ build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overvi
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
 
-MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.hpp src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
+MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote-surface.hpp src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/native-presentation.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
 build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar/remote.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
@@ -1528,6 +1528,10 @@ test-status-extended-input: build/status-extended-input-test build/menubar-statu
 	MAK4_PANEL_CHANNEL=extended-input ./build/status-extended-input-test "$(CURDIR)/build/menubar-status-test.dylib"
 test-suite: test-status-extended-input
 
+build/voiceover-ax-probe: scripts/voiceover-ax-probe.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework ApplicationServices -framework CoreFoundation -o $@
+
 .PHONY: probe-status-swiftui-extended
 build/status-ax-request: scripts/status-ax-request.c
 	@mkdir -p build
@@ -1560,6 +1564,10 @@ probe-status-swiftui-scale: probe-status-swiftui-extended build/display-mode-pro
 .PHONY: probe-status-swiftui-repaint
 probe-status-swiftui-repaint: probe-status-swiftui-extended
 	MAK4_PANEL_CHANNEL=swiftui-repaint ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request" --repaint
+
+.PHONY: probe-status-swiftui-topology
+probe-status-swiftui-topology: probe-status-swiftui-extended
+	MAK4_PANEL_CHANNEL=swiftui-topology ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request" --topology
 
 build/popup-content-test: tests/popup-content.m build/popup-content.o build/popup-place.o
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/popup-content.o build/popup-place.o -framework AppKit -o $@
@@ -1621,7 +1629,7 @@ probe-status-window:
 
 # Explicit-PID geometry/click probe in Control Center (scripts/controlcenter-probe).
 CC_PROBE := build/probe/controlcenter-probe
-$(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.hpp src/menubar/status-activation.h build/status-activation.o build/menu-control.o build/control-name.o src/menubar/menu-control.h
+$(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.h build/status-activation.o build/menu-control.o build/control-name.o src/menubar/menu-control.h
 	@mkdir -p $(@D)
 	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< build/status-activation.o build/menu-control.o build/control-name.o -framework AppKit -framework QuartzCore -o $@
 	codesign --force --sign - $@
@@ -1751,7 +1759,7 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
 TASK_APPLET_OBJECTS := build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o
-TASK_APPLET_DEPS := src/menubar/popup-anchor.hpp src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
+TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.hpp src/panel/dock-options.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.hpp src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
 
 build/dock-options.o: src/panel/dock-options.m src/panel/dock-options.h
 	@mkdir -p build
@@ -1763,7 +1771,7 @@ build/dock-items.o: src/panel/dock-items.mm src/panel/dock-items.hpp src/panel/t
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
-build/task-applet.o: src/panel/task-applet.mm src/dock/frame-piece.h src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/task-image.hpp src/dock/frame.hpp src/iconcache.hpp src/panel/icon-highlight.h src/panel/task-theme.h src/panel/task-geometry.h src/panel/task-badge.h src/panel/badge-text.h src/panel/presentation-cache.h src/menubar/popup-anchor.hpp src/menubar/popup-anchor.h src/menubar/popup-place.h
+build/task-applet.o: src/panel/task-applet.mm src/dock/frame-piece.h src/panel/task-applet.hpp src/panel/dock-items.hpp src/panel/task-model.h src/panel/task-image.hpp src/dock/frame.hpp src/iconcache.hpp src/panel/icon-highlight.h src/panel/task-theme.h src/panel/task-geometry.h src/panel/task-badge.h src/panel/badge-text.h src/panel/presentation-cache.h src/menubar/popup-anchor.h src/menubar/popup-place.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
@@ -2685,3 +2693,13 @@ build/native-dock-spaces.o: src/dock/native-spaces.c src/dock/native-spaces.h sr
 
 build/spring-preferences.o: src/dock/spring-preferences.c src/dock/spring-preferences.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/label-protocol.o: src/dock/label-protocol.c src/dock/label-protocol.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/label-protocol-test: tests/label-protocol.c build/label-protocol.o src/dock/label-protocol.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/label-protocol.o -framework CoreFoundation -o $@
+.PHONY: test-label-protocol
+test-label-protocol: build/label-protocol-test
+	./build/label-protocol-test
+test-suite: test-label-protocol
