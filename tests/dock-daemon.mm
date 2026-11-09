@@ -11,7 +11,8 @@
 #include <initializer_list>
 #include "../src/dock/preference-protocol.hpp"
 #include "../src/dock/registration-protocol.hpp"
-#include "../src/dock/native-spaces.hpp"
+#include <dlfcn.h>
+#include "../src/dock/native-spaces.h"
 #include "../src/dock/spring-preferences.hpp"
 static void need(bool ok,const char *message){if(!ok)throw std::runtime_error(message);}
 static void springSnapshots(){
@@ -39,7 +40,7 @@ static void springSnapshots(){
 }
 static void workspaceSnapshots(){
  int32_t count=-1;
- auto parse=[&](NSArray *displays){return dockCompatibility::workspaceCount((__bridge CFArrayRef)displays,count);};
+ auto parse=[&](NSArray *displays){return mak4_dock_workspace_count((__bridge CFArrayRef)displays,&count)!=0;};
  NSArray *mixed=@[@{@"Spaces":@[@{@"type":@0,@"id64":@1},@{@"type":@4,@"id64":@2,@"WallSpace":@{@"type":@6,@"id64":@3}}]},@{@"Spaces":@[@{@"type":@0,@"id64":@4},@{@"type":@0,@"id64":@5}]}];
  need(parse(mixed) && count==3,"workspace count spans displays and excludes fullscreen/wall spaces");
  need(parse(@[@{@"Spaces":@[@{@"type":@0,@"id64":@6}]}]) && count==1,"fresh snapshot removes departed workspaces without a stale cache");

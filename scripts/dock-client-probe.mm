@@ -5,7 +5,7 @@
 #include <dlfcn.h>
 #include <initializer_list>
 #include "../src/dock/registration-protocol.hpp"
-#include "../src/dock/native-geometry.hpp"
+#include "../src/dock/native-geometry.h"
 int main(int argc,char **argv){@autoreleasepool{
  if(argc==4 && !strcmp(argv[1],"--spring-compat")){
   if(!getenv("MAK4_DOCK_TEST_SERVICE"))return 2;
@@ -45,7 +45,12 @@ int main(int argc,char **argv){@autoreleasepool{
  if(argc==2 && !strcmp(argv[1],"--get-compat-orientation")){
   auto get=(int32_t(*)(int32_t *,int32_t *))dlsym(RTLD_DEFAULT,"CoreDockGetOrientationAndPinning");
   dockCompatibility::ClientGeometry geometry{};
-  if(!get || !dockCompatibility::readDockGeometry(geometry))return 2;
+  mak4_dock_geometry nativeGeom;
+  if(!get || !mak4_dock_geometry_read(&nativeGeom))return 2;
+  geometry={};geometry.ndr=NDR_record;
+  geometry.x=nativeGeom.frame.origin.x;geometry.y=nativeGeom.frame.origin.y;
+  geometry.width=nativeGeom.frame.size.width;geometry.height=nativeGeom.frame.size.height;
+  geometry.reason=nativeGeom.reason;geometry.orientation=nativeGeom.orientation;
   int32_t orientation=-1,pinning=-1;
   if(get(&orientation,&pinning) || orientation!=geometry.orientation || pinning!=2)return 1;
   puts("PASS: real HIServices client reads the published orientation and native center pinning.");return 0;

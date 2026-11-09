@@ -143,7 +143,7 @@ build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/inject/un
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o src/dock/native-geometry.hpp src/dock/native-spaces.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
+build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/registration-protocol.o build/native-dock-spaces.o build/native-dock-geometry.o -framework AppKit -o $@
 
@@ -159,7 +159,7 @@ build/dock-label-redirect.dylib: scripts/dock-label-redirect.cpp
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< -o $@
 
-build/dock-label-contract: tests/dock-label-contract.mm src/dock/label-protocol.hpp src/dock/label-protocol.h build/label-protocol.o
+build/dock-label-contract: tests/dock-label-contract.mm src/dock/label-protocol.h build/label-protocol.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/label-protocol.o -framework Foundation -lbsm -o $@
 
@@ -167,11 +167,11 @@ build/mak4-wallpaper: src/panel/wallpaper.m
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< -framework AppKit -framework QuartzCore -framework ImageIO -o $@
 
-build/mak4-dockd: src/dock/compat-daemon.mm src/dock/label-protocol.hpp src/dock/preference-protocol.hpp src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
+build/mak4-dockd: src/dock/compat-daemon.mm src/dock/preference-protocol.hpp src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/registration-protocol.o build/preference-protocol.o build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework Security -framework ApplicationServices -lbsm -o $@
 
-build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
+build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o src/dock/spring-preferences.hpp build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/registration-protocol.o build/preference-protocol.o build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework ApplicationServices -o $@
 
@@ -197,18 +197,18 @@ test-dock-label-contract: build/dock-client-probe build/dock-label-redirect.dyli
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" ""
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" "7 • Küçük 🐧"
 
-build/finder-preview.dylib: src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+build/finder-preview.dylib: src/finder/preview.cpp src/finder/watch.hpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+	$(CXX) $(DYLIB) $< build/folder-watch.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
-build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< -framework CoreServices -o $@
+build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch.hpp src/finder/watch.h build/folder-watch.o
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/folder-watch.o -framework CoreServices -o $@
 .PHONY: test-folder-watch
 test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
 
-build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.hpp src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
+build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.hpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-watch.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
 	./build/folder-workers-test
@@ -2721,6 +2721,9 @@ build/app-menu.o: src/dock/app-menu.c src/dock/app-menu.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/menubar-fade.o: src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/import-page.h src/inject/calls.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/folder-watch.o: src/finder/watch.c src/finder/watch.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/registration-protocol-test: tests/registration-protocol.c build/registration-protocol.o src/dock/registration-protocol.h

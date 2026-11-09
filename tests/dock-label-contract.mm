@@ -6,8 +6,8 @@
 #include <bsm/libbsm.h>
 #include <cstdio>
 #include <stdexcept>
-#include "../src/dock/label-protocol.hpp"
-using dockCompatibility::LabelRequest;
+#include "../src/dock/label-protocol.h"
+using LabelRequest = mak4_label_request;
 static void need(bool ok,const char *message){if(!ok)throw std::runtime_error(message);}
 int main(int argc,char **argv){@autoreleasepool{try{
  if(argc!=3 && argc!=4){fputs("usage: dock-label-contract PROBE REDIRECT_DYLIB [LABEL]\n",stderr);return 2;}
@@ -34,8 +34,8 @@ int main(int argc,char **argv){@autoreleasepool{try{
     need(header->msgh_size==sizeof(LabelRequest),"label message size");
     auto trailer=(mach_msg_audit_trailer_t *)(bytes+round_msg(header->msgh_size));
     need(trailer->msgh_trailer_size>=sizeof(*trailer) && audit_token_to_pid(trailer->msgh_audit)==client.processIdentifier,"kernel audit sender is our probe");
-    CFStringRef decoded=nullptr;std::string error;
-    bool valid=dockCompatibility::decodeLabel(*request,decoded,error);need(valid,error.c_str());
+    CFStringRef decoded=nullptr;
+    const char *failure=mak4_dock_label_decode(request,&decoded);need(!failure,failure?failure:"");
     NSString *label=CFBridgingRelease(decoded);
     if(received==0){
      need([label isEqual:expected],"native label text decoded exactly");setSeen=YES;
@@ -45,12 +45,12 @@ int main(int argc,char **argv){@autoreleasepool{try{
     if(received==0){
      auto invalid=*request;invalid.length=UINT32_MAX;
      CFStringRef ignored=nullptr;
-     need(!dockCompatibility::decodeLabel(invalid,ignored,error),"oversized native payload is rejected before dereference");
+     need(mak4_dock_label_decode(&invalid,&ignored)!=nullptr,"oversized native payload is rejected before dereference");
      invalid=*request;invalid.flags=999;
-     need(!dockCompatibility::decodeLabel(invalid,ignored,error),"unsupported badge slots are rejected");
+     need(mak4_dock_label_decode(&invalid,&ignored)!=nullptr,"unsupported badge slots are rejected");
      unsigned char truncated[16]={0x61,0x6c,0x65,0x61};uint64_t length=UINT64_MAX;memcpy(truncated+8,&length,8);
      invalid=*request;invalid.data.address=truncated;invalid.length=invalid.data.size=sizeof truncated;
-     need(!dockCompatibility::decodeLabel(invalid,ignored,error),"overflowing character count is rejected");
+     need(mak4_dock_label_decode(&invalid,&ignored)!=nullptr,"overflowing character count is rejected");
     }
     ++received;
    }@finally{mach_msg_destroy(header);}

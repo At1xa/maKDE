@@ -18,12 +18,23 @@
 #include <map>
 #include <string>
 #include <utility>
-#include "label-protocol.hpp"
+#include "label-protocol.h"
 #include "preference-protocol.hpp"
-#include "native-geometry.hpp"
-#include "native-spaces.hpp"
+#include "registration-protocol.hpp"
+#include "native-geometry.h"
+
+static bool readDockGeometry(dockCompatibility::ClientGeometry &out) {
+ mak4_dock_geometry geometry;
+ if(!mak4_dock_geometry_read(&geometry))return false;
+ out={};out.ndr=NDR_record;
+ out.x=geometry.frame.origin.x;out.y=geometry.frame.origin.y;
+ out.width=geometry.frame.size.width;out.height=geometry.frame.size.height;
+ out.reason=geometry.reason;out.orientation=geometry.orientation;
+ return true;
+}
+#include "native-spaces.h"
 #include "spring-preferences.hpp"
-using dockCompatibility::LabelRequest;
+using LabelRequest = mak4_label_request;
 // bootstrap_register is deprecated but is the unprivileged way to publish our own name.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -203,7 +214,7 @@ void handle(mach_msg_header_t *header,size_t capacity){
   using namespace dockCompatibility;
   if(header->msgh_size!=sizeof(mach_msg_header_t) || (header->msgh_bits&MACH_MSGH_BITS_COMPLEX)){fail(header,MIG_BAD_ARGUMENTS);return;}
   WorkspaceCountReply reply{};reply.ndr=NDR_record;
-  if(!readWorkspaceCount(reply.count)){fail(header,KERN_NOT_SUPPORTED);return;}
+  if(!mak4_dock_workspace_read(&reply.count)){fail(header,KERN_NOT_SUPPORTED);return;}
   reply.enabled=1;
   sendReply(header,&reply.header,sizeof reply);return;
  }
@@ -265,7 +276,7 @@ void handle(mach_msg_header_t *header,size_t capacity){
   }else if(!booleanPreference(request->key,reply.value,reply.status)){fail(header,KERN_NOT_SUPPORTED);return;}
   sendReply(header,&reply.header,sizeof reply);return;
  }
- if(header->msgh_id!=dockCompatibility::processLabelMessage){
+ if(header->msgh_id!=MAK4_PROCESS_LABEL_MESSAGE){
   fprintf(stderr,"mak4-dockd: unimplemented message 0x%x from pid %d\n",header->msgh_id,owner.first);
   fail(header,MIG_BAD_ID);return;
  }
@@ -276,7 +287,8 @@ void handle(mach_msg_header_t *header,size_t capacity){
  }
  // The request's process serial is client supplied; ownership is the audited sender.
  CFStringRef text=nullptr;std::string error;
- if(!dockCompatibility::decodeLabel(*(const LabelRequest *)header,text,error)){
+ if(const char *failure=mak4_dock_label_decode((const LabelRequest *)header,&text)){
+  error=failure;
   fprintf(stderr,"mak4-dockd: label from pid %d rejected: %s\n",owner.first,error.c_str());return;
  }
  store(owner,text,trailer->msgh_audit);

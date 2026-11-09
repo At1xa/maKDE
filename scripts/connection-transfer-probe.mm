@@ -2,7 +2,9 @@
 // issue GetDockRectWithReason (read-only). Never sends SetUniversalOwner,
 // releases a native process connection, injects an app, or changes reservations.
 #import <Foundation/Foundation.h>
-#include "../src/dock/native-geometry.hpp"
+#include <dlfcn.h>
+#include <mach-o/loader.h>
+#include "../src/menubar/skylight-build.h"
 #include <servers/bootstrap.h>
 #include <bsm/libbsm.h>
 #include <cstdio>
@@ -69,7 +71,7 @@ static int child(const char *name){
 }
 static mach_port_t connectionPort(uint32_t &cid){
  auto main=(uint32_t(*)())dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
- need(dockCompatibility::geometryImage((void *)main),"admit inspected SkyLight image");
+ need(mak4_skylight_build((void *)main),"admit inspected SkyLight image");
  (void)CGMainDisplayID();cid=main();need(cid!=0,"own main connection");
  Dl_info info{};need(dladdr((void *)main,&info),"locate SkyLight");
  uint32_t requestFields[2];memcpy(requestFields,(char *)info.dli_fbase+(0x186000970ull-0x185c01000ull),sizeof requestFields);
