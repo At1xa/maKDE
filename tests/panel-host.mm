@@ -93,8 +93,8 @@ static int ownerWatch(NSString *root){
   NSTask *transient=[NSTask launchedTaskWithLaunchPath:@"/bin/sleep" arguments:@[@"0.2"]];
   pid_t gone=transient.processIdentifier;
   host.coordinatesStatus=YES;
-  [host remoteChanged:remoteSurface::encode(@{@"pid":@(gone),@"surfaces":@[@{@"window":@125,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48}]}) kind:@"tray"];
-  [host remoteChanged:remoteSurface::encode(@{@"pid":@(gone),@"end":@100,@"surfaces":@[]}) kind:@"menu"];
+  [host remoteChanged:mak4_remote_encode(@{@"pid":@(gone),@"surfaces":@[@{@"window":@125,@"context":@0,@"x":@-32,@"y":@0,@"width":@32,@"height":@48}]}) kind:@"tray"];
+  [host remoteChanged:mak4_remote_encode(@{@"pid":@(gone),@"end":@100,@"surfaces":@[]}) kind:@"menu"];
   NSDictionary *tray=[host valueForKey:@"traySurfaces"],*menus=[host valueForKey:@"menuSurfaces"],*watches=[host valueForKey:@"ownerExits"];
   check::that(tray[@(gone)] && menus[@(gone)] && watches[@(gone)],"A publishing owner's tray and menu content is held and watched");
   [transient waitUntilExit];

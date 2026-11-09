@@ -101,7 +101,7 @@ int main(){@autoreleasepool{
     MAK4PanelHost *host=[[MAK4PanelHost alloc] initWithRoot:NSFileManager.defaultManager.currentDirectoryPath configuration:@{}];
     NSNumber *pid=@(getpid());
     [host statusChanged:[NSString stringWithFormat:@"%@ 30",pid]];
-    NSString *metadata=remoteSurface::encode(@{@"pid":pid,@"surfaces":@[@{@"window":@4321,@"raster":@YES} ]});
+    NSString *metadata=mak4_remote_encode(@{@"pid":pid,@"surfaces":@[@{@"window":@4321,@"raster":@YES} ]});
     [host remoteChanged:metadata kind:@"tray"];
     mach_port_t port=MACH_PORT_NULL;
     check::that(mach_port_allocate(mach_task_self(),MACH_PORT_RIGHT_RECEIVE,&port)==KERN_SUCCESS &&
@@ -117,7 +117,7 @@ int main(){@autoreleasepool{
     slot.pixels=pixels;
     slot.pixelsScale=2;slot.pixels=pixels;
     check::that(slot.window==nil && slot.layer.contents==pixels && slot.layer.contentsScale==2,"Panel slot uses IOSurface layer contents without a source window");
-    [host remoteChanged:remoteSurface::encode(@{@"pid":pid,@"surfaces":@[]}) kind:@"tray"];
+    [host remoteChanged:mak4_remote_encode(@{@"pid":pid,@"surfaces":@[]}) kind:@"tray"];
     check::that([cache[pid] count]==0,"Retiring item metadata releases its cached surface");
     check::that(mak4_status_send_pixels(port,4321,surface,MACH_PORT_NULL)==KERN_SUCCESS,"Late frame queued for retired item");
     [host readTrayPixels];

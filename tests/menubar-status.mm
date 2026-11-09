@@ -10,7 +10,7 @@
 #include <string>
 #include "../src/objc.h"
 #include "../src/objc.h"
-#include "../src/menubar/remote-surface.hpp"
+#include "../src/menubar/remote.h"
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-canvas.h"
 #include "../src/menubar/status-view.h"
@@ -113,7 +113,7 @@ int main(int argc,char **argv){@autoreleasepool{
     if(!strcmp(argv[2],"--hidden-item-only")){
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         mach_port_t receiver=MACH_PORT_NULL;
-        require(mak4_status_pixels_listen(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
+        require(mak4_status_pixels_listen([mak4_remote_channel("org.mak4.panel.status-pixels") UTF8String],&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
         void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
         Call call=invoke;
         auto state=itemState;
@@ -154,7 +154,7 @@ int main(int argc,char **argv){@autoreleasepool{
     if(argc==3 && !strcmp(argv[2],"--windowless-tray-only")){
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
         mach_port_t receiver=MACH_PORT_NULL;
-        require(mak4_status_pixels_listen(remoteSurface::channel(@"org.mak4.panel.status-pixels").UTF8String,&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
+        require(mak4_status_pixels_listen([mak4_remote_channel("org.mak4.panel.status-pixels") UTF8String],&receiver)==KERN_SUCCESS,"fixture receiver registration failed");
         void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
         Call call=invoke;
         NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
@@ -180,7 +180,7 @@ int main(int argc,char **argv){@autoreleasepool{
             NSString *layout=[NSString stringWithFormat:@"%d 1000 800 48 1",getpid()];
             call("remote-status-layout",layout.UTF8String);
             // A hidden panel acknowledges the item without a slot; it must still publish.
-            NSString *hidden=remoteSurface::encode(@[@{@"window":@(ownedIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(native.backingScaleFactor)}]);
+            NSString *hidden=mak4_remote_encode(@[@{@"window":@(ownedIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(native.backingScaleFactor)}]);
             call("remote-layout",hidden.UTF8String);
             __block IOSurfaceRef surface=nullptr;__block pid_t owner=0;__block uint64_t identity=0;
             try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
@@ -199,7 +199,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(NSWidth(view.frame)==30 && NSHeight(view.frame)==48,"windowless KDE cell geometry differs");
             require(IOSurfaceGetWidth(surface)==(size_t)ceil(30*native.backingScaleFactor),"surface scale differs from owner");
             CFRelease(surface);surface=nullptr;
-            NSString *slot=remoteSurface::encode(@[@{@"window":@(ownedIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
+            NSString *slot=mak4_remote_encode(@[@{@"window":@(ownedIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             call("remote-layout",slot.UTF8String);
             [view setNeedsDisplay:YES];settle();
             require(mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==MACH_RCV_TIMED_OUT,"unchanged pixels were republished");
@@ -239,7 +239,7 @@ int main(int argc,char **argv){@autoreleasepool{
             call("restore","");
             require(view.window==native && native.windowNumber>0 && fixed.active && NSEqualRects(view.frame,saved),"windowless owner restoration differs");
             native=view.window;parent=view.superview;
-            slot=remoteSurface::encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
+            slot=mak4_remote_encode(@[@{@"window":@(native.windowNumber),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             require(registered(),"restored item is not registered with WindowServer again");
             // A third-party custom view, declaring nothing, converts with customViews.
             view.ownedTray=NO;view.windowlessTray=NO;view.alternate=NO;view.layer.backgroundColor=nil;
@@ -247,7 +247,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(strncmp(call("set",directory.UTF8String),"ERROR",5),"custom status set failed");
             uint64_t customIdentity=[ownState(item)[@"identity"] unsignedLongLongValue];
             require(customIdentity>UINT32_MAX,"custom identity depends on a native model window");
-            slot=remoteSurface::encode(@[@{@"window":@(customIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
+            slot=mak4_remote_encode(@[@{@"window":@(customIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,30,48)),@"visible":@YES,@"scale":@(native.backingScaleFactor)}]);
             call("remote-status-layout",layout.UTF8String);
             call("remote-layout",slot.UTF8String);
             try{pumpUntil(^{return surface || mak4_status_receive_pixels(receiver,0,&owner,&identity,&surface,nullptr)==KERN_SUCCESS;});}
@@ -279,7 +279,7 @@ int main(int argc,char **argv){@autoreleasepool{
             auto cellSlot=^NSString *(id cell){
                 NSMutableDictionary *placement=[@{@"window":@(customIdentity),@"frame":NSStringFromRect(NSMakeRect(970,800,customCell,48)),@"visible":@YES,@"scale":@(customScale)} mutableCopy];
                 if(cell)placement[@"cell"]=cell;
-                return remoteSurface::encode(@[placement]);
+                return mak4_remote_encode(@[placement]);
             };
             call("remote-layout",cellSlot(NSStringFromSize(NSMakeSize(customCell,48))).UTF8String);
             try{pumpUntil(^{
@@ -342,7 +342,7 @@ int main(int argc,char **argv){@autoreleasepool{
             __block CGFloat expectedPlainWidth=plainWidth;
             auto plainSlot=^NSString *(CGFloat width){
                 expectedPlainWidth=width;
-                return remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,width,48)),@"cell":NSStringFromSize(NSMakeSize(width,48)),@"visible":@YES,@"scale":@(scale)}]);
+                return mak4_remote_encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,width,48)),@"cell":NSStringFromSize(NSMakeSize(width,48)),@"visible":@YES,@"scale":@(scale)}]);
             };
             call("remote-layout",plainSlot(plainWidth).UTF8String);
             // Frames of this item only, newest last.
@@ -400,13 +400,13 @@ int main(int argc,char **argv){@autoreleasepool{
                 !strncmp(call("remote-input",up.UTF8String),"ERROR:",6),"hidden item accepted queued pointer input");
             require(actions==acted,"hidden pointer input activated an item");
             plain.visible=YES;settle();
-            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(scale)}]).UTF8String);
+            call("remote-layout",[mak4_remote_encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(scale)}]) UTF8String]);
             require(!strncmp(call("remote-input",down.UTF8String),"ERROR:",6) &&
                 !strncmp(call("remote-input",up.UTF8String),"ERROR:",6),"withdrawn slot accepted queued pointer input");
             require(actions==acted,"withdrawn slot activated an item");
             call("remote-layout",plainSlot(NSWidth(wrapper.frame)).UTF8String);
             require(!strncmp(call("remote-input",down.UTF8String),"PASS:",5),"withdrawal fixture press failed");
-            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(scale)}]).UTF8String);
+            call("remote-layout",[mak4_remote_encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSZeroRect),@"visible":@NO,@"scale":@(scale)}]) UTF8String]);
             call("remote-layout",plainSlot(NSWidth(wrapper.frame)).UTF8String);
             require(!strncmp(call("remote-input",up.UTF8String),"PASS:",5),"reshown slot release failed");
             require(actions==acted,"withdrawn press survived slot recreation");
@@ -436,8 +436,8 @@ int main(int argc,char **argv){@autoreleasepool{
             // A host cell wider than the button: the button is drawn centred in all of it.
             CGFloat plainCell=ceil(wider)+16;
             expectedPlainWidth=plainCell;
-            call("remote-layout",remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,plainCell,48)),
-                @"visible":@YES,@"scale":@(scale),@"cell":NSStringFromSize(NSMakeSize(plainCell,48))}]).UTF8String);
+            call("remote-layout",[mak4_remote_encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,plainCell,48)),
+                @"visible":@YES,@"scale":@(scale),@"cell":NSStringFromSize(NSMakeSize(plainCell,48))}]) UTF8String]);
             frame=plainFrame();
             size_t frameWidth=IOSurfaceGetWidth(frame),first=SIZE_MAX,last=0;
             IOSurfaceLock(frame,kIOSurfaceLockReadOnly,nullptr);
@@ -450,12 +450,12 @@ int main(int argc,char **argv){@autoreleasepool{
             // A button naming a panel applet (an associated object, as icons.cpp sets on the
             // input menu's) publishes it, and once the host draws it nothing renders.
             __block NSString *trayMessage=nil;
-            id trayObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:remoteSurface::channel(@"org.mak4.panel.tray-surfaces") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){trayMessage=note.object;}];
+            id trayObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:mak4_remote_channel("org.mak4.panel.tray-surfaces") object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){trayMessage=note.object;}];
             objc_setAssociatedObject(button,sel_registerName("mak4TrayApplet"),@"keyboard",OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [button setNeedsDisplay:YES];
             pumpUntil(^{return (BOOL)[trayMessage containsString:@"\"applet\":\"keyboard\""];});
             [NSDistributedNotificationCenter.defaultCenter removeObserver:trayObserver];
-            NSString *drawn=remoteSurface::encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,wider,48)),@"visible":@YES,@"scale":@(scale),@"drawn":@YES}]);
+            NSString *drawn=mak4_remote_encode(@[@{@"window":@(plainIdentity),@"frame":NSStringFromRect(NSMakeRect(900,800,wider,48)),@"visible":@YES,@"scale":@(scale),@"drawn":@YES}]);
             call("remote-layout",drawn.UTF8String);settle();
             unsigned panelRenders=counter(call,"pixelRenders");
             plain.button.title=@"Plain";settle();

@@ -45,7 +45,7 @@ static void milestone(const char *name){
 #include "window-events.h"
 #include "../menubar/reveal-state.h"
 #include "window-moves.h"
-#include "../menubar/remote-surface.hpp"
+#include "../menubar/remote.h"
 #include "tray-applets.h"
 #import "remote-view.h"
 #include "../dock/frame.hpp"
@@ -622,10 +622,10 @@ static NSString *drawnApplet(NSDictionary *item){
 - (double)statusTotal{[self trayLayout];return _trayWidth;}
 - (BOOL)sendStatusCommand:(NSString *)port command:(const char *)verb argument:(NSString *)argument {
  int direct=port.length?mak4_status_host_command(_trayTransport,port.UTF8String,verb,argument.UTF8String):-1;
- return direct>=0?direct:remoteSurface::command(port,verb,argument);
+ return direct>=0?direct:mak4_remote_command(port,verb,argument);
 }
 - (void)remoteChanged:(NSString *)message kind:(NSString *)kind {
- NSDictionary *data=remoteSurface::decode(message);
+ NSDictionary *data=mak4_remote_decode(message);
  if(![data isKindOfClass:NSDictionary.class] || ![data[@"pid"] isKindOfClass:NSNumber.class] ||
     ![data[@"surfaces"] isKindOfClass:NSArray.class])return;
  pid_t pid=[data[@"pid"] intValue];if(pid<=0)return;
@@ -758,12 +758,12 @@ static NSString *drawnApplet(NSDictionary *item){
  NSMutableSet *trayPorts=[NSMutableSet new];
  for(NSNumber *pid in _traySurfaces)for(NSDictionary *item in _traySurfaces[pid])if([item[@"port"] isKindOfClass:NSString.class])[trayPorts addObject:item[@"port"]];
  [_sourceLayouts publish:layouts sender:^BOOL(NSString *port,NSArray *frames){
-  if([self sendStatusCommand:port command:"remote-layout" argument:remoteSurface::encode(frames)])return YES;
+  if([self sendStatusCommand:port command:"remote-layout" argument:mak4_remote_encode(frames)])return YES;
   if(mak4_status_host_has(_trayTransport,port.UTF8String))return NO;
   // A sandboxed tray owner registers no control port; it hears its layout as a notification.
   if([trayPorts containsObject:port]){
-   [NSDistributedNotificationCenter.defaultCenter postNotificationName:remoteSurface::channel(@"org.mak4.panel.source-layout")
-    object:remoteSurface::encode(@{@"port":port,@"frames":frames}) userInfo:nil deliverImmediately:YES];
+   [NSDistributedNotificationCenter.defaultCenter postNotificationName:mak4_remote_channel("org.mak4.panel.source-layout")
+    object:mak4_remote_encode(@{@"port":port,@"frames":frames}) userInfo:nil deliverImmediately:YES];
    return YES;
   }
   return NO;
@@ -1016,12 +1016,12 @@ static bool disposableOwner(pid_t pid){
  [CATransaction commit];
 }
 - (void)startTrayPixels {
- NSString *name=remoteSurface::channel(@"org.mak4.panel.status-pixels");
+ NSString *name=mak4_remote_channel("org.mak4.panel.status-pixels");
  need(mak4_status_pixels_listen(name.UTF8String,&_trayPixelPort)==KERN_SUCCESS,"Cannot register status-pixel receiver");
  _trayPixelSource=dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,_trayPixelPort,0,dispatch_get_main_queue());
  need(_trayPixelSource,"Cannot create status-pixel event source");
  __weak MAK4PanelHost *weak=self;
- _trayTransport=mak4_status_host_start(remoteSurface::channel(@"org.mak4.panel.status-control").UTF8String,_trayPixelPort,^(pid_t pid,const char *port){
+ _trayTransport=mak4_status_host_start([mak4_remote_channel("org.mak4.panel.status-control") UTF8String],_trayPixelPort,^(pid_t pid,const char *port){
   MAK4PanelHost *host=weak;if(!host)return;
   [host->_trayPixels removeObjectForKey:@(pid)];
   host->_statusSent.erase(pid);[host->_sourceLayouts forgetPort:@(port)];
@@ -1035,7 +1035,7 @@ static bool disposableOwner(pid_t pid){
    }
    if(!strcmp(verb,"status") && [@(argument) intValue]==pid)[host statusChanged:@(argument)];
    if(!strcmp(verb,"tray")){
-    id data=remoteSurface::decode(@(argument));
+    id data=mak4_remote_decode(@(argument));
     if([data isKindOfClass:NSDictionary.class] && [data[@"pid"] intValue]==pid)[host remoteChanged:@(argument) kind:@"tray"];
    }
   }@finally{host->_receivingStatusCapability=NO;}
@@ -1247,7 +1247,7 @@ static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef reque
  if(message==8)return mak4_minimize_targets((__bridge void *)host);
  if(message==6 && request){[host menuChanged:[[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]];return nullptr;}
  if(message==4 && request){
-  NSDictionary *data=remoteSurface::decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);
+  NSDictionary *data=mak4_remote_decode([[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]);
   if([data isKindOfClass:NSDictionary.class])[host remoteChanged:data[@"message"] kind:data[@"kind"]];
   return nullptr;
  }

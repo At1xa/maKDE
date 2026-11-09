@@ -14,7 +14,18 @@
 #include <err.h>
 #include <stdexcept>
 #include <vector>
-#include "control-port.hpp"
+#include "control-client.h"
+
+static bool sendControl(const std::string &path,pid_t pid,const std::string &command,const std::string &argument,std::string &reply){
+    CFDataRef response=nullptr;
+    int result=mak4_control_send_image(path.c_str(),pid,command.c_str(),argument.c_str(),&response);
+    if(!result)return false;
+    if(result<0)throw std::runtime_error("menu runtime delivery failed ("+std::to_string(result)+"); command was not replayed");
+    if(CFDataGetLength(response))reply.assign((const char *)CFDataGetBytePtr(response),CFDataGetLength(response));
+    else reply.clear();
+    CFRelease(response);
+    return true;
+}
 #include <climits>
 #include <cstdint>
 #include "owner-record.h"
@@ -186,7 +197,7 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
             if(offered!=KERN_SUCCESS && offered!=BOOTSTRAP_UNKNOWN_SERVICE)fprintf(stderr,"%s [%d]: status capability offer: %s (%d)\n",name,pid,mach_error_string(offered),offered);
         }
 #endif
-        if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
+        if(!sendControl(selected,pid,command,command=="set"?style:"",reply)){
             if(command=="restore" && owner.state!=MAK4_OWNER_LOADED && unsent(owner,name,command,false,""))
                 return true;
             if(command=="set" || command=="inspect"){
@@ -195,7 +206,7 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
                 std::string loadError;
                 try { injection::run(pid,selected,"","",extension,"",""); }
                 catch(const std::exception &error){loadError=error.what();}
-                if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
+                if(!sendControl(selected,pid,command,command=="set"?style:"",reply)){
                     if(!loadError.empty())throw std::runtime_error(loadError);
                     // Restricted owners can refuse a local message port. Keep the
                     // existing native API path for them and for older runtimes.
