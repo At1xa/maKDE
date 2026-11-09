@@ -1,0 +1,61 @@
+.Dd $Mdocdate$
+.Dt MAK4-DOCK-GEOMETRY 3
+.Os mak4
+.Sh NAME
+.Nm mak4-dock-geometry
+.Nd read the native published Dock rectangle
+.Sh SYNOPSIS
+.Bd -literal
+#include <CoreGraphics/CoreGraphics.h>
+#include <stdint.h>
+#include \(dqnative-geometry.h\(dq
+
+int mak4_dock_geometry_read(struct mak4_dock_geometry *geometry);
+.Ed
+.Sh DESCRIPTION
+The reader obtains the rectangle, reason and orientation published by
+WindowServer through \f(CRSLSGetDockRectWithOrientation\fR.
+The output structure
+holds a \f(CRCGRect frame\fR and two \f(CRint32_t\fR fields, \f(CRreason\fR and \f(CRorientation\fR.
+The output argument must be nonnull.
+.Pp
+Symbol resolution runs once and requires the admitted SkyLight UUID for both
+the geometry reader and main-connection function.
+The reader establishes this
+client's native connection before calling the recovered interface.
+.Pp
+Null rectangles, nonfinite coordinates, negative dimensions and unwritten
+reason or orientation fields reject the result.
+Zero dimensions are valid:
+retired Dock frames can publish an empty rectangle.
+.Pp
+The admitted routine is \f(CR0x185d56548\fR in SkyLight UUID
+\f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
+The recovered signature is
+\f(CRvoid(cid, CGRect *, int32_t *, int32_t *)\fR.
+.Sh RETURN VALUES
+One means the output contains valid geometry.
+Zero means build admission,
+connection establishment or geometry validation failed.
+Failure leaves the
+caller's output unchanged.
+.Sh TESTS
+.Sy make test-dock-daemon
+checks isolated native client-registration callbacks
+and geometry payloads, malformed requests and callback replacement lifetimes.
+The test uses its own compatibility service and preserves user settings.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/dock/native-geometry.c
+Build admission, symbol resolution and geometry validation.
+.It Pa src/dock/native-geometry.hpp
+Adapter to the native client-registration message layout.
+.El
+.Sh SEE ALSO
+.Xr mak4-dock 7
+.Sh CAVEATS
+Call from client processes only.
+Never call the client display or connection
+APIs from WindowServer.
+Until role handoff, published geometry describes the
+native Dock rather than the replacement panel.

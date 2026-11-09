@@ -143,9 +143,9 @@ build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/inject/un
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
 
-build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp
+build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< -framework AppKit -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/native-dock-geometry.o -framework AppKit -o $@
 
 # Read-only contract recovery against native Dock; never part of production.
 build/dock-registration-test: scripts/dock-registration-probe.mm src/dock/registration-protocol.hpp
@@ -167,13 +167,13 @@ build/mak4-wallpaper: src/panel/wallpaper.m
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< -framework AppKit -framework QuartzCore -framework ImageIO -o $@
 
-build/mak4-dockd: src/dock/compat-daemon.mm src/dock/label-protocol.hpp src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp
+build/mak4-dockd: src/dock/compat-daemon.mm src/dock/label-protocol.hpp src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< -framework Foundation -framework Security -framework ApplicationServices -lbsm -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/native-dock-geometry.o -framework Foundation -framework Security -framework ApplicationServices -lbsm -o $@
 
-build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp
+build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/registration-protocol.hpp src/dock/native-geometry.hpp src/dock/native-spaces.hpp src/dock/spring-preferences.hpp build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< -framework Foundation -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/native-dock-geometry.o -framework Foundation -framework ApplicationServices -o $@
 
 .PHONY: test-dock-daemon
 test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
@@ -383,7 +383,7 @@ test-suite: test-module-icons
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: build/wifi-level.o src/menubar/wifi-level.h $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
 build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.h src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/status-activation.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) $(DYLIB) $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h
@@ -566,9 +566,9 @@ assets/icons/places/folder/256.png: assets/build-icons.sh build/svg-filter build
 	$(THEME_ENV) bash assets/build-icons.sh places/folder
 
 # --- tests (no privileged writes) ---
-build/wifi-events-test: tests/wifi-events.cpp src/menubar/wifi-events.hpp build/wifi-level.o
+build/wifi-events-test: tests/wifi-events.cpp src/menubar/wifi-events.hpp src/menubar/wifi-channel.h build/wifi-channel.o build/wifi-level.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/wifi-level.o -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/wifi-channel.o build/wifi-level.o -o $@
 
 build/clock-test: tests/clock.c src/panel/clock-layout.h build/clock-layout.o
 	@mkdir -p build
@@ -1735,14 +1735,14 @@ build/menubar-control-port-test: tests/menubar-control-port.c build/menu-control
 
 build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp
 
 
 build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 
 
@@ -2668,3 +2668,14 @@ build/status-navigation-test: tests/status-navigation.m build/status-navigation.
 test-status-navigation: build/status-navigation-test
 	./build/status-navigation-test
 test-suite: test-status-navigation
+
+build/wifi-channel.o: src/menubar/wifi-channel.c src/menubar/wifi-channel.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: build/wifi-channel.o src/menubar/wifi-channel.h
+
+.PHONY: probe-status-swiftui-appearance
+probe-status-swiftui-appearance: probe-status-swiftui-extended
+	MAK4_PANEL_CHANNEL=swiftui-appearance ./build/probe/swiftui-extended/probe "$(CURDIR)/build/menubar-status-test.dylib" "$(CURDIR)/build/status-ax-request" --appearance
+
+build/native-dock-geometry.o: src/dock/native-geometry.c src/dock/native-geometry.h src/menubar/skylight-build.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@

@@ -85,6 +85,13 @@ mak4_status_transition_state(int fullscreen, uint64_t space)
 static uint64_t pixel_sequence, pixel_identity;
 static size_t pixel_width, pixel_height, pixel_ink;
 static size_t pixel_text;
+static uint64_t pixel_hash;
+
+uint64_t
+mak4_status_transition_pixel_hash(void)
+{
+	return pixel_hash;
+}
 
 int
 mak4_status_transition_text_pixels(void)
@@ -148,6 +155,7 @@ measure(IOSurfaceRef surface)
 {
 	const unsigned char *bytes;
 	size_t width, height, stride, ink = 0, text = 0, x, y;
+	uint64_t hash = UINT64_C(14695981039346656037);
 
 	if (IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) !=
 	    KERN_SUCCESS)
@@ -156,6 +164,11 @@ measure(IOSurfaceRef surface)
 	height = IOSurfaceGetHeight(surface);
 	bytes = IOSurfaceGetBaseAddress(surface);
 	stride = IOSurfaceGetBytesPerRow(surface);
+	for (y = 0; bytes && y < height; y++)
+		for (x = 0; x < width * 4; x++) {
+			hash ^= bytes[y * stride + x];
+			hash *= UINT64_C(1099511628211);
+		}
 	for (y = 0; bytes && y < height; y++)
 		for (x = 0; x < width; x++) {
 			ink += bytes[y * stride + x * 4 + 3] != 0;
@@ -171,6 +184,7 @@ measure(IOSurfaceRef surface)
 	pixel_height = height;
 	pixel_ink = ink;
 	pixel_text = text;
+	pixel_hash = hash;
 	pixel_sequence++;
 }
 
@@ -186,6 +200,7 @@ mak4_status_transition_pixels(mach_port_t port, uint64_t identity, int scale)
 		pixel_identity = identity;
 		pixel_width = pixel_height = pixel_ink = 0;
 		pixel_text = 0;
+		pixel_hash = 0;
 		pixel_sequence = 0;
 	}
 	while (mak4_status_receive_pixels(port, 0, &owner, &received,

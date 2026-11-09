@@ -16,7 +16,11 @@ The transitions occur at RSSI values \f(CR-93\fR, \f(CR-81\fR, \f(CR-68\fR and \
 Classification uses comparisons, so every value representable by \f(CRlong\fR is
 accepted without arithmetic overflow.
 .Pp
-The event channel separately coalesces reports and rejects stale sessions.
+The
+event channel
+.Pq Xr mak4-wifi-channel 3
+separately coalesces reports and
+rejects stale sessions.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa src/menubar/wifi-level.c
@@ -25,5 +29,6 @@ Signal classification.
 Remaining event-channel adapter.
 .El
 .Sh SEE ALSO
+.Xr mak4-wifi-channel 3 ,
 .Xr mak4-tray 7 ,
 .Xr mak4-tests 8

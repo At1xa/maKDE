@@ -232,6 +232,9 @@ func mak4_status_transition_pixels(_ port: mach_port_t, _ identity: UInt64, _ sc
 @_silgen_name("mak4_status_transition_text_pixels")
 func mak4_status_transition_text_pixels() -> Int32
 
+@_silgen_name("mak4_status_transition_pixel_hash")
+func mak4_status_transition_pixel_hash() -> UInt64
+
 @_silgen_name("mak4_status_transition_pixel_sequence")
 func mak4_status_transition_pixel_sequence() -> UInt64
 
@@ -242,11 +245,12 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
 @main struct SwiftUIExtendedProbe {
     static func main() throws {
         let live = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--fullscreen"
+        let appearance = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--appearance"
         let repaint = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--repaint"
         let scale = CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--scale"
         let display = scale || (CommandLine.arguments.count == 4 && CommandLine.arguments[3] == "--display")
-        guard CommandLine.arguments.count == 3 || live || display || repaint else {
-            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen|--display|--scale|--repaint]\n", stderr)
+        guard CommandLine.arguments.count == 3 || live || display || repaint || appearance else {
+            fputs("usage: status-swiftui-extended STATUS_TEST_DYLIB AX_REQUESTER [--fullscreen|--display|--scale|--repaint|--appearance]\n", stderr)
             exit(2)
         }
         let app = NSApplication.shared
@@ -389,6 +393,38 @@ typealias AxFn = @convention(c) (AnyObject, Int32) -> AnyObject?
         check(run("remote-layout", layout3).hasPrefix("PASS:"), "transition slot 3 (2x)")
         pump(0.1)
         check(modelWindow.windowNumber == -1, "still unbacked after Space/display transitions")
+
+        if appearance {
+            let savedAppearance = modelWindow.appearance
+            defer { modelWindow.appearance = savedAppearance }
+            for name: NSAppearance.Name in [.aqua, .darkAqua, .aqua] {
+                _ = mak4_status_transition_pixels(receiver, wid, 0)
+                let before = mak4_status_transition_pixel_sequence()
+                let previousHash = mak4_status_transition_pixel_hash()
+                modelWindow.appearance = NSAppearance(named: name)
+                let deadline = Date().addingTimeInterval(2)
+                repeat {
+                    pump(0.05)
+                    _ = mak4_status_transition_pixels(receiver, wid, 0)
+                } while mak4_status_transition_pixel_sequence() == before && Date() < deadline
+                check(hosting.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == name,
+                    "retired SwiftUI inherits \(name.rawValue)")
+                check(mak4_status_transition_pixel_sequence() > before,
+                    "appearance change republishes SwiftUI pixels")
+                check(mak4_status_transition_pixel_hash() != previousHash,
+                    "appearance changes published pixel contents")
+                check(mak4_status_transition_text_pixels() != 0,
+                    "appearance change preserves SwiftUI text")
+                check(hosting.window === modelWindow && modelWindow.windowNumber == -1 &&
+                    object_getIvar(item, fWindowIvar) == nil && object_getIvar(item, cgsIvar) == nil,
+                    "appearance change creates no native status resources")
+                check(repaintBeta(), "control action repaints after appearance change")
+                print("PASS: retired SwiftUI appearance \(name.rawValue)")
+            }
+            modelWindow.appearance = savedAppearance
+            pump(0.1)
+            check(modelWindow.appearance === savedAppearance, "original window appearance restored")
+        }
 
         // 4. Other event types after transition
         check(run("remote-input", "\(wid) 3 55 24 2.0 0 0 1 1 524288 0 -").hasPrefix("PASS:"), "rightMouseDown")

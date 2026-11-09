@@ -467,18 +467,11 @@ void wifiQuality(id self, SEL, id name, long rssi, double) {
 }
 // Power, link, SSID and mode events, and ControlCenter's own (below), all ask for the same
 // fresh read: a burst from any mix of them is one updateWifi() on the main thread.
-std::atomic<uint32_t> wifiReadQueued{0}; // the session whose read is on the main queue
 void queueWifiRead(uint32_t session) {
-  if (!session || (session & 1) || session != wifiChannel.session()) return;
-  // A callback paused before restart must not replace a newer queued session.
-  uint32_t queued=wifiReadQueued;
-  do { if(queued==session || queued>session)return; }
-  while(!wifiReadQueued.compare_exchange_weak(queued,session));
+  if (!wifiChannel.requestRead(session)) return;
   dispatch_group_enter(mak4_calls());
   dispatch_async(dispatch_get_main_queue(), ^{
-    uint32_t queued = session;
-    wifiReadQueued.compare_exchange_strong(queued, 0); // before reading: a later event queues its own
-    if (currentSession(session)) updateWifi();
+    if (wifiChannel.beginRead(session) && wifiClient) updateWifi();
     dispatch_group_leave(mak4_calls());
   });
 }

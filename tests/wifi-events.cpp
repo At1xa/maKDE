@@ -48,6 +48,23 @@ struct OldBar {
 };
 
 int main() {
+  {
+    wifi::Channel channel;
+    CHECK(!channel.requestRead(0), "unstarted read accepted");
+    auto old = channel.start();
+    CHECK(channel.requestRead(old), "first read not queued");
+    CHECK(!channel.requestRead(old), "duplicate read queued");
+    auto live = channel.start();
+    CHECK(channel.requestRead(live), "new session read not queued");
+    CHECK(!channel.requestRead(old), "stale read replaced live read");
+    CHECK(!channel.beginRead(old), "stale read remained current");
+    CHECK(!channel.requestRead(live), "stale drain cleared live read");
+    CHECK(channel.beginRead(live), "live read rejected");
+    CHECK(channel.requestRead(live), "read did not rearm before refresh");
+    channel.stop();
+    CHECK(!channel.beginRead(live), "stopped read remained current");
+    CHECK(!channel.requestRead(channel.session()), "stopped read queued");
+  }
   // 1. The calibrated mapping is unchanged (the formula as it stood before), at every RSSI.
   for (long rssi = -130; rssi <= 20; rssi++) {
     int old;
@@ -131,11 +148,14 @@ int main() {
   }
   {
     wifi::Channel c;
+    c.follow("en0");
+    CHECK(!c.post(0, "en0", 50), "unstarted session posted");
     uint32_t a = c.start(), b = c.start(); // restart without stop
     CHECK(a && b && a != b, "sessions %u %u", a, b);
     c.follow("en0");
     CHECK(!c.post(a, "en0", 50), "superseded session posted");
     c.stop();
+    CHECK(!c.post(c.session(), "en0", 50), "stopped session token posted");
     CHECK(!c.post(b, "en0", 50) && !c.take(), "stopped session posted");
   }
 
