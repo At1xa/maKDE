@@ -285,11 +285,21 @@ build/kawase.o: src/menubar/kawase.c src/menubar/code-page.h src/menubar/kawase.
 
 build/companion-policy.o: src/menubar/companion-policy.c src/menubar/companion-policy.h
 build/companion-code.o: src/menubar/companion-code.c src/menubar/companion-code.h
-SERVER_OBJECTS += build/companion-code.o build/menu-context.o build/menu-status-code.o
+SERVER_PATCH_OBJECTS := build/server-skylight.o build/server-companions.o build/server-visibility.o build/server-menu-status.o build/server-outputs.o
+SERVER_OBJECTS += build/companion-code.o build/menu-context.o build/menu-status-code.o $(SERVER_PATCH_OBJECTS) build/server-runtime.o
+
+build/server-skylight.o: src/menubar/server-skylight.c src/menubar/server-skylight.h src/menubar/image-uuid.h
+build/server-companions.o: src/menubar/server-companions.c src/menubar/server-companions.h src/menubar/server-skylight.h src/menubar/companion-code.h src/menubar/companion-policy.h src/menubar/companion-trace.h src/menubar/companions.h src/menubar/reveal-notice.h
+build/server-visibility.o: src/menubar/server-visibility.c src/menubar/server-visibility.h src/menubar/server-companions.h src/menubar/server-skylight.h src/menubar/code-page.h src/menubar/companion-trace.h src/menubar/companions.h src/menubar/menu-visibility.h src/menubar/reveal-notice.h
+build/server-menu-status.o: src/menubar/server-menu-status.c src/menubar/server-menu-status.h src/menubar/server-skylight.h src/menubar/menu-status.h src/menubar/menu-status-code.h
+build/server-outputs.o: src/menubar/server-outputs.c src/menubar/server-outputs.h src/menubar/server-companions.h src/menubar/server-menu-status.h src/menubar/server-visibility.h src/menubar/server-skylight.h src/menubar/code-page.h src/menubar/companion-trace.h src/menubar/companions.h src/menubar/menu-context.h src/menubar/menu-output.h src/menubar/menu-status.h src/menubar/menu-visibility.h src/menubar/reveal-notice.h
+build/server-runtime.o: src/menubar/runtime.c src/menubar/kawase.h src/menubar/server-channel.h src/menubar/server-outputs.h src/menubar/server-skylight.h src/menubar/window-drag.h
+$(SERVER_PATCH_OBJECTS) build/server-runtime.o:
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fno-vectorize -fblocks -c $< -o $@
 
 build/menu-status-code.o: src/menubar/menu-status-code.c src/menubar/code-page.h src/menubar/menu-status-code.h src/menubar/menu-status.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
-build/menubar.dylib: src/menubar/menu-status-code.h
 
 build/menu-status-code-test: tests/menu-status-code.c build/menu-status-code.o build/menu-status.o build/menu-context.o build/code-page.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-status-code.o build/menu-status.o build/menu-context.o build/code-page.o -o $@
@@ -298,9 +308,9 @@ test-menu-status-code: build/menu-status-code-test
 	./build/menu-status-code-test
 test-suite: test-menu-status-code
 
-build/menubar.dylib: src/menubar/runtime.cpp build/companion-policy.o $(SERVER_OBJECTS) src/menubar/kawase.h src/menubar/window-drag.h src/menubar/server-channel.h src/menubar/server-skylight.hpp src/menubar/server-outputs.hpp src/menubar/server-menu-status.hpp src/menubar/server-companions.hpp src/menubar/server-visibility.hpp src/menubar/server-tracking.hpp src/menubar/reveal-state.h src/iconcache.hpp
+build/menubar.dylib: build/companion-policy.o $(SERVER_OBJECTS)
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/companion-policy.o $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/companion-policy.o $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
 # Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
 ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
@@ -1243,17 +1253,18 @@ probe-menu-context: build/image-uuid.o build/menu-context.o
 MENU_PATCH_OBJECTS = build/image-uuid.o build/menu-output.o build/code-page.o build/companion-code.o build/companion-policy.o build/companions.o build/companion-trace.o build/reveal-state.o build/reveal-notice.o build/menu-visibility.o build/menu-status.o
 MENU_PATCH_OBJECTS += build/menu-context.o
 MENU_PATCH_OBJECTS += build/menu-status-code.o
+MENU_PATCH_OBJECTS += $(SERVER_PATCH_OBJECTS)
 
 .PHONY: probe-menu-gate
 probe-menu-gate: $(MENU_PATCH_OBJECTS)
 	@mkdir -p build/probe/menu-gate
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-gate-probe.mm $(MENU_PATCH_OBJECTS) -framework AppKit -o build/probe/menu-gate/probe
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks scripts/menu-gate-probe.c $(MENU_PATCH_OBJECTS) -framework CoreGraphics -o build/probe/menu-gate/probe
 	build/probe/menu-gate/probe
 
 .PHONY: probe-menu-companions
 probe-menu-companions: $(MENU_PATCH_OBJECTS)
 	@mkdir -p build/probe/menu-companions
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc scripts/menu-companion-probe.mm $(MENU_PATCH_OBJECTS) -framework AppKit -o build/probe/menu-companions/probe
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks scripts/menu-companion-probe.c $(MENU_PATCH_OBJECTS) -framework CoreGraphics -o build/probe/menu-companions/probe
 	build/probe/menu-companions/probe
 
 .PHONY: probe-dock-menu
@@ -1534,9 +1545,9 @@ probe-kawase-metal:
 
 # The WindowServer Kawase hook (kawase.c) in an own-process CARenderer, against KWin.
 .PHONY: probe-kawase-hook
-probe-kawase-hook: build/kawase-probe.o build/filter-chain.o build/calls.o $(MENU_PATCH_OBJECTS)
+probe-kawase-hook: build/kawase-probe.o build/filter-chain.o build/calls.o build/code-page.o
 	@mkdir -p build/probe/kawase-hook
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_PROBE -Iscripts scripts/kawase-hook-probe.mm build/kawase-probe.o build/filter-chain.o build/calls.o $(MENU_PATCH_OBJECTS) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_PROBE -Iscripts scripts/kawase-hook-probe.mm build/kawase-probe.o build/filter-chain.o build/calls.o build/code-page.o -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-hook/probe
 	build/probe/kawase-hook/probe
 
 # WindowServer's backdrop blur, set up as the panel's, against KWin's on an edge.
@@ -1999,9 +2010,9 @@ probe-blur-damage: build/probe/blur-damage-live
 	build/probe/blur-damage-live
 
 .PHONY: probe-kawase-unload
-probe-kawase-unload: build/menubar.dylib $(MENU_PATCH_OBJECTS)
+probe-kawase-unload: build/menubar.dylib build/code-page.o
 	@mkdir -p build/probe/kawase-unload
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_DYNAMIC -Iscripts scripts/kawase-hook-probe.mm $(MENU_PATCH_OBJECTS) -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-unload/probe
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_KAWASE_DYNAMIC -Iscripts scripts/kawase-hook-probe.mm build/code-page.o -framework Metal -framework Foundation -framework QuartzCore -framework CoreGraphics -o build/probe/kawase-unload/probe
 	build/probe/kawase-unload/probe "$(CURDIR)/build/menubar.dylib"
 
 build/minimize-latency-fixture: scripts/minimize-latency.m
@@ -2469,7 +2480,7 @@ OBJC_FREE := build/image-uuid.o build/menu-output.o build/code-page.o build/comm
     build/tray-metrics.o build/tray-grid.o build/popup-place.o \
     build/menu-status.o build/menu-status-code.o build/menu-context.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
-    build/server-channel.o build/companion-policy.o build/companion-code.o build/import-page.o build/exit-wait.o \
+    build/server-channel.o build/companion-policy.o build/companion-code.o $(SERVER_PATCH_OBJECTS) build/server-runtime.o build/import-page.o build/exit-wait.o \
     build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \
     build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-test.o
 .PHONY: test-objc-free

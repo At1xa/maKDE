@@ -7,11 +7,21 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include <sstream>
+#include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <unistd.h>
 #include "kawase.hpp"
+#include "../src/menubar/code-page.h"
 #include "../src/menubar/kawase.h"
-#include "../src/menubar/server-outputs.hpp"
+
+#ifndef MAK4_KAWASE_DYNAMIC
+static void patchCodePage(uint32_t *target, const uint32_t *words, size_t count)
+{
+	int code = 0;
+	if (const char *error = mak4_code_page_patch(target, words, count, &code))
+		throw std::runtime_error(std::string(error) + (code ? ": " + std::to_string(code) : ""));
+}
+#endif
 
 static const int W = 512, H = 192, BX = 64, BY = 48, BW = 384, BH = 96; // backdrop, device px
 static id<MTLDevice> device;
@@ -239,7 +249,7 @@ static void install(int mode, int strength, int saturation, int noise, FILE *out
 	runtimeCommand(command);
 #else
 	Mak4KawaseSettings settings{strength, saturation, noise};
-	if (const char *error = mak4_kawase_install(serverOutputs::patch, mode, &settings, out))
+	if (const char *error = mak4_kawase_install(patchCodePage, mode, &settings, out))
 		throw std::runtime_error(error);
 #endif
 }
@@ -467,7 +477,7 @@ int main(int argc, char **argv)
 		unlink(reportPath);
 #else
 		mak4_kawase_report(out);
-		if (const char *error = mak4_kawase_remove(serverOutputs::patch, out))
+		if (const char *error = mak4_kawase_remove(patchCodePage, out))
 			throw std::runtime_error(error);
 #endif
 		ok &= compare("removed backdrop vs stock", render(img, scene2), stock, 0);

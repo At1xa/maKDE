@@ -271,8 +271,26 @@ selfconstraints(id view)
 	return saved;
 }
 
+/*
+ * Layout state of a swapped view: its active self constraints and its
+ * translatesAutoresizingMaskIntoConstraints flag, both kept in the entry.
+ * savelayout records and deactivates the constraints of view (none when
+ * view is 0); restorelayout puts the flag back, applies frame if given,
+ * then reactivates constraints.
+ */
+static id
+savelayout(id entry, id view)
+{
+	id saved = selfconstraints(view);
+
+	put(entry, "constraints", saved);
+	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
+	    saved);
+	return saved;
+}
+
 static void
-restoretranslates(id view, id entry)
+restorelayout(id view, id entry, id constraints, const CGRect *frame)
 {
 	id saved = get(entry, "translates");
 
@@ -280,12 +298,16 @@ restoretranslates(id view, id entry)
 		MSG1(void, view,
 		    "setTranslatesAutoresizingMaskIntoConstraints:", BOOL,
 		    yes(saved));
+	if (frame)
+		MSG1(void, view, "setFrame:", CGRect, *frame);
+	MSG1(void, CLS("NSLayoutConstraint"), "activateConstraints:", id,
+	    constraints);
 }
 
 static void
 resize(id item, id entry)
 {
-	id content, root, button, previous, cell, saved;
+	id content, root, button, previous, cell;
 	CGRect frame;
 	CGSize size;
 	CGFloat width, thickness;
@@ -300,14 +322,9 @@ resize(id item, id entry)
 	if ((previous = get(entry, "view")) != content) {
 		context = mak4_status_requires_window(content);
 		if (previous) {
-			restoretranslates(previous, entry);
-			saved = get(entry, "constraints");
-			MSG1(void, CLS("NSLayoutConstraint"),
-			    "activateConstraints:", id, saved);
-			saved = selfconstraints(context ? 0 : content);
-			put(entry, "constraints", saved);
-			MSG1(void, CLS("NSLayoutConstraint"),
-			    "deactivateConstraints:", id, saved);
+			restorelayout(previous, entry,
+			    get(entry, "constraints"), 0);
+			savelayout(entry, context ? 0 : content);
 		}
 		if (kind(previous, "NSButton") && (cell = getter(previous, "cell")))
 			MSG1(void, cells, "removeObjectForKey:", id, cell);
@@ -755,9 +772,7 @@ unretire(struct Retire *r)
 	object_setIvarWithStrongDefault(r->item, cgsfield, r->registration);
 	MSG(void, r->content, "removeFromSuperview");
 	MSG1(void, r->window, "setStatusBarView:", id, r->content);
-	restoretranslates(r->content, entry);
-	MSG1(void, CLS("NSLayoutConstraint"), "activateConstraints:", id,
-	    r->constraints);
+	restorelayout(r->content, entry, r->constraints, 0);
 	((void (*)(id, SEL))hooks[WAKE].original)(r->item,
 	    sel_registerName("_wakeStatusItem"));
 	if (kind(r->content, "NSButton") && (cell = getter(r->content, "cell")))
@@ -1176,11 +1191,9 @@ restorework(void *context)
 			MSG1(void, view, "setFrame:", CGRect, frame);
 		}
 		MSG1(void, window, "setStatusBarView:", id, view);
-		restoretranslates(view, entry);
-		if (MSG(CGFloat, item, "length") == VARIABLE && saved)
-			MSG1(void, view, "setFrame:", CGRect, frame);
-		MSG1(void, CLS("NSLayoutConstraint"), "activateConstraints:", id,
-		    get(entry, "constraints"));
+		restorelayout(view, entry, get(entry, "constraints"),
+		    MSG(CGFloat, item, "length") == VARIABLE && saved ?
+		    &frame : 0);
 	}
 	for (i = 0; i < count(r->restore); i++) {
 		item = at(r->restore, i);

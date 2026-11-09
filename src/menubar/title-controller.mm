@@ -5,8 +5,6 @@
 #include "../cache-publish.h"
 #include <filesystem>
 #include <fstream>
-#include <libproc.h>
-#include <sys/proc_info.h>
 #include <cstdio>
 #include <cerrno>
 #include <atomic>
@@ -14,6 +12,8 @@
 #include <stdexcept>
 #include <vector>
 #include "control-port.hpp"
+#include <climits>
+#include <cstdint>
 #include "owner-record.h"
 #include "owner-batch.h"
 #include "../panel/ready.h"
@@ -128,7 +128,8 @@ static bool eligible(NSRunningApplication *app) {
 }
 // Whether this process already took the runtime (its record names its birth).
 static bool loaded(pid_t pid) {
-    return mak4_owner_record(stateDirectory.c_str(),pid)==1;
+    mak4_owner owner;
+    return mak4_owner_read(stateDirectory.c_str(),runtimeName,pid,&owner)==MAK4_OWNER_LOADED;
 }
 // Whether the owner quit: a terminated app closes its ports before it exits,
 // so a failed command waits up to a second for the exit.
@@ -139,23 +140,29 @@ static bool ownerExited(pid_t pid) {
     }
     return false;
 }
-static bool apply(pid_t pid, const char *name, const std::string &command, bool fallback=false) {
-    (void)fallback;
+#ifdef MAK4_STATUS_CAPABILITY
+static constexpr int accessibility=0;
+#else
+static constexpr int accessibility=1;
+#endif
+// Prints the pass for a command the runtime did not complete; false fails it.
+static bool unsent(mak4_owner &owner, const char *name, const std::string &command, bool unloaded, const char *why) {
+    switch (mak4_owner_unsent(&owner,command.c_str(),unloaded,accessibility)) {
+    case MAK4_OWNER_NATIVE: printf("%s [%d]: PASS: already using native menu titles.\n",name,owner.pid); return true;
+    case MAK4_OWNER_GONE: printf("%s [%d]: PASS: exited before the runtime command.\n",name,owner.pid); return true;
+    case MAK4_OWNER_AX: printf("%s [%d]: PASS: native menu actions available through accessibility; runtime unavailable: %s\n",name,owner.pid,why); return true;
+    default: return false;
+    }
+}
+static bool apply(pid_t pid, const char *name, const std::string &command) {
+    mak4_owner owner;
+    mak4_owner_read(stateDirectory.c_str(),runtimeName,pid,&owner);
     try {
-        proc_bsdinfo identity{};
-        if (proc_pidinfo(pid,PROC_PIDTBSDINFO,0,&identity,sizeof identity) != sizeof identity)
-            throw std::runtime_error("cannot identify menu-owner process");
-        auto birth=std::to_string(identity.pbi_start_tvsec)+"."+std::to_string(identity.pbi_start_tvusec);
+        if (!owner.birth && owner.state != MAK4_OWNER_EXITED) throw std::runtime_error("cannot identify menu-owner process");
+        if (owner.state == MAK4_OWNER_EXITED && unsent(owner,name,command,false,"")) return true;
         auto record=stateDirectory+"/"+std::to_string(pid)+".loaded";
         auto selected=library;
-        if (command != "set" && command != "inspect") {
-            std::ifstream input(record);
-            std::string recordedBirth, recordedPath;
-            if (std::getline(input,recordedBirth) && std::getline(input,recordedPath) && recordedBirth == birth &&
-                fs::path(recordedPath).parent_path() == fs::path(stateDirectory) &&
-                fs::path(recordedPath).filename().string().rfind(std::string(runtimeName)+"-",0) == 0 && fs::is_regular_file(recordedPath))
-                selected=recordedPath;
-        }
+        if (command != "set" && command != "inspect" && *owner.runtime) selected=owner.runtime;
         std::string reply;
 #ifdef MAK4_STATUS_CAPABILITY
         if(command=="set"){
@@ -174,10 +181,8 @@ static bool apply(pid_t pid, const char *name, const std::string &command, bool 
         }
 #endif
         if(!menuControl::send(selected,pid,command,command=="set"?style:"",reply)){
-            if(command=="restore" && mak4_owner_record(stateDirectory.c_str(),pid)==0){
-                printf("%s [%d]: PASS: already using native menu titles.\n",name,pid);
+            if(command=="restore" && owner.state!=MAK4_OWNER_LOADED && unsent(owner,name,command,false,""))
                 return true;
-            }
             if(command=="set" || command=="inspect"){
                 // Loading and the command are separate: a completed dlopen can
                 // register its endpoint even when worker-exit verification fails.
@@ -198,21 +203,16 @@ static bool apply(pid_t pid, const char *name, const std::string &command, bool 
         bool success=reply.rfind("PASS:", 0) == 0;
         if (success && (command == "set" || command == "verify")) {
             auto temporary=record+"."+std::to_string(getpid())+".tmp";
-            std::ofstream(temporary) << birth << "\n" << selected << "\n";
+            std::ofstream(temporary) << owner.birth/1000000 << "." << owner.birth%1000000 << "\n" << selected << "\n";
             fs::rename(temporary,record);
         } else if (success && command == "restore") fs::remove(record);
         printf("%s [%d]: %s", name, pid, reply.c_str()); fflush(stdout);
         return success;
     } catch (const std::exception &error) {
-#ifndef MAK4_STATUS_CAPABILITY
-        if (fallback && command=="set" && mak4_owner_menu_fallback(stateDirectory.c_str(),pid)) {
-            printf("%s [%d]: PASS: native menu actions available through accessibility; runtime unavailable: %s\n",name,pid,error.what());
-            return true;
-        }
-#endif
-        if (command == "restore" && std::string(error.what()).rfind("runtime unavailable:", 0) == 0) {
-            printf("%s [%d]: PASS: already using native menu titles.\n", name, pid); return true;
-        }
+        // A recorded owner whose NOLOAD finds no runtime holds an older or
+        // foreign library than the record names; its titles are native.
+        bool unloaded=std::string(error.what()).rfind("runtime unavailable:",0)==0;
+        if (unsent(owner,name,command,unloaded,error.what())) return true;
         // An owner that quit meanwhile, such as a relaunched Finder, needs nothing;
         // the watcher loads its successor.
         if (ownerExited(pid)) {
@@ -312,7 +312,7 @@ int main(int argc,char **argv) { @autoreleasepool {
         std::atomic<unsigned> failures{0};auto *failed=&failures; // blocks capture the pointer
         dispatch_apply(targets.count,dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^(size_t i){ @autoreleasepool {
             NSRunningApplication *app=targets[i];
-            if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command,argc==3)) ++*failed;
+            if(!apply(app.processIdentifier,app.localizedName.UTF8String ?: "App",command)) ++*failed;
         } });
         if(!count) throw std::runtime_error("no matching menu owners");
         printf("%u apps checked, %u unavailable.\n",count,failures.load()); return failures.load()?1:0;
