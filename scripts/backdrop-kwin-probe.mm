@@ -124,7 +124,7 @@ int main(int argc, char **argv)
 		// bands in display space before WindowServer sees them.
 		back.colorSpace = NSColorSpace.sRGBColorSpace;
 		[back orderFrontRegardless];
-		pump(0.5);
+		pump(0.15);
 		// Screen coordinates for the capture have a top-left origin.
 		CGRect region = CGRectMake(NSMinX(stripFrame), NSMaxY(s) - NSMaxY(stripFrame), stripW, stripH);
 		Shot background = capture(region);
@@ -150,7 +150,7 @@ int main(int argc, char **argv)
 			effect.material = NSVisualEffectMaterialMenu;
 			[top.contentView addSubview:effect];
 			[top orderFrontRegardless];
-			pump(0.3);
+			pump(0.1);
 			CALayer *backdrop = findBackdrop(effect.layer);
 			if (!backdrop) {
 				fprintf(stderr, "no CABackdropLayer\n");
@@ -168,7 +168,7 @@ int main(int argc, char **argv)
 				if (sibling != backdrop)
 					sibling.hidden = YES;
 			[CATransaction commit];
-			pump(1.0);
+			pump(0.25);
 			std::vector<kawase::Image> got = capture(region).display;
 			double worst = 0, squares = 0;
 			for (size_t i = 0; i < n; i++)

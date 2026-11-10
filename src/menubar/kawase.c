@@ -171,6 +171,7 @@ static const struct Routine emitfilter = {
  * to 0x188893b2c. */
 static const uint64_t gaussianvtable = 0x1ed67ae10;
 static const uint64_t backdropreturn = 0x1887b8a5c;
+static const uint64_t applyreturn = 0x1887b97a0;
 static const uint64_t groupreturn = 0x1889ce500;
 static const uint64_t renderreturn = 0x188893b2c;
 /*
@@ -1910,10 +1911,12 @@ emit(uint64_t *regs)
 	if (m == MAK4_KAWASE_OFF)
 		return 0;
 	site = regs[29] - slide();
-	if (site != backdropreturn && site != groupreturn)
+	if (site != backdropreturn && site != groupreturn &&
+	    !(site == applyreturn && regs[2] && field((void *)regs[2], 0x38)))
 		return 0;
-	head =
-	    site == backdropreturn ? regs[9] : field((void *)regs[10], 0x10);
+	head = site == backdropreturn ? regs[9]
+	     : site == groupreturn    ? field((void *)regs[10], 0x10)
+	                              : regs[1];
 	for (node = head, n = 0; node && n < 16 && !found;
 	     node = field((void *)node, 0), n++)
 		found = gaussian(node);
