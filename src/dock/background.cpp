@@ -126,12 +126,13 @@ void verify(){
 void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out){
  need(args.size()==2,"usage: COMMAND ASSET_DIR");
  std::string cmd=args[0];if(cmd=="toggle")cmd=assets?"restore":"set";
+ // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
  // The panel replaces the Dock's tiles: the Dock's own frames stop (frame-gate.c).
  if(cmd=="frames-retire"){const char *error=nullptr;if(dock_frames_retire(&error))throw std::runtime_error(error);out<<"PASS: Dock production retired.\n";return;}
  if(cmd=="frames-restore"){dock_frames_restore();need(!dock_frames_retired()&&!mak4_minimize_active(),"Cannot restore Dock retirement hooks");out<<"PASS: Dock production restored.\n";return;}
  if(cmd=="frames-status"){out<<(dock_frames_retired()?"PASS: Dock production retired":"ERROR: Dock production active")<<", held="<<dock_frames_held()<<", minimized="<<dock_frames_refused()<<", tiles="<<dock_frames_tiles()<<", regions="<<dock_frames_regions()<<", rectangles="<<dock_frames_rectangles()<<"; "<<mak4_minimize_status()<<".\n";return;}
- if(cmd=="fade-on"){if(!mak4_menubar_fade_install())throw std::runtime_error(mak4_menubar_fade_error());out<<"PASS: Dock overview observer installed.\n";return;}
- if(cmd=="fade-off"){mak4_menubar_fade_restore();out<<"PASS: Dock overview observer released.\n";return;}
+ if(cmd=="fade-on"){if(!mak4_menubar_fade_install())throw std::runtime_error(mak4_menubar_fade_error());out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
+ if(cmd=="fade-off"){mak4_menubar_fade_restore();out<<"PASS: panel fade released.\n";return;}
  if(cmd=="overview-blur"){
   double r=0.16,g=0.18,b=0.20;
   sscanf(args[1].c_str(),"%lf,%lf,%lf",&r,&g,&b);
@@ -142,7 +143,8 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
   return;
  }
  if(cmd=="overview-blur-restore"){mak4_overview_blur_remove();out<<"PASS: Mission Control wallpaper blur restored.\n";return;}
- if(cmd=="fade-status"){struct mak4_menubar_fade_stats s;mak4_menubar_fade_stats(&s);out<<(s.active?"PASS: Dock overview observer active":"PASS: Dock overview observer inactive")<<", panel fade disabled, fades="<<s.fades<<", clears="<<s.clears<<".\n";return;}
+ if(cmd=="fade-status"){struct mak4_menubar_fade_stats s;mak4_menubar_fade_stats(&s);out<<(s.active?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<s.fades<<", clears="<<s.clears<<", applied="<<s.applied
+  <<", alpha="<<s.last_alpha<<", minAlpha="<<s.min_alpha<<", windows="<<s.windows<<".\n";return;}
  if(cmd=="set"){
   if(assets&&assetPath==args[1]&&layoutMethod&&method_getImplementation(layoutMethod)==(IMP)layout){
    // Already on: a quick check, or a full re-apply when the Dock rebuilt something.
