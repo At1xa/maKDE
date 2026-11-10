@@ -34,8 +34,6 @@ static Ivar container_ivar, layer_ivar;
 static double tint_r = 0.16, tint_g = 0.18, tint_b = 0.20;
 static int overview_installed;
 static int overview_active;
-static uint32_t wallpaper_cids[16];
-static size_t wallpaper_cid_count;
 
 static intptr_t
 dock_slide(void)
@@ -175,14 +173,34 @@ hook_set_blurred(id self, SEL cmd, bool blurred)
 	dispatch_group_leave(mak4_calls());
 }
 
+static int
+has_layer_class(id layer, const char *cls_name, int depth)
+{
+	id subs, cls;
+	unsigned long i, n;
+
+	if (!layer || depth > 5)
+		return 0;
+	cls = CLS(cls_name);
+	if (cls && MSG1(bool, layer, "isKindOfClass:", id, cls))
+		return 1;
+	subs = MSG(id, layer, "sublayers");
+	n = subs ? MSG(unsigned long, subs, "count") : 0;
+	for (i = 0; i < n; i++) {
+		id sub = MSG1(id, subs, "objectAtIndex:", unsigned long, i);
+		if (has_layer_class(sub, cls_name, depth + 1))
+			return 1;
+	}
+	return 0;
+}
+
 static void
-snapshot_wallpaper_contexts(void)
+apply_to_mission_control_contexts(bool active)
 {
 	id contexts = MSG(id, CLS("CAContext"), "allContexts");
 	unsigned long i, n = contexts ? MSG(unsigned long, contexts, "count") : 0;
 
-	wallpaper_cid_count = 0;
-	for (i = 0; i < n && wallpaper_cid_count < 16; i++) {
+	for (i = 0; i < n; i++) {
 		id ctx = MSG1(id, contexts, "objectAtIndex:", unsigned long, i);
 		id layer = MSG(id, ctx, "layer");
 		CGRect bounds;
@@ -192,30 +210,9 @@ snapshot_wallpaper_contexts(void)
 		bounds = MSG(CGRect, layer, "bounds");
 		if (bounds.size.width < 600.0 || bounds.size.height < 400.0)
 			continue;
-		wallpaper_cids[wallpaper_cid_count++] = MSG(uint32_t, ctx, "contextId");
-	}
-}
-
-static void
-apply_to_wallpaper_contexts(bool active)
-{
-	id contexts = MSG(id, CLS("CAContext"), "allContexts");
-	unsigned long i, n = contexts ? MSG(unsigned long, contexts, "count") : 0;
-	size_t j;
-
-	for (i = 0; i < n; i++) {
-		id ctx = MSG1(id, contexts, "objectAtIndex:", unsigned long, i);
-		uint32_t cid = MSG(uint32_t, ctx, "contextId");
-		id layer = MSG(id, ctx, "layer");
-
-		if (!layer)
+		if (!has_layer_class(layer, "CALayerHost", 0))
 			continue;
-		for (j = 0; j < wallpaper_cid_count; j++) {
-			if (wallpaper_cids[j] == cid) {
-				apply_kde_overview(layer, active);
-				break;
-			}
-		}
+		apply_kde_overview(layer, active);
 	}
 }
 
@@ -223,12 +220,14 @@ void
 mak4_overview_blur_set_active(int active)
 {
 	int want = active ? 1 : 0;
-	if (!overview_installed || overview_active == want)
+	if (!overview_installed)
+		return;
+	if (!want && !overview_active)
 		return;
 	overview_active = want;
 	dispatch_async(dispatch_get_main_queue(), ^{
 		dispatch_group_enter(mak4_calls());
-		apply_to_wallpaper_contexts(want != 0);
+		apply_to_mission_control_contexts(want != 0);
 		dispatch_group_leave(mak4_calls());
 	});
 }
@@ -243,7 +242,6 @@ mak4_overview_blur_install(double r, double g, double b)
 	tint_g = g;
 	tint_b = b;
 	overview_installed = 1;
-	snapshot_wallpaper_contexts();
 	patch_spaces_bar_full();
 	if (blur_method && method_getImplementation(blur_method) == (IMP)hook_set_blurred)
 		return 1;
@@ -270,7 +268,7 @@ mak4_overview_blur_remove(void)
 {
 	if (overview_active) {
 		overview_active = 0;
-		apply_to_wallpaper_contexts(false);
+		apply_to_mission_control_contexts(false);
 	}
 	overview_installed = 0;
 	restore_spaces_bar_full();
