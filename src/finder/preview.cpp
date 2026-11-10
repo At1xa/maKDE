@@ -16,7 +16,7 @@
 // Finder is launching (inject.sh finder_load); "set" and "restore" only flip it on/off.
 #include "../dock/port.hpp"
 #include "../preview.hpp"
-#include "watch.hpp"
+#include "watch.h"
 #include <CoreServices/CoreServices.h>
 #include <atomic>
 #include <condition_variable>
@@ -541,7 +541,7 @@ void changed(ConstFSEventStreamRef, void *, size_t n, void *paths, const FSEvent
     recheck(path);
   }
 }
-FolderWatch folderWatch;
+mak4_folder_watch folderWatch{};
 
 void dropAll() {
   std::lock_guard<std::mutex> g(lock);
@@ -619,8 +619,8 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
          "Folder preview hook is not installed in this Finder");
   if (command == "set") {
     if (!enabled.load()) {
-      need(folderWatch.start(CFSTR("/"), changed), "Cannot watch folder changes");
-      try { startWorkers(); } catch (...) { folderWatch.stop(); throw; }
+      need(mak4_folder_watch_start(&folderWatch, CFSTR("/"), changed), "Cannot watch folder changes");
+      try { startWorkers(); } catch (...) { mak4_folder_watch_stop(&folderWatch, nullptr); throw; }
       enabled = true;
       reloadViews();
     }
@@ -652,7 +652,7 @@ static int readyToUnload() {
 }
 void runtime::release() {
   enabled = false;
-  folderWatch.stop(work);
+  mak4_folder_watch_stop(&folderWatch, work);
   stopWorkers();
   if (initMethod && realInit && method_getImplementation(initMethod) == (IMP)iconForURL)
     method_setImplementation(initMethod, realInit);

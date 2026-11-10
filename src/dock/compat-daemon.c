@@ -377,6 +377,21 @@ static void register_client(struct mak4_dock_client_registration *request, Owner
 	fail_request(&request->header, KERN_SUCCESS); /* optional synchronous MIG acknowledgment */
 }
 
+static int32_t read_dock_int_pref(CFStringRef key, int32_t fallback)
+{
+	CFPropertyListRef v = CFPreferencesCopyAppValue(key, CFSTR("com.apple.dock"));
+	int32_t out = fallback;
+	if (v) {
+		if (CFGetTypeID(v) == CFNumberGetTypeID()) {
+			int32_t raw = 0;
+			if (CFNumberGetValue((CFNumberRef)v, kCFNumberSInt32Type, &raw) && raw > 0)
+				out = raw;
+		}
+		CFRelease(v);
+	}
+	return out;
+}
+
 static void handle_message(mach_msg_header_t *header, size_t capacity)
 {
 	size_t offset = round_msg(header->msgh_size);
@@ -406,6 +421,50 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 			return;
 		}
 		register_client((struct mak4_dock_client_registration *)header, owner, &trailer->msgh_audit);
+		return;
+	}
+	if (header->msgh_id == MAK4_DOCK_EXPOSE_CORNERS_MSG) {
+		struct mak4_dock_expose_corners_reply reply;
+		static const CFStringRef keys[4] = {
+			CFSTR("wvous-tl-corner"), CFSTR("wvous-bl-corner"),
+			CFSTR("wvous-tr-corner"), CFSTR("wvous-br-corner")
+		};
+		int i;
+		if (header->msgh_size != sizeof(mach_msg_header_t) || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
+			fail_request(header, MIG_BAD_ARGUMENTS);
+			return;
+		}
+		memset(&reply, 0, sizeof reply);
+		reply.ndr = NDR_record;
+		CFPreferencesAppSynchronize(CFSTR("com.apple.dock"));
+		for (i = 0; i < 4; ++i)
+			reply.corners[i] = read_dock_int_pref(keys[i], 1);
+		send_reply(header, &reply.header, sizeof reply);
+		return;
+	}
+	if (header->msgh_id == MAK4_DOCK_EXPOSE_CORNERS_MOD_MSG) {
+		struct mak4_dock_expose_corners_mod_reply reply;
+		static const CFStringRef corner_keys[4] = {
+			CFSTR("wvous-tl-corner"), CFSTR("wvous-bl-corner"),
+			CFSTR("wvous-tr-corner"), CFSTR("wvous-br-corner")
+		};
+		static const CFStringRef mod_keys[4] = {
+			CFSTR("wvous-tl-modifier"), CFSTR("wvous-bl-modifier"),
+			CFSTR("wvous-tr-modifier"), CFSTR("wvous-br-modifier")
+		};
+		int i;
+		if (header->msgh_size != sizeof(mach_msg_header_t) || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
+			fail_request(header, MIG_BAD_ARGUMENTS);
+			return;
+		}
+		memset(&reply, 0, sizeof reply);
+		reply.ndr = NDR_record;
+		CFPreferencesAppSynchronize(CFSTR("com.apple.dock"));
+		for (i = 0; i < 4; ++i) {
+			reply.corners[i] = read_dock_int_pref(corner_keys[i], 1);
+			reply.modifiers[i] = read_dock_int_pref(mod_keys[i], 0);
+		}
+		send_reply(header, &reply.header, sizeof reply);
 		return;
 	}
 	if (header->msgh_id == MAK4_DOCK_WORKSPACE_COUNT_MSG) {
@@ -506,6 +565,36 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 		if (!mak4_dock_set_bool_preference(request->key, &reply.status)) {
 			fail_request(header, KERN_NOT_SUPPORTED);
 			return;
+		}
+		send_reply(header, &reply.header, sizeof reply);
+		return;
+	}
+	if (header->msgh_id == MAK4_DOCK_ENUM_PREF_MSG) {
+		const struct mak4_dock_bool_pref_req *request = (const struct mak4_dock_bool_pref_req *)header;
+		struct mak4_dock_bool_pref_reply reply;
+		CFPropertyListRef effect;
+		if (header->msgh_size != sizeof *request || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
+			fail_request(header, MIG_BAD_ARGUMENTS);
+			return;
+		}
+		if (memcmp(&request->ndr, &NDR_record, sizeof NDR_record)) {
+			fail_request(header, MIG_BAD_ARGUMENTS);
+			return;
+		}
+		memset(&reply, 0, sizeof reply);
+		reply.ndr = NDR_record;
+		/* Native Dock 0x100065830: mineffect enum (1=genie, 2=scale, 3=suck). */
+		reply.value = 1;
+		CFPreferencesAppSynchronize(CFSTR("com.apple.dock"));
+		effect = CFPreferencesCopyAppValue(CFSTR("mineffect"), CFSTR("com.apple.dock"));
+		if (effect) {
+			if (CFGetTypeID(effect) == CFStringGetTypeID()) {
+				if (CFStringCompare((CFStringRef)effect, CFSTR("scale"), 0) == kCFCompareEqualTo)
+					reply.value = 2;
+				else if (CFStringCompare((CFStringRef)effect, CFSTR("suck"), 0) == kCFCompareEqualTo)
+					reply.value = 3;
+			}
+			CFRelease(effect);
 		}
 		send_reply(header, &reply.header, sizeof reply);
 		return;
