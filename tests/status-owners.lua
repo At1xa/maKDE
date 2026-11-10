@@ -2,18 +2,18 @@ package.path = 'src/?.lua;' .. package.path
 local owners = require('status-owners')
 local function check(value, message) if not value then error(message, 2) end end
 local text = table.concat({
-	"25 Control Center pid=1024 'Status' x=0 y=0 w=1 h=1 alpha=1.00 #1",
-	"25 pid=77 'untitled' x=0 y=0 w=1 h=1 alpha=1.00 #2",
+	"1024",
+	"77",
 	"24 Dock pid=55 'Dock' x=0 y=0 w=1 h=1 alpha=1.00 #3",
 	"30 Window Server pid=88 'Window Server' x=0 y=0 w=1 h=1 alpha=1.00 #4",
-	"25 Foo Bar Baz pid=9 'Name' x=0 y=0 w=1 h=1 alpha=1.00 #5",
-	"25 Control Center pid=1024 'Status' x=0 y=0 w=1 h=1 alpha=1.00 #6",
-	"25 Bad pid=nope 'Name' x=0 y=0 w=1 h=1 alpha=1.00 #7",
-	" 25 Leading pid=12 'Name' x=0 y=0 w=1 h=1 alpha=1.00 #8",
+	"9",
+	"1024",
+	"0",
+	"-1",
 }, '\n')
 local pids = owners.parse(text)
 check(#pids == 3 and pids[1] == 9 and pids[2] == 77 and pids[3] == 1024,
-	'layer 25 pids are unique and sorted')
+	'positive owner pids are unique and sorted')
 check(owners.excluded(nil), 'an exited process is excluded')
 check(owners.excluded('/System/Library/PrivateFrameworks/SkyLight.framework/WindowServer'),
 	'WindowServer is excluded')

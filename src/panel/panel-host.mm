@@ -40,6 +40,7 @@ static void milestone(const char *name){
 #include "../menubar/spaces.h"
 #include "../menubar/native-overview.h"
 #include "status-notice.h"
+#include "status-discovery.h"
 #include "../menubar/status-pixels.h"
 #include "../menubar/status-transport.h"
 #include <libproc.h>
@@ -105,6 +106,8 @@ static NSString *drawnApplet(NSDictionary *item){
  BOOL _running;
  struct mak4_update_schedule _updates;
  struct mak4_status_notice *_statusRegistrations;
+ dispatch_source_t _statusScanTimer;
+ BOOL _statusScanPending;
  NSMutableSet<NSNumber *> *_statusPending;
  struct mak4_status_launches *_statusLaunches;
  struct mak4_status_startup _statusStartup;
@@ -176,6 +179,7 @@ static NSString *drawnApplet(NSDictionary *item){
 - (void)dealloc {
  mak4_overview_stop(&_overview);
  mak4_status_notice_stop(_statusRegistrations);
+ if(_statusScanTimer)dispatch_source_cancel(_statusScanTimer);
  mak4_window_events_stop(_windowEvents);
  mak4_window_moves_destroy(_moves);
  if(_watchingApplets)tray_applets_unwatch();
@@ -940,16 +944,12 @@ static bool disposableOwner(pid_t pid){
 }
 // An owner that registers a status item after panel on gets the status runtime, as the
 // owners present then did: the same command, log and record.
-- (void)statusItemsChanged {
- if(!_running || !self.coordinatesStatus)return;
- if(mak4_status_startup_pending(&_statusStartup))return;
+- (void)attachStatusOwners:(NSSet<NSNumber *> *)discovered {
  NSString *state=[self statusState],*record=[state stringByAppendingPathComponent:@"status.pids"];
  NSMutableSet<NSNumber *> *hosted=[NSMutableSet new];
  for(NSString *line in [[NSString stringWithContentsOfFile:record encoding:NSUTF8StringEncoding error:nil] ?: @"" componentsSeparatedByString:@"\n"])
   if(line.intValue>0)[hosted addObject:@(line.intValue)];
- NSArray *windows=CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll,kCGNullWindowID));
- NSMutableSet<NSNumber *> *owners=[NSMutableSet new];
- for(NSDictionary *window in windows)if([window[(id)kCGWindowLayer] intValue]==25)[owners addObject:window[(id)kCGWindowOwnerPID]];
+ NSMutableSet<NSNumber *> *owners=[discovered mutableCopy];
  [owners addObjectsFromArray:_traySurfaces.allKeys];
  if(!_statusPending)_statusPending=[NSMutableSet new];
  for(NSNumber *pid in owners){
@@ -965,6 +965,22 @@ static bool disposableOwner(pid_t pid){
   __weak MAK4PanelHost *weak=self;
   if(!mak4_status_launch(_statusLaunches,_root,state,pid.intValue,^(int success){MAK4PanelHost *owner=weak;if(owner){[owner->_statusPending removeObject:pid];if(!success)[owner->_statusRebinds removeObjectForKey:pid];}})){[_statusPending removeObject:pid];[_statusRebinds removeObjectForKey:pid];}
  }
+}
+- (void)statusItemsChanged {
+ if(!_running || !self.ownsSessionEndpoint || !self.coordinatesStatus ||
+    _statusScanPending || mak4_status_startup_pending(&_statusStartup))return;
+ _statusScanPending=YES;
+ NSUInteger generation=_generation;
+ __weak MAK4PanelHost *weak=self;
+ dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
+  NSSet<NSNumber *> *owners=CFBridgingRelease(mak4_status_discover());
+  dispatch_async(dispatch_get_main_queue(),^{
+   MAK4PanelHost *host=weak;
+   if(!host || !host->_running || host->_generation!=generation)return;
+   host->_statusScanPending=NO;
+   [host attachStatusOwners:owners];
+  });
+ });
 }
 - (void)readTrayPixels {
  // Replaced frames, acknowledged to their owners once the layers showing
@@ -1124,6 +1140,15 @@ static void appletsChanged(void *context){
  milestone("applets");[self repairDock:nil];milestone("Dock session");
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations=mak4_status_notice_start(^{[weak statusItemsChanged];});
+ if(self.ownsSessionEndpoint && self.coordinatesStatus &&
+    NSProcessInfo.processInfo.operatingSystemVersion.majorVersion>=27){
+  // Scene items can appear without a SkyLight status-window notification.
+  _statusScanTimer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+  dispatch_source_set_timer(_statusScanTimer,dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),
+      5*NSEC_PER_SEC,NSEC_PER_SEC);
+  dispatch_source_set_event_handler(_statusScanTimer,^{[weak statusItemsChanged];});
+  dispatch_resume(_statusScanTimer);
+ }
  milestone("visibility");mak4_overview_start(&_overview,0,^(int active){
   MAK4PanelHost *owner=weak;if(!owner)return;
   if(active)for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
@@ -1190,6 +1215,8 @@ static void appletsChanged(void *context){
  if(_backgroundPrepare){dispatch_group_wait(_backgroundPrepare,DISPATCH_TIME_FOREVER);_backgroundPrepare=nil;}
  if(self.ownsSessionEndpoint)mak4_minimize_publish_stop();
  _running=NO;
+ if(_statusScanTimer){dispatch_source_cancel(_statusScanTimer);_statusScanTimer=nil;}
+ _statusScanPending=NO;
  mak4_status_startup_finish(&_statusStartup);
  mak4_owner_watch_stop(_statusStartupWatch);_statusStartupWatch=nullptr;
  if(_statusStartupWatched){notify_cancel(_statusStartupToken);_statusStartupWatched=NO;}

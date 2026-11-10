@@ -2,17 +2,13 @@ package.path = (debug.getinfo(1, 'S').source:match('^@(.*)/') or '.') .. '/?.lua
 local proc = require('proc')
 local M = {}
 
--- Status items publish their windows at layer 25; top-windows prints candidate
--- windows one per line with the owning pid.
 function M.parse(text)
 	local seen, pids = {}, {}
 	for line in text:gmatch('[^\n]+') do
-		if line:match('^25%s') then
-			local pid = tonumber(line:match('%spid=(%d+)'))
-			if pid and pid > 0 and not seen[pid] then
-				seen[pid] = true
-				pids[#pids + 1] = pid
-			end
+		local pid = tonumber(line:match('^(%d+)$'))
+		if pid and pid > 0 and not seen[pid] then
+			seen[pid] = true
+			pids[#pids + 1] = pid
 		end
 	end
 	table.sort(pids)
@@ -27,7 +23,7 @@ function M.excluded(path)
 end
 
 function M.list(tool)
-	local cached, text = os.getenv('MAK4_TOP_WINDOWS_FILE')
+	local cached, text = os.getenv('MAK4_STATUS_OWNERS_FILE')
 	if cached and #cached > 0 then
 		local file = io.open(cached, 'r')
 		if file then
@@ -37,8 +33,8 @@ function M.list(tool)
 	end
 	if not text then
 		local status
-		status, text = proc.capture({tool, '--all'})
-		assert(status == 0, tool .. ' could not list status windows (status ' .. status .. ')')
+		status, text = proc.capture({tool, '--status-owners'})
+		assert(status == 0, tool .. ' could not list status owners (status ' .. status .. ')')
 	end
 	local owners = {}
 	for _, pid in ipairs(M.parse(text)) do

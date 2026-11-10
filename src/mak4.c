@@ -1408,14 +1408,14 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		fflush(NULL);
 		_exit(failed != 0);
 	}
-	top_path = pathf("%s/top-windows.%d", panel_state, (int)getpid());
+	top_path = pathf("%s/status-owners.%d", panel_state, (int)getpid());
 	top_fd = open(top_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	top_job = -1;
 	if (top_fd >= 0) {
 		struct vec a = {0};
 
 		vpush_owned(&a, pathf("%s/build/top-windows", root));
-		vpush(&a, "--all");
+		vpush(&a, "--status-owners");
 		top_job = spawn_exec(vargv(&a), top_fd, -2);
 		vfree(&a);
 		close(top_fd);
@@ -1432,11 +1432,11 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	status_start = now_ms();
 	if (!status_rc && !rc && !icon_rc) {
 		if (!top_rc)
-			setenv("MAK4_TOP_WINDOWS_FILE", top_path, 1);
+			setenv("MAK4_STATUS_OWNERS_FILE", top_path, 1);
 		status_rc = panel_status("apply",
 		    pathf("%s/status.log", panel_state),
 		    (int)status_items->n, status_items->v);
-		unsetenv("MAK4_TOP_WINDOWS_FILE");
+		unsetenv("MAK4_STATUS_OWNERS_FILE");
 	}
 	unlink(top_path);
 	free(top_path);

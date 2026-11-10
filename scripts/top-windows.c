@@ -3,6 +3,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdio.h>
 #include <string.h>
+#include "../src/panel/status-discovery.h"
 
 static int
 intvalue(CFDictionaryRef dict, CFStringRef key, int fallback)
@@ -43,6 +44,16 @@ stringvalue(CFDictionaryRef dict, CFStringRef key, char *buf, size_t size,
 	return fallback;
 }
 
+static void
+printpid(const void *value, void *unused)
+{
+	int pid;
+
+	(void)unused;
+	if (CFNumberGetValue(value, kCFNumberIntType, &pid))
+		printf("%d\n", pid);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -50,6 +61,13 @@ main(int argc, char **argv)
 	CFArrayRef list;
 	CFIndex i, count;
 
+	if (argc == 2 && !strcmp(argv[1], "--status-owners")) {
+		CFSetRef owners = mak4_status_discover();
+
+		CFSetApplyFunction(owners, printpid, NULL);
+		CFRelease(owners);
+		return 0;
+	}
 	list = CGWindowListCopyWindowInfo(all ? kCGWindowListOptionAll :
 	    kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
 	if (!list)
