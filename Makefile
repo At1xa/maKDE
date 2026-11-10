@@ -67,9 +67,9 @@ test-window-events: build/window-events-live-test build/window-events-test
 	./build/window-events-live-test
 test-native-menu-frames: test-window-events
 
-build/dock-tile.dylib: src/dock/tile.cpp src/dock/image.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/calls.o
+build/dock-tile.dylib: src/dock/tile.c src/dock/image.h src/dock/port.h src/objc.h src/inject/unload.h src/inject/calls.h build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/calls.o $(CACHE_LIBS) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S $< build/calls.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 
 build/import-page.o: src/dock/import-page.c src/dock/import-page.h
 
@@ -139,16 +139,16 @@ test-dock-retirement-live: build/dock-retirement-probe.dylib build/dock-retireme
 test-dock-minimize-live: build/dock-retirement-client
 	luajit tests/dock-minimize.lua
 
-build/dock-services.dylib: src/dock/services.cpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+build/dock-services.dylib: src/dock/services.c src/dock/port.h src/inject/unload.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S $< -framework CoreFoundation -lobjc -o $@
 
-build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
+build/dock-client-probe: scripts/dock-client-probe.mm src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/registration-protocol.o build/native-dock-spaces.o build/native-dock-geometry.o -framework AppKit -o $@
 
 # Read-only contract recovery against native Dock; never part of production.
-build/dock-registration-test: scripts/dock-registration-probe.mm src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o
+build/dock-registration-test: scripts/dock-registration-probe.mm src/dock/registration-protocol.h build/registration-protocol.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations $< build/registration-protocol.o -framework AppKit -framework Carbon -o $@
 .PHONY: test-dock-registration
@@ -171,7 +171,7 @@ build/mak4-dockd: src/dock/compat-daemon.c src/dock/preference-protocol.h build/
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/registration-protocol.o build/preference-protocol.o build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework CoreFoundation -framework Security -framework ApplicationServices -lbsm -o $@
 
-build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.hpp src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.hpp src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
+build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-deprecated-declarations -fobjc-arc $< build/registration-protocol.o build/preference-protocol.o build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework Foundation -framework ApplicationServices -o $@
 
@@ -254,9 +254,9 @@ test-lifetimes: $(LIFETIME_FIXTURES)
 test-preview: build/preview-test
 	./build/preview-test
 
-build/window-buttons.dylib: src/buttons/runtime.cpp src/dock/port.hpp src/iconcache.hpp src/inject/unload.h
+build/window-buttons.dylib: src/buttons/runtime.c src/dock/port.h src/dock/image.h src/objc.h src/inject/unload.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< $(CACHE_LIBS) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S $< -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 
 build/buttons-restore-probe: scripts/buttons-restore-probe.m
 	@mkdir -p build

@@ -4,7 +4,7 @@
 #include <cstdio>
 #include <dlfcn.h>
 #include <initializer_list>
-#include "../src/dock/registration-protocol.hpp"
+#include "../src/dock/registration-protocol.h"
 #include "../src/dock/native-geometry.h"
 int main(int argc,char **argv){@autoreleasepool{
  if(argc==4 && !strcmp(argv[1],"--spring-compat")){
@@ -44,7 +44,7 @@ int main(int argc,char **argv){@autoreleasepool{
  }
  if(argc==2 && !strcmp(argv[1],"--get-compat-orientation")){
   auto get=(int32_t(*)(int32_t *,int32_t *))dlsym(RTLD_DEFAULT,"CoreDockGetOrientationAndPinning");
-  dockCompatibility::ClientGeometry geometry{};
+  mak4_dock_client_geometry geometry{};
   mak4_dock_geometry nativeGeom;
   if(!get || !mak4_dock_geometry_read(&nativeGeom))return 2;
   geometry={};geometry.ndr=NDR_record;
@@ -66,8 +66,8 @@ int main(int argc,char **argv){@autoreleasepool{
   auto result=send(callback,serial);
   alignas(8) unsigned char bytes[1024]{};auto header=(mach_msg_header_t *)bytes;
   auto received=result?result:mach_msg(header,MACH_RCV_MSG|MACH_RCV_TIMEOUT,0,sizeof bytes,callback,3000,MACH_PORT_NULL);
-  dockCompatibility::ClientGeometry geometry{};
-  bool valid=received==MACH_MSG_SUCCESS && dockCompatibility::clientGeometry(header,sizeof bytes,geometry);
+  mak4_dock_client_geometry geometry{};
+  bool valid=received==MACH_MSG_SUCCESS && mak4_dock_client_geometry_decode(header,sizeof bytes,&geometry)!=0;
   if(received==MACH_MSG_SUCCESS)mach_msg_destroy(header);
   mach_port_destroy(mach_task_self(),callback);
   if(!valid){fprintf(stderr,"FAIL: native HIServices registration result=%x\n",received);return 1;}

@@ -4,7 +4,7 @@
 #import <Carbon/Carbon.h>
 #include <servers/bootstrap.h>
 #include <cstdio>
-#include "../src/dock/registration-protocol.hpp"
+#include "../src/dock/registration-protocol.h"
 int main(){@autoreleasepool{
  ProcessSerialNumber psn{};if(GetCurrentProcess(&psn))return 1;
  mach_port_t dock=0,callback=0;
@@ -12,13 +12,13 @@ int main(){@autoreleasepool{
  if(mach_port_allocate(mach_task_self(),MACH_PORT_RIGHT_RECEIVE,&callback))return 3;
  if(mach_port_insert_right(mach_task_self(),callback,callback,MACH_MSG_TYPE_MAKE_SEND))return 4;
  uint64_t serial;static_assert(sizeof serial==sizeof psn,"opaque PSN");memcpy(&serial,&psn,sizeof serial);
- auto request=dockCompatibility::clientRegistration(dock,callback,serial);
+ mak4_dock_client_registration request{}; mak4_dock_client_registration_init(&request,dock,callback,serial);
  auto sent=mach_msg(&request.header,MACH_SEND_MSG|MACH_SEND_TIMEOUT,sizeof request,0,0,2000,0);
  printf("requestSize=%zu psn=%u:%u sent=%x\n",sizeof request,psn.highLongOfPSN,psn.lowLongOfPSN,sent);
  alignas(8) unsigned char bytes[1024]{};auto header=(mach_msg_header_t *)bytes;
  auto received=sent?sent:mach_msg(header,MACH_RCV_MSG|MACH_RCV_TIMEOUT,0,sizeof bytes,callback,3000,0);
- dockCompatibility::ClientGeometry geometry{};
- bool valid=received==MACH_MSG_SUCCESS && dockCompatibility::clientGeometry(header,sizeof bytes,geometry);
+ mak4_dock_client_geometry geometry{};
+ bool valid=received==MACH_MSG_SUCCESS && mak4_dock_client_geometry_decode(header,sizeof bytes,&geometry)!=0;
  if(valid)printf("PASS: native initial callback id=%x size=%u rect=%g,%g,%g,%g reason=%d orientation=%d reserved=%d\n",header->msgh_id,header->msgh_size,geometry.x,geometry.y,geometry.width,geometry.height,geometry.reason,geometry.orientation,geometry.reserved);
  else fprintf(stderr,"FAIL: native registration callback result=%x id=%x size=%u\n",received,header->msgh_id,header->msgh_size);
  if(received==MACH_MSG_SUCCESS)mach_msg_destroy(header);

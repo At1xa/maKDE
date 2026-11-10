@@ -67,7 +67,7 @@ template <class R = id, class... A> R msg(id o, const char *s, A... a) {
   return ((R (*)(id, SEL, A...))objc_msgSend)(o, sel_registerName(s), a...);
 }
 inline id cls(const char *n) {
-  auto c = (id)objc_getClass(n);
+  id c = (id)objc_getClass(n);
   if (!c)
     throw std::runtime_error(std::string("Missing macOS class: ") + n);
   return c;

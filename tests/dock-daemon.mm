@@ -9,8 +9,35 @@
 #include <unistd.h>
 #include <stdexcept>
 #include <initializer_list>
-#include "../src/dock/preference-protocol.hpp"
-#include "../src/dock/registration-protocol.hpp"
+#include "../src/dock/preference-protocol.h"
+#include "../src/dock/registration-protocol.h"
+namespace dockCompatibility {
+constexpr mach_msg_id_t booleanPreferenceMessage = MAK4_DOCK_BOOL_PREF_MSG;
+constexpr mach_msg_id_t setBooleanPreferenceMessage = MAK4_DOCK_SET_BOOL_PREF_MSG;
+constexpr mach_msg_id_t floatPreferenceMessage = MAK4_DOCK_FLOAT_PREF_MSG;
+constexpr mach_msg_id_t setFloatPreferenceMessage = MAK4_DOCK_SET_FLOAT_PREF_MSG;
+constexpr mach_msg_id_t orientationPreferenceMessage = MAK4_DOCK_ORIENTATION_PREF_MSG;
+constexpr mach_msg_id_t workspaceCountMessage = MAK4_DOCK_WORKSPACE_COUNT_MSG;
+constexpr mach_msg_id_t registerClientMessage = MAK4_DOCK_REGISTER_CLIENT_MSG;
+using BooleanPreferenceRequest = mak4_dock_bool_pref_req;
+using BooleanPreferenceReply = mak4_dock_bool_pref_reply;
+using SetBooleanPreferenceRequest = mak4_dock_set_bool_pref_req;
+using SetBooleanPreferenceReply = mak4_dock_set_bool_pref_reply;
+using FloatPreferenceRequest = mak4_dock_bool_pref_req;
+using FloatPreferenceReply = mak4_dock_float_pref_reply;
+using SetFloatPreferenceRequest = mak4_dock_set_float_pref_req;
+using SetFloatPreferenceReply = mak4_dock_set_bool_pref_reply;
+using OrientationPreferenceReply = mak4_dock_orientation_pref_reply;
+using WorkspaceCountReply = mak4_dock_workspace_count_reply;
+using ClientRegistration = mak4_dock_client_registration;
+using ClientGeometry = mak4_dock_client_geometry;
+inline ClientRegistration clientRegistration(mach_port_t s, mach_port_t c, uint64_t id) {
+ ClientRegistration r; mak4_dock_client_registration_init(&r, s, c, id); return r;
+}
+inline bool clientGeometry(const mach_msg_header_t *m, size_t n, ClientGeometry &o) {
+ return mak4_dock_client_geometry_decode(m, n, &o) != 0;
+}
+}
 #include <dlfcn.h>
 #include "../src/dock/native-spaces.h"
 #include "../src/dock/spring-preferences.h"
