@@ -1033,12 +1033,12 @@ set(const char *path)
 	    id *, NULL) : 0;
 	if ((error = validate(parsed)))
 		return error;
-	if (!mak4_native_titles_admitted(1))
-		return "ERROR: native title producer retirement unavailable; "
-		    "integrated replacement not applied.\n";
 	live = (void (^)(void))objc_getAssociatedObject(NSApp, retirekey());
 	if (live && live != retireblock)
 		live();
+	if (!mak4_native_titles_admitted(1))
+		return "ERROR: native title producer retirement unavailable; "
+		    "integrated replacement not applied.\n";
 	restore(1);
 	if (!mak4_native_titles_start())
 		return "ERROR: native title producer retirement unavailable; "

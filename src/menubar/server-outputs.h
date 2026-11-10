@@ -3,7 +3,7 @@
 
 /* Requires stddef.h, stdint.h and stdio.h. */
 enum {
-	MAK4_OUTPUT_NATIVE = 0x39454108,
+	MAK4_OUTPUT_NATIVE = 0x39460108,
 	MAK4_OUTPUT_RETIRED = 0x52800028
 };
 

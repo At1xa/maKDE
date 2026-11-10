@@ -48,7 +48,7 @@ native(double reveal, double limit)
 int
 main(void)
 {
-	static const size_t offsets[] = {0x20, 0xe0, 0x290};
+	static const size_t offsets[] = {0x20, 0xd8, 0x240};
 	static const double values[] = {
 		-INFINITY, -1, -0.0, 0, .01, 1, INFINITY, NAN
 	};

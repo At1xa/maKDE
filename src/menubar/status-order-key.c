@@ -6,8 +6,9 @@
 #include "status-order-key.h"
 
 uint64_t
-mak4_status_order_key(void *item, uint32_t window, uint64_t fallback)
+mak4_status_order_key(void *item, uint64_t window, uint64_t fallback)
 {
+	static uint64_t last;
 	const void *key = sel_registerName("mak4StatusOrderSequence");
 	CFNumberRef stored;
 	uint64_t sequence = window ? window : fallback;
@@ -17,10 +18,16 @@ mak4_status_order_key(void *item, uint32_t window, uint64_t fallback)
 	stored = (CFNumberRef)objc_getAssociatedObject(item, key);
 	if (stored) {
 		CFNumberGetValue(stored, kCFNumberSInt64Type, &sequence);
+		if (sequence > last)
+			last = sequence;
 		return sequence;
 	}
 	if (!sequence)
 		return 0;
+	if (!window && sequence <= last)
+		sequence = last + 1;
+	if (sequence > last)
+		last = sequence;
 	stored = CFNumberCreate(NULL, kCFNumberSInt64Type, &sequence);
 	if (!stored)
 		abort();

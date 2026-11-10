@@ -49,12 +49,12 @@ static dyld_all_image_infos images(task_t task) {
     if (result.version < 15) throw std::runtime_error("unsupported dyld version");
     return result;
 }
-static uint64_t symbol(const char *name) {
+static uint64_t symbol(const char *name, int64_t cacheDelta) {
     void *p = dlsym(RTLD_DEFAULT, name);
     if (!p) throw std::runtime_error(std::string("missing symbol: ") + name);
-    return (uint64_t)ptrauth_strip(p, ptrauth_key_function_pointer);
+    return (uint64_t)((int64_t)(uint64_t)ptrauth_strip(p, ptrauth_key_function_pointer) + cacheDelta);
 }
-static std::string load(task_t task, const std::string &path, const std::string &command,
+static std::string load(task_t task, int64_t cacheDelta, const std::string &path, const std::string &command,
                         const std::string &argument, const std::string &token1, const std::string &token2,
                         const std::string &entry, bool existingOnly,
                         uint32_t offered, int *owned) {
@@ -86,17 +86,17 @@ static std::string load(task_t task, const std::string &path, const std::string 
         check(mach_vm_write(task, code, (vm_offset_t)mak4_bootstrap, (mach_msg_type_number_t)codeSize), "write code");
         check(mach_vm_protect(task, code, codeSize, false, VM_PROT_READ | VM_PROT_EXECUTE), "protect code RX");
         Request request{};
-        request.create = symbol("pthread_create_from_mach_thread");
+        request.create = symbol("pthread_create_from_mach_thread", cacheDelta);
         request.worker = code + (mak4_worker - mak4_bootstrap);
-        request.open = symbol("dlopen"); request.path = data + pathOffset;
-        request.detach = symbol("pthread_detach"); request.self = symbol("pthread_self");
-        request.lookup = symbol("dlsym"); request.close = symbol("dlclose");
+        request.open = symbol("dlopen", cacheDelta); request.path = data + pathOffset;
+        request.detach = symbol("pthread_detach", cacheDelta); request.self = symbol("pthread_self", cacheDelta);
+        request.lookup = symbol("dlsym", cacheDelta); request.close = symbol("dlclose", cacheDelta);
         // pthread_mach_thread_np returns a borrowed name that can disappear/recycle
         // before the controller checks exit. An owned right keeps that identity stable.
-        request.machThread = symbol("mach_thread_self");
+        request.machThread = symbol("mach_thread_self", cacheDelta);
         request.command = command.empty() ? 0 : data + commandOffset;
         request.argument = data + argOffset; request.entry = data + entryOffset;
-        request.consume = (token1.empty() && token2.empty()) ? 0 : symbol("sandbox_extension_consume");
+        request.consume = (token1.empty() && token2.empty()) ? 0 : symbol("sandbox_extension_consume", cacheDelta);
         request.token1 = token1.empty() ? 0 : data + token1Offset;
         request.token2 = token2.empty() ? 0 : data + token2Offset;
         request.mode = existingOnly || command == "verify" || command == "restore" || command == "release";
@@ -186,10 +186,11 @@ static std::string runInternal(pid_t pid, const std::string &path, const std::st
         }
         static const auto local = images(mach_task_self());
         auto remote = images(task);
-        if (!local.sharedCacheBaseAddress || local.sharedCacheBaseAddress != remote.sharedCacheBaseAddress ||
-            local.sharedCacheSlide != remote.sharedCacheSlide || memcmp(local.sharedCacheUUID, remote.sharedCacheUUID, 16))
+        if (!local.sharedCacheBaseAddress || !remote.sharedCacheBaseAddress ||
+            memcmp(local.sharedCacheUUID, remote.sharedCacheUUID, 16))
             throw std::runtime_error("target shared cache differs; refusing local symbol addresses");
-        auto reply = load(task, path, command, argument, token1, token2, entry, existingOnly, offered, owned);
+        int64_t cacheDelta = (int64_t)(remote.sharedCacheBaseAddress - local.sharedCacheBaseAddress);
+        auto reply = load(task, cacheDelta, path, command, argument, token1, token2, entry, existingOnly, offered, owned);
         return reply;
     } catch (...) { if(!provided)injection::forget(pid); throw; }
 }

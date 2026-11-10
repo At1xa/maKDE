@@ -375,8 +375,12 @@ static int
 replicaitem(id item)
 {
 	Class type = objc_getClass("NSStatusItemReplicant");
+	Ivar active = class_getInstanceVariable(objc_getClass("NSStatusItem"),
+	    "_activeItem");
 
-	return type && item && MSG1(BOOL, item, "isKindOfClass:", Class, type);
+	return kind(item, "NSStatusItem") &&
+	    ((active && object_getIvar(item, active)) ||
+	    (type && MSG1(BOOL, item, "isKindOfClass:", Class, type)));
 }
 
 static id
@@ -386,7 +390,12 @@ logicalitem(id item)
 	unsigned depth;
 
 	for (depth = 0; item && replicaitem(item) && depth < 8; ++depth) {
-		parent = getter(item, "parentItem");
+		Ivar active = class_getInstanceVariable(
+		    objc_getClass("NSStatusItem"), "_activeItem");
+
+		parent = active ? object_getIvar(item, active) : nil;
+		if (!parent)
+			parent = getter(item, "parentItem");
 		if (!kind(parent, "NSStatusItem") || parent == item)
 			return 0;
 		item = parent;
@@ -2096,6 +2105,7 @@ saveroot(id entry, id window, id item, id root, id button, Class proxy)
 	assign(&d->root, root);
 	assign(&d->button, button);
 	mak4_status_entry_set_item(d, item);
+	mak4_status_entry_sequence(entry);
 	d->buttonClass = button ? object_getClass(button) : Nil;
 	d->proxy = proxy;
 	d->savedFrame = MSG(CGRect, root, "frame");
@@ -2185,7 +2195,10 @@ hostclock(id window, id logical)
 		put(record, "ignore", boolean(MSG(BOOL, window,
 		    "ignoresMouseEvents")));
 		put(record, "ax", boolean(MSG(BOOL, root, "isAccessibilityHidden")));
-		if (!retired && logical &&
+		if (!retired && logical && kind(logical, "NSSceneStatusItem")) {
+			if (mak4_status_lifecycle_inert(logical))
+				put(record, "item", logical);
+		} else if (!retired && logical &&
 		    mak4_status_registration_retire(logical)) {
 			put(record, "item", logical);
 			mak4_status_lifecycle_inert(logical);
@@ -2334,7 +2347,6 @@ host(id window)
 {
 	id button = 0, item, logical, closed, entry, owned, wrapper, root;
 	Class proxy;
-	Ivar registration;
 	int own, windowed, candidate, rasterize;
 
 	if (MSG(long, window, "windowNumber") == 0 ||
@@ -2344,10 +2356,11 @@ host(id window)
 	if (!kind(item, "NSStatusItem") ||
 	    getter(item, "_window") != window)
 		return;
-	registration = class_getInstanceVariable(objc_getClass("NSStatusItem"),
-	    "_cgsItem");
-	if (!mak4_status_contract() || !registration ||
-	    !object_getIvar(item, registration))
+	if (!mak4_status_contract())
+		return;
+	if (!replicaitem(item) && (kind(item, "NSSceneStatusItem") ||
+	    kind(item, "NSLocalStatusItem")) &&
+	    !MSG1(BOOL, mak4_status_native_items(), "containsObject:", id, item))
 		return;
 	item = nativeitem(window, &button, 1);
 	proxy = item ? proxyfor(object_getClass(button)) : Nil;

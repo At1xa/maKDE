@@ -1047,6 +1047,14 @@ windowserver(const char *verb)
 		fputs("No report from WindowServer.\n", stderr);
 		status = 1;
 	}
+	if (status) {
+		char *logpath = pathf("%s.log", report);
+		char *logtext = read_text(logpath);
+		if (logtext && *logtext)
+			fputs(logtext, stderr);
+		free(logtext);
+		free(logpath);
+	}
 	free(report);
 	remove_tree(tmp);
 	if (status)

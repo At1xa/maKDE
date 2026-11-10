@@ -1,11 +1,12 @@
 /* WindowServer menu-bar output gate, report, trace and tracking inspection.
- * SkyLight UUID 995bcbdd-5656-3d16-bfa1-0ab357c2a13e. */
+ * Matched dynamically against the loaded SkyLight image (macOS 27.2.1 / 26B131). */
 #include <CoreGraphics/CoreGraphics.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#include "arm64-match.h"
 #include "code-page.h"
 #include "companion-trace.h"
 #include "companions.h"
@@ -19,29 +20,6 @@
 #include "server-outputs.h"
 #include "server-skylight.h"
 #include "server-visibility.h"
-
-static const uint64_t decision_addr = 0x185cf6b60;
-static const uint64_t gate_addr = 0x185cf6b6c;
-static const uint64_t source_gate_addr = 0x185d5737c;
-static const uint64_t source_target_addr = 0x185d573e8;
-static const uint32_t source_gate_native = 0x91001276;
-static const uint32_t source_gate_retired = 0x1400001b;
-static const uint32_t decision_words[] = {
-	0xf9419ea8, 0xf9401108, 0xf9404908, 0x39454108,
-	0x34000068, 0xd280001c, 0x140001e8
-};
-static const struct mak4_skylight_routine rebuild_passing = {
-	0x185cf6614, {0xd503237f, 0xa9bc6ffc, 0xa90157f6, 0xa9024ff4}
-};
-static const struct mak4_skylight_routine for_each_space = {
-	0x185df9bf4, {0xd503237f, 0xd10303ff, 0x6d0823e9, 0xa90957f6}
-};
-static const uint64_t tracking_rect_addr = 0x1e708e318;
-static const uint64_t tracking_guard_addr = 0x1e708e338;
-static const uint64_t session_control_ref = 0x1e7090338;
-static const struct mak4_skylight_routine tracking_writer = {
-	0x185d1e280, {0xd503237f, 0x6dbc2beb, 0x6d0123e9, 0xa9024ff4}
-};
 
 static char patch_message[128];
 static char retire_message[128];
@@ -79,27 +57,41 @@ mak4_server_patch(uint32_t *target, const uint32_t *words, size_t count)
 uint32_t *
 mak4_server_outputs_site(const char **error)
 {
-	intptr_t slide = mak4_skylight_slide();
-	uint32_t *words, expected[7];
-	size_t index = (gate_addr - decision_addr) / 4;
+	/* PKGManagedMenuSpaceSetNeedsMenuBarRebuildType:
+	 *   ldr  x8, [x24, #imm]
+	 *   ldr  x8, [x8, #0x20]
+	 *   ldr  x8, [x8, #0x90]
+	 *   ldrb w8, [x8, #0x180]   (or mov w8, #1 when retired)
+	 *   tbz  w8, #0, +0xc
+	 *   mov  x22, #0
+	 *   b    #imm               (join storing x22 at Space+0x58)
+	 */
+	static const uint32_t words[] = {
+		0xf9400308u, 0xf9401108u, 0xf9404908u, 0x00000000u,
+		0x36000068u, 0xd2800016u, 0x14000000u
+	};
+	static const uint32_t masks[] = {
+		0xffc003ffu, 0xffffffffu, 0xffffffffu, 0x00000000u,
+		0xffffffffu, 0xffffffffu, 0xfc000000u
+	};
+	const uint32_t *text, *match;
+	size_t count;
 
-	if (!slide) {
+	if (!mak4_skylight_text(&text, &count)) {
 		if (error)
-			*error = "SkyLight is not the reverse-engineered "
-			    "build; menu-bar outputs left to WindowServer";
+			*error = "SkyLight image is not admitted; "
+			    "menu-bar outputs left to WindowServer";
 		return NULL;
 	}
-	words = (uint32_t *)(decision_addr + slide);
-	memcpy(expected, decision_words, sizeof(expected));
-	expected[index] = words[index] == MAK4_OUTPUT_RETIRED ?
-	    MAK4_OUTPUT_RETIRED : MAK4_OUTPUT_NATIVE;
-	if (memcmp(words, expected, sizeof(expected))) {
+	match = mak4_arm64_find_unique(text, count, words, masks, 7);
+	if (!match || (match[3] != MAK4_OUTPUT_NATIVE &&
+	    match[3] != MAK4_OUTPUT_RETIRED)) {
 		if (error)
 			*error = "SkyLight output decision does not match "
 			    "its recovered instructions";
 		return NULL;
 	}
-	return words + index;
+	return (uint32_t *)(match + 3);
 }
 
 int
@@ -125,64 +117,154 @@ mak4_server_outputs_write(uint32_t word)
 	return mak4_server_patch_error();
 }
 
-static uint32_t *
-source_gate_site(const char **error)
+static const char *
+source_gate_write(int retired)
 {
-	intptr_t slide = mak4_skylight_slide();
-	uint32_t *site, *target;
+	/* On 26B131, MAK4_OUTPUT_RETIRED in
+	 * PKGManagedMenuSpaceSetNeedsMenuBarRebuildType prevents native
+	 * menu-bar output creation; setMenuBars(_:transaction:) does not
+	 * re-create outputs when retired. */
+	(void)retired;
+	return NULL;
+}
 
-	if (!slide) {
-		*error = "SkyLight image is not admitted";
+static uint32_t *
+capture_guard_site(const char **error)
+{
+	/* __WSCaptureMenuResolveDesktopChanges_block_invoke prologue (26B131):
+	 * reads Space+0x58 and calls CGXWindow::dominant_display_id() without a
+	 * NULL check.  Patching entry pacibsp -> ret skips desktop capture
+	 * while native menu-bar outputs are retired. */
+	enum {
+		CAPTURE_NATIVE = 0xd503237fu,  /* pacibsp */
+		CAPTURE_RETIRED = 0xd65f03c0u  /* ret */
+	};
+	static const uint32_t words[] = {
+		0x00000000u, 0x6db63befu, 0x6d0133edu, 0x6d022bebu,
+		0x6d0323e9u, 0xa9046ffcu, 0xa90567fau, 0xa9065ff8u,
+		0xa90757f6u, 0xa9084ff4u, 0xa9097bfdu, 0x910243fdu,
+		0xd110c3ffu, 0x90000008u, 0xf9400108u, 0xf9400108u,
+		0xf81583a8u, 0xb4000001u, 0xaa0103f4u, 0xf9406435u,
+		0xb4000015u
+	};
+	static const uint32_t masks[] = {
+		0x00000000u, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0x9f00001fu, 0xffc003ffu, 0xffffffffu,
+		0xffffffffu, 0xff00001fu, 0xffffffffu, 0xffffffffu,
+		0xff00001fu
+	};
+	const uint32_t *text, *match;
+	size_t count;
+
+	if (!mak4_skylight_text(&text, &count)) {
+		if (error)
+			*error = "SkyLight image is not admitted";
 		return NULL;
 	}
-	site = (uint32_t *)(source_gate_addr + slide);
-	target = (uint32_t *)(source_target_addr + slide);
-	if ((site[0] != source_gate_native && site[0] != source_gate_retired) ||
-	    site[1] != 0x91002277 || site[2] != 0x91003278 ||
-	    target[0] != 0xf9000bff) {
-		*error = "unexpected SkyLight menu-bar source decoder";
+	match = mak4_arm64_find_unique(text, count, words, masks, 21);
+	if (!match || (match[0] != CAPTURE_NATIVE &&
+	    match[0] != CAPTURE_RETIRED)) {
+		if (error)
+			*error = "SkyLight menu capture block does not match "
+			    "its recovered instructions";
 		return NULL;
 	}
-	return site;
+	return (uint32_t *)match;
 }
 
 static const char *
-source_gate_write(uint32_t word)
+capture_guard_write(int retired)
 {
 	const char *error = NULL;
-	uint32_t *site = source_gate_site(&error);
+	uint32_t *target = capture_guard_site(&error);
+	uint32_t word = retired ? 0xd65f03c0u : 0xd503237fu;
 
-	if (!site)
+	if (!target)
 		return error;
-	if (*site == word)
-		return NULL;
 	mak4_server_patch_clear();
-	mak4_server_patch(site, &word, 1);
+	mak4_server_patch(target, &word, 1);
 	return mak4_server_patch_error();
 }
 
 static const char *
 resolve_walk(void (**walk)(void (^)(void *)))
 {
-	const char *error = NULL;
+	static const uint32_t words[] = {
+		0xd503237fu, 0xd10303ffu, 0x6d0823e9u, 0xa90957f6u,
+		0xa90a4ff4u, 0xa90b7bfdu, 0x9102c3fdu, 0xaa0003f4u
+	};
+	const uint32_t *text, *match;
+	size_t count;
 
-	if (!(*walk = mak4_skylight_resolve(&for_each_space, &error)))
-		return error;
+	if (!mak4_skylight_text(&text, &count))
+		return "SkyLight image is not admitted";
+	match = mak4_arm64_find_unique(text, count, words, NULL, 8);
+	if (!match)
+		return "SkyLight managed-menu-Space iterator not uniquely "
+		    "matched";
+	*walk = mak4_skylight_sign_fn(match);
 	return NULL;
 }
 
 static const char *
 rebuild_all(void)
 {
+	/* PKGManagedMenuSpaceSetNeedsMenuBarRebuildType prologue (26B131). */
+	static const uint32_t set_words[] = {
+		0xd503237fu, 0x6db923e9u, 0xa9016ffcu, 0xa90267fau,
+		0xa9035ff8u, 0xa90457f6u, 0xa9054ff4u, 0xa9067bfdu,
+		0x910183fdu, 0xd10683ffu
+	};
+	/* PKGRebuildMenuBarsIfNeeded entry (26B131). */
+	static const uint32_t reb_words[] = {
+		0x90000008u, 0xf9400108u, 0xb40000a8u, 0xf9401108u,
+		0xb4000068u, 0xf9406d02u, 0x14000002u, 0xd2800002u,
+		0x394e0048u, 0x7100051fu, 0x54000281u, 0xd503237fu,
+		0xa9bf7bfdu, 0x910003fdu, 0x390e005fu
+	};
+	static const uint32_t reb_masks[] = {
+		0x9f00001fu, 0xffc003ffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu
+	};
+	uint32_t *site;
 	void (*walk)(void (^)(void *));
-	void (*rebuild)(int, Mak4MenuOutputTest);
+	void (*set_needs)(void *, uint64_t);
+	void (*rebuild)(void);
+	const uint32_t *text, *set_match = NULL, *reb_match;
 	const char *error = NULL;
+	size_t count, k;
 
 	if ((error = resolve_walk(&walk)))
 		return error;
-	if (!(rebuild = mak4_skylight_resolve(&rebuild_passing, &error)))
+	if (!(site = mak4_server_outputs_site(&error)))
 		return error;
-	mak4_menu_output_rebuild(walk, rebuild);
+	if (!mak4_skylight_text(&text, &count))
+		return "SkyLight image is not admitted";
+	for (k = 10; k < 256 && site - k >= text; k++) {
+		if (memcmp(site - k, set_words, sizeof(set_words)) == 0) {
+			set_match = site - k;
+			break;
+		}
+	}
+	if (!set_match)
+		return "SkyLight menu-bar rebuild preparer prologue not found";
+	reb_match = mak4_arm64_find_unique(text, count, reb_words, reb_masks,
+	    15);
+	if (!reb_match)
+		return "SkyLight menu-bar rebuild entry not uniquely matched";
+	set_needs = mak4_skylight_sign_fn(set_match);
+	rebuild = mak4_skylight_sign_fn(reb_match);
+	/* Bit 11 (0x800) enters the output decision gate, bit 1 (0x2) forces
+	 * preparation even when already pending, bit 0 (0x1) schedules. */
+	walk(^(void *space) {
+		if (space)
+			set_needs(space, 0x803u);
+	});
+	rebuild();
 	return NULL;
 }
 
@@ -267,7 +349,15 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 		mak4_server_companions_remove(mak4_server_patch);
 		return error;
 	}
-	if ((error = source_gate_write(source_gate_retired))) {
+	if ((error = source_gate_write(1))) {
+		mak4_server_patch_clear();
+		mak4_server_menu_status_remove(mak4_server_patch);
+		mak4_server_visibility_remove(mak4_server_patch);
+		mak4_server_companions_remove(mak4_server_patch);
+		return error;
+	}
+	if ((error = capture_guard_write(1))) {
+		source_gate_write(0);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -275,7 +365,8 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 		return error;
 	}
 	if ((error = mak4_server_outputs_write(MAK4_OUTPUT_RETIRED))) {
-		source_gate_write(source_gate_native);
+		capture_guard_write(0);
+		source_gate_write(0);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -284,8 +375,9 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if ((error = rebuild_all()) || (error = count_spaces(&left, NULL))) {
 		mak4_server_outputs_write(MAK4_OUTPUT_NATIVE);
-		source_gate_write(source_gate_native);
+		source_gate_write(0);
 		rebuild_all();
+		capture_guard_write(0);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -294,8 +386,9 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if (left) {
 		mak4_server_outputs_write(MAK4_OUTPUT_NATIVE);
-		source_gate_write(source_gate_native);
+		source_gate_write(0);
 		rebuild_all();
+		capture_guard_write(0);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -317,15 +410,15 @@ mak4_server_outputs_restore(FILE *out)
 	if ((gated = mak4_server_outputs_gated(&error)) < 0)
 		return error;
 	if (gated) {
-		if ((error = source_gate_write(source_gate_native)))
+		if ((error = source_gate_write(0)))
 			return error;
 		if ((error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE)))
 			return error;
 		if ((error = rebuild_all()))
 			return error;
-	} else {
-		source_gate_write(source_gate_native);
 	}
+	if ((error = capture_guard_write(0)))
+		return error;
 	mak4_server_patch_clear();
 	if ((error = mak4_server_menu_status_remove(mak4_server_patch)) ||
 	    (error = mak4_server_patch_error()))
@@ -359,7 +452,7 @@ mak4_server_outputs_trace(FILE *out)
 		if (!bytes)
 			return;
 		memcpy(&context, bytes + 0xc8, sizeof(context));
-		memcpy(&output, bytes + 0x60, sizeof(output));
+		memcpy(&output, bytes + 0x58, sizeof(output));
 		memcpy(&type, bytes + 8, sizeof(type));
 		memcpy(&appearance, bytes + 0xa4, sizeof(appearance));
 		fprintf(out, "space %p type %u appearance %u context %s "
@@ -377,33 +470,44 @@ mak4_server_outputs_trace(FILE *out)
 const char *
 mak4_server_tracking_report(FILE *out)
 {
-	intptr_t slide = mak4_skylight_slide();
-	const char *error = NULL;
+	static const uint32_t trk_words[] = {
+		0xd503237fu, 0x6dbc2bebu, 0x6d0123e9u, 0xa9024ff4u,
+		0xa9037bfdu, 0x9100c3fdu, 0x4ea31c68u, 0x4ea21c49u,
+		0x4ea11c2au, 0x4ea01c0bu, 0x94000000u, 0xaa0003f3u,
+		0x94000000u, 0x94000000u, 0x90000008u, 0x91000108u,
+		0x6d00290bu, 0x6d012109u
+	};
+	static const uint32_t trk_masks[] = {
+		0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xfc000000u, 0xffffffffu,
+		0xfc000000u, 0xfc000000u, 0x9f00001fu, 0xff8003ffu,
+		0xffffffffu, 0xffffffffu
+	};
+	const uint32_t *text, *writer, *lock_helper;
+	size_t count, k;
+	uintptr_t rect_addr, guard_addr = 0;
 	CGRect rect;
-	uint8_t guard, *ctrl, *a, *d = NULL;
-	void *p190;
-	double d1a8;
+	uint8_t guard;
 
-	if (!slide)
-		return "SkyLight is not the reverse-engineered build; "
+	if (!mak4_skylight_text(&text, &count))
+		return "SkyLight image is not admitted; "
 		    "tracking rect unavailable";
-	if (!mak4_skylight_resolve(&tracking_writer, &error))
-		return error;
-	memcpy(&rect, (const void *)(tracking_rect_addr + slide),
-	    sizeof(rect));
-	guard = *(const uint8_t *)(tracking_guard_addr + slide);
-	fprintf(out, "PASS: menu-bar tracking rect guard=%d "
-	    "rect={%g,%g,%g,%g}", (int)guard, rect.origin.x, rect.origin.y,
-	    rect.size.width, rect.size.height);
-	ctrl = *(uint8_t **)(session_control_ref + slide);
-	if (ctrl && (a = *(uint8_t **)(ctrl + 0x20)))
-		d = *(uint8_t **)(a + 0xe0);
-	if (d) {
-		memcpy(&p190, d + 0x190, sizeof(p190));
-		memcpy(&d1a8, d + 0x1a8, sizeof(d1a8));
-		fprintf(out, "; managedDisplay+0x190=%p +0x198=%d "
-		    "+0x1a8=%g", p190, (int)d[0x198], d1a8);
+	writer = mak4_arm64_find_unique(text, count, trk_words, trk_masks, 18);
+	if (!writer)
+		return "SkyLight tracking writer not uniquely matched";
+	rect_addr = mak4_arm64_adrp_add(writer + 14);
+	lock_helper = mak4_arm64_branch_target(writer + 10);
+	for (k = 0; lock_helper && k < 16; k++) {
+		if ((guard_addr = mak4_arm64_adrp_add(lock_helper + k)))
+			break;
 	}
-	fputs(".\n", out);
+	if (!rect_addr || !guard_addr)
+		return "SkyLight tracking rect or guard could not be decoded";
+	memcpy(&rect, (const void *)rect_addr, sizeof(rect));
+	guard = *(const uint8_t *)guard_addr;
+	fprintf(out, "PASS: menu-bar tracking rect guard=%d "
+	    "rect={%g,%g,%g,%g}.\n", (int)guard, rect.origin.x, rect.origin.y,
+	    rect.size.width, rect.size.height);
 	return NULL;
 }

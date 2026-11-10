@@ -104,8 +104,13 @@ set(Call call, NSString *directory, NSString *stem)
 {
 	NSString *port = [NSString stringWithFormat:@"org.mak4.menu.%@.%d",
 	    stem, getpid()];
+	const char *reply;
 
-	CHECK(call && !strncmp(call("set", directory.UTF8String), "PASS:", 5));
+	CHECK(call);
+	reply = call("set", directory.UTF8String);
+	if (strncmp(reply, "PASS:", 5))
+		fprintf(stderr, "%s set: %s", stem.UTF8String, reply);
+	CHECK(!strncmp(reply, "PASS:", 5));
 	[NSNotificationCenter.defaultCenter
 	    postNotificationName:NSApplicationDidBecomeActiveNotification object:NSApp];
 	until(^BOOL { return [[[publication[@"surfaces"] firstObject]

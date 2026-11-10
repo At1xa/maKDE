@@ -509,8 +509,23 @@ run(const char *dylib, const char *cmd, const char *loaded)
 		snprintf(pid, sizeof(pid), "%d", (int)ws);
 		snprintf(log, sizeof(log), "%s.log", report);
 		if (spawn_wait(argv, log)) {
-			fail("native WindowServer loading failed; "
-			     "see the loader log.");
+			FILE *lf = fopen(log, "r");
+			char lbuf[256] = "";
+			if (lf) {
+				size_t n = fread(lbuf, 1, sizeof(lbuf) - 1, lf);
+				lbuf[n] = '\0';
+				fclose(lf);
+			}
+			if (lbuf[0]) {
+				char msg[320];
+				snprintf(msg, sizeof(msg),
+				    "native WindowServer loading failed: %s",
+				    lbuf);
+				fail(msg);
+			} else {
+				fail("native WindowServer loading failed; "
+				     "see the loader log.");
+			}
 			return 1;
 		}
 		if (send(dylib, cmd) < 0) {

@@ -77,6 +77,8 @@ imageinfo(const void *symbol, Dl_info *info)
 {
 	(void)symbol;
 	memset(info, 0, sizeof(*info));
+	info->dli_fname =
+	    "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight";
 	info->dli_fbase = &image;
 	return 1;
 }
@@ -126,9 +128,9 @@ main(void)
 	supported = 0;
 	CHECK(!mak4_status_notice_start(^{ ++calls; }));
 	supported = 1;
-	image.uuid.uuid[0] = 0;
+	image.header.magic = 0;
 	CHECK(!mak4_status_notice_start(^{ ++calls; }));
-	image.uuid.uuid[0] = 0x99;
+	image.header.magic = MH_MAGIC_64;
 	CHECK(!added);
 	fail_registration = 1;
 	CHECK(!mak4_status_notice_start(^{ ++calls; }));

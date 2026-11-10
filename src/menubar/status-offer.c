@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "status-offer.h"
 
@@ -17,40 +18,69 @@ milliseconds(void)
 }
 
 static kern_return_t
-existing(task_t task, mach_port_t host, mach_port_t *remote)
+porttable(task_t task, ipc_info_name_array_t *names,
+    mach_msg_type_number_t *count)
 {
-	mach_port_name_array_t names;
-	mach_port_type_array_t types;
-	mach_msg_type_number_t namecount, typecount, i;
-	mach_msg_type_name_t disposition;
-	mach_port_t extracted;
+	ipc_info_space_t info;
+	ipc_info_tree_name_array_t tree;
+	mach_msg_type_number_t trees;
 	kern_return_t result;
 
-	result = mach_port_names(task, &names, &namecount, &types, &typecount);
+	result = mach_port_space_info(task, &info, names, count, &tree, &trees);
+	if (result == KERN_SUCCESS && trees)
+		vm_deallocate(mach_task_self(), (vm_address_t)tree,
+		    trees * sizeof(*tree));
+	return result;
+}
+
+static kern_return_t
+existing(task_t task, mach_port_t host, mach_port_t *remote)
+{
+	ipc_info_name_array_t names;
+	mach_msg_type_number_t count, i;
+	mach_msg_type_name_t disposition;
+	mach_port_t extracted;
+	natural_t object = 0;
+	kern_return_t result;
+
+	result = porttable(mach_task_self(), &names, &count);
+	if (result != KERN_SUCCESS)
+		return result;
+	for (i = 0; i < count; i++)
+		if (names[i].iin_name == host &&
+		    (names[i].iin_type & MACH_PORT_TYPE_SEND)) {
+			object = names[i].iin_object;
+			break;
+		}
+	vm_deallocate(mach_task_self(), (vm_address_t)names,
+	    count * sizeof(*names));
+	if (!object)
+		return KERN_INVALID_NAME;
+	result = porttable(task, &names, &count);
 	if (result != KERN_SUCCESS)
 		return result;
 	result = KERN_INVALID_NAME;
-	for (i = 0; i < namecount && i < typecount; i++) {
-		if (!(types[i] & MACH_PORT_TYPE_SEND) ||
-		    mach_port_extract_right(task, names[i],
+	for (i = 0; i < count; i++) {
+		/* Copying an unrelated guarded send right can kill the caller. */
+		if (!(names[i].iin_type & MACH_PORT_TYPE_SEND) ||
+		    names[i].iin_object != object ||
+		    mach_port_extract_right(task, names[i].iin_name,
 		    MACH_MSG_TYPE_COPY_SEND,
 		    &extracted, &disposition) != KERN_SUCCESS)
 			continue;
 		if (extracted == host &&
 		    disposition == MACH_MSG_TYPE_PORT_SEND) {
-			result = mach_port_mod_refs(task, names[i],
+			result = mach_port_mod_refs(task, names[i].iin_name,
 			    MACH_PORT_RIGHT_SEND, 1);
 			if (result == KERN_SUCCESS)
-				*remote = names[i];
+				*remote = names[i].iin_name;
 		}
 		mach_port_deallocate(mach_task_self(), extracted);
 		if (result == KERN_SUCCESS)
 			break;
 	}
 	vm_deallocate(mach_task_self(), (vm_address_t)names,
-	    namecount * sizeof(*names));
-	vm_deallocate(mach_task_self(), (vm_address_t)types,
-	    typecount * sizeof(*types));
+	    count * sizeof(*names));
 	return result;
 }
 
@@ -85,7 +115,12 @@ mak4_status_offer(pid_t pid, const char *service,
 		result = mach_port_insert_right(task, remote, host,
 		    MACH_MSG_TYPE_COPY_SEND);
 		if (result == KERN_RIGHT_EXISTS) {
-			result = existing(task, host, &remote);
+			if (pid == getpid()) {
+				remote = host;
+				result = mach_port_mod_refs(task, remote,
+				    MACH_PORT_RIGHT_SEND, 1);
+			} else
+				result = existing(task, host, &remote);
 			break;
 		}
 		if (result != KERN_NAME_EXISTS && result != KERN_RIGHT_EXISTS)

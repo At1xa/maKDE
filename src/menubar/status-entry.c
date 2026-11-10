@@ -54,7 +54,7 @@ mak4_status_entry_sequence(id entry)
 		window = data->original ? MSG(long, data->original,
 		    "windowNumber") : 0;
 		data->sequence = mak4_status_order_key(mak4_status_entry_item(data),
-		    window > 0 ? (uint32_t)window : 0, data->identity);
+		    window > 0 ? (uint64_t)window : 0, data->identity);
 	}
 	return data->sequence;
 }

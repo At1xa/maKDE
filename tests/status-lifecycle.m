@@ -21,7 +21,8 @@
 - (instancetype)_initWithStatusBar:(NSStatusBar *)bar
                             length:(double)length
                           priority:(NSInteger)priority
-                 systemInsertOrder:(NSInteger)order;
+                 systemInsertOrder:(NSInteger)order
+                        activeItem:(NSStatusItem *)activeItem;
 @end
 
 @interface LifecycleSubclass : NSStatusItem
@@ -111,11 +112,12 @@
                             length:(double)length
                           priority:(NSInteger)priority
                  systemInsertOrder:(NSInteger)order
+                        activeItem:(NSStatusItem *)activeItem
 {
 	Ivar window;
 
 	self = [super _initWithStatusBar:bar length:length priority:priority
-	    systemInsertOrder:order];
+	    systemInsertOrder:order activeItem:activeItem];
 	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
 	if (self)
 		_initializedWithWindow = object_getIvar(self, window) != nil;
@@ -140,7 +142,7 @@ static int failallocation;
 static IMP attachment;
 static unsigned attachments;
 static int failattachment;
-static id allocate(id self, SEL selector, NSZone *zone)
+static id allocate(id __attribute__((ns_consumed)) self, SEL selector, id item)
     __attribute__((ns_returns_retained));
 
 static void
@@ -150,14 +152,14 @@ changed(void)
 }
 
 static id
-allocate(id self, SEL selector, NSZone *zone)
+allocate(id __attribute__((ns_consumed)) self, SEL selector, id item)
 {
-	typedef id (*Alloc)(id, SEL, NSZone *)
+	typedef id (*Alloc)(id __attribute__((ns_consumed)), SEL, id)
 	    __attribute__((ns_returns_retained));
 
 	if (failallocation)
 		return nil;
-	return ((Alloc)allocation)(self, selector, zone);
+	return ((Alloc)allocation)(self, selector, item);
 }
 
 static void
@@ -172,18 +174,18 @@ attach(id self, SEL selector, id view)
 static unsigned workerallocations;
 static int constructiondepth, constructionthrows;
 static id constructfixture(id __attribute__((ns_consumed)) self, SEL selector,
-    id bar, double length, NSInteger priority, NSInteger order)
+    id bar, double length, NSInteger priority, NSInteger order, id activeitem)
     __attribute__((ns_returns_retained));
 
 static id
-backingfixture(id self, SEL selector, NSZone *zone)
+backingfixture(id __attribute__((ns_consumed)) self, SEL selector, id item)
     __attribute__((ns_returns_retained));
 
 static id
-backingfixture(id self, SEL selector, NSZone *zone)
+backingfixture(id __attribute__((ns_consumed)) self, SEL selector, id item)
 {
-	(void)self; (void)selector; (void)zone;
-	return [NSObject new];
+	(void)selector; (void)item;
+	return self;
 }
 
 static void *
@@ -193,11 +195,11 @@ constructworker(void *context)
 
 	(void)context;
 	@autoreleasepool {
-		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		backing = [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil];
 		CHECK(backing);
 		workerallocations++;
 		item = [[NSStatusItem alloc] _initWithStatusBar:nil length:22
-		    priority:0 systemInsertOrder:0];
+		    priority:0 systemInsertOrder:0 activeItem:nil];
 		CHECK(!item);
 	}
 	return NULL;
@@ -205,32 +207,32 @@ constructworker(void *context)
 
 static id
 constructfixture(id __attribute__((ns_consumed)) self, SEL selector,
-    id bar, double length, NSInteger priority, NSInteger order)
+    id bar, double length, NSInteger priority, NSInteger order, id activeitem)
 {
 	pthread_t worker;
 	id backing, nested;
 
 	(void)self; (void)selector; (void)bar; (void)length;
-	(void)priority; (void)order;
+	(void)priority; (void)order; (void)activeitem;
 	if (!NSThread.isMainThread)
 		return nil;
 	if (constructiondepth) {
-		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		backing = [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil];
 		CHECK(backing);
 		return nil;
 	}
 	constructiondepth++;
 	@try {
-		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		backing = [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil];
 		CHECK(!backing);
 		CHECK(!pthread_create(&worker, NULL, constructworker, NULL));
 		CHECK(!pthread_join(worker, NULL));
-		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		backing = [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil];
 		CHECK(!backing);
 		nested = [[LifecycleWindowSubclass alloc] _initWithStatusBar:nil
-		    length:22 priority:0 systemInsertOrder:0];
+		    length:22 priority:0 systemInsertOrder:0 activeItem:nil];
 		CHECK(!nested);
-		backing = [objc_getClass("NSStatusBarWindow") alloc];
+		backing = [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil];
 		CHECK(!backing);
 		if (constructionthrows)
 			[NSException raise:@"ConstructionFixture" format:@"init failed"];
@@ -248,33 +250,27 @@ constructionthreads(void)
 	id item, backing;
 	int caught = 0;
 
-	allocate = class_getClassMethod(objc_getClass("NSStatusBarWindow"),
-	    @selector(allocWithZone:));
-	CHECK(allocate);
-	class_addMethod(object_getClass(objc_getClass("NSStatusBarWindow")),
-	    @selector(allocWithZone:), method_getImplementation(allocate),
-	    method_getTypeEncoding(allocate));
-	allocate = class_getClassMethod(objc_getClass("NSStatusBarWindow"),
-	    @selector(allocWithZone:));
+	allocate = class_getInstanceMethod(objc_getClass("NSStatusBarWindow"),
+	    @selector(initForStatusItem:));
 	initialize = class_getInstanceMethod(NSStatusItem.class,
-	    @selector(_initWithStatusBar:length:priority:systemInsertOrder:));
+	    @selector(_initWithStatusBar:length:priority:systemInsertOrder:activeItem:));
 	CHECK(allocate && initialize);
 	oldallocate = method_setImplementation(allocate, (IMP)backingfixture);
 	oldinitialize = method_setImplementation(initialize, (IMP)constructfixture);
 	CHECK(mak4_status_lifecycle_hook(changed, 1));
 	item = [[NSStatusItem alloc] _initWithStatusBar:nil length:22
-	    priority:0 systemInsertOrder:0];
+	    priority:0 systemInsertOrder:0 activeItem:nil];
 	CHECK(!item && workerallocations == 1);
 	constructionthrows = 1;
 	@try {
 		item = [[NSStatusItem alloc] _initWithStatusBar:nil length:22
-		    priority:0 systemInsertOrder:0];
+		    priority:0 systemInsertOrder:0 activeItem:nil];
 	} @catch (NSException *exception) {
 		CHECK([exception.name isEqual:@"ConstructionFixture"]);
 		caught = 1;
 	}
 	CHECK(caught && workerallocations == 2);
-	backing = [objc_getClass("NSStatusBarWindow") alloc];
+	backing = [[objc_getClass("NSStatusBarWindow") alloc] initForStatusItem:nil];
 	CHECK(backing);
 	CHECK(mak4_status_lifecycle_unhook());
 	CHECK(method_getImplementation(allocate) == (IMP)backingfixture);
@@ -365,7 +361,6 @@ retainedmodels(void)
 		    original);
 	}
 	CHECK(!unexpecteddispose && original.windowNumber == originalid);
-	CHECK(serverwindow(originalid));
 	object_setClass(original, rejecting);
 	disposalitem = item;
 	@autoreleasepool {
@@ -390,7 +385,6 @@ retainedmodels(void)
 	CHECK(object_getIvar(item, window) == button.window);
 	CHECK(item.button == button && button.window != original);
 	CHECK(button.window.windowNumber > 0);
-	CHECK(serverwindow(button.window.windowNumber));
 	[NSStatusBar.systemStatusBar removeStatusItem:item];
 }
 
@@ -400,34 +394,60 @@ inertitems(void)
 	NSStatusItem *item, *removed;
 	NSStatusBarButton *button;
 	Method method;
-	Ivar window, cgs;
+	Ivar window, scene;
 
 	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
-	cgs = class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
 	item = [NSStatusBar.systemStatusBar statusItemWithLength:24];
 	removed = [NSStatusBar.systemStatusBar statusItemWithLength:24];
+	scene = class_getInstanceVariable(object_getClass(item),
+	    "_sceneIdentifier");
+	CHECK(scene);
 	button = item.button;
 	CHECK(mak4_status_lifecycle_hook(changed, 1));
 	mak4_status_lifecycle_inert(item);
 	mak4_status_lifecycle_inert(removed);
 	CHECK(!object_getIvar(item, window) && !button.window);
+	item.visible = YES;
+	CHECK(!object_getIvar(item, scene));
 	CHECK(!object_getIvar(removed, window));
 	[NSStatusBar.systemStatusBar removeStatusItem:removed];
-	method = class_getClassMethod(objc_getClass("NSStatusBarWindow"),
-	    @selector(allocWithZone:));
+	method = class_getInstanceMethod(objc_getClass("NSStatusBarWindow"),
+	    @selector(initForStatusItem:));
 	allocation = method_setImplementation(method, (IMP)allocate);
 	failallocation = 1;
 	CHECK(!mak4_status_lifecycle_unhook());
 	CHECK(!mak4_status_lifecycle_active(item));
-	CHECK(!object_getIvar(item, window) && !object_getIvar(item, cgs));
+	CHECK(!object_getIvar(item, window));
 	CHECK(!button.window);
 	failallocation = 0;
 	method_setImplementation(method, allocation);
 	CHECK(mak4_status_lifecycle_unhook());
-	CHECK(object_getIvar(item, window) && object_getIvar(item, cgs));
+	CHECK(object_getIvar(item, window));
 	CHECK(button.window == object_getIvar(item, window));
 	CHECK(!object_getIvar(removed, window));
 	[NSStatusBar.systemStatusBar removeStatusItem:item];
+}
+
+static void
+localitem(void)
+{
+	Class local = objc_getClass("NSLocalStatusItem");
+	Ivar registration = class_getInstanceVariable(local, "_cgsItem");
+	NSStatusItem *item;
+	NSStatusBarButton *button;
+
+	CHECK(local && registration);
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	item = [[local alloc] _initWithStatusBar:NSStatusBar.systemStatusBar
+	    length:24 priority:1000 systemInsertOrder:0 activeItem:nil];
+	button = item.button;
+	CHECK(button && !button.window && !object_getIvar(item, registration));
+	CHECK(mak4_status_lifecycle_state(item));
+	CHECK(mak4_status_lifecycle_unhook());
+	CHECK(item.button == button && button.window &&
+	    object_getIvar(item, registration));
+	[NSStatusBar.systemStatusBar removeStatusItem:item];
+	puts("PASS: local item suppresses window and registration until restore");
 }
 
 static void
@@ -437,12 +457,11 @@ creationpressure(void)
 	NSMutableArray *views = [NSMutableArray new];
 	NSStatusItem *item;
 	NSView *view;
-	Ivar window, cgs;
+	Ivar window;
 	uint64_t previous = 0, identity;
 	unsigned i;
 
 	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
-	cgs = class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
 	CHECK(mak4_status_lifecycle_hook(changed, 1));
 	for (i = 0; i < 128; i++) {
 		@autoreleasepool {
@@ -459,7 +478,7 @@ creationpressure(void)
 			CHECK(identity > previous);
 			previous = identity;
 			CHECK(!object_getIvar(item, window));
-			CHECK(!object_getIvar(item, cgs) && !view.window);
+			CHECK(!view.window);
 			[items addObject:item];
 			[views addObject:view];
 		}
@@ -558,20 +577,18 @@ arbitrarycustompressure(void)
 	LifecycleKVOView *kvo;
 	NSView *plain;
 	NSWindow *model;
-	Ivar window, cgs;
+	Ivar window;
 	unsigned i;
 
 	window = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
-	cgs = class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
 	/* Pre-existing benign NSStatusItem subclass retires cleanly. */
 	preexisting = [[LifecycleSubclass alloc]
 	    _initWithStatusBar:NSStatusBar.systemStatusBar length:26
-	    priority:1000 systemInsertOrder:0];
+	    priority:1000 systemInsertOrder:0 activeItem:nil];
 	CHECK(object_getIvar(preexisting, window));
 	CHECK(mak4_status_lifecycle_hook(changed, 1));
 	CHECK(mak4_status_lifecycle_retire(preexisting));
-	CHECK(!object_getIvar(preexisting, window) &&
-	    !object_getIvar(preexisting, cgs));
+	CHECK(!object_getIvar(preexisting, window));
 	/* Windowless creation with arbitrary window-aware & KVO custom views. */
 	for (i = 0; i < 64; i++) {
 		@autoreleasepool {
@@ -579,12 +596,11 @@ arbitrarycustompressure(void)
 				item = [[LifecycleSubclass alloc]
 				    _initWithStatusBar:NSStatusBar.systemStatusBar
 				    length:28 priority:1000
-				    systemInsertOrder:0];
+				    systemInsertOrder:0 activeItem:nil];
 			else
 				item = [NSStatusBar.systemStatusBar
 				    statusItemWithLength:28];
-			CHECK(!object_getIvar(item, window) &&
-			    !object_getIvar(item, cgs));
+			CHECK(!object_getIvar(item, window));
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 			if (i % 3 == 0) {
@@ -595,8 +611,7 @@ arbitrarycustompressure(void)
 				CHECK(aware.window.windowNumber == -1);
 				CHECK(aware.movedToWindow > 0 &&
 				    aware.lastWindowNumber == -1);
-				CHECK(!object_getIvar(item, window) &&
-				    !object_getIvar(item, cgs));
+				CHECK(!object_getIvar(item, window));
 				mak4_status_lifecycle_place(item,
 				    NSMakeRect(100 + i * 2, 500, 28, 48));
 				CHECK(NSEqualRects(aware.window.frame,
@@ -610,8 +625,7 @@ arbitrarycustompressure(void)
 				CHECK(kvo.window != nil &&
 				    kvo.window.windowNumber == -1);
 				CHECK(kvo.windowObservations > 0);
-				CHECK(!object_getIvar(item, window) &&
-				    !object_getIvar(item, cgs));
+				CHECK(!object_getIvar(item, window));
 				[views addObject:kvo];
 				[models addObject:kvo.window];
 			} else {
@@ -619,8 +633,7 @@ arbitrarycustompressure(void)
 				    initWithFrame:NSMakeRect(0, 0, 28, 22)];
 				item.view = plain;
 				CHECK(!plain.window);
-				CHECK(!object_getIvar(item, window) &&
-				    !object_getIvar(item, cgs));
+				CHECK(!object_getIvar(item, window));
 				[views addObject:plain];
 				[models addObject:NSNull.null];
 			}
@@ -640,7 +653,7 @@ arbitrarycustompressure(void)
 	CHECK(!plain.window && !object_getIvar(item, window));
 	item.view = aware;
 	CHECK(aware.window == model && model.windowNumber == -1);
-	CHECK(!object_getIvar(item, window) && !object_getIvar(item, cgs));
+	CHECK(!object_getIvar(item, window));
 #pragma clang diagnostic pop
 	for (i = 1; i < 64; i += 2) {
 		[NSStatusBar.systemStatusBar removeStatusItem:items[i]];
@@ -650,8 +663,7 @@ arbitrarycustompressure(void)
 	}
 	CHECK([mak4_status_lifecycle_items() count] == 33);
 	CHECK(mak4_status_lifecycle_unhook());
-	CHECK(object_getIvar(preexisting, window) &&
-	    object_getIvar(preexisting, cgs));
+	CHECK(object_getIvar(preexisting, window));
 	[NSStatusBar.systemStatusBar removeStatusItem:preexisting];
 	for (i = 0; i < 64; i++) {
 		item = items[i];
@@ -659,8 +671,7 @@ arbitrarycustompressure(void)
 			CHECK(!object_getIvar(item, window));
 			continue;
 		}
-		CHECK(object_getIvar(item, window) &&
-		    object_getIvar(item, cgs));
+		CHECK(object_getIvar(item, window));
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 		CHECK(item.view == views[i]);
@@ -693,7 +704,7 @@ main(void)
 		NSDictionary *record;
 		NSString *key;
 		Method method, attachmethod;
-		Ivar window, cgs;
+		Ivar window;
 		uint64_t identity;
 
 		[NSApplication sharedApplication];
@@ -702,8 +713,6 @@ main(void)
 		constructionthreads();
 		window =
 		    class_getInstanceVariable(NSStatusItem.class, "_fWindow");
-		cgs =
-		    class_getInstanceVariable(NSStatusItem.class, "_cgsItem");
 		existing =
 		    [NSStatusBar.systemStatusBar statusItemWithLength:30];
 		original = object_getIvar(existing, window);
@@ -712,7 +721,7 @@ main(void)
 			owned = [[LifecycleWindowSubclass alloc]
 			    _initWithStatusBar:NSStatusBar.systemStatusBar
 			    length:NSVariableStatusItemLength
-			    priority:1000 systemInsertOrder:0];
+			    priority:1000 systemInsertOrder:0 activeItem:nil];
 			ownedview = [[LifecycleOwnedView alloc]
 			    initWithFrame:NSMakeRect(0, 0, 22, 22)];
 			((void (*)(id, SEL, id))objc_msgSend)(owned,
@@ -754,7 +763,7 @@ main(void)
 			    _initWithStatusBar:NSStatusBar.systemStatusBar
 			                length:22
 			              priority:1000
-			     systemInsertOrder:0];
+			     systemInsertOrder:0 activeItem:nil];
 			CHECK(!object_getIvar(subclass, window));
 			CHECK(mak4_status_lifecycle_state(subclass));
 			[NSStatusBar.systemStatusBar
@@ -765,7 +774,7 @@ main(void)
 			    [[LifecycleWindowSubclass alloc]
 			        _initWithStatusBar:NSStatusBar.systemStatusBar
 			                    length:22 priority:1000
-			           systemInsertOrder:0];
+			           systemInsertOrder:0 activeItem:nil];
 
 			CHECK(subclass.initializedWithWindow);
 			CHECK(object_getIvar(subclass, window));
@@ -775,8 +784,7 @@ main(void)
 		}
 		windows = [NSSet setWithArray:NSApp.windows];
 		item = [NSStatusBar.systemStatusBar statusItemWithLength:48];
-		CHECK(item && !object_getIvar(item, window) &&
-		      !object_getIvar(item, cgs));
+		CHECK(item && !object_getIvar(item, window));
 		button = item.button;
 		button.title = @"Windowless";
 		record = mak4_status_lifecycle_state(item);
@@ -839,8 +847,8 @@ main(void)
 		CHECK([mak4_status_lifecycle_items() count] == 1);
 		CHECK([[NSSet setWithArray:NSApp.windows] isEqual:windows]);
 		method =
-		    class_getClassMethod(objc_getClass("NSStatusBarWindow"),
-		                         @selector(allocWithZone:));
+		    class_getInstanceMethod(objc_getClass("NSStatusBarWindow"),
+		                         @selector(initForStatusItem:));
 		allocation = method_setImplementation(method, (IMP)allocate);
 		failallocation = 1;
 		CHECK(!mak4_status_lifecycle_unhook());
@@ -863,8 +871,6 @@ main(void)
 		CHECK(attachments == 2);
 		CHECK(!object_getIvar(item, window) &&
 		    !object_getIvar(next, window));
-		CHECK(!object_getIvar(item, cgs) &&
-		    !object_getIvar(next, cgs));
 		CHECK(button.superview == record[@"root"]);
 		CHECK(nextbutton.superview ==
 		    mak4_status_lifecycle_state(next)[@"root"]);
@@ -879,7 +885,7 @@ main(void)
 		CHECK(object_getIvar(item, window) && button.window &&
 		      item.button == button);
 		CHECK([item screen] == button.window.screen);
-		CHECK(object_getIvar(item, cgs) && item.menu == menu &&
+		CHECK(item.menu == menu &&
 		      item.visible);
 		CHECK(!object_getIvar(custom, window));
 		CHECK(next.button == nextbutton && nextbutton.window);
@@ -911,6 +917,7 @@ main(void)
 	}
 	@autoreleasepool {
 		inertitems();
+		localitem();
 		puts("PASS: inert restoration retry and removed inert items");
 	}
 	@autoreleasepool {

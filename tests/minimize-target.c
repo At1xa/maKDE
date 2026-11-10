@@ -1,102 +1,210 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <ptrauth.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "../src/dock/lifecycle.h"
 #include "../src/dock/minimize-target.h"
-#ifdef MAK4_MINIMIZE_PROBE
-static int entries(void);
-#endif
+
+#define CHECK(expr) do { \
+    if (!(expr)) { \
+        fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); \
+        exit(1); \
+    } \
+} while (0)
+
+typedef struct { uint32_t high, low; } Psn;
+typedef struct { float left, top, right, bottom; } FloatRect;
+typedef void (*Begin)(id, SEL, double, _Bool, _Bool);
+
+static Ivar icon_ivar;
+static CGRect window_rect;
+static Psn process = {1, 2};
+static int query_fails, queries, transitions;
+static FloatRect observed;
+static _Bool was_minimizing;
+
+Method
+dock_method(Class cls, const char *selector, const char *encoding)
+{
+	Method method;
+
+	method = class_getInstanceMethod(cls, sel_registerName(selector));
+	return method && !strcmp(method_getTypeEncoding(method), encoding)
+	    ? method : NULL;
+}
+
+uint32_t
+CGSMainConnectionID(void)
+{
+	return 17;
+}
+
+int
+CGSGetScreenRectForWindow(uint32_t cid, uint32_t wid, CGRect *rect)
+{
+	CHECK(cid == 17 && wid == 42);
+	queries++;
+	if (query_fails)
+		return 1;
+	*rect = window_rect;
+	return 0;
+}
+
+static uint32_t
+wid(id self, SEL selector)
+{
+	(void)self;
+	(void)selector;
+	return 42;
+}
+
+static Psn
+owner(id self, SEL selector)
+{
+	(void)self;
+	(void)selector;
+	return process;
+}
+
+static void
+begin(id self, SEL selector, double duration, _Bool minimizing, _Bool animate)
+{
+	CHECK(selector == sel_registerName("beginMinMax:minimizing:animate:"));
+	CHECK(duration == 0.25 && animate);
+	memcpy(&observed, (char *)self + ivar_getOffset(icon_ivar),
+	    sizeof(observed));
+	was_minimizing = minimizing;
+	transitions++;
+}
+
+static Class
+fixture(SEL selector)
+{
+	Class tile, window_tile;
+
+	tile = objc_allocateClassPair(objc_getClass("NSObject"), "Tile", 0);
+	CHECK(tile);
+	CHECK(class_addIvar(tile, "_globalBounds", sizeof(CGRect), 3,
+	    "{CGRect={CGPoint=dd}{CGSize=dd}}"));
+	objc_registerClassPair(tile);
+
+	window_tile = objc_allocateClassPair(tile, "DOCKWindowTile", 0);
+	CHECK(window_tile);
+	CHECK(class_addIvar(window_tile, "_iconRect", sizeof(FloatRect), 2,
+	    "{FloatRect=\"left\"f\"top\"f\"right\"f\"bottom\"f}"));
+	CHECK(class_addMethod(window_tile, selector, (IMP)begin,
+	    "v32@0:8d16B24B28"));
+	CHECK(class_addMethod(window_tile, sel_registerName("wid"), (IMP)wid,
+	    "I16@0:8"));
+	CHECK(class_addMethod(window_tile, sel_registerName("owner"),
+	    (IMP)owner, "{CPSProcessSerNum=II}16@0:8"));
+	objc_registerClassPair(window_tile);
+	return window_tile;
+}
+
+static void
+snapshot(const void *bytes, CFIndex size)
+{
+	CFDataRef data;
+
+	data = CFDataCreate(NULL, bytes, size);
+	CHECK(data);
+	mak4_minimize_probe_snapshot(data);
+	CFRelease(data);
+}
+
+static void
+checkframe(FloatRect expected)
+{
+	CHECK(observed.left == expected.left && observed.top == expected.top &&
+	    observed.right == expected.right &&
+	    observed.bottom == expected.bottom);
+}
 
 int
 main(void)
 {
-	CGRect icon = CGRectMake(-1200, 12, 32, 32), bounds;
-	id descriptor;
-	int ok;
+	struct Mak4MinimizeTarget targets[] = {
+		{{1, 2}, {{100, 20}, {32, 32}}, {{0, 0}, {1200, 800}}},
+		{{1, 2}, {{-1100, 12}, {40, 32}}, {{-1200, 0}, {1200, 800}}},
+		{{3, 4}, {{50, 20}, {32, 32}}, {{-1200, 0}, {1200, 800}}},
+	};
+	FloatRect left = {-1100, 12, -1060, 44}, right = {100, 20, 132, 52};
+	FloatRect native = {1, 2, 3, 4};
+	CGRect bounds = CGRectMake(100, 100, 300, 200);
+	const char *error = NULL;
+	SEL selector = sel_registerName("beginMinMax:minimizing:animate:");
+	Class cls = fixture(selector);
+	Method method = class_getInstanceMethod(cls, selector);
+	Begin send = (Begin)objc_msgSend;
+	Ivar bounds_ivar;
+	id tile;
 
-	descriptor = mak4_minimize_descriptor(icon);
-	if (!descriptor)
+	tile = class_createInstance(cls, 0);
+	CHECK(tile);
+	icon_ivar = class_getInstanceVariable(cls, "_iconRect");
+	bounds_ivar = class_getInstanceVariable(cls, "_globalBounds");
+	CHECK(icon_ivar && bounds_ivar);
+	memcpy((char *)tile + ivar_getOffset(bounds_ivar), &bounds,
+	    sizeof(bounds));
+	if (mak4_minimize_probe_start(&error) < 0) {
+		fprintf(stderr, "%s\n", error);
 		return 1;
-	memcpy(&bounds, (const char *)descriptor + 0x138, sizeof(bounds));
-	ok = CGRectEqualToRect(CGRectInset(bounds, 4, 4), icon);
-	ok &= class_getSuperclass(object_getClass(descriptor)) ==
-	      objc_getClass("NSObject");
-#ifdef MAK4_MINIMIZE_PROBE
-	ok &= entries();
-#endif
-	((id (*)(id, SEL))objc_msgSend)(descriptor,
-	                                sel_registerName("retain"));
-	((void (*)(id, SEL))objc_msgSend)(descriptor,
-	                                  sel_registerName("release"));
-	((void (*)(id, SEL))objc_msgSend)(descriptor,
-	                                  sel_registerName("release"));
-	printf("%s: native target layout, negative origin, icon inset and "
-	       "ordinary object lifetime\n",
-	       ok ? "PASS" : "FAIL");
-	return !ok;
-}
-
-#ifdef MAK4_MINIMIZE_PROBE
-void mak4_minimize_probe(uintptr_t single, uintptr_t group, uintptr_t restoring);
-void *singlecall(void *contents, uint64_t psn, uint32_t window);
-void *groupcall(void *contents, uint64_t psn, uint32_t window);
-void singleresume(void);
-void groupresume(void);
-void *restorecall(void *contents, uint64_t psn, uint32_t window);
-void restoreresume(void);
-__asm__(".text\n.p2align 2\n"
-        "_singlecall:\n"
-        " stp x22,x24,[sp,#-32]!\n str x30,[sp,#16]\n"
-        " b _mak4_minimize_entry\n"
-        "_singleresume:\n"
-        " mov x0,x22\n ldr x30,[sp,#16]\n ldp x22,x24,[sp],#32\n ret\n"
-        "_groupcall:\n"
-        " stp x22,x24,[sp,#-32]!\n str x30,[sp,#16]\n"
-        " b _mak4_minimize_group_entry\n"
-        "_groupresume:\n"
-        " mov x0,x24\n ldr x30,[sp,#16]\n ldp x22,x24,[sp],#32\n ret\n"
-        "_restorecall:\n"
-        " stp x20,x30,[sp,#-16]!\n"
-        " b _mak4_minimize_restore_entry\n"
-        "_restoreresume:\n"
-        " mov x0,x20\n ldp x20,x30,[sp],#16\n ret\n");
-
-static int
-entries(void)
-{
-	uint32_t psnwords[2] = {1, 2};
-	uint64_t psn;
-	id object;
-	CGRect bounds;
-	int ok = 1, i;
-
-	memcpy(&psn, psnwords, sizeof(psn));
-	mak4_minimize_probe(
-	    (uintptr_t)ptrauth_strip((void *)singleresume,
-	                             ptrauth_key_function_pointer),
-	    (uintptr_t)ptrauth_strip((void *)groupresume,
-	                             ptrauth_key_function_pointer),
-	    (uintptr_t)ptrauth_strip((void *)restoreresume,
-	                             ptrauth_key_function_pointer));
-	for (i = 0; i < 3; i++) {
-		object =
-		    i == 2 ? restorecall(NULL, psn, 1) :
-		    i ? groupcall(NULL, psn, 1) : singlecall(NULL, psn, 1);
-		if (!object)
-			return 0;
-		memcpy(&bounds, (const char *)object + 0x138, sizeof(bounds));
-		ok &= CGRectEqualToRect(CGRectInset(bounds, 4, 4),
-		                        CGRectMake(-1200, 12, 32, 32));
-		ok &= !memcmp(((void *(*)(id, SEL))objc_msgSend)(
-		    object, sel_registerName("psn")), &psn, sizeof(psn));
-		((void (*)(id, SEL))objc_msgSend)(object,
-		                                  sel_registerName("release"));
 	}
-	return ok;
+	CHECK(mak4_minimize_active());
+	CHECK(method_getImplementation(method) != (IMP)begin);
+	snapshot(targets, sizeof(targets));
+
+	window_rect = CGRectMake(-200, 100, 300, 200);
+	send(tile, selector, 0.25, 1, 1);
+	CHECK(was_minimizing);
+	checkframe(left);
+
+	query_fails = 1;
+	send(tile, selector, 0.25, 0, 1);
+	CHECK(!was_minimizing);
+	checkframe(right);
+	query_fails = 0;
+
+	targets[1].icon.origin.x = -900;
+	snapshot(targets, sizeof(targets) - 1);
+	send(tile, selector, 0.25, 1, 1);
+	checkframe(left);
+	targets[2].screen.origin.x = NAN;
+	snapshot(targets, sizeof(targets));
+	send(tile, selector, 0.25, 1, 1);
+	checkframe(left);
+
+	memcpy((char *)tile + ivar_getOffset(icon_ivar), &native,
+	    sizeof(native));
+	process = (Psn){9, 9};
+	send(tile, selector, 0.25, 1, 1);
+	checkframe(native);
+	process = (Psn){1, 2};
+	CHECK(strstr(mak4_minimize_status(),
+	    "targets=3 routed=4 fallback=1 last=42"));
+	snapshot(NULL, 0);
+	send(tile, selector, 0.25, 1, 1);
+	checkframe(native);
+	CHECK(strstr(mak4_minimize_status(),
+	    "targets=0 routed=4 fallback=2 last=42"));
+
+	snapshot(targets, sizeof(targets[0]));
+	CHECK(strstr(mak4_minimize_status(), "targets=1 "));
+	CHECK(mak4_minimize_stop() == 0 && !mak4_minimize_active());
+	CHECK(strstr(mak4_minimize_status(), "targets=0 "));
+	CHECK(method_getImplementation(method) == (IMP)begin);
+	send(tile, selector, 0.25, 0, 1);
+	checkframe(native);
+	CHECK(!was_minimizing && transitions == 7 && queries == 6);
+	((void (*)(id, SEL))objc_msgSend)(tile, sel_registerName("release"));
+	puts("PASS: Dock minimize routing, snapshot validation "
+	    "and swizzle restore");
+	return 0;
 }
-#endif

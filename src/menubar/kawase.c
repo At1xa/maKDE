@@ -11,39 +11,9 @@
  * behind a pthread key: the image holds no Objective-C metadata or
  * thread-local variables, so dyld can unload a retired runtime.
  *
- * REA (QuartzCore UUID 5b8ceda1-6957-3595-9775-333dde684699):
- * A backdrop's prepared filters reach CA::OGL::emit_filter (0x188893a24) one
- * node at a time from filter_backdrop or the render visitor (see emit below);
- * every node but a GaussianBlurFilter works in place on the surface.
- * GaussianBlurFilter::render (0x188891124; x1 Render::Filter, x3 Context, x4
- * Surface) then calls Context vtable +0x330, CA::OGL::Context::blur_surface
- * (0x18882e7b0), with x1 = that surface and x2 = BlurParams {radius x, y at
- * +0; ColorMatrix* +0x10; bounds Rect* +0x18; Shape* +0x20; edge mode +0x28;
- * 0x38 bytes}. The radius is inputRadius (filter key 0x127,
- * KeyValueArray::get_float_key 0x18879e594 on Filter+0x38) times the render
- * scale and the layer transform's, so radius / inputRadius is the source
- * surface's texels per point.
- * At blur_surface entry the source (Surface+0x60 MTLTexture; logical bounds at
- * +0x20, texel 0,0 at their origin) is rendered but still pending in the
- * frame's command buffer (Context+0xba0). Context::array_flush (0x18876b3c0)
- * and MetalContext::stop_encoders (0x18876c168) close QuartzCore's batch and
- * encoders; KWin's passes are then encoded on that buffer, from the source
- * region clipped to the destination surface (Context+0x118). The source is the
- * BackdropBuffer's capture (buffer+0x20, capture_backdrop 0x1887b42a8): it
- * outlives the frame and only the damage dilated by Apple's radius is captured
- * again, so the passes only read it.
- * The last pass draws into a surface from QuartzCore's pool,
- * MetalContext::create_surface (0x1887814d8, Context vtable +0x278; x1 1, x2
- * Bounds {x, y, w, h}, w3 flags) with the flags PingPongState gives Apple's
- * own blur surfaces (PingPongState+0x24: BlurParams +0x2c, 0x20000 unless
- * +0x30 bit 2, the source's Surface+0x44 & 0x30), so its texture has the
- * format and usage of Apple's blur result. The original then runs on that
- * surface with radius 0 and no matrix, bounds, edge mode or in-place flag
- * (+0x30 bit 3): its compose iterates the gstate clip (Context+0x108, +8
- * Shape), draws with the current blend and colour, and flushes each rect
- * before it returns. Context::release_surface (0x188771aec) then returns the
- * surface to the pool (Context+0x50), which keeps it from reuse for frames in
- * flight as it does for PingPongState's.
+ * On 26B131 emit_filter and GaussianBlurFilter::render take Surface **
+ * and an in/out scale pointer. Context::blur_surface still takes the
+ * source directly, but delegates allocation and composition to BlurState.
  *
  * Each hooked function starts with four position-independent instructions,
  * which become "ldr x16,#8; br x16; .quad entry" in a private copy of its code
@@ -57,6 +27,7 @@
 #include <dlfcn.h>
 #include <libkern/OSCacheControl.h>
 #include <mach-o/loader.h>
+#include <mach-o/nlist.h>
 #include <mach/mach.h>
 #include <math.h>
 #include <objc/message.h>
@@ -82,7 +53,7 @@ void *objc_autoreleasePoolPush(void);
 void objc_autoreleasePoolPop(void *);
 extern id MTLCommonCounterSetTimestamp;
 
-/* Metal's types and constants (Metal.h, macOS 14.5 SDK). */
+/* Metal's types and constants (Metal.h). */
 typedef unsigned long NSUInteger;
 typedef struct {
 	NSUInteger x, y, z;
@@ -124,82 +95,46 @@ enum {
 #define MTLCounterErrorValue (~(uint64_t)0)
 
 struct Routine {
-	uint64_t address;
+	uintptr_t address;
 	uint32_t words[4];
 };
 
-static const uint8_t uuid[16] = {0x5b, 0x8c, 0xed, 0xa1, 0x69, 0x57,
-                                 0x35, 0x95, 0x97, 0x75, 0x33, 0x3d,
-                                 0xde, 0x68, 0x46, 0x99};
-static const uint64_t anchor = 0x1887261b0; /* CACurrentMediaTime, exported */
-static const struct Routine render = {
-    0x188891124, {0xd503237f, 0xd10483ff, 0x6d0a2beb, 0x6d0b23e9}};
-static const struct Routine blursurface = {
-    0x18882e7b0, {0xd503237f, 0x6db63bef, 0x6d0133ed, 0x6d022beb}};
-static const struct Routine arrayflush = {
-    0x18876b3c0, {0xf9403402, 0xb4000262, 0xb9405c01, 0xf9403003}};
-static const struct Routine stopencoders = {
-    0x18876c168, {0xd503237f, 0xd10283ff, 0xa9046ffc, 0xa90567fa}};
-static const struct Routine floatkey = {
-    0x18879e594, {0xd503237f, 0x6dbd23e9, 0xa9014ff4, 0xa9027bfd}};
-static const struct Routine createsurface = {
-    0x1887814d8, {0xd503237f, 0xd102c3ff, 0x6d0423e9, 0xa9056ffc}};
-static const struct Routine releasesurface = {
-    0x188771aec, {0xd503237f, 0xd101c3ff, 0xa9035ff8, 0xa90457f6}};
-/*
- * CA::Shape::get_bounds(Bounds&) (0x188756670): a shape's bounding
- * {x, y, w, h}, a tagged pointer holding one rect inline.
- */
-static const struct Routine shapebounds = {
-    0x188756670, {0x37000100, 0xb9400408, 0x7100311f, 0x54000180}};
-/* MetalContext's vtable address point: create_surface is called directly only
- * on one. */
-static const uint64_t metalcontextvtable = 0x1ed67cc20;
-/*
- * CA::OGL::emit_filter(Renderer&, Filter const&, Layer const&, float,
- * Surface*, float, bool, Shape const*, float*): one prepared filter, in place
- * on the surface. A Filter node links to the next at +0 and holds its
- * Render::Filter at +0x10, whose implementation (+0x40) is a
- * GaussianBlurFilter when its vtable is that class's (0x1ed67ae00, address
- * point +0x10). Backdrops reach it from render_subclass's BackdropLayer
- * visitor (return 0x1887b8a5c, list head in the caller's x25) and from
- * filter_backdrop (return 0x1889ce500, head at sp+0x10).
- */
-static const struct Routine emitfilter = {
-    0x188893a24, {0xd503237f, 0xd10643ff, 0x6d112beb, 0x6d1223e9}};
-/* emit_filter calls the node's implementation through vtable +0x68, returning
- * to 0x188893b2c. */
-static const uint64_t gaussianvtable = 0x1ed67ae10;
-static const uint64_t backdropreturn = 0x1887b8a5c;
-static const uint64_t applyreturn = 0x1887b97a0;
-static const uint64_t groupreturn = 0x1889ce500;
-static const uint64_t renderreturn = 0x188893b2c;
-/*
- * CA::OGL::BlurFilter::DOD(Render::Filter const*, Render::Layer const*,
- * Rect&) (x0 the subclass, x1 the filter, x3 the rect in the layer's units)
- * grows the rect by inputRadius times the subclass's reach, about 2.8 for a
- * Gaussian. Render::Filter::apply_dod tail-calls it; from
- * Updater::FilterOp::apply_filter it returns to 0x188897680, where the change
- * under a filtered layer becomes the region QuartzCore redraws.
- */
-static const struct Routine dod = {
-    0x1888917f8, {0xd503237f, 0xd101c3ff, 0x6d0323e9, 0xa90457f6}};
-static const uint64_t damagereturn = 0x188897680;
-/*
- * capture_backdrop sizes each capture by its group's scale, read at
- * 0x1887b4ed0 as "ldr s0,[x21,#0x3c]" (x21 the Render::BackdropGroup) and
- * clamped to at most 1 into the OGL group (+0x18) that the capture and
- * filter_backdrop use; Apple's materials ask for 1/8. KWin copies the screen
- * behind a blur at device resolution: "fmov s0,#1.0".
- */
-static const uint64_t capturescale = 0x1887b4ed0;
-static const uint32_t capturescaleword = 0xbd403ea0;
-static const uint32_t devicescaleword = 0x1e2e1000;
-#define PARAMS_SIZE 0x38
+static struct Routine render = {
+    0, {0xd503237f, 0xd104c3ff, 0x6d0c2beb, 0x6d0d23e9}};
+static struct Routine blursurface = {
+    0, {0xd503237f, 0x6dbd23e9, 0xa9014ff4, 0xa9027bfd}};
+static struct Routine emitfilter = {
+    0, {0xd503237f, 0xd105c3ff, 0x6d1023e9, 0xa9116ffc}};
+static struct Routine dod = {
+    0, {0xd503237f, 0xd10203ff, 0x6d0323e9, 0xa9045ff8}};
+
+static uintptr_t arrayflush, stopencoders, floatkey, createsurface;
+static uintptr_t releasesurface, shapebounds, metalcontextvtable;
+static uintptr_t gaussianvtable, backdropreturn, applyreturn, groupreturn;
+static uintptr_t renderreturn, damagereturn, capturescale;
+static uint32_t capturescaleword, devicescaleword;
+static int resolved;
+
+enum {
+	CONTEXT_GSTATE = 0x2d8,
+	CONTEXT_DESTINATION = 0x2e8,
+	CONTEXT_COMMAND_BUFFER = 0xf58,
+	METAL_CREATE_SURFACE = 0x2e0,
+	METAL_BLUR_SURFACE = 0x3d0,
+	GAUSSIAN_DOD = 0x30,
+	GAUSSIAN_RENDER = 0x68,
+	SURFACE_BOUNDS = 0x38,
+	SURFACE_TEXTURE = 0xb0,
+	SURFACE_FLAGS = 0x64,
+	BLUR_FLAGS = 0x58,
+	BLUR_SURFACE_FLAGS = 0x34,
+	INPUT_RADIUS = 0x1aa
+};
+#define PARAMS_SIZE 0x60
 
 typedef void (*Flush)(void *);
 typedef double (*FloatKey)(void *, unsigned, double);
-typedef void *(*CreateSurface)(void *, int, const int *, uint32_t);
+typedef void *(*CreateSurface)(void *, int, const int *, uint32_t, CFStringRef);
 typedef void (*ReleaseSurface)(void *, void *);
 typedef void (*ShapeBounds)(uint64_t, int *);
 
@@ -528,65 +463,265 @@ string(const char *text)
 	                                     kCFStringEncodingUTF8);
 }
 
-static intptr_t
-slide(void)
-{
-	static intptr_t value = -1;
-	const struct mach_header_64 *header;
-	const struct load_command *command;
-	Dl_info info;
-	void *symbol;
-	uint32_t i;
+struct QuartzSymbol {
+	const char *name;
+	uintptr_t start, end;
+};
 
-	if (value != -1)
-		return value;
-	value = 0;
-	symbol = dlsym(RTLD_DEFAULT, "CACurrentMediaTime");
-	if (!symbol || !dladdr(symbol, &info))
-		return value;
-	header = info.dli_fbase;
-	if (!header || header->magic != MH_MAGIC_64)
-		return value;
-	command = (const struct load_command *)(header + 1);
-	for (i = 0; i < header->ncmds; i++) {
-		if (command->cmd == LC_UUID) {
-			if (!memcmp(
-			        ((const struct uuid_command *)command)->uuid,
-			        uuid, sizeof(uuid)))
-				value =
-				    (intptr_t)ptrauth_strip(
-				        symbol, ptrauth_key_function_pointer) -
-				    (intptr_t)anchor;
-			break;
-		}
-		command = (const struct load_command *)((const char *)command +
-		                                        command->cmdsize);
-	}
-	return value;
-}
+enum {
+	Q_RENDER, Q_BLUR, Q_EMIT, Q_DOD, Q_FLUSH, Q_STOP, Q_FLOAT, Q_CREATE,
+	Q_RELEASE, Q_BOUNDS, Q_METAL, Q_GAUSSIAN, Q_VISIT, Q_APPLY, Q_GROUP,
+	Q_DAMAGE, Q_APPLY_DOD, Q_CAPTURE
+};
 
 static uint32_t *
-at(uint64_t address)
+at(uintptr_t address)
 {
-	return (uint32_t *)(address + slide());
+	return (uint32_t *)address;
 }
 
-/* The signed function, or NULL when the routine is not the recovered one. */
-static void *
-admit(const struct Routine *routine, const char **error)
+static uintptr_t
+callreturn(const struct QuartzSymbol *s, uintptr_t target)
 {
-	if (!slide()) {
-		*error = "QuartzCore is not the reverse-engineered build; "
-		         "blur left to QuartzCore";
-		return NULL;
+	uintptr_t p, result = 0;
+	uint32_t word;
+	int32_t displacement;
+
+	for (p = s->start; p < s->end; p += 4) {
+		word = *at(p);
+		if ((word & 0xfc000000) != 0x94000000)
+			continue;
+		displacement = (int32_t)(word << 6) >> 4;
+		if (p + displacement != target)
+			continue;
+		if (result)
+			return 0;
+		result = p + 4;
 	}
-	if (memcmp(at(routine->address), routine->words,
-	           sizeof(routine->words))) {
-		*error = "QuartzCore routine does not match its recovered "
-		         "instructions";
-		return NULL;
+	return result;
+}
+
+static uintptr_t
+rendercall(const struct QuartzSymbol *s)
+{
+	uintptr_t p, result = 0;
+
+	/* The authenticated call through Filter's vtable slot +0x68. */
+	for (p = s->start + 4; p < s->end; p += 4) {
+		if (at(p)[-1] != 0xf2e67f10 || *at(p) != 0xd73f0910)
+			continue;
+		if (result)
+			return 0;
+		result = p + 4;
 	}
-	return ptrauth_sign_unauthenticated((void *)at(routine->address),
+	return result;
+}
+
+static uintptr_t
+scaleload(const struct QuartzSymbol *s)
+{
+	const uint32_t *p;
+	uintptr_t result = 0;
+	uint32_t dst, one;
+
+	for (p = at(s->start); p + 2 < at(s->end); p++) {
+		if ((p[0] & 0xffc00000) != 0xbd400000 ||
+		    (p[1] & 0xffffffe0) != 0x1e2e1000)
+			continue;
+		dst = p[0] & 31;
+		one = p[1] & 31;
+		if (p[2] != (0x1e207800 | (one << 16) | (dst << 5) | dst))
+			continue;
+		if (result)
+			return 0;
+		result = (uintptr_t)p;
+	}
+	return result;
+}
+
+static int
+filecontains(const struct segment_command_64 *s, uint32_t offset, uint64_t size)
+{
+	return offset >= s->fileoff && size <= s->filesize &&
+	       offset - s->fileoff <= s->filesize - size;
+}
+
+static int
+vtableentry(const struct QuartzSymbol *table, size_t slot, uintptr_t target)
+{
+	const void *const *entry;
+	size_t offset = 0x10 + slot;
+
+	if (table->end - table->start < offset + sizeof(*entry) ||
+	    table->start % sizeof(*entry))
+		return 0;
+	entry = (const void *const *)(table->start + offset);
+	return (uintptr_t)ptrauth_strip(*entry, ptrauth_key_function_pointer)
+	       == target;
+}
+
+static void
+resolvequartz(void *unused)
+{
+	struct QuartzSymbol q[] = {
+	    [Q_RENDER] = {.name = "__ZNK2CA3OGL18GaussianBlurFilter6renderEPKNS_6Render6FilterEPKNS0_5LayerERNS0_7ContextEfPPNS0_7SurfaceEPfS8_bPKNS_11ColorMatrixEPKNS_5ShapeESK_SE_SD_"},
+	    [Q_BLUR] = {.name = "__ZN2CA3OGL7Context12blur_surfaceEfPNS0_7SurfaceEfRKNS1_10BlurParamsEPfPK10__CFString"},
+	    [Q_EMIT] = {.name = "__ZN2CA3OGL11emit_filterERNS0_8RendererERKNS0_6FilterERKNS0_5LayerEfPPNS0_7SurfaceEPfPS7_bPKNS_5ShapeESG_SC_SB_"},
+	    [Q_DOD] = {.name = "__ZNK2CA3OGL10BlurFilter3DODEPKNS_6Render6FilterEPKNS2_5LayerERNS_4RectE"},
+	    [Q_FLUSH] = {.name = "__ZN2CA3OGL7Context11array_flushEv"},
+	    [Q_STOP] = {.name = "__ZN2CA3OGL12MetalContext13stop_encodersEv"},
+	    [Q_FLOAT] = {.name = "__ZNK2CA6Render13KeyValueArray13get_float_keyEjd"},
+	    [Q_CREATE] = {.name = "__ZN2CA3OGL7Context14create_surfaceEiRKNS_6BoundsEjPK10__CFString"},
+	    [Q_RELEASE] = {.name = "__ZN2CA3OGL7Context15release_surfaceEPNS0_7SurfaceE"},
+	    [Q_BOUNDS] = {.name = "__ZNK2CA5Shape10get_boundsERNS_6BoundsE"},
+	    [Q_METAL] = {.name = "__ZTVN2CA3OGL12MetalContextE"},
+	    [Q_GAUSSIAN] = {.name = "__ZTVN2CA3OGL18GaussianBlurFilterE"},
+	    [Q_VISIT] = {.name = "__ZZN2CA3OGL15render_subclassERNS0_8RendererEPKNS0_5LayerEENK7visitor14visit_subclassEPKNS_6Render13BackdropLayerE"},
+	    [Q_APPLY] = {.name = "__ZN2CA3OGL10FilterNode5applyEfPPNS0_7SurfaceEPf"},
+	    [Q_GROUP] = {.name = "__ZN2CA3OGL12_GLOBAL__N_115filter_backdropERNS0_8RendererEPKNS0_5LayerEPKNS_6Render13BackdropLayerEPNS7_13BackdropGroupEPNS0_14BackdropBufferEPKNS_5ShapeESH_SH_RKNS_6BoundsEb"},
+	    [Q_DAMAGE] = {.name = "__ZN2CA6Render7Updater8FilterOp12apply_filterERNS_4RectEb"},
+	    [Q_APPLY_DOD] = {.name = "__ZNK2CA6Render6Filter9apply_dodEPKNS0_5LayerERNS_4RectE"},
+	    [Q_CAPTURE] = {.name = "__ZN2CA3OGL16capture_backdropERNS0_8RendererEPKNS0_5LayerE"}
+	};
+	struct Routine *hooks[] = {&render, &blursurface, &emitfilter, &dod};
+	const struct mach_header_64 *h;
+	const struct load_command *lc;
+	const struct segment_command_64 *seg, *link = NULL;
+	const struct symtab_command *sym = NULL;
+	const struct section_64 *sec, *text = NULL, *auth = NULL;
+	const struct nlist_64 *n;
+	const char *name, *strings, *end;
+	uintptr_t base, slide, p;
+	uint32_t i, j, off;
+	size_t k;
+	Dl_info info;
+	void *anchor;
+
+	(void)unused;
+	anchor = dlsym(RTLD_DEFAULT, "CACurrentMediaTime");
+	anchor = ptrauth_strip(anchor, ptrauth_key_function_pointer);
+	if (!anchor || !dladdr(anchor, &info) || !info.dli_fname ||
+	    !strstr(info.dli_fname, "/QuartzCore.framework/") ||
+	    strcmp(strrchr(info.dli_fname, '/'), "/QuartzCore"))
+		return;
+	h = info.dli_fbase;
+	if (!h || h->magic != MH_MAGIC_64 || h->cputype != CPU_TYPE_ARM64)
+		return;
+	lc = (const void *)(h + 1);
+	end = (const char *)lc + h->sizeofcmds;
+	slide = 0;
+	for (i = 0; i < h->ncmds; i++) {
+		if (end - (const char *)lc < (ptrdiff_t)sizeof(*lc) ||
+		    lc->cmdsize < sizeof(*lc) ||
+		    lc->cmdsize > end - (const char *)lc)
+			return;
+		if (lc->cmd == LC_SYMTAB && lc->cmdsize >= sizeof(*sym))
+			sym = (const void *)lc;
+		if (lc->cmd == LC_SEGMENT_64 && lc->cmdsize >= sizeof(*seg)) {
+			seg = (const void *)lc;
+			sec = (const void *)(seg + 1);
+			if (seg->nsects > (lc->cmdsize - sizeof(*seg)) / sizeof(*sec))
+				return;
+			if (!strcmp(seg->segname, "__LINKEDIT"))
+				link = seg;
+			if (!strcmp(seg->segname, "__TEXT"))
+				slide = (uintptr_t)h - seg->vmaddr;
+			for (j = 0; j < seg->nsects; j++) {
+				if (!strcmp(seg->segname, "__TEXT") &&
+				    !strcmp(sec[j].sectname, "__text"))
+					text = &sec[j];
+				if (!strcmp(seg->segname, "__AUTH_CONST") &&
+				    !strcmp(sec[j].sectname, "__const"))
+					auth = &sec[j];
+			}
+		}
+		lc = (const void *)((const char *)lc + lc->cmdsize);
+	}
+	if (!text || !auth || !link || !sym ||
+	    !filecontains(link, sym->symoff, (uint64_t)sym->nsyms * sizeof(*n)) ||
+	    !filecontains(link, sym->stroff, sym->strsize))
+		return;
+	base = slide + link->vmaddr - link->fileoff;
+	n = (const void *)(base + sym->symoff);
+	strings = (const void *)(base + sym->stroff);
+	for (i = 0; i < sym->nsyms; i++) {
+		if ((n[i].n_type & (N_STAB | N_TYPE)) != N_SECT)
+			continue;
+		off = n[i].n_un.n_strx;
+		if (off >= sym->strsize)
+			continue;
+		name = strings + off;
+		for (k = 0; k < LEN(q); k++) {
+			if (strlen(q[k].name) >= sym->strsize - off ||
+			    strcmp(name, q[k].name))
+				continue;
+			sec = k == Q_METAL || k == Q_GAUSSIAN ? auth : text;
+			p = n[i].n_value;
+			if (q[k].start || p < sec->addr ||
+			    p - sec->addr >= sec->size || (p & 3))
+				return;
+			q[k].start = p + slide;
+			q[k].end = sec->addr + sec->size + slide;
+		}
+	}
+	for (k = 0; k < LEN(q); k++)
+		if (!q[k].start)
+			return;
+	/* N_SECT symbols delimit the local QuartzCore routines in this cache. */
+	for (i = 0; i < sym->nsyms; i++) {
+		if ((n[i].n_type & (N_STAB | N_TYPE)) != N_SECT)
+			continue;
+		p = n[i].n_value + slide;
+		for (k = 0; k < LEN(q); k++)
+			if (p > q[k].start && p < q[k].end)
+				q[k].end = p;
+	}
+	for (k = 0; k < LEN(hooks); k++)
+		if (q[k].end - q[k].start < sizeof(hooks[k]->words) ||
+		    memcmp(at(q[k].start), hooks[k]->words, sizeof(hooks[k]->words)))
+			return;
+	if (!vtableentry(&q[Q_METAL], METAL_CREATE_SURFACE, q[Q_CREATE].start) ||
+	    !vtableentry(&q[Q_METAL], METAL_BLUR_SURFACE, q[Q_BLUR].start) ||
+	    !vtableentry(&q[Q_GAUSSIAN], GAUSSIAN_DOD, q[Q_DOD].start) ||
+	    !vtableentry(&q[Q_GAUSSIAN], GAUSSIAN_RENDER, q[Q_RENDER].start))
+		return;
+	backdropreturn = callreturn(&q[Q_VISIT], q[Q_EMIT].start);
+	applyreturn = callreturn(&q[Q_APPLY], q[Q_EMIT].start);
+	groupreturn = callreturn(&q[Q_GROUP], q[Q_EMIT].start);
+	damagereturn = callreturn(&q[Q_DAMAGE], q[Q_APPLY_DOD].start);
+	renderreturn = rendercall(&q[Q_EMIT]);
+	capturescale = scaleload(&q[Q_CAPTURE]);
+	if (!backdropreturn || !applyreturn || !groupreturn || !damagereturn ||
+	    !renderreturn || !capturescale)
+		return;
+	for (k = 0; k < LEN(hooks); k++)
+		hooks[k]->address = q[k].start;
+	arrayflush = q[Q_FLUSH].start;
+	stopencoders = q[Q_STOP].start;
+	floatkey = q[Q_FLOAT].start;
+	createsurface = q[Q_CREATE].start;
+	releasesurface = q[Q_RELEASE].start;
+	shapebounds = q[Q_BOUNDS].start;
+	metalcontextvtable = q[Q_METAL].start + 0x10;
+	gaussianvtable = q[Q_GAUSSIAN].start + 0x10;
+	capturescaleword = *at(capturescale);
+	devicescaleword = 0x1e2e1000 | (capturescaleword & 31);
+	resolved = 1;
+}
+
+static int
+quartzready(void)
+{
+	static dispatch_once_t once;
+
+	dispatch_once_f(&once, NULL, resolvequartz);
+	return resolved;
+}
+
+static void *
+quartzfunction(uintptr_t address)
+{
+	return ptrauth_sign_unauthenticated((void *)address,
 	                                    ptrauth_key_function_pointer, 0);
 }
 
@@ -621,7 +756,7 @@ strength(int value, double *offset)
 
 /*
  * KWin blurs its render target in the output's blending encoding, whatever
- * the colour description; WindowServer's is the display's (Context+0x98), so
+ * the colour description; WindowServer's is the display's, so
  * the passes run on the capture's values as they are. "copy" is the
  * GL_LINEAR blit, clamped to the source region. The last pass is
  * onscreen.frag: the upsample times the blur's colour matrix (the colorMatrix
@@ -1296,21 +1431,29 @@ timed(id buffer, struct Timer *timer, id samples, NSUInteger slot)
 	    });
 }
 
+static int
+ismetal(void *context)
+{
+	return context &&
+	       (uintptr_t)ptrauth_strip((void *)field(context, 0),
+	                                 ptrauth_key_asda) == metalcontextvtable;
+}
+
 /*
  * blur.cpp on the source region: textures[0] is the region at logical size,
  * each level levelsize(), and the last upsample draws at device size. matrix
- * is the colorMatrix QuartzCore fused into the blur (BlurParams+0x10,
- * CAColorMatrix order), or null. flags are create_surface's. Returns the pool
- * surface holding the result over the region, or null.
+ * is in CAColorMatrix order, or null. Returns the pool surface holding the
+ * result over the region, or null.
  */
 static void *
 blur(struct Local *l, void *context, void *surface, int value,
      int noisestrength, double ratio, const float *matrix, uint32_t flags,
      uint64_t layer)
 {
-	id source = (id)(void *)field(surface, 0x60), buffer, target, samples;
+	id source = (id)(void *)field(surface, SURFACE_TEXTURE);
+	id buffer, target, samples;
 	id levels[MAX_LEVELS + 1];
-	void *dest = (void *)field(context, 0x118), *out;
+	void *dest = (void *)field(context, CONTEXT_DESTINATION), *out;
 	const int *b, *d;
 	const struct Pipelines *p;
 	struct Timer *timer;
@@ -1328,14 +1471,8 @@ blur(struct Local *l, void *context, void *surface, int value,
 		l->refused = "no source";
 		return NULL;
 	}
-	if ((uint64_t)ptrauth_strip((void *)field(context, 0),
-	                            ptrauth_key_asda) !=
-	    metalcontextvtable + slide()) {
-		l->refused = "not a Metal context";
-		return NULL;
-	}
-	b = (const int *)((char *)surface + 0x20);
-	d = (const int *)((char *)dest + 0x20);
+	b = (const int *)((char *)surface + SURFACE_BOUNDS);
+	d = (const int *)((char *)dest + SURFACE_BOUNDS);
 	if (!(iterations = strength(value, &offset))) {
 		l->refused = "no strength";
 		return NULL;
@@ -1350,7 +1487,7 @@ blur(struct Local *l, void *context, void *surface, int value,
 	h = y1 - y0;
 	lw = logical[0];
 	lh = logical[1];
-	if (!(buffer = (id)(void *)field(context, 0xba0))) {
+	if (!(buffer = (id)(void *)field(context, CONTEXT_COMMAND_BUFFER))) {
 		l->refused = "no command buffer";
 		return NULL;
 	}
@@ -1358,8 +1495,8 @@ blur(struct Local *l, void *context, void *surface, int value,
 	bounds[1] = y0;
 	bounds[2] = w;
 	bounds[3] = h;
-	out = newsurface(context, 1, bounds, flags);
-	target = out ? (id)(void *)field(out, 0x60) : nil;
+	out = newsurface(context, 1, bounds, flags, NULL);
+	target = out ? (id)(void *)field(out, SURFACE_TEXTURE) : nil;
 	p = target ? pipelinesfor(get(source, sel.device),
 	                          number(target, sel.pixelformat))
 	           : NULL;
@@ -1411,7 +1548,7 @@ blur(struct Local *l, void *context, void *surface, int value,
 	c[1] = y0;
 	c[2] = w;
 	c[3] = h;
-	if ((gstate = field(context, 0x108)) &&
+	if ((gstate = field(context, CONTEXT_GSTATE)) &&
 	    (shape = field((void *)gstate, 8))) {
 		boundsof(shape, s);
 		cx0 = imax(x0, s[0]);
@@ -1490,7 +1627,7 @@ blur(struct Local *l, void *context, void *surface, int value,
 		     MTLCounterDontSample, MTLCounterDontSample, nil, 0);
 	/*
 	 * The original composes the result only inside the gstate's clip
-	 * (Context+0x108, Shape at +8), so the last pass, at device size,
+	 * (Context+0x2d8, Shape at +8), so the last pass, at device size,
 	 * draws only there; at least one texel keeps its timestamp. As KWin,
 	 * every level still covers the whole region.
 	 */
@@ -1568,11 +1705,11 @@ gaussian(uint64_t node)
 	impl = filter ? field((void *)filter, 0x40) : 0;
 	return impl && (uint64_t)ptrauth_strip((void *)field((void *)impl, 0),
 	                                       ptrauth_key_asda) ==
-	                   gaussianvtable + slide();
+	                   gaussianvtable;
 }
 
 /*
- * Texels per point of the context's current transform (Context+0x108 gstate,
+ * Texels per point of the context's current transform (Context+0x2d8 gstate,
  * +0x18 transform: the uniform scale at +0x80 unless flag bit 4 at +0x90
  * marks a general matrix).
  */
@@ -1581,7 +1718,7 @@ gstatescale(void *context)
 {
 	uint64_t gstate, transform;
 
-	gstate = context ? field(context, 0x108) : 0;
+	gstate = context ? field(context, CONTEXT_GSTATE) : 0;
 	transform = gstate ? field((void *)gstate, 0x18) : 0;
 	if (!transform || ((*(uint8_t *)(transform + 0x90) >> 4) & 1))
 		return 0;
@@ -1597,16 +1734,22 @@ gstatescale(void *context)
 static int
 fits(void *context, void *surface)
 {
-	id source = surface ? (id)(void *)field(surface, 0x60) : nil;
-	void *dest = context ? (void *)field(context, 0x118) : NULL;
-	double ratio = gstatescale(context);
+	id source;
+	void *dest;
+	double ratio;
 	int clip[4], logical[2];
+
+	if (!surface || !ismetal(context))
+		return 0;
+	source = (id)(void *)field(surface, SURFACE_TEXTURE);
+	dest = (void *)field(context, CONTEXT_DESTINATION);
+	ratio = gstatescale(context);
 
 	if (!source || !dest || !(ratio > 0) || !isfinite(ratio))
 		return 0;
 	return strength(setting(&settingstrength), NULL) &&
-	       !region((const int *)((char *)surface + 0x20),
-	               (const int *)((char *)dest + 0x20), source, ratio, clip,
+	       !region((const int *)((char *)surface + SURFACE_BOUNDS),
+	               (const int *)((char *)dest + SURFACE_BOUNDS), source, ratio, clip,
 	               logical);
 }
 
@@ -1637,23 +1780,24 @@ __attribute__((used, visibility("hidden"))) void
 mak4_kawase_render(uint64_t *regs)
 {
 	struct Local *l;
-	void *filter, *keys;
+	void *filter, *keys, *surface;
 	int backdrop;
 
 	dispatch_group_enter(mak4_calls());
 	l = local();
 	memset(&l->pending, 0, sizeof(l->pending));
-	backdrop = l->backdropblur && regs[27] - slide() == renderreturn;
+	backdrop = l->backdropblur && regs[27] == renderreturn;
 	l->backdropblur = 0;
+	surface = regs[4] ? (void *)field((void *)regs[4], 0) : NULL;
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) != MAK4_KAWASE_OFF &&
-	    regs[4]) {
+	    surface) {
 		bump(&renders);
 		filter = (void *)regs[1];
 		if (backdrop && filter) {
 			keys = (void *)field(filter, 0x38);
-			l->pending.surface = (void *)regs[4];
+			l->pending.surface = surface;
 			l->pending.radius =
-			    keys ? floatvalue(keys, 0x127, 0) : 0;
+			    keys ? floatvalue(keys, INPUT_RADIUS, 0) : 0;
 			l->pending.head = l->backdrophead;
 			l->pending.layer = l->backdroplayer;
 		}
@@ -1687,19 +1831,21 @@ mak4_kawase_blur(uint64_t *regs)
 	if (!mark.surface || mark.surface != (void *)regs[1] || !regs[2])
 		return;
 	bump(&marked);
+	if (m != MAK4_KAWASE_ACTIVE)
+		return;
 	context = (void *)regs[0];
+	if (!ismetal(context))
+		return;
 	radius = (const float *)regs[2];
 	ratio = radius[0] / mark.radius;
 	device = gstatescale(context);
-	source = (id)(void *)field(mark.surface, 0x60);
+	source = (id)(void *)field(mark.surface, SURFACE_TEXTURE);
 	memset(&last, 0, sizeof(last));
 	last.strength = setting(&settingstrength);
 	last.width = (int)number(source, sel.width);
 	last.height = (int)number(source, sel.height);
 	last.ratio = ratio;
 	last.format = number(source, sel.pixelformat);
-	if (m != MAK4_KAWASE_ACTIVE)
-		return;
 	/* KWin copies the screen at device resolution; a capture below it is
 	 * left to QuartzCore. */
 	memset(&call, 0, sizeof(call));
@@ -1710,10 +1856,10 @@ mak4_kawase_blur(uint64_t *regs)
 	call.device = device;
 	call.radius[0] = radius[0];
 	call.radius[1] = radius[1];
-	memcpy(call.bounds, (char *)mark.surface + 0x20, 16);
-	if ((dest = (void *)field(context, 0x118))) {
-		memcpy(call.dest, (char *)dest + 0x20, 16);
-		if ((t = (id)(void *)field(dest, 0x60))) {
+	memcpy(call.bounds, (char *)mark.surface + SURFACE_BOUNDS, 16);
+	if ((dest = (void *)field(context, CONTEXT_DESTINATION))) {
+		memcpy(call.dest, (char *)dest + SURFACE_BOUNDS, 16);
+		if ((t = (id)(void *)field(dest, SURFACE_TEXTURE))) {
 			call.desttexture[0] = (int)number(t, sel.width);
 			call.desttexture[1] = (int)number(t, sel.height);
 		}
@@ -1724,9 +1870,9 @@ mak4_kawase_blur(uint64_t *regs)
 	                 ? "capture below device scale"
 	                 : NULL;
 	memcpy(l->params, (const void *)regs[2], PARAMS_SIZE);
-	memcpy(&extra, l->params + 0x2c, 4);
-	memcpy(&format, (char *)mark.surface + 0x44, 4);
-	flags = ((uint32_t)(l->params[0x30] & 4) << 15 ^ 0x20000) | extra |
+	memcpy(&extra, l->params + BLUR_SURFACE_FLAGS, 4);
+	memcpy(&format, (char *)mark.surface + SURFACE_FLAGS, 4);
+	flags = ((uint32_t)(l->params[BLUR_FLAGS] & 4) << 15 ^ 0x20000) | extra |
 	        (format & 0x30);
 	out = NULL;
 	if (!l->refused) {
@@ -1744,7 +1890,7 @@ mak4_kawase_blur(uint64_t *regs)
 	memcpy(call.offset, l->params + 8, 8);
 	memcpy(&call.s0, &regs[10], 4);
 	memcpy(&call.s1, &regs[12], 4);
-	if (out && (t = (id)(void *)field(out, 0x60))) {
+	if (out && (t = (id)(void *)field(out, SURFACE_TEXTURE))) {
 		call.out[0] = (int)number(t, sel.width);
 		call.out[1] = (int)number(t, sel.height);
 		call.out[2] = (int)number(t, sel.pixelformat);
@@ -1766,8 +1912,8 @@ mak4_kawase_blur(uint64_t *regs)
 	mak4_filter_chain_replaced(&l->filterchain, mark.head);
 	memcpy(l->params, zero, sizeof(zero));
 	memset(l->params + 0x10, 0, 16);
-	memset(l->params + 0x28, 0, 4);
-	l->params[0x30] &= ~8;
+	memset(l->params + 0x30, 0, 4);
+	l->params[BLUR_FLAGS] &= ~8;
 	regs[2] = (uint64_t)l->params;
 }
 
@@ -1802,7 +1948,7 @@ mak4_kawase_dod(uint64_t *regs)
 	l = local();
 	memset(&l->growing, 0, sizeof(l->growing));
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) != MAK4_KAWASE_ACTIVE ||
-	    regs[27] - slide() != damagereturn || !backdropfilter(regs[1]) ||
+	    regs[27] != damagereturn || !backdropfilter(regs[1]) ||
 	    !regs[3])
 		return;
 	rect = (double *)regs[3];
@@ -1852,8 +1998,11 @@ count(uint64_t *regs, uint64_t site, uint64_t head, void *surface, float s1)
 	size_t i;
 	uint64_t dest;
 
+	context = regs[0] ? (void *)field((void *)regs[0], 0) : NULL;
+	if (!ismetal(context))
+		return;
 	pthread_mutex_lock(&callerslock);
-	if (surface && (t = (id)(void *)field(surface, 0x60)))
+	if (surface && (t = (id)(void *)field(surface, SURFACE_TEXTURE)))
 		width = (int)number(t, sel.width);
 	for (i = 0; i < ncallers; i++)
 		if (callers[i].site == site && callers[i].surface[0] == width)
@@ -1873,25 +2022,22 @@ count(uint64_t *regs, uint64_t site, uint64_t head, void *surface, float s1)
 		if (!gaussian(head))
 			c->colourfirst++;
 	}
-	context = regs[0] ? (void *)field((void *)regs[0], 0) : NULL;
-	if (surface && (t = (id)(void *)field(surface, 0x60))) {
+	if (surface && (t = (id)(void *)field(surface, SURFACE_TEXTURE))) {
 		c->surface[0] = (int)number(t, sel.width);
 		c->surface[1] = (int)number(t, sel.height);
-		memcpy(c->bounds, (char *)surface + 0x20, 16);
+		memcpy(c->bounds, (char *)surface + SURFACE_BOUNDS, 16);
 	}
-	if (context) {
-		if ((dest = field(context, 0x118)))
-			memcpy(c->dest, (char *)dest + 0x20, 16);
-		c->scale = gstatescale(context);
-	}
+	if ((dest = field(context, CONTEXT_DESTINATION)))
+		memcpy(c->dest, (char *)dest + SURFACE_BOUNDS, 16);
+	c->scale = gstatescale(context);
 	memcpy(&c->s0, &regs[12], 4);
 	c->s1 = s1;
 	pthread_mutex_unlock(&callerslock);
 }
 
 /*
- * regs: x0-x8 at [0..8], the caller's x25 at [9], the caller's sp at [10], q0
- * at [12], q1 at [14], the caller's lr at [29]. Returns non-zero to skip the
+ * regs: x0-x8 at [0..8], the caller's sp at [10], x26 at [11], q0
+ * at [12], and the caller's lr at [29]. Returns non-zero to skip the
  * original. In a backdrop whose chain starts with gaussianBlur, later colour
  * nodes are skipped only after blur_surface replaces it. A colour node
  * directly before the Gaussian (Mission Control's materials) is skipped when
@@ -1910,22 +2056,24 @@ emit(uint64_t *regs)
 	m = __atomic_load_n(&mode, __ATOMIC_RELAXED);
 	if (m == MAK4_KAWASE_OFF)
 		return 0;
-	site = regs[29] - slide();
+	site = regs[29];
 	if (site != backdropreturn && site != groupreturn &&
 	    !(site == applyreturn && regs[2] && field((void *)regs[2], 0x38)))
 		return 0;
-	head = site == backdropreturn ? regs[9]
-	     : site == groupreturn    ? field((void *)regs[10], 0x10)
-	                              : regs[1];
+	/* The visitor keeps the list head in x26, filter_backdrop at sp+0x18. */
+	head = site == backdropreturn ? regs[11]
+	     : site == groupreturn ? field((void *)regs[10], 0x18) : regs[1];
 	for (node = head, n = 0; node && n < 16 && !found;
 	     node = field((void *)node, 0), n++)
 		found = gaussian(node);
 	if (!found)
 		return 0;
-	memcpy(&s1, &regs[14], 4);
-	surface = (void *)regs[3];
+	s1 = regs[4] ? *(const float *)regs[4] : 0;
+	surface = regs[3] ? (void *)field((void *)regs[3], 0) : NULL;
 	if (m == MAK4_KAWASE_PASSIVE) {
 		count(regs, site, head, surface, s1);
+		l->backdropblur = gaussian(regs[1]);
+		l->backdrophead = head;
 		return 0;
 	}
 	/* Decided once per chain, at its head: a colour node directly before
@@ -2013,7 +2161,7 @@ __asm__(" .macro MAK4_KAWASE_ENTRY name, handler, resume\n"
         " ldr x16,[x16,\\resume@PAGEOFF]\n"
         " br x16\n"
         " .endm\n"
-        /* As above, also passing the caller's x25 and sp; a non-zero result
+        /* As above, also passing the caller's x26 and sp; a non-zero result
            returns to the caller. */
         " .macro MAK4_KAWASE_SKIP_ENTRY name, handler, resume\n"
         " .text\n"
@@ -2027,9 +2175,9 @@ __asm__(" .macro MAK4_KAWASE_ENTRY name, handler, resume\n"
         " stp x2,x3,[sp,#16]\n"
         " stp x4,x5,[sp,#32]\n"
         " stp x6,x7,[sp,#48]\n"
-        " stp x8,x25,[sp,#64]\n"
+        " str x8,[sp,#64]\n"
         " add x16,sp,#240\n"
-        " str x16,[sp,#80]\n"
+        " stp x16,x26,[sp,#80]\n"
         " stp q0,q1,[sp,#96]\n"
         " stp q2,q3,[sp,#128]\n"
         " stp q4,q5,[sp,#160]\n"
@@ -2193,7 +2341,7 @@ mak4_kawase_hooked(void)
 {
 	size_t i;
 
-	if (!slide())
+	if (!quartzready())
 		return 0;
 	for (i = 0; i < LEN(sites); i++)
 		if (hooked(&sites[i]))
@@ -2208,9 +2356,9 @@ mak4_kawase_report(FILE *out)
 	size_t i;
 	int original = 1;
 
-	if (!slide()) {
-		fputs("PASS: Kawase blur off; QuartzCore is not the "
-		      "reverse-engineered build.\n",
+	if (!quartzready()) {
+		fputs("PASS: Kawase blur off; QuartzCore symbols or instructions "
+		      "did not match.\n",
 		      out);
 		return;
 	}
@@ -2354,21 +2502,21 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 	__atomic_store_n(&settingsaturation, settings->saturation,
 	                 __ATOMIC_RELAXED);
 	__atomic_store_n(&settingnoise, settings->noise, __ATOMIC_RELAXED);
+	if (!quartzready())
+		return "QuartzCore symbols or instructions did not match";
 	for (i = 0; i < LEN(sites); i++)
-		if (!hooked(&sites[i]) && !admit(sites[i].routine, &error))
-			return error;
+		if (!hooked(&sites[i]) &&
+		    memcmp(at(sites[i].routine->address), sites[i].routine->words,
+		           sizeof(sites[i].routine->words)))
+			return "QuartzCore hook instructions changed after resolution";
 	if (*at(capturescale) != capturescaleword && !captured())
-		return "QuartzCore's backdrop capture scale does not match "
-		       "its "
-		       "recovered instruction";
-	if (!(flush = (Flush)admit(&arrayflush, &error)) ||
-	    !(stop = (Flush)admit(&stopencoders, &error)) ||
-	    !(floatvalue = (FloatKey)admit(&floatkey, &error)) ||
-	    !(newsurface = (CreateSurface)admit(&createsurface, &error)) ||
-	    !(releasesurfaceto =
-	          (ReleaseSurface)admit(&releasesurface, &error)) ||
-	    !(boundsof = (ShapeBounds)admit(&shapebounds, &error)))
-		return error;
+		return "QuartzCore capture scale changed after resolution";
+	flush = (Flush)quartzfunction(arrayflush);
+	stop = (Flush)quartzfunction(stopencoders);
+	floatvalue = (FloatKey)quartzfunction(floatkey);
+	newsurface = (CreateSurface)quartzfunction(createsurface);
+	releasesurfaceto = (ReleaseSurface)quartzfunction(releasesurface);
+	boundsof = (ShapeBounds)quartzfunction(shapebounds);
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) == MAK4_KAWASE_OFF) {
 		renders = surfaces = marked = blurred = fallbacks = 0;
 		gpublurs = levelsets = grown = dropped = 0;
@@ -2410,7 +2558,7 @@ mak4_kawase_remove(Mak4KawasePatch patch, FILE *out)
 {
 	size_t i;
 
-	if (slide()) {
+	if (quartzready()) {
 		if (captured())
 			patch(at(capturescale), &capturescaleword, 1);
 		for (i = 0; i < LEN(sites); i++)

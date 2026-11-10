@@ -23,7 +23,7 @@ int mak4_status_lifecycle_retire(id item);
  * An inert item has no replicas, metrics updates or WindowServer window;
  * active gives it a fresh, registered window (0 on failure).
  */
-void mak4_status_lifecycle_inert(id item);
+int mak4_status_lifecycle_inert(id item);
 int mak4_status_lifecycle_active(id item);
 int mak4_status_requires_window(id view);
 void mak4_status_lifecycle_place(id item, CGRect frame);

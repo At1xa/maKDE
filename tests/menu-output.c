@@ -45,8 +45,8 @@ main(void)
 	unsigned i;
 
 	CHECK(mak4_menu_output_count(walk) == 0);
-	memcpy(spaces[0] + 0x60, &output, sizeof(output));
-	memcpy(spaces[2] + 0x60, &output, sizeof(output));
+	memcpy(spaces[0] + 0x58, &output, sizeof(output));
+	memcpy(spaces[2] + 0x58, &output, sizeof(output));
 	CHECK(mak4_menu_output_count(walk) == 2);
 	memcpy(expected, spaces, sizeof(spaces));
 	for (i = 0; i < 3; i++)

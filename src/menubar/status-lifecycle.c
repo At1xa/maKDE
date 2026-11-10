@@ -23,15 +23,20 @@
 #define VARIABLE (-1.0)
 
 enum {
-	ALLOC,
+	WINDOW_INIT,
 	INIT,
 	WAKE,
+	SCENE_WAKE,
+	LOCAL_WAKE,
+	SCENE_REQUEST,
+	SCENE_CONNECT,
+	VARIANT_CONNECT,
 	REPLICANTS,
-	METRICS,
 	ADJUST,
 	VISIBLE,
 	VIEW,
 	NAME,
+	SCENE_NAME,
 	UNINSTALL,
 	AUTOSAVE,
 	CELL_ITEM,
@@ -47,23 +52,24 @@ struct Hook {
 	Method method;
 };
 
-typedef id (*Alloc)(id, SEL, void *);
-typedef id (*Init)(id, SEL, id, double, long, long);
+typedef id (*Init)(id, SEL, id, double, long, long, id);
 
 extern id NSApp;
 
 static struct Hook hooks[HOOK_COUNT];
-static Ivar windowfield, viewfield, cgsfield;
+static Ivar windowfield, viewfield;
+static Ivar sceneinvalid, sceneidentifier;
 static id items, inert;	/* owned weak NSHashTables */
 /* Inert item -> its detached window. */
 static id detached;	/* owned NSMapTable */
+static id stopping;
 static id cells;	/* owned NSMapTable: weak cell -> weak item */
 static void (*changed)(void);
 static int active, sizing, customviews, constructing;
 static int restoreitems(id restore);
-static id allocate(id self, SEL selector, void *zone);
+static id initializewindow(id self, SEL selector, id item);
 static id initialize(id self, SEL selector, id bar, double length,
-    long priority, long order);
+    long priority, long order, id activeitem);
 
 /* Dictionary access with heap-string keys (objc.h STR). */
 static id
@@ -195,7 +201,6 @@ admitted(void)
 		return 0;
 	windowfield = class_getInstanceVariable(item, "_fWindow");
 	viewfield = class_getInstanceVariable(item, "_fView");
-	cgsfield = class_getInstanceVariable(item, "_cgsItem");
 	return 1;
 }
 
@@ -233,7 +238,7 @@ track(id item)
 	    "numberWithUnsignedLongLong:", unsigned long long, identity));
 	put(entry, "sequence", MSG1(id, CLS("NSNumber"),
 	    "numberWithUnsignedLongLong:", unsigned long long,
-	    mak4_status_order_key(item, number > 0 ? (uint32_t)number : 0,
+	    mak4_status_order_key(item, number > 0 ? (uint64_t)number : 0,
 	    identity)));
 	objc_setAssociatedObject(item, statekey(), entry,
 	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -389,11 +394,14 @@ syncitem(id item)
 }
 
 static id
-allocate(id self, SEL selector, void *zone)
+initializewindow(id self, SEL selector, id item)
 {
-	if (mainthread() && constructing && active)
+	if (mainthread() && constructing && active) {
+		MSG(void, self, "release");
 		return 0;
-	return ((Alloc)hooks[ALLOC].original)(self, selector, zone);
+	}
+	return ((id (*)(id, SEL, id))hooks[WINDOW_INIT].original)(self,
+	    selector, item);
 }
 
 /* Subclass initializers may read the native window after calling super. */
@@ -409,6 +417,9 @@ inheritedinit(Class class)
 	for (; class && class != base; class = class_getSuperclass(class)) {
 		if (class == objc_getClass("NSStatusItemReplicant"))
 			return 0;
+		if (class == objc_getClass("NSSceneStatusItem") ||
+		    class == objc_getClass("NSLocalStatusItem"))
+			continue;
 		methods = class_copyMethodList(class, &count);
 		inherited = 1;
 		for (i = 0; i < count; i++) {
@@ -435,22 +446,22 @@ constructed(struct Constructing *c)
 
 static id
 initialize(id self, SEL selector, id bar, double length, long priority,
-    long order)
+    long order, id activeitem)
 {
 	id item;
 	int taking;
 
 	if (!mainthread())
 		return ((Init)hooks[INIT].original)(self, selector, bar, length,
-		    priority, order);
-	taking = active && inheritedinit(object_getClass(self));
+		    priority, order, activeitem);
+	taking = active && !activeitem && inheritedinit(object_getClass(self));
 	{
 		struct Constructing c __attribute__((cleanup(constructed))) =
 		    {constructing};
 
 		constructing = taking;
 		item = ((Init)hooks[INIT].original)(self, selector, bar, length,
-		    priority, order);
+		    priority, order, activeitem);
 	}
 	if (taking && item && !object_getIvar(item, windowfield))
 		track(item);
@@ -458,28 +469,60 @@ initialize(id self, SEL selector, id bar, double length, long priority,
 }
 
 static void
-wake(id self, SEL selector)
+wakeitem(id self, SEL selector, int hook)
 {
-	if (state(self)) {
+	if (state(self) || (inert &&
+	    MSG1(BOOL, inert, "containsObject:", id, self))) {
 		notify();
 		return;
 	}
-	((void (*)(id, SEL))hooks[WAKE].original)(self, selector);
+	((void (*)(id, SEL))hooks[hook].original)(self, selector);
+}
+
+static void
+wake(id self, SEL selector)
+{
+	wakeitem(self, selector, WAKE);
+}
+
+static void
+scenewake(id self, SEL selector)
+{
+	wakeitem(self, selector, SCENE_WAKE);
+}
+
+static void
+localwake(id self, SEL selector)
+{
+	wakeitem(self, selector, LOCAL_WAKE);
+}
+
+static int
+sceneretired(id item)
+{
+	return (mainthread() && item == stopping) || state(item) || (inert &&
+	    MSG1(BOOL, inert, "containsObject:", id, item));
+}
+
+static void
+requestscene(id self, SEL selector)
+{
+	if (!sceneretired(self))
+		((void (*)(id, SEL))hooks[SCENE_REQUEST].original)(self, selector);
+}
+
+static BOOL
+connectscene(id self, SEL selector, id scene)
+{
+	int hook = selector == method_getName(hooks[SCENE_CONNECT].method) ?
+	    SCENE_CONNECT : VARIANT_CONNECT;
+
+	return !sceneretired(self) &&
+	    ((BOOL (*)(id, SEL, id))hooks[hook].original)(self, selector, scene);
 }
 
 static void
 replicants(id self, SEL selector)
-{
-	if (!state(self))
-		((void (*)(id, SEL))hooks[REPLICANTS].original)(self, selector);
-}
-
-/*
- * -[NSStatusItem _updateItemForMetrics:] creates a replica per display and
- * Space (_NSStatusItemMetricsEnumerateDisplays); an inert item gets none.
- */
-static void
-metrics(id self, SEL selector, id value)
 {
 	if (state(self))
 		return;
@@ -487,7 +530,7 @@ metrics(id self, SEL selector, id value)
 		MSG(void, self, "_removeAllReplicants");
 		return;
 	}
-	((void (*)(id, SEL, id))hooks[METRICS].original)(self, selector, value);
+	((void (*)(id, SEL))hooks[REPLICANTS].original)(self, selector);
 }
 
 static void
@@ -516,6 +559,14 @@ static void
 setname(id self, SEL selector, id value)
 {
 	((void (*)(id, SEL, id))hooks[NAME].original)(self, selector, value);
+	notify();
+}
+
+static void
+scenename(id self, SEL selector, id value)
+{
+	((void (*)(id, SEL, id))hooks[SCENE_NAME].original)(self, selector,
+	    value);
 	notify();
 }
 
@@ -577,8 +628,13 @@ setview(id self, SEL selector, id value)
 static void
 uninstall(id self, SEL selector)
 {
-	id entry = state(self);
+	id entry;
 
+	if (mainthread() && self == stopping) {
+		((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
+		return;
+	}
+	entry = state(self);
 	if (entry) {
 		mak4_status_model_detach(get(entry, "modelWindow"));
 		drop(entry, "modelWindow");
@@ -595,6 +651,30 @@ uninstall(id self, SEL selector)
 		MSG1(void, detached, "removeObjectForKey:", id, self);
 		MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
 		    "enableAutomaticTermination:", id, STR("mak4 status window"));
+	}
+}
+
+static void
+unstopping(id *previous)
+{
+	stopping = *previous;
+}
+
+static void
+stopnative(id item)
+{
+	id previous __attribute__((cleanup(unstopping))) = stopping;
+	int scene = kind(item, "NSSceneStatusItem");
+
+	if (!scene && !kind(item, "NSLocalStatusItem"))
+		return;
+	stopping = item;
+	MSG(void, item, "_uninstall");
+	if (scene) {
+		/* A later wake must request a new scene. The cancelled
+		 * request can still deliver a connection callback. */
+		object_setIvarWithStrongDefault(item, sceneidentifier, nil);
+		*((BOOL *)((char *)item + ivar_getOffset(sceneinvalid))) = NO;
 	}
 }
 
@@ -661,10 +741,15 @@ itemscreen(id self, SEL selector)
 static Class
 hookclass(int i)
 {
-	if (i == ALLOC)
-		return object_getClass((id)objc_getClass("NSStatusBarWindow"));
+	if (i == WINDOW_INIT)
+		return objc_getClass("NSStatusBarWindow");
 	if (i == CELL_ITEM)
 		return objc_getClass("NSStatusBarButtonCell");
+	if (i == SCENE_WAKE || i == SCENE_NAME ||
+	    i == SCENE_REQUEST || i == SCENE_CONNECT || i == VARIANT_CONNECT)
+		return objc_getClass("NSSceneStatusItem");
+	if (i == LOCAL_WAKE)
+		return objc_getClass("NSLocalStatusItem");
 	return objc_getClass("NSStatusItem");
 }
 
@@ -672,18 +757,24 @@ int
 mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 {
 	const struct Hook table[HOOK_COUNT] = {
-	    {Nil, "allocWithZone:", "@24@0:8^{_NSZone=}16", (IMP)allocate,
+	    {Nil, "initForStatusItem:", "@24@0:8@16", (IMP)initializewindow,
 	     NULL, NULL},
-	    {Nil, "_initWithStatusBar:length:priority:systemInsertOrder:",
-	     "@48@0:8@16d24q32q40", (IMP)initialize, NULL, NULL},
+	    {Nil, "_initWithStatusBar:length:priority:systemInsertOrder:"
+	     "activeItem:",
+	     "@56@0:8@16d24q32q40@48", (IMP)initialize, NULL, NULL},
 	    {Nil, "_wakeStatusItem", "v16@0:8", (IMP)wake, NULL, NULL},
+	    {Nil, "_wakeStatusItem", "v16@0:8", (IMP)scenewake, NULL, NULL},
+	    {Nil, "_wakeStatusItem", "v16@0:8", (IMP)localwake, NULL, NULL},
+	    {Nil, "_requestScene", "v16@0:8", (IMP)requestscene, NULL, NULL},
+	    {Nil, "_connectScene:", "B24@0:8@16", (IMP)connectscene, NULL, NULL},
+	    {Nil, "_connectVariantViewScene:", "B24@0:8@16", (IMP)connectscene,
+	     NULL, NULL},
 	    {Nil, "_updateReplicants", "v16@0:8", (IMP)replicants, NULL, NULL},
-	    {Nil, "_updateItemForMetrics:", "v24@0:8@16", (IMP)metrics, NULL,
-	     NULL},
 	    {Nil, "_adjustLength", "v16@0:8", (IMP)adjust, NULL, NULL},
 	    {Nil, "setVisible:", "v20@0:8B16", (IMP)visible, NULL, NULL},
 	    {Nil, "setView:", "v24@0:8@16", (IMP)setview, NULL, NULL},
 	    {Nil, "setAutosaveName:", "v24@0:8@16", (IMP)setname, NULL, NULL},
+	    {Nil, "setAutosaveName:", "v24@0:8@16", (IMP)scenename, NULL, NULL},
 	    {Nil, "_uninstall", "v16@0:8", (IMP)uninstall, NULL, NULL},
 	    {Nil, "_autosavePosition", "v16@0:8", (IMP)autosave, NULL, NULL},
 	    {Nil, "_statusItem", "@16@0:8", (IMP)cellitem, NULL, NULL},
@@ -698,11 +789,22 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 
 	if (!admitted())
 		return 0;
+	sceneinvalid = class_getInstanceVariable(hookclass(SCENE_WAKE), "_invalid");
+	sceneidentifier = class_getInstanceVariable(hookclass(SCENE_WAKE),
+	    "_sceneIdentifier");
+	if (!sceneinvalid || strcmp(ivar_getTypeEncoding(sceneinvalid), "B") ||
+	    !sceneidentifier || strcmp(ivar_getTypeEncoding(sceneidentifier),
+	    "@\"NSString\""))
+		return 0;
 	for (i = 0; i < HOOK_COUNT; ++i) {
-		method = class_getInstanceMethod(hookclass(i),
-		    sel_registerName(table[i].selector));
+		class = hookclass(i);
+		selector = sel_registerName(table[i].selector);
+		method = class_getInstanceMethod(class, selector);
 		if (!method ||
 		    strcmp(method_getTypeEncoding(method), table[i].encoding))
+			return 0;
+		if (class != hookclass(WAKE) && class_getInstanceMethod(
+		    class_getSuperclass(class), selector) == method)
 			return 0;
 	}
 	if (!items)
@@ -718,11 +820,6 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 		class = hookclass(i);
 		selector = sel_registerName(table[i].selector);
 		method = class_getInstanceMethod(class, selector);
-		if (i == ALLOC) {
-			class_addMethod(class, selector,
-			    method_getImplementation(method), table[i].encoding);
-			method = class_getInstanceMethod(class, selector);
-		}
 		hooks[i].method = method;
 		hooks[i].original = method_setImplementation(method,
 		    table[i].replacement);
@@ -756,7 +853,7 @@ mak4_status_lifecycle_place(id item, CGRect frame)
 }
 
 struct Retire {
-	id item, window, content, registration, constraints;
+	id item, window, content, constraints;
 	int custom, context;
 };
 
@@ -766,6 +863,7 @@ retirework(void *context)
 	struct Retire *r = context;
 	id entry;
 
+	stopnative(r->item);
 	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
 	    r->constraints);
 	MSG1(void, r->window, "setStatusBarView:", id, 0);
@@ -777,12 +875,9 @@ retirework(void *context)
 	if (r->custom || r->context)
 		put(entry, "modelWindow", r->window);
 	syncitem(r->item);
-	((void (*)(id, SEL, BOOL))objc_msgSend)(r->registration,
-	    sel_registerName("setInstalled:"), NO);
 	MSG(void, r->item, "_removeAllReplicants");
 	object_setIvarWithStrongDefault(r->item, windowfield, 0);
 	MSG(void, r->window, "close");
-	object_setIvarWithStrongDefault(r->item, cgsfield, 0);
 }
 
 /* Puts a failed retirement back; the native objects are as they were. */
@@ -796,12 +891,10 @@ unretire(struct Retire *r)
 	object_setIvarWithStrongDefault(r->item, windowfield, r->window);
 	if (r->custom || r->context)
 		mak4_status_model_awake(r->window);
-	object_setIvarWithStrongDefault(r->item, cgsfield, r->registration);
 	MSG(void, r->content, "removeFromSuperview");
 	MSG1(void, r->window, "setStatusBarView:", id, r->content);
 	restorelayout(r->content, entry, r->constraints, 0);
-	((void (*)(id, SEL))hooks[WAKE].original)(r->item,
-	    sel_registerName("_wakeStatusItem"));
+	MSG(void, r->item, "_wakeStatusItem");
 	if (kind(r->content, "NSButton") && (cell = getter(r->content, "cell")))
 		MSG1(void, cells, "removeObjectForKey:", id, cell);
 	MSG1(void, items, "removeObject:", id, r->item);
@@ -815,7 +908,7 @@ unretire(struct Retire *r)
 int
 mak4_status_lifecycle_retire(id item)
 {
-	struct Retire r = {item, 0, 0, 0, 0, 0, 0};
+	struct Retire r = {.item = item};
 	id single;
 
 	if (!active || !mainthread() || state(item))
@@ -831,7 +924,6 @@ mak4_status_lifecycle_retire(id item)
 			return 0;
 		r.content = getter(item, "button");
 	}
-	r.registration = object_getIvar(item, cgsfield);
 	if (!r.window || !r.content)
 		return 0;
 	r.context = mak4_status_requires_window(r.content);
@@ -841,10 +933,6 @@ mak4_status_lifecycle_retire(id item)
 	/* The native fields held the only references. */
 	CFRetain(r.window);
 	MSG(id, r.window, "autorelease");
-	if (r.registration) {
-		CFRetain(r.registration);
-		MSG(id, r.registration, "autorelease");
-	}
 	if (mak4_try(retirework, &r)) {
 		unretire(&r);
 		return 0;
@@ -872,9 +960,9 @@ detachwork(void *context)
 	struct Detach *d = context;
 	id saved, keys[2], values[2];
 
+	stopnative(d->item);
 	MSG1(void, d->window, "setReleasedWhenClosed:", BOOL, NO);
 	object_setIvarWithStrongDefault(d->item, windowfield, 0);
-	object_setIvarWithStrongDefault(d->item, cgsfield, 0);
 	((void (*)(id, SEL, id))objc_msgSend)(d->window, d->content, 0);
 	MSG(void, d->window, "close");
 	if (mak4_status_window_term(d->item, d->window) != 1)
@@ -895,8 +983,8 @@ detachwork(void *context)
 }
 
 /*
- * An inert item draws nothing anywhere, so it also gives up its window: both
- * native fields are cleared, the view taken out (its width changes would
+ * An inert item draws nothing anywhere, so it also gives up its window.
+ * The view is taken out (its width changes would
  * resize the dead window, and Control Centre's frame-change handler then
  * locks focus on the view, which raises), the window is closed and its
  * WindowServer window terminated. A window that cannot be terminated is put
@@ -910,7 +998,6 @@ detach(id item)
 {
 	struct Detach d = {item, object_getIvar(item, windowfield), 0,
 	    sel_registerName("setStatusBarView:"), 0};
-	id registration = object_getIvar(item, cgsfield);
 	BOOL shown, released;
 
 	if (!d.window || (detached && MSG1(id, detached, "objectForKey:", id,
@@ -926,33 +1013,29 @@ detach(id item)
 	released = MSG(BOOL, d.window, "isReleasedWhenClosed");
 	CFRetain(d.window);
 	MSG(id, d.window, "autorelease");
-	if (registration) {
-		CFRetain(registration);
-		MSG(id, registration, "autorelease");
-	}
 	if (mak4_try(detachwork, &d))
 		fprintf(stderr, "Status inert window failed\n");
 	if (d.done)
 		return;
 	object_setIvarWithStrongDefault(item, windowfield, d.window);
-	object_setIvarWithStrongDefault(item, cgsfield, registration);
 	MSG1(void, d.window, "setReleasedWhenClosed:", BOOL, released);
 	((void (*)(id, SEL, id))objc_msgSend)(d.window, d.content, d.view);
 	if (shown)
 		MSG1(void, d.window, "orderFront:", id, 0);
 }
 
-void
+int
 mak4_status_lifecycle_inert(id item)
 {
 	if (!active || !item)
-		return;
+		return 0;
 	if (!inert)
 		inert = MSG(id, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"),
 		    "retain");
 	MSG1(void, inert, "addObject:", id, item);
 	MSG(void, item, "_removeAllReplicants");
 	detach(item);
+	return 1;
 }
 
 struct Fresh {
@@ -985,8 +1068,7 @@ unfreshwork(void *context)
 {
 	struct Fresh *f = context;
 
-	((void (*)(id, SEL, BOOL))objc_msgSend)(object_getIvar(f->item,
-	    cgsfield), sel_registerName("setInstalled:"), NO);
+	stopnative(f->item);
 	MSG(void, f->item, "_removeAllReplicants");
 	((void (*)(id, SEL, id))objc_msgSend)(f->fresh, f->content, 0);
 	MSG1(void, f->fresh, "setReleasedWhenClosed:", BOOL, NO);
@@ -1007,11 +1089,15 @@ mak4_status_lifecycle_active(id item)
 	    sel_registerName("setStatusBarView:")};
 	id saved = item && detached ? MSG1(id, detached, "objectForKey:", id,
 	    item) : 0;
+	BOOL wasinert = inert && MSG1(BOOL, inert, "containsObject:", id, item);
 
-	if (inert)
+	if (wasinert)
 		MSG1(void, inert, "removeObject:", id, item);
-	if (!saved)
+	if (!saved) {
+		if (wasinert && object_getIvar(item, windowfield))
+			MSG(void, item, "_wakeStatusItem");
 		return 1;
+	}
 	CFRetain(saved);
 	MSG(id, saved, "autorelease");
 	f.window = get(saved, "window");
@@ -1019,7 +1105,8 @@ mak4_status_lifecycle_active(id item)
 	f.frame = MSG(CGRect, f.view, "frame");
 	if (mak4_try(freshwork, &f))
 		fprintf(stderr, "Status inert window failed\n");
-	if (f.fresh && object_getIvar(item, cgsfield)) {
+	if (f.fresh && getter(f.fresh, "statusItem") == item &&
+	    MSG(long, f.fresh, "windowNumber") > 0) {
 		MSG1(void, detached, "removeObjectForKey:", id, item);
 		MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
 		    "enableAutomaticTermination:", id, STR("mak4 status window"));
@@ -1034,7 +1121,6 @@ mak4_status_lifecycle_active(id item)
 	if (mak4_try(unfreshwork, &f))
 		fprintf(stderr, "Status inert window failed\n");
 	object_setIvarWithStrongDefault(item, windowfield, 0);
-	object_setIvarWithStrongDefault(item, cgsfield, 0);
 	return 0;
 }
 
@@ -1226,8 +1312,7 @@ restorework(void *context)
 		item = at(r->restore, i);
 		((void (*)(id, SEL))hooks[ADJUST].original)(item,
 		    sel_registerName("_adjustLength"));
-		((void (*)(id, SEL))hooks[WAKE].original)(item,
-		    sel_registerName("_wakeStatusItem"));
+		MSG(void, item, "_wakeStatusItem");
 	}
 }
 
@@ -1243,9 +1328,8 @@ unrestore(id restore)
 		window = get(entry, "restoreWindow");
 		if (!window)
 			continue;
+		stopnative(item);
 		view = viewof(item, entry);
-		((void (*)(id, SEL, BOOL))objc_msgSend)(object_getIvar(item,
-		    cgsfield), sel_registerName("setInstalled:"), NO);
 		MSG(void, item, "_removeAllReplicants");
 		MSG1(void, window, "setStatusBarView:", id, 0);
 		MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
@@ -1257,7 +1341,6 @@ unrestore(id restore)
 			mak4_status_model_pause(window);
 		MSG(void, window, "close");
 		object_setIvarWithStrongDefault(item, windowfield, 0);
-		object_setIvarWithStrongDefault(item, cgsfield, 0);
 		put(entry, "restoring", flag(0));
 		put(entry, "retiredWindow", window);
 		disposebackings(item);
