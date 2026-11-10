@@ -1,0 +1,41 @@
+.Dd $Mdocdate$
+.Dt MAK4-SPACE-FRONTS 3
+.Os mak4
+.Sh NAME
+.Nm mak4-space-fronts
+.Nd seed unvisited Space owners from native window order
+.Sh SYNOPSIS
+\f(CRmak4_space_seed_fronts(state, topology)\fR
+.Sh DESCRIPTION
+The Space fronts module fills missing front-app entries in
+.Em state .
+The caller runs on the main thread and supplies managed display topology;
+a null topology queries the current displays.
+.Pp
+Desktop and fullscreen WallSpace targets come from the Space topology module.
+The window list is read in front-to-back order.
+Only ordinary, nontransparent
+windows belonging to regular applications can seed a front.
+Space membership comes from the UUID-admitted native window assignment query.
+.Pp
+Each target keeps the first eligible owner.
+Existing fronts remain unchanged.
+Application policy is read once per PID during a scan.
+Target keys are built
+once, and scanning stops when every target has a front.
+If every target already has a front, no window snapshot is taken.
+.Pp
+The host separately records the current frontmost application for active Spaces.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/panel/space-fronts.c
+Discovery and owner-policy cache.
+.It Pa src/panel/space-state.c
+Stored front-app entries.
+.It Pa src/menubar/spaces.c
+Desktop and WallSpace target discovery.
+.El
+.Sh SEE ALSO
+.Xr mak4-space-state 3 ,
+.Xr mak4-performance 7 ,
+.Xr mak4-spaces 7

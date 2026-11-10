@@ -1,0 +1,131 @@
+.Dd $Mdocdate$
+.Dt MAK4-SOURCE-LAYOUT 3
+.Os mak4
+.Sh NAME
+.Nm mak4-source-layout
+.Nd send each owner the frames of its sources once
+.Sh SYNOPSIS
+.Bd -literal
+#import <Foundation/Foundation.h>
+#include \(dqsource-layout.h\(dq
+
+@interface MAK4SourceLayouts : NSObject
+- (void)publish:(NSDictionary *)layouts
+    sender:(BOOL (\(ha)(NSString *port, NSArray *frames))sender;
+- (void)forgetPort:(NSString *)port;
+- (void)clear;
+@end
+
+#include <CoreFoundation/CoreFoundation.h>
+#include \(dqsource-layout-state.h\(dq
+
+CFDictionaryRef
+mak4_layout_placement(CFTypeRef window, CFTypeRef frame, CFTypeRef scale,
+    CFTypeRef spacing, CFTypeRef popup, CFTypeRef cell, int visible,
+    int drawn);
+
+int
+mak4_layout_has_window(CFArrayRef placements, CFTypeRef window);
+
+struct mak4_layout_snapshot *
+mak4_layout_snapshot_create(CFArrayRef frames);
+
+int
+mak4_layout_snapshot_matches(const struct mak4_layout_snapshot *snapshot,
+    CFArrayRef frames);
+
+void
+mak4_layout_snapshot_free(struct mak4_layout_snapshot *snapshot);
+.Ed
+.Sh DESCRIPTION
+A \f(CRMAK4SourceLayouts\fR object remembers the frames last delivered to each owner port.
+Use the object on the main thread.
+.Pp
+\f(CRpublish:sender:\fR takes the frames for each port and does three things:
+.Pp
+.Bl -enum -compact
+.It
+Forgets every port that
+.Em layouts
+lacks.
+.It
+Calls
+.Em sender
+for each port whose frames differ from the delivered frames.
+.It
+Remembers the frames of a port when
+.Em sender
+returns YES.
+.El
+.Pp
+.Em sender
+receives the rectangle and the cell size of a frame as strings.
+.Pp
+\f(CRforgetPort:\fR forgets one port.
+\f(CRclear\fR forgets all ports.
+Each of the two stops a publish in progress.
+So does a nested call of \f(CRpublish:sender:\fR.
+.Ss Placements
+.Fn mak4_layout_placement
+returns the dictionary for one source.
+.TS
+tab(|) expand allbox;
+lb lb
+ l l.
+T{
+Argument
+T}|T{
+Required
+T}
+T{
+\fIwindow\fR, \fIframe\fR, \fIscale\fR
+T}|T{
+yes
+T}
+T{
+\fIspacing\fR, \fIpopup\fR, \fIcell\fR
+T}|T{
+no, NULL is valid
+T}
+T{
+\fIvisible\fR, \fIdrawn\fR
+T}|T{
+yes, as flags
+T}
+.TE
+.Pp
+.Fn mak4_layout_has_window
+tells whether
+.Em placements
+has an entry for
+.Em window .
+.Ss Snapshots
+A snapshot holds the keys and values of a frame array in one allocation.
+A snapshot retains the keys and values and copies none.
+.Bl -tag -width Ds
+.It Fn mak4_layout_snapshot_create
+Makes a snapshot of
+.Em frames .
+.It Fn mak4_layout_snapshot_matches
+Compares a snapshot with
+.Em frames ,
+as Foundation compares objects.
+.It Fn mak4_layout_snapshot_free
+Releases a snapshot.
+.El
+.Sh RETURN VALUES
+.Fn mak4_layout_placement
+returns a new dictionary.
+The caller releases the dictionary.
+.Pp
+.Fn mak4_layout_snapshot_create
+returns NULL when an allocation fails.
+\f(CRpublish:sender:\fR then sends that port nothing and keeps the remembered frames.
+.Pp
+.Fn mak4_layout_has_window
+and
+.Fn mak4_layout_snapshot_matches
+return 1 for yes and 0 for no.
+.Sh SEE ALSO
+.Xr mak4-retired-keys 3 ,
+.Xr mak4-panel 7
