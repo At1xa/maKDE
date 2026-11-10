@@ -13,10 +13,8 @@
     exit(1); \
 } } while (0)
 
-static struct {
-	struct mach_header_64 header;
-	struct uuid_command uuid;
-} image;
+static const struct mach_header_64 image = {.magic = MH_MAGIC_64};
+static const char *image_path = "/tmp/SkyLight";
 static double amount;
 static unsigned lookups, calls;
 
@@ -42,7 +40,8 @@ imageinfo(const void *symbol, Dl_info *info)
 {
 	(void)symbol;
 	memset(info, 0, sizeof(*info));
-	info->dli_fbase = &image;
+	info->dli_fbase = (void *)&image;
+	info->dli_fname = image_path;
 	return 1;
 }
 
@@ -68,14 +67,8 @@ main(void)
 		_exit(0);
 	}
 	CHECK(waitpid(child, &status, 0) == child && status == 0);
-	image.header.magic = MH_MAGIC_64;
-	image.header.ncmds = 1;
-	image.header.sizeofcmds = sizeof(image.uuid);
-	image.uuid.cmd = LC_UUID;
-	image.uuid.cmdsize = sizeof(image.uuid);
-	memcpy(image.uuid.uuid, (uint8_t[]){0x99, 0x5b, 0xcb, 0xdd, 0x56,
-	    0x56, 0x3d, 0x16, 0xbf, 0xa1, 0x0a, 0xb3, 0x57, 0xc2, 0xa1,
-	    0x3e}, 16);
+	image_path = "/System/Library/PrivateFrameworks/"
+	    "SkyLight.framework/SkyLight";
 	amount = .625;
 	CHECK(mak4_space_reveal_read(100) == .625);
 	amount = .25;

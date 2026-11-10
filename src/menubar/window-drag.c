@@ -1,7 +1,7 @@
 /*
- * SkyLight 995bcbdd-5656-3d16-bfa1-0ab357c2a13e, window drag's menu
- * exclusion region. Its block at 0x185dca2e0 calls menu_bar_bounds_for_space
- * at +0xa4, then copies d0..d3 into d10,d9,d8,d11, adding one to height.
+ * SkyLight window drag's menu exclusion region (macOS 27.2.1 26B131+).
+ * Its block calls menu_bar_bounds_for_space, then copies v0..v2 into
+ * v10,v9,v8 and loads the menu bar state before adding 1.0 to height (d3).
  * Enlarge only this rectangle. Display+0xd8 and the published menu height
  * remain Apple's; native Space eligibility and cross-display clipping remain
  * in windowDragCreateAllowedAndMenuBarRegions and its caller.
@@ -12,12 +12,38 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "arm64-match.h"
 #include "code-page.h"
+#include "server-skylight.h"
 #include "window-drag.h"
 
-static const uintptr_t address = 0x185dca388;
+/*
+ * Patch site (4 instructions right after `bl menu_bar_bounds_for_space`):
+ *   mov.16b v10, v0
+ *   mov.16b v9, v1
+ *   mov.16b v8, v2
+ *   ldr     x8, [x21, #0x458]
+ */
 static const uint32_t original[] = {
-	0x1e60400a, 0x1e604029, 0x1e604048, 0x1e6e1000
+	0x4ea01c0a, 0x4ea11c29, 0x4ea21c48, 0xf9422ea8
+};
+/*
+ * Unique post-site sequence (never overwritten by the patch, so re-install
+ * and dylib reload still locate the site):
+ *   cbz  x8, +0x10
+ *   ldr  x8, [x8, #0x20]
+ *   cbz  x8, +0x8
+ *   ldr  x8, [x8, #0xd8]
+ *   ldrb w9, [x8, #0x17c]
+ *   cmp  w9, #0x1
+ *   b.ne +0x10
+ *   fmov d0, #1.0
+ *   fadd d11, d3, d0
+ */
+static const uint32_t post_site[] = {
+	0xb4000088, 0xf9401108, 0xb4000048, 0xf9406d08,
+	0x3945f109, 0x7100053f, 0x54000081, 0x1e6e1000,
+	0x1e60286b
 };
 static uint32_t *site;
 __attribute__((visibility("hidden"))) double mak4_drag_height;
@@ -40,10 +66,10 @@ __asm__(
     " ldr d4,[x16,_mak4_drag_height@PAGEOFF]\n"
     " fmax d3,d3,d4\n"
     " ldp d4,d5,[sp],#16\n"
-    " fmov d10,d0\n"
-    " fmov d9,d1\n"
-    " fmov d8,d2\n"
-    " fmov d0,#1.0\n"
+    " mov.16b v10,v0\n"
+    " mov.16b v9,v1\n"
+    " mov.16b v8,v2\n"
+    " ldr x8,[x21,#0x458]\n"
     " adrp x16,_mak4_drag_resume@PAGE\n"
     " ldr x16,[x16,_mak4_drag_resume@PAGEOFF]\n"
     " br x16\n");
@@ -78,18 +104,27 @@ const char *
 mak4_window_drag_install(intptr_t slide, double height,
     void (*patch)(uint32_t *, const uint32_t *, size_t))
 {
+	const uint32_t *text, *after;
+	size_t count;
 	uint32_t words[4];
 	uint32_t *target;
 
-	if (!slide || !isfinite(height) || height < 0 || height > 256)
+	(void)slide;
+	if (!isfinite(height) || height < 0 || height > 256)
 		return "Invalid WindowServer drag reservation";
-	target = (uint32_t *)(address + slide);
+	if (!mak4_skylight_text(&text, &count))
+		return "SkyLight __TEXT,__text unavailable";
+	after = mak4_arm64_find_unique(text, count, post_site, NULL,
+	    sizeof(post_site) / sizeof(post_site[0]));
+	if (!after || (size_t)(after - text) < 6)
+		return "SkyLight drag rectangle site not found";
+	target = (uint32_t *)(uintptr_t)(after - 4);
 	jump(words);
 	if (memcmp(target, original, sizeof(original)) &&
 	    !(target[0] == words[0] && target[1] == words[1]))
 		return "SkyLight drag rectangle differs from the recovered build";
-	/* The following instruction adds one to the exclusion height. */
-	if (target[4] != 0x1e60286b || target[-1] != 0x97fcbac4)
+	/* Preceded by `mov x0, x20; bl menu_bar_bounds_for_space`. */
+	if (target[-2] != 0xaa1403e0u || (target[-1] & 0xfc000000u) != 0x94000000u)
 		return "SkyLight drag rectangle call site differs";
 	site = target;
 	mak4_drag_height = height;

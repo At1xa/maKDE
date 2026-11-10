@@ -71,7 +71,7 @@ build/dock-tile.dylib: src/dock/tile.c src/dock/image.h src/dock/port.h src/objc
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S $< build/calls.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 
-build/import-page.o: src/dock/import-page.c src/dock/import-page.h
+build/import-page.o: src/dock/import-page.c src/dock/import-page.h src/menubar/code-page.h
 
 build/calls.o: src/inject/calls.c src/inject/calls.h
 
@@ -97,9 +97,9 @@ build/dock-lifecycle-probe.dylib: scripts/dock-lifecycle-probe.c
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/census.txt"' $< -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
 	codesign --force --sign - $@
 
-build/dock-order-probe.dylib: scripts/dock-order-probe.c build/import-page.o
+build/dock-order-probe.dylib: scripts/dock-order-probe.c build/import-page.o build/code-page.o
 	@mkdir -p build/probe/dock-retirement
-	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/order.txt"' $< build/import-page.o -lobjc -o $@
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -DMAK4_DOCK_PROBE_OUTPUT='"$(CURDIR)/build/probe/dock-retirement/order.txt"' $< build/import-page.o build/code-page.o -lobjc -o $@
 	codesign --force --sign - $@
 
 build/status-replicant-probe.dylib: scripts/status-replicant-probe.m
@@ -733,8 +733,8 @@ build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h buil
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/native-titles.o build/appkit-method.o build/image-uuid.o -framework AppKit -o $@
 
-build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.h build/import-page.o
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/import-page.o -o $@
+build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.h build/import-page.o build/code-page.o
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/import-page.o build/code-page.o -o $@
 
 test-suite: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
 

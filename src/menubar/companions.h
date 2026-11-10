@@ -26,6 +26,7 @@ struct mak4_companions {
 	struct mak4_companion_native native;
 	struct mak4_companion_trace trace;
 	void **session;
+	size_t session_offsets[3];
 	double bar_height;
 	unsigned placements, moves;
 };

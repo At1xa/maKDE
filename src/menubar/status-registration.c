@@ -1,13 +1,4 @@
-/*
- * A status item drawn by the panel leaves WindowServer's system status bar.
- * AppKit 14.5 registers an item through its NSCGSStatusItem (_cgsItem):
- * -setInstalled: marks it in a transaction whose commit calls
- * SLSTransactionSystemStatusBarRegisterSortedWindow (replicants:
- * ...RegisterReplicantWindow) while installed and
- * SLSTransactionSystemStatusBarUnregisterWindow otherwise. Showing an item
- * again installs it, so -setInstalled: keeps a retired item's registrations,
- * and its replicants' (parent window), out.
- */
+/* Local status items register through NSCGSStatusItem. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -71,7 +62,7 @@ int
 mak4_status_registration_hook(void)
 {
 	Class cgs = objc_getClass("NSCGSStatusItem");
-	Class item = objc_getClass("NSStatusItem");
+	Class item = objc_getClass("NSLocalStatusItem");
 	Ivar w, p;
 	Method m;
 
@@ -82,7 +73,7 @@ mak4_status_registration_hook(void)
 	    !admitivar(item, "_cgsItem", "@\"NSCGSStatusItem\"", &cgsivar) ||
 	    !admitivar(item, "_fWindow", "@\"NSStatusBarWindow\"",
 	    &windowivar) ||
-	    !admitivar(item, "_replicants", "@\"NSMutableArray\"",
+	    !admitivar(item, "_replicants", "@\"NSSet\"",
 	    &replicantsivar))
 		return 0;
 	m = class_getInstanceMethod(cgs, sel_registerName("setInstalled:"));
@@ -112,7 +103,9 @@ installone(id item, BOOL value)
 {
 	id cgs;
 
-	if ((cgs = object_getIvar(item, cgsivar)))
+	if (MSG1(BOOL, item, "isKindOfClass:", Class,
+	    objc_getClass("NSLocalStatusItem")) &&
+	    (cgs = object_getIvar(item, cgsivar)))
 		((void (*)(id, SEL, BOOL))original)(cgs,
 		    sel_registerName("setInstalled:"), value);
 }
@@ -124,7 +117,7 @@ install(id item, BOOL value)
 	unsigned long i, n;
 
 	installone(item, value);
-	replicants = object_getIvar(item, replicantsivar);
+	replicants = MSG(id, object_getIvar(item, replicantsivar), "allObjects");
 	n = replicants ? MSG(unsigned long, replicants, "count") : 0;
 	for (i = 0; i < n; i++)
 		installone(MSG1(id, replicants, "objectAtIndex:", unsigned long,
@@ -151,7 +144,9 @@ windownumber(id item)
 {
 	id window;
 
-	if (!method || !item || !(window = object_getIvar(item, windowivar)))
+	if (!method || !item || !MSG1(BOOL, item, "isKindOfClass:", Class,
+	    objc_getClass("NSLocalStatusItem")) ||
+	    !(window = object_getIvar(item, windowivar)))
 		return 0;
 	return MSG(long, window, "windowNumber");
 }

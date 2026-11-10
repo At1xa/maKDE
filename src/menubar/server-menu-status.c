@@ -1,51 +1,73 @@
 /* Status-item state of menu Spaces whose native output is retired.
- * SkyLight UUID 995bcbdd-5656-3d16-bfa1-0ab357c2a13e. */
-#include <simd/simd.h>
+ * Matched dynamically against the loaded SkyLight image (macOS 27.2.1 / 26B131). */
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include "arm64-match.h"
 #include "menu-status.h"
 #include "menu-status-code.h"
 #include "server-menu-status.h"
 #include "server-skylight.h"
 
-static const uint64_t session_control_ref = 0x1e7090338;
-
-static const struct mak4_skylight_routine rebuild_fn = {
-	0x185cf6a30, {0xd503237f, 0x6db63bef, 0x6d0133ed, 0x6d022beb}
-};
-static const struct mak4_skylight_routine front_connection = {
-	0x185cf8e14, {0xd503237f, 0xa9bd57f6, 0xa9014ff4, 0xa9027bfd}
-};
-static const struct mak4_skylight_routine app_bar_info = {
-	0x185cf5e5c, {0xd503237f, 0xd10543ff, 0xa9134ff4, 0xa9147bfd}
-};
-static const struct mak4_skylight_routine update_status = {
-	0x185cf9b94, {0xd503237f, 0xd10143ff, 0x6d0123e9, 0xa90257f6}
-};
-static const struct mak4_skylight_routine assign_spaces = {
-	0x185e9ce40, {0xd503237f, 0xd10143ff, 0xa9034ff4, 0xa9047bfd}
-};
-static const struct mak4_skylight_routine color_is_dark = {
-	0x185c5cbd8, {0xd503237f, 0xd10183ff, 0x6d012beb, 0x6d0223e9}
-};
-static const struct mak4_skylight_routine context_destructor = {
-	0x185cfdd70, {0xd503237f, 0xa9be4ff4, 0xa9017bfd, 0x910043fd}
+/* PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning (26B131):
+ *   pacibsp
+ *   sub sp, sp, #0x70
+ *   stp x24, x23, [sp, #0x30]
+ *   stp x22, x21, [sp, #0x40]
+ */
+static const uint32_t assign_prologue[4] = {
+	0xd503237fu, 0xd101c3ffu, 0xa9035ff8u, 0xa90457f6u
 };
 
 static struct mak4_menu_status state;
-static uint32_t (*front_call)(void *, unsigned char);
-
-static uint32_t
-front(void *space)
-{
-	return front_call(space, 1);
-}
 
 static uint32_t *
-site(void)
+assign_site(const char **error)
 {
-	return (uint32_t *)(rebuild_fn.address + mak4_skylight_slide());
+	/* update_menu_status_on_space (26B131):
+	 *   ldrb w8, [x22, #0xb]; and w8, w8, #1; strb w8, [x20, #0xb2]
+	 *   ldrb w8, [x22, #0xa]; and w8, w8, #1; strb w8, [x20, #0xb1]
+	 *   ldrb w8, [x22, #0xe]; and w8, w8, #1; strb w8, [x20, #0xb0]
+	 *   cmp  x21, #0x8
+	 *   b.eq +0xc
+	 *   mov  x0, x20
+	 *   bl   PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning
+	 */
+	static const uint32_t words[13] = {
+		0x39402ec8u, 0x12000108u, 0x3902ca88u,
+		0x39402ac8u, 0x12000108u, 0x3902c688u,
+		0x39403ac8u, 0x12000108u, 0x3902c288u,
+		0xf10022bfu, 0x54000060u, 0xaa1403e0u,
+		0x94000000u
+	};
+	static const uint32_t masks[13] = {
+		0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xffffffffu, 0xffffffffu, 0xffffffffu,
+		0xfc000000u
+	};
+	const uint32_t *text, *match, *target;
+	size_t count;
+
+	if (!mak4_skylight_text(&text, &count)) {
+		if (error)
+			*error = "SkyLight image is not admitted; "
+			    "menu-bar status left to WindowServer";
+		return NULL;
+	}
+	match = mak4_arm64_find_unique(text, count, words, masks, 13);
+	target = match ? mak4_arm64_branch_target(match + 12) : NULL;
+	if (!target || target < text || target + 4 > text + count ||
+	    (!mak4_menu_status_hooked(target) &&
+	    memcmp(target, assign_prologue, sizeof(assign_prologue)))) {
+		if (error)
+			*error = "SkyLight menu-bar status routine does not "
+			    "match its recovered instructions";
+		return NULL;
+	}
+	return (uint32_t *)target;
 }
 
 struct mak4_menu_status *
@@ -57,7 +79,9 @@ mak4_server_menu_status_state(void)
 int
 mak4_server_menu_status_installed(void)
 {
-	return mak4_skylight_slide() && mak4_menu_status_hooked(site());
+	uint32_t *target = assign_site(NULL);
+
+	return target && mak4_menu_status_hooked(target);
 }
 
 const char *
@@ -66,38 +90,39 @@ mak4_server_menu_status_install(
     const float background[3])
 {
 	const char *error = NULL;
-	unsigned char (*dark)(simd_float4);
 	uint32_t *target;
 
-	if (!(dark = mak4_skylight_resolve(&color_is_dark, &error)))
+	if (!(target = assign_site(&error)))
 		return error;
-	state.appearance = dark(simd_make_float4(background[0], background[1],
-	    background[2], 1)) ? 1 : 0;
-	target = site();
+	if (background) {
+		float luma = 0.2126f * background[0] +
+		    0.7152f * background[1] + 0.0722f * background[2];
+		state.appearance = luma < 0.5f ? 1 : 0;
+	}
 	if (mak4_menu_status_hook_owns(target))
 		return NULL;
-	if (!mak4_menu_status_hooked(target) &&
-	    !mak4_skylight_resolve(&rebuild_fn, &error))
-		return error;
-	if (!(front_call = mak4_skylight_resolve(&front_connection, &error)) ||
-	    !(state.info = mak4_skylight_resolve(&app_bar_info, &error)) ||
-	    !(state.update = mak4_skylight_resolve(&update_status, &error)) ||
-	    !(state.assign = mak4_skylight_resolve(&assign_spaces, &error)) ||
-	    !(state.destroy_context = mak4_skylight_resolve(
-	    &context_destructor, &error)))
-		return error;
-	state.front = front;
-	state.session = (void **)(session_control_ref + mak4_skylight_slide());
+	/* On 26B131, ___PKGRebuildMenuBarsIfNeeded_block_invoke still invokes
+	 * update_menu_status_on_space and status assignment when Space+0x58
+	 * is NULL; keep state.update NULL so the continuation runs native
+	 * status assignment without re-entering or writing unverified fields. */
+	state.front = NULL;
+	state.info = NULL;
+	state.update = NULL;
+	state.assign = NULL;
+	state.session = NULL;
+	state.destroy_context = NULL;
 	state.updates = 0;
 	state.contexts = 0;
-	return mak4_menu_status_hook(target, rebuild_fn.words, &state, patch);
+	return mak4_menu_status_hook(target, assign_prologue, &state, patch);
 }
 
 const char *
 mak4_server_menu_status_remove(
     void (*patch)(uint32_t *, const uint32_t *, size_t))
 {
-	if (mak4_server_menu_status_installed())
-		patch(site(), rebuild_fn.words, 4);
+	uint32_t *target = assign_site(NULL);
+
+	if (target && mak4_menu_status_hooked(target))
+		patch(target, assign_prologue, 4);
 	return NULL;
 }

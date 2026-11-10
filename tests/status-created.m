@@ -15,7 +15,8 @@ typedef const char *(*Call)(const char *, const char *);
 - (NSRect)_approximatedWindowFrame;
 - (instancetype)_initWithStatusBar:(NSStatusBar *)bar
     length:(double)length priority:(NSInteger)priority
-    systemInsertOrder:(NSInteger)order;
+    systemInsertOrder:(NSInteger)order
+          activeItem:(NSStatusItem *)activeItem;
 @end
 
 @interface CreatedSubclass : NSStatusItem
@@ -29,7 +30,7 @@ createitem(int subclass)
 	if (subclass)
 		return [[CreatedSubclass alloc]
 		    _initWithStatusBar:NSStatusBar.systemStatusBar
-		    length:80 priority:1000 systemInsertOrder:0];
+		    length:80 priority:1000 systemInsertOrder:0 activeItem:nil];
 	return [NSStatusBar.systemStatusBar statusItemWithLength:80];
 }
 
@@ -89,7 +90,7 @@ main(int argc, char **argv)
 		NSScreen *screen;
 		CreatedAction *action = [CreatedAction new];
 		NSSet *windows;
-		Ivar field;
+		Ivar field, sceneIdentifier;
 		id observer = nil;
 		mach_port_t receiver = MACH_PORT_NULL;
 		__block NSArray *metadata = nil;
@@ -187,6 +188,8 @@ main(int argc, char **argv)
 			        @"runtime start failed");
 			windows = [NSSet setWithArray:NSApp.windows];
 			item = createitem(argc == 3);
+			sceneIdentifier = class_getInstanceVariable(
+			    object_getClass(item), "_sceneIdentifier");
 			item.visible = YES;
 			button = item.button;
 			button.title = @"Created";
@@ -196,6 +199,9 @@ main(int argc, char **argv)
 			                                  "_fWindow");
 			require(!object_getIvar(item, field) && !button.window,
 			        @"new item created a native status window");
+			require(!sceneIdentifier ||
+			    !object_getIvar(item, sceneIdentifier),
+			    @"new item requested a native status scene");
 			message = [NSString
 			    stringWithFormat:@"%d 0 0 48 1", getpid()];
 			call("remote-status-layout", message.UTF8String);
@@ -253,6 +259,9 @@ main(int argc, char **argv)
 			                button.window,
 			        @"restoration did not preserve the original "
 			        @"button");
+			require(!sceneIdentifier ||
+			    object_getIvar(item, sceneIdentifier),
+			    @"restoration did not request a native status scene");
 			puts("PASS: post-start item has no native window; "
 			     "pixels and actions use an opaque identity; "
 			     "native button restores");

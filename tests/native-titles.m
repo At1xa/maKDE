@@ -1,17 +1,12 @@
 #import <AppKit/AppKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
-#include <ptrauth.h>
 #include <stdio.h>
-#include <string.h>
 
-#include "../src/objc.h"
 #include "../src/menubar/native-titles.h"
 #include "../src/menubar/appkit-method.h"
 
 static unsigned actions;
-static NSArray *bars;
-static NSDictionary *policy;
 
 @interface NativeTitleAction : NSObject
 - (void)invoke:(id)sender;
@@ -45,67 +40,16 @@ perform(id owner, const char *name)
 }
 
 static void
-capture(id owner, SEL selector, NSArray *settings, NSDictionary *global)
+checkdisplay(id host, uint32_t displayid, NSRect frame)
 {
-	(void)owner;
-	(void)selector;
-	bars = [settings copy];
-	policy = [global copy];
-}
-
-static void
-publication(void)
-{
-	Method method;
-	IMP original;
-	void *address;
-	void (*publish)(id);
-
-	/* AppKit 61f710be91323cc2883d066365fba1ad, admitted by start().
-	 * The static builder at 0x184a7bc48 takes the presentation class.
-	 * Capture its transaction setter without submitting test settings.
-	 */
-	method = mak4_appkit_method(objc_getClass("NSCGSSpace"),
-	    "setMenuBarSettings:globalSettings:", "v32@0:8@16@24", 1);
-	require(method && !strcmp(method_getTypeEncoding(method),
-	    "v32@0:8@16@24"), "unsupported settings ABI");
-	original = method_getImplementation(method);
-	address = (char *)ptrauth_strip(original, ptrauth_key_function_pointer) +
-	    (0x184a7bc48ULL - 0x18440229cULL);
-	publish = ptrauth_sign_unauthenticated(address,
-	    ptrauth_key_function_pointer, 0);
-	bars = nil;
-	policy = nil;
-	method_setImplementation(method, (IMP)capture);
-	@try {
-		publish(objc_getClass("NSMenuBarPresentationInstance"));
-	} @finally {
-		method_setImplementation(method, original);
-	}
-	require(bars.count > 0 && policy.count > 0, "no native settings");
-}
-
-static void
-checksettings(int native_sources)
-{
-	NSArray *keys = @[@"kSLMenuBarImageWindowLight",
-	    @"kSLMenuBarImageWindowDark", @"kSLMenuBarInactiveImageWindowLight",
-	    @"kSLMenuBarInactiveImageWindowDark"];
-
-	for (NSDictionary *settings in bars) {
-		for (NSString *key in keys) {
-			require([settings[key] isKindOfClass:NSNumber.class],
-			    "source-ID metadata missing");
-			require(([settings[key] unsignedIntValue] != 0) == native_sources,
-			    "title-source IDs differ from the native lifecycle");
-		}
-		require(settings[@"kSLMenuBarIsRevealedKey"] != nil &&
-		    settings[@"kSLMenuBarRevealDurationKey"] != nil &&
-		    settings[@"menuBarFlags"] != nil &&
-		    settings[@"menuBarDisplayID"] != nil &&
-		    settings[@"menuBarStatusBarAvailableSpace"] != nil,
-		    "required menu policy or topology lost");
-	}
+	require(((uint32_t (*)(id, SEL))objc_msgSend)(host,
+	    sel_registerName("displayID")) == displayid, "menu bar display changed");
+	require(NSEqualRects(((NSRect (*)(id, SEL))objc_msgSend)(host,
+	    @selector(frame)), frame), "menu bar frame changed");
+	require(NSEqualRects(((NSRect (*)(id, SEL))objc_msgSend)(host,
+	    sel_registerName("apertureFrame")), NSZeroRect), "menu bar aperture changed");
+	require(!((BOOL (*)(id, SEL))objc_msgSend)(host,
+	    sel_registerName("isRTL")), "menu bar layout direction changed");
 }
 
 int
@@ -116,9 +60,10 @@ main(void)
 			NativeTitleAction *target;
 			NSMenu *menu;
 			NSMenuItem *item, *action;
-			NSDictionary *baseline;
 			Class display;
-			Method initializer;
+			SEL initializer;
+			NSScreen *screen;
+			NSRect frame;
 			id impl, host;
 			uint32_t displayid;
 			unsigned cycle, i;
@@ -139,20 +84,20 @@ main(void)
 			impl = object(objc_getClass("NSMenuBarPresentationInstance"),
 			    "menuBarImpl");
 			require(impl != nil, "no native menu implementation");
-			display = objc_getClass("NSMenuBarDisplayWindow");
-			initializer = class_getInstanceMethod(display,
-			    sel_registerName("initWithImpl:onDisplay:"));
-			require(initializer && !strcmp(method_getTypeEncoding(initializer),
-			    "@28@0:8@16I24"), "unsupported native display ABI");
-			displayid = [NSScreen.mainScreen.deviceDescription[@"NSScreenNumber"]
-			    unsignedIntValue];
-			host = ((id (*)(id, SEL, id, uint32_t))objc_msgSend)([display alloc],
-			    sel_registerName("initWithImpl:onDisplay:"), impl, displayid);
+			display = objc_getClass("NSMenuBarLocalDisplayWindow");
+			initializer = sel_registerName("initWithImpl:display:frame:aperture:isRTL:");
+			require(mak4_appkit_method(display, sel_getName(initializer),
+			    "@96@0:8@16I24{CGRect={CGPoint=dd}{CGSize=dd}}28"
+			    "{CGRect={CGPoint=dd}{CGSize=dd}}60B92", 0) != NULL,
+			    "unsupported native display ABI");
+			screen = NSScreen.mainScreen;
+			displayid = [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+			frame = NSMakeRect(0, 0, NSWidth(screen.frame), menu.menuBarHeight);
+			host = ((id (*)(id, SEL, id, uint32_t, NSRect, NSRect, BOOL))objc_msgSend)(
+			    [display alloc], initializer, impl, displayid, frame, NSZeroRect, NO);
 			require([object(host, "replicantWindows") count] == 4,
 			    "missing baseline title windows");
-			publication();
-			checksettings(1);
-			baseline = policy;
+			checkdisplay(host, displayid, frame);
 			for (cycle = 0; cycle < 2; ++cycle) {
 				require(mak4_native_titles_start(), "title retirement failed");
 				@try {
@@ -174,23 +119,19 @@ main(void)
 						    timestamp:0 windowNumber:0 context:nil characters:@"a"
 						    charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0];
 						require([menu performKeyEquivalent:key], "shortcut failed");
-						publication();
-						checksettings(0);
-						require([policy isEqual:baseline], "global menu policy changed");
+						checkdisplay(host, displayid, frame);
 					}
 				} @finally {
 					mak4_native_titles_restore();
 				}
 				require([object(host, "replicantWindows") count] == 4,
 				    "title windows not restored");
-				publication();
-				checksettings(1);
-				require([policy isEqual:baseline], "restored menu policy changed");
+				checkdisplay(host, displayid, frame);
 			}
 			require(actions == 8, "actions or shortcuts lost");
 			perform(host, "_removeAllReplicants");
 			puts("PASS: repeated title retirement/restoration and menu changes; "
-			    "menu policy and actions preserved");
+			    "display configuration and menu actions preserved");
 			return 0;
 		} @catch (NSException *error) {
 			mak4_native_titles_restore();

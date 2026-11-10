@@ -13,7 +13,7 @@ mak4_menu_output_count(void (*walk)(void (^)(void *)))
 
 		if (!space)
 			return;
-		memcpy(&output, (unsigned char *)space + 0x60,
+		memcpy(&output, (unsigned char *)space + 0x58,
 		    sizeof(output));
 		count += output != NULL;
 	});

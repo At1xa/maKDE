@@ -47,6 +47,7 @@ main(void)
 {
 	@autoreleasepool {
 		__weak NSStatusItem *weak = nil;
+		NSDate *deadline;
 		Method getter;
 		IMP native;
 
@@ -91,9 +92,10 @@ main(void)
 			    initWithFrame:NSMakeRect(0, 0, 22, 22)];
 			((void (*)(id, SEL, id))objc_msgSend)(
 			    item, sel_registerName("setView:"), overlay);
+			[overlay removeFromSuperview];
+			require(overlay.window == nil, "detached overlay fixture");
 			require(mak4_icon_owner_find(name) == item,
-			        "windowless item is found without scanning "
-			        "windows");
+			        "item is found in the native inventory");
 			mak4_icon_owner_set(0, item);
 			require(mak4_icon_owner_get(0) == item,
 			        "weak owner lookup preserves item identity");
@@ -109,6 +111,10 @@ main(void)
 			        "windowless scale comes from the screen");
 			[NSStatusBar.systemStatusBar removeStatusItem:item];
 		}
+		deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+		while (weak && [deadline timeIntervalSinceNow] > 0)
+			[NSRunLoop.mainRunLoop runUntilDate:
+			    [NSDate dateWithTimeIntervalSinceNow:0.01]];
 		require(!weak && !mak4_icon_owner_get(0),
 		        "owner lookup does not retain removed items or their "
 		        "windows");

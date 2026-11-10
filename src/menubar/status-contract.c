@@ -1,9 +1,7 @@
-#include <CommonCrypto/CommonDigest.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <float.h>
 #include <math.h>
-#include <mach-o/loader.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <ptrauth.h>
@@ -12,6 +10,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "../objc.h"
 #include "status-contract.h"
 
 static int
@@ -32,19 +31,32 @@ object(id value, const char *name)
 	return ((id (*)(id, SEL))objc_msgSend)(value, sel_registerName(name));
 }
 
+static Method
+appkitmethod(Class type, const char *name, const char *encoding, int meta)
+{
+	Class appkit = objc_getClass("NSApplication");
+	const char *path = appkit ? class_getImageName(appkit) : NULL;
+	Method method;
+	Dl_info image;
+	IMP implementation;
+
+	if (!type || !path)
+		return NULL;
+	method = meta ? class_getClassMethod(type, sel_registerName(name)) :
+	    class_getInstanceMethod(type, sel_registerName(name));
+	if (!method || strcmp(method_getTypeEncoding(method), encoding))
+		return NULL;
+	implementation = method_getImplementation(method);
+	return dladdr(ptrauth_strip((void *)implementation,
+	    ptrauth_key_function_pointer), &image) &&
+	    !strcmp(image.dli_fname, path) ? method : NULL;
+}
+
 static int
 dispose(id item, id window)
 {
-	static const unsigned char expected[CC_SHA256_DIGEST_LENGTH] = {
-		0x01, 0x35, 0x62, 0xd2, 0xe3, 0xc6, 0x1d, 0xb3,
-		0xf5, 0x84, 0x13, 0xa0, 0x3c, 0x52, 0xf6, 0x0b,
-		0x3d, 0x71, 0xbd, 0x50, 0x57, 0xfe, 0x93, 0xa7,
-		0x8f, 0xb0, 0x0e, 0xd7, 0x4a, 0x19, 0x2b, 0x22
-	};
-	unsigned char hash[sizeof(expected)];
 	Method method;
 	SEL selector;
-	const void *code;
 	long number;
 
 	if (!iskind(window, objc_getClass("NSStatusBarWindow")))
@@ -54,21 +66,17 @@ dispose(id item, id window)
 	if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8") ||
 	    object(window, "statusItem") != item)
 		return 0;
-	if (((signed char (*)(id, SEL))objc_msgSend)(window,
-	    sel_registerName("isVisible")))
+	if (MSG(BOOL, window, "isVisible"))
 		return 0;
 	selector = sel_registerName("windowNumber");
 	number = ((long (*)(id, SEL))objc_msgSend)(window, selector);
 	if (number < 0)
 		return 1;
 	selector = sel_registerName("_termWindowIfOwner");
-	method = class_getInstanceMethod(object_getClass(window), selector);
-	if (!method || strcmp(method_getTypeEncoding(method), "v16@0:8"))
-		return 0;
-	code = ptrauth_strip((void *)method_getImplementation(method),
-	    ptrauth_key_function_pointer);
-	CC_SHA256(code, 0x10c, hash);
-	if (memcmp(hash, expected, sizeof(hash)))
+	method = appkitmethod(objc_getClass("NSWindow"), "_termWindowIfOwner",
+	    "v16@0:8", 0);
+	if (!method || method != class_getInstanceMethod(object_getClass(window),
+	    selector))
 		return 0;
 	((void (*)(id, SEL))objc_msgSend)(window, selector);
 	return ((long (*)(id, SEL))objc_msgSend)(window,
@@ -84,23 +92,18 @@ mak4_status_dispose_backings(void *value, void *retired_window)
 	CFIndex i;
 	Method method;
 	Ivar field;
-	const char *fields[] = {"_fWindow", "_cgsItem"};
-	size_t j;
 	int result = 1;
 
 	if (!pthread_main_np() || !iskind(item, base) ||
 	    !mak4_status_contract())
 		return 0;
 	field = class_getInstanceVariable(base, "_fView");
-	if ((Class)object(item, "class") != base ||
-	    !iskind(object_getIvar(item, field),
+	if (!iskind(object_getIvar(item, field),
 	    objc_getClass("NSStatusBarButton")))
 		return -1;
-	for (j = 0; j < sizeof(fields) / sizeof(*fields); j++) {
-		field = class_getInstanceVariable(base, fields[j]);
-		if (object_getIvar(item, field))
-			return 0;
-	}
+	field = class_getInstanceVariable(base, "_fWindow");
+	if (object_getIvar(item, field))
+		return 0;
 	if (retired_window && !dispose(item, retired_window))
 		result = 0;
 	application = object((id)objc_getClass("NSApplication"),
@@ -133,89 +136,75 @@ mak4_status_window_term(void *item, void *window)
 void *
 mak4_status_native_items(void)
 {
-	static const uint32_t words[] = {0xf9400400, 0xd65f03c0};
 	Class bar = objc_getClass("NSStatusBar");
-	Method method;
-	const void *code;
-	id owner, items;
+	Ivar storage;
+	id owner, items, list;
+	unsigned long i, count;
 
-	if (!bar || !mak4_status_contract())
+	if (!pthread_main_np() ||
+	    !appkitmethod(bar, "systemStatusBar", "@16@0:8", 1) ||
+	    !appkitmethod(bar, "_statusItems", "@16@0:8", 0))
 		return NULL;
-	method = class_getInstanceMethod(bar, sel_registerName("_statusItems"));
-	if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8"))
-		return NULL;
-	code = ptrauth_strip((void *)method_getImplementation(method),
-	    ptrauth_key_function_pointer);
-	if (memcmp(code, words, sizeof(words)))
+	storage = class_getInstanceVariable(bar, "_items");
+	if (!storage || strcmp(ivar_getTypeEncoding(storage),
+	    "@\"NSPointerArray\""))
 		return NULL;
 	owner = object((id)bar, "systemStatusBar");
+	if (!iskind(owner, bar) || !appkitmethod(object_getClass(owner),
+	    "_statusItems", "@16@0:8", 0))
+		return NULL;
 	items = object(owner, "_statusItems");
-	return items ? object(items, "allObjects") : NULL;
+	if (!iskind(items, objc_getClass("NSPointerArray")) ||
+	    items != object_getIvar(owner, storage))
+		return NULL;
+	list = object(items, "allObjects");
+	if (!iskind(list, objc_getClass("NSArray")))
+		return NULL;
+	count = MSG(unsigned long, list, "count");
+	for (i = 0; i < count; i++)
+		if (!iskind(MSG1(id, list, "objectAtIndex:", unsigned long, i),
+		    objc_getClass("NSStatusItem")))
+			return NULL;
+	return list;
 }
 
 int
 mak4_status_contract(void)
 {
-	static const uint8_t uuid[16] = {0x61, 0xf7, 0x10, 0xbe, 0x91, 0x32,
-	                                 0x3c, 0xc2, 0x88, 0x3d, 0x06, 0x63,
-	                                 0x65, 0xfb, 0xa1, 0xad};
 	static const struct {
 		const char *name, *encoding;
-		ptrdiff_t offset;
-	} fields[] = {{"_fWindow", "@\"NSStatusBarWindow\"", 32},
-	              {"_fView", "@\"NSView\"", 40},
-	              {"_cgsItem", "@\"NSCGSStatusItem\"", 8}};
-	const uint32_t words[] = {0xf9401000, 0xd65f03c0};
-	const struct mach_header_64 *header;
-	const struct load_command *command;
-	const char *end;
-	const void *code;
-	Class class;
+	} fields[] = {{"_fWindow", "@\"NSStatusBarWindow\""},
+	              {"_fView", "@\"NSView\""}};
+	Class class = objc_getClass("NSStatusItem");
 	Method method;
 	Ivar field;
+	const uint32_t *code;
 	Dl_info image;
+	ptrdiff_t offset;
 	size_t i;
-	int match = 0;
 
-	class = objc_getClass("NSStatusItem");
-	method = class_getInstanceMethod(class, sel_registerName("_window"));
-	if (!method || strcmp(method_getTypeEncoding(method), "@16@0:8"))
+	method = appkitmethod(class, "_window", "@16@0:8", 0);
+	if (!method || class_getInstanceVariable(class, "_cgsItem"))
 		return 0;
 	code = ptrauth_strip((void *)method_getImplementation(method),
-	                     ptrauth_key_function_pointer);
-	if (!dladdr(code, &image) || memcmp(code, words, sizeof(words)))
-		return 0;
-	header = image.dli_fbase;
-	if (!header || header->magic != MH_MAGIC_64)
-		return 0;
-	command = (const struct load_command *)(header + 1);
-	end = (const char *)command + header->sizeofcmds;
-	for (i = 0; i < header->ncmds; ++i) {
-		if ((const char *)(command + 1) > end ||
-		    command->cmdsize < sizeof(*command) ||
-		    command->cmdsize > (size_t)(end - (const char *)command))
-			return 0;
-		if (command->cmd == LC_UUID &&
-		    command->cmdsize >= sizeof(struct uuid_command))
-			match = !memcmp(
-			    ((const struct uuid_command *)command)->uuid, uuid,
-			    sizeof(uuid));
-		command = (const struct load_command *)((const char *)command +
-		                                        command->cmdsize);
-	}
-	if (!match)
+	    ptrauth_key_function_pointer);
+	if (!dladdr(code, &image) || image.dli_saddr != code ||
+	    !image.dli_sname || strcmp(image.dli_sname, "-[NSStatusItem _window]"))
 		return 0;
 	for (i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
 		field = class_getInstanceVariable(class, fields[i].name);
-		if (!field || ivar_getOffset(field) != fields[i].offset ||
+		if (!field ||
 		    strcmp(ivar_getTypeEncoding(field), fields[i].encoding))
 			return 0;
 	}
-	return 1;
+	offset = ivar_getOffset(class_getInstanceVariable(class, "_fWindow"));
+	return (code[0] & 0xffc003ffu) == 0xf9400000u &&
+	    (ptrdiff_t)((code[0] >> 10) & 0xfffu) * 8 == offset &&
+	    (code[1] & 0xfc000000u) == 0x14000000u;
 }
 
 /*
- * -[NSStatusItem _preferredPosition] (AppKit 0x18457137c): the autosaved
+ * -[NSStatusItem _savedPreferredPosition]: the autosaved
  * distance from the bar's trailing edge, FLT_MAX without one, as
  * _wakeStatusItem registers it. HUGE_VAL without a position or contract.
  */
@@ -227,7 +216,7 @@ mak4_status_preferred_position(void *item)
 	Method method;
 	float position;
 
-	selector = sel_registerName("_preferredPosition");
+	selector = sel_registerName("_savedPreferredPosition");
 	if (admitted < 0) {
 		method = class_getInstanceMethod(objc_getClass("NSStatusItem"),
 		    selector);

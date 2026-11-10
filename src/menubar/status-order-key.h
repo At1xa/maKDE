@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-uint64_t mak4_status_order_key(void *item, uint32_t window, uint64_t fallback);
+uint64_t mak4_status_order_key(void *item, uint64_t window, uint64_t fallback);
 #ifdef __cplusplus
 }
 #endif

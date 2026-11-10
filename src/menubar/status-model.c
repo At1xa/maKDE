@@ -1,4 +1,4 @@
-#include <CommonCrypto/CommonDigest.h>
+#include <dlfcn.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CGGeometry.h>
 #include <objc/message.h>
@@ -363,13 +363,8 @@ awaken(id self, SEL selector)
 int
 mak4_status_model_hold(void *value)
 {
-	static const unsigned char expected[CC_SHA256_DIGEST_LENGTH] = {
-		0x92, 0x24, 0xec, 0x5d, 0x82, 0x48, 0xfc, 0x35,
-		0x13, 0xfd, 0x2a, 0x2a, 0x42, 0xca, 0x0a, 0xe4,
-		0x67, 0x36, 0x05, 0xb0, 0x72, 0xb8, 0x8f, 0x90,
-		0xbb, 0xd6, 0x73, 0x85, 0xcc, 0xbf, 0x51, 0xc0
-	};
-	unsigned char hash[sizeof(expected)];
+	Dl_info image;
+	const char *path;
 	id window = value;
 	Method method;
 	IMP implementation;
@@ -392,8 +387,10 @@ mak4_status_model_hold(void *value)
 	if (!awake) {
 		code = ptrauth_strip((void *)implementation,
 		    ptrauth_key_function_pointer);
-		CC_SHA256(code, 0x6f8, hash);
-		if (memcmp(hash, expected, sizeof(hash)))
+		path = class_getImageName(objc_getClass("NSWindow"));
+		if (!path || !dladdr(code, &image) || image.dli_saddr != code ||
+		    !image.dli_sname || strcmp(image.dli_fname, path) ||
+		    strcmp(image.dli_sname, "-[NSWindow _commonAwake]"))
 			return 0;
 		awake = class_getInstanceMethod(objc_getClass("NSWindow"),
 		    sel_registerName("_commonAwake"));
@@ -459,8 +456,7 @@ mak4_status_model_dispose(void *value, void *retired)
 	if (!item || !retired || !pthread_main_np() || !mak4_status_contract())
 		return 0;
 	if (object_getIvar(item,
-	    class_getInstanceVariable(base, "_fWindow")) ||
-	    object_getIvar(item, class_getInstanceVariable(base, "_cgsItem")))
+	    class_getInstanceVariable(base, "_fWindow")))
 		return 0;
 	if (!mak4_status_window_term(item, retired))
 		return 0;

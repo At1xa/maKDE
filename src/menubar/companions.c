@@ -48,7 +48,9 @@ void
 mak4_companions_place(struct mak4_companions *state, void *space,
     unsigned connection, double reveal)
 {
-	static const size_t offsets[] = {0x20, 0xe0, 0x290};
+	static const size_t default_offsets[] = {0x20, 0xe0, 0x290};
+	const size_t *offsets = state->session_offsets[0] ?
+	    state->session_offsets : default_offsets;
 	const struct mak4_companion_native *native = &state->native;
 	struct mak4_companion_literal literal = {0}, *captured = &literal;
 	unsigned char *chain;
@@ -67,7 +69,7 @@ mak4_companions_place(struct mak4_companions *state, void *space,
 	    height, offset, stationary);
 	literal.space = space;
 	chain = state->session ? *state->session : NULL;
-	for (i = 0; chain && i < sizeof(offsets) / sizeof(*offsets); ++i)
+	for (i = 0; chain && i < 3; ++i)
 		memcpy(&chain, chain + offsets[i], sizeof(chain));
 	if (chain)
 		memcpy(&literal.mode, chain + 0x10, sizeof(literal.mode));
