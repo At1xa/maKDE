@@ -1,5 +1,4 @@
-#include <CoreFoundation/CoreFoundation.h>
-#include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
@@ -7,8 +6,6 @@
 #include <ptrauth.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "../inject/calls.h"
 #include "import-page.h"
@@ -17,158 +14,35 @@
 
 typedef void (*set_override_fn)(void *transaction, uint64_t space, float alpha);
 typedef void (*clear_overrides_fn)(void *transaction);
-typedef void (*set_system_alpha_fn)(void *transaction, uint32_t window, float alpha);
 
 struct slot {
 	void **address;
 	void *saved;
 };
 
-struct window_entry {
-	uint32_t id;
-	uint64_t space;
-};
-
 static struct slot set_slot, clear_slot;
 static set_override_fn original_set;
 static clear_overrides_fn original_clear;
-static set_system_alpha_fn set_system_alpha;
-static struct window_entry windows[256];
-static size_t window_count;
-static CFMessagePortRef registry;
-static unsigned long fades, clears, applied;
-static float last_alpha = 1.0f, min_alpha = 1.0f;
+static unsigned long fades, clears;
 static char install_error[128];
-
-static void
-register_windows(CFDataRef data)
-{
-	const char *p, *end;
-	char *next;
-	unsigned long long id, space;
-
-	window_count = 0;
-	if (!data)
-		return;
-	p = (const char *)CFDataGetBytePtr(data);
-	end = p + CFDataGetLength(data);
-	while (window_count < 256 && p < end) {
-		while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
-			p++;
-		if (p >= end)
-			break;
-		id = strtoull(p, &next, 10);
-		if (next == p || next > end)
-			break;
-		p = next;
-		while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
-			p++;
-		if (p >= end)
-			break;
-		space = strtoull(p, &next, 10);
-		if (next == p || next > end)
-			break;
-		p = next;
-		if (id && space) {
-			windows[window_count].id = (uint32_t)id;
-			windows[window_count].space = (uint64_t)space;
-			window_count++;
-		}
-	}
-}
-
-static CFDataRef
-receive_windows(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *info)
-{
-	(void)port;
-	(void)msgid;
-	(void)info;
-	register_windows(data);
-	return NULL;
-}
-
-static void
-release_registry(void)
-{
-	if (registry) {
-		CFMessagePortInvalidate(registry);
-		CFRelease(registry);
-		registry = NULL;
-	}
-}
-
-static int
-listen_fade(void)
-{
-	CFRunLoopSourceRef source;
-
-	registry = CFMessagePortCreateLocal(NULL, CFSTR("org.mak4.panel.fade"),
-	    receive_windows, NULL, NULL);
-	if (!registry) {
-		snprintf(install_error, sizeof(install_error),
-		    "Panel fade registry is already owned");
-		return 0;
-	}
-	source = CFMessagePortCreateRunLoopSource(NULL, registry, 0);
-	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-	CFRelease(source);
-	return 1;
-}
-
-static void
-collect_windows(void)
-{
-	CFMessagePortRef host;
-	CFDataRef response = NULL;
-	SInt32 result;
-
-	window_count = 0;
-	host = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
-	if (!host)
-		return;
-	result = CFMessagePortSendRequest(host, 3, NULL, 0.01, 0.01,
-	    kCFRunLoopDefaultMode, &response);
-	CFRelease(host);
-	if (result == kCFMessagePortSuccess && response)
-		register_windows(response);
-	if (response)
-		CFRelease(response);
-}
 
 static void
 wrapped_set(void *transaction, uint64_t space, float alpha)
 {
-	size_t i;
-
 	dispatch_group_enter(mak4_calls());
 	original_set(transaction, space, alpha);
 	fades++;
 	mak4_overview_blur_set_active(alpha < 0.99f);
-	for (i = 0; i < window_count; i++) {
-		if (!space || !windows[i].space || windows[i].space == space) {
-			set_system_alpha(transaction, windows[i].id, alpha);
-			applied++;
-			last_alpha = alpha;
-			if (alpha < min_alpha)
-				min_alpha = alpha;
-		}
-	}
 	dispatch_group_leave(mak4_calls());
 }
 
 static void
 wrapped_clear(void *transaction)
 {
-	size_t i;
-
 	dispatch_group_enter(mak4_calls());
 	original_clear(transaction);
 	clears++;
 	mak4_overview_blur_set_active(0);
-	for (i = 0; i < window_count; i++)
-		set_system_alpha(transaction, windows[i].id, 1.0f);
-	if (window_count)
-		last_alpha = 1.0f;
 	dispatch_group_leave(mak4_calls());
 }
 
@@ -243,27 +117,19 @@ mak4_menubar_fade_install(void)
 	install_error[0] = '\0';
 	set = dlsym(RTLD_DEFAULT, "SLSTransactionSetMenuBarSystemOverrideAlpha");
 	clear = dlsym(RTLD_DEFAULT, "SLSTransactionClearMenuBarSystemOverrideAlphas");
-	set_system_alpha = (set_system_alpha_fn)dlsym(RTLD_DEFAULT,
-	    "SLSTransactionSetWindowSystemAlpha");
-	if (!set || !clear || !set_system_alpha) {
+	if (!set || !clear) {
 		snprintf(install_error, sizeof(install_error),
-		    "Missing SkyLight menu-bar fade symbols");
+		    "Missing SkyLight menu-bar override symbols");
 		return 0;
 	}
 	original_set = (set_override_fn)set;
 	original_clear = (clear_overrides_fn)clear;
-	if (!listen_fade())
+	if (!replace_slot(&set_slot, set, (void *)wrapped_set))
 		return 0;
-	collect_windows();
-	if (!replace_slot(&set_slot, set, (void *)wrapped_set)) {
-		release_registry();
-		return 0;
-	}
 	if (!replace_slot(&clear_slot, clear, (void *)wrapped_clear)) {
 		write_slot(set_slot.address, set_slot.saved);
 		set_slot.address = NULL;
 		set_slot.saved = NULL;
-		release_registry();
 		return 0;
 	}
 	return 1;
@@ -280,10 +146,7 @@ mak4_menubar_fade_restore(void)
 	set_slot.saved = NULL;
 	clear_slot.address = NULL;
 	clear_slot.saved = NULL;
-	window_count = 0;
-	release_registry();
-	fades = clears = applied = 0;
-	last_alpha = min_alpha = 1.0f;
+	fades = clears = 0;
 }
 
 const char *
@@ -298,8 +161,4 @@ mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *out)
 	out->active = mak4_menubar_fade_active();
 	out->fades = fades;
 	out->clears = clears;
-	out->applied = applied;
-	out->last_alpha = last_alpha;
-	out->min_alpha = min_alpha;
-	out->windows = window_count;
 }
