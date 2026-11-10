@@ -16,11 +16,11 @@ static struct Mak4NativeEventCounts counts;
 static int active, canceling;
 
 static void
-begin(id owner, SEL selector)
+begin(id owner, SEL selector, long mode)
 {
 	IMP original = beginhook.original;
 
-	((void (*)(id, SEL))original)(owner, selector);
+	((void (*)(id, SEL, long))original)(owner, selector, mode);
 	if (active && calls.begin)
 		calls.begin(owner);
 }
@@ -70,7 +70,8 @@ mouse(id owner, SEL selector, id event)
 	IMP original = mousehook.original;
 
 	counts.mouse++;
-	if (active && calls.mouse && calls.mouse(owner, event))
+	if (active && calls.mouse &&
+	    calls.mouse(owner, MSG(id, event, "originalOrSyntheticEvent")))
 		return YES;
 	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
 }
@@ -91,21 +92,29 @@ down(id owner, SEL selector, id event)
 {
 	IMP original = downhook.original;
 
-	if (active && calls.down && calls.down(owner, event))
+	if (active && calls.down &&
+	    calls.down(owner, MSG(id, event, "originalOrSyntheticEvent")))
 		return YES;
 	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
 }
 
-static int
-valid(Method method)
+static Method
+matching(Class type, const char *name, const char *encoding)
 {
-	char result[16], argument[16];
+	Class parent;
+	Method method;
+	SEL selector;
 
-	if (!method || method_getNumberOfArguments(method) != 3)
-		return 0;
-	method_getReturnType(method, result, sizeof(result));
-	method_getArgumentType(method, 2, argument, sizeof(argument));
-	return result[0] == 'B' && argument[0] == '@';
+	if (!type)
+		return NULL;
+	selector = sel_registerName(name);
+	method = class_getInstanceMethod(type, selector);
+	parent = class_getSuperclass(type);
+	/* Match the declaration so existing wrappers can remain in the chain. */
+	if (!method || (parent && method == class_getInstanceMethod(parent,
+	    selector)) || strcmp(method_getTypeEncoding(method), encoding))
+		return NULL;
+	return method;
 }
 
 static void
@@ -151,32 +160,26 @@ mak4_native_events_remove(void)
 int
 mak4_native_events_install(const struct Mak4NativeEventCalls *callbacks)
 {
-	Class type, context;
-	Method mouseentry, keyentry, downentry, beginentry, cancelentry, plainentry;
+	Class type, menu;
+	Method mouseentry, keyentry, downentry, beginentry, cancelentry;
+	Method plainentry;
 
 	type = objc_getClass("NSMenuTrackingSession");
-	context = objc_getClass("NSContextMenuTrackingSession");
-	mouseentry = class_getInstanceMethod(type,
-	    sel_registerName("_mouseMovedDraggedEventHandler:"));
-	keyentry = class_getInstanceMethod(type,
-	    sel_registerName("_keyDownEventHandler:"));
-	downentry = class_getInstanceMethod(context ?: type,
-	    sel_registerName("_mouseDownEventHandler:"));
-	beginentry = class_getInstanceMethod(type,
-	    sel_registerName("beginTrackingSession"));
-	cancelentry = class_getInstanceMethod(objc_getClass("NSMenu"),
-	    sel_registerName("cancelTrackingWithoutAnimation"));
-	plainentry = class_getInstanceMethod(objc_getClass("NSMenu"),
-	    sel_registerName("cancelTracking"));
-	if (!callbacks || !valid(mouseentry) || !valid(keyentry) ||
-	    (callbacks->down && !valid(downentry)))
-		return 0;
-	if (callbacks->begin && (!beginentry ||
-	    strcmp(method_getTypeEncoding(beginentry), "v16@0:8")))
-		return 0;
-	if (callbacks->cancel && (!cancelentry || !plainentry ||
-	    strcmp(method_getTypeEncoding(cancelentry), "v16@0:8") ||
-	    strcmp(method_getTypeEncoding(plainentry), "v16@0:8")))
+	menu = objc_getClass("NSMenu");
+	mouseentry = matching(type, "_trackMovedDraggedEventHandler:",
+	    "B24@0:8@16");
+	keyentry = matching(type, "_keyDownEventHandler:", "B24@0:8@16");
+	downentry = matching(type, "_trackDownEventHandler:", "B24@0:8@16");
+	beginentry = matching(type, "beginTrackingSession:", "v24@0:8q16");
+	cancelentry = matching(menu, "cancelTrackingWithoutAnimation",
+	    "v16@0:8");
+	plainentry = matching(menu, "cancelTracking", "v16@0:8");
+	if (!callbacks || !mouseentry || !keyentry ||
+	    !matching(objc_getClass("_NSMenuTrackingEvent"),
+	    "originalOrSyntheticEvent", "@16@0:8") ||
+	    (callbacks->down && !downentry) ||
+	    (callbacks->begin && !beginentry) ||
+	    (callbacks->cancel && (!cancelentry || !plainentry)))
 		return 0;
 	hook(&mousehook, mouseentry, (IMP)mouse);
 	hook(&keyhook, keyentry, (IMP)key);
