@@ -1065,6 +1065,8 @@ static bool disposableOwner(pid_t pid){
   mak4_dock_session_stop(owner->_dockSession);owner->_dockSession=nullptr;
   owner->_dockPid=0;owner->_dockReady=NO;[owner repairDock:nil];
  });
+ NSColor *bg=[menuSurface::background(_configuration) colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+ if(bg)mak4_dock_session_set_overview_color(bg.redComponent,bg.greenComponent,bg.blueComponent);
  _dockSession=mak4_dock_session_start(_root.fileSystemRepresentation,
   [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
    MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;

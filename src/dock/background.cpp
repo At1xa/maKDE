@@ -2,6 +2,7 @@
 #include "port.hpp"
 #include "../inject/calls.h"
 #include "menubar-fade.h"
+#include "overview-blur.h"
 #include "frame-gate.h"
 #include "minimize-target.h"
 #include <dispatch/dispatch.h>
@@ -132,6 +133,16 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  if(cmd=="frames-status"){out<<(dock_frames_retired()?"PASS: Dock production retired":"ERROR: Dock production active")<<", held="<<dock_frames_held()<<", minimized="<<dock_frames_refused()<<", tiles="<<dock_frames_tiles()<<", regions="<<dock_frames_regions()<<", rectangles="<<dock_frames_rectangles()<<"; "<<mak4_minimize_status()<<".\n";return;}
  if(cmd=="fade-on"){if(!mak4_menubar_fade_install())throw std::runtime_error(mak4_menubar_fade_error());out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
  if(cmd=="fade-off"){mak4_menubar_fade_restore();out<<"PASS: panel fade released.\n";return;}
+ if(cmd=="overview-blur"){
+  double r=0.16,g=0.18,b=0.20;
+  sscanf(args[1].c_str(),"%lf,%lf,%lf",&r,&g,&b);
+  if(mak4_overview_blur_install(r,g,b))
+   out<<"PASS: Mission Control wallpaper uses KDE overview blur and theme background tint.\n";
+  else
+   out<<"PASS: DesktopWallpaperWindow overview blur hook unavailable on this Dock build.\n";
+  return;
+ }
+ if(cmd=="overview-blur-restore"){mak4_overview_blur_remove();out<<"PASS: Mission Control wallpaper blur restored.\n";return;}
  if(cmd=="fade-status"){struct mak4_menubar_fade_stats s;mak4_menubar_fade_stats(&s);out<<(s.active?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<s.fades<<", clears="<<s.clears<<", applied="<<s.applied
   <<", alpha="<<s.last_alpha<<", minAlpha="<<s.min_alpha<<", windows="<<s.windows<<".\n";return;}
  if(cmd=="set"){
@@ -165,5 +176,5 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  else if(cmd!="restore")out<<"PASS: Oxygen "<<sideOf(state.orientation)<<" frame "<<state.frame.size.width<<"x"<<state.frame.size.height<<"pt @"<<state.scale<<"x; original material, rim and shadow hidden; geometry hook active.\n";
 }
 // Released with nothing hooked, the image unloads itself (unload.h).
-static int readyToUnload(){return !assets && !layoutMethod && !mak4_menubar_fade_active() && !dock_frames_retired() && !mak4_minimize_active();}
-void runtime::release(){dock_frames_restore();mak4_menubar_fade_restore();if(assets)restore();if(readyToUnload())runtime::unload(mak4_calls(),readyToUnload);}
+static int readyToUnload(){return !assets && !layoutMethod && !mak4_menubar_fade_active() && !mak4_overview_blur_hooked() && !dock_frames_retired() && !mak4_minimize_active();}
+void runtime::release(){dock_frames_restore();mak4_menubar_fade_restore();mak4_overview_blur_remove();if(assets)restore();if(readyToUnload())runtime::unload(mak4_calls(),readyToUnload);}

@@ -13,6 +13,7 @@
 #include "../inject/calls.h"
 #include "import-page.h"
 #include "menubar-fade.h"
+#include "overview-blur.h"
 
 typedef void (*set_override_fn)(void *transaction, uint64_t space, float alpha);
 typedef void (*clear_overrides_fn)(void *transaction);
@@ -142,6 +143,7 @@ wrapped_set(void *transaction, uint64_t space, float alpha)
 	dispatch_group_enter(mak4_calls());
 	original_set(transaction, space, alpha);
 	fades++;
+	mak4_overview_blur_set_active(alpha < 0.99f);
 	for (i = 0; i < window_count; i++) {
 		if (!space || !windows[i].space || windows[i].space == space) {
 			set_system_alpha(transaction, windows[i].id, alpha);
@@ -162,6 +164,7 @@ wrapped_clear(void *transaction)
 	dispatch_group_enter(mak4_calls());
 	original_clear(transaction);
 	clears++;
+	mak4_overview_blur_set_active(0);
 	for (i = 0; i < window_count; i++)
 		set_system_alpha(transaction, windows[i].id, 1.0f);
 	if (window_count)
