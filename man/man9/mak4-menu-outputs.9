@@ -19,7 +19,7 @@
 .Cm outputs-trace
 .Sh DESCRIPTION
 WindowServer creates one output for each menu Space.
-.Pa server-outputs.hpp
+.Pa server-outputs.c
 stops that creation while the panel runs.
 .Bl -tag -width Ds
 .It Sy panel on
@@ -55,7 +55,20 @@ The routine then invalidates the menu capture and clears \f(CR+0xb2\fR.
 .Pp
 After a null output, reveal and status visibility still run.
 The later uses of the output in the function have null checks.
-.Bl -tag -width 13n
+.Bl -tag -width Ds
+.It Source-ID decoder gate , Li 0x185d5737c
+Inside
+.Fn _PKGGetPerMenuBarDataFromDictionary
+(\f(CR0x185d5727c\fR),
+\f(CR0x185d5737c..0x185d573e4\fR reads the four \f(CRkSLMenuBarImageWindow*\fR source
+window IDs into the already-zeroed output buffer.
+While outputs are retired,
+.Pa server-outputs.c
+patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR
+(\f(CR0x1400001b\fR), keeping all four source IDs zero even for owners unavailable
+to injection while preserving \f(CRFirstMenuMaxX\fR, reveal, duration and policy.
+.Sy make probe-menu-source-gate
+checks the gate in an isolated process.
 .It Space Li +0xb2
 The recreate flag.
 Apple sets the flag when the appearance of a Space changes, at \f(CR0x185c5c424\fR.

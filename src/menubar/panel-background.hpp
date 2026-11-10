@@ -8,6 +8,7 @@
 #import <objc/message.h>
 #include "surface-config.hpp"
 #include "panel-appearance.h"
+#include "panel-blur.h"
 #include "panel-theme.h"
 #include "window-coverage.h"
 #include "panel-image.hpp"
@@ -113,24 +114,8 @@ inline bool ownsBackground(NSDictionary *config){
 // Without WindowServer's Kawase hook, Core Animation's gaussianBlur stands in: inputRadius is
 // the Gaussian sigma of KWin's blur at each strength, measured on an impulse with KWin's
 // shaders (make kawase-sigma; radius 2/4/8/16 pt -> sigma 3.6/7.5/15.5/31.4 px at 2x).
-constexpr double blurSigma[16]={0,2.01,2.61,6.97,8.23,14.79,18.09,21.51,24.64,27.85,43.65,52.38,61.63,71.02,80.08,89.54};
-// WindowServer's Kawase hook (kawase.c), when on, renders every blurred backdrop,
-// this one included, with KWin's own passes, saturation and noise instead. The
-// backdrop is captured at device resolution, as KWin's render target, which blur.cpp copies to
-// logical size itself. KWin reads only the blur shape's bounding rect, with clamp-to-edge
-// textures (expandSize only enlarges repaints), so the backdrop has no margin.
-// The blur's onscreen pass multiplies its result by colorTransformMatrix(Saturation / 100, 1.0)
-// (blur.cpp): the colorMatrix filter after the blur. Plasma still sends the theme's
-// [ContrastEffect] values, but KWin 6.8 has no backgroundcontrast effect to receive them.
-struct ColorMatrix {float m[20];};
-inline ColorMatrix saturationMatrix(double saturation){
-    const double l[3]={.2126,.7152,.0722};
-    ColorMatrix out{};
-    for(int row=0;row<3;++row)
-        for(int col=0;col<3;++col)out.m[row*5+col]=float((1-saturation)*l[col]+(row==col?saturation:0));
-    out.m[18]=1;
-    return out;
-}
+using ColorMatrix = mak4_color_matrix;
+inline ColorMatrix saturationMatrix(double saturation){return mak4_panel_saturation_matrix(saturation);}
 // AppKit's NSVisualEffectView sets up the WindowServer backdrop (a bare CABackdropLayer in our
 // own window is ignored); its public maskImage takes the Oxygen panel mask. Only its private
 // filter list is replaced with KWin's, and its own tint layers are hidden. Absent private
@@ -141,7 +126,7 @@ inline CALayer *findBackdrop(CALayer *layer){
     return nil;
 }
 inline bool kwinFilters(NSVisualEffectView *view,Blur blur){
-    const double sigma=blurSigma[blur.strength];
+    const double sigma=mak4_panel_blur_sigma(blur.strength);
     CALayer *backdrop=view.layer?findBackdrop(view.layer):nil;
     Class filterClass=NSClassFromString(@"CAFilter");
     if(!backdrop || !filterClass)return false;
@@ -395,7 +380,7 @@ struct Background {
             mak4_panel_raster_use(&transition,rendered,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
-            double sigma=blurSigma[rendered?std::clamp(blur.strength,0,15):0];
+            double sigma=mak4_panel_blur_sigma(rendered?std::clamp(blur.strength,0,15):0);
             auto mask=mak4_panel_mask_scale_matches(panel,scale)?menuPanel::stretchMask:menuPanel::mask;
             CGImageRef shape=sigma?mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
             mak4_panel_raster_use(&transition,shape,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);

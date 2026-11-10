@@ -13,26 +13,27 @@
 #include "../src/dock/registration-protocol.hpp"
 #include <dlfcn.h>
 #include "../src/dock/native-spaces.h"
-#include "../src/dock/spring-preferences.hpp"
+#include "../src/dock/spring-preferences.h"
 static void need(bool ok,const char *message){if(!ok)throw std::runtime_error(message);}
 static void springSnapshots(){
- dockCompatibility::SpringPreferences state;
- state.update(nullptr,nullptr);need(state.enabled && state.delay==0.668f,"absent global spring preferences use native initializer defaults");
- state.update(kCFBooleanFalse,(__bridge CFTypeRef)@0.5);need(!state.enabled && state.delay==1,"global spring delay is doubled, not copied verbatim");
- state.update((__bridge CFTypeRef)@"true",(__bridge CFTypeRef)@"0.8");need(!state.enabled && state.delay==0.668f,"invalid enabled retains previous state; invalid delay restores native fallback");
+ mak4_spring_preferences state;
+ mak4_spring_init(&state);
+ mak4_spring_update(&state,nullptr,nullptr);need(state.enabled && state.delay==0.668f,"absent global spring preferences use native initializer defaults");
+ mak4_spring_update(&state,kCFBooleanFalse,(__bridge CFTypeRef)@0.5);need(!state.enabled && state.delay==1,"global spring delay is doubled, not copied verbatim");
+ mak4_spring_update(&state,(__bridge CFTypeRef)@"true",(__bridge CFTypeRef)@"0.8");need(!state.enabled && state.delay==0.668f,"invalid enabled retains previous state; invalid delay restores native fallback");
  for(NSNumber *delay in @[@-3,@0,@0.05,@0.1,@0.25,@1.5]){
-  state.update(kCFBooleanTrue,(__bridge CFTypeRef)delay);
+  mak4_spring_update(&state,kCFBooleanTrue,(__bridge CFTypeRef)delay);
   need(state.enabled && state.delay==fmaxf(0.2f,delay.floatValue*2),"spring delay uses native minimum and single-precision doubling");
  }
  puts("PASS: spring settings defaults, shared-source conversion, clamp and invalid-type refresh behavior.");
  NSString *name=[NSString stringWithFormat:@"org.mak4.dockd.test.spring.%d",getpid()];
- need(state.start((__bridge CFStringRef)name),"start spring observer on an isolated notification name");
+ need(mak4_spring_start(&state,(__bridge CFStringRef)name),"start spring observer on an isolated notification name");
  float expected=state.delay;state.delay=-1;
  CFNotificationCenterPostNotification(CFNotificationCenterGetDistributedCenter(),(__bridge CFStringRef)name,nullptr,nullptr,true);
  NSDate *deadline=[NSDate dateWithTimeIntervalSinceNow:3];
  while(state.delay<0 && deadline.timeIntervalSinceNow>0)CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.01,true);
  need(state.available && state.delay==expected,"real distributed notification refreshes shared settings without writing user preferences");
- state.stop();state.delay=-1;
+ mak4_spring_stop(&state);state.delay=-1;
  CFNotificationCenterPostNotification(CFNotificationCenterGetDistributedCenter(),(__bridge CFStringRef)name,nullptr,nullptr,true);
  CFRunLoopRunInMode(kCFRunLoopDefaultMode,0.1,false);
  need(!state.available && state.delay==-1,"stop removes spring observer before its owner is released");

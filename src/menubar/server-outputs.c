@@ -22,6 +22,10 @@
 
 static const uint64_t decision_addr = 0x185cf6b60;
 static const uint64_t gate_addr = 0x185cf6b6c;
+static const uint64_t source_gate_addr = 0x185d5737c;
+static const uint64_t source_target_addr = 0x185d573e8;
+static const uint32_t source_gate_native = 0x91001276;
+static const uint32_t source_gate_retired = 0x1400001b;
 static const uint32_t decision_words[] = {
 	0xf9419ea8, 0xf9401108, 0xf9404908, 0x39454108,
 	0x34000068, 0xd280001c, 0x140001e8
@@ -118,6 +122,42 @@ mak4_server_outputs_write(uint32_t word)
 		return error;
 	mak4_server_patch_clear();
 	mak4_server_patch(target, &word, 1);
+	return mak4_server_patch_error();
+}
+
+static uint32_t *
+source_gate_site(const char **error)
+{
+	intptr_t slide = mak4_skylight_slide();
+	uint32_t *site, *target;
+
+	if (!slide) {
+		*error = "SkyLight image is not admitted";
+		return NULL;
+	}
+	site = (uint32_t *)(source_gate_addr + slide);
+	target = (uint32_t *)(source_target_addr + slide);
+	if ((site[0] != source_gate_native && site[0] != source_gate_retired) ||
+	    site[1] != 0x91002277 || site[2] != 0x91003278 ||
+	    target[0] != 0xf9000bff) {
+		*error = "unexpected SkyLight menu-bar source decoder";
+		return NULL;
+	}
+	return site;
+}
+
+static const char *
+source_gate_write(uint32_t word)
+{
+	const char *error = NULL;
+	uint32_t *site = source_gate_site(&error);
+
+	if (!site)
+		return error;
+	if (*site == word)
+		return NULL;
+	mak4_server_patch_clear();
+	mak4_server_patch(site, &word, 1);
 	return mak4_server_patch_error();
 }
 
@@ -227,7 +267,15 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 		mak4_server_companions_remove(mak4_server_patch);
 		return error;
 	}
+	if ((error = source_gate_write(source_gate_retired))) {
+		mak4_server_patch_clear();
+		mak4_server_menu_status_remove(mak4_server_patch);
+		mak4_server_visibility_remove(mak4_server_patch);
+		mak4_server_companions_remove(mak4_server_patch);
+		return error;
+	}
 	if ((error = mak4_server_outputs_write(MAK4_OUTPUT_RETIRED))) {
+		source_gate_write(source_gate_native);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -236,6 +284,7 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if ((error = rebuild_all()) || (error = count_spaces(&left, NULL))) {
 		mak4_server_outputs_write(MAK4_OUTPUT_NATIVE);
+		source_gate_write(source_gate_native);
 		rebuild_all();
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
@@ -245,6 +294,7 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if (left) {
 		mak4_server_outputs_write(MAK4_OUTPUT_NATIVE);
+		source_gate_write(source_gate_native);
 		rebuild_all();
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
@@ -267,10 +317,14 @@ mak4_server_outputs_restore(FILE *out)
 	if ((gated = mak4_server_outputs_gated(&error)) < 0)
 		return error;
 	if (gated) {
+		if ((error = source_gate_write(source_gate_native)))
+			return error;
 		if ((error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE)))
 			return error;
 		if ((error = rebuild_all()))
 			return error;
+	} else {
+		source_gate_write(source_gate_native);
 	}
 	mak4_server_patch_clear();
 	if ((error = mak4_server_menu_status_remove(mak4_server_patch)) ||

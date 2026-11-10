@@ -33,7 +33,7 @@ static bool readDockGeometry(dockCompatibility::ClientGeometry &out) {
  return true;
 }
 #include "native-spaces.h"
-#include "spring-preferences.hpp"
+#include "spring-preferences.h"
 using LabelRequest = mak4_label_request;
 // bootstrap_register is deprecated but is the unprivileged way to publish our own name.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -52,7 +52,7 @@ std::map<Owner,Badge> badges;
 struct Client {mach_port_t port;dispatch_source_t death;uint64_t generation;};
 std::map<Owner,Client> clients;
 uint64_t clientGeneration=0;
-dockCompatibility::SpringPreferences springPreferences;
+mak4_spring_preferences springPreferences;
 std::string service;
 mach_port_t port=MACH_PORT_NULL;
 bool registered=false,stopping=false;
@@ -324,7 +324,7 @@ void release(){
 void stop(int status){
  if(stopping)return;
  stopping=true;exitStatus=status;
- springPreferences.stop();
+ mak4_spring_stop(&springPreferences);
  if(registered){
   // Clears only our own name; the native Dock namespace is never touched.
   auto result=bootstrap_register(bootstrap_port,(char *)service.c_str(),MACH_PORT_NULL);
@@ -393,7 +393,8 @@ int main(int argc,char **argv){
   dispatch_source_set_registration_handler(parentWatch,^{if(getppid()!=parent)stop(0);});
   dispatch_resume(parentWatch);
  }
- if(!springPreferences.start())fputs("mak4-dockd: spring preferences unavailable\n",stderr);
+ mak4_spring_init(&springPreferences);
+ if(!mak4_spring_start(&springPreferences,CFSTR("com.apple.springing.prefchanged")))fputs("mak4-dockd: spring preferences unavailable\n",stderr);
  fprintf(stderr,"mak4-dockd: listening on %s\n",service.c_str());
  // CF distributed notifications require the native run loop. It also services
  // the existing main-queue Mach/process/signal dispatch sources on macOS.
