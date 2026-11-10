@@ -14,6 +14,7 @@ struct Mak4StatusEntry {
 	uint64_t identity, sequence;
 	BOOL lifecycle;
 	OBJ(NSView) root;
+	OBJ(NSString) scene;
 	OBJ(NSView) placeholder;
 	OBJ(NSView) nativeParent;
 	OBJ(NSArray) nativeConstraints;

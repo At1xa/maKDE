@@ -1258,14 +1258,14 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 STATUS_OBJECTS := build/status-navigation.o build/command-reply.o build/menu-panel.o build/status-input.o \
     build/native-events.o build/status-pixels.o build/status-transport.o \
     build/tray-metrics.o build/status-view.o build/status-canvas.o \
-    build/status-entry.o build/status-views.o build/status-slot.o \
+    build/status-entry.o build/status-views.o build/status-slot.o build/status-scene.o \
     build/hosted-panel.o build/weak-ivar.o build/status-registration.o \
     $(STATUS_MODELS) build/popup-place.o build/popup-material.o \
     build/menu-control.o build/control-name.o build/calls.o
 STATUS_SOURCES := src/menubar/status-canvas.h src/menubar/status-navigation.h src/menubar/status.c src/menubar/status-input.h src/objc.h src/inject/calls.h \
     src/inject/unload.h src/menubar/status-entry.h \
     src/menubar/status-lifecycle.h src/menubar/status-views.h \
-    src/menubar/status-view.h src/menubar/status-transport.h \
+    src/menubar/status-view.h src/menubar/status-transport.h src/menubar/status-scene.h \
     src/menubar/remote.h src/menubar/surface.h src/menubar/spaces.h \
     src/menubar/menu-control.h src/menubar/popup-anchor.h
 build/status.o build/status-test.o: $(STATUS_SOURCES) build/objc-try.o | build/mak4-hash
@@ -1509,6 +1509,8 @@ build/status-canvas.o: src/menubar/status-canvas.c src/menubar/status-canvas.h s
 build/status-view.o: src/menubar/status-view.c src/objc.h src/menubar/status-view.h src/menubar/status-pixels.h src/menubar/status-canvas.h
 
 build/status-view.o build/tray-art.o: src/panel/tray-placement.h
+build/status-scene.o: src/menubar/status-scene.c src/menubar/status-scene.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 .PHONY: test-status-view-exports
 test-status-view-exports: build/status-view.o build/status-pixels.o
@@ -2669,7 +2671,7 @@ test-status-activation: build/status-activation-test
 test-suite: test-status-activation
 
 build/status-bitmap-test: tests/status-bitmap.m build/status-view.o build/status-canvas.o build/status-pixels.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/status-view.o build/status-canvas.o build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $^ -framework AppKit -framework QuartzCore -framework IOSurface -lbsm -o $@
 .PHONY: test-status-bitmap
 test-status-bitmap: build/status-bitmap-test
 	./build/status-bitmap-test

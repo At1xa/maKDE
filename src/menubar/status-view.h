@@ -6,6 +6,7 @@ extern "C" {
 int mak4_status_content_place(id view, CGSize natural, CGSize cell, int fills);
 CGPoint mak4_status_content_origin(id root, id view, CGSize cell,
     CGFloat scale);
+/* A nil root draws an existing scene layer without updating the view. */
 IOSurfaceRef mak4_status_render_cached(struct Mak4StatusCanvas *canvas,
     id root, id view, CGFloat width, CGFloat height, CGFloat scale,
     int highlight, IOSurfaceRef current) CF_RETURNS_RETAINED;

@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <IOSurface/IOSurface.h>
+#import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -53,6 +54,35 @@
 	NSRectFill(NSMakeRect(0, 4, 8, 4));
 }
 @end
+
+static void
+check_layer(void)
+{
+	struct Mak4StatusCanvas canvas = {0};
+	BitmapRoot *root = [[BitmapRoot alloc] initWithFrame:NSMakeRect(0, 0,
+	    8, 8)];
+	IOSurfaceRef surface;
+	const unsigned char *pixel;
+	CALayer *layer = [CALayer layer];
+
+	root.layer = layer;
+	root.wantsLayer = YES;
+	[root addSubview:[[NSView alloc] initWithFrame:NSZeroRect]];
+	layer.frame = root.bounds;
+	layer.backgroundColor = NSColor.redColor.CGColor;
+	root.failing = YES;
+	surface = mak4_status_render_cached(&canvas, nil, root, 12, 12, 2,
+	    0, NULL);
+	CHECK(surface && !canvas.bitmap && !root.captures);
+	CHECK(IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL) == KERN_SUCCESS);
+	pixel = (const unsigned char *)IOSurfaceGetBaseAddress(surface) +
+	    12 * IOSurfaceGetBytesPerRow(surface) + 12 * 4;
+	CHECK(pixel[2] > 200 && pixel[3] == 255);
+	CHECK(IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL) ==
+	    KERN_SUCCESS);
+	CFRelease(surface);
+	mak4_status_canvas_clear(&canvas);
+}
 
 static void
 check(int flipped, double scale)
@@ -149,6 +179,7 @@ main(void)
 		check(1, 2);
 		check(0, 1.5);
 		check(1, 1.5);
+		check_layer();
 	}
 	puts("PASS: bitmap child capture, orientation, transparency "
 	    "and exceptions");

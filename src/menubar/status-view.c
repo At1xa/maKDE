@@ -108,8 +108,8 @@ draw(void *context)
 	    ceil(d->width * d->scale) > UINT32_MAX / 4 ||
 	    ceil(d->height * d->scale) > UINT32_MAX)
 		return;
-	layered = MSG(BOOL, d->view, "wantsUpdateLayer");
-	cached = layered &&
+	layered = !d->root || MSG(BOOL, d->view, "wantsUpdateLayer");
+	cached = layered && d->root &&
 	    MSG(unsigned long, MSG(id, d->view, "subviews"), "count");
 	if (!cached && d->canvas->bitmap) {
 		CFRelease(d->canvas->bitmap);

@@ -3,8 +3,7 @@
  * (bar.json "integrated"): native content trees are hosted and packed into
  * the panel's status area. The panel host allocates owners: each announces
  * "PID WIDTH" and receives "PID RIGHT Y HEIGHT VISIBLE" (Cocoa screen
- * coordinates). Apple's Clock is not hosted; the panel draws KDE's Digital
- * Clock.
+ * coordinates).
  */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -50,6 +49,7 @@
 #include "status-lifecycle.h"
 #include "status-model.h"
 #include "status-contract.h"
+#include "status-scene.h"
 #include "status-order.h"
 #include "status-accessibility.h"
 #include "status-navigation.h"
@@ -204,6 +204,8 @@ static id proxies;		/* NSMutableSet: button subclasses, shared */
 static id configuration;
 static CGFloat height;		/* the panel frame's thickness */
 static int installed, layoutpending, laying;
+static dispatch_source_t scenetimer;
+static int scenesdirty;
 static unsigned long generation;
 static unsigned long layouts, presents, unsupported, drags, skipped;
 static unsigned long observing, keptclasses, customs;
@@ -621,7 +623,7 @@ setslot(id entry, CGRect frame)
 	if (d->lifecycle)
 		mak4_status_lifecycle_place(itemof(entry), frame);
 	mak4_hosted_panel_frame(d->host, frame);
-	if (d->raster)
+	if (d->raster && !d->scene)
 		mak4_status_views_slot(d->root, drawnslot(entry));
 }
 
@@ -2475,6 +2477,7 @@ adopt(void)
 
 	if (!windowclass)
 		return;
+	scenesdirty = 1;
 	skipped = 0;
 	MSG(void, rejected, "removeAllObjects");
 	native = mak4_status_native_items();
@@ -2621,7 +2624,8 @@ unhost(id entry)
 	d = data(entry);
 	unwatch(entry);
 	if (d->raster) {
-		unhostraster(entry);
+		if (!d->scene)
+			unhostraster(entry);
 		MSG1(void, entries, "removeObject:", id, entry);
 		CFRelease(entry);
 		return;
@@ -2838,6 +2842,16 @@ publishedframe(id entry, CGFloat x, CGFloat y, CGSize size, CGFloat cellh,
 	put(surface, "width", number(size.width));
 	put(surface, "height", number(cellh));
 	put(surface, "length", number(owntray(entry) ? 22 : size.width));
+	if (d->scene) {
+		view = mak4_status_scene_item(d->root);
+		label = getter(view, "accessibilityLabel");
+		put(surface, "axLabel", kind(label, "NSString") ?
+		    label : d->scene);
+		put(surface, "axEnabled", boolean(view != nil));
+		put(surface, "position", number(-CGRectGetMaxX(MSG(CGRect,
+		    d->original, "frame"))));
+		return surface;
+	}
 	view = d->button ? d->button : d->root;
 	MSG1(void, surface, "addEntriesFromDictionary:", id,
 	    mak4_status_accessibility(view, item && MSG(id, item, "menu")));
@@ -2863,9 +2877,10 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 	int published = 0;
 
 	mak4_status_views_rendering(1);
-	surface = mak4_status_render_cached(&d->canvas, d->root, d->button ?
-	    d->button : d->root, frame.size.width, frame.size.height, scale,
-	    d->highlighted, d->pixels);
+	surface = mak4_status_render_cached(&d->canvas,
+	    d->scene ? nil : d->root, d->button ? d->button : d->root,
+	    frame.size.width, frame.size.height, scale, d->highlighted,
+	    d->pixels);
 	mak4_status_views_rendering(0);
 	++pixelrenders;
 	++d->renders;
@@ -2916,6 +2931,11 @@ rastersurface(id entry, CGFloat x, CGFloat y, CGSize size, CGFloat cellh)
 
 	if (scale <= 0)
 		scale = 1;
+	if (d->scene) {
+		if (d->dirty && d->pixelBound)
+			renderframe(entry, frame, scale);
+		return publishedframe(entry, x, y, size, cellh, scale);
+	}
 	/* A windowless button keeps the size its constraints give it and is
 	 * drawn centred in the cell; a custom view keeps its width; an owned
 	 * view is the whole cell. */
@@ -3116,6 +3136,82 @@ panellayout(id *shown, size_t n)
 }
 
 static void
+stopscenetimer(void)
+{
+	if (!scenetimer)
+		return;
+	dispatch_source_cancel(scenetimer);
+	dispatch_release(scenetimer);
+	scenetimer = NULL;
+}
+
+static void
+syncscenes(void)
+{
+	id windows, names, name, copy, entry, window, root;
+	Entry *d;
+	unsigned long i;
+	int found;
+
+	scenesdirty = 0;
+	windows = mak4_status_scene_windows();
+	found = count(windows) > 0;
+	copy = MSG(id, entries, "copy");
+	for (i = 0; i < count(copy); i++) {
+		entry = at(copy, i);
+		d = data(entry);
+		if (!d->scene)
+			continue;
+		window = MSG1(id, windows, "objectForKey:", id, d->scene);
+		if (!window) {
+			unhost(entry);
+			continue;
+		}
+		root = MSG(id, window, "contentView");
+		assign(&d->original, window);
+		assign(&d->root, root);
+		d->dirty = YES;
+		MSG1(void, windows, "removeObjectForKey:", id, d->scene);
+	}
+	CFRelease(copy);
+	names = MSG(id, windows, "allKeys");
+	for (i = 0; i < count(names); i++) {
+		name = at(names, i);
+		window = MSG1(id, windows, "objectForKey:", id, name);
+		entry = mak4_status_entry_create();
+		if (!entry)
+			continue;
+		d = data(entry);
+		assign(&d->scene, name);
+		assign(&d->original, window);
+		assign(&d->root, MSG(id, window, "contentView"));
+		d->identity = MSG(unsigned long long, window, "windowNumber");
+		d->raster = d->dirty = YES;
+		MSG1(void, entries, "addObject:", id, entry);
+	}
+	if (!found)
+		stopscenetimer();
+	else if (!scenetimer) {
+		scenetimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,
+		    0, 0, dispatch_get_main_queue());
+		if (scenetimer) {
+			dispatch_group_enter(mak4_calls());
+			dispatch_source_set_cancel_handler(scenetimer, ^{
+				dispatch_group_leave(mak4_calls());
+			});
+			dispatch_source_set_event_handler(scenetimer, ^{
+				scenesdirty = 1;
+				schedulelayout();
+			});
+			dispatch_source_set_timer(scenetimer,
+			    dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+			    NSEC_PER_SEC, NSEC_PER_SEC / 4);
+			dispatch_resume(scenetimer);
+		}
+	}
+}
+
+static void
 layout(void)
 {
 	id copy, entry, item, window, *shown;
@@ -3129,6 +3225,8 @@ layout(void)
 	mak4_status_lifecycle_sync(entries, &lifecyclecalls);
 	++layouts;
 	laying = 1;
+	if (scenesdirty)
+		syncscenes();
 	copy = MSG(id, entries, "copy");
 	shown = calloc(count(copy) + 1, sizeof(*shown));
 	if (!shown)
@@ -3136,6 +3234,10 @@ layout(void)
 	for (i = 0; i < count(copy); i++) {
 		entry = at(copy, i);
 		d = data(entry);
+		if (d->scene) {
+			shown[n++] = entry;
+			continue;
+		}
 		item = itemof(entry);
 		/* Released by the app without removeStatusItem:; its window
 		 * normally closes first. */
@@ -3281,6 +3383,8 @@ restore(int keepcache)
 	++generation;
 	installed = 0;
 	layoutpending = 0;
+	scenesdirty = 0;
+	stopscenetimer();
 	removepairs(&observers);
 	/* An owner callback can raise while an item goes back; the others and
 	 * every hook still must. */
@@ -3396,8 +3500,14 @@ observenewitems(void)
 			id window = MSG(id, note, "object"), held;
 			Class type = objc_getClass("NSStatusBarWindow");
 
-			if (!installed || installation != generation ||
-			    !MSG1(BOOL, window, "isKindOfClass:", Class, type) ||
+			if (!installed || installation != generation)
+				return;
+			if (mak4_status_scene_window(window)) {
+				scenesdirty = 1;
+				schedulelayout();
+				return;
+			}
+			if (!MSG1(BOOL, window, "isKindOfClass:", Class, type) ||
 			    MSG1(BOOL, rejected, "containsObject:", id, window))
 				return;
 			if (known(window)) {
@@ -3821,12 +3931,15 @@ placeraster(id entry, id frames)
 		popup = get(frame, "popup");
 		d->popupEdge = kind(popup, "NSNumber") ? doubleof(popup) : NAN;
 		d->popupSpacing = doubleof(get(frame, "popupSpacing"));
-		setpaneldrawn(entry, MSG(BOOL, get(frame, "drawn"), "boolValue"));
+		if (!d->scene)
+			setpaneldrawn(entry, MSG(BOOL, get(frame, "drawn"),
+			    "boolValue"));
 		break;
 	}
 	if (!d->slotVisible)
 		cancelinput(entry);
-	mak4_status_model_show(d->root, d->slotVisible);
+	if (!d->scene)
+		mak4_status_model_show(d->root, d->slotVisible);
 	if (d->dirty)
 		schedulelayout();
 }
@@ -3951,10 +4064,18 @@ remoteax(const char *argument)
 	for (i = 0; i < count(copy); i++) {
 		entry = at(copy, i);
 		item = itemof(entry);
-		if (!data(entry)->raster || !item || !MSG(BOOL, item, "isVisible") ||
+		if (!data(entry)->raster ||
 		    !slotshown(entry) || !MSG1(BOOL, format("%llu",
 		    (unsigned long long)itemidentity(entry)), "isEqual:", id,
 		    at(parts, 0)))
+			continue;
+		if (data(entry)->scene) {
+			if (count(parts) == 1 &&
+			    mak4_status_scene_press(data(entry)->root, 0))
+				reply = "PASS: accessibility press delivered.\n";
+			break;
+		}
+		if (!item || !MSG(BOOL, item, "isVisible"))
 			continue;
 		view = data(entry)->button ? data(entry)->button : data(entry)->root;
 		reply = "ERROR: accessibility action unavailable.\n";
@@ -4001,6 +4122,31 @@ releasedpixels(const char *argument)
 	return "PASS: released frame not held.\n";
 }
 
+static const char *
+sceneinput(Entry *d, const struct mak4_status_input *in)
+{
+	CGRect cell = {CGPointZero, d->cell};
+	int button, previous = d->pressedButton;
+
+	if (!d->slotVisible)
+		return "ERROR: status item is not visible.\n";
+	switch (in->type) {
+	case LEFTDOWN:
+	case RIGHTDOWN:
+		d->pressedButton = in->type == LEFTDOWN ? 1 : 2;
+		break;
+	case LEFTUP:
+	case RIGHTUP:
+		button = in->type == LEFTUP ? 1 : 2;
+		d->pressedButton = 0;
+		if (button == previous && CGRectContainsPoint(cell, in->point) &&
+		    !mak4_status_scene_press(d->root, button == 2))
+			return "ERROR: scene action unavailable.\n";
+		break;
+	}
+	return "PASS: scene input delivered.\n";
+}
+
 /* "WINDOW TYPE X Y TIMESTAMP DELTAY [DELTAX CLICKS BUTTON FLAGS KEYCODE CHARS]" */
 static const char *
 remoteinput(const char *argument)
@@ -4015,6 +4161,8 @@ remoteinput(const char *argument)
 		entry = at(entries, i);
 		if (!data(entry)->raster || itemidentity(entry) != in.identity)
 			continue;
+		if (data(entry)->scene)
+			return sceneinput(data(entry), &in);
 		item = itemof(entry);
 		if (!item || !MSG(BOOL, item, "isVisible") || !slotshown(entry))
 			return "ERROR: status item is not visible.\n";
