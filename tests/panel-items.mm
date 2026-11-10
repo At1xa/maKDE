@@ -1,6 +1,6 @@
 // Task model (src/panel/dock-items.mm): pinned Dock preferences merged with running
 // applications, event coalescing and bookmark resolution, on fixture inputs.
-#import "../src/panel/dock-items.hpp"
+#import "../src/panel/dock-items.h"
 #include "check.hpp"
 static NSDictionary *row(NSString *url,NSString *bundle,NSString *type=@"file-tile"){
     return @{@"tile-type":type,@"tile-data":@{@"file-data":@{@"_CFURLString":url},@"bundle-identifier":bundle,@"file-label":bundle}};
@@ -44,7 +44,7 @@ static void pump(){
 int main(){@autoreleasepool{
     NSDictionary *prefs=@{@"persistent-apps":@[row(@"file:///Apps/A.app/",@"test.a"),row(@"file:///Apps/B.app",@"test.b")],@"recent-apps":@[row(@"file:///Apps/A.app",@"test.a"),row(@"file:///Apps/C.app/",@"test.c")],@"persistent-others":@[row(@"file:///tmp/folder",@"",@"directory-tile"),row(@"https://example.org/",@"",@"url-tile"),row(@"file:///tmp/trash",@"",@"trash-tile")]};
     NSArray *running=@[app(@"file:///Apps/A.app",@"test.a",101,false,true),app(@"file:///Apps/A.app/",@"test.a",102,true,false),app(@"file:///Other/A.app",@"test.a",103),app(@"file:///Apps/D.app",@"test.d",104)];
-    NSArray *items=panelDock::merge(prefs,running);NSDictionary *a=find(items,@"file:///Apps/A.app");
+    NSArray *items=mak4_dock_merge(prefs,running);NSDictionary *a=find(items,@"file:///Apps/A.app");
     check::that(items.count==8,"Finder, pinned/recent/transient apps and other items retain region ordering");
     check::that([a[@"pids"] isEqual:@[@101,@102]] && [a[@"persistent"] boolValue] && [a[@"recent"] boolValue],"Trailing slash and recent/pinned duplicates share one app identity");
     check::that([a[@"active"] boolValue] && ![a[@"hidden"] boolValue],"Multi-process activation and hidden state are aggregated");
@@ -55,20 +55,20 @@ int main(){@autoreleasepool{
     NSMutableDictionary *folderData=[row(@"file:///tmp/stack",@"",@"directory-tile") mutableCopy];
     NSMutableDictionary *settings=[folderData[@"tile-data"] mutableCopy];
     [settings addEntriesFromDictionary:@{@"showas":@1,@"displayas":@2,@"arrangement":@3,@"preferreditemsize":@64}];folderData[@"tile-data"]=settings;
-    NSArray *native=panelDock::merge(@{@"persistent-others":@[nativeURL,folderData]},@[]);
+    NSArray *native=mak4_dock_merge(@{@"persistent-others":@[nativeURL,folderData]},@[]);
     check::that([find(native,@"https://example.org/native")[@"label"] isEqual:@"Native link"],"URL tiles use native url/label property-list fields");
     NSDictionary *stack=find(native,@"file:///tmp/stack");
     check::that([stack[@"showas"] isEqual:@1] && [stack[@"displayas"] isEqual:@2] && [stack[@"arrangement"] isEqual:@3] && [stack[@"preferreditemsize"] isEqual:@64],"All four native folder stack settings survive the model boundary");
     NSMutableDictionary *noRecents=[prefs mutableCopy];noRecents[@"show-recents"]=@NO;
-    check::that(!find(panelDock::merge(noRecents,running),@"file:///Apps/C.app"),"Disabled recent apps do not reserve a slot");
-    NSArray *stopped=panelDock::merge(prefs,@[]);
+    check::that(!find(mak4_dock_merge(noRecents,running),@"file:///Apps/C.app"),"Disabled recent apps do not reserve a slot");
+    NSArray *stopped=mak4_dock_merge(prefs,@[]);
     check::that(![find(stopped,@"file:///Apps/A.app")[@"running"] boolValue] && !find(stopped,@"file:///Apps/D.app"),"Termination clears running state and removes transient apps");
     check::that([find(items,@"file:///Apps/A.app")[@"pids"] isEqual:@[@101,@102]],"Published snapshots stay unchanged after subsequent merges");
-    check::that([panelDock::merge(prefs,running) isEqual:items],"Unchanged input yields an equal snapshot");
+    check::that([mak4_dock_merge(prefs,running) isEqual:items],"Unchanged input yields an equal snapshot");
     NSDictionary *spacers=@{@"persistent-apps":@[@{@"tile-type":@"spacer-tile",@"GUID":@11},@{@"tile-type":@"spacer-tile",@"GUID":@12}]};
-    NSArray *spaced=panelDock::merge(spacers,@[]);
+    NSArray *spaced=mak4_dock_merge(spacers,@[]);
     check::that(spaced.count==3 && ![spaced[1][@"id"] isEqual:spaced[2][@"id"]],"Native spacer identities remain distinct");
-    check::that(panelDock::merge(@{@"persistent-apps":@[@1,NSNull.null,@{@"tile-data":@42}],@"persistent-others":NSNull.null},@[]).count==1,"Malformed preference records are ignored safely");
+    check::that(mak4_dock_merge(@{@"persistent-apps":@[@1,NSNull.null,@{@"tile-data":@42}],@"persistent-others":NSNull.null},@[]).count==1,"Malformed preference records are ignored safely");
     FixtureItems *model=[FixtureItems new];model.fixture=items;__block NSUInteger changes=0;
     model.changed=^(NSArray *,NSUInteger){++changes;};[model refresh];NSUInteger revision=model.revision;
     [model refresh];check::that(model.revision==revision && changes==1,"Unchanged refresh does not publish or increment revision");
@@ -112,7 +112,7 @@ int main(){@autoreleasepool{
         NSDictionary *bookRow=@{@"tile-type":@"file-tile",@"tile-data":@{@"file-data":@{@"_CFURLString":original.absoluteString},@"book":bookmark,@"bundle-identifier":@"test.moved",@"file-label":@"Moved app"}};
         NSDictionary *bookPreferences=@{@"persistent-apps":@[bookRow]};
         BOOL renamed=[files moveItemAtURL:original toURL:moved error:&fileError];
-        NSArray *bookItems=panelDock::merge(bookPreferences,@[app(moved.absoluteString,@"test.moved",123)]);
+        NSArray *bookItems=mak4_dock_merge(bookPreferences,@[app(moved.absoluteString,@"test.moved",123)]);
         NSDictionary *bookItem=find(bookItems,moved.absoluteString);
         check::that(renamed && bookItem && [bookItem[@"pids"] isEqual:@[@123]] && !find(bookItems,original.absoluteString),"Bookmark follows a moved app and merges its running process");
         FixtureItems *bookModel=[FixtureItems new];bookModel.sourcePreferences=bookPreferences;
@@ -130,7 +130,7 @@ int main(){@autoreleasepool{
         check::that(find(bookModel.items,again.absoluteString)!=nil && bookModel.preferenceReads==reads,"Launch events refresh bookmark locations without rereading preferences");
         [bookModel stop];
         NSMutableDictionary *badData=[bookRow[@"tile-data"] mutableCopy];badData[@"book"]=[@"invalid bookmark" dataUsingEncoding:NSUTF8StringEncoding];
-        check::that(find(panelDock::merge(@{@"persistent-apps":@[@{@"tile-type":@"file-tile",@"tile-data":badData}]},@[]),original.absoluteString)!=nil,"Invalid bookmark data falls back to the serialized URL");
+        check::that(find(mak4_dock_merge(@{@"persistent-apps":@[@{@"tile-type":@"file-tile",@"tile-data":badData}]},@[]),original.absoluteString)!=nil,"Invalid bookmark data falls back to the serialized URL");
     }
     [files removeItemAtPath:temporary error:nil];
     return check::finish("Task model");

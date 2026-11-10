@@ -1,4 +1,4 @@
-#import "dock-items.hpp"
+#import "dock-items.h"
 #include "applet-render.hpp"
 #include "preview.hpp"
 #include "../menubar/surface-config.hpp"

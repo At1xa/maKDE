@@ -30,6 +30,8 @@ struct mak4_app_menu_command {
 
 const mach_port_t *mak4_app_menu_client_port_slot(void);
 mach_port_t mak4_app_menu_take_port(pid_t pid);
+mach_port_t mak4_app_menu_port_for_pid(pid_t pid);
+size_t mak4_app_menu_port_count(void);
 CFArrayRef mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t timeout);
 int mak4_app_menu_perform(mach_port_t port, uint32_t command, uint64_t tag);
 

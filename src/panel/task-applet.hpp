@@ -1,5 +1,5 @@
 #pragma once
-#import "dock-items.hpp"
+#import "dock-items.h"
 // Reusable horizontal icons-only task applet. The surrounding panel supplies
 // its frame/placement and allocation; this view never creates desktop windows.
 @interface MAK4TaskApplet : NSView

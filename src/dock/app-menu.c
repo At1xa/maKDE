@@ -1,6 +1,7 @@
 #include <dlfcn.h>
 #include <mach/mach_vm.h>
 #include <ptrauth.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "app-menu.h"
@@ -153,4 +154,54 @@ mak4_app_menu_perform(mach_port_t port, uint32_t command, uint64_t tag)
 	return mach_msg(&message.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
 	    sizeof(message), 0, MACH_PORT_NULL, 200,
 	    MACH_PORT_NULL) == KERN_SUCCESS;
+}
+
+struct app_menu_port_entry {
+	pid_t pid;
+	mach_port_t port;
+};
+
+static struct app_menu_port_entry *port_entries;
+static size_t port_entry_count, port_entry_cap;
+
+mach_port_t
+mak4_app_menu_port_for_pid(pid_t pid)
+{
+	size_t i;
+	mach_port_t taken;
+
+	for (i = 0; i < port_entry_count; i++) {
+		mach_port_type_t type = 0;
+		if (port_entries[i].pid != pid)
+			continue;
+		if (mach_port_type(mach_task_self(), port_entries[i].port, &type) == KERN_SUCCESS &&
+		    !(type & MACH_PORT_TYPE_DEAD_NAME))
+			return port_entries[i].port;
+		mach_port_deallocate(mach_task_self(), port_entries[i].port);
+		port_entries[i] = port_entries[--port_entry_count];
+		break;
+	}
+	taken = mak4_app_menu_take_port(pid);
+	if (!taken)
+		return MACH_PORT_NULL;
+	if (port_entry_count == port_entry_cap) {
+		size_t next = port_entry_cap ? port_entry_cap * 2 : 16;
+		struct app_menu_port_entry *grown = realloc(port_entries, next * sizeof(*port_entries));
+		if (!grown) {
+			mach_port_deallocate(mach_task_self(), taken);
+			return MACH_PORT_NULL;
+		}
+		port_entries = grown;
+		port_entry_cap = next;
+	}
+	port_entries[port_entry_count].pid = pid;
+	port_entries[port_entry_count].port = taken;
+	port_entry_count++;
+	return taken;
+}
+
+size_t
+mak4_app_menu_port_count(void)
+{
+	return port_entry_count;
 }

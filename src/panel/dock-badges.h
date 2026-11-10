@@ -4,7 +4,7 @@
 #import <Foundation/Foundation.h>
 
 /*
- * Application badge labels from mak4-dockd (src/dock/compat-daemon.mm), which
+ * Application badge labels from mak4-dockd (src/dock/compat-daemon.c), which
  * receives HIServices' _DSSetProcessLabel on its own service name and reports
  * JSON lines. The daemon is this object's child and exits with it.
  */

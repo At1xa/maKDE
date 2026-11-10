@@ -1,14 +1,13 @@
-#import "dock-items.hpp"
+#import "dock-items.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <ApplicationServices/ApplicationServices.h>
-#include "../dock/app-menu.hpp"
+#include "../dock/app-menu.h"
 #import "dock-options.h"
 #include "launch-environment.h"
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
-namespace panelDock {
 static NSString *string(id value){return [value isKindOfClass:NSString.class]?[value copy]:nil;}
 static NSArray *array(id value){return [value isKindOfClass:NSArray.class]?value:@[];}
 static NSDictionary *dictionary(id value){return [value isKindOfClass:NSDictionary.class]?value:@{};}
@@ -47,10 +46,10 @@ static NSDictionary *preparedPreferences(NSDictionary *preferences,NSMutableDict
     }
     return prepared;
 }
-NSArray<NSDictionary *> *merge(NSDictionary *preferences,NSArray<NSDictionary *> *applications){
+NSArray<NSDictionary *> *mak4_dock_merge(NSDictionary *preferences,NSArray<NSDictionary *> *applications){
     NSMutableArray<NSMutableDictionary *> *items=[NSMutableArray new];
     NSMutableDictionary<NSString *,NSMutableDictionary *> *byURL=[NSMutableDictionary new];
-    auto insert=^(NSString *url,NSString *role,NSString *label,NSString *bundle,bool persistent,bool recent,NSString *fallback){
+    NSMutableDictionary *(^insert)(NSString *,NSString *,NSString *,NSString *,BOOL,BOOL,NSString *)=^(NSString *url,NSString *role,NSString *label,NSString *bundle,BOOL persistent,BOOL recent,NSString *fallback){
         NSMutableDictionary *item=url?byURL[url]:nil;
         if(!item){
             item=[@{@"id":url ?: fallback,@"role":role,@"label":label ?: @"",@"pids":@[],@"running":@NO,@"active":@NO,@"hidden":@NO,@"persistent":@NO,@"recent":@NO} mutableCopy];
@@ -112,14 +111,14 @@ NSArray<NSDictionary *> *merge(NSDictionary *preferences,NSArray<NSDictionary *>
     for(NSMutableDictionary *item in items){item[@"pids"]=[item[@"pids"] copy];[snapshot addObject:[item copy]];}
     return [snapshot copy];
 }
-NSDictionary *preferences(){
+NSDictionary *mak4_dock_preferences(void){
     // This process never sets values in the Dock domain. Synchronization refreshes
     // cfprefsd's externally changed values before taking the immutable snapshot.
     CFPreferencesSynchronize(CFSTR("com.apple.dock"),kCFPreferencesCurrentUser,kCFPreferencesAnyHost);
     NSArray *keys=@[@"persistent-apps",@"persistent-others",@"recent-apps",@"show-recents"];
     return CFBridgingRelease(CFPreferencesCopyMultiple((__bridge CFArrayRef)keys,CFSTR("com.apple.dock"),kCFPreferencesCurrentUser,kCFPreferencesAnyHost)) ?: @{};
 }
-NSArray<NSDictionary *> *applications(){
+NSArray<NSDictionary *> *mak4_dock_applications(void){
     NSMutableArray *apps=[NSMutableArray new];NSWorkspace *workspace=NSWorkspace.sharedWorkspace;
     pid_t active=workspace.frontmostApplication.processIdentifier;
     for(NSRunningApplication *app in workspace.runningApplications){
@@ -132,7 +131,6 @@ NSArray<NSDictionary *> *applications(){
     // Workspace enumeration order can change without model changes.
     [apps sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){return [a[@"pid"] compare:b[@"pid"]];}];
     return apps;
-}
 }
 
 @implementation MAK4DockItems {
@@ -148,19 +146,19 @@ NSArray<NSDictionary *> *applications(){
     NSMutableDictionary *_bookmarks;
     NSUInteger _revision,_generation;
     NSDictionary<NSNumber *,NSString *> *_badges;
-    mak4_task_model_state _modelState;
+    struct mak4_task_model_state _modelState;
 }
 - (instancetype)init {if((self=[super init])){_items=@[];_subscribers=[NSMutableDictionary new];}return self;}
 - (NSArray<NSDictionary *> *)items{return _items;}
 - (NSUInteger)revision{return _revision;}
-- (NSDictionary *)readPreferences {return panelDock::preferences();}
-- (NSArray *)runningApplications {return panelDock::applications();}
+- (NSDictionary *)readPreferences {return mak4_dock_preferences();}
+- (NSArray *)runningApplications {return mak4_dock_applications();}
 - (NSRunningApplication *)activeApplication{return NSWorkspace.sharedWorkspace.frontmostApplication;}
 - (NSArray *)snapshot {
     if(_preferencesDirty || !_cachedPreferences){_cachedPreferences=[self readPreferences];_preferencesDirty=NO;_bookmarksDirty=YES;}
     if(_bookmarksDirty || !_resolvedPreferences){
         if(!_bookmarks)_bookmarks=[NSMutableDictionary new];
-        _resolvedPreferences=panelDock::preparedPreferences(_cachedPreferences,_bookmarks);_bookmarksDirty=NO;
+        _resolvedPreferences=preparedPreferences(_cachedPreferences,_bookmarks);_bookmarksDirty=NO;
     }
     NSArray *applications=[self runningApplications];
     if(_badges.count){
@@ -172,7 +170,7 @@ NSArray<NSDictionary *> *applications(){
         }
         applications=badged;
     }
-    return panelDock::merge(_resolvedPreferences,applications);
+    return mak4_dock_merge(_resolvedPreferences,applications);
 }
 - (NSDictionary<NSNumber *,NSString *> *)badges{return _badges ?: @{};}
 - (void)setBadges:(NSDictionary<NSNumber *,NSString *> *)badges {
@@ -222,12 +220,12 @@ NSArray<NSDictionary *> *applications(){
     _workspaceObservers=[NSMutableArray new];__weak MAK4DockItems *weak=self;
     NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
     for(NSString *name in @[NSWorkspaceDidLaunchApplicationNotification,NSWorkspaceDidTerminateApplicationNotification,NSWorkspaceDidActivateApplicationNotification,NSWorkspaceDidDeactivateApplicationNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification])
-        [_workspaceObservers addObject:[center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
+        [_workspaceObservers addObject:[center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){(void)note;
             MAK4DockItems *owner=weak;if(!owner)return;
             if([name isEqual:NSWorkspaceDidLaunchApplicationNotification] || [name isEqual:NSWorkspaceDidTerminateApplicationNotification])owner->_bookmarksDirty=YES;
             mak4_task_model_notice(&owner->_modelState,name);
             [owner schedule];}]];
-    _preferencesObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.dock.prefchanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak preferencesChanged];}];
+    _preferencesObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"com.apple.dock.prefchanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){(void)note;[weak preferencesChanged];}];
     // Watch the parent directory: cfprefsd replaces the plist atomically. Compare
     // only Dock keys before publishing; unrelated preference writes are no-ops.
     NSString *directory=[NSHomeDirectory() stringByAppendingPathComponent:@"Library/Preferences"];
@@ -258,48 +256,49 @@ NSArray<NSDictionary *> *applications(){
     if(!item || [item[@"role"] isEqual:@"spacer"])return nil;
     NSMenu *menu=[[NSMenu alloc] initWithTitle:item[@"label"] ?: @""];menu.autoenablesItems=NO;
     NSURL *app=[NSURL URLWithString:item[@"url"] ?: @""];if(!app.isFileURL)app=nil;
-    NSString *bundle=item[@"bundleIdentifier"];bool running=[item[@"running"] boolValue];
-    auto add=[&](NSMenu *into,NSString *title,NSString *action,bool on=false,NSURL *document=nil){
+    NSString *bundle=item[@"bundleIdentifier"];BOOL running=[item[@"running"] boolValue];
+    NSMenuItem *(^add)(NSMenu *,NSString *,NSString *,BOOL,NSURL *)=^(NSMenu *into,NSString *title,NSString *action,BOOL on,NSURL *document){
         NSMenuItem *entry=[[NSMenuItem alloc] initWithTitle:title action:@selector(contextAction:) keyEquivalent:@""];
         entry.target=self;entry.state=on?NSControlStateValueOn:NSControlStateValueOff;
         entry.representedObject=document?@{@"id":identity,@"action":action,@"document":document}:@{@"id":identity,@"action":action};
         [into addItem:entry];return entry;
     };
-    auto separate=[](NSMenu *into){if(into.numberOfItems && !into.itemArray.lastObject.isSeparatorItem)[into addItem:NSMenuItem.separatorItem];};
+    void (^separate)(NSMenu *)=^(NSMenu *into){if(into.numberOfItems && !into.itemArray.lastObject.isSeparatorItem)[into addItem:NSMenuItem.separatorItem];};
     // The app's own Dock menu (its windows and custom items), asked on its Dock client port.
     for(NSNumber *pid in item[@"pids"]){
-        mach_port_t port=appMenu::registry().port(pid.intValue);
-        if(NSArray *own=port?appMenu::copy(port,300):nil)[self addAppItems:own to:menu pid:pid];
+        mach_port_t port=mak4_app_menu_port_for_pid(pid.intValue);
+        NSArray *own=port?CFBridgingRelease(mak4_app_menu_copy(port,300)):nil;
+        if(own)[self addAppItems:own to:menu pid:pid];
     }
     if(!running)for(NSMenuItem *entry in mak4_dock_plugin_items(app))[menu addItem:entry];
     NSArray<NSURL *> *recents=mak4_dock_recent_documents(bundle,10);
     if(recents.count)separate(menu);
     for(NSURL *document in recents){
-        NSMenuItem *entry=add(menu,[NSFileManager.defaultManager displayNameAtPath:document.path],@"recent",false,document);
+        NSMenuItem *entry=add(menu,[NSFileManager.defaultManager displayNameAtPath:document.path],@"recent",NO,document);
         NSImage *icon=[[NSWorkspace.sharedWorkspace iconForFile:document.path] copy];icon.size=NSMakeSize(16,16);entry.image=icon;
     }
     // Options, as the Dock offers them; kept apps are the panel's own tasks.
     NSMenu *options=[[NSMenu alloc] initWithTitle:@"Options"];options.autoenablesItems=NO;
     if(app){
-        add(options,@"Keep in Panel",@"keep",[item[@"persistent"] boolValue]);
-        add(options,@"Open at Login",@"login",mak4_dock_opens_at_login(app));
-        add(options,@"Show in Finder",@"reveal");
+        add(options,@"Keep in Panel",@"keep",[item[@"persistent"] boolValue],nil);
+        add(options,@"Open at Login",@"login",mak4_dock_opens_at_login(app),nil);
+        add(options,@"Show in Finder",@"reveal",NO,nil);
     }
     if(bundle.length){
         separate(options);
         [options addItemWithTitle:@"Assign To" action:nil keyEquivalent:@""].enabled=NO;
         NSString *bound=mak4_dock_space_binding(bundle),*here=mak4_dock_current_space();
-        add(options,@"All Desktops",@"all",[bound isEqual:@"AllSpaces"]).indentationLevel=1;
-        add(options,@"This Desktop",@"this",bound && [bound isEqual:here]).indentationLevel=1;
-        add(options,@"None",@"none",!bound).indentationLevel=1;
+        add(options,@"All Desktops",@"all",[bound isEqual:@"AllSpaces"],nil).indentationLevel=1;
+        add(options,@"This Desktop",@"this",bound && [bound isEqual:here],nil).indentationLevel=1;
+        add(options,@"None",@"none",!bound,nil).indentationLevel=1;
     }
     if(options.numberOfItems){separate(menu);[menu addItemWithTitle:@"Options" action:nil keyEquivalent:@""].submenu=options;}
     separate(menu);
     if(running){
-        add(menu,@"Show All Windows",@"windows");
-        add(menu,[item[@"hidden"] boolValue]?@"Show":@"Hide",[item[@"hidden"] boolValue]?@"show":@"hide");
-        if(![bundle isEqual:@"com.apple.finder"])add(menu,@"Quit",@"quit");
-    }else add(menu,@"Open",@"open");
+        add(menu,@"Show All Windows",@"windows",NO,nil);
+        add(menu,[item[@"hidden"] boolValue]?@"Show":@"Hide",[item[@"hidden"] boolValue]?@"show":@"hide",NO,nil);
+        if(![bundle isEqual:@"com.apple.finder"])add(menu,@"Quit",@"quit",NO,nil);
+    }else add(menu,@"Open",@"open",NO,nil);
     return menu;
 }
 // CopyAppMenu items: name, command (1 a window, 2 an app item) and tag to send back; mark 2 a
@@ -331,7 +330,7 @@ NSArray<NSDictionary *> *applications(){
 }
 - (void)appMenuAction:(NSMenuItem *)sender {
     NSDictionary *payload=sender.representedObject;
-    appMenu::perform(appMenu::registry().port([payload[@"pid"] intValue]),[payload[@"command"] unsignedIntValue],[payload[@"tag"] unsignedLongLongValue]);
+    mak4_app_menu_perform(mak4_app_menu_port_for_pid([payload[@"pid"] intValue]),[payload[@"command"] unsignedIntValue],[payload[@"tag"] unsignedLongLongValue]);
 }
 - (void)contextAction:(NSMenuItem *)sender {
     NSDictionary *payload=sender.representedObject,*item=nil;
@@ -346,7 +345,7 @@ NSArray<NSDictionary *> *applications(){
     if([action isEqual:@"keep"]){mak4_dock_set_kept(app,bundle,item[@"label"],sender.state!=NSControlStateValueOn);return;}
     if([action isEqual:@"login"]){mak4_dock_set_opens_at_login(app,sender.state!=NSControlStateValueOn);return;}
     if([action isEqual:@"all"]){mak4_dock_set_space_binding(bundle,@"AllSpaces");return;}
-    if([action isEqual:@"this"]){if(NSString *here=mak4_dock_current_space())mak4_dock_set_space_binding(bundle,here);return;}
+    if([action isEqual:@"this"]){NSString *here=mak4_dock_current_space();if(here)mak4_dock_set_space_binding(bundle,here);return;}
     if([action isEqual:@"none"]){mak4_dock_set_space_binding(bundle,nil);return;}
     if([action isEqual:@"open"] || [action isEqual:@"reveal"]){
         [self performAction:[action isEqual:@"reveal"]?MAK4DockActionReveal:MAK4DockActionOpen item:item[@"id"] completion:^(NSError *error){if(error)fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);}];return;
@@ -354,7 +353,7 @@ NSArray<NSDictionary *> *applications(){
     for(NSNumber *pid in item[@"pids"]){
         NSRunningApplication *app=[NSRunningApplication runningApplicationWithProcessIdentifier:pid.intValue];
         if(!app || app.terminated)continue;
-        if(item[@"url"] && ![panelDock::normalizedURL(app.bundleURL.absoluteString) isEqual:panelDock::normalizedURL(item[@"url"])])continue;
+        if(item[@"url"] && ![normalizedURL(app.bundleURL.absoluteString) isEqual:normalizedURL(item[@"url"])])continue;
         if([action isEqual:@"windows"]){mak4_dock_show_all_windows(app);return;}
         if([action isEqual:@"hide"])[app hide];
         else if([action isEqual:@"show"]){[app unhide];[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];}
@@ -368,7 +367,7 @@ NSArray<NSDictionary *> *applications(){
     if(!item || [item[@"role"] isEqual:@"spacer"]){completion([NSError errorWithDomain:@"mak4.panel" code:1 userInfo:@{NSLocalizedDescriptionKey:@"Panel target is unavailable"}]);return;}
     // Resolve again only for an explicit action, so a moved file is opened or
     // revealed correctly without bookmark I/O on focus/hide/unhide events.
-    NSString *resolved=panelDock::bookmarkTarget(_bookmarks[identity]);
+    NSString *resolved=bookmarkTarget(_bookmarks[identity]);
     NSURL *url=[NSURL URLWithString:resolved ?: item[@"url"] ?: @""];
     if(!url){completion([NSError errorWithDomain:@"mak4.panel" code:2 userInfo:@{NSLocalizedDescriptionKey:@"Panel target has no resolved URL"}]);return;}
     if(action==MAK4DockActionReveal){
@@ -381,7 +380,7 @@ NSArray<NSDictionary *> *applications(){
     // Different installed versions remain distinct targets. LaunchServices owns
     // activation and application open/reopen delivery, including windowless apps.
     if([item[@"role"] isEqual:@"application"])configuration.allowsRunningApplicationSubstitution=NO;
-    void (^finished)(NSRunningApplication *,NSError *)=^(NSRunningApplication *,NSError *error){dispatch_async(dispatch_get_main_queue(),^{completion(error);});};
+    void (^finished)(NSRunningApplication *,NSError *)=^(NSRunningApplication *app,NSError *error){(void)app;dispatch_async(dispatch_get_main_queue(),^{completion(error);});};
     if([item[@"role"] isEqual:@"application"])[self openApplication:url configuration:configuration completion:finished];
     else [self openURL:url configuration:configuration completion:finished];
 }

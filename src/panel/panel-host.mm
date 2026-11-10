@@ -53,7 +53,7 @@ static void milestone(const char *name){
 #include "tray-applets.h"
 #import "remote-view.h"
 #include "../dock/frame.hpp"
-#include "../dock/app-menu.hpp"
+#include "../dock/app-menu.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -240,7 +240,7 @@ static NSString *drawnApplet(NSDictionary *item){
 - (NSString *)status {
  NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",getpid(),(unsigned long long)mak4_native_space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,mak4_overview_active(&_overview)];
  NSArray<NSRunningApplication *> *nativeDocks=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
- [report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,_dockReady?@"retired":@"pending",appMenu::registry().count()];
+ [report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ appDockMenus=%zu\n",nativeDocks.count?@"running":@"stopped",nativeDocks.firstObject.processIdentifier,_dockReady?@"retired":@"pending",mak4_app_menu_port_count()];
  [report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",_animationFrames,_animationMax*1000];
  auto poses=[self poses];
  for(NSUInteger i=0;i<_windows.count;++i){

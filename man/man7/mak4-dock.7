@@ -32,24 +32,28 @@ Getter state is not necessarily a direct read of a similarly named preference.
 .Sh Implementation coverage
 .Bl -tag -width Ds
 .It Sy Labels, badges and initial client registration
-.Pa src/dock/label-protocol.hpp
+.Pa src/dock/label-protocol.c
 and
-.Pa src/dock/registration-protocol.hpp .
+.Pa src/dock/registration-protocol.c .
 .It Sy Workspace count and orientation
 .Pa src/dock/compat-daemon.mm ,
-.Pa src/dock/native-spaces.hpp
+.Pa src/dock/native-spaces.c
 and
-.Pa src/dock/native-geometry.hpp .
+.Pa src/dock/native-geometry.c .
 .It Sy Spring preferences and native notification
-.Pa src/dock/spring-preferences.hpp .
+.Pa src/dock/spring-preferences.c .
 .It Sy Preference wire decoding
-.Pa src/dock/preference-protocol.hpp .
+.Pa src/dock/preference-protocol.c .
+.It Sy App Dock menus and Mission Control fade
+.Pa src/dock/app-menu.c
+and
+.Pa src/dock/menubar-fade.c .
 .It Sy Task targets, opening and revealing
 .Pa src/panel/dock-items.mm .
 .It Sy Task item views and artwork
 .Pa src/panel/task-applet.mm .
 .It Sy Wallpaper
-.Pa src/panel/wallpaper.mm .
+.Pa src/panel/wallpaper.m .
 .El
 .Pp
 Admitted constant boolean getters and native no-op setters are also implemented.
