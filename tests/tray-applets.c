@@ -28,7 +28,9 @@ main(int argc, char **argv)
 	CHECK(argc == 2);
 	tray_art_root(argv[1]);
 	CHECK(tray_applets_known("battery") && tray_applets_known("sound"));
-	CHECK(tray_applets_known("nowplaying") && !tray_applets_known("wifi"));
+	CHECK(tray_applets_known("nowplaying") && tray_applets_known("wifi"));
+	CHECK(tray_applets_known("bluetooth") &&
+	    tray_applets_known("controlcenter") && !tray_applets_known("clock"));
 	white = CGColorCreateSRGB(1, 1, 1, 1);
 	black = CGColorCreateSRGB(0, 0, 0, 1);
 	CHECK((cell = tray_cell_new()) && !strcmp(tray_cell_icon(cell), ""));

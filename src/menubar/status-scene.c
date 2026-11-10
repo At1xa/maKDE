@@ -10,6 +10,37 @@
 
 extern id NSApp;
 
+static const char extras[] = "com.apple.menuextra.";
+
+int
+mak4_status_scene_builtin(const char *identifier)
+{
+	return identifier && !strncmp(identifier, extras, sizeof(extras) - 1);
+}
+
+const char *
+mak4_status_scene_applet(const char *identifier)
+{
+	static const struct {
+		const char *extra, *applet;
+	} items[] = {
+		{"battery", "battery"}, {"bluetooth", "bluetooth"},
+		{"controlcenter", "controlcenter"}, {"keyboard", "keyboard"},
+		{"now-playing", "nowplaying"}, {"sound", "sound"},
+		{"wifi", "wifi"}
+	};
+	const char *name;
+	size_t i;
+
+	if (!mak4_status_scene_builtin(identifier))
+		return NULL;
+	name = identifier + sizeof(extras) - 1;
+	for (i = 0; i < sizeof(items) / sizeof(*items); i++)
+		if (!strcmp(items[i].extra, name))
+			return items[i].applet;
+	return NULL;
+}
+
 static Method
 method(id object, const char *name, const char *encoding)
 {
@@ -91,18 +122,20 @@ mak4_status_scene_windows(void)
 		    MSG(long, window, "windowNumber") <= 0)
 			continue;
 		view = MSG(id, window, "contentView");
-		if (!MSG(id, view, "layer") || MSG(BOOL, view, "isHidden"))
-			continue;
-		size = MSG(CGRect, view, "bounds").size;
-		if (!isfinite(size.width) || !isfinite(size.height) ||
-		    size.width <= 0 || size.height <= 0)
-			continue;
 		target = mak4_status_scene_item(view);
 		key = attribute(target, "accessibilityIdentifier");
 		if (!MSG1(BOOL, key, "isKindOfClass:", id, CLS("NSString")) ||
 		    !MSG(unsigned long, key, "length") ||
 		    MSG1(id, scenes, "objectForKey:", id, key))
 			continue;
+		if (!mak4_status_scene_builtin(MSG(const char *, key, "UTF8String"))) {
+			if (!MSG(id, view, "layer") || MSG(BOOL, view, "isHidden"))
+				continue;
+			size = MSG(CGRect, view, "bounds").size;
+			if (!isfinite(size.width) || !isfinite(size.height) ||
+			    size.width <= 0 || size.height <= 0)
+				continue;
+		}
 		MSG2(void, scenes, "setObject:forKey:", id, window, id, key);
 	}
 	return scenes;

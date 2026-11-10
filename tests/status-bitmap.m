@@ -3,10 +3,12 @@
 #import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-canvas.h"
 #include "../src/menubar/status-view.h"
+#include "../src/menubar/status-scene.h"
 
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
@@ -180,6 +182,11 @@ main(void)
 		check(0, 1.5);
 		check(1, 1.5);
 		check_layer();
+		CHECK(mak4_status_scene_builtin("com.apple.menuextra.clock"));
+		CHECK(!mak4_status_scene_applet("com.apple.menuextra.clock"));
+		CHECK(!mak4_status_scene_builtin("org.example.TrayItem"));
+		CHECK(!strcmp(mak4_status_scene_applet("com.apple.menuextra.now-playing"),
+		    "nowplaying"));
 	}
 	puts("PASS: bitmap child capture, orientation, transparency "
 	    "and exceptions");

@@ -3,10 +3,26 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 #include "../menubar/status-order.h"
 #include "tray-grid.h"
 #include "tray-layout.h"
+
+void
+mak4_tray_add_keyboard(NSMutableArray *groups)
+{
+	for (NSDictionary *group in groups)
+		for (NSDictionary *item in group[@"surfaces"])
+			if ([item isKindOfClass:NSDictionary.class] &&
+			    [item[@"applet"] isEqual:@"keyboard"])
+				return;
+	[groups addObject:@{@"pid": @(getpid()), @"surfaces": @[
+	    @{@"window": @0, @"length": @22, @"applet": @"keyboard",
+	    @"axLabel": @"Keyboard Input Sources", @"axEnabled": @YES,
+	    @"interactive": @YES}
+	]}];
+}
 
 /*
  * Apple's order across owners: saved positions from the clock, then the

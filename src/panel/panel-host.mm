@@ -64,13 +64,6 @@ static void milestone(const char *name){
 // Posted by bar.mm in integrated mode; object "PID END REVEAL SPACE", END in panel-local points
 // (negative when the runtime retires). Sandboxed owners may post object strings.
 static NSString *const menuNotification=@"org.mak4.panel.menu";
-// The applet the panel draws for a tray item: one it tracks itself, or one whose
-// icon the owner sends; nil when the owner's pixels show.
-static NSString *drawnApplet(NSDictionary *item){
- NSString *applet=[item[@"applet"] isKindOfClass:NSString.class]?item[@"applet"]:nil;
- return applet && ([item[@"icon"] isKindOfClass:NSString.class] || tray_applets_known(applet.UTF8String))?applet:nil;
-}
-
 #import "ax-menu-view.h"
 
 @interface MAK4PanelHost : NSObject
@@ -257,7 +250,7 @@ static NSString *drawnApplet(NSDictionary *item){
    if([child.identifier hasPrefix:@"tray/"]){
     ++trayLayers;
     if(((MAK4RemoteSurfaceView *)child).pixels)++rasterLayers;
-    if(((MAK4RemoteSurfaceView *)child).applet && child.layer.contents)++appletLayers;
+    if([(MAK4RemoteSurfaceView *)child hasAppletLayer])++appletLayers;
     // Screen rect, top-left origin as CGWindowList and click tools use it.
     NSRect frame=[window convertRectToScreen:[child convertRect:child.bounds toView:nil]];
     CGFloat top=NSMaxY(NSScreen.screens.firstObject.frame);
@@ -623,6 +616,7 @@ static NSString *drawnApplet(NSDictionary *item){
   for(pid_t pid:_statusOrder){
    [groups addObject:@{@"pid":@(pid),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
   }
+  if(_running)mak4_tray_add_keyboard(groups);
   _trayLayout=mak4_tray_layout(groups,thickness,&_trayWidth);
  }
  return _trayLayout;
@@ -688,23 +682,18 @@ static NSString *drawnApplet(NSDictionary *item){
    pid_t pid=[item[@"pid"] intValue];
    NSString *key=item[@"key"];[wanted addObject:key];
    MAK4RemoteSurfaceView *remote=(MAK4RemoteSurfaceView *)mak4_panel_child([self compositionIn:window],key,^NSView *{return [MAK4RemoteSurfaceView new];});
-   remote.owner=pid;remote.sourceWindow=[item[@"window"] integerValue];
-   remote.port=[item[@"port"] isKindOfClass:NSString.class]?item[@"port"]:nil;
-   remote.pixelsScale=[item[@"scale"] doubleValue];
-   remote.raster=[item[@"raster"] boolValue];
-   mak4_tray_accessibility_metadata(remote,item);
-   NSString *applet=drawnApplet(item);
-   remote.applet=applet;
-   remote.appletIcon=applet && [item[@"icon"] isKindOfClass:NSString.class]?item[@"icon"]:nil;
-   remote.appletLabel=remote.appletIcon && [item[@"label"] isKindOfClass:NSString.class]?item[@"label"]:nil;
-   remote.pixels=remote.raster && !applet?_trayPixels[@(pid)][item[@"window"]]:nil;
+   [remote configureTrayItem:item pixels:_trayPixels[@(pid)][item[@"window"]]];
    if(!remote.statusCommand){
     __weak MAK4PanelHost *weak=self;__weak MAK4RemoteSurfaceView *weakRemote=remote;
     remote.statusCommand=^BOOL(const char *verb,NSString *argument){return [weak sendStatusCommand:weakRemote.port command:verb argument:argument];};
    }
-   if(applet && _trayPixels[@(pid)][item[@"window"]])[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
+   if(remote.applet && !remote.port.length && !remote.popupEdge){
+    __weak MAK4PanelHost *weak=self;__weak NSPanel *weakWindow=window;
+    remote.popupEdge=^CGFloat{return [weak popupEdge:weakWindow];};
+   }
+   if(remote.applet && _trayPixels[@(pid)][item[@"window"]])[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
    remote.frame=NSMakeRect(right+[item[@"x"] doubleValue],bottom+[item[@"y"] doubleValue],[item[@"width"] doubleValue],[item[@"height"] doubleValue]);
-   if(applet){remote.appletColor=color;[remote drawApplet];}
+   if(remote.applet){remote.appletColor=color;[remote drawApplet];}
  }
  mak4_panel_remove_children([self compositionIn:window],wanted);
 }
@@ -732,7 +721,7 @@ static NSString *drawnApplet(NSDictionary *item){
     CGFloat edge=[self popupEdge:window];popup=std::isfinite(edge)?@(edge):nil;
    }
    NSRect frame=[window convertRectToScreen:[remote convertRect:remote.bounds toView:nil]];
-   NSValue *cell=remote.raster && [remote.identifier hasPrefix:@"tray/"]?[NSValue valueWithSize:remote.bounds.size]:nil;
+   NSValue *cell=(remote.raster || remote.interactive) && [remote.identifier hasPrefix:@"tray/"]?[NSValue valueWithSize:remote.bounds.size]:nil;
    NSDictionary *placement=CFBridgingRelease(mak4_layout_placement(
     (__bridge CFTypeRef)@(remote.sourceWindow),
     (__bridge CFTypeRef)[NSValue valueWithRect:frame],
@@ -759,7 +748,7 @@ static NSString *drawnApplet(NSDictionary *item){
   NSDictionary *placement=CFBridgingRelease(mak4_layout_placement(
    (__bridge CFTypeRef)item[@"window"],(__bridge CFTypeRef)hiddenFrame,
    (__bridge CFTypeRef)hiddenScale,NULL,NULL,(__bridge CFTypeRef)cell,
-   0,drawnApplet(item)!=nil));
+   0,mak4_panel_tray_applet(item)!=nil));
   if(!placement)return;
   [layouts[port] addObject:placement];
  }
@@ -996,7 +985,7 @@ static bool disposableOwner(pid_t pid){
   if(result!=KERN_SUCCESS)continue;
   bool admitted=!control || mak4_status_host_accepts(_trayTransport,pid,control);
   bool known=false,drawn=false;
-  for(NSDictionary *item in _traySurfaces[@(pid)])if([item[@"raster"] boolValue] && [item[@"window"] unsignedLongLongValue]==identity){known=true;drawn=drawnApplet(item)!=nil;break;}
+  for(NSDictionary *item in _traySurfaces[@(pid)])if([item[@"raster"] boolValue] && [item[@"window"] unsignedLongLongValue]==identity){known=true;drawn=mak4_panel_tray_applet(item)!=nil;break;}
   // Owner exit removes its surfaces, so its late frames are unknown here too.
   if(!admitted || !known){
    ++_trayPixelRejects;

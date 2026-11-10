@@ -408,6 +408,7 @@ logicalitem(id item)
 static void schedulelayout(void);
 static void unhost(id entry);
 static void setactive(id entry, int active);
+static const char *text(id string);
 
 static uint64_t
 itemidentity(id entry)
@@ -800,8 +801,8 @@ slotshown(id entry)
 {
 	Entry *d = data(entry);
 
-	return d->raster ? d->slotVisible : d->host && MSG(BOOL, d->host,
-	    "isVisible");
+	return d->raster || d->scene ? d->slotVisible :
+	    d->host && MSG(BOOL, d->host, "isVisible");
 }
 
 static id
@@ -1377,7 +1378,7 @@ watchdrags(void)
 
 /* Control Center opens a custom item's module popup
  * (ControlCenterApp.ModuleWindow) below the item's window through the public
- * -[NSWindow setFrameTopLeftPoint:] (REA + live probe, macOS 14.5); the
+ * -[NSWindow setFrameTopLeftPoint:] (REA + live probes, including 26B131); the
  * popup placed right after a press in a custom host is placed as every panel
  * popup. Kept after restore while a later wrapper calls through it. */
 static const char *const moduleclassname = "ControlCenterApp.ModuleWindow";
@@ -1415,6 +1416,20 @@ anchored(id entry, CGPoint point)
 	    point.y <= CGRectGetMaxY(d->panelSlot);
 }
 
+static void
+expanderopen(id entry, BOOL open)
+{
+	Entry *d;
+
+	if (!entry)
+		return;
+	d = data(entry);
+	if (d->applet && !strcmp(d->applet, "controlcenter") && d->open != open) {
+		d->open = open;
+		schedulelayout();
+	}
+}
+
 static CGPoint
 boundmodule(id window, CGPoint point, int fresh)
 {
@@ -1430,6 +1445,19 @@ boundmodule(id window, CGPoint point, int fresh)
 	 * press belongs to the window placed for the first time. */
 	known = pressed && fresh ? 0 : MSG1(id, modules, "objectForKey:", id,
 	    window);
+	if (pressed && data(pressed)->scene && slotshown(pressed) &&
+	    (!known || known == pressed)) {
+		known = pressed;
+		objc_storeWeak(&pressedentry, 0);
+		MSG2(void, modules, "setObject:forKey:", id, known, id, window);
+		expanderopen(known, YES);
+	}
+	if (known && data(known)->scene) {
+		if (!slotshown(known))
+			return point;
+		entry = known;
+		goto place;
+	}
 	remote = known ? known : pressed;
 	native = remote ? placementframe(remote) : CGRectZero;
 	if (remote && point.y >= CGRectGetMinY(native) - 8 &&
@@ -1453,6 +1481,7 @@ boundmodule(id window, CGPoint point, int fresh)
 		if (!anchored(entry, point))
 			return point;
 	}
+place:
 	d = data(entry);
 	source = d->panelSlot;
 	MSG2(void, moduleanchors, "setObject:forKey:", id, MSG1(id,
@@ -1513,7 +1542,7 @@ modulesettopleft(id self, SEL selector, CGPoint point)
 	/* The first placement after a press is that item's module. */
 	fresh = installed && modules && !MSG1(id, modules, "objectForKey:", id,
 	    self);
-	if (fresh && (pressed = weakget(&pressedentry)))
+	if (fresh && (pressed = weakget(&pressedentry)) && !data(pressed)->scene)
 		MSG2(void, modules, "setObject:forKey:", id, pressed, id, self);
 	if (installed && modules)
 		point = boundmodule(self, point, fresh);
@@ -2176,7 +2205,7 @@ hostbutton(id entry, id window, id item, id button, Class proxy)
 static void
 hostclock(id window, id logical)
 {
-	id clock, record, root = MSG(id, window, "contentView");
+	id clock, record;
 	unsigned long i;
 	int saved = 0, retired = 0;
 
@@ -2193,10 +2222,6 @@ hostclock(id window, id logical)
 	if (!saved) {
 		record = MSG(id, CLS("NSMutableDictionary"), "dictionary");
 		put(record, "window", window);
-		put(record, "root", root);
-		put(record, "ignore", boolean(MSG(BOOL, window,
-		    "ignoresMouseEvents")));
-		put(record, "ax", boolean(MSG(BOOL, root, "isAccessibilityHidden")));
 		if (!retired && logical && kind(logical, "NSSceneStatusItem")) {
 			if (mak4_status_lifecycle_inert(logical))
 				put(record, "item", logical);
@@ -2207,8 +2232,6 @@ hostclock(id window, id logical)
 		}
 		MSG1(void, inertclocks, "addObject:", id, record);
 	}
-	MSG1(void, window, "setIgnoresMouseEvents:", BOOL, YES);
-	MSG1(void, root, "setAccessibilityHidden:", BOOL, YES);
 	++skipped;
 }
 
@@ -2623,7 +2646,7 @@ unhost(id entry)
 	CFRetain(entry);
 	d = data(entry);
 	unwatch(entry);
-	if (d->raster) {
+	if (d->raster || d->scene) {
 		if (!d->scene)
 			unhostraster(entry);
 		MSG1(void, entries, "removeObject:", id, entry);
@@ -2835,14 +2858,21 @@ publishedframe(id entry, CGFloat x, CGFloat y, CGSize size, CGFloat cellh,
 	    "numberWithUnsignedLongLong:", unsigned long long,
 	    mak4_status_entry_sequence(entry)));
 	put(surface, "port", mak4_remote_own_port());
-	put(surface, "raster", boolean(1));
+	put(surface, "raster", boolean(d->raster));
 	put(surface, "scale", number(scale));
 	put(surface, "x", number(x - panelright));
 	put(surface, "y", number(y - panely));
 	put(surface, "width", number(size.width));
 	put(surface, "height", number(cellh));
-	put(surface, "length", number(owntray(entry) ? 22 : size.width));
+	put(surface, "length", number(d->applet || owntray(entry) ?
+	    22 : size.width));
 	if (d->scene) {
+		if (d->applet) {
+			put(surface, "applet", STR(d->applet));
+			put(surface, "interactive", boolean(1));
+			if (d->open && !strcmp(d->applet, "controlcenter"))
+				put(surface, "icon", STR("arrow-up"));
+		}
 		view = mak4_status_scene_item(d->root);
 		label = getter(view, "accessibilityLabel");
 		put(surface, "axLabel", kind(label, "NSString") ?
@@ -3081,19 +3111,21 @@ panellayout(id *shown, size_t n)
 	}
 	owngrid = n > 0;
 	for (i = 0; i < n; i++)
-		owngrid = owngrid && owntray(shown[i]);
+		owngrid = owngrid && (owntray(shown[i]) || data(shown[i])->applet);
 	grid = tray_grid_metrics((int)lround(panelheight), n);
 	if (owngrid)
 		total = grid.columns * grid.cellWidth;
 	else
 		for (i = 0; i < n; i++)
-			total += owntray(shown[i]) ? grid.cellWidth :
+			total += (owntray(shown[i]) || data(shown[i])->applet) ?
+			    grid.cellWidth :
 			    MSG(CGRect, data(shown[i])->root, "frame").size.width;
 	announcewidth(total);
 	x = panelright;
 	rasteronly = n > 0;
 	for (i = 0; i < n; i++)
-		rasteronly = rasteronly && data(shown[i])->raster;
+		rasteronly = rasteronly &&
+		    (data(shown[i])->raster || data(shown[i])->scene);
 	if (!rasteronly) {
 		topology = mak4_native_managed_displays();
 		found = mak4_space_targets(topology, targets, LEN(targets));
@@ -3115,7 +3147,7 @@ panellayout(id *shown, size_t n)
 		return;
 	for (i = 0; i < n; i++) {
 		size = MSG(CGRect, data(shown[i])->root, "frame").size;
-		if (owntray(shown[i]))
+		if (owntray(shown[i]) || data(shown[i])->applet)
 			size.width = grid.cellWidth;
 		cellh = owngrid ? grid.cellHeight : panelheight;
 		if (owngrid) {
@@ -3126,9 +3158,13 @@ panellayout(id *shown, size_t n)
 		y = owngrid ? panely + panelheight -
 		    (index % grid.rows + 1) * cellh : panely;
 		++index;
-		surface = data(shown[i])->raster ?
-		    rastersurface(shown[i], x, y, size, cellh) :
-		    sourcesurface(shown[i], x, y, size, cellh, index);
+		if (data(shown[i])->applet) {
+			data(shown[i])->dirty = NO;
+			surface = publishedframe(shown[i], x, y, size, cellh, 1);
+		} else if (data(shown[i])->raster)
+			surface = rastersurface(shown[i], x, y, size, cellh);
+		else
+			surface = sourcesurface(shown[i], x, y, size, cellh, index);
 		if (surface)
 			MSG1(void, surfaces, "addObject:", id, surface);
 	}
@@ -3149,13 +3185,14 @@ static void
 syncscenes(void)
 {
 	id windows, names, name, copy, entry, window, root;
+	const char *identifier, *applet;
 	Entry *d;
 	unsigned long i;
 	int found;
 
 	scenesdirty = 0;
 	windows = mak4_status_scene_windows();
-	found = count(windows) > 0;
+	found = 0;
 	copy = MSG(id, entries, "copy");
 	for (i = 0; i < count(copy); i++) {
 		entry = at(copy, i);
@@ -3170,13 +3207,18 @@ syncscenes(void)
 		root = MSG(id, window, "contentView");
 		assign(&d->original, window);
 		assign(&d->root, root);
-		d->dirty = YES;
+		if (d->raster)
+			found = d->dirty = YES;
 		MSG1(void, windows, "removeObjectForKey:", id, d->scene);
 	}
 	CFRelease(copy);
 	names = MSG(id, windows, "allKeys");
 	for (i = 0; i < count(names); i++) {
 		name = at(names, i);
+		identifier = text(name);
+		applet = mak4_status_scene_applet(identifier);
+		if (!applet && mak4_status_scene_builtin(identifier))
+			continue;
 		window = MSG1(id, windows, "objectForKey:", id, name);
 		entry = mak4_status_entry_create();
 		if (!entry)
@@ -3186,7 +3228,9 @@ syncscenes(void)
 		assign(&d->original, window);
 		assign(&d->root, MSG(id, window, "contentView"));
 		d->identity = MSG(unsigned long long, window, "windowNumber");
-		d->raster = d->dirty = YES;
+		d->applet = applet;
+		if (!applet)
+			found = d->raster = d->dirty = YES;
 		MSG1(void, entries, "addObject:", id, entry);
 	}
 	if (!found)
@@ -3349,17 +3393,11 @@ removepairs(id *pairs)
 static void
 clocksback(void)
 {
-	id clock, window, root, item;
+	id clock, item;
 	unsigned long i;
 
 	for (i = 0; i < count(inertclocks); i++) {
 		clock = at(inertclocks, i);
-		window = get(clock, "window");
-		root = get(clock, "root");
-		MSG1(void, window, "setIgnoresMouseEvents:", BOOL, MSG(BOOL,
-		    get(clock, "ignore"), "boolValue"));
-		MSG1(void, root, "setAccessibilityHidden:", BOOL, MSG(BOOL,
-		    get(clock, "ax"), "boolValue"));
 		/* A detached clock gets a fresh window, registered as it wakes;
 		 * otherwise its retired registration is installed again. */
 		if ((item = get(clock, "item"))) {
@@ -3494,6 +3532,12 @@ observenewitems(void)
 
 	if (!objc_getClass("NSStatusBarWindow"))
 		return;
+	observe(MSG(id, CLS("NSNotificationCenter"), "defaultCenter"),
+	    NSWindowWillCloseNotification, 0, ^(id note) {
+		if (installed && installation == generation)
+			expanderopen(MSG1(id, modules, "objectForKey:", id,
+			    MSG(id, note, "object")), NO);
+	});
 	for (i = 0; i < 3; i++)
 		observe(MSG(id, CLS("NSNotificationCenter"), "defaultCenter"),
 		    names[i], 0, ^(id note) {
@@ -3502,6 +3546,10 @@ observenewitems(void)
 
 			if (!installed || installation != generation)
 				return;
+			if (MSG1(BOOL, window, "isKindOfClass:", Class,
+			    modulehook.type) && !MSG(BOOL, window, "isVisible"))
+				expanderopen(MSG1(id, modules, "objectForKey:", id,
+				    window), NO);
 			if (mak4_status_scene_window(window)) {
 				scenesdirty = 1;
 				schedulelayout();
@@ -3583,11 +3631,10 @@ statusline(void)
 	}
 	for (i = 0; i < count(inertclocks); i++) {
 		entry = at(inertclocks, i);
-		if (MSG(BOOL, get(entry, "window"), "ignoresMouseEvents") &&
-		    MSG(BOOL, get(entry, "root"), "isAccessibilityHidden"))
+		if (get(entry, "item")) {
 			++inert;
-		if (get(entry, "item"))
 			++retiredclocks;
+		}
 	}
 	if (asprintf(&result, "%s status preview %s, hosted=%lu, custom=%lu, "
 	    "raster=%lu, rasterItems=%s, retired=%lu, displayRequests=%lu, "
@@ -3925,7 +3972,7 @@ placeraster(id entry, id frames)
 			d->cell = cell;
 			d->dirty = YES;
 		}
-		d->pixelBound = YES;
+		d->pixelBound = d->raster;
 		d->slotVisible = MSG(BOOL, get(frame, "visible"), "boolValue");
 		setslot(entry, NSRectFromString(get(frame, "frame")));
 		popup = get(frame, "popup");
@@ -3998,7 +4045,7 @@ applysourcelayout(id frames)
 	copy = MSG(id, entries, "copy");
 	for (i = 0; i < count(copy); i++) {
 		entry = at(copy, i);
-		if (data(entry)->raster)
+		if (data(entry)->raster || data(entry)->scene)
 			placeraster(entry, frames);
 		else
 			placesourceentry(entry, frames);
@@ -4048,6 +4095,30 @@ transportcall(const char *verb, const char *argument)
 	mak4_menubar_status_call(verb, argument);
 }
 
+static int
+pressscene(id entry, int secondary)
+{
+	Entry *d = data(entry);
+	unsigned long press = ++hostpresses;
+
+	objc_storeWeak(&pressedentry, entry);
+	if (!mak4_status_scene_press(d->root, secondary)) {
+		if (weakget(&pressedentry) == entry)
+			objc_storeWeak(&pressedentry, 0);
+		return 0;
+	}
+	if (weakget(&pressedentry) == entry) {
+		dispatch_group_enter(mak4_calls());
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
+		    dispatch_get_main_queue(), ^{
+			if (hostpresses == press)
+				objc_storeWeak(&pressedentry, 0);
+			dispatch_group_leave(mak4_calls());
+		});
+	}
+	return 1;
+}
+
 static const char *
 remoteax(const char *argument)
 {
@@ -4064,14 +4135,13 @@ remoteax(const char *argument)
 	for (i = 0; i < count(copy); i++) {
 		entry = at(copy, i);
 		item = itemof(entry);
-		if (!data(entry)->raster ||
+		if ((!data(entry)->raster && !data(entry)->scene) ||
 		    !slotshown(entry) || !MSG1(BOOL, format("%llu",
 		    (unsigned long long)itemidentity(entry)), "isEqual:", id,
 		    at(parts, 0)))
 			continue;
 		if (data(entry)->scene) {
-			if (count(parts) == 1 &&
-			    mak4_status_scene_press(data(entry)->root, 0))
+			if (count(parts) == 1 && pressscene(entry, 0))
 				reply = "PASS: accessibility press delivered.\n";
 			break;
 		}
@@ -4123,8 +4193,9 @@ releasedpixels(const char *argument)
 }
 
 static const char *
-sceneinput(Entry *d, const struct mak4_status_input *in)
+sceneinput(id entry, const struct mak4_status_input *in)
 {
+	Entry *d = data(entry);
 	CGRect cell = {CGPointZero, d->cell};
 	int button, previous = d->pressedButton;
 
@@ -4140,7 +4211,7 @@ sceneinput(Entry *d, const struct mak4_status_input *in)
 		button = in->type == LEFTUP ? 1 : 2;
 		d->pressedButton = 0;
 		if (button == previous && CGRectContainsPoint(cell, in->point) &&
-		    !mak4_status_scene_press(d->root, button == 2))
+		    !pressscene(entry, button == 2))
 			return "ERROR: scene action unavailable.\n";
 		break;
 	}
@@ -4159,10 +4230,11 @@ remoteinput(const char *argument)
 		return "ERROR: malformed remote-input.\n";
 	for (i = 0; installed && i < count(entries); i++) {
 		entry = at(entries, i);
-		if (!data(entry)->raster || itemidentity(entry) != in.identity)
+		if ((!data(entry)->raster && !data(entry)->scene) ||
+		    itemidentity(entry) != in.identity)
 			continue;
 		if (data(entry)->scene)
-			return sceneinput(data(entry), &in);
+			return sceneinput(entry, &in);
 		item = itemof(entry);
 		if (!item || !MSG(BOOL, item, "isVisible") || !slotshown(entry))
 			return "ERROR: status item is not visible.\n";

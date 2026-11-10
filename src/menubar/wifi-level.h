@@ -6,6 +6,8 @@ extern "C" {
 #endif
 /* CoreWLAN RSSI to Plasma signal quarters; nonnegative means disconnected. */
 int mak4_wifi_level(long rssi);
+/* The artwork for a signal quarter, -1 disconnected or -2 powered off. */
+const char *mak4_wifi_icon(int level);
 #ifdef __cplusplus
 }
 #endif

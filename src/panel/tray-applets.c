@@ -13,13 +13,17 @@
 #include "tray-battery.h"
 #include "tray-keyboard.h"
 #include "tray-playing.h"
+#include "tray-radios.h"
 #include "tray-sound.h"
 
 enum {
 	BATTERY,
+	BLUETOOTH,
+	CONTROLCENTER,
 	KEYBOARD,
 	PLAYING,
-	SOUND
+	SOUND,
+	WIFI
 };
 
 typedef struct {
@@ -50,9 +54,12 @@ static void soundchanged(const char *icon, void *context);
 
 static Applet applets[] = {
 	[BATTERY] = { "battery", "", "" },
+	[BLUETOOTH] = { "bluetooth", "", "" },
+	[CONTROLCENTER] = { "controlcenter", "arrow-down", "" },
 	[KEYBOARD] = { "keyboard", "", "" },
 	[PLAYING] = { "nowplaying", "", "" },
-	[SOUND] = { "sound", "", "" }
+	[SOUND] = { "sound", "", "" },
+	[WIFI] = { "wifi", "", "" }
 };
 static void (*notify)(void *);
 static void *notifycontext;
@@ -107,6 +114,20 @@ soundchanged(const char *icon, void *context)
 	set(&applets[SOUND], icon, "");
 }
 
+static void
+wifichanged(const char *icon, void *context)
+{
+	(void)context;
+	set(&applets[WIFI], icon, "");
+}
+
+static void
+bluetoothchanged(const char *icon, void *context)
+{
+	(void)context;
+	set(&applets[BLUETOOTH], icon, "");
+}
+
 int
 tray_applets_known(const char *applet)
 {
@@ -129,6 +150,7 @@ tray_applets_watch(const char *artdir, void (*changed)(void *),
 	tray_keyboard_start(keyboardchanged, NULL);
 	tray_playing_start(playingchanged, NULL);
 	tray_sound_start(soundchanged, NULL);
+	tray_radios_start(wifichanged, bluetoothchanged, NULL);
 }
 
 void
@@ -138,6 +160,7 @@ tray_applets_unwatch(void)
 	tray_keyboard_stop();
 	tray_playing_stop();
 	tray_sound_stop();
+	tray_radios_stop();
 	notify = NULL;
 }
 

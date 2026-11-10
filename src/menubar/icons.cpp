@@ -436,8 +436,7 @@ long wifiReadRSSI=0;
 uint32_t sessionOf(id delegate) { return *(uint32_t *)((char *)delegate + ivar_getOffset(wifiSessionIvar)); }
 bool currentSession(uint32_t session) { return wifiClient && session == wifiChannel.session(); }
 void showWifi(int level) {
-  show(Wifi, level == -2 ? "network-wireless-off" : level < 0 ? "network-wireless-disconnected"
-             : "network-wireless-connected-" + std::string(level ? "" : "0") + std::to_string(level));
+  show(Wifi, mak4_wifi_icon(level));
 }
 // A fresh read of the default interface: it supersedes any signal report waiting.
 void updateWifi() {

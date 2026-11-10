@@ -21,6 +21,8 @@
 @property(nonatomic, strong) id pixels;
 @property(nonatomic) CGFloat pixelsScale;
 @property(nonatomic) BOOL raster;
+@property(nonatomic) BOOL interactive;
+@property(nonatomic, copy) CGFloat (^popupEdge)(void);
 /*
  * A system applet the panel draws (tray-applets.c) instead of the owner's
  * pixels: from the panel's own state, or from appletIcon and appletLabel the
@@ -32,7 +34,17 @@
 @property(nonatomic, strong) NSColor *appletColor;
 @property(nonatomic) BOOL appletHovered;
 @property(nonatomic, readonly) const char *appletShown;
+- (void)configureTrayItem:(NSDictionary *)item pixels:(id)pixels;
+- (BOOL)hasAppletLayer;
 - (void)drawApplet;
 @end
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+NSString *mak4_panel_tray_applet(NSDictionary *item);
+#ifdef __cplusplus
+}
+#endif
 
 #endif

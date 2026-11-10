@@ -1,8 +1,10 @@
+#import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 #include <objc/runtime.h>
 #include <stdint.h>
 
 #include "../menubar/remote.h"
+#include "../menubar/popup-anchor.h"
 #include "remote-view.h"
 #include "tray-applets.h"
 #include "tray-expander.h"
@@ -12,7 +14,39 @@
 }
 
 @synthesize pixels = _pixels, pixelsScale = _pixelsScale, raster = _raster,
-    applet = _applet;
+    interactive = _interactive, applet = _applet;
+
+NSString *
+mak4_panel_tray_applet(NSDictionary *item)
+{
+	NSString *applet = item[@"applet"];
+
+	if (![applet isKindOfClass:NSString.class])
+		return nil;
+	return tray_applets_known(applet.UTF8String) ||
+	    [item[@"icon"] isKindOfClass:NSString.class] ? applet : nil;
+}
+
+- (void)configureTrayItem:(NSDictionary *)item pixels:(id)pixels
+{
+	self.owner = [item[@"pid"] intValue];
+	self.sourceWindow = [item[@"window"] integerValue];
+	self.port = [item[@"port"] isKindOfClass:NSString.class] ?
+	    item[@"port"] : nil;
+	self.pixelsScale = [item[@"scale"] doubleValue];
+	self.raster = [item[@"raster"] boolValue];
+	self.interactive = [item[@"interactive"] boolValue];
+	self.applet = mak4_panel_tray_applet(item);
+	self.appletIcon = self.applet && [item[@"icon"]
+	    isKindOfClass:NSString.class] ? item[@"icon"] : nil;
+	if (self.applet && tray_applets_known(self.applet.UTF8String) &&
+	    ![self.applet isEqual:@"controlcenter"])
+		self.appletIcon = nil;
+	self.appletLabel = self.appletIcon && [item[@"label"]
+	    isKindOfClass:NSString.class] ? item[@"label"] : nil;
+	self.pixels = self.raster && !self.applet ? pixels : nil;
+	mak4_tray_accessibility_metadata(self, item);
+}
 
 - (void)dealloc
 {
@@ -60,8 +94,17 @@
 
 - (const char *)appletShown
 {
+	if ([self.applet isEqual:@"controlcenter"])
+		return [self.appletIcon isEqual:@"arrow-up"] ?
+		    "arrow-up" : "arrow-down";
 	return _cell ? tray_cell_icon(_cell) :
 	    self.appletIcon ? self.appletIcon.UTF8String : "";
+}
+
+- (BOOL)hasAppletLayer
+{
+	return self.applet && (self.layer.contents ||
+	    ([self.applet isEqual:@"controlcenter"] && self.layer.sublayers.count));
 }
 
 /* Renders only when the cell would differ from the one shown. */
@@ -98,18 +141,75 @@
 	CGImageRelease(image);
 }
 
-- (void)setRaster:(BOOL)raster
+- (BOOL)takesInput
+{
+	return self.raster || self.interactive;
+}
+
+- (BOOL)localKeyboard
+{
+	return !self.port.length && [self.applet isEqual:@"keyboard"];
+}
+
+- (void)selectInputSource:(NSMenuItem *)item
+{
+	TISSelectInputSource((__bridge TISInputSourceRef)item.representedObject);
+}
+
+- (BOOL)showInputSources
+{
+	NSDictionary *filter = @{
+	    (__bridge NSString *)kTISPropertyInputSourceCategory:
+	    (__bridge NSString *)kTISCategoryKeyboardInputSource,
+	    (__bridge NSString *)kTISPropertyInputSourceIsSelectCapable: @YES
+	};
+	NSArray *sources = CFBridgingRelease(TISCreateInputSourceList(
+	    (__bridge CFDictionaryRef)filter, false));
+	id current = CFBridgingRelease(TISCopyCurrentKeyboardInputSource());
+	NSMenu *menu = [NSMenu new];
+	NSRect slot, screen;
+	CGFloat edge;
+
+	if (!sources.count || !self.window.screen || !self.popupEdge)
+		return NO;
+	for (id source in sources) {
+		NSString *title = (__bridge NSString *)TISGetInputSourceProperty(
+		    (__bridge TISInputSourceRef)source, kTISPropertyLocalizedName);
+		NSMenuItem *item;
+
+		if (!title.length)
+			continue;
+		item = [menu addItemWithTitle:title action:@selector(selectInputSource:)
+		    keyEquivalent:@""];
+		item.target = self;
+		item.representedObject = source;
+		item.state = [source isEqual:current] ? NSControlStateValueOn :
+		    NSControlStateValueOff;
+	}
+	if (!menu.numberOfItems)
+		return NO;
+	slot = [self.window convertRectToScreen:[self convertRect:self.bounds
+	    toView:nil]];
+	screen = self.window.screen.frame;
+	edge = self.popupEdge();
+	mak4_popup_menu_prepare(menu);
+	[menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(
+	    menu, NSMidX(slot) - menu.size.width / 2, edge,
+	    NSMidY(slot) >= NSMidY(screen)) inView:nil];
+	return YES;
+}
+
+- (void)updateInput
 {
 	__weak MAK4RemoteSurfaceView *weak = self;
 
-	if (_raster == raster)
-		return;
-	_raster = raster;
 	[self updateTrackingAreas];
-	if (raster) {
+	if (self.takesInput) {
 		self.trayPress = ^BOOL {
 			MAK4RemoteSurfaceView *view = weak;
 
+			if (view.localKeyboard)
+				return [view showInputSources];
 			return view && [view sendStatusCommand:"remote-ax"
 			    argument:[@(view.sourceWindow) stringValue]];
 		};
@@ -126,9 +226,25 @@
 	}
 }
 
+- (void)setRaster:(BOOL)raster
+{
+	if (_raster == raster)
+		return;
+	_raster = raster;
+	[self updateInput];
+}
+
+- (void)setInteractive:(BOOL)interactive
+{
+	if (_interactive == interactive)
+		return;
+	_interactive = interactive;
+	[self updateInput];
+}
+
 - (NSView *)hitTest:(NSPoint)point
 {
-	return self.raster && NSPointInRect(point, self.frame) ? self : nil;
+	return self.takesInput && NSPointInRect(point, self.frame) ? self : nil;
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent *)event
@@ -142,7 +258,7 @@
 	for (NSTrackingArea *area in self.trackingAreas)
 		if (area.owner == self)
 			[self removeTrackingArea:area];
-	if (self.raster) {
+	if (self.takesInput) {
 		NSTrackingArea *area = [[NSTrackingArea alloc]
 		    initWithRect:NSZeroRect
 		    options:NSTrackingMouseEnteredAndExited |
@@ -185,7 +301,7 @@ hex_characters(NSEvent *event)
 
 - (BOOL)acceptsFirstResponder
 {
-	return self.raster;
+	return self.takesInput;
 }
 
 - (void)forward:(NSEvent *)event
@@ -197,9 +313,15 @@ hex_characters(NSEvent *event)
 	unsigned keycode = 0;
 	NSString *chars;
 
-	if (!self.raster)
+	if (!self.takesInput)
 		return;
 	point = [self convertPoint:event.locationInWindow fromView:nil];
+	if (self.localKeyboard) {
+		if (event.type == NSEventTypeLeftMouseUp &&
+		    NSPointInRect(point, self.bounds))
+			[self showInputSources];
+		return;
+	}
 	flags = (unsigned long)event.modifierFlags;
 	switch (event.type) {
 	case NSEventTypeScrollWheel:
