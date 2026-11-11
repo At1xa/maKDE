@@ -31,6 +31,7 @@
 #include <unistd.h>
 #include <vector>
 #include <zlib.h>
+#include "icon-bitmap.h"
 namespace fs = std::filesystem;
 using Bytes = std::vector<unsigned char>;
 inline const fs::path store = "/Library/Caches/com.apple.iconservices.store";
@@ -188,23 +189,11 @@ inline std::string hash(const Bytes &b) {
     snprintf(out + 2 * i, 3, "%02x", d[i]);
   return out;
 }
-struct Header {
-  uint32_t version, length, scale;
-  float width, height, minWidth, minHeight, iconWidth, iconHeight;
-};
-static_assert(sizeof(Header) == 36);
+using Header = mak4_icon_bitmap;
 inline Header header(const Bytes &b) {
-  need(b.size() >= 36, "Truncated cache image");
-  Header h;
-  memcpy(&h, b.data(), 36);
-  need(h.version == 5 && h.width >= 1 && h.width <= 4096 && h.height >= 1 && h.height <= 4096 &&
-           std::isfinite(h.width) && std::isfinite(h.height) && h.width == std::floor(h.width) &&
-           h.height == std::floor(h.height),
-       "Unsupported cache image header");
-  need((h.scale == 1 || h.scale == 2) &&
-           h.length == (size_t)h.width * (size_t)h.height * 4 * h.scale * h.scale &&
-           b.size() == 36 + h.length,
-       "Unsupported cache pixel layout");
+  Header h{};
+  need(mak4_icon_bitmap_read(b.data(), b.size(), &h),
+       "Unsupported cache image header or pixel layout");
   return h;
 }
 // Bounding box (top-left origin, pixels) of RGBA8 pixels with alpha >= minAlpha,
@@ -223,7 +212,7 @@ inline CGRect alphaBounds(const unsigned char *rgba, int w, int h, int minAlpha)
 }
 inline CGRect cacheBounds(const Bytes &b, int minAlpha) {
   auto h = header(b);
-  return alphaBounds(b.data() + 36, int(h.width * h.scale), int(h.height * h.scale), minAlpha);
+  return alphaBounds(b.data() + h.offset, int(h.width * h.scale), int(h.height * h.scale), minAlpha);
 }
 inline CGImageRef loadImage(const fs::path &p) {
   auto s = CGImageSourceCreateWithURL((CFURLRef)url(p), nullptr);
@@ -262,9 +251,9 @@ struct Canvas {
 inline Canvas canvas(const Bytes &old) {
   auto h = header(old);
   Canvas c{Bytes(old.size(), 0), nullptr, int(h.width * h.scale), int(h.height * h.scale)};
-  memcpy(c.bytes.data(), old.data(), 36);
+  memcpy(c.bytes.data(), old.data(), h.offset);
   auto cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  c.context = CGBitmapContextCreate(c.bytes.data() + 36, c.width, c.height, 8, (size_t)c.width * 4,
+  c.context = CGBitmapContextCreate(c.bytes.data() + h.offset, c.width, c.height, 8, (size_t)c.width * 4,
                                     cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrderDefault);
   CGColorSpaceRelease(cs);
   need(c.context, "Cannot create bitmap context");

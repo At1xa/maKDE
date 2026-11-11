@@ -47,7 +47,7 @@ dylibs: $(DYLIBS)
 # --- icon-cache cores (client binaries, admin writes happen at run time) ---
 build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) $(LDLIBS) -o $@
+	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) $(LDLIBS) -o $@
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/control-client.h
@@ -203,7 +203,7 @@ test-dock-label-contract: build/dock-client-probe build/dock-label-redirect.dyli
 
 build/finder-preview.dylib: src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/folder-watch.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+	$(CXX) $(DYLIB) $< build/folder-watch.o build/folder-factory.o build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
 build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch.h build/folder-watch.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/folder-watch.o -framework CoreServices -o $@
@@ -212,7 +212,7 @@ test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
 
 build/folder-workers-test: tests/folder-workers.cpp tests/check.hpp src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-watch.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-watch.o build/folder-factory.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
 	./build/folder-workers-test
@@ -913,14 +913,14 @@ test-suite: test-buttons-controller
 
 build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -o $@
+	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -o $@
 
 build/preview-test: tests/preview.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp build/mak4-thumbnail
 	@mkdir -p build
-	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
 build/preview-capture-test: tests/preview-capture.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp
-	$(CXX) $(CXXFLAGS) $< $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-preview-capture
 test-preview-capture: build/preview-capture-test
 	./build/preview-capture-test
@@ -2801,3 +2801,34 @@ test-overview-blur: build/overview-blur-test
 	./build/overview-blur-test
 
 test-suite: test-overview-blur
+build/icon-bitmap.o: src/icon-bitmap.c src/icon-bitmap.h
+	@mkdir -p build
+	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -c $< -o $@
+build/folder-factory.o: src/finder/factory.c src/finder/factory.h src/objc.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/appicon-core build/foldericon-core build/backup-test build/preview-test build/preview-capture-test build/finder-preview.dylib build/folder-workers-test: build/icon-bitmap.o src/icon-bitmap.h
+build/finder-preview.dylib build/folder-workers-test: build/folder-factory.o src/finder/factory.h
+
+build/icon-bitmap-test: tests/icon-bitmap.c build/icon-bitmap.o src/icon-bitmap.h
+	$(CC) -std=c99 -O2 -Wall -Wextra $< build/icon-bitmap.o -o $@
+test-icon-bitmap: build/icon-bitmap-test
+	./build/icon-bitmap-test
+test-suite: test-icon-bitmap
+
+build/finder-contract-probe: scripts/finder-contract-probe.c src/objc.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
+
+build/finder-contract-test: tests/finder-contract.c build/folder-factory.o build/icon-bitmap.o src/finder/factory.h src/icon-bitmap.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/folder-factory.o build/icon-bitmap.o -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
+test-finder-contract: build/finder-contract-test
+	./build/finder-contract-test
+test-suite: test-finder-contract
+
+build/finder-factory-probe.dylib: scripts/finder-factory-probe.c
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -lobjc -o $@
+	codesign --force --sign - $@
+.PHONY: test-finder-contract test-icon-bitmap

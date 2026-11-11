@@ -387,7 +387,7 @@ inline void verifyFitSize(const fs::path &dir, bool prepared) {
     double k = p.size.width / s.body.size.width;
     double ex = p.origin.x + (sm.cx - s.body.origin.x) * k;
     double ey = p.origin.y + (sm.cy - s.body.origin.y) * k;
-    auto m = moments(now.data() + 36, w, ht);
+    auto m = moments(now.data() + h.offset, w, ht);
     double offset = std::hypot(m.cx - ex, m.cy - ey), mass = m.mass / (sm.mass * k * k);
     bool rendered = offset <= 0.5 && std::abs(mass - 1) <= 0.05;
     bool ok = fills && inside && centred && rendered;

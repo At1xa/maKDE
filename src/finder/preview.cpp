@@ -2,7 +2,7 @@
 // Finder like the Dock runtimes (src/inject.sh); nothing is written to folders or to
 // the icon cache. The drawing is shared with the folderpreview CLI (src/preview.hpp).
 //
-// Finder gets a folder's icon from IconServices with [ISIconFactory initWithURL:].
+// Finder gets folder icons from IconServices URL factory initializers.
 // For plain folders (ISGenericFolderIcon: no custom icon, not a special folder or
 // package) on local volumes, the hook hands back one icon object per path whose
 // images come from the rendered preview. Finder asks for images on its main thread
@@ -17,6 +17,7 @@
 #include "../dock/port.hpp"
 #include "../preview.hpp"
 #include "watch.h"
+#include "factory.h"
 #include <CoreServices/CoreServices.h>
 #include <atomic>
 #include <condition_variable>
@@ -64,8 +65,6 @@ std::atomic<unsigned long> rendered{0};
 // Every piece of work that runs this image's code off the caller: workers, folder
 // callbacks and deferred reloads. Unloading waits for all of it (unload.h).
 dispatch_group_t work = dispatch_group_create();
-Method initMethod = nullptr;
-IMP realInit = nullptr;
 Class iconClass = nil;
 id placeholder = nil; // NSArray of IFImage: the plain folder, shown without a preview
 std::mutex plainLock;
@@ -461,13 +460,8 @@ id makeIcon(const std::string &path, id base) {
   return icon;
 }
 
-// [ISIconFactory initWithURL:] hook. Returns +1 like init.
-id iconForURLCall(id self, SEL cmd, id u) {
-  id icon = ((id(*)(id, SEL, id))realInit)(self, cmd, u);
-  static Class generic = objc_getClass("ISGenericFolderIcon");
-  if (!icon || !u || !generic || !msg<bool>(icon, "isKindOfClass:", generic) ||
-      !msg<bool>(u, "isFileURL"))
-    return icon;
+// Factory callback consumes and returns the initializer's owned icon.
+id iconForURLCall(id icon, id u) {
   auto p = msg<const char *>(msg(u, "path"), "UTF8String");
   std::string path = p ? p : "";
   if (!localFolder(path))
@@ -574,17 +568,9 @@ id previewImage(id self, SEL cmd, id descriptor) {
   dispatch_group_leave(work);
   return image;
 }
-id iconForURL(id self, SEL cmd, id u) {
-  dispatch_group_enter(work);
-  id icon = iconForURLCall(self, cmd, u);
-  dispatch_group_leave(work);
-  return icon;
-}
-
 bool install() {
-  initMethod = class_getInstanceMethod(objc_getClass("ISIconFactory"), sel_registerName("initWithURL:"));
   Class bag = objc_getClass("ISImageBagIcon");
-  if (!initMethod || !bag || !objc_getClass("IFImage"))
+  if (!objc_getClass("ISIconFactory") || !bag || !objc_getClass("IFImage"))
     return false;
   // One class per loaded build: a rebuilt runtime loads beside the old one.
   if (!iconClass) {
@@ -597,10 +583,7 @@ bool install() {
       class_addMethod(iconClass, sel_registerName(sel), (IMP)previewImage, "@@:@");
     objc_registerClassPair(iconClass);
   }
-  // Released and enabled again before the unload: hooked once more.
-  if (method_getImplementation(initMethod) != (IMP)iconForURL)
-    realInit = method_setImplementation(initMethod, (IMP)iconForURL);
-  return true;
+  return mak4_folder_factory_install(iconForURLCall, work);
 }
 // After the globals above (a constructor would run before their initializers, and
 // Finder's icon threads may call the hook while this image loads).
@@ -612,10 +595,10 @@ bool installed = install();
 void runtime::handle(const std::vector<std::string> &args, std::ostringstream &out) {
   need(args.size() == 1, "usage: set|restore|verify");
   auto &command = args[0];
-  if (command == "set" && initMethod && method_getImplementation(initMethod) != (IMP)iconForURL)
+  if (command == "set" && !mak4_folder_factory_active())
     installed = install();
   if (command != "restore")
-    need(installed && realInit && method_getImplementation(initMethod) == (IMP)iconForURL,
+    need(installed && mak4_folder_factory_active(),
          "Folder preview hook is not installed in this Finder");
   if (command == "set") {
     if (!enabled.load()) {
@@ -638,7 +621,7 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
 // hold icons of this build's class, so at the unload its methods go back to the
 // image bag's own.
 static int readyToUnload() {
-  if (enabled || (initMethod && method_getImplementation(initMethod) == (IMP)iconForURL)) return 0;
+  if (enabled || mak4_folder_factory_attached()) return 0;
   if (iconClass) {
     Class bag = class_getSuperclass(iconClass);
     for (auto name : {"imageForDescriptor:", "imageForImageDescriptor:"}) {
@@ -654,10 +637,9 @@ void runtime::release() {
   enabled = false;
   mak4_folder_watch_stop(&folderWatch, work);
   stopWorkers();
-  if (initMethod && realInit && method_getImplementation(initMethod) == (IMP)iconForURL)
-    method_setImplementation(initMethod, realInit);
+  mak4_folder_factory_restore();
   dropAll();
   reloadViews();
-  if (initMethod && method_getImplementation(initMethod) == (IMP)iconForURL) return;
+  if (mak4_folder_factory_attached()) return;
   runtime::unload(work, readyToUnload);
 }
