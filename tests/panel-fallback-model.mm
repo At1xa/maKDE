@@ -77,6 +77,14 @@ int main(){@autoreleasepool{
         "Equal unsaved identities retain owner arrival order");
     ordered=mak4_tray_layout(@[@{@"pid":@20,@"surfaces":@[@{@"window":@4,@"width":@38}]}],48,&width);
     check::that(!ordered.count && !width,"Obsolete metadata without content length is rejected");
+    NSMutableArray *keyboardGroups=[NSMutableArray new];
+    mak4_tray_add_keyboard(keyboardGroups,0);
+    check::that(!keyboardGroups.count,"Keyboard tray item is not produced when only one layout is available");
+    mak4_tray_add_keyboard(keyboardGroups,1);
+    check::that(keyboardGroups.count==1 && [keyboardGroups[0][@"surfaces"][0][@"applet"] isEqual:@"keyboard"],
+        "Keyboard tray item is produced when multiple layouts are available");
+    mak4_tray_add_keyboard(keyboardGroups,1);
+    check::that(keyboardGroups.count==1,"Keyboard tray item is not duplicated when already present");
     fixtureItems=@[@{@"title":@"Apple",@"enabled":@YES},@{@"title":@"File",@"enabled":@YES},@{@"title":@"Edit",@"enabled":@NO}];
     MAK4AXMenuView *view=[[MAK4AXMenuView alloc] initWithFrame:NSMakeRect(0,0,800,48)];
     view.font=[NSFont menuBarFontOfSize:14];view.contentLeft=10;

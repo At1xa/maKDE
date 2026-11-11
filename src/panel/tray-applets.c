@@ -134,6 +134,14 @@ tray_applets_known(const char *applet)
 	return find(applet) != NULL;
 }
 
+int
+tray_applets_active(const char *applet)
+{
+	Applet *a = find(applet);
+
+	return a && (*a->icon || *a->label);
+}
+
 void
 tray_applets_watch(const char *artdir, void (*changed)(void *),
     void *context)
@@ -161,6 +169,8 @@ tray_applets_unwatch(void)
 	tray_playing_stop();
 	tray_sound_stop();
 	tray_radios_stop();
+	applets[KEYBOARD].icon[0] = '\0';
+	applets[KEYBOARD].label[0] = '\0';
 	notify = NULL;
 }
 

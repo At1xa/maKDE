@@ -5,7 +5,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-void mak4_tray_add_keyboard(NSMutableArray *groups);
+void mak4_tray_add_keyboard(NSMutableArray *groups, int enabled);
 /*
  * Every owner's surfaces, in order, with the cell Plasma's system tray gives
  * each one at thickness; width receives the tray's width.

@@ -125,7 +125,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  struct mak4_dock_session *_dockSession;
  struct mak4_owner_watch *_dockWatch;
  pid_t _dockPid;
- BOOL _dockReady,_watchingApplets;
+ BOOL _dockReady,_watchingApplets,_keyboardActive;
  BOOL _watchingApplications;
  mak4_panel_motion _floatingAnimation;
  BOOL _floatingFramePending;
@@ -616,7 +616,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   for(pid_t pid:_statusOrder){
    [groups addObject:@{@"pid":@(pid),@"surfaces":_traySurfaces[@(pid)]?:@[]}];
   }
-  if(_running)mak4_tray_add_keyboard(groups);
+  if(_running)mak4_tray_add_keyboard(groups,_keyboardActive);
   _trayLayout=mak4_tray_layout(groups,thickness,&_trayWidth);
  }
  return _trayLayout;
@@ -1089,6 +1089,12 @@ static bool disposableOwner(pid_t pid){
 // System applets the panel draws from state (tray-applets.c) follow their state.
 static void appletsChanged(void *context){
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;
+ BOOL keyboard=tray_applets_active("keyboard")!=0;
+ if(keyboard!=host->_keyboardActive){
+  host->_keyboardActive=keyboard;
+  host->_trayLayout=nil;
+  [host scheduleRevealMeasure];
+ }
  for(NSPanel *window in host->_windows)for(NSView *view in [host compositionIn:window].subviews)
   if([view isKindOfClass:MAK4RemoteSurfaceView.class] && ((MAK4RemoteSurfaceView *)view).applet)[(MAK4RemoteSurfaceView *)view drawApplet];
 }
@@ -1220,6 +1226,7 @@ static void appletsChanged(void *context){
  mak4_owner_watch_stop(_dockWatch);_dockWatch=nullptr;_dockPid=0;_dockReady=NO;
  [_statusRebinds removeAllObjects];
  if(_watchingApplets){tray_applets_unwatch();_watchingApplets=NO;}
+ _keyboardActive=NO;
  for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  [_ownerExits removeAllObjects];
  mak4_status_host_stop(_trayTransport);_trayTransport=nullptr;

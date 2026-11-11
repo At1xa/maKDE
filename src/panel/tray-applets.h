@@ -11,6 +11,8 @@ extern "C" {
 #endif
 /* Nonzero for an applet the panel draws from system state. */
 int tray_applets_known(const char *applet);
+/* Nonzero when an applet currently has state to show. */
+int tray_applets_active(const char *applet);
 /* Watch every known applet's state; changed runs on the main queue. */
 void tray_applets_watch(const char *artdir, void (*changed)(void *),
     void *context);

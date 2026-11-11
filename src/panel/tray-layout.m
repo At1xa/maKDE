@@ -10,8 +10,10 @@
 #include "tray-layout.h"
 
 void
-mak4_tray_add_keyboard(NSMutableArray *groups)
+mak4_tray_add_keyboard(NSMutableArray *groups, int enabled)
 {
+	if (!enabled)
+		return;
 	for (NSDictionary *group in groups)
 		for (NSDictionary *item in group[@"surfaces"])
 			if ([item isKindOfClass:NSDictionary.class] &&

@@ -31,6 +31,8 @@ main(int argc, char **argv)
 	CHECK(tray_applets_known("nowplaying") && tray_applets_known("wifi"));
 	CHECK(tray_applets_known("bluetooth") &&
 	    tray_applets_known("controlcenter") && !tray_applets_known("clock"));
+	CHECK(tray_applets_active("controlcenter") &&
+	    !tray_applets_active("keyboard") && !tray_applets_active("clock"));
 	white = CGColorCreateSRGB(1, 1, 1, 1);
 	black = CGColorCreateSRGB(0, 0, 0, 1);
 	CHECK((cell = tray_cell_new()) && !strcmp(tray_cell_icon(cell), ""));
