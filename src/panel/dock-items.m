@@ -3,6 +3,7 @@
 #import <ApplicationServices/ApplicationServices.h>
 #include "../dock/app-menu.h"
 #import "dock-options.h"
+#include "app-activate.h"
 #include "launch-environment.h"
 #include <fcntl.h>
 #include <unistd.h>
@@ -379,10 +380,45 @@ NSArray<NSDictionary *> *mak4_dock_applications(void){
     configuration.createsNewApplicationInstance=NO;
     // Different installed versions remain distinct targets. LaunchServices owns
     // activation and application open/reopen delivery, including windowless apps.
-    if([item[@"role"] isEqual:@"application"])configuration.allowsRunningApplicationSubstitution=NO;
-    void (^finished)(NSRunningApplication *,NSError *)=^(NSRunningApplication *app,NSError *error){(void)app;dispatch_async(dispatch_get_main_queue(),^{completion(error);});};
-    if([item[@"role"] isEqual:@"application"])[self openApplication:url configuration:configuration completion:finished];
-    else [self openURL:url configuration:configuration completion:finished];
+    if([item[@"role"] isEqual:@"application"]){
+        configuration.allowsRunningApplicationSubstitution=NO;
+        pid_t fallbackPid=0;
+        if([item[@"running"] boolValue] && ![item[@"hidden"] boolValue]){
+            int dockRunning=[self nativeDockRunning];
+            BOOL hasOnscreen=NO;
+            for(NSNumber *entry in array(item[@"pids"])){
+                pid_t pid=[entry intValue];
+                if(pid<=0)continue;
+                enum mak4_app_window_state state=[self windowStateForPID:pid];
+                if(state==MAK4_APP_WINDOWS_ONSCREEN){hasOnscreen=YES;fallbackPid=0;break;}
+                if(!fallbackPid && mak4_app_needs_window_fallback(dockRunning,state))fallbackPid=pid;
+            }
+            if(hasOnscreen)fallbackPid=0;
+        }
+        __weak MAK4DockItems *weak=self;
+        void (^appFinished)(NSRunningApplication *,NSError *)=^(NSRunningApplication *app,NSError *error){
+            pid_t targetPid=app.processIdentifier ?: fallbackPid;
+            if(!error && fallbackPid>0 && targetPid>0){
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
+                    [weak presentWindowForPID:targetPid];
+                });
+            }
+            dispatch_async(dispatch_get_main_queue(),^{completion(error);});
+        };
+        [self openApplication:url configuration:configuration completion:appFinished];
+    }else{
+        void (^finished)(NSRunningApplication *,NSError *)=^(NSRunningApplication *app,NSError *error){(void)app;dispatch_async(dispatch_get_main_queue(),^{completion(error);});};
+        [self openURL:url configuration:configuration completion:finished];
+    }
+}
+- (int)nativeDockRunning {
+    return [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].count>0;
+}
+- (enum mak4_app_window_state)windowStateForPID:(pid_t)pid {
+    return mak4_app_window_state(pid);
+}
+- (void)presentWindowForPID:(pid_t)pid {
+    mak4_app_present_window(pid);
 }
 - (void)revealURL:(NSURL *)url {
     [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];

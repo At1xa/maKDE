@@ -1,7 +1,9 @@
 // Task model (src/panel/dock-items.mm): pinned Dock preferences merged with running
 // applications, event coalescing and bookmark resolution, on fixture inputs.
 #import "../src/panel/dock-items.h"
+#include "../src/panel/app-activate.h"
 #include "check.hpp"
+#include <unistd.h>
 static NSDictionary *row(NSString *url,NSString *bundle,NSString *type=@"file-tile"){
     return @{@"tile-type":type,@"tile-data":@{@"file-data":@{@"_CFURLString":url},@"bundle-identifier":bundle,@"file-label":bundle}};
 }
@@ -20,11 +22,18 @@ static NSDictionary *find(NSArray *items,NSString *url){for(NSDictionary *item i
 @property(nonatomic) NSUInteger preferenceReads;
 @property(nonatomic,strong) NSURL *lastURL;
 @property(nonatomic,strong) NSWorkspaceOpenConfiguration *lastConfiguration;
+@property(nonatomic) int fakeDockRunning;
+@property(nonatomic) enum mak4_app_window_state fakeWindowState;
+@property(nonatomic) pid_t presentedPID;
 @end
 @implementation FixtureItems
 - (NSArray *)snapshot{return self.fixture ?: [super snapshot];}
 - (NSDictionary *)readPreferences {++self.preferenceReads;return self.sourcePreferences ?: @{};}
 - (NSArray *)runningApplications {return self.sourceApplications ?: @[];}
+- (int)nativeDockRunning {return self.fakeDockRunning;}
+- (enum mak4_app_window_state)windowStateForPID:(pid_t)pid {(void)pid;return self.fakeWindowState;}
+- (void)presentWindowForPID:(pid_t)pid {__atomic_store_n(&_presentedPID,pid,__ATOMIC_RELEASE);}
+- (pid_t)loadedPresentedPID {return __atomic_load_n(&_presentedPID,__ATOMIC_ACQUIRE);}
 - (void)revealURL:(NSURL *)url {self.lastKind=@"reveal";self.lastURL=url;self.lastConfiguration=nil;}
 - (void)openApplication:(NSURL *)url configuration:(NSWorkspaceOpenConfiguration *)configuration completion:(void (^)(NSRunningApplication *,NSError *))completion {
  self.lastKind=@"application";self.lastURL=url;self.lastConfiguration=configuration;completion(nil,nil);
@@ -77,6 +86,17 @@ int main(){@autoreleasepool{
     __block BOOL opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();
     check::that(opened && [model.lastKind isEqual:@"application"] && [model.lastURL.absoluteString isEqual:@"file:///Apps/A.app"],"Running app clicks use application open/reopen delivery");
     check::that(!model.lastConfiguration.createsNewApplicationInstance && !model.lastConfiguration.allowsRunningApplicationSubstitution,"Activation reuses the selected installation and cannot substitute another version");
+    model.fakeDockRunning=0;model.fakeWindowState=MAK4_APP_WINDOWS_OFFSCREEN;model.presentedPID=0;
+    opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();
+    for(int i=0;i<50 && ![model loadedPresentedPID];++i)usleep(10000);
+    check::that(opened && [model loadedPresentedPID]==101,"Dock-absent activation presents a window when the app only has off-screen windows");
+    model.fakeDockRunning=1;model.presentedPID=0;
+    opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();usleep(50000);
+    check::that(opened && [model loadedPresentedPID]==0,"Native Dock running skips the off-screen window fallback");
+    model.fakeDockRunning=0;model.fakeWindowState=MAK4_APP_WINDOWS_ONSCREEN;model.presentedPID=0;
+    opened=NO;[model openItem:find(items,@"file:///Apps/A.app")[@"id"] completion:^(NSError *error){opened=error==nil;}];pump();usleep(50000);
+    check::that(opened && [model loadedPresentedPID]==0,"On-screen windows skip the off-screen window fallback");
+    model.fakeWindowState=MAK4_APP_WINDOWS_NONE;
     check::that([model.lastConfiguration.environment[@"ELECTRON_RUN_AS_NODE"] isEqual:@""],"Application launches override an inherited Electron worker mode");
     check::that([model.lastConfiguration.environment[@"PATH"] isEqual:NSProcessInfo.processInfo.environment[@"PATH"]],"Application launches preserve the user's executable search path");
     opened=NO;[model openItem:@"https://example.org/" completion:^(NSError *error){opened=error==nil;}];pump();
