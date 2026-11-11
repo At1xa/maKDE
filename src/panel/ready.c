@@ -6,7 +6,7 @@
 
 #include "ready.h"
 
-static int scheduled, final_pending, held;
+static int scheduled, final_pending, held, dock_pending;
 
 static void
 acknowledge(char byte, int final)
@@ -58,12 +58,20 @@ mak4_panel_serving_schedule(void)
 void
 mak4_panel_ready(void)
 {
-	if (scheduled || held) {
+	if (scheduled || held || dock_pending) {
 		final_pending = 1;
 		return;
 	}
 	final_pending = 0;
 	acknowledge('R', 1);
+}
+
+void
+mak4_panel_ready_dock(int pending)
+{
+	dock_pending = pending;
+	if (!pending && final_pending)
+		mak4_panel_ready();
 }
 
 void

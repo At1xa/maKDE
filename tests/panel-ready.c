@@ -68,7 +68,37 @@ main(void)
 	mak4_panel_ready_release();
 	CHECK(read(input, bytes, sizeof(bytes)) == 0);
 	CHECK(!close(input));
+
+	input = channel();
+	mak4_panel_ready_dock(1);
+	mak4_panel_ready_hold();
+	mak4_panel_serving();
+	mak4_panel_ready();
+	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'S');
+	mak4_panel_ready_release();
+	CHECK(read(input, bytes, sizeof(bytes)) < 0 && errno == EAGAIN);
+	mak4_panel_ready_dock(0);
+	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'R');
+	CHECK(!close(input));
+
+	input = channel();
+	mak4_panel_ready_dock(1);
+	mak4_panel_ready_dock(0);
+	CHECK(read(input, bytes, sizeof(bytes)) < 0 && errno == EAGAIN);
+	mak4_panel_ready();
+	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'R');
+	CHECK(!close(input));
+
+	input = channel();
+	mak4_panel_ready_hold();
+	mak4_panel_ready_dock(1);
+	mak4_panel_ready();
+	mak4_panel_ready_dock(0);
+	CHECK(read(input, bytes, sizeof(bytes)) < 0 && errno == EAGAIN);
+	mak4_panel_ready_release();
+	CHECK(read(input, bytes, sizeof(bytes)) == 1 && bytes[0] == 'R');
+	CHECK(!close(input));
 	puts("PASS: run-loop transport acknowledgement "
-	    "precedes final readiness");
+	    "precedes final readiness; Dock and status setup gate readiness");
 	return 0;
 }

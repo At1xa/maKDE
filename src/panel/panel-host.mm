@@ -1060,7 +1060,9 @@ static bool disposableOwner(pid_t pid){
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;
  if(!app)app=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
+ if(!app){mak4_panel_ready_dock(0);return;}
  if(![app.bundleIdentifier isEqual:@"com.apple.dock"] || app.terminated || app.processIdentifier==_dockPid)return;
+ mak4_panel_ready_dock(1);
  pid_t pid=app.processIdentifier;
  mak4_dock_session_stop(_dockSession);_dockSession=nullptr;_dockReady=NO;_dockPid=pid;
  __weak MAK4PanelHost *weak=self;
@@ -1076,7 +1078,7 @@ static bool disposableOwner(pid_t pid){
   [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
    MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;
    owner->_dockReady=success;mak4_overview_refresh(&owner->_overview,0);
-   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready();[owner watchApplets];}
+   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready_dock(0);[owner watchApplets];}
    else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
   });
 }
@@ -1196,6 +1198,7 @@ static void appletsChanged(void *context){
   else{++owner->_coverageNotices;[owner scheduleMeasure];}
  });
  milestone("before windows");[self buildWindows];milestone("windows built");
+ mak4_panel_ready();
  // Owners that started before this host announce their widths again.
  if(self.coordinatesStatus)[NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.status-request" object:nil userInfo:nil deliverImmediately:YES];
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
