@@ -1194,13 +1194,22 @@ BAR_OBJECTS := build/bar.o build/command-reply.o build/native-titles.o \
     build/menu-accessibility.o build/menu-model.o build/menu-view.o \
     build/menu-session.o build/menu-input.o build/native-events.o \
     build/popup-menu.o build/popup-hold.o build/menu-sources.o \
-    build/work-area.o build/menu-control.o build/control-name.o build/calls.o
+    build/work-area.o build/notification-padding.o build/menu-control.o build/control-name.o build/calls.o
 build/menubar-bar.dylib: $(BAR_OBJECTS)
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S $(BAR_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework CoreText -framework ColorSync -o $@
 build/bar.o: src/menubar/bar.c src/objc.h src/inject/calls.h src/inject/unload.h src/menubar/command-reply.h src/menubar/menu-accessibility.h src/menubar/menu-control.h src/menubar/menu-input.h src/menubar/menu-model.h src/menubar/menu-session.h src/menubar/menu-sources.h src/menubar/menu-view.h src/menubar/native-events.h src/menubar/native-titles.h src/menubar/panel-geometry.h src/menubar/panel-image.h src/menubar/popup-anchor.h src/menubar/popup-hold.h src/menubar/popup-menu.h src/menubar/remote.h src/menubar/spaces.h src/menubar/surface.h src/menubar/work-area.h src/panel/applet-hover.h
 build/popup-anchor.o: src/menubar/popup-anchor.c src/objc.h src/menubar/popup-anchor.h src/menubar/popup-place.h
-build/work-area.o: src/menubar/work-area.c src/objc.h src/menubar/work-area.h
+build/notification-padding.o: src/menubar/notification-padding.c src/menubar/notification-padding.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+build/work-area.o: src/menubar/work-area.c src/objc.h src/menubar/work-area.h src/menubar/appkit-method.h src/menubar/notification-padding.h
+build/work-area-test: tests/work-area.c tests/notification-padding.S build/work-area.o build/appkit-method.o build/notification-padding.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Werror $< tests/notification-padding.S build/work-area.o build/appkit-method.o build/notification-padding.o -framework AppKit -o $@
+.PHONY: test-work-area
+test-work-area: build/work-area-test
+	./build/work-area-test
+test-suite: test-work-area
 build/applet-hover.o: src/panel/applet-hover.c src/objc.h src/panel/applet-hover.h src/panel/icon-highlight.h
 build/menu-control.o: src/menubar/menu-control.c src/menubar/menu-control.h src/menubar/control-name.h
 
@@ -1280,6 +1289,7 @@ build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cac
 # The status runtime: C only, so its image can unload from the owner. Each
 # build names its button proxies after its own content.
 STATUS_OBJECTS := build/status-navigation.o build/command-reply.o build/menu-panel.o build/status-input.o \
+    build/work-area.o build/notification-padding.o build/appkit-method.o \
     build/native-events.o build/status-pixels.o build/status-transport.o \
     build/tray-metrics.o build/status-view.o build/status-canvas.o \
     build/status-entry.o build/status-views.o build/status-slot.o build/status-scene.o \
@@ -1287,6 +1297,7 @@ STATUS_OBJECTS := build/status-navigation.o build/command-reply.o build/menu-pan
     $(STATUS_MODELS) build/popup-place.o build/popup-material.o \
     build/menu-control.o build/control-name.o build/calls.o
 STATUS_SOURCES := src/menubar/status-canvas.h src/menubar/status-navigation.h src/menubar/status.c src/menubar/status-input.h src/objc.h src/inject/calls.h \
+    src/menubar/work-area.h \
     src/inject/unload.h src/menubar/status-entry.h \
     src/menubar/status-lifecycle.h src/menubar/status-views.h \
     src/menubar/status-view.h src/menubar/status-transport.h src/menubar/status-scene.h \
@@ -2636,7 +2647,7 @@ probe-surface-inuse: build/probe-surface-inuse
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).
-OBJC_FREE := build/image-uuid.o build/menu-output.o build/code-page.o build/command-reply.o build/popup-content.o build/popup-material.o \
+OBJC_FREE := build/notification-padding.o build/image-uuid.o build/menu-output.o build/code-page.o build/command-reply.o build/popup-content.o build/popup-material.o \
     build/status-order-key.o build/status-model.o build/status-contract.o \
     build/status-order.o build/status-ax-target.o build/status-pixels.o \
     build/status-canvas.o build/status-transport.o build/status-offer.o \

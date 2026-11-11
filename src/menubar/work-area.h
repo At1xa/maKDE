@@ -21,6 +21,14 @@ void mak4_work_area_reserve(double height);
 /* Points kept from the top of every screen; 0 when unchanged. */
 double mak4_work_area_reserved(void);
 
+/* Native notification top padding reads both the revealed menu height and
+ * system status-bar thickness on 26B131. Supply the panel's top reservation
+ * to the uniquely matched padding calculation, including zero for a bottom
+ * panel. Other callers keep AppKit's values. The status runtime owns these
+ * hooks; the title runtime owns visibleFrame. Main thread only. */
+int mak4_work_area_notifications(double top);
+void mak4_work_area_notifications_restore(void);
+
 #ifdef __cplusplus
 }
 #endif

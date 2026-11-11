@@ -1,0 +1,56 @@
+#!/usr/bin/env luajit
+local R = dofile((arg[0]:match('^(.*)/') or '.') .. '/research.lua')
+R.main(function()
+	assert(#arg == 1, 'usage: rea-notifications OUTPUT_DIRECTORY')
+	local output = R.absolute(arg[1])
+	R.mkdir(output, true)
+	local source = '/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter'
+	local target = output .. '/NotificationCenter-arm64e'
+	R.run({'xcrun', 'lipo', source, '-thin', 'arm64e', '-output', target})
+	local assembly = R.capture({'xcrun', 'llvm-objdump', '--macho', '--disassemble', '--section=__TEXT,__objc_stubs', target})
+	R.write(output .. '/assembly.txt', assembly)
+	local stub, previous
+	for line in assembly:gmatch('[^\n]+') do
+		local address = line:match('^(%x+):')
+		if line:find('Objc selector ref: _revealedMenuBarHeight', 1, true) then
+			assert(not stub, 'ambiguous revealed-height selector stub')
+			stub = assert(previous)
+		end
+		previous = address
+	end
+	assert(stub, 'revealed-height selector stub missing')
+	local caller
+	for line in assembly:gmatch('[^\n]+') do
+		if line:match('bl%s+0x' .. stub .. '%s*$') then
+			assert(not caller, 'ambiguous revealed-height caller')
+			caller = tonumber(line:match('^(%x+):'), 16)
+		end
+	end
+	assert(caller, 'revealed-height call missing')
+	local starts = R.capture({'xcrun', 'llvm-objdump', '--macho', '--function-starts=addrs', target})
+	R.write(output .. '/function-starts.txt', starts)
+	local entry
+	for line in starts:gmatch('[^\n]+') do
+		local hex = line:match('^(%x+)$')
+		local address = hex and tonumber(hex, 16)
+		if address and address <= caller then entry = address end
+	end
+	assert(entry, 'caller has no function start')
+	entry = string.format('0x%x', entry)
+	R.json(output .. '/target.json', {source = source, uuid = R.image_uuid(target),
+		sha256 = R.sha256(R.read(target)), build = R.trim(R.capture({'sw_vers', '-buildVersion'})),
+		procedure = entry, caller = string.format('0x%x', caller), selector_stub = stub})
+	local seed = output .. '/seeds.tsv'
+	R.write(seed, entry .. '\tfunction\tREA_notification_window_frame\n')
+	R.setenv('REA_GHIDRA_SEED_FILE', seed)
+	R.defaultenv('REA_GHIDRA_LANGUAGE_ID', 'AARCH64:LE:64:AppleSilicon')
+	R.defaultenv('REA_GHIDRA_DISABLED_ANALYZERS', 'Objective-C Type Metadata Analyzer')
+	local plan = output .. '/plan.json'
+	R.json(plan, R.array({
+		{name = 'open_binary', arguments = {path = target, provider_id = 'ghidra'}},
+		{name = 'procedure_assembly', arguments = {procedure = entry}},
+		{name = 'procedure_pseudo_code', arguments = {procedure = entry}},
+		{name = 'close_binary', arguments = {snapshot_path = output .. '/snapshot.json'}},
+	}))
+	R.exec({R.root .. '/scripts/rea-session', plan, output .. '/rea'})
+end)

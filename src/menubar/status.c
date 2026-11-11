@@ -43,6 +43,7 @@
 #include "status-view.h"
 #include "status-entry.h"
 #include "status-views.h"
+#include "work-area.h"
 #include "status-slot.h"
 #include "hosted-panel.h"
 #include "status-registration.h"
@@ -3418,6 +3419,7 @@ restore(int keepcache)
 
 	if (!mak4_status_lifecycle_unhook())
 		return 0;
+	mak4_work_area_notifications_restore();
 	++generation;
 	installed = 0;
 	layoutpending = 0;
@@ -4358,6 +4360,7 @@ validate(id config)
 static const char *
 set(const char *path)
 {
+	struct mak4_panel_config panel;
 	const char *error;
 	void (^live)(void);
 	id file, bytes, parsed, first, background, value;
@@ -4379,6 +4382,10 @@ set(const char *path)
 		    "items.\n";
 	if (!restore(1))
 		return "ERROR: native status restoration failed.\n";
+	panel = mak4_surface_config(parsed);
+	if (!mak4_work_area_notifications(
+	    panel.location == MAK4_PANEL_LOCATION_TOP ? panel.thickness : 0))
+		return "ERROR: native notification work area unavailable.\n";
 	assign(&configuration, parsed);
 	assign(&entries, MSG(id, CLS("NSMutableArray"), "array"));
 	sharedproxies();
