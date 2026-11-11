@@ -12,12 +12,24 @@
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "../objc.h"
+#include "menubar-fade.h"
 #include "overview-blur.h"
 #include "overview-notice.h"
 
 static int token = -1, retired, unloading;
 static dispatch_source_t owner;
 static pid_t dock;
+
+static void
+fade_changed(int active)
+{
+	dispatch_group_enter(mak4_calls());
+	dispatch_async(dispatch_get_main_queue(), ^{
+		if (!retired && mak4_overview_blur_hooked())
+			mak4_overview_blur_set_active(active);
+		dispatch_group_leave(mak4_calls());
+	});
+}
 
 static const void *
 registry_key(void)
@@ -44,6 +56,8 @@ retire(void)
 		notify_cancel(token);
 	token = -1;
 	stop_owner();
+	mak4_menubar_fade_set_observer(NULL);
+	mak4_menubar_fade_restore();
 	mak4_overview_blur_remove();
 	objc_setAssociatedObject(CLS("CAContext"), registry_key(), nil,
 	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -137,6 +151,8 @@ start(void)
 		    MSG1(id, CLS("NSValue"), "valueWithPointer:",
 		    void *, retire),
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		mak4_menubar_fade_set_observer(fade_changed);
+		mak4_menubar_fade_install_notify();
 		receive(token);
 	});
 }

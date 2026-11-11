@@ -14,6 +14,7 @@ static void milestone(const char *name){
 #include "status-launch.h"
 #include "tray-layout.h"
 #include "fade-sources.h"
+#include "../dock/fade-channel.h"
 #include "source-layout.h"
 #include "composition-cache.h"
 #include "source-layout-state.h"
@@ -228,11 +229,14 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (void)publishFadeWindows {
  if(!self.ownsSessionEndpoint)return;
  _fadeSources.publicationPending=YES;
- CFMessagePortRef registry=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.fade"));
- if(!registry)return;
  NSData *data=[[self fadeWindows] dataUsingEncoding:NSUTF8StringEncoding];
- if(CFMessagePortSendRequest(registry,0,(__bridge CFDataRef)data,.01,0,nullptr,nullptr)==kCFMessagePortSuccess)_fadeSources.publicationPending=NO;
- CFRelease(registry);
+ int published=mak4_fade_channel_publish((const char *)data.bytes,(size_t)data.length);
+ CFMessagePortRef registry=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.fade"));
+ if(registry){
+  if(CFMessagePortSendRequest(registry,0,(__bridge CFDataRef)data,.01,0,nullptr,nullptr)==kCFMessagePortSuccess)published=1;
+  CFRelease(registry);
+ }
+ if(published)_fadeSources.publicationPending=NO;
 }
 - (NSString *)status {
  NSMutableString *report=[NSMutableString stringWithFormat:@"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",getpid(),(unsigned long long)mak4_native_space(),NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,mak4_overview_active(&_overview)];

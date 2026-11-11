@@ -13,13 +13,22 @@ CALayerHost layers named com.apple.wallpaper.
 Overview exit, disable and producer
 death restore the native filters.
 .Ss Host contract
-On macOS 27.2.1 (26B131), WindowManager owns the wallpaper contexts.
+On macOS 27.2.1 (26B131), WindowManager owns both the wallpaper contexts and
+Mission Control's menu-bar alpha override.
 The WindowManager executable SHA-256 is
 35f57fc7fb20241747fba5271aec0bccc2fd3ea981a418ce3596d63cec40418b.
 REA's Objective-C metadata places DesktopWallpaperWindow and
 FullscreenBackdropWindow in WindowManagerAgent.
 Live context traversal finds
 the named wallpaper hosts.
+WindowManager imports
+\f(CRSLSTransactionSetMenuBarSystemOverrideAlpha\fR and
+\f(CRSLSTransactionClearMenuBarSystemOverrideAlphas\fR through
+\f(CR__DATA_CONST,__auth_got\fR and \f(CR__TEXT,__auth_stubs\fR, passing
+\f(CR-1.0f\fR for Swift \f(CROptional<Double>.none\fR clears.
+Because \f(CRcom.apple.WindowManager.sb\fR denies Mach port registration and
+lookup for \f(CRorg.mak4.panel.fade\fR, the panel host publishes window IDs
+through a per-user \f(CRTMPDIR\fR file and libnotify.
 .Pp
 After retiring menu outputs, the privileged WindowServer helper stages
 \f(CRoverview-wallpaper.dylib\fR under
