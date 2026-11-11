@@ -1006,7 +1006,8 @@ windowserver(const char *verb)
 	int status;
 
 	{
-		const char *t[] = {"build/menubar.dylib", "build/mak4-inject",
+		const char *t[] = {"build/menubar.dylib",
+		                   "build/overview-wallpaper.dylib", "build/mak4-inject",
 		                   "build/mak4-windowserver"};
 
 		build_targets(t, LEN(t));

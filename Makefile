@@ -21,7 +21,7 @@ build/mak4-thumbnail: src/thumbnail.c
 probe-thumbnail: build/mak4-thumbnail
 	@mkdir -p build/probe
 	luajit scripts/thumbnail-compare.lua build/mak4-thumbnail | tee build/probe/thumbnail.txt
-DYLIBS := build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
+DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
 
@@ -83,9 +83,9 @@ build/overview-blur.o: src/dock/overview-blur.c src/dock/overview-blur.h src/obj
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/overview-blur.h build/overview-blur.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/overview-notice.h build/overview-notice.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/frame-piece.o build/menubar-fade.o build/overview-blur.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/frame-piece.o build/menubar-fade.o build/overview-notice.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -2774,7 +2774,7 @@ build/registration-protocol.o: src/dock/registration-protocol.c src/dock/registr
 build/app-menu.o: src/dock/app-menu.c src/dock/app-menu.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
-build/menubar-fade.o: src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/import-page.h src/inject/calls.h
+build/menubar-fade.o: src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/overview-notice.h src/dock/import-page.h src/inject/calls.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/folder-watch.o: src/finder/watch.c src/finder/watch.h
@@ -2843,3 +2843,18 @@ build/finder-factory-probe.dylib: scripts/finder-factory-probe.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -lobjc -o $@
 	codesign --force --sign - $@
 .PHONY: test-finder-contract test-icon-bitmap
+
+build/overview-notice.o: src/dock/overview-notice.c src/dock/overview-notice.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/overview-wallpaper.dylib: src/dock/overview-wallpaper.c build/overview-blur.o build/overview-notice.o build/calls.o src/inject/unload.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -fno-vectorize -Wl,-S $< build/overview-blur.o build/overview-notice.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
+
+build/overview-wallpaper-test: tests/overview-wallpaper.c src/dock/overview-notice.c src/dock/overview-notice.h src/dock/overview-wallpaper.c src/dock/overview-blur.c src/dock/overview-blur.h src/inject/unload.h src/objc.h build/calls.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
+
+.PHONY: test-overview-wallpaper
+test-overview-wallpaper: build/overview-wallpaper-test
+	./build/overview-wallpaper-test
+test-suite: test-overview-wallpaper

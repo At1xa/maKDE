@@ -31,6 +31,7 @@
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 /* com.apple.WindowServer.sb allows file-map-executable under GPUBundles. */
 #define DEST   "/Library/GPUBundles/poc-menubar"
+#define WALLPAPER_DEST "/Library/Apple/usr/lib/mak4"
 #define LLDB   "/Library/Developer/CommandLineTools/usr/bin/lldb"
 
 extern char **environ;
@@ -38,6 +39,7 @@ extern char **environ;
 char *argv0 = "mak4-windowserver";
 
 static const char *verbs[] = {
+	"overview-load",
 	"retire",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
@@ -96,7 +98,7 @@ starts(const char *s, const char *prefix)
 
 /* The kernel's process table, as ps reads it: sysmond is out of reach. */
 static pid_t
-windowserver_pid(void)
+process_pid(const char *name)
 {
 	int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
 	struct kinfo_proc *kp = NULL;
@@ -114,13 +116,19 @@ windowserver_pid(void)
 			die("sysctl:");
 	}
 	for (i = 0; i < size / sizeof(*kp); i++) {
-		if (!strcmp(kp[i].kp_proc.p_comm, "WindowServer")) {
+		if (!strcmp(kp[i].kp_proc.p_comm, name)) {
 			pid = kp[i].kp_proc.p_pid;
 			break;
 		}
 	}
 	free(kp);
 	return pid;
+}
+
+static pid_t
+windowserver_pid(void)
+{
+	return process_pid("WindowServer");
 }
 
 static void
@@ -665,6 +673,51 @@ replace(const char *cmd, const char *assets, const char *current,
 	return status;
 }
 
+/* system.sb admits executable mappings here; WindowManager's TMPDIR grant
+ * admits data only. Keep this image separate from the WindowServer runtime. */
+static int
+load_wallpaper(const char *source)
+{
+	char current[PATH_MAX], hash[17], pid[32], log[PATH_MAX];
+	char *argv[] = {injector, pid, current, NULL};
+	pid_t target;
+
+	target = process_pid("WindowManager");
+	if (!target) {
+		fail("the wallpaper owner is not running");
+		return 1;
+	}
+	if (access(source, R_OK)) {
+		fail("the wallpaper runtime is missing");
+		return 1;
+	}
+	make_dir(WALLPAPER_DEST);
+	fingerprint(source, hash);
+	snprintf(current, sizeof(current),
+	    WALLPAPER_DEST "/overview-%s.dylib", hash);
+	if (access(current, F_OK))
+		copy_file(source, current, 0755);
+	snprintf(pid, sizeof(pid), "%d", target);
+	snprintf(log, sizeof(log), "%s.overview.log", report);
+	if (spawn_wait(argv, log)) {
+		fail("wallpaper runtime loading failed; see the overview log");
+		return 1;
+	}
+	return 0;
+}
+
+static int
+load_overview(const char *cmd, const char *runtime)
+{
+	char source[PATH_MAX];
+
+	if (!starts(cmd, "outputs-retire "))
+		return 0;
+	snprintf(source, sizeof(source), "%.*s/overview-wallpaper.dylib",
+	    (int)(strrchr(runtime, '/') - runtime), runtime);
+	return load_wallpaper(source);
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -695,13 +748,19 @@ main(int argc, char *argv[])
 			return 2;
 		}
 	}
+	snprintf(injector, sizeof(injector), "%.*s/mak4-inject",
+	    (int)(strrchr(runtime, '/') - runtime), runtime);
+	if (!strcmp(cmd, "overview-load")) {
+		status = load_wallpaper(runtime);
+		if (!status)
+			write_text(report, "PASS: wallpaper runtime loaded.\n");
+		return status;
+	}
 	snprintf(pieces, sizeof(pieces), "%s/pieces.tsv", assets);
 	if (access(runtime, F_OK) < 0 || access(pieces, F_OK) < 0) {
 		fputs("Runtime or Oxygen pieces missing.\n", stderr);
 		return 1;
 	}
-	snprintf(injector, sizeof(injector), "%.*s/mak4-inject",
-	         (int)(strrchr(runtime, '/') - runtime), runtime);
 	if (!(ws = windowserver_pid())) {
 		fputs("WindowServer is not running.\n", stderr);
 		return 1;
@@ -720,7 +779,7 @@ main(int argc, char *argv[])
 	if (needs_current(cmd) && (!loaded || strcmp(loaded, current))) {
 		status = replace(cmd, assets, current, loaded);
 		free(loaded);
-		return status;
+		return status ? status : load_overview(cmd, runtime);
 	}
 	if (!loaded && is_restore(cmd)) {
 		write_text(report, "PASS: Apple's menu bar (the Oxygen "
@@ -735,5 +794,5 @@ main(int argc, char *argv[])
 	if ((status = run(loaded, cmd, loaded)) == 0)
 		record(cmd);
 	free(loaded);
-	return status;
+	return status ? status : load_overview(cmd, runtime);
 }

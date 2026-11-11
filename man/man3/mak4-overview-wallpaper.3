@@ -1,0 +1,62 @@
+.Dd $Mdocdate$
+.Dt MAK4-OVERVIEW-WALLPAPER 3
+.Os mak4
+.Sh NAME
+.Nm mak4-overview-wallpaper
+.Nd Mission Control wallpaper blur and lifecycle
+.Sh DESCRIPTION
+Dock publishes native menu-bar fade transitions, theme RGB and PID through
+a per-user libnotify name.
+The wallpaper runtime listens on the main queue.
+During overview, the runtime applies Gaussian blur and the theme underlay to
+CALayerHost layers named com.apple.wallpaper.
+Overview exit, disable and producer
+death restore the native filters.
+.Ss Host contract
+On macOS 27.2.1 (26B131), WindowManager owns the wallpaper contexts.
+The WindowManager executable SHA-256 is
+35f57fc7fb20241747fba5271aec0bccc2fd3ea981a418ce3596d63cec40418b.
+REA's Objective-C metadata places DesktopWallpaperWindow and
+FullscreenBackdropWindow in WindowManagerAgent.
+Live context traversal finds
+the named wallpaper hosts.
+.Pp
+After retiring menu outputs, the privileged WindowServer helper stages
+\f(CRoverview-wallpaper.dylib\fR under
+.Pa /Library/Apple/usr/lib/mak4
+and loads the
+runtime into the wallpaper owner.
+WindowManager's imported system sandbox
+profile permits executable mappings under
+.Pa /Library/Apple/usr/lib .
+The temporary-directory allowance permits data access only.
+The helper's overview-load command accepts the wallpaper runtime as the runtime
+argument and performs this step alone.
+.Ss Lifecycle
+Process observation uses proc_pidinfo and a dispatch process source.
+WindowManager permits process information; signal checks against other owners
+are denied.
+A rebuilt image retires the preceding listener and restores the
+owned layers before arming the replacement.
+The preceding image unloads after
+callbacks drain.
+.Pp
+\f(CRmake test-overview-wallpaper AUTO_INSTALL=0\fR exercises real libnotify delivery,
+QuartzCore filter restoration and producer death in an isolated process.
+\f(CRmake test-overview-blur AUTO_INSTALL=0\fR checks wallpaper matching, context loss
+and reinstallation.
+Installed live rendering requires visual acceptance.
+.Sh FILES
+.Bl -tag -width Ds
+.It Pa src/dock/overview-notice.c
+Dock transition publisher and state encoding.
+.It Pa src/dock/overview-wallpaper.c
+Wallpaper owner, notification listener and image retirement.
+.It Pa src/dock/overview-blur.c
+Native wallpaper filters and restoration.
+.It Pa src/windowserver.c
+Privileged staging and loading.
+.El
+.Sh SEE ALSO
+.Xr mak4-blur 7 ,
+.Xr mak4-research 7
