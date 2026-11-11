@@ -84,6 +84,14 @@ static void runtime_release(void);
 
 static CFMessagePortRef mak4_control_port;
 static int mak4_port_unloading;
+static void mak4_port_listen(void);
+
+static inline int
+mak4_port_rearm(void)
+{
+	return mak4_unload_rearm_port(&mak4_port_unloading,
+	    &mak4_control_port, mak4_port_listen);
+}
 
 static inline int
 mak4_port_unload(dispatch_group_t group, int (*ready)(void))
@@ -116,7 +124,7 @@ mak4_port_receive(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *inf
 		p += n + 1;
 	}
 	pool = objc_autoreleasePoolPush();
-	if (mak4_port_unloading == 2) {
+	if (!mak4_port_rearm()) {
 		mak4_port_buf_printf(&out, "ERROR: runtime unloading\n");
 	} else if (argc == 1 && strcmp(argv[0], "ping") == 0) {
 		status = 0;

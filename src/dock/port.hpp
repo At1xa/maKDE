@@ -17,6 +17,7 @@ static void handle(const std::vector<std::string> &args, std::ostringstream &out
 static void release();
 static CFMessagePortRef controlPort; // this image's port; unloading invalidates it
 static int unloading;
+static void listen();
 // After release(): unloads this image once nothing points into it (unload.h).
 // group holds the image's work and hook calls; ready() makes the last changes or
 // refuses when the runtime is on again.
@@ -32,7 +33,8 @@ static CFDataRef receive(CFMessagePortRef, SInt32, CFDataRef data, void *) {
   std::ostringstream out; char status = 1;
   void *pool = msg(cls("NSAutoreleasePool"), "new");
   try {
-    if (unloading == 2) throw std::runtime_error("runtime unloading");
+    if (!mak4_unload_rearm_port(&unloading, &controlPort, listen))
+      throw std::runtime_error("runtime unloading");
     if (args.size() == 1 && args[0] == "ping") {}
     else if (args.size() == 1 && args[0] == "release") release();
     else handle(args, out);

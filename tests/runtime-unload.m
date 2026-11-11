@@ -94,14 +94,22 @@ request(const char *path, const char *command, const char *argument)
 	dispatch_semaphore_t done = dispatch_semaphore_create(0);
 	size_t length;
 	char *dot;
+	int menu;
+	int off = !strcmp(command, "verify-off");
+	const char *wire = off ? "verify" : command;
 
 	snprintf(stem, sizeof(stem), "%s", basename((char *)path));
 	if ((dot = strrchr(stem, '.')))
 		*dot = 0;
-	snprintf(name, sizeof(name), "org.mak4.%s", stem);
-	length = strlen(command) + 1;
-	memcpy(body, command, length);
-	if (argument && *argument) {
+	menu = !strncmp(stem, "menubar-bar-", 12) ||
+	    !strncmp(stem, "menubar-status-", 15);
+	if (menu)
+		snprintf(name, sizeof(name), "org.mak4.menu.%s.%d", stem, getpid());
+	else
+		snprintf(name, sizeof(name), "org.mak4.%s", stem);
+	length = strlen(wire) + 1;
+	memcpy(body, wire, length);
+	if (argument && (*argument || menu)) {
 		memcpy(body + length, argument, strlen(argument) + 1);
 		length += strlen(argument) + 1;
 	}
@@ -116,7 +124,11 @@ request(const char *path, const char *command, const char *argument)
 		    (__bridge CFDataRef)data, 5, 5, kCFRunLoopDefaultMode,
 		    &reply) == kCFMessagePortSuccess && reply &&
 		    CFDataGetLength(reply) > 0)
-			passed = CFDataGetBytePtr(reply)[0] == 0;
+			passed = off ? (strnstr((const char *)CFDataGetBytePtr(reply),
+			    "preview off", (size_t)CFDataGetLength(reply)) != NULL) :
+			    menu ? (CFDataGetLength(reply) >= 4 &&
+			    !memcmp(CFDataGetBytePtr(reply), "PASS", 4)) :
+			    CFDataGetBytePtr(reply)[0] == 0;
 		if (reply)
 			CFRelease(reply);
 		if (port)
@@ -135,6 +147,7 @@ main(int argc, char **argv)
 		char path[PATH_MAX], source[PATH_MAX];
 		const char *argument = argc == 5 ? argv[4] : "";
 		void *image;
+		int resident = getenv("MAK4_TEST_RESIDENT") != NULL;
 		NSWindow *window;
 		NSButton *close;
 		NSURL *folder;
@@ -162,6 +175,13 @@ main(int argc, char **argv)
 
 		image = dlopen(path, RTLD_NOW);
 		CHECK(image && mapped(path));
+		/* Keep the image mapped independently of retirement's references. */
+		if (resident) {
+			unsigned i;
+
+			for (i = 0; i < 8; i++)
+				CHECK(dlopen(path, RTLD_NOW | RTLD_NOLOAD));
+		}
 		if (!strcmp(argv[2], "idle")) {
 			CHECK(request(path, argv[3], ""));
 		} else if (!strcmp(argv[2], "port")) {
@@ -185,6 +205,42 @@ main(int argc, char **argv)
 			CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
 		}
 		dlclose(image);
+		if (resident) {
+			Call call;
+			unsigned cycle;
+
+			for (cycle = 0; cycle < 2; cycle++) {
+				drain(1.2);
+				CHECK(mapped(path));
+				image = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
+				CHECK(image);
+				if (!strcmp(argv[2], "idle")) {
+					CHECK(request(path, "ping", ""));
+					CHECK(request(path, argv[3], ""));
+				} else if (!strcmp(argv[2], "port")) {
+					CHECK(request(path, "set", argument));
+					CHECK(request(path, "verify", ""));
+					CHECK(request(path, argv[3], ""));
+				} else {
+					call = (Call)dlsym(image, argv[2]);
+					CHECK(call);
+					if (!cycle && !strcmp(argv[2], "mak4_menubar_bar_call"))
+						CHECK(request(path, "verify-off", ""));
+					if (!cycle && !strcmp(argv[2], "mak4_buttons_call"))
+						CHECK(request(path, "ping", ""));
+					CHECK(!strncmp(call("set", argument), "PASS", 4));
+					CHECK(!strncmp(call("verify", ""), "PASS", 4));
+					CHECK(request(path, "verify", ""));
+					CHECK(!strncmp(call(argv[3], ""), "PASS", 4));
+				}
+				CHECK(dlclose(image) == 0);
+			}
+			drain(1.2);
+			[window close];
+			printf("PASS: %s re-arms twice after resident retirement\n",
+			    basename(source));
+			return 0;
+		}
 		/* Pump until retirement completes, including the grace second. */
 		deadline = [NSDate dateWithTimeIntervalSinceNow:2];
 		while (mapped(path) && deadline.timeIntervalSinceNow > 0)

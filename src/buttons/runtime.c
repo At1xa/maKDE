@@ -433,7 +433,7 @@ perform_call(void *context)
 	struct mak4_port_buf out = { NULL, 0, 0 };
 	void *pool = objc_autoreleasePoolPush();
 
-	if (mak4_port_unloading == 2) {
+	if (!mak4_port_rearm()) {
 		mak4_port_buf_printf(&out, "ERROR: runtime unloading\n");
 	} else if (strcmp(c->command, "release") == 0) {
 		runtime_release();

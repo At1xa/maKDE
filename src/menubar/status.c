@@ -4453,6 +4453,20 @@ answer(void *context)
 	id frames;
 	void *pool = objc_autoreleasePoolPush();
 
+	if (pending == 2) {
+		if (!mak4_unload_rearm(&pending)) {
+			c->reply = "ERROR: status runtime unloading.\n";
+			objc_autoreleasePoolPop(pool);
+			return;
+		}
+		if (!control || !CFMessagePortIsValid(control)) {
+			if (control)
+				CFRelease(control);
+			control = mak4_menu_control_listen(
+			    (const void *)&mak4_menubar_status_call,
+			    mak4_menubar_status_call);
+		}
+	}
 	if (!strncmp(command, "remote-", 7) &&
 	    strcmp(command, "remote-capability") && pixeltransport &&
 	    !mak4_status_owner_receiving(pixeltransport))
@@ -4527,8 +4541,6 @@ mak4_menubar_status_call(const char *command, const char *argument)
 	struct Call c = {command, argument ? argument : "", NULL, NULL};
 	const char *reply;
 
-	if (__atomic_load_n(&pending, __ATOMIC_RELAXED) == 2)
-		return "ERROR: status runtime unloading.\n";
 	if (mainthread())
 		answer(&c);
 	else

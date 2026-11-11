@@ -4,6 +4,7 @@
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -131,10 +132,26 @@ mak4_server_channel_listen(int (*handler)(const char *, const char *,
 	dispatch_resume(source);
 }
 
+static void
+rearm(void *context)
+{
+	if (pending == 2 && mak4_unload_rearm(&pending)) {
+		__atomic_store_n(&stopping, 0, __ATOMIC_RELAXED);
+		mak4_server_channel_listen(execute);
+	}
+	*(int *)context = pending;
+}
+
 int
 mak4_server_channel_closed(void)
 {
-	return pending;
+	int closed;
+
+	if (pthread_main_np())
+		rearm(&closed);
+	else
+		dispatch_sync_f(dispatch_get_main_queue(), &closed, rearm);
+	return closed;
 }
 
 int

@@ -1,3 +1,4 @@
+#include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
@@ -8,7 +9,7 @@
 #include <unistd.h>
 
 static char image[PATH_MAX], report[PATH_MAX];
-static int cycles, polls;
+static int cycles, polls, resident;
 
 static void check(void *context);
 
@@ -46,13 +47,18 @@ load(void)
 {
 	void *handle;
 	int (*run)(const char *, const char *, const char *);
+	int i;
 
 	handle = dlopen(image, RTLD_NOW | RTLD_LOCAL);
 	if (!handle || !(run = dlsym(handle, "menubar_run"))) {
 		fprintf(stderr, "load: %s\n", dlerror());
 		exit(1);
 	}
-	if (!cycles)
+	if (resident && !cycles)
+		for (i = 0; i < 8; i++)
+			if (!dlopen(image, RTLD_NOW | RTLD_NOLOAD))
+				exit(1);
+	if (!cycles || resident)
 		reject_styling(run);
 	if (run("retire", ".", report)) {
 		fputs("FAIL: WindowServer runtime retirement refused\n",
@@ -65,6 +71,13 @@ load(void)
 }
 
 static void
+reload(void *context)
+{
+	(void)context;
+	load();
+}
+
+static void
 check(void *context)
 {
 	uint32_t i;
@@ -74,6 +87,8 @@ check(void *context)
 	for (i = 0; i < _dyld_image_count(); i++) {
 		name = _dyld_get_image_name(i);
 		if (name && !strcmp(name, image)) {
+			if (resident && polls >= 60)
+				break;
 			if (++polls < 100) {
 				dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW,
 				    20 * NSEC_PER_MSEC), dispatch_get_main_queue(),
@@ -86,12 +101,23 @@ check(void *context)
 			exit(1);
 		}
 	}
+	if (resident && i == _dyld_image_count()) {
+		fputs("FAIL: resident WindowServer fixture unmapped\n",
+		    stderr);
+		exit(1);
+	}
 	if (++cycles < 3) {
-		load();
+		if (resident)
+			dispatch_async_f(dispatch_get_global_queue(
+			    QOS_CLASS_USER_INITIATED, 0), NULL, reload);
+		else
+			load();
 		return;
 	}
 	unlink(report);
-	puts("PASS: WindowServer runtime drains its request source and "
+	puts(resident ? "PASS: resident WindowServer runtime re-arms its "
+	     "request channel across three retirements" :
+	     "PASS: WindowServer runtime drains its request source and "
 	     "unloads across three reloads");
 	exit(0);
 }
@@ -101,8 +127,10 @@ main(int argc, char **argv)
 {
 	if (argc != 2 || !realpath(argv[1], image))
 		return 2;
+	resident = getenv("MAK4_TEST_RESIDENT") != NULL;
 	snprintf(report, sizeof(report), "/private/tmp/mak4-server-unload-%d",
 	         getpid());
 	load();
-	dispatch_main();
+	CFRunLoopRun();
+	return 1;
 }

@@ -1190,6 +1190,20 @@ answer(void *context)
 	const char *error;
 	void *pool = objc_autoreleasePoolPush();
 
+	if (pending == 2) {
+		if (!mak4_unload_rearm(&pending)) {
+			c->reply = "ERROR: menu runtime unloading.\n";
+			objc_autoreleasePoolPop(pool);
+			return;
+		}
+		if (!control || !CFMessagePortIsValid(control)) {
+			if (control)
+				CFRelease(control);
+			control = mak4_menu_control_listen(
+			    (const void *)&mak4_menubar_bar_call,
+			    mak4_menubar_bar_call);
+		}
+	}
 	if (!strcmp(c->command, "remote-open"))
 		c->reply = remoteopen(c->argument);
 	else if (!strcmp(c->command, "remote-layout"))
@@ -1217,8 +1231,6 @@ mak4_menubar_bar_call(const char *command, const char *argument)
 {
 	struct Call c = {command, argument ? argument : "", NULL, {0}};
 
-	if (__atomic_load_n(&pending, __ATOMIC_RELAXED) == 2)
-		return "ERROR: menu runtime unloading.\n";
 	if (MSG(BOOL, CLS("NSThread"), "isMainThread"))
 		answer(&c);
 	else

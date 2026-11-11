@@ -239,6 +239,17 @@ test-unload-icons: build/runtime-unload-test build/menubar-icons.dylib
 test-unload-buttons: build/runtime-unload-test build/window-buttons.dylib
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore assets/buttons
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call release assets/buttons
+
+.PHONY: test-resident-unload
+build/unload-fence-test: tests/unload-fence.c src/inject/unload.h
+	@mkdir -p build
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -o $@
+
+test-resident-unload: build/unload-fence-test build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib $(DYLIBS)
+	./build/unload-fence-test
+	+MAK4_TEST_RESIDENT=1 $(MAKE) -j5 $(UNLOAD_TESTS) AUTO_INSTALL=0
+
+test-suite: test-resident-unload
 test-unload-preview: build/runtime-unload-test build/finder-preview.dylib
 	./build/runtime-unload-test build/finder-preview.dylib port restore
 	./build/runtime-unload-test build/finder-preview.dylib port release
@@ -2134,11 +2145,16 @@ build/server-channel.o: src/menubar/server-channel.c src/menubar/server-channel.
 
 build/server-unload-test: tests/server-unload.c
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -o $@
 
 .PHONY: test-server-unload
 test-server-unload: build/server-unload-test build/menubar.dylib
 	./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
+
+.PHONY: test-resident-server-unload
+test-resident-server-unload: build/server-unload-test build/menubar.dylib
+	MAK4_TEST_RESIDENT=1 ./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
+test-suite: test-resident-server-unload
 
 build/kawase-probe.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h
 	@mkdir -p build
