@@ -32,6 +32,7 @@ main(int argc, char **argv)
 {
 	@autoreleasepool {
 		NSWindow *window;
+		NSWindow *late;
 		NSButton *button;
 		Method method;
 		IMP original;
@@ -40,6 +41,9 @@ main(int argc, char **argv)
 		SEL selector = sel_registerName("updateLayerWithFrame:inView:");
 		NSData *before[3];
 		NSUInteger tracking[3];
+		SEL actions[3];
+		id targets[3];
+		NSRect frames[3];
 		unsigned cycle, i;
 
 		CHECK(argc == 3);
@@ -57,9 +61,12 @@ main(int argc, char **argv)
 			button = [window standardWindowButton:i];
 			button.wantsLayer = YES;
 			CHECK(button && button.layer);
-			((void (*)(id, SEL, NSRect, id))objc_msgSend)(button.cell, selector, button.bounds, button);
+			[button updateLayer];
 			before[i] = pixels(button.layer);
 			tracking[i] = button.trackingAreas.count;
+			actions[i] = button.action;
+			targets[i] = button.target;
+			frames[i] = button.frame;
 		}
 		library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 		CHECK(library);
@@ -69,20 +76,37 @@ main(int argc, char **argv)
 			CHECK(!strncmp(call("set", argv[2]), "PASS:", 5));
 			for (i = 0; i < 3; i++) {
 				button = [window standardWindowButton:i];
-				((void (*)(id, SEL, NSRect, id))objc_msgSend)(button.cell, selector, button.bounds, button);
+				[button updateLayer];
 				CHECK(![pixels(button.layer) isEqual:before[i]]);
+				CHECK(button.action == actions[i] && button.target == targets[i]);
+				CHECK(NSEqualRects(button.frame, frames[i]) && !button.hidden);
+				CHECK(button.trackingAreas.count == tracking[i] + 1);
+			}
+			late = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
+			    styleMask:window.styleMask backing:NSBackingStoreBuffered defer:NO];
+			late.releasedWhenClosed = NO;
+			for (i = 0; i < 3; i++) {
+				button = [late standardWindowButton:i];
+				button.wantsLayer = YES;
+				[button updateLayer];
+				CHECK(button.layer.contents == [window standardWindowButton:i].layer.contents);
 			}
 			CHECK(!strncmp(call("restore", ""), "PASS:", 5));
 			CHECK(method_getImplementation(method) == original);
 			for (i = 0; i < 3; i++) {
 				button = [window standardWindowButton:i];
-				((void (*)(id, SEL, NSRect, id))objc_msgSend)(button.cell, selector, button.bounds, button);
+				[button updateLayer];
+				CHECK(button.trackingAreas.count == tracking[i]);
+				CHECK([pixels(button.layer) isEqual:before[i]]);
+				button = [late standardWindowButton:i];
+				[button updateLayer];
 				CHECK(button.trackingAreas.count == tracking[i]);
 				CHECK([pixels(button.layer) isEqual:before[i]]);
 			}
+			[late close];
 		}
 		[window close];
-		puts("PASS: eight button cycles restore native pixels, method and tracking areas");
+		puts("PASS: eight AppKit update cycles preserve actions and frames, restore native pixels, method and tracking areas");
 	}
 	return 0;
 }

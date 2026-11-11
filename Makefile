@@ -258,9 +258,22 @@ test-lifetimes: $(LIFETIME_FIXTURES)
 test-preview: build/preview-test
 	./build/preview-test
 
-build/window-buttons.dylib: src/buttons/runtime.c src/dock/port.h src/dock/image.h src/objc.h src/inject/unload.h
+build/window-buttons.dylib: src/buttons/runtime.c src/buttons/contract.c src/buttons/contract.h src/dock/port.h src/dock/image.h src/objc.h src/inject/unload.h
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S $< -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S src/buttons/runtime.c src/buttons/contract.c -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
+
+build/buttons-contract-probe: scripts/buttons-contract-probe.m
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
+
+build/buttons-contract-test: tests/buttons-contract.m src/buttons/contract.c src/buttons/contract.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc tests/buttons-contract.m src/buttons/contract.c -framework AppKit -o $@
+
+.PHONY: test-buttons-contract
+test-buttons-contract: build/buttons-contract-test
+	./build/buttons-contract-test
+test-suite: test-buttons-contract
 
 build/buttons-restore-probe: scripts/buttons-restore-probe.m
 	@mkdir -p build

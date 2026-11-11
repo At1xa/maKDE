@@ -22,6 +22,7 @@
 #include "../dock/image.h"
 #include "../dock/port.h"
 #include "../objc.h"
+#include "contract.h"
 
 static int btn_enabled;
 static char *btn_assets;
@@ -279,8 +280,7 @@ btn_install(void)
 	char name[64];
 	unsigned attempt;
 
-	btn_update_method = class_getInstanceMethod(objc_getClass("_NSThemeWidgetCell"),
-	    sel_registerName("updateLayerWithFrame:inView:"));
+	btn_update_method = mak4_buttons_update_method();
 	if (!btn_update_method)
 		return false;
 	snprintf(name, sizeof(name), "MAK4ButtonTracker_%lx", (unsigned long)(uintptr_t)&btn_install);
@@ -379,7 +379,7 @@ runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
 		if (!btn_installed)
 			btn_installed = btn_install();
 		if (!btn_installed) {
-			mak4_port_buf_printf(out, "ERROR: Unsupported AppKit: no _NSThemeWidgetCell updateLayerWithFrame:inView:\n");
+			mak4_port_buf_printf(out, "ERROR: Unsupported AppKit button layer-update signature\n");
 			return 1;
 		}
 		__atomic_store_n(&btn_enabled, 1, __ATOMIC_RELAXED);
