@@ -12,6 +12,7 @@
 // ButtonDefault setting makes 20 px buttons and a 19 px slab pixmap.
 #include <kcolorutils.h>
 #include <kcolorspaces_p.h>
+#include "metrics.h"
 #include <QDir>
 #include <QGuiApplication>
 #include <QImage>
@@ -257,8 +258,9 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
   QImage image(size * scale, size * scale, QImage::Format_ARGB32_Premultiplied);
   image.fill(Qt::transparent);
   QPainter p(&image);
-  // KDE 4 passes (21*size)/22 to an integer pixmap size: 19 px for 20.
+  // KDE 4 passes (21*size)/22 to an integer pixmap size: 21 px for 22.
   const int slabSize = 21 * size / 22;
+  const qreal offset = 0.5 * (size - slabSize);
   QImage slab(slabSize * scale, slabSize * scale, QImage::Format_ARGB32_Premultiplied);
   slab.fill(Qt::transparent);
   {
@@ -266,8 +268,9 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
     slabPainter.scale(qreal(slabSize) * scale / 21.0, qreal(slabSize) * scale / 21.0);
     windecoButton(slabPainter, base, glow, state == "pressed");
   }
-  p.drawImage(0, 0, slab);
+  p.drawImage(QPointF(offset * scale, offset * scale), slab);
   p.setRenderHints(QPainter::Antialiasing);
+  p.translate(offset * scale, offset * scale);
   p.scale(qreal(size) * scale / 22.0, qreal(size) * scale / 22.0);
   const qreal width(1.2);
   p.setBrush(Qt::NoBrush);
@@ -287,7 +290,7 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: buttons-export OUTDIR\n");
     return 2;
   }
-  const int size = 20;
+  const int size = MAK4_BUTTON_LOGICAL_SIZE;
   QDir().mkpath(argv[1]);
   const char *kinds[] = {"close", "minimize", "maximize", "restore"};
   int count = 0;

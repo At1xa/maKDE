@@ -34,13 +34,13 @@ main(int argc, char **argv)
 		NSWindow *window;
 		NSWindow *late;
 		NSButton *button;
-		Method method;
-		IMP original;
+		Method method, vp_layout = NULL;
+		IMP original, vp_original = NULL;
 		void *library;
 		const char *(*call)(const char *, const char *);
 		SEL selector = sel_registerName("updateLayerWithFrame:inView:");
 		NSData *before[3];
-		NSUInteger tracking[3];
+		NSUInteger tracking[3], subviews[3];
 		SEL actions[3];
 		id targets[3];
 		NSRect frames[3];
@@ -54,16 +54,27 @@ main(int argc, char **argv)
 		    NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
 		    backing:NSBackingStoreBuffered defer:NO];
 		window.releasedWhenClosed = NO;
+		[window layoutIfNeeded];
+		[window displayIfNeeded];
 		method = class_getInstanceMethod(objc_getClass("_NSThemeWidgetCell"), selector);
 		CHECK(method);
 		original = method_getImplementation(method);
+		if (objc_getClass("NSThemeWidgetAquaduckVisualProvider")) {
+			vp_layout = class_getInstanceMethod(
+			    objc_getClass("NSThemeWidgetAquaduckVisualProvider"),
+			    sel_registerName("layout"));
+			CHECK(vp_layout);
+			vp_original = method_getImplementation(vp_layout);
+		}
 		for (i = 0; i < 3; i++) {
 			button = [window standardWindowButton:i];
 			button.wantsLayer = YES;
 			CHECK(button && button.layer);
+			[button layoutSubtreeIfNeeded];
 			[button updateLayer];
 			before[i] = pixels(button.layer);
 			tracking[i] = button.trackingAreas.count;
+			subviews[i] = button.subviews.count;
 			actions[i] = button.action;
 			targets[i] = button.target;
 			frames[i] = button.frame;
@@ -76,31 +87,49 @@ main(int argc, char **argv)
 			CHECK(!strncmp(call("set", argv[2]), "PASS:", 5));
 			for (i = 0; i < 3; i++) {
 				button = [window standardWindowButton:i];
+				[button layoutSubtreeIfNeeded];
 				[button updateLayer];
+				CHECK(button.subviews.count == 0);
 				CHECK(![pixels(button.layer) isEqual:before[i]]);
 				CHECK(button.action == actions[i] && button.target == targets[i]);
 				CHECK(NSEqualRects(button.frame, frames[i]) && !button.hidden);
 				CHECK(button.trackingAreas.count == tracking[i] + 1);
 			}
+			CHECK([window standardWindowButton:0].layer.contents !=
+			    [window standardWindowButton:1].layer.contents);
+			CHECK([window standardWindowButton:1].layer.contents !=
+			    [window standardWindowButton:2].layer.contents);
 			late = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 300, 200)
 			    styleMask:window.styleMask backing:NSBackingStoreBuffered defer:NO];
 			late.releasedWhenClosed = NO;
+			[late layoutIfNeeded];
 			for (i = 0; i < 3; i++) {
 				button = [late standardWindowButton:i];
-				button.wantsLayer = YES;
+				[button layoutSubtreeIfNeeded];
 				[button updateLayer];
+				CHECK(button.subviews.count == 0);
 				CHECK(button.layer.contents == [window standardWindowButton:i].layer.contents);
 			}
 			CHECK(!strncmp(call("restore", ""), "PASS:", 5));
 			CHECK(method_getImplementation(method) == original);
+			if (vp_layout)
+				CHECK(method_getImplementation(vp_layout) == vp_original);
+			[window layoutIfNeeded];
+			[window displayIfNeeded];
+			[late layoutIfNeeded];
+			[late displayIfNeeded];
 			for (i = 0; i < 3; i++) {
 				button = [window standardWindowButton:i];
+				[button layoutSubtreeIfNeeded];
 				[button updateLayer];
 				CHECK(button.trackingAreas.count == tracking[i]);
+				CHECK(button.subviews.count == subviews[i]);
 				CHECK([pixels(button.layer) isEqual:before[i]]);
 				button = [late standardWindowButton:i];
+				[button layoutSubtreeIfNeeded];
 				[button updateLayer];
 				CHECK(button.trackingAreas.count == tracking[i]);
+				CHECK(button.subviews.count == subviews[i]);
 				CHECK([pixels(button.layer) isEqual:before[i]]);
 			}
 			[late close];

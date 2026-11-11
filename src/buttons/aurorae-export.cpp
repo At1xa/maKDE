@@ -2,12 +2,13 @@
 // buttons into the same files as the Oxygen exporter, OUTDIR/NAME_STATE[_dark]@{1x,2x}.png.
 // Aurorae keeps one SVG per button (close, minimize, maximize, restore, .svg or .svgz)
 // with an element per state; THEME_DIR/NAMErc [General] ButtonWidth and ButtonHeight
-// give its size, fitted into the 20 pt square the window-button runtime draws.
+// give its size, fitted into the 22 pt square the window-button runtime draws.
 // States: active, inactive, hover and pressed are Aurorae's active-, inactive-,
 // hover- and pressed-center; disabled is deactivated-center. A missing state falls
 // back as Aurorae does: pressed to hover, hover and inactive to active, deactivated
 // to inactive; restore falls back to maximize. Aurorae has no dark variant, so the
 // dark files repeat the normal artwork.
+#include "metrics.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -38,7 +39,7 @@ int main(int argc, char **argv) {
   }
   QDir theme(QString::fromLocal8Bit(argv[1])), out(QString::fromLocal8Bit(argv[2]));
   QSettings rc(theme.filePath(theme.dirName() + "rc"), QSettings::IniFormat);
-  double bw = rc.value("General/ButtonWidth", 20).toDouble(), bh = rc.value("General/ButtonHeight", 20).toDouble();
+  double bw = rc.value("General/ButtonWidth", MAK4_BUTTON_LOGICAL_SIZE).toDouble(), bh = rc.value("General/ButtonHeight", MAK4_BUTTON_LOGICAL_SIZE).toDouble();
   if (bw <= 0 || bh <= 0) {
     fputs("aurorae-export: invalid button size\n", stderr);
     return 1;
@@ -72,7 +73,7 @@ int main(int argc, char **argv) {
         return 1;
       }
       for (int scale = 1; scale <= 2; scale++) {
-        double side = 20.0 * scale, fit = std::min(side / bw, side / bh);
+        double side = double(MAK4_BUTTON_LOGICAL_SIZE) * scale, fit = std::min(side / bw, side / bh);
         QRectF target((side - bw * fit) / 2, (side - bh * fit) / 2, bw * fit, bh * fit);
         QImage image(int(side), int(side), QImage::Format_ARGB32_Premultiplied);
         image.fill(Qt::transparent);

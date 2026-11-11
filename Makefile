@@ -269,7 +269,7 @@ test-lifetimes: $(LIFETIME_FIXTURES)
 test-preview: build/preview-test
 	./build/preview-test
 
-build/window-buttons.dylib: src/buttons/runtime.c src/buttons/contract.c src/buttons/contract.h src/dock/port.h src/dock/image.h src/objc.h src/inject/unload.h
+build/window-buttons.dylib: src/buttons/runtime.c src/buttons/contract.c src/buttons/contract.h src/buttons/metrics.h src/dock/port.h src/dock/image.h src/objc.h src/inject/unload.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S src/buttons/runtime.c src/buttons/contract.c -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 
@@ -277,7 +277,7 @@ build/buttons-contract-probe: scripts/buttons-contract-probe.m
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
-build/buttons-contract-test: tests/buttons-contract.m src/buttons/contract.c src/buttons/contract.h
+build/buttons-contract-test: tests/buttons-contract.m src/buttons/contract.c src/buttons/contract.h src/buttons/metrics.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc tests/buttons-contract.m src/buttons/contract.c -framework AppKit -o $@
 
@@ -565,13 +565,13 @@ assets/panel/solid/pieces.tsv: build/panel-export build/theme.stamp | kde-source
 	./build/panel-export $(call theme_svg,solid/widgets/panel-background.svg) assets/panel/solid $(THEME_COLORS)
 
 KCOLORS := kguiaddons/src/colors
-build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h | kde-sources
+build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h src/buttons/metrics.h | kde-sources
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Isrc/buttons -I$(KCOLORS) src/buttons/export.cpp $(KCOLORS)/kcolorutils.cpp $(KCOLORS)/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/buttons/close_active@2x.png: $(if $(DECORATION),build/aurorae-export,build/buttons-export) build/theme.stamp
 	QT_QPA_PLATFORM=offscreen $(if $(DECORATION),./build/aurorae-export "$(DECORATION)",./build/buttons-export) assets/buttons
 
-build/aurorae-export: src/buttons/aurorae-export.cpp
+build/aurorae-export: src/buttons/aurorae-export.cpp src/buttons/metrics.h
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 .PHONY: test-aurorae-export

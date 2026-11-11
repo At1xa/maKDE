@@ -1,5 +1,5 @@
 -- aurorae-export on a disposable Aurorae theme: every runtime file, the
--- state fallbacks and the button size fitted into the 20 pt square.
+-- state fallbacks and the button size fitted into the 22 pt square.
 local tool = arg[1] or "build/aurorae-export"
 local root = os.tmpname()
 os.remove(root)
@@ -56,11 +56,11 @@ check(read("minimize_inactive@2x.png") == read("minimize_active@2x.png"), "inact
 check(read("close_disabled@2x.png") ~= read("close_inactive@2x.png"), "deactivated-center draws disabled")
 check(read("restore_pressed@2x.png") == read("maximize_pressed@2x.png"), "restore falls back to maximize")
 check(read("close_active_dark@1x.png") == read("close_active@1x.png"), "dark files repeat the artwork")
--- 30 x 20 fitted into 40 x 40 at 2x: 40 x 26.67, centred, so the top rows stay clear.
+-- 30 x 20 fitted into 44 x 44 at 2x: 44 x 29.33, centred, so the top rows stay clear.
 local p = assert(io.popen("sips -g pixelWidth -g pixelHeight " .. out .. "/close_active@2x.png"))
 local info = p:read("*a")
 p:close()
-check(info:match("pixelWidth: 40") and info:match("pixelHeight: 40"), "the 2x canvas is 40 x 40 pixels")
+check(info:match("pixelWidth: 44") and info:match("pixelHeight: 44"), "the 2x canvas is 44 x 44 pixels")
 os.remove(theme .. "/close.svg")
 check(os.execute(tool .. " " .. theme .. " " .. out .. " >/dev/null 2>&1") ~= 0, "a theme without a close button fails")
 os.execute("rm -r " .. root)
