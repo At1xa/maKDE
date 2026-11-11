@@ -5,8 +5,9 @@
 extern "C" {
 #endif
 
-/* Apply KDE's overview blur and theme underlay to Dock CAContext roots
- * that host remote layers. */
+/* Run in the wallpaper owner (WindowManager on macOS 27). Match CALayerHost
+ * layers named com.apple.wallpaper; restore their native filters on exit.
+ * The owner supplies Mission Control transitions on its main queue. */
 int mak4_overview_blur_install(double r, double g, double b);
 void mak4_overview_blur_remove(void);
 void mak4_overview_blur_set_active(int active);

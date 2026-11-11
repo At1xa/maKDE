@@ -3,131 +3,163 @@
 #include <dispatch/dispatch.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
+#include <stdlib.h>
 
 #include "../inject/calls.h"
 #include "../objc.h"
 #include "overview-blur.h"
 
+struct wallpaper {
+	id layer;
+	id filters;
+	id tint;
+	struct wallpaper *next;
+};
+
 static double tint_r = 0.16, tint_g = 0.18, tint_b = 0.20;
 static int overview_installed;
 static int overview_active;
-
-static void
-remove_underlay(id layer)
-{
-	id subs = MSG(id, layer, "sublayers");
-	unsigned long i, n = subs ? MSG(unsigned long, subs, "count") : 0;
-	for (i = n; i > 0; --i) {
-		id sub = MSG1(id, subs, "objectAtIndex:", unsigned long, i - 1);
-		id name = MSG(id, sub, "name");
-		char buf[64];
-		if (name && CFGetTypeID((CFTypeRef)name) == CFStringGetTypeID() &&
-		    CFStringGetCString((CFStringRef)name, buf, sizeof(buf), kCFStringEncodingUTF8) &&
-		    strcmp(buf, "mak4-overview-underlay") == 0) {
-			MSG(void, sub, "removeFromSuperlayer");
-		}
-	}
-}
-
-static void
-apply_kde_overview(id layer, bool blurred)
-{
-	MSG(void, CLS("CATransaction"), "begin");
-	MSG1(void, CLS("CATransaction"), "setDisableActions:", bool, true);
-	remove_underlay(layer);
-	if (blurred) {
-		id filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id, STR("gaussianBlur"));
-		if (filter) {
-			id radius = MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, 32.0);
-			id yes = MSG1(id, CLS("NSNumber"), "numberWithBool:", bool, true);
-			id arr;
-			MSG2(void, filter, "setValue:forKey:", id, radius, id, STR("inputRadius"));
-			MSG2(void, filter, "setValue:forKey:", id, yes, id, STR("inputNormalizeEdges"));
-			arr = MSG1(id, CLS("NSArray"), "arrayWithObject:", id, filter);
-			MSG1(void, layer, "setFilters:", id, arr);
-		}
-		{
-			id underlay = MSG(id, CLS("CALayer"), "layer");
-			CGRect bounds = MSG(CGRect, layer, "bounds");
-			CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-			CGFloat comps[4] = { tint_r, tint_g, tint_b, 1.0 };
-			CGColorRef color = cs ? CGColorCreate(cs, comps) : NULL;
-			if (cs)
-				CGColorSpaceRelease(cs);
-			MSG1(void, underlay, "setName:", id, STR("mak4-overview-underlay"));
-			MSG1(void, underlay, "setFrame:", CGRect, bounds);
-			MSG1(void, underlay, "setOpacity:", float, 0.7f);
-			if (color) {
-				MSG1(void, underlay, "setBackgroundColor:", CGColorRef, color);
-				CGColorRelease(color);
-			}
-			MSG1(void, layer, "addSublayer:", id, underlay);
-		}
-	} else {
-		MSG1(void, layer, "setFilters:", id, nil);
-	}
-	MSG(void, CLS("CATransaction"), "commit");
-}
+static uint64_t generation;
+static struct wallpaper *wallpapers;
 
 static int
-has_layer_class(id layer, const char *cls_name, int depth)
+is_wallpaper(id layer)
 {
-	id subs, cls;
-	unsigned long i, n;
+	id name;
 
-	if (!layer || depth > 5)
+	if (!MSG1(BOOL, layer, "isKindOfClass:", id, CLS("CALayerHost")))
 		return 0;
-	cls = CLS(cls_name);
-	if (cls && MSG1(bool, layer, "isKindOfClass:", id, cls))
-		return 1;
-	subs = MSG(id, layer, "sublayers");
-	n = subs ? MSG(unsigned long, subs, "count") : 0;
-	for (i = 0; i < n; i++) {
-		id sub = MSG1(id, subs, "objectAtIndex:", unsigned long, i);
-		if (has_layer_class(sub, cls_name, depth + 1))
-			return 1;
-	}
-	return 0;
+	name = MSG(id, layer, "name");
+	return name && CFGetTypeID((CFTypeRef)name) == CFStringGetTypeID() &&
+	    CFEqual((CFTypeRef)name, CFSTR("com.apple.wallpaper"));
 }
 
 static void
-apply_to_mission_control_contexts(bool active)
+update_tint(struct wallpaper *wallpaper)
 {
-	id contexts = MSG(id, CLS("CAContext"), "allContexts");
-	unsigned long i, n = contexts ? MSG(unsigned long, contexts, "count") : 0;
+	CGColorSpaceRef space;
+	CGColorRef color;
+	CGFloat components[4] = {tint_r, tint_g, tint_b, 1.0};
 
-	for (i = 0; i < n; i++) {
-		id ctx = MSG1(id, contexts, "objectAtIndex:", unsigned long, i);
-		id layer = MSG(id, ctx, "layer");
-		CGRect bounds;
-
-		if (!layer)
-			continue;
-		bounds = MSG(CGRect, layer, "bounds");
-		if (bounds.size.width < 600.0 || bounds.size.height < 400.0)
-			continue;
-		if (!has_layer_class(layer, "CALayerHost", 0))
-			continue;
-		apply_kde_overview(layer, active);
+	space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	color = space ? CGColorCreate(space, components) : NULL;
+	if (space)
+		CGColorSpaceRelease(space);
+	if (color) {
+		MSG1(void, wallpaper->tint, "setBackgroundColor:",
+		    CGColorRef, color);
+		CGColorRelease(color);
 	}
+	MSG1(void, wallpaper->tint, "setFrame:", CGRect,
+	    MSG(CGRect, wallpaper->layer, "bounds"));
+}
+
+static void
+apply_wallpaper(id layer)
+{
+	struct wallpaper *wallpaper;
+	id filter, radius, yes, filters;
+
+	for (wallpaper = wallpapers; wallpaper; wallpaper = wallpaper->next) {
+		if (wallpaper->layer == layer) {
+			update_tint(wallpaper);
+			return;
+		}
+	}
+	filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id,
+	    STR("gaussianBlur"));
+	if (!filter || !(wallpaper = calloc(1, sizeof(*wallpaper))))
+		return;
+	radius = MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, 32.0);
+	yes = MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, YES);
+	MSG2(void, filter, "setValue:forKey:", id, radius, id,
+	    STR("inputRadius"));
+	MSG2(void, filter, "setValue:forKey:", id, yes, id,
+	    STR("inputNormalizeEdges"));
+	wallpaper->layer = MSG(id, layer, "retain");
+	wallpaper->filters = MSG(id, MSG(id, layer, "filters"), "copy");
+	filters = MSG(id, wallpaper->filters, "mutableCopy");
+	if (!filters)
+		filters = MSG(id, CLS("NSMutableArray"), "new");
+	MSG1(void, filters, "addObject:", id, filter);
+	MSG1(void, layer, "setFilters:", id, filters);
+	MSG(void, filters, "release");
+	wallpaper->tint = MSG(id, CLS("CALayer"), "new");
+	MSG1(void, wallpaper->tint, "setName:", id,
+	    STR("mak4-overview-underlay"));
+	MSG1(void, wallpaper->tint, "setOpacity:", float, 0.7f);
+	update_tint(wallpaper);
+	MSG1(void, layer, "addSublayer:", id, wallpaper->tint);
+	wallpaper->next = wallpapers;
+	wallpapers = wallpaper;
+}
+
+static void
+apply_tree(id layer)
+{
+	id subs;
+	unsigned long i, count;
+
+	if (!layer)
+		return;
+	if (is_wallpaper(layer)) {
+		apply_wallpaper(layer);
+		return;
+	}
+	subs = MSG(id, layer, "sublayers");
+	count = MSG(unsigned long, subs, "count");
+	for (i = 0; i < count; i++)
+		apply_tree(MSG1(id, subs, "objectAtIndex:", unsigned long, i));
+}
+
+static void
+apply_to_mission_control_contexts(int active)
+{
+	struct wallpaper *wallpaper;
+	id contexts, context;
+	unsigned long i, count;
+
+	MSG(void, CLS("CATransaction"), "begin");
+	MSG1(void, CLS("CATransaction"), "setDisableActions:", BOOL, YES);
+	if (active) {
+		contexts = MSG(id, CLS("CAContext"), "allContexts");
+		count = MSG(unsigned long, contexts, "count");
+		for (i = 0; i < count; i++) {
+			context = MSG1(id, contexts, "objectAtIndex:",
+			    unsigned long, i);
+			apply_tree(MSG(id, context, "layer"));
+		}
+	} else {
+		/* A Space's context can disappear before overview exits. */
+		while ((wallpaper = wallpapers)) {
+			wallpapers = wallpaper->next;
+			MSG1(void, wallpaper->layer, "setFilters:",
+			    id, wallpaper->filters);
+			MSG(void, wallpaper->tint, "removeFromSuperlayer");
+			MSG(void, wallpaper->tint, "release");
+			MSG(void, wallpaper->filters, "release");
+			MSG(void, wallpaper->layer, "release");
+			free(wallpaper);
+		}
+	}
+	MSG(void, CLS("CATransaction"), "commit");
 }
 
 void
 mak4_overview_blur_set_active(int active)
 {
 	int want = active ? 1 : 0;
-	if (!overview_installed)
-		return;
-	if (!want && !overview_active)
+	uint64_t pending;
+
+	if (!overview_installed || (!want && !overview_active))
 		return;
 	overview_active = want;
+	pending = ++generation;
 	dispatch_group_enter(mak4_calls());
 	dispatch_async(dispatch_get_main_queue(), ^{
-		if (overview_installed && overview_active == want)
-			apply_to_mission_control_contexts(want != 0);
+		if (overview_installed && generation == pending)
+			apply_to_mission_control_contexts(want);
 		dispatch_group_leave(mak4_calls());
 	});
 }
@@ -148,10 +180,9 @@ mak4_overview_blur_install(double r, double g, double b)
 void
 mak4_overview_blur_remove(void)
 {
-	if (overview_active) {
-		overview_active = 0;
-		apply_to_mission_control_contexts(false);
-	}
+	generation++;
+	overview_active = 0;
+	apply_to_mission_control_contexts(0);
 	overview_installed = 0;
 }
 

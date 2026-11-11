@@ -2776,3 +2776,12 @@ build/registration-protocol-test: tests/registration-protocol.c build/registrati
 test-registration-protocol: build/registration-protocol-test
 	./build/registration-protocol-test
 test-suite: test-registration-protocol
+
+build/overview-blur-test: tests/overview-blur.c src/dock/overview-blur.c src/dock/overview-blur.h src/objc.h build/calls.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/calls.o -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -lobjc -o $@
+
+.PHONY: test-overview-blur
+test-overview-blur: build/overview-blur-test
+	./build/overview-blur-test
+
+test-suite: test-overview-blur
