@@ -440,6 +440,9 @@ hooks_installed(void)
 {
 	if (!btn_installed)
 		return false;
+	if (btn_update_method &&
+	    method_getImplementation(btn_update_method) != (IMP)btn_update)
+		return false;
 	if (btn_use_vp)
 		return method_getImplementation(btn_vp.layout) == (IMP)vp_layout &&
 		    method_getImplementation(btn_vp.layout_anim) == (IMP)vp_layout_anim &&
@@ -454,7 +457,9 @@ static bool
 any_hook_installed(void)
 {
 	if (btn_use_vp)
-		return (btn_vp.layout && method_getImplementation(btn_vp.layout) == (IMP)vp_layout) ||
+		return (btn_update_method &&
+		    method_getImplementation(btn_update_method) == (IMP)btn_update) ||
+		    (btn_vp.layout && method_getImplementation(btn_vp.layout) == (IMP)vp_layout) ||
 		    (btn_vp.layout_anim && method_getImplementation(btn_vp.layout_anim) == (IMP)vp_layout_anim) ||
 		    (btn_vp.update_layer && method_getImplementation(btn_vp.update_layer) == (IMP)vp_update_layer) ||
 		    (btn_vp.update_subviews && method_getImplementation(btn_vp.update_subviews) == (IMP)vp_update_subviews) ||
@@ -474,11 +479,20 @@ btn_install(void)
 		return false;
 	snprintf(name, sizeof(name), "MAK4ButtonTracker_%lx", (unsigned long)(uintptr_t)&btn_install);
 	if (!btn_tracker) {
-		btn_tracker = objc_allocateClassPair(objc_getClass("NSObject"), name, 0);
-		class_addMethod(btn_tracker, sel_registerName("mouseEntered:"), (IMP)btn_entered, "v@:@");
-		class_addMethod(btn_tracker, sel_registerName("mouseExited:"), (IMP)btn_exited, "v@:@");
-		objc_registerClassPair(btn_tracker);
+		btn_tracker = objc_lookUpClass(name);
+		if (!btn_tracker) {
+			btn_tracker = objc_allocateClassPair(objc_getClass("NSObject"),
+			    name, 0);
+			if (!btn_tracker)
+				return false;
+			objc_registerClassPair(btn_tracker);
+		}
 	}
+	/* Registered classes survive dlclose; rebind a retired image's callbacks. */
+	class_replaceMethod(btn_tracker, sel_registerName("mouseEntered:"),
+	    (IMP)btn_entered, "v@:@");
+	class_replaceMethod(btn_tracker, sel_registerName("mouseExited:"),
+	    (IMP)btn_exited, "v@:@");
 	if (!retire_previous(btn_update_method))
 		return false;
 	if (btn_use_vp) {
@@ -489,9 +503,9 @@ btn_install(void)
 		btn_real_vp_update_layer = method_setImplementation(btn_vp.update_layer, (IMP)vp_update_layer);
 		btn_real_vp_update_subviews = method_setImplementation(btn_vp.update_subviews, (IMP)vp_update_subviews);
 		btn_real_vp_update_subviews_anim = method_setImplementation(btn_vp.update_subviews_anim, (IMP)vp_update_subviews_anim);
-		return true;
 	}
-	btn_real_update = method_setImplementation(btn_update_method, (IMP)btn_update);
+	if (btn_update_method)
+		btn_real_update = method_setImplementation(btn_update_method, (IMP)btn_update);
 	return true;
 }
 
@@ -511,7 +525,8 @@ btn_uninstall(void)
 			method_setImplementation(btn_vp.update_subviews, btn_real_vp_update_subviews);
 		if (method_getImplementation(btn_vp.update_subviews_anim) == (IMP)vp_update_subviews_anim)
 			method_setImplementation(btn_vp.update_subviews_anim, btn_real_vp_update_subviews_anim);
-	} else if (btn_update_method &&
+	}
+	if (btn_update_method &&
 	    method_getImplementation(btn_update_method) == (IMP)btn_update) {
 		method_setImplementation(btn_update_method, btn_real_update);
 	}

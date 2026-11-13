@@ -1,6 +1,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <dlfcn.h>
+#include <mach-o/dyld.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdio.h>
@@ -25,6 +26,27 @@ pixels(CALayer *layer)
 	CGContextScaleCTM(context.CGContext, 64 / size.width, 64 / size.height);
 	[layer renderInContext:context.CGContext];
 	return [NSData dataWithBytes:bitmap.bitmapData length:64 * 256];
+}
+
+static int
+mapped(const char *path)
+{
+	uint32_t i;
+
+	for (i = 0; i < _dyld_image_count(); i++)
+		if (!strcmp(_dyld_get_image_name(i), path))
+			return 1;
+	return 0;
+}
+
+static void
+drain(void)
+{
+	NSDate *until = [NSDate dateWithTimeIntervalSinceNow:1.3];
+
+	while (until.timeIntervalSinceNow > 0)
+		[NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode
+		    beforeDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
 }
 
 int
@@ -86,6 +108,8 @@ main(int argc, char **argv)
 		for (cycle = 0; cycle < 8; cycle++) {
 			CHECK(!strncmp(call("set", argv[2]), "PASS:", 5));
 			for (i = 0; i < 3; i++) {
+				id oxygen;
+
 				button = [window standardWindowButton:i];
 				[button layoutSubtreeIfNeeded];
 				[button updateLayer];
@@ -94,6 +118,12 @@ main(int argc, char **argv)
 				CHECK(button.action == actions[i] && button.target == targets[i]);
 				CHECK(NSEqualRects(button.frame, frames[i]) && !button.hidden);
 				CHECK(button.trackingAreas.count == tracking[i] + 1);
+				/* Compatibility renderers still use the cell entry point. */
+				oxygen = button.layer.contents;
+				button.layer.contents = nil;
+				((void (*)(id, SEL, NSRect, id))objc_msgSend)(button.cell,
+				    selector, button.bounds, button);
+				CHECK(button.layer.contents == oxygen);
 			}
 			CHECK([window standardWindowButton:0].layer.contents !=
 			    [window standardWindowButton:1].layer.contents);
@@ -134,8 +164,29 @@ main(int argc, char **argv)
 			}
 			[late close];
 		}
+		CHECK(dlclose(library) == 0);
+		drain();
+		CHECK(!mapped(argv[1]));
+		for (cycle = 0; cycle < 4; cycle++) {
+			library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
+			CHECK(library);
+			call = dlsym(library, "mak4_buttons_call");
+			CHECK(call);
+			CHECK(!strncmp(call("set", argv[2]), "PASS:", 5));
+			for (i = 0; i < 3; i++) {
+				button = [window standardWindowButton:i];
+				[button layoutSubtreeIfNeeded];
+				[button updateLayer];
+				CHECK(button.layer.contents && button.subviews.count == 0);
+				CHECK(button.trackingAreas.count == tracking[i] + 1);
+			}
+			CHECK(!strncmp(call("restore", ""), "PASS:", 5));
+			CHECK(dlclose(library) == 0);
+			drain();
+			CHECK(!mapped(argv[1]));
+		}
 		[window close];
-		puts("PASS: eight AppKit update cycles preserve actions and frames, restore native pixels, method and tracking areas");
+		puts("PASS: eight update cycles and four image reloads preserve native actions, frames, pixels and tracking areas; both render paths replace button contents");
 	}
 	return 0;
 }

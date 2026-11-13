@@ -14,7 +14,7 @@ See
 .Ss Artwork
 .Pa src/buttons/export.cpp
 follows the Oxygen window decoration of KDE 4.11.
-The program renders each button at 20 points in five states, light and dark, at two scales.
+The program renders each button at 22 points in five states, light and dark, at two scales.
 The images are committed under
 .Pa assets/buttons .
 .Ss Controller
@@ -31,12 +31,20 @@ Receives sandbox read extensions for the runtime and the artwork.
 .Pp
 The controller observes the running applications, so a new app receives the buttons at launch.
 .Ss Runtime
-.Pa src/buttons/runtime.cpp
-replaces \f(CRupdateLayerWithFrame:inView:\fR of \f(CR_NSThemeWidgetCell\fR.
+.Pa src/buttons/runtime.c
+replaces \f(CRupdateLayerWithFrame:inView:\fR of \f(CR_NSThemeWidgetCell\fR
+and the layout and update methods of \f(CRNSThemeWidgetAquaduckVisualProvider\fR.
+Both paths remain hooked because an app can use either renderer.
 The replacement sets the Oxygen image for the state of the button as the layer contents.
+The visual-provider path removes its native hosted subviews before drawing.
+.Pp
 AppKit lights all three buttons when the pointer enters the group.
 Oxygen highlights only the button under the pointer.
 A tracking area on each button redraws that button on entry and exit.
+.Pp
+Restore removes those areas, clears replacement contents and restores both sets of methods.
+The tracker class survives image unloading; a reloaded runtime reuses the class
+and binds its current callbacks before adding tracking areas.
 .Ss Appearance catalogs
 AppKit reads the macOS button artwork from the catalogs in \f(CRSystemAppearance.bundle\fR.
 That bundle is on the sealed system volume.
