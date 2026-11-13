@@ -37,6 +37,9 @@ main(void)
 		CHECK(mak4_buttons_update_method());
 		CHECK(!mak4_buttons_update_matches(NULL));
 		CHECK(!mak4_buttons_vp_contract(NULL));
+		CHECK(!mak4_buttons_vp_named_contract("NoSuchButtonProvider", &vp));
+		CHECK(mak4_buttons_vp_named_contract(
+		    "NSThemeWidgetAppearanceBasedVisualProvider", &vp));
 		if (objc_getClass("NSThemeWidgetAquaduckVisualProvider")) {
 			CHECK(mak4_buttons_vp_contract(&vp));
 			CHECK(vp.layout && vp.layout_anim && vp.update_layer &&

@@ -45,7 +45,8 @@ mak4_buttons_update_method(void)
 }
 
 int
-mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *out)
+mak4_buttons_vp_named_contract(const char *name,
+    struct mak4_buttons_vp_contract *out)
 {
 	static const char *const void0[] = { "@", ":" };
 	static const char *const bool1[] = { "@", ":", "B" };
@@ -55,7 +56,7 @@ mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *out)
 	if (!out)
 		return 0;
 	memset(&vp, 0, sizeof(vp));
-	cls = objc_getClass("NSThemeWidgetAquaduckVisualProvider");
+	cls = objc_getClass(name);
 	if (!cls)
 		return 0;
 	vp.layout = class_getInstanceMethod(cls, sel_registerName("layout"));
@@ -84,4 +85,11 @@ mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *out)
 		return 0;
 	*out = vp;
 	return 1;
+}
+
+int
+mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *out)
+{
+	return mak4_buttons_vp_named_contract(
+	    "NSThemeWidgetAquaduckVisualProvider", out);
 }

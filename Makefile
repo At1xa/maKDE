@@ -2881,3 +2881,17 @@ test-menubar-fade: build/menubar-fade-test build/menubar-fade-import-test
 	./build/menubar-fade-test
 	./build/menubar-fade-import-test
 test-suite: test-overview-wallpaper test-menubar-fade
+
+
+build/buttons-restore-old-sdk-probe: scripts/buttons-restore-probe.m
+	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -Wl,-platform_version,macos,11.0,15.5 $< -framework AppKit -framework QuartzCore -o $@
+
+.PHONY: test-buttons-renderers
+test-buttons-renderers: build/buttons-restore-probe build/buttons-restore-old-sdk-probe build/window-buttons.dylib
+	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/assets/buttons"
+	./build/buttons-restore-old-sdk-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/assets/buttons"
+
+
+
+build/buttons-provider-probe: scripts/buttons-provider-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -lobjc -o $@

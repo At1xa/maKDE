@@ -33,8 +33,10 @@ The controller observes the running applications, so a new app receives the butt
 .Ss Runtime
 .Pa src/buttons/runtime.c
 replaces \f(CRupdateLayerWithFrame:inView:\fR of \f(CR_NSThemeWidgetCell\fR
-and the layout and update methods of \f(CRNSThemeWidgetAquaduckVisualProvider\fR.
-Both paths remain hooked because an app can use either renderer.
+and the layout and update methods of \f(CRNSThemeWidgetAquaduckVisualProvider\fR
+and \f(CRNSThemeWidgetAppearanceBasedVisualProvider\fR.
+All paths remain hooked because AppKit selects a renderer using the application's linked SDK.
+Applications linked against SDK 15.5 use the appearance provider on macOS 27.
 The replacement sets the Oxygen image for the state of the button as the layer contents.
 The visual-provider path removes its native hosted subviews before drawing.
 .Pp
@@ -45,6 +47,16 @@ A tracking area on each button redraws that button on entry and exit.
 Restore removes those areas, clears replacement contents and restores both sets of methods.
 The tracker class survives image unloading; a reloaded runtime reuses the class
 and binds its current callbacks before adding tracking areas.
+.Ss Verification
+.Pa scripts/buttons-provider-probe.c
+captures method encodings, image UUIDs and
+4096 instruction bytes for the appearance provider without calling its methods.
+The probe takes an existing empty output directory and refuses existing captures.
+.Pp
+.Pa scripts/buttons-restore-probe.m
+checks native actions, frames, tracking areas,
+rendering and restoration across eight cycles and four image reloads.
+Build the probe against SDK 15.5 as well as the current SDK to exercise both providers.
 .Ss Appearance catalogs
 AppKit reads the macOS button artwork from the catalogs in \f(CRSystemAppearance.bundle\fR.
 That bundle is on the sealed system volume.

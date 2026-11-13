@@ -15,6 +15,8 @@ struct mak4_buttons_vp_contract {
 
 int mak4_buttons_update_matches(Method method);
 Method mak4_buttons_update_method(void);
+int mak4_buttons_vp_named_contract(const char *name,
+    struct mak4_buttons_vp_contract *out);
 int mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *out);
 
 #endif

@@ -1,17 +1,6 @@
-/* Oxygen window buttons in a live AppKit app: the close / minimize / zoom "traffic
- * lights" show KDE Oxygen's (or Aurorae's) buttons (assets/buttons, see export.cpp).
- * Loaded by the native app controller (controller.mm); nothing on disk changes.
- *
- * On macOS 26/27, standard window buttons (_NSThemeWidget / _NSThemeWidgetCell)
- * render through NSThemeWidgetAquaduckVisualProvider, which attaches a SwiftUI
- * hosting subview (_NSCoreHostingView<ThemeWidgetView>) during layout. The hooks
- * retire that native subview via removeSubviews and draw the replacement image
- * onto the button's backing layer instead, scaled to the button's native bounds.
- * On older AppKit without NSThemeWidgetAquaduckVisualProvider, the runtime falls
- * back to _NSThemeWidgetCell updateLayerWithFrame:inView:. AppKit lights all
- * three buttons up together on hover; Oxygen highlights only the button under
- * the pointer, so each button also gets a tracking area that redraws it on
- * enter/exit. */
+/* Oxygen window buttons replace both AppKit visual providers and the legacy
+ * cell renderer. The provider methods retire native hosted subviews before
+ * drawing into the button layer. Tracking keeps hover local to one button. */
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
@@ -47,12 +36,31 @@ static const char *const btn_states[BTN_STATES] = {
 	"active", "inactive", "hover", "pressed", "disabled"
 };
 static bool btn_use_vp;
-static struct mak4_buttons_vp_contract btn_vp;
-static IMP btn_real_vp_layout;
-static IMP btn_real_vp_layout_anim;
-static IMP btn_real_vp_update_layer;
-static IMP btn_real_vp_update_subviews;
-static IMP btn_real_vp_update_subviews_anim;
+enum { VP_LAYOUT, VP_LAYOUT_ANIM, VP_LAYER, VP_SUBVIEWS, VP_ANIM, VP_METHODS };
+struct button_provider {
+	const char *name;
+	Class cls;
+	Method methods[VP_METHODS];
+	IMP original[VP_METHODS];
+};
+static struct button_provider providers[] = {
+	{ .name = "NSThemeWidgetAquaduckVisualProvider" },
+	{ .name = "NSThemeWidgetAppearanceBasedVisualProvider" }
+};
+#define PROVIDERS (sizeof(providers) / sizeof(providers[0]))
+
+static IMP
+provider_original(id self, unsigned method)
+{
+	size_t i;
+
+	for (i = 0; i < PROVIDERS; i++)
+		if (providers[i].cls && MSG1(BOOL, self, "isKindOfClass:",
+		    Class, providers[i].cls))
+			return providers[i].original[method];
+	abort();
+}
+
 static Method btn_update_method;
 static IMP btn_real_update;
 static Class btn_tracker;
@@ -322,7 +330,7 @@ vp_layout(id self, SEL cmd)
 {
 	if (vp_render(self))
 		return;
-	((void (*)(id, SEL))btn_real_vp_layout)(self, cmd);
+	((void (*)(id, SEL))provider_original(self, VP_LAYOUT))(self, cmd);
 }
 
 static void
@@ -330,7 +338,7 @@ vp_layout_anim(id self, SEL cmd)
 {
 	if (vp_render(self))
 		return;
-	((void (*)(id, SEL))btn_real_vp_layout_anim)(self, cmd);
+	((void (*)(id, SEL))provider_original(self, VP_LAYOUT_ANIM))(self, cmd);
 }
 
 static void
@@ -338,7 +346,7 @@ vp_update_layer(id self, SEL cmd)
 {
 	if (vp_render(self))
 		return;
-	((void (*)(id, SEL))btn_real_vp_update_layer)(self, cmd);
+	((void (*)(id, SEL))provider_original(self, VP_LAYER))(self, cmd);
 }
 
 static void
@@ -346,7 +354,7 @@ vp_update_subviews(id self, SEL cmd, bool include_title)
 {
 	if (vp_render(self))
 		return;
-	((void (*)(id, SEL, bool))btn_real_vp_update_subviews)(self, cmd, include_title);
+	((void (*)(id, SEL, bool))provider_original(self, VP_SUBVIEWS))(self, cmd, include_title);
 }
 
 static void
@@ -354,7 +362,7 @@ vp_update_subviews_anim(id self, SEL cmd)
 {
 	if (vp_render(self))
 		return;
-	((void (*)(id, SEL))btn_real_vp_update_subviews_anim)(self, cmd);
+	((void (*)(id, SEL))provider_original(self, VP_ANIM))(self, cmd);
 }
 
 static void
@@ -435,46 +443,69 @@ retire_previous(Method method)
 	return true;
 }
 
+static IMP provider_hooks[VP_METHODS] = {
+	(IMP)vp_layout, (IMP)vp_layout_anim, (IMP)vp_update_layer,
+	(IMP)vp_update_subviews, (IMP)vp_update_subviews_anim
+};
+
 static bool
 hooks_installed(void)
 {
+	size_t i;
+	unsigned j;
+
 	if (!btn_installed)
 		return false;
 	if (btn_update_method &&
 	    method_getImplementation(btn_update_method) != (IMP)btn_update)
 		return false;
-	if (btn_use_vp)
-		return method_getImplementation(btn_vp.layout) == (IMP)vp_layout &&
-		    method_getImplementation(btn_vp.layout_anim) == (IMP)vp_layout_anim &&
-		    method_getImplementation(btn_vp.update_layer) == (IMP)vp_update_layer &&
-		    method_getImplementation(btn_vp.update_subviews) == (IMP)vp_update_subviews &&
-		    method_getImplementation(btn_vp.update_subviews_anim) == (IMP)vp_update_subviews_anim;
-	return btn_update_method &&
-	    method_getImplementation(btn_update_method) == (IMP)btn_update;
+	for (i = 0; i < PROVIDERS; i++)
+		for (j = 0; providers[i].cls && j < VP_METHODS; j++)
+			if (method_getImplementation(providers[i].methods[j]) !=
+			    provider_hooks[j])
+				return false;
+	return true;
 }
 
 static bool
 any_hook_installed(void)
 {
-	if (btn_use_vp)
-		return (btn_update_method &&
-		    method_getImplementation(btn_update_method) == (IMP)btn_update) ||
-		    (btn_vp.layout && method_getImplementation(btn_vp.layout) == (IMP)vp_layout) ||
-		    (btn_vp.layout_anim && method_getImplementation(btn_vp.layout_anim) == (IMP)vp_layout_anim) ||
-		    (btn_vp.update_layer && method_getImplementation(btn_vp.update_layer) == (IMP)vp_update_layer) ||
-		    (btn_vp.update_subviews && method_getImplementation(btn_vp.update_subviews) == (IMP)vp_update_subviews) ||
-		    (btn_vp.update_subviews_anim && method_getImplementation(btn_vp.update_subviews_anim) == (IMP)vp_update_subviews_anim);
-	return btn_update_method &&
-	    method_getImplementation(btn_update_method) == (IMP)btn_update;
+	size_t i;
+	unsigned j;
+
+	if (btn_update_method &&
+	    method_getImplementation(btn_update_method) == (IMP)btn_update)
+		return true;
+	for (i = 0; i < PROVIDERS; i++)
+		for (j = 0; providers[i].cls && j < VP_METHODS; j++)
+			if (method_getImplementation(providers[i].methods[j]) ==
+			    provider_hooks[j])
+				return true;
+	return false;
 }
 
 static bool
 btn_install(void)
 {
 	char name[64];
+	struct mak4_buttons_vp_contract vp;
+	size_t i;
+	unsigned j;
 
 	btn_update_method = mak4_buttons_update_method();
-	btn_use_vp = mak4_buttons_vp_contract(&btn_vp) != 0;
+	btn_use_vp = false;
+	for (i = 0; i < PROVIDERS; i++) {
+		providers[i].cls = NULL;
+		if (!mak4_buttons_vp_named_contract(providers[i].name, &vp))
+			continue;
+		providers[i].cls = objc_getClass(providers[i].name);
+		providers[i].methods[VP_LAYOUT] = vp.layout;
+		providers[i].methods[VP_LAYOUT_ANIM] = vp.layout_anim;
+		providers[i].methods[VP_LAYER] = vp.update_layer;
+		providers[i].methods[VP_SUBVIEWS] = vp.update_subviews;
+		providers[i].methods[VP_ANIM] = vp.update_subviews_anim;
+		btn_use_vp = true;
+	}
 	if (!btn_use_vp && !btn_update_method)
 		return false;
 	snprintf(name, sizeof(name), "MAK4ButtonTracker_%lx", (unsigned long)(uintptr_t)&btn_install);
@@ -495,15 +526,14 @@ btn_install(void)
 	    (IMP)btn_exited, "v@:@");
 	if (!retire_previous(btn_update_method))
 		return false;
-	if (btn_use_vp) {
-		if (!retire_previous(btn_vp.layout))
+	for (i = 0; i < PROVIDERS; i++)
+		if (providers[i].cls &&
+		    !retire_previous(providers[i].methods[VP_LAYOUT]))
 			return false;
-		btn_real_vp_layout = method_setImplementation(btn_vp.layout, (IMP)vp_layout);
-		btn_real_vp_layout_anim = method_setImplementation(btn_vp.layout_anim, (IMP)vp_layout_anim);
-		btn_real_vp_update_layer = method_setImplementation(btn_vp.update_layer, (IMP)vp_update_layer);
-		btn_real_vp_update_subviews = method_setImplementation(btn_vp.update_subviews, (IMP)vp_update_subviews);
-		btn_real_vp_update_subviews_anim = method_setImplementation(btn_vp.update_subviews_anim, (IMP)vp_update_subviews_anim);
-	}
+	for (i = 0; i < PROVIDERS; i++)
+		for (j = 0; providers[i].cls && j < VP_METHODS; j++)
+			providers[i].original[j] = method_setImplementation(
+			    providers[i].methods[j], provider_hooks[j]);
 	if (btn_update_method)
 		btn_real_update = method_setImplementation(btn_update_method, (IMP)btn_update);
 	return true;
@@ -512,20 +542,17 @@ btn_install(void)
 static void
 btn_uninstall(void)
 {
+	size_t i;
+	unsigned j;
+
 	if (!btn_installed)
 		return;
-	if (btn_use_vp) {
-		if (method_getImplementation(btn_vp.layout) == (IMP)vp_layout)
-			method_setImplementation(btn_vp.layout, btn_real_vp_layout);
-		if (method_getImplementation(btn_vp.layout_anim) == (IMP)vp_layout_anim)
-			method_setImplementation(btn_vp.layout_anim, btn_real_vp_layout_anim);
-		if (method_getImplementation(btn_vp.update_layer) == (IMP)vp_update_layer)
-			method_setImplementation(btn_vp.update_layer, btn_real_vp_update_layer);
-		if (method_getImplementation(btn_vp.update_subviews) == (IMP)vp_update_subviews)
-			method_setImplementation(btn_vp.update_subviews, btn_real_vp_update_subviews);
-		if (method_getImplementation(btn_vp.update_subviews_anim) == (IMP)vp_update_subviews_anim)
-			method_setImplementation(btn_vp.update_subviews_anim, btn_real_vp_update_subviews_anim);
-	}
+	for (i = 0; i < PROVIDERS; i++)
+		for (j = 0; providers[i].cls && j < VP_METHODS; j++)
+			if (method_getImplementation(providers[i].methods[j]) ==
+			    provider_hooks[j])
+				method_setImplementation(providers[i].methods[j],
+				    providers[i].original[j]);
 	if (btn_update_method &&
 	    method_getImplementation(btn_update_method) == (IMP)btn_update) {
 		method_setImplementation(btn_update_method, btn_real_update);
