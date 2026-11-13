@@ -2871,9 +2871,13 @@ build/overview-wallpaper-test: tests/overview-wallpaper.c src/dock/overview-noti
 build/menubar-fade-test: tests/menubar-fade.c src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.c src/dock/fade-channel.h src/dock/import-page.h build/import-page.o build/code-page.o build/calls.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/import-page.o build/code-page.o build/calls.o -framework CoreGraphics -framework CoreFoundation -o $@
 
+build/menubar-fade-import-test: tests/menubar-fade-import.c src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.c src/dock/fade-channel.h src/dock/import-page.h build/import-page.o build/code-page.o build/calls.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/import-page.o build/code-page.o build/calls.o -framework CoreGraphics -framework CoreFoundation -F/System/Library/PrivateFrameworks -framework SkyLight -o $@
+
 .PHONY: test-overview-wallpaper test-menubar-fade
 test-overview-wallpaper: build/overview-wallpaper-test
 	./build/overview-wallpaper-test
-test-menubar-fade: build/menubar-fade-test
+test-menubar-fade: build/menubar-fade-test build/menubar-fade-import-test
 	./build/menubar-fade-test
+	./build/menubar-fade-import-test
 test-suite: test-overview-wallpaper test-menubar-fade

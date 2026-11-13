@@ -110,13 +110,13 @@ main(void)
 	CHECK(bytes);
 	memcpy(bytes, MSG(const void *, data, "bytes"), length);
 	CHECK(mak4_icon_bitmap_read(bytes, length, &h));
-	/* Prove the serialized channel order by changing pixels and decoding
-	 * them. */
+	/* Prove channel order and premultiplied alpha survive an opaque
+	 * native header repainted with transparent and translucent pixels. */
 	for (i = 0; i < sizeof(pixels); i += 4) {
-		pixels[i] = 73;
-		pixels[i + 1] = 127;
-		pixels[i + 2] = 181;
-		pixels[i + 3] = 255;
+		pixels[i] = i % 12 == 0 ? 0 : 37;
+		pixels[i + 1] = i % 12 == 0 ? 0 : 61;
+		pixels[i + 2] = i % 12 == 0 ? 0 : 89;
+		pixels[i + 3] = i % 12 == 0 ? 0 : 127;
 	}
 	memcpy(bytes + h.offset, pixels, sizeof(pixels));
 	data = MSG2(id, CLS("NSData"), "dataWithBytes:length:", const void *,
@@ -127,6 +127,7 @@ main(void)
 	CHECK(icon);
 	decoded = MSG(CGImageRef, icon, "CGImage");
 	CHECK(decoded);
+	memset(result, 0, sizeof(result));
 	context = CGBitmapContextCreate(result, 16, 16, 8, 64, colors,
 					kCGImageAlphaPremultipliedLast);
 	CHECK(context);
@@ -140,6 +141,6 @@ main(void)
 	free(bytes);
 	objc_autoreleasePoolPop(pool);
 	puts("PASS: URL factory variants, restoration and native RGBA bitmap "
-	     "round trip");
+	     "round trip with alpha");
 	return 0;
 }
