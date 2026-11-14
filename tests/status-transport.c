@@ -294,7 +294,8 @@ runowner(int argc, char **argv)
 	    BOOTSTRAP_NOT_PRIVILEGED && !reserved, "registration denied");
 	transfer(outputfd, &ready, sizeof(ready), 1);
 	bindowner();
-	dispatch_main();
+	CFRunLoopRun();
+	return 0;
 }
 
 static void

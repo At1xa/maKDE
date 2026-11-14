@@ -1,7 +1,9 @@
 #ifndef MAK4_STATUS_TRANSPORT_H
 #define MAK4_STATUS_TRANSPORT_H
 
-/* Requires status-pixels.h and Blocks. All endpoints run on the main queue. */
+/* Requires status-pixels.h and Blocks. Owner commands run on the main
+ * CFRunLoop in default, event-tracking and modal modes. Host callbacks run
+ * on the main queue. */
 struct mak4_status_host;
 struct mak4_status_owner;
 struct mak4_status_retry {

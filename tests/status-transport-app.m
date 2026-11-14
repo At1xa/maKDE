@@ -53,6 +53,7 @@ static double checktime;
 static struct mak4_status_host *host;
 static dispatch_queue_t commands;
 static mach_port_t pixels;
+static dispatch_source_t pixelsource;
 static char service[128], ownername[256];
 static uint64_t identities[2];
 static unsigned seen;
@@ -503,6 +504,8 @@ checkactions(void)
 		    "menu opens and cancels without invoking button action");
 		dispatch_sync(dispatch_get_main_queue(), ^{
 			withdrawing = 1;
+			dispatch_source_cancel(pixelsource);
+			pixelsource = nil;
 			require(bootstrap_look_up(bootstrap_port, service,
 			    &retiredhost) == KERN_SUCCESS, "retain old host");
 			mak4_status_host_stop(host);
@@ -517,6 +520,7 @@ checkactions(void)
 		    mach_port_type(mach_task_self(), retiredhost, &type) ==
 		    KERN_SUCCESS && (type & MACH_PORT_TYPE_DEAD_NAME),
 		    "host control receiver retired");
+		require(pixels == MACH_PORT_NULL, "pixel receiver retired");
 		mach_port_deallocate(mach_task_self(), retiredhost);
 		response = instruct(DISCONNECTED, MACH_PORT_NULL);
 		require(response.flags == WINDOWLESS,
@@ -665,7 +669,6 @@ main(int argc, char **argv)
 		char readarg[24], writearg[24], channel[64];
 		char *args[6];
 		struct reply response;
-		dispatch_source_t source;
 		posix_spawn_file_actions_t actions;
 
 		require(argc == 2 ||
@@ -719,10 +722,14 @@ main(int argc, char **argv)
 		    "native fallback before binding");
 		commands = dispatch_queue_create("org.mak4.fixture.commands",
 		    NULL);
-		source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
+		pixelsource = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
 		    pixels, 0, dispatch_get_main_queue());
-		dispatch_source_set_event_handler(source, ^{parentpixels();});
-		dispatch_resume(source);
+		dispatch_source_set_event_handler(pixelsource, ^{parentpixels();});
+		dispatch_source_set_cancel_handler(pixelsource, ^{
+			mak4_status_pixels_close(pixels);
+			pixels = MACH_PORT_NULL;
+		});
+		dispatch_resume(pixelsource);
 		dispatch_async(commands, ^{
 			kern_return_t result;
 

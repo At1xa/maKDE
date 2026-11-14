@@ -2922,3 +2922,10 @@ test-notification-owner: build/notification-owner-test
 	./build/notification-owner-test /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
 test-suite: test-notification-owner
 
+
+
+build/status-tracking-input-test: tests/status-tracking-input.c build/status-transport.o build/status-pixels.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/status-transport.o build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
+test-status-tracking-input: build/status-tracking-input-test
+	./build/status-tracking-input-test
+test-suite: test-status-tracking-input

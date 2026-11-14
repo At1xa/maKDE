@@ -75,7 +75,7 @@ struct mak4_status_host {
 struct mak4_status_owner {
 	mach_port_t receiver, host, pixels;
 	pid_t pid;
-	dispatch_source_t source;
+	CFRunLoopSourceRef source;
 	void (^command)(const char *, const char *);
 	int stopped;
 	unsigned references;
@@ -137,23 +137,13 @@ sendpacket(mach_port_t destination, mach_port_t receiver,
 }
 
 static kern_return_t
-receivepacket(mach_port_t port, mach_msg_timeout_t timeout,
-    struct received *received)
+decodepacket(mach_msg_header_t *header, struct received *received)
 {
-	mach_msg_header_t *header;
 	mach_msg_audit_trailer_t *audit;
 	kern_return_t result;
 	char *bytes, *separator;
 	size_t length;
 
-	memset(received, 0, sizeof(*received));
-	header = &received->message.packet.header;
-	result = mach_msg(header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
-	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0,
-	    sizeof(received->message), port, timeout, MACH_PORT_NULL);
-	if (result != KERN_SUCCESS)
-		return result;
 	result = KERN_INVALID_ARGUMENT;
 	if (header->msgh_id != CONTROL ||
 	    (header->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
@@ -165,8 +155,8 @@ receivepacket(mach_port_t port, mach_msg_timeout_t timeout,
 	    MACH_MSGH_BITS_REMOTE(header->msgh_bits) !=
 	    MACH_MSG_TYPE_PORT_SEND))
 		goto done;
-	bytes = received->message.packet.bytes;
-	length = received->message.packet.length;
+	bytes = ((struct packet *)header)->bytes;
+	length = ((struct packet *)header)->length;
 	if (length < 2 || length > CAPACITY || header->msgh_size !=
 	    round_msg(sizeof(*header) + sizeof(uint32_t) + length))
 		goto done;
@@ -175,7 +165,7 @@ receivepacket(mach_port_t port, mach_msg_timeout_t timeout,
 	    memchr(separator + 1, 0, bytes + length - separator - 1) !=
 	    bytes + length - 1)
 		goto done;
-	audit = (mach_msg_audit_trailer_t *)(received->message.bytes +
+	audit = (mach_msg_audit_trailer_t *)((unsigned char *)header +
 	    round_msg(header->msgh_size));
 	if (audit->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 ||
 	    audit->msgh_trailer_size < sizeof(*audit) ||
@@ -190,6 +180,22 @@ receivepacket(mach_port_t port, mach_msg_timeout_t timeout,
 done:
 	mach_msg_destroy(header);
 	return result;
+}
+
+static kern_return_t
+receivepacket(mach_port_t port, mach_msg_timeout_t timeout,
+    struct received *received)
+{
+	mach_msg_header_t *header;
+	kern_return_t result;
+
+	memset(received, 0, sizeof(*received));
+	header = &received->message.packet.header;
+	result = mach_msg(header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
+	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
+	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT), 0,
+	    sizeof(received->message), port, timeout, MACH_PORT_NULL);
+	return result == KERN_SUCCESS ? decodepacket(header, received) : result;
 }
 
 static void
@@ -790,6 +796,47 @@ mak4_status_host_retry(struct mak4_status_host *host, pid_t pid,
 	return result == KERN_SUCCESS;
 }
 
+static void
+releaseowner(struct mak4_status_owner *owner)
+{
+	if (--owner->references)
+		return;
+	release(owner->host);
+	release(owner->pixels);
+	if (owner->command)
+		Block_release(owner->command);
+	free(owner);
+}
+
+static mach_port_t
+ownerport(void *context)
+{
+	return ((struct mak4_status_owner *)context)->receiver;
+}
+
+static void *
+ownerinput(void *message, CFIndex size, CFAllocatorRef allocator,
+    void *context)
+{
+	struct mak4_status_owner *owner = context;
+	struct received received = {0};
+
+	(void)allocator;
+	++owner->references;
+	if (size >= (CFIndex)sizeof(mach_msg_header_t) &&
+	    decodepacket(message, &received) == KERN_SUCCESS) {
+		if (!owner->stopped && received.pid == owner->pid &&
+		    !received.control) {
+			owner->delivering++;
+			owner->command(received.command, received.argument);
+			owner->delivering--;
+		}
+		release(received.control);
+	}
+	releaseowner(owner);
+	return NULL;
+}
+
 struct mak4_status_owner *
 mak4_status_owner_bind(mach_port_t offered, const char *name,
     void (^command)(const char *, const char *))
@@ -798,6 +845,7 @@ mak4_status_owner_bind(mach_port_t offered, const char *name,
 	struct received received;
 	kern_return_t result;
 	mach_port_type_t type;
+	CFRunLoopSourceContext1 context = {0};
 
 	if (!command || !MACH_PORT_VALID(offered))
 		return NULL;
@@ -831,10 +879,6 @@ mak4_status_owner_bind(mach_port_t offered, const char *name,
 	}
 	owner->pixels = received.control;
 	owner->pid = received.pid;
-	owner->source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
-	    owner->receiver, 0, dispatch_get_main_queue());
-	if (!owner->source)
-		goto fail;
 	owner->command = Block_copy(command);
 	result = sendpacket(offered, owner->receiver, "confirm", name);
 	if (result == KERN_SUCCESS) {
@@ -846,52 +890,27 @@ mak4_status_owner_bind(mach_port_t offered, const char *name,
 			result = KERN_INVALID_ARGUMENT;
 		}
 	}
-	if (result != KERN_SUCCESS) {
-		Block_release(owner->command);
-		dispatch_source_cancel(owner->source);
-		dispatch_resume(owner->source);
-		dispatch_release(owner->source);
+	if (result != KERN_SUCCESS)
 		goto fail;
-	}
-	dispatch_source_set_event_handler(owner->source, ^{
-		struct received received;
-		kern_return_t result;
-		unsigned i;
-
-		for (i = 0; i < 32 && !owner->stopped; i++) {
-			result = receivepacket(owner->receiver, 0, &received);
-			if (result == MACH_RCV_TIMED_OUT)
-				break;
-			if (result != KERN_SUCCESS)
-				continue;
-			if (received.pid == owner->pid && !received.control) {
-				owner->delivering++;
-				owner->command(received.command,
-				    received.argument);
-				owner->delivering--;
-			}
-			release(received.control);
-		}
-	});
-	dispatch_source_set_cancel_handler(owner->source, ^{
-		mach_port_mod_refs(mach_task_self(), owner->receiver,
-		    MACH_PORT_RIGHT_RECEIVE, -1);
-		release(owner->host);
-		release(owner->pixels);
-		Block_release(owner->command);
-		dispatch_release(owner->source);
-		if (!--owner->references)
-			free(owner);
-	});
-	dispatch_resume(owner->source);
+	context.version = 1;
+	context.info = owner;
+	context.getPort = ownerport;
+	context.perform = ownerinput;
+	owner->source = CFRunLoopSourceCreate(NULL, 0, (void *)&context);
+	if (!owner->source)
+		goto fail;
+	CFRunLoopAddSource(CFRunLoopGetMain(), owner->source,
+	    kCFRunLoopCommonModes);
+	CFRunLoopAddSource(CFRunLoopGetMain(), owner->source,
+	    CFSTR("NSEventTrackingRunLoopMode"));
+	CFRunLoopAddSource(CFRunLoopGetMain(), owner->source,
+	    CFSTR("NSModalPanelRunLoopMode"));
 	return owner;
 fail:
 	if (MACH_PORT_VALID(owner->receiver))
 		mach_port_mod_refs(mach_task_self(), owner->receiver,
 		    MACH_PORT_RIGHT_RECEIVE, -1);
-	release(owner->host);
-	release(owner->pixels);
-	free(owner);
+	releaseowner(owner);
 	return NULL;
 }
 
@@ -902,7 +921,13 @@ mak4_status_owner_stop(struct mak4_status_owner *owner)
 		return;
 	owner->stopped = 1;
 	sendpacket(owner->host, owner->receiver, "goodbye", "");
-	dispatch_source_cancel(owner->source);
+	CFRunLoopSourceInvalidate(owner->source);
+	CFRelease(owner->source);
+	owner->source = NULL;
+	mach_port_mod_refs(mach_task_self(), owner->receiver,
+	    MACH_PORT_RIGHT_RECEIVE, -1);
+	owner->receiver = MACH_PORT_NULL;
+	releaseowner(owner);
 }
 
 int
@@ -985,8 +1010,7 @@ mak4_status_owner_message(struct mak4_status_owner *owner,
 				owner->command("remote-transport-retry", "");
 				owner->delivering--;
 			}
-			if (!--owner->references)
-				free(owner);
+			releaseowner(owner);
 		});
 	}
 	return result;
