@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "status-discovery.h"
+#include "../menubar/notification-owner.h"
 
 static int
 eligible(pid_t pid)
@@ -87,6 +88,7 @@ mak4_status_discover(void)
 		NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
 		    kCGWindowListOptionAll, kCGNullWindowID));
 
+		mak4_notification_owners((__bridge CFMutableSetRef)owners);
 		iconowners(owners);
 		for (NSDictionary *window in windows) {
 			NSNumber *pid = window[(__bridge id)kCGWindowOwnerPID];
