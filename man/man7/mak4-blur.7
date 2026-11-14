@@ -41,6 +41,14 @@ device resolution.
 Passive mode counts these chains per caller, as blurs after a
 colour node.
 .Pp
+KDE's Overview (\f(CRkwin/src/plugins/overview/Main.qml:296-322\fR) renders
+\f(CRKWinComponents.DesktopBackground\fR through Qt's \f(CRFastBlur\fR with radius 64.
+A full-screen theme background underlay has opacity 0.7.
+Mission Control requires replacement of its native appearance producer to
+reproduce that background.
+Adding filters or tint to wallpaper hosts retains
+the superseded producer.
+.Pp
 KWin blurs in the output's blending encoding.
 The passes operate directly on
 QuartzCore's display-space capture and preserve its pixel format.
@@ -49,13 +57,37 @@ region is copied to logical resolution, downsampled, upsampled and written at
 device resolution with clamped sampling.
 The last pass applies KWin's saturation
 matrix and repeating 256-by-256 noise texture.
+.Ss Panel material
+.Pa src/menubar/panel-material.c
+owns one backdrop layer through a replacement provider installed
+before the visual-effect view first updates.
+.Fn mak4_panel_material_install
+validates AppKit UUID
+\f(CR84d3429a-075d-366d-95d1-36b2d44e8b5d\fR, the implementation ivar and method
+encodings before installing an instance provider.
+.Fn mak4_panel_material_configure
+updates filters and the mask.
 .Pp
-KWin 6.8 has no backgroundcontrast effect.
-The panel's effect view uses a
-Gaussian fallback with matching width, normalised edges and saturation when the
-hook is inactive.
-The theme's translucent artwork and solid opacity twin are
-composed over the backdrop.
+Native material and tint layers
+are never constructed.
+Geometry and mask updates reuse the owned backdrop;
+appearance changes preserve the replacement provider.
+No filter scanning,
+hidden native tint layers or retry timer remains in this path.
+.Pp
+The backdrop uses the admitted behind-window capture group and a Gaussian
+filter with normalised edges.
+The WindowServer hook replaces this filter with
+KWin's passes when active.
+The panel owns a mask layer with compact centre
+stretching and applies saturation through its configured filter list.
+The theme's translucent artwork and solid opacity twin compose over the backdrop.
+.Pp
+\f(CRmake test-panel-material AUTO_INSTALL=0\fR checks provider, backdrop and mask
+disposal and repeated geometry, appearance and state changes without native
+material construction.
+The capture probe compares the replacement against
+the native capture group and verifies masked and unmasked pixels.
 .Ss Native contract
 The admitted QuartzCore UUID is \f(CR5b8ceda1-6957-3595-9775-333dde684699\fR.
 Installation validates the exact instructions and private call sites used by
@@ -97,14 +129,14 @@ region thinner than the levels require is still blurred.
 The last pass draws only inside the clip that QuartzCore composes.
 Every level
 still covers the whole region, as in KWin.
-.Pp
+.Ss Popup materials
 Applet popups take the panel's body over the same blur.
 A popup's outermost material is a backdrop, one solid
 fill and a chameleon layer.
 The status runtime gives that fill the theme
 background at 70% and hides the chameleon layer.
 Nested materials keep their own tint.
-.Pp
+.Ss Texture ownership
 Intermediate textures are reused per command queue at sizes rounded up to 64
 texels.
 Each level fills a corner of its texture, and every tap is clamped to
@@ -186,7 +218,10 @@ equivalent and the number of partial copies.
 - WindowServer/QuartzCore integration and GPU passes.
 .Pp
 .Pa src/menubar/panel-background.hpp
-- panel effect view, artwork and fallback filters.
+- artwork composition and material configuration.
+.Pp
+.Pa src/menubar/panel-material.c
+- panel backdrop, filters and mask lifecycle.
 .Pp
 .Pa scripts/kawase.hpp
 - KWin reference model.

@@ -1,0 +1,207 @@
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/objc.h"
+#include "../src/menubar/panel-material.h"
+
+struct parameters {
+	long long material, blending;
+	double radius;
+	unsigned char flags[8];
+};
+
+#define CHECK(e) do { if (!(e)) { \
+    fprintf(stderr, "%s:%d: failed %s\n", __FILE__, __LINE__, #e); \
+    exit(1); \
+} } while (0)
+
+static unsigned native_materials;
+static unsigned providers_destroyed;
+static unsigned resources_destroyed;
+static char resource_key;
+
+static void
+destroy_provider(id self, SEL cmd)
+{
+	struct objc_super super = {self,
+	    class_getSuperclass(object_getClass(self))};
+
+	providers_destroyed++;
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
+}
+
+static void
+destroy_resource(id self, SEL cmd)
+{
+	struct objc_super super = {self,
+	    class_getSuperclass(object_getClass(self))};
+
+	resources_destroyed++;
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
+}
+
+static void
+watch_resource(id object)
+{
+	Class sentinel;
+	id value;
+
+	sentinel = objc_getClass("MAK4MaterialResourceSentinel");
+	if (!sentinel) {
+		sentinel = objc_allocateClassPair(objc_getClass("NSObject"),
+		    "MAK4MaterialResourceSentinel", 0);
+		CHECK(sentinel);
+		CHECK(class_addMethod(sentinel, sel_registerName("dealloc"),
+		    (IMP)destroy_resource, "v16@0:8"));
+		objc_registerClassPair(sentinel);
+	}
+	value = MSG(id, (id)sentinel, "new");
+	objc_setAssociatedObject(object, &resource_key, value,
+	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	MSG(void, value, "release");
+}
+
+static id
+native_make(id self, SEL cmd, struct parameters parameters, id appearance)
+{
+	(void)self;
+	(void)cmd;
+	(void)parameters;
+	(void)appearance;
+	native_materials++;
+	return nil;
+}
+
+static id
+only_backdrop(id view)
+{
+	id root, children, backdrop;
+
+	root = MSG(id, view, "layer");
+	children = MSG(id, root, "sublayers");
+	CHECK(MSG(unsigned long, children, "count") == 1);
+	backdrop = MSG1(id, children, "objectAtIndex:", unsigned long, 0);
+	CHECK(!strcmp(object_getClassName(backdrop), "CABackdropLayer"));
+	CHECK(!MSG(BOOL, backdrop, "isHidden"));
+	CHECK(!strcmp(MSG(const char *, MSG(id, backdrop, "groupName"),
+	    "UTF8String"), "NSCGSWindowBehindWindowCaptureBackdropGroup"));
+	return backdrop;
+}
+
+int
+main(void)
+{
+	static const char *classes[] = {
+		"NSVisualEffectViewCoreUIImpl",
+		"NSVisualEffectViewColorMatrixImpl",
+		"NSVisualEffectViewDesignLibraryImpl"
+	};
+	void *pool;
+	id view, stock, backdrop, list, appearance, image, owner;
+	Method methods[3];
+	IMP originals[3];
+	CGColorSpaceRef colors;
+	CGContextRef context;
+	CGImageRef mask;
+	CGRect frame;
+	unsigned i;
+
+	pool = objc_autoreleasePoolPush();
+	MSG(id, CLS("NSApplication"), "sharedApplication");
+	stock = MSG(id, CLS("NSVisualEffectView"), "new");
+	MSG1(void, stock, "setWantsLayer:", BOOL, YES);
+	MSG(void, stock, "updateLayer");
+	CHECK(!mak4_panel_material_install(stock));
+	MSG(void, stock, "release");
+	for (i = 0; i < 3; i++) {
+		methods[i] = class_getInstanceMethod(objc_getClass(classes[i]),
+		    sel_registerName(
+		    "makeMaterialLayerWithParameters:appearance:"));
+		CHECK(methods[i]);
+		originals[i] = method_setImplementation(methods[i],
+		    (IMP)native_make);
+	}
+	view = MSG(id, CLS("NSVisualEffectView"), "new");
+	CHECK(mak4_panel_material_install(view));
+	CHECK(mak4_panel_material_install(view));
+	CHECK(mak4_panel_material_owned(view));
+	owner = object_getIvar(view, class_getInstanceVariable(
+	    objc_getClass("NSVisualEffectView"), "_impl"));
+	CHECK(class_addMethod(object_getClass(owner),
+	    sel_registerName("dealloc"), (IMP)destroy_provider, "v16@0:8"));
+	MSG1(void, view, "setWantsLayer:", BOOL, YES);
+	CHECK(mak4_panel_material_configure(view, 5, 150, NULL,
+	    CGSizeMake(120, 48), 1));
+	MSG(void, view, "updateLayer");
+	backdrop = only_backdrop(view);
+	watch_resource(backdrop);
+	list = MSG(id, backdrop, "filters");
+	CHECK(MSG(unsigned long, list, "count") == 2);
+	CHECK(mak4_panel_material_configure(view, 5, 150, NULL,
+	    CGSizeMake(120, 48), 1));
+	CHECK(MSG(id, backdrop, "filters") == list);
+	colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	context = CGBitmapContextCreate(NULL, 20, 20, 8, 80, colors,
+	    kCGImageAlphaPremultipliedLast);
+	CGColorSpaceRelease(colors);
+	CHECK(context);
+	CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+	CGContextFillRect(context, CGRectMake(0, 0, 10, 20));
+	mask = CGBitmapContextCreateImage(context);
+	CGContextRelease(context);
+	image = MSG2(id, MSG(id, CLS("NSImage"), "alloc"),
+	    "initWithCGImage:size:", CGImageRef, mask, CGSize,
+	    CGSizeMake(20, 20));
+	MSG1(void, view, "setMaskImage:", id, image);
+	MSG(void, image, "release");
+	for (i = 0; i < 12; i++) {
+		frame = CGRectMake(0, 0, 120 + i, 48 + i);
+		MSG1(void, view, "setFrame:", CGRect, frame);
+		MSG1(void, view, "setBlendingMode:", long, i % 2);
+		MSG1(void, view, "setState:", long, i % 2);
+		appearance = MSG1(id, CLS("NSAppearance"),
+		    "appearanceNamed:", id,
+		    STR(i % 2 ? "NSAppearanceNameDarkAqua" :
+		    "NSAppearanceNameAqua"));
+		MSG1(void, view, "setAppearance:", id, appearance);
+		MSG(void, view, "_resetImplIfNeeded");
+		CHECK(mak4_panel_material_configure(view, 5, 150, mask,
+		    frame.size, 1));
+		MSG(void, view, "updateLayer");
+		CHECK(mak4_panel_material_owned(view));
+		CHECK(only_backdrop(view) == backdrop);
+		CHECK(MSG(id, backdrop, "filters") == list);
+		CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+		    frame));
+		CHECK(MSG(id, backdrop, "mask"));
+	}
+	watch_resource(MSG(id, backdrop, "mask"));
+	CHECK(!native_materials);
+	CHECK(mak4_panel_material_configure(view, 0, 100, NULL,
+	    CGSizeMake(120, 48), 1));
+	CHECK(!MSG(unsigned long, MSG(id, backdrop, "filters"), "count"));
+	CGImageRelease(mask);
+	MSG(void, view, "release");
+	for (i = 0; i < 3; i++)
+		method_setImplementation(methods[i], originals[i]);
+	objc_autoreleasePoolPop(pool);
+	CHECK(providers_destroyed == 1);
+	for (i = 0; i < 10 && resources_destroyed < 2; i++) {
+		pool = objc_autoreleasePoolPush();
+		MSG(void, CLS("CATransaction"), "flush");
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0);
+		objc_autoreleasePoolPop(pool);
+	}
+	printf("disposed providers=%u resources=%u\n", providers_destroyed,
+	    resources_destroyed);
+	CHECK(resources_destroyed == 2);
+	puts("PASS: owned material survives geometry, appearance, mask "
+	    "and state "
+	    "changes without native production");
+	return 0;
+}

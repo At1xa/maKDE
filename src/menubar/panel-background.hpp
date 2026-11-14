@@ -9,6 +9,7 @@
 #include "surface-config.hpp"
 #include "panel-appearance.h"
 #include "panel-blur.h"
+#include "panel-material.h"
 #include "panel-theme.h"
 #include "window-coverage.h"
 #include "panel-image.hpp"
@@ -116,52 +117,6 @@ inline bool ownsBackground(NSDictionary *config){
 // shaders (make kawase-sigma; radius 2/4/8/16 pt -> sigma 3.6/7.5/15.5/31.4 px at 2x).
 using ColorMatrix = mak4_color_matrix;
 inline ColorMatrix saturationMatrix(double saturation){return mak4_panel_saturation_matrix(saturation);}
-// AppKit's NSVisualEffectView sets up the WindowServer backdrop (a bare CABackdropLayer in our
-// own window is ignored); its public maskImage takes the Oxygen panel mask. Only its private
-// filter list is replaced with KWin's, and its own tint layers are hidden. Absent private
-// classes leave the effect view's stock material rather than failing.
-inline CALayer *findBackdrop(CALayer *layer){
-    if([NSStringFromClass(layer.class) isEqual:@"CABackdropLayer"])return layer;
-    for(CALayer *child in layer.sublayers)if(CALayer *found=findBackdrop(child))return found;
-    return nil;
-}
-inline bool kwinFilters(NSVisualEffectView *view,Blur blur){
-    const double sigma=mak4_panel_blur_sigma(blur.strength);
-    CALayer *backdrop=view.layer?findBackdrop(view.layer):nil;
-    Class filterClass=NSClassFromString(@"CAFilter");
-    if(!backdrop || !filterClass)return false;
-    auto filter=[&](NSString *type){return ((id(*)(Class,SEL,NSString *))objc_msgSend)(filterClass,sel_registerName("filterWithType:"),type);};
-    NSMutableArray *filters=[NSMutableArray new];
-    // Without inputNormalizeEdges, blur_surface fails on a layer shorter than 2.8 x radius,
-    // which the 48 pt panel is from strength 6 up (make probe-backdrop-edge). It also comes
-    // closest to KWin's clamp-to-edge (make probe-backdrop-kwin).
-    SEL wrap=sel_registerName("valueWithCAColorMatrix:");
-    if(sigma){
-        id gaussian=filter(@"gaussianBlur");
-        [gaussian setValue:@(sigma) forKey:@"inputRadius"];[gaussian setValue:@YES forKey:@"inputNormalizeEdges"];[filters addObject:gaussian];
-        if(blur.saturation!=100 && [NSValue respondsToSelector:wrap]){
-            id matrix=filter(@"colorMatrix");
-            [matrix setValue:((NSValue *(*)(Class,SEL,ColorMatrix))objc_msgSend)(NSValue.class,wrap,saturationMatrix(blur.saturation/100.0)) forKey:@"inputColorMatrix"];
-            [filters addObject:matrix];
-        }
-    }
-    [CATransaction begin];[CATransaction setDisableActions:YES];
-    backdrop.filters=filters;
-    if([backdrop respondsToSelector:sel_registerName("setMarginWidth:")])[backdrop setValue:@0 forKey:@"marginWidth"];
-    if([backdrop respondsToSelector:sel_registerName("setScale:")])[backdrop setValue:@1 forKey:@"scale"];
-    for(CALayer *sibling in backdrop.superlayer.sublayers)if(sibling!=backdrop)sibling.hidden=YES; // AppKit's material tints
-    [CATransaction commit];
-    return true;
-}
-// AppKit creates the backdrop a run-loop turn after the view first displays: retry briefly,
-// only after a reconfiguration, never while idle.
-inline void applyKWinFilters(NSVisualEffectView *view,NSString *key,Blur blur,int attempts=20){
-    if(!view.window || ![view.identifier isEqual:key] || kwinFilters(view,blur) || attempts<=0)return;
-    __weak NSVisualEffectView *weak=view;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,25*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
-        if(NSVisualEffectView *strong=weak)applyKWinFilters(strong,key,blur,attempts-1);
-    });
-}
 // One click-through window per display holding, bottom to top, what KWin draws for a panel:
 // the blurred backdrop inside the panel mask, the panel shadow
 // (PanelShadows tiles placed by ShadowItem), then the cached Oxygen frame. Layer contents are
@@ -349,6 +304,7 @@ struct Background {
                 view.identifier=@"mak4.panel-artwork";
                 view.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
                 NSVisualEffectView *effect=[[NSVisualEffectView alloc] initWithFrame:NSZeroRect];
+                if(!mak4_panel_material_install(effect))throw std::runtime_error("Unsupported panel material contract");
                 effect.blendingMode=NSVisualEffectBlendingModeBehindWindow;effect.state=NSVisualEffectStateActive;effect.hidden=YES;
                 NSView *overlay=[[NSView alloc] initWithFrame:view.bounds];
                 overlay.wantsLayer=YES;overlay.autoresizingMask=NSViewWidthSizable|NSViewHeightSizable;
@@ -386,7 +342,7 @@ struct Background {
             mak4_panel_raster_use(&transition,shape,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];
-            if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;effect.maskImage=mak4_panel_mask_image(shape,panelRect.size,scale);}
+            if(reconfigure){effect.identifier=key;effect.hidden=!shape;effect.frame=panelRect;if(!mak4_panel_material_configure(effect,blur.strength,blur.saturation,shape,NSSizeToCGSize(panelRect.size),scale))throw std::runtime_error("Cannot configure panel material");}
             if(shape)CGImageRelease(shape);
             for(int t=0;t<ShadowLayers;++t){
                 CALayer *tile=layers[t];const mak4_panel_shadow_tile &st=shadow.tiles[t];
@@ -419,8 +375,6 @@ struct Background {
             if(!embedded && (!visibleScreens || [visibleScreens containsIndex:i])){
                 if(!panel.visible)[panel orderFrontRegardless];
             }else if(!embedded && panel.visible)[panel orderOut:nil];
-            // AppKit builds the effect view's backdrop when its window displays; swap the filters then.
-            if(reconfigure && !effect.hidden)applyKWinFilters(effect,key,blur);
         }
         floatingness=shared;
         mak4_panel_raster_settle(&transition);

@@ -676,7 +676,7 @@ test-window-coverage: build/window-coverage-test
 	./build/window-coverage-test
 test-suite: test-window-coverage
 
-MENU_PANEL_OBJECTS = build/frame-piece.o build/surface.o build/popup-anchor.o build/applet-hover.o build/remote.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-blur.o build/panel-theme.o build/panel-geometry.o
+MENU_PANEL_OBJECTS = build/frame-piece.o build/surface.o build/popup-anchor.o build/applet-hover.o build/remote.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-blur.o build/panel-material.o build/image-uuid.o build/panel-theme.o build/panel-geometry.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 
@@ -1196,7 +1196,7 @@ build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/remote-view.h build/remote-view.o
 # The Global Menu runtime: C only, so its image can unload from the owner.
 BAR_OBJECTS := build/bar.o build/command-reply.o build/native-titles.o \
-    build/appkit-method.o build/image-uuid.o build/menu-panel.o build/weak-ivar.o \
+    build/appkit-method.o build/menu-panel.o build/weak-ivar.o \
     build/menu-accessibility.o build/menu-model.o build/menu-view.o \
     build/menu-session.o build/menu-input.o build/native-events.o \
     build/popup-menu.o build/popup-hold.o build/menu-sources.o \
@@ -2912,7 +2912,15 @@ test-notification-owner: build/notification-owner-test
 	./build/notification-owner-test /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
 test-suite: test-notification-owner
 
-
+build/buttons-provider-probe: scripts/buttons-provider-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -lobjc -o $@
+build/finder-image-probe: scripts/finder-image-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework ImageIO -lobjc -o $@
+build/overview-context-probe.dylib: scripts/overview-context-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
+	codesign --force --sign - $@
+build/overview-context-probe-test: tests/overview-context-probe.c scripts/overview-context-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
 
 build/status-tracking-input-test: tests/status-tracking-input.c build/status-transport.o build/status-pixels.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/status-transport.o build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
@@ -2920,16 +2928,22 @@ test-status-tracking-input: build/status-tracking-input-test
 	./build/status-tracking-input-test
 test-suite: test-status-tracking-input
 
-
-build/overview-context-probe.dylib: scripts/overview-context-probe.c
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
-	codesign --force --sign - $@
-build/overview-context-probe-test: tests/overview-context-probe.c scripts/overview-context-probe.c
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
-
-
 build/dock-allocation-test: tests/dock-allocation.c src/dock/lifecycle.c build/import-page.o build/code-page.o build/calls.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/import-page.o build/code-page.o build/calls.o -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
 test-dock-allocation: build/dock-allocation-test
 	./build/dock-allocation-test
 test-suite: test-dock-allocation
+
+build/panel-material-provider-probe: scripts/panel-material-provider-probe.c src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework AppKit -framework QuartzCore -lobjc -o $@
+build/panel-material-capture-probe: scripts/panel-material-capture-probe.c scripts/panel-material-provider-probe.c src/objc.h
+	$(CC) -arch $(ARCH) -mmacosx-version-min=14.0 -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< -framework AppKit -framework QuartzCore -framework ApplicationServices -lobjc -o $@
+
+build/panel-material.o: src/menubar/panel-material.c src/menubar/panel-material.h src/menubar/panel-blur.h src/menubar/image-uuid.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/panel-material-test: tests/panel-material.c build/panel-material.o build/panel-blur.o build/image-uuid.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/panel-material.o build/panel-blur.o build/image-uuid.o -framework AppKit -framework QuartzCore -lobjc -o $@
+test-panel-material: build/panel-material-test
+	./build/panel-material-test
+test-suite: test-panel-material
