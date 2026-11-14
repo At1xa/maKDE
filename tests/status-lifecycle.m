@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "../src/objc.h"
 #include "../src/menubar/status-contract.h"
@@ -106,8 +107,15 @@
 
 @interface LifecycleWindowSubclass : NSStatusItem
 @property BOOL initializedWithWindow;
+@property unsigned activations;
+- (void)activate:(id)sender;
 @end
 @implementation LifecycleWindowSubclass
+- (void)activate:(id)sender
+{
+	(void)sender;
+	self.activations++;
+}
 - (instancetype)_initWithStatusBar:(NSStatusBar *)bar
                             length:(double)length
                           priority:(NSInteger)priority
@@ -687,6 +695,54 @@ arbitrarycustompressure(void)
 	    "unbacked under creation pressure and restore cleanly");
 }
 
+static void
+existingbuttonsubclass(void)
+{
+	LifecycleWindowSubclass *item;
+	NSStatusBarButton *button;
+	NSWindow *window;
+	Ivar field;
+	NSInteger number;
+	unsigned i;
+
+	field = class_getInstanceVariable(NSStatusItem.class, "_fWindow");
+	@autoreleasepool {
+		item = [[LifecycleWindowSubclass alloc]
+		    _initWithStatusBar:NSStatusBar.systemStatusBar length:26
+		    priority:1000 systemInsertOrder:0 activeItem:nil];
+		CHECK(item.initializedWithWindow);
+		button = item.button;
+		button.target = item;
+		button.action = @selector(activate:);
+		button.title = @"Fixture";
+		window = button.window;
+		number = window.windowNumber;
+	}
+	CHECK(number > 0);
+	CHECK(mak4_status_lifecycle_hook(changed, 1));
+	@autoreleasepool {
+		CHECK(mak4_status_lifecycle_retire(item));
+	}
+	CHECK(!object_getIvar(item, field) && !button.window);
+	for (i = 0; i < 10 && serverwindow(number); i++)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, NO);
+	CHECK(window.windowNumber == -1 && !serverwindow(number));
+	CHECK(item.button == button && button.target == item);
+	CHECK(button.action == @selector(activate:));
+	CHECK([button sendAction:button.action to:button.target]);
+	CHECK(item.activations == 1 && item.initializedWithWindow);
+	CHECK(mak4_status_lifecycle_unhook());
+	CHECK(item.button == button && button.window != window);
+	CHECK(button.window.windowNumber > 0);
+	CHECK(object_getIvar(item, field) == button.window);
+	CHECK([button sendAction:button.action to:button.target]);
+	CHECK(item.activations == 2 && item.initializedWithWindow);
+	[NSStatusBar.systemStatusBar removeStatusItem:item];
+	mak4_status_lifecycle_clear();
+	puts("PASS: initialized button subclasses dispose native backing, "
+	    "keep actions and restore without rerunning their initializer");
+}
+
 int
 main(void)
 {
@@ -735,8 +791,13 @@ main(void)
 			viewframe = ownedview.frame;
 		}
 		CHECK(mak4_status_lifecycle_hook(changed, 1));
+		CHECK(!*mak4_status_lifecycle_error());
 		@autoreleasepool {
 			CHECK(mak4_status_lifecycle_retire(owned));
+			CHECK(!*mak4_status_lifecycle_error());
+			CHECK(!mak4_status_lifecycle_retire(owned));
+			CHECK(!strcmp(mak4_status_lifecycle_error(),
+			    "item already retired"));
 		}
 		CHECK(ownedwindow && ownedwindow.windowNumber == -1 &&
 		    !ownedview.window);
@@ -912,6 +973,7 @@ main(void)
 	}
 	@autoreleasepool {
 		retainedmodels();
+		existingbuttonsubclass();
 		puts("PASS: retained model backing, orphan cleanup, "
 		    "contract rejection and reentrant disposal recovery");
 	}

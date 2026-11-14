@@ -8,11 +8,8 @@
 .Pa src/menubar/icons.cpp
 installs an owned NSView through NSStatusItem.view.
 The original SwiftUI icon view is detached and retained only for off restoration.
-No opacity changes, layout-blocking hooks or transparent native icon duplicates
-are used.
 The owned view draws theme artwork from native service state observers.
-Native status registration and WindowServer menu production are separate ownership
-work; replacing a renderer does not establish retirement of those services.
+Renderer replacement does not retire native status registration or WindowServer menu production.
 .Pp
 Control Center modules without state to show take one fixed icon from
 .Pa src/menubar/module-icons.c .
@@ -26,9 +23,14 @@ using the nearest Plasma applet where available.
 The tray uses neither plain application nor mimetype icons.
 .Pp
 .Pa src/menubar/status.c
-hosts owned views directly.
-Native parent constraints are
-inactive while hosted and restored with the original parent and frame on off.
+supplies the panel foreground to the windowless renderer.
+.Fn mak4_status_render_appearance
+selects Dark Aqua for a light foreground and Aqua for a dark foreground.
+Custom views that draw from their effective appearance remain legible on the panel.
+Restoration returns each view's saved
+appearance.
+Coloured artwork retains its own pixels.
+.Pp
 The legacy hosting path for unported custom status views retains their native tree;
 the legacy path is not a renderer replacement.
 .Sh New owners

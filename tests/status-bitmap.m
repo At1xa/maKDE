@@ -41,6 +41,21 @@
 @interface BitmapChild : NSView
 @property BOOL inverted, translucent, empty;
 @end
+@interface AppearanceIcon : NSView
+@end
+@implementation AppearanceIcon
+- (void)drawRect:(NSRect)dirty
+{
+	(void)dirty;
+	NSString *name = [self.effectiveAppearance bestMatchFromAppearancesWithNames:
+	    @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+	NSColor *color = [name isEqual:NSAppearanceNameDarkAqua] ?
+	    NSColor.whiteColor : NSColor.blackColor;
+	[color setFill];
+	NSRectFill(self.bounds);
+}
+@end
+
 @implementation BitmapChild
 - (BOOL)isFlipped { return self.inverted; }
 - (void)drawRect:(NSRect)dirty
@@ -56,6 +71,31 @@
 	NSRectFill(NSMakeRect(0, 4, 8, 4));
 }
 @end
+
+static void
+check_appearance(void)
+{
+	struct Mak4StatusCanvas canvas = {0};
+	AppearanceIcon *view = [[AppearanceIcon alloc]
+	    initWithFrame:NSMakeRect(0, 0, 12, 12)];
+	IOSurfaceRef surface;
+	const unsigned char *pixels;
+	int light;
+
+	for (light = 0; light < 2; light++) {
+		mak4_status_render_appearance(view, light, light, light);
+		surface = mak4_status_render_cached(&canvas, view, view,
+		    12, 12, 1, 0, NULL);
+		CHECK(surface);
+		CHECK(!IOSurfaceLock(surface, kIOSurfaceLockReadOnly, NULL));
+		pixels = IOSurfaceGetBaseAddress(surface);
+		CHECK(pixels[3] == 255);
+		CHECK(light ? pixels[0] > 240 : pixels[0] < 15);
+		CHECK(!IOSurfaceUnlock(surface, kIOSurfaceLockReadOnly, NULL));
+		CFRelease(surface);
+	}
+	mak4_status_canvas_clear(&canvas);
+}
 
 static void
 check_layer(void)
@@ -182,6 +222,7 @@ main(void)
 		check(0, 1.5);
 		check(1, 1.5);
 		check_layer();
+		check_appearance();
 		CHECK(mak4_status_scene_builtin("com.apple.menuextra.clock"));
 		CHECK(!mak4_status_scene_applet("com.apple.menuextra.clock"));
 		CHECK(!mak4_status_scene_builtin("org.example.TrayItem"));

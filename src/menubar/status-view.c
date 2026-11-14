@@ -13,6 +13,19 @@
 #include "status-view.h"
 #include "../panel/tray-placement.h"
 
+void
+mak4_status_render_appearance(id root, double red, double green, double blue)
+{
+	id appearance;
+	double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+
+	appearance = MSG1(id, CLS("NSAppearance"), "appearanceNamed:", id,
+	    luminance > 0.5 ? STR("NSAppearanceNameDarkAqua") :
+	    STR("NSAppearanceNameAqua"));
+	if (root && appearance && MSG(id, root, "appearance") != appearance)
+		MSG1(void, root, "setAppearance:", id, appearance);
+}
+
 int
 mak4_status_content_place(id view, CGSize natural, CGSize cell, int fills)
 {

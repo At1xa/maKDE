@@ -66,6 +66,20 @@ static id stopping;
 static id cells;	/* owned NSMapTable: weak cell -> weak item */
 static void (*changed)(void);
 static int active, sizing, customviews, constructing;
+static char lifecycle_error[192];
+
+const char *
+mak4_status_lifecycle_error(void)
+{
+	return lifecycle_error;
+}
+
+static int
+reject(const char *reason)
+{
+	snprintf(lifecycle_error, sizeof(lifecycle_error), "%s", reason);
+	return 0;
+}
 static int restoreitems(id restore);
 static id initializewindow(id self, SEL selector, id item);
 static id initialize(id self, SEL selector, id bar, double length,
@@ -787,25 +801,35 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 	SEL selector;
 	int i;
 
+	lifecycle_error[0] = 0;
 	if (!admitted())
-		return 0;
+		return reject("native item fields or window accessor contract");
 	sceneinvalid = class_getInstanceVariable(hookclass(SCENE_WAKE), "_invalid");
 	sceneidentifier = class_getInstanceVariable(hookclass(SCENE_WAKE),
 	    "_sceneIdentifier");
 	if (!sceneinvalid || strcmp(ivar_getTypeEncoding(sceneinvalid), "B") ||
 	    !sceneidentifier || strcmp(ivar_getTypeEncoding(sceneidentifier),
 	    "@\"NSString\""))
-		return 0;
+		return reject("native scene fields contract");
 	for (i = 0; i < HOOK_COUNT; ++i) {
 		class = hookclass(i);
 		selector = sel_registerName(table[i].selector);
 		method = class_getInstanceMethod(class, selector);
 		if (!method ||
-		    strcmp(method_getTypeEncoding(method), table[i].encoding))
+		    strcmp(method_getTypeEncoding(method), table[i].encoding)) {
+			snprintf(lifecycle_error, sizeof(lifecycle_error),
+			    "%s %s encoding %s", class_getName(class),
+			    table[i].selector, method ?
+			    method_getTypeEncoding(method) : "missing");
 			return 0;
+		}
 		if (class != hookclass(WAKE) && class_getInstanceMethod(
-		    class_getSuperclass(class), selector) == method)
+		    class_getSuperclass(class), selector) == method) {
+			snprintf(lifecycle_error, sizeof(lifecycle_error),
+			    "%s %s unexpectedly inherited", class_getName(class),
+			    table[i].selector);
 			return 0;
+		}
 	}
 	if (!items)
 		items = MSG(id, MSG(id, CLS("NSHashTable"),
@@ -911,39 +935,44 @@ mak4_status_lifecycle_retire(id item)
 	struct Retire r = {.item = item};
 	id single;
 
-	if (!active || !mainthread() || state(item))
+	if (!active)
 		return 0;
+	if (!mainthread())
+		return reject("retirement outside main thread");
+	if (state(item))
+		return reject("item already retired");
 	r.window = object_getIvar(item, windowfield);
 	r.content = getter(item, "view");
 	r.custom = r.content != 0;
 	if (r.content) {
 		if (!customviews)
-			return 0;
+			return reject("custom view retirement disabled");
 	} else {
-		if (!inheritedinit(object_getClass(item)))
-			return 0;
+		/* Subclass initialization has finished; only construction needs
+		 * the inherited-initializer gate. */
 		r.content = getter(item, "button");
 	}
 	if (!r.window || !r.content)
-		return 0;
+		return reject("missing native window or content");
 	r.context = mak4_status_requires_window(r.content);
 	if ((r.custom || r.context) && !mak4_status_model_hold(r.window))
-		return 0;
+		return reject("native window model hold contract");
 	r.constraints = selfconstraints(r.context ? 0 : r.content);
 	/* The native fields held the only references. */
 	CFRetain(r.window);
 	MSG(id, r.window, "autorelease");
 	if (mak4_try(retirework, &r)) {
 		unretire(&r);
-		return 0;
+		return reject("exception retiring native item");
 	}
 	put(state(item), "retiredWindow", r.window);
 	disposebackings(item);
 	if (r.context && !mak4_status_model_context(r.window)) {
 		single = MSG1(id, CLS("NSArray"), "arrayWithObject:", id, item);
 		restoreitems(single);
-		return 0;
+		return reject("windowless model context attachment");
 	}
+	lifecycle_error[0] = 0;
 	notify();
 	return 1;
 }

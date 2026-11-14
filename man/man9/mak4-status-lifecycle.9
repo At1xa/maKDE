@@ -22,6 +22,10 @@ releases backing resources of closed,
 detached base status-button models after both native item fields have been cleared.
 The function also finds earlier orphan models belonging to the same item.
 The disposal contract and instruction hash are checked before calling native code.
+.Pp
+Initialized button subclasses retain their button and actions during retirement.
+Restoration creates a native window without rerunning subclass initializers.
+Constructor interception still requires inherited initializers.
 .Ss Custom window models
 .Pa status-model.c
 retains custom status-window models without server backing.
@@ -254,15 +258,11 @@ uses no autosave name.
 The probe does not show that the saved order and the saved settings survive.
 .Pp
 .Sy probe-status-window-dispose
-proves backing teardown and fresh-model
-restoration for an own-process base item.
-The probe does not admit disposing
-a live SwiftUI clock or arbitrary custom views.
+covers base-item teardown and restoration.
 .Pp
 .Sy probe-status-custom-model
-admits same-model restoration for the probe's
-plain custom view with KVO observation on this build.
-Painting, actions, retired callbacks and repeated cycles require
+covers same-model restoration with KVO.
+Drawing and repeated cycles require
 .Sy probe-status-custom-cycles .
 .Pp
 .Sy probe-status-custom-cycles

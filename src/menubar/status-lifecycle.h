@@ -14,6 +14,7 @@ struct Mak4StatusLifecycleCalls {
 	id (*create)(void);
 	struct Mak4StatusEntry *(*data)(id entry);
 };
+const char *mak4_status_lifecycle_error(void);
 int mak4_status_lifecycle_hook(void (*changed)(void), int custom);
 int mak4_status_lifecycle_unhook(void);
 /* After unhooking: releases the tables the image owns. */

@@ -2135,6 +2135,7 @@ saveroot(id entry, id window, id item, id root, id button, Class proxy)
 
 	assign(&d->original, window);
 	assign(&d->root, root);
+	assign(&d->savedAppearance, MSG(id, root, "appearance"));
 	assign(&d->button, button);
 	mak4_status_entry_set_item(d, item);
 	mak4_status_entry_sequence(entry);
@@ -2546,6 +2547,7 @@ unhostraster(id entry)
 		setpaneldrawn(entry, NO);
 	if (!root)
 		return;
+	MSG1(void, root, "setAppearance:", id, d->savedAppearance);
 	if (button) {
 		MSG1(void, d->buttonHeight, "setActive:", BOOL, NO);
 		assign(&d->buttonHeight, 0);
@@ -2561,7 +2563,6 @@ unhostraster(id entry)
 		objc_setAssociatedObject(root,
 		    sel_registerName("mak4WindowlessTray"), 0,
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		MSG1(void, root, "setAppearance:", id, d->savedAppearance);
 		MSG1(void, root, "setPostsFrameChangedNotifications:", BOOL,
 		    d->savedPosts);
 		MSG1(void, root, "setTranslatesAutoresizingMaskIntoConstraints:",
@@ -2906,7 +2907,12 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 	IOSurfaceRef surface;
 	IOSurfaceRef previous;
 	int published = 0;
+	id foreground = get(configuration, "text");
 
+	if (count(foreground) == 3)
+		mak4_status_render_appearance(d->root,
+		    MSG(double, at(foreground, 0), "doubleValue"), MSG(double, at(foreground, 1), "doubleValue"),
+		    MSG(double, at(foreground, 2), "doubleValue"));
 	mak4_status_views_rendering(1);
 	surface = mak4_status_render_cached(&d->canvas,
 	    d->scene ? nil : d->root, d->button ? d->button : d->root,
@@ -3598,6 +3604,7 @@ statusline(void)
 	id name, item;
 	unsigned long i, rasters = 0, bound = 0, capable = 0, retireditems = 0;
 	unsigned long inputs = 0, visible = 0, inert = 0, retiredclocks = 0;
+	unsigned long lifecycleitems = 0;
 	Entry *d;
 	char *result;
 
@@ -3608,6 +3615,8 @@ statusline(void)
 		item = itemof(entry);
 		if (d->retired)
 			++retireditems;
+		if (d->lifecycle)
+			++lifecycleitems;
 		if (d->raster) {
 			++rasters;
 			name = item ? MSG(id, item, "autosaveName") : 0;
@@ -3651,7 +3660,7 @@ statusline(void)
 	    "presses=%lu, modulePlacements=%lu, recentPresses=%s, presents=%lu, "
 	    "unsupported=%lu, drags=%lu, keptClasses=%lu, moduleHook=%s, "
 	    "bounded=%lu, sourceContexts=%lu, trayPublishes=%lu, observers=%lu, "
-	    "recentEvents=%s.\n", installed ? "PASS:" : "ERROR:",
+	    "lifecycleItems=%lu, lifecycleError=%s, recentEvents=%s.\n", installed ? "PASS:" : "ERROR:",
 	    installed ? "on" : "off", count(entries), customs, rasters,
 	    text(raster), retireditems, displayrequests, rastermarks,
 	    pixelrenders, pixelpublishes, pixelunchanged, pixelfailures,
@@ -3662,7 +3671,7 @@ statusline(void)
 	    autoadopted, layouts, hostpresses, moduleplacements,
 	    text(joined(recentpresses)), presents, unsupported, drags,
 	    keptclasses, modulestate, bounded, sourcecontexts, traypublishes,
-	    observing, text(joined(recentevents))) < 0)
+	    observing, lifecycleitems, mak4_status_lifecycle_error(), text(joined(recentevents))) < 0)
 		return NULL;
 	return result;
 }

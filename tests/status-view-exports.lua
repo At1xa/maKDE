@@ -11,6 +11,7 @@ exports('build/status-view.o', {
 	_mak4_status_content_origin = true,
 	_mak4_status_content_place = true,
 	_mak4_status_render_cached = true,
+	_mak4_status_render_appearance = true,
 })
 exports('build/status-pixels.o', {
 	_mak4_status_pixels_available = true,
