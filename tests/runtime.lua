@@ -17,7 +17,12 @@ local tool, calls = state .. '/call', state .. '/calls'
 put(tool, '#!/bin/sh\necho "$1 $2" >>' .. calls .. '\n[ "$1" = org.mak4.dock-tile-live ]\n')
 os.execute('chmod +x ' .. tool)
 runtime.call_tool = tool
-local dock = proc.find('Dock')
+local dock = proc.spawn({"/bin/sleep", "30"})
+local find, path = proc.find, proc.path
+proc.find = function(name) return name == "Dock" and dock or find(name) end
+proc.path = function(pid)
+	return pid == dock and "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock" or path(pid)
+end
 put(state .. '/dock-tile.loaded', dock .. ' org.mak4.dock-tile-live\n')
 put(state .. '/dock-background.loaded', dock .. ' org.mak4.dock-background-gone\n')
 put(state .. '/finder-preview.loaded', 'bad org.mak4.finder-preview-old\n')
@@ -47,5 +52,8 @@ io.output(null)
 local restore, verify = runtime.run('dock-background', false, {'restore'}), runtime.run('dock-background', false, {'verify'})
 io.output(stdout)
 check(restore == 0 and verify == 1, 'an app without the runtime passes restore and fails verify')
+proc.find, proc.path = find, path
+check(proc.signal(dock, 15), "stop owned identity fixture")
+proc.wait(dock)
 os.execute('rm -rf ' .. state)
 print('PASS: runtime mapping, state tidying, records and unloaded runs')

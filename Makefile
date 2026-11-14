@@ -27,7 +27,7 @@ DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-backgr
 
 .PHONY: test-suite test-lifetimes-run
 test: all
-	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) -j5 test-lifetimes-run test-panel-preview AUTO_INSTALL=0
+	+luajit tests/time-budget.lua 10 "test-lifetimes test-panel-preview" -- $(MAKE) test-lifetimes-run AUTO_INSTALL=0
 	$(MAKE) -j5 test-suite AUTO_INSTALL=0
 PREFIX ?= $(or $(HOMEBREW_PREFIX),$(shell cat build/.install-prefix 2>/dev/null),/usr/local)
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/top-windows
@@ -225,9 +225,10 @@ build/runtime-unload-test: tests/runtime-unload.m
 .PHONY: test-runtime-unload
 UNLOAD_TESTS := test-unload-bar test-unload-status test-unload-icons test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
 LIFETIME_TESTS := test-runtime-unload test-server-unload test-folder-watch test-preview test-status-launch test-panel-process
-test-lifetimes-run: $(LIFETIME_TESTS)
+test-lifetimes-run: test-runtime-unload
+	+$(MAKE) -j5 $(filter-out test-runtime-unload,$(LIFETIME_TESTS)) test-panel-preview AUTO_INSTALL=0
 test-runtime-unload: build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib build/menubar-icons.dylib build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
-	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) -j5 $(UNLOAD_TESTS) AUTO_INSTALL=0
+	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) -j10 $(UNLOAD_TESTS) AUTO_INSTALL=0
 
 .PHONY: $(UNLOAD_TESTS)
 test-unload-bar: build/runtime-unload-test build/menubar-bar.dylib
@@ -236,8 +237,10 @@ test-unload-status: build/runtime-unload-test build/menubar-status.dylib
 	MAK4_PANEL_CHANNEL=unload-status ./build/runtime-unload-test build/menubar-status.dylib mak4_menubar_status_call restore tests/status-unload
 test-unload-icons: build/runtime-unload-test build/menubar-icons.dylib
 	./build/runtime-unload-test build/menubar-icons.dylib idle release
-test-unload-buttons: build/runtime-unload-test build/window-buttons.dylib
+test-unload-buttons: test-unload-buttons-restore test-unload-buttons-release
+test-unload-buttons-restore: build/runtime-unload-test build/window-buttons.dylib
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore assets/buttons
+test-unload-buttons-release: build/runtime-unload-test build/window-buttons.dylib
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call release assets/buttons
 
 .PHONY: test-resident-unload
@@ -250,8 +253,10 @@ test-resident-unload: build/unload-fence-test build/runtime-unload-test build/me
 	+MAK4_TEST_RESIDENT=1 $(MAKE) -j5 $(UNLOAD_TESTS) AUTO_INSTALL=0
 
 test-suite: test-resident-unload
-test-unload-preview: build/runtime-unload-test build/finder-preview.dylib
+test-unload-preview: test-unload-preview-restore test-unload-preview-release
+test-unload-preview-restore: build/runtime-unload-test build/finder-preview.dylib
 	./build/runtime-unload-test build/finder-preview.dylib port restore
+test-unload-preview-release: build/runtime-unload-test build/finder-preview.dylib
 	./build/runtime-unload-test build/finder-preview.dylib port release
 test-unload-services: build/runtime-unload-test build/dock-services.dylib
 	./build/runtime-unload-test build/dock-services.dylib idle release
@@ -2882,6 +2887,8 @@ test-menubar-fade: build/menubar-fade-test build/menubar-fade-import-test
 	./build/menubar-fade-import-test
 test-suite: test-overview-wallpaper test-menubar-fade
 
+build/folder-image.o: src/finder/image.c src/finder/image.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/buttons-restore-old-sdk-probe: scripts/buttons-restore-probe.m
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -Wl,-platform_version,macos,11.0,15.5 $< -framework AppKit -framework QuartzCore -o $@
@@ -2891,28 +2898,11 @@ test-buttons-renderers: build/buttons-restore-probe build/buttons-restore-old-sd
 	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/assets/buttons"
 	./build/buttons-restore-old-sdk-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/assets/buttons"
 
-
-
-build/buttons-provider-probe: scripts/buttons-provider-probe.c
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -lobjc -o $@
-
-
-build/folder-image.o: src/finder/image.c src/finder/image.h src/objc.h
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
-
-
-
 build/folder-image-test: tests/folder-image.c build/folder-image.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/folder-image.o -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
 test-folder-image: build/folder-image-test
 	./build/folder-image-test
 test-suite: test-folder-image
-
-
-
-build/finder-image-probe: scripts/finder-image-probe.c
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework CoreGraphics -framework Foundation -framework ImageIO -lobjc -o $@
-
 
 build/notification-owner.o: src/menubar/notification-owner.c src/menubar/notification-owner.h src/menubar/notification-padding.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
