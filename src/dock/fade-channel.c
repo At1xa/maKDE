@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <notify.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,23 +21,20 @@ static int
 fade_dir(char *dir, size_t size)
 {
 	const char *override = getenv("MAK4_PANEL_FADE_DIR");
-	char base[PATH_MAX];
+	struct passwd entry, *user;
+	char account[16384];
 	size_t n;
 
 	if (override && *override) {
 		n = (size_t)snprintf(dir, size, "%s", override);
 		return n < size;
 	}
-	n = confstr(_CS_DARWIN_USER_TEMP_DIR, base, sizeof(base));
-	if (!n || n >= sizeof(base)) {
-		const char *tmp = getenv("TMPDIR");
-
-		snprintf(base, sizeof(base), "%s", tmp && *tmp ? tmp : "/tmp");
-	}
-	n = strlen(base);
-	while (n > 1 && base[n - 1] == '/')
-		base[--n] = '\0';
-	return (size_t)snprintf(dir, size, "%s/mak4", base) < size;
+	if (getpwuid_r(getuid(), &entry, account, sizeof(account), &user) ||
+	    !user || !user->pw_dir || user->pw_dir[0] != '/')
+		return 0;
+	return (size_t)snprintf(dir, size,
+	    "%s/Library/Application Support/com.apple.windowmanager/mak4",
+	    user->pw_dir) < size;
 }
 
 int
@@ -50,6 +48,24 @@ mak4_fade_channel_path(char *path, size_t size, const char *leaf)
 }
 
 static int
+make_dir(const char *dir)
+{
+	char parent[PATH_MAX], *slash;
+
+	if (!mkdir(dir, 0700) || errno == EEXIST)
+		return 1;
+	if (errno != ENOENT || getenv("MAK4_PANEL_FADE_DIR"))
+		return 0;
+	if (snprintf(parent, sizeof(parent), "%s", dir) >= (int)sizeof(parent) ||
+	    !(slash = strrchr(parent, '/')))
+		return 0;
+	*slash = '\0';
+	if (mkdir(parent, 0700) && errno != EEXIST)
+		return 0;
+	return !mkdir(dir, 0700) || errno == EEXIST;
+}
+
+static int
 write_atomic(const char *leaf, const char *data, size_t length)
 {
 	char dir[PATH_MAX], path[PATH_MAX], tmp[PATH_MAX];
@@ -59,7 +75,7 @@ write_atomic(const char *leaf, const char *data, size_t length)
 
 	if (!fade_dir(dir, sizeof(dir)))
 		return 0;
-	if (mkdir(dir, 0700) && errno != EEXIST)
+	if (!make_dir(dir))
 		return 0;
 	if ((size_t)snprintf(path, sizeof(path), "%s/%s", dir, leaf) >=
 	    sizeof(path))

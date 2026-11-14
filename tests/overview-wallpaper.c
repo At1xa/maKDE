@@ -9,6 +9,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../src/dock/fade-channel.h"
+
 static uid_t
 fixture_uid(void)
 {
@@ -26,7 +28,7 @@ fixture_uid(void)
 static id fixture_root, fixtures;
 
 #define CHECK(e) do { if (!(e)) { \
-    fprintf(stderr, "s:d: s\n", __FILE__, __LINE__, #e); \
+    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
     exit(1); \
 } } while (0)
 
@@ -61,9 +63,12 @@ main(void)
 	Method method;
 	IMP original;
 	pid_t child;
-	char name[128];
+	char name[128], isolated[] = "/private/tmp/mak4-overview-fade-XXXXXX";
+	char status_path[PATH_MAX];
 	int status;
 
+	CHECK(mkdtemp(isolated));
+	CHECK(!setenv("MAK4_PANEL_FADE_DIR", isolated, 1));
 	pool = objc_autoreleasePoolPush();
 	wallpaper = MSG(id, CLS("CALayerHost"), "layer");
 	MSG1(void, wallpaper, "setName:", id, STR("com.apple.wallpaper"));
@@ -145,6 +150,10 @@ main(void)
 	method_setImplementation(method, original);
 	MSG(void, context, "release");
 	objc_autoreleasePoolPop(pool);
+	CHECK(mak4_fade_channel_path(status_path, sizeof(status_path),
+	    "panel-fade.status"));
+	CHECK(!unlink(status_path));
+	CHECK(!rmdir(isolated));
 	puts("PASS: overview transport, filter restore and producer death");
 	return 0;
 }

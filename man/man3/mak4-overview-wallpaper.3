@@ -21,8 +21,8 @@ REA's Objective-C metadata places DesktopWallpaperWindow and
 FullscreenBackdropWindow in WindowManagerAgent.
 Live context traversal finds
 the named wallpaper hosts.
-WindowManager imports
-\f(CRSLSTransactionSetMenuBarSystemOverrideAlpha\fR and
+.Pp
+WindowManager imports \f(CRSLSTransactionSetMenuBarSystemOverrideAlpha\fR and
 \f(CRSLSTransactionClearMenuBarSystemOverrideAlphas\fR through
 \f(CR__DATA_CONST,__auth_got\fR and \f(CR__TEXT,__auth_stubs\fR, passing
 \f(CR-1.0f\fR for Swift \f(CROptional<Double>.none\fR clears.
@@ -41,6 +41,14 @@ profile permits executable mappings under
 The temporary-directory allowance permits data access only.
 The helper's overview-load command accepts the wallpaper runtime as the runtime
 argument and performs this step alone.
+.Ss Fade channel
+The panel and WindowManager share \f(CRLibrary/Application Support/com.apple.windowmanager/mak4/panel-fade.txt\fR
+under the current account home directory resolved by
+.Fn getpwuid_r .
+The WindowManager sandbox grants read and write access to this service directory.
+Sandboxed process temporary directories differ between owners.
+The WindowManager runtime writes \f(CRpanel-fade.status\fR beside the registry, including
+installation errors, registered window count and applied fade count.
 .Ss Lifecycle
 Process observation uses proc_pidinfo and a dispatch process source.
 WindowManager permits process information; signal checks against other owners
@@ -55,6 +63,25 @@ QuartzCore filter restoration and producer death in an isolated process.
 \f(CRmake test-overview-blur AUTO_INSTALL=0\fR checks wallpaper matching, context loss
 and reinstallation.
 Installed live rendering requires visual acceptance.
+.Ss Context probe
+.Pa scripts/overview-context-probe.c
+builds a read-only injected probe.
+The probe records twelve main-queue snapshots of context layer classes, names, opacity
+and filters at one-second intervals, then closes its output.
+The probe never changes layer properties.
+The constructor verifies service-directory access with a unique own file,
+then removes that file and any own directory created for the check.
+The image must remain loaded until all snapshots finish.
+.Pp
+\f(CRMAK4_OVERVIEW_PROBE_FILE\fR selects an exact output path when set.
+Otherwise the probe creates a unique
+.Pa overview-context-PID-TIME.txt
+file in
+the process temporary directory.
+Existing files are refused.
+Copy live captures to
+.Pa build/probe/
+for analysis.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa src/dock/overview-notice.c

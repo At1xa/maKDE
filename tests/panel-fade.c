@@ -5,35 +5,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-static CFMessagePortRef runtime;
-static CFDataRef request;
+#include "../src/dock/fade-channel.c"
+
 static CFURLRef missioncontrol;
+static CFAbsoluteTime deadline;
+static unsigned long initial_fades, initial_clears, initial_applied;
 static int opened, finished, failed;
-
-static int
-status(char *text, size_t size)
-{
-	CFDataRef reply = NULL;
-	const UInt8 *bytes;
-	CFIndex length;
-	SInt32 result;
-
-	result = CFMessagePortSendRequest(runtime, 0, request, 1, 1,
-	    kCFRunLoopDefaultMode, &reply);
-	if (result || !reply)
-		return 0;
-	length = CFDataGetLength(reply);
-	bytes = CFDataGetBytePtr(reply);
-	if (length < 1 || bytes[0] || length >= (CFIndex)size) {
-		CFRelease(reply);
-		return 0;
-	}
-	memcpy(text, bytes + 1, (size_t)length - 1);
-	text[length - 1] = '\0';
-	CFRelease(reply);
-	fputs(text, stdout);
-	return 1;
-}
 
 static double
 field(const char *text, const char *name)
@@ -43,108 +20,99 @@ field(const char *text, const char *name)
 	return value ? strtod(value + strlen(name), NULL) : -1;
 }
 
-static void
-changed(AXObserverRef observer, AXUIElementRef element, CFStringRef name,
-    void *context)
+static int
+status(char *text, size_t size)
 {
-	char text[4096];
+	char path[PATH_MAX];
+	FILE *file;
 
-	(void)observer;
-	(void)element;
+	if (!mak4_fade_channel_path(path, sizeof(path), "panel-fade.status"))
+		return 0;
+	file = fopen(path, "r");
+	if (!file)
+		return 0;
+	if (!fgets(text, (int)size, file)) {
+		fclose(file);
+		return 0;
+	}
+	fclose(file);
+	return 1;
+}
+
+static void
+sample(CFRunLoopTimerRef timer, void *context)
+{
+	char text[512];
+
+	(void)timer;
 	(void)context;
 	if (finished)
 		return;
-	if (CFEqual(name, CFSTR("AXExposeShowAllWindows"))) {
-		if (!status(text, sizeof(text)) ||
-		    field(text, " minAlpha=") != 0 ||
-		    field(text, " applied=") <= 0)
-			failed = 1;
-		LSOpenCFURLRef(missioncontrol, NULL);
-	} else {
-		opened = 0;
-		if (!status(text, sizeof(text)) || field(text, " alpha=") != 1)
-			failed = 1;
-		finished = 1;
-		CFRunLoopStop(CFRunLoopGetMain());
+	if (status(text, sizeof(text))) {
+		if (opened == 1 && field(text, " fades=") > initial_fades &&
+		    field(text, " applied=") > initial_applied &&
+		    field(text, " alpha=") < .99) {
+			fputs(text, stdout);
+			if (LSOpenCFURLRef(missioncontrol, NULL))
+				failed = 1;
+			opened = 2;
+		} else if (opened == 2 &&
+		    field(text, " clears=") > initial_clears &&
+		    field(text, " alpha=") == 1) {
+			fputs(text, stdout);
+			finished = 1;
+			opened = 0;
+		}
 	}
+	if (CFAbsoluteTimeGetCurrent() >= deadline) {
+		failed = 1;
+		finished = 1;
+	}
+	if (finished)
+		CFRunLoopStop(CFRunLoopGetMain());
 }
 
 int
 main(int argc, char **argv)
 {
-	char path[PATH_MAX], port[128], text[4096];
-	const char *temporary;
-	CFMutableDataRef data;
-	CFStringRef name;
-	AXUIElementRef dock;
-	AXObserverRef observer;
-	CFRunLoopTimerRef deadline;
-	FILE *file;
-	int pid;
+	char text[512];
+	CFRunLoopTimerRef timer;
 
+	(void)argv;
 	if (argc != 2)
 		return 2;
-	temporary = getenv("TMPDIR");
-	snprintf(path, sizeof(path), "%s/mak4/dock-background.loaded",
-	    temporary ? temporary : "/tmp");
-	if (!(file = fopen(path, "r")))
-		return 2;
-	if (fscanf(file, "%d %127s", &pid, port) != 2) {
-		fclose(file);
+	if (!status(text, sizeof(text)) || field(text, "active=") != 1 ||
+	    field(text, " windows=") < 1 || field(text, " alpha=") != 1) {
+		fputs("panel-fade: need an installed fade owner, registered "
+		    "panel windows and closed Mission Control\n", stderr);
 		return 2;
 	}
-	fclose(file);
-	name = CFStringCreateWithCString(NULL, port, kCFStringEncodingUTF8);
-	runtime = CFMessagePortCreateRemote(NULL, name);
-	CFRelease(name);
-	if (!runtime)
-		return 2;
-	snprintf(path, sizeof(path), "%s/assets/panel", argv[1]);
-	data = CFDataCreateMutable(NULL, 0);
-	CFDataAppendBytes(data, (const UInt8 *)"fade-status", 12);
-	CFDataAppendBytes(data, (const UInt8 *)path,
-	    (CFIndex)strlen(path) + 1);
-	request = data;
-	if (!status(text, sizeof(text)) || field(text, " alpha=") != 1)
-		return 2;
-	dock = AXUIElementCreateApplication(pid);
-	AXUIElementSetMessagingTimeout(dock, .1);
-	if (AXObserverCreate(pid, changed, &observer) ||
-	    AXObserverAddNotification(observer, dock,
-	    CFSTR("AXExposeShowAllWindows"), NULL) ||
-	    AXObserverAddNotification(observer, dock,
-	    CFSTR("AXExposeExit"), NULL))
-		return 2;
-	CFRunLoopAddSource(CFRunLoopGetMain(),
-	    AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
+	fputs(text, stdout);
+	initial_fades = (unsigned long)field(text, " fades=");
+	initial_clears = (unsigned long)field(text, " clears=");
+	initial_applied = (unsigned long)field(text, " applied=");
 	missioncontrol = CFURLCreateWithFileSystemPath(NULL,
 	    CFSTR("/System/Applications/Mission Control.app"),
 	    kCFURLPOSIXPathStyle, true);
-	deadline = CFRunLoopTimerCreateWithHandler(NULL,
-	    CFAbsoluteTimeGetCurrent() + 3, 0, 0, 0,
-	    ^(CFRunLoopTimerRef timer) {
-		(void)timer;
-		failed = 1;
-		CFRunLoopStop(CFRunLoopGetMain());
-	});
-	CFRunLoopAddTimer(CFRunLoopGetMain(), deadline, kCFRunLoopCommonModes);
-	if (LSOpenCFURLRef(missioncontrol, NULL))
+	if (!missioncontrol)
 		return 2;
+	deadline = CFAbsoluteTimeGetCurrent() + 10;
+	timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent(), .05,
+	    0, 0, sample, NULL);
+	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
 	opened = 1;
+	if (LSOpenCFURLRef(missioncontrol, NULL)) {
+		CFRelease(timer);
+		CFRelease(missioncontrol);
+		return 2;
+	}
 	CFRunLoopRun();
-	finished = 1;
-	if (opened)
+	CFRunLoopTimerInvalidate(timer);
+	CFRelease(timer);
+	if (opened == 1)
 		LSOpenCFURLRef(missioncontrol, NULL);
-	CFRunLoopTimerInvalidate(deadline);
-	CFRelease(deadline);
-	CFRunLoopRemoveSource(CFRunLoopGetMain(),
-	    AXObserverGetRunLoopSource(observer), kCFRunLoopCommonModes);
-	CFRelease(observer);
-	CFRelease(dock);
 	CFRelease(missioncontrol);
-	CFRelease(request);
-	CFRelease(runtime);
-	printf("%s: native Mission Control fade and restore\n",
-	    failed ? "FAIL" : "PASS");
-	return failed;
+	printf("%s: WindowManager Mission Control fade and restore\n",
+	    finished && !failed ? "PASS" : "FAIL");
+	return finished && !failed ? 0 : 1;
 }

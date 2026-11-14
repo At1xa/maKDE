@@ -1,8 +1,10 @@
-/* Sandbox-safe TMPDIR + libnotify channel for panel fade windows and status. */
+/* Shared service-directory and libnotify channel for panel fade windows and status. */
 #ifndef MAK4_DOCK_FADE_CHANNEL_H
 #define MAK4_DOCK_FADE_CHANNEL_H
 
 #include <stddef.h>
+
+#define MAK4_FADE_OVERVIEW_NAME "user.%u.org.mak4.panel.overview"
 
 #ifdef __cplusplus
 extern "C" {

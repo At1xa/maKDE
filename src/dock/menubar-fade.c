@@ -45,6 +45,7 @@ static CFMessagePortRef registry;
 static int notify_token = -1;
 static int status_enabled;
 static int overview_active;
+static int overview_token = -1;
 static unsigned long fades, clears, applied;
 static float last_alpha = 1.0f, min_alpha = 1.0f;
 static char install_error[128];
@@ -60,9 +61,10 @@ write_status_now(void)
 	mak4_menubar_fade_stats(&stats);
 	snprintf(line, sizeof(line),
 	    "pid=%d active=%d fades=%lu clears=%lu applied=%lu alpha=%.4f "
-	    "minAlpha=%.4f windows=%zu\n",
+	    "minAlpha=%.4f windows=%zu error=%s\n",
 	    (int)getpid(), stats.active, stats.fades, stats.clears,
-	    stats.applied, stats.last_alpha, stats.min_alpha, stats.windows);
+	    stats.applied, stats.last_alpha, stats.min_alpha, stats.windows,
+	    install_error);
 	mak4_fade_channel_write_status(line);
 }
 
@@ -236,6 +238,22 @@ collect_windows(void)
 }
 
 static void
+publish_overview(int active)
+{
+	uint64_t state;
+
+	if (overview_token < 0)
+		return;
+	state = (uint64_t)(uint32_t)getpid() << 32 | !!active;
+	if (notify_set_state(overview_token, state) == NOTIFY_STATUS_OK) {
+		char name[128];
+
+		snprintf(name, sizeof(name), MAK4_FADE_OVERVIEW_NAME, getuid());
+		notify_post(name);
+	}
+}
+
+static void
 apply_fade(void *transaction, uint64_t space, float alpha, int is_clear)
 {
 	uint32_t ids[256];
@@ -268,9 +286,12 @@ apply_fade(void *transaction, uint64_t space, float alpha, int is_clear)
 
 	for (i = 0; i < count; i++)
 		set_system_alpha(transaction, ids[i], alpha);
-	if (observer)
-		observer(want_active);
-	if (transitioned)
+	if (transitioned) {
+		publish_overview(want_active);
+		if (observer)
+			observer(want_active);
+	}
+	if (transitioned || is_clear)
 		schedule_status_write();
 }
 
@@ -418,7 +439,20 @@ mak4_menubar_fade_install(void)
 int
 mak4_menubar_fade_install_notify(void)
 {
-	return install_slots(0);
+	int installed;
+	char name[128];
+
+	if (overview_token < 0) {
+		snprintf(name, sizeof(name), MAK4_FADE_OVERVIEW_NAME, getuid());
+		if (notify_register_check(name, &overview_token) != NOTIFY_STATUS_OK)
+			overview_token = -1;
+	}
+	status_enabled = 1;
+	installed = install_slots(0);
+	if (installed)
+		publish_overview(overview_active);
+	write_status_now();
+	return installed;
 }
 
 void
@@ -433,6 +467,12 @@ void
 mak4_menubar_fade_restore(void)
 {
 	int had_status = status_enabled;
+
+	if (overview_token >= 0) {
+		publish_overview(0);
+		notify_cancel(overview_token);
+		overview_token = -1;
+	}
 
 	if (set_slot.address)
 		write_slot(set_slot.address, set_slot.saved);

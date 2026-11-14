@@ -2929,3 +2929,10 @@ build/status-tracking-input-test: tests/status-tracking-input.c build/status-tra
 test-status-tracking-input: build/status-tracking-input-test
 	./build/status-tracking-input-test
 test-suite: test-status-tracking-input
+
+
+build/overview-context-probe.dylib: scripts/overview-context-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
+	codesign --force --sign - $@
+build/overview-context-probe-test: tests/overview-context-probe.c scripts/overview-context-probe.c
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@

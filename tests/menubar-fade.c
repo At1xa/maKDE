@@ -1,6 +1,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
 #include <math.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,10 +13,24 @@ fixture_uid(void)
 	return 1100000 + (uid_t)getpid();
 }
 
+static int
+fixture_user(uid_t uid, struct passwd *entry, char *buffer, size_t size,
+    struct passwd **result)
+{
+	(void)uid;
+	(void)buffer;
+	(void)size;
+	entry->pw_dir = "/private/tmp/mak4-account-home";
+	*result = entry;
+	return 0;
+}
+
+#define getpwuid_r fixture_user
 #define getuid fixture_uid
 #include "../src/dock/fade-channel.c"
 #include "../src/dock/menubar-fade.c"
 #undef getuid
+#undef getpwuid_r
 
 #define CHECK(e) do { if (!(e)) { \
 	fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
@@ -84,10 +99,18 @@ main(void)
 	char dir[] = "/tmp/mak4-menubar-fade-test.XXXXXX";
 	char buf[256], status_path[PATH_MAX];
 	size_t length = 0;
+	uint64_t transition_state;
 	struct mak4_menubar_fade_stats stats;
 	void *tx = (void *)(uintptr_t)0x1234;
 	FILE *fp;
 
+	CHECK(!unsetenv("MAK4_PANEL_FADE_DIR"));
+	CHECK(!setenv("TMPDIR", "/private/tmp/mak4-shared///", 1));
+	CHECK(mak4_fade_channel_path(status_path, sizeof(status_path),
+	    "panel-fade.txt"));
+	CHECK(!strcmp(status_path,
+	    "/private/tmp/mak4-account-home/Library/Application Support/"
+	    "com.apple.windowmanager/mak4/panel-fade.txt"));
 	CHECK(mkdtemp(dir) != NULL);
 	CHECK(setenv("MAK4_PANEL_FADE_DIR", dir, 1) == 0);
 
@@ -96,6 +119,14 @@ main(void)
 	CHECK(!mak4_menubar_fade_active());
 	CHECK(notify_token == -1);
 	CHECK(mak4_menubar_fade_error()[0] != '\0');
+	CHECK(mak4_fade_channel_path(status_path, sizeof(status_path),
+	    "panel-fade.status"));
+	fp = fopen(status_path, "r");
+	CHECK(fp != NULL);
+	CHECK(fgets(buf, sizeof(buf), fp) != NULL);
+	fclose(fp);
+	CHECK(strstr(buf, "active=0") != NULL);
+	CHECK(strstr(buf, mak4_menubar_fade_error()) != NULL);
 
 	/* Channel publish + libnotify delivery updates windows[] and status file. */
 	original_set = fake_original_set;
@@ -118,6 +149,8 @@ main(void)
 	CHECK(alpha_call_count == 1 && alpha_calls[0].window == 101 &&
 	    fabsf(alpha_calls[0].alpha - 0.4f) < 1e-6f);
 	CHECK(observer_count == 1 && observer_states[0] == 1);
+	CHECK(!notify_get_state(overview_token, &transition_state));
+	CHECK(transition_state == ((uint64_t)(uint32_t)getpid() << 32 | 1));
 	mak4_menubar_fade_stats(&stats);
 	CHECK(stats.fades == 1 && stats.clears == 0 && stats.applied == 1);
 	CHECK(fabsf(stats.last_alpha - 0.4f) < 1e-6f);
@@ -129,13 +162,16 @@ main(void)
 	    alpha_calls[1].alpha == 0.0f);
 	mak4_menubar_fade_stats(&stats);
 	CHECK(stats.fades == 2 && stats.min_alpha == 0.0f);
+	CHECK(observer_count == 1);
 
 	/* WindowManager clear: negative alpha (-1.0f) restores panel to 1.0f. */
 	wrapped_set(tx, 10, -1.0f);
 	CHECK(orig_set_calls == 3 && orig_set_alpha == -1.0f);
 	CHECK(alpha_call_count == 3 && alpha_calls[2].window == 101 &&
 	    alpha_calls[2].alpha == 1.0f);
-	CHECK(observer_count == 3 && observer_states[2] == 0);
+	CHECK(observer_count == 2 && observer_states[1] == 0);
+	CHECK(!notify_get_state(overview_token, &transition_state));
+	CHECK(transition_state == (uint64_t)(uint32_t)getpid() << 32);
 	mak4_menubar_fade_stats(&stats);
 	CHECK(stats.fades == 2 && stats.clears == 1 && stats.applied == 2);
 	CHECK(stats.last_alpha == 1.0f && stats.min_alpha == 0.0f);
@@ -146,7 +182,7 @@ main(void)
 	CHECK(alpha_call_count == 5);
 	CHECK(alpha_calls[3].window == 101 && alpha_calls[3].alpha == 1.0f);
 	CHECK(alpha_calls[4].window == 202 && alpha_calls[4].alpha == 1.0f);
-	CHECK(observer_count == 4 && observer_states[3] == 0);
+	CHECK(observer_count == 2 && observer_states[1] == 0);
 	mak4_menubar_fade_stats(&stats);
 	CHECK(stats.clears == 2 && stats.last_alpha == 1.0f);
 
