@@ -3,71 +3,63 @@
 .Os mak4
 .Sh NAME
 .Nm mak4-overview-wallpaper
-.Nd Mission Control wallpaper blur and lifecycle
+.Nd WindowManager panel fade runtime lifecycle
 .Sh DESCRIPTION
-Dock publishes native menu-bar fade transitions, theme RGB and PID through
-a per-user libnotify name.
-The wallpaper runtime listens on the main queue.
-During overview, the runtime applies Gaussian blur and the theme underlay to
-CALayerHost layers named com.apple.wallpaper.
-Overview exit, disable and producer
-death restore the native filters.
+.Pa src/dock/overview-wallpaper.c
+installs the panel fade hooks in WindowManager.
+The runtime leaves native Mission Control wallpaper filters, tint, layer
+production and appearance unchanged.
+Replacement of that native appearance
+producer remains unfinished.
 .Ss Host contract
-On macOS 27.2.1 (26B131), WindowManager owns both the wallpaper contexts and
-Mission Control's menu-bar alpha override.
-The WindowManager executable SHA-256 is
-35f57fc7fb20241747fba5271aec0bccc2fd3ea981a418ce3596d63cec40418b.
-REA's Objective-C metadata places DesktopWallpaperWindow and
-FullscreenBackdropWindow in WindowManagerAgent.
-Live context traversal finds
-the named wallpaper hosts.
+On macOS 27.2.1, build 26B131, WindowManager owns Mission Control's menu-bar
+alpha override.
+The executable SHA-256 is
+\f(CR35f57fc7fb20241747fba5271aec0bccc2fd3ea981a418ce3596d63cec40418b\fR.
 .Pp
 WindowManager imports \f(CRSLSTransactionSetMenuBarSystemOverrideAlpha\fR and
 \f(CRSLSTransactionClearMenuBarSystemOverrideAlphas\fR through
 \f(CR__DATA_CONST,__auth_got\fR and \f(CR__TEXT,__auth_stubs\fR, passing
 \f(CR-1.0f\fR for Swift \f(CROptional<Double>.none\fR clears.
-Because \f(CRcom.apple.WindowManager.sb\fR denies Mach port registration and
-lookup for \f(CRorg.mak4.panel.fade\fR, the panel host publishes window IDs
-through a per-user \f(CRTMPDIR\fR file and libnotify.
+The panel host publishes window IDs through a per-user file and libnotify.
+WindowManager's sandbox denies the panel fade Mach service names.
 .Pp
 After retiring menu outputs, the privileged WindowServer helper stages
 \f(CRoverview-wallpaper.dylib\fR under
 .Pa /Library/Apple/usr/lib/mak4
 and loads the
-runtime into the wallpaper owner.
-WindowManager's imported system sandbox
-profile permits executable mappings under
+runtime into WindowManager.
+The imported sandbox profile permits executable
+mappings under
 .Pa /Library/Apple/usr/lib .
-The temporary-directory allowance permits data access only.
-The helper's overview-load command accepts the wallpaper runtime as the runtime
-argument and performs this step alone.
+The helper's overview-load command
+accepts only the wallpaper runtime and performs that load alone.
 .Ss Fade channel
-The panel and WindowManager share \f(CRLibrary/Application Support/com.apple.windowmanager/mak4/panel-fade.txt\fR
+The panel and WindowManager share
+\f(CRLibrary/Application Support/com.apple.windowmanager/mak4/panel-fade.txt\fR
 under the current account home directory resolved by
 .Fn getpwuid_r .
-The WindowManager sandbox grants read and write access to this service directory.
-Sandboxed process temporary directories differ between owners.
-The WindowManager runtime writes \f(CRpanel-fade.status\fR beside the registry, including
+WindowManager's sandbox grants read and write access to that service directory.
+The runtime writes \f(CRpanel-fade.status\fR beside the registry, including
 installation errors, registered window count and applied fade count.
 .Ss Lifecycle
-Process observation uses proc_pidinfo and a dispatch process source.
-WindowManager permits process information; signal checks against other owners
-are denied.
-A rebuilt image retires the preceding listener and restores the
-owned layers before arming the replacement.
-The preceding image unloads after
-callbacks drain.
+A rebuilt runtime calls the preceding owner's retirement callback before
+installing the new fade hooks.
+That callback also removes appearance layers
+owned by a preceding runtime version.
+The replacement itself creates no
+wallpaper layers, filters, notification listener or Dock-owner process watch.
+Retirement restores the owned fade hooks and unloads after callbacks drain.
 .Pp
-\f(CRmake test-overview-wallpaper AUTO_INSTALL=0\fR exercises real libnotify delivery,
-QuartzCore filter restoration and producer death in an isolated process.
-\f(CRmake test-overview-blur AUTO_INSTALL=0\fR checks wallpaper matching, context loss
-and reinstallation.
-Installed live rendering requires visual acceptance.
+.Sy make test-overview-wallpaper AUTO_INSTALL=0
+checks previous-owner
+retirement and verifies native wallpaper filters and sublayers stay unchanged.
+The fixture uses an isolated fade channel and only its own QuartzCore objects.
 .Ss Context probe
 .Pa scripts/overview-context-probe.c
 builds a read-only injected probe.
-The probe records twelve main-queue snapshots of context layer classes, names, opacity
-and filters at one-second intervals, then closes its output.
+The probe records twelve main-queue snapshots of context layer classes, names,
+opacity and filters at one-second intervals, then closes its output.
 The probe never changes layer properties.
 The constructor verifies service-directory access with a unique own file,
 then removes that file and any own directory created for the check.
@@ -84,12 +76,8 @@ Copy live captures to
 for analysis.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/dock/overview-notice.c
-Dock transition publisher and state encoding.
 .It Pa src/dock/overview-wallpaper.c
-Wallpaper owner, notification listener and image retirement.
-.It Pa src/dock/overview-blur.c
-Native wallpaper filters and restoration.
+Fade owner registration and runtime retirement.
 .It Pa src/windowserver.c
 Privileged staging and loading.
 .El

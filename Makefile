@@ -79,13 +79,9 @@ build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/impor
 
 build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/minimize-target.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
 
-build/overview-blur.o: src/dock/overview-blur.c src/dock/overview-blur.h src/objc.h src/inject/calls.h
+build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
-
-build/dock-background.dylib: src/dock/background.cpp build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/overview-notice.h build/overview-notice.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
-	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/overview-notice.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -2823,14 +2819,6 @@ test-registration-protocol: build/registration-protocol-test
 	./build/registration-protocol-test
 test-suite: test-registration-protocol
 
-build/overview-blur-test: tests/overview-blur.c src/dock/overview-blur.c src/dock/overview-blur.h src/objc.h build/calls.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/calls.o -framework CoreFoundation -framework CoreGraphics -framework QuartzCore -lobjc -o $@
-
-.PHONY: test-overview-blur
-test-overview-blur: build/overview-blur-test
-	./build/overview-blur-test
-
-test-suite: test-overview-blur
 build/icon-bitmap.o: src/icon-bitmap.c src/icon-bitmap.h
 	@mkdir -p build
 	$(CC) -arch arm64 -arch arm64e -std=c99 -O2 -Wall -Wextra -c $< -o $@
@@ -2863,14 +2851,10 @@ build/finder-factory-probe.dylib: scripts/finder-factory-probe.c
 	codesign --force --sign - $@
 .PHONY: test-finder-contract test-icon-bitmap
 
-build/overview-notice.o: src/dock/overview-notice.c src/dock/overview-notice.h
-	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+build/overview-wallpaper.dylib: src/dock/overview-wallpaper.c build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o src/dock/menubar-fade.h src/inject/unload.h src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -fno-vectorize -Wl,-S $< build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
 
-build/overview-wallpaper.dylib: src/dock/overview-wallpaper.c build/overview-blur.o build/overview-notice.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o src/dock/menubar-fade.h src/inject/unload.h src/objc.h
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -fno-vectorize -Wl,-S $< build/overview-blur.o build/overview-notice.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
-
-build/overview-wallpaper-test: tests/overview-wallpaper.c src/dock/overview-notice.c src/dock/overview-notice.h src/dock/overview-wallpaper.c src/dock/overview-blur.c src/dock/overview-blur.h src/dock/menubar-fade.h build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o src/inject/unload.h src/objc.h build/calls.o
+build/overview-wallpaper-test: tests/overview-wallpaper.c src/dock/overview-wallpaper.c src/dock/menubar-fade.h build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o src/inject/unload.h src/objc.h build/calls.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
 
 build/menubar-fade-test: tests/menubar-fade.c src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.c src/dock/fade-channel.h src/dock/import-page.h build/import-page.o build/code-page.o build/calls.o
