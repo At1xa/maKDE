@@ -11,13 +11,13 @@
 } } while (0)
 
 static void
-pump(void)
+pump(double seconds, unsigned *counter, unsigned before)
 {
-	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:.15];
+	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:seconds];
 	NSEvent *event;
 
-	while (end.timeIntervalSinceNow > 0) {
-		event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end
+	while (end.timeIntervalSinceNow > 0 && (!counter || *counter == before)) {
+		event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate dateWithTimeIntervalSinceNow:.01]
 		    inMode:NSDefaultRunLoopMode dequeue:YES];
 		if (event)
 			[NSApp sendEvent:event];
@@ -57,13 +57,13 @@ main(void)
 			CHECK(events);
 			CHECK(mak4_window_events_watch(events, &identifier, 1) == 1);
 			[window setFrameOrigin:NSMakePoint(outside + 10, 0)];
-			pump();
+			pump(.5, &moves, 0);
 			CHECK(moves > 0);
 			CHECK(mak4_window_events_watch(events, NULL, 0) == 1);
-			pump();
+			pump(.15, NULL, 0);
 			before = moves;
 			[window setFrameOrigin:NSMakePoint(outside + 20, 0)];
-			pump();
+			pump(.15, NULL, 0);
 			CHECK(moves == before);
 			mak4_window_events_stop(events);
 			events = mak4_window_events_start(^(uint32_t type, uint32_t id){
@@ -73,7 +73,7 @@ main(void)
 			CHECK(events);
 			CHECK(mak4_window_events_watch(events, &identifier, 1) == 1);
 			[window setFrameOrigin:NSMakePoint(outside + 30, 0)];
-			pump();
+			pump(.5, &moves, before);
 			CHECK(moves > before);
 			puts("PASS: own-window movement, withdrawal and restart without native menu windows");
 		} @finally {
