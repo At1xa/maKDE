@@ -163,7 +163,9 @@ fixture(int argc, char **argv)
 			}
 			if (!strcmp(argv[4], "load")) {
 				CHECK(getenv("MAK4_RELAUNCH"));
-				if (getenv("MAK4_FIXTURE_AGGREGATE")) {
+				if (!strcmp(getenv("MAK4_RELAUNCH"), "0")) {
+					CHECK(argc == 6 && !strcmp(argv[5], "finder-preview"));
+				} else if (getenv("MAK4_FIXTURE_AGGREGATE")) {
 					char *path =
 					    pathf("%s/mak4/restart-Finder",
 					          getenv("MAK4_ROOT"));

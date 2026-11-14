@@ -49,6 +49,32 @@ The version 9 producer, \f(CRIFImage bitmapData\fR, starts at \f(CR0x19753a784\f
 a header of length \f(CR0x30\fR.
 Its serialized data may include allocation padding;
 cache files contain the header and declared payload.
+.Ss Folder image rendering
+.Pa src/finder/image.c
+resamples the stored RGBA folder images directly into an
+\f(CRIFImage\fR at the requested pixel dimensions and scale.
+Both the plain folder
+and completed preview use this path.
+Native \f(CRISImageBagIcon\fR rendering applies
+a rounded application enclosure on macOS 27, which shrinks the folder and adds
+an opaque background.
+The replacement bypasses that appearance producer and
+preserves the folder silhouette and transparent pixels.
+.Pp
+A \f(CRset\fR command also rebinds retired folder-preview classes retained by Finder
+to that renderer and reloads existing views.
+Classes still running another
+preview runtime are left with that runtime until the owner retires.
+Restoration puts
+the migrated image methods back before the runtime begins its unload grace
+period.
+Finder windows remain open.
+.Pp
+.Pa tests/folder-image.c
+checks the returned scale and pixel dimensions and compares
+transparent and translucent source pixels byte for byte after native decoding.
+The test also checks retained-class migration, current-class exclusion and method
+restoration.
 .Ss Probes
 .Bl -tag -width Ds
 .It Pa build/finder-contract-probe

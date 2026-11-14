@@ -18,6 +18,7 @@
 #include "../preview.hpp"
 #include "watch.h"
 #include "factory.h"
+#include "image.h"
 #include <CoreServices/CoreServices.h>
 #include <atomic>
 #include <condition_variable>
@@ -395,7 +396,7 @@ id previewImageCall(id self, SEL cmd, id descriptor) {
     }
   }
   if (bag) {
-    id image = msg(bag, sel_getName(cmd), descriptor);
+    id image = mak4_folder_image(msg(bag, "images"), descriptor);
     if (image) {
       std::lock_guard<std::mutex> g(lock);
       auto it = entries.find(msg<const char *>(path, "UTF8String"));
@@ -420,8 +421,7 @@ id previewImageCall(id self, SEL cmd, id descriptor) {
     if (hit != plainResolved.end())
       return msg(msg(hit->second, "retain"), "autorelease");
   }
-  objc_super super{self, class_getSuperclass(iconClass)};
-  id image = ((id(*)(objc_super *, SEL, id))objc_msgSendSuper)(&super, cmd, descriptor);
+  id image = mak4_folder_image(msg(self, "images"), descriptor);
   if (image) {
     std::lock_guard<std::mutex> g(plainLock);
     if (!plainResolved.count(rkey)) {
@@ -601,12 +601,13 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     need(installed && mak4_folder_factory_active(),
          "Folder preview hook is not installed in this Finder");
   if (command == "set") {
+    mak4_folder_images_migrate(iconClass, work);
     if (!enabled.load()) {
       need(mak4_folder_watch_start(&folderWatch, CFSTR("/"), changed), "Cannot watch folder changes");
       try { startWorkers(); } catch (...) { mak4_folder_watch_stop(&folderWatch, nullptr); throw; }
       enabled = true;
-      reloadViews();
     }
+    reloadViews();
     out << "PASS: Finder draws folder previews (" << stats() << ").\n";
   } else if (command == "restore") {
     runtime::release();
@@ -635,6 +636,7 @@ static int readyToUnload() {
 }
 void runtime::release() {
   enabled = false;
+  mak4_folder_images_restore();
   mak4_folder_watch_stop(&folderWatch, work);
   stopWorkers();
   mak4_folder_factory_restore();

@@ -2137,49 +2137,12 @@ static int
 finders_preview(const char *verb)
 {
 	const char *cmd = verb_cmd(verb);
-	char *was, *before, *after;
-	char *pidargs[] = {"pid", "Finder"};
+	char *runtimes[] = {(char *)"finder-preview"};
+	char *argv[] = {(char *)"finder-preview", (char *)"0", (char *)cmd};
 
-	if (!strcmp(cmd, "set") &&
-	    !(getenv("MAK4_NO_RELAUNCH") && *getenv("MAK4_NO_RELAUNCH"))) {
-		if (runtime_capture(2, pidargs, &before, 0)) {
-			free(before);
-			return 1;
-		}
-		chomp(before);
-		was = finder_features_on();
-		{
-			char *runtimes[] = {(char *)"finder-preview"};
-			int rc = dock_load(
-			    restart_requested("Finder") ? "force" : "1", 1,
-			    runtimes);
-
-			if (rc) {
-				free(was);
-				free(before);
-				return 1;
-			}
-		}
-		if (runtime_capture(2, pidargs, &after, 0) == 0) {
-			chomp(after);
-			if (strcmp(before, after) && finder_relaunched(was)) {
-				free(before);
-				free(after);
-				free(was);
-				return 1;
-			}
-		}
-		free(before);
-		free(after);
-		free(was);
-		restart_complete("Finder");
-	}
-	{
-		char *argv[] = {(char *)"finder-preview", (char *)"0",
-		                (char *)cmd};
-
-		return dock_run(3, argv);
-	}
+	if (!strcmp(cmd, "set") && dock_load("0", 1, runtimes))
+		return 1;
+	return dock_run(3, argv);
 }
 
 static char *
