@@ -28,6 +28,7 @@ struct hook {
 	const char *class, *alternate, *selector, *encoding;
 	IMP replacement, original;
 	Method method;
+	Class metaclass;
 };
 
 struct import {
@@ -36,10 +37,7 @@ struct import {
 	void **slot;
 };
 
-static id refuseprocess(id, SEL, id, Psn, id, id, id);
-static id refuseclone(id, SEL, id, id, Psn);
-static id refusefile(id, SEL, id, Psn, id, id);
-static id refusecopy(id, SEL, id);
+static id refuseallocation(id, SEL, void *);
 static int maskregion(uint32_t cid, uint32_t mask, void *region);
 static int publishrect(uint32_t cid, CGRect rect, int reason, int orientation);
 static int broadcast(uint32_t code, const void *data, uint32_t size);
@@ -50,13 +48,13 @@ static int ordergroup(CFTypeRef transaction, uint32_t wid, int place,
 
 static struct hook hooks[] = {
 	{"DOCKProcessTile", NULL, "initWithDock:psn:url:bookmark:name:",
-	 "@56@0:8@16{CPSProcessSerNum=II}24@32@40@48", (IMP)refuseprocess, NULL, NULL},
-	{"DOCKProcessTile", NULL, "initWithDock:tile:psn:",
-	 "@40@0:8@16@24{CPSProcessSerNum=II}32", (IMP)refuseclone, NULL, NULL},
+	 "@56@0:8@16{CPSProcessSerNum=II}24@32@40@48",
+	 (IMP)refuseallocation, NULL, NULL, Nil},
 	{"DOCKFileTile", NULL, "initWithDock:psn:url:bookmark:",
-	 "@48@0:8@16{CPSProcessSerNum=II}24@32@40", (IMP)refusefile, NULL, NULL},
+	 "@48@0:8@16{CPSProcessSerNum=II}24@32@40",
+	 (IMP)refuseallocation, NULL, NULL, Nil},
 	{"DockWindowCopy", "Dock.DockWindowCopy", "initWithDock:",
-	 "@24@0:8@16", (IMP)refusecopy, NULL, NULL},
+	 "@24@0:8@16", (IMP)refuseallocation, NULL, NULL, Nil},
 };
 static struct import imports[] = {
 	{"CGSSetBackgroundEventMaskAndShape", (void *)maskregion,
@@ -133,45 +131,28 @@ floorlayer(void)
 }
 
 static id
-refuse(id self)
+refuseallocation(id self, SEL selector, void *zone)
 {
+	(void)self;
+	(void)selector;
+	(void)zone;
 	dispatch_group_enter(mak4_calls());
 	__atomic_add_fetch(&tiles, 1, __ATOMIC_RELAXED);
-	send(self, "release");
 	dispatch_group_leave(mak4_calls());
 	return nil;
 }
 
-static id
-refuseprocess(id self, SEL selector, id bar, Psn psn, id url, id bookmark,
-    id name)
+static void
+installallocation(struct hook *hook)
 {
-	(void)selector; (void)bar; (void)psn; (void)url; (void)bookmark; (void)name;
-	return refuse(self);
-}
+	SEL selector = sel_registerName("allocWithZone:");
+	const char *encoding = method_getTypeEncoding(hook->method);
 
-static id
-refuseclone(id self, SEL selector, id bar, id tile, Psn psn)
-{
-	(void)selector; (void)bar; (void)tile; (void)psn;
-	return refuse(self);
-}
-
-static id
-refusefile(id self, SEL selector, id bar, Psn psn, id url, id bookmark)
-{
-	(void)selector; (void)bar; (void)psn; (void)url; (void)bookmark;
-	return refuse(self);
-}
-
-static id
-refusecopy(id self, SEL selector, id bar)
-{
-	(void)selector; (void)bar;
-	dispatch_group_enter(mak4_calls());
-	send(self, "release");
-	dispatch_group_leave(mak4_calls());
-	return nil;
+	/* Scope the inherited allocator to this metaclass. */
+	if (!class_addMethod(hook->metaclass, selector, hook->replacement,
+	    encoding))
+		method_setImplementation(hook->method, hook->replacement);
+	hook->method = class_getInstanceMethod(hook->metaclass, selector);
 }
 
 static int
@@ -370,11 +351,21 @@ prepare(const char **error)
 		cls = objc_getClass(hooks[i].class);
 		if (!cls && hooks[i].alternate)
 			cls = objc_getClass(hooks[i].alternate);
-		hooks[i].method = dock_method(cls, hooks[i].selector, hooks[i].encoding);
+		hooks[i].method = dock_method(cls, hooks[i].selector,
+		    hooks[i].encoding);
 		if (!hooks[i].method) {
 			*error = hooks[i].selector;
 			return -1;
 		}
+		hooks[i].metaclass = object_getClass((id)cls);
+		hooks[i].method = class_getClassMethod(cls,
+		    sel_registerName("allocWithZone:"));
+		if (!hooks[i].method || strcmp(method_getTypeEncoding(
+		    hooks[i].method), "@24@0:8^{_NSZone=}16")) {
+			*error = "Dock class allocator contract unavailable";
+			return -1;
+		}
+		hooks[i].original = method_getImplementation(hooks[i].method);
 	}
 	cls = object_getClass(dock);
 	window = objc_getClass("WAWindow");
@@ -597,8 +588,7 @@ dock_lifecycle_retire(id bar, const char **error)
 		goto rollback;
 	}
 	for (i = 0; i < sizeof(hooks) / sizeof(*hooks); i++)
-		hooks[i].original = method_setImplementation(hooks[i].method,
-		    hooks[i].replacement);
+		installallocation(&hooks[i]);
 	__atomic_store_n(&tiles, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&regions, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&rectangles, 0, __ATOMIC_RELAXED);

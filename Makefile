@@ -2936,3 +2936,10 @@ build/overview-context-probe.dylib: scripts/overview-context-probe.c
 	codesign --force --sign - $@
 build/overview-context-probe-test: tests/overview-context-probe.c scripts/overview-context-probe.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
+
+
+build/dock-allocation-test: tests/dock-allocation.c src/dock/lifecycle.c build/import-page.o build/code-page.o build/calls.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/import-page.o build/code-page.o build/calls.o -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
+test-dock-allocation: build/dock-allocation-test
+	./build/dock-allocation-test
+test-suite: test-dock-allocation
