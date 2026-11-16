@@ -1,63 +1,39 @@
 #include <errno.h>
 #include <limits.h>
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
-#include <stdint.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/types.h>
 #include <syslog.h>
 #include <unistd.h>
-
-#include "reclaim.h"
-
+#include "api.h"
 int
-main(int argc, char **argv)
+main(int ac, char **av)
 {
-	uint64_t values[10] = {0};
-	char *end;
-	pid_t child;
+	uint64_t v[8] = { 0 };
+	char *e;
+	pid_t ch;
 	unsigned i;
-	int result;
-	mach_port_t offered = MACH_PORT_NULL;
-
-	if ((argc != 8 && argc != 9 && argc != 12) ||
-	    (strcmp(argv[1], "--detach") &&
-	    strcmp(argv[1], "--foreground")))
+	int r, det;
+	if ((ac != 8 && ac != 9 && ac != 10) ||
+	    ((det = !strcmp(av[1], "--detach")),
+	     !det && strcmp(av[1], "--foreground")))
 		return 2;
-	for (i = 0; i < (unsigned)argc - 2; i++) {
-		if (*argv[i + 2] < '0' || *argv[i + 2] > '9')
+	for (i = 0; i < (unsigned)ac - 2; i++) {
+		if (*av[i + 2] < '0' || *av[i + 2] > '9')
 			return 2;
-		errno = 0;
-		values[i] = strtoull(argv[i + 2], &end, 10);
-		if (errno || *end || (i < 6 && !values[i]))
+		if (errno = 0, v[i] = strtoull(av[i + 2], &e, 10),
+		    errno || *e || (i < 6 && !v[i]))
 			return 2;
 	}
-	if (values[0] > INT_MAX || values[2] > UINT64_MAX - values[3] ||
-	    values[4] > UINT64_MAX - values[5])
+	if (v[0] > INT_MAX || v[2] > UINT64_MAX - v[3] ||
+	    v[4] > UINT64_MAX - v[5] || v[6] > UINT32_MAX)
 		return 2;
-	if (values[6] > UINT32_MAX ||
-	    (values[7] && (!values[8] || !values[9])) ||
-	    (!values[7] && (values[8] || values[9])) ||
-	    values[8] > UINT64_MAX - values[9])
-		return 2;
-	offered = (mach_port_t)values[6];
-	if (!strcmp(argv[1], "--detach")) {
-		child = fork();
-		if (child < 0)
-			return 1;
-		if (child)
-			return 0;
-		if (setsid() < 0)
-			return 1;
-	}
-	result = mak4_inject_reclaim((pid_t)values[0], values[1], values[2],
-	    values[3], values[4], values[5], offered, values[7], values[8],
-	    values[9]);
-	if (result)
-		syslog(LOG_ERR, "mak4-reclaim: pid %d "
-		    "resource reclamation failed",
-		    (int)values[0]);
-	return result;
+	if (det && ((ch = fork()) < 0 || (!ch && setsid() < 0)))
+		return 1;
+	if (det && ch)
+		return 0;
+	r = mkd_inject_reclaim((pid_t)v[0], v[1], v[2], v[3], v[4], v[5],
+	                       (uint32_t)v[6], v[7]);
+	if (r)
+		syslog(LOG_ERR, "mkd-reclaim: pid %d failed", (int)v[0]);
+	return r;
 }
