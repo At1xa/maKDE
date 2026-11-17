@@ -194,6 +194,7 @@ local function relaunch(app, old, load, dylibs, log)
 	else
 		-- lldb must be waiting before the new process appears: its debugserver runs
 		-- the wait (it starts ~0.1 s in), and the attach request follows straight after.
+		-- debugserver is lldb's grandchild; no kqueue event names it, so poll.
 		for _ = 1, 100 do
 			local found = false
 			for _, child in ipairs(proc.children(lldb)) do
@@ -203,6 +204,8 @@ local function relaunch(app, old, load, dylibs, log)
 			if found then break end
 			proc.sleep(0.05)
 		end
+		-- Settle time for lldb to send attach --waitfor once debugserver exists;
+		-- nothing observable marks it.
 		proc.sleep(0.3)
 		proc.signal(old, 15)
 		local done = proc.exited(lldb, 30)
@@ -213,7 +216,7 @@ local function relaunch(app, old, load, dylibs, log)
 			proc.run({'/usr/bin/open', '-b', 'com.apple.finder'}, quiet)
 			local new = M.launched(app)
 			if new then
-				proc.sleep(1) -- let it finish launching, then load late
+				proc.sleep(1) -- no readiness signal for a fresh Finder: let it finish launching
 				local argv = {root .. '/build/mak4-inject', new}
 				for _, dylib in ipairs(dylibs) do argv[#argv + 1] = dylib end
 				proc.run(argv, {stdout = log, stderr = 'stdout'})

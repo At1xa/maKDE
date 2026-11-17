@@ -4,6 +4,9 @@
 #include "../inject/api.hpp"
 #include <cerrno>
 #include <notify.h>
+#include <climits>
+#include <cstdint>
+#include "../menubar/owner-record.h"
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -42,15 +45,10 @@ static std::string portCall(pid_t pid, const std::string &command) {
     std::string result((const char *)bytes + 1, CFDataGetLength(reply) - 1);
     CFRelease(reply); return result;
 }
-#ifndef MAK4_OWNER_EXITED
+#ifndef MAK4_BUTTONS_OWNER_EXITED
 // Whether the owner quit: a terminated app closes its ports before it exits,
 // so a failed command waits up to a second for the exit.
-#include <climits>
-#include <cstdint>
-#include "../menubar/owner-record.h"
-static bool ownerExited(pid_t pid) {
-    return mak4_owner_wait_exit(pid);
-}
+static bool ownerExited(pid_t pid) { return mak4_owner_wait_exit(pid); }
 #endif
 static bool apply(pid_t pid, const std::string &name, const std::string &command, std::string *report = nullptr) {
     if (pid == getpid()) return true;
@@ -208,10 +206,19 @@ int main(int argc, char **argv) {
                 if (!service) throw std::runtime_error("window-button watcher is already running");
                 CFRunLoopSourceRef source = CFMessagePortCreateRunLoopSource(nullptr, service, 0);
                 CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes); CFRelease(source);
-                // mak4 waits for this instead of pinging the port.
-                notify_post([serviceName stringByAppendingString:@".ready"].UTF8String);
                 ButtonWatcher *watcher = [ButtonWatcher new];
                 [NSWorkspace.sharedWorkspace addObserver:watcher forKeyPath:@"runningApplications" options:NSKeyValueObservingOptionInitial context:nullptr];
+                // Ready after the initial pass: mak4 waits for this post, and
+                // the state (our pid) covers a post made before it registered.
+                // notifyd keeps the state only while a token holds the name,
+                // so the token lives as long as the watcher.
+                {
+                    const char *ready = [serviceName stringByAppendingString:@".ready"].UTF8String;
+                    int token;
+                    if (notify_register_check(ready, &token) == NOTIFY_STATUS_OK)
+                        notify_set_state(token, (uint64_t)getpid());
+                    notify_post(ready);
+                }
                 fprintf(stdout, "Watching GUI app launches; idle work is event driven.\n"); fflush(stdout);
                 [NSRunLoop.currentRunLoop run]; return 0;
             }

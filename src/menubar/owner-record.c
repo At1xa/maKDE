@@ -194,25 +194,44 @@ static int
 menus(int pid)
 {
 	AXUIElementRef app;
-	CFTypeRef bar;
-	CFIndex count;
+	CFTypeRef bar, children, title;
+	CFIndex i, count;
+	int found;
 
+	/* A titled item other than Apple, as mak4_menu_query_items counts;
+	 * stops at the first one instead of reading every item. */
 	app = AXUIElementCreateApplication(pid);
 	AXUIElementSetMessagingTimeout(app, .5);
-	bar = NULL;
-	count = 0;
+	bar = children = NULL;
+	found = 0;
 	if (AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) ==
 	    kAXErrorSuccess && bar &&
 	    CFGetTypeID(bar) == AXUIElementGetTypeID()) {
 		AXUIElementSetMessagingTimeout((AXUIElementRef)bar, .5);
-		if (AXUIElementGetAttributeValueCount((AXUIElementRef)bar,
-		    kAXChildrenAttribute, &count) != kAXErrorSuccess)
-			count = 0;
+		if (AXUIElementCopyAttributeValue((AXUIElementRef)bar,
+		    kAXChildrenAttribute, &children) != kAXErrorSuccess)
+			children = NULL;
 	}
+	count = children && CFGetTypeID(children) == CFArrayGetTypeID() ?
+	    CFArrayGetCount(children) : 0;
+	for (i = 0; i < count && !found; i++) {
+		title = NULL;
+		if (AXUIElementCopyAttributeValue((AXUIElementRef)
+		    CFArrayGetValueAtIndex(children, i), kAXTitleAttribute,
+		    &title) != kAXErrorSuccess)
+			title = NULL;
+		found = title && CFGetTypeID(title) == CFStringGetTypeID() &&
+		    CFStringGetLength(title) &&
+		    !CFEqual(title, CFSTR("Apple"));
+		if (title)
+			CFRelease(title);
+	}
+	if (children)
+		CFRelease(children);
 	if (bar)
 		CFRelease(bar);
 	CFRelease(app);
-	return count > 0;
+	return found;
 }
 
 enum mak4_owner_verdict

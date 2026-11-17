@@ -24,8 +24,6 @@
 #include <sys/proc.h>
 #include <sys/event.h>
 #include <sys/select.h>
-#include <mach/mach.h>
-#include <servers/bootstrap.h>
 
 #include "util.h"
 #include "command.h"
@@ -1688,13 +1686,17 @@ preview_wait(void)
 	path = panel_pid("host");
 	f = fopen(path, "r");
 	free(path);
-	if (!f)
+	if (f) {
+		if (fscanf(f, "%ld", &pid) != 1 || pid <= 0 || pid > INT_MAX)
+			pid = 0;
+		fclose(f);
+	}
+	/* Without a pid or a kqueue, fall back to checking liveness. */
+	if (!pid || (kq = kqueue()) < 0) {
+		while (!preview_signal && panel_alive("host") == 0)
+			usleep(100000);
 		return;
-	if (fscanf(f, "%ld", &pid) != 1 || pid <= 0 || pid > INT_MAX)
-		pid = 0;
-	fclose(f);
-	if (!pid || (kq = kqueue()) < 0)
-		return;
+	}
 	EV_SET(&ev[0], pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0,
 	       NULL);
 	for (i = 0; i < LEN(sigs); i++)
@@ -2374,24 +2376,28 @@ xml_text(const char *text)
 static int
 watcher_wait(const char *uid)
 {
-	char *service, *name;
-	mach_port_t port;
+	char *name;
 	struct timeval tv = {5, 0};
 	fd_set set;
+	uint64_t state = 0;
 	int fd, token, rc;
 
-	service = pathf("org.mak4.windowbuttons.%s", uid);
-	name = pathf("%s.ready", service);
+	/*
+	 * The watcher sets the name's state to its pid after its first pass,
+	 * then posts. notifyd keeps state only while a token holds the name,
+	 * so nonzero state means a live watcher, even if it posted before we
+	 * registered. MAK4_BUTTONS_READY is the fixture's seam.
+	 */
+	if (getenv("MAK4_BUTTONS_READY") && *getenv("MAK4_BUTTONS_READY"))
+		name = copy_string(getenv("MAK4_BUTTONS_READY"));
+	else
+		name = pathf("org.mak4.windowbuttons.%s.ready", uid);
 	rc = notify_register_file_descriptor(name, &fd, 0, &token);
 	free(name);
-	if (rc != NOTIFY_STATUS_OK) {
-		free(service);
+	if (rc != NOTIFY_STATUS_OK)
 		return -1;
-	}
 	rc = -1;
-	if (bootstrap_look_up(bootstrap_port, service, &port) ==
-	    KERN_SUCCESS) {
-		mach_port_deallocate(mach_task_self(), port);
+	if (notify_get_state(token, &state) == NOTIFY_STATUS_OK && state) {
 		rc = 0;
 	} else {
 		FD_ZERO(&set);
@@ -2402,7 +2408,6 @@ watcher_wait(const char *uid)
 		rc = rc > 0 ? 0 : -1;
 	}
 	notify_cancel(token);
-	free(service);
 	return rc;
 }
 

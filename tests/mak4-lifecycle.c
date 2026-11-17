@@ -426,6 +426,18 @@ main(int argc, char **argv)
 	path = pathf("%s/build/launchctl", tmp);
 	CHECK(setenv("MAK4_FIXTURE_LAUNCHCTL", path, 1) == 0);
 	free(path);
+	{
+		/* A ready watcher: this process holds the readiness state. */
+		char *ready = pathf("org.mak4.test.%d.ready", (int)getpid());
+		int token;
+
+		CHECK(setenv("MAK4_BUTTONS_READY", ready, 1) == 0);
+		CHECK(notify_register_check(ready, &token) ==
+		      NOTIFY_STATUS_OK);
+		CHECK(notify_set_state(token, (uint64_t)getpid()) ==
+		      NOTIFY_STATUS_OK);
+		free(ready);
+	}
 	path = pathf("%s/assets/tray", tmp);
 	mkdir_p(path);
 	free(path);

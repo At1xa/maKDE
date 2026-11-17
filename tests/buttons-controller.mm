@@ -1,7 +1,7 @@
 #include <sys/types.h>
 #define main buttonsControllerMain
 // Fixture pids are not processes: only the one named here has exited.
-#define MAK4_OWNER_EXITED
+#define MAK4_BUTTONS_OWNER_EXITED
 static pid_t exitedFixture;
 static bool ownerExited(pid_t pid) { return pid == exitedFixture; }
 #include "../src/buttons/controller.mm"

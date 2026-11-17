@@ -12,6 +12,15 @@ check(runtime.app('finder-preview') == 'Finder' and runtime.app('dock-tile') == 
 check(runtime.dylib('menubar-icons-input') == '/nonexistent/mak4/build/menubar-icons.dylib'
 	and runtime.dylib('dock-tile') == '/nonexistent/mak4/build/dock-tile.dylib', 'runtimes map to libraries')
 runtime.tidy()
+-- exited times out on a live child, sees its exit, accepts an unreaped zombie,
+-- and leaves the status for wait.
+do
+	local child = proc.spawn({'/bin/sleep', '0.2'})
+	check(not proc.exited(child, 0.01), 'exited times out on a running child')
+	check(proc.exited(child, 5), 'exited sees the child exit')
+	check(proc.exited(child, 0.01), 'exited accepts an unreaped zombie')
+	check(proc.wait(child) == 0, 'exited leaves the status for wait')
+end
 -- Pings answer only on the "live" port; releases are logged.
 local tool, calls = state .. '/call', state .. '/calls'
 put(tool, '#!/bin/sh\necho "$1 $2" >>' .. calls .. '\n[ "$1" = org.mak4.dock-tile-live ]\n')
