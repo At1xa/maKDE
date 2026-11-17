@@ -22,6 +22,10 @@
 #include <time.h>
 #include <unistd.h>
 #include <sys/proc.h>
+#include <sys/event.h>
+#include <sys/select.h>
+#include <mach/mach.h>
+#include <servers/bootstrap.h>
 
 #include "util.h"
 #include "command.h"
@@ -1666,6 +1670,43 @@ preview_handler(int sig)
 	preview_signal = sig;
 }
 
+/* Waits for the recorded host to exit or a handled signal. */
+static void
+preview_wait(void)
+{
+	static const int sigs[] = {SIGINT, SIGTERM, SIGHUP};
+	struct kevent ev[LEN(sigs) + 1], out;
+	char *path;
+	FILE *f;
+	long pid = 0;
+	size_t i;
+	int kq;
+
+	if (panel_alive("host"))
+		return;
+	path = panel_pid("host");
+	f = fopen(path, "r");
+	free(path);
+	if (!f)
+		return;
+	if (fscanf(f, "%ld", &pid) != 1 || pid <= 0 || pid > INT_MAX)
+		pid = 0;
+	fclose(f);
+	if (!pid || (kq = kqueue()) < 0)
+		return;
+	EV_SET(&ev[0], pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0,
+	       NULL);
+	for (i = 0; i < LEN(sigs); i++)
+		EV_SET(&ev[i + 1], sigs[i], EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+	/* Registration fails with ESRCH when the host already exited. */
+	if (kevent(kq, ev, LEN(ev), NULL, 0, NULL) == 0)
+		while (!preview_signal &&
+		       kevent(kq, NULL, 0, &out, 1, NULL) < 0 &&
+		       errno == EINTR)
+			;
+	close(kq);
+}
+
 static int
 panel_preview(const char *height, const char *duration)
 {
@@ -1741,8 +1782,8 @@ panel_preview(const char *height, const char *duration)
 	      "owners.\n",
 	      stdout);
 	fflush(stdout);
-	while (!rc && !preview_signal && panel_alive("host") == 0)
-		usleep(100000);
+	if (!rc && !preview_signal)
+		preview_wait();
 	if (panel_cmd(1, off))
 		rc = 1;
 	saved = preview_signal ? 128 + preview_signal : rc;
@@ -2331,6 +2372,43 @@ xml_text(const char *text)
 	return out;
 }
 
+/* Waits up to 5 s for the watcher's ready notification; the look-up after
+ * registering catches a post that came first. */
+static int
+watcher_wait(const char *uid)
+{
+	char *service, *name;
+	mach_port_t port;
+	struct timeval tv = {5, 0};
+	fd_set set;
+	int fd, token, rc;
+
+	service = pathf("org.mak4.windowbuttons.%s", uid);
+	name = pathf("%s.ready", service);
+	rc = notify_register_file_descriptor(name, &fd, 0, &token);
+	free(name);
+	if (rc != NOTIFY_STATUS_OK) {
+		free(service);
+		return -1;
+	}
+	rc = -1;
+	if (bootstrap_look_up(bootstrap_port, service, &port) ==
+	    KERN_SUCCESS) {
+		mach_port_deallocate(mach_task_self(), port);
+		rc = 0;
+	} else {
+		FD_ZERO(&set);
+		FD_SET(fd, &set);
+		while ((rc = select(fd + 1, &set, NULL, NULL, &tv)) < 0 &&
+		       errno == EINTR)
+			;
+		rc = rc > 0 ? 0 : -1;
+	}
+	notify_cancel(token);
+	free(service);
+	return rc;
+}
+
 static int
 buttons_service(const char *verb)
 {
@@ -2394,7 +2472,6 @@ buttons_service(const char *verb)
 			char *bootstrap[5] = {"/bin/launchctl", "bootstrap",
 			                      NULL};
 			char *domain = pathf("gui/%s", uid);
-			int i;
 
 			mkdir_p(agents);
 			mkdir_p(logs);
@@ -2439,23 +2516,7 @@ buttons_service(const char *verb)
 			free(domain);
 			/* Commands race the watcher's first pass until it
 			 * listens. */
-			for (i = 0; i < 500; i++) {
-				char *ping[4];
-				int rc;
-
-				ping[0] = pathf("%s/build/dock-call", root);
-				ping[1] =
-				    pathf("org.mak4.windowbuttons.%s", uid);
-				ping[2] = "ping";
-				ping[3] = NULL;
-				rc = run_null(ping);
-				free(ping[0]);
-				free(ping[1]);
-				if (rc == 0)
-					break;
-				usleep(10000);
-			}
-			if (i == 500)
+			if (watcher_wait(uid))
 				die("window button launch watcher did not "
 				    "become ready");
 			fputs("Window buttons will also apply to future GUI "

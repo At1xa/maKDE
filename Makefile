@@ -922,9 +922,9 @@ probe-inject-reclaim: build/inject-reclaim-probe build/inject-bootstrap-probe bu
 	cat build/probe/inject-bootstrap.txt
 
 
-build/window-buttons: src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+build/window-buttons: src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist build/owner-record.o build/menu-query.o src/menubar/owner-record.h
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o -framework AppKit -o $@
+	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/owner-record.o build/menu-query.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 build/buttons-controller-test: tests/buttons-controller.mm tests/check.hpp src/buttons/controller.mm src/inject/api.hpp

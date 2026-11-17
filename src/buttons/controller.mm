@@ -3,6 +3,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include "../inject/api.hpp"
 #include <cerrno>
+#include <notify.h>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
@@ -44,12 +45,11 @@ static std::string portCall(pid_t pid, const std::string &command) {
 #ifndef MAK4_OWNER_EXITED
 // Whether the owner quit: a terminated app closes its ports before it exits,
 // so a failed command waits up to a second for the exit.
+#include <climits>
+#include <cstdint>
+#include "../menubar/owner-record.h"
 static bool ownerExited(pid_t pid) {
-    for (int i = 0; i < 100; i++) {
-        if (kill(pid, 0) < 0 && errno == ESRCH) return true;
-        usleep(10000);
-    }
-    return false;
+    return mak4_owner_wait_exit(pid);
 }
 #endif
 static bool apply(pid_t pid, const std::string &name, const std::string &command, std::string *report = nullptr) {
@@ -208,6 +208,8 @@ int main(int argc, char **argv) {
                 if (!service) throw std::runtime_error("window-button watcher is already running");
                 CFRunLoopSourceRef source = CFMessagePortCreateRunLoopSource(nullptr, service, 0);
                 CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes); CFRelease(source);
+                // mak4 waits for this instead of pinging the port.
+                notify_post([serviceName stringByAppendingString:@".ready"].UTF8String);
                 ButtonWatcher *watcher = [ButtonWatcher new];
                 [NSWorkspace.sharedWorkspace addObserver:watcher forKeyPath:@"runningApplications" options:NSKeyValueObservingOptionInitial context:nullptr];
                 fprintf(stdout, "Watching GUI app launches; idle work is event driven.\n"); fflush(stdout);
