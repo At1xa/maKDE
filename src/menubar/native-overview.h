@@ -1,30 +1,18 @@
-#ifndef MAK4_NATIVE_OVERVIEW_H
-#define MAK4_NATIVE_OVERVIEW_H
-
-#include <ApplicationServices/ApplicationServices.h>
-#include <sys/types.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-struct mak4_overview {
+/* Requires ApplicationServices/ApplicationServices.h and sys/types.h. */
+struct mkd_overview {
 	AXObserverRef observer;
 	AXUIElementRef application;
 	pid_t pid;
 	int showing;
 	unsigned int generation;
 	void (^changed)(int);
+	void (*probe_submit)(void (^)(void));
 };
-
-int mak4_overview_active(const struct mak4_overview *overview);
-void mak4_overview_start(struct mak4_overview *overview, int sync_seed,
-    void (^callback)(int));
-void mak4_overview_refresh(struct mak4_overview *overview, int sync_seed);
-void mak4_overview_stop(struct mak4_overview *overview);
-
-#ifdef __cplusplus
-}
-#endif
-
-#endif
+#define mkd_overview_active(o) ((o) ? (o)->showing : 0)
+#define mkd_overview_start(o, s, ...)                         \
+        ((o) ? (mkd_assign_block(&(o)->changed, __VA_ARGS__), \
+                mkd_overview_refresh((o), (s))) :             \
+               (void)0)
+void mkd_overview_refresh(struct mkd_overview *, int);
+void mkd_overview_reattach(struct mkd_overview *, int);
+void mkd_overview_stop(struct mkd_overview *);

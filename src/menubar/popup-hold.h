@@ -1,25 +1,15 @@
-#ifndef MAK4_POPUP_HOLD_H
-#define MAK4_POPUP_HOLD_H
-
-/* Requires objc/runtime.h.
- * All calls and intercepted methods run on the main thread. */
-struct Mak4PopupHold {
-	unsigned long switches, shown, early;
-	unsigned long count;
+/* Requires objc/runtime.h. Main thread only. */
+struct MkdPopupHold {
+	unsigned long switches, shown, early, count;
 	int holding;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-int mak4_popup_hold_begin(Class popup);
-void mak4_popup_hold_end(int early);
-/* Zero means another wrapper still chains through this module. */
-int mak4_popup_hold_remove(void);
-struct Mak4PopupHold mak4_popup_hold_status(void);
-
-#ifdef __cplusplus
-}
-#endif
-#endif
+int mkd_popup_hold_begin(Class popup);
+/* Transfer held windows to an asynchronous switch. Release them once. */
+id mkd_popup_hold_take(void);
+void mkd_popup_hold_release(id windows);
+int mkd_popup_on_show(Class popup, void (*shown)(id window));
+void mkd_popup_display(id window);
+void mkd_popup_hold_end(int early);
+int mkd_popup_hold_remove(void);
+struct MkdPopupHold mkd_popup_hold_status(void);

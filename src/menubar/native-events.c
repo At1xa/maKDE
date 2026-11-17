@@ -1,203 +1,105 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
-#include <objc/runtime.h>
 #include <string.h>
-
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "native-events.h"
-
-struct Hook {
-	Method method;
-	IMP original, replacement;
-};
-static struct Hook mousehook, keyhook, downhook, beginhook, cancelhook, plainhook;
-static struct Mak4NativeEventCalls calls;
-static struct Mak4NativeEventCounts counts;
-static int active, canceling;
-
+struct MkdNativeEventCounts mkd_ne_cnt;
+static struct mkd_hook hk[6];
+static struct MkdNativeEventCalls cb;
+static int act, canc;
+typedef void (*FV0)(id, SEL);
 static void
-begin(id owner, SEL selector, long mode)
+begin(id o, SEL s, long m)
 {
-	IMP original = beginhook.original;
-
-	((void (*)(id, SEL, long))original)(owner, selector, mode);
-	if (active && calls.begin)
-		calls.begin(owner);
+	((void (*)(id, SEL, long))hk[3].original)(o, s, m);
+	act &&cb.begin ? cb.begin(o) : (void)0;
 }
-
 static void
-reset(int **flag)
+reset(int **f)
 {
-	**flag = 0;
+	**f = 0;
 }
-
-/* The cleanup also runs while an exception unwinds (-fexceptions). */
-static int
-guarded(id owner)
-{
-	int *scope __attribute__((cleanup(reset))) = &canceling;
-
-	*scope = 1;
-	return calls.cancel(owner);
-}
-
 static void
-cancel(id owner, SEL selector)
+cancel(id o, SEL s)
 {
-	IMP original = selector == sel_registerName("cancelTracking") ?
-	    plainhook.original : cancelhook.original;
-	int handled = 0;
-
-	if (active && calls.cancel && !canceling)
-		handled = guarded(owner);
-	if (!handled)
-		((void (*)(id, SEL))original)(owner, selector);
-}
-
-void
-mak4_native_events_cancel(ARG(NSMenu) menu)
-{
-	if (active && cancelhook.original)
-		((void (*)(id, SEL))cancelhook.original)(menu,
-		    sel_registerName("cancelTrackingWithoutAnimation"));
-	else
-		MSG(void, menu, "cancelTrackingWithoutAnimation");
-}
-
-static BOOL
-mouse(id owner, SEL selector, id event)
-{
-	IMP original = mousehook.original;
-
-	counts.mouse++;
-	if (active && calls.mouse &&
-	    calls.mouse(owner, MSG(id, event, "originalOrSyntheticEvent")))
-		return YES;
-	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
-}
-
-static BOOL
-key(id owner, SEL selector, id event)
-{
-	IMP original = keyhook.original;
-
-	counts.key++;
-	if (active && calls.key && calls.key(owner, event))
-		return YES;
-	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
-}
-
-static BOOL
-down(id owner, SEL selector, id event)
-{
-	IMP original = downhook.original;
-
-	if (active && calls.down &&
-	    calls.down(owner, MSG(id, event, "originalOrSyntheticEvent")))
-		return YES;
-	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
-}
-
-static Method
-matching(Class type, const char *name, const char *encoding)
-{
-	Class parent;
-	Method method;
-	SEL selector;
-
-	if (!type)
-		return NULL;
-	selector = sel_registerName(name);
-	method = class_getInstanceMethod(type, selector);
-	parent = class_getSuperclass(type);
-	/* Match the declaration so existing wrappers can remain in the chain. */
-	if (!method || (parent && method == class_getInstanceMethod(parent,
-	    selector)) || strcmp(method_getTypeEncoding(method), encoding))
-		return NULL;
-	return method;
-}
-
-static void
-hook(struct Hook *hook, Method method, IMP replacement)
-{
-	/* A later wrapper may retain us as its predecessor across reinstallation. */
-	if (hook->method)
-		return;
-	hook->method = method;
-	hook->replacement = replacement;
-	hook->original = method_setImplementation(method, replacement);
-}
-
-static int
-unhook(struct Hook *hook)
-{
-	if (!hook->method)
-		return 1;
-	if (method_getImplementation(hook->method) != hook->replacement)
-		return 0;
-	method_setImplementation(hook->method, hook->original);
-	/* Running callbacks retain their own original before invoking user code. */
-	hook->method = NULL;
-	return 1;
-}
-
-int
-mak4_native_events_remove(void)
-{
-	int retired = 1;
-
-	active = 0;
-	memset(&calls, 0, sizeof(calls));
-	retired &= unhook(&mousehook);
-	retired &= unhook(&keyhook);
-	retired &= unhook(&downhook);
-	retired &= unhook(&beginhook);
-	retired &= unhook(&cancelhook);
-	retired &= unhook(&plainhook);
-	return retired;
-}
-
-int
-mak4_native_events_install(const struct Mak4NativeEventCalls *callbacks)
-{
-	Class type, menu;
-	Method mouseentry, keyentry, downentry, beginentry, cancelentry;
-	Method plainentry;
-
-	type = objc_getClass("NSMenuTrackingSession");
-	menu = objc_getClass("NSMenu");
-	mouseentry = matching(type, "_trackMovedDraggedEventHandler:",
-	    "B24@0:8@16");
-	keyentry = matching(type, "_keyDownEventHandler:", "B24@0:8@16");
-	downentry = matching(type, "_trackDownEventHandler:", "B24@0:8@16");
-	beginentry = matching(type, "beginTrackingSession:", "v24@0:8q16");
-	cancelentry = matching(menu, "cancelTrackingWithoutAnimation",
-	    "v16@0:8");
-	plainentry = matching(menu, "cancelTracking", "v16@0:8");
-	if (!callbacks || !mouseentry || !keyentry ||
-	    !matching(objc_getClass("_NSMenuTrackingEvent"),
-	    "originalOrSyntheticEvent", "@16@0:8") ||
-	    (callbacks->down && !downentry) ||
-	    (callbacks->begin && !beginentry) ||
-	    (callbacks->cancel && (!cancelentry || !plainentry)))
-		return 0;
-	hook(&mousehook, mouseentry, (IMP)mouse);
-	hook(&keyhook, keyentry, (IMP)key);
-	if (callbacks->down)
-		hook(&downhook, downentry, (IMP)down);
-	if (callbacks->begin)
-		hook(&beginhook, beginentry, (IMP)begin);
-	if (callbacks->cancel) {
-		hook(&cancelhook, cancelentry, (IMP)cancel);
-		hook(&plainhook, plainentry, (IMP)cancel);
+	int k = s == MKD_SEL("cancelTracking") ? 5 : 4;
+	if (act && cb.cancel && !canc) {
+		int *sc __attribute__((cleanup(reset))) = &canc;
+		*sc = 1;
+		if (cb.cancel(o))
+			return;
 	}
-	calls = *callbacks;
-	active = 1;
-	return 1;
+	((FV0)hk[k].original)(o, s);
 }
-
-struct Mak4NativeEventCounts
-mak4_native_events_counts(void)
+void
+mkd_native_events_set_active(int on)
 {
-	return counts;
+	act = on != 0;
+}
+void
+mkd_native_events_cancel(ARG(NSMenu) m)
+{
+	if (hk[4].original)
+		((FV0)hk[4].original)(
+			m, MKD_SEL("cancelTrackingWithoutAnimation"));
+	else
+		MV(m, "cancelTrackingWithoutAnimation");
+}
+static BOOL
+on_ev(id o, SEL s, id e)
+{
+	int k = s == MKD_SEL("_keyDownEventHandler:")   ? 1 :
+	        s == MKD_SEL("_trackDownEventHandler:") ? 2 :
+	                                                  0;
+	int (*fn)(id, id);
+	if (!act)
+		return ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);
+	fn = k == 1 ? cb.key : k == 2 ? cb.down : cb.mouse;
+	if (k == 0)
+		mkd_ne_cnt.mouse++;
+	else if (k == 1)
+		mkd_ne_cnt.key++;
+	return fn && fn(o, k == 1 ? e : MID(e, "originalOrSyntheticEvent")) ?
+	               YES :
+	               ((BOOL (*)(id, SEL, id))hk[k].original)(o, s, e);
+}
+int
+mkd_native_events_remove(void)
+{
+	act = 0;
+	memset(&cb, 0, sizeof(cb));
+	return mkd_hook_table_remove(hk, 6);
+}
+int
+mkd_native_events_install(const struct MkdNativeEventCalls *c)
+{
+	static const char sl[] =
+		"_trackMovedDraggedEventHandler:\0_keyDownEventHandler:\0"
+		"_trackDownEventHandler:\0beginTrackingSession:\0"
+		"cancelTrackingWithoutAnimation\0cancelTracking\0";
+	static const char *const en[3] = { "B24@0:8@16", "v24@0:8q16",
+	                                   "v16@0:8" };
+	const IMP im[6] = { (IMP)on_ev, (IMP)on_ev,  (IMP)on_ev,
+	                    (IMP)begin, (IMP)cancel, (IMP)cancel };
+	Class c0 = objc_getClass("NSMenuTrackingSession"),
+	      c1 = objc_getClass("NSMenu");
+	const char *p = sl, *ei = "000122";
+	Method m[6];
+	int i, r;
+	if (!c || !mkd_method(objc_getClass("_NSMenuTrackingEvent"),
+	                       "originalOrSyntheticEvent", "@16@0:8", 1))
+		return 0;
+	for (i = 0; i < 6; i++, p += strlen(p) + 1)
+		if ((r = i < 2 || (i == 2 && c->down) ||
+		         (i == 3 && c->begin) || (i >= 4 && c->cancel)),
+		    !(m[i] = r ? mkd_method(i < 4 ? c0 : c1, p,
+		                             en[ei[i] - '0'], 1) :
+		                 0) &&
+		            r)
+			return 0;
+	for (i = 0; i < 6; i++)
+		m[i] ? mkd_hook_install(&hk[i], m[i], im[i]) : (void)0;
+	cb = *c;
+	return act = 1;
 }

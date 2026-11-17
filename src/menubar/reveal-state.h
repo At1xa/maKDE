@@ -1,14 +1,11 @@
-#ifndef MAK4_REVEAL_STATE_H
-#define MAK4_REVEAL_STATE_H
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-double mak4_reveal_travel(double amount, double height, double companion,
-    float maximum, int stationary);
-
-#ifdef __cplusplus
+/* Requires math.h. SkyLight 26B131 FCMP/FCSEL/FRINTA (not fmin). */
+static inline double
+mkd_reveal_travel(double a, double h, double c, float m, int s)
+{
+	a = s ? 1 : a;
+	return a >= 0 && a <= 1 ?
+	               round((1 - a) * (h + (isnan(m)          ? c :
+	                                     isnan(c) || c > m ? m :
+	                                                         c))) :
+	               0;
 }
-#endif
-#endif

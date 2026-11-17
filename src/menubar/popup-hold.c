@@ -1,165 +1,162 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
-#include <stdlib.h>
-#include <string.h>
+#include <stddef.h>
 
+#include "../objc-hook.h"
 #include "../objc.h"
 #include "popup-hold.h"
 
-static Class hooked;
-static Method closemethod, visiblemethod;
-static IMP originalclose, originalvisible;
-static CFMutableArrayRef windows;
-static CFRunLoopTimerRef timer;
-static struct Mak4PopupHold stats;
+static Class holdcls;
+static struct mkd_addhook chook;
+static struct mkd_hook vhook;
+static CFMutableArrayRef hwins;
+static struct MkdPopupHold hst;
+static void (*on_show)(id window);
+
+id
+mkd_popup_hold_take(void)
+{
+	id pending = (id)hwins;
+
+	hst.holding = 0;
+	hwins = NULL;
+	return pending;
+}
 
 void
-mak4_popup_hold_end(int early)
+mkd_popup_hold_release(id windows)
 {
-	CFArrayRef pending;
-	IMP close;
+	CFArrayRef pending = (CFArrayRef)windows;
 	CFIndex i, n;
 
-	if (early && stats.holding)
-		stats.early++;
-	if (timer) {
-		CFRunLoopTimerInvalidate(timer);
-		CFRelease(timer);
-		timer = NULL;
-	}
-	stats.holding = 0;
-	pending = windows;
-	windows = NULL;
 	if (!pending)
 		return;
-	close = originalclose;
 	n = CFArrayGetCount(pending);
-	for (i = 0; i < n; i++)
-		((void (*)(id, SEL))close)((id)CFArrayGetValueAtIndex(pending, i),
-		    sel_registerName("close"));
+	for (i = 0; i < n; i++) {
+		id w = (id)CFArrayGetValueAtIndex(pending, i);
+		if (chook.hooked)
+			((void (*)(id, SEL))mkd_addhook_next(
+				&chook, MKD_SEL("close")))(w,
+				                           MKD_SEL("close"));
+		else
+			MV(w, "close");
+	}
 	CFRelease(pending);
 }
 
-static void
-heldclose(id window, SEL selector)
+void
+mkd_popup_hold_end(int early)
 {
-	if (stats.holding && windows) {
-		CFArrayAppendValue(windows, window);
+	if (early && hst.holding)
+		hst.early++;
+	mkd_popup_hold_release(mkd_popup_hold_take());
+}
+
+static void
+hclose(id w, SEL s)
+{
+	if (hst.holding && hwins) {
+		if (!CFArrayContainsValue(
+			    hwins, CFRangeMake(0, CFArrayGetCount(hwins)), w))
+			CFArrayAppendValue(hwins, w);
+	} else if (chook.hooked) {
+		((void (*)(id, SEL))mkd_addhook_next(&chook, s))(w, s);
+	}
+}
+
+void
+mkd_popup_display(id window)
+{
+	if (mkd_responds(window, "displayIfNeeded"))
+		MV(window, "displayIfNeeded");
+	MV(CLS("CATransaction"), "flush");
+}
+
+static void
+hvis(id w, SEL s, BOOL v)
+{
+	void (*shown)(id);
+	CFIndex n;
+
+	((void (*)(id, SEL, BOOL))vhook.original)(w, s, v);
+	if (!v)
 		return;
+	n = hwins ? CFArrayGetCount(hwins) : 0;
+	if ((!n && !on_show) ||
+	    (n && CFArrayContainsValue(hwins, CFRangeMake(0, n), w)))
+		return;
+	shown = on_show;
+	on_show = NULL;
+	mkd_popup_display(w);
+	if (n) {
+		hst.shown++;
+		mkd_popup_hold_end(0);
 	}
-	((void (*)(id, SEL))originalclose)(window, selector);
-}
-
-static void
-shown(id window, SEL selector, BOOL visible)
-{
-	((void (*)(id, SEL, BOOL))originalvisible)(window, selector, visible);
-	/* The new popup and the old popup's removal reach the same frame. */
-	if (visible && stats.holding && windows && CFArrayGetCount(windows) &&
-	    !CFArrayContainsValue(windows,
-	    CFRangeMake(0, CFArrayGetCount(windows)), window)) {
-		stats.shown++;
-		mak4_popup_hold_end(0);
-	}
-}
-
-static Method
-ownmethod(Class type, SEL selector)
-{
-	Method *methods, found = NULL;
-	unsigned count, i;
-
-	methods = class_copyMethodList(type, &count);
-	for (i = 0; i < count; i++)
-		if (method_getName(methods[i]) == selector)
-			found = methods[i];
-	free(methods);
-	return found;
+	if (shown)
+		shown(w);
 }
 
 static int
-install(Class type)
+install_visibility(Class pop)
 {
-	SEL visible, closesel = sel_registerName("close");
-	Method close, own;
+	Method vm;
 
-	if (!type || (hooked && hooked != type))
+	if (!pop || (holdcls && holdcls != pop) ||
+	    !(vm = mkd_method(pop, "_setVisible:", "v20@0:8B16", 1)))
 		return 0;
-	visible = sel_registerName("_setVisible:");
-	close = class_getInstanceMethod(type, closesel);
-	own = ownmethod(type, visible);
-	if (!close || strcmp(method_getTypeEncoding(close), "v16@0:8") ||
-	    !own || strcmp(method_getTypeEncoding(own), "v20@0:8B16"))
+	mkd_hook_install(&vhook, vm, (IMP)hvis);
+	holdcls = pop;
+	return 1;
+}
+
+/* A remote owner acknowledges presentation once the window can replace
+ * the previous popup. A menu may also return without showing a window. */
+int
+mkd_popup_on_show(Class pop, void (*shown)(id))
+{
+	if (shown && !install_visibility(pop))
 		return 0;
-	if (!visiblemethod) {
-		visiblemethod = own;
-		originalvisible = method_setImplementation(own, (IMP)shown);
-	}
-	if (!closemethod) {
-		originalclose = method_getImplementation(close);
-		if (!class_addMethod(type, closesel, (IMP)heldclose, "v16@0:8"))
-			originalclose = method_setImplementation(
-			    class_getInstanceMethod(type, closesel),
-			    (IMP)heldclose);
-		closemethod = class_getInstanceMethod(type, closesel);
-	}
-	hooked = type;
+	on_show = shown;
 	return 1;
 }
 
 int
-mak4_popup_hold_begin(Class popup)
+mkd_popup_hold_begin(Class pop)
 {
-	if (stats.holding)
-		return hooked == popup;
-	if (!install(popup))
+	if (hst.holding)
+		return holdcls == pop;
+	if (!pop || !mkd_method(pop, "close", "v16@0:8", 0) ||
+	    !install_visibility(pop) ||
+	    !mkd_addhook_set(&chook, pop, "close", "v16@0:8", (IMP)hclose))
 		return 0;
-	windows = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	stats.holding = 1;
-	stats.switches++;
-	/* A failed switch must not retain old popup windows indefinitely. */
-	timer = CFRunLoopTimerCreateWithHandler(NULL,
-	    CFAbsoluteTimeGetCurrent() + 0.1, 0, 0, 0, ^(CFRunLoopTimerRef fired) {
-		(void)fired;
-		mak4_popup_hold_end(1);
-	});
-	if (!timer) {
-		mak4_popup_hold_end(1);
+	hwins = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+	if (!hwins)
 		return 0;
-	}
-	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+	hst.holding = 1;
+	hst.switches++;
 	return 1;
 }
 
 int
-mak4_popup_hold_remove(void)
+mkd_popup_hold_remove(void)
 {
-	mak4_popup_hold_end(0);
-	/* A later wrapper may still call us. Keep that predecessor across rehook. */
-	if (closemethod && method_getImplementation(closemethod) == (IMP)heldclose) {
-		method_setImplementation(closemethod, originalclose);
-		closemethod = NULL;
-		originalclose = NULL;
+	on_show = NULL;
+	mkd_popup_hold_end(0);
+	if (mkd_addhook_rm(&chook, "close", (IMP)hclose, 1) &
+	    mkd_hook_remove(&vhook)) {
+		chook.type = Nil;
+		holdcls = Nil;
+		return 1;
 	}
-	if (visiblemethod &&
-	    method_getImplementation(visiblemethod) == (IMP)shown) {
-		method_setImplementation(visiblemethod, originalvisible);
-		visiblemethod = NULL;
-		originalvisible = NULL;
-	}
-	if (closemethod || visiblemethod)
-		return 0;
-	hooked = Nil;
-	return 1;
+	return 0;
 }
 
-struct Mak4PopupHold
-mak4_popup_hold_status(void)
+struct MkdPopupHold
+mkd_popup_hold_status(void)
 {
-	struct Mak4PopupHold result;
+	struct MkdPopupHold r = hst;
 
-	result = stats;
-	result.count = windows ? (unsigned long)CFArrayGetCount(windows) : 0;
-	return result;
+	r.count = hwins ? (unsigned long)CFArrayGetCount(hwins) : 0;
+	return r;
 }
