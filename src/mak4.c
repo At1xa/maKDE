@@ -2420,10 +2420,10 @@ buttons_service(const char *verb)
 
 	snprintf(uid, sizeof(uid), "%d", (int)getuid());
 	if (!strcmp(verb, "start")) {
-		char *md5a[] = {"/sbin/md5", "-q", NULL};
-		char *md5b[] = {"/sbin/md5", "-q", NULL};
+		char *md5a[] = {"/sbin/md5", "-q", NULL, NULL};
+		char *md5b[] = {"/sbin/md5", "-q", NULL, NULL};
 		char *a, *b, *build_id;
-		char *printargv[] = {"/bin/launchctl", "print", NULL};
+		char *printargv[] = {"/bin/launchctl", "print", NULL, NULL};
 		char *printid = pathf("gui/%s/%s", uid, label);
 		int needs_start = 1;
 
@@ -2470,7 +2470,7 @@ buttons_service(const char *verb)
 			char *logs = pathf("%s/Library/Logs/mak4", home);
 			char *logfile = pathf("%s/windowbuttons.log", logs);
 			char *xml, *xml_root, *xml_log;
-			char *bootout[] = {"/bin/launchctl", "bootout", NULL};
+			char *bootout[] = {"/bin/launchctl", "bootout", NULL, NULL};
 			char *bootstrap[5] = {"/bin/launchctl", "bootstrap",
 			                      NULL};
 			char *domain = pathf("gui/%s", uid);
@@ -2530,7 +2530,7 @@ buttons_service(const char *verb)
 		}
 		free(build_id);
 	} else if (!strcmp(verb, "stop")) {
-		char *boot[] = {"/bin/launchctl", "bootout", NULL};
+		char *boot[] = {"/bin/launchctl", "bootout", NULL, NULL};
 
 		boot[2] = pathf("gui/%s/%s", uid, label);
 		run_null(boot);
@@ -2538,7 +2538,7 @@ buttons_service(const char *verb)
 		if (file_exists(plist))
 			unlink(plist);
 	} else if (!strcmp(verb, "status")) {
-		char *printargv[] = {"/bin/launchctl", "print", NULL};
+		char *printargv[] = {"/bin/launchctl", "print", NULL, NULL};
 
 		printargv[2] = pathf("gui/%s/%s", uid, label);
 		if (run_null(printargv) == 0) {
