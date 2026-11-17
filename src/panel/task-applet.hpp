@@ -10,8 +10,6 @@
 @property(nonatomic,copy) NSString *assetsDirectory;
 // Plasma theme colours for badges (assets/tray/colors); Oxygen's by default.
 @property(nonatomic,copy) NSString *colorsFile;
-// Containment inset across the panel for applets without CanFillArea (the launcher).
-@property(nonatomic) CGFloat launcherInset;
 @property(nonatomic,copy) NSArray<NSDictionary *> *items;
 // Nil follows Workspace; zero explicitly clears the Space's active task.
 @property(nonatomic,copy) NSNumber *activePID;

@@ -175,7 +175,12 @@ The event source is the Dock's own Mission Control animation, a client-side
 transaction that does not read WindowServer's menu-bar outputs.
 With \f(CRoutputs-retire\fR applied, no menu Space has native output.
 Opening and closing Mission Control still produces the set and clear calls.
-The panel windows fade to alpha 0 and return to 1.
+.Pp
+Mission Control fades the whole replacement panel and tray windows with
+the native animation.
+The backdrop retains its filters and WindowServer-aware
+capture lifecycle throughout the fade.
+Native clear restores alpha 1.
 .Pp
 \f(CRfade-status\fR reports set calls
 (\f(CRfades\fR), clears, window alpha updates (\f(CRapplied\fR), the last and minimum alpha
@@ -198,14 +203,14 @@ page's protection, neighbouring bytes and restoration in-process.
 .Pa src/menubar/space-windows.hpp
 - C++ caller adapter.
 .Pp
-.Pa src/menubar/native-presentation.hpp
+.Pa src/menubar/spaces.h
 - native topology and presentation queries.
 .Pp
 .Pa src/menubar/reveal-state.c
 - native reveal arithmetic.
 .Pp
-.Pa src/dock/menubar-fade.hpp ,
-.Pa src/dock/import-page.hpp
+.Pa src/dock/menubar-fade.c ,
+.Pa src/dock/import-page.c
 - Dock transaction integration.
 .Sh SEE ALSO
 .Xr mak4-space-state 3 ,

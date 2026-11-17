@@ -2933,6 +2933,9 @@ test-suite: test-dock-allocation
 
 build/panel-material-provider-probe: scripts/panel-material-provider-probe.c src/objc.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework AppKit -framework QuartzCore -lobjc -o $@
+
+build/backdrop-properties-probe: scripts/backdrop-properties-probe.c src/objc.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework AppKit -framework QuartzCore -lobjc -o $@
 build/panel-material-capture-probe: scripts/panel-material-capture-probe.c scripts/panel-material-provider-probe.c src/objc.h build/panel-material.o build/panel-blur.o build/image-uuid.o
 	$(CC) -arch $(ARCH) -mmacosx-version-min=14.0 -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/panel-material.o build/panel-blur.o build/image-uuid.o -framework AppKit -framework QuartzCore -framework ApplicationServices -lobjc -o $@
 

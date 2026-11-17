@@ -88,6 +88,7 @@ only_backdrop(id view)
 	backdrop = MSG1(id, children, "objectAtIndex:", unsigned long, 0);
 	CHECK(!strcmp(object_getClassName(backdrop), "CABackdropLayer"));
 	CHECK(!MSG(BOOL, backdrop, "isHidden"));
+	CHECK(MSG(BOOL, backdrop, "windowServerAware"));
 	CHECK(!strcmp(MSG(const char *, MSG(id, backdrop, "groupName"),
 	    "UTF8String"), "NSCGSWindowBehindWindowCaptureBackdropGroup"));
 	return backdrop;

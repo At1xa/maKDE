@@ -130,9 +130,13 @@ admit(void)
 		0x84, 0xd3, 0x42, 0x9a, 0x07, 0x5d, 0x36, 0x6d,
 		0x95, 0xd1, 0x36, 0xb2, 0xd4, 0x4e, 0x8b, 0x5d
 	};
+	static const uint8_t quartzcore[16] = {
+		0x65, 0x64, 0xb2, 0x06, 0x08, 0x13, 0x35, 0xd3,
+		0xbd, 0xb4, 0x91, 0xa2, 0x7b, 0x73, 0x41, 0x90
+	};
 	Class view = objc_getClass("NSVisualEffectView");
 	Class base = objc_getClass("NSVisualEffectViewCoreUIImpl");
-	Method method, reset, change;
+	Method method, reset, change, aware;
 	char name[96];
 
 	if (provider_class)
@@ -144,13 +148,18 @@ admit(void)
 	    sel_registerName("_resetImplIfNeeded"));
 	change = class_getInstanceMethod(base,
 	    sel_registerName("reactToMaterialChangeDiscardingLayers:"));
-	if (!implementation || !method || !reset || !change ||
+	aware = class_getInstanceMethod(objc_getClass("CABackdropLayer"),
+	    sel_registerName("setWindowServerAware:"));
+	if (!implementation || !method || !reset || !change || !aware ||
 	    strcmp(ivar_getTypeEncoding(implementation),
 	    "@\"NSObject<NSVisualEffectViewImpl>\"") ||
 	    strcmp(method_getTypeEncoding(method),
 	    "v56@0:8@16{?=qqdb1b1b1b1b1b1b1b1}24") ||
 	    strcmp(method_getTypeEncoding(reset), "v16@0:8") ||
 	    strcmp(method_getTypeEncoding(change), "v20@0:8B16") ||
+	    strcmp(method_getTypeEncoding(aware), "v20@0:8B16") ||
+	    !mak4_symbol_uuid((const void *)method_getImplementation(aware),
+	    quartzcore) ||
 	    !mak4_symbol_uuid((const void *)method_getImplementation(reset),
 	    appkit))
 		return 0;
@@ -208,6 +217,7 @@ mak4_panel_material_install(id view)
 	}
 	MSG1(void, backdrop, "setName:", id, STR("mak4.panel.backdrop"));
 	MSG1(void, backdrop, "setGroupName:", id, group);
+	MSG1(void, backdrop, "setWindowServerAware:", BOOL, YES);
 	MSG1(void, backdrop, "setScale:", double, 1);
 	MSG1(void, backdrop, "setMarginWidth:", double, 0);
 	MSG1(void, backdrop, "setFilters:", id, initial);

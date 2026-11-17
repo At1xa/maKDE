@@ -17,6 +17,13 @@ Dock session.
 The launcher records the PID only after final readiness; the
 command joins all startup jobs before success or rollback.
 .Ss Window
+A panel is hidden, floating or docked.
+Mission Control fades the whole panel
+and hosted tray windows together in the native transaction.
+A visible panel
+retains its blur throughout the fade; raster failures cannot hide only the
+backdrop.
+.Pp
 A panel window holds one composition with five parts:
 .Pp
 .Bl -enum -compact
@@ -87,6 +94,11 @@ modes, so a nested event loop cannot defer a fullscreen hover reveal.
 Each panel records the front app of the Space.
 The record selects the highlighted task.
 The record matches grouped process IDs.
+.Pp
+Finder and ordinary applications use the same icon-size and vertical-position
+calculation.
+Finder's separate launcher slot changes placement only.
+Unchanged icon geometry does not invalidate task drawing.
 .Bl -tag -width Ds
 .It Workspace activation
 Updates the record.

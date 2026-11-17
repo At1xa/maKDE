@@ -88,14 +88,14 @@ static NSImage *sharedFileIcon(NSString *urlString){
 - (void)dealloc{mak4_task_frames_clear(&frames);mak4_badge_text_clear(&_badgeTextCache);mak4_badge_clear(&_badge);}
 - (void)setIconImage:(NSImage *)image{if(_iconImage==image)return;_iconImage=image;_iconContent=taskIconContent(image);_highlighted=nil;self.needsDisplay=YES;}
 - (void)invalidateBadge {mak4_badge_clear(&_badge);_badgeString=nil;}
-- (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;[self invalidateBadge];}
+- (void)setIconRect:(NSRect)rect{if(NSEqualRects(_iconRect,rect))return;_iconRect=rect;_highlighted=nil;[self invalidateBadge];self.needsDisplay=YES;}
 - (void)setIconBox:(NSRect)rect{if(NSEqualRects(_iconBox,rect))return;_iconBox=rect;[self invalidateBadge];}
 - (void)setBadgeColors:(struct mak4_badge_colors)colors {
  bool same=true;for(int i=0;i<3;++i)same&=_badgeColors.text[i]==colors.text[i] && _badgeColors.background[i]==colors.background[i] && _badgeColors.highlight[i]==colors.highlight[i];
  if(same)return;_badgeColors=colors;[self invalidateBadge];self.needsDisplay=YES;
 }
 - (void)setBadgeText:(NSString *)text{if(text==_badgeText || [text isEqual:_badgeText])return;_badgeText=[text copy];self.needsDisplay=YES;}
-- (void)setScale:(CGFloat)scale{if(_scale==scale)return;_scale=scale;_highlighted=nil;}
+- (void)setScale:(CGFloat)scale{if(_scale==scale)return;_scale=scale;_highlighted=nil;self.needsDisplay=YES;}
 // Built on first hover at the painted pixel size and kept until icon/geometry change.
 - (NSImage *)highlightedIcon {
  if(_highlighted || !_iconImage)return _highlighted ?: _iconImage;
@@ -241,12 +241,12 @@ static NSImage *sharedFileIcon(NSString *urlString){
   }
   button.badgeText=item[@"badge"];button.badgeColors=_badgeColors;
   button.active=[self activeItem:item];button.toolTip=item[@"label"];button.accessibilityLabel=item[@"label"];
-  NSImage *icon=_icons[identity];
+  NSImage *icon=[item[@"bundleIdentifier"] isEqual:@"com.apple.finder"]?self.finderIcon:nil;
+  if(!icon)icon=_icons[identity];
   if(!icon){
    icon=sharedFileIcon(item[@"url"]);
    if(icon)_icons[identity]=icon;
   }
-  if([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"] && self.finderIcon)icon=self.finderIcon;
   button.iconImage=icon;
  }
  for(NSString *identity in [_buttons.allKeys copy])if(![keep containsObject:identity]){MAK4TaskButton *removed=_buttons[identity];removed.enabled=NO;removed.target=nil;removed.action=nullptr;[removed removeFromSuperview];[_buttons removeObjectForKey:identity];[_icons removeObjectForKey:identity];}
@@ -263,14 +263,13 @@ static NSImage *sharedFileIcon(NSString *urlString){
 static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isEqual:@"com.apple.finder"];}
 // The launcher applet's width plus the containment spacing after it (0 without one).
 - (double)launcherSpace {
- if(_counts.launcher){
-  auto launcher=mak4_task_launcher(NSHeight(self.bounds),self.launcherInset,1);
-  return launcher.item.width+MAK4_TASK_APPLET_SPACING;
+ if(_counts.launcher && _theme){
+  auto m=_theme->margins(_topEdge);
+  return mak4_task_maximum_width(NSHeight(self.bounds),{m.left,m.top,m.right,m.bottom})+MAK4_TASK_APPLET_SPACING;
  }
  return 0;
 }
 - (NSUInteger)taskCount{return _counts.tasks;}
-- (void)setLauncherInset:(CGFloat)inset{if(_launcherInset==inset)return;_launcherInset=inset;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}
 - (NSSize)intrinsicContentSize {
  if(!_theme)return NSMakeSize(0,NSHeight(self.bounds));
  auto m=_theme->margins(_topEdge);double height=NSHeight(self.bounds);
@@ -289,17 +288,19 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
  double width=mak4_task_maximum_width(height,{m.left,m.top,m.right,m.bottom}),x=0,launcherSpace=self.launcherSpace;
  if(self.taskCount)width=std::min(width,std::max(0.0,NSWidth(self.bounds)-launcherSpace)/self.taskCount);
  double scale=self.renderingScale ?: self.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;if(scale!=1 && scale!=2)scale=2;
+ auto icon=mak4_task_icon(width,height,width,{m.left,m.top,m.right,m.bottom},scale);
+ auto box=mak4_task_icon_box(width,height,width,{m.left,m.top,m.right,m.bottom});
  for(NSDictionary *item in _items){
   MAK4TaskButton *button=_buttons[item[@"id"]];
   if(isLauncher(item)){
-   // Kickoff-style launcher: its own applet slot, no task frame (mak4_task_launcher).
-   auto launcher=mak4_task_launcher(height,self.launcherInset,scale);
+   double slot=launcherSpace-MAK4_TASK_APPLET_SPACING;
+   double offset=(slot-width)/2;
    if(button){
-    button.frame=NSMakeRect(x,0,launcher.item.width,height);
-    mak4_task_frame_key key{_themeRevision,UINT_MAX,_topEdge,launcher.item.width,height,scale};
-    if(!mak4_task_frames_match(&button->frames,&key))mak4_task_frames_set(&button->frames,&key,nullptr,nullptr);
-    button.iconBox=NSMakeRect(launcher.item.x,launcher.item.y,launcher.item.width,launcher.item.height);
-    button.scale=scale;button.iconRect=NSMakeRect(launcher.icon.x,launcher.icon.y,launcher.icon.size,launcher.icon.size);button.needsDisplay=YES;
+    button.frame=NSMakeRect(x,0,slot,height);
+    mak4_task_frame_key key{_themeRevision,UINT_MAX,_topEdge,slot,height,scale};
+    if(!mak4_task_frames_match(&button->frames,&key)){mak4_task_frames_set(&button->frames,&key,nullptr,nullptr);button.needsDisplay=YES;}
+    button.iconBox=NSMakeRect(box.x+offset,box.y,box.width,box.height);
+    button.scale=scale;button.iconRect=NSMakeRect(icon.x+offset,icon.y,icon.size,icon.size);
    }
    x+=launcherSpace;continue;
   }
@@ -311,11 +312,10 @@ static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
     oxygenPanel::Owned<CGImageRef,CGImageRelease> normal(_theme->image(_topEdge,state,false,width,height,scale));
     oxygenPanel::Owned<CGImageRef,CGImageRelease> hover(_theme->image(_topEdge,state,true,width,height,scale));
     mak4_task_frames_set(&button->frames,&key,normal,hover);
+    button.needsDisplay=YES;
    }
-   auto icon=mak4_task_icon(width,height,width,{m.left,m.top,m.right,m.bottom},scale);
-   auto box=mak4_task_icon_box(width,height,width,{m.left,m.top,m.right,m.bottom});
    button.iconBox=NSMakeRect(box.x,box.y,box.width,box.height);
-   button.scale=scale;button.iconRect=NSMakeRect(icon.x,icon.y,icon.size,icon.size);button.needsDisplay=YES;
+   button.scale=scale;button.iconRect=NSMakeRect(icon.x,icon.y,icon.size,icon.size);
   }
   x+=width;
  }

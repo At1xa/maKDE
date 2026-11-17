@@ -89,6 +89,16 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [view layoutSubtreeIfNeeded];
  check::that(view.taskButtons.count==2 && !window.visible && !window.keyWindow,"Applet builds offscreen without taking focus");
  NSButton *firstButton=view.taskButtons[0],*secondButton=view.taskButtons[1];
+ NSMutableDictionary *finder=[first mutableCopy];finder[@"bundleIdentifier"]=@"com.apple.finder";
+ view.items=@[finder,second];
+ for(int height:{24,32,44,48,56,64,96,128,256})for(int scale:{1,2}){
+  view.renderingScale=scale;view.frame=NSMakeRect(0,0,600,height);[view layoutSubtreeIfNeeded];
+  NSRect finderRect=[[view.taskButtons[0] valueForKey:@"iconRect"] rectValue];
+  NSRect appRect=[[view.taskButtons[1] valueForKey:@"iconRect"] rectValue];
+  check::that(NSEqualSizes(finderRect.size,appRect.size) && NSMinY(finderRect)==NSMinY(appRect),
+              "Finder and application icons share size and vertical geometry at every panel size and scale");
+ }
+ view.items=@[first,second];view.frame=NSMakeRect(0,0,56,24);[view layoutSubtreeIfNeeded];
  NSMutableDictionary *grouped=[second mutableCopy];grouped[@"pids"]=@[@41,@42];
  view.activePID=@42;view.items=@[first,grouped];[view layoutSubtreeIfNeeded];
  check::that(!firstButton.accessibilitySelected && secondButton.accessibilitySelected,"Space front selects a grouped task before Workspace activation");

@@ -333,12 +333,14 @@ struct Background {
             [regions addObject:[NSValue valueWithRect:NSRectFromCGRect(mak4_coverage_region(NSRectToCGRect(s.window),NSRectToCGRect(screen.frame),location(config),1))]];
             CGFloat scale=screen.backingScaleFactor;
             CGImageRef rendered=image(config,s,scale,error);
+            if(assets(config) && !rendered)throw std::runtime_error("Cannot render panel artwork: "+error);
             mak4_panel_raster_use(&transition,rendered,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             [CATransaction begin];[CATransaction setDisableActions:YES];
             // Backdrop inside the panel mask; reconfigured only when its inputs change.
-            double sigma=mak4_panel_blur_sigma(rendered?std::clamp(blur.strength,0,15):0);
+            double sigma=assets(config)?mak4_panel_blur_sigma(std::clamp(blur.strength,0,15)):0;
             auto mask=mak4_panel_mask_scale_matches(panel,scale)?menuPanel::stretchMask:menuPanel::mask;
             CGImageRef shape=sigma?mask([assets(config) UTF8String],location(config),s.borders,NSWidth(s.frame),NSHeight(s.frame),scale,error):nullptr;
+            if(sigma && !shape){CGImageRelease(rendered);[CATransaction commit];throw std::runtime_error("Cannot render panel blur mask: "+error);}
             mak4_panel_raster_use(&transition,shape,s.geometry.frame.x,MAK4_PANEL_FLOATING_GAP);
             NSString *key=[NSString stringWithFormat:@"%g/%d/%d/%p/%@",sigma,blur.saturation,blur.noise,shape,NSStringFromRect(panelRect)];
             bool reconfigure=![effect.identifier isEqual:key];

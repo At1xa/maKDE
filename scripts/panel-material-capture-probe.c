@@ -120,10 +120,13 @@ main(void)
 	CGImageRef image, mask;
 	CGRect screen, lowerframe, upperframe, region;
 	unsigned char pixels[600 * 300 * 4], *reference, *actual, *plain, *masked;
+	unsigned char *partial_reference, *partial_actual;
 	size_t x, y, i, w, h, w2, h2, count = 0, gradient = 0;
 	unsigned long n;
 	int difference, maximum = 0, result = 1;
 	double squared = 0, blur_difference = 0, mask_squared = 0, point;
+	double partial_squared = 0;
+	size_t partial_count = 0;
 	Method native_method;
 	IMP native_original;
 	Class background_class;
@@ -179,6 +182,9 @@ main(void)
 	pump(.4);
 	base = backdrop(MSG(id, native, "layer"));
 	CHECK(base);
+	printf("native windowServerAware=%d enabled=%d occluded=%d\n",
+	    MSG(BOOL, base, "windowServerAware"), MSG(BOOL, base, "isEnabled"),
+	    MSG(BOOL, base, "disablesOccludedBackdropBlurs"));
 	filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id, STR("gaussianBlur"));
 	radius = MSG1(id, CLS("NSNumber"), "numberWithDouble:", double,
 	    mak4_panel_blur_sigma(7));
@@ -199,6 +205,12 @@ main(void)
 	pump(.4);
 	reference = capture(region, &w, &h);
 	CHECK(reference && w == w2 && h == h2);
+	MSG1(void, upper, "setAlphaValue:", double, .5);
+	MSG(void, CLS("CATransaction"), "flush");
+	pump(.2);
+	partial_reference = capture(region, &w2, &h2);
+	CHECK(partial_reference && w == w2 && h == h2);
+	MSG1(void, upper, "setAlphaValue:", double, 1);
 	native_method = class_getInstanceMethod(objc_getClass("NSVisualEffectViewCoreUIImpl"),
 	    sel_registerName("makeMaterialLayerWithParameters:appearance:"));
 	CHECK(native_method);
@@ -226,7 +238,10 @@ main(void)
 	pump(.1);
 	MSG(void, upper, "orderFrontRegardless");
 	MSG1(void, upper, "setAlphaValue:", double, 1);
-	mak4_panel_material_refresh(own);
+	base = backdrop(MSG(id, own, "layer"));
+	printf("own windowServerAware=%d enabled=%d occluded=%d\n",
+	    MSG(BOOL, base, "windowServerAware"), MSG(BOOL, base, "isEnabled"),
+	    MSG(BOOL, base, "disablesOccludedBackdropBlurs"));
 	MSG(void, CLS("CATransaction"), "flush");
 	pump(.4);
 	actual = capture(region, &w2, &h2);
@@ -253,6 +268,25 @@ main(void)
 	    sqrt(blur_difference / count), gradient, native_materials);
 	result = maximum > 3 || sqrt(squared / count) > 1 || native_materials != 0 ||
 	    sqrt(blur_difference / count) < 3 || gradient < 20;
+	MSG1(void, upper, "setAlphaValue:", double, .5);
+	MSG(void, CLS("CATransaction"), "flush");
+	pump(.2);
+	partial_actual = capture(region, &w2, &h2);
+	CHECK(partial_actual && w == w2 && h == h2);
+	for (y = 4; y + 4 < h; y++)
+		for (x = 8; x + 8 < w; x++)
+			for (i = 0; i < 3; i++) {
+				difference = abs(partial_reference[(y*w+x)*4+i] -
+				    partial_actual[(y*w+x)*4+i]);
+				partial_squared += difference * difference;
+				partial_count++;
+			}
+	printf("partial-opacity capture rms=%f\n",
+	    sqrt(partial_squared / partial_count));
+	result |= sqrt(partial_squared / partial_count) > 1;
+	free(partial_actual);
+	free(partial_reference);
+	MSG1(void, upper, "setAlphaValue:", double, 1);
 	colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	context = CGBitmapContextCreate(NULL, 400, 48, 8, 1600, colors,
 	    kCGImageAlphaPremultipliedLast);

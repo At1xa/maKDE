@@ -74,19 +74,6 @@ mak4_task_icon(double width, double height, double minimum,
 	    box.y + (box.height - size) / 2, size};
 }
 
-/* Kickoff fills the containment inset, capped at Kirigami's huge icon size. */
-struct mak4_task_launcher
-mak4_task_launcher(double height, double inset, double scale)
-{
-	double side, size, top;
-
-	side = fmin(64, fmax(0, height - 2 * inset));
-	size = round(mak4_task_rounded_icon_size((int)side) * scale) / scale;
-	top = inset + (height - 2 * inset - side) / 2;
-	return (struct mak4_task_launcher){{0, top, side, side},
-	    {(side - size) / 2, top + (side - size) / 2, size}};
-}
-
 int
 mak4_task_badge_visible(struct mak4_task_rect box)
 {

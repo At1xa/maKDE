@@ -73,9 +73,15 @@ are never constructed.
 Geometry and mask updates reuse the owned backdrop;
 appearance changes preserve the replacement provider.
 .Pp
-After Mission Control exit or a panel reveal, the owned backdrop is marked
-for display: occlusion can discard its capture while retaining its filters.
-The capture probe covers alpha-zero transitions and window ordering.
+The owned backdrop is WindowServer-aware, matching AppKit's native
+behind-window material.
+QuartzCore UUID
+\f(CR6564b206-0813-35d3-bdb4-91a27b734190\fR and the setter's complete Objective-C
+encoding are admitted before installation.
+The property keeps capture
+lifecycle with WindowServer across occlusion and window ordering.
+The capture probe checks alpha-zero transitions and window ordering without
+an explicit display refresh; the replacement matches the native reference.
 No filter scanning,
 hidden native tint layers or retry timer remains in this path.
 .Pp
