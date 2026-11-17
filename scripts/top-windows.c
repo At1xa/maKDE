@@ -62,7 +62,7 @@ main(int argc, char **argv)
 	CFIndex i, count;
 
 	if (argc == 2 && !strcmp(argv[1], "--status-owners")) {
-		CFSetRef owners = mak4_status_discover();
+		CFSetRef owners = mak4_status_discover(NULL);
 
 		CFSetApplyFunction(owners, printpid, NULL);
 		CFRelease(owners);

@@ -952,11 +952,16 @@ static bool disposableOwner(pid_t pid){
 }
 // An owner that registers a status item after panel on gets the status runtime, as the
 // owners present then did: the same command, log and record.
-- (void)attachStatusOwners:(NSSet<NSNumber *> *)discovered {
- NSString *state=[self statusState],*record=[state stringByAppendingPathComponent:@"status.pids"];
+- (NSMutableSet<NSNumber *> *)hostedStatusOwners {
+ NSString *record=[[self statusState] stringByAppendingPathComponent:@"status.pids"];
  NSMutableSet<NSNumber *> *hosted=[NSMutableSet new];
  for(NSString *line in [[NSString stringWithContentsOfFile:record encoding:NSUTF8StringEncoding error:nil] ?: @"" componentsSeparatedByString:@"\n"])
   if(line.intValue>0)[hosted addObject:@(line.intValue)];
+ return hosted;
+}
+- (void)attachStatusOwners:(NSSet<NSNumber *> *)discovered {
+ NSString *state=[self statusState];
+ NSMutableSet<NSNumber *> *hosted=[self hostedStatusOwners];
  NSMutableSet<NSNumber *> *owners=[discovered mutableCopy];
  [owners addObjectsFromArray:_traySurfaces.allKeys];
  if(!_statusPending)_statusPending=[NSMutableSet new];
@@ -980,8 +985,12 @@ static bool disposableOwner(pid_t pid){
  _statusScanPending=YES;
  NSUInteger generation=_generation;
  __weak MAK4PanelHost *weak=self;
+ // Hosted owners already reach attachStatusOwners through the record or
+ // _traySurfaces, so discovery need not ask them for AX extras again.
+ NSMutableSet<NSNumber *> *hosted=[self hostedStatusOwners];
+ [hosted addObjectsFromArray:_traySurfaces.allKeys];
  dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY,0),^{
-  NSSet<NSNumber *> *owners=CFBridgingRelease(mak4_status_discover());
+  NSSet<NSNumber *> *owners=CFBridgingRelease(mak4_status_discover((__bridge CFSetRef)hosted));
   dispatch_async(dispatch_get_main_queue(),^{
    MAK4PanelHost *host=weak;
    if(!host || !host->_running || host->_generation!=generation)return;

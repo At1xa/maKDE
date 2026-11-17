@@ -81,7 +81,7 @@ iconowners(NSMutableSet<NSNumber *> *owners)
 }
 
 CFSetRef
-mak4_status_discover(void)
+mak4_status_discover(CFSetRef hosted)
 {
 	@autoreleasepool {
 		NSMutableSet<NSNumber *> *owners = [NSMutableSet new];
@@ -102,7 +102,8 @@ mak4_status_discover(void)
 			    NSWorkspace.sharedWorkspace.runningApplications) {
 				NSNumber *pid = @(app.processIdentifier);
 
-				if (![owners containsObject:pid] &&
+				if (![owners containsObject:pid] && (!hosted ||
+				    !CFSetContainsValue(hosted, (__bridge CFNumberRef)pid)) &&
 				    eligible(pid.intValue) && hasextras(pid.intValue))
 					[owners addObject:pid];
 			}
