@@ -290,7 +290,6 @@ gravity_for(const struct wallpaper_state *s, CGImageRef image)
 	}
 	for (key in _windows.allKeys) {
 		if (![present containsObject:key]) {
-			[_windows[key] orderOut:nil];
 			[_windows[key] close];
 			[_windows removeObjectForKey:key];
 		}
@@ -380,7 +379,6 @@ gravity_for(const struct wallpaper_state *s, CGImageRef image)
 		_store = nil;
 	}
 	for (window in _windows.allValues) {
-		[window orderOut:nil];
 		[window close];
 	}
 	[_windows removeAllObjects];

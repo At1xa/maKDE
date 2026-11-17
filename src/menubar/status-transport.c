@@ -34,8 +34,7 @@ mak4_status_retry_schedule(struct mak4_status_retry *retry,
 	if (retry->pending)
 		return;
 	retry->pending = 1;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC),
-	    dispatch_get_main_queue(), ^{
+	dispatch_async(dispatch_get_main_queue(), ^{
 		if (generation != retry->generation)
 			return;
 		retry->pending = 0;
@@ -1001,9 +1000,7 @@ mak4_status_owner_message(struct mak4_status_owner *owner,
 	if (result == MACH_SEND_TIMED_OUT && !owner->retry) {
 		owner->retry = 1;
 		++owner->references;
-		dispatch_after(
-		    dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_MSEC),
-		    dispatch_get_main_queue(), ^{
+		dispatch_async(dispatch_get_main_queue(), ^{
 			owner->retry = 0;
 			if (!owner->stopped) {
 				owner->delivering++;

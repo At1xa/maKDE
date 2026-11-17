@@ -1,4 +1,5 @@
 #include "frame.hpp"
+#include "background-layers.h"
 #include "port.hpp"
 #include "../inject/calls.h"
 #include "menubar-fade.h"
@@ -8,8 +9,7 @@
 #include <memory>
 #include <atomic>
 namespace {
-struct Saved {id layer;bool hidden;};
-struct State {id floor=nil,layer=nil;std::vector<Saved> saved;CGImageRef image=nullptr;CGRect frame=CGRectNull;int orientation=-1;double scale=0;bool exact=true;};
+struct State {id floor=nil,layer=nil;CGImageRef image=nullptr;CGRect frame=CGRectNull;int orientation=-1;double scale=0;bool exact=true;};
 std::unique_ptr<oxygenPanel::Assets> assets;
 State state;
 std::string assetPath;
@@ -31,13 +31,6 @@ id findFloor(bool required=true){
  }
  msg<void>(tx,"release");if(required)need(floor,"Could not identify the live Dock floor");return floor;
 }
-void hide(id layer){
- need(layer&&msg<bool>(layer,"isKindOfClass:",cls("CALayer")),"Expected a CALayer background component");
- // Layers the Dock replaced (no longer in the tree) need no restoring.
- state.saved.erase(std::remove_if(state.saved.begin(),state.saved.end(),[](auto&s){if(msg(s.layer,"superlayer"))return false;msg<void>(s.layer,"release");return true;}),state.saved.end());
- if(std::none_of(state.saved.begin(),state.saved.end(),[&](auto&s){return s.layer==layer;}))state.saved.push_back({msg(layer,"retain"),msg<bool>(layer,"isHidden")});
- if(!msg<bool>(layer,"isHidden"))msg<void>(layer,"setHidden:",true);
-}
 const char *sideOf(int orientation){return orientation==0?"south":orientation==1?"west":"east";}
 // An exact render costs ~8ms of Dock main-thread time, and the Dock lays out every
 // frame while its length animates (an app launching or quitting). Meanwhile the GPU
@@ -51,7 +44,7 @@ void paint(){
  msg<void>(state.layer,"setContentsCenter:",CGRectMake(x/w,y/h,1-2*x/w,1-2*y/h));
  if(state.image)CGImageRelease(state.image);state.image=image;state.exact=true;
 }
-void fail(const std::exception&e){lastError=e.what();for(auto&s:state.saved)msg<void>(s.layer,"setHidden:",s.hidden);if(state.layer)msg<void>(state.layer,"setHidden:",true);}
+void fail(const std::exception&e){lastError=e.what();if(state.layer)msg<void>(state.layer,"removeFromSuperlayer");mak4_background_restore();}
 void settle(){
  if(!assets||!state.layer||state.exact)return;
  msg<void>(cls("CATransaction"),"begin");msg<void>(cls("CATransaction"),"setDisableActions:",true);
@@ -81,10 +74,10 @@ void update(){
   if(moved||restyled){msg<void>(state.layer,"setFrame:",frame);state.frame=frame;state.orientation=orientation;state.scale=scale;}
   if(restyled||!state.image)paint();
   else if(moved){state.exact=false;settleLater();}
-  for(auto name:{"_materialLayer","_shadowLayer","_innerRimLayer","_rim","_captureOnlyLayer"})hide(field(state.floor,name));
+  unsigned slot=0;
+  for(auto name:{"_materialLayer","_shadowLayer","_innerRimLayer","_rim","_captureOnlyLayer"})mak4_background_detach(slot++,field(state.floor,name));
   // An appearance change rebuilds the floor's sublayers, dropping ours; put it back underneath.
   if(msg(state.layer,"superlayer")!=state.floor){msg<void>(state.layer,"removeFromSuperlayer");msg<void>(state.floor,"insertSublayer:atIndex:",state.layer,0u);}
-  msg<void>(state.layer,"setHidden:",false);
  }catch(...){msg<void>(cls("CATransaction"),"commit");throw;}
  msg<void>(cls("CATransaction"),"commit");
 }
@@ -104,8 +97,8 @@ void restore(){
  if(settleTimer){dispatch_source_cancel(settleTimer);dispatch_release(settleTimer);settleTimer=nullptr;}
  CGDisplayRemoveReconfigurationCallback(displayReconfigured,nullptr);displayChanged=true;
  if(layoutMethod&&originalLayout){need(method_getImplementation(layoutMethod)==(IMP)layout,"Another plug-in replaced the layout hook; refusing to overwrite it");method_setImplementation(layoutMethod,originalLayout);layoutMethod=nullptr;originalLayout=nullptr;}
- for(auto&s:state.saved){msg<void>(s.layer,"setHidden:",s.hidden);need(msg<bool>(s.layer,"isHidden")==s.hidden,"Background restore failed");msg<void>(s.layer,"release");}
  if(state.layer){msg<void>(state.layer,"removeFromSuperlayer");msg<void>(state.layer,"release");}
+ mak4_background_restore();
  if(state.floor)msg<void>(state.floor,"release");if(state.image)CGImageRelease(state.image);
  state=State{};assets.reset();assetPath.clear();lastError.clear();msg<void>(cls("CATransaction"),"flush");
 }
@@ -117,7 +110,7 @@ void verify(){
  need(!msg<bool>(state.layer,"isHidden"),"Oxygen layer is hidden");
  need(msg(state.layer,"contents")==(id)state.image,"Background image was replaced");
  need(CGRectEqualToRect(msg<CGRect>(state.layer,"frame"),msg<CGRect>(field(state.floor,"_materialLayer"),"frame")),"Background no longer follows Dock geometry");
- for(auto&s:state.saved)need(msg<bool>(s.layer,"isHidden"),"Stock background became visible");
+ need(mak4_background_detached(),"Stock background returned to the layer tree");
  need(layoutMethod&&method_getImplementation(layoutMethod)==(IMP)layout,"Layout hook no longer active");
 }
 }

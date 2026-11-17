@@ -37,6 +37,10 @@ main(void)
 		CHECK(mak4_owner_set_seen(&set, i) == (i % 2 == 0));
 	mak4_owner_set_end(&set, ^(int pid) { (void)pid; exits++; });
 	CHECK(exits == 128 && set.count == 256);
+	CHECK(mak4_owner_set_remove(&set, 42));
+	CHECK(!mak4_owner_set_remove(&set, 42));
+	CHECK(set.count == 255);
+	CHECK(mak4_owner_set_seen(&set, 42) == 1);
 	mak4_owner_set_begin(&set);
 	mak4_owner_set_end(&set, ^(int pid) { (void)pid; exits++; });
 	CHECK(exits == 384 && !set.count);

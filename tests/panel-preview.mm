@@ -66,9 +66,9 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [window setContentSize:NSMakeSize(required.width,24)];[view layoutSubtreeIfNeeded];
  check::that(view.contentFits && view.intrinsicContentSize.width==required.width,"Offscreen export's intrinsic width fits the interactive composition exactly");
  [window setContentSize:NSMakeSize(20,24)];[view layoutSubtreeIfNeeded];
- check::that(!view.contentFits && view.taskApplet.hidden && view.accessibilityChildren.count==0,"Overflow hides non-fitting controls from drawing and AX without overlap");
+ check::that(!view.contentFits && !view.taskApplet.superview && view.accessibilityChildren.count==0,"Overflow hides non-fitting controls from drawing and AX without overlap");
  [window setContentSize:NSMakeSize(800,48)];[view layoutSubtreeIfNeeded];
- check::that(view.contentFits && !view.taskApplet.hidden && NSHeight(view.taskApplet.frame)>24 && capture(view).length>0,"Thick layout restores controls and shared stacked clock rendering");
+ check::that(view.contentFits && view.taskApplet.superview && NSHeight(view.taskApplet.frame)>24 && capture(view).length>0,"Thick layout restores controls and shared stacked clock rendering");
  [window setContentSize:NSMakeSize(800,44)];[view layoutSubtreeIfNeeded];
  NSRect taskIcon=[[view.taskApplet.taskButtons.firstObject valueForKey:@"iconRect"] rectValue];
  check::that(NSHeight(view.tasksFrame)==44 && NSMinY(view.tasksFrame)==0 && taskIcon.size.width==32,
@@ -89,7 +89,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
  }
  [window setContentSize:NSMakeSize(floatingRequired.width-8,72)];[view layoutSubtreeIfNeeded];
  taskIcon=[[view.taskApplet.taskButtons.firstObject valueForKey:@"iconRect"] rectValue];
- check::that(view.contentFits && !view.taskApplet.hidden && taskIcon.size.width==48,
+ check::that(view.contentFits && view.taskApplet.superview && taskIcon.size.width==48,
        "Task Manager uses its upstream flexible width before hiding controls, retaining a 48 pt icon");
  view.surfaceConfiguration=@{@"floating":@NO};[window setContentSize:NSMakeSize(800,48)];[view layoutSubtreeIfNeeded];
  view.drawsChrome=NO;view.menuEnd=180;view.statusStart=650;[view layoutSubtreeIfNeeded];

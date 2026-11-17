@@ -63,7 +63,6 @@ restore(const char *program)
 	setsid();
 	if (fork() != 0)
 		_exit(0);
-	sleep(1);
 	execl(mak4, mak4, "panel", "off", (char *)NULL);
 	_exit(127);
 }

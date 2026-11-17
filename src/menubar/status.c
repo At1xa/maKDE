@@ -4110,22 +4110,13 @@ static int
 pressscene(id entry, int secondary)
 {
 	Entry *d = data(entry);
-	unsigned long press = ++hostpresses;
 
+	++hostpresses;
 	objc_storeWeak(&pressedentry, entry);
 	if (!mak4_status_scene_press(d->root, secondary)) {
 		if (weakget(&pressedentry) == entry)
 			objc_storeWeak(&pressedentry, 0);
 		return 0;
-	}
-	if (weakget(&pressedentry) == entry) {
-		dispatch_group_enter(mak4_calls());
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
-		    dispatch_get_main_queue(), ^{
-			if (hostpresses == press)
-				objc_storeWeak(&pressedentry, 0);
-			dispatch_group_leave(mak4_calls());
-		});
 	}
 	return 1;
 }

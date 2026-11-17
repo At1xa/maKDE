@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/event.h>
 #include <sys/proc.h>
 #include <sys/proc_info.h>
 #include <sys/stat.h>
@@ -15,6 +16,30 @@
 #include "owner-record.h"
 #include "../process.h"
 #include "../panel/menu-query.h"
+
+int
+mak4_owner_wait_exit(int pid)
+{
+	struct kevent change, event;
+	struct timespec timeout = {1, 0};
+	int queue, result, error;
+
+	queue = kqueue();
+	if (queue < 0)
+		return 0;
+	EV_SET(&change, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT,
+	    NOTE_EXIT, 0, NULL);
+	result = kevent(queue, &change, 1, &event, 1, &timeout);
+	error = errno;
+	close(queue);
+	if (result < 0)
+		return error == ESRCH;
+	if (result != 1)
+		return 0;
+	if (event.flags & EV_ERROR)
+		return event.data == ESRCH;
+	return (event.fflags & NOTE_EXIT) != 0;
+}
 
 static int
 recordpath(char *path, size_t capacity, const char *directory, int pid)

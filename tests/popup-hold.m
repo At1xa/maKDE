@@ -87,6 +87,8 @@ verify(void)
 	CHECK(mak4_popup_hold_begin(HoldPopup.class));
 	[old close];
 	CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.2, false);
+	CHECK(old.closes == 2 && mak4_popup_hold_status().holding);
+	mak4_popup_hold_end(1);
 	CHECK(old.closes == 3 && !mak4_popup_hold_status().holding);
 	CHECK(mak4_popup_hold_status().early == before.early + 2);
 	CHECK(mak4_popup_hold_begin(HoldPopup.class));
@@ -127,7 +129,7 @@ main(void)
 	@autoreleasepool {
 		verify();
 	}
-	puts("PASS: popup close ordering, visibility, timeout, inherited close, "
+	puts("PASS: popup close ordering, visibility, explicit release, inherited close, "
 	    "retained-window cleanup, exact retirement and foreign wrapper rehook");
 	return 0;
 }

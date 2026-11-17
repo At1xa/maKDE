@@ -50,6 +50,8 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
  NSMutableArray *_observers;
  id _wakeObserver;
  NSTimer *_minute;
+ NSUInteger _clockGeneration;
+ BOOL _clockDirty;
  BOOL _contentFits,_clockFits;
 }
 static NSImage *sharedFinderIcon(NSString *path){
@@ -91,7 +93,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  return [super accessibilityChildren];
 }
 - (CGFloat)menuStart{return _menuStart;}
-- (NSRect)tasksFrame{return _tasks.hidden?NSZeroRect:_tasks.frame;}
+- (NSRect)tasksFrame{return _tasks.superview?_tasks.frame:NSZeroRect;}
 - (void)setDrawsChrome:(BOOL)value{_drawsChrome=value;self.drawsBackground=value;[self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;}
 - (void)setDrawsBackground:(BOOL)value{if(_drawsBackground==value)return;_drawsBackground=value;_background=nil;self.needsLayout=YES;self.needsDisplay=YES;}
 - (void)setSurfaceConfiguration:(NSDictionary *)value{
@@ -162,7 +164,8 @@ static NSImage *sharedFinderIcon(NSString *path){
  if(_contentFits && !slots.fits)fputs("Panel tasks no longer fit; controls are withheld until enough width is available.\n",stderr);
  _contentFits=slots.fits;_clockFits=_drawsChrome && row->clock_fits;
  // The shared allocator rejects overflow; the test host never overlaps applets.
- _tasks.hidden=!_contentFits;
+ if(_contentFits){if(!_tasks.superview)[self addSubview:_tasks];}
+ else [_tasks removeFromSuperview];
  if(_contentFits){
   NSRect frame=NSMakeRect(geometry.content.left+slots.tasks.x,height-geometry.frame.y-geometry.frame.h,slots.tasks.width,geometry.frame.h);
   if(!NSEqualRects(frame,_tasks.frame))_tasks.frame=frame;
@@ -180,7 +183,8 @@ static NSImage *sharedFinderIcon(NSString *path){
  _clockElement.accessibilityFrameInParentSpace=_clock.contentFrame(self.bounds,_clockEnd);
  NSRect clockFrame=NSMakeRect(width-_clockEnd-_clock.content.width,0,_clock.content.width,height);
  if(!NSEqualRects(_clockView.frame,clockFrame))_clockView.frame=clockFrame;
- _clockView.hidden=!_clockFits;
+ if(_clockFits){if(!_clockView.superview)[self addSubview:_clockView];}
+ else [_clockView removeFromSuperview];
  CGFloat scale=self.renderingScale ?: self.window.backingScaleFactor ?: NSScreen.mainScreen.backingScaleFactor;
  if(scale!=1 && scale!=2)scale=2;
  if(_drawsBackground && (!_background || !NSEqualSizes(_backgroundSize,self.bounds.size) || _backgroundScale!=scale)){
@@ -188,7 +192,7 @@ static NSImage *sharedFinderIcon(NSString *path){
   if(!image){
    NSString *message=[NSString stringWithUTF8String:error.c_str()];
    if(![_lastImageError isEqual:message])fprintf(stderr,"Panel artwork: %s\n",error.c_str());
-   _lastImageError=message;_background=nil;_tasks.hidden=YES;_contentFits=NO;_clockFits=NO;_clockView.hidden=YES;self.accessibilityChildren=@[];self.needsDisplay=YES;return;
+   _lastImageError=message;_background=nil;[_tasks removeFromSuperview];_contentFits=NO;_clockFits=NO;[_clockView removeFromSuperview];self.accessibilityChildren=@[];self.needsDisplay=YES;return;
   }
   _lastImageError=nil;
   _background=[[NSImage alloc] initWithCGImage:image size:_backgroundRect.size];CGImageRelease(image);
@@ -215,7 +219,17 @@ static NSImage *sharedFinderIcon(NSString *path){
  [NSRunLoop.mainRunLoop addTimer:_minute forMode:NSRunLoopCommonModes];
 }
 - (void)clockChanged {_clock.build();[self updateClockDisplay];[self invalidateIntrinsicContentSize];self.needsLayout=YES;[self scheduleMinute];}
-- (void)clockPreferencesChanged {_clock.clearFormats();[self clockChanged];}
+- (void)clockPreferencesChanged {
+ if(_clockDirty || !_subscription)return;
+ _clockDirty=YES;NSUInteger generation=_clockGeneration;
+ __weak MAK4PanelPreview *weak=self;
+ dispatch_async(dispatch_get_main_queue(),^{
+  MAK4PanelPreview *owner=weak;
+  if(!owner || owner->_clockGeneration!=generation)return;
+  owner->_clockDirty=NO;
+  if(owner->_subscription){owner->_clock.clearFormats();[owner clockChanged];}
+ });
+}
 - (void)start {
  if(_subscription)return;__weak MAK4PanelPreview *weak=self;
  _subscription=[_model subscribe:^(NSArray *items,NSUInteger){MAK4PanelPreview *owner=weak;if(owner){owner->_tasks.items=items;owner.needsLayout=YES;}}];
@@ -226,6 +240,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  [self clockChanged];
 }
 - (void)stop {
+ ++_clockGeneration;_clockDirty=NO;
  if(_subscription){[_model unsubscribe:_subscription];_subscription=nil;}
  [_minute invalidate];_minute=nil;
  for(id observer in _observers)[NSNotificationCenter.defaultCenter removeObserver:observer];_observers=nil;

@@ -151,11 +151,7 @@ static bool loaded(pid_t pid) {
 // Whether the owner quit: a terminated app closes its ports before it exits,
 // so a failed command waits up to a second for the exit.
 static bool ownerExited(pid_t pid) {
-    for (int i = 0; i < 100; i++) {
-        if (kill(pid, 0) < 0 && errno == ESRCH) return true;
-        usleep(10000);
-    }
-    return false;
+    return mak4_owner_wait_exit(pid);
 }
 #ifdef MAK4_STATUS_CAPABILITY
 static constexpr int accessibility=0;
@@ -238,29 +234,40 @@ static bool apply(pid_t pid, const char *name, const std::string &command) {
     }
 }
 #ifndef MAK4_STATUS_CAPABILITY
-@interface MAK4MenuOwnerWatcher : NSObject
+@interface MAK4MenuOwnerWatcher : NSObject {
+    struct mak4_owner_set _seen;
+}
+- (void)start;
 @end
 @implementation MAK4MenuOwnerWatcher
-- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    (void)key; (void)object; (void)change; (void)context;
-    static struct mak4_owner_set seen;
-    static bool first=true;
-    mak4_owner_set_begin(&seen);
-    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
-        if (!eligible(app)) continue;
-        pid_t pid=app.processIdentifier;
-        int added=mak4_owner_set_seen(&seen,pid);
-        if(added<0)err(1,"menu owner set");
-        // After `on`, the first pass loads only owners that started since or that it missed.
-        if (added && !(first && getenv("MAK4_MENU_INITIALIZED") && loaded(pid))) {
-            NSString *name=app.localizedName ?: @"App";
-            dispatch_async(workQueue,^{ @autoreleasepool { apply(pid,name.UTF8String,"set"); } });
-        }
+- (void)addApplication:(NSRunningApplication *)app initial:(BOOL)initial {
+    if (!eligible(app)) return;
+    pid_t pid=app.processIdentifier;
+    int added=mak4_owner_set_seen(&_seen,pid);
+    if(added<0)err(1,"menu owner set");
+    if (added && !(initial && getenv("MAK4_MENU_INITIALIZED") && loaded(pid))) {
+        NSString *name=app.localizedName ?: @"App";
+        dispatch_async(workQueue,^{ @autoreleasepool { apply(pid,name.UTF8String,"set"); } });
     }
-    mak4_owner_set_end(&seen,^(int pid) {
-        dispatch_async(workQueue,^{ injection::forget(pid); fs::remove(stateDirectory+"/"+std::to_string(pid)+".loaded"); });
-    });
-    first=false;
+}
+- (void)launched:(NSNotification *)note {
+    [self addApplication:note.userInfo[NSWorkspaceApplicationKey] initial:NO];
+}
+- (void)terminated:(NSNotification *)note {
+    pid_t pid=[note.userInfo[NSWorkspaceApplicationKey] processIdentifier];
+    if (!mak4_owner_set_remove(&_seen,pid)) return;
+    dispatch_async(workQueue,^{ injection::forget(pid); fs::remove(stateDirectory+"/"+std::to_string(pid)+".loaded"); });
+}
+- (void)start {
+    NSNotificationCenter *center=NSWorkspace.sharedWorkspace.notificationCenter;
+    [center addObserver:self selector:@selector(launched:) name:NSWorkspaceDidLaunchApplicationNotification object:nil];
+    [center addObserver:self selector:@selector(terminated:) name:NSWorkspaceDidTerminateApplicationNotification object:nil];
+    for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications)
+        [self addApplication:app initial:YES];
+}
+- (void)dealloc {
+    [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
+    mak4_owner_set_clear(&_seen);
 }
 @end
 #endif
@@ -307,8 +314,8 @@ int main(int argc,char **argv) { @autoreleasepool {
         if(verb=="watch") {
             if(argc!=3) throw std::runtime_error("watch observes all regular GUI app launches; no app arguments");
             workQueue=dispatch_queue_create("org.mak4.menu-titles",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_UTILITY,0));
-            MAK4MenuOwnerWatcher *watcher=[MAK4MenuOwnerWatcher new];
-            [NSWorkspace.sharedWorkspace addObserver:watcher forKeyPath:@"runningApplications" options:NSKeyValueObservingOptionInitial context:nullptr];
+            __attribute__((objc_precise_lifetime)) MAK4MenuOwnerWatcher *watcher=[MAK4MenuOwnerWatcher new];
+            [watcher start];
             puts("Watching menu owners; no idle polling. Stop this watcher before turning titles off."); fflush(stdout);
             CFRunLoopPerformBlock(CFRunLoopGetCurrent(),kCFRunLoopCommonModes,^{mak4_panel_ready();});
             [NSRunLoop.currentRunLoop run]; return 0;

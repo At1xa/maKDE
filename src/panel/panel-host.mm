@@ -2,10 +2,12 @@
 // local rendering contexts; this host owns geometry, animation and hit placement
 // for the complete panel. Source processes receive screen anchors on demand.
 #import "preview.hpp"
+#include <objc/runtime.h>
 #include "ready.h"
 #include "status-startup.h"
 // MAK4_TIMING=1: milliseconds since the host's main at each start-up milestone.
 static double hostStarted;
+static char fallbackKey;
 static void milestone(const char *name){
  if(!getenv("MAK4_TIMING") || !*getenv("MAK4_TIMING"))return;
  fprintf(stderr,"panel host %6.1f ms %s\n",(NSProcessInfo.processInfo.systemUptime-hostStarted)*1000,name);
@@ -75,7 +77,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 @property(nonatomic) BOOL ownsSessionEndpoint;
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration;
 - (void)start;
-- (void)watchApplication:(NSRunningApplication *)app;
 - (void)stop;
 - (NSString *)status;
 - (NSString *)fadeWindows;
@@ -128,9 +129,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  struct mak4_owner_watch *_dockWatch;
  pid_t _dockPid;
  BOOL _dockReady,_watchingApplets,_keyboardActive;
- BOOL _watchingApplications;
  mak4_panel_motion _floatingAnimation;
- BOOL _floatingFramePending;
+ CADisplayLink *_floatingDisplayLink;
+ BOOL _windowsDirty,_frontDirty;
  std::vector<double> _panelReveals;
  unsigned long _animationFrames;
  double _animationMax;
@@ -179,7 +180,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  mak4_window_moves_destroy(_moves);
  if(_watchingApplets)tray_applets_unwatch();
  mak4_menu_query_stop(_fallbackQuery);
- if(_watchingApplications)[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];
  mak4_dock_session_stop(_dockSession);
  mak4_owner_watch_stop(_dockWatch);
  mak4_docking_clear(&_docking);
@@ -188,9 +188,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  mak4_status_host_stop(_trayTransport);
  for(NSValue *watch in _ownerExits.allValues)mak4_owner_watch_stop((struct mak4_owner_watch *)watch.pointerValue);
  if(_trayPixelSource)dispatch_source_cancel(_trayPixelSource);
-}
-- (void)watchApplication:(NSRunningApplication *)app {
- if(app.activationPolicy==NSApplicationActivationPolicyRegular)mak4_window_moves_watch(_moves,app.processIdentifier);
 }
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
  if((self=[super init])){
@@ -287,7 +284,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  return written;
 }
-- (MAK4AXMenuView *)fallbackIn:(NSPanel *)window{for(NSView *view in [self compositionIn:window].subviews)if([view isKindOfClass:MAK4AXMenuView.class])return (MAK4AXMenuView *)view;return nil;}
+- (MAK4AXMenuView *)fallbackIn:(NSPanel *)window{return objc_getAssociatedObject(window,&fallbackKey);}
 // One window per display across the top edge (Plasma geometry from panel.json).
 // Level: above Apple's (hidden) bar and its status windows (<= 25), below the
 // Global Menu panels (menuLevel) and hosted status items (statusLevel).
@@ -338,6 +335,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   view.autoresizingMask=NSViewNotSizable;
   NSRect body=composition.bounds;
   MAK4AXMenuView *fallback=[[MAK4AXMenuView alloc] initWithFrame:body];
+  objc_setAssociatedObject(window,&fallbackKey,fallback,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   fallback.font=[NSFont menuBarFontOfSize:std::clamp([_configuration[@"fontSize"] ?: @14 doubleValue],8.0,32.0)];
   fallback.foreground=menuSurface::color(_configuration[@"text"],NSColor.whiteColor);
   fallback.panelAssets=_configuration[@"panelAssets"];
@@ -348,14 +346,14 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   milestone("panel preview started");
   [_windows addObject:window];_displays.push_back(screen.frame);
  }
- for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window orderOut:nil];[window close];}
+ for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window close];}
  if(prepare)dispatch_group_wait(prepare,DISPATCH_TIME_FOREVER);
  milestone("background prepared");
  _background.poses=[self poses];
  _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
  milestone("panel backgrounds updated");
  [self publishFadeWindows];
- [self scheduleFrameRefresh];[self scheduleMeasure];
+ [self scheduleMeasure];
 }
 - (std::string)currentDesktop {
  for(const auto &target:_spaceTargets)if(!target.fullscreen && menuSpaces::current(target,_spaceTopology))return target.key();
@@ -541,6 +539,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  std::vector<uint32_t> windows;
  if([_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue]){
   NSArray *list=coverage ?: CFBridgingRelease(mak4_coverage_windows());
+  for(NSDictionary *window in list)
+   if([window[(__bridge id)kCGWindowLayer] intValue]==0)
+    mak4_window_moves_watch(_moves,[window[(__bridge id)kCGWindowOwnerPID] intValue]);
   for(const auto &target:_spaceTargets){
    if(target.fullscreen || !target.screen || !menuSpaces::current(target,_spaceTopology))continue;
    NSRect screen=target.screen.frame;
@@ -559,20 +560,24 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(_appearanceSwitch)mak4_panel_motion_settle(&_floatingAnimation,touching);
 }
 - (void)scheduleFloatingFrame {
- if(_floatingFramePending || !mak4_panel_motion_active(_floatingAnimation,CACurrentMediaTime()))return;
- _floatingFramePending=YES;
- NSUInteger generation=_generation;
- __weak MAK4PanelHost *weak=self;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC/120),dispatch_get_main_queue(),^{
-  MAK4PanelHost *owner=weak;if(!owner)return;
-  owner->_floatingFramePending=NO;
-  if(owner->_running && owner->_generation==generation)[owner animatePanel];
- });
+ if(!mak4_panel_motion_active(_floatingAnimation,CACurrentMediaTime())){
+  _floatingDisplayLink.paused=YES;return;
+ }
+ if(!_floatingDisplayLink){
+  _floatingDisplayLink=[NSScreen.mainScreen displayLinkWithTarget:self selector:@selector(floatingFrame:)];
+  [_floatingDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+ }
+ _floatingDisplayLink.paused=NO;
+}
+- (void)floatingFrame:(CADisplayLink *)link {
+ if(!_running || mak4_overview_active(&_overview)){link.paused=YES;return;}
+ [self animatePanel];
 }
 // The frontmost app becomes the front of every current Space (one per display).
 - (void)recordFront {
  pid_t pid=NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
  if(pid<=0)return;
+ mak4_window_moves_watch(_moves,pid);
  for(const auto &target:menuSpaces::targets(_spaceTopology))
   if(menuSpaces::current(target,_spaceTopology))mak4_space_set_front(&_spaceState,target.key().c_str(),pid);
  [self postFronts];
@@ -665,15 +670,15 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  MAK4RemoteSurfaceView *remote=nil;
  for(NSView *candidate in [self compositionIn:window].subviews)if([candidate.identifier isEqual:@"remote-menu"]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
  MAK4AXMenuView *titles=[self fallbackIn:window];
- if(!selected){[remote removeFromSuperview];if(titles.showsOwner)[titles clear];titles.hidden=NO;return;}
+ MAK4PanelPreview *view=[self viewIn:window];
+ if(!view.contentFits){[remote removeFromSuperview];[titles removeFromSuperview];return;}
+ if(!titles.superview)[[self compositionIn:window] addSubview:titles];
+ if(!selected){[remote removeFromSuperview];if(titles.showsOwner)[titles clear];return;}
  if(!remote){remote=[MAK4RemoteSurfaceView new];remote.identifier=@"remote-menu";[[self compositionIn:window] addSubview:remote];}
  remote.owner=pid;remote.port=[selected[@"port"] isKindOfClass:NSString.class]?selected[@"port"]:nil;remote.sourceWindow=[selected[@"window"] integerValue];
- MAK4PanelPreview *view=[self viewIn:window];
  remote.frame=NSMakeRect(view.menuStart-[selected[@"inset"] doubleValue],0,[selected[@"width"] doubleValue],[selected[@"height"] doubleValue]);
- remote.hidden=!view.contentFits;
  [titles showOwnerTitles:[selected[@"titles"] isKindOfClass:NSArray.class]?selected[@"titles"]:@[] port:remote.port window:remote.sourceWindow
                     open:[selected[@"open"] integerValue] offset:titles.contentLeft-[selected[@"inset"] doubleValue]];
- titles.hidden=!view.contentFits;
 }
 - (void)layoutRemoteTray:(NSPanel *)window {
  MAK4PanelPreview *view=[self viewIn:window];
@@ -800,7 +805,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  [_ownerExits removeObjectForKey:@(pid)];
  mak4_window_moves_forget(_moves,pid);mak4_space_forget_pid(&_spaceState,pid);[self postFronts];
  [self menuChanged:[NSString stringWithFormat:@"%d -1",pid]];
- [self statusOwnerExited:pid];[self scheduleMeasure];
+ [self statusOwnerExited:pid];[self scheduleFrameRefresh];
 }
 - (void)statusOwnerExited:(pid_t)pid {
  [_statusRebinds removeObjectForKey:@(pid)];
@@ -851,8 +856,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  }
  [self scheduleRevealMeasure];
 }
-// A runtime announces on activation within milliseconds; only an app that stays
-// silent for this grace period gets the AX fallback (no flash for injected apps).
 // The menu query runs off the main thread, so an unresponsive application never
 // holds coverage or rendering.
 - (void)updateFallback:(pid_t)pid {
@@ -862,7 +865,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(NSPanel *window in _windows)[[self fallbackIn:window] clear];
  if(!pid || pid==getpid())return;
  __weak MAK4PanelHost *weak=self;
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+ dispatch_async(dispatch_get_main_queue(),^{
   MAK4PanelHost *owner=weak;if(!owner || owner->_fallbackToken!=token || owner->_menuEnds.count(pid))return;
   owner->_fallbackQuery=mak4_menu_query_start(pid,AXUIElementCopyAttributeValue,^(CFArrayRef items){
    MAK4PanelHost *host=weak;if(!host || host->_fallbackToken!=token || host->_menuEnds.count(pid))return;
@@ -886,6 +889,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  });CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (void)scheduleFrameRefresh {[self scheduleFrameRefreshWithCoverage:YES];}
+- (void)scheduleBuildWindows {
+ _windowsDirty=YES;[self scheduleFrameRefresh];
+}
 - (void)scheduleFrameRefreshWithCoverage:(BOOL)changed {
  uint64_t ticket=mak4_update_request(&_updates,MAK4_UPDATE_FRAMES,changed);
  if(!ticket)return;
@@ -893,7 +899,12 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  CFRunLoopPerformBlock(CFRunLoopGetMain(),kCFRunLoopCommonModes,^{
   MAK4PanelHost *owner=weak;
   if(!owner || !mak4_update_begin(&owner->_updates,MAK4_UPDATE_FRAMES,ticket))return;
-  if(owner->_running){owner->_spaceTopology=mak4_native_managed_displays();[owner scheduleRevealMeasure];}
+  if(owner->_running){
+   if(owner->_windowsDirty){owner->_windowsDirty=NO;[owner buildWindows];}
+   else owner->_spaceTopology=mak4_native_managed_displays();
+   if(owner->_frontDirty){owner->_frontDirty=NO;mak4_space_reveals_invalidate(&owner->_spaceState);[owner recordFront];}
+   [owner scheduleRevealMeasure];
+  }
  });CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 - (void)menuChanged:(NSString *)object {
@@ -1017,9 +1028,7 @@ static bool disposableOwner(pid_t pid){
  }
  if(!released.empty()){
   __weak MAK4PanelHost *weak=self;
-  // The render server may show the old frame until the next refresh.
   [CATransaction setCompletionBlock:^{
-   dispatch_after(dispatch_time(DISPATCH_TIME_NOW,34*NSEC_PER_MSEC),dispatch_get_main_queue(),^{
     MAK4PanelHost *host=weak;
     if(!host || !host->_trayTransport)return;
     for(const auto &frame:released){
@@ -1027,7 +1036,6 @@ static bool disposableOwner(pid_t pid){
      snprintf(argument,sizeof(argument),"%llu %u",(unsigned long long)frame.identity,frame.surface);
      mak4_status_host_command_pid(host->_trayTransport,frame.owner,"remote-pixels-released",argument);
     }
-   });
   }];
  }
  [CATransaction commit];
@@ -1068,7 +1076,7 @@ static bool disposableOwner(pid_t pid){
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;
  if(!app)app=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
- if(!app){mak4_panel_ready_dock(0);return;}
+ if(!app){fprintf(stderr,"Panel: Dock is absent; applets await Dock readiness\n");mak4_panel_ready_dock(0);return;}
  if(![app.bundleIdentifier isEqual:@"com.apple.dock"] || app.terminated || app.processIdentifier==_dockPid)return;
  mak4_panel_ready_dock(1);
  pid_t pid=app.processIdentifier;
@@ -1087,10 +1095,6 @@ static bool disposableOwner(pid_t pid){
    if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready_dock(0);[owner watchApplets];}
    else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
   });
-}
-- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
- if(object==NSWorkspace.sharedWorkspace && [key isEqual:@"runningApplications"]){[self repairDock:nil];return;}
- [super observeValueForKeyPath:key ofObject:object change:change context:context];
 }
 // System applets the panel draws from state (tray-applets.c) follow their state.
 static void appletsChanged(void *context){
@@ -1128,18 +1132,10 @@ static void appletsChanged(void *context){
   }
 }
  - (void)start {
- __weak MAK4PanelHost *weakApplets=self;
  _backgroundPrepare=menuSurface::Background::prepareAsync(_configuration);
  if(self.ownsSessionEndpoint){_statusLaunches=mak4_status_launches_create();need(_statusLaunches,"Cannot create status-launch session");[self beginStatusStartup];}
  milestone("start");if(self.ownsSessionEndpoint)[self startTrayPixels];milestone("tray pixels");
- // The applets' first reads (input source, now playing, audio) take 100-200 ms: they
- // start once the panel is ready, or after a second if it never reports ready.
- dispatch_after(dispatch_time(DISPATCH_TIME_NOW,NSEC_PER_SEC),dispatch_get_main_queue(),^{[weakApplets watchApplets];});
  _running=YES;
- if(self.ownsSessionEndpoint && !_watchingApplications){
-  [NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:nullptr];
-  _watchingApplications=YES;
- }
  milestone("applets");[self repairDock:nil];milestone("Dock session");
  __weak MAK4PanelHost *weak=self;
  _statusRegistrations=mak4_status_notice_start(^{[weak statusItemsChanged];});
@@ -1180,7 +1176,7 @@ static void appletsChanged(void *context){
  }];
  _workspaceObservers=[NSMutableArray new];NSNotificationCenter *workspace=NSWorkspace.sharedWorkspace.notificationCenter;
  for(NSString *name in @[NSWorkspaceDidActivateApplicationNotification,NSWorkspaceDidHideApplicationNotification,NSWorkspaceDidUnhideApplicationNotification])
-  [_workspaceObservers addObject:[workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){MAK4PanelHost *owner=weak;if(owner){owner->_spaceTopology=mak4_native_managed_displays();mak4_space_reveals_invalidate(&owner->_spaceState);[owner recordFront];}[weak scheduleFrameRefresh];[weak scheduleMeasure];}]];
+  [_workspaceObservers addObject:[workspace addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){MAK4PanelHost *owner=weak;if(owner){owner->_frontDirty=YES;[owner scheduleFrameRefresh];}}]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceActiveSpaceDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){
   MAK4PanelHost *owner=weak;if(!owner)return;
   // Never reuse the reveal left by a previous visit to a fullscreen Space.
@@ -1192,18 +1188,17 @@ static void appletsChanged(void *context){
   for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidLaunchApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
-  MAK4PanelHost *owner=weak;if(owner){mak4_overview_refresh(&owner->_overview,0);[owner watchApplication:note.userInfo[NSWorkspaceApplicationKey]];[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
-  [weak scheduleMeasure];
+  MAK4PanelHost *owner=weak;if(owner){mak4_overview_refresh(&owner->_overview,0);[owner repairDock:note.userInfo[NSWorkspaceApplicationKey]];}
+  [weak scheduleFrameRefresh];
  }]];
  [_workspaceObservers addObject:[workspace addObserverForName:NSWorkspaceDidTerminateApplicationNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   [weak ownerExited:[note.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
  }]];
  milestone("observers");mak4_window_moves_destroy(_moves);_moves=mak4_window_moves_create(^{[weak scheduleMeasure];});
- for(NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications)[self watchApplication:app];
  milestone("moves");
  [self seedFronts];milestone("fronts");
  _observers=[NSMutableArray new];
- [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak buildWindows];}]];
+ [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *){[weak scheduleBuildWindows];}]];
  mak4_window_events_stop(_windowEvents);_windowEvents=nullptr;
  _windowEvents=mak4_window_events_start(^(uint32_t type,uint32_t window){
   (void)window;MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
@@ -1217,9 +1212,12 @@ static void appletsChanged(void *context){
  [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.menu-request" object:nil userInfo:nil deliverImmediately:YES];
 }
 - (void)stop {
+ [_floatingDisplayLink invalidate];_floatingDisplayLink=nil;
+ if(self.ownsSessionEndpoint && !_watchingApplets)fprintf(stderr,"Panel: stopped before Dock readiness; applets were not started\n");
  if(_backgroundPrepare){dispatch_group_wait(_backgroundPrepare,DISPATCH_TIME_FOREVER);_backgroundPrepare=nil;}
  if(self.ownsSessionEndpoint)mak4_minimize_publish_stop();
  _running=NO;
+ _windowsDirty=NO;_frontDirty=NO;
  if(_statusScanTimer){dispatch_source_cancel(_statusScanTimer);_statusScanTimer=nil;}
  _statusScanPending=NO;
  mak4_status_startup_finish(&_statusStartup);
@@ -1228,7 +1226,6 @@ static void appletsChanged(void *context){
  auto launches=_statusLaunches;_statusLaunches=nullptr;mak4_status_launches_stop(launches);
  [_statusPending removeAllObjects];
  mak4_menu_query_stop(_fallbackQuery);_fallbackQuery=nullptr;_fallbackItems=nil;
- if(_watchingApplications){[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];_watchingApplications=NO;}
  mak4_dock_session_stop(_dockSession);_dockSession=nullptr;
  mak4_owner_watch_stop(_dockWatch);_dockWatch=nullptr;_dockPid=0;_dockReady=NO;
  [_statusRebinds removeAllObjects];
@@ -1261,7 +1258,7 @@ static void appletsChanged(void *context){
  if(_menuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_menuObserver];_menuObserver=nil;
  for(id observer in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:observer];_workspaceObservers=nil;
  for(id observer in _observers)[NSNotificationCenter.defaultCenter removeObserver:observer];_observers=nil;
- for(NSPanel *window in _windows){MAK4AXMenuView *fallback=[self fallbackIn:window];[fallback clear];[fallback finishMenuWork];[[self viewIn:window] stop];[window orderOut:nil];[window close];}
+ for(NSPanel *window in _windows){MAK4AXMenuView *fallback=[self fallbackIn:window];[fallback clear];[fallback finishMenuWork];[[self viewIn:window] stop];[window close];}
  [_windows removeAllObjects];
  [self publishFadeWindows];
  _background.clear();

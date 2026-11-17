@@ -116,10 +116,12 @@ main(void)
 	CHECK((child = fork()) >= 0);
 	if (!child)
 		_exit(0);
+	CHECK(mak4_owner_wait_exit(child));
 	while (state(directory, child, &owner) != MAK4_OWNER_EXITED)
 		usleep(1000);
 	CHECK(mak4_owner_unsent(&owner, "set", 0, 0) == MAK4_OWNER_GONE);
 	CHECK(waitpid(child, NULL, 0) == child);
+	CHECK(mak4_owner_wait_exit(child));
 	CHECK(state(directory, child, &owner) == MAK4_OWNER_EXITED);
 	CHECK(!unlink(path));
 	CHECK(!mkdir(path, 0700));

@@ -13,6 +13,7 @@ extern "C" {
 void mak4_owner_set_begin(struct mak4_owner_set *set);
 /* Returns 1 for a new owner, 0 for a known owner, -1 on allocation failure. */
 int mak4_owner_set_seen(struct mak4_owner_set *set, int pid);
+int mak4_owner_set_remove(struct mak4_owner_set *set, int pid);
 void mak4_owner_set_end(struct mak4_owner_set *set, void (^exited)(int));
 void mak4_owner_set_clear(struct mak4_owner_set *set);
 #ifdef __cplusplus

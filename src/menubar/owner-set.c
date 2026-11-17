@@ -64,3 +64,17 @@ mak4_owner_set_clear(struct mak4_owner_set *set)
 	free(set->members);
 	*set = (struct mak4_owner_set){0};
 }
+
+int
+mak4_owner_set_remove(struct mak4_owner_set *set, int pid)
+{
+	size_t i;
+
+	for (i = 0; i < set->count; i++) {
+		if (set->members[i].pid != pid)
+			continue;
+		set->members[i] = set->members[--set->count];
+		return 1;
+	}
+	return 0;
+}

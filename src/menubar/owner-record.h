@@ -37,6 +37,7 @@ int mak4_owner_read(const char *directory, const char *runtime, int pid,
  * A failed publication preserves the previous record. */
 int mak4_owner_write(const char *directory, const struct mak4_owner *owner,
     const char *runtime);
+int mak4_owner_wait_exit(int pid);
 /* Verdict for a command the runtime did not complete; unloaded reports
  * that the runtime is not in the owner and accessibility allows the
  * menu fallback for set. */

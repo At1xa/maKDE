@@ -11,7 +11,6 @@ static Class hooked;
 static Method closemethod, visiblemethod;
 static IMP originalclose, originalvisible;
 static CFMutableArrayRef windows;
-static CFRunLoopTimerRef timer;
 static struct Mak4PopupHold stats;
 
 void
@@ -23,11 +22,6 @@ mak4_popup_hold_end(int early)
 
 	if (early && stats.holding)
 		stats.early++;
-	if (timer) {
-		CFRunLoopTimerInvalidate(timer);
-		CFRelease(timer);
-		timer = NULL;
-	}
 	stats.holding = 0;
 	pending = windows;
 	windows = NULL;
@@ -118,17 +112,6 @@ mak4_popup_hold_begin(Class popup)
 	windows = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
 	stats.holding = 1;
 	stats.switches++;
-	/* A failed switch must not retain old popup windows indefinitely. */
-	timer = CFRunLoopTimerCreateWithHandler(NULL,
-	    CFAbsoluteTimeGetCurrent() + 0.1, 0, 0, 0, ^(CFRunLoopTimerRef fired) {
-		(void)fired;
-		mak4_popup_hold_end(1);
-	});
-	if (!timer) {
-		mak4_popup_hold_end(1);
-		return 0;
-	}
-	CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
 	return 1;
 }
 
