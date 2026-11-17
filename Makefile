@@ -1281,8 +1281,8 @@ build/owner-record.o: src/menubar/owner-record.c src/menubar/owner-record.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
-build/owner-record-test: tests/owner-record.c build/owner-record.o build/menu-query.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/owner-record.o build/menu-query.o -framework ApplicationServices -o $@
+build/owner-record-test: tests/owner-record.c build/owner-record.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/owner-record.o -framework ApplicationServices -o $@
 .PHONY: test-owner-record
 test-owner-record: build/owner-record-test
 	./build/owner-record-test

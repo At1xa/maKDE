@@ -15,7 +15,6 @@
 
 #include "owner-record.h"
 #include "../process.h"
-#include "../panel/menu-query.h"
 
 int
 mak4_owner_wait_exit(int pid)
@@ -195,16 +194,25 @@ static int
 menus(int pid)
 {
 	AXUIElementRef app;
-	CFArrayRef items;
-	int available;
+	CFTypeRef bar;
+	CFIndex count;
 
 	app = AXUIElementCreateApplication(pid);
 	AXUIElementSetMessagingTimeout(app, .5);
-	items = mak4_menu_query_items(app, AXUIElementCopyAttributeValue);
-	available = CFArrayGetCount(items) > 0;
-	CFRelease(items);
+	bar = NULL;
+	count = 0;
+	if (AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute, &bar) ==
+	    kAXErrorSuccess && bar &&
+	    CFGetTypeID(bar) == AXUIElementGetTypeID()) {
+		AXUIElementSetMessagingTimeout((AXUIElementRef)bar, .5);
+		if (AXUIElementGetAttributeValueCount((AXUIElementRef)bar,
+		    kAXChildrenAttribute, &count) != kAXErrorSuccess)
+			count = 0;
+	}
+	if (bar)
+		CFRelease(bar);
 	CFRelease(app);
-	return available;
+	return count > 0;
 }
 
 enum mak4_owner_verdict
