@@ -57,7 +57,6 @@ static void silence_stdout(void);
 static void silence_stderr(void);
 static int menubar_icons(const char *verb, int argc, char **argv);
 static int window_buttons(const char *verb, int argc, char **argv);
-static int restart_dock_finder(void);
 static int restart_requested(const char *app);
 static int request_restart(const char *app);
 static void restart_complete(const char *app);
@@ -2849,7 +2848,7 @@ restart_applications(unsigned mask, int wait)
 	return 0;
 }
 
-static int
+int
 restart_dock_finder(void)
 {
 	const char *reapply[] = {"dock/background", "dock/finder-icon",

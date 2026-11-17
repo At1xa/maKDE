@@ -23,3 +23,5 @@ int run_null(char *const argv[]);
 int capture3(char *const argv[], int merge_err, int null_err, char **out);
 int elevate_once(void);
 int elevate_run(char *const argv[], int quiet_stdout);
+/* Restarts Dock and Finder and reapplies their modules (mak4.c). */
+int restart_dock_finder(void);

@@ -172,6 +172,11 @@ verify_backup(const char *core, const char *backup)
 	return run_inherit(argv);
 }
 
+/*
+ * Dock and Finder keep icons in process; only a restart reloads the store.
+ * restart_dock_finder also reapplies the Dock and Finder modules that are on,
+ * which a bare killall left unloaded. MAK4_KILLALL is the fixture's seam.
+ */
 static void
 restart_apps(int quiet_stderr)
 {
@@ -179,8 +184,12 @@ restart_apps(int quiet_stderr)
 	struct passwd *pw;
 	const char *killall = getenv("MAK4_KILLALL");
 
-	if (!killall || !*killall)
-		killall = "/usr/bin/killall";
+	if (!killall || !*killall) {
+		if (restart_dock_finder())
+			fputs("WARNING: Dock and Finder restart or module "
+			      "reload failed\n", stderr);
+		return;
+	}
 	pw = getpwuid(getuid());
 	if (pw) {
 		argv[2] = pw->pw_name;
