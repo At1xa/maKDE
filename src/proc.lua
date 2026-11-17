@@ -30,6 +30,9 @@ int posix_spawnattr_init(void **);
 int posix_spawnattr_setflags(void **, short);
 int posix_spawnattr_destroy(void **);
 int posix_spawnp(int *, const char *, void **, void *, char **, char **);
+struct mak4_kevent { uintptr_t ident; int16_t filter; uint16_t flags; uint32_t fflags; intptr_t data; void *udata; };
+int kqueue(void);
+int kevent(int, const struct mak4_kevent *, int, struct mak4_kevent *, int, const long *);
 ]]
 local M = {}
 local libproc = ffi.load('proc')
@@ -178,6 +181,25 @@ function M.capture(argv, io)
 	for i = 0, 1 do if pipe[i] >= 0 then ffi.C.close(pipe[i]) end end
 	if not ok then error(status, 0) end
 	return status, text
+end
+
+-- Waits up to SECONDS for PID to exit (EVFILT_PROC NOTE_EXIT), without reaping it.
+-- True once it has exited, false on timeout.
+function M.exited(pid, seconds)
+	local queue = ffi.C.kqueue()
+	assert(queue >= 0, 'Cannot create kqueue')
+	local change, event = ffi.new('struct mak4_kevent'), ffi.new('struct mak4_kevent')
+	change.ident, change.filter, change.flags, change.fflags = pid, -5, 0x11, 0x80000000
+	local limit = ffi.new('long[2]', math.floor(seconds), math.floor(seconds % 1 * 1e9))
+	local count
+	if ffi.C.kevent(queue, change, 1, nil, 0, nil) < 0 then
+		count = ffi.errno() == 3 and 1 or -1 -- ESRCH: already gone
+	else
+		repeat count = ffi.C.kevent(queue, nil, 0, event, 1, limit) until count >= 0 or ffi.errno() ~= 4
+	end
+	ffi.C.close(queue)
+	assert(count >= 0, 'Cannot wait for ' .. pid)
+	return count > 0
 end
 
 function M.sleep(seconds)

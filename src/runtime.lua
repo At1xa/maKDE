@@ -205,11 +205,8 @@ local function relaunch(app, old, load, dylibs, log)
 		end
 		proc.sleep(0.3)
 		proc.signal(old, 15)
-		local done = false
-		for _ = 1, 300 do
-			if proc.wait(lldb, true) then done = true; break end
-			proc.sleep(0.1)
-		end
+		local done = proc.exited(lldb, 30)
+		if done then proc.wait(lldb) end
 		if not done then -- missed the launch (or it never relaunched)
 			proc.signal(lldb, 15)
 			proc.wait(lldb)

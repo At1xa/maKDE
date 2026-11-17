@@ -33,6 +33,7 @@
 #include "theme.h"
 #include "menubar/module-icons.h"
 #include "process.h"
+#include "panel/exit-wait.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 
@@ -2289,13 +2290,9 @@ finder_relaunch(void)
 			free(was);
 			return 1;
 		}
-		for (i = 0; i < 1000; i++) {
-			if (!old || kill(old, 0))
-				break;
-			usleep(5000);
-		}
+		i = old > 0 ? mak4_exit_wait(old, 5000) : 1;
 		free(pids);
-		if (i == 1000 || launched_pid("Finder")) {
+		if (i != 1 || launched_pid("Finder")) {
 			rc = 1;
 			goto done;
 		}
