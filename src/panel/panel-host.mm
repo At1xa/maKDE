@@ -128,7 +128,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  struct mak4_dock_session *_dockSession;
  struct mak4_owner_watch *_dockWatch;
  pid_t _dockPid;
- BOOL _dockReady,_watchingApplets,_keyboardActive;
+ BOOL _dockReady,_watchingApplets,_keyboardActive,_awaitingDock;
  mak4_panel_motion _floatingAnimation;
  CADisplayLink *_floatingDisplayLink;
  BOOL _windowsDirty,_frontDirty;
@@ -182,6 +182,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  mak4_menu_query_stop(_fallbackQuery);
  mak4_dock_session_stop(_dockSession);
  mak4_owner_watch_stop(_dockWatch);
+ [self stopAwaitingDock];
  mak4_docking_clear(&_docking);
  mak4_space_clear(&_spaceState);
  mak4_status_launches_stop(_statusLaunches);
@@ -1082,11 +1083,28 @@ static bool disposableOwner(pid_t pid){
  // Mach ports are registered and kernel-queued; signal serving now so status owners start in parallel with buildWindows.
  mak4_panel_serving();
 }
+- (void)stopAwaitingDock {
+ if(_awaitingDock){_awaitingDock=NO;[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];}
+}
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+ if(object==NSWorkspace.sharedWorkspace && [key isEqual:@"runningApplications"]){[self repairDock:nil];return;}
+ [super observeValueForKeyPath:key ofObject:object change:change context:context];
+}
 - (void)repairDock:(NSRunningApplication *)app {
  if(!self.ownsSessionEndpoint || !_running)return;
  if(!app)app=[NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
- if(!app){fprintf(stderr,"Panel: Dock is absent; applets await Dock readiness\n");mak4_panel_ready_dock(0);return;}
+ // The Dock is a UI-element agent: no workspace launch notification names its
+ // relaunch, so watch the application registry only while it is absent.
+ if(!app){
+  mak4_panel_ready_dock(0);
+  if(!_awaitingDock){
+   fprintf(stderr,"Panel: Dock is absent; applets await Dock readiness\n");
+   _awaitingDock=YES;[NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:nullptr];
+  }
+  return;
+ }
  if(![app.bundleIdentifier isEqual:@"com.apple.dock"] || app.terminated || app.processIdentifier==_dockPid)return;
+ [self stopAwaitingDock];
  mak4_panel_ready_dock(1);
  pid_t pid=app.processIdentifier;
  mak4_dock_session_stop(_dockSession);_dockSession=nullptr;_dockReady=NO;_dockPid=pid;
@@ -1266,6 +1284,7 @@ static void appletsChanged(void *context){
  [_menuSurfaces removeAllObjects];
  if(_menuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_menuObserver];_menuObserver=nil;
  for(id observer in _workspaceObservers)[NSWorkspace.sharedWorkspace.notificationCenter removeObserver:observer];_workspaceObservers=nil;
+ [self stopAwaitingDock];
  for(id observer in _observers)[NSNotificationCenter.defaultCenter removeObserver:observer];_observers=nil;
  for(NSPanel *window in _windows){MAK4AXMenuView *fallback=[self fallbackIn:window];[fallback clear];[fallback finishMenuWork];[[self viewIn:window] stop];[window close];}
  [_windows removeAllObjects];
