@@ -8,6 +8,7 @@
  * mak4-inject without pausing WindowServer, and driven through the runtime's
  * request file (src/menubar/runtime.cpp). REPORT receives PASS/ERROR lines.
  */
+#include <sys/event.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
@@ -436,28 +437,59 @@ elapsed_ms(const struct timespec *t0)
 static int
 send(const char *dylib, const char *cmd)
 {
-	struct timespec t0, nap = {0, 2000000};
-	char request[PATH_MAX], tmp[PATH_MAX], ack[PATH_MAX];
-	char text[PATH_MAX + 256];
+	struct timespec t0, ts;
+	struct kevent ev;
+	char request[PATH_MAX], tmp[PATH_MAX], ack[PATH_MAX], dir[PATH_MAX];
+	char text[PATH_MAX + 256], *p;
 	size_t n = strlen(dylib) - strlen(".dylib");
-	int ok;
+	long left;
+	int ok, kq, dfd;
 
 	snprintf(request, sizeof(request), "%.*s.request", (int)n, dylib);
 	snprintf(tmp, sizeof(tmp), "%s.tmp", request);
 	snprintf(ack, sizeof(ack), "%s.ack", report);
 	unlink(report);
 	unlink(ack);
+	snprintf(dir, sizeof(dir), "%s", report);
+	if (!(p = strrchr(dir, '/')))
+		snprintf(dir, sizeof(dir), ".");
+	else if (p == dir)
+		p[1] = '\0';
+	else
+		*p = '\0';
+	if ((kq = kqueue()) < 0)
+		die("kqueue:");
+	if ((dfd = open(dir, O_EVTONLY)) >= 0) {
+		EV_SET(&ev, dfd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE,
+		       0, NULL);
+		if (kevent(kq, &ev, 1, NULL, 0, NULL) < 0)
+			die("kevent %s:", dir);
+	}
 	clock_gettime(CLOCK_MONOTONIC, &t0);
 	snprintf(text, sizeof(text), "%d.%ld.%ld\n%s\n%s\n", (int)getpid(),
 	         (long)t0.tv_sec, t0.tv_nsec, cmd, report);
 	write_text(tmp, text);
 	if (rename(tmp, request) < 0)
 		die("rename %s:", request);
-	while (!(ok = access(report, F_OK) == 0) && elapsed_ms(&t0) < 60000) {
-		if (elapsed_ms(&t0) >= 1000 && access(ack, F_OK) < 0)
-			break;
-		nanosleep(&nap, NULL);
+	/* Report and ack land in DIR; its writes wake the wait.  An
+	 * unwatchable DIR falls back to 2 ms ticks. */
+	while (!(ok = access(report, F_OK) == 0) &&
+	       (left = 60000 - elapsed_ms(&t0)) > 0) {
+		if (elapsed_ms(&t0) >= 1000) {
+			if (access(ack, F_OK) < 0)
+				break;
+		} else if (1000 - elapsed_ms(&t0) < left)
+			left = 1000 - elapsed_ms(&t0);
+		if (dfd < 0 && left > 2)
+			left = 2;
+		ts.tv_sec = left / 1000;
+		ts.tv_nsec = left % 1000 * 1000000;
+		if (kevent(kq, NULL, 0, &ev, 1, &ts) < 0 && errno != EINTR)
+			die("kevent:");
 	}
+	if (dfd >= 0)
+		close(dfd);
+	close(kq);
 	unlink(request);
 	unlink(ack);
 	return ok ? 0 : -1;
