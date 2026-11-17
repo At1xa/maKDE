@@ -250,9 +250,9 @@ mak4_dock_session_stop(struct mak4_dock_session *session)
 	if (!session || session->stopped)
 		return;
 	session->stopped = 1;
-	dispatch_async(session->queue, ^{
-		if (session->child)
-			kill(session->child, SIGKILL);
-		release(session);
-	});
+	/*
+	 * Children exit on their own timeouts and the exit source reaps them.
+	 * Killing mak4-inject mid-load would leak its memory in the Dock.
+	 */
+	release(session);
 }

@@ -12,7 +12,7 @@
 
 static CFDictionaryRef
 make_window(int pid, int wid, int layer, double alpha, double width,
-    double height)
+    double height, int shown)
 {
 	CFMutableDictionaryRef dict;
 	CFNumberRef n_pid, n_wid, n_layer, n_alpha;
@@ -32,6 +32,8 @@ make_window(int pid, int wid, int layer, double alpha, double width,
 	CFDictionarySetValue(dict, kCGWindowLayer, n_layer);
 	CFDictionarySetValue(dict, kCGWindowAlpha, n_alpha);
 	CFDictionarySetValue(dict, kCGWindowBounds, bounds);
+	if (shown)
+		CFDictionarySetValue(dict, kCGWindowIsOnscreen, kCFBooleanTrue);
 	CFRelease(n_pid);
 	CFRelease(n_wid);
 	CFRelease(n_layer);
@@ -53,52 +55,49 @@ main(void)
 {
 	CFDictionaryRef desktop, internal, other_space, visible, zero_alpha;
 	CFDictionaryRef other_pid;
-	CFArrayRef onscreen, all;
+	CFArrayRef all;
 	const void *items[5];
 	uint32_t mapped_wid = 3352;
 	uint32_t none_wid = 0;
 
-	desktop = make_window(73820, 3351, -2147483603, 1.0, 1440, 900);
-	internal = make_window(73820, 3363, 0, 1.0, 64, 64);
-	other_space = make_window(73820, 3352, 0, 1.0, 920, 464);
-	visible = make_window(73820, 3741, 0, 1.0, 920, 436);
-	zero_alpha = make_window(73820, 3742, 0, 0.0, 920, 436);
-	other_pid = make_window(99999, 4000, 0, 1.0, 800, 600);
+	desktop = make_window(73820, 3351, -2147483603, 1.0, 1440, 900, 1);
+	internal = make_window(73820, 3363, 0, 1.0, 64, 64, 0);
+	other_space = make_window(73820, 3352, 0, 1.0, 920, 464, 0);
+	visible = make_window(73820, 3741, 0, 1.0, 920, 436, 1);
+	zero_alpha = make_window(73820, 3742, 0, 0.0, 920, 436, 1);
+	other_pid = make_window(99999, 4000, 0, 1.0, 800, 600, 1);
 
-	/* On-screen normal window wins over off-screen windows. */
-	items[0] = desktop;
-	items[1] = visible;
-	onscreen = CFArrayCreate(NULL, items, 2, &kCFTypeArrayCallBacks);
+	/* An on-screen normal window wins wherever it is in the list. */
 	items[0] = desktop;
 	items[1] = internal;
 	items[2] = other_space;
 	items[3] = visible;
 	all = CFArrayCreate(NULL, items, 4, &kCFTypeArrayCallBacks);
-	CHECK(mak4_app_window_state_from_lists(73820, onscreen, all,
+	CHECK(mak4_app_window_state_from_list(73820, all,
 	    match_wid, &mapped_wid) == MAK4_APP_WINDOWS_ONSCREEN);
-	CFRelease(onscreen);
+	CHECK(mak4_app_window_state_from_list(73820, all,
+	    match_wid, &none_wid) == MAK4_APP_WINDOWS_ONSCREEN);
 	CFRelease(all);
 
-	/* Zero-alpha or desktop-layer on-screen windows do not count. */
+	/* Zero-alpha, desktop-layer and other-pid windows do not count. */
 	items[0] = desktop;
 	items[1] = zero_alpha;
 	items[2] = other_pid;
-	onscreen = CFArrayCreate(NULL, items, 3, &kCFTypeArrayCallBacks);
-	items[0] = desktop;
-	items[1] = internal;
-	items[2] = other_space;
-	all = CFArrayCreate(NULL, items, 3, &kCFTypeArrayCallBacks);
-	CHECK(mak4_app_window_state_from_lists(73820, onscreen, all,
+	items[3] = internal;
+	items[4] = other_space;
+	all = CFArrayCreate(NULL, items, 5, &kCFTypeArrayCallBacks);
+	CHECK(mak4_app_window_state_from_list(73820, all,
 	    match_wid, &mapped_wid) == MAK4_APP_WINDOWS_OFFSCREEN);
 
 	/* Unmapped internal layer-0 windows (not in any Space) count as NONE. */
-	CHECK(mak4_app_window_state_from_lists(73820, onscreen, all,
+	CHECK(mak4_app_window_state_from_list(73820, all,
 	    match_wid, &none_wid) == MAK4_APP_WINDOWS_NONE);
-	CFRelease(onscreen);
 	CFRelease(all);
 
-	/* Invalid PID never reports windows. */
-	CHECK(mak4_app_window_state_from_lists(0, NULL, NULL,
+	/* Invalid PID or a missing list never reports windows. */
+	CHECK(mak4_app_window_state_from_list(0, NULL,
+	    match_wid, &mapped_wid) == MAK4_APP_WINDOWS_NONE);
+	CHECK(mak4_app_window_state_from_list(73820, NULL,
 	    match_wid, &mapped_wid) == MAK4_APP_WINDOWS_NONE);
 
 	/* Fallback runs only when native Dock is absent and windows are off-screen. */

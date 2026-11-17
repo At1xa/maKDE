@@ -17,13 +17,13 @@ enum mak4_app_window_state {
 
 /*
  * Classifies a process's normal (layer-0, visible-alpha, non-empty) windows.
- * onscreen: CGWindowListCopyWindowInfo(OnScreenOnly | ExcludeDesktopElements).
- * all:      CGWindowListCopyWindowInfo(All | ExcludeDesktopElements).
+ * windows:  CGWindowListCopyWindowInfo(All | ExcludeDesktopElements).
+ *           A window whose kCGWindowIsOnscreen is true is on screen.
  * in_space: optional predicate returning nonzero if wid belongs to a managed
  *           Space; when NULL, SkyLight SLSCopySpacesForWindows is queried.
  */
-enum mak4_app_window_state mak4_app_window_state_from_lists(pid_t pid,
-    CFArrayRef onscreen, CFArrayRef all,
+enum mak4_app_window_state mak4_app_window_state_from_list(pid_t pid,
+    CFArrayRef windows,
     int (*in_space)(uint32_t wid, void *ctx), void *ctx);
 
 /* Queries the live WindowServer for pid's normal window state. */

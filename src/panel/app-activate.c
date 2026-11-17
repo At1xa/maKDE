@@ -102,38 +102,41 @@ window_in_managed_space(uint32_t wid, void *ctx)
 	return found;
 }
 
+static int
+onscreen(CFDictionaryRef info)
+{
+	CFTypeRef value;
+
+	value = CFDictionaryGetValue(info, kCGWindowIsOnscreen);
+	return value && CFGetTypeID(value) == CFBooleanGetTypeID() &&
+	    CFBooleanGetValue((CFBooleanRef)value);
+}
+
 enum mak4_app_window_state
-mak4_app_window_state_from_lists(pid_t pid, CFArrayRef onscreen,
-    CFArrayRef all, int (*in_space)(uint32_t wid, void *ctx), void *ctx)
+mak4_app_window_state_from_list(pid_t pid, CFArrayRef windows,
+    int (*in_space)(uint32_t wid, void *ctx), void *ctx)
 {
 	CFIndex i, count;
 	uint32_t wid;
 
-	if (pid <= 0)
+	if (pid <= 0 || !windows)
 		return MAK4_APP_WINDOWS_NONE;
-	if (onscreen) {
-		count = CFArrayGetCount(onscreen);
-		for (i = 0; i < count; i++) {
-			CFDictionaryRef info =
-			    (CFDictionaryRef)CFArrayGetValueAtIndex(
-			        onscreen, i);
+	count = CFArrayGetCount(windows);
+	for (i = 0; i < count; i++) {
+		CFDictionaryRef info =
+		    (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
 
-			if (normal_window_id(info, pid, NULL))
-				return MAK4_APP_WINDOWS_ONSCREEN;
-		}
+		if (normal_window_id(info, pid, NULL) && onscreen(info))
+			return MAK4_APP_WINDOWS_ONSCREEN;
 	}
 	if (!in_space)
 		in_space = window_in_managed_space;
-	if (all) {
-		count = CFArrayGetCount(all);
-		for (i = 0; i < count; i++) {
-			CFDictionaryRef info =
-			    (CFDictionaryRef)CFArrayGetValueAtIndex(all, i);
+	for (i = 0; i < count; i++) {
+		CFDictionaryRef info =
+		    (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
 
-			if (normal_window_id(info, pid, &wid) &&
-			    in_space(wid, ctx))
-				return MAK4_APP_WINDOWS_OFFSCREEN;
-		}
+		if (normal_window_id(info, pid, &wid) && in_space(wid, ctx))
+			return MAK4_APP_WINDOWS_OFFSCREEN;
 	}
 	return MAK4_APP_WINDOWS_NONE;
 }
@@ -141,24 +144,17 @@ mak4_app_window_state_from_lists(pid_t pid, CFArrayRef onscreen,
 enum mak4_app_window_state
 mak4_app_window_state(pid_t pid)
 {
-	CFArrayRef onscreen, all;
+	CFArrayRef windows;
 	enum mak4_app_window_state state;
 
 	if (pid <= 0)
 		return MAK4_APP_WINDOWS_NONE;
-	onscreen = CGWindowListCopyWindowInfo(
-	    kCGWindowListOptionOnScreenOnly |
-	        kCGWindowListExcludeDesktopElements,
-	    kCGNullWindowID);
-	all = CGWindowListCopyWindowInfo(
+	windows = CGWindowListCopyWindowInfo(
 	    kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
 	    kCGNullWindowID);
-	state = mak4_app_window_state_from_lists(pid, onscreen, all,
-	    NULL, NULL);
-	if (onscreen)
-		CFRelease(onscreen);
-	if (all)
-		CFRelease(all);
+	state = mak4_app_window_state_from_list(pid, windows, NULL, NULL);
+	if (windows)
+		CFRelease(windows);
 	return state;
 }
 

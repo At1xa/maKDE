@@ -204,6 +204,9 @@
 		if (dispatch_semaphore_wait(_exited,
 		    dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)) &&
 		    task.running) {
+			fprintf(stderr, "Panel badges: mak4-dockd %d ignored "
+			    "SIGTERM for 1s; sending SIGKILL\n",
+			    task.processIdentifier);
 			kill(task.processIdentifier, SIGKILL);
 			dispatch_semaphore_wait(_exited,
 			    dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
