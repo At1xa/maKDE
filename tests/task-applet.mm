@@ -97,6 +97,11 @@ int main(int argc,char **argv){@autoreleasepool{try{
   NSRect appRect=[[view.taskButtons[1] valueForKey:@"iconRect"] rectValue];
   check::that(NSEqualSizes(finderRect.size,appRect.size) && NSMinY(finderRect)==NSMinY(appRect),
               "Finder and application icons share size and vertical geometry at every panel size and scale");
+  double slot=NSWidth([view.taskButtons[0] frame]);
+  check::that(slot>=mak4_task_launcher_width(height,view.launcherInset) && slot<NSWidth([view.taskButtons[1] frame]),"The launcher slot is the Kickoff width, not a task width");
+  check::that(NSMinX([view.taskButtons[1] frame])==slot+MAK4_TASK_APPLET_SPACING,
+              "The launcher keeps its Kickoff slot width before the first task");
+  check::that(NSMinX(finderRect)>=0 && NSMaxX(finderRect)<=slot,"The Finder icon stays inside its launcher slot");
  }
  view.items=@[first,second];view.frame=NSMakeRect(0,0,56,24);[view layoutSubtreeIfNeeded];
  NSMutableDictionary *grouped=[second mutableCopy];grouped[@"pids"]=@[@41,@42];

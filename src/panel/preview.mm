@@ -147,6 +147,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  // Task Manager declares Plasmoid.CanFillArea (main.qml:51): containment
  // getMargins() returns zero across the panel for this applet. Its task frame
  // and mouse targets reach both panel edges, including Oxygen's bottom glow.
+ _tasks.launcherInset=geometry.content.top-geometry.frame.y; // min(spacingAtMinSize, fixed top)
  NSSize size=_tasks.frame.size;size.height=geometry.frame.h;
  if(!NSEqualSizes(size,_tasks.frame.size))[_tasks setFrameSize:size];
  return geometry;

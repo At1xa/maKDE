@@ -74,6 +74,16 @@ mak4_task_icon(double width, double height, double minimum,
 	    box.y + (box.height - size) / 2, size};
 }
 
+/*
+ * Kickoff's square slot fills the containment inset. Its icon uses the task
+ * size, so the slot is not capped at Kirigami's huge icon size.
+ */
+double
+mak4_task_launcher_width(double height, double inset)
+{
+	return fmax(0, height - 2 * inset);
+}
+
 int
 mak4_task_badge_visible(struct mak4_task_rect box)
 {

@@ -19,6 +19,7 @@ struct mak4_task_rect mak4_task_icon_box(double width, double height,
     double minimum, struct mak4_task_insets margins);
 struct mak4_task_icon mak4_task_icon(double width, double height,
     double minimum, struct mak4_task_insets margins, double scale);
+double mak4_task_launcher_width(double height, double inset);
 int mak4_task_badge_visible(struct mak4_task_rect box);
 double mak4_task_badge_height(struct mak4_task_icon icon);
 double mak4_task_badge_width(double height, double content_width);

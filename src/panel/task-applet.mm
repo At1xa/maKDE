@@ -263,13 +263,17 @@ static NSImage *sharedFileIcon(NSString *urlString){
 static bool isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isEqual:@"com.apple.finder"];}
 // The launcher applet's width plus the containment spacing after it (0 without one).
 - (double)launcherSpace {
- if(_counts.launcher && _theme){
-  auto m=_theme->margins(_topEdge);
-  return mak4_task_maximum_width(NSHeight(self.bounds),{m.left,m.top,m.right,m.bottom})+MAK4_TASK_APPLET_SPACING;
+ if(!_counts.launcher)return 0;
+ double height=NSHeight(self.bounds),slot=mak4_task_launcher_width(height,self.launcherInset);
+ // Finder shares the task icon box, so a deep containment inset cannot clip it.
+ if(_theme){
+  auto m=_theme->margins(_topEdge);mak4_task_insets insets{m.left,m.top,m.right,m.bottom};
+  slot=std::max(slot,mak4_task_icon_box(mak4_task_maximum_width(height,insets),height,mak4_task_maximum_width(height,insets),insets).width);
  }
- return 0;
+ return slot+MAK4_TASK_APPLET_SPACING;
 }
 - (NSUInteger)taskCount{return _counts.tasks;}
+- (void)setLauncherInset:(CGFloat)inset{if(_launcherInset==inset)return;_launcherInset=inset;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}
 - (NSSize)intrinsicContentSize {
  if(!_theme)return NSMakeSize(0,NSHeight(self.bounds));
  auto m=_theme->margins(_topEdge);double height=NSHeight(self.bounds);
