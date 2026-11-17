@@ -1,4 +1,5 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -45,49 +46,6 @@ say(const char *format, ...)
 }
 
 static void
-storage(void)
-{
-	struct passwd *user = getpwuid(getuid());
-	char dir[PATH_MAX], path[PATH_MAX], byte = 0;
-	int made, fd, opened, wrote = 0, readback = 0, removed;
-
-	if (!user || !user->pw_dir || user->pw_dir[0] != '/' ||
-	    snprintf(dir, sizeof(dir),
-	    "%s/Library/Application Support/com.apple.windowmanager/mak4",
-	    user->pw_dir) >= (int)sizeof(dir)) {
-		say("storage home lookup failed errno=%d\n", errno);
-		return;
-	}
-	made = !mkdir(dir, 0700);
-	if (!made && errno != EEXIST) {
-		say("storage mkdir=%s errno=%d\n", dir, errno);
-		return;
-	}
-	if (snprintf(path, sizeof(path), "%s/probe-%d-%llu", dir,
-	    (int)getpid(), (unsigned long long)mach_absolute_time()) >=
-	    (int)sizeof(path))
-		return;
-	fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-	opened = fd >= 0;
-	say("storage open=%d errno=%d path=%s\n", opened, errno, path);
-	if (opened) {
-		wrote = write(fd, "x", 1) == 1;
-		say("storage write=%d errno=%d\n", wrote, errno);
-		close(fd);
-		fd = open(path, O_RDONLY);
-		if (fd >= 0) {
-			readback = read(fd, &byte, 1) == 1 && byte == 'x';
-			close(fd);
-		}
-		removed = !unlink(path);
-		say("storage read=%d unlink=%d errno=%d\n", readback,
-		    removed, errno);
-	}
-	if (made)
-		say("storage rmdir=%d\n", !rmdir(dir));
-}
-
-static void
 paths(void)
 {
 	char process[PATH_MAX];
@@ -106,10 +64,24 @@ string(id value)
 	return MSG(const char *, MSG(id, value, "description"), "UTF8String");
 }
 
+static unsigned
+context_id(id value)
+{
+	Method method;
+
+	method = class_getInstanceMethod(object_getClass(value),
+	    sel_registerName("contextId"));
+	if (!method || strcmp(method_getTypeEncoding(method), "I16@0:8"))
+		return 0;
+	return MSG(unsigned, value, "contextId");
+}
+
 static void
 tree(id layer, unsigned depth)
 {
 	id children, filters, child;
+	CGRect frame, bounds;
+	CGColorRef background;
 	unsigned long i, count;
 
 	if (!layer || depth > 32)
@@ -119,6 +91,17 @@ tree(id layer, unsigned depth)
 	    string(MSG(id, layer, "name")),
 	    (double)MSG(float, layer, "opacity"),
 	    string(MSG(id, layer, "filters")));
+	frame = MSG(CGRect, layer, "frame");
+	bounds = MSG(CGRect, layer, "bounds");
+	background = MSG(CGColorRef, layer, "backgroundColor");
+	say("%*sframe=%.2f,%.2f,%.2f,%.2f bounds=%.2f,%.2f,%.2f,%.2f "
+	    "hostContext=%u backgroundAlpha=%.4f backgroundFilters=%s "
+	    "compositingFilter=%s\n", depth * 2 + 2, "",
+	    frame.origin.x, frame.origin.y, frame.size.width, frame.size.height,
+	    bounds.origin.x, bounds.origin.y, bounds.size.width, bounds.size.height,
+	    context_id(layer), background ? CGColorGetAlpha(background) : 0,
+	    string(MSG(id, layer, "backgroundFilters")),
+	    string(MSG(id, layer, "compositingFilter")));
 	filters = MSG(id, layer, "filters");
 	count = MSG(unsigned long, filters, "count");
 	for (i = 0; i < count; i++) {
@@ -149,8 +132,8 @@ snapshot(unsigned index)
 	count = MSG(unsigned long, contexts, "count");
 	for (i = 0; i < count; i++) {
 		context = MSG1(id, contexts, "objectAtIndex:", unsigned long, i);
-		say("context=%p class=%s\n", context,
-		    object_getClassName(context));
+		say("context=%p class=%s contextId=%u\n", context,
+		    object_getClassName(context), context_id(context));
 		tree(MSG(id, context, "layer"), 0);
 	}
 	objc_autoreleasePoolPop(pool);
@@ -201,7 +184,6 @@ start(void)
 		return;
 	output = fd;
 	say("constructor fd=%d errno=%d\n", fd, errno);
-	storage();
 	paths();
 	modes = CFRunLoopCopyAllModes(CFRunLoopGetMain());
 	mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());

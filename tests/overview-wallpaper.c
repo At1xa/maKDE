@@ -7,7 +7,7 @@
 #include <unistd.h>
 
 #include "../src/dock/fade-channel.h"
-#include "../src/dock/overview-wallpaper.c"
+#include "../src/overview/overview-wallpaper.c"
 
 #define CHECK(e) do { if (!(e)) { \
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \

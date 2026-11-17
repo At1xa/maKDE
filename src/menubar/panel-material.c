@@ -20,13 +20,13 @@ struct parameters {
 };
 
 struct material {
-	id backdrop;
+	id backdrop, fill;
 	int strength, saturation;
 };
 
 static Class provider_class;
 static Ivar implementation, storage;
-static char backdrop_key;
+static char backdrop_key, fill_key;
 
 static struct material *
 state(id provider)
@@ -107,6 +107,12 @@ update(id self, SEL cmd, id layer, struct parameters parameters)
 	    MSG(CGRect, layer, "bounds"));
 	if (MSG(id, backdrop, "superlayer") != layer)
 		MSG1(void, layer, "addSublayer:", id, backdrop);
+	if (material->fill) {
+		MSG1(void, material->fill, "setFrame:", CGRect,
+		    MSG(CGRect, layer, "bounds"));
+		if (MSG(id, material->fill, "superlayer") != layer)
+			MSG1(void, layer, "addSublayer:", id, material->fill);
+	}
 }
 
 static void
@@ -163,7 +169,7 @@ admit(void)
 	    !mak4_symbol_uuid((const void *)method_getImplementation(reset),
 	    appkit))
 		return 0;
-	snprintf(name, sizeof(name), "MAK4PanelMaterial_%lx",
+	snprintf(name, sizeof(name), "MAK4PanelMaterial2_%lx",
 	    (unsigned long)(uintptr_t)admit);
 	provider_class = objc_lookUpClass(name);
 	if (!provider_class) {
@@ -171,7 +177,7 @@ admit(void)
 		if (!provider_class)
 			return 0;
 		if (!class_addIvar(provider_class, "_mak4Material",
-		    sizeof(struct material), 3, "{mak4Material=@ii}")) {
+		    sizeof(struct material), 3, "{mak4Material=@@ii}")) {
 			objc_disposeClassPair(provider_class);
 			provider_class = Nil;
 			return 0;
@@ -306,4 +312,51 @@ mak4_panel_material_refresh(id root)
 	for (i = 0; i < count; i++)
 		mak4_panel_material_refresh(MSG1(id, children, "objectAtIndex:",
 		    unsigned long, i));
+}
+int
+mak4_panel_material_fill(id view, CGColorRef color)
+{
+	id own = provider(view), layer;
+	struct material *material;
+	struct parameters parameters = {0};
+
+	if (!own)
+		return 0;
+	material = state(own);
+	if (!color) {
+		MSG(void, material->fill, "removeFromSuperlayer");
+		material->fill = nil;
+		objc_setAssociatedObject(own, &fill_key, nil,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		return 1;
+	}
+	if (!material->fill) {
+		layer = MSG(id, CLS("CALayer"), "layer");
+		if (!layer)
+			return 0;
+		MSG1(void, layer, "setName:", id, STR("mak4.material.fill"));
+		objc_setAssociatedObject(own, &fill_key, layer,
+		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		material->fill = layer;
+	}
+	MSG1(void, material->fill, "setBackgroundColor:", CGColorRef, color);
+	layer = MSG(id, view, "layer");
+	if (layer)
+		update(own, NULL, layer, parameters);
+	return 1;
+}
+
+int
+mak4_panel_material_remove(id view)
+{
+	id own = provider(view);
+	struct material *material;
+
+	if (!own)
+		return 0;
+	material = state(own);
+	MSG(void, material->backdrop, "removeFromSuperlayer");
+	MSG(void, material->fill, "removeFromSuperlayer");
+	object_setIvar(view, implementation, nil);
+	return 1;
 }

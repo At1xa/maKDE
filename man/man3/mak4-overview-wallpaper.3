@@ -58,11 +58,13 @@ The fixture uses an isolated fade channel and only its own QuartzCore objects.
 .Ss Context probe
 .Pa scripts/overview-context-probe.c
 builds a read-only injected probe.
-The probe records twelve main-queue snapshots of context layer classes, names,
-opacity and filters at one-second intervals, then closes its output.
+The probe records twelve main-queue snapshots at one-second intervals.
+Each snapshot includes context IDs, layer classes and names, geometry, opacity,
+background alpha and filter lists.
+Hosted context IDs link wallpaper hosts
+to their remote producers.
+.Pp
 The probe never changes layer properties.
-The constructor verifies service-directory access with a unique own file,
-then removes that file and any own directory created for the check.
 The image must remain loaded until all snapshots finish.
 .Pp
 \f(CRMAK4_OVERVIEW_PROBE_FILE\fR selects an exact output path when set.

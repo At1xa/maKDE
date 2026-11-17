@@ -8,7 +8,7 @@
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "../objc.h"
-#include "menubar-fade.h"
+#include "../dock/menubar-fade.h"
 
 static int retired, unloading;
 

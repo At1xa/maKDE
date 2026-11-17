@@ -42,6 +42,7 @@ main(void)
 	child = MSG(id, CLS("CALayerHost"), "layer");
 	MSG1(void, child, "setName:", id, STR("com.apple.wallpaper"));
 	MSG1(void, child, "setOpacity:", float, 0.75f);
+	MSG1(void, child, "setFrame:", CGRect, CGRectMake(13, 7, 132, 48));
 	filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id,
 	    STR("gaussianBlur"));
 	filters = MSG1(id, CLS("NSArray"), "arrayWithObject:", id, filter);
@@ -76,6 +77,8 @@ main(void)
 	CHECK(strstr(text, "snapshot=0"));
 	CHECK(strstr(text, "com.apple.wallpaper"));
 	CHECK(strstr(text, "opacity=0.750"));
+	CHECK(strstr(text, "frame=13.00,7.00,132.00,48.00"));
+	CHECK(strstr(text, "backgroundFilters="));
 	CHECK(strstr(text, "gaussianBlur"));
 	CHECK(!unlink(path));
 	method_setImplementation(method, original);

@@ -40,7 +40,7 @@ struct jobs {
 };
 
 char *argv0;
-static char *root, *self, *dock_state, *panel_state, *panel_config, *settings;
+static char *root, *self, *dock_state, *panel_state, *overview_state, *panel_config, *settings;
 static int verbose;
 static char *run_tmp;
 
@@ -52,6 +52,7 @@ static int do_module(const char *name, const char *verb, int argc,
                      char **argv);
 static void part_time(const char *part, uint64_t start);
 static int panel_cmd(int argc, char **argv);
+static int overview_cmd(int argc, char **argv);
 static void silence_stdout(void);
 static void silence_stderr(void);
 static int menubar_icons(const char *verb, int argc, char **argv);
@@ -1626,6 +1627,38 @@ panel_cmd(int argc, char **argv)
 	return rc;
 }
 
+static int
+overview_cmd(int argc, char **argv)
+{
+	const char *verb = argc ? argv[0] : "status";
+	char *marker = pathf("%s/active", overview_state);
+	int rc = 0;
+
+	mkdir_p(overview_state);
+	if (!strcmp(verb, "on")) {
+		const char *targets[] = {"build/overview-wallpaper.dylib",
+		                         "build/mak4-inject",
+		                         "build/mak4-windowserver"};
+
+		build_targets(targets, LEN(targets));
+		rc = windowserver("overview-load");
+		if (!rc)
+			touch(marker);
+	} else if (!strcmp(verb, "off")) {
+		unlink(marker);
+	} else if (!strcmp(verb, "status")) {
+		if (file_exists(marker))
+			puts("Overview: on");
+		else
+			puts("Overview: off");
+	} else {
+		free(marker);
+		die("overview takes on, off or status");
+	}
+	free(marker);
+	return rc;
+}
+
 static volatile sig_atomic_t preview_signal;
 
 static void
@@ -2523,6 +2556,7 @@ window_buttons(const char *verb, int argc, char **argv)
 
 static const char *modules[] = {
     "panel",
+    "overview",
     "menu-bar/extras",
     "dock/background",
     "dock/finder-icon",
@@ -2550,6 +2584,8 @@ label(const char *name)
 {
 	if (!strcmp(name, "panel"))
 		return "Panel";
+	if (!strcmp(name, "overview"))
+		return "Overview";
 	if (!strcmp(name, "menu-bar"))
 		return "Menu bar";
 	if (!strcmp(name, "dock"))
@@ -2646,6 +2682,8 @@ is_on(const char *name)
 	if (!strcmp(name, "panel"))
 		return file_exists(pathf("%s/restore.pending", panel_state)) ||
 		       panel_alive("host") == 0 || panel_alive("menus") == 0;
+	if (!strcmp(name, "overview"))
+		return file_exists(pathf("%s/active", overview_state));
 	if (!strcmp(name, "finder/preferences"))
 		return file_exists(
 		    pathf("%s/backups/finder-tweaks/previous", root));
@@ -2660,7 +2698,8 @@ set_mark(const char *name, const char *state)
 {
 	char *path;
 
-	if (!strcmp(name, "panel") || !strcmp(name, "finder/preferences"))
+	if (!strcmp(name, "panel") || !strcmp(name, "overview") ||
+	    !strcmp(name, "finder/preferences"))
 		return;
 	path = mark(name);
 	if (!strcmp(state, "on"))
@@ -2677,6 +2716,11 @@ do_module(const char *name, const char *verb, int argc, char **argv)
 		char *args[1] = {(char *)verb};
 
 		return panel_cmd(1, args);
+	}
+	if (!strcmp(name, "overview")) {
+		char *args[1] = {(char *)verb};
+
+		return overview_cmd(1, args);
 	}
 	if (!strcmp(name, "menu-bar/extras"))
 		return menubar_icons(verb, argc, argv);
@@ -3602,6 +3646,7 @@ init_paths(void)
 	tmp = getenv("TMPDIR");
 	dock_state = pathf("%s/mak4", tmp && *tmp ? tmp : "/tmp");
 	panel_state = pathf("%s/panel", dock_state);
+	overview_state = pathf("%s/overview", dock_state);
 	home = getenv("HOME");
 	if (!home)
 		home = "";
@@ -3802,6 +3847,12 @@ main(int argc, char **argv)
 	}
 	if (!strcmp(command, "panel"))
 		return cmd_panel(nrest, rest);
+	if (!strcmp(command, "overview")) {
+		if (nrest > 1)
+			die("overview takes on, off or status");
+		return module_run("overview",
+		    verb_arg(nrest ? rest[0] : NULL, "overview"), 0, NULL);
+	}
 	if (!strcmp(command, "menu-bar") || !strcmp(command, "dock") ||
 	    !strcmp(command, "finder"))
 		return cmd_group(command, nrest, rest);

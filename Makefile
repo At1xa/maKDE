@@ -2896,10 +2896,10 @@ build/finder-factory-probe.dylib: scripts/finder-factory-probe.c
 	codesign --force --sign - $@
 .PHONY: test-finder-contract test-icon-bitmap
 
-build/overview-wallpaper.dylib: src/dock/overview-wallpaper.c build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o src/dock/menubar-fade.h src/inject/unload.h src/objc.h
+build/overview-wallpaper.dylib: src/overview/overview-wallpaper.c build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o src/dock/menubar-fade.h src/inject/unload.h src/objc.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -fno-vectorize -Wl,-S $< build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
 
-build/overview-wallpaper-test: tests/overview-wallpaper.c src/dock/overview-wallpaper.c src/dock/menubar-fade.h build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o src/inject/unload.h src/objc.h build/calls.o
+build/overview-wallpaper-test: tests/overview-wallpaper.c src/overview/overview-wallpaper.c src/dock/menubar-fade.h build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o src/inject/unload.h src/objc.h build/calls.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/menubar-fade.o build/fade-channel.o build/import-page.o build/code-page.o build/calls.o -framework QuartzCore -framework Foundation -framework CoreGraphics -framework CoreFoundation -lobjc -o $@
 
 build/menubar-fade-test: tests/menubar-fade.c src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.c src/dock/fade-channel.h src/dock/import-page.h build/import-page.o build/code-page.o build/calls.o

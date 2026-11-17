@@ -751,7 +751,9 @@ main(int argc, char *argv[])
 	snprintf(injector, sizeof(injector), "%.*s/mak4-inject",
 	    (int)(strrchr(runtime, '/') - runtime), runtime);
 	if (!strcmp(cmd, "overview-load")) {
-		status = load_wallpaper(runtime);
+		snprintf(current, sizeof(current), "%.*s/overview-wallpaper.dylib",
+		    (int)(strrchr(runtime, '/') - runtime), runtime);
+		status = load_wallpaper(current);
 		if (!status)
 			write_text(report, "PASS: wallpaper runtime loaded.\n");
 		return status;
