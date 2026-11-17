@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include "../src/objc.h"
 #include "../src/finder/image.h"
 
@@ -33,7 +34,9 @@ main(void)
 		"imageForDescriptor:", "imageForImageDescriptor:"
 	};
 	size_t x, y;
+	char home[] = "/private/tmp/mak4-folder-image-XXXXXX";
 
+	CHECK(mkdtemp(home) && !setenv("HOME", home, 1));
 	CHECK(dlopen("/System/Library/PrivateFrameworks/"
 	    "IconServices.framework/"
 	    "IconServices", RTLD_NOW));
@@ -111,6 +114,7 @@ main(void)
 	MSG(void, native, "release");
 	MSG(void, descriptor, "release");
 	MSG(void, pool, "drain");
+	CHECK(!rmdir(home));
 	puts("PASS: folder image preserves silhouette, alpha and "
 	    "request scale");
 	return 0;

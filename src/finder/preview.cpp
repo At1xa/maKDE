@@ -19,6 +19,7 @@
 #include "watch.h"
 #include "factory.h"
 #include "image.h"
+#include "artwork.h"
 #include <CoreServices/CoreServices.h>
 #include <atomic>
 #include <condition_variable>
@@ -208,6 +209,7 @@ void scheduleReload() { // coalesces bursts of finished renders
 
 // The folder's own icon at size x size pixels.
 CGImageRef baseImage(id base, int size) {
+  if (CGImageRef image = mak4_folder_artwork_image(size)) return image;
   id d = descriptor(size / 2, 2);
   id im = msg(base, "imageForDescriptor:", d);
   if (!im || msg<bool>(im, "placeholder"))
@@ -421,7 +423,8 @@ id previewImageCall(id self, SEL cmd, id descriptor) {
     if (hit != plainResolved.end())
       return msg(msg(hit->second, "retain"), "autorelease");
   }
-  id image = mak4_folder_image(msg(self, "images"), descriptor);
+  id images = mak4_folder_artwork_images();
+  id image = mak4_folder_image(images ?: msg(self, "images"), descriptor);
   if (image) {
     std::lock_guard<std::mutex> g(plainLock);
     if (!plainResolved.count(rkey)) {
@@ -593,7 +596,7 @@ bool installed = install();
 
 // args: COMMAND (set, restore, verify).
 void runtime::handle(const std::vector<std::string> &args, std::ostringstream &out) {
-  need(args.size() == 1, "usage: set|restore|verify");
+  need(args.size() == 1 || (args.size() == 2 && args[0] == "set"), "usage: set ROOT|restore|verify");
   auto &command = args[0];
   if (command == "set" && !mak4_folder_factory_active())
     installed = install();
@@ -601,6 +604,8 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     need(installed && mak4_folder_factory_active(),
          "Folder preview hook is not installed in this Finder");
   if (command == "set") {
+    need(args.size()==2 && mak4_folder_artwork_configure(args[1].c_str()),"Cannot load selected folder artwork");
+    {std::lock_guard<std::mutex> g(plainLock);clearResolved(plainResolved);}
     mak4_folder_images_migrate(iconClass, work);
     if (!enabled.load()) {
       need(mak4_folder_watch_start(&folderWatch, CFSTR("/"), changed), "Cannot watch folder changes");

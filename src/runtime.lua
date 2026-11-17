@@ -344,6 +344,9 @@ end
 -- Runs ARGS in the NAME runtime, printing its report; LOAD loads the runtime
 -- first (applying). Otherwise an app without it has nothing to verify or restore.
 function M.run(name, load, args)
+	if name == 'finder-preview' and args[1] == 'set' and #args == 1 then
+		args = {'set', root}
+	end
 	local app = M.app(name)
 	if load and not M.load({name}) then return 1 end
 	local pid = M.pid(app)

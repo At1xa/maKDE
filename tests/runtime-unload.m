@@ -190,7 +190,7 @@ main(int argc, char **argv)
 			CHECK(request(path, argv[3], ""));
 			CHECK(request(path, "set", argument));
 			drain(1.01);
-			CHECK(mapped(path) && request(path, "verify", argument));
+			CHECK(mapped(path) && request(path, "verify", ""));
 			CHECK(request(path, argv[3], ""));
 		} else {
 			Call call = (Call)dlsym(image, argv[2]);

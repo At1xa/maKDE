@@ -2708,8 +2708,11 @@ do_module(const char *name, const char *verb, int argc, char **argv)
 		rc = theme_run(root, mapped, argc, argv);
 		if (rc)
 			return rc;
-		if (strcmp(mapped, "verify"))
+		if (strcmp(mapped, "verify")) {
+			set_mark("icon-theme",
+			    !strcmp(mapped, "restore") ? "off" : "on");
 			return restart_dock_finder();
+		}
 		return 0;
 	}
 

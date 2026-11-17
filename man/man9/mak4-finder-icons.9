@@ -75,6 +75,25 @@ checks the returned scale and pixel dimensions and compares
 transparent and translucent source pixels byte for byte after native decoding.
 The test also checks retained-class migration, current-class exclusion and method
 restoration.
+.Ss Themed folder artwork
+With the KDE icon theme enabled,
+.Pa src/finder/artwork.c
+loads the shipped
+folder artwork for plain folders and preview backgrounds at all six sizes.
+Rendering uses the artwork directly, independent of cached IconServices
+folder renditions.
+Retired preview objects receive the current artwork during
+migration.
+.Pp
+The runtime reads the theme marker once and caches the images.
+Rendering performs no artwork file reads.
+Unload releases the images and native
+image wrappers.
+With the theme disabled, the original folder image remains
+the source.
+.Pp
+\f(CRmake test-folder-artwork AUTO_INSTALL=0\fR checks both theme states, all sizes
+and alpha-bearing images in an isolated home directory.
 .Ss Probes
 .Bl -tag -width Ds
 .It Pa build/finder-contract-probe

@@ -9,6 +9,7 @@
 
 #include "../objc.h"
 #include "image.h"
+#include "artwork.h"
 
 static dispatch_group_t migration_group;
 
@@ -17,10 +18,13 @@ migrated(id self, SEL selector, id descriptor)
 {
 	dispatch_group_t group = migration_group;
 	id image;
+	id images;
 
 	(void)selector;
 	dispatch_group_enter(group);
-	image = mak4_folder_image(MSG(id, self, "images"), descriptor);
+	images = mak4_folder_artwork_images();
+	image = mak4_folder_image(images ? images :
+	    MSG(id, self, "images"), descriptor);
 	dispatch_group_leave(group);
 	return image;
 }

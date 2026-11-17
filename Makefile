@@ -197,9 +197,22 @@ test-dock-label-contract: build/dock-client-probe build/dock-label-redirect.dyli
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" ""
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" "7 • Küçük 🐧"
 
-build/finder-preview.dylib: src/finder/preview.cpp build/folder-image.o src/finder/image.h src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+build/folder-artwork.o: src/finder/artwork.c src/finder/artwork.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/folder-artwork-test: tests/folder-artwork.c build/folder-artwork.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/folder-artwork.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
+
+.PHONY: test-folder-artwork
+test-folder-artwork: build/folder-artwork-test
+	MAK4_ROOT="$(CURDIR)" ./build/folder-artwork-test on
+	MAK4_ROOT="$(CURDIR)" ./build/folder-artwork-test off
+
+test-suite: test-folder-artwork
+
+build/finder-preview.dylib: src/finder/preview.cpp build/folder-artwork.o src/finder/artwork.h build/folder-image.o src/finder/image.h src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+	$(CXX) $(DYLIB) $< build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
 build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch.h build/folder-watch.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/folder-watch.o -framework CoreServices -o $@
@@ -207,8 +220,8 @@ build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch
 test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
 
-build/folder-workers-test: tests/folder-workers.cpp build/folder-image.o src/finder/image.h tests/check.hpp src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
+build/folder-workers-test: tests/folder-workers.cpp build/folder-artwork.o build/folder-image.o src/finder/image.h tests/check.hpp src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
 	./build/folder-workers-test
@@ -251,9 +264,9 @@ test-resident-unload: build/unload-fence-test build/runtime-unload-test build/me
 test-suite: test-resident-unload
 test-unload-preview: test-unload-preview-restore test-unload-preview-release
 test-unload-preview-restore: build/runtime-unload-test build/finder-preview.dylib
-	./build/runtime-unload-test build/finder-preview.dylib port restore
+	./build/runtime-unload-test build/finder-preview.dylib port restore "$(CURDIR)"
 test-unload-preview-release: build/runtime-unload-test build/finder-preview.dylib
-	./build/runtime-unload-test build/finder-preview.dylib port release
+	./build/runtime-unload-test build/finder-preview.dylib port release "$(CURDIR)"
 test-unload-services: build/runtime-unload-test build/dock-services.dylib
 	./build/runtime-unload-test build/dock-services.dylib idle release
 test-unload-tile: build/runtime-unload-test build/dock-tile.dylib
@@ -2893,7 +2906,7 @@ test-menubar-fade: build/menubar-fade-test build/menubar-fade-import-test
 	./build/menubar-fade-import-test
 test-suite: test-overview-wallpaper test-menubar-fade
 
-build/folder-image.o: src/finder/image.c src/finder/image.h src/objc.h
+build/folder-image.o: src/finder/image.c src/finder/image.h src/finder/artwork.h src/objc.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/buttons-restore-old-sdk-probe: scripts/buttons-restore-probe.m
@@ -2904,8 +2917,8 @@ test-buttons-renderers: build/buttons-restore-probe build/buttons-restore-old-sd
 	./build/buttons-restore-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/assets/buttons"
 	./build/buttons-restore-old-sdk-probe "$(CURDIR)/build/window-buttons.dylib" "$(CURDIR)/assets/buttons"
 
-build/folder-image-test: tests/folder-image.c build/folder-image.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/folder-image.o -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
+build/folder-image-test: tests/folder-image.c build/folder-image.o build/folder-artwork.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/folder-image.o build/folder-artwork.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 test-folder-image: build/folder-image-test
 	./build/folder-image-test
 test-suite: test-folder-image
