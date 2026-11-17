@@ -2230,6 +2230,15 @@ test-minimize-target: build/minimize-target-test
 	./build/minimize-target-test
 test-suite: test-minimize-target
 
+build/dock-frame-service-test: tests/dock-frame-service.c build/frame-gate.o build/calls.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/frame-gate.o build/calls.o -framework Foundation -o $@
+
+.PHONY: test-dock-frame-service
+test-dock-frame-service: build/dock-frame-service-test
+	./build/dock-frame-service-test
+
+test-suite: test-dock-frame-service
+
 build/minimize-target-probe.o: src/dock/minimize-target.c src/dock/minimize-target.h src/menubar/code-page.h src/inject/calls.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -DMAK4_MINIMIZE_PROBE -c $< -o $@

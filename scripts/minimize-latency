@@ -71,6 +71,11 @@ R.main(function()
 		assert(samples[#samples] - samples[1] < 100,
 		    'minimize completion varied by at least 100 ms')
 	end)
+	if not ok then
+		local status = dock('frames-status')
+		R.write(out .. '/failure-status.log', status)
+		io.stderr:write(status)
+	end
 	if gate then R.write(gate, 'go\n') end
 	local restored, why = pcall(dock, 'frames-retire')
 	assert(restored, why)

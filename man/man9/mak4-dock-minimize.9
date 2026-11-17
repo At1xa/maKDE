@@ -5,92 +5,75 @@
 .Nm mak4-dock-minimize
 .Nd animate windows toward replacement panel icons
 .Sh DESCRIPTION
-While the panel runs, both native minimize entry points animate toward the
-owning app's painted task icon.
-Restore animation starts at that icon.
-Dock strip production remains retired.
-The native window animation and completion duration remain active.
+The panel publishes painted task-icon rectangles keyed by Process Serial
+Number.
+Coordinates use WindowServer's top-left origin.
+The transition selects the display with greatest source-window overlap.
+A missing panel target disables the animation instead of using the old Dock
+position.
 .Pp
-The panel publishes icon and screen rectangles keyed by Process Serial Number.
-The token comes from \f(CRGetProcessForPID\fR, so a recycled PID cannot inherit an
-old target.
-Publication follows panel geometry updates and includes each active
-display.
-Rectangles use WindowServer's top-left coordinates.
+.Pa src/dock/minimize-target.c
+supplies a native rectangle object containing the
+selected panel icon.
+During \f(CRDOCKWindowTile updateTransition\fR, the replacement
+rectangle supplies the destination.
+The original native rectangle is restored
+after the call.
+\f(CR_iconRect\fR remains the source-window crop in normalized icon
+units, separate from the screen destination.
+The native window warp and completion path animate the window.
 .Pp
-The Dock selects the target on the screen with the greatest source-window
-overlap.
-A missing target retains native lookup behavior.
-The selected target
-is stored at offset \f(CR0x138\fR in an ordinary retained object, matching the only
-parent field read by the admitted native animation routine.
-Its \f(CRpsn\fR method
-returns the owning Process Serial Number for native window-mode checks.
+Target selection queries window geometry once per transition.
+A retained snapshot of active transitions changes only at entry and completion.
+Per-frame service performs no target IPC or target allocation.
+Completion releases the target and active-set membership.
+.Ss Frame production
+The replacement \f(CRDockBar updateWithContext:showDockWindow:transaction:\fR
+processes queued system events and active window transitions.
+The native strip frame producer, layout and floor drawing do not run through
+this entry.
+The output-window flag stays false.
+The surrounding native transaction machinery remains available to window
+services.
 .Pp
-The descriptor is not a Dock tile and creates no native output window.
-Four points of padding compensate for the native animation's inset.
-.Pp
-Both minimize routines keep native request decoding, minimized-list handling,
-window animation and completion delivery.
-The replacement changes parent lookup
-and selects the app-target animation branch while retired.
-The saved
-minimize-to-application and animation-style preferences remain unchanged.
-A restore of Dock production restores all five instruction sites before the
-runtime can unload.
-The descriptor class is disposed after the native callers release their objects.
+With no queued event and no active window transition, the frame gate skips
+native frame production.
+The native app-launch counter does not describe
+window-animation work and cannot select this service path.
+Restoration reinstalls the original frame and transition methods.
+General system services and WindowServer remain running.
 .Ss Admitted native contract
-The addresses belong to Dock UUID \f(CR485b91459ff03738b6fddc9d9eb50e6c\fR, macOS
-14.5 build 23F79.
+Dock on macOS 27.2.1, build 26B131, has arm64e UUID
+\f(CRC53975B1-2956-3ED4-B699-D4CE2E6A602C\fR.
+Installation checks complete selector encodings and named ivar layouts before
+changing methods.
 .Bl -tag -width Ds
-.It Grouped minimize , Li 0x1000510a8
-Parent lookup and retain at \f(CR0x1000511a4\fR, result in \f(CRx24\fR.
-Preference branch at \f(CR0x1000511e0\fR selects \f(CR0x100051348\fR.
-.It Minimize with title , Li 0x1000633c0
-Parent lookup and retain at \f(CR0x100063454\fR, result in \f(CRx22\fR.
-Preference branch at \f(CR0x100063494\fR selects \f(CR0x100063508\fR.
-.It Parent lookup , Li 0x10005fb50
-Takes the contents, Process Serial Number and source window ID.
-.It Restore , Li 0x100063c18
-Parent lookup and retain at \f(CR0x100063cbc\fR, result in \f(CRx20\fR.
-Uses the same target selection as minimize.
-.It Native animation , Li 0x10006369c
-Reads \f(CRTile::fGlobalBounds\fR at \f(CR+0x138\fR, insets four points and calls
-the native minimized-window animation.
-Native style and duration selection
-remain in this routine.
+.It Li DOCKWindowTile updateTransition , Li 0x100025bc4
+Maps the normalized source crop into the animated rectangle and applies
+the window warp.
+The replacement supplies the rectangle for this call.
+.It Li DockBar updateWithContext:showDockWindow:transaction: , Li 0x10007549c
+Native strip producer, replaced by event and window-transition service.
+.It Li DockBar accessingLockedEventQueue: , Li 0x1001bbf80
+Invokes a block synchronously under the native queue lock.
+.It Li DockEventQueue performWithContext: , Li 0x10006d9fc
+Preserves system-event handling with the original frame context.
 .El
 .Pp
-Installation validates all three lookup blocks, both preference branches, the parent
-and animation routine prefixes, and the native bounds offset.
-The parent object is released by the original native callers.
-.Ss Window ordering and restoration
-A refused window tile cannot run the frame that orders its window out.
-.Pa src/dock/frame-gate.c
-supplies that order for the fallback path through
-\f(CRCGSOrderWindow(connection, window, 0, 0)\fR.
-.Pp
-The restore MIG slot at \f(CR0x10037c548\fR retains native validation at
-\f(CR0x1001191dc\fR, minimized-list removal and completion.
-After a successful
-56-byte simple request, the wrapper applies the requested window ordering.
-The window is at \f(CR+0x28\fR, relative window at \f(CR+0x2c\fR and order at \f(CR+0x30\fR.
-With no relative window, native restore uses order \f(CR1\fR.
-The wrapper calls \f(CRCGSReleaseWindow\fR, as native completion at \f(CR0x100054be4\fR
-does, so the app regains its window.
-.Pp
-All target selection and native animation calls run in the Dock.
-No client
-display API runs inside WindowServer.
-Target data is cached before animation;
-no host IPC runs inside the native animation transaction.
+Exact-build assembly and bounded REA records are in
+.Pa build/probe/minimize-transition-contract.json ,
+.Pa build/probe/dock-event-access-contract.json
+and
+.Pa build/probe/dock-frame-producer-contract.json .
 .Sh VERIFICATION
 .Bl -tag -width Ds
 .It Sy make test-minimize-target AUTO_INSTALL=0
-Exercises the actual single-window, grouped and restore assembly entries with a
-controlled target.
-Checks native bounds layout, inset compensation, negative
-display coordinates and ordinary object ownership.
+Checks rectangle-source replacement, preservation of the normalized source
+crop, display selection, missing-target behavior, snapshots and restoration.
+.It Sy make test-dock-frame-service AUTO_INSTALL=0
+Checks that queued events and active transitions run while the original
+strip producer remains uncalled; idle frames are skipped and restoration
+reinstalls the producer.
 .It Sy make test-minimize-latency-live AUTO_INSTALL=0
 Runs six cycles for an app launched during retirement and six for an app
 with a native tile before retirement.
