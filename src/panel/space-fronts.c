@@ -122,7 +122,8 @@ mak4_space_seed_fronts(struct mak4_space_state *state, id topology)
 			CFNumberGetValue(CFArrayGetValueAtIndex(spaces, j),
 			    kCFNumberSInt64Type, &space);
 			for (k = 0; k < n; k++) {
-				if (targets[k].space != space ||
+				if ((targets[k].space != space &&
+				    targets[k].parent != space) ||
 				    mak4_space_front(state, keys[k]))
 					continue;
 				mak4_space_set_front(state, keys[k], pid);

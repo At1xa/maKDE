@@ -934,7 +934,7 @@ TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/tray-metrics.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/update-schedule.o build/owner-watch.o build/window-events.o build/status-notice.o
 
-PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/dock-session.o build/menu-query.o build/native-overview.o build/remote-view.o
+PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/reveal-events.o build/dock-session.o build/menu-query.o build/native-overview.o build/remote-view.o
 PANEL_TRAY += build/notification-owner.o build/notification-padding.o build/status-startup.o build/menu-actions.o build/ax-menu-view.o build/status-discovery.o
 
 build/input-region.o: src/panel/input-region.c src/panel/input-region.h
@@ -955,6 +955,19 @@ build/window-drag-live: scripts/window-drag-live.m
 build/launch-environment.o: src/panel/launch-environment.c src/panel/launch-environment.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
+
+build/reveal-events.o: src/panel/reveal-events.c src/panel/reveal-events.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+
+build/reveal-events-test: tests/reveal-events.c build/reveal-events.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/reveal-events.o -framework CoreFoundation -o $@
+
+.PHONY: test-reveal-events
+test-reveal-events: build/reveal-events-test
+	./build/reveal-events-test
+
+test-suite: test-reveal-events
 
 build/space-fronts.o: src/panel/space-fronts.c src/panel/space-fronts.h src/panel/space-state.h src/menubar/spaces.h src/menubar/skylight-build.h src/objc.h
 
@@ -2920,8 +2933,8 @@ test-suite: test-dock-allocation
 
 build/panel-material-provider-probe: scripts/panel-material-provider-probe.c src/objc.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< -framework AppKit -framework QuartzCore -lobjc -o $@
-build/panel-material-capture-probe: scripts/panel-material-capture-probe.c scripts/panel-material-provider-probe.c src/objc.h
-	$(CC) -arch $(ARCH) -mmacosx-version-min=14.0 -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< -framework AppKit -framework QuartzCore -framework ApplicationServices -lobjc -o $@
+build/panel-material-capture-probe: scripts/panel-material-capture-probe.c scripts/panel-material-provider-probe.c src/objc.h build/panel-material.o build/panel-blur.o build/image-uuid.o
+	$(CC) -arch $(ARCH) -mmacosx-version-min=14.0 -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< build/panel-material.o build/panel-blur.o build/image-uuid.o -framework AppKit -framework QuartzCore -framework ApplicationServices -lobjc -o $@
 
 build/panel-material.o: src/menubar/panel-material.c src/menubar/panel-material.h src/menubar/panel-blur.h src/menubar/image-uuid.h src/objc.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@

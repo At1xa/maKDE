@@ -80,6 +80,9 @@ WindowServer wakes the host through a Darwin notification.
 The host reads the native amount for each current fullscreen WallSpace.
 The host then compares the amount with the frame and the visibility of the panel window.
 The host moves the popup anchors only after a geometry change.
+.Pp
+Reveal notices use a Mach-port run-loop source in common, tracking and modal
+modes, so a nested event loop cannot defer a fullscreen hover reveal.
 .Ss Tasks
 Each panel records the front app of the Space.
 The record selects the highlighted task.
@@ -99,6 +102,7 @@ Animates.
 Do not animate.
 .It Desktop switch
 Makes the state of the destination current, without animation.
+A coverage change in the switch measurement settles the destination pose before its first layout.
 .It Fullscreen entry
 Keeps the saved pose of the desktop.
 Fullscreen coverage cannot change that saved state.
@@ -166,7 +170,7 @@ The configuration of the host.
 Convert Plasma geometry.
 .It Pa panel-background.hpp
 Puts the cached artwork, backdrop and shadow in the panel window.
-.It Pa remote-surface.hpp
+.It Pa src/menubar/remote.h
 The messages of an owner.
 .It Pa remote-view.m
 The slot geometry of one source.

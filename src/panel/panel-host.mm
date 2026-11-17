@@ -24,6 +24,7 @@ static void milestone(const char *name){
 #include "docking.h"
 #include "space-state.h"
 #include "space-fronts.h"
+#include "reveal-events.h"
 #include "dock-session.h"
 #include "minimize-targets.h"
 #include "input-region.h"
@@ -139,7 +140,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  NSArray *_coverage;
  NSMutableDictionary<NSNumber *,NSArray *> *_coverageSpaces;
  unsigned long _snapshots;
- int _serverRevealToken;bool _serverRevealWatched; // WindowServer reveal wake-ups (server-companions.hpp)
+ struct mak4_reveal_events *_revealEvents;
  unsigned long _dockings;
  unsigned long _coverageNotices;
  NSUInteger _generation;
@@ -436,7 +437,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(!NSEqualRects(fallback.frame,fallbackFrame))fallback.frame=fallbackFrame;
   double reveal=i<_panelReveals.size()?_panelReveals[i]:1;
   if(reveal<=0){if(window.visible)[window orderOut:nil];}
-  else if(!window.visible)[window orderFrontRegardless];
+  else if(!window.visible){[window orderFrontRegardless];mak4_panel_material_refresh(window.contentView);}
   double displayStart=CACurrentMediaTime();[window.contentView displayIfNeeded];displayTime+=CACurrentMediaTime()-displayStart;
  }
  menuSurface::floatingness=current;
@@ -555,6 +556,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(!mak4_docking_touch(&_docking,touching))return;
  _docked=_docking.docked;menuSurface::docked=_docked;++_dockings;
  mak4_panel_motion_retarget(&_floatingAnimation,touching,CACurrentMediaTime());
+ if(_appearanceSwitch)mak4_panel_motion_settle(&_floatingAnimation,touching);
 }
 - (void)scheduleFloatingFrame {
  if(_floatingFramePending || !mak4_panel_motion_active(_floatingAnimation,CACurrentMediaTime()))return;
@@ -916,7 +918,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   double amount=mak4_space_reveal(&_spaceState,target.key().c_str(),target.space,1);
   if(mak4_overview_active(&_overview))continue;
   _panelReveals[i]=amount;
+  bool restoring=amount>0 && !_windows[i].visible;
   changed|=mak4_panel_reveal(_windows[i],_background.baseFrames[i],amount,NSHeight([self compositionIn:_windows[i]].bounds));
+  if(restoring)mak4_panel_material_refresh(_windows[i].contentView);
  }
  if(changed)[self postSourceLayouts];
 }
@@ -1151,6 +1155,7 @@ static void appletsChanged(void *context){
  milestone("visibility");mak4_overview_start(&_overview,0,^(int active){
   MAK4PanelHost *owner=weak;if(!owner)return;
   if(active)for(NSPanel *window in owner->_windows)[[owner fallbackIn:window] cancelMenu];
+  else for(NSPanel *window in owner->_windows)mak4_panel_material_refresh(window.contentView);
   [NSDistributedNotificationCenter.defaultCenter postNotificationName:@"org.mak4.panel.overview" object:active?@"1":@"0" userInfo:nil deliverImmediately:YES];
   mak4_space_reveals_invalidate(&owner->_spaceState);
   mak4_update_invalidate(&owner->_updates);[owner measure];[owner postSourceLayouts];
@@ -1163,10 +1168,10 @@ static void appletsChanged(void *context){
  }];
  // WindowServer wakes the host on every changed reveal, so a fullscreen app without a
  // runtime reveals the panel too.
- _serverRevealWatched=notify_register_dispatch("org.mak4.panel.reveal",&_serverRevealToken,dispatch_get_main_queue(),^(int){
-  MAK4PanelHost *owner=weak;if(!owner)return;
+ _revealEvents=mak4_reveal_events_start("org.mak4.panel.reveal",^{
+  MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
   [owner revealSpace:0];
- })==NOTIFY_STATUS_OK;
+ });
  _remoteMenuObserver=[NSDistributedNotificationCenter.defaultCenter addObserverForName:@"org.mak4.panel.menu-surfaces" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
   [weak remoteChanged:note.object kind:@"menu"];
  }];
@@ -1250,7 +1255,7 @@ static void appletsChanged(void *context){
  [_sourceLayouts clear];
  [_fadeSources updateSurfaces:_traySurfaces];
  _trayLayout=nil;
- if(_serverRevealWatched)notify_cancel(_serverRevealToken);_serverRevealWatched=false;
+ mak4_reveal_events_stop(_revealEvents);_revealEvents=nullptr;
  if(_remoteMenuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_remoteMenuObserver];_remoteMenuObserver=nil;
  [_menuSurfaces removeAllObjects];
  if(_menuObserver)[NSDistributedNotificationCenter.defaultCenter removeObserver:_menuObserver];_menuObserver=nil;

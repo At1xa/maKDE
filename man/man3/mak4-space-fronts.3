@@ -18,6 +18,11 @@ Only ordinary, nontransparent
 windows belonging to regular applications can seed a front.
 Space membership comes from the UUID-admitted native window assignment query.
 .Pp
+A fullscreen target accepts membership in its WallSpace or parent Space;
+applications can retain the parent assignment while fullscreen.
+This seeds
+the destination Global Menu before the desktop switch.
+.Pp
 Each target keeps the first eligible owner.
 Existing fronts remain unchanged.
 Application policy is read once per PID during a scan.

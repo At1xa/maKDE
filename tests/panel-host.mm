@@ -51,6 +51,12 @@ static int dockingState(NSString *root){
  [host adoptDesktop:std::string("desktop-a")];
  check::that([[host valueForKey:@"docked"] boolValue] && menuSurface::floatingness==0,
              "Fullscreen coverage cannot overwrite the saved desktop pose");
+ [host setValue:@YES forKey:@"appearanceSwitch"];
+ [host setTouching:false];
+ struct mak4_panel_motion motion;
+ [[host valueForKey:@"floatingAnimation"] getValue:&motion size:sizeof(motion)];
+ check::that(motion.from==1 && motion.target==1 && !mak4_panel_motion_active(motion,CACurrentMediaTime()),
+             "Destination coverage settles the floating pose before its first layout");
  return check::finish("Panel docking state");
 }
 static int updateSchedule(NSString *root){

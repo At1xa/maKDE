@@ -49,7 +49,7 @@ fixture_targets(id topology, struct mak4_space_target *out, size_t capacity)
 	(void)topology;
 	for (i = 0; i < 2 && i < capacity; i++)
 		out[i] = (struct mak4_space_target){0, CGRectZero, 1,
-		    (i + 1) * 10, (i + 1) * 10, 0};
+		    (i + 1) * 10, i == 1 ? 21 : 10, i == 1};
 	return 2;
 }
 
@@ -161,7 +161,7 @@ main(void)
 	window(4, 3, 0, 1);
 	mak4_space_seed_fronts(&state, (id)fixture);
 	CHECK(mak4_space_front(&state, "1:10") == 2);
-	CHECK(mak4_space_front(&state, "1:20") == 2);
+	CHECK(mak4_space_front(&state, "1:21") == 2);
 	CHECK(appreads[1] == 1 && appreads[2] == 1 && !appreads[3]);
 	CHECK(spacereads == 2 && snapshots == 1);
 	mak4_space_seed_fronts(&state, (id)fixture);
@@ -172,11 +172,11 @@ main(void)
 	mak4_space_set_front(&state, "1:10", 3);
 	mak4_space_seed_fronts(&state, (id)fixture);
 	CHECK(mak4_space_front(&state, "1:10") == 3);
-	CHECK(mak4_space_front(&state, "1:20") == 2);
+	CHECK(mak4_space_front(&state, "1:21") == 2);
 	CHECK(appreads[2] == 1 && !appreads[3]);
 	mak4_space_clear(&state);
 	CFRelease(fixture);
 	puts("PASS: ordinary owners, policy caching, early completion "
-	    "and known fronts");
+	    "known fronts and fullscreen parent membership");
 	return 0;
 }

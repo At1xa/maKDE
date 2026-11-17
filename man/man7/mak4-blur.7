@@ -72,6 +72,10 @@ Native material and tint layers
 are never constructed.
 Geometry and mask updates reuse the owned backdrop;
 appearance changes preserve the replacement provider.
+.Pp
+After Mission Control exit or a panel reveal, the owned backdrop is marked
+for display: occlusion can discard its capture while retaining its filters.
+The capture probe covers alpha-zero transitions and window ordering.
 No filter scanning,
 hidden native tint layers or retry timer remains in this path.
 .Pp

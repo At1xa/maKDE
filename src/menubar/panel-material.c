@@ -276,3 +276,24 @@ mak4_panel_material_owned(id view)
 {
 	return provider(view) != nil;
 }
+
+void
+mak4_panel_material_refresh(id root)
+{
+	id own, children;
+	unsigned long i, count;
+
+	if (!root)
+		return;
+	own = provider(root);
+	if (own) {
+		/* An occluded backdrop can retain its filters without a capture. */
+		MSG(void, state(own)->backdrop, "setNeedsDisplay");
+		return;
+	}
+	children = MSG(id, root, "subviews");
+	count = MSG(unsigned long, children, "count");
+	for (i = 0; i < count; i++)
+		mak4_panel_material_refresh(MSG1(id, children, "objectAtIndex:",
+		    unsigned long, i));
+}

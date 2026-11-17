@@ -54,6 +54,7 @@ double mak4_panel_motion_value(struct mak4_panel_motion motion, double now);
 void mak4_panel_motion_retarget(struct mak4_panel_motion *motion,
     int docked, double now);
 int mak4_panel_motion_active(struct mak4_panel_motion motion, double now);
+void mak4_panel_motion_settle(struct mak4_panel_motion *motion, int docked);
 #ifdef __cplusplus
 }
 #endif

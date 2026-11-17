@@ -253,3 +253,10 @@ mak4_panel_motion_active(struct mak4_panel_motion motion, double now)
 	return motion.from != motion.target &&
 	    now < motion.started + motion_duration;
 }
+
+void
+mak4_panel_motion_settle(struct mak4_panel_motion *motion, int docked)
+{
+	motion->from = motion->target = docked ? 0 : 1;
+	motion->started = 0;
+}

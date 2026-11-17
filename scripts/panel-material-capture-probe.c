@@ -1,5 +1,6 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <math.h>
+#include <objc/objc.h>
 #include "../src/menubar/panel-material.h"
 #include "../src/menubar/panel-blur.h"
 
@@ -10,15 +11,27 @@
 static CGImageRef step_image;
 
 static void
+complete(CFRunLoopTimerRef timer, void *info)
+{
+	(void)timer;
+	*(int *)info = 1;
+	CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+static void
 pump(double seconds)
 {
-	CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + seconds;
+	int finished = 0;
+	CFRunLoopTimerContext context = {0, &finished, NULL, NULL, NULL};
+	CFRunLoopTimerRef timer;
 
-	while (CFAbsoluteTimeGetCurrent() < end) {
-		if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0) ==
-		    kCFRunLoopRunFinished)
-			usleep(1000);
-	}
+	timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + seconds,
+	    0, 0, 0, complete, &context);
+	CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopCommonModes);
+	while (!finished)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, 0);
+	CFRunLoopTimerInvalidate(timer);
+	CFRelease(timer);
 }
 
 static void
@@ -205,6 +218,15 @@ main(void)
 	MSG1(void, own, "setAppearance:", id, appearance);
 	MSG(void, own, "_resetImplIfNeeded");
 	MSG(void, own, "updateLayer");
+	MSG(void, CLS("CATransaction"), "flush");
+	pump(.4);
+	MSG1(void, upper, "setAlphaValue:", double, 0);
+	pump(.1);
+	MSG1(void, upper, "orderOut:", id, nil);
+	pump(.1);
+	MSG(void, upper, "orderFrontRegardless");
+	MSG1(void, upper, "setAlphaValue:", double, 1);
+	mak4_panel_material_refresh(own);
 	MSG(void, CLS("CATransaction"), "flush");
 	pump(.4);
 	actual = capture(region, &w2, &h2);
