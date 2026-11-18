@@ -14,7 +14,6 @@
 #include <mach-o/dyld.h>
 #include <notify.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -76,53 +75,6 @@ fork_checked(void)
 	return pid;
 }
 
-char *
-copy_string(const char *text)
-{
-	char *copy;
-
-	copy = emalloc(strlen(text) + 1);
-	return strcpy(copy, text);
-}
-
-void
-vpush(struct vec *v, const char *s)
-{
-	if (v->n + 2 > v->cap) {
-		v->cap = v->cap ? v->cap * 2 : 16;
-		v->v = erealloc(v->v, v->cap * sizeof(*v->v));
-	}
-	v->v[v->n++] = s ? copy_string(s) : NULL;
-	if (!s)
-		v->n--;
-}
-
-void
-vpush_owned(struct vec *v, char *s)
-{
-	vpush(v, NULL);
-	v->v[v->n++] = s;
-}
-
-char **
-vargv(struct vec *v)
-{
-	vpush(v, NULL);
-	return v->v;
-}
-
-void
-vfree(struct vec *v)
-{
-	size_t i;
-
-	for (i = 0; i < v->n; i++)
-		free(v->v[i]);
-	free(v->v);
-	v->v = NULL;
-	v->n = v->cap = 0;
-}
-
 static void
 jpush(struct jobs *j, pid_t pid)
 {
@@ -155,19 +107,6 @@ jwait(struct jobs *j, int *failed)
 	j->n = 0;
 }
 
-char *
-pathf(const char *fmt, ...)
-{
-	va_list ap;
-	char *s;
-
-	va_start(ap, fmt);
-	if (vasprintf(&s, fmt, ap) < 0)
-		die("vasprintf:");
-	va_end(ap);
-	return s;
-}
-
 int
 file_exists(const char *path)
 {
@@ -178,36 +117,6 @@ static int
 file_executable(const char *path)
 {
 	return access(path, X_OK) == 0;
-}
-
-char *
-read_text(const char *path)
-{
-	FILE *fp;
-	char *buf = NULL;
-	size_t cap = 0, n = 0;
-	ssize_t r;
-
-	if (!(fp = fopen(path, "r")))
-		return NULL;
-	for (;;) {
-		if (n + 4096 + 1 > cap) {
-			cap = cap ? cap * 2 : 8192;
-			buf = erealloc(buf, cap);
-		}
-		r = fread(buf + n, 1, cap - n - 1, fp);
-		n += r;
-		if (r == 0)
-			break;
-	}
-	if (ferror(fp)) {
-		free(buf);
-		fclose(fp);
-		return NULL;
-	}
-	fclose(fp);
-	buf[n] = '\0';
-	return buf;
 }
 
 static int
@@ -305,50 +214,10 @@ remove_tree(const char *path)
 	}
 	rmdir(path);
 }
-
 static int
 copy_file(const char *src, const char *dst)
 {
-	char buf[1 << 16];
-	ssize_t r, w;
-	int in, out;
-	struct stat st;
-
-	if ((in = open(src, O_RDONLY)) < 0)
-		return -1;
-	if (fstat(in, &st) < 0) {
-		close(in);
-		return -1;
-	}
-	if ((out = open(dst, O_WRONLY | O_CREAT | O_TRUNC,
-	                st.st_mode & 07777)) < 0) {
-		close(in);
-		return -1;
-	}
-	while ((r = read(in, buf, sizeof(buf))) != 0) {
-		char *p = buf;
-
-		if (r < 0) {
-			if (errno == EINTR)
-				continue;
-			close(in);
-			close(out);
-			return -1;
-		}
-		while (r > 0) {
-			if ((w = write(out, p, r)) < 0) {
-				if (errno == EINTR)
-					continue;
-				close(in);
-				close(out);
-				return -1;
-			}
-			p += w;
-			r -= w;
-		}
-	}
-	close(in);
-	return close(out);
+	return mak4_copy_file(src, dst, 0);
 }
 
 void

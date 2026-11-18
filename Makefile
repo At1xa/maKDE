@@ -469,6 +469,13 @@ build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.
 test-install: build/mak4-install-test build/mak4-sync build/mak4-hash
 	./build/mak4-install-test "$(CURDIR)/build/mak4-sync" "$(CURDIR)/build/mak4-hash"
 test-suite: test-cli test-icons test-install
+build/util-test: tests/util.c src/util.c src/util.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra tests/util.c src/util.c -o $@
+.PHONY: test-util
+test-util: build/util-test
+	./build/util-test
+test-suite: test-util
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@

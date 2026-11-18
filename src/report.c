@@ -66,7 +66,6 @@ struct entry {
 };
 
 static void usage(void);
-static char *slurp(const char *file);
 static char *path(const char *dir, const char *name, const char *suffix);
 static struct kinfo_proc *processes(size_t *n);
 static pid_t byname(const char *name);
@@ -100,29 +99,6 @@ usage(void)
 	    "[-- LABEL NAME [SPEC ...]] ...\n"
 	    "       %s realtime DIR START_MS\n", argv0, argv0);
 	exit(2);
-}
-
-/* The file's contents, NUL-terminated, or NULL if it cannot be read. */
-static char *
-slurp(const char *file)
-{
-	FILE *fp;
-	char *buf = NULL;
-	size_t n = 0, cap = 0, r;
-
-	if (!(fp = fopen(file, "r")))
-		return NULL;
-	do {
-		if (n + 4097 > cap) {
-			cap = (n + 4097) * 2;
-			buf = erealloc(buf, cap);
-		}
-		r = fread(buf + n, 1, 4096, fp);
-		n += r;
-	} while (r > 0);
-	fclose(fp);
-	buf[n] = '\0';
-	return buf;
 }
 
 static char *
@@ -303,7 +279,7 @@ bypidfile(const char *file)
 	time_t t;
 	int ok;
 
-	if (!(text = slurp(file)))
+	if (!(text = read_text(file)))
 		return 0;
 	pid = (pid_t)strtol(text, &start, 10);
 	while (*start == ' ')
@@ -447,7 +423,7 @@ static unsigned long long
 largest(const char *file)
 {
 	unsigned long long value, max = 0;
-	char *text = slurp(file), *line;
+	char *text = read_text(file), *line;
 
 	if (!text)
 		return 0;
@@ -461,7 +437,6 @@ largest(const char *file)
 	free(text);
 	return max;
 }
-
 
 /* Adds a running process once; an own process stays own. */
 static void
@@ -492,7 +467,7 @@ add(struct entry *e, pid_t pid, const char *name, int own)
 static void
 addpidlist(struct entry *e, const char *file)
 {
-	char *text = slurp(file), *p, *end;
+	char *text = read_text(file), *p, *end;
 	long pid;
 
 	for (p = text; p && *p; p = end) {
@@ -540,10 +515,10 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 	out = rcs = NULL;
 	if (strcmp(name, "-")) {
 		file = path(dir, name, "");
-		out = slurp(file);
+		out = read_text(file);
 		free(file);
 		file = path(dir, name, ".rc");
-		rcs = slurp(file);
+		rcs = read_text(file);
 		free(file);
 	}
 	e->out = out;
@@ -589,7 +564,7 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 		e->np = 0;
 	if (strcmp(name, "-") && !skipped) {
 		file = path(dir, name, ".time");
-		text = slurp(file);
+		text = read_text(file);
 		e->timed = text &&
 		    sscanf(text, "%llu %llu", &e->start, &e->end) == 2;
 		free(text);
@@ -754,7 +729,7 @@ realtime(const char *dir, const char *start)
 	int i, n = 0, dup;
 
 	file = path(dir, ".totals", "");
-	text = slurp(file);
+	text = read_text(file);
 	free(file);
 	for (line = text; line && sscanf(line, "%c %llu", &kind, &value) == 2;
 	    line++) {

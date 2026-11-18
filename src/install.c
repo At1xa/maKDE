@@ -6,7 +6,6 @@
 #include <fcntl.h>
 #include <glob.h>
 #include <limits.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,74 +18,7 @@
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 
-struct vec {
-	char **v;
-	size_t n, cap;
-};
-
 char *argv0 = "install";
-
-static char *
-copy_string(const char *s)
-{
-	char *copy = emalloc(strlen(s) + 1);
-
-	strcpy(copy, s);
-	return copy;
-}
-
-static char *
-pathf(const char *fmt, ...)
-{
-	va_list ap;
-	char *text;
-	int n;
-
-	va_start(ap, fmt);
-	n = vasprintf(&text, fmt, ap);
-	va_end(ap);
-	if (n < 0)
-		die("vasprintf:");
-	return text;
-}
-
-static void
-vpush(struct vec *v, const char *s)
-{
-	if (v->n + 2 > v->cap) {
-		v->cap = v->cap ? v->cap * 2 : 16;
-		v->v = erealloc(v->v, v->cap * sizeof(*v->v));
-	}
-	v->v[v->n++] = s ? copy_string(s) : NULL;
-	if (!s)
-		v->n--;
-}
-
-static void
-vpush_owned(struct vec *v, char *s)
-{
-	vpush(v, NULL);
-	v->v[v->n++] = s;
-}
-
-static char **
-vargv(struct vec *v)
-{
-	vpush(v, NULL);
-	return v->v;
-}
-
-static void
-vfree(struct vec *v)
-{
-	size_t i;
-
-	for (i = 0; i < v->n; i++)
-		free(v->v[i]);
-	free(v->v);
-	v->v = NULL;
-	v->n = v->cap = 0;
-}
 
 static int
 is_dir(const char *path)
@@ -181,46 +113,11 @@ write_file(const char *path, const char *text)
 	if (close(fd) < 0)
 		die("%s:", path);
 }
-
 static void
 copy_file(const char *src, const char *dst)
 {
-	char buf[65536];
-	size_t done, length;
-	ssize_t n, w;
-	int in, out;
-
-	if ((in = open(src, O_RDONLY)) < 0)
-		die("%s:", src);
-	if ((out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0644)) < 0) {
-		close(in);
-		die("%s:", dst);
-	}
-	while ((n = read(in, buf, sizeof(buf))) != 0) {
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			close(in);
-			close(out);
-			die("%s:", src);
-		}
-		length = (size_t)n;
-		for (done = 0; done < length; done += (size_t)w) {
-			w = write(out, buf + done, length - done);
-			if (w < 0) {
-				if (errno == EINTR) {
-					w = 0;
-					continue;
-				}
-				close(in);
-				close(out);
-				die("%s:", dst);
-			}
-		}
-	}
-	close(in);
-	if (fchmod(out, 0644) < 0 || close(out) < 0)
-		die("%s:", dst);
+	if (mak4_copy_file(src, dst, 0644) < 0)
+		die("copy %s to %s:", src, dst);
 }
 
 static int

@@ -1,16 +1,4 @@
-/* Requires size_t and pid_t. */
-struct vec {
-	char **v;
-	size_t n, cap;
-};
-
-void vpush(struct vec *v, const char *s);
-void vpush_owned(struct vec *v, char *s);
-char **vargv(struct vec *v);
-void vfree(struct vec *v);
-char *copy_string(const char *text);
-char *pathf(const char *fmt, ...);
-char *read_text(const char *path);
+/* Requires util.h and pid_t. */
 int file_exists(const char *path);
 int dir_exists(const char *path);
 void mkdir_p(const char *path);

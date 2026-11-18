@@ -2,8 +2,23 @@
 
 extern char *argv0;
 
+struct vec {
+	char **v;
+	size_t n, cap;
+};
+
 void die(const char *fmt, ...)
     __attribute__((noreturn, format(printf, 1, 2)));
 void *ecalloc(size_t n, size_t size);
 void *emalloc(size_t size);
 void *erealloc(void *p, size_t size);
+char *copy_string(const char *text);
+char *pathf(const char *fmt, ...)
+    __attribute__((format(printf, 1, 2)));
+char *read_text(const char *path);
+void vpush(struct vec *v, const char *s);
+void vpush_owned(struct vec *v, char *s);
+char **vargv(struct vec *v);
+void vfree(struct vec *v);
+/* mode zero preserves the source's creation mode and an existing target's. */
+int mak4_copy_file(const char *src, const char *dst, unsigned mode);
