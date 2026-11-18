@@ -1,12 +1,12 @@
 #import "task-applet.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <objc/runtime.h>
-#include "task-image.h"
 #include "../image.h"
 #include "icon-highlight.h"
 #include <math.h>
 #include <limits.h>
 #include "task-geometry.h"
+#include "task-image.h"
 #include "task-badge.h"
 #include "badge-text.h"
 #include "presentation-cache.h"

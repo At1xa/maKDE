@@ -2,8 +2,10 @@
 // geometry as arithmetic, then buttons, actions, accessibility and the shared model on an
 // unshown window with a fixture model.
 #import "../src/panel/task-applet.h"
-#include "../src/panel/task-image.hpp"
+#include "../src/dock/frame.hpp"
+#include "../src/panel/icon-highlight.h"
 #include "../src/panel/task-geometry.h"
+#include "../src/panel/task-image.h"
 #include "../src/panel/task-badge.h"
 #include "../src/panel/badge-text.h"
 #include "check.hpp"
@@ -35,33 +37,36 @@ int main(int argc,char **argv){@autoreleasepool{try{
  if(argc!=2)return 2;
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
  NSString *directory=[NSString stringWithUTF8String:argv[1]];
- oxygenTask::Theme theme(argv[1]);
- check::that(theme.prefix(true,oxygenTask::State::Focus,false)=="north-focus" && theme.prefix(false,oxygenTask::State::Focus,false)=="focus","Directional task frames use KDE's fallback order");
- check::that(theme.prefix(true,oxygenTask::State::Focus,true)=="north-hover" && theme.prefix(true,oxygenTask::State::Launcher,true).empty(),"Hover prefixes fall back to Oxygen's supplied artwork");
- check::that(theme.image(true,oxygenTask::State::Launcher,false,28,24,2)==nullptr,"Idle launcher has no invented frame");
+ auto theme=mak4_task_art_open(argv[1]);
+ auto sharedTheme=mak4_task_art_open(argv[1]);
+ check::that(theme==sharedTheme,"Displays share one artwork entry for an asset directory");
+ mak4_task_art_close(sharedTheme);
+ check::that(std::string(mak4_task_art_prefix(theme,true,MAK4_TASK_FOCUS,false))=="north-focus" && std::string(mak4_task_art_prefix(theme,false,MAK4_TASK_FOCUS,false))=="focus","Directional task frames use KDE's fallback order");
+ check::that(std::string(mak4_task_art_prefix(theme,true,MAK4_TASK_FOCUS,true))=="north-hover" && std::string(mak4_task_art_prefix(theme,true,MAK4_TASK_LAUNCHER,true)).empty(),"Hover prefixes fall back to Oxygen's supplied artwork");
+ check::that(mak4_task_art_image(theme,true,MAK4_TASK_LAUNCHER,false,28,24,2)==nullptr,"Idle launcher has no invented frame");
  bool geometry=true,visible=true;
- for(bool top:{false,true})for(auto state:{oxygenTask::State::Normal,oxygenTask::State::Focus,oxygenTask::State::Minimized,oxygenTask::State::Attention})for(double height:{24.,48.})for(double scale:{1.,2.}){
-  oxygenPanel::Owned<CGImageRef,CGImageRelease> image(theme.image(top,state,false,height+4,height,scale));
+ for(bool top:{false,true})for(auto state:{MAK4_TASK_NORMAL,MAK4_TASK_FOCUS,MAK4_TASK_MINIMIZED,MAK4_TASK_ATTENTION})for(double height:{24.,48.})for(double scale:{1.,2.}){
+  oxygenPanel::Owned<CGImageRef,CGImageRelease> image(mak4_task_art_image(theme,top,state,false,height+4,height,scale));
   geometry&=CGImageGetWidth(image)==size_t((height+4)*scale) && CGImageGetHeight(image)==size_t(height*scale);
   auto pixels=imagePixels(image);bool alpha=false;for(size_t i=3;i<pixels.size();i+=4)alpha|=pixels[i]!=0;visible&=alpha;
  }
  check::that(geometry && visible,"All Oxygen task states render at 24/48 points and 1x/2x");
- auto a=theme.image(true,oxygenTask::State::Focus,false,28,24,2),b=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
- check::that(a==b && theme.cached()<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
- theme.clear();
- auto cold=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
- auto hot=theme.image(true,oxygenTask::State::Focus,false,29,24,2);
+ auto a=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,28,24,2),b=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,28,24,2);
+ check::that(a==b && mak4_task_art_cached(theme)<=32,"Repeated frame requests reuse a bounded immutable cache");CGImageRelease(a);CGImageRelease(b);
+ mak4_task_art_clear(theme);
+ auto cold=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,28,24,2);
+ auto hot=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,29,24,2);
  bool retained=true;
  for(int width=30;width<62;++width){
-  auto frame=theme.image(true,oxygenTask::State::Focus,false,width,24,2);CGImageRelease(frame);
-  frame=theme.image(true,oxygenTask::State::Focus,false,29,24,2);
+  auto frame=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,width,24,2);CGImageRelease(frame);
+  frame=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,29,24,2);
   retained&=frame==hot;CGImageRelease(frame);
  }
  check::that(retained,"Frequently used task frame survives cache pressure");
- auto replaced=theme.image(true,oxygenTask::State::Focus,false,28,24,2);
- check::that(replaced!=cold && theme.cached()==32,"Cache evicts an unused frame while retaining its 32-frame bound");
+ auto replaced=mak4_task_art_image(theme,true,MAK4_TASK_FOCUS,false,28,24,2);
+ check::that(replaced!=cold && mak4_task_art_cached(theme)==32,"Cache evicts an unused frame while retaining its 32-frame bound");
  CGImageRelease(replaced);CGImageRelease(cold);CGImageRelease(hot);
- auto margins=theme.margins(true);auto icon=mak4_task_icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom},1);
+ auto margins=mak4_task_art_margins(theme,true);auto icon=mak4_task_icon(28,24,28,{margins.left,margins.top,margins.right,margins.bottom},1);
  check::that(fabs((icon.x+icon.size/2)-14)<1e-9 && icon.size>0 && icon.y>=0 && icon.y+icon.size<=24,"KDE task margins keep icons centered inside the applet");
  check::that(mak4_task_rounded_icon_size(15)==15 && mak4_task_rounded_icon_size(18)==16 && mak4_task_rounded_icon_size(31)==22 && mak4_task_rounded_icon_size(47)==32 && mak4_task_rounded_icon_size(63)==48 && mak4_task_rounded_icon_size(70)==70,"Painted icon sizes follow Kirigami roundedIconSize");
  auto thin=mak4_task_icon(24,22,24,{2,3.01361,2,1},2);
@@ -163,5 +168,6 @@ int main(int argc,char **argv){@autoreleasepool{try{
  [displayB stop];shared.fixture=@[];[NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceDidTerminateApplicationNotification object:nil];pump();
  check::that([displayA.items isEqual:@[second]] && [displayB.items isEqual:@[first,second]],"Stopped displays receive no later task publications");
  [window close];
+ mak4_task_art_close(theme);
  return check::finish("Task applet");
 }catch(const std::exception &error){fprintf(stderr,"%s\n",error.what());return 1;}}}

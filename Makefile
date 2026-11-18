@@ -1844,7 +1844,7 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
 TASK_APPLET_OBJECTS := build/task-image.o build/app-menu.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o build/app-activate.o
-TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/task-image.hpp src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
+TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
 
 build/app-activate.o: src/panel/app-activate.c src/panel/app-activate.h src/menubar/skylight-build.h
 	@mkdir -p build
@@ -1864,7 +1864,7 @@ build/dock-items.o: src/panel/dock-items.m src/panel/dock-items.h src/panel/task
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/task-image.o: src/panel/task-image.cpp src/panel/task-image.hpp src/panel/task-image.h src/panel/task-theme.h src/panel/task-geometry.h src/dock/frame.hpp src/iconcache.hpp src/image.h
+build/task-image.o: src/panel/task-image.cpp src/panel/task-image.h src/panel/task-theme.h src/panel/task-geometry.h src/dock/frame.hpp src/iconcache.hpp src/image.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -c $< -o $@
 
