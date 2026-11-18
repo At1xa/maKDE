@@ -616,60 +616,60 @@ out:
 static int
 icon_command(const char *root, int folder, int argc, char **argv)
 {
- const char *kind = folder ? "folder-icon" : "app-icon";
- void (*usage)(void) = folder ? folder_usage : app_usage;
- char *core;
- int rc, minimum = 0, maximum = 0;
+	const char *kind = folder ? "folder-icon" : "app-icon";
+	void (*usage)(void) = folder ? folder_usage : app_usage;
+	char *core;
+	int rc, minimum = 0, maximum = 0;
 
- if (!argc || !strcmp(argv[0], "-h") || !strcmp(argv[0], "--help")) {
-  usage();
-  return 0;
- }
- core = pathf("%s/build/%sicon-core", root, folder ? "folder" : "app");
- if (!strcmp(argv[0], "set")) {
-  rc = folder ? folder_set(root, core, argc - 1, argv + 1) :
-      app_set(root, core, argc - 1, argv + 1);
- } else if (!folder && !strcmp(argv[0], "reset")) {
-  rc = app_reset(core, argc, argv);
- } else if (!strcmp(argv[0], "update")) {
-  rc = icon_update(core, kind, usage, argc, argv);
- } else if (!strcmp(argv[0], "restore")) {
-  rc = icon_restore(core, kind, usage, argc, argv);
- } else if (!strcmp(argv[0], "refresh")) {
-  rc = icon_refresh(usage, argc, argv);
- } else {
-  if (!strcmp(argv[0], "verify") || !strcmp(argv[0], "verify-size"))
-   minimum = maximum = 2;
-  else if (!strcmp(argv[0], "inspect")) {
-   minimum = folder ? 1 : 2;
-   maximum = 2;
-  } else if (!strcmp(argv[0], "render")) {
-   minimum = folder ? 2 : 3;
-   maximum = folder ? 4 : 3;
-  }
-  if (!minimum || argc < minimum || argc > maximum) {
-   usage();
-   rc = 2;
-  } else if (folder && argc == 1) {
-   char *arguments[] = {"inspect", "folder"};
+	if (!argc || !strcmp(argv[0], "-h") || !strcmp(argv[0], "--help")) {
+		usage();
+		return 0;
+	}
+	core = pathf("%s/build/%sicon-core", root, folder ? "folder" : "app");
+	if (!strcmp(argv[0], "set")) {
+		rc = folder ? folder_set(root, core, argc - 1, argv + 1) :
+	    app_set(root, core, argc - 1, argv + 1);
+	} else if (!folder && !strcmp(argv[0], "reset")) {
+		rc = app_reset(core, argc, argv);
+	} else if (!strcmp(argv[0], "update")) {
+		rc = icon_update(core, kind, usage, argc, argv);
+	} else if (!strcmp(argv[0], "restore")) {
+		rc = icon_restore(core, kind, usage, argc, argv);
+	} else if (!strcmp(argv[0], "refresh")) {
+		rc = icon_refresh(usage, argc, argv);
+	} else {
+		if (!strcmp(argv[0], "verify") || !strcmp(argv[0], "verify-size"))
+			minimum = maximum = 2;
+		else if (!strcmp(argv[0], "inspect")) {
+			minimum = folder ? 1 : 2;
+			maximum = 2;
+		} else if (!strcmp(argv[0], "render")) {
+			minimum = folder ? 2 : 3;
+			maximum = folder ? 4 : 3;
+		}
+		if (!minimum || argc < minimum || argc > maximum) {
+			usage();
+			rc = 2;
+		} else if (folder && argc == 1) {
+			char *arguments[] = {"inspect", "folder"};
 
-   rc = run_args(core, LEN(arguments), arguments);
-  } else {
-   rc = run_args(core, argc, argv);
-  }
- }
- free(core);
- return rc;
+			rc = run_args(core, LEN(arguments), arguments);
+		} else {
+			rc = run_args(core, argc, argv);
+		}
+	}
+	free(core);
+	return rc;
 }
 
 int
 app_icon(const char *root, int argc, char **argv)
 {
- return icon_command(root, 0, argc, argv);
+	return icon_command(root, 0, argc, argv);
 }
 
 int
 folder_icon(const char *root, int argc, char **argv)
 {
- return icon_command(root, 1, argc, argv);
+	return icon_command(root, 1, argc, argv);
 }
