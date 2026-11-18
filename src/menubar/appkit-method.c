@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "appkit-method.h"
+#include "../objc-hook.h"
 
 static int
 matching(IMP implementation)
@@ -33,20 +34,14 @@ Method
 mak4_appkit_method(Class type, const char *name, const char *encoding,
     int meta)
 {
-	Class parent;
 	Method entry;
-	SEL selector;
 
 	if (!type)
 		return NULL;
-	selector = sel_registerName(name);
 	if (meta)
 		type = object_getClass((id)type);
-	entry = class_getInstanceMethod(type, selector);
-	parent = class_getSuperclass(type);
-	if (!entry || (parent && entry == class_getInstanceMethod(parent,
-	    selector)) || strcmp(method_getTypeEncoding(entry), encoding) ||
-	    !matching(method_getImplementation(entry)))
+	entry = mak4_method(type, name, encoding, 1);
+	if (!entry || !matching(method_getImplementation(entry)))
 		return NULL;
 	return entry;
 }

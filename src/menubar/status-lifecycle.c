@@ -11,6 +11,7 @@
 #include <string.h>
 
 #include "../objc.h"
+#include "../objc-hook.h"
 #include "status-lifecycle.h"
 #include "status-contract.h"
 #include "status-model.h"
@@ -44,19 +45,17 @@ enum {
 	SCREEN,
 	HOOK_COUNT
 };
-struct Hook {
-	Class class;
+struct HookSpec {
 	const char *selector;
 	const char *encoding;
-	IMP replacement, original;
-	Method method;
+	IMP replacement;
 };
 
 typedef id (*Init)(id, SEL, id, double, long, long, id);
 
 extern id NSApp;
 
-static struct Hook hooks[HOOK_COUNT];
+static struct mak4_hook hooks[HOOK_COUNT];
 static Ivar windowfield, viewfield;
 static Ivar sceneinvalid, sceneidentifier;
 static id items, inert;	/* owned weak NSHashTables */
@@ -722,33 +721,30 @@ hookclass(int i)
 int
 mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 {
-	const struct Hook table[HOOK_COUNT] = {
-	    {Nil, "initForStatusItem:", "@24@0:8@16", (IMP)initializewindow,
-	     NULL, NULL},
-	    {Nil, "_initWithStatusBar:length:priority:systemInsertOrder:"
+	const struct HookSpec table[HOOK_COUNT] = {
+	    {"initForStatusItem:", "@24@0:8@16", (IMP)initializewindow},
+	    {"_initWithStatusBar:length:priority:systemInsertOrder:"
 	     "activeItem:",
-	     "@56@0:8@16d24q32q40@48", (IMP)initialize, NULL, NULL},
-	    {Nil, "_wakeStatusItem", "v16@0:8", (IMP)wake, NULL, NULL},
-	    {Nil, "_wakeStatusItem", "v16@0:8", (IMP)scenewake, NULL, NULL},
-	    {Nil, "_wakeStatusItem", "v16@0:8", (IMP)localwake, NULL, NULL},
-	    {Nil, "_requestScene", "v16@0:8", (IMP)requestscene, NULL, NULL},
-	    {Nil, "_connectScene:", "B24@0:8@16", (IMP)connectscene, NULL, NULL},
-	    {Nil, "_connectVariantViewScene:", "B24@0:8@16", (IMP)connectscene,
-	     NULL, NULL},
-	    {Nil, "_updateReplicants", "v16@0:8", (IMP)replicants, NULL, NULL},
-	    {Nil, "_adjustLength", "v16@0:8", (IMP)adjust, NULL, NULL},
-	    {Nil, "setVisible:", "v20@0:8B16", (IMP)visible, NULL, NULL},
-	    {Nil, "setView:", "v24@0:8@16", (IMP)setview, NULL, NULL},
-	    {Nil, "setAutosaveName:", "v24@0:8@16", (IMP)setname, NULL, NULL},
-	    {Nil, "setAutosaveName:", "v24@0:8@16", (IMP)scenename, NULL, NULL},
-	    {Nil, "_uninstall", "v16@0:8", (IMP)uninstall, NULL, NULL},
-	    {Nil, "_autosavePosition", "v16@0:8", (IMP)autosave, NULL, NULL},
-	    {Nil, "_statusItem", "@16@0:8", (IMP)cellitem, NULL, NULL},
-	    {Nil, "_approximatedWindowFrame",
-	     "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", (IMP)approximatedframe,
-	     NULL, NULL},
-	    {Nil, "screen", "@16@0:8", (IMP)itemscreen, NULL, NULL}};
-	Method method;
+	     "@56@0:8@16d24q32q40@48", (IMP)initialize},
+	    {"_wakeStatusItem", "v16@0:8", (IMP)wake},
+	    {"_wakeStatusItem", "v16@0:8", (IMP)scenewake},
+	    {"_wakeStatusItem", "v16@0:8", (IMP)localwake},
+	    {"_requestScene", "v16@0:8", (IMP)requestscene},
+	    {"_connectScene:", "B24@0:8@16", (IMP)connectscene},
+	    {"_connectVariantViewScene:", "B24@0:8@16", (IMP)connectscene},
+	    {"_updateReplicants", "v16@0:8", (IMP)replicants},
+	    {"_adjustLength", "v16@0:8", (IMP)adjust},
+	    {"setVisible:", "v20@0:8B16", (IMP)visible},
+	    {"setView:", "v24@0:8@16", (IMP)setview},
+	    {"setAutosaveName:", "v24@0:8@16", (IMP)setname},
+	    {"setAutosaveName:", "v24@0:8@16", (IMP)scenename},
+	    {"_uninstall", "v16@0:8", (IMP)uninstall},
+	    {"_autosavePosition", "v16@0:8", (IMP)autosave},
+	    {"_statusItem", "@16@0:8", (IMP)cellitem},
+	    {"_approximatedWindowFrame",
+	     "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", (IMP)approximatedframe},
+	    {"screen", "@16@0:8", (IMP)itemscreen}};
+	Method method, methods[HOOK_COUNT];
 	Class class;
 	SEL selector;
 	int i;
@@ -782,6 +778,7 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 			    table[i].selector);
 			return 0;
 		}
+		methods[i] = method;
 	}
 	if (!items)
 		items = MSG(id, MSG(id, CLS("NSHashTable"),
@@ -789,17 +786,8 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 	if (!cells)
 		cells = MSG(id, MSG(id, CLS("NSMapTable"),
 		    "weakToWeakObjectsMapTable"), "retain");
-	for (i = 0; i < HOOK_COUNT; ++i) {
-		if (hooks[i].method)
-			continue;
-		hooks[i] = table[i];
-		class = hookclass(i);
-		selector = sel_registerName(table[i].selector);
-		method = class_getInstanceMethod(class, selector);
-		hooks[i].method = method;
-		hooks[i].original = method_setImplementation(method,
-		    table[i].replacement);
-	}
+	for (i = 0; i < HOOK_COUNT; ++i)
+		mak4_hook_install(&hooks[i], methods[i], table[i].replacement);
 	changed = callback;
 	customviews = custom;
 	active = 1;
@@ -1370,13 +1358,8 @@ mak4_status_lifecycle_unhook(void)
 		MSG(void, inert, "removeAllObjects");
 	if (cells)
 		MSG(void, cells, "removeAllObjects");
-	for (i = HOOK_COUNT - 1; i >= 0; --i) {
-		if (hooks[i].method && method_getImplementation(hooks[i].method) ==
-		    hooks[i].replacement) {
-			method_setImplementation(hooks[i].method, hooks[i].original);
-			hooks[i].method = NULL;
-		}
-	}
+	for (i = HOOK_COUNT - 1; i >= 0; --i)
+		mak4_hook_remove(&hooks[i]);
 	return 1;
 }
 

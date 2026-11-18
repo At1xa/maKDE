@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../objc.h"
+#include "../objc-hook.h"
 #include "popup-hold.h"
 
 static Class hooked;
@@ -58,33 +59,17 @@ shown(id window, SEL selector, BOOL visible)
 	}
 }
 
-static Method
-ownmethod(Class type, SEL selector)
-{
-	Method *methods, found = NULL;
-	unsigned count, i;
-
-	methods = class_copyMethodList(type, &count);
-	for (i = 0; i < count; i++)
-		if (method_getName(methods[i]) == selector)
-			found = methods[i];
-	free(methods);
-	return found;
-}
-
 static int
 install(Class type)
 {
-	SEL visible, closesel = sel_registerName("close");
+	SEL closesel = sel_registerName("close");
 	Method close, own;
 
 	if (!type || (hooked && hooked != type))
 		return 0;
-	visible = sel_registerName("_setVisible:");
-	close = class_getInstanceMethod(type, closesel);
-	own = ownmethod(type, visible);
-	if (!close || strcmp(method_getTypeEncoding(close), "v16@0:8") ||
-	    !own || strcmp(method_getTypeEncoding(own), "v20@0:8B16"))
+	close = mak4_method(type, "close", "v16@0:8", 0);
+	own = mak4_method(type, "_setVisible:", "v20@0:8B16", 1);
+	if (!close || !own)
 		return 0;
 	if (!visiblemethod) {
 		visiblemethod = own;

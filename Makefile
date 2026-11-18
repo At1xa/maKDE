@@ -1264,7 +1264,7 @@ build/cache-publish-test: tests/cache-publish.c src/cache-publish.c src/cache-pu
 build/control-client.o: src/menubar/control-client.c src/menubar/control-client.h src/menubar/control-name.h
 
 
-build/native-events.o build/status.o build/status-test.o: src/objc-hook.h
+build/native-events.o build/status.o build/status-test.o build/status-lifecycle.o build/popup-hold.o build/appkit-method.o: src/objc-hook.h
 
 build/control-client-test: tests/control-client.c src/menubar/control-client.c src/menubar/control-client.h src/menubar/control-name.h
 	@mkdir -p build
