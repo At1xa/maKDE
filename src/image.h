@@ -18,7 +18,7 @@ mak4_image_draw_pixels(CGImageRef image, void *pixels, size_t w, size_t h)
 
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	ctx = CGBitmapContextCreate(pixels, w, h, 8, w * 4, cs,
-	    kCGImageAlphaPremultipliedLast);
+    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
 	CGColorSpaceRelease(cs);
 	if (!ctx)
 		return 0;
@@ -28,7 +28,8 @@ mak4_image_draw_pixels(CGImageRef image, void *pixels, size_t w, size_t h)
 }
 
 static inline unsigned char *
-mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
+mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
+    size_t maximum)
 {
 	size_t w, h;
 	unsigned char *buf;
@@ -37,7 +38,7 @@ mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
 		return NULL;
 	w = CGImageGetWidth(image);
 	h = CGImageGetHeight(image);
-	if (!w || !h || w > 4096 || h > 4096)
+	if (!w || !h || w > maximum || h > maximum)
 		return NULL;
 	buf = (unsigned char *)calloc(w * h * 4, 1);
 	if (!buf)
@@ -51,6 +52,12 @@ mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
 	if (out_h)
 		*out_h = h;
 	return buf;
+}
+
+static inline unsigned char *
+mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
+{
+	return mak4_image_pixels_limit(image, out_w, out_h, 4096);
 }
 
 static inline CGRect
@@ -152,7 +159,7 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 	      sb.origin.y * scale;
 	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 	ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
-	    kCGImageAlphaPremultipliedLast);
+    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
 	CGColorSpaceRelease(cs);
 	if (!ctx) {
 		if (err) *err = "Cannot fit image";

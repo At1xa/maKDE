@@ -1,7 +1,7 @@
-// Task Manager applet (src/panel/task-applet.mm): Oxygen task frames and KDE task/badge
+// Task Manager applet (src/panel/task-applet.m): Oxygen task frames and KDE task/badge
 // geometry as arithmetic, then buttons, actions, accessibility and the shared model on an
 // unshown window with a fixture model.
-#import "../src/panel/task-applet.hpp"
+#import "../src/panel/task-applet.h"
 #include "../src/panel/task-image.hpp"
 #include "../src/panel/task-geometry.h"
 #include "../src/panel/task-badge.h"

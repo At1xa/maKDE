@@ -1,5 +1,5 @@
 #pragma once
-#import "task-applet.hpp"
+#import "task-applet.h"
 // Interactive test host for the real task and clock components. Native desktop
 // surfaces and services remain intact. The host owns no persistent settings.
 @interface MAK4PanelPreview : NSView
