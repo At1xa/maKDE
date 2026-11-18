@@ -96,11 +96,6 @@ data(id entry)
 	return mak4_status_entry_data(entry);
 }
 
-static void
-assign(void *field, id value)
-{
-	mak4_status_entry_assign(field, value);
-}
 
 static int
 empty(CGRect r)
@@ -631,7 +626,7 @@ setactive(id entry, int active)
 		return;
 	MSG1(void, container, "setWantsLayer:", BOOL, YES);
 	if (!d->active) {
-		assign(&d->active, MSG(id, CLS("CALayer"), "layer"));
+		mak4_assign(&d->active, MSG(id, CLS("CALayer"), "layer"));
 		MSG1(void, d->active, "setZPosition:", CGFloat, 1);
 	}
 	if (MSG(id, d->active, "superlayer") != MSG(id, container, "layer"))
@@ -780,7 +775,7 @@ presented(struct Presented *p)
 	if (tracking.count) {
 		tracking.count--;
 		popped = tracking.popups[tracking.count].entry;
-		assign(&tracking.popups[tracking.count].menu, 0);
+		mak4_assign(&tracking.popups[tracking.count].menu, 0);
 		tracking.popups[tracking.count].entry = 0;
 		if (popped)
 			CFRelease(popped);
@@ -853,7 +848,7 @@ present(id entry, id popped)
 	++tracking.depth;
 	tracking.popups[tracking.count].entry = (id)CFRetain(entry);
 	tracking.popups[tracking.count].menu = 0;
-	assign(&tracking.popups[tracking.count].menu, menu);
+	mak4_assign(&tracking.popups[tracking.count].menu, menu);
 	tracking.count++;
 	d->open = YES;
 	setactive(entry, 1);
@@ -1743,8 +1738,8 @@ unhookmodules(int final)
 	Method method;
 
 	objc_storeWeak(&pressedentry, 0);
-	assign(&modules, 0);
-	assign(&moduleanchors, 0);
+	mak4_assign(&modules, 0);
+	mak4_assign(&moduleanchors, 0);
 	if (!modulehook.hooked)
 		return;
 	if (modulehook.added) {
@@ -1945,7 +1940,7 @@ unwatch(id entry)
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	}
 	observing -= mak4_count(data(entry)->observers);
-	assign(&data(entry)->observers, 0);
+	mak4_assign(&data(entry)->observers, 0);
 }
 
 extern id NSWindowWillCloseNotification, NSViewFrameDidChangeNotification;
@@ -2039,10 +2034,10 @@ saveroot(id entry, id window, id item, id root, id button, Class proxy)
 {
 	Entry *d = data(entry);
 
-	assign(&d->original, window);
-	assign(&d->root, root);
-	assign(&d->savedAppearance, MSG(id, root, "appearance"));
-	assign(&d->button, button);
+	mak4_assign(&d->original, window);
+	mak4_assign(&d->root, root);
+	mak4_assign(&d->savedAppearance, MSG(id, root, "appearance"));
+	mak4_assign(&d->button, button);
 	mak4_status_entry_set_item(d, item);
 	mak4_status_entry_sequence(entry);
 	d->buttonClass = button ? object_getClass(button) : Nil;
@@ -2053,7 +2048,7 @@ saveroot(id entry, id window, id item, id root, id button, Class proxy)
 	d->savedPosts = MSG(BOOL, root, "postsFrameChangedNotifications");
 	d->savedTranslates = MSG(BOOL, root,
 	    "translatesAutoresizingMaskIntoConstraints");
-	assign(&d->observers, MSG(id, CLS("NSMutableArray"), "array"));
+	mak4_assign(&d->observers, MSG(id, CLS("NSMutableArray"), "array"));
 	d->native = CGRectZero;
 }
 
@@ -2081,12 +2076,12 @@ hostbutton(id entry, id window, id item, id button, Class proxy)
 	CGFloat h;
 
 	saveroot(entry, window, item, root, button, proxy);
-	assign(&d->savedAppearance, MSG(id, root, "appearance"));
+	mak4_assign(&d->savedAppearance, MSG(id, root, "appearance"));
 	d->raster = YES;
 	d->dirty = YES;
-	assign(&d->nativeParent, MSG(id, root, "superview"));
+	mak4_assign(&d->nativeParent, MSG(id, root, "superview"));
 	constraints = rootconstraints(root, MSG(id, root, "superview"));
-	assign(&d->nativeConstraints, constraints);
+	mak4_assign(&d->nativeConstraints, constraints);
 	appearance = MSG(id, root, "effectiveAppearance");
 	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
 	    constraints);
@@ -2095,7 +2090,7 @@ hostbutton(id entry, id window, id item, id button, Class proxy)
 	MSG1(void, root, "setAppearance:", id, appearance);
 	h = d->savedFrame.size.height > 0 ? d->savedFrame.size.height : 22;
 	anchor = MSG(id, root, "heightAnchor");
-	assign(&d->buttonHeight, MSG1(id, anchor, "constraintEqualToConstant:",
+	mak4_assign(&d->buttonHeight, MSG1(id, anchor, "constraintEqualToConstant:",
 	    CGFloat, h));
 	MSG1(void, d->buttonHeight, "setActive:", BOOL, YES);
 	MSG1(void, root, "setPostsFrameChangedNotifications:", BOOL, YES);
@@ -2167,8 +2162,8 @@ hostraster(id entry, id window, id item, id root, Class proxy)
 	saveroot(entry, window, item, root, 0, proxy);
 	d->raster = YES;
 	d->dirty = YES;
-	assign(&d->nativeParent, MSG(id, root, "superview"));
-	assign(&d->nativeConstraints, rootconstraints(root, root));
+	mak4_assign(&d->nativeParent, MSG(id, root, "superview"));
+	mak4_assign(&d->nativeConstraints, rootconstraints(root, root));
 	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
 	    d->nativeConstraints);
 	CFRetain(root);
@@ -2229,18 +2224,18 @@ hostsource(id entry, id window, id item, id root, id button, Class proxy,
 	if (!container)
 		mak4_raise(STR("NSMallocException"), "Cannot create status slot view");
 	MSG1(void, panel, "setContentView:", id, container);
-	assign(&d->host, panel);
-	assign(&d->container, container);
+	mak4_assign(&d->host, panel);
+	mak4_assign(&d->container, container);
 	/* A container keeps the host at the bar height; as a direct content
 	 * view AppKit forces 24 pt. */
 	placeholder = MSG1(id, MSG(id, CLS("NSView"), "alloc"), "initWithFrame:",
 	    CGRect, MSG(CGRect, root, "frame"));
-	assign(&d->placeholder, placeholder);
+	mak4_assign(&d->placeholder, placeholder);
 	CFRelease(placeholder);
 	CFRetain(root);
 	if (own || windowed) {
-		assign(&d->nativeParent, MSG(id, root, "superview"));
-		assign(&d->nativeConstraints, rootconstraints(root, root));
+		mak4_assign(&d->nativeParent, MSG(id, root, "superview"));
+		mak4_assign(&d->nativeConstraints, rootconstraints(root, root));
 		MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
 		    d->nativeConstraints);
 		MSG(void, root, "removeFromSuperview");
@@ -2447,7 +2442,7 @@ unhostraster(id entry)
 	MSG1(void, root, "setAppearance:", id, d->savedAppearance);
 	if (button) {
 		MSG1(void, d->buttonHeight, "setActive:", BOOL, NO);
-		assign(&d->buttonHeight, 0);
+		mak4_assign(&d->buttonHeight, 0);
 		d->highlighted = NO;
 		d->pressedButton = 0;
 		if (object_getClass(button) == d->proxy)
@@ -2558,7 +2553,7 @@ unhost(id entry)
 	if (!button) {
 		if (!--customs && dragmonitor) {
 			MSG1(void, CLS("NSEvent"), "removeMonitor:", id, dragmonitor);
-			assign(&dragmonitor, 0);
+			mak4_assign(&dragmonitor, 0);
 			objc_storeWeak(&draggingentry, 0);
 			objc_storeWeak(&pressedentry, 0);
 		}
@@ -2570,12 +2565,12 @@ unhost(id entry)
 	if (cell && d->cellProxy && object_getClass(cell) == d->cellProxy)
 		object_setClass(cell, d->cellClass);
 	MSG(void, d->active, "removeFromSuperlayer");
-	assign(&d->active, 0);
+	mak4_assign(&d->active, 0);
 	root = d->root;
 	MSG1(void, root, "setPostsFrameChangedNotifications:", BOOL, d->savedPosts);
 	MSG1(void, root, "setAutoresizingMask:", unsigned long, d->savedMask);
 	panel = d->host ? (id)CFRetain(d->host) : 0;
-	assign(&d->host, 0);
+	mak4_assign(&d->host, 0);
 	/* Popovers anchored to the item are children of the host. */
 	children = panel && mak4_count(MSG(id, panel, "childWindows"));
 	hostedorigin = panel ? MSG1(CGRect, panel, "convertRectToScreen:", CGRect,
@@ -2978,7 +2973,7 @@ publishtray(id surfaces)
 	    MSG(const char *, message, "UTF8String"));
 	if (result == MACH_SEND_TIMED_OUT)
 		return;
-	assign(&publishedsurfaces, message);
+	mak4_assign(&publishedsurfaces, message);
 	++traypublishes;
 	if (result != KERN_SUCCESS)
 		mak4_remote_publish("tray", message);
@@ -3109,8 +3104,8 @@ syncscenes(void)
 			continue;
 		}
 		root = MSG(id, window, "contentView");
-		assign(&d->original, window);
-		assign(&d->root, root);
+		mak4_assign(&d->original, window);
+		mak4_assign(&d->root, root);
 		if (d->raster)
 			found = d->dirty = YES;
 		MSG1(void, windows, "removeObjectForKey:", id, d->scene);
@@ -3128,9 +3123,9 @@ syncscenes(void)
 		if (!entry)
 			continue;
 		d = data(entry);
-		assign(&d->scene, name);
-		assign(&d->original, window);
-		assign(&d->root, MSG(id, window, "contentView"));
+		mak4_assign(&d->scene, name);
+		mak4_assign(&d->original, window);
+		mak4_assign(&d->root, MSG(id, window, "contentView"));
 		d->identity = MSG(unsigned long long, window, "windowNumber");
 		d->applet = applet;
 		if (!applet)
@@ -3291,7 +3286,7 @@ removepairs(id *pairs)
 		MSG1(void, mak4_at(*pairs, i), "removeObserver:", id, mak4_at(*pairs, i + 1));
 		--observing;
 	}
-	assign(pairs, 0);
+	mak4_assign(pairs, 0);
 }
 
 static void
@@ -3309,7 +3304,7 @@ clocksback(void)
 			mak4_status_lifecycle_active(item);
 		}
 	}
-	assign(&inertclocks, 0);
+	mak4_assign(&inertclocks, 0);
 }
 
 static int
@@ -3368,12 +3363,12 @@ restore(int keepcache)
 		else
 			mak4_remote_publish("tray", mak4_remote_encode(empty));
 	}
-	assign(&publishedsurfaces, 0);
+	mak4_assign(&publishedsurfaces, 0);
 	announcedwidth = -1;
 	panelright = -1;
-	assign(&entries, 0);
-	assign(&rejected, 0);
-	assign(&configuration, 0);
+	mak4_assign(&entries, 0);
+	mak4_assign(&rejected, 0);
+	mak4_assign(&configuration, 0);
 	skipped = 0;
 	hostcustom = 0;
 	unhookall(0);
@@ -3984,7 +3979,7 @@ static void
 republish(void)
 {
 	announcedwidth = -1;
-	assign(&publishedsurfaces, 0);
+	mak4_assign(&publishedsurfaces, 0);
 	schedulelayout();
 }
 
@@ -4178,7 +4173,7 @@ sharedproxies(void)
 		objc_setAssociatedObject(NSApp, key, shared,
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	}
-	assign(&proxies, shared);
+	mak4_assign(&proxies, shared);
 }
 
 static void
@@ -4277,8 +4272,8 @@ set(const char *path)
 	if (!mak4_work_area_notifications(
 	    panel.location == MAK4_PANEL_LOCATION_TOP ? panel.thickness : 0))
 		return "ERROR: native notification work area unavailable.\n";
-	assign(&configuration, parsed);
-	assign(&entries, MSG(id, CLS("NSMutableArray"), "array"));
+	mak4_assign(&configuration, parsed);
+	mak4_assign(&entries, MSG(id, CLS("NSMutableArray"), "array"));
 	sharedproxies();
 	if ((first = MSG(id, screens(), "firstObject")))
 		height = mak4_surface_for(parsed, MSG(CGRect, first, "frame"),
@@ -4307,9 +4302,9 @@ set(const char *path)
 	if (hostcustom && hookmodules()) {
 		hookmodulekey(objc_getClass(moduleclassname));
 		modulestate = "on";
-		assign(&modules, MSG(id, CLS("NSMapTable"),
+		mak4_assign(&modules, MSG(id, CLS("NSMapTable"),
 		    "weakToWeakObjectsMapTable"));
-		assign(&moduleanchors, MSG(id, CLS("NSMapTable"),
+		mak4_assign(&moduleanchors, MSG(id, CLS("NSMapTable"),
 		    "weakToStrongObjectsMapTable"));
 	} else if (hostcustom)
 		modulestate = "unavailable";
@@ -4331,7 +4326,7 @@ set(const char *path)
 		if (installed)
 			schedulelayout();
 	});
-	assign(&rejected, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"));
+	mak4_assign(&rejected, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"));
 	observenewitems();
 	adopt();
 	layout();
@@ -4472,7 +4467,7 @@ disposeproxies(void)
 		MSG1(void, proxies, "removeObject:", id, type);
 		objc_disposeClassPair((Class)type);
 	}
-	assign(&proxies, 0);
+	mak4_assign(&proxies, 0);
 	return 1;
 }
 
@@ -4497,9 +4492,9 @@ ready(void)
 	    !disposeproxies())
 		return 0;
 	mak4_status_lifecycle_clear();
-	assign(&observers, 0);
-	assign(&recentpresses, 0);
-	assign(&recentevents, 0);
+	mak4_assign(&observers, 0);
+	mak4_assign(&recentpresses, 0);
+	mak4_assign(&recentevents, 0);
 	return 1;
 }
 

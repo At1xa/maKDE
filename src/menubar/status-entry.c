@@ -36,13 +36,7 @@ mak4_status_entry_set_item(struct Mak4StatusEntry *data, id item)
 void
 mak4_status_entry_assign(void *field, id value)
 {
-	id *slot = field;
-
-	if (value)
-		CFRetain(value);
-	if (*slot)
-		CFRelease(*slot);
-	*slot = value;
+	mak4_assign(field, value);
 }
 
 uint64_t

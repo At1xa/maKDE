@@ -26,11 +26,6 @@ array(id *objects, unsigned long n)
 	    objects, unsigned long, n);
 }
 
-static id
-at(id values, unsigned long index)
-{
-	return MSG1(id, values, "objectAtIndex:", unsigned long, index);
-}
 
 static id
 controls(id view)
@@ -420,8 +415,8 @@ mak4_status_accessibility_request(const char *request)
 	    unsigned long, 0)) || (n >= 2 && !mak4_length(MSG1(id, parts,
 	    "objectAtIndex:", unsigned long, 1))))
 		return 0;
-	if (n == 3 && !MSG1(BOOL, at(parts, 2), "isEqual:", id,
-	    STR("increment")) && !MSG1(BOOL, at(parts, 2), "isEqual:", id,
+	if (n == 3 && !MSG1(BOOL, mak4_at(parts, 2), "isEqual:", id,
+	    STR("increment")) && !MSG1(BOOL, mak4_at(parts, 2), "isEqual:", id,
 	    STR("decrement")))
 		return 0;
 	return parts;

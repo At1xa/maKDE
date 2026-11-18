@@ -6,16 +6,11 @@
 #include "status-accessibility.h"
 #include "status-navigation.h"
 
-static id
-at(id list, unsigned long index)
-{
-	return MSG1(id, list, "objectAtIndex:", unsigned long, index);
-}
 
 static id
 identity(id list, unsigned long index)
 {
-	return MSG1(id, at(list, index), "objectForKey:", id, STR("id"));
+	return MSG1(id, mak4_at(list, index), "objectForKey:", id, STR("id"));
 }
 
 int
@@ -50,7 +45,7 @@ mak4_status_navigate(id root, unsigned long type, unsigned keycode,
 	index = found ? (index + (back ? count - 1 : 1)) % count :
 	    back ? count - 1 : 0;
 	for (i = 0; i < count; i++) {
-		enabled = MSG1(id, at(list, index), "objectForKey:", id,
+		enabled = MSG1(id, mak4_at(list, index), "objectForKey:", id,
 		    STR("enabled"));
 		if (MSG(BOOL, enabled, "boolValue")) {
 			selected = identity(list, index);
