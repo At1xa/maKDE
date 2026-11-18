@@ -154,33 +154,48 @@ pathf(const char *fmt, ...)
 }
 
 char *
-read_text(const char *path)
+read_descriptor(int fd, int partial)
 {
-	FILE *fp;
-	char *buf = NULL;
-	size_t cap = 0, n = 0;
+	size_t cap = 8192, n = 0;
+	char *buf = emalloc(cap);
 	ssize_t r;
 
-	if (!(fp = fopen(path, "r")))
-		return NULL;
 	for (;;) {
-		if (n + 4096 + 1 > cap) {
-			cap = cap ? cap * 2 : 8192;
+		if (n + 1 == cap) {
+			cap *= 2;
 			buf = erealloc(buf, cap);
 		}
-		r = fread(buf + n, 1, cap - n - 1, fp);
-		n += r;
+		r = read(fd, buf + n, cap - n - 1);
+		if (r < 0) {
+			if (errno == EINTR)
+				continue;
+			if (!partial) {
+				free(buf);
+				return NULL;
+			}
+			break;
+		}
 		if (r == 0)
 			break;
+		n += (size_t)r;
 	}
-	if (ferror(fp)) {
-		free(buf);
-		fclose(fp);
-		return NULL;
-	}
-	fclose(fp);
 	buf[n] = '\0';
 	return buf;
+}
+
+char *
+read_text(const char *path)
+{
+	int fd, saved;
+	char *text;
+
+	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+		return NULL;
+	text = read_descriptor(fd, 0);
+	saved = errno;
+	close(fd);
+	errno = saved;
+	return text;
 }
 
 /* Every process, from the kernel's table as pgrep reads it. */

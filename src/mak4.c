@@ -329,34 +329,6 @@ run_into(char *const argv[], const char *path)
 	return rc;
 }
 
-static char *
-read_fd(int fd)
-{
-	char *buf = NULL;
-	size_t cap = 0, n = 0;
-	ssize_t r;
-
-	for (;;) {
-		if (n + 4096 + 1 > cap) {
-			cap = cap ? cap * 2 : 8192;
-			buf = erealloc(buf, cap);
-		}
-		r = read(fd, buf + n, cap - n - 1);
-		if (r < 0) {
-			if (errno == EINTR)
-				continue;
-			break;
-		}
-		if (r == 0)
-			break;
-		n += (size_t)r;
-	}
-	if (buf)
-		buf[n] = '\0';
-	else
-		buf = copy_string("");
-	return buf;
-}
 
 int
 capture3(char *const argv[], int merge_err, int null_err, char **out)
@@ -374,7 +346,7 @@ capture3(char *const argv[], int merge_err, int null_err, char **out)
 	pid =
 	    spawn_exec(argv, fd[1], merge_err ? fd[1] : (null_err ? -2 : -1));
 	close(fd[1]);
-	buf = read_fd(fd[0]);
+	buf = read_descriptor(fd[0], 1);
 	close(fd[0]);
 	rc = wait_status(pid);
 	*out = buf;

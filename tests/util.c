@@ -36,9 +36,19 @@ main(void)
 	unsigned char payload[131073];
 	unsigned previous;
 	int fd;
+	int channel[2], partial;
 	size_t i;
 
 	CHECK(mkdtemp(directory));
+	for (partial = 0; partial < 2; partial++) {
+		CHECK(pipe(channel) == 0);
+		CHECK(fcntl(channel[0], F_SETFL, O_NONBLOCK) == 0);
+		CHECK(write(channel[1], "partial", 7) == 7);
+		result = read_descriptor(channel[0], partial);
+		CHECK(partial ? result && !strcmp(result, "partial") : !result);
+		free(result);
+		CHECK(close(channel[0]) == 0 && close(channel[1]) == 0);
+	}
 	source = pathf("%s/source", directory);
 	target = pathf("%s/target", directory);
 	link = pathf("%s/link", directory);

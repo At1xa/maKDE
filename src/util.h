@@ -16,6 +16,9 @@ char *copy_string(const char *text);
 char *pathf(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 char *read_text(const char *path);
+/* Reads to EOF without closing fd. A partial read survives an error only when
+ * partial is nonzero. Returned bytes are owned and terminated by a zero byte. */
+char *read_descriptor(int fd, int partial);
 void vpush(struct vec *v, const char *s);
 void vpush_owned(struct vec *v, char *s);
 char **vargv(struct vec *v);
