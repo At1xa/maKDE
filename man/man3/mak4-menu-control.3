@@ -52,14 +52,12 @@ The controller must not replay
 a delivery error because the command may already have changed the runtime.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/menubar/control-name.c
+.It Pa src/menubar/control-name.h
 Shared endpoint construction.
 .It Pa src/menubar/control-client.c
 Request framing and delivery.
 .It Pa src/menubar/menu-control.c
 Main-loop listener and request validation.
-.It Pa src/menubar/control-port.hpp
-String and exception adapter for remaining C++ callers.
 .El
 .Sh SEE ALSO
 .Xr mak4 1 ,

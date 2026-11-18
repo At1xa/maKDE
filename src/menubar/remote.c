@@ -9,6 +9,7 @@
 
 #include "../objc.h"
 #include "remote.h"
+#include "control-name.h"
 
 /* NSUTF8StringEncoding. */
 #define UTF8 4
@@ -138,23 +139,11 @@ id
 mak4_remote_own_port(void)
 {
 	Dl_info image;
-	const char *stem;
-	char *name;
-	size_t n;
 	CFStringRef port;
 
 	if (!dladdr((void *)&mak4_remote_own_port, &image) || !image.dli_fname)
 		return STR("");
-	stem = strrchr(image.dli_fname, '/');
-	stem = stem ? stem + 1 : image.dli_fname;
-	if (!(name = strdup(stem)))
-		return STR("");
-	n = strlen(name);
-	if (n > 6 && !strcmp(name + n - 6, ".dylib"))
-		name[n - 6] = 0;
-	port = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.mak4.menu.%s.%d"),
-	    name, (int)getpid());
-	free(name);
+	port = mak4_control_name(image.dli_fname, (int)getpid());
 	return port ? MSG(id, (id)port, "autorelease") : STR("");
 }
 
