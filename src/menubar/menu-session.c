@@ -25,17 +25,7 @@ struct Mak4MenuSession mak4_menu_session = {
 };
 static const short wakesubtype = 0x4d35;
 
-static void
-assign(id *field, id value)
-{
-	if (value)
-		CFRetain(value);
-	if (*field)
-		CFRelease(*field);
-	*field = value;
-}
-
-#define SET(field, value) assign((id *)&(field), (value))
+#define SET(field, value) mak4_assign((id *)&(field), (value))
 
 static int
 valid(id view, long index)
@@ -43,13 +33,6 @@ valid(id view, long index)
 	return view && mak4_menu_view_data(view)->attached && index >= 0 &&
 	    mak4_menu_model_entry(mak4_menu_view_data(view)->entries,
 	    (unsigned long)index);
-}
-
-static double
-uptime(void)
-{
-	return MSG(double, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-	    "systemUptime");
 }
 
 void
@@ -147,7 +130,7 @@ finish(id view, long index, int completed)
 
 	objc_storeWeak((id *)&s->closedView, view);
 	s->closedIndex = index;
-	s->closedAt = uptime();
+	s->closedAt = mak4_uptime();
 	dropwake();
 	mak4_menu_session_presentation_end();
 	closing = s->closing;
@@ -170,12 +153,6 @@ finish(id view, long index, int completed)
 }
 
 /* Releases while an exception unwinds too. */
-static void
-releasing(id *object)
-{
-	if (*object)
-		CFRelease(*object);
-}
 
 struct Opened {
 	id view;
@@ -206,7 +183,7 @@ mak4_menu_session_open(id view, long index,
     const struct Mak4MenuSessionCalls *calls)
 {
 	struct Mak4MenuSession *s = &mak4_menu_session;
-	id next, current __attribute__((cleanup(releasing))) = 0;
+	id next, current __attribute__((cleanup(mak4_releasing))) = 0;
 
 	if (!valid(view, index))
 		return;
@@ -226,7 +203,7 @@ mak4_menu_session_open(id view, long index,
 		s->index = index;
 		SET(s->pendingView, 0);
 		s->pending = -1;
-		s->openedAt = uptime();
+		s->openedAt = mak4_uptime();
 		track(current, index, calls);
 		/* Taken over: the pending view's reference moves to current. */
 		next = s->pendingView;

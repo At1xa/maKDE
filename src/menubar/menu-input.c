@@ -111,18 +111,6 @@ enabled(const struct Mak4MenuEntry *item)
 	return item && MSG(BOOL, item->item, "isEnabled");
 }
 
-static unsigned long
-count(id array)
-{
-	return array ? MSG(unsigned long, array, "count") : 0;
-}
-
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
-}
-
 static long
 title(const struct Mak4MenuInput *state, CGPoint point, id *view)
 {
@@ -135,8 +123,8 @@ title(const struct Mak4MenuInput *state, CGPoint point, id *view)
 	source = mak4_menu_sources_at(state->sources, point, &local);
 	if (!source)
 		return -1;
-	for (i = 0; i < count(state->views); i++) {
-		candidate = at(state->views, i);
+	for (i = 0; i < mak4_count(state->views); i++) {
+		candidate = mak4_at(state->views, i);
 		if (mak4_menu_view_data(candidate)->source == source->id) {
 			*view = candidate;
 			break;
@@ -159,8 +147,8 @@ panelat(const struct Mak4MenuInput *state, CGPoint point, unsigned long *i)
 {
 	id panel;
 
-	for (; *i < count(state->panels); ++*i) {
-		panel = at(state->panels, *i);
+	for (; *i < mak4_count(state->panels); ++*i) {
+		panel = mak4_at(state->panels, *i);
 		if (MSG(BOOL, panel, "isVisible") &&
 		    MSG(BOOL, panel, "isOnActiveSpace") &&
 		    CGRectContainsPoint(MSG(CGRect, panel, "frame"), point))
@@ -207,8 +195,8 @@ down(id tracking, id event)
 	/* Other panel controls act on the press after the popup closes. */
 	if (state.integrated) {
 		screens = MSG(id, CLS("NSScreen"), "screens");
-		for (i = 0; i < count(screens); i++) {
-			frame = MSG(CGRect, at(screens, i), "frame");
+		for (i = 0; i < mak4_count(screens); i++) {
+			frame = MSG(CGRect, mak4_at(screens, i), "frame");
 			if (CGRectContainsPoint(frame, point) &&
 			    point.y >= CGRectGetMaxY(frame) - state.height -
 			    2 * MAK4_PANEL_FLOATING_GAP - 1) {
@@ -267,8 +255,8 @@ mouse(id tracking, id event)
 		sethover(view, index);
 		return 1;
 	}
-	for (i = 0; i < count(state.panels); i++)
-		sethover(MSG(id, at(state.panels, i), "contentView"), -1);
+	for (i = 0; i < mak4_count(state.panels); i++)
+		sethover(MSG(id, mak4_at(state.panels, i), "contentView"), -1);
 	return 0;
 }
 

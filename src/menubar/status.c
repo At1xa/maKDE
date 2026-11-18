@@ -101,72 +101,10 @@ assign(void *field, id value)
 	mak4_status_entry_assign(field, value);
 }
 
-static id
-get(id dictionary, const char *key)
-{
-	return dictionary ? MSG1(id, dictionary, "objectForKey:", id, STR(key)) :
-	    0;
-}
-
-static void
-put(id dictionary, const char *key, id value)
-{
-	MSG2(void, dictionary, "setObject:forKey:", id, value, id, STR(key));
-}
-
-static int
-kind(id object, const char *name)
-{
-	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
-}
-
-static unsigned long
-count(id collection)
-{
-	return collection ? MSG(unsigned long, collection, "count") : 0;
-}
-
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
-}
-
-static id
-number(double value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, value);
-}
-
-static id
-integer(long value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, value);
-}
-
-static id
-boolean(int value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, value != 0);
-}
-
 static int
 empty(CGRect r)
 {
 	return r.size.width <= 0 || r.size.height <= 0;
-}
-
-static double
-uptime(void)
-{
-	return MSG(double, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-	    "systemUptime");
-}
-
-static int
-mainthread(void)
-{
-	return MSG(BOOL, CLS("NSThread"), "isMainThread");
 }
 
 static CGPoint
@@ -265,7 +203,7 @@ bounded24(id *list, id text, unsigned long limit)
 	if (!*list)
 		*list = MSG(id, MSG(id, CLS("NSMutableArray"), "alloc"), "init");
 	MSG1(void, *list, "addObject:", id, text);
-	if (count(*list) > limit)
+	if (mak4_count(*list) > limit)
 		MSG1(void, *list, "removeObjectAtIndex:", unsigned long, 0);
 }
 
@@ -322,8 +260,8 @@ dropwake(void)
 	    MASK(APPDEFINED), id, 0, id, (id)kCFRunLoopDefaultMode, BOOL, YES)))
 		if (!iswake(event))
 			MSG1(void, others, "addObject:", id, event);
-	for (i = count(others); i > 0; i--)
-		MSG2(void, NSApp, "postEvent:atStart:", id, at(others, i - 1), BOOL,
+	for (i = mak4_count(others); i > 0; i--)
+		MSG2(void, NSApp, "postEvent:atStart:", id, mak4_at(others, i - 1), BOOL,
 		    YES);
 }
 
@@ -381,7 +319,7 @@ replicaitem(id item)
 	Ivar active = class_getInstanceVariable(objc_getClass("NSStatusItem"),
 	    "_activeItem");
 
-	return kind(item, "NSStatusItem") &&
+	return mak4_kind(item, "NSStatusItem") &&
 	    ((active && object_getIvar(item, active)) ||
 	    (type && MSG1(BOOL, item, "isKindOfClass:", Class, type)));
 }
@@ -399,7 +337,7 @@ logicalitem(id item)
 		parent = active ? object_getIvar(item, active) : nil;
 		if (!parent)
 			parent = getter(item, "parentItem");
-		if (!kind(parent, "NSStatusItem") || parent == item)
+		if (!mak4_kind(parent, "NSStatusItem") || parent == item)
 			return 0;
 		item = parent;
 	}
@@ -460,8 +398,8 @@ carry(id from, id to, CGPoint before, CGPoint after)
 	CGRect frame;
 	unsigned long i;
 
-	for (i = 0; i < count(children); i++) {
-		child = at(children, i);
+	for (i = 0; i < mak4_count(children); i++) {
+		child = mak4_at(children, i);
 		if (!MSG(BOOL, child, "isVisible"))
 			continue;
 		MSG1(void, from, "removeChildWindow:", id, child);
@@ -482,8 +420,8 @@ hosted(id button)
 
 	if (!button)
 		return 0;
-	for (i = 0; i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		if (data(entry)->button == button && (data(entry)->raster ||
 		    MSG(id, button, "window") == data(entry)->host))
 			return entry;
@@ -541,8 +479,8 @@ rasterowner(id view)
 	for (; view; view = MSG(id, view, "superview"))
 		if (objc_getAssociatedObject(view,
 		    sel_registerName("mak4WindowlessTray")))
-			for (i = 0; i < count(entries); i++) {
-				entry = at(entries, i);
+			for (i = 0; i < mak4_count(entries); i++) {
+				entry = mak4_at(entries, i);
 				if (data(entry)->raster && data(entry)->root == view)
 					return entry;
 			}
@@ -589,7 +527,7 @@ viewstring(id root, const char *name)
 	value = MSG1(BOOL, root, "respondsToSelector:", SEL, selector) ?
 	    ((id (*)(id, SEL))objc_msgSend)(root, selector) :
 	    objc_getAssociatedObject(root, selector);
-	return kind(value, "NSString") ? value : 0;
+	return mak4_kind(value, "NSString") ? value : 0;
 }
 
 static void
@@ -718,8 +656,8 @@ hostpointer(id host, id event)
 	Entry *d;
 	BOOL inside;
 
-	for (i = 0; i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		d = data(entry);
 		if (d->host != host)
 			continue;
@@ -751,8 +689,8 @@ panelpress(CGPoint point)
 	CGRect frame;
 	unsigned long i;
 
-	for (i = 0; i < count(list); i++) {
-		frame = MSG(CGRect, at(list, i), "frame");
+	for (i = 0; i < mak4_count(list); i++) {
+		frame = MSG(CGRect, mak4_at(list, i), "frame");
 		if (CGRectContainsPoint(frame, point))
 			return point.y >= CGRectGetMaxY(frame) - panelheight -
 			    2 * MAK4_PANEL_FLOATING_GAP - 1;
@@ -812,10 +750,10 @@ slotscreen(id entry)
 	id list = screens(), screen;
 	unsigned long i;
 
-	for (i = 0; i < count(list); i++)
-		if (CGRectIntersectsRect(MSG(CGRect, at(list, i), "frame"),
+	for (i = 0; i < mak4_count(list); i++)
+		if (CGRectIntersectsRect(MSG(CGRect, mak4_at(list, i), "frame"),
 		    data(entry)->panelSlot))
-			return at(list, i);
+			return mak4_at(list, i);
 	screen = data(entry)->host ? MSG(id, data(entry)->host, "screen") : 0;
 	return screen ? screen : MSG(id, CLS("NSScreen"), "mainScreen");
 }
@@ -856,12 +794,12 @@ presented(struct Presented *p)
 		}
 		closing = tracking.closing;
 		tracking.closing = 0;
-		for (i = 0; i < count(closing); i++) {
-			MSG1(void, at(closing, i), "orderOut:", id, 0);
-			MSG(void, at(closing, i), "close");
+		for (i = 0; i < mak4_count(closing); i++) {
+			MSG1(void, mak4_at(closing, i), "orderOut:", id, 0);
+			MSG(void, mak4_at(closing, i), "close");
 		}
 		/* The host may still dispatch this event; drop it later. */
-		if (closing && count(closing)) {
+		if (closing && mak4_count(closing)) {
 			dispatch_group_enter(mak4_calls());
 			dispatch_async(dispatch_get_main_queue(), ^{
 				CFRelease(closing);
@@ -1165,8 +1103,8 @@ itembackground(id self, SEL selector, CGRect rect, BOOL highlight)
 	id entry;
 
 	if (installed)
-		for (i = 0; i < count(entries); i++) {
-			entry = at(entries, i);
+		for (i = 0; i < mak4_count(entries); i++) {
+			entry = mak4_at(entries, i);
 			if (itemof(entry) != self)
 				continue;
 			if (data(entry)->open != highlight) {
@@ -1278,11 +1216,11 @@ nativeitem(id window, id *button, int repair)
 
 	if (!rootclass || !buttonclass || !root ||
 	    object_getClass(root) != rootclass ||
-	    count(MSG(id, root, "subviews")) != 1)
+	    mak4_count(MSG(id, root, "subviews")) != 1)
 		return 0;
 	wrapper = MSG(id, MSG(id, root, "subviews"), "firstObject");
 	if (object_getClass(wrapper) != objc_getClass("NSView") ||
-	    count(MSG(id, wrapper, "subviews")) != 1)
+	    mak4_count(MSG(id, wrapper, "subviews")) != 1)
 		return 0;
 	candidate = MSG(id, MSG(id, wrapper, "subviews"), "firstObject");
 	if (repair && MSG1(BOOL, candidate, "isKindOfClass:", Class,
@@ -1294,9 +1232,9 @@ nativeitem(id window, id *button, int repair)
 	    object_getClass(candidate) != MSG(Class, candidate, "class"))
 		return 0;
 	item = getter(candidate, "_statusItem");
-	if (!kind(item, "NSStatusItem"))
+	if (!mak4_kind(item, "NSStatusItem"))
 		item = getter(window, "statusItem");
-	if (!kind(item, "NSStatusItem") || MSG(id, item, "button") != candidate)
+	if (!mak4_kind(item, "NSStatusItem") || MSG(id, item, "button") != candidate)
 		return 0;
 	if (MSG(id, item, "view"))
 		return 0;
@@ -1313,7 +1251,7 @@ customitem(id window)
 	id root = MSG(id, window, "contentView"), item, candidate;
 
 	item = getter(window, "statusItem");
-	if (!kind(item, "NSStatusItem"))
+	if (!mak4_kind(item, "NSStatusItem"))
 		return 0;
 	if (!rootclass || (MSG(BOOL, item, "isVisible") &&
 	    (!root || object_getClass(root) != rootclass)))
@@ -1351,8 +1289,8 @@ watchdrags(void)
 		if (type != LEFTDOWN)
 			return event;
 		objc_storeWeak(&pressedentry, 0);
-		for (i = 0; i < count(entries); i++) {
-			entry = at(entries, i);
+		for (i = 0; i < mak4_count(entries); i++) {
+			entry = mak4_at(entries, i);
 			if (data(entry)->button || data(entry)->host != window)
 				continue;
 			if (draggesture(event))
@@ -1472,7 +1410,7 @@ boundmodule(id window, CGPoint point, int fresh)
 		MSG2(void, modules, "setObject:forKey:", id, entry, id, window);
 		/* The icon runtime follows the actual module window. */
 		info = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		put(info, "expander", boolean(MSG1(BOOL, MSG(id, itemof(entry),
+		mak4_put(info, "expander", mak4_boolean(MSG1(BOOL, MSG(id, itemof(entry),
 		    "autosaveName"), "isEqual:", id, STR("BentoBox"))));
 		MSG3(void, MSG(id, CLS("NSNotificationCenter"), "defaultCenter"),
 		    "postNotificationName:object:userInfo:", id,
@@ -1505,7 +1443,7 @@ place:
 	/* SwiftUI lays the content out after the first placement; place once
 	 * more then. */
 	if (!laidout && !objc_getAssociatedObject(window, &replacedkey)) {
-		objc_setAssociatedObject(window, &replacedkey, boolean(1),
+		objc_setAssociatedObject(window, &replacedkey, mak4_boolean(1),
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		later = (id)CFRetain(window);
 		dispatch_group_enter(mak4_calls());
@@ -1538,7 +1476,7 @@ modulesettopleft(id self, SEL selector, CGPoint point)
 
 	++moduleplacements;
 	trace(format("place/w%ld/t%.3f/press%lu/at%g,%g",
-	    MSG(long, self, "windowNumber"), uptime(), hostpresses, point.x,
+	    MSG(long, self, "windowNumber"), mak4_uptime(), hostpresses, point.x,
 	    point.y));
 	/* The first placement after a press is that item's module. */
 	fresh = installed && modules && !MSG1(id, modules, "objectForKey:", id,
@@ -1583,9 +1521,9 @@ ownsglobalpress(id event)
 		point = MSG1(CGPoint, window, "convertPointToScreen:", CGPoint,
 		    point);
 	list = screens();
-	for (i = 0; i < count(list); i++)
-		if (CGRectContainsPoint(MSG(CGRect, at(list, i), "frame"), point)) {
-			screen = at(list, i);
+	for (i = 0; i < mak4_count(list); i++)
+		if (CGRectContainsPoint(MSG(CGRect, mak4_at(list, i), "frame"), point)) {
+			screen = mak4_at(list, i);
 			break;
 		}
 	/* The panel holds the top edge; nothing below it can be an item. */
@@ -1595,8 +1533,8 @@ ownsglobalpress(id event)
 	if (point.y < CGRectGetMaxY(frame) - panelheight -
 	    2 * MAK4_PANEL_FLOATING_GAP - 1)
 		return 0;
-	for (i = 0; i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		d = data(entry);
 		if (CGRectContainsPoint(d->panelSlot, point) && (d->raster ?
 		    d->slotVisible : d->host && MSG(BOOL, d->host, "isVisible") &&
@@ -1643,8 +1581,8 @@ popupstatusitemmenu(id self, SEL selector, id menu)
 	id entry;
 
 	if (installed && menu)
-		for (i = 0; i < count(entries); i++) {
-			entry = at(entries, i);
+		for (i = 0; i < mak4_count(entries); i++) {
+			entry = mak4_at(entries, i);
 			if (itemof(entry) == self && slotshown(entry) &&
 			    present(entry, menu))
 				return;
@@ -1869,14 +1807,14 @@ viewtree(id view, unsigned depth, unsigned *remaining)
 	--*remaining;
 	children = MSG(id, CLS("NSMutableArray"), "array");
 	subviews = MSG(id, view, "subviews");
-	for (i = 0; depth < 6 && i < count(subviews) && *remaining; i++)
-		MSG1(void, children, "addObject:", id, viewtree(at(subviews, i),
+	for (i = 0; depth < 6 && i < mak4_count(subviews) && *remaining; i++)
+		MSG1(void, children, "addObject:", id, viewtree(mak4_at(subviews, i),
 		    depth + 1, remaining));
 	tree = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	put(tree, "class", STR(object_getClassName(view)));
-	put(tree, "frame", NSStringFromRect(MSG(CGRect, view, "frame")));
-	put(tree, "children", children);
-	put(tree, "truncated", boolean(count(children) < count(subviews)));
+	mak4_put(tree, "class", STR(object_getClassName(view)));
+	mak4_put(tree, "frame", NSStringFromRect(MSG(CGRect, view, "frame")));
+	mak4_put(tree, "children", children);
+	mak4_put(tree, "truncated", mak4_boolean(mak4_count(children) < mak4_count(subviews)));
 	return tree;
 }
 
@@ -1902,8 +1840,8 @@ inventory(void)
 	char *result;
 	const char *body;
 
-	for (i = 0; i < count(appwindows); i++) {
-		window = at(appwindows, i);
+	for (i = 0; i < mak4_count(appwindows); i++) {
+		window = mak4_at(appwindows, i);
 		if (!windowclass || !MSG1(BOOL, window, "isKindOfClass:", Class,
 		    windowclass))
 			continue;
@@ -1911,8 +1849,8 @@ inventory(void)
 		item = getter(window, "statusItem");
 		standard = nativeitem(window, &button, 0) != 0;
 		root = MSG(id, window, "contentView");
-		for (k = 0; k < count(entries); k++) {
-			entry = at(entries, k);
+		for (k = 0; k < mak4_count(entries); k++) {
+			entry = mak4_at(entries, k);
 			if (data(entry)->original != window)
 				continue;
 			root = data(entry)->root;
@@ -1921,47 +1859,47 @@ inventory(void)
 		}
 		remaining = 128;
 		record = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		put(record, "windowClass", STR(object_getClassName(window)));
-		put(record, "visible", boolean(MSG(BOOL, window, "isVisible")));
-		put(record, "standard", boolean(standard));
-		put(record, "viewTree", viewtree(root, 0, &remaining));
-		if (kind(item, "NSStatusItem")) {
+		mak4_put(record, "windowClass", STR(object_getClassName(window)));
+		mak4_put(record, "visible", mak4_boolean(MSG(BOOL, window, "isVisible")));
+		mak4_put(record, "standard", mak4_boolean(standard));
+		mak4_put(record, "viewTree", viewtree(root, 0, &remaining));
+		if (mak4_kind(item, "NSStatusItem")) {
 			logical = logicalitem(item);
 			identity = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-			put(identity, "window", integer(MSG(long, window,
+			mak4_put(identity, "window", mak4_integer(MSG(long, window,
 			    "windowNumber")));
-			put(identity, "class", STR(object_getClassName(item)));
-			put(identity, "replica", boolean(replicaitem(item)));
-			put(identity, "logicalName", textof(logical ? MSG(id, logical,
+			mak4_put(identity, "class", STR(object_getClassName(item)));
+			mak4_put(identity, "replica", mak4_boolean(replicaitem(item)));
+			mak4_put(identity, "logicalName", textof(logical ? MSG(id, logical,
 			    "autosaveName") : 0));
 			MSG1(void, identities, "addObject:", id, identity);
-			put(record, "autosaveName", textof(MSG(id, item,
+			mak4_put(record, "autosaveName", textof(MSG(id, item,
 			    "autosaveName")));
-			put(record, "hasMenu", boolean(MSG(id, item, "menu") != 0));
+			mak4_put(record, "hasMenu", mak4_boolean(MSG(id, item, "menu") != 0));
 			view = MSG(id, item, "view");
-			put(record, "customViewClass", view ?
+			mak4_put(record, "customViewClass", view ?
 			    STR(object_getClassName(view)) : STR(""));
 		}
 		MSG1(void, windows, "addObject:", id, record);
 	}
-	total = count(windows);
-	identitycount = count(identities);
+	total = mak4_count(windows);
+	identitycount = mak4_count(identities);
 	report = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	put(report, "windows", windows);
-	put(report, "logicalItems", identities);
+	mak4_put(report, "windows", windows);
+	mak4_put(report, "logicalItems", identities);
 	for (;;) {
-		put(report, "omittedWindows", integer(total - count(windows)));
-		put(report, "omittedLogicalItems", integer(identitycount -
-		    count(identities)));
+		mak4_put(report, "omittedWindows", mak4_integer(total - mak4_count(windows)));
+		mak4_put(report, "omittedLogicalItems", mak4_integer(identitycount -
+		    mak4_count(identities)));
 		/* NSJSONWritingSortedKeys. */
 		json = MSG3(id, CLS("NSJSONSerialization"),
 		    "dataWithJSONObject:options:error:", id, report, unsigned long,
 		    2, id *, NULL);
 		if (!json || MSG(unsigned long, json, "length") <= 3800)
 			break;
-		if (count(windows))
+		if (mak4_count(windows))
 			MSG(void, windows, "removeLastObject");
-		else if (count(identities))
+		else if (mak4_count(identities))
 			MSG(void, identities, "removeLastObject");
 		else
 			break;
@@ -2020,8 +1958,8 @@ unwatch(id entry)
 	id *weak;
 	unsigned long i;
 
-	for (i = 0; i < count(data(entry)->observers); i++) {
-		token = at(data(entry)->observers, i);
+	for (i = 0; i < mak4_count(data(entry)->observers); i++) {
+		token = mak4_at(data(entry)->observers, i);
 		MSG1(void, center, "removeObserver:", id, token);
 		cell = objc_getAssociatedObject(token,
 		    sel_registerName("mak4StatusWeak"));
@@ -2038,7 +1976,7 @@ unwatch(id entry)
 		    sel_registerName("mak4StatusBlock"), 0,
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	}
-	observing -= count(data(entry)->observers);
+	observing -= mak4_count(data(entry)->observers);
 	assign(&data(entry)->observers, 0);
 }
 
@@ -2118,8 +2056,8 @@ rootconstraints(id root, id from)
 	for (ancestor = from; ancestor; ancestor = MSG(id, ancestor,
 	    "superview")) {
 		list = MSG(id, ancestor, "constraints");
-		for (i = 0; i < count(list); i++) {
-			c = at(list, i);
+		for (i = 0; i < mak4_count(list); i++) {
+			c = mak4_at(list, i);
 			if (MSG(id, c, "firstItem") == root ||
 			    MSG(id, c, "secondItem") == root)
 				MSG1(void, constraints, "addObject:", id, c);
@@ -2196,7 +2134,7 @@ hostbutton(id entry, id window, id item, id button, Class proxy)
 	object_setClass(button, proxy);
 	proxycell(entry, button);
 	objc_setAssociatedObject(root, sel_registerName("mak4WindowlessTray"),
-	    boolean(1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	    mak4_boolean(1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	MSG1(void, entries, "addObject:", id, entry);
 	d->retired = mak4_status_registration_retire(item);
 	watchframes(entry, window);
@@ -2214,22 +2152,22 @@ hostclock(id window, id logical)
 	if (!inertclocks)
 		inertclocks = MSG(id, MSG(id, CLS("NSMutableArray"), "alloc"),
 		    "init");
-	for (i = 0; i < count(inertclocks); i++) {
-		clock = at(inertclocks, i);
-		if (get(clock, "window") == window)
+	for (i = 0; i < mak4_count(inertclocks); i++) {
+		clock = mak4_at(inertclocks, i);
+		if (mak4_get(clock, "window") == window)
 			saved = 1;
-		if (logical && get(clock, "item") == logical)
+		if (logical && mak4_get(clock, "item") == logical)
 			retired = 1;
 	}
 	if (!saved) {
 		record = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		put(record, "window", window);
-		if (!retired && logical && kind(logical, "NSSceneStatusItem")) {
+		mak4_put(record, "window", window);
+		if (!retired && logical && mak4_kind(logical, "NSSceneStatusItem")) {
 			if (mak4_status_lifecycle_inert(logical))
-				put(record, "item", logical);
+				mak4_put(record, "item", logical);
 		} else if (!retired && logical &&
 		    mak4_status_registration_retire(logical)) {
-			put(record, "item", logical);
+			mak4_put(record, "item", logical);
 			mak4_status_lifecycle_inert(logical);
 		}
 		MSG1(void, inertclocks, "addObject:", id, record);
@@ -2245,8 +2183,8 @@ isclock(id window, id logical)
 	if (logical && MSG1(BOOL, MSG(id, logical, "autosaveName"), "isEqual:",
 	    id, STR("Clock")))
 		return 1;
-	for (i = 0; logical && i < count(inertclocks); i++)
-		if (logicalitem(getter(get(at(inertclocks, i), "window"),
+	for (i = 0; logical && i < mak4_count(inertclocks); i++)
+		if (logicalitem(getter(mak4_get(mak4_at(inertclocks, i), "window"),
 		    "statusItem")) == logical)
 			return 1;
 	(void)window;
@@ -2271,7 +2209,7 @@ hostraster(id entry, id window, id item, id root, Class proxy)
 	    YES);
 	MSG1(void, root, "setPostsFrameChangedNotifications:", BOOL, YES);
 	objc_setAssociatedObject(root, sel_registerName("mak4WindowlessTray"),
-	    boolean(1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	    mak4_boolean(1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	MSG1(void, entries, "addObject:", id, entry);
 	/* Drawn by the panel, the item leaves WindowServer's status bar. */
 	d->retired = mak4_status_registration_retire(item);
@@ -2380,13 +2318,13 @@ host(id window)
 	    mak4_status_model_context(window))
 		return;
 	item = getter(window, "statusItem");
-	if (!kind(item, "NSStatusItem") ||
+	if (!mak4_kind(item, "NSStatusItem") ||
 	    getter(item, "_window") != window)
 		return;
 	if (!mak4_status_contract())
 		return;
-	if (!replicaitem(item) && (kind(item, "NSSceneStatusItem") ||
-	    kind(item, "NSLocalStatusItem")) &&
+	if (!replicaitem(item) && (mak4_kind(item, "NSSceneStatusItem") ||
+	    mak4_kind(item, "NSLocalStatusItem")) &&
 	    !MSG1(BOOL, mak4_status_native_items(), "containsObject:", id, item))
 		return;
 	item = nativeitem(window, &button, 1);
@@ -2424,7 +2362,7 @@ host(id window)
 	if (hostbuttons && button && proxy && !owned &&
 	    mak4_status_views_hooked() && !restrictedowner() && wrapper &&
 	    MSG(id, wrapper, "superview") &&
-	    count(MSG(id, wrapper, "subviews")) == 1 &&
+	    mak4_count(MSG(id, wrapper, "subviews")) == 1 &&
 	    MSG(id, MSG(id, wrapper, "subviews"), "firstObject") == button) {
 		if (mak4_status_lifecycle_retire(item))
 			return;
@@ -2463,8 +2401,8 @@ known(id window)
 {
 	unsigned long i;
 
-	for (i = 0; i < count(entries); i++)
-		if (data(at(entries, i))->original == window)
+	for (i = 0; i < mak4_count(entries); i++)
+		if (data(mak4_at(entries, i))->original == window)
 			return 1;
 	return 0;
 }
@@ -2481,9 +2419,9 @@ adoptwindow(id window)
 	    (rejected && MSG1(BOOL, rejected, "containsObject:", id, window)) ||
 	    known(window))
 		return;
-	before = count(entries);
+	before = mak4_count(entries);
 	host(window);
-	if (count(entries) == before) {
+	if (mak4_count(entries) == before) {
 		if (MSG(BOOL, window, "isVisible"))
 			MSG1(void, rejected, "addObject:", id, window);
 	} else {
@@ -2506,8 +2444,8 @@ adopt(void)
 	skipped = 0;
 	MSG(void, rejected, "removeAllObjects");
 	native = mak4_status_native_items();
-	for (i = 0; i < count(native); i++) {
-		item = at(native, i);
+	for (i = 0; i < mak4_count(native); i++) {
+		item = mak4_at(native, i);
 		if (replicaitem(item))
 			continue;
 		window = getter(item, "_window");
@@ -2515,8 +2453,8 @@ adopt(void)
 			host(window);
 	}
 	windows = MSG(id, MSG(id, NSApp, "windows"), "copy");
-	for (i = 0; i < count(windows); i++) {
-		window = at(windows, i);
+	for (i = 0; i < mak4_count(windows); i++) {
+		window = mak4_at(windows, i);
 		if (MSG1(BOOL, window, "isKindOfClass:", Class, windowclass) &&
 		    !known(window))
 			host(window);
@@ -2599,13 +2537,13 @@ reopenmodules(id entry, id panel, CGPoint hostedorigin, int children)
 
 	keys = modules ? MSG(id, MSG(id, modules, "keyEnumerator"), "allObjects") :
 	    0;
-	for (i = 0; i < count(keys); i++) {
-		window = at(keys, i);
+	for (i = 0; i < mak4_count(keys); i++) {
+		window = mak4_at(keys, i);
 		if (MSG(BOOL, window, "isVisible") && MSG1(id, modules,
 		    "objectForKey:", id, window) == entry)
 			MSG1(void, open, "addObject:", id, window);
 	}
-	if (!children && !count(open))
+	if (!children && !mak4_count(open))
 		return;
 	/* NSWindow.frame of a status window can be stale; ask once. */
 	nativeframe(entry);
@@ -2613,8 +2551,8 @@ reopenmodules(id entry, id panel, CGPoint hostedorigin, int children)
 	carry(panel, d->original, hostedorigin, CGPointMake(CGRectGetMinX(native) +
 	    CGRectGetMinX(rootframe), CGRectGetMinY(native) +
 	    CGRectGetMinY(rootframe)));
-	for (i = 0; i < count(open); i++) {
-		window = at(open, i);
+	for (i = 0; i < mak4_count(open); i++) {
+		window = mak4_at(open, i);
 		value = MSG1(id, moduleanchors, "objectForKey:", id, window);
 		if (value)
 			CFRetain(value);
@@ -2680,7 +2618,7 @@ unhost(id entry)
 	panel = d->host ? (id)CFRetain(d->host) : 0;
 	assign(&d->host, 0);
 	/* Popovers anchored to the item are children of the host. */
-	children = panel && count(MSG(id, panel, "childWindows"));
+	children = panel && mak4_count(MSG(id, panel, "childWindows"));
 	hostedorigin = panel ? MSG1(CGRect, panel, "convertRectToScreen:", CGRect,
 	    MSG2(CGRect, root, "convertRect:toView:", CGRect, MSG(CGRect, root,
 	    "bounds"), id, 0)).origin : CGPointZero;
@@ -2854,33 +2792,33 @@ publishedframe(id entry, CGFloat x, CGFloat y, CGSize size, CGFloat cellh,
 	id applet, icon, label, item = itemof(entry);
 	double position;
 
-	put(surface, "window", MSG1(id, CLS("NSNumber"),
+	mak4_put(surface, "window", MSG1(id, CLS("NSNumber"),
 	    "numberWithUnsignedLongLong:", unsigned long long, itemidentity(entry)));
-	put(surface, "sequence", MSG1(id, CLS("NSNumber"),
+	mak4_put(surface, "sequence", MSG1(id, CLS("NSNumber"),
 	    "numberWithUnsignedLongLong:", unsigned long long,
 	    mak4_status_entry_sequence(entry)));
-	put(surface, "port", mak4_remote_own_port());
-	put(surface, "raster", boolean(d->raster));
-	put(surface, "scale", number(scale));
-	put(surface, "x", number(x - panelright));
-	put(surface, "y", number(y - panely));
-	put(surface, "width", number(size.width));
-	put(surface, "height", number(cellh));
-	put(surface, "length", number(d->applet || owntray(entry) ?
+	mak4_put(surface, "port", mak4_remote_own_port());
+	mak4_put(surface, "raster", mak4_boolean(d->raster));
+	mak4_put(surface, "scale", mak4_number(scale));
+	mak4_put(surface, "x", mak4_number(x - panelright));
+	mak4_put(surface, "y", mak4_number(y - panely));
+	mak4_put(surface, "width", mak4_number(size.width));
+	mak4_put(surface, "height", mak4_number(cellh));
+	mak4_put(surface, "length", mak4_number(d->applet || owntray(entry) ?
 	    22 : size.width));
 	if (d->scene) {
 		if (d->applet) {
-			put(surface, "applet", STR(d->applet));
-			put(surface, "interactive", boolean(1));
+			mak4_put(surface, "applet", STR(d->applet));
+			mak4_put(surface, "interactive", mak4_boolean(1));
 			if (d->open && !strcmp(d->applet, "controlcenter"))
-				put(surface, "icon", STR("arrow-up"));
+				mak4_put(surface, "icon", STR("arrow-up"));
 		}
 		view = mak4_status_scene_item(d->root);
 		label = getter(view, "accessibilityLabel");
-		put(surface, "axLabel", kind(label, "NSString") ?
+		mak4_put(surface, "axLabel", mak4_kind(label, "NSString") ?
 		    label : d->scene);
-		put(surface, "axEnabled", boolean(view != nil));
-		put(surface, "position", number(-CGRectGetMaxX(MSG(CGRect,
+		mak4_put(surface, "axEnabled", mak4_boolean(view != nil));
+		mak4_put(surface, "position", mak4_number(-CGRectGetMaxX(MSG(CGRect,
 		    d->original, "frame"))));
 		return surface;
 	}
@@ -2889,13 +2827,13 @@ publishedframe(id entry, CGFloat x, CGFloat y, CGSize size, CGFloat cellh,
 	    mak4_status_accessibility(view, item && MSG(id, item, "menu")));
 	position = mak4_status_preferred_position(item);
 	if (isfinite(position))
-		put(surface, "position", number(position));
+		mak4_put(surface, "position", mak4_number(position));
 	if ((applet = viewstring(view, "mak4TrayApplet"))) {
-		put(surface, "applet", applet);
+		mak4_put(surface, "applet", applet);
 		if ((icon = viewstring(view, "mak4TrayAppletIcon")))
-			put(surface, "icon", icon);
+			mak4_put(surface, "icon", icon);
 		if ((label = viewstring(view, "mak4TrayAppletLabel")))
-			put(surface, "label", label);
+			mak4_put(surface, "label", label);
 	}
 	return surface;
 }
@@ -2907,12 +2845,12 @@ renderframe(id entry, CGRect frame, CGFloat scale)
 	IOSurfaceRef surface;
 	IOSurfaceRef previous;
 	int published = 0;
-	id foreground = get(configuration, "text");
+	id foreground = mak4_get(configuration, "text");
 
-	if (count(foreground) == 3)
+	if (mak4_count(foreground) == 3)
 		mak4_status_render_appearance(d->root,
-		    MSG(double, at(foreground, 0), "doubleValue"), MSG(double, at(foreground, 1), "doubleValue"),
-		    MSG(double, at(foreground, 2), "doubleValue"));
+		    MSG(double, mak4_at(foreground, 0), "doubleValue"), MSG(double, mak4_at(foreground, 1), "doubleValue"),
+		    MSG(double, mak4_at(foreground, 2), "doubleValue"));
 	mak4_status_views_rendering(1);
 	surface = mak4_status_render_cached(&d->canvas,
 	    d->scene ? nil : d->root, d->button ? d->button : d->root,
@@ -3048,20 +2986,20 @@ sourcesurface(id entry, CGFloat x, CGFloat y, CGSize size, CGFloat cellh,
 	if (!context)
 		return 0;
 	surface = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	put(surface, "window", integer(MSG(long, d->host, "windowNumber")));
-	put(surface, "context", integer(context));
-	put(surface, "port", mak4_remote_own_port());
-	put(surface, "x", number(x - panelright));
-	put(surface, "y", number(y - panely));
-	put(surface, "width", number(size.width));
-	put(surface, "height", number(cellh));
-	put(surface, "length", number(length));
-	put(surface, "sequence", MSG1(id, CLS("NSNumber"),
+	mak4_put(surface, "window", mak4_integer(MSG(long, d->host, "windowNumber")));
+	mak4_put(surface, "context", mak4_integer(context));
+	mak4_put(surface, "port", mak4_remote_own_port());
+	mak4_put(surface, "x", mak4_number(x - panelright));
+	mak4_put(surface, "y", mak4_number(y - panely));
+	mak4_put(surface, "width", mak4_number(size.width));
+	mak4_put(surface, "height", mak4_number(cellh));
+	mak4_put(surface, "length", mak4_number(length));
+	mak4_put(surface, "sequence", MSG1(id, CLS("NSNumber"),
 	    "numberWithUnsignedLongLong:", unsigned long long,
 	    mak4_status_entry_sequence(entry)));
 	position = mak4_status_preferred_position(itemof(entry));
 	if (isfinite(position))
-		put(surface, "position", number(position));
+		mak4_put(surface, "position", mak4_number(position));
 	return surface;
 }
 
@@ -3071,8 +3009,8 @@ publishtray(id surfaces)
 	id body = MSG(id, CLS("NSMutableDictionary"), "dictionary"), message;
 	kern_return_t result;
 
-	put(body, "pid", integer(getpid()));
-	put(body, "surfaces", surfaces);
+	mak4_put(body, "pid", mak4_integer(getpid()));
+	mak4_put(body, "surfaces", surfaces);
 	message = mak4_remote_encode(body);
 	if (publishedsurfaces && MSG1(BOOL, publishedsurfaces, "isEqual:", id,
 	    message))
@@ -3201,8 +3139,8 @@ syncscenes(void)
 	windows = mak4_status_scene_windows();
 	found = 0;
 	copy = MSG(id, entries, "copy");
-	for (i = 0; i < count(copy); i++) {
-		entry = at(copy, i);
+	for (i = 0; i < mak4_count(copy); i++) {
+		entry = mak4_at(copy, i);
 		d = data(entry);
 		if (!d->scene)
 			continue;
@@ -3220,8 +3158,8 @@ syncscenes(void)
 	}
 	CFRelease(copy);
 	names = MSG(id, windows, "allKeys");
-	for (i = 0; i < count(names); i++) {
-		name = at(names, i);
+	for (i = 0; i < mak4_count(names); i++) {
+		name = mak4_at(names, i);
 		identifier = text(name);
 		applet = mak4_status_scene_applet(identifier);
 		if (!applet && mak4_status_scene_builtin(identifier))
@@ -3279,11 +3217,11 @@ layout(void)
 	if (scenesdirty)
 		syncscenes();
 	copy = MSG(id, entries, "copy");
-	shown = calloc(count(copy) + 1, sizeof(*shown));
+	shown = calloc(mak4_count(copy) + 1, sizeof(*shown));
 	if (!shown)
 		abort();
-	for (i = 0; i < count(copy); i++) {
-		entry = at(copy, i);
+	for (i = 0; i < mak4_count(copy); i++) {
+		entry = mak4_at(copy, i);
 		d = data(entry);
 		if (d->scene) {
 			shown[n++] = entry;
@@ -3325,7 +3263,7 @@ schedulelayout(void)
 {
 	unsigned long scheduled;
 
-	if (!mainthread()) {
+	if (!mak4_mainthread()) {
 		dispatch_group_enter(mak4_calls());
 		dispatch_async(dispatch_get_main_queue(), ^{
 			schedulelayout();
@@ -3390,8 +3328,8 @@ removepairs(id *pairs)
 {
 	unsigned long i;
 
-	for (i = 0; *pairs && i + 1 < count(*pairs); i += 2) {
-		MSG1(void, at(*pairs, i), "removeObserver:", id, at(*pairs, i + 1));
+	for (i = 0; *pairs && i + 1 < mak4_count(*pairs); i += 2) {
+		MSG1(void, mak4_at(*pairs, i), "removeObserver:", id, mak4_at(*pairs, i + 1));
 		--observing;
 	}
 	assign(pairs, 0);
@@ -3403,11 +3341,11 @@ clocksback(void)
 	id clock, item;
 	unsigned long i;
 
-	for (i = 0; i < count(inertclocks); i++) {
-		clock = at(inertclocks, i);
+	for (i = 0; i < mak4_count(inertclocks); i++) {
+		clock = mak4_at(inertclocks, i);
 		/* A detached clock gets a fresh window, registered as it wakes;
 		 * otherwise its retired registration is installed again. */
-		if ((item = get(clock, "item"))) {
+		if ((item = mak4_get(clock, "item"))) {
 			mak4_status_registration_restore(item);
 			mak4_status_lifecycle_active(item);
 		}
@@ -3435,8 +3373,8 @@ restore(int keepcache)
 	/* An owner callback can raise while an item goes back; the others and
 	 * every hook still must. */
 	copy = entries ? MSG(id, entries, "copy") : 0;
-	for (i = 0; i < count(copy); i++) {
-		u.entry = entry = at(copy, i);
+	for (i = 0; i < mak4_count(copy); i++) {
+		u.entry = entry = mak4_at(copy, i);
 		if (mak4_try(unhostwork, &u)) {
 			fprintf(stderr, "Status restoration failed\n");
 			MSG1(void, entries, "removeObject:", id, entry);
@@ -3462,8 +3400,8 @@ restore(int keepcache)
 	}
 	if (configuration) {
 		empty = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		put(empty, "pid", integer(getpid()));
-		put(empty, "surfaces", MSG(id, CLS("NSArray"), "array"));
+		mak4_put(empty, "pid", mak4_integer(getpid()));
+		mak4_put(empty, "surfaces", MSG(id, CLS("NSArray"), "array"));
 		if (pixeltransport)
 			mak4_status_owner_message(pixeltransport, "tray",
 			    MSG(const char *, mak4_remote_encode(empty),
@@ -3609,8 +3547,8 @@ statusline(void)
 	char *result;
 
 	frames = MSG(id, CLS("NSMutableString"), "string");
-	for (i = 0; i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		d = data(entry);
 		item = itemof(entry);
 		if (d->retired)
@@ -3640,9 +3578,9 @@ statusline(void)
 			    "frame")))));
 		}
 	}
-	for (i = 0; i < count(inertclocks); i++) {
-		entry = at(inertclocks, i);
-		if (get(entry, "item")) {
+	for (i = 0; i < mak4_count(inertclocks); i++) {
+		entry = mak4_at(inertclocks, i);
+		if (mak4_get(entry, "item")) {
 			++inert;
 			++retiredclocks;
 		}
@@ -3661,7 +3599,7 @@ statusline(void)
 	    "unsupported=%lu, drags=%lu, keptClasses=%lu, moduleHook=%s, "
 	    "bounded=%lu, sourceContexts=%lu, trayPublishes=%lu, observers=%lu, "
 	    "lifecycleItems=%lu, lifecycleError=%s, recentEvents=%s.\n", installed ? "PASS:" : "ERROR:",
-	    installed ? "on" : "off", count(entries), customs, rasters,
+	    installed ? "on" : "off", mak4_count(entries), customs, rasters,
 	    text(raster), retireditems, displayrequests, rastermarks,
 	    pixelrenders, pixelpublishes, pixelunchanged, pixelfailures,
 	    pixelrecycled, installed, bound, capable, installed ? restrictedowner() : 0,
@@ -3685,19 +3623,19 @@ applypanellayout(id object)
 	id parts;
 	unsigned long n;
 
-	if (!kind(object, "NSString"))
+	if (!mak4_kind(object, "NSString"))
 		return;
 	parts = MSG1(id, object, "componentsSeparatedByString:", id, STR(" "));
-	n = count(parts);
-	if (!installed || (n != 5 && n != 7) || MSG(int, at(parts, 0),
+	n = mak4_count(parts);
+	if (!installed || (n != 5 && n != 7) || MSG(int, mak4_at(parts, 0),
 	    "intValue") != getpid())
 		return;
-	panelright = MSG(double, at(parts, 1), "doubleValue");
-	panely = MSG(double, at(parts, 2), "doubleValue");
-	panelheight = MSG(double, at(parts, 3), "doubleValue");
-	panelvisible = MSG(BOOL, at(parts, 4), "boolValue");
-	panelspace = n == 7 ? MSG(long long, at(parts, 5), "longLongValue") : 0;
-	paneloverview = n == 7 ? MSG(BOOL, at(parts, 6), "boolValue") : 0;
+	panelright = MSG(double, mak4_at(parts, 1), "doubleValue");
+	panely = MSG(double, mak4_at(parts, 2), "doubleValue");
+	panelheight = MSG(double, mak4_at(parts, 3), "doubleValue");
+	panelvisible = MSG(BOOL, mak4_at(parts, 4), "boolValue");
+	panelspace = n == 7 ? MSG(long long, mak4_at(parts, 5), "longLongValue") : 0;
+	paneloverview = n == 7 ? MSG(BOOL, mak4_at(parts, 6), "boolValue") : 0;
 	schedulelayout();
 }
 
@@ -3935,12 +3873,6 @@ deliverinput(id entry, struct mak4_status_input in)
 CGRect NSRectFromString(id string);
 CGSize NSSizeFromString(id string);
 
-static double
-doubleof(id value)
-{
-	return value ? MSG(double, value, "doubleValue") : 0;
-}
-
 static void
 cancelinput(id entry)
 {
@@ -3963,19 +3895,19 @@ placeraster(id entry, id frames)
 	unsigned long i;
 
 	d->slotVisible = NO;
-	for (i = 0; i < count(frames); i++) {
-		frame = at(frames, i);
-		if (MSG(unsigned long long, get(frame, "window"),
+	for (i = 0; i < mak4_count(frames); i++) {
+		frame = mak4_at(frames, i);
+		if (MSG(unsigned long long, mak4_get(frame, "window"),
 		    "unsignedLongLongValue") != itemidentity(entry))
 			continue;
-		scale = doubleof(get(frame, "scale"));
+		scale = mak4_double(mak4_get(frame, "scale"));
 		if (isfinite(scale) && scale > 0 && scale != d->slotScale) {
 			d->slotScale = scale;
 			d->dirty = YES;
 		}
 		/* A host without cells leaves the owner's own sizes. */
-		cellvalue = get(frame, "cell");
-		cell = kind(cellvalue, "NSString") ? NSSizeFromString(cellvalue) :
+		cellvalue = mak4_get(frame, "cell");
+		cell = mak4_kind(cellvalue, "NSString") ? NSSizeFromString(cellvalue) :
 		    CGSizeZero;
 		if (isfinite(cell.width) && isfinite(cell.height) &&
 		    cell.width > 0 && cell.height > 0 &&
@@ -3984,13 +3916,13 @@ placeraster(id entry, id frames)
 			d->dirty = YES;
 		}
 		d->pixelBound = d->raster;
-		d->slotVisible = MSG(BOOL, get(frame, "visible"), "boolValue");
-		setslot(entry, NSRectFromString(get(frame, "frame")));
-		popup = get(frame, "popup");
-		d->popupEdge = kind(popup, "NSNumber") ? doubleof(popup) : NAN;
-		d->popupSpacing = doubleof(get(frame, "popupSpacing"));
+		d->slotVisible = MSG(BOOL, mak4_get(frame, "visible"), "boolValue");
+		setslot(entry, NSRectFromString(mak4_get(frame, "frame")));
+		popup = mak4_get(frame, "popup");
+		d->popupEdge = mak4_kind(popup, "NSNumber") ? mak4_double(popup) : NAN;
+		d->popupSpacing = mak4_double(mak4_get(frame, "popupSpacing"));
 		if (!d->scene)
-			setpaneldrawn(entry, MSG(BOOL, get(frame, "drawn"),
+			setpaneldrawn(entry, MSG(BOOL, mak4_get(frame, "drawn"),
 			    "boolValue"));
 		break;
 	}
@@ -4013,21 +3945,21 @@ placesourceentry(id entry, id frames)
 	d->nativeInput = YES;
 	mak4_hosted_panel_input(d->host, YES);
 	MSG1(void, d->host, "_setOcclusionStateIsVisible:", BOOL, YES);
-	for (i = 0; i < count(frames); i++) {
-		frame = at(frames, i);
-		if (MSG(long, get(frame, "window"), "integerValue") ==
+	for (i = 0; i < mak4_count(frames); i++) {
+		frame = mak4_at(frames, i);
+		if (MSG(long, mak4_get(frame, "window"), "integerValue") ==
 		    MSG(long, d->host, "windowNumber")) {
 			placement = frame;
 			break;
 		}
 	}
-	d->slotVisible = placement && MSG(BOOL, get(placement, "visible"),
+	d->slotVisible = placement && MSG(BOOL, mak4_get(placement, "visible"),
 	    "boolValue");
-	popup = get(placement, "popup");
-	d->popupEdge = kind(popup, "NSNumber") ? doubleof(popup) : NAN;
-	d->popupSpacing = doubleof(get(placement, "popupSpacing"));
+	popup = mak4_get(placement, "popup");
+	d->popupEdge = mak4_kind(popup, "NSNumber") ? mak4_double(popup) : NAN;
+	d->popupSpacing = mak4_double(mak4_get(placement, "popupSpacing"));
 	if (placement) {
-		setslot(entry, NSRectFromString(get(placement, "frame")));
+		setslot(entry, NSRectFromString(mak4_get(placement, "frame")));
 		ownview = getter(itemof(entry), "view");
 		own = flagor(ownview, "mak4OwnTrayView", 0);
 		placesource(entry, d->panelSlot, own ? d->panelSlot.size :
@@ -4054,8 +3986,8 @@ applysourcelayout(id frames)
 	if (!installed)
 		return;
 	copy = MSG(id, entries, "copy");
-	for (i = 0; i < count(copy); i++) {
-		entry = at(copy, i);
+	for (i = 0; i < mak4_count(copy); i++) {
+		entry = mak4_at(copy, i);
 		if (data(entry)->raster || data(entry)->scene)
 			placeraster(entry, frames);
 		else
@@ -4070,8 +4002,8 @@ resetpixels(int unbind)
 	unsigned long i;
 	Entry *d;
 
-	for (i = 0; i < count(entries); i++) {
-		d = data(at(entries, i));
+	for (i = 0; i < mak4_count(entries); i++) {
+		d = data(mak4_at(entries, i));
 		if (!d->raster)
 			continue;
 		if (d->pixels) {
@@ -4134,16 +4066,16 @@ remoteax(const char *argument)
 	if (!installed)
 		return reply;
 	copy = MSG(id, entries, "copy");
-	for (i = 0; i < count(copy); i++) {
-		entry = at(copy, i);
+	for (i = 0; i < mak4_count(copy); i++) {
+		entry = mak4_at(copy, i);
 		item = itemof(entry);
 		if ((!data(entry)->raster && !data(entry)->scene) ||
 		    !slotshown(entry) || !MSG1(BOOL, format("%llu",
 		    (unsigned long long)itemidentity(entry)), "isEqual:", id,
-		    at(parts, 0)))
+		    mak4_at(parts, 0)))
 			continue;
 		if (data(entry)->scene) {
-			if (count(parts) == 1 && pressscene(entry, 0))
+			if (mak4_count(parts) == 1 && pressscene(entry, 0))
 				reply = "PASS: accessibility press delivered.\n";
 			break;
 		}
@@ -4179,8 +4111,8 @@ releasedpixels(const char *argument)
 
 	if (sscanf(argument, "%llu %llu", &identity, &surface) != 2)
 		return "ERROR: malformed remote-pixels-released.\n";
-	for (i = 0; installed && i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; installed && i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		d = data(entry);
 		if (!d->raster || itemidentity(entry) != identity || !d->released ||
 		    IOSurfaceGetID(d->released) != surface)
@@ -4230,8 +4162,8 @@ remoteinput(const char *argument)
 
 	if (!mak4_status_input_parse(argument, &in))
 		return "ERROR: malformed remote-input.\n";
-	for (i = 0; installed && i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; installed && i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		if ((!data(entry)->raster && !data(entry)->scene) ||
 		    itemidentity(entry) != in.identity)
 			continue;
@@ -4255,8 +4187,8 @@ retrypixels(const char *command, const char *argument)
 	id entry;
 	Entry *d;
 
-	for (i = 0; installed && i < count(entries); i++) {
-		entry = at(entries, i);
+	for (i = 0; installed && i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
 		d = data(entry);
 		if (!d->raster || (!all && itemidentity(entry) != identity))
 			continue;
@@ -4303,14 +4235,14 @@ watchhost(void)
 		watchpanel("org.mak4.panel.source-layout", ^(id note) {
 			id object = MSG(id, note, "object"), layout;
 
-			if (pixeltransport || !kind(object, "NSString"))
+			if (pixeltransport || !mak4_kind(object, "NSString"))
 				return;
 			layout = mak4_remote_decode(object);
-			if (kind(layout, "NSDictionary") && MSG1(BOOL,
-			    get(layout, "port"), "isEqual:", id,
-			    mak4_remote_own_port()) && kind(get(layout, "frames"),
+			if (mak4_kind(layout, "NSDictionary") && MSG1(BOOL,
+			    mak4_get(layout, "port"), "isEqual:", id,
+			    mak4_remote_own_port()) && mak4_kind(mak4_get(layout, "frames"),
 			    "NSArray"))
-				applysourcelayout(get(layout, "frames"));
+				applysourcelayout(mak4_get(layout, "frames"));
 		});
 	}
 	/* A (re)started panel host asks every owner for its width again. */
@@ -4335,23 +4267,23 @@ validate(id config)
 	id assets, owner;
 	double m[4];
 
-	if (!kind(config, "NSDictionary"))
+	if (!mak4_kind(config, "NSDictionary"))
 		return "ERROR: missing or invalid bar.json.\n";
 	if ((error = mak4_surface_validate(config)))
 		return error;
-	assets = get(config, "panelAssets");
-	owner = get(config, "backgroundOwner");
-	if (assets && (!kind(assets, "NSString") || !MSG(unsigned long, assets,
+	assets = mak4_get(config, "panelAssets");
+	owner = mak4_get(config, "backgroundOwner");
+	if (assets && (!mak4_kind(assets, "NSString") || !MSG(unsigned long, assets,
 	    "length")))
 		return "ERROR: invalid panelAssets.\n";
-	if (owner && (!kind(owner, "NSString") || !MSG(unsigned long, owner,
+	if (owner && (!mak4_kind(owner, "NSString") || !MSG(unsigned long, owner,
 	    "length")))
 		return "ERROR: invalid backgroundOwner.\n";
 	if (assets && !mak4_panel_margins(text(assets), MSG1(BOOL,
-	    get(config, "location"), "isEqual:", id, STR("bottom")) ? "bottom" :
+	    mak4_get(config, "location"), "isEqual:", id, STR("bottom")) ? "bottom" :
 	    "top", m))
 		return "ERROR: Oxygen panel: unreadable panel assets.\n";
-	if (!MSG(BOOL, get(config, "integrated"), "boolValue"))
+	if (!MSG(BOOL, mak4_get(config, "integrated"), "boolValue"))
 		return "ERROR: status items are hosted only by an integrated "
 		    "panel.\n";
 	return NULL;
@@ -4393,8 +4325,8 @@ set(const char *path)
 		height = mak4_surface_for(parsed, MSG(CGRect, first, "frame"),
 		    mak4_native_fullscreen(mak4_screen_display(first)),
 		    1).thickness;
-	hostcustom = MSG(BOOL, get(parsed, "customViews"), "boolValue");
-	value = get(parsed, "windowlessButtons");
+	hostcustom = MSG(BOOL, mak4_get(parsed, "customViews"), "boolValue");
+	value = mak4_get(parsed, "windowlessButtons");
 	hostbuttons = value ? MSG(BOOL, value, "boolValue") : 1;
 	panelright = -1;
 	announcedwidth = -1;
@@ -4409,10 +4341,10 @@ set(const char *path)
 	hookbackgrounds();
 	/* Popups over KWin's blur take the panel's body: the theme
 	 * background at Oxygen's 70%. */
-	background = get(parsed, "background");
-	if (kind(background, "NSArray") && count(background) == 3)
-		mak4_popup_material_install(doubleof(at(background, 0)),
-		    doubleof(at(background, 1)), doubleof(at(background, 2)), 0.7);
+	background = mak4_get(parsed, "background");
+	if (mak4_kind(background, "NSArray") && mak4_count(background) == 3)
+		mak4_popup_material_install(mak4_double(mak4_at(background, 0)),
+		    mak4_double(mak4_at(background, 1)), mak4_double(mak4_at(background, 2)), 0.7);
 	if (hostcustom && hookmodules()) {
 		hookmodulekey(objc_getClass(moduleclassname));
 		modulestate = "on";
@@ -4512,7 +4444,7 @@ answer(void *context)
 		c->reply = releasedpixels(argument);
 	else if (!strcmp(command, "remote-layout")) {
 		frames = mak4_remote_decode(STR(argument));
-		if (!kind(frames, "NSArray"))
+		if (!mak4_kind(frames, "NSArray"))
 			c->reply = "ERROR: malformed source layout.\n";
 		else {
 			applysourcelayout(frames);
@@ -4548,7 +4480,7 @@ mak4_menubar_status_call(const char *command, const char *argument)
 	struct Call c = {command, argument ? argument : "", NULL, NULL};
 	const char *reply;
 
-	if (mainthread())
+	if (mak4_mainthread())
 		answer(&c);
 	else
 		dispatch_sync_f(dispatch_get_main_queue(), &c, answer);
@@ -4574,8 +4506,8 @@ disposeproxies(void)
 	n = (size_t)snprintf(prefix, sizeof(prefix), "%s_",
 	    TEXT(MAK4_STATUS_CLASS));
 	all = MSG(id, proxies, "allObjects");
-	for (i = 0; i < count(all); i++) {
-		type = at(all, i);
+	for (i = 0; i < mak4_count(all); i++) {
+		type = mak4_at(all, i);
 		if (strncmp(class_getName((Class)type), prefix, n))
 			continue;
 		MSG1(void, proxies, "removeObject:", id, type);

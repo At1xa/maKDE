@@ -15,16 +15,6 @@ static id observer;
 static void (*listener)(void);
 static unsigned generation;
 
-static void
-assign(id *field, id value)
-{
-	if (value)
-		CFRetain(value);
-	if (*field)
-		CFRelease(*field);
-	*field = value;
-}
-
 void
 mak4_icon_owner_watch(void (*changed)(void))
 {
@@ -37,7 +27,7 @@ mak4_icon_owner_watch(void (*changed)(void))
 	current = ++generation;
 	if (observer) {
 		MSG1(void, center, "removeObserver:", id, observer);
-		assign(&observer, 0);
+		mak4_assign(&observer, 0);
 	}
 	listener = changed;
 	if (!changed)
@@ -47,7 +37,7 @@ mak4_icon_owner_watch(void (*changed)(void))
 		if (current == generation && listener)
 			listener();
 	};
-	assign(&observer, MSG4(id, center,
+	mak4_assign(&observer, MSG4(id, center,
 	    "addObserverForName:object:queue:usingBlock:", id,
 	    STR("org.mak4.status-items.changed"), id, 0, id,
 	    MSG(id, CLS("NSOperationQueue"), "mainQueue"), void (^)(id),
@@ -94,7 +84,7 @@ void
 mak4_icon_owner_set(unsigned kind, id item)
 {
 	if (!owners)
-		assign(&owners, MSG(id, CLS("NSMapTable"),
+		mak4_assign(&owners, MSG(id, CLS("NSMapTable"),
 		    "strongToWeakObjectsMapTable"));
 	if (item)
 		MSG2(void, owners, "setObject:forKey:", id, item, id, key(kind));
@@ -106,7 +96,7 @@ void
 mak4_icon_owner_clear(void)
 {
 	mak4_icon_owner_watch(NULL);
-	assign(&owners, 0);
+	mak4_assign(&owners, 0);
 }
 
 static id

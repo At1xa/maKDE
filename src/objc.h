@@ -53,6 +53,105 @@ mak4_string(const char *s)
 	    NULL, s, kCFStringEncodingUTF8), sel_registerName("autorelease"));
 }
 #define STR(s) mak4_string(s)
+
+static inline void
+mak4_assign(void *field, id value)
+{
+	id *slot = (id *)field;
+
+	if (value)
+		CFRetain(value);
+	if (*slot)
+		CFRelease(*slot);
+	*slot = value;
+}
+
+static inline id
+mak4_get(id dictionary, const char *key)
+{
+	return dictionary ? MSG1(id, dictionary, "objectForKey:", id,
+	    STR(key)) : 0;
+}
+
+static inline void
+mak4_put(id dictionary, const char *key, id value)
+{
+	MSG2(void, dictionary, "setObject:forKey:", id, value, id, STR(key));
+}
+
+static inline unsigned long
+mak4_count(id collection)
+{
+	return collection ? MSG(unsigned long, collection, "count") : 0;
+}
+
+static inline id
+mak4_at(id array, unsigned long i)
+{
+	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
+}
+
+static inline int
+mak4_kind(id object, const char *name)
+{
+	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
+}
+
+static inline id
+mak4_number(double value)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, value);
+}
+
+static inline id
+mak4_integer(long value)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, value);
+}
+
+static inline id
+mak4_boolean(int value)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, value != 0);
+}
+
+static inline unsigned long
+mak4_length(id string)
+{
+	return string ? MSG(unsigned long, string, "length") : 0;
+}
+
+static inline double
+mak4_uptime(void)
+{
+	return MSG(double, MSG(id, CLS("NSProcessInfo"), "processInfo"),
+	    "systemUptime");
+}
+
+static inline int
+mak4_mainthread(void)
+{
+	return MSG(BOOL, CLS("NSThread"), "isMainThread");
+}
+
+static inline int
+mak4_flag(id value)
+{
+	return value && MSG(BOOL, value, "boolValue");
+}
+
+static inline double
+mak4_double(id value)
+{
+	return value ? MSG(double, value, "doubleValue") : 0;
+}
+
+static inline void
+mak4_releasing(id *object)
+{
+	if (*object)
+		CFRelease(*object);
+}
 #endif
 
 /* Exported by libobjc; unlike objc_loadWeak it leaves no autoreleased

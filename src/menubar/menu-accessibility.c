@@ -293,12 +293,6 @@ mak4_menu_ax_bind(id element, id view, long index)
 		unqueue();
 }
 
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
-}
-
 /* An autoreleased array, or 0 when an element cannot be created. */
 id
 mak4_menu_ax_update(id view, id elements, const struct Mak4MenuAXModel *before,
@@ -316,7 +310,7 @@ mak4_menu_ax_update(id view, id elements, const struct Mak4MenuAXModel *before,
 	n = elements ? MSG(unsigned long, elements, "count") : 0;
 	for (i = 0; i < n && i < before->count; i++)
 		CFDictionarySetValue(known, before->identity(before->context, i),
-		    at(elements, i));
+		    mak4_at(elements, i));
 	updated = MSG1(id, CLS("NSMutableArray"), "arrayWithCapacity:",
 	    unsigned long, after->count);
 	for (i = 0; i < after->count; i++) {
@@ -333,7 +327,7 @@ mak4_menu_ax_update(id view, id elements, const struct Mak4MenuAXModel *before,
 	/* Bind only after preparation succeeds. Removed items cannot keep a
 	 * queued press; retained identities follow their new index. */
 	for (i = 0; i < after->count; i++) {
-		mak4_menu_ax_bind(at(updated, i), view, (long)i);
+		mak4_menu_ax_bind(mak4_at(updated, i), view, (long)i);
 		CFDictionaryRemoveValue(known, after->identity(after->context, i));
 	}
 	n = (unsigned long)CFDictionaryGetCount(known);

@@ -85,70 +85,11 @@ static void layout(void);
 static void restore(int keepcache);
 
 static void
-assign(id *field, id value)
-{
-	if (value)
-		CFRetain(value);
-	if (*field)
-		CFRelease(*field);
-	*field = value;
-}
-
-static void
 fail(const char *reason)
 {
 	MSG(void, MSG3(id, CLS("NSException"),
 	    "exceptionWithName:reason:userInfo:", id,
 	    NSInternalInconsistencyException, id, STR(reason), id, 0), "raise");
-}
-
-static unsigned long
-count(id array)
-{
-	return array ? MSG(unsigned long, array, "count") : 0;
-}
-
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
-}
-
-static int
-kind(id object, const char *name)
-{
-	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
-}
-
-static id
-get(id dictionary, const char *key)
-{
-	return MSG1(id, dictionary, "objectForKey:", id, STR(key));
-}
-
-static void
-put(id dictionary, const char *key, id value)
-{
-	MSG2(void, dictionary, "setObject:forKey:", id, value, id, STR(key));
-}
-
-static id
-number(double value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, value);
-}
-
-static id
-integer(long value)
-{
-	return MSG1(id, CLS("NSNumber"), "numberWithLong:", long, value);
-}
-
-static double
-uptime(void)
-{
-	return MSG(double, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-	    "systemUptime");
 }
 
 static int
@@ -332,13 +273,6 @@ presented(int *on)
 }
 
 static void
-releasing(id *object)
-{
-	if (*object)
-		CFRelease(*object);
-}
-
-static void
 popup(id view, CGRect rect, id source)
 {
 	id snapshot, shown, menu, window;
@@ -388,7 +322,7 @@ popup(id view, CGRect rect, id source)
 	mak4_native_events_install(&mak4_menu_input_events);
 	on = 1;
 	if (timing.pressed >= 0) {
-		now = uptime();
+		now = mak4_uptime();
 		timing.deliveryms = (timing.delivered - timing.pressed) * 1000;
 		timing.preparems = (now - timing.delivered) * 1000;
 		timing.totalms = (now - timing.pressed) * 1000;
@@ -416,7 +350,7 @@ track(id view, long index)
 	 * included: the group holds it back until tracking returns. */
 	int entered __attribute__((cleanup(leave))) = 0;
 	/* Held locally: opening a dynamic menu can rebuild entries. */
-	id held __attribute__((cleanup(releasing))) = 0;
+	id held __attribute__((cleanup(mak4_releasing))) = 0;
 	const struct Mak4MenuEntry *entry;
 	id item, source, menu;
 	CGRect rect;
@@ -446,12 +380,6 @@ track(id view, long index)
 	}
 }
 
-static unsigned long
-length(id string)
-{
-	return string ? MSG(unsigned long, string, "length") : 0;
-}
-
 /* A menu item's title source: its attributed title, the application name
  * for the application menu, or its title. */
 static id
@@ -459,7 +387,7 @@ titlesource(id item, int first)
 {
 	id attributed = MSG(id, item, "attributedTitle"), title, name;
 
-	if (length(attributed))
+	if (mak4_length(attributed))
 		return attributed;
 	title = MSG(id, item, "title");
 	if (first && MSG(id, item, "submenu")) {
@@ -492,8 +420,8 @@ current(void)
 	items = represented();
 	application = MSG(id, MSG(id, MSG(id, NSApp, "mainMenu"), "itemArray"),
 	    "firstObject");
-	for (i = 0; i < count(items); i++) {
-		item = at(items, i);
+	for (i = 0; i < mak4_count(items); i++) {
+		item = mak4_at(items, i);
 		if (MSG(BOOL, item, "isHidden"))
 			continue;
 		entry = mak4_menu_model_entry(model, n);
@@ -516,12 +444,12 @@ build(void)
 	if (!prepared)
 		fail("Cannot build menu model");
 	for (i = 0; i < mak4_menu_model_count(prepared); i++)
-		if (kind(mak4_menu_model_entry(prepared, i)->source,
+		if (mak4_kind(mak4_menu_model_entry(prepared, i)->source,
 		    "NSAttributedString"))
 			attributed++;
 	lines += mak4_menu_model_count(prepared);
 	rebuilds++;
-	assign(&model, prepared);
+	mak4_assign(&model, prepared);
 }
 
 static void
@@ -548,10 +476,10 @@ titles(void)
 	for (i = 0; i < mak4_menu_model_count(model); i++) {
 		entry = mak4_menu_model_entry(model, i);
 		title = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		put(title, "title", entry->title ? entry->title : STR(""));
-		put(title, "x", number(CGRectGetMinX(entry->rect)));
-		put(title, "width", number(entry->rect.size.width));
-		put(title, "enabled", MSG1(id, CLS("NSNumber"), "numberWithBool:",
+		mak4_put(title, "title", entry->title ? entry->title : STR(""));
+		mak4_put(title, "x", mak4_number(CGRectGetMinX(entry->rect)));
+		mak4_put(title, "width", mak4_number(entry->rect.size.width));
+		mak4_put(title, "enabled", MSG1(id, CLS("NSNumber"), "numberWithBool:",
 		    BOOL, MSG(BOOL, entry->item, "isEnabled")));
 		MSG1(void, result, "addObject:", id, title);
 	}
@@ -570,33 +498,33 @@ publish(int retiring)
 	double width = ceil(menuend());
 
 	shown = retiring || !model ? MSG(id, CLS("NSArray"), "array") : titles();
-	for (i = 0; !retiring && i < count(views); i++) {
-		view = at(views, i);
+	for (i = 0; !retiring && i < mak4_count(views); i++) {
+		view = mak4_at(views, i);
 		if (!(source = mak4_menu_sources_find(&sources, data(view)->source)))
 			continue;
 		slot = hostedframe(view);
 		surface = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		put(surface, "window", integer(source->id));
-		put(surface, "port", mak4_remote_own_port());
-		put(surface, "target", STR(source->key));
-		put(surface, "width", number(width > 1 ? width : 1));
-		put(surface, "height", number(slot.size.width <= 0 ||
+		mak4_put(surface, "window", mak4_integer(source->id));
+		mak4_put(surface, "port", mak4_remote_own_port());
+		mak4_put(surface, "target", STR(source->key));
+		mak4_put(surface, "width", mak4_number(width > 1 ? width : 1));
+		mak4_put(surface, "height", mak4_number(slot.size.width <= 0 ||
 		    slot.size.height <= 0 ? MSG(CGRect, view, "frame").size.height :
 		    slot.size.height));
-		put(surface, "inset", number(start));
-		put(surface, "titles", shown);
-		put(surface, "open", integer(mak4_menu_session.view == view ?
+		mak4_put(surface, "inset", mak4_number(start));
+		mak4_put(surface, "titles", shown);
+		mak4_put(surface, "open", mak4_integer(mak4_menu_session.view == view ?
 		    mak4_menu_session.index : -1));
 		MSG1(void, list, "addObject:", id, surface);
 	}
 	body = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	put(body, "pid", integer(getpid()));
-	put(body, "end", number(retiring ? -1 : menuend()));
-	put(body, "surfaces", list);
+	mak4_put(body, "pid", mak4_integer(getpid()));
+	mak4_put(body, "end", mak4_number(retiring ? -1 : menuend()));
+	mak4_put(body, "surfaces", list);
 	message = mak4_remote_encode(body);
 	if (published && MSG1(BOOL, published, "isEqual:", id, message))
 		return;
-	assign(&published, message);
+	mak4_assign(&published, message);
 	mak4_remote_publish("menu", message);
 }
 
@@ -605,8 +533,8 @@ adoptall(void)
 {
 	unsigned long i;
 
-	for (i = 0; i < count(views); i++)
-		MSG1(void, at(views, i), "adopt:", id, model);
+	for (i = 0; i < mak4_count(views); i++)
+		MSG1(void, mak4_at(views, i), "adopt:", id, model);
 }
 
 static void
@@ -727,13 +655,13 @@ layoutsources(const struct mak4_space_target *found, size_t n)
 		return;
 	previous = views ? views : MSG(id, CLS("NSMutableArray"), "array");
 	CFRetain(previous);
-	assign(&views, MSG(id, CLS("NSMutableArray"), "array"));
+	mak4_assign(&views, MSG(id, CLS("NSMutableArray"), "array"));
 	for (i = 0; i < sources.n; i++) {
 		source = &sources.v[i];
 		surface = surfacefor(found[i].frame, found[i].fullscreen);
 		view = 0;
-		for (k = 0; k < count(previous); k++) {
-			candidate = at(previous, k);
+		for (k = 0; k < mak4_count(previous); k++) {
+			candidate = mak4_at(previous, k);
 			if (data(candidate)->source == source->id) {
 				view = candidate;
 				break;
@@ -756,8 +684,8 @@ layoutsources(const struct mak4_space_target *found, size_t n)
 		MSG1(void, view, "adopt:", id, model);
 		MSG1(void, views, "addObject:", id, view);
 	}
-	for (k = 0; k < count(previous); k++)
-		dispose(at(previous, k));
+	for (k = 0; k < mak4_count(previous); k++)
+		dispose(mak4_at(previous, k));
 	CFRelease(previous);
 }
 
@@ -780,17 +708,17 @@ layout(void)
 		height = s.thickness;
 		start = CGRectGetMinX(s.content) - CGRectGetMinX(s.frame);
 	}
-	if ((text = get(configuration, "fontSize")))
+	if ((text = mak4_get(configuration, "fontSize")))
 		size = MSG(double, text, "doubleValue");
 	size = size < 8 ? 8 : size > 32 ? 32 : size;
-	if ((name = get(configuration, "font")))
+	if ((name = mak4_get(configuration, "font")))
 		chosen = MSG2(id, CLS("NSFont"), "fontWithName:size:", id, name,
 		    CGFloat, size);
 	if (!chosen)
 		chosen = MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat,
 		    size);
-	assign(&font, chosen);
-	assign(&foreground, mak4_surface_color(get(configuration, "text"),
+	mak4_assign(&font, chosen);
+	mak4_assign(&foreground, mak4_surface_color(mak4_get(configuration, "text"),
 	    MSG(id, CLS("NSColor"), "whiteColor")));
 	build();
 	layoutsources(found, n);
@@ -842,15 +770,15 @@ restore(int keepcache)
 	installed = 0;
 	mak4_native_events_remove();
 	unobserve();
-	for (i = 0; i < count(views); i++)
-		dispose(at(views, i));
-	assign(&views, 0);
+	for (i = 0; i < mak4_count(views); i++)
+		dispose(mak4_at(views, i));
+	mak4_assign(&views, 0);
 	mak4_menu_sources_free(&sources);
 	spacekey[0] = 0;
-	assign(&configuration, 0);
-	assign(&model, 0);
-	assign(&font, 0);
-	assign(&foreground, 0);
+	mak4_assign(&configuration, 0);
+	mak4_assign(&model, 0);
+	mak4_assign(&font, 0);
+	mak4_assign(&foreground, 0);
 	overview = 0;
 	if (!keepcache)
 		mak4_panel_cache_clear();
@@ -967,7 +895,7 @@ watch(void)
 	observe(distributed(), STR("org.mak4.panel.menu-request"), 0,
 	    ^(id note) {
 		(void)note;
-		assign(&published, 0);
+		mak4_assign(&published, 0);
 		publish(0);
 		if (active())
 			visibility(1);
@@ -996,23 +924,23 @@ validate(id config)
 	id assets, owner, value;
 	double m[4];
 
-	if (!kind(config, "NSDictionary"))
+	if (!mak4_kind(config, "NSDictionary"))
 		return "ERROR: missing or invalid bar.json.\n";
-	if ((value = get(config, "font")) && !kind(value, "NSString"))
+	if ((value = mak4_get(config, "font")) && !mak4_kind(value, "NSString"))
 		return "ERROR: invalid font.\n";
 	if ((error = mak4_surface_validate(config)))
 		return error;
-	assets = get(config, "panelAssets");
-	owner = get(config, "backgroundOwner");
-	if (assets && (!kind(assets, "NSString") || !length(assets)))
+	assets = mak4_get(config, "panelAssets");
+	owner = mak4_get(config, "backgroundOwner");
+	if (assets && (!mak4_kind(assets, "NSString") || !mak4_length(assets)))
 		return "ERROR: invalid panelAssets.\n";
-	if (owner && (!kind(owner, "NSString") || !length(owner)))
+	if (owner && (!mak4_kind(owner, "NSString") || !mak4_length(owner)))
 		return "ERROR: invalid backgroundOwner.\n";
 	if (assets && !mak4_panel_margins(MSG(const char *, assets,
-	    "UTF8String"), equal(get(config, "location"), "bottom") ? "bottom" :
+	    "UTF8String"), equal(mak4_get(config, "location"), "bottom") ? "bottom" :
 	    "top", m))
 		return "ERROR: Oxygen panel: unreadable panel assets.\n";
-	if (!MSG(BOOL, get(config, "integrated"), "boolValue"))
+	if (!MSG(BOOL, mak4_get(config, "integrated"), "boolValue"))
 		return "ERROR: the Global Menu runs only in an integrated panel.\n";
 	return NULL;
 }
@@ -1043,7 +971,7 @@ set(const char *path)
 	if (!mak4_native_titles_start())
 		return "ERROR: native title producer retirement unavailable; "
 		    "native titles left intact.\n";
-	assign(&configuration, parsed);
+	mak4_assign(&configuration, parsed);
 	installed = 1;
 	/* Windows keep clear of the panel's thickness, as under a Plasma
 	 * panel. */
@@ -1063,9 +991,9 @@ sourceview(uint32_t id)
 {
 	unsigned long i;
 
-	for (i = 0; i < count(views); i++)
-		if (data(at(views, i))->source == id)
-			return at(views, i);
+	for (i = 0; i < mak4_count(views); i++)
+		if (data(mak4_at(views, i))->source == id)
+			return mak4_at(views, i);
 	return 0;
 }
 
@@ -1104,7 +1032,7 @@ remoteopen(const char *argument)
 			mak4_menu_session_cancel(1);
 		else {
 			timing.pressed = pressed;
-			timing.delivered = uptime();
+			timing.delivered = mak4_uptime();
 			MSG1(void, view, "openIndex:", long, index);
 		}
 		CFRelease(view);
@@ -1122,25 +1050,25 @@ remotelayout(const char *argument)
 	long long source;
 	unsigned long i;
 
-	if (!kind(frames, "NSArray"))
+	if (!mak4_kind(frames, "NSArray"))
 		return "ERROR: malformed source layout.\n";
 	if (!installed)
 		return "PASS: source layout applied.\n";
 	mak4_menu_sources_unplace(&sources);
-	for (i = 0; i < count(frames); i++) {
-		frame = at(frames, i);
-		if (!kind(frame, "NSDictionary"))
+	for (i = 0; i < mak4_count(frames); i++) {
+		frame = mak4_at(frames, i);
+		if (!mak4_kind(frame, "NSDictionary"))
 			continue;
-		window = get(frame, "window");
-		rect = get(frame, "frame");
-		edge = get(frame, "popup");
-		if (!kind(window, "NSNumber") || !kind(rect, "NSString"))
+		window = mak4_get(frame, "window");
+		rect = mak4_get(frame, "frame");
+		edge = mak4_get(frame, "popup");
+		if (!mak4_kind(window, "NSNumber") || !mak4_kind(rect, "NSString"))
 			continue;
 		source = MSG(long long, window, "longLongValue");
 		if (source <= 0 || source > UINT32_MAX)
 			continue;
 		mak4_menu_sources_place(&sources, (uint32_t)source,
-		    NSRectFromString(rect), kind(edge, "NSNumber") ?
+		    NSRectFromString(rect), mak4_kind(edge, "NSNumber") ?
 		    MSG(double, edge, "doubleValue") : NAN);
 	}
 	return "PASS: source layout applied.\n";

@@ -20,27 +20,9 @@ get(id config, const char *key)
 }
 
 static int
-kind(id object, const char *name)
-{
-	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
-}
-
-static double
-number(id value)
-{
-	return value ? MSG(double, value, "doubleValue") : 0;
-}
-
-static int
-flag(id value)
-{
-	return value && MSG(BOOL, value, "boolValue");
-}
-
-static int
 is(id value, const char *text)
 {
-	return kind(value, "NSString") && !strcmp(MSG(const char *, value,
+	return mak4_kind(value, "NSString") && !strcmp(MSG(const char *, value,
 	    "UTF8String"), text);
 }
 
@@ -112,12 +94,12 @@ mak4_surface_validate(id config)
 	size_t i;
 
 	v = get(config, "taskAssets");
-	if (v && (!kind(v, "NSString") || !MSG(unsigned long, v, "length")))
+	if (v && (!mak4_kind(v, "NSString") || !MSG(unsigned long, v, "length")))
 		return "ERROR: invalid taskAssets.\n";
 	for (i = 0; i < LEN(numbers); i++) {
 		v = get(config, numbers[i]);
-		if (v && (!kind(v, "NSNumber") || !isfinite(number(v)) ||
-		    number(v) < 0))
+		if (v && (!mak4_kind(v, "NSNumber") || !isfinite(mak4_double(v)) ||
+		    mak4_double(v) < 0))
 			return numbererrors[i];
 	}
 	if (!choice(config, "location", locations, LEN(locations)))
@@ -126,20 +108,20 @@ mak4_surface_validate(id config)
 		return "ERROR: invalid opacityMode.\n";
 	/* panelCovered pins the covered state (Panel.qml:191) so the opaque
 	 * appearance can be looked at without a window to cover the panel. */
-	if ((v = get(config, "floating")) && !kind(v, "NSNumber"))
+	if ((v = get(config, "floating")) && !mak4_kind(v, "NSNumber"))
 		return "ERROR: invalid floating.\n";
-	if ((v = get(config, "panelCovered")) && !kind(v, "NSNumber"))
+	if ((v = get(config, "panelCovered")) && !mak4_kind(v, "NSNumber"))
 		return "ERROR: invalid panelCovered.\n";
 	if (!choice(config, "lengthMode", lengths, LEN(lengths)))
 		return "ERROR: invalid lengthMode.\n";
 	if (!choice(config, "alignment", aligns, LEN(aligns)))
 		return "ERROR: invalid alignment.\n";
-	if ((v = get(config, "blurStrength")) && number(v) > 15)
+	if ((v = get(config, "blurStrength")) && mak4_double(v) > 15)
 		return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";
-	if ((v = get(config, "saturation")) && (number(v) < 100 ||
-	    number(v) > 500))
+	if ((v = get(config, "saturation")) && (mak4_double(v) < 100 ||
+	    mak4_double(v) > 500))
 		return "ERROR: saturation is KWin's blur Saturation, 100 to 500.\n";
-	if ((v = get(config, "noiseStrength")) && number(v) > 14)
+	if ((v = get(config, "noiseStrength")) && mak4_double(v) > 14)
 		return "ERROR: noiseStrength is KWin's blur NoiseStrength, 0 to "
 		    "14.\n";
 	if (get(config, "contrast"))
@@ -164,14 +146,14 @@ mak4_surface_blur(id config)
 	id v, assets;
 
 	if ((v = get(config, "blurStrength")))
-		blur.strength = (int)lround(number(v));
+		blur.strength = (int)lround(mak4_double(v));
 	if ((v = get(config, "saturation")))
-		blur.saturation = (int)lround(number(v));
+		blur.saturation = (int)lround(mak4_double(v));
 	if ((v = get(config, "noiseStrength")))
-		blur.noise = (int)lround(number(v));
+		blur.noise = (int)lround(mak4_double(v));
 	/* A Plasma theme can turn KWin's blur behind its panel off. */
 	assets = get(config, "panelAssets");
-	if (!kind(assets, "NSString"))
+	if (!mak4_kind(assets, "NSString"))
 		assets = 0;
 	if (!mak4_panel_theme_read(assets ? MSG(const char *, assets,
 	    "fileSystemRepresentation") : NULL).blurBehind)
@@ -189,17 +171,17 @@ mak4_surface_config(id config)
 	c.location = is(get(config, "location"), "bottom") ?
 	    MAK4_PANEL_LOCATION_BOTTOM : MAK4_PANEL_LOCATION_TOP;
 	if ((v = get(config, "thickness")))
-		c.thickness = (int)lround(number(v));
+		c.thickness = (int)lround(mak4_double(v));
 	c.length = is(length, "fit") ? MAK4_PANEL_FIT : is(length, "custom") ?
 	    MAK4_PANEL_CUSTOM : MAK4_PANEL_FILL;
 	c.align = is(align, "left") ? MAK4_PANEL_ALIGN_LEFT :
 	    is(align, "right") ? MAK4_PANEL_ALIGN_RIGHT : MAK4_PANEL_ALIGN_CENTER;
-	c.offset = (int)lround(number(get(config, "offset")));
-	c.minLength = (int)lround(number(get(config, "minLength")));
-	c.maxLength = (int)lround(number(get(config, "maxLength")));
-	c.floating = flag(get(config, "floating"));
+	c.offset = (int)lround(mak4_double(get(config, "offset")));
+	c.minLength = (int)lround(mak4_double(get(config, "minLength")));
+	c.maxLength = (int)lround(mak4_double(get(config, "maxLength")));
+	c.floating = mak4_flag(get(config, "floating"));
 	if ((v = get(config, "floatingness")))
-		c.floatingness = number(v);
+		c.floatingness = mak4_double(v);
 	return c;
 }
 
@@ -238,13 +220,13 @@ mak4_surface_color(id values, id fallback)
 	unsigned long i;
 	id value;
 
-	if (!kind(values, "NSArray") || MSG(unsigned long, values, "count") != 3)
+	if (!mak4_kind(values, "NSArray") || MSG(unsigned long, values, "count") != 3)
 		return fallback;
 	for (i = 0; i < 3; i++) {
 		value = MSG1(id, values, "objectAtIndex:", unsigned long, i);
-		if (!kind(value, "NSNumber"))
+		if (!mak4_kind(value, "NSNumber"))
 			return fallback;
-		c[i] = number(value);
+		c[i] = mak4_double(value);
 		if (!isfinite(c[i]) || c[i] < 0 || c[i] > 1)
 			return fallback;
 	}
@@ -259,7 +241,7 @@ mak4_surface_margins(id config)
 	id assets = get(config, "panelAssets");
 	double m[4] = {0, 0, 0, 0};
 
-	if (!kind(assets, "NSString"))
+	if (!mak4_kind(assets, "NSString"))
 		return insets;
 	mak4_panel_margins(MSG(const char *, assets, "UTF8String"),
 	    is(get(config, "location"), "bottom") ? "bottom" : "top", m);
@@ -275,7 +257,7 @@ mak4_surface_for(id config, CGRect screen, int fullscreen, double floatingness)
 {
 	id resolved = config;
 
-	if (flag(get(config, "integrated")) && flag(get(config, "floating"))) {
+	if (mak4_flag(get(config, "integrated")) && mak4_flag(get(config, "floating"))) {
 		resolved = MSG(id, MSG(id, config, "mutableCopy"), "autorelease");
 		MSG2(void, resolved, "setObject:forKey:", id, MSG1(id,
 		    CLS("NSNumber"), "numberWithDouble:", double, fullscreen ? 0 :

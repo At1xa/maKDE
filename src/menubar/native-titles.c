@@ -28,12 +28,6 @@ perform(id owner, const char *name)
 	((void (*)(id, SEL))objc_msgSend)(owner, sel_registerName(name));
 }
 
-static int
-kind(id object, const char *name)
-{
-	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
-}
-
 /* An autoreleased array of every display host, live or remembered. */
 static id
 allhosts(void)
@@ -48,11 +42,11 @@ allhosts(void)
 	manager = objc_getClass("NSMenuBarWindowManager");
 	if (mak4_appkit_method(manager, "shared", "@16@0:8", 1)) {
 		owner = MSG(id, manager, "shared");
-		if (!kind(owner, "NSMenuBarWindowManager"))
+		if (!mak4_kind(owner, "NSMenuBarWindowManager"))
 			return nil;
 		bydisplay = ivar(owner, manager, "_windowsByDisplay",
 		    "@\"NSMutableDictionary\"");
-		if (kind(bydisplay, "NSDictionary"))
+		if (mak4_kind(bydisplay, "NSDictionary"))
 			MSG1(void, result, "addObjectsFromArray:", id,
 			    MSG(id, bydisplay, "allValues"));
 		if ((main = ivar(owner, manager, "_mainWindow",
@@ -66,12 +60,6 @@ static unsigned long
 count(id array)
 {
 	return MSG(unsigned long, array, "count");
-}
-
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
 }
 
 static void
@@ -90,12 +78,12 @@ mak4_native_titles_retire(id host)
 {
 	id windows;
 
-	if (!kind(host, "NSMenuBarLocalDisplayWindow"))
+	if (!mak4_kind(host, "NSMenuBarLocalDisplayWindow"))
 		return;
 	if (hosts)
 		MSG1(void, hosts, "addObject:", id, host);
 	windows = MSG(id, host, "replicantWindows");
-	if (kind(windows, "NSArray"))
+	if (mak4_kind(windows, "NSArray"))
 		retired += count(windows);
 	perform(host, "_removeAllReplicants");
 }
@@ -118,10 +106,10 @@ localhosts(void)
 	if (!list || (impl && !mak4_appkit_method(object_getClass(impl),
 	    "layoutAllMenuBarsImmediately:", "v20@0:8B16", 0)))
 		return 0;
-	if (kind(impl, "NSRemoteMenuBarImpl"))
+	if (mak4_kind(impl, "NSRemoteMenuBarImpl"))
 		return 0;
 	for (i = 0; i < count(list); i++)
-		if (!kind(at(list, i), "NSMenuBarLocalDisplayWindow"))
+		if (!mak4_kind(mak4_at(list, i), "NSMenuBarLocalDisplayWindow"))
 			return 0;
 	return 1;
 }
@@ -169,7 +157,7 @@ mak4_native_titles_start(void)
 	method_setImplementation(entry, (IMP)ensure);
 	hostlist = allhosts();
 	for (i = 0; i < count(hostlist); i++)
-		mak4_native_titles_retire(at(hostlist, i));
+		mak4_native_titles_retire(mak4_at(hostlist, i));
 	return 1;
 }
 
@@ -180,10 +168,10 @@ mak4_native_titles_windows(void)
 	id hostlist = allhosts(), windows;
 
 	for (i = 0; i < count(hostlist); i++) {
-		if (!kind(at(hostlist, i), "NSMenuBarLocalDisplayWindow"))
+		if (!mak4_kind(mak4_at(hostlist, i), "NSMenuBarLocalDisplayWindow"))
 			continue;
-		windows = MSG(id, at(hostlist, i), "replicantWindows");
-		if (kind(windows, "NSArray"))
+		windows = MSG(id, mak4_at(hostlist, i), "replicantWindows");
+		if (mak4_kind(windows, "NSArray"))
 			total += count(windows);
 	}
 	return total;
@@ -203,8 +191,8 @@ mak4_native_titles_restore(void)
 	/* Rebuild current menus and displays, then republish their new IDs. */
 	hostlist = allhosts();
 	for (i = 0; i < count(hostlist); i++) {
-		host = at(hostlist, i);
-		if (!kind(host, "NSMenuBarLocalDisplayWindow"))
+		host = mak4_at(hostlist, i);
+		if (!mak4_kind(host, "NSMenuBarLocalDisplayWindow"))
 			continue;
 		perform(host, "_reconfigDisplay");
 		perform(host, "_ensureReplicantWindows");

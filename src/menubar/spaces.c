@@ -28,18 +28,6 @@ skylight(const char *name)
 	return mak4_skylight_build(p) ? p : NULL;
 }
 
-static id
-get(id dictionary, const char *key)
-{
-	return MSG1(id, dictionary, "objectForKey:", id, STR(key));
-}
-
-static int
-kind(id object, const char *name)
-{
-	return object && MSG1(BOOL, object, "isKindOfClass:", id, CLS(name));
-}
-
 static int
 same(id a, id b)
 {
@@ -55,22 +43,10 @@ integer(id value)
 static uint64_t
 id64(id dictionary)
 {
-	id value = dictionary ? get(dictionary, "id64") : 0;
+	id value = dictionary ? mak4_get(dictionary, "id64") : 0;
 
 	return value ? MSG(unsigned long long, value, "unsignedLongLongValue") :
 	    0;
-}
-
-static unsigned long
-count(id array)
-{
-	return array ? MSG(unsigned long, array, "count") : 0;
-}
-
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
 }
 
 int
@@ -104,7 +80,7 @@ mak4_native_managed_displays(void)
 	if (!copy || !connection || !(result = copy(connection())))
 		return 0;
 	MSG(id, (id)result, "autorelease");
-	return kind((id)result, "NSArray") ? (id)result : 0;
+	return mak4_kind((id)result, "NSArray") ? (id)result : 0;
 }
 
 /* The display's UUID string, autoreleased, or 0. */
@@ -124,9 +100,9 @@ identifier(uint32_t display)
 static int
 matches(id displays, id entry, id name)
 {
-	id entryname = get(entry, "Display Identifier");
+	id entryname = mak4_get(entry, "Display Identifier");
 
-	return same(entryname, name) || (count(displays) == 1 &&
+	return same(entryname, name) || (mak4_count(displays) == 1 &&
 	    same(entryname, STR("Main")));
 }
 
@@ -138,12 +114,12 @@ mak4_native_display_space(id displays, uint32_t display)
 
 	if (!name)
 		return 0;
-	for (i = 0; i < count(displays); i++) {
-		entry = at(displays, i);
-		if (!kind(entry, "NSDictionary") || !matches(displays, entry, name))
+	for (i = 0; i < mak4_count(displays); i++) {
+		entry = mak4_at(displays, i);
+		if (!mak4_kind(entry, "NSDictionary") || !matches(displays, entry, name))
 			continue;
-		current = get(entry, "Current Space");
-		return kind(current, "NSDictionary") ? current : 0;
+		current = mak4_get(entry, "Current Space");
+		return mak4_kind(current, "NSDictionary") ? current : 0;
 	}
 	return 0;
 }
@@ -153,10 +129,10 @@ mak4_native_wall_space(id displays, uint32_t display)
 {
 	id current = mak4_native_display_space(displays, display), wall;
 
-	if (!current || integer(get(current, "type")) != 4)
+	if (!current || integer(mak4_get(current, "type")) != 4)
 		return 0;
-	wall = get(current, "WallSpace");
-	return kind(wall, "NSDictionary") && integer(get(wall, "type")) == 6 ?
+	wall = mak4_get(current, "WallSpace");
+	return mak4_kind(wall, "NSDictionary") && integer(mak4_get(wall, "type")) == 6 ?
 	    id64(wall) : 0;
 }
 
@@ -203,7 +179,7 @@ mak4_native_fullscreen_space(id screen, const char *name)
 uint32_t
 mak4_screen_display(id screen)
 {
-	id number = get(MSG(id, screen, "deviceDescription"), "NSScreenNumber");
+	id number = mak4_get(MSG(id, screen, "deviceDescription"), "NSScreenNumber");
 
 	return number ? MSG(unsigned int, number, "unsignedIntValue") : 0;
 }
@@ -222,22 +198,22 @@ mak4_space_targets(id topology, struct mak4_space_target *targets,
 	if (!topology)
 		topology = mak4_native_managed_displays();
 	screens = MSG(id, CLS("NSScreen"), "screens");
-	for (s = 0; s < count(screens); s++) {
-		screen = at(screens, s);
+	for (s = 0; s < mak4_count(screens); s++) {
+		screen = mak4_at(screens, s);
 		display = mak4_screen_display(screen);
 		name = identifier(display);
-		for (e = 0; e < count(topology); e++) {
-			entry = at(topology, e);
+		for (e = 0; e < mak4_count(topology); e++) {
+			entry = mak4_at(topology, e);
 			if (!matches(topology, entry, name))
 				continue;
-			spaces = get(entry, "Spaces");
-			for (k = 0; k < count(spaces); k++) {
-				space = at(spaces, k);
-				type = integer(get(space, "type"));
+			spaces = mak4_get(entry, "Spaces");
+			for (k = 0; k < mak4_count(spaces); k++) {
+				space = mak4_at(spaces, k);
+				type = integer(mak4_get(space, "type"));
 				parent = output = id64(space);
 				if (type == 4) {
-					wall = get(space, "WallSpace");
-					if (integer(get(wall, "type")) != 6)
+					wall = mak4_get(space, "WallSpace");
+					if (integer(mak4_get(wall, "type")) != 6)
 						continue;
 					output = id64(wall);
 				} else if (type != 0)
@@ -282,7 +258,7 @@ binding_key(void)
 static uint64_t
 number(id dictionary, const char *key)
 {
-	return MSG(unsigned long long, get(dictionary, key),
+	return MSG(unsigned long long, mak4_get(dictionary, key),
 	    "unsignedLongLongValue");
 }
 
@@ -292,7 +268,7 @@ mak4_space_binding(id window, struct mak4_space_target *target)
 	id value = objc_getAssociatedObject(window, binding_key());
 
 	*target = (struct mak4_space_target){
-	    get(value, "screen"), CGRectZero,
+	    mak4_get(value, "screen"), CGRectZero,
 	    (uint32_t)number(value, "display"),
 	    number(value, "parent"), number(value, "space"),
 	    (int)number(value, "fullscreen")};

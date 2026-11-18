@@ -32,16 +32,6 @@ empty(CGRect r)
 	return r.size.width <= 0 || r.size.height <= 0;
 }
 
-static void
-assign(id *field, id value)
-{
-	if (value)
-		CFRetain(value);
-	if (*field)
-		CFRelease(*field);
-	*field = value;
-}
-
 static const struct Mak4MenuEntry *
 entry(id view, long index)
 {
@@ -87,8 +77,8 @@ detach(id view, SEL selector)
 	for (i = 0; i < n; i++)
 		mak4_menu_ax_bind(MSG1(id, s->elements, "objectAtIndex:",
 		    unsigned long, i), 0, -1);
-	assign((id *)&s->elements, 0);
-	assign((id *)&s->entries, 0);
+	mak4_assign((id *)&s->elements, 0);
+	mak4_assign((id *)&s->entries, 0);
 	s->hovered = -1;
 }
 
@@ -168,10 +158,10 @@ adopt(id view, SEL selector, id model)
 			    STR("Cannot create menu accessibility items"),
 			    id, 0), "raise");
 	}
-	assign((id *)&s->entries, model);
+	mak4_assign((id *)&s->entries, model);
 	if (!same) {
 		elements = MSG(id, elements, "copy");
-		assign((id *)&s->elements, elements);
+		mak4_assign((id *)&s->elements, elements);
 		CFRelease(elements);
 	}
 	if (s->hovered >= (long)count)
@@ -336,18 +326,12 @@ tracking(id view, SEL selector)
 }
 
 /* Releases while an exception unwinds too. */
-static void
-releasing(id *object)
-{
-	if (*object)
-		CFRelease(*object);
-}
 
 static void
 draw(id view, SEL selector, CGRect dirty)
 {
 	struct Mak4MenuView *s;
-	id model __attribute__((cleanup(releasing))) = 0;
+	id model __attribute__((cleanup(mak4_releasing))) = 0;
 	const struct Mak4MenuEntry *item;
 	CGContextRef context;
 	CGRect bounds;

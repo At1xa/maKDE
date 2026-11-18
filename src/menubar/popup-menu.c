@@ -49,28 +49,6 @@ owner(id menu)
 	return (id)mak4_weak_ivar_load(menu, owneroffset);
 }
 
-static void
-assign(id *field, id value)
-{
-	if (value)
-		CFRetain(value);
-	if (*field)
-		CFRelease(*field);
-	*field = value;
-}
-
-static unsigned long
-count(id array)
-{
-	return array ? MSG(unsigned long, array, "count") : 0;
-}
-
-static id
-at(id array, unsigned long i)
-{
-	return MSG1(id, array, "objectAtIndex:", unsigned long, i);
-}
-
 static id
 mapped(id popup, id item)
 {
@@ -195,9 +173,9 @@ destroydelegate(id popup, SEL selector)
 	id center = MSG(id, CLS("NSNotificationCenter"), "defaultCenter");
 	unsigned long i;
 
-	for (i = 0; i < count(s->observers); i++)
-		MSG1(void, center, "removeObserver:", id, at(s->observers, i));
-	assign(&s->observers, 0);
+	for (i = 0; i < mak4_count(s->observers); i++)
+		MSG1(void, center, "removeObserver:", id, mak4_at(s->observers, i));
+	mak4_assign(&s->observers, 0);
 	if (s->self) {
 		objc_storeWeak(s->self, 0);
 		free(s->self);
@@ -207,10 +185,10 @@ destroydelegate(id popup, SEL selector)
 		MSG1(void, s->display, "setDelegate:", id, 0);
 		mak4_weak_ivar_store(s->display, owneroffset, NULL);
 	}
-	assign(&s->children, 0);
-	assign(&s->items, 0);
-	assign(&s->display, 0);
-	assign(&s->source, 0);
+	mak4_assign(&s->children, 0);
+	mak4_assign(&s->items, 0);
+	mak4_assign(&s->display, 0);
+	mak4_assign(&s->source, 0);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
 	live--;
 }
@@ -312,8 +290,8 @@ attributes(id popup, id original, id item)
 	}
 	target(popup, item, original);
 	shown = MSG(id, item, "submenu");
-	for (i = 0; i < count(s->children); i++) {
-		child = at(s->children, i);
+	for (i = 0; i < mak4_count(s->children); i++) {
+		child = mak4_at(s->children, i);
 		if (state(child)->display == shown) {
 			mappedsource = state(child)->source;
 			break;
@@ -338,21 +316,21 @@ rebuild(id popup)
 
 	originals = MSG(id, s->source, "itemArray");
 	shown = MSG(id, s->display, "itemArray");
-	n = count(shown);
-	same = count(originals) == n;
+	n = mak4_count(shown);
+	same = mak4_count(originals) == n;
 	for (i = 0; same && i < n; i++)
-		same = mapped(popup, at(shown, i)) == at(originals, i);
+		same = mapped(popup, mak4_at(shown, i)) == mak4_at(originals, i);
 	if (same) {
 		for (i = 0; i < n; i++)
-			attributes(popup, at(originals, i), at(shown, i));
+			attributes(popup, mak4_at(originals, i), mak4_at(shown, i));
 		return;
 	}
 	MSG(void, s->display, "removeAllItems");
 	/* AppKit can still be dismissing removed child menus. */
-	for (i = 0; i < count(originals); i++) {
-		item = MSG(id, at(originals, i), "copy");
+	for (i = 0; i < mak4_count(originals); i++) {
+		item = MSG(id, mak4_at(originals, i), "copy");
 		MSG1(void, s->display, "addItem:", id, item);
-		wire(popup, item, at(originals, i));
+		wire(popup, item, mak4_at(originals, i));
 		CFRelease(item);
 	}
 }
@@ -682,8 +660,8 @@ create(id source, id snapshot)
 	if (!popup)
 		return 0;
 	s = state(popup);
-	assign(&s->source, source);
-	assign(&s->items, MSG(id, CLS("NSMapTable"),
+	mak4_assign(&s->source, source);
+	mak4_assign(&s->items, MSG(id, CLS("NSMapTable"),
 	    "strongToStrongObjectsMapTable"));
 	if (!(s->self = calloc(1, sizeof(*s->self)))) {
 		CFRelease(popup);
@@ -715,24 +693,24 @@ create(id source, id snapshot)
 		MSG1(void, surface, "setSelectionMode:", long,
 		    MSG(long, snapshot, "selectionMode"));
 		items = MSG(id, source, "selectedItems");
-		for (i = 0; i < (long)count(items); i++) {
+		for (i = 0; i < (long)mak4_count(items); i++) {
 			n = MSG1(long, source, "indexOfItem:", id,
-			    at(items, (unsigned long)i));
+			    mak4_at(items, (unsigned long)i));
 			if (n >= 0 && n < MSG(long, snapshot, "numberOfItems"))
 				MSG1(void, selected, "addObject:", id,
 				    MSG1(id, snapshot, "itemAtIndex:", long, n));
 		}
 	}
 	items = MSG(id, snapshot, "itemArray");
-	for (i = 0; i < (long)count(items); i++) {
-		item = at(items, (unsigned long)i);
+	for (i = 0; i < (long)mak4_count(items); i++) {
+		item = mak4_at(items, (unsigned long)i);
 		MSG1(void, snapshot, "removeItem:", id, item);
 		MSG1(void, surface, "addItem:", id, item);
 	}
 	if (answers(surface, "setSelectedItems:"))
 		MSG1(void, surface, "setSelectedItems:", id, selected);
-	assign(&s->children, MSG(id, CLS("NSMutableArray"), "array"));
-	assign(&s->observers, MSG(id, CLS("NSMutableArray"), "array"));
+	mak4_assign(&s->children, MSG(id, CLS("NSMutableArray"), "array"));
+	mak4_assign(&s->observers, MSG(id, CLS("NSMutableArray"), "array"));
 	MSG1(void, surface, "setAutoenablesItems:", BOOL, NO);
 	MSG1(void, surface, "setDelegate:", id, popup);
 	n = MSG(long, source, "numberOfItems");
@@ -772,8 +750,8 @@ mak4_popup_menu_owns(OBJ(NSObject) popup, id source)
 		return 0;
 	if (state(popup)->source == source)
 		return 1;
-	for (i = 0; i < count(state(popup)->children); i++)
-		if (mak4_popup_menu_owns(at(state(popup)->children, i), source))
+	for (i = 0; i < mak4_count(state(popup)->children); i++)
+		if (mak4_popup_menu_owns(mak4_at(state(popup)->children, i), source))
 			return 1;
 	return 0;
 }
