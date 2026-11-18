@@ -55,6 +55,14 @@ mak4_string(const char *s)
 #define STR(s) mak4_string(s)
 
 static inline void
+mak4_raise(id name, const char *reason)
+{
+	MSG(void, MSG3(id, CLS("NSException"),
+	    "exceptionWithName:reason:userInfo:", id, name, id,
+	    STR(reason), id, 0), "raise");
+}
+
+static inline void
 mak4_assign(void *field, id value)
 {
 	id *slot = (id *)field;

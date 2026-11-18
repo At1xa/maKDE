@@ -87,9 +87,7 @@ static void restore(int keepcache);
 static void
 fail(const char *reason)
 {
-	MSG(void, MSG3(id, CLS("NSException"),
-	    "exceptionWithName:reason:userInfo:", id,
-	    NSInternalInconsistencyException, id, STR(reason), id, 0), "raise");
+	mak4_raise(NSInternalInconsistencyException, reason);
 }
 
 static int

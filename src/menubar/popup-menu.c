@@ -65,9 +65,7 @@ map(id popup, id item, id original)
 static void
 fail(const char *reason)
 {
-	MSG(void, MSG3(id, CLS("NSException"),
-	    "exceptionWithName:reason:userInfo:", id, NSMallocException, id,
-	    STR(reason), id, 0), "raise");
+	mak4_raise(NSMallocException, reason);
 }
 
 /* Resets the flag while an exception unwinds too (-fexceptions). */

@@ -1155,10 +1155,7 @@ mak4_status_lifecycle_sync(id entries,
 			continue;
 		entry = calls->create();
 		if (!entry)
-			MSG(void, MSG3(id, CLS("NSException"),
-			    "exceptionWithName:reason:userInfo:", id,
-			    STR("NSMallocException"), id,
-			    STR("Cannot create status entry"), id, 0), "raise");
+			mak4_raise(STR("NSMallocException"), "Cannot create status entry");
 		data = calls->data(entry);
 		button = mak4_kind(mak4_get(record, "view"), "NSButton") ?
 		    mak4_get(record, "view") : 0;
@@ -1238,11 +1235,7 @@ restorework(void *context)
 				MSG(id, window, "autorelease");
 		}
 		if (!window)
-			MSG(void, MSG3(id, CLS("NSException"),
-			    "exceptionWithName:reason:userInfo:", id,
-			    STR("Mak4StatusRestore"), id,
-			    STR("Cannot allocate native status window"), id, 0),
-			    "raise");
+			mak4_raise(STR("Mak4StatusRestore"), "Cannot allocate native status window");
 		mak4_put(entry, "restoreWindow", window);
 	}
 	for (i = 0; i < mak4_count(r->restore); i++) {

@@ -2206,10 +2206,7 @@ hostsource(id entry, id window, id item, id root, id button, Class proxy,
 	saveroot(entry, window, item, root, button, proxy);
 	frame = CGRectMake(0, 0, MSG(CGRect, root, "frame").size.width, height);
 	if (!(panel = mak4_hosted_panel_create(frame, &calls)))
-		MSG(void, MSG3(id, CLS("NSException"),
-		    "exceptionWithName:reason:userInfo:", id,
-		    STR("NSMallocException"), id,
-		    STR("Cannot create hosted status panel"), id, 0), "raise");
+		mak4_raise(STR("NSMallocException"), "Cannot create hosted status panel");
 	MSG1(void, panel, "setIdentifier:", id, STR("mak4.status-preview"));
 	MSG1(void, panel, "setLevel:", long, STATUSLEVEL);
 	MSG1(void, panel, "setOpaque:", BOOL, NO);
@@ -2230,10 +2227,7 @@ hostsource(id entry, id window, id item, id root, id button, Class proxy,
 	mak4_hosted_panel_content(panel, content);
 	container = mak4_status_slot_create(frame, button, content);
 	if (!container)
-		MSG(void, MSG3(id, CLS("NSException"),
-		    "exceptionWithName:reason:userInfo:", id,
-		    STR("NSMallocException"), id,
-		    STR("Cannot create status slot view"), id, 0), "raise");
+		mak4_raise(STR("NSMallocException"), "Cannot create status slot view");
 	MSG1(void, panel, "setContentView:", id, container);
 	assign(&d->host, panel);
 	assign(&d->container, container);
@@ -2321,10 +2315,7 @@ host(id window)
 	if (closed && MSG1(BOOL, closed, "containsObject:", id, item))
 		return;
 	if (!(entry = mak4_status_entry_create()))
-		MSG(void, MSG3(id, CLS("NSException"),
-		    "exceptionWithName:reason:userInfo:", id,
-		    STR("NSMallocException"), id,
-		    STR("Cannot create status entry"), id, 0), "raise");
+		mak4_raise(STR("NSMallocException"), "Cannot create status entry");
 	owned = getter(item, "view");
 	wrapper = button ? MSG(id, button, "superview") : 0;
 	if (hostbuttons && button && proxy && !owned &&

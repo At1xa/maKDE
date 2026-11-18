@@ -153,11 +153,7 @@ adopt(id view, SEL selector, id model)
 		elements = mak4_menu_ax_update(view, elements, &before, &after,
 		    s->ax);
 		if (!elements)
-			MSG(void, MSG3(id, CLS("NSException"),
-			    "exceptionWithName:reason:userInfo:", id,
-			    NSMallocException, id,
-			    STR("Cannot create menu accessibility items"),
-			    id, 0), "raise");
+			mak4_raise(NSMallocException, "Cannot create menu accessibility items");
 	}
 	mak4_assign((id *)&s->entries, model);
 	if (!same) {
