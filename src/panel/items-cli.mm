@@ -1,11 +1,11 @@
 #import "dock-items.h"
 #include "applet-render.hpp"
-#include "preview.hpp"
+#include "preview.h"
 #include "../menubar/surface-config.hpp"
 #include "server-settings.h"
 #include <cstdio>
 int main(int argc,char **argv){@autoreleasepool{
-    if(argc==2 && !strcmp(argv[1],"status"))return panelHostStatus();
+    if(argc==2 && !strcmp(argv[1],"status"))return panelHostStatus(1,nil);
     if(argc==3 && !strcmp(argv[1],"snapshot"))return panelHostStatus(2,@(argv[2]));
     if(argc==3){
         int result=mak4_panel_server_settings(argv[1],argv[2]);
@@ -42,7 +42,7 @@ int main(int argc,char **argv){@autoreleasepool{
     if((argc==3 || argc==4) && !strcmp(argv[1],"panel")){
         char *end=nullptr;double duration=argc==4?strtod(argv[3],&end):0;
         if(argc==4 && (!*argv[3] || *end || !std::isfinite(duration) || duration<=0)){fputs("Invalid duration\n",stderr);return 2;}
-        try{return runIntegratedPanel([NSString stringWithUTF8String:argv[2]],duration);}
+        try{return runIntegratedPanel([NSString stringWithUTF8String:argv[2]],duration,0);}
         catch(const std::exception &error){fprintf(stderr,"%s\n",error.what());return 1;}
     }
     if(argc>=2 && !strcmp(argv[1],"render")){

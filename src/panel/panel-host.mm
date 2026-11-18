@@ -1,7 +1,7 @@
 // One KDE/Oxygen composition per native menu Space. Menu and tray owners supply
 // local rendering contexts; this host owns geometry, animation and hit placement
 // for the complete panel. Source processes receive screen anchors on demand.
-#import "preview.hpp"
+#import "preview.h"
 #include <objc/runtime.h>
 #include "ready.h"
 #include "status-startup.h"
@@ -355,7 +355,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(prepare)dispatch_group_wait(prepare,DISPATCH_TIME_FOREVER);
  milestone("background prepared");
  _background.poses=[self poses];
- _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
+ _background.update(_configuration,_spaceTargets,_windows,false);
  milestone("panel backgrounds updated");
  [self publishFadeWindows];
  [self scheduleMeasure];
@@ -403,7 +403,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(![_presentationKey isEqual:key]){
   _presentationKey=key;
   _background.poses=poses;
-  _background.update(_configuration,NSIndexSet.indexSet,NSStatusWindowLevel,&_spaceTargets,_windows,false);
+  _background.update(_configuration,_spaceTargets,_windows,false);
  }
  double backgroundEnd=CACurrentMediaTime();
  for(NSUInteger i=0;i<_windows.count;++i){

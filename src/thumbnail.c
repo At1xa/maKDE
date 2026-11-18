@@ -13,9 +13,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
+
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/display.h>
+#include <libavutil/avstring.h>
 #include <libavutil/imgutils.h>
 #include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
@@ -281,6 +285,55 @@ rotation_of(const AVStream *st)
 	    av_display_rotation_get((const int32_t *)sd->data) : 0;
 }
 
+/* Preserve ImageIO's orientation and colour handling for embedded artwork. */
+static int
+cover_image(const AVPacket *packet, int max)
+{
+	const void *keys[] = {kCGImageSourceCreateThumbnailFromImageAlways,
+	    kCGImageSourceThumbnailMaxPixelSize,
+	    kCGImageSourceCreateThumbnailWithTransform};
+	const void *values[] = {kCFBooleanTrue, NULL, kCFBooleanTrue};
+	CFDataRef data;
+	CFNumberRef size;
+	CFDictionaryRef options;
+	CGImageSourceRef source;
+	CGImageRef image;
+	CGColorSpaceRef space;
+	CGContextRef context;
+	size_t w, h;
+
+	data = CFDataCreate(NULL, packet->data, packet->size);
+	source = data ? CGImageSourceCreateWithData(data, NULL) : NULL;
+	if (data)
+		CFRelease(data);
+	if (!source)
+		return 0;
+	size = CFNumberCreate(NULL, kCFNumberIntType, &max);
+	values[1] = size;
+	options = CFDictionaryCreate(NULL, keys, values, 3,
+	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	image = CGImageSourceCreateThumbnailAtIndex(source, 0, options);
+	CFRelease(options);
+	CFRelease(size);
+	CFRelease(source);
+	if (!image)
+		return 0;
+	w = CGImageGetWidth(image);
+	h = CGImageGetHeight(image);
+	space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	context = CGBitmapContextCreate(NULL, w, h, 8, w * 4, space,
+	    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+	CGColorSpaceRelease(space);
+	if (!context)
+		die("cannot allocate cover image");
+	CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+	CGImageRelease(image);
+	printf("mak4-thumbnail %zu %zu\n", w, h);
+	fwrite(CGBitmapContextGetData(context), 4, w * h, stdout);
+	CGContextRelease(context);
+	return 1;
+}
+
 int
 main(int argc, char *argv[])
 {
@@ -291,6 +344,7 @@ main(int argc, char *argv[])
 	Candidate c[CANDIDATES];
 	int cover = 0, max, s, n, i, pass;
 	int64_t at = 0;
+	AVDictionaryEntry *role;
 
 	av_log_set_level(AV_LOG_QUIET);
 	if (argc > 1 && !strcmp(argv[1], "-c")) {
@@ -310,15 +364,28 @@ main(int argc, char *argv[])
 		die("no picture");
 	st = fmt->streams[s];
 	if (cover) {
-		/* -map 0:v:0: the first video stream, which holds the picture. */
-		for (i = 0; i < (int)fmt->nb_streams; i++)
-			if (fmt->streams[i]->codecpar->codec_type ==
-			    AVMEDIA_TYPE_VIDEO) {
+		/* Prefer the FLAC/ID3 front cover, then the first picture. */
+		s = -1;
+		for (i = 0; i < (int)fmt->nb_streams; i++) {
+			st = fmt->streams[i];
+			if (st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO)
+				continue;
+			if (s < 0)
 				s = i;
-				st = fmt->streams[i];
-				codec = avcodec_find_decoder(st->codecpar->codec_id);
+			role = av_dict_get(st->metadata, "comment", NULL, 0);
+			if (role &&
+			    !av_strcasecmp(role->value, "Cover (front)")) {
+				s = i;
 				break;
 			}
+		}
+		st = fmt->streams[s];
+		codec = avcodec_find_decoder(st->codecpar->codec_id);
+	}
+	if (cover && (st->disposition & AV_DISPOSITION_ATTACHED_PIC) &&
+	    cover_image(&st->attached_pic, max)) {
+		avformat_close_input(&fmt);
+		return fflush(stdout) ? 1 : 0;
 	}
 	if (!codec || st->codecpar->width <= 0 || st->codecpar->height <= 0 ||
 	    st->codecpar->width > MAXSIDE || st->codecpar->height > MAXSIDE)

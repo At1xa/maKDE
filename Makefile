@@ -16,7 +16,7 @@ CORES := build/mak4 build/mak4-root build/mak4-askpass build/mak4-stat build/mak
 # (the host architecture: Homebrew builds them without arm64e).
 build/mak4-thumbnail: src/thumbnail.c
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< $$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< $$(pkg-config --cflags --libs libavformat libavcodec libavutil libswscale) -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o $@
 .PHONY: probe-thumbnail
 probe-thumbnail: build/mak4-thumbnail
 	@mkdir -p build/probe
@@ -172,10 +172,6 @@ build/dock-label-redirect.dylib: scripts/dock-label-redirect.c
 build/dock-label-contract: tests/dock-label-contract.mm src/dock/label-protocol.h build/label-protocol.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/label-protocol.o -framework Foundation -lbsm -o $@
-
-build/mak4-wallpaper: src/panel/wallpaper.m
-	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< -framework AppKit -framework QuartzCore -framework ImageIO -o $@
 
 build/mak4-dockd: src/dock/compat-daemon.c build/handoff-protocol.o src/dock/handoff-protocol.h src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
@@ -641,7 +637,7 @@ build/raster-cache.o: src/menubar/raster-cache.c src/menubar/raster-cache.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
 
-build/panel-image.o: src/menubar/panel-image.cpp src/dock/frame-piece.h src/menubar/panel-image.hpp src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp
+build/panel-image.o: src/menubar/panel-image.cpp src/dock/frame-piece.h src/menubar/panel-image.hpp src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
 
@@ -1873,9 +1869,9 @@ build/task-applet.o: src/panel/task-applet.mm src/dock/frame-piece.h src/panel/t
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
-build/panel-preview.o: src/panel/preview.mm src/panel/preview.hpp src/panel/task-applet.hpp src/panel/dock-items.h src/panel/task-model.h src/panel/clock-renderer.hpp src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-theme.h src/menubar/space-windows.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/dock/frame.hpp src/iconcache.hpp
+build/panel-preview.o: src/panel/preview.m src/panel/preview.h src/panel/task-applet.hpp src/panel/dock-items.h src/panel/clock-line.h src/panel/clock-renderer.h src/panel/row-geometry.h src/panel/presentation-cache.h src/panel/preview-metrics.h src/menubar/panel-image.h src/menubar/panel-geometry.h src/menubar/surface.h src/menubar/spaces.h src/objc.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks -fexceptions -c $< -o $@
 
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
 build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h
@@ -1888,7 +1884,7 @@ build/server-settings-values.o: src/panel/server-settings.m src/panel/server-set
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
 
-build/panel-items: src/panel/items-cli.mm build/server-settings-values.o src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp src/menubar/surface.h build/panel-preview.o src/panel/preview.hpp src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/panel-items: src/panel/items-cli.mm build/server-settings-values.o src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm build/server-settings-values.o build/server-settings.o src/panel/panel-host.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
@@ -1897,7 +1893,7 @@ build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o 
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o build/app-activate.o -framework AppKit -framework ApplicationServices -o $@
 
-build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/surface.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.h src/menubar/surface-config.hpp src/menubar/surface.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 
 .PHONY: test-panel-host
@@ -1980,7 +1976,7 @@ build/mak4 build/mak4-cli-test build/mak4-lifecycle-test build/mak4-elevation-te
 
 
 .PHONY: test-panel-fallback
-build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.hpp build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.h
+build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.h
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 .PHONY: test-panel-fallback-model
 test-panel-fallback-model: build/panel-fallback-model-test
@@ -2066,7 +2062,7 @@ test-menu-layout: build/menubar-bar-test build/menubar-bar.dylib
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
 test-suite: test-menu-layout
 
-build/panel-preview-test: tests/panel-preview.mm tests/check.hpp build/panel-preview.o src/panel/preview.hpp src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
+build/panel-preview-test: tests/panel-preview.mm tests/check.hpp build/panel-preview.o src/panel/preview.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
 

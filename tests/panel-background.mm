@@ -71,10 +71,12 @@ static void spaceOpacity() {
     for(uint64_t space:{41,42}){
         NSPanel *panel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,64,24) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
         panel.releasedWhenClosed=NO;
-        NSView *artwork=[[NSView alloc] initWithFrame:panel.contentView.bounds];artwork.wantsLayer=YES;
+        NSView *artwork=[[NSView alloc] initWithFrame:panel.contentView.bounds];
+        artwork.identifier=@"mak4.panel-artwork";
+        NSView *overlay=[[NSView alloc] initWithFrame:artwork.bounds];overlay.wantsLayer=YES;
         NSMutableArray *layers=[NSMutableArray new];
         for(unsigned i=0;i<menuSurface::Background::ShadowLayers+2;++i)[layers addObject:[CALayer layer]];
-        artwork.layer.sublayers=layers;[panel.contentView addSubview:artwork];
+        overlay.layer.sublayers=layers;[artwork addSubview:overlay];[panel.contentView addSubview:artwork];
         [background.windows addObject:panel];[background.regions addObject:[NSValue valueWithRect:artwork.bounds]];
         menuSpaces::Target target;target.space=space;background.spaceTargets.push_back(target);
     }
@@ -104,7 +106,7 @@ static void validation(NSDictionary *docked) {
 static void composition(NSDictionary *docked, std::vector<menuSpaces::Target> &targets, NSPanel *host, NSView *root, NSView *tasks) {
     check::section("Composition inside the host window (48 pt docked)");
     menuSurface::Background background;
-    background.update(docked, nil, NSStatusWindowLevel, &targets, @[host]);
+    background.update(docked, targets, @[host]);
     NSScreen *screen = targets[0].screen;
     auto s = menuSurface::surface(docked, screen, false);
     NSView *artwork = background.content(host);
@@ -129,7 +131,7 @@ static void composition(NSDictionary *docked, std::vector<menuSpaces::Target> &t
     check::that(shown != nullptr, "the frame layer receives Oxygen artwork");
     check::that(CGImageGetWidth(shown) == size_t(NSWidth(s.frame) * screen.backingScaleFactor) &&
                 CGImageGetHeight(shown) == size_t(48 * screen.backingScaleFactor), "the image is at the display's pixel size");
-    background.update(@{@"location": @"top", @"thickness": @48, @"background": @[@1, @0, @0]}, nil, NSStatusWindowLevel, &targets, @[host]);
+    background.update(@{@"location": @"top", @"thickness": @48, @"background": @[@1, @0, @0]}, targets, @[host]);
     frame = layersOf(background, host)[menuSurface::Background::ShadowLayers];
     check::that(!frame.contents && frame.backgroundColor, "without Oxygen assets the frame is the configured colour");
 
@@ -145,12 +147,12 @@ static void animation(NSDictionary *docked, std::vector<menuSpaces::Target> &tar
     menuPanel::clear();
     background.prepare(config);
     menuSurface::floatingness = 1;
-    background.update(config, nil, NSStatusWindowLevel, &targets, @[host]);
+    background.update(config, targets, @[host]);
     NSRect envelope = host.frame;
     bool fixed = true, thickness = true, images = true;
     for (int gap = 8; gap >= 0; --gap) {
         menuSurface::floatingness = gap / 8.0;
-        background.update(config, nil, NSStatusWindowLevel, &targets, @[host]);
+        background.update(config, targets, @[host]);
         fixed &= NSEqualRects(host.frame, envelope);
         CALayer *frame = layersOf(background, host)[menuSurface::Background::ShadowLayers];
         CGImageRef image = (__bridge CGImageRef)frame.contents;
@@ -169,7 +171,7 @@ static void opacity(NSDictionary *docked, std::vector<menuSpaces::Target> &targe
     check::section("panelOpacity (Panel.qml:196-214); panelCovered pins the covered state");
     menuSurface::Background background;
     auto opaqueOpacity = [&](NSDictionary *extra) {
-        background.update(merged(docked, extra), nil, NSStatusWindowLevel, &targets, @[host]);
+        background.update(merged(docked, extra), targets, @[host]);
         return layersOf(background, host)[menuSurface::Background::ShadowLayers + 1].opacity;
     };
     check::equal(opaqueOpacity(@{@"panelCovered": @NO}), 0.f, "adaptive, uncovered: translucent");
@@ -230,14 +232,14 @@ static void coverage() {
 
 static void snapshotOrdering(NSDictionary *docked,std::vector<menuSpaces::Target> &targets,NSPanel *host){
     menuSurface::Background background;
-    background.update(merged(docked,@{@"opacityMode":@"opaque"}),nil,NSStatusWindowLevel,&targets,@[host]);
+    background.update(merged(docked,@{@"opacityMode":@"opaque"}),targets,@[host]);
     queryWindow=host;queryBefore=host.frame;coverageQueries=0;queryOrdered=true;
-    background.update(merged(docked,@{@"opacityMode":@"adaptive",@"thickness":@32}),nil,NSStatusWindowLevel,&targets,@[host]);
+    background.update(merged(docked,@{@"opacityMode":@"adaptive",@"thickness":@32}),targets,@[host]);
     check::that(coverageQueries==1 && queryOrdered && !NSEqualRects(host.frame,queryBefore),"One adaptive snapshot precedes the background's own window mutations");
     queryBefore=host.frame;coverageQueries=0;
-    background.update(merged(docked,@{@"opacityMode":@"adaptive"}),nil,NSStatusWindowLevel,&targets,@[host],false);
+    background.update(merged(docked,@{@"opacityMode":@"adaptive"}),targets,@[host],false);
     check::that(coverageQueries==0,"Host animation updates acquire no background snapshot");
-    background.update(merged(docked,@{@"opacityMode":@"adaptive",@"panelCovered":@NO}),nil,NSStatusWindowLevel,&targets,@[host]);
+    background.update(merged(docked,@{@"opacityMode":@"adaptive",@"panelCovered":@NO}),targets,@[host]);
     check::that(coverageQueries==0,"Pinned coverage acquires no snapshot");
     queryWindow=nil;background.clear();
 }

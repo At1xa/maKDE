@@ -150,6 +150,20 @@ extern "C" __attribute__((visibility("hidden"))) int mak4_panel_margins(const ch
     std::string error;
     return menuPanel::margins(directory, location, out, error);
 }
+extern "C" void mak4_panel_require(int condition, const char *reason) {
+    need(condition, reason);
+}
+extern "C" void mak4_panel_checked_margins(const char *directory, const char *location, double out[4]) {
+    std::string error;
+    need(menuPanel::margins(directory, location, out, error), error);
+}
+extern "C" CGImageRef mak4_panel_image(const char *directory, const char *location, unsigned borders,
+    double width, double height, double scale, char *error, size_t size) {
+    std::string failure;
+    auto image = menuPanel::image(directory, location, borders, width, height, scale, failure);
+    if (size) snprintf(error, size, "%s", failure.c_str());
+    return image;
+}
 extern "C" __attribute__((visibility("hidden"))) void mak4_panel_cache_clear(void) { menuPanel::clear(); }
 // Cache-owned raster bytes and entries, for measurement probes.
 extern "C" __attribute__((visibility("hidden"))) void mak4_panel_cache_usage(size_t *bytes, size_t *entries) {

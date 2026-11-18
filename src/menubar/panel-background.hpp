@@ -1,7 +1,4 @@
-// The Plasma panel background shared by the menu and status surfaces. As in Plasma, there is
-// one background per panel and the applets sit above it: one owner process (backgroundOwner,
-// Control Center by default) shows it in a click-through window below every surface, which
-// are themselves transparent. Translucent Oxygen pixels are therefore composited once.
+// Plasma artwork inside the panel host's windows, below its applets.
 #pragma once
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -24,17 +21,6 @@
 namespace { namespace menuSurface {
 // Window levels: background, then the menu surface, then status hosts.
 constexpr NSInteger backgroundLevel=NSStatusWindowLevel+1,menuLevel=NSStatusWindowLevel+2,statusLevel=NSStatusWindowLevel+3;
-// A status-only preview has no replacement for native app-menu titles. Its
-// background must stay beneath the native bar, which continues to own those
-// titles and mouse tracking until coordinated native-bar suppression exists.
-constexpr NSInteger statusBackgroundLevel=NSMainMenuWindowLevel-1;
-// While native-bar reservation is retained, an attached status preview entirely
-// inside that strip already has the injected/native background underneath it.
-// Drawing another translucent frame would change its appearance.
-inline bool sharesNativeBackground(NSRect frame,NSRect screen,CGFloat nativeHeight){
-    NSRect strip=NSMakeRect(NSMinX(screen),NSMaxY(screen)-nativeHeight,NSWidth(screen),nativeHeight);
-    return nativeHeight>0 && NSContainsRect(strip,frame);
-}
 inline NSString *assets(NSDictionary *config){return config[@"panelAssets"];}
 // Oxygen draws the panel body at 70% opacity (widgets/panel-background.svg); the opaque pixels
 // Plasma cross-fades in as panelOpacity rises are the same frame at 100%
@@ -105,11 +91,6 @@ inline std::string validatePanel(NSDictionary *config){
     }
     return {};
 }
-// backgroundOwner names a bundle identifier (or, for bundle-less processes, a process name).
-inline bool ownsBackground(NSDictionary *config){
-    NSString *owner=config[@"backgroundOwner"] ?: @"com.apple.controlcenter";
-    return [owner isEqual:NSBundle.mainBundle.bundleIdentifier ?: NSProcessInfo.processInfo.processName];
-}
 // KWin 6.8's blur behind a Plasma panel (plugins/blur, kwinrc Effect-blur): BlurStrength 1-15
 // (default 15), Saturation 100-500 (default 150) and NoiseStrength 0-14 (default 5).
 // Without WindowServer's Kawase hook, Core Animation's gaussianBlur stands in: inputRadius is
@@ -117,7 +98,7 @@ inline bool ownsBackground(NSDictionary *config){
 // shaders (make kawase-sigma; radius 2/4/8/16 pt -> sigma 3.6/7.5/15.5/31.4 px at 2x).
 using ColorMatrix = mak4_color_matrix;
 inline ColorMatrix saturationMatrix(double saturation){return mak4_panel_saturation_matrix(saturation);}
-// One click-through window per display holding, bottom to top, what KWin draws for a panel:
+// Each panel window holds, bottom to top, what KWin draws for a panel:
 // the blurred backdrop inside the panel mask, the panel shadow
 // (PanelShadows tiles placed by ShadowItem), then the cached Oxygen frame. Layer contents are
 // cached images, so WindowServer composites them without drawing in this process.
@@ -174,7 +155,6 @@ struct Background {
     NSMutableArray<NSPanel *> *windows=[NSMutableArray new];
     NSMutableArray<NSValue *> *regions=[NSMutableArray new]; // per window, the coverage region
     std::vector<menuSpaces::Target> spaceTargets;
-    bool embedded=false;
     std::vector<NSRect> baseFrames;
     std::vector<double> poses; // per window floatingness; empty uses the shared value
     struct ScreenSpec { NSRect frame; double scale; };
@@ -219,37 +199,18 @@ struct Background {
         if (group) dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
     }
     NSView *content(NSPanel *panel) const {
-        if(!embedded)return panel.contentView;
         for(NSView *view in panel.contentView.subviews)
             if([view.identifier isEqual:@"mak4.panel-artwork"])return view;
         return nil;
     }
     // Layers of one window: [8 shadow tiles, frame, opaque frame].
     enum {ShadowLayers=8};
-    void update(NSDictionary *config,NSIndexSet *visibleScreens=nil,NSInteger level=backgroundLevel,const std::vector<menuSpaces::Target> *targets=nullptr,NSArray<NSPanel *> *hosts=nil,bool updateAppearance=true){
+    void update(NSDictionary *config,const std::vector<menuSpaces::Target> &targets,NSArray<NSPanel *> *hosts,bool updateAppearance=true){
         NSArray *coverageSnapshot=updateAppearance?coverage(config):nil;
-        if(embedded!=(hosts!=nil)){clear();embedded=hosts!=nil;}
-        NSArray<NSScreen *> *screens=NSScreen.screens;
-        if(hosts){
-            windows=[hosts mutableCopy];
-            NSMutableArray<NSScreen *> *expanded=[NSMutableArray new];
-            for(const auto &target:*targets)[expanded addObject:target.screen];
-            screens=expanded;spaceTargets=*targets;
-        }else if(targets){
-            NSMutableArray<NSScreen *> *expanded=[NSMutableArray new];
-            NSMutableArray<NSPanel *> *next=[NSMutableArray new];
-            NSMutableArray *remaining=[windows mutableCopy];
-            for(const auto &target:*targets){
-                [expanded addObject:target.screen];
-                NSPanel *found=nil;
-                for(NSPanel *panel in remaining)if(menuSpaces::target(panel).key()==target.key()){found=panel;break;}
-                [next addObject:found ?: (NSPanel *)NSNull.null];
-                if(found)[remaining removeObjectIdenticalTo:found];
-            }
-            for(NSPanel *panel in remaining){panel.identifier=nil;[panel orderOut:nil];[panel close];}
-            windows=next;screens=expanded;spaceTargets=*targets;
-        }else if(!spaceTargets.empty()){clear();spaceTargets.clear();}
-        while(windows.count>screens.count){[windows.lastObject orderOut:nil];[windows.lastObject close];[windows removeLastObject];}
+        NSCAssert(hosts.count==targets.size(),@"Panel hosts must match their Space targets");
+        windows=[hosts mutableCopy];spaceTargets=targets;
+        NSMutableArray<NSScreen *> *screens=[NSMutableArray new];
+        for(const auto &target:targets)[screens addObject:target.screen];
         NSColor *fallback=background(config);
         Blur blur=blurSettings(config);
         bool shadows=config[@"shadow"]?[config[@"shadow"] boolValue]:true;
@@ -261,7 +222,7 @@ struct Background {
         mak4_raster_transition transition{};
         for(NSUInteger i=0;i<screens.count;++i){
             if(i<poses.size())floatingness=poses[i];
-            NSScreen *screen=screens[i];Surface s=targets?surface(config,screen,(*targets)[i].fullscreen):surface(config,screen);
+            NSScreen *screen=screens[i];Surface s=surface(config,screen,targets[i].fullscreen);
             mak4_panel_shadow shadow{};
             if(haveShadow){
                 mak4_panel_size sizes[8];for(int t=0;t<8;++t)sizes[t]={tiles.sizes[t][0],tiles.sizes[t][1]};
@@ -272,7 +233,7 @@ struct Background {
             NSRect frame=NSMakeRect(NSMinX(s.window)-p.left,NSMinY(s.window)-p.bottom,NSWidth(s.window)+p.left+p.right,NSHeight(s.window)+p.top+p.bottom);
             // Embedded panels keep one native window envelope for the entire
             // floating transition. Only its composed contents change geometry.
-            if(embedded && [config[@"floating"] boolValue] && !(*targets)[i].fullscreen){
+            if([config[@"floating"] boolValue] && !targets[i].fullscreen){
                 NSMutableDictionary *pose=[config mutableCopy];pose[@"integrated"]=@NO;
                 const mak4_panel_insets margins=fixedMargins(config);
                 for(int gap=0;gap<=MAK4_PANEL_FLOATING_GAP;++gap){
@@ -290,15 +251,8 @@ struct Background {
             }
             baseFrames.push_back(frame);
             auto local=[&](double x,double y,double w,double h){return NSMakeRect(NSMinX(s.window)-NSMinX(frame)+x,NSMaxY(s.window)-NSMinY(frame)-y-h,w,h);};
-            if(i==windows.count || (id)windows[i]==NSNull.null || !content(windows[i])){
-                NSPanel *panel=embedded?windows[i]:[[NSPanel alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-                if(!embedded){
-                panel.identifier=@"mak4.panel-background";panel.level=backgroundLevel;
-                panel.opaque=NO;panel.backgroundColor=NSColor.clearColor;panel.ignoresMouseEvents=YES;
-                panel.hidesOnDeactivate=NO;panel.releasedWhenClosed=NO;panel.hasShadow=NO;
-                if(targets)menuSpaces::bind(panel,(*targets)[i]);
-                else panel.collectionBehavior=NSWindowCollectionBehaviorCanJoinAllSpaces|NSWindowCollectionBehaviorFullScreenAuxiliary|NSWindowCollectionBehaviorStationary|NSWindowCollectionBehaviorIgnoresCycle;
-                }
+            if(!content(windows[i])){
+                NSPanel *panel=windows[i];
                 // Subviews: the effect view (backdrop) below an overlay holding shadow and frame.
                 NSView *view=[[NSView alloc] initWithFrame:NSMakeRect(0,0,NSWidth(frame),NSHeight(frame))];
                 view.identifier=@"mak4.panel-artwork";
@@ -317,12 +271,10 @@ struct Background {
                 }
                 overlay.layer.sublayers=layers;
                 [view addSubview:effect];[view addSubview:overlay];
-                if(embedded)[panel.contentView addSubview:view positioned:NSWindowBelow relativeTo:nil];
-                else {panel.contentView=view;if(i==windows.count)[windows addObject:panel];else windows[i]=panel;}
+                [panel.contentView addSubview:view positioned:NSWindowBelow relativeTo:nil];
             }
             NSPanel *panel=windows[i];
-            if(targets)menuSpaces::bind(panel,(*targets)[i]);
-            if(!embedded)panel.level=level;
+            menuSpaces::bind(panel,targets[i]);
             if(!NSEqualRects(panel.frame,frame))[panel setFrame:frame display:NO];
             NSView *artwork=content(panel);artwork.frame=panel.contentView.bounds;
             NSVisualEffectView *effect=(NSVisualEffectView *)artwork.subviews.firstObject;
@@ -374,9 +326,6 @@ struct Background {
                 CGImageRelease(opaque);
             }else opaqueLayer.contents=nil;
             [CATransaction commit];
-            if(!embedded && (!visibleScreens || [visibleScreens containsIndex:i])){
-                if(!panel.visible)[panel orderFrontRegardless];
-            }else if(!embedded && panel.visible)[panel orderOut:nil];
         }
         floatingness=shared;
         mak4_panel_raster_settle(&transition);
@@ -414,7 +363,7 @@ struct Background {
             animatePanelOpacity(layers[ShadowLayers],layers[ShadowLayers+1],mak4_panel_appearance_resolve(appearance).opaque?1.0:0.0,animate);
         }
     }
-    void clear(){for(NSPanel *panel in windows){if(embedded)[content(panel) removeFromSuperview];else {[panel orderOut:nil];[panel close];}}[windows removeAllObjects];[regions removeAllObjects];spaceTargets.clear();baseFrames.clear();}
+    void clear(){for(NSPanel *panel in windows)[content(panel) removeFromSuperview];[windows removeAllObjects];[regions removeAllObjects];spaceTargets.clear();baseFrames.clear();}
     // The panelOpacity the first display's opaque layer targets (0 translucent, 1 opaque), for
     // the preview's status line.
     double panelOpacity() const {

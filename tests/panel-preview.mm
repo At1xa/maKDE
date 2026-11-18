@@ -2,7 +2,7 @@
 // clock and menu/tray slot allocation, KDE sizes at 44/48/56 pt, the docking animation,
 // model subscription and theme assets from outside the installation. Uses an unshown window
 // and a fixture task model.
-#import "../src/panel/preview.hpp"
+#import "../src/panel/preview.h"
 #include "../src/menubar/surface-config.hpp"
 #include "check.hpp"
 #include <stdexcept>

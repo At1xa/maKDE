@@ -1,5 +1,5 @@
 #pragma once
-#import "preview.hpp"
+#import "preview.h"
 #include "../menubar/panel-image.hpp"
 #include "../dock/frame.hpp"
 // Offscreen artwork check. No window is ordered front, no app is activated and

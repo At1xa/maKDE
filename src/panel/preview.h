@@ -26,8 +26,14 @@
 - (void)start;
 - (void)stop;
 @end
-int runPanelPreview(NSString *root,int height,double duration=0);
-int runIntegratedPanel(NSString *root,double duration=0,int thickness=0);
-int panelHostStatus(int message=1,NSString *argument=nil);
+#ifdef __cplusplus
+extern "C" {
+#endif
+int runPanelPreview(NSString *root,int height,double duration);
+int runIntegratedPanel(NSString *root,double duration,int thickness);
+int panelHostStatus(int message,NSString *argument);
 // AppKit loop until SIGINT/SIGTERM/SIGHUP or optional one-shot expiry (0: none).
 void runUntilStopped(double duration);
+#ifdef __cplusplus
+}
+#endif

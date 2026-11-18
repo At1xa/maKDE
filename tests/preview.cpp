@@ -102,6 +102,50 @@ int main() {
         check::that(small && CGImageGetWidth(small) == 300, "a cover is never enlarged");
         check::that(!mediaThumbnail(bare, 128, true), "audio without a cover has no thumbnail");
         check::that(!mediaThumbnail(tmp / "junk.mkv", 128, false), "an unreadable file has no thumbnail");
+        for (auto format : {"mp3", "m4a", "flac"}) {
+            auto input = "-f lavfi -i sine=duration=0.1 -i '" + art.string() +
+                "' -map 0:a -map 1:v -c:v png -disposition:v attached_pic ";
+            auto audio = made((std::string("cover.") + format).c_str(), input);
+            auto image = audioCover(audio, 128);
+            check::that(image && CGImageGetWidth(image) == 128 &&
+                CGImageGetHeight(image) == 128, (std::string(format) +
+                " artwork uses the shared C decoder").c_str());
+            if (image) CGImageRelease(image);
+            auto empty = made((std::string("bare.") + format).c_str(),
+                "-f lavfi -i sine=duration=0.1");
+            check::that(!audioCover(empty, 128), (std::string(format) +
+                " without artwork has no generic-note thumbnail").c_str());
+        }
+        auto back = made("back.png", "-f lavfi -i color=c=red:s=32x16 -frames:v 1");
+        auto front = made("front.png", "-f lavfi -i color=c=blue:s=64x24 -frames:v 1");
+        auto multiple = made("multiple.flac", "-f lavfi -i sine=duration=0.1 -i '" +
+            back.string() + "' -i '" + front.string() +
+            "' -map 0:a -map 1:v -map 2:v -c:a flac -c:v png "
+            "-disposition:v attached_pic -metadata:s:v:0 'comment=Cover (back)' "
+            "-metadata:s:v:1 'comment=Cover (front)'");
+        auto chosen = audioCover(multiple, 128);
+        check::that(chosen && CGImageGetWidth(chosen) == 64 &&
+            CGImageGetHeight(chosen) == 24, "FLAC prefers the front cover over an earlier back cover");
+        if (chosen) CGImageRelease(chosen);
+        auto oriented = tmp / "oriented.jpg";
+        auto jpeg = CGImageDestinationCreateWithURL((CFURLRef)url(oriented), CFSTR("public.jpeg"), 1, nullptr);
+        int orientation = 6;
+        auto value = CFNumberCreate(nullptr, kCFNumberIntType, &orientation);
+        const void *orientationKey = kCGImagePropertyOrientation;
+        const void *orientationValue = value;
+        auto metadata = CFDictionaryCreate(nullptr, &orientationKey, &orientationValue, 1,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        auto rectangular = loadImage(front);
+        CGImageDestinationAddImage(jpeg, rectangular, metadata);
+        check::that(CGImageDestinationFinalize(jpeg), "create oriented cover fixture");
+        CGImageRelease(rectangular); CFRelease(metadata); CFRelease(value); CFRelease(jpeg);
+        auto rotated = made("oriented.flac", "-f lavfi -i sine=duration=0.1 -i '" +
+            oriented.string() + "' -map 0:a -map 1:v -c:a flac -c:v copy "
+            "-disposition:v attached_pic");
+        auto upright = audioCover(rotated, 128);
+        check::that(upright && CGImageGetWidth(upright) == 24 &&
+            CGImageGetHeight(upright) == 64, "embedded JPEG orientation survives the shared decoder");
+        if (upright) CGImageRelease(upright);
         for (auto image : {frame, picture, small})
             if (image) CGImageRelease(image);
     }
