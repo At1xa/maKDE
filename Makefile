@@ -2396,6 +2396,8 @@ build/tray-metrics.o: src/panel/tray-metrics.c src/panel/tray-grid.h
 
 build/reveal-state.o: src/menubar/reveal-state.c src/menubar/reveal-state.h
 
+build/menu-model.o build/status-entry.o build/menu-view.o build/hosted-panel.o build/status-slot.o build/menu-accessibility.o build/status-views.o: src/objc-class.h
+
 build/status-slot.o: src/menubar/status-slot.c src/objc.h src/menubar/status-slot.h
 
 build/status-slot-test: tests/status-slot.m build/status-slot.o build/weak-ivar.o

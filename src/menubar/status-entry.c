@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "../objc.h"
+#include "../objc-class.h"
 #include "status-canvas.h"
 #include "status-entry.h"
 #include "status-order-key.h"
@@ -87,27 +88,12 @@ static Class
 createclass(void)
 {
 	Class type, object = objc_getClass("NSObject");
-	Method method;
-	SEL selector;
-	char name[96];
-	unsigned int suffix = 0;
-	uint8_t alignment;
 
-	do {
-		snprintf(name, sizeof(name), "MAK4StatusEntry_%p_%u",
-		    (void *)&entryclass, suffix++);
-	} while (objc_lookUpClass(name));
-	type = objc_allocateClassPair(object, name, 0);
+	type = mak4_class_allocate(object, "MAK4StatusEntry_", &entryclass);
 	if (!type)
 		return Nil;
-	for (alignment = 0; ((size_t)1 << alignment) < sizeof(void *); alignment++)
-		;
-	selector = sel_registerName("dealloc");
-	method = class_getInstanceMethod(object, selector);
-	if (!class_addIvar(type, "data", sizeof(struct Mak4StatusEntry),
-	    alignment, "{Mak4StatusEntry=}") || !method ||
-	    !class_addMethod(type, selector, (IMP)destroy,
-	    method_getTypeEncoding(method))) {
+	if (!mak4_class_ivar(type, "data", sizeof(struct Mak4StatusEntry), "{Mak4StatusEntry=}") ||
+	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL)) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}

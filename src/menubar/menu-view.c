@@ -10,6 +10,7 @@
 #include <stdio.h>
 
 #include "../objc.h"
+#include "../objc-class.h"
 #include "menu-accessibility.h"
 #include "menu-model.h"
 #include "menu-view.h"
@@ -420,64 +421,39 @@ openindex(id view, SEL selector, long index)
 		mak4_menu_view_data(view)->calls->open(view, index);
 }
 
-static int
-add(Class type, const char *name, IMP implementation, const char *types)
-{
-	SEL selector;
-	Method method;
-
-	selector = sel_registerName(name);
-	if (!types) {
-		method = class_getInstanceMethod(objc_getClass("NSView"), selector);
-		if (!method)
-			return 0;
-		types = method_getTypeEncoding(method);
-	}
-	return class_addMethod(type, selector, implementation, types);
-}
-
 static Class
 createclass(void)
 {
 	Class type;
-	char name[96];
-	unsigned suffix = 0;
-	uint8_t alignment;
 
-	do {
-		snprintf(name, sizeof(name), "MAK4MenuView_%p_%u",
-		    (void *)&viewclass, suffix++);
-	} while (objc_lookUpClass(name));
-	type = objc_allocateClassPair(objc_getClass("NSView"), name, 0);
+	type = mak4_class_allocate(objc_getClass("NSView"), "MAK4MenuView_", &viewclass);
 	if (!type)
 		return Nil;
-	for (alignment = 0; ((size_t)1 << alignment) < sizeof(void *); alignment++)
-		;
-	if (!class_addIvar(type, "data", sizeof(struct Mak4MenuView), alignment,
+	if (!mak4_class_ivar(type, "data", sizeof(struct Mak4MenuView),
 	    "{Mak4MenuView=@@{CGRect={CGPoint=dd}{CGSize=dd}}ICCq^v^v}") ||
-	    !add(type, "dealloc", (IMP)destroy, NULL) ||
-	    !add(type, "observeValueForKeyPath:ofObject:change:context:",
+	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL) ||
+	    !mak4_class_method(type, "observeValueForKeyPath:ofObject:change:context:",
 	    (IMP)observe, NULL) ||
-	    !add(type, "detach", (IMP)detach, "v16@0:8") ||
-	    !add(type, "adopt:", (IMP)adopt, "v24@0:8@16") ||
-	    !add(type, "hovered", (IMP)hover, "q16@0:8") ||
-	    !add(type, "setHovered:", (IMP)sethover, "v24@0:8q16") ||
-	    !add(type, "indexAt:", (IMP)indexat, "q32@0:8{CGPoint=dd}16") ||
-	    !add(type, "indexAtScreenPoint:", (IMP)screenindex,
+	    !mak4_class_method(type, "detach", (IMP)detach, "v16@0:8") ||
+	    !mak4_class_method(type, "adopt:", (IMP)adopt, "v24@0:8@16") ||
+	    !mak4_class_method(type, "hovered", (IMP)hover, "q16@0:8") ||
+	    !mak4_class_method(type, "setHovered:", (IMP)sethover, "v24@0:8q16") ||
+	    !mak4_class_method(type, "indexAt:", (IMP)indexat, "q32@0:8{CGPoint=dd}16") ||
+	    !mak4_class_method(type, "indexAtScreenPoint:", (IMP)screenindex,
 	    "q32@0:8{CGPoint=dd}16") ||
-	    !add(type, "invoke:", (IMP)openindex, "v24@0:8Q16") ||
-	    !add(type, "openIndex:", (IMP)openindex, "v24@0:8q16") ||
-	    !add(type, "accessibilityChildren", (IMP)children, NULL) ||
-	    !add(type, "accessibilityHitTest:", (IMP)axhit, NULL) ||
-	    !add(type, "isFlipped", (IMP)no, NULL) ||
-	    !add(type, "isOpaque", (IMP)no, NULL) ||
-	    !add(type, "acceptsFirstMouse:", (IMP)firstmouse, NULL) ||
-	    !add(type, "updateTrackingAreas", (IMP)tracking, NULL) ||
-	    !add(type, "drawRect:", (IMP)draw, NULL) ||
-	    !add(type, "mouseEntered:", (IMP)entered, NULL) ||
-	    !add(type, "mouseExited:", (IMP)exited, NULL) ||
-	    !add(type, "mouseMoved:", (IMP)moved, NULL) ||
-	    !add(type, "mouseDown:", (IMP)mousedown, NULL)) {
+	    !mak4_class_method(type, "invoke:", (IMP)openindex, "v24@0:8Q16") ||
+	    !mak4_class_method(type, "openIndex:", (IMP)openindex, "v24@0:8q16") ||
+	    !mak4_class_method(type, "accessibilityChildren", (IMP)children, NULL) ||
+	    !mak4_class_method(type, "accessibilityHitTest:", (IMP)axhit, NULL) ||
+	    !mak4_class_method(type, "isFlipped", (IMP)no, NULL) ||
+	    !mak4_class_method(type, "isOpaque", (IMP)no, NULL) ||
+	    !mak4_class_method(type, "acceptsFirstMouse:", (IMP)firstmouse, NULL) ||
+	    !mak4_class_method(type, "updateTrackingAreas", (IMP)tracking, NULL) ||
+	    !mak4_class_method(type, "drawRect:", (IMP)draw, NULL) ||
+	    !mak4_class_method(type, "mouseEntered:", (IMP)entered, NULL) ||
+	    !mak4_class_method(type, "mouseExited:", (IMP)exited, NULL) ||
+	    !mak4_class_method(type, "mouseMoved:", (IMP)moved, NULL) ||
+	    !mak4_class_method(type, "mouseDown:", (IMP)mousedown, NULL)) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}

@@ -19,6 +19,7 @@
 #include <string.h>
 
 #include "../objc.h"
+#include "../objc-class.h"
 #include "status-views.h"
 #include "status-model.h"
 
@@ -173,33 +174,17 @@ anchorgone(id self, SEL selector)
 	anchorslive--;
 }
 
-static int
-add(Class type, Class base, const char *name, IMP implementation)
-{
-	SEL selector = sel_registerName(name);
-	Method method = class_getInstanceMethod(base, selector);
-
-	return method && class_addMethod(type, selector, implementation,
-	    method_getTypeEncoding(method));
-}
-
 /* A deferred window never ordered in: it answers as visible but never key. */
 static Class
 createanchor(void)
 {
 	Class type, window = objc_getClass("NSWindow");
-	char name[96];
-	unsigned int suffix = 0;
 
-	do {
-		snprintf(name, sizeof(name), "MAK4StatusAnchor_%p_%u",
-		    (void *)&anchorclass, suffix++);
-	} while (objc_lookUpClass(name));
-	if (!(type = objc_allocateClassPair(window, name, 0)))
+	if (!(type = mak4_class_allocate(window, "MAK4StatusAnchor_", &anchorclass)))
 		return Nil;
-	if (!add(type, window, "isVisible", (IMP)yes) ||
-	    !add(type, window, "canBecomeKeyWindow", (IMP)no) ||
-	    !add(type, window, "dealloc", (IMP)anchorgone)) {
+	if (!mak4_class_method(type, "isVisible", (IMP)yes, NULL) ||
+	    !mak4_class_method(type, "canBecomeKeyWindow", (IMP)no, NULL) ||
+	    !mak4_class_method(type, "dealloc", (IMP)anchorgone, NULL)) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}

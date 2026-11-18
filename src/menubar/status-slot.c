@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 #include "../objc.h"
+#include "../objc-class.h"
 #include "status-slot.h"
 #include "weak-ivar.h"
 
@@ -70,42 +71,21 @@ destroy(id self, SEL selector)
 	live--;
 }
 
-static int
-add(Class type, const char *name, IMP implementation)
-{
-	SEL selector;
-	Method method;
-
-	selector = sel_registerName(name);
-	method = class_getInstanceMethod(objc_getClass("NSView"), selector);
-	return method && class_addMethod(type, selector, implementation,
-	    method_getTypeEncoding(method));
-}
-
 static Class
 createclass(void)
 {
 	Class type;
-	char name[96];
-	unsigned int suffix = 0;
-	uint8_t alignment;
 	/* Both local ivars are weak: skip zero pointers, scan two. */
 	const uint8_t weak[] = {0x02, 0};
 
-	do {
-		snprintf(name, sizeof(name), "MAK4StatusSlot_%p_%u",
-		    (void *)&slotclass, suffix++);
-	} while (objc_lookUpClass(name));
-	type = objc_allocateClassPair(objc_getClass("NSView"), name, 0);
+	type = mak4_class_allocate(objc_getClass("NSView"), "MAK4StatusSlot_", &slotclass);
 	if (!type)
 		return Nil;
-	for (alignment = 0; ((size_t)1 << alignment) < sizeof(id); alignment++)
-		;
-	if (!class_addIvar(type, "button", sizeof(id), alignment, "@") ||
-	    !class_addIvar(type, "content", sizeof(id), alignment, "@") ||
-	    !add(type, "isOpaque", (IMP)opaque) ||
-	    !add(type, "hitTest:", (IMP)hit) ||
-	    !add(type, "dealloc", (IMP)destroy)) {
+	if (!mak4_class_ivar(type, "button", sizeof(id), "@") ||
+	    !mak4_class_ivar(type, "content", sizeof(id), "@") ||
+	    !mak4_class_method(type, "isOpaque", (IMP)opaque, NULL) ||
+	    !mak4_class_method(type, "hitTest:", (IMP)hit, NULL) ||
+	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL)) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}

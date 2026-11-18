@@ -9,6 +9,7 @@
 
 #include "../inject/calls.h"
 #include "../objc.h"
+#include "../objc-class.h"
 #include "menu-accessibility.h"
 #include "weak-ivar.h"
 
@@ -208,52 +209,29 @@ destroy(id element, SEL selector)
 	live--;
 }
 
-static int
-add(Class type, const char *name, IMP implementation)
-{
-	SEL selector;
-	Method method;
-
-	selector = sel_registerName(name);
-	method = class_getInstanceMethod(objc_getClass("NSAccessibilityElement"),
-	    selector);
-	return method && class_addMethod(type, selector, implementation,
-	    method_getTypeEncoding(method));
-}
-
 static Class
 createclass(void)
 {
 	Class type;
-	char name[96];
-	unsigned int suffix = 0;
-	uint8_t alignment;
 	const uint8_t weak[] = {0x01, 0};
 
-	do {
-		snprintf(name, sizeof(name), "MAK4MenuAX_%p_%u",
-		    (void *)&itemclass, suffix++);
-	} while (objc_lookUpClass(name));
-	type = objc_allocateClassPair(objc_getClass("NSAccessibilityElement"),
-	    name, 0);
+	type = mak4_class_allocate(objc_getClass("NSAccessibilityElement"), "MAK4MenuAX_", &itemclass);
 	if (!type)
 		return Nil;
-	for (alignment = 0; ((size_t)1 << alignment) < sizeof(void *); alignment++)
-		;
-	if (!class_addIvar(type, "view", sizeof(id), alignment, "@") ||
-	    !class_addIvar(type, "item", sizeof(struct Item), alignment,
+	if (!mak4_class_ivar(type, "view", sizeof(id), "@") ||
+	    !mak4_class_ivar(type, "item", sizeof(struct Item),
 	    "{Item=q^v}") ||
-	    !add(type, "isAccessibilityElement", (IMP)accessible) ||
-	    !add(type, "accessibilityRole", (IMP)role) ||
-	    !add(type, "accessibilityParent", (IMP)parent) ||
-	    !add(type, "accessibilityLabel", (IMP)label) ||
-	    !add(type, "accessibilityTitle", (IMP)label) ||
-	    !add(type, "isAccessibilityEnabled", (IMP)enabled) ||
-	    !add(type, "isAccessibilitySelected", (IMP)selected) ||
-	    !add(type, "accessibilityFrame", (IMP)frame) ||
-	    !add(type, "accessibilityPerformPress", (IMP)press) ||
-	    !add(type, "accessibilityPerformCancel", (IMP)cancel) ||
-	    !add(type, "dealloc", (IMP)destroy)) {
+	    !mak4_class_method(type, "isAccessibilityElement", (IMP)accessible, NULL) ||
+	    !mak4_class_method(type, "accessibilityRole", (IMP)role, NULL) ||
+	    !mak4_class_method(type, "accessibilityParent", (IMP)parent, NULL) ||
+	    !mak4_class_method(type, "accessibilityLabel", (IMP)label, NULL) ||
+	    !mak4_class_method(type, "accessibilityTitle", (IMP)label, NULL) ||
+	    !mak4_class_method(type, "isAccessibilityEnabled", (IMP)enabled, NULL) ||
+	    !mak4_class_method(type, "isAccessibilitySelected", (IMP)selected, NULL) ||
+	    !mak4_class_method(type, "accessibilityFrame", (IMP)frame, NULL) ||
+	    !mak4_class_method(type, "accessibilityPerformPress", (IMP)press, NULL) ||
+	    !mak4_class_method(type, "accessibilityPerformCancel", (IMP)cancel, NULL) ||
+	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL)) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}

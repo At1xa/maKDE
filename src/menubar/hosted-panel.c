@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../objc.h"
+#include "../objc-class.h"
 #include "hosted-panel.h"
 #include "weak-ivar.h"
 
@@ -265,46 +266,25 @@ destroy(id panel, SEL selector)
 	live--;
 }
 
-static int
-add(Class type, const char *name, IMP implementation)
-{
-	SEL selector;
-	Method method;
-
-	selector = sel_registerName(name);
-	method = class_getInstanceMethod(nspanel(), selector);
-	return method && class_addMethod(type, selector, implementation,
-	    method_getTypeEncoding(method));
-}
-
 static Class
 createclass(void)
 {
 	Class type;
-	char name[96];
-	unsigned int suffix = 0;
-	uint8_t alignment;
 	const uint8_t weak[] = {0x01, 0}, strong[] = {0x11, 0};
 
-	do {
-		snprintf(name, sizeof(name), "MAK4HostedPanel_%p_%u",
-		    (void *)&panelclass, suffix++);
-	} while (objc_lookUpClass(name));
-	type = objc_allocateClassPair(nspanel(), name, 0);
+	type = mak4_class_allocate(nspanel(), "MAK4HostedPanel_", &panelclass);
 	if (!type)
 		return Nil;
-	for (alignment = 0; ((size_t)1 << alignment) < sizeof(void *); alignment++)
-		;
-	if (!class_addIvar(type, "_itemContent", sizeof(id), alignment, "@") ||
-	    !class_addIvar(type, "_pressMonitor", sizeof(id), alignment, "@") ||
-	    !class_addIvar(type, "state", sizeof(struct State), alignment,
+	if (!mak4_class_ivar(type, "_itemContent", sizeof(id), "@") ||
+	    !mak4_class_ivar(type, "_pressMonitor", sizeof(id), "@") ||
+	    !mak4_class_ivar(type, "state", sizeof(struct State),
 	    "{State=}") ||
-	    !add(type, "_setOcclusionStateIsVisible:", (IMP)occlusion) ||
-	    !add(type, "constrainFrameRect:toScreen:", (IMP)constrain) ||
-	    !add(type, "convertRectToScreen:", (IMP)toscreen) ||
-	    !add(type, "sendEvent:", (IMP)sendevent) ||
-	    !add(type, "close", (IMP)closepanel) ||
-	    !add(type, "dealloc", (IMP)destroy) ||
+	    !mak4_class_method(type, "_setOcclusionStateIsVisible:", (IMP)occlusion, NULL) ||
+	    !mak4_class_method(type, "constrainFrameRect:toScreen:", (IMP)constrain, NULL) ||
+	    !mak4_class_method(type, "convertRectToScreen:", (IMP)toscreen, NULL) ||
+	    !mak4_class_method(type, "sendEvent:", (IMP)sendevent, NULL) ||
+	    !mak4_class_method(type, "close", (IMP)closepanel, NULL) ||
+	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL) ||
 	    !class_addMethod(type, sel_registerName("itemContent"),
 	    (IMP)content, "@16@0:8") ||
 	    !class_addMethod(type, sel_registerName("setItemContent:"),
