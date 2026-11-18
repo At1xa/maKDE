@@ -67,6 +67,42 @@ call_install(void *arg)
 	return install_main(ta->argc, ta->argv);
 }
 
+static void
+sync_replacement(const char *tool)
+{
+	char directory[] = "/private/tmp/mak4-sync.XXXXXX", old[4] = {0};
+	char *source, *target, *destination;
+	struct stat before, after;
+	struct timespec times[2] = {{12345678, 0}, {12345678, 0}};
+	int held;
+
+	CHECK(mkdtemp(directory));
+	source = pathf("%s/source", directory);
+	destination = pathf("%s/target", directory);
+	target = pathf("%s/target/source", directory);
+	put_file(source, "new");
+	put_file(target, "old");
+	CHECK(chmod(source, 0751) == 0);
+	CHECK(utimensat(AT_FDCWD, source, times, 0) == 0);
+	CHECK(stat(target, &before) == 0);
+	held = open(target, O_RDONLY);
+	CHECK(held >= 0);
+	CHECK(run((char *[]){(char *)tool, "into",
+	    destination, source, NULL}, NULL, -1) == 0);
+	CHECK(read(held, old, 3) == 3 && !strcmp(old, "old"));
+	CHECK(close(held) == 0 && stat(target, &after) == 0);
+	CHECK(before.st_ino != after.st_ino);
+	CHECK((after.st_mode & 07777) == 0751 && after.st_mtime == 12345678);
+	held = open(target, O_RDONLY);
+	CHECK(held >= 0);
+	CHECK(read(held, old, 3) == 3 && !strcmp(old, "new"));
+	CHECK(close(held) == 0);
+	free(source);
+	free(target);
+	free(destination);
+	remove_tree(directory);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -87,6 +123,7 @@ main(int argc, char **argv)
 	hash_path = argv[2];
 	CHECK(access(sync_path, X_OK) == 0);
 	CHECK(access(hash_path, X_OK) == 0);
+	sync_replacement(sync_path);
 	CHECK(setenv("MAK4_SYNC", sync_path, 1) == 0);
 	CHECK(setenv("MAK4_HASH", hash_path, 1) == 0);
 

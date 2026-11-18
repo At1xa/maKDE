@@ -494,9 +494,9 @@ build/mak4-stat: src/stat.c
 build/mak4-hash: src/hash.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
-build/mak4-sync: src/sync.c
+build/mak4-sync: src/sync.c src/util.c src/util.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra src/sync.c src/util.c -o $@
 build/mak4-install: src/install.c src/util.c src/util.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/install.c src/util.c -o $@

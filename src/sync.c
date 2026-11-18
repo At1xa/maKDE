@@ -11,6 +11,7 @@
  * Regular files and directories only; mode and mtime are preserved.
  */
 #include <dirent.h>
+#include <copyfile.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -21,13 +22,14 @@
 #include <time.h>
 #include <unistd.h>
 
-static const char *name = "mak4-sync";
+#include "util.h"
+
+char *argv0 = "mak4-sync";
 
 static void
 fatal(const char *what)
 {
-	fprintf(stderr, "%s: %s: %s\n", name, what, strerror(errno));
-	exit(1);
+	die("%s:", what);
 }
 
 static void
@@ -45,11 +47,10 @@ join(char *out, size_t size, const char *dir, const char *base)
 static void
 copy_file(const char *src, const char *dst)
 {
-	char tmp[PATH_MAX], buf[1 << 16], *p;
+	char tmp[PATH_MAX];
 	struct stat st;
 	struct timespec times[2];
 	const char *slash;
-	ssize_t r, w;
 	int in, out, n, saved;
 
 	if ((in = open(src, O_RDONLY)) < 0)
@@ -67,21 +68,8 @@ copy_file(const char *src, const char *dst)
 		fatal(dst);
 	if (fchmod(out, st.st_mode & 07777) < 0)
 		goto err;
-	while ((r = read(in, buf, sizeof buf)) != 0) {
-		if (r < 0) {
-			if (errno == EINTR)
-				continue;
-			goto err;
-		}
-		for (p = buf; r > 0; p += w, r -= w) {
-			if ((w = write(out, p, (size_t)r)) < 0) {
-				if (errno == EINTR)
-					w = 0;
-				else
-					goto err;
-			}
-		}
-	}
+	if (fcopyfile(in, out, NULL, COPYFILE_DATA) < 0)
+		goto err;
 	times[0].tv_sec = 0;
 	times[0].tv_nsec = UTIME_OMIT;
 	times[1].tv_sec = st.st_mtime;
@@ -142,37 +130,6 @@ sync_tree(const char *src, const char *dst)
 	closedir(d);
 }
 
-static void
-remove_tree(const char *path)
-{
-	char p[PATH_MAX];
-	struct dirent *e;
-	struct stat st;
-	DIR *d;
-
-	if (lstat(path, &st) < 0) {
-		if (errno == ENOENT)
-			return;
-		fatal(path);
-	}
-	if (!S_ISDIR(st.st_mode)) {
-		if (unlink(path) < 0)
-			fatal(path);
-		return;
-	}
-	if ((d = opendir(path)) == NULL)
-		fatal(path);
-	while ((e = readdir(d)) != NULL) {
-		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
-			continue;
-		join(p, sizeof p, path, e->d_name);
-		remove_tree(p);
-	}
-	closedir(d);
-	if (rmdir(path) < 0)
-		fatal(path);
-}
-
 /* Remove every DESTDIR entry that SRCDIR lacks, recursing into shared dirs. */
 static void
 prune(const char *src, const char *dst)
@@ -192,7 +149,7 @@ prune(const char *src, const char *dst)
 		if (stat(sp, &ss) < 0) {
 			if (errno != ENOENT)
 				fatal(sp);
-			remove_tree(dp);
+			mak4_remove_tree(dp, 1);
 			continue;
 		}
 		if (lstat(dp, &ds) < 0)
@@ -201,7 +158,7 @@ prune(const char *src, const char *dst)
 			if (S_ISDIR(ss.st_mode))
 				prune(sp, dp);
 			else
-				remove_tree(dp);
+				mak4_remove_tree(dp, 1);
 		}
 	}
 	closedir(d);
@@ -211,7 +168,7 @@ static int
 usage(void)
 {
 	fprintf(stderr, "usage: %s tree SRCDIR DESTDIR\n"
-	    "       %s into DESTDIR FILE...\n", name, name);
+	    "       %s into DESTDIR FILE...\n", argv0, argv0);
 	return 2;
 }
 
