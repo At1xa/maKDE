@@ -89,9 +89,9 @@ test-background-layers: build/background-layers-test
 	./build/background-layers-test
 test-suite: test-background-layers
 
-build/dock-background.dylib: src/dock/background.cpp build/background-layers.o build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: src/dock/background.cpp build/server-handoff.o build/handoff-protocol.o src/dock/server-handoff.h build/background-layers.o build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) $(DYLIB) $< build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -165,9 +165,9 @@ build/dock-registration-test: scripts/dock-registration-probe.mm src/dock/regist
 test-dock-registration: build/dock-registration-test
 	./build/dock-registration-test
 
-build/dock-label-redirect.dylib: scripts/dock-label-redirect.cpp
+build/dock-label-redirect.dylib: scripts/dock-label-redirect.c
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -o $@
 
 build/dock-label-contract: tests/dock-label-contract.mm src/dock/label-protocol.h build/label-protocol.o
 	@mkdir -p build
@@ -177,9 +177,9 @@ build/mak4-wallpaper: src/panel/wallpaper.m
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc $< -framework AppKit -framework QuartzCore -framework ImageIO -o $@
 
-build/mak4-dockd: src/dock/compat-daemon.c src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
+build/mak4-dockd: src/dock/compat-daemon.c build/handoff-protocol.o src/dock/handoff-protocol.h src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/registration-protocol.o build/preference-protocol.o build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework CoreFoundation -framework Security -framework ApplicationServices -lbsm -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks $< build/handoff-protocol.o build/registration-protocol.o build/preference-protocol.o build/label-protocol.o build/spring-preferences.o build/native-dock-spaces.o build/native-dock-geometry.o -framework CoreFoundation -framework Security -framework ApplicationServices -lbsm -o $@
 
 build/dock-daemon-contract: tests/dock-daemon.mm src/dock/preference-protocol.h build/preference-protocol.o src/dock/registration-protocol.h build/registration-protocol.o build/native-dock-spaces.o src/dock/native-spaces.h build/native-dock-geometry.o src/dock/native-geometry.h src/menubar/skylight-build.h build/spring-preferences.o src/dock/spring-preferences.h build/label-protocol.o src/dock/label-protocol.h
 	@mkdir -p build
@@ -957,7 +957,7 @@ TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/tray-metrics.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/update-schedule.o build/owner-watch.o build/window-events.o build/status-notice.o
 
-PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/reveal-events.o build/dock-session.o build/menu-query.o build/native-overview.o build/remote-view.o
+PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/reveal-events.o build/dock-session.o build/dock-badges.o build/menu-query.o build/native-overview.o build/remote-view.o
 PANEL_TRAY += build/notification-owner.o build/notification-padding.o build/status-startup.o build/menu-actions.o build/ax-menu-view.o build/status-discovery.o
 
 build/input-region.o: src/panel/input-region.c src/panel/input-region.h
@@ -2979,3 +2979,25 @@ build/panel-material-test: tests/panel-material.c build/panel-material.o build/p
 test-panel-material: build/panel-material-test
 	./build/panel-material-test
 test-suite: test-panel-material
+
+build/handoff-protocol.o: src/dock/handoff-protocol.c src/dock/handoff-protocol.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/server-handoff.o: src/dock/server-handoff.c src/dock/server-handoff.h src/dock/handoff-protocol.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
+
+build/handoff-protocol-test: tests/handoff-protocol.c build/handoff-protocol.o src/dock/handoff-protocol.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/handoff-protocol.o -o $@
+.PHONY: test-handoff-protocol
+test-handoff-protocol: build/handoff-protocol-test
+	./build/handoff-protocol-test
+test-suite: test-handoff-protocol
+
+build/dock-source-probe: scripts/dock-source-probe.c build/handoff-protocol.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/handoff-protocol.o -framework ApplicationServices -framework CoreFoundation -o $@
+.PHONY: probe-dock-source
+probe-dock-source: build/dock-source-probe
+	@mkdir -p build/probe
+	./build/dock-source-probe

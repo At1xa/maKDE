@@ -28,6 +28,7 @@ static void milestone(const char *name){
 #include "space-fronts.h"
 #include "reveal-events.h"
 #include "dock-session.h"
+#import "dock-badges.h"
 #include "minimize-targets.h"
 #include "input-region.h"
 #include "../menubar/menu-notice.h"
@@ -90,6 +91,9 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  NSString *_root;
  NSDictionary *_configuration;
  MAK4DockItems *_model;
+ MAK4DockBadges *_badges;
+ unsigned _dockHandoffs;
+ unsigned _badgeRestarts;
  NSMutableArray<NSPanel *> *_windows;
  std::vector<NSRect> _displays;
  NSArray<NSScreen *> *_screens;
@@ -1119,7 +1123,7 @@ static bool disposableOwner(pid_t pid){
   [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation,pid,^(int success){
    MAK4PanelHost *owner=weak;if(!owner || !owner->_running || owner->_dockPid!=pid)return;
    owner->_dockReady=success;mak4_overview_refresh(&owner->_overview,0);
-   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready_dock(0);[owner watchApplets];}
+   if(success){[owner publishFadeWindows];milestone("ready");mak4_panel_ready_dock(0);[owner watchApplets];[owner serveDock];}
    else fprintf(stderr,"Panel: Dock %d retirement and fade setup failed\n",pid);
   });
 }
@@ -1134,6 +1138,35 @@ static void appletsChanged(void *context){
  }
  for(NSPanel *window in host->_windows)for(NSView *view in [host compositionIn:window].subviews)
   if([view isKindOfClass:MAK4RemoteSurfaceView.class] && ((MAK4RemoteSurfaceView *)view).applet)[(MAK4RemoteSurfaceView *)view drawApplet];
+}
+// mak4-dockd answers HIServices on com.apple.dock.server once the ready Dock hands it
+// over (server-handoff.c); a new Dock or daemon hands it over again, and the
+// daemon's exit returns it to the Dock.
+// A handoff that takes the Dock down would repeat with every relaunch: a
+// panel run tries a few times only.
+- (void)handOffDock:(NSString *)service {
+ if(_dockHandoffs>=3){fprintf(stderr,"Panel: Dock server handoff stopped after %u attempts\n",_dockHandoffs);return;}
+ _dockHandoffs++;mak4_dock_session_handoff(_dockSession,service.UTF8String);
+}
+- (void)serveDock {
+ if(!_running)return;
+ NSString *service=[NSString stringWithFormat:@"org.mak4.dockd.%u",getuid()];
+ if(!_badges){
+  _badges=[[MAK4DockBadges alloc] initWithDaemon:[_root stringByAppendingPathComponent:@"build/mak4-dockd"] service:service];
+  __weak MAK4PanelHost *weak=self;MAK4DockItems *model=_model;
+  _badges.changed=^(NSDictionary *badges){[model setBadges:badges];};
+  _badges.ready=^{MAK4PanelHost *owner=weak;if(owner && owner->_dockReady)[owner handOffDock:service];};
+  // A daemon that held the Dock server took the right with it: the Dock
+  // restarts, launchd checks the service in again and the new Dock's
+  // session hands it over. A few daemon restarts hand it over on ready.
+  _badges.died=^(BOOL served){MAK4PanelHost *owner=weak;if(!owner || !owner->_running)return;
+   if(served && owner->_dockPid>0){fprintf(stderr,"Panel: mak4-dockd died holding the Dock server; restarting Dock %d\n",owner->_dockPid);kill(owner->_dockPid,SIGTERM);}
+   if(owner->_badgeRestarts>=3)return;owner->_badgeRestarts++;NSError *failure=nil;
+   if(![owner->_badges start:&failure])fprintf(stderr,"Panel: cannot restart mak4-dockd: %s\n",failure.localizedDescription.UTF8String);};
+ }
+ NSError *error=nil;
+ if(_badges.running){[self handOffDock:service];return;}
+ if(![_badges start:&error])fprintf(stderr,"Panel: cannot start mak4-dockd: %s\n",error.localizedDescription.UTF8String);
 }
 - (void)watchApplets {
  if(_watchingApplets || !_running)return;
@@ -1255,6 +1288,7 @@ static void appletsChanged(void *context){
  mak4_menu_query_stop(_fallbackQuery);_fallbackQuery=nullptr;_fallbackItems=nil;
  mak4_dock_session_stop(_dockSession);_dockSession=nullptr;
  mak4_owner_watch_stop(_dockWatch);_dockWatch=nullptr;_dockPid=0;_dockReady=NO;
+ [_badges stop];_badges=nil;
  [_statusRebinds removeAllObjects];
  if(_watchingApplets){tray_applets_unwatch();_watchingApplets=NO;}
  _keyboardActive=NO;

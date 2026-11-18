@@ -7,9 +7,8 @@
 .Sh DESCRIPTION
 The panel task applet supplies the task strip.
 Apple's Dock owns system services, Spaces and Mission Control.
-.Pa src/dock/compat-daemon.mm
+.Pa src/dock/compat-daemon.c
 implements a partial service without owning production bootstrap registrations.
-Rendering and service ownership are separate responsibilities.
 .Sh Service contract
 Dock checks in \f(CRcom.apple.dock.server\fR and serves MIG IDs \f(CR0x178f4–0x17927\fR through \f(CRMSHCreateMIGServerSource\fR.
 The queue limit is 1024; startup broadcasts notification \f(CR0x4b0\fR.
@@ -18,7 +17,22 @@ dock-server-routines.tsv
 .Pq Pa ../dock-server-routines.tsv .
 Synchronous replies use request ID+100.
 .Pp
-Getters must answer before native shutdown because clients otherwise stall until timeout.
+While the panel runs, the Dock moves the server receive right to
+\f(CRmak4-dockd\fR through
+.Pa src/dock/server-handoff.c .
+The daemon handles registration and labels directly, and forwards other requests
+to a private Dock source for the same subsystem.
+Synchronous requests use a separate reply port because guarded client reply
+rights cannot move between tasks.
+.Pp
+On orderly shutdown, the daemon sends the receive right back to the Dock.
+The Dock restores every original port-set membership and broadcasts \f(CR0x4b0\fR
+so clients register again.
+The runtime remains loaded until the right returns.
+An unexpected daemon exit destroys the receive right; the panel restarts the
+Dock and daemon, up to three attempts per panel run.
+\f(CRdock-call PORT server-status\fR reports the current holder.
+.Pp
 Orientation, workspace and corner getters use a 24-byte header.
 Typed getters add NDR and an int32 key, for 36 bytes.
 Replies contain header, NDR, RetCode and values.
@@ -27,16 +41,14 @@ Typed replies are 44 bytes; orientation 48; workspaces 44; corners 56.
 \f(CRCoreDockGetOrientationAndPinning\fR uses request \f(CR0x1790e\fR and reply \f(CR0x17972\fR.
 \f(CRCoreDockGetTileSize\fR uses \f(CR0x1790a\fR.
 Per-connection subsystem \f(CR0xa8750–0xa875a\fR and Swift subsystem \f(CR0x41–0x48\fR are separate from the bootstrap service.
-.Pp
-Getter state is not necessarily a direct read of a similarly named preference.
 .Sh Implementation coverage
 .Bl -tag -width Ds
 .It Sy Labels, badges and initial client registration
 .Pa src/dock/label-protocol.c
 and
 .Pa src/dock/registration-protocol.c .
-.It Sy Workspace count and orientation
-.Pa src/dock/compat-daemon.mm ,
+.It Sy Workspace count, orientation, enum and hot corners
+.Pa src/dock/compat-daemon.c ,
 .Pa src/dock/native-spaces.c
 and
 .Pa src/dock/native-geometry.c .
@@ -49,18 +61,16 @@ and
 and
 .Pa src/dock/menubar-fade.c .
 .It Sy Task targets, opening and revealing
-.Pa src/panel/dock-items.mm .
+.Pa src/panel/dock-items.m .
 .It Sy Task item views and artwork
 .Pa src/panel/task-applet.mm .
 .It Sy Wallpaper
 .Pa src/panel/wallpaper.m .
 .El
 .Pp
-Admitted constant boolean getters and native no-op setters are also implemented.
-Source dispatch and fixtures define exact coverage.
-Preference support does not implement drag-hover spring loading.
-Unimplemented messages remain compatibility work; drawing a task strip does not establish service coverage.
+Preference support excludes drag-hover spring loading.
 .Sh App Dock menus
+.Ss Wire contract
 Apps register as Dock clients from AppKit \f(CR_NSDoOneTimeDockRegistration\fR through HIToolbox \f(CR_RegisterSharedDockClientWithRunLoop\fR and HIServices \f(CRCoreDockRegisterClientWithRunLoop\fR.
 HIServices serves the callback port with MIG subsystem \f(CRDCXDockClientDefs\fR, IDs \f(CR0x17ae8–0x17af7\fR.
 Message \f(CR0x17907\fR sends that port to \f(CRcom.apple.dock.server\fR.
@@ -91,9 +101,9 @@ A modal app answers -50.
 .Sy make probe-dock-menu
 sends both messages through HIServices' stubs in the probe's own process.
 The probe admits the AppKit UUID, method encodings and subsystem ID range, then checks reply layouts, decoded items and the action.
-.Pp
+.Ss Panel access
 The panel sends both messages through
-.Pa src/dock/app-menu.hpp .
+.Pa src/dock/app-menu.h .
 \f(CRCoreDockRegisterClientWithRunLoop\fR stores the client port in a global written after \f(CRMSHGetMachPortFromSource\fR: \f(CRbl; adrp; str w0\fR.
 That global has the same shared-cache address in every process.
 .Pp
@@ -106,20 +116,13 @@ Choosing an item sends its command and tag back.
 Window items carry command 1 and mark 2 for the key window, or 3 for a diamond.
 Window items use \f(CRsystem-icon\fR value \f(CRgwin\fR.
 App items carry command 2 and may carry Carbon \f(CRmodifiers\fR.
-.Pp
-An app without a Dock menu or windows answers with no items.
-Documents listed by the native Dock for such apps belong to the Dock's own model.
-A closed app's menu comes from the dock tile plug-in named by \f(CRNSDockTilePlugIn\fR in
-.Pa Contents/PlugIns .
-The Dock loads those plug-ins in \f(CRcom.apple.dock.extra\fR.
-.Pp
-The plug-in reads its menu once \f(CRsetDockTile:\fR supplies a tile.
-System Settings reads
+.Ss Closed apps
+The native Dock owns recent documents for apps without menus or windows.
+For closed apps, the panel loads the \f(CRNSDockTilePlugIn\fR in
+.Pa Contents/PlugIns
+on the first right click and retains its menu actions.
+System Settings uses
 .Pa \(ti/Library/Caches/com.apple.systemsettings.menucache .
-The first \f(CRdockMenu\fR call then answers.
-The panel host loads a closed app's plug-in on the first right click and keeps the plug-in.
-.Pp
-The host copies the menu items, whose actions target the plug-in.
 .Sh Dock production
 .Sy mak4 panel on
 retires the native Dock strip through
@@ -213,8 +216,7 @@ The check disables autohide while the strip is restored.
 The check verifies the ordered-out strip, zero rectangle, tile refusal and minimize completion.
 The strip must stay out through a fullscreen round trip, and each app has one tile after restoration.
 .Pp
-The check restores the previous autohide value.
-The fixture owns its windows and restores the retired strip state before exit.
+The fixture restores autohide, its windows and the retired strip state.
 Outputs are under
 .Pa build/probe/dock-retirement/ .
 .Pp
@@ -228,14 +230,15 @@ builds a probe logging the calls that order the strip in or out.
 The probe is injected while the strip is restored and writes
 .Pa build/probe/dock-retirement/order.txt .
 .Sh Geometry and ownership
-Fullscreen parent, wall and content Spaces differ.
-See
+The Dock also owns fullscreen transitions, Launchpad, wallpaper, downloads,
+Control Center and notification services.
+Window-work-area reservations use \f(CRSLSSetDockRectWithOrientation\fR and
+\f(CRSLSGetDockRectWithOrientation\fR.
+Fullscreen parent, wall and content Spaces differ; see
 Space contracts
 .Pq Xr mak4-spaces 7 .
-Native client-service ownership remains separate from strip production.
 .Pp
-Stopping the Dock process requires bootstrap and WindowServer ownership transfer with AMFI enabled.
-Client registration, reservations and crash recovery must be implemented before native services stop.
-Hot corners, widgets, clock actions and the Apple-logo menu are outside scope.
+Stopping the Dock requires bootstrap and WindowServer ownership transfer with
+AMFI enabled, including registration, reservations and crash recovery.
 .Sh SEE ALSO
 .Xr mak4-spaces 7

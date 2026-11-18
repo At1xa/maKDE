@@ -256,3 +256,53 @@ mak4_dock_session_stop(struct mak4_dock_session *session)
 	 */
 	release(session);
 }
+
+void
+mak4_dock_session_handoff(struct mak4_dock_session *session,
+    const char *service)
+{
+	char executable[PATH_MAX], *name, *argv[5];
+	dispatch_source_t exit;
+	pid_t child;
+
+	if (!session || session->stopped || session->stage != 4)
+		return;
+	snprintf(executable, sizeof(executable), "%s/build/dock-call",
+	    session->root);
+	if (!(name = strdup(service)))
+		abort();
+	argv[0] = executable;
+	argv[1] = session->port;
+	argv[2] = "server-handoff";
+	argv[3] = name;
+	argv[4] = NULL;
+	if (posix_spawn(&child, executable, NULL, NULL, argv, environ)) {
+		fprintf(stderr, "Panel: cannot run dock-call for %s\n", name);
+		free(name);
+		return;
+	}
+	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
+	exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+	    (uintptr_t)child, DISPATCH_PROC_EXIT, session->queue);
+	if (!exit)
+		abort();
+	dispatch_source_set_event_handler(exit, ^{
+		int status = 0;
+		pid_t reaped;
+
+		do {
+			reaped = waitpid(child, &status, WNOHANG);
+		} while (reaped < 0 && errno == EINTR);
+		if (reaped != child || !WIFEXITED(status) ||
+		    WEXITSTATUS(status))
+			fprintf(stderr, "Panel: Dock server handoff to %s "
+			    "failed\n", name);
+		dispatch_source_cancel(exit);
+	});
+	dispatch_source_set_cancel_handler(exit, ^{
+		dispatch_release(exit);
+		free(name);
+		release(session);
+	});
+	dispatch_resume(exit);
+}

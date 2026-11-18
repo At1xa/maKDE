@@ -14,6 +14,7 @@
 	 */
 	NSMutableDictionary<NSNumber *, NSArray *> *_owners;
 	NSUInteger _generation;
+	BOOL _serving;
 }
 
 - (instancetype)initWithDaemon:(NSString *)path service:(NSString *)service
@@ -63,6 +64,15 @@
 	    error:nil];
 	if (![event isKindOfClass:NSDictionary.class])
 		return;
+	if ([event[@"event"] isEqual:@"listening"]) {
+		if (self.ready)
+			self.ready();
+		return;
+	}
+	if ([event[@"event"] isEqual:@"serving"]) {
+		_serving = YES;
+		return;
+	}
 	pid = event[@"pid"];
 	version = event[@"pidVersion"];
 	kind = event[@"event"];
@@ -129,6 +139,7 @@
 		return YES;
 	if (_task)
 		[self stop];
+	_serving = NO;
 	task = [NSTask new];
 	task.executableURL = [NSURL fileURLWithPath:_daemon];
 	task.arguments = @[_service];
@@ -164,6 +175,7 @@
 		dispatch_semaphore_signal(exited);
 		dispatch_async(dispatch_get_main_queue(), ^{
 			MAK4DockBadges *owner = weak;
+			BOOL served;
 
 			if (!owner || owner->_generation != generation)
 				return;
@@ -175,6 +187,10 @@
 				[owner->_owners removeAllObjects];
 				[owner publish];
 			}
+			served = owner->_serving;
+			owner->_serving = NO;
+			if (owner.died)
+				owner.died(served);
 		});
 	};
 	if (![task launchAndReturnError:error]) {

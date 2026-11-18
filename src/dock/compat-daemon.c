@@ -1,7 +1,8 @@
 /* Independent Dock compatibility daemon: badges, registration and verified getters.
  * Receives HIServices requests on its own org.mak4.dockd* service, authenticated by
  * the kernel audit trailer, and reports badge state as JSON lines on stdout. It never
- * claims, looks up or reads native Dock services.
+ * claims or looks up native Dock services; the Dock may hand it com.apple.dock.server
+ * (server-handoff.c), whose requests it answers or forwards back to the Dock.
  * Event driven only: Mach receive, process exit and signal dispatch sources. */
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
@@ -20,6 +21,9 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <libproc.h>
+
+#include "handoff-protocol.h"
 #include "label-protocol.h"
 #include "native-geometry.h"
 #include "native-spaces.h"
@@ -69,9 +73,15 @@ static mach_port_t server_port = MACH_PORT_NULL;
 static bool registered = false, stopping = false;
 static dispatch_source_t receiver = NULL, terminate_src = NULL, interrupt_src = NULL;
 static dispatch_source_t parent_watch = NULL;
+/* com.apple.dock.server, handed over by the Dock (server-handoff.c), and the
+ * Dock's private source for every request answered there. */
+static mach_port_t dock_port = MACH_PORT_NULL, dock_forward = MACH_PORT_NULL;
+static dispatch_source_t dock_receiver = NULL;
+static mach_port_t reply_port = MACH_PORT_NULL;
 static int exit_status = 0;
 
 static void stop_daemon(int status);
+static void finish_stop(void);
 
 static bool owner_equal(Owner a, Owner b)
 {
@@ -392,7 +402,13 @@ static int32_t read_dock_int_pref(CFStringRef key, int32_t fallback)
 	return out;
 }
 
-static void handle_message(mach_msg_header_t *header, size_t capacity)
+static bool forward_to_dock(mach_msg_header_t *header);
+static mach_port_t relay_port(void);
+static void accept_handoff(mach_msg_header_t *header, const audit_token_t *audit);
+static void drop_dock(void);
+
+/* True when the message went on to the Dock: its rights are no longer ours. */
+static bool handle_message(mach_msg_header_t *header, size_t capacity, bool dock)
 {
 	size_t offset = round_msg(header->msgh_size);
 	const mach_msg_audit_trailer_t *trailer = (const mach_msg_audit_trailer_t *)((const char *)header + offset);
@@ -405,23 +421,35 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 	    trailer->msgh_trailer_size < sizeof *trailer) {
 		fprintf(stderr, "mak4-dockd: message 0x%x without audit trailer rejected\n", header->msgh_id);
 		fail_request(header, KERN_NO_ACCESS);
-		return;
+		return false;
 	}
 	owner.pid = audit_token_to_pid(trailer->msgh_audit);
 	owner.version = audit_token_to_pidversion(trailer->msgh_audit);
+	/* System senders such as WindowServer use the Dock server too; only the
+	 * two requests answered here need an audited client of ours. */
+	if (dock) {
+		if ((header->msgh_id != MAK4_DOCK_REGISTER_CLIENT_MSG &&
+		     header->msgh_id != MAK4_PROCESS_LABEL_MESSAGE) ||
+		    audit_token_to_euid(trailer->msgh_audit) != geteuid() || owner.pid <= 0)
+			return forward_to_dock(header);
+	}
 	if (audit_token_to_euid(trailer->msgh_audit) != geteuid() || owner.pid <= 0) {
 		fprintf(stderr, "mak4-dockd: message 0x%x from foreign sender pid %d rejected\n",
 		        header->msgh_id, owner.pid);
 		fail_request(header, KERN_NO_ACCESS);
-		return;
+		return false;
+	}
+	if (header->msgh_id == MAK4_DOCK_HANDOFF_MSG && !dock) {
+		accept_handoff(header, &trailer->msgh_audit);
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_REGISTER_CLIENT_MSG) {
 		if (header->msgh_size != sizeof(struct mak4_dock_client_registration)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		register_client((struct mak4_dock_client_registration *)header, owner, &trailer->msgh_audit);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_EXPOSE_CORNERS_MSG) {
 		struct mak4_dock_expose_corners_reply reply;
@@ -432,7 +460,7 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 		int i;
 		if (header->msgh_size != sizeof(mach_msg_header_t) || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
@@ -440,7 +468,7 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 		for (i = 0; i < 4; ++i)
 			reply.corners[i] = read_dock_int_pref(keys[i], 1);
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_EXPOSE_CORNERS_MOD_MSG) {
 		struct mak4_dock_expose_corners_mod_reply reply;
@@ -455,7 +483,7 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 		int i;
 		if (header->msgh_size != sizeof(mach_msg_header_t) || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
@@ -465,109 +493,109 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 			reply.modifiers[i] = read_dock_int_pref(mod_keys[i], 0);
 		}
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_WORKSPACE_COUNT_MSG) {
 		struct mak4_dock_workspace_count_reply reply;
 		if (header->msgh_size != sizeof(mach_msg_header_t) || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
 		if (!mak4_dock_workspace_read(&reply.count)) {
 			fail_request(header, KERN_NOT_SUPPORTED);
-			return;
+			return false;
 		}
 		reply.enabled = 1;
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_ORIENTATION_PREF_MSG) {
 		struct mak4_dock_client_geometry geometry;
 		struct mak4_dock_orientation_pref_reply reply;
 		if (header->msgh_size != sizeof(mach_msg_header_t) || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		if (!read_dock_geometry(&geometry)) {
 			fail_request(header, KERN_NOT_SUPPORTED);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
 		reply.orientation = geometry.orientation;
 		reply.pinning = 2; /* Native Dock 0x1000658e4 always returns center pinning. */
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_FLOAT_PREF_MSG) {
 		const struct mak4_dock_bool_pref_req *request = (const struct mak4_dock_bool_pref_req *)header;
 		struct mak4_dock_float_pref_reply reply;
 		if (header->msgh_size != sizeof *request || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		if (memcmp(&request->ndr, &NDR_record, sizeof NDR_record)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
 		if (request->key == 2) {
 			if (!spring_preferences.available) {
 				fail_request(header, KERN_NOT_SUPPORTED);
-				return;
+				return false;
 			}
 			reply.value = spring_preferences.delay;
 		} else if (request->key <= 2) {
 			fail_request(header, KERN_NOT_SUPPORTED);
-			return;
+			return false;
 		}
 		/* Native 0x100065548: out-of-range float keys return zero and noErr. */
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_SET_FLOAT_PREF_MSG) {
 		const struct mak4_dock_set_float_pref_req *request = (const struct mak4_dock_set_float_pref_req *)header;
 		struct mak4_dock_set_bool_pref_reply reply;
 		if (header->msgh_size != sizeof *request || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		if (memcmp(&request->ndr, &NDR_record, sizeof NDR_record)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		/* 0x100378d38 key 2 -> 0x1000662bc (ret): ignores value and persist. */
 		if (request->key < 2) {
 			fail_request(header, KERN_NOT_SUPPORTED);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_SET_BOOL_PREF_MSG) {
 		const struct mak4_dock_set_bool_pref_req *request = (const struct mak4_dock_set_bool_pref_req *)header;
 		struct mak4_dock_set_bool_pref_reply reply;
 		if (header->msgh_size != sizeof *request || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		if (memcmp(&request->ndr, &NDR_record, sizeof NDR_record)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
 		if (!mak4_dock_set_bool_preference(request->key, &reply.status)) {
 			fail_request(header, KERN_NOT_SUPPORTED);
-			return;
+			return false;
 		}
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_ENUM_PREF_MSG) {
 		const struct mak4_dock_bool_pref_req *request = (const struct mak4_dock_bool_pref_req *)header;
@@ -575,11 +603,11 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 		CFPropertyListRef effect;
 		if (header->msgh_size != sizeof *request || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		if (memcmp(&request->ndr, &NDR_record, sizeof NDR_record)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
@@ -597,57 +625,58 @@ static void handle_message(mach_msg_header_t *header, size_t capacity)
 			CFRelease(effect);
 		}
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id == MAK4_DOCK_BOOL_PREF_MSG) {
 		const struct mak4_dock_bool_pref_req *request = (const struct mak4_dock_bool_pref_req *)header;
 		struct mak4_dock_bool_pref_reply reply;
 		if (header->msgh_size != sizeof *request || (header->msgh_bits & MACH_MSGH_BITS_COMPLEX)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		if (memcmp(&request->ndr, &NDR_record, sizeof NDR_record)) {
 			fail_request(header, MIG_BAD_ARGUMENTS);
-			return;
+			return false;
 		}
 		memset(&reply, 0, sizeof reply);
 		reply.ndr = NDR_record;
 		if (request->key == 6) {
 			if (!spring_preferences.available) {
 				fail_request(header, KERN_NOT_SUPPORTED);
-				return;
+				return false;
 			}
 			reply.value = spring_preferences.enabled;
 		} else if (!mak4_dock_bool_preference(request->key, &reply.value, &reply.status)) {
 			fail_request(header, KERN_NOT_SUPPORTED);
-			return;
+			return false;
 		}
 		send_reply(header, &reply.header, sizeof reply);
-		return;
+		return false;
 	}
 	if (header->msgh_id != MAK4_PROCESS_LABEL_MESSAGE) {
 		fprintf(stderr, "mak4-dockd: unimplemented message 0x%x from pid %d\n", header->msgh_id, owner.pid);
 		fail_request(header, MIG_BAD_ID);
-		return;
+		return false;
 	}
 	/* Native label sends are one-way; a reply right means a different contract. */
 	if (header->msgh_size != sizeof(struct mak4_label_request) || MACH_PORT_VALID(header->msgh_remote_port)) {
 		fprintf(stderr, "mak4-dockd: malformed label message from pid %d\n", owner.pid);
 		fail_request(header, MIG_BAD_ARGUMENTS);
-		return;
+		return false;
 	}
 	/* The request's process serial is client supplied; ownership is the audited sender. */
 	failure = mak4_dock_label_decode((const struct mak4_label_request *)header, &text);
 	if (failure) {
 		fprintf(stderr, "mak4-dockd: label from pid %d rejected: %s\n", owner.pid, failure);
-		return;
+		return false;
 	}
 	store_badge(owner, text, &trailer->msgh_audit);
 	if (text)
 		CFRelease(text);
+	return false;
 }
 
-static void drain_queue(void)
+static void drain_queue(mach_port_t port)
 {
 	static union {
 		uint64_t align;
@@ -662,7 +691,7 @@ static void drain_queue(void)
 		mach_msg_return_t received;
 		memset(buf.bytes, 0, sizeof buf.bytes);
 		/* Zero timeout is a non-blocking poll of a queue the kernel reported ready. */
-		received = mach_msg(header, options, 0, sizeof buf.bytes, server_port, 0, MACH_PORT_NULL);
+		received = mach_msg(header, options, 0, sizeof buf.bytes, port, 0, MACH_PORT_NULL);
 		if (received == MACH_RCV_TIMED_OUT)
 			return;
 		if (received == MACH_RCV_TOO_LARGE) {
@@ -673,10 +702,203 @@ static void drain_queue(void)
 			fprintf(stderr, "mak4-dockd: receive failed: 0x%x\n", received);
 			return;
 		}
-		handle_message(header, sizeof buf.bytes);
 		/* Releases transferred rights and OOL memory, including the label payload. */
-		mach_msg_destroy(header);
+		if (!handle_message(header, sizeof buf.bytes, port == dock_port))
+			mach_msg_destroy(header);
 	}
+}
+
+/*
+ * A client's reply right cannot move to another task (reply port semantics
+ * raise EXC_GUARD ILLEGAL_MOVE), so a request with a reply goes to the Dock
+ * on our reply port and the Dock's reply is sent on to the client.
+ */
+static void relay_reply(mach_port_t client, mach_msg_bits_t disposition, mach_msg_id_t id)
+{
+	static union {
+		uint64_t align;
+		unsigned char bytes[INLINE_LIMIT + MAX_TRAILER_SIZE];
+	} buf;
+	mach_msg_header_t *reply = (mach_msg_header_t *)buf.bytes;
+	mach_msg_return_t got;
+	mig_reply_error_t error;
+
+	relay_port();
+	got = MACH_RCV_INVALID_NAME;
+	if (MACH_PORT_VALID(reply_port))
+		got = mach_msg(reply, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof buf.bytes,
+		               reply_port, 500, MACH_PORT_NULL);
+	if (got == MACH_MSG_SUCCESS) {
+		reply->msgh_remote_port = client;
+		reply->msgh_local_port = MACH_PORT_NULL;
+		reply->msgh_voucher_port = MACH_PORT_NULL;
+		reply->msgh_bits = MACH_MSGH_BITS(disposition, 0) | (reply->msgh_bits & MACH_MSGH_BITS_COMPLEX);
+		if (mach_msg(reply, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply->msgh_size, 0,
+		             MACH_PORT_NULL, 100, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+			mach_msg_destroy(reply);
+		return;
+	}
+	fprintf(stderr, "mak4-dockd: no Dock reply to 0x%x: 0x%x\n", id, got);
+	memset(&error, 0, sizeof error);
+	error.Head.msgh_bits = MACH_MSGH_BITS(disposition, 0);
+	error.Head.msgh_size = sizeof error;
+	error.Head.msgh_remote_port = client;
+	error.Head.msgh_id = id + 100;
+	error.NDR = NDR_record;
+	error.RetCode = MIG_SERVER_DIED;
+	if (mach_msg(&error.Head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof error, 0,
+	             MACH_PORT_NULL, 100, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
+		mach_port_deallocate(mach_task_self(), client);
+	/* A late reply must never answer the next request. */
+	if (MACH_PORT_VALID(reply_port)) {
+		mach_port_mod_refs(mach_task_self(), reply_port,
+		    MACH_PORT_RIGHT_RECEIVE, -1);
+		reply_port = MACH_PORT_NULL;
+	}
+}
+
+static mach_port_t relay_port(void)
+{
+	if (reply_port == MACH_PORT_NULL &&
+	    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
+	    &reply_port) != KERN_SUCCESS)
+		reply_port = MACH_PORT_NULL;
+	return reply_port;
+}
+
+static bool forward_to_dock(mach_msg_header_t *header)
+{
+	mach_port_t voucher = MACH_PORT_NULL, client = MACH_PORT_NULL, relay = MACH_PORT_NULL;
+	mach_msg_bits_t disposition = 0;
+	mach_msg_id_t id = header->msgh_id;
+	mach_msg_return_t sent;
+
+	if (MACH_PORT_VALID(header->msgh_remote_port)) {
+		client = header->msgh_remote_port;
+		disposition = MACH_MSGH_BITS_REMOTE(header->msgh_bits);
+		header->msgh_remote_port = MACH_PORT_NULL;
+		header->msgh_bits &= ~MACH_MSGH_BITS_REMOTE_MASK;
+	}
+	if (!mak4_dock_forward_rewrite(header, dock_forward, &voucher)) {
+		fprintf(stderr, "mak4-dockd: malformed Dock request 0x%x dropped\n", header->msgh_id);
+		header->msgh_remote_port = client;
+		header->msgh_bits |= disposition;
+		return false;
+	}
+	if (MACH_PORT_VALID(voucher))
+		mach_port_deallocate(mach_task_self(), voucher);
+	if (client) {
+		relay = relay_port();
+		header->msgh_local_port = relay;
+		header->msgh_bits |= MACH_MSGH_BITS(0, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+	}
+	/* msgh_size excludes the received trailer; a full Dock queue loses the request. */
+	sent = mach_msg(header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, header->msgh_size, 0,
+	                MACH_PORT_NULL, 100, MACH_PORT_NULL);
+	if (sent == MACH_MSG_SUCCESS) {
+		if (client)
+			relay_reply(client, disposition, id);
+		return true;
+	}
+	if (client)
+		mach_port_deallocate(mach_task_self(), client);
+	/* The Dock died: its notify port is gone too, so the right just ends here. */
+	if (sent == MACH_SEND_INVALID_DEST) {
+		fputs("mak4-dockd: the Dock is gone; releasing com.apple.dock.server\n", stderr);
+		drop_dock();
+	}
+	/* Pseudo-receive errors leave the rights in the message for the caller to destroy. */
+	fprintf(stderr, "mak4-dockd: forward 0x%x to the Dock: 0x%x\n", header->msgh_id, sent);
+	return false;
+}
+
+static void accept_handoff(mach_msg_header_t *header, const audit_token_t *audit)
+{
+	static const char dock_path[] = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock";
+	struct mak4_dock_handoff *m = (struct mak4_dock_handoff *)header;
+	char path[PROC_PIDPATHINFO_MAXSIZE];
+	mach_port_limits_t limits = { 1024 };
+	audit_token_t token = *audit;
+	mach_port_t port, fwd, back;
+
+	if (header->msgh_size != sizeof *m || !(header->msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
+	    m->body.msgh_descriptor_count != 3 ||
+	    m->back.type != MACH_MSG_PORT_DESCRIPTOR ||
+	    m->back.disposition != MACH_MSG_TYPE_PORT_SEND ||
+	    m->server.type != MACH_MSG_PORT_DESCRIPTOR ||
+	    m->server.disposition != MACH_MSG_TYPE_PORT_RECEIVE ||
+	    m->forward.type != MACH_MSG_PORT_DESCRIPTOR ||
+	    m->forward.disposition != MACH_MSG_TYPE_PORT_SEND) {
+		fputs("mak4-dockd: malformed Dock handoff rejected\n", stderr);
+		return;
+	}
+	if (proc_pidpath_audittoken(&token, path, sizeof path) <= 0 || strcmp(path, dock_path)) {
+		fprintf(stderr, "mak4-dockd: Dock handoff from pid %d rejected\n", audit_token_to_pid(*audit));
+		return;
+	}
+	/* Only the current Dock may offer its server endpoint. */
+	if (dock_port != MACH_PORT_NULL) {
+		fputs("mak4-dockd: Dock server already held\n", stderr);
+		return;
+	}
+	dock_receiver = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, m->server.name, 0,
+	                                       dispatch_get_main_queue());
+	if (!dock_receiver)
+		return;
+	dock_port = m->server.name;
+	dock_forward = m->forward.name;
+	back = m->back.name;
+	m->server.name = MACH_PORT_NULL;
+	m->forward.name = MACH_PORT_NULL;
+	m->back.name = MACH_PORT_NULL;
+	mach_port_set_attributes(mach_task_self(), dock_port, MACH_PORT_LIMITS_INFO,
+	                         (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
+	dispatch_source_set_event_handler(dock_receiver, ^{
+		drain_queue(dock_port);
+	});
+	/* Stopping sends the right back with its queued requests; a crash
+	 * destroys it and the panel restarts the Dock. */
+	port = dock_port;
+	fwd = dock_forward;
+	dispatch_source_set_cancel_handler(dock_receiver, ^{
+		struct mak4_dock_return r;
+		kern_return_t sent;
+
+		memset(&r, 0, sizeof r);
+		r.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_MOVE_SEND, 0) | MACH_MSGH_BITS_COMPLEX;
+		r.header.msgh_size = sizeof r;
+		r.header.msgh_remote_port = back;
+		r.header.msgh_id = MAK4_DOCK_RETURN_MSG;
+		r.body.msgh_descriptor_count = 1;
+		r.server.name = port;
+		r.server.disposition = MACH_MSG_TYPE_MOVE_RECEIVE;
+		r.server.type = MACH_MSG_PORT_DESCRIPTOR;
+		sent = mach_msg(&r.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof r, 0,
+		                MACH_PORT_NULL, 1000, MACH_PORT_NULL);
+		if (sent != MACH_MSG_SUCCESS) {
+			fprintf(stderr, "mak4-dockd: return the Dock server: 0x%x\n", sent);
+			if (sent == MACH_SEND_TIMED_OUT || sent == MACH_SEND_INVALID_DEST)
+				mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+		}
+		mach_port_deallocate(mach_task_self(), fwd);
+		if (dock_port == port)
+			dock_port = dock_forward = MACH_PORT_NULL;
+		if (stopping)
+			finish_stop();
+	});
+	dispatch_resume(dock_receiver);
+	fputs("mak4-dockd: serving com.apple.dock.server\n", stderr);
+	fputs("{\"event\":\"serving\"}\n", stdout);
+	fflush(stdout);
+}
+
+static void drop_dock(void)
+{
+	if (!dock_receiver)
+		return;
+	dispatch_source_cancel(dock_receiver);
+	dispatch_release(dock_receiver);
+	dock_receiver = NULL;
 }
 
 static void release_and_exit(void)
@@ -733,6 +955,16 @@ static void stop_daemon(int status)
 		dispatch_release(parent_watch);
 		parent_watch = NULL;
 	}
+	/* The Dock server right goes back first: its cancel handler sends it
+	 * and then finishes the stop. */
+	if (dock_receiver)
+		drop_dock();
+	else
+		finish_stop();
+}
+
+static void finish_stop(void)
+{
 	/* The receive right is destroyed only after its source has stopped using it. */
 	if (receiver) {
 		dispatch_source_cancel(receiver);
@@ -815,7 +1047,7 @@ int main(int argc, char **argv)
 	receiver = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, server_port, 0,
 	                                  dispatch_get_main_queue());
 	dispatch_source_set_event_handler(receiver, ^{
-		drain_queue();
+		drain_queue(server_port);
 	});
 	dispatch_source_set_cancel_handler(receiver, ^{
 		release_and_exit();
@@ -851,6 +1083,8 @@ int main(int argc, char **argv)
 	if (!mak4_spring_start(&spring_preferences, CFSTR("com.apple.springing.prefchanged")))
 		fputs("mak4-dockd: spring preferences unavailable\n", stderr);
 	fprintf(stderr, "mak4-dockd: listening on %s\n", service_name);
+	fputs("{\"event\":\"listening\"}\n", stdout);
+	fflush(stdout);
 	/* CF distributed notifications require the native run loop. It also services
 	 * the existing main-queue Mach/process/signal dispatch sources on macOS. */
 	CFRunLoopRun();

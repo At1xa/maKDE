@@ -294,6 +294,7 @@ int main(int argc,char **argv){@autoreleasepool{try{
  @try {
   need([server launchAndReturnError:nil],"start isolated daemon");
   need([line(diagnostic.fileHandleForReading) containsString:@"listening on"],"daemon service ready");
+  need([event(output)[@"event"] isEqual:@"listening"],"daemon publishes readiness before client events");
   mach_port_t service=MACH_PORT_NULL;
   need(bootstrap_look_up(bootstrap_port,name.UTF8String,&service)==KERN_SUCCESS,"find isolated daemon");
   Port registeredCallback,callbackDeath(false);

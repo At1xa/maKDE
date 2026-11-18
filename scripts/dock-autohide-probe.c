@@ -18,6 +18,10 @@ main(int argc, char **argv)
 		0xd0, 0x41, 0x16, 0x16, 0xd5, 0x8f, 0x31, 0x32,
 		0x9e, 0xe0, 0xd4, 0x23, 0x4e, 0x59, 0xc6, 0xbf
 	};
+	static const unsigned char current_uuid[] = {
+		0xab, 0xa0, 0xf4, 0xbe, 0x28, 0xd3, 0x38, 0x1e,
+		0x9e, 0x35, 0x20, 0xc4, 0xe8, 0x36, 0x9f, 0x8f
+	};
 	static const uint32_t getter[] = {0xd503237f, 0xd10083ff};
 	static const uint32_t setter[] = {0xaa0003e1, 0x52800060};
 
@@ -38,9 +42,11 @@ main(int argc, char **argv)
 		return 1;
 	lc = (const struct load_command *)(header + 1);
 	for (i = 0; i < header->ncmds; i++) {
-		if (lc->cmd == LC_UUID && !memcmp(
+		if (lc->cmd == LC_UUID && (!memcmp(
 		    ((const struct uuid_command *)lc)->uuid, uuid,
-		    sizeof(uuid)))
+		    sizeof(uuid)) || !memcmp(
+		    ((const struct uuid_command *)lc)->uuid, current_uuid,
+		    sizeof(current_uuid))))
 			break;
 		lc = (const struct load_command *)((const char *)lc +
 		    lc->cmdsize);

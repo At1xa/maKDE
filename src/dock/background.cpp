@@ -5,6 +5,7 @@
 #include "menubar-fade.h"
 #include "frame-gate.h"
 #include "minimize-target.h"
+#include "server-handoff.h"
 #include <dispatch/dispatch.h>
 #include <memory>
 #include <atomic>
@@ -114,15 +115,20 @@ void verify(){
  need(layoutMethod&&method_getImplementation(layoutMethod)==(IMP)layout,"Layout hook no longer active");
 }
 }
+static bool unloadPending;
 // args: COMMAND [ASSET_DIR]
 void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out){
- need(args.size()==2,"usage: COMMAND ASSET_DIR");
+ need(args.size()==2||(args.size()==1&&args[0]=="server-status"),"usage: COMMAND ASSET_DIR");
+ unloadPending=false;
  std::string cmd=args[0];if(cmd=="toggle")cmd=assets?"restore":"set";
  // The KDE panel follows the Dock's Mission Control fade of the menu bar (menubar-fade.hpp).
  // The panel replaces the Dock's tiles: the Dock's own frames stop (frame-gate.c).
  if(cmd=="frames-retire"){const char *error=nullptr;if(dock_frames_retire(&error))throw std::runtime_error(error);out<<"PASS: Dock production retired.\n";return;}
  if(cmd=="frames-restore"){dock_frames_restore();need(!dock_frames_retired()&&!mak4_minimize_active(),"Cannot restore Dock retirement hooks");out<<"PASS: Dock production restored.\n";return;}
  if(cmd=="frames-status"){out<<(dock_frames_retired()?"PASS: Dock production retired":"ERROR: Dock production active")<<", held="<<dock_frames_held()<<", minimized="<<dock_frames_refused()<<", tiles="<<dock_frames_tiles()<<", regions="<<dock_frames_regions()<<", rectangles="<<dock_frames_rectangles()<<"; "<<mak4_minimize_status()<<".\n";return;}
+ // Apps reach mak4-dockd on the Dock server port while the panel runs (server-handoff.c).
+ if(cmd=="server-handoff"){char line[256];if(mak4_dock_server_handoff(args[1].c_str(),line,sizeof line))throw std::runtime_error(std::string(line+7,strcspn(line+7,"\n")));out<<line;return;}
+ if(cmd=="server-status"){char line[256];mak4_dock_server_status(line,sizeof line);out<<line;return;}
  if(cmd=="fade-on"){if(!mak4_menubar_fade_install()){throw std::runtime_error(mak4_menubar_fade_error());}out<<"PASS: panel follows the Dock's menu-bar fade.\n";return;}
  if(cmd=="fade-off"){mak4_menubar_fade_restore();out<<"PASS: panel fade released.\n";return;}
  if(cmd=="fade-status"){struct mak4_menubar_fade_stats s;mak4_menubar_fade_stats(&s);out<<(s.active?"PASS: panel follows the Dock's menu-bar fade":"ERROR: panel fade not installed")<<", fades="<<s.fades<<", clears="<<s.clears<<", applied="<<s.applied
@@ -158,5 +164,7 @@ void runtime::handle(const std::vector<std::string>&args,std::ostringstream&out)
  else if(cmd!="restore")out<<"PASS: Oxygen "<<sideOf(state.orientation)<<" frame "<<state.frame.size.width<<"x"<<state.frame.size.height<<"pt @"<<state.scale<<"x; original material, rim and shadow hidden; geometry hook active.\n";
 }
 // Released with nothing hooked, the image unloads itself (unload.h).
-static int readyToUnload(){return !assets && !layoutMethod && !mak4_menubar_fade_active() && !dock_frames_retired() && !mak4_minimize_active();}
-void runtime::release(){dock_frames_restore();mak4_menubar_fade_restore();if(assets)restore();if(readyToUnload())runtime::unload(mak4_calls(),readyToUnload);}
+// A handed-off server right returns to this image's notify port: it stays resident until then, and the return retries the unload.
+static int readyToUnload(){return !assets && !layoutMethod && !mak4_menubar_fade_active() && !dock_frames_retired() && !mak4_minimize_active() && !mak4_dock_server_away();}
+static void retryUnload(){if(unloadPending&&readyToUnload()){unloadPending=false;mak4_dock_server_release();runtime::unload(mak4_calls(),readyToUnload);}}
+void runtime::release(){dock_frames_restore();mak4_menubar_fade_restore();if(assets)restore();unloadPending=true;mak4_dock_server_on_return(retryUnload);retryUnload();}

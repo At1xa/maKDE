@@ -13,6 +13,13 @@
 /* Labels by process id, on the main queue after every change. */
 @property(nonatomic, copy)
     void (^changed)(NSDictionary<NSNumber *, NSString *> *badges);
+/* On the main queue each time a started daemon listens on its service. */
+@property(nonatomic, copy) void (^ready)(void);
+/*
+ * On the main queue when a started daemon exits on its own; served is YES
+ * if it held the Dock server, whose right then died with it.
+ */
+@property(nonatomic, copy) void (^died)(BOOL served);
 @property(nonatomic, readonly) NSDictionary<NSNumber *, NSString *> *badges;
 @property(nonatomic, readonly) BOOL running;
 - (BOOL)start:(NSError **)error;

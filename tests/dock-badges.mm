@@ -37,6 +37,9 @@ int main(int argc,char **argv){@autoreleasepool{
  check(changes==1,"Malformed and repeated events publish nothing");
  [parser receive:json(@"{\"pid\":40,\"pidVersion\":1,\"label\":null,\"event\":\"clear\"}")];
  check(!parser.badges.count && changes==2,"A clear from the owning incarnation removes the badge");
+ __block NSUInteger readies=0;parser.ready=^{++readies;};
+ [parser receive:json(@"{\"event\":\"listening\"}")];[parser receive:json(@"{\"event\":\"serving\"}")];
+ check(readies==1 && changes==2,"The listening line reports readiness and changes no badge");
 
  [parser consume:json(@"{\"pid\":40,\"pidVersion\":1,\"label\":\"1\",\"event\":\"set\"}\ninvalid\n{\"pid\":40,\"pidVersion\":1,\"label\":\"2\",\"event\":\"set\"}\n{\"pid\":40,")];
  check(changes==4 && [parser.badges[@40] isEqual:@"2"],"A batch publishes valid events in order and retains its partial final line");
