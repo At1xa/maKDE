@@ -261,10 +261,8 @@ Panel process records and logs.
 .It Pa /var/run/mak4/
 Socket of mak4-root, which runs mak4's own root commands after one password
 until restart.
-.It Pa PREFIX/libexec/mak4/build/mak4-askpass
-Native secure-input helper for sudo.
-Cancellation and sessions without graphics
-return failure without writing a password.
+The password is asked through the system administrator prompt
+(osascript with administrator privileges) when noninteractive sudo fails.
 .It Pa PREFIX/libexec/mak4/backups/
 Backups for icon and Finder preference changes.
 Updates preserve the backups.

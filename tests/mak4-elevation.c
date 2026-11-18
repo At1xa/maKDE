@@ -30,14 +30,14 @@ fixture_execvp(const char *file, char *const argv[])
 		CHECK(!strcmp(argv[3], "serve"));
 		call = "sudo";
 	} else {
-		CHECK(!strcmp(file, "/usr/bin/env"));
-		expected = pathf("SUDO_ASKPASS=%s/build/mak4-askpass", root);
-		CHECK(!strcmp(argv[1], expected));
+		CHECK(!strcmp(file, "/usr/bin/osascript"));
+		CHECK(!strcmp(argv[1], "-e"));
+		CHECK(strstr(argv[2], "with administrator privileges"));
+		expected = pathf("%s/build/mak4-root", root);
+		CHECK(!strcmp(argv[3], expected));
 		free(expected);
-		CHECK(!strcmp(argv[2], "/usr/bin/sudo"));
-		CHECK(!strcmp(argv[3], "-A"));
-		CHECK(!strcmp(argv[5], "serve"));
-		call = "askpass";
+		CHECK(!strcmp(argv[4], "serve"));
+		call = "prompt";
 	}
 	fprintf(trace, "%s\n", call);
 	CHECK(fclose(trace) == 0);
@@ -73,16 +73,16 @@ main(void)
 	unsetenv("MAK4_ADMIN_REFUSED");
 	attempt("broker", "broker\n", 0);
 	attempt("sudo", "broker\nsudo\n", 0);
-	attempt("askpass", "broker\nsudo\naskpass\n", 0);
-	attempt("cancel", "broker\nsudo\naskpass\n", 1);
+	attempt("prompt", "broker\nsudo\nprompt\n", 0);
+	attempt("cancel", "broker\nsudo\nprompt\n", 1);
 	CHECK(getenv("MAK4_ADMIN_REFUSED"));
-	attempt("askpass", "", 1);
+	attempt("prompt", "", 1);
 	unsetenv("MAK4_ADMIN_REFUSED");
 	attempt("broker", "broker\n", 0);
 	remove_tree(tmp);
 	free((void *)trace_path);
 	free(marker);
-	puts("PASS: broker reuse, noninteractive sudo first, native askpass, "
+	puts("PASS: broker reuse, noninteractive sudo first, administrator prompt, "
 	    "success/cancellation and per-run refusal");
 	return 0;
 }

@@ -25,11 +25,6 @@ Theme tables, backup metadata, artwork dates and shared-bitmap ownership.
 Native icon cores prepare replacements, restore manifests and audit bytes and sizes.
 Failed writes cover newly cached variants before retrying.
 Preparation and audits use bounded parallelism; foreign backups retain target ownership.
-.It Pa src/askpass.c
-Graphical sudo prompt through a secure CFUserNotification field.
-Cancellation emits nothing and returns failure.
-Success writes UTF-8 password bytes and a newline, then clears the conversion buffer.
-Dispatch tries noninteractive sudo before setting \f(CRSUDO_ASKPASS\fR.
 .It Pa src/report.c
 Resident memory through libproc.
 Permission denial falls back to direct execution of the system's setuid

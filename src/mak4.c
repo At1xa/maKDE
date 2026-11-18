@@ -711,7 +711,7 @@ elevate_once(void)
 	if (getenv("MAK4_ADMIN_REFUSED") && *getenv("MAK4_ADMIN_REFUSED"))
 		return 1;
 	if (!file_exists(pathf("%s/.installed", root))) {
-		const char *t[] = {"build/mak4-root", "build/mak4-askpass"};
+		const char *t[] = {"build/mak4-root"};
 
 		build_targets(t, LEN(t));
 	}
@@ -750,11 +750,17 @@ elevate_once(void)
 		struct vec a = {0};
 		uint64_t prompt_start = now_ms();
 
-		vpush(&a, "/usr/bin/env");
-		vpush_owned(&a,
-		    pathf("SUDO_ASKPASS=%s/build/mak4-askpass", root));
-		vpush(&a, "/usr/bin/sudo");
-		vpush(&a, "-A");
+		vpush(&a, "/usr/bin/osascript");
+		vpush(&a, "-e");
+		vpush(&a, "on run a\n"
+		    "set c to \"\"\n"
+		    "repeat with w in a\n"
+		    "set c to c & quoted form of w & \" \"\n"
+		    "end repeat\n"
+		    "do shell script c with prompt \"mak4 needs your "
+		    "administrator password to change Apple’s menu bar and "
+		    "Dock.\" with administrator privileges\n"
+		    "end run");
 		vpush_owned(&a, pathf("%s/build/mak4-root", root));
 		vpush(&a, "serve");
 		vpush(&a, sock);
