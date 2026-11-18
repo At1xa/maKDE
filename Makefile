@@ -1267,6 +1267,8 @@ build/control-name.o: src/menubar/control-name.c src/menubar/control-name.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
+build/native-events.o build/status.o build/status-test.o: src/objc-hook.h
+
 build/control-client-test: tests/control-client.c src/menubar/control-client.c src/menubar/control-client.h src/menubar/control-name.c src/menubar/control-name.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< src/menubar/control-name.c -framework CoreFoundation -o $@

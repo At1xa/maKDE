@@ -23,6 +23,7 @@
 #include <unistd.h>
 
 #include "../objc.h"
+#include "../objc-hook.h"
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "command-reply.h"
@@ -1090,11 +1091,7 @@ proxyfor(Class type)
  * that tracking; on the panel the request becomes Icon.active (setactive).
  * Legacy custom views draw their selection through this call: on the panel
  * it is Icon.active instead. */
-static struct {
-	Method method;
-	IMP original;
-	int hooked;
-} backgroundhook;
+static struct mak4_hook backgroundhook;
 
 static void
 itembackground(id self, SEL selector, CGRect rect, BOOL highlight)
@@ -1123,27 +1120,20 @@ hookbackgrounds(void)
 {
 	Method method;
 
-	if (backgroundhook.hooked)
+	if (backgroundhook.method)
 		return;
 	method = class_getInstanceMethod(objc_getClass("NSStatusItem"),
 	    sel_registerName("drawStatusBarBackgroundInRect:withHighlight:"));
 	if (!method || strcmp(method_getTypeEncoding(method),
 	    "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48"))
 		return;
-	backgroundhook.method = method;
-	backgroundhook.original = method_getImplementation(method);
-	backgroundhook.hooked = 1;
-	method_setImplementation(method, (IMP)itembackground);
+	mak4_hook_install(&backgroundhook, method, (IMP)itembackground);
 }
 
 static void
 unhookbackgrounds(void)
 {
-	if (!backgroundhook.hooked || method_getImplementation(
-	    backgroundhook.method) != (IMP)itembackground)
-		return;
-	method_setImplementation(backgroundhook.method, backgroundhook.original);
-	backgroundhook.hooked = 0;
+	mak4_hook_remove(&backgroundhook);
 }
 
 static Class
@@ -1493,11 +1483,7 @@ modulesettopleft(id self, SEL selector, CGPoint point)
  * monitor (0x10015c75c, mask 0x200000a) dismisses the open module on any
  * press whose window is not the module, so presses on this process's
  * hosted items stay local, as they are natively. */
-static struct {
-	Method method;
-	IMP original;
-	int hooked;
-} monitorhook;
+static struct mak4_hook monitorhook;
 static const char *const monitorencoding = "@32@0:8Q16@?24";
 /* Wrapped handlers call into this image for as long as their monitors
  * live: the image stays while any was made. */
@@ -1568,11 +1554,7 @@ addglobalmonitor(id self, SEL selector, unsigned long long mask, id handler)
 /* -[NSStatusItem popUpStatusItemMenu:] anchors the menu to the item's
  * original status window, clipped to 0x0 without native menu-bar outputs:
  * a hosted item's own menu opens from its panel slot instead. */
-static struct {
-	Method method;
-	IMP original;
-	int hooked;
-} popuphook;
+static struct mak4_hook popuphook;
 
 static void
 popupstatusitemmenu(id self, SEL selector, id menu)
@@ -1595,26 +1577,19 @@ hookpopups(void)
 {
 	Method method;
 
-	if (popuphook.hooked)
+	if (popuphook.method)
 		return;
 	method = class_getInstanceMethod(objc_getClass("NSStatusItem"),
 	    sel_registerName("popUpStatusItemMenu:"));
 	if (!method || strcmp(method_getTypeEncoding(method), "v24@0:8@16"))
 		return;
-	popuphook.method = method;
-	popuphook.original = method_getImplementation(method);
-	method_setImplementation(method, (IMP)popupstatusitemmenu);
-	popuphook.hooked = 1;
+	mak4_hook_install(&popuphook, method, (IMP)popupstatusitemmenu);
 }
 
 static void
 unhookpopups(void)
 {
-	if (!popuphook.hooked || method_getImplementation(popuphook.method) !=
-	    (IMP)popupstatusitemmenu)
-		return;
-	method_setImplementation(popuphook.method, popuphook.original);
-	popuphook.hooked = 0;
+	mak4_hook_remove(&popuphook);
 }
 
 static void
@@ -1622,16 +1597,13 @@ hookmonitors(void)
 {
 	Method method;
 
-	if (monitorhook.hooked)
+	if (monitorhook.method)
 		return;
 	method = class_getClassMethod(objc_getClass("NSEvent"),
 	    sel_registerName("addGlobalMonitorForEventsMatchingMask:handler:"));
 	if (!method || strcmp(method_getTypeEncoding(method), monitorencoding))
 		return;
-	monitorhook.method = method;
-	monitorhook.original = method_getImplementation(method);
-	method_setImplementation(method, (IMP)addglobalmonitor);
-	monitorhook.hooked = 1;
+	mak4_hook_install(&monitorhook, method, (IMP)addglobalmonitor);
 }
 
 /* Monitors added meanwhile keep their wrapper; it passes every event once
@@ -1639,11 +1611,7 @@ hookmonitors(void)
 static void
 unhookmonitors(void)
 {
-	if (!monitorhook.hooked || method_getImplementation(monitorhook.method) !=
-	    (IMP)addglobalmonitor)
-		return;
-	method_setImplementation(monitorhook.method, monitorhook.original);
-	monitorhook.hooked = 0;
+	mak4_hook_remove(&monitorhook);
 }
 
 /* With Apple's bar a module takes key focus; on the panel modules behave
@@ -4529,8 +4497,8 @@ ready(void)
 	if (installed || tracking.depth || wrappers || dragmonitor)
 		return 0;
 	unhookall(1);
-	if (modulehook.hooked || modulekeyhook.hooked || popuphook.hooked ||
-	    monitorhook.hooked || backgroundhook.hooked ||
+	if (modulehook.hooked || modulekeyhook.hooked || popuphook.method ||
+	    monitorhook.method || backgroundhook.method ||
 	    !mak4_native_events_remove())
 		return 0;
 	if (!mak4_status_entry_clear() || !mak4_status_slot_clear() ||

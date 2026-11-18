@@ -4,13 +4,10 @@
 #include <string.h>
 
 #include "../objc.h"
+#include "../objc-hook.h"
 #include "native-events.h"
 
-struct Hook {
-	Method method;
-	IMP original, replacement;
-};
-static struct Hook mousehook, keyhook, downhook, beginhook, cancelhook, plainhook;
+static struct mak4_hook mousehook, keyhook, downhook, beginhook, cancelhook, plainhook;
 static struct Mak4NativeEventCalls calls;
 static struct Mak4NativeEventCounts counts;
 static int active, canceling;
@@ -98,49 +95,6 @@ down(id owner, SEL selector, id event)
 	return ((BOOL (*)(id, SEL, id))original)(owner, selector, event);
 }
 
-static Method
-matching(Class type, const char *name, const char *encoding)
-{
-	Class parent;
-	Method method;
-	SEL selector;
-
-	if (!type)
-		return NULL;
-	selector = sel_registerName(name);
-	method = class_getInstanceMethod(type, selector);
-	parent = class_getSuperclass(type);
-	/* Match the declaration so existing wrappers can remain in the chain. */
-	if (!method || (parent && method == class_getInstanceMethod(parent,
-	    selector)) || strcmp(method_getTypeEncoding(method), encoding))
-		return NULL;
-	return method;
-}
-
-static void
-hook(struct Hook *hook, Method method, IMP replacement)
-{
-	/* A later wrapper may retain us as its predecessor across reinstallation. */
-	if (hook->method)
-		return;
-	hook->method = method;
-	hook->replacement = replacement;
-	hook->original = method_setImplementation(method, replacement);
-}
-
-static int
-unhook(struct Hook *hook)
-{
-	if (!hook->method)
-		return 1;
-	if (method_getImplementation(hook->method) != hook->replacement)
-		return 0;
-	method_setImplementation(hook->method, hook->original);
-	/* Running callbacks retain their own original before invoking user code. */
-	hook->method = NULL;
-	return 1;
-}
-
 int
 mak4_native_events_remove(void)
 {
@@ -148,12 +102,12 @@ mak4_native_events_remove(void)
 
 	active = 0;
 	memset(&calls, 0, sizeof(calls));
-	retired &= unhook(&mousehook);
-	retired &= unhook(&keyhook);
-	retired &= unhook(&downhook);
-	retired &= unhook(&beginhook);
-	retired &= unhook(&cancelhook);
-	retired &= unhook(&plainhook);
+	retired &= mak4_hook_remove(&mousehook);
+	retired &= mak4_hook_remove(&keyhook);
+	retired &= mak4_hook_remove(&downhook);
+	retired &= mak4_hook_remove(&beginhook);
+	retired &= mak4_hook_remove(&cancelhook);
+	retired &= mak4_hook_remove(&plainhook);
 	return retired;
 }
 
@@ -166,30 +120,27 @@ mak4_native_events_install(const struct Mak4NativeEventCalls *callbacks)
 
 	type = objc_getClass("NSMenuTrackingSession");
 	menu = objc_getClass("NSMenu");
-	mouseentry = matching(type, "_trackMovedDraggedEventHandler:",
-	    "B24@0:8@16");
-	keyentry = matching(type, "_keyDownEventHandler:", "B24@0:8@16");
-	downentry = matching(type, "_trackDownEventHandler:", "B24@0:8@16");
-	beginentry = matching(type, "beginTrackingSession:", "v24@0:8q16");
-	cancelentry = matching(menu, "cancelTrackingWithoutAnimation",
-	    "v16@0:8");
-	plainentry = matching(menu, "cancelTracking", "v16@0:8");
+	mouseentry = mak4_method(type, "_trackMovedDraggedEventHandler:", "B24@0:8@16", 1);
+	keyentry = mak4_method(type, "_keyDownEventHandler:", "B24@0:8@16", 1);
+	downentry = mak4_method(type, "_trackDownEventHandler:", "B24@0:8@16", 1);
+	beginentry = mak4_method(type, "beginTrackingSession:", "v24@0:8q16", 1);
+	cancelentry = mak4_method(menu, "cancelTrackingWithoutAnimation", "v16@0:8", 1);
+	plainentry = mak4_method(menu, "cancelTracking", "v16@0:8", 1);
 	if (!callbacks || !mouseentry || !keyentry ||
-	    !matching(objc_getClass("_NSMenuTrackingEvent"),
-	    "originalOrSyntheticEvent", "@16@0:8") ||
+	    !mak4_method(objc_getClass("_NSMenuTrackingEvent"), "originalOrSyntheticEvent", "@16@0:8", 1) ||
 	    (callbacks->down && !downentry) ||
 	    (callbacks->begin && !beginentry) ||
 	    (callbacks->cancel && (!cancelentry || !plainentry)))
 		return 0;
-	hook(&mousehook, mouseentry, (IMP)mouse);
-	hook(&keyhook, keyentry, (IMP)key);
+	mak4_hook_install(&mousehook, mouseentry, (IMP)mouse);
+	mak4_hook_install(&keyhook, keyentry, (IMP)key);
 	if (callbacks->down)
-		hook(&downhook, downentry, (IMP)down);
+		mak4_hook_install(&downhook, downentry, (IMP)down);
 	if (callbacks->begin)
-		hook(&beginhook, beginentry, (IMP)begin);
+		mak4_hook_install(&beginhook, beginentry, (IMP)begin);
 	if (callbacks->cancel) {
-		hook(&cancelhook, cancelentry, (IMP)cancel);
-		hook(&plainhook, plainentry, (IMP)cancel);
+		mak4_hook_install(&cancelhook, cancelentry, (IMP)cancel);
+		mak4_hook_install(&plainhook, plainentry, (IMP)cancel);
 	}
 	calls = *callbacks;
 	active = 1;
