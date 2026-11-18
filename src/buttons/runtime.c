@@ -14,7 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../dock/image.h"
+#include "../image.h"
 #include "../dock/port.h"
 #include "../objc.h"
 #include "contract.h"

@@ -32,6 +32,7 @@
 #include <vector>
 #include <zlib.h>
 #include "icon-bitmap.h"
+#include "image.h"
 namespace fs = std::filesystem;
 using Bytes = std::vector<unsigned char>;
 inline const fs::path store = "/Library/Caches/com.apple.iconservices.store";
@@ -198,28 +199,13 @@ inline Header header(const Bytes &b) {
 }
 // Bounding box (top-left origin, pixels) of RGBA8 pixels with alpha >= minAlpha,
 // or CGRectNull when there are none.
-inline CGRect alphaBounds(const unsigned char *rgba, int w, int h, int minAlpha) {
-  int x0 = w, y0 = h, x1 = 0, y1 = 0;
-  for (int y = 0; y < h; ++y)
-    for (int x = 0; x < w; ++x)
-      if (rgba[(size_t(y) * w + x) * 4 + 3] >= minAlpha) {
-        x0 = std::min(x0, x);
-        y0 = std::min(y0, y);
-        x1 = std::max(x1, x + 1);
-        y1 = std::max(y1, y + 1);
-      }
-  return x1 > x0 && y1 > y0 ? CGRectMake(x0, y0, x1 - x0, y1 - y0) : CGRectNull;
-}
 inline CGRect cacheBounds(const Bytes &b, int minAlpha) {
   auto h = header(b);
-  return alphaBounds(b.data() + h.offset, int(h.width * h.scale), int(h.height * h.scale), minAlpha);
+  return mak4_image_alpha_bounds(b.data() + h.offset, int(h.width * h.scale), int(h.height * h.scale), minAlpha);
 }
 inline CGImageRef loadImage(const fs::path &p) {
-  auto s = CGImageSourceCreateWithURL((CFURLRef)url(p), nullptr);
-  need(s, "Cannot decode image: " + p.string());
-  auto cg = CGImageSourceCreateImageAtIndex(s, 0, nullptr);
-  CFRelease(s);
-  need(cg, "Cannot decode image pixels");
+  auto cg = mak4_image_load(p.c_str());
+  need(cg, "Cannot decode image: " + p.string());
   return cg;
 }
 // The image's own pixels as premultiplied sRGB RGBA8, top row first.
@@ -228,18 +214,12 @@ inline Bytes imagePixels(CGImageRef image) {
   need(w && h && w <= 8192 && h <= 8192,
        "Image is too large to measure (maximum 8192 pixels per side)");
   Bytes pixels(w * h * 4);
-  auto cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  auto ctx =
-      CGBitmapContextCreate(pixels.data(), w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast);
-  CGColorSpaceRelease(cs);
-  need(ctx, "Cannot measure source artwork");
-  CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), image);
-  CGContextRelease(ctx);
+  need(mak4_image_draw_pixels(image, pixels.data(), w, h), "Cannot measure source artwork");
   return pixels;
 }
 inline CGRect imageBounds(CGImageRef image, int minAlpha) {
   auto pixels = imagePixels(image);
-  return alphaBounds(pixels.data(), int(CGImageGetWidth(image)), int(CGImageGetHeight(image)),
+  return mak4_image_alpha_bounds(pixels.data(), int(CGImageGetWidth(image)), int(CGImageGetHeight(image)),
                      minAlpha);
 }
 // A drawing context over a copy of a cache bitmap's header with blank pixels.

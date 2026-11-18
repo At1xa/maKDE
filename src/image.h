@@ -1,6 +1,6 @@
-/* Pure C CoreGraphics image helpers for Dock tile replacement. */
-#ifndef MAK4_DOCK_IMAGE_H
-#define MAK4_DOCK_IMAGE_H
+/* Shared C image decoding, RGBA measurement and icon fitting. */
+#ifndef MAK4_IMAGE_H
+#define MAK4_IMAGE_H
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
@@ -9,13 +9,29 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Draw into caller-owned premultiplied sRGB RGBA8 storage. */
+static inline int
+mak4_image_draw_pixels(CGImageRef image, void *pixels, size_t w, size_t h)
+{
+	CGColorSpaceRef cs;
+	CGContextRef ctx;
+
+	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	ctx = CGBitmapContextCreate(pixels, w, h, 8, w * 4, cs,
+	    kCGImageAlphaPremultipliedLast);
+	CGColorSpaceRelease(cs);
+	if (!ctx)
+		return 0;
+	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
+	CGContextRelease(ctx);
+	return 1;
+}
+
 static inline unsigned char *
 mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
 {
 	size_t w, h;
 	unsigned char *buf;
-	CGColorSpaceRef cs;
-	CGContextRef ctx;
 
 	if (!image)
 		return NULL;
@@ -23,19 +39,13 @@ mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
 	h = CGImageGetHeight(image);
 	if (!w || !h || w > 4096 || h > 4096)
 		return NULL;
-	buf = calloc(w * h * 4, 1);
+	buf = (unsigned char *)calloc(w * h * 4, 1);
 	if (!buf)
 		return NULL;
-	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	ctx = CGBitmapContextCreate(buf, w, h, 8, w * 4, cs,
-	    kCGImageAlphaPremultipliedLast);
-	CGColorSpaceRelease(cs);
-	if (!ctx) {
+	if (!mak4_image_draw_pixels(image, buf, w, h)) {
 		free(buf);
 		return NULL;
 	}
-	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
-	CGContextRelease(ctx);
 	if (out_w)
 		*out_w = w;
 	if (out_h)

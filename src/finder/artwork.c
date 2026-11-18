@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "artwork.h"
+#include "../image.h"
 #include "../objc.h"
 
 static const unsigned sizes[] = {32, 64, 128, 256, 512, 1024};
@@ -26,8 +27,6 @@ load(void *context)
 	char path[PATH_MAX];
 	const char *root = __atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE);
 	const char *home;
-	CFURLRef url;
-	CGImageSourceRef source;
 	unsigned i;
 
 	(void)context;
@@ -42,16 +41,7 @@ load(void *context)
 		    "%s/assets/icons/places/folder/%u.png", root, sizes[i]) >=
 		    (int)sizeof(path))
 			return;
-		url = CFURLCreateFromFileSystemRepresentation(NULL,
-		    (const UInt8 *)path, strlen(path), 0);
-		source = url ? CGImageSourceCreateWithURL(url, NULL) : NULL;
-		if (source) {
-			images[i] = CGImageSourceCreateImageAtIndex(source,
-			    0, NULL);
-			CFRelease(source);
-		}
-		if (url)
-			CFRelease(url);
+		images[i] = mak4_image_load(path);
 	}
 }
 

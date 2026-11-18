@@ -15,7 +15,7 @@
 
 #include "../inject/calls.h"
 #include "../objc.h"
-#include "image.h"
+#include "../image.h"
 #include "port.h"
 
 static int

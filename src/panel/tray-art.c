@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "tray-art.h"
+#include "../image.h"
 #include "icon-highlight.h"
 #include "tray-placement.h"
 
@@ -35,23 +36,11 @@ static CGImageRef
 load(const char *name, int size)
 {
 	char path[PATH_MAX];
-	CFURLRef url;
-	CGImageSourceRef source;
-	CGImageRef image = NULL;
 
 	if (snprintf(path, sizeof(path), "%s/%s/%d.png", root, name, size) >=
 	    (int)sizeof(path))
 		return NULL;
-	url = CFURLCreateFromFileSystemRepresentation(NULL,
-	    (const UInt8 *)path, (CFIndex)strlen(path), 0);
-	if (!url)
-		return NULL;
-	if ((source = CGImageSourceCreateWithURL(url, NULL))) {
-		image = CGImageSourceCreateImageAtIndex(source, 0, NULL);
-		CFRelease(source);
-	}
-	CFRelease(url);
-	return image;
+	return mak4_image_load(path);
 }
 
 static CGImageRef

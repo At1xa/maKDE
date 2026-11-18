@@ -45,7 +45,7 @@ cores: $(CORES)
 dylibs: $(DYLIBS)
 
 # --- icon-cache cores (client binaries, admin writes happen at run time) ---
-build/%-core: src/%.cpp src/iconcache.hpp src/fit.hpp src/preview.hpp
+build/%-core: src/%.cpp src/iconcache.hpp src/image.h src/fit.hpp src/preview.hpp
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) $(LDLIBS) -o $@
 
@@ -67,7 +67,7 @@ test-window-events: build/window-events-live-test build/window-events-test
 	./build/window-events-live-test
 test-native-menu-frames: test-window-events
 
-build/dock-tile.dylib: src/dock/tile.c src/dock/image.h src/dock/port.h src/objc.h src/inject/unload.h src/inject/calls.h build/calls.o
+build/dock-tile.dylib: src/dock/tile.c src/image.h src/dock/port.h src/objc.h src/inject/unload.h src/inject/calls.h build/calls.o
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S $< build/calls.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 
@@ -89,7 +89,7 @@ test-background-layers: build/background-layers-test
 	./build/background-layers-test
 test-suite: test-background-layers
 
-build/dock-background.dylib: src/dock/background.cpp build/server-handoff.o build/handoff-protocol.o src/dock/server-handoff.h build/background-layers.o build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: src/dock/background.cpp build/server-handoff.o build/handoff-protocol.o src/dock/server-handoff.h build/background-layers.o build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp src/image.h build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
 
@@ -203,7 +203,7 @@ test-dock-label-contract: build/dock-client-probe build/dock-label-redirect.dyli
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" ""
 	./build/dock-label-contract "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib" "7 • Küçük 🐧"
 
-build/folder-artwork.o: src/finder/artwork.c src/finder/artwork.h
+build/folder-artwork.o: src/finder/artwork.c src/finder/artwork.h src/image.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/folder-artwork-test: tests/folder-artwork.c build/folder-artwork.o
@@ -216,7 +216,7 @@ test-folder-artwork: build/folder-artwork-test
 
 test-suite: test-folder-artwork
 
-build/finder-preview.dylib: src/finder/preview.cpp build/folder-artwork.o src/finder/artwork.h build/folder-image.o src/finder/image.h src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+build/finder-preview.dylib: src/finder/preview.cpp build/folder-artwork.o src/finder/artwork.h build/folder-image.o src/finder/image.h src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
@@ -226,7 +226,7 @@ build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch
 test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
 
-build/folder-workers-test: tests/folder-workers.cpp build/folder-artwork.o build/folder-image.o src/finder/image.h tests/check.hpp src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+build/folder-workers-test: tests/folder-workers.cpp build/folder-artwork.o build/folder-image.o src/finder/image.h tests/check.hpp src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
@@ -289,7 +289,7 @@ test-lifetimes: $(LIFETIME_FIXTURES)
 test-preview: build/preview-test
 	./build/preview-test
 
-build/window-buttons.dylib: src/buttons/runtime.c src/buttons/contract.c src/buttons/contract.h src/buttons/metrics.h src/dock/port.h src/dock/image.h src/objc.h src/inject/unload.h
+build/window-buttons.dylib: src/buttons/runtime.c src/buttons/contract.c src/buttons/contract.h src/buttons/metrics.h src/dock/port.h src/image.h src/objc.h src/inject/unload.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib -Wl,-S src/buttons/runtime.c src/buttons/contract.c -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 
@@ -429,7 +429,7 @@ test-module-icons: build/module-icons-test assets/tray/colors
 test-suite: test-module-icons
 
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: build/wifi-level.o src/menubar/wifi-level.h $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
-build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.h src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
+build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.h src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
 	$(CXX) $(DYLIB) $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
@@ -637,7 +637,7 @@ build/raster-cache.o: src/menubar/raster-cache.c src/menubar/raster-cache.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
 
-build/panel-image.o: src/menubar/panel-image.cpp src/dock/frame-piece.h src/menubar/panel-image.hpp src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp
+build/panel-image.o: src/menubar/panel-image.cpp src/dock/frame-piece.h src/menubar/panel-image.hpp src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp src/image.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
 
@@ -744,12 +744,12 @@ build/raster-settle.o: scripts/raster-settle.c src/menubar/raster-cache.h src/me
 build/raster-settle: scripts/panel-raster-render.cpp build/raster-settle.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
-build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.h src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp
+build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.h src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp src/image.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/menu-panel.o $(CACHE_LIBS) -framework AppKit -o $@
 
 # Breeze, Breeze Light and Breeze Dark through the exporter and frame.hpp.
-build/theme-frames-test: tests/theme-frames.cpp build/frame-piece.o src/dock/frame-piece.h tests/check.hpp src/dock/frame.hpp src/iconcache.hpp
+build/theme-frames-test: tests/theme-frames.cpp build/frame-piece.o src/dock/frame-piece.h tests/check.hpp src/dock/frame.hpp src/iconcache.hpp src/image.h
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/frame-piece.o $(CACHE_LIBS) -o $@
 .PHONY: test-theme-frames
 test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
@@ -939,15 +939,15 @@ test-buttons-controller: build/buttons-controller-test
 test-suite: test-buttons-controller
 
 
-build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp
+build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp src/image.h
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -o $@
 
-build/preview-test: tests/preview.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp build/mak4-thumbnail
+build/preview-test: tests/preview.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp src/image.h build/mak4-thumbnail
 	@mkdir -p build
 	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 
-build/preview-capture-test: tests/preview-capture.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp
+build/preview-capture-test: tests/preview-capture.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp src/image.h
 	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
 .PHONY: test-preview-capture
 test-preview-capture: build/preview-capture-test
@@ -1223,7 +1223,7 @@ build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overvi
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
 
-MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp build/menu-panel.o build/reveal-state.o build/native-overview.o
+MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp src/image.h build/menu-panel.o build/reveal-state.o build/native-overview.o
 build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
@@ -1506,7 +1506,7 @@ test-status-views: build/status-views-test
 	./build/status-views-test
 test-suite: test-status-views
 
-build/tray-art.o: src/panel/tray-art.c src/panel/tray-art.h
+build/tray-art.o: src/panel/tray-art.c src/panel/tray-art.h src/image.h
 
 build/tray-battery.o: src/panel/tray-battery.c src/panel/tray-battery.h src/menubar/battery-icon.h
 
@@ -1827,14 +1827,14 @@ build/menubar-control-port-test: tests/menubar-control-port.c build/menu-control
 
 
 
-build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp
+build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
 
 build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp
 
 
-build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
+build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
 	@mkdir -p build
 	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
@@ -1865,7 +1865,7 @@ build/dock-items.o: src/panel/dock-items.m src/panel/dock-items.h src/panel/task
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/task-applet.o: src/panel/task-applet.mm src/dock/frame-piece.h src/panel/task-applet.hpp src/panel/dock-items.h src/panel/task-model.h src/panel/task-image.hpp src/dock/frame.hpp src/iconcache.hpp src/panel/icon-highlight.h src/panel/task-theme.h src/panel/task-geometry.h src/panel/task-badge.h src/panel/badge-text.h src/panel/presentation-cache.h src/menubar/popup-anchor.h src/menubar/popup-place.h
+build/task-applet.o: src/panel/task-applet.mm src/dock/frame-piece.h src/panel/task-applet.hpp src/panel/dock-items.h src/panel/task-model.h src/panel/task-image.hpp src/dock/frame.hpp src/iconcache.hpp src/image.h src/panel/icon-highlight.h src/panel/task-theme.h src/panel/task-geometry.h src/panel/task-badge.h src/panel/badge-text.h src/panel/presentation-cache.h src/menubar/popup-anchor.h src/menubar/popup-place.h
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 

@@ -17,10 +17,7 @@ class Theme {
  CGImageRef exact(const std::string &prefix,double w,double h,double scale)const{
   if(w!=std::round(w) || h!=std::round(h))return nullptr;
   char name[512];snprintf(name,sizeof name,"%s/frames/%s-%gx%g@%g.png",directory.c_str(),prefix.c_str(),w,h,scale);
-  CFURLRef url=CFURLCreateFromFileSystemRepresentation(nullptr,(const UInt8 *)name,strlen(name),false);
-  CGImageSourceRef source=url?CGImageSourceCreateWithURL(url,nullptr):nullptr;if(url)CFRelease(url);
-  CGImageRef image=source?CGImageSourceCreateImageAtIndex(source,0,nullptr):nullptr;if(source)CFRelease(source);
-  return image;
+  return mak4_image_load(name);
  }
  mak4_task_theme *cache=nullptr;
  static int exists(void *context,const char *prefix){return static_cast<Theme *>(context)->assets.find(std::string(prefix)+"-center")!=nullptr;}
