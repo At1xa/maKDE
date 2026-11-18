@@ -148,27 +148,6 @@ touch(const char *path)
 		die("write %s:", path);
 }
 
-void
-mkdir_p(const char *path)
-{
-	char tmp[PATH_MAX];
-	size_t i, n;
-
-	if (snprintf(tmp, sizeof(tmp), "%s", path) >= (int)sizeof(tmp))
-		die("directory path is too long: %s", path);
-	n = strlen(tmp);
-	for (i = 1; i < n; i++) {
-		if (tmp[i] != '/')
-			continue;
-		tmp[i] = '\0';
-		if (mkdir(tmp, 0777) < 0 && errno != EEXIST)
-			die("mkdir %s:", tmp);
-		tmp[i] = '/';
-	}
-	if (mkdir(tmp, 0777) < 0 && errno != EEXIST)
-		die("mkdir %s:", tmp);
-}
-
 static int
 dir_nonempty(const char *path)
 {
@@ -190,29 +169,7 @@ dir_nonempty(const char *path)
 void
 remove_tree(const char *path)
 {
-	struct stat st;
-	DIR *d;
-	struct dirent *e;
-	char *child;
-
-	if (lstat(path, &st) < 0)
-		return;
-	if (!S_ISDIR(st.st_mode)) {
-		unlink(path);
-		return;
-	}
-	if ((d = opendir(path))) {
-		while ((e = readdir(d))) {
-			if (!strcmp(e->d_name, ".") ||
-			    !strcmp(e->d_name, ".."))
-				continue;
-			child = pathf("%s/%s", path, e->d_name);
-			remove_tree(child);
-			free(child);
-		}
-		closedir(d);
-	}
-	rmdir(path);
+ mak4_remove_tree(path, 0);
 }
 static int
 copy_file(const char *src, const char *dst)

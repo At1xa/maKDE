@@ -67,8 +67,6 @@ struct entry {
 
 static void usage(void);
 static char *path(const char *dir, const char *name, const char *suffix);
-static struct kinfo_proc *processes(size_t *n);
-static pid_t byname(const char *name);
 static int command(pid_t pid, char *out, size_t size);
 static pid_t bycommand(const char *prefix);
 static pid_t byexe(const char *exe);
@@ -111,62 +109,7 @@ path(const char *dir, const char *name, const char *suffix)
 	return p;
 }
 
-/* Every process, from the kernel's table as pgrep reads it. */
-static struct kinfo_proc *
-processes(size_t *n)
-{
-	int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
-	struct kinfo_proc *list = NULL;
-	size_t len = 0;
-
-	for (;;) {
-		if (sysctl(mib, 3, NULL, &len, NULL, 0))
-			die("sysctl kern.proc:");
-		len += len / 8;
-		list = erealloc(list, len);
-		if (!sysctl(mib, 3, list, &len, NULL, 0))
-			break;
-		if (errno != ENOMEM)
-			die("sysctl kern.proc:");
-	}
-	*n = len / sizeof(*list);
-	return list;
-}
-
-/*
- * pgrep -x NAME | head -1: the lowest PID called NAME. The kernel keeps the
- * first MAXCOMLEN characters; a longer name is confirmed with proc_name.
- */
-static pid_t
-byname(const char *name)
-{
-	struct kinfo_proc *list;
-	char full[2 * MAXCOMLEN + 1];
-	const char *comm;
-	size_t i, n;
-	pid_t pid, best = 0;
-	int match;
-
-	list = processes(&n);
-	for (i = 0; i < n; i++) {
-		pid = list[i].kp_proc.p_pid;
-		comm = list[i].kp_proc.p_comm;
-		if (pid <= 0 || (best && pid >= best))
-			continue;
-		if (strlen(name) <= MAXCOMLEN)
-			match = !strcmp(comm, name);
-		else
-			match = !strncmp(comm, name, MAXCOMLEN) &&
-			    proc_name(pid, full, sizeof(full)) > 0 &&
-			    !strcmp(full, name);
-		if (match)
-			best = pid;
-	}
-	free(list);
-	return best;
-}
-
-/* The process's arguments joined by spaces, as pgrep -f matches them. */
+/* The process’s arguments joined by spaces, as pgrep -f matches them. */
 static int
 command(pid_t pid, char *out, size_t size)
 {
@@ -218,7 +161,7 @@ bycommand(const char *prefix)
 	size_t i, n;
 	pid_t pid, best = 0;
 
-	list = processes(&n);
+	list = mak4_processes(&n);
 	for (i = 0; i < n; i++) {
 		pid = list[i].kp_proc.p_pid;
 		if (pid <= 0 || (best && pid >= best))
@@ -239,7 +182,7 @@ byexe(const char *exe)
 	size_t i, n;
 	pid_t pid, best = 0;
 
-	list = processes(&n);
+	list = mak4_processes(&n);
 	for (i = 0; i < n; i++) {
 		pid = list[i].kp_proc.p_pid;
 		if (pid <= 0 || (best && pid >= best))
@@ -529,7 +472,7 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 
 	for (i = 0; i < nspec; i++) {
 		if (!strcmp(spec[i], "app") && i + 1 < nspec) {
-			add(e, byname(spec[i + 1]), spec[i + 1], 0);
+			add(e, mak4_process_named(spec[i + 1]), spec[i + 1], 0);
 			i += 1;
 		} else if (!strcmp(spec[i], "pidlist") && i + 1 < nspec) {
 			addpidlist(e, spec[++i]);

@@ -32,6 +32,7 @@ main(void)
 {
 	char directory[] = "/private/tmp/mak4-util.XXXXXX";
 	char *source, *target, *link, *missing, *result;
+	char *nested, *external;
 	unsigned char payload[131073];
 	unsigned previous;
 	int fd;
@@ -66,6 +67,21 @@ main(void)
 	result = read_text(target);
 	CHECK(result && !memcmp(result, payload, sizeof(payload)));
 	free(result);
+	nested = pathf("%s/tree/sub", directory);
+	external = pathf("%s/link", nested);
+	mkdir_p(nested);
+	mkdir_p(nested);
+	CHECK(symlink(source, external) == 0);
+	mak4_remove_tree(nested, 1);
+	CHECK(access(nested, F_OK) < 0 && errno == ENOENT);
+	CHECK(access(source, F_OK) == 0);
+	mak4_remove_tree(nested, 1);
+	mak4_remove_tree(nested, 0);
+	free(external);
+	free(nested);
+	nested = pathf("%s/tree", directory);
+	mak4_remove_tree(nested, 1);
+	free(nested);
 	CHECK(unlink(link) == 0 && unlink(target) == 0 && unlink(source) == 0);
 	CHECK(rmdir(directory) == 0);
 	free(source);

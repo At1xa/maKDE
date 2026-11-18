@@ -22,3 +22,10 @@ char **vargv(struct vec *v);
 void vfree(struct vec *v);
 /* mode zero preserves the source's creation mode and an existing target's. */
 int mak4_copy_file(const char *src, const char *dst, unsigned mode);
+/* Caller frees the kernel process snapshot. Exact names select the lowest PID,
+ * confirming names longer than the kernel's command field through libproc. */
+struct kinfo_proc *mak4_processes(size_t *count);
+int mak4_process_named(const char *name);
+void mkdir_p(const char *path);
+/* Never follows symlinks. strict reports failures; zero keeps cleanup best effort. */
+void mak4_remove_tree(const char *path, int strict);

@@ -37,59 +37,9 @@ is_file(const char *path)
 }
 
 static void
-mkdir_p(const char *path)
-{
-	char *copy, *slash;
-	struct stat st;
-
-	if (stat(path, &st) == 0) {
-		if (S_ISDIR(st.st_mode))
-			return;
-		die("%s: not a directory", path);
-	}
-	copy = copy_string(path);
-	slash = strrchr(copy, '/');
-	if (slash && slash != copy) {
-		*slash = '\0';
-		mkdir_p(copy);
-		*slash = '/';
-	}
-	free(copy);
-	if (mkdir(path, 0777) < 0 && errno != EEXIST)
-		die("%s:", path);
-}
-
-static void
 remove_tree(const char *path)
 {
-	struct dirent *entry;
-	struct stat st;
-	char *child;
-	DIR *dir;
-
-	if (lstat(path, &st) < 0) {
-		if (errno == ENOENT)
-			return;
-		die("%s:", path);
-	}
-	if (!S_ISDIR(st.st_mode)) {
-		if (unlink(path) < 0 && errno != ENOENT)
-			die("%s:", path);
-		return;
-	}
-	if (!(dir = opendir(path)))
-		die("%s:", path);
-	while ((entry = readdir(dir))) {
-		if (!strcmp(entry->d_name, ".") ||
-		    !strcmp(entry->d_name, ".."))
-			continue;
-		child = pathf("%s/%s", path, entry->d_name);
-		remove_tree(child);
-		free(child);
-	}
-	closedir(dir);
-	if (rmdir(path) < 0 && errno != ENOENT)
-		die("%s:", path);
+ mak4_remove_tree(path, 1);
 }
 
 static void

@@ -31,6 +31,19 @@ main(void)
 	pid_t child;
 	int i, status, readable;
 	char text[32];
+	struct kinfo_proc *snapshot;
+	size_t count, index;
+	int found = 0;
+	char name[2 * MAXCOMLEN + 1];
+
+	snapshot = mak4_processes(&count);
+	for (index = 0; index < count; index++)
+		found |= snapshot[index].kp_proc.p_pid == getpid();
+	free(snapshot);
+	CHECK(found);
+	CHECK(proc_name(getpid(), name, sizeof(name)) > 0);
+	CHECK(mak4_process_named(name) > 0);
+	CHECK(mak4_process_named(name) <= getpid());
 
 	CHECK(rss(getpid()) > 0);
 	CHECK(launches == 0);

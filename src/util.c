@@ -6,6 +6,9 @@
  * ending in ':' gets strerror(errno) appended.
  */
 #include <errno.h>
+#include <dirent.h>
+#include <libproc.h>
+#include <sys/sysctl.h>
 #include <copyfile.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -178,4 +181,118 @@ read_text(const char *path)
 	fclose(fp);
 	buf[n] = '\0';
 	return buf;
+}
+
+/* Every process, from the kernel's table as pgrep reads it. */
+struct kinfo_proc *
+mak4_processes(size_t *n)
+{
+	int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
+	struct kinfo_proc *list = NULL;
+	size_t len = 0;
+
+	for (;;) {
+		if (sysctl(mib, 3, NULL, &len, NULL, 0))
+			die("sysctl kern.proc:");
+		len += len / 8;
+		list = erealloc(list, len);
+		if (!sysctl(mib, 3, list, &len, NULL, 0))
+			break;
+		if (errno != ENOMEM)
+			die("sysctl kern.proc:");
+	}
+	*n = len / sizeof(*list);
+	return list;
+}
+
+/*
+ * pgrep -x NAME | head -1: the lowest PID called NAME. The kernel keeps the
+ * first MAXCOMLEN characters; a longer name is confirmed with proc_name.
+ */
+int
+mak4_process_named(const char *name)
+{
+	struct kinfo_proc *list;
+	char full[2 * MAXCOMLEN + 1];
+	const char *comm;
+	size_t i, n;
+	pid_t pid, best = 0;
+	int match;
+
+	list = mak4_processes(&n);
+	for (i = 0; i < n; i++) {
+		pid = list[i].kp_proc.p_pid;
+		comm = list[i].kp_proc.p_comm;
+		if (pid <= 0 || (best && pid >= best))
+			continue;
+		if (strlen(name) <= MAXCOMLEN)
+			match = !strcmp(comm, name);
+		else
+			match = !strncmp(comm, name, MAXCOMLEN) &&
+			    proc_name(pid, full, sizeof(full)) > 0 &&
+			    !strcmp(full, name);
+		if (match)
+			best = pid;
+	}
+	free(list);
+	return best;
+}
+
+void
+mak4_remove_tree(const char *path, int strict)
+{
+	struct stat st;
+	DIR *directory;
+	struct dirent *entry;
+	char *child;
+	int result;
+
+	if (lstat(path, &st) < 0) {
+		if (strict && errno != ENOENT)
+			die("%s:", path);
+		return;
+	}
+	if (S_ISDIR(st.st_mode)) {
+		directory = opendir(path);
+		if (!directory && strict)
+			die("%s:", path);
+		while (directory && (entry = readdir(directory))) {
+			if (!strcmp(entry->d_name, ".") ||
+			    !strcmp(entry->d_name, ".."))
+				continue;
+			child = pathf("%s/%s", path, entry->d_name);
+			mak4_remove_tree(child, strict);
+			free(child);
+		}
+		if (directory)
+			closedir(directory);
+		result = rmdir(path);
+	} else {
+		result = unlink(path);
+	}
+	if (strict && result < 0 && errno != ENOENT)
+		die("%s:", path);
+}
+
+void
+mkdir_p(const char *path)
+{
+	char *copy, *slash;
+	struct stat st;
+
+	if (stat(path, &st) == 0) {
+		if (S_ISDIR(st.st_mode))
+			return;
+		die("%s: not a directory", path);
+	}
+	copy = copy_string(path);
+	slash = strrchr(copy, '/');
+	if (slash && slash != copy) {
+		*slash = '\0';
+		mkdir_p(copy);
+		*slash = '/';
+	}
+	free(copy);
+	if (mkdir(path, 0777) < 0 && errno != EEXIST)
+		die("%s:", path);
 }

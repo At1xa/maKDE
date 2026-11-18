@@ -97,39 +97,10 @@ starts(const char *s, const char *prefix)
 	return !strncmp(s, prefix, strlen(prefix));
 }
 
-/* The kernel's process table, as ps reads it: sysmond is out of reach. */
-static pid_t
-process_pid(const char *name)
-{
-	int mib[3] = {CTL_KERN, KERN_PROC, KERN_PROC_ALL};
-	struct kinfo_proc *kp = NULL;
-	size_t size, i;
-	pid_t pid = 0;
-
-	for (;;) {
-		if (sysctl(mib, 3, NULL, &size, NULL, 0) < 0)
-			die("sysctl:");
-		size += size / 8;
-		kp = erealloc(kp, size);
-		if (sysctl(mib, 3, kp, &size, NULL, 0) == 0)
-			break;
-		if (errno != ENOMEM)
-			die("sysctl:");
-	}
-	for (i = 0; i < size / sizeof(*kp); i++) {
-		if (!strcmp(kp[i].kp_proc.p_comm, name)) {
-			pid = kp[i].kp_proc.p_pid;
-			break;
-		}
-	}
-	free(kp);
-	return pid;
-}
-
 static pid_t
 windowserver_pid(void)
 {
-	return process_pid("WindowServer");
+	return mak4_process_named("WindowServer");
 }
 
 static void
@@ -714,7 +685,7 @@ load_wallpaper(const char *source)
 	char *argv[] = {injector, pid, current, NULL};
 	pid_t target;
 
-	target = process_pid("WindowManager");
+	target = mak4_process_named("WindowManager");
 	if (!target) {
 		fail("the wallpaper owner is not running");
 		return 1;

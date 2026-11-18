@@ -133,21 +133,10 @@ fixture_fchown(int fd, uid_t uid, gid_t gid)
 }
 
 static int
-fixture_sysctl(int *mib, u_int count, void *old, size_t *size,
-    void *new, size_t newsize)
+fixture_process_named(const char *name)
 {
-	struct kinfo_proc process = {0};
-
-	CHECK(count == 3 && mib[2] == KERN_PROC_ALL);
-	CHECK(!new && !newsize);
-	if (old) {
-		CHECK(*size >= sizeof(process));
-		strcpy(process.kp_proc.p_comm, "WindowManager");
-		process.kp_proc.p_pid = getpid();
-		memcpy(old, &process, sizeof(process));
-	}
-	*size = sizeof(process);
-	return 0;
+ CHECK(!strcmp(name, "WindowManager"));
+ return getpid();
 }
 
 static int
@@ -216,7 +205,7 @@ fixture_spawn(pid_t *pid, const char *program,
 #define lstat fixture_lstat
 #define open fixture_open
 #define fchown fixture_fchown
-#define sysctl fixture_sysctl
+#define mak4_process_named fixture_process_named
 #define nftw fixture_nftw
 #define rename fixture_rename
 #define posix_spawn fixture_spawn
