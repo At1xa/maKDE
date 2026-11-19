@@ -1,305 +1,394 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
-#include <mach-o/dyld.h>
+#include <limits.h>
 #include <mach-o/getsect.h>
 #include <mach/mach.h>
+#include <notify.h>
+#include <pthread.h>
 #include <ptrauth.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
+#include <unistd.h>
 #include "../inject/calls.h"
+#include "fade-channel.h"
 #include "import-page.h"
 #include "menubar-fade.h"
-#include "overview-blur.h"
-
-typedef void (*set_override_fn)(void *transaction, uint64_t space, float alpha);
-typedef void (*clear_overrides_fn)(void *transaction);
-typedef void (*set_system_alpha_fn)(void *transaction, uint32_t window, float alpha);
-
+#define RNT()                                                       \
+        (notify_token >= 0 ?                                        \
+                 (notify_cancel(notify_token), notify_token = -1) : \
+                 0)
+typedef void (*set_override_fn)(void *, uint64_t, float);
+typedef void (*clear_overrides_fn)(void *);
+typedef void (*set_alpha_fn)(void *, uint32_t, float);
+typedef int (*main_conn_fn)(void);
+typedef void *(*tx_create_fn)(int);
+typedef int (*tx_commit_fn)(void *, int);
 struct slot {
-	void **address;
-	void *saved;
+	void **addr, *saved;
 };
-
-struct window_entry {
+struct went {
 	uint32_t id;
 	uint64_t space;
 };
-
-static struct slot set_slot, clear_slot;
+static pthread_mutex_t slk = PTHREAD_MUTEX_INITIALIZER;
+static struct slot s_slot, c_slot;
 static set_override_fn original_set;
 static clear_overrides_fn original_clear;
-static set_system_alpha_fn set_system_alpha;
-static struct window_entry windows[256];
-static size_t window_count;
-static CFMessagePortRef registry;
+static set_alpha_fn set_system_alpha;
+static main_conn_fn main_conn;
+static tx_create_fn tx_create;
+static tx_commit_fn tx_commit;
+static mkd_menubar_fade_observer ov_obs;
+static struct went wins[256], faded[256];
+static size_t wcnt, fcnt;
+static int notify_token = -1, status_enabled, ov_act, st_faded,
+	   overview_token = -1, watching;
 static unsigned long fades, clears, applied;
-static float last_alpha = 1.0f, min_alpha = 1.0f;
-static char install_error[128];
-
+static float lalpha = 1, malpha = 1;
+static char ierr[128];
 static void
-register_windows(CFDataRef data)
+write_st(void)
 {
-	const char *p, *end;
-	char *next;
-	unsigned long long id, space;
-
-	window_count = 0;
-	if (!data)
+	struct mkd_menubar_fade_stats s;
+	char ln[256];
+	if (!status_enabled)
 		return;
-	p = (const char *)CFDataGetBytePtr(data);
-	end = p + CFDataGetLength(data);
-	while (window_count < 256 && p < end) {
-		while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
-			p++;
-		if (p >= end)
-			break;
-		id = strtoull(p, &next, 10);
-		if (next == p || next > end)
-			break;
-		p = next;
-		while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r'))
-			p++;
-		if (p >= end)
-			break;
-		space = strtoull(p, &next, 10);
-		if (next == p || next > end)
-			break;
-		p = next;
-		if (id && space) {
-			windows[window_count].id = (uint32_t)id;
-			windows[window_count].space = (uint64_t)space;
-			window_count++;
-		}
-	}
+	mkd_menubar_fade_stats(&s);
+	snprintf(ln, 256,
+	         "pid=%d active=%d fades=%lu clears=%lu applied=%lu "
+	         "alpha=%.4f minAlpha=%.4f windows=%zu error=%s\n",
+	         (int)getpid(), s.active, s.fades, s.clears, s.applied,
+	         s.last_alpha, s.min_alpha, s.windows, ierr);
+	mkd_fade_channel_write_status(ln);
 }
-
-static CFDataRef
-receive_windows(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *info)
-{
-	(void)port;
-	(void)msgid;
-	(void)info;
-	register_windows(data);
-	return NULL;
-}
-
-static void
-release_registry(void)
-{
-	if (registry) {
-		CFMessagePortInvalidate(registry);
-		CFRelease(registry);
-		registry = NULL;
-	}
-}
-
 static int
-listen_fade(void)
-{
-	CFRunLoopSourceRef source;
-
-	registry = CFMessagePortCreateLocal(NULL, CFSTR("org.mak4.panel.fade"),
-	    receive_windows, NULL, NULL);
-	if (!registry) {
-		snprintf(install_error, sizeof(install_error),
-		    "Panel fade registry is already owned");
-		return 0;
-	}
-	source = CFMessagePortCreateRunLoopSource(NULL, registry, 0);
-	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-	CFRelease(source);
-	return 1;
-}
-
-static void
-collect_windows(void)
-{
-	CFMessagePortRef host;
-	CFDataRef response = NULL;
-	SInt32 result;
-
-	window_count = 0;
-	host = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
-	if (!host)
-		return;
-	result = CFMessagePortSendRequest(host, 3, NULL, 0.01, 0.01,
-	    kCFRunLoopDefaultMode, &response);
-	CFRelease(host);
-	if (result == kCFMessagePortSuccess && response)
-		register_windows(response);
-	if (response)
-		CFRelease(response);
-}
-
-static void
-wrapped_set(void *transaction, uint64_t space, float alpha)
+wins_has(const struct went *w, size_t cnt, uint32_t id, uint64_t sp)
 {
 	size_t i;
-
-	dispatch_group_enter(mak4_calls());
-	original_set(transaction, space, alpha);
-	fades++;
-	mak4_overview_blur_set_active(alpha < 0.99f);
-	for (i = 0; i < window_count; i++) {
-		if (!space || !windows[i].space || windows[i].space == space) {
-			set_system_alpha(transaction, windows[i].id, alpha);
-			applied++;
-			last_alpha = alpha;
-			if (alpha < min_alpha)
-				min_alpha = alpha;
-		}
-	}
-	dispatch_group_leave(mak4_calls());
+	for (i = 0; i < cnt; i++)
+		if (w[i].id == id && w[i].space == sp)
+			return 1;
+	return 0;
 }
-
-static void
-wrapped_clear(void *transaction)
+static int
+ids_has(const uint32_t *ids, size_t n, uint32_t id)
 {
 	size_t i;
-
-	dispatch_group_enter(mak4_calls());
-	original_clear(transaction);
-	clears++;
-	mak4_overview_blur_set_active(0);
-	for (i = 0; i < window_count; i++)
-		set_system_alpha(transaction, windows[i].id, 1.0f);
-	if (window_count)
-		last_alpha = 1.0f;
-	dispatch_group_leave(mak4_calls());
+	for (i = 0; i < n; i++)
+		if (ids[i] == id)
+			return 1;
+	return 0;
 }
-
-static void **
-find_slot(void *target)
+static void
+faded_put(uint32_t id, uint64_t sp)
 {
-	const struct mach_header_64 *header =
-	    (const struct mach_header_64 *)_dyld_get_image_header(0);
-	unsigned long size = 0, i;
-	void **section = (void **)getsectiondata(header, "__DATA_CONST",
-	    "__auth_got", &size);
-	void *wanted;
-
-	if (!section)
-		return NULL;
-	wanted = ptrauth_strip(target, ptrauth_key_asia);
-	for (i = 0; i < size / sizeof(void *); i++)
-		if (ptrauth_strip(section[i], ptrauth_key_asia) == wanted)
-			return &section[i];
-	return NULL;
+	size_t i;
+	for (i = 0; i < fcnt; i++)
+		if (faded[i].id == id) {
+			faded[i].space = sp;
+			return;
+		}
+	if (fcnt < 256)
+		faded[fcnt++] = (struct went){ id, sp };
 }
-
+static void
+faded_del(size_t idx)
+{
+	if (idx >= fcnt)
+		return;
+	if (idx + 1 < fcnt)
+		memmove(&faded[idx], &faded[idx + 1],
+		        (fcnt - idx - 1) * sizeof(*faded));
+	fcnt--;
+}
+static void
+restore_ids(const uint32_t *ids, size_t n)
+{
+	void *tx;
+	int cid;
+	size_t i;
+	if (!n || !set_system_alpha || !main_conn || !tx_create || !tx_commit)
+		return;
+	if (!(cid = main_conn()) || !(tx = tx_create(cid)))
+		return;
+	for (i = 0; i < n; i++)
+		set_system_alpha(tx, ids[i], 1.0f);
+	tx_commit(tx, 0);
+	CFRelease(tx);
+}
+static void
+register_windows_bytes(const char *p, size_t len)
+{
+	struct went pr[256];
+	uint32_t drop[256];
+	const char *end = p ? p + len : 0;
+	char *nx;
+	unsigned long long id, sp;
+	size_t n = 0, i, ndrop = 0;
+	while (p && end && n < 256 && p < end) {
+		if (id = strtoull(p, &nx, 10), nx == p || nx > end)
+			break;
+		if (p = nx, sp = strtoull(p, &nx, 10), nx == p || nx > end)
+			break;
+		if (p = nx, id && sp)
+			pr[n++] = (struct went){ (uint32_t)id, (uint64_t)sp };
+	}
+	if (pthread_mutex_lock(&slk), n)
+		memcpy(wins, pr, n * sizeof(*pr));
+	wcnt = n;
+	if (!ov_act) {
+		for (i = 0; i < fcnt;)
+			if (!wins_has(pr, n, faded[i].id, faded[i].space)) {
+				drop[ndrop++] = faded[i].id;
+				faded_del(i);
+			} else
+				i++;
+	}
+	pthread_mutex_unlock(&slk);
+	restore_ids(drop, ndrop);
+}
+static void
+read_wfile(void)
+{
+	char buf[8192];
+	size_t len = 0;
+	if (mkd_fade_channel_read(buf, sizeof(buf), &len)) {
+		register_windows_bytes(buf, len);
+		write_st();
+	}
+}
 static int
-write_slot(void **slot, void *value)
+listen_notify(void)
 {
-	kern_return_t result = import_page_write(slot, value);
-
-	if (result != KERN_SUCCESS) {
-		snprintf(install_error, sizeof(install_error),
-		    "Cannot write Dock import page: %d", (int)result);
+	char nm[128];
+	mkd_fade_channel_name(nm, 128);
+	__atomic_store_n(&watching, 1, __ATOMIC_RELEASE);
+	if (notify_register_dispatch(
+		    nm, &notify_token, dispatch_get_main_queue(), ^(int tok) {
+		      (void)tok, dispatch_group_enter(mkd_calls());
+		      if (__atomic_load_n(&watching, __ATOMIC_ACQUIRE))
+			      read_wfile();
+		      dispatch_group_leave(mkd_calls());
+		    })) {
+		__atomic_store_n(&watching, 0, __ATOMIC_RELEASE);
+		notify_token = -1;
+		snprintf(ierr, 128, "Cannot watch panel fade notifications");
 		return 0;
 	}
 	return 1;
 }
-
+static void
+pub_ov(int act)
+{
+	char nm[128];
+	uint64_t v = ((uint64_t)(uint32_t)getpid() << 32) | !!act;
+	if (overview_token >= 0 && !notify_set_state(overview_token, v)) {
+		snprintf(nm, 128, MKD_FADE_OVERVIEW_NAME, getuid());
+		notify_post(nm);
+	}
+}
+static void
+apply_fade(void *tx, uint64_t sp, float al, int clr)
+{
+	uint32_t ids[512];
+	size_t i, n = 0;
+	int want = !clr && al < 0.99f, chg, pub_st;
+	float out_al = want ? al : 1.0f;
+	mkd_menubar_fade_observer obs;
+	pthread_mutex_lock(&slk), clr ? clears++ : fades++;
+	chg = want != ov_act;
+	ov_act = want;
+	obs = ov_obs;
+	for (i = 0; i < wcnt; i++)
+		if (!sp || !wins[i].space || wins[i].space == sp) {
+			ids[n++] = wins[i].id;
+			if (want)
+				faded_put(wins[i].id, wins[i].space);
+		}
+	if (!want) {
+		for (i = 0; i < fcnt;)
+			if (!sp || !faded[i].space || faded[i].space == sp ||
+			    ((clr || !ov_act) &&
+			     !wins_has(wins, wcnt, faded[i].id,
+			               faded[i].space))) {
+				if (n < 512 && !ids_has(ids, n, faded[i].id))
+					ids[n++] = faded[i].id;
+				faded_del(i);
+			} else
+				i++;
+	}
+	if (n) {
+		if (!clr && (applied += n, al < malpha))
+			malpha = al;
+		lalpha = out_al;
+	}
+	pub_st = chg || clr || (want && n && !st_faded) ||
+	         (!want && st_faded && (n || !fcnt));
+	if (want && n)
+		st_faded = 1;
+	else if (!want && (clr || n || !fcnt))
+		st_faded = 0;
+	pthread_mutex_unlock(&slk);
+	for (i = 0; i < n; i++)
+		set_system_alpha(tx, ids[i], out_al);
+	if (chg) {
+		if (pub_ov(want), obs)
+			obs(want);
+	}
+	if (status_enabled && pub_st)
+		dispatch_group_enter(mkd_calls()),
+			dispatch_async(dispatch_get_main_queue(), ^{
+			  write_st(), dispatch_group_leave(mkd_calls());
+			});
+}
+static void
+wrapped_set(void *tx, uint64_t sp, float al)
+{
+	dispatch_group_enter(mkd_calls());
+	original_set(tx, sp, al);
+	apply_fade(tx, sp, al < 0 ? 1 : (al > 1 ? 1 : al), al < 0);
+	dispatch_group_leave(mkd_calls());
+}
+static void
+wrapped_clear(void *tx)
+{
+	dispatch_group_enter(mkd_calls());
+	original_clear(tx);
+	apply_fade(tx, 0, 1, 1);
+	dispatch_group_leave(mkd_calls());
+}
 static int
-replace_slot(struct slot *s, void *target, void *replacement)
+rep_slot(struct slot *s, void *tgt, void *rep)
 {
-	void *signed_value;
-
-	s->address = find_slot(target);
-	if (!s->address) {
-		snprintf(install_error, sizeof(install_error),
-		    "Cannot find Dock import slot");
+	kern_return_t rc;
+	if (!(s->addr = import_page_find_slot(tgt))) {
+		snprintf(ierr, 128, "Cannot find fade import slot");
 		return 0;
 	}
-	s->saved = *s->address;
-	signed_value = ptrauth_sign_unauthenticated(
-	    ptrauth_strip(replacement, ptrauth_key_asia),
-	    ptrauth_key_asia, s->address);
-	if (!write_slot(s->address, signed_value)) {
-		s->address = NULL;
-		s->saved = NULL;
+	if ((rc = import_page_redirect(s->addr, rep, &s->saved))) {
+		s->addr = s->saved = 0;
+		snprintf(ierr, 128, "Cannot write import page: %d", rc);
 		return 0;
 	}
 	return 1;
 }
-
 int
-mak4_menubar_fade_active(void)
+mkd_menubar_fade_active(void)
 {
-	return set_slot.address != NULL && clear_slot.address != NULL;
+	return s_slot.addr && c_slot.addr;
 }
-
 int
-mak4_menubar_fade_install(void)
+mkd_menubar_fade_attached(void)
 {
-	void *set, *clear;
-
-	if (mak4_menubar_fade_active())
-		return 1;
-	install_error[0] = '\0';
-	set = dlsym(RTLD_DEFAULT, "SLSTransactionSetMenuBarSystemOverrideAlpha");
-	clear = dlsym(RTLD_DEFAULT, "SLSTransactionClearMenuBarSystemOverrideAlphas");
-	set_system_alpha = (set_system_alpha_fn)dlsym(RTLD_DEFAULT,
-	    "SLSTransactionSetWindowSystemAlpha");
-	if (!set || !clear || !set_system_alpha) {
-		snprintf(install_error, sizeof(install_error),
-		    "Missing SkyLight menu-bar fade symbols");
-		return 0;
-	}
-	original_set = (set_override_fn)set;
-	original_clear = (clear_overrides_fn)clear;
-	if (!listen_fade())
-		return 0;
-	collect_windows();
-	if (!replace_slot(&set_slot, set, (void *)wrapped_set)) {
-		release_registry();
-		return 0;
-	}
-	if (!replace_slot(&clear_slot, clear, (void *)wrapped_clear)) {
-		write_slot(set_slot.address, set_slot.saved);
-		set_slot.address = NULL;
-		set_slot.saved = NULL;
-		release_registry();
-		return 0;
-	}
-	return 1;
+	return s_slot.addr || c_slot.addr;
 }
-
-void
-mak4_menubar_fade_restore(void)
-{
-	if (set_slot.address)
-		write_slot(set_slot.address, set_slot.saved);
-	if (clear_slot.address)
-		write_slot(clear_slot.address, clear_slot.saved);
-	set_slot.address = NULL;
-	set_slot.saved = NULL;
-	clear_slot.address = NULL;
-	clear_slot.saved = NULL;
-	window_count = 0;
-	release_registry();
-	fades = clears = applied = 0;
-	last_alpha = min_alpha = 1.0f;
-}
-
 const char *
-mak4_menubar_fade_error(void)
+mkd_menubar_fade_error(void)
 {
-	return install_error;
+	return ierr;
 }
-
-void
-mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *out)
+int
+mkd_menubar_fade_install(void)
 {
-	out->active = mak4_menubar_fade_active();
-	out->fades = fades;
-	out->clears = clears;
-	out->applied = applied;
-	out->last_alpha = last_alpha;
-	out->min_alpha = min_alpha;
-	out->windows = window_count;
+	char nm[128];
+	void *set, *clr;
+	int ok = 0;
+	if (overview_token < 0) {
+		snprintf(nm, 128, MKD_FADE_OVERVIEW_NAME, getuid());
+		if (notify_register_check(nm, &overview_token))
+			overview_token = -1;
+	}
+	if (status_enabled = 1, mkd_menubar_fade_active())
+		ok = 1;
+	else {
+		ierr[0] = 0;
+		set = dlsym(RTLD_DEFAULT,
+		            "SLSTransactionSetMenuBarSystemOverrideAlpha");
+		clr = dlsym(RTLD_DEFAULT,
+		            "SLSTransactionClearMenuBarSystemOverrideAlphas");
+		set_system_alpha = (set_alpha_fn)dlsym(
+			RTLD_DEFAULT, "SLSTransactionSetWindowSystemAlpha");
+		main_conn = (main_conn_fn)dlsym(RTLD_DEFAULT,
+		                                "SLSMainConnectionID");
+		tx_create = (tx_create_fn)dlsym(RTLD_DEFAULT,
+		                                "SLSTransactionCreate");
+		tx_commit = (tx_commit_fn)dlsym(RTLD_DEFAULT,
+		                                "SLSTransactionCommit");
+		if (!set || !clr || !set_system_alpha)
+			snprintf(ierr, 128, "Missing SkyLight fade symbols");
+		else if (original_set = (set_override_fn)set,
+		         original_clear = (clear_overrides_fn)clr,
+		         listen_notify()) {
+			read_wfile();
+			if (!rep_slot(&s_slot, set, (void *)wrapped_set))
+				RNT();
+			else if (!rep_slot(&c_slot, clr,
+			                   (void *)wrapped_clear))
+				import_page_write(s_slot.addr, s_slot.saved),
+					s_slot = (struct slot){ 0, 0 }, RNT();
+			else
+				ok = 1;
+		}
+	}
+	if (ok)
+		pub_ov(ov_act);
+	write_st();
+	return ok;
+}
+void
+mkd_menubar_fade_set_observer(mkd_menubar_fade_observer obs)
+{
+	pthread_mutex_lock(&slk);
+	ov_obs = obs;
+	pthread_mutex_unlock(&slk);
+}
+void
+mkd_menubar_fade_restore(void)
+{
+	uint32_t rem[256];
+	size_t i, nrem = 0;
+	int had = status_enabled;
+	__atomic_store_n(&watching, 0, __ATOMIC_RELEASE);
+	RNT();
+	if (s_slot.addr && !import_page_write(s_slot.addr, s_slot.saved))
+		s_slot = (struct slot){ 0, 0 };
+	if (c_slot.addr && !import_page_write(c_slot.addr, c_slot.saved))
+		c_slot = (struct slot){ 0, 0 };
+	pthread_mutex_lock(&slk);
+	for (i = 0; i < fcnt; i++)
+		rem[nrem++] = faded[i].id;
+	wcnt = 0;
+	fcnt = 0;
+	ov_act = 0;
+	st_faded = 0;
+	fades = clears = applied = 0;
+	lalpha = malpha = 1;
+	pthread_mutex_unlock(&slk);
+	restore_ids(rem, nrem);
+	if (overview_token >= 0) {
+		pub_ov(0);
+		notify_cancel(overview_token);
+		overview_token = -1;
+	}
+	if (had)
+		write_st();
+	status_enabled = 0;
+}
+void
+mkd_menubar_fade_stats(struct mkd_menubar_fade_stats *o)
+{
+	pthread_mutex_lock(&slk);
+	*o = (struct mkd_menubar_fade_stats){ mkd_menubar_fade_active(),
+	                                       fades,
+	                                       clears,
+	                                       applied,
+	                                       lalpha,
+	                                       malpha,
+	                                       wcnt };
+	pthread_mutex_unlock(&slk);
 }
