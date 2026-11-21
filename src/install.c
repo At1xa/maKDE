@@ -355,7 +355,6 @@ build_receipt(const char *root, const char *hash, const char *path,
 		vpush(&a, files->v[i]);
 	add_glob(&a, root, "src/*.sh");
 	add_glob(&a, root, "src/*.lua");
-	vpush(&a, "src/panel-process");
 	vpush(&a, "src/status-owners");
 	vpush(&a, "src/runtime");
 	add_glob(&a, root, "config/*.json");

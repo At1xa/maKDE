@@ -439,24 +439,24 @@ build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.
 	$(CXX) $(DYLIB) $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h
+build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c -o $@
-build/mak4-cli-test: tests/mak4-cli.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
+build/mak4-cli-test: tests/mak4-cli.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c -o $@
-build/mak4-lifecycle-test: tests/mak4-lifecycle.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
+build/mak4-lifecycle-test: tests/mak4-lifecycle.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c -o $@
-build/mak4-elevation-test: tests/mak4-elevation.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
+build/mak4-elevation-test: tests/mak4-elevation.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c -o $@
-build/theme-test: tests/theme.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
+build/theme-test: tests/theme.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c -o $@
-build/mak4-icons-test: tests/mak4-icons.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
+build/mak4-icons-test: tests/mak4-icons.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
 .PHONY: test-cli test-icons test-install
 test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
 	./build/mak4-cli-test
@@ -1939,8 +1939,8 @@ test-manuals:
 	@if command -v quire >/dev/null && test -d "$${MAK4_RESEARCH:-../mak4-research}/man"; then quire check; fi
 
 .PHONY: test-panel-process
-test-panel-process: build/panel-session build/panel-process-fixture
-	luajit tests/panel-process.lua
+test-panel-process: build/panel-process-test build/panel-session build/panel-process-fixture
+	./build/panel-process-test
 	luajit tests/panel-guard.lua
 
 .PHONY: test-status-owners
@@ -1954,6 +1954,10 @@ test-runtime:
 	luajit tests/runtime.lua
 
 test-suite: test-runtime
+
+build/panel-process-test: tests/panel-process.c src/panel/process.c src/panel/process.h src/panel/exit-wait.c src/panel/exit-wait.h
+	@mkdir -p build
+	$(CC) -std=c99 -O2 -Wall -Wextra tests/panel-process.c src/panel/process.c src/panel/exit-wait.c -o $@
 
 build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h build/panel-ready.o
 	@mkdir -p build

@@ -33,6 +33,7 @@
 #include "process.h"
 #include "digest.h"
 #include "panel/exit-wait.h"
+#include "panel/process.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 
@@ -898,42 +899,29 @@ panel_config_path(void)
 }
 
 static int
-panel_process(int argc, char **argv)
-{
-	struct vec a = {0};
-	int rc;
-
-	script_command(&a, "panel-process", argc, argv);
-	rc = run_inherit(vargv(&a));
-	vfree(&a);
-	return rc;
-}
-
-static int
 panel_alive(const char *name)
 {
-	char *argv[2];
-	int rc;
+	char *path = panel_pid(name);
+	int alive = mak4_panel_alive(path);
 
-	argv[0] = (char *)"alive";
-	argv[1] = panel_pid(name);
-	rc = panel_process(2, argv);
-
-	free(argv[1]);
-	return rc;
+	free(path);
+	return alive != 1;
 }
 
 static pid_t
 panel_stop_start(const char *name)
 {
-	struct vec a = {0};
+	char *path = panel_pid(name);
 	pid_t pid;
 
-	script_command(&a, "panel-process", 0, NULL);
-	vpush(&a, !strcmp(name, "host") ? "drain" : "stop");
-	vpush_owned(&a, panel_pid(name));
-	pid = spawn_exec(vargv(&a), -1, -1);
-	vfree(&a);
+	fflush(NULL);
+	if ((pid = fork_checked()) < 0)
+		die("fork:");
+	/* Only the host drains: it hands the bar and Dock back first. */
+	if (pid == 0)
+		_exit(mak4_panel_stop(path,
+		    !strcmp(name, "host") ? 30000 : 0) != 0);
+	free(path);
 	return pid;
 }
 
@@ -947,26 +935,24 @@ static pid_t
 panel_spawn_start(const char *name, int argc, char **argv, int serving)
 {
 	struct vec a = {0};
+	char *path, *log;
 	pid_t pid;
 	int i;
 
-	if (serving >= 0) {
-		vpush(&a, "env");
-		vpush_owned(&a, pathf("MAK4_PANEL_SERVING_FD=%d", serving));
-	}
-	script_command(&a, "panel-process", 0, NULL);
-	vpush(&a, "spawn");
-	vpush_owned(&a, panel_pid(name));
-	vpush_owned(&a, pathf("%s/%s.log", panel_state, name));
+	fflush(NULL);
+	if ((pid = fork_checked()) < 0)
+		die("fork:");
+	if (pid)
+		return pid;
+	path = panel_pid(name);
+	log = pathf("%s/%s.log", panel_state, name);
 	vpush_owned(&a, pathf("%s/build/panel-session", root));
 	/* Only the host's death leaves the desktop without a bar or Dock. */
 	if (!strcmp(name, "host"))
 		vpush(&a, "--guard");
 	for (i = 0; i < argc; i++)
 		vpush(&a, argv[i]);
-	pid = spawn_exec(vargv(&a), -1, -1);
-	vfree(&a);
-	return pid;
+	_exit(mak4_panel_spawn(path, log, vargv(&a), 10000, serving) < 0);
 }
 
 static int
@@ -1471,17 +1457,11 @@ preview_wait(void)
 	path = panel_pid("host");
 	f = fopen(path, "r");
 	free(path);
-	if (f) {
-		if (fscanf(f, "%ld", &pid) != 1 || pid <= 0 || pid > INT_MAX)
-			pid = 0;
-		fclose(f);
-	}
-	/* Without a pid or a kqueue, fall back to checking liveness. */
-	if (!pid || (kq = kqueue()) < 0) {
-		while (!preview_signal && panel_alive("host") == 0)
-			usleep(100000);
-		return;
-	}
+	if (!f || fscanf(f, "%ld", &pid) != 1)
+		die("panel host record:");
+	fclose(f);
+	if ((kq = kqueue()) < 0)
+		die("kqueue:");
 	EV_SET(&ev[0], pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0,
 	       NULL);
 	for (i = 0; i < LEN(sigs); i++)

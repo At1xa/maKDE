@@ -1,11 +1,10 @@
 package.path = 'src/?.lua;' .. package.path
 local proc = require('proc')
-local process = require('panel-process')
 local record = (os.getenv('TMPDIR') or '/tmp/') .. 'mak4/panel/menus.pid'
-assert(process.alive(record), 'Installed Global Menu watcher is not running')
-local file = assert(io.open(record))
+local file = assert(io.open(record), 'Installed Global Menu watcher is not running')
 local watcher = assert(tonumber(file:read('*l'):match('^(%d+) ')))
 file:close()
+assert(proc.alive(watcher), 'Installed Global Menu watcher is not running')
 local path = assert(proc.path(watcher), 'Menu owner executable unavailable')
 if path:match('/panel%-session$') then
     local supervisor = assert(proc.info(watcher))

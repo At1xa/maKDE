@@ -164,12 +164,6 @@ main(int argc, char **argv)
 	path = pathf("%s/src/root.c", root_tmp);
 	put_file(path, "int main(void) { return 0; }\n");
 	free(path);
-	path = pathf("%s/src/panel-process.lua", root_tmp);
-	put_file(path, "-- panel\n");
-	free(path);
-	path = pathf("%s/src/panel-process", root_tmp);
-	put_file(path, "panel-process\n");
-	free(path);
 	path = pathf("%s/src/status-owners", root_tmp);
 	put_file(path, "status-owners\n");
 	free(path);

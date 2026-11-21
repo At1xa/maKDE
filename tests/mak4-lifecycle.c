@@ -1,12 +1,18 @@
 #define kill fixture_kill
 #define execvp fixture_execvp
 #define mak4_user_process_named fixture_process_named
+#define mak4_panel_alive fixture_panel_alive
+#define mak4_panel_stop fixture_panel_stop
+#define mak4_panel_spawn fixture_panel_spawn
 #define main mak4_main
 #include "../src/mak4.c"
 #undef main
 #undef kill
 #undef execvp
 #undef mak4_user_process_named
+#undef mak4_panel_alive
+#undef mak4_panel_stop
+#undef mak4_panel_spawn
 
 #define CHECK(e) do { \
         if (!(e)) { \
@@ -67,6 +73,60 @@ fixture_execvp(const char *file, char *const argv[])
 	free(paths);
 	errno = error;
 	return -1;
+}
+
+int
+fixture_panel_alive(const char *path)
+{
+	return file_exists(path);
+}
+
+int
+fixture_panel_stop(const char *path, int drain_ms)
+{
+	char *serving = pathf("%s.serving", path);
+
+	CHECK(!drain_ms == !strstr(path, "/host.pid"));
+	unlink(path);
+	unlink(serving);
+	free(serving);
+	return 0;
+}
+
+pid_t
+fixture_panel_spawn(const char *path, const char *log, char *const argv[],
+    int timeout_ms, int serving)
+{
+	const char *fail = getenv("MAK4_FIXTURE_FAIL");
+	const char *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER");
+	char *file;
+	int i;
+
+	CHECK(log && argv[0] && timeout_ms > 0);
+	if (strstr(path, "/host.pid")) {
+		if (fail && !strcmp(fail, "host-start"))
+			return -1;
+		file = pathf("%s.serving", path);
+		CHECK(write_text(file, "ready\n") == 0);
+		free(file);
+		if (serving >= 0) {
+			CHECK(write(serving, "S", 1) == 1);
+			close(serving);
+		}
+		if (getenv("MAK4_FIXTURE_HOST_DELAY") && barrier) {
+			file = pathf("%s/status", barrier);
+			for (i = 0; i < 200 && !file_exists(file); i++)
+				usleep(10000);
+			CHECK(file_exists(file));
+			free(file);
+		}
+		if (fail && !strcmp(fail, "host-ready"))
+			return -1;
+	}
+	if (barrier && strstr(path, "/menus.pid"))
+		usleep(200000);
+	CHECK(write_text(path, "12345 fixture\n") == 0);
+	return 12345;
 }
 
 static int
@@ -217,58 +277,6 @@ fixture(int argc, char **argv)
 				return 1;
 			}
 			puts("PASS: fixture runtime");
-			return 0;
-		}
-		if (!strcmp(name, "panel-process")) {
-			CHECK(argc >= 4);
-			if (!strcmp(argv[2], "alive"))
-				return file_exists(argv[3]) ? 0 : 1;
-			if (!strcmp(argv[2], "stop") || !strcmp(argv[2], "drain")) {
-				char *serving = pathf("%s.serving", argv[3]);
-
-				CHECK(!strcmp(argv[2], strstr(argv[3], "/host.pid") ?
-				    "drain" : "stop"));
-				unlink(argv[3]);
-				unlink(serving);
-				free(serving);
-				return 0;
-			}
-			CHECK(!strcmp(argv[2], "spawn"));
-			if (strstr(argv[3], "/host.pid")) {
-				const char *descriptor =
-				    getenv("MAK4_PANEL_SERVING_FD");
-				char *serving = pathf("%s.serving", argv[3]);
-				const char *barrier =
-				    getenv("MAK4_FIXTURE_MENU_BARRIER");
-
-				if (fail && !strcmp(fail, "host-start")) {
-					free(serving);
-					return 1;
-				}
-				CHECK(write_text(serving, "ready\n") == 0);
-				free(serving);
-				if (descriptor) {
-					int fd = atoi(descriptor);
-
-					CHECK(write(fd, "S", 1) == 1);
-					close(fd);
-				}
-				if (getenv("MAK4_FIXTURE_HOST_DELAY") &&
-				    barrier) {
-					serving = pathf("%s/status", barrier);
-					for (i = 0; i < 200 &&
-					    !file_exists(serving); i++)
-						usleep(10000);
-					CHECK(file_exists(serving));
-					free(serving);
-				}
-				if (fail && !strcmp(fail, "host-ready"))
-					return 1;
-			}
-			if (getenv("MAK4_FIXTURE_MENU_BARRIER") &&
-			    strstr(argv[3], "/menus.pid"))
-				usleep(200000);
-			CHECK(write_text(argv[3], "12345 fixture\n") == 0);
 			return 0;
 		}
 		CHECK(!strcmp(name, "status-owners"));

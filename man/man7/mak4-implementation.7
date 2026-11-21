@@ -60,10 +60,10 @@ Runtime records include process birth time.
 Validates complete artwork generations and publishes through atomic directory exchange.
 Replaced generations stay readable for pending path lookups.
 Parallel owners cannot remove another owner's artwork.
-.It Pa src/panel-process
-LuaJIT process lifecycle through libproc and
-.Sy posix_spawn ,
-without shell polling.
+.It Pa src/panel/process.c
+Panel process lifecycle in C through libproc,
+.Sy posix_spawn
+and kqueue exit events, without polling.
 Descriptor 3 carries startup acknowledgement from the child event loop.
 Startup waits at most ten seconds; failure kills and reaps the child.
 Identity is checked before TERM and KILL; inspection failures preserve records.
