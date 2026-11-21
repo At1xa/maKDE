@@ -16,7 +16,6 @@
 #include <sys/proc.h>
 #include <sys/types.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "../process.h"
@@ -53,46 +52,8 @@ dead(thread_t thread)
 	    (result == KERN_SUCCESS && info.run_state == TH_STATE_HALTED);
 }
 
-static uint64_t
-milliseconds(void)
-{
-	struct timespec time;
-
-	if (clock_gettime(CLOCK_MONOTONIC, &time))
-		return UINT64_MAX;
-	return time.tv_sec * UINT64_C(1000) + time.tv_nsec / 1000000;
-}
-
-int
-mak4_inject_worker_exited(task_t task, mach_port_t remote, unsigned timeout)
-{
-	mach_port_t worker = MACH_PORT_NULL;
-	mach_msg_type_name_t disposition;
-	mach_port_type_t type = 0;
-	kern_return_t result;
-	uint64_t deadline;
-	int exited = 0;
-
-	result = mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND,
-	    &worker, &disposition);
-	if (result != KERN_SUCCESS) {
-		result = mach_port_type(task, remote, &type);
-		return result == KERN_INVALID_NAME ||
-		    (result == KERN_SUCCESS &&
-		    (type & MACH_PORT_TYPE_DEAD_NAME));
-	}
-	deadline = milliseconds() + timeout;
-	do {
-		if ((exited = dead(worker)) || milliseconds() >= deadline)
-			break;
-		usleep(100);
-	} while (1);
-	mak4_inject_release_right(mach_task_self(), worker);
-	return exited;
-}
-
 static int
-waitdead(thread_t worker)
+waitdead(thread_t worker, mach_msg_timeout_t timeout)
 {
 	union {
 		mach_dead_name_notification_t note;
@@ -114,9 +75,9 @@ waitdead(thread_t worker)
 	    &previous);
 	mak4_inject_release_right(mach_task_self(), previous);
 	if (result == KERN_SUCCESS) {
-		result = mach_msg(&message.note.not_header, MACH_RCV_MSG, 0,
-		    sizeof(message), receive, MACH_MSG_TIMEOUT_NONE,
-		    MACH_PORT_NULL);
+		result = mach_msg(&message.note.not_header,
+		    MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message),
+		    receive, timeout, MACH_PORT_NULL);
 		if (result == MACH_MSG_SUCCESS &&
 		    message.note.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
 		    message.note.not_port == worker) {
@@ -128,6 +89,28 @@ waitdead(thread_t worker)
 	mach_port_mod_refs(mach_task_self(), receive,
 	    MACH_PORT_RIGHT_RECEIVE, -1);
 	return exited || dead(worker);
+}
+
+int
+mak4_inject_worker_exited(task_t task, mach_port_t remote, unsigned timeout)
+{
+	mach_port_t worker = MACH_PORT_NULL;
+	mach_msg_type_name_t disposition;
+	mach_port_type_t type = 0;
+	kern_return_t result;
+	int exited;
+
+	result = mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND,
+	    &worker, &disposition);
+	if (result != KERN_SUCCESS) {
+		result = mach_port_type(task, remote, &type);
+		return result == KERN_INVALID_NAME ||
+		    (result == KERN_SUCCESS &&
+		    (type & MACH_PORT_TYPE_DEAD_NAME));
+	}
+	exited = waitdead(worker, timeout);
+	mak4_inject_release_right(mach_task_self(), worker);
+	return exited;
 }
 
 static thread_t
@@ -218,7 +201,8 @@ reclaim(task_t task, mach_vm_address_t code,
 			    MACH_MSG_TYPE_COPY_SEND, &worker, &disposition) ==
 			    KERN_SUCCESS) {
 				mak4_inject_release_right(task, remote);
-				while (!(reclaimed = waitdead(worker)))
+				while (!(reclaimed = waitdead(worker,
+				    MACH_MSG_TIMEOUT_NONE)))
 					usleep(100000);
 			} else if (mak4_inject_worker_exited(task,
 			    remote, 0)) {
