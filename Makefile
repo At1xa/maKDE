@@ -2239,7 +2239,14 @@ test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement
 
 build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/menubar/code-page.h src/inject/calls.h
 
-build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h
+build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h src/objc.h
+
+build/minimize-targets-test: tests/minimize-targets.m build/minimize-targets.o src/panel/minimize-targets.h src/dock/minimize-target.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/minimize-targets.o -framework AppKit -framework ApplicationServices -o $@
+.PHONY: test-minimize-targets
+test-minimize-targets: build/minimize-targets-test
+	./build/minimize-targets-test
+test-suite: test-minimize-targets
 
 build/minimize-target-test: tests/minimize-target.c build/minimize-target-probe.o build/code-page.o build/calls.o
 	@mkdir -p build

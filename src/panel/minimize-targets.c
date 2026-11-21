@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../dock/minimize-target.h"
+#include "../objc.h"
 #include "minimize-targets.h"
 
 static CFMessagePortRef remote;
@@ -16,54 +17,11 @@ static uint64_t published_geometry;
 static int geometry_valid;
 static int (*psnforpid)(int, void *);
 
-static id
-get(id receiver, const char *name)
-{
-	return ((id (*)(id, SEL))objc_msgSend)(receiver,
-	                                       sel_registerName(name));
-}
-
-static id
-object(id receiver, const char *name, id value)
-{
-	return ((id (*)(id, SEL, id))objc_msgSend)(
-	    receiver, sel_registerName(name), value);
-}
-
-static CGRect
-rect(id receiver, const char *name)
-{
-	return ((CGRect (*)(id, SEL))objc_msgSend)(receiver,
-	                                           sel_registerName(name));
-}
-
-static id
-item(id receiver, unsigned long index)
-{
-	return ((id (*)(id, SEL, unsigned long))objc_msgSend)(
-	    receiver, sel_registerName("objectAtIndex:"), index);
-}
-
-static unsigned long
-count(id receiver)
-{
-	return ((unsigned long (*)(id, SEL))objc_msgSend)(
-	    receiver, sel_registerName("count"));
-}
-
 static CGRect
 icon_rect(id button)
 {
-	return ((CGRect (*)(id, SEL, CGRect, id))objc_msgSend)(button,
-	    sel_registerName("convertRect:toView:"),
-	    rect(button, "iconRect"), nil);
-}
-
-static int
-integer(id value)
-{
-	return ((int (*)(id, SEL))objc_msgSend)(value,
-	    sel_registerName("intValue"));
+	return MSG2(CGRect, button, "convertRect:toView:", CGRect,
+	    MSG(CGRect, button, "iconRect"), id, nil);
 }
 
 static uint64_t
@@ -93,30 +51,29 @@ geometry(void *value)
 	if (!ivar)
 		return result;
 	windows = object_getIvar(host, ivar);
-	for (i = 0; i < count(windows); i++) {
-		window = item(windows, i);
-		if (!((unsigned char (*)(id, SEL))objc_msgSend)(window,
-		    sel_registerName("isOnActiveSpace")))
+	for (i = 0; i < mak4_count(windows); i++) {
+		window = mak4_at(windows, i);
+		if (!MSG(BOOL, window, "isOnActiveSpace"))
 			continue;
 		result = hash(result, &window, sizeof(window));
-		frame = rect(window, "frame");
+		frame = MSG(CGRect, window, "frame");
 		result = hash(result, &frame, sizeof(frame));
-		frame = rect(get(window, "screen"), "frame");
+		frame = MSG(CGRect, MSG(id, window, "screen"), "frame");
 		result = hash(result, &frame, sizeof(frame));
-		applet = get(object(host, "viewIn:", window),
+		applet = MSG(id, MSG1(id, host, "viewIn:", id, window),
 		    "taskApplet");
-		items = get(applet, "items");
-		buttons = get(applet, "taskButtons");
-		for (j = 0; j < count(buttons); j++) {
-			button = item(buttons, j);
+		items = MSG(id, applet, "items");
+		buttons = MSG(id, applet, "taskButtons");
+		for (j = 0; j < mak4_count(buttons); j++) {
+			button = mak4_at(buttons, j);
 			frame = icon_rect(button);
 			result = hash(result, &frame, sizeof(frame));
-			pids = object(item(items, j), "objectForKey:",
-			    (id)CFSTR("pids"));
-			k = count(pids);
+			pids = MSG1(id, mak4_at(items, j), "objectForKey:",
+			    id, (id)CFSTR("pids"));
+			k = mak4_count(pids);
 			result = hash(result, &k, sizeof(k));
-			for (k = 0; k < count(pids); k++) {
-				pid = integer(item(pids, k));
+			for (k = 0; k < mak4_count(pids); k++) {
+				pid = MSG(int, mak4_at(pids, k), "intValue");
 				result = hash(result, &pid, sizeof(pid));
 			}
 		}
@@ -140,44 +97,38 @@ mak4_minimize_targets(void *value)
 	if (!psnforpid)
 		psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID");
 	ivar = class_getInstanceVariable(object_getClass(host), "_windows");
-	screens = get((id)objc_getClass("NSScreen"), "screens");
-	if (!data || !psnforpid || !ivar || !count(screens))
+	screens = MSG(id, CLS("NSScreen"), "screens");
+	if (!data || !psnforpid || !ivar || !mak4_count(screens))
 		return data;
-	top = CGRectGetMaxY(rect(item(screens, 0), "frame"));
+	top = CGRectGetMaxY(MSG(CGRect, mak4_at(screens, 0), "frame"));
 	windows = object_getIvar(host, ivar);
-	for (i = 0; i < count(windows); i++) {
-		window = item(windows, i);
-		if (!((unsigned char (*)(id, SEL))objc_msgSend)(
-		        window, sel_registerName("isOnActiveSpace")))
+	for (i = 0; i < mak4_count(windows); i++) {
+		window = mak4_at(windows, i);
+		if (!MSG(BOOL, window, "isOnActiveSpace"))
 			continue;
-		view = object(host, "viewIn:", window);
-		applet = get(view, "taskApplet");
-		((void (*)(id, SEL))objc_msgSend)(
-		    applet, sel_registerName("layoutSubtreeIfNeeded"));
-		buttons = get(applet, "taskButtons");
-		items = get(applet, "items");
-		for (j = 0; j < count(buttons); j++) {
-			button = item(buttons, j);
+		view = MSG1(id, host, "viewIn:", id, window);
+		applet = MSG(id, view, "taskApplet");
+		MSG(void, applet, "layoutSubtreeIfNeeded");
+		buttons = MSG(id, applet, "taskButtons");
+		items = MSG(id, applet, "items");
+		for (j = 0; j < mak4_count(buttons); j++) {
+			button = mak4_at(buttons, j);
 			/* Buttons preserve model order. */
-			record = item(items, j);
-			pids =
-			    object(record, "objectForKey:", (id)CFSTR("pids"));
+			record = mak4_at(items, j);
+			pids = MSG1(id, record, "objectForKey:", id, (id)CFSTR("pids"));
 			target.icon = icon_rect(button);
-			target.icon =
-			    ((CGRect (*)(id, SEL, CGRect))objc_msgSend)(
-			        window,
-			        sel_registerName("convertRectToScreen:"),
-			        target.icon);
+			target.icon = MSG1(CGRect, window, "convertRectToScreen:",
+			    CGRect, target.icon);
 			target.icon.origin.y =
 			    top - CGRectGetMaxY(target.icon);
-			target.screen = rect(get(window, "screen"), "frame");
+			target.screen = MSG(CGRect, MSG(id, window, "screen"), "frame");
 			target.screen.origin.y =
 			    top - CGRectGetMaxY(target.screen);
 			if (CGRectIsEmpty(target.icon))
 				continue;
-			for (n = 0; n < count(pids); n++) {
-				pid = item(pids, n);
-				if (!psnforpid(integer(pid), target.psn))
+			for (n = 0; n < mak4_count(pids); n++) {
+				pid = mak4_at(pids, n);
+				if (!psnforpid(MSG(int, pid, "intValue"), target.psn))
 					CFDataAppendBytes(
 					    data, (const UInt8 *)&target,
 					    sizeof(target));
