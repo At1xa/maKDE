@@ -6,7 +6,6 @@
  * Event driven only: Mach receive, process exit and signal dispatch sources. */
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
-#include <Security/Security.h>
 #include <bsm/libbsm.h>
 #include <ctype.h>
 #include <dispatch/dispatch.h>
@@ -176,19 +175,8 @@ static void drop_badge(Owner owner, const char *event)
 /* True while the process at owner.pid is still the audited incarnation. */
 static bool process_alive(const audit_token_t *audit)
 {
-	CFDataRef token = CFDataCreate(NULL, (const UInt8 *)audit, sizeof *audit);
-	const void *key = kSecGuestAttributeAudit;
-	const void *value = token;
-	CFDictionaryRef attributes = CFDictionaryCreate(NULL, &key, &value, 1,
-	                                                &kCFTypeDictionaryKeyCallBacks,
-	                                                &kCFTypeDictionaryValueCallBacks);
-	SecCodeRef guest = NULL;
-	OSStatus result = SecCodeCopyGuestWithAttributes(NULL, attributes, kSecCSDefaultFlags, &guest);
-	if (guest)
-		CFRelease(guest);
-	CFRelease(attributes);
-	CFRelease(token);
-	return result == errSecSuccess;
+	char path[PROC_PIDPATHINFO_MAXSIZE];
+	return proc_pidpath_audittoken((audit_token_t *)audit, path, sizeof path) > 0;
 }
 
 static bool watch_badge(Owner owner, BadgeEntry *badge)
