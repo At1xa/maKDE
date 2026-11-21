@@ -51,7 +51,6 @@
 
 void *objc_autoreleasePoolPush(void);
 void objc_autoreleasePoolPop(void *);
-extern id MTLCommonCounterSetTimestamp;
 
 /* Metal's types and constants (Metal.h). */
 typedef unsigned long NSUInteger;
@@ -68,12 +67,6 @@ typedef struct {
 typedef struct {
 	double x, y, width, height, near, far;
 } MTLViewport;
-typedef struct {
-	NSUInteger location, length;
-} NSRange;
-typedef struct {
-	uint64_t timestamp;
-} MTLCounterResultTimestamp;
 enum {
 	MTLPixelFormatR8Unorm = 10,
 	MTLPixelFormatRG11B10Float = 92,
@@ -82,17 +75,13 @@ enum {
 	MTLPixelFormatRGBA32Float = 125,
 	MTLTextureUsageShaderRead = 1,
 	MTLTextureUsageRenderTarget = 4,
-	MTLStorageModeShared = 0,
 	MTLStorageModePrivate = 2,
 	MTLLoadActionDontCare = 0,
 	MTLLoadActionLoad = 1,
 	MTLStoreActionStore = 1,
 	MTLPrimitiveTypeTriangle = 3,
-	MTLCounterSamplingPointAtStageBoundary = 0,
 	MTLGPUFamilyApple3 = 1003
 };
-#define MTLCounterDontSample (~(NSUInteger)0)
-#define MTLCounterErrorValue (~(uint64_t)0)
 
 struct Routine {
 	uintptr_t address;
@@ -139,9 +128,8 @@ typedef void (*ReleaseSurface)(void *, void *);
 typedef void (*ShapeBounds)(uint64_t, int *);
 
 static int mode;
-static unsigned renders, surfaces, marked, blurred, fallbacks, gpublurs;
+static unsigned renders, surfaces, marked, blurred, fallbacks;
 static unsigned levelsets, grown, dropped;
-static uint64_t gpunanos;
 static uint64_t copiedtexels, fulltexels;
 static unsigned partialcopies;
 #ifdef MAK4_KAWASE_PROBE
@@ -200,7 +188,7 @@ struct Call {
 };
 static pthread_mutex_t callslock = PTHREAD_MUTEX_INITIALIZER;
 static struct Call calls[128];
-static size_t ncalls;
+static size_t ncalls, nextcall;
 
 /* The last distinct backdrop blurs (by surface size, at most eight). */
 struct Recent {
@@ -319,18 +307,15 @@ local(void)
 /* Selectors, registered once. */
 static struct {
 	SEL alloc, init, retain, release, width, height, pixelformat, device;
-	SEL commandqueue, count, objectatindex, name, isequal;
+	SEL commandqueue;
 	SEL newlibrary, newfunction, vertexfunction, fragmentfunction;
 	SEL colorattachments, subscript, setpixelformat, newpipeline;
-	SEL supportscounters, countersets, setcounterset, setsamplecount;
-	SEL setstoragemode, newsamplebuffer, sampletimestamps;
+	SEL setstoragemode;
 	SEL texturedescriptor, setusage, newtexture, replaceregion;
-	SEL addcompleted, passdescriptor, sampleattachments, setsamplebuffer;
-	SEL startvertex, endvertex, startfragment, endfragment;
+	SEL addcompleted, passdescriptor;
 	SEL settexture, setloadaction, setstoreaction, encoder;
 	SEL setpipeline, setviewport, setvertexbytes, setfragmentbytes;
 	SEL setfragmenttexture, draw, endencoding, supportsfamily;
-	SEL resolve, bytes, length;
 } sel;
 static dispatch_once_t selonce;
 
@@ -347,10 +332,6 @@ registerselectors(void *context)
 	sel.pixelformat = sel_registerName("pixelFormat");
 	sel.device = sel_registerName("device");
 	sel.commandqueue = sel_registerName("commandQueue");
-	sel.count = sel_registerName("count");
-	sel.objectatindex = sel_registerName("objectAtIndex:");
-	sel.name = sel_registerName("name");
-	sel.isequal = sel_registerName("isEqualToString:");
 	sel.newlibrary =
 	    sel_registerName("newLibraryWithSource:options:error:");
 	sel.newfunction = sel_registerName("newFunctionWithName:");
@@ -361,15 +342,7 @@ registerselectors(void *context)
 	sel.setpixelformat = sel_registerName("setPixelFormat:");
 	sel.newpipeline =
 	    sel_registerName("newRenderPipelineStateWithDescriptor:error:");
-	sel.supportscounters = sel_registerName("supportsCounterSampling:");
-	sel.countersets = sel_registerName("counterSets");
-	sel.setcounterset = sel_registerName("setCounterSet:");
-	sel.setsamplecount = sel_registerName("setSampleCount:");
 	sel.setstoragemode = sel_registerName("setStorageMode:");
-	sel.newsamplebuffer =
-	    sel_registerName("newCounterSampleBufferWithDescriptor:error:");
-	sel.sampletimestamps =
-	    sel_registerName("sampleTimestamps:gpuTimestamp:");
 	sel.texturedescriptor = sel_registerName(
 	    "texture2DDescriptorWithPixelFormat:width:height:mipmapped:");
 	sel.setusage = sel_registerName("setUsage:");
@@ -378,12 +351,6 @@ registerselectors(void *context)
 	    "replaceRegion:mipmapLevel:withBytes:bytesPerRow:");
 	sel.addcompleted = sel_registerName("addCompletedHandler:");
 	sel.passdescriptor = sel_registerName("renderPassDescriptor");
-	sel.sampleattachments = sel_registerName("sampleBufferAttachments");
-	sel.setsamplebuffer = sel_registerName("setSampleBuffer:");
-	sel.startvertex = sel_registerName("setStartOfVertexSampleIndex:");
-	sel.endvertex = sel_registerName("setEndOfVertexSampleIndex:");
-	sel.startfragment = sel_registerName("setStartOfFragmentSampleIndex:");
-	sel.endfragment = sel_registerName("setEndOfFragmentSampleIndex:");
 	sel.settexture = sel_registerName("setTexture:");
 	sel.setloadaction = sel_registerName("setLoadAction:");
 	sel.setstoreaction = sel_registerName("setStoreAction:");
@@ -399,9 +366,6 @@ registerselectors(void *context)
 	sel.draw = sel_registerName("drawPrimitives:vertexStart:vertexCount:");
 	sel.endencoding = sel_registerName("endEncoding");
 	sel.supportsfamily = sel_registerName("supportsFamily:");
-	sel.resolve = sel_registerName("resolveCounterRange:");
-	sel.bytes = sel_registerName("bytes");
-	sel.length = sel_registerName("length");
 }
 
 /* Messages by shape; each casts objc_msgSend to the method's exact type. */
@@ -915,72 +879,6 @@ pipelinesfor(id device, NSUInteger format)
 }
 
 /*
- * GPU time of each blur, from the first pass's start to the last pass's end:
- * stage-boundary timestamps in a ring of sample pairs per GPU, scaled to
- * nanoseconds by sampleTimestamps.
- */
-#define TIMER_SLOTS 64
-struct Timer {
-	id device, samples;
-	int tried;
-	NSUInteger next;
-	uint64_t cpu, gpu;
-};
-static struct Timer timers[4];
-static size_t ntimers;
-
-static struct Timer *
-timerfor(id device)
-{
-	struct Timer *t = NULL;
-	id sets, set, descriptor;
-	NSUInteger i, n;
-	size_t k;
-
-	pthread_mutex_lock(&pipelinelock);
-	for (k = 0; k < ntimers; k++)
-		if (timers[k].device == device)
-			t = &timers[k];
-	if (!t && ntimers < LEN(timers)) {
-		t = &timers[ntimers++];
-		memset(t, 0, sizeof(*t));
-		t->device = device;
-	}
-	if (!t || t->tried) {
-		pthread_mutex_unlock(&pipelinelock);
-		return t && t->samples ? t : NULL;
-	}
-	t->tried = 1;
-	if (!((int (*)(id, SEL, NSUInteger))objc_msgSend)(
-	        device, sel.supportscounters,
-	        MTLCounterSamplingPointAtStageBoundary)) {
-		pthread_mutex_unlock(&pipelinelock);
-		return NULL;
-	}
-	sets = get(device, sel.countersets);
-	for (i = 0, n = number(sets, sel.count); i < n; i++) {
-		set = item(sets, sel.objectatindex, i);
-		if (!((int (*)(id, SEL, id))objc_msgSend)(
-		        get(set, sel.name), sel.isequal,
-		        MTLCommonCounterSetTimestamp))
-			continue;
-		descriptor = fresh("MTLCounterSampleBufferDescriptor");
-		put(descriptor, sel.setcounterset, set);
-		putnumber(descriptor, sel.setsamplecount, TIMER_SLOTS * 2);
-		putnumber(descriptor, sel.setstoragemode,
-		          MTLStorageModeShared);
-		release(t->samples);
-		t->samples = ((id (*)(id, SEL, id, id *))objc_msgSend)(
-		    device, sel.newsamplebuffer, descriptor, NULL);
-		release(descriptor);
-	}
-	((void (*)(id, SEL, uint64_t *, uint64_t *))objc_msgSend)(
-	    device, sel.sampletimestamps, &t->cpu, &t->gpu);
-	pthread_mutex_unlock(&pipelinelock);
-	return t->samples ? t : NULL;
-}
-
-/*
  * glibc's rand() after srand(seed): x[i] = x[i-3] + x[i-31] from the
  * Park-Miller seeding, the first 310 values discarded, each result x >> 1.
  */
@@ -1263,25 +1161,17 @@ levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
  */
 static void
 pass(id buffer, id state, id from, const float uv[4], MTLSize used, id to,
-     MTLRegion torect, double offset, const struct Colour *colour, id samples,
-     NSUInteger start, NSUInteger end, id noise, int preserve)
+     MTLRegion torect, double offset, const struct Colour *colour, id noise,
+     int preserve)
 {
 	struct {
 		float x, y, offset, pad, lo[2], hi[2];
 	} u;
-	id rp, a, attachment, e;
+	id rp, attachment, e;
 	float fw, fh;
 
 	rp = get((id)objc_getClass("MTLRenderPassDescriptor"),
 	         sel.passdescriptor);
-	if (samples) {
-		a = item(get(rp, sel.sampleattachments), sel.subscript, 0);
-		put(a, sel.setsamplebuffer, samples);
-		putnumber(a, sel.startvertex, start);
-		putnumber(a, sel.endvertex, MTLCounterDontSample);
-		putnumber(a, sel.startfragment, MTLCounterDontSample);
-		putnumber(a, sel.endfragment, end);
-	}
 	attachment = item(get(rp, sel.colorattachments), sel.subscript, 0);
 	put(attachment, sel.settexture, to);
 	putnumber(attachment, sel.setloadaction,
@@ -1337,11 +1227,10 @@ static void
 record(const struct Call *c)
 {
 	pthread_mutex_lock(&callslock);
-	if (ncalls == LEN(calls)) {
-		memmove(calls, calls + 1, (LEN(calls) - 1) * sizeof(*calls));
-		ncalls--;
-	}
-	calls[ncalls++] = *c;
+	calls[nextcall] = *c;
+	nextcall = (nextcall + 1) % LEN(calls);
+	if (ncalls < LEN(calls))
+		ncalls++;
 	pthread_mutex_unlock(&callslock);
 }
 
@@ -1390,47 +1279,6 @@ region(const int *b, const int *d, id source, double ratio, int clip[4],
 		   : NULL;
 }
 
-/* GPU time of the passes, once the buffer completes. */
-static void
-timed(id buffer, struct Timer *timer, id samples, NSUInteger slot)
-{
-	dispatch_group_enter(mak4_calls());
-	put(
-	    buffer, sel.addcompleted, (id) ^ (id done) {
-		    const MTLCounterResultTimestamp *ts;
-		    uint64_t cpu = 0, gpu = 0;
-		    void *pool;
-		    id data;
-
-		    (void)done;
-		    pool = objc_autoreleasePoolPush();
-		    data = ((id (*)(id, SEL, NSRange))objc_msgSend)(
-		        samples, sel.resolve, (NSRange){slot, 2});
-		    ts = (const MTLCounterResultTimestamp
-		              *)(data ? (const void *)get(data, sel.bytes)
-		                      : NULL);
-		    ((void (*)(id, SEL, uint64_t *, uint64_t *))objc_msgSend)(
-		        get(samples, sel.device), sel.sampletimestamps, &cpu,
-		        &gpu);
-		    if (ts && number(data, sel.length) >= 2 * sizeof(*ts) &&
-		        ts[0].timestamp != MTLCounterErrorValue &&
-		        ts[1].timestamp != MTLCounterErrorValue &&
-		        ts[1].timestamp > ts[0].timestamp &&
-		        gpu > timer->gpu) {
-			    __atomic_add_fetch(
-			        &gpunanos,
-			        (uint64_t)((double)(ts[1].timestamp -
-				                    ts[0].timestamp) *
-				           (double)(cpu - timer->cpu) /
-				           (double)(gpu - timer->gpu)),
-			        __ATOMIC_RELAXED);
-			    bump(&gpublurs);
-		    }
-		    objc_autoreleasePoolPop(pool);
-		    dispatch_group_leave(mak4_calls());
-	    });
-}
-
 static int
 ismetal(void *context)
 {
@@ -1451,16 +1299,14 @@ blur(struct Local *l, void *context, void *surface, int value,
      uint64_t layer)
 {
 	id source = (id)(void *)field(surface, SURFACE_TEXTURE);
-	id buffer, target, samples;
+	id buffer, target;
 	id levels[MAX_LEVELS + 1];
 	void *dest = (void *)field(context, CONTEXT_DESTINATION), *out;
 	const int *b, *d;
 	const struct Pipelines *p;
-	struct Timer *timer;
 	struct Colour colour;
 	struct Capture capture = {0};
 	MTLSize sizes[MAX_LEVELS + 1];
-	NSUInteger slot;
 	double offset;
 	float r[4], part[4], copyrect[4], sw, sh;
 	int iterations, clip[4], logical[2], x0, y0, x1, y1, w, h, lw, lh;
@@ -1600,11 +1446,6 @@ blur(struct Local *l, void *context, void *surface, int value,
 	partial = q[2] - q[0] < lw || q[3] - q[1] < lh;
 	if (partial)
 		bump(&partialcopies);
-	timer = timerfor(get(source, sel.device));
-	samples = timer ? timer->samples : nil;
-	slot = timer ? __atomic_fetch_add(&timer->next, 1, __ATOMIC_RELAXED) %
-	                   TIMER_SLOTS * 2
-	             : 0;
 #define CORNER(i) ((MTLRegion){{0, 0, 0}, sizes[i]})
 #define UV(i, r)                                                              \
     ((r)[0] = (r)[1] = 0,                                                 \
@@ -1616,20 +1457,17 @@ blur(struct Local *l, void *context, void *surface, int value,
 	     (MTLRegion){
 	         {(NSUInteger)q[0], (NSUInteger)q[1], 0},
 	         {(NSUInteger)(q[2] - q[0]), (NSUInteger)(q[3] - q[1]), 1}},
-	     0, &colour, samples, slot, MTLCounterDontSample, nil, partial);
+	     0, &colour, nil, partial);
 	for (i = 0; i < iterations; i++)
 		pass(buffer, p->down, levels[i], UV(i, r), sizes[i],
-		     levels[i + 1], CORNER(i + 1), offset, NULL, nil,
-		     MTLCounterDontSample, MTLCounterDontSample, nil, 0);
+		     levels[i + 1], CORNER(i + 1), offset, NULL, nil, 0);
 	for (i = iterations; i > 1; i--)
 		pass(buffer, p->up, levels[i], UV(i, r), sizes[i],
-		     levels[i - 1], CORNER(i - 1), offset, NULL, nil,
-		     MTLCounterDontSample, MTLCounterDontSample, nil, 0);
+		     levels[i - 1], CORNER(i - 1), offset, NULL, nil, 0);
 	/*
 	 * The original composes the result only inside the gstate's clip
 	 * (Context+0x2d8, Shape at +8), so the last pass, at device size,
-	 * draws only there; at least one texel keeps its timestamp. As KWin,
-	 * every level still covers the whole region.
+	 * draws only there. As KWin, every level still covers the whole region.
 	 */
 	memcpy(l->composed, c, sizeof(l->composed));
 	UV(1, r);
@@ -1640,12 +1478,10 @@ blur(struct Local *l, void *context, void *surface, int value,
 	pass(buffer, p->last, levels[1], part, sizes[1], target,
 	     (MTLRegion){{(NSUInteger)(c[0] - x0), (NSUInteger)(c[1] - y0), 0},
 	                 {(NSUInteger)c[2], (NSUInteger)c[3], 1}},
-	     offset, &colour, samples, MTLCounterDontSample, slot + 1,
+	     offset, &colour,
 	     noisefor(get(source, sel.device), noisestrength), 0);
 #undef CORNER
 #undef UV
-	if (samples)
-		timed(buffer, timer, samples, slot);
 	last.width = w;
 	last.height = h;
 	last.logicalwidth = lw;
@@ -2331,7 +2167,6 @@ mak4_kawase_hooked(void)
 void
 mak4_kawase_report(FILE *out)
 {
-	unsigned n;
 	size_t i;
 	int original = 1;
 
@@ -2366,12 +2201,6 @@ mak4_kawase_report(FILE *out)
 	        ", %u blur pyramid(s) allocated, %u damage rect(s) grown "
 	        "to KWin's reach",
 	        load(&levelsets), load(&grown));
-	if ((n = load(&gpublurs)))
-		fprintf(out, "; GPU %g ms per blur (mean of %u)",
-		        (double)(__atomic_load_n(&gpunanos, __ATOMIC_RELAXED) /
-		                 n) /
-		            1e6,
-		        n);
 	if (last.strength) {
 		fprintf(out,
 		        "; last marked: strength %d, %dx%d px at %g px/pt "
@@ -2439,7 +2268,8 @@ mak4_kawase_trace(FILE *out)
 	pthread_mutex_lock(&callslock);
 	fprintf(out, "%zu marked backdrop(s), oldest first:\n", ncalls);
 	for (i = 0; i < ncalls; i++) {
-		struct Call *c = &calls[i];
+		struct Call *c =
+		    &calls[(nextcall + LEN(calls) - ncalls + i) % LEN(calls)];
 
 		fprintf(
 		    out,
@@ -2498,8 +2328,7 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 	boundsof = (ShapeBounds)quartzfunction(shapebounds);
 	if (__atomic_load_n(&mode, __ATOMIC_RELAXED) == MAK4_KAWASE_OFF) {
 		renders = surfaces = marked = blurred = fallbacks = 0;
-		gpublurs = levelsets = grown = dropped = 0;
-		gpunanos = 0;
+		levelsets = grown = dropped = 0;
 		copiedtexels = fulltexels = 0;
 		partialcopies = 0;
 		memset(&last, 0, sizeof(last));
@@ -2510,7 +2339,7 @@ mak4_kawase_install(Mak4KawasePatch patch, int m,
 		nrecent = 0;
 		pthread_mutex_unlock(&recentlock);
 		pthread_mutex_lock(&callslock);
-		ncalls = 0;
+		ncalls = nextcall = 0;
 		pthread_mutex_unlock(&callslock);
 	}
 	for (i = 0; i < LEN(sites); i++)
@@ -2570,9 +2399,6 @@ mak4_kawase_destroy(void)
 		release(pipelines[i].copy);
 	}
 	npipelines = 0;
-	for (i = 0; i < ntimers; i++)
-		release(timers[i].samples);
-	ntimers = 0;
 	for (i = 0; i < nnoises; i++)
 		release(noises[i].texture);
 	nnoises = 0;
