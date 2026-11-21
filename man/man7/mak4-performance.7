@@ -80,6 +80,23 @@ Both
 and
 .Sy mak4 on
 have a 500 ms budget.
+.Ss Source layout snapshots
+.Pa scripts/layout-snapshot-probe.c
+measures 100,000 creation and release cycles
+and 100,000 equal comparisons of 16 placements.
+The comparison uses a
+separately allocated equal layout.
+Measure both operations when changing the
+source-layout snapshot
+.Pq Xr mak4-source-layout 3 ;
+unchanged layouts compare
+without creating a snapshot.
+.Bd -literal -offset indent
+cc -std=c99 -O2 scripts/layout-snapshot-probe.c \e
+    src/panel/source-layout-state.c -framework CoreFoundation \e
+    -o build/probe/layout-snapshot-probe
+build/probe/layout-snapshot-probe
+.Ed
 .Ss Startup
 Panel startup reads height, displays, background and blur in one
 .Sy panel-items server-settings
@@ -145,4 +162,5 @@ Other modules keep their current state.
 This check covers panel startup only.
 .Sh SEE ALSO
 .Xr mak4-frame-piece 3 ,
+.Xr mak4-source-layout 3 ,
 .Xr mak4-space-fronts 3
