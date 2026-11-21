@@ -1,19 +1,16 @@
 /*
- * The Dock's __DATA_CONST rejects vm_protect, including VM_PROT_COPY. On
- * macOS 27 (TPRO/permanent __DATA_CONST), mach_vm_remap also returns
- * KERN_PROTECTION_FAILURE, so we fall back to patching the 16-byte
- * __TEXT,__auth_stubs trampoline via mak4_code_page_patch.
+ * Every slot callers pass is in the Dock's __DATA_CONST,__auth_got, which
+ * rejects vm_protect and mach_vm_remap. Redirect the slot's 16-byte
+ * __TEXT,__auth_stubs trampoline via mak4_code_page_patch instead.
  */
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>
 #include <mach-o/loader.h>
 #include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <ptrauth.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
-#include <sys/mman.h>
 
 #include "../menubar/code-page.h"
 #include "import-page.h"
@@ -105,26 +102,28 @@ write_stub_jump(uint32_t *stub, void *value)
 	return patch_stub(stub, jump);
 }
 
-static kern_return_t
-stub_fallback(void **slot, void *value, kern_return_t fallback_error)
+kern_return_t
+import_page_write(void **slot, void *value)
 {
-	struct patched_stub *entry = NULL;
+	struct patched_stub *entry;
 	uint32_t *stub;
 	kern_return_t result;
-	size_t i;
 
+	entry = find_patched(slot);
+	if (entry) {
+		if (*slot != value)
+			return write_stub_jump(entry->stub, value);
+		result = patch_stub(entry->stub, entry->saved);
+		if (result == KERN_SUCCESS)
+			entry->slot = NULL;
+		return result;
+	}
 	if (*slot == value)
 		return KERN_SUCCESS;
-	for (i = 0; i < sizeof(patched_stubs) / sizeof(*patched_stubs); i++)
-		if (!patched_stubs[i].slot) {
-			entry = &patched_stubs[i];
-			break;
-		}
-	if (!entry)
+	if (!(entry = find_patched(NULL)))
 		return KERN_RESOURCE_SHORTAGE;
-	stub = find_auth_stub(slot);
-	if (!stub)
-		return fallback_error;
+	if (!(stub = find_auth_stub(slot)))
+		return KERN_INVALID_ADDRESS;
 	memcpy(entry->saved, stub, sizeof(entry->saved));
 	result = write_stub_jump(stub, value);
 	if (result != KERN_SUCCESS)
@@ -132,49 +131,4 @@ stub_fallback(void **slot, void *value, kern_return_t fallback_error)
 	entry->slot = slot;
 	entry->stub = stub;
 	return KERN_SUCCESS;
-}
-
-kern_return_t
-import_page_write(void **slot, void *value)
-{
-	struct patched_stub *entry;
-	mach_vm_address_t address, page;
-	vm_prot_t current = 0, maximum = 0;
-	kern_return_t result = KERN_PROTECTION_FAILURE;
-	void *copy;
-
-	entry = find_patched(slot);
-	if (entry) {
-		if (*slot == value) {
-			result = patch_stub(entry->stub, entry->saved);
-			if (result == KERN_SUCCESS)
-				entry->slot = NULL;
-			return result;
-		}
-		return write_stub_jump(entry->stub, value);
-	}
-	address = (mach_vm_address_t)slot;
-	page = address & ~((mach_vm_address_t)vm_page_size - 1);
-	if (mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE,
-	    VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) == KERN_SUCCESS) {
-		*slot = value;
-		mach_vm_protect(mach_task_self(), page, vm_page_size, FALSE,
-		    VM_PROT_READ);
-		return KERN_SUCCESS;
-	}
-	copy = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
-	    MAP_PRIVATE | MAP_ANON, -1, 0);
-	if (copy == MAP_FAILED)
-		return KERN_RESOURCE_SHORTAGE;
-	memcpy(copy, (void *)page, vm_page_size);
-	memcpy((char *)copy + (address - page), &value, sizeof(value));
-	if (mprotect(copy, vm_page_size, PROT_READ) == 0)
-		result = mach_vm_remap(mach_task_self(), &page, vm_page_size, 0,
-		    VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
-		    (mach_vm_address_t)copy, FALSE, &current, &maximum,
-		    VM_INHERIT_NONE);
-	munmap(copy, vm_page_size);
-	if (result != KERN_SUCCESS)
-		return stub_fallback(slot, value, result);
-	return result;
 }
