@@ -12,20 +12,14 @@ int main(int argc,char **argv){@autoreleasepool{
         if(result>=0)return result;
     }
     if(argc==3 && !strcmp(argv[1],"size")){
-        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
-        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
-        NSData *data=[NSData dataWithContentsOfFile:source];
-        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+        id parsed=mak4_surface_configuration(@(argv[2]),0);
         if(![parsed isKindOfClass:NSDictionary.class])return 1;
         printf("%ld\n",(long)[parsed[@"thickness"] integerValue]);return 0;
     }
     if(argc==5 && !strcmp(argv[1],"configure")){
         char *end=nullptr;long height=strtol(argv[4],&end,10);
         if(!*argv[4] || *end || height<20 || height>256)return 2;
-        NSString *source=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
-        if(!source.isAbsolutePath)source=[@(argv[2]) stringByAppendingPathComponent:source];
-        NSData *data=[NSData dataWithContentsOfFile:source];
-        id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:nil]:nil;
+        id parsed=mak4_surface_configuration(@(argv[2]),NSJSONReadingMutableContainers);
         if(![parsed isKindOfClass:NSMutableDictionary.class])return 1;
         parsed[@"thickness"]=@(height);
         NSData *output=[NSJSONSerialization dataWithJSONObject:parsed options:NSJSONWritingPrettyPrinted error:nil];

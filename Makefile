@@ -1876,7 +1876,7 @@ build/panel-preview.o: src/panel/preview.m src/panel/preview.h src/panel/task-ap
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks -fexceptions -c $< -o $@
 
 # Signed for task ports of apps, which hold their Dock client ports (src/dock/app-menu.h).
-build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h
+build/server-settings.o: src/panel/server-settings.c src/panel/server-settings.h src/objc.h src/menubar/panel-geometry.h src/menubar/surface.h
 
 .PHONY: test-server-settings
 test-server-settings: build/panel-items

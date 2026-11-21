@@ -921,14 +921,11 @@ set(const char *path)
 	struct mak4_panel_config panel;
 	const char *error;
 	void (^live)(void);
-	id file, bytes, parsed;
+	id file, parsed;
 
 	file = MSG1(id, STR(path ? path : ""), "stringByAppendingPathComponent:",
 	    id, STR("bar.json"));
-	bytes = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, file);
-	parsed = bytes ? MSG3(id, CLS("NSJSONSerialization"),
-	    "JSONObjectWithData:options:error:", id, bytes, unsigned long, 0,
-	    id *, NULL) : 0;
+	parsed = mak4_surface_read(file, 0);
 	if ((error = mak4_surface_validate_owner(parsed, 1)))
 		return error;
 	live = (void (^)(void))objc_getAssociatedObject(NSApp, retirekey());

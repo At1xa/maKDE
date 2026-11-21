@@ -1327,10 +1327,7 @@ static void appletsChanged(void *context){
 @end
 
 static NSDictionary *panelConfiguration(NSString *root){
- NSString *path=@(getenv("MAK4_MENU_CONFIG") ?: "config/panel.json");
- if(!path.isAbsolutePath)path=[root stringByAppendingPathComponent:path];
- NSData *data=[NSData dataWithContentsOfFile:path];
- id parsed=data?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
+ id parsed=mak4_surface_configuration(root,0);
  need([parsed isKindOfClass:NSDictionary.class],"config/panel.json is missing or invalid");
  auto error=menuSurface::validate(parsed);need(error.empty(),error);
  return parsed;

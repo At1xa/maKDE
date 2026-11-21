@@ -28,6 +28,10 @@ struct mak4_blur {
 extern "C" {
 #endif
 
+/* JSON reads are autoreleased; options are NSJSONReadingOptions. */
+id mak4_surface_read(id path, unsigned long options);
+/* MAK4_MENU_CONFIG or root/config/panel.json. */
+id mak4_surface_configuration(id root, unsigned long options);
 /* NULL, or why the configuration is invalid (a static string). */
 const char *mak4_surface_validate(id config);
 /* Owner configuration also requires readable artwork and an integrated panel.

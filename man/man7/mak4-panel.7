@@ -163,6 +163,10 @@ Released when the panel settles.
 .El
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
+.It Ev MAK4_MENU_CONFIG
+The panel configuration path, defaulting to
+.Pa config/panel.json .
+Relative paths resolve against the runtime root; absolute paths are read directly.
 .It Ev MAK4_PANEL_CHANNEL
 A suffix for the host port and for the notification names of an owner.
 A test owner sets the variable.
@@ -179,7 +183,7 @@ Overrides inherited worker mode for application launches.
 .It Pa config/panel.json
 The configuration of the host.
 .It Pa src/menubar/surface.c , Pa src/menubar/panel-geometry.c
-Validate shared configuration and convert Plasma geometry.
+Read and validate shared JSON configuration and convert Plasma geometry.
 Menu and status owners require readable artwork when configured and an
 integrated panel.
 Menu owners also validate the font.

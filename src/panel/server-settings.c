@@ -1,25 +1,19 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "server-settings.h"
-
-static id
-object(id value, const char *name, id argument)
-{
-	return ((id (*)(id, SEL, id))objc_msgSend)(value,
-	    sel_registerName(name), argument);
-}
+#include "../objc.h"
+#include "../menubar/panel-geometry.h"
+#include "../menubar/surface.h"
 
 int
 mak4_panel_server_settings(const char *command, const char *root)
 {
-	const char *path;
-	CFStringRef source, directory;
-	id data, config;
+	id config;
 	long rgb[3], bar;
 	int settings, blur[3], result;
 
@@ -27,31 +21,7 @@ mak4_panel_server_settings(const char *command, const char *root)
 	if (!settings && strcmp(command, "background") &&
 	    strcmp(command, "bar") && strcmp(command, "blur"))
 		return -1;
-	path = getenv("MAK4_MENU_CONFIG");
-	if (!path)
-		path = "config/panel.json";
-	source = CFStringCreateWithCString(NULL, path,
-	    kCFStringEncodingUTF8);
-	directory = CFStringCreateWithCString(NULL, root,
-	    kCFStringEncodingUTF8);
-	if (!source || !directory) {
-		if (source)
-			CFRelease(source);
-		if (directory)
-			CFRelease(directory);
-		return 1;
-	}
-	data = object((id)objc_getClass("NSData"),
-	    "dataWithContentsOfFile:",
-	    path[0] == '/' ? (id)source : object((id)directory,
-	    "stringByAppendingPathComponent:", (id)source));
-	CFRelease(source);
-	CFRelease(directory);
-	config = data ?
-	    ((id (*)(id, SEL, id, unsigned long, id *))objc_msgSend)(
-	    (id)objc_getClass("NSJSONSerialization"),
-	    sel_registerName("JSONObjectWithData:options:error:"), data, 0,
-	    NULL) : nil;
+	config = mak4_surface_configuration(STR(root), 0);
 	result = mak4_panel_settings_values(config, rgb, &bar, blur);
 	if (result)
 		return result;

@@ -3,6 +3,7 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "../objc.h"
@@ -17,6 +18,29 @@
 #define REPLACED(name) {CFSTR(#name), "ERROR: " #name \
     " was replaced by Plasma's panel options (location, thickness, " \
     "lengthMode, alignment, offset, minLength, maxLength, floating).\n"}
+
+id
+mak4_surface_read(id path, unsigned long options)
+{
+	id data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, path);
+
+	return data ? MSG3(id, CLS("NSJSONSerialization"),
+	    "JSONObjectWithData:options:error:", id, data, unsigned long, options,
+	    id *, NULL) : 0;
+}
+
+id
+mak4_surface_configuration(id root, unsigned long options)
+{
+	const char *value = getenv("MAK4_MENU_CONFIG");
+	id path = STR(value ? value : "config/panel.json");
+
+	if (!path || !root)
+		return 0;
+	if (!MSG(BOOL, path, "isAbsolutePath"))
+		path = MSG1(id, root, "stringByAppendingPathComponent:", id, path);
+	return mak4_surface_read(path, options);
+}
 
 
 static int
