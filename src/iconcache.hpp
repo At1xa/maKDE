@@ -29,6 +29,7 @@
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 #include <zlib.h>
 #include "icon-bitmap.h"
@@ -197,11 +198,20 @@ inline Header header(const Bytes &b) {
        "Unsupported cache image header or pixel layout");
   return h;
 }
+// Decoded cache pixels as premultiplied sRGB RGBA8, top row first.
+inline Bytes cachePixels(const Bytes &b) {
+  auto h = header(b);
+  Bytes pixels(size_t(h.width * h.scale) * size_t(h.height * h.scale) * 4);
+  need(mak4_icon_bitmap_rgba8(b.data(), b.size(), pixels.data(), pixels.size()),
+       "Unsupported cache image header or pixel layout");
+  return pixels;
+}
 // Bounding box (top-left origin, pixels) of RGBA8 pixels with alpha >= minAlpha,
 // or CGRectNull when there are none.
 inline CGRect cacheBounds(const Bytes &b, int minAlpha) {
   auto h = header(b);
-  return mak4_image_alpha_bounds(b.data() + h.offset, int(h.width * h.scale), int(h.height * h.scale), minAlpha);
+  auto pixels = cachePixels(b);
+  return mak4_image_alpha_bounds(pixels.data(), int(h.width * h.scale), int(h.height * h.scale), minAlpha);
 }
 inline CGImageRef loadImage(const fs::path &p) {
   auto cg = mak4_image_load(p.c_str());
@@ -232,9 +242,13 @@ inline Canvas canvas(const Bytes &old) {
   auto h = header(old);
   Canvas c{Bytes(old.size(), 0), nullptr, int(h.width * h.scale), int(h.height * h.scale)};
   memcpy(c.bytes.data(), old.data(), h.offset);
-  auto cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-  c.context = CGBitmapContextCreate(c.bytes.data() + h.offset, c.width, c.height, 8, (size_t)c.width * 4,
-                                    cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrderDefault);
+  bool f16 = h.format == MAK4_ICON_RGBA16F;
+  auto cs = CGColorSpaceCreateWithName(f16 ? kCGColorSpaceExtendedSRGB : kCGColorSpaceSRGB);
+  CGBitmapInfo info = kCGImageAlphaPremultipliedLast |
+                      (f16 ? (kCGBitmapFloatComponents | kCGBitmapByteOrder16Host)
+                           : kCGBitmapByteOrderDefault);
+  c.context = CGBitmapContextCreate(c.bytes.data() + h.offset, c.width, c.height, f16 ? 16 : 8,
+                                    (size_t)c.width * (f16 ? 8 : 4), cs, info);
   CGColorSpaceRelease(cs);
   need(c.context, "Cannot create bitmap context");
   CGContextSetInterpolationQuality(c.context, kCGInterpolationHigh);
@@ -244,6 +258,38 @@ inline id descriptor(int size, double scale) {
   return msg(msg(cls("ISImageDescriptor"), "alloc"), "initWithSize:scale:", CGSizeMake(size, size),
              scale);
 }
+using CacheIndex = std::unordered_map<std::string, std::set<std::string>>;
+// Maps each ISIcon digest UUID in ISIconCache.description to its live .isdata filenames.
+inline CacheIndex parseCacheDescription(const std::string &description) {
+  CacheIndex index;
+  std::istringstream lines(description);
+  std::string line, digest;
+  while (std::getline(lines, line)) {
+    if (line.rfind("Item [", 0) == 0) {
+      digest.clear();
+      continue;
+    }
+    auto first = line.find_first_not_of(" \t");
+    if (first != std::string::npos && line.compare(first, 6, "UUID: ") == 0) {
+      digest = line.substr(first + 6);
+      if (!digest.empty() && digest.back() == '\r')
+        digest.pop_back();
+      continue;
+    }
+    auto start = line.find("Bitmap filename: ");
+    if (!digest.empty() && start != std::string::npos) {
+      auto name = line.substr(start + 17);
+      if (!name.empty() && name.back() == '\r')
+        name.pop_back();
+      index[digest].insert(std::move(name));
+    }
+  }
+  return index;
+}
+inline CacheIndex cacheIndex() {
+  id cache = msg(cls("ISIconCache"), "defaultIconCache");
+  return parseCacheDescription(text(cache));
+}
 // Every rendered cache bitmap of an ISIcon. warm generates missing renditions first.
 // backgroundStyles adds NSBackgroundStyle variants; e.g. NSWorkspace iconForFile: uses 1.
 inline std::set<std::string> cacheNames(id icon, bool warm,
@@ -252,45 +298,38 @@ inline std::set<std::string> cacheNames(id icon, bool warm,
   id cache = msg(cls("ISIconCache"), "defaultIconCache");
   supports(cache, "findStoreUnitForIcon:descriptor:UUID:validationToken:");
   std::set<std::string> result;
-  // Include normal, selected, and appearance variants used by Finder and Dock.
-  for (long background : backgroundStyles)
-    for (int appearance : {0, 1, 2})
-      for (int selected : {0, 1})
-        for (int size : {16, 18, 24, 32, 48, 64, 96, 128, 256, 512})
-          for (double scale : {1., 2.}) {
-            id d = descriptor(size, scale);
-            msg<void>(d, "setAppearance:", (long)appearance);
-            msg<void>(d, "setSelectedVariant:", (bool)selected);
-            if (background)
-              msg<void>(d, "setBackgroundStyle:", background);
-            id image = msg(icon, "imageForDescriptor:", d);
-            if (warm && (!image || msg<bool>(image, "placeholder"))) {
-              image = msg(icon, "generateImageWithDescriptor:", d);
-              need(image && !msg<bool>(image, "placeholder"),
-                   "IconServices returned a placeholder; refusing to replace a generic icon.");
+  if (warm) {
+    // Include normal, selected, and appearance variants used by Finder and Dock.
+    for (long background : backgroundStyles)
+      for (int appearance : {0, 1, 2})
+        for (int selected : {0, 1})
+          for (int size : {16, 18, 24, 32, 48, 64, 96, 128, 256, 512})
+            for (double scale : {1., 2.}) {
+              id d = descriptor(size, scale);
+              msg<void>(d, "setAppearance:", (long)appearance);
+              msg<void>(d, "setSelectedVariant:", (bool)selected);
+              if (background)
+                msg<void>(d, "setBackgroundStyle:", background);
+              id image = msg(icon, "imageForDescriptor:", d);
+              if (!image || msg<bool>(image, "placeholder")) {
+                image = msg(icon, "generateImageWithDescriptor:", d);
+                need(image && !msg<bool>(image, "placeholder"),
+                     "IconServices returned a placeholder; refusing to replace a generic icon.");
+              }
+              id uuid = nullptr, token = nullptr;
+              if (msg<bool>(cache, "findStoreUnitForIcon:descriptor:UUID:validationToken:", icon, d,
+                            &uuid, &token) &&
+                  uuid)
+                result.insert(text(uuid) + ".isdata");
+              msg<void>(d, "release");
             }
-            id uuid = nullptr, token = nullptr;
-            if (msg<bool>(cache, "findStoreUnitForIcon:descriptor:UUID:validationToken:", icon, d,
-                          &uuid, &token) &&
-                uuid)
-              result.insert(text(uuid) + ".isdata");
-            msg<void>(d, "release");
-          }
-  // Also include existing variants outside the sizes requested above.
-  std::string digest = text(msg(icon, "digest")), description = text(cache);
-  std::istringstream lines(description);
-  std::string line;
-  bool match = false;
-  while (std::getline(lines, line)) {
-    if (line.rfind("Item [", 0) == 0)
-      match = false;
-    if (line.find("UUID: " + digest) != std::string::npos &&
-        line.find("Validation") == std::string::npos)
-      match = true;
-    auto start = line.find("Bitmap filename: ");
-    if (match && start != std::string::npos)
-      result.insert(line.substr(start + 17));
   }
+  // Read cached variants from the cache index (covers sizes outside the warm grid too).
+  std::string digest = text(msg(icon, "digest"));
+  auto index = cacheIndex();
+  auto it = index.find(digest);
+  if (it != index.end())
+    result.insert(it->second.begin(), it->second.end());
   return result;
 }
 inline bool validName(const std::string &s) {
@@ -551,16 +590,27 @@ inline void reportVerify(size_t n) { std::cout << "Verified " << n << " cache fi
 // How much of a backup's replacement the live cache holds: "applied" (every bitmap,
 // as verify requires), "partial", "none", or "invalid" (unreadable backup). Lets the
 // shell classify every backup with one process instead of one verify per backup.
-inline const char *applyState(const fs::path &dir) {
+inline const char *applyState(const fs::path &dir, const std::set<std::string> *live = nullptr) {
   try {
     auto rs = records(dir);
     size_t ours = 0, total = 0;
+    std::set<std::string> covered;
     for (auto &r : rs) {
+      if (live)
+        covered.insert(r.name);
       if (!owned(r))
         continue;
       total++;
       if (applied(dir, r))
         ours++;
+    }
+    if (ours == total && live && !live->empty()) {
+      std::ifstream excludes(dir / "exclude.txt");
+      for (std::string name; excludes >> name;)
+        covered.insert(name);
+      for (auto &name : *live)
+        if (!covered.count(name) && fs::exists(store / name))
+          return "partial";
     }
     return ours == total ? "applied" : ours ? "partial" : "none";
   } catch (const std::exception &) {

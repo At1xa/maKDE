@@ -143,7 +143,48 @@ inline id targetIcon(const std::string &target) {
   supports(icon, "digest");
   return icon;
 }
-inline std::set<std::string> targetCacheNames(const std::string &target, bool warm) {
+// Digest of TARGET without warming or creating temporary directories, or "" if
+// the target is absent on disk.
+inline std::string targetDigest(const std::string &target) {
+  id icon = nil;
+  if (target == "folder") {
+    icon = newIcon(str("public.folder"), "initWithType:");
+  } else if (target.rfind("type:", 0) == 0) {
+    icon = newIcon(str(target.substr(5)), "initWithType:");
+  } else if (target.rfind("app:", 0) == 0) {
+    std::string arg = target.substr(4);
+    if (!fs::exists(arg)) {
+      id found = msg(msg(cls("NSWorkspace"), "sharedWorkspace"),
+                     "URLForApplicationWithBundleIdentifier:", str(arg));
+      if (!found)
+        return "";
+      arg = text(msg(found, "path"));
+    }
+    if (!fs::exists(arg))
+      return "";
+    fs::path p = fs::canonical(arg);
+    if (p.extension() != ".app" || !fs::exists(p / "Contents/Info.plist"))
+      return "";
+    icon = newIcon(url(p), "initWithURL:");
+  } else {
+    if (!fs::exists(target))
+      return "";
+    icon = newIcon(url(target), "initWithURL:");
+  }
+  supports(icon, "digest");
+  std::string dig = text(msg(icon, "digest"));
+  msg<void>(icon, "release");
+  return dig;
+}
+inline std::set<std::string> targetCacheNames(const std::string &target, bool warm,
+                                              const CacheIndex *index = nullptr) {
+  if (!warm && index) {
+    std::string dig = targetDigest(target);
+    if (dig.empty())
+      return {};
+    auto it = index->find(dig);
+    return it != index->end() ? it->second : std::set<std::string>{};
+  }
   id icon = targetIcon(target);
   // Finder draws with the normal background style; NSWorkspace iconForFile: uses 1.
   auto result = cacheNames(icon, warm, {0, 1});
@@ -224,7 +265,7 @@ inline void prepareFit(const FitInfo &info, const fs::path &output) {
 // currently ours, using the same image and fit. Returns false if there are none.
 // Without WARM only the variants already cached are looked at; IconServices renders
 // nothing, which takes it about two seconds per target after the cache changed.
-inline bool updateFit(const fs::path &dir, bool warm = true) {
+inline bool updateFit(const fs::path &dir, bool warm = true, const CacheIndex *index = nullptr) {
   auto info = readFit(dir);
   std::map<std::string, std::string> before;
   std::map<std::string, Bytes> replacements;
@@ -253,7 +294,7 @@ inline bool updateFit(const fs::path &dir, bool warm = true) {
   for (std::string name; excludes >> name;)
     excluded.insert(name);
   std::set<std::string> names;
-  for (auto &name : targetCacheNames(info.target, warm))
+  for (auto &name : targetCacheNames(info.target, warm, index))
     if (!kept.count(name) && !excluded.count(name))
       names.insert(name);
   names.insert(stale.begin(), stale.end());
@@ -387,11 +428,12 @@ inline void verifyFitSize(const fs::path &dir, bool prepared) {
     double k = p.size.width / s.body.size.width;
     double ex = p.origin.x + (sm.cx - s.body.origin.x) * k;
     double ey = p.origin.y + (sm.cy - s.body.origin.y) * k;
-    auto m = moments(now.data() + h.offset, w, ht);
+    auto pixels = cachePixels(now);
+    auto m = moments(pixels.data(), w, ht);
     double offset = std::hypot(m.cx - ex, m.cy - ey), mass = m.mass / (sm.mass * k * k);
     bool rendered = offset <= 0.5 && std::abs(mass - 1) <= 0.05;
     bool ok = fills && inside && centred && rendered;
-    CGRect b = cacheBounds(now, bodyAlpha);
+    CGRect b = mak4_image_alpha_bounds(pixels.data(), w, ht, bodyAlpha);
     std::cout << int(h.width) << "pt@" << h.scale << "x " << r.name.substr(0, 8) << ": Apple body ("
               << a.origin.x << "," << a.origin.y << ") " << a.size.width << "x" << a.size.height
               << "; planned (" << p.origin.x << "," << p.origin.y << ") " << p.size.width << "x"

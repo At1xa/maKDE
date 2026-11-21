@@ -395,8 +395,15 @@ theme_resolve(struct theme *theme, struct vec *pending)
 	 */
 	theme_collect_backups(theme, theme->state);
 	for (i = 0; i < theme->nbackups; i++)
-		if (theme->backups[i].state == THEME_APPLIED)
-			vpush(&dirs, theme->backups[i].dir);
+		if (theme->backups[i].state == THEME_APPLIED ||
+		    theme->backups[i].state == THEME_PARTIAL) {
+			for (j = 0; j < pending->n; j++)
+				if (!strcmp(pending->v[j],
+				            theme->backups[i].dir))
+					break;
+			if (j == pending->n)
+				vpush(&dirs, theme->backups[i].dir);
+		}
 	for (i = 0; i < pending->n; i++)
 		vpush(&dirs, pending->v[i]);
 	for (i = 0; i < dirs.n; i++) {
@@ -690,8 +697,7 @@ theme_apply(struct theme *theme)
 		if (dir_exists(entry->dir) && !strcmp(theme->verb, "apply")) {
 			if (theme_state(theme, entry->dir) == THEME_APPLIED)
 				continue;
-			entry->step = THEME_WRITE;
-			entry->result = 0;
+			entry->step = THEME_UPDATE;
 		} else if (dir_exists(entry->dir)) {
 			entry->step = THEME_UPDATE;
 		} else if (!strcmp(theme->verb, "apply")) {
@@ -790,6 +796,7 @@ theme_verify(struct theme *theme)
 
 	if (cpus < 1)
 		cpus = 1;
+	theme_load_backups(theme, 0);
 	directory = pathf("%s/mak4-verify.XXXXXX", tmp && *tmp ? tmp : "/tmp");
 	if (!mkdtemp(directory))
 		die("mkdtemp:");
@@ -833,6 +840,11 @@ theme_verify(struct theme *theme)
 			printf("FAIL %s\n%s", entry->target,
 			       output ? output : "");
 			free(output);
+			bad++;
+		} else if (theme_state(theme, entry->dir) != THEME_APPLIED) {
+			printf("FAIL %s\nUncovered live icon cache entries; "
+			       "run mak4 icon-theme update.\n",
+			       entry->target);
 			bad++;
 		} else {
 			good++;

@@ -52,10 +52,15 @@ fixture(int argc, char **argv)
 	CHECK(argc >= 3);
 	if (!strcmp(argv[1], "status")) {
 		for (i = 2; i < argc; i++) {
+			char *partial = pathf("%s/partial", argv[i]);
+
 			path = pathf("%s/applied", argv[i]);
 			printf("%s\t%s\n",
-			       file_exists(path) ? "applied" : "none",
+			       file_exists(partial) ? "partial"
+			       : file_exists(path)  ? "applied"
+			                            : "none",
 			       argv[i]);
+			free(partial);
 			free(path);
 		}
 		return 0;
@@ -152,8 +157,16 @@ fixture(int argc, char **argv)
 			printf("same\t%s\n", argv[i]);
 		return 0;
 	}
-	if (!strcmp(argv[1], "update"))
+	if (!strcmp(argv[1], "update")) {
+		path = pathf("%s/partial", argv[2]);
+		if (file_exists(path)) {
+			unlink(path);
+			free(path);
+			return 0;
+		}
+		free(path);
 		return 3;
+	}
 	CHECK(!strcmp(argv[1], "check-size"));
 	return 0;
 }
@@ -259,6 +272,17 @@ main(int argc, char **argv)
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
 	CHECK(theme_run(root, "update", 0, NULL) == 0);
+	path = pathf("%s/type-test/partial", state);
+	put(path, "1\n");
+	free(path);
+	CHECK(theme_run(root, "status", 0, NULL) != 0);
+	CHECK(theme_run(root, "verify", 0, NULL) != 0);
+	put(trace, "");
+	CHECK(theme_run(root, "apply", 0, NULL) == 0);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "\tupdate\t") && strstr(text, "\tapply\t"));
+	free(text);
+	CHECK(theme_run(root, "status", 0, NULL) == 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 
 	CHECK(theme_run(root, "apply", 1, (char *[]){"folder"}) == 0);

@@ -12,10 +12,12 @@ int main(int argc, char **argv) {
       forgetNames(fs::absolute(argv[2]), std::set<std::string>(argv + 3, argv + argc));
     else if (command == "update" && argc == 3)
       status = updateFit(fs::absolute(argv[2])) ? 0 : 3; // 3: nothing new to apply
-    else if (command == "update-cached" && argc >= 3) // new|same<TAB>DIR per backup
+    else if (command == "update-cached" && argc >= 3) { // new|same<TAB>DIR per backup
+      auto index = cacheIndex();
       for (int i = 2; i < argc; i++)
-        std::cout << (updateFit(fs::absolute(argv[i]), false) ? "new" : "same") << '\t' << argv[i] << '\n';
-    else if (command == "expand" && argc >= 3) {
+        std::cout << (updateFit(fs::absolute(argv[i]), false, &index) ? "new" : "same") << '\t'
+                  << argv[i] << '\n';
+    } else if (command == "expand" && argc >= 3) {
       // As the backup's owner: tagged plain replacements, so apply clones them.
       std::vector<size_t> counts(argc - 2);
       eachParallel(argc - 2, [&](int i) { counts[i] = expand(fs::absolute(argv[i + 2])); });
@@ -30,8 +32,36 @@ int main(int argc, char **argv) {
       for (auto n : counts)
         reportVerify(n);
     } else if (command == "status" && argc >= 3) { // STATE<TAB>DIR per backup, DIR as given
+      auto index = cacheIndex();
+      std::vector<std::set<std::string>> live(argc - 2);
+      std::map<std::string, std::string> digests;
+      for (int i = 2; i < argc; i++) {
+        try {
+          std::string target;
+          auto dir = fs::path(argv[i]);
+          if (fs::exists(dir / "fit.txt")) {
+            target = readFit(dir).target;
+          } else if (fs::exists(dir / "app.txt")) {
+            std::ifstream f(dir / "app.txt");
+            std::string line;
+            if (std::getline(f, line) && !line.empty())
+              target = "app:" + line;
+          }
+          if (!target.empty()) {
+            auto it = digests.find(target);
+            if (it == digests.end())
+              it = digests.emplace(target, targetDigest(target)).first;
+            if (!it->second.empty()) {
+              auto hit = index.find(it->second);
+              if (hit != index.end())
+                live[i - 2] = hit->second;
+            }
+          }
+        } catch (const std::exception &) {
+        }
+      }
       std::vector<const char *> states(argc - 2);
-      eachParallel(argc - 2, [&](int i) { states[i] = applyState(argv[i + 2]); });
+      eachParallel(argc - 2, [&](int i) { states[i] = applyState(argv[i + 2], &live[i]); });
       for (int i = 2; i < argc; i++)
         std::cout << states[i - 2] << '\t' << argv[i] << '\n';
     } else if ((command == "verify-size" || command == "check-size") && argc == 3)

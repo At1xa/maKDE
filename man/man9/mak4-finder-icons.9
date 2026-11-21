@@ -39,9 +39,15 @@ recognizes version 5 and version 9 IconFoundation bitmap
 records.
 Their headers occupy 36 and 48 bytes respectively.
 Version 9 records contain a layer-data length before the scale and geometry.
-The parser accepts only integral dimensions, scale one or two, the complete
-RGBA payload and the verified version 9 pixel format with no layer archive.
-Repainting preserves the matched header and starts at the returned pixel offset.
+The parser accepts integral dimensions, scale one or two, a complete payload
+and no layer archive.
+.Pp
+The parser matches two version 9 formats: 8-bit sRGB RGBA (\f(CR0x00200000\fR, 4
+bytes per pixel) and 16-bit half-float RGBA (\f(CR0x00400201\fR, 8 bytes per pixel).
+Extended sRGB half-float records preserve HDR headroom in the header.
+Repainting preserves the matched header and writes from the pixel offset.
+\f(CRmak4_icon_bitmap_rgba8\fR converts half-float or 8-bit records to premultiplied
+8-bit RGBA for sizing audits.
 .Pp
 IconFoundation on 26B131 has arm64e UUID
 \f(CRa87e6580-3491-34a3-826d-f70fc95e100a\fR.
