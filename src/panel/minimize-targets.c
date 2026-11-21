@@ -38,15 +38,26 @@ hash(uint64_t value, const void *bytes, size_t size)
 }
 
 static uint64_t
-geometry(void *value)
+scan(void *value, CFMutableDataRef output)
 {
-	id host = value, windows, window, applet, buttons, button, items, pids;
+	id host = value, windows, window, applet, buttons, button, items, pids,
+	    screens;
 	Ivar ivar;
-	CGRect frame;
-	unsigned long i, j, k;
+	CGRect frame, screen;
+	struct Mak4MinimizeTarget target;
+	unsigned long i, j, k, count;
 	int pid;
+	double top = 0;
 	uint64_t result = UINT64_C(14695981039346656037);
 
+	if (output) {
+		if (!psnforpid)
+			psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID");
+		screens = MSG(id, CLS("NSScreen"), "screens");
+		if (!psnforpid || !mak4_count(screens))
+			return result;
+		top = CGRectGetMaxY(MSG(CGRect, mak4_at(screens, 0), "frame"));
+	}
 	ivar = class_getInstanceVariable(object_getClass(host), "_windows");
 	if (!ivar)
 		return result;
@@ -55,26 +66,45 @@ geometry(void *value)
 		window = mak4_at(windows, i);
 		if (!MSG(BOOL, window, "isOnActiveSpace"))
 			continue;
-		result = hash(result, &window, sizeof(window));
-		frame = MSG(CGRect, window, "frame");
-		result = hash(result, &frame, sizeof(frame));
-		frame = MSG(CGRect, MSG(id, window, "screen"), "frame");
-		result = hash(result, &frame, sizeof(frame));
+		screen = MSG(CGRect, MSG(id, window, "screen"), "frame");
+		if (!output) {
+			result = hash(result, &window, sizeof(window));
+			frame = MSG(CGRect, window, "frame");
+			result = hash(result, &frame, sizeof(frame));
+			result = hash(result, &screen, sizeof(screen));
+		}
 		applet = MSG(id, MSG1(id, host, "viewIn:", id, window),
 		    "taskApplet");
+		if (output)
+			MSG(void, applet, "layoutSubtreeIfNeeded");
 		items = MSG(id, applet, "items");
 		buttons = MSG(id, applet, "taskButtons");
 		for (j = 0; j < mak4_count(buttons); j++) {
 			button = mak4_at(buttons, j);
 			frame = icon_rect(button);
-			result = hash(result, &frame, sizeof(frame));
+			if (output) {
+				target.icon = MSG1(CGRect, window,
+				    "convertRectToScreen:", CGRect, frame);
+				target.icon.origin.y = top - CGRectGetMaxY(target.icon);
+				target.screen = screen;
+				target.screen.origin.y = top - CGRectGetMaxY(screen);
+				if (CGRectIsEmpty(target.icon))
+					continue;
+			} else {
+				result = hash(result, &frame, sizeof(frame));
+			}
 			pids = MSG1(id, mak4_at(items, j), "objectForKey:",
 			    id, (id)CFSTR("pids"));
-			k = mak4_count(pids);
-			result = hash(result, &k, sizeof(k));
-			for (k = 0; k < mak4_count(pids); k++) {
+			count = mak4_count(pids);
+			if (!output)
+				result = hash(result, &count, sizeof(count));
+			for (k = 0; k < count; k++) {
 				pid = MSG(int, mak4_at(pids, k), "intValue");
-				result = hash(result, &pid, sizeof(pid));
+				if (!output)
+					result = hash(result, &pid, sizeof(pid));
+				else if (!psnforpid(pid, target.psn))
+					CFDataAppendBytes(output, (const UInt8 *)&target,
+					    sizeof(target));
 			}
 		}
 	}
@@ -84,57 +114,10 @@ geometry(void *value)
 CFDataRef
 mak4_minimize_targets(void *value)
 {
-	id host = value, windows, screens, window, view, applet, buttons,
-	   items;
-	id button, record, pids, pid;
-	CFMutableDataRef data;
-	struct Mak4MinimizeTarget target;
-	Ivar ivar;
-	unsigned long i, j, n;
-	double top;
+	CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
 
-	data = CFDataCreateMutable(NULL, 0);
-	if (!psnforpid)
-		psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID");
-	ivar = class_getInstanceVariable(object_getClass(host), "_windows");
-	screens = MSG(id, CLS("NSScreen"), "screens");
-	if (!data || !psnforpid || !ivar || !mak4_count(screens))
-		return data;
-	top = CGRectGetMaxY(MSG(CGRect, mak4_at(screens, 0), "frame"));
-	windows = object_getIvar(host, ivar);
-	for (i = 0; i < mak4_count(windows); i++) {
-		window = mak4_at(windows, i);
-		if (!MSG(BOOL, window, "isOnActiveSpace"))
-			continue;
-		view = MSG1(id, host, "viewIn:", id, window);
-		applet = MSG(id, view, "taskApplet");
-		MSG(void, applet, "layoutSubtreeIfNeeded");
-		buttons = MSG(id, applet, "taskButtons");
-		items = MSG(id, applet, "items");
-		for (j = 0; j < mak4_count(buttons); j++) {
-			button = mak4_at(buttons, j);
-			/* Buttons preserve model order. */
-			record = mak4_at(items, j);
-			pids = MSG1(id, record, "objectForKey:", id, (id)CFSTR("pids"));
-			target.icon = icon_rect(button);
-			target.icon = MSG1(CGRect, window, "convertRectToScreen:",
-			    CGRect, target.icon);
-			target.icon.origin.y =
-			    top - CGRectGetMaxY(target.icon);
-			target.screen = MSG(CGRect, MSG(id, window, "screen"), "frame");
-			target.screen.origin.y =
-			    top - CGRectGetMaxY(target.screen);
-			if (CGRectIsEmpty(target.icon))
-				continue;
-			for (n = 0; n < mak4_count(pids); n++) {
-				pid = mak4_at(pids, n);
-				if (!psnforpid(MSG(int, pid, "intValue"), target.psn))
-					CFDataAppendBytes(
-					    data, (const UInt8 *)&target,
-					    sizeof(target));
-			}
-		}
-	}
+	if (data)
+		scan(value, data);
 	return data;
 }
 
@@ -163,7 +146,7 @@ mak4_minimize_publish(void *host)
 	}
 	if (!remote)
 		return;
-	current = geometry(host);
+	current = scan(host, NULL);
 	if (geometry_valid && current == published_geometry)
 		return;
 	if (!(data = mak4_minimize_targets(host)))
