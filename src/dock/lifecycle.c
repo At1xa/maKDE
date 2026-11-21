@@ -25,7 +25,7 @@ typedef int (*Order)(uint32_t, uint32_t, int, uint32_t);
 typedef int (*OrderGroup)(CFTypeRef, uint32_t, int, uint32_t);
 
 struct hook {
-	const char *class, *alternate, *selector, *encoding;
+	const char *class, *selector, *encoding;
 	IMP replacement, original;
 	Method method;
 	Class metaclass;
@@ -47,14 +47,14 @@ static int ordergroup(CFTypeRef transaction, uint32_t wid, int place,
     uint32_t relative);
 
 static struct hook hooks[] = {
-	{"DOCKProcessTile", NULL, "initWithDock:psn:url:bookmark:name:",
+	{"DOCKProcessTile", "initWithDock:psn:url:bookmark:name:",
 	 "@56@0:8@16{CPSProcessSerNum=II}24@32@40@48",
 	 (IMP)refuseallocation, NULL, NULL, Nil},
-	{"DOCKFileTile", NULL, "initWithDock:psn:url:bookmark:",
+	{"DOCKFileTile", "initWithDock:psn:url:bookmark:",
 	 "@48@0:8@16{CPSProcessSerNum=II}24@32@40",
 	 (IMP)refuseallocation, NULL, NULL, Nil},
-	{"DockWindowCopy", "Dock.DockWindowCopy", "initWithDock:",
-	 "@24@0:8@16", (IMP)refuseallocation, NULL, NULL, Nil},
+	{"DockWindowCopy", "initWithDock:", "@24@0:8@16",
+	 (IMP)refuseallocation, NULL, NULL, Nil},
 };
 static struct import imports[] = {
 	{"CGSSetBackgroundEventMaskAndShape", (void *)maskregion,
@@ -349,8 +349,6 @@ prepare(const char **error)
 
 	for (i = 0; i < sizeof(hooks) / sizeof(*hooks); i++) {
 		cls = objc_getClass(hooks[i].class);
-		if (!cls && hooks[i].alternate)
-			cls = objc_getClass(hooks[i].alternate);
 		hooks[i].method = dock_method(cls, hooks[i].selector,
 		    hooks[i].encoding);
 		if (!hooks[i].method) {
@@ -369,8 +367,6 @@ prepare(const char **error)
 	}
 	cls = object_getClass(dock);
 	window = objc_getClass("WAWindow");
-	if (!window)
-		window = objc_getClass("Dock.WAWindow");
 	floor_layer = class_getInstanceVariable(cls, "floorLayer");
 	bar_rect = class_getInstanceVariable(cls, "fLastBarRect");
 	bar_orientation = class_getInstanceVariable(cls, "barOrientation");

@@ -338,17 +338,32 @@ mak4_dock_show_all_windows(NSRunningApplication *app)
 {
 	typedef void (*Send)(CFStringRef, int);
 	static Send send;
-	static int looked;
+	NSNotificationCenter *center;
+	pid_t pid;
+	__block id token;
 
-	if (!looked) {
-		send = (Send)dlsym(RTLD_DEFAULT, "CoreDockSendNotification");
-		looked = 1;
+	if (!send && !(send = (Send)dlsym(RTLD_DEFAULT,
+	    "CoreDockSendNotification"))) {
+		NSLog(@"mak4: CoreDockSendNotification missing");
+		abort();
 	}
-	if (!send || !app)
+	if (!app)
 		return;
-	[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-	    (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+	if (app.active) {
 		send(CFSTR("com.apple.expose.front.awake"), 0);
-	});
+		return;
+	}
+	pid = app.processIdentifier;
+	center = NSWorkspace.sharedWorkspace.notificationCenter;
+	token = [center addObserverForName:
+	    NSWorkspaceDidActivateApplicationNotification object:nil
+	    queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+		NSRunningApplication *a = n.userInfo[NSWorkspaceApplicationKey];
+
+		if (a.processIdentifier != pid)
+			return;
+		[center removeObserver:token];
+		send(CFSTR("com.apple.expose.front.awake"), 0);
+	}];
+	[app activateWithOptions:NSApplicationActivateIgnoringOtherApps];
 }

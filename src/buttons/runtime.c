@@ -272,10 +272,6 @@ render_button(id cell, id view, id vp)
 	    ((((unsigned long (*)(id, SEL))objc_msgSend)(window, s_style)) & BTN_FULLSCREEN_MASK))
 		img_kind = 3;
 	img = load_button_image(img_kind, state, dark, scale > 1.0);
-	if (!img && img_kind == 3) {
-		img_kind = 2;
-		img = load_button_image(img_kind, state, dark, scale > 1.0);
-	}
 	if (!img)
 		return false;
 	if (vp && ((bool (*)(id, SEL))objc_msgSend)(vp, s_has_subviews))
