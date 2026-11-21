@@ -295,17 +295,19 @@ mak4_status_accessibility_press(id view)
 	return p.result;
 }
 
+static BOOL
+perform(id target, const char *name)
+{
+	SEL action = sel_registerName(name);
+
+	return MSG1(BOOL, target, "respondsToSelector:", SEL, action) &&
+	    ((BOOL (*)(id, SEL))objc_msgSend)(target, action);
+}
+
 static int
 press(id target)
 {
-	static const char *const fallbacks[] = {
-		"accessibilityPerformPress",
-		"accessibilityPerformShowMenu",
-		"accessibilityPerformConfirm",
-		"accessibilityPerformIncrement",
-	};
 	SEL action;
-	size_t i;
 
 	if (!mak4_status_ax_enabled(target))
 		return 0;
@@ -322,13 +324,9 @@ press(id target)
 			return MSG2(BOOL, ctrl, "sendAction:to:", SEL, action,
 			    id, MSG(id, target, "target"));
 	}
-	for (i = 0; i < sizeof(fallbacks) / sizeof(*fallbacks); i++) {
-		action = sel_registerName(fallbacks[i]);
-		if (MSG1(BOOL, target, "respondsToSelector:", SEL, action) &&
-		    ((BOOL (*)(id, SEL))objc_msgSend)(target, action))
-			return 1;
-	}
-	return 0;
+	/* AXMenuButton controls implement only ShowMenu; NSView's Press is NO. */
+	return perform(target, "accessibilityPerformPress") ||
+	    perform(target, "accessibilityPerformShowMenu");
 }
 
 static void
