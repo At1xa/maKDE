@@ -1,0 +1,99 @@
+exact-build native analysis and project-owned REA wrappers
+
+## SYNOPSIS
+
+`scripts/rea [COMMAND ...]`
+
+`scripts/rea-session PLAN.json OUTPUT_DIRECTORY`
+
+`scripts/rea-swiftc [SWIFTC_ARGUMENT ...]`
+
+`scripts/rea-control-center [OUTPUT_DIRECTORY] [--placement]`
+
+`scripts/reverse setup|extract|ui`
+
+`scripts/reverse analyze|decompile|symbols|label TARGET [ARGUMENT ...]`
+
+## DESCRIPTION
+
+Recover native behavior from the exact running binary. Do not infer producer
+shutdown from rendering changes or substitute client-side visuals for ownership.
+Use verified instruction bytes and own-process differential fixtures wherever
+native computations can be isolated. Keep Apple bytes out of shipped code.
+
+The wrappers are maintained by this project in LuaJIT.
+REA's pinned upstream checkout and packages remain under ignored
+`$MAK4_RESEARCH/local/rea`. The shared `scripts/research.lua` module provides
+JSON, argument-vector process execution, bounded child cleanup, SHA-256 and
+Mach-O UUID validation without third-party Lua modules.
+Research toolchain paths follow `HOMEBREW_PREFIX` or `brew --prefix`; the
+checkout location is derived from the wrapper's path.
+
+`scripts/reverse`
+: Manages extraction and saved Ghidra projects.
+
+`scripts/rea`
+: Runs the pinned checkout-local REA CLI/MCP.
+
+`scripts/rea-session PLAN.json OUTPUT_DIRECTORY`
+: Executes a plan in one persistent server.
+  Plans contain objects with `name` and `arguments`; an empty plan discovers schemas.
+  Outputs include errors and tool schemas.
+
+`build/objc-address`
+: Resolves implementations and image UUIDs without invoking the selected method.
+  `build/appkit-selectors` reports runtime encodings.
+
+`scripts/rea-swiftc`
+: Supplies the SDK and local module-map overlay.
+
+Tool dependencies and extracted images live in directories under `$MAK4_RESEARCH/local`:
+rea, kde, binaries, projects, decompiled and tools. Save current probe artifacts
+under a descriptive topic directory in local. Do not add dated status reports,
+agent transcripts, benchmark snapshots or duplicate documentation to the research directory.
+
+Record image UUID, architecture, SHA-256, address and exact instruction range.
+Distinguish direct REA imports, saved-project exports, live own-process reads and
+inferences. A tool error is not successful analysis. Validate assembly when a
+decompiler loses ABI, rounding, pointer authentication or lifecycle detail.
+Never call discovered methods merely because their names sound suitable.
+
+Before installing a private hook, verify the target class, signature and relevant
+instruction bytes. Respect process ownership and use own-process probes first.
+WindowServer code must use server objects; CG/SLS client display APIs assert in
+that process. Never use session teardown as menu-bar retirement.
+
+The session runner accepts only its read-only tool allowlist, preserves complete
+responses and refuses an output directory containing prior session evidence.
+MCP requests have a 900-second response deadline; EOF initiates server cleanup.
+`reverse decompile` requires a matching saved project and exports the project read-only.
+Live Control Center labels require an explicit positive PID and matching UUID.
+
+## OPTIONS
+
+`reverse --analysis-seconds N` sets a positive Ghidra per-file analysis timeout
+(default 300 seconds). `reverse label --pid PID` selects the live Control Center
+owner. `reverse label --classes CLASS ...` adds AppKit class-name filters.
+`rea-control-center --placement` selects the admitted-build popup-placement survey;
+other image UUIDs are rejected before using its fixed addresses.
+
+## FILES
+
+`$MAK4_RESEARCH/local/` holds dependencies, extracted binaries, saved projects and
+evidence. These files are ignored by Git.
+
+`scripts/homebrew/` holds research toolchain formulas.
+
+## EXIT STATUS
+
+Zero indicates success. Invalid arguments, rejected operations, mismatched UUIDs,
+child failures, malformed responses and analysis errors produce a nonzero status.
+
+## EXAMPLES
+
+`scripts/reverse decompile SkyLight 0x185e08bdc`
+
+## SEE ALSO
+
+[Menu-bar ownership](menu-ownership.7.md), [Space contracts](spaces.7.md),
+[Dock compatibility](dock.7.md).

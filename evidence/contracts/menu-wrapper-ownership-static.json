@@ -1,0 +1,44 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static review of saved Ghidra exports only; no runtime calls or saved-project changes.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "symbol": "CGXUpdateMenuBarLayers",
+    "path": "research/local/decompiled/SkyLight/185cfe00c.asm",
+    "sha256": "8e69da8891499b6dbffb17530ea81c3528b4f6547a9fb4ea72c985f65c85844b",
+    "corroborating_c": {
+      "path": "research/local/decompiled/SkyLight/185cfe00c.c",
+      "sha256": "ebdb18c58c0258c0785f7be20cf170defb7b8c23f10d9fbdd9d83b2ddf048847"
+    },
+    "observations": [
+      {
+        "range": "0x185cfe058-0x185cfe070",
+        "finding": "x20 holds space slot +0x60 (labelled CGXWindow by the update callee symbol); this same value is passed as x3 to update_menu_bar_layers."
+      },
+      {
+        "range": "0x185cfe078-0x185cfe098",
+        "finding": "A null copied region skips the flush body. Otherwise x19 retains the returned region and stp x0,x20 writes region at sp+8 and window at sp+16. WSFlushWindowList receives x0=0, x1=sp+16, x2=sp+8 and w3=1: one observed window/region pair. No region-emptiness test occurs in this wrapper. The called implementation is not reviewed here."
+      },
+      {
+        "range": "0x185cfe09c-0x185cfe0d8",
+        "finding": "After the flush call and stack-canary check, x19 is moved to x0, saved registers/stack are restored, and an authenticated tail branch reaches CGRegionRelease at 0x185ff6da8. The release is outside update_menu_bar_layers and any CoreUI renderer block."
+      },
+      {
+        "range": "0x185cfe0dc-0x185cfe104",
+        "finding": "Missing app-bar/space/window and null-region paths share a separate canary-checked return with no region release; a missing region has not been established as a supported disable state."
+      }
+    ]
+  },
+  "inference": "Renderer-work suppression alone leaves wrapper-level region acquisition, a one-pair flush submission and release reachable. Any future control must preserve the observed region ownership; bypassing release after acquisition would discard visible cleanup. The wrapper provides no evidence that the flush itself renders, that the region is nonempty, or that suppressing it preserves clients.",
+  "candidate_objc_seam": "PKGCoreUITransaction updateLayer:key:rendererWork: remains an unvalidated producer candidate, not a demonstrated client-safe shutdown seam.",
+  "next_static_boundary": "Inspect copy_menu_space_flush_region (0x185cf921c), WSFlushWindowList (0x185ddd6e0), and CoreUI method/block implementations. Saved wrapper reference comments list callers, but their containing functions have no matching saved export in the inspected directory.",
+  "limitations": "No native shutdown, runtime frequency, client compatibility, reservation semantics, fidelity or performance parity established.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-wrapper-ownership-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

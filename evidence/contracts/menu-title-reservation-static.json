@@ -1,0 +1,52 @@
+{
+  "date": "2026-10-18",
+  "method": "Read-only review of existing saved Ghidra C and assembly exports; no new decompilation session or runtime private API calls.",
+  "image_manifest": "research/local/binaries/manifest.json",
+  "image_scope": "Saved macOS 14.5 build 23F79 arm64e images; not a claim about other OS builds.",
+  "images": {
+    "SkyLight_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+    "AppKit_sha256": "f49cc779740bd0ea0db2930aa965ba720a7d1f6c63b6406acd216215321bae64"
+  },
+  "findings": [
+    {
+      "address": "0x185cf6a30",
+      "symbol": "rebuild_one_menu_bar",
+      "evidence": "research/local/decompiled/SkyLight/185cf6a30.c:376-406,1194-1266",
+      "evidence_sha256": "e9bfb06c7d0345b35baebcc9085f682185db9d68bb760ec58a3cecc4c8f391ce",
+      "observation": "The named TextGroup layer parents TextLayer, AppleLogoLayer and ShadowLayer. A later compositor branch creates Apple Logo Surface and Text Layer Surface, copies regions of the source IOSurface into them, assigns layer contents and sends contentsChanged.",
+      "implication": "TextGroup opacity suppression includes the logo and shadow. It supplies no evidence that the source/split-surface creation and update work stops.",
+      "limitation": "Branch reachability and update frequency under suppression are not measured. This is not proof of native UI shutdown or performance parity."
+    },
+    {
+      "address": "0x184a7a564",
+      "symbol": "NSMenuBarDisplayManager menuBarBoundsForDisplay:",
+      "evidence": "research/local/decompiled/AppKit/184a7a564.asm:0x184a7a5b4-0x184a7a62c",
+      "evidence_sha256": "eef2013621d14a3f613d3a6282c0a9a0b5ddd5073f37ba9172a6197b7fb163fb",
+      "observation": "On the valid-screen path, the returned CGRect uses screen.frame.x, screen.frame.maxY minus screen._revealedMenuBarHeight, screen.frame.width, and revealedHeightFromServerForDisplay: as its height. The origin and height use separate height queries.",
+      "implication": "Placement must not assume the server-reported revealed height alone determines the rectangle origin.",
+      "limitation": "The C decompiler drops the floating-point CGRect return; the formula is recovered from d8-d13 and d0-d3 in assembly. No private selector is admitted for runtime use."
+    },
+    {
+      "address": "0x185fd78ac",
+      "symbol": "__XGetRevealedMenuBarBounds",
+      "evidence": "research/local/decompiled/SkyLight/185fd78ac.c; research/local/decompiled/SkyLight/185cf8e94.c",
+      "observation": "The server getter resolves a Space ID, checks its managed-space type against the bit mask 0x13 for types below 5, then calls menu_bar_bounds_for_space. That helper selects managed display data or, on a session-dependent branch, the managed Space shape bounding box.",
+      "implication": "Revealed bounds are Space-dependent evidence; this getter does not demonstrate work-area reservation effects.",
+      "limitation": "Space type names, session branch meaning and full CGRect ABI remain unresolved in this review."
+    },
+    {
+      "address": "0x185f5d7d8",
+      "symbol": "SLSTransactionSetMenuBarBounds",
+      "evidence": "research/local/decompiled/SkyLight/185f5d7d8.c; research/local/decompiled/SkyLight/185caad90.c",
+      "observation": "The transaction encoder emits opcode 0x26, five packed numeric values and a final byte. The corresponding decoder reads those values and reaches CGXSetMenuBar.",
+      "limitation": "Superseded in part by menu-bounds-decoder-static.json: assembly shows that this call forwards the fifth numeric value twice as scalar arguments, not a CGRect. Encoding structure does not validate a callable ABI, setter authorization, work-area effects or restoration. No setter was called."
+    }
+  ],
+  "next_static_question": "Trace work-area consumers downstream of menu-bar state separately from revealed bounds and compositor title surfaces; retain ABI and authorization gates before any setter work.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/static-menu-unattended/make-test.log",
+    "full_suite_pass_verified": false
+  }
+}

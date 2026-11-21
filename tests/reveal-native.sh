@@ -4,7 +4,7 @@
 # Needs the extracted SkyLight in the research directory (see mak4-research(7)).
 set -euo pipefail
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-skylight="${MAK4_RESEARCH:-$ROOT/../mak4-research}/local/binaries/SkyLight"
+skylight="${MAK4_REA_DIR:-$ROOT/build/rea}/binaries/SkyLight"
 out="$ROOT/build/probe/native-reveal-differential"
 start=0x185CF9564 end=0x185CF95BC
 want_uuid=995BCBDD-5656-3D16-BFA1-0AB357C2A13E

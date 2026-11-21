@@ -1,0 +1,74 @@
+{
+  "platform": "macOS 14.5 (23F79), Apple silicon",
+  "scope": "Independent Dock action adapter and bookmark targets; not full replacement certification",
+  "rea": {
+    "uuid": "485b91459ff03738b6fddc9d9eb50e6c",
+    "worker": "0x10003f5cc",
+    "evidence": "research/local/panel-layout/rea-launch/ (ignored)",
+    "modifier_mask": "0x180000",
+    "reveal_mask_value": "0x100000",
+    "private_entries_called": false
+  },
+  "reveal": {
+    "api": "NSWorkspace activateFileViewerSelectingURLs:",
+    "targets": "File URLs only",
+    "cli": "./mak4 panel-items reveal ITEM_ID",
+    "completion": "Dispatch returned; no Finder selection acknowledgment",
+    "mouse": "Command without Option; Shift/Control outside recovered mask",
+    "accessibility_and_programmatic": "Ordinary activation; no captured mouse modifiers"
+  },
+  "bookmarks": {
+    "priority": "Foundation bookmark resolution, then serialized file/url fallback",
+    "options": [
+      "NSURLBookmarkResolutionWithoutUI",
+      "NSURLBookmarkResolutionWithoutMounting"
+    ],
+    "cache": "Prepared preference rows reused across focus/hide/unhide events",
+    "target_refresh": [
+      "Preference change",
+      "Explicit refresh",
+      "Application launch",
+      "Application termination"
+    ],
+    "action": "Re-resolve selected bookmark before open/reveal",
+    "native_preferences_written": false,
+    "timers_added": 0
+  },
+  "verification": {
+    "model_checks": 35,
+    "task_applet_checks": 27,
+    "make_test": "pass",
+    "make_test_panel_reopen": "pass",
+    "live_fixture": {
+      "foregroundRestored": true,
+      "menuSuite": false,
+      "originalFullscreen": true,
+      "after": {
+        "pid": 55944,
+        "reopens": 1,
+        "visibleWindow": true
+      },
+      "restoredFullscreen": true,
+      "newFullscreenFixture": false,
+      "initial": {
+        "pid": 55944,
+        "reopens": 0,
+        "visibleWindow": false
+      }
+    },
+    "logs": "research/local/dock-actions/ (ignored)"
+  },
+  "remaining": [
+    "Option/Command+Option native semantics",
+    "Path-alias deduplication and persistent identity across moves",
+    "External-move display updates before lifecycle/preference notification",
+    "Finder selection acknowledgment/live reveal inspection",
+    "Native message/service receivers, task menus, stacks, drag/drop, minimized windows",
+    "Live combined placement, native UI shutdown, Plasma fidelity and whole-system performance"
+  ],
+  "review": {
+    "claude_opus": "Read-only review completed; no concrete findings",
+    "opencode_big_pickle": "Bounded read-only review has no final report",
+    "logs": "research/local/dock-actions/ (ignored)"
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "unsandboxed": {
+    "stock": {
+      "draw_ms": 33.195,
+      "pixels_sha256": "9957c788254b88b6e07429a9bad9a872045c4b61df9761098378568aee869b4a"
+    },
+    "mak4": {
+      "draw_ms": 29.488,
+      "pixels_sha256": "1373c6db5152ab3d57ced53eb226d097d7371088887c03388fba859bdbf5c492"
+    },
+    "restored": {
+      "draw_ms": 31.932,
+      "pixels_sha256": "9957c788254b88b6e07429a9bad9a872045c4b61df9761098378568aee869b4a"
+    },
+    "idle_draws_unchanged": true,
+    "restore_exact": true,
+    "status_without_load": true,
+    "restore_across_rebuild": true,
+    "runtime_upgrade": true
+  },
+  "sandboxed": {
+    "stock": {
+      "draw_ms": 33.382,
+      "pixels_sha256": "9957c788254b88b6e07429a9bad9a872045c4b61df9761098378568aee869b4a"
+    },
+    "mak4": {
+      "draw_ms": 28.854,
+      "pixels_sha256": "1373c6db5152ab3d57ced53eb226d097d7371088887c03388fba859bdbf5c492"
+    },
+    "restored": {
+      "draw_ms": 31.928,
+      "pixels_sha256": "9957c788254b88b6e07429a9bad9a872045c4b61df9761098378568aee869b4a"
+    },
+    "idle_draws_unchanged": true,
+    "restore_exact": true,
+    "status_without_load": true,
+    "restore_across_rebuild": true,
+    "runtime_upgrade": true
+  }
+}

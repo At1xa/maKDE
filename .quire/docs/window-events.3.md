@@ -1,0 +1,85 @@
+observe coverage windows without native menu outputs
+
+## SYNOPSIS
+
+```
+#include <stddef.h>
+#include <stdint.h>
+#include "window-events.h"
+
+struct mak4_window_events *
+mak4_window_events_start(void (^changed)(uint32_t type, uint32_t window));
+
+int
+mak4_window_events_watch(struct mak4_window_events *events,
+    const uint32_t *ids, size_t count);
+
+void
+mak4_window_events_stop(struct mak4_window_events *events);
+```
+
+## DESCRIPTION
+
+The watcher subscribes to the caller's coverage windows on the main SkyLight
+connection. The watcher does not enumerate windows or identify native menu
+outputs. Lifecycle calls and subscription updates run on the main queue.
+Only one watcher can be active in a process.
+
+`mak4_window_events_start()` retains *changed* and registers four notifications
+on the admitted SkyLight build.
+
+`0x324`
+: A watched window was destroyed.
+
+`0x326`
+: A watched window moved.
+
+`0x330`
+: A watched window left the screen.
+
+`0x32b`
+: A refresh notice. The watcher forwards this notice without a membership test.
+
+`mak4_window_events_watch()` sorts *ids*, removes duplicates and zero IDs, and
+replaces the subscribed set only after a successful native request.
+An unchanged set makes no native request. Allocation and request failures leave
+the previous set active. An empty set withdraws the window subscriptions.
+The caller's array is never modified.
+
+Callbacks run asynchronously on the main queue. Movement, destruction and
+screen-exit callbacks are delivered only for IDs still in the subscribed set.
+AX and Workspace observations discover new coverage windows; these callbacks
+do not replace those observations.
+
+`mak4_window_events_stop()` consumes *events*, unregisters the callbacks and
+withdraws the subscribed set. NULL is permitted. Stop suppresses queued
+callbacks and can run inside *changed*. The caller clears its consumed pointer.
+
+Native callbacks carry a monotonically increasing token. The token resolves
+through the active watcher under a lock; a late callback cannot dereference a
+freed record or reach a replacement watcher. Queued deliveries retain their
+record until delivery or cancellation completes.
+
+## RETURN VALUES
+
+`mak4_window_events_start()`
+: The watcher, or NULL for admission, allocation or registration failure, or
+  when a watcher is already active.
+
+`mak4_window_events_watch()`
+: 1 after committing a changed set, 0 for an unchanged set, or -1 on failure.
+
+## VERIFICATION
+
+**make test-window-events** checks subscription failure and recovery, queued
+cancellation, stale native tokens and stop inside a callback. The live fixture
+moves its own window, withdraws the subscription and restarts the watcher.
+The fixture uses no native menu window.
+
+The contracts target SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
+`SLSRequestNotificationsForWindows` at `0x185cc2830` replaces the window list;
+`CGXPostWindowNotification` at `0x185e191a4` sends a four-byte window ID.
+
+## SEE ALSO
+
+window-coverage(3), panel(7), menu-outputs(9)

@@ -1,0 +1,35 @@
+authenticated tray control and pixel transport
+
+`src/menubar/status-transport.c` binds each status owner to the panel through
+Mach capabilities. The handshake authenticates the owner process and transfers
+control and pixel endpoints. Each packet retains its audit-token checks.
+
+The owner control port is a native main-run-loop Mach source. Default,
+event-tracking and modal loops receive commands directly, including while an
+earlier command is tracking a popup. Handshake and run-loop delivery share the
+same packet decoder.
+
+Stopping an owner invalidates the source and disposes its receive right.
+Active callbacks retain the owner until return. A replaced or stopped owner
+cannot receive subsequent commands; pending publication retries retain their
+own reference until completion.
+
+Host enrollment and metadata callbacks run on the main queue. Queue pressure
+retains uncommitted layout and frame state for retry, as described in
+[runtime failures](runtime-failures.7.md).
+
+## TESTS
+
+**make test-status-transport** checks sandboxed endpoints, host and owner
+replacement, pixels and bidirectional queue recovery.
+
+**make test-status-transport-app** checks AppKit rendering, action masks,
+accessibility, menu actions and native restoration.
+
+**make test-status-tracking-input** sends a second command during a nested
+tracking callback in default, event-tracking and modal modes and measures
+delivery latency. The fixture uses no native popup and changes no live app.
+
+## SEE ALSO
+
+[Tray](tray.7.md), [status items](status-items.7.md).

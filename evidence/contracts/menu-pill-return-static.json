@@ -1,0 +1,45 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved Ghidra assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cfb538.asm",
+    "sha256": "658659f8d2f06b47803a6f0cac4cfbca83b6be28042c1e4c9972864ea101573f",
+    "symbol": "resize_one_pill",
+    "entry": "0x185cfb538",
+    "observations": [
+      {
+        "range": "0x185cfb760-0x185cfbb60",
+        "finding": "Six inline symbol-resolution sequences dispose local byref block storage before testing the resolved pointer. Disposal calls occur at 0x185cfb764, 0x185cfb820, 0x185cfb8dc, 0x185cfb998, 0x185cfba84 and 0x185cfbb5c; subsequent null checks at 0x185cfb768, 0x185cfb824, 0x185cfb8e0, 0x185cfb99c, 0x185cfba88 and 0x185cfbb60 all target 0x185cfbc4c. These are before options dictionary construction and renderer submission."
+      },
+      {
+        "range": "0x185cfbc4c-0x185cfbc5c",
+        "finding": "Shared null-symbol target calls dlerror, places its result on the stack, loads the %s format and calls abort_report_np. It is an error-report/abort path, not the normal renderer-free return."
+      },
+      {
+        "range": "0x185cfbb84-0x185cfbc04",
+        "finding": "Creates eight-entry dictionary, computes layer key, captures dictionary pointer at stack block +0x20, then sends updateLayer:key:rendererWork:. No local Block_object_dispose of this renderer block appears after that send. This observation does not establish block/dictionary ownership or scheduling in the callee."
+      },
+      {
+        "range": "0x185cfbc08-0x185cfbc48",
+        "finding": "After renderer submission, compares saved stack guard with current guard, branches to stack_chk_fail on mismatch, otherwise restores registers, restores stack and returns with retab. No intervening release, transaction commit or scope destructor call is present in this normal continuation. The earlier empty/zero path instead tail-calls setHidden:YES at 0x185cfb64c."
+      }
+    ]
+  },
+  "inference": "The helper's normal post-submission tail differs from the outer updater's transaction cleanup: no additional cleanup call is observed locally. Earlier byref disposals cannot be treated as pending renderer-block cleanup. Nulling resolved CoreUI symbols would enter explicit abort handling on these paths, not provide a validated no-work state.",
+  "candidate_objc_seam": "PKGCoreUITransaction updateLayer:key:rendererWork: remains unvalidated. Its implementation/ownership and earlier visibility/frame/options work remain outside the reviewed return tail; no client-safe shutdown seam established.",
+  "remaining_unknowns": [
+    "Receiver implementation, block copying/invocation and dictionary lifetime",
+    "Effects of called symbol getters and exceptional cleanup",
+    "A service-preserving boundary covering earlier caller and sibling producers"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-pill-return-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false,
+    "reason": "Documentation-only saved assembly analysis; no tests changed or skipped"
+  }
+}

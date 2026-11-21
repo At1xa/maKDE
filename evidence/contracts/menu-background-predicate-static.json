@@ -1,0 +1,53 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static review of saved Ghidra assembly only; no runtime calls or saved-project changes.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": [
+    {
+      "path": "research/local/decompiled/SkyLight/185cf90e8.asm",
+      "sha256": "3202971d48a632bc81910f1465156fafd1d09c94d5035aa9ed9a3bc78f813577",
+      "symbol": "menu_has_desktop_background",
+      "observations": [
+        {
+          "range": "0x185cf90f8-0x185cf910c",
+          "finding": "A null AppMenuBarInfo pointer sets the local exclusion boolean to zero. Otherwise the boolean is (byte at +0x34 & 0x6) != 0: either bit 1 or bit 2 excludes the desktop-background result."
+        },
+        {
+          "range": "0x185cf9110-0x185cf9160",
+          "finding": "Initializes WSSystemCanCompositeWithMetal's cached state through dispatch_once when its token is not -1, loads metal_lovin, calls os_variant_is_recovery(0), and computes metal_lovin & (recovery_result XOR 1). The final csel returns zero when the exclusion boolean is set, otherwise that computed value. Recovery-result and capability implementations are not inspected. This is not an independent render-disable flag."
+        }
+      ]
+    },
+    {
+      "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+      "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+      "symbol": "update_menu_bar_layers",
+      "observations": [
+        {
+          "range": "0x185cf9f30-0x185cf9f3c",
+          "finding": "Loads AppMenuBarInfo +0x34 into w24, calls menu_has_desktop_background with that same info pointer and retains its result in x23."
+        },
+        {
+          "range": "0x185cfa050-0x185cfa068",
+          "finding": "Allocates PKGCoreUITransaction, extracts bit 2 of w24 into w3 and sends initWithTheme:useAX:. Thus a bit participating in the desktop-background predicate is also passed as useAX; changing it cannot be treated as isolated render suppression. The initializer implementation is not reviewed."
+        },
+        {
+          "range": "0x185cfa070-0x185cfa0ac",
+          "finding": "With w28 zero, a zero predicate result branches to the direct material path at 0x185cfa0b0; a set low result bit enters visibility mutations and bypasses that path to 0x185cfa3e4. A nonzero w28 also enters this bypass. Allocation/init precede both choices. Existing pill producers and completion remain as documented in menu-material-bypass-static.json and menu-completion-static.json."
+        }
+      ]
+    }
+  ],
+  "inference": "Closes the helper boundary left open by the direct-material bypass review. Clearing the predicate does not stop UI work: when w28 is zero it selects direct material work. Setting it skips only that producer, after transaction creation and with later producers still reachable. Neither manipulating these flags nor capability/recovery state establishes native shutdown.",
+  "candidate_objc_seam": "No client-safe seam established. PKGCoreUITransaction updateLayer:key:rendererWork: remains a partial candidate requiring implementation, ownership and coverage analysis.",
+  "next_static_boundary": "Resolve CoreUI transaction method/shared block implementation and the writers of AppMenuBarInfo +0x34; do not infer a shutdown API from the predicate or useAX selector name.",
+  "limitations": "No runtime ABI, client compatibility, native shutdown, reservation, pixel fidelity or performance parity established.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-background-predicate-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

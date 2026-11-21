@@ -1,0 +1,45 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved Ghidra assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": [
+    {
+      "path": "research/local/decompiled/SkyLight/185cf9164.asm",
+      "sha256": "51554eafbd627cba7f7af34674429b197e10d3e90ae302704dc31fe16eb62b6f",
+      "symbol": "menu_has_dark_background block invoke",
+      "entry": "0x185cf9164",
+      "observations": [
+        "0x185cf917c-0x185cf9188: load captured byref at block +0x20, follow forwarding +0x8, and return if byte +0x18 is already nonzero.",
+        "0x185cf9194-0x185cf91d4: nonzero block +0x70 skips intersection checking; otherwise WSWindowGetShape at 0x185cf91a8 and CGRegionGetBoundingBox at 0x185cf91ac supply CGRectIntersectsRect at 0x185cf91d0. No intersection returns without sampling.",
+        "0x185cf91d8-0x185cf91e8: captured rectangle at block +0x50/+0x60 and candidate window x20 feed DesktopEffectsGetDesktopAverageInRect at 0x185cf91e4; color_is_dark consumes its result at 0x185cf91e8.",
+        "0x185cf91ec-0x185cf9204: result byte is stored through captured byref +0x28; captured byref +0x20 is separately marked 1. Subsequent callback entries can therefore skip even when the dark result was zero."
+      ]
+    },
+    {
+      "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+      "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+      "symbol": "rebuild_one_menu_bar",
+      "observations": [
+        "0x185cf73f8-0x185cf741c initializes two stack byref records and clears their result bytes; this is invocation-local state, not an established persistent cache.",
+        "0x185cf7478-0x185cf74b4 installs invoke 0x185cf9164 and its two byref captures, rectangles and byte flag in a stack block. The enclosing path obtains/filters a window list, then passes this block to a wrapper (0x185e072d8) and iterates list entries at 0x185cf7594-0x185cf75c0.",
+        "0x185cf75c4-0x185cf75dc reads the found byte before consuming the separate dark result. Wrapper implementation, list ordering and full reachability contracts are not established here."
+      ]
+    }
+  ],
+  "inference": "The callback has a local first-result short circuit, not a persistent rendering-disable switch. Its admitted path includes C geometry/sampling work earlier in rebuild_one_menu_bar than the recorded update_menu_bar_layers call at 0x185cf7b8c. Suppressing PKGCoreUITransaction renderer submission alone cannot cover this earlier work.",
+  "candidate_objc_seam": "updateLayer:key:rendererWork: remains unvalidated; receiver cache/ownership/scheduling implementation is absent from these saved exports. No client-safe shutdown seam established.",
+  "limitations": [
+    "Sampling function implementation/cost, wrapper implementation, flag semantics and runtime frequency remain unresolved",
+    "No runtime API executed, no screenshot or capture, and no application, configuration or injected-code changes",
+    "No native shutdown, client compatibility, reservation, pixel fidelity or performance parity established"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-dark-scan-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false,
+    "reason": "Documentation-only static analysis; no tests changed or skipped"
+  }
+}

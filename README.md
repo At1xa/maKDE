@@ -119,7 +119,9 @@ separate workstream.
 | `scripts/` | Analysis and probe programs; their output goes to `build/probe/` |
 | `man/` | Manuals, generated from Markdown by quire |
 | `build/` | Ignored build outputs |
-| `../mak4-research/` | Markdown sources of the manuals, the `work/` quire todo pages, evidence and analysis state; `MAK4_RESEARCH` names another location |
+| `.quire/` | Quire config, Markdown manual sources (`docs/`) and todo pages (`todo/`) |
+| `evidence/` | Recorded REA contract dumps and measurements |
+| `build/rea/` | Gitignored REA analysis cache (Ghidra projects, extracted binaries, decompilations); `MAK4_REA_DIR` overrides |
 
 `make kde-sources` fetches the KDE checkouts at the commits pinned in the
 Makefile; `make assets` generates artwork.

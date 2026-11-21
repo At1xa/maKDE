@@ -1,0 +1,45 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; saved macOS 14.5 build 23F79 arm64e SkyLight only",
+  "method": "Static saved assembly review; no runtime calls or project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+    "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+    "symbol": "rebuild_one_menu_bar",
+    "entry": "0x185cf6a30",
+    "observations": [
+      {
+        "range": "0x185cf7aa4-0x185cf7ac0",
+        "finding": "The non-detour continuation loads managed-space +0x70. Null skips to 0x185cf7aec. Otherwise it assembles a packed value from window +0x878 (word), +0x87c (halfword) and +0x87e (byte), then tests bit 30 of w9. The BFM operations insert the latter fields above bit 31; the tested bit therefore comes from the original word +0x878. Bit clear skips to the same continuation. Its semantic flag name is not established."
+      },
+      {
+        "range": "0x185cf7ac4-0x185cf7ae8",
+        "finding": "Bit set loads the window's first word into stack +0x1b0, zeroes stack +0x130 and +0xa0, and passes pointers to those three slots in x1/x2/x3. The shared call sets x0=0 and w4=1, then invokes CGXOrderWindowList at 0x185cf7ae8. The caller does not clear managed-space +0x70 in this range. No symbolic order-operation meaning is assigned to the raw array values."
+      },
+      {
+        "range": "0x185cf80e0-0x185cf8114",
+        "finding": "The safe-aperture detour calls WSSetWindowTransform before CGXWindowIsOrderedIn. A set result low bit skips to 0x185cf7aec. Otherwise WSWindowGetID supplies stack +0xa0, stack +0x80 becomes 1 and +0x128 becomes 0; their pointers feed x1/x2/x3 before branching to the same CGXOrderWindowList call setup at 0x185cf7ae0. The two paths use different array values at one common call site."
+      },
+      {
+        "range": "0x185cf7aec-0x185cf7b8c",
+        "finding": "All these ordering skips and call returns converge on update_menu_status_on_space at 0x185cf7afc. After it, nonzero session fields +0x268 or +0x270 cause a byte write of 1 to +0x264 at 0x185cf7b28. The existing Space/source/context gates follow, with update_menu_bar_layers at 0x185cf7b8c still reachable. No shutdown return is introduced by skipping the order call. The session fields' meanings and later consumers remain unreviewed."
+      }
+    ]
+  },
+  "inference": "The packed window flag gates one ordering request, not subsequent status or layer work. The safe-aperture sibling can also skip ordering after transform work. Neither skip is a no-creation/render/update state, and window ordering is not evidence of rendering shutdown.",
+  "candidate_objc_seam": "No client-safe ObjC shutdown seam established. PKGCoreUITransaction interception remains incomplete because this preceding C ordering/status work is outside its boundary.",
+  "remaining_unknowns": [
+    "Packed window flag writers and semantic name",
+    "CGXOrderWindowList array semantics and callee effects",
+    "Session +0x264 writers/consumers and +0x268/+0x270 ownership",
+    "Client-safe suppression preserving running-bar services"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-shield-order-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false
+  }
+}

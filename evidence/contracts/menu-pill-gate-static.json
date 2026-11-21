@@ -1,0 +1,45 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved Ghidra assembly only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cfb538.asm",
+    "sha256": "658659f8d2f06b47803a6f0cac4cfbca83b6be28042c1e4c9972864ea101573f",
+    "symbol": "resize_one_pill",
+    "entry": "0x185cfb538",
+    "observations": [
+      {
+        "range": "0x185cfb5a8-0x185cfb5ac",
+        "finding": "CGRectIsEmpty low-bit-set result branches directly to 0x185cfb5f4, bypassing the session-derived scalar loads, frame messages, options construction and renderer submission in this helper. It does not return without a layer message."
+      },
+      {
+        "range": "0x185cfb5b0-0x185cfb5e8",
+        "finding": "For nonempty rectangles, loads ___sessionControlRef and follows +0x20, +0xe0 and +0x290. Null checks on the first three pointers converge at 0x185cfb5d0 with x8 zero; there is no subsequent x8-null check before ldr d1,[x8,#0xe0] at 0x185cfb5e0. Managed-space x25 supplies +0x80 when nonnull, otherwise d0=-1.0. fcmp/fcsel mi selects the smaller scalar for ordered finite inputs. The observed null routes are not a validated disable interface; valid-caller invariants and field semantics remain unknown."
+      },
+      {
+        "range": "0x185cfb5ec-0x185cfb658",
+        "finding": "Compares selected d0 with zero; b.ne at 0x185cfb5f0 selects the visible/frame/renderer path at 0x185cfb650. Equality falls through to the same stack-check/restore path as the empty rectangle. That path restores its stack then tail-calls setHidden: with original layer x19 and w2=1 at 0x185cfb64c. This is an exact zero gate, not a positive-only gate: negative ordered values and unordered comparison results take b.ne. No range clamp is visible here."
+      },
+      {
+        "range": "0x185cfb650-0x185cfb6a4; 0x185cfbb98-0x185cfbc04",
+        "finding": "The admitted path sends setHidden:NO, queries context +0x8 bounds and sends two frame updates before options dictionary construction, key generation and updateLayer:key:rendererWork:. Empty/zero gating is local to this helper; earlier caller work and sibling/direct producers remain outside it."
+      }
+    ]
+  },
+  "inference": "Refines menu-pill-boundary-static.json: an empty rectangle can bypass this helper's scalar dependency and renderer work, but still hides a layer. An exact zero scalar similarly skips its renderer, while nulling session state has an unchecked downstream load. Neither route establishes no creation/render/update work or a client-safe ObjC suppression seam.",
+  "candidate_objc_seam": "PKGCoreUITransaction updateLayer:key:rendererWork: remains unvalidated; this helper's visibility gate does not broaden its coverage to caller or C surface producers.",
+  "remaining_unknowns": [
+    "Session chain validity invariants and scalar writers/ranges",
+    "Caller geometry ownership and client-visible effects of empty pill bounds",
+    "CoreUI implementation, cache/ownership contracts and a service-preserving shutdown boundary"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-pill-gate-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false,
+    "reason": "Documentation-only static analysis; saved assembly SHA-256 verified"
+  }
+}

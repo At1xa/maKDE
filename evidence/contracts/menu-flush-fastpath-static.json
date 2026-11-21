@@ -1,0 +1,49 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static review of saved Ghidra assembly only; no runtime or project changes.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": [
+    {
+      "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+      "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+      "symbol": "rebuild_one_menu_bar",
+      "observations": [
+        {
+          "range": "0x185cf6a64-0x185cf6a88",
+          "finding": "Second argument x1 is saved at stack +0x50; fourth argument x3 is saved in x24. The symbol labels that fourth argument PKGMenuBarRebuildType, but enumerator meanings are not recovered here."
+        },
+        {
+          "range": "0x185cf765c-0x185cf7694",
+          "finding": "A fast path requires w24 == 1, context byte +0x70 nonzero and context byte +0x71 equal to (w26 & 1). A null saved second argument branches directly to 0x185cf8984. Otherwise it calls copy_menu_space_flush_region at 0x185cf7688, stores x0 through the saved second argument at 0x185cf7690, then branches to 0x185cf8984. This bypasses the later update_menu_bar_layers call and title-surface work, but not earlier work in the function."
+        },
+        {
+          "range": "0x185cf88c0-0x185cf88dc",
+          "finding": "The later path destroys its WSCAContextScopeTransaction, checks the same saved output pointer, calls copy_menu_space_flush_region at 0x185cf88d4 and stores the result through that pointer. Thus flush-region output is also reachable after the surface update path."
+        },
+        {
+          "range": "0x185cf8984-0x185cf8988",
+          "finding": "The fast-path target loads the saved autorelease pool and calls objc_autoreleasePoolPop before the normal epilogue. It is an existing cleanup boundary, not evidence that arbitrary returns elsewhere preserve ownership."
+        }
+      ]
+    },
+    {
+      "path": "research/local/decompiled/SkyLight/185cfe00c.asm",
+      "sha256": "8e69da8891499b6dbffb17530ea81c3528b4f6547a9fb4ea72c985f65c85844b",
+      "symbol": "CGXUpdateMenuBarLayers",
+      "range": "0x185cfe070-0x185cfe098",
+      "finding": "After update_menu_bar_layers returns, the wrapper calls copy_menu_space_flush_region unconditionally; only a null returned region skips WSFlushWindowList. There is no inspected renderer-result test between the update and region request."
+    }
+  ],
+  "inference": "The existing rebuild fast path is not a zero-work shutdown control: it may request a flush region despite bypassing later rendering. Suppressing PKGCoreUITransaction updateLayer:key:rendererWork: does not itself control either caller's subsequent region request. Region allocation, damage consumption, emptiness and actual flush behavior cannot be inferred without the helper implementation and consumers of the rebuild output.",
+  "candidate_objc_seam": "PKGCoreUITransaction updateLayer:key:rendererWork: remains an unvalidated producer candidate; no client-safe ObjC shutdown seam is established.",
+  "next_static_boundary": "Export copy_menu_space_flush_region at 0x185cf921c read-only and inspect rebuild output consumers; its .asm/.c exports are absent from the inspected saved directory. Do not change the output pointer, context flags or damage state based on these call sites.",
+  "limitations": "No runtime calls, native shutdown, client compatibility, reservation semantics, fidelity or performance parity established.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-flush-fastpath-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

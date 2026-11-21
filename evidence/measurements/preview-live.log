@@ -1,0 +1,17 @@
+Building 144 6000px images in 24 folders...
+Baseline: 36 folders seen; previews reset. Rendering (cold cache)...
+Time until every preview appeared: 0.90s (ready=1)
+PASS: Finder draws folder previews (61 folders seen, 32 with previews, 3 MiB cached, 54 renders, 0 waiting).
+No shareable Finder window found for a screenshot.
+Finder sample: research/evidence/finder-preview.sample.txt
+Threads running preview:: code in the sample (main thread must not appear):
+  18 Thread_1184714 ()
+  18 Thread_1184711 ()
+  17 Thread_1184713 ()
+  11 Thread_1184712 ()
+   2 Thread_1184774 (DispatchQueue_312:)
+   2 Thread_1184713 (DispatchQueue_10:)
+   2 Thread_1184712 (DispatchQueue_10:)
+   2 Thread_1184711 (DispatchQueue_10:)
+Main-thread preview:: frame count: 0
+live rc=0

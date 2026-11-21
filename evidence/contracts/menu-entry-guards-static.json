@@ -1,0 +1,33 @@
+{
+  "date": "2026-10-18",
+  "method": "Read-only review of saved Ghidra assembly; no runtime calls or project changes.",
+  "scope": "Saved macOS 14.5 build 23F79 arm64e SkyLight only.",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+    "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+    "symbol": "rebuild_one_menu_bar",
+    "observations": [
+      {
+        "range": "0x185cf6a78-0x185cf6a90; 0x185cf898c-0x185cf89d0",
+        "finding": "A null first argument or nonzero byte at its offset 0xb3 branches directly to the stack-check/return epilogue, before autoreleasePoolPush. These guards skip the function body. The byte's meaning and writers are not established."
+      },
+      {
+        "range": "0x185cf6b04-0x185cf6b5c; 0x185cf737c-0x185cf7384",
+        "finding": "The code compares bounding-box heights in d8/d9. Equality plus a zero byte at managed-space offset 0xb2 jumps to 0x185cf737c, which continues with the context at offset 0xc8. This skips the intervening window creation/replacement block, not the whole rebuild function."
+      },
+      {
+        "range": "0x185cf6b60-0x185cf6ba4; 0x185cf7318-0x185cf737c",
+        "finding": "A nonzero byte reached through sessionControlRef -> +0x20 -> +0x90 -> +0x150 sets x28 to null and jumps to window replacement at 0x185cf7318, bypassing WSWindowCreate. The replacement code stores x28 into space offset 0x60 when different, conditionally releases the prior window after testing its bit 0x25, invalidates menu capture and continues. This branch is not an immediate return or a demonstrated shutdown mechanism."
+      }
+    ]
+  },
+  "limitations": "No flag names, safe setters, caller ABI, runtime reachability/frequency, work-area reservation or native rendering shutdown are established. Writers of offset 0xb3 and the session byte remain static follow-up targets; no mutation is authorized by these findings.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-entry-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

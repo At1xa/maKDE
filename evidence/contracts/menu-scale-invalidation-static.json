@@ -1,0 +1,36 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; saved macOS 14.5 build 23F79 arm64e SkyLight only",
+  "method": "Static saved assembly review; no runtime calls or project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+    "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+    "symbol": "rebuild_one_menu_bar",
+    "entry": "0x185cf6a30",
+    "observations": [
+      {
+        "range": "0x185cf79a8-0x185cf79dc",
+        "finding": "A nonnull display lookup result supplies s0 via authenticated virtual slot +0x90 at 0x185cf79d0. Null or empty lookup uses float 1.0 at 0x185cf79d8. The virtual target and semantic name of this scalar remain unresolved; scale is an interpretation of its subsequent use."
+      },
+      {
+        "range": "0x185cf79dc-0x185cf7a24",
+        "finding": "Null managed-space +0x60 or equality between window float +0x1c8 and s0 selects w27=0. Otherwise the caller writes s0 to window +0x1cc (a different field), calls CGXWindow::shape_window_with_rect at 0x185cf7a04, update_menu_bar_opaque_shape at 0x185cf7a0c and WSCaptureMenuInvalidate at 0x185cf7a14, then selects w27=1. Callee effects and whether +0x1c8 is later synchronized are not established here."
+      },
+      {
+        "range": "0x185cf7aec-0x185cf7b44; 0x185cf7b7c-0x185cf7ba0",
+        "finding": "After the shape branch, update_menu_status_on_space is called at 0x185cf7afc. At 0x185cf7b2c, w27 bit 0 set bypasses PKGSpaceIsOrderedIn and its false-result exit at 0x185cf7b38. Null AppMenuBarInfo or native window still exits; a zero selected source field also exits at 0x185cf7b78. Admitted paths call update_menu_bar_layers at 0x185cf7b8c then update_menu_bar_alpha_on_space at 0x185cf7ba0. The ordering predicate is therefore not an unconditional boundary for layer work."
+      }
+    ]
+  },
+  "inference": "The unequal-scalar path performs native window shape and invalidation work before the observed CoreUI submission, and can admit layer work despite an unordered Space. Suppressing only the CoreUI rendererWork message or relying on Space ordering cannot establish zero native creation/render/update work.",
+  "candidate_objc_seam": "No client-safe seam established; the shape/invalidation producers are C/C++ calls outside the observed CoreUI ObjC message boundary.",
+  "remaining_unknowns": ["Display virtual slot +0x90 implementation", "Window +0x1c8/+0x1cc contract and synchronization", "Shape/invalidation callee effects", "Client-safe suppression preserving running-bar services"],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-scale-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false
+  }
+}

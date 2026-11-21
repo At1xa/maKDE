@@ -1953,7 +1953,7 @@ test-suite: test-panel-state
 .PHONY: test-manuals
 test-manuals:
 	mandoc -T lint -W warning man/man*/*
-	@if command -v quire >/dev/null && test -d "$${MAK4_RESEARCH:-../mak4-research}/man"; then quire check; fi
+	@if command -v quire >/dev/null && test -d .quire/docs; then quire check; fi
 
 .PHONY: test-panel-process
 test-panel-process: build/panel-process-test build/panel-session build/panel-process-fixture

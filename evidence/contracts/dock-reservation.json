@@ -1,0 +1,83 @@
+{
+  "target": "macOS 14.5 arm64e Dock",
+  "uuid": "485b91459ff03738b6fddc9d9eb50e6c",
+  "sha256": "e71245cf14e3ae243e909108dad7a27c06a95db2d527bd594a3c68aeba3b81e2",
+  "rea_revision": "e5ee3ac658cd10ba23700e1757c86ce0a4520406",
+  "requests_completed": 4,
+  "functions_decompiled": 6,
+  "seed_validation": "All six entries checked against LC_FUNCTION_STARTS before analysis.",
+  "methods": [
+    {
+      "address": "0x100018d1c",
+      "finding": "Computes an integral Dock rectangle from orientation and current layout dimensions."
+    },
+    {
+      "address": "0x100018364",
+      "finding": "Animation thread refreshes the reservation after relevant layout dimensions change."
+    },
+    {
+      "address": "0x100036274",
+      "finding": "Event dispatcher includes a reservation update with integer argument 1."
+    },
+    {
+      "address": "0x100065610",
+      "finding": "Normalized-size path computes an integer size from 112*x+16 and can update reservation with argument 1."
+    },
+    {
+      "address": "0x1000656e0",
+      "finding": "Immediate normalized-size path recomputes layout and updates reservation with argument 1."
+    },
+    {
+      "address": "0x100067810",
+      "finding": "Display-change handler updates reservation with integer argument 4."
+    }
+  ],
+  "wrapper": {
+    "address": "0x10003572c",
+    "observed_registers_at_skylight_call": {
+      "w0": "connection",
+      "x1": "caller-supplied integer, low 32 bits also broadcast",
+      "x2": "orientation code 2/3/4",
+      "d0_d3": "rectangle components"
+    },
+    "scope": "Register mapping checked against disassembly. The caller-supplied integer must not be treated as a display ID."
+  },
+  "skylight": {
+    "sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+    "source": "Read-only export from existing Ghidra project; extracted shared-cache image is not a standalone loadable Mach-O.",
+    "set_dock_rect_address": "0x185d567b4",
+    "set_menu_bar_bounds_address": "0x185d56b98",
+    "observations": [
+      "Dock rectangle client serializes four doubles as floats and two 32-bit integers into one-way Mach message 0x7306.",
+      "Menu-bar bounds client validates revealAmount in [0,1] unless the reset flag is set; invalid connection/reveal reports error 1002.",
+      "SLSSetDockRectWithReason emits the same message 0x7306 as the orientation variant, with zero orientation. The integer is the reason field, not a display identifier.",
+      "SLSGetDockRectWithOrientation accepts connection ID, CGRect output, reason output and orientation output; reason/orientation are 32-bit out parameters. On failed reply it writes a null CGRect.",
+      "The server SetDockRectWithReason handler stores the rectangle and reason/orientation pair in session data. This does not itself establish visibleFrame reservation semantics."
+    ],
+    "uuid": "995bcbdd56563d16bfa10ab357c2a13e"
+  },
+  "local_evidence": "research/local/continuation-pass/dock-reservation/",
+  "scope": "Static setter evidence and one UUID-guarded read-only getter probe. No reservation or menu-bar hiding mutation is implemented or performed. Setter semantics, permissions, per-display behavior and exact restoration require validation.",
+  "live_read_only_probe": {
+    "reason": 5,
+    "operation": "SLSGetDockRectWithOrientation",
+    "rectangle": {
+      "y": 900,
+      "x": 471,
+      "width": 498,
+      "height": 0
+    },
+    "displays": [
+      {
+        "id": 1,
+        "frame": "{{0, 0}, {1440, 900}}",
+        "visibleFrame": "{{0, 0}, {1440, 875}}"
+      }
+    ],
+    "image_uuid": "995bcbdd56563d16bfa10ab357c2a13e",
+    "visible_frames_unchanged": true,
+    "orientation": 2,
+    "evidence": "research/local/continuation-pass/dock-reservation-live.json",
+    "scope": "Getter ABI/output validated for the admitted image. Setter ABI, write authorization and reservation effects have not been exercised."
+  }
+}

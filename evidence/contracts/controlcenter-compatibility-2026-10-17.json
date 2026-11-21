@@ -1,0 +1,371 @@
+{
+  "date": "2026-10-17",
+  "branch": "menubar-replacement",
+  "os": "14.5",
+  "architecture": "arm64",
+  "scope": "Verified compatibility improvements; complete replacement and overall performance parity remain unfinished",
+  "controlcenter": {
+    "pid_retained": 43895,
+    "hosted_items": 8,
+    "screens": [
+      "{{0, 0}, {1440, 900}}"
+    ],
+    "stock_popup": [
+      "{{960, 54}, {490, 822}}"
+    ],
+    "positions": {
+      "floating": {
+        "popup": [
+          960.0,
+          0.0,
+          490.0,
+          822.0
+        ],
+        "native_size_preserved": true,
+        "native_roots_restored": true,
+        "popup_after_restore": [
+          "{{960, 54}, {490, 822}}"
+        ]
+      },
+      "bottom": {
+        "popup": [
+          960.0,
+          40.0,
+          490.0,
+          822.0
+        ],
+        "native_size_preserved": true,
+        "native_roots_restored": true,
+        "popup_after_restore": [
+          "{{960, 54}, {490, 822}}"
+        ]
+      },
+      "top": {
+        "popup": [
+          960.0,
+          46.0,
+          490.0,
+          822.0
+        ],
+        "native_size_preserved": true,
+        "native_roots_restored": true,
+        "popup_after_restore": [
+          "{{960, 54}, {490, 822}}"
+        ]
+      }
+    },
+    "native_roots_restored": true,
+    "preview_left_off": true,
+    "final_local_artifacts": "research/local/controlcenter-final-pass2/",
+    "module_checks": {
+      "BentoBox": {
+        "exit": 0,
+        "positions": {
+          "floating": {
+            "popup": [
+              960.0,
+              0.0,
+              490.0,
+              822.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{960, 54}, {490, 822}}"
+            ]
+          },
+          "bottom": {
+            "popup": [
+              960.0,
+              40.0,
+              490.0,
+              822.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{960, 54}, {490, 822}}"
+            ]
+          },
+          "top": {
+            "popup": [
+              960.0,
+              46.0,
+              490.0,
+              822.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{960, 54}, {490, 822}}"
+            ]
+          }
+        }
+      },
+      "WiFi": {
+        "exit": 0,
+        "positions": {
+          "floating": {
+            "popup": [
+              940.0,
+              0.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{769, 59}, {510, 817}}"
+            ]
+          },
+          "bottom": {
+            "popup": [
+              769.0,
+              40.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{769, 59}, {510, 817}}"
+            ]
+          },
+          "top": {
+            "popup": [
+              769.0,
+              51.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{769, 59}, {510, 817}}"
+            ]
+          }
+        }
+      },
+      "Bluetooth": {
+        "exit": 0,
+        "positions": {
+          "floating": {
+            "popup": [
+              940.0,
+              0.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{1111, 59}, {510, 817}}"
+            ]
+          },
+          "bottom": {
+            "popup": [
+              940.0,
+              40.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{1111, 59}, {510, 817}}"
+            ]
+          },
+          "top": {
+            "popup": [
+              940.0,
+              51.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{1111, 59}, {510, 817}}"
+            ]
+          }
+        }
+      },
+      "Battery": {
+        "exit": 0,
+        "positions": {
+          "floating": {
+            "popup": [
+              940.0,
+              0.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{731, 59}, {510, 817}}"
+            ]
+          },
+          "bottom": {
+            "popup": [
+              731.0,
+              40.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{731, 59}, {510, 817}}"
+            ]
+          },
+          "top": {
+            "popup": [
+              731.0,
+              51.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{731, 59}, {510, 817}}"
+            ]
+          }
+        }
+      },
+      "Sound": {
+        "exit": 0,
+        "positions": {
+          "floating": {
+            "popup": [
+              933.0,
+              0.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{1073, 59}, {510, 817}}"
+            ]
+          },
+          "bottom": {
+            "popup": [
+              940.0,
+              40.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{1073, 59}, {510, 817}}"
+            ]
+          },
+          "top": {
+            "popup": [
+              940.0,
+              51.0,
+              510.0,
+              817.0
+            ],
+            "native_size_preserved": true,
+            "native_roots_restored": true,
+            "popup_after_restore": [
+              "{{1073, 59}, {510, 817}}"
+            ]
+          }
+        }
+      },
+      "NowPlaying": {
+        "exit": 0,
+        "positions": {
+          "floating": {
+            "inactive_native_module": true,
+            "native_roots_restored": true
+          },
+          "bottom": {
+            "inactive_native_module": true,
+            "native_roots_restored": true
+          },
+          "top": {
+            "inactive_native_module": true,
+            "native_roots_restored": true
+          }
+        }
+      }
+    },
+    "final_module_artifacts": "research/local/controlcenter-modules-final-pass2/"
+  },
+  "status_lifecycle": {
+    "checks": [
+      "inspection reports native layouts without moving views",
+      "invalid config is rejected without hosting",
+      "concurrent callers keep independent response pointers",
+      "set hosts menu and action items, leaves custom view",
+      "menu pops from the rehosted button in screen coordinates",
+      "right and left mouse events through the host open the same menu",
+      "menu-less button keeps its native action",
+      "cmd-drag off the native bar is refused safely on rehosted buttons",
+      "cmd-drag over the native bar runs the native status item drag",
+      "length change relayouts once through the frame event",
+      "hiding and showing an item follows item.visible without refresh",
+      "restore during tracking cancels and closes later",
+      "set during tracking rehosts cleanly",
+      "top and floating geometry follow bar.json",
+      "queued work from an old installation does not relayout the new one",
+      "a narrow floating surface keeps a fitting status group inside its bounds",
+      "a nested popup leaves the outer menu cancellable",
+      "a button KVO subclassed while hosted is hosted again after KVO leaves",
+      "releasing an item without removeStatusItem drops its host",
+      "a new item is adopted from its window event and removal drops it",
+      "after restore and a new set, only the new installation adopts",
+      "a second build retires the first",
+      "customViews hosts a custom view with its own clicks, popover anchor and exact restore",
+      "module popups of rehosted custom items stay on screen; others and restore stay native",
+      "final restore is exact"
+    ],
+    "count": 25,
+    "failures": 0,
+    "local_log": "research/local/status-final-verified-pass2.log",
+    "final_local_log": "research/local/status-bounds-isolated-pass2.log"
+  },
+  "checks": {
+    "make_test": "passed",
+    "menu_bar_and_events": "passed",
+    "control_port_two_process": "passed",
+    "native_titles_plain_and_sandbox": "passed",
+    "native_status_plain_and_sandbox": "passed",
+    "interleaved_two_owner_slots": "passed",
+    "wifi_callback_regression": "passed",
+    "wifi_thread_sanitizer": "passed"
+  },
+  "rea": {
+    "repo": "https://github.com/morluto/rea",
+    "commit": "e5ee3ac658cd10ba23700e1757c86ce0a4520406",
+    "target_uuid": "222bb8872e443d95bed581f8c80d8805",
+    "target_sha256": "32af71d6a5132ffeeeaa1923f86f4ee3f79e2c4d3d7a9055cc757128cdb1e36c",
+    "requests_completed": 8,
+    "functions_decompiled": 7,
+    "functions_requested": 7,
+    "local_artifacts": "research/local/rea-compatibility-pass2/",
+    "tracked_recipe_verified": true,
+    "tracked_recipe_artifacts": "research/local/rea-placement-verified-pass2/"
+  },
+  "helpers": [
+    "Claude CLI claude-opus-5-5",
+    "OpenCode opencode/big-pickle"
+  ],
+  "remaining": [
+    "global compressed status layout",
+    "off-native-bar Cmd-drag",
+    "keyboard and AX initiated native modules",
+    "native reservation and suppression",
+    "multiple displays, fullscreen and Spaces",
+    "whole-system resource and latency performance gates",
+    "first-load worker-exit verification and retained mappings",
+    "active Now Playing controls, clock/notification center and privacy indicator interactions",
+    "native module resize and source movement while open"
+  ]
+}

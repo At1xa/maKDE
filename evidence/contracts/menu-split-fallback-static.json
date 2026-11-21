@@ -1,0 +1,41 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; saved macOS 14.5 build 23F79 arm64e SkyLight only",
+  "method": "Static saved assembly review; no runtime calls or project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+    "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+    "symbol": "rebuild_one_menu_bar",
+    "entry": "0x185cf6a30",
+    "observations": [
+      {
+        "range": "0x185cf864c-0x185cf8704",
+        "finding": "Equal source/split widths, zero height, exceeded compositor limits or failed Text Layer Surface allocation select 0x185cf86e8. This continuation conditionally releases the logo surface x25, clears x25 and x27, and sets w19=1. Successful text copying instead sets w19=0 at 0x185cf86e0. These routes converge at 0x185cf8708; the fallback does not exit the function."
+      },
+      {
+        "range": "0x185cf8708-0x185cf87c0",
+        "finding": "Both routes send setFrame: and setContentsScale: to context slots +0x58 and +0x68. The w19 low-bit test at 0x185cf875c skips only the +0x58 contents comparison/assignment on the fallback. Null x25 skips +0x68 assignment. Both routes still send setContentsChanged at 0x185cf87a0 and 0x185cf87a8. No setContents:nil is present in this fallback's inspected shared range; existing slot contents are not explicitly cleared here."
+      },
+      {
+        "range": "0x185cf87c4-0x185cf8868",
+        "finding": "After the contents-change messages, isHidden on context +0x20 and w23 XOR 1 select filter maintenance using the existing +0x58 compositingFilter. The create path calls filterWithType: at 0x185cf881c, selecting its type through context byte +0x71, then sets filters on both +0x58 and +0x68. The alternative can clear both filters at 0x185cf885c/0x185cf8868 or retain them. This is downstream layer-state work, not a guard around preceding content changes; filter type names and w23 semantics are not established by this range."
+      },
+      {
+        "range": "0x185cf886c-0x185cf88bc",
+        "finding": "The routes converge on context slot +0x60 frame, contents-scale and rasterization-scale messages. Its contents comparison uses original source x22, conditionally assigns that source at 0x185cf88b4, and sends setContentsChanged at 0x185cf88bc regardless of equality. Split fallback therefore leaves this original-source update path reachable, subject to the earlier compositor and helper-return guards."
+      }
+    ]
+  },
+  "inference": "Preventing split allocation/copy via the existing fallback would not stop downstream frame/scale/filter/content-change work and does not explicitly clear old split-slot contents in the reviewed range. Allocation failure is not an established UI-disable state.",
+  "candidate_objc_seam": "Neither split-failure routing nor the downstream isHidden query establishes a client-safe shutdown seam. PKGCoreUITransaction rendererWork suppression still does not cover this C producer and layer-message continuation.",
+  "next_static_boundary": "Resolve text_group_frame at 0x185cfaac8 and the CoreUI transaction implementations/other callers; inspect context-slot lifecycle before any suppression proposal.",
+  "limitations": "No runtime frequency, actual visible stale contents, filter implementation behavior, client compatibility, native shutdown, reservation, fidelity or performance parity established.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-split-fallback-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

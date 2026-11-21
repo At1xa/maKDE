@@ -1,0 +1,50 @@
+{
+  "barsEncoding" : "i20@0:8i16",
+  "framework" : "\/System\/Library\/PrivateFrameworks\/CoreWLANKit.framework\/Versions\/A\/CoreWLANKit",
+  "limitation" : "Tests the CWNetwork mapping helper; does not establish the native status glyph's producer or event latency.",
+  "maximumEncoding" : "i16@0:8",
+  "nativeMaximum" : 3,
+  "os" : "Version 14.5 (Build 23F79)",
+  "samples" : [
+    {
+      "kdeQuarter" : 0,
+      "nativeBars" : 1,
+      "rssi" : -100
+    },
+    {
+      "kdeQuarter" : 25,
+      "nativeBars" : 1,
+      "rssi" : -85
+    },
+    {
+      "kdeQuarter" : 25,
+      "nativeBars" : 2,
+      "rssi" : -84
+    },
+    {
+      "kdeQuarter" : 50,
+      "nativeBars" : 2,
+      "rssi" : -70
+    },
+    {
+      "kdeQuarter" : 50,
+      "nativeBars" : 3,
+      "rssi" : -69
+    },
+    {
+      "kdeQuarter" : 75,
+      "nativeBars" : 3,
+      "rssi" : -68
+    },
+    {
+      "kdeQuarter" : 100,
+      "nativeBars" : 3,
+      "rssi" : -56
+    },
+    {
+      "kdeQuarter" : 100,
+      "nativeBars" : 3,
+      "rssi" : -35
+    }
+  ]
+}

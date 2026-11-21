@@ -1,0 +1,16 @@
+clang++ -std=c++17 -O2 -Wall -Wextra tests/preview-benchmark.cpp -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -lz -framework QuickLook -framework CoreServices -o build/preview-benchmark
+python3 tests/preview-benchmark.py
+Fixtures: /var/folders/yb/g3t_4r_d2y77vsgwfx64h9z00000gn/T/mak4-preview-bench.xbcucxo2
+folder       state  n median_ms   max_ms med_cpu_ms peak_MiB
+audio-art    cold   7      8.96     9.02      11.96     22.2
+audio-art    warm   7      3.82     4.00       6.88     21.8
+audio-no-art cold   7      5.95     6.96      12.85     20.4
+audio-no-art warm   7      5.45     5.78      12.56     19.7
+images       cold   7      9.37     9.82      12.15     21.5
+images       warm   7      3.98     4.20       6.89     21.4
+pdfs         cold   7     37.15    44.10       7.33     25.0
+pdfs         warm   7      2.43     2.53       4.69     23.3
+subfolders   cold   7      0.18     0.19       0.19     24.7
+subfolders   warm   7      0.17     0.18       0.18     22.8
+videos       cold   7    120.94   149.91     115.12     24.7
+videos       warm   7      3.43     3.54       5.93     22.8

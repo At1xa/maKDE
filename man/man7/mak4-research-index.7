@@ -180,28 +180,6 @@ Analysis programs are in the checkout's
 .Pa scripts/ ;
 their output goes to
 .Pa build/probe/ .
-.Sh FILES
-The research directory is outside the checkout, at \f(CR$MAK4_RESEARCH\fR or
-.Pa ../mak4-research .
-.Bl -tag -width 17n
-.It Pa man/
-The Markdown sources of these manuals.
-.It Pa work/
-Remaining work, one quire todo page per area, read as \f(CRtodo/\fR\fIPATH\fR; \f(CRtodo/README\fR is the index.
-.It Pa CANDIDATES.md
-Dependencies to examine for replacement and proposed tools.
-A reference record.
-.It Pa DEPENDENCIES.md
-Dependencies retained for the current replacement review.
-A reference record.
-.It Pa evidence/
-Unique findings and reproducibility inputs, with hashes and a path map in
-.Pa local/evidence .
-Raw inputs are not working instructions.
-.It Pa local/
-Tooling state: extracted binaries, saved analysis projects, decompilations
-and tool dependencies.
-.El
 .Sh SEE ALSO
 .Xr mak4 1 ,
 .Xr mak4-composition-cache 3 ,

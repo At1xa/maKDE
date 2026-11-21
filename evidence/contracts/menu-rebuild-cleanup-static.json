@@ -1,0 +1,41 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; saved macOS 14.5 build 23F79 arm64e SkyLight only",
+  "method": "Static saved assembly review; no runtime calls or project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf6a30.asm",
+    "sha256": "a7659e67c6c7141dc2fcbaf1682b7b22ac120479520b2b965db7eb558a0e92e9",
+    "symbol": "rebuild_one_menu_bar",
+    "entry": "0x185cf6a30",
+    "observations": [
+      {
+        "range": "0x185cf88c0-0x185cf88f8",
+        "finding": "The surface continuation destroys WSCAContextScopeTransaction at 0x185cf88c4, conditionally copies a flush region to the supplied output, then writes 1 to managed-space byte +0xb1. It conditionally releases a shared-count object loaded from stack +0x88 before reaching 0x185cf88fc. Destructor effects and byte semantics are not established by these instructions."
+      },
+      {
+        "range": "0x185cf88fc-0x185cf8974",
+        "finding": "The common continuation skips to 0x185cf8978 when d8 equals zero or managed-space byte +0xb1 is nonzero. Consequently the preceding surface path's write of 1 skips the reposition/status calls on this route. Other entries can reach the conditional path: if x22 and managed-space +0x60 exist, it selects one of four 32-bit fields at x22 +0x10/+0x14/+0x18/+0x1c using context +0x71 and w23; a nonzero selected field also skips. Otherwise it calls reposition_one_menu_bar at 0x185cf8960 and update_menu_status_on_space at 0x185cf8974, both with d0 zero. Their implementations and broader effects remain unreviewed here."
+      },
+      {
+        "range": "0x185cf7b2c-0x185cf7bb0",
+        "finding": "Existing guards branch directly to 0x185cf88fc for an unordered Space (unless w27 bit 0 bypasses that test), null x22, null managed-space +0x60 or a zero selected source field. A later rebuild-type-2/+0xb1 gate also branches there, but only after update_menu_bar_layers at 0x185cf7b8c and update_menu_bar_alpha_on_space at 0x185cf7ba0. Thus reaching the common continuation does not by itself prove that no layer work occurred."
+      },
+      {
+        "range": "0x185cf8978-0x185cf89d0",
+        "finding": "The common tail conditionally releases a second shared-count object from stack +0x68, pops the autorelease pool at 0x185cf8988, checks the stack canary and restores registers. The surface-specific destructor/release and common-tail release are distinct cleanup obligations; jumping directly to the final machine epilogue would bypass observed cleanup. Ownership acquisition and destructor behavior require separate review before any return substitution."
+      }
+    ]
+  },
+  "inference": "The shared continuation combines conditional reposition/status work with ownership cleanup. Neither its +0xb1 gate nor the existing rebuild-type-2 branch is an established no-creation/no-update switch. A synthetic early return cannot be justified from the final epilogue alone.",
+  "candidate_objc_seam": "No client-safe ObjC shutdown seam established. Suppressing CoreUI rendererWork still leaves the separately recorded title producers and this caller's state/cleanup contracts.",
+  "next_static_boundary": "Resolve text_group_frame at 0x185cfaac8, CoreUI transaction implementations and the ownership acquisitions matching stack +0x68/+0x88 before proposing suppression.",
+  "limitations": "No runtime frequency, client compatibility, reservation, native shutdown, fidelity or performance parity established. No runtime calls, captures, application/configuration/injected-code or saved-project changes.",
+  "verification": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-rebuild-cleanup-unattended/make-test.log",
+    "full_suite_pass_verified": false,
+    "focused_test_added": false
+  }
+}

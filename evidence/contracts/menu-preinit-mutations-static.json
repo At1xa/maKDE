@@ -1,0 +1,45 @@
+{
+  "date": "2026-10-19",
+  "scope": "Requested item 1; macOS 14.5 build 23F79 arm64e SkyLight",
+  "method": "Static saved assembly review only; no runtime or saved-project changes",
+  "image_sha256": "ffde392af82e741750502e48f118c27e5ca26127f8a3aa072547c2d5e1396681",
+  "evidence": {
+    "path": "research/local/decompiled/SkyLight/185cf9dc0.asm",
+    "sha256": "d7c1918488734eda797ff28aee02d51807501945526f00650b7adace5118204f",
+    "symbol": "update_menu_bar_layers",
+    "entry": "0x185cf9dc0",
+    "observations": [
+      {
+        "range": "0x185cf9f68-0x185cf9fac",
+        "finding": "w23 bit 0 clear branches at 0x185cf9f6c to 0x185cfa038, skipping background-color/filter setup. The set branch checks four static color initialization guards before the shared color-selection sequence. The inspected normal continuation, not the initialization slow paths, is traced below."
+      },
+      {
+        "range": "0x185cf9fb0-0x185cf9ff4",
+        "finding": "Context byte +0x71, saved in w25, selects solid dark/light globals for setBackgroundColor: on context slot +0x10 at 0x185cf9fd0. It also selects darken/lighten globals for setBackgroundColor: on slot +0x18 at 0x185cf9ff4. These are two distinct caller-side messages before CoreUI transaction allocation."
+      },
+      {
+        "range": "0x185cf9ff8-0x185cfa034",
+        "finding": "The same w25 selects between two filter-type pointers; filterWithType: at 0x185cfa01c supplies the argument for setCompositingFilter: on context slot +0x18 at 0x185cfa028. Its receiver class and selected type values are not resolved by these pointer labels. w2 then becomes (w25 == 0) before joining 0x185cfa03c."
+      },
+      {
+        "range": "0x185cfa038-0x185cfa068",
+        "finding": "The predicate-clear branch sets w2=1; both branches send setHidden: to context slot +0x60 at 0x185cfa040, query WSWindowGetCanonicalResolution at 0x185cfa048, then allocate/init PKGCoreUITransaction at 0x185cfa058/0x185cfa064. The visibility message and resolution query therefore precede both candidate transaction methods."
+      }
+    ]
+  },
+  "inference": "Even interception at PKGCoreUITransaction allocation or initialization would occur after the observed caller-side color/filter/visibility messages. Selecting the predicate-clear branch skips color/filter setup but retains visibility and resolution work. Together with the earlier scope setup and independent C title-surface producers, this rules out treating the CoreUI class alone as a complete no-update boundary.",
+  "candidate_objc_seam": "No client-safe ObjC shutdown seam established. Message call sites establish ordering only, not an authorized or ABI-validated hook; actual setter work, nil receiver cases and cache behavior are unresolved.",
+  "remaining_unknowns": [
+    "CoreUI transaction selector implementations and renderer block scheduling",
+    "Context slot ownership and selected filter types",
+    "Static color initialization slow-path effects",
+    "Client contracts for suppressing earlier callers while preserving advertised menu-bar services"
+  ],
+  "validation": {
+    "make_test_exit": 2,
+    "failure": "menu-background-test: FAIL: unchanged update did work",
+    "log": "research/local/menu-preinit-unattended/make-test.log",
+    "full_suite_exit_zero_verified": false,
+    "focused_test_added": false
+  }
+}
