@@ -29,6 +29,13 @@ is cached and refreshed only for relevant model changes or explicit actions.
 Folder previews use four workers, directory-level FSEvents and a bounded image
 cache.
 Clock timers align with the next minute and are disabled when unused.
+.Pp
+Clock, badge and tray labels share Core Text line construction in
+.Pa src/text-line.h .
+Callers retain their sizing and colour rules and own the
+returned lines.
+The clock cache and prepared badge geometry remain independent.
+.Pp
 Status source hosts keep layout active for gesture correctness; do not freeze an
 interactive host as a rendering optimization.
 .Pp
@@ -57,7 +64,7 @@ frame-piece classifier
 The WindowServer runtime retires native outputs and leaves panel artwork to
 the panel host.
 Runtime replacement replays the recorded retirement settings.
-.Pp
+.Ss Measurements
 \f(CRMAK4_PROFILE_PANEL=1\fR logs background, content, remote, display and commit durations;
 \f(CRpanel status\fR reports animationFrames and animationMaxMs.
 These are own-process

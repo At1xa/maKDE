@@ -7,6 +7,7 @@
 
 #include "task-geometry.h"
 #include "task-badge.h"
+#include "../text-line.h"
 
 static CGPathRef pill(struct mak4_task_rect rect, double inset);
 
@@ -59,45 +60,21 @@ static CTLineRef
 line(CFStringRef text, CTFontRef family, double pixel, const double rgb[3],
     struct mak4_badge_layout *badge)
 {
-	const void *keys[] = {kCTFontAttributeName,
-	    kCTForegroundColorAttributeName};
-	const void *values[2];
-	CTFontRef face;
 	CGColorRef color;
-	CFDictionaryRef attributes = NULL;
-	CFAttributedStringRef string = NULL;
 	CTLineRef result = NULL;
 	CGFloat above, below;
 
-	face = family ? CTFontCreateCopyWithAttributes(family, pixel, NULL,
-	    NULL) : CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, pixel,
-	    NULL);
 	color = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], 1);
-	if (!face || !color)
-		goto done;
-	values[0] = face;
-	values[1] = color;
-	attributes = CFDictionaryCreate(NULL, keys, values, 2,
-	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	if (attributes)
-		string = CFAttributedStringCreate(NULL, text, attributes);
-	if (string)
-		result = CTLineCreateWithAttributedString(string);
+	if (!color)
+		return NULL;
+	result = mak4_text_line(text, family, color, pixel);
+	CGColorRelease(color);
 	if (result) {
 		badge->width = CTLineGetTypographicBounds(result, &above,
 		    &below, NULL);
 		badge->ascent = above;
 		badge->descent = below;
 	}
-done:
-	if (string)
-		CFRelease(string);
-	if (attributes)
-		CFRelease(attributes);
-	if (color)
-		CGColorRelease(color);
-	if (face)
-		CFRelease(face);
 	return result;
 }
 

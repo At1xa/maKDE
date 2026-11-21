@@ -4,44 +4,20 @@
 #include <string.h>
 
 #include "clock-line.h"
+#include "../text-line.h"
 
 static CTLineRef
 line(CFStringRef text, CTFontRef source, CGColorRef color, double pixel)
 {
-	const void *keys[] = {kCTFontAttributeName,
-	    kCTForegroundColorAttributeName};
-	const void *values[2];
-	CTFontRef font;
 	CGColorRef foreground;
-	CFDictionaryRef attributes;
-	CFAttributedStringRef string;
 	CTLineRef result;
 
-	font = source ? CTFontCreateCopyWithAttributes(source, pixel, NULL,
-	    NULL) : CTFontCreateUIFontForLanguage(kCTFontUIFontSystem,
-	    pixel, NULL);
 	foreground = color ? CGColorRetain(color) :
 	    CGColorCreateGenericGray(0, 1);
-	if (!font || !foreground) {
-		if (font)
-			CFRelease(font);
-		if (foreground)
-			CGColorRelease(foreground);
+	if (!foreground)
 		return NULL;
-	}
-	values[0] = font;
-	values[1] = foreground;
-	attributes = CFDictionaryCreate(NULL, keys, values, 2,
-	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	string = attributes ? CFAttributedStringCreate(NULL, text,
-	    attributes) : NULL;
-	result = string ? CTLineCreateWithAttributedString(string) : NULL;
-	if (string)
-		CFRelease(string);
-	if (attributes)
-		CFRelease(attributes);
+	result = mak4_text_line(text, source, foreground, pixel);
 	CGColorRelease(foreground);
-	CFRelease(font);
 	return result;
 }
 

@@ -52,6 +52,7 @@ build/%-core: src/%.cpp src/iconcache.hpp src/image.h src/fit.hpp src/preview.hp
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/control-client.h
 build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.h src/panel/icon-highlight.h
+build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/text-line.h
 build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/menubar/status-activation.h build/status-activation.o
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-metrics.o
 build/panel-row-test: src/panel/tray-grid.h build/tray-metrics.o
@@ -1504,7 +1505,7 @@ test-status-views: build/status-views-test
 	./build/status-views-test
 test-suite: test-status-views
 
-build/tray-art.o: src/panel/tray-art.c src/panel/tray-art.h src/image.h
+build/tray-art.o: src/panel/tray-art.c src/panel/tray-art.h src/image.h src/text-line.h
 
 build/tray-battery.o: src/panel/tray-battery.c src/panel/tray-battery.h src/menubar/battery-icon.h
 
@@ -2022,7 +2023,14 @@ build/panel-session: src/panel/session.c
 	@mkdir -p build
 	$(CC) -std=c11 -O2 -Wall -Wextra $< -o $@
 
-build/clock-line.o: src/panel/clock-line.c src/panel/clock-line.h
+build/clock-line.o: src/panel/clock-line.c src/panel/clock-line.h src/text-line.h
+
+build/text-line-test: tests/text-line.c src/text-line.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework CoreFoundation -framework CoreGraphics -framework CoreText -o $@
+.PHONY: test-text-line
+test-text-line: build/text-line-test
+	./build/text-line-test
+test-suite: test-text-line
 
 build/preview-metrics.o: src/panel/preview-metrics.c src/panel/preview-metrics.h
 
@@ -2373,9 +2381,9 @@ test-suite: test-badge-text
 
 build/task-geometry.o: src/panel/task-geometry.c src/panel/task-geometry.h
 
-build/task-badge.o: src/panel/task-badge.c src/panel/task-badge.h src/panel/task-geometry.h
+build/task-badge.o: src/panel/task-badge.c src/panel/task-badge.h src/panel/task-geometry.h src/text-line.h
 
-build/badge-render-test: tests/badge-render.c src/panel/task-badge.c src/panel/task-badge.h src/panel/task-geometry.h build/task-geometry.o
+build/badge-render-test: tests/badge-render.c src/panel/task-badge.c src/panel/task-badge.h src/panel/task-geometry.h src/text-line.h build/task-geometry.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/task-geometry.o -framework CoreFoundation -framework CoreGraphics -framework CoreText -o $@
 
 .PHONY: test-badge-render

@@ -21,6 +21,7 @@
 #include "../panel/tray-art.h"
 #include <Carbon/Carbon.h>
 #include <CoreText/CoreText.h>
+#include "../text-line.h"
 #include <atomic>
 #include <dispatch/dispatch.h>
 #include <unordered_set>
@@ -808,14 +809,12 @@ id titleImage(id self, SEL cmd) {
   CGImageRef icon = label.empty() ? iconImage("input-keyboard", true) : nullptr;
   double width = 22;
   if (!label.empty()) { // measure the label as tray_art_draw_cell lays it out
-    auto font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, nullptr);
-    const void *keys[] = {kCTFontAttributeName}, *values[] = {font};
-    auto attrs = CFDictionaryCreate(nullptr, keys, values, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     auto string = CFStringCreateWithCString(nullptr, label.c_str(), kCFStringEncodingUTF8);
-    auto attributed = CFAttributedStringCreate(nullptr, string, attrs);
-    auto line = CTLineCreateWithAttributedString(attributed);
+    auto line = mak4_text_line(string, nullptr, nullptr, 13);
+    if(string)CFRelease(string);
+    need(line,"Cannot prepare input source label");
     width = std::ceil(CTLineGetTypographicBounds(line, nullptr, nullptr, nullptr));
-    CFRelease(line); CFRelease(attributed); CFRelease(string); CFRelease(attrs); CFRelease(font);
+    CFRelease(line);
   }
   // Drawn when AppKit draws the button.
   BOOL (^draw)(CGRect) = ^BOOL(CGRect rect) {

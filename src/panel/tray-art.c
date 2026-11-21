@@ -14,6 +14,7 @@
 
 #include "tray-art.h"
 #include "../image.h"
+#include "../text-line.h"
 #include "icon-highlight.h"
 #include "tray-placement.h"
 
@@ -76,35 +77,21 @@ tray_art_draw_cell(CGContextRef context, double width, double height,
     double scale, CGImageRef icon, const char *label, CGColorRef color)
 {
 	const double side = 22, gap = 3;
-	const void *keys[2], *values[2];
-	CTFontRef font;
 	CGRect placement;
-	CFDictionaryRef attributes;
 	CFStringRef string;
-	CFAttributedStringRef text;
 	CTLineRef line = NULL;
 	CGFloat ascent, descent;
 	double textwidth = 0, total, x;
 
 	if (label && *label && color) {
-		font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13,
-		    NULL);
-		keys[0] = kCTFontAttributeName;
-		keys[1] = kCTForegroundColorAttributeName;
-		values[0] = font;
-		values[1] = color;
-		attributes = CFDictionaryCreate(NULL, keys, values, 2,
-		    &kCFTypeDictionaryKeyCallBacks,
-		    &kCFTypeDictionaryValueCallBacks);
 		string = CFStringCreateWithCString(NULL, label,
 		    kCFStringEncodingUTF8);
-		text = CFAttributedStringCreate(NULL, string, attributes);
-		line = CTLineCreateWithAttributedString(text);
-		textwidth = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
-		CFRelease(text);
-		CFRelease(string);
-		CFRelease(attributes);
-		CFRelease(font);
+		line = mak4_text_line(string, NULL, color, 13);
+		if (line)
+			textwidth = CTLineGetTypographicBounds(line,
+			    NULL, NULL, NULL);
+		if (string)
+			CFRelease(string);
 	}
 	total = (icon ? side : 0) + (line ? textwidth + (icon ? gap : 0) : 0);
 	placement = tray_content_rect(CGSizeMake(width, height),
