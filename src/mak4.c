@@ -2507,13 +2507,11 @@ do_module(const char *name, const char *verb, int argc, char **argv)
 			mapped = "apply";
 		else if (!strcmp(verb, "off"))
 			mapped = "restore";
-		else if (!strcmp(verb, "status"))
-			mapped = "verify";
 		build_targets(targets, LEN(targets));
 		rc = theme_run(root, mapped, argc, argv);
 		if (rc)
 			return rc;
-		if (strcmp(mapped, "verify")) {
+		if (strcmp(mapped, "status")) {
 			set_mark("icon-theme",
 			    !strcmp(mapped, "restore") ? "off" : "on");
 			return restart_dock_finder();
@@ -3038,7 +3036,7 @@ run_all(const char *verb, const char *only)
 	for (i = 0; i < LEN(modules); i++)
 		if (included(modules[i].name, only) && is_on(modules[i].name))
 			any = 1;
-	if (!strcmp(verb, "on") || any) {
+	if (!strcmp(verb, "on") || (!strcmp(verb, "off") && any)) {
 		begin("Requesting administrator rights");
 		if (elevate_once() && strcmp(verb, "off")) {
 			fputc('\n', stdout);
@@ -3103,7 +3101,8 @@ run_all(const char *verb, const char *only)
 	}
 	if (!only || !*only) {
 		setenv("MAK4_BUILT", "1", 1);
-		tidy_state();
+		if (strcmp(verb, "status"))
+			tidy_state();
 	}
 	phase("build and tidy");
 	if ((!only || !*only) && strcmp(verb, "status"))
@@ -3598,7 +3597,8 @@ main(int argc, char **argv)
 	if (!strcmp(command, "icon-theme")) {
 		const char *arg = nrest ? rest[0] : "status";
 
-		if (!strcmp(arg, "list") || !strcmp(arg, "update")) {
+		if (!strcmp(arg, "list") || !strcmp(arg, "update") ||
+		    !strcmp(arg, "verify")) {
 			const char *targets[] = {"build/appicon-core",
 			                         "build/foldericon-core"};
 

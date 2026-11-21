@@ -244,9 +244,17 @@ main(int argc, char **argv)
 	CHECK(strstr(text, "\texpand\t")); /* plain replacements to clone */
 	free(text);
 	CHECK(theme_run(root, "verify", 0, NULL) == 0);
+	put(trace, "");
+	CHECK(theme_run(root, "status", 0, NULL) == 0);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "\tstatus\t"));
+	CHECK(!strstr(text, "\tverify-size\t"));
+	CHECK(!strstr(text, "mak4-root"));
+	free(text);
 	CHECK(theme_run(root, "list", 1, (char *[]){"type:test"}) == 0);
 	CHECK(theme_run(root, "restore", 1, (char *[]){"type:test"}) == 0);
 	CHECK(theme_run(root, "verify", 1, (char *[]){"type:test"}) != 0);
+	CHECK(theme_run(root, "status", 1, (char *[]){"type:test"}) != 0);
 	CHECK(theme_run(root, "apply", 1, (char *[]){"type:test"}) == 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);

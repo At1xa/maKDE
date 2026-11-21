@@ -597,7 +597,7 @@ theme_write(struct theme *theme, struct vec *dirs)
 	/*
 	 * No verify pass: apply checks every bitmap against the manifest and
 	 * the live cache before writing it whole (iconcache.hpp change).
-	 * mak4 icon-theme status still verifies byte for byte.
+	 * The explicit verify command also audits rendered image sizes.
 	 */
 	if (!rc)
 		printf("Applied %zu targets.\n", dirs->n);
@@ -880,6 +880,24 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 		rc = theme_apply(&theme);
 	} else if (!strcmp(verb, "restore")) {
 		rc = theme_restore(&theme);
+	} else if (!strcmp(verb, "status")) {
+		theme_load_backups(&theme, 0);
+		for (i = 0; i < theme.nentries; i++) {
+			if (!strcmp(theme.entries[i].kind, "app") &&
+			    !dir_exists(theme.entries[i].target))
+				continue;
+			path = pathf("%s/manifest.tsv", theme.entries[i].dir);
+			if (file_exists(path) &&
+			    theme_state(&theme, theme.entries[i].dir) !=
+			        THEME_APPLIED) {
+				printf("Cache mismatch: %s\n",
+				       theme.entries[i].target);
+				rc = 1;
+			}
+			free(path);
+		}
+		puts(rc ? "Icon cache differs from the theme."
+		        : "Icon cache matches the theme.");
 	} else if (!strcmp(verb, "verify")) {
 		rc = theme_verify(&theme);
 	} else if (!strcmp(verb, "list")) {

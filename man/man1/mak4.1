@@ -14,16 +14,11 @@
 .Sh DESCRIPTION
 LuaJIT must be available on PATH for panel lifecycle commands.
 .Pp
-mak4 replaces Apple's menu bar with a KDE panel and supplies the Dock's task
-strip.
-mak4 gives Finder, window buttons and icons the selected KDE Plasma theme
-look.
-Oxygen is the default and fallback theme when no other theme is selected;
-Oxygen is not bundled with mak4.
-Each module turns on and off on its own.
-A
-module made of parts turns all of its parts on or off, and each part can be
-addressed alone.
+mak4 replaces Apple's menu bar and Dock task strip with a KDE panel and themes
+Finder, window buttons and icons.
+Oxygen is the default theme, obtained
+separately.
+Modules and their parts turn on and off independently.
 .Pp
 The panel is experimental.
 Apple's Dock process and status-item registration
@@ -95,6 +90,9 @@ Changing the size reloads an active panel.
 Run the panel for SECONDS (default 20), then stop the panel and restore native
 state.
 Replaces any active panel; run mak4 panel on afterwards to keep the panel.
+.El
+.Ss Native menu bar and Dock
+.Bl -tag -width Ds
 .It Nm Cm menu-bar Op Cm background|extras Cm on|off|status
 The theme look for Apple's menu bar, for use without the panel.
 .It Nm Cm menu-bar background on|off|status
@@ -135,6 +133,9 @@ Both relaunch Finder.
 Live previews of a folder's pictures drawn on the folder's icon in Finder.
 Writes no custom icons.
 Turning folder previews on may relaunch Finder.
+.El
+.Ss Window buttons and icon theme
+.Bl -tag -width Ds
 .It Nm Cm window-buttons on|off|status Op Ar APP ...
 Theme close, minimize and maximize buttons.
 Without APP, every eligible
@@ -151,6 +152,13 @@ containing that NAME, for example Finder.
 Backups keep Apple's artwork for off.
 Turning the icon theme on or off restarts Dock and Finder so Dock and Finder
 show the new icons.
+.El
+.Pp
+Status checks the live cache against the saved theme bytes without rendering
+icons or requesting administrator rights.
+.Bl -tag -width Ds
+.It Nm Cm icon-theme verify Op Ar NAME ...
+Run the full byte and rendered-size audit.
 .It Nm Cm icon-theme list
 List the theme's targets and their state.
 .It Nm Cm icon-theme update Op Ar NAME ...
@@ -174,7 +182,7 @@ Set generic folder icons, or a path or file type with --for TARGET.
 The
 defaults are generic folders and the default theme's artwork.
 .It Nm Cm folder-icon restore|verify|update Ar BACKUP_DIR
-Restore or verify the backup's icons, or cover newly cached variants.
+Restore saved folder artwork, audit cache bytes, or update new variants.
 .El
 .Pp
 mak4 app-icon --help and mak4 folder-icon --help list the inspection,
@@ -261,8 +269,10 @@ Panel process records and logs.
 .It Pa /var/run/mak4/
 Socket of mak4-root, which runs mak4's own root commands after one password
 until restart.
-The password is asked through the system administrator prompt
-(osascript with administrator privileges) when noninteractive sudo fails.
+.It Pa PREFIX/libexec/mak4/build/mak4-askpass
+Native secure-input helper for sudo.
+Cancellation and sessions without graphics
+return failure without writing a password.
 .It Pa PREFIX/libexec/mak4/backups/
 Backups for icon and Finder preference changes.
 Updates preserve the backups.
