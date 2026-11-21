@@ -25,7 +25,8 @@ static CGColorRef fill;
 static float opacity;
 static CFMutableArrayRef tokens;
 /* An NSMapTable from each changed layer, held weakly, to its own fill
- * (or kCFNull) and opacity. */
+ * (or kCFNull) and opacity, and from each themed window to the layer
+ * holding its material. */
 static id native;
 
 static id
@@ -89,10 +90,21 @@ transaction(int begin)
 }
 
 static void
+apply(id window, id layer, id children)
+{
+	transaction(1);
+	set(child(children, 1), fill, opacity);
+	set(child(children, 2), NULL, 0);
+	transaction(0);
+	MSG2(void, native, "setObject:forKey:", id, layer, id, window);
+}
+
+static void
 theme(id window)
 {
 	static Class bar;
 	id view, root, queue, layer, children;
+	unsigned long i;
 
 	if (!bar)
 		bar = objc_getClass("NSStatusBarWindow");
@@ -103,18 +115,19 @@ theme(id window)
 	view = MSG(id, window, "contentView");
 	if (!(root = MSG(id, view, "layer")))
 		return;
+	if ((layer = MSG1(id, native, "objectForKey:", id, window)) &&
+	    material(children = MSG(id, layer, "sublayers"))) {
+		apply(window, layer, children);
+		return;
+	}
 	queue = MSG1(id, CLS("NSMutableArray"), "arrayWithObject:", id, root);
-	while (MSG(unsigned long, queue, "count")) {
-		layer = MSG(id, queue, "firstObject");
+	for (i = 0; i < MSG(unsigned long, queue, "count"); i++) {
+		layer = child(queue, i);
 		children = MSG(id, layer, "sublayers");
 		if (material(children)) {
-			transaction(1);
-			set(child(children, 1), fill, opacity);
-			set(child(children, 2), NULL, 0);
-			transaction(0);
+			apply(window, layer, children);
 			return;
 		}
-		MSG1(void, queue, "removeObjectAtIndex:", unsigned long, 0);
 		if (children)
 			MSG1(void, queue, "addObjectsFromArray:", id, children);
 	}
@@ -179,6 +192,8 @@ mak4_popup_material_remove(void)
 			layer = child(keys, (unsigned long)i);
 			values = (CFArrayRef)MSG1(id, native, "objectForKey:", id,
 			    layer);
+			if (CFGetTypeID(values) != CFArrayGetTypeID())
+				continue;
 			color = CFArrayGetValueAtIndex(values, 0);
 			CFNumberGetValue(CFArrayGetValueAtIndex(values, 1),
 			    kCFNumberFloatType, &alpha);
