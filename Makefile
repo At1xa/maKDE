@@ -94,9 +94,19 @@ test-background-layers: build/background-layers-test
 	./build/background-layers-test
 test-suite: test-background-layers
 
-build/dock-background.dylib: src/dock/background.cpp build/server-handoff.o build/handoff-protocol.o src/dock/server-handoff.h build/background-layers.o build/frame-piece.o src/dock/frame-piece.h src/dock/menubar-fade.h build/menubar-fade.o src/dock/fade-channel.h build/fade-channel.o src/dock/import-page.h src/dock/frame-gate.h src/dock/frame.hpp src/dock/port.hpp src/inject/unload.h src/inject/calls.h src/iconcache.hpp src/image.h build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+build/frame-render.o: src/dock/frame-render.cpp src/dock/frame-render.h src/dock/frame.hpp src/dock/frame-piece.h src/iconcache.hpp src/image.h
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o $(CACHE_LIBS) -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fno-vectorize -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
+
+build/dock-background.o: src/dock/background.c src/dock/background-layers.h src/dock/frame-gate.h src/dock/frame-render.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/objc-try.o
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fno-vectorize -fexceptions -c $< -o $@.c.o
+	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
+	rm -f $@.c.o
+
+build/dock-background.dylib: build/dock-background.o build/frame-render.o build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S $^ $(CACHE_LIBS) -lc++ -o $@
 
 build/dock-retirement-probe.dylib: scripts/dock-retirement-probe.c
 	@mkdir -p build
@@ -2752,7 +2762,7 @@ OBJC_FREE := build/notification-padding.o build/image-uuid.o build/menu-output.o
     build/menu-status.o build/menu-status-code.o build/menu-context.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
     build/server-channel.o build/companion-policy.o build/companion-code.o $(SERVER_PATCH_OBJECTS) build/server-runtime.o build/import-page.o build/exit-wait.o \
-    build/dock-lifecycle.o build/frame-gate.o build/minimize-target.o \
+    build/dock-lifecycle.o build/dock-background.o build/background-layers.o build/frame-gate.o build/minimize-target.o \
     build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-test.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
