@@ -23,6 +23,10 @@ main(int argc, char **argv)
 		fputs("fixture error\n", stderr);
 		return 7;
 	}
+	if (argc == 3 && !strcmp(argv[1], "--version-fixture")) {
+		root = argv[2];
+		return cmd_version();
+	}
 	CHECK(mkdtemp(tmp));
 	root = tmp;
 	dock_state = tmp;
@@ -31,6 +35,17 @@ main(int argc, char **argv)
 	settings = tmp;
 	argv0 = "mak4-cli-test";
 	CHECK(setenv("MAK4_BUILT", "1", 1) == 0);
+	CHECK(capture3((char *[]){argv[0], "--version-fixture", tmp, NULL},
+	    0, 0, &text) == 0);
+	CHECK(!strcmp(text, "mak4 development checkout\n"));
+	free(text);
+	path = pathf("%s/.build-receipt", tmp);
+	CHECK(write_text(path, "abc") == 0);
+	CHECK(capture3((char *[]){argv[0], "--version-fixture", tmp, NULL},
+	    0, 0, &text) == 0);
+	CHECK(!strcmp(text, "mak4 ba7816bf8f01\n"));
+	free(text);
+	free(path);
 
 	path = pathf("%s/rejected", tmp);
 	for (i = 0; i < 3; i++) {

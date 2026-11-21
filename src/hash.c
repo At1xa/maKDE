@@ -14,39 +14,16 @@
 #include <string.h>
 #include <unistd.h>
 
-static int
-digest(int fd, unsigned char *md)
-{
-	unsigned char buf[65536];
-	CC_SHA256_CTX c256;
-	ssize_t n;
-
-	CC_SHA256_Init(&c256);
-	for (;;) {
-		if ((n = read(fd, buf, sizeof buf)) < 0) {
-			if (errno == EINTR)
-				continue;
-			return -1;
-		}
-		if (n == 0)
-			break;
-		CC_SHA256_Update(&c256, buf, (CC_LONG)n);
-	}
-	CC_SHA256_Final(md, &c256);
-	return 0;
-}
+#include "digest.h"
 
 static void
-print(const unsigned char *md, const char *name)
+print(const char *md, const char *name)
 {
-	size_t i, len;
 	const char *p;
 
-	len = CC_SHA256_DIGEST_LENGTH;
 	if (strpbrk(name, "\\\n"))
 		putchar('\\');
-	for (i = 0; i < len; i++)
-		printf("%02x", md[i]);
+	fputs(md, stdout);
 	fputs("  ", stdout);
 	for (p = name; *p; p++) {
 		if (*p == '\\')
@@ -62,7 +39,7 @@ print(const unsigned char *md, const char *name)
 static int
 hash(const char *name)
 {
-	unsigned char md[CC_SHA256_DIGEST_LENGTH];
+	char md[2 * CC_SHA256_DIGEST_LENGTH + 1];
 	int fd, r;
 
 	if (!strcmp(name, "-"))
@@ -71,7 +48,7 @@ hash(const char *name)
 		fprintf(stderr, "mak4-hash: %s: %s\n", name, strerror(errno));
 		return 1;
 	}
-	r = digest(fd, md);
+	r = mak4_digest(fd, MAK4_SHA256, md);
 	if (r < 0)
 		fprintf(stderr, "mak4-hash: %s: %s\n", name, strerror(errno));
 	if (fd != 0)

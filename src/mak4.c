@@ -30,6 +30,7 @@
 #include "theme.h"
 #include "menubar/module-icons.h"
 #include "process.h"
+#include "digest.h"
 #include "panel/exit-wait.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -2154,22 +2155,17 @@ buttons_service(const char *verb)
 
 	snprintf(uid, sizeof(uid), "%d", (int)getuid());
 	if (!strcmp(verb, "start")) {
-		char *md5a[] = {"/sbin/md5", "-q", NULL, NULL};
-		char *md5b[] = {"/sbin/md5", "-q", NULL, NULL};
-		char *a, *b, *build_id;
+		char a[33] = "0", b[33] = "0", *path, *build_id;
 		char *printargv[] = {"/bin/launchctl", "print", NULL, NULL};
 		char *printid = pathf("gui/%s/%s", uid, label);
-		int needs_start = 1;
 
-		md5a[2] = pathf("%s/build/window-buttons", root);
-		md5b[2] = pathf("%s/build/window-buttons.dylib", root);
-		a = capture_trim(md5a);
-		b = capture_trim(md5b);
-		free(md5a[2]);
-		free(md5b[2]);
-		build_id = pathf("%s-%s", a ? a : "0", b ? b : "0");
-		free(a);
-		free(b);
+		path = pathf("%s/build/window-buttons", root);
+		mak4_file_digest(path, MAK4_MD5, a);
+		free(path);
+		path = pathf("%s/build/window-buttons.dylib", root);
+		mak4_file_digest(path, MAK4_MD5, b);
+		free(path);
+		build_id = pathf("%s-%s", a, b);
 		printargv[2] = printid;
 		if (run_null(printargv) == 0) {
 			char *extract[] = {
@@ -2189,16 +2185,9 @@ buttons_service(const char *verb)
 				return 0;
 			}
 			free(previous);
-			{
-				char *boot[] = {"/bin/launchctl", "bootout",
-				                printid, NULL};
-
-				run_null(boot);
-			}
-			needs_start = 1;
 		}
 		free(printid);
-		if (needs_start) {
+		{
 			const char *home = getenv("HOME");
 			char *agents = pathf("%s/Library/LaunchAgents", home);
 			char *logs = pathf("%s/Library/Logs/mak4", home);
@@ -2295,7 +2284,7 @@ buttons_service(const char *verb)
 static int
 window_buttons(const char *verb, int argc, char **argv)
 {
-	char *call, *uid;
+	char *call;
 	int status = 0;
 
 	if (strcmp(verb, "on") && strcmp(verb, "off") &&
@@ -2312,9 +2301,7 @@ window_buttons(const char *verb, int argc, char **argv)
 		if (buttons_service("start"))
 			return 1;
 	}
-	uid = pathf("%d", (int)getuid());
-	call = pathf("org.mak4.windowbuttons.%s", uid);
-	free(uid);
+	call = pathf("org.mak4.windowbuttons.%d", (int)getuid());
 	{
 		struct vec a = {0};
 		int i;
@@ -3463,29 +3450,12 @@ static int
 cmd_version(void)
 {
 	char *receipt = pathf("%s/.build-receipt", root);
-	char *argv[] = {pathf("%s/build/mak4-hash", root), "-a", "256",
-	                receipt, NULL};
-	char *out, *id, *space;
-	int rc;
+	char id[65];
 
-	if (!file_exists(receipt)) {
+	if (mak4_file_digest(receipt, MAK4_SHA256, id) < 0)
 		fputs("mak4 development checkout\n", stdout);
-		free(receipt);
-		return 0;
-	}
-	rc = capture3(argv, 0, 0, &out);
-	if (rc) {
-		fputs("mak4 development checkout\n", stdout);
-	} else {
-		id = out;
-		space = strchr(id, ' ');
-
-		if (space)
-			*space = '\0';
+	else
 		printf("mak4 %.12s\n", id);
-	}
-	free(out);
-	free(argv[0]);
 	free(receipt);
 	return 0;
 }

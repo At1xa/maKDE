@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "dock-session.h"
+#include "../digest.h"
 
 extern char **environ;
 
@@ -46,35 +47,16 @@ release(struct mak4_dock_session *session)
 static int
 prepare(struct mak4_dock_session *session)
 {
-	CC_MD5_CTX hash;
-	unsigned char digest[CC_MD5_DIGEST_LENGTH], bytes[16384];
 	char source[PATH_MAX], temporary[PATH_MAX], record[PATH_MAX];
 	char sum[CC_MD5_DIGEST_LENGTH * 2 + 1];
 	FILE *file;
 	int oldpid, ready;
-	ssize_t count;
-	int fd;
-	size_t i;
 
 	if (snprintf(source, sizeof(source), "%s/build/dock-background.dylib",
 	    session->root) >= (int)sizeof(source))
 		return 0;
-	if ((fd = open(source, O_RDONLY | O_CLOEXEC)) < 0)
+	if (mak4_file_digest(source, MAK4_MD5, sum) < 0)
 		return 0;
-	CC_MD5_Init(&hash);
-	while ((count = read(fd, bytes, sizeof(bytes))) != 0) {
-		if (count < 0) {
-			if (errno == EINTR)
-				continue;
-			close(fd);
-			return 0;
-		}
-		CC_MD5_Update(&hash, bytes, (CC_LONG)count);
-	}
-	close(fd);
-	CC_MD5_Final(digest, &hash);
-	for (i = 0; i < sizeof(digest); i++)
-		snprintf(sum + i * 2, 3, "%02x", digest[i]);
 	if (snprintf(session->copy, sizeof(session->copy),
 	    "%s/dock-background-%s.dylib", session->state, sum) >=
 	    (int)sizeof(session->copy))

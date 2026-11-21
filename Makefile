@@ -12,6 +12,10 @@ CACHE_LIBS := -framework CoreFoundation -framework CoreGraphics -framework Image
 
 CORES := build/mak4 build/mak4-root build/mak4-stat build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons build/mak4-thumbnail
 
+build/mak4 build/mak4-cli-test build/mak4-lifecycle-test \
+    build/mak4-elevation-test build/theme-test build/mak4-icons-test \
+    build/mak4-hash build/mak4-windowserver build/windowserver-replace-test: src/digest.h
+
 # Media thumbnails for files Quick Look cannot open, from FFmpeg's libraries
 # (the host architecture: Homebrew builds them without arm64e).
 build/mak4-thumbnail: src/thumbnail.c
@@ -494,6 +498,13 @@ build/mak4-stat: src/stat.c
 build/mak4-hash: src/hash.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+
+build/digest-test: tests/digest.c src/digest.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
+.PHONY: test-digest
+test-digest: build/digest-test
+	./build/digest-test
+test-suite: test-digest
 build/mak4-sync: src/sync.c src/util.c src/util.h
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra src/sync.c src/util.c -o $@
@@ -1044,7 +1055,7 @@ test-suite: test-menu-query
 
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/menu-query.h
 
-build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h
+build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h src/digest.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -Wno-deprecated-declarations -fblocks -c $< -o $@
 

@@ -87,6 +87,21 @@ Both
 and
 .Sy mak4 on
 have a 500 ms budget.
+.Ss File fingerprints
+.Pa src/digest.h
+shares streaming hashes between the controller, panel Dock
+startup, WindowServer staging and
+.Sy mak4-hash .
+Runtime MD5 names and
+WindowServer's truncated SHA-256 names retain their existing formats.
+The controller hashes window-button builds directly.
+A watcher upgrade
+prepares its replacement plist before stopping the old service once.
+.Pp
+.Sy make test-digest
+checks known MD5 and SHA-256 vectors, reads across
+buffer boundaries, descriptor ownership, stream offsets and unchanged
+output on read failure.
 .Ss Object lookups
 Literal dictionary lookups in
 .Pa src/objc.h

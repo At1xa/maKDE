@@ -28,6 +28,7 @@
 #include <unistd.h>
 
 #include "util.h"
+#include "digest.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 /* com.apple.WindowServer.sb allows file-map-executable under GPUBundles. */
@@ -166,25 +167,12 @@ has_error(const char *path)
 static void
 fingerprint(const char *path, char out[17])
 {
-	unsigned char buf[65536], md[CC_SHA256_DIGEST_LENGTH];
-	CC_SHA256_CTX c;
-	ssize_t n;
-	int fd, i;
+	char hex[65];
 
-	if ((fd = open(path, O_RDONLY)) < 0)
-		die("open %s:", path);
-	CC_SHA256_Init(&c);
-	while ((n = read(fd, buf, sizeof(buf))) != 0) {
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n < 0)
-			die("read %s:", path);
-		CC_SHA256_Update(&c, buf, (CC_LONG)n);
-	}
-	close(fd);
-	CC_SHA256_Final(md, &c);
-	for (i = 0; i < 8; i++)
-		snprintf(out + 2 * i, 3, "%02x", md[i]);
+	if (mak4_file_digest(path, MAK4_SHA256, hex) < 0)
+		die("hash %s:", path);
+	memcpy(out, hex, 16);
+	out[16] = '\0';
 }
 
 /* Written to a temporary beside DST, then renamed: owned by root:wheel. */
