@@ -2942,7 +2942,7 @@ print_relaunches(const char *path)
 }
 
 static void
-report_rows(const char *only, int *failed)
+report_rows(int *failed)
 {
 	static const char *groups[] = {"panel",          "menu-bar",
 	                               "dock",           "finder",
@@ -2954,14 +2954,6 @@ report_rows(const char *only, int *failed)
 		struct vec a = {0};
 		int rc;
 
-		if (only && *only) {
-			const char *top = strchr(only, '/');
-
-			if (top ? (size_t)(top - only) != strlen(name) ||
-			              strncmp(only, name, strlen(name))
-			        : strcmp(only, name))
-				continue;
-		}
 		vpush_owned(&a, pathf("%s/build/mak4-report", root));
 		vpush(&a, "row");
 		vpush(&a, run_tmp);
@@ -3242,8 +3234,13 @@ run_all(const char *verb, const char *only)
 		phase("Dock and Finder restarted");
 	}
 
-	/* Rows in boot-log order. */
-	report_rows(only, &failed);
+	if (only && *only) {
+		for (i = 0; i < LEN(modules); i++)
+			if (!included(modules[i].name, only))
+				jpush(&jobs, job_start(modules[i].name, "status"));
+		jwait(&jobs, NULL);
+	}
+	report_rows(&failed);
 	if ((!only || !*only) && !strcmp(verb, "status") &&
 	    (restart_requested("Dock") || restart_requested("Finder"))) {
 		fputs("ERROR: application restart pending; run mak4 on or off "

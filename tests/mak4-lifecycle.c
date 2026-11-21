@@ -628,6 +628,31 @@ main(int argc, char **argv)
 	CHECK(strstr(text, "foldericon-core\trestore\t") <
 	      strstr(text, "signal\t12345\t15\n"));
 	free(text);
+	path = pathf("%s/reports-panel-off", tmp);
+	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0);
+	CHECK(write_text(trace, "") == 0);
+	CHECK(run_all("off", "panel") == 0);
+	check_reports(path);
+	{
+		size_t i;
+		char *file;
+
+		for (i = 0; i < LEN(modules); i++) {
+			file = job_file(modules[i].name);
+			text = read_text(pathf("%s/%s.rc", path, file));
+			CHECK(text && !strcmp(text, "0\n"));
+			free(text);
+			free(file);
+		}
+	}
+	free(path);
+	text = read_text(trace);
+	CHECK(text && !strstr(text, "\tapply\t") &&
+	    !strstr(text, "\trestore\t") && !strstr(text, "defaults\twrite\t"));
+	CHECK(strstr(text, "mak4-report\trow\t") &&
+	    strstr(text, "\tMenu bar\t") && strstr(text, "\tDock\t") &&
+	    strstr(text, "\tFinder\t") && strstr(text, "\tIcon theme\t"));
+	free(text);
 	CHECK(setenv("MAK4_FIXTURE_FAIL", "restart", 1) == 0);
 	CHECK(run_all("on", NULL) != 0);
 	CHECK(restart_requested("Dock"));
