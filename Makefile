@@ -472,6 +472,14 @@ build/util-test: tests/util.c src/util.c src/util.h
 test-util: build/util-test
 	./build/util-test
 test-suite: test-util
+
+build/object-lookup-test: tests/object-lookup.c src/objc.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework CoreFoundation -lobjc -o $@
+.PHONY: test-object-lookup
+test-object-lookup: build/object-lookup-test
+	./build/object-lookup-test
+test-suite: test-object-lookup
 build/mak4-root: src/root.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@

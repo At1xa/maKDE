@@ -75,10 +75,20 @@ mak4_assign(void *field, id value)
 }
 
 static inline id
-mak4_get(id dictionary, const char *key)
+mak4_get_key(id dictionary, CFStringRef key)
 {
 	return dictionary ? MSG1(id, dictionary, "objectForKey:", id,
-	    STR(key)) : 0;
+	    (id)key) : 0;
+}
+
+/* A lookup does not keep its key beyond the call. */
+#define mak4_get(dictionary, key) mak4_get_key((dictionary), CFSTR(key))
+
+static inline id
+mak4_get_string(id dictionary, const char *key)
+{
+	return dictionary ?
+	    mak4_get_key(dictionary, (CFStringRef)STR(key)) : 0;
 }
 
 static inline void

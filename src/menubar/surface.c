@@ -24,7 +24,7 @@ is(id value, const char *text)
 static int
 choice(id config, const char *key, const char *const *values, size_t n)
 {
-	id v = mak4_get(config, key);
+	id v = mak4_get_string(config, key);
 	size_t i;
 
 	if (!v)
@@ -92,7 +92,7 @@ mak4_surface_validate(id config)
 	if (v && (!mak4_kind(v, "NSString") || !MSG(unsigned long, v, "length")))
 		return "ERROR: invalid taskAssets.\n";
 	for (i = 0; i < LEN(numbers); i++) {
-		v = mak4_get(config, numbers[i]);
+		v = mak4_get_string(config, numbers[i]);
 		if (v && (!mak4_kind(v, "NSNumber") || !isfinite(mak4_double(v)) ||
 		    mak4_double(v) < 0))
 			return numbererrors[i];
@@ -124,12 +124,12 @@ mak4_surface_validate(id config)
 		    "Plasma 6.8 no longer has; the blur's saturation replaces "
 		    "it.\n";
 	for (i = 0; i < LEN(flags); i++) {
-		v = mak4_get(config, flags[i]);
+		v = mak4_get_string(config, flags[i]);
 		if (v && v != yes && v != no)
 			return flagerrors[i];
 	}
 	for (i = 0; i < LEN(replaced); i++)
-		if (mak4_get(config, replaced[i]))
+		if (mak4_get_string(config, replaced[i]))
 			return replacederrors[i];
 	return NULL;
 }

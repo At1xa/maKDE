@@ -270,9 +270,9 @@ binding_key(void)
 }
 
 static uint64_t
-number(id dictionary, const char *key)
+number(id dictionary, CFStringRef key)
 {
-	return MSG(unsigned long long, mak4_get(dictionary, key),
+	return MSG(unsigned long long, mak4_get_key(dictionary, key),
 	    "unsignedLongLongValue");
 }
 
@@ -283,9 +283,9 @@ mak4_space_binding(id window, struct mak4_space_target *target)
 
 	*target = (struct mak4_space_target){
 	    mak4_get(value, "screen"), CGRectZero,
-	    (uint32_t)number(value, "display"),
-	    number(value, "parent"), number(value, "space"),
-	    (int)number(value, "fullscreen")};
+	    (uint32_t)number(value, CFSTR("display")),
+	    number(value, CFSTR("parent")), number(value, CFSTR("space")),
+	    (int)number(value, CFSTR("fullscreen"))};
 }
 
 static void

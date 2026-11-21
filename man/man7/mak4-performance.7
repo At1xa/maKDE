@@ -80,6 +80,23 @@ Both
 and
 .Sy mak4 on
 have a 500 ms budget.
+.Ss Object lookups
+Literal dictionary lookups in
+.Pa src/objc.h
+borrow constant keys for the call.
+Dynamic lookup keys and stored keys use autoreleased strings.
+.Sy make test-object-lookup
+checks allocation counts, nil receivers,
+dynamic keys and stored-key lifetime.
+.Pp
+.Pa scripts/object-lookup-probe.c
+measures one million literal-key lookups,
+draining an autorelease pool every 100 calls.
+.Bd -literal -offset indent
+cc -std=c99 -O2 scripts/object-lookup-probe.c \e
+    -framework CoreFoundation -lobjc -o build/probe/object-lookup-probe
+build/probe/object-lookup-probe
+.Ed
 .Ss Source layout snapshots
 .Pa scripts/layout-snapshot-probe.c
 measures 100,000 creation and release cycles
