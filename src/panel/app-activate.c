@@ -1,11 +1,9 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreGraphics/CoreGraphics.h>
-#include <dlfcn.h>
-#include <mach-o/loader.h>
 #include <string.h>
 
-#include "../menubar/skylight-build.h"
 #include "app-activate.h"
+#include "window-spaces.h"
 
 static int
 dict_int(CFDictionaryRef dict, CFStringRef key, int *out)
@@ -63,42 +61,14 @@ normal_window_id(CFDictionaryRef info, pid_t pid, uint32_t *wid_out)
 static int
 window_in_managed_space(uint32_t wid, void *ctx)
 {
-	typedef uint32_t (*Connection)(void);
-	typedef CFArrayRef (*SpacesFor)(uint32_t, uint32_t, CFArrayRef);
-	static Connection connection;
-	static SpacesFor spaces_for;
-	static int looked;
-	CFNumberRef num;
-	CFArrayRef query, spaces;
-	int found = 0;
+	CFArrayRef spaces;
+	int found;
 
 	(void)ctx;
-	if (!looked) {
-		void *c = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-		void *s = dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows");
-
-		if (mak4_skylight_build(c) && mak4_skylight_build(s)) {
-			connection = (Connection)c;
-			spaces_for = (SpacesFor)s;
-		}
-		looked = 1;
-	}
-	if (!connection || !spaces_for)
-		return 1;
-	num = CFNumberCreate(NULL, kCFNumberSInt32Type, &wid);
-	if (!num)
+	if (!(spaces = mak4_window_spaces(wid)))
 		return 0;
-	query = CFArrayCreate(NULL, (const void **)&num, 1,
-	    &kCFTypeArrayCallBacks);
-	CFRelease(num);
-	if (!query)
-		return 0;
-	spaces = spaces_for(connection(), 7, query);
-	CFRelease(query);
-	if (spaces) {
-		found = CFArrayGetCount(spaces) > 0;
-		CFRelease(spaces);
-	}
+	found = CFArrayGetCount(spaces) > 0;
+	CFRelease(spaces);
 	return found;
 }
 

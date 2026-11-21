@@ -20,7 +20,7 @@ enum mak4_app_window_state {
  * windows:  CGWindowListCopyWindowInfo(All | ExcludeDesktopElements).
  *           A window whose kCGWindowIsOnscreen is true is on screen.
  * in_space: optional predicate returning nonzero if wid belongs to a managed
- *           Space; when NULL, SkyLight SLSCopySpacesForWindows is queried.
+ *           Space; when NULL, mak4_window_spaces is queried.
  */
 enum mak4_app_window_state mak4_app_window_state_from_list(pid_t pid,
     CFArrayRef windows,

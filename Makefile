@@ -194,9 +194,9 @@ build/dock-badges.o: src/panel/dock-badges.m src/panel/dock-badges.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
 
-build/dock-badges-test: tests/dock-badges.mm build/dock-badges.o src/panel/dock-badges.h build/dock-items.o build/app-menu.o build/dock-options.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o
+build/dock-badges-test: tests/dock-badges.mm build/dock-badges.o src/panel/dock-badges.h build/dock-items.o build/app-menu.o build/dock-options.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/dock-badges.mm build/dock-badges.o build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o build/app-activate.o -framework AppKit -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/dock-badges.mm build/dock-badges.o build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
 
 .PHONY: test-dock-badges
 test-dock-badges: build/mak4-dockd build/dock-badges-test build/dock-client-probe build/dock-label-redirect.dylib
@@ -1007,7 +1007,10 @@ test-reveal-events: build/reveal-events-test
 
 test-suite: test-reveal-events
 
-build/space-fronts.o: src/panel/space-fronts.c src/panel/space-fronts.h src/panel/space-state.h src/menubar/spaces.h src/menubar/skylight-build.h src/objc.h
+build/space-fronts.o: src/panel/space-fronts.c src/panel/space-fronts.h src/panel/space-state.h src/panel/window-spaces.h src/menubar/spaces.h src/objc.h
+build/window-spaces.o: src/panel/window-spaces.c src/panel/window-spaces.h src/menubar/skylight-build.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
 build/space-fronts-test: tests/space-fronts.c src/panel/space-fronts.c src/panel/space-fronts.h build/space-state.o build/docking.o build/spaces.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/space-state.o build/docking.o build/spaces.o -framework AppKit -o $@
@@ -1855,16 +1858,16 @@ build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.c
 
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_OBJECTS := build/task-image.o build/app-menu.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o build/app-activate.o
+TASK_APPLET_OBJECTS := build/window-spaces.o build/task-image.o build/app-menu.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o build/app-activate.o
 TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
 
-build/app-activate.o: src/panel/app-activate.c src/panel/app-activate.h src/menubar/skylight-build.h
+build/app-activate.o: src/panel/app-activate.c src/panel/app-activate.h src/panel/window-spaces.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
-build/app-activate-test: tests/app-activate.c src/panel/app-activate.h build/app-activate.o
+build/app-activate-test: tests/app-activate.c src/panel/app-activate.h build/app-activate.o build/window-spaces.o
 	@mkdir -p build
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/app-activate.o -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< build/app-activate.o build/window-spaces.o -framework CoreFoundation -framework CoreGraphics -framework ApplicationServices -o $@
 
 build/dock-options.o: src/panel/dock-options.m src/panel/dock-options.h
 	@mkdir -p build
@@ -1904,9 +1907,9 @@ build/panel-items: src/panel/items-cli.mm build/server-settings-values.o src/pan
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm build/server-settings-values.o build/server-settings.o src/panel/panel-host.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o build/app-menu.o build/dock-options.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o
+build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o build/app-menu.o build/dock-options.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o build/app-activate.o -framework AppKit -framework ApplicationServices -o $@
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
 
 build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.h src/menubar/surface-config.hpp src/menubar/surface.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@

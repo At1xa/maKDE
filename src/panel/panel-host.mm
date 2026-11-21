@@ -26,6 +26,7 @@ static void milestone(const char *name){
 #include "docking.h"
 #include "space-state.h"
 #include "space-fronts.h"
+#include "window-spaces.h"
 #include "reveal-events.h"
 #include "dock-session.h"
 #import "dock-badges.h"
@@ -504,20 +505,16 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 }
 // With touching, collects every window that covers instead of stopping at the first.
 - (bool)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space touching:(std::vector<uint32_t> *)touching {
- using Spaces=CFArrayRef(*)(uint32_t,uint32_t,CFArrayRef);using Connection=uint32_t(*)();
- static Spaces spacesFor=(Spaces)dlsym(RTLD_DEFAULT,"SLSCopySpacesForWindows");
- static Connection connection=(Connection)dlsym(RTLD_DEFAULT,"SLSMainConnectionID");
- static bool admitted=spacesFor && connection && mak4_skylight_build((void *)spacesFor);
  double reference=mak4_coverage_primary_height();
  bool covered=false;
  for(NSDictionary *info in list){
   if(!mak4_window_covers((__bridge CFDictionaryRef)info,NSRectToCGRect(region),reference))continue;
   NSNumber *window=info[(id)kCGWindowNumber];
-  bool here=!admitted || !space;
+  bool here=!space;
   if(!here){
    NSArray *spaces=_coverageSpaces[window];
    if(!spaces){
-    spaces=CFBridgingRelease(spacesFor(connection(),7,(__bridge CFArrayRef)@[window])) ?: @[];
+    if(!(spaces=CFBridgingRelease(mak4_window_spaces(window.unsignedIntValue))))continue;
     _coverageSpaces[window]=spaces;
    }
    for(NSNumber *candidate in spaces)if(candidate.unsignedLongLongValue==space)here=true;

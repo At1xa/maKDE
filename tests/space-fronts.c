@@ -2,8 +2,6 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <sys/types.h>
 
-#include <dlfcn.h>
-#include <mach-o/loader.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
@@ -12,7 +10,6 @@
 #include <string.h>
 
 #include "../src/objc.h"
-#include "../src/menubar/skylight-build.h"
 #include "../src/menubar/spaces.h"
 #include "../src/panel/space-state.h"
 
@@ -63,23 +60,13 @@ fixture_windows(CGWindowListOption options, CGWindowID relative)
 	return CFRetain(fixture);
 }
 
-static uint32_t
-connection(void)
+CFArrayRef
+mak4_window_spaces(uint32_t wid)
 {
-	return 7;
-}
-
-static CFArrayRef
-spaces(uint32_t cid, uint32_t selector, CFArrayRef ids)
-{
-	int wid;
 	int64_t space;
 	CFNumberRef n;
 	CFArrayRef result;
 
-	CHECK(cid == 7 && selector == 7 && CFArrayGetCount(ids) == 1);
-	CHECK(CFNumberGetValue(CFArrayGetValueAtIndex(ids, 0),
-	    kCFNumberIntType, &wid));
 	spacereads++;
 	space = wid == 2 ? 10 : 20;
 	n = CFNumberCreate(NULL, kCFNumberSInt64Type, &space);
@@ -89,33 +76,13 @@ spaces(uint32_t cid, uint32_t selector, CFArrayRef ids)
 	return result;
 }
 
-static void *
-fixture_symbol(void *handle, const char *name)
-{
-	CHECK(handle == RTLD_DEFAULT);
-	if (!strcmp(name, "SLSCopySpacesForWindows"))
-		return spaces;
-	CHECK(!strcmp(name, "SLSMainConnectionID"));
-	return connection;
-}
-
-static int
-fixture_admitted(const void *symbol)
-{
-	return symbol != NULL;
-}
-
 #undef MSG
 #undef MSG1
 #define MSG(R, o, s) ((R)fixture_policy(o))
 #define MSG1(R, o, s, T, a) ((R)fixture_app(a))
 #define mak4_space_targets fixture_targets
 #define CGWindowListCopyWindowInfo fixture_windows
-#define dlsym fixture_symbol
-#define mak4_skylight_build fixture_admitted
 #include "../src/panel/space-fronts.c"
-#undef mak4_skylight_build
-#undef dlsym
 #undef CGWindowListCopyWindowInfo
 #undef mak4_space_targets
 
