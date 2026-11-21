@@ -8,39 +8,71 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
+#include <fcntl.h>
+
+#include "../src/digest.h"
 #include "../src/panel/dock-session.h"
 
+static char fixture[PATH_MAX];
+
+static void
+step(const char *letter)
+{
+	char path[PATH_MAX];
+	FILE *file;
+
+	snprintf(path, sizeof(path), "%s/steps", fixture);
+	if ((file = fopen(path, "a"))) {
+		fputs(letter, file);
+		fclose(file);
+	}
+}
+
+/* The fake mak4-inject marks the runtime loaded. */
 static int
-helper(int argc, char **argv)
+helper(const char *self)
 {
 	char path[PATH_MAX], *end;
 	FILE *file;
-	const char *step;
 
-	if (argc < 3)
-		return 2;
-	snprintf(path, sizeof(path), "%s", argv[0]);
+	snprintf(path, sizeof(path), "%s", self);
 	if (!(end = strstr(path, "/build/")))
 		return 2;
 	*end = '\0';
-	strcat(path, "/steps");
-	step = strstr(argv[0], "mak4-inject") ? "I" :
-	    !strcmp(argv[2], "ping") ? "P" :
-	    !strcmp(argv[2], "fade-on") ? "F" : "R";
-	if (!(file = fopen(path, "a")))
+	snprintf(fixture, sizeof(fixture), "%s", path);
+	step("I");
+	strcat(path, "/loaded");
+	if (!(file = fopen(path, "w")))
 		return 2;
-	fputs(step, file);
 	fclose(file);
-	strcpy(end, "/loaded");
-	if (*step == 'I') {
-		if (!(file = fopen(path, "w")))
-			return 2;
-		fclose(file);
+	return 0;
+}
+
+/* Stands in for the runtime port: answers only once loaded. */
+static CFDataRef
+serve(CFMessagePortRef port, SInt32 id, CFDataRef data, void *info)
+{
+	char path[PATH_MAX];
+	const char *verb = (const char *)CFDataGetBytePtr(data);
+	UInt8 status;
+
+	(void)port;
+	(void)id;
+	(void)info;
+	snprintf(path, sizeof(path), "%s/loaded", fixture);
+	if (access(path, F_OK))
+		status = 1;
+	else if (!strcmp(verb, "ping"))
+		status = 0;
+	else {
+		snprintf(path, sizeof(path), "%s/fail", fixture);
+		status = !strcmp(verb, "frames-retire") && !access(path, F_OK);
 	}
-	if (*step == 'P')
-		return access(path, F_OK) ? 3 : 0;
-	strcpy(end, "/fail");
-	return *step == 'R' && !access(path, F_OK) ? 17 : 0;
+	step(!strcmp(verb, "ping") ? "P" : !strcmp(verb, "fade-on") ? "F" :
+	    !strcmp(verb, "frames-retire") ? "R" : "?");
+	return CFDataCreate(NULL, &status, 1);
 }
 
 static void
@@ -109,12 +141,16 @@ main(int argc, char **argv)
 {
 	char root[] = "/private/tmp/mak4-dock-session.XXXXXX";
 	char path[PATH_MAX], state[PATH_MAX], self[PATH_MAX];
+	char sum[CC_MD5_DIGEST_LENGTH * 2 + 1];
+	CFStringRef name;
+	CFMessagePortRef local;
+	CFRunLoopSourceRef source;
 	FILE *file;
 	int success = 0;
 
-	if (strstr(argv[0], "/build/mak4-inject") ||
-	    strstr(argv[0], "/build/dock-call"))
-		return helper(argc, argv);
+	if (strstr(argv[0], "/build/mak4-inject"))
+		return helper(argv[0]);
+	(void)argc;
 	if (!realpath(argv[0], self) || !mkdtemp(root))
 		return 2;
 	snprintf(path, sizeof(path), "%s/build", root);
@@ -123,14 +159,21 @@ main(int argc, char **argv)
 	snprintf(path, sizeof(path), "%s/build/mak4-inject", root);
 	if (symlink(self, path))
 		return 2;
-	snprintf(path, sizeof(path), "%s/build/dock-call", root);
-	if (symlink(self, path))
-		return 2;
 	snprintf(path, sizeof(path), "%s/build/dock-background.dylib", root);
 	if (!(file = fopen(path, "w")))
 		return 2;
 	fputs("own process fixture", file);
 	fclose(file);
+	snprintf(fixture, sizeof(fixture), "%s", root);
+	if (mak4_file_digest(path, MAK4_MD5, sum) < 0)
+		return 2;
+	snprintf(path, sizeof(path), "org.mak4.dock-background-%s", sum);
+	name = CFStringCreateWithCString(NULL, path, kCFStringEncodingUTF8);
+	if (!(local = CFMessagePortCreateLocal(NULL, name, serve, NULL, NULL)))
+		return 2;
+	CFRelease(name);
+	source = CFMessagePortCreateRunLoopSource(NULL, local, 0);
+	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
 	snprintf(state, sizeof(state), "%s/state", root);
 	if (mkdir(state, 0700) || !trial(root, state, 1))
 		goto done;
@@ -161,7 +204,7 @@ done:
 	snprintf(path, sizeof(path), "%s/build", root);
 	cleanup(path);
 	cleanup(root);
-	printf("%s: event-driven load, reuse, stale-endpoint recovery, fade, "
+	printf("%s: direct port requests, event-driven load, reuse, stale-endpoint recovery, fade, "
 	    "retirement, atomic record and failure\n",
 	    success ? "PASS" : "FAIL");
 	return !success;

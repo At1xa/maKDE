@@ -524,9 +524,13 @@ test-report: build/report-test build/mak4-report
 test-suite: test-report
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
-build/dock-call: src/dock/call.c
+build/dock-call.o: src/dock/call.c src/dock/call.h
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -framework CoreFoundation -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/dock-call: src/dock/call-main.c build/dock-call.o src/dock/call.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/dock/call-main.c build/dock-call.o -framework CoreFoundation -o $@
 
 # Read-only native reservation diagnostic, admitted only for the analyzed SkyLight UUID.
 build/dock-reservation-probe: scripts/dock-reservation-probe.mm
@@ -968,7 +972,7 @@ TRAY_APPLET_LIBS := -framework Carbon -framework CoreAudio -framework CoreText -
 # The panel side adds the Core Animation expander (src/panel/tray-expander.m).
 PANEL_TRAY := $(TRAY_APPLETS) build/tray-expander.o build/status-record.o build/status-launch.o build/tray-grid.o build/tray-metrics.o build/status-order.o build/tray-layout.o build/tray-accessibility.o build/fade-sources.o build/window-query.o build/source-layout.o build/composition-cache.o build/menu-notice.o build/update-schedule.o build/owner-watch.o build/window-events.o build/status-notice.o
 
-PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/reveal-events.o build/dock-session.o build/dock-badges.o build/menu-query.o build/native-overview.o build/remote-view.o
+PANEL_TRAY += build/input-region.o build/launch-environment.o build/minimize-targets.o build/docking.o build/space-state.o build/space-fronts.o build/space-reveal.o build/reveal-events.o build/dock-session.o build/dock-call.o build/dock-badges.o build/menu-query.o build/native-overview.o build/remote-view.o
 PANEL_TRAY += build/notification-owner.o build/notification-padding.o build/status-startup.o build/menu-actions.o build/ax-menu-view.o build/status-discovery.o
 
 build/input-region.o: src/panel/input-region.c src/panel/input-region.h
@@ -1052,12 +1056,12 @@ test-suite: test-menu-query
 
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/menu-query.h
 
-build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h src/digest.h
+build/dock-session.o: src/panel/dock-session.c src/panel/dock-session.h src/digest.h src/dock/call.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -Wno-deprecated-declarations -fblocks -c $< -o $@
 
-build/dock-session-test: tests/dock-session.c build/dock-session.o
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/dock-session.o -framework CoreFoundation -o $@
+build/dock-session-test: tests/dock-session.c build/dock-session.o build/dock-call.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/dock-session.o build/dock-call.o -framework CoreFoundation -o $@
 
 .PHONY: test-dock-session
 test-dock-session: build/dock-session-test

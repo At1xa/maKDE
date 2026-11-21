@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "dock-session.h"
+#include "../dock/call.h"
 #include "../digest.h"
 
 extern char **environ;
@@ -22,7 +23,8 @@ extern char **environ;
 struct mak4_dock_session {
 	char *root, *state;
 	char copy[PATH_MAX], port[128], oldport[128];
-	pid_t dock, child;
+	CFMessagePortRef target;
+	pid_t dock;
 	dispatch_queue_t queue;
 	unsigned int references;
 	volatile sig_atomic_t stopped;
@@ -30,13 +32,15 @@ struct mak4_dock_session {
 	void (^finished)(int);
 };
 
-static void advance(struct mak4_dock_session *);
+static void advance(struct mak4_dock_session *, int);
 
 static void
 release(struct mak4_dock_session *session)
 {
 	if (__atomic_sub_fetch(&session->references, 1, __ATOMIC_ACQ_REL))
 		return;
+	if (session->target)
+		CFRelease(session->target);
 	Block_release(session->finished);
 	dispatch_release(session->queue);
 	free(session->root);
@@ -124,40 +128,45 @@ complete(struct mak4_dock_session *session, int success)
 	});
 }
 
-static void
-advance(struct mak4_dock_session *session)
+/* Returns the runtime's status, or 3 when its port is not open. */
+static int
+request(struct mak4_dock_session *session, const char *verb,
+    const char *argument)
 {
-	char executable[PATH_MAX], assets[PATH_MAX], pid[32];
-	char *argv[6];
+	char *argv[2];
+	int status;
+
+	if (!session->target &&
+	    !(session->target = mak4_dock_port(session->port)))
+		return 3;
+	argv[0] = (char *)verb;
+	argv[1] = (char *)argument;
+	status = mak4_dock_send(session->target, argument ? 2 : 1, argv, NULL);
+	if (status == 3) {
+		CFRelease(session->target);
+		session->target = NULL;
+	}
+	return status;
+}
+
+static void
+inject(struct mak4_dock_session *session)
+{
+	char executable[PATH_MAX], pid[32], *argv[4];
 	dispatch_source_t exit;
 	pid_t child;
-	int error;
 
-	if (session->stopped)
-		return;
-	if (session->stage == 4) {
-		complete(session, 1);
-		return;
-	}
-	snprintf(executable, sizeof(executable), "%s/build/%s", session->root,
-	    session->stage == 1 && !session->reuse
-	        ? "mak4-inject" : "dock-call");
-	snprintf(assets, sizeof(assets), "%s/assets/panel", session->root);
+	snprintf(executable, sizeof(executable), "%s/build/mak4-inject",
+	    session->root);
 	snprintf(pid, sizeof(pid), "%d", session->dock);
 	argv[0] = executable;
-	argv[1] = !session->stage ? session->oldport :
-	    session->stage == 1 && !session->reuse ? pid : session->port;
-	argv[2] = !session->stage ? "release" : session->stage == 1 ?
-	    session->reuse ? "ping" : session->copy :
-	    session->stage == 2 ? "fade-on" : "frames-retire";
-	argv[3] = session->stage > 1 ? assets : NULL;
-	argv[4] = NULL;
-	error = posix_spawn(&child, executable, NULL, NULL, argv, environ);
-	if (error) {
+	argv[1] = pid;
+	argv[2] = session->copy;
+	argv[3] = NULL;
+	if (posix_spawn(&child, executable, NULL, NULL, argv, environ)) {
 		complete(session, 0);
 		return;
 	}
-	session->child = child;
 	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
 	exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
 	    (uintptr_t)child, DISPATCH_PROC_EXIT, session->queue);
@@ -170,23 +179,14 @@ advance(struct mak4_dock_session *session)
 		do {
 			reaped = waitpid(child, &status, WNOHANG);
 		} while (reaped < 0 && errno == EINTR);
-		session->child = 0;
 		dispatch_source_cancel(exit);
-		if (!session->stopped) {
-			if (reaped == child && WIFEXITED(status) &&
-			    (!WEXITSTATUS(status) ||
-			    (!session->stage && WEXITSTATUS(status) == 3))) {
-				++session->stage;
-				advance(session);
-			} else if (reaped == child && WIFEXITED(status) &&
-			    session->stage == 1 && session->reuse) {
-				/* A saved record may name a dead endpoint. */
-				session->reuse = 0;
-				advance(session);
-			} else {
-				complete(session, 0);
-			}
-		}
+		if (session->stopped)
+			return;
+		if (reaped == child && WIFEXITED(status) &&
+		    !WEXITSTATUS(status))
+			advance(session, 2);
+		else
+			complete(session, 0);
 	});
 	dispatch_source_set_cancel_handler(exit, ^{
 		dispatch_release(exit);
@@ -194,6 +194,54 @@ advance(struct mak4_dock_session *session)
 	});
 	dispatch_resume(exit);
 }
+
+/* Runs on the session queue; only injection leaves it for a child. */
+static void
+advance(struct mak4_dock_session *session, int stage)
+{
+	char assets[PATH_MAX];
+	CFMessagePortRef old;
+	char *verb = "release";
+	int status;
+
+	snprintf(assets, sizeof(assets), "%s/assets/panel", session->root);
+	if (stage == 0) {
+		status = (old = mak4_dock_port(session->oldport)) ?
+		    mak4_dock_send(old, 1, &verb, NULL) : 3;
+		if (old)
+			CFRelease(old);
+		if (status && status != 3) {
+			complete(session, 0);
+			return;
+		}
+		stage = 1;
+	}
+	if (stage == 1) {
+		/* A saved record may name a dead endpoint. */
+		if (!session->reuse || request(session, "ping", NULL)) {
+			session->reuse = 0;
+			inject(session);
+			return;
+		}
+	}
+	if (session->stopped)
+		return;
+	session->stage = 2;
+	if (request(session, "fade-on", assets)) {
+		complete(session, 0);
+		return;
+	}
+	session->stage = 3;
+	if (session->stopped)
+		return;
+	if (request(session, "frames-retire", assets)) {
+		complete(session, 0);
+		return;
+	}
+	session->stage = 4;
+	complete(session, 1);
+}
+
 
 struct mak4_dock_session *
 mak4_dock_session_start(const char *root, const char *state, pid_t pid,
@@ -217,7 +265,7 @@ mak4_dock_session_start(const char *root, const char *state, pid_t pid,
 	dispatch_async(session->queue, ^{
 		if (!session->stopped) {
 			if (prepare(session))
-				advance(session);
+				advance(session, session->stage);
 			else
 				complete(session, 0);
 		}
@@ -233,7 +281,7 @@ mak4_dock_session_stop(struct mak4_dock_session *session)
 		return;
 	session->stopped = 1;
 	/*
-	 * Children exit on their own timeouts and the exit source reaps them.
+	 * Requests and mak4-inject end on their own timeouts and the exit source reaps them.
 	 * Killing mak4-inject mid-load would leak its memory in the Dock.
 	 */
 	release(session);
@@ -243,48 +291,18 @@ void
 mak4_dock_session_handoff(struct mak4_dock_session *session,
     const char *service)
 {
-	char executable[PATH_MAX], *name, *argv[5];
-	dispatch_source_t exit;
-	pid_t child;
+	char *name;
 
 	if (!session || session->stopped || session->stage != 4)
 		return;
-	snprintf(executable, sizeof(executable), "%s/build/dock-call",
-	    session->root);
 	if (!(name = strdup(service)))
 		abort();
-	argv[0] = executable;
-	argv[1] = session->port;
-	argv[2] = "server-handoff";
-	argv[3] = name;
-	argv[4] = NULL;
-	if (posix_spawn(&child, executable, NULL, NULL, argv, environ)) {
-		fprintf(stderr, "Panel: cannot run dock-call for %s\n", name);
-		free(name);
-		return;
-	}
 	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
-	exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
-	    (uintptr_t)child, DISPATCH_PROC_EXIT, session->queue);
-	if (!exit)
-		abort();
-	dispatch_source_set_event_handler(exit, ^{
-		int status = 0;
-		pid_t reaped;
-
-		do {
-			reaped = waitpid(child, &status, WNOHANG);
-		} while (reaped < 0 && errno == EINTR);
-		if (reaped != child || !WIFEXITED(status) ||
-		    WEXITSTATUS(status))
+	dispatch_async(session->queue, ^{
+		if (request(session, "server-handoff", name))
 			fprintf(stderr, "Panel: Dock server handoff to %s "
 			    "failed\n", name);
-		dispatch_source_cancel(exit);
-	});
-	dispatch_source_set_cancel_handler(exit, ^{
-		dispatch_release(exit);
 		free(name);
 		release(session);
 	});
-	dispatch_resume(exit);
 }

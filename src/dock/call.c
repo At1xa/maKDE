@@ -1,14 +1,26 @@
-#include <CoreFoundation/CoreFoundation.h>
 #include <limits.h>
 #include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
-static int
-call(int argc, char **argv)
+#include "call.h"
+
+CFMessagePortRef
+mak4_dock_port(const char *name)
 {
-	CFStringRef name;
+	CFStringRef string;
 	CFMessagePortRef port;
+
+	string = CFStringCreateWithCString(NULL, name, kCFStringEncodingUTF8);
+	if (!string)
+		return NULL;
+	port = CFMessagePortCreateRemote(NULL, string);
+	CFRelease(string);
+	return port;
+}
+
+int
+mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out)
+{
 	CFMutableDataRef request;
 	CFDataRef reply = NULL;
 	const UInt8 *bytes;
@@ -18,29 +30,17 @@ call(int argc, char **argv)
 	SInt32 result;
 	int i, status;
 
-	name = CFStringCreateWithCString(NULL, argv[1], kCFStringEncodingUTF8);
-	if (!name)
-		return 1;
-	port = CFMessagePortCreateRemote(NULL, name);
-	CFRelease(name);
-	if (!port)
-		return 3;
-	for (i = 2; i < argc; i++) {
+	for (i = 0; i < argc; i++) {
 		n = strlen(argv[i]);
-		if (n >= LONG_MAX || length > (size_t)LONG_MAX - n - 1) {
-			CFRelease(port);
+		if (n >= LONG_MAX || length > (size_t)LONG_MAX - n - 1)
 			return 1;
-		}
 		length += n + 1;
 	}
-	request = CFDataCreateMutable(NULL, (CFIndex)length);
-	if (!request) {
-		CFRelease(port);
+	if (!(request = CFDataCreateMutable(NULL, (CFIndex)length)))
 		return 1;
-	}
 	CFDataSetLength(request, (CFIndex)length);
 	next = CFDataGetMutableBytePtr(request);
-	for (i = 2; i < argc; i++) {
+	for (i = 0; i < argc; i++) {
 		n = strlen(argv[i]) + 1;
 		memcpy(next, argv[i], n);
 		next += n;
@@ -49,11 +49,11 @@ call(int argc, char **argv)
 	result = CFMessagePortSendRequest(port, 0, request, 5, 60,
 	    kCFRunLoopDefaultMode, &reply);
 	CFRelease(request);
-	CFRelease(port);
 	if (result != kCFMessagePortSuccess || !reply ||
 	    CFDataGetLength(reply) < 1) {
-		fprintf(stderr, "dock-call: no reply from runtime (%d)\n",
-		    result);
+		if (out)
+			fprintf(stderr, "dock-call: no reply from runtime "
+			    "(%d)\n", result);
 		if (reply)
 			CFRelease(reply);
 		return result == kCFMessagePortIsInvalid ? 3 : 1;
@@ -61,19 +61,9 @@ call(int argc, char **argv)
 	bytes = CFDataGetBytePtr(reply);
 	count = CFDataGetLength(reply) - 1;
 	status = bytes[0] ? 1 : 0;
-	if (fwrite(bytes + 1, 1, (size_t)count, stdout) != (size_t)count ||
-	    fflush(stdout) == EOF)
+	if (out && (fwrite(bytes + 1, 1, (size_t)count, out) !=
+	    (size_t)count || fflush(out) == EOF))
 		status = 1;
 	CFRelease(reply);
 	return status;
-}
-
-int
-main(int argc, char **argv)
-{
-	if (argc < 3) {
-		fputs("usage: dock-call PORT ARG...\n", stderr);
-		return 2;
-	}
-	return call(argc, argv);
 }
