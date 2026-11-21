@@ -74,7 +74,8 @@ tile_of_type(const char *type, id required_class, struct mak4_port_buf *out)
 static CGImageRef
 current_image(id tile, struct mak4_port_buf *out)
 {
-	id layer = MSG(id, tile, "layer");
+	Ivar iv = class_getInstanceVariable(object_getClass(tile), "_layer");
+	id layer = iv ? object_getIvar(tile, iv) : nil;
 	id image;
 	if (!layer || !MSG1(bool, layer, "respondsToSelector:", SEL, sel_registerName("imageLayer"))) {
 		if (out)
@@ -94,15 +95,21 @@ current_image(id tile, struct mak4_port_buf *out)
 static CGImageRef
 saved_original(id tile, struct mak4_port_buf *out)
 {
-	id layer = MSG(id, tile, "layer");
-	Ivar iv = class_getInstanceVariable(object_getClass(layer), "_savedImage");
+	Ivar iv = class_getInstanceVariable(object_getClass(tile), "_layer");
+	id layer = iv ? object_getIvar(tile, iv) : nil;
 	id saved;
+
+	iv = class_getInstanceVariable(object_getClass(layer), "_savedImageInfo");
 	if (!iv) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: Unsupported Dock: missing saved-image slot\n");
 		return NULL;
 	}
 	saved = object_getIvar(layer, iv);
+	if (saved) {
+		iv = class_getInstanceVariable(object_getClass(saved), "_image");
+		saved = iv ? object_getIvar(saved, iv) : nil;
+	}
 	if (saved && CFGetTypeID((CFTypeRef)saved) == CGImageGetTypeID())
 		return (CGImageRef)saved;
 	return current_image(tile, out);
@@ -140,7 +147,9 @@ static void
 finder_apply(id tile)
 {
 	finder_ours = true;
-	MSG1(void, tile, "setReplacementAppImage:", id, (id)finder_expected);
+	MSG3(void, tile,
+	    "setReplacementAppImage:usesIconServices:glassCompositingFilter:",
+	    id, (id)finder_expected, bool, false, id, nil);
 	finder_ours = false;
 	MSG(void, CLS("CATransaction"), "flush");
 	finder_target_tile = tile;
@@ -159,10 +168,11 @@ finder_removed(id self, SEL cmd)
 }
 
 static void
-finder_image_set(id self, SEL cmd, id image)
+finder_image_set(id self, SEL cmd, id image, long style, id filter, id sdf)
 {
 	dispatch_group_enter(mak4_calls());
-	((void (*)(id, SEL, id))finder_orig_image)(self, cmd, image);
+	((void (*)(id, SEL, id, long, id, id))finder_orig_image)(self, cmd,
+	    image, style, filter, sdf);
 	if (!finder_ours && finder_expected && is_finder(self)) {
 		CGImageRef cur = current_image(self, NULL);
 		if (self != finder_target_tile || !mak4_image_equal(cur, finder_expected)) {
@@ -182,7 +192,7 @@ finder_hook(id tile, struct mak4_port_buf *out)
 	rm = class_getInstanceMethod(object_getClass(tile),
 	    sel_registerName("removeReplacementAppImage"));
 	im = class_getInstanceMethod(object_getClass(tile),
-	    sel_registerName("setImage:"));
+	    sel_registerName("setImage:preferredGlassBackgroundStyle:glassCompositingFilter:sdfElementContents:"));
 	if (!rm || !im) {
 		mak4_port_buf_printf(out, "ERROR: Unsupported Dock: missing tile image methods\n");
 		return 1;
@@ -294,7 +304,7 @@ finder_execute(const char *command, const char *path, struct mak4_port_buf *out)
 			return 1;
 		}
 		if (!MSG1(bool, tile, "respondsToSelector:", SEL,
-		    sel_registerName("setReplacementAppImage:"))) {
+		    sel_registerName("setReplacementAppImage:usesIconServices:glassCompositingFilter:"))) {
 			CGImageRelease(replacement);
 			mak4_port_buf_printf(out, "ERROR: Unsupported Dock tile image setter\n");
 			return 1;
@@ -403,8 +413,9 @@ trash_apply(struct mak4_port_buf *out)
 	}
 	if (trash_full(trash_target, &is_full, out) != 0)
 		return 1;
-	MSG1(void, trash_target, "setReplacementAppImage:", id,
-	    (id)trash_replacements[is_full ? 1 : 0]);
+	MSG3(void, trash_target,
+	    "setReplacementAppImage:usesIconServices:glassCompositingFilter:",
+	    id, (id)trash_replacements[is_full ? 1 : 0], bool, false, id, nil);
 	MSG(void, CLS("CATransaction"), "flush");
 	return 0;
 }
