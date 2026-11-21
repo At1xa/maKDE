@@ -421,18 +421,35 @@ panel_pid(const char *name)
 	return pathf("%s/%s.pid", panel_state, name);
 }
 
+static void
+script_command(struct vec *a, const char *script, int argc, char **argv)
+{
+	int i;
+
+	vpush(a, "luajit");
+	vpush_owned(a, pathf("%s/src/%s", root, script));
+	for (i = 0; i < argc; i++)
+		vpush(a, argv[i]);
+}
+
+static void
+runtime_command(struct vec *a, int argc, char **argv)
+{
+	char *prefix[] = {root, dock_state};
+	int i;
+
+	script_command(a, "runtime", LEN(prefix), prefix);
+	for (i = 0; i < argc; i++)
+		vpush(a, argv[i]);
+}
+
 static int
 runtime_run(int argc, char **argv)
 {
 	struct vec a = {0};
-	int i, rc;
+	int rc;
 
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/runtime", root));
-	vpush(&a, root);
-	vpush(&a, dock_state);
-	for (i = 0; i < argc; i++)
-		vpush(&a, argv[i]);
+	runtime_command(&a, argc, argv);
 	rc = run_inherit(vargv(&a));
 	vfree(&a);
 	return rc;
@@ -442,14 +459,9 @@ static int
 runtime_capture(int argc, char **argv, char **out, int merge)
 {
 	struct vec a = {0};
-	int i, rc;
+	int rc;
 
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/runtime", root));
-	vpush(&a, root);
-	vpush(&a, dock_state);
-	for (i = 0; i < argc; i++)
-		vpush(&a, argv[i]);
+	runtime_command(&a, argc, argv);
 	rc = capture3(vargv(&a), merge, !merge, out);
 	vfree(&a);
 	return rc;
@@ -471,10 +483,7 @@ dock_load(const char *mode, int argc, char **argv)
 
 	vpush(&a, "env");
 	vpush_owned(&a, pathf("MAK4_RELAUNCH=%s", mode));
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/runtime", root));
-	vpush(&a, root);
-	vpush(&a, dock_state);
+	runtime_command(&a, 0, NULL);
 	vpush(&a, "load");
 	for (i = 0; i < argc; i++)
 		vpush(&a, argv[i]);
@@ -514,9 +523,9 @@ dock_panel(const char *load, const char *cmd)
 }
 
 static int
-app_pid(const char *name)
+runtime_check(const char *command, const char *name)
 {
-	char *argv[] = {(char *)"pid", (char *)name, NULL};
+	char *argv[] = {(char *)command, (char *)name};
 	char *out;
 	int rc;
 
@@ -526,15 +535,15 @@ app_pid(const char *name)
 }
 
 static int
+app_pid(const char *name)
+{
+	return runtime_check("pid", name);
+}
+
+static int
 launched_pid(const char *name)
 {
-	char *argv[] = {(char *)"launched", (char *)name, NULL};
-	char *out;
-	int rc;
-
-	rc = runtime_capture(2, argv, &out, 0);
-	free(out);
-	return rc;
+	return runtime_check("launched", name);
 }
 
 static char *
@@ -900,12 +909,9 @@ static int
 panel_process(int argc, char **argv)
 {
 	struct vec a = {0};
-	int i, rc;
+	int rc;
 
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/panel-process", root));
-	for (i = 0; i < argc; i++)
-		vpush(&a, argv[i]);
+	script_command(&a, "panel-process", argc, argv);
 	rc = run_inherit(vargv(&a));
 	vfree(&a);
 	return rc;
@@ -931,8 +937,7 @@ panel_stop_start(const char *name)
 	struct vec a = {0};
 	pid_t pid;
 
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/panel-process", root));
+	script_command(&a, "panel-process", 0, NULL);
 	vpush(&a, !strcmp(name, "host") ? "drain" : "stop");
 	vpush_owned(&a, panel_pid(name));
 	pid = spawn_exec(vargv(&a), -1, -1);
@@ -957,8 +962,7 @@ panel_spawn_start(const char *name, int argc, char **argv, int serving)
 		vpush(&a, "env");
 		vpush_owned(&a, pathf("MAK4_PANEL_SERVING_FD=%d", serving));
 	}
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/panel-process", root));
+	script_command(&a, "panel-process", 0, NULL);
 	vpush(&a, "spawn");
 	vpush_owned(&a, panel_pid(name));
 	vpush_owned(&a, pathf("%s/%s.log", panel_state, name));
@@ -985,8 +989,7 @@ panel_status(const char *verb, const char *log, int argc, char **argv)
 	struct vec a = {0};
 	int i, rc;
 
-	vpush(&a, "luajit");
-	vpush_owned(&a, pathf("%s/src/status-owners", root));
+	script_command(&a, "status-owners", 0, NULL);
 	vpush(&a, verb);
 	if (!strcmp(verb, "apply")) {
 		vpush_owned(&a, pathf("%s/build/top-windows", root));
@@ -1088,22 +1091,8 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	ssize_t acknowledged;
 	char byte, status_setup[64], status_notice[128], *top_path;
 
-	{
-		const char *t[] = {"build/panel-session",
-		                   "build/panel-items",
-		                   "build/menubar-bar",
-		                   "build/menubar-bar.dylib",
-		                   "build/menubar-status",
-		                   "build/menubar-status.dylib",
-		                   "build/menubar-icons.dylib",
-		                   "build/top-windows",
-		                   "assets/tasks/pieces.tsv",
-		                   "assets/panel/pieces.tsv",
-		                   "assets/panel/solid/pieces.tsv"};
-
-		if (build_targets(t, LEN(t)))
-			return 1;
-	}
+	if (build_targets(panel_targets, LEN(panel_targets)))
+		return 1;
 	touch(pathf("%s/restore.pending", panel_state));
 	old_menus = panel_stop_start("menus");
 	old_host = panel_stop_start("host");
@@ -2028,44 +2017,24 @@ finders_preview(const char *verb)
 static char *
 finder_features_on(void)
 {
-	struct vec a = {0};
-	struct vec outv = {0};
-	char *out = NULL, *result;
+	char *args[] = {"run", "finder-preview", "0", "verify"};
+	char *out, *result;
+	int previews, buttons;
+	pid_t pid;
 
-	vpush(&a, "run");
-	vpush(&a, "finder-preview");
-	vpush(&a, "0");
-	vpush(&a, "verify");
-	if (runtime_capture((int)a.n, a.v, &out, 1) == 0)
-		vpush(&outv, "folderpreview");
-	vfree(&a);
+	previews = runtime_capture(LEN(args), args, &out, 1) == 0;
 	free(out);
-	{
-		pid_t pid = fork_checked();
+	pid = fork_checked();
+	if (pid == 0) {
+		char *app[] = {"Finder"};
 
-		if (pid == 0) {
-			char *args[] = {(char *)"Finder"};
-
-			silence_stdout();
-			silence_stderr();
-			_exit(window_buttons("status", 1, args) ? 1 : 0);
-		}
-		if (wait_status(pid) == 0)
-			vpush(&outv, "windowbuttons");
+		silence_stdout();
+		silence_stderr();
+		_exit(window_buttons("status", 1, app) ? 1 : 0);
 	}
-	{
-		size_t len = 0, i;
-
-		for (i = 0; i < outv.n; i++)
-			len += strlen(outv.v[i]) + 1;
-		result = emalloc(len + 1);
-		result[0] = '\0';
-		for (i = 0; i < outv.n; i++) {
-			strcat(result, outv.v[i]);
-			strcat(result, " ");
-		}
-	}
-	vfree(&outv);
+	buttons = wait_status(pid) == 0;
+	result = pathf("%s%s", previews ? "folderpreview " : "",
+	    buttons ? "windowbuttons " : "");
 	return result;
 }
 
@@ -3261,10 +3230,7 @@ run_all(const char *verb, const char *only)
 			vpush(&a, "env");
 			vpush(&a, force_finder ? "MAK4_RELAUNCH=force"
 			                       : "MAK4_RELAUNCH=1");
-			vpush(&a, "luajit");
-			vpush_owned(&a, pathf("%s/src/runtime", root));
-			vpush(&a, root);
-			vpush(&a, dock_state);
+			runtime_command(&a, 0, NULL);
 			vpush(&a, "load");
 			vpush(&a, "finder-preview");
 			load_rc = run_into(vargv(&a), finder_load);
