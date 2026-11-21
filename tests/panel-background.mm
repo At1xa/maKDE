@@ -101,6 +101,29 @@ static void validation(NSDictionary *docked) {
                                      @{@"panelAssets": @"/nonexistent/mak4-panel"}, @{@"opacityMode": @"opacity"}, @{@"panelCovered": @"yes"}])
         refused &= !menuSurface::validatePanel(invalid).empty();
     check::that(refused, "legacy keys, wrong types, out-of-range values and missing assets are refused");
+    for (NSString *key in @[@"panelAssets", @"backgroundOwner"]) {
+        NSString *expected = [NSString stringWithFormat:@"ERROR: invalid %@.\n", key];
+        for (id value in @[@1, @[], @""]) {
+            NSDictionary *config = @{@"integrated": @YES, key: value};
+            const char *error = mak4_surface_validate(config);
+            check::that(error && [@(error) isEqual:expected], "shared validation rejects a malformed artwork field");
+            for (int menu = 0; menu < 2; menu++) {
+                error = mak4_surface_validate_owner(config, menu);
+                check::that(error && [@(error) isEqual:expected], "both owners preserve artwork diagnostics");
+            }
+        }
+    }
+    check::that(!mak4_surface_validate_owner(@{@"integrated": @YES}, 0), "a status owner can start without artwork");
+    check::that(!mak4_surface_validate_owner(@{@"integrated": @YES}, 1), "a menu owner can start without artwork");
+    check::that(!mak4_surface_validate_owner(@{@"integrated": @YES, @"font": @1}, 0), "status owners do not require menu fonts");
+    const char *fontError = mak4_surface_validate_owner(@{@"integrated": @YES, @"font": @1}, 1);
+    check::that(fontError && !strcmp(fontError, "ERROR: invalid font.\n"), "menu owners preserve the font check");
+    for (int menu = 0; menu < 2; menu++) {
+        const char *error = mak4_surface_validate_owner(@[], menu);
+        check::that(error && !strcmp(error, "ERROR: missing or invalid bar.json.\n"), "invalid JSON containers are refused");
+        error = mak4_surface_validate_owner(@{@"panelAssets": @"/nonexistent/mak4-panel"}, menu);
+        check::that(error && !strcmp(error, "ERROR: Oxygen panel: unreadable panel assets.\n"), "unreadable artwork is refused before integration checks");
+    }
 }
 
 static void composition(NSDictionary *docked, std::vector<menuSpaces::Target> &targets, NSPanel *host, NSView *root, NSView *tasks) {

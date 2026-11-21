@@ -4213,36 +4213,6 @@ watchhost(void)
 	});
 }
 
-/* Everything a status surface checks before changing any item. */
-static const char *
-validate(id config)
-{
-	const char *error;
-	id assets, owner;
-	double m[4];
-
-	if (!mak4_kind(config, "NSDictionary"))
-		return "ERROR: missing or invalid bar.json.\n";
-	if ((error = mak4_surface_validate(config)))
-		return error;
-	assets = mak4_get(config, "panelAssets");
-	owner = mak4_get(config, "backgroundOwner");
-	if (assets && (!mak4_kind(assets, "NSString") || !MSG(unsigned long, assets,
-	    "length")))
-		return "ERROR: invalid panelAssets.\n";
-	if (owner && (!mak4_kind(owner, "NSString") || !MSG(unsigned long, owner,
-	    "length")))
-		return "ERROR: invalid backgroundOwner.\n";
-	if (assets && !mak4_panel_margins(text(assets), MSG1(BOOL,
-	    mak4_get(config, "location"), "isEqual:", id, STR("bottom")) ? "bottom" :
-	    "top", m))
-		return "ERROR: Oxygen panel: unreadable panel assets.\n";
-	if (!MSG(BOOL, mak4_get(config, "integrated"), "boolValue"))
-		return "ERROR: status items are hosted only by an integrated "
-		    "panel.\n";
-	return NULL;
-}
-
 static const char *
 set(const char *path)
 {
@@ -4257,7 +4227,7 @@ set(const char *path)
 	parsed = bytes ? MSG3(id, CLS("NSJSONSerialization"),
 	    "JSONObjectWithData:options:error:", id, bytes, unsigned long, 0,
 	    id *, NULL) : 0;
-	if ((error = validate(parsed)))
+	if ((error = mak4_surface_validate_owner(parsed, 0)))
 		return error;
 	live = (void (^)(void))objc_getAssociatedObject(NSApp, retirekey());
 	if (live && live != retireblock)

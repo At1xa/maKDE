@@ -12,6 +12,11 @@
 #include "surface.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
+#define NUMBER(name) {CFSTR(#name), "ERROR: invalid panel " #name ".\n"}
+#define FLAG(name) {CFSTR(#name), "ERROR: " #name " must be a boolean.\n"}
+#define REPLACED(name) {CFSTR(#name), "ERROR: " #name \
+    " was replaced by Plasma's panel options (location, thickness, " \
+    "lengthMode, alignment, offset, minLength, maxLength, floating).\n"}
 
 
 static int
@@ -22,9 +27,9 @@ is(id value, const char *text)
 }
 
 static int
-choice(id config, const char *key, const char *const *values, size_t n)
+choice(id config, CFStringRef key, const char *const *values, size_t n)
 {
-	id v = mak4_get_string(config, key);
+	id v = mak4_get_key(config, key);
 	size_t i;
 
 	if (!v)
@@ -38,53 +43,26 @@ choice(id config, const char *key, const char *const *values, size_t n)
 const char *
 mak4_surface_validate(id config)
 {
-	static const char *const numbers[] = {"thickness", "offset",
-	    "minLength", "maxLength", "fontSize", "blurStrength", "saturation",
-	    "noiseStrength"};
-	static const char *const numbererrors[] = {
-	    "ERROR: invalid panel thickness.\n", "ERROR: invalid panel offset.\n",
-	    "ERROR: invalid panel minLength.\n",
-	    "ERROR: invalid panel maxLength.\n",
-	    "ERROR: invalid panel fontSize.\n",
-	    "ERROR: invalid panel blurStrength.\n",
-	    "ERROR: invalid panel saturation.\n",
-	    "ERROR: invalid panel noiseStrength.\n"};
+	static const struct field {
+		CFStringRef key;
+		const char *error;
+	} numbers[] = {
+	    NUMBER(thickness), NUMBER(offset), NUMBER(minLength),
+	    NUMBER(maxLength), NUMBER(fontSize), NUMBER(blurStrength),
+	    NUMBER(saturation), NUMBER(noiseStrength)
+	};
 	static const char *const locations[] = {"top", "bottom"};
 	static const char *const modes[] = {"adaptive", "opaque", "translucent"};
 	static const char *const lengths[] = {"fill", "fit", "custom"};
 	static const char *const aligns[] = {"left", "center", "right"};
-	static const char *const flags[] = {"floating", "customViews",
-	    "windowlessButtons", "shadow", "clock", "integrated",
-	    "fullscreenReveal"};
-	static const char *const flagerrors[] = {
-	    "ERROR: floating must be a boolean.\n",
-	    "ERROR: customViews must be a boolean.\n",
-	    "ERROR: windowlessButtons must be a boolean.\n",
-	    "ERROR: shadow must be a boolean.\n",
-	    "ERROR: clock must be a boolean.\n",
-	    "ERROR: integrated must be a boolean.\n",
-	    "ERROR: fullscreenReveal must be a boolean.\n"};
-	static const char *const replaced[] = {"edge", "height", "x", "y",
-	    "width", "panelStyle"};
-	static const char *const replacederrors[] = {
-	    "ERROR: edge was replaced by Plasma's panel options (location, "
-	    "thickness, lengthMode, alignment, offset, minLength, maxLength, "
-	    "floating).\n",
-	    "ERROR: height was replaced by Plasma's panel options (location, "
-	    "thickness, lengthMode, alignment, offset, minLength, maxLength, "
-	    "floating).\n",
-	    "ERROR: x was replaced by Plasma's panel options (location, "
-	    "thickness, lengthMode, alignment, offset, minLength, maxLength, "
-	    "floating).\n",
-	    "ERROR: y was replaced by Plasma's panel options (location, "
-	    "thickness, lengthMode, alignment, offset, minLength, maxLength, "
-	    "floating).\n",
-	    "ERROR: width was replaced by Plasma's panel options (location, "
-	    "thickness, lengthMode, alignment, offset, minLength, maxLength, "
-	    "floating).\n",
-	    "ERROR: panelStyle was replaced by Plasma's panel options (location, "
-	    "thickness, lengthMode, alignment, offset, minLength, maxLength, "
-	    "floating).\n"};
+	static const struct field flags[] = {
+	    FLAG(floating), FLAG(customViews), FLAG(windowlessButtons),
+	    FLAG(shadow), FLAG(clock), FLAG(integrated), FLAG(fullscreenReveal)
+	};
+	static const struct field replaced[] = {
+	    REPLACED(edge), REPLACED(height), REPLACED(x), REPLACED(y),
+	    REPLACED(width), REPLACED(panelStyle)
+	};
 	id v, yes = (id)kCFBooleanTrue, no = (id)kCFBooleanFalse;
 	size_t i;
 
@@ -92,14 +70,14 @@ mak4_surface_validate(id config)
 	if (v && (!mak4_kind(v, "NSString") || !MSG(unsigned long, v, "length")))
 		return "ERROR: invalid taskAssets.\n";
 	for (i = 0; i < LEN(numbers); i++) {
-		v = mak4_get_string(config, numbers[i]);
+		v = mak4_get_key(config, numbers[i].key);
 		if (v && (!mak4_kind(v, "NSNumber") || !isfinite(mak4_double(v)) ||
 		    mak4_double(v) < 0))
-			return numbererrors[i];
+			return numbers[i].error;
 	}
-	if (!choice(config, "location", locations, LEN(locations)))
+	if (!choice(config, CFSTR("location"), locations, LEN(locations)))
 		return "ERROR: invalid location.\n";
-	if (!choice(config, "opacityMode", modes, LEN(modes)))
+	if (!choice(config, CFSTR("opacityMode"), modes, LEN(modes)))
 		return "ERROR: invalid opacityMode.\n";
 	/* panelCovered pins the covered state (Panel.qml:191) so the opaque
 	 * appearance can be looked at without a window to cover the panel. */
@@ -107,9 +85,9 @@ mak4_surface_validate(id config)
 		return "ERROR: invalid floating.\n";
 	if ((v = mak4_get(config, "panelCovered")) && !mak4_kind(v, "NSNumber"))
 		return "ERROR: invalid panelCovered.\n";
-	if (!choice(config, "lengthMode", lengths, LEN(lengths)))
+	if (!choice(config, CFSTR("lengthMode"), lengths, LEN(lengths)))
 		return "ERROR: invalid lengthMode.\n";
-	if (!choice(config, "alignment", aligns, LEN(aligns)))
+	if (!choice(config, CFSTR("alignment"), aligns, LEN(aligns)))
 		return "ERROR: invalid alignment.\n";
 	if ((v = mak4_get(config, "blurStrength")) && mak4_double(v) > 15)
 		return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";
@@ -124,13 +102,44 @@ mak4_surface_validate(id config)
 		    "Plasma 6.8 no longer has; the blur's saturation replaces "
 		    "it.\n";
 	for (i = 0; i < LEN(flags); i++) {
-		v = mak4_get_string(config, flags[i]);
+		v = mak4_get_key(config, flags[i].key);
 		if (v && v != yes && v != no)
-			return flagerrors[i];
+			return flags[i].error;
 	}
 	for (i = 0; i < LEN(replaced); i++)
-		if (mak4_get_string(config, replaced[i]))
-			return replacederrors[i];
+		if (mak4_get_key(config, replaced[i].key))
+			return replaced[i].error;
+	if ((v = mak4_get(config, "panelAssets")) &&
+	    (!mak4_kind(v, "NSString") || !mak4_length(v)))
+		return "ERROR: invalid panelAssets.\n";
+	if ((v = mak4_get(config, "backgroundOwner")) &&
+	    (!mak4_kind(v, "NSString") || !mak4_length(v)))
+		return "ERROR: invalid backgroundOwner.\n";
+	return NULL;
+}
+
+const char *
+mak4_surface_validate_owner(id config, int menu)
+{
+	const char *error;
+	id assets, font;
+	double margins[4];
+
+	if (!mak4_kind(config, "NSDictionary"))
+		return "ERROR: missing or invalid bar.json.\n";
+	font = mak4_get(config, "font");
+	if (menu && font && !mak4_kind(font, "NSString"))
+		return "ERROR: invalid font.\n";
+	if ((error = mak4_surface_validate(config)))
+		return error;
+	assets = mak4_get(config, "panelAssets");
+	if (assets && !mak4_panel_margins(MSG(const char *, assets, "UTF8String"),
+	    is(mak4_get(config, "location"), "bottom") ? "bottom" : "top", margins))
+		return "ERROR: Oxygen panel: unreadable panel assets.\n";
+	if (!mak4_flag(mak4_get(config, "integrated")))
+		return menu ?
+		    "ERROR: the Global Menu runs only in an integrated panel.\n" :
+		    "ERROR: status items are hosted only by an integrated panel.\n";
 	return NULL;
 }
 

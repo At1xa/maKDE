@@ -30,6 +30,9 @@ extern "C" {
 
 /* NULL, or why the configuration is invalid (a static string). */
 const char *mak4_surface_validate(id config);
+/* Owner configuration also requires readable artwork and an integrated panel.
+ * menu enables the Global Menu font check and diagnostics. */
+const char *mak4_surface_validate_owner(id config, int menu);
 struct mak4_panel_config mak4_surface_config(id config);
 /* fixed: the side prefix's KSvg fixed margins. Content length is not shared
  * between owners yet, so fit and custom panels take their longest length. */

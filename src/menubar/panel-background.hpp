@@ -68,10 +68,7 @@ inline CGImageRef opaqueImage(NSDictionary *config,const Surface &s,CGFloat scal
 // Everything a surface checks before changing any view.
 inline std::string validatePanel(NSDictionary *config){
     if(auto error=validate(config);!error.empty())return error;
-    id path=assets(config),owner=config[@"backgroundOwner"];
-    if(path && (![path isKindOfClass:NSString.class] || ![path length]))return "ERROR: invalid panelAssets.\n";
-    if(owner && (![owner isKindOfClass:NSString.class] || ![owner length]))return "ERROR: invalid backgroundOwner.\n";
-    if(!path)return {};
+    if(!assets(config))return {};
     std::string error;
     fixedMargins(config,&error);
     if(!error.empty())return "ERROR: Oxygen panel: "+error+"\n";

@@ -916,34 +916,6 @@ watch(void)
 
 /* Everything a menu surface checks before changing any view. */
 static const char *
-validate(id config)
-{
-	const char *error;
-	id assets, owner, value;
-	double m[4];
-
-	if (!mak4_kind(config, "NSDictionary"))
-		return "ERROR: missing or invalid bar.json.\n";
-	if ((value = mak4_get(config, "font")) && !mak4_kind(value, "NSString"))
-		return "ERROR: invalid font.\n";
-	if ((error = mak4_surface_validate(config)))
-		return error;
-	assets = mak4_get(config, "panelAssets");
-	owner = mak4_get(config, "backgroundOwner");
-	if (assets && (!mak4_kind(assets, "NSString") || !mak4_length(assets)))
-		return "ERROR: invalid panelAssets.\n";
-	if (owner && (!mak4_kind(owner, "NSString") || !mak4_length(owner)))
-		return "ERROR: invalid backgroundOwner.\n";
-	if (assets && !mak4_panel_margins(MSG(const char *, assets,
-	    "UTF8String"), equal(mak4_get(config, "location"), "bottom") ? "bottom" :
-	    "top", m))
-		return "ERROR: Oxygen panel: unreadable panel assets.\n";
-	if (!MSG(BOOL, mak4_get(config, "integrated"), "boolValue"))
-		return "ERROR: the Global Menu runs only in an integrated panel.\n";
-	return NULL;
-}
-
-static const char *
 set(const char *path)
 {
 	struct mak4_panel_config panel;
@@ -957,7 +929,7 @@ set(const char *path)
 	parsed = bytes ? MSG3(id, CLS("NSJSONSerialization"),
 	    "JSONObjectWithData:options:error:", id, bytes, unsigned long, 0,
 	    id *, NULL) : 0;
-	if ((error = validate(parsed)))
+	if ((error = mak4_surface_validate_owner(parsed, 1)))
 		return error;
 	live = (void (^)(void))objc_getAssociatedObject(NSApp, retirekey());
 	if (live && live != retireblock)
