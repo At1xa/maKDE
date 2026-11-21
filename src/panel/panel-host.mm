@@ -233,11 +233,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  _fadeSources.publicationPending=YES;
  NSData *data=[[self fadeWindows] dataUsingEncoding:NSUTF8StringEncoding];
  int published=mak4_fade_channel_publish((const char *)data.bytes,(size_t)data.length);
- CFMessagePortRef registry=CFMessagePortCreateRemote(nullptr,CFSTR("org.mak4.panel.fade"));
- if(registry){
-  if(CFMessagePortSendRequest(registry,0,(__bridge CFDataRef)data,.01,0,nullptr,nullptr)==kCFMessagePortSuccess)published=1;
-  CFRelease(registry);
- }
  if(published)_fadeSources.publicationPending=NO;
 }
 - (NSString *)status {
@@ -1337,7 +1332,6 @@ static CFStringRef const hostPortName=CFSTR("org.mak4.panel.host");
 static CFDataRef hostStatusReply(CFMessagePortRef,SInt32 message,CFDataRef request,void *context){
  MAK4PanelHost *host=(__bridge MAK4PanelHost *)context;NSString *text=nil;
  if(message==1)text=[host status];
- if(message==3)text=[host fadeWindows];
  if(message==8)return mak4_minimize_targets((__bridge void *)host);
  if(message==6 && request){[host menuChanged:[[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding]];return nullptr;}
  if(message==4 && request){

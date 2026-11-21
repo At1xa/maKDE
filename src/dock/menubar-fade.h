@@ -19,7 +19,6 @@ typedef void (*mak4_menubar_fade_observer)(int active);
 
 int mak4_menubar_fade_active(void);
 int mak4_menubar_fade_install(void);
-int mak4_menubar_fade_install_notify(void);
 void mak4_menubar_fade_restore(void);
 void mak4_menubar_fade_set_observer(mak4_menubar_fade_observer observer);
 const char *mak4_menubar_fade_error(void);

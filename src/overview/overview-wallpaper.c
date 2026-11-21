@@ -45,7 +45,7 @@ activate(void)
 	objc_setAssociatedObject(CLS("CAContext"), registry_key(),
 	    MSG1(id, CLS("NSValue"), "valueWithPointer:", void *, retire),
 	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	mak4_menubar_fade_install_notify();
+	mak4_menubar_fade_install();
 }
 
 __attribute__((constructor)) static void

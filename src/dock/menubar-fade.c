@@ -1,4 +1,3 @@
-#include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -41,7 +40,6 @@ static set_system_alpha_fn set_system_alpha;
 static mak4_menubar_fade_observer overview_observer;
 static struct window_entry windows[256];
 static size_t window_count;
-static CFMessagePortRef registry;
 static int notify_token = -1;
 static int status_enabled;
 static int overview_active;
@@ -127,17 +125,6 @@ register_windows_bytes(const char *p, size_t length)
 }
 
 static void
-register_windows(CFDataRef data)
-{
-	if (!data) {
-		register_windows_bytes(NULL, 0);
-		return;
-	}
-	register_windows_bytes((const char *)CFDataGetBytePtr(data),
-	    (size_t)CFDataGetLength(data));
-}
-
-static void
 read_windows_file(void)
 {
 	char buf[8192];
@@ -149,26 +136,6 @@ read_windows_file(void)
 	write_status_now();
 }
 
-static CFDataRef
-receive_windows(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *info)
-{
-	(void)port;
-	(void)msgid;
-	(void)info;
-	register_windows(data);
-	return NULL;
-}
-
-static void
-release_registry(void)
-{
-	if (registry) {
-		CFMessagePortInvalidate(registry);
-		CFRelease(registry);
-		registry = NULL;
-	}
-}
-
 static void
 release_notify(void)
 {
@@ -176,24 +143,6 @@ release_notify(void)
 		notify_cancel(notify_token);
 		notify_token = -1;
 	}
-}
-
-static int
-listen_fade(void)
-{
-	CFRunLoopSourceRef source;
-
-	registry = CFMessagePortCreateLocal(NULL, CFSTR("org.mak4.panel.fade"),
-	    receive_windows, NULL, NULL);
-	if (!registry) {
-		snprintf(install_error, sizeof(install_error),
-		    "Panel fade registry is already owned");
-		return 0;
-	}
-	source = CFMessagePortCreateRunLoopSource(NULL, registry, 0);
-	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-	CFRelease(source);
-	return 1;
 }
 
 static int
@@ -215,26 +164,6 @@ listen_notify(void)
 		return 0;
 	}
 	return 1;
-}
-
-static void
-collect_windows(void)
-{
-	CFMessagePortRef host;
-	CFDataRef response = NULL;
-	SInt32 result;
-
-	register_windows_bytes(NULL, 0);
-	host = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.host"));
-	if (!host)
-		return;
-	result = CFMessagePortSendRequest(host, 3, NULL, 0.01, 0.01,
-	    kCFRunLoopDefaultMode, &response);
-	CFRelease(host);
-	if (result == kCFMessagePortSuccess && response)
-		register_windows(response);
-	if (response)
-		CFRelease(response);
 }
 
 static void
@@ -376,7 +305,7 @@ replace_slot(struct slot *s, void *target, void *replacement)
 }
 
 static int
-install_slots(int use_port)
+install_slots(void)
 {
 	void *set, *clear;
 
@@ -395,20 +324,11 @@ install_slots(int use_port)
 	}
 	original_set = (set_override_fn)set;
 	original_clear = (clear_overrides_fn)clear;
-	if (use_port && !listen_fade())
+	if (!listen_notify())
 		return 0;
-	if (!listen_notify()) {
-		if (use_port)
-			release_registry();
-		return 0;
-	}
-	if (use_port)
-		collect_windows();
-	if (!window_count)
-		read_windows_file();
+	read_windows_file();
 	if (!replace_slot(&set_slot, set, (void *)wrapped_set)) {
 		release_notify();
-		release_registry();
 		return 0;
 	}
 	if (!replace_slot(&clear_slot, clear, (void *)wrapped_clear)) {
@@ -416,11 +336,8 @@ install_slots(int use_port)
 		set_slot.address = NULL;
 		set_slot.saved = NULL;
 		release_notify();
-		release_registry();
 		return 0;
 	}
-	status_enabled = !use_port;
-	write_status_now();
 	return 1;
 }
 
@@ -433,12 +350,6 @@ mak4_menubar_fade_active(void)
 int
 mak4_menubar_fade_install(void)
 {
-	return install_slots(1);
-}
-
-int
-mak4_menubar_fade_install_notify(void)
-{
 	int installed;
 	char name[128];
 
@@ -448,7 +359,7 @@ mak4_menubar_fade_install_notify(void)
 			overview_token = -1;
 	}
 	status_enabled = 1;
-	installed = install_slots(0);
+	installed = install_slots();
 	if (installed)
 		publish_overview(overview_active);
 	write_status_now();
@@ -483,7 +394,6 @@ mak4_menubar_fade_restore(void)
 	clear_slot.address = NULL;
 	clear_slot.saved = NULL;
 	release_notify();
-	release_registry();
 	os_unfair_lock_lock(&state_lock);
 	window_count = 0;
 	overview_active = 0;

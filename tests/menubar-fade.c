@@ -114,8 +114,8 @@ main(void)
 	CHECK(mkdtemp(dir) != NULL);
 	CHECK(setenv("MAK4_PANEL_FADE_DIR", dir, 1) == 0);
 
-	/* Test binary lacks SkyLight auth_got slots: install_notify fails cleanly. */
-	CHECK(!mak4_menubar_fade_install_notify());
+	/* Test binary lacks SkyLight auth_got slots: install fails cleanly. */
+	CHECK(!mak4_menubar_fade_install());
 	CHECK(!mak4_menubar_fade_active());
 	CHECK(notify_token == -1);
 	CHECK(mak4_menubar_fade_error()[0] != '\0');

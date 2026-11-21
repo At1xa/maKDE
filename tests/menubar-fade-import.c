@@ -71,7 +71,7 @@ main(void)
 	CHECK(saved_stubs && saved_got);
 	memcpy(saved_stubs, stubs, stub_size);
 	memcpy(saved_got, got, got_size);
-	CHECK(mak4_menubar_fade_install_notify());
+	CHECK(mak4_menubar_fade_install());
 	CHECK(mak4_menubar_fade_active());
 	saved_set = original_set;
 	saved_clear = original_clear;
