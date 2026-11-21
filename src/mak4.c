@@ -1828,11 +1828,15 @@ silence_stderr(void)
 static int
 finder_tweaks(const char *verb)
 {
-	static const char *tweaks[] = {
-	    "com.apple.finder DisableAllAnimations -bool true",
-	    "com.apple.finder FXDefaultSearchScope -string SCcf",
-	    "com.apple.desktopservices DSDontWriteNetworkStores -bool true",
-	    "com.apple.desktopservices DSDontWriteUSBStores -bool true",
+	static const struct {
+		char *domain, *key, *type, *value;
+	} tweaks[] = {
+	    {"com.apple.finder", "DisableAllAnimations", "-bool", "true"},
+	    {"com.apple.finder", "FXDefaultSearchScope", "-string", "SCcf"},
+	    {"com.apple.desktopservices", "DSDontWriteNetworkStores",
+	        "-bool", "true"},
+	    {"com.apple.desktopservices", "DSDontWriteUSBStores",
+	        "-bool", "true"},
 	};
 	char *dir = pathf("%s/backups/finder-tweaks", root);
 	char *previous = pathf("%s/previous", dir);
@@ -1847,18 +1851,13 @@ finder_tweaks(const char *verb)
 			if (!fp)
 				die("open %s:", previous);
 			for (i = 0; i < (int)LEN(tweaks); i++) {
-				char domain[256], key[256], type[64],
-				    value[256];
-				char *argv[] = {"defaults", "read", domain,
-				                key, NULL};
+				char *argv[] = {"defaults", "read", tweaks[i].domain,
+				    tweaks[i].key, NULL};
 				char *cur;
 
-				if (sscanf(tweaks[i], "%255s %255s %63s %255s",
-				           domain, key, type, value) != 4)
-					continue;
 				cur = capture_trim(argv);
-				fprintf(fp, "%s\t%s\t%s\t%s\n", domain, key,
-				        type, cur ? cur : "<unset>");
+				fprintf(fp, "%s\t%s\t%s\t%s\n", tweaks[i].domain,
+				    tweaks[i].key, tweaks[i].type, cur ? cur : "<unset>");
 				free(cur);
 			}
 			if (ferror(fp))
@@ -1867,13 +1866,9 @@ finder_tweaks(const char *verb)
 				die("close Finder preferences backup:");
 		}
 		for (i = 0; i < (int)LEN(tweaks); i++) {
-			char domain[256], key[256], type[64], value[256];
-			char *argv[] = {"defaults", "write", domain, key,
-			                type,       value,   NULL};
+			char *argv[] = {"defaults", "write", tweaks[i].domain,
+			    tweaks[i].key, tweaks[i].type, tweaks[i].value, NULL};
 
-			if (sscanf(tweaks[i], "%255s %255s %63s %255s", domain,
-			           key, type, value) != 4)
-				continue;
 			if (run_inherit(argv))
 				rc = 1;
 		}
@@ -1899,6 +1894,8 @@ finder_tweaks(const char *verb)
 		for (line = strtok_r(text, "\n", &save); line;
 		     line = strtok_r(NULL, "\n", &save)) {
 			char *fields[4] = {line}, *p;
+			char *argv[] = {"defaults", "write", NULL, NULL,
+			    NULL, NULL, NULL};
 			int n;
 
 			for (n = 1; n < 4; n++) {
@@ -1909,44 +1906,27 @@ finder_tweaks(const char *verb)
 				*p = '\0';
 				fields[n] = p + 1;
 			}
-			if (n == 4) {
-				char *argv[7];
-				const char *value = fields[3];
-
-				if (!strcmp(fields[3], "<unset>")) {
-					char *read[] = {"defaults", "read",
-					                fields[0], fields[1],
-					                NULL};
-
-					if (run_null(read))
-						continue;
-					argv[0] = "defaults";
-					argv[1] = "delete";
-					argv[2] = fields[0];
-					argv[3] = fields[1];
-					argv[4] = NULL;
-				} else {
-					if (!strcmp(fields[2], "-bool")) {
-						if (!strcmp(value, "1"))
-							value = "true";
-						else if (!strcmp(value, "0"))
-							value = "false";
-					}
-					argv[0] = "defaults";
-					argv[1] = "write";
-					argv[2] = fields[0];
-					argv[3] = fields[1];
-					argv[4] = fields[2];
-					argv[5] = (char *)value;
-					argv[6] = NULL;
+			argv[2] = fields[0];
+			argv[3] = fields[1];
+			if (!strcmp(fields[3], "<unset>")) {
+				argv[1] = "read";
+				if (run_null(argv))
+					continue;
+				argv[1] = "delete";
+			} else {
+				argv[4] = fields[2];
+				argv[5] = fields[3];
+				if (!strcmp(fields[2], "-bool")) {
+					if (!strcmp(fields[3], "1"))
+						argv[5] = "true";
+					else if (!strcmp(fields[3], "0"))
+						argv[5] = "false";
 				}
-				if (run_inherit(argv)) {
-					fprintf(stderr,
-					        "ERROR: restoring Finder "
-					        "preference %s %s failed\n",
-					        fields[0], fields[1]);
-					rc = 1;
-				}
+			}
+			if (run_inherit(argv)) {
+				fprintf(stderr, "ERROR: restoring Finder "
+				    "preference %s %s failed\n", fields[0], fields[1]);
+				rc = 1;
 			}
 		}
 		free(text);
@@ -1961,21 +1941,18 @@ finder_tweaks(const char *verb)
 		      stdout);
 	} else if (!strcmp(verb, "status")) {
 		for (i = 0; i < (int)LEN(tweaks); i++) {
-			char domain[256], key[256], type[64], value[256];
-			char *argv[] = {"defaults", "read", domain, key, NULL};
+			char *argv[] = {"defaults", "read", tweaks[i].domain,
+			    tweaks[i].key, NULL};
 			char *cur;
 
-			if (sscanf(tweaks[i], "%255s %255s %63s %255s", domain,
-			           key, type, value) != 4)
-				continue;
 			cur = capture_trim(argv);
 			if (!cur ||
-			    (strcmp(cur, value) &&
-			     !(!strcmp(type, "-bool") &&
-			       !strcmp(value, "true") && !strcmp(cur, "1")))) {
+			    (strcmp(cur, tweaks[i].value) &&
+			     !(!strcmp(tweaks[i].type, "-bool") &&
+			       !strcmp(cur, "1")))) {
 				printf("ERROR: %s %s is '%s', not %s\n",
-				       domain, key, cur ? cur : "unset",
-				       value);
+				    tweaks[i].domain, tweaks[i].key,
+				    cur ? cur : "unset", tweaks[i].value);
 				ok = 0;
 			}
 			free(cur);
@@ -2373,18 +2350,31 @@ window_buttons(const char *verb, int argc, char **argv)
 	return status;
 }
 
-static const char *modules[] = {
-    "panel",
-    "overview",
-    "menu-bar/extras",
-    "dock/background",
-    "dock/finder-icon",
-    "dock/trash-icon",
-    "finder/preferences",
-    "finder/folder-previews",
-    "window-buttons",
-    "icon-theme",
+static const struct module {
+	const char *name, *label, *title;
+} modules[] = {
+    {"panel", "Panel", "Panel"},
+    {"overview", "Overview", "Overview"},
+    {"menu-bar/extras", "Extras", "Menu bar extras"},
+    {"dock/background", "Background", "Dock background"},
+    {"dock/finder-icon", "Finder icon", "Dock Finder icon"},
+    {"dock/trash-icon", "Trash icon", "Dock trash icon"},
+    {"finder/preferences", "Preferences", "Finder preferences"},
+    {"finder/folder-previews", "Folder previews", "Finder folder previews"},
+    {"window-buttons", "Window buttons", "Window buttons"},
+    {"icon-theme", "Icon theme", "Icon theme"},
 };
+
+static const struct module *
+find_module(const char *name)
+{
+	size_t i;
+
+	for (i = 0; i < LEN(modules); i++)
+		if (!strcmp(modules[i].name, name))
+			return &modules[i];
+	return NULL;
+}
 
 static int
 starts_with(const char *s, const char *prefix)
@@ -2401,60 +2391,25 @@ wanted(const char *name)
 static const char *
 label(const char *name)
 {
-	if (!strcmp(name, "panel"))
-		return "Panel";
-	if (!strcmp(name, "overview"))
-		return "Overview";
+	const struct module *module = find_module(name);
+
+	if (module)
+		return module->label;
 	if (!strcmp(name, "menu-bar"))
 		return "Menu bar";
 	if (!strcmp(name, "dock"))
 		return "Dock";
 	if (!strcmp(name, "finder"))
 		return "Finder";
-	if (!strcmp(name, "dock/background"))
-		return "Background";
-	if (!strcmp(name, "menu-bar/extras"))
-		return "Extras";
-	if (!strcmp(name, "dock/finder-icon"))
-		return "Finder icon";
-	if (!strcmp(name, "dock/trash-icon"))
-		return "Trash icon";
-	if (!strcmp(name, "finder/preferences"))
-		return "Preferences";
-	if (!strcmp(name, "finder/folder-previews"))
-		return "Folder previews";
-	if (!strcmp(name, "window-buttons"))
-		return "Window buttons";
-	if (!strcmp(name, "icon-theme"))
-		return "Icon theme";
 	return name;
 }
 
 static char *
 title(const char *name)
 {
-	const char *slash = strchr(name, '/');
-	const char *second;
-	char *first, *result;
+	const struct module *module = find_module(name);
 
-	if (!slash)
-		return copy_string(label(name));
-	first = strndup(name, slash - name);
-	second = label(name);
-	if (!strcmp(second, "Background"))
-		result = pathf("%s background", label(first));
-	else if (!strcmp(second, "Extras"))
-		result = pathf("%s extras", label(first));
-	else if (starts_with(second, "Trash"))
-		result = pathf("%s trash%s", label(first), second + 5);
-	else if (!strcmp(second, "Preferences"))
-		result = pathf("%s preferences", label(first));
-	else if (starts_with(second, "Folder"))
-		result = pathf("%s folder%s", label(first), second + 6);
-	else
-		result = pathf("%s %s", label(first), second);
-	free(first);
-	return result;
+	return copy_string(module ? module->title : label(name));
 }
 
 static int
@@ -2702,7 +2657,7 @@ marks_ready(void)
 		mkdir_p(ondir);
 		if (file_exists(pathf("%s/applied", dock_state))) {
 			for (i = 0; i < LEN(modules); i++) {
-				const char *name = modules[i];
+				const char *name = modules[i].name;
 
 				if (!strcmp(name, "panel") ||
 				    !strcmp(name, "finder/preferences") ||
@@ -2783,9 +2738,9 @@ group_run(const char *group, const char *verb)
 	int rc = 0;
 
 	for (i = 0; i < LEN(modules); i++) {
-		if (starts_with(modules[i], group) &&
-		    modules[i][strlen(group)] == '/')
-			if (module_run(modules[i], verb, 0, NULL))
+		if (starts_with(modules[i].name, group) &&
+		    modules[i].name[strlen(group)] == '/')
+			if (module_run(modules[i].name, verb, 0, NULL))
 				rc = 1;
 	}
 	return rc;
@@ -3057,9 +3012,9 @@ report_rows(const char *only, int *failed)
 		           !strcmp(name, "dock") || !strcmp(name, "finder")) {
 			vpush(&a, "-");
 			for (i = 0; i < LEN(modules); i++)
-				if (starts_with(modules[i], name) &&
-				    modules[i][strlen(name)] == '/')
-					append_part(&a, modules[i]);
+				if (starts_with(modules[i].name, name) &&
+				    modules[i].name[strlen(name)] == '/')
+					append_part(&a, modules[i].name);
 		} else {
 			vpush(&a, name);
 			spec_only(&a, name);
@@ -3094,7 +3049,7 @@ run_all(const char *verb, const char *only)
 	password_ms = 0;
 	marks_ready();
 	for (i = 0; i < LEN(modules); i++)
-		if (included(modules[i], only) && is_on(modules[i]))
+		if (included(modules[i].name, only) && is_on(modules[i].name))
 			any = 1;
 	if (!strcmp(verb, "on") || any) {
 		begin("Requesting administrator rights");
@@ -3185,9 +3140,9 @@ run_all(const char *verb, const char *only)
 		 */
 		jpush(&jobs, job_start("finder/preferences", "on"));
 		for (i = 0; i < LEN(modules); i++) {
-			if (wanted(modules[i]))
+			if (wanted(modules[i].name))
 				continue;
-			jpush(&jobs, job_start(modules[i], "off"));
+			jpush(&jobs, job_start(modules[i].name, "off"));
 		}
 		job_sync("icon-theme", "on");
 		phase("icon theme on");
@@ -3235,7 +3190,7 @@ run_all(const char *verb, const char *only)
 		free(finder_load);
 	}
 	for (i = 0; i < LEN(modules); i++) {
-		const char *name = modules[i];
+		const char *name = modules[i].name;
 
 		if (!included(name, only))
 			continue;
@@ -3399,12 +3354,7 @@ verb_arg(const char *arg, const char *what)
 static int
 module_named(const char *name)
 {
-	size_t i;
-
-	for (i = 0; i < LEN(modules); i++)
-		if (!strcmp(modules[i], name))
-			return 1;
-	return 0;
+	return find_module(name) != NULL;
 }
 
 static char *
