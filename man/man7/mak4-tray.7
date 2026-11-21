@@ -143,54 +143,59 @@ uses the shared grid metrics to size owned views
 until the host's cells arrive.
 Complete cell bounds define both hover and clicks.
 .Sh Native activation
-.Pa src/menubar/status-activation.c
-admits ControlCenter UUID
-222bb8872e443d95bed581f8c80d8805 and the activation entry's instruction signature.
-The module field is located through runtime ivar metadata.
-Swift weak storage
-lifetime and module ownership are preserved; unsupported images are rejected.
-.Sy make test-status-activation
-checks ownership and weak lifetime.
-.Bl -tag -width Ds
-.It Li 0x10034e410
-Constructs status item, module action closure and NSHostingView
-.It Li 0x100350be4
-Loads weak coordinator box and module from closure context, branches to activation
-.It Li 0x10036a970
-Loads coordinator, obtains NSApp.currentEvent, dispatches module and event
-.It Li 0x10036a500
-Module presenter selection and lifecycle
-.It Li 0x10036a7f0
-Press and release policy, including the 0.5-second hold boundary
-.It Li 0x10034f220
-Binds a module popover to the status item's source view
-.It Li 0x100350d7c / 0x100520780
-Source view is NSStatusItem.view, independent of its renderer class
-.It Li AppKit 0x18456fcf4
-NSStatusItem.setView updates content ownership and length
-.It Li 0x1000e1d00
-Module placement uses the source rect, screen frame and
-\f(CRceil((statusItem._window height - item.view height) / 2)\fR
-(\f(CR0x1000e1e10..0x1000e1e6c\fR).
-\f(CRsetFrameTopLeftPoint:\fR runs only after a change.
-.It Li 0x1001fa3c8
-Presents the module from +[NSMenu _requestMenuBarVisibility:alreadyInState:completionBlock:]'s block, run once the menu bar is visible
-.It Li 0x10034f438
-Source rect: CGRectInset(NSAccessibilityFrameInView(source view), -2 or -10, 0)
-.It Li 0x10015c75c / 0x10015d6ec
-Global mouse-down monitor (mask 0x200000a): dismisses a visible module when the press is not in the module window
-.It Li AppKit NSAccessibilityFrameInView
-[view.window convertRectToScreen:[view convertRect:rect toView:nil]]
+macOS 27.2.1 build 26B131 uses a different ownership path:
+.Bl -tag -width 15n -compact
+.It ControlCenter
+UUID \f(CR885273cfc3963570834a4a4048452fd9\fR.
+.It MenuBarAgent
+UUID \f(CR620d253b62a43c8788bfbd220d006cae\fR.
+.It AppKit
+UUID \f(CR84d3429a075d366d95d136b2d44e8b5d\fR.
 .El
 .Pp
-Evidence:
-.Pa $MAK4_RESEARCH/local/current-analysis :
-full-image controlcenter analysis,
-raw status-controller, status-activate, module-toggle, module-press and module-gate
-sessions.
-Saved-project exports corroborate names omitted by raw spans.
-Image SHA256 is
-32af71d6a5132ffeeeaa1923f86f4ee3f79e2c4d3d7a9055cc757128cdb1e36c.
+MenuBarAgent's \f(CRMenuBarCore.DisplayItemAppKitWindow\fR contains application-menu
+views and \f(CRSceneHostDisplayItemContainerView\fR instances.
+Their
+\f(CRNSSceneHostingView\fR and \f(CRNSScenePresentationView\fR children compose scene content.
+ControlCenter's hosted scene root is
+\f(CRMenuBarClient.ControlCenterItemSceneGroup.MenuItemSceneContentView\fR, inside
+\f(CRFBSSceneEnsuringWrapperView\fR.
+Scene identifiers are opaque controlcenter-UUID
+values, not autosave names.
+.Pp
+Neither process's system status bar
+inventory described the visible system icons in the live probe.
+An empty
+legacy inventory therefore cannot prove that requested icons are absent.
+.Pp
+\f(CR+[NSStatusItemHost allHosts]\fR enumerates registered AppKit hosts, including
+TextInputMenuAgent's host.
+That inventory does not cover all system icons.
+Its getter at \f(CR0x18b3838f4\fR reads a Swift registry and bridges the result.
+The 292-byte own-process range has SHA-256
+\f(CRfe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67\fR;
+REA reconstructs the registry access but loses the authenticated return.
+.Pp
+The legacy bridge in
+.Pa src/menubar/status-activation.c
+admits ControlCenter
+UUID \f(CR222bb8872e443d95bed581f8c80d8805\fR, not this build.
+Its closure and
+activation entries are \f(CR0x100350be4\fR and \f(CR0x10036a970\fR.
+Legacy evidence remains
+under
+.Pa $MAK4_RESEARCH/local/current-analysis .
+Do not transplant those offsets.
+The icon runtime rejects unsupported action contracts before reporting success.
+.Pp
+.Pa scripts/status-owner-probe.c
+records ownership, class fields and view trees
+on the main queue.
+.Pa scripts/objc-method-bytes.c
+extracts exact method ranges
+without invoking the selected method.
+Current evidence is under
+.Pa build/probe/controlcenter-theme-26B131/ .
 .Sh Panel placement and switching
 Tray lifetime is independent of the foreground application's menu and task
 width allocation.
