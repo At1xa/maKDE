@@ -1,6 +1,7 @@
 #define _DARWIN_C_SOURCE
 
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 
@@ -112,12 +113,6 @@ int
 file_exists(const char *path)
 {
 	return access(path, F_OK) == 0;
-}
-
-static int
-file_executable(const char *path)
-{
-	return access(path, X_OK) == 0;
 }
 
 static int
@@ -284,12 +279,12 @@ spawn_exec(char *const argv[], int out, int err)
 	return pid;
 }
 
-int
-wait_status(pid_t pid)
+static int
+wait_usage(pid_t pid, struct rusage *usage)
 {
 	int status;
 
-	while (waitpid(pid, &status, 0) < 0) {
+	while (wait4(pid, &status, 0, usage) < 0) {
 		if (errno == EINTR)
 			continue;
 		return 1;
@@ -297,6 +292,12 @@ wait_status(pid_t pid)
 	if (WIFEXITED(status))
 		return WEXITSTATUS(status);
 	return 128 + WTERMSIG(status);
+}
+
+int
+wait_status(pid_t pid)
+{
+	return wait_usage(pid, NULL);
 }
 
 int
@@ -2731,7 +2732,6 @@ group_run(const char *group, const char *verb)
 	return rc;
 }
 
-static int have_measure;
 static uint64_t step_at;
 
 static int
@@ -2790,6 +2790,8 @@ job_start(const char *name, const char *verb)
 		char *rcfile = pathf("%s/%s.rc", run_tmp, file);
 		char *peak = pathf("%s/%s.peak", run_tmp, file);
 		pid_t inner = fork_checked();
+		struct rusage usage = {0};
+		FILE *peakfile;
 		int rc;
 
 		if (inner == 0) {
@@ -2806,11 +2808,6 @@ job_start(const char *name, const char *verb)
 			setenv("MAK4_RUN", "1", 1);
 			setenv("MAK4_PEAK", peak, 1);
 			setenv("MAK4_PARTS", run_tmp, 1);
-			if (have_measure)
-				vpush_owned(&a,
-				            pathf("%s/build/mak4-stat", root));
-			if (have_measure)
-				vpush(&a, "peak");
 			vpush(&a, self);
 			slash = strchr(name, '/');
 			if (slash) {
@@ -2828,7 +2825,11 @@ job_start(const char *name, const char *verb)
 			execv(a.v[0], a.v);
 			_exit(127);
 		}
-		rc = wait_status(inner);
+		rc = wait_usage(inner, &usage);
+		if ((peakfile = fopen(peak, "a"))) {
+			fprintf(peakfile, "%ld\n", usage.ru_maxrss);
+			fclose(peakfile);
+		}
 		{
 			char *body =
 			    pathf("%llu %llu\n", (unsigned long long)start,
@@ -3051,7 +3052,6 @@ run_all(const char *verb, const char *only)
 		run_tmp = NULL;
 		return 1;
 	}
-	have_measure = file_executable(pathf("%s/build/mak4-stat", root));
 	/*
 	 * Off: the icon cache restore needs neither the panel nor the other
 	 * modules; it runs alongside them, its restarts deferred to the end.
@@ -3089,7 +3089,6 @@ run_all(const char *verb, const char *only)
 			return 1;
 		}
 		end();
-		have_measure = 1;
 	}
 	if (!only || !*only) {
 		setenv("MAK4_BUILT", "1", 1);

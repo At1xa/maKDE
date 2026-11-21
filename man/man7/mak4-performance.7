@@ -65,6 +65,10 @@ The WindowServer runtime retires native outputs and leaves panel artwork to
 the panel host.
 Runtime replacement replays the recorded retirement settings.
 .Ss Measurements
+The controller records job peak RSS through wait4, without a measurement
+subprocess.
+Root commands also contribute their peak through the broker.
+.Pp
 \f(CRMAK4_PROFILE_PANEL=1\fR logs background, content, remote, display and commit durations;
 \f(CRpanel status\fR reports animationFrames and animationMaxMs.
 These are own-process

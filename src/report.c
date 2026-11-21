@@ -7,7 +7,7 @@
  *
  * row prints a module's line from its job files in DIR: NAME (output),
  * NAME.rc, NAME.time ("start end" ms) and NAME.peak (peak RSS lines from
- * mak4-stat). NAME "-" has no job. Each "--" adds a part, printed nested
+ * wait4). NAME "-" has no job. Each "--" adds a part, printed nested
  * under the module; a part without output of its own takes the module's
  * result. The output decides the state: ERROR or a non-zero rc fails,
  * "OFF:" is off (shown as STOP), "PASS:" is on, and "(unchanged)" means

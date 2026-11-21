@@ -17,6 +17,20 @@ main(int argc, char **argv)
 	struct vec a = {0};
 	pid_t pid;
 	int i;
+	struct rusage usage;
+
+	if (argc > 1 && !strcmp(argv[1], "--usage-fixture")) {
+		volatile unsigned char *memory = malloc(64 * 1024 * 1024);
+
+		CHECK(memory);
+		for (i = 0; i < 64 * 1024 * 1024; i += 4096)
+			memory[i] = (unsigned char)i;
+		return 23;
+	}
+	if (argc > 1 && !strcmp(argv[1], "--usage-descendant")) {
+		return wait_status(spawn_exec((char *[]){argv[0],
+		    "--usage-fixture", NULL}, -1, -1));
+	}
 
 	if (argc > 1 && !strcmp(argv[1], "--fixture")) {
 		fputs("fixture output\n", stdout);
@@ -28,6 +42,12 @@ main(int argc, char **argv)
 		return cmd_version();
 	}
 	CHECK(mkdtemp(tmp));
+	for (i = 0; i < 2; i++) {
+		pid = spawn_exec((char *[]){argv[0], i ? "--usage-descendant" :
+		    "--usage-fixture", NULL}, -1, -1);
+		CHECK(wait_usage(pid, &usage) == 23);
+		CHECK(usage.ru_maxrss >= 48 * 1024 * 1024);
+	}
 	root = tmp;
 	dock_state = tmp;
 	panel_state = tmp;
