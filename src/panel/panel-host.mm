@@ -95,7 +95,6 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  unsigned _dockHandoffs;
  unsigned _badgeRestarts;
  NSMutableArray<NSPanel *> *_windows;
- std::vector<NSRect> _displays;
  NSArray<NSScreen *> *_screens;
  std::vector<menuSpaces::Target> _spaceTargets;
  NSString *_presentationKey;
@@ -302,11 +301,11 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   throw std::runtime_error("Native menu-Space topology unavailable");
  }
  NSMutableArray<NSPanel *> *previous=[_windows mutableCopy];
- _windows=[NSMutableArray new];_displays.clear();_presentationKey=nil;
+ _windows=[NSMutableArray new];_presentationKey=nil;
  _spaceTargets=std::move(targets);
  NSMutableArray<NSScreen *> *expanded=[NSMutableArray new];
  NSMutableSet *liveSpaces=[NSMutableSet new];
- for(const auto &target:_spaceTargets){[expanded addObject:target.screen];[liveSpaces addObject:@(target.key().c_str())];}
+ for(const auto &target:_spaceTargets){[expanded addObject:target.screen];[liveSpaces addObject:@(menuSpaces::key(target).c_str())];}
  mak4_space_retain(&_spaceState,&_docking,(__bridge CFSetRef)liveSpaces);[self postFronts];
  _screens=expanded;
  dispatch_group_t prepare=_backgroundPrepare;_backgroundPrepare=nil;
@@ -317,8 +316,8 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(const auto &target:_spaceTargets){
   NSScreen *screen=target.screen;
   NSPanel *existing=nil;
-  for(NSPanel *candidate in previous)if(menuSpaces::target(candidate).key()==target.key()){existing=candidate;break;}
-  if(existing){menuSpaces::bind(existing,target);[previous removeObjectIdenticalTo:existing];[_windows addObject:existing];_displays.push_back(screen.frame);continue;}
+  for(NSPanel *candidate in previous){auto bound=menuSpaces::target(candidate);if(mak4_space_targets_equal(&bound,1,&target,1)){existing=candidate;break;}}
+  if(existing){menuSpaces::bind(existing,target);[previous removeObjectIdenticalTo:existing];[_windows addObject:existing];continue;}
   menuSurface::Surface surface=menuSurface::surface(_configuration,screen,target.fullscreen);
   NSPanel *window=[[NSPanel alloc] initWithContentRect:surface.window styleMask:NSWindowStyleMaskBorderless|NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
   window.identifier=@"mak4.panel";
@@ -349,7 +348,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(_fallbackPid>0)[fallback showItems:_fallbackItems ?: @[]];
   [composition addSubview:view];[composition addSubview:fallback];window.contentView=clip;[view start];
   milestone("panel preview started");
-  [_windows addObject:window];_displays.push_back(screen.frame);
+  [_windows addObject:window];
  }
  for(NSPanel *window in previous){[[self fallbackIn:window] clear];[[self viewIn:window] stop];window.identifier=nil;[window close];}
  if(prepare)dispatch_group_wait(prepare,DISPATCH_TIME_FOREVER);
@@ -361,21 +360,21 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  [self scheduleMeasure];
 }
 - (std::string)currentDesktop {
- for(const auto &target:_spaceTargets)if(!target.fullscreen && menuSpaces::current(target,_spaceTopology))return target.key();
+ for(const auto &target:_spaceTargets)if(!target.fullscreen && menuSpaces::current(target,_spaceTopology))return menuSpaces::key(target);
  return {};
 }
 // The current desktop follows the docking animation; others keep their own state.
 - (std::vector<double>)poses {
  std::vector<double> poses;double now=mak4_panel_motion_value(_floatingAnimation,CACurrentMediaTime());
  for(const auto &target:_spaceTargets){
-  poses.push_back(mak4_docking_current(&_docking,target.key().c_str())?now:mak4_docking_saved(&_docking,target.key().c_str())?0:1);
+  poses.push_back(mak4_docking_current(&_docking,menuSpaces::key(target).c_str())?now:mak4_docking_saved(&_docking,menuSpaces::key(target).c_str())?0:1);
  }
  return poses;
 }
 // Plasma prefers floating applets on a floating panel no window covers; fullscreen is docked.
 - (bool)prefersFloatingApplets:(NSPanel *)window {
  auto target=menuSpaces::target(window);
- bool docked=target.fullscreen || mak4_docking_saved(&_docking,target.key().c_str());
+ bool docked=target.fullscreen || mak4_docking_saved(&_docking,menuSpaces::key(target).c_str());
  return menuSurface::panelConfig(menuSurface::presentationConfiguration(_configuration,target.fullscreen)).floating && !docked;
 }
 // The screen y where this panel's popups meet it (mak4_panel_geometry_popup_edge), for every menu owner.
@@ -424,7 +423,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(!NSEqualRects(composition.frame,body))composition.frame=body;
   MAK4PanelPreview *view=[self viewIn:window];
   if(!NSEqualRects(view.frame,composition.bounds))view.frame=composition.bounds;
-  pid_t owner=mak4_space_owner(&_spaceState,target.key().c_str());auto end=_menuEnds.find(owner);
+  pid_t owner=mak4_space_owner(&_spaceState,menuSpaces::key(target).c_str());auto end=_menuEnds.find(owner);
   view.taskApplet.activePID=@(owner);
   view.taskApplet.popupEdge=[self popupEdge:window];view.taskApplet.topEdge=menuSurface::panelConfig(_configuration).location==MAK4_PANEL_LOCATION_TOP;
   view.menuEnd=end!=_menuEnds.end()?end->second:[self fallbackIn:window].menuEnd;
@@ -465,7 +464,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  mak4_update_begin(&_updates,MAK4_UPDATE_MEASURE,0);
  if(!_running || mak4_overview_active(&_overview))return;
  auto wanted=menuSpaces::targets(_spaceTopology);
- if(!wanted.empty() && menuSpaces::signature(wanted)!=menuSpaces::signature(_spaceTargets))[self buildWindows];
+ if(!wanted.empty() && !mak4_space_targets_equal(wanted.data(),wanted.size(),_spaceTargets.data(),_spaceTargets.size()))[self buildWindows];
  [self adoptDesktop:[self currentDesktop]];
  if(mak4_update_coverage(&_updates)){++_snapshots;_coverageSpaces=[NSMutableDictionary new];_coverage=menuSurface::Background::coverage(_configuration);[self updateTouching:_coverage];}
  menuSurface::floatingness=mak4_panel_motion_value(_floatingAnimation,CACurrentMediaTime());
@@ -482,11 +481,11 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
   if(target.fullscreen){
    reveal=0;
    if(active){
-    reveal=mak4_space_reveal(&_spaceState,target.key().c_str(),target.space,0);
+    reveal=mak4_space_reveal(&_spaceState,menuSpaces::key(target).c_str(),target.space,0);
    }
   }
   _panelReveals.push_back(reveal);
-  mak4_space_select_owner(&_spaceState,target.key().c_str(),active?front:0);
+  mak4_space_select_owner(&_spaceState,menuSpaces::key(target).c_str(),active?front:0);
  }
  _currentPanels=current;
  [self layoutPanels];
@@ -584,7 +583,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  if(pid<=0)return;
  mak4_window_moves_watch(_moves,pid);
  for(const auto &target:menuSpaces::targets(_spaceTopology))
-  if(menuSpaces::current(target,_spaceTopology))mak4_space_set_front(&_spaceState,target.key().c_str(),pid);
+  if(menuSpaces::current(target,_spaceTopology))mak4_space_set_front(&_spaceState,menuSpaces::key(target).c_str(),pid);
  [self postFronts];
 }
 // Spaces not visited since the host started: the owner of each Space's topmost ordinary
@@ -671,7 +670,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
 - (void)layoutRemoteMenu:(NSPanel *)window owner:(pid_t)pid {
  auto target=menuSpaces::target(window);
  NSDictionary *selected=nil;
- for(NSDictionary *item in _menuSurfaces[@(pid)])if([item[@"target"] isEqual:@(target.key().c_str())]){selected=item;break;}
+ for(NSDictionary *item in _menuSurfaces[@(pid)])if([item[@"target"] isEqual:@(menuSpaces::key(target).c_str())]){selected=item;break;}
  MAK4RemoteSurfaceView *remote=nil;
  for(NSView *candidate in [self compositionIn:window].subviews)if([candidate.identifier isEqual:@"remote-menu"]){remote=(MAK4RemoteSurfaceView *)candidate;break;}
  MAK4AXMenuView *titles=[self fallbackIn:window];
@@ -931,7 +930,7 @@ static NSString *const menuNotification=@"org.mak4.panel.menu";
  for(NSUInteger i=0;i<_spaceTargets.size();++i){
   const auto &target=_spaceTargets[i];
   if(!target.fullscreen || (space && target.space!=space && target.parent!=space) || ![_currentPanels containsIndex:i])continue;
-  double amount=mak4_space_reveal(&_spaceState,target.key().c_str(),target.space,1);
+  double amount=mak4_space_reveal(&_spaceState,menuSpaces::key(target).c_str(),target.space,1);
   if(mak4_overview_active(&_overview))continue;
   _panelReveals[i]=amount;
   bool restoring=amount>0 && !_windows[i].visible;

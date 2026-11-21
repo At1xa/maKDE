@@ -105,6 +105,11 @@ slots and receive native input.
 The host pushes source frames to match the slots.
 .Pp
 Persistent target keys retain panel identities across topology changes.
+The host and compositor share the C target representation.
+Ordered display
+and output-Space IDs determine topology equality; frame, parent and fullscreen
+metadata refresh through the existing binding.
+.Ss Reveal
 A transient empty topology does not destroy existing outputs.
 Fullscreen
 panels begin hidden.

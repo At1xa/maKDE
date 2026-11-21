@@ -249,6 +249,20 @@ mak4_space_key(const struct mak4_space_target *target, char *key)
 	    target->space);
 }
 
+int
+mak4_space_targets_equal(const struct mak4_space_target *a, size_t na,
+    const struct mak4_space_target *b, size_t nb)
+{
+	size_t i;
+
+	if (na != nb)
+		return 0;
+	for (i = 0; i < na; i++)
+		if (a[i].display != b[i].display || a[i].space != b[i].space)
+			return 0;
+	return 1;
+}
+
 static const void *
 binding_key(void)
 {

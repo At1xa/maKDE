@@ -43,6 +43,9 @@ size_t mak4_space_targets(id topology, struct mak4_space_target *targets,
 int mak4_space_current(const struct mak4_space_target *target, id topology);
 /* "DISPLAY:SPACE" in key, which holds 48 bytes. */
 void mak4_space_key(const struct mak4_space_target *target, char *key);
+/* Ordered desktop identities; frame and presentation changes are separate. */
+int mak4_space_targets_equal(const struct mak4_space_target *a, size_t na,
+    const struct mak4_space_target *b, size_t nb);
 void mak4_space_binding(id window, struct mak4_space_target *target);
 /* Bind an owned client window; zero if assignment is unavailable. */
 int mak4_space_bind(id window, const struct mak4_space_target *target);

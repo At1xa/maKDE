@@ -78,7 +78,7 @@ static void spaceOpacity() {
         for(unsigned i=0;i<menuSurface::Background::ShadowLayers+2;++i)[layers addObject:[CALayer layer]];
         overlay.layer.sublayers=layers;[artwork addSubview:overlay];[panel.contentView addSubview:artwork];
         [background.windows addObject:panel];[background.regions addObject:[NSValue valueWithRect:artwork.bounds]];
-        menuSpaces::Target target;target.space=space;background.spaceTargets.push_back(target);
+        menuSpaces::Target target{};target.space=space;background.spaceTargets.push_back(target);
     }
     NSDictionary *config=@{@"opacityMode":@"adaptive",@"floating":@YES};
     __block NSUInteger calls=0;

@@ -53,6 +53,18 @@ void binding(NSPanel *source, const std::vector<menuSpaces::Target> &targets) {
 }
 
 int main() {
+    mak4_space_target a[2]{};
+    a[0].display = a[1].display = 1;
+    a[0].space = 2; a[1].space = 3;
+    mak4_space_target b[] = {a[0], a[1]};
+    check::that(mak4_space_targets_equal(nullptr,0,nullptr,0), "empty target lists match");
+    check::that(!mak4_space_targets_equal(a,2,b,1), "a removed desktop changes topology");
+    b[0].parent = 50; b[0].fullscreen = 1;
+    check::that(mak4_space_targets_equal(a,2,b,2), "presentation changes preserve desktop identity");
+    b[0].display++;
+    check::that(!mak4_space_targets_equal(a,2,b,2), "display identity matters");
+    b[0] = a[1]; b[1] = a[0];
+    check::that(!mak4_space_targets_equal(a,2,b,2), "desktop order matters");
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -67,7 +79,7 @@ int main() {
         if (targets.empty()) return 2;
 
         std::set<std::string> keys;
-        for (const auto &target : targets) keys.insert(target.key());
+        for (const auto &target : targets) keys.insert(menuSpaces::key(target));
         check::equal(keys.size(), targets.size(), "every desktop has a distinct identity");
 
         NSPanel *source = hiddenPanel();
