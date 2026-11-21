@@ -44,6 +44,9 @@ main(void)
 	CHECK(proc_name(getpid(), name, sizeof(name)) > 0);
 	CHECK(mak4_process_named(name) > 0);
 	CHECK(mak4_process_named(name) <= getpid());
+	CHECK(mak4_user_process_named(name) > 0);
+	CHECK(mak4_user_process_named(name) <= getpid());
+	CHECK(!mak4_user_process_named("mak4-no-such-process"));
 
 	CHECK(rss(getpid()) > 0);
 	CHECK(launches == 0);

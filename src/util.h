@@ -29,6 +29,8 @@ int mak4_copy_file(const char *src, const char *dst, unsigned mode);
  * confirming names longer than the kernel's command field through libproc. */
 struct kinfo_proc *mak4_processes(size_t *count);
 int mak4_process_named(const char *name);
+/* A living process owned by the calling user; zero when none is found. */
+int mak4_user_process_named(const char *name);
 void mkdir_p(const char *path);
 /* Never follows symlinks. strict reports failures; zero keeps cleanup best effort. */
 void mak4_remove_tree(const char *path, int strict);

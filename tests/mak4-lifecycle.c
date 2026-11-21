@@ -1,10 +1,12 @@
 #define kill fixture_kill
 #define execvp fixture_execvp
+#define mak4_user_process_named fixture_process_named
 #define main mak4_main
 #include "../src/mak4.c"
 #undef main
 #undef kill
 #undef execvp
+#undef mak4_user_process_named
 
 #define CHECK(e) do { \
         if (!(e)) { \
@@ -12,6 +14,13 @@
                 exit(1); \
         } \
 } while (0)
+
+int
+fixture_process_named(const char *name)
+{
+	CHECK(name && *name);
+	return 12345;
+}
 
 int
 fixture_kill(pid_t pid, int signal)

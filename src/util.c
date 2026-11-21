@@ -224,14 +224,16 @@ mak4_processes(size_t *n)
  * pgrep -x NAME | head -1: the lowest PID called NAME. The kernel keeps the
  * first MAXCOMLEN characters; a longer name is confirmed with proc_name.
  */
-int
-mak4_process_named(const char *name)
+static int
+process_named(const char *name, int user)
 {
 	struct kinfo_proc *list;
 	char full[2 * MAXCOMLEN + 1];
 	const char *comm;
 	size_t i, n;
 	pid_t pid, best = 0;
+	uid_t uid = getuid();
+	size_t length = strlen(name);
 	int match;
 
 	list = mak4_processes(&n);
@@ -240,7 +242,10 @@ mak4_process_named(const char *name)
 		comm = list[i].kp_proc.p_comm;
 		if (pid <= 0 || (best && pid >= best))
 			continue;
-		if (strlen(name) <= MAXCOMLEN)
+		if (user && (list[i].kp_eproc.e_ucred.cr_uid != uid ||
+		    list[i].kp_proc.p_stat == SZOMB))
+			continue;
+		if (length <= MAXCOMLEN)
 			match = !strcmp(comm, name);
 		else
 			match = !strncmp(comm, name, MAXCOMLEN) &&
@@ -251,6 +256,18 @@ mak4_process_named(const char *name)
 	}
 	free(list);
 	return best;
+}
+
+int
+mak4_process_named(const char *name)
+{
+	return process_named(name, 0);
+}
+
+int
+mak4_user_process_named(const char *name)
+{
+	return process_named(name, 1);
 }
 
 void

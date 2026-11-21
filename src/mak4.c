@@ -523,27 +523,17 @@ dock_panel(const char *load, const char *cmd)
 }
 
 static int
-runtime_check(const char *command, const char *name)
-{
-	char *argv[] = {(char *)command, (char *)name};
-	char *out;
-	int rc;
-
-	rc = runtime_capture(2, argv, &out, 0);
-	free(out);
-	return rc;
-}
-
-static int
-app_pid(const char *name)
-{
-	return runtime_check("pid", name);
-}
-
-static int
 launched_pid(const char *name)
 {
-	return runtime_check("launched", name);
+	int i;
+
+	for (i = 0; i < 1000; i++) {
+		if (mak4_user_process_named(name))
+			return 0;
+		usleep(10000);
+	}
+	fprintf(stderr, "%s is not running.\n", name);
+	return 1;
 }
 
 static char *
@@ -1723,7 +1713,7 @@ menubar_icons(const char *verb, int argc, char **argv)
 			continue;
 		}
 		app = runtime_app(runtimes[j]);
-		if (!app || app_pid(app)) {
+		if (!app || !mak4_user_process_named(app)) {
 			size_t k;
 
 			printf("%s is not running: no ", app ? app : "app");
@@ -2042,8 +2032,6 @@ static int
 finder_relaunch(void)
 {
 	char *was;
-	char *pidargs[] = {"pid", "Finder"};
-	char *pids;
 	int old = 0, i, rc = 0;
 
 	if (request_restart("Finder"))
@@ -2057,16 +2045,12 @@ finder_relaunch(void)
 			return 1;
 		}
 	} else {
-		if (runtime_capture(2, pidargs, &pids, 0) == 0)
-			old = atoi(pids);
-
+		old = mak4_user_process_named("Finder");
 		if (old > 0 && kill(old, SIGTERM) < 0 && errno != ESRCH) {
-			free(pids);
 			free(was);
 			return 1;
 		}
 		i = old > 0 ? mak4_exit_wait(old, 5000) : 1;
-		free(pids);
 		if (i != 1 || launched_pid("Finder")) {
 			rc = 1;
 			goto done;
@@ -2640,18 +2624,13 @@ restart_applications(unsigned mask, int wait)
 {
 	const char *apps[] = {"Dock", "Finder"};
 	pid_t old[LEN(apps)] = {0};
-	char *out;
 	size_t i;
 	int n, alive;
 
 	for (i = 0; i < LEN(apps); i++) {
-		char *args[] = {"pid", (char *)apps[i]};
-
 		if (!(mask & (1U << i)))
 			continue;
-		if (runtime_capture(2, args, &out, 0) == 0)
-			old[i] = (pid_t)strtol(out, NULL, 10);
-		free(out);
+		old[i] = mak4_user_process_named(apps[i]);
 		if (old[i] > 0 && kill(old[i], SIGTERM) < 0 && errno != ESRCH)
 			return 1;
 	}

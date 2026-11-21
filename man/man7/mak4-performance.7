@@ -80,12 +80,18 @@ Both
 and
 .Sy mak4 on
 have a 500 ms budget.
-.Pp
+.Ss Startup
 Panel startup reads height, displays, background and blur in one
 .Sy panel-items server-settings
 process.
 The configuration is parsed once;
 WindowServer setup, Global Menu initialization and host startup run concurrently.
+.Pp
+The controller checks running owners and waits for relaunched owners through
+the C process-table reader.
+These lookups exclude other users and zombies
+and start no interpreter.
+.Pp
 Status adoption waits for the host run loop to service its registered transport,
 WindowServer setup and icon updates.
 Registration alone cannot acknowledge
