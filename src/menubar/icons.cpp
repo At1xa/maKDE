@@ -926,6 +926,9 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
   need(controlCenter || inputAgent, "menubar-icons runs in ControlCenter and TextInputMenuAgent only");
   need(!args.empty(), "usage: set ASSETDIR [ICON...] | restore [ICON...] | verify [ICON...] | list");
   const auto &cmd = args[0];
+  if (controlCenter && (cmd == "set" || cmd == "verify"))
+    need(mak4_status_activation_admit(&activation),
+         "Unsupported ControlCenter build: themed status items cannot activate");
   if (cmd == "set") {
     need(args.size() >= 2, "set needs the icon directory");
     auto kinds = selected(args, 2);
@@ -939,6 +942,9 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
     need(iconImage("arrow-down", true), "No Oxygen status icons in " + assets);
     if (controlCenter) observeWindows(true);
     for (auto k : kinds) turn(k, true);
+    for (auto k : kinds) if (k != Keyboard)
+      need(mak4_icon_owner_applied(k, items[k].overlay, autosave(k)),
+           std::string(kindName(k)) + ": native item has no Oxygen replacement");
     out << "PASS: status icons: " << summary() << ".\n";
   } else if (cmd == "restore") {
     for (auto k : selected(args, 1)) if (items[k].on) turn(k, false);
@@ -983,8 +989,9 @@ void runtime::handle(const std::vector<std::string> &args, std::ostringstream &o
         id button = inputButton();
         need(method_getImplementation(titleImageMethod) == (IMP)titleImage, "keyboard: the titleImage hook was replaced");
         need(!button || !keyboardImage || msg(button, "image") == keyboardImage, "keyboard: the status item shows another image");
-      } else if (mak4_icon_owner_get(k)) {
-        need(attached(k), std::string(kindName(k)) + ": Apple's icon is back; apply again");
+      } else {
+        need(mak4_icon_owner_applied(k, items[k].overlay, autosave(k)),
+             std::string(kindName(k)) + ": native item has no Oxygen replacement");
       }
     }
     need(any, "No Oxygen status icons in this process");

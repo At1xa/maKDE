@@ -7,6 +7,18 @@ static void require(bool condition,const char *message){if(!condition)throw std:
 int main(void){@autoreleasepool{try{
     [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     require(!mak4_status_activation_ready(&activation, nil),"native action bridge admitted an unrelated process");
+    {
+        std::ostringstream report;
+        try { runtime::handle({"list"},report); } catch(const std::exception &) {}
+        controlCenter=true;
+        for(const char *command:{"set","verify"}){
+            bool refused=false;
+            try { runtime::handle({command,"assets/tray","wifi"},report); }
+            catch(const std::exception &error){refused=std::string(error.what()).find("Unsupported ControlCenter build")!=std::string::npos;}
+            require(refused && !items[Wifi].on,"unsupported action contract reported success or armed an icon");
+        }
+        controlCenter=false;
+    }
     makeClasses();assets="assets/tray";clearIcons();
     NSStatusItem *nativeItem=[NSStatusBar.systemStatusBar statusItemWithLength:NSVariableStatusItemLength];
     NSView *original=[[NSView alloc] initWithFrame:NSMakeRect(0,0,22,22)];

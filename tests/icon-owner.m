@@ -66,6 +66,12 @@ main(void)
 		method_setImplementation(getter, native);
 		require(mak4_status_contract(),
 		        "original getter is admitted again");
+		getter = class_getInstanceMethod(NSStatusBar.class,
+		    sel_registerName("_statusItems"));
+		native = method_setImplementation(getter, (IMP)emptywindow);
+		require(!mak4_icon_owner_applied(0, nil, "mak4.absent.fixture"),
+		    "unavailable inventory cannot pass as an absent item");
+		method_setImplementation(getter, native);
 		mak4_icon_owner_watch(changed);
 		mak4_icon_owner_watch(changed);
 		[NSNotificationCenter.defaultCenter
@@ -88,6 +94,10 @@ main(void)
 			    statusItemWithLength:22];
 			weak = item;
 			item.autosaveName = @(name);
+			require(!mak4_icon_owner_applied(0, nil, name),
+			    "present native item without a replacement cannot pass");
+			require(mak4_icon_owner_applied(0, nil, "mak4.absent.fixture"),
+			    "absent item can wait for publication");
 			overlay = [[NSView alloc]
 			    initWithFrame:NSMakeRect(0, 0, 22, 22)];
 			((void (*)(id, SEL, id))objc_msgSend)(
@@ -101,12 +111,16 @@ main(void)
 			        "weak owner lookup preserves item identity");
 			require(!mak4_icon_owner_attached(0, overlay),
 			        "unmarked detached view is rejected");
+			require(!mak4_icon_owner_applied(0, overlay, name),
+			    "detached replacement does not pass apply verification");
 			objc_setAssociatedObject(
 			    overlay, sel_registerName("mak4WindowlessTray"),
 			    @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 			require(mak4_icon_owner_attached(0, overlay),
 			        "windowless replacement remains attached to "
 			        "its item");
+			require(mak4_icon_owner_applied(0, overlay, name),
+			    "windowless replacement passes ownership verification");
 			require(mak4_icon_owner_scale(0) > 0,
 			        "windowless scale comes from the screen");
 			[NSStatusBar.systemStatusBar removeStatusItem:item];

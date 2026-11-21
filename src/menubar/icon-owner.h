@@ -11,6 +11,8 @@ id mak4_icon_owner_get(unsigned kind);
 void mak4_icon_owner_set(unsigned kind, id item);
 id mak4_icon_owner_host(id item);
 int mak4_icon_owner_attached(unsigned kind, id overlay);
+/* An absent slot may remain armed; an existing slot must own its replacement. */
+int mak4_icon_owner_applied(unsigned kind, id overlay, const char *autosave);
 double mak4_icon_owner_scale(unsigned kind);
 void mak4_icon_owner_watch(void (*changed)(void));
 /* Stops watching and releases what this module owns. */

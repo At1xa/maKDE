@@ -44,16 +44,15 @@ mak4_icon_owner_watch(void (*changed)(void))
 	    callback));
 }
 
-id
-mak4_icon_owner_find(const char *autosave)
+static id
+find(id all, const char *autosave)
 {
 	Class replicant;
-	id all, item, name, wanted;
+	id item, name, wanted;
 	unsigned long i, n;
 
 	if (!autosave)
 		return 0;
-	all = mak4_status_native_items();
 	n = all ? MSG(unsigned long, all, "count") : 0;
 	replicant = objc_getClass("NSStatusItemReplicant");
 	wanted = STR(autosave);
@@ -65,6 +64,12 @@ mak4_icon_owner_find(const char *autosave)
 			return item;
 	}
 	return 0;
+}
+
+id
+mak4_icon_owner_find(const char *autosave)
+{
+	return find(mak4_status_native_items(), autosave);
 }
 
 static id
@@ -169,4 +174,16 @@ mak4_icon_owner_scale(unsigned kind)
 		scale = MSG(CGFloat, MSG(id, CLS("NSScreen"), "mainScreen"),
 		    "backingScaleFactor");
 	return scale > 0 ? scale : 1;
+}
+
+int
+mak4_icon_owner_applied(unsigned kind, id overlay, const char *autosave)
+{
+	id inventory = mak4_status_native_items(), native;
+
+	if (!inventory)
+		return 0;
+	native = find(inventory, autosave);
+	return !native || (native == mak4_icon_owner_get(kind) &&
+	    mak4_icon_owner_attached(kind, overlay));
 }
