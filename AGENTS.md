@@ -7,8 +7,10 @@ Git host. Agent runners and repository snapshot managers are out of scope.
 Use the existing Git identity for commits.
 
 Research is outside the checkout, in `$MAK4_RESEARCH` or `../mak4-research`:
-`work/` holds remaining work, one list per area, and `man/` the manuals' sources,
-read and written through quire. Start at mak4-research-index(7). Analysis
+`work/` holds remaining work as quire todo pages (`todo/PATH`), one per area, and
+`man/` the manuals' sources, read and written through quire. Page names inside
+the project have no `mak4-` prefix; `prefix` in `.quire.lua` adds it to the
+generated manuals. Start at research-index(7). Analysis
 programs are in `scripts/`; their output goes to `build/probe/`.
 
 The priority is native menu-bar retirement: replace native production and

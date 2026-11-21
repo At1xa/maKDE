@@ -50,6 +50,23 @@ No object initializer
 or deallocator runs during the refused allocations.
 An unrelated class still
 allocates normally; restoration permits initialization and normal destruction.
+.Ss Background input comparison
+.Fn dock_lifecycle_control
+accepts \f(CRframes-input-restore\fR,
+\f(CRframes-input-retire\fR and \f(CRframes-input-status\fR.
+Restore forwards the latest
+native background-event mask and shape, including subsequent updates.
+Retire
+clears that mask and shape and resumes suppression.
+Allocation, window ordering
+and Dock rectangle gates remain active in both modes.
+.Pp
+A refused native mask change preserves the preceding mode.
+The own-process
+allocation fixture also checks these controls, independent connection routing,
+latest-state forwarding and failure rollback.
+These controls do not establish
+which native gesture service consumes the background-event region.
 .Sh FILES
 .Bl -tag -width Ds
 .It Pa build/probe/dock-allocation-26B131/
