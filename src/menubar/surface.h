@@ -1,53 +1,63 @@
-#ifndef MAK4_SURFACE_H
-#define MAK4_SURFACE_H
-
-/*
- * Requires CoreGraphics, objc/runtime.h and panel-geometry.h.
- *
- * bar.json settings shared by the menu and status surfaces: Plasma 6 panel
- * options and the resulting geometry. Every owner computes the same panel from
- * the same file. config is the parsed JSON dictionary.
- */
-
-/* One display's panel in Cocoa screen coordinates. */
-struct mak4_surface {
-	CGRect window;		/* the panel window, floating gaps included */
-	CGRect frame;		/* the Oxygen background */
-	CGRect content;		/* where applets (menus, status items) go */
-	unsigned borders;	/* MAK4_PANEL_* border */
+/* Surface config, panel artwork cache, backdrop material.
+ * Requires CoreGraphics, stddef.h, objc/runtime.h and panel-geometry.h. */
+struct mkd_frame_assets;
+struct mkd_panel_assets {
+	char *dir;
+	const char *side;
+	struct mkd_frame_assets *assets;
+	unsigned refs;
+};
+struct mkd_surface {
+	CGRect window, frame, content;
+	unsigned borders;
 	CGFloat thickness;
-	struct mak4_panel_geometry geometry; /* Plasma's window coordinates */
+	struct mkd_panel_geometry geometry;
 };
-
-/* KWin's Effect-blur settings (kwinrc). */
-struct mak4_blur {
+struct mkd_blur {
 	int strength, saturation, noise;
+	struct mkd_contrast contrast;
 };
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* NULL, or why the configuration is invalid (a static string). */
-const char *mak4_surface_validate(id config);
-struct mak4_panel_config mak4_surface_config(id config);
-/* fixed: the side prefix's KSvg fixed margins. Content length is not shared
- * between owners yet, so fit and custom panels take their longest length. */
-struct mak4_surface mak4_surface_layout(id config, CGRect screen,
-    struct mak4_panel_insets fixed);
-struct mak4_blur mak4_surface_blur(id config);
-/* The KSvg fixed margins of the configured panel assets, zero without
- * them. */
-struct mak4_panel_insets mak4_surface_margins(id config);
-/* A display's panel as an owner shows it: an integrated floating panel
- * takes floatingness, or none on a fullscreen Space. */
-struct mak4_surface mak4_surface_for(id config, CGRect screen, int fullscreen,
-    double floatingness);
-/* An [r,g,b] array of finite sRGB components in [0,1] as an autoreleased
- * NSColor, otherwise fallback. */
-id mak4_surface_color(id values, id fallback);
-
-#ifdef __cplusplus
-}
-#endif
-#endif
+struct mkd_panel_shadow_assets {
+	CGImageRef tiles[8];
+	double sizes[8][2];
+	int hints[4];
+};
+#define mkd_panel_assets_frame(a) ((a) ? (a)->assets : 0)
+#define mkd_panel_assets_side(a) ((a) ? (a)->side : 0)
+id mkd_surface_read(id, unsigned long);
+id mkd_surface_configuration(id, unsigned long);
+const char *mkd_surface_validate(id);
+const char *mkd_surface_validate_owner(id);
+struct mkd_panel_config mkd_surface_config(id);
+struct mkd_surface mkd_surface_lcfg(struct mkd_panel_config, CGRect,
+                                    struct mkd_panel_insets);
+struct mkd_blur mkd_surface_blur(id);
+struct mkd_surface mkd_surface_for(id, CGRect, int, double);
+id mkd_surface_color(id, id);
+int mkd_surface_rgb(id, double[3]);
+id mkd_surface_font(id);
+#pragma GCC visibility push(hidden)
+struct mkd_panel_assets *mkd_panel_assets_retain(const char *, const char *,
+                                                   char *, size_t);
+void mkd_panel_assets_release(struct mkd_panel_assets *);
+int mkd_panel_margins_err(const char *, const char *, double[4], char *,
+                          size_t);
+CGImageRef mkd_panel_mask(const char *, const char *, unsigned, double, double,
+                          double, char *, size_t);
+CGImageRef mkd_panel_stretch_mask(const char *, const char *, unsigned,
+                                   double, double, double, char *, size_t);
+int mkd_panel_shadow(const char *, struct mkd_panel_shadow_assets *, char *,
+                      size_t);
+void mkd_panel_shadow_release(struct mkd_panel_shadow_assets *);
+void mkd_panel_cache_clear(void);
+void mkd_panel_cache_usage(size_t *, size_t *);
+CGRect mkd_panel_stretch_center(double, double, double);
+#pragma GCC visibility pop
+int mkd_panel_material_install(id);
+int mkd_panel_material_configure(id, int, struct mkd_contrast, CGImageRef,
+                                  CGSize, CGFloat);
+int mkd_panel_material_resize(id, CGSize);
+int mkd_panel_material_owned(id);
+void mkd_panel_material_set_enabled(id, int);
+void mkd_panel_material_set_scale(id, double);
+void mkd_panel_material_refresh(id);

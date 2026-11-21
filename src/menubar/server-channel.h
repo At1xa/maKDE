@@ -1,14 +1,7 @@
-#ifndef MAK4_SERVER_CHANNEL_H
-#define MAK4_SERVER_CHANNEL_H
+/* WindowServer vnode request channel and menubar runtime lifecycle.
+ * Requires stdio.h. */
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-void mak4_server_channel_listen(int (*run)(const char *, const char *,
-                                           const char *));
-int mak4_server_channel_retire(int (*ready)(void));
-int mak4_server_channel_closed(void);
-#ifdef __cplusplus
-}
-#endif
-#endif
+int mkd_kawase_execute(const char *cmd, FILE *out);
+int mkd_kawase_retire_check(void);
+int mkd_server_rearm(void);
+int mkd_server_schedule_retire(void);
