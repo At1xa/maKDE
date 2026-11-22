@@ -84,7 +84,7 @@ main(void)
 		root = @(directory);
 		state = [root stringByAppendingPathComponent:@"state"];
 		record = [state stringByAppendingPathComponent:@"status.pids"];
-		for (NSString *name in @[@"state", @"build", @"src"])
+		for (NSString *name in @[@"state", @"build"])
 			CHECK([NSFileManager.defaultManager createDirectoryAtPath:
 			    [root stringByAppendingPathComponent:name]
 			    withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -92,14 +92,6 @@ main(void)
 		CHECK([NSFileManager.defaultManager createSymbolicLinkAtPath:
 		    [root stringByAppendingPathComponent:@"build/menubar-status"]
 		    withDestinationPath:executable error:nil]);
-		writefile([root stringByAppendingPathComponent:@"src/runtime"],
-		    @"local ffi=require('ffi')\n"
-		    "ffi.cdef('int execv(const char *, const char *const *);')\n"
-		    "local path=arg[1]..'/build/menubar-status'\n"
-		    "local args=ffi.new('const char *[4]', {path,arg[1],'icons',nil})\n"
-		    "ffi.C.execv(path,args); error('fixture exec failed')\n");
-		writefile([root stringByAppendingPathComponent:
-		    @"menubar-icons.on"], @"network\n");
 
 		launches = mak4_status_launches_create();
 		CHECK(mkfifo([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, 0600) == 0);
@@ -130,11 +122,11 @@ main(void)
 		launches = mak4_status_launches_create();
 		CHECK(mkfifo([root stringByAppendingPathComponent:@"gate"].fileSystemRepresentation, 0600) == 0);
 		CHECK(mak4_status_launch(launches, root, state, getpid(), finished));
-		until(^int { return exists(root, @"icons.started"); });
+		until(^int { return exists(root, @"status.started"); });
 		release_gate(root);
 		mak4_status_launches_stop(launches);
-		CHECK(calls == 2 && exists(root, @"icons.done"));
-		CHECK(!exists(root, @"status.started"));
+		CHECK(calls == 2 && exists(root, @"status.done"));
+		CHECK(!exists(root, @"icons.started"));
 		clear(root);
 		launches = mak4_status_launches_create();
 		CHECK(mak4_status_launch(launches, root, state, getpid(), finished));

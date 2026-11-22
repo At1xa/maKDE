@@ -117,17 +117,6 @@ mak4_server_outputs_write(uint32_t word)
 	return mak4_server_patch_error();
 }
 
-static const char *
-source_gate_write(int retired)
-{
-	/* On 26B131, MAK4_OUTPUT_RETIRED in
-	 * PKGManagedMenuSpaceSetNeedsMenuBarRebuildType prevents native
-	 * menu-bar output creation; setMenuBars(_:transaction:) does not
-	 * re-create outputs when retired. */
-	(void)retired;
-	return NULL;
-}
-
 static uint32_t *
 capture_guard_site(const char **error)
 {
@@ -349,15 +338,7 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 		mak4_server_companions_remove(mak4_server_patch);
 		return error;
 	}
-	if ((error = source_gate_write(1))) {
-		mak4_server_patch_clear();
-		mak4_server_menu_status_remove(mak4_server_patch);
-		mak4_server_visibility_remove(mak4_server_patch);
-		mak4_server_companions_remove(mak4_server_patch);
-		return error;
-	}
 	if ((error = capture_guard_write(1))) {
-		source_gate_write(0);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -366,7 +347,6 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if ((error = mak4_server_outputs_write(MAK4_OUTPUT_RETIRED))) {
 		capture_guard_write(0);
-		source_gate_write(0);
 		mak4_server_patch_clear();
 		mak4_server_menu_status_remove(mak4_server_patch);
 		mak4_server_visibility_remove(mak4_server_patch);
@@ -375,7 +355,6 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if ((error = rebuild_all()) || (error = count_spaces(&left, NULL))) {
 		mak4_server_outputs_write(MAK4_OUTPUT_NATIVE);
-		source_gate_write(0);
 		rebuild_all();
 		capture_guard_write(0);
 		mak4_server_patch_clear();
@@ -386,7 +365,6 @@ mak4_server_outputs_retire(const float background[3], double bar, FILE *out)
 	}
 	if (left) {
 		mak4_server_outputs_write(MAK4_OUTPUT_NATIVE);
-		source_gate_write(0);
 		rebuild_all();
 		capture_guard_write(0);
 		mak4_server_patch_clear();
@@ -410,8 +388,6 @@ mak4_server_outputs_restore(FILE *out)
 	if ((gated = mak4_server_outputs_gated(&error)) < 0)
 		return error;
 	if (gated) {
-		if ((error = source_gate_write(0)))
-			return error;
 		if ((error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE)))
 			return error;
 		if ((error = rebuild_all()))

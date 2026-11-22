@@ -533,6 +533,18 @@ mak4_status_model_unhook(void)
 }
 
 static int
+appkit_core_hosting_view(Class class)
+{
+	Class view = objc_getClass("NSView");
+	const char *name = class ? class_getName(class) : NULL;
+	const char *image = class ? class_getImageName(class) : NULL;
+	const char *appkit = view ? class_getImageName(view) : NULL;
+
+	return name && image && appkit && !strcmp(image, appkit) &&
+	    strstr(name, "_NSCoreHostingView") != NULL;
+}
+
+static int
 view_overrides_window_hooks(Class class)
 {
 	static const char *const selectors[] = {
@@ -552,7 +564,8 @@ view_overrides_window_hooks(Class class)
 	IMP baseimp, imp;
 
 	if (!class || class == base || class == control || class == button ||
-	    class == statusbtn || class == imgview || class == textfield)
+	    class == statusbtn || class == imgview || class == textfield ||
+	    appkit_core_hosting_view(class))
 		return 0;
 	for (i = 0; i < sizeof(selectors) / sizeof(*selectors); i++) {
 		sel = sel_registerName(selectors[i]);

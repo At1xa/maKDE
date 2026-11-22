@@ -7,4 +7,8 @@
 void mak4_notification_owners(CFMutableSetRef owners);
 int mak4_notification_owner_image(const char *path);
 
+/* Add same-user processes linked against native menu-bar/status client frameworks. */
+void mak4_status_client_owners(CFMutableSetRef owners);
+int mak4_status_client_image(const char *path);
+
 #endif

@@ -160,6 +160,7 @@ static int panelvisible, paneloverview;
 static uint64_t panelspace;
 static id panelobservers;	/* NSMutableArray of {center, token} pairs */
 static id inertclocks;		/* NSMutableArray of dictionaries */
+static id inertscenes;		/* NSMutableDictionary: scene -> replicas */
 static id dragmonitor;		/* app-local; while a custom view is hosted */
 /* The custom item whose Cmd-press in its host started a native drag. Its
  * view never saw that press, so the rest of the gesture goes where it goes
@@ -307,13 +308,23 @@ itemof(id entry)
 	return mak4_status_entry_item(data(entry));
 }
 
+static Ivar
+activeivar(void)
+{
+	static Ivar active;
+
+	if (!active)
+		active = class_getInstanceVariable(objc_getClass("NSStatusItem"),
+		    "_activeItem");
+	return active;
+}
+
 /* NSStatusItemReplicant::parentItem (0x18456f014) identifies the source. */
 static int
 replicaitem(id item)
 {
 	Class type = objc_getClass("NSStatusItemReplicant");
-	Ivar active = class_getInstanceVariable(objc_getClass("NSStatusItem"),
-	    "_activeItem");
+	Ivar active = activeivar();
 
 	return mak4_kind(item, "NSStatusItem") &&
 	    ((active && object_getIvar(item, active)) ||
@@ -323,13 +334,11 @@ replicaitem(id item)
 static id
 logicalitem(id item)
 {
+	Ivar active = activeivar();
 	id parent;
 	unsigned depth;
 
 	for (depth = 0; item && replicaitem(item) && depth < 8; ++depth) {
-		Ivar active = class_getInstanceVariable(
-		    objc_getClass("NSStatusItem"), "_activeItem");
-
 		parent = active ? object_getIvar(item, active) : nil;
 		if (!parent)
 			parent = getter(item, "parentItem");
@@ -664,7 +673,7 @@ hostpointer(id host, id event)
 		if (inside == d->hovered)
 			return;
 		d->hovered = inside;
-		/* Owned Oxygen views draw Icon.active from their tracking
+		/* Owned tray views draw Icon.active from their tracking
 		 * area; the forwarded pointer drives it. */
 		if (owntray(entry)) {
 			own = getter(itemof(entry), "view");
@@ -2076,7 +2085,6 @@ hostbutton(id entry, id window, id item, id button, Class proxy)
 	CGFloat h;
 
 	saveroot(entry, window, item, root, button, proxy);
-	mak4_assign(&d->savedAppearance, MSG(id, root, "appearance"));
 	d->raster = YES;
 	d->dirty = YES;
 	mak4_assign(&d->nativeParent, MSG(id, root, "superview"));
@@ -2103,6 +2111,89 @@ hostbutton(id entry, id window, id item, id button, Class proxy)
 	watchframes(entry, window);
 	watchclose(entry, window);
 	CFRelease(root);
+}
+
+static void
+retirescenereplicas(id replicas)
+{
+	unsigned long i, n = mak4_count(replicas);
+
+	for (i = 0; i < n; i++)
+		mak4_status_scene_retire_window(mak4_at(replicas, i));
+}
+
+static void
+restorescenereplicas(id replicas)
+{
+	unsigned long i, n = mak4_count(replicas);
+
+	for (i = 0; i < n; i++)
+		mak4_status_scene_restore_window(mak4_at(replicas, i));
+}
+
+static void
+hostinertscene(id name, id replicas)
+{
+	id old, win;
+	unsigned long j;
+
+	if (!inertscenes)
+		inertscenes = MSG(id, MSG(id, CLS("NSMutableDictionary"), "alloc"),
+		    "init");
+	old = MSG1(id, inertscenes, "objectForKey:", id, name);
+	for (j = 0; j < mak4_count(old); j++) {
+		win = mak4_at(old, j);
+		if (!MSG1(BOOL, replicas, "containsObject:", id, win))
+			mak4_status_scene_restore_window(win);
+	}
+	MSG2(void, inertscenes, "setObject:forKey:", id, replicas, id, name);
+	retirescenereplicas(replicas);
+}
+
+static void
+inertscenesback(void)
+{
+	id keys, name;
+	unsigned long i;
+
+	keys = inertscenes ? MSG(id, inertscenes, "allKeys") : 0;
+	for (i = 0; i < mak4_count(keys); i++) {
+		name = mak4_at(keys, i);
+		restorescenereplicas(MSG1(id, inertscenes, "objectForKey:", id,
+		    name));
+	}
+	mak4_assign(&inertscenes, 0);
+}
+
+static void
+hostsceneclock(id name, id replicas)
+{
+	id clock, old, record, win;
+	unsigned long i, j;
+
+	if (!inertclocks)
+		inertclocks = MSG(id, MSG(id, CLS("NSMutableArray"), "alloc"),
+		    "init");
+	for (i = 0; i < mak4_count(inertclocks); i++) {
+		clock = mak4_at(inertclocks, i);
+		if (!MSG1(BOOL, mak4_get(clock, "scene"), "isEqual:", id, name))
+			continue;
+		old = mak4_get(clock, "windows");
+		for (j = 0; j < mak4_count(old); j++) {
+			win = mak4_at(old, j);
+			if (!MSG1(BOOL, replicas, "containsObject:", id, win))
+				mak4_status_scene_restore_window(win);
+		}
+		mak4_put(clock, "windows", replicas);
+		retirescenereplicas(replicas);
+		return;
+	}
+	record = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+	mak4_put(record, "scene", name);
+	mak4_put(record, "windows", replicas);
+	retirescenereplicas(replicas);
+	MSG1(void, inertclocks, "addObject:", id, record);
+	++skipped;
 }
 
 static void
@@ -2543,6 +2634,8 @@ unhost(id entry)
 	if (d->raster || d->scene) {
 		if (!d->scene)
 			unhostraster(entry);
+		else
+			restorescenereplicas(d->replicas);
 		MSG1(void, entries, "removeObject:", id, entry);
 		CFRelease(entry);
 		return;
@@ -3083,26 +3176,63 @@ stopscenetimer(void)
 static void
 syncscenes(void)
 {
-	id windows, names, name, copy, entry, window, root;
+	id windows, names, name, copy, entry, window, root, replicas, clock;
 	const char *identifier, *applet;
 	Entry *d;
-	unsigned long i;
+	unsigned long i, j;
 	int found;
 
 	scenesdirty = 0;
 	windows = mak4_status_scene_windows();
 	found = 0;
+	for (i = mak4_count(inertclocks); i > 0; i--) {
+		clock = mak4_at(inertclocks, i - 1);
+		name = mak4_get(clock, "scene");
+		if (!name)
+			continue;
+		replicas = MSG1(id, windows, "objectForKey:", id, name);
+		if (!replicas) {
+			restorescenereplicas(mak4_get(clock, "windows"));
+			MSG1(void, inertclocks, "removeObjectAtIndex:",
+			    unsigned long, i - 1);
+			continue;
+		}
+		hostsceneclock(name, replicas);
+		MSG1(void, windows, "removeObjectForKey:", id, name);
+	}
+	names = inertscenes ? MSG(id, inertscenes, "allKeys") : 0;
+	for (i = 0; i < mak4_count(names); i++) {
+		name = mak4_at(names, i);
+		replicas = MSG1(id, windows, "objectForKey:", id, name);
+		if (!replicas) {
+			restorescenereplicas(MSG1(id, inertscenes,
+			    "objectForKey:", id, name));
+			MSG1(void, inertscenes, "removeObjectForKey:", id, name);
+			continue;
+		}
+		hostinertscene(name, replicas);
+		MSG1(void, windows, "removeObjectForKey:", id, name);
+	}
 	copy = MSG(id, entries, "copy");
 	for (i = 0; i < mak4_count(copy); i++) {
 		entry = mak4_at(copy, i);
 		d = data(entry);
 		if (!d->scene)
 			continue;
-		window = MSG1(id, windows, "objectForKey:", id, d->scene);
-		if (!window) {
+		replicas = MSG1(id, windows, "objectForKey:", id, d->scene);
+		if (!replicas) {
 			unhost(entry);
 			continue;
 		}
+		for (j = 0; j < mak4_count(d->replicas); j++) {
+			window = mak4_at(d->replicas, j);
+			if (!MSG1(BOOL, replicas, "containsObject:", id,
+			    window))
+				mak4_status_scene_restore_window(window);
+		}
+		mak4_assign(&d->replicas, replicas);
+		retirescenereplicas(replicas);
+		window = mak4_status_scene_representative(replicas);
 		root = MSG(id, window, "contentView");
 		mak4_assign(&d->original, window);
 		mak4_assign(&d->root, root);
@@ -3115,19 +3245,30 @@ syncscenes(void)
 	for (i = 0; i < mak4_count(names); i++) {
 		name = mak4_at(names, i);
 		identifier = text(name);
-		applet = mak4_status_scene_applet(identifier);
-		if (!applet && mak4_status_scene_builtin(identifier))
+		replicas = MSG1(id, windows, "objectForKey:", id, name);
+		if (!strcmp(identifier, "com.apple.menuextra.clock")) {
+			hostsceneclock(name, replicas);
 			continue;
-		window = MSG1(id, windows, "objectForKey:", id, name);
+		}
+		applet = mak4_status_scene_applet(identifier);
+		if (!applet && mak4_status_scene_builtin(identifier)) {
+			hostinertscene(name, replicas);
+			continue;
+		}
+		window = mak4_status_scene_representative(replicas);
+		if (!window)
+			continue;
 		entry = mak4_status_entry_create();
 		if (!entry)
 			continue;
 		d = data(entry);
 		mak4_assign(&d->scene, name);
+		mak4_assign(&d->replicas, replicas);
 		mak4_assign(&d->original, window);
 		mak4_assign(&d->root, MSG(id, window, "contentView"));
 		d->identity = MSG(unsigned long long, window, "windowNumber");
 		d->applet = applet;
+		retirescenereplicas(replicas);
 		if (!applet)
 			found = d->raster = d->dirty = YES;
 		MSG1(void, entries, "addObject:", id, entry);
@@ -3292,7 +3433,7 @@ removepairs(id *pairs)
 static void
 clocksback(void)
 {
-	id clock, item;
+	id clock, item, windows;
 	unsigned long i;
 
 	for (i = 0; i < mak4_count(inertclocks); i++) {
@@ -3303,6 +3444,8 @@ clocksback(void)
 			mak4_status_registration_restore(item);
 			mak4_status_lifecycle_active(item);
 		}
+		if ((windows = mak4_get(clock, "windows")))
+			restorescenereplicas(windows);
 	}
 	mak4_assign(&inertclocks, 0);
 }
@@ -3342,6 +3485,8 @@ restore(int keepcache)
 	pixelhost = MACH_PORT_NULL;
 	mak4_status_retry_cancel(&pixelretry);
 	clocksback();
+	inertscenesback();
+	mak4_status_agent_restore();
 	removepairs(&panelobservers);
 	if (announcedwidth >= 0) {
 		if (pixeltransport)
@@ -3534,7 +3679,7 @@ statusline(void)
 	}
 	for (i = 0; i < mak4_count(inertclocks); i++) {
 		entry = mak4_at(inertclocks, i);
-		if (mak4_get(entry, "item")) {
+		if (mak4_get(entry, "item") || mak4_get(entry, "scene")) {
 			++inert;
 			++retiredclocks;
 		}
@@ -3840,10 +3985,19 @@ cancelinput(id entry)
 }
 
 static void
+setpopup(Entry *d, id placement)
+{
+	id popup = mak4_get(placement, "popup");
+
+	d->popupEdge = mak4_kind(popup, "NSNumber") ? mak4_double(popup) : NAN;
+	d->popupSpacing = mak4_double(mak4_get(placement, "popupSpacing"));
+}
+
+static void
 placeraster(id entry, id frames)
 {
 	Entry *d = data(entry);
-	id frame, cellvalue, popup;
+	id frame, cellvalue;
 	CGFloat scale;
 	CGSize cell;
 	unsigned long i;
@@ -3872,9 +4026,7 @@ placeraster(id entry, id frames)
 		d->pixelBound = d->raster;
 		d->slotVisible = MSG(BOOL, mak4_get(frame, "visible"), "boolValue");
 		setslot(entry, NSRectFromString(mak4_get(frame, "frame")));
-		popup = mak4_get(frame, "popup");
-		d->popupEdge = mak4_kind(popup, "NSNumber") ? mak4_double(popup) : NAN;
-		d->popupSpacing = mak4_double(mak4_get(frame, "popupSpacing"));
+		setpopup(d, frame);
 		if (!d->scene)
 			setpaneldrawn(entry, MSG(BOOL, mak4_get(frame, "drawn"),
 			    "boolValue"));
@@ -3892,7 +4044,7 @@ static void
 placesourceentry(id entry, id frames)
 {
 	Entry *d = data(entry);
-	id placement = 0, frame, popup, ownview;
+	id placement = 0, frame, ownview;
 	unsigned long i;
 	int own;
 
@@ -3909,9 +4061,7 @@ placesourceentry(id entry, id frames)
 	}
 	d->slotVisible = placement && MSG(BOOL, mak4_get(placement, "visible"),
 	    "boolValue");
-	popup = mak4_get(placement, "popup");
-	d->popupEdge = mak4_kind(popup, "NSNumber") ? mak4_double(popup) : NAN;
-	d->popupSpacing = mak4_double(mak4_get(placement, "popupSpacing"));
+	setpopup(d, placement);
 	if (placement) {
 		setslot(entry, NSRectFromString(mak4_get(placement, "frame")));
 		ownview = getter(itemof(entry), "view");
@@ -4283,18 +4433,23 @@ set(const char *path)
 	observe(MSG(id, CLS("NSNotificationCenter"), "defaultCenter"),
 	    NSApplicationDidChangeScreenParametersNotification, 0, ^(id note) {
 		(void)note;
-		if (installed)
+		if (installed) {
+			scenesdirty = 1;
 			schedulelayout();
+		}
 	});
 	observe(MSG(id, MSG(id, CLS("NSWorkspace"), "sharedWorkspace"),
 	    "notificationCenter"), NSWorkspaceActiveSpaceDidChangeNotification,
 	    0, ^(id note) {
 		(void)note;
-		if (installed)
+		if (installed) {
+			scenesdirty = 1;
 			schedulelayout();
+		}
 	});
 	mak4_assign(&rejected, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"));
 	observenewitems();
+	mak4_status_agent_retire();
 	adopt();
 	layout();
 	return NULL;
@@ -4456,7 +4611,7 @@ ready(void)
 		return 0;
 	if (!mak4_status_entry_clear() || !mak4_status_slot_clear() ||
 	    !mak4_hosted_panel_clear() || !mak4_status_views_clear() ||
-	    !disposeproxies())
+	    !mak4_status_agent_ready() || !disposeproxies())
 		return 0;
 	mak4_status_lifecycle_clear();
 	mak4_assign(&observers, 0);

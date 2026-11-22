@@ -43,43 +43,6 @@ hasextras(pid_t pid)
 	return count > 0;
 }
 
-/* Windowless scene owners have neither server status windows nor an AX
- * extras bar. The icon runtimes already admitted by mak4 name their owners. */
-static void
-iconowners(NSMutableSet<NSNumber *> *owners)
-{
-	NSString *directory = [NSTemporaryDirectory()
-	    stringByAppendingPathComponent:@"mak4"];
-	NSArray *files = [NSFileManager.defaultManager
-	    contentsOfDirectoryAtPath:directory error:nil];
-	CFMessagePortRef remote;
-	FILE *file;
-	int pid;
-	char port[256];
-
-	for (NSString *name in files) {
-		if (![name hasPrefix:@"menubar-icons-"] ||
-		    ![name hasSuffix:@".loaded"])
-			continue;
-		file = fopen([directory stringByAppendingPathComponent:name]
-		    .fileSystemRepresentation, "r");
-		if (!file)
-			continue;
-		pid = 0;
-		if (fscanf(file, "%d %255s", &pid, port) != 2)
-			pid = 0;
-		fclose(file);
-		if (!eligible(pid))
-			continue;
-		remote = CFMessagePortCreateRemote(NULL,
-		    (__bridge CFStringRef)@(port));
-		if (remote) {
-			[owners addObject:@(pid)];
-			CFRelease(remote);
-		}
-	}
-}
-
 CFSetRef
 mak4_status_discover(CFSetRef hosted)
 {
@@ -89,7 +52,7 @@ mak4_status_discover(CFSetRef hosted)
 		    kCGWindowListOptionAll, kCGNullWindowID));
 
 		mak4_notification_owners((__bridge CFMutableSetRef)owners);
-		iconowners(owners);
+		mak4_status_client_owners((__bridge CFMutableSetRef)owners);
 		for (NSDictionary *window in windows) {
 			NSNumber *pid = window[(__bridge id)kCGWindowOwnerPID];
 

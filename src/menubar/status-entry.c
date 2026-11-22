@@ -59,10 +59,10 @@ destroy(id entry, SEL selector)
 {
 	struct Mak4StatusEntry *s = mak4_status_entry_data(entry);
 	struct objc_super super = {entry, objc_getClass("NSObject")};
-	id *fields[] = {&s->original, &s->root, &s->scene, &s->placeholder,
-	    &s->nativeParent, &s->nativeConstraints, &s->button, &s->host,
-	    &s->container, &s->observers, &s->active, &s->buttonHeight,
-	    &s->savedAppearance};
+	id *fields[] = {&s->original, &s->root, &s->scene, &s->replicas,
+	    &s->placeholder, &s->nativeParent, &s->nativeConstraints,
+	    &s->button, &s->host, &s->container, &s->observers, &s->active,
+	    &s->buttonHeight, &s->savedAppearance};
 	size_t i;
 
 	mak4_status_canvas_clear(&s->canvas);

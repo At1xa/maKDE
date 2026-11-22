@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../src/menubar/status-pixels.h"
@@ -132,12 +133,36 @@ main(int argc, char **argv)
 	native = object(object(view, "window"), "retain");
 	parent = object(object(view, "superview"), "retain");
 	objc_autoreleasePoolPop(creation);
+	mkdir("build/probe", 0755);
 	CHECK(native && parent && mkdtemp(directory));
 	/* A logical item may own a model without a native source window. */
 	operation = objc_autoreleasePoolPush();
-	((void (*)(id, SEL, signed char))objc_msgSend)(object_getIvar(item,
-	    class_getInstanceVariable(objc_getClass("NSStatusItem"),
-	    "_cgsItem")), sel_registerName("setInstalled:"), 0);
+	{
+		Class local = objc_getClass("NSLocalStatusItem");
+		Class scene = objc_getClass("NSSceneStatusItem");
+
+		if (local && ((signed char (*)(id, SEL, Class))objc_msgSend)(item,
+		    sel_registerName("isKindOfClass:"), local)) {
+			((void (*)(id, SEL, signed char))objc_msgSend)(
+			    object_getIvar(item,
+			    class_getInstanceVariable(local, "_cgsItem")),
+			    sel_registerName("setInstalled:"), 0);
+		} else if (scene &&
+		    ((signed char (*)(id, SEL, Class))objc_msgSend)(item,
+		    sel_registerName("isKindOfClass:"), scene)) {
+			Ivar sid = class_getInstanceVariable(scene,
+			    "_sceneIdentifier");
+			Ivar inv = class_getInstanceVariable(scene, "_invalid");
+
+			((void (*)(id, SEL))objc_msgSend)(item,
+			    sel_registerName("_uninstall"));
+			if (sid)
+				object_setIvarWithStrongDefault(item, sid, nil);
+			if (inv)
+				*((signed char *)((char *)item +
+				    ivar_getOffset(inv))) = 0;
+		}
+	}
 	((void (*)(id, SEL, id))objc_msgSend)(native,
 	    sel_registerName("orderOut:"), nil);
 	CHECK(terminate(item, native));

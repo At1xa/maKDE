@@ -7,13 +7,6 @@
 
 enum { RasterUnclassified, RasterEndpoint, RasterTransient };
 
-void
-mak4_raster_prepare_endpoints(void (*prepare)(double, void *), void *context)
-{
-	prepare(0, context);
-	prepare(1, context);
-}
-
 static int
 equal(const struct mak4_raster_key *a, const struct mak4_raster_key *b)
 {

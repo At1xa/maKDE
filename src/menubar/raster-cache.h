@@ -43,9 +43,6 @@ void mak4_raster_transition_use(struct mak4_raster_cache *cache,
     int gap, int full_gap);
 void mak4_raster_transition_settle(struct mak4_raster_cache *cache,
     const struct mak4_raster_transition *transition);
-/* Intermediate floating poses are rendered on demand. */
-void mak4_raster_prepare_endpoints(void (*prepare)(double, void *),
-    void *context);
 
 #ifdef __cplusplus
 }

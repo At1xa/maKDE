@@ -26,7 +26,6 @@ int mak4_native_menubar_height(uint32_t display);
 id mak4_native_managed_displays(void);
 /* The current Space dictionary of display in displays, or 0. */
 id mak4_native_display_space(id displays, uint32_t display);
-uint64_t mak4_native_wall_space(id displays, uint32_t display);
 /* REA/AppKit 0x18429d628: the display shows a fullscreen Space. */
 int mak4_native_fullscreen(uint32_t display);
 /* AppKit's _isFrontMenuBarVisible (REA 0x184a82334) active Space. */

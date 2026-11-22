@@ -1,4 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
+#include <libkern/OSByteOrder.h>
+#include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -62,6 +64,47 @@ main(int argc, char **argv)
 	CHECK(!mak4_notification_owner_image(path));
 	if (argc == 2)
 		CHECK(mak4_notification_owner_image(argv[1]));
+	{
+		struct fat_fixture {
+			struct fat_header fat;
+			struct fat_arch arch;
+			struct mach_header_64 header;
+			struct {
+				struct dylib_command cmd;
+				char path[80];
+			} dylib;
+		} fat_image = {0};
+		char fat_path[] = "/tmp/mak4-client-owner.XXXXXX";
+
+		fat_image.fat.magic = FAT_CIGAM;
+		fat_image.fat.nfat_arch = OSSwapHostToBigInt32(1);
+		fat_image.arch.cputype = OSSwapHostToBigInt32(CPU_TYPE_ARM64);
+		fat_image.arch.offset = OSSwapHostToBigInt32(
+		    (uint32_t)offsetof(struct fat_fixture, header));
+		fat_image.arch.size = OSSwapHostToBigInt32(
+		    (uint32_t)(sizeof(fat_image.header) +
+		    sizeof(fat_image.dylib)));
+		fat_image.header.magic = MH_MAGIC_64;
+		fat_image.header.cputype = CPU_TYPE_ARM64;
+		fat_image.header.filetype = MH_EXECUTE;
+		fat_image.header.ncmds = 1;
+		fat_image.header.sizeofcmds = sizeof(fat_image.dylib);
+		fat_image.dylib.cmd.cmd = LC_LOAD_DYLIB;
+		fat_image.dylib.cmd.cmdsize = sizeof(fat_image.dylib);
+		fat_image.dylib.cmd.dylib.name.offset =
+		    sizeof(fat_image.dylib.cmd);
+		strcpy(fat_image.dylib.path,
+		    "/System/Library/PrivateFrameworks/MenuBarClient.framework/"
+		    "MenuBarClient");
+		fd = mkstemp(fat_path);
+		CHECK(fd >= 0);
+		CHECK(write(fd, &fat_image, sizeof(fat_image)) ==
+		    sizeof(fat_image));
+		CHECK(!close(fd));
+		CHECK(!mak4_notification_owner_image(fat_path));
+		CHECK(mak4_status_client_image(fat_path));
+		CHECK(!unlink(fat_path));
+	}
 	puts("PASS: executable padding contract admission and cached image identity");
 	return 0;
 }

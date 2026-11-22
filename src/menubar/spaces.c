@@ -124,18 +124,6 @@ mak4_native_display_space(id displays, uint32_t display)
 	return 0;
 }
 
-uint64_t
-mak4_native_wall_space(id displays, uint32_t display)
-{
-	id current = mak4_native_display_space(displays, display), wall;
-
-	if (!current || integer(mak4_get(current, "type")) != 4)
-		return 0;
-	wall = mak4_get(current, "WallSpace");
-	return mak4_kind(wall, "NSDictionary") && integer(mak4_get(wall, "type")) == 6 ?
-	    id64(wall) : 0;
-}
-
 int
 mak4_native_fullscreen(uint32_t display)
 {

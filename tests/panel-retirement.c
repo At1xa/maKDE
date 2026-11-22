@@ -126,7 +126,8 @@ main(int argc, char **argv)
 	CFDictionaryRef window;
 	CFBooleanRef onscreen;
 	CFIndex i;
-	int controlcentre, layer, owner, outputs = 0, shown = 0, kept = 0;
+	int controlcentre, menubaragent, layer, owner;
+	int outputs = 0, agentbars = 0, shown = 0, kept = 0;
 	int complete, slots = 0;
 
 	if (argc < 2 || argc > 3 ||
@@ -137,6 +138,7 @@ main(int argc, char **argv)
 	}
 	complete = argc == 3;
 	CHECK((controlcentre = pid("ControlCenter")));
+	menubaragent = pid("MenuBarAgent");
 	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll,
 	    kCGNullWindowID);
 	CHECK(windows);
@@ -147,6 +149,8 @@ main(int argc, char **argv)
 		onscreen = CFDictionaryGetValue(window, kCGWindowIsOnscreen);
 		if (layer == 24 && named(window, kCGWindowName, "Menubar"))
 			outputs++;
+		if (menubaragent && layer == 24 && owner == menubaragent)
+			agentbars++;
 		if (layer == 25 && onscreen && CFBooleanGetValue(onscreen))
 			shown++;
 		if (layer == 25 && owner == controlcentre)
@@ -163,10 +167,11 @@ main(int argc, char **argv)
 		}
 	}
 	CFRelease(windows);
-	printf("menubarOutputs=%d shownStatusWindows=%d "
+	printf("menubarOutputs=%d menuBarAgentWindows=%d shownStatusWindows=%d "
 	    "controlCentreStatusWindows=%d statusWindows=%d\n",
-	    outputs, shown, kept, slots);
+	    outputs, agentbars, shown, kept, slots);
 	CHECK(outputs == 0);
+	CHECK(agentbars == 0);
 	CHECK(shown == 0);
 	if (complete) {
 		CHECK(slots == 0);

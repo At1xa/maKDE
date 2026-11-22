@@ -28,6 +28,31 @@ static struct image *images;
 static pthread_mutex_t images_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned image_count;
 
+#define MATCH_NOTIFY 1
+#define MATCH_CLIENT 2
+
+static int
+dylib_matches(const struct load_command *command)
+{
+	const struct dylib_command *dc;
+	const char *name, *nul;
+	size_t avail;
+
+	if (command->cmdsize < sizeof(*dc))
+		return 0;
+	dc = (const void *)command;
+	if (dc->dylib.name.offset < sizeof(*dc) ||
+	    dc->dylib.name.offset >= command->cmdsize)
+		return 0;
+	name = (const char *)command + dc->dylib.name.offset;
+	avail = command->cmdsize - dc->dylib.name.offset;
+	nul = memchr(name, '\0', avail);
+	if (!nul)
+		return 0;
+	return strstr(name, "/MenuBarClient.framework/") != NULL ||
+	    strstr(name, "/SystemUIPlugin.framework/") != NULL;
+}
+
 static int
 slice(const unsigned char *bytes, size_t size)
 {
@@ -36,7 +61,7 @@ slice(const unsigned char *bytes, size_t size)
 	const struct segment_command_64 *segment;
 	const struct section_64 *section;
 	size_t offset, k, text_offset = 0, text_size = 0;
-	int selector = 0;
+	int selector = 0, client = 0, found = 0;
 	unsigned i, j;
 
 	if (size < sizeof(*header))
@@ -57,6 +82,10 @@ slice(const unsigned char *bytes, size_t size)
 		if (command->cmdsize < sizeof(*command) || command->cmdsize >
 		    sizeof(*header) + header->sizeofcmds - offset)
 			return 0;
+		if ((command->cmd == LC_LOAD_DYLIB ||
+		    command->cmd == LC_LOAD_WEAK_DYLIB) &&
+		    dylib_matches(command))
+			client = 1;
 		if (command->cmd == LC_SEGMENT_64) {
 			if (command->cmdsize < sizeof(*segment))
 				return 0;
@@ -91,9 +120,13 @@ slice(const unsigned char *bytes, size_t size)
 		}
 		offset += command->cmdsize;
 	}
-	return selector && text_size && !(text_offset % 4) &&
+	if (selector && text_size && !(text_offset % 4) &&
 	    mak4_notification_padding((const void *)(bytes + text_offset),
-	    text_size / 4) != 0;
+	    text_size / 4) != 0)
+		found |= MATCH_NOTIFY;
+	if (client)
+		found |= MATCH_CLIENT;
+	return found;
 }
 
 static uint32_t
@@ -108,6 +141,7 @@ matches(const unsigned char *bytes, size_t size)
 	const struct fat_header *header;
 	const struct fat_arch *arch;
 	uint32_t i, count, offset, length;
+	unsigned found = 0;
 
 	if (size < sizeof(*header))
 		return 0;
@@ -123,11 +157,10 @@ matches(const unsigned char *bytes, size_t size)
 			continue;
 		offset = big32(arch->offset);
 		length = big32(arch->size);
-		if (offset <= size && length <= size - offset &&
-		    slice(bytes + offset, length))
-			return 1;
+		if (offset <= size && length <= size - offset)
+			found |= (unsigned)slice(bytes + offset, length);
 	}
-	return 0;
+	return (int)found;
 }
 
 static int
@@ -166,8 +199,8 @@ owner_image(const char *path)
 	return result;
 }
 
-int
-mak4_notification_owner_image(const char *path)
+static int
+owner_image_flags(const char *path)
 {
 	int result;
 
@@ -177,8 +210,20 @@ mak4_notification_owner_image(const char *path)
 	return result;
 }
 
-void
-mak4_notification_owners(CFMutableSetRef owners)
+int
+mak4_notification_owner_image(const char *path)
+{
+	return (owner_image_flags(path) & MATCH_NOTIFY) != 0;
+}
+
+int
+mak4_status_client_image(const char *path)
+{
+	return (owner_image_flags(path) & MATCH_CLIENT) != 0;
+}
+
+static void
+collect_owners(CFMutableSetRef owners, int mask)
 {
 	struct proc_bsdinfo info;
 	char path[PROC_PIDPATHINFO_MAXSIZE];
@@ -199,7 +244,7 @@ mak4_notification_owners(CFMutableSetRef owners)
 		    proc_pidinfo(pids[i], PROC_PIDTBSDINFO, 0, &info,
 		    sizeof(info)) != sizeof(info) || info.pbi_uid != getuid() ||
 		    proc_pidpath(pids[i], path, sizeof(path)) <= 0 ||
-		    !mak4_notification_owner_image(path))
+		    !(owner_image_flags(path) & mask))
 			continue;
 		value = CFNumberCreate(NULL, kCFNumberIntType, &pids[i]);
 		if (value) {
@@ -208,4 +253,16 @@ mak4_notification_owners(CFMutableSetRef owners)
 		}
 	}
 	free(pids);
+}
+
+void
+mak4_notification_owners(CFMutableSetRef owners)
+{
+	collect_owners(owners, MATCH_NOTIFY);
+}
+
+void
+mak4_status_client_owners(CFMutableSetRef owners)
+{
+	collect_owners(owners, MATCH_CLIENT);
 }

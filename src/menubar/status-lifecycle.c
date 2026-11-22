@@ -92,12 +92,6 @@ drop(id dictionary, const char *key)
 	MSG1(void, dictionary, "removeObjectForKey:", id, STR(key));
 }
 
-static id
-getter(id object, const char *name)
-{
-	return MSG(id, object, name);
-}
-
 int
 mak4_status_requires_window(id view)
 {
@@ -228,7 +222,7 @@ static id
 selfconstraints(id view)
 {
 	id saved = MSG(id, CLS("NSMutableArray"), "array");
-	id constraints = getter(view, "constraints"), constraint;
+	id constraints = MSG(id, view, "constraints"), constraint;
 	unsigned long i;
 
 	for (i = 0; i < mak4_count(constraints); i++) {
@@ -283,8 +277,8 @@ resize(id item, id entry)
 	CGFloat width, thickness;
 	int context;
 
-	content = getter(item, "view");
-	button = content ? 0 : getter(item, "button");
+	content = MSG(id, item, "view");
+	button = content ? 0 : MSG(id, item, "button");
 	if (!content)
 		content = button;
 	if (!content)
@@ -296,7 +290,7 @@ resize(id item, id entry)
 			    mak4_get(entry, "constraints"), 0);
 			savelayout(entry, context ? 0 : content);
 		}
-		if (mak4_kind(previous, "NSButton") && (cell = getter(previous, "cell")))
+		if (mak4_kind(previous, "NSButton") && (cell = MSG(id, previous, "cell")))
 			MSG1(void, cells, "removeObjectForKey:", id, cell);
 		MSG(void, mak4_get(entry, "root"), "removeFromSuperview");
 		mak4_put(entry, "view", content);
@@ -314,7 +308,7 @@ resize(id item, id entry)
 			    "initWithFrame:", CGRect, CGRectMake(0, 0, 22, 22));
 			MSG1(void, root, "addSubview:", id, button);
 			MSG2(void, cells, "setObject:forKey:", id, item, id,
-			    getter(button, "cell"));
+			    MSG(id, button, "cell"));
 			mak4_put(entry, "root", root);
 			CFRelease(root);
 		} else
@@ -325,14 +319,14 @@ resize(id item, id entry)
 		manual(button);
 	if (button && MSG(id, button, "superview") != root)
 		MSG1(void, root, "addSubview:", id, button);
-	thickness = MSG(CGFloat, getter(item, "statusBar"), "thickness");
+	thickness = MSG(CGFloat, MSG(id, item, "statusBar"), "thickness");
 	if (!(thickness > 0))
 		thickness = 22;
 	width = MSG(CGFloat, item, "length");
 	if (width == SQUARE)
 		width = thickness;
 	else if (width == VARIABLE)
-		width = button ? MSG(CGSize, getter(button, "cell"),
+		width = button ? MSG(CGSize, MSG(id, button, "cell"),
 		    "cellSize").width : MSG(CGRect, content, "frame").size.width;
 	if (!(width > 0))
 		width = 1;
@@ -859,7 +853,7 @@ unretire(struct Retire *r)
 	MSG1(void, r->window, "setStatusBarView:", id, r->content);
 	restorelayout(r->content, entry, r->constraints, 0);
 	MSG(void, r->item, "_wakeStatusItem");
-	if (mak4_kind(r->content, "NSButton") && (cell = getter(r->content, "cell")))
+	if (mak4_kind(r->content, "NSButton") && (cell = MSG(id, r->content, "cell")))
 		MSG1(void, cells, "removeObjectForKey:", id, cell);
 	MSG1(void, items, "removeObject:", id, r->item);
 	objc_setAssociatedObject(r->item, statekey(), 0,
@@ -882,7 +876,7 @@ mak4_status_lifecycle_retire(id item)
 	if (state(item))
 		return reject("item already retired");
 	r.window = object_getIvar(item, windowfield);
-	r.content = getter(item, "view");
+	r.content = MSG(id, item, "view");
 	r.custom = r.content != 0;
 	if (r.content) {
 		if (!customviews)
@@ -890,7 +884,7 @@ mak4_status_lifecycle_retire(id item)
 	} else {
 		/* Subclass initialization has finished; only construction needs
 		 * the inherited-initializer gate. */
-		r.content = getter(item, "button");
+		r.content = MSG(id, item, "button");
 	}
 	if (!r.window || !r.content)
 		return reject("missing native window or content");
@@ -972,9 +966,9 @@ detach(id item)
 	if (!d.window || (detached && MSG1(id, detached, "objectForKey:", id,
 	    item)))
 		return;
-	d.view = getter(item, "view");
+	d.view = MSG(id, item, "view");
 	if (!d.view)
-		d.view = getter(item, "button");
+		d.view = MSG(id, item, "button");
 	if (!d.view || !MSG1(BOOL, d.window, "respondsToSelector:", SEL,
 	    d.content))
 		return;
@@ -1074,7 +1068,7 @@ mak4_status_lifecycle_active(id item)
 	f.frame = MSG(CGRect, f.view, "frame");
 	if (mak4_try(freshwork, &f))
 		fprintf(stderr, "Status inert window failed\n");
-	if (f.fresh && getter(f.fresh, "statusItem") == item &&
+	if (f.fresh && MSG(id, f.fresh, "statusItem") == item &&
 	    MSG(long, f.fresh, "windowNumber") > 0) {
 		MSG1(void, detached, "removeObjectForKey:", id, item);
 		MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
@@ -1177,7 +1171,7 @@ mak4_status_lifecycle_sync(id entries,
 		data->savedMask = MSG(unsigned long, root, "autoresizingMask");
 		mak4_assign(&data->savedAppearance, MSG(id, root, "appearance"));
 		if (button) {
-			cell = getter(button, "cell");
+			cell = MSG(id, button, "cell");
 			original = object_getClass(button);
 			proxy = calls->buttonproxy(original);
 			celloriginal = object_getClass(cell);
@@ -1318,7 +1312,7 @@ restoreitems(id restore)
 		entry = objc_getAssociatedObject(item, statekey());
 		mak4_status_model_forget(mak4_get(entry, "modelWindow"));
 		view = mak4_get(entry, "view");
-		if (mak4_kind(view, "NSButton") && (cell = getter(view, "cell")))
+		if (mak4_kind(view, "NSButton") && (cell = MSG(id, view, "cell")))
 			MSG1(void, cells, "removeObjectForKey:", id, cell);
 		objc_setAssociatedObject(item, statekey(), 0,
 		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);

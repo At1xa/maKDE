@@ -15,6 +15,7 @@ struct Mak4StatusEntry {
 	BOOL lifecycle;
 	OBJ(NSView) root;
 	OBJ(NSString) scene;
+	OBJ(NSArray) replicas;
 	const char *applet;
 	OBJ(NSView) placeholder;
 	OBJ(NSView) nativeParent;

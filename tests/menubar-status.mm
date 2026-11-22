@@ -37,11 +37,36 @@ static NSDictionary *itemState(NSStatusItem *item){
 }
 static unsigned actions;
 static void require(bool condition,const char *message){if(!condition)throw std::runtime_error(message);}
+static bool itemRegistered(NSStatusItem *item){
+    Class local=objc_getClass("NSLocalStatusItem");
+    if(local && [item isKindOfClass:local]){
+        Ivar cgs=class_getInstanceVariable(local,"_cgsItem");
+        id value=cgs?object_getIvar(item,cgs):nil;
+        return [[value valueForKey:@"installed"] boolValue];
+    }
+    Class scene=objc_getClass("NSSceneStatusItem");
+    if(scene && [item isKindOfClass:scene]){
+        Ivar identifier=class_getInstanceVariable(scene,"_sceneIdentifier");
+        Ivar hosted=class_getInstanceVariable(scene,"_scene");
+        return (identifier && object_getIvar(item,identifier)!=nil) ||
+            (hosted && object_getIvar(item,hosted)!=nil);
+    }
+    return false;
+}
 @interface StatusAction : NSObject
 - (void)invoke:(id)sender;
 @end
 @implementation StatusAction
 - (void)invoke:(id)sender{(void)sender;++actions;}
+@end
+@interface SceneProbeView : NSView
+@property (copy) NSString *sceneIdentifier;
+@end
+@implementation SceneProbeView
+- (BOOL)isAccessibilityElement{return YES;}
+- (NSAccessibilityRole)accessibilityRole{return NSAccessibilityMenuBarItemRole;}
+- (NSString *)accessibilityIdentifier{return self.sceneIdentifier;}
+- (BOOL)accessibilityPerformPress{return YES;}
 @end
 // A custom status view records the coordinates delivered by hosted tray input.
 // Observes nothing; observing a view gives it a runtime NSKVONotifying_ class, as apps do.
@@ -137,7 +162,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(state(item) && window.windowNumber==-1,"hidden item kept native backing");
             require(!item.visible,"retirement changed item visibility");
             item.visible=YES;settle();
-            require(window.windowNumber==-1 && !object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")),"show recreated native registration");
+            require(window.windowNumber==-1 && !itemRegistered(item),"show recreated native registration");
             item.visible=NO;
             require(strncmp(call("restore",""),"ERROR",5),"hidden restoration failed");
 #pragma clang diagnostic push
@@ -188,7 +213,7 @@ int main(int argc,char **argv){@autoreleasepool{
             require(surface && owner==getpid() && identity==ownedIdentity,"owner surface missing or identity changed");
             require(view.window==nil && view.superview==nil,"converted view still has a window or parent");
             // The converted item leaves WindowServer's system status bar, also when shown again.
-            auto registered=[&]{return [[object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
+            auto registered=[&]{return itemRegistered(item);};
             require(!registered() && !object_getIvar(item,class_getInstanceVariable(NSStatusItem.class,"_fWindow")),"converted item kept its native model window");
             item.visible=NO;settle();item.visible=YES;settle();
             require(!registered(),"showing a converted item registered it again");
@@ -374,7 +399,7 @@ int main(int argc,char **argv){@autoreleasepool{
             size_t top=0;unsigned long plainInk=ink(frame,&top);
             require(plainInk>0 && top>=(size_t)(12*scale),"plain button is not drawn centred in its cell");
             CFRelease(frame);
-            auto plainRegistered=[&]{return [[object_getIvar(plain,class_getInstanceVariable(NSStatusItem.class,"_cgsItem")) valueForKey:@"installed"] boolValue];};
+            auto plainRegistered=[&]{return itemRegistered(plain);};
             require(!plainRegistered(),"a windowless plain button is still registered with WindowServer");
             NSString *accessibleIdentity=@(plainIdentity).stringValue;
             unsigned accessibleActions=actions;
@@ -501,6 +526,54 @@ int main(int argc,char **argv){@autoreleasepool{
             require(![host valueForKey:@"pressMonitor"],"release left tracking monitor installed");
         }
         [host close];puts("PASS: currentEvent and tracking-loop release corrected at both padding edges");return 0;
+    }
+    if(argc==3 && !strcmp(argv[2],"--scene-only")){
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        Class sceneWindow=objc_getClass("AppKit.NSHostedViewSceneWindow");
+        require(sceneWindow!=nil,"AppKit.NSHostedViewSceneWindow missing");
+        void *library=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);require(library,"status runtime load failed");
+        Call call=invoke;
+        NSString *directory=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+        [NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
+        auto makeScene=^NSWindow *(NSString *identifier,BOOL show){
+            NSWindow *w=[[sceneWindow alloc] initWithContentRect:NSMakeRect(-2000,-2000,24,24)
+                styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+            w.releasedWhenClosed=NO;
+            SceneProbeView *v=[[SceneProbeView alloc] initWithFrame:NSMakeRect(0,0,24,24)];
+            v.sceneIdentifier=identifier;
+            [w.contentView addSubview:v];
+            if(show)[w orderFrontRegardless];
+            return w;
+        };
+        NSWindow *clockVis=makeScene(@"com.apple.menuextra.clock",YES);
+        NSWindow *clockHid=makeScene(@"com.apple.menuextra.clock",NO);
+        NSWindow *wifiVis=makeScene(@"com.apple.menuextra.wifi",YES);
+        NSWindow *wifiHid=makeScene(@"com.apple.menuextra.wifi",NO);
+        NSWindow *focusVis=makeScene(@"com.apple.menuextra.focus",YES);
+        NSWindow *focusHid=makeScene(@"com.apple.menuextra.focus",NO);
+        @try{
+            writeConfig(directory,@{@"location":@"top",@"thickness":@48,@"integrated":@YES,@"customViews":@YES});
+            require(strncmp(call("set",directory.UTF8String),"ERROR",5),"scene status set failed");
+            require(counter(call,"retiredClocks")==1,"scene clock did not report retiredClocks=1");
+            require(counter(call,"raster")==0,"built-in scene entered raster transport");
+            require(!clockVis.visible && !clockHid.visible,"clock scene replicas stayed visible");
+            require(!wifiVis.visible && !wifiHid.visible,"wifi scene replicas stayed visible");
+            require(!focusVis.visible && !focusHid.visible,"unmapped built-in scene replicas stayed visible");
+            [clockVis orderFrontRegardless];
+            [clockVis orderFront:nil];
+            [focusVis orderFrontRegardless];
+            require(!clockVis.visible && !focusVis.visible,"retired scene replica ordered back in while active");
+            call("restore","");
+            require(clockVis.visible && wifiVis.visible && focusVis.visible,"originally visible scene replicas did not restore");
+            require(!clockHid.visible && !wifiHid.visible && !focusHid.visible,"originally hidden scene replicas became visible on restore");
+        }@finally{
+            call("restore","");
+            [clockVis close];[clockHid close];[wifiVis close];[wifiHid close];
+            [focusVis close];[focusHid close];
+            dlclose(library);
+            [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+        }
+        puts("PASS: scene replicas and clock retired and restored cleanly");return 0;
     }
     return 2;
 }}

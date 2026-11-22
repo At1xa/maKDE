@@ -52,8 +52,91 @@ checkdisplay(id host, uint32_t displayid, NSRect frame)
 	    sel_registerName("isRTL")), "menu bar layout direction changed");
 }
 
+static int
+test_remote(void)
+{
+	NativeTitleAction *target;
+	NSMenu *menu;
+	NSMenuItem *item, *action;
+	id impl;
+	unsigned cycle, i;
+	unsigned long base_blocked, base_pubs;
+
+	[NSApplication sharedApplication];
+	[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+	[NSApp finishLaunching];
+	target = [NativeTitleAction new];
+	menu = [NSMenu new];
+	menu.autoenablesItems = NO;
+	item = [menu addItemWithTitle:@"File" action:nil keyEquivalent:@""];
+	item.submenu = [[NSMenu alloc] initWithTitle:@"File"];
+	item.submenu.autoenablesItems = NO;
+	action = [item.submenu addItemWithTitle:@"Action"
+	    action:@selector(invoke:) keyEquivalent:@"a"];
+	action.target = target;
+	NSApp.mainMenu = menu;
+	impl = object(objc_getClass("NSMenuBarPresentationInstance"),
+	    "menuBarImpl");
+	require(impl != nil && [impl isKindOfClass:
+	    objc_getClass("NSRemoteMenuBarImpl")],
+	    "expected NSRemoteMenuBarImpl under -NSMenuEnableOutOfProcessMenus");
+	require(mak4_native_titles_admitted(0), "unsupported remote AppKit");
+	/* Prime AppKit's out-of-process key-equivalent lookup once before retirement. */
+	[menu performKeyEquivalent:[NSEvent keyEventWithType:NSEventTypeKeyDown
+	    location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand
+	    timestamp:0 windowNumber:0 context:nil characters:@"a"
+	    charactersIgnoringModifiers:@"a" isARepeat:NO keyCode:0]];
+	actions = 0;
+	for (cycle = 0; cycle < 2; ++cycle) {
+		base_blocked = mak4_native_titles_blocked();
+		base_pubs = mak4_native_titles_publications();
+		require(mak4_native_titles_start(),
+		    "remote title retirement failed");
+		@try {
+			require(mak4_native_titles_admitted(1),
+			    "remote hooks not retained");
+			require(mak4_native_titles_active(),
+			    "remote titles not active");
+			require(mak4_native_titles_blocked() > base_blocked &&
+			    mak4_native_titles_publications() > base_pubs,
+			    "remote menu items were not cleared");
+			require(!mak4_native_titles_windows(),
+			    "remote mode reported native windows");
+			for (i = 0; i < 2; ++i) {
+				NSEvent *key;
+
+				item.title = [NSString stringWithFormat:
+				    @"File %u/%u", cycle, i];
+				[menu update];
+				perform(impl, "setAsMainMenuBar");
+				require(NSApp.mainMenu == menu &&
+				    menu.itemArray.firstObject == item,
+				    "remote menu model changed");
+				[NSApp sendAction:action.action
+				    to:action.target from:action];
+				key = [NSEvent keyEventWithType:NSEventTypeKeyDown
+				    location:NSZeroPoint
+				    modifierFlags:NSEventModifierFlagCommand
+				    timestamp:0 windowNumber:0 context:nil
+				    characters:@"a"
+				    charactersIgnoringModifiers:@"a"
+				    isARepeat:NO keyCode:0];
+				require([menu performKeyEquivalent:key],
+				    "remote shortcut failed");
+			}
+		} @finally {
+			mak4_native_titles_restore();
+		}
+		require(!mak4_native_titles_active(),
+		    "remote titles stayed active after restore");
+	}
+	require(actions == 8, "remote actions or shortcuts lost");
+	puts("PASS: NSRemoteMenuBarImpl retirement/restoration and menu actions preserved");
+	return 0;
+}
+
 int
-main(void)
+main(int argc, char **argv)
 {
 	@autoreleasepool {
 		@try {
@@ -67,6 +150,10 @@ main(void)
 			id impl, host;
 			uint32_t displayid;
 			unsigned cycle, i;
+
+			for (int a = 1; a < argc; a++)
+				if (!strcmp(argv[a], "--remote"))
+					return test_remote();
 
 			[NSApplication sharedApplication];
 			[NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -130,6 +217,19 @@ main(void)
 			}
 			require(actions == 8, "actions or shortcuts lost");
 			perform(host, "_removeAllReplicants");
+			{
+				NSTask *remote = [NSTask new];
+
+				remote.executableURL = [NSURL fileURLWithPath:
+				    @(argv[0])];
+				remote.arguments = @[@"--remote",
+				    @"-NSMenuEnableOutOfProcessMenus", @"YES"];
+				require([remote launchAndReturnError:nil],
+				    "cannot launch remote titles check");
+				[remote waitUntilExit];
+				require(remote.terminationStatus == 0,
+				    "remote titles check failed");
+			}
 			puts("PASS: repeated title retirement/restoration and menu changes; "
 			    "display configuration and menu actions preserved");
 			return 0;
