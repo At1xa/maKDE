@@ -21,7 +21,7 @@ The output colour is unspecified unless the return value is `1`.
 `src/dock/frame-piece.c`
 : Pixel measurement and colour conversion.
 
-`src/dock/frame.hpp`
+`src/dock/frame.c`
 : Remaining frame renderer and asset ownership.
 
 ## SEE ALSO

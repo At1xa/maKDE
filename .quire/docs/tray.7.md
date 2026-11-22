@@ -97,7 +97,7 @@ The 292-byte own-process range has SHA-256
 `fe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67`;
 REA reconstructs the registry access but loses the authenticated return.
 
-The retired legacy bridge (`status-activation.c`) admitted ControlCenter
+The retired legacy activation bridge admitted ControlCenter
 UUID `222bb8872e443d95bed581f8c80d8805`, not this build. Its closure and
 activation entries are `0x100350be4` and `0x10036a970`. Legacy evidence remains
 under `$MAK4_RESEARCH/local/current-analysis`. Do not transplant those offsets.

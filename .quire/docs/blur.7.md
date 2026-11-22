@@ -198,7 +198,7 @@ equivalent and the number of partial copies. `kawase-trace` reports bounded rece
 
 `src/menubar/kawase.c` - WindowServer/QuartzCore integration and GPU passes.
 
-`src/menubar/panel-background.hpp` - artwork composition and material configuration.
+`src/menubar/panel-background.m` - artwork composition and material configuration.
 
 `src/menubar/panel-material.c` - panel backdrop, filters and mask lifecycle.
 
@@ -206,5 +206,5 @@ equivalent and the number of partial copies. `kawase-trace` reports bounded rece
 
 ## SEE ALSO
 
-[Panel tasks](../work/blur.md), [implementation map](implementation.7.md),
+[Panel tasks](../todo/blur.md), [implementation map](implementation.7.md),
 [native analysis](research.7.md).

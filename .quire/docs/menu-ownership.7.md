@@ -32,8 +32,7 @@ Status registration and status windows
   See status-lifecycle(9).
 
 Relaunched status owner
-: Control Centre or the input agent first gets its Oxygen icon runtime back, then the status runtime (`status-launch.m`).
-  Without the icon runtime, its items would take the hosted path with native windows.
+: Control Centre or the input agent receives the status runtime directly (`src/panel/status-launch.m`).
 
 Reveal production
 : Native. The native reveal drives the panel.
@@ -50,7 +49,7 @@ An address identifies a place in an admitted image, not a portable interface.
 
 Each entry names a source file and the parts of the Apple bar or of WindowServer that the file uses.
 
-`src/menubar/native-titles.m`
+`src/menubar/native-titles.c`
 : Replaces `NSMenuBarDisplayWindow._ensureReplicantWindows` and calls `_removeAllReplicants`.
   Restores through the display methods and the layout methods.
   Global policy and per-bar reveal, display and status-space metadata remain native.

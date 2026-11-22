@@ -39,9 +39,8 @@ checks the live state.
 See
 .Xr mak4-status-lifecycle 9 .
 .It Relaunched status owner
-Control Centre or the input agent first gets its Oxygen icon runtime back, then the status runtime
-.Pa ( status-launch.m ) .
-Without the icon runtime, its items would take the hosted path with native windows.
+Control Centre or the input agent receives the status runtime directly
+.Pa ( src/panel/status-launch.m ) .
 .It Reveal production
 Native.
 The native reveal drives the panel.
@@ -55,7 +54,7 @@ An address identifies a place in an admitted image, not a portable interface.
 .Sh NATIVE DEPENDENCIES
 Each entry names a source file and the parts of the Apple bar or of WindowServer that the file uses.
 .Bl -tag -width Ds
-.It Pa src/menubar/native-titles.m
+.It Pa src/menubar/native-titles.c
 Replaces \f(CRNSMenuBarDisplayWindow._ensureReplicantWindows\fR and calls \f(CR_removeAllReplicants\fR.
 Restores through the display methods and the layout methods.
 Global policy and per-bar reveal, display and status-space metadata remain native.
