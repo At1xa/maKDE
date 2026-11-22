@@ -105,6 +105,7 @@ report(FILE *out, int metadata)
 		count = 0;
 	for (i = 0; i < count; i++)
 		if (strstr(class_getName(classes[i]), "StatusItem") ||
+		    strstr(class_getName(classes[i]), "MenuBarClient") ||
 		    strstr(class_getName(classes[i]), "HostedViewScene"))
 			fields(out, classes[i]);
 	free(classes);
