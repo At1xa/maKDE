@@ -3,10 +3,10 @@
  *
  *   mak4-windowserver COMMAND RUNTIME.dylib ASSET_DIR REPORT
  *
- * Runs as root (through mak4-root). The runtime and its Oxygen pieces are
+ * Runs as root (through mak4-root). The runtime and its panel pieces are
  * staged where WindowServer's sandbox may map and read them, loaded by
  * mak4-inject without pausing WindowServer, and driven through the runtime's
- * request file (src/menubar/runtime.cpp). REPORT receives PASS/ERROR lines.
+ * request file (src/menubar/runtime.c). REPORT receives PASS/ERROR lines.
  */
 #include <sys/event.h>
 #include <sys/stat.h>
@@ -751,7 +751,7 @@ main(int argc, char *argv[])
 	}
 	snprintf(pieces, sizeof(pieces), "%s/pieces.tsv", assets);
 	if (access(runtime, F_OK) < 0 || access(pieces, F_OK) < 0) {
-		fputs("Runtime or Oxygen pieces missing.\n", stderr);
+		fputs("Runtime or panel pieces missing.\n", stderr);
 		return 1;
 	}
 	if (!(ws = windowserver_pid())) {
@@ -775,12 +775,12 @@ main(int argc, char *argv[])
 		return status ? status : load_overview(cmd, runtime);
 	}
 	if (!loaded && is_restore(cmd)) {
-		write_text(report, "PASS: Apple's menu bar (the Oxygen "
+		write_text(report, "PASS: Apple's menu bar (the standalone bar "
 		                   "runtime is not loaded).\n");
 		return 0;
 	}
 	if (!loaded) {
-		fail("the Oxygen menu bar runtime is not loaded in this "
+		fail("the standalone bar runtime is not loaded in this "
 		     "WindowServer.");
 		return 1;
 	}

@@ -159,7 +159,7 @@ mak4_surface_validate_owner(id config, int menu)
 	assets = mak4_get(config, "panelAssets");
 	if (assets && !mak4_panel_margins(MSG(const char *, assets, "UTF8String"),
 	    is(mak4_get(config, "location"), "bottom") ? "bottom" : "top", margins))
-		return "ERROR: Oxygen panel: unreadable panel assets.\n";
+		return "ERROR: panel: unreadable panel assets.\n";
 	if (!mak4_flag(mak4_get(config, "integrated")))
 		return menu ?
 		    "ERROR: the Global Menu runs only in an integrated panel.\n" :

@@ -1,4 +1,4 @@
-/* Oxygen window buttons replace both AppKit visual providers and the legacy
+/* Custom window buttons replace both AppKit visual providers and the legacy
  * cell renderer. The provider methods retire native hosted subviews before
  * drawing into the button layer. Tracking keeps hover local to one button. */
 #include <CoreFoundation/CoreFoundation.h>
@@ -594,14 +594,14 @@ runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
 		}
 		if (__atomic_load_n(&btn_enabled, __ATOMIC_RELAXED) && btn_assets &&
 		    strcmp(btn_assets, argv[1]) == 0 && hooks_installed()) {
-			mak4_port_buf_printf(out, "PASS: window buttons are Oxygen's (already applied).\n");
+			mak4_port_buf_printf(out, "PASS: window buttons are styled (already applied).\n");
 			return 0;
 		}
 		clear_images();
 		free(btn_assets);
 		btn_assets = strdup(argv[1]);
 		if (!load_button_image(0, 0, false, true)) {
-			mak4_port_buf_printf(out, "ERROR: No Oxygen button images in %s\n", btn_assets ? btn_assets : "");
+			mak4_port_buf_printf(out, "ERROR: No button images in %s\n", btn_assets ? btn_assets : "");
 			return 1;
 		}
 		if (!btn_installed)
@@ -612,7 +612,7 @@ runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
 		}
 		__atomic_store_n(&btn_enabled, 1, __ATOMIC_RELAXED);
 		redraw_all();
-		mak4_port_buf_printf(out, "PASS: window buttons are Oxygen's.\n");
+		mak4_port_buf_printf(out, "PASS: window buttons are styled.\n");
 		return 0;
 	}
 	if (strcmp(argv[0], "restore") == 0) {
@@ -629,7 +629,7 @@ runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
 			mak4_port_buf_printf(out, "ERROR: Window buttons are macOS's\n");
 			return 1;
 		}
-		mak4_port_buf_printf(out, "PASS: window buttons are Oxygen's (%s).\n", btn_assets ? btn_assets : "");
+		mak4_port_buf_printf(out, "PASS: window buttons are styled (%s).\n", btn_assets ? btn_assets : "");
 		return 0;
 	}
 	mak4_port_buf_printf(out, "ERROR: Unknown command: %s\n", argv[0]);

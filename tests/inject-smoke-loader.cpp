@@ -7,7 +7,7 @@
 #include <thread>
 #include <stdexcept>
 #include <signal.h>
-#include "api.hpp"
+#include "../src/inject/api.h"
 int main(int argc,char **argv) {
     if ((argc!=3 && argc!=4) || task_set_exc_guard_behavior(mach_task_self(),TASK_EXC_GUARD_MP_DELIVER|TASK_EXC_GUARD_MP_FATAL)!=KERN_SUCCESS) return 2;
     try {
@@ -25,8 +25,12 @@ int main(int argc,char **argv) {
             require(mach_port_insert_right(task,offered,local,MACH_MSG_TYPE_COPY_SEND)==KERN_SUCCESS);
             bool rejected=false;
             owned=-1;
-            try { injection::runWithRight(atoi(argv[1])+1,argv[2],"bind",std::to_string(offered),"","mak4_offer_probe",task,offered,&owned); }
-            catch(const std::exception &){rejected=true;}
+            {
+                char err[512] = "";
+                std::string arg = std::to_string(offered);
+                if (mak4_inject_run_with_right(atoi(argv[1])+1, argv[2], "bind", arg.c_str(), "", "mak4_offer_probe", task, offered, &owned, nullptr, 0, err, sizeof err) != 0)
+                    rejected=true;
+            }
             require(rejected && !owned);
             mach_port_urefs_t references=0;
             require(mach_port_get_refs(task,offered,MACH_PORT_RIGHT_SEND,&references)==KERN_SUCCESS && references==1);
@@ -35,10 +39,16 @@ int main(int argc,char **argv) {
             bool timedout=false;
             std::thread killer;
             if(exiting)killer=std::thread([&]{std::this_thread::sleep_for(std::chrono::milliseconds(100));kill(atoi(argv[1]),SIGTERM);});
-            try { reply=injection::runWithRight(atoi(argv[1]),argv[2],timeout?"timeout":"bind",std::to_string(offered),"","mak4_offer_probe",task,offered,&owned); }
-            catch(const std::exception &error) {
-                if(!timeout)throw;
-                timedout=exiting || std::string(error.what()).find("load timed out")!=std::string::npos;
+            {
+                char rbuf[512] = "";
+                char err[512] = "";
+                std::string arg = std::to_string(offered);
+                if (mak4_inject_run_with_right(atoi(argv[1]), argv[2], timeout?"timeout":"bind", arg.c_str(), "", "mak4_offer_probe", task, offered, &owned, rbuf, sizeof rbuf, err, sizeof err) == 0) {
+                    reply = rbuf;
+                } else {
+                    if (!timeout) throw std::runtime_error(err[0] ? err : "runWithRight failed");
+                    timedout = exiting || std::string(err).find("load timed out") != std::string::npos;
+                }
             }
             if(killer.joinable())killer.join();
             require(owned && (timeout?timedout:reply.rfind("PASS:",0)==0));
@@ -76,7 +86,11 @@ int main(int argc,char **argv) {
             puts(timeout?"PASS: timed-out call returned only after worker exit and offered-reference cleanup":"PASS: injected completion released only the offered reference after delayed teardown");
             return 0;
         }
-        for (int i=0;i<64;++i) injection::run(atoi(argv[1]),argv[2]);
+        for (int i=0;i<64;++i) {
+            char err[512] = "";
+            if (mak4_inject_run(atoi(argv[1]), argv[2], "", "", "", "", "mak4_buttons_call", 0, nullptr, 0, err, sizeof err) != 0)
+                throw std::runtime_error(err[0] ? err : "injection failed");
+        }
         return 0;
     } catch (const std::exception &error) { fprintf(stderr,"%s\n",error.what()); return 1; }
 }

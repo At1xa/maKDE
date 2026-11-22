@@ -102,18 +102,18 @@ main(void)
 	const char *error = NULL;
 	void *pool = objc_autoreleasePoolPush();
 
-	cls = objc_allocateClassPair(CLS("NSObject"), "DockEventQueue", 0);
+	cls = objc_allocateClassPair(objc_getClass("NSObject"), "DockEventQueue", 0);
 	CHECK(cls);
 	add(cls, "isEmpty", (IMP)empty, "B16@0:8");
 	add(cls, "performWithContext:", (IMP)perform, "v24@0:8^{?=BI}16");
 	objc_registerClassPair(cls);
 	queue = MSG(id, (id)cls, "new");
-	cls = objc_allocateClassPair(CLS("NSObject"), "DockAnimationThread", 0);
+	cls = objc_allocateClassPair(objc_getClass("NSObject"), "DockAnimationThread", 0);
 	CHECK(cls);
 	add(cls, "wakeup", (IMP)wake, "v16@0:8");
 	objc_registerClassPair(cls);
 	thread = MSG(id, (id)cls, "new");
-	cls = objc_allocateClassPair(CLS("NSObject"), "DockBar", 0);
+	cls = objc_allocateClassPair(objc_getClass("NSObject"), "DockBar", 0);
 	CHECK(cls);
 	add(cls, "animationThread", (IMP)get_thread, "@16@0:8");
 	add(cls, "setNeedUpdate:", (IMP)set_need, "v20@0:8B16");

@@ -12,7 +12,7 @@
 /* One display's panel in Cocoa screen coordinates. */
 struct mak4_surface {
 	CGRect window;		/* the panel window, floating gaps included */
-	CGRect frame;		/* the Oxygen background */
+	CGRect frame;		/* the panel background */
 	CGRect content;		/* where applets (menus, status items) go */
 	unsigned borders;	/* MAK4_PANEL_* border */
 	CGFloat thickness;

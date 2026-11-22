@@ -59,6 +59,14 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
  BOOL _clockDirty;
  BOOL _contentFits,_clockFits;
 }
+static void panelRequire(BOOL condition,const char *reason){
+ if(!condition)[NSException raise:NSInvalidArgumentException format:@"%s",reason?reason:"Panel error"];
+}
+static void panelCheckedMargins(const char *directory,const char *location,double out[4]){
+ char error[1024]={0};
+ if(!mak4_panel_margins_err(directory,location,out,error,sizeof error))
+  panelRequire(NO,error[0]?error:"Panel margins error");
+}
 static NSImage *sharedFinderIcon(NSString *path){
  static NSString *cachedPath;
  static NSImage *cachedIcon;
@@ -73,7 +81,7 @@ static NSImage *sharedFinderIcon(NSString *path){
   _model=model;_defaultPanelAssets=[root stringByAppendingPathComponent:@"assets/panel"];
   _defaultTaskAssets=[root stringByAppendingPathComponent:@"assets/tasks"];
   _assets=_defaultPanelAssets;
-  double fixed[4];mak4_panel_checked_margins(_assets.UTF8String,"top",fixed);
+  double fixed[4];panelCheckedMargins(_assets.UTF8String,"top",fixed);
   _margins=(struct mak4_panel_insets){(int)lround(fixed[0]),(int)lround(fixed[1]),(int)lround(fixed[2]),(int)lround(fixed[3])};
   _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/tasks"] model:model];
   _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/tray/colors"];
@@ -87,7 +95,7 @@ static NSImage *sharedFinderIcon(NSString *path){
   _clock.enabled=1;mak4_clock_set_font(&_clock,(__bridge CTFontRef)[NSFont menuBarFontOfSize:14]);mak4_clock_set_foreground(&_clock,NSColor.whiteColor.CGColor);
   _clockView=[MAK4PanelClockView new];_clockView->renderer=&_clock;_clockView.wantsLayer=YES;[self addSubview:_clockView];
   _drawsChrome=YES;_drawsBackground=YES;
-  self.accessibilityRole=NSAccessibilityGroupRole;self.accessibilityLabel=@"Oxygen panel preview";
+  self.accessibilityRole=NSAccessibilityGroupRole;self.accessibilityLabel=@"Panel preview";
  }
  return self;
 }
@@ -107,7 +115,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  if([_surfaceConfiguration isEqual:value])return;
  NSString *panel=value[@"panelAssets"] ?: _defaultPanelAssets;
  double fixed[4];
- mak4_panel_checked_margins(panel.UTF8String,[value[@"location"] isEqual:@"bottom"]?"bottom":"top",fixed);
+ panelCheckedMargins(panel.UTF8String,[value[@"location"] isEqual:@"bottom"]?"bottom":"top",fixed);
  _tasks.assetsDirectory=value[@"taskAssets"] ?: _defaultTaskAssets;
  _assets=panel;
  _margins=(struct mak4_panel_insets){(int)lround(fixed[0]),(int)lround(fixed[1]),(int)lround(fixed[2]),(int)lround(fixed[3])};
@@ -153,7 +161,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  [self updateClockDisplay];
  // Task Manager declares Plasmoid.CanFillArea (main.qml:51): containment
  // getMargins() returns zero across the panel for this applet. Its task frame
- // and mouse targets reach both panel edges, including Oxygen's bottom glow.
+ // and mouse targets reach both panel edges, including the theme's bottom glow.
  _tasks.launcherInset=geometry.content.top-geometry.frame.y; // min(spacingAtMinSize, fixed top)
  NSSize size=_tasks.frame.size;size.height=geometry.frame.h;
  if(!NSEqualSizes(size,_tasks.frame.size))[_tasks setFrameSize:size];
@@ -288,9 +296,9 @@ void runUntilStopped(double duration){
 }
 
 int runPanelPreview(NSString *root,int height,double duration){
- mak4_panel_require(height>=20 && height<=256,"Preview height must be 20..256 points");
+ panelRequire(height>=20 && height<=256,"Preview height must be 20..256 points");
  [NSApplication sharedApplication];[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited]; // never takes launch activation; panels still get first mouse
- NSScreen *screen=NSScreen.mainScreen;mak4_panel_require(screen!=nil,"No display available");
+ NSScreen *screen=NSScreen.mainScreen;panelRequire(screen!=nil,"No display available");
  NSRect visible=screen.visibleFrame;
  MAK4DockItems *model=[MAK4DockItems new];
  MAK4PanelPreview *view=[[MAK4PanelPreview alloc] initWithRoot:root model:model];
@@ -310,7 +318,7 @@ int runPanelPreview(NSString *root,int height,double duration){
   NSRect area=target.visibleFrame;[window setFrame:NSMakeRect(NSMinX(area),NSMaxY(area)-height,NSWidth(area),height) display:YES];view.needsLayout=YES;
  }];
  [window orderFrontRegardless];
- fputs("Oxygen task/clock preview is running below the native menu bar.\nClick an app to open/reopen; Command-click a file target to reveal it in Finder.\nStop with Ctrl-C in this terminal. Native Dock/menu/status services remain active.\n",stderr);
+ fputs("KDE task/clock preview is running below the native menu bar.\nClick an app to open/reopen; Command-click a file target to reveal it in Finder.\nStop with Ctrl-C in this terminal. Native Dock/menu/status services remain active.\n",stderr);
  runUntilStopped(duration);
  [NSNotificationCenter.defaultCenter removeObserver:observer];
  [view stop];[window orderOut:nil];[window close];

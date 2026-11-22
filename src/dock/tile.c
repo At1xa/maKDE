@@ -22,9 +22,9 @@ static int
 cfstring_eq(id obj, const char *lit)
 {
 	char buf[256];
-	if (!obj || CFGetTypeID((CFTypeRef)obj) != CFStringGetTypeID())
-		return 0;
-	return CFStringGetCString((CFStringRef)obj, buf, sizeof(buf),
+
+	return obj && CFGetTypeID((CFTypeRef)obj) == CFStringGetTypeID() &&
+	    CFStringGetCString((CFStringRef)obj, buf, sizeof(buf),
 	    kCFStringEncodingUTF8) && strcmp(buf, lit) == 0;
 }
 
@@ -46,9 +46,9 @@ tile_of_type(const char *type, id required_class, struct mak4_port_buf *out)
 	count = MSG(unsigned long, rows, "count");
 	for (i = 0; i < count; ++i) {
 		id row = MSG1(id, rows, "objectAtIndex:", unsigned long, i);
-		id rtype = MSG1(id, row, "objectForKey:", id, STR("type"));
 		id number, tile;
-		if (!cfstring_eq(rtype, type))
+
+		if (!cfstring_eq(MSG1(id, row, "objectForKey:", id, STR("type")), type))
 			continue;
 		number = MSG1(id, row, "objectForKey:", id, STR("id"));
 		tile = MSG1(id, tx, "tileForIdentifer:", int, MSG(int, number, "intValue"));
@@ -71,12 +71,18 @@ tile_of_type(const char *type, id required_class, struct mak4_port_buf *out)
 	return result;
 }
 
+static id
+tile_layer(id tile)
+{
+	Ivar iv = tile ? class_getInstanceVariable(object_getClass(tile), "_layer") : NULL;
+	return iv ? object_getIvar(tile, iv) : nil;
+}
+
 static CGImageRef
 current_image(id tile, struct mak4_port_buf *out)
 {
-	Ivar iv = class_getInstanceVariable(object_getClass(tile), "_layer");
-	id layer = iv ? object_getIvar(tile, iv) : nil;
-	id image;
+	id layer = tile_layer(tile), image;
+
 	if (!layer || !MSG1(bool, layer, "respondsToSelector:", SEL, sel_registerName("imageLayer"))) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: Unsupported Dock tile layer\n");
@@ -95,11 +101,9 @@ current_image(id tile, struct mak4_port_buf *out)
 static CGImageRef
 saved_original(id tile, struct mak4_port_buf *out)
 {
-	Ivar iv = class_getInstanceVariable(object_getClass(tile), "_layer");
-	id layer = iv ? object_getIvar(tile, iv) : nil;
-	id saved;
+	id layer = tile_layer(tile), saved;
+	Ivar iv = layer ? class_getInstanceVariable(object_getClass(layer), "_savedImageInfo") : NULL;
 
-	iv = class_getInstanceVariable(object_getClass(layer), "_savedImageInfo");
 	if (!iv) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: Unsupported Dock: missing saved-image slot\n");
@@ -121,8 +125,57 @@ body_of(CGImageRef image)
 	size_t w = 0, h = 0;
 	unsigned char *px = mak4_image_pixels(image, &w, &h);
 	CGRect b = px ? mak4_image_alpha_bounds(px, (int)w, (int)h, 128) : CGRectNull;
+
 	free(px);
 	return b;
+}
+
+static CGImageRef
+fit_image(const char *path, CGImageRef reference, const char *missing_err,
+    struct mak4_port_buf *out)
+{
+	CGImageRef src = mak4_image_load(path), fitted;
+	const char *err = NULL;
+
+	if (!src) {
+		mak4_port_buf_printf(out, "ERROR: %s\n", missing_err);
+		return NULL;
+	}
+	fitted = mak4_image_fitted(src, reference, &err);
+	CGImageRelease(src);
+	if (!fitted)
+		mak4_port_buf_printf(out, "ERROR: %s\n", err ? err : "Cannot fit image");
+	return fitted;
+}
+
+static void
+apply_replacement(id tile, CGImageRef image, bool *ours_flag)
+{
+	*ours_flag = true;
+	MSG3(void, tile,
+	    "setReplacementAppImage:usesIconServices:glassCompositingFilter:",
+	    id, (id)image, bool, false, id, nil);
+	*ours_flag = false;
+	MSG(void, CLS("CATransaction"), "flush");
+}
+
+static int
+restore_tile_pixels(id tile, bool *ours_flag, struct mak4_port_buf *out)
+{
+	CGImageRef original = saved_original(tile, out), cur;
+	int same;
+
+	if (!original)
+		return 0;
+	CGImageRetain(original);
+	*ours_flag = true;
+	MSG(void, tile, "removeReplacementAppImage");
+	*ours_flag = false;
+	MSG(void, CLS("CATransaction"), "flush");
+	cur = current_image(tile, out);
+	same = cur && mak4_image_equal(cur, original);
+	CGImageRelease(original);
+	return same;
 }
 
 /* --- Shared Tile hooks (Finder + Trash) ---------------------------------- */
@@ -143,26 +196,99 @@ static bool trash_ours;
 static char trash_error[256];
 
 enum {
-	TILE_HOOK_REMOVE = 0,
-	TILE_HOOK_SET2,
-	TILE_HOOK_SET3,
-	TILE_HOOK_SET4,
+	TILE_HOOK_REMOVE = 0, TILE_HOOK_SET2, TILE_HOOK_SET3, TILE_HOOK_SET4,
 	TILE_HOOK_COUNT
 };
 
 struct tile_hook {
-	const char *selector;
-	const char *encoding;
+	const char *selector, *encoding;
 	IMP replacement;
 	Method method;
 	IMP original;
 };
 
-static void tile_removed(id self, SEL cmd);
-static void tile_image_set2(id self, SEL cmd, id image, long style);
-static void tile_image_set3(id self, SEL cmd, id image, long style, id filter);
-static void tile_image_set4(id self, SEL cmd, id image, long style, id filter,
-    id sdf);
+static struct tile_hook tile_hooks[TILE_HOOK_COUNT];
+
+static int trash_full(id tile, bool *out_val, struct mak4_port_buf *out);
+static int trash_apply(struct mak4_port_buf *out);
+
+static int
+is_finder(id tile)
+{
+	return MSG1(bool, tile, "isKindOfClass:", id, CLS("DOCKDesktopTile")) &&
+	    cfstring_eq(MSG(id, tile, "bundleIdentifier"), "com.apple.finder");
+}
+
+static void
+finder_apply(id tile)
+{
+	apply_replacement(tile, finder_expected, &finder_ours);
+	finder_target_tile = tile;
+}
+
+static void
+sync_tile(id self, int force)
+{
+	if (!finder_ours && finder_expected && is_finder(self)) {
+		CGImageRef cur = force ? NULL : current_image(self, NULL);
+		if (force || self != finder_target_tile ||
+		    !mak4_image_equal(cur, finder_expected)) {
+			finder_apply(self);
+			finder_reapplied++;
+		}
+	}
+	if (!trash_ours && trash_target && self == trash_target) {
+		bool is_full = false;
+		CGImageRef cur;
+		if (force || (trash_full(self, &is_full, NULL) == 0 &&
+		    (!(cur = current_image(self, NULL)) ||
+		    !mak4_image_equal(cur, trash_replacements[is_full ? 1 : 0])))) {
+			if (trash_apply(NULL) != 0)
+				snprintf(trash_error, sizeof(trash_error),
+				    "Trash re-apply failed");
+		}
+	}
+}
+
+static void
+tile_removed(id self, SEL cmd)
+{
+	dispatch_group_enter(mak4_calls());
+	((void (*)(id, SEL))tile_hooks[TILE_HOOK_REMOVE].original)(self, cmd);
+	sync_tile(self, 1);
+	dispatch_group_leave(mak4_calls());
+}
+
+static void
+tile_image_set2(id self, SEL cmd, id image, long style)
+{
+	dispatch_group_enter(mak4_calls());
+	((void (*)(id, SEL, id, long))tile_hooks[TILE_HOOK_SET2].original)(
+	    self, cmd, image, style);
+	sync_tile(self, 0);
+	dispatch_group_leave(mak4_calls());
+}
+
+static void
+tile_image_set3(id self, SEL cmd, id image, long style, id filter)
+{
+	dispatch_group_enter(mak4_calls());
+	((void (*)(id, SEL, id, long, id))tile_hooks[TILE_HOOK_SET3].original)(
+	    self, cmd, image, style, filter);
+	sync_tile(self, 0);
+	dispatch_group_leave(mak4_calls());
+}
+
+static void
+tile_image_set4(id self, SEL cmd, id image, long style, id filter, id sdf)
+{
+	dispatch_group_enter(mak4_calls());
+	((void (*)(id, SEL, id, long, id, id))
+	    tile_hooks[TILE_HOOK_SET4].original)(self, cmd, image, style,
+	    filter, sdf);
+	sync_tile(self, 0);
+	dispatch_group_leave(mak4_calls());
+}
 
 static struct tile_hook tile_hooks[TILE_HOOK_COUNT] = {
 	{ "removeReplacementAppImage", "v16@0:8", (IMP)tile_removed, NULL, NULL },
@@ -175,155 +301,40 @@ static struct tile_hook tile_hooks[TILE_HOOK_COUNT] = {
 	  (IMP)tile_image_set4, NULL, NULL },
 };
 
-static int trash_full(id tile, bool *out_val, struct mak4_port_buf *out);
-static int trash_apply(struct mak4_port_buf *out);
-
 static int
-is_finder(id tile)
+tile_hooks_state(int all)
 {
-	return MSG1(bool, tile, "isKindOfClass:", id, CLS("DOCKDesktopTile")) &&
-	       cfstring_eq(MSG(id, tile, "bundleIdentifier"), "com.apple.finder");
-}
-
-static void
-finder_apply(id tile)
-{
-	finder_ours = true;
-	MSG3(void, tile,
-	    "setReplacementAppImage:usesIconServices:glassCompositingFilter:",
-	    id, (id)finder_expected, bool, false, id, nil);
-	finder_ours = false;
-	MSG(void, CLS("CATransaction"), "flush");
-	finder_target_tile = tile;
-}
-
-static void
-tile_after_image_set(id self)
-{
-	if (!finder_ours && finder_expected && is_finder(self)) {
-		CGImageRef cur = current_image(self, NULL);
-		if (self != finder_target_tile ||
-		    !mak4_image_equal(cur, finder_expected)) {
-			finder_apply(self);
-			finder_reapplied++;
-		}
+	for (size_t i = 0; i < TILE_HOOK_COUNT; i++) {
+		int on = tile_hooks[i].method &&
+		    method_getImplementation(tile_hooks[i].method) == tile_hooks[i].replacement;
+		if (all ? !on : tile_hooks[i].method != NULL)
+			return !all;
 	}
-	if (!trash_ours && trash_target && self == trash_target) {
-		bool is_full = false;
-		if (trash_full(self, &is_full, NULL) == 0) {
-			CGImageRef cur = current_image(self, NULL);
-			if (!cur || !mak4_image_equal(cur,
-			    trash_replacements[is_full ? 1 : 0])) {
-				if (trash_apply(NULL) != 0)
-					snprintf(trash_error,
-					    sizeof(trash_error),
-					    "Trash re-apply failed");
-			}
-		}
-	}
-}
-
-static void
-tile_removed(id self, SEL cmd)
-{
-	dispatch_group_enter(mak4_calls());
-	((void (*)(id, SEL))tile_hooks[TILE_HOOK_REMOVE].original)(self, cmd);
-	if (!finder_ours && finder_expected && is_finder(self)) {
-		finder_apply(self);
-		finder_reapplied++;
-	}
-	if (!trash_ours && trash_target && self == trash_target) {
-		if (trash_apply(NULL) != 0)
-			snprintf(trash_error, sizeof(trash_error),
-			    "Trash re-apply failed");
-	}
-	dispatch_group_leave(mak4_calls());
-}
-
-static void
-tile_image_set2(id self, SEL cmd, id image, long style)
-{
-	dispatch_group_enter(mak4_calls());
-	((void (*)(id, SEL, id, long))tile_hooks[TILE_HOOK_SET2].original)(
-	    self, cmd, image, style);
-	tile_after_image_set(self);
-	dispatch_group_leave(mak4_calls());
-}
-
-static void
-tile_image_set3(id self, SEL cmd, id image, long style, id filter)
-{
-	dispatch_group_enter(mak4_calls());
-	((void (*)(id, SEL, id, long, id))tile_hooks[TILE_HOOK_SET3].original)(
-	    self, cmd, image, style, filter);
-	tile_after_image_set(self);
-	dispatch_group_leave(mak4_calls());
-}
-
-static void
-tile_image_set4(id self, SEL cmd, id image, long style, id filter, id sdf)
-{
-	dispatch_group_enter(mak4_calls());
-	((void (*)(id, SEL, id, long, id, id))
-	    tile_hooks[TILE_HOOK_SET4].original)(self, cmd, image, style,
-	    filter, sdf);
-	tile_after_image_set(self);
-	dispatch_group_leave(mak4_calls());
-}
-
-static int
-tile_hooks_active(void)
-{
-	size_t i;
-
-	for (i = 0; i < TILE_HOOK_COUNT; i++) {
-		if (!tile_hooks[i].method ||
-		    method_getImplementation(tile_hooks[i].method) !=
-		    tile_hooks[i].replacement)
-			return 0;
-	}
-	return 1;
-}
-
-static int
-tile_hooks_any(void)
-{
-	size_t i;
-
-	for (i = 0; i < TILE_HOOK_COUNT; i++) {
-		if (tile_hooks[i].method)
-			return 1;
-	}
-	return 0;
+	return all;
 }
 
 static int
 tile_hook_install(id tile, struct mak4_port_buf *out)
 {
-	Class cls;
+	Class cls = object_getClass(tile);
 	Method methods[TILE_HOOK_COUNT];
-	size_t i;
 
-	if (tile_hooks_active())
+	if (tile_hooks_state(1))
 		return 0;
-	cls = object_getClass(tile);
-	for (i = 0; i < TILE_HOOK_COUNT; i++) {
+	for (size_t i = 0; i < TILE_HOOK_COUNT; i++) {
 		const char *enc;
-
 		methods[i] = class_getInstanceMethod(cls,
 		    sel_registerName(tile_hooks[i].selector));
 		enc = methods[i] ? method_getTypeEncoding(methods[i]) : NULL;
-		if (!methods[i] || !enc ||
-		    strcmp(enc, tile_hooks[i].encoding) != 0) {
+		if (!methods[i] || !enc || strcmp(enc, tile_hooks[i].encoding) != 0) {
 			if (out)
 				mak4_port_buf_printf(out,
-				    "ERROR: Unsupported Dock: missing or "
-				    "changed %s method\n",
+				    "ERROR: Unsupported Dock: missing or changed %s method\n",
 				    tile_hooks[i].selector);
 			return 1;
 		}
 	}
-	for (i = 0; i < TILE_HOOK_COUNT; i++) {
+	for (size_t i = 0; i < TILE_HOOK_COUNT; i++) {
 		if (!tile_hooks[i].method) {
 			tile_hooks[i].method = methods[i];
 			tile_hooks[i].original = method_setImplementation(
@@ -337,13 +348,10 @@ static int
 tile_hook_unhook_if_last(int releasing_finder, int releasing_trash,
     struct mak4_port_buf *out)
 {
-	int finder_remains = finder_expected && !releasing_finder;
-	int trash_remains = trash_target && !releasing_trash;
-	size_t i;
-
-	if (finder_remains || trash_remains)
+	if ((finder_expected && !releasing_finder) ||
+	    (trash_target && !releasing_trash))
 		return 0;
-	for (i = 0; i < TILE_HOOK_COUNT; i++) {
+	for (size_t i = 0; i < TILE_HOOK_COUNT; i++) {
 		if (tile_hooks[i].method &&
 		    method_getImplementation(tile_hooks[i].method) !=
 		    tile_hooks[i].replacement) {
@@ -354,7 +362,7 @@ tile_hook_unhook_if_last(int releasing_finder, int releasing_trash,
 			return 1;
 		}
 	}
-	for (i = 0; i < TILE_HOOK_COUNT; i++) {
+	for (size_t i = 0; i < TILE_HOOK_COUNT; i++) {
 		if (tile_hooks[i].method) {
 			method_setImplementation(tile_hooks[i].method,
 			    tile_hooks[i].original);
@@ -366,23 +374,32 @@ tile_hook_unhook_if_last(int releasing_finder, int releasing_trash,
 }
 
 static int
+verify_tile_image(id tile, CGImageRef expected, const char *mismatch_err,
+    struct mak4_port_buf *out)
+{
+	CGImageRef cur = current_image(tile, out);
+
+	if (!cur || !mak4_image_equal(cur, expected)) {
+		if (out)
+			mak4_port_buf_printf(out, "ERROR: %s\n", mismatch_err);
+		return 1;
+	}
+	return 0;
+}
+
+static int
 finder_check(id tile, struct mak4_port_buf *out)
 {
-	CGImageRef cur;
 	if (!finder_expected || finder_target_tile != tile) {
 		if (out)
 			mak4_port_buf_printf(out,
 			    "ERROR: No active Finder tile theme in this Dock process; set again\n");
 		return 1;
 	}
-	cur = current_image(tile, out);
-	if (!cur || !mak4_image_equal(cur, finder_expected)) {
-		if (out)
-			mak4_port_buf_printf(out,
-			    "ERROR: Finder Dock layer no longer matches the replacement\n");
+	if (verify_tile_image(tile, finder_expected,
+	    "Finder Dock layer no longer matches the replacement", out) != 0)
 		return 1;
-	}
-	if (!tile_hooks_active()) {
+	if (!tile_hooks_state(1)) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: Finder tile hook is inactive\n");
 		return 1;
@@ -394,6 +411,7 @@ static int
 finder_execute(const char *command, const char *path, struct mak4_port_buf *out)
 {
 	id tile = tile_of_type("finder", nil, out);
+
 	if (!tile)
 		return 1;
 	if (!is_finder(tile)) {
@@ -401,32 +419,22 @@ finder_execute(const char *command, const char *path, struct mak4_port_buf *out)
 		return 1;
 	}
 	if (strcmp(command, "set") == 0) {
-		CGImageRef input, reference, replacement, cur;
-		const char *err = NULL;
+		CGImageRef reference, replacement, cur;
+		char missing[1152];
 		CGRect rb;
 
-		if (finder_expected && finder_image_path && strcmp(finder_image_path, path) == 0 &&
+		if (finder_expected && finder_image_path &&
+		    strcmp(finder_image_path, path) == 0 &&
 		    finder_check(tile, NULL) == 0) {
 			mak4_port_buf_printf(out,
 			    "PASS: Finder Dock layer already matches the replacement.\n");
 			return 0;
 		}
-		input = mak4_image_load(path);
-		if (!input) {
-			mak4_port_buf_printf(out, "ERROR: Cannot read image: %s\n", path);
+		if (!(reference = saved_original(tile, out)))
 			return 1;
-		}
-		reference = saved_original(tile, out);
-		if (!reference) {
-			CGImageRelease(input);
+		snprintf(missing, sizeof(missing), "Cannot read image: %s", path);
+		if (!(replacement = fit_image(path, reference, missing, out)))
 			return 1;
-		}
-		replacement = mak4_image_fitted(input, reference, &err);
-		CGImageRelease(input);
-		if (!replacement) {
-			mak4_port_buf_printf(out, "ERROR: %s\n", err ? err : "Cannot fit image");
-			return 1;
-		}
 		if (!MSG1(bool, tile, "respondsToSelector:", SEL,
 		    sel_registerName("setReplacementAppImage:usesIconServices:glassCompositingFilter:"))) {
 			CGImageRelease(replacement);
@@ -468,7 +476,6 @@ finder_execute(const char *command, const char *path, struct mak4_port_buf *out)
 		return 0;
 	}
 	if (strcmp(command, "restore") == 0) {
-		CGImageRef original, cur;
 		int ok;
 		if (!finder_expected) {
 			mak4_port_buf_printf(out, "PASS: Finder Dock layer was not themed.\n");
@@ -476,17 +483,7 @@ finder_execute(const char *command, const char *path, struct mak4_port_buf *out)
 		}
 		if (tile_hook_unhook_if_last(1, 0, out) != 0)
 			return 1;
-		original = saved_original(tile, out);
-		if (!original)
-			return 1;
-		CGImageRetain(original);
-		finder_ours = true;
-		MSG(void, tile, "removeReplacementAppImage");
-		finder_ours = false;
-		MSG(void, CLS("CATransaction"), "flush");
-		cur = current_image(tile, out);
-		ok = cur && mak4_image_equal(cur, original);
-		CGImageRelease(original);
+		ok = restore_tile_pixels(tile, &finder_ours, out);
 		CGImageRelease(finder_expected);
 		finder_expected = NULL;
 		finder_target_tile = nil;
@@ -511,6 +508,7 @@ trash_full(id tile, bool *out_val, struct mak4_port_buf *out)
 {
 	Ivar iv = class_getInstanceVariable(object_getClass(tile), "_trashFull");
 	bool value = false;
+
 	if (!iv || strcmp(ivar_getTypeEncoding(iv), "B") != 0) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: Unsupported Trash state field\n");
@@ -525,6 +523,7 @@ static int
 trash_apply(struct mak4_port_buf *out)
 {
 	bool is_full = false;
+
 	if (!trash_target || !trash_replacements[0] || !trash_replacements[1]) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: No active Trash theme\n");
@@ -532,12 +531,8 @@ trash_apply(struct mak4_port_buf *out)
 	}
 	if (trash_full(trash_target, &is_full, out) != 0)
 		return 1;
-	trash_ours = true;
-	MSG3(void, trash_target,
-	    "setReplacementAppImage:usesIconServices:glassCompositingFilter:",
-	    id, (id)trash_replacements[is_full ? 1 : 0], bool, false, id, nil);
-	trash_ours = false;
-	MSG(void, CLS("CATransaction"), "flush");
+	apply_replacement(trash_target, trash_replacements[is_full ? 1 : 0],
+	    &trash_ours);
 	return 0;
 }
 
@@ -546,10 +541,8 @@ trash_change(id self, SEL cmd, bool value)
 {
 	dispatch_group_enter(mak4_calls());
 	((void (*)(id, SEL, bool))trash_orig_change)(self, cmd, value);
-	if (self == trash_target) {
-		if (trash_apply(NULL) != 0)
-			snprintf(trash_error, sizeof(trash_error), "Trash state apply failed");
-	}
+	if (self == trash_target && trash_apply(NULL) != 0)
+		snprintf(trash_error, sizeof(trash_error), "Trash state apply failed");
 	dispatch_group_leave(mak4_calls());
 }
 
@@ -558,7 +551,6 @@ trash_verify(struct mak4_port_buf *out)
 {
 	id live;
 	bool is_full = false;
-	CGImageRef cur;
 
 	if (trash_error[0]) {
 		if (out)
@@ -574,16 +566,12 @@ trash_verify(struct mak4_port_buf *out)
 	}
 	if (trash_full(trash_target, &is_full, out) != 0)
 		return 1;
-	cur = current_image(trash_target, out);
-	if (!cur || !mak4_image_equal(cur, trash_replacements[is_full ? 1 : 0])) {
-		if (out)
-			mak4_port_buf_printf(out,
-			    "ERROR: Trash pixels do not match the current empty/full Oxygen image\n");
+	if (verify_tile_image(trash_target, trash_replacements[is_full ? 1 : 0],
+	    "Trash pixels do not match the current empty/full theme image", out) != 0)
 		return 1;
-	}
 	if (!trash_change_method ||
 	    method_getImplementation(trash_change_method) != (IMP)trash_change ||
-	    !tile_hooks_active()) {
+	    !tile_hooks_state(1)) {
 		if (out)
 			mak4_port_buf_printf(out, "ERROR: Trash state hook is inactive\n");
 		return 1;
@@ -594,7 +582,7 @@ trash_verify(struct mak4_port_buf *out)
 static int
 trash_restore(struct mak4_port_buf *out)
 {
-	int i, rc = 0;
+	int rc = 0;
 
 	if (trash_change_method &&
 	    method_getImplementation(trash_change_method) != (IMP)trash_change) {
@@ -611,18 +599,7 @@ trash_restore(struct mak4_port_buf *out)
 		trash_orig_change = NULL;
 	}
 	if (trash_target) {
-		CGImageRef reference = saved_original(trash_target, out);
-		CGImageRef cur;
-		int same = 0;
-		if (reference)
-			CGImageRetain(reference);
-		trash_ours = true;
-		MSG(void, trash_target, "removeReplacementAppImage");
-		trash_ours = false;
-		cur = current_image(trash_target, out);
-		same = reference && cur && mak4_image_equal(cur, reference);
-		if (reference)
-			CGImageRelease(reference);
+		int same = restore_tile_pixels(trash_target, &trash_ours, out);
 		MSG(void, trash_target, "release");
 		trash_target = nil;
 		if (!same) {
@@ -631,7 +608,7 @@ trash_restore(struct mak4_port_buf *out)
 			rc = 1;
 		}
 	}
-	for (i = 0; i < 2; ++i) {
+	for (int i = 0; i < 2; ++i) {
 		if (trash_replacements[i])
 			CGImageRelease(trash_replacements[i]);
 		trash_replacements[i] = NULL;
@@ -639,7 +616,6 @@ trash_restore(struct mak4_port_buf *out)
 	trash_error[0] = '\0';
 	free(trash_image_path);
 	trash_image_path = NULL;
-	MSG(void, CLS("CATransaction"), "flush");
 	return rc;
 }
 
@@ -649,64 +625,48 @@ trash_execute(const char *cmd, const char *path, struct mak4_port_buf *out)
 	bool is_full = false;
 
 	if (strcmp(cmd, "set") == 0 && trash_target && trash_image_path &&
-	    strcmp(trash_image_path, path) == 0 && trash_verify(NULL) == 0) {
+	    strcmp(trash_image_path, path) == 0 && trash_verify(NULL) == 0)
 		cmd = "verify";
-	}
 	if (strcmp(cmd, "set") == 0) {
 		id tile = tile_of_type("trash", CLS("DOCKTrashTile"), out);
 		Method method;
 		char *arg_type;
 		CGImageRef prepared[2] = { NULL, NULL };
-		int i;
 
 		if (!tile)
 			return 1;
 		method = class_getInstanceMethod(object_getClass(tile),
 		    sel_registerName("changeState:"));
-		if (!method) {
-			mak4_port_buf_printf(out, "ERROR: Missing Trash state method\n");
-			return 1;
-		}
-		arg_type = method_copyArgumentType(method, 2);
-		if (!arg_type || strcmp(arg_type, "B") != 0) {
+		arg_type = method ? method_copyArgumentType(method, 2) : NULL;
+		if (!method || !arg_type || strcmp(arg_type, "B") != 0) {
 			free(arg_type);
-			mak4_port_buf_printf(out, "ERROR: Unsupported Trash state method signature\n");
+			mak4_port_buf_printf(out, !method ?
+			    "ERROR: Missing Trash state method\n" :
+			    "ERROR: Unsupported Trash state method signature\n");
 			return 1;
 		}
 		free(arg_type);
-		for (i = 0; i < 2; ++i) {
+		for (int i = 0; i < 2; ++i) {
 			char src_path[1024], ref_path[256];
-			CGImageRef src, ref;
-			const char *err = NULL;
+			CGImageRef ref;
 			snprintf(src_path, sizeof(src_path), "%s/%s/256.png",
 			    path, i ? "user-trash-full" : "user-trash");
 			snprintf(ref_path, sizeof(ref_path),
 			    "/System/Library/CoreServices/Dock.app/Contents/Resources/%s",
 			    i ? "trashfull@2x.png" : "trashempty@2x.png");
-			src = mak4_image_load(src_path);
 			ref = mak4_image_load(ref_path);
-			if (!src || !ref) {
-				if (src) CGImageRelease(src);
-				if (ref) CGImageRelease(ref);
-				if (prepared[0]) CGImageRelease(prepared[0]);
+			prepared[i] = ref ? fit_image(src_path, ref, "Cannot read Trash image", out) : NULL;
+			if (!ref)
 				mak4_port_buf_printf(out, "ERROR: Cannot read Trash image\n");
-				return 1;
-			}
-			prepared[i] = mak4_image_fitted(src, ref, &err);
-			CGImageRelease(src);
-			CGImageRelease(ref);
+			else
+				CGImageRelease(ref);
 			if (!prepared[i]) {
 				if (prepared[0]) CGImageRelease(prepared[0]);
-				mak4_port_buf_printf(out, "ERROR: %s\n", err ? err : "Cannot fit image");
 				return 1;
 			}
 		}
-		if (trash_target && trash_restore(out) != 0) {
-			CGImageRelease(prepared[0]);
-			CGImageRelease(prepared[1]);
-			return 1;
-		}
-		if (tile_hook_install(tile, out) != 0) {
+		if ((trash_target && trash_restore(out) != 0) ||
+		    tile_hook_install(tile, out) != 0) {
 			CGImageRelease(prepared[0]);
 			CGImageRelease(prepared[1]);
 			return 1;
@@ -756,7 +716,7 @@ trash_execute(const char *cmd, const char *path, struct mak4_port_buf *out)
 	if (trash_full(trash_target, &is_full, out) != 0)
 		return 1;
 	mak4_port_buf_printf(out,
-	    "PASS: Dock Trash is Oxygen %s; live pixels match; empty/full state hook active.\n",
+	    "PASS: Dock Trash is themed (%s); live pixels match; empty/full state hook active.\n",
 	    is_full ? "full" : "empty");
 	return 0;
 }
@@ -764,13 +724,14 @@ trash_execute(const char *cmd, const char *path, struct mak4_port_buf *out)
 static int
 ready_to_unload(void)
 {
-	return !tile_hooks_any() && !trash_change_method;
+	return !tile_hooks_state(0) && !trash_change_method;
 }
 
 static void
 runtime_release(void)
 {
 	struct mak4_port_buf ignored = { NULL, 0, 0 };
+
 	if (finder_expected)
 		finder_execute("restore", "", &ignored);
 	if (trash_target)

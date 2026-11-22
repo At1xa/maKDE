@@ -8,7 +8,7 @@
 @property(nonatomic) CGFloat renderingScale; // 0 follows display; 1/2 force artwork resolution.
 @property(nonatomic,readonly) BOOL contentFits;
 // Integrated panel: the clock is inert text; native status slots stay interactive. Thin hosts reuse
-// the native Oxygen background; thick hosts enable drawsBackground independently
+// the native panel background; thick hosts enable drawsBackground independently
 // of the clock. menuEnd/statusStart are panel-local edges from the other owners.
 @property(nonatomic) BOOL drawsChrome; // default YES: background + clock
 // Independent background for thick integrated hosts; drawsChrome sets both.
