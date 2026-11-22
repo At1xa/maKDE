@@ -89,7 +89,7 @@ folder_usage(void)
 	      "\n"
 	      "Replaces the generic macOS folder icon (every plain folder) in "
 	      "the shared\n"
-	      "IconServices cache. IMAGE defaults to the Oxygen folder in "
+	      "IconServices cache. IMAGE defaults to the themed folder in "
 	      "assets/icons/places/folder.\n"
 	      "TARGET: folder (default, every plain folder); type:UTI for "
 	      "special folders and\n"

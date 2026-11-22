@@ -54,6 +54,28 @@ die(const char *message)
 	exit(2);
 }
 
+static char *
+trim(char *s)
+{
+	size_t n;
+
+	while (*s == ' ' || *s == '\t')
+		++s;
+	n = strlen(s);
+	while (n > 0 && (s[n - 1] == ' ' || s[n - 1] == '\t'))
+		s[--n] = '\0';
+	return s;
+}
+
+static void
+strip_slashes(char *s)
+{
+	size_t n = strlen(s);
+
+	while (n > 1 && s[n - 1] == '/')
+		s[--n] = '\0';
+}
+
 static int
 loaded(const char *root)
 {
@@ -65,25 +87,41 @@ loaded(const char *root)
 	return 0;
 }
 
+static int
+loaded_name(const char *name)
+{
+	int i;
+
+	for (i = 0; i < nthemes; ++i) {
+		const char *slash = strrchr(themes[i].root, '/');
+		const char *base = slash ? slash + 1 : themes[i].root;
+
+		if (!strcmp(base, name))
+			return 1;
+	}
+	return 0;
+}
+
 /* Adds the theme NAME (a directory, or a name under a basedir) and the themes
  * it inherits, depth first as the specification orders them. */
 static int
 load(const char *name)
 {
 	char root[PATH_MAX], path[PATH_MAX], line[8192], group[512] = "";
-	char *value, *part, *save;
+	char *key, *value, *part, *save;
 	Theme *theme;
 	Dir *dir = NULL;
 	FILE *file = NULL;
 	int i;
 
-	if (nthemes == MAXTHEMES)
+	if (!name || !*name || nthemes == MAXTHEMES)
 		return 0;
 	for (i = -1; i < nbases && !file; ++i) {
 		if (i < 0 && !strchr(name, '/'))
 			continue;
 		snprintf(root, sizeof(root), i < 0 ? "%s%s" : "%s/%s",
 		    i < 0 ? "" : bases[i], name);
+		strip_slashes(root);
 		if (loaded(root))
 			return 1;
 		snprintf(path, sizeof(path), "%s/index.theme", root);
@@ -108,15 +146,20 @@ load(const char *name)
 		if (!(value = strchr(line, '=')))
 			continue;
 		*value++ = '\0';
+		key = trim(line);
+		value = trim(value);
 		if (!strcmp(group, "Icon Theme")) {
-			if (!strcmp(line, "Inherits"))
+			if (!strcmp(key, "Inherits"))
 				snprintf(theme->inherits, sizeof(theme->inherits),
 				    "%s", value);
-			if (strcmp(line, "Directories") &&
-			    strcmp(line, "ScaledDirectories"))
+			if (strcmp(key, "Directories") &&
+			    strcmp(key, "ScaledDirectories"))
 				continue;
 			for (part = strtok_r(value, ",", &save); part;
 			    part = strtok_r(NULL, ",", &save)) {
+				part = trim(part);
+				if (!*part)
+					continue;
 				if (theme->ndirs == MAXDIRS)
 					break;
 				dir = &theme->dirs[theme->ndirs++];
@@ -128,17 +171,17 @@ load(const char *name)
 			}
 			dir = NULL;
 		} else if (dir) {
-			if (!strcmp(line, "Size"))
+			if (!strcmp(key, "Size"))
 				dir->size = atoi(value);
-			else if (!strcmp(line, "Scale"))
+			else if (!strcmp(key, "Scale"))
 				dir->scale = atoi(value);
-			else if (!strcmp(line, "MinSize"))
+			else if (!strcmp(key, "MinSize"))
 				dir->min = atoi(value);
-			else if (!strcmp(line, "MaxSize"))
+			else if (!strcmp(key, "MaxSize"))
 				dir->max = atoi(value);
-			else if (!strcmp(line, "Threshold"))
+			else if (!strcmp(key, "Threshold"))
 				dir->threshold = atoi(value);
-			else if (!strcmp(line, "Type"))
+			else if (!strcmp(key, "Type"))
 				dir->type = !strcmp(value, "Fixed") ? FIXED :
 				    !strcmp(value, "Scalable") ? SCALABLE :
 				    THRESHOLD;
@@ -153,8 +196,11 @@ load(const char *name)
 	}
 	snprintf(line, sizeof(line), "%s", theme->inherits);
 	for (part = strtok_r(line, ",", &save); part;
-	    part = strtok_r(NULL, ",", &save))
-		load(part);
+	    part = strtok_r(NULL, ",", &save)) {
+		part = trim(part);
+		if (*part)
+			load(part);
+	}
 	return 1;
 }
 
@@ -264,6 +310,7 @@ main(int argc, char *argv[])
 	/* Themes a theme directory inherits usually sit beside it. */
 	if (strchr(argv[0], '/') && nbases < MAXBASES) {
 		snprintf(parent, sizeof(parent), "%s", argv[0]);
+		strip_slashes(parent);
 		if ((dash = strrchr(parent, '/')) && dash != parent) {
 			*dash = '\0';
 			bases[nbases++] = parent;
@@ -271,8 +318,10 @@ main(int argc, char *argv[])
 	}
 	if (!load(argv[0]))
 		die("theme not found");
-	if (!loaded("hicolor"))
+	if (!loaded_name("hicolor"))
 		load("hicolor");
+	if (!loaded_name("oxygen"))
+		load("oxygen");
 	n = strlen(argv[1]);
 	symbolic = n > 9 && !strcmp(argv[1] + n - 9, "-symbolic");
 	snprintf(regular, sizeof(regular), "%.*s", (int)(symbolic ? n - 9 : n),

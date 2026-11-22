@@ -1,0 +1,124 @@
+#include <CoreGraphics/CoreGraphics.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "../src/dock/frame.h"
+#include "../src/image.h"
+#include "check.h"
+
+int
+main(int argc, char **argv)
+{
+	check_section("Breeze panel frames");
+	for (int i = 1; i < argc; i++) {
+		char dir[1024], err[512] = "", msg[1200];
+		const char *eq = strchr(argv[i], '=');
+		int want[3];
+		struct mak4_frame_assets *assets;
+		const struct mak4_frame_piece *center;
+		struct mak4_frame_margins m = {0}, ins = {0};
+		CGImageRef image;
+		unsigned char *px;
+		size_t w = 0, h = 0, c;
+		int covered = 1, colour;
+		double a;
+
+		if (!eq || (size_t)(eq - argv[i]) >= sizeof(dir) ||
+		    sscanf(eq + 1, "%d,%d,%d", &want[0], &want[1], &want[2]) != 3) {
+			fprintf(stderr, "usage: theme-frames-test DIR=R,G,B...\n");
+			return 2;
+		}
+		memcpy(dir, argv[i], (size_t)(eq - argv[i]));
+		dir[eq - argv[i]] = '\0';
+
+		assets = mak4_frame_assets_open_side(dir, "north", err, sizeof(err));
+		if (!assets) {
+			fprintf(stderr, "%s: %s\n", dir, err);
+			return 1;
+		}
+		center = mak4_frame_assets_find(assets, "north-center");
+		snprintf(msg, sizeof(msg), "%s: the centre is a tile (hint-tile-center)", dir);
+		check_that(center && (center->tile || center->solid), msg);
+
+		snprintf(msg, sizeof(msg), "%s: Breeze does not compose over its borders", dir);
+		check_that(!mak4_frame_assets_composed(assets, "north"), msg);
+
+		snprintf(msg, sizeof(msg), "%s: FrameSvg margins from hint-SIDE-margin", dir);
+		check_that(mak4_frame_assets_margins(assets, "north", &m) &&
+		    m.left == 4 && m.top == 4 && m.right == 4 && m.bottom == 4, msg);
+
+		snprintf(msg, sizeof(msg), "%s: insets from hint-SIDE-inset", dir);
+		check_that(mak4_frame_assets_insets(assets, "north", &ins) &&
+		    ins.left >= 0, msg);
+
+		image = mak4_frame_assets_render_frame(assets, "north", 803, 48, 2,
+		    MAK4_BORDER_ALL, err, sizeof(err));
+		px = mak4_image_pixels(image, &w, &h);
+		for (size_t y = 10; y < h - 10; y++)
+			for (size_t x = 10; x < w - 10; x++)
+				covered &= (px[(y * w + x) * 4 + 3] != 0);
+		snprintf(msg, sizeof(msg), "%s: the tiled centre covers the whole frame", dir);
+		check_that(covered, msg);
+
+		c = ((h / 2) * w + w / 2) * 4;
+		a = px[c + 3] / 255.0;
+		colour = a > 0;
+		for (int k = 0; k < 3; k++)
+			colour &= fabs(px[c + k] / a - want[k]) <= 2.0;
+		snprintf(msg, sizeof(msg), "%s: the centre has the theme's Window background", dir);
+		check_that(colour, msg);
+
+		free(px);
+		CGImageRelease(image);
+		mak4_frame_assets_close(assets);
+	}
+
+	check_section("Tiling (QPainter::drawTiledPixmap)");
+	{
+		const double scale = 2.0, height = 20.0;
+		CGContextRef tile_ctx = mak4_frame_context(6, 4);
+		struct mak4_frame_piece piece = {0};
+		CGContextRef c;
+		CGImageRef out;
+		unsigned char *px;
+		size_t ow = 0, oh = 0;
+		int phase = 1;
+
+		CGContextSetRGBFillColor(tile_ctx, 0, 0, 1, 1);
+		CGContextFillRect(tile_ctx, CGRectMake(0, 0, 6, 4));
+		CGContextSetRGBFillColor(tile_ctx, 1, 0, 0, 1);
+		CGContextFillRect(tile_ctx, CGRectMake(0, 0, 2, 4));
+		piece.image = CGBitmapContextCreateImage(tile_ctx);
+		piece.w = 3;
+		piece.h = 2;
+		piece.tile = 1;
+		CGContextRelease(tile_ctx);
+
+		c = mak4_frame_context(40, 40);
+		mak4_frame_draw_piece(c, &piece, CGRectMake(5, 4, 13, 7), height, scale);
+		out = CGBitmapContextCreateImage(c);
+		CGContextRelease(c);
+		px = mak4_image_pixels(out, &ow, &oh);
+
+		for (double x = 5.25; x < 18.0; x += 0.5) {
+			size_t idx = ((size_t)(6.0 * scale) * ow + (size_t)(x * scale)) * 4;
+			phase &= ((px[idx] > 128) == (fmod(x - 5.0, 3.0) < 1.0));
+		}
+		check_that(phase, "tiles repeat from the section's top-left at their natural size");
+		{
+			size_t i1 = ((size_t)(10.75 * scale) * ow + (size_t)(17.75 * scale)) * 4;
+			size_t i2 = ((size_t)(6.0 * scale) * ow + (size_t)(18.25 * scale)) * 4;
+			size_t i3 = ((size_t)(6.0 * scale) * ow + (size_t)(4.75 * scale)) * 4;
+			size_t i4 = ((size_t)(11.25 * scale) * ow + (size_t)(10.0 * scale)) * 4;
+			check_that(px[i1 + 3] == 255 && px[i2 + 3] == 0 &&
+			    px[i3 + 3] == 0 && px[i4 + 3] == 0,
+			    "tiles fill the section and are clipped to it");
+		}
+		free(px);
+		CGImageRelease(out);
+		CGImageRelease(piece.image);
+	}
+	return check_finish("Theme frames");
+}

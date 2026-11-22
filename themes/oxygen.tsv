@@ -1,6 +1,6 @@
-# Oxygen theme for ./oxygen-theme. Tab-separated: KIND	TARGET	OXYGEN_ICON	NOTE
+# Oxygen theme for mak4 icon-theme. Tab-separated: KIND	TARGET	ICON	NOTE
 # KIND place: TARGET is a foldericon target (folder, type:UTI, or a path such as /).
-# KIND app:   TARGET is an application path. OXYGEN_ICON is CATEGORY/NAME in oxygen-icons.
+# KIND app:   TARGET is an application path. ICON is CATEGORY/NAME in the icon theme.
 # Lines starting with # are ignored; "#?" lines are optional suggestions left disabled.
 place	folder	places/folder	every-plain-folder
 place	/	devices/drive-harddisk	Macintosh-HD

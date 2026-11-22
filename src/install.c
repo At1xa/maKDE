@@ -9,11 +9,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/clonefile.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "asset-path.h"
 #include "util.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -222,6 +224,174 @@ prune_build(const char *dir, const struct vec *manifest)
 		free(path);
 	}
 	closedir(d);
+}
+
+static void
+copy_file_nondestructive(const char *src, const char *dst)
+{
+	struct stat st;
+
+	if (lstat(dst, &st) == 0)
+		return;
+	if (lstat(src, &st) < 0)
+		return;
+	if (S_ISLNK(st.st_mode)) {
+		char target[PATH_MAX];
+		ssize_t n = readlink(src, target, sizeof(target) - 1);
+
+		if (n > 0) {
+			target[n] = '\0';
+			(void)symlink(target, dst);
+		}
+		return;
+	}
+	if (!S_ISREG(st.st_mode))
+		return;
+	if (clonefile(src, dst, 0) == 0)
+		return;
+	if (errno == EEXIST)
+		return;
+	copy_file(src, dst);
+}
+
+static void
+copy_tree_nondestructive(const char *src, const char *dst)
+{
+	DIR *d;
+	struct dirent *entry;
+	struct stat st;
+	char *sp, *dp;
+
+	if (!is_dir(src))
+		return;
+	mkdir_p(dst);
+	if (!(d = opendir(src)))
+		return;
+	while ((entry = readdir(d))) {
+		if (!strcmp(entry->d_name, ".") ||
+		    !strcmp(entry->d_name, "..") ||
+		    !strcmp(entry->d_name, ".git") ||
+		    !strcmp(entry->d_name, ".DS_Store") ||
+		    !strcmp(entry->d_name, "autotests"))
+			continue;
+		sp = pathf("%s/%s", src, entry->d_name);
+		dp = pathf("%s/%s", dst, entry->d_name);
+		if (lstat(sp, &st) == 0) {
+			if (S_ISDIR(st.st_mode))
+				copy_tree_nondestructive(sp, dp);
+			else
+				copy_file_nondestructive(sp, dp);
+		}
+		free(sp);
+		free(dp);
+	}
+	closedir(d);
+}
+
+static char *
+kde_checkout_dir(const char *root, const char *name)
+{
+	char *path = pathf("%s/vendor/%s", root, name);
+
+	if (is_dir(path))
+		return path;
+	free(path);
+	path = pathf("%s/%s", root, name);
+	if (is_dir(path))
+		return path;
+	free(path);
+	return NULL;
+}
+
+static void
+install_kde_themes(const char *root, const char *base, const char *destdir)
+{
+	char data_buf[PATH_MAX];
+	char *oxygen_dir, *icons_dir, *plasma_dir;
+	char *src, *dst;
+	const char *env_data = getenv("MAK4_DATA_DIR");
+	DIR *d;
+	struct dirent *entry;
+
+	oxygen_dir = kde_checkout_dir(root, "oxygen");
+	icons_dir = kde_checkout_dir(root, "oxygen-icons");
+	plasma_dir = kde_checkout_dir(root, "libplasma");
+	if (!oxygen_dir && !icons_dir && !plasma_dir) {
+		free(oxygen_dir);
+		free(icons_dir);
+		free(plasma_dir);
+		return;
+	}
+	if (env_data && *env_data) {
+		snprintf(data_buf, sizeof(data_buf), "%s", env_data);
+	} else if (destdir && *destdir) {
+		snprintf(data_buf, sizeof(data_buf), "%s/share/mak4", base);
+	} else if (!mak4_kde_data_dir(data_buf, sizeof(data_buf))) {
+		free(oxygen_dir);
+		free(icons_dir);
+		free(plasma_dir);
+		return;
+	}
+	dst = pathf("%s/plasma/desktoptheme", data_buf);
+	mkdir_p(dst);
+	free(dst);
+	dst = pathf("%s/icons", data_buf);
+	mkdir_p(dst);
+	free(dst);
+	dst = pathf("%s/color-schemes", data_buf);
+	mkdir_p(dst);
+	free(dst);
+	dst = pathf("%s/plasma/look-and-feel", data_buf);
+	mkdir_p(dst);
+	free(dst);
+	if (oxygen_dir) {
+		src = pathf("%s/desktoptheme/oxygen", oxygen_dir);
+		dst = pathf("%s/plasma/desktoptheme/oxygen", data_buf);
+		copy_tree_nondestructive(src, dst);
+		free(src);
+		free(dst);
+
+		src = pathf("%s/lookandfeel/org.kde.oxygen", oxygen_dir);
+		dst = pathf("%s/plasma/look-and-feel/org.kde.oxygen", data_buf);
+		copy_tree_nondestructive(src, dst);
+		free(src);
+		free(dst);
+
+		src = pathf("%s/color-schemes", oxygen_dir);
+		if ((d = opendir(src))) {
+			while ((entry = readdir(d))) {
+				size_t len = strlen(entry->d_name);
+
+				if (len > 7 &&
+				    !strcmp(entry->d_name + len - 7, ".colors")) {
+					char *sp = pathf("%s/%s", src,
+					    entry->d_name);
+					char *dp = pathf("%s/color-schemes/%s",
+					    data_buf, entry->d_name);
+					copy_file_nondestructive(sp, dp);
+					free(sp);
+					free(dp);
+				}
+			}
+			closedir(d);
+		}
+		free(src);
+	}
+	if (plasma_dir) {
+		src = pathf("%s/src/desktoptheme/breeze", plasma_dir);
+		dst = pathf("%s/plasma/desktoptheme/breeze", data_buf);
+		copy_tree_nondestructive(src, dst);
+		free(src);
+		free(dst);
+	}
+	if (icons_dir) {
+		dst = pathf("%s/icons/oxygen", data_buf);
+		copy_tree_nondestructive(icons_dir, dst);
+		free(dst);
+	}
+	free(oxygen_dir);
+	free(icons_dir);
+	free(plasma_dir);
 }
 
 /* Install man/manN/NAME.N as share/man/manN/NAME.N. */
@@ -496,6 +666,7 @@ install_main(int argc, char **argv)
 	free(path);
 	free(target);
 	install_manuals(root, base);
+	install_kde_themes(root, base, destdir);
 	if (!*destdir) {
 		path = pathf("%s/build/.install-prefix", root);
 		target = pathf("%s\n", prefix);

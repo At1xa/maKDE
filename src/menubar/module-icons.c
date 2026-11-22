@@ -1,5 +1,5 @@
 /*
- * Control Center modules shown with one fixed icon, chosen from Oxygen's
+ * Control Center modules shown with one fixed icon, chosen from the theme's
  * symbolic tray icons (applets/22x22): the nearest Plasma applet's where one
  * exists.
  */

@@ -66,7 +66,7 @@ main(int argc, char **argv)
 	CGImageRelease(plain);
 	tray_art_root(argv[1]);
 	CHECK(tray_art(icon, 1, 0));
-	printf("PASS: battery %s%s%s: Oxygen artwork loads and highlights\n",
+	printf("PASS: battery %s%s%s: tray artwork loads and highlights\n",
 	    icon, *label ? " " : "", label);
 	return 0;
 }

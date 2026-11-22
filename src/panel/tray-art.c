@@ -1,5 +1,5 @@
 /*
- * Oxygen tray artwork as the panel draws it: 22 and 44 px PNGs per icon, and
+ * Tray artwork as the panel draws it: 22 and 44 px PNGs per icon, and
  * the brightened Icon.active variant of Kirigami's icon shader
  * (primitives/shaders/icon.frag, highlight_amount 0.7), which works on
  * premultiplied components and keeps alpha.
@@ -69,7 +69,7 @@ brighten(CGImageRef source)
 }
 
 /*
- * As the Oxygen system icons were drawn in Control Center: system font at
+ * As the system icons were drawn in Control Center: system font at
  * 13 pt, 3 pt between label and icon.
  */
 void

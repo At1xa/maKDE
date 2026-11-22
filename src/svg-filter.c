@@ -14,7 +14,7 @@ slurp(const char *path, size_t *length)
 	gzFile file;
 	char *data = NULL, *grown, buffer[65536];
 	size_t size = 0, capacity = 0;
-	int n, error;
+	int n, error = 0, eof, close_rc;
 	const char *message;
 
 	file = gzopen(path, "rb");
@@ -39,11 +39,21 @@ slurp(const char *path, size_t *length)
 		memcpy(data + size, buffer, (size_t)n);
 		size += (size_t)n;
 	}
-	message = n < 0 ? gzerror(file, &error) : NULL;
-	gzclose(file);
-	if (n < 0) {
+	eof = gzeof(file);
+	message = gzerror(file, &error);
+	if (n < 0 || (!eof && error == Z_OK))
+		error = error ? error : Z_DATA_ERROR;
+	if (n < 0 || error != Z_OK) {
 		fprintf(stderr, "svg-filter: %s: %s\n", path,
-		    message ? message : "read failed");
+		    (message && *message) ? message : "corrupt or truncated input");
+		gzclose(file);
+		free(data);
+		exit(1);
+	}
+	close_rc = gzclose(file);
+	if (close_rc != Z_OK) {
+		fprintf(stderr, "svg-filter: %s: corrupt or truncated input\n",
+		    path);
 		free(data);
 		exit(1);
 	}

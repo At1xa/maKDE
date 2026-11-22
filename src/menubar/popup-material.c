@@ -3,7 +3,7 @@
  * material is three sibling layers: a backdrop, one solid fill and Apple's
  * colour-adapting chameleon layer (Control Center's module window on Darwin
  * 23: a 0.157 grey fill at 40% and the chameleon at 5%). The panel draws its
- * theme background at Oxygen's body opacity over the same blur, so the fill
+ * theme background at the theme's body opacity over the same blur, so the fill
  * takes that colour and opacity and the chameleon is hidden. Materials nested
  * inside keep their own tint, so a popup's tiles stay apart from it. Popups
  * are windows at status level and above, other than the status bar's own.

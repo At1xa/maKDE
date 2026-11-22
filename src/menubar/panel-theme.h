@@ -14,7 +14,7 @@ extern "C" {
 #endif
 /* DIR is the panel assets directory. A plasmarc without a group gives
  * Plasma's default for it; a NULL DIR or a tree without plasmarc gives the
- * shipped Oxygen switches, which enable both. */
+ * default theme switches, which enable both. */
 struct mak4_panel_theme mak4_panel_theme_read(const char *dir);
 #ifdef __cplusplus
 }

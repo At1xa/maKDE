@@ -3,12 +3,8 @@ backups/
 .DS_Store
 
 # Nothing KDE ships is kept in this repo (see "KDE sources" in the Makefile).
-# The upstream checkouts, cloned by `make kde-sources`:
-oxygen/
-oxygen-icons/
-kguiaddons/
-libplasma/
-ksvg/
+# The upstream checkouts, cloned by `make kde-sources` into vendor/:
+vendor/
 # and the artwork generated from them by `make assets`:
 assets/icons/
 assets/panel/

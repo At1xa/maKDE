@@ -38,11 +38,11 @@ main(void)
 
 	if (!mkdtemp(dir))
 		return 2;
-	expect(dir, NULL, 1, 1, "a tree without plasmarc keeps Oxygen's switches");
+	expect(dir, NULL, 1, 1, "a tree without plasmarc keeps default theme switches");
 	expect(dir, "[Wallpaper]\ndefaultWidth=2560\n", 1, 0,
 	    "absent groups take Plasma's defaults");
 	expect(dir, "[ContrastEffect]\nenabled=true\n\n[AdaptiveTransparency]\n"
-	    "enabled=true\n", 1, 1, "Oxygen's plasmarc enables adaptive opacity");
+	    "enabled=true\n", 1, 1, "plasmarc enables adaptive opacity");
 	expect(dir, "[BlurBehindEffect]\nenabled=false\r\n[AdaptiveTransparency]\n"
 	    "enabled=0\n", 0, 0, "a theme turns both effects off");
 	expect(dir, "[BlurBehindEffect]\nenabledX=false\nenabled=yes\n", 1, 0,

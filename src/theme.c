@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "asset-path.h"
 #include "util.h"
 #include "command.h"
 #include "theme.h"
@@ -53,6 +54,47 @@ struct theme_conflict {
 	const char *dir;
 	struct vec names, owners;
 };
+
+static const char *
+theme_image_label(const char *image, const char *root)
+{
+	const char *at = strstr(image, "/assets/icons/");
+
+	if (at)
+		return at + 14;
+	if (!strncmp(image, root, strlen(root)) &&
+	    image[strlen(root)] == '/')
+		return image + strlen(root) + 1;
+	return image;
+}
+
+static char *
+theme_resolve_table(const char *root)
+{
+	const char *env = getenv("THEME");
+	char theme_name[256], data_dir[1024], *candidate;
+
+	if (env && *env)
+		return copy_string(env);
+	if (!mak4_kde_resolve_setting("MAK4_ICON_THEME", "kdeglobals][Icons",
+	        "Theme", "", theme_name, sizeof(theme_name)) || !*theme_name)
+		mak4_kde_resolve_setting("MAK4_THEME", "plasmarc][Theme",
+		    "name", "oxygen", theme_name, sizeof(theme_name));
+	if (*theme_name) {
+		candidate = pathf("%s/themes/%s.tsv", root, theme_name);
+		if (file_exists(candidate))
+			return candidate;
+		free(candidate);
+		if (mak4_kde_data_dir(data_dir, sizeof(data_dir))) {
+			candidate = pathf("%s/themes/%s.tsv", data_dir,
+			    theme_name);
+			if (file_exists(candidate))
+				return candidate;
+			free(candidate);
+		}
+	}
+	return pathf("%s/themes/oxygen.tsv", root);
+}
 
 static char *
 theme_line(const char *path, int number)
@@ -137,8 +179,22 @@ theme_entries(struct theme *theme, int argc, char **argv)
 		memset(entry, 0, sizeof(*entry));
 		entry->kind = copy_string(kind);
 		entry->target = copy_string(target);
-		entry->image =
-		    pathf("%s/assets/icons/%s", theme->root, image);
+		{
+			char data_dir[1024], *custom = NULL;
+
+			if (getenv("MAK4_DATA_DIR") &&
+			    mak4_kde_data_dir(data_dir, sizeof(data_dir))) {
+				custom = pathf("%s/assets/icons/%s", data_dir,
+				    image);
+				if (!dir_exists(custom)) {
+					free(custom);
+					custom = NULL;
+				}
+			}
+			entry->image = custom ? custom
+			                      : pathf("%s/assets/icons/%s",
+			                            theme->root, image);
+		}
 		slug = theme_slug(target);
 		entry->dir = pathf("%s/%s", theme->state, slug);
 		free(slug);
@@ -639,7 +695,7 @@ theme_apply(struct theme *theme)
 		if (!dir_exists(entry->image)) {
 			fprintf(stderr,
 			        "skip %s: missing %s (run "
-			        "assets/build-icons.sh)\n",
+			        "luajit src/theme-export.lua icons)\n",
 			        entry->target, entry->image);
 			failed++;
 			continue;
@@ -737,7 +793,7 @@ theme_apply(struct theme *theme)
 		}
 		if (entry->step != THEME_WRITE)
 			printf("ready %s -> %s (%zu bitmaps)\n", entry->target,
-			       entry->image + strlen(theme->root) + 15,
+			       theme_image_label(entry->image, theme->root),
 			       theme_bitmap_count(entry->dir));
 		vpush(&pending, entry->dir);
 		prepared++;
@@ -869,9 +925,7 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 
 	theme.root = root;
 	theme.verb = verb;
-	env = getenv("THEME");
-	theme.table = env && *env ? copy_string(env)
-	                          : pathf("%s/themes/oxygen.tsv", root);
+	theme.table = theme_resolve_table(root);
 	env = getenv("STATE");
 	if (env && *env) {
 		theme.state = copy_string(env);
@@ -923,7 +977,7 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			           ? "applied"
 				   : "backup",
 			       theme.entries[i].target,
-			       theme.entries[i].image + strlen(root) + 15);
+			       theme_image_label(theme.entries[i].image, root));
 			free(path);
 		}
 	} else {

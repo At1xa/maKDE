@@ -1,5 +1,6 @@
-// buttons-export OUTDIR : renders the Oxygen window buttons (close, minimize,
-// maximize, restore) for every state as OUTDIR/NAME_STATE[_dark]@{1x,2x}.png.
+// buttons-export OUTDIR [COLORS [DARK_COLORS]] : renders KDE Oxygen-style window
+// buttons (close, minimize, maximize, restore) for every state as
+// OUTDIR/NAME_STATE[_dark]@{1x,2x}.png.
 //
 // The drawing follows KDE 4.11 Oxygen (KDE 4.14 workspace):
 //   kwin/clients/oxygen/oxygenbutton.cpp     Button::paint, Button::drawIcon
@@ -8,16 +9,17 @@
 //                                    low/highThreshold (_shadowGain 1.5, _glowBias 0.6)
 // with KDE's colour maths built from source (the kguiaddons checkout's KColorUtils) and
 // KColorScheme::shade + StateEffects copied from kcolorscheme/src/kcolorscheme.cpp.
-// Colours: Oxygen.colors and OxygenDark.colors (contrast=7). The KDE 4
-// ButtonDefault setting makes 20 px buttons and a 19 px slab pixmap.
+// Defaults to Oxygen.colors and OxygenDark.colors (contrast=7) when COLORS is omitted.
 #include <kcolorutils.h>
 #include <kcolorspaces_p.h>
 #include "metrics.h"
 #include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
 #include <QPainter>
 #include <QRadialGradient>
+#include <QSettings>
 #include <cmath>
 #include <cstdio>
 
@@ -81,36 +83,89 @@ QColor kde4Tint(const QColor &base, const QColor &color, qreal amount) {
   return result;
 }
 
-// StateEffects for Oxygen.colors' [ColorEffects:Inactive] and [ColorEffects:Disabled].
+// StateEffects from [ColorEffects:Inactive] / [ColorEffects:Disabled].
 struct Effects {
   int intensity, color, contrast; // Intensity: 2 darken; Color: 1 desaturate; Contrast: 1 fade, 2 tint
   qreal intensityAmount, colorAmount, contrastAmount;
+  bool enabled = true;
   QColor background(QColor c) const {
+    if (!enabled) return c;
     if (intensity == 2) c = KColorUtils::darken(c, intensityAmount);
     if (color == 1) c = KColorUtils::darken(c, 0.0, 1.0 - colorAmount);
     return c;
   }
   QColor foreground(QColor fg, const QColor &bg) const {
+    if (!enabled) return fg;
     if (contrast == 1) fg = KColorUtils::mix(fg, bg, contrastAmount);
     else if (contrast == 2) fg = kde4Tint(fg, bg, contrastAmount);
-    return background(fg); // the global effects
+    return background(fg);
   }
 };
-const Effects inactiveEffects{0, 1, 2, 0.0, -0.9, 0.25};
-const Effects disabledEffects{2, 0, 1, 0.1, 0.0, 0.65};
+const Effects defaultInactiveEffects{0, 1, 2, 0.0, -0.9, 0.25, true};
+const Effects defaultDisabledEffects{2, 0, 1, 0.1, 0.0, 0.65, true};
 
-// Oxygen.colors
 struct Scheme {
   QColor buttonBackground, buttonText, windowBackground, windowText;
   QColor viewBackground, decorationHover, negativeText;
+  qreal contrast = 0.7;
+  Effects inactive = defaultInactiveEffects;
+  Effects disabled = defaultDisabledEffects;
 };
-const Scheme lightScheme{{223,220,217}, {34,31,30}, {214,210,208}, {34,31,30},
-                         {255,255,255}, {110,214,255}, {191,3,3}};
-const Scheme darkScheme{{57,53,50}, {255,234,225}, {38,36,35}, {255,232,223},
-                        {30,29,29}, {255,229,208}, {191,3,3}};
-const qreal contrast = 7 / 10.0; // KColorScheme::contrastF: contrast=7
+const Scheme defaultLightScheme{{223,220,217}, {34,31,30}, {214,210,208}, {34,31,30},
+                                {255,255,255}, {110,214,255}, {191,3,3}, 0.7,
+                                defaultInactiveEffects, defaultDisabledEffects};
+const Scheme defaultDarkScheme{{57,53,50}, {255,234,225}, {38,36,35}, {255,232,223},
+                               {30,29,29}, {255,229,208}, {191,3,3}, 0.7,
+                               defaultInactiveEffects, defaultDisabledEffects};
 
-// --- Oxygen helper (oxygenhelper.cpp) ---------------------------------------
+QColor readColor(const QSettings &s, const QString &key, const QColor &fallback) {
+  auto rgb = s.value(key).toStringList();
+  if (rgb.size() < 3)
+    return fallback;
+  return QColor(rgb[0].toInt(), rgb[1].toInt(), rgb[2].toInt());
+}
+
+Effects readEffects(const QSettings &s, const QString &group, const Effects &def) {
+  Effects e = def;
+  if (s.contains(group + "/Enable"))
+    e.enabled = s.value(group + "/Enable").toBool();
+  if (s.contains(group + "/IntensityEffect"))
+    e.intensity = s.value(group + "/IntensityEffect").toInt();
+  if (s.contains(group + "/IntensityAmount"))
+    e.intensityAmount = s.value(group + "/IntensityAmount").toDouble();
+  if (s.contains(group + "/ColorEffect"))
+    e.color = s.value(group + "/ColorEffect").toInt();
+  if (s.contains(group + "/ColorAmount"))
+    e.colorAmount = s.value(group + "/ColorAmount").toDouble();
+  if (s.contains(group + "/ContrastEffect"))
+    e.contrast = s.value(group + "/ContrastEffect").toInt();
+  if (s.contains(group + "/ContrastAmount"))
+    e.contrastAmount = s.value(group + "/ContrastAmount").toDouble();
+  return e;
+}
+
+bool loadScheme(const QString &path, Scheme &out) {
+  if (!QFileInfo::exists(path))
+    return false;
+  QSettings s(path, QSettings::IniFormat);
+  out = defaultLightScheme;
+  out.buttonBackground = readColor(s, "Colors:Button/BackgroundNormal", out.buttonBackground);
+  out.buttonText = readColor(s, "Colors:Button/ForegroundNormal", out.buttonText);
+  out.windowBackground = readColor(s, "Colors:Window/BackgroundNormal", out.windowBackground);
+  out.windowText = readColor(s, "Colors:Window/ForegroundNormal", out.windowText);
+  out.viewBackground = readColor(s, "Colors:View/BackgroundNormal", out.viewBackground);
+  QColor hoverFallback = readColor(s, "Colors:Window/DecorationHover",
+      readColor(s, "Colors:Selection/BackgroundNormal", out.decorationHover));
+  out.decorationHover = readColor(s, "Colors:View/DecorationHover", hoverFallback);
+  out.negativeText = readColor(s, "Colors:Window/ForegroundNegative", out.negativeText);
+  if (s.contains("KDE/contrast"))
+    out.contrast = qBound(0.0, s.value("KDE/contrast").toDouble() / 10.0, 1.0);
+  out.inactive = readEffects(s, "ColorEffects:Inactive", defaultInactiveEffects);
+  out.disabled = readEffects(s, "ColorEffects:Disabled", defaultDisabledEffects);
+  return true;
+}
+
+// --- Oxygen button helper (oxygenhelper.cpp) --------------------------------
 const qreal shadowGain = 1.5, glowBias = 0.6;
 bool lowThreshold(const QColor &c) { return KColorUtils::luma(shade(c, MidShade, 0.5)) > KColorUtils::luma(c); }
 bool highThreshold(const QColor &c) { return KColorUtils::luma(shade(c, LightShade, 0.5)) < KColorUtils::luma(c); }
@@ -118,11 +173,11 @@ QColor alphaColor(QColor c, qreal a) {
   if (a >= 0 && a < 1.0) c.setAlphaF(a * c.alphaF());
   return c;
 }
-QColor calcLightColor(const QColor &c) { return highThreshold(c) ? c : shade(c, LightShade, contrast); }
-QColor calcDarkColor(const QColor &c) {
-  return lowThreshold(c) ? KColorUtils::mix(calcLightColor(c), c, 0.3 + 0.7 * contrast) : shade(c, MidShade, contrast);
+QColor calcLightColor(const QColor &c, qreal contrast) { return highThreshold(c) ? c : shade(c, LightShade, contrast); }
+QColor calcDarkColor(const QColor &c, qreal contrast) {
+  return lowThreshold(c) ? KColorUtils::mix(calcLightColor(c, contrast), c, 0.3 + 0.7 * contrast) : shade(c, MidShade, contrast);
 }
-QColor calcShadowColor(const QColor &c) {
+QColor calcShadowColor(const QColor &c, qreal contrast) {
   QColor out = lowThreshold(c) ? KColorUtils::mix(Qt::black, c, c.alphaF())
                                : shade(KColorUtils::mix(Qt::black, c, c.alphaF()), ShadowShade, contrast);
   out.setAlpha(c.alpha());
@@ -159,13 +214,13 @@ void drawOuterGlow(QPainter &painter, const QColor &color, int size) {
 }
 
 // DecoHelper::windecoButton, drawn straight into p (logical 21 x 21).
-void windecoButton(QPainter &p, const QColor &color, const QColor &glow, bool sunken) {
+void windecoButton(QPainter &p, const QColor &color, const QColor &glow, bool sunken, qreal contrast) {
   p.save();
   p.setRenderHints(QPainter::Antialiasing);
   p.setPen(Qt::NoPen);
   p.save();
   p.translate(0, -1.4);
-  drawShadow(p, calcShadowColor(color), 21);
+  drawShadow(p, calcShadowColor(color, contrast), 21);
   p.restore();
   if (glow.isValid()) {
     p.save();
@@ -177,7 +232,7 @@ void windecoButton(QPainter &p, const QColor &color, const QColor &glow, bool su
   // that follow (and the one before, made with the same logical units) in 18-space.
   p.scale(21.0 / 18, 21.0 / 18);
   p.translate(0, (0.5 - 0.668));
-  const QColor light(calcLightColor(color)), dark(calcDarkColor(color));
+  const QColor light(calcLightColor(color, contrast)), dark(calcDarkColor(color, contrast));
   {
     QLinearGradient lg(0, 1.665, 0, (12.33 + 1.665));
     lg.setColorAt(sunken ? 1 : 0, light);
@@ -230,11 +285,11 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
   // KDE 4 uses Window/WindowText for Close and Button/ButtonText otherwise.
   const QColor activeBase = kind == Close ? scheme.windowBackground : scheme.buttonBackground;
   const QColor activeText = kind == Close ? scheme.windowText : scheme.buttonText;
-  QColor base = active ? activeBase : inactiveEffects.background(activeBase);
-  if (state == "disabled") base = disabledEffects.background(activeBase);
+  QColor base = active ? activeBase : scheme.inactive.background(activeBase);
+  if (state == "disabled") base = scheme.disabled.background(activeBase);
   QColor color = activeText;
   if (state == "inactive") {
-    const QColor inactiveText = inactiveEffects.foreground(activeText, activeBase);
+    const QColor inactiveText = scheme.inactive.foreground(activeText, activeBase);
     const qreal target = qMax(qreal(2.5), KColorUtils::contrastRatio(
         activeBase, KColorUtils::mix(activeBase, activeText, 0.4)));
     if (KColorUtils::contrastRatio(base, inactiveText) >= target) {
@@ -248,7 +303,7 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
       }
     } else color = inactiveText;
   } else if (state == "disabled") {
-    color = disabledEffects.foreground(activeText, activeBase);
+    color = scheme.disabled.foreground(activeText, activeBase);
   }
   QColor glow;
   if (hovered) {
@@ -266,7 +321,7 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
   {
     QPainter slabPainter(&slab);
     slabPainter.scale(qreal(slabSize) * scale / 21.0, qreal(slabSize) * scale / 21.0);
-    windecoButton(slabPainter, base, glow, state == "pressed");
+    windecoButton(slabPainter, base, glow, state == "pressed", scheme.contrast);
   }
   p.drawImage(QPointF(offset * scale, offset * scale), slab);
   p.setRenderHints(QPainter::Antialiasing);
@@ -275,7 +330,7 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
   const qreal width(1.2);
   p.setBrush(Qt::NoBrush);
   p.translate(0, 1.5);
-  p.setPen(QPen(calcLightColor(base), width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+  p.setPen(QPen(calcLightColor(base, scheme.contrast), width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
   drawIcon(p, kind);
   p.translate(0, -1.5);
   p.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -286,9 +341,32 @@ QImage render(Kind kind, const QString &state, int size, int scale, const Scheme
 
 int main(int argc, char **argv) {
   QGuiApplication app(argc, argv);
-  if (argc != 2) {
-    fprintf(stderr, "usage: buttons-export OUTDIR\n");
+  if (argc < 2 || argc > 4) {
+    fprintf(stderr, "usage: buttons-export OUTDIR [COLORS [DARK_COLORS]]\n");
     return 2;
+  }
+  Scheme lightScheme = defaultLightScheme;
+  Scheme darkScheme = defaultDarkScheme;
+  if (argc >= 3) {
+    QString colorsPath = QString::fromLocal8Bit(argv[2]);
+    if (!loadScheme(colorsPath, lightScheme)) {
+      fprintf(stderr, "cannot read color scheme %s\n", argv[2]);
+      return 1;
+    }
+    if (argc == 4) {
+      if (!loadScheme(QString::fromLocal8Bit(argv[3]), darkScheme)) {
+        fprintf(stderr, "cannot read color scheme %s\n", argv[3]);
+        return 1;
+      }
+    } else {
+      QFileInfo info(colorsPath);
+      QString siblingDark = info.dir().filePath("OxygenDark.colors");
+      if (info.fileName() == "Oxygen.colors" && QFileInfo::exists(siblingDark)) {
+        loadScheme(siblingDark, darkScheme);
+      } else {
+        darkScheme = lightScheme;
+      }
+    }
   }
   const int size = MAK4_BUTTON_LOGICAL_SIZE;
   QDir().mkpath(argv[1]);

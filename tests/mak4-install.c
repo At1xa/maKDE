@@ -345,6 +345,81 @@ main(int argc, char **argv)
 	}
 	free(path);
 
+	/* Test vendor/ -> XDG/MAK4_DATA_DIR non-destructive KDE theme install + DESTDIR isolation */
+	{
+		char data_tmp[] = "/private/tmp/mak4-inst-data.XXXXXX";
+		char buf[128] = {0};
+		FILE *f;
+
+		CHECK(mkdtemp(data_tmp));
+		path = pathf("%s/vendor/oxygen/desktoptheme/oxygen/colors", root_tmp);
+		put_file(path, "oxygen-colors\n");
+		free(path);
+		path = pathf("%s/vendor/oxygen/color-schemes/Oxygen.colors", root_tmp);
+		put_file(path, "scheme-oxygen\n");
+		free(path);
+		path = pathf("%s/vendor/oxygen/lookandfeel/org.kde.oxygen/contents/defaults", root_tmp);
+		put_file(path, "[plasmarc][Theme]\nname=oxygen\n");
+		free(path);
+		path = pathf("%s/vendor/oxygen-icons/index.theme", root_tmp);
+		put_file(path, "[Icon Theme]\nName=Oxygen\n");
+		free(path);
+		path = pathf("%s/vendor/libplasma/src/desktoptheme/breeze/plasmarc", root_tmp);
+		put_file(path, "[BlurBehindEffect]\nenabled=true\n");
+		free(path);
+
+		/* Pre-existing user theme + user override in oxygen must be preserved */
+		path = pathf("%s/plasma/desktoptheme/breeze-dark/colors", data_tmp);
+		put_file(path, "user-breeze-dark\n");
+		free(path);
+		path = pathf("%s/plasma/desktoptheme/oxygen/colors", data_tmp);
+		put_file(path, "user-customized-oxygen\n");
+		free(path);
+
+		/* 1) DESTDIR without MAK4_DATA_DIR stages under DESTDIR and leaves data_tmp & $HOME untouched */
+		unsetenv("MAK4_DATA_DIR");
+		ta.argc = 3;
+		ta.argv = (char *[]){"install", "/opt/mak4", dest_tmp, NULL};
+		rc = run_child(call_install, &ta);
+		CHECK(rc == 0);
+		path = pathf("%s/opt/mak4/share/mak4/plasma/desktoptheme/oxygen/colors", dest_tmp);
+		CHECK(is_file(path));
+		free(path);
+		path = pathf("%s/color-schemes/Oxygen.colors", data_tmp);
+		CHECK(access(path, F_OK) < 0);
+		free(path);
+
+		/* 2) MAK4_DATA_DIR set populates defaults non-destructively */
+		CHECK(setenv("MAK4_DATA_DIR", data_tmp, 1) == 0);
+		ta.argc = 2;
+		ta.argv = (char *[]){"install", dest_tmp, NULL};
+		rc = run_child(call_install, &ta);
+		CHECK(rc == 0);
+		path = pathf("%s/color-schemes/Oxygen.colors", data_tmp);
+		CHECK(is_file(path));
+		free(path);
+		path = pathf("%s/icons/oxygen/index.theme", data_tmp);
+		CHECK(is_file(path));
+		free(path);
+		path = pathf("%s/plasma/look-and-feel/org.kde.oxygen/contents/defaults", data_tmp);
+		CHECK(is_file(path));
+		free(path);
+		path = pathf("%s/plasma/desktoptheme/breeze/plasmarc", data_tmp);
+		CHECK(is_file(path));
+		free(path);
+		path = pathf("%s/plasma/desktoptheme/breeze-dark/colors", data_tmp);
+		CHECK(is_file(path));
+		free(path);
+		path = pathf("%s/plasma/desktoptheme/oxygen/colors", data_tmp);
+		f = fopen(path, "r");
+		CHECK(f && fgets(buf, sizeof(buf), f));
+		fclose(f);
+		CHECK(strcmp(buf, "user-customized-oxygen\n") == 0);
+		free(path);
+		unsetenv("MAK4_DATA_DIR");
+		remove_tree(data_tmp);
+	}
+
 	remove_tree(root_tmp);
 	remove_tree(dest_tmp);
 	puts("PASS: mak4 install tree synchronization, manifest pruning and receipts");
