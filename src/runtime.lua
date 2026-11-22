@@ -1,10 +1,9 @@
--- Runtime plumbing for the Dock, Finder and status-icon features. Runtimes named
--- finder-* go into Finder, menubar-icons-* into ControlCenter and
--- TextInputMenuAgent, the rest into the Dock.
+-- Runtime plumbing for the Dock and Finder features. Runtimes named
+-- finder-* go into Finder, the rest into the Dock.
 --
 -- The native Mach loader loads ordinary runtimes; LLDB handles launch-time loads.
 -- Every command after loading goes through build/dock-call to the port the
--- runtime opened (port.hpp). Runtimes load from a content-hashed copy, so a
+-- runtime opened (port.h). Runtimes load from a content-hashed copy, so a
 -- rebuilt runtime is a new image on its own port; the older build is released first.
 local ffi = require('ffi')
 package.path = (debug.getinfo(1, 'S').source:match('^@(.*)/') or '.') .. '/?.lua;' .. package.path
@@ -22,7 +21,7 @@ local root, state
 
 -- Runtimes mak4 still has; state for anything else is left from older versions.
 local RUNTIMES = {['dock-background'] = true, ['dock-tile'] = true, ['dock-services'] = true,
-	['finder-preview'] = true, ['menubar-icons-cc'] = true, ['menubar-icons-input'] = true}
+	['finder-preview'] = true}
 
 -- Trim lldb's attach: cache the symbol index, skip Spotlight dSYM lookups and
 -- eager symbol parsing (only dlopen is called). The ~2.4 s symbol-vendor floor
@@ -41,14 +40,10 @@ end
 
 function M.app(name)
 	if name:match('^finder%-') then return 'Finder' end
-	if name == 'menubar-icons-cc' then return 'ControlCenter' end
-	if name == 'menubar-icons-input' then return 'TextInputMenuAgent' end
 	return 'Dock'
 end
 
--- The two menubar-icons runtimes are one library; their copies (and ports) differ by name.
 function M.dylib(name)
-	if name:match('^menubar%-icons%-') then return root .. '/build/menubar-icons.dylib' end
 	return root .. '/build/' .. name .. '.dylib'
 end
 

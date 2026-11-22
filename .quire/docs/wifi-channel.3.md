@@ -59,11 +59,8 @@ restart, stale callbacks, duplicate suppression and rearming before refresh.
 
 ## FILES
 
-`src/menubar/wifi-channel.c`
-: Channel state and synchronization.
-
-`src/menubar/wifi-events.hpp`
-: Ownership adapter for remaining C++ callers.
+`src/menubar/wifi-channel.c`, `src/menubar/wifi-channel.h`
+: Channel state, synchronization and C callers.
 
 ## SEE ALSO
 

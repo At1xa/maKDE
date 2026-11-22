@@ -67,19 +67,19 @@ counts intercepted source requests as \f(CRretiredTitlePublications\fR.
 See
 Space publication
 .Pq Xr mak4-spaces 7 .
-.It Li bar.mm::retireNativeTitles
+.It Pa bar.c native title retirement
 Requires the admitted retirement of the title producer.
 An unsupported integrated setup returns an error before a change of the active runtime.
-.It Pa bar.mm , menu model and tracking
+.It Pa bar.c , menu model and tracking
 Reads \f(CRNSMenu\fR and \f(CRNSMenuItem\fR.
 Uses native popup tracking, menu presentation and scoped input hooks.
-.It Li panel-host.mm::MAK4AXMenuView
+.It Li ax-menu-view.m::MAK4AXMenuView
 Reads the native AX menu bar of an app without a runtime.
 Starts AX actions.
-.It Pa panel-host.mm
+.It Pa panel-host.m
 Records the front app of each Space from Workspace, AX and window data.
 Controls composition, geometry, input and popup anchors.
-.It Pa native-presentation.hpp
+.It Pa spaces.h
 Reads the published menu height and general Space topology.
 Uses AppKit fullscreen Space identities and the active Space query.
 .It Pa src/panel/space-reveal.c
@@ -96,7 +96,7 @@ windows.
 See
 window events
 .Pq Xr mak4-window-events 3 .
-.It Pa native-overview.hpp
+.It Pa native-overview.c
 Observes the native AX overview notifications of the Dock.
 .It Pa dock/menubar-fade.c
 Wraps the Dock imports
@@ -107,7 +107,7 @@ Applies the window alpha to the exact panel window IDs in the same transaction.
 .Sy make test-panel-fade
 checks that the fade works with every output retired.
 The fade is not retirement.
-.It Pa space-windows.hpp
+.It Pa spaces.c
 Uses
 .Fn SLSAddWindowsToSpaces
 and
@@ -115,36 +115,33 @@ and
 Finds desktops and fullscreen walls in the managed Space dictionaries.
 General WindowServer integration.
 Stays.
-.It Pa server-skylight.hpp
+.It Pa server-skylight.c
 Admits the SkyLight image, its slide and the recovered routines the other
-server headers call.
+server files call.
 The menu-bar height stays Apple's: AppKit caches a published height in
 every app, where a changed one outlived its restore.
-.It Pa server-outputs.hpp
+.It Pa server-outputs.c
 Gates native output creation and rebuilds every menu Space.
 See
 .Xr mak4-menu-outputs 9 .
-.It Pa server-companions.hpp
+.It Pa server-companions.c
 Places the fullscreen companions while the outputs are retired.
 See
 .Xr mak4-menu-companions 9 .
-.It Pa server-visibility.hpp
+.It Pa server-visibility.c
 Answers the visibility query for a Space without an output.
 See
 .Xr mak4-menu-visibility 9 .
-.It Pa work-area.hpp
+.It Pa work-area.c
 Hooks \f(CRNSScreen.visibleFrame\fR in injected apps to reserve the panel thickness.
-.It Pa status.mm
+.It Pa status.c
 Adopts native item views and roots and leaves native placeholders and windows.
 Uses the original status windows for native event delivery and for the order of hosted items.
 Retires the \f(CRNSStatusItem\fR registrations of drawn items and of the native clock, and restores those registrations on
 .Sy off .
 The popup bridge and the module bridge use native menu windows, module windows and event loops.
 The composed frame arrives with input or in host endpoint message 5.
-.It Pa icons.cpp
-Installs the \f(CRNSStatusItem.view\fR artwork of mak4.
-Reads native state and controllers and starts native module actions.
-.It Pa menubar/runtime.cpp
+.It Pa menubar/runtime.c
 Retires native menu-bar outputs, manages companions and runs Kawase blur.
 Native layer styling and title opacity commands are rejected.
 .El

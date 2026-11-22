@@ -16,15 +16,15 @@ mak4 off
 
 ## DESCRIPTION
 
-mak4 runs on Apple silicon macOS 14.5. It provides a KDE Plasma panel,
+mak4 runs on Apple silicon macOS 27.2.1 (build 26B131). It provides a KDE Plasma panel,
 application menus, tray, task icons and clock, together with independent Dock,
 Finder, window-button and icon-cache components. Private runtime interfaces are
 admitted against the supported system build.
 
 The panel renders the selected KDE Plasma theme. Oxygen is the default and
-fallback when no other theme is selected; it is not bundled with mak4. The
-current build still exports Oxygen artwork; general theme selection is tracked
-under KDE themes in the retirement checklist.
+fallback when no other theme is selected; `make kde-sources` fetches the pinned
+KDE repositories into `vendor/` and `src/theme-export.lua` exports the configured
+theme artwork.
 
 The panel has one composed window per menu Space. The host owns its background,
 body geometry, docking animation and input placement. Application menus and tray
@@ -39,16 +39,17 @@ fixed during docking.
 
 ## OWNERSHIP
 
-Apple's menu bar is not fully retired. Native application title windows are
-retired in the admitted app runtimes. WindowServer still produces native menu-bar
-outputs; native status registration and original status windows remain. Reveal
-and Mission Control fade still use native bar/Dock events. The replacement
-publishes its thickness through the native display-height metric.
+On macOS 27.2.1 (`26B131`), running `panel` or `menu-bar` retires Apple's native
+menu bar without stopping WindowServer or system services: WindowServer omits
+native `Menubar` outputs, `MenuBarAgent` bar windows and unretired status
+windows are absent, the native clock window is retired, and native application
+title windows are retired in admitted app runtimes. Replacement thickness is
+published through the native display-height metric, and `mak4 panel verify`
+checks these live retirement and Kawase blur invariants.
 
-WindowServer remains the compositor. Full retirement requires replacing native
-bar production and recreation while retaining required system interfaces and
-restoration. See the retirement checklist and
-[mak4-menu-ownership(7)](man/man7/mak4-menu-ownership.7).
+General WindowServer compositing, Cocoa services, Mission Control and reveal
+coordination stay active and restore cleanly on `off`. See the retirement
+checklist and [mak4-menu-ownership(7)](man/man7/mak4-menu-ownership.7).
 
 ## INSTALLATION
 
@@ -72,20 +73,18 @@ requires it.
 |---|---|
 | `on`, `off`, `status`, `toggle` | Control the runtime group, including the panel |
 | `build` | Rebuild and update the registered installation |
-| `panel on\|off\|status\|toggle` | Control the composed replacement panel |
+| `panel on\|off\|status\|toggle\|verify` | Control and verify the composed replacement panel and live retirement |
 | `panel size [POINTS]` | Read or save body thickness |
-| `panel test [SECONDS]` | Run the installed panel's foreground test |
-| `checklist` | Show current coverage and retirement work |
-| `dock-background`, `dock-icon`, `dock-trash` | Native Dock artwork components |
-| `windowbuttons` | Theme close/minimize/zoom artwork in application windows |
-| `folderpreview` | Finder folder-picture previews |
-| `menubar-icons` | Replacement status artwork and native state/action adapters |
-| `theme`, `appicon`, `foldericon` | IconServices theme and individual icon-cache operations |
-| `finder-tweaks` | Finder preference controls |
+| `panel try [SECONDS]` | Temporarily run the composed replacement panel and restore |
+| `menu-bar on\|off\|status` | Standalone Global Menu bar and native menu/status retirement |
+| `dock` | Native Dock artwork, layout verification and frame control components |
+| `window-buttons` | Theme close/minimize/zoom artwork in application windows |
+| `finder` | Finder preference and folder-preview controls |
+| `icon-theme`, `app-icon`, `folder-icon` | IconServices theme and individual icon-cache operations |
 
-`theme`, `appicon`, `foldericon` and `finder-tweaks` are controlled separately
-from the runtime group. Native menu-bar styling and individual menu/status/task
-previews are separate component commands; they do not establish bar retirement.
+`icon-theme`, `app-icon`, `folder-icon` and `finder` are controlled separately
+from the runtime group. Individual menu, status and task previews are separate
+component commands and do not establish bar retirement.
 See `mak4 --help` and `man mak4` for exact arguments and restoration commands.
 
 ## CONFIGURATION
@@ -107,13 +106,14 @@ separate workstream.
 
 | Path | Responsibility |
 |---|---|
-| `mak4`, `src/cmd/` | Installed command dispatch and component orchestration |
+| `mak4`, `src/mak4.c` | Command dispatch, module lifecycle and component orchestration |
 | `src/panel/` | Composed panel, tasks, clock, input and popup placement |
 | `src/menubar/` | App-menu/status adapters, Space/display contracts and native ownership |
 | `src/inject/` | arm64e loader and runtime admission/loading |
 | `src/dock/` | Dock runtimes, service implementation and shared frame renderer |
 | `src/buttons/`, `src/finder/` | Window-button and Finder runtimes |
 | `src/iconcache.hpp`, `src/preview.hpp` | Icon cache/restore and folder-preview support |
+| `src/theme-export.lua`, `vendor/` | LuaJIT theme asset exporter and pinned KDE checkouts |
 | `config/`, `themes/`, `profiles/`, `assets/` | Configuration and artwork inputs/outputs |
 | `tests/` | Component, native-contract and foreground fixtures |
 | `scripts/` | Analysis and probe programs; their output goes to `build/probe/` |

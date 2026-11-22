@@ -22,8 +22,8 @@ rejects stale sessions.
 `src/menubar/wifi-level.c`
 : Signal classification.
 
-`src/menubar/wifi-events.hpp`
-: Remaining event-channel adapter.
+`src/menubar/wifi-channel.h`
+: Event-channel interface.
 
 ## SEE ALSO
 

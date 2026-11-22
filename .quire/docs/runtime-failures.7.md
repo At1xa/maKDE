@@ -82,40 +82,40 @@ Bound owners reject legacy control after disconnection and wait for a new capabi
 `status-view.m`, `status.mm`: raster render exceptions
 : Preparation and rendering return no surface on an Objective-C exception. Surface locks and rendering guards unwind, layout publishes the other items and clears its active flag.
 
-`status.mm`, `status-registration.m`: native window closure
+`status.c`, `status-registration.c`: native window closure
 : Plain buttons, custom rasters and hosted sources share a handler. Record the removed item weakly before unhosting and order the window out afterward; a retained window cannot readopt the same item.
 
 `filter-chain.c`, `src/menubar/kawase.c`: refused blur replacement
 : Skip later colour nodes only after replacement succeeds. Start each chain without a committed replacement. Chains with colour nodes before the Gaussian retain the native pipeline.
 
-`panel-host.mm`: status-pixel receiver shutdown
+`panel-host.m`: status-pixel receiver shutdown
 : The Mach dispatch source owns receive-right cleanup through its cancel handler. Stop clears the host's port field; stop and deallocation cancel without destroying a registered receive right.
 
 `status-pixels.c`: optional pixel return capability
 : Successful receives transfer one send right when requested; otherwise message cleanup releases the send right. Failed sends reclaim the made reply right returned by pseudo-receive while preserving the owner's receive right. Failed receives clear all requested outputs.
 
-`status.mm`, `status-transport.c`: raster failure followed by a content change
+`status.c`, `status-transport.c`: raster failure followed by a content change
 : Dirty content schedules a layout pass; the layout-pending flag deduplicates scheduling. Queue pressure schedules one local retry after 20 ms.
 Successful delivery clears dirty state; later layout passes do not render unchanged content.
 Restoration and host discovery cancel queued retries before replacing the session.
 
-`status-registration.m`: chained method wrappers
+`status-registration.c`: chained method wrappers
 : Unhook clears the saved method only when its implementation can be removed directly. If a later wrapper still chains through the implementation, preserve the original predecessor across rehook.
 
-`bar.mm`, `status.mm`: owner runtime replacement
+`bar.c`, `status.c`: owner runtime replacement
 : A shared ownership slot identifies the current build.
 A new build retires that owner before applying its configuration.
 `src/menubar/command-reply.c` keeps caller replies in Foundation thread storage,
 without C++ thread-local destructors.
 Failed status restoration retains the working owner and refuses replacement.
 
-`server-menu-status.hpp`: runtime image replacement
+`server-menu-status.c`: runtime image replacement
 : A matching jump prefix alone does not identify this image's hook. A replacement image initializes its own continuation and callbacks and repoints the existing jump to its own entry.
 
-`status-record.c`, `panel-host.mm`: status-owner exit
+`status-record.c`, `panel-host.m`: status-owner exit
 : Exit removes every matching PID from `status.pids`, preserving other owners. An injection completion checks the owner's birth time before appending, so a recycled PID cannot inherit an older task's result.
 
-`panel-background.hpp`: per-screen artwork failure
+`panel-background.m`: per-screen artwork failure
 : Select zero blur for the failed screen without mutating the configured strength used by later screens.
 
 `raster-cache.c`: admission failure, eviction or clear
@@ -153,11 +153,11 @@ do not reproduce a physical display disconnect or a WindowServer image reload.
 
 ## FILES
 
-`src/menubar/status.mm`, `src/menubar/status-view.m`,
-`src/menubar/status-registration.m`, `src/menubar/filter-chain.c`,
-`src/menubar/server-menu-status.hpp`,
-`src/menubar/kawase.c`, `src/menubar/panel-background.hpp`,
-`src/panel/panel-host.mm`, `src/panel/status-record.c`.
+`src/menubar/status.c`, `src/menubar/status-view.c`,
+`src/menubar/status-registration.c`, `src/menubar/filter-chain.c`,
+`src/menubar/server-menu-status.c`,
+`src/menubar/kawase.c`, `src/menubar/panel-background.m`,
+`src/panel/panel-host.m`, `src/panel/host-state.c`, `src/panel/status-record.c`.
 
 ## SEE ALSO
 

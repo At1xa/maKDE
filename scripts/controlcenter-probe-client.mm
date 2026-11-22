@@ -1,5 +1,5 @@
 #import <AppKit/AppKit.h>
-#include "../src/inject/api.hpp"
+#include "../src/inject/api.h"
 #include "../src/menubar/control-client.h"
 #include <climits>
 extern "C" char *sandbox_extension_issue_file(const char *,const char *,uint32_t);
@@ -25,8 +25,9 @@ int main(int argc,char **argv){@autoreleasepool{
             char *issued=sandbox_extension_issue_file("com.apple.app-sandbox.read",argv[2],0);
             if(!issued)throw std::runtime_error("cannot issue scoped probe read extension");
             std::string token=issued;free(issued);
-            try{injection::run(pid,argv[2],"","",token,"","");}
-            catch(const std::exception &error){fprintf(stderr,"Probe loader: %s\n",error.what());}
+            char err[512] = "";
+            if (mak4_inject_run(pid, argv[2], "", "", token.c_str(), "", "", 0, nullptr, 0, err, sizeof err) != 0)
+                fprintf(stderr,"Probe loader: %s\n", err[0] ? err : "failed");
             if(!sendControl(argv[2],pid,argv[3],arg,reply))throw std::runtime_error("probe endpoint unavailable");
         }
         fputs(reply.c_str(),stdout);return reply.rfind("ERROR:",0)==0?1:0;

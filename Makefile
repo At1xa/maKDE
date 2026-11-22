@@ -25,7 +25,7 @@ build/mak4-thumbnail: src/thumbnail.c
 probe-thumbnail: build/mak4-thumbnail
 	@mkdir -p build/probe
 	luajit scripts/thumbnail-compare.lua build/mak4-thumbnail | tee build/probe/thumbnail.txt
-DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/menubar-icons.dylib build/finder-preview.dylib build/window-buttons.dylib
+DYLIBS := build/overview-wallpaper.dylib build/dock-tile.dylib build/dock-background.dylib build/dock-services.dylib build/menubar.dylib build/finder-preview.dylib build/window-buttons.dylib
 
 .PHONY: all production install cores dylibs test clean
 
@@ -55,9 +55,6 @@ build/%-core: src/%.cpp src/iconcache.hpp src/image.h src/fit.hpp src/preview.hp
 
 # --- injected dylibs (native loads; LLDB for Finder launch-time loading) ---
 build/menubar-bar build/menubar-status: src/menubar/control-client.h
-build/menubar-icons.dylib build/menubar-icon-host-test: src/panel/applet-hover.h src/panel/icon-highlight.h
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/text-line.h
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: src/menubar/status-activation.h build/status-activation.o
 build/menubar-status.dylib build/menubar-status-test.dylib build/menubar-status-test: src/panel/tray-grid.h build/tray-metrics.o
 build/panel-row-test: src/panel/tray-grid.h build/tray-metrics.o
 build/menubar-bar.dylib build/menubar-bar-test build/panel-items build/panel-host-test: src/panel/applet-hover.h src/panel/icon-highlight.h
@@ -94,17 +91,17 @@ test-background-layers: build/background-layers-test
 	./build/background-layers-test
 test-suite: test-background-layers
 
-build/frame-render.o: src/dock/frame-render.cpp src/dock/frame-render.h src/dock/frame.hpp src/dock/frame-piece.h src/iconcache.hpp src/image.h
+build/dock-frame.o: src/dock/frame.c src/dock/frame.h src/dock/frame-piece.h src/image.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fno-vectorize -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fno-vectorize -fvisibility=hidden -c $< -o $@
 
-build/dock-background.o: src/dock/background.c src/dock/background-layers.h src/dock/frame-gate.h src/dock/frame-render.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/objc-try.o
+build/dock-background.o: src/dock/background.c src/dock/background-layers.h src/dock/frame-gate.h src/dock/frame.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/objc-try.o
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fno-vectorize -fexceptions -c $< -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 	rm -f $@.c.o
 
-build/dock-background.dylib: build/dock-background.o build/frame-render.o build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
+build/dock-background.dylib: build/dock-background.o build/dock-frame.o build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/dock-lifecycle.o build/calls.o
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S $^ $(CACHE_LIBS) -lc++ -o $@
 
@@ -231,9 +228,15 @@ test-folder-artwork: build/folder-artwork-test
 
 test-suite: test-folder-artwork
 
-build/finder-preview.dylib: src/finder/preview.cpp build/folder-artwork.o src/finder/artwork.h build/folder-image.o src/finder/image.h src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h
+build/finder-preview.o: src/finder/preview.c src/finder/artwork.h src/finder/factory.h src/finder/image.h src/finder/watch.h src/dock/port.h src/inject/unload.h src/image.h src/objc.h build/objc-try.o
 	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework QuickLook -framework CoreServices -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fno-vectorize -fexceptions -c $< -o $@.c.o
+	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
+	rm -f $@.c.o
+
+build/finder-preview.dylib: build/finder-preview.o build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S $(filter %.o,$^) $(CACHE_LIBS) -framework QuickLook -framework CoreServices -lc++ -o $@
 
 build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch.h build/folder-watch.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/folder-watch.o -framework CoreServices -o $@
@@ -241,8 +244,11 @@ build/folder-watch-test: tests/folder-watch.cpp tests/check.hpp src/finder/watch
 test-folder-watch: build/folder-watch-test
 	./build/folder-watch-test
 
-build/folder-workers-test: tests/folder-workers.cpp build/folder-artwork.o build/folder-image.o src/finder/image.h tests/check.hpp src/finder/preview.cpp src/finder/watch.h build/folder-watch.o src/preview.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Wno-auto-var-id $< build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -o $@
+build/folder-workers-test: tests/folder-workers.c tests/check.h src/finder/preview.c build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o build/objc-try.o
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fexceptions -c $< -o $@.c.o
+	$(CC) -arch $(ARCH) $@.c.o build/folder-artwork.o build/folder-watch.o build/folder-factory.o build/folder-image.o build/icon-bitmap.o build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuickLook -framework CoreServices -lc++ -o $@
+	rm -f $@.c.o
 .PHONY: test-folder-workers
 test-folder-workers: build/folder-workers-test
 	./build/folder-workers-test
@@ -253,11 +259,11 @@ build/runtime-unload-test: tests/runtime-unload.m
 	clang -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< -framework AppKit -o $@
 
 .PHONY: test-runtime-unload
-UNLOAD_TESTS := test-unload-bar test-unload-status test-unload-icons test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
+UNLOAD_TESTS := test-unload-bar test-unload-status test-unload-buttons test-unload-preview test-unload-services test-unload-tile test-unload-background
 LIFETIME_TESTS := test-runtime-unload test-server-unload test-folder-watch test-preview test-status-launch test-panel-process
 test-lifetimes-run: test-runtime-unload
 	+$(MAKE) -j5 $(filter-out test-runtime-unload,$(LIFETIME_TESTS)) test-panel-preview AUTO_INSTALL=0
-test-runtime-unload: build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib build/menubar-icons.dylib build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
+test-runtime-unload: build/runtime-unload-test build/menubar-bar.dylib build/menubar-status.dylib build/window-buttons.dylib build/finder-preview.dylib build/dock-services.dylib build/dock-tile.dylib build/dock-background.dylib
 	+luajit tests/time-budget.lua 5 test-runtime-unload -- $(MAKE) -j10 $(UNLOAD_TESTS) AUTO_INSTALL=0
 
 .PHONY: $(UNLOAD_TESTS)
@@ -265,8 +271,6 @@ test-unload-bar: build/runtime-unload-test build/menubar-bar.dylib
 	MAK4_PANEL_CHANNEL=unload-bar ./build/runtime-unload-test build/menubar-bar.dylib mak4_menubar_bar_call restore tests/bar-unload
 test-unload-status: build/runtime-unload-test build/menubar-status.dylib
 	MAK4_PANEL_CHANNEL=unload-status ./build/runtime-unload-test build/menubar-status.dylib mak4_menubar_status_call restore tests/status-unload
-test-unload-icons: build/runtime-unload-test build/menubar-icons.dylib
-	./build/runtime-unload-test build/menubar-icons.dylib idle release
 test-unload-buttons: test-unload-buttons-restore test-unload-buttons-release
 test-unload-buttons-restore: build/runtime-unload-test build/window-buttons.dylib
 	./build/runtime-unload-test build/window-buttons.dylib mak4_buttons_call restore assets/buttons
@@ -379,8 +383,7 @@ build/menubar.dylib: build/companion-policy.o $(SERVER_OBJECTS)
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/companion-policy.o $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
 
-# Oxygen status icons, loaded into ControlCenter and TextInputMenuAgent.
-ICON_OWNER := build/icon-owner.o build/status-contract.o build/module-icons.o
+# Status item models.
 STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-model.o build/status-model-layout.o build/status-model-notify.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o
 
 build/status-model.o: src/menubar/status-model.c src/menubar/status-model.h src/menubar/status-contract.h src/menubar/status-model-layout.h src/menubar/status-model-notify.h
@@ -443,30 +446,27 @@ test-module-icons: build/module-icons-test assets/tray/colors
 	./build/module-icons-test assets/tray
 test-suite: test-module-icons
 
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: build/wifi-level.o src/menubar/wifi-level.h $(ICON_OWNER) src/menubar/icon-owner.h src/menubar/module-icons.h build/clock-line.o build/clock-renderer.o build/clock-layout.o src/panel/clock-line.h build/icon-highlight.o src/panel/icon-highlight.h build/tray-art.o src/panel/tray-art.h
-build/menubar-icons.dylib: src/menubar/icons.cpp build/calls.o src/inject/calls.h src/menubar/wifi-events.hpp src/panel/clock-renderer.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
-	@mkdir -p build
-	$(CXX) $(DYLIB) $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
-
 # Front end, root commands after one password, and peak RSS for the run summary.
-build/mak4: src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+MAK4_DEPS := src/mak4.c src/asset-path.h src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics
+build/mak4: $(MAK4_DEPS)
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
-build/mak4-cli-test: tests/mak4-cli.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+build/mak4-cli-test: tests/mak4-cli.c $(MAK4_DEPS)
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
-build/mak4-lifecycle-test: tests/mak4-lifecycle.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+build/mak4-lifecycle-test: tests/mak4-lifecycle.c $(MAK4_DEPS)
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
-build/mak4-elevation-test: tests/mak4-elevation.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+build/mak4-elevation-test: tests/mak4-elevation.c $(MAK4_DEPS)
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
-build/theme-test: tests/theme.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+build/theme-test: tests/theme.c $(MAK4_DEPS)
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
-build/mak4-icons-test: tests/mak4-icons.c src/mak4.c src/icons.c src/icons.h src/menubar/module-icons.c src/menubar/module-icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+build/mak4-icons-test: tests/mak4-icons.c $(MAK4_DEPS)
 	@mkdir -p build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c src/util.c src/menubar/module-icons.c src/panel/exit-wait.c src/panel/process.c -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
 .PHONY: test-cli test-icons test-install
 test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
 	./build/mak4-cli-test
@@ -560,17 +560,17 @@ build/transition-probe: scripts/transition-probe.mm build/native-overview.o src/
 #   kguiaddons    KColorUtils                            (window buttons)
 #   ksvg          KSvg 6.19 FrameSvg and colour stylesheets (panel artwork)
 #   libplasma     Plasma 6.4.6 panel geometry            (panel layout)
-KDE_SOURCES := oxygen=https://invent.kde.org/plasma/oxygen.git@4ac6bae59ccc4140cad2dc585f2946aa78f99b7f \
-               oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@acf76c74a1ab863a6cdf31d36ec29bbc710eed58 \
-               kguiaddons=https://invent.kde.org/frameworks/kguiaddons.git@3309faa29c96ee580b313c7b4ab0ac08038386c1 \
-               ksvg=https://invent.kde.org/frameworks/ksvg.git@dc56f39510e68b916d64530f46dbb296beef95cc \
-               libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.4.6
-.PHONY: kde-sources update-oxygen assets
+KDE_SOURCES := vendor/oxygen=https://invent.kde.org/plasma/oxygen.git@4ac6bae59ccc4140cad2dc585f2946aa78f99b7f \
+               vendor/oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@acf76c74a1ab863a6cdf31d36ec29bbc710eed58 \
+               vendor/kguiaddons=https://invent.kde.org/frameworks/kguiaddons.git@3309faa29c96ee580b313c7b4ab0ac08038386c1 \
+               vendor/ksvg=https://invent.kde.org/frameworks/ksvg.git@dc56f39510e68b916d64530f46dbb296beef95cc \
+               vendor/libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.4.6
+.PHONY: kde-sources update-kde-sources assets
 # The artwork's sources: the Plasma theme and colour scheme come from THEME_SOURCE,
 # the icon theme from ICON_THEME. Changing any of them regenerates assets/.
-THEME_SOURCE ?= oxygen
+THEME_SOURCE ?= vendor/oxygen
 PLASMA_THEME ?= oxygen
-ICON_THEME ?= oxygen-icons
+ICON_THEME ?= vendor/oxygen-icons
 COLOR_SCHEME ?= Oxygen
 # An Aurorae decoration directory for the window buttons; empty draws Oxygen's.
 DECORATION ?=
@@ -581,13 +581,13 @@ THEME_KEY := $(PLASMA_DIR) $(ICON_THEME) $(COLOR_FILE) $(DECORATION)
 # KSvg falls back to Breeze for artwork a theme does not ship (Breeze Light and Dark
 # carry only colours), and recolours stylesheets with the theme's colours, or the
 # selected colour scheme for a theme without them.
-FALLBACK_DIR := libplasma/src/desktoptheme/breeze
+FALLBACK_DIR := vendor/libplasma/src/desktoptheme/breeze
 theme_svg = $(firstword $(wildcard $(PLASMA_DIR)/$(1)) $(FALLBACK_DIR)/$(1))
 THEME_COLORS := $(firstword $(wildcard $(PLASMA_DIR)/colors $(COLOR_FILE)))
 $(shell mkdir -p build; [ "$$(cat build/theme.stamp 2>/dev/null)" = "$(THEME_KEY)" ] || echo "$(THEME_KEY)" >build/theme.stamp)
 kde-sources:
 	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; spec=$${s#*=}; [ -d $$dir ] && continue; \
-	  echo "Fetching $$dir"; git init -q $$dir && git -C $$dir remote add origin $${spec%@*} && \
+	  echo "Fetching $$dir"; mkdir -p $$(dirname $$dir) && git init -q $$dir && git -C $$dir remote add origin $${spec%@*} && \
 	  git -C $$dir fetch -q --depth 1 origin $${spec##*@} && git -C $$dir checkout -q FETCH_HEAD || { rm -rf $$dir; exit 1; }; done
 ASSETS := assets/panel/pieces.tsv assets/panel/solid/pieces.tsv \
           assets/buttons/close_active@2x.png \
@@ -595,7 +595,7 @@ ASSETS := assets/panel/pieces.tsv assets/panel/solid/pieces.tsv \
 assets: $(ASSETS)
 # Moves every checkout to upstream's latest commit and regenerates the artwork;
 # copy the printed commits into KDE_SOURCES to keep them.
-update-oxygen: kde-sources
+update-kde-sources: kde-sources
 	@for s in $(KDE_SOURCES); do dir=$${s%%=*}; git -C $$dir fetch -q --depth 1 origin HEAD && \
 	  git -C $$dir checkout -q FETCH_HEAD && echo "$$dir $$(git -C $$dir rev-parse HEAD)"; done
 	rm -f $(ASSETS)
@@ -606,19 +606,19 @@ build/panel-export: src/dock/export.cpp
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/panel/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 	./build/panel-export $(call theme_svg,widgets/panel-background.svg) assets/panel $(THEME_COLORS)
-	cp $(PLASMA_DIR)/plasmarc assets/panel/plasmarc
+	cp $(firstword $(wildcard $(PLASMA_DIR)/plasmarc) $(FALLBACK_DIR)/plasmarc) assets/panel/plasmarc
 # The opaque panel pixels Plasma cross-fades in as panelOpacity rises (Panel.qml:166-180):
 # solid/widgets/panel-background.svg is the same frame without the themed 70% body opacity, and
 # keeps the theme's solid/ override convention inside the panel assets directory.
 assets/panel/solid/pieces.tsv: build/panel-export build/theme.stamp | kde-sources
 	./build/panel-export $(call theme_svg,solid/widgets/panel-background.svg) assets/panel/solid $(THEME_COLORS)
 
-KCOLORS := kguiaddons/src/colors
+KCOLORS := vendor/kguiaddons/src/colors
 build/buttons-export: src/buttons/export.cpp src/buttons/kguiaddons_export.h src/buttons/metrics.h | kde-sources
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 -Isrc/buttons -I$(KCOLORS) src/buttons/export.cpp $(KCOLORS)/kcolorutils.cpp $(KCOLORS)/kcolorspaces.cpp $$(pkg-config --cflags --libs Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/buttons/close_active@2x.png: $(if $(DECORATION),build/aurorae-export,build/buttons-export) build/theme.stamp
-	QT_QPA_PLATFORM=offscreen $(if $(DECORATION),./build/aurorae-export "$(DECORATION)",./build/buttons-export) assets/buttons
+	QT_QPA_PLATFORM=offscreen $(if $(DECORATION),./build/aurorae-export "$(DECORATION)",./build/buttons-export) assets/buttons $(if $(DECORATION),$(THEME_COLORS),$(if $(filter Oxygen,$(COLOR_SCHEME)),,$(THEME_COLORS)))
 
 build/aurorae-export: src/buttons/aurorae-export.cpp src/buttons/metrics.h
 	@mkdir -p build
@@ -636,16 +636,16 @@ build/svg-filter: src/svg-filter.c
 	@mkdir -p build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -lz -o $@
 
-assets/tray/colors: assets/build-tray.sh build/svg-filter build/icon-lookup build/theme.stamp | kde-sources
-	$(THEME_ENV) bash assets/build-tray.sh
+assets/tray/colors: src/theme-export.lua build/svg-filter build/icon-lookup build/theme.stamp | kde-sources
+	$(THEME_ENV) luajit src/theme-export.lua tray
 
-assets/icons/places/folder/256.png: assets/build-icons.sh build/svg-filter build/theme.stamp | kde-sources
-	$(THEME_ENV) bash assets/build-icons.sh places/folder
+assets/icons/places/folder/256.png: src/theme-export.lua build/svg-filter build/theme.stamp | kde-sources
+	$(THEME_ENV) luajit src/theme-export.lua icons places/folder
 
 # --- tests (no privileged writes) ---
-build/wifi-events-test: tests/wifi-events.cpp src/menubar/wifi-events.hpp src/menubar/wifi-channel.h build/wifi-channel.o build/wifi-level.o
+build/wifi-events-test: tests/wifi-events.c src/menubar/wifi-channel.c src/menubar/wifi-channel.h src/menubar/wifi-level.h build/wifi-level.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/wifi-channel.o build/wifi-level.o -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< build/wifi-level.o -o $@
 
 build/clock-test: tests/clock.c src/panel/clock-layout.h build/clock-layout.o
 	@mkdir -p build
@@ -659,9 +659,9 @@ build/raster-cache.o: src/menubar/raster-cache.c src/menubar/raster-cache.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
 
-build/panel-image.o: src/menubar/panel-image.cpp src/dock/frame-piece.h src/menubar/panel-image.hpp src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/dock/frame.hpp src/iconcache.hpp src/image.h
+build/panel-image.o: src/menubar/panel-image.c src/dock/frame.h src/dock/frame-piece.h src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/image.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fvisibility=hidden -fvisibility-inlines-hidden -c $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fno-vectorize -fvisibility=hidden -c $< -o $@
 
 build/frame-piece.o: src/dock/frame-piece.c src/dock/frame-piece.h
 	@mkdir -p build
@@ -720,7 +720,7 @@ test-window-coverage: build/window-coverage-test
 	./build/window-coverage-test
 test-suite: test-window-coverage
 
-MENU_PANEL_OBJECTS = build/frame-piece.o build/surface.o build/popup-anchor.o build/applet-hover.o build/remote.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-blur.o build/panel-material.o build/image-uuid.o build/panel-theme.o build/panel-geometry.o
+MENU_PANEL_OBJECTS = build/dock-frame.o build/frame-piece.o build/surface.o build/popup-anchor.o build/applet-hover.o build/remote.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-blur.o build/panel-material.o build/image-uuid.o build/panel-theme.o build/panel-geometry.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 
@@ -766,24 +766,24 @@ build/raster-settle.o: scripts/raster-settle.c src/menubar/raster-cache.h src/me
 build/raster-settle: scripts/panel-raster-render.cpp build/raster-settle.o build/menu-panel.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $^ $(CACHE_LIBS) -framework AppKit -o $@
 
-build/panel-test: tests/panel.cpp tests/check.hpp build/menu-panel.o src/menubar/panel-geometry.h src/menubar/panel-image.hpp src/dock/frame.hpp src/iconcache.hpp src/image.h
+build/panel-test: tests/panel.c tests/check.h build/menu-panel.o src/menubar/panel-geometry.h src/menubar/panel-image.h src/dock/frame.h src/image.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/menu-panel.o $(CACHE_LIBS) -framework AppKit -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/menu-panel.o $(CACHE_LIBS) -framework AppKit -o $@
 
-# Breeze, Breeze Light and Breeze Dark through the exporter and frame.hpp.
-build/theme-frames-test: tests/theme-frames.cpp build/frame-piece.o src/dock/frame-piece.h tests/check.hpp src/dock/frame.hpp src/iconcache.hpp src/image.h
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/frame-piece.o $(CACHE_LIBS) -o $@
+# Breeze, Breeze Light and Breeze Dark through the exporter and frame.c.
+build/theme-frames-test: tests/theme-frames.c build/dock-frame.o build/frame-piece.o src/dock/frame-piece.h tests/check.h src/dock/frame.h src/image.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/dock-frame.o build/frame-piece.o $(CACHE_LIBS) -o $@
 .PHONY: test-theme-frames
 test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
 	@mkdir -p build/probe/theme-frames
 	QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/breeze >/dev/null
-	for t in breeze-light breeze-dark; do QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
+	for t in breeze-light breeze-dark; do QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t vendor/libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
 	./build/theme-frames-test build/probe/theme-frames/breeze=239,240,241 build/probe/theme-frames/breeze-light=239,240,241 build/probe/theme-frames/breeze-dark=32,35,38
 test-suite: test-theme-frames
 
 
-build/panel-background-test: tests/panel-background.mm tests/check.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp build/menu-panel.o
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
+build/panel-background-test: tests/panel-background.m tests/check.h src/menubar/panel-background.m src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/panel-appearance.h src/menubar/surface.h src/menubar/panel-image.h build/menu-panel.o
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
 
 # Fast checks: no foreground app, safe to run while working.
@@ -795,8 +795,8 @@ build/reveal-state-test: tests/reveal-state.c src/menubar/reveal-state.h build/r
 test-native-reveal: build/mak4-hash build/reveal-state.o
 	bash tests/reveal-native.sh
 
-build/space-windows-test: tests/space-windows.mm tests/check.hpp src/menubar/space-windows.hpp src/menubar/spaces.h build/spaces.o src/menubar/skylight-build.h
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/spaces.o -framework AppKit -o $@
+build/space-windows-test: tests/space-windows.m tests/check.h src/menubar/spaces.h build/spaces.o src/menubar/skylight-build.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/spaces.o -framework AppKit -o $@
 .PHONY: test-space-windows
 test-space-windows: build/space-windows-test
 	./build/space-windows-test
@@ -825,7 +825,7 @@ test-status-tracking: build/menubar-status-test
 
 test-suite: test-status-tracking
 
-test-suite: all build/mak4 test-panel-row build/task-applet-test build/panel-items-test build/app-activate-test build/panel-test build/panel-background-test build/backup-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-wifi-native-test build/menubar-events-test build/menubar-icon-host-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
+test-suite: all build/mak4 test-panel-row build/task-applet-test build/panel-items-test build/app-activate-test build/panel-test build/panel-background-test build/backup-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-events-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
 	./build/reveal-state-test
 	./build/dock-import-page-test
 	./build/space-windows-test
@@ -838,9 +838,7 @@ test-suite: all build/mak4 test-panel-row build/task-applet-test build/panel-ite
 	./build/wifi-events-test
 	./build/clock-test
 	./build/panel-appearance-test
-	./build/menubar-wifi-native-test
 	$(MAKE) test-native-events AUTO_INSTALL=0
-	./build/menubar-icon-host-test
 	./build/backup-test
 
 # Live checks: menus are serial; the unrelated signed injection child runs alongside them.
@@ -862,8 +860,15 @@ build/inject-smoke-target: tests/inject-smoke-target.c tests/inject-smoke-target
 build/inject-smoke-runtime.dylib: tests/inject-smoke-runtime.c
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -dynamiclib $< -o $@
 	codesign --force --sign - $@
-build/inject-smoke-loader: tests/inject-smoke-loader.cpp src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist build/inject-reclaim.o
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -DMAK4_INJECT_LIBRARY -Isrc/inject tests/inject-smoke-loader.cpp src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o -o $@
+build/inject-main.o: src/inject/main.c src/inject/bootstrap.S src/inject/api.h src/inject/launch.h src/inject/reclaim.h src/inject/request.h
+	@mkdir -p build
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -c $< -o $@
+build/inject-main-lib.o: src/inject/main.c src/inject/bootstrap.S src/inject/api.h src/inject/reclaim.h src/inject/request.h
+	@mkdir -p build
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -DMAK4_INJECT_LIBRARY -c $< -o $@
+
+build/inject-smoke-loader: tests/inject-smoke-loader.cpp build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/inject-reclaim.o
+	$(CXX) -arch $(ARCH) $(CXXFLAGS) -Isrc/inject tests/inject-smoke-loader.cpp build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # Live, with the installed panel on: Mission Control fade without native outputs.
@@ -908,9 +913,9 @@ build/inject-launch.o: src/inject/launch.c src/inject/launch.h
 	@mkdir -p build
 	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 
-build/mak4-inject: src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/launch.h build/inject-launch.o src/inject/entitlements.plist
+build/mak4-inject: build/inject-main.o src/inject/bootstrap.S src/inject/api.h src/inject/launch.h build/inject-launch.o src/inject/entitlements.plist
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) src/inject/main.cpp src/inject/bootstrap.S build/inject-launch.o build/inject-reclaim.o -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra build/inject-main.o src/inject/bootstrap.S build/inject-launch.o build/inject-reclaim.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 build/inject-reclaim.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/process.h
@@ -947,17 +952,18 @@ probe-inject-reclaim: build/inject-reclaim-probe build/inject-bootstrap-probe bu
 	cat build/probe/inject-bootstrap.txt
 
 
-build/window-buttons: src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist build/owner-record.o build/menu-query.o src/menubar/owner-record.h
+build/window-buttons: src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/owner-record.o build/menu-query.o src/menubar/owner-record.h
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY src/buttons/controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/owner-record.o build/menu-query.o -framework ApplicationServices -framework AppKit -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/owner-record.o build/menu-query.o -framework AppKit -framework ApplicationServices -framework Foundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
-build/buttons-controller-test: tests/buttons-controller.mm tests/check.hpp src/buttons/controller.mm src/inject/api.hpp
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< -framework AppKit -o $@
+build/buttons-controller-test: tests/buttons-controller.c src/buttons/controller.c src/inject/api.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks $< -framework AppKit -framework Foundation -o $@
 
 .PHONY: test-buttons-controller
-test-buttons-controller: build/buttons-controller-test
+test-buttons-controller: build/buttons-controller-test build/window-buttons
 	./build/buttons-controller-test
+	otool -L build/window-buttons | grep -q '/AppKit\.framework/'
 test-suite: test-buttons-controller
 
 
@@ -1248,7 +1254,10 @@ build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overvi
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fblocks -c $< -o $@
 
-MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/space-windows.hpp src/menubar/panel-geometry.h src/menubar/panel-background.hpp src/menubar/panel-appearance.h src/menubar/panel-image.hpp src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.hpp src/iconcache.hpp src/image.h build/menu-panel.o build/reveal-state.o build/native-overview.o
+MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/panel-appearance.h src/menubar/panel-image.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/reveal-state.o build/native-overview.o build/panel-background.o
+build/panel-background.o: src/menubar/panel-background.m src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/menubar/panel-appearance.h src/menubar/panel-blur.h src/menubar/panel-image.h src/menubar/panel-material.h src/menubar/panel-theme.h src/menubar/mask-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/window-coverage.h src/objc.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks -c $< -o $@
 build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
@@ -1338,17 +1347,20 @@ test-owner-set: build/owner-set-test
 	./build/owner-set-test
 test-suite: test-owner-set
 
-build/style-cache-test: tests/style-cache.mm src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp
+build/title-controller-test.o: src/menubar/title-controller.c src/menubar/title-controller.h src/cache-publish.h src/inject/api.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY tests/style-cache.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_TITLE_CONTROLLER_TEST -c $< -o $@
+build/style-cache-test: tests/style-cache.m build/title-controller-test.o src/menubar/title-controller.h src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks tests/style-cache.m build/title-controller-test.o build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
 test-suite: test-cache-publish
 
-build/menubar-bar: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+build/menubar-bar: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # The status runtime: C only, so its image can unload from the owner. Each
@@ -1381,9 +1393,9 @@ build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS)
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status-test.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 
-build/menubar-status: src/menubar/title-controller.mm src/cache-publish.h build/cache-publish.o src/inject/main.cpp src/inject/bootstrap.S src/inject/api.hpp src/inject/entitlements.plist
+build/menubar-status: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist
 	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -fobjc-arc -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.mm src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework Foundation -framework ApplicationServices -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework Foundation -framework ApplicationServices -framework CoreGraphics -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 build/menubar-bar-test: tests/menubar-bar.m
@@ -1737,15 +1749,11 @@ probe-status-window:
 	pgrep -fl 'panel-items panel' || true
 	build/probe/status-window/probe > build/probe/status-window/result.json
 
-# Explicit-PID geometry/click probe in Control Center (scripts/controlcenter-probe).
+# Explicit-PID client helper in Control Center (scripts/controlcenter-probe).
 CC_PROBE := build/probe/controlcenter-probe
-$(CC_PROBE)/probe.dylib: scripts/controlcenter-probe.mm src/menubar/status-activation.h build/status-activation.o build/menu-control.o src/menubar/menu-control.h
+$(CC_PROBE)/client: scripts/controlcenter-probe-client.mm src/inject/api.h build/inject-main-lib.o src/inject/bootstrap.S src/inject/entitlements.plist build/control-client.o src/menubar/control-client.h build/inject-reclaim.o build/mak4-reclaim src/inject/request.h src/inject/reclaim.h
 	@mkdir -p $(@D)
-	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -dynamiclib $< build/status-activation.o build/menu-control.o -framework AppKit -framework QuartzCore -o $@
-	codesign --force --sign - $@
-$(CC_PROBE)/client: scripts/controlcenter-probe-client.mm src/inject/api.hpp src/inject/main.cpp src/inject/bootstrap.S src/inject/entitlements.plist build/control-client.o src/menubar/control-client.h build/inject-reclaim.o build/mak4-reclaim src/inject/request.h src/inject/reclaim.h
-	@mkdir -p $(@D)
-	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc -DMAK4_INJECT_LIBRARY $< src/inject/main.cpp src/inject/bootstrap.S build/inject-reclaim.o build/control-client.o -framework AppKit -o $@
+	$(CXX) -arch arm64e -std=c++17 -O2 -fobjc-arc $< build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/control-client.o -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # KWin's dual Kawase blur as Gaussian sigmas (blurSigma), and its edge difference.
@@ -1851,25 +1859,9 @@ build/menubar-control-port-test: tests/menubar-control-port.c build/menu-control
 
 
 
-build/menubar-icon-host-test: tests/menubar-icon-host.mm src/menubar/icons.cpp src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h
-	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon -framework QuartzCore build/icon-highlight.o build/tray-art.o -o $@
-
-build/menubar-icon-host-test build/menubar-wifi-native-test: src/panel/clock-renderer.hpp
-
-
-build/menubar-wifi-native-test: tests/menubar-wifi-native.mm src/menubar/icons.cpp src/menubar/wifi-events.hpp src/dock/port.hpp src/inject/unload.h src/iconcache.hpp src/image.h src/menubar/battery-icon.h src/panel/tray-battery.h src/panel/tray-playing.h src/panel/tray-sound.h build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o
-	@mkdir -p build
-	$(CXX) -arch arm64e $(CXXFLAGS) -Wno-auto-var-id $< build/status-activation.o build/wifi-channel.o build/wifi-level.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/battery-icon.o build/tray-battery.o build/tray-sound.o build/tray-playing.o $(ICON_OWNER) build/calls.o $(CACHE_LIBS) -framework AppKit -framework CoreAudio -framework CoreText -framework IOKit -framework Carbon build/icon-highlight.o build/tray-art.o -o $@
-
-
-
-
-
-
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
 TASK_APPLET_OBJECTS := build/window-spaces.o build/task-image.o build/app-menu.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o build/app-activate.o
-TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/task-badge.h src/panel/clock-renderer.hpp src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.hpp src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
+TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/task-badge.h src/panel/clock-renderer.h src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.h src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
 
 build/app-activate.o: src/panel/app-activate.c src/panel/app-activate.h src/panel/window-spaces.h
 	@mkdir -p build
@@ -1883,15 +1875,15 @@ build/dock-options.o: src/panel/dock-options.m src/panel/dock-options.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
 
-build/task-construction-probe: scripts/task-construction-probe.m build/frame-piece.o src/dock/frame-piece.h build/dock-items.o $(TASK_APPLET_DEPS) build/raster-cache.o build/icon-highlight.o build/launch-environment.o build/popup-anchor.o
-	$(CC) -arch $(ARCH) -O2 -Wall -Wextra -fobjc-arc -fblocks $< build/frame-piece.o build/dock-items.o build/task-applet.o build/raster-cache.o build/launch-environment.o build/popup-anchor.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o $(TASK_APPLET_OBJECTS) -lc++ -o $@
+build/task-construction-probe: scripts/task-construction-probe.m build/dock-frame.o build/frame-piece.o src/dock/frame-piece.h build/dock-items.o $(TASK_APPLET_DEPS) build/raster-cache.o build/icon-highlight.o build/launch-environment.o build/popup-anchor.o
+	$(CC) -arch $(ARCH) -O2 -Wall -Wextra -fobjc-arc -fblocks $< build/dock-frame.o build/frame-piece.o build/dock-items.o build/task-applet.o build/raster-cache.o build/launch-environment.o build/popup-anchor.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o $(TASK_APPLET_OBJECTS) -o $@
 build/dock-items.o: src/panel/dock-items.m src/panel/dock-items.h src/panel/task-model.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/launch-environment.h
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -c $< -o $@
 
-build/task-image.o: src/panel/task-image.cpp src/panel/task-image.h src/panel/task-theme.h src/panel/task-geometry.h src/dock/frame.hpp src/iconcache.hpp src/image.h
+build/task-image.o: src/panel/task-image.c src/panel/task-image.h src/panel/task-theme.h src/panel/task-geometry.h src/dock/frame.h src/image.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -c $< -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
 
 build/task-applet.o: src/panel/task-applet.m src/panel/task-applet.h src/panel/dock-items.h src/panel/task-image.h src/panel/task-geometry.h src/panel/task-badge.h src/panel/badge-text.h src/panel/presentation-cache.h src/panel/icon-highlight.h src/image.h src/menubar/popup-anchor.h
 	@mkdir -p build
@@ -1912,17 +1904,25 @@ build/server-settings-values.o: src/panel/server-settings.m src/panel/server-set
 	@mkdir -p build
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -fobjc-arc -c $< -o $@
 
-build/panel-items: src/panel/items-cli.mm build/server-settings-values.o src/panel/server-settings.h build/server-settings.o src/panel/panel-host.mm src/menubar/surface-config.hpp src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h src/panel/applet-render.hpp build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+build/host-state.o: src/panel/host-state.c src/panel/host-state.h
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc src/panel/items-cli.mm build/server-settings-values.o build/server-settings.o src/panel/panel-host.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
+
+build/panel-host.o: src/panel/panel-host.m src/panel/panel-host.h src/panel/host-state.h src/menubar/panel-background.h src/menubar/surface.h src/panel/preview.h src/menubar/panel-image.h src/menubar/panel-geometry.h
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions -fblocks -fexceptions -c $< -o $@
+
+build/panel-items: src/panel/items-cli.m build/server-settings-values.o src/panel/server-settings.h build/server-settings.o build/panel-host.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-image.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+	@mkdir -p build
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions -fblocks -fexceptions src/panel/items-cli.m build/server-settings-values.o build/server-settings.o build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 build/panel-items-test: tests/panel-items.mm tests/check.hpp build/dock-items.o build/app-menu.o build/dock-options.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o
 	@mkdir -p build
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-items.mm build/dock-items.o build/app-menu.o build/dock-options.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
 
-build/panel-host-test: tests/panel-host.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.h src/menubar/surface-config.hpp src/menubar/surface.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-host.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+build/panel-host-test: tests/panel-host.m tests/check.h build/panel-host.o build/host-state.o src/panel/panel-host.h build/panel-preview.o src/panel/preview.h src/menubar/surface.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS)
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks tests/panel-host.m build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 
 .PHONY: test-panel-host
 test-panel-host: test-panel-integrated test-panel-fade
@@ -2008,8 +2008,8 @@ build/mak4 build/mak4-cli-test build/mak4-lifecycle-test build/mak4-elevation-te
 
 
 .PHONY: test-panel-fallback
-build/panel-fallback-model-test: tests/panel-fallback-model.mm tests/check.hpp src/panel/panel-host.mm build/panel-preview.o src/panel/preview.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.h
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-fallback-model.mm build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
+build/panel-fallback-model-test: tests/panel-fallback-model.m tests/check.h build/panel-host.o build/host-state.o src/panel/panel-host.h build/panel-preview.o src/panel/preview.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) src/panel/remote-view.h
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fblocks tests/panel-fallback-model.m build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 .PHONY: test-panel-fallback-model
 test-panel-fallback-model: build/panel-fallback-model-test
 	./build/panel-fallback-model-test
@@ -2018,17 +2018,17 @@ test-suite: test-panel-fallback-model
 test-panel-fallback: build/panel-installed-test
 	./build/panel-installed-test --fallback
 
-# Oxygen Task.qml uses widgets/tasks FrameSvg, independently of the panel frame.
+# Plasma Task.qml uses widgets/tasks FrameSvg, independently of the panel frame.
 build/tasks-export: src/panel/tasks-export.cpp
 	@mkdir -p build
 	$(CXX) -std=c++17 -O2 $< $$(pkg-config --cflags --libs Qt6Svg Qt6Gui) "-Wl,-rpath,$$(pkg-config --variable=libdir Qt6Gui)" -o $@
 assets/tasks/pieces.tsv: build/tasks-export build/theme.stamp | kde-sources
-	QT_QPA_PLATFORM=offscreen ./build/tasks-export $(PLASMA_DIR)/widgets/tasks.svg assets/tasks
-	QT_QPA_PLATFORM=offscreen ./build/tasks-export --frames $(PLASMA_DIR)/widgets/tasks.svg assets/tasks 16 96
+	QT_QPA_PLATFORM=offscreen ./build/tasks-export $(call theme_svg,widgets/tasks.svg) assets/tasks $(THEME_COLORS)
+	QT_QPA_PLATFORM=offscreen ./build/tasks-export --frames $(call theme_svg,widgets/tasks.svg) assets/tasks 16 96 $(THEME_COLORS)
 
-build/task-applet-test: tests/task-applet.mm build/frame-piece.o src/dock/frame-piece.h tests/check.hpp build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/raster-cache.o build/icon-highlight.o build/launch-environment.o build/popup-anchor.o
+build/task-applet-test: tests/task-applet.m build/dock-frame.o build/frame-piece.o src/dock/frame-piece.h tests/check.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/raster-cache.o build/icon-highlight.o build/launch-environment.o build/popup-anchor.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/task-applet.mm build/frame-piece.o build/dock-items.o build/task-applet.o build/raster-cache.o build/launch-environment.o build/popup-anchor.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o $(TASK_APPLET_OBJECTS) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions -fexceptions -fblocks tests/task-applet.m build/dock-frame.o build/frame-piece.o build/dock-items.o build/task-applet.o build/raster-cache.o build/launch-environment.o build/popup-anchor.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/icon-highlight.o $(TASK_APPLET_OBJECTS) -o $@
 
 # Foreground integration: only this signed windowless fixture is opened/terminated.
 build/PanelReopen.app/Contents/MacOS/PanelReopen: tests/panel-reopen-fixture.mm
@@ -2092,18 +2092,18 @@ test-panel-row: build/panel-row-test
 test-panel-preview: build/panel-preview-test
 	./build/panel-preview-test "$(CURDIR)"
 
-build/panel-row-test: tests/panel-row.mm tests/check.hpp src/panel/clock-renderer.hpp src/panel/row-geometry.h build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o
+build/panel-row-test: tests/panel-row.m tests/check.h src/panel/clock-renderer.h src/panel/row-geometry.h build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/tray-metrics.o -framework AppKit -framework CoreText -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $< build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/tray-metrics.o -framework AppKit -framework CoreText -o $@
 
 .PHONY: test-menu-layout
 test-menu-layout: build/menubar-bar-test build/menubar-bar.dylib
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
 test-suite: test-menu-layout
 
-build/panel-preview-test: tests/panel-preview.mm tests/check.hpp build/panel-preview.o src/panel/preview.h src/menubar/surface-config.hpp src/menubar/surface.h src/menubar/panel-image.hpp src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
+build/panel-preview-test: tests/panel-preview.m tests/check.h build/panel-preview.o src/panel/preview.h src/menubar/surface.h src/menubar/panel-image.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o
 	@mkdir -p build
-	$(CXX) -arch $(ARCH) $(CXXFLAGS) -fobjc-arc tests/panel-preview.mm build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
+	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc -fobjc-arc-exceptions -fexceptions -fblocks tests/panel-preview.m build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
 
 build/status-discovery.o: src/panel/status-discovery.m src/panel/status-discovery.h src/menubar/notification-owner.h
 	@mkdir -p build
@@ -2762,8 +2762,8 @@ OBJC_FREE := build/notification-padding.o build/image-uuid.o build/menu-output.o
     build/menu-status.o build/menu-status-code.o build/menu-context.o build/menu-visibility.o build/companions.o build/companion-trace.o build/reveal-notice.o build/kawase.o \
     build/filter-chain.o build/calls.o build/window-drag.o \
     build/server-channel.o build/companion-policy.o build/companion-code.o $(SERVER_PATCH_OBJECTS) build/server-runtime.o build/import-page.o build/exit-wait.o \
-    build/dock-lifecycle.o build/dock-background.o build/background-layers.o build/frame-gate.o build/minimize-target.o \
-    build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-test.o
+    build/dock-lifecycle.o build/dock-background.o build/dock-frame.o build/panel-image.o build/finder-preview.o build/background-layers.o build/frame-gate.o build/minimize-target.o \
+    build/minimize-targets.o build/mask-image.o $(OBJC_C) build/objc-try.o build/status.o build/status-scene.o build/status-test.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
@@ -2810,16 +2810,6 @@ test-status-input: build/status-input-test
 	./build/status-input-test
 test-suite: test-status-input
 
-build/status-activation.o: src/menubar/status-activation.c src/menubar/status-activation.h
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
-
-build/status-activation-test: tests/status-activation.c build/status-activation.o src/menubar/status-activation.h
-	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra $< build/status-activation.o -framework Foundation -o $@
-.PHONY: test-status-activation
-test-status-activation: build/status-activation-test
-	./build/status-activation-test
-test-suite: test-status-activation
-
 build/status-bitmap-test: tests/status-bitmap.m build/status-view.o build/status-canvas.o build/status-pixels.o build/status-scene.o
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -fobjc-arc $^ -framework AppKit -framework QuartzCore -framework IOSurface -lbsm -o $@
 .PHONY: test-status-bitmap
@@ -2839,7 +2829,6 @@ test-suite: test-status-navigation
 
 build/wifi-channel.o: src/menubar/wifi-channel.c src/menubar/wifi-channel.h
 	$(CC) -arch $(ARCH) -std=c99 -O2 -Wall -Wextra -c $< -o $@
-build/menubar-icons.dylib build/menubar-icon-host-test build/menubar-wifi-native-test: build/wifi-channel.o src/menubar/wifi-channel.h
 
 .PHONY: probe-status-swiftui-appearance
 probe-status-swiftui-appearance: probe-status-swiftui-extended

@@ -169,11 +169,7 @@ page's protection, neighbouring bytes and restoration in-process.
 
 ## FILES
 
-`src/menubar/spaces.c` - owned output assignment and target identities.
-
-`src/menubar/space-windows.hpp` - C++ caller adapter.
-
-`src/menubar/spaces.h` - native topology and presentation queries.
+`src/menubar/spaces.c`, `src/menubar/spaces.h` - owned output assignment, native topology and presentation queries.
 
 `src/menubar/reveal-state.c` - native reveal arithmetic.
 

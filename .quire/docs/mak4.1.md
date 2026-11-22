@@ -1,4 +1,4 @@
-date: November 8, 2026
+date: December 6, 2026
 
 turn a macOS desktop into KDE with the selected Plasma theme
 
@@ -60,12 +60,14 @@ build.
 on turns a module or part on, off restores what on changed, and status checks
 the module or part. A module or part that is off shows as STOP.
 
-**mak4 panel on|off|status**
+**mak4 panel on|off|status|verify**
 : The KDE panel replacing Apple's menu bar and Dock: application tasks, the
 front application's menu (Global Menu), status items (System Tray) and a clock.
 Turning the panel on publishes the panel height to WindowServer, retires
 WindowServer's native menu-bar outputs and installs the panel's KWin blur. off
-restores the native outputs.
+restores the native outputs. verify checks the live retired state (zero
+WindowServer Menubar outputs, zero MenuBarAgent bar windows, zero unretired
+status windows, and retired native clock).
 Prints the panel's rows and the Admin helper row in the format of mak4 on.
 
 **mak4 panel size** [*POINTS*]
@@ -78,23 +80,14 @@ state. Replaces any active panel; run mak4 panel on afterwards to keep the panel
 
 ### Native menu bar and Dock
 
-**mak4 menu-bar** [**background|extras**] **on|off|status**
-: The theme look for Apple's menu bar, for use without the panel.
-
-**mak4 menu-bar background on|off|status**
-: The bar's background. Requests administrator access when needed.
-
-**mak4 menu-bar extras on|off|status** [*EXTRA* ...]
-: The status icons (menu bar extras), each with an Oxygen tray icon: sound, wifi, bluetooth, battery,
-nowplaying, controlcenter and keyboard. The Control Center modules are
-audiovideo, accessibility, airdrop, display, hearing, keyboardbrightness,
-musicrecognition, screenmirroring, stagemanager and userswitcher.
-Omit EXTRA for all extras; status without names checks the
-extras that are on. off restores Apple's artwork and keeps
-the status item. The panel's System Tray shows the same icons.
+**mak4 menu-bar on|off|status**
+: Standalone Global Menu bar and native output, status and MenuBarAgent retirement.
 
 **mak4 dock** [**background|finder-icon|trash-icon**] **on|off|status**
 : The theme look for Apple's Dock, for use without the panel.
+
+**mak4 dock verify|test-layout|frames-retire|frames-restore**
+: Verify Dock background, test layout hooks, or retire and restore Dock frames.
 
 **mak4 dock background on|off|status** [*DIR*]
 : The Dock's background. DIR selects exported panel artwork; the default fallback
@@ -208,17 +201,31 @@ to install their changes.
 **DESTDIR**
 stages an install without enrolling automatic updates.
 
-The build generates theme artwork in `assets/` with `assets/build-icons.sh`.
-The build variables THEME_SOURCE (default oxygen), PLASMA_THEME (oxygen),
-ICON_THEME (oxygen-icons) and COLOR_SCHEME (Oxygen) select the sources.
-Changing these variables regenerates `assets/`. Configurations that still name
-the old oxygen-ROLE directory names under `assets`, such as oxygen-panel,
-keep working.
+The build exports theme artwork in `assets/` with `src/theme-export.lua` and
+pinned KDE sources under `vendor/`. `THEME_SOURCE` (default `vendor/oxygen`),
+`PLASMA_THEME` (`oxygen`), `ICON_THEME` (`vendor/oxygen-icons`), `COLOR_SCHEME`
+(`Oxygen`) and `DECORATION` select sources and trigger regeneration on change.
+Old `oxygen-ROLE` directories under `assets`, such as `oxygen-panel`, keep working.
 
 Run mak4 off before removing the installation. Keep the installation's backups
 until every icon change has been restored.
 
 ## ENVIRONMENT
+
+`MAK4_THEME`
+: Plasma theme name or directory.
+
+`MAK4_ICON_THEME`
+: KDE icon theme name or directory.
+
+`MAK4_COLOR_SCHEME`
+: KDE colour scheme file or name.
+
+`MAK4_DATA_DIR`
+: Override data directory for theme assets and configuration.
+
+`MAK4_LOOK_AND_FEEL`
+: Plasma look-and-feel package (`plasmarc`).
 
 `MAK4_PANEL_CONFIG`
 : Override the persistent panel settings file.
@@ -264,8 +271,9 @@ a failed operation or a failed status check.
 mak4 on
 mak4 status
 mak4 dock trash-icon off
-mak4 menu-bar extras on sound wifi
-mak4 menu-bar extras off bluetooth
+mak4 menu-bar on
+mak4 menu-bar off
+mak4 panel verify
 mak4 finder preferences status
 mak4 window-buttons on Finder
 mak4 icon-theme on Finder

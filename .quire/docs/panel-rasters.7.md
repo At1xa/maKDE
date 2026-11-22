@@ -174,7 +174,7 @@ cache ownership bounds.
 
 `src/menubar/raster-stretch.c`, `mask-image.m` - mask compaction and AppKit caps.
 
-`src/menubar/panel-image.cpp`, `runtime.cpp` - rendering and consumer glue.
+`src/menubar/panel-image.c`, `runtime.c` - rendering and consumer glue.
 
 `scripts/panel-raster.c`, `panel-raster-render.cpp` - C probe and
 existing-renderer bridge.

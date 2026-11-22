@@ -103,6 +103,9 @@ main(int argc, char **argv)
 	text = title("dock/background");
 	CHECK(!strcmp(text, "Dock background"));
 	free(text);
+	text = title("menu-bar");
+	CHECK(!strcmp(text, "Menu bar"));
+	free(text);
 
 	CHECK(capture3((char *[]){argv[0], "--fixture", NULL}, 1, 0, &text) ==
 	      7);
@@ -114,18 +117,32 @@ main(int argc, char **argv)
 	CHECK(!strcmp(text, "fixture output\n"));
 	free(text);
 
-	path = pathf("%s/menubar-icons.on", tmp);
-	CHECK(write_text(path, "sound wifi keyboard\n") == 0);
-	CHECK(setenv("PATH", "/nonexistent", 1) == 0);
-	CHECK(menubar_icons("off", 1, (char *[]){"wifi"}) == 0);
-	text = read_text(path);
-	CHECK(text && !strcmp(text, "sound keyboard "));
-	free(text);
-	CHECK(menubar_icons("off", 0, NULL) == 0);
-	text = read_text(path);
-	CHECK(text && !*text);
-	free(text);
-	free(path);
+	{
+		int p[2];
+		ssize_t n;
+		char buf[8192];
+		size_t used = 0;
+
+		CHECK(pipe(p) == 0);
+		pid = fork_checked();
+		if (!pid) {
+			char *args[] = {"mak4", "--help", NULL};
+
+			close(p[0]);
+			CHECK(dup2(p[1], STDOUT_FILENO) >= 0);
+			close(p[1]);
+			_exit(mak4_main(2, args));
+		}
+		close(p[1]);
+		while ((n = read(p[0], buf + used,
+		                 sizeof(buf) - 1 - used)) > 0)
+			used += (size_t)n;
+		close(p[0]);
+		buf[used] = '\0';
+		CHECK(wait_status(pid) == 0);
+		CHECK(strstr(buf, "mak4 menu-bar status\n") != NULL);
+		CHECK(strstr(buf, "menu-bar extras") == NULL);
+	}
 
 	pid = fork_checked();
 	if (!pid) {

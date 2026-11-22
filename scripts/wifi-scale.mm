@@ -5,7 +5,7 @@
 #import <objc/runtime.h>
 #include <dlfcn.h>
 #include <cstring>
-#include "../src/menubar/wifi-events.hpp"
+#include "../src/menubar/wifi-level.h"
 
 int main() { @autoreleasepool {
   const char *path="/System/Library/PrivateFrameworks/CoreWLANKit.framework/Versions/A/CoreWLANKit";
@@ -17,7 +17,7 @@ int main() { @autoreleasepool {
   NSMutableArray *samples=[NSMutableArray array];
   for(int rssi : {-100,-85,-84,-70,-69,-68,-56,-35}) {
     int native=((int(*)(id,SEL,int))objc_msgSend)(CWNetwork.class,bars,rssi);
-    [samples addObject:@{@"rssi":@(rssi),@"nativeBars":@(native),@"kdeQuarter":@(wifi::level(rssi))}];
+    [samples addObject:@{@"rssi":@(rssi),@"nativeBars":@(native),@"kdeQuarter":@(mak4_wifi_level(rssi))}];
   }
   NSDictionary *result=@{@"os":NSProcessInfo.processInfo.operatingSystemVersionString,
     @"framework":@(path), @"maximumEncoding":@(method_getTypeEncoding(m)),@"barsEncoding":@(method_getTypeEncoding(b)),

@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 #include "kawase.hpp"
-#include "../src/menubar/panel-image.hpp"
+#include "../src/menubar/panel-image.h"
 
 static const int strength = 15;
 static const double px = 8, py = 8, pw = 1424, ph = 48; // floating top panel, screen points
@@ -64,11 +64,11 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		RGBA got = read(live), back = read(below);
-		std::string error;
+		char error[512] = "";
 		const char *assets = getenv("MAK4_PANEL_ASSETS");
-		CGImageRef frameImage = menuPanel::image(assets ? assets : "assets/panel", "top", 15, pw, ph, scale, error);
+		CGImageRef frameImage = mak4_panel_image(assets ? assets : "assets/panel", "top", 15, pw, ph, scale, error, sizeof(error));
 		if (!frameImage) {
-			fprintf(stderr, "panel artwork: %s\n", error.c_str());
+			fprintf(stderr, "panel artwork: %s\n", error);
 			return 1;
 		}
 		RGBA frame = read(frameImage);

@@ -249,31 +249,9 @@ fixture(int argc, char **argv)
 			}
 			CHECK(!strcmp(argv[4], "run"));
 			CHECK(argc >= 8);
-			if (getenv("MAK4_FIXTURE_ICON_BARRIER") &&
-			    !strncmp(argv[5], "menubar-icons-", 14)) {
-				const char *directory =
-				    getenv("MAK4_FIXTURE_ICON_BARRIER");
-				char *own, *other;
-
-				own = pathf("%s/%s", directory, argv[5]);
-				other = pathf("%s/%s", directory,
-				    !strcmp(argv[5], "menubar-icons-cc")
-				        ? "menubar-icons-input" : "menubar-icons-cc");
-				CHECK(write_text(own, "ready\n") == 0);
-				for (i = 0; i < 200 && !file_exists(other); i++)
-					usleep(10000);
-				CHECK(file_exists(other));
-				free(own);
-				free(other);
-			}
 			if (!strcmp(argv[5], "dock-background") &&
 			    !strcmp(argv[7], "fade-off")) {
 				puts("ERROR: absent fade runtime");
-				return 1;
-			}
-			if (fail && !strcmp(fail, "icons") &&
-			    !strncmp(argv[5], "menubar-icons-", 14)) {
-				fputs("ERROR: fixture icon failure\n", stderr);
 				return 1;
 			}
 			puts("PASS: fixture runtime");
@@ -455,21 +433,6 @@ main(int argc, char **argv)
 		      NOTIFY_STATUS_OK);
 		free(ready);
 	}
-	path = pathf("%s/assets/tray", tmp);
-	mkdir_p(path);
-	free(path);
-	path = pathf("%s/menubar-icons", dock_state);
-	mkdir_p(path);
-	free(path);
-	path = pathf("%s/icon-barrier", tmp);
-	mkdir_p(path);
-	CHECK(setenv("MAK4_FIXTURE_ICON_BARRIER", path, 1) == 0);
-	CHECK(menubar_icons("on", 0, NULL) == 0);
-	unsetenv("MAK4_FIXTURE_ICON_BARRIER");
-	CHECK(menubar_icons("off", 0, NULL) == 0);
-	remove_tree(path);
-	free(path);
-
 	path = pathf("%s/menu-barrier", tmp);
 	mkdir_p(path);
 	CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", path, 1) == 0);
@@ -499,17 +462,6 @@ main(int argc, char **argv)
 	free(features);
 	CHECK(dock_load("force", 1, (char *[]){"finder-preview"}) == 0);
 	CHECK(getenv("MAK4_RELAUNCH") == NULL);
-	CHECK(setenv("MAK4_FIXTURE_FAIL", "icons", 1) == 0);
-	child = fork_checked();
-	if (!child)
-		_exit(panel_cmd(1, on));
-	CHECK(wait_status(child) != 0);
-	CHECK(panel_alive("host") != 0);
-	CHECK(panel_alive("menus") != 0);
-	CHECK(is_on("panel"));
-	unsetenv("MAK4_FIXTURE_FAIL");
-	CHECK(panel_cmd(1, off) == 0);
-	CHECK(!is_on("panel"));
 	for (i = 0; i < 2; i++) {
 		path = pathf("%s/menu-barrier", tmp);
 		mkdir_p(path);

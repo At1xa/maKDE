@@ -18,7 +18,7 @@ Native menu-bar retirement remains the priority.
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
 | pkg-config interface | Qt compiler/linker flags for asset exporters; implementation is not pinned | Review current usage |
-| librsvg (`rsvg-convert`) | Rasterize fallback theme SVG icons in [asset scripts](../mak4/assets/build-oxygen.sh) | Review current usage |
+| librsvg (`rsvg-convert`) | Rasterize theme SVG icons in [theme-export.lua](../mak4/src/theme-export.lua) | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
 See [preview.hpp](../mak4/src/preview.hpp), [iconcache.hpp](../mak4/src/iconcache.hpp),
@@ -180,7 +180,7 @@ user-process injection library. The inspected upstream
 selects `ARCHS = x86_64` and x86-specific disassembler settings, with x86/ACID32
 valid architectures; it does not establish an Apple-silicon arm64e target.
 
-Mak4's [loader](../mak4/src/inject/main.cpp) uses Mach task access, remote memory,
+Mak4's [loader](../mak4/src/inject/main.c) uses Mach task access, remote memory,
 an arm64e bootstrap and authenticated target-process calls. Its restoration and
 generation lifetime contracts are part of that user-process architecture.
 The inference from the architecture mismatch is that Lilu cannot replace this
@@ -210,9 +210,8 @@ package replacement. Librarian is incompatible, so is not a direct substitute.
 
 ### librsvg / rsvg-convert
 
-**Current reason:** [build-oxygen.sh](../mak4/assets/build-oxygen.sh) and
-[build-tray.sh](../mak4/assets/build-tray.sh) rasterize recolored/filtered upstream SVG
-artwork into shipped PNGs. This is asset generation, not panel-frame rendering.
+**Current reason:** [theme-export.lua](../mak4/src/theme-export.lua) rasterizes
+recolored/filtered upstream SVG artwork into shipped PNGs. This is asset generation, not panel-frame rendering.
 
 **C/C++:** QtSvg 6.12, which the Qt exporters already link, was tried as the
 rasterizer with `QSvgRenderer::render` into each target size. Over the shipped

@@ -60,23 +60,23 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   **status** counts intercepted source requests as `retiredTitlePublications`.
   See [Space publication](spaces.7.md).
 
-`bar.mm::retireNativeTitles`
+`bar.c` native title retirement
 : Requires the admitted retirement of the title producer.
   An unsupported integrated setup returns an error before a change of the active runtime.
 
-`bar.mm`, menu model and tracking
+`bar.c`, menu model and tracking
 : Reads `NSMenu` and `NSMenuItem`.
   Uses native popup tracking, menu presentation and scoped input hooks.
 
-`panel-host.mm::MAK4AXMenuView`
+`ax-menu-view.m::MAK4AXMenuView`
 : Reads the native AX menu bar of an app without a runtime.
   Starts AX actions.
 
-`panel-host.mm`
+`panel-host.m`
 : Records the front app of each Space from Workspace, AX and window data.
   Controls composition, geometry, input and popup anchors.
 
-`native-presentation.hpp`
+`spaces.h`
 : Reads the published menu height and general Space topology.
   Uses AppKit fullscreen Space identities and the active Space query.
 
@@ -89,7 +89,7 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   progress from WindowServer notifications, independently of native output
   windows. See [window events](window-events.3.md).
 
-`native-overview.hpp`
+`native-overview.c`
 : Observes the native AX overview notifications of the Dock.
 
 `dock/menubar-fade.c`
@@ -98,44 +98,40 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   **make test-panel-fade** checks that the fade works with every output retired.
   The fade is not retirement.
 
-`space-windows.hpp`
+`spaces.c`
 : Uses `SLSAddWindowsToSpaces()` and `SLSRemoveWindowsFromSpaces()`.
   Finds desktops and fullscreen walls in the managed Space dictionaries.
   General WindowServer integration. Stays.
 
-`server-skylight.hpp`
+`server-skylight.c`
 : Admits the SkyLight image, its slide and the recovered routines the other
-  server headers call.
+  server files call.
   The menu-bar height stays Apple's: AppKit caches a published height in
   every app, where a changed one outlived its restore.
 
-`server-outputs.hpp`
+`server-outputs.c`
 : Gates native output creation and rebuilds every menu Space.
   See menu-outputs(9).
 
-`server-companions.hpp`
+`server-companions.c`
 : Places the fullscreen companions while the outputs are retired.
   See menu-companions(9).
 
-`server-visibility.hpp`
+`server-visibility.c`
 : Answers the visibility query for a Space without an output.
   See menu-visibility(9).
 
-`work-area.hpp`
+`work-area.c`
 : Hooks `NSScreen.visibleFrame` in injected apps to reserve the panel thickness.
 
-`status.mm`
+`status.c`
 : Adopts native item views and roots and leaves native placeholders and windows.
   Uses the original status windows for native event delivery and for the order of hosted items.
   Retires the `NSStatusItem` registrations of drawn items and of the native clock, and restores those registrations on **off**.
   The popup bridge and the module bridge use native menu windows, module windows and event loops.
   The composed frame arrives with input or in host endpoint message 5.
 
-`icons.cpp`
-: Installs the `NSStatusItem.view` artwork of mak4.
-  Reads native state and controllers and starts native module actions.
-
-`menubar/runtime.cpp`
+`menubar/runtime.c`
 : Retires native menu-bar outputs, manages companions and runs Kawase blur.
   Native layer styling and title opacity commands are rejected.
 

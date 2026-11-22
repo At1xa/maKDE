@@ -59,7 +59,7 @@ closed title's gesture.
 `src/menubar/menu-session.m`
 : Tracking coordinator and retained state.
 
-`src/menubar/bar.mm`
+`src/menubar/bar.c`
 : Native tracking and publication callbacks.
 
 `tests/menu-session.m`

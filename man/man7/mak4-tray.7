@@ -5,9 +5,10 @@
 .Nm mak4-tray
 .Nd tray rendering and interaction
 .Sh Component ownership
-.Pa src/menubar/icons.cpp
-installs an owned NSView through NSStatusItem.view.
-The original SwiftUI icon view is detached and retained only for off restoration.
+.Pa src/menubar/status.c
+installs owned status views and retired native status items
+for owners admitted on macOS 27.2.1 build 26B131.
+The original icon view is detached and retained only for off restoration.
 The owned view draws theme artwork from native service state observers.
 Renderer replacement does not retire native status registration or WindowServer menu production.
 .Pp
@@ -16,10 +17,10 @@ Control Center modules without state to show take one fixed icon from
 These modules include accessibility, AirDrop,
 display, hearing, keyboard brightness, music recognition, screen mirroring,
 Stage Manager and user switcher.
-Each icon comes from Oxygen's symbolic tray
-artwork
-.Pa ( applets/22x22 ) ,
-using the nearest Plasma applet where available.
+Each icon comes from symbolic tray artwork
+.Pa ( applets/22x22 ,
+with Oxygen as
+fallback), using the nearest Plasma applet where available.
 The tray uses neither plain application nor mimetype icons.
 .Pp
 .Pa src/menubar/status.c
@@ -176,9 +177,9 @@ The 292-byte own-process range has SHA-256
 \f(CRfe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67\fR;
 REA reconstructs the registry access but loses the authenticated return.
 .Pp
-The legacy bridge in
-.Pa src/menubar/status-activation.c
-admits ControlCenter
+The retired legacy bridge
+.Pa ( status-activation.c )
+admitted ControlCenter
 UUID \f(CR222bb8872e443d95bed581f8c80d8805\fR, not this build.
 Its closure and
 activation entries are \f(CR0x100350be4\fR and \f(CR0x10036a970\fR.

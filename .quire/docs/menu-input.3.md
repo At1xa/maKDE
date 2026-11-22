@@ -63,7 +63,7 @@ Handled cancellation uses the session's cancellation and wake-event lifecycle.
 `src/menubar/menu-sources.c`
 : Placed source lookup and slot-relative coordinates.
 
-`src/menubar/bar.mm`
+`src/menubar/bar.c`
 : Current layout reader and native popup presentation.
 
 `tests/menu-session.m`

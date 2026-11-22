@@ -2,7 +2,7 @@
 package.path = (arg[0]:match('^(.*)/') or '.') .. '/?.lua;' .. package.path
 local owners = require('status-owners')
 local usage = 'usage: status-owners TOOL; status-owners apply TOOL RECORD LOG COMMAND...; '
-	.. 'status-owners restore RECORD LOG COMMAND...'
+	.. 'status-owners restore|status RECORD LOG COMMAND...'
 local function command(from)
 	local argv = {}
 	for i = from, #arg do argv[#argv + 1] = arg[i] end
@@ -20,6 +20,15 @@ local ok, result = pcall(function()
 	elseif arg[1] == 'restore' then
 		local record, log = arg[2], arg[3]
 		local _, failed = owners.run(command(4), 'off', owners.recorded(record), log)
+		return #failed == 0
+	elseif arg[1] == 'status' then
+		local record, log = arg[2], arg[3]
+		local pids = owners.recorded(record)
+		if #pids == 0 then
+			io.stdout:write('ERROR: no active status owners.\n')
+			return false
+		end
+		local _, failed = owners.run(command(4), 'status', pids, log)
 		return #failed == 0
 	end
 	assert(#arg == 1, usage)

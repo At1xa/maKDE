@@ -7,9 +7,8 @@ local state = os.tmpname()
 os.remove(state)
 runtime.setup('/nonexistent/mak4', state)
 check(runtime.app('finder-preview') == 'Finder' and runtime.app('dock-tile') == 'Dock'
-	and runtime.app('menubar-icons-cc') == 'ControlCenter'
-	and runtime.app('menubar-icons-input') == 'TextInputMenuAgent', 'runtimes map to their apps')
-check(runtime.dylib('menubar-icons-input') == '/nonexistent/mak4/build/menubar-icons.dylib'
+	and runtime.app('dock-background') == 'Dock', 'runtimes map to their apps')
+check(runtime.dylib('finder-preview') == '/nonexistent/mak4/build/finder-preview.dylib'
 	and runtime.dylib('dock-tile') == '/nonexistent/mak4/build/dock-tile.dylib', 'runtimes map to libraries')
 runtime.tidy()
 -- exited times out on a live child, sees its exit, accepts an unreaped zombie,

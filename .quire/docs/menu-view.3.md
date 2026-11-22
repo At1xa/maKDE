@@ -81,7 +81,7 @@ including repeated calls without a registered class.
 `src/menubar/menu-view.m`
 : Dynamic class, drawing, KVO, input and accessibility ownership.
 
-`src/menubar/bar.mm`
+`src/menubar/bar.c`
 : Popup-session, Space and clock callbacks.
 
 `tests/menu-view.m`

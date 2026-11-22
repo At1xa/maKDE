@@ -108,7 +108,7 @@ main(int argc, char **argv)
 		for (cycle = 0; cycle < 8; cycle++) {
 			CHECK(!strncmp(call("set", argv[2]), "PASS:", 5));
 			for (i = 0; i < 3; i++) {
-				id oxygen;
+				id styled;
 
 				button = [window standardWindowButton:i];
 				[button layoutSubtreeIfNeeded];
@@ -119,11 +119,11 @@ main(int argc, char **argv)
 				CHECK(NSEqualRects(button.frame, frames[i]) && !button.hidden);
 				CHECK(button.trackingAreas.count == tracking[i] + 1);
 				/* Compatibility renderers still use the cell entry point. */
-				oxygen = button.layer.contents;
+				styled = button.layer.contents;
 				button.layer.contents = nil;
 				((void (*)(id, SEL, NSRect, id))objc_msgSend)(button.cell,
 				    selector, button.bounds, button);
-				CHECK(button.layer.contents == oxygen);
+				CHECK(button.layer.contents == styled);
 			}
 			CHECK([window standardWindowButton:0].layer.contents !=
 			    [window standardWindowButton:1].layer.contents);

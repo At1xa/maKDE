@@ -5,7 +5,7 @@
 .Nm mak4-implementation
 .Nd implementation map and ownership
 .Sh DESCRIPTION
-mak4 targets macOS 14.5 on Apple silicon.
+mak4 targets macOS 27.2.1 build 26B131 on Apple silicon.
 Private runtime hooks admit the running image UUID, instruction signatures
 and selector encodings before interception.
 Native ownership
@@ -44,14 +44,14 @@ loads through
 or LLDB, and controls the runtime through a request file.
 Runtime and height records identify the WindowServer PID.
 Replacement restores the previous runtime and reapplies recorded height.
-.It Pa src/inject/main.cpp , Pa src/inject/bootstrap.S
+.It Pa src/inject/main.c , Pa src/inject/bootstrap.S
 arm64e Mach and pthread loader, sandbox read extensions and authenticated calls.
 Unconfirmed worker exit retains mappings.
 Changed libraries have distinct paths and Objective-C class names.
 Mapping reclamation
 .Pq Xr mak4-reclaim 8
 defines worker-exit ownership.
-.It Pa src/menubar/control-port.hpp
+.It Pa src/menubar/control-client.h
 Menu-runtime control on the owner's main run loop.
 WindowServer instead uses an event-driven request file.
 Replaced WindowServer runtimes stay loaded; the runtime exports only \f(CRmenubar_run\fR.
@@ -88,13 +88,13 @@ The runtime layout and recovery rules are in
 .Xr mak4-runtime-failures 7 .
 .Sh Panel and menus
 .Bl -tag -width Ds
-.It Pa src/panel/panel-host.mm
+.It Pa src/panel/panel-host.m , Pa src/panel/host-state.c
 Composes menu, tray, task and clock content per Space.
 The host selects each Space's menu from its front-application map.
 Panel modules
 .Pq Xr mak4-panel 7
 define state and endpoint ownership.
-.It Pa src/menubar/bar.mm
+.It Pa src/menubar/bar.c
 Reads NSMenuItem content and preserves NSMenu actions, validation and submenus.
 Scoped tracking hooks provide switching, cancellation and accessibility.
 Integrated sources publish titles; panel presses return through \f(CRremote-open\fR at pushed slots.
@@ -111,18 +111,18 @@ Restoration rebuilds current menus and displays and republishes fresh source IDs
 Menu ownership
 .Pq Xr mak4-menu-ownership 7
 defines the admitted boundary.
-.It Pa src/menubar/status-lifecycle.m , Pa src/menubar/status-model.c
+.It Pa src/menubar/status-lifecycle.c , Pa src/menubar/status-model.c
 Own base-item construction, custom-model retirement, backing gates and restoration.
 Admission checks build, layout, instructions and method encodings.
 Failed restoration retains windowless state for retry.
 Status lifecycle
 .Pq Xr mak4-status-lifecycle 9
 defines subclass and custom-view boundaries.
-.It Pa src/menubar/status-contract.c , Pa src/menubar/icon-owner.m
+.It Pa src/menubar/status-contract.c , Pa src/menubar/icon-owner.c
 Admit native status consumers and enumerate logical items with weak references.
 Local lifecycle notifications include windowless creation and replacement.
 Native window notifications cover uncovered owners.
-.It Pa src/menubar/status-canvas.c , Pa src/menubar/status-pixels.c , Pa src/menubar/status-view.m
+.It Pa src/menubar/status-canvas.c , Pa src/menubar/status-pixels.c , Pa src/menubar/status-view.c
 Private reusable bitmap drawing, immutable IOSurface publication and Cocoa rendering.
 Identical pixels reuse the published frame; changes allocate a fresh surface.
 Drawing failures preserve the previous published frame.
@@ -134,16 +134,12 @@ Queue pressure retains unpublished state for retry; session replacement invalida
 Status stages
 .Pq Xr mak4-status-items 7
 define remaining transport requirements.
-.It Pa src/menubar/status.mm
+.It Pa src/menubar/status.c
 Hosts uncovered views and routes pixels, input and popup placement.
 Restoration returns original parents, constraints, classes, geometry and actions.
 Tray contracts
 .Pq Xr mak4-tray 7
 describe slot placement and module switching.
-.It Pa src/menubar/icons.cpp
-Replacement icon views and native state observers.
-Original icon views remain retained for restoration.
-Owned views use KDE cells and the admitted module action bridge.
 .It Pa src/menubar/raster-cache.c , Pa src/menubar/raster-stretch.c , Pa src/menubar/mask-image.m
 Bounded rendered-image cache and compact blur masks.
 Panel rasters
@@ -182,7 +178,7 @@ Each button and preview releases retained state at destruction.
 .El
 .Sh Other runtimes
 .Bl -tag -width Ds
-.It Pa src/buttons/runtime.cpp , Pa src/dock/frame.hpp , Pa src/dock/services.cpp
+.It Pa src/buttons/runtime.c , Pa src/dock/frame.h , Pa src/dock/services.c
 Native button artwork, FrameSvg composition and Dock styling.
 Dock compatibility
 .Pq Xr mak4-dock 7

@@ -37,7 +37,7 @@ owner
 
 panel
 : The mak4 replacement for the menu bar of Apple.
-  Code: `panel-host.mm`.
+  Code: `panel-host.m`.
 
 probe
 : A program that checks one native routine in the process of the probe.

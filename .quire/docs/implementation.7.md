@@ -1,6 +1,6 @@
 implementation map and ownership
 
-mak4 targets macOS 14.5 on Apple silicon.
+mak4 targets macOS 27.2.1 build 26B131 on Apple silicon.
 Private runtime hooks admit the running image UUID, instruction signatures
 and selector encodings before interception.
 [Native ownership](menu-ownership.7.md) separates replacement components
@@ -39,13 +39,13 @@ from native services retained for compatibility.
   Runtime and height records identify the WindowServer PID.
   Replacement restores the previous runtime and reapplies recorded height.
 
-`src/inject/main.cpp`, `src/inject/bootstrap.S`
+`src/inject/main.c`, `src/inject/bootstrap.S`
 : arm64e Mach and pthread loader, sandbox read extensions and authenticated calls.
   Unconfirmed worker exit retains mappings.
   Changed libraries have distinct paths and Objective-C class names.
   [Mapping reclamation](reclaim.8.md) defines worker-exit ownership.
 
-`src/menubar/control-port.hpp`
+`src/menubar/control-client.h`
 : Menu-runtime control on the owner's main run loop.
   WindowServer instead uses an event-driven request file.
   Replaced WindowServer runtimes stay loaded; the runtime exports only `menubar_run`.
@@ -81,12 +81,12 @@ runtime-failures(7).
 
 ## Panel and menus
 
-`src/panel/panel-host.mm`
+`src/panel/panel-host.m`, `src/panel/host-state.c`
 : Composes menu, tray, task and clock content per Space.
   The host selects each Space's menu from its front-application map.
   [Panel modules](panel.7.md) define state and endpoint ownership.
 
-`src/menubar/bar.mm`
+`src/menubar/bar.c`
 : Reads NSMenuItem content and preserves NSMenu actions, validation and submenus.
   Scoped tracking hooks provide switching, cancellation and accessibility.
   Integrated sources publish titles; panel presses return through `remote-open` at pushed slots.
@@ -102,18 +102,18 @@ runtime-failures(7).
   Restoration rebuilds current menus and displays and republishes fresh source IDs.
   [Menu ownership](menu-ownership.7.md) defines the admitted boundary.
 
-`src/menubar/status-lifecycle.m`, `src/menubar/status-model.c`
+`src/menubar/status-lifecycle.c`, `src/menubar/status-model.c`
 : Own base-item construction, custom-model retirement, backing gates and restoration.
   Admission checks build, layout, instructions and method encodings.
   Failed restoration retains windowless state for retry.
   [Status lifecycle](status-lifecycle.9.md) defines subclass and custom-view boundaries.
 
-`src/menubar/status-contract.c`, `src/menubar/icon-owner.m`
+`src/menubar/status-contract.c`, `src/menubar/icon-owner.c`
 : Admit native status consumers and enumerate logical items with weak references.
   Local lifecycle notifications include windowless creation and replacement.
   Native window notifications cover uncovered owners.
 
-`src/menubar/status-canvas.c`, `src/menubar/status-pixels.c`, `src/menubar/status-view.m`
+`src/menubar/status-canvas.c`, `src/menubar/status-pixels.c`, `src/menubar/status-view.c`
 : Private reusable bitmap drawing, immutable IOSurface publication and Cocoa rendering.
   Identical pixels reuse the published frame; changes allocate a fresh surface.
   Drawing failures preserve the previous published frame.
@@ -125,15 +125,10 @@ runtime-failures(7).
   Queue pressure retains unpublished state for retry; session replacement invalidates frame caches.
   [Status stages](status-items.7.md) define remaining transport requirements.
 
-`src/menubar/status.mm`
+`src/menubar/status.c`
 : Hosts uncovered views and routes pixels, input and popup placement.
   Restoration returns original parents, constraints, classes, geometry and actions.
   [Tray contracts](tray.7.md) describe slot placement and module switching.
-
-`src/menubar/icons.cpp`
-: Replacement icon views and native state observers.
-  Original icon views remain retained for restoration.
-  Owned views use KDE cells and the admitted module action bridge.
 
 `src/menubar/raster-cache.c`, `src/menubar/raster-stretch.c`, `src/menubar/mask-image.m`
 : Bounded rendered-image cache and compact blur masks.
@@ -172,7 +167,7 @@ QuartzCore supplies and recycles result surfaces.
 
 ## Other runtimes
 
-`src/buttons/runtime.cpp`, `src/dock/frame.hpp`, `src/dock/services.cpp`
+`src/buttons/runtime.c`, `src/dock/frame.h`, `src/dock/services.c`
 : Native button artwork, FrameSvg composition and Dock styling.
   [Dock compatibility](dock.7.md) defines service ownership separately.
 

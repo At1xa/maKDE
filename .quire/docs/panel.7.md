@@ -164,7 +164,7 @@ Other poses
 
 ## FILES
 
-`src/panel/panel-host.mm`
+`src/panel/panel-host.m`, `src/panel/host-state.c`
 : The host.
 
 `src/panel/input-region.c`
@@ -181,10 +181,10 @@ Other poses
   Menu and status owners require readable artwork when configured and an
   integrated panel. Menu owners also validate the font.
 
-`src/menubar/surface-config.hpp`
-: The caller adapter for geometry and colour.
+`src/menubar/surface.h`
+: Shared geometry and colour configuration interface.
 
-`panel-background.hpp`
+`src/menubar/panel-background.m`
 : Puts the cached artwork, backdrop and shadow in the panel window.
 
 `src/menubar/remote.h`

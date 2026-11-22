@@ -76,7 +76,7 @@ including repeated calls without a class.
 `src/menubar/menu-accessibility.m`
 : Dynamic accessibility class, identity reconciliation and deferred actions.
 
-`src/menubar/bar.mm`
+`src/menubar/bar.c`
 : Menu-model and popup-session callbacks.
 
 `tests/menu-accessibility.m`

@@ -12,7 +12,7 @@ The images are committed under `assets/buttons`.
 
 ### Controller
 
-`src/buttons/controller.mm` loads the runtime into each eligible app.
+`src/buttons/controller.c` loads the runtime into each eligible app.
 
 Eligible app
 : A regular app, or an accessory `.app` outside the system directories.
