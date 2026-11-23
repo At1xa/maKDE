@@ -1,15 +1,3 @@
-/*
- * The supervisor of a panel process, recorded as its PID. With --guard (the
- * host only) it also restores the desktop. It keeps the host
- * out of the starting shell's session and guarantees the desktop is never
- * left with neither the panel nor the native menu bar and Dock: a host that
- * ends without being stopped (killed, crashed, taken down with whatever
- * started it) has mak4 put the native menu bar and Dock back. A stop
- * (SIGTERM, as panel off and reload send) reaches the host and restores
- * nothing here; panel off does that itself. A host that fails while starting
- * is left to the panel on that started it, which stops this supervisor:
- * it ends once the host it stopped has been reaped.
- */
 #include <errno.h>
 #include <libgen.h>
 #include <limits.h>
@@ -21,110 +9,191 @@
 #include <time.h>
 #include <unistd.h>
 
-#define STARTUP 10 /* seconds */
-
-/* Seconds a host may take to start; tests shorten it. */
-static long
-startup(void)
-{
-	const char *value = getenv("MAK4_PANEL_STARTUP");
-
-	return value && *value ? strtol(value, NULL, 10) : STARTUP;
-}
-
-static volatile sig_atomic_t stopping;
-static pid_t host;
+static volatile sig_atomic_t stopping, host;
 
 static void
-stop(int signal)
+stop(int sig)
 {
+	int saved = errno;
+
 	stopping = 1;
 	if (host > 0)
-		kill(host, signal);
+		kill(host, sig);
+	errno = saved;
 }
 
-/* mak4 panel off, detached, after this supervisor is gone. */
-static void
-restore(const char *program)
+static time_t
+now(void)
 {
-	char path[PATH_MAX], mak4[PATH_MAX + 8];
-	const char *chosen = getenv("MAK4_PANEL_RESTORE");
-	pid_t pid;
+	struct timespec ts;
 
-	/* A test names its own restore program. */
-	if (chosen && *chosen)
-		snprintf(mak4, sizeof(mak4), "%s", chosen);
-	else if (!realpath(program, path))
-		return;
-	else
-		snprintf(mak4, sizeof(mak4), "%s/mak4", dirname(path));
-	if ((pid = fork()) != 0)
-		return;
-	setsid();
+	return clock_gettime(CLOCK_MONOTONIC, &ts) ? time(NULL) : ts.tv_sec;
+}
+
+static long
+startup_seconds(void)
+{
+	const char *value = getenv("MKD_PANEL_STARTUP");
+	char *end;
+	long seconds;
+
+	if (!value || !*value)
+		return 10;
+	errno = 0;
+	seconds = strtol(value, &end, 10);
+	return errno || *end || seconds < 0 ? 10 : seconds;
+}
+
+static int
+valid_module(const char *name)
+{
+	size_t i;
+
+	if (!*name || *name == '-' || !strcmp(name, ".") ||
+	    !strcmp(name, ".."))
+		return 0;
+	for (i = 0; name[i]; i++)
+		if (i >= 63 || name[i] == '/' || (unsigned char)name[i] <= ' ')
+			return 0;
+	return 1;
+}
+
+static int
+pidfile_published(void)
+{
+	const char *path = getenv("MKD_PANEL_PIDFILE");
+	FILE *f;
+	char buf[64], *end;
+	long pid;
+
+	if (!path || !*path || !(f = fopen(path, "r")))
+		return 0;
+	if (!fgets(buf, sizeof(buf), f)) {
+		fclose(f);
+		return 0;
+	}
+	fclose(f);
+	errno = 0;
+	pid = strtol(buf, &end, 10);
+	return !errno && end != buf && pid == (long)getpid();
+}
+
+static void
+restore(const char *module, const char *program)
+{
+	const char *command = getenv("MKD_PANEL_RESTORE");
+	const char *option = module, *verb = "off";
+	char path[PATH_MAX], fallback[PATH_MAX + 8];
+
+	if (!strcmp(module, "panel")) {
+		option = "-p";
+		verb = "0";
+	} else if (!strcmp(module, "menu-bar")) {
+		option = "-m";
+		verb = "0";
+	}
+	if (!command || !*command) {
+		if (!realpath(program, path))
+			return;
+		snprintf(fallback, sizeof(fallback), "%s/mkd", dirname(path));
+		command = fallback;
+	}
+	/* Restoration must outlive the supervised session. */
 	if (fork() != 0)
+		return;
+	if (setsid() < 0 || fork() != 0)
 		_exit(0);
-	sleep(1);
-	execl(mak4, mak4, "panel", "off", (char *)NULL);
+	execl(command, command, option, verb, (char *)NULL);
 	_exit(127);
+}
+
+static int
+supervise(char **command)
+{
+	struct sigaction action = { 0 };
+	sigset_t blocked, old;
+	const char *ready;
+	int status;
+
+	/* Hold stop requests until the child has a PID and its own handlers.
+	 */
+	sigemptyset(&blocked);
+	sigaddset(&blocked, SIGTERM);
+	sigaddset(&blocked, SIGINT);
+	action.sa_handler = stop;
+	sigemptyset(&action.sa_mask);
+	if (sigprocmask(SIG_BLOCK, &blocked, &old) < 0 ||
+	    sigaction(SIGTERM, &action, NULL) < 0 ||
+	    sigaction(SIGINT, &action, NULL) < 0)
+		return -1;
+	host = fork();
+	if (host < 0)
+		return -1;
+	if (!host) {
+		signal(SIGTERM, SIG_DFL);
+		signal(SIGINT, SIG_DFL);
+		sigprocmask(SIG_SETMASK, &old, NULL);
+		execvp(command[0], command);
+		perror("panel session exec");
+		_exit(127);
+	}
+	/* Only the host writes readiness. Its close must reach the launcher.
+	 */
+	ready = getenv("MKD_PANEL_READY_FD");
+	if (ready && !strcmp(ready, "3")) {
+		close(3);
+		unsetenv("MKD_PANEL_READY_FD");
+	}
+	sigprocmask(SIG_SETMASK, &old, NULL);
+	while (waitpid(host, &status, 0) < 0)
+		if (errno != EINTR)
+			return -1;
+	host = 0;
+	return status;
 }
 
 int
 main(int argc, char **argv)
 {
-	struct sigaction action = {0};
-	sigset_t block, old;
-	time_t started;
-	int status;
-	int guard = 0;
+	const char *module = NULL;
+	time_t start;
+	int status, signaled, code;
 
-	if (argc > 1 && !strcmp(argv[1], "--guard")) {
-		guard = 1;
+	if (argc > 1 && !strcmp(argv[1], "--guard"))
+		module = "panel";
+	else if (argc > 1 && !strncmp(argv[1], "--guard=", 8))
+		module = argv[1] + 8;
+	if (module) {
+		if (!valid_module(module)) {
+			fputs("panel session: invalid guard module\n", stderr);
+			return 2;
+		}
 		argv++;
 		argc--;
 	}
 	if (argc < 2)
 		return 2;
-	if (signal(SIGHUP, SIG_IGN) == SIG_ERR) {
-		perror("panel session signal");
+	if (signal(SIGHUP, SIG_IGN) == SIG_ERR ||
+	    (getsid(0) != getpid() && setsid() < 0)) {
+		perror("panel session");
 		return 1;
 	}
-	if (setsid() < 0) {
-		fprintf(stderr, "panel session: %s\n", strerror(errno));
+	start = now();
+	status = supervise(argv + 1);
+	if (status < 0) {
+		perror("panel session supervisor");
 		return 1;
 	}
-	/* A stop before the host exists is held until it can reach it. */
-	sigemptyset(&block);
-	sigaddset(&block, SIGTERM);
-	sigaddset(&block, SIGINT);
-	sigprocmask(SIG_BLOCK, &block, &old);
-	action.sa_handler = stop;
-	sigaction(SIGTERM, &action, NULL);
-	sigaction(SIGINT, &action, NULL);
-	started = time(NULL);
-	if ((host = fork()) < 0) {
-		perror("panel session fork");
-		return 1;
+	signaled = WIFSIGNALED(status);
+	code = signaled ? WTERMSIG(status) : WEXITSTATUS(status);
+	if (module && !stopping &&
+	    ((!getenv("MKD_PANEL_STARTUP") && pidfile_published()) ||
+	     now() - start >= startup_seconds())) {
+		fprintf(stderr,
+		        "panel host ended unexpectedly (%s %d); restoring the "
+		        "native menu bar and Dock\n",
+		        signaled ? "signal" : "status", code);
+		restore(module, argv[1]);
 	}
-	if (host == 0) {
-		signal(SIGTERM, SIG_DFL);
-		signal(SIGINT, SIG_DFL);
-		sigprocmask(SIG_SETMASK, &old, NULL);
-		execvp(argv[1], argv + 1);
-		fprintf(stderr, "panel session exec: %s\n", strerror(errno));
-		_exit(127);
-	}
-	sigprocmask(SIG_SETMASK, &old, NULL);
-	while (waitpid(host, &status, 0) < 0)
-		if (errno != EINTR)
-			return 1;
-	if (guard && !stopping && time(NULL) - started >= startup()) {
-		fprintf(stderr, "panel host ended unexpectedly (%s %d); "
-		    "restoring the native menu bar and Dock\n",
-		    WIFSIGNALED(status) ? "signal" : "status",
-		    WIFSIGNALED(status) ? WTERMSIG(status) : WEXITSTATUS(status));
-		restore(argv[1]);
-	}
-	if (WIFSIGNALED(status))
-		return 128 + WTERMSIG(status);
-	return WEXITSTATUS(status);
+	return signaled ? 128 + code : code;
 }

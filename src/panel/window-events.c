@@ -1,194 +1,564 @@
-/* SkyLight 995bcbdd56563d16bfa10ab357c2a13e:
- * SLSRequestNotificationsForWindows at 0x185cc2830 replaces one connection's
- * window list. CGXPostWindowNotification at 0x185e191a4 sends a uint32 ID.
- */
+#include <ApplicationServices/ApplicationServices.h>
 #include <Block.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../menubar/skylight-build.h"
 #include "window-events.h"
 
-typedef void (*Notice)(uint32_t, void *, uint32_t, void *);
-typedef int (*Register)(uint32_t, Notice, uint32_t, void *);
-typedef int (*Request)(uint32_t, const uint32_t *, uint32_t);
-
-struct mak4_window_events {
-	Register remove;
-	Request request;
-	uint32_t connection, *ids, *scratch;
-	size_t count, capacity, scratch_capacity, registrations;
-	uintptr_t token;
-	unsigned references;
-	int stopped, subscribed;
-	void (^changed)(uint32_t, uint32_t);
+typedef struct mkd_window_events WindowEvents;
+typedef struct mkd_status_notice StatusNotice;
+typedef struct mkd_window_moves WindowMoves;
+typedef void (*Notify)(uint32_t, void *, uint32_t, void *);
+struct window_set {
+	uint32_t *ids;
+	size_t count, capacity;
 };
-
-static const uint32_t types[] = {0x324, 0x326, 0x32b, 0x330};
+struct mkd_window_events {
+	struct window_set active, scratch;
+	size_t registered;
+	uintptr_t token;
+	unsigned refs;
+	int connection, stop, move_pending;
+	uint32_t move_type, move_window;
+	void (^callback)(uint32_t, uint32_t);
+};
+struct mkd_status_notice {
+	StatusNotice *next;
+	uintptr_t token;
+	unsigned refs;
+	int connection, pending, registered, stopped;
+	void (^callback)(void);
+};
+struct move_observer {
+	struct move_observer *next;
+	WindowMoves *owner;
+	AXObserverRef observer;
+	AXUIElementRef app;
+	pid_t pid;
+	int registering;
+};
+struct mkd_window_moves {
+	struct move_observer *head;
+	void (^callback)(void);
+	size_t count;
+};
+enum {
+	STATUS_CHANGED = 0x335
+};
+static const uint32_t event_types[] = { MKD_WIN_EVENT_DESTROYED,
+                                        MKD_WIN_EVENT_MOVED,
+                                        MKD_WIN_EVENT_REFRESH,
+                                        MKD_WIN_EVENT_OFFSCREEN };
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static struct mak4_window_events *current;
+static WindowEvents *current_events;
+static StatusNotice *notices;
 static uintptr_t serial;
+static pthread_once_t sky_once = PTHREAD_ONCE_INIT;
+static struct {
+	int (*add)(int, Notify, uint32_t, void *),
+		(*rem)(int, Notify, uint32_t, void *);
+	int (*req)(int, const uint32_t *, uint32_t);
+} sky;
+static void
+sky_init(void)
+{
+	sky.add = mkd_skylight_sym("SLSRegisterConnectionNotifyProc");
+	sky.rem = mkd_skylight_sym("SLSRemoveConnectionNotifyProc");
+	sky.req = mkd_skylight_sym("SLSRequestNotificationsForWindows");
+}
+static void
+run_callback(void (^callback)(void))
+{
+	void (^copy)(void) = Block_copy(callback);
+
+	if (copy) {
+		copy();
+		Block_release(copy);
+	}
+}
 
 static int
-compare(const void *a, const void *b)
+event_connection(int needs_windows)
+{
+	pthread_once(&sky_once, sky_init);
+	if (!sky.add || !sky.rem || (needs_windows && !sky.req))
+		return 0;
+	return mkd_skylight_conn();
+}
+
+static int
+compare_windows(const void *a, const void *b)
 {
 	uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
 
 	return (x > y) - (x < y);
 }
 
-static void
-release(struct mak4_window_events *events)
+static int
+accepts_event(const WindowEvents *events, uint32_t type, uint32_t window)
 {
-	int last;
+	const struct window_set *set = &events->active;
+
+	if (events->stop)
+		return 0;
+	return type == MKD_WIN_EVENT_REFRESH ||
+	       (set->count && bsearch(&window, set->ids, set->count,
+	                              sizeof(window), compare_windows));
+}
+
+static void
+release_events(WindowEvents *events)
+{
+	unsigned refs;
 
 	pthread_mutex_lock(&lock);
-	last = !--events->references;
+	refs = --events->refs;
 	pthread_mutex_unlock(&lock);
-	if (!last)
+	if (refs)
 		return;
-	Block_release(events->changed);
-	free(events->ids);
-	free(events->scratch);
+	Block_release(events->callback);
+	free(events->active.ids);
+	free(events->scratch.ids);
 	free(events);
 }
 
 static void
-receive(uint32_t type, void *bytes, uint32_t size, void *context)
+receive_event(uint32_t type, void *data, uint32_t size, void *context)
 {
-	struct mak4_window_events *events;
+	WindowEvents *events;
 	uint32_t window;
+	int coalesce = type == MKD_WIN_EVENT_MOVED ||
+	               type == MKD_WIN_EVENT_DESTROYED ||
+	               type == MKD_WIN_EVENT_OFFSCREEN;
 
-	if (!bytes || size != sizeof(window))
+	if (!data || size != sizeof(window))
 		return;
-	memcpy(&window, bytes, sizeof(window));
-	/* Resolve the token before accessing a possibly retired owner. */
+	memcpy(&window, data, sizeof(window));
 	pthread_mutex_lock(&lock);
-	events = current;
-	if (!events || events->token != (uintptr_t)context) {
+	events = current_events;
+	if (!events || events->token != (uintptr_t)context ||
+	    !accepts_event(events, type, window)) {
 		pthread_mutex_unlock(&lock);
 		return;
 	}
-	++events->references;
+	if (coalesce) {
+		events->move_type = type;
+		events->move_window = window;
+		if (events->move_pending) {
+			pthread_mutex_unlock(&lock);
+			return;
+		}
+		events->move_pending = 1;
+	}
+	events->refs++;
 	pthread_mutex_unlock(&lock);
 	dispatch_async(dispatch_get_main_queue(), ^{
-		if (!events->stopped && (type == 0x32b || (events->count &&
-		    bsearch(&window, events->ids, events->count,
-		    sizeof(window), compare))))
-			events->changed(type, window);
-		release(events);
+	  uint32_t current = type, identifier = window;
+
+	  if (coalesce) {
+		  pthread_mutex_lock(&lock);
+		  events->move_pending = 0;
+		  current = events->move_type;
+		  identifier = events->move_window;
+		  pthread_mutex_unlock(&lock);
+	  }
+	  /* A main-queue subscription change may have withdrawn this ID. */
+	  if (accepts_event(events, current, identifier))
+		  events->callback(current, identifier);
+	  release_events(events);
 	});
 }
 
-struct mak4_window_events *
-mak4_window_events_start(void (^changed)(uint32_t, uint32_t))
+WindowEvents *
+mkd_window_events_start(void (^callback)(uint32_t, uint32_t))
 {
-	Register add, remove;
-	Request request;
-	uint32_t (*connection)(void);
-	struct mak4_window_events *events;
-	size_t i;
+	WindowEvents *events;
+	int connection;
 
-	if (!changed)
-		return NULL;
-	add = dlsym(RTLD_DEFAULT, "SLSRegisterConnectionNotifyProc");
-	remove = dlsym(RTLD_DEFAULT, "SLSRemoveConnectionNotifyProc");
-	request = dlsym(RTLD_DEFAULT, "SLSRequestNotificationsForWindows");
-	connection = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-	if (!mak4_skylight_build(add) || !mak4_skylight_build(remove) || !mak4_skylight_build(request) ||
-	    !mak4_skylight_build(connection))
+	if (!callback || !(connection = event_connection(1)))
 		return NULL;
 	events = calloc(1, sizeof(*events));
 	if (!events)
 		return NULL;
-	events->references = 1;
-	events->remove = remove;
-	events->request = request;
-	events->connection = connection();
-	events->changed = Block_copy(changed);
+	events->refs = 1;
+	events->connection = connection;
+	events->callback = Block_copy(callback);
+	if (!events->callback) {
+		free(events);
+		return NULL;
+	}
 	pthread_mutex_lock(&lock);
-	if (current || serial == UINTPTR_MAX) {
+	if (current_events || serial == UINTPTR_MAX) {
 		pthread_mutex_unlock(&lock);
-		release(events);
+		release_events(events);
 		return NULL;
 	}
 	events->token = ++serial;
-	current = events;
+	current_events = events;
 	pthread_mutex_unlock(&lock);
-	for (i = 0; i < sizeof(types) / sizeof(*types); i++) {
-		if (add(events->connection, receive, types[i],
-		    (void *)events->token)) {
-			mak4_window_events_stop(events);
+	while (events->registered <
+	       sizeof(event_types) / sizeof(*event_types)) {
+		if (sky.add(connection, receive_event,
+		            event_types[events->registered],
+		            (void *)events->token)) {
+			mkd_window_events_stop(events);
 			return NULL;
 		}
-		++events->registrations;
+		events->registered++;
 	}
 	return events;
 }
 
-int
-mak4_window_events_watch(struct mak4_window_events *events,
-    const uint32_t *ids, size_t count)
+static int
+same_windows(const struct window_set *set, const uint32_t *ids, size_t count)
 {
-	uint32_t *scratch;
-	size_t i, unique = 0, capacity;
+	return set->count == count &&
+	       (!count || !memcmp(set->ids, ids, count * sizeof(*ids)));
+}
 
-	if (!events || events->stopped || (count && !ids) ||
-	    count > UINT32_MAX || count > SIZE_MAX / sizeof(*ids))
-		return -1;
-	if (count > events->scratch_capacity) {
-		scratch = realloc(events->scratch, count * sizeof(*scratch));
-		if (!scratch)
+static int
+prepare_windows(struct window_set *set, const uint32_t *ids, size_t count)
+{
+	size_t i, used = 0;
+
+	if (count > set->capacity) {
+		uint32_t *grown = realloc(set->ids, count * sizeof(*ids));
+
+		if (!grown)
 			return -1;
-		events->scratch = scratch;
-		events->scratch_capacity = count;
+		set->ids = grown;
+		set->capacity = count;
 	}
-	if (count) {
-		memcpy(events->scratch, ids, count * sizeof(*ids));
-		qsort(events->scratch, count, sizeof(*ids), compare);
+	if (count)
+		memcpy(set->ids, ids, count * sizeof(*ids));
+	if (count > 1)
+		qsort(set->ids, count, sizeof(*ids), compare_windows);
+	for (i = 0; i < count; i++) {
+		uint32_t window = set->ids[i];
+
+		if (window && (!used || set->ids[used - 1] != window))
+			set->ids[used++] = window;
 	}
-	for (i = 0; i < count; i++)
-		if (events->scratch[i] && (!unique ||
-		    events->scratch[i] != events->scratch[unique - 1]))
-			events->scratch[unique++] = events->scratch[i];
-	if (unique == events->count && (!unique ||
-	    !memcmp(events->ids, events->scratch, unique * sizeof(*ids))))
-		return 0;
-	if (events->request(events->connection,
-	    unique ? events->scratch : NULL, (uint32_t)unique))
+	set->count = used;
+	return 0;
+}
+
+int
+mkd_window_events_watch(WindowEvents *events, const uint32_t *ids,
+                         size_t count)
+{
+	struct window_set previous, *next;
+
+	if (!events || events->stop || (count && !ids) || count > UINT32_MAX ||
+	    count > SIZE_MAX / sizeof(*ids))
 		return -1;
-	events->subscribed = 1;
-	scratch = events->ids;
-	capacity = events->capacity;
-	events->ids = events->scratch;
-	events->capacity = events->scratch_capacity;
-	events->count = unique;
-	events->scratch = scratch;
-	events->scratch_capacity = capacity;
+	next = &events->scratch;
+	if (same_windows(&events->active, ids, count) ||
+	    (count && same_windows(next, ids, count)))
+		return 0;
+	if (prepare_windows(next, ids, count) < 0)
+		return -1;
+	if (same_windows(&events->active, next->ids, next->count)) {
+		/* Keep the caller's order for repeated coverage snapshots. */
+		memcpy(next->ids, ids, count * sizeof(*ids));
+		next->count = count;
+		return 0;
+	}
+	if (sky.req(events->connection, next->count ? next->ids : NULL,
+	            (uint32_t)next->count)) {
+		next->count = 0;
+		return -1;
+	}
+	/* Publish only the set accepted by the server. */
+	pthread_mutex_lock(&lock);
+	previous = events->active;
+	events->active = *next;
+	*next = previous;
+	next->count = 0;
+	pthread_mutex_unlock(&lock);
 	return 1;
 }
 
 void
-mak4_window_events_stop(struct mak4_window_events *events)
+mkd_window_events_stop(WindowEvents *events)
 {
 	size_t i;
 
-	if (!events || events->stopped)
+	if (!events || events->stop)
 		return;
-	events->stopped = 1;
 	pthread_mutex_lock(&lock);
-	if (current == events)
-		current = NULL;
+	events->stop = 1;
+	if (current_events == events)
+		current_events = NULL;
 	pthread_mutex_unlock(&lock);
-	for (i = 0; i < events->registrations; i++)
-		events->remove(events->connection, receive, types[i],
-		    (void *)events->token);
-	if (events->subscribed)
-		events->request(events->connection, NULL, 0);
-	release(events);
+	for (i = 0; i < events->registered; i++)
+		sky.rem(events->connection, receive_event, event_types[i],
+		        (void *)events->token);
+	if (events->active.count)
+		sky.req(events->connection, NULL, 0);
+	release_events(events);
+}
+
+static void
+release_notice(StatusNotice *notice)
+{
+	unsigned refs;
+
+	pthread_mutex_lock(&lock);
+	refs = --notice->refs;
+	pthread_mutex_unlock(&lock);
+	if (!refs)
+		free(notice);
+}
+
+static void
+receive_notice(uint32_t type, void *data, uint32_t size, void *context)
+{
+	StatusNotice *notice;
+
+	(void)data;
+	(void)size;
+	if (type != STATUS_CHANGED)
+		return;
+	pthread_mutex_lock(&lock);
+	for (notice = notices; notice && notice->token != (uintptr_t)context;
+	     notice = notice->next)
+		;
+	if (!notice || notice->stopped || notice->pending) {
+		pthread_mutex_unlock(&lock);
+		return;
+	}
+	notice->pending = 1;
+	notice->refs++;
+	pthread_mutex_unlock(&lock);
+	dispatch_async(dispatch_get_main_queue(), ^{
+	  pthread_mutex_lock(&lock);
+	  notice->pending = 0;
+	  pthread_mutex_unlock(&lock);
+	  /* Stopping in the callback releases the registration's reference. */
+	  if (notice->callback)
+		  run_callback(notice->callback);
+	  release_notice(notice);
+	});
+}
+
+StatusNotice *
+mkd_status_notice_start(void (^callback)(void))
+{
+	StatusNotice *notice;
+	int connection;
+
+	if (!callback || !(connection = event_connection(0)))
+		return NULL;
+	notice = calloc(1, sizeof(*notice));
+	if (!notice)
+		return NULL;
+	notice->refs = 1;
+	notice->connection = connection;
+	notice->callback = Block_copy(callback);
+	pthread_mutex_lock(&lock);
+	if (!notice->callback || serial == UINTPTR_MAX) {
+		pthread_mutex_unlock(&lock);
+		if (notice->callback)
+			Block_release(notice->callback);
+		free(notice);
+		return NULL;
+	}
+	notice->token = ++serial;
+	notice->next = notices;
+	notices = notice;
+	pthread_mutex_unlock(&lock);
+	if (sky.add(connection, receive_notice, STATUS_CHANGED,
+	            (void *)notice->token)) {
+		mkd_status_notice_stop(notice);
+		return NULL;
+	}
+	notice->registered = 1;
+	return notice;
+}
+
+void
+mkd_status_notice_stop(StatusNotice *notice)
+{
+	StatusNotice **link;
+	int active = 0;
+
+	if (!notice)
+		return;
+	pthread_mutex_lock(&lock);
+	if (!notice->stopped) {
+		notice->stopped = 1;
+		active = 1;
+		for (link = &notices; *link; link = &(*link)->next) {
+			if (*link == notice) {
+				*link = notice->next;
+				break;
+			}
+		}
+	}
+	pthread_mutex_unlock(&lock);
+	if (!active)
+		return;
+	if (notice->registered)
+		sky.rem(notice->connection, receive_notice, STATUS_CHANGED,
+		        (void *)notice->token);
+	Block_release(notice->callback);
+	notice->callback = NULL;
+	release_notice(notice);
+}
+
+static void
+free_observer(struct move_observer *watch)
+{
+	if (watch->observer)
+		CFRelease(watch->observer);
+	if (watch->app)
+		CFRelease(watch->app);
+	free(watch);
+}
+
+static void
+cancel_observer(struct move_observer *watch)
+{
+	watch->owner = NULL;
+	CFRunLoopRemoveSource(CFRunLoopGetMain(),
+	                      AXObserverGetRunLoopSource(watch->observer),
+	                      kCFRunLoopCommonModes);
+	if (!watch->registering)
+		free_observer(watch);
+}
+
+static void
+receive_move(AXObserverRef observer, AXUIElementRef element, CFStringRef name,
+             void *context)
+{
+	struct move_observer *watch = context;
+
+	(void)observer;
+	(void)element;
+	(void)name;
+	if (watch->owner)
+		run_callback(watch->owner->callback);
+}
+
+WindowMoves *
+mkd_window_moves_create(void (^callback)(void))
+{
+	WindowMoves *moves = calloc(1, sizeof(*moves));
+
+	if (!moves)
+		abort();
+	moves->callback = Block_copy(callback);
+	return moves;
+}
+
+size_t
+mkd_window_moves_count(const WindowMoves *moves)
+{
+	return moves ? moves->count : 0;
+}
+
+static int
+register_moves(struct move_observer *watch)
+{
+	CFStringRef names[] = { kAXWindowMovedNotification,
+	                        kAXWindowResizedNotification,
+	                        kAXWindowCreatedNotification,
+	                        kAXWindowMiniaturizedNotification,
+	                        kAXWindowDeminiaturizedNotification };
+	size_t i;
+
+	for (i = 0; i < sizeof(names) / sizeof(*names); i++) {
+		AXError error = AXObserverAddNotification(
+			watch->observer, watch->app, names[i], watch);
+
+		if (error && error != kAXErrorNotificationAlreadyRegistered)
+			return 0;
+	}
+	return 1;
+}
+
+void
+mkd_window_moves_watch(WindowMoves *moves, pid_t pid)
+{
+	struct move_observer *watch;
+
+	if (!moves || !moves->callback || pid <= 0 || pid == getpid())
+		return;
+	for (watch = moves->head; watch; watch = watch->next)
+		if (watch->pid == pid)
+			return;
+	watch = calloc(1, sizeof(*watch));
+	if (!watch)
+		abort();
+	if (AXObserverCreate(pid, receive_move, &watch->observer) ||
+	    !watch->observer ||
+	    !(watch->app = AXUIElementCreateApplication(pid))) {
+		free_observer(watch);
+		return;
+	}
+	AXUIElementSetMessagingTimeout(watch->app, 0.5);
+	watch->owner = moves;
+	watch->pid = pid;
+	watch->registering = 1;
+	watch->next = moves->head;
+	moves->head = watch;
+	moves->count++;
+	CFRunLoopAddSource(CFRunLoopGetMain(),
+	                   AXObserverGetRunLoopSource(watch->observer),
+	                   kCFRunLoopCommonModes);
+	/* Registration can block on the app. Cancellation leaves cleanup to
+	 * this reply. */
+	dispatch_async(
+		dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+		  int ok = register_moves(watch);
+
+		  dispatch_async(dispatch_get_main_queue(), ^{
+		    watch->registering = 0;
+		    if (!watch->owner)
+			    free_observer(watch);
+		    else if (!ok)
+			    mkd_window_moves_forget(watch->owner, watch->pid);
+		    else
+			    run_callback(watch->owner->callback);
+		  });
+		});
+}
+
+void
+mkd_window_moves_forget(WindowMoves *moves, pid_t pid)
+{
+	struct move_observer **link, *watch;
+
+	if (!moves)
+		return;
+	for (link = &moves->head; (watch = *link); link = &watch->next) {
+		if (watch->pid != pid)
+			continue;
+		*link = watch->next;
+		moves->count--;
+		cancel_observer(watch);
+		return;
+	}
+}
+
+void
+mkd_window_moves_destroy(WindowMoves *moves)
+{
+	struct move_observer *watch;
+
+	if (!moves)
+		return;
+	while ((watch = moves->head)) {
+		moves->head = watch->next;
+		cancel_observer(watch);
+	}
+	Block_release(moves->callback);
+	free(moves);
 }

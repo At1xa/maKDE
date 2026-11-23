@@ -1,21 +1,23 @@
-#ifndef MAK4_WINDOW_EVENTS_H
-#define MAK4_WINDOW_EVENTS_H
+enum {
+	MKD_WIN_EVENT_DESTROYED = 0x324,
+	MKD_WIN_EVENT_MOVED = 0x326,
+	MKD_WIN_EVENT_REFRESH = 0x32b,
+	MKD_WIN_EVENT_OFFSCREEN = 0x330
+};
+struct mkd_window_events;
+struct mkd_window_events *mkd_window_events_start(void (^)(uint32_t,
+                                                             uint32_t));
+int mkd_window_events_watch(struct mkd_window_events *, const uint32_t *,
+                             size_t);
+void mkd_window_events_stop(struct mkd_window_events *);
 
-/* Requires stdint.h, size_t and Blocks. Main-queue lifecycle and updates. */
-struct mak4_window_events;
+struct mkd_status_notice;
+struct mkd_status_notice *mkd_status_notice_start(void (^)(void));
+void mkd_status_notice_stop(struct mkd_status_notice *);
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-/* One watcher per process; callbacks run on the main queue. */
-struct mak4_window_events *mak4_window_events_start(
-    void (^changed)(uint32_t type, uint32_t window));
-/* 1 changed, 0 unchanged, -1 refused; a failure preserves the previous set. */
-int mak4_window_events_watch(struct mak4_window_events *events,
-    const uint32_t *ids, size_t count);
-/* Consumes events and cancels queued callbacks; NULL is permitted. */
-void mak4_window_events_stop(struct mak4_window_events *events);
-#ifdef __cplusplus
-}
-#endif
-#endif
+struct mkd_window_moves;
+struct mkd_window_moves *mkd_window_moves_create(void (^)(void));
+void mkd_window_moves_watch(struct mkd_window_moves *, pid_t);
+void mkd_window_moves_forget(struct mkd_window_moves *, pid_t);
+size_t mkd_window_moves_count(const struct mkd_window_moves *);
+void mkd_window_moves_destroy(struct mkd_window_moves *);

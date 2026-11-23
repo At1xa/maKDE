@@ -1,81 +1,109 @@
-#include <dispatch/dispatch.h>
 #include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 
 #include "ready.h"
 
-static int scheduled, final_pending, held;
+static pthread_mutex_t ready_lock = PTHREAD_MUTEX_INITIALIZER;
+static int pending, holds, dock_pending, closed;
 
 static void
-acknowledge(char byte, int final)
+acknowledge(char message)
 {
 	const char *value;
-	ssize_t count;
+	ssize_t written;
 
-	if (!(value = getenv("MAK4_PANEL_READY_FD")))
+	if (closed)
 		return;
-	if (value[0] != '3' || value[1] != '\0') {
+	value = getenv("MKD_PANEL_READY_FD");
+	if (!value)
+		return;
+	if (strcmp(value, "3")) {
 		fputs("panel readiness: invalid descriptor\n", stderr);
 		exit(1);
 	}
-	if (final)
-		unsetenv("MAK4_PANEL_READY_FD");
 	do {
-		count = write(3, &byte, 1);
-	} while (count < 0 && errno == EINTR);
-	if (final)
+		written = write(3, &message, 1);
+	} while (written < 0 && errno == EINTR);
+	if (message == 'R') {
+		closed = 1;
+		unsetenv("MKD_PANEL_READY_FD");
 		close(3);
-	if (count != 1) {
+	}
+	if (written != 1) {
 		fputs("panel readiness: acknowledgement failed\n", stderr);
 		exit(1);
 	}
 }
 
-void
-mak4_panel_serving(void)
+static void
+finish_if_ready(void)
 {
-	acknowledge('S', 0);
-}
-
-void
-mak4_panel_serving_schedule(void)
-{
-	if (scheduled)
+	if (!pending || holds || dock_pending)
 		return;
-	scheduled = 1;
-	dispatch_async(dispatch_get_main_queue(), ^{
-		scheduled = 0;
-		mak4_panel_serving();
-		if (final_pending) {
-			final_pending = 0;
-			mak4_panel_ready();
-		}
-	});
+	pending = 0;
+	acknowledge('R');
 }
 
 void
-mak4_panel_ready(void)
+mkd_panel_owners(void)
 {
-	if (scheduled || held) {
-		final_pending = 1;
-		return;
-	}
-	final_pending = 0;
-	acknowledge('R', 1);
+	pthread_mutex_lock(&ready_lock);
+	acknowledge('O');
+	pthread_mutex_unlock(&ready_lock);
 }
 
 void
-mak4_panel_ready_hold(void)
+mkd_panel_transport(void)
 {
-	held = 1;
+	pthread_mutex_lock(&ready_lock);
+	acknowledge('T');
+	pthread_mutex_unlock(&ready_lock);
 }
 
 void
-mak4_panel_ready_release(void)
+mkd_panel_serving(void)
 {
-	held = 0;
-	if (final_pending)
-		mak4_panel_ready();
+	pthread_mutex_lock(&ready_lock);
+	acknowledge('S');
+	pthread_mutex_unlock(&ready_lock);
+}
+
+void
+mkd_panel_ready_hold(void)
+{
+	pthread_mutex_lock(&ready_lock);
+	holds++;
+	pthread_mutex_unlock(&ready_lock);
+}
+
+void
+mkd_panel_ready_dock(int waiting)
+{
+	pthread_mutex_lock(&ready_lock);
+	dock_pending = waiting;
+	finish_if_ready();
+	pthread_mutex_unlock(&ready_lock);
+}
+
+void
+mkd_panel_ready_release(void)
+{
+	pthread_mutex_lock(&ready_lock);
+	if (holds)
+		holds--;
+	finish_if_ready();
+	pthread_mutex_unlock(&ready_lock);
+}
+
+void
+mkd_panel_ready(void)
+{
+	pthread_mutex_lock(&ready_lock);
+	pending = 1;
+	finish_if_ready();
+	pthread_mutex_unlock(&ready_lock);
 }

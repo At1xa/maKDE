@@ -1,13 +1,10 @@
-/* Requires CoreFoundation/CoreFoundation.h. */
-#ifndef MAK4_MINIMIZE_TARGETS_H
-#define MAK4_MINIMIZE_TARGETS_H
-#ifdef __cplusplus
-extern "C" {
-#endif
-CFDataRef mak4_minimize_targets(void *host) CF_RETURNS_RETAINED;
-void mak4_minimize_publish(void *host);
-void mak4_minimize_publish_stop(void);
-#ifdef __cplusplus
-}
-#endif
-#endif
+/*
+ * The Dock minimize target among the panel windows: host answers viewIn:,
+ * windows is its window array, base_frames holds the panel base frames
+ * (may be NULL), and current the indices of windows on the current Spaces
+ * (may be nil).
+ */
+CFDataRef mkd_minimize_targets_query(id host, id windows,
+                                      const CGRect *base_frames,
+                                      size_t base_frame_count, id current,
+                                      CFDataRef request) CF_RETURNS_RETAINED;

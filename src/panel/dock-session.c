@@ -1,5 +1,6 @@
 #include <Block.h>
 #include <CommonCrypto/CommonDigest.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <copyfile.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -14,269 +15,275 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../asset-path.h"
+#include "../digest.h"
+#include "../dock/call.h"
+#include "../util.h"
 #include "dock-session.h"
 
 extern char **environ;
 
-struct mak4_dock_session {
-	char *root, *state;
-	char copy[PATH_MAX], port[128], oldport[128];
-	pid_t dock, child;
-	dispatch_queue_t queue;
-	unsigned int references;
-	volatile sig_atomic_t stopped;
-	int stage, reuse;
-	void (^finished)(int);
+enum {
+	DS_STAGE_RELEASE = 0,
+	DS_STAGE_INJECT = 1,
+	DS_STAGE_RETIRE = 2,
 };
 
-static int overview_color_set;
-static double overview_r, overview_g, overview_b;
+struct mkd_dock_session {
+	char *root, *state, copy[PATH_MAX], port[128], oldport[128];
+	CFMessagePortRef target;
+	pid_t dock;
+	dispatch_queue_t q;
+	unsigned refs;
+	volatile sig_atomic_t stopped;
+	int reuse;
+	void (*on_ready)(int);
+	void (^done)(int);
+};
 
-void
-mak4_dock_session_set_overview_color(double r, double g, double b)
+static int
+child_ok(pid_t r, pid_t child, int st)
 {
-	overview_r = r;
-	overview_g = g;
-	overview_b = b;
-	overview_color_set = 1;
+	return r == child && WIFEXITED(st) && !WEXITSTATUS(st);
 }
 
-static void advance(struct mak4_dock_session *);
+static void ds_adv(struct mkd_dock_session *s, int stage);
 
 static void
-release(struct mak4_dock_session *session)
+ds_rel(struct mkd_dock_session *s)
 {
-	if (__atomic_sub_fetch(&session->references, 1, __ATOMIC_ACQ_REL))
+	if (__atomic_sub_fetch(&s->refs, 1, __ATOMIC_ACQ_REL) != 0)
 		return;
-	Block_release(session->finished);
-	dispatch_release(session->queue);
-	free(session->root);
-	free(session->state);
-	free(session);
+	if (s->target)
+		CFRelease(s->target);
+	if (s->done)
+		Block_release(s->done);
+	if (s->q)
+		dispatch_release(s->q);
+	free(s->root);
+	free(s->state);
+	free(s);
 }
 
 static int
-prepare(struct mak4_dock_session *session)
+ds_write_loaded(struct mkd_dock_session *s)
 {
-	CC_MD5_CTX hash;
-	unsigned char digest[CC_MD5_DIGEST_LENGTH], bytes[16384];
-	char source[PATH_MAX], temporary[PATH_MAX], record[PATH_MAX];
-	char sum[CC_MD5_DIGEST_LENGTH * 2 + 1];
-	FILE *file;
-	int oldpid, ready;
-	ssize_t count;
-	int fd;
-	size_t i;
+	char path[PATH_MAX], buf[256];
+	int n;
 
-	if (snprintf(source, sizeof(source), "%s/build/dock-background.dylib",
-	    session->root) >= (int)sizeof(source))
+	if (snprintf(path, PATH_MAX, "%s/dock-background.loaded", s->state) >=
+	    PATH_MAX)
 		return 0;
-	if ((fd = open(source, O_RDONLY | O_CLOEXEC)) < 0)
+	n = snprintf(buf, sizeof(buf), "%d %s\n", s->dock, s->port);
+	if (n <= 0 || (size_t)n >= sizeof(buf))
 		return 0;
-	CC_MD5_Init(&hash);
-	while ((count = read(fd, bytes, sizeof(bytes))) != 0) {
-		if (count < 0) {
-			if (errno == EINTR)
-				continue;
-			close(fd);
-			return 0;
-		}
-		CC_MD5_Update(&hash, bytes, (CC_LONG)count);
-	}
-	close(fd);
-	CC_MD5_Final(digest, &hash);
-	for (i = 0; i < sizeof(digest); i++)
-		snprintf(sum + i * 2, 3, "%02x", digest[i]);
-	if (snprintf(session->copy, sizeof(session->copy),
-	    "%s/dock-background-%s.dylib", session->state, sum) >=
-	    (int)sizeof(session->copy))
-		return 0;
-	snprintf(session->port, sizeof(session->port),
-	    "org.mak4.dock-background-%s", sum);
-	if (access(session->copy, F_OK) != 0) {
-		snprintf(temporary, sizeof(temporary),
-		    "%s/.dock-background.%d.%d", session->state, getpid(),
-		    session->dock);
-		unlink(temporary);
-		if (copyfile(source, temporary, NULL,
-		    COPYFILE_DATA | COPYFILE_EXCL))
-			return 0;
-		ready = !link(temporary, session->copy) || errno == EEXIST;
-		unlink(temporary);
-		if (!ready)
-			return 0;
-	}
-	session->stage = 1;
-	snprintf(record, sizeof(record), "%s/dock-background.loaded",
-	    session->state);
-	if ((file = fopen(record, "r"))) {
-		if (fscanf(file, "%d %127s", &oldpid,
-		    session->oldport) == 2 && oldpid == session->dock &&
-		    !strncmp(session->oldport,
-		    "org.mak4.dock-background-", 25)) {
-			if (strcmp(session->oldport, session->port))
-				session->stage = 0;
-			else
-				session->reuse = 1;
-		}
-		fclose(file);
-	}
-	return 1;
+	return mkd_write_atomic(path, buf, (size_t)n, 0644) == 0;
 }
 
 static void
-complete(struct mak4_dock_session *session, int success)
+ds_done(struct mkd_dock_session *s, int ok)
 {
-	char path[PATH_MAX], temporary[PATH_MAX];
-	FILE *file;
-
-	if (session->stopped)
+	if (s->stopped)
 		return;
-	if (success) {
-		snprintf(path, sizeof(path), "%s/dock-background.loaded",
-		    session->state);
-		snprintf(temporary, sizeof(temporary), "%s/dock-background.%d",
-		    session->state, getpid());
-		if ((file = fopen(temporary, "w"))) {
-			fprintf(file, "%d %s\n", session->dock, session->port);
-			if (fclose(file) || rename(temporary, path))
-				success = 0;
-			unlink(temporary);
-		} else {
-			success = 0;
-		}
-	}
-	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
+	if (ok)
+		ok = ds_write_loaded(s);
+	if (s->on_ready)
+		s->on_ready(ok);
+	__atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED);
 	dispatch_async(dispatch_get_main_queue(), ^{
-		if (!session->stopped)
-			session->finished(success);
-		release(session);
+	  if (!s->stopped && s->done)
+		  s->done(ok);
+	  ds_rel(s);
 	});
+}
+
+static int
+ds_req(struct mkd_dock_session *s, const char *verb, const char *arg)
+{
+	char *av[2] = { (char *)verb, (char *)arg };
+	int st;
+
+	if (!s->target && !(s->target = mkd_dock_port(s->port)))
+		return 3;
+	st = mkd_dock_send(s->target, arg ? 2 : 1, av, 0);
+	if (st == 3) {
+		CFRelease(s->target);
+		s->target = NULL;
+	}
+	return st;
 }
 
 static void
-advance(struct mak4_dock_session *session)
+ds_adv(struct mkd_dock_session *s, int stage)
 {
-	char executable[PATH_MAX], assets[PATH_MAX], pid[32], rbuf[64];
-	char *argv[6];
-	dispatch_source_t exit;
-	pid_t child;
-	int error;
+	char as[PATH_MAX], ex[PATH_MAX], pid[32];
+	char *verb = "release";
+	char *av[4] = { ex, pid, s->copy, NULL };
+	CFMessagePortRef old;
+	dispatch_source_t ds;
+	pid_t ch, r;
+	int st = 0;
 
-	if (session->stopped)
-		return;
-	if (session->stage == 4 && !overview_color_set) {
-		complete(session, 1);
-		return;
-	}
-	if (session->stage == 5) {
-		complete(session, 1);
-		return;
-	}
-	snprintf(executable, sizeof(executable), "%s/build/%s", session->root,
-	    session->stage == 1 && !session->reuse
-	        ? "mak4-inject" : "dock-call");
-	snprintf(assets, sizeof(assets), "%s/assets/panel",
-	    session->root);
-	snprintf(pid, sizeof(pid), "%d", session->dock);
-	argv[0] = executable;
-	argv[1] = !session->stage ? session->oldport :
-	    session->stage == 1 && !session->reuse ? pid : session->port;
-	if (session->stage == 4) {
-		snprintf(rbuf, sizeof(rbuf), "%.4f,%.4f,%.4f", overview_r, overview_g, overview_b);
-		argv[2] = "overview-blur";
-		argv[3] = rbuf;
-		argv[4] = NULL;
-	} else {
-		argv[2] = !session->stage ? "release" : session->stage == 1 ?
-		    session->reuse ? "ping" : session->copy :
-		    session->stage == 2 ? "fade-on" : "frames-retire";
-		argv[3] = session->stage > 1 ? assets : NULL;
-		argv[4] = NULL;
-	}
-	error = posix_spawn(&child, executable, NULL, NULL, argv, environ);
-	if (error) {
-		complete(session, 0);
-		return;
-	}
-	session->child = child;
-	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
-	exit = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
-	    (uintptr_t)child, DISPATCH_PROC_EXIT, session->queue);
-	if (!exit)
-		abort();
-	dispatch_source_set_event_handler(exit, ^{
-		int status;
-		pid_t reaped;
-
-		do {
-			reaped = waitpid(child, &status, WNOHANG);
-		} while (reaped < 0 && errno == EINTR);
-		session->child = 0;
-		dispatch_source_cancel(exit);
-		if (!session->stopped) {
-			if (reaped == child && WIFEXITED(status) &&
-			    (!WEXITSTATUS(status) ||
-			    (!session->stage && WEXITSTATUS(status) == 3))) {
-				++session->stage;
-				advance(session);
-			} else if (reaped == child && WIFEXITED(status) &&
-			    session->stage == 1 && session->reuse) {
-				/* A saved record may name a dead endpoint. */
-				session->reuse = 0;
-				advance(session);
-			} else {
-				complete(session, 0);
-			}
+	if (stage == DS_STAGE_RELEASE) {
+		old = mkd_dock_port(s->oldport);
+		st = old ? mkd_dock_send(old, 1, &verb, 0) : 3;
+		if (old)
+			CFRelease(old);
+		if (st && st != 3) {
+			ds_done(s, 0);
+			return;
 		}
-	});
-	dispatch_source_set_cancel_handler(exit, ^{
-		dispatch_release(exit);
-		release(session);
-	});
-	dispatch_resume(exit);
+		stage = DS_STAGE_INJECT;
+	}
+	if (stage == DS_STAGE_INJECT && (!s->reuse || ds_req(s, "ping", 0))) {
+		s->reuse = 0;
+		snprintf(ex, PATH_MAX, "%s/build/mkd-inject", s->root);
+		snprintf(pid, sizeof(pid), "%d", s->dock);
+		if (posix_spawn(&ch, ex, NULL, NULL, av, environ)) {
+			ds_done(s, 0);
+			return;
+		}
+		__atomic_add_fetch(&s->refs, 1, __ATOMIC_RELAXED);
+		ds = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+		                            (uintptr_t)ch, DISPATCH_PROC_EXIT,
+		                            s->q);
+		if (ds) {
+			dispatch_source_set_event_handler(ds, ^{
+			  int cst = 0;
+			  pid_t cr;
+			  while ((cr = waitpid(ch, &cst, WNOHANG)) < 0 &&
+				 errno == EINTR)
+				  ;
+			  if (cr == 0)
+				  while ((cr = waitpid(ch, &cst, 0)) < 0 &&
+					 errno == EINTR)
+					  ;
+			  dispatch_source_cancel(ds);
+			  if (!s->stopped) {
+				  if (child_ok(cr, ch, cst))
+					  ds_adv(s, DS_STAGE_RETIRE);
+				  else
+					  ds_done(s, 0);
+			  }
+			});
+			dispatch_source_set_cancel_handler(ds, ^{
+			  dispatch_release(ds);
+			  ds_rel(s);
+			});
+			dispatch_resume(ds);
+			return;
+		}
+		while ((r = waitpid(ch, &st, 0)) < 0 && errno == EINTR)
+			;
+		if (!s->stopped) {
+			if (child_ok(r, ch, st))
+				ds_adv(s, DS_STAGE_RETIRE);
+			else
+				ds_done(s, 0);
+		}
+		ds_rel(s);
+		return;
+	}
+	if (s->stopped)
+		return;
+	if (!mkd_asset_dir(s->root, "panel", as, PATH_MAX))
+		snprintf(as, PATH_MAX, "%s/build/assets/panel", s->root);
+	ds_done(s, !ds_req(s, "frames-retire", as));
 }
 
-struct mak4_dock_session *
-mak4_dock_session_start(const char *root, const char *state, pid_t pid,
-    void (^finished)(int))
+struct mkd_dock_session *
+mkd_dock_session_start(const char *root, const char *state, pid_t pid,
+                       void (*on_ready)(int), void (^fin)(int))
 {
-	struct mak4_dock_session *session;
-	dispatch_queue_attr_t attr;
+	struct mkd_dock_session *s = NULL;
+	dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+		DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
 
-	if (!(session = calloc(1, sizeof(*session))) ||
-	    !(session->root = strdup(root)) ||
-	    !(session->state = strdup(state)))
-		abort();
-	attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,
-	    QOS_CLASS_USER_INITIATED, 0);
-	session->queue = dispatch_queue_create("org.mak4.dock-session", attr);
-	if (!session->queue)
-		abort();
-	session->dock = pid;
-	session->references = 2;
-	session->finished = Block_copy(finished);
-	dispatch_async(session->queue, ^{
-		if (!session->stopped) {
-			if (prepare(session))
-				advance(session);
-			else
-				complete(session, 0);
+	if (!root || !state || !(s = calloc(1, sizeof(*s))) ||
+	    !(s->root = strdup(root)) || !(s->state = strdup(state)) ||
+	    !(s->q = dispatch_queue_create("org.makde.dock-session", attr))) {
+		fprintf(stderr, "Panel: cannot start dock session\n");
+		if (s) {
+			free(s->root);
+			free(s->state);
+			free(s);
 		}
-		release(session);
+		if (fin) {
+			void (^cb)(int) = Block_copy(fin);
+			dispatch_async(dispatch_get_main_queue(), ^{
+			  cb(0);
+			  Block_release(cb);
+			});
+		}
+		return NULL;
+	}
+	s->dock = pid;
+	s->refs = 2;
+	s->on_ready = on_ready;
+	s->done = fin ? Block_copy(fin) : NULL;
+	dispatch_async(s->q, ^{
+	  char src[PATH_MAX], tmp[PATH_MAX], rec[PATH_MAX], sum[33];
+	  FILE *f;
+	  int op, ok, st = DS_STAGE_INJECT;
+
+	  if (s->stopped) {
+		  ds_rel(s);
+		  return;
+	  }
+	  ok = snprintf(src, PATH_MAX, "%s/build/dock-background.dylib",
+		        s->root) < PATH_MAX &&
+	       mkd_file_digest(src, MKD_MD5, sum) >= 0 &&
+	       snprintf(s->copy, PATH_MAX, "%s/dock-background-%s.dylib",
+		        s->state, sum) < PATH_MAX;
+	  if (ok) {
+		  snprintf(s->port, sizeof(s->port),
+			   "org.makde.dock-background-%s", sum);
+		  if (access(s->copy, F_OK)) {
+			  if (mkdir(s->state, 0755) < 0 && errno != EEXIST) {
+				  ok = 0;
+			  } else {
+				  snprintf(tmp, PATH_MAX,
+					   "%s/.dock-background.%d.%d",
+					   s->state, getpid(), s->dock);
+				  unlink(tmp);
+				  ok = !copyfile(src, tmp, NULL,
+					         COPYFILE_DATA |
+					                 COPYFILE_EXCL) &&
+				       (!link(tmp, s->copy) ||
+					errno == EEXIST);
+				  unlink(tmp);
+			  }
+		  }
+	  }
+	  if (!ok) {
+		  ds_done(s, 0);
+		  ds_rel(s);
+		  return;
+	  }
+	  snprintf(rec, PATH_MAX, "%s/dock-background.loaded", s->state);
+	  if ((f = fopen(rec, "r"))) {
+		  if (fscanf(f, "%d %127s", &op, s->oldport) == 2 &&
+		      op == s->dock &&
+		      !strncmp(s->oldport, "org.makde.dock-background-",
+			       sizeof("org.makde.dock-background-") - 1)) {
+			  if (strcmp(s->oldport, s->port))
+				  st = DS_STAGE_RELEASE;
+			  else
+				  s->reuse = 1;
+		  }
+		  fclose(f);
+	  }
+	  ds_adv(s, st);
+	  ds_rel(s);
 	});
-	return session;
+	return s;
 }
 
 void
-mak4_dock_session_stop(struct mak4_dock_session *session)
+mkd_dock_session_stop(struct mkd_dock_session *s)
 {
-	if (!session || session->stopped)
-		return;
-	session->stopped = 1;
-	dispatch_async(session->queue, ^{
-		if (session->child)
-			kill(session->child, SIGKILL);
-		release(session);
-	});
+	if (s && !s->stopped) {
+		s->stopped = 1;
+		ds_rel(s);
+	}
 }

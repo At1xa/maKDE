@@ -1,111 +1,134 @@
-/*
- * Plasma 6.8.2 system tray in a horizontal panel:
- * applets/systemtray/qml/main.qml with main.xml defaults, sized by
- * Qt 6.10 GridLayout (qgridlayoutengine.cpp).
- */
 #include <math.h>
 #include <stddef.h>
 
 #include "tray-grid.h"
 
-/* Qt's qround: a half-pixel position moves right. */
 static double
-qround(double f)
+round_pixel(double value)
 {
-	return floor(f + 0.5);
+	return floor(value + 0.5);
 }
 
-/* Gives items first..last one column; returns its left edge. */
-static double
-placecolumn(struct TrayGridItem *items, size_t first, size_t last,
-    size_t expander, double right, double column, double height)
+struct TrayGridMetrics
+tray_grid_metrics_cfg(int thickness, size_t count, struct TrayGridConfig cfg)
 {
-	size_t i;
+	int sp = cfg.icon_spacing < 0 ? 0 :
+	         cfg.icon_spacing > 2 ? 2 :
+	                                cfg.icon_spacing;
+	int pad = sp * TRAY_SMALL_SPACING;
+	int icon = TRAY_ICON;
+	size_t rows;
 
-	for (i = first; i <= last; ++i) {
+	if (cfg.scale_to_fit) {
+		rows = 1;
+		if (thickness > TRAY_ICON + TRAY_SMALL_SPACING)
+			icon = thickness - TRAY_SMALL_SPACING;
+	} else {
+		rows = thickness > 0 ?
+		               (size_t)(thickness /
+		                        (TRAY_ICON + TRAY_SMALL_SPACING)) :
+		               0;
+		if (rows > count)
+			rows = count;
+		if (!rows)
+			rows = 1;
+	}
+	return (struct TrayGridMetrics){
+		.rows = rows,
+		.columns = count / rows + (count % rows != 0),
+		.cellWidth = thickness < TRAY_ICON ? TRAY_ICON : icon + pad,
+		.cellHeight = thickness / (int)rows,
+		.iconSize = icon
+	};
+}
+
+struct TrayGridMetrics
+tray_grid_metrics(int thickness, size_t count)
+{
+	return tray_grid_metrics_cfg(
+		thickness, count,
+		(struct TrayGridConfig){ TRAY_ICON_SPACING, 0 });
+}
+
+/* The expander spans the panel and consumes no grid row. */
+static double
+measure_columns(struct TrayGridItem *items, size_t count, size_t expander,
+                struct TrayGridMetrics metrics)
+{
+	size_t first, i = 0, row;
+	double grid = 0;
+
+	while (i < count) {
+		double width = metrics.cellWidth;
+
+		first = i;
+		for (row = 0; i < count && row < metrics.rows; i++) {
+			double length = items[i].length;
+
+			if (i == expander)
+				continue;
+			if (isfinite(length) && length > width)
+				width = length;
+			row++;
+		}
+		if (!row)
+			break;
+		grid += width;
+		for (; first < i; first++)
+			items[first].width = width;
+	}
+	return grid;
+}
+
+double
+tray_grid_cfg(struct TrayGridItem *items, size_t count, size_t expander,
+              int thickness, struct TrayGridConfig cfg)
+{
+	struct TrayGridMetrics metrics;
+	size_t i, row = 0;
+	int expanded = expander < count;
+	double grid, width, right, inset, exp_w;
+
+	if (!count || thickness <= 0)
+		return 0;
+	metrics = tray_grid_metrics_cfg(thickness, count - expanded, cfg);
+	exp_w = cfg.scale_to_fit ? metrics.iconSize : TRAY_ICON;
+	grid = measure_columns(items, count, expander, metrics);
+	width = grid + (expanded ? exp_w : 0) + TRAY_SMALL_SPACING;
+	if (expanded) {
+		/* Plasma divides spare space in proportion to the two sizes.
+		 */
+		double base = grid > 0 ? grid : 1;
+		double cut = round_pixel(grid + TRAY_SMALL_SPACING * base /
+		                                        (base + exp_w));
+		double x = round_pixel(cut + (width - cut - exp_w) / 2);
+
+		inset = round_pixel((cut - grid) / 2);
+		items[expander] = (struct TrayGridItem){
+			items[expander].length, x - width, 0, exp_w, thickness
+		};
+	} else {
+		inset = round_pixel((width - grid) / 2);
+	}
+	right = -width + inset + grid;
+	for (i = 0; i < count; i++) {
 		if (i == expander)
 			continue;
-		items[i].x = right - column;
-		items[i].width = column;
-		items[i].height = height;
+		if (!row)
+			right -= items[i].width;
+		items[i].x = right;
+		items[i].height = metrics.cellHeight;
+		items[i].y = thickness - (row + 1) * metrics.cellHeight;
+		if (++row == metrics.rows)
+			row = 0;
 	}
-	return right - column;
+	return width;
 }
 
 double
 tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
-    int thickness)
+          int thickness)
 {
-	double grid, column, cell, right, width, cut, gridx, expanderx;
-	double expanderwidth, cellheight, base;
-	size_t i, k, n, rows, first;
-	struct TrayGridMetrics metrics;
-
-	if (!count || thickness <= 0)
-		return 0;
-	n = count - (expander < count);
-	metrics = tray_grid_metrics(thickness, n);
-	rows = metrics.rows;
-	cellheight = metrics.cellHeight;
-
-	grid = column = 0;
-	/* Placement only overwrites cells whose normalized width was read. */
-	for (i = k = 0; i < count; ++i) {
-		if (i == expander)
-			continue;
-		if (k++ % rows == 0) {
-			grid += column;
-			column = 0;
-		}
-		cell = items[i].length;
-		items[i].width = isfinite(cell) && cell > metrics.cellWidth ?
-		    cell : metrics.cellWidth;
-		if (items[i].width > column)
-			column = items[i].width;
-	}
-	grid += column;
-
-	/*
-	 * mainLayout holds the grid and the expander's column and is
-	 * smallSpacing narrower than the tray. Neither fills, so Qt gives the
-	 * surplus to both in proportion to their widths (an empty grid counts
-	 * as 1) and centres each in its cell.
-	 */
-	expanderwidth = expander < count ? TRAY_ICON : 0;
-	width = grid + expanderwidth + TRAY_SMALL_SPACING;
-	if (expanderwidth > 0) {
-		base = grid > 0 ? grid : 1;
-		cut = qround(grid +
-		    TRAY_SMALL_SPACING * base / (base + expanderwidth));
-		gridx = qround((cut - grid) / 2);
-		expanderx = qround(cut + (width - cut - expanderwidth) / 2);
-	} else {
-		gridx = qround((width - grid) / 2);
-		expanderx = 0;
-	}
-
-	/* Columns run from the clock; cells fill each column from the top. */
-	right = -width + gridx + grid;
-	column = 0;
-	first = 0;
-	for (i = k = 0; i < count; ++i) {
-		if (i == expander)
-			continue;
-		if ((cell = items[i].width) > column)
-			column = cell;
-		items[i].y = thickness - (k % rows + 1) * cellheight;
-		if (++k % rows == 0 || k == n) {
-			right = placecolumn(items, first, i, expander, right,
-			    column, cellheight);
-			column = 0;
-			first = i + 1;
-		}
-	}
-	if (expanderwidth > 0) {
-		items[expander].x = -width + expanderx;
-		items[expander].y = 0;
-		items[expander].width = expanderwidth;
-		items[expander].height = thickness;
-	}
-	return width;
+	return tray_grid_cfg(items, count, expander, thickness,
+	                     (struct TrayGridConfig){ TRAY_ICON_SPACING, 0 });
 }
