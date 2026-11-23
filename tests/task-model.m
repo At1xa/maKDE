@@ -1,14 +1,8 @@
-#import <AppKit/AppKit.h>
+#define TEST_APPKIT
+#include "helpers.h"
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "../src/panel/task-model.h"
-
-#define CHECK(x) do { if (!(x)) { \
-    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
-    exit(1); \
-} } while (0)
 
 @interface ModelActor : NSObject
 @property pid_t processIdentifier;

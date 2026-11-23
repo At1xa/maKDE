@@ -1,20 +1,9 @@
 #define _DARWIN_C_SOURCE
+#include "helpers.h"
 #include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include "../src/util.h"
-
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
 
 char *argv0 = "util-test";
 

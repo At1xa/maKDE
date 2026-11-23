@@ -20,13 +20,10 @@ fixture_pool_push(void)
 	}
 	return objc_autoreleasePoolPush();
 }
-
 static Class
 fixture_class(const char *name)
 {
-	if (!strcmp(name, "ISIconFactory"))
-		return Nil;
-	return objc_getClass(name);
+	return strcmp(name, "ISIconFactory") ? objc_getClass(name) : Nil;
 }
 
 #define objc_getClass fixture_class
@@ -41,38 +38,29 @@ static uint64_t
 now_ms(void)
 {
 	struct timespec ts;
-
 	clock_gettime(CLOCK_MONOTONIC, &ts);
 	return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
 }
 
 static int
-wait_count(unsigned count)
+wait_until_cond(int (^pred)(void))
 {
 	uint64_t deadline = now_ms() + 2000;
-
-	for (;;) {
-		unsigned cur;
-
-		pthread_mutex_lock(&lock);
-		cur = worker_count;
-		pthread_mutex_unlock(&lock);
-		if (cur == count)
-			return 1;
-		if (now_ms() >= deadline)
-			return 0;
+	while (!pred()) {
+		if (now_ms() >= deadline) return 0;
 		usleep(1000);
 	}
+	return 1;
 }
 
 static int
-wait_entered(unsigned count)
+wait_count(unsigned count)
 {
-	uint64_t deadline = now_ms() + 2000;
-
-	while (atomic_load(&entered) < count && now_ms() < deadline)
-		usleep(1000);
-	return atomic_load(&entered) >= count;
+	return wait_until_cond(^int {
+		unsigned cur;
+		pthread_mutex_lock(&lock); cur = worker_count; pthread_mutex_unlock(&lock);
+		return cur == count;
+	});
 }
 
 static void
@@ -83,15 +71,10 @@ queue_work(unsigned n)
 		if (njobs == cap_jobs) {
 			size_t next = cap_jobs ? cap_jobs * 2 : 32;
 			struct job *grown = realloc(jobs, next * sizeof(*grown));
-			if (!grown)
-				abort();
-			jobs = grown;
-			cap_jobs = next;
+			if (!grown) abort();
+			jobs = grown; cap_jobs = next;
 		}
-		jobs[njobs].path = strdup("absent-fixture-entry");
-		jobs[njobs].bucket_idx = 0;
-		jobs[njobs].gen = 0;
-		njobs++;
+		jobs[njobs++] = (struct job){strdup("absent-fixture-entry"), 0, 0};
 	}
 	add_workers_locked();
 	pthread_cond_broadcast(&wake);
@@ -99,28 +82,16 @@ queue_work(unsigned n)
 }
 
 static _Atomic int stop_returned = 0;
-
-static void *
-stop_thread_fn(void *ctx)
-{
-	(void)ctx;
-	stop_workers();
-	atomic_store(&stop_returned, 1);
-	return NULL;
-}
+static void *stop_thread_fn(void *ctx) { (void)ctx; stop_workers(); atomic_store(&stop_returned, 1); return NULL; }
 
 int
 main(void)
 {
 	unsigned cur_workers;
-	int idle_empty, serial = 1, capped, nonblocking = 0, retired;
-	int restarted = 1;
-	uint64_t deadline;
+	int idle_empty, serial = 1, capped, nonblocking = 0, retired, restarted = 1;
 	pthread_t stopper;
 
-	pthread_mutex_lock(&lock);
-	cur_workers = worker_count;
-	pthread_mutex_unlock(&lock);
+	pthread_mutex_lock(&lock); cur_workers = worker_count; pthread_mutex_unlock(&lock);
 	check_that(!installed && cur_workers == 0,
 	    "Loading a disabled preview runtime creates no workers or Finder hooks in the fixture");
 
@@ -130,36 +101,26 @@ main(void)
 	gate = dispatch_semaphore_create(0);
 	for (unsigned want = 1; want <= 4; want++) {
 		queue_work(1);
-		serial &= wait_count(want) && wait_entered(want);
+		serial &= wait_count(want) && wait_until_cond(^int { return atomic_load(&entered) >= want; });
 	}
 	queue_work(1);
-	pthread_mutex_lock(&lock);
-	capped = (worker_count == 4);
-	pthread_mutex_unlock(&lock);
+	pthread_mutex_lock(&lock); capped = (worker_count == 4); pthread_mutex_unlock(&lock);
 
 	pthread_create(&stopper, NULL, stop_thread_fn, NULL);
-	deadline = now_ms() + 2000;
-	while (!atomic_load(&stop_returned) && now_ms() < deadline)
-		usleep(1000);
-	nonblocking = atomic_load(&stop_returned);
-	for (unsigned i = 0; i < 4; i++)
-		dispatch_semaphore_signal(gate);
+	nonblocking = wait_until_cond(^int { return atomic_load(&stop_returned); });
+	for (unsigned i = 0; i < 4; i++) dispatch_semaphore_signal(gate);
 	pthread_join(stopper, NULL);
 	retired = wait_count(0);
 
 	pthread_mutex_lock(&lock);
-	for (size_t i = 0; i < njobs; i++)
-		free(jobs[i].path);
+	for (size_t i = 0; i < njobs; i++) free(jobs[i].path);
 	njobs = 0;
 	pthread_mutex_unlock(&lock);
 
 	for (unsigned cycle = 0; cycle < 3; cycle++) {
-		start_workers();
-		restarted &= wait_count(0);
-		stop_workers();
-		restarted &= wait_count(0);
+		start_workers(); restarted &= wait_count(0);
+		stop_workers(); restarted &= wait_count(0);
 	}
-
 	check_that(idle_empty, "Starting with no queued work creates no workers");
 	check_that(serial, "Workers grow one per queued job, so a single job uses a serial path");
 	check_that(capped, "The pool never exceeds four workers");

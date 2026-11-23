@@ -1,58 +1,7 @@
+#include "helpers.h"
 #define main install_main_orig
 #include "../src/install.c"
 #undef main
-
-#define CHECK(e) do { \
-	if (!(e)) { \
-		fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-		exit(1); \
-	} \
-} while (0)
-
-static void
-put_file(const char *path, const char *content)
-{
-	char *copy = pathf("%s", path);
-	char *slash = strrchr(copy, '/');
-
-	if (slash && slash != copy) {
-		*slash = '\0';
-		mkdir_p(copy);
-	}
-	free(copy);
-	write_file(path, content);
-}
-
-static void
-silence(int fd)
-{
-	int devnull = open("/dev/null", O_WRONLY);
-
-	CHECK(devnull >= 0);
-	CHECK(dup2(devnull, fd) >= 0);
-	close(devnull);
-}
-
-static int
-run_child(int (*func)(void *), void *arg)
-{
-	pid_t pid;
-	int status;
-
-	pid = fork();
-	CHECK(pid >= 0);
-	if (!pid) {
-		silence(STDERR_FILENO);
-		_exit(func(arg));
-	}
-	while (waitpid(pid, &status, 0) < 0) {
-		if (errno != EINTR)
-			die("waitpid:");
-	}
-	if (WIFEXITED(status))
-		return WEXITSTATUS(status);
-	return 128 + WTERMSIG(status);
-}
 
 struct test_args {
 	int argc;
@@ -70,18 +19,18 @@ call_install(void *arg)
 static void
 sync_replacement(const char *tool)
 {
-	char directory[] = "/private/tmp/mak4-sync.XXXXXX", old[4] = {0};
+	char directory[PATH_MAX], old[4] = {0};
 	char *source, *target, *destination;
 	struct stat before, after;
 	struct timespec times[2] = {{12345678, 0}, {12345678, 0}};
 	int held;
 
-	CHECK(mkdtemp(directory));
+	test_mkdtemp(directory, sizeof(directory), "mak4-sync");
 	source = pathf("%s/source", directory);
 	destination = pathf("%s/target", directory);
 	target = pathf("%s/target/source", directory);
-	put_file(source, "new");
-	put_file(target, "old");
+	test_write_text(source, "new");
+	test_write_text(target, "old");
 	CHECK(chmod(source, 0751) == 0);
 	CHECK(utimensat(AT_FDCWD, source, times, 0) == 0);
 	CHECK(stat(target, &before) == 0);
@@ -106,48 +55,94 @@ sync_replacement(const char *tool)
 int
 main(int argc, char **argv)
 {
-	char root_tmp[] = "/private/tmp/mak4-inst-root.XXXXXX";
-	char dest_tmp[] = "/private/tmp/mak4-inst-dest.XXXXXX";
-	char *path, *text, *tree_sub;
-	char *sync_path, *hash_path;
-	char link_target[PATH_MAX];
-	ssize_t link_len;
+	char root_tmp[PATH_MAX], dest_tmp[PATH_MAX], data_tmp[PATH_MAX];
+	char link_target[PATH_MAX], buf[128] = {0};
+	char *path, *tree_sub;
+	const char *bad_prefixes[] = {"", "relative/prefix", "/", "/has/\n/newline"};
+	static const struct { const char *rel, *body; } seed_tree[] = {
+		{"src/root.c", "int main(void) { return 0; }\n"},
+		{"src/status-owners", "status-owners\n"},
+		{"src/runtime", "runtime\n"},
+		{"config/panel.json", "{}\n"},
+		{"themes/oxygen.tsv", "theme\n"},
+		{"profiles/default", "profile\n"},
+		{"assets/logo.png", "logo\n"},
+		{"assets/sources/src.svg", "svg\n"},
+		{"assets/build-icons.sh", "build-oxygen\n"},
+		{"assets/build-tray.sh", "build-tray\n"},
+		{"assets/.DS_Store", "ds_store\n"},
+		{"man/man7/mak4-dock.7", ".TH MAK4-DOCK 7\n"},
+		{"man/man1/mak4.1", ".TH MAK4 1\n"},
+	};
+	static const struct { const char *rel, *body; } seed_bins[] = {
+		{"build/.production-manifest",
+		    "build/mak4\nbuild/mak4-root\nbuild/core-a\nbuild/core-b\n"},
+		{"build/mak4-root", "binary-root\n"},
+		{"build/mak4", "binary-mak4\n"},
+		{"build/core-a", "binary-core-a\n"},
+		{"build/core-b", "binary-core-b\n"},
+		{"build/stale-tool", "binary-stale\n"},
+	};
+	static const char *const synced_files[] = {
+		"opt/mak4/libexec/mak4/build/mak4-root",
+		"opt/mak4/libexec/mak4/config/panel.json",
+		"opt/mak4/libexec/mak4/themes/oxygen.tsv",
+		"opt/mak4/libexec/mak4/profiles/default",
+		"opt/mak4/libexec/mak4/assets/logo.png",
+		"opt/mak4/libexec/mak4/build/mak4",
+		"opt/mak4/libexec/mak4/build/core-a",
+		"opt/mak4/libexec/mak4/build/core-b",
+		"opt/mak4/libexec/mak4/mak4",
+		"opt/mak4/share/man/man7/mak4-dock.7",
+		"opt/mak4/libexec/mak4/.source-root",
+		"opt/mak4/libexec/mak4/.installed",
+		"opt/mak4/libexec/mak4/.build-receipt",
+		"opt/mak4/share/man/man1/mak4.1",
+	};
+	static const char *const pruned_files[] = {
+		"opt/mak4/libexec/mak4/assets/sources",
+		"opt/mak4/libexec/mak4/assets/build-icons.sh",
+		"opt/mak4/libexec/mak4/assets/build-tray.sh",
+		"opt/mak4/libexec/mak4/assets/.DS_Store",
+		"opt/mak4/libexec/mak4/build/stale-tool",
+	};
+	static const struct { const char *rel, *body; } vendor_src[] = {
+		{"vendor/oxygen/desktoptheme/oxygen/colors", "oxygen-colors\n"},
+		{"vendor/oxygen/color-schemes/Oxygen.colors", "scheme-oxygen\n"},
+		{"vendor/oxygen/lookandfeel/org.kde.oxygen/contents/defaults",
+		    "[plasmarc][Theme]\nname=oxygen\n"},
+		{"vendor/oxygen-icons/index.theme", "[Icon Theme]\nName=Oxygen\n"},
+		{"vendor/libplasma/src/desktoptheme/breeze/plasmarc",
+		    "[BlurBehindEffect]\nenabled=true\n"},
+	};
+	static const char *const xdg_present[] = {
+		"color-schemes/Oxygen.colors",
+		"icons/oxygen/index.theme",
+		"plasma/look-and-feel/org.kde.oxygen/contents/defaults",
+		"plasma/desktoptheme/breeze/plasmarc",
+		"plasma/desktoptheme/breeze-dark/colors",
+	};
 	struct test_args ta;
-	int rc;
+	size_t i;
 
 	if (argc < 3) {
 		fprintf(stderr, "usage: %s SYNC HASH\n", argv[0]);
 		return 1;
 	}
-	sync_path = argv[1];
-	hash_path = argv[2];
-	CHECK(access(sync_path, X_OK) == 0);
-	CHECK(access(hash_path, X_OK) == 0);
-	sync_replacement(sync_path);
-	CHECK(setenv("MAK4_SYNC", sync_path, 1) == 0);
-	CHECK(setenv("MAK4_HASH", hash_path, 1) == 0);
-
-	CHECK(mkdtemp(root_tmp));
-	CHECK(mkdtemp(dest_tmp));
+	CHECK(access(argv[1], X_OK) == 0 && access(argv[2], X_OK) == 0);
+	sync_replacement(argv[1]);
+	CHECK(setenv("MAK4_SYNC", argv[1], 1) == 0);
+	CHECK(setenv("MAK4_HASH", argv[2], 1) == 0);
+	test_mkdtemp(root_tmp, sizeof(root_tmp), "mak4-inst-root");
+	test_mkdtemp(dest_tmp, sizeof(dest_tmp), "mak4-inst-dest");
 	CHECK(setenv("MAK4_ROOT", root_tmp, 1) == 0);
 
 	/* Prefix validation errors */
 	ta.argc = 2;
-	ta.argv = (char *[]){"install", "", NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc != 0);
-
-	ta.argv = (char *[]){"install", "relative/prefix", NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc != 0);
-
-	ta.argv = (char *[]){"install", "/", NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc != 0);
-
-	ta.argv = (char *[]){"install", "/has/\n/newline", NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc != 0);
+	for (i = 0; i < LEN(bad_prefixes); i++) {
+		ta.argv = (char *[]){"install", (char *)bad_prefixes[i], NULL};
+		CHECK(test_run_fn(call_install, &ta, 1) != 0);
+	}
 
 	/* Destination matches root error: root is <base>/libexec/mak4 */
 	tree_sub = pathf("%s/libexec/mak4", root_tmp);
@@ -155,271 +150,85 @@ main(int argc, char **argv)
 	CHECK(setenv("MAK4_ROOT", tree_sub, 1) == 0);
 	ta.argc = 3;
 	ta.argv = (char *[]){"install", root_tmp, "", NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc != 0);
+	CHECK(test_run_fn(call_install, &ta, 1) != 0);
 	free(tree_sub);
 	CHECK(setenv("MAK4_ROOT", root_tmp, 1) == 0);
 
-	/* Populate required directories in root */
-	path = pathf("%s/src/root.c", root_tmp);
-	put_file(path, "int main(void) { return 0; }\n");
-	free(path);
-	path = pathf("%s/src/status-owners", root_tmp);
-	put_file(path, "status-owners\n");
-	free(path);
-	path = pathf("%s/src/runtime", root_tmp);
-	put_file(path, "runtime\n");
-	free(path);
-
-	path = pathf("%s/config/panel.json", root_tmp);
-	put_file(path, "{}\n");
-	free(path);
-	path = pathf("%s/themes/oxygen.tsv", root_tmp);
-	put_file(path, "theme\n");
-	free(path);
-	path = pathf("%s/profiles/default", root_tmp);
-	put_file(path, "profile\n");
-	free(path);
-
-	path = pathf("%s/assets/logo.png", root_tmp);
-	put_file(path, "logo\n");
-	free(path);
-	path = pathf("%s/assets/sources/src.svg", root_tmp);
-	put_file(path, "svg\n");
-	free(path);
-	path = pathf("%s/assets/build-icons.sh", root_tmp);
-	put_file(path, "build-oxygen\n");
-	free(path);
-	path = pathf("%s/assets/build-tray.sh", root_tmp);
-	put_file(path, "build-tray\n");
-	free(path);
-	path = pathf("%s/assets/.DS_Store", root_tmp);
-	put_file(path, "ds_store\n");
-	free(path);
-
-	path = pathf("%s/man/man7/mak4-dock.7", root_tmp);
-	put_file(path, ".TH MAK4-DOCK 7\n");
-	free(path);
-	path = pathf("%s/man/man1/mak4.1", root_tmp);
-	put_file(path, ".TH MAK4 1\n");
-	free(path);
+	for (i = 0; i < LEN(seed_tree); i++)
+		test_write_textf(root_tmp, seed_tree[i].rel, seed_tree[i].body);
 
 	/* Missing manifest error: trees exist but no .production-manifest */
 	ta.argc = 3;
 	ta.argv = (char *[]){"install", "/usr/local", dest_tmp, NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc != 0);
+	CHECK(test_run_fn(call_install, &ta, 1) != 0);
 
-	/* Add manifest and binaries */
-	path = pathf("%s/build/.production-manifest", root_tmp);
-	put_file(path, "build/mak4\nbuild/mak4-root\n"
-	    "build/core-a\nbuild/core-b\n");
-	free(path);
-	path = pathf("%s/build/mak4-root", root_tmp);
-	put_file(path, "binary-root\n");
-	free(path);
-
-	path = pathf("%s/build/mak4", root_tmp);
-	put_file(path, "binary-mak4\n");
-	free(path);
-	path = pathf("%s/build/core-a", root_tmp);
-	put_file(path, "binary-core-a\n");
-	free(path);
-	path = pathf("%s/build/core-b", root_tmp);
-	put_file(path, "binary-core-b\n");
-	free(path);
-	path = pathf("%s/build/stale-tool", root_tmp);
-	put_file(path, "binary-stale\n");
-	free(path);
+	for (i = 0; i < LEN(seed_bins); i++)
+		test_write_textf(root_tmp, seed_bins[i].rel, seed_bins[i].body);
 
 	/* Successful install into custom destdir */
 	ta.argc = 3;
 	ta.argv = (char *[]){"install", "/opt/mak4", dest_tmp, NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc == 0);
+	CHECK(test_run_fn(call_install, &ta, 1) == 0);
 
-	/* Check synced trees */
-	path = pathf("%s/opt/mak4/libexec/mak4/build/mak4-root", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/config/panel.json", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/themes/oxygen.tsv", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/profiles/default", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/assets/logo.png", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
+	for (i = 0; i < LEN(synced_files); i++)
+		CHECK(test_is_filef(dest_tmp, synced_files[i]));
+	for (i = 0; i < LEN(pruned_files); i++)
+		CHECK(test_absentf(dest_tmp, pruned_files[i]));
 
-	/* Check pruned asset files */
-	path = pathf("%s/opt/mak4/libexec/mak4/assets/sources", dest_tmp);
-	CHECK(access(path, F_OK) < 0);
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/assets/build-icons.sh", dest_tmp);
-	CHECK(access(path, F_OK) < 0);
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/assets/build-tray.sh", dest_tmp);
-	CHECK(access(path, F_OK) < 0);
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/assets/.DS_Store", dest_tmp);
-	CHECK(access(path, F_OK) < 0);
-	free(path);
-
-	/* Check manifest binaries copied */
-	path = pathf("%s/opt/mak4/libexec/mak4/build/mak4", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/build/core-a", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/build/core-b", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/build/stale-tool", dest_tmp);
-	CHECK(access(path, F_OK) < 0);
-	free(path);
-
-	/* Check standalone files */
-	path = pathf("%s/opt/mak4/libexec/mak4/mak4", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/share/man/man7/mak4-dock.7", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-
-	/* Check markers and receipt */
-	path = pathf("%s/opt/mak4/libexec/mak4/.source-root", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/.installed", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-	path = pathf("%s/opt/mak4/libexec/mak4/.build-receipt", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-
-	/* Check bin symlink and man page */
 	path = pathf("%s/opt/mak4/bin/mak4", dest_tmp);
-	link_len = readlink(path, link_target, sizeof(link_target) - 1);
-	CHECK(link_len > 0);
-	link_target[link_len] = '\0';
+	test_readlink_str(path, link_target, sizeof(link_target));
 	CHECK(!strcmp(link_target, "../libexec/mak4/mak4"));
 	free(path);
 
-	path = pathf("%s/opt/mak4/share/man/man1/mak4.1", dest_tmp);
-	CHECK(is_file(path));
-	free(path);
-
 	/* Test update and pruning of unexpected binary */
-	path = pathf("%s/opt/mak4/libexec/mak4/build/obsolete-tool", dest_tmp);
-	put_file(path, "obsolete\n");
-	CHECK(is_file(path));
-	free(path);
-
-	rc = run_child(call_install, &ta);
-	CHECK(rc == 0);
-	path = pathf("%s/opt/mak4/libexec/mak4/build/obsolete-tool", dest_tmp);
-	CHECK(access(path, F_OK) < 0);
-	free(path);
+	test_write_textf(dest_tmp, "opt/mak4/libexec/mak4/build/obsolete-tool",
+	    "obsolete\n");
+	CHECK(test_is_filef(dest_tmp,
+	    "opt/mak4/libexec/mak4/build/obsolete-tool"));
+	CHECK(test_run_fn(call_install, &ta, 1) == 0);
+	CHECK(test_absentf(dest_tmp,
+	    "opt/mak4/libexec/mak4/build/obsolete-tool"));
 
 	/* Test without destdir sets .install-prefix in root/build */
 	ta.argc = 2;
 	ta.argv = (char *[]){"install", dest_tmp, NULL};
-	rc = run_child(call_install, &ta);
-	CHECK(rc == 0);
+	CHECK(test_run_fn(call_install, &ta, 1) == 0);
 	path = pathf("%s/build/.install-prefix", root_tmp);
-	CHECK(is_file(path));
-	{
-		FILE *f = fopen(path, "r");
-		char line[128] = {0};
-
-		CHECK(f);
-		text = fgets(line, sizeof(line), f);
-		CHECK(text);
-		fclose(f);
-		CHECK(strstr(line, dest_tmp));
-	}
+	CHECK(test_is_file(path));
+	test_read_buf(path, buf, sizeof(buf));
+	CHECK(strstr(buf, dest_tmp) != NULL);
 	free(path);
 
 	/* Test vendor/ -> XDG/MAK4_DATA_DIR non-destructive KDE theme install + DESTDIR isolation */
-	{
-		char data_tmp[] = "/private/tmp/mak4-inst-data.XXXXXX";
-		char buf[128] = {0};
-		FILE *f;
+	test_mkdtemp(data_tmp, sizeof(data_tmp), "mak4-inst-data");
+	for (i = 0; i < LEN(vendor_src); i++)
+		test_write_textf(root_tmp, vendor_src[i].rel, vendor_src[i].body);
+	test_write_textf(data_tmp, "plasma/desktoptheme/breeze-dark/colors",
+	    "user-breeze-dark\n");
+	test_write_textf(data_tmp, "plasma/desktoptheme/oxygen/colors",
+	    "user-customized-oxygen\n");
 
-		CHECK(mkdtemp(data_tmp));
-		path = pathf("%s/vendor/oxygen/desktoptheme/oxygen/colors", root_tmp);
-		put_file(path, "oxygen-colors\n");
-		free(path);
-		path = pathf("%s/vendor/oxygen/color-schemes/Oxygen.colors", root_tmp);
-		put_file(path, "scheme-oxygen\n");
-		free(path);
-		path = pathf("%s/vendor/oxygen/lookandfeel/org.kde.oxygen/contents/defaults", root_tmp);
-		put_file(path, "[plasmarc][Theme]\nname=oxygen\n");
-		free(path);
-		path = pathf("%s/vendor/oxygen-icons/index.theme", root_tmp);
-		put_file(path, "[Icon Theme]\nName=Oxygen\n");
-		free(path);
-		path = pathf("%s/vendor/libplasma/src/desktoptheme/breeze/plasmarc", root_tmp);
-		put_file(path, "[BlurBehindEffect]\nenabled=true\n");
-		free(path);
+	unsetenv("MAK4_DATA_DIR");
+	ta.argc = 3;
+	ta.argv = (char *[]){"install", "/opt/mak4", dest_tmp, NULL};
+	CHECK(test_run_fn(call_install, &ta, 1) == 0);
+	CHECK(test_is_filef(dest_tmp,
+	    "opt/mak4/share/mak4/plasma/desktoptheme/oxygen/colors"));
+	CHECK(test_absentf(data_tmp, "color-schemes/Oxygen.colors"));
 
-		/* Pre-existing user theme + user override in oxygen must be preserved */
-		path = pathf("%s/plasma/desktoptheme/breeze-dark/colors", data_tmp);
-		put_file(path, "user-breeze-dark\n");
-		free(path);
-		path = pathf("%s/plasma/desktoptheme/oxygen/colors", data_tmp);
-		put_file(path, "user-customized-oxygen\n");
-		free(path);
+	CHECK(setenv("MAK4_DATA_DIR", data_tmp, 1) == 0);
+	ta.argc = 2;
+	ta.argv = (char *[]){"install", dest_tmp, NULL};
+	CHECK(test_run_fn(call_install, &ta, 1) == 0);
+	for (i = 0; i < LEN(xdg_present); i++)
+		CHECK(test_is_filef(data_tmp, xdg_present[i]));
+	path = pathf("%s/plasma/desktoptheme/oxygen/colors", data_tmp);
+	test_read_buf(path, buf, sizeof(buf));
+	CHECK(strcmp(buf, "user-customized-oxygen\n") == 0);
+	free(path);
+	unsetenv("MAK4_DATA_DIR");
 
-		/* 1) DESTDIR without MAK4_DATA_DIR stages under DESTDIR and leaves data_tmp & $HOME untouched */
-		unsetenv("MAK4_DATA_DIR");
-		ta.argc = 3;
-		ta.argv = (char *[]){"install", "/opt/mak4", dest_tmp, NULL};
-		rc = run_child(call_install, &ta);
-		CHECK(rc == 0);
-		path = pathf("%s/opt/mak4/share/mak4/plasma/desktoptheme/oxygen/colors", dest_tmp);
-		CHECK(is_file(path));
-		free(path);
-		path = pathf("%s/color-schemes/Oxygen.colors", data_tmp);
-		CHECK(access(path, F_OK) < 0);
-		free(path);
-
-		/* 2) MAK4_DATA_DIR set populates defaults non-destructively */
-		CHECK(setenv("MAK4_DATA_DIR", data_tmp, 1) == 0);
-		ta.argc = 2;
-		ta.argv = (char *[]){"install", dest_tmp, NULL};
-		rc = run_child(call_install, &ta);
-		CHECK(rc == 0);
-		path = pathf("%s/color-schemes/Oxygen.colors", data_tmp);
-		CHECK(is_file(path));
-		free(path);
-		path = pathf("%s/icons/oxygen/index.theme", data_tmp);
-		CHECK(is_file(path));
-		free(path);
-		path = pathf("%s/plasma/look-and-feel/org.kde.oxygen/contents/defaults", data_tmp);
-		CHECK(is_file(path));
-		free(path);
-		path = pathf("%s/plasma/desktoptheme/breeze/plasmarc", data_tmp);
-		CHECK(is_file(path));
-		free(path);
-		path = pathf("%s/plasma/desktoptheme/breeze-dark/colors", data_tmp);
-		CHECK(is_file(path));
-		free(path);
-		path = pathf("%s/plasma/desktoptheme/oxygen/colors", data_tmp);
-		f = fopen(path, "r");
-		CHECK(f && fgets(buf, sizeof(buf), f));
-		fclose(f);
-		CHECK(strcmp(buf, "user-customized-oxygen\n") == 0);
-		free(path);
-		unsetenv("MAK4_DATA_DIR");
-		remove_tree(data_tmp);
-	}
-
+	remove_tree(data_tmp);
 	remove_tree(root_tmp);
 	remove_tree(dest_tmp);
 	puts("PASS: mak4 install tree synchronization, manifest pruning and receipts");

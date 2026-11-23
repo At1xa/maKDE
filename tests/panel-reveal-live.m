@@ -1,28 +1,28 @@
-#import <AppKit/AppKit.h>
+#define TEST_APPKIT
+#include "helpers.h"
 #import <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
-#include <limits.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
 
 #include "../src/panel/space-reveal.h"
 
-static void
-pump(double seconds)
-{
-	NSDate *end;
-	NSEvent *event;
+#define FAIL_TEST(msg) \
+	@throw [NSException exceptionWithName:@"test" reason:(msg) userInfo:nil]
 
-	end = [NSDate dateWithTimeIntervalSinceNow:seconds];
-	while (end.timeIntervalSinceNow > 0) {
-		event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:end
-		    inMode:NSDefaultRunLoopMode dequeue:YES];
-		if (event)
-			[NSApp sendEvent:event];
-	}
+static void
+pump_for(double seconds)
+{
+	test_pump_app_for(seconds);
 	[NSApp updateWindows];
+}
+
+static int
+wait_for(double seconds, BOOL (^done)(void))
+{
+	NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:seconds];
+
+	while (!done() && deadline.timeIntervalSinceNow > 0)
+		pump_for(.01);
+	return done();
 }
 
 static NSString *
@@ -46,7 +46,7 @@ request(int message)
 }
 
 static void
-move(CGPoint point)
+move_ptr(CGPoint point)
 {
 	CGEventRef event, previous;
 	CGPoint old;
@@ -72,9 +72,8 @@ fullscreenApp(CGPoint *toolbar, pid_t owner)
 	CGPoint point;
 	CGSize extent;
 	BOOL fullscreen, located;
-	NSMutableArray *candidates;
+	NSMutableArray *candidates, *ordered;
 	NSRunningApplication *front;
-	NSMutableArray *ordered;
 
 	front = NSWorkspace.sharedWorkspace.frontmostApplication;
 	candidates = [NSWorkspace.sharedWorkspace.runningApplications mutableCopy];
@@ -86,9 +85,8 @@ fullscreenApp(CGPoint *toolbar, pid_t owner)
 		if (owner && candidate.processIdentifier != owner)
 			continue;
 		app = AXUIElementCreateApplication(candidate.processIdentifier);
-		windows = NULL;
+		windows = focused = NULL;
 		AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
-		focused = NULL;
 		AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &focused);
 		CFRelease(app);
 		ordered = [(__bridge NSArray *)windows mutableCopy] ?: [NSMutableArray new];
@@ -116,20 +114,16 @@ fullscreenApp(CGPoint *toolbar, pid_t owner)
 			located = position && size &&
 			    AXValueGetValue((AXValueRef)position, kAXValueCGPointType, &point) &&
 			    AXValueGetValue((AXValueRef)size, kAXValueCGSizeType, &extent);
-			if (position)
-				CFRelease(position);
-			if (size)
-				CFRelease(size);
+			if (position) CFRelease(position);
+			if (size) CFRelease(size);
 			if (located || !owner) {
 				if (located)
-					*toolbar = CGPointMake(point.x + extent.width / 2,
-					    point.y + extent.height / 2);
+					*toolbar = CGPointMake(point.x + extent.width / 2, point.y + extent.height / 2);
 				CFRelease(windows);
 				return candidate;
 			}
 		}
-		if (windows)
-			CFRelease(windows);
+		if (windows) CFRelease(windows);
 	}
 	return nil;
 }
@@ -137,11 +131,10 @@ fullscreenApp(CGPoint *toolbar, pid_t owner)
 static int
 sample(unsigned window, double *y)
 {
-	NSArray *windows;
+	NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
+	    kCGWindowListOptionIncludingWindow, window));
 	CGRect bounds;
 
-	windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-	    kCGWindowListOptionIncludingWindow, window));
 	for (NSDictionary *entry in windows) {
 		if ([entry[(id)kCGWindowNumber] unsignedIntValue] != window)
 			continue;
@@ -177,21 +170,22 @@ main(int argc, char **argv)
 		NSView *buttons;
 		NSRect toolbar;
 		CGEventRef event;
-		CGPoint pointer, away, edge, toolbarPoint;
+		CGPoint pointer, away, edge;
+		__block CGPoint toolbarPoint;
 		CGRect display;
-		NSString *status;
-		NSString *directory = nil, *root;
+		NSString *status, *directory = nil, *root, *text;
 		void *library = NULL;
 		const char *(*call)(const char *, const char *) = NULL;
 		NSData *configuration;
 		NSDate *deadline;
-		unsigned window = 0, candidate, i;
-		unsigned long long space = 0, parent, wall = 0;
+		__block unsigned window = 0;
+		__block unsigned long long space = 0, wall = 0;
 		unsigned long height, publications = 0;
-		double y = 0, hold = 1;
+		__block double y = 0;
+		double hold = 1;
 		char *end;
-		int shown = 0, hidden = 0, held = 0, result = 1;
-		int new_space;
+		int shown = 0, hidden = 0, held = 0, result = 1, new_space;
+		unsigned i;
 		__block BOOL entered = NO;
 		id entering = nil;
 
@@ -202,8 +196,7 @@ main(int argc, char **argv)
 			hold = strtod(argv[2], &end);
 		if ((argc != 2 && argc != 3) || (argc == 3 &&
 		    (!*argv[2] || *end || !isfinite(hold) || hold < 1 || hold > 30))) {
-			fputs("usage: panel-reveal-live-test INSTALLED_ROOT "
-			    "[HOLD_SECONDS] [--new-space]\n", stderr);
+			fputs("usage: panel-reveal-live-test INSTALLED_ROOT [HOLD_SECONDS] [--new-space]\n", stderr);
 			return 2;
 		}
 		root = @(argv[1]);
@@ -216,8 +209,7 @@ main(int argc, char **argv)
 			fputs("Reveal host must be a separate process\n", stderr);
 			return 2;
 		}
-		printf("panelHost=%lu fixture=%d\n", number(status, @"pid="),
-		    getpid());
+		printf("panelHost=%lu fixture=%d\n", number(status, @"pid="), getpid());
 		height = number(status, @"nativeMenuHeight=");
 		original = NSWorkspace.sharedWorkspace.frontmostApplication;
 		existing = new_space ? nil : fullscreenApp(&toolbarPoint, 0);
@@ -225,11 +217,11 @@ main(int argc, char **argv)
 		[NSApp setActivationPolicy:existing ? NSApplicationActivationPolicyProhibited : NSApplicationActivationPolicyRegular];
 		[NSApp finishLaunching];
 		if (!existing) {
-		menu = [[NSMenu alloc] initWithTitle:@"Main"];
-		application = [menu addItemWithTitle:@"Application" action:nil keyEquivalent:@""];
-		application.submenu = [[NSMenu alloc] initWithTitle:@"Application"];
-		[application.submenu addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
-		NSApp.mainMenu = menu;
+			menu = [[NSMenu alloc] initWithTitle:@"Main"];
+			application = [menu addItemWithTitle:@"Application" action:nil keyEquivalent:@""];
+			application.submenu = [[NSMenu alloc] initWithTitle:@"Application"];
+			[application.submenu addItemWithTitle:@"Quit" action:@selector(terminate:) keyEquivalent:@"q"];
+			NSApp.mainMenu = menu;
 		}
 		event = CGEventCreate(NULL);
 		pointer = CGEventGetLocation(event);
@@ -238,190 +230,136 @@ main(int argc, char **argv)
 		away = CGPointMake(CGRectGetMidX(display), CGRectGetMidY(display));
 		edge = CGPointMake(CGRectGetMidX(display), CGRectGetMinY(display));
 		if (!existing) {
-		fixture = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 600, 400)
-		    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
-		    NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-		fixture.releasedWhenClosed = NO;
-		fixture.title = @"mak4 fullscreen reveal test";
-		fixture.toolbar = [[NSToolbar alloc] initWithIdentifier:@"mak4.reveal.test"];
-		fixture.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
+			fixture = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 600, 400)
+			    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
+			    backing:NSBackingStoreBuffered defer:NO];
+			fixture.releasedWhenClosed = NO;
+			fixture.title = @"mak4 fullscreen reveal test";
+			fixture.toolbar = [[NSToolbar alloc] initWithIdentifier:@"mak4.reveal.test"];
+			fixture.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
 		}
 		@try {
-			move(away);
+			move_ptr(away);
 			if (existing) {
 				printf("Reusing fullscreen app pid=%d\n", existing.processIdentifier);
 				[existing activateWithOptions:0];
-				deadline = [NSDate dateWithTimeIntervalSinceNow:2];
-				while (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
-				    existing.processIdentifier && deadline.timeIntervalSinceNow > 0)
-					pump(.01);
+				wait_for(2, ^BOOL { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == existing.processIdentifier; });
 				entered = YES;
 			} else {
-			[fixture makeKeyAndOrderFront:nil];
-			[NSApp activateIgnoringOtherApps:YES];
-			deadline = [NSDate dateWithTimeIntervalSinceNow:2];
-			while ((!NSApp.active || !fixture.keyWindow || !fixture.onActiveSpace) && deadline.timeIntervalSinceNow > 0)
-				pump(.01);
-			if (!NSApp.active || !fixture.keyWindow || !fixture.onActiveSpace)
-				@throw [NSException exceptionWithName:@"test" reason:@"Fixture did not become active" userInfo:nil];
-				directory = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
-				[NSFileManager.defaultManager createDirectoryAtPath:directory
-				    withIntermediateDirectories:YES attributes:nil error:nil];
-				configuration = [NSData dataWithContentsOfFile:
-				    [root stringByAppendingPathComponent:@"config/panel.json"]];
+				[fixture makeKeyAndOrderFront:nil];
+				[NSApp activateIgnoringOtherApps:YES];
+				if (!wait_for(2, ^BOOL { return (BOOL)(NSApp.active && fixture.keyWindow && fixture.onActiveSpace); }))
+					FAIL_TEST(@"Fixture did not become active");
+				directory = test_mkdtemp_ns();
+				configuration = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"config/panel.json"]];
 				if (![configuration writeToFile:[directory stringByAppendingPathComponent:@"bar.json"] atomically:YES])
-					@throw [NSException exceptionWithName:@"test" reason:@"Cannot prepare installed configuration" userInfo:nil];
+					FAIL_TEST(@"Cannot prepare installed configuration");
 				library = dlopen([root stringByAppendingPathComponent:@"build/menubar-bar.dylib"].fileSystemRepresentation, RTLD_NOW | RTLD_LOCAL);
 				call = library ? dlsym(library, "mak4_menubar_bar_call") : NULL;
 				if (!call || strncmp(call("set", directory.UTF8String), "PASS:", 5))
-					@throw [NSException exceptionWithName:@"test" reason:@"Cannot load installed menu runtime" userInfo:nil];
-			entering = [NSNotificationCenter.defaultCenter
-			    addObserverForName:NSWindowDidEnterFullScreenNotification
-			    object:fixture queue:nil usingBlock:^(NSNotification *note) {
-				(void)note;
-				entered = YES;
-			    }];
-			[fixture toggleFullScreen:nil];
+					FAIL_TEST(@"Cannot load installed menu runtime");
+				entering = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidEnterFullScreenNotification
+				    object:fixture queue:nil usingBlock:^(NSNotification *note) { (void)note; entered = YES; }];
+				[fixture toggleFullScreen:nil];
 			}
-			deadline = [NSDate dateWithTimeIntervalSinceNow:8];
-			while (deadline.timeIntervalSinceNow > 0 && (!entered || !space)) {
-				if (!entered) {
-					pump(.01);
-					continue;
-				}
-				status = request(1);
-				for (NSString *line in [status componentsSeparatedByString:@"\n"])
+			if (!wait_for(8, ^BOOL {
+				if (!entered) return NO;
+				for (NSString *line in [request(1) componentsSeparatedByString:@"\n"])
 					if ([line containsString:@"onSpace=1 fullscreen=1"])
 						sscanf(line.UTF8String, " display=%*u space=%llu", &space);
-				if (!space)
-					pump(.01);
-			}
-			if (!space)
-				@throw [NSException exceptionWithName:@"test" reason:@"No panel on the new fullscreen Space" userInfo:nil];
+				return space != 0;
+			}))
+				FAIL_TEST(@"No panel on the new fullscreen Space");
 			for (NSString *line in [request(1) componentsSeparatedByString:@"\n"])
 				if ([line containsString:@"onSpace=1 fullscreen=1"]) {
 					NSRange field = [line rangeOfString:@"wall="];
 					if (field.location != NSNotFound)
-						wall = strtoull(line.UTF8String + field.location +
-						    field.length, NULL, 10);
+						wall = strtoull(line.UTF8String + field.location + field.length, NULL, 10);
 				}
-			deadline = [NSDate dateWithTimeIntervalSinceNow:2];
-			while (!window && deadline.timeIntervalSinceNow > 0) {
+			wait_for(2, ^BOOL {
+				unsigned candidate;
+				unsigned long long parent;
 				for (NSString *line in [request(3) componentsSeparatedByString:@"\n"])
 					if (sscanf(line.UTF8String, "%u %llu", &candidate, &parent) == 2 && parent == space && !window)
 						window = candidate;
-				if (!window)
-					pump(.01);
-			}
-			printf("owner=%d window=%u reused=%d\n",
-			    existing ? existing.processIdentifier : getpid(), window, existing != nil);
+				return window != 0;
+			});
+			printf("owner=%d window=%u reused=%d\n", existing ? existing.processIdentifier : getpid(), window, existing != nil);
 			if (!window)
-				@throw [NSException exceptionWithName:@"test" reason:@"Fixture runtime or panel window is unavailable" userInfo:nil];
-			deadline = [NSDate dateWithTimeIntervalSinceNow:2];
-			while (sample(window, &y) && deadline.timeIntervalSinceNow > 0)
-				pump(.01);
-			if (sample(window, &y))
-				@throw [NSException exceptionWithName:@"test" reason:@"Panel did not initially hide away from the edge" userInfo:nil];
-			move(edge);
+				FAIL_TEST(@"Fixture runtime or panel window is unavailable");
+			if (!wait_for(2, ^BOOL { return !sample(window, &y); }))
+				FAIL_TEST(@"Panel did not initially hide away from the edge");
+			move_ptr(edge);
 			for (i = 0; i < 200 && !shown; ++i) {
-				pump(.01);
-				if (sample(window, &y)) {
-					if (y == 0)
-						shown = 1;
-				}
+				pump_for(.01);
+				if (sample(window, &y) && y == 0)
+					shown = 1;
 			}
 			if (shown) {
 				if (existing) {
-					CGPoint previous = CGPointMake(NAN, NAN);
-					unsigned stable = 0;
-
-					deadline = [NSDate dateWithTimeIntervalSinceNow:2];
-					while (stable < 10 && deadline.timeIntervalSinceNow > 0) {
-						if (!fullscreenApp(&toolbarPoint,
-						    existing.processIdentifier))
-							break;
-					stable = CGRectContainsPoint(display, toolbarPoint) &&
-					    CGPointEqualToPoint(previous, toolbarPoint) ?
-						    stable + 1 : 0;
+					__block CGPoint previous = CGPointMake(NAN, NAN);
+					__block unsigned stable = 0;
+					if (!wait_for(2, ^BOOL {
+						if (!fullscreenApp(&toolbarPoint, existing.processIdentifier)) return YES;
+						stable = CGRectContainsPoint(display, toolbarPoint) && CGPointEqualToPoint(previous, toolbarPoint) ? stable + 1 : 0;
 						previous = toolbarPoint;
-						pump(.01);
-					}
-					if (stable < 10)
-						@throw [NSException exceptionWithName:@"test" reason:@"Cannot locate existing fullscreen toolbar" userInfo:nil];
+						return stable >= 10;
+					}) || stable < 10)
+						FAIL_TEST(@"Cannot locate existing fullscreen toolbar");
 				} else {
 					buttons = [fixture standardWindowButton:NSWindowCloseButton].superview;
-					toolbar = [buttons.window convertRectToScreen:
-					    [buttons convertRect:buttons.bounds toView:nil]];
-					toolbarPoint = CGPointMake(NSMidX(toolbar),
-					    NSMaxY(NSScreen.screens.firstObject.frame) - NSMinY(toolbar) - 1);
+					toolbar = [buttons.window convertRectToScreen:[buttons convertRect:buttons.bounds toView:nil]];
+					toolbarPoint = CGPointMake(NSMidX(toolbar), NSMaxY(NSScreen.screens.firstObject.frame) - NSMinY(toolbar) - 1);
 				}
-				move(toolbarPoint);
-				printf("toolbarRevealStart=%.6f wall=%llu\n",
-				    mak4_space_reveal_read(wall), wall);
-				printf("toolbarPoint={%.3f,%.3f}\n", toolbarPoint.x,
-				    toolbarPoint.y);
+				move_ptr(toolbarPoint);
+				printf("toolbarRevealStart=%.6f wall=%llu\n", mak4_space_reveal_read(wall), wall);
+				printf("toolbarPoint={%.3f,%.3f}\n", toolbarPoint.x, toolbarPoint.y);
 				held = 1;
 				deadline = [NSDate dateWithTimeIntervalSinceNow:hold];
 				while (deadline.timeIntervalSinceNow > 0) {
-					pump(.01);
+					pump_for(.01);
 					if (!sample(window, &y) || y != 0) {
 						if (held)
-							printf("toolbarHoldLost y=%.3f remaining=%.3f "
-							    "nativeReveal=%.6f\n", y,
-							    deadline.timeIntervalSinceNow,
-							    mak4_space_reveal_read(wall));
+							printf("toolbarHoldLost y=%.3f remaining=%.3f nativeReveal=%.6f\n",
+							    y, deadline.timeIntervalSinceNow, mak4_space_reveal_read(wall));
 						held = 0;
 					}
 				}
 				printf("toolbarHoldSeconds=%.3f held=%d\n", hold, held);
 			}
-			move(away);
+			move_ptr(away);
 			for (i = 0; i < 250 && !hidden; ++i) {
-				pump(.01);
+				pump_for(.01);
 				if (!sample(window, &y))
 					hidden = 1;
 			}
 			status = request(1);
-			printf("window=%u space=%llu shown=%d hidden=%d toolbarHeld=%d\n",
-			    window, space, shown, hidden, held);
+			printf("window=%u space=%llu shown=%d hidden=%d toolbarHeld=%d\n", window, space, shown, hidden, held);
 			printf("nativeMenuHeight=%lu unchanged=%d\n", height,
-			    height > 0 && height != ULONG_MAX &&
-			    height == number(status, @"nativeMenuHeight="));
-			{
-				NSString *text;
+			    height > 0 && height != ULONG_MAX && height == number(status, @"nativeMenuHeight="));
+			if (existing) {
+				NSTask *task = [[NSTask alloc] init];
+				NSPipe *pipe = [NSPipe pipe];
 
-				if (existing) {
-					NSTask *task = [[NSTask alloc] init];
-					NSPipe *pipe = [NSPipe pipe];
-
-					task.executableURL = [NSURL fileURLWithPath:
-					    [root stringByAppendingPathComponent:@"build/menubar-bar"]];
-					task.arguments = @[root, @"status", @"--pid",
-					    [NSString stringWithFormat:@"%d", existing.processIdentifier]];
-					task.standardOutput = pipe;
-					if (![task launchAndReturnError:nil])
-						@throw [NSException exceptionWithName:@"test" reason:@"Cannot query existing fullscreen runtime" userInfo:nil];
-					text = [[NSString alloc] initWithData:
-					    [pipe.fileHandleForReading readDataToEndOfFile] encoding:NSUTF8StringEncoding];
-					[task waitUntilExit];
-					if (task.terminationStatus)
-						@throw [NSException exceptionWithName:@"test" reason:@"Existing fullscreen runtime query failed" userInfo:nil];
-				} else {
-					const char *report = call("verify", "");
-
-					text = report ? @(report) : nil;
-				}
-
-				publications = number(text, @"retiredTitlePublications=");
-				printf("retiredTitlePublications=%lu\n", publications);
-				if (number(text, @"nativeTitlesRetired=") != 1 ||
-				    number(text, @"nativeTitleWindows=") != 0)
-					publications = 0;
+				task.executableURL = [NSURL fileURLWithPath:[root stringByAppendingPathComponent:@"build/menubar-bar"]];
+				task.arguments = @[root, @"status", @"--pid", [NSString stringWithFormat:@"%d", existing.processIdentifier]];
+				task.standardOutput = pipe;
+				if (![task launchAndReturnError:nil])
+					FAIL_TEST(@"Cannot query existing fullscreen runtime");
+				text = [[NSString alloc] initWithData:[pipe.fileHandleForReading readDataToEndOfFile] encoding:NSUTF8StringEncoding];
+				[task waitUntilExit];
+				if (task.terminationStatus)
+					FAIL_TEST(@"Existing fullscreen runtime query failed");
+			} else {
+				const char *report = call("verify", "");
+				text = report ? @(report) : nil;
 			}
-			result = shown && hidden && held &&
-			    height > 0 && height != ULONG_MAX &&
-			    height == number(status, @"nativeMenuHeight=") &&
-			    publications > 0 ? 0 : 1;
+			publications = number(text, @"retiredTitlePublications=");
+			printf("retiredTitlePublications=%lu\n", publications);
+			if (number(text, @"nativeTitlesRetired=") != 1 || number(text, @"nativeTitleWindows=") != 0)
+				publications = 0;
+			result = shown && hidden && held && height > 0 && height != ULONG_MAX &&
+			    height == number(status, @"nativeMenuHeight=") && publications > 0 ? 0 : 1;
 		} @catch (NSException *exception) {
 			fprintf(stderr, "%s\n", exception.reason.UTF8String);
 		} @finally {
@@ -431,34 +369,19 @@ main(int argc, char **argv)
 				call("restore", "");
 			if (fixture.styleMask & NSWindowStyleMaskFullScreen) {
 				__block BOOL exited = NO;
-				id observer = [NSNotificationCenter.defaultCenter
-				    addObserverForName:NSWindowDidExitFullScreenNotification
-				    object:fixture queue:nil usingBlock:^(NSNotification *note) {
-					(void)note;
-					exited = YES;
-				    }];
-
+				id observer = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidExitFullScreenNotification
+				    object:fixture queue:nil usingBlock:^(NSNotification *note) { (void)note; exited = YES; }];
 				[fixture toggleFullScreen:nil];
-				deadline = [NSDate dateWithTimeIntervalSinceNow:5];
-				while (!exited && deadline.timeIntervalSinceNow > 0)
-					pump(.01);
+				wait_for(5, ^BOOL { return exited; });
 				[NSNotificationCenter.defaultCenter removeObserver:observer];
-				if (!exited) {
-					fputs("Fixture did not exit fullscreen\n", stderr);
-					result = 1;
-				}
+				if (!exited) { fputs("Fixture did not exit fullscreen\n", stderr); result = 1; }
 			}
 			[fixture close];
-			if (library)
-				dlclose(library);
-			if (directory)
-				[NSFileManager.defaultManager removeItemAtPath:directory error:nil];
-			move(pointer);
+			if (library) dlclose(library);
+			if (directory) [NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+			move_ptr(pointer);
 			[original activateWithOptions:0];
-			deadline = [NSDate dateWithTimeIntervalSinceNow:2];
-			while (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier !=
-			    original.processIdentifier && deadline.timeIntervalSinceNow > 0)
-				pump(.01);
+			wait_for(2, ^BOOL { return NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == original.processIdentifier; });
 		}
 		return result;
 	}

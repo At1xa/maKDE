@@ -1,77 +1,42 @@
+#include "helpers.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
-#include <sys/types.h>
-
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "../src/objc.h"
 #include "../src/menubar/spaces.h"
 #include "../src/panel/space-state.h"
 
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: failed %s\n", \
-                    __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
-
 static CFMutableArrayRef fixture;
 static unsigned appreads[4], spacereads, snapshots;
 
-static id
-fixture_app(pid_t pid)
-{
-	CHECK(pid >= 1 && pid <= 3);
-	appreads[pid]++;
-	return (id)(uintptr_t)pid;
-}
-
-static long
-fixture_policy(id app)
-{
-	return (uintptr_t)app == 1 ? 1 : 0;
-}
-
+static id fixture_app(pid_t pid) { CHECK(pid >= 1 && pid <= 3); appreads[pid]++; return (id)(uintptr_t)pid; }
+static long fixture_policy(id app) { return (uintptr_t)app == 1 ? 1 : 0; }
 static size_t
 fixture_targets(id topology, struct mak4_space_target *out, size_t capacity)
 {
-	size_t i;
-
 	(void)topology;
-	for (i = 0; i < 2 && i < capacity; i++)
-		out[i] = (struct mak4_space_target){0, CGRectZero, 1,
-		    (i + 1) * 10, i == 1 ? 21 : 10, i == 1};
+	for (size_t i = 0; i < 2 && i < capacity; i++)
+		out[i] = (struct mak4_space_target){0, CGRectZero, 1, (i + 1) * 10, i == 1 ? 21 : 10, i == 1};
 	return 2;
 }
-
 static CFArrayRef
 fixture_windows(CGWindowListOption options, CGWindowID relative)
 {
-	CHECK(options == (kCGWindowListOptionAll |
-	    kCGWindowListExcludeDesktopElements));
-	CHECK(!relative);
+	CHECK(options == (kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements) && !relative);
 	snapshots++;
 	return CFRetain(fixture);
 }
-
 CFArrayRef
 mak4_window_spaces(uint32_t wid)
 {
-	int64_t space;
-	CFNumberRef n;
-	CFArrayRef result;
+	int64_t space = wid == 2 ? 10 : 20;
+	CFNumberRef n = CFNumberCreate(NULL, kCFNumberSInt64Type, &space);
+	CFArrayRef result = CFArrayCreate(NULL, (const void **)&n, 1, &kCFTypeArrayCallBacks);
 
 	spacereads++;
-	space = wid == 2 ? 10 : 20;
-	n = CFNumberCreate(NULL, kCFNumberSInt64Type, &space);
-	result = CFArrayCreate(NULL, (const void **)&n, 1,
-	    &kCFTypeArrayCallBacks);
 	CFRelease(n);
 	return result;
 }
@@ -86,27 +51,18 @@ mak4_window_spaces(uint32_t wid)
 #undef CGWindowListCopyWindowInfo
 #undef mak4_space_targets
 
-double
-mak4_space_reveal_read(uint64_t space)
-{
-	(void)space;
-	abort();
-}
+double mak4_space_reveal_read(uint64_t space) { (void)space; abort(); }
 
 static void
 window(int wid, int pid, int layer, int alpha)
 {
-	const void *keys[] = {kCGWindowNumber, kCGWindowOwnerPID,
-	    kCGWindowLayer, kCGWindowAlpha};
+	const void *keys[] = {kCGWindowNumber, kCGWindowOwnerPID, kCGWindowLayer, kCGWindowAlpha};
 	int values[] = {wid, pid, layer, alpha};
-	CFMutableDictionaryRef info;
-	CFNumberRef n;
-	size_t i;
-
-	info = CFDictionaryCreateMutable(NULL, 0,
+	CFMutableDictionaryRef info = CFDictionaryCreateMutable(NULL, 0,
 	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	for (i = 0; i < 4; i++) {
-		n = CFNumberCreate(NULL, kCFNumberIntType, &values[i]);
+
+	for (size_t i = 0; i < 4; i++) {
+		CFNumberRef n = CFNumberCreate(NULL, kCFNumberIntType, &values[i]);
 		CFDictionarySetValue(info, keys[i], n);
 		CFRelease(n);
 	}
@@ -120,30 +76,21 @@ main(void)
 	struct mak4_space_state state = {0};
 
 	fixture = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	window(1, 3, 25, 1);
-	window(1, 3, 0, 0);
-	window(1, 1, 0, 1);
-	window(2, 2, 0, 1);
-	window(3, 2, 0, 1);
-	window(4, 3, 0, 1);
+	window(1, 3, 25, 1); window(1, 3, 0, 0); window(1, 1, 0, 1);
+	window(2, 2, 0, 1); window(3, 2, 0, 1); window(4, 3, 0, 1);
 	mak4_space_seed_fronts(&state, (id)fixture);
-	CHECK(mak4_space_front(&state, "1:10") == 2);
-	CHECK(mak4_space_front(&state, "1:21") == 2);
-	CHECK(appreads[1] == 1 && appreads[2] == 1 && !appreads[3]);
-	CHECK(spacereads == 2 && snapshots == 1);
+	CHECK(mak4_space_front(&state, "1:10") == 2 && mak4_space_front(&state, "1:21") == 2);
+	CHECK(appreads[1] == 1 && appreads[2] == 1 && !appreads[3] && spacereads == 2 && snapshots == 1);
 	mak4_space_seed_fronts(&state, (id)fixture);
 	CHECK(spacereads == 2 && snapshots == 1);
 	mak4_space_clear(&state);
-	memset(appreads, 0, sizeof(appreads));
-	spacereads = 0;
+	memset(appreads, 0, sizeof(appreads)); spacereads = 0;
 	mak4_space_set_front(&state, "1:10", 3);
 	mak4_space_seed_fronts(&state, (id)fixture);
-	CHECK(mak4_space_front(&state, "1:10") == 3);
-	CHECK(mak4_space_front(&state, "1:21") == 2);
-	CHECK(appreads[2] == 1 && !appreads[3]);
+	CHECK(mak4_space_front(&state, "1:10") == 3 && mak4_space_front(&state, "1:21") == 2 &&
+	    appreads[2] == 1 && !appreads[3]);
 	mak4_space_clear(&state);
 	CFRelease(fixture);
-	puts("PASS: ordinary owners, policy caching, early completion "
-	    "known fronts and fullscreen parent membership");
+	puts("PASS: ordinary owners, policy caching, early completion known fronts and fullscreen parent membership");
 	return 0;
 }

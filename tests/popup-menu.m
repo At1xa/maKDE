@@ -1,17 +1,9 @@
-#import <AppKit/AppKit.h>
+#define TEST_APPKIT
+#include "helpers.h"
 #include <objc/runtime.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "../src/objc.h"
 #include "../src/menubar/popup-menu.h"
-
-#define CHECK(e) do { \
-	if (!(e)) { \
-		fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-		exit(1); \
-	} \
-} while (0)
 
 static unsigned actions;
 static __weak id sender;
@@ -31,42 +23,24 @@ static __weak id sender;
 - (void)menuNeedsUpdate:(NSMenu *)menu {
 	CHECK(menu == self.expected);
 	self.updates++;
-	if (self.onupdate)
-		self.onupdate();
-	if (self.fail)
-		[NSException raise:@"PopupFixture" format:@"source callback failed"];
+	if (self.onupdate) self.onupdate();
+	if (self.fail) [NSException raise:@"PopupFixture" format:@"source callback failed"];
 }
-- (void)menuWillOpen:(NSMenu *)menu {
-	CHECK(menu == self.expected);
-	self.opens++;
-}
-- (void)menuDidClose:(NSMenu *)menu {
-	CHECK(menu == self.expected);
-	self.closes++;
-}
-- (void)menu:(NSMenu *)menu willHighlightItem:(NSMenuItem *)item {
-	CHECK(menu == self.expected);
-	self.highlighted = item;
-}
-- (BOOL)menuHasKeyEquivalent:(NSMenu *)menu forEvent:(NSEvent *)event
-    target:(id *)target action:(SEL *)action {
-	(void)event;
-	CHECK(menu == self.expected);
-	*target = self;
-	*action = @selector(description);
+- (void)menuWillOpen:(NSMenu *)menu { CHECK(menu == self.expected); self.opens++; }
+- (void)menuDidClose:(NSMenu *)menu { CHECK(menu == self.expected); self.closes++; }
+- (void)menu:(NSMenu *)menu willHighlightItem:(NSMenuItem *)item { CHECK(menu == self.expected); self.highlighted = item; }
+- (BOOL)menuHasKeyEquivalent:(NSMenu *)menu forEvent:(NSEvent *)event target:(id *)target action:(SEL *)action {
+	(void)event; CHECK(menu == self.expected);
+	*target = self; *action = @selector(description);
 	return YES;
 }
 - (NSRect)confinementRectForMenu:(NSMenu *)menu onScreen:(NSScreen *)screen {
-	(void)screen;
-	CHECK(menu == self.expected);
+	(void)screen; CHECK(menu == self.expected);
 	return NSMakeRect(10, 20, 300, 400);
 }
 @end
 @implementation PopupTarget
-- (void)invoke:(id)item {
-	actions++;
-	sender = item;
-}
+- (void)invoke:(id)item { actions++; sender = item; }
 @end
 
 static void
@@ -82,8 +56,7 @@ mapping(void)
 	target = [PopupTarget new];
 	source = [NSMenu new];
 	source.autoenablesItems = NO;
-	item = [source addItemWithTitle:@"First" action:@selector(invoke:)
-	    keyEquivalent:@"f"];
+	item = [source addItemWithTitle:@"First" action:@selector(invoke:) keyEquivalent:@"f"];
 	item.target = target;
 	parent = [source addItemWithTitle:@"Child" action:NULL keyEquivalent:@""];
 	child = [NSMenu new];
@@ -93,49 +66,30 @@ mapping(void)
 	CHECK(popup);
 	shown = mak4_popup_menu_display(popup);
 	CHECK(shown && shown != source && shown.numberOfItems == 2);
-	CHECK(mak4_popup_menu_owns(popup, source));
-	CHECK(mak4_popup_menu_owns(popup, child));
-	CHECK(!mak4_popup_menu_owns(popup, [NSMenu new]));
+	CHECK(mak4_popup_menu_owns(popup, source) && mak4_popup_menu_owns(popup, child) &&
+	    !mak4_popup_menu_owns(popup, [NSMenu new]));
 	CHECK([shown itemAtIndex:1].submenu != child);
-	will = [NSNotificationCenter.defaultCenter
-	    addObserverForName:NSMenuWillSendActionNotification object:source
-	    queue:nil usingBlock:^(NSNotification *note) {
-		(void)note;
-		willsend++;
-	}];
-	did = [NSNotificationCenter.defaultCenter
-	    addObserverForName:NSMenuDidSendActionNotification object:source
-	    queue:nil usingBlock:^(NSNotification *note) {
-		(void)note;
-		didsend++;
-	}];
+	will = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuWillSendActionNotification
+	    object:source queue:nil usingBlock:^(NSNotification *n) { (void)n; willsend++; }];
+	did = [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidSendActionNotification
+	    object:source queue:nil usingBlock:^(NSNotification *n) { (void)n; didsend++; }];
 	[shown performActionForItemAtIndex:0];
 	CHECK(actions == 1 && sender == item && willsend == 1 && didsend == 1);
-	item.enabled = NO;
-	[shown performActionForItemAtIndex:0];
-	CHECK(actions == 1);
-	item.enabled = YES;
-	item.hidden = YES;
-	[shown performActionForItemAtIndex:0];
-	CHECK(actions == 1);
+	item.enabled = NO; [shown performActionForItemAtIndex:0]; CHECK(actions == 1);
+	item.enabled = YES; item.hidden = YES; [shown performActionForItemAtIndex:0]; CHECK(actions == 1);
 	item.hidden = NO;
-	item.title = @"Renamed";
-	item.toolTip = @"Hint";
-	item.tag = 42;
-	item.indentationLevel = 2;
+	item.title = @"Renamed"; item.toolTip = @"Hint"; item.tag = 42; item.indentationLevel = 2;
 	[shown update];
-	CHECK([[shown itemAtIndex:0].title isEqual:@"Renamed"]);
-	CHECK([[shown itemAtIndex:0].toolTip isEqual:@"Hint"]);
-	CHECK([shown itemAtIndex:0].tag == 42);
-	CHECK([shown itemAtIndex:0].indentationLevel == 2);
+	CHECK([[shown itemAtIndex:0].title isEqual:@"Renamed"] &&
+	    [[shown itemAtIndex:0].toolTip isEqual:@"Hint"] &&
+	    [shown itemAtIndex:0].tag == 42 && [shown itemAtIndex:0].indentationLevel == 2);
 	stale = [shown itemAtIndex:0];
 	[source removeItem:item];
 	CHECK(shown.numberOfItems == 1);
 	[NSApp sendAction:stale.action to:stale.target from:stale];
 	CHECK(actions == 1);
 	copy = [shown copy];
-	CHECK(copy && copy.numberOfItems == shown.numberOfItems);
-	CHECK(!mak4_popup_menu_clear());
+	CHECK(copy && copy.numberOfItems == shown.numberOfItems && !mak4_popup_menu_clear());
 	[NSNotificationCenter.defaultCenter removeObserver:will];
 	[NSNotificationCenter.defaultCenter removeObserver:did];
 }
@@ -143,15 +97,12 @@ mapping(void)
 static void
 cleanup(void)
 {
-	NSMenu *source, *shown;
+	NSMenu *source = [NSMenu new], *shown;
 	__weak NSObject *released;
 
-	source = [NSMenu new];
 	[source addItemWithTitle:@"Kept" action:NULL keyEquivalent:@""];
 	@autoreleasepool {
-		NSObject *popup;
-
-		popup = mak4_popup_menu_create(source, [source copy]);
+		NSObject *popup = mak4_popup_menu_create(source, [source copy]);
 		CHECK(popup);
 		released = popup;
 		shown = mak4_popup_menu_display(popup);
@@ -165,19 +116,17 @@ cleanup(void)
 static void
 forwarding(void)
 {
-	NSMenu *source, *shown;
+	NSMenu *source = [NSMenu new], *shown;
 	NSObject *popup;
-	PopupDelegate *target;
+	PopupDelegate *target = [PopupDelegate new];
 	id<NSMenuDelegate> delegate;
 	id keytarget;
 	NSEvent *event;
 	SEL action;
 	int caught = 0;
 
-	source = [NSMenu new];
 	source.autoenablesItems = NO;
 	[source addItemWithTitle:@"Kept" action:NULL keyEquivalent:@""];
-	target = [PopupDelegate new];
 	target.expected = source;
 	source.delegate = target;
 	popup = mak4_popup_menu_create(source, [source copy]);
@@ -187,22 +136,16 @@ forwarding(void)
 	[delegate menuWillOpen:shown];
 	[delegate menuDidClose:shown];
 	[delegate menu:shown willHighlightItem:[shown itemAtIndex:0]];
-	CHECK(target.opens == 1 && target.closes == 1);
-	CHECK(target.highlighted == [source itemAtIndex:0]);
-	event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-	    modifierFlags:0 timestamp:1 windowNumber:0 context:nil characters:@"k"
+	CHECK(target.opens == 1 && target.closes == 1 && target.highlighted == [source itemAtIndex:0]);
+	event = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+	    timestamp:1 windowNumber:0 context:nil characters:@"k"
 	    charactersIgnoringModifiers:@"k" isARepeat:NO keyCode:40];
-	CHECK([delegate menuHasKeyEquivalent:shown forEvent:event
-	    target:&keytarget action:&action]);
+	CHECK([delegate menuHasKeyEquivalent:shown forEvent:event target:&keytarget action:&action]);
 	CHECK(keytarget == target && action == @selector(description));
-	CHECK(NSEqualRects([delegate confinementRectForMenu:shown onScreen:nil],
-	    NSMakeRect(10, 20, 300, 400)));
+	CHECK(NSEqualRects([delegate confinementRectForMenu:shown onScreen:nil], NSMakeRect(10, 20, 300, 400)));
 	target.fail = YES;
-	@try {
-		[delegate menuNeedsUpdate:shown];
-	} @catch (NSException *exception) {
-		caught = [exception.name isEqual:@"PopupFixture"];
-	}
+	@try { [delegate menuNeedsUpdate:shown]; }
+	@catch (NSException *exception) { caught = [exception.name isEqual:@"PopupFixture"]; }
 	CHECK(caught);
 	target.fail = NO;
 	[source addItemWithTitle:@"Recovered" action:NULL keyEquivalent:@""];
@@ -214,15 +157,13 @@ forwarding(void)
 static void
 reentrant(void)
 {
-	NSMenu *source, *shown;
-	PopupDelegate *target;
+	NSMenu *source = [NSMenu new], *shown;
+	PopupDelegate *target = [PopupDelegate new];
 	__block NSObject *kept;
 	__weak NSObject *released;
 	__unsafe_unretained id<NSMenuDelegate> proxy;
 
-	source = [NSMenu new];
 	[source addItemWithTitle:@"Kept" action:NULL keyEquivalent:@""];
-	target = [PopupDelegate new];
 	target.expected = source;
 	source.delegate = target;
 	@autoreleasepool {
@@ -231,10 +172,7 @@ reentrant(void)
 		proxy = (id<NSMenuDelegate>)kept;
 		shown = mak4_popup_menu_display(kept);
 	}
-	target.onupdate = ^{
-		kept = nil;
-		CHECK(released);
-	};
+	target.onupdate = ^{ kept = nil; CHECK(released); };
 	[proxy menuNeedsUpdate:shown];
 	CHECK(!released && !shown.delegate);
 	target.onupdate = nil;
@@ -244,18 +182,15 @@ int
 main(void)
 {
 	@autoreleasepool {
-		[NSApplication sharedApplication];
-		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+		test_app_init(0);
 		mapping();
 		forwarding();
 		reentrant();
 		cleanup();
 	}
-	CHECK(mak4_popup_menu_clear());
-	CHECK(mak4_popup_menu_clear());
+	CHECK(mak4_popup_menu_clear() && mak4_popup_menu_clear());
 	@autoreleasepool {
 		NSMenu *source = [NSMenu new];
-
 		CHECK(mak4_popup_menu_create(source, [source copy]));
 	}
 	CHECK(mak4_popup_menu_clear());

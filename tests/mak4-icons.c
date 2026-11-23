@@ -1,21 +1,14 @@
+#include "helpers.h"
 #define main mak4_main
 #include "../src/mak4.c"
 #undef main
-
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
 
 static const char *trace_path;
 
 static void
 log_invocation(const char *name, int argc, char **argv)
 {
-	const char *path = trace_path ? trace_path
-	                              : getenv("MAK4_ICONS_TRACE");
+	const char *path = trace_path ? trace_path : getenv("MAK4_ICONS_TRACE");
 	FILE *trace = fopen(path, "a");
 	int i;
 
@@ -88,90 +81,81 @@ fixture(const char *name, int argc, char **argv)
 }
 
 static void
-link_fixture(const char *binary, const char *path)
-{
-	char *copy = copy_string(path);
-
-	mkdir_p(dirname(copy));
-	free(copy);
-	CHECK(symlink(binary, path) == 0);
-}
-
-static void
 clear_trace(void)
 {
 	CHECK(write_text(trace_path, "") == 0);
 }
 
-static void
-expect(const char *needle)
-{
-	char *text = read_text(trace_path);
+#define RUN_CMD(fn, want, ...) do { \
+	char *args_[] = {__VA_ARGS__}; \
+	clear_trace(); \
+	CHECK((fn)(root, (int)LEN(args_), args_) == (want)); \
+} while (0)
 
-	CHECK(text);
-	if (!strstr(text, needle)) {
-		fprintf(stderr, "missing trace: %s\n%s", needle, text);
-		exit(1);
-	}
-	free(text);
-}
+#define EXPECT(...) TEST_EXPECT_TRACE(trace_path, __VA_ARGS__)
+#define REJECT(...) TEST_REJECT_TRACE(trace_path, __VA_ARGS__)
 
 static void
-reject(const char *needle)
+check_applied_rejected(const char *tmp, const char *subdir, const char *fit,
+    int argc, char **args)
 {
-	char *text = read_text(trace_path);
+	char *dir = pathf("%s/backups/%s", tmp, subdir);
 
-	CHECK(text);
-	if (strstr(text, needle)) {
-		fprintf(stderr, "unexpected trace: %s\n%s", needle, text);
-		exit(1);
-	}
-	free(text);
+	test_write_textf(dir, "fit.txt", fit);
+	clear_trace();
+	CHECK(folder_icon(root, argc, args) == 1);
+	EXPECT("foldericon-core\tstatus\t");
+	REJECT("foldericon-core\tprepare");
+	remove_tree(dir);
+	free(dir);
 }
 
 int
 main(int argc, char **argv)
 {
-	char tmp[] = "/private/tmp/mak4-icons.XXXXXX";
-	char binary[PATH_MAX];
+	char tmp[PATH_MAX], binary[PATH_MAX];
 	const char *name = strrchr(argv[0], '/');
-	char *trace, *app, *image, *backup, *other, *profile, *output, *line;
-	char *path, *fit;
-	char *bad[] = {"set", "--size", "bogus", "APP", "IMAGE"};
-	char *bare[] = {"set", "--size"};
-	char *unknown[] = {"set", "--bogus"};
-	char *few[] = {"set", "APP"};
-	char *many[] = {"set", "A", "B", "C", "D"};
-	char *bogus[] = {"bogus"};
-	char *help[] = {"--help"};
+	const char *tools[] = {
+		"build/appicon-core", "build/foldericon-core",
+		"build/mak4-root", "build/killall"
+	};
+	char *trace, *app, *image, *backup, *other, *profile, *output, *killall;
+	size_t i;
+	struct { int want; int argc; char *argv[6]; } bad_app[] = {
+		{0, 1, {"--help"}},
+		{2, 1, {"bogus"}},
+		{2, 5, {"set", "--size", "bogus", "APP", "IMAGE"}},
+		{2, 2, {"set", "--size"}},
+		{2, 2, {"set", "--bogus"}},
+		{2, 2, {"set", "APP"}},
+		{2, 5, {"set", "A", "B", "C", "D"}},
+	};
+	struct { int want; int argc; char *argv[5]; } bad_folder[] = {
+		{0, 1, {"--help"}},
+		{2, 1, {"bogus"}},
+		{2, 3, {"set", "--fit", "bad"}},
+		{2, 2, {"set", "--fit"}},
+		{2, 2, {"set", "--for"}},
+		{2, 2, {"set", "--bogus"}},
+		{2, 4, {"set", "A", "B", "C"}},
+		{2, 3, {"set", "--for", "type:Y"}},
+	};
 
 	name = name ? name + 1 : argv[0];
 	if (getenv("MAK4_ICONS_TRACE"))
 		return fixture(name, argc, argv);
 	CHECK(realpath(argv[0], binary));
-	CHECK(mkdtemp(tmp));
+	test_mkdtemp(tmp, sizeof(tmp), "mak4-icons");
 	root = tmp;
+	trace = pathf("%s/trace", tmp);
+	trace_path = trace;
+	killall = pathf("%s/build/killall", tmp);
+	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	CHECK(setenv("MAK4_ROOT", tmp, 1) == 0);
 	CHECK(setenv("MAK4_BUILT", "1", 1) == 0);
-	trace = pathf("%s/trace", tmp);
 	CHECK(setenv("MAK4_ICONS_TRACE", trace, 1) == 0);
-	trace_path = trace;
-	path = pathf("%s/build", tmp);
-	mkdir_p(path);
-	free(path);
-	path = pathf("%s/build/appicon-core", tmp);
-	link_fixture(binary, path);
-	free(path);
-	path = pathf("%s/build/foldericon-core", tmp);
-	link_fixture(binary, path);
-	free(path);
-	path = pathf("%s/build/mak4-root", tmp);
-	link_fixture(binary, path);
-	free(path);
-	path = pathf("%s/build/killall", tmp);
-	link_fixture(binary, path);
-	CHECK(setenv("MAK4_KILLALL", path, 1) == 0);
-	free(path);
+	CHECK(setenv("MAK4_KILLALL", killall, 1) == 0);
+	free(killall);
 	unsetenv("MAK4_ADMIN_REFUSED");
 	unsetenv("MAK4_FIXTURE_STATE");
 	unsetenv("MAK4_FIXTURE_UPDATE_STATUS");
@@ -181,378 +165,135 @@ main(int argc, char **argv)
 	app = pathf("%s/My App.app", tmp);
 	mkdir_p(app);
 	image = pathf("%s/icon art.png", tmp);
-	CHECK(write_text(image, "x") == 0);
+	test_write_text(image, "x");
 	profile = pathf("%s/profiles/macos14-settings.tsv", tmp);
 	output = pathf("%s/rendered art.png", tmp);
 
 	clear_trace();
 	CHECK(app_icon(root, 0, NULL) == 0);
-	CHECK(app_icon(root, 1, help) == 0);
-	CHECK(app_icon(root, 1, bogus) == 2);
-	CHECK(app_icon(root, LEN(bad), bad) == 2);
-	CHECK(app_icon(root, LEN(bare), bare) == 2);
-	CHECK(app_icon(root, LEN(unknown), unknown) == 2);
-	CHECK(app_icon(root, LEN(few), few) == 2);
-	CHECK(app_icon(root, LEN(many), many) == 2);
-	reject("appicon-core\t");
+	for (i = 0; i < LEN(bad_app); i++)
+		CHECK(app_icon(root, bad_app[i].argc, bad_app[i].argv) ==
+		    bad_app[i].want);
+	REJECT("appicon-core\t");
 
 	backup = pathf("%s/backups/large with space", tmp);
-	clear_trace();
-	{
-		char *args[] = {"set", app, image, backup};
+	RUN_CMD(app_icon, 0, "set", app, image, backup);
+	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tlarge\n", app, image, backup);
+	EXPECT("appicon-core\tapply\t%s\n", backup);
+	EXPECT("appicon-core\tverify\t%s\n", backup);
+	free(backup);
 
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tprepare\t%s\t%s\t%s\tlarge\n", app, image,
-	             backup);
-	expect(line);
-	free(line);
-	line = pathf("appicon-core\tapply\t%s\n", backup);
-	expect(line);
-	free(line);
-	line = pathf("appicon-core\tverify\t%s\n", backup);
-	expect(line);
-	free(line);
+	backup = pathf("%s/backups/small", tmp);
+	RUN_CMD(app_icon, 0, "set", "--size", "small", app, image, backup);
+	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tsmall\t%s\n",
+	    app, image, backup, profile);
 
-	other = pathf("%s/backups/small", tmp);
-	clear_trace();
-	{
-		char *args[] = {"set", "--size", "small", app, image, other};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tprepare\t%s\t%s\t%s\tsmall\t%s\n", app,
-	             image, other, profile);
-	expect(line);
-	free(line);
-
-	backup = other;
 	other = pathf("%s/backups/match", tmp);
-	clear_trace();
-	{
-		char *args[] = {"set", "--size=match", app, image, other};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tprepare\t%s\t%s\t%s\tmatch\n", app, image,
-	             other);
-	expect(line);
-	free(line);
+	RUN_CMD(app_icon, 0, "set", "--size=match", app, image, other);
+	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tmatch\n", app, image, other);
+	free(other);
 
 	other = pathf("%s/backups/cancelled", tmp);
-	clear_trace();
 	CHECK(setenv("MAK4_ADMIN_REFUSED", "1", 1) == 0);
-	{
-		char *args[] = {"set", app, image, other};
-
-		CHECK(app_icon(root, LEN(args), args) == 1);
-	}
+	RUN_CMD(app_icon, 1, "set", app, image, other);
 	unsetenv("MAK4_ADMIN_REFUSED");
-	expect("appicon-core\tprepare\t");
-	reject("appicon-core\tapply\t");
+	EXPECT("appicon-core\tprepare\t");
+	REJECT("appicon-core\tapply\t");
+	free(other);
 
-	clear_trace();
 	CHECK(setenv("MAK4_FIXTURE_UPDATE_STATUS", "3", 1) == 0);
-	{
-		char *args[] = {"update", backup};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tupdate\t%s\n", backup);
-	expect(line);
-	free(line);
-	reject("appicon-core\tapply\t");
+	RUN_CMD(app_icon, 0, "update", backup);
+	EXPECT("appicon-core\tupdate\t%s\n", backup);
+	REJECT("appicon-core\tapply\t");
 	CHECK(setenv("MAK4_FIXTURE_UPDATE_STATUS", "4", 1) == 0);
-	{
-		char *args[] = {"update", backup};
-
-		CHECK(app_icon(root, LEN(args), args) == 4);
-	}
-	reject("appicon-core\tapply\t");
+	RUN_CMD(app_icon, 4, "update", backup);
+	REJECT("appicon-core\tapply\t");
 	CHECK(setenv("MAK4_FIXTURE_UPDATE_STATUS", "0", 1) == 0);
-	clear_trace();
-	{
-		char *args[] = {"update", backup};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	expect("appicon-core\tapply\t");
-	expect("appicon-core\tverify\t");
+	RUN_CMD(app_icon, 0, "update", backup);
+	EXPECT("appicon-core\tapply\t");
+	EXPECT("appicon-core\tverify\t");
 	unsetenv("MAK4_FIXTURE_UPDATE_STATUS");
 
-	clear_trace();
-	{
-		char *args[] = {"restore", backup};
+	RUN_CMD(app_icon, 0, "restore", backup);
+	EXPECT("appicon-core\trestore\t%s\n", backup);
+	RUN_CMD(app_icon, 0, "verify", backup);
+	EXPECT("appicon-core\tverify\t%s\n", backup);
+	RUN_CMD(app_icon, 0, "verify-size", backup);
+	EXPECT("appicon-core\tverify-size\t%s\n", backup);
+	free(backup);
+	RUN_CMD(app_icon, 0, "inspect", app);
+	EXPECT("appicon-core\tinspect\t%s\n", app);
+	RUN_CMD(app_icon, 0, "render", app, output);
+	EXPECT("appicon-core\trender\t%s\t%s\n", app, output);
 
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\trestore\t%s\n", backup);
-	expect(line);
-	free(line);
-
-	clear_trace();
-	{
-		char *args[] = {"verify", backup};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tverify\t%s\n", backup);
-	expect(line);
-	free(line);
-	clear_trace();
-	{
-		char *args[] = {"verify-size", backup};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tverify-size\t%s\n", backup);
-	expect(line);
-	free(line);
-	clear_trace();
-	{
-		char *args[] = {"inspect", app};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\tinspect\t%s\n", app);
-	expect(line);
-	free(line);
-	clear_trace();
-	{
-		char *args[] = {"render", app, output};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("appicon-core\trender\t%s\t%s\n", app, output);
-	expect(line);
-	free(line);
-
-	clear_trace();
-	{
-		char *args[] = {"reset", app};
-
-		CHECK(app_icon(root, LEN(args), args) == 0);
-	}
-	expect("appicon-core\treset-list\t");
-	expect("appicon-core\treset-delete\tone\ttwo\n");
-	expect("killall\t-u\t");
-	expect("\tDock\tFinder\n");
+	RUN_CMD(app_icon, 0, "reset", app);
+	EXPECT("appicon-core\treset-list\t");
+	EXPECT("appicon-core\treset-delete\tone\ttwo\n");
+	EXPECT("killall\t-u\t");
+	EXPECT("\tDock\tFinder\n");
 	setenv("MAK4_FIXTURE_NAMES", "", 1);
-	clear_trace();
-	{
-		char *args[] = {"reset", app};
-
-		CHECK(app_icon(root, LEN(args), args) == 1);
-	}
-	reject("reset-delete");
+	RUN_CMD(app_icon, 1, "reset", app);
+	REJECT("reset-delete");
 	unsetenv("MAK4_FIXTURE_NAMES");
 
 	clear_trace();
 	CHECK(folder_icon(root, 0, NULL) == 0);
-	CHECK(folder_icon(root, 1, help) == 0);
-	CHECK(folder_icon(root, 1, bogus) == 2);
-	reject("foldericon-core\t");
+	for (i = 0; i < LEN(bad_folder); i++)
+		CHECK(folder_icon(root, bad_folder[i].argc, bad_folder[i].argv) ==
+		    bad_folder[i].want);
+	REJECT("foldericon-core\tprepare");
 
-	{
-		char *args[] = {"set", "--fit", "bad"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 2);
-	}
-	{
-		char *args[] = {"set", "--fit"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 2);
-	}
-	{
-		char *args[] = {"set", "--for"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 2);
-	}
-	{
-		char *args[] = {"set", "--bogus"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 2);
-	}
-	{
-		char *args[] = {"set", "A", "B", "C"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 2);
-	}
-	{
-		char *args[] = {"set", "--for", "type:Y"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 2);
-		reject("foldericon-core\tprepare");
-	}
-
-	path = pathf("%s/backups/applied folder", tmp);
-	mkdir_p(path);
-	fit = pathf("%s/fit.txt", path);
-	CHECK(write_text(fit, "match\n/image\nfolder\n") == 0);
-	free(fit);
-	free(path);
 	setenv("MAK4_FIXTURE_STATE", "applied", 1);
-	clear_trace();
-	{
-		char *args[] = {"set"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 1);
-	}
-	expect("foldericon-core\tstatus\t");
-	reject("foldericon-core\tprepare");
-	remove_tree(pathf("%s/backups/applied folder", tmp));
-
-	path = pathf("%s/backups/applied type", tmp);
-	mkdir_p(path);
-	fit = pathf("%s/fit.txt", path);
-	CHECK(write_text(fit,
-	                 "match\n/image\ntype:com.apple.trash-full\n") ==
-	      0);
-	free(fit);
-	free(path);
-	clear_trace();
-	{
-		char *args[] = {"set", "--for", "type:com.apple.trash-full",
-		                image};
-
-		CHECK(folder_icon(root, LEN(args), args) == 1);
-	}
-	reject("foldericon-core\tprepare");
-	remove_tree(pathf("%s/backups/applied type", tmp));
-
-	path = pathf("%s/backups/legacy", tmp);
-	mkdir_p(path);
-	fit = pathf("%s/fit.txt", path);
-	CHECK(write_text(fit, "match\n/image\n") == 0);
-	free(fit);
-	free(path);
-	clear_trace();
-	{
-		char *args[] = {"set", image};
-
-		CHECK(folder_icon(root, LEN(args), args) == 1);
-	}
-	reject("foldericon-core\tprepare");
-	remove_tree(pathf("%s/backups/legacy", tmp));
+	check_applied_rejected(tmp, "applied folder", "match\n/image\nfolder\n",
+	    1, (char *[]){"set"});
+	check_applied_rejected(tmp, "applied type",
+	    "match\n/image\ntype:com.apple.trash-full\n", 4,
+	    (char *[]){"set", "--for", "type:com.apple.trash-full", image});
+	check_applied_rejected(tmp, "legacy", "match\n/image\n", 2,
+	    (char *[]){"set", image});
 	unsetenv("MAK4_FIXTURE_STATE");
 
-	clear_trace();
-	{
-		char *args[] = {"set"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\tprepare\t%s/assets/icons/places/folder"
-	             "\t",
-	             tmp);
-	expect(line);
-	free(line);
-	expect("\tmatch\tfolder\n");
-	expect("foldericon-core\tapply\t");
-	expect("foldericon-core\tverify\t");
+	RUN_CMD(folder_icon, 0, "set");
+	EXPECT("foldericon-core\tprepare\t%s/assets/icons/places/folder\t", tmp);
+	EXPECT("\tmatch\tfolder\n");
+	EXPECT("foldericon-core\tapply\t");
+	EXPECT("foldericon-core\tverify\t");
 
 	other = pathf("%s/backups/canvas type", tmp);
-	clear_trace();
-	{
-		char *args[] = {"set", "--fit=canvas",
-		                "--for=type:com.apple.trash-full", image,
-		                other};
+	RUN_CMD(folder_icon, 0, "set", "--fit=canvas",
+	    "--for=type:com.apple.trash-full", image, other);
+	EXPECT("foldericon-core\tprepare\t%s\t%s\tcanvas\t"
+	    "type:com.apple.trash-full\n", image, other);
 
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\tprepare\t%s\t%s\tcanvas\t"
-	             "type:com.apple.trash-full\n",
-	             image, other);
-	expect(line);
-	free(line);
-
-	clear_trace();
 	CHECK(setenv("MAK4_FIXTURE_UPDATE_STATUS", "3", 1) == 0);
-	{
-		char *args[] = {"update", other};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\tupdate\t%s\n", other);
-	expect(line);
-	free(line);
-	reject("foldericon-core\tapply\t");
+	RUN_CMD(folder_icon, 0, "update", other);
+	EXPECT("foldericon-core\tupdate\t%s\n", other);
+	REJECT("foldericon-core\tapply\t");
 	unsetenv("MAK4_FIXTURE_UPDATE_STATUS");
 
-	clear_trace();
-	{
-		char *args[] = {"restore", other};
+	RUN_CMD(folder_icon, 0, "restore", other);
+	EXPECT("foldericon-core\trestore\t%s\n", other);
+	RUN_CMD(folder_icon, 0, "verify", other);
+	EXPECT("foldericon-core\tverify\t%s\n", other);
+	RUN_CMD(folder_icon, 0, "verify-size", other);
+	EXPECT("foldericon-core\tverify-size\t%s\n", other);
+	free(other);
 
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\trestore\t%s\n", other);
-	expect(line);
-	free(line);
+	RUN_CMD(folder_icon, 0, "inspect");
+	EXPECT("foldericon-core\tinspect\tfolder\n");
+	RUN_CMD(folder_icon, 0, "inspect", "type:com.apple.trash-full");
+	EXPECT("foldericon-core\tinspect\ttype:com.apple.trash-full\n");
 
-	clear_trace();
-	{
-		char *args[] = {"verify", other};
+	RUN_CMD(folder_icon, 0, "render", output);
+	EXPECT("foldericon-core\trender\t%s\n", output);
+	RUN_CMD(folder_icon, 0, "render", output, "512",
+	    "type:com.apple.trash-full");
+	EXPECT("foldericon-core\trender\t%s\t512\ttype:com.apple.trash-full\n",
+	    output);
 
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\tverify\t%s\n", other);
-	expect(line);
-	free(line);
-	clear_trace();
-	{
-		char *args[] = {"verify-size", other};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\tverify-size\t%s\n", other);
-	expect(line);
-	free(line);
-
-	clear_trace();
-	{
-		char *args[] = {"inspect"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	expect("foldericon-core\tinspect\tfolder\n");
-	clear_trace();
-	{
-		char *args[] = {"inspect", "type:com.apple.trash-full"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	expect("foldericon-core\tinspect\ttype:com.apple.trash-full\n");
-
-	clear_trace();
-	{
-		char *args[] = {"render", output};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\trender\t%s\n", output);
-	expect(line);
-	free(line);
-	clear_trace();
-	{
-		char *args[] = {"render", output, "512",
-		                "type:com.apple.trash-full"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	line = pathf("foldericon-core\trender\t%s\t512\t"
-	             "type:com.apple.trash-full\n",
-	             output);
-	expect(line);
-	free(line);
-
-	clear_trace();
-	{
-		char *args[] = {"refresh"};
-
-		CHECK(folder_icon(root, LEN(args), args) == 0);
-	}
-	expect("killall\t-u\t");
-	expect("\tDock\tFinder\n");
+	RUN_CMD(folder_icon, 0, "refresh");
+	EXPECT("killall\t-u\t");
+	EXPECT("\tDock\tFinder\n");
 
 	remove_tree(tmp);
 	free(app);

@@ -1,6 +1,5 @@
-#import <Foundation/Foundation.h>
-#include <stdio.h>
-#include <stdlib.h>
+#define TEST_FOUNDATION
+#include "helpers.h"
 
 static unsigned allocations;
 static int refuse;
@@ -16,13 +15,6 @@ allocate(CFAllocatorRef allocator, CFIndex capacity,
 #define CFArrayCreateMutable allocate
 #include "../src/panel/retired-keys.c"
 #undef CFArrayCreateMutable
-
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
 
 @interface IdentityKey : NSObject<NSCopying>
 @end

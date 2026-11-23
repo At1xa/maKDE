@@ -1,17 +1,9 @@
-#import <Foundation/Foundation.h>
+#define TEST_FOUNDATION
+#include "helpers.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "../src/menubar/window-coverage.h"
-
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
 
 static int
 reference(NSDictionary *info, NSRect region, double primary_height)

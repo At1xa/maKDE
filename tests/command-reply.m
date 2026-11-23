@@ -1,15 +1,8 @@
-#import <Foundation/Foundation.h>
+#define TEST_FOUNDATION
+#include "helpers.h"
 #include <pthread.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "../src/menubar/command-reply.h"
-
-#define CHECK(x) do { if (!(x)) { \
-	fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
-	exit(1); \
-} } while (0)
 
 static void *
 worker(void *unused)

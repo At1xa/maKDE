@@ -1,15 +1,9 @@
-#import <AppKit/AppKit.h>
+#define TEST_APPKIT
+#include "helpers.h"
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "../src/objc.h"
 #include "../src/menubar/status-navigation.h"
-
-#define CHECK(x) do { if (!(x)) { \
-    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
-    exit(1); \
-} } while (0)
 
 @interface NavigationRoot : NSView
 @property(copy) NSArray *controls;

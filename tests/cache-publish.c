@@ -1,115 +1,56 @@
 #define _DARWIN_C_SOURCE
-
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <sys/wait.h>
-
-#include <errno.h>
-#include <fcntl.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <unistd.h>
-
+#include "helpers.h"
 #include "../src/cache-publish.h"
-
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s (errno %d)\n", \
-                    __FILE__, __LINE__, #e, errno); \
-                exit(1); \
-        } \
-} while (0)
-
-static void
-path(char *out, size_t size, const char *root, const char *name)
-{
-	CHECK(snprintf(out, size, "%s/%s", root, name) < (int)size);
-}
-
-static void
-put(const char *root, const char *name, const char *data)
-{
-	char file[1024];
-	int fd;
-	size_t length = strlen(data);
-
-	path(file, sizeof(file), root, name);
-	CHECK((fd = open(file, O_WRONLY | O_CREAT | O_TRUNC, 0600)) >= 0);
-	CHECK(write(fd, data, length) == (ssize_t)length);
-	CHECK(close(fd) == 0);
-}
 
 static void
 contains(const char *root, const char *name, const char *data)
 {
-	char file[1024], text[256];
-	int fd;
-	ssize_t length;
+	char file[PATH_MAX], text[256];
+	size_t n = strlen(data);
 
-	path(file, sizeof(file), root, name);
-	CHECK((fd = open(file, O_RDONLY)) >= 0);
-	length = read(fd, text, sizeof(text));
-	CHECK(length == (ssize_t)strlen(data));
-	CHECK(!memcmp(text, data, length));
-	CHECK(close(fd) == 0);
-}
-
-static void
-clear(const char *root, const char *name)
-{
-	char file[1024];
-
-	path(file, sizeof(file), root, name);
-	CHECK(unlink(file) == 0 || errno == ENOENT);
+	snprintf(file, sizeof(file), "%s/%s", root, name);
+	test_read_buf(file, text, sizeof(text));
+	CHECK(strlen(text) == n && !memcmp(text, data, n));
 }
 
 int
 main(void)
 {
-	char root[] = "/private/tmp/mak4-cache.XXXXXX";
-	char cached[1024], temporary[1024], file[1024], child[1024];
+	char root[PATH_MAX], cached[PATH_MAX], temporary[PATH_MAX], file[PATH_MAX], child[PATH_MAX];
 	pid_t children[8];
-	int i, j, n, ready[2], status, fd;
+	int i, j, ready[2], fd;
 	char token;
 
-	CHECK(mkdtemp(root));
-	path(cached, sizeof(cached), root, "cached");
-	path(temporary, sizeof(temporary), root, "temporary");
-	CHECK(mkdir(temporary, 0700) == 0);
-	put(temporary, "pieces.tsv", "complete");
+	test_mkdtemp(root, sizeof(root), "mak4-cache");
+	snprintf(cached, sizeof(cached), "%s/cached", root);
+	snprintf(temporary, sizeof(temporary), "%s/temporary", root);
+	test_write_textf(temporary, "pieces.tsv", "complete");
 	CHECK(cache_publish(temporary, cached) == 0);
 	contains(cached, "pieces.tsv", "complete");
 
-	CHECK(mkdir(temporary, 0700) == 0);
-	put(temporary, "pieces.tsv", "repaired");
-	put(temporary, "piece.png", "pixels");
-	clear(cached, "pieces.tsv");
-	put(cached, "orphan.png", "partial");
-	CHECK(rename(temporary, cached) < 0);
-	CHECK(errno == ENOTEMPTY || errno == EEXIST);
+	test_write_textf(temporary, "pieces.tsv", "repaired");
+	test_write_textf(temporary, "piece.png", "pixels");
+	snprintf(file, sizeof(file), "%s/pieces.tsv", cached);
+	CHECK(unlink(file) == 0);
+	test_write_textf(cached, "orphan.png", "partial");
+	CHECK(rename(temporary, cached) < 0 && (errno == ENOTEMPTY || errno == EEXIST));
 	CHECK(cache_publish(temporary, cached) == 1);
 	contains(cached, "pieces.tsv", "repaired");
 	contains(cached, "piece.png", "pixels");
 	contains(temporary, "orphan.png", "partial");
-	clear(temporary, "orphan.png");
-	CHECK(rmdir(temporary) == 0);
+	test_rmtree(temporary);
 
-	path(file, sizeof(file), cached, "piece.png");
-	CHECK((fd = open(file, O_RDONLY)) >= 0);
-	CHECK(pipe(ready) == 0);
+	snprintf(file, sizeof(file), "%s/piece.png", cached);
+	CHECK((fd = open(file, O_RDONLY)) >= 0 && pipe(ready) == 0);
 	for (i = 0; i < 8; i++) {
 		CHECK((children[i] = fork()) >= 0);
 		if (!children[i]) {
 			close(ready[1]);
 			CHECK(read(ready[0], &token, 1) == 1);
 			for (j = 0; j < 20; j++) {
-				n = snprintf(child, sizeof(child),
-				    "%s/child-%d-%d", root, i, j);
-				CHECK(n >= 0 && n < (int)sizeof(child));
-				CHECK(mkdir(child, 0700) == 0);
-				put(child, "pieces.tsv", "repaired");
-				put(child, "piece.png", "pixels");
+				snprintf(child, sizeof(child), "%s/child-%d-%d", root, i, j);
+				test_write_textf(child, "pieces.tsv", "repaired");
+				test_write_textf(child, "piece.png", "pixels");
 				CHECK(cache_publish(child, cached) == 1);
 			}
 			_exit(0);
@@ -122,27 +63,10 @@ main(void)
 		contains(cached, "pieces.tsv", "repaired");
 		contains(cached, "piece.png", "pixels");
 	}
-	for (i = 0; i < 8; i++) {
-		CHECK(waitpid(children[i], &status, 0) == children[i]);
-		CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 0);
-	}
-	CHECK(read(fd, file, sizeof(file)) == 6);
-	CHECK(!memcmp(file, "pixels", 6));
-	CHECK(close(fd) == 0);
 	for (i = 0; i < 8; i++)
-		for (j = 0; j < 20; j++) {
-			n = snprintf(child, sizeof(child), "%s/child-%d-%d",
-			    root, i, j);
-			CHECK(n >= 0 && n < (int)sizeof(child));
-			clear(child, "pieces.tsv");
-			clear(child, "piece.png");
-			CHECK(rmdir(child) == 0);
-		}
-	clear(cached, "pieces.tsv");
-	clear(cached, "piece.png");
-	CHECK(rmdir(cached) == 0);
-	CHECK(rmdir(root) == 0);
-	puts("PASS: incomplete cache repair and concurrent "
-	    "atomic publication");
+		CHECK(test_wait_pid(children[i]) == 0);
+	CHECK(read(fd, file, sizeof(file)) == 6 && !memcmp(file, "pixels", 6) && close(fd) == 0);
+	test_rmtree(root);
+	puts("PASS: incomplete cache repair and concurrent atomic publication");
 	return 0;
 }

@@ -1,10 +1,8 @@
+#define TEST_FOUNDATION
+#include "helpers.h"
 #import <QuartzCore/QuartzCore.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 #include "../src/dock/background-layers.h"
-
-#define CHECK(e) do { if (!(e)) abort(); } while (0)
 
 int
 main(void)

@@ -1,3 +1,4 @@
+#include "helpers.h"
 #include <Block.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <dispatch/dispatch.h>
@@ -5,14 +6,6 @@
 #include <mach-o/loader.h>
 #include <pthread.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#define CHECK(x) do { if (!(x)) { \
-    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
-    exit(1); \
-} } while (0)
 
 static int fail_request, fail_allocation, fail_registration;
 static unsigned added, removed, requests, delivered;
@@ -23,77 +16,50 @@ static const struct mach_header_64 image = {.magic = MH_MAGIC_64};
 static const char *image_path = "/tmp/SkyLight";
 
 static int
-registration(uint32_t connection,
-    void (*callback)(uint32_t, void *, uint32_t, void *), uint32_t type,
-    void *context)
+registration(uint32_t connection, void (*callback)(uint32_t, void *, uint32_t, void *),
+    uint32_t type, void *context)
 {
-	(void)type;
-	CHECK(connection == 17);
-	native = callback;
-	token = context;
+	(void)type; CHECK(connection == 17);
+	native = callback; token = context;
 	return ++added == (unsigned)fail_registration;
 }
-
 static int
-unregister(uint32_t connection,
-    void (*callback)(uint32_t, void *, uint32_t, void *), uint32_t type,
-    void *context)
+unregister(uint32_t connection, void (*callback)(uint32_t, void *, uint32_t, void *),
+    uint32_t type, void *context)
 {
-	(void)type;
-	CHECK(connection == 17 && callback == native && context == token);
+	(void)type; CHECK(connection == 17 && callback == native && context == token);
 	++removed;
 	return 0;
 }
-
 static int
 subscription(uint32_t connection, const uint32_t *ids, uint32_t count)
 {
 	CHECK(connection == 17 && count <= 16);
 	++requests;
-	if (fail_request)
-		return 1;
+	if (fail_request) return 1;
 	accepted_count = count;
-	if (count)
-		memcpy(accepted, ids, count * sizeof(*ids));
+	if (count) memcpy(accepted, ids, count * sizeof(*ids));
 	return 0;
 }
-
-static uint32_t
-connection(void)
-{
-	return 17;
-}
-
+static uint32_t connection(void) { return 17; }
 static void *
 lookup(void *scope, const char *name)
 {
 	(void)scope;
-	if (!strcmp(name, "SLSRegisterConnectionNotifyProc"))
-		return registration;
-	if (!strcmp(name, "SLSRemoveConnectionNotifyProc"))
-		return unregister;
-	if (!strcmp(name, "SLSRequestNotificationsForWindows"))
-		return subscription;
-	if (!strcmp(name, "SLSMainConnectionID"))
-		return connection;
+	if (!strcmp(name, "SLSRegisterConnectionNotifyProc")) return registration;
+	if (!strcmp(name, "SLSRemoveConnectionNotifyProc")) return unregister;
+	if (!strcmp(name, "SLSRequestNotificationsForWindows")) return subscription;
+	if (!strcmp(name, "SLSMainConnectionID")) return connection;
 	return NULL;
 }
-
 static int
 imageinfo(const void *symbol, Dl_info *info)
 {
-	(void)symbol;
-	memset(info, 0, sizeof(*info));
-	info->dli_fbase = (void *)&image;
-	info->dli_fname = image_path;
+	(void)symbol; memset(info, 0, sizeof(*info));
+	info->dli_fbase = (void *)&image; info->dli_fname = image_path;
 	return 1;
 }
-
-static void *
-resize(void *old, size_t bytes)
-{
-	return fail_allocation ? NULL : realloc(old, bytes);
-}
+static void *resize(void *old, size_t bytes) { return fail_allocation ? NULL : realloc(old, bytes); }
 
 #define dlsym lookup
 #define dladdr imageinfo
@@ -103,72 +69,44 @@ resize(void *old, size_t bytes)
 #undef dladdr
 #undef dlsym
 
-static void
-drain(void)
-{
-	CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, 0);
-}
-
-static void
-sendnotice(uint32_t type, uint32_t window)
-{
-	native(type, &window, sizeof(window), token);
-}
+static void drain(void) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, .02, 0); }
+static void sendnotice(uint32_t type, uint32_t window) { native(type, &window, sizeof(window), token); }
 
 int
 main(void)
 {
 	struct mak4_window_events *events;
 	__block struct mak4_window_events *reentrant;
-	uint32_t ids[] = {30, 12, 30, 0};
-	uint32_t replacement = 40;
+	uint32_t ids[] = {30, 12, 30, 0}, replacement = 40;
 	void (*late)(uint32_t, void *, uint32_t, void *);
 	void *oldtoken;
 	unsigned before;
 
-	CHECK(!mak4_window_events_start(^(uint32_t t, uint32_t w){
-		(void)t; (void)w;
-	}));
-	image_path = "/System/Library/PrivateFrameworks/"
-	    "SkyLight.framework/SkyLight";
+	CHECK(!mak4_window_events_start(^(uint32_t t, uint32_t w){ (void)t; (void)w; }));
+	image_path = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
 	fail_registration = 3;
-	CHECK(!mak4_window_events_start(^(uint32_t t, uint32_t w){
-		(void)t; (void)w;
-	}));
-	CHECK(removed == 2);
+	CHECK(!mak4_window_events_start(^(uint32_t t, uint32_t w){ (void)t; (void)w; }) && removed == 2);
 	fail_registration = 0;
 	events = mak4_window_events_start(^(uint32_t type, uint32_t window){
-		CHECK(type == 0x326 && window == 30);
-		++delivered;
+		CHECK(type == 0x326 && window == 30); ++delivered;
 	});
-	CHECK(events);
-	CHECK(mak4_window_events_watch(events, ids, 4) == 1);
+	CHECK(events && mak4_window_events_watch(events, ids, 4) == 1);
 	CHECK(accepted_count == 2 && accepted[0] == 12 && accepted[1] == 30);
 	before = requests;
-	CHECK(mak4_window_events_watch(events, ids, 4) == 0);
-	CHECK(requests == before && ids[0] == 30);
-	CHECK(mak4_window_events_watch(events, NULL, 1) < 0);
-	CHECK(mak4_window_events_watch(events, ids, SIZE_MAX) < 0);
-	fail_allocation = 1;
-	CHECK(mak4_window_events_watch(events, ids, 16) < 0);
-	fail_allocation = 0;
-	fail_request = 1;
-	CHECK(mak4_window_events_watch(events, &replacement, 1) < 0);
-	fail_request = 0;
-	sendnotice(0x326, 30);
-	sendnotice(0x326, 40);
-	native(0x326, NULL, 4, token);
-	native(0x326, ids, 3, token);
+	CHECK(mak4_window_events_watch(events, ids, 4) == 0 && requests == before && ids[0] == 30);
+	CHECK(mak4_window_events_watch(events, NULL, 1) < 0 && mak4_window_events_watch(events, ids, SIZE_MAX) < 0);
+	fail_allocation = 1; CHECK(mak4_window_events_watch(events, ids, 16) < 0); fail_allocation = 0;
+	fail_request = 1; CHECK(mak4_window_events_watch(events, &replacement, 1) < 0); fail_request = 0;
+	sendnotice(0x326, 30); sendnotice(0x326, 40);
+	native(0x326, NULL, 4, token); native(0x326, ids, 3, token);
 	drain();
 	CHECK(delivered == 1);
 	sendnotice(0x326, 30);
-	late = native;
-	oldtoken = token;
+	late = native; oldtoken = token;
 	mak4_window_events_stop(events);
 	CHECK(!accepted_count);
 	events = mak4_window_events_start(^(uint32_t type, uint32_t window){
-		CHECK(type == 0x32b && window == 40);
-		++delivered;
+		CHECK(type == 0x32b && window == 40); ++delivered;
 	});
 	CHECK(events && token != oldtoken);
 	late(0x326, ids, sizeof(uint32_t), oldtoken);
@@ -179,15 +117,12 @@ main(void)
 	mak4_window_events_stop(NULL);
 	reentrant = mak4_window_events_start(^(uint32_t type, uint32_t window){
 		CHECK(type == 0x32b && window == 40);
-		mak4_window_events_stop(reentrant);
-		reentrant = NULL;
-		++delivered;
+		mak4_window_events_stop(reentrant); reentrant = NULL; ++delivered;
 	});
 	CHECK(reentrant);
 	sendnotice(0x32b, 40);
 	drain();
 	CHECK(!reentrant && delivered == 3);
-	puts("PASS: window subscriptions, recovery, cancellation "
-	    "and stale native tokens");
+	puts("PASS: window subscriptions, recovery, cancellation and stale native tokens");
 	return 0;
 }

@@ -1,15 +1,8 @@
+#include "helpers.h"
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
 
 #include "../src/panel/task-theme.h"
-
-#define CHECK(x) do { if (!(x)) { \
-    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); \
-    exit(1); \
-} } while (0)
 
 struct fixture { unsigned queries, metrics, renders; int fail; };
 

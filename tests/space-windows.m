@@ -1,7 +1,7 @@
-#import <AppKit/AppKit.h>
+#define TEST_APPKIT
+#include "helpers.h"
 #include <dlfcn.h>
 #include <mach-o/loader.h>
-#include <string.h>
 
 #include "../src/objc.h"
 #include "../src/menubar/skylight-build.h"
@@ -17,19 +17,15 @@ static NSArray<NSNumber *> *
 spacesOf(NSWindow *window)
 {
 	NSArray *ids = @[@(window.windowNumber)];
-	return CFBridgingRelease(spacesForWindows(mainConnection(), 7,
-	    (__bridge CFArrayRef)ids));
+	return CFBridgingRelease(spacesForWindows(mainConnection(), 7, (__bridge CFArrayRef)ids));
 }
 
 static NSPanel *
 hiddenPanel(void)
 {
-	NSPanel *panel = [[NSPanel alloc]
-	    initWithContentRect:NSMakeRect(0, 0, 6, 6)
-	              styleMask:NSWindowStyleMaskBorderless |
-	                        NSWindowStyleMaskNonactivatingPanel
-	                backing:NSBackingStoreBuffered
-	                  defer:NO];
+	NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 6, 6)
+	    styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+	    backing:NSBackingStoreBuffered defer:NO];
 	panel.releasedWhenClosed = NO;
 	return panel;
 }
@@ -40,141 +36,100 @@ binding(NSPanel *source, const struct mak4_space_target *targets, size_t ntarget
 	NSView *root = source.contentView;
 	NSInteger number = source.windowNumber;
 	int alwaysOnTarget = 1, neverAllSpaces = 1, sameWindow = 1;
+	NSWindowCollectionBehavior sticky = NSWindowCollectionBehaviorCanJoinAllSpaces |
+	    NSWindowCollectionBehaviorFullScreenAuxiliary;
 
 	check_section("Moving one window between desktops");
 	for (int round = 0; round < 3; round++) {
 		for (size_t i = 0; i < ntargets; i++) {
 			NSArray *spaces;
-			NSWindowCollectionBehavior sticky =
-			    NSWindowCollectionBehaviorCanJoinAllSpaces |
-			    NSWindowCollectionBehaviorFullScreenAuxiliary;
 
 			mak4_space_bind(source, &targets[i]);
 			spaces = spacesOf(source);
-			if (spaces.count != 1 ||
-			    [spaces.firstObject unsignedLongLongValue] !=
-			    targets[i].parent) {
+			if (spaces.count != 1 || [spaces.firstObject unsignedLongLongValue] != targets[i].parent) {
 				alwaysOnTarget = 0;
 				printf("        round %d: wanted desktop %llu, got %s\n",
-				    round, targets[i].parent,
-				    spaces.description.UTF8String);
+				    round, targets[i].parent, spaces.description.UTF8String);
 			}
-			if (!(source.collectionBehavior &
-			    NSWindowCollectionBehaviorStationary))
+			if (!(source.collectionBehavior & NSWindowCollectionBehaviorStationary) ||
+			    (source.collectionBehavior & NSWindowCollectionBehaviorManaged) ||
+			    (source.collectionBehavior & sticky))
 				neverAllSpaces = 0;
-			if (source.collectionBehavior &
-			    NSWindowCollectionBehaviorManaged)
-				neverAllSpaces = 0;
-			if (source.collectionBehavior & sticky)
-				neverAllSpaces = 0;
-			if (source.windowNumber != number ||
-			    source.contentView != root || source.visible)
+			if (source.windowNumber != number || source.contentView != root || source.visible)
 				sameWindow = 0;
 		}
 	}
-	check_that(alwaysOnTarget,
-	    "the window is on exactly its target desktop, every time");
-	check_that(neverAllSpaces,
-	    "it never becomes an all-desktops window, and stays put in Mission Control");
-	check_that(sameWindow,
-	    "it stays the same hidden window with the same content");
+	check_that(alwaysOnTarget, "the window is on exactly its target desktop, every time");
+	check_that(neverAllSpaces, "it never becomes an all-desktops window, and stays put in Mission Control");
+	check_that(sameWindow, "it stays the same hidden window with the same content");
 }
 
 int
 main(void)
 {
-	struct mak4_space_target a[2] = {0};
-	struct mak4_space_target b[2];
+	struct mak4_space_target a[2] = {0}, b[2];
 
 	a[0].display = a[1].display = 1;
-	a[0].space = 2;
-	a[1].space = 3;
-	b[0] = a[0];
-	b[1] = a[1];
-	check_that(mak4_space_targets_equal(NULL, 0, NULL, 0),
-	    "empty target lists match");
-	check_that(!mak4_space_targets_equal(a, 2, b, 1),
-	    "a removed desktop changes topology");
-	b[0].parent = 50;
-	b[0].fullscreen = 1;
-	check_that(mak4_space_targets_equal(a, 2, b, 2),
-	    "presentation changes preserve desktop identity");
+	a[0].space = 2; a[1].space = 3;
+	b[0] = a[0]; b[1] = a[1];
+	check_that(mak4_space_targets_equal(NULL, 0, NULL, 0), "empty target lists match");
+	check_that(!mak4_space_targets_equal(a, 2, b, 1), "a removed desktop changes topology");
+	b[0].parent = 50; b[0].fullscreen = 1;
+	check_that(mak4_space_targets_equal(a, 2, b, 2), "presentation changes preserve desktop identity");
 	b[0].display++;
-	check_that(!mak4_space_targets_equal(a, 2, b, 2),
-	    "display identity matters");
-	b[0] = a[1];
-	b[1] = a[0];
-	check_that(!mak4_space_targets_equal(a, 2, b, 2),
-	    "desktop order matters");
+	check_that(!mak4_space_targets_equal(a, 2, b, 2), "display identity matters");
+	b[0] = a[1]; b[1] = a[0];
+	check_that(!mak4_space_targets_equal(a, 2, b, 2), "desktop order matters");
 
 	@autoreleasepool {
-		struct mak4_space_target targets[64] = {0};
+		struct mak4_space_target targets[64] = {0}, updated, stored, invalid = {0}, cur = {0};
 		size_t ntargets;
 		NSMutableSet<NSString *> *keys;
 		NSPanel *source;
 		NSUInteger windows;
-		struct mak4_space_target updated, stored, invalid = {0};
 		NSArray *assigned;
 
-		[NSApplication sharedApplication];
-		[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-		[NSApp finishLaunching];
-		spacesForWindows = (SpacesForWindowsFn)dlsym(RTLD_DEFAULT,
-		    "SLSCopySpacesForWindows");
-		mainConnection = (MainConnectionFn)dlsym(RTLD_DEFAULT,
-		    "SLSMainConnectionID");
+		test_app_init(1);
+		spacesForWindows = (SpacesForWindowsFn)dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows");
+		mainConnection = (MainConnectionFn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
 		if (!mak4_skylight_build((void *)spacesForWindows)) {
 			puts("SKIP: SkyLight is not the reverse-engineered build");
 			return 2;
 		}
-		ntargets = mak4_space_targets(nil, targets,
-		    sizeof(targets) / sizeof(targets[0]));
-		if (!ntargets)
-			return 2;
+		ntargets = mak4_space_targets(nil, targets, TEST_LEN(targets));
+		if (!ntargets) return 2;
 		keys = [NSMutableSet set];
 		for (size_t i = 0; i < ntargets; i++) {
 			char k[48];
 			mak4_space_key(&targets[i], k);
 			[keys addObject:@(k)];
 		}
-		check_equal_ull(keys.count, ntargets,
-		    "every desktop has a distinct identity");
+		check_equal_ull(keys.count, ntargets, "every desktop has a distinct identity");
 
 		source = hiddenPanel();
 		windows = NSApp.windows.count;
 		binding(source, targets, ntargets);
 		updated = targets[0];
 		mak4_space_bind(source, &updated);
-		updated.parent++;
-		updated.fullscreen = !updated.fullscreen;
+		updated.parent++; updated.fullscreen = !updated.fullscreen;
 		mak4_space_bind(source, &updated);
 		memset(&stored, 0, sizeof(stored));
 		mak4_space_binding(source, &stored);
-		check_equal_ull(stored.parent, updated.parent,
-		    "unchanged output refreshes its managed parent");
-		check_that(stored.fullscreen == updated.fullscreen,
-		    "unchanged output refreshes fullscreen metadata");
+		check_equal_ull(stored.parent, updated.parent, "unchanged output refreshes its managed parent");
+		check_that(stored.fullscreen == updated.fullscreen, "unchanged output refreshes fullscreen metadata");
 		updated.display ^= 1;
 		mak4_space_bind(source, &updated);
 		assigned = spacesOf(source);
-		check_that(assigned.count == 1 &&
-		    [assigned.firstObject unsignedLongLongValue] == targets[0].parent,
+		check_that(assigned.count == 1 && [assigned.firstObject unsignedLongLongValue] == targets[0].parent,
 		    "display identity change preserves the same Space assignment");
 		mak4_space_bind(source, &targets[0]);
 		memset(&stored, 0, sizeof(stored));
 		mak4_space_binding(source, &stored);
-		check_equal_ull(stored.parent, targets[0].parent,
-		    "restoring the binding restores its managed parent");
-		check_that(!mak4_space_bind(source, &invalid),
-		    "missing target is rejected without rebinding");
-		{
-			struct mak4_space_target cur = {0};
-			mak4_space_binding(source, &cur);
-			check_equal_ull(cur.space, stored.space,
-			    "invalid target preserves the binding");
-		}
-		check_equal_ull(NSApp.windows.count, windows,
-		    "Space rebinding creates no capture windows");
+		check_equal_ull(stored.parent, targets[0].parent, "restoring the binding restores its managed parent");
+		check_that(!mak4_space_bind(source, &invalid), "missing target is rejected without rebinding");
+		mak4_space_binding(source, &cur);
+		check_equal_ull(cur.space, stored.space, "invalid target preserves the binding");
+		check_equal_ull(NSApp.windows.count, windows, "Space rebinding creates no capture windows");
 		[source close];
 		return check_finish("Per-desktop windows");
 	}

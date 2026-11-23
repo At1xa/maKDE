@@ -1,12 +1,10 @@
-#import <AppKit/AppKit.h>
+#define TEST_APPKIT
+#define CHECK(e) do { if (!(e)) @throw [NSException exceptionWithName:@"test" reason:@#e userInfo:nil]; } while (0)
+#include "helpers.h"
 #include <dlfcn.h>
 #include <IOSurface/IOSurfaceRef.h>
 #include <mach/mach.h>
 #include <stdint.h>
-#include <stdio.h>
-#include <string.h>
-#include <unistd.h>
-
 #include "../src/menubar/status-pixels.h"
 #include "../src/panel/tray-layout.h"
 
@@ -21,26 +19,15 @@ static uint64_t ids[3], identities[3];
 - (BOOL)mak4WindowlessTrayView { return NO; }
 @end
 
-static void
-check(int condition, const char *message)
-{
-	if (!condition)
-		@throw [NSException exceptionWithName:@"test" reason:@(message)
-		    userInfo:nil];
-}
-
 static CFDataRef
 receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context)
 {
 	NSDictionary *packet;
 	NSData *bytes;
 
-	(void)port;
-	(void)context;
-	if (message != 4 || !data)
-		return NULL;
-	packet = [NSJSONSerialization JSONObjectWithData:(__bridge NSData *)data
-	    options:0 error:nil];
+	(void)port; (void)context;
+	if (message != 4 || !data) return NULL;
+	packet = [NSJSONSerialization JSONObjectWithData:(__bridge NSData *)data options:0 error:nil];
 	if ([packet[@"kind"] isEqual:@"tray"]) {
 		bytes = [packet[@"message"] dataUsingEncoding:NSUTF8StringEncoding];
 		group = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:nil];
@@ -48,8 +35,6 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context)
 	return NULL;
 }
 
-/* The fixture owns its defaults domain; an interrupted run can leave saved
- * visibility or positions that would change the order under test. */
 static void
 forget(void)
 {
@@ -60,28 +45,16 @@ forget(void)
 			[defaults removeObjectForKey:key];
 }
 
-static void
-pump(BOOL (^ready)(void))
-{
-	NSDate *end = [NSDate dateWithTimeIntervalSinceNow:3];
-
-	while (!ready() && end.timeIntervalSinceNow > 0)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, true);
-	check(ready(), "tray state did not reach its expected boundary");
-}
-
 static BOOL
 ordered(NSString *expected)
 {
 	NSMutableString *order = [NSMutableString new];
 	double width;
 
-	if ([group[@"surfaces"] count] != expected.length)
-		return NO;
+	if ([group[@"surfaces"] count] != expected.length) return NO;
 	for (NSDictionary *entry in mak4_tray_layout(@[group], 48, &width)) {
-		uint64_t identity = [entry[entry[@"raster"] ? @"window" :
-		    @"sequence"] unsignedLongLongValue];
-
+		uint64_t identity = [entry[entry[@"raster"] ? @"window" : @"sequence"]
+		    unsignedLongLongValue];
 		[order appendString:identity == identities[0] ? @"A" :
 		    identity == identities[2] ? @"C" :
 		    identity == ids[1] && ![entry[@"raster"] boolValue] ? @"B" : @"?"];
@@ -97,43 +70,36 @@ verify(Call call, NSString *expected)
 	double width;
 	unsigned rasters = 0, hosted = 0;
 
-	check(!strncmp(call("verify", ""), "PASS:", 5), "runtime verification failed");
-	pump(^BOOL { return ordered(expected); });
+	CHECK(!strncmp(call("verify", ""), "PASS:", 5));
+	CHECK(test_pump_runloop_until(^BOOL { return ordered(expected); }, 3));
 	if ([group[@"surfaces"] count] != expected.length)
-		fprintf(stderr, "expected=%s count=%lu group=%s\n",
-		    expected.UTF8String, (unsigned long)[group[@"surfaces"] count],
-		    group.description.UTF8String);
-	check([group[@"surfaces"] count] == expected.length, "metadata count changed");
+		fprintf(stderr, "expected=%s count=%lu group=%s\n", expected.UTF8String,
+		    (unsigned long)[group[@"surfaces"] count], group.description.UTF8String);
+	CHECK([group[@"surfaces"] count] == expected.length);
 	layout = mak4_tray_layout(@[group], 48, &width);
 	for (NSDictionary *entry in layout) {
-		uint64_t identity = [entry[entry[@"raster"] ? @"window" :
-		    @"sequence"] unsignedLongLongValue];
-
-		if (identity == identities[0])
-			[order appendString:@"A"];
-		else if (identity == identities[2])
-			[order appendString:@"C"];
+		uint64_t identity = [entry[entry[@"raster"] ? @"window" : @"sequence"]
+		    unsignedLongLongValue];
+		if (identity == identities[0]) [order appendString:@"A"];
+		else if (identity == identities[2]) [order appendString:@"C"];
 		else {
-			check(!entry[@"raster"] && identity == ids[1], "unknown item identity");
+			CHECK(!entry[@"raster"] && identity == ids[1]);
 			[order appendString:@"B"];
 		}
-		if ([entry[@"raster"] boolValue])
-			++rasters;
-		else
-			++hosted;
+		if ([entry[@"raster"] boolValue]) ++rasters; else ++hosted;
 	}
 	if (![order isEqual:expected])
-		fprintf(stderr, "expected=%s got=%s\n", expected.UTF8String,
-		    order.UTF8String);
-	check([order isEqual:expected], "renderer conversion changed tray order");
-	check(rasters == 2 && hosted == (expected.length == 3), "renderer kinds changed");
+		fprintf(stderr, "expected=%s got=%s\n", expected.UTF8String, order.UTF8String);
+	CHECK([order isEqual:expected]);
+	CHECK(rasters == 2 && hosted == (expected.length == 3));
 }
 
 int
 main(int argc, char **argv)
 {
 	@autoreleasepool {
-		NSString *suffix, *directory, *portname;
+		NSString *suffix, *portname, *ns, *firstkey, *lastkey;
+		char dir[PATH_MAX] = "";
 		NSStatusItem *first, *hosted, *last;
 		NSView *view;
 		CFMessagePortRef port;
@@ -143,10 +109,9 @@ main(int argc, char **argv)
 		void *library;
 		Call call;
 		NSDictionary *(*state)(NSStatusItem *);
-		NSDictionary *configuration, *arguments;
+		NSDictionary *arguments;
 		NSUserDefaults *defaults;
 		NSMutableDictionary *saved;
-		NSString *namespace, *firstkey, *lastkey;
 		unsigned cycle;
 		int result = 1;
 
@@ -159,10 +124,8 @@ main(int argc, char **argv)
 		[NSApplication sharedApplication];
 		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
 		portname = [@"org.mak4.panel.host." stringByAppendingString:suffix];
-		port = CFMessagePortCreateLocal(NULL, (__bridge CFStringRef)portname,
-		    receive, &context, NULL);
-		if (!port)
-			return 2;
+		port = CFMessagePortCreateLocal(NULL, (__bridge CFStringRef)portname, receive, &context, NULL);
+		if (!port) return 2;
 		source = CFMessagePortCreateRunLoopSource(NULL, port, 0);
 		CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
 		if (mak4_status_pixels_listen([@"org.mak4.panel.status-pixels."
@@ -174,10 +137,7 @@ main(int argc, char **argv)
 		ids[0] = first.button.window.windowNumber;
 		hosted = [NSStatusBar.systemStatusBar statusItemWithLength:24];
 		view = [[OrderHostedView alloc] initWithFrame:NSMakeRect(0, 0, 24, 22)];
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-		hosted.view = view;
-#pragma clang diagnostic pop
+		test_status_set_view(hosted, view);
 		ids[1] = view.window.windowNumber;
 		last = [NSStatusBar.systemStatusBar statusItemWithLength:24];
 		last.button.title = @"C";
@@ -185,37 +145,29 @@ main(int argc, char **argv)
 		library = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
 		call = library ? dlsym(library, "mak4_menubar_status_call") : NULL;
 		state = library ? dlsym(library, "mak4_status_lifecycle_state") : NULL;
-		if (!call || !state)
-			return 2;
-		directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
-		    NSUUID.UUID.UUIDString];
-		[NSFileManager.defaultManager createDirectoryAtPath:directory
-		    withIntermediateDirectories:YES attributes:nil error:nil];
-		configuration = @{@"location":@"top", @"thickness":@48,
-		    @"integrated":@YES, @"customViews":@YES};
-		[[NSJSONSerialization dataWithJSONObject:configuration options:0 error:nil]
-		    writeToFile:[directory stringByAppendingPathComponent:@"bar.json"]
-		    atomically:YES];
+		if (!call || !state) return 2;
+		test_mkdtemp(dir, sizeof(dir), "mak4-order");
+		test_write_bar_json(@(dir), @{
+			@"location": @"top", @"thickness": @48,
+			@"integrated": @YES, @"customViews": @YES
+		});
 		defaults = NSUserDefaults.standardUserDefaults;
 		arguments = [[defaults volatileDomainForName:NSArgumentDomain] copy];
-		namespace = NSUUID.UUID.UUIDString;
+		ns = NSUUID.UUID.UUIDString;
 		firstkey = [@"NSStatusItem Preferred Position " stringByAppendingString:
-		    [namespace stringByAppendingString:@"-A"]];
+		    [ns stringByAppendingString:@"-A"]];
 		lastkey = [@"NSStatusItem Preferred Position " stringByAppendingString:
-		    [namespace stringByAppendingString:@"-C"]];
+		    [ns stringByAppendingString:@"-C"]];
 		@try {
-			check(ids[0] && ids[0] < ids[1] && ids[1] < ids[2],
-			    "native item order is unavailable");
+			CHECK(ids[0] && ids[0] < ids[1] && ids[1] < ids[2]);
 			for (cycle = 0; cycle < 3; cycle++) {
-				check(!strncmp(call("set", directory.UTF8String), "PASS:", 5),
-				    "runtime setup failed");
+				CHECK(!strncmp(call("set", dir), "PASS:", 5));
 				call("remote-status-layout", [NSString stringWithFormat:
 				    @"%d 1000 -20000 48 1", getpid()].UTF8String);
 				identities[0] = [state(first)[@"identity"] unsignedLongLongValue];
 				identities[1] = ids[1];
 				identities[2] = [state(last)[@"identity"] unsignedLongLongValue];
-				check(identities[0] > UINT32_MAX && identities[2] > UINT32_MAX,
-				    "buttons did not become windowless");
+				CHECK(identities[0] > UINT32_MAX && identities[2] > UINT32_MAX);
 				verify(call, @"ABC");
 				hosted.visible = NO;
 				verify(call, @"AC");
@@ -225,20 +177,18 @@ main(int argc, char **argv)
 				saved[firstkey] = @100;
 				saved[lastkey] = @50;
 				[defaults setVolatileDomain:saved forName:NSArgumentDomain];
-				first.autosaveName = [namespace stringByAppendingString:@"-A"];
-				last.autosaveName = [namespace stringByAppendingString:@"-C"];
+				first.autosaveName = [ns stringByAppendingString:@"-A"];
+				last.autosaveName = [ns stringByAppendingString:@"-C"];
 				verify(call, @"CAB");
 				first.autosaveName = nil;
 				last.autosaveName = nil;
 				[defaults setVolatileDomain:arguments ?: @{} forName:NSArgumentDomain];
 				verify(call, @"ABC");
-				check(!strncmp(call("restore", ""), "PASS:", 5),
-				    "native restoration failed");
-				pump(^BOOL {
+				CHECK(!strncmp(call("restore", ""), "PASS:", 5));
+				CHECK(test_pump_runloop_until(^BOOL {
 					return first.button.window && view.window && last.button.window;
-				});
-				check(first.button.window && view.window && last.button.window,
-				    "native views did not return to windows");
+				}, 3));
+				CHECK(first.button.window && view.window && last.button.window);
 			}
 			puts("PASS: existing mixed status items retain order across three "
 			    "renderer conversions; saved positions, hide/show and restoration");
@@ -256,7 +206,7 @@ main(int argc, char **argv)
 			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, false);
 			forget();
 			dlclose(library);
-			[NSFileManager.defaultManager removeItemAtPath:directory error:nil];
+			if (dir[0]) test_rmtree(dir);
 			CFRunLoopRemoveSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
 			CFRelease(source);
 			CFMessagePortInvalidate(port);

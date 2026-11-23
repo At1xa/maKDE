@@ -1,23 +1,7 @@
+#include "helpers.h"
 #define main mak4_main
 #include "../src/mak4.c"
 #undef main
-
-#define CHECK(e) do { \
-        if (!(e)) { \
-                fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #e); \
-                exit(1); \
-        } \
-} while (0)
-
-static void
-put(const char *path, const char *text)
-{
-	char *copy = copy_string(path);
-
-	mkdir_p(dirname(copy));
-	free(copy);
-	CHECK(write_text(path, text) == 0);
-}
 
 static int
 fixture(int argc, char **argv)
@@ -56,10 +40,8 @@ fixture(int argc, char **argv)
 
 			path = pathf("%s/applied", argv[i]);
 			printf("%s\t%s\n",
-			       file_exists(partial) ? "partial"
-			       : file_exists(path)  ? "applied"
-			                            : "none",
-			       argv[i]);
+			    file_exists(partial) ? "partial"
+			    : file_exists(path)  ? "applied" : "none", argv[i]);
 			free(partial);
 			free(path);
 		}
@@ -76,16 +58,12 @@ fixture(int argc, char **argv)
 			dir = argv[3];
 			target = argv[5];
 		}
-		path = pathf("%s/fit.txt", dir);
 		body = pathf("match\n%s\n%s\n", image, target);
-		put(path, body);
-		free(path);
+		test_write_textf(dir, "fit.txt", body);
 		free(body);
-		path = pathf("%s/manifest.tsv", dir);
 		body = pathf("shared\tbefore\t%s\nunique-%s\tbefore\tafter\n",
-		             strrchr(image, '/') + 1, strrchr(dir, '/') + 1);
-		put(path, body);
-		free(path);
+		    strrchr(image, '/') + 1, strrchr(dir, '/') + 1);
+		test_write_textf(dir, "manifest.tsv", body);
 		free(body);
 		return 0;
 	}
@@ -96,7 +74,7 @@ fixture(int argc, char **argv)
 		CHECK(text);
 		save = NULL;
 		for (line = strtok_r(text, "\n", &save); line;
-		     line = strtok_r(NULL, "\n", &save)) {
+		    line = strtok_r(NULL, "\n", &save)) {
 			for (i = 3; i < argc; i++)
 				if (!strncmp(line, argv[i], strlen(argv[i])) &&
 				    line[strlen(argv[i])] == '\t')
@@ -121,16 +99,12 @@ fixture(int argc, char **argv)
 		if (file_exists(path)) {
 			unlink(path);
 			free(path);
-			fputs("ERROR: fixture regenerated cache variant\n",
-			      stderr);
+			fputs("ERROR: fixture regenerated cache variant\n", stderr);
 			return 1;
 		}
 		free(path);
-		for (i = 2; i < argc; i++) {
-			path = pathf("%s/applied", argv[i]);
-			put(path, "1\n");
-			free(path);
-		}
+		for (i = 2; i < argc; i++)
+			test_write_textf(argv[i], "applied", "1\n");
 		return 0;
 	}
 	if (!strcmp(argv[1], "restore")) {
@@ -171,25 +145,15 @@ fixture(int argc, char **argv)
 	return 0;
 }
 
-static void
-link_tool(const char *binary, const char *path)
-{
-	char *copy = copy_string(path);
-
-	mkdir_p(dirname(copy));
-	free(copy);
-	CHECK(symlink(binary, path) == 0);
-}
-
 int
 main(int argc, char **argv)
 {
-	char tmp[] = "/private/tmp/mak4-theme.XXXXXX";
-	char binary[PATH_MAX];
-	const char *tools[] = {"build/foldericon-core", "build/appicon-core",
-	                       "build/mak4-root", "bin/sysctl"};
-	char *table, *state, *trace, *path, *body, *text, *app;
-	size_t i;
+	char tmp[PATH_MAX], binary[PATH_MAX];
+	const char *tools[] = {
+		"build/foldericon-core", "build/appicon-core",
+		"build/mak4-root", "bin/sysctl"
+	};
+	char *table, *state, *trace, *path, *body, *app;
 
 	if (getenv("MAK4_THEME_TRACE") &&
 	    strcmp(argv[0], getenv("MAK4_THEME_BINARY")))
@@ -201,7 +165,7 @@ main(int argc, char **argv)
 		return theme_run(root, argv[3], argc - 4, argv + 4);
 	}
 	CHECK(realpath(argv[0], binary));
-	CHECK(mkdtemp(tmp));
+	test_mkdtemp(tmp, sizeof(tmp), "mak4-theme");
 	root = tmp;
 	table = pathf("%s/themes/test.tsv", tmp);
 	state = pathf("%s/backups/test-theme", tmp);
@@ -209,25 +173,14 @@ main(int argc, char **argv)
 	app = pathf("%s/Example App.app", tmp);
 	mkdir_p(app);
 	body = pathf("# fixture\nplace\tfolder\tplaces/red\n"
-	             "place\ttype:test\tplaces/blue\napp\t%s\tplaces/blue\n"
-	             "app\t/nonexistent/app\tplaces/red\n",
-	             app);
-	put(table, body);
+	    "place\ttype:test\tplaces/blue\napp\t%s\tplaces/blue\n"
+	    "app\t/nonexistent/app\tplaces/red\n", app);
+	test_write_text(table, body);
 	free(body);
-	path = pathf("%s/assets/icons/places/red/16.png", tmp);
-	put(path, "red");
-	free(path);
-	path = pathf("%s/assets/icons/places/blue/16.png", tmp);
-	put(path, "blue");
-	free(path);
-	path = pathf("%s/.installed", tmp);
-	put(path, "test\n");
-	free(path);
-	for (i = 0; i < LEN(tools); i++) {
-		path = pathf("%s/%s", tmp, tools[i]);
-		link_tool(binary, path);
-		free(path);
-	}
+	test_write_textf(tmp, "assets/icons/places/red/16.png", "red");
+	test_write_textf(tmp, "assets/icons/places/blue/16.png", "blue");
+	test_write_textf(tmp, ".installed", "test\n");
+	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	CHECK(setenv("MAK4_THEME_TRACE", trace, 1) == 0);
 	CHECK(setenv("MAK4_THEME_ROOT", tmp, 1) == 0);
 	CHECK(setenv("MAK4_THEME_BINARY", binary, 1) == 0);
@@ -241,29 +194,21 @@ main(int argc, char **argv)
 
 	CHECK(setenv("DRY_RUN", "1", 1) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
-	text = read_text(trace);
-	CHECK(text && strstr(text, "\tforget\t"));
-	CHECK(!strstr(text, "\tapply\t"));
-	CHECK(strstr(text, "\tcheck-size\t"));
-	free(text);
+	TEST_EXPECT_TRACE(trace, "\tforget\t");
+	TEST_REJECT_TRACE(trace, "\tapply\t");
+	TEST_EXPECT_TRACE(trace, "\tcheck-size\t");
 	unsetenv("DRY_RUN");
-	path = pathf("%s/retry", tmp);
-	put(path, "1\n");
-	free(path);
+	test_write_textf(tmp, "retry", "1\n");
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
-	text = read_text(trace);
-	CHECK(text && strstr(text, "\tupdate-cached\t"));
-	CHECK(!strstr(text, "\tverify\t")); /* apply checks before writing */
-	CHECK(strstr(text, "\texpand\t")); /* plain replacements to clone */
-	free(text);
+	TEST_EXPECT_TRACE(trace, "\tupdate-cached\t");
+	TEST_REJECT_TRACE(trace, "\tverify\t"); /* apply checks before writing */
+	TEST_EXPECT_TRACE(trace, "\texpand\t"); /* plain replacements to clone */
 	CHECK(theme_run(root, "verify", 0, NULL) == 0);
-	put(trace, "");
+	test_write_text(trace, "");
 	CHECK(theme_run(root, "status", 0, NULL) == 0);
-	text = read_text(trace);
-	CHECK(text && strstr(text, "\tstatus\t"));
-	CHECK(!strstr(text, "\tverify-size\t"));
-	CHECK(!strstr(text, "mak4-root"));
-	free(text);
+	TEST_EXPECT_TRACE(trace, "\tstatus\t");
+	TEST_REJECT_TRACE(trace, "\tverify-size\t");
+	TEST_REJECT_TRACE(trace, "mak4-root");
 	CHECK(theme_run(root, "list", 1, (char *[]){"type:test"}) == 0);
 	CHECK(theme_run(root, "restore", 1, (char *[]){"type:test"}) == 0);
 	CHECK(theme_run(root, "verify", 1, (char *[]){"type:test"}) != 0);
@@ -272,46 +217,35 @@ main(int argc, char **argv)
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
 	CHECK(theme_run(root, "update", 0, NULL) == 0);
-	path = pathf("%s/type-test/partial", state);
-	put(path, "1\n");
-	free(path);
+	test_write_textf(state, "type-test/partial", "1\n");
 	CHECK(theme_run(root, "status", 0, NULL) != 0);
 	CHECK(theme_run(root, "verify", 0, NULL) != 0);
-	put(trace, "");
+	test_write_text(trace, "");
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
-	text = read_text(trace);
-	CHECK(text && strstr(text, "\tupdate\t") && strstr(text, "\tapply\t"));
-	free(text);
+	TEST_EXPECT_TRACE(trace, "\tupdate\t");
+	TEST_EXPECT_TRACE(trace, "\tapply\t");
 	CHECK(theme_run(root, "status", 0, NULL) == 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 
 	CHECK(theme_run(root, "apply", 1, (char *[]){"folder"}) == 0);
-	put(table, "place\tfolder\tplaces/blue\n");
+	test_write_text(table, "place\tfolder\tplaces/blue\n");
 	CHECK(theme_run(root, "apply", 0, NULL) != 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
-	path = pathf("%s/assets/icons/places/blue/16.png", tmp);
-	put(path, "new blue artwork");
-	free(path);
+	test_write_textf(tmp, "assets/icons/places/blue/16.png", "new blue artwork");
 	CHECK(theme_run(root, "apply", 0, NULL) != 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
-	path = pathf("%s/backups/foreign/manifest.tsv", tmp);
-	put(path, "shared\tbefore\tforeign\n");
-	free(path);
-	path = pathf("%s/backups/foreign/fit.txt", tmp);
-	put(path, "match\nforeign image\nfolder\n");
-	free(path);
-	path = pathf("%s/backups/foreign/applied", tmp);
-	put(path, "1\n");
-	free(path);
-	put(trace, "");
+	test_write_textf(tmp, "backups/foreign/manifest.tsv",
+	    "shared\tbefore\tforeign\n");
+	test_write_textf(tmp, "backups/foreign/fit.txt",
+	    "match\nforeign image\nfolder\n");
+	test_write_textf(tmp, "backups/foreign/applied", "1\n");
+	test_write_text(trace, "");
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
-	text = read_text(trace);
-	CHECK(text && !strstr(text, "\tapply\t"));
-	CHECK(!strstr(text, "\tprepare\t"));
-	free(text);
+	TEST_REJECT_TRACE(trace, "\tapply\t");
+	TEST_REJECT_TRACE(trace, "\tprepare\t");
 
 	unsetenv("MAK4_THEME_TRACE");
 	remove_tree(tmp);

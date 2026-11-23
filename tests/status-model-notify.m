@@ -1,13 +1,7 @@
-#import <AppKit/AppKit.h>
-#include <stdio.h>
-#include <stdlib.h>
+#define TEST_APPKIT
+#include "helpers.h"
 
 #include "../src/menubar/status-model-notify.h"
-
-#define CHECK(x) do { if (!(x)) { \
-    fprintf(stderr, "%s:%d: failed %s\n", __FILE__, __LINE__, #x); \
-    exit(1); \
-} } while (0)
 
 @interface NoticeView : NSView
 @property(strong) NSMutableArray *nodes;
