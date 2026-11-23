@@ -1,8 +1,14 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <malloc/malloc.h>
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <ptrauth.h>
+#include <stdint.h>
 #include <string.h>
 
 #include "../objc.h"
@@ -119,6 +125,16 @@ static IMP order_front_original;
 static Method agent_init_method;
 static IMP agent_init_original;
 
+static dispatch_source_t agent_restore_timer;
+static int agent_restoring;
+static int agent_restore_ticks;
+
+static id (*agent_local_nc)(void);
+static CFStringRef agent_notif_name;
+static mach_port_t (*agent_main_port)(void);
+static kern_return_t (*agent_reg_agent)(mach_port_t, int, void **,
+    mach_msg_type_number_t *);
+
 static Class
 display_item_window_class(void)
 {
@@ -131,6 +147,23 @@ is_display_item_window(id window)
 	Class type = display_item_window_class();
 
 	return type && window && MSG1(BOOL, window, "isKindOfClass:", Class, type);
+}
+
+static unsigned long
+count_display_item_windows(void)
+{
+	id windows;
+	unsigned long i, n, count = 0;
+
+	if (!NSApp || !display_item_window_class())
+		return 0;
+	windows = MSG(id, NSApp, "windows");
+	n = MSG(unsigned long, windows, "count");
+	for (i = 0; i < n; i++)
+		if (is_display_item_window(MSG1(id, windows, "objectAtIndex:",
+		    unsigned long, i)))
+			++count;
+	return count;
 }
 
 static id
@@ -192,7 +225,8 @@ ensure_agent_state(id window, int wanted, int released)
 	objc_setAssociatedObject(window, &agent_state_key, state,
 	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	if (!agent_windows) {
-		agent_windows = MSG(id, CLS("NSHashTable"), "weakObjectsHashTable");
+		agent_windows = MSG(id, CLS("NSHashTable"),
+		    "weakObjectsHashTable");
 		CFRetain(agent_windows);
 	}
 	MSG1(void, agent_windows, "addObject:", id, window);
@@ -207,22 +241,12 @@ retire_agent_window(id window)
 
 	if (!is_display_item_window(window))
 		return;
-	if ((state = state_get(window, &agent_state_key))) {
-		if (MSG(long, window, "windowNumber") > 0) {
-			++internal_order_out;
-			MSG1(void, window, "orderOut:", id, nil);
-			--internal_order_out;
-			if (method(window, "_termWindowIfOwner", "v16@0:8")) {
-				MSG(void, window, "_termWindowIfOwner");
-				state_set_bool(state, "termed", 1);
-			}
-		}
-		return;
+	if (!(state = state_get(window, &agent_state_key))) {
+		was_visible = MSG(BOOL, window, "isVisible");
+		was_released = MSG(BOOL, window, "isReleasedWhenClosed");
+		state = ensure_agent_state(window, was_visible, was_released);
+		MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
 	}
-	was_visible = MSG(BOOL, window, "isVisible");
-	was_released = MSG(BOOL, window, "isReleasedWhenClosed");
-	state = ensure_agent_state(window, was_visible, was_released);
-	MSG1(void, window, "setReleasedWhenClosed:", BOOL, NO);
 	if (MSG(long, window, "windowNumber") > 0) {
 		++internal_order_out;
 		MSG1(void, window, "orderOut:", id, nil);
@@ -417,12 +441,249 @@ mak4_status_scene_representative(void *replicas)
 	    unsigned long, 0) : nil);
 }
 
+typedef void __attribute__((swiftcall)) (*metrics_changed_fn)(void *sws,
+    void *sws_wt, void *bars, void *wc_type, void *wt,
+    void * __attribute__((swift_context)) wc);
+
+static int
+locate_agent_metrics(void **wc_out, void **sws_out, void **sws_wt_out,
+    void ***orig_wt_out, metrics_changed_fn *orig_fn_out, void **empty_arr_out)
+{
+	Class wc_cls, sws_cls;
+	id app, del;
+	Ivar wc_ivar, env_ivar, wdic_ivar, md_ivar;
+	ptrdiff_t wc_off, env_off, wdic_off, md_off, off;
+	void *wc, *sws = NULL, *sws_wt = NULL, *p, *empty_arr;
+	void **orig_wt;
+	metrics_changed_fn orig_fn;
+
+	wc_cls = objc_getClass("_TtC11MenuBarCore19WorkspaceController");
+	sws_cls = objc_getClass("_TtC11MenuBarCore18SystemWindowServer");
+	if (!wc_cls || !sws_cls)
+		return 0;
+	app = NSApp;
+	if (!app && objc_getClass("NSApplication"))
+		app = MSG(id, CLS("NSApplication"), "sharedApplication");
+	del = app ? MSG(id, app, "delegate") : nil;
+	if (!del)
+		return 0;
+	wc_ivar = class_getInstanceVariable(object_getClass(del),
+	    "workspaceController");
+	env_ivar = class_getInstanceVariable(wc_cls, "environment");
+	wdic_ivar = class_getInstanceVariable(wc_cls,
+	    "windowDisplayItemControllers");
+	md_ivar = class_getInstanceVariable(sws_cls, "metricsDelegate");
+	if (!wc_ivar || !env_ivar || !wdic_ivar || !md_ivar)
+		return 0;
+	wc_off = ivar_getOffset(wc_ivar);
+	env_off = ivar_getOffset(env_ivar);
+	wdic_off = ivar_getOffset(wdic_ivar);
+	md_off = ivar_getOffset(md_ivar);
+	if (wc_off < 0 || env_off < 0 || wdic_off <= env_off || md_off < 0)
+		return 0;
+	wc = *(void **)((char *)del + wc_off);
+	if (!wc || ((uintptr_t)wc & 7) || malloc_size(wc) < (size_t)wdic_off)
+		return 0;
+	for (off = (env_off + 7) & ~(ptrdiff_t)7;
+	    off + (ptrdiff_t)sizeof(void *) * 2 <= wdic_off; off += 8) {
+		p = *(void **)((char *)wc + off);
+		if (!p || ((uintptr_t)p & 7) || malloc_size(p) < 64)
+			continue;
+		if (malloc_size(p) < (size_t)md_off + sizeof(void *) * 2)
+			continue;
+		if (ptrauth_strip(*(void **)p,
+		    ptrauth_key_process_independent_data) == (void *)sws_cls) {
+			sws = p;
+			sws_wt = *(void **)((char *)wc + off + 8);
+			break;
+		}
+	}
+	if (!sws)
+		return 0;
+	empty_arr = dlsym(RTLD_DEFAULT, "_swiftEmptyArrayStorage");
+	if (!empty_arr)
+		return 0;
+	orig_wt = *(void **)((char *)sws + md_off + 8);
+	if (!orig_wt || ((uintptr_t)orig_wt & 7) || !orig_wt[1])
+		return 0;
+	orig_fn = (metrics_changed_fn)ptrauth_auth_function(orig_wt[1],
+	    ptrauth_key_function_pointer,
+	    ptrauth_blend_discriminator(&orig_wt[1], 0xdc98));
+	if (!orig_fn)
+		return 0;
+	*wc_out = wc;
+	*sws_out = sws;
+	*sws_wt_out = sws_wt;
+	*orig_wt_out = orig_wt;
+	*orig_fn_out = orig_fn;
+	*empty_arr_out = empty_arr;
+	return 1;
+}
+
+static void *
+decode_bl(const uint32_t *pc)
+{
+	uint64_t sign = 1ULL << 25;
+	int64_t off = (int64_t)(((uint64_t)(*pc & 0x03ffffffu) ^ sign) - sign);
+
+	return (void *)(uintptr_t)(pc + off);
+}
+
+static int
+resolve_sky_agent_fns(void)
+{
+	static const char sky_path[] =
+	    "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
+	void *sky, *act;
+	id (*local_nc)(void);
+	CFStringRef *notif_sym, notif_name;
+	const uint32_t *ins;
+	mach_port_t (*main_port)(void) = NULL;
+	kern_return_t (*reg_agent)(mach_port_t, int, void **,
+	    mach_msg_type_number_t *) = NULL;
+	size_t i;
+
+	if (agent_local_nc && agent_notif_name && agent_main_port &&
+	    agent_reg_agent)
+		return 1;
+	sky = dlopen(sky_path, RTLD_NOLOAD);
+	if (!sky)
+		sky = dlopen(sky_path, RTLD_NOW);
+	if (!sky)
+		return 0;
+	local_nc = (id (*)(void))dlsym(sky,
+	    "SLSCoordinatedLocalNotificationCenter");
+	notif_sym = (CFStringRef *)dlsym(sky,
+	    "kSLSCoordinatedMenuBarAgentUpdateNotificationName");
+	notif_name = notif_sym && *notif_sym ? *notif_sym :
+	    CFSTR("kSLSCoordinatedMenuBarAgentUpdateNotificationName");
+	act = dlsym(sky,
+	    "$s8SkyLight22SLSMenuBarAgentManagerC8activate_012providesMenuD6ImagesyAC8Delegate_p_SbtF");
+	if (!local_nc || !notif_name || !act)
+		return 0;
+	ins = (const uint32_t *)ptrauth_strip(act,
+	    ptrauth_key_function_pointer);
+	for (i = 0; i + 4 < 40; i++) {
+		if ((ins[i] & 0xfc000000u) == 0x94000000u &&
+		    (ins[i + 1] & 0xfffffc1fu) == 0x12000001u &&
+		    (ins[i + 4] & 0xfc000000u) == 0x94000000u) {
+			main_port = (mach_port_t (*)(void))
+			    ptrauth_sign_unauthenticated(decode_bl(&ins[i]),
+			    ptrauth_key_function_pointer, 0);
+			reg_agent = (kern_return_t (*)(mach_port_t, int,
+			    void **, mach_msg_type_number_t *))
+			    ptrauth_sign_unauthenticated(decode_bl(&ins[i + 4]),
+			    ptrauth_key_function_pointer, 0);
+			break;
+		}
+	}
+	if (!main_port || !reg_agent)
+		return 0;
+	agent_local_nc = local_nc;
+	agent_notif_name = notif_name;
+	agent_main_port = main_port;
+	agent_reg_agent = reg_agent;
+	return 1;
+}
+
+static void
+stop_agent_restore_timer(void)
+{
+	if (agent_restore_timer) {
+		dispatch_source_cancel(agent_restore_timer);
+		dispatch_release(agent_restore_timer);
+		agent_restore_timer = NULL;
+	}
+}
+
+static void
+cancel_agent_restore_timer(void)
+{
+	stop_agent_restore_timer();
+	agent_restoring = 0;
+	agent_restore_ticks = 0;
+}
+
+static void
+trigger_agent_rebuild(void)
+{
+	mach_port_t port;
+	void *raw = NULL, *pool;
+	mach_msg_type_number_t len = 0;
+	kern_return_t kr;
+	id data, nc, info;
+
+	if (!agent_main_port || !agent_reg_agent || !agent_local_nc ||
+	    !agent_notif_name)
+		return;
+	port = agent_main_port();
+	if (!MACH_PORT_VALID(port))
+		return;
+	kr = agent_reg_agent(port, 1, &raw, &len);
+	if (kr != KERN_SUCCESS || !raw || !len) {
+		if (raw && len)
+			vm_deallocate(mach_task_self(),
+			    (vm_address_t)raw, len);
+		return;
+	}
+	pool = objc_autoreleasePoolPush();
+	data = MSG2(id, CLS("NSData"), "dataWithBytes:length:",
+	    const void *, raw, unsigned long, (unsigned long)len);
+	vm_deallocate(mach_task_self(), (vm_address_t)raw, len);
+	if (data) {
+		nc = agent_local_nc();
+		info = MSG2(id, CLS("NSDictionary"),
+		    "dictionaryWithObject:forKey:", id, data, id,
+		    STR("update"));
+		if (nc && info)
+			MSG3(void, nc, "postNotificationName:object:userInfo:",
+			    id, (id)agent_notif_name, id, nil, id, info);
+	}
+	objc_autoreleasePoolPop(pool);
+}
+
+static void
+agent_restore_tick(void *ctx)
+{
+	(void)ctx;
+	if (!agent_restoring) {
+		cancel_agent_restore_timer();
+		return;
+	}
+	++agent_restore_ticks;
+	if (count_display_item_windows() > 0 && agent_restore_ticks < 20)
+		return;
+	stop_agent_restore_timer();
+	trigger_agent_rebuild();
+	cancel_agent_restore_timer();
+}
+
+static void
+start_agent_restore_timer(void)
+{
+	dispatch_source_t t;
+
+	t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+	    dispatch_get_main_queue());
+	if (!t)
+		return;
+	agent_restore_timer = t;
+	agent_restoring = 1;
+	agent_restore_ticks = 0;
+	dispatch_source_set_timer(t,
+	    dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC),
+	    25 * NSEC_PER_MSEC, 5 * NSEC_PER_MSEC);
+	dispatch_source_set_event_handler_f(t, agent_restore_tick);
+	dispatch_resume(t);
+}
+
 void
 mak4_status_agent_retire(void)
 {
 	id windows;
 	unsigned long i, n;
 
+	cancel_agent_restore_timer();
 	if (!display_item_window_class())
 		return;
 	ensure_window_hooks();
@@ -448,9 +709,15 @@ mak4_status_agent_restore(void)
 {
 	id all, w, state;
 	unsigned long i, n;
-	int wanted, released, termed;
+	int had_windows, was_restoring, released;
+	void *wc, *sws, *sws_wt, *empty_arr;
+	void **orig_wt;
+	metrics_changed_fn orig_fn;
 
+	had_windows = (agent_windows != nil) || agent_retired;
+	was_restoring = agent_restoring;
 	agent_retired = 0;
+	cancel_agent_restore_timer();
 	if (agent_init_method &&
 	    method_getImplementation(agent_init_method) ==
 	    (IMP)hook_agent_window_init) {
@@ -465,16 +732,9 @@ mak4_status_agent_restore(void)
 		for (i = 0; i < n; i++) {
 			w = MSG1(id, all, "objectAtIndex:", unsigned long, i);
 			state = state_get(w, &agent_state_key);
-			wanted = state_bool(state, "wanted");
 			released = state_bool(state, "released");
-			termed = state_bool(state, "termed");
 			objc_setAssociatedObject(w, &agent_state_key, nil,
 			    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-			if (termed && MSG(long, w, "windowNumber") <= 0 &&
-			    method(w, "_commonAwake", "v16@0:8"))
-				MSG(void, w, "_commonAwake");
-			if (wanted)
-				MSG(void, w, "orderFrontRegardless");
 			MSG1(void, w, "setReleasedWhenClosed:", BOOL,
 			    released ? YES : NO);
 		}
@@ -482,13 +742,24 @@ mak4_status_agent_restore(void)
 		agent_windows = nil;
 	}
 	update_window_hooks();
+	if (!display_item_window_class())
+		return;
+	if (!had_windows && !was_restoring && count_display_item_windows() > 0)
+		return;
+	if (had_windows && locate_agent_metrics(&wc, &sws, &sws_wt, &orig_wt,
+	    &orig_fn, &empty_arr))
+		orig_fn(sws, sws_wt, empty_arr,
+		    (void *)object_getClass((id)wc), orig_wt, wc);
+	if (resolve_sky_agent_fns())
+		start_agent_restore_timer();
 }
 
 int
 mak4_status_agent_ready(void)
 {
-	return !agent_retired && !agent_windows && !agent_init_method &&
-	    !retired_scenes && !order_window_method && !order_front_method;
+	return !agent_retired && !agent_restoring && !agent_windows &&
+	    !agent_init_method && !retired_scenes &&
+	    !order_window_method && !order_front_method;
 }
 
 void *

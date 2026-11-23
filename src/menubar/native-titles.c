@@ -349,7 +349,8 @@ mak4_native_titles_restore(void)
 		}
 		pushmainmenu();
 		impl = menubarimpl();
-		if (mak4_kind(impl, "NSRemoteMenuBarImpl")) {
+		if (NSApp && MSG(BOOL, NSApp, "isActive") &&
+		    mak4_kind(impl, "NSRemoteMenuBarImpl")) {
 			perform(impl, "setAsMainMenuBar");
 			MSG1(void, impl, "layoutAllMenuBarsImmediately:",
 			    BOOL, YES);

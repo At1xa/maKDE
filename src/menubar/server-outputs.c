@@ -117,6 +117,11 @@ mak4_server_outputs_write(uint32_t word)
 	return mak4_server_patch_error();
 }
 
+enum {
+	CAPTURE_NATIVE = 0xd503237fu,  /* pacibsp */
+	CAPTURE_RETIRED = 0xd65f03c0u  /* ret */
+};
+
 static uint32_t *
 capture_guard_site(const char **error)
 {
@@ -124,10 +129,6 @@ capture_guard_site(const char **error)
 	 * reads Space+0x58 and calls CGXWindow::dominant_display_id() without a
 	 * NULL check.  Patching entry pacibsp -> ret skips desktop capture
 	 * while native menu-bar outputs are retired. */
-	enum {
-		CAPTURE_NATIVE = 0xd503237fu,  /* pacibsp */
-		CAPTURE_RETIRED = 0xd65f03c0u  /* ret */
-	};
 	static const uint32_t words[] = {
 		0x00000000u, 0x6db63befu, 0x6d0133edu, 0x6d022bebu,
 		0x6d0323e9u, 0xa9046ffcu, 0xa90567fau, 0xa9065ff8u,
@@ -163,12 +164,20 @@ capture_guard_site(const char **error)
 	return (uint32_t *)match;
 }
 
+static int
+capture_guard_installed(void)
+{
+	uint32_t *target = capture_guard_site(NULL);
+
+	return target && *target == CAPTURE_RETIRED;
+}
+
 static const char *
 capture_guard_write(int retired)
 {
 	const char *error = NULL;
 	uint32_t *target = capture_guard_site(&error);
-	uint32_t word = retired ? 0xd65f03c0u : 0xd503237fu;
+	uint32_t word = retired ? CAPTURE_RETIRED : CAPTURE_NATIVE;
 
 	if (!target)
 		return error;
@@ -383,16 +392,15 @@ const char *
 mak4_server_outputs_restore(FILE *out)
 {
 	const char *error = NULL;
-	int gated;
+	unsigned outputs = 0;
+	int gated, hooked;
 
 	if ((gated = mak4_server_outputs_gated(&error)) < 0)
 		return error;
-	if (gated) {
-		if ((error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE)))
-			return error;
-		if ((error = rebuild_all()))
-			return error;
-	}
+	hooked = capture_guard_installed() ||
+	    mak4_server_menu_status_installed() ||
+	    mak4_server_visibility_installed() ||
+	    mak4_server_companions_installed();
 	if ((error = capture_guard_write(0)))
 		return error;
 	mak4_server_patch_clear();
@@ -405,6 +413,18 @@ mak4_server_outputs_restore(FILE *out)
 	if ((error = mak4_server_companions_remove(mak4_server_patch)) ||
 	    (error = mak4_server_patch_error()))
 		return error;
+	if ((error = count_spaces(&outputs, NULL)))
+		return error;
+	if (gated && (error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE)))
+		return error;
+	if (gated || !outputs || hooked) {
+		if ((error = rebuild_all()))
+			return error;
+		if ((error = count_spaces(&outputs, NULL)))
+			return error;
+	}
+	if (!outputs)
+		return "WindowServer menu-bar outputs did not restore";
 	return mak4_server_outputs_report(out);
 }
 
