@@ -41,7 +41,7 @@ extern char **environ;
 char *argv0 = "mak4-windowserver";
 
 static const char *verbs[] = {
-	"overview-load",
+	"overview-load", "overview-unload", "overview-status",
 	"retire",
 	"outputs-restore", "outputs-status", "outputs-trace", "track-status",
 	"kawase-on", "kawase-passive", "kawase-off", "kawase-status",
@@ -334,20 +334,25 @@ sync_assets(const char *assets)
 	copy_tree(assets, DEST "/panel");
 }
 
-/* Runs ARGV with stdout and stderr in LOG (or inherited when NULL). */
+/* Runs ARGV with stdout in OUT (or inherited when NULL), and stderr in
+ * ERR (or OUT when NULL). */
 static int
-spawn_wait(char *const argv[], const char *log)
+spawn_io(char *const argv[], const char *out, const char *err)
 {
 	posix_spawn_file_actions_t fa;
 	pid_t pid;
 	int status, rc;
 
 	posix_spawn_file_actions_init(&fa);
-	if (log) {
-		posix_spawn_file_actions_addopen(&fa, 1, log,
+	if (out) {
+		posix_spawn_file_actions_addopen(&fa, 1, out,
 		                                 O_WRONLY | O_CREAT | O_TRUNC,
 		                                 0644);
-		posix_spawn_file_actions_adddup2(&fa, 1, 2);
+		if (err)
+			posix_spawn_file_actions_addopen(&fa, 2, err,
+			    O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		else
+			posix_spawn_file_actions_adddup2(&fa, 1, 2);
 	}
 	rc = posix_spawn(&pid, argv[0], &fa, NULL, argv, environ);
 	posix_spawn_file_actions_destroy(&fa);
@@ -358,6 +363,13 @@ spawn_wait(char *const argv[], const char *log)
 			return 127;
 	return WIFEXITED(status) ? WEXITSTATUS(status)
 	                          : 128 + WTERMSIG(status);
+}
+
+/* Runs ARGV with stdout and stderr in LOG (or inherited when NULL). */
+static int
+spawn_wait(char *const argv[], const char *log)
+{
+	return spawn_io(argv, log, NULL);
 }
 
 static void
@@ -545,17 +557,17 @@ run(const char *dylib, const char *cmd, const char *loaded)
 	return has_error(report);
 }
 
-/* "PID REST" records belong to this WindowServer only. */
+/* "PID REST" records belong to TARGET only. */
 static char *
-record_for(const char *path)
+record_for_pid(const char *path, pid_t target)
 {
 	char *line, *rest, *end;
 	long pid;
 
-	if (!(line = first_line(path)))
+	if (!target || !(line = first_line(path)))
 		return NULL;
 	pid = strtol(line, &end, 10);
-	if (end == line || *end != ' ' || pid != ws) {
+	if (end == line || *end != ' ' || pid != target) {
 		free(line);
 		return NULL;
 	}
@@ -563,6 +575,26 @@ record_for(const char *path)
 		die("strdup:");
 	free(line);
 	return rest;
+}
+
+/* "PID REST" records belong to this WindowServer only. */
+static char *
+record_for(const char *path)
+{
+	return record_for_pid(path, ws);
+}
+
+static void
+write_loaded_record(const char *dir, pid_t pid, const char *dylib)
+{
+	char loaded[PATH_MAX], tmp[PATH_MAX], text[PATH_MAX + 32];
+
+	snprintf(loaded, sizeof(loaded), "%s/loaded", dir);
+	snprintf(tmp, sizeof(tmp), "%s/loaded.tmp", dir);
+	snprintf(text, sizeof(text), "%d %s\n", (int)pid, dylib);
+	write_text(tmp, text);
+	if (rename(tmp, loaded) < 0)
+		die("rename %s:", loaded);
 }
 
 /* The blur and the menu-bar retirement belong to the image that applied
@@ -627,7 +659,7 @@ static int
 replace(const char *cmd, const char *assets, const char *current,
         const char *loaded)
 {
-	char *blur, *outputs, text[PATH_MAX + 32];
+	char *blur, *outputs;
 	int status;
 
 	sync_assets(assets);
@@ -655,23 +687,176 @@ replace(const char *cmd, const char *assets, const char *current,
 	free(outputs);
 	if ((status = run(current, cmd, loaded)) == 0) {
 		record(cmd);
-		snprintf(text, sizeof(text), "%d %s\n", (int)ws, current);
-		write_text(DEST "/loaded.tmp", text);
-		if (rename(DEST "/loaded.tmp", DEST "/loaded") < 0)
-			die("rename " DEST "/loaded:");
+		write_loaded_record(DEST, ws, current);
 	}
 	remove_old(current);
 	return status;
 }
 
+static void
+remove_old_overview(const char *keep)
+{
+	char path[PATH_MAX];
+	const char *keep_name = keep ? strrchr(keep, '/') : NULL;
+	struct dirent *e;
+	size_t n;
+	DIR *d;
+
+	keep_name = keep_name ? keep_name + 1 : keep;
+	if (!(d = opendir(WALLPAPER_DEST)))
+		return;
+	while ((e = readdir(d))) {
+		if (!starts(e->d_name, "overview-"))
+			continue;
+		n = strlen(e->d_name);
+		if (n < strlen("overview-.dylib") ||
+		    strcmp(e->d_name + n - strlen(".dylib"), ".dylib"))
+			continue;
+		if (keep_name && !strcmp(e->d_name, keep_name))
+			continue;
+		snprintf(path, sizeof(path), "%s/%s", WALLPAPER_DEST,
+		    e->d_name);
+		unlink(path);
+	}
+	closedir(d);
+}
+
+static char *
+overview_loaded_path(pid_t *out_pid)
+{
+	pid_t target = mak4_process_named("WindowManager");
+	char *loaded;
+
+	if (out_pid)
+		*out_pid = target;
+	if (!target)
+		return NULL;
+	loaded = record_for_pid(WALLPAPER_DEST "/loaded", target);
+	if (loaded && (!*loaded || access(loaded, F_OK) < 0)) {
+		free(loaded);
+		loaded = NULL;
+	}
+	return loaded;
+}
+
+static int
+overview_call(pid_t target, const char *dylib, const char *verb,
+    const char *arg, char *reply, size_t reply_cap, int *unavailable,
+    int *missing_entry)
+{
+	char pid[32], out[PATH_MAX], log[PATH_MAX], *err;
+	char *argv[9];
+	FILE *fp;
+	size_t n = 0;
+	int argc = 0, rc;
+
+	if (unavailable)
+		*unavailable = 0;
+	if (missing_entry)
+		*missing_entry = 0;
+	if (reply && reply_cap)
+		reply[0] = '\0';
+	snprintf(pid, sizeof(pid), "%d", (int)target);
+	snprintf(out, sizeof(out), "%s.overview.out", report);
+	snprintf(log, sizeof(log), "%s.overview.log", report);
+	unlink(out);
+	argv[argc++] = injector;
+	argv[argc++] = "--call";
+	argv[argc++] = "--existing";
+	argv[argc++] = pid;
+	argv[argc++] = (char *)dylib;
+	argv[argc++] = "mak4_overview_call";
+	argv[argc++] = (char *)verb;
+	if (arg && *arg)
+		argv[argc++] = (char *)arg;
+	argv[argc] = NULL;
+	rc = spawn_io(argv, out, log);
+	if (rc == 0) {
+		fp = fopen(out, "r");
+		if (fp) {
+			n = fread(reply, 1, reply_cap - 1, fp);
+			fclose(fp);
+		}
+		unlink(out);
+		reply[n] = '\0';
+		if (n > 0) {
+			if (reply[n - 1] != '\n' && n + 1 < reply_cap) {
+				reply[n] = '\n';
+				reply[n + 1] = '\0';
+			}
+			return 0;
+		}
+		fail("overview runtime returned no output");
+		return 1;
+	}
+	unlink(out);
+	err = first_line(log);
+	if (unavailable && err && strstr(err, "runtime unavailable:")) {
+		*unavailable = 1;
+		free(err);
+		return 1;
+	}
+	if (missing_entry && err &&
+	    strstr(err, "native worker failed at stage 2")) {
+		*missing_entry = 1;
+		free(err);
+		return 1;
+	}
+	if (err && *err) {
+		char msg[512];
+		snprintf(msg, sizeof(msg), "overview runtime call failed: %s",
+		    err);
+		fail(msg);
+	} else {
+		fail("overview runtime call failed; see the overview log");
+	}
+	free(err);
+	return 1;
+}
+
+static int
+inject_wallpaper(pid_t target, const char *current)
+{
+	char pid[32], log[PATH_MAX];
+	char *argv[] = {injector, pid, (char *)current, NULL};
+
+	snprintf(pid, sizeof(pid), "%d", (int)target);
+	snprintf(log, sizeof(log), "%s.overview.log", report);
+	if (spawn_wait(argv, log)) {
+		fail("wallpaper runtime loading failed; see the overview log");
+		return 1;
+	}
+	write_loaded_record(WALLPAPER_DEST, target, current);
+	remove_old_overview(current);
+	return 0;
+}
+
+/* Returns 0 on PASS, -1 when runtime replied non-PASS (written to reply),
+ * 1 when overview_call itself failed (check *unavailable / *missing_entry). */
+static int
+overview_ensure_active(pid_t target, const char *dylib, char *reply,
+    size_t reply_cap, int *unavailable, int *missing_entry)
+{
+	if (overview_call(target, dylib, "status", "", reply, reply_cap,
+	    unavailable, missing_entry) != 0)
+		return 1;
+	if (starts(reply, "PASS:"))
+		return 0;
+	if (overview_call(target, dylib, "activate", "", reply, reply_cap,
+	    unavailable, missing_entry) != 0)
+		return 1;
+	return starts(reply, "PASS:") ? 0 : -1;
+}
+
 /* system.sb admits executable mappings here; WindowManager's TMPDIR grant
  * admits data only. Keep this image separate from the WindowServer runtime. */
 static int
-load_wallpaper(const char *source)
+load_wallpaper_into(const char *source, char *reply_out, size_t reply_cap)
 {
-	char current[PATH_MAX], hash[17], pid[32], log[PATH_MAX];
-	char *argv[] = {injector, pid, current, NULL};
+	char current[PATH_MAX], hash[17], reply[4096], *loaded;
+	struct timespec nap = {0, 20000000};
 	pid_t target;
+	int unavailable = 0, missing_entry = 0, rc;
 
 	target = mak4_process_named("WindowManager");
 	if (!target) {
@@ -688,13 +873,148 @@ load_wallpaper(const char *source)
 	    WALLPAPER_DEST "/overview-%s.dylib", hash);
 	if (access(current, F_OK))
 		copy_file(source, current, 0755);
-	snprintf(pid, sizeof(pid), "%d", target);
-	snprintf(log, sizeof(log), "%s.overview.log", report);
-	if (spawn_wait(argv, log)) {
-		fail("wallpaper runtime loading failed; see the overview log");
+	loaded = overview_loaded_path(NULL);
+	if (loaded && !strcmp(loaded, current)) {
+		rc = overview_ensure_active(target, loaded, reply,
+		    sizeof(reply), &unavailable, &missing_entry);
+		if (rc == 0) {
+			write_loaded_record(WALLPAPER_DEST, target, current);
+			remove_old_overview(current);
+			if (reply_out && reply_cap)
+				snprintf(reply_out, reply_cap, "%s", reply);
+			free(loaded);
+			return 0;
+		}
+		if (rc < 0) {
+			if (!strstr(reply, "Overview runtime unloading")) {
+				write_text(report, reply);
+				free(loaded);
+				return 1;
+			}
+			nanosleep(&nap, NULL);
+		} else if (!unavailable && !missing_entry) {
+			free(loaded);
+			return 1;
+		}
+	} else if (loaded) {
+		if (overview_call(target, loaded, "restore", "", reply,
+		    sizeof(reply), &unavailable, &missing_entry) == 0) {
+			if (starts(reply, "ERROR:") &&
+			    !strstr(reply, "Overview runtime unloading")) {
+				write_text(report, reply);
+				free(loaded);
+				return 1;
+			}
+		} else if (!unavailable && !missing_entry) {
+			free(loaded);
+			return 1;
+		}
+	}
+	free(loaded);
+	if (inject_wallpaper(target, current))
 		return 1;
+	if (reply_out && reply_cap) {
+		rc = overview_ensure_active(target, current, reply_out,
+		    reply_cap, &unavailable, &missing_entry);
+		if ((rc > 0 && unavailable) ||
+		    (rc < 0 && strstr(reply_out, "Overview runtime unloading"))) {
+			nanosleep(&nap, NULL);
+			if (inject_wallpaper(target, current))
+				return 1;
+			rc = overview_ensure_active(target, current, reply_out,
+			    reply_cap, &unavailable, &missing_entry);
+		}
+		if (rc > 0) {
+			if (unavailable)
+				fail("wallpaper runtime did not remain loaded");
+			return 1;
+		}
+		if (rc < 0) {
+			write_text(report, reply_out);
+			return 1;
+		}
 	}
 	return 0;
+}
+
+static int
+load_wallpaper(const char *source)
+{
+	return load_wallpaper_into(source, NULL, 0);
+}
+
+static int
+overview_load(const char *source)
+{
+	char reply[4096];
+
+	reply[0] = '\0';
+	if (load_wallpaper_into(source, reply, sizeof(reply)))
+		return 1;
+	write_text(report, reply[0] ? reply :
+	    "PASS: wallpaper runtime loaded.\n");
+	return has_error(report);
+}
+
+static int
+overview_not_loaded(int cleanup)
+{
+	if (cleanup) {
+		unlink(WALLPAPER_DEST "/loaded");
+		remove_old_overview(NULL);
+	}
+	write_text(report,
+	    "HALT: Overview native fade (runtime not loaded).\n");
+	return 0;
+}
+
+static int
+overview_unload(void)
+{
+	char reply[4096], *loaded;
+	pid_t target;
+	int unavailable = 0, missing_entry = 0, status;
+
+	loaded = overview_loaded_path(&target);
+	if (!loaded)
+		return overview_not_loaded(1);
+	if (overview_call(target, loaded, "restore", "", reply, sizeof(reply),
+	    &unavailable, &missing_entry) != 0) {
+		free(loaded);
+		return unavailable ? overview_not_loaded(1) : 1;
+	}
+	free(loaded);
+	write_text(report, reply);
+	status = has_error(report);
+	if (!status) {
+		unlink(WALLPAPER_DEST "/loaded");
+		remove_old_overview(NULL);
+	}
+	return status;
+}
+
+static int
+overview_status(void)
+{
+	char reply[4096], *loaded;
+	pid_t target;
+	int unavailable = 0, missing_entry = 0;
+
+	loaded = overview_loaded_path(&target);
+	if (!loaded)
+		return overview_not_loaded(0);
+	if (overview_call(target, loaded, "status", "", reply, sizeof(reply),
+	    &unavailable, &missing_entry) != 0) {
+		free(loaded);
+		if (unavailable) {
+			unlink(WALLPAPER_DEST "/loaded");
+			return overview_not_loaded(0);
+		}
+		return 1;
+	}
+	free(loaded);
+	write_text(report, reply);
+	return has_error(report);
 }
 
 static int
@@ -744,11 +1064,12 @@ main(int argc, char *argv[])
 	if (!strcmp(cmd, "overview-load")) {
 		snprintf(current, sizeof(current), "%.*s/overview-wallpaper.dylib",
 		    (int)(strrchr(runtime, '/') - runtime), runtime);
-		status = load_wallpaper(current);
-		if (!status)
-			write_text(report, "PASS: wallpaper runtime loaded.\n");
-		return status;
+		return overview_load(current);
 	}
+	if (!strcmp(cmd, "overview-unload"))
+		return overview_unload();
+	if (!strcmp(cmd, "overview-status"))
+		return overview_status();
 	snprintf(pieces, sizeof(pieces), "%s/pieces.tsv", assets);
 	if (access(runtime, F_OK) < 0 || access(pieces, F_OK) < 0) {
 		fputs("Runtime or panel pieces missing.\n", stderr);

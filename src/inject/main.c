@@ -485,32 +485,52 @@ mak4_inject_run_with_right(pid_t pid, const char *path,
 }
 
 #ifndef MAK4_INJECT_LIBRARY
+static int
+usage(void)
+{
+	fprintf(stderr,
+	    "usage: mak4-inject PID DYLIB...\n"
+	    "       mak4-inject --launch NAME OLDPID DYLIB...\n"
+	    "       mak4-inject --call [--existing] PID DYLIB ENTRY COMMAND [ARG]\n");
+	return 2;
+}
+
+static int
+parse_pid(const char *s, pid_t *out)
+{
+	char *end = NULL;
+	long pid;
+
+	if (!s || *s < '0' || *s > '9')
+		return -1;
+	pid = strtol(s, &end, 10);
+	if (*end || pid <= 0 || pid > INT32_MAX || pid == getpid())
+		return -1;
+	*out = (pid_t)pid;
+	return 0;
+}
+
 int
 main(int argc, char **argv)
 {
 	char err[512];
 
-	if (argc < 3) {
-		fprintf(stderr,
-		    "usage: mak4-inject PID DYLIB...\n"
-		    "       mak4-inject --launch NAME OLDPID DYLIB...\n");
-		return 2;
-	}
+	if (argc < 3)
+		return usage();
 	if (!strcmp(argv[1], "--launch")) {
 		const char *error = NULL;
 		pid_t pid;
-		if (argc < 5) {
-			fprintf(stderr,
-			    "usage: mak4-inject --launch NAME OLDPID DYLIB...\n");
-			return 2;
-		}
+		int i;
+
+		if (argc < 5)
+			return usage();
 		pid = mak4_launch_wait(argv[2], (pid_t)atoi(argv[3]),
 		    10000, &error);
 		if (pid < 0) {
 			fprintf(stderr, "mak4-inject: %s\n", error);
 			return 1;
 		}
-		for (int i = 4; i < argc; ++i) {
+		for (i = 4; i < argc; ++i) {
 			if (mak4_inject_run(pid, argv[i], "", "", "", "",
 			    "mak4_buttons_call", 0, NULL, 0, err,
 			    sizeof(err)) != 0) {
@@ -521,16 +541,48 @@ main(int argc, char **argv)
 		printf("%d\n", pid);
 		return 0;
 	}
-	{
-		char *end = NULL;
-		long pid = strtol(argv[1], &end, 10);
-		if (!*argv[1] || *end || pid <= 0 || pid > INT32_MAX ||
-		    pid == getpid()) {
+	if (!strcmp(argv[1], "--call")) {
+		char reply[4096];
+		const char *dylib, *entry, *command, *argument;
+		pid_t pid;
+		int idx = 2, existing = 0;
+
+		if (idx < argc && !strcmp(argv[idx], "--existing")) {
+			existing = 1;
+			idx++;
+		}
+		if (argc - idx < 4 || argc - idx > 5)
+			return usage();
+		if (parse_pid(argv[idx], &pid) != 0) {
 			fprintf(stderr, "mak4-inject: invalid target PID\n");
 			return 2;
 		}
-		for (int i = 2; i < argc; ++i) {
-			if (mak4_inject_run((pid_t)pid, argv[i], "", "", "", "",
+		dylib = argv[idx + 1];
+		entry = argv[idx + 2];
+		command = argv[idx + 3];
+		argument = argc - idx == 5 ? argv[idx + 4] : "";
+		if (!*dylib || !*entry || !*command)
+			return usage();
+		if (mak4_inject_run(pid, dylib, command, argument, "", "",
+		    entry, existing, reply, sizeof(reply), err,
+		    sizeof(err)) != 0) {
+			fprintf(stderr, "mak4-inject: %s\n", err);
+			return 1;
+		}
+		if (reply[0])
+			fputs(reply, stdout);
+		return 0;
+	}
+	{
+		pid_t pid;
+		int i;
+
+		if (parse_pid(argv[1], &pid) != 0) {
+			fprintf(stderr, "mak4-inject: invalid target PID\n");
+			return 2;
+		}
+		for (i = 2; i < argc; ++i) {
+			if (mak4_inject_run(pid, argv[i], "", "", "", "",
 			    "mak4_buttons_call", 0, NULL, 0, err,
 			    sizeof(err)) != 0) {
 				fprintf(stderr, "mak4-inject: %s\n", err);
