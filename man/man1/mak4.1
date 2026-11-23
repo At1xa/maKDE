@@ -28,63 +28,67 @@ outputs and the Dock draws no frames of its own.
 .Sh COMMANDS
 .Bl -tag -width 13n
 .It Nm Cm on
-Turn on the panel, Finder, window buttons and the icon theme.
-Turn off the
-theme look for Apple's menu bar and Dock, which the panel replaces.
-The icon
-theme and Finder preferences are left alone when already on.
+Turn on the panel, Finder, window buttons and icon theme, turning off
+standalone menu-bar and Dock overrides.
+Active icon theme and Finder
+preferences stay untouched.
 .It Nm Cm off
 Put everything back.
 Modules that are already off are not touched.
 .It Nm Cm status
-Check every module that is on; modules that are off show as STOP without being
-contacted.
+Check active modules without starting overrides; stopped services show as
+HALT and untouched native surfaces as NATV.
+When \f(CRMenu bar\fR is off and \f(CRPanel\fR
+is not running, status verifies the native menu bar is present.
 .El
 .Pp
-Top-level and panel commands report every module and its parts.
-Each line shows the state: OK in green, FAIL in red, STOP in yellow for off.
-Colour is omitted when not writing to a terminal or when NO_COLOR is set.
+Top-level and panel commands report every module and part; colour is omitted
+outside terminals or when NO_COLOR is set:
+.Bl -tag -width 6n
+.It OK
+Green: active module or part.
+.It NATV
+Cyan: untouched native macOS surface (\f(CRMenu bar\fR and \f(CRDock\fR without \f(CRpanel\fR or
+standalone overrides; \f(CRFinder\fR, \f(CRWindow buttons\fR, \f(CRIcon theme\fR when off).
+.It HALT
+Yellow: halted \f(CRmak4\fR service (\f(CRPanel\fR, \f(CROverview\fR, \f(CRAdmin helper\fR), or native
+\f(CRMenu bar\fR or \f(CRDock\fR disabled while \f(CRPanel\fR runs.
+.It FAIL
+Red: failed operation, failed status check, or missing native menu bar when
+\f(CRMenu bar\fR should be native.
+.El
 .Pp
-Each line also shows TIME and the PEAK RSS of the processes the module ran, root
-commands included.
-Next comes the RSS of the mak4 processes the module leaves
-running.
-The last column lists the PID and name of each process the module started or
-injected into.
+Each line also shows TIME, PEAK RSS of run processes including root commands, and
+RSS of retained mak4 processes.
+The last column lists the PID and name of
+started or injected processes.
 .Pp
-A module or part that did nothing shows - for its time.
-Memory used inside
-Apple's processes is not separable and is not counted.
-Admin helper is
-mak4-root, which serves administrator requests until restart.
-realtime shows the
-wall-clock time of the whole run, whose modules run in parallel.
-realtime also
-shows the run's largest peak and the memory of everything mak4 leaves running.
+Unchanged rows show - for time; memory inside Apple's processes is uncounted.
+Admin helper is mak4-root, serving administrator requests until restart.
+realtime shows the parallel run's wall-clock time, largest peak and retained
+mak4 RSS.
 .Bl -tag -width 12n
 .It Nm Cm build
-Build and install from the registered source checkout.
-Requires the checkout
-and its build dependencies.
-Turn an active module on again to load its new
-build.
+Build and install from the registered source checkout and its dependencies.
+Re-enable active modules to load the new build.
 .El
 .Ss Modules
-on turns a module or part on, off restores what on changed, and status checks
-the module or part.
-A module or part that is off shows as STOP.
+on turns a module or part on, off restores changes, and status checks state.
+Halted services and \f(CRPanel\fR-disabled native surfaces show as HALT; untouched
+native surfaces show as NATV.
 .Bl -tag -width Ds
 .It Nm Cm panel on|off|status|verify
-The KDE panel replacing Apple's menu bar and Dock: application tasks, the
-front application's menu (Global Menu), status items (System Tray) and a clock.
-Turning the panel on publishes the panel height to WindowServer, retires
-WindowServer's native menu-bar outputs and installs the panel's KWin blur.
-off
-restores the native outputs.
-verify checks the live retired state (zero
-WindowServer Menubar outputs, zero MenuBarAgent bar windows, zero unretired
-status windows, and retired native clock).
-Prints the panel's rows and the Admin helper row in the format of mak4 on.
+KDE panel replacing Apple's menu bar and Dock: tasks, Global Menu, System
+Tray and clock.
+Turning panel on stops any active \f(CRmenu-bar\fR first.
+Startup
+publishes panel height to WindowServer, retires native menu-bar outputs and
+installs KWin blur; off restores native outputs.
+verify checks the live retired
+state (zero WindowServer Menubar outputs, zero MenuBarAgent bar windows, zero
+unretired status windows, and retired native clock).
+Prints panel and Admin
+helper rows like mak4 on.
 .It Nm Cm panel size Op Ar POINTS
 Read or save the panel thickness, from 20 to 256 points.
 The default is 48.
@@ -97,7 +101,15 @@ Replaces any active panel; run mak4 panel on afterwards to keep the panel.
 .Ss Native menu bar and Dock
 .Bl -tag -width Ds
 .It Nm Cm menu-bar on|off|status
-Standalone Global Menu bar and native output, status and MenuBarAgent retirement.
+Standalone KDE top 24 pt bar, configured by
+.Pa config/menubar.json ,
+running
+\f(CRpanel-items menubar\fR for Global Menu, System Tray and digital clock.
+Retires
+MenuBarAgent and WindowServer native menu-bar outputs without replacing or
+changing Apple's Dock.
+\f(CRmak4 menu-bar on\fR refuses while \f(CRpanel\fR runs;
+\f(CRmak4 panel on\fR stops an active \f(CRmenu-bar\fR first.
 .It Nm Cm dock Op Cm background|finder-icon|trash-icon Cm on|off|status
 The theme look for Apple's Dock, for use without the panel.
 .It Nm Cm dock verify|test-layout|frames-retire|frames-restore
@@ -199,18 +211,16 @@ Override the prefix with
 \f(CRmake install PREFIX=/absolute/path\fR.
 The prefix must be writable by the installing user.
 .Pp
-The installation contains a launcher in \f(CRbin\fR, a runtime bundle in
-.Pa libexec/mak4 ,
-and the mak4(1) page in
-.Pa share/man/man1 .
-Runtime commands do
-not need the checkout.
-After installation, a successful default
+Installs a launcher in \f(CRbin\fR, a runtime bundle in
+.Pa libexec/mak4
+and mak4(1) in
+.Pa share/man/man1 ;
+runtime commands need no checkout.
+After installation, default
 .Cm make
-updates that installation.
-Use
+updates that install;
 .Cm AUTO_INSTALL=0
-to build without installing.
+skips installing.
 .Pp
 Explicit development and test targets do not update the installation; use
 .Cm make install
@@ -235,9 +245,7 @@ pinned KDE sources under
 (\f(CROxygen\fR) and \f(CRDECORATION\fR select sources and trigger regeneration on change.
 Old \f(CRoxygen-ROLE\fR directories under \f(CRassets\fR, such as \f(CRoxygen-panel\fR, keep working.
 .Pp
-Run mak4 off before removing the installation.
-Keep the installation's backups
-until every icon change has been restored.
+Run mak4 off before uninstalling, keeping backups until all icons are restored.
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
 .It Ev MAK4_THEME
@@ -261,25 +269,26 @@ Use an explicit panel configuration for a session or preview.
 Saved panel settings;
 .Pa config/panel.json
 supplies defaults.
-panelAssets and taskAssets select exported theme directories containing
-pieces.tsv and PNG artwork.
-Absolute paths may point outside the installation.
+panelAssets and taskAssets select exported theme directories (pieces.tsv and
+PNG artwork), optionally outside the installation.
+.It Pa config/menubar.json
+Default settings for the standalone \f(CRmenu-bar\fR 24 pt top bar.
 .It Pa $TMPDIR/mak4/on/
-Which modules are on; a restart clears the record with the modules.
+Active module markers, cleared across restarts.
 .It Ar \(ti/Library/Application Support/mak4/on/
 Whether the icon theme is on.
 .It Pa $TMPDIR/mak4/panel/
 Panel process records and logs.
+.It Pa $TMPDIR/mak4/menu-bar-host/
+Standalone menu-bar host records, status-owner state and logs.
 .It Pa /var/run/mak4/
 Socket of mak4-root, which runs mak4's own root commands after one password
 until restart.
 .It Pa PREFIX/libexec/mak4/build/mak4-askpass
-Native secure-input helper for sudo.
-Cancellation and sessions without graphics
-return failure without writing a password.
+Secure sudo helper; cancellation or headless sessions fail without writing a
+password.
 .It Pa PREFIX/libexec/mak4/backups/
-Backups for icon and Finder preference changes.
-Updates preserve the backups.
+Icon and Finder preference backups, preserved across updates.
 .El
 .Sh EXIT STATUS
 Zero on success.

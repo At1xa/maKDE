@@ -23,52 +23,63 @@ outputs and the Dock draws no frames of its own.
 ## COMMANDS
 
 **mak4 on**
-: Turn on the panel, Finder, window buttons and the icon theme. Turn off the
-theme look for Apple's menu bar and Dock, which the panel replaces. The icon
-theme and Finder preferences are left alone when already on.
+: Turn on the panel, Finder, window buttons and icon theme, turning off
+standalone menu-bar and Dock overrides. Active icon theme and Finder
+preferences stay untouched.
 
 **mak4 off**
 : Put everything back. Modules that are already off are not touched.
 
 **mak4 status**
-: Check every module that is on; modules that are off show as STOP without being
-contacted.
+: Check active modules without starting overrides; stopped services show as
+HALT and untouched native surfaces as NATV. When `Menu bar` is off and `Panel`
+is not running, status verifies the native menu bar is present.
 
-Top-level and panel commands report every module and its parts.
-Each line shows the state: OK in green, FAIL in red, STOP in yellow for off.
-Colour is omitted when not writing to a terminal or when NO_COLOR is set.
+Top-level and panel commands report every module and part; colour is omitted
+outside terminals or when NO_COLOR is set:
 
-Each line also shows TIME and the PEAK RSS of the processes the module ran, root
-commands included. Next comes the RSS of the mak4 processes the module leaves
-running.
-The last column lists the PID and name of each process the module started or
-injected into.
+OK
+: Green: active module or part.
 
-A module or part that did nothing shows - for its time. Memory used inside
-Apple's processes is not separable and is not counted. Admin helper is
-mak4-root, which serves administrator requests until restart. realtime shows the
-wall-clock time of the whole run, whose modules run in parallel. realtime also
-shows the run's largest peak and the memory of everything mak4 leaves running.
+NATV
+: Cyan: untouched native macOS surface (`Menu bar` and `Dock` without `panel` or
+standalone overrides; `Finder`, `Window buttons`, `Icon theme` when off).
+
+HALT
+: Yellow: halted `mak4` service (`Panel`, `Overview`, `Admin helper`), or native
+`Menu bar` or `Dock` disabled while `Panel` runs.
+
+FAIL
+: Red: failed operation, failed status check, or missing native menu bar when
+`Menu bar` should be native.
+
+Each line also shows TIME, PEAK RSS of run processes including root commands, and
+RSS of retained mak4 processes. The last column lists the PID and name of
+started or injected processes.
+
+Unchanged rows show - for time; memory inside Apple's processes is uncounted.
+Admin helper is mak4-root, serving administrator requests until restart.
+realtime shows the parallel run's wall-clock time, largest peak and retained
+mak4 RSS.
 
 **mak4 build**
-: Build and install from the registered source checkout. Requires the checkout
-and its build dependencies. Turn an active module on again to load its new
-build.
+: Build and install from the registered source checkout and its dependencies.
+Re-enable active modules to load the new build.
 
 ### Modules
 
-on turns a module or part on, off restores what on changed, and status checks
-the module or part. A module or part that is off shows as STOP.
+on turns a module or part on, off restores changes, and status checks state.
+Halted services and `Panel`-disabled native surfaces show as HALT; untouched
+native surfaces show as NATV.
 
 **mak4 panel on|off|status|verify**
-: The KDE panel replacing Apple's menu bar and Dock: application tasks, the
-front application's menu (Global Menu), status items (System Tray) and a clock.
-Turning the panel on publishes the panel height to WindowServer, retires
-WindowServer's native menu-bar outputs and installs the panel's KWin blur. off
-restores the native outputs. verify checks the live retired state (zero
-WindowServer Menubar outputs, zero MenuBarAgent bar windows, zero unretired
-status windows, and retired native clock).
-Prints the panel's rows and the Admin helper row in the format of mak4 on.
+: KDE panel replacing Apple's menu bar and Dock: tasks, Global Menu, System
+Tray and clock. Turning panel on stops any active `menu-bar` first. Startup
+publishes panel height to WindowServer, retires native menu-bar outputs and
+installs KWin blur; off restores native outputs. verify checks the live retired
+state (zero WindowServer Menubar outputs, zero MenuBarAgent bar windows, zero
+unretired status windows, and retired native clock). Prints panel and Admin
+helper rows like mak4 on.
 
 **mak4 panel size** [*POINTS*]
 : Read or save the panel thickness, from 20 to 256 points. The default is 48.
@@ -81,7 +92,11 @@ state. Replaces any active panel; run mak4 panel on afterwards to keep the panel
 ### Native menu bar and Dock
 
 **mak4 menu-bar on|off|status**
-: Standalone Global Menu bar and native output, status and MenuBarAgent retirement.
+: Standalone KDE top 24 pt bar, configured by `config/menubar.json`, running
+`panel-items menubar` for Global Menu, System Tray and digital clock. Retires
+MenuBarAgent and WindowServer native menu-bar outputs without replacing or
+changing Apple's Dock. `mak4 menu-bar on` refuses while `panel` runs;
+`mak4 panel on` stops an active `menu-bar` first.
 
 **mak4 dock** [**background|finder-icon|trash-icon**] **on|off|status**
 : The theme look for Apple's Dock, for use without the panel.
@@ -184,14 +199,13 @@ The prefix follows HOMEBREW_PREFIX, an existing installation prefix, or
 `make install PREFIX=/absolute/path`.
 The prefix must be writable by the installing user.
 
-The installation contains a launcher in `bin`, a runtime bundle in
-`libexec/mak4`, and the mak4(1) page in `share/man/man1`. Runtime commands do
-not need the checkout.
-After installation, a successful default
+Installs a launcher in `bin`, a runtime bundle in `libexec/mak4` and mak4(1) in
+`share/man/man1`; runtime commands need no checkout.
+After installation, default
 **make**
-updates that installation. Use
+updates that install;
 **AUTO_INSTALL=0**
-to build without installing.
+skips installing.
 
 Explicit development and test targets do not update the installation; use
 **make install**
@@ -207,8 +221,7 @@ pinned KDE sources under `vendor/`. `THEME_SOURCE` (default `vendor/oxygen`),
 (`Oxygen`) and `DECORATION` select sources and trigger regeneration on change.
 Old `oxygen-ROLE` directories under `assets`, such as `oxygen-panel`, keep working.
 
-Run mak4 off before removing the installation. Keep the installation's backups
-until every icon change has been restored.
+Run mak4 off before uninstalling, keeping backups until all icons are restored.
 
 ## ENVIRONMENT
 
@@ -237,11 +250,14 @@ until every icon change has been restored.
 
 *~/Library/Application Support/mak4/panel.json*
 : Saved panel settings; `config/panel.json` supplies defaults.
-panelAssets and taskAssets select exported theme directories containing
-pieces.tsv and PNG artwork. Absolute paths may point outside the installation.
+panelAssets and taskAssets select exported theme directories (pieces.tsv and
+PNG artwork), optionally outside the installation.
+
+`config/menubar.json`
+: Default settings for the standalone `menu-bar` 24 pt top bar.
 
 *$TMPDIR/mak4/on/*
-: Which modules are on; a restart clears the record with the modules.
+: Active module markers, cleared across restarts.
 
 *~/Library/Application Support/mak4/on/*
 : Whether the icon theme is on.
@@ -249,16 +265,19 @@ pieces.tsv and PNG artwork. Absolute paths may point outside the installation.
 *$TMPDIR/mak4/panel/*
 : Panel process records and logs.
 
+*$TMPDIR/mak4/menu-bar-host/*
+: Standalone menu-bar host records, status-owner state and logs.
+
 `/var/run/mak4/`
 : Socket of mak4-root, which runs mak4's own root commands after one password
 until restart.
 
 `PREFIX/libexec/mak4/build/mak4-askpass`
-: Native secure-input helper for sudo. Cancellation and sessions without graphics
-return failure without writing a password.
+: Secure sudo helper; cancellation or headless sessions fail without writing a
+password.
 
 `PREFIX/libexec/mak4/backups/`
-: Backups for icon and Finder preference changes. Updates preserve the backups.
+: Icon and Finder preference backups, preserved across updates.
 
 ## EXIT STATUS
 

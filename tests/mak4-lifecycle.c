@@ -4,6 +4,8 @@
 #define mak4_panel_alive fixture_panel_alive
 #define mak4_panel_stop fixture_panel_stop
 #define mak4_panel_spawn fixture_panel_spawn
+#define mak4_native_menubar_present(ms) 1
+#define mak4_native_menubar_retired(ms) 1
 #define main mak4_main
 #include "../src/mak4.c"
 #undef main
@@ -13,6 +15,8 @@
 #undef mak4_panel_alive
 #undef mak4_panel_stop
 #undef mak4_panel_spawn
+#undef mak4_native_menubar_present
+#undef mak4_native_menubar_retired
 
 #define CHECK(e) do { \
         if (!(e)) { \
@@ -259,16 +263,18 @@ fixture(int argc, char **argv)
 		}
 		CHECK(!strcmp(name, "status-owners"));
 		if (!strcmp(argv[2], "apply")) {
-			char *host = pathf("%s/mak4/panel/host.pid",
-			    getenv("MAK4_ROOT"));
+			const char *state_sub = strstr(argv[4],
+			    "/menu-bar-host/") ? "menu-bar-host" : "panel";
+			char *host = pathf("%s/mak4/%s/host.pid",
+			    getenv("MAK4_ROOT"), state_sub);
 			const char *barrier =
 			    getenv("MAK4_FIXTURE_MENU_BARRIER");
 
 			if (getenv("MAK4_FIXTURE_HOST_DELAY"))
 				CHECK(!file_exists(host));
 			free(host);
-			host = pathf("%s/mak4/panel/host.pid.serving",
-			    getenv("MAK4_ROOT"));
+			host = pathf("%s/mak4/%s/host.pid.serving",
+			    getenv("MAK4_ROOT"), state_sub);
 			CHECK(file_exists(host));
 			free(host);
 			if (barrier) {
@@ -399,6 +405,7 @@ main(int argc, char **argv)
 	root = tmp;
 	dock_state = pathf("%s/mak4", tmp);
 	panel_state = pathf("%s/panel", dock_state);
+	menu_bar_state = pathf("%s/menu-bar-host", dock_state);
 	settings = pathf("%s/home/Library/Application Support/mak4", tmp);
 	panel_config = pathf("%s/panel.json", settings);
 	trace = pathf("%s/trace", tmp);
@@ -451,6 +458,15 @@ main(int argc, char **argv)
 	CHECK(text && !strstr(text, "height"));
 	path = pathf("menubar-bar\t%s\toff\n", root);
 	CHECK(strstr(text, path));
+	CHECK(strstr(text, "\trestore\t") &&
+	    strstr(text, "mak4-windowserver\tkawase-off\t") &&
+	    strstr(text, "mak4-windowserver\toutputs-restore\t"));
+	CHECK(strstr(text, "\trestore\t") <
+	    strstr(text, "mak4-windowserver\tkawase-off\t"));
+	CHECK(strstr(text, "mak4-windowserver\tkawase-off\t") <
+	    strstr(text, "mak4-windowserver\toutputs-restore\t"));
+	CHECK(strstr(text, "mak4-windowserver\toutputs-restore\t") <
+	    strstr(text, path));
 	free(path);
 	free(text);
 	CHECK(panel_alive("host") != 0);
@@ -547,6 +563,59 @@ main(int argc, char **argv)
 	unsetenv("MAK4_FIXTURE_FAIL");
 	CHECK(panel_cmd(1, off) == 0);
 	CHECK(!is_on("panel"));
+
+	CHECK(!is_on("menu-bar"));
+	CHECK(write_text(trace, "") == 0);
+	CHECK(menu_bar_cmd("on") == 0);
+	CHECK(is_on("menu-bar"));
+	CHECK(state_alive_in(menu_bar_state, "host") == 0);
+	CHECK(state_alive_in(menu_bar_state, "menus") == 0);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "panel-items\tserver-settings\t"));
+	CHECK(strstr(text, "panel-items\tstatus\n"));
+	CHECK(strstr(text, "\tapply\t"));
+	CHECK(!strstr(text, "dock-call"));
+	CHECK(!strstr(text, "dock-background"));
+	free(text);
+	CHECK(write_text(trace, "") == 0);
+	CHECK(menu_bar_cmd("status") == 0);
+	text = read_text(trace);
+	CHECK(text && strstr(text, "panel-items\tstatus\n"));
+	CHECK(strstr(text, "mak4-windowserver\toutputs-status\t"));
+	CHECK(strstr(text, "mak4-windowserver\tkawase-status\t"));
+	CHECK(strstr(text, "\tstatus\t"));
+	free(text);
+	CHECK(panel_cmd(1, on) == 0);
+	CHECK(!is_on("menu-bar"));
+	CHECK(is_on("panel"));
+	CHECK(menu_bar_cmd("on") != 0);
+	CHECK(!is_on("menu-bar"));
+	CHECK(panel_cmd(1, off) == 0);
+	CHECK(!is_on("panel"));
+	CHECK(menu_bar_cmd("on") == 0);
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0);
+	CHECK(menu_bar_cmd("off") != 0);
+	CHECK(is_on("menu-bar"));
+	unsetenv("MAK4_FIXTURE_FAIL");
+	CHECK(write_text(trace, "") == 0);
+	CHECK(menu_bar_cmd("off") == 0);
+	CHECK(!is_on("menu-bar"));
+	CHECK(state_alive_in(menu_bar_state, "host") != 0);
+	CHECK(state_alive_in(menu_bar_state, "menus") != 0);
+	text = read_text(trace);
+	path = pathf("menubar-bar\t%s\toff\n", root);
+	CHECK(text && strstr(text, "\trestore\t") &&
+	    strstr(text, "mak4-windowserver\tkawase-off\t") &&
+	    strstr(text, "mak4-windowserver\toutputs-restore\t") &&
+	    strstr(text, path));
+	CHECK(strstr(text, "\trestore\t") <
+	    strstr(text, "mak4-windowserver\tkawase-off\t"));
+	CHECK(strstr(text, "mak4-windowserver\tkawase-off\t") <
+	    strstr(text, "mak4-windowserver\toutputs-restore\t"));
+	CHECK(strstr(text, "mak4-windowserver\toutputs-restore\t") <
+	    strstr(text, path));
+	free(path);
+	free(text);
 	path = pathf("%s/themes", tmp);
 	mkdir_p(path);
 	free(path);
@@ -564,6 +633,17 @@ main(int argc, char **argv)
 	CHECK(write_text(trace, "") == 0);
 	CHECK(run_all("on", NULL) == 0);
 	check_reports(path);
+	{
+		char *mb = read_text(pathf("%s/menu-bar", path));
+		char *db = read_text(pathf("%s/dock-background", path));
+
+		CHECK(mb && strstr(mb, "HALT: Menu bar disabled by panel") &&
+		    !strstr(mb, "OFF:"));
+		CHECK(db && strstr(db, "HALT: Dock background disabled by panel") &&
+		    !strstr(db, "OFF:"));
+		free(mb);
+		free(db);
+	}
 	free(path);
 	text = read_text(trace);
 	CHECK(text && strstr(text, "foldericon-core\tapply\t"));
@@ -581,6 +661,15 @@ main(int argc, char **argv)
 	CHECK(write_text(trace, "") == 0);
 	CHECK(run_all("off", NULL) == 0);
 	check_reports(path);
+	{
+		char *pr = read_text(pathf("%s/panel", path));
+		char *mb = read_text(pathf("%s/menu-bar", path));
+
+		CHECK(pr && strstr(pr, "HALT:") && !strstr(pr, "OFF:"));
+		CHECK(mb && strstr(mb, "NATV:") && !strstr(mb, "OFF:"));
+		free(pr);
+		free(mb);
+	}
 	free(path);
 	text = read_text(trace);
 	CHECK(text && strstr(text, "foldericon-core\trestore\t"));
@@ -630,6 +719,40 @@ main(int argc, char **argv)
 	free(text);
 	unsetenv("MAK4_FIXTURE_FAIL");
 	CHECK(run_all("off", NULL) == 0);
+	path = pathf("%s/reports-menu-bar-on", tmp);
+	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0);
+	CHECK(write_text(trace, "") == 0);
+	CHECK(run_all("on", "menu-bar") == 0);
+	check_reports(path);
+	CHECK(is_on("menu-bar"));
+	text = read_text(trace);
+	CHECK(text && strstr(text, "\tBar window\t"));
+	{
+		char *mbrow = strstr(text, "\tMenu bar\t");
+		char *nl = mbrow ? strchr(mbrow, '\n') : NULL;
+
+		CHECK(mbrow && nl);
+		*nl = '\0';
+		CHECK(strstr(mbrow, "\tBar window\t"));
+		CHECK(!strstr(mbrow, "\tDock\t"));
+	}
+	free(text);
+	{
+		char *pr = read_text(pathf("%s/panel", path));
+		char *mb = read_text(pathf("%s/menu-bar", path));
+
+		CHECK(pr && strstr(pr, "HALT: Panel is already off"));
+		CHECK(mb && strstr(mb, "PASS:"));
+		free(pr);
+		free(mb);
+	}
+	free(path);
+	CHECK(run_all("status", "menu-bar") == 0);
+	CHECK(run_all("on", NULL) == 0);
+	CHECK(is_on("panel"));
+	CHECK(!is_on("menu-bar"));
+	CHECK(run_all("off", NULL) == 0);
+	CHECK(!is_on("panel"));
 	unsetenv("MAK4_FIXTURE_TRACE");
 	remove_tree(tmp);
 	free(backup);

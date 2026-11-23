@@ -46,7 +46,8 @@ struct jobs {
 };
 
 char *argv0;
-static char *root, *self, *dock_state, *panel_state, *overview_state, *panel_config, *settings;
+static char *root, *self, *dock_state, *panel_state, *menu_bar_state,
+    *overview_state, *panel_config, *settings;
 static int verbose;
 static char *run_tmp;
 
@@ -56,7 +57,6 @@ static char *capture_trim(char *const argv[]);
 static int is_on(const char *name);
 static int do_module(const char *name, const char *verb, int argc,
                      char **argv);
-static void part_time(const char *part, uint64_t start);
 static int panel_cmd(int argc, char **argv);
 static int overview_cmd(int argc, char **argv);
 static void silence_stdout(void);
@@ -399,9 +399,23 @@ loads(const char *cmd)
 }
 
 static char *
+ensure_menu_bar_state(void)
+{
+	return menu_bar_state ? menu_bar_state
+	                      : (menu_bar_state = pathf("%s/menu-bar-host",
+	                             dock_state));
+}
+
+static char *
+state_pid_in(const char *dir, const char *name)
+{
+	return pathf("%s/%s.pid", dir, name);
+}
+
+static char *
 panel_pid(const char *name)
 {
-	return pathf("%s/%s.pid", panel_state, name);
+	return state_pid_in(panel_state, name);
 }
 
 static void
@@ -600,8 +614,8 @@ usage(void)
 	    "(20..256)\n"
 	    "    try [SECONDS]            run it for a while, then restore "
 	    "(default 20)\n"
-	    "  menu-bar                   standalone KDE Global Menu and status "
-	    "retirement\n"
+	    "  menu-bar                   standalone KDE top bar replacing Apple's "
+	    "menu bar\n"
 	    "  dock                       KDE look for Apple's Dock, without "
 	    "the panel\n"
 	    "    verify                   verify active Dock modules\n"
@@ -639,6 +653,10 @@ usage(void)
 	    "each step\n"
 	    "  -h, --help                 this help\n"
 	    "  --version                  the installed build\n"
+	    "\n"
+	    "States: OK (active), NATV (native macOS), HALT (stopped or "
+	    "disabled by panel),\n"
+	    "        FAIL (error).\n"
 	    "\n"
 	    "Examples: mak4 on\n"
 	    "          mak4 dock trash-icon off\n"
@@ -849,6 +867,16 @@ static const char *panel_targets[] = {
 };
 
 static char *
+menu_bar_config_path(void)
+{
+	const char *env = getenv("MAK4_MENU_CONFIG");
+
+	if (env && *env)
+		return copy_string(env);
+	return pathf("%s/config/menubar.json", root);
+}
+
+static char *
 panel_config_path(void)
 {
 	const char *env = getenv("MAK4_MENU_CONFIG");
@@ -861,19 +889,25 @@ panel_config_path(void)
 }
 
 static int
-panel_alive(const char *name)
+state_alive_in(const char *dir, const char *name)
 {
-	char *path = panel_pid(name);
+	char *path = state_pid_in(dir, name);
 	int alive = mak4_panel_alive(path);
 
 	free(path);
 	return alive != 1;
 }
 
-static pid_t
-panel_stop_start(const char *name)
+static int
+panel_alive(const char *name)
 {
-	char *path = panel_pid(name);
+	return state_alive_in(panel_state, name);
+}
+
+static pid_t
+state_stop_start_in(const char *dir, const char *name)
+{
+	char *path = state_pid_in(dir, name);
 	pid_t pid;
 
 	fflush(NULL);
@@ -887,6 +921,12 @@ panel_stop_start(const char *name)
 	return pid;
 }
 
+static pid_t
+panel_stop_start(const char *name)
+{
+	return state_stop_start_in(panel_state, name);
+}
+
 static int
 panel_stop(const char *name)
 {
@@ -894,7 +934,8 @@ panel_stop(const char *name)
 }
 
 static pid_t
-panel_spawn_start(const char *name, int argc, char **argv, int serving)
+state_spawn_start_in(const char *dir, const char *guard_module,
+    const char *name, int argc, char **argv, int serving)
 {
 	struct vec a = {0};
 	char *path, *log;
@@ -906,15 +947,30 @@ panel_spawn_start(const char *name, int argc, char **argv, int serving)
 		die("fork:");
 	if (pid)
 		return pid;
-	path = panel_pid(name);
-	log = pathf("%s/%s.log", panel_state, name);
+	path = state_pid_in(dir, name);
+	log = pathf("%s/%s.log", dir, name);
 	vpush_owned(&a, pathf("%s/build/panel-session", root));
 	/* Only the host's death leaves the desktop without a bar or Dock. */
 	if (!strcmp(name, "host"))
-		vpush(&a, "--guard");
+		vpush_owned(&a, pathf("--guard=%s", guard_module));
 	for (i = 0; i < argc; i++)
 		vpush(&a, argv[i]);
 	_exit(mak4_panel_spawn(path, log, vargv(&a), 10000, serving) < 0);
+}
+
+static pid_t
+panel_spawn_start(const char *name, int argc, char **argv, int serving)
+{
+	return state_spawn_start_in(panel_state, "panel", name, argc, argv,
+	    serving);
+}
+
+static int
+state_spawn_in(const char *dir, const char *guard_module, const char *name,
+    int argc, char **argv)
+{
+	return wait_status(state_spawn_start_in(dir, guard_module, name, argc,
+	    argv, -1));
 }
 
 static int
@@ -924,21 +980,18 @@ panel_spawn(const char *name, int argc, char **argv)
 }
 
 static int
-panel_status(const char *verb, const char *log, int argc, char **argv)
+state_status_in(const char *dir, const char *verb, const char *log,
+    int argc, char **argv)
 {
 	struct vec a = {0};
 	int i, rc;
 
 	script_command(&a, "status-owners", 0, NULL);
 	vpush(&a, verb);
-	if (!strcmp(verb, "apply")) {
+	if (!strcmp(verb, "apply"))
 		vpush_owned(&a, pathf("%s/build/top-windows", root));
-		vpush_owned(&a, pathf("%s/status.pids", panel_state));
-		vpush(&a, log);
-	} else {
-		vpush_owned(&a, pathf("%s/status.pids", panel_state));
-		vpush(&a, log);
-	}
+	vpush_owned(&a, pathf("%s/status.pids", dir));
+	vpush(&a, log);
 	for (i = 0; i < argc; i++)
 		vpush(&a, argv[i]);
 	rc = run_inherit(vargv(&a));
@@ -946,15 +999,21 @@ panel_status(const char *verb, const char *log, int argc, char **argv)
 	return rc;
 }
 
+static int __attribute__((unused))
+panel_status(const char *verb, const char *log, int argc, char **argv)
+{
+	return state_status_in(panel_state, verb, log, argc, argv);
+}
+
 static void
-part_time(const char *part, uint64_t start)
+part_time_for(const char *prefix, const char *part, uint64_t start)
 {
 	const char *dir = getenv("MAK4_PARTS");
 	char *file, *body;
 
 	if (!dir || !*dir)
 		return;
-	file = pathf("%s/panel-%s.time", dir, part);
+	file = pathf("%s/%s-%s.time", dir, prefix, part);
 	body = pathf("%llu %llu\n", (unsigned long long)start,
 	             (unsigned long long)now_ms());
 	write_text(file, body);
@@ -1020,66 +1079,192 @@ panel_size(int argc, char **argv, const char *cfg)
 }
 
 static int
-panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
+cg_window_int(CFDictionaryRef window, CFStringRef key)
 {
-	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
+	CFNumberRef number = CFDictionaryGetValue(window, key);
+	int value = 0;
+
+	if (number)
+		CFNumberGetValue(number, kCFNumberIntType, &value);
+	return value;
+}
+
+static int
+cg_window_named(CFDictionaryRef window, CFStringRef key, const char *name)
+{
+	CFStringRef value = CFDictionaryGetValue(window, key);
+	char text[128];
+
+	return value && CFStringGetCString(value, text, sizeof(text),
+	    kCFStringEncodingUTF8) && !strcmp(text, name);
+}
+
+#if !defined(mak4_native_menubar_present) || \
+    !defined(mak4_native_menubar_retired)
+static int
+native_menubar_counts(int *ws_onscreen, int *agent_bars,
+    pid_t *agent_pid_out)
+{
+	CFArrayRef windows;
+	CFIndex i, count;
+	pid_t ws_pid, agent_pid;
+	int ws = 0, agent = 0;
+
+	ws_pid = mak4_process_named("WindowServer");
+	agent_pid = mak4_user_process_named("MenuBarAgent");
+	if (agent_pid_out)
+		*agent_pid_out = agent_pid;
+	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll,
+	    kCGNullWindowID);
+	if (!windows)
+		return 0;
+	count = CFArrayGetCount(windows);
+	for (i = 0; i < count; i++) {
+		CFDictionaryRef window = CFArrayGetValueAtIndex(windows, i);
+		int layer = cg_window_int(window, kCGWindowLayer);
+		int owner = cg_window_int(window, kCGWindowOwnerPID);
+		CFBooleanRef onscreen = CFDictionaryGetValue(window,
+		    kCGWindowIsOnscreen);
+
+		if (layer != 24)
+			continue;
+		if (agent_pid > 0 && owner == (int)agent_pid)
+			agent++;
+		if ((ws_pid > 0 ? owner == (int)ws_pid :
+		    (cg_window_named(window, kCGWindowOwnerName,
+		    "Window Server") || cg_window_named(window,
+		    kCGWindowOwnerName, "WindowServer"))) &&
+		    cg_window_named(window, kCGWindowName, "Menubar") &&
+		    onscreen && CFBooleanGetValue(onscreen))
+			ws++;
+	}
+	CFRelease(windows);
+	if (ws_onscreen)
+		*ws_onscreen = ws;
+	if (agent_bars)
+		*agent_bars = agent;
+	return 1;
+}
+
+static int
+poll_native_menubar(int want_present, int wait_ms, int step_ms)
+{
+	uint64_t deadline = now_ms() + (wait_ms > 0 ? (uint64_t)wait_ms : 0);
+
+	for (;;) {
+		int ws = 0, agent = 0;
+		pid_t agent_pid = 0;
+
+		if (native_menubar_counts(&ws, &agent, &agent_pid)) {
+			if (want_present ?
+			    (ws > 0 && (agent_pid <= 0 || agent > 0)) :
+			    (ws == 0 && agent == 0))
+				return 1;
+		}
+		if (wait_ms <= 0 || now_ms() >= deadline)
+			return 0;
+		usleep((useconds_t)step_ms * 1000);
+	}
+}
+#endif
+
+#ifndef mak4_native_menubar_present
+static int
+native_menubar_present_live(int wait_ms)
+{
+	return poll_native_menubar(1, wait_ms, 50);
+}
+#define mak4_native_menubar_present(ms) native_menubar_present_live(ms)
+#endif
+
+#ifndef mak4_native_menubar_retired
+static int
+native_menubar_retired_live(int wait_ms)
+{
+	return poll_native_menubar(0, wait_ms, 25);
+}
+#define mak4_native_menubar_retired(ms) native_menubar_retired_live(ms)
+#endif
+
+static void
+bar_commands(const char *cfg, const char *exclude, struct vec *menus,
+    struct vec *status_items)
+{
+	vpush(menus, "env");
+	vpush_owned(menus, pathf("MAK4_MENU_CONFIG=%s", cfg));
+	vpush_owned(menus,
+	    pathf("MAK4_MENU_EXCLUDE=%s", exclude ? exclude : ""));
+	vpush(menus, "MAK4_MENU_INITIALIZED=1");
+	vpush_owned(menus, pathf("%s/build/menubar-bar", root));
+	vpush(menus, root);
+	vpush(status_items, "env");
+	vpush_owned(status_items, pathf("MAK4_MENU_CONFIG=%s", cfg));
+	vpush_owned(status_items, pathf("%s/build/menubar-status", root));
+	vpush(status_items, root);
+}
+
+static int
+bar_on_in(const char *dir, const char *guard_module, const char *host_mode,
+    const char *cfg, struct vec *menus, struct vec *status_items)
+{
 	uint64_t ws_start, menu_start, host_start, status_start;
 	pid_t old_menus, old_host, menu_job, host_spawn;
 	pid_t height_job, top_job;
-	int rc, host_rc, menu_rc, status_rc, top_rc, top_fd;
+	int rc, host_rc, menu_rc, status_rc, top_rc, top_fd, verify_rc = 0;
 	int serving[2];
 	ssize_t acknowledged;
-	char byte, status_setup[64], status_notice[128], *top_path;
+	char byte, status_setup[64], status_notice[128];
+	char *pending, *pids, *log, *top_path;
 
-	if (build_targets(panel_targets, LEN(panel_targets)))
-		return 1;
-	touch(pathf("%s/restore.pending", panel_state));
-	old_menus = panel_stop_start("menus");
-	old_host = panel_stop_start("host");
+	pending = pathf("%s/restore.pending", dir);
+	pids = pathf("%s/status.pids", dir);
+	log = pathf("%s/status.log", dir);
+	touch(pending);
+	old_menus = state_stop_start_in(dir, "menus");
+	old_host = state_stop_start_in(dir, "host");
 	if (wait_status(old_menus))
 		die("previous Global Menu watcher did not stop");
 	if (wait_status(old_host))
-		die("previous panel host did not stop");
-	if (file_exists(pathf("%s/status.pids", panel_state))) {
-		if (panel_status("restore",
-		                 pathf("%s/status.log", panel_state),
-		                 (int)status_items->n, status_items->v))
+		die("previous %s host did not stop", guard_module);
+	if (file_exists(pids)) {
+		if (state_status_in(dir, "restore", log,
+		    (int)status_items->n, status_items->v))
 			die("status view restoration failed before reload");
-		touch(pathf("%s/status.pids", panel_state));
+		touch(pids);
 	}
 	ws_start = now_ms();
 	fflush(stdout);
 	/* WindowServer settings do not hold up the tray or the host. */
 	height_job = fork_checked();
 	if (height_job == 0) {
-		char *settings, *command, *save = NULL;
+		char *ws_settings, *command, *save = NULL;
 		int failed = 0;
 
 		{
 			struct vec a = {0};
 
 			vpush(&a, "env");
+			vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
 			vpush_owned(&a,
-			            pathf("MAK4_MENU_CONFIG=%s", cfg));
-			vpush_owned(&a,
-			            pathf("%s/build/panel-items", root));
+			    pathf("%s/build/panel-items", root));
 			vpush(&a, "server-settings");
 			vpush(&a, root);
-			settings = capture_trim(vargv(&a));
+			ws_settings = capture_trim(vargv(&a));
 			vfree(&a);
 		}
-		if (!settings || !*settings)
+		if (!ws_settings || !*ws_settings)
 			failed = 1;
-		command = settings ? strtok_r(settings, "\n", &save) : NULL;
+		command = ws_settings ? strtok_r(ws_settings, "\n", &save)
+		                      : NULL;
 		for (; command; command = strtok_r(NULL, "\n", &save))
 			if (windowserver(command)) {
 				fprintf(stderr,
-				        "WindowServer setup failed: %s\n",
-				        command);
+				    "WindowServer setup failed: %s\n",
+				    command);
 				failed = 1;
 			}
-		part_time("windowserver", ws_start);
-		free(settings);
+		part_time_for(guard_module, "windowserver", ws_start);
+		free(ws_settings);
 		_exit(failed);
 	}
 	/*
@@ -1091,8 +1276,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	    (unsigned long long)mak4_process_birth(getpid(), 1));
 	snprintf(status_notice, sizeof(status_notice),
 	    "org.mak4.panel.status-setup.%s", status_setup);
-	if (pipe(serving) ||
-	    fcntl(serving[0], F_SETFD, FD_CLOEXEC) < 0)
+	if (pipe(serving) || fcntl(serving[0], F_SETFD, FD_CLOEXEC) < 0)
 		die("panel transport pipe:");
 	{
 		struct vec a = {0};
@@ -1101,10 +1285,10 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
 		vpush_owned(&a, pathf("MAK4_STATUS_SETUP=%s", status_setup));
 		vpush_owned(&a, pathf("%s/build/panel-items", root));
-		vpush(&a, "panel");
+		vpush(&a, host_mode);
 		vpush(&a, root);
-		host_spawn = panel_spawn_start("host", (int)a.n, a.v,
-		    serving[1]);
+		host_spawn = state_spawn_start_in(dir, guard_module, "host",
+		    (int)a.n, a.v, serving[1]);
 		vfree(&a);
 	}
 	close(serving[1]);
@@ -1125,14 +1309,15 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 			for (i = 0; i < menus->n; i++)
 				vpush(&a, menus->v[i]);
 			vpush(&a, "watch");
-			failed = panel_spawn("menus", (int)a.n, a.v);
+			failed = state_spawn_in(dir, guard_module, "menus",
+			    (int)a.n, a.v);
 			vfree(&a);
 		}
-		part_time("global-menu", menu_start);
+		part_time_for(guard_module, "global-menu", menu_start);
 		fflush(NULL);
 		_exit(failed != 0);
 	}
-	top_path = pathf("%s/status-owners.%d", panel_state, (int)getpid());
+	top_path = pathf("%s/status-owners.%d", dir, (int)getpid());
 	top_fd = open(top_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	top_job = -1;
 	if (top_fd >= 0) {
@@ -1148,7 +1333,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 		acknowledged = read(serving[0], &byte, 1);
 	} while (acknowledged < 0 && errno == EINTR);
 	close(serving[0]);
-	part_time("transport", host_start);
+	part_time_for(guard_module, "transport", host_start);
 	rc = wait_status(height_job);
 	top_rc = top_job > 0 ? wait_status(top_job) : 1;
 	status_rc = acknowledged == 1 && byte == 'S' ? 0 : 1;
@@ -1156,8 +1341,7 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	if (!status_rc && !rc) {
 		if (!top_rc)
 			setenv("MAK4_STATUS_OWNERS_FILE", top_path, 1);
-		status_rc = panel_status("apply",
-		    pathf("%s/status.log", panel_state),
+		status_rc = state_status_in(dir, "apply", log,
 		    (int)status_items->n, status_items->v);
 		unsetenv("MAK4_STATUS_OWNERS_FILE");
 	}
@@ -1166,19 +1350,208 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 	if (acknowledged == 1 && byte == 'S' &&
 	    notify_post(status_notice) != NOTIFY_STATUS_OK)
 		status_rc = 1;
-	part_time("status", status_start);
+	part_time_for(guard_module, "status", status_start);
 	/* Join every starter before rollback can stop its processes. */
 	host_rc = wait_status(host_spawn);
-	part_time("window", host_start);
+	part_time_for(guard_module, "window", host_start);
 	menu_rc = wait_status(menu_job);
-	if (host_rc || rc || status_rc || menu_rc) {
-		char *off[] = {(char *)"off"};
+	if (!host_rc && !rc && !status_rc && !menu_rc) {
+		char *status_argv[3];
 
-		fprintf(stderr, "Panel setup: host exit %d, "
-		    "WindowServer exit %d, "
-		    "status exit %d, menus exit %d\n",
-		    host_rc, rc, status_rc, menu_rc);
-		panel_cmd(1, off);
+		status_argv[0] = pathf("%s/build/panel-items", root);
+		status_argv[1] = "status";
+		status_argv[2] = NULL;
+		if (run_stdout_null(status_argv))
+			verify_rc = 1;
+		free(status_argv[0]);
+		if (!mak4_native_menubar_retired(1000)) {
+			fputs("ERROR: native menu bar did not retire\n",
+			    stderr);
+			verify_rc = 1;
+		}
+	}
+	free(pending);
+	free(pids);
+	free(log);
+	if (host_rc || rc || status_rc || menu_rc || verify_rc) {
+		fprintf(stderr, "%s setup: host exit %d, "
+		    "WindowServer exit %d, status exit %d, menus exit %d, "
+		    "verify exit %d\n", guard_module, host_rc, rc, status_rc,
+		    menu_rc, verify_rc);
+		return 1;
+	}
+	return 0;
+}
+
+static int
+menubar_restore_seq(const char *dir, struct vec *menus,
+    struct vec *status_items)
+{
+	struct vec a = {0};
+	char *log = pathf("%s/status.log", dir);
+	int failed = 0;
+	size_t i;
+
+	if (state_status_in(dir, "restore", log, (int)status_items->n,
+	    status_items->v))
+		failed = 1;
+	free(log);
+	if (windowserver("kawase-off"))
+		failed = 1;
+	if (windowserver("outputs-restore"))
+		failed = 1;
+	for (i = 0; i < menus->n; i++)
+		vpush(&a, menus->v[i]);
+	vpush(&a, "off");
+	if (run_inherit(vargv(&a))) {
+		fputs("ERROR: native app menu restoration failed\n", stderr);
+		failed = 1;
+	}
+	vfree(&a);
+	return failed;
+}
+
+static int
+bar_off_in(const char *dir, const char *label_name, struct vec *menus,
+    struct vec *status_items, int with_dock)
+{
+	struct jobs jobs = {0};
+	pid_t pid, menu_stop, host_stop;
+	char *pending, *pids;
+	int result = 0;
+
+	pending = pathf("%s/restore.pending", dir);
+	touch(pending);
+	menu_stop = state_stop_start_in(dir, "menus");
+	host_stop = state_stop_start_in(dir, "host");
+	if (wait_status(menu_stop))
+		result = 1;
+	if (wait_status(host_stop))
+		result = 1;
+	if (result) {
+		free(pending);
+		return 1;
+	}
+	fflush(stdout);
+	pid = fork_checked();
+	if (pid == 0) {
+		silence_stdout();
+		_exit(menubar_restore_seq(dir, menus, status_items));
+	}
+	jpush(&jobs, pid);
+	if (with_dock) {
+		fflush(stdout);
+		pid = fork_checked();
+		if (pid == 0) {
+			silence_stdout();
+			silence_stderr();
+			dock_panel("0", "frames-restore");
+			dock_panel("0", "fade-off");
+			_exit(0);
+		}
+		jpush(&jobs, pid);
+	}
+	jwait(&jobs, &result);
+	jfree(&jobs);
+	if (!result && !mak4_native_menubar_present(2000)) {
+		fputs("ERROR: native menu bar did not return\n", stderr);
+		result = 1;
+	}
+	if (result) {
+		fprintf(stderr, "ERROR: %s processes stopped, but native "
+		    "runtime restoration failed (see %s/status.log).\n",
+		    label_name, dir);
+		free(pending);
+		return 1;
+	}
+	pids = pathf("%s/status.pids", dir);
+	unlink(pids);
+	unlink(pending);
+	free(pids);
+	free(pending);
+	return 0;
+}
+
+static int
+bar_status_live(const char *dir, const char *label_name)
+{
+	char *argv[3];
+	int status = 0;
+
+	if (state_alive_in(dir, "host") == 0) {
+		argv[0] = pathf("%s/build/panel-items", root);
+		argv[1] = "status";
+		argv[2] = NULL;
+		if (run_inherit(argv))
+			status = 1;
+		free(argv[0]);
+	} else {
+		printf("ERROR: %s host not running.\n", label_name);
+		status = 1;
+	}
+	if (windowserver("outputs-status"))
+		status = 1;
+	if (windowserver("kawase-status"))
+		status = 1;
+	if (state_alive_in(dir, "menus") == 0) {
+		fputs("PASS: Global Menu watcher running.\n", stdout);
+	} else {
+		fputs("ERROR: Global Menu watcher not running.\n", stdout);
+		status = 1;
+	}
+	return status;
+}
+
+static int
+menu_bar_off(const char *ms, struct vec *menus, struct vec *status_items,
+    int announce)
+{
+	if (!is_on("menu-bar") && is_on("panel")) {
+		if (announce)
+			fputs("HALT: Menu bar disabled by panel.\n", stdout);
+		return 0;
+	}
+	if (bar_off_in(ms, "menu-bar", menus, status_items, 0))
+		return 1;
+	if (announce) {
+		if (is_on("panel"))
+			fputs("HALT: Menu bar disabled by panel.\n", stdout);
+		else
+			fputs("NATV: Menu bar off.\n", stdout);
+	}
+	return 0;
+}
+
+static int
+menu_bar_stop(int announce)
+{
+	const char *ms = ensure_menu_bar_state();
+	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
+	char *cfg = menu_bar_config_path();
+	struct vec menus = {0}, status_items = {0};
+	int rc;
+
+	mkdir_p(ms);
+	bar_commands(cfg, exclude, &menus, &status_items);
+	rc = menu_bar_off(ms, &menus, &status_items, announce);
+	vfree(&menus);
+	vfree(&status_items);
+	free(cfg);
+	return rc;
+}
+
+static int
+panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
+{
+	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
+
+	if (build_targets(panel_targets, LEN(panel_targets)))
+		return 1;
+	if (is_on("menu-bar") && menu_bar_stop(0))
+		return 1;
+	if (bar_on_in(panel_state, "panel", "panel", cfg, menus,
+	    status_items)) {
+		bar_off_in(panel_state, "panel", menus, status_items, 1);
 		die("panel update incomplete; replacement retired");
 	}
 	if (exclude && *exclude)
@@ -1192,102 +1565,11 @@ panel_on(const char *cfg, struct vec *menus, struct vec *status_items)
 static int
 panel_off(struct vec *menus, struct vec *status_items)
 {
-	struct jobs jobs = {0};
-	pid_t pid, menu_stop, host_stop;
-	int result = 0;
-
-	touch(pathf("%s/restore.pending", panel_state));
-	menu_stop = panel_stop_start("menus");
-	host_stop = panel_stop_start("host");
-	if (wait_status(menu_stop))
-		result = 1;
-	if (wait_status(host_stop))
-		result = 1;
-	if (result)
+	if (bar_off_in(panel_state, "panel", menus, status_items, 1))
 		return 1;
-
-	fflush(stdout);
-	pid = fork_checked();
-	if (pid == 0) {
-		_exit(panel_status("restore",
-		                   pathf("%s/status.log", panel_state),
-		                   (int)status_items->n, status_items->v)
-		          ? 1
-			  : 0);
-	}
-	jpush(&jobs, pid);
-	fflush(stdout);
-	pid = fork_checked();
-	if (pid == 0) {
-		struct vec a = {0};
-		int restore = 0, rc;
-		size_t i;
-
-		silence_stdout();
-		for (i = 0; i < menus->n; i++)
-			vpush(&a, menus->v[i]);
-		vpush(&a, "off");
-		rc = run_inherit(vargv(&a));
-		vfree(&a);
-		if (rc) {
-			fputs("ERROR: native app menu restoration failed\n",
-			      stderr);
-			restore = 1;
-		}
-		if (windowserver("kawase-off"))
-			restore = 1;
-		if (windowserver("outputs-restore"))
-			restore = 1;
-		_exit(restore);
-	}
-	jpush(&jobs, pid);
-	fflush(stdout);
-	pid = fork_checked();
-	if (pid == 0) {
-		silence_stdout();
-		silence_stderr();
-		dock_panel("0", "frames-restore");
-		dock_panel("0", "fade-off");
-		_exit(0);
-	}
-	jpush(&jobs, pid);
-	jwait(&jobs, &result);
-
-	if (!result)
-		unlink(pathf("%s/status.pids", panel_state));
-	if (result) {
-		fprintf(stderr, "ERROR: panel processes stopped, but native "
-		        "runtime restoration failed (see %s/status.log).\n",
-		        panel_state);
-		return 1;
-	}
-	fputs(
-	    "PASS: KDE panel off; Global Menu and status runtimes retired.\n",
-	    stdout);
-	unlink(pathf("%s/restore.pending", panel_state));
-	jfree(&jobs);
+	fputs("HALT: KDE panel off; Global Menu and status runtimes "
+	    "retired.\n", stdout);
 	return 0;
-}
-
-static int
-cg_window_int(CFDictionaryRef window, CFStringRef key)
-{
-	CFNumberRef number = CFDictionaryGetValue(window, key);
-	int value = 0;
-
-	if (number)
-		CFNumberGetValue(number, kCFNumberIntType, &value);
-	return value;
-}
-
-static int
-cg_window_named(CFDictionaryRef window, CFStringRef key, const char *name)
-{
-	CFStringRef value = CFDictionaryGetValue(window, key);
-	char text[128];
-
-	return value && CFStringGetCString(value, text, sizeof(text),
-	    kCFStringEncodingUTF8) && !strcmp(text, name);
 }
 
 static int
@@ -1356,31 +1638,7 @@ panel_verify_retirement(void)
 static int
 panel_status_command(void)
 {
-	char *argv[3];
-	int status = 0;
-
-	if (panel_alive("host") == 0) {
-		argv[0] = pathf("%s/build/panel-items", root);
-		argv[1] = "status";
-		argv[2] = NULL;
-		if (run_inherit(argv))
-			status = 1;
-		free(argv[0]);
-	} else {
-		fputs("ERROR: panel host not running.\n", stdout);
-		status = 1;
-	}
-	if (windowserver("outputs-status"))
-		status = 1;
-	if (windowserver("kawase-status"))
-		status = 1;
-	if (panel_alive("menus") == 0)
-		fputs("PASS: Global Menu watcher running.\n", stdout);
-	else {
-		fputs("ERROR: Global Menu watcher not running.\n", stdout);
-		status = 1;
-	}
-	return status;
+	return bar_status_live(panel_state, "panel");
 }
 
 static int
@@ -1401,17 +1659,7 @@ panel_cmd(int argc, char **argv)
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
 	int rc = 0;
 
-	vpush(&menus, "env");
-	vpush_owned(&menus, pathf("MAK4_MENU_CONFIG=%s", cfg));
-	vpush_owned(&menus,
-	            pathf("MAK4_MENU_EXCLUDE=%s", exclude ? exclude : ""));
-	vpush(&menus, "MAK4_MENU_INITIALIZED=1");
-	vpush_owned(&menus, pathf("%s/build/menubar-bar", root));
-	vpush(&menus, root);
-	vpush(&status_items, "env");
-	vpush_owned(&status_items, pathf("MAK4_MENU_CONFIG=%s", cfg));
-	vpush_owned(&status_items, pathf("%s/build/menubar-status", root));
-	vpush(&status_items, root);
+	bar_commands(cfg, exclude, &menus, &status_items);
 	mkdir_p(panel_state);
 
 	if (!strcmp(argv[0], "size")) {
@@ -1600,6 +1848,7 @@ static int
 menu_bar_cmd(const char *verb)
 {
 	static const char *const targets[] = {
+		"build/panel-session",
 		"build/panel-items",
 		"build/menubar-bar",
 		"build/menubar-bar.dylib",
@@ -1609,130 +1858,54 @@ menu_bar_cmd(const char *verb)
 		"assets/panel/pieces.tsv",
 		"assets/panel/solid/pieces.tsv",
 	};
-	const char *env_cfg = getenv("MAK4_MENU_CONFIG");
+	const char *ms = ensure_menu_bar_state();
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
-	char *cfg = (env_cfg && *env_cfg) ? copy_string(env_cfg)
-	                                  : pathf("%s/config/menubar.json", root);
+	char *cfg, *log;
 	struct vec menus = {0}, status_items = {0};
 	int rc = 0;
 
 	if (strcmp(verb, "on") && strcmp(verb, "off") &&
 	    strcmp(verb, "status"))
 		die("menu-bar takes on, off or status");
-	if (build_targets(targets, LEN(targets))) {
-		free(cfg);
+	if (build_targets(targets, LEN(targets)))
 		return 1;
-	}
-	vpush(&menus, "env");
-	vpush_owned(&menus, pathf("MAK4_MENU_CONFIG=%s", cfg));
-	vpush_owned(&menus,
-	    pathf("MAK4_MENU_EXCLUDE=%s", exclude ? exclude : ""));
-	vpush(&menus, "MAK4_MENU_INITIALIZED=1");
-	vpush_owned(&menus, pathf("%s/build/menubar-bar", root));
-	vpush(&menus, root);
-	vpush(&status_items, "env");
-	vpush_owned(&status_items, pathf("MAK4_MENU_CONFIG=%s", cfg));
-	vpush_owned(&status_items, pathf("%s/build/menubar-status", root));
-	vpush(&status_items, root);
-	mkdir_p(panel_state);
+	cfg = menu_bar_config_path();
+	bar_commands(cfg, exclude, &menus, &status_items);
+	mkdir_p(ms);
 
 	if (!strcmp(verb, "on")) {
-		pid_t old_menus = panel_stop_start("menus");
-		char *settings, *command, *save = NULL;
-		struct vec a = {0};
-		size_t i;
-
-		if (wait_status(old_menus))
-			die("previous Global Menu watcher did not stop");
-		if (file_exists(pathf("%s/status.pids", panel_state))) {
-			if (panel_status("restore",
-			    pathf("%s/status.log", panel_state),
-			    (int)status_items.n, status_items.v))
-				die("status view restoration failed before reload");
-			unlink(pathf("%s/status.pids", panel_state));
-		}
-		vpush(&a, "env");
-		vpush_owned(&a, pathf("MAK4_MENU_CONFIG=%s", cfg));
-		vpush_owned(&a, pathf("%s/build/panel-items", root));
-		vpush(&a, "server-settings");
-		vpush(&a, root);
-		settings = capture_trim(vargv(&a));
-		vfree(&a);
-		if (!settings || !*settings)
+		if (is_on("panel")) {
+			fputs("ERROR: panel is active; run mak4 panel off "
+			    "before mak4 menu-bar on\n", stderr);
 			rc = 1;
-		command = settings ? strtok_r(settings, "\n", &save) : NULL;
-		for (; command; command = strtok_r(NULL, "\n", &save))
-			if (windowserver(command))
-				rc = 1;
-		free(settings);
-		if (!rc) {
-			for (i = 0; i < menus.n; i++)
-				vpush(&a, menus.v[i]);
-			vpush(&a, "on");
-			if (run_inherit(vargv(&a)))
-				rc = 1;
-			vfree(&a);
+		} else {
+			if (bar_on_in(ms, "menu-bar", "menubar", cfg, &menus,
+			    &status_items)) {
+				bar_off_in(ms, "menu-bar", &menus,
+				    &status_items, 0);
+				die("menu-bar update incomplete; standalone "
+				    "bar retired");
+			}
+			fputs("PASS: Menu bar on.\n", stdout);
 		}
-		if (!rc) {
-			for (i = 0; i < menus.n; i++)
-				vpush(&a, menus.v[i]);
-			vpush(&a, "watch");
-			if (panel_spawn("menus", (int)a.n, a.v))
-				rc = 1;
-			vfree(&a);
-		}
-		if (!rc && panel_status("apply",
-		    pathf("%s/status.log", panel_state),
-		    (int)status_items.n, status_items.v))
-			rc = 1;
-		if (rc) {
-			menu_bar_cmd("off");
-			die("menu-bar update incomplete; standalone bar retired");
-		}
-		fputs("PASS: standalone Global Menu and status retirement on.\n",
-		    stdout);
 	} else if (!strcmp(verb, "off")) {
-		pid_t stop_menus = panel_stop_start("menus");
-		struct vec a = {0};
-		size_t i;
-
-		if (wait_status(stop_menus))
+		rc = menu_bar_off(ms, &menus, &status_items, 1);
+	} else if (!is_on("menu-bar")) {
+		if (is_on("panel")) {
+			fputs("HALT: Menu bar disabled by panel.\n", stdout);
+		} else if (mak4_native_menubar_present(0)) {
+			fputs("NATV: Menu bar is native.\n", stdout);
+		} else {
+			fputs("ERROR: native menu bar is missing.\n", stdout);
 			rc = 1;
-		for (i = 0; i < menus.n; i++)
-			vpush(&a, menus.v[i]);
-		vpush(&a, "off");
-		if (run_inherit(vargv(&a)))
-			rc = 1;
-		vfree(&a);
-		if (windowserver("outputs-restore"))
-			rc = 1;
-		if (windowserver("kawase-off"))
-			rc = 1;
-		if (file_exists(pathf("%s/status.pids", panel_state))) {
-			if (panel_status("restore",
-			    pathf("%s/status.log", panel_state),
-			    (int)status_items.n, status_items.v))
-				rc = 1;
-			if (!rc)
-				unlink(pathf("%s/status.pids", panel_state));
 		}
-		if (!rc)
-			fputs("PASS: standalone Global Menu off; native bar "
-			    "restored.\n", stdout);
 	} else {
-		if (panel_alive("menus") == 0)
-			fputs("PASS: Global Menu watcher running.\n", stdout);
-		else {
-			fputs("ERROR: Global Menu watcher not running.\n",
-			    stdout);
+		log = pathf("%s/status.log", ms);
+		rc = bar_status_live(ms, "menu-bar");
+		if (state_status_in(ms, "status", log, (int)status_items.n,
+		    status_items.v))
 			rc = 1;
-		}
-		if (windowserver("outputs-status"))
-			rc = 1;
-		if (panel_status("status",
-		    pathf("%s/status.log", panel_state),
-		    (int)status_items.n, status_items.v))
-			rc = 1;
+		free(log);
 	}
 	vfree(&menus);
 	vfree(&status_items);
@@ -2373,6 +2546,15 @@ is_on(const char *name)
 	if (!strcmp(name, "panel"))
 		return file_exists(pathf("%s/restore.pending", panel_state)) ||
 		       panel_alive("host") == 0 || panel_alive("menus") == 0;
+	if (!strcmp(name, "menu-bar")) {
+		const char *ms = ensure_menu_bar_state();
+		char *pending = pathf("%s/restore.pending", ms);
+
+		rc = file_exists(pending) || state_alive_in(ms, "host") == 0 ||
+		    state_alive_in(ms, "menus") == 0;
+		free(pending);
+		return rc;
+	}
 	if (!strcmp(name, "overview"))
 		return file_exists(pathf("%s/active", overview_state));
 	if (!strcmp(name, "finder/preferences"))
@@ -2389,8 +2571,8 @@ set_mark(const char *name, const char *state)
 {
 	char *path;
 
-	if (!strcmp(name, "panel") || !strcmp(name, "overview") ||
-	    !strcmp(name, "finder/preferences"))
+	if (!strcmp(name, "panel") || !strcmp(name, "menu-bar") ||
+	    !strcmp(name, "overview") || !strcmp(name, "finder/preferences"))
 		return;
 	path = mark(name);
 	if (!strcmp(state, "on"))
@@ -2575,6 +2757,7 @@ marks_ready(void)
 				const char *name = modules[i].name;
 
 				if (!strcmp(name, "panel") ||
+				    !strcmp(name, "menu-bar") ||
 				    !strcmp(name, "finder/preferences") ||
 				    !strcmp(name, "icon-theme"))
 					continue;
@@ -2640,6 +2823,30 @@ marks_ready(void)
 }
 
 static int
+halted_by_panel(const char *name)
+{
+	return (!strcmp(name, "menu-bar") || starts_with(name, "dock/")) &&
+	       is_on("panel");
+}
+
+static int
+is_service_module(const char *name)
+{
+	return !strcmp(name, "panel") || !strcmp(name, "overview");
+}
+
+static void
+emit_inactive(const char *name, const char *what, const char *suffix)
+{
+	if (halted_by_panel(name))
+		printf("HALT: %s disabled by panel%s.\n", what, suffix);
+	else if (is_service_module(name))
+		printf("HALT: %s is already off%s.\n", what, suffix);
+	else
+		printf("NATV: %s is already native%s.\n", what, suffix);
+}
+
+static int
 module_run(const char *name, const char *verb, int argc, char **argv)
 {
 	char *what = title(name);
@@ -2658,19 +2865,30 @@ module_run(const char *name, const char *verb, int argc, char **argv)
 			printf("PASS: %s on.\n", what);
 		}
 	} else if (!strcmp(verb, "off")) {
-		if (argc == 0 && !is_on(name)) {
-			printf("OFF: %s is already off (unchanged).\n", what);
+		int needs_recovery = argc == 0 && !strcmp(name, "menu-bar") &&
+		    !is_on(name) && !is_on("panel") &&
+		    !mak4_native_menubar_present(0);
+
+		if (argc == 0 && !is_on(name) && !needs_recovery) {
+			emit_inactive(name, what, " (unchanged)");
 			free(what);
 			return 0;
 		}
 		rc = do_module(name, "off", argc, argv);
 		if (!rc && argc == 0) {
 			set_mark(name, "off");
-			printf("OFF: %s off.\n", what);
+			printf("%s: %s off.\n",
+			    (is_service_module(name) ||
+			     halted_by_panel(name)) ? "HALT" : "NATV", what);
 		}
 	} else if (!strcmp(verb, "status")) {
 		if (argc == 0 && !is_on(name)) {
-			printf("OFF: %s is off (unchanged).\n", what);
+			if (!strcmp(name, "menu-bar") && !is_on("panel")) {
+				rc = menu_bar_cmd("status");
+				free(what);
+				return rc;
+			}
+			emit_inactive(name, what, " (unchanged)");
 			free(what);
 			return 0;
 		}
@@ -2851,9 +3069,6 @@ spec_only(struct vec *a, const char *module)
 		vpush(a, "Dock");
 	} else if (starts_with(module, "finder/")) {
 		vpush(a, "app");
-		vpush(a, "Dock");
-	} else if (starts_with(module, "finder/")) {
-		vpush(a, "app");
 		vpush(a, "Finder");
 	} else if (!strcmp(module, "window-buttons")) {
 		vpush(a, "cmd");
@@ -2908,6 +3123,53 @@ print_relaunches(const char *path)
 }
 
 static void
+push_bar_report_rows(struct vec *a, const char *prefix, const char *dir,
+    const char *window_label, int with_dock)
+{
+	vpush(a, prefix);
+	vpush(a, "--");
+	vpush(a, "Global Menu");
+	vpush_owned(a, pathf("%s-global-menu", prefix));
+	vpush(a, "pidfile");
+	vpush_owned(a, pathf("%s/menus.pid", dir));
+	vpush(a, "menubar-bar");
+	vpush(a, "output");
+	vpush(a, "--");
+	vpush(a, "System Tray");
+	vpush_owned(a, pathf("%s-system-tray", prefix));
+	vpush(a, "pidlist");
+	vpush_owned(a, pathf("%s/status.pids", dir));
+	vpush(a, "--");
+	vpush(a, window_label);
+	vpush_owned(a, pathf("%s-window", prefix));
+	vpush(a, "pidfile");
+	vpush_owned(a, pathf("%s/host.pid", dir));
+	vpush(a, "panel-items");
+	if (with_dock) {
+		vpush(a, "app");
+		vpush(a, "Dock");
+	}
+	vpush(a, "--");
+	vpush(a, "WindowServer");
+	vpush_owned(a, pathf("%s-windowserver", prefix));
+	vpush(a, "app");
+	vpush(a, "WindowServer");
+}
+
+static int
+bar_report_expanded(const char *prefix)
+{
+	char *window_time = pathf("%s/%s-window.time", run_tmp, prefix);
+	char *ws_time = pathf("%s/%s-windowserver.time", run_tmp, prefix);
+	int expanded = is_on(prefix) || file_exists(window_time) ||
+	    file_exists(ws_time);
+
+	free(window_time);
+	free(ws_time);
+	return expanded;
+}
+
+static void
 report_rows(int *failed)
 {
 	static const char *groups[] = {"panel",          "menu-bar",
@@ -2925,32 +3187,12 @@ report_rows(int *failed)
 		vpush(&a, run_tmp);
 		vpush(&a, label(name));
 		if (!strcmp(name, "panel")) {
-			vpush(&a, "panel");
-			vpush(&a, "--");
-			vpush(&a, "Global Menu");
-			vpush(&a, "panel-global-menu");
-			vpush(&a, "pidfile");
-			vpush_owned(&a, pathf("%s/menus.pid", panel_state));
-			vpush(&a, "menubar-bar");
-			vpush(&a, "output");
-			vpush(&a, "--");
-			vpush(&a, "System Tray");
-			vpush(&a, "panel-system-tray");
-			vpush(&a, "pidlist");
-			vpush_owned(&a, pathf("%s/status.pids", panel_state));
-			vpush(&a, "--");
-			vpush(&a, "Panel window");
-			vpush(&a, "panel-window");
-			vpush(&a, "pidfile");
-			vpush_owned(&a, pathf("%s/host.pid", panel_state));
-			vpush(&a, "panel-items");
-			vpush(&a, "app");
-			vpush(&a, "Dock");
-			vpush(&a, "--");
-			vpush(&a, "WindowServer");
-			vpush(&a, "panel-windowserver");
-			vpush(&a, "app");
-			vpush(&a, "WindowServer");
+			push_bar_report_rows(&a, "panel", panel_state,
+			    "Panel window", 1);
+		} else if (!strcmp(name, "menu-bar") &&
+		    bar_report_expanded("menu-bar")) {
+			push_bar_report_rows(&a, "menu-bar",
+			    ensure_menu_bar_state(), "Bar window", 0);
 		} else if (!strcmp(name, "dock") || !strcmp(name, "finder")) {
 			vpush(&a, "-");
 			for (i = 0; i < LEN(modules); i++)
@@ -3025,8 +3267,10 @@ run_all(const char *verb, const char *only)
 		jpush(&early, job_start("icon-theme", "off"));
 		icons_early = 1;
 	}
-	if (!strcmp(verb, "off") && included("panel", only)) {
+	if (!strcmp(verb, "off") && included("panel", only) &&
+	    is_on("panel")) {
 		job_sync("panel", "off");
+		panel_early = 1;
 		phase("panel off");
 	}
 	if ((!only || !*only) &&
@@ -3064,7 +3308,7 @@ run_all(const char *verb, const char *only)
 		setenv("MAK4_RESTART_DIR", run_tmp, 1);
 	if (!strcmp(verb, "on") && (!only || !*only)) {
 		char *finder_load = pathf("%s/finder-load", run_tmp);
-		int force_finder;
+		int force_finder, menu_bar_stopped = 0;
 
 		/*
 		 * Stop any standalone menu-bar before starting panel so its
@@ -3072,6 +3316,7 @@ run_all(const char *verb, const char *only)
 		 */
 		if (is_on("menu-bar")) {
 			job_sync("menu-bar", "off");
+			menu_bar_stopped = 1;
 			phase("menu-bar off");
 		}
 		/*
@@ -3083,21 +3328,15 @@ run_all(const char *verb, const char *only)
 		jpush(&early, job_start("window-buttons", "on"));
 		panel_early = buttons_early = 1;
 		/*
-		 * Finder preferences and the unused modules' off only record
-		 * their Dock and Finder restarts here: they run beside the
-		 * icon theme.
+		 * Finder preferences only records its Finder restart here:
+		 * it runs beside the icon theme. Unused modules wait until
+		 * early panel startup settles so is_on("panel") is accurate.
 		 */
 		jpush(&jobs, job_start("finder/preferences", "on"));
-		for (i = 0; i < LEN(modules); i++) {
-			if (wanted(modules[i].name) ||
-			    !strcmp(modules[i].name, "menu-bar"))
-				continue;
-			jpush(&jobs, job_start(modules[i].name, "off"));
-		}
 		job_sync("icon-theme", "on");
 		phase("icon theme on");
 		jwait(&jobs, NULL);
-		phase("Finder preferences and unused modules off");
+		phase("Finder preferences");
 		unsetenv("MAK4_RESTART_DIR");
 		force_finder = restart_requested("Finder");
 		/*
@@ -3138,6 +3377,16 @@ run_all(const char *verb, const char *only)
 		end();
 		print_relaunches(finder_load);
 		free(finder_load);
+		jwait(&early, &rc);
+		phase("early panel and window buttons");
+		for (i = 0; i < LEN(modules); i++) {
+			if (wanted(modules[i].name))
+				continue;
+			if (!strcmp(modules[i].name, "menu-bar") &&
+			    menu_bar_stopped)
+				continue;
+			jpush(&jobs, job_start(modules[i].name, "off"));
+		}
 	}
 	for (i = 0; i < LEN(modules); i++) {
 		const char *name = modules[i].name;
@@ -3147,7 +3396,7 @@ run_all(const char *verb, const char *only)
 		if (!strcmp(verb, "on") && (!only || !*only) && !wanted(name))
 			continue;
 		if (!strcmp(name, "panel")) {
-			if (!strcmp(verb, "off") || panel_early)
+			if (panel_early)
 				continue;
 		} else if (!strcmp(name, "window-buttons") && buttons_early) {
 			continue;
@@ -3362,6 +3611,7 @@ init_paths(void)
 	tmp = getenv("TMPDIR");
 	dock_state = pathf("%s/mak4", tmp && *tmp ? tmp : "/tmp");
 	panel_state = pathf("%s/panel", dock_state);
+	menu_bar_state = pathf("%s/menu-bar-host", dock_state);
 	overview_state = pathf("%s/overview", dock_state);
 	home = getenv("HOME");
 	if (!home)

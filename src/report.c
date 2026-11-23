@@ -10,10 +10,11 @@
  * wait4). NAME "-" has no job. Each "--" adds a part, printed nested
  * under the module; a part without output of its own takes the module's
  * result. The output decides the state: ERROR or a non-zero rc fails,
- * "OFF:" is off (shown as STOP), "PASS:" is on, and "(unchanged)" means
- * nothing was done, so no time, peak or process is shown. A row without any
- * job is on while one of its processes runs. SPEC names the processes a
- * module started or injected into:
+ * "HALT:" (or legacy "OFF:") is off (shown as HALT), "NATV:" is an untouched
+ * native macOS component (shown as NATV), "PASS:" is on, and "(unchanged)"
+ * means nothing was done, so no time, peak or process is shown. A row
+ * without any job is on while one of its processes runs. SPEC names the
+ * processes a module started or injected into:
  *   app NAME            the first process called NAME
  *   pidfile PATH LABEL  mak4's process recorded in PATH ("pid start"), if it
  *                       still runs
@@ -48,7 +49,7 @@
 #define MAXPARTS 8
 #define NAMEWIDTH 24
 
-enum { OK, FAIL, OFF };
+enum { OK, FAIL, HALT, NATV };
 
 struct proc {
 	pid_t pid;
@@ -493,11 +494,13 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 	}
 
 	if (!e->out)
-		e->state = parent ? parent->state : e->np ? OK : OFF;
+		e->state = parent ? parent->state : e->np ? OK : HALT;
 	else if (rc || strstr(e->out, "ERROR:"))
 		e->state = FAIL;
-	else if (strstr(e->out, "OFF:"))
-		e->state = OFF;
+	else if (strstr(e->out, "HALT:") || strstr(e->out, "OFF:"))
+		e->state = HALT;
+	else if (strstr(e->out, "NATV:"))
+		e->state = NATV;
 	else if (strstr(e->out, "PASS:"))
 		e->state = OK;
 	else
@@ -549,8 +552,9 @@ header(const char *dir)
 static void
 print(const struct entry *e, const char *prefix, int listprocs)
 {
-	static const char *words[] = {"OK", "FAIL", "STOP"};
-	static const char *colours[] = {"\033[32m", "\033[31m", "\033[33m"};
+	static const char *words[] = {"OK", "FAIL", "HALT", "NATV"};
+	static const char *colours[] = {"\033[32m", "\033[31m", "\033[33m",
+	    "\033[36m"};
 	char label[256], elapsed[32] = "-", peak[32], mem[32];
 	const char *c;
 	int i, width = 0, left, right;
@@ -624,14 +628,19 @@ row(const char *dir, int argc, char **argv)
 
 	/*
 	 * A module made of parts: a failed part fails it. Without a job of its
-	 * own it is on while any part is, and spans its parts' times.
+	 * own it rolls up FAIL > OK > HALT > NATV, and spans its parts' times.
 	 */
+	if (!strcmp(argv[1], "-") && np > 0)
+		module.state = NATV;
 	for (i = 0; i < np; i++) {
 		if (parts[i].state == FAIL)
 			module.state = FAIL;
-		else if (parts[i].state == OK && module.state == OFF &&
-		    !strcmp(argv[1], "-"))
-			module.state = OK;
+		else if (!strcmp(argv[1], "-")) {
+			if (parts[i].state == OK && module.state != FAIL)
+				module.state = OK;
+			else if (parts[i].state == HALT && module.state == NATV)
+				module.state = HALT;
+		}
 		if (!parts[i].timed || strcmp(argv[1], "-"))
 			continue;
 		if (!module.timed || parts[i].start < module.start)
@@ -708,7 +717,7 @@ int
 main(int argc, char *argv[])
 {
 	argv0 = argv[0];
-	/* Green, red and yellow state words on a terminal, unless NO_COLOR. */
+	/* Green, red, yellow, cyan state words on a terminal, unless NO_COLOR. */
 	colour = isatty(STDOUT_FILENO) && !getenv("NO_COLOR");
 	setlocale(LC_TIME, "");
 	if (argc >= 5 && !strcmp(argv[1], "row"))
