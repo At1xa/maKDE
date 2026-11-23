@@ -171,12 +171,52 @@ fixture(int argc, char **argv)
 		return status;
 	}
 	if (!strcmp(name, "mak4-windowserver")) {
+		const char *ov = getenv("MAK4_ROOT");
+		char *loaded = NULL;
+
 		CHECK(argc == 5);
-		CHECK(
-		    write_text(argv[4], fail && !strcmp(fail, argv[1])
-		                            ? "ERROR: fixture server failure\n"
-					    : "PASS: fixture server\n") == 0);
-		return fail && !strcmp(fail, argv[1]) ? 1 : 0;
+		if (ov && *ov)
+			loaded = pathf("%s/mak4/fixture-overview-loaded", ov);
+		if (fail && !strcmp(fail, argv[1])) {
+			CHECK(write_text(argv[4],
+			    "ERROR: fixture server failure\n") == 0);
+			free(loaded);
+			return 1;
+		}
+		if (!strcmp(argv[1], "overview-load")) {
+			if (loaded) {
+				char *dir = pathf("%s/mak4", ov);
+
+				mkdir_p(dir);
+				free(dir);
+				touch(loaded);
+			}
+			CHECK(write_text(argv[4],
+			    "PASS: wallpaper runtime loaded.\n") == 0);
+			free(loaded);
+			return 0;
+		}
+		if (!strcmp(argv[1], "overview-unload")) {
+			if (loaded)
+				unlink(loaded);
+			CHECK(write_text(argv[4],
+			    "HALT: wallpaper runtime unloaded.\n") == 0);
+			free(loaded);
+			return 0;
+		}
+		if (!strcmp(argv[1], "overview-status")) {
+			int on = loaded && file_exists(loaded) &&
+			    !getenv("MAK4_FIXTURE_OVERVIEW_HALT");
+
+			CHECK(write_text(argv[4], on
+			    ? "PASS: wallpaper runtime loaded.\n"
+			    : "HALT: wallpaper runtime is not loaded.\n") == 0);
+			free(loaded);
+			return 0;
+		}
+		free(loaded);
+		CHECK(write_text(argv[4], "PASS: fixture server\n") == 0);
+		return 0;
 	}
 	if (!strcmp(name, "defaults")) {
 		CHECK(argc >= 4);
@@ -406,6 +446,7 @@ main(int argc, char **argv)
 	dock_state = pathf("%s/mak4", tmp);
 	panel_state = pathf("%s/panel", dock_state);
 	menu_bar_state = pathf("%s/menu-bar-host", dock_state);
+	overview_state = pathf("%s/overview", dock_state);
 	settings = pathf("%s/home/Library/Application Support/mak4", tmp);
 	panel_config = pathf("%s/panel.json", settings);
 	trace = pathf("%s/trace", tmp);
@@ -634,13 +675,16 @@ main(int argc, char **argv)
 	CHECK(run_all("on", NULL) == 0);
 	check_reports(path);
 	{
+		char *ov = read_text(pathf("%s/overview", path));
 		char *mb = read_text(pathf("%s/menu-bar", path));
 		char *db = read_text(pathf("%s/dock-background", path));
 
+		CHECK(ov && strstr(ov, "PASS:"));
 		CHECK(mb && strstr(mb, "HALT: Menu bar disabled by panel") &&
 		    !strstr(mb, "OFF:"));
 		CHECK(db && strstr(db, "HALT: Dock background disabled by panel") &&
 		    !strstr(db, "OFF:"));
+		free(ov);
 		free(mb);
 		free(db);
 	}
@@ -663,11 +707,14 @@ main(int argc, char **argv)
 	check_reports(path);
 	{
 		char *pr = read_text(pathf("%s/panel", path));
+		char *ov = read_text(pathf("%s/overview", path));
 		char *mb = read_text(pathf("%s/menu-bar", path));
 
 		CHECK(pr && strstr(pr, "HALT:") && !strstr(pr, "OFF:"));
+		CHECK(ov && strstr(ov, "HALT: Overview off."));
 		CHECK(mb && strstr(mb, "NATV:") && !strstr(mb, "OFF:"));
 		free(pr);
+		free(ov);
 		free(mb);
 	}
 	free(path);
@@ -699,6 +746,7 @@ main(int argc, char **argv)
 	CHECK(text && !strstr(text, "\tapply\t") &&
 	    !strstr(text, "\trestore\t") && !strstr(text, "defaults\twrite\t"));
 	CHECK(strstr(text, "mak4-report\trow\t") &&
+	    strstr(text, "\tOverview\t") &&
 	    strstr(text, "\tMenu bar\t") && strstr(text, "\tDock\t") &&
 	    strstr(text, "\tFinder\t") && strstr(text, "\tIcon theme\t"));
 	free(text);
@@ -753,6 +801,77 @@ main(int argc, char **argv)
 	CHECK(!is_on("menu-bar"));
 	CHECK(run_all("off", NULL) == 0);
 	CHECK(!is_on("panel"));
+	CHECK(!is_on("overview"));
+	{
+		char *ov_status[] = {"status"};
+
+		CHECK(write_text(trace, "") == 0);
+		CHECK(overview_cmd(1, ov_status) == 0);
+		text = read_text(trace);
+		CHECK(text && strstr(text,
+		    "mak4-windowserver\toverview-status\t"));
+		free(text);
+		CHECK(write_text(trace, "") == 0);
+		CHECK(overview_cmd(1, on) == 0);
+		CHECK(is_on("overview"));
+		text = read_text(trace);
+		CHECK(text && strstr(text,
+		    "mak4-windowserver\toverview-load\t"));
+		free(text);
+		CHECK(overview_cmd(1, ov_status) == 0);
+		CHECK(setenv("MAK4_FIXTURE_OVERVIEW_HALT", "1", 1) == 0);
+		child = fork_checked();
+		if (!child) {
+			silence_stderr();
+			_exit(overview_cmd(1, ov_status));
+		}
+		CHECK(wait_status(child) != 0);
+		unsetenv("MAK4_FIXTURE_OVERVIEW_HALT");
+		CHECK(setenv("MAK4_FIXTURE_FAIL", "overview-unload", 1) == 0);
+		child = fork_checked();
+		if (!child) {
+			silence_stderr();
+			_exit(overview_cmd(1, off));
+		}
+		CHECK(wait_status(child) != 0);
+		CHECK(is_on("overview"));
+		unsetenv("MAK4_FIXTURE_FAIL");
+		CHECK(write_text(trace, "") == 0);
+		CHECK(overview_cmd(1, off) == 0);
+		CHECK(!is_on("overview"));
+		text = read_text(trace);
+		CHECK(text && strstr(text,
+		    "mak4-windowserver\toverview-unload\t"));
+		free(text);
+		CHECK(overview_cmd(1, ov_status) == 0);
+	}
+	{
+		char *finder_arg[] = {"Finder"};
+		char *panel_arg[] = {"assets/panel"};
+
+		CHECK(!is_on("window-buttons"));
+		CHECK(module_run("window-buttons", "on", 1, finder_arg) == 0);
+		CHECK(!is_on("window-buttons"));
+		set_mark("window-buttons", "on");
+		CHECK(is_on("window-buttons"));
+		CHECK(module_run("window-buttons", "off", 1, finder_arg) == 0);
+		CHECK(is_on("window-buttons"));
+		set_mark("window-buttons", "off");
+		CHECK(!is_on("window-buttons"));
+		CHECK(module_run("dock/background", "on", 1, panel_arg) == 0);
+		CHECK(is_on("dock/background"));
+		CHECK(module_run("dock/background", "off", 0, NULL) == 0);
+		CHECK(!is_on("dock/background"));
+		CHECK(!is_on("icon-theme"));
+		CHECK(module_run("icon-theme", "on", 1, finder_arg) == 0);
+		CHECK(!is_on("icon-theme"));
+		set_mark("icon-theme", "on");
+		CHECK(is_on("icon-theme"));
+		CHECK(module_run("icon-theme", "off", 1, finder_arg) == 0);
+		CHECK(is_on("icon-theme"));
+		set_mark("icon-theme", "off");
+		CHECK(!is_on("icon-theme"));
+	}
 	unsetenv("MAK4_FIXTURE_TRACE");
 	remove_tree(tmp);
 	free(backup);

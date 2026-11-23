@@ -104,22 +104,26 @@ local function resolve_lnf(data_dir, lnf, group, key)
 	return read_ini_value(p, group, key)
 end
 
+local function nonempty(s)
+	return s and s ~= "" and s or nil
+end
+
 local function parse_args()
 	local mode = nil
-	local mak4_cs = os.getenv("MAK4_COLOR_SCHEME")
-	local env_cs = os.getenv("COLOR_SCHEME")
+	local mak4_cs = nonempty(os.getenv("MAK4_COLOR_SCHEME"))
+	local env_cs = nonempty(os.getenv("COLOR_SCHEME"))
 	local opts = {
 		root = default_root(),
 		data_dir = default_data_dir(),
-		theme = os.getenv("MAK4_THEME") or os.getenv("PLASMA_THEME"),
-		icon_theme = os.getenv("MAK4_ICON_THEME") or os.getenv("ICON_THEME"),
-		color_scheme = (mak4_cs and mak4_cs ~= "" and mak4_cs) or env_cs,
-		explicit_scheme = (mak4_cs and mak4_cs ~= "" and mak4_cs) or nil,
-		env_color_scheme = (env_cs and env_cs ~= "" and env_cs) or nil,
-		plasma_dir = os.getenv("PLASMA_DIR"),
-		icon_dir = os.getenv("ICON_DIR"),
+		theme = nonempty(os.getenv("MAK4_THEME")) or nonempty(os.getenv("PLASMA_THEME")),
+		icon_theme = nonempty(os.getenv("MAK4_ICON_THEME")) or nonempty(os.getenv("ICON_THEME")),
+		color_scheme = mak4_cs or env_cs,
+		explicit_scheme = mak4_cs,
+		env_color_scheme = env_cs,
+		plasma_dir = nonempty(os.getenv("PLASMA_DIR")),
+		icon_dir = nonempty(os.getenv("ICON_DIR")),
 		cli_color_file = nil,
-		env_color_file = os.getenv("COLOR_FILE"),
+		env_color_file = nonempty(os.getenv("COLOR_FILE")),
 		out = nil,
 		items = {},
 	}
@@ -168,7 +172,7 @@ local function parse_args()
 		opts.icon_theme = resolve_lnf(opts.data_dir, lnf, "kdeglobals][Icons", "Theme") or "oxygen"
 	end
 	if not opts.color_scheme or opts.color_scheme == "" then
-		opts.color_scheme = resolve_lnf(opts.data_dir, lnf, "kdeglobals][General", "ColorScheme") or "Oxygen"
+		opts.color_scheme = resolve_lnf(opts.data_dir, lnf, "kdeglobals][General", "ColorScheme")
 	end
 	return mode, opts
 end
@@ -196,6 +200,10 @@ local function resolve_icon_dir(opts)
 	if opts.icon_dir and opts.icon_dir ~= "" then
 		local p = abs_path(opts.root, opts.icon_dir)
 		if file_exists(p .. "/index.theme") then return p end
+	end
+	do
+		local p = abs_path(opts.root, opts.icon_theme)
+		if p and file_exists(p .. "/index.theme") then return p end
 	end
 	if opts.data_dir and opts.data_dir ~= "" then
 		local p = opts.data_dir .. "/icons/" .. opts.icon_theme
@@ -249,6 +257,8 @@ local function resolve_colors_file(opts)
 		return p
 	end
 	local function find_scheme(name)
+		local direct = abs_path(opts.root, name)
+		if direct and file_exists(direct) then return direct end
 		local s_candidates = {}
 		if opts.data_dir and opts.data_dir ~= "" then
 			s_candidates[#s_candidates + 1] = opts.data_dir .. "/color-schemes/" .. name .. ".colors"
@@ -268,14 +278,19 @@ local function resolve_colors_file(opts)
 	local candidates = {}
 	if opts.plasma_dir and opts.plasma_dir ~= "" then
 		candidates[#candidates + 1] = abs_path(opts.root, opts.plasma_dir) .. "/colors"
+	else
+		local p = abs_path(opts.root, opts.theme)
+		if p and dir_exists(p) then
+			candidates[#candidates + 1] = p .. "/colors"
+		end
+		if opts.data_dir and opts.data_dir ~= "" then
+			candidates[#candidates + 1] = opts.data_dir .. "/plasma/desktoptheme/" .. opts.theme .. "/colors"
+		end
+		candidates[#candidates + 1] = opts.root .. "/vendor/oxygen/desktoptheme/" .. opts.theme .. "/colors"
+		candidates[#candidates + 1] = opts.root .. "/vendor/libplasma/src/desktoptheme/" .. opts.theme .. "/colors"
+		candidates[#candidates + 1] = opts.root .. "/oxygen/desktoptheme/" .. opts.theme .. "/colors"
+		candidates[#candidates + 1] = opts.root .. "/libplasma/src/desktoptheme/" .. opts.theme .. "/colors"
 	end
-	if opts.data_dir and opts.data_dir ~= "" then
-		candidates[#candidates + 1] = opts.data_dir .. "/plasma/desktoptheme/" .. opts.theme .. "/colors"
-	end
-	candidates[#candidates + 1] = opts.root .. "/vendor/oxygen/desktoptheme/" .. opts.theme .. "/colors"
-	candidates[#candidates + 1] = opts.root .. "/vendor/libplasma/src/desktoptheme/" .. opts.theme .. "/colors"
-	candidates[#candidates + 1] = opts.root .. "/oxygen/desktoptheme/" .. opts.theme .. "/colors"
-	candidates[#candidates + 1] = opts.root .. "/libplasma/src/desktoptheme/" .. opts.theme .. "/colors"
 	for _, p in ipairs(candidates) do
 		if file_exists(p) then return p end
 	end
@@ -300,7 +315,7 @@ local function resolve_colors_file(opts)
 	for _, p in ipairs(fallbacks) do
 		if file_exists(p) then return p end
 	end
-	return nil
+	return find_scheme("Oxygen")
 end
 
 local function rgb_to_hex(rgb, what)
@@ -338,7 +353,11 @@ local function export_icons(opts, lookup, filter)
 	if #list == 0 then
 		local seen = {}
 		list = {}
-		local table_path = opts.root .. "/themes/" .. opts.icon_theme .. ".tsv"
+		local icon_name = opts.icon_theme:gsub("/+$", ""):match("([^/]+)$") or opts.icon_theme
+		local table_path = opts.root .. "/themes/" .. icon_name .. ".tsv"
+		if not file_exists(table_path) and opts.data_dir and opts.data_dir ~= "" then
+			table_path = opts.data_dir .. "/themes/" .. icon_name .. ".tsv"
+		end
 		local cmd
 		if file_exists(table_path) then
 			cmd = "cat " .. quote(table_path)

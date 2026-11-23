@@ -52,6 +52,7 @@ main(int argc, char **argv)
 	dock_state = tmp;
 	panel_state = tmp;
 	menu_bar_state = tmp;
+	overview_state = tmp;
 	panel_config = tmp;
 	settings = tmp;
 	argv0 = "mak4-cli-test";
@@ -143,6 +144,8 @@ main(int argc, char **argv)
 		CHECK(wait_status(pid) == 0);
 		CHECK(strstr(buf, "HALT") != NULL);
 		CHECK(strstr(buf, "NATV") != NULL);
+		CHECK(strstr(buf, "  overview                   "
+		    "Mission Control wallpaper fade runtime\n") != NULL);
 		CHECK(strstr(buf, "standalone KDE") != NULL);
 		CHECK(strstr(buf, "mak4 menu-bar status\n") != NULL);
 		CHECK(strstr(buf, "menu-bar extras") == NULL);

@@ -23,7 +23,7 @@ outputs and the Dock draws no frames of its own.
 ## COMMANDS
 
 **mak4 on**
-: Turn on the panel, Finder, window buttons and icon theme, turning off
+: Turn on the panel, overview, Finder, window buttons and icon theme, turning off
 standalone menu-bar and Dock overrides. Active icon theme and Finder
 preferences stay untouched.
 
@@ -86,8 +86,12 @@ helper rows like mak4 on.
 Changing the size reloads an active panel.
 
 **mak4 panel try** [*SECONDS*]
-: Run the panel for SECONDS (default 20), then stop the panel and restore native
-state. Replaces any active panel; run mak4 panel on afterwards to keep the panel.
+: Run the panel for SECONDS (default 20), then restore native state.
+Replaces any active panel; run mak4 panel on afterwards to keep the panel.
+
+**mak4 overview on|off|status**
+: Mission Control wallpaper fade runtime in `WindowManager`. Requires
+administrator rights; status checks the active marker and live runtime.
 
 ### Native menu bar and Dock
 
@@ -139,8 +143,7 @@ applications, for example
 : Theme application and folder icons, written to the system's icon cache and
 kept across restarts. Omit NAME for the whole theme; a NAME selects targets
 containing that NAME, for example Finder. Backups keep Apple's artwork for off.
-Turning the icon theme on or off restarts Dock and Finder so Dock and Finder
-show the new icons.
+Turning the icon theme on or off restarts Dock and Finder to reload icons.
 
 Status checks the live cache against the saved theme bytes without rendering
 icons or requesting administrator rights.
@@ -156,8 +159,8 @@ icons or requesting administrator rights.
 
 ### Single icons
 
-These commands change the icon cache outside the icon theme. Keep the backup
-directories the commands print to restore Apple's artwork.
+These commands change the icon cache outside the icon theme. Keep printed
+backup directories to restore Apple's artwork.
 
 **mak4 app-icon set** [**--size small|large|match**] *APP* *IMAGE_OR_DIR* [*BACKUP_DIR*]
 : Set one application's icon. APP accepts an application path or bundle ID.
@@ -264,6 +267,9 @@ PNG artwork), optionally outside the installation.
 
 *$TMPDIR/mak4/panel/*
 : Panel process records and logs.
+
+*$TMPDIR/mak4/overview/*
+: Overview active marker.
 
 *$TMPDIR/mak4/menu-bar-host/*
 : Standalone menu-bar host records, status-owner state and logs.

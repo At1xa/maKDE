@@ -28,7 +28,7 @@ outputs and the Dock draws no frames of its own.
 .Sh COMMANDS
 .Bl -tag -width 13n
 .It Nm Cm on
-Turn on the panel, Finder, window buttons and icon theme, turning off
+Turn on the panel, overview, Finder, window buttons and icon theme, turning off
 standalone menu-bar and Dock overrides.
 Active icon theme and Finder
 preferences stay untouched.
@@ -94,9 +94,12 @@ Read or save the panel thickness, from 20 to 256 points.
 The default is 48.
 Changing the size reloads an active panel.
 .It Nm Cm panel try Op Ar SECONDS
-Run the panel for SECONDS (default 20), then stop the panel and restore native
-state.
+Run the panel for SECONDS (default 20), then restore native state.
 Replaces any active panel; run mak4 panel on afterwards to keep the panel.
+.It Nm Cm overview on|off|status
+Mission Control wallpaper fade runtime in \f(CRWindowManager\fR.
+Requires
+administrator rights; status checks the active marker and live runtime.
 .El
 .Ss Native menu bar and Dock
 .Bl -tag -width Ds
@@ -153,8 +156,7 @@ kept across restarts.
 Omit NAME for the whole theme; a NAME selects targets
 containing that NAME, for example Finder.
 Backups keep Apple's artwork for off.
-Turning the icon theme on or off restarts Dock and Finder so Dock and Finder
-show the new icons.
+Turning the icon theme on or off restarts Dock and Finder to reload icons.
 .El
 .Pp
 Status checks the live cache against the saved theme bytes without rendering
@@ -169,8 +171,8 @@ Cover icon variants macOS rendered since the theme was applied.
 .El
 .Ss Single icons
 These commands change the icon cache outside the icon theme.
-Keep the backup
-directories the commands print to restore Apple's artwork.
+Keep printed
+backup directories to restore Apple's artwork.
 .Bl -tag -width Ds
 .It Nm Cm app-icon set Op Fl -size Cm small|large|match Ar APP Ar IMAGE_OR_DIR Op Ar BACKUP_DIR
 Set one application's icon.
@@ -279,6 +281,8 @@ Active module markers, cleared across restarts.
 Whether the icon theme is on.
 .It Pa $TMPDIR/mak4/panel/
 Panel process records and logs.
+.It Pa $TMPDIR/mak4/overview/
+Overview active marker.
 .It Pa $TMPDIR/mak4/menu-bar-host/
 Standalone menu-bar host records, status-owner state and logs.
 .It Pa /var/run/mak4/

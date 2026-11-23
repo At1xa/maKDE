@@ -517,7 +517,8 @@ service_receive(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *info)
 	buf_printf(&ctx.report, "%u apps checked, %u unavailable.\n",
 	    ctx.count, ctx.failed);
 	{
-		char status = (ctx.failed || !ctx.count) ? 1 : 0;
+		char status = (ctx.failed ||
+		    (!ctx.count && strcmp(args[0], "off") != 0)) ? 1 : 0;
 		buf_append(&resp, &status, 1);
 	}
 	if (ctx.report.data) {
@@ -724,7 +725,7 @@ main(int argc, char **argv)
 		    (size_t)(argc - 3), &apps);
 		unsigned failed = apply_all(apps, count, command, NULL);
 		free_apps(apps, count);
-		if (!count) {
+		if (!count && strcmp(verb, "off") != 0) {
 			fprintf(stderr, "No matching GUI apps are running.\n");
 			objc_autoreleasePoolPop(pool);
 			return 1;

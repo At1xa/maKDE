@@ -81,13 +81,15 @@ theme_resolve_table(const char *root)
 		mak4_kde_resolve_setting("MAK4_THEME", "plasmarc][Theme",
 		    "name", "oxygen", theme_name, sizeof(theme_name));
 	if (*theme_name) {
-		candidate = pathf("%s/themes/%s.tsv", root, theme_name);
+		const char *base = strrchr(theme_name, '/');
+		const char *name = (base && base[1]) ? base + 1 : theme_name;
+
+		candidate = pathf("%s/themes/%s.tsv", root, name);
 		if (file_exists(candidate))
 			return candidate;
 		free(candidate);
 		if (mak4_kde_data_dir(data_dir, sizeof(data_dir))) {
-			candidate = pathf("%s/themes/%s.tsv", data_dir,
-			    theme_name);
+			candidate = pathf("%s/themes/%s.tsv", data_dir, name);
 			if (file_exists(candidate))
 				return candidate;
 			free(candidate);
@@ -182,8 +184,7 @@ theme_entries(struct theme *theme, int argc, char **argv)
 		{
 			char data_dir[1024], *custom = NULL;
 
-			if (getenv("MAK4_DATA_DIR") &&
-			    mak4_kde_data_dir(data_dir, sizeof(data_dir))) {
+			if (mak4_kde_data_dir(data_dir, sizeof(data_dir))) {
 				custom = pathf("%s/assets/icons/%s", data_dir,
 				    image);
 				if (!dir_exists(custom)) {

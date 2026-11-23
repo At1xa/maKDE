@@ -90,11 +90,15 @@ main(int argc, char **argv)
 				return result;
 		}
 		if (argc == 3 && !strcmp(argv[1], "size")) {
+			const char *err;
 			id parsed = mak4_surface_configuration(@(argv[2]), 0);
 			if (![parsed isKindOfClass:NSDictionary.class])
 				return 1;
-			printf("%ld\n", (long)[parsed[@"thickness"]
-			    integerValue]);
+			if ((err = mak4_surface_validate(parsed))) {
+				fputs(err, stderr);
+				return 1;
+			}
+			printf("%d\n", mak4_surface_config(parsed).thickness);
 			return 0;
 		}
 		if (argc == 5 && !strcmp(argv[1], "configure")) {

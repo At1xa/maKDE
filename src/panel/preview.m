@@ -114,6 +114,18 @@ static NSImage *sharedFinderIcon(NSString *path){
 - (NSRect)tasksFrame{return _tasks.superview?_tasks.frame:NSZeroRect;}
 - (void)setDrawsChrome:(BOOL)value{_drawsChrome=value;self.drawsBackground=value;[self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;}
 - (void)setDrawsBackground:(BOOL)value{if(_drawsBackground==value)return;_drawsBackground=value;_background=nil;self.needsLayout=YES;self.needsDisplay=YES;}
+- (void)updateClockStyle {
+ NSDictionary *cfg=_surfaceConfiguration;
+ double fontSize=[cfg[@"fontSize"] ?: @14 doubleValue];
+ if(fontSize<8.0)fontSize=8.0;
+ if(fontSize>32.0)fontSize=32.0;
+ NSColor *fg=mak4_surface_color(cfg[@"text"],NSColor.whiteColor);
+ mak4_clock_set_font(&_clock,(__bridge CTFontRef)[NSFont menuBarFontOfSize:fontSize]);
+ mak4_clock_set_foreground(&_clock,fg.CGColor);
+ mak4_clock_formats_clear(&_clock.formats);
+ mak4_clock_build(&_clock,NAN);
+ [self updateClockDisplay];
+}
 - (void)setSurfaceConfiguration:(NSDictionary *)value{
  if([_surfaceConfiguration isEqual:value])return;
  NSString *panel=value[@"panelAssets"] ?: _defaultPanelAssets;
@@ -122,7 +134,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  _tasks.assetsDirectory=value[@"taskAssets"] ?: _defaultTaskAssets;
  _assets=panel;
  _margins=(struct mak4_panel_insets){(int)lround(fixed[0]),(int)lround(fixed[1]),(int)lround(fixed[2]),(int)lround(fixed[3])};
- _surfaceConfiguration=[value copy];_metrics.valid=0;_background=nil;[self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;
+ _surfaceConfiguration=[value copy];[self updateClockStyle];_metrics.valid=0;_background=nil;[self invalidateIntrinsicContentSize];self.needsLayout=YES;self.needsDisplay=YES;
 }
 - (void)setMenuEnd:(CGFloat)value{if(_menuEnd==value)return;_menuEnd=value;self.needsLayout=YES;}
 - (void)setStatusStart:(CGFloat)value{if(_statusStart==value)return;_statusStart=value;self.needsLayout=YES;}
