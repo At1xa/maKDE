@@ -2,15 +2,10 @@
 
 #include "watch.h"
 
-int
-mak4_folder_watch_active(const struct mak4_folder_watch *watch)
-{
-	return watch->stream != NULL;
-}
+int mak4_folder_watch_active(const struct mak4_folder_watch *watch) { return watch->stream != NULL; }
 
 int
-mak4_folder_watch_start(struct mak4_folder_watch *watch, CFStringRef path,
-    FSEventStreamCallback callback)
+mak4_folder_watch_start(struct mak4_folder_watch *watch, CFStringRef path, FSEventStreamCallback callback)
 {
 	const void *value = path;
 	CFArrayRef paths;
@@ -25,10 +20,8 @@ mak4_folder_watch_start(struct mak4_folder_watch *watch, CFStringRef path,
 		return 0;
 	watch->queue = dispatch_queue_create("org.mak4.folderpreview.watch", NULL);
 	FSEventStreamSetDispatchQueue(watch->stream, watch->queue);
-	if (!FSEventStreamStart(watch->stream)) {
-		mak4_folder_watch_stop(watch, NULL);
-		return 0;
-	}
+	if (!FSEventStreamStart(watch->stream))
+		return mak4_folder_watch_stop(watch, NULL), 0;
 	return 1;
 }
 
@@ -41,10 +34,9 @@ mak4_folder_watch_stop(struct mak4_folder_watch *watch, dispatch_group_t drain)
 		FSEventStreamRelease(watch->stream);
 		watch->stream = NULL;
 	}
-	if (watch->queue && drain)
-		dispatch_group_async_f(drain, watch->queue, NULL,
-		    (dispatch_function_t)free);
 	if (watch->queue) {
+		if (drain)
+			dispatch_group_async_f(drain, watch->queue, NULL, (dispatch_function_t)free);
 		dispatch_release(watch->queue);
 		watch->queue = NULL;
 	}

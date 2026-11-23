@@ -97,23 +97,16 @@ err:
 }
 
 static void
-ensure_dir(const char *path, mode_t mode)
-{
-	if (mkdir(path, mode) < 0 && errno != EEXIST)
-		fatal(path);
-}
-
-static void
 sync_tree(const char *src, const char *dst)
 {
 	char sp[PATH_MAX], dp[PATH_MAX];
 	struct dirent *e;
 	struct stat st;
-	DIR *d;
+	DIR *d = opendir(src);
 
-	if ((d = opendir(src)) == NULL)
+	if (!d)
 		fatal(src);
-	while ((e = readdir(d)) != NULL) {
+	while ((e = readdir(d))) {
 		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
 			continue;
 		join(sp, sizeof sp, src, e->d_name);
@@ -121,7 +114,9 @@ sync_tree(const char *src, const char *dst)
 		if (stat(sp, &st) < 0)
 			fatal(sp);
 		if (S_ISDIR(st.st_mode)) {
-			ensure_dir(dp, st.st_mode & 07777);
+			if (mkdir(dp, st.st_mode & 07777) < 0 &&
+			    errno != EEXIST)
+				fatal(dp);
 			sync_tree(sp, dp);
 		} else if (S_ISREG(st.st_mode)) {
 			copy_file(sp, dp);

@@ -8,11 +8,9 @@
 #include "../objc.h"
 
 CGRect
-mak4_coverage_region(CGRect panel, CGRect screen, const char *location,
-    double distance)
+mak4_coverage_region(CGRect panel, CGRect screen, const char *location, double distance)
 {
-	panel.origin.y += location && !strcmp(location, "bottom") ?
-	    distance : -distance;
+	panel.origin.y += location && !strcmp(location, "bottom") ? distance : -distance;
 	panel = CGRectIntersection(panel, screen);
 	return CGRectIsNull(panel) ? CGRectZero : panel;
 }
@@ -20,8 +18,7 @@ mak4_coverage_region(CGRect panel, CGRect screen, const char *location,
 double
 mak4_coverage_primary_height(void)
 {
-	id screens = MSG(id, CLS("NSScreen"), "screens");
-	id first = MSG(id, screens, "firstObject");
+	id first = MSG(id, MSG(id, CLS("NSScreen"), "screens"), "firstObject");
 
 	return first ? CGRectGetMaxY(MSG(CGRect, first, "frame")) : 0;
 }
@@ -31,26 +28,23 @@ mak4_coverage_needed(CFDictionaryRef configuration)
 {
 	CFTypeRef mode;
 
-	if (!configuration || CFDictionaryContainsKey(configuration,
-	    CFSTR("panelCovered")))
+	if (!configuration || CFDictionaryContainsKey(configuration, CFSTR("panelCovered")))
 		return 0;
 	mode = CFDictionaryGetValue(configuration, CFSTR("opacityMode"));
-	return !mode || (!CFEqual(mode, CFSTR("opaque")) &&
-	    !CFEqual(mode, CFSTR("translucent")));
+	return !mode || (!CFEqual(mode, CFSTR("opaque")) && !CFEqual(mode, CFSTR("translucent")));
 }
 
 CFArrayRef
 mak4_background_coverage(CFDictionaryRef configuration)
 {
-	return mak4_coverage_needed(configuration) ?
-	    mak4_coverage_windows() : NULL;
+	return mak4_coverage_needed(configuration) ? mak4_coverage_windows() : NULL;
 }
 
 CFArrayRef
 mak4_coverage_windows(void)
 {
-	return CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly |
-	    kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+	return CGWindowListCopyWindowInfo(
+	    kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
 }
 
 static double
@@ -69,24 +63,20 @@ number(CFDictionaryRef info, CFStringRef key)
 }
 
 int
-mak4_window_covers(CFDictionaryRef info, CGRect region,
-    double primary_height)
+mak4_window_covers(CFDictionaryRef info, CGRect region, double primary_height)
 {
 	CFDictionaryRef description;
 	CGRect bounds;
 
 	if (!info || region.size.width <= 0 || region.size.height <= 0 ||
-	    trunc(number(info, kCGWindowLayer)) != 0 ||
-	    number(info, kCGWindowAlpha) <= 0)
+	    trunc(number(info, kCGWindowLayer)) != 0 || number(info, kCGWindowAlpha) <= 0)
 		return 0;
 	description = CFDictionaryGetValue(info, kCGWindowBounds);
-	if (!description ||
-	    CFGetTypeID(description) != CFDictionaryGetTypeID() ||
+	if (!description || CFGetTypeID(description) != CFDictionaryGetTypeID() ||
 	    !CGRectMakeWithDictionaryRepresentation(description, &bounds) ||
 	    bounds.size.width <= 0 || bounds.size.height <= 0)
 		return 0;
-	bounds.origin.y = primary_height - bounds.origin.y -
-	    bounds.size.height;
+	bounds.origin.y = primary_height - bounds.origin.y - bounds.size.height;
 	return CGRectIntersectsRect(bounds, region);
 }
 
@@ -97,10 +87,8 @@ mak4_windows_cover(CFArrayRef windows, CGRect region, double primary_height)
 
 	if (!windows || region.size.width <= 0 || region.size.height <= 0)
 		return 0;
-	count = CFArrayGetCount(windows);
-	for (i = 0; i < count; i++)
-		if (mak4_window_covers(CFArrayGetValueAtIndex(windows, i),
-		    region, primary_height))
+	for (i = 0, count = CFArrayGetCount(windows); i < count; i++)
+		if (mak4_window_covers(CFArrayGetValueAtIndex(windows, i), region, primary_height))
 			return 1;
 	return 0;
 }

@@ -6,84 +6,56 @@
 #include <objc/runtime.h>
 
 #include "../objc.h"
+#include "mb-objc.h"
 #include "status-accessibility.h"
 #include "status-ax-target.h"
 
-/* NSEventTypeLeftMouseDown. */
 #define LEFTDOWN 1
 #define TARGETS 256
 
 extern id NSApp, NSAccessibilityButtonRole;
 
 static int press(id target);
-static int event_context(id view, long window, void (^set_event)(id),
-    BOOL (^perform)(void));
+static int event_context(id view, long window, void (^set_event)(id), BOOL (^perform)(void));
+static id array(id *objects, unsigned long n) { return MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *, objects, unsigned long, n); }
 
-static id
-array(id *objects, unsigned long n)
-{
-	return MSG2(id, CLS("NSArray"), "arrayWithObjects:count:", id *,
-	    objects, unsigned long, n);
-}
-
-
-static id
-controls(id view)
-{
+static id controls(id view) {
 	const void *key = sel_registerName("mak4StatusAccessibilityControls");
-	id state = objc_getAssociatedObject(view, key);
-
+	id state = mb_assoc(view, key);
 	if (!state) {
-		state = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-		mak4_put(state, "targets", MSG(id, CLS("NSMapTable"),
-		    "weakToStrongObjectsMapTable"));
-		mak4_put(state, "next", MSG1(id, CLS("NSNumber"),
-		    "numberWithUnsignedLongLong:", unsigned long long, 1));
-		objc_setAssociatedObject(view, key, state,
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		state = mb_dict();
+		mak4_put(state, "targets", mb_weakmap());
+		mak4_put(state, "next", mb_u64(1));
+		mb_setassoc(view, key, state);
 	}
 	return state;
 }
 
-static id
-label(id view, id target)
-{
+static id label(id view, id target) {
 	id text = MSG(id, target, "accessibilityLabel");
-
-	if (!mak4_length(text) && mak4_kind(target, "NSButton"))
-		text = MSG(id, target, "title");
-	if (!mak4_length(text) && mak4_kind(target, "NSView"))
-		text = MSG(id, target, "toolTip");
-	if (mak4_length(text))
-		return text;
+	if (!mak4_length(text) && mak4_kind(target, "NSButton")) text = MSG(id, target, "title");
+	if (!mak4_length(text) && mak4_kind(target, "NSView")) text = MSG(id, target, "toolTip");
+	if (mak4_length(text)) return text;
 	text = MSG(id, view, "accessibilityLabel");
 	return text ? text : STR("");
 }
 
-static int
-finite(CGRect r)
-{
-	return isfinite(r.origin.x) && isfinite(r.origin.y) &&
-	    isfinite(r.size.width) && isfinite(r.size.height);
+static int finite(CGRect r) {
+	return isfinite(r.origin.x) && isfinite(r.origin.y) && isfinite(r.size.width) && isfinite(r.size.height);
 }
 
 static id
 descriptor(id view, id target, id identity, CGRect frame, int enabled)
 {
-	id result = MSG(id, CLS("NSMutableDictionary"), "dictionary"), role,
-	    value, values[4];
+	id result = mb_dict(), role = MSG(id, target, "accessibilityRole"), values[4];
+	id value = mb_responds(target, "accessibilityValue") ? MSG(id, target, "accessibilityValue") : 0;
 	CGSize size = MSG(CGRect, view, "bounds").size;
 
-	role = MSG(id, target, "accessibilityRole");
-	value = MSG1(BOOL, target, "respondsToSelector:", SEL,
-	    sel_registerName("accessibilityValue")) ?
-	    MSG(id, target, "accessibilityValue") : 0;
 	if (!mak4_kind(value, "NSString") && !mak4_kind(value, "NSNumber"))
 		value = MSG(id, CLS("NSNull"), "null");
 	mak4_put(result, "id", identity);
 	mak4_put(result, "label", label(view, target));
-	mak4_put(result, "role", mak4_kind(role, "NSString") ? role :
-	    NSAccessibilityButtonRole);
+	mak4_put(result, "role", mak4_kind(role, "NSString") ? role : NSAccessibilityButtonRole);
 	mak4_put(result, "value", value);
 	mak4_put(result, "enabled", mak4_boolean(enabled && mak4_status_ax_enabled(target)));
 	values[0] = mak4_number(CGRectGetMinX(frame));
@@ -100,51 +72,38 @@ descriptor(id view, id target, id identity, CGRect frame, int enabled)
 static id
 descriptors(id view, id *targets, int count)
 {
-	id state = controls(view), map = mak4_get(state, "targets"), result, old,
-	    identity, keys, window;
+	id state = controls(view), map = mak4_get(state, "targets"), result = mb_arr();
+	id old, identity, keys = MSG(id, MSG(id, map, "keyEnumerator"), "allObjects");
 	CGRect frame, root = CGRectZero, bounds = MSG(CGRect, view, "bounds");
 	int measured = 0, enabled = mak4_status_ax_enabled(view), i, kept;
 	unsigned long long next;
-	unsigned long k, n;
+	unsigned long k, n = mak4_count(keys);
 
-	result = MSG(id, CLS("NSMutableArray"), "array");
-	keys = MSG(id, MSG(id, map, "keyEnumerator"), "allObjects");
-	n = MSG(unsigned long, keys, "count");
 	for (k = 0; k < n; k++) {
-		old = MSG1(id, keys, "objectAtIndex:", unsigned long, k);
+		old = mak4_at(keys, k);
 		for (kept = 0, i = 0; !kept && i < count; i++)
 			kept = targets[i] == old;
 		if (!kept)
 			MSG1(void, map, "removeObjectForKey:", id, old);
 	}
 	for (i = 0; i < count; i++) {
-		identity = MSG1(id, map, "objectForKey:", id, targets[i]);
-		if (!identity) {
-			next = MSG(unsigned long long, mak4_get(state, "next"),
-			    "unsignedLongLongValue");
+		if (!(identity = MSG1(id, map, "objectForKey:", id, targets[i]))) {
+			next = MSG(unsigned long long, mak4_get(state, "next"), "unsignedLongLongValue");
 			if (next == ULLONG_MAX)
 				return MSG(id, CLS("NSArray"), "array");
-			identity = MSG(id, MSG1(id, CLS("NSNumber"),
-			    "numberWithUnsignedLongLong:", unsigned long long,
-			    next), "stringValue");
-			mak4_put(state, "next", MSG1(id, CLS("NSNumber"),
-			    "numberWithUnsignedLongLong:", unsigned long long,
-			    next + 1));
-			MSG2(void, map, "setObject:forKey:", id, identity, id,
-			    targets[i]);
+			identity = MSG(id, mb_u64(next), "stringValue");
+			mak4_put(state, "next", mb_u64(next + 1));
+			MSG2(void, map, "setObject:forKey:", id, identity, id, targets[i]);
 		}
 		if (mak4_kind(targets[i], "NSView")) {
-			frame = MSG2(CGRect, targets[i], "convertRect:toView:",
-			    CGRect, MSG(CGRect, targets[i], "bounds"), id, view);
+			frame = MSG2(CGRect, targets[i], "convertRect:toView:", CGRect,
+			    MSG(CGRect, targets[i], "bounds"), id, view);
 			if (MSG(BOOL, view, "isFlipped"))
-				frame.origin.y = bounds.size.height -
-				    CGRectGetMaxY(frame);
+				frame.origin.y = bounds.size.height - CGRectGetMaxY(frame);
 		} else {
 			if (!measured) {
-				window = MSG(id, view, "window");
-				root = MSG1(CGRect, window, "convertRectToScreen:",
-				    CGRect, MSG2(CGRect, view,
-				    "convertRect:toView:", CGRect, bounds, id, 0));
+				root = MSG1(CGRect, MSG(id, view, "window"), "convertRectToScreen:",
+				    CGRect, MSG2(CGRect, view, "convertRect:toView:", CGRect, bounds, id, 0));
 				measured = 1;
 			}
 			frame = MSG(CGRect, targets[i], "accessibilityFrame");
@@ -152,46 +111,33 @@ descriptors(id view, id *targets, int count)
 			frame.origin.y -= CGRectGetMinY(root);
 		}
 		if (finite(frame))
-			MSG1(void, result, "addObject:", id, descriptor(view,
-			    targets[i], identity, frame, enabled));
+			MSG1(void, result, "addObject:", id, descriptor(view, targets[i], identity, frame, enabled));
 	}
 	return result;
 }
 
-struct Metadata {
-	id view, result;
-	int menu;
-};
+struct Metadata { id view, result; int menu; };
 
 static void
 metadata(void *context)
 {
 	struct Metadata *m = context;
 	id targets[TARGETS], target, children, text, role;
-	int count, enabled;
+	int count = mak4_status_ax_targets(m->view, targets, TARGETS), enabled;
 
-	count = mak4_status_ax_targets(m->view, targets, TARGETS);
 	target = count == 1 ? targets[0] : 0;
 	role = target ? MSG(id, target, "accessibilityRole") : 0;
-	children = !m->menu && (count > 1 ||
-	    MSG1(BOOL, role, "isEqual:", id, STR("AXSlider")) ||
+	children = !m->menu && (count > 1 || MSG1(BOOL, role, "isEqual:", id, STR("AXSlider")) ||
 	    MSG1(BOOL, role, "isEqual:", id, STR("AXIncrementor"))) ?
-	    descriptors(m->view, targets, count) :
-	    MSG(id, CLS("NSArray"), "array");
+	    descriptors(m->view, targets, count) : MSG(id, CLS("NSArray"), "array");
 	text = MSG(id, m->view, "accessibilityLabel");
-	if (!mak4_length(text) && target)
-		text = MSG(id, target, "accessibilityLabel");
-	if (!mak4_length(text) && mak4_kind(m->view, "NSButton"))
-		text = MSG(id, m->view, "title");
-	if (!mak4_length(text))
-		text = MSG(id, m->view, "toolTip");
-	if (!mak4_length(text))
-		text = MSG(id, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-		    "processName");
-	enabled = mak4_status_ax_enabled(m->view) && (m->menu ||
-	    MSG(unsigned long, children, "count") ||
+	if (!mak4_length(text) && target) text = MSG(id, target, "accessibilityLabel");
+	if (!mak4_length(text) && mak4_kind(m->view, "NSButton")) text = MSG(id, m->view, "title");
+	if (!mak4_length(text)) text = MSG(id, m->view, "toolTip");
+	if (!mak4_length(text)) text = MSG(id, MSG(id, CLS("NSProcessInfo"), "processInfo"), "processName");
+	enabled = mak4_status_ax_enabled(m->view) && (m->menu || mak4_count(children) ||
 	    (target && mak4_status_ax_enabled(target)));
-	m->result = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+	m->result = mb_dict();
 	mak4_put(m->result, "axLabel", text ? text : STR(""));
 	mak4_put(m->result, "axControls", children);
 	mak4_put(m->result, "axEnabled", mak4_boolean(enabled));
@@ -203,32 +149,26 @@ mak4_status_accessibility(id view, int menu)
 	struct Metadata m = {view, 0, menu};
 
 	if (mak4_try(metadata, &m)) {
-		m.result = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+		m.result = mb_dict();
 		mak4_put(m.result, "axLabel", STR(""));
 		mak4_put(m.result, "axEnabled", mak4_boolean(0));
 	}
 	return m.result;
 }
 
-static int
-adjust(id target, id action)
-{
-	SEL selector;
-	int increment;
+static BOOL perform(id target, const char *name) {
+	return mb_responds(target, name) && ((BOOL (*)(id, SEL))objc_msgSend)(target, sel_registerName(name));
+}
 
-	increment = MSG1(BOOL, action, "isEqual:", id, STR("increment"));
-	if (!increment && !MSG1(BOOL, action, "isEqual:", id, STR("decrement")))
-		return 0;
-	selector = sel_registerName(increment ? "accessibilityPerformIncrement" :
-	    "accessibilityPerformDecrement");
+static int adjust(id target, id action) {
+	int inc = MSG1(BOOL, action, "isEqual:", id, STR("increment"));
+	if (!inc && !MSG1(BOOL, action, "isEqual:", id, STR("decrement"))) return 0;
 	return mak4_status_ax_enabled(target) &&
-	    MSG1(BOOL, target, "respondsToSelector:", SEL, selector) &&
-	    ((BOOL (*)(id, SEL))objc_msgSend)(target, selector);
+	    perform(target, inc ? "accessibilityPerformIncrement" : "accessibilityPerformDecrement");
 }
 
 struct Control {
-	id view, identity;
-	id action;
+	id view, identity, action;
 	long window;
 	void (^set_event)(id);
 	int result;
@@ -247,13 +187,10 @@ control(void *context)
 	map = mak4_get(controls(c->view), "targets");
 	for (i = 0; i < count; i++) {
 		target = targets[i];
-		if (MSG1(BOOL, MSG1(id, map, "objectForKey:", id, target),
-		    "isEqual:", id, c->identity)) {
-			c->result = event_context(c->view, c->window,
-			    c->set_event, ^BOOL {
-				return c->action ? adjust(target, c->action) :
-				    press(target);
-			    });
+		if (MSG1(BOOL, MSG1(id, map, "objectForKey:", id, target), "isEqual:", id, c->identity)) {
+			c->result = event_context(c->view, c->window, c->set_event, ^BOOL {
+				return c->action ? adjust(target, c->action) : press(target);
+			});
 			return;
 		}
 	}
@@ -264,108 +201,50 @@ mak4_status_accessibility_control_context(id view, id identity, long window,
     void (^set_event)(ARG(NSEvent)))
 {
 	struct Control c = {view, identity, 0, window, set_event, 0};
-
-	if (mak4_try(control, &c))
-		return 0;
-	return c.result;
+	return !mak4_try(control, &c) && c.result;
 }
 
-struct Press {
-	id view;
-	int menu, result;
-	BOOL (^present)(void);
-};
+struct Press { id view; int menu, result; BOOL (^present)(void); };
 
-static void
-pressview(void *context)
-{
+static void pressview(void *context) {
 	struct Press *p = context;
-
-	if (mak4_status_ax_enabled(p->view))
-		p->result = press(mak4_status_ax_target(p->view));
+	if (mak4_status_ax_enabled(p->view)) p->result = press(mak4_status_ax_target(p->view));
 }
-
-int
-mak4_status_accessibility_press(id view)
-{
+int mak4_status_accessibility_press(id view) {
 	struct Press p = {view, 0, 0, 0};
-
-	if (mak4_try(pressview, &p))
-		return 0;
-	return p.result;
+	return !mak4_try(pressview, &p) && p.result;
 }
 
-static BOOL
-perform(id target, const char *name)
-{
-	SEL action = sel_registerName(name);
-
-	return MSG1(BOOL, target, "respondsToSelector:", SEL, action) &&
-	    ((BOOL (*)(id, SEL))objc_msgSend)(target, action);
-}
-
-static int
-press(id target)
-{
+static int press(id target) {
 	SEL action;
-
-	if (!mak4_status_ax_enabled(target))
-		return 0;
-	/* AppKit refuses AX press on a windowless NSButton or its NSActionCell. */
+	if (!mak4_status_ax_enabled(target)) return 0;
 	if (mak4_kind(target, "NSButton")) {
 		action = MSG(SEL, target, "action");
-		return action && MSG2(BOOL, target, "sendAction:to:", SEL, action,
-		    id, MSG(id, target, "target"));
+		return action && MSG2(BOOL, target, "sendAction:to:", SEL, action, id, MSG(id, target, "target"));
 	}
 	if (mak4_kind(target, "NSActionCell")) {
 		id ctrl = MSG(id, target, "controlView");
-		action = MSG(SEL, target, "action");
-		if (ctrl && action)
-			return MSG2(BOOL, ctrl, "sendAction:to:", SEL, action,
-			    id, MSG(id, target, "target"));
+		if (ctrl && (action = MSG(SEL, target, "action")))
+			return MSG2(BOOL, ctrl, "sendAction:to:", SEL, action, id, MSG(id, target, "target"));
 	}
-	/* AXMenuButton controls implement only ShowMenu; NSView's Press is NO. */
-	return perform(target, "accessibilityPerformPress") ||
-	    perform(target, "accessibilityPerformShowMenu");
+	return perform(target, "accessibilityPerformPress") || perform(target, "accessibilityPerformShowMenu");
 }
 
-static void
-activate(void *context)
-{
+static void activate(void *context) {
 	struct Press *p = context;
-
 	if (mak4_status_ax_enabled(p->view))
-		p->result = (p->menu && p->present && p->present()) ||
-		    mak4_status_accessibility_press(p->view);
+		p->result = (p->menu && p->present && p->present()) || mak4_status_accessibility_press(p->view);
 }
-
-int
-mak4_status_accessibility_activate(id view, int menu, BOOL (^present)(void))
-{
+int mak4_status_accessibility_activate(id view, int menu, BOOL (^present)(void)) {
 	struct Press p = {view, menu, 0, present};
-
-	if (mak4_try(activate, &p))
-		return 0;
-	return p.result;
+	return !mak4_try(activate, &p) && p.result;
 }
 
-struct Restore {
-	void (^set_event)(id);
-	id previous;
-};
-
-/* Runs while an exception unwinds too (-fexceptions), as @finally did. */
-static void
-restore(struct Restore *r)
-{
-	r->set_event(r->previous);
-	if (r->previous)
-		CFRelease(r->previous);
-}
+struct Restore { void (^set_event)(id); id previous; };
+static void restore(struct Restore *r) { r->set_event(r->previous); if (r->previous) CFRelease(r->previous); }
 
 static int
-event_context(id view, long window, void (^set_event)(id),
-    BOOL (^perform)(void))
+event_context(id view, long window, void (^set_event)(id), BOOL (^fn)(void))
 {
 	struct Restore r __attribute__((cleanup(restore)));
 	CGRect bounds;
@@ -380,13 +259,12 @@ event_context(id view, long window, void (^set_event)(id),
 	bounds = MSG(CGRect, view, "bounds");
 	event = ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long, double,
 	    long, id, long, long, float))objc_msgSend)(CLS("NSEvent"),
-	    sel_registerName("mouseEventWithType:location:modifierFlags:"
-	    "timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+	    sel_registerName("mouseEventWithType:location:modifierFlags:timestamp:"
+	    "windowNumber:context:eventNumber:clickCount:pressure:"),
 	    LEFTDOWN, CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)),
-	    0, MSG(double, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-	    "systemUptime"), window, 0, 0, 1, 1);
+	    0, mak4_uptime(), window, 0, 0, 1, 1);
 	set_event(event);
-	return perform();
+	return fn();
 }
 
 int
@@ -406,16 +284,13 @@ mak4_status_accessibility_request(const char *request)
 
 	if (!request)
 		return 0;
-	parts = MSG1(id, STR(request), "componentsSeparatedByString:", id,
-	    STR(" "));
-	n = MSG(unsigned long, parts, "count");
-	if (!n || n > 3 || !mak4_length(MSG1(id, parts, "objectAtIndex:",
-	    unsigned long, 0)) || (n >= 2 && !mak4_length(MSG1(id, parts,
-	    "objectAtIndex:", unsigned long, 1))))
+	parts = MSG1(id, STR(request), "componentsSeparatedByString:", id, STR(" "));
+	n = mak4_count(parts);
+	if (!n || n > 3 || !mak4_length(mak4_at(parts, 0)) ||
+	    (n >= 2 && !mak4_length(mak4_at(parts, 1))))
 		return 0;
-	if (n == 3 && !MSG1(BOOL, mak4_at(parts, 2), "isEqual:", id,
-	    STR("increment")) && !MSG1(BOOL, mak4_at(parts, 2), "isEqual:", id,
-	    STR("decrement")))
+	if (n == 3 && !MSG1(BOOL, mak4_at(parts, 2), "isEqual:", id, STR("increment")) &&
+	    !MSG1(BOOL, mak4_at(parts, 2), "isEqual:", id, STR("decrement")))
 		return 0;
 	return parts;
 }
@@ -424,18 +299,12 @@ int
 mak4_status_accessibility_request_context(id view, int menu, id request,
     long window, void (^set_event)(ARG(NSEvent)), BOOL (^present)(void))
 {
-	if (request && MSG(unsigned long, request, "count") == 3) {
-		struct Control c = {view,
-		    MSG1(id, request, "objectAtIndex:", unsigned long, 1),
-		    MSG1(id, request, "objectAtIndex:", unsigned long, 2),
-		    window, set_event, 0};
-
+	if (request && mak4_count(request) == 3) {
+		struct Control c = {view, mak4_at(request, 1), mak4_at(request, 2), window, set_event, 0};
 		return !menu && !mak4_try(control, &c) && c.result;
 	}
-	if (request && MSG(unsigned long, request, "count") == 2)
-		return !menu && mak4_status_accessibility_control_context(view,
-		    MSG1(id, request, "objectAtIndex:", unsigned long, 1),
+	if (request && mak4_count(request) == 2)
+		return !menu && mak4_status_accessibility_control_context(view, mak4_at(request, 1),
 		    window, set_event);
-	return mak4_status_accessibility_activate_context(view, menu, window,
-	    set_event, present);
+	return mak4_status_accessibility_activate_context(view, menu, window, set_event, present);
 }

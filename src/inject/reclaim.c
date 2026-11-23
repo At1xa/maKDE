@@ -28,28 +28,21 @@ void
 mak4_inject_release_right(task_t task, mach_port_t port)
 {
 	mach_port_type_t type = 0;
-
 	if (MACH_PORT_VALID(port) &&
 	    mach_port_type(task, port, &type) == KERN_SUCCESS &&
-	    (type & (MACH_PORT_TYPE_SEND | MACH_PORT_TYPE_SEND_ONCE |
-	    MACH_PORT_TYPE_DEAD_NAME)))
+	    (type & (MACH_PORT_TYPE_SEND | MACH_PORT_TYPE_SEND_ONCE | MACH_PORT_TYPE_DEAD_NAME)))
 		mach_port_deallocate(task, port);
 }
-
 
 static int
 dead(thread_t thread)
 {
 	thread_basic_info_data_t info;
 	mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
-	kern_return_t result;
-
-	result = thread_info(thread, THREAD_BASIC_INFO, (thread_info_t)&info,
-	    &count);
-	return result == KERN_INVALID_ARGUMENT || result == KERN_TERMINATED ||
-	    result == MACH_SEND_INVALID_DEST || result == MACH_RCV_PORT_DIED ||
-	    result == MIG_SERVER_DIED ||
-	    (result == KERN_SUCCESS && info.run_state == TH_STATE_HALTED);
+	kern_return_t r = thread_info(thread, THREAD_BASIC_INFO, (thread_info_t)&info, &count);
+	return r == KERN_INVALID_ARGUMENT || r == KERN_TERMINATED || r == MACH_SEND_INVALID_DEST ||
+	    r == MACH_RCV_PORT_DIED || r == MIG_SERVER_DIED ||
+	    (r == KERN_SUCCESS && info.run_state == TH_STATE_HALTED);
 }
 
 static int
@@ -57,37 +50,27 @@ waitdead(thread_t worker, mach_msg_timeout_t timeout)
 {
 	union {
 		mach_dead_name_notification_t note;
-		char bytes[sizeof(mach_dead_name_notification_t) +
-		    MAX_TRAILER_SIZE];
+		char bytes[sizeof(mach_dead_name_notification_t) + MAX_TRAILER_SIZE];
 	} message;
 	mach_port_t receive = MACH_PORT_NULL, previous = MACH_PORT_NULL;
-	kern_return_t result;
+	kern_return_t r;
 	int exited = 0;
 
 	if (dead(worker))
 		return 1;
-	result = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
-	    &receive);
-	if (result != KERN_SUCCESS)
+	if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &receive) != KERN_SUCCESS)
 		return 0;
-	result = mach_port_request_notification(mach_task_self(), worker,
-	    MACH_NOTIFY_DEAD_NAME, 0, receive, MACH_MSG_TYPE_MAKE_SEND_ONCE,
-	    &previous);
+	r = mach_port_request_notification(mach_task_self(), worker, MACH_NOTIFY_DEAD_NAME, 0,
+	    receive, MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
 	mak4_inject_release_right(mach_task_self(), previous);
-	if (result == KERN_SUCCESS) {
-		result = mach_msg(&message.note.not_header,
-		    MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof(message),
-		    receive, timeout, MACH_PORT_NULL);
-		if (result == MACH_MSG_SUCCESS &&
-		    message.note.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME &&
-		    message.note.not_port == worker) {
-			/* The notification adds one dead-name reference. */
-			mak4_inject_release_right(mach_task_self(), worker);
-			exited = 1;
-		}
+	if (r == KERN_SUCCESS &&
+	    mach_msg(&message.note.not_header, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0,
+	        sizeof(message), receive, timeout, MACH_PORT_NULL) == MACH_MSG_SUCCESS &&
+	    message.note.not_header.msgh_id == MACH_NOTIFY_DEAD_NAME && message.note.not_port == worker) {
+		mak4_inject_release_right(mach_task_self(), worker);
+		exited = 1;
 	}
-	mach_port_mod_refs(mach_task_self(), receive,
-	    MACH_PORT_RIGHT_RECEIVE, -1);
+	mach_port_mod_refs(mach_task_self(), receive, MACH_PORT_RIGHT_RECEIVE, -1);
 	return exited || dead(worker);
 }
 
@@ -95,18 +78,14 @@ int
 mak4_inject_worker_exited(task_t task, mach_port_t remote, unsigned timeout)
 {
 	mach_port_t worker = MACH_PORT_NULL;
-	mach_msg_type_name_t disposition;
+	mach_msg_type_name_t disp;
 	mach_port_type_t type = 0;
-	kern_return_t result;
+	kern_return_t r;
 	int exited;
 
-	result = mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND,
-	    &worker, &disposition);
-	if (result != KERN_SUCCESS) {
-		result = mach_port_type(task, remote, &type);
-		return result == KERN_INVALID_NAME ||
-		    (result == KERN_SUCCESS &&
-		    (type & MACH_PORT_TYPE_DEAD_NAME));
+	if (mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND, &worker, &disp) != KERN_SUCCESS) {
+		r = mach_port_type(task, remote, &type);
+		return r == KERN_INVALID_NAME || (r == KERN_SUCCESS && (type & MACH_PORT_TYPE_DEAD_NAME));
 	}
 	exited = waitdead(worker, timeout);
 	mak4_inject_release_right(mach_task_self(), worker);
@@ -127,30 +106,25 @@ findthread(task_t task, uint64_t identity)
 	for (i = 0; i < count; i++) {
 		size = THREAD_IDENTIFIER_INFO_COUNT;
 		if (!found && thread_info(threads[i], THREAD_IDENTIFIER_INFO,
-		    (thread_info_t)&info, &size) == KERN_SUCCESS &&
-		    info.thread_id == identity)
+		    (thread_info_t)&info, &size) == KERN_SUCCESS && info.thread_id == identity)
 			found = threads[i];
 		else
-			mak4_inject_release_right(mach_task_self(),
-			    threads[i]);
+			mak4_inject_release_right(mach_task_self(), threads[i]);
 	}
-	mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)threads,
-	    count * sizeof(*threads));
+	mach_vm_deallocate(mach_task_self(), (mach_vm_address_t)threads, count * sizeof(*threads));
 	return found;
 }
 
 static int
-reclaim(task_t task, mach_vm_address_t code,
-    mach_vm_size_t code_size, mach_vm_address_t data, mach_vm_size_t data_size,
-    mach_port_t offered, uint64_t bootstrap, thread_t local_bootstrap,
-    mach_vm_address_t stack,
+reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
+    mach_vm_address_t data, mach_vm_size_t data_size, mach_port_t offered,
+    uint64_t bootstrap, thread_t local_bootstrap, mach_vm_address_t stack,
     mach_vm_size_t stack_size)
 {
 	struct mak4_inject_request request;
 	mach_port_t worker = MACH_PORT_NULL, remote;
-	mach_msg_type_name_t disposition;
-	mach_vm_size_t actual;
-	mach_vm_size_t header = offsetof(struct mak4_inject_request, reply);
+	mach_msg_type_name_t disp;
+	mach_vm_size_t actual, header = offsetof(struct mak4_inject_request, reply);
 	kern_return_t result;
 	int reclaimed = 0, cleanup_failed = 0;
 
@@ -158,35 +132,28 @@ reclaim(task_t task, mach_vm_address_t code,
 		return 1;
 	for (;;) {
 		actual = 0;
-		result = mach_vm_read_overwrite(task, data, header,
-		    (mach_vm_address_t)&request, &actual);
+		result = mach_vm_read_overwrite(task, data, header, (mach_vm_address_t)&request, &actual);
 		if (result != KERN_SUCCESS || actual != header)
 			break;
-		/* Wait until pthread_create has released target locks. */
 		if (bootstrap || local_bootstrap) {
 			thread_t thread;
-
 			if (!request.started) {
 				usleep(100000);
 				continue;
 			}
-			thread = local_bootstrap ? local_bootstrap :
-			    findthread(task, bootstrap);
+			thread = local_bootstrap ? local_bootstrap : findthread(task, bootstrap);
 			if (!thread)
 				break;
 			result = thread_terminate(thread);
 			if (result != KERN_SUCCESS && !dead(thread)) {
 				if (!local_bootstrap)
-					mak4_inject_release_right(
-					    mach_task_self(), thread);
+					mak4_inject_release_right(mach_task_self(), thread);
 				usleep(100000);
 				continue;
 			}
 			if (!local_bootstrap)
-				mak4_inject_release_right(mach_task_self(),
-				    thread);
-			if (mach_vm_deallocate(task, stack, stack_size) !=
-			    KERN_SUCCESS)
+				mak4_inject_release_right(mach_task_self(), thread);
+			if (mach_vm_deallocate(task, stack, stack_size) != KERN_SUCCESS)
 				cleanup_failed = 1;
 			bootstrap = 0;
 			local_bootstrap = MACH_PORT_NULL;
@@ -197,15 +164,11 @@ reclaim(task_t task, mach_vm_address_t code,
 		}
 		remote = request.workerPort;
 		if (MACH_PORT_VALID(remote)) {
-			if (mach_port_extract_right(task, remote,
-			    MACH_MSG_TYPE_COPY_SEND, &worker, &disposition) ==
-			    KERN_SUCCESS) {
+			if (mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND, &worker, &disp) == KERN_SUCCESS) {
 				mak4_inject_release_right(task, remote);
-				while (!(reclaimed = waitdead(worker,
-				    MACH_MSG_TIMEOUT_NONE)))
+				while (!(reclaimed = waitdead(worker, MACH_MSG_TIMEOUT_NONE)))
 					usleep(100000);
-			} else if (mak4_inject_worker_exited(task,
-			    remote, 0)) {
+			} else if (mak4_inject_worker_exited(task, remote, 0)) {
 				mak4_inject_release_right(task, remote);
 				reclaimed = 1;
 			} else {
@@ -218,10 +181,9 @@ reclaim(task_t task, mach_vm_address_t code,
 	}
 	if (reclaimed) {
 		mak4_inject_release_right(task, offered);
-		result = mach_vm_deallocate(task, code, code_size);
-		if (mach_vm_deallocate(task, data, data_size) != KERN_SUCCESS)
+		if (mach_vm_deallocate(task, code, code_size) != KERN_SUCCESS)
 			reclaimed = 0;
-		if (result != KERN_SUCCESS)
+		if (mach_vm_deallocate(task, data, data_size) != KERN_SUCCESS)
 			reclaimed = 0;
 	}
 	mak4_inject_release_right(mach_task_self(), worker);
@@ -245,8 +207,7 @@ mak4_inject_reclaim(pid_t pid, uint64_t identity, mach_vm_address_t code,
 		mak4_inject_release_right(mach_task_self(), task);
 		return 0;
 	}
-	result = reclaim(task, code, code_size, data, data_size, offered,
-	    bootstrap, MACH_PORT_NULL, stack, stack_size);
+	result = reclaim(task, code, code_size, data, data_size, offered, bootstrap, MACH_PORT_NULL, stack, stack_size);
 	mak4_inject_release_right(mach_task_self(), task);
 	return !result || mak4_process_birth(pid, 0) != identity ? 0 : 1;
 }
@@ -254,11 +215,10 @@ mak4_inject_reclaim(pid_t pid, uint64_t identity, mach_vm_address_t code,
 static int
 defer(const struct mak4_inject_memory *memory)
 {
-	char executable[PATH_MAX], resolved[PATH_MAX], values[10][32];
-	char *arguments[13], *slash;
+	char executable[PATH_MAX], resolved[PATH_MAX], values[10][32], *arguments[13], *slash;
 	const char *override;
 	uint32_t capacity = sizeof(executable);
-	uint64_t numbers[10];
+	uint64_t numbers[10] = { 0 };
 	thread_identifier_info_data_t info;
 	mach_msg_type_number_t count = THREAD_IDENTIFIER_INFO_COUNT;
 	posix_spawn_file_actions_t actions;
@@ -275,11 +235,9 @@ defer(const struct mak4_inject_memory *memory)
 		strcpy(resolved, override);
 	} else {
 		if (_NSGetExecutablePath(executable, &capacity) ||
-		    !realpath(executable, resolved) ||
-		    !(slash = strrchr(resolved, '/')))
+		    !realpath(executable, resolved) || !(slash = strrchr(resolved, '/')))
 			return ENOENT;
-		if ((size_t)(slash - resolved) + sizeof("/mak4-reclaim") >
-		    sizeof(resolved))
+		if ((size_t)(slash - resolved) + sizeof("/mak4-reclaim") > sizeof(resolved))
 			return ENAMETOOLONG;
 		strcpy(slash + 1, "mak4-reclaim");
 	}
@@ -290,10 +248,8 @@ defer(const struct mak4_inject_memory *memory)
 	numbers[4] = memory->data;
 	numbers[5] = memory->data_size;
 	numbers[6] = memory->offered;
-	numbers[7] = numbers[8] = numbers[9] = 0;
 	if (memory->bootstrap) {
-		if (thread_info(memory->bootstrap, THREAD_IDENTIFIER_INFO,
-		    (thread_info_t)&info, &count) != KERN_SUCCESS)
+		if (thread_info(memory->bootstrap, THREAD_IDENTIFIER_INFO, (thread_info_t)&info, &count) != KERN_SUCCESS)
 			return EIO;
 		numbers[7] = info.thread_id;
 		numbers[8] = memory->stack;
@@ -304,24 +260,19 @@ defer(const struct mak4_inject_memory *memory)
 	arguments[0] = resolved;
 	arguments[1] = "--detach";
 	for (i = 0; i < 10; i++) {
-		snprintf(values[i], sizeof(values[i]), "%llu",
-		    (unsigned long long)numbers[i]);
+		snprintf(values[i], sizeof(values[i]), "%llu", (unsigned long long)numbers[i]);
 		arguments[i + 2] = values[i];
 	}
 	arguments[12] = NULL;
 	if ((result = posix_spawn_file_actions_init(&actions)))
 		return result;
 	for (i = 0; i < 3; i++)
-		if ((result = posix_spawn_file_actions_addopen(&actions, i,
-		    "/dev/null", O_RDWR, 0)))
+		if ((result = posix_spawn_file_actions_addopen(&actions, i, "/dev/null", O_RDWR, 0)))
 			goto actions_done;
 	if ((result = posix_spawnattr_init(&attributes)))
 		goto actions_done;
-	result = posix_spawnattr_setflags(&attributes,
-	    POSIX_SPAWN_CLOEXEC_DEFAULT);
-	if (!result)
-		result = posix_spawn(&child, resolved, &actions, &attributes,
-		    arguments, environ);
+	if (!(result = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_CLOEXEC_DEFAULT)))
+		result = posix_spawn(&child, resolved, &actions, &attributes, arguments, environ);
 	posix_spawnattr_destroy(&attributes);
 	if (!result) {
 		do {
@@ -339,12 +290,9 @@ static int
 finish(const struct mak4_inject_memory *memory)
 {
 	pid_t pid = 0;
-	int result = reclaim(memory->task, memory->code, memory->code_size,
-	    memory->data, memory->data_size, memory->offered, 0,
-	    memory->bootstrap, memory->stack, memory->stack_size);
-
-	if (result && (pid_for_task(memory->task, &pid) != KERN_SUCCESS ||
-	    pid <= 0 || !mak4_process_birth(pid, 0)))
+	int result = reclaim(memory->task, memory->code, memory->code_size, memory->data,
+	    memory->data_size, memory->offered, 0, memory->bootstrap, memory->stack, memory->stack_size);
+	if (result && (pid_for_task(memory->task, &pid) != KERN_SUCCESS || pid <= 0 || !mak4_process_birth(pid, 0)))
 		return 0;
 	return result;
 }
@@ -354,27 +302,22 @@ mak4_inject_memory_dispose(struct mak4_inject_memory *memory, int disposition)
 {
 	uint32_t started = 0;
 	mach_vm_size_t actual = 0;
-	int result;
-	int pending = disposition & MAK4_INJECT_PENDING;
+	int result, pending = disposition & MAK4_INJECT_PENDING;
 
 	if (memory->bootstrap && !pending &&
-	    (mach_vm_read_overwrite(memory->task, memory->data +
-	    offsetof(struct mak4_inject_request, started), sizeof(started),
-	    (mach_vm_address_t)&started, &actual) != KERN_SUCCESS ||
+	    (mach_vm_read_overwrite(memory->task, memory->data + offsetof(struct mak4_inject_request, started),
+	        sizeof(started), (mach_vm_address_t)&started, &actual) != KERN_SUCCESS ||
 	    actual != sizeof(started) || !started))
 		pending = 1;
 	if (memory->bootstrap && !pending &&
-	    thread_terminate(memory->bootstrap) != KERN_SUCCESS &&
-	    !dead(memory->bootstrap))
+	    thread_terminate(memory->bootstrap) != KERN_SUCCESS && !dead(memory->bootstrap))
 		pending = 1;
 	if (pending) {
 		if (disposition & MAK4_INJECT_UNCONFIRMED) {
 			if (finish(memory))
-				fprintf(stderr, "mak4-inject: unconfirmed "
-				    "worker cleanup failed\n");
+				fputs("mak4-inject: unconfirmed worker cleanup failed\n", stderr);
 		} else if ((result = defer(memory)))
-			fprintf(stderr, "mak4-inject: deferred cleanup "
-			    "unavailable: %s\n", strerror(result));
+			fprintf(stderr, "mak4-inject: deferred cleanup unavailable: %s\n", strerror(result));
 		mak4_inject_release_right(mach_task_self(), memory->bootstrap);
 		memory->bootstrap = MACH_PORT_NULL;
 		return;
@@ -382,13 +325,10 @@ mak4_inject_memory_dispose(struct mak4_inject_memory *memory, int disposition)
 	mak4_inject_release_right(mach_task_self(), memory->bootstrap);
 	memory->bootstrap = MACH_PORT_NULL;
 	if (memory->stack)
-		mach_vm_deallocate(memory->task, memory->stack,
-		    memory->stack_size);
+		mach_vm_deallocate(memory->task, memory->stack, memory->stack_size);
 	mak4_inject_release_right(memory->task, memory->offered);
 	if (memory->code)
-		mach_vm_deallocate(memory->task, memory->code,
-		    memory->code_size);
+		mach_vm_deallocate(memory->task, memory->code, memory->code_size);
 	if (memory->data)
-		mach_vm_deallocate(memory->task, memory->data,
-		    memory->data_size);
+		mach_vm_deallocate(memory->task, memory->data, memory->data_size);
 }

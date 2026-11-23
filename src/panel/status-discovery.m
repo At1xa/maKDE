@@ -12,7 +12,6 @@ eligible(pid_t pid)
 {
 	char path[PROC_PIDPATHINFO_MAXSIZE];
 	const char *name;
-
 	if (pid <= 0 || proc_pidpath(pid, path, sizeof(path)) <= 0)
 		return 0;
 	name = strrchr(path, '/');
@@ -31,14 +30,11 @@ hasextras(pid_t pid)
 	if (!app)
 		return 0;
 	AXUIElementSetMessagingTimeout(app, 0.1f);
-	if (AXUIElementCopyAttributeValue(app, CFSTR("AXExtrasMenuBar"),
-	    &bar) == kAXErrorSuccess && CFGetTypeID(bar) ==
-	    AXUIElementGetTypeID() && AXUIElementGetPid(bar, &owner) ==
-	    kAXErrorSuccess && owner == pid)
-		AXUIElementGetAttributeValueCount(bar, kAXChildrenAttribute,
-		    &count);
-	if (bar)
-		CFRelease(bar);
+	if (AXUIElementCopyAttributeValue(app, CFSTR("AXExtrasMenuBar"), &bar) == kAXErrorSuccess &&
+	    CFGetTypeID(bar) == AXUIElementGetTypeID() &&
+	    AXUIElementGetPid(bar, &owner) == kAXErrorSuccess && owner == pid)
+		AXUIElementGetAttributeValueCount(bar, kAXChildrenAttribute, &count);
+	if (bar) CFRelease(bar);
 	CFRelease(app);
 	return count > 0;
 }
@@ -48,25 +44,21 @@ mak4_status_discover(CFSetRef hosted)
 {
 	@autoreleasepool {
 		NSMutableSet<NSNumber *> *owners = [NSMutableSet new];
-		NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(
-		    kCGWindowListOptionAll, kCGNullWindowID));
+		NSArray *windows = CFBridgingRelease(
+		    CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
 
 		mak4_notification_owners((__bridge CFMutableSetRef)owners);
 		mak4_status_client_owners((__bridge CFMutableSetRef)owners);
 		for (NSDictionary *window in windows) {
 			NSNumber *pid = window[(__bridge id)kCGWindowOwnerPID];
-
-			if ([window[(__bridge id)kCGWindowLayer] intValue] == 25 &&
-			    eligible(pid.intValue))
+			if ([window[(__bridge id)kCGWindowLayer] intValue] == 25 && eligible(pid.intValue))
 				[owners addObject:pid];
 		}
 		if (AXIsProcessTrusted()) {
-			for (NSRunningApplication *app in
-			    NSWorkspace.sharedWorkspace.runningApplications) {
+			for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
 				NSNumber *pid = @(app.processIdentifier);
-
-				if (![owners containsObject:pid] && (!hosted ||
-				    !CFSetContainsValue(hosted, (__bridge CFNumberRef)pid)) &&
+				if (![owners containsObject:pid] &&
+				    (!hosted || !CFSetContainsValue(hosted, (__bridge CFNumberRef)pid)) &&
 				    eligible(pid.intValue) && hasextras(pid.intValue))
 					[owners addObject:pid];
 			}

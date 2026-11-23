@@ -28,21 +28,14 @@ static Class provider_class;
 static Ivar implementation, storage;
 static char backdrop_key, fill_key;
 
-static struct material *
-state(id provider)
-{
-	return provider ? (struct material *)((char *)provider +
-	    ivar_getOffset(storage)) : NULL;
-}
+static struct material *state(id provider) { return provider ? (struct material *)((char *)provider + ivar_getOffset(storage)) : NULL; }
 
 static id
 provider(id view)
 {
 	id own;
-
 	if (!view || !implementation || !provider_class ||
-	    !MSG1(BOOL, view, "isKindOfClass:", Class,
-	    objc_getClass("NSVisualEffectView")))
+	    !MSG1(BOOL, view, "isKindOfClass:", Class, objc_getClass("NSVisualEffectView")))
 		return nil;
 	own = object_getIvar(view, implementation);
 	return own && object_getClass(own) == provider_class ? own : nil;
@@ -52,35 +45,18 @@ static id
 filters(double sigma, int saturation)
 {
 	struct mak4_color_matrix color;
-	id result, filter, value;
+	id result = MSG(id, CLS("NSMutableArray"), "new"), filter, value;
 
-	result = MSG(id, CLS("NSMutableArray"), "new");
 	if (sigma > 0) {
-		filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id,
-		    STR("gaussianBlur"));
-		if (!filter)
-			goto failed;
-		value = MSG1(id, CLS("NSNumber"), "numberWithDouble:",
-		    double, sigma);
-		MSG2(void, filter, "setValue:forKey:", id, value, id,
-		    STR("inputRadius"));
-		value = MSG1(id, CLS("NSNumber"), "numberWithBool:",
-		    BOOL, YES);
-		MSG2(void, filter, "setValue:forKey:", id, value, id,
-		    STR("inputNormalizeEdges"));
+		if (!(filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id, STR("gaussianBlur")))) goto failed;
+		MSG2(void, filter, "setValue:forKey:", id, MSG1(id, CLS("NSNumber"), "numberWithDouble:", double, sigma), id, STR("inputRadius"));
+		MSG2(void, filter, "setValue:forKey:", id, MSG1(id, CLS("NSNumber"), "numberWithBool:", BOOL, YES), id, STR("inputNormalizeEdges"));
 		MSG1(void, result, "addObject:", id, filter);
 		if (saturation != 100) {
-			filter = MSG1(id, CLS("CAFilter"),
-			    "filterWithType:", id, STR("colorMatrix"));
-			if (!filter)
-				goto failed;
-			color = mak4_panel_saturation_matrix(
-			    saturation / 100.0);
-			value = MSG1(id, CLS("NSValue"),
-			    "valueWithCAColorMatrix:",
-			    struct mak4_color_matrix, color);
-			MSG2(void, filter, "setValue:forKey:", id, value, id,
-			    STR("inputColorMatrix"));
+			if (!(filter = MSG1(id, CLS("CAFilter"), "filterWithType:", id, STR("colorMatrix")))) goto failed;
+			color = mak4_panel_saturation_matrix(saturation / 100.0);
+			value = MSG1(id, CLS("NSValue"), "valueWithCAColorMatrix:", struct mak4_color_matrix, color);
+			MSG2(void, filter, "setValue:forKey:", id, value, id, STR("inputColorMatrix"));
 			MSG1(void, result, "addObject:", id, filter);
 		}
 	}
@@ -91,42 +67,30 @@ failed:
 }
 
 static void
+place(id sublayer, id layer)
+{
+	if (!sublayer) return;
+	MSG1(void, sublayer, "setFrame:", CGRect, MSG(CGRect, layer, "bounds"));
+	if (MSG(id, sublayer, "superlayer") != layer) MSG1(void, layer, "addSublayer:", id, sublayer);
+}
+
+static void
 update(id self, SEL cmd, id layer, struct parameters parameters)
 {
 	struct material *material = state(self);
-	id backdrop;
-
-	(void)cmd;
-	(void)parameters;
-	if (!layer || !material)
-		return;
-	backdrop = material->backdrop;
-	if (!backdrop)
-		return;
-	MSG1(void, backdrop, "setFrame:", CGRect,
-	    MSG(CGRect, layer, "bounds"));
-	if (MSG(id, backdrop, "superlayer") != layer)
-		MSG1(void, layer, "addSublayer:", id, backdrop);
-	if (material->fill) {
-		MSG1(void, material->fill, "setFrame:", CGRect,
-		    MSG(CGRect, layer, "bounds"));
-		if (MSG(id, material->fill, "superlayer") != layer)
-			MSG1(void, layer, "addSublayer:", id, material->fill);
-	}
+	(void)cmd; (void)parameters;
+	if (!layer || !material || !material->backdrop) return;
+	place(material->backdrop, layer);
+	place(material->fill, layer);
 }
 
 static void
 changed(id self, SEL cmd, BOOL discard)
 {
-	id view, layer;
+	id layer = MSG(id, MSG(id, self, "visualEffectView"), "layer");
 	struct parameters parameters = {0};
-
-	(void)cmd;
-	(void)discard;
-	view = MSG(id, self, "visualEffectView");
-	layer = MSG(id, view, "layer");
-	if (layer)
-		update(self, NULL, layer, parameters);
+	(void)cmd; (void)discard;
+	if (layer) update(self, NULL, layer, parameters);
 }
 
 static int
@@ -140,57 +104,38 @@ admit(void)
 		0x65, 0x64, 0xb2, 0x06, 0x08, 0x13, 0x35, 0xd3,
 		0xbd, 0xb4, 0x91, 0xa2, 0x7b, 0x73, 0x41, 0x90
 	};
-	Class view = objc_getClass("NSVisualEffectView");
-	Class base = objc_getClass("NSVisualEffectViewCoreUIImpl");
+	Class view = objc_getClass("NSVisualEffectView"), base = objc_getClass("NSVisualEffectViewCoreUIImpl");
 	Method method, reset, change, aware;
 	char name[96];
 
-	if (provider_class)
-		return 1;
+	if (provider_class) return 1;
 	implementation = class_getInstanceVariable(view, "_impl");
-	method = class_getInstanceMethod(base,
-	    sel_registerName("updateLayer:withParameters:"));
-	reset = class_getInstanceMethod(view,
-	    sel_registerName("_resetImplIfNeeded"));
-	change = class_getInstanceMethod(base,
-	    sel_registerName("reactToMaterialChangeDiscardingLayers:"));
-	aware = class_getInstanceMethod(objc_getClass("CABackdropLayer"),
-	    sel_registerName("setWindowServerAware:"));
+	method = class_getInstanceMethod(base, sel_registerName("updateLayer:withParameters:"));
+	reset = class_getInstanceMethod(view, sel_registerName("_resetImplIfNeeded"));
+	change = class_getInstanceMethod(base, sel_registerName("reactToMaterialChangeDiscardingLayers:"));
+	aware = class_getInstanceMethod(objc_getClass("CABackdropLayer"), sel_registerName("setWindowServerAware:"));
 	if (!implementation || !method || !reset || !change || !aware ||
-	    strcmp(ivar_getTypeEncoding(implementation),
-	    "@\"NSObject<NSVisualEffectViewImpl>\"") ||
-	    strcmp(method_getTypeEncoding(method),
-	    "v56@0:8@16{?=qqdb1b1b1b1b1b1b1b1}24") ||
+	    strcmp(ivar_getTypeEncoding(implementation), "@\"NSObject<NSVisualEffectViewImpl>\"") ||
+	    strcmp(method_getTypeEncoding(method), "v56@0:8@16{?=qqdb1b1b1b1b1b1b1b1}24") ||
 	    strcmp(method_getTypeEncoding(reset), "v16@0:8") ||
 	    strcmp(method_getTypeEncoding(change), "v20@0:8B16") ||
 	    strcmp(method_getTypeEncoding(aware), "v20@0:8B16") ||
-	    !mak4_symbol_uuid((const void *)method_getImplementation(aware),
-	    quartzcore) ||
-	    !mak4_symbol_uuid((const void *)method_getImplementation(reset),
-	    appkit))
+	    !mak4_symbol_uuid((const void *)method_getImplementation(aware), quartzcore) ||
+	    !mak4_symbol_uuid((const void *)method_getImplementation(reset), appkit))
 		return 0;
-	snprintf(name, sizeof(name), "MAK4PanelMaterial2_%lx",
-	    (unsigned long)(uintptr_t)admit);
-	provider_class = objc_lookUpClass(name);
-	if (!provider_class) {
-		provider_class = objc_allocateClassPair(base, name, 0);
-		if (!provider_class)
-			return 0;
-		if (!class_addIvar(provider_class, "_mak4Material",
-		    sizeof(struct material), 3, "{mak4Material=@@ii}")) {
+	snprintf(name, sizeof(name), "MAK4PanelMaterial2_%lx", (unsigned long)(uintptr_t)admit);
+	if (!(provider_class = objc_lookUpClass(name))) {
+		if (!(provider_class = objc_allocateClassPair(base, name, 0))) return 0;
+		if (!class_addIvar(provider_class, "_mak4Material", sizeof(struct material), 3, "{mak4Material=@@ii}")) {
 			objc_disposeClassPair(provider_class);
 			provider_class = Nil;
 			return 0;
 		}
 		objc_registerClassPair(provider_class);
 	}
-	storage = class_getInstanceVariable(provider_class, "_mak4Material");
-	if (!storage)
-		return 0;
-	class_replaceMethod(provider_class, method_getName(method),
-	    (IMP)update, method_getTypeEncoding(method));
-	class_replaceMethod(provider_class, method_getName(change),
-	    (IMP)changed, method_getTypeEncoding(change));
+	if (!(storage = class_getInstanceVariable(provider_class, "_mak4Material"))) return 0;
+	class_replaceMethod(provider_class, method_getName(method), (IMP)update, method_getTypeEncoding(method));
+	class_replaceMethod(provider_class, method_getName(change), (IMP)changed, method_getTypeEncoding(change));
 	return 1;
 }
 
@@ -201,20 +146,12 @@ mak4_panel_material_install(id view)
 	id own, backdrop, group, initial;
 
 	if (!view || !admit() || !MSG1(BOOL, view, "isKindOfClass:", Class,
-	    objc_getClass("NSVisualEffectView")))
-		return 0;
-	if (provider(view))
-		return 1;
-	/* Install before AppKit can create a native material producer. */
-	if (object_getIvar(view, implementation))
-		return 0;
-	own = MSG(id, (id)provider_class, "new");
-	if (!own)
-		return 0;
+	    objc_getClass("NSVisualEffectView")) || provider(view) || object_getIvar(view, implementation))
+		return provider(view) != nil;
+	if (!(own = MSG(id, (id)provider_class, "new"))) return 0;
 	material = state(own);
 	backdrop = MSG(id, CLS("CABackdropLayer"), "layer");
-	group = MSG(id, CLS("NSVisualEffectView"),
-	    "_behindWindowBackdropGroupName");
+	group = MSG(id, CLS("NSVisualEffectView"), "_behindWindowBackdropGroupName");
 	initial = filters(0, 100);
 	if (!backdrop || !group || !initial) {
 		MSG(void, initial, "release");
@@ -228,8 +165,7 @@ mak4_panel_material_install(id view)
 	MSG1(void, backdrop, "setMarginWidth:", double, 0);
 	MSG1(void, backdrop, "setFilters:", id, initial);
 	MSG(void, initial, "release");
-	objc_setAssociatedObject(own, &backdrop_key, backdrop,
-	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	objc_setAssociatedObject(own, &backdrop_key, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	material->backdrop = backdrop;
 	material->saturation = 100;
 	MSG1(void, own, "setVisualEffectView:", id, view);
@@ -247,31 +183,19 @@ mak4_panel_material_configure(id view, int strength, int saturation,
 	CGRect center = CGRectMake(0, 0, 1, 1);
 	double width, cap;
 
-	if (!own)
-		return 0;
+	if (!own) return 0;
 	material = state(own);
-	if (material->strength != strength ||
-	    material->saturation != saturation) {
-		list = filters(mak4_panel_blur_sigma(strength), saturation);
-		if (!list)
-			return 0;
+	if (material->strength != strength || material->saturation != saturation) {
+		if (!(list = filters(mak4_panel_blur_sigma(strength), saturation))) return 0;
 		MSG1(void, material->backdrop, "setFilters:", id, list);
 		MSG(void, list, "release");
 		material->strength = strength;
 		material->saturation = saturation;
 	}
-	if (!image) {
-		MSG1(void, material->backdrop, "setMask:", id, nil);
-		return 1;
-	}
-	if (!isfinite(scale) || scale <= 0 ||
-	    size.width <= 0 || size.height <= 0)
-		return 0;
-	mask = MSG(id, material->backdrop, "mask");
-	if (!mask) {
-		mask = MSG(id, CLS("CALayer"), "layer");
-		if (!mask)
-			return 0;
+	if (!image) { MSG1(void, material->backdrop, "setMask:", id, nil); return 1; }
+	if (!isfinite(scale) || scale <= 0 || size.width <= 0 || size.height <= 0) return 0;
+	if (!(mask = MSG(id, material->backdrop, "mask"))) {
+		if (!(mask = MSG(id, CLS("CALayer"), "layer"))) return 0;
 		MSG1(void, material->backdrop, "setMask:", id, mask);
 	}
 	width = CGImageGetWidth(image);
@@ -282,37 +206,27 @@ mak4_panel_material_configure(id view, int strength, int saturation,
 	MSG1(void, mask, "setContents:", CGImageRef, image);
 	MSG1(void, mask, "setContentsScale:", CGFloat, scale);
 	MSG1(void, mask, "setContentsCenter:", CGRect, center);
-	MSG1(void, mask, "setFrame:", CGRect,
-	    CGRectMake(0, 0, size.width, size.height));
+	MSG1(void, mask, "setFrame:", CGRect, CGRectMake(0, 0, size.width, size.height));
 	return 1;
 }
 
-int
-mak4_panel_material_owned(id view)
-{
-	return provider(view) != nil;
-}
+int mak4_panel_material_owned(id view) { return provider(view) != nil; }
 
 void
 mak4_panel_material_refresh(id root)
 {
 	id own, children;
-	unsigned long i, count;
-
-	if (!root)
-		return;
-	own = provider(root);
-	if (own) {
+	if (!root) return;
+	if ((own = provider(root))) {
 		/* An occluded backdrop can retain its filters without a capture. */
 		MSG(void, state(own)->backdrop, "setNeedsDisplay");
 		return;
 	}
 	children = MSG(id, root, "subviews");
-	count = MSG(unsigned long, children, "count");
-	for (i = 0; i < count; i++)
-		mak4_panel_material_refresh(MSG1(id, children, "objectAtIndex:",
-		    unsigned long, i));
+	for (unsigned long i = 0, count = mak4_count(children); i < count; i++)
+		mak4_panel_material_refresh(mak4_at(children, i));
 }
+
 int
 mak4_panel_material_fill(id view, CGColorRef color)
 {
@@ -320,29 +234,22 @@ mak4_panel_material_fill(id view, CGColorRef color)
 	struct material *material;
 	struct parameters parameters = {0};
 
-	if (!own)
-		return 0;
+	if (!own) return 0;
 	material = state(own);
 	if (!color) {
 		MSG(void, material->fill, "removeFromSuperlayer");
 		material->fill = nil;
-		objc_setAssociatedObject(own, &fill_key, nil,
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(own, &fill_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		return 1;
 	}
 	if (!material->fill) {
-		layer = MSG(id, CLS("CALayer"), "layer");
-		if (!layer)
-			return 0;
+		if (!(layer = MSG(id, CLS("CALayer"), "layer"))) return 0;
 		MSG1(void, layer, "setName:", id, STR("mak4.material.fill"));
-		objc_setAssociatedObject(own, &fill_key, layer,
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		objc_setAssociatedObject(own, &fill_key, layer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		material->fill = layer;
 	}
 	MSG1(void, material->fill, "setBackgroundColor:", CGColorRef, color);
-	layer = MSG(id, view, "layer");
-	if (layer)
-		update(own, NULL, layer, parameters);
+	if ((layer = MSG(id, view, "layer"))) update(own, NULL, layer, parameters);
 	return 1;
 }
 
@@ -352,8 +259,7 @@ mak4_panel_material_remove(id view)
 	id own = provider(view);
 	struct material *material;
 
-	if (!own)
-		return 0;
+	if (!own) return 0;
 	material = state(own);
 	MSG(void, material->backdrop, "removeFromSuperlayer");
 	MSG(void, material->fill, "removeFromSuperlayer");

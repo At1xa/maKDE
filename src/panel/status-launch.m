@@ -26,11 +26,9 @@ struct mak4_status_launches *
 mak4_status_launches_create(void)
 {
 	struct mak4_status_launches *launches = calloc(1, sizeof(*launches));
-
 	if (!launches)
 		return NULL;
-	launches->tasks = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
-	if (!launches->tasks) {
+	if (!(launches->tasks = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks))) {
 		free(launches);
 		return NULL;
 	}
@@ -51,23 +49,18 @@ mak4_status_launches_stop(struct mak4_status_launches *launches)
 }
 
 static int
-track(struct mak4_status_launches *launches, NSTask *task,
-    void (^completed)(int))
+track(struct mak4_status_launches *launches, NSTask *task, void (^completed)(int))
 {
 	NSError *error = nil;
-
 	if (!launches || launches->stopped || !completed)
 		return 0;
 	CFSetAddValue(launches->tasks, (__bridge CFTypeRef)task);
 	launches->refs++;
 	task.terminationHandler = ^(NSTask *finished) {
 		int code = finished.terminationStatus;
-
 		CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-			CFSetRemoveValue(launches->tasks,
-			    (__bridge CFTypeRef)finished);
-			if (!launches->stopped)
-				completed(code);
+			CFSetRemoveValue(launches->tasks, (__bridge CFTypeRef)finished);
+			if (!launches->stopped) completed(code);
 			release(launches);
 		});
 		CFRunLoopWakeUp(CFRunLoopGetMain());
@@ -80,64 +73,33 @@ track(struct mak4_status_launches *launches, NSTask *task,
 	return 0;
 }
 
-static NSTask *
-task(NSString *state, NSString *executable, NSArray *arguments)
+int
+mak4_status_launch(struct mak4_status_launches *launches, NSString *root,
+    NSString *state, pid_t pid, void (^finished)(int))
 {
-	NSFileHandle *log;
-	NSTask *task;
+	uint64_t birth;
 
-	log = [NSFileHandle fileHandleForWritingAtPath:
+	if (!launches || launches->stopped || !finished ||
+	    !(birth = mak4_status_owner_birth(pid)))
+		return 0;
+	NSFileHandle *log = [NSFileHandle fileHandleForWritingAtPath:
 	    [state stringByAppendingPathComponent:@"status.log"]];
 	[log seekToEndOfFile];
-	task = [NSTask new];
-	task.executableURL = [NSURL fileURLWithPath:executable];
-	task.arguments = arguments;
-	task.standardInput = NSFileHandle.fileHandleWithNullDevice;
-	if (log) {
-		task.standardOutput = log;
-		task.standardError = log;
-	}
-	return task;
-}
-
-static int
-launchstatus(struct mak4_status_launches *launches, NSString *root,
-    NSString *state, pid_t pid, uint64_t birth,
-    void (^finished)(int))
-{
-	NSTask *status;
-
-	if (launches->stopped || mak4_status_owner_birth(pid) != birth)
-		return 0;
-
-	status = task(state, [root stringByAppendingPathComponent:
-	    @"build/menubar-status"], @[root, @"on", @"--pid",
-	    @(pid).stringValue]);
-	/* Off reads this record only after the host has drained its launches. */
-	if (mak4_status_record_add([[state stringByAppendingPathComponent:
-	    @"status.pids"] fileSystemRepresentation], pid)) {
+	NSTask *status = [NSTask new];
+	status.executableURL = [NSURL fileURLWithPath:
+	    [root stringByAppendingPathComponent:@"build/menubar-status"]];
+	status.arguments = @[root, @"on", @"--pid", @(pid).stringValue];
+	status.standardInput = NSFileHandle.fileHandleWithNullDevice;
+	if (log)
+		status.standardOutput = status.standardError = log;
+	if (mak4_status_record_add([[state stringByAppendingPathComponent:@"status.pids"]
+	    fileSystemRepresentation], pid)) {
 		fprintf(stderr, "Panel: cannot record status owner %d\n", pid);
 		return 0;
 	}
 	return track(launches, status, ^(int code) {
 		finished(!code && mak4_status_owner_birth(pid) == birth);
 		if (code)
-			fprintf(stderr, "Panel: pid %d status update "
-			    "failed\n", pid);
+			fprintf(stderr, "Panel: pid %d status update failed\n", pid);
 	});
-}
-
-int
-mak4_status_launch(struct mak4_status_launches *launches,
-    NSString *root, NSString *state, pid_t pid,
-    void (^finished)(int))
-{
-	uint64_t birth;
-
-	if (!launches || launches->stopped || !finished)
-		return 0;
-	birth = mak4_status_owner_birth(pid);
-	if (!birth)
-		return 0;
-	return launchstatus(launches, root, state, pid, birth, finished);
 }

@@ -16,12 +16,10 @@
 void
 mak4_status_render_appearance(id root, double red, double green, double blue)
 {
-	id appearance;
-	double luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+	id appearance = MSG1(id, CLS("NSAppearance"), "appearanceNamed:", id,
+	    0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.5 ?
+	    STR("NSAppearanceNameDarkAqua") : STR("NSAppearanceNameAqua"));
 
-	appearance = MSG1(id, CLS("NSAppearance"), "appearanceNamed:", id,
-	    luminance > 0.5 ? STR("NSAppearanceNameDarkAqua") :
-	    STR("NSAppearanceNameAqua"));
 	if (root && appearance && MSG(id, root, "appearance") != appearance)
 		MSG1(void, root, "setAppearance:", id, appearance);
 }
@@ -41,12 +39,10 @@ CGPoint
 mak4_status_content_origin(id root, id view, CGSize cell, CGFloat scale)
 {
 	CGRect bounds = MSG(CGRect, view, "bounds");
-	CGPoint origin, inset = CGPointZero;
+	CGPoint origin = tray_content_rect(cell, bounds.size, scale).origin;
+	CGPoint inset = view != root ?
+	    MSG2(CGRect, view, "convertRect:toView:", CGRect, bounds, id, root).origin : CGPointZero;
 
-	origin = tray_content_rect(cell, bounds.size, scale).origin;
-	if (view != root)
-		inset = MSG2(CGRect, view, "convertRect:toView:", CGRect, bounds,
-		    id, root).origin;
 	return CGPointMake(origin.x - inset.x, origin.y - inset.y);
 }
 
@@ -66,29 +62,24 @@ bitmap(struct Mak4StatusCanvas *canvas, CGSize size, CGFloat scale)
 	unsigned char *bytes;
 
 	if (size.width <= 0 || size.height <= 0 ||
-	    ceil(size.width * scale) > UINT32_MAX / 4 ||
-	    ceil(size.height * scale) > UINT32_MAX)
+	    ceil(size.width * scale) > UINT32_MAX / 4 || ceil(size.height * scale) > UINT32_MAX)
 		return 0;
 	width = (long)ceil(size.width * scale);
 	height = (long)ceil(size.height * scale);
 	if (result && MSG(long, result, "pixelsWide") == width &&
 	    MSG(long, result, "pixelsHigh") == height &&
 	    CGSizeEqualToSize(MSG(CGSize, result, "size"), size)) {
-		bytes = MSG(unsigned char *, result, "bitmapData");
-		if (!bytes)
+		if (!(bytes = MSG(unsigned char *, result, "bitmapData")))
 			return 0;
-		memset(bytes, 0,
-		    (size_t)MSG(long, result, "bytesPerRow") * height);
+		memset(bytes, 0, (size_t)MSG(long, result, "bytesPerRow") * height);
 		return result;
 	}
 	result = ((id (*)(id, SEL, unsigned char **, long, long, long, long,
-	    BOOL, BOOL, id, long, long))objc_msgSend)(
-	    MSG(id, CLS("NSBitmapImageRep"), "alloc"),
+	    BOOL, BOOL, id, long, long))objc_msgSend)(MSG(id, CLS("NSBitmapImageRep"), "alloc"),
 	    sel_registerName("initWithBitmapDataPlanes:pixelsWide:pixelsHigh:"
 	    "bitsPerSample:samplesPerPixel:hasAlpha:isPlanar:colorSpaceName:"
-	    "bytesPerRow:bitsPerPixel:"), NULL, (long)ceil(size.width * scale),
-	    (long)ceil(size.height * scale), 8, 4, YES, NO,
-	    STR("NSDeviceRGBColorSpace"), 0, 0);
+	    "bytesPerRow:bitsPerPixel:"),
+	    NULL, width, height, 8, 4, YES, NO, STR("NSDeviceRGBColorSpace"), 0, 0);
 	MSG1(void, result, "setSize:", CGSize, size);
 	if (canvas->bitmap)
 		CFRelease(canvas->bitmap);
@@ -100,10 +91,9 @@ static void
 draw(void *context)
 {
 	struct Draw *d = context;
-	CGRect bounds;
+	CGRect bounds, placement;
 	CGSize size;
 	CGContextRef cg;
-	CGRect placement;
 	id rep, graphics;
 	CGImageRef image;
 	int layered, cached;
@@ -118,39 +108,27 @@ draw(void *context)
 	if (!isfinite(d->scale) || d->scale <= 0 || !isfinite(d->width) ||
 	    !isfinite(d->height) || d->width <= 0 || d->height <= 0 ||
 	    !isfinite(size.width) || !isfinite(size.height) ||
-	    ceil(d->width * d->scale) > UINT32_MAX / 4 ||
-	    ceil(d->height * d->scale) > UINT32_MAX)
+	    ceil(d->width * d->scale) > UINT32_MAX / 4 || ceil(d->height * d->scale) > UINT32_MAX)
 		return;
 	layered = !d->root || MSG(BOOL, d->view, "wantsUpdateLayer");
-	cached = layered && d->root &&
-	    MSG(unsigned long, MSG(id, d->view, "subviews"), "count");
+	cached = layered && d->root && mak4_count(MSG(id, d->view, "subviews"));
 	if (!cached && d->canvas->bitmap) {
 		CFRelease(d->canvas->bitmap);
 		d->canvas->bitmap = NULL;
 	}
-	cg = mak4_status_canvas_begin(d->canvas,
-	    (size_t)ceil(d->width * d->scale), (size_t)ceil(d->height * d->scale));
-	if (!cg)
+	if (!(cg = mak4_status_canvas_begin(d->canvas,
+	    (size_t)ceil(d->width * d->scale), (size_t)ceil(d->height * d->scale))))
 		return;
-	/* Centred on whole device pixels, as the native bar centres it. */
-	placement = tray_content_rect(CGSizeMake(d->width, d->height), size,
-	    d->scale);
+	placement = tray_content_rect(CGSizeMake(d->width, d->height), size, d->scale);
 	CGContextScaleCTM(cg, d->scale, d->scale);
 	CGContextTranslateCTM(cg, placement.origin.x, placement.origin.y);
-	/* The bitmap cache includes subviews absent from the layer tree. */
 	if (cached) {
-		rep = bitmap(d->canvas, size, d->scale);
-		if (rep) {
-			MSG2(void, d->view,
-			    "cacheDisplayInRect:toBitmapImageRep:",
-			    CGRect, bounds, id, rep);
-			image = MSG(CGImageRef, rep, "CGImage");
-			if (image) {
+		if ((rep = bitmap(d->canvas, size, d->scale))) {
+			MSG2(void, d->view, "cacheDisplayInRect:toBitmapImageRep:", CGRect, bounds, id, rep);
+			if ((image = MSG(CGImageRef, rep, "CGImage"))) {
 				CGContextTranslateCTM(cg, 0, size.height);
 				CGContextScaleCTM(cg, 1, -1);
-				CGContextDrawImage(cg,
-				    CGRectMake(0, 0, size.width,
-				    size.height), image);
+				CGContextDrawImage(cg, CGRectMake(0, 0, size.width, size.height), image);
 			}
 		}
 	} else if (layered) {
@@ -158,14 +136,11 @@ draw(void *context)
 			CGContextTranslateCTM(cg, 0, size.height);
 			CGContextScaleCTM(cg, 1, -1);
 		}
-		MSG1(void, MSG(id, d->view, "layer"), "renderInContext:",
-		    CGContextRef, cg);
+		MSG1(void, MSG(id, d->view, "layer"), "renderInContext:", CGContextRef, cg);
 	} else {
 		graphics = MSG2(id, CLS("NSGraphicsContext"),
-		    "graphicsContextWithCGContext:flipped:", CGContextRef, cg,
-		    BOOL, 0);
-		MSG2(void, d->view, "displayRectIgnoringOpacity:inContext:",
-		    CGRect, bounds, id, graphics);
+		    "graphicsContextWithCGContext:flipped:", CGContextRef, cg, BOOL, 0);
+		MSG2(void, d->view, "displayRectIgnoringOpacity:inContext:", CGRect, bounds, id, graphics);
 	}
 	if (d->highlight) {
 		CGContextFlush(cg);
@@ -178,15 +153,12 @@ draw(void *context)
 
 IOSurfaceRef
 mak4_status_render_cached(struct Mak4StatusCanvas *canvas, id root, id view,
-    CGFloat width, CGFloat height, CGFloat scale, int highlight,
-    IOSurfaceRef current)
+    CGFloat width, CGFloat height, CGFloat scale, int highlight, IOSurfaceRef current)
 {
-	struct Draw d = {canvas, root, view, width, height, scale, highlight,
-	    current, NULL};
+	struct Draw d = {canvas, root, view, width, height, scale, highlight, current, NULL};
 
 	if (canvas->drawing)
 		return NULL;
-	/* Cocoa drawing may rebind and release the current frame. */
 	if (current)
 		CFRetain(current);
 	if (mak4_try(draw, &d))

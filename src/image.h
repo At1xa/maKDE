@@ -9,17 +9,22 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* Draw into caller-owned premultiplied sRGB RGBA8 storage. */
+static inline CGContextRef
+mak4_image_rgba_ctx(void *pixels, size_t w, size_t h)
+{
+	CGColorSpaceRef cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	CGContextRef ctx = CGBitmapContextCreate(pixels, w, h, 8, w * 4, cs,
+	    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+
+	CGColorSpaceRelease(cs);
+	return ctx;
+}
+
 static inline int
 mak4_image_draw_pixels(CGImageRef image, void *pixels, size_t w, size_t h)
 {
-	CGColorSpaceRef cs;
-	CGContextRef ctx;
+	CGContextRef ctx = mak4_image_rgba_ctx(pixels, w, h);
 
-	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	ctx = CGBitmapContextCreate(pixels, w, h, 8, w * 4, cs,
-    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-	CGColorSpaceRelease(cs);
 	if (!ctx)
 		return 0;
 	CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), image);
@@ -38,10 +43,8 @@ mak4_image_pixels_limit(CGImageRef image, size_t *out_w, size_t *out_h,
 		return NULL;
 	w = CGImageGetWidth(image);
 	h = CGImageGetHeight(image);
-	if (!w || !h || w > maximum || h > maximum)
-		return NULL;
-	buf = (unsigned char *)calloc(w * h * 4, 1);
-	if (!buf)
+	if (!w || !h || w > maximum || h > maximum ||
+	    !(buf = (unsigned char *)calloc(w * h * 4, 1)))
 		return NULL;
 	if (!mak4_image_draw_pixels(image, buf, w, h)) {
 		free(buf);
@@ -63,22 +66,19 @@ mak4_image_pixels(CGImageRef image, size_t *out_w, size_t *out_h)
 static inline CGRect
 mak4_image_alpha_bounds(const unsigned char *rgba, int w, int h, int threshold)
 {
-	int minx = w, miny = h, maxx = -1, maxy = -1;
-	int x, y;
+	int minx = w, miny = h, maxx = -1, maxy = -1, x, y;
 
-	for (y = 0; y < h; ++y) {
-		for (x = 0; x < w; ++x) {
-			if (rgba[((size_t)y * (size_t)w + (size_t)x) * 4 + 3] >= threshold) {
+	for (y = 0; y < h; ++y)
+		for (x = 0; x < w; ++x)
+			if (rgba[((size_t)y * (size_t)w + (size_t)x) * 4 + 3] >=
+			    threshold) {
 				if (x < minx) minx = x;
 				if (y < miny) miny = y;
 				if (x > maxx) maxx = x;
 				if (y > maxy) maxy = y;
 			}
-		}
-	}
-	if (maxx < minx)
-		return CGRectNull;
-	return CGRectMake(minx, miny, maxx - minx + 1, maxy - miny + 1);
+	return maxx < minx ? CGRectNull
+	    : CGRectMake(minx, miny, maxx - minx + 1, maxy - miny + 1);
 }
 
 static inline int
@@ -88,15 +88,13 @@ mak4_image_equal(CGImageRef a, CGImageRef b)
 	unsigned char *pa, *pb;
 	int same;
 
-	if (!a || !b)
-		return 0;
-	if (CGImageGetWidth(a) != CGImageGetWidth(b) ||
+	if (!a || !b || CGImageGetWidth(a) != CGImageGetWidth(b) ||
 	    CGImageGetHeight(a) != CGImageGetHeight(b))
 		return 0;
 	pa = mak4_image_pixels(a, &wa, &ha);
 	pb = mak4_image_pixels(b, &wb, &hb);
 	same = pa && pb && wa == wb && ha == hb &&
-	       memcmp(pa, pb, wa * ha * 4) == 0;
+	    memcmp(pa, pb, wa * ha * 4) == 0;
 	free(pa);
 	free(pb);
 	return same;
@@ -109,11 +107,9 @@ mak4_image_load(const char *path)
 	CGImageSourceRef src;
 	CGImageRef img;
 
-	if (!path || !*path)
-		return NULL;
-	url = CFURLCreateFromFileSystemRepresentation(NULL,
-	    (const UInt8 *)path, (CFIndex)strlen(path), false);
-	if (!url)
+	if (!path || !*path ||
+	    !(url = CFURLCreateFromFileSystemRepresentation(NULL,
+	    (const UInt8 *)path, (CFIndex)strlen(path), false)))
 		return NULL;
 	src = CGImageSourceCreateWithURL(url, NULL);
 	CFRelease(url);
@@ -132,7 +128,6 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 	unsigned char *ref = mak4_image_pixels(original, &w, &h);
 	CGRect sb, rb;
 	double sx, sy, scale, x, top;
-	CGColorSpaceRef cs;
 	CGContextRef ctx;
 	CGImageRef out;
 
@@ -156,12 +151,8 @@ mak4_image_fitted(CGImageRef input, CGImageRef original, const char **err)
 	x = round(rb.origin.x + (rb.size.width - sb.size.width * scale) / 2.0) -
 	    sb.origin.x * scale;
 	top = round(rb.origin.y + (rb.size.height - sb.size.height * scale) / 2.0) -
-	      sb.origin.y * scale;
-	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
-    (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-	CGColorSpaceRelease(cs);
-	if (!ctx) {
+	    sb.origin.y * scale;
+	if (!(ctx = mak4_image_rgba_ctx(NULL, w, h))) {
 		if (err) *err = "Cannot fit image";
 		return NULL;
 	}

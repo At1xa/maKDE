@@ -125,22 +125,18 @@ QColor readColor(const QSettings &s, const QString &key, const QColor &fallback)
   return QColor(rgb[0].toInt(), rgb[1].toInt(), rgb[2].toInt());
 }
 
-Effects readEffects(const QSettings &s, const QString &group, const Effects &def) {
-  Effects e = def;
-  if (s.contains(group + "/Enable"))
-    e.enabled = s.value(group + "/Enable").toBool();
-  if (s.contains(group + "/IntensityEffect"))
-    e.intensity = s.value(group + "/IntensityEffect").toInt();
-  if (s.contains(group + "/IntensityAmount"))
-    e.intensityAmount = s.value(group + "/IntensityAmount").toDouble();
-  if (s.contains(group + "/ColorEffect"))
-    e.color = s.value(group + "/ColorEffect").toInt();
-  if (s.contains(group + "/ColorAmount"))
-    e.colorAmount = s.value(group + "/ColorAmount").toDouble();
-  if (s.contains(group + "/ContrastEffect"))
-    e.contrast = s.value(group + "/ContrastEffect").toInt();
-  if (s.contains(group + "/ContrastAmount"))
-    e.contrastAmount = s.value(group + "/ContrastAmount").toDouble();
+Effects readEffects(const QSettings &s, const QString &group, Effects e) {
+  auto set = [&](const char *k, auto &dst) {
+    if (s.contains(group + "/" + k))
+      dst = qvariant_cast<std::decay_t<decltype(dst)>>(s.value(group + "/" + k));
+  };
+  set("Enable", e.enabled);
+  set("IntensityEffect", e.intensity);
+  set("IntensityAmount", e.intensityAmount);
+  set("ColorEffect", e.color);
+  set("ColorAmount", e.colorAmount);
+  set("ContrastEffect", e.contrast);
+  set("ContrastAmount", e.contrastAmount);
   return e;
 }
 
@@ -149,15 +145,16 @@ bool loadScheme(const QString &path, Scheme &out) {
     return false;
   QSettings s(path, QSettings::IniFormat);
   out = defaultLightScheme;
-  out.buttonBackground = readColor(s, "Colors:Button/BackgroundNormal", out.buttonBackground);
-  out.buttonText = readColor(s, "Colors:Button/ForegroundNormal", out.buttonText);
-  out.windowBackground = readColor(s, "Colors:Window/BackgroundNormal", out.windowBackground);
-  out.windowText = readColor(s, "Colors:Window/ForegroundNormal", out.windowText);
-  out.viewBackground = readColor(s, "Colors:View/BackgroundNormal", out.viewBackground);
-  QColor hoverFallback = readColor(s, "Colors:Window/DecorationHover",
-      readColor(s, "Colors:Selection/BackgroundNormal", out.decorationHover));
-  out.decorationHover = readColor(s, "Colors:View/DecorationHover", hoverFallback);
-  out.negativeText = readColor(s, "Colors:Window/ForegroundNegative", out.negativeText);
+  auto rc = [&](const char *k, QColor &dst) { dst = readColor(s, k, dst); };
+  rc("Colors:Button/BackgroundNormal", out.buttonBackground);
+  rc("Colors:Button/ForegroundNormal", out.buttonText);
+  rc("Colors:Window/BackgroundNormal", out.windowBackground);
+  rc("Colors:Window/ForegroundNormal", out.windowText);
+  rc("Colors:View/BackgroundNormal", out.viewBackground);
+  rc("Colors:Selection/BackgroundNormal", out.decorationHover);
+  rc("Colors:Window/DecorationHover", out.decorationHover);
+  rc("Colors:View/DecorationHover", out.decorationHover);
+  rc("Colors:Window/ForegroundNegative", out.negativeText);
   if (s.contains("KDE/contrast"))
     out.contrast = qBound(0.0, s.value("KDE/contrast").toDouble() / 10.0, 1.0);
   out.inactive = readEffects(s, "ColorEffects:Inactive", defaultInactiveEffects);

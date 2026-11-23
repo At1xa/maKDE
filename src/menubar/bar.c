@@ -24,6 +24,7 @@
 #include "../inject/calls.h"
 #include "../inject/unload.h"
 #include "command-reply.h"
+#include "mb-objc.h"
 #include "menu-accessibility.h"
 #include "menu-control.h"
 #include "menu-input.h"
@@ -84,90 +85,38 @@ static void schedule(void);
 static void layout(void);
 static void restore(int keepcache);
 
-static void
-fail(const char *reason)
-{
-	mak4_raise(NSInternalInconsistencyException, reason);
-}
-
-static int
-active(void)
-{
-	return MSG(BOOL, NSApp, "isActive");
-}
-
-static void
-retiretitles(int on)
-{
+static void fail(const char *reason) { mak4_raise(NSInternalInconsistencyException, reason); }
+static int active(void) { return MSG(BOOL, NSApp, "isActive"); }
+static struct Mak4MenuView *data(id view) { return mak4_menu_view_data(view); }
+static void retiretitles(int on) {
 	if (!on)
 		mak4_native_titles_restore();
 	else if (!mak4_native_titles_start())
-		fail("Native title producer retirement unavailable; integrated "
-		    "replacement cannot start.");
-}
-
-static struct Mak4MenuView *
-data(id view)
-{
-	return mak4_menu_view_data(view);
+		fail("Native title producer retirement unavailable; integrated replacement cannot start.");
 }
 
 static const struct Mak4MenuEntry *
 entryat(id view, long index)
 {
-	if (!view || !data(view)->entries || index < 0)
-		return NULL;
-	return mak4_menu_model_entry(data(view)->entries, (unsigned long)index);
+	return view && data(view)->entries && index >= 0 ?
+	    mak4_menu_model_entry(data(view)->entries, (unsigned long)index) : NULL;
+}
+
+static const struct mak4_menu_source *
+rsrc(id view)
+{
+	return view && data(view)->remote ? mak4_menu_sources_find(&sources, data(view)->source) : NULL;
 }
 
 /* A remote view's slot on the host's panel; empty when not shown. */
-static CGRect
-hostedframe(id view)
-{
-	const struct mak4_menu_source *source = view && data(view)->remote ?
-	    mak4_menu_sources_find(&sources, data(view)->source) : NULL;
-
-	return source ? source->slot : CGRectZero;
-}
-
-static CGFloat
-popupedge(id view)
-{
-	const struct mak4_menu_source *source = view && data(view)->remote ?
-	    mak4_menu_sources_find(&sources, data(view)->source) : NULL;
-
-	return source ? source->popup : NAN;
-}
-
-static id
-axlabel(id view, long index)
-{
-	const struct Mak4MenuEntry *entry = entryat(view, index);
-
-	return entry ? entry->title : 0;
-}
-
-static int
-axenabled(id view, long index)
-{
-	const struct Mak4MenuEntry *entry = entryat(view, index);
-
-	return entry && MSG(BOOL, entry->item, "isEnabled");
-}
-
-static int
-axselected(id view, long index)
-{
-	return mak4_menu_session_selected(view, index);
-}
-
+static CGRect hostedframe(id view) { const struct mak4_menu_source *s = rsrc(view); return s ? s->slot : CGRectZero; }
+static CGFloat popupedge(id view) { const struct mak4_menu_source *s = rsrc(view); return s ? s->popup : NAN; }
+static id axlabel(id view, long index) { const struct Mak4MenuEntry *e = entryat(view, index); return e ? e->title : 0; }
+static int axenabled(id view, long index) { const struct Mak4MenuEntry *e = entryat(view, index); return e && MSG(BOOL, e->item, "isEnabled"); }
+static int axselected(id view, long index) { return mak4_menu_session_selected(view, index); }
 /* Sources are windowless: they belong to every Space the host shows. */
-static int
-axactive(id view)
-{
-	(void)view;
-	return 1;
-}
+static int axactive(id view) { (void)view; return 1; }
+static void axopen(id view, long index) { MSG1(void, view, "openIndex:", long, index); }
 
 static int
 axgeometry(id view, long index, struct Mak4MenuAXGeometry *geometry)
@@ -180,12 +129,6 @@ axgeometry(id view, long index, struct Mak4MenuAXGeometry *geometry)
 	geometry->remote = data(view)->remote;
 	geometry->slot = hostedframe(view);
 	return 1;
-}
-
-static void
-axopen(id view, long index)
-{
-	MSG1(void, view, "openIndex:", long, index);
 }
 
 static int
@@ -202,73 +145,28 @@ static const struct Mak4MenuAXCalls axcalls = {
 };
 
 static void track(id view, long index);
-static void
-sessionpublish(void)
-{
-	publish(0);
-}
-
-static const struct Mak4MenuSessionCalls sessioncalls = {
-	track, sessionpublish, mak4_native_events_cancel
-};
-
-static void
-viewobserver(int delta)
-{
-	observing += delta;
-}
-
-static void
-noclock(CGContextRef context, CGRect bounds, CGRect dirty)
-{
-	(void)context;
-	(void)bounds;
-	(void)dirty;
-}
-
-static void
-viewpress(id view, long index, double timestamp)
-{
-	mak4_menu_session_press(view, index, timestamp, &sessioncalls);
-}
-
-static void
-viewopen(id view, long index)
-{
-	mak4_menu_session_open(view, index, &sessioncalls);
-}
+static void sessionpublish(void) { publish(0); }
+static const struct Mak4MenuSessionCalls sessioncalls = {track, sessionpublish, mak4_native_events_cancel};
+static void viewobserver(int delta) { observing += delta; }
+static void noclock(CGContextRef context, CGRect bounds, CGRect dirty) { (void)context; (void)bounds; (void)dirty; }
+static void viewpress(id view, long index, double timestamp) { mak4_menu_session_press(view, index, timestamp, &sessioncalls); }
+static void viewopen(id view, long index) { mak4_menu_session_open(view, index, &sessioncalls); }
 
 static const struct Mak4MenuViewCalls viewcalls = {
-	schedule, viewobserver, noclock, axselected, axactive, hostedframe,
-	viewpress, viewopen
+	schedule, viewobserver, noclock, axselected, axactive, hostedframe, viewpress, viewopen
 };
 
 static void
 readinput(struct Mak4MenuInput *state)
 {
-	state->panels = 0;
-	state->views = views;
-	state->model = model;
-	state->sources = &sources;
-	state->integrated = 1;
-	state->height = height;
+	*state = (struct Mak4MenuInput){.views = views, .model = model, .sources = &sources,
+	    .integrated = 1, .height = height};
 }
 
-static CGFloat
-menuend(void)
-{
-	return mak4_menu_model_end(model, start);
-}
+static CGFloat menuend(void) { return mak4_menu_model_end(model, start); }
 
 /* Runs while an exception unwinds too (-fexceptions), as @finally did. */
-static void
-presented(int *on)
-{
-	if (!*on)
-		return;
-	mak4_native_events_remove();
-	mak4_menu_session_presentation_end();
-}
+static void presented(int *on) { if (*on) { mak4_native_events_remove(); mak4_menu_session_presentation_end(); } }
 
 static void
 popup(id view, CGRect rect, id source)
@@ -416,17 +314,15 @@ current(void)
 	if (!model)
 		return 0;
 	items = represented();
-	application = MSG(id, MSG(id, MSG(id, NSApp, "mainMenu"), "itemArray"),
-	    "firstObject");
+	application = MSG(id, MSG(id, MSG(id, NSApp, "mainMenu"), "itemArray"), "firstObject");
 	for (i = 0; i < mak4_count(items); i++) {
 		item = mak4_at(items, i);
 		if (MSG(BOOL, item, "isHidden"))
 			continue;
-		entry = mak4_menu_model_entry(model, n);
-		if (!entry || entry->item != item || !MSG1(BOOL, entry->source,
-		    "isEqual:", id, titlesource(item, item == application)))
+		entry = mak4_menu_model_entry(model, n++);
+		if (!entry || entry->item != item ||
+		    !MSG1(BOOL, entry->source, "isEqual:", id, titlesource(item, item == application)))
 			return 0;
-		n++;
 	}
 	return n == mak4_menu_model_count(model);
 }
@@ -434,16 +330,14 @@ current(void)
 static void
 build(void)
 {
-	id prepared;
+	id prepared = mak4_menu_model_create(represented(), titlesource, font,
+	    foreground, mak4_applet_hover_foreground(foreground), start, height);
 	unsigned long i;
 
-	prepared = mak4_menu_model_create(represented(), titlesource, font,
-	    foreground, mak4_applet_hover_foreground(foreground), start, height);
 	if (!prepared)
 		fail("Cannot build menu model");
 	for (i = 0; i < mak4_menu_model_count(prepared); i++)
-		if (mak4_kind(mak4_menu_model_entry(prepared, i)->source,
-		    "NSAttributedString"))
+		if (mak4_kind(mak4_menu_model_entry(prepared, i)->source, "NSAttributedString"))
 			attributed++;
 	lines += mak4_menu_model_count(prepared);
 	rebuilds++;
@@ -456,9 +350,8 @@ announce(int retiring)
 	CFStringRef object;
 
 	publish(retiring);
-	object = CFStringCreateWithFormat(NULL, NULL, CFSTR("%d %.2f"),
-	    (int)getpid(), retiring ? -1.0 : (double)menuend());
-	if (!object)
+	if (!(object = CFStringCreateWithFormat(NULL, NULL, CFSTR("%d %.2f"),
+	    (int)getpid(), retiring ? -1.0 : (double)menuend())))
 		return;
 	mak4_remote_announce((id)object);
 	CFRelease(object);
@@ -467,18 +360,17 @@ announce(int retiring)
 static id
 titles(void)
 {
-	id result = MSG(id, CLS("NSMutableArray"), "array"), title;
+	id result = mb_arr(), title;
 	const struct Mak4MenuEntry *entry;
 	unsigned long i;
 
 	for (i = 0; i < mak4_menu_model_count(model); i++) {
 		entry = mak4_menu_model_entry(model, i);
-		title = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+		title = mb_dict();
 		mak4_put(title, "title", entry->title ? entry->title : STR(""));
 		mak4_put(title, "x", mak4_number(CGRectGetMinX(entry->rect)));
 		mak4_put(title, "width", mak4_number(entry->rect.size.width));
-		mak4_put(title, "enabled", MSG1(id, CLS("NSNumber"), "numberWithBool:",
-		    BOOL, MSG(BOOL, entry->item, "isEnabled")));
+		mak4_put(title, "enabled", mak4_boolean(MSG(BOOL, entry->item, "isEnabled")));
 		MSG1(void, result, "addObject:", id, title);
 	}
 	return result;
@@ -489,8 +381,7 @@ static void
 publish(int retiring)
 {
 	const struct mak4_menu_source *source;
-	id list = MSG(id, CLS("NSMutableArray"), "array"), surface, view, body;
-	id shown, message;
+	id list = mb_arr(), surface, view, body, shown, message;
 	CGRect slot;
 	unsigned long i;
 	double width = ceil(menuend());
@@ -501,21 +392,20 @@ publish(int retiring)
 		if (!(source = mak4_menu_sources_find(&sources, data(view)->source)))
 			continue;
 		slot = hostedframe(view);
-		surface = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+		surface = mb_dict();
 		mak4_put(surface, "window", mak4_integer(source->id));
 		mak4_put(surface, "port", mak4_remote_own_port());
 		mak4_put(surface, "target", STR(source->key));
 		mak4_put(surface, "width", mak4_number(width > 1 ? width : 1));
 		mak4_put(surface, "height", mak4_number(slot.size.width <= 0 ||
-		    slot.size.height <= 0 ? MSG(CGRect, view, "frame").size.height :
-		    slot.size.height));
+		    slot.size.height <= 0 ? MSG(CGRect, view, "frame").size.height : slot.size.height));
 		mak4_put(surface, "inset", mak4_number(start));
 		mak4_put(surface, "titles", shown);
 		mak4_put(surface, "open", mak4_integer(mak4_menu_session.view == view ?
 		    mak4_menu_session.index : -1));
 		MSG1(void, list, "addObject:", id, surface);
 	}
-	body = MSG(id, CLS("NSMutableDictionary"), "dictionary");
+	body = mb_dict();
 	mak4_put(body, "pid", mak4_integer(getpid()));
 	mak4_put(body, "end", mak4_number(retiring ? -1 : menuend()));
 	mak4_put(body, "surfaces", list);
@@ -526,12 +416,8 @@ publish(int retiring)
 	mak4_remote_publish("menu", message);
 }
 
-static void
-adoptall(void)
-{
-	unsigned long i;
-
-	for (i = 0; i < mak4_count(views); i++)
+static void adoptall(void) {
+	for (unsigned long i = 0; i < mak4_count(views); i++)
 		MSG1(void, mak4_at(views, i), "adopt:", id, model);
 }
 
@@ -543,8 +429,7 @@ flush(void)
 	flushpending = 0;
 	if (!installed)
 		return;
-	rebuilt = !current();
-	if (rebuilt)
+	if ((rebuilt = !current()))
 		build();
 	adoptall();
 	if (rebuilt) {
@@ -561,7 +446,7 @@ flush(void)
 static void
 schedule(void)
 {
-	if (!MSG(BOOL, CLS("NSThread"), "isMainThread")) {
+	if (!mak4_mainthread()) {
 		dispatch_group_enter(mak4_calls());
 		dispatch_async(dispatch_get_main_queue(), ^{
 			schedule();
@@ -584,9 +469,8 @@ static size_t
 targets(struct mak4_space_target *found, char *signature)
 {
 	char key[KEY];
-	size_t n, i;
+	size_t n = mak4_space_targets(0, found, TARGETS), i;
 
-	n = mak4_space_targets(0, found, TARGETS);
 	if (n > TARGETS)
 		n = TARGETS;
 	*signature = 0;
@@ -614,14 +498,16 @@ visibility(int on)
 	}
 }
 
-/* A source's open menu closes; -openIndex: releases the view once tracking
- * returns. */
-static void
-dispose(id view)
+static id
+findview(id list, uint32_t source)
 {
-	MSG(void, view, "detach");
-	mak4_menu_session_dispose(view, 0);
+	for (unsigned long i = 0; i < mak4_count(list); i++)
+		if (data(mak4_at(list, i))->source == source)
+			return mak4_at(list, i);
+	return 0;
 }
+
+static void dispose(id view) { MSG(void, view, "detach"); mak4_menu_session_dispose(view, 0); }
 
 static struct mak4_surface
 surfacefor(CGRect screen, int fullscreen)
@@ -639,7 +525,7 @@ layoutsources(const struct mak4_space_target *found, size_t n)
 	CGRect screens[TARGETS];
 	const struct mak4_menu_source *source;
 	struct mak4_surface surface;
-	id previous, view, candidate;
+	id previous, view;
 	unsigned long i, k;
 	double width = ceil(menuend());
 
@@ -651,27 +537,18 @@ layoutsources(const struct mak4_space_target *found, size_t n)
 	/* In the owner app: on allocation failure the previous sources stay. */
 	if (mak4_menu_sources_sync(&sources, names, screens, n) < 0)
 		return;
-	previous = views ? views : MSG(id, CLS("NSMutableArray"), "array");
+	previous = views ? views : mb_arr();
 	CFRetain(previous);
-	mak4_assign(&views, MSG(id, CLS("NSMutableArray"), "array"));
+	mak4_assign(&views, mb_arr());
 	for (i = 0; i < sources.n; i++) {
 		source = &sources.v[i];
 		surface = surfacefor(found[i].frame, found[i].fullscreen);
-		view = 0;
-		for (k = 0; k < mak4_count(previous); k++) {
-			candidate = mak4_at(previous, k);
-			if (data(candidate)->source == source->id) {
-				view = candidate;
-				break;
-			}
-		}
-		if (view) {
+		if ((view = findview(previous, source->id))) {
 			CFRetain(view);
 			MSG1(void, previous, "removeObjectIdenticalTo:", id, view);
 			MSG(id, view, "autorelease");
 		} else {
-			view = mak4_menu_view_create(CGRectZero, &viewcalls, &axcalls);
-			if (!view)
+			if (!(view = mak4_menu_view_create(CGRectZero, &viewcalls, &axcalls)))
 				fail("Cannot create menu view");
 			data(view)->remote = YES;
 			data(view)->source = source->id;
@@ -692,17 +569,14 @@ layout(void)
 {
 	struct mak4_space_target found[TARGETS];
 	struct mak4_surface s;
-	id first, name, chosen = 0, text;
+	id first = MSG(id, MSG(id, CLS("NSScreen"), "screens"), "firstObject");
+	id name, chosen = 0, text;
 	CGFloat size = 14;
-	size_t n;
+	size_t n = targets(found, spacekey);
 
-	n = targets(found, spacekey);
-	/* Plasma's applet area starts at the content inset, the same on every
-	 * display. */
-	first = MSG(id, MSG(id, CLS("NSScreen"), "screens"), "firstObject");
+	/* Plasma's applet area starts at the content inset, the same on every display. */
 	if (first) {
-		s = surfacefor(MSG(CGRect, first, "frame"),
-		    mak4_native_fullscreen(mak4_screen_display(first)));
+		s = surfacefor(MSG(CGRect, first, "frame"), mak4_native_fullscreen(mak4_screen_display(first)));
 		height = s.thickness;
 		start = CGRectGetMinX(s.content) - CGRectGetMinX(s.frame);
 	}
@@ -710,11 +584,9 @@ layout(void)
 		size = MSG(double, text, "doubleValue");
 	size = size < 8 ? 8 : size > 32 ? 32 : size;
 	if ((name = mak4_get(configuration, "font")))
-		chosen = MSG2(id, CLS("NSFont"), "fontWithName:size:", id, name,
-		    CGFloat, size);
+		chosen = MSG2(id, CLS("NSFont"), "fontWithName:size:", id, name, CGFloat, size);
 	if (!chosen)
-		chosen = MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat,
-		    size);
+		chosen = MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", CGFloat, size);
 	mak4_assign(&font, chosen);
 	mak4_assign(&foreground, mak4_surface_color(mak4_get(configuration, "text"),
 	    MSG(id, CLS("NSColor"), "whiteColor")));
@@ -725,31 +597,21 @@ layout(void)
 
 /* Process-wide retire slot. Selectors are uniqued across images, so every
  * build sees the same key. */
-static const void *
-retirekey(void)
-{
-	return sel_registerName("mak4MenubarBarRetire");
-}
-
+static const void *retirekey(void) { return sel_registerName("mak4MenubarBarRetire"); }
 static void retire(void);
-
 /* A newer build retires this one through the slot. */
-static void (^const retireblock)(void) = ^{
-	retire();
-};
+static void (^const retireblock)(void) = ^{ retire(); };
 
 static void
 unobserve(void)
 {
-	CFIndex i, n;
+	CFIndex i, n = observers ? CFArrayGetCount(observers) : 0;
 
 	if (!observers)
 		return;
-	n = CFArrayGetCount(observers);
 	for (i = 0; i + 1 < n; i += 2)
 		MSG1(void, (id)CFArrayGetValueAtIndex(observers, i),
-		    "removeObserver:", id, (id)CFArrayGetValueAtIndex(observers,
-		    i + 1));
+		    "removeObserver:", id, (id)CFArrayGetValueAtIndex(observers, i + 1));
 	observing -= (unsigned long)(n / 2);
 	CFRelease(observers);
 	observers = NULL;
@@ -770,19 +632,16 @@ restore(int keepcache)
 	unobserve();
 	for (i = 0; i < mak4_count(views); i++)
 		dispose(mak4_at(views, i));
-	mak4_assign(&views, 0);
 	mak4_menu_sources_free(&sources);
 	spacekey[0] = 0;
-	mak4_assign(&configuration, 0);
-	mak4_assign(&model, 0);
-	mak4_assign(&font, 0);
-	mak4_assign(&foreground, 0);
 	overview = 0;
+	id *slots[] = {&views, &configuration, &model, &font, &foreground};
+	for (i = 0; i < sizeof(slots) / sizeof(*slots); i++)
+		mak4_assign(slots[i], 0);
 	if (!keepcache)
 		mak4_panel_cache_clear();
-	if (objc_getAssociatedObject(NSApp, retirekey()) == (id)retireblock)
-		objc_setAssociatedObject(NSApp, retirekey(), 0,
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	if (mb_assoc(NSApp, retirekey()) == (id)retireblock)
+		mb_setassoc(NSApp, retirekey(), 0);
 }
 
 /*
@@ -793,9 +652,8 @@ restore(int keepcache)
 static int
 ready(void)
 {
-	if (installed || mak4_menu_session.view)
-		return 0;
-	return mak4_popup_hold_remove() && mak4_native_events_remove() &&
+	return !installed && !mak4_menu_session.view &&
+	    mak4_popup_hold_remove() && mak4_native_events_remove() &&
 	    mak4_menu_view_clear() && mak4_menu_ax_clear() &&
 	    mak4_menu_model_clear() && mak4_popup_menu_clear();
 }
@@ -805,102 +663,44 @@ static void
 retire(void)
 {
 	restore(0);
-	mak4_unload_later((const void *)&mak4_menubar_bar_call, control,
-	    mak4_calls(), ready, &pending);
+	mak4_unload_later((const void *)&mak4_menubar_bar_call, control, mak4_calls(), ready, &pending);
 }
 
 static void
-observe(id center, id name, id object, void (^callback)(id))
+observe(id center, id name, void (^callback)(id))
 {
-	id token;
+	id token = MSG4(id, center, "addObserverForName:object:queue:usingBlock:",
+	    id, name, id, 0, id, MSG(id, CLS("NSOperationQueue"), "mainQueue"),
+	    void (^)(id), ^(id note) { if (installed) callback(note); });
 
-	token = MSG4(id, center, "addObserverForName:object:queue:usingBlock:",
-	    id, name, id, object, id, MSG(id, CLS("NSOperationQueue"),
-	    "mainQueue"), void (^)(id), ^(id note) {
-		if (installed)
-			callback(note);
-	});
 	CFArrayAppendValue(observers, center);
 	CFArrayAppendValue(observers, token);
 	observing++;
 }
 
-static id
-local(void)
-{
-	return MSG(id, CLS("NSNotificationCenter"), "defaultCenter");
-}
-
-static id
-workspace(void)
-{
-	return MSG(id, MSG(id, CLS("NSWorkspace"), "sharedWorkspace"),
-	    "notificationCenter");
-}
-
-static id
-distributed(void)
-{
-	return MSG(id, CLS("NSDistributedNotificationCenter"), "defaultCenter");
-}
-
-static int
-equal(id object, const char *text)
-{
-	return object && MSG1(BOOL, object, "isEqual:", id, STR(text));
-}
+static int equal(id object, const char *text) { return object && MSG1(BOOL, object, "isEqual:", id, STR(text)); }
 
 static void
 watch(void)
 {
-	id names[3] = {NSMenuDidAddItemNotification,
-	    NSMenuDidRemoveItemNotification, NSMenuDidChangeItemNotification};
+	id local = mb_nc();
+	id workspace = MSG(id, MSG(id, CLS("NSWorkspace"), "sharedWorkspace"), "notificationCenter");
+	id distributed = mb_dnc();
+	id names[3] = {NSMenuDidAddItemNotification, NSMenuDidRemoveItemNotification, NSMenuDidChangeItemNotification};
 	int i;
 
 	observers = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	observe(local(), NSWindowDidEnterFullScreenNotification, 0, ^(id note) {
-		(void)note;
-		if (active())
-			visibility(1);
+	observe(local, NSWindowDidEnterFullScreenNotification, ^(id n) { (void)n; if (active()) visibility(1); });
+	observe(local, NSWindowDidExitFullScreenNotification, ^(id n) { (void)n; if (active()) visibility(1); });
+	observe(local, NSApplicationDidBecomeActiveNotification, ^(id n) { (void)n; visibility(1); });
+	observe(local, NSApplicationDidResignActiveNotification, ^(id n) { (void)n; visibility(0); });
+	observe(local, NSApplicationDidChangeScreenParametersNotification, ^(id n) { (void)n; layout(); retiretitles(1); });
+	observe(workspace, NSWorkspaceActiveSpaceDidChangeNotification, ^(id n) { (void)n; retiretitles(1); visibility(active()); });
+	observe(distributed, STR("org.mak4.panel.menu-request"), ^(id n) {
+		(void)n; mak4_assign(&published, 0); publish(0); if (active()) visibility(1);
 	});
-	observe(local(), NSWindowDidExitFullScreenNotification, 0, ^(id note) {
-		(void)note;
-		if (active())
-			visibility(1);
-	});
-	observe(local(), NSApplicationDidBecomeActiveNotification, 0,
-	    ^(id note) {
-		(void)note;
-		visibility(1);
-	});
-	observe(local(), NSApplicationDidResignActiveNotification, 0,
-	    ^(id note) {
-		(void)note;
-		visibility(0);
-	});
-	observe(local(), NSApplicationDidChangeScreenParametersNotification, 0,
-	    ^(id note) {
-		(void)note;
-		layout();
-		retiretitles(1);
-	});
-	observe(workspace(), NSWorkspaceActiveSpaceDidChangeNotification, 0,
-	    ^(id note) {
-		(void)note;
-		retiretitles(1);
-		visibility(active());
-	});
-	observe(distributed(), STR("org.mak4.panel.menu-request"), 0,
-	    ^(id note) {
-		(void)note;
-		mak4_assign(&published, 0);
-		publish(0);
-		if (active())
-			visibility(1);
-	});
-	observe(distributed(), STR("org.mak4.panel.overview"), 0, ^(id note) {
-		id object = MSG(id, note, "object");
-
+	observe(distributed, STR("org.mak4.panel.overview"), ^(id n) {
+		id object = MSG(id, n, "object");
 		if (!equal(object, "0") && !equal(object, "1"))
 			return;
 		overview = equal(object, "1");
@@ -908,8 +708,8 @@ watch(void)
 			mak4_menu_session_cancel(0);
 	});
 	for (i = 0; i < 3; i++)
-		observe(local(), names[i], 0, ^(id note) {
-			if (MSG(id, note, "object") == MSG(id, NSApp, "mainMenu"))
+		observe(local, names[i], ^(id n) {
+			if (MSG(id, n, "object") == MSG(id, NSApp, "mainMenu"))
 				schedule();
 		});
 }
@@ -921,47 +721,28 @@ set(const char *path)
 	struct mak4_panel_config panel;
 	const char *error;
 	void (^live)(void);
-	id file, parsed;
+	id file = MSG1(id, STR(path ? path : ""), "stringByAppendingPathComponent:", id, STR("bar.json"));
+	id parsed = mak4_surface_read(file, 0);
 
-	file = MSG1(id, STR(path ? path : ""), "stringByAppendingPathComponent:",
-	    id, STR("bar.json"));
-	parsed = mak4_surface_read(file, 0);
 	if ((error = mak4_surface_validate_owner(parsed, 1)))
 		return error;
-	live = (void (^)(void))objc_getAssociatedObject(NSApp, retirekey());
-	if (live && live != retireblock)
+	if ((live = (void (^)(void))mb_assoc(NSApp, retirekey())) && live != retireblock)
 		live();
 	if (!mak4_native_titles_admitted(1))
-		return "ERROR: native title producer retirement unavailable; "
-		    "integrated replacement not applied.\n";
+		return "ERROR: native title producer retirement unavailable; integrated replacement not applied.\n";
 	restore(1);
 	if (!mak4_native_titles_start())
-		return "ERROR: native title producer retirement unavailable; "
-		    "native titles left intact.\n";
+		return "ERROR: native title producer retirement unavailable; native titles left intact.\n";
 	mak4_assign(&configuration, parsed);
 	installed = 1;
-	/* Windows keep clear of the panel's thickness, as under a Plasma
-	 * panel. */
+	/* Windows keep clear of the panel's thickness, as under a Plasma panel. */
 	panel = mak4_surface_config(parsed);
-	mak4_work_area_reserve(panel.location == MAK4_PANEL_LOCATION_TOP ?
-	    panel.thickness : 0);
-	objc_setAssociatedObject(NSApp, retirekey(), (id)retireblock,
-	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	mak4_work_area_reserve(panel.location == MAK4_PANEL_LOCATION_TOP ? panel.thickness : 0);
+	mb_setassoc(NSApp, retirekey(), (id)retireblock);
 	watch();
 	retiretitles(1);
 	layout();
 	return NULL;
-}
-
-static id
-sourceview(uint32_t id)
-{
-	unsigned long i;
-
-	for (i = 0; i < mak4_count(views); i++)
-		if (data(mak4_at(views, i))->source == id)
-			return mak4_at(views, i);
-	return 0;
 }
 
 /* A press on a title the panel draws ("WINDOW INDEX TIMESTAMP"), judged
@@ -971,21 +752,18 @@ sourceview(uint32_t id)
 static const char *
 remoteopen(const char *argument)
 {
+	const char *second, *third;
 	long long source;
 	long index;
 	double pressed;
 	id view;
 
-	const char *second, *third;
-
-	if (!(second = strchr(argument, ' ')) ||
-	    !(third = strchr(second + 1, ' ')) || strchr(third + 1, ' '))
+	if (!(second = strchr(argument, ' ')) || !(third = strchr(second + 1, ' ')) || strchr(third + 1, ' '))
 		return "ERROR: malformed remote-open.\n";
 	source = strtoll(argument, NULL, 10);
 	index = strtol(second + 1, NULL, 10);
 	pressed = strtod(third + 1, NULL);
-	view = installed && source > 0 && source <= UINT32_MAX ?
-	    sourceview((uint32_t)source) : 0;
+	view = installed && source > 0 && source <= UINT32_MAX ? findview(views, (uint32_t)source) : 0;
 	if (!view)
 		return "ERROR: no such menu source.\n";
 	CFRetain(view);
@@ -1032,11 +810,9 @@ remotelayout(const char *argument)
 		if (!mak4_kind(window, "NSNumber") || !mak4_kind(rect, "NSString"))
 			continue;
 		source = MSG(long long, window, "longLongValue");
-		if (source <= 0 || source > UINT32_MAX)
-			continue;
-		mak4_menu_sources_place(&sources, (uint32_t)source,
-		    NSRectFromString(rect), mak4_kind(edge, "NSNumber") ?
-		    MSG(double, edge, "doubleValue") : NAN);
+		if (source > 0 && source <= UINT32_MAX)
+			mak4_menu_sources_place(&sources, (uint32_t)source, NSRectFromString(rect),
+			    mak4_kind(edge, "NSNumber") ? MSG(double, edge, "doubleValue") : NAN);
 	}
 	return "PASS: source layout applied.\n";
 }
@@ -1060,9 +836,8 @@ verify(char *reply, size_t size)
 	    "openMaxMs=%f, fullScreen=%d.\n",
 	    installed ? "PASS:" : "ERROR:", installed ? "on" : "off", sources.n,
 	    rebuilds, lines, observing, events.mouse, events.key,
-	    llround(mak4_work_area_reserved()), installed,
-	    llround(menuend()), attributed, active(), overview,
-	    (unsigned long long)mak4_native_space(),
+	    llround(mak4_work_area_reserved()), installed, llround(menuend()), attributed,
+	    active(), overview, (unsigned long long)mak4_native_space(),
 	    (unsigned long long)mak4_native_fullscreen_space(main, "tileSpaceID"),
 	    (unsigned long long)mak4_native_fullscreen_space(main, "wallSpaceID"),
 	    mak4_native_titles_active(), mak4_native_titles_windows(),
@@ -1094,8 +869,7 @@ answer(void *context)
 		if (!control || !CFMessagePortIsValid(control)) {
 			if (control)
 				CFRelease(control);
-			control = mak4_menu_control_listen(
-			    (const void *)&mak4_menubar_bar_call,
+			control = mak4_menu_control_listen((const void *)&mak4_menubar_bar_call,
 			    mak4_menubar_bar_call);
 		}
 	}
@@ -1109,11 +883,9 @@ answer(void *context)
 		    "native title lifecycle restored, nativeTitleWindows=%lu.\n",
 		    mak4_native_titles_windows());
 		c->reply = c->text;
-	} else if (!strcmp(c->command, "set") &&
-	    (error = set(c->argument))) {
+	} else if (!strcmp(c->command, "set") && (error = set(c->argument))) {
 		c->reply = error;
-	} else if (!strcmp(c->command, "verify") ||
-	    !strcmp(c->command, "set")) {
+	} else if (!strcmp(c->command, "verify") || !strcmp(c->command, "set")) {
 		verify(c->text, sizeof(c->text));
 		c->reply = c->text;
 	} else
@@ -1126,7 +898,7 @@ mak4_menubar_bar_call(const char *command, const char *argument)
 {
 	struct Call c = {command, argument ? argument : "", NULL, {0}};
 
-	if (MSG(BOOL, CLS("NSThread"), "isMainThread"))
+	if (mak4_mainthread())
 		answer(&c);
 	else
 		dispatch_sync_f(dispatch_get_main_queue(), &c, answer);
@@ -1136,6 +908,5 @@ mak4_menubar_bar_call(const char *command, const char *argument)
 __attribute__((constructor)) static void
 listen(void)
 {
-	control = mak4_menu_control_listen((const void *)&listen,
-	    mak4_menubar_bar_call);
+	control = mak4_menu_control_listen((const void *)&listen, mak4_menubar_bar_call);
 }

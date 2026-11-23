@@ -12,6 +12,7 @@
 
 #include "../objc.h"
 #include "../objc-hook.h"
+#include "mb-objc.h"
 #include "status-lifecycle.h"
 #include "status-contract.h"
 #include "status-model.h"
@@ -19,111 +20,65 @@
 #include "status-entry.h"
 #include "status-order-key.h"
 
-/* NSSquareStatusItemLength, NSVariableStatusItemLength. */
 #define SQUARE (-2.0)
 #define VARIABLE (-1.0)
 
 enum {
-	WINDOW_INIT,
-	INIT,
-	WAKE,
-	SCENE_WAKE,
-	LOCAL_WAKE,
-	SCENE_REQUEST,
-	SCENE_CONNECT,
-	VARIANT_CONNECT,
-	REPLICANTS,
-	ADJUST,
-	VISIBLE,
-	VIEW,
-	NAME,
-	SCENE_NAME,
-	UNINSTALL,
-	AUTOSAVE,
-	CELL_ITEM,
-	FRAME,
-	SCREEN,
-	HOOK_COUNT
+	WINDOW_INIT, INIT, WAKE, SCENE_WAKE, LOCAL_WAKE, SCENE_REQUEST,
+	SCENE_CONNECT, VARIANT_CONNECT, REPLICANTS, ADJUST, VISIBLE, VIEW,
+	NAME, SCENE_NAME, UNINSTALL, AUTOSAVE, CELL_ITEM, FRAME, SCREEN, HOOK_COUNT
 };
-struct HookSpec {
-	const char *selector;
-	const char *encoding;
-	IMP replacement;
-};
-
+struct HookSpec { const char *cls, *selector, *encoding; IMP replacement; };
 typedef id (*Init)(id, SEL, id, double, long, long, id);
 
 extern id NSApp;
 
 static struct mak4_hook hooks[HOOK_COUNT];
-static Ivar windowfield, viewfield;
-static Ivar sceneinvalid, sceneidentifier;
-static id items, inert;	/* owned weak NSHashTables */
-/* Inert item -> its detached window. */
-static id detached;	/* owned NSMapTable */
-static id stopping;
-static id cells;	/* owned NSMapTable: weak cell -> weak item */
+static Ivar windowfield, viewfield, sceneinvalid, sceneidentifier;
+static id items, inert, detached, stopping, cells;
 static void (*changed)(void);
 static int active, sizing, customviews, constructing;
 static char lifecycle_error[192];
 
-const char *
-mak4_status_lifecycle_error(void)
-{
-	return lifecycle_error;
-}
+const char *mak4_status_lifecycle_error(void) { return lifecycle_error; }
+int mak4_status_requires_window(id view) { return mak4_status_view_requires_window(view); }
 
-static int
-reject(const char *reason)
-{
-	snprintf(lifecycle_error, sizeof(lifecycle_error), "%s", reason);
-	return 0;
-}
+static int reject(const char *reason) { snprintf(lifecycle_error, sizeof(lifecycle_error), "%s", reason); return 0; }
+static void drop(id d, const char *k) { MSG1(void, d, "removeObjectForKey:", id, STR(k)); }
+static const void *statekey(void) { return sel_registerName("mak4StatusLifecycleState"); }
+static id state(id item) { id e = active ? mb_assoc(item, statekey()) : 0; return mak4_flag(mak4_get(e, "restoring")) ? 0 : e; }
+static void notify(void) { if (active && changed) changed(); }
+static void manual(id view) { MSG1(void, view, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, YES); }
+static void unflag(int **flagp) { **flagp = 0; }
+static CGRect slotof(id entry) { return MSG(CGRect, mak4_get(entry, "slot"), "rectValue"); }
+static int contains(id array, id object) { return MSG1(BOOL, array, "containsObject:", id, object); }
+
 static int restoreitems(id restore);
 static id initializewindow(id self, SEL selector, id item);
-static id initialize(id self, SEL selector, id bar, double length,
-    long priority, long order, id activeitem);
+static id initialize(id self, SEL selector, id bar, double length, long priority, long order, id activeitem);
 
-/* Dictionary access with heap-string keys (objc.h STR). */
-
-static void
-drop(id dictionary, const char *key)
-{
-	MSG1(void, dictionary, "removeObjectForKey:", id, STR(key));
+static id alloc_status_window(id item) {
+	id w = MSG1(id, MSG(id, CLS("NSStatusBarWindow"), "alloc"), "initForStatusItem:", id, item);
+	return w ? MSG(id, w, "autorelease") : 0;
 }
 
-int
-mak4_status_requires_window(id view)
-{
-	return mak4_status_view_requires_window(view);
+static void autoterm(int enable) {
+	MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
+	    enable ? "enableAutomaticTermination:" : "disableAutomaticTermination:",
+	    id, STR("mak4 status window"));
 }
 
-static const void *
-statekey(void)
-{
-	return sel_registerName("mak4StatusLifecycleState");
+static void dropcell(id view) {
+	id cell;
+	if (mak4_kind(view, "NSButton") && (cell = MSG(id, view, "cell")))
+		MSG1(void, cells, "removeObjectForKey:", id, cell);
 }
 
-static id
-state(id item)
-{
-	id entry;
+struct Dispose { id item, entry, window; };
 
-	entry = active ? objc_getAssociatedObject(item, statekey()) : 0;
-	return mak4_flag(mak4_get(entry, "restoring")) ? 0 : entry;
-}
-
-struct Dispose {
-	id item, entry, window;
-};
-
-static void
-disposework(void *context)
-{
+static void disposework(void *context) {
 	struct Dispose *d = context;
-
-	if (mak4_get(d->entry, "modelWindow") ?
-	    mak4_status_model_dispose(d->item, d->window) :
+	if (mak4_get(d->entry, "modelWindow") ? mak4_status_model_dispose(d->item, d->window) :
 	    mak4_status_dispose_backings(d->item, d->window) != 0) {
 		if (mak4_flag(mak4_get(d->entry, "modelContext")) &&
 		    !mak4_status_model_attach(d->window, mak4_get(d->entry, "root")))
@@ -132,14 +87,10 @@ disposework(void *context)
 	}
 }
 
-static void
-disposebackings(id item)
-{
+static void disposebackings(id item) {
 	struct Dispose d = {item, state(item), 0};
-
 	d.window = mak4_get(d.entry, "retiredWindow");
-	if (!d.window || mak4_flag(mak4_get(d.entry, "disposing")))
-		return;
+	if (!d.window || mak4_flag(mak4_get(d.entry, "disposing"))) return;
 	mak4_put(d.entry, "disposing", mak4_boolean(1));
 	CFRetain(d.window);
 	if (mak4_try(disposework, &d)) {
@@ -151,134 +102,57 @@ disposebackings(id item)
 	drop(d.entry, "disposing");
 }
 
-static int
-admitted(void)
-{
-	Class item = objc_getClass("NSStatusItem");
-
-	if (!mak4_status_contract())
-		return 0;
-	windowfield = class_getInstanceVariable(item, "_fWindow");
-	viewfield = class_getInstanceVariable(item, "_fView");
-	return 1;
-}
-
-static void
-notify(void)
-{
-	if (active && changed)
-		changed();
-}
-
-static void
-track(id item)
-{
+static void track(id item) {
 	const void *key = sel_registerName("mak4StatusLifecycleNextIdentity");
-	uint64_t identity;
-	id entry, window, value;
+	id value = mb_assoc(NSApp, key), window, entry;
+	uint64_t identity = value ? MSG(unsigned long long, value, "unsignedLongLongValue") : 0;
 	long number;
-
-	if (state(item))
-		return;
-	value = objc_getAssociatedObject(NSApp, key);
-	identity = value ? MSG(unsigned long long, value,
-	    "unsignedLongLongValue") : 0;
-	if (identity < UINT64_C(0x100000000))
-		identity = UINT64_C(0x100000000);
-	if (identity == INT64_MAX)
-		abort();
-	objc_setAssociatedObject(NSApp, key, MSG1(id, CLS("NSNumber"),
-	    "numberWithUnsignedLongLong:", unsigned long long, identity + 1),
-	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	if (state(item)) return;
+	if (identity < UINT64_C(0x100000000)) identity = UINT64_C(0x100000000);
+	if (identity == INT64_MAX) abort();
+	mb_setassoc(NSApp, key, mb_u64(identity + 1));
 	window = object_getIvar(item, windowfield);
 	number = window ? MSG(long, window, "windowNumber") : 0;
-	entry = MSG(id, CLS("NSMutableDictionary"), "dictionary");
-	mak4_put(entry, "identity", MSG1(id, CLS("NSNumber"),
-	    "numberWithUnsignedLongLong:", unsigned long long, identity));
-	mak4_put(entry, "sequence", MSG1(id, CLS("NSNumber"),
-	    "numberWithUnsignedLongLong:", unsigned long long,
-	    mak4_status_order_key(item, number > 0 ? (uint64_t)number : 0,
-	    identity)));
-	objc_setAssociatedObject(item, statekey(), entry,
-	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	entry = mb_dict();
+	mak4_put(entry, "identity", mb_u64(identity));
+	mak4_put(entry, "sequence", mb_u64(mak4_status_order_key(item, number > 0 ? (uint64_t)number : 0, identity)));
+	mb_setassoc(item, statekey(), entry);
 	MSG1(void, items, "addObject:", id, item);
 }
 
-static void
-manual(id view)
-{
-	MSG1(void, view, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL,
-	    YES);
-}
-
-/* Resets the flag while an exception unwinds too, as @finally did. */
-static void
-unflag(int **flagp)
-{
-	**flagp = 0;
-}
-
-static id
-selfconstraints(id view)
-{
-	id saved = MSG(id, CLS("NSMutableArray"), "array");
-	id constraints = MSG(id, view, "constraints"), constraint;
-	unsigned long i;
-
-	for (i = 0; i < mak4_count(constraints); i++) {
-		constraint = mak4_at(constraints, i);
-		if (MSG(BOOL, constraint, "isActive") &&
-		    MSG(id, constraint, "firstItem") == view &&
-		    !MSG(id, constraint, "secondItem"))
-			MSG1(void, saved, "addObject:", id, constraint);
+static id selfconstraints(id view) {
+	id saved = mb_arr(), constraints = MSG(id, view, "constraints"), c;
+	for (unsigned long i = 0; i < mak4_count(constraints); i++) {
+		c = mak4_at(constraints, i);
+		if (MSG(BOOL, c, "isActive") && MSG(id, c, "firstItem") == view && !MSG(id, c, "secondItem"))
+			MSG1(void, saved, "addObject:", id, c);
 	}
 	return saved;
 }
 
-/*
- * Layout state of a swapped view: its active self constraints and its
- * translatesAutoresizingMaskIntoConstraints flag, both kept in the entry.
- * savelayout records and deactivates the constraints of view (none when
- * view is 0); restorelayout puts the flag back, applies frame if given,
- * then reactivates constraints.
- */
-static id
-savelayout(id entry, id view)
-{
+static id savelayout(id entry, id view) {
 	id saved = selfconstraints(view);
-
 	mak4_put(entry, "constraints", saved);
-	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
-	    saved);
+	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id, saved);
 	return saved;
 }
 
-static void
-restorelayout(id view, id entry, id constraints, const CGRect *frame)
-{
+static void restorelayout(id view, id entry, id constraints, const CGRect *frame) {
 	id saved = mak4_get(entry, "translates");
-
-	if (saved)
-		MSG1(void, view,
-		    "setTranslatesAutoresizingMaskIntoConstraints:", BOOL,
-		    mak4_flag(saved));
-	if (frame)
-		MSG1(void, view, "setFrame:", CGRect, *frame);
-	MSG1(void, CLS("NSLayoutConstraint"), "activateConstraints:", id,
-	    constraints);
+	if (saved) MSG1(void, view, "setTranslatesAutoresizingMaskIntoConstraints:", BOOL, mak4_flag(saved));
+	if (frame) MSG1(void, view, "setFrame:", CGRect, *frame);
+	MSG1(void, CLS("NSLayoutConstraint"), "activateConstraints:", id, constraints);
 }
 
 static void
 resize(id item, id entry)
 {
-	id content, root, button, previous, cell;
+	id content = MSG(id, item, "view"), button = content ? 0 : MSG(id, item, "button");
+	id root, previous;
 	CGRect frame;
-	CGSize size;
 	CGFloat width, thickness;
 	int context;
 
-	content = MSG(id, item, "view");
-	button = content ? 0 : MSG(id, item, "button");
 	if (!content)
 		content = button;
 	if (!content)
@@ -286,16 +160,14 @@ resize(id item, id entry)
 	if ((previous = mak4_get(entry, "view")) != content) {
 		context = mak4_status_requires_window(content);
 		if (previous) {
-			restorelayout(previous, entry,
-			    mak4_get(entry, "constraints"), 0);
+			restorelayout(previous, entry, mak4_get(entry, "constraints"), 0);
 			savelayout(entry, context ? 0 : content);
 		}
-		if (mak4_kind(previous, "NSButton") && (cell = MSG(id, previous, "cell")))
-			MSG1(void, cells, "removeObjectForKey:", id, cell);
+		dropcell(previous);
 		MSG(void, mak4_get(entry, "root"), "removeFromSuperview");
 		mak4_put(entry, "view", content);
-		mak4_put(entry, "frame", MSG1(id, CLS("NSValue"), "valueWithRect:",
-		    CGRect, MSG(CGRect, content, "frame")));
+		mak4_put(entry, "frame", MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
+		    MSG(CGRect, content, "frame")));
 		if (button)
 			drop(entry, "translates");
 		else
@@ -304,21 +176,20 @@ resize(id item, id entry)
 		if (!context)
 			manual(content);
 		if (button) {
-			root = MSG1(id, MSG(id, CLS("NSView"), "alloc"),
-			    "initWithFrame:", CGRect, CGRectMake(0, 0, 22, 22));
+			root = MSG1(id, MSG(id, CLS("NSView"), "alloc"), "initWithFrame:", CGRect, CGRectMake(0, 0, 22, 22));
 			MSG1(void, root, "addSubview:", id, button);
-			MSG2(void, cells, "setObject:forKey:", id, item, id,
-			    MSG(id, button, "cell"));
+			MSG2(void, cells, "setObject:forKey:", id, item, id, MSG(id, button, "cell"));
 			mak4_put(entry, "root", root);
 			CFRelease(root);
 		} else
 			mak4_put(entry, "root", content);
 	}
 	root = mak4_get(entry, "root");
-	if (button)
+	if (button) {
 		manual(button);
-	if (button && MSG(id, button, "superview") != root)
-		MSG1(void, root, "addSubview:", id, button);
+		if (MSG(id, button, "superview") != root)
+			MSG1(void, root, "addSubview:", id, button);
+	}
 	thickness = MSG(CGFloat, MSG(id, item, "statusBar"), "thickness");
 	if (!(thickness > 0))
 		thickness = 22;
@@ -326,215 +197,103 @@ resize(id item, id entry)
 	if (width == SQUARE)
 		width = thickness;
 	else if (width == VARIABLE)
-		width = button ? MSG(CGSize, MSG(id, button, "cell"),
-		    "cellSize").width : MSG(CGRect, content, "frame").size.width;
+		width = button ? MSG(CGSize, MSG(id, button, "cell"), "cellSize").width :
+		    MSG(CGRect, content, "frame").size.width;
 	if (!(width > 0))
 		width = 1;
-	frame = CGRectMake(0, 0, width, button ? thickness :
-	    MSG(CGRect, content, "frame").size.height);
-	size = MSG(CGRect, root, "frame").size;
-	if (!CGSizeEqualToSize(size, frame.size))
+	frame = CGRectMake(0, 0, width, button ? thickness : MSG(CGRect, content, "frame").size.height);
+	if (!CGSizeEqualToSize(MSG(CGRect, root, "frame").size, frame.size))
 		MSG1(void, root, "setFrameSize:", CGSize, frame.size);
 	if (button && !CGRectEqualToRect(MSG(CGRect, button, "frame"), frame))
 		MSG1(void, button, "setFrame:", CGRect, frame);
 }
 
-static void
-syncitem(id item)
-{
+static void syncitem(id item) {
 	id entry = state(item);
 	int unused = 0, *guard __attribute__((cleanup(unflag))) = &unused;
-
-	if (!entry || sizing || mak4_flag(mak4_get(entry, "removed")))
-		return;
-	guard = &sizing;
-	sizing = 1;
+	if (!entry || sizing || mak4_flag(mak4_get(entry, "removed"))) return;
+	guard = &sizing; sizing = 1;
 	resize(item, entry);
 }
 
-static id
-initializewindow(id self, SEL selector, id item)
-{
-	if (mak4_mainthread() && constructing && active) {
-		MSG(void, self, "release");
-		return 0;
-	}
-	return ((id (*)(id, SEL, id))hooks[WINDOW_INIT].original)(self,
-	    selector, item);
+static id initializewindow(id self, SEL selector, id item) {
+	if (mak4_mainthread() && constructing && active) { MSG(void, self, "release"); return 0; }
+	return ((id (*)(id, SEL, id))hooks[WINDOW_INIT].original)(self, selector, item);
 }
 
-/* Subclass initializers may read the native window after calling super. */
-static int
-inheritedinit(Class class)
-{
+static int inheritedinit(Class class) {
 	Class base = objc_getClass("NSStatusItem");
 	Method *methods;
 	const char *name;
 	unsigned count, i;
 	int inherited;
-
 	for (; class && class != base; class = class_getSuperclass(class)) {
-		if (class == objc_getClass("NSStatusItemReplicant"))
-			return 0;
-		if (class == objc_getClass("NSSceneStatusItem") ||
-		    class == objc_getClass("NSLocalStatusItem"))
-			continue;
+		if (class == objc_getClass("NSStatusItemReplicant")) return 0;
+		if (class == objc_getClass("NSSceneStatusItem") || class == objc_getClass("NSLocalStatusItem")) continue;
 		methods = class_copyMethodList(class, &count);
-		inherited = 1;
-		for (i = 0; i < count; i++) {
+		for (inherited = 1, i = 0; i < count; i++) {
 			name = sel_getName(method_getName(methods[i]));
-			if (!strncmp(name, "init", 4) || !strncmp(name, "_init", 5))
-				inherited = 0;
+			if (!strncmp(name, "init", 4) || !strncmp(name, "_init", 5)) inherited = 0;
 		}
 		free(methods);
-		if (!inherited)
-			return 0;
+		if (!inherited) return 0;
 	}
 	return class == base;
 }
 
-struct Constructing {
-	int previous;
-};
+struct Constructing { int previous; };
+static void constructed(struct Constructing *c) { constructing = c->previous; }
 
-static void
-constructed(struct Constructing *c)
-{
-	constructing = c->previous;
-}
-
-static id
-initialize(id self, SEL selector, id bar, double length, long priority,
-    long order, id activeitem)
-{
+static id initialize(id self, SEL selector, id bar, double length, long priority, long order, id activeitem) {
 	id item;
 	int taking;
-
 	if (!mak4_mainthread())
-		return ((Init)hooks[INIT].original)(self, selector, bar, length,
-		    priority, order, activeitem);
+		return ((Init)hooks[INIT].original)(self, selector, bar, length, priority, order, activeitem);
 	taking = active && !activeitem && inheritedinit(object_getClass(self));
 	{
-		struct Constructing c __attribute__((cleanup(constructed))) =
-		    {constructing};
-
+		struct Constructing c __attribute__((cleanup(constructed))) = {constructing};
 		constructing = taking;
-		item = ((Init)hooks[INIT].original)(self, selector, bar, length,
-		    priority, order, activeitem);
+		item = ((Init)hooks[INIT].original)(self, selector, bar, length, priority, order, activeitem);
 	}
-	if (taking && item && !object_getIvar(item, windowfield))
-		track(item);
+	if (taking && item && !object_getIvar(item, windowfield)) track(item);
 	return item;
 }
 
-static void
-wakeitem(id self, SEL selector, int hook)
-{
-	if (state(self) || (inert &&
-	    MSG1(BOOL, inert, "containsObject:", id, self))) {
-		notify();
-		return;
-	}
+static void wakeitem(id self, SEL selector, int hook) {
+	if (state(self) || (inert && contains(inert, self))) { notify(); return; }
 	((void (*)(id, SEL))hooks[hook].original)(self, selector);
 }
+static void wake(id self, SEL selector) { wakeitem(self, selector, WAKE); }
+static void scenewake(id self, SEL selector) { wakeitem(self, selector, SCENE_WAKE); }
+static void localwake(id self, SEL selector) { wakeitem(self, selector, LOCAL_WAKE); }
+static int sceneretired(id item) { return (mak4_mainthread() && item == stopping) || state(item) || (inert && contains(inert, item)); }
+static void requestscene(id self, SEL selector) { if (!sceneretired(self)) ((void (*)(id, SEL))hooks[SCENE_REQUEST].original)(self, selector); }
 
-static void
-wake(id self, SEL selector)
-{
-	wakeitem(self, selector, WAKE);
+static BOOL connectscene(id self, SEL selector, id scene) {
+	int hook = selector == method_getName(hooks[SCENE_CONNECT].method) ? SCENE_CONNECT : VARIANT_CONNECT;
+	return !sceneretired(self) && ((BOOL (*)(id, SEL, id))hooks[hook].original)(self, selector, scene);
 }
 
-static void
-scenewake(id self, SEL selector)
-{
-	wakeitem(self, selector, SCENE_WAKE);
-}
-
-static void
-localwake(id self, SEL selector)
-{
-	wakeitem(self, selector, LOCAL_WAKE);
-}
-
-static int
-sceneretired(id item)
-{
-	return (mak4_mainthread() && item == stopping) || state(item) || (inert &&
-	    MSG1(BOOL, inert, "containsObject:", id, item));
-}
-
-static void
-requestscene(id self, SEL selector)
-{
-	if (!sceneretired(self))
-		((void (*)(id, SEL))hooks[SCENE_REQUEST].original)(self, selector);
-}
-
-static BOOL
-connectscene(id self, SEL selector, id scene)
-{
-	int hook = selector == method_getName(hooks[SCENE_CONNECT].method) ?
-	    SCENE_CONNECT : VARIANT_CONNECT;
-
-	return !sceneretired(self) &&
-	    ((BOOL (*)(id, SEL, id))hooks[hook].original)(self, selector, scene);
-}
-
-static void
-replicants(id self, SEL selector)
-{
-	if (state(self))
-		return;
-	if (MSG1(BOOL, inert, "containsObject:", id, self)) {
-		MSG(void, self, "_removeAllReplicants");
-		return;
-	}
+static void replicants(id self, SEL selector) {
+	if (state(self)) return;
+	if (contains(inert, self)) { MSG(void, self, "_removeAllReplicants"); return; }
 	((void (*)(id, SEL))hooks[REPLICANTS].original)(self, selector);
 }
 
-static void
-adjust(id self, SEL selector)
-{
-	if (state(self)) {
-		syncitem(self);
-		if (!sizing)
-			notify();
-		return;
-	}
+static void adjust(id self, SEL selector) {
+	if (state(self)) { syncitem(self); if (!sizing) notify(); return; }
 	((void (*)(id, SEL))hooks[ADJUST].original)(self, selector);
 }
 
-static void
-visible(id self, SEL selector, BOOL value)
-{
-	((void (*)(id, SEL, BOOL))hooks[VISIBLE].original)(self, selector, value);
-	/* Hosted window-backed items are untracked but still change the
-	 * layout. */
-	notify();
-}
-
-/* A new autosave name selects a new saved preferred position. */
-static void
-setname(id self, SEL selector, id value)
-{
-	((void (*)(id, SEL, id))hooks[NAME].original)(self, selector, value);
-	notify();
-}
-
-static void
-scenename(id self, SEL selector, id value)
-{
-	((void (*)(id, SEL, id))hooks[SCENE_NAME].original)(self, selector,
-	    value);
-	notify();
-}
-
-static CGRect slotof(id entry);
+static void visible(id self, SEL s, BOOL v) { ((void (*)(id, SEL, BOOL))hooks[VISIBLE].original)(self, s, v); notify(); }
+static void setname(id self, SEL s, id v) { ((void (*)(id, SEL, id))hooks[NAME].original)(self, s, v); notify(); }
+static void scenename(id self, SEL s, id v) { ((void (*)(id, SEL, id))hooks[SCENE_NAME].original)(self, s, v); notify(); }
+static void restoreone(id self) { restoreitems(MSG1(id, CLS("NSArray"), "arrayWithObject:", id, self)); notify(); }
 
 static void
 setview(id self, SEL selector, id value)
 {
-	id entry, model, single;
+	id entry, model;
 	CGRect slot;
 
 	((void (*)(id, SEL, id))hooks[VIEW].original)(self, selector, value);
@@ -543,19 +302,13 @@ setview(id self, SEL selector, id value)
 	model = mak4_get(entry, "modelWindow");
 	if (value && !customviews) {
 		syncitem(self);
-		single = MSG1(id, CLS("NSArray"), "arrayWithObject:", id, self);
-		restoreitems(single);
-		notify();
+		restoreone(self);
 		return;
 	}
 	if (value && mak4_status_requires_window(value) && !model) {
-		model = mak4_status_model_create(self);
-		if (!model) {
+		if (!(model = mak4_status_model_create(self))) {
 			syncitem(self);
-			single = MSG1(id, CLS("NSArray"), "arrayWithObject:",
-			    id, self);
-			restoreitems(single);
-			notify();
+			restoreone(self);
 			return;
 		}
 		mak4_put(entry, "modelWindow", model);
@@ -563,22 +316,17 @@ setview(id self, SEL selector, id value)
 	}
 	syncitem(self);
 	if ((entry = state(self)) && (model = mak4_get(entry, "modelWindow"))) {
-		mak4_put(entry, "modelContext",
-		    mak4_boolean(mak4_status_requires_window(value)));
+		mak4_put(entry, "modelContext", mak4_boolean(mak4_status_requires_window(value)));
 		mak4_status_model_detach(model);
 		if (mak4_flag(mak4_get(entry, "modelContext"))) {
 			if (!mak4_status_model_attach(model, mak4_get(entry, "root"))) {
-				single = MSG1(id, CLS("NSArray"),
-				    "arrayWithObject:", id, self);
-				restoreitems(single);
-				notify();
+				restoreone(self);
 				return;
 			}
 			slot = slotof(entry);
 			if (slot.size.width > 0 && slot.size.height > 0)
-				mak4_status_model_place(model, slot.origin.x,
-				    slot.origin.y, slot.size.width,
-				    slot.size.height);
+				mak4_status_model_place(model, slot.origin.x, slot.origin.y,
+				    slot.size.width, slot.size.height);
 		}
 	}
 	notify();
@@ -593,8 +341,7 @@ uninstall(id self, SEL selector)
 		((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
 		return;
 	}
-	entry = state(self);
-	if (entry) {
+	if ((entry = state(self))) {
 		mak4_status_model_detach(mak4_get(entry, "modelWindow"));
 		drop(entry, "modelWindow");
 		drop(entry, "retiredWindow");
@@ -603,93 +350,54 @@ uninstall(id self, SEL selector)
 		notify();
 	}
 	((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
-	/* Removal is final: unhooking must not give the item a window. */
 	if (inert)
 		MSG1(void, inert, "removeObject:", id, self);
 	if (detached && MSG1(id, detached, "objectForKey:", id, self)) {
 		MSG1(void, detached, "removeObjectForKey:", id, self);
-		MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-		    "enableAutomaticTermination:", id, STR("mak4 status window"));
+		autoterm(1);
 	}
 }
 
-static void
-unstopping(id *previous)
-{
-	stopping = *previous;
-}
+static void unstopping(id *previous) { stopping = *previous; }
 
-static void
-stopnative(id item)
-{
+static void stopnative(id item) {
 	id previous __attribute__((cleanup(unstopping))) = stopping;
 	int scene = mak4_kind(item, "NSSceneStatusItem");
-
-	if (!scene && !mak4_kind(item, "NSLocalStatusItem"))
-		return;
+	if (!scene && !mak4_kind(item, "NSLocalStatusItem")) return;
 	stopping = item;
 	MSG(void, item, "_uninstall");
 	if (scene) {
-		/* A later wake must request a new scene. The cancelled
-		 * request can still deliver a connection callback. */
 		object_setIvarWithStrongDefault(item, sceneidentifier, nil);
 		*((BOOL *)((char *)item + ivar_getOffset(sceneinvalid))) = NO;
 	}
 }
 
-static void
-autosave(id self, SEL selector)
-{
-	if (!state(self))
-		((void (*)(id, SEL))hooks[AUTOSAVE].original)(self, selector);
+static void autosave(id self, SEL selector) { if (!state(self)) ((void (*)(id, SEL))hooks[AUTOSAVE].original)(self, selector); }
+static id cellitem(id self, SEL selector) {
+	id item = active && cells ? MSG1(id, cells, "objectForKey:", id, self) : 0;
+	return item ? item : ((id (*)(id, SEL))hooks[CELL_ITEM].original)(self, selector);
 }
-
-static id
-cellitem(id self, SEL selector)
-{
-	id item = active && cells ? MSG1(id, cells, "objectForKey:", id, self) :
-	    0;
-
-	return item ? item :
-	    ((id (*)(id, SEL))hooks[CELL_ITEM].original)(self, selector);
-}
-
-static CGRect
-slotof(id entry)
-{
-	return MSG(CGRect, mak4_get(entry, "slot"), "rectValue");
-}
-
-static CGRect
-approximatedframe(id self, SEL selector)
-{
+static CGRect approximatedframe(id self, SEL selector) {
 	id entry = state(self);
-
-	if (entry)
-		return slotof(entry);
-	return ((CGRect (*)(id, SEL))hooks[FRAME].original)(self, selector);
+	return entry ? slotof(entry) : ((CGRect (*)(id, SEL))hooks[FRAME].original)(self, selector);
 }
 
 static id
 itemscreen(id self, SEL selector)
 {
-	id entry = state(self), screens, screen, selected = 0;
+	id entry = state(self), list, screen, selected = 0;
 	CGRect slot, intersection;
 	CGFloat area, largest = 0;
-	unsigned long i;
 
 	if (!entry)
 		return ((id (*)(id, SEL))hooks[SCREEN].original)(self, selector);
 	slot = slotof(entry);
-	screens = MSG(id, CLS("NSScreen"), "screens");
-	for (i = 0; i < mak4_count(screens); i++) {
-		screen = mak4_at(screens, i);
-		intersection = CGRectIntersection(slot, MSG(CGRect, screen,
-		    "frame"));
-		if (CGRectIsNull(intersection))
-			continue;
-		area = intersection.size.width * intersection.size.height;
-		if (area > largest) {
+	list = MSG(id, CLS("NSScreen"), "screens");
+	for (unsigned long i = 0; i < mak4_count(list); i++) {
+		screen = mak4_at(list, i);
+		intersection = CGRectIntersection(slot, MSG(CGRect, screen, "frame"));
+		if (!CGRectIsNull(intersection) &&
+		    (area = intersection.size.width * intersection.size.height) > largest) {
 			largest = area;
 			selected = screen;
 		}
@@ -697,90 +405,64 @@ itemscreen(id self, SEL selector)
 	return selected;
 }
 
-static Class
-hookclass(int i)
-{
-	if (i == WINDOW_INIT)
-		return objc_getClass("NSStatusBarWindow");
-	if (i == CELL_ITEM)
-		return objc_getClass("NSStatusBarButtonCell");
-	if (i == SCENE_WAKE || i == SCENE_NAME ||
-	    i == SCENE_REQUEST || i == SCENE_CONNECT || i == VARIANT_CONNECT)
-		return objc_getClass("NSSceneStatusItem");
-	if (i == LOCAL_WAKE)
-		return objc_getClass("NSLocalStatusItem");
-	return objc_getClass("NSStatusItem");
-}
-
 int
 mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 {
-	const struct HookSpec table[HOOK_COUNT] = {
-	    {"initForStatusItem:", "@24@0:8@16", (IMP)initializewindow},
-	    {"_initWithStatusBar:length:priority:systemInsertOrder:"
-	     "activeItem:",
-	     "@56@0:8@16d24q32q40@48", (IMP)initialize},
-	    {"_wakeStatusItem", "v16@0:8", (IMP)wake},
-	    {"_wakeStatusItem", "v16@0:8", (IMP)scenewake},
-	    {"_wakeStatusItem", "v16@0:8", (IMP)localwake},
-	    {"_requestScene", "v16@0:8", (IMP)requestscene},
-	    {"_connectScene:", "B24@0:8@16", (IMP)connectscene},
-	    {"_connectVariantViewScene:", "B24@0:8@16", (IMP)connectscene},
-	    {"_updateReplicants", "v16@0:8", (IMP)replicants},
-	    {"_adjustLength", "v16@0:8", (IMP)adjust},
-	    {"setVisible:", "v20@0:8B16", (IMP)visible},
-	    {"setView:", "v24@0:8@16", (IMP)setview},
-	    {"setAutosaveName:", "v24@0:8@16", (IMP)setname},
-	    {"setAutosaveName:", "v24@0:8@16", (IMP)scenename},
-	    {"_uninstall", "v16@0:8", (IMP)uninstall},
-	    {"_autosavePosition", "v16@0:8", (IMP)autosave},
-	    {"_statusItem", "@16@0:8", (IMP)cellitem},
-	    {"_approximatedWindowFrame",
-	     "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", (IMP)approximatedframe},
-	    {"screen", "@16@0:8", (IMP)itemscreen}};
+	static const struct HookSpec table[HOOK_COUNT] = {
+		{"NSStatusBarWindow", "initForStatusItem:", "@24@0:8@16", (IMP)initializewindow},
+		{"NSStatusItem", "_initWithStatusBar:length:priority:systemInsertOrder:activeItem:", "@56@0:8@16d24q32q40@48", (IMP)initialize},
+		{"NSStatusItem", "_wakeStatusItem", "v16@0:8", (IMP)wake},
+		{"NSSceneStatusItem", "_wakeStatusItem", "v16@0:8", (IMP)scenewake},
+		{"NSLocalStatusItem", "_wakeStatusItem", "v16@0:8", (IMP)localwake},
+		{"NSSceneStatusItem", "_requestScene", "v16@0:8", (IMP)requestscene},
+		{"NSSceneStatusItem", "_connectScene:", "B24@0:8@16", (IMP)connectscene},
+		{"NSSceneStatusItem", "_connectVariantViewScene:", "B24@0:8@16", (IMP)connectscene},
+		{"NSStatusItem", "_updateReplicants", "v16@0:8", (IMP)replicants},
+		{"NSStatusItem", "_adjustLength", "v16@0:8", (IMP)adjust},
+		{"NSStatusItem", "setVisible:", "v20@0:8B16", (IMP)visible},
+		{"NSStatusItem", "setView:", "v24@0:8@16", (IMP)setview},
+		{"NSStatusItem", "setAutosaveName:", "v24@0:8@16", (IMP)setname},
+		{"NSSceneStatusItem", "setAutosaveName:", "v24@0:8@16", (IMP)scenename},
+		{"NSStatusItem", "_uninstall", "v16@0:8", (IMP)uninstall},
+		{"NSStatusItem", "_autosavePosition", "v16@0:8", (IMP)autosave},
+		{"NSStatusBarButtonCell", "_statusItem", "@16@0:8", (IMP)cellitem},
+		{"NSStatusItem", "_approximatedWindowFrame", "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8", (IMP)approximatedframe},
+		{"NSStatusItem", "screen", "@16@0:8", (IMP)itemscreen},
+	};
 	Method method, methods[HOOK_COUNT];
-	Class class;
+	Class itemcls = objc_getClass("NSStatusItem"), scenecls = objc_getClass("NSSceneStatusItem"), type;
 	SEL selector;
-	int i;
 
 	lifecycle_error[0] = 0;
-	if (!admitted())
+	if (!mak4_status_contract())
 		return reject("native item fields or window accessor contract");
-	sceneinvalid = class_getInstanceVariable(hookclass(SCENE_WAKE), "_invalid");
-	sceneidentifier = class_getInstanceVariable(hookclass(SCENE_WAKE),
-	    "_sceneIdentifier");
+	windowfield = class_getInstanceVariable(itemcls, "_fWindow");
+	viewfield = class_getInstanceVariable(itemcls, "_fView");
+	sceneinvalid = class_getInstanceVariable(scenecls, "_invalid");
+	sceneidentifier = class_getInstanceVariable(scenecls, "_sceneIdentifier");
 	if (!sceneinvalid || strcmp(ivar_getTypeEncoding(sceneinvalid), "B") ||
-	    !sceneidentifier || strcmp(ivar_getTypeEncoding(sceneidentifier),
-	    "@\"NSString\""))
+	    !sceneidentifier || strcmp(ivar_getTypeEncoding(sceneidentifier), "@\"NSString\""))
 		return reject("native scene fields contract");
-	for (i = 0; i < HOOK_COUNT; ++i) {
-		class = hookclass(i);
+	for (int i = 0; i < HOOK_COUNT; ++i) {
+		type = objc_getClass(table[i].cls);
 		selector = sel_registerName(table[i].selector);
-		method = class_getInstanceMethod(class, selector);
-		if (!method ||
-		    strcmp(method_getTypeEncoding(method), table[i].encoding)) {
-			snprintf(lifecycle_error, sizeof(lifecycle_error),
-			    "%s %s encoding %s", class_getName(class),
-			    table[i].selector, method ?
-			    method_getTypeEncoding(method) : "missing");
+		method = type ? class_getInstanceMethod(type, selector) : NULL;
+		if (!method || strcmp(method_getTypeEncoding(method), table[i].encoding)) {
+			snprintf(lifecycle_error, sizeof(lifecycle_error), "%s %s encoding %s",
+			    type ? class_getName(type) : table[i].cls, table[i].selector,
+			    method ? method_getTypeEncoding(method) : "missing");
 			return 0;
 		}
-		if (class != hookclass(WAKE) && class_getInstanceMethod(
-		    class_getSuperclass(class), selector) == method) {
-			snprintf(lifecycle_error, sizeof(lifecycle_error),
-			    "%s %s unexpectedly inherited", class_getName(class),
-			    table[i].selector);
+		if (i != WAKE && class_getInstanceMethod(class_getSuperclass(type), selector) == method) {
+			snprintf(lifecycle_error, sizeof(lifecycle_error), "%s %s unexpectedly inherited",
+			    class_getName(type), table[i].selector);
 			return 0;
 		}
 		methods[i] = method;
 	}
-	if (!items)
-		items = MSG(id, MSG(id, CLS("NSHashTable"),
-		    "weakObjectsHashTable"), "retain");
-	if (!cells)
-		cells = MSG(id, MSG(id, CLS("NSMapTable"),
-		    "weakToWeakObjectsMapTable"), "retain");
-	for (i = 0; i < HOOK_COUNT; ++i)
+	if (!items) items = MSG(id, mb_weakset(), "retain");
+	if (!cells) cells = MSG(id, MSG(id, CLS("NSMapTable"), "weakToWeakObjectsMapTable"), "retain");
+	for (int i = 0; i < HOOK_COUNT; ++i)
 		mak4_hook_install(&hooks[i], methods[i], table[i].replacement);
 	changed = callback;
 	customviews = custom;
@@ -788,32 +470,19 @@ mak4_status_lifecycle_hook(void (*callback)(void), int custom)
 	return 1;
 }
 
-id
-mak4_status_lifecycle_items(void)
-{
-	return items ? MSG(id, items, "allObjects") :
-	    MSG(id, CLS("NSArray"), "array");
-}
+id mak4_status_lifecycle_items(void) { return items ? MSG(id, items, "allObjects") : MSG(id, CLS("NSArray"), "array"); }
 
-void
-mak4_status_lifecycle_place(id item, CGRect frame)
-{
+void mak4_status_lifecycle_place(id item, CGRect frame) {
 	id entry = state(item);
-
 	if (!entry || !isfinite(frame.origin.x) || !isfinite(frame.origin.y) ||
-	    !isfinite(frame.size.width) || !isfinite(frame.size.height) ||
-	    frame.size.width <= 0 || frame.size.height <= 0)
+	    !isfinite(frame.size.width) || !isfinite(frame.size.height) || frame.size.width <= 0 || frame.size.height <= 0)
 		return;
-	mak4_put(entry, "slot", MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
-	    frame));
+	mak4_put(entry, "slot", MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect, frame));
 	mak4_status_model_place(mak4_get(entry, "modelWindow"), frame.origin.x,
 	    frame.origin.y, frame.size.width, frame.size.height);
 }
 
-struct Retire {
-	id item, window, content, constraints;
-	int custom, context;
-};
+struct Retire { id item, window, content, constraints; int custom, context; };
 
 static void
 retirework(void *context)
@@ -822,8 +491,7 @@ retirework(void *context)
 	id entry;
 
 	stopnative(r->item);
-	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
-	    r->constraints);
+	MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id, r->constraints);
 	MSG1(void, r->window, "setStatusBarView:", id, 0);
 	track(r->item);
 	entry = state(r->item);
@@ -838,28 +506,19 @@ retirework(void *context)
 	MSG(void, r->window, "close");
 }
 
-/* Puts a failed retirement back; the native objects are as they were. */
-static void
-unretire(struct Retire *r)
-{
-	id entry = objc_getAssociatedObject(r->item, statekey()), cell;
-
-	if (entry)
-		mak4_put(entry, "restoring", mak4_boolean(1));
+static void unretire(struct Retire *r) {
+	id entry = mb_assoc(r->item, statekey());
+	if (entry) mak4_put(entry, "restoring", mak4_boolean(1));
 	object_setIvarWithStrongDefault(r->item, windowfield, r->window);
-	if (r->custom || r->context)
-		mak4_status_model_awake(r->window);
+	if (r->custom || r->context) mak4_status_model_awake(r->window);
 	MSG(void, r->content, "removeFromSuperview");
 	MSG1(void, r->window, "setStatusBarView:", id, r->content);
 	restorelayout(r->content, entry, r->constraints, 0);
 	MSG(void, r->item, "_wakeStatusItem");
-	if (mak4_kind(r->content, "NSButton") && (cell = MSG(id, r->content, "cell")))
-		MSG1(void, cells, "removeObjectForKey:", id, cell);
+	dropcell(r->content);
 	MSG1(void, items, "removeObject:", id, r->item);
-	objc_setAssociatedObject(r->item, statekey(), 0,
-	    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	if (r->custom || r->context)
-		mak4_status_model_forget(r->window);
+	mb_setassoc(r->item, statekey(), 0);
+	if (r->custom || r->context) mak4_status_model_forget(r->window);
 	fprintf(stderr, "Status retirement failed\n");
 }
 
@@ -867,32 +526,22 @@ int
 mak4_status_lifecycle_retire(id item)
 {
 	struct Retire r = {.item = item};
-	id single;
 
-	if (!active)
-		return 0;
-	if (!mak4_mainthread())
-		return reject("retirement outside main thread");
-	if (state(item))
-		return reject("item already retired");
+	if (!active) return 0;
+	if (!mak4_mainthread()) return reject("retirement outside main thread");
+	if (state(item)) return reject("item already retired");
 	r.window = object_getIvar(item, windowfield);
 	r.content = MSG(id, item, "view");
 	r.custom = r.content != 0;
 	if (r.content) {
-		if (!customviews)
-			return reject("custom view retirement disabled");
-	} else {
-		/* Subclass initialization has finished; only construction needs
-		 * the inherited-initializer gate. */
+		if (!customviews) return reject("custom view retirement disabled");
+	} else
 		r.content = MSG(id, item, "button");
-	}
-	if (!r.window || !r.content)
-		return reject("missing native window or content");
+	if (!r.window || !r.content) return reject("missing native window or content");
 	r.context = mak4_status_requires_window(r.content);
 	if ((r.custom || r.context) && !mak4_status_model_hold(r.window))
 		return reject("native window model hold contract");
 	r.constraints = selfconstraints(r.context ? 0 : r.content);
-	/* The native fields held the only references. */
 	CFRetain(r.window);
 	MSG(id, r.window, "autorelease");
 	if (mak4_try(retirework, &r)) {
@@ -902,8 +551,7 @@ mak4_status_lifecycle_retire(id item)
 	mak4_put(state(item), "retiredWindow", r.window);
 	disposebackings(item);
 	if (r.context && !mak4_status_model_context(r.window)) {
-		single = MSG1(id, CLS("NSArray"), "arrayWithObject:", id, item);
-		restoreitems(single);
+		restoreone(item);
 		return reject("windowless model context attachment");
 	}
 	lifecycle_error[0] = 0;
@@ -911,17 +559,13 @@ mak4_status_lifecycle_retire(id item)
 	return 1;
 }
 
-struct Detach {
-	id item, window, view;
-	SEL content;
-	int done;
-};
+struct Detach { id item, window, view; SEL content; int done; };
 
 static void
 detachwork(void *context)
 {
 	struct Detach *d = context;
-	id saved, keys[2], values[2];
+	id saved = mb_dict();
 
 	stopnative(d->item);
 	MSG1(void, d->window, "setReleasedWhenClosed:", BOOL, NO);
@@ -930,107 +574,57 @@ detachwork(void *context)
 	MSG(void, d->window, "close");
 	if (mak4_status_window_term(d->item, d->window) != 1)
 		return;
-	if (!detached)
-		detached = MSG(id, MSG(id, CLS("NSMapTable"),
-		    "weakToStrongObjectsMapTable"), "retain");
-	MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-	    "disableAutomaticTermination:", id, STR("mak4 status window"));
-	keys[0] = STR("window");
-	keys[1] = STR("view");
-	values[0] = d->window;
-	values[1] = d->view;
-	saved = MSG3(id, CLS("NSDictionary"), "dictionaryWithObjects:forKeys:"
-	    "count:", id *, values, id *, keys, unsigned long, 2);
+	if (!detached) detached = MSG(id, mb_weakmap(), "retain");
+	autoterm(0);
+	mak4_put(saved, "window", d->window);
+	mak4_put(saved, "view", d->view);
 	MSG2(void, detached, "setObject:forKey:", id, saved, id, d->item);
 	d->done = 1;
 }
 
-/*
- * An inert item draws nothing anywhere, so it also gives up its window.
- * The view is taken out (its width changes would
- * resize the dead window, and Control Centre's frame-change handler then
- * locks focus on the view, which raises), the window is closed and its
- * WindowServer window terminated. A window that cannot be terminated is put
- * back, so the item only stays inert. An owner left without windows (Control
- * Centre once its clock goes) would be ended by AppKit's automatic
- * termination, which launchd does not restart: it is disabled while a window
- * is detached.
- */
-static void
-detach(id item)
-{
-	struct Detach d = {item, object_getIvar(item, windowfield), 0,
-	    sel_registerName("setStatusBarView:"), 0};
+/* Detach and terminate the native window of an inert item; keep automatic termination off. */
+static void detach(id item) {
+	struct Detach d = {item, object_getIvar(item, windowfield), 0, sel_registerName("setStatusBarView:"), 0};
 	BOOL shown, released;
-
-	if (!d.window || (detached && MSG1(id, detached, "objectForKey:", id,
-	    item)))
-		return;
-	d.view = MSG(id, item, "view");
-	if (!d.view)
-		d.view = MSG(id, item, "button");
-	if (!d.view || !MSG1(BOOL, d.window, "respondsToSelector:", SEL,
-	    d.content))
-		return;
+	if (!d.window || (detached && MSG1(id, detached, "objectForKey:", id, item))) return;
+	if (!(d.view = MSG(id, item, "view"))) d.view = MSG(id, item, "button");
+	if (!d.view || !MSG1(BOOL, d.window, "respondsToSelector:", SEL, d.content)) return;
 	shown = MSG(BOOL, d.window, "isVisible");
 	released = MSG(BOOL, d.window, "isReleasedWhenClosed");
 	CFRetain(d.window);
 	MSG(id, d.window, "autorelease");
-	if (mak4_try(detachwork, &d))
-		fprintf(stderr, "Status inert window failed\n");
-	if (d.done)
-		return;
+	if (mak4_try(detachwork, &d)) fprintf(stderr, "Status inert window failed\n");
+	if (d.done) return;
 	object_setIvarWithStrongDefault(item, windowfield, d.window);
 	MSG1(void, d.window, "setReleasedWhenClosed:", BOOL, released);
 	((void (*)(id, SEL, id))objc_msgSend)(d.window, d.content, d.view);
-	if (shown)
-		MSG1(void, d.window, "orderFront:", id, 0);
+	if (shown) MSG1(void, d.window, "orderFront:", id, 0);
 }
 
-int
-mak4_status_lifecycle_inert(id item)
-{
-	if (!active || !item)
-		return 0;
-	if (!inert)
-		inert = MSG(id, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"),
-		    "retain");
+int mak4_status_lifecycle_inert(id item) {
+	if (!active || !item) return 0;
+	if (!inert) inert = MSG(id, mb_weakset(), "retain");
 	MSG1(void, inert, "addObject:", id, item);
 	MSG(void, item, "_removeAllReplicants");
 	detach(item);
 	return 1;
 }
 
-struct Fresh {
-	id item, window, view, fresh;
-	CGRect frame;
-	SEL content;
-};
+struct Fresh { id item, window, view, fresh; CGRect frame; SEL content; };
 
-static void
-freshwork(void *context)
-{
+static void freshwork(void *context) {
 	struct Fresh *f = context;
-
-	f->fresh = MSG1(id, MSG(id, CLS("NSStatusBarWindow"), "alloc"),
-	    "initForStatusItem:", id, f->item);
-	if (!f->fresh)
-		return;
-	MSG(id, f->fresh, "autorelease");
+	if (!(f->fresh = alloc_status_window(f->item))) return;
 	MSG1(void, f->fresh, "setTitle:", id, MSG(id, f->window, "title"));
 	object_setIvarWithStrongDefault(f->item, windowfield, f->fresh);
 	((void (*)(id, SEL, id))objc_msgSend)(f->fresh, f->content, f->view);
-	if (MSG(CGFloat, f->item, "length") == VARIABLE)
-		MSG1(void, f->view, "setFrame:", CGRect, f->frame);
+	if (MSG(CGFloat, f->item, "length") == VARIABLE) MSG1(void, f->view, "setFrame:", CGRect, f->frame);
 	MSG(void, f->item, "_adjustLength");
 	MSG(void, f->item, "_wakeStatusItem");
 }
 
-static void
-unfreshwork(void *context)
-{
+static void unfreshwork(void *context) {
 	struct Fresh *f = context;
-
 	stopnative(f->item);
 	MSG(void, f->item, "_removeAllReplicants");
 	((void (*)(id, SEL, id))objc_msgSend)(f->fresh, f->content, 0);
@@ -1038,27 +632,14 @@ unfreshwork(void *context)
 	MSG(void, f->fresh, "close");
 }
 
-/*
- * The terminated window cannot serve again (woken, the status bar neither
- * places nor recognises it): the item gets a fresh status window holding the
- * same view, and waking the item registers it, as when the status bar
- * creates one. Until that window is registered the item stays detached, so a
- * failure can be retried.
- */
-int
-mak4_status_lifecycle_active(id item)
-{
-	struct Fresh f = {item, 0, 0, 0, CGRectZero,
-	    sel_registerName("setStatusBarView:")};
-	id saved = item && detached ? MSG1(id, detached, "objectForKey:", id,
-	    item) : 0;
-	BOOL wasinert = inert && MSG1(BOOL, inert, "containsObject:", id, item);
+int mak4_status_lifecycle_active(id item) {
+	struct Fresh f = {item, 0, 0, 0, CGRectZero, sel_registerName("setStatusBarView:")};
+	id saved = item && detached ? MSG1(id, detached, "objectForKey:", id, item) : 0;
+	BOOL wasinert = inert && contains(inert, item);
 
-	if (wasinert)
-		MSG1(void, inert, "removeObject:", id, item);
+	if (wasinert) MSG1(void, inert, "removeObject:", id, item);
 	if (!saved) {
-		if (wasinert && object_getIvar(item, windowfield))
-			MSG(void, item, "_wakeStatusItem");
+		if (wasinert && object_getIvar(item, windowfield)) MSG(void, item, "_wakeStatusItem");
 		return 1;
 	}
 	CFRetain(saved);
@@ -1066,61 +647,36 @@ mak4_status_lifecycle_active(id item)
 	f.window = mak4_get(saved, "window");
 	f.view = mak4_get(saved, "view");
 	f.frame = MSG(CGRect, f.view, "frame");
-	if (mak4_try(freshwork, &f))
-		fprintf(stderr, "Status inert window failed\n");
-	if (f.fresh && MSG(id, f.fresh, "statusItem") == item &&
-	    MSG(long, f.fresh, "windowNumber") > 0) {
+	if (mak4_try(freshwork, &f)) fprintf(stderr, "Status inert window failed\n");
+	if (f.fresh && MSG(id, f.fresh, "statusItem") == item && MSG(long, f.fresh, "windowNumber") > 0) {
 		MSG1(void, detached, "removeObjectForKey:", id, item);
-		MSG1(void, MSG(id, CLS("NSProcessInfo"), "processInfo"),
-		    "enableAutomaticTermination:", id, STR("mak4 status window"));
+		autoterm(1);
 		return 1;
 	}
-	if (!inert)
-		inert = MSG(id, MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"),
-		    "retain");
+	if (!inert) inert = MSG(id, mb_weakset(), "retain");
 	MSG1(void, inert, "addObject:", id, item);
-	if (!f.fresh)
-		return 0;
-	if (mak4_try(unfreshwork, &f))
-		fprintf(stderr, "Status inert window failed\n");
+	if (!f.fresh) return 0;
+	if (mak4_try(unfreshwork, &f)) fprintf(stderr, "Status inert window failed\n");
 	object_setIvarWithStrongDefault(item, windowfield, 0);
 	return 0;
 }
 
-id
-mak4_status_lifecycle_state(id item)
-{
-	disposebackings(item);
-	syncitem(item);
-	return state(item);
-}
-
-static id
-entryitem(const struct Mak4StatusEntry *data)
-{
+id mak4_status_lifecycle_state(id item) { disposebackings(item); syncitem(item); return state(item); }
+static id entryitem(const struct Mak4StatusEntry *data) {
 	id item = objc_loadWeakRetained((id *)&data->item);
-
 	return item ? MSG(id, item, "autorelease") : 0;
 }
 
-static int
-contains(id array, id object)
-{
-	return MSG1(BOOL, array, "containsObject:", id, object);
-}
-
 void
-mak4_status_lifecycle_sync(id entries,
-    const struct Mak4StatusLifecycleCalls *calls)
+mak4_status_lifecycle_sync(id entries, const struct Mak4StatusLifecycleCalls *calls)
 {
-	id snapshot = mak4_status_lifecycle_items(), copy, record, root, button;
+	id snapshot = mak4_status_lifecycle_items(), copy = MSG(id, entries, "copy"), record, root, button;
 	id candidate, entry, owner, item, cell;
 	struct Mak4StatusEntry *data;
 	Class original, proxy, celloriginal, cellproxy;
 	unsigned long i, k;
 	int found, modified = 0;
 
-	copy = MSG(id, entries, "copy");
 	for (i = 0; i < mak4_count(copy); i++) {
 		candidate = mak4_at(copy, i);
 		data = calls->data(candidate);
@@ -1128,8 +684,7 @@ mak4_status_lifecycle_sync(id entries,
 			continue;
 		owner = entryitem(data);
 		record = owner ? state(owner) : 0;
-		if (!owner || !contains(snapshot, owner) ||
-		    mak4_get(record, "root") != data->root) {
+		if (!owner || !contains(snapshot, owner) || mak4_get(record, "root") != data->root) {
 			calls->remove(candidate);
 			modified = 1;
 		}
@@ -1142,32 +697,25 @@ mak4_status_lifecycle_sync(id entries,
 			continue;
 		found = 0;
 		for (k = 0; k < mak4_count(entries); k++)
-			if (entryitem(calls->data(mak4_at(entries, k))) ==
-			    item)
+			if (entryitem(calls->data(mak4_at(entries, k))) == item)
 				found = 1;
 		if (found)
 			continue;
-		entry = calls->create();
-		if (!entry)
+		if (!(entry = calls->create()))
 			mak4_raise(STR("NSMallocException"), "Cannot create status entry");
 		data = calls->data(entry);
-		button = mak4_kind(mak4_get(record, "view"), "NSButton") ?
-		    mak4_get(record, "view") : 0;
+		button = mak4_kind(mak4_get(record, "view"), "NSButton") ? mak4_get(record, "view") : 0;
 		objc_storeWeak((id *)&data->item, item);
 		mak4_assign(&data->root, root);
 		mak4_assign(&data->button, button);
 		data->raster = data->lifecycle = data->dirty = YES;
-		data->identity = MSG(unsigned long long, mak4_get(record, "identity"),
-		    "unsignedLongLongValue");
-		data->sequence = MSG(unsigned long long, mak4_get(record, "sequence"),
-		    "unsignedLongLongValue");
-		mak4_assign(&data->observers, MSG(id, CLS("NSMutableArray"), "array"));
+		data->identity = MSG(unsigned long long, mak4_get(record, "identity"), "unsignedLongLongValue");
+		data->sequence = MSG(unsigned long long, mak4_get(record, "sequence"), "unsignedLongLongValue");
+		mak4_assign(&data->observers, mb_arr());
 		data->savedFrame = MSG(CGRect, root, "frame");
-		data->savedButtonFrame = button ? MSG(CGRect, button, "frame") :
-		    CGRectZero;
+		data->savedButtonFrame = button ? MSG(CGRect, button, "frame") : CGRectZero;
 		data->savedPosts = MSG(BOOL, root, "postsFrameChangedNotifications");
-		data->savedTranslates = MSG(BOOL, root,
-		    "translatesAutoresizingMaskIntoConstraints");
+		data->savedTranslates = MSG(BOOL, root, "translatesAutoresizingMaskIntoConstraints");
 		data->savedMask = MSG(unsigned long, root, "autoresizingMask");
 		mak4_assign(&data->savedAppearance, MSG(id, root, "appearance"));
 		if (button) {
@@ -1180,39 +728,22 @@ mak4_status_lifecycle_sync(id entries,
 			data->proxy = proxy;
 			data->cellClass = celloriginal;
 			data->cellProxy = cellproxy;
-			if (proxy)
-				object_setClass(button, proxy);
-			if (cellproxy)
-				object_setClass(cell, cellproxy);
+			if (proxy) object_setClass(button, proxy);
+			if (cellproxy) object_setClass(cell, cellproxy);
 		}
 		MSG1(void, root, "setPostsFrameChangedNotifications:", BOOL, YES);
-		objc_setAssociatedObject(root,
-		    sel_registerName("mak4WindowlessTray"), mak4_boolean(1),
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		mb_setassoc(root, sel_registerName("mak4WindowlessTray"), mak4_boolean(1));
 		calls->add(entry);
 		modified = 1;
 	}
 	if (modified)
-		MSG2(void, MSG(id, CLS("NSNotificationCenter"), "defaultCenter"),
-		    "postNotificationName:object:", id,
-		    STR("org.mak4.status-items.changed"), id, 0);
+		MSG2(void, mb_nc(), "postNotificationName:object:", id, STR("org.mak4.status-items.changed"), id, 0);
 }
 
-struct Restore {
-	id restore;
-};
+struct Restore { id restore; };
+static id viewof(id item, id entry) { id v = mak4_get(entry, "view"); return v ? v : object_getIvar(item, viewfield); }
 
-static id
-viewof(id item, id entry)
-{
-	id view = mak4_get(entry, "view");
-
-	return view ? view : object_getIvar(item, viewfield);
-}
-
-static void
-restorework(void *context)
-{
+static void restorework(void *context) {
 	struct Restore *r = context;
 	id item, entry, window, view, saved;
 	CGRect frame = CGRectZero;
@@ -1220,30 +751,21 @@ restorework(void *context)
 
 	for (i = 0; i < mak4_count(r->restore); i++) {
 		item = mak4_at(r->restore, i);
-		entry = objc_getAssociatedObject(item, statekey());
-		window = mak4_get(entry, "modelWindow");
-		if (!window) {
-			window = MSG1(id, MSG(id, CLS("NSStatusBarWindow"),
-			    "alloc"), "initForStatusItem:", id, item);
-			if (window)
-				MSG(id, window, "autorelease");
-		}
-		if (!window)
+		entry = mb_assoc(item, statekey());
+		if (!(window = mak4_get(entry, "modelWindow")) && !(window = alloc_status_window(item)))
 			mak4_raise(STR("Mak4StatusRestore"), "Cannot allocate native status window");
 		mak4_put(entry, "restoreWindow", window);
 	}
 	for (i = 0; i < mak4_count(r->restore); i++) {
 		item = mak4_at(r->restore, i);
-		entry = objc_getAssociatedObject(item, statekey());
+		entry = mb_assoc(item, statekey());
 		mak4_put(entry, "restoring", mak4_boolean(1));
 		window = mak4_get(entry, "restoreWindow");
 		view = viewof(item, entry);
 		object_setIvarWithStrongDefault(item, windowfield, window);
-		if (mak4_get(entry, "modelWindow"))
-			mak4_status_model_awake(window);
+		if (mak4_get(entry, "modelWindow")) mak4_status_model_awake(window);
 		MSG(void, view, "removeFromSuperview");
-		saved = mak4_get(entry, "frame");
-		if (saved) {
+		if ((saved = mak4_get(entry, "frame"))) {
 			frame = MSG(CGRect, saved, "rectValue");
 			if (!mak4_flag(mak4_get(entry, "ownedModel")))
 				frame.size.width = MSG(CGRect, view, "frame").size.width;
@@ -1251,40 +773,29 @@ restorework(void *context)
 		}
 		MSG1(void, window, "setStatusBarView:", id, view);
 		restorelayout(view, entry, mak4_get(entry, "constraints"),
-		    MSG(CGFloat, item, "length") == VARIABLE && saved ?
-		    &frame : 0);
+		    MSG(CGFloat, item, "length") == VARIABLE && saved ? &frame : 0);
 	}
 	for (i = 0; i < mak4_count(r->restore); i++) {
 		item = mak4_at(r->restore, i);
-		((void (*)(id, SEL))hooks[ADJUST].original)(item,
-		    sel_registerName("_adjustLength"));
+		((void (*)(id, SEL))hooks[ADJUST].original)(item, sel_registerName("_adjustLength"));
 		MSG(void, item, "_wakeStatusItem");
 	}
 }
 
-static void
-unrestore(id restore)
-{
+static void unrestore(id restore) {
 	id item, entry, window, view;
-	unsigned long i;
-
-	for (i = 0; i < mak4_count(restore); i++) {
+	for (unsigned long i = 0; i < mak4_count(restore); i++) {
 		item = mak4_at(restore, i);
-		entry = objc_getAssociatedObject(item, statekey());
-		window = mak4_get(entry, "restoreWindow");
-		if (!window)
-			continue;
+		entry = mb_assoc(item, statekey());
+		if (!(window = mak4_get(entry, "restoreWindow"))) continue;
 		stopnative(item);
 		view = viewof(item, entry);
 		MSG(void, item, "_removeAllReplicants");
 		MSG1(void, window, "setStatusBarView:", id, 0);
-		MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id,
-		    mak4_get(entry, "constraints"));
-		if (!mak4_flag(mak4_get(entry, "modelContext")))
-			manual(view);
+		MSG1(void, CLS("NSLayoutConstraint"), "deactivateConstraints:", id, mak4_get(entry, "constraints"));
+		if (!mak4_flag(mak4_get(entry, "modelContext"))) manual(view);
 		MSG(void, view, "removeFromSuperview");
-		if (mak4_get(entry, "modelWindow"))
-			mak4_status_model_pause(window);
+		if (mak4_get(entry, "modelWindow")) mak4_status_model_pause(window);
 		MSG(void, window, "close");
 		object_setIvarWithStrongDefault(item, windowfield, 0);
 		mak4_put(entry, "restoring", mak4_boolean(0));
@@ -1296,67 +807,38 @@ unrestore(id restore)
 	fprintf(stderr, "Status restoration failed\n");
 }
 
-static int
-restoreitems(id restore)
-{
+static int restoreitems(id restore) {
 	struct Restore r = {restore};
-	id item, entry, view, cell;
-	unsigned long i;
-
-	if (mak4_try(restorework, &r)) {
-		unrestore(restore);
-		return 0;
-	}
-	for (i = 0; i < mak4_count(restore); i++) {
+	id item, entry;
+	if (mak4_try(restorework, &r)) { unrestore(restore); return 0; }
+	for (unsigned long i = 0; i < mak4_count(restore); i++) {
 		item = mak4_at(restore, i);
-		entry = objc_getAssociatedObject(item, statekey());
+		entry = mb_assoc(item, statekey());
 		mak4_status_model_forget(mak4_get(entry, "modelWindow"));
-		view = mak4_get(entry, "view");
-		if (mak4_kind(view, "NSButton") && (cell = MSG(id, view, "cell")))
-			MSG1(void, cells, "removeObjectForKey:", id, cell);
-		objc_setAssociatedObject(item, statekey(), 0,
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		dropcell(mak4_get(entry, "view"));
+		mb_setassoc(item, statekey(), 0);
 		MSG1(void, items, "removeObject:", id, item);
 	}
 	return 1;
 }
 
-int
-mak4_status_lifecycle_unhook(void)
-{
-	id keys;
-	unsigned long k;
-	int i, restored = 1;
-
-	if (items && !restoreitems(MSG(id, items, "allObjects")))
-		return 0;
-	keys = detached ? MSG(id, MSG(id, detached, "keyEnumerator"),
-	    "allObjects") : 0;
-	for (k = 0; k < mak4_count(keys); k++)
+int mak4_status_lifecycle_unhook(void) {
+	id keys = detached ? MSG(id, MSG(id, detached, "keyEnumerator"), "allObjects") : 0;
+	int restored = 1;
+	if (items && !restoreitems(MSG(id, items, "allObjects"))) return 0;
+	for (unsigned long k = 0; k < mak4_count(keys); k++)
 		restored &= mak4_status_lifecycle_active(mak4_at(keys, k));
-	if (!restored)
-		return 0;
+	if (!restored) return 0;
 	mak4_status_model_unhook();
-	active = 0;
-	changed = NULL;
-	if (items)
-		MSG(void, items, "removeAllObjects");
-	if (inert)
-		MSG(void, inert, "removeAllObjects");
-	if (cells)
-		MSG(void, cells, "removeAllObjects");
-	for (i = HOOK_COUNT - 1; i >= 0; --i)
-		mak4_hook_remove(&hooks[i]);
+	active = 0; changed = NULL;
+	if (items) MSG(void, items, "removeAllObjects");
+	if (inert) MSG(void, inert, "removeAllObjects");
+	if (cells) MSG(void, cells, "removeAllObjects");
+	for (int i = HOOK_COUNT - 1; i >= 0; --i) mak4_hook_remove(&hooks[i]);
 	return 1;
 }
 
-/* After unhooking: the tables the image owns. */
-void
-mak4_status_lifecycle_clear(void)
-{
-	mak4_assign(&items, 0);
-	mak4_assign(&inert, 0);
-	mak4_assign(&cells, 0);
-	if (detached && !mak4_count(detached))
-		mak4_assign(&detached, 0);
+void mak4_status_lifecycle_clear(void) {
+	mak4_assign(&items, 0); mak4_assign(&inert, 0); mak4_assign(&cells, 0);
+	if (detached && !mak4_count(detached)) mak4_assign(&detached, 0);
 }

@@ -6,25 +6,25 @@
 #include "window-spaces.h"
 
 static int
-dict_int(CFDictionaryRef dict, CFStringRef key, int *out)
+dict_num(CFDictionaryRef dict, CFStringRef key, CFNumberType type, void *out)
 {
-	CFTypeRef value;
-
-	value = CFDictionaryGetValue(dict, key);
-	if (!value || CFGetTypeID(value) != CFNumberGetTypeID())
-		return 0;
-	return CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, out);
+	CFTypeRef v = CFDictionaryGetValue(dict, key);
+	return v && CFGetTypeID(v) == CFNumberGetTypeID() &&
+	    CFNumberGetValue((CFNumberRef)v, type, out);
 }
 
 static int
-dict_double(CFDictionaryRef dict, CFStringRef key, double *out)
+ax_copy(AXUIElementRef el, CFStringRef attr, CFTypeID type, CFTypeRef *out)
 {
-	CFTypeRef value;
-
-	value = CFDictionaryGetValue(dict, key);
-	if (!value || CFGetTypeID(value) != CFNumberGetTypeID())
+	CFTypeRef v = NULL;
+	if (AXUIElementCopyAttributeValue(el, attr, &v) != kAXErrorSuccess || !v)
 		return 0;
-	return CFNumberGetValue((CFNumberRef)value, kCFNumberDoubleType, out);
+	if (type && CFGetTypeID(v) != type) {
+		CFRelease(v);
+		return 0;
+	}
+	*out = v;
+	return 1;
 }
 
 static int
@@ -35,23 +35,17 @@ normal_window_id(CFDictionaryRef info, pid_t pid, uint32_t *wid_out)
 	double alpha = 1.0;
 	int owner = 0, layer = -1, wid = 0;
 
-	if (!info || CFGetTypeID(info) != CFDictionaryGetTypeID())
-		return 0;
-	if (!dict_int(info, kCGWindowOwnerPID, &owner) || owner != (int)pid)
-		return 0;
-	if (!dict_int(info, kCGWindowLayer, &layer) || layer != 0)
-		return 0;
-	if (dict_double(info, kCGWindowAlpha, &alpha) && alpha <= 0.0)
+	if (!info || CFGetTypeID(info) != CFDictionaryGetTypeID() ||
+	    !dict_num(info, kCGWindowOwnerPID, kCFNumberIntType, &owner) ||
+	    owner != (int)pid ||
+	    !dict_num(info, kCGWindowLayer, kCFNumberIntType, &layer) || layer != 0 ||
+	    (dict_num(info, kCGWindowAlpha, kCFNumberDoubleType, &alpha) && alpha <= 0.0))
 		return 0;
 	bounds_ref = CFDictionaryGetValue(info, kCGWindowBounds);
-	if (!bounds_ref || CFGetTypeID(bounds_ref) != CFDictionaryGetTypeID())
-		return 0;
-	if (!CGRectMakeWithDictionaryRepresentation(
-	    (CFDictionaryRef)bounds_ref, &bounds))
-		return 0;
-	if (bounds.size.width <= 0.0 || bounds.size.height <= 0.0)
-		return 0;
-	if (!dict_int(info, kCGWindowNumber, &wid) || wid <= 0)
+	if (!bounds_ref || CFGetTypeID(bounds_ref) != CFDictionaryGetTypeID() ||
+	    !CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)bounds_ref, &bounds) ||
+	    bounds.size.width <= 0.0 || bounds.size.height <= 0.0 ||
+	    !dict_num(info, kCGWindowNumber, kCFNumberIntType, &wid) || wid <= 0)
 		return 0;
 	if (wid_out)
 		*wid_out = (uint32_t)wid;
@@ -63,7 +57,6 @@ window_in_managed_space(uint32_t wid, void *ctx)
 {
 	CFArrayRef spaces;
 	int found;
-
 	(void)ctx;
 	if (!(spaces = mak4_window_spaces(wid)))
 		return 0;
@@ -75,11 +68,9 @@ window_in_managed_space(uint32_t wid, void *ctx)
 static int
 onscreen(CFDictionaryRef info)
 {
-	CFTypeRef value;
-
-	value = CFDictionaryGetValue(info, kCGWindowIsOnscreen);
-	return value && CFGetTypeID(value) == CFBooleanGetTypeID() &&
-	    CFBooleanGetValue((CFBooleanRef)value);
+	CFTypeRef v = CFDictionaryGetValue(info, kCGWindowIsOnscreen);
+	return v && CFGetTypeID(v) == CFBooleanGetTypeID() &&
+	    CFBooleanGetValue((CFBooleanRef)v);
 }
 
 enum mak4_app_window_state
@@ -92,22 +83,16 @@ mak4_app_window_state_from_list(pid_t pid, CFArrayRef windows,
 	if (pid <= 0 || !windows)
 		return MAK4_APP_WINDOWS_NONE;
 	count = CFArrayGetCount(windows);
-	for (i = 0; i < count; i++) {
-		CFDictionaryRef info =
-		    (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
-
-		if (normal_window_id(info, pid, NULL) && onscreen(info))
+	for (i = 0; i < count; i++)
+		if (normal_window_id((CFDictionaryRef)CFArrayGetValueAtIndex(windows, i),
+		    pid, NULL) && onscreen((CFDictionaryRef)CFArrayGetValueAtIndex(windows, i)))
 			return MAK4_APP_WINDOWS_ONSCREEN;
-	}
 	if (!in_space)
 		in_space = window_in_managed_space;
-	for (i = 0; i < count; i++) {
-		CFDictionaryRef info =
-		    (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
-
-		if (normal_window_id(info, pid, &wid) && in_space(wid, ctx))
+	for (i = 0; i < count; i++)
+		if (normal_window_id((CFDictionaryRef)CFArrayGetValueAtIndex(windows, i),
+		    pid, &wid) && in_space(wid, ctx))
 			return MAK4_APP_WINDOWS_OFFSCREEN;
-	}
 	return MAK4_APP_WINDOWS_NONE;
 }
 
@@ -120,8 +105,7 @@ mak4_app_window_state(pid_t pid)
 	if (pid <= 0)
 		return MAK4_APP_WINDOWS_NONE;
 	windows = CGWindowListCopyWindowInfo(
-	    kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
-	    kCGNullWindowID);
+	    kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
 	state = mak4_app_window_state_from_list(pid, windows, NULL, NULL);
 	if (windows)
 		CFRelease(windows);
@@ -129,8 +113,7 @@ mak4_app_window_state(pid_t pid)
 }
 
 int
-mak4_app_needs_window_fallback(int dock_running,
-    enum mak4_app_window_state state)
+mak4_app_needs_window_fallback(int dock_running, enum mak4_app_window_state state)
 {
 	return !dock_running && state == MAK4_APP_WINDOWS_OFFSCREEN;
 }
@@ -139,38 +122,27 @@ static int
 unminimize_first_window(AXUIElementRef app)
 {
 	CFTypeRef windows_ref = NULL;
-	CFArrayRef windows;
 	CFIndex i, count;
 	int restored = 0;
 
-	if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute,
-	    &windows_ref) != kAXErrorSuccess || !windows_ref)
+	if (!ax_copy(app, kAXWindowsAttribute, CFArrayGetTypeID(), &windows_ref))
 		return 0;
-	if (CFGetTypeID(windows_ref) != CFArrayGetTypeID()) {
-		CFRelease(windows_ref);
-		return 0;
-	}
-	windows = (CFArrayRef)windows_ref;
-	count = CFArrayGetCount(windows);
+	count = CFArrayGetCount((CFArrayRef)windows_ref);
 	for (i = 0; i < count; i++) {
-		AXUIElementRef win =
-		    (AXUIElementRef)CFArrayGetValueAtIndex(windows, i);
+		AXUIElementRef win = (AXUIElementRef)CFArrayGetValueAtIndex(
+		    (CFArrayRef)windows_ref, i);
 		CFTypeRef min_ref = NULL;
+		int is_min;
 
-		if (AXUIElementCopyAttributeValue(win, kAXMinimizedAttribute,
-		    &min_ref) == kAXErrorSuccess && min_ref) {
-			int is_min = CFGetTypeID(min_ref) ==
-			    CFBooleanGetTypeID() &&
-			    CFBooleanGetValue((CFBooleanRef)min_ref);
-
-			CFRelease(min_ref);
-			if (is_min && AXUIElementSetAttributeValue(win,
-			    kAXMinimizedAttribute, kCFBooleanFalse) ==
-			    kAXErrorSuccess) {
-				AXUIElementPerformAction(win, kAXRaiseAction);
-				restored = 1;
-				break;
-			}
+		if (!ax_copy(win, kAXMinimizedAttribute, CFBooleanGetTypeID(), &min_ref))
+			continue;
+		is_min = CFBooleanGetValue((CFBooleanRef)min_ref);
+		CFRelease(min_ref);
+		if (is_min && AXUIElementSetAttributeValue(win, kAXMinimizedAttribute,
+		    kCFBooleanFalse) == kAXErrorSuccess) {
+			AXUIElementPerformAction(win, kAXRaiseAction);
+			restored = 1;
+			break;
 		}
 	}
 	CFRelease(windows_ref);
@@ -183,30 +155,17 @@ is_cmd_n_item(AXUIElementRef item)
 	CFTypeRef cmd_ref = NULL, mods_ref = NULL, enabled_ref = NULL;
 	int mods = -1, matched = 0;
 
-	if (AXUIElementCopyAttributeValue(item, kAXMenuItemCmdCharAttribute,
-	    &cmd_ref) != kAXErrorSuccess || !cmd_ref)
+	if (!ax_copy(item, kAXMenuItemCmdCharAttribute, CFStringGetTypeID(), &cmd_ref))
 		return 0;
-	if (CFGetTypeID(cmd_ref) == CFStringGetTypeID() &&
-	    CFStringCompare((CFStringRef)cmd_ref, CFSTR("N"), 0) ==
-	        kCFCompareEqualTo) {
-		if (AXUIElementCopyAttributeValue(item,
-		    kAXMenuItemCmdModifiersAttribute, &mods_ref) ==
-		        kAXErrorSuccess && mods_ref) {
-			if (CFGetTypeID(mods_ref) == CFNumberGetTypeID() &&
-			    CFNumberGetValue((CFNumberRef)mods_ref,
-			        kCFNumberIntType, &mods) && mods == 0) {
-				if (AXUIElementCopyAttributeValue(item,
-				    kAXEnabledAttribute, &enabled_ref) ==
-				        kAXErrorSuccess && enabled_ref) {
-					matched = CFGetTypeID(enabled_ref) ==
-					    CFBooleanGetTypeID() &&
-					    CFBooleanGetValue(
-					        (CFBooleanRef)enabled_ref);
-					CFRelease(enabled_ref);
-				}
-			}
-			CFRelease(mods_ref);
+	if (CFStringCompare((CFStringRef)cmd_ref, CFSTR("N"), 0) == kCFCompareEqualTo &&
+	    ax_copy(item, kAXMenuItemCmdModifiersAttribute, CFNumberGetTypeID(), &mods_ref)) {
+		if (CFNumberGetValue((CFNumberRef)mods_ref, kCFNumberIntType, &mods) &&
+		    mods == 0 &&
+		    ax_copy(item, kAXEnabledAttribute, CFBooleanGetTypeID(), &enabled_ref)) {
+			matched = CFBooleanGetValue((CFBooleanRef)enabled_ref);
+			CFRelease(enabled_ref);
 		}
+		CFRelease(mods_ref);
 	}
 	CFRelease(cmd_ref);
 	return matched;
@@ -216,69 +175,34 @@ static int
 press_new_window_menu_item(AXUIElementRef app)
 {
 	CFTypeRef bar_ref = NULL, menus_ref = NULL;
-	CFArrayRef menus;
-	CFIndex i, mcount;
+	CFIndex i, mcount, s, scount, k, icount;
 	int pressed = 0;
 
-	if (AXUIElementCopyAttributeValue(app, kAXMenuBarAttribute,
-	    &bar_ref) != kAXErrorSuccess || !bar_ref)
+	if (!ax_copy(app, kAXMenuBarAttribute, 0, &bar_ref))
 		return 0;
-	if (AXUIElementCopyAttributeValue((AXUIElementRef)bar_ref,
-	    kAXChildrenAttribute, &menus_ref) != kAXErrorSuccess ||
-	    !menus_ref) {
+	if (!ax_copy((AXUIElementRef)bar_ref, kAXChildrenAttribute, CFArrayGetTypeID(),
+	    &menus_ref)) {
 		CFRelease(bar_ref);
 		return 0;
 	}
-	if (CFGetTypeID(menus_ref) != CFArrayGetTypeID()) {
-		CFRelease(menus_ref);
-		CFRelease(bar_ref);
-		return 0;
-	}
-	menus = (CFArrayRef)menus_ref;
-	mcount = CFArrayGetCount(menus);
-	/* Skip index 0 (Apple menu). */
+	mcount = CFArrayGetCount((CFArrayRef)menus_ref);
 	for (i = 1; i < mcount && !pressed; i++) {
-		AXUIElementRef menu_item =
-		    (AXUIElementRef)CFArrayGetValueAtIndex(menus, i);
 		CFTypeRef subs_ref = NULL;
-		CFArrayRef subs;
-		CFIndex s, scount;
-
-		if (AXUIElementCopyAttributeValue(menu_item,
-		    kAXChildrenAttribute, &subs_ref) != kAXErrorSuccess ||
-		    !subs_ref)
+		if (!ax_copy((AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)menus_ref, i),
+		    kAXChildrenAttribute, CFArrayGetTypeID(), &subs_ref))
 			continue;
-		if (CFGetTypeID(subs_ref) != CFArrayGetTypeID()) {
-			CFRelease(subs_ref);
-			continue;
-		}
-		subs = (CFArrayRef)subs_ref;
-		scount = CFArrayGetCount(subs);
+		scount = CFArrayGetCount((CFArrayRef)subs_ref);
 		for (s = 0; s < scount && !pressed; s++) {
-			AXUIElementRef sub =
-			    (AXUIElementRef)CFArrayGetValueAtIndex(subs, s);
 			CFTypeRef items_ref = NULL;
-			CFArrayRef items;
-			CFIndex k, icount;
-
-			if (AXUIElementCopyAttributeValue(sub,
-			    kAXChildrenAttribute, &items_ref) !=
-			        kAXErrorSuccess || !items_ref)
+			if (!ax_copy((AXUIElementRef)CFArrayGetValueAtIndex((CFArrayRef)subs_ref, s),
+			    kAXChildrenAttribute, CFArrayGetTypeID(), &items_ref))
 				continue;
-			if (CFGetTypeID(items_ref) != CFArrayGetTypeID()) {
-				CFRelease(items_ref);
-				continue;
-			}
-			items = (CFArrayRef)items_ref;
-			icount = CFArrayGetCount(items);
+			icount = CFArrayGetCount((CFArrayRef)items_ref);
 			for (k = 0; k < icount; k++) {
-				AXUIElementRef entry =
-				    (AXUIElementRef)CFArrayGetValueAtIndex(
-				        items, k);
-
+				AXUIElementRef entry = (AXUIElementRef)CFArrayGetValueAtIndex(
+				    (CFArrayRef)items_ref, k);
 				if (is_cmd_n_item(entry)) {
-					pressed = AXUIElementPerformAction(
-					    entry, kAXPressAction) ==
+					pressed = AXUIElementPerformAction(entry, kAXPressAction) ==
 					    kAXErrorSuccess;
 					break;
 				}
@@ -298,12 +222,8 @@ mak4_app_present_window(pid_t pid)
 	AXUIElementRef app;
 	int result = 0;
 
-	if (pid <= 0)
-		return 0;
-	if (mak4_app_window_state(pid) == MAK4_APP_WINDOWS_ONSCREEN)
-		return 0;
-	app = AXUIElementCreateApplication(pid);
-	if (!app)
+	if (pid <= 0 || mak4_app_window_state(pid) == MAK4_APP_WINDOWS_ONSCREEN ||
+	    !(app = AXUIElementCreateApplication(pid)))
 		return 0;
 	AXUIElementSetMessagingTimeout(app, 0.5f);
 	if (unminimize_first_window(app))

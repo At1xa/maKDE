@@ -19,8 +19,16 @@ char *read_text(const char *path);
 /* Reads to EOF without closing fd. A partial read survives an error only when
  * partial is nonzero. Returned bytes are owned and terminated by a zero byte. */
 char *read_descriptor(int fd, int partial);
+char *mak4_read_line(const char *path, int number);
+int mak4_write_text(const char *path, const char *text);
+int mak4_env_on(const char *name);
+int mak4_starts(const char *s, const char *prefix);
+int mak4_name_cmp(const void *a, const void *b);
 void vpush(struct vec *v, const char *s);
 void vpush_owned(struct vec *v, char *s);
+void vpushv(struct vec *v, int argc, char **argv);
+void vpushf(struct vec *v, const char *fmt, ...)
+    __attribute__((format(printf, 2, 3)));
 char **vargv(struct vec *v);
 void vfree(struct vec *v);
 /* mode zero preserves the source's creation mode and an existing target's. */

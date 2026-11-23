@@ -9,34 +9,34 @@
 #include "task-badge.h"
 #include "../text-line.h"
 
-static CGPathRef pill(struct mak4_task_rect rect, double inset);
+static CGPathRef
+pill(struct mak4_task_rect r, double inset)
+{
+	CGRect rect = CGRectInset(CGRectMake(r.x, r.y, r.width, r.height), inset, inset);
+	double radius = fmin(rect.size.width, rect.size.height) / 2;
+	return CGPathCreateWithRoundedRect(rect, radius, radius, NULL);
+}
 
-/* Kirigami Window and Selection colors, with Oxygen's defaults. */
 struct mak4_badge_colors
 mak4_badge_colors(const char *path)
 {
 	struct mak4_badge_colors colors = {
-		{0, 0, 0}, {61 / 255., 174 / 255., 233 / 255.},
-		{230 / 255., 231 / 255., 232 / 255.}
+	    {0, 0, 0}, {61 / 255., 174 / 255., 233 / 255.}, {230 / 255., 231 / 255., 232 / 255.}
 	};
 	FILE *file;
 	char line[128], key[32];
 	int r, g, b;
-	double *target;
 
 	if (!path || !(file = fopen(path, "r")))
 		return colors;
 	while (fgets(line, sizeof(line), file)) {
+		double *target;
 		if (sscanf(line, "%31[a-z]=%d,%d,%d", key, &r, &g, &b) != 4)
 			continue;
 		target = !strcmp(key, "text") ? colors.text :
 		    !strcmp(key, "background") ? colors.background :
 		    !strcmp(key, "highlight") ? colors.highlight : NULL;
-		if (target) {
-			target[0] = r / 255.;
-			target[1] = g / 255.;
-			target[2] = b / 255.;
-		}
+		if (target) { target[0] = r / 255.; target[1] = g / 255.; target[2] = b / 255.; }
 	}
 	fclose(file);
 	return colors;
@@ -45,14 +45,10 @@ mak4_badge_colors(const char *path)
 void
 mak4_badge_clear(struct mak4_badge_layout *badge)
 {
-	if (badge->line)
-		CFRelease(badge->line);
-	if (badge->mask)
-		CGPathRelease(badge->mask);
-	if (badge->outer)
-		CGPathRelease(badge->outer);
-	if (badge->border)
-		CGPathRelease(badge->border);
+	if (badge->line) CFRelease(badge->line);
+	if (badge->mask) CGPathRelease(badge->mask);
+	if (badge->outer) CGPathRelease(badge->outer);
+	if (badge->border) CGPathRelease(badge->border);
 	memset(badge, 0, sizeof(*badge));
 }
 
@@ -60,46 +56,39 @@ static CTLineRef
 line(CFStringRef text, CTFontRef family, double pixel, const double rgb[3],
     struct mak4_badge_layout *badge)
 {
-	CGColorRef color;
-	CTLineRef result = NULL;
+	CGColorRef color = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], 1);
+	CTLineRef result;
 	CGFloat above, below;
 
-	color = CGColorCreateSRGB(rgb[0], rgb[1], rgb[2], 1);
-	if (!color)
-		return NULL;
+	if (!color) return NULL;
 	result = mak4_text_line(text, family, color, pixel);
 	CGColorRelease(color);
 	if (result) {
-		badge->width = CTLineGetTypographicBounds(result, &above,
-		    &below, NULL);
+		badge->width = CTLineGetTypographicBounds(result, &above, &below, NULL);
 		badge->ascent = above;
 		badge->descent = below;
 	}
 	return result;
 }
 
-/* Badge.qml VerticalFit: fit to two grid units, minimum pixel size 5. */
 int
 mak4_badge_prepare(struct mak4_badge_layout *badge, CFStringRef text,
     struct mak4_task_rect box, struct mak4_task_icon icon, CTFontRef family,
     const struct mak4_badge_colors *colors)
 {
 	struct mak4_badge_layout next = {0};
-	double height, band, pixel;
+	double height = mak4_task_badge_height(icon), band, pixel;
 
-	height = mak4_task_badge_height(icon);
 	if (!text || !mak4_task_badge_visible(box) || height <= 0) {
 		mak4_badge_clear(badge);
 		return 1;
 	}
 	band = fmin(36, round(height));
-	next.line = line(text, family, 100, colors->text, &next);
-	if (!next.line)
+	if (!(next.line = line(text, family, 100, colors->text, &next)))
 		return 0;
 	pixel = fmax(5, 100 * band / (next.ascent + next.descent));
 	CFRelease(next.line);
-	next.line = line(text, family, pixel, colors->text, &next);
-	if (!next.line)
+	if (!(next.line = line(text, family, pixel, colors->text, &next)))
 		return 0;
 	next.geometry = mak4_task_badge_geometry(box, height,
 	    mak4_task_badge_width(height, next.width));
@@ -115,22 +104,10 @@ mak4_badge_prepare(struct mak4_badge_layout *badge, CFStringRef text,
 	return 1;
 }
 
-static CGPathRef
-pill(struct mak4_task_rect r, double inset)
-{
-	CGRect rect = CGRectInset(CGRectMake(r.x, r.y, r.width, r.height),
-	    inset, inset);
-	double radius = fmin(rect.size.width, rect.size.height) / 2;
-
-	return CGPathCreateWithRoundedRect(rect, radius, radius, NULL);
-}
-
-/* BadgeEffect cuts only the icon's transparency layer under the grown mask. */
 void
 mak4_badge_cut(CGContextRef context, const struct mak4_badge_layout *badge)
 {
-	if (!badge->line)
-		return;
+	if (!badge->line) return;
 	CGContextSaveGState(context);
 	CGContextSetBlendMode(context, kCGBlendModeDestinationOut);
 	CGContextAddPath(context, badge->mask);
@@ -145,28 +122,20 @@ mak4_badge_draw(CGContextRef context, const struct mak4_badge_layout *badge,
 {
 	struct mak4_task_rect r = badge->geometry.badge;
 	double baseline;
-
-	if (!badge->line)
-		return;
+	if (!badge->line) return;
 	CGContextSaveGState(context);
 	CGContextAddPath(context, badge->outer);
-	CGContextSetRGBFillColor(context, colors->background[0],
-	    colors->background[1], colors->background[2], 1);
+	CGContextSetRGBFillColor(context, colors->background[0], colors->background[1], colors->background[2], 1);
 	CGContextFillPath(context);
 	CGContextAddPath(context, badge->outer);
-	CGContextSetRGBFillColor(context, colors->highlight[0],
-	    colors->highlight[1], colors->highlight[2], 0.3);
+	CGContextSetRGBFillColor(context, colors->highlight[0], colors->highlight[1], colors->highlight[2], 0.3);
 	CGContextFillPath(context);
 	CGContextAddPath(context, badge->border);
-	CGContextSetRGBStrokeColor(context, colors->highlight[0],
-	    colors->highlight[1], colors->highlight[2], 1);
+	CGContextSetRGBStrokeColor(context, colors->highlight[0], colors->highlight[1], colors->highlight[2], 1);
 	CGContextSetLineWidth(context, 1);
 	CGContextStrokePath(context);
-	/* The task context grows down; flip glyphs about their baseline. */
-	baseline = r.y + (r.height - (badge->ascent + badge->descent)) / 2 +
-	    badge->ascent;
-	CGContextTranslateCTM(context, r.x + (r.width - badge->width) / 2,
-	    baseline);
+	baseline = r.y + (r.height - (badge->ascent + badge->descent)) / 2 + badge->ascent;
+	CGContextTranslateCTM(context, r.x + (r.width - badge->width) / 2, baseline);
 	CGContextScaleCTM(context, 1, -1);
 	CGContextSetTextMatrix(context, CGAffineTransformIdentity);
 	CGContextSetTextPosition(context, 0, 0);

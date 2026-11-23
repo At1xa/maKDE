@@ -33,14 +33,6 @@ typedef struct {
 	int ndirs;
 } Theme;
 
-static void die(const char *message);
-static int load(const char *name);
-static int matches(const Dir *dir, int size, int scale);
-static int distance(const Dir *dir, int size, int scale);
-static int find(const Theme *theme, const char *name, int size, int scale,
-    int exact, char *out);
-static int lookup(const char *name, int size, int scale, char *out);
-
 char *argv0;
 static const char *bases[MAXBASES];
 static int nbases;
@@ -51,6 +43,14 @@ static void
 die(const char *message)
 {
 	fprintf(stderr, "icon-lookup: %s\n", message);
+	exit(2);
+}
+
+static void
+usage(void)
+{
+	fprintf(stderr, "usage: %s [-d basedir]... [-s scale] theme name size\n",
+	    argv0);
 	exit(2);
 }
 
@@ -77,33 +77,22 @@ strip_slashes(char *s)
 }
 
 static int
-loaded(const char *root)
-{
-	int i;
-
-	for (i = 0; i < nthemes; ++i)
-		if (!strcmp(themes[i].root, root))
-			return 1;
-	return 0;
-}
-
-static int
-loaded_name(const char *name)
+loaded_match(const char *val, int base_only)
 {
 	int i;
 
 	for (i = 0; i < nthemes; ++i) {
-		const char *slash = strrchr(themes[i].root, '/');
-		const char *base = slash ? slash + 1 : themes[i].root;
+		const char *s = themes[i].root, *slash;
 
-		if (!strcmp(base, name))
+		if (base_only && (slash = strrchr(s, '/')))
+			s = slash + 1;
+		if (!strcmp(s, val))
 			return 1;
 	}
 	return 0;
 }
 
-/* Adds the theme NAME (a directory, or a name under a basedir) and the themes
- * it inherits, depth first as the specification orders them. */
+/* Adds theme NAME and the themes it inherits, depth first. */
 static int
 load(const char *name)
 {
@@ -119,10 +108,10 @@ load(const char *name)
 	for (i = -1; i < nbases && !file; ++i) {
 		if (i < 0 && !strchr(name, '/'))
 			continue;
-		snprintf(root, sizeof(root), i < 0 ? "%s%s" : "%s/%s",
-		    i < 0 ? "" : bases[i], name);
+		snprintf(root, sizeof(root), "%s%s%s", i < 0 ? "" : bases[i],
+		    i < 0 ? "" : "/", name);
 		strip_slashes(root);
-		if (loaded(root))
+		if (loaded_match(root, 0))
 			return 1;
 		snprintf(path, sizeof(path), "%s/index.theme", root);
 		file = fopen(path, "r");
@@ -137,8 +126,7 @@ load(const char *name)
 		if (line[0] == '[') {
 			snprintf(group, sizeof(group), "%.*s",
 			    (int)strcspn(line + 1, "]"), line + 1);
-			dir = NULL;
-			for (i = 0; i < theme->ndirs; ++i)
+			for (dir = NULL, i = 0; i < theme->ndirs; ++i)
 				if (!strcmp(theme->dirs[i].path, group))
 					dir = &theme->dirs[i];
 			continue;
@@ -150,15 +138,14 @@ load(const char *name)
 		value = trim(value);
 		if (!strcmp(group, "Icon Theme")) {
 			if (!strcmp(key, "Inherits"))
-				snprintf(theme->inherits, sizeof(theme->inherits),
-				    "%s", value);
+				snprintf(theme->inherits,
+				    sizeof(theme->inherits), "%s", value);
 			if (strcmp(key, "Directories") &&
 			    strcmp(key, "ScaledDirectories"))
 				continue;
 			for (part = strtok_r(value, ",", &save); part;
 			    part = strtok_r(NULL, ",", &save)) {
-				part = trim(part);
-				if (!*part)
+				if (!*(part = trim(part)))
 					continue;
 				if (theme->ndirs == MAXDIRS)
 					break;
@@ -171,84 +158,51 @@ load(const char *name)
 			}
 			dir = NULL;
 		} else if (dir) {
-			if (!strcmp(key, "Size"))
-				dir->size = atoi(value);
-			else if (!strcmp(key, "Scale"))
-				dir->scale = atoi(value);
-			else if (!strcmp(key, "MinSize"))
-				dir->min = atoi(value);
-			else if (!strcmp(key, "MaxSize"))
-				dir->max = atoi(value);
-			else if (!strcmp(key, "Threshold"))
-				dir->threshold = atoi(value);
+			if (!strcmp(key, "Size")) dir->size = atoi(value);
+			else if (!strcmp(key, "Scale")) dir->scale = atoi(value);
+			else if (!strcmp(key, "MinSize")) dir->min = atoi(value);
+			else if (!strcmp(key, "MaxSize")) dir->max = atoi(value);
+			else if (!strcmp(key, "Threshold")) dir->threshold = atoi(value);
 			else if (!strcmp(key, "Type"))
-				dir->type = !strcmp(value, "Fixed") ? FIXED :
-				    !strcmp(value, "Scalable") ? SCALABLE :
-				    THRESHOLD;
+				dir->type = !strcmp(value, "Fixed") ? FIXED
+				    : !strcmp(value, "Scalable") ? SCALABLE
+				    : THRESHOLD;
 		}
 	}
 	fclose(file);
 	for (i = 0; i < theme->ndirs; ++i) {
-		if (!theme->dirs[i].min)
-			theme->dirs[i].min = theme->dirs[i].size;
-		if (!theme->dirs[i].max)
-			theme->dirs[i].max = theme->dirs[i].size;
+		if (!theme->dirs[i].min) theme->dirs[i].min = theme->dirs[i].size;
+		if (!theme->dirs[i].max) theme->dirs[i].max = theme->dirs[i].size;
 	}
 	snprintf(line, sizeof(line), "%s", theme->inherits);
 	for (part = strtok_r(line, ",", &save); part;
-	    part = strtok_r(NULL, ",", &save)) {
-		part = trim(part);
-		if (*part)
+	    part = strtok_r(NULL, ",", &save))
+		if (*(part = trim(part)))
 			load(part);
-	}
 	return 1;
 }
 
-static int
-matches(const Dir *dir, int size, int scale)
-{
-	if (dir->scale != scale)
-		return 0;
-	if (dir->type == FIXED)
-		return dir->size == size;
-	if (dir->type == SCALABLE)
-		return dir->min <= size && size <= dir->max;
-	return dir->size - dir->threshold <= size &&
-	    size <= dir->size + dir->threshold;
-}
-
-static int
-distance(const Dir *dir, int size, int scale)
-{
-	int want = size * scale, low, high;
-
-	if (dir->type == FIXED)
-		return abs(dir->size * dir->scale - want);
-	if (dir->type == SCALABLE) {
-		low = dir->min * dir->scale;
-		high = dir->max * dir->scale;
-	} else {
-		low = (dir->size - dir->threshold) * dir->scale;
-		high = (dir->size + dir->threshold) * dir->scale;
-	}
-	return want < low ? low - want : want > high ? want - high : 0;
-}
-
-/* The specification's LookupIcon: an exact match pass, then the closest. */
 static int
 find(const Theme *theme, const char *name, int size, int scale, int exact,
     char *out)
 {
 	static const char *const extensions[] = {"png", "svg", "svgz"};
 	char path[PATH_MAX];
-	int i, e, best = INT_MAX, d;
+	int i, e, best = INT_MAX, d, lo, hi, want = size * scale;
 
 	for (i = 0; i < theme->ndirs; ++i) {
 		const Dir *dir = &theme->dirs[i];
 
-		if (exact && !matches(dir, size, scale))
+		lo = dir->type == FIXED ? dir->size : dir->type == SCALABLE
+		    ? dir->min : dir->size - dir->threshold;
+		hi = dir->type == FIXED ? dir->size : dir->type == SCALABLE
+		    ? dir->max : dir->size + dir->threshold;
+		if (exact && (dir->scale != scale || size < lo || size > hi))
 			continue;
-		d = exact ? 0 : distance(dir, size, scale);
+		lo *= dir->scale;
+		hi *= dir->scale;
+		d = exact ? 0 : want < lo ? lo - want : want > hi ? want - hi
+		    : 0;
 		if (d >= best)
 			continue;
 		for (e = 0; e < 3; ++e) {
@@ -276,14 +230,6 @@ lookup(const char *name, int size, int scale, char *out)
 		    find(&themes[i], name, size, scale, 0, out))
 			return 1;
 	return 0;
-}
-
-static void
-usage(void)
-{
-	fprintf(stderr, "usage: %s [-d basedir]... [-s scale] theme name size\n",
-	    argv0);
-	exit(2);
 }
 
 int
@@ -318,15 +264,14 @@ main(int argc, char *argv[])
 	}
 	if (!load(argv[0]))
 		die("theme not found");
-	if (!loaded_name("hicolor"))
+	if (!loaded_match("hicolor", 1))
 		load("hicolor");
-	if (!loaded_name("oxygen"))
+	if (!loaded_match("oxygen", 1))
 		load("oxygen");
 	n = strlen(argv[1]);
 	symbolic = n > 9 && !strcmp(argv[1] + n - 9, "-symbolic");
 	snprintf(regular, sizeof(regular), "%.*s", (int)(symbolic ? n - 9 : n),
 	    argv[1]);
-	/* Symbolic names first (keeping the suffix), then the regular ones. */
 	for (pass = symbolic ? 0 : 1; pass < 2; ++pass) {
 		snprintf(name, sizeof(name), "%s", regular);
 		for (;;) {

@@ -17,51 +17,41 @@ static id
 migrated(id self, SEL selector, id descriptor)
 {
 	dispatch_group_t group = migration_group;
-	id image;
-	id images;
-
+	id images, image;
 	(void)selector;
 	dispatch_group_enter(group);
 	images = mak4_folder_artwork_images();
-	image = mak4_folder_image(images ? images :
-	    MSG(id, self, "images"), descriptor);
+	image = mak4_folder_image(images ? images : MSG(id, self, "images"), descriptor);
 	dispatch_group_leave(group);
 	return image;
 }
 
-unsigned
-mak4_folder_images_migrate(Class current, dispatch_group_t group)
+static unsigned
+update_bag_classes(Class current, dispatch_group_t group, int migrate)
 {
 	static const char prefix[] = "MAK4FolderPreviewIcon_";
-	static const char *const selectors[] = {
-		"imageForDescriptor:", "imageForImageDescriptor:"
-	};
+	static const char *const selectors[] = { "imageForDescriptor:", "imageForImageDescriptor:" };
 	Class *classes, bag = objc_getClass("ISImageBagIcon");
-	Method method, original;
-	SEL selector;
-	unsigned count, i, j, changed = 0;
+	unsigned count, changed = 0;
 
-	if (!bag || !group)
+	if (!bag || (migrate && !group))
 		return 0;
-	migration_group = group;
+	if (migrate)
+		migration_group = group;
 	classes = objc_copyClassList(&count);
-	for (i = 0; i < count; i++) {
-		if (classes[i] == current ||
-		    class_getSuperclass(classes[i]) != bag ||
-		    strncmp(class_getName(classes[i]), prefix,
-		    sizeof(prefix) - 1))
+	for (unsigned i = 0; i < count; i++) {
+		if (class_getSuperclass(classes[i]) != bag)
 			continue;
-		/* Retired classes point directly to the native bag methods. */
-		for (j = 0; j < sizeof(selectors) / sizeof(*selectors); j++) {
-			selector = sel_registerName(selectors[j]);
-			method = class_getInstanceMethod(classes[i], selector);
-			original = class_getInstanceMethod(bag, selector);
-			if (method && original &&
-			    method_getImplementation(method) ==
-			    method_getImplementation(original)) {
-				class_replaceMethod(classes[i], selector,
-				    (IMP)migrated,
-				    method_getTypeEncoding(original));
+		if (migrate && (classes[i] == current || strncmp(class_getName(classes[i]), prefix, sizeof(prefix) - 1)))
+			continue;
+		for (unsigned j = 0; j < 2; j++) {
+			SEL sel = sel_registerName(selectors[j]);
+			Method m = class_getInstanceMethod(classes[i], sel);
+			Method orig = class_getInstanceMethod(bag, sel);
+			IMP want = migrate ? method_getImplementation(orig) : (IMP)migrated;
+			IMP next = migrate ? (IMP)migrated : method_getImplementation(orig);
+			if (m && orig && method_getImplementation(m) == want) {
+				class_replaceMethod(classes[i], sel, next, method_getTypeEncoding(orig));
 				changed++;
 			}
 		}
@@ -70,75 +60,41 @@ mak4_folder_images_migrate(Class current, dispatch_group_t group)
 	return changed;
 }
 
-void
-mak4_folder_images_restore(void)
-{
-	Class *classes, bag = objc_getClass("ISImageBagIcon");
-	Method method, original;
-	SEL selector;
-	unsigned count, i, j;
-	const char *const selectors[] = {
-		"imageForDescriptor:", "imageForImageDescriptor:"
-	};
-
-	classes = objc_copyClassList(&count);
-	for (i = 0; i < count; i++) {
-		if (class_getSuperclass(classes[i]) != bag)
-			continue;
-		for (j = 0; j < sizeof(selectors) / sizeof(*selectors); j++) {
-			selector = sel_registerName(selectors[j]);
-			method = class_getInstanceMethod(classes[i], selector);
-			original = class_getInstanceMethod(bag, selector);
-			if (method && original &&
-			    method_getImplementation(method) == (IMP)migrated)
-				class_replaceMethod(classes[i], selector,
-				    method_getImplementation(original),
-				    method_getTypeEncoding(original));
-		}
-	}
-	free(classes);
-}
+unsigned mak4_folder_images_migrate(Class current, dispatch_group_t group) { return update_bag_classes(current, group, 1); }
+void mak4_folder_images_restore(void) { (void)update_bag_classes(NULL, NULL, 0); }
 
 id
 mak4_folder_image(id images, id descriptor)
 {
-	CGSize size;
-	CGImageRef image, best = NULL, result;
+	CGSize size = MSG(CGSize, descriptor, "size");
+	double scale = MSG(double, descriptor, "scale"), best_ratio = 0;
+	CGImageRef best = NULL, result;
 	CGColorSpaceRef colors;
 	CGContextRef context;
-	id entry, output;
-	double scale, ratio, best_ratio = 0;
-	size_t i, count, width, height;
+	id output;
+	size_t width, height, count;
 
-	size = MSG(CGSize, descriptor, "size");
-	scale = MSG(double, descriptor, "scale");
-	if (!isfinite(scale) || scale <= 0 || !isfinite(size.width) ||
-	    !isfinite(size.height) || size.width <= 0 || size.height <= 0 ||
-	    size.width * scale > 4096 || size.height * scale > 4096)
+	if (!isfinite(scale) || scale <= 0 || !isfinite(size.width) || !isfinite(size.height) ||
+	    size.width <= 0 || size.height <= 0 || size.width * scale > 4096 || size.height * scale > 4096)
 		return nil;
 	width = (size_t)ceil(size.width * scale);
 	height = (size_t)ceil(size.height * scale);
 	count = MSG(size_t, images, "count");
-	for (i = 0; i < count; i++) {
-		entry = MSG1(id, images, "objectAtIndex:", size_t, i);
-		image = MSG(CGImageRef, entry, "CGImage");
-		if (!image || !CGImageGetWidth(image) ||
-		    !CGImageGetHeight(image))
+	for (size_t i = 0; i < count; i++) {
+		CGImageRef img = MSG(CGImageRef, MSG1(id, images, "objectAtIndex:", size_t, i), "CGImage");
+		double ratio;
+		if (!img || !CGImageGetWidth(img) || !CGImageGetHeight(img))
 			continue;
-		ratio = fmin((double)CGImageGetWidth(image) / width,
-		    (double)CGImageGetHeight(image) / height);
-		if (!best || (ratio >= 1 && (best_ratio < 1 ||
-		    ratio < best_ratio)) ||
-		    (ratio < 1 && ratio > best_ratio)) {
-			best = image;
+		ratio = fmin((double)CGImageGetWidth(img) / width, (double)CGImageGetHeight(img) / height);
+		if (!best || (ratio >= 1 && (best_ratio < 1 || ratio < best_ratio)) || (ratio < 1 && ratio > best_ratio)) {
+			best = img;
 			best_ratio = ratio;
 		}
 	}
 	if (!best)
 		return nil;
 	colors = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	context = CGBitmapContextCreate(NULL, width, height, 8, 0, colors,
-	    kCGImageAlphaPremultipliedLast);
+	context = CGBitmapContextCreate(NULL, width, height, 8, 0, colors, kCGImageAlphaPremultipliedLast);
 	CGColorSpaceRelease(colors);
 	if (!context)
 		return nil;
@@ -148,8 +104,7 @@ mak4_folder_image(id images, id descriptor)
 	CGContextRelease(context);
 	if (!result)
 		return nil;
-	output = MSG2(id, MSG(id, CLS("IFImage"), "alloc"),
-	    "initWithCGImage:scale:", CGImageRef, result, double, scale);
+	output = MSG2(id, MSG(id, CLS("IFImage"), "alloc"), "initWithCGImage:scale:", CGImageRef, result, double, scale);
 	CGImageRelease(result);
 	return MSG(id, output, "autorelease");
 }

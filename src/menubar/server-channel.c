@@ -54,22 +54,16 @@ serve(void *context)
 	FILE *file;
 
 	(void)context;
-	if (__atomic_load_n(&stopping, __ATOMIC_RELAXED) ||
-	    !(file = fopen(requestpath, "r")))
+	if (__atomic_load_n(&stopping, __ATOMIC_RELAXED) || !(file = fopen(requestpath, "r")))
 		return;
-	if (!line(file, id, sizeof(id)) ||
-	    !line(file, command, sizeof(command)) ||
+	if (!line(file, id, sizeof(id)) || !line(file, command, sizeof(command)) ||
 	    !line(file, report, sizeof(report)) || !strcmp(id, lastid)) {
 		fclose(file);
 		return;
 	}
 	fclose(file);
-	request = calloc(1, sizeof(*request));
-	if (!request)
-		abort();
-	request->command = strdup(command);
-	request->report = strdup(report);
-	if (!request->command || !request->report)
+	if (!(request = calloc(1, sizeof(*request))) ||
+	    !(request->command = strdup(command)) || !(request->report = strdup(report)))
 		abort();
 	strlcpy(lastid, id, sizeof(lastid));
 	snprintf(ack, sizeof(ack), "%s.ack", report);
@@ -86,27 +80,24 @@ cancelled(void *context)
 	close(directory);
 	directory = -1;
 	dispatch_release(source);
-	source = NULL;
 	dispatch_release(queue);
+	source = NULL;
 	queue = NULL;
 	dispatch_group_leave(mak4_calls());
 }
 
 void
-mak4_server_channel_listen(int (*handler)(const char *, const char *,
-                                          const char *))
+mak4_server_channel_listen(int (*handler)(const char *, const char *, const char *))
 {
 	Dl_info info;
 	char path[PATH_MAX], *slash, *dot;
 	FILE *file;
 
-	if (!dladdr((void *)mak4_server_channel_listen, &info) ||
-	    !info.dli_fname)
+	if (!dladdr((void *)mak4_server_channel_listen, &info) || !info.dli_fname)
 		return;
 	execute = handler;
 	strlcpy(path, info.dli_fname, sizeof(path));
-	dot = strrchr(path, '.');
-	if (!dot)
+	if (!(dot = strrchr(path, '.')))
 		return;
 	*dot = '\0';
 	snprintf(requestpath, sizeof(requestpath), "%s.request", path);
@@ -114,17 +105,15 @@ mak4_server_channel_listen(int (*handler)(const char *, const char *,
 		line(file, lastid, sizeof(lastid));
 		fclose(file);
 	}
-	slash = strrchr(path, '/');
-	if (!slash)
+	if (!(slash = strrchr(path, '/')))
 		return;
 	*slash = '\0';
 	snprintf(assets, sizeof(assets), "%s/panel", path);
 	if ((directory = open(path, O_EVTONLY)) < 0)
 		return;
 	queue = dispatch_queue_create("org.mak4.menubar", NULL);
-	source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, directory,
-	                                DISPATCH_VNODE_WRITE, queue);
-	if (!source)
+	if (!(source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, directory,
+	    DISPATCH_VNODE_WRITE, queue)))
 		abort();
 	dispatch_source_set_event_handler_f(source, serve);
 	dispatch_source_set_cancel_handler_f(source, cancelled);
@@ -162,5 +151,5 @@ mak4_server_channel_retire(int (*ready)(void))
 		dispatch_source_cancel(source);
 	}
 	return mak4_unload_later((void *)mak4_server_channel_listen, NULL,
-	                         mak4_calls(), ready, &pending);
+	    mak4_calls(), ready, &pending);
 }

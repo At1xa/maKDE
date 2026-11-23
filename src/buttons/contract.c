@@ -1,4 +1,5 @@
 #include <objc/runtime.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,20 +29,16 @@ method_matches(Method method, const char *ret, unsigned nargs,
 int
 mak4_buttons_update_matches(Method method)
 {
-	static const char *const types[] = {
-		"@", ":", "{CGRect={CGPoint=dd}{CGSize=dd}}", "@"
-	};
+	static const char *const types[] = { "@", ":", "{CGRect={CGPoint=dd}{CGSize=dd}}", "@" };
 	return method_matches(method, "v", 4, types);
 }
 
 Method
 mak4_buttons_update_method(void)
 {
-	Method method;
-
-	method = class_getInstanceMethod(objc_getClass("_NSThemeWidgetCell"),
+	Method m = class_getInstanceMethod(objc_getClass("_NSThemeWidgetCell"),
 	    sel_registerName("updateLayerWithFrame:inView:"));
-	return mak4_buttons_update_matches(method) ? method : NULL;
+	return mak4_buttons_update_matches(m) ? m : NULL;
 }
 
 int
@@ -50,39 +47,29 @@ mak4_buttons_vp_named_contract(const char *name,
 {
 	static const char *const void0[] = { "@", ":" };
 	static const char *const bool1[] = { "@", ":", "B" };
+	static const struct { size_t off; const char *sel, *ret; unsigned n; const char *const *args; } spec[] = {
+		{ offsetof(struct mak4_buttons_vp_contract, layout), "layout", "v", 2, void0 },
+		{ offsetof(struct mak4_buttons_vp_contract, layout_anim), "layoutWithAnimation", "v", 2, void0 },
+		{ offsetof(struct mak4_buttons_vp_contract, update_layer), "updateLayer", "v", 2, void0 },
+		{ offsetof(struct mak4_buttons_vp_contract, update_subviews), "updateSubviewsIncludeTitleTextField:", "v", 3, bool1 },
+		{ offsetof(struct mak4_buttons_vp_contract, update_subviews_anim), "updateSubviewsWithAnimation", "v", 2, void0 },
+		{ offsetof(struct mak4_buttons_vp_contract, remove_subviews), "removeSubviews", "v", 2, void0 },
+		{ offsetof(struct mak4_buttons_vp_contract, has_subviews), "hasSubviews", "B", 2, void0 },
+		{ offsetof(struct mak4_buttons_vp_contract, button_cell), "buttonCell", "@", 2, void0 },
+	};
 	Class cls;
 	struct mak4_buttons_vp_contract vp;
+	size_t i;
 
-	if (!out)
+	if (!out || !(cls = objc_getClass(name)))
 		return 0;
 	memset(&vp, 0, sizeof(vp));
-	cls = objc_getClass(name);
-	if (!cls)
-		return 0;
-	vp.layout = class_getInstanceMethod(cls, sel_registerName("layout"));
-	vp.layout_anim = class_getInstanceMethod(cls,
-	    sel_registerName("layoutWithAnimation"));
-	vp.update_layer = class_getInstanceMethod(cls,
-	    sel_registerName("updateLayer"));
-	vp.update_subviews = class_getInstanceMethod(cls,
-	    sel_registerName("updateSubviewsIncludeTitleTextField:"));
-	vp.update_subviews_anim = class_getInstanceMethod(cls,
-	    sel_registerName("updateSubviewsWithAnimation"));
-	vp.remove_subviews = class_getInstanceMethod(cls,
-	    sel_registerName("removeSubviews"));
-	vp.has_subviews = class_getInstanceMethod(cls,
-	    sel_registerName("hasSubviews"));
-	vp.button_cell = class_getInstanceMethod(cls,
-	    sel_registerName("buttonCell"));
-	if (!method_matches(vp.layout, "v", 2, void0) ||
-	    !method_matches(vp.layout_anim, "v", 2, void0) ||
-	    !method_matches(vp.update_layer, "v", 2, void0) ||
-	    !method_matches(vp.update_subviews, "v", 3, bool1) ||
-	    !method_matches(vp.update_subviews_anim, "v", 2, void0) ||
-	    !method_matches(vp.remove_subviews, "v", 2, void0) ||
-	    !method_matches(vp.has_subviews, "B", 2, void0) ||
-	    !method_matches(vp.button_cell, "@", 2, void0))
-		return 0;
+	for (i = 0; i < sizeof(spec) / sizeof(spec[0]); i++) {
+		Method m = class_getInstanceMethod(cls, sel_registerName(spec[i].sel));
+		if (!method_matches(m, spec[i].ret, spec[i].n, spec[i].args))
+			return 0;
+		*(Method *)((char *)&vp + spec[i].off) = m;
+	}
 	*out = vp;
 	return 1;
 }
@@ -90,6 +77,5 @@ mak4_buttons_vp_named_contract(const char *name,
 int
 mak4_buttons_vp_contract(struct mak4_buttons_vp_contract *out)
 {
-	return mak4_buttons_vp_named_contract(
-	    "NSThemeWidgetAquaduckVisualProvider", out);
+	return mak4_buttons_vp_named_contract("NSThemeWidgetAquaduckVisualProvider", out);
 }

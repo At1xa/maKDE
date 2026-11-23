@@ -5,10 +5,6 @@
  *
  *   mak4-root serve SOCKET UID ROOT   (as root; returns once SOCKET listens)
  *   mak4-root run SOCKET [COMMAND [ARG...]]
- *
- * run hands its stdin, stdout and stderr to the command and exits with its
- * status; the command's peak resident bytes are appended to $MAK4_PEAK if set.
- * Without a command it only checks that the server answers.
  */
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -31,9 +27,9 @@
 #define NFDS   3
 
 static const char *allowed[] = {
-	"build/mak4-windowserver",
-	"build/appicon-core",
-	"build/foldericon-core",
+    "build/mak4-windowserver",
+    "build/appicon-core",
+    "build/foldericon-core",
 };
 
 static const char *root;
@@ -58,14 +54,28 @@ fullio(int fd, void *buf, size_t n, int out)
 }
 
 static int
-address(const char *path, struct sockaddr_un *sa)
+unix_sock(const char *path, struct sockaddr_un *sa)
 {
 	memset(sa, 0, sizeof(*sa));
 	sa->sun_family = AF_UNIX;
 	if (strlen(path) >= sizeof(sa->sun_path))
 		return -1;
 	strcpy(sa->sun_path, path);
-	return 0;
+	return socket(AF_UNIX, SOCK_STREAM, 0);
+}
+
+static void
+init_fd_msg(struct msghdr *msg, struct iovec *iov, void *ctl, size_t ctl_len,
+    uint32_t *len)
+{
+	memset(msg, 0, sizeof(*msg));
+	memset(ctl, 0, ctl_len);
+	iov->iov_base = len;
+	iov->iov_len = sizeof(*len);
+	msg->msg_iov = iov;
+	msg->msg_iovlen = 1;
+	msg->msg_control = ctl;
+	msg->msg_controllen = (socklen_t)ctl_len;
 }
 
 static int
@@ -104,13 +114,7 @@ handle(int c)
 
 	if (getpeereid(c, &uid, &gid) < 0 || uid != owner)
 		_exit(1);
-	memset(&msg, 0, sizeof(msg));
-	iov.iov_base = &len;
-	iov.iov_len = sizeof(len);
-	msg.msg_iov = &iov;
-	msg.msg_iovlen = 1;
-	msg.msg_control = ctl;
-	msg.msg_controllen = sizeof(ctl);
+	init_fd_msg(&msg, &iov, ctl, sizeof(ctl), &len);
 	if (recvmsg(c, &msg, MSG_WAITALL) != sizeof(len) || len > MAXMSG)
 		_exit(1);
 	cm = CMSG_FIRSTHDR(&msg);
@@ -129,7 +133,7 @@ handle(int c)
 		code = 0;
 	} else if (!permitted(argv[0])) {
 		dprintf(fds[2], "mak4-root: not a mak4 root command: %s\n",
-		        argv[0]);
+		    argv[0]);
 		code = 126;
 	} else if ((pid = fork()) == 0) {
 		for (i = 0; i < NFDS; i++)
@@ -159,10 +163,8 @@ serve(const char *path)
 	pid_t pid;
 
 	snprintf(dir, sizeof(dir), "%s", path);
-	if (address(path, &sa) < 0 ||
-	    (mkdir(dirname(dir), 0755) < 0 && errno != EEXIST))
-		return 1;
-	if ((s = socket(AF_UNIX, SOCK_STREAM, 0)) < 0)
+	if ((mkdir(dirname(dir), 0755) < 0 && errno != EEXIST) ||
+	    (s = unix_sock(path, &sa)) < 0)
 		return 1;
 	unlink(path);
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
@@ -183,7 +185,6 @@ serve(const char *path)
 	pfd.fd = s;
 	pfd.events = POLLIN;
 	for (;;) {
-		/* Finished requests are reaped at least every 10 s. */
 		while (waitpid(-1, NULL, WNOHANG) > 0)
 			;
 		if (poll(&pfd, 1, 10000) <= 0 || (c = accept(s, NULL, NULL)) < 0)
@@ -194,7 +195,6 @@ serve(const char *path)
 		}
 		close(c);
 	}
-	/* NOTREACHED */
 }
 
 static int
@@ -207,7 +207,7 @@ run(const char *path, int argc, char **argv)
 	char ctl[CMSG_SPACE(NFDS * sizeof(int))], cwd[PATH_MAX], buf[MAXMSG];
 	const char *file;
 	FILE *fp;
-	uint32_t len;
+	uint32_t len = 0;
 	int32_t code;
 	int64_t peak;
 	int s, fds[NFDS] = {0, 1, 2}, i;
@@ -215,7 +215,6 @@ run(const char *path, int argc, char **argv)
 
 	if (!getcwd(cwd, sizeof(cwd)))
 		strcpy(cwd, "/");
-	len = 0;
 	for (i = -1; i < argc; i++) {
 		n = strlen(i < 0 ? cwd : argv[i]) + 1;
 		if (len + n > MAXMSG)
@@ -223,18 +222,10 @@ run(const char *path, int argc, char **argv)
 		memcpy(buf + len, i < 0 ? cwd : argv[i], n);
 		len += n;
 	}
-	if (address(path, &sa) < 0 ||
-	    (s = socket(AF_UNIX, SOCK_STREAM, 0)) < 0 ||
+	if ((s = unix_sock(path, &sa)) < 0 ||
 	    connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0)
 		return 1;
-	memset(&msg, 0, sizeof(msg));
-	memset(ctl, 0, sizeof(ctl));
-	iov.iov_base = &len;
-	iov.iov_len = sizeof(len);
-	msg.msg_iov = &iov;
-	msg.msg_iovlen = 1;
-	msg.msg_control = ctl;
-	msg.msg_controllen = sizeof(ctl);
+	init_fd_msg(&msg, &iov, ctl, sizeof(ctl), &len);
 	cm = CMSG_FIRSTHDR(&msg);
 	cm->cmsg_level = SOL_SOCKET;
 	cm->cmsg_type = SCM_RIGHTS;
@@ -244,8 +235,8 @@ run(const char *path, int argc, char **argv)
 	    fullio(s, &code, sizeof(code), 0) < 0)
 		return 1;
 	/* A server started by an older build sends no peak. */
-	if (fullio(s, &peak, sizeof(peak), 0) == 0 && (file = getenv("MAK4_PEAK")) &&
-	    (fp = fopen(file, "a"))) {
+	if (fullio(s, &peak, sizeof(peak), 0) == 0 &&
+	    (file = getenv("MAK4_PEAK")) && (fp = fopen(file, "a"))) {
 		fprintf(fp, "%lld\n", (long long)peak);
 		fclose(fp);
 	}
@@ -263,6 +254,6 @@ main(int argc, char *argv[])
 	if (argc >= 3 && !strcmp(argv[1], "run"))
 		return run(argv[2], argc - 3, argv + 3);
 	fputs("usage: mak4-root serve SOCKET UID ROOT\n"
-	      "       mak4-root run SOCKET [COMMAND [ARG...]]\n", stderr);
+	    "       mak4-root run SOCKET [COMMAND [ARG...]]\n", stderr);
 	return 2;
 }

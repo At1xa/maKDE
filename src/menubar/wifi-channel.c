@@ -12,6 +12,8 @@ struct mak4_wifi_channel {
 	int level, pending, queued;
 };
 
+static int active_session(const struct mak4_wifi_channel *c, uint32_t s) { return s && !(s % 2) && s == c->session; }
+
 struct mak4_wifi_channel *
 mak4_wifi_channel_create(void)
 {
@@ -96,8 +98,8 @@ mak4_wifi_channel_post(struct mak4_wifi_channel *c, uint32_t session,
 	int schedule = 0;
 
 	pthread_mutex_lock(&c->lock);
-	if (session && !(session % 2) && session == c->session && c->name &&
-	    *c->name && (!name || !strcmp(c->name, name))) {
+	if (active_session(c, session) && c->name && *c->name &&
+	    (!name || !strcmp(c->name, name))) {
 		c->level = level;
 		c->pending = 1;
 		schedule = !c->queued;
@@ -121,7 +123,7 @@ mak4_wifi_channel_take(struct mak4_wifi_channel *c, int *level)
 	int available;
 
 	pthread_mutex_lock(&c->lock);
-	available = c->pending && c->session && !(c->session % 2);
+	available = c->pending && active_session(c, c->session);
 	if (available)
 		*level = c->level;
 	c->pending = 0;
@@ -135,8 +137,7 @@ mak4_wifi_channel_request_read(struct mak4_wifi_channel *c, uint32_t session)
 	int schedule;
 
 	pthread_mutex_lock(&c->lock);
-	schedule = session && !(session % 2) && session == c->session &&
-	    session != c->read_session;
+	schedule = active_session(c, session) && session != c->read_session;
 	if (schedule)
 		c->read_session = session;
 	pthread_mutex_unlock(&c->lock);
@@ -151,7 +152,7 @@ mak4_wifi_channel_begin_read(struct mak4_wifi_channel *c, uint32_t session)
 	pthread_mutex_lock(&c->lock);
 	if (c->read_session == session)
 		c->read_session = 0;
-	current = session && !(session % 2) && session == c->session;
+	current = active_session(c, session);
 	pthread_mutex_unlock(&c->lock);
 	return current;
 }

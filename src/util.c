@@ -5,17 +5,17 @@
  * die("open %s:", path) prints "prog: open x: <system reason>"; a message
  * ending in ':' gets strerror(errno) appended.
  */
-#include <errno.h>
-#include <dirent.h>
-#include <libproc.h>
-#include <sys/sysctl.h>
 #include <copyfile.h>
+#include <dirent.h>
+#include <errno.h>
 #include <fcntl.h>
+#include <libproc.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 #include "util.h"
@@ -39,9 +39,9 @@ die(const char *fmt, ...)
 void *
 ecalloc(size_t n, size_t size)
 {
-	void *p;
+	void *p = calloc(n, size);
 
-	if (!(p = calloc(n, size)))
+	if (!p)
 		die("calloc:");
 	return p;
 }
@@ -49,9 +49,9 @@ ecalloc(size_t n, size_t size)
 void *
 emalloc(size_t size)
 {
-	void *p;
+	void *p = malloc(size);
 
-	if (!(p = malloc(size)))
+	if (!p)
 		die("malloc:");
 	return p;
 }
@@ -72,21 +72,19 @@ mak4_copy_file(const char *src, const char *dst, unsigned mode)
 
 	if ((in = open(src, O_RDONLY)) < 0)
 		return -1;
-	if (fstat(in, &st) < 0)
-		goto input;
-	if ((out = open(dst, O_WRONLY | O_CREAT | O_TRUNC,
-	    mode ? mode : (unsigned)st.st_mode & 07777)) < 0)
-		goto input;
-	result = fcopyfile(in, out, NULL, COPYFILE_DATA);
-	if (!result && mode)
-		result = fchmod(out, mode);
-	saved = errno;
-	if (close(out) < 0 && !result) {
-		result = -1;
+	if (fstat(in, &st) == 0 &&
+	    (out = open(dst, O_WRONLY | O_CREAT | O_TRUNC,
+		mode ? mode : (unsigned)st.st_mode & 07777)) >= 0) {
+		result = fcopyfile(in, out, NULL, COPYFILE_DATA);
+		if (!result && mode)
+			result = fchmod(out, mode);
 		saved = errno;
+		if (close(out) < 0 && !result) {
+			result = -1;
+			saved = errno;
+		}
+		errno = saved;
 	}
-	errno = saved;
-input:
 	saved = errno;
 	close(in);
 	errno = saved;
@@ -96,22 +94,18 @@ input:
 char *
 copy_string(const char *text)
 {
-	char *copy;
-
-	copy = emalloc(strlen(text) + 1);
-	return strcpy(copy, text);
+	return strcpy(emalloc(strlen(text) + 1), text);
 }
 
 void
 vpush(struct vec *v, const char *s)
 {
-	if (v->n + 2 > v->cap) {
-		v->cap = v->cap ? v->cap * 2 : 16;
-		v->v = erealloc(v->v, v->cap * sizeof(*v->v));
-	}
-	v->v[v->n++] = s ? copy_string(s) : NULL;
-	if (!s)
-		v->n--;
+	if (v->n + 2 > v->cap)
+		v->v = erealloc(v->v,
+		    (v->cap = v->cap ? v->cap * 2 : 16) * sizeof(*v->v));
+	v->v[v->n] = s ? copy_string(s) : NULL;
+	if (s)
+		v->n++;
 }
 
 void
@@ -121,11 +115,32 @@ vpush_owned(struct vec *v, char *s)
 	v->v[v->n++] = s;
 }
 
+void
+vpushv(struct vec *v, int argc, char **argv)
+{
+	int i;
+
+	for (i = 0; i < argc; i++)
+		vpush(v, argv[i]);
+}
+
+void
+vpushf(struct vec *v, const char *fmt, ...)
+{
+	va_list ap;
+	char *s;
+
+	va_start(ap, fmt);
+	if (vasprintf(&s, fmt, ap) < 0)
+		die("vasprintf:");
+	va_end(ap);
+	vpush_owned(v, s);
+}
+
 char **
 vargv(struct vec *v)
 {
-	vpush(v, NULL);
-	return v->v;
+	return vpush(v, NULL), v->v;
 }
 
 void
@@ -161,10 +176,8 @@ read_descriptor(int fd, int partial)
 	ssize_t r;
 
 	for (;;) {
-		if (n + 1 == cap) {
-			cap *= 2;
-			buf = erealloc(buf, cap);
-		}
+		if (n + 1 == cap)
+			buf = erealloc(buf, cap *= 2);
 		r = read(fd, buf + n, cap - n - 1);
 		if (r < 0) {
 			if (errno == EINTR)
@@ -196,6 +209,72 @@ read_text(const char *path)
 	close(fd);
 	errno = saved;
 	return text;
+}
+
+char *
+mak4_read_line(const char *path, int number)
+{
+	FILE *file;
+	char *line = NULL;
+	size_t cap = 0, len;
+	int i;
+
+	if (!(file = fopen(path, "r")))
+		return NULL;
+	for (i = 0; i < number; i++)
+		if (getline(&line, &cap, file) < 0) {
+			free(line);
+			line = NULL;
+			break;
+		}
+	fclose(file);
+	if (line && (len = strlen(line)) && line[len - 1] == '\n')
+		line[len - 1] = '\0';
+	return line;
+}
+
+int
+mak4_write_text(const char *path, const char *text)
+{
+	size_t len = strlen(text), off = 0;
+	ssize_t w;
+	int fd, saved;
+
+	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666)) <
+	    0)
+		return -1;
+	while (off < len) {
+		if ((w = write(fd, text + off, len - off)) < 0) {
+			if (errno == EINTR)
+				continue;
+			saved = errno;
+			close(fd);
+			errno = saved;
+			return -1;
+		}
+		off += (size_t)w;
+	}
+	return close(fd);
+}
+
+int
+mak4_env_on(const char *name)
+{
+	const char *v = getenv(name);
+
+	return v && *v;
+}
+
+int
+mak4_starts(const char *s, const char *prefix)
+{
+	return !strncmp(s, prefix, strlen(prefix));
+}
+
+int
+mak4_name_cmp(const void *a, const void *b)
+{
+	return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
 /* Every process, from the kernel's table as pgrep reads it. */
@@ -230,10 +309,9 @@ process_named(const char *name, int user)
 	struct kinfo_proc *list;
 	char full[2 * MAXCOMLEN + 1];
 	const char *comm;
-	size_t i, n;
+	size_t i, n, length = strlen(name);
 	pid_t pid, best = 0;
 	uid_t uid = getuid();
-	size_t length = strlen(name);
 	int match;
 
 	list = mak4_processes(&n);
@@ -245,12 +323,10 @@ process_named(const char *name, int user)
 		if (user && (list[i].kp_eproc.e_ucred.cr_uid != uid ||
 		    list[i].kp_proc.p_stat == SZOMB))
 			continue;
-		if (length <= MAXCOMLEN)
-			match = !strcmp(comm, name);
-		else
-			match = !strncmp(comm, name, MAXCOMLEN) &&
-			    proc_name(pid, full, sizeof(full)) > 0 &&
-			    !strcmp(full, name);
+		match = length <= MAXCOMLEN ? !strcmp(comm, name)
+		    : (!strncmp(comm, name, MAXCOMLEN) &&
+		       proc_name(pid, full, sizeof(full)) > 0 &&
+		       !strcmp(full, name));
 		if (match)
 			best = pid;
 	}
@@ -285,8 +361,7 @@ mak4_remove_tree(const char *path, int strict)
 		return;
 	}
 	if (S_ISDIR(st.st_mode)) {
-		directory = opendir(path);
-		if (!directory && strict)
+		if (!(directory = opendir(path)) && strict)
 			die("%s:", path);
 		while (directory && (entry = readdir(directory))) {
 			if (!strcmp(entry->d_name, ".") ||
@@ -299,9 +374,8 @@ mak4_remove_tree(const char *path, int strict)
 		if (directory)
 			closedir(directory);
 		result = rmdir(path);
-	} else {
+	} else
 		result = unlink(path);
-	}
 	if (strict && result < 0 && errno != ENOENT)
 		die("%s:", path);
 }
@@ -318,11 +392,9 @@ mkdir_p(const char *path)
 		die("%s: not a directory", path);
 	}
 	copy = copy_string(path);
-	slash = strrchr(copy, '/');
-	if (slash && slash != copy) {
+	if ((slash = strrchr(copy, '/')) && slash != copy) {
 		*slash = '\0';
 		mkdir_p(copy);
-		*slash = '/';
 	}
 	free(copy);
 	if (mkdir(path, 0777) < 0 && errno != EEXIST)

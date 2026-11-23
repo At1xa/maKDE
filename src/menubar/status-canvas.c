@@ -78,10 +78,9 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *canvas,
 {
 	CGContextRef context;
 	IOSurfaceRef surface;
-	void *pixels;
+	void *pixels = CGBitmapContextGetData(canvas->context);
 	size_t width, height, row;
 	int equal;
-	kern_return_t result;
 
 	if (!canvas->drawing)
 		return NULL;
@@ -94,16 +93,11 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *canvas,
 	row = CGBitmapContextGetBytesPerRow(context);
 	pixels = CGBitmapContextGetData(context);
 	if (current && IOSurfaceGetWidth(current) == width &&
-	    IOSurfaceGetHeight(current) == height &&
-	    IOSurfaceGetBytesPerRow(current) == row) {
-		if (IOSurfaceLock(current, kIOSurfaceLockReadOnly, NULL) !=
-		    kIOReturnSuccess)
+	    IOSurfaceGetHeight(current) == height && IOSurfaceGetBytesPerRow(current) == row) {
+		if (IOSurfaceLock(current, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess)
 			return NULL;
-		equal = !memcmp(pixels, IOSurfaceGetBaseAddress(current),
-		    row * height);
-		result = IOSurfaceUnlock(current,
-		    kIOSurfaceLockReadOnly, NULL);
-		if (result != kIOReturnSuccess)
+		equal = !memcmp(pixels, IOSurfaceGetBaseAddress(current), row * height);
+		if (IOSurfaceUnlock(current, kIOSurfaceLockReadOnly, NULL) != kIOReturnSuccess)
 			return NULL;
 		if (equal)
 			return (IOSurfaceRef)CFRetain(current);
@@ -113,28 +107,20 @@ mak4_status_canvas_finish(struct Mak4StatusCanvas *canvas,
 	surface = canvas->spare;
 	canvas->spare = NULL;
 	if (surface && (IOSurfaceGetWidth(surface) != width ||
-	    IOSurfaceGetHeight(surface) != height ||
-	    IOSurfaceGetBytesPerRow(surface) != row)) {
+	    IOSurfaceGetHeight(surface) != height || IOSurfaceGetBytesPerRow(surface) != row)) {
 		CFRelease(surface);
 		surface = NULL;
 	}
 	if (!surface && !(surface = mak4_status_pixels_create(width, height)))
 		return NULL;
-	if (IOSurfaceGetWidth(surface) != width ||
-	    IOSurfaceGetHeight(surface) != height ||
-	    IOSurfaceGetBytesPerRow(surface) != row) {
-		CFRelease(surface);
-		return NULL;
-	}
-	if (IOSurfaceLock(surface, 0, NULL) != kIOReturnSuccess) {
-		CFRelease(surface);
-		return NULL;
-	}
+	if (IOSurfaceGetWidth(surface) != width || IOSurfaceGetHeight(surface) != height ||
+	    IOSurfaceGetBytesPerRow(surface) != row ||
+	    IOSurfaceLock(surface, 0, NULL) != kIOReturnSuccess)
+		goto drop;
 	memcpy(IOSurfaceGetBaseAddress(surface), pixels, row * height);
-	result = IOSurfaceUnlock(surface, 0, NULL);
-	if (result != kIOReturnSuccess) {
-		CFRelease(surface);
-		return NULL;
-	}
-	return surface;
+	if (IOSurfaceUnlock(surface, 0, NULL) == kIOReturnSuccess)
+		return surface;
+drop:
+	CFRelease(surface);
+	return NULL;
 }

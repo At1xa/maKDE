@@ -2,11 +2,8 @@
 #define MAK4_ASSET_PATH_H
 
 /* Requires stdio.h, stdlib.h, and string.h.
- * Generated artwork lives in role directories (assets/panel, assets/tasks,
- * assets/tray, assets/buttons, assets/icons). Configurations written before
- * the theme became a build variable name assets/oxygen-ROLE or assets/oxygen;
- * mak4_asset_path writes the role path for those into OUT and returns OUT,
- * or returns PATH unchanged. */
+ * Legacy configurations name assets/oxygen-ROLE or assets/oxygen;
+ * mak4_asset_path rewrites them into OUT, or returns PATH unchanged. */
 static inline const char *
 mak4_asset_path(const char *path, char *out, size_t size)
 {
@@ -34,9 +31,6 @@ mak4_asset_path(const char *path, char *out, size_t size)
 	return path;
 }
 
-/* Resolves the KDE theme data directory:
- *   $MAK4_DATA_DIR, else ${XDG_DATA_HOME}/mak4, else ${HOME}/.local/share/mak4.
- * Returns 1 on success, 0 if unavailable or truncated. */
 static inline int
 mak4_kde_data_dir(char *out, size_t size)
 {
@@ -45,66 +39,45 @@ mak4_kde_data_dir(char *out, size_t size)
 
 	if (!out || !size)
 		return 0;
-	env = getenv("MAK4_DATA_DIR");
-	if (env && *env) {
+	if ((env = getenv("MAK4_DATA_DIR")) && *env)
 		n = snprintf(out, size, "%s", env);
-		return n > 0 && (size_t)n < size;
-	}
-	env = getenv("XDG_DATA_HOME");
-	if (env && *env) {
+	else if ((env = getenv("XDG_DATA_HOME")) && *env)
 		n = snprintf(out, size, "%s/mak4", env);
-		return n > 0 && (size_t)n < size;
-	}
-	env = getenv("HOME");
-	if (env && *env) {
+	else if ((env = getenv("HOME")) && *env)
 		n = snprintf(out, size, "%s/.local/share/mak4", env);
-		return n > 0 && (size_t)n < size;
-	}
-	return 0;
+	else
+		return 0;
+	return n > 0 && (size_t)n < size;
 }
 
-/* Reads a key from <data_dir>/plasma/look-and-feel/<lnf>/contents/defaults.
- * Section headers in KDE LNF defaults have the form [file][Group] or [Group].
- * Returns 1 if found and copied into OUT, 0 otherwise. */
 static inline int
 mak4_kde_lnf_default(const char *data_dir, const char *lnf,
     const char *section, const char *key, char *out, size_t size)
 {
-	char path[1024], line[512], group[128] = "";
+	char path[1024], line[512], group[128] = "", *eq, *end;
 	FILE *file;
 	size_t klen;
-	char *eq, *end;
 
 	if (!data_dir || !*data_dir || !lnf || !*lnf || !section || !key ||
-	    !out || !size)
-		return 0;
-	if (snprintf(path, sizeof(path),
+	    !out || !size || snprintf(path, sizeof(path),
 	    "%s/plasma/look-and-feel/%s/contents/defaults", data_dir, lnf) >=
-	    (int)sizeof(path))
-		return 0;
-	file = fopen(path, "r");
-	if (!file)
+	    (int)sizeof(path) || !(file = fopen(path, "r")))
 		return 0;
 	klen = strlen(key);
 	while (fgets(line, sizeof(line), file)) {
 		line[strcspn(line, "\r\n")] = '\0';
 		if (line[0] == '[') {
-			end = strrchr(line, ']');
-			if (end && end > line) {
+			if ((end = strrchr(line, ']')) && end > line) {
 				*end = '\0';
 				snprintf(group, sizeof(group), "%s", line + 1);
 			}
 			continue;
 		}
-		if (strcmp(group, section))
+		if (strcmp(group, section) || !(eq = strchr(line, '=')) ||
+		    (size_t)(eq - line) != klen || strncmp(line, key, klen))
 			continue;
-		eq = strchr(line, '=');
-		if (!eq || (size_t)(eq - line) != klen ||
-		    strncmp(line, key, klen))
-			continue;
-		++eq;
-		while (*eq == ' ' || *eq == '\t')
-			++eq;
+		for (eq++; *eq == ' ' || *eq == '\t'; eq++)
+			;
 		if (*eq) {
 			int n = snprintf(out, size, "%s", eq);
 			fclose(file);
@@ -115,8 +88,6 @@ mak4_kde_lnf_default(const char *data_dir, const char *lnf,
 	return 0;
 }
 
-/* Resolves the active theme setting from ENV_NAME, then Look-and-Feel defaults,
- * then DEFAULT_VALUE ("oxygen" / "Oxygen"). */
 static inline int
 mak4_kde_resolve_setting(const char *env_name, const char *lnf_section,
     const char *lnf_key, const char *default_value, char *out, size_t size)

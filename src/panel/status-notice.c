@@ -1,7 +1,4 @@
-/* SkyLight 995bcbdd56563d16bfa10ab357c2a13e: ResortStatusBarItems
- * (0x185e9b0d0) and RemoveCondemnedStatusItems (0x185e9b4b8) post 0x335.
- * Neither notification requires a native menu output window.
- */
+/* SkyLight 995bcbdd56563d16bfa10ab357c2a13e status-item notice subscription. */
 #include <Block.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -35,28 +32,21 @@ static void
 release(struct mak4_status_notice *notice)
 {
 	unsigned remaining;
-
 	pthread_mutex_lock(&lock);
 	remaining = --notice->references;
 	pthread_mutex_unlock(&lock);
-	if (!remaining)
-		free(notice);
+	if (!remaining) free(notice);
 }
 
 static void
 receive(uint32_t type, void *bytes, uint32_t size, void *context)
 {
 	struct mak4_status_notice *notice;
-
-	(void)bytes;
-	(void)size;
-	if (type != 0x335)
-		return;
-	/* A native callback can arrive after its context has been retired. */
+	(void)bytes; (void)size;
+	if (type != 0x335) return;
 	pthread_mutex_lock(&lock);
-	for (notice = notices; notice; notice = notice->next)
-		if (notice->token == (uintptr_t)context)
-			break;
+	for (notice = notices; notice && notice->token != (uintptr_t)context; notice = notice->next)
+		;
 	if (!notice || notice->queued) {
 		pthread_mutex_unlock(&lock);
 		return;
@@ -65,20 +55,14 @@ receive(uint32_t type, void *bytes, uint32_t size, void *context)
 	++notice->references;
 	pthread_mutex_unlock(&lock);
 
-	/* Two queue turns let an already queued stop cancel delivery. */
 	dispatch_async(dispatch_get_main_queue(), ^{
 		dispatch_async(dispatch_get_main_queue(), ^{
 			void (^changed)(void) = NULL;
-
 			pthread_mutex_lock(&lock);
 			notice->queued = 0;
 			pthread_mutex_unlock(&lock);
-			if (notice->changed)
-				changed = Block_copy(notice->changed);
-			if (changed) {
-				changed();
-				Block_release(changed);
-			}
+			if (notice->changed) changed = Block_copy(notice->changed);
+			if (changed) { changed(); Block_release(changed); }
 			release(notice);
 		});
 	});
@@ -88,24 +72,17 @@ struct mak4_status_notice *
 mak4_status_notice_start(void (^changed)(void))
 {
 	struct mak4_status_notice *notice;
-	Register add, remove;
-	uint32_t (*connection)(void);
+	Register add = dlsym(RTLD_DEFAULT, "SLSRegisterConnectionNotifyProc");
+	Register remove = dlsym(RTLD_DEFAULT, "SLSRemoveConnectionNotifyProc");
+	uint32_t (*connection)(void) = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
 
-	if (!changed)
-		return NULL;
-	add = dlsym(RTLD_DEFAULT, "SLSRegisterConnectionNotifyProc");
-	remove = dlsym(RTLD_DEFAULT, "SLSRemoveConnectionNotifyProc");
-	connection = dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-	if (!mak4_skylight_build(add) || !mak4_skylight_build(remove) ||
-	    !mak4_skylight_build(connection))
-		return NULL;
-	if (!(notice = calloc(1, sizeof(*notice))))
+	if (!changed || !mak4_skylight_build(add) || !mak4_skylight_build(remove) ||
+	    !mak4_skylight_build(connection) || !(notice = calloc(1, sizeof(*notice))))
 		return NULL;
 	notice->references = 1;
 	notice->remove = remove;
 	notice->connection = connection();
-	notice->changed = Block_copy(changed);
-	if (!notice->changed) {
+	if (!(notice->changed = Block_copy(changed))) {
 		free(notice);
 		return NULL;
 	}
@@ -132,19 +109,13 @@ void
 mak4_status_notice_stop(struct mak4_status_notice *notice)
 {
 	struct mak4_status_notice **entry;
-
-	if (!notice)
-		return;
+	if (!notice) return;
 	pthread_mutex_lock(&lock);
 	for (entry = &notices; *entry; entry = &(*entry)->next)
-		if (*entry == notice) {
-			*entry = notice->next;
-			break;
-		}
+		if (*entry == notice) { *entry = notice->next; break; }
 	pthread_mutex_unlock(&lock);
 	if (notice->registered)
-		notice->remove(notice->connection, receive, 0x335,
-		    (void *)notice->token);
+		notice->remove(notice->connection, receive, 0x335, (void *)notice->token);
 	Block_release(notice->changed);
 	notice->changed = NULL;
 	release(notice);

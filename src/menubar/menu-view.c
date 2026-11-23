@@ -11,6 +11,7 @@
 
 #include "../objc.h"
 #include "../objc-class.h"
+#include "mb-objc.h"
 #include "menu-accessibility.h"
 #include "menu-model.h"
 #include "menu-view.h"
@@ -27,57 +28,34 @@ static Class viewclass;
 static unsigned long live;
 static char menukey;
 
-static int
-empty(CGRect r)
-{
-	return r.size.width <= 0 || r.size.height <= 0;
-}
-
 static const struct Mak4MenuEntry *
 entry(id view, long index)
 {
-	return index >= 0 ? mak4_menu_model_entry(
-	    mak4_menu_view_data(view)->entries, (unsigned long)index) : NULL;
-}
-
-static int
-enabled(const struct Mak4MenuEntry *item)
-{
-	return MSG(BOOL, item->item, "isEnabled");
+	return index >= 0 ? mak4_menu_model_entry(mak4_menu_view_data(view)->entries, (unsigned long)index) : NULL;
 }
 
 static void
 dropareas(id view)
 {
 	id areas = MSG(id, view, "trackingAreas"), area;
-	unsigned long i, n = MSG(unsigned long, areas, "count");
-
-	for (i = 0; i < n; i++) {
-		area = MSG1(id, areas, "objectAtIndex:", unsigned long, i);
-		if (MSG(id, area, "owner") == view)
+	for (unsigned long i = 0, n = mak4_count(areas); i < n; i++)
+		if (MSG(id, (area = mak4_at(areas, i)), "owner") == view)
 			MSG1(void, view, "removeTrackingArea:", id, area);
-	}
 }
 
 static void
 detach(id view, SEL selector)
 {
-	struct Mak4MenuView *s;
-	unsigned long i, n;
-
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	(void)selector;
-	s = mak4_menu_view_data(view);
 	if (s->attached) {
-		MSG3(void, NSApp, "removeObserver:forKeyPath:context:", id, view,
-		    id, STR("mainMenu"), void *, &menukey);
+		MSG3(void, NSApp, "removeObserver:forKeyPath:context:", id, view, id, STR("mainMenu"), void *, &menukey);
 		s->attached = NO;
 		s->calls->observer(-1);
 	}
 	dropareas(view);
-	n = s->elements ? MSG(unsigned long, s->elements, "count") : 0;
-	for (i = 0; i < n; i++)
-		mak4_menu_ax_bind(MSG1(id, s->elements, "objectAtIndex:",
-		    unsigned long, i), 0, -1);
+	for (unsigned long i = 0, n = mak4_count(s->elements); i < n; i++)
+		mak4_menu_ax_bind(mak4_at(s->elements, i), 0, -1);
 	mak4_assign((id *)&s->elements, 0);
 	mak4_assign((id *)&s->entries, 0);
 	s->hovered = -1;
@@ -87,7 +65,6 @@ static void
 destroy(id view, SEL selector)
 {
 	struct objc_super super = {view, objc_getClass("NSView")};
-
 	detach(view, NULL);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
 	live--;
@@ -97,62 +74,40 @@ static void
 observe(id view, SEL selector, id key, id object, id change, void *context)
 {
 	struct objc_super super = {view, objc_getClass("NSView")};
-
-	if (context == &menukey) {
-		mak4_menu_view_data(view)->calls->changed();
-		return;
-	}
-	((void (*)(struct objc_super *, SEL, id, id, id, void *))
-	    objc_msgSendSuper)(&super, selector, key, object, change, context);
+	if (context == &menukey) { mak4_menu_view_data(view)->calls->changed(); return; }
+	((void (*)(struct objc_super *, SEL, id, id, id, void *))objc_msgSendSuper)(
+	    &super, selector, key, object, change, context);
 }
 
-static id
-identity(const void *context, unsigned long index)
-{
-	return mak4_menu_model_entry((id)context, index)->item;
-}
-
-static void
-redraw(id view)
-{
-	MSG1(void, view, "setNeedsDisplay:", BOOL, YES);
-}
+static id identity(const void *context, unsigned long index) { return mak4_menu_model_entry((id)context, index)->item; }
+static void redraw(id view) { MSG1(void, view, "setNeedsDisplay:", BOOL, YES); }
 
 static void
 adopt(id view, SEL selector, id model)
 {
-	struct Mak4MenuView *s;
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	id previous, elements;
 	unsigned long count, i;
 	int same, changed;
 	struct Mak4MenuAXModel before, after;
 
 	(void)selector;
-	s = mak4_menu_view_data(view);
-	if (!s->attached)
-		return;
-	if (s->entries == model) {
-		redraw(view);
-		return;
-	}
+	if (!s->attached) return;
+	if (s->entries == model) { redraw(view); return; }
 	previous = s->entries;
 	count = mak4_menu_model_count(model);
 	same = previous && mak4_menu_model_count(previous) == count;
 	for (i = 0; same && i < count; i++)
-		same = mak4_menu_model_entry(previous, i)->item ==
-		    mak4_menu_model_entry(model, i)->item;
+		same = mak4_menu_model_entry(previous, i)->item == mak4_menu_model_entry(model, i)->item;
 	changed = !same;
 	for (i = 0; !changed && i < count; i++)
 		changed = !MSG1(BOOL, mak4_menu_model_entry(previous, i)->title,
 		    "isEqual:", id, mak4_menu_model_entry(model, i)->title);
 	elements = s->elements;
 	if (!same) {
-		before = (struct Mak4MenuAXModel){previous,
-		    mak4_menu_model_count(previous), identity};
+		before = (struct Mak4MenuAXModel){previous, mak4_menu_model_count(previous), identity};
 		after = (struct Mak4MenuAXModel){model, count, identity};
-		elements = mak4_menu_ax_update(view, elements, &before, &after,
-		    s->ax);
-		if (!elements)
+		if (!(elements = mak4_menu_ax_update(view, elements, &before, &after, s->ax)))
 			mak4_raise(NSMallocException, "Cannot create menu accessibility items");
 	}
 	mak4_assign((id *)&s->entries, model);
@@ -161,151 +116,92 @@ adopt(id view, SEL selector, id model)
 		mak4_assign((id *)&s->elements, elements);
 		CFRelease(elements);
 	}
-	if (s->hovered >= (long)count)
-		s->hovered = -1;
+	if (s->hovered >= (long)count) s->hovered = -1;
 	MSG(void, view, "updateTrackingAreas");
 	redraw(view);
-	if (changed)
-		NSAccessibilityPostNotification(view,
-		    NSAccessibilityLayoutChangedNotification);
+	if (changed) NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
 }
 
 static id
 children(id view, SEL selector)
 {
-	struct Mak4MenuView *s;
-
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	(void)selector;
-	s = mak4_menu_view_data(view);
-	if (s->calls && s->calls->active(view) && s->elements)
-		return s->elements;
-	return MSG(id, CLS("NSArray"), "array");
+	return s->calls && s->calls->active(view) && s->elements ? s->elements : MSG(id, CLS("NSArray"), "array");
 }
 
 static long
 indexat(id view, SEL selector, CGPoint point)
 {
-	id model;
-	unsigned long i;
-
+	id model = mak4_menu_view_data(view)->entries;
 	(void)selector;
-	model = mak4_menu_view_data(view)->entries;
-	for (i = 0; i < mak4_menu_model_count(model); i++)
-		if (CGRectContainsPoint(mak4_menu_model_entry(model, i)->rect,
-		    point))
-			return (long)i;
+	for (unsigned long i = 0; i < mak4_menu_model_count(model); i++)
+		if (CGRectContainsPoint(mak4_menu_model_entry(model, i)->rect, point)) return (long)i;
 	return -1;
 }
 
 static long
 screenindex(id view, SEL selector, CGPoint point)
 {
-	struct Mak4MenuView *s;
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	CGRect frame;
 	id window;
 
 	(void)selector;
-	s = mak4_menu_view_data(view);
-	if (!s->attached)
-		return -1;
+	if (!s->attached) return -1;
 	if (s->remote) {
 		frame = s->calls->slot(view);
-		return empty(frame) ? -1 : indexat(view, NULL,
-		    CGPointMake(point.x - frame.origin.x,
-		    point.y - frame.origin.y));
+		return frame.size.width <= 0 || frame.size.height <= 0 ? -1 :
+		    indexat(view, NULL, CGPointMake(point.x - frame.origin.x, point.y - frame.origin.y));
 	}
-	if (!(window = MSG(id, view, "window")))
-		return -1;
+	if (!(window = MSG(id, view, "window"))) return -1;
 	return indexat(view, NULL, MSG2(CGPoint, view, "convertPoint:fromView:",
-	    CGPoint, MSG1(CGPoint, window, "convertPointFromScreen:", CGPoint,
-	    point), id, 0));
+	    CGPoint, MSG1(CGPoint, window, "convertPointFromScreen:", CGPoint, point), id, 0));
 }
 
 static id
 axhit(id view, SEL selector, CGPoint point)
 {
-	id elements;
-	long index;
-
+	id elements = mak4_menu_view_data(view)->elements;
+	long index = screenindex(view, NULL, point);
 	(void)selector;
-	elements = mak4_menu_view_data(view)->elements;
-	index = screenindex(view, NULL, point);
-	return elements && index >= 0 &&
-	    (unsigned long)index < MSG(unsigned long, elements, "count") ?
-	    MSG1(id, elements, "objectAtIndex:", unsigned long,
-	    (unsigned long)index) : view;
+	return index >= 0 && (unsigned long)index < mak4_count(elements) ?
+	    mak4_at(elements, (unsigned long)index) : view;
 }
 
-static BOOL
-no(id view, SEL selector)
-{
-	(void)view;
-	(void)selector;
-	return NO;
-}
-
-static BOOL
-firstmouse(id view, SEL selector, id event)
-{
-	(void)view;
-	(void)selector;
-	(void)event;
-	return YES;
-}
+static BOOL no(id view, SEL selector) { (void)view; (void)selector; return NO; }
+static BOOL firstmouse(id view, SEL selector, id event) { (void)view; (void)selector; (void)event; return YES; }
 
 static void
 sethover(id view, SEL selector, long hovered)
 {
-	struct Mak4MenuView *s;
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	const struct Mak4MenuEntry *item;
 
 	(void)selector;
-	s = mak4_menu_view_data(view);
-	if (s->hovered == hovered)
-		return;
-	if ((item = entry(view, s->hovered)))
-		MSG1(void, view, "setNeedsDisplayInRect:", CGRect, item->rect);
+	if (s->hovered == hovered) return;
+	if ((item = entry(view, s->hovered))) MSG1(void, view, "setNeedsDisplayInRect:", CGRect, item->rect);
 	s->hovered = hovered;
-	if ((item = entry(view, s->hovered)))
-		MSG1(void, view, "setNeedsDisplayInRect:", CGRect, item->rect);
+	if ((item = entry(view, s->hovered))) MSG1(void, view, "setNeedsDisplayInRect:", CGRect, item->rect);
 }
 
-static long
-hover(id view, SEL selector)
-{
-	(void)selector;
-	return mak4_menu_view_data(view)->hovered;
-}
-
-static CGPoint
-mouselocation(void)
-{
-	return MSG(CGPoint, CLS("NSEvent"), "mouseLocation");
-}
+static long hover(id view, SEL selector) { (void)selector; return mak4_menu_view_data(view)->hovered; }
 
 static void
 tracking(id view, SEL selector)
 {
-	struct Mak4MenuView *s;
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	struct objc_super super = {view, objc_getClass("NSView")};
-	unsigned long i;
-	long index;
-	CFNumberRef number;
-	CFDictionaryRef info;
-	const void *key;
+	const void *key = (const void *)STR("index");
 	id area, window;
 
-	s = mak4_menu_view_data(view);
 	dropareas(view);
-	key = (const void *)STR("index");
 	if (s->attached)
-		for (i = 0; i < mak4_menu_model_count(s->entries); i++) {
-			index = (long)i;
-			number = CFNumberCreate(NULL, kCFNumberLongType, &index);
-			info = CFDictionaryCreate(NULL, &key,
-			    (const void **)&number, 1,
-			    &kCFTypeDictionaryKeyCallBacks,
-			    &kCFTypeDictionaryValueCallBacks);
+		for (unsigned long i = 0; i < mak4_menu_model_count(s->entries); i++) {
+			long index = (long)i;
+			CFNumberRef number = CFNumberCreate(NULL, kCFNumberLongType, &index);
+			CFDictionaryRef info = CFDictionaryCreate(NULL, &key, (const void **)&number, 1,
+			    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 			area = MSG4(id, MSG(id, CLS("NSTrackingArea"), "alloc"),
 			    "initWithRect:options:owner:userInfo:", CGRect,
 			    mak4_menu_model_entry(s->entries, i)->rect,
@@ -317,46 +213,31 @@ tracking(id view, SEL selector)
 		}
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
 	window = MSG(id, view, "window");
-	if (window && MSG(BOOL, window, "isVisible") &&
-	    MSG(BOOL, window, "isOnActiveSpace"))
-		sethover(view, NULL, screenindex(view, NULL, mouselocation()));
+	if (window && MSG(BOOL, window, "isVisible") && MSG(BOOL, window, "isOnActiveSpace"))
+		sethover(view, NULL, screenindex(view, NULL, MSG(CGPoint, CLS("NSEvent"), "mouseLocation")));
 }
-
-/* Releases while an exception unwinds too. */
 
 static void
 draw(id view, SEL selector, CGRect dirty)
 {
-	struct Mak4MenuView *s;
-	id model __attribute__((cleanup(mak4_releasing))) = 0;
-	const struct Mak4MenuEntry *item;
-	CGContextRef context;
-	CGRect bounds;
-	unsigned long i;
-	int highlighted, on;
+	struct Mak4MenuView *s = mak4_menu_view_data(view);
+	/* Releases while an exception unwinds too. */
+	id model __attribute__((cleanup(mak4_releasing))) = s->entries ? (id)CFRetain(s->entries) : 0;
+	CGContextRef context = MSG(CGContextRef, MSG(id, CLS("NSGraphicsContext"), "currentContext"), "CGContext");
+	CGRect bounds = MSG(CGRect, view, "bounds");
 
 	(void)selector;
-	s = mak4_menu_view_data(view);
-	/* A change during drawing must not free the lines drawn. */
-	model = s->entries ? (id)CFRetain(s->entries) : 0;
-	bounds = MSG(CGRect, view, "bounds");
-	context = MSG(CGContextRef, MSG(id, CLS("NSGraphicsContext"),
-	    "currentContext"), "CGContext");
 	CGContextSaveGState(context);
 	CGContextSetTextMatrix(context, CGAffineTransformIdentity);
-	for (i = 0; i < mak4_menu_model_count(model); i++) {
-		item = mak4_menu_model_entry(model, i);
-		if (!CGRectIntersectsRect(item->rect, dirty))
-			continue;
-		on = enabled(item);
-		highlighted = on && (s->calls->selected(view, (long)i) ||
-		    s->hovered == (long)i);
+	for (unsigned long i = 0; i < mak4_menu_model_count(model); i++) {
+		const struct Mak4MenuEntry *item = mak4_menu_model_entry(model, i);
+		if (!CGRectIntersectsRect(item->rect, dirty)) continue;
+		int on = MSG(BOOL, item->item, "isEnabled");
+		int highlighted = on && (s->calls->selected(view, (long)i) || s->hovered == (long)i);
 		CGContextSetAlpha(context, on ? 1 : 0.45);
 		CGContextSetTextPosition(context, item->rect.origin.x + 6,
-		    round((bounds.size.height - item->ascent - item->descent) / 2 +
-		    item->descent));
-		CTLineDraw(highlighted ? item->highlightedLine : item->line,
-		    context);
+		    round((bounds.size.height - item->ascent - item->descent) / 2 + item->descent));
+		CTLineDraw(highlighted ? item->highlightedLine : item->line, context);
 	}
 	CGContextSetAlpha(context, 1);
 	s->calls->drawclock(context, bounds, dirty);
@@ -366,38 +247,20 @@ draw(id view, SEL selector, CGRect dirty)
 static long
 areaindex(id event)
 {
-	id info = MSG(id, MSG(id, event, "trackingArea"), "userInfo");
-
-	return MSG(long, MSG1(id, info, "objectForKey:", id,
-	    STR("index")), "integerValue");
+	return MSG(long, MSG1(id, MSG(id, MSG(id, event, "trackingArea"), "userInfo"),
+	    "objectForKey:", id, STR("index")), "integerValue");
 }
 
-static void
-entered(id view, SEL selector, id event)
-{
-	(void)selector;
-	sethover(view, NULL, areaindex(event));
-}
-
-static void
-exited(id view, SEL selector, id event)
-{
-	(void)selector;
-	if (mak4_menu_view_data(view)->hovered == areaindex(event))
-		sethover(view, NULL, -1);
-}
+static void entered(id view, SEL selector, id event) { (void)selector; sethover(view, NULL, areaindex(event)); }
+static void exited(id view, SEL selector, id event) { (void)selector; if (mak4_menu_view_data(view)->hovered == areaindex(event)) sethover(view, NULL, -1); }
 
 static void
 mousedown(id view, SEL selector, id event)
 {
-	long index;
-
-	(void)selector;
-	index = indexat(view, NULL, MSG2(CGPoint, view, "convertPoint:fromView:",
+	long index = indexat(view, NULL, MSG2(CGPoint, view, "convertPoint:fromView:",
 	    CGPoint, MSG(CGPoint, event, "locationInWindow"), id, 0));
-	if (index >= 0)
-		mak4_menu_view_data(view)->calls->press(view, index,
-		    MSG(double, event, "timestamp"));
+	(void)selector;
+	if (index >= 0) mak4_menu_view_data(view)->calls->press(view, index, MSG(double, event, "timestamp"));
 }
 
 static void
@@ -405,8 +268,7 @@ moved(id view, SEL selector, id event)
 {
 	(void)selector;
 	if (mak4_menu_view_data(view)->remote)
-		sethover(view, NULL, indexat(view, NULL,
-		    MSG(CGPoint, event, "locationInWindow")));
+		sethover(view, NULL, indexat(view, NULL, MSG(CGPoint, event, "locationInWindow")));
 }
 
 static void
@@ -420,42 +282,40 @@ openindex(id view, SEL selector, long index)
 static Class
 createclass(void)
 {
-	Class type;
+	static const struct mb_method methods[] = {
+		{"dealloc", (IMP)destroy, NULL},
+		{"observeValueForKeyPath:ofObject:change:context:", (IMP)observe, NULL},
+		{"detach", (IMP)detach, "v16@0:8"},
+		{"adopt:", (IMP)adopt, "v24@0:8@16"},
+		{"hovered", (IMP)hover, "q16@0:8"},
+		{"setHovered:", (IMP)sethover, "v24@0:8q16"},
+		{"indexAt:", (IMP)indexat, "q32@0:8{CGPoint=dd}16"},
+		{"indexAtScreenPoint:", (IMP)screenindex, "q32@0:8{CGPoint=dd}16"},
+		{"invoke:", (IMP)openindex, "v24@0:8Q16"},
+		{"openIndex:", (IMP)openindex, "v24@0:8q16"},
+		{"accessibilityChildren", (IMP)children, NULL},
+		{"accessibilityHitTest:", (IMP)axhit, NULL},
+		{"isFlipped", (IMP)no, NULL},
+		{"isOpaque", (IMP)no, NULL},
+		{"acceptsFirstMouse:", (IMP)firstmouse, NULL},
+		{"updateTrackingAreas", (IMP)tracking, NULL},
+		{"drawRect:", (IMP)draw, NULL},
+		{"mouseEntered:", (IMP)entered, NULL},
+		{"mouseExited:", (IMP)exited, NULL},
+		{"mouseMoved:", (IMP)moved, NULL},
+		{"mouseDown:", (IMP)mousedown, NULL},
+	};
+	Class base = objc_getClass("NSView"), type = mak4_class_allocate(base, "MAK4MenuView_", &viewclass);
 
-	type = mak4_class_allocate(objc_getClass("NSView"), "MAK4MenuView_", &viewclass);
-	if (!type)
-		return Nil;
+	if (!type) return Nil;
 	if (!mak4_class_ivar(type, "data", sizeof(struct Mak4MenuView),
 	    "{Mak4MenuView=@@{CGRect={CGPoint=dd}{CGSize=dd}}ICCq^v^v}") ||
-	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL) ||
-	    !mak4_class_method(type, "observeValueForKeyPath:ofObject:change:context:",
-	    (IMP)observe, NULL) ||
-	    !mak4_class_method(type, "detach", (IMP)detach, "v16@0:8") ||
-	    !mak4_class_method(type, "adopt:", (IMP)adopt, "v24@0:8@16") ||
-	    !mak4_class_method(type, "hovered", (IMP)hover, "q16@0:8") ||
-	    !mak4_class_method(type, "setHovered:", (IMP)sethover, "v24@0:8q16") ||
-	    !mak4_class_method(type, "indexAt:", (IMP)indexat, "q32@0:8{CGPoint=dd}16") ||
-	    !mak4_class_method(type, "indexAtScreenPoint:", (IMP)screenindex,
-	    "q32@0:8{CGPoint=dd}16") ||
-	    !mak4_class_method(type, "invoke:", (IMP)openindex, "v24@0:8Q16") ||
-	    !mak4_class_method(type, "openIndex:", (IMP)openindex, "v24@0:8q16") ||
-	    !mak4_class_method(type, "accessibilityChildren", (IMP)children, NULL) ||
-	    !mak4_class_method(type, "accessibilityHitTest:", (IMP)axhit, NULL) ||
-	    !mak4_class_method(type, "isFlipped", (IMP)no, NULL) ||
-	    !mak4_class_method(type, "isOpaque", (IMP)no, NULL) ||
-	    !mak4_class_method(type, "acceptsFirstMouse:", (IMP)firstmouse, NULL) ||
-	    !mak4_class_method(type, "updateTrackingAreas", (IMP)tracking, NULL) ||
-	    !mak4_class_method(type, "drawRect:", (IMP)draw, NULL) ||
-	    !mak4_class_method(type, "mouseEntered:", (IMP)entered, NULL) ||
-	    !mak4_class_method(type, "mouseExited:", (IMP)exited, NULL) ||
-	    !mak4_class_method(type, "mouseMoved:", (IMP)moved, NULL) ||
-	    !mak4_class_method(type, "mouseDown:", (IMP)mousedown, NULL)) {
+	    !mb_add_methods(type, base, NULL, methods, sizeof(methods) / sizeof(*methods))) {
 		objc_disposeClassPair(type);
 		return Nil;
 	}
 	objc_registerClassPair(type);
-	mak4_menu_view_offset =
-	    ivar_getOffset(class_getInstanceVariable(type, "data"));
+	mak4_menu_view_offset = ivar_getOffset(class_getInstanceVariable(type, "data"));
 	return type;
 }
 
@@ -467,22 +327,16 @@ mak4_menu_view_create(CGRect frame, const struct Mak4MenuViewCalls *calls,
 	id view;
 	struct Mak4MenuView *s;
 
-	if (!viewclass && !(viewclass = createclass()))
-		return 0;
-	view = MSG(id, (id)viewclass, "alloc");
-	if (!view)
+	if ((!viewclass && !(viewclass = createclass())) || !(view = MSG(id, (id)viewclass, "alloc")))
 		return 0;
 	live++;
-	view = MSG1(id, view, "initWithFrame:", CGRect, frame);
-	if (!view)
-		return 0;
+	if (!(view = MSG1(id, view, "initWithFrame:", CGRect, frame))) return 0;
 	s = mak4_menu_view_data(view);
 	s->calls = calls;
 	s->ax = ax;
 	s->hovered = -1;
 	MSG1(void, view, "setAccessibilityRole:", id, NSAccessibilityGroupRole);
-	MSG1(void, view, "setAccessibilityLabel:", id,
-	    STR("mak4 application menus"));
+	MSG1(void, view, "setAccessibilityLabel:", id, STR("mak4 application menus"));
 	MSG4(void, NSApp, "addObserver:forKeyPath:options:context:", id, view,
 	    id, STR("mainMenu"), unsigned long, 0, void *, &menukey);
 	s->attached = YES;
@@ -490,20 +344,13 @@ mak4_menu_view_create(CGRect frame, const struct Mak4MenuViewCalls *calls,
 	return MSG(id, view, "autorelease");
 }
 
-int
-mak4_menu_view_managed(id view)
-{
-	return viewclass && view && MSG1(BOOL, view, "isKindOfClass:", Class,
-	    viewclass);
-}
+int mak4_menu_view_managed(id view) { return viewclass && view && MSG1(BOOL, view, "isKindOfClass:", Class, viewclass); }
 
 int
 mak4_menu_view_clear(void)
 {
-	if (live)
-		return 0;
-	if (viewclass)
-		objc_disposeClassPair(viewclass);
+	if (live) return 0;
+	if (viewclass) objc_disposeClassPair(viewclass);
 	viewclass = Nil;
 	mak4_menu_view_offset = 0;
 	return 1;

@@ -9,23 +9,15 @@
 static CTLineRef
 line(CFStringRef text, CTFontRef source, CGColorRef color, double pixel)
 {
-	CGColorRef foreground;
+	CGColorRef fg = color ? CGColorRetain(color) : CGColorCreateGenericGray(0, 1);
 	CTLineRef result;
-
-	foreground = color ? CGColorRetain(color) :
-	    CGColorCreateGenericGray(0, 1);
-	if (!foreground)
-		return NULL;
-	result = mak4_text_line(text, source, foreground, pixel);
-	CGColorRelease(foreground);
+	if (!fg) return NULL;
+	result = mak4_text_line(text, source, fg, pixel);
+	CGColorRelease(fg);
 	return result;
 }
 
-static int
-equal(CFTypeRef a, CFTypeRef b)
-{
-	return a == b || (a && b && CFEqual(a, b));
-}
+static int equal(CFTypeRef a, CFTypeRef b) { return a == b || (a && b && CFEqual(a, b)); }
 
 CTLineRef
 mak4_clock_line_prepare(struct mak4_clock_line *cache, CFStringRef text,
@@ -36,73 +28,46 @@ mak4_clock_line_prepare(struct mak4_clock_line *cache, CFStringRef text,
 	CGFloat above, below;
 	CFLocaleRef locale;
 
-	if (width)
-		*width = 0;
-	if (ascent)
-		*ascent = 0;
-	if (descent)
-		*descent = 0;
-	if (!text || !isfinite(pixel) || pixel <= 0 ||
-	    !isfinite(band) || band < 0)
-		return NULL;
-	locale = CFLocaleCopyCurrent();
-	if (!locale)
+	if (width) *width = 0;
+	if (ascent) *ascent = 0;
+	if (descent) *descent = 0;
+	if (!text || !isfinite(pixel) || pixel <= 0 || !isfinite(band) || band < 0 ||
+	    !(locale = CFLocaleCopyCurrent()))
 		return NULL;
 	if (!cache->line || cache->pixel != pixel || cache->band != band ||
-	    !equal(cache->locale, locale) ||
-	    !equal(cache->text, text) || !equal(cache->font, font) ||
-	    !equal(cache->color, color)) {
-		next.line = line(text, font, color, pixel);
-		if (!next.line) {
-			CFRelease(locale);
-			return NULL;
-		}
-		next.width = CTLineGetTypographicBounds(next.line, &above,
-		    &below, NULL);
+	    !equal(cache->locale, locale) || !equal(cache->text, text) ||
+	    !equal(cache->font, font) || !equal(cache->color, color)) {
+		if (!(next.line = line(text, font, color, pixel))) { CFRelease(locale); return NULL; }
+		next.width = CTLineGetTypographicBounds(next.line, &above, &below, NULL);
 		if (band > 0 && above + below > band) {
 			CFRelease(next.line);
-			next.line = line(text, font, color,
-			    pixel * band / (above + below));
-			if (!next.line) {
-				CFRelease(locale);
-				return NULL;
+			if (!(next.line = line(text, font, color, pixel * band / (above + below)))) {
+				CFRelease(locale); return NULL;
 			}
-			next.width = CTLineGetTypographicBounds(next.line,
-			    &above, &below, NULL);
+			next.width = CTLineGetTypographicBounds(next.line, &above, &below, NULL);
 		}
-		next.ascent = above;
-		next.descent = below;
-		next.text = CFRetain(text);
-		next.locale = CFRetain(locale);
+		next.ascent = above; next.descent = below;
+		next.text = CFRetain(text); next.locale = CFRetain(locale);
 		next.font = font ? (CTFontRef)CFRetain(font) : NULL;
 		next.color = color ? CGColorRetain(color) : NULL;
-		next.pixel = pixel;
-		next.band = band;
+		next.pixel = pixel; next.band = band;
 		mak4_clock_line_clear(cache);
 		*cache = next;
 	}
 	CFRelease(locale);
-	if (width)
-		*width = cache->width;
-	if (ascent)
-		*ascent = cache->ascent;
-	if (descent)
-		*descent = cache->descent;
+	if (width) *width = cache->width;
+	if (ascent) *ascent = cache->ascent;
+	if (descent) *descent = cache->descent;
 	return (CTLineRef)CFRetain(cache->line);
 }
 
 void
 mak4_clock_line_clear(struct mak4_clock_line *cache)
 {
-	if (cache->text)
-		CFRelease(cache->text);
-	if (cache->locale)
-		CFRelease(cache->locale);
-	if (cache->font)
-		CFRelease(cache->font);
-	if (cache->color)
-		CGColorRelease(cache->color);
-	if (cache->line)
-		CFRelease(cache->line);
+	if (cache->text) CFRelease(cache->text);
+	if (cache->locale) CFRelease(cache->locale);
+	if (cache->font) CFRelease(cache->font);
+	if (cache->color) CGColorRelease(cache->color);
+	if (cache->line) CFRelease(cache->line);
 	memset(cache, 0, sizeof(*cache));
 }

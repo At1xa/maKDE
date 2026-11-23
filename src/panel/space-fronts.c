@@ -1,7 +1,6 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <sys/types.h>
-
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
@@ -19,9 +18,7 @@ number(CFDictionaryRef window, CFStringRef key)
 {
 	CFNumberRef value = CFDictionaryGetValue(window, key);
 	double n = 0;
-
-	if (value)
-		CFNumberGetValue(value, kCFNumberDoubleType, &n);
+	if (value) CFNumberGetValue(value, kCFNumberDoubleType, &n);
 	return n;
 }
 
@@ -32,13 +29,10 @@ regular(CFMutableDictionaryRef owners, pid_t pid)
 	id app;
 	int result;
 
-	if ((value = CFDictionaryGetValue(owners, key)))
-		return value == (const void *)1;
-	app = MSG1(id, CLS("NSRunningApplication"),
-	    "runningApplicationWithProcessIdentifier:", pid_t, pid);
+	if ((value = CFDictionaryGetValue(owners, key))) return value == (const void *)1;
+	app = MSG1(id, CLS("NSRunningApplication"), "runningApplicationWithProcessIdentifier:", pid_t, pid);
 	result = app && MSG(long, app, "activationPolicy") == 0;
-	CFDictionarySetValue(owners, key,
-	    (const void *)(uintptr_t)(result ? 1 : 2));
+	CFDictionarySetValue(owners, key, (const void *)(uintptr_t)(result ? 1 : 2));
 	return result;
 }
 
@@ -46,57 +40,44 @@ void
 mak4_space_seed_fronts(struct mak4_space_state *state, id topology)
 {
 	struct mak4_space_target *targets;
-	CFMutableDictionaryRef owners;
-	CFArrayRef windows, spaces;
-	CFDictionaryRef window;
-	int wid;
+	CFMutableDictionaryRef owners = NULL;
+	CFArrayRef windows = NULL, spaces;
 	char (*keys)[48];
 	CFIndex i, j;
 	size_t n, found, k, pending = 0;
 	uint64_t space;
 	pid_t pid;
 
-	if (!topology)
-		topology = mak4_native_managed_displays();
-	if (!(n = mak4_space_targets(topology, NULL, 0)))
-		return;
+	if (!topology) topology = mak4_native_managed_displays();
+	if (!(n = mak4_space_targets(topology, NULL, 0))) return;
 	targets = calloc(n, sizeof(*targets));
 	keys = calloc(n, sizeof(*keys));
-	if (!targets || !keys)
-		goto done;
-	found = mak4_space_targets(topology, targets, n);
-	if (found < n)
-		n = found;
+	if (!targets || !keys) goto done;
+	if ((found = mak4_space_targets(topology, targets, n)) < n) n = found;
 	for (k = 0; k < n; k++) {
 		mak4_space_key(&targets[k], keys[k]);
-		if (!mak4_space_front(state, keys[k]))
-			pending++;
+		if (!mak4_space_front(state, keys[k])) pending++;
 	}
-	if (!pending)
-		goto done;
+	if (!pending) goto done;
 	owners = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
-	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll |
-	    kCGWindowListExcludeDesktopElements, kCGNullWindowID);
-	if (!windows || !owners)
-		goto release;
+	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
+	    kCGNullWindowID);
+	if (!windows || !owners) goto release;
 	for (i = 0; pending && i < CFArrayGetCount(windows); i++) {
-		window = CFArrayGetValueAtIndex(windows, i);
-		if (number(window, kCGWindowLayer) != 0 ||
-		    number(window, kCGWindowAlpha) <= 0)
+		CFDictionaryRef window = CFArrayGetValueAtIndex(windows, i);
+		int wid;
+		if (number(window, kCGWindowLayer) != 0 || number(window, kCGWindowAlpha) <= 0)
 			continue;
-		pid = (pid_t)number(window, kCGWindowOwnerPID);
-		if (pid <= 0 || !regular(owners, pid))
+		if ((pid = (pid_t)number(window, kCGWindowOwnerPID)) <= 0 || !regular(owners, pid))
 			continue;
 		if ((wid = (int)number(window, kCGWindowNumber)) <= 0 ||
 		    !(spaces = mak4_window_spaces((uint32_t)wid)))
 			continue;
 		for (j = 0; j < CFArrayGetCount(spaces); j++) {
 			space = 0;
-			CFNumberGetValue(CFArrayGetValueAtIndex(spaces, j),
-			    kCFNumberSInt64Type, &space);
+			CFNumberGetValue(CFArrayGetValueAtIndex(spaces, j), kCFNumberSInt64Type, &space);
 			for (k = 0; k < n; k++) {
-				if ((targets[k].space != space &&
-				    targets[k].parent != space) ||
+				if ((targets[k].space != space && targets[k].parent != space) ||
 				    mak4_space_front(state, keys[k]))
 					continue;
 				mak4_space_set_front(state, keys[k], pid);
@@ -106,10 +87,8 @@ mak4_space_seed_fronts(struct mak4_space_state *state, id topology)
 		CFRelease(spaces);
 	}
 release:
-	if (windows)
-		CFRelease(windows);
-	if (owners)
-		CFRelease(owners);
+	if (windows) CFRelease(windows);
+	if (owners) CFRelease(owners);
 done:
 	free(keys);
 	free(targets);

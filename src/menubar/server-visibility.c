@@ -18,8 +18,7 @@
 
 static struct mak4_menu_visibility state;
 static uint32_t *cached_target;
-static const uint32_t *cached_reply;
-static const uint32_t *cached_stationary;
+static const uint32_t *cached_reply, *cached_stationary;
 static void **cached_session;
 static uint32_t saved_words[4];
 
@@ -60,13 +59,7 @@ extern void mak4_visibility_stub(void);
 static uint32_t *
 site(const char **error)
 {
-	/* __XIsMenuBarVisibleOnSpace (26B131):
-	 *   ldr x8, [x20, #0x58]    (Space output)
-	 *   cbz x8, #imm            (null output -> reply +0x24)
-	 *   ldr x21, [x8, #0x960]   (window flags, bit 60)
-	 *   mov x0, x20
-	 *   bl  #imm                (stationary)
-	 */
+	/* __XIsMenuBarVisibleOnSpace (26B131) */
 	static const uint32_t words[] = {
 		0xf9402e88u, 0xb4000008u, 0xf944b115u, 0xaa1403e0u, 0x94000000u
 	};
@@ -74,96 +67,71 @@ site(const char **error)
 		0xffffffffu, 0xff00001fu, 0xffffffffu, 0xffffffffu, 0xfc000000u
 	};
 	static const uint32_t chain_words[] = {
-		0xf9401129u, /* ldr x9, [x9, #0x20] */
-		0xf9406d29u, /* ldr x9, [x9, #0xd8] */
-		0xf9412129u, /* ldr x9, [x9, #0x240] */
-		0xfd404280u, /* ldr d0, [x20, #0x80] */
-		0xfd407121u, /* ldr d1, [x9, #0xe0] */
-		0x1e612000u, /* fcmp d0, d1 */
-		0x1e614c00u  /* fcsel d0, d0, d1, mi */
+		0xf9401129u, 0xf9406d29u, 0xf9412129u, 0xfd404280u,
+		0xfd407121u, 0x1e612000u, 0x1e614c00u
 	};
-	static const uint32_t reply_words[] = {
-		0x39009268u, /* strb w8, [x19, #0x24] */
-		0xb900227fu  /* str wzr, [x19, #0x20] */
-	};
+	static const uint32_t reply_words[] = {0x39009268u, 0xb900227fu};
 	const uint32_t *text, *match, *reply, *stationary;
 	void **session;
-	int64_t disp;
 	size_t count;
 
 	if (cached_target)
 		return cached_target;
 	if (!mak4_skylight_text(&text, &count)) {
 		if (error)
-			*error = "SkyLight image is not admitted; "
-			    "menu-bar visibility left to WindowServer";
+			*error = "SkyLight image is not admitted; menu-bar visibility left to WindowServer";
 		return NULL;
 	}
 	match = mak4_arm64_find_unique(text, count, words, masks, 5);
 	if (!match || (size_t)(match - text) + 16 > count ||
 	    (match[5] & 0xff00001fu) != 0x34000000u ||
-	    memcmp(match + 9, chain_words, sizeof(chain_words)) != 0) {
+	    memcmp(match + 9, chain_words, sizeof(chain_words))) {
 		if (error)
-			*error = "SkyLight menu-bar visibility does not match "
-			    "its recovered instructions";
+			*error = "SkyLight menu-bar visibility does not match its recovered instructions";
 		return NULL;
 	}
-	disp = mak4_arm64_sext((match[1] >> 5) & 0x7ffffu, 19);
-	reply = match + 1 + disp;
+	reply = match + 1 + mak4_arm64_sext((match[1] >> 5) & 0x7ffffu, 19);
 	stationary = mak4_arm64_branch_target(match + 4);
 	session = (void **)mak4_arm64_adrp_ldr64(match + 7);
 	if (reply < text || (size_t)(reply - text) + 2 > count ||
-	    memcmp(reply, reply_words, sizeof(reply_words)) != 0 ||
-	    !stationary || !session) {
+	    memcmp(reply, reply_words, sizeof(reply_words)) || !stationary || !session) {
 		if (error)
-			*error = "SkyLight menu-bar visibility targets do not "
-			    "match their recovered contract";
+			*error = "SkyLight menu-bar visibility targets do not match their recovered contract";
 		return NULL;
 	}
 	memcpy(saved_words, match, sizeof(saved_words));
 	cached_reply = reply;
 	cached_stationary = stationary;
 	cached_session = session;
-	cached_target = (uint32_t *)match;
-	return cached_target;
+	return (cached_target = (uint32_t *)match);
 }
 
-struct mak4_menu_visibility *
-mak4_server_visibility_state(void)
-{
-	return &state;
-}
+struct mak4_menu_visibility *mak4_server_visibility_state(void) { return &state; }
 
 int
 mak4_server_visibility_installed(void)
 {
 	uint32_t *target = site(NULL);
-
-	return target && !memcmp(target, mak4_code_jump,
-	    sizeof(mak4_code_jump));
+	return target && !memcmp(target, mak4_code_jump, sizeof(mak4_code_jump));
 }
 
 const char *
-mak4_server_visibility_install(
-    void (*patch)(uint32_t *, const uint32_t *, size_t))
+mak4_server_visibility_install(void (*patch)(uint32_t *, const uint32_t *, size_t))
 {
 	const char *error = NULL;
-	uint32_t *target, words[4];
+	uint32_t *target = site(&error), words[4];
 	uintptr_t stub;
 
-	if (!(target = site(&error)))
+	if (!target)
 		return error;
 	state.session = cached_session;
-	state.stationary = ptrauth_sign_unauthenticated(
-	    (void *)cached_stationary, ptrauth_key_function_pointer, 0);
+	state.stationary = ptrauth_sign_unauthenticated((void *)cached_stationary,
+	    ptrauth_key_function_pointer, 0);
 	mak4_visibility_output = (uintptr_t)(target + 4);
 	mak4_visibility_reply = (uintptr_t)cached_reply;
-	if (!mak4_server_visibility_installed()) {
-		state.answers = 0;
-		state.visible = 0;
-	}
-	stub = (uintptr_t)ptrauth_strip((void *)mak4_visibility_stub,
-	    ptrauth_key_function_pointer);
+	if (!mak4_server_visibility_installed())
+		state.answers = state.visible = 0;
+	stub = (uintptr_t)ptrauth_strip((void *)mak4_visibility_stub, ptrauth_key_function_pointer);
 	words[0] = mak4_code_jump[0];
 	words[1] = mak4_code_jump[1];
 	words[2] = (uint32_t)stub;
@@ -173,8 +141,7 @@ mak4_server_visibility_install(
 }
 
 const char *
-mak4_server_visibility_remove(
-    void (*patch)(uint32_t *, const uint32_t *, size_t))
+mak4_server_visibility_remove(void (*patch)(uint32_t *, const uint32_t *, size_t))
 {
 	const char *error = NULL;
 	uint32_t *target;

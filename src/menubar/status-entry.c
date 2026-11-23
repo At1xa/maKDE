@@ -6,7 +6,6 @@
 #include <objc/runtime.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <stdio.h>
 
 #include "../objc.h"
 #include "../objc-class.h"
@@ -16,28 +15,11 @@
 
 ptrdiff_t mak4_status_entry_offset;
 static Class entryclass;
-/* Includes superclass teardown, whose releases can reenter retirement. */
 static unsigned long live;
 
-id
-mak4_status_entry_item(const struct Mak4StatusEntry *data)
-{
-	id item = objc_loadWeakRetained((id *)&data->item);
-
-	return item ? MSG(id, item, "autorelease") : 0;
-}
-
-void
-mak4_status_entry_set_item(struct Mak4StatusEntry *data, id item)
-{
-	objc_storeWeak((id *)&data->item, item);
-}
-
-void
-mak4_status_entry_assign(void *field, id value)
-{
-	mak4_assign(field, value);
-}
+id mak4_status_entry_item(const struct Mak4StatusEntry *d) { id i = objc_loadWeakRetained((id *)&d->item); return i ? MSG(id, i, "autorelease") : 0; }
+void mak4_status_entry_set_item(struct Mak4StatusEntry *d, id i) { objc_storeWeak((id *)&d->item, i); }
+void mak4_status_entry_assign(void *field, id value) { mak4_assign(field, value); }
 
 uint64_t
 mak4_status_entry_sequence(id entry)
@@ -46,8 +28,7 @@ mak4_status_entry_sequence(id entry)
 	long window;
 
 	if (!data->sequence) {
-		window = data->original ? MSG(long, data->original,
-		    "windowNumber") : 0;
+		window = data->original ? MSG(long, data->original, "windowNumber") : 0;
 		data->sequence = mak4_status_order_key(mak4_status_entry_item(data),
 		    window > 0 ? (uint64_t)window : 0, data->identity);
 	}
@@ -66,10 +47,8 @@ destroy(id entry, SEL selector)
 	size_t i;
 
 	mak4_status_canvas_clear(&s->canvas);
-	if (s->pixels)
-		CFRelease(s->pixels);
-	if (s->released)
-		CFRelease(s->released);
+	if (s->pixels) CFRelease(s->pixels);
+	if (s->released) CFRelease(s->released);
 	objc_storeWeak((id *)&s->item, 0);
 	for (i = 0; i < sizeof(fields) / sizeof(*fields); i++)
 		mak4_status_entry_assign(fields[i], 0);
@@ -81,9 +60,8 @@ destroy(id entry, SEL selector)
 static Class
 createclass(void)
 {
-	Class type, object = objc_getClass("NSObject");
+	Class type = mak4_class_allocate(objc_getClass("NSObject"), "MAK4StatusEntry_", &entryclass);
 
-	type = mak4_class_allocate(object, "MAK4StatusEntry_", &entryclass);
 	if (!type)
 		return Nil;
 	if (!mak4_class_ivar(type, "data", sizeof(struct Mak4StatusEntry), "{Mak4StatusEntry=}") ||
@@ -92,8 +70,7 @@ createclass(void)
 		return Nil;
 	}
 	objc_registerClassPair(type);
-	mak4_status_entry_offset =
-	    ivar_getOffset(class_getInstanceVariable(type, "data"));
+	mak4_status_entry_offset = ivar_getOffset(class_getInstanceVariable(type, "data"));
 	return type;
 }
 
@@ -102,14 +79,10 @@ mak4_status_entry_create(void)
 {
 	id entry;
 
-	if (!entryclass && !(entryclass = createclass()))
-		return 0;
-	entry = MSG(id, (id)entryclass, "alloc");
-	if (!entry)
+	if ((!entryclass && !(entryclass = createclass())) || !(entry = MSG(id, (id)entryclass, "alloc")))
 		return 0;
 	live++;
-	entry = MSG(id, entry, "init");
-	if (!entry)
+	if (!(entry = MSG(id, entry, "init")))
 		return 0;
 	mak4_status_entry_data(entry)->popupEdge = NAN;
 	return MSG(id, entry, "autorelease");

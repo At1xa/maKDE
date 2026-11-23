@@ -25,28 +25,19 @@ data(id model)
 }
 
 static void
-release(const void *object)
-{
-	if (object)
-		CFRelease(object);
-}
-
-static void
 destroy(id model, SEL selector)
 {
-	struct Mak4MenuModel *s;
-	struct Mak4MenuEntry *entry;
-	unsigned long i;
+	struct Mak4MenuModel *s = data(model);
+	struct Mak4MenuEntry *e;
 	struct objc_super super = {model, objc_getClass("NSObject")};
+	unsigned long i, j;
 
-	s = data(model);
 	for (i = 0; i < s->count; i++) {
-		entry = &s->entries[i];
-		release(entry->line);
-		release(entry->highlightedLine);
-		release(entry->item);
-		release(entry->source);
-		release(entry->title);
+		e = &s->entries[i];
+		const void *refs[] = {e->line, e->highlightedLine, e->item, e->source, e->title};
+		for (j = 0; j < 5; j++)
+			if (refs[j])
+				CFRelease(refs[j]);
 	}
 	free(s->entries);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
@@ -56,13 +47,11 @@ destroy(id model, SEL selector)
 static Class
 createclass(void)
 {
-	Class type, object = objc_getClass("NSObject");
+	Class type = mak4_class_allocate(objc_getClass("NSObject"), "MAK4MenuModel_", &modelclass);
 
-	type = mak4_class_allocate(object, "MAK4MenuModel_", &modelclass);
 	if (!type)
 		return Nil;
-	if (!mak4_class_ivar(type, "data", sizeof(struct Mak4MenuModel),
-	    "{Mak4MenuModel=^vQ}") ||
+	if (!mak4_class_ivar(type, "data", sizeof(struct Mak4MenuModel), "{Mak4MenuModel=^vQ}") ||
 	    !mak4_class_method(type, "dealloc", (IMP)destroy, NULL)) {
 		objc_disposeClassPair(type);
 		return Nil;
@@ -72,29 +61,21 @@ createclass(void)
 	return type;
 }
 
-/* A plain-text copy: the owner's attributed styling must not move panel
- * text. Owned. */
+/* A plain-text copy: the owner's attributed styling must not move panel text. Owned. */
 static CFMutableAttributedStringRef
 styled(id title, id font, id color)
 {
-	CFStringRef plain = (CFStringRef)title;
-	CFMutableAttributedStringRef text;
+	CFStringRef plain = (CFStringRef)(mak4_kind(title, "NSAttributedString") ?
+	    MSG(id, title, "string") : title);
+	CFMutableAttributedStringRef text = CFAttributedStringCreateMutable(NULL, 0);
+	CFIndex len;
 
-	if (title && MSG1(BOOL, title, "isKindOfClass:", id,
-	    CLS("NSAttributedString")))
-		plain = (CFStringRef)MSG(id, title, "string");
-	text = CFAttributedStringCreateMutable(NULL, 0);
 	if (!text)
 		return NULL;
-	CFAttributedStringReplaceString(text, CFRangeMake(0, 0),
-	    plain ? plain : CFSTR(""));
-	if (CFAttributedStringGetLength(text)) {
-		CFAttributedStringSetAttribute(text,
-		    CFRangeMake(0, CFAttributedStringGetLength(text)),
-		    kCTFontAttributeName, (CFTypeRef)font);
-		CFAttributedStringSetAttribute(text,
-		    CFRangeMake(0, CFAttributedStringGetLength(text)),
-		    COLOR, (CFTypeRef)color);
+	CFAttributedStringReplaceString(text, CFRangeMake(0, 0), plain ? plain : CFSTR(""));
+	if ((len = CFAttributedStringGetLength(text))) {
+		CFAttributedStringSetAttribute(text, CFRangeMake(0, len), kCTFontAttributeName, (CFTypeRef)font);
+		CFAttributedStringSetAttribute(text, CFRangeMake(0, len), COLOR, (CFTypeRef)color);
 	}
 	return text;
 }
@@ -103,23 +84,19 @@ static int
 fill(struct Mak4MenuEntry *entry, id item, id title, id font, id foreground,
     id highlight, double start, double height)
 {
-	CFMutableAttributedStringRef text;
+	CFMutableAttributedStringRef text = styled(title, font, foreground);
 	CFIndex length;
 	double width;
 	CGFloat ascent, descent;
 
-	text = styled(title, font, foreground);
 	if (!text)
 		return 0;
 	entry->item = (id)CFRetain(item);
 	entry->source = title ? (id)CFRetain(title) : 0;
-	entry->title = (id)CFStringCreateCopy(NULL,
-	    CFAttributedStringGetString(text));
+	entry->title = (id)CFStringCreateCopy(NULL, CFAttributedStringGetString(text));
 	entry->line = CTLineCreateWithAttributedString(text);
-	length = CFAttributedStringGetLength(text);
-	if (length)
-		CFAttributedStringSetAttribute(text, CFRangeMake(0, length),
-		    COLOR, (CFTypeRef)highlight);
+	if ((length = CFAttributedStringGetLength(text)))
+		CFAttributedStringSetAttribute(text, CFRangeMake(0, length), COLOR, (CFTypeRef)highlight);
 	entry->highlightedLine = CTLineCreateWithAttributedString(text);
 	CFRelease(text);
 	if (!entry->line || !entry->highlightedLine)
@@ -134,9 +111,8 @@ fill(struct Mak4MenuEntry *entry, id item, id title, id font, id foreground,
 
 /* Autoreleased, as ARC callers expect from a plain function. */
 id
-mak4_menu_model_create(id items, id (*source)(OBJ(NSMenuItem) item,
-    int first), id font, id foreground, id highlight, double start,
-    double height)
+mak4_menu_model_create(id items, id (*source)(OBJ(NSMenuItem) item, int first),
+    id font, id foreground, id highlight, double start, double height)
 {
 	id model, item, first;
 	struct Mak4MenuModel *s;
@@ -145,26 +121,23 @@ mak4_menu_model_create(id items, id (*source)(OBJ(NSMenuItem) item,
 
 	if (!modelclass && !(modelclass = createclass()))
 		return 0;
-	model = MSG(id, (id)modelclass, "alloc");
-	if (!model)
+	if (!(model = MSG(id, (id)modelclass, "alloc")))
 		return 0;
 	live++;
-	model = MSG(id, model, "init");
-	if (!model)
+	if (!(model = MSG(id, model, "init")))
 		return 0;
 	MSG(id, model, "autorelease");
 	s = data(model);
-	n = MSG(unsigned long, items, "count");
+	n = mak4_count(items);
 	if (n && !(s->entries = calloc(n, sizeof(*s->entries))))
 		return 0;
 	first = MSG(id, items, "firstObject");
 	for (i = 0; i < n; i++) {
-		item = MSG1(id, items, "objectAtIndex:", unsigned long, i);
+		item = mak4_at(items, i);
 		if (MSG(BOOL, item, "isHidden"))
 			continue;
 		entry = &s->entries[s->count++];
-		if (!fill(entry, item, source(item, item == first), font,
-		    foreground, highlight, start, height))
+		if (!fill(entry, item, source(item, item == first), font, foreground, highlight, start, height))
 			return 0;
 		start += entry->rect.size.width;
 	}
@@ -174,11 +147,9 @@ mak4_menu_model_create(id items, id (*source)(OBJ(NSMenuItem) item,
 double
 mak4_menu_model_end(OBJ(NSObject) model, double fallback)
 {
-	unsigned long count;
+	unsigned long count = mak4_menu_model_count(model);
 
-	count = mak4_menu_model_count(model);
-	return count ? CGRectGetMaxX(data(model)->entries[count - 1].rect) :
-	    fallback;
+	return count ? CGRectGetMaxX(data(model)->entries[count - 1].rect) : fallback;
 }
 
 int

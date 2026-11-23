@@ -1,12 +1,5 @@
 /*
- * Start, check and stop a recorded panel process. mak4_panel_alive returns 1
- * while the recorded process runs, 0 when it does not and -1 on error.
- * mak4_panel_stop sends TERM, and unless drain_ms is positive KILL a second
- * later; it removes the record once the process is gone and returns 0, or -1
- * keeping the record. mak4_panel_spawn launches argv in its own log, waits up
- * to timeout_ms for readiness on descriptor 3, forwarding one transport
- * acknowledgement to serving (closed on return; -1 for none), records it and
- * returns its PID, or -1 leaving no child or record.
+ * Start, check and stop a recorded panel process.
  */
 #include <sys/proc.h>
 #include <sys/types.h>
@@ -30,7 +23,6 @@
 
 extern char **environ;
 
-/* 1 with the start time in out, 0 when pid is gone or not ours, -1 on error. */
 static int
 identity(pid_t pid, char *out, size_t size)
 {
@@ -38,19 +30,16 @@ identity(pid_t pid, char *out, size_t size)
 	time_t start;
 	char *r, *w;
 
-	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) !=
-	    sizeof(info)) {
+	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) {
 		if (errno == ESRCH)
 			return 0;
-		fprintf(stderr, "panel-process: cannot inspect %d: %s\n",
-		    (int)pid, strerror(errno));
+		fprintf(stderr, "panel-process: cannot inspect %d: %s\n", (int)pid, strerror(errno));
 		return -1;
 	}
 	if (info.pbi_status == SZOMB || info.pbi_uid != getuid())
 		return 0;
 	start = (time_t)info.pbi_start_tvsec;
-	if (!strftime_l(out, size, "%a %b %e %H:%M:%S %Y", localtime(&start),
-	    LC_C_LOCALE))
+	if (!strftime_l(out, size, "%a %b %e %H:%M:%S %Y", localtime(&start), LC_C_LOCALE))
 		return -1;
 	for (r = w = out; *r; r++)
 		if (*r != ' ' || w == out || w[-1] != ' ')
@@ -59,7 +48,6 @@ identity(pid_t pid, char *out, size_t size)
 	return 1;
 }
 
-/* 1 with pid and start, 0 when absent or malformed, -1 on error. */
 static int
 record(const char *path, pid_t *pid, char *start, size_t size)
 {
@@ -81,9 +69,8 @@ record(const char *path, pid_t *pid, char *start, size_t size)
 		line[--len] = '\0';
 	errno = 0;
 	n = strtol(line, &end, 10);
-	if (end == line || *line < '0' || *line > '9' || *end != ' ' ||
-	    !end[1] || strchr(end + 1, '\n') || errno || n < 1 ||
-	    n > 2147483647 || strlen(end + 1) >= size)
+	if (end == line || *line < '0' || *line > '9' || *end != ' ' || !end[1] ||
+	    strchr(end + 1, '\n') || errno || n < 1 || n > 2147483647 || strlen(end + 1) >= size)
 		return 0;
 	*pid = (pid_t)n;
 	strcpy(start, end + 1);
@@ -94,11 +81,8 @@ static int
 running(pid_t pid, const char *start)
 {
 	char now[64];
-	int r;
-
-	if ((r = identity(pid, now, sizeof(now))) <= 0)
-		return r;
-	return !strcmp(now, start);
+	int r = identity(pid, now, sizeof(now));
+	return r <= 0 ? r : !strcmp(now, start);
 }
 
 int
@@ -106,11 +90,8 @@ mak4_panel_alive(const char *path)
 {
 	char start[256];
 	pid_t pid;
-	int r;
-
-	if ((r = record(path, &pid, start, sizeof(start))) <= 0)
-		return r;
-	return running(pid, start);
+	int r = record(path, &pid, start, sizeof(start));
+	return r <= 0 ? r : running(pid, start);
 }
 
 int
@@ -126,9 +107,7 @@ mak4_panel_stop(const char *path, int drain_ms)
 	for (i = 0; r && i < (drain_ms > 0 ? 1 : 2); i++) {
 		if ((r = running(pid, start)) <= 0)
 			break;
-		/* A supervised child leads its process group (session.c). */
-		if (kill(-pid, sigs[i]) < 0 && kill(pid, sigs[i]) < 0 &&
-		    errno != ESRCH) {
+		if (kill(-pid, sigs[i]) < 0 && kill(pid, sigs[i]) < 0 && errno != ESRCH) {
 			fprintf(stderr, "panel-process: cannot signal %d: %s\n",
 			    (int)pid, strerror(errno));
 			return -1;
@@ -138,8 +117,8 @@ mak4_panel_stop(const char *path, int drain_ms)
 		r = running(pid, start);
 	}
 	if (r) {
-		fprintf(stderr, "panel-process: %d did not stop; "
-		    "retaining its PID record\n", (int)pid);
+		fprintf(stderr, "panel-process: %d did not stop; retaining its PID record\n",
+		    (int)pid);
 		return -1;
 	}
 	if (unlink(path) < 0 && errno != ENOENT) {
@@ -153,7 +132,6 @@ static long long
 now_ms(void)
 {
 	struct timespec t;
-
 	clock_gettime(CLOCK_MONOTONIC, &t);
 	return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
@@ -162,7 +140,6 @@ static int
 acknowledge(int *serving)
 {
 	ssize_t n;
-
 	if (*serving < 0)
 		return 0;
 	while ((n = write(*serving, "S", 1)) < 0 && errno == EINTR)
@@ -204,7 +181,6 @@ write_record(const char *path, pid_t pid)
 {
 	char start[64];
 	FILE *f;
-
 	if (identity(pid, start, sizeof(start)) != 1 || !(f = fopen(path, "w")))
 		return -1;
 	fprintf(f, "%d %s\n", (int)pid, start);
@@ -216,11 +192,9 @@ reap(pid_t pid, int timeout_ms)
 {
 	if (waitpid(pid, NULL, WNOHANG) != 0)
 		return;
-	/* The supervisor stops and reaps its host, then exits. */
 	kill(pid, SIGTERM);
-	if (mak4_exit_wait(pid, timeout_ms) != 1)
-		if (kill(-pid, SIGKILL) < 0)
-			kill(pid, SIGKILL);
+	if (mak4_exit_wait(pid, timeout_ms) != 1 && kill(-pid, SIGKILL) < 0)
+		kill(pid, SIGKILL);
 	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR)
 		;
 }
@@ -239,15 +213,13 @@ mak4_panel_spawn(const char *path, const char *log, char *const argv[],
 
 	if (mak4_panel_alive(path) != 0) {
 		fprintf(stderr, "panel-process: %s is already running\n", path);
-		if (serving >= 0)
-			close(serving);
+		if (serving >= 0) close(serving);
 		return -1;
 	}
 	if (pipe(fd) < 0 || fcntl(fd[0], F_SETFD, FD_CLOEXEC) < 0 ||
 	    fcntl(fd[1], F_SETFD, FD_CLOEXEC) < 0) {
 		perror("panel-process: readiness pipe");
-		if (serving >= 0)
-			close(serving);
+		if (serving >= 0) close(serving);
 		return -1;
 	}
 	for (n = 0; environ[n]; n++)
@@ -264,16 +236,12 @@ mak4_panel_spawn(const char *path, const char *log, char *const argv[],
 	posix_spawn_file_actions_init(&actions);
 	posix_spawn_file_actions_adddup2(&actions, fd[1], 3);
 	posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-	posix_spawn_file_actions_addopen(&actions, 1, log,
-	    O_WRONLY | O_CREAT | O_TRUNC, 0600);
+	posix_spawn_file_actions_addopen(&actions, 1, log, O_WRONLY | O_CREAT | O_TRUNC, 0600);
 	posix_spawn_file_actions_adddup2(&actions, 1, 2);
 	posix_spawnattr_init(&attrs);
-	/* Darwin closes every descriptor not named in the spawn actions. */
 	posix_spawnattr_setflags(&attrs, POSIX_SPAWN_CLOEXEC_DEFAULT);
-	if ((errno = posix_spawnp(&pid, argv[0], &actions, &attrs, argv,
-	    env))) {
-		fprintf(stderr, "panel-process: cannot launch %s: %s\n",
-		    argv[0], strerror(errno));
+	if ((errno = posix_spawnp(&pid, argv[0], &actions, &attrs, argv, env))) {
+		fprintf(stderr, "panel-process: cannot launch %s: %s\n", argv[0], strerror(errno));
 		pid = -1;
 	}
 	posix_spawn_file_actions_destroy(&actions);
@@ -284,8 +252,7 @@ mak4_panel_spawn(const char *path, const char *log, char *const argv[],
 	    write_record(path, pid) < 0)
 		err = "cannot record process";
 	close(fd[0]);
-	if (serving >= 0)
-		close(serving);
+	if (serving >= 0) close(serving);
 	if (pid > 0 && err) {
 		fprintf(stderr, "panel-process: %s; see %s\n", err, log);
 		reap(pid, timeout_ms);

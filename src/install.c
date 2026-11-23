@@ -41,30 +41,26 @@ is_file(const char *path)
 static void
 remove_tree(const char *path)
 {
- mak4_remove_tree(path, 1);
+	mak4_remove_tree(path, 1);
 }
 
 static void
 write_file(const char *path, const char *text)
 {
-	size_t done = 0, length = strlen(text);
-	ssize_t n;
-	int fd;
-
-	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0)
-		die("%s:", path);
-	while (done < length) {
-		n = write(fd, text + done, length - done);
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			die("%s:", path);
-		}
-		done += (size_t)n;
-	}
-	if (close(fd) < 0)
+	if (mak4_write_text(path, text) < 0)
 		die("%s:", path);
 }
+
+static void
+write_line_file(const char *dir, const char *name, const char *val)
+{
+	char path[PATH_MAX], text[PATH_MAX];
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	snprintf(text, sizeof(text), "%s\n", val);
+	write_file(path, text);
+}
+
 static void
 copy_file(const char *src, const char *dst)
 {
@@ -75,25 +71,17 @@ copy_file(const char *src, const char *dst)
 static int
 in_path(const char *name)
 {
-	const char *end, *path, *p;
-	char *candidate;
+	const char *end, *path = getenv("PATH"), *p;
+	char candidate[PATH_MAX];
 	size_t length;
 
-	path = getenv("PATH");
-	if (!path)
-		path = "";
-	for (p = path;; p = end + 1) {
+	for (p = path ? path : "";; p = end + 1) {
 		end = strchr(p, ':');
 		length = end ? (size_t)(end - p) : strlen(p);
-		if (length)
-			candidate = pathf("%.*s/%s", (int)length, p, name);
-		else
-			candidate = pathf("./%s", name);
-		if (access(candidate, X_OK) == 0) {
-			free(candidate);
+		snprintf(candidate, sizeof(candidate), "%.*s/%s",
+		    (int)(length ? length : 1), length ? p : ".", name);
+		if (access(candidate, X_OK) == 0)
 			return 1;
-		}
-		free(candidate);
 		if (!end)
 			break;
 	}
@@ -103,78 +91,59 @@ in_path(const char *name)
 static int
 run(char *const argv[], const char *dir, int out)
 {
-	pid_t pid;
+	pid_t pid = fork();
 	int status;
 
-	if ((pid = fork()) < 0)
+	if (pid < 0)
 		die("fork:");
 	if (!pid) {
 		if (dir && chdir(dir) < 0) {
 			fprintf(stderr, "install: %s: %s\n", dir,
-			        strerror(errno));
+			    strerror(errno));
 			_exit(127);
 		}
 		if (out >= 0 && dup2(out, STDOUT_FILENO) < 0) {
 			fprintf(stderr, "install: dup2: %s\n",
-			        strerror(errno));
+			    strerror(errno));
 			_exit(127);
 		}
 		execv(argv[0], argv);
 		fprintf(stderr, "install: %s: %s\n", argv[0], strerror(errno));
 		_exit(127);
 	}
-	while (waitpid(pid, &status, 0) < 0) {
+	while (waitpid(pid, &status, 0) < 0)
 		if (errno != EINTR)
 			die("waitpid:");
-	}
-	if (WIFEXITED(status))
-		return WEXITSTATUS(status);
-	return 128 + WTERMSIG(status);
-}
-
-static void
-run_checked(char *const argv[])
-{
-	int rc = run(argv, NULL, -1);
-
-	if (rc)
-		exit(rc);
-}
-
-static void
-sync_tree(const char *sync, const char *src, const char *dst)
-{
-	char *argv[] = {(char *)sync, "tree", (char *)src, (char *)dst, NULL};
-
-	run_checked(argv);
+	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
 static void
 sync_into(const char *sync, const char *dst, char **files, size_t count)
 {
 	struct vec a = {0};
-	size_t i;
+	int rc;
 
 	if (!count)
 		return;
 	vpush(&a, sync);
 	vpush(&a, "into");
 	vpush(&a, dst);
-	for (i = 0; i < count; i++)
-		vpush(&a, files[i]);
-	run_checked(vargv(&a));
+	vpushv(&a, (int)count, files);
+	rc = run(vargv(&a), NULL, -1);
 	vfree(&a);
+	if (rc)
+		exit(rc);
 }
 
 static void
 read_lines(const char *path, struct vec *lines)
 {
-	FILE *file;
+	FILE *file = fopen(path, "r");
 	char *line = NULL;
 	size_t capacity = 0;
 	ssize_t n;
 
-	if (!(file = fopen(path, "r")))
+	if (!file)
 		die("%s:", path);
 	while ((n = getline(&line, &capacity, file)) >= 0) {
 		if (n && line[n - 1] == '\n')
@@ -203,25 +172,21 @@ prune_build(const char *dir, const struct vec *manifest)
 {
 	struct dirent *entry;
 	struct stat st;
-	char *name, *path;
-	DIR *d;
+	char name[PATH_MAX], path[PATH_MAX];
+	DIR *d = opendir(dir);
 
-	if (!(d = opendir(dir)))
+	if (!d)
 		die("%s:", dir);
 	while ((entry = readdir(d))) {
 		if (entry->d_name[0] == '.')
 			continue;
-		path = pathf("%s/%s", dir, entry->d_name);
-		if (stat(path, &st) < 0 || !S_ISREG(st.st_mode)) {
-			free(path);
-			continue;
+		snprintf(path, sizeof(path), "%s/%s", dir, entry->d_name);
+		if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+			snprintf(name, sizeof(name), "build/%s", entry->d_name);
+			if (!has_line(manifest, name) && unlink(path) < 0 &&
+			    errno != ENOENT)
+				die("%s:", path);
 		}
-		name = pathf("build/%s", entry->d_name);
-		if (!has_line(manifest, name) && unlink(path) < 0 &&
-		    errno != ENOENT)
-			die("%s:", path);
-		free(name);
-		free(path);
 	}
 	closedir(d);
 }
@@ -231,9 +196,7 @@ copy_file_nondestructive(const char *src, const char *dst)
 {
 	struct stat st;
 
-	if (lstat(dst, &st) == 0)
-		return;
-	if (lstat(src, &st) < 0)
+	if (lstat(dst, &st) == 0 || lstat(src, &st) < 0)
 		return;
 	if (S_ISLNK(st.st_mode)) {
 		char target[PATH_MAX];
@@ -245,13 +208,9 @@ copy_file_nondestructive(const char *src, const char *dst)
 		}
 		return;
 	}
-	if (!S_ISREG(st.st_mode))
-		return;
-	if (clonefile(src, dst, 0) == 0)
-		return;
-	if (errno == EEXIST)
-		return;
-	copy_file(src, dst);
+	if (S_ISREG(st.st_mode) &&
+	    clonefile(src, dst, 0) != 0 && errno != EEXIST)
+		copy_file(src, dst);
 }
 
 static void
@@ -260,7 +219,7 @@ copy_tree_nondestructive(const char *src, const char *dst)
 	DIR *d;
 	struct dirent *entry;
 	struct stat st;
-	char *sp, *dp;
+	char sp[PATH_MAX], dp[PATH_MAX];
 
 	if (!is_dir(src))
 		return;
@@ -274,124 +233,90 @@ copy_tree_nondestructive(const char *src, const char *dst)
 		    !strcmp(entry->d_name, ".DS_Store") ||
 		    !strcmp(entry->d_name, "autotests"))
 			continue;
-		sp = pathf("%s/%s", src, entry->d_name);
-		dp = pathf("%s/%s", dst, entry->d_name);
+		snprintf(sp, sizeof(sp), "%s/%s", src, entry->d_name);
+		snprintf(dp, sizeof(dp), "%s/%s", dst, entry->d_name);
 		if (lstat(sp, &st) == 0) {
 			if (S_ISDIR(st.st_mode))
 				copy_tree_nondestructive(sp, dp);
 			else
 				copy_file_nondestructive(sp, dp);
 		}
-		free(sp);
-		free(dp);
 	}
 	closedir(d);
 }
 
-static char *
-kde_checkout_dir(const char *root, const char *name)
+static int
+kde_checkout_dir(const char *root, const char *name, char *out, size_t size)
 {
-	char *path = pathf("%s/vendor/%s", root, name);
-
-	if (is_dir(path))
-		return path;
-	free(path);
-	path = pathf("%s/%s", root, name);
-	if (is_dir(path))
-		return path;
-	free(path);
-	return NULL;
+	snprintf(out, size, "%s/vendor/%s", root, name);
+	if (is_dir(out))
+		return 1;
+	snprintf(out, size, "%s/%s", root, name);
+	return is_dir(out);
 }
 
 static void
 install_kde_themes(const char *root, const char *base, const char *destdir)
 {
-	char data_buf[PATH_MAX];
-	char *oxygen_dir, *icons_dir, *plasma_dir;
-	char *src, *dst;
+	static const char *subdirs[] = {
+	    "plasma/desktoptheme", "icons", "color-schemes",
+	    "plasma/look-and-feel",
+	};
+	static const struct { const char *repo, *src, *dst; } maps[] = {
+	    {"oxygen", "desktoptheme/oxygen", "plasma/desktoptheme/oxygen"},
+	    {"oxygen", "lookandfeel/org.kde.oxygen",
+		"plasma/look-and-feel/org.kde.oxygen"},
+	    {"libplasma", "src/desktoptheme/breeze",
+		"plasma/desktoptheme/breeze"},
+	    {"oxygen-icons", NULL, "icons/oxygen"},
+	};
+	char data_buf[PATH_MAX], repo[PATH_MAX], src[PATH_MAX], dst[PATH_MAX];
+	char sp[PATH_MAX], dp[PATH_MAX];
 	const char *env_data = getenv("MAK4_DATA_DIR");
 	DIR *d;
 	struct dirent *entry;
+	size_t i, len, any = 0;
 
-	oxygen_dir = kde_checkout_dir(root, "oxygen");
-	icons_dir = kde_checkout_dir(root, "oxygen-icons");
-	plasma_dir = kde_checkout_dir(root, "libplasma");
-	if (!oxygen_dir && !icons_dir && !plasma_dir) {
-		free(oxygen_dir);
-		free(icons_dir);
-		free(plasma_dir);
+	for (i = 0; i < LEN(maps); i++)
+		any |= kde_checkout_dir(root, maps[i].repo, repo, sizeof(repo));
+	if (!any)
 		return;
-	}
-	if (env_data && *env_data) {
+	if (env_data && *env_data)
 		snprintf(data_buf, sizeof(data_buf), "%s", env_data);
-	} else if (destdir && *destdir) {
+	else if (destdir && *destdir)
 		snprintf(data_buf, sizeof(data_buf), "%s/share/mak4", base);
-	} else if (!mak4_kde_data_dir(data_buf, sizeof(data_buf))) {
-		free(oxygen_dir);
-		free(icons_dir);
-		free(plasma_dir);
+	else if (!mak4_kde_data_dir(data_buf, sizeof(data_buf)))
 		return;
+	for (i = 0; i < LEN(subdirs); i++) {
+		snprintf(dst, sizeof(dst), "%s/%s", data_buf, subdirs[i]);
+		mkdir_p(dst);
 	}
-	dst = pathf("%s/plasma/desktoptheme", data_buf);
-	mkdir_p(dst);
-	free(dst);
-	dst = pathf("%s/icons", data_buf);
-	mkdir_p(dst);
-	free(dst);
-	dst = pathf("%s/color-schemes", data_buf);
-	mkdir_p(dst);
-	free(dst);
-	dst = pathf("%s/plasma/look-and-feel", data_buf);
-	mkdir_p(dst);
-	free(dst);
-	if (oxygen_dir) {
-		src = pathf("%s/desktoptheme/oxygen", oxygen_dir);
-		dst = pathf("%s/plasma/desktoptheme/oxygen", data_buf);
+	for (i = 0; i < LEN(maps); i++) {
+		if (!kde_checkout_dir(root, maps[i].repo, repo, sizeof(repo)))
+			continue;
+		if (maps[i].src)
+			snprintf(src, sizeof(src), "%s/%s", repo, maps[i].src);
+		else
+			snprintf(src, sizeof(src), "%s", repo);
+		snprintf(dst, sizeof(dst), "%s/%s", data_buf, maps[i].dst);
 		copy_tree_nondestructive(src, dst);
-		free(src);
-		free(dst);
-
-		src = pathf("%s/lookandfeel/org.kde.oxygen", oxygen_dir);
-		dst = pathf("%s/plasma/look-and-feel/org.kde.oxygen", data_buf);
-		copy_tree_nondestructive(src, dst);
-		free(src);
-		free(dst);
-
-		src = pathf("%s/color-schemes", oxygen_dir);
-		if ((d = opendir(src))) {
-			while ((entry = readdir(d))) {
-				size_t len = strlen(entry->d_name);
-
-				if (len > 7 &&
-				    !strcmp(entry->d_name + len - 7, ".colors")) {
-					char *sp = pathf("%s/%s", src,
-					    entry->d_name);
-					char *dp = pathf("%s/color-schemes/%s",
-					    data_buf, entry->d_name);
-					copy_file_nondestructive(sp, dp);
-					free(sp);
-					free(dp);
-				}
-			}
-			closedir(d);
+	}
+	if (kde_checkout_dir(root, "oxygen", repo, sizeof(repo))) {
+		snprintf(src, sizeof(src), "%s/color-schemes", repo);
+		d = opendir(src);
+		while (d && (entry = readdir(d))) {
+			len = strlen(entry->d_name);
+			if (len <= 7 ||
+			    strcmp(entry->d_name + len - 7, ".colors"))
+				continue;
+			snprintf(sp, sizeof(sp), "%s/%s", src, entry->d_name);
+			snprintf(dp, sizeof(dp), "%s/color-schemes/%s",
+			    data_buf, entry->d_name);
+			copy_file_nondestructive(sp, dp);
 		}
-		free(src);
+		if (d)
+			closedir(d);
 	}
-	if (plasma_dir) {
-		src = pathf("%s/src/desktoptheme/breeze", plasma_dir);
-		dst = pathf("%s/plasma/desktoptheme/breeze", data_buf);
-		copy_tree_nondestructive(src, dst);
-		free(src);
-		free(dst);
-	}
-	if (icons_dir) {
-		dst = pathf("%s/icons/oxygen", data_buf);
-		copy_tree_nondestructive(icons_dir, dst);
-		free(dst);
-	}
-	free(oxygen_dir);
-	free(icons_dir);
-	free(plasma_dir);
 }
 
 /* Install man/manN/NAME.N as share/man/manN/NAME.N. */
@@ -399,31 +324,26 @@ static void
 install_manuals(const char *root, const char *base)
 {
 	struct dirent *entry;
-	char *dir, *source, *target;
+	char dir[PATH_MAX], source[PATH_MAX], target[PATH_MAX], dst[PATH_MAX];
 	DIR *d;
 	int n;
 
 	for (n = 1; n <= 9; n++) {
-		dir = pathf("%s/man/man%d", root, n);
-		if (!(d = opendir(dir))) {
-			free(dir);
+		snprintf(dir, sizeof(dir), "%s/man/man%d", root, n);
+		if (!(d = opendir(dir)))
 			continue;
-		}
-		target = pathf("%s/share/man/man%d", base, n);
+		snprintf(target, sizeof(target), "%s/share/man/man%d", base, n);
 		mkdir_p(target);
-		free(target);
 		while ((entry = readdir(d))) {
 			if (entry->d_name[0] == '.')
 				continue;
-			source = pathf("%s/%s", dir, entry->d_name);
-			target = pathf("%s/share/man/man%d/%s", base, n,
-			               entry->d_name);
-			copy_file(source, target);
-			free(source);
-			free(target);
+			snprintf(source, sizeof(source), "%s/%s", dir,
+			    entry->d_name);
+			snprintf(dst, sizeof(dst), "%s/%s", target,
+			    entry->d_name);
+			copy_file(source, dst);
 		}
 		closedir(d);
-		free(dir);
 	}
 }
 
@@ -431,24 +351,20 @@ static void
 add_glob(struct vec *a, const char *root, const char *pattern)
 {
 	glob_t matches;
-	char *full;
-	size_t i, root_len;
+	char full[PATH_MAX];
+	size_t i, root_len = strlen(root);
 	int rc;
 
-	full = pathf("%s/%s", root, pattern);
-	root_len = strlen(root);
+	snprintf(full, sizeof(full), "%s/%s", root, pattern);
 	if (root[root_len - 1] != '/')
 		root_len++;
 	rc = glob(full, 0, NULL, &matches);
-	free(full);
 	if (!rc) {
 		for (i = 0; i < matches.gl_pathc; i++) {
 			const char *match = matches.gl_pathv[i];
 
-			if (strlen(match) > root_len)
-				vpush(a, match + root_len);
-			else
-				vpush(a, match);
+			vpush(a, strlen(match) > root_len ? match + root_len
+			                                  : match);
 		}
 		globfree(&matches);
 	} else if (rc != GLOB_NOMATCH) {
@@ -461,68 +377,46 @@ strip_component(char *path)
 {
 	char *slash = strrchr(path, '/');
 
-	if (!slash)
-		return;
-	if (slash == path)
-		slash[1] = '\0';
-	else
-		*slash = '\0';
+	if (slash)
+		slash[slash == path ? 1 : 0] = '\0';
 }
 
 static char *
 root_from_argv0(const char *arg)
 {
-	char cwd[PATH_MAX], *full, *probe, *root;
+	char cwd[PATH_MAX], full[PATH_MAX], probe[PATH_MAX], resolved[PATH_MAX];
 	const char *env;
 
-	if (strchr(arg, '/')) {
-		if (arg[0] == '/') {
-			full = copy_string(arg);
-		} else {
-			if (!getcwd(cwd, sizeof(cwd)))
-				die("getcwd:");
-			full = pathf("%s/%s", cwd, arg);
-		}
-		strip_component(full);
-		strip_component(full);
-		if ((root = realpath(full, NULL))) {
-			probe = pathf("%s/Makefile", root);
-			if (is_file(probe)) {
-				free(probe);
-				free(full);
-				return root;
-			}
-			free(probe);
-			free(root);
-		}
-		free(full);
-	}
-	if ((env = getenv("MAK4_ROOT")) && *env) {
-		if ((root = realpath(env, NULL)))
-			return root;
-	}
-	if (is_file("build/.production-manifest")) {
-		if (getcwd(cwd, sizeof(cwd)) && (root = realpath(cwd, NULL)))
-			return root;
-	}
 	if (!getcwd(cwd, sizeof(cwd)))
 		die("getcwd:");
+	if (strchr(arg, '/')) {
+		snprintf(full, sizeof(full), "%s%s%s", arg[0] == '/' ? "" : cwd,
+		    arg[0] == '/' ? "" : "/", arg);
+		strip_component(full);
+		strip_component(full);
+		if (realpath(full, resolved) &&
+		    snprintf(probe, sizeof(probe), "%s/Makefile", resolved) > 0
+		    && is_file(probe))
+			return copy_string(resolved);
+	}
+	if ((env = getenv("MAK4_ROOT")) && *env && realpath(env, resolved))
+		return copy_string(resolved);
+	if (is_file("build/.production-manifest") && realpath(cwd, resolved))
+		return copy_string(resolved);
 	return copy_string(cwd);
 }
 
 static void
 build_receipt(const char *root, const char *hash, const char *path,
-              const struct vec *files)
+    const struct vec *files)
 {
 	struct vec a = {0};
-	size_t i;
 	int fd, rc;
 
 	vpush(&a, hash);
 	vpush(&a, "-a");
 	vpush(&a, "256");
-	for (i = 0; i < files->n; i++)
-		vpush(&a, files->v[i]);
+	vpushv(&a, (int)files->n, files->v);
 	add_glob(&a, root, "src/*.sh");
 	add_glob(&a, root, "src/*.lua");
 	vpush(&a, "src/status-owners");
@@ -541,77 +435,66 @@ build_receipt(const char *root, const char *hash, const char *path,
 static int
 install_main(int argc, char **argv)
 {
-	static const char *dirs[] = {"src", "config", "themes", "profiles"};
-	static const char *unwanted[] = {
-		"sources", "build-icons.sh", "build-tray.sh", ".DS_Store"
+	static const char *dirs[] = {"src", "config", "themes", "profiles",
+	    "assets"};
+	static const char *stale[] = {
+	    "assets/sources", "assets/build-icons.sh", "assets/build-tray.sh",
+	    "assets/.DS_Store", "research", "PANEL_CHECKLIST.md",
 	};
-	const char *destdir, *env_hash, *env_sync, *prefix;
+	const char *destdir = argc > 2 ? argv[2] : "";
+	const char *prefix = argc > 1 ? argv[1] : "/usr/local";
+	const char *env;
 	struct vec manifest = {0}, receipt = {0}, sources = {0};
 	struct stat st;
-	char *base, *destination, *hash, *path, *root, *source, *sync, *target;
+	char base[PATH_MAX], destination[PATH_MAX], hash[PATH_MAX];
+	char path[PATH_MAX], source[PATH_MAX], sync[PATH_MAX], target[PATH_MAX];
+	char *root, *one;
 	size_t i;
+	int rc;
 
-	prefix = argc > 1 ? argv[1] : "/usr/local";
-	destdir = argc > 2 ? argv[2] : "";
 	if (!in_path("luajit"))
 		die("LuaJIT is required for panel lifecycle commands");
-	if (prefix[0] != '/' || !strcmp(prefix, "/") ||
-	    strchr(prefix, '\n'))
+	if (prefix[0] != '/' || !strcmp(prefix, "/") || strchr(prefix, '\n'))
 		die("PREFIX must be an absolute directory");
-	base = pathf("%s%s", destdir, prefix);
-	destination = pathf("%s/libexec/mak4", base);
+	snprintf(base, sizeof(base), "%s%s", destdir, prefix);
+	snprintf(destination, sizeof(destination), "%s/libexec/mak4", base);
 	root = root_from_argv0(argv[0]);
 	if (!strcmp(destination, root))
 		die("destination is the source tree");
-	env_sync = getenv("MAK4_SYNC");
-	sync = (env_sync && *env_sync) ? copy_string(env_sync)
-	                               : pathf("%s/build/mak4-sync", root);
-	env_hash = getenv("MAK4_HASH");
-	hash = (env_hash && *env_hash) ? copy_string(env_hash)
-	                               : pathf("%s/build/mak4-hash", root);
+	for (i = 0; i < 2; i++) {
+		static const char *envs[2] = {"MAK4_SYNC", "MAK4_HASH"};
+		static const char *defs[2] = {"mak4-sync", "mak4-hash"};
+		char *dst = i ? hash : sync;
+
+		if ((env = getenv(envs[i])) && *env)
+			snprintf(dst, PATH_MAX, "%s", env);
+		else
+			snprintf(dst, PATH_MAX, "%s/build/%s", root, defs[i]);
+	}
 	if (access(sync, X_OK) < 0)
 		die("%s is missing; run make first", sync);
 	mkdir_p(destination);
-	path = pathf("%s/bin", base);
+	snprintf(path, sizeof(path), "%s/bin", base);
 	mkdir_p(path);
-	free(path);
 	for (i = 0; i < LEN(dirs); i++) {
-		source = pathf("%s/%s", root, dirs[i]);
-		target = pathf("%s/%s", destination, dirs[i]);
+		snprintf(source, sizeof(source), "%s/%s", root, dirs[i]);
+		snprintf(target, sizeof(target), "%s/%s", destination, dirs[i]);
 		mkdir_p(target);
-		sync_tree(sync, source, target);
-		free(source);
-		free(target);
+		if ((rc = run((char *[]){sync, "tree", source, target, NULL},
+		    NULL, -1)))
+			return rc;
 	}
-	source = pathf("%s/assets", root);
-	target = pathf("%s/assets", destination);
-	mkdir_p(target);
-	sync_tree(sync, source, target);
-	free(source);
-	free(target);
-	for (i = 0; i < LEN(unwanted); i++) {
-		path = pathf("%s/assets/%s", destination, unwanted[i]);
+	for (i = 0; i < LEN(stale); i++) {
+		snprintf(path, sizeof(path), "%s/%s", destination, stale[i]);
 		remove_tree(path);
-		free(path);
 	}
-	path = pathf("%s/build", destination);
-	mkdir_p(path);
-	free(path);
-	/* Earlier installs kept Markdown documentation here. */
-	path = pathf("%s/research", destination);
-	remove_tree(path);
-	free(path);
-	path = pathf("%s/PANEL_CHECKLIST.md", destination);
-	(void)unlink(path);
-	free(path);
-	path = pathf("%s/build/.production-manifest", root);
+	snprintf(path, sizeof(path), "%s/build/.production-manifest", root);
 	if (!is_file(path))
 		die("%s is missing; run make first", path);
 	read_lines(path, &manifest);
-	free(path);
-	path = pathf("%s/build", destination);
+	snprintf(path, sizeof(path), "%s/build", destination);
+	mkdir_p(path);
 	prune_build(path, &manifest);
-	free(path);
 	for (i = 0; i < manifest.n; i++) {
 		const char *binary = manifest.v[i];
 
@@ -619,68 +502,44 @@ install_main(int argc, char **argv)
 			continue;
 		if (strncmp(binary, "build/", 6))
 			die("unexpected manifest entry: %s", binary);
-		source = pathf("%s/%s", root, binary);
+		snprintf(source, sizeof(source), "%s/%s", root, binary);
 		if (stat(source, &st) < 0 || !S_ISREG(st.st_mode))
 			die("%s is missing; run make first", source);
-		vpush_owned(&sources, source);
+		vpush(&sources, source);
 		vpush(&receipt, binary);
 	}
-	if (sources.n) {
-		target = pathf("%s/build", destination);
-		sync_into(sync, target, sources.v, sources.n);
-		free(target);
-	}
+	sync_into(sync, path, sources.v, sources.n);
 	vfree(&sources);
-	path = pathf("%s/backups", destination);
+	snprintf(path, sizeof(path), "%s/backups", destination);
 	if (!is_dir(path)) {
 		mkdir_p(path);
-		source = pathf("%s/backups", root);
-		if (!*destdir && is_dir(source))
-			sync_tree(sync, source, path);
-		free(source);
+		snprintf(source, sizeof(source), "%s/backups", root);
+		if (!*destdir && is_dir(source) &&
+		    (rc = run((char *[]){sync, "tree", source, path, NULL},
+		    NULL, -1)))
+			return rc;
 	}
-	free(path);
-	source = pathf("%s/build/mak4", root);
-	sync_into(sync, destination, &source, 1);
-	free(source);
-	path = pathf("%s/.source-root", destination);
-	target = pathf("%s\n", root);
-	write_file(path, target);
-	free(path);
-	free(target);
-	path = pathf("%s/.installed", destination);
-	target = pathf("%s\n", prefix);
-	write_file(path, target);
-	free(path);
-	free(target);
-	path = pathf("%s/.build-receipt", destination);
+	snprintf(source, sizeof(source), "%s/build/mak4", root);
+	one = source;
+	sync_into(sync, destination, &one, 1);
+	write_line_file(destination, ".source-root", root);
+	write_line_file(destination, ".installed", prefix);
+	snprintf(path, sizeof(path), "%s/.build-receipt", destination);
 	build_receipt(root, hash, path, &receipt);
-	free(path);
-	path = pathf("%s/bin/.mak4.new", base);
+	snprintf(path, sizeof(path), "%s/bin/.mak4.new", base);
 	(void)unlink(path);
 	if (symlink("../libexec/mak4/mak4", path) < 0)
 		die("%s:", path);
-	target = pathf("%s/bin/mak4", base);
+	snprintf(target, sizeof(target), "%s/bin/mak4", base);
 	if (rename(path, target) < 0)
 		die("%s:", target);
-	free(path);
-	free(target);
 	install_manuals(root, base);
 	install_kde_themes(root, base, destdir);
-	if (!*destdir) {
-		path = pathf("%s/build/.install-prefix", root);
-		target = pathf("%s\n", prefix);
-		write_file(path, target);
-		free(path);
-		free(target);
-	}
+	if (!*destdir)
+		write_line_file(root, "build/.install-prefix", prefix);
 	vfree(&manifest);
 	vfree(&receipt);
-	free(base);
-	free(destination);
-	free(hash);
 	free(root);
-	free(sync);
 	fprintf(stderr, "Installed mak4 in %s%s\n", destdir, prefix);
 	return 0;
 }

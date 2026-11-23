@@ -17,21 +17,18 @@ static struct Mak4PopupHold stats;
 void
 mak4_popup_hold_end(int early)
 {
-	CFArrayRef pending;
-	IMP close;
+	CFArrayRef pending = windows;
 	CFIndex i, n;
 
 	if (early && stats.holding)
 		stats.early++;
 	stats.holding = 0;
-	pending = windows;
 	windows = NULL;
 	if (!pending)
 		return;
-	close = originalclose;
 	n = CFArrayGetCount(pending);
 	for (i = 0; i < n; i++)
-		((void (*)(id, SEL))close)((id)CFArrayGetValueAtIndex(pending, i),
+		((void (*)(id, SEL))originalclose)((id)CFArrayGetValueAtIndex(pending, i),
 		    sel_registerName("close"));
 	CFRelease(pending);
 }
@@ -52,8 +49,7 @@ shown(id window, SEL selector, BOOL visible)
 	((void (*)(id, SEL, BOOL))originalvisible)(window, selector, visible);
 	/* The new popup and the old popup's removal reach the same frame. */
 	if (visible && stats.holding && windows && CFArrayGetCount(windows) &&
-	    !CFArrayContainsValue(windows,
-	    CFRangeMake(0, CFArrayGetCount(windows)), window)) {
+	    !CFArrayContainsValue(windows, CFRangeMake(0, CFArrayGetCount(windows)), window)) {
 		stats.shown++;
 		mak4_popup_hold_end(0);
 	}
@@ -63,13 +59,10 @@ static int
 install(Class type)
 {
 	SEL closesel = sel_registerName("close");
-	Method close, own;
+	Method close = type ? mak4_method(type, "close", "v16@0:8", 0) : NULL;
+	Method own = type ? mak4_method(type, "_setVisible:", "v20@0:8B16", 1) : NULL;
 
-	if (!type || (hooked && hooked != type))
-		return 0;
-	close = mak4_method(type, "close", "v16@0:8", 0);
-	own = mak4_method(type, "_setVisible:", "v20@0:8B16", 1);
-	if (!close || !own)
+	if ((hooked && hooked != type) || !close || !own)
 		return 0;
 	if (!visiblemethod) {
 		visiblemethod = own;
@@ -79,8 +72,7 @@ install(Class type)
 		originalclose = method_getImplementation(close);
 		if (!class_addMethod(type, closesel, (IMP)heldclose, "v16@0:8"))
 			originalclose = method_setImplementation(
-			    class_getInstanceMethod(type, closesel),
-			    (IMP)heldclose);
+			    class_getInstanceMethod(type, closesel), (IMP)heldclose);
 		closemethod = class_getInstanceMethod(type, closesel);
 	}
 	hooked = type;
@@ -100,22 +92,23 @@ mak4_popup_hold_begin(Class popup)
 	return 1;
 }
 
+static void
+unhook(Method *m, IMP *orig, IMP ours)
+{
+	if (!*m || method_getImplementation(*m) != ours)
+		return;
+	method_setImplementation(*m, *orig);
+	*m = NULL;
+	*orig = NULL;
+}
+
 int
 mak4_popup_hold_remove(void)
 {
 	mak4_popup_hold_end(0);
 	/* A later wrapper may still call us. Keep that predecessor across rehook. */
-	if (closemethod && method_getImplementation(closemethod) == (IMP)heldclose) {
-		method_setImplementation(closemethod, originalclose);
-		closemethod = NULL;
-		originalclose = NULL;
-	}
-	if (visiblemethod &&
-	    method_getImplementation(visiblemethod) == (IMP)shown) {
-		method_setImplementation(visiblemethod, originalvisible);
-		visiblemethod = NULL;
-		originalvisible = NULL;
-	}
+	unhook(&closemethod, &originalclose, (IMP)heldclose);
+	unhook(&visiblemethod, &originalvisible, (IMP)shown);
 	if (closemethod || visiblemethod)
 		return 0;
 	hooked = Nil;
@@ -125,9 +118,8 @@ mak4_popup_hold_remove(void)
 struct Mak4PopupHold
 mak4_popup_hold_status(void)
 {
-	struct Mak4PopupHold result;
+	struct Mak4PopupHold result = stats;
 
-	result = stats;
 	result.count = windows ? (unsigned long)CFArrayGetCount(windows) : 0;
 	return result;
 }

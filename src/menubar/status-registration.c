@@ -6,122 +6,65 @@
 #include <string.h>
 
 #include "../objc.h"
+#include "../objc-hook.h"
+#include "mb-objc.h"
 #include "status-registration.h"
 
-static void setinstalled(id self, SEL selector, BOOL value);
-
-static Method method;
-static IMP original;
-static CFMutableSetRef retired; /* item window numbers */
+static struct mak4_hook hook;
+static CFMutableSetRef retired;
 static ptrdiff_t windowoffset, parentoffset;
 static Ivar cgsivar, windowivar, replicantsivar;
 
-static int
-admitivar(Class class, const char *name, const char *type, Ivar *out)
-{
-	Ivar v;
-
-	if (!(v = class_getInstanceVariable(class, name)) ||
-	    strcmp(ivar_getTypeEncoding(v), type))
-		return 0;
-	*out = v;
-	return 1;
-}
-
-static uint32_t
-scalar(id object, ptrdiff_t offset)
-{
-	uint32_t value;
-
-	memcpy(&value, (const char *)object + offset, sizeof(value));
-	return value;
-}
-
-static const void *
-number(uintptr_t window)
-{
-	return (const void *)window;
-}
-
-static int
-isretired(id cgs)
-{
-	return CFSetContainsValue(retired, number(scalar(cgs, windowoffset))) ||
-	    CFSetContainsValue(retired, number(scalar(cgs, parentoffset)));
-}
-
-static void
-setinstalled(id self, SEL selector, BOOL value)
-{
-	if (value && isretired(self))
-		value = NO;
-	((void (*)(id, SEL, BOOL))original)(self, selector, value);
+static uint32_t scalar(id object, ptrdiff_t offset) { uint32_t v; memcpy(&v, (const char *)object + offset, sizeof(v)); return v; }
+static const void *number(uintptr_t window) { return (const void *)window; }
+static int isretired(id cgs) { return CFSetContainsValue(retired, number(scalar(cgs, windowoffset))) || CFSetContainsValue(retired, number(scalar(cgs, parentoffset))); }
+static void setinstalled(id self, SEL selector, BOOL value) {
+	if (value && isretired(self)) value = NO;
+	((void (*)(id, SEL, BOOL))hook.original)(self, selector, value);
 }
 
 int
 mak4_status_registration_hook(void)
 {
-	Class cgs = objc_getClass("NSCGSStatusItem");
-	Class item = objc_getClass("NSLocalStatusItem");
-	Ivar w, p;
-	Method m;
+	Class cgs = objc_getClass("NSCGSStatusItem"), item = objc_getClass("NSLocalStatusItem");
 
-	if (method)
+	if (hook.method)
 		return 1;
-	if (!cgs || !item || !admitivar(cgs, "_windowID", "I", &w) ||
-	    !admitivar(cgs, "_parentWindowID", "I", &p) ||
-	    !admitivar(item, "_cgsItem", "@\"NSCGSStatusItem\"", &cgsivar) ||
-	    !admitivar(item, "_fWindow", "@\"NSStatusBarWindow\"",
-	    &windowivar) ||
-	    !admitivar(item, "_replicants", "@\"NSSet\"",
-	    &replicantsivar))
+	if (!cgs || !item || !mb_ivar(cgs, "_windowID", "I", &windowoffset) ||
+	    !mb_ivar(cgs, "_parentWindowID", "I", &parentoffset) ||
+	    !(cgsivar = class_getInstanceVariable(item, "_cgsItem")) ||
+	    strcmp(ivar_getTypeEncoding(cgsivar), "@\"NSCGSStatusItem\"") ||
+	    !(windowivar = class_getInstanceVariable(item, "_fWindow")) ||
+	    strcmp(ivar_getTypeEncoding(windowivar), "@\"NSStatusBarWindow\"") ||
+	    !(replicantsivar = class_getInstanceVariable(item, "_replicants")) ||
+	    strcmp(ivar_getTypeEncoding(replicantsivar), "@\"NSSet\""))
 		return 0;
-	m = class_getInstanceMethod(cgs, sel_registerName("setInstalled:"));
-	if (!m || strcmp(method_getTypeEncoding(m), "v20@0:8B16"))
-		return 0;
-	windowoffset = ivar_getOffset(w);
-	parentoffset = ivar_getOffset(p);
 	if (!retired)
 		retired = CFSetCreateMutable(NULL, 0, NULL);
-	original = method_getImplementation(m);
-	method = m;
-	method_setImplementation(m, (IMP)setinstalled);
-	return 1;
+	return mb_hook_admit(&hook, "NSCGSStatusItem", "setInstalled:", "v20@0:8B16", 0, 0,
+	    (IMP)setinstalled);
 }
 
-void
-mak4_status_registration_unhook(void)
-{
-	if (method && method_getImplementation(method) == (IMP)setinstalled) {
-		method_setImplementation(method, original);
-		method = NULL;
-	}
-}
+void mak4_status_registration_unhook(void) { mak4_hook_remove(&hook); }
 
 static void
 installone(id item, BOOL value)
 {
 	id cgs;
 
-	if (MSG1(BOOL, item, "isKindOfClass:", Class,
-	    objc_getClass("NSLocalStatusItem")) &&
-	    (cgs = object_getIvar(item, cgsivar)))
-		((void (*)(id, SEL, BOOL))original)(cgs,
-		    sel_registerName("setInstalled:"), value);
+	if (mak4_kind(item, "NSLocalStatusItem") && (cgs = object_getIvar(item, cgsivar)))
+		((void (*)(id, SEL, BOOL))hook.original)(cgs, sel_registerName("setInstalled:"), value);
 }
 
 static void
 install(id item, BOOL value)
 {
-	id replicants;
-	unsigned long i, n;
+	id replicants = MSG(id, object_getIvar(item, replicantsivar), "allObjects");
+	unsigned long i, n = mak4_count(replicants);
 
 	installone(item, value);
-	replicants = MSG(id, object_getIvar(item, replicantsivar), "allObjects");
-	n = replicants ? MSG(unsigned long, replicants, "count") : 0;
 	for (i = 0; i < n; i++)
-		installone(MSG1(id, replicants, "objectAtIndex:", unsigned long,
-		    i), value);
+		installone(mak4_at(replicants, i), value);
 }
 
 void
@@ -131,46 +74,30 @@ mak4_status_registration_closed(id window, id item)
 	id closed = objc_getAssociatedObject(window, key);
 
 	if (!closed) {
-		closed = MSG(id, CLS("NSHashTable"), "weakObjectsHashTable");
-		objc_setAssociatedObject(window, key, closed,
-		    OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+		closed = mb_weakset();
+		mb_setassoc(window, key, closed);
 	}
 	if (item)
 		MSG1(void, closed, "addObject:", id, item);
 }
 
-static long
-windownumber(id item)
-{
+static long windownumber(id item) {
 	id window;
-
-	if (!method || !item || !MSG1(BOOL, item, "isKindOfClass:", Class,
-	    objc_getClass("NSLocalStatusItem")) ||
-	    !(window = object_getIvar(item, windowivar)))
-		return 0;
-	return MSG(long, window, "windowNumber");
+	return hook.method && mak4_kind(item, "NSLocalStatusItem") && (window = object_getIvar(item, windowivar)) ?
+	    MSG(long, window, "windowNumber") : 0;
 }
 
-int
-mak4_status_registration_retire(id item)
-{
+int mak4_status_registration_retire(id item) {
 	long window = windownumber(item);
-
-	if (window <= 0)
-		return 0;
+	if (window <= 0) return 0;
 	CFSetAddValue(retired, number((uintptr_t)window));
 	install(item, NO);
 	return 1;
 }
 
-void
-mak4_status_registration_restore(id item)
-{
+void mak4_status_registration_restore(id item) {
 	long window = windownumber(item);
-
-	if (window <= 0 || !CFSetContainsValue(retired,
-	    number((uintptr_t)window)))
-		return;
+	if (window <= 0 || !CFSetContainsValue(retired, number((uintptr_t)window))) return;
 	CFSetRemoveValue(retired, number((uintptr_t)window));
 	install(item, MSG(BOOL, item, "isVisible"));
 }

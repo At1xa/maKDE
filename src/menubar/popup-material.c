@@ -24,16 +24,8 @@
 static CGColorRef fill;
 static float opacity;
 static CFMutableArrayRef tokens;
-/* An NSMapTable from each changed layer, held weakly, to its own fill
- * (or kCFNull) and opacity, and from each themed window to the layer
- * holding its material. */
+/* NSMapTable: changed layer (weak) -> [fill|kCFNull, opacity], and window -> layer. */
 static id native;
-
-static id
-child(id layers, unsigned long i)
-{
-	return MSG1(id, layers, "objectAtIndex:", unsigned long, i);
-}
 
 static int
 material(id c)
@@ -44,12 +36,11 @@ material(id c)
 		backdrop = objc_getClass("CABackdropLayer");
 		chameleon = objc_getClass("CAChameleonLayer");
 	}
-	return backdrop && chameleon && c &&
-	    MSG(unsigned long, c, "count") == 3 &&
-	    MSG1(BOOL, child(c, 0), "isKindOfClass:", Class, backdrop) &&
-	    MSG(CGColorRef, child(c, 1), "backgroundColor") &&
-	    !MSG(unsigned long, MSG(id, child(c, 1), "sublayers"), "count") &&
-	    MSG1(BOOL, child(c, 2), "isKindOfClass:", Class, chameleon);
+	return backdrop && chameleon && mak4_count(c) == 3 &&
+	    MSG1(BOOL, mak4_at(c, 0), "isKindOfClass:", Class, backdrop) &&
+	    MSG(CGColorRef, mak4_at(c, 1), "backgroundColor") &&
+	    !mak4_count(MSG(id, mak4_at(c, 1), "sublayers")) &&
+	    MSG1(BOOL, mak4_at(c, 2), "isKindOfClass:", Class, chameleon);
 }
 
 static void
@@ -93,8 +84,8 @@ static void
 apply(id window, id layer, id children)
 {
 	transaction(1);
-	set(child(children, 1), fill, opacity);
-	set(child(children, 2), NULL, 0);
+	set(mak4_at(children, 1), fill, opacity);
+	set(mak4_at(children, 2), NULL, 0);
 	transaction(0);
 	MSG2(void, native, "setObject:forKey:", id, layer, id, window);
 }
@@ -103,17 +94,15 @@ static void
 theme(id window)
 {
 	static Class bar;
-	id view, root, queue, layer, children;
+	id root, queue, layer, children;
 	unsigned long i;
 
 	if (!bar)
 		bar = objc_getClass("NSStatusBarWindow");
 	if (!fill || !window || !MSG(BOOL, window, "isVisible") ||
 	    MSG(long, window, "level") < STATUSLEVEL ||
-	    (bar && MSG1(BOOL, window, "isKindOfClass:", Class, bar)))
-		return;
-	view = MSG(id, window, "contentView");
-	if (!(root = MSG(id, view, "layer")))
+	    (bar && MSG1(BOOL, window, "isKindOfClass:", Class, bar)) ||
+	    !(root = MSG(id, MSG(id, window, "contentView"), "layer")))
 		return;
 	if ((layer = MSG1(id, native, "objectForKey:", id, window)) &&
 	    material(children = MSG(id, layer, "sublayers"))) {
@@ -121,8 +110,8 @@ theme(id window)
 		return;
 	}
 	queue = MSG1(id, CLS("NSMutableArray"), "arrayWithObject:", id, root);
-	for (i = 0; i < MSG(unsigned long, queue, "count"); i++) {
-		layer = child(queue, i);
+	for (i = 0; i < mak4_count(queue); i++) {
+		layer = mak4_at(queue, i);
 		children = MSG(id, layer, "sublayers");
 		if (material(children)) {
 			apply(window, layer, children);
@@ -139,31 +128,26 @@ mak4_popup_material_install(double r, double g, double b, double alpha)
 	static const char *const names[] = {
 	    "NSWindowDidChangeOcclusionStateNotification",
 	    "NSWindowDidBecomeKeyNotification", "NSWindowDidUpdateNotification"};
-	id center, token, windows;
+	id center = MSG(id, CLS("NSNotificationCenter"), "defaultCenter"), windows;
 	CFStringRef name;
 	unsigned long i, n;
 
 	mak4_popup_material_remove();
 	fill = CGColorCreateSRGB(r, g, b, 1);
 	opacity = (float)alpha;
-	native = MSG(id, MSG(id, CLS("NSMapTable"),
-	    "weakToStrongObjectsMapTable"), "retain");
+	native = MSG(id, MSG(id, CLS("NSMapTable"), "weakToStrongObjectsMapTable"), "retain");
 	tokens = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
-	center = MSG(id, CLS("NSNotificationCenter"), "defaultCenter");
 	for (i = 0; i < sizeof(names) / sizeof(*names); i++) {
-		name = CFStringCreateWithCString(NULL, names[i],
-		    kCFStringEncodingUTF8);
-		token = MSG4(id, center, "addObserverForName:object:queue:usingBlock:",
-		    id, (id)name, id, (id)0, id, (id)0, void (^)(id),
-		    ^(id note) { theme(MSG(id, note, "object")); });
-		CFArrayAppendValue(tokens, token);
+		name = CFStringCreateWithCString(NULL, names[i], kCFStringEncodingUTF8);
+		CFArrayAppendValue(tokens, MSG4(id, center,
+		    "addObserverForName:object:queue:usingBlock:", id, (id)name, id, 0, id, 0,
+		    void (^)(id), ^(id note) { theme(MSG(id, note, "object")); }));
 		CFRelease(name);
 	}
-	windows = MSG(id, MSG(id, CLS("NSApplication"), "sharedApplication"),
-	    "windows");
-	n = MSG(unsigned long, windows, "count");
+	windows = MSG(id, MSG(id, CLS("NSApplication"), "sharedApplication"), "windows");
+	n = mak4_count(windows);
 	for (i = 0; i < n; i++)
-		theme(child(windows, i));
+		theme(mak4_at(windows, i));
 }
 
 void
@@ -179,24 +163,21 @@ mak4_popup_material_remove(void)
 		center = MSG(id, CLS("NSNotificationCenter"), "defaultCenter");
 		n = CFArrayGetCount(tokens);
 		for (i = 0; i < n; i++)
-			MSG1(void, center, "removeObserver:", id,
-			    (id)CFArrayGetValueAtIndex(tokens, i));
+			MSG1(void, center, "removeObserver:", id, (id)CFArrayGetValueAtIndex(tokens, i));
 		CFRelease(tokens);
 		tokens = NULL;
 	}
 	if (native) {
 		transaction(1);
 		keys = MSG(id, MSG(id, native, "keyEnumerator"), "allObjects");
-		n = (CFIndex)MSG(unsigned long, keys, "count");
+		n = (CFIndex)mak4_count(keys);
 		for (i = 0; i < n; i++) {
-			layer = child(keys, (unsigned long)i);
-			values = (CFArrayRef)MSG1(id, native, "objectForKey:", id,
-			    layer);
+			layer = mak4_at(keys, (unsigned long)i);
+			values = (CFArrayRef)MSG1(id, native, "objectForKey:", id, layer);
 			if (CFGetTypeID(values) != CFArrayGetTypeID())
 				continue;
 			color = CFArrayGetValueAtIndex(values, 0);
-			CFNumberGetValue(CFArrayGetValueAtIndex(values, 1),
-			    kCFNumberFloatType, &alpha);
+			CFNumberGetValue(CFArrayGetValueAtIndex(values, 1), kCFNumberFloatType, &alpha);
 			MSG1(void, layer, "setBackgroundColor:", CGColorRef,
 			    color == kCFNull ? NULL : (CGColorRef)color);
 			MSG1(void, layer, "setOpacity:", float, alpha);

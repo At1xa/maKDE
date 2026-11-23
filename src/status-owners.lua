@@ -1,35 +1,30 @@
 package.path = (debug.getinfo(1, 'S').source:match('^@(.*)/') or '.') .. '/?.lua;' .. package.path
 local proc = require('proc')
-local M = {}
+local M = { path = proc.path }
 
-function M.parse(text)
+local function collect_pids(text, check_alive)
 	local seen, pids = {}, {}
 	for line in text:gmatch('[^\n]+') do
-		local pid = tonumber(line:match('^(%d+)$'))
-		if pid and pid > 0 and not seen[pid] then
-			seen[pid] = true
-			pids[#pids + 1] = pid
+		local pid = tonumber(line:match('^%s*(%d+)%s*$'))
+		if pid and pid > 0 and not seen[pid] and (not check_alive or proc.alive(pid)) then
+			seen[pid] = true; pids[#pids + 1] = pid
 		end
 	end
 	table.sort(pids)
 	return pids
 end
 
-M.path = proc.path
+function M.parse(text) return collect_pids(text, false) end
 
 function M.excluded(path)
-	return path == nil or path:find('WindowServer', 1, true) ~= nil
-		or path:sub(-12) == '/panel-items'
+	return path == nil or path:find('WindowServer', 1, true) ~= nil or path:sub(-12) == '/panel-items'
 end
 
 function M.list(tool)
 	local cached, text = os.getenv('MAK4_STATUS_OWNERS_FILE')
 	if cached and #cached > 0 then
 		local file = io.open(cached, 'r')
-		if file then
-			text = file:read('*a')
-			file:close()
-		end
+		if file then text = file:read('*a'); file:close() end
 	end
 	if not text then
 		local status
@@ -43,27 +38,16 @@ function M.list(tool)
 	return owners
 end
 
--- Unique recorded owners that still run; a missing record holds none.
 function M.recorded(record)
 	local file = io.open(record, 'r')
 	if not file then return {} end
-	local seen, pids = {}, {}
-	for line in file:lines() do
-		local pid = tonumber(line:match('^%s*(%d+)%s*$'))
-		if pid and pid > 0 and not seen[pid] and proc.alive(pid) then
-			seen[pid] = true
-			pids[#pids + 1] = pid
-		end
-	end
+	local text = file:read('*a')
 	file:close()
-	table.sort(pids)
-	return pids
+	return collect_pids(text, true)
 end
 
--- Runs COMMAND VERB --pid PID for every pid at once, output appended to LOG;
--- returns the pids that succeeded and those that failed, both in pid order.
 function M.run(command, verb, pids, log)
-	local children = {}
+	local children, passed, failed = {}, {}, {}
 	for _, pid in ipairs(pids) do
 		local argv = {}
 		for i, value in ipairs(command) do argv[i] = value end
@@ -71,10 +55,9 @@ function M.run(command, verb, pids, log)
 		local ok, child = pcall(proc.spawn, argv, {stdout = log, stderr = 'stdout'})
 		children[#children + 1] = {pid = pid, child = ok and child or nil}
 	end
-	local passed, failed = {}, {}
 	for _, entry in ipairs(children) do
-		if entry.child and proc.wait(entry.child) == 0 then passed[#passed + 1] = entry.pid
-		else failed[#failed + 1] = entry.pid end
+		local t = (entry.child and proc.wait(entry.child) == 0) and passed or failed
+		t[#t + 1] = entry.pid
 	end
 	return passed, failed
 end
@@ -90,10 +73,8 @@ function M.batch(command, verb, pids, record, log)
 	if #pids == 0 then return true end
 	local argv = {}
 	for _, value in ipairs(command) do argv[#argv + 1] = value end
-	argv[#argv + 1] = verb
-	argv[#argv + 1] = '--pids'
+	argv[#argv + 1] = verb; argv[#argv + 1] = '--pids'
 	for _, pid in ipairs(pids) do argv[#argv + 1] = tostring(pid) end
-	-- A failed batch may have configured some owners before returning.
 	M.append(record, pids)
 	return proc.run(argv, {stdout = log, stderr = 'stdout'}) == 0
 end
