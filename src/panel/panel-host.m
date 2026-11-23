@@ -174,6 +174,7 @@ host_need(int cond, const char *reason)
 	NSUInteger _fallbackToken;
 	struct mak4_overview _overview;
 	dispatch_group_t _backgroundPrepare;
+	BOOL _menubarOnly;
 }
 
 - (void)dealloc
@@ -207,13 +208,25 @@ host_need(int cond, const char *reason)
 - (instancetype)initWithRoot:(NSString *)root
                configuration:(NSDictionary *)configuration
 {
+	return [self initWithRoot:root configuration:configuration
+	              menubarOnly:NO];
+}
+
+- (instancetype)initWithRoot:(NSString *)root
+               configuration:(NSDictionary *)configuration
+                 menubarOnly:(BOOL)menubarOnly
+{
 	if ((self = [super init])) {
 		NSMutableDictionary *config;
+		NSArray *assetKeys;
 
+		_menubarOnly = menubarOnly;
 		_floatingAnimation = (struct mak4_panel_motion){1, 1, 0};
 		_root = root;
 		config = [configuration mutableCopy];
-		for (NSString *key in @[@"panelAssets", @"taskAssets"]) {
+		assetKeys = menubarOnly ? @[@"panelAssets"] :
+		    @[@"panelAssets", @"taskAssets"];
+		for (NSString *key in assetKeys) {
 			NSString *path = config[key] ?:
 			    ([key isEqual:@"panelAssets"] ? @"assets/panel" :
 			    @"assets/tasks");
@@ -227,7 +240,8 @@ host_need(int cond, const char *reason)
 			    [root stringByAppendingPathComponent:path];
 		}
 		_configuration = config;
-		_model = [MAK4DockItems new];
+		if (!menubarOnly)
+			_model = [MAK4DockItems new];
 		_windows = [NSMutableArray new];
 		_background = [MAK4PanelBackground new];
 		_coordinatesStatus = YES;
@@ -286,7 +300,7 @@ host_need(int cond, const char *reason)
 	NSData *data;
 	int published;
 
-	if (!self.ownsSessionEndpoint)
+	if (_menubarOnly || !self.ownsSessionEndpoint)
 		return;
 	_fadeSources.publicationPending = YES;
 	data = [[self fadeWindows] dataUsingEncoding:NSUTF8StringEncoding];
@@ -304,16 +318,20 @@ host_need(int cond, const char *reason)
 	    (unsigned long long)mak4_native_space(),
 	    NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier,
 	    mak4_overview_active(&_overview)];
-	NSArray<NSRunningApplication *> *nativeDocks = [NSRunningApplication
-	    runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
 	double *poses = NULL;
 	NSUInteger i;
 
-	[report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ "
-	    @"appDockMenus=%zu\n",
-	    nativeDocks.count ? @"running" : @"stopped",
-	    nativeDocks.firstObject.processIdentifier,
-	    _dockReady ? @"retired" : @"pending", mak4_app_menu_port_count()];
+	if (!_menubarOnly) {
+		NSArray<NSRunningApplication *> *nativeDocks =
+		    [NSRunningApplication
+		    runningApplicationsWithBundleIdentifier:@"com.apple.dock"];
+		[report appendFormat:@"  nativeDock=%@ pid=%d replacement=%@ "
+		    @"appDockMenus=%zu\n",
+		    nativeDocks.count ? @"running" : @"stopped",
+		    nativeDocks.firstObject.processIdentifier,
+		    _dockReady ? @"retired" : @"pending",
+		    mak4_app_menu_port_count()];
+	}
 	[report appendFormat:@"  animationFrames=%lu animationMaxMs=%.3f\n",
 	    _animationFrames, _animationMax * 1000.0];
 	if (_spaceTargetCount) {
@@ -386,17 +404,26 @@ host_need(int cond, const char *reason)
 		    NSMaxY(NSScreen.screens.firstObject.frame) -
 		    [self popupEdge:window], trays];
 		view = [self viewIn:window];
-		[report appendFormat:
-		    @"    tasks=%@ menuStart=%g statusWidth=%g trayRight=%g",
-		    NSStringFromRect(view.tasksFrame), view.menuStart,
-		    [self statusTotal], NSMinX(window.frame) + view.trayRight];
-		for (NSButton *button in view.taskApplet.taskButtons) {
-			[report appendFormat:@" [%@ icon=%@]",
-			    NSStringFromRect(button.frame),
-			    NSStringFromRect([[button valueForKey:@"iconRect"]
-			    rectValue])];
+		if (_menubarOnly) {
+			[report appendFormat:
+			    @"    menuStart=%g statusWidth=%g trayRight=%g\n",
+			    view.menuStart, [self statusTotal],
+			    NSMinX(window.frame) + view.trayRight];
+		} else {
+			[report appendFormat:
+			    @"    tasks=%@ menuStart=%g statusWidth=%g "
+			    @"trayRight=%g",
+			    NSStringFromRect(view.tasksFrame), view.menuStart,
+			    [self statusTotal],
+			    NSMinX(window.frame) + view.trayRight];
+			for (NSButton *button in view.taskApplet.taskButtons) {
+				[report appendFormat:@" [%@ icon=%@]",
+				    NSStringFromRect(button.frame),
+				    NSStringFromRect([[button
+				    valueForKey:@"iconRect"] rectValue])];
+			}
+			[report appendString:@"\n"];
 		}
-		[report appendString:@"\n"];
 	}
 	free(poses);
 	return report;
@@ -771,11 +798,13 @@ host_need(int cond, const char *reason)
 			view.frame = composition.bounds;
 		mak4_space_key(&target, targetKey);
 		owner = mak4_space_owner(&_spaceState, targetKey);
-		view.taskApplet.activePID = @(owner);
-		view.taskApplet.popupEdge = [self popupEdge:window];
-		view.taskApplet.topEdge =
-		    mak4_surface_config(_configuration).location ==
-		    MAK4_PANEL_LOCATION_TOP;
+		if (view.taskApplet) {
+			view.taskApplet.activePID = @(owner);
+			view.taskApplet.popupEdge = [self popupEdge:window];
+			view.taskApplet.topEdge =
+			    mak4_surface_config(_configuration).location ==
+			    MAK4_PANEL_LOCATION_TOP;
+		}
 		view.menuEnd = mak4_host_menu_end_get(&_hostState, owner,
 		    &menuEnd) ? menuEnd : [self fallbackIn:window].menuEnd;
 		view.statusWidth = target.display == _spaceTargets[0].display ?
@@ -812,7 +841,7 @@ host_need(int cond, const char *reason)
 	commitStart = CACurrentMediaTime();
 	[CATransaction commit];
 	[self postSourceLayouts];
-	if (self.ownsSessionEndpoint)
+	if (self.ownsSessionEndpoint && !_menubarOnly)
 		mak4_minimize_publish((__bridge void *)self);
 	if (getenv("MAK4_PROFILE_PANEL")) {
 		fprintf(stderr, "panel geometry: background %.3f content %.3f "
@@ -1594,12 +1623,12 @@ host_need(int cond, const char *reason)
 
 - (void)statusOwnerExited:(pid_t)pid
 {
-	char stateDir[PATH_MAX], path[PATH_MAX];
+	char path[PATH_MAX];
 
 	[_statusRebinds removeObjectForKey:@(pid)];
 	mak4_status_host_forget(_trayTransport, pid);
-	mak4_host_status_state_dir(stateDir, sizeof(stateDir));
-	snprintf(path, sizeof(path), "%s/status.pids", stateDir);
+	snprintf(path, sizeof(path), "%s/status.pids",
+	    [self statusState].fileSystemRepresentation);
 	mak4_status_record_forget(path, pid);
 	[self statusChanged:[NSString stringWithFormat:@"%d -1", pid]];
 }
@@ -1845,7 +1874,8 @@ host_need(int cond, const char *reason)
 {
 	char buf[PATH_MAX];
 
-	mak4_host_status_state_dir(buf, sizeof(buf));
+	mak4_host_status_state_dir_for(_menubarOnly ? "menu-bar-host" : "panel",
+	    buf, sizeof(buf));
 	return @(buf);
 }
 
@@ -2139,7 +2169,7 @@ struct released_batch {
 	pid_t pid;
 	__weak MAK4PanelHost *weak = self;
 
-	if (!self.ownsSessionEndpoint || !_running)
+	if (_menubarOnly || !self.ownsSessionEndpoint || !_running)
 		return;
 	if (!app)
 		app = [NSRunningApplication
@@ -2360,7 +2390,10 @@ appletsChanged(void *context)
 	milestone("tray pixels");
 	_running = YES;
 	milestone("applets");
-	[self repairDock:nil];
+	if (_menubarOnly)
+		[self watchApplets];
+	else
+		[self repairDock:nil];
 	milestone("Dock session");
 	_statusRegistrations = mak4_status_notice_start(^{
 		[weak statusItemsChanged];
@@ -2483,8 +2516,9 @@ appletsChanged(void *context)
 		MAK4PanelHost *owner = weak;
 		if (owner) {
 			mak4_overview_refresh(&owner->_overview, 0);
-			[owner repairDock:
-			    note.userInfo[NSWorkspaceApplicationKey]];
+			if (!owner->_menubarOnly)
+				[owner repairDock:
+				    note.userInfo[NSWorkspaceApplicationKey]];
 		}
 		[weak scheduleFrameRefresh];
 	}]];
@@ -2547,14 +2581,14 @@ appletsChanged(void *context)
 
 	[_floatingDisplayLink invalidate];
 	_floatingDisplayLink = nil;
-	if (self.ownsSessionEndpoint && !_watchingApplets)
+	if (self.ownsSessionEndpoint && !_menubarOnly && !_watchingApplets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; applets "
 		    "were not started\n");
 	if (_backgroundPrepare) {
 		dispatch_group_wait(_backgroundPrepare, DISPATCH_TIME_FOREVER);
 		_backgroundPrepare = nil;
 	}
-	if (self.ownsSessionEndpoint)
+	if (self.ownsSessionEndpoint && !_menubarOnly)
 		mak4_minimize_publish_stop();
 	_running = NO;
 	_windowsDirty = NO;
@@ -2578,14 +2612,16 @@ appletsChanged(void *context)
 	mak4_menu_query_stop(_fallbackQuery);
 	_fallbackQuery = NULL;
 	_fallbackItems = nil;
-	mak4_dock_session_stop(_dockSession);
-	_dockSession = NULL;
-	mak4_owner_watch_stop(_dockWatch);
-	_dockWatch = NULL;
-	_dockPid = 0;
-	_dockReady = NO;
-	[_badges stop];
-	_badges = nil;
+	if (!_menubarOnly) {
+		mak4_dock_session_stop(_dockSession);
+		_dockSession = NULL;
+		mak4_owner_watch_stop(_dockWatch);
+		_dockWatch = NULL;
+		_dockPid = 0;
+		_dockReady = NO;
+		[_badges stop];
+		_badges = nil;
+	}
 	[_statusRebinds removeAllObjects];
 	if (_watchingApplets) {
 		tray_applets_unwatch();
@@ -2651,7 +2687,8 @@ appletsChanged(void *context)
 		[NSWorkspace.sharedWorkspace.notificationCenter
 		    removeObserver:observer];
 	_workspaceObservers = nil;
-	[self stopAwaitingDock];
+	if (!_menubarOnly)
+		[self stopAwaitingDock];
 	for (id observer in _observers)
 		[NSNotificationCenter.defaultCenter removeObserver:observer];
 	_observers = nil;
@@ -2669,12 +2706,21 @@ appletsChanged(void *context)
 @end
 
 static NSDictionary *
-panelConfiguration(NSString *root)
+panelConfiguration(NSString *root, BOOL menubarOnly)
 {
-	id parsed = mak4_surface_configuration(root, 0);
+	const char *env = getenv("MAK4_MENU_CONFIG");
+	id parsed;
 	const char *error;
 
+	if (menubarOnly && (!env || !*env)) {
+		parsed = mak4_surface_read(
+		    [root stringByAppendingPathComponent:@"config/menubar.json"],
+		    0);
+	} else {
+		parsed = mak4_surface_configuration(root, 0);
+	}
 	host_need([parsed isKindOfClass:NSDictionary.class],
+	    menubarOnly ? "config/menubar.json is missing or invalid" :
 	    "config/panel.json is missing or invalid");
 	error = mak4_surface_validate(parsed);
 	host_need(!error, error);
@@ -2695,7 +2741,8 @@ hostStatusReply(CFMessagePortRef local, SInt32 message, CFDataRef request,
 	if (message == 1)
 		text = [host status];
 	if (message == 8)
-		return mak4_minimize_targets((__bridge void *)host);
+		return host.menubarOnly ? NULL :
+		    mak4_minimize_targets((__bridge void *)host);
 	if (message == 6 && request) {
 		[host menuChanged:[[NSString alloc]
 		    initWithData:(__bridge NSData *)request
@@ -2750,8 +2797,8 @@ panelHostStatus(int message, NSString *argument)
 	return 0;
 }
 
-int
-runIntegratedPanel(NSString *root, double duration, int thickness)
+static int
+runHost(NSString *root, double duration, int thickness, BOOL menubarOnly)
 {
 	NSDictionary *configuration;
 	struct mak4_panel_config config;
@@ -2763,7 +2810,7 @@ runIntegratedPanel(NSString *root, double duration, int thickness)
 	hostStarted = NSProcessInfo.processInfo.systemUptime;
 	[NSApplication sharedApplication];
 	[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
-	configuration = panelConfiguration(root);
+	configuration = panelConfiguration(root, menubarOnly);
 	if (thickness) {
 		NSMutableDictionary *override = [configuration mutableCopy];
 		override[@"thickness"] = @(thickness);
@@ -2775,7 +2822,8 @@ runIntegratedPanel(NSString *root, double duration, int thickness)
 	    config.length == MAK4_PANEL_FILL,
 	    "The replacement panel uses the full-width top edge");
 	host = [[MAK4PanelHost alloc] initWithRoot:root
-	                             configuration:configuration];
+	                             configuration:configuration
+	                               menubarOnly:menubarOnly];
 	context = (CFMessagePortContext){0, (__bridge void *)host, NULL, NULL,
 	    NULL};
 	port = CFMessagePortCreateLocal(NULL, hostPortName, hostStatusReply,
@@ -2788,8 +2836,9 @@ runIntegratedPanel(NSString *root, double duration, int thickness)
 	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
 	[host start];
 	milestone("started");
-	fprintf(stderr, "KDE integrated panel, build %s %s, %d pt body, %s "
+	fprintf(stderr, "%s, build %s %s, %d pt body, %s "
 	    "desktop / attached fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",
+	    menubarOnly ? "KDE menu bar" : "KDE integrated panel",
 	    __DATE__, __TIME__, config.thickness,
 	    config.floating ? "floating" : "attached");
 	runUntilStopped(duration);
@@ -2801,4 +2850,16 @@ runIntegratedPanel(NSString *root, double duration, int thickness)
 	CFRelease(port);
 	mak4_panel_cache_clear();
 	return 0;
+}
+
+int
+runIntegratedPanel(NSString *root, double duration, int thickness)
+{
+	return runHost(root, duration, thickness, NO);
+}
+
+int
+runMenuBarPanel(NSString *root, double duration, int thickness)
+{
+	return runHost(root, duration, thickness, YES);
 }

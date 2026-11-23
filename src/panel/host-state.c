@@ -211,17 +211,24 @@ mak4_host_disposable_owner(pid_t pid)
 }
 
 void
-mak4_host_status_state_dir(char *out, size_t cap)
+mak4_host_status_state_dir_for(const char *name, char *out, size_t cap)
 {
 	const char *tmp = getenv("TMPDIR");
 	const char *base = (tmp && *tmp) ? tmp : "/tmp";
+	const char *dir = (name && *name) ? name : "panel";
 	size_t len = strlen(base);
 
 	if (!out || !cap)
 		return;
 	while (len > 1 && base[len - 1] == '/')
 		len--;
-	snprintf(out, cap, "%.*s/mak4/panel", (int)len, base);
+	snprintf(out, cap, "%.*s/mak4/%s", (int)len, base, dir);
+}
+
+void
+mak4_host_status_state_dir(char *out, size_t cap)
+{
+	mak4_host_status_state_dir_for("panel", out, cap);
 }
 
 void

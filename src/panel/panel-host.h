@@ -10,11 +10,15 @@ extern AXError (*mak4_panel_host_ax_copy)(AXUIElementRef, CFStringRef,
 
 @interface MAK4PanelHost : NSObject
 @property(nonatomic, readonly) BOOL overviewActive;
+@property(nonatomic, readonly) BOOL menubarOnly;
 @property(nonatomic) BOOL coordinatesStatus;
 @property(nonatomic) BOOL ownsSessionEndpoint;
 
 - (instancetype)initWithRoot:(NSString *)root
                configuration:(NSDictionary *)configuration;
+- (instancetype)initWithRoot:(NSString *)root
+               configuration:(NSDictionary *)configuration
+                 menubarOnly:(BOOL)menubarOnly;
 - (void)start;
 - (void)stop;
 - (NSString *)status;

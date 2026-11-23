@@ -58,6 +58,7 @@ static void resolveGeometry(void *context,double width,double height,struct mak4
  NSUInteger _clockGeneration;
  BOOL _clockDirty;
  BOOL _contentFits,_clockFits;
+ BOOL _started;
 }
 static void panelRequire(BOOL condition,const char *reason){
  if(!condition)[NSException raise:NSInvalidArgumentException format:@"%s",reason?reason:"Panel error"];
@@ -83,12 +84,14 @@ static NSImage *sharedFinderIcon(NSString *path){
   _assets=_defaultPanelAssets;
   double fixed[4];panelCheckedMargins(_assets.UTF8String,"top",fixed);
   _margins=(struct mak4_panel_insets){(int)lround(fixed[0]),(int)lround(fixed[1]),(int)lround(fixed[2]),(int)lround(fixed[3])};
-  _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/tasks"] model:model];
-  _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/tray/colors"];
-  _tasks.finderIcon=sharedFinderIcon([root stringByAppendingPathComponent:@"assets/icons/apps/kde/256.png"]);
-  _tasks.activationFailed=^(NSError *error){fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);};
-  [self addSubview:_tasks];
-  _tasks.items=model.items;
+  if(model){
+   _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/tasks"] model:model];
+   _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/tray/colors"];
+   _tasks.finderIcon=sharedFinderIcon([root stringByAppendingPathComponent:@"assets/icons/apps/kde/256.png"]);
+   _tasks.activationFailed=^(NSError *error){fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);};
+   [self addSubview:_tasks];
+   _tasks.items=model.items;
+  }
   NSAccessibilityElement *clock=[NSAccessibilityElement new];clock.accessibilityRole=NSAccessibilityStaticTextRole;
   clock.accessibilityLabel=@"Clock";clock.accessibilityParent=self;
   _clockElement=clock;
@@ -162,9 +165,11 @@ static NSImage *sharedFinderIcon(NSString *path){
  // Task Manager declares Plasmoid.CanFillArea (main.qml:51): containment
  // getMargins() returns zero across the panel for this applet. Its task frame
  // and mouse targets reach both panel edges, including the theme's bottom glow.
- _tasks.launcherInset=geometry.content.top-geometry.frame.y; // min(spacingAtMinSize, fixed top)
- NSSize size=_tasks.frame.size;size.height=geometry.frame.h;
- if(!NSEqualSizes(size,_tasks.frame.size))[_tasks setFrameSize:size];
+ if(_tasks){
+  _tasks.launcherInset=geometry.content.top-geometry.frame.y; // min(spacingAtMinSize, fixed top)
+  NSSize size=_tasks.frame.size;size.height=geometry.frame.h;
+  if(!NSEqualSizes(size,_tasks.frame.size))[_tasks setFrameSize:size];
+ }
  return geometry;
 }
 - (NSSize)intrinsicContentSize {
@@ -180,11 +185,13 @@ static NSImage *sharedFinderIcon(NSString *path){
  if(_contentFits && !slots.fits)fputs("Panel tasks no longer fit; controls are withheld until enough width is available.\n",stderr);
  _contentFits=slots.fits;_clockFits=_drawsChrome && row->clock_fits;
  // The shared allocator rejects overflow; the test host never overlaps applets.
- if(_contentFits){if(!_tasks.superview)[self addSubview:_tasks];}
- else [_tasks removeFromSuperview];
- if(_contentFits){
-  NSRect frame=NSMakeRect(geometry.content.left+slots.tasks.x,height-geometry.frame.y-geometry.frame.h,slots.tasks.width,geometry.frame.h);
-  if(!NSEqualRects(frame,_tasks.frame))_tasks.frame=frame;
+ if(_tasks){
+  if(_contentFits){if(!_tasks.superview)[self addSubview:_tasks];}
+  else [_tasks removeFromSuperview];
+  if(_contentFits){
+   NSRect frame=NSMakeRect(geometry.content.left+slots.tasks.x,height-geometry.frame.y-geometry.frame.h,slots.tasks.width,geometry.frame.h);
+   if(!NSEqualRects(frame,_tasks.frame))_tasks.frame=frame;
+  }
  }
  _clockEnd=geometry.content.right;
  CGFloat menuStart=geometry.content.left+(slots.fits?(slots.menu.width>0?slots.menu.x:slots.tasks.width>0?slots.tasks.x+slots.tasks.width+4:0):0);
@@ -214,7 +221,7 @@ static NSImage *sharedFinderIcon(NSString *path){
   _background=[[NSImage alloc] initWithCGImage:image size:_backgroundRect.size];CGImageRelease(image);
   _backgroundSize=self.bounds.size;_backgroundScale=scale;redraw=YES;
  }
- NSMutableArray *children=[NSMutableArray new];if(_contentFits)[children addObject:_tasks];if(_clockFits)[children addObject:_clockElement];self.accessibilityChildren=children;
+ NSMutableArray *children=[NSMutableArray new];if(_contentFits && _tasks)[children addObject:_tasks];if(_clockFits)[children addObject:_clockElement];self.accessibilityChildren=children;
  if(redraw)self.needsDisplay=YES;
 }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event{(void)event;return YES;}
@@ -226,7 +233,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  [_background drawInRect:_backgroundRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1];
 }
 - (void)scheduleMinute {
- [_minute invalidate];_minute=nil;if(!_subscription)return;
+ [_minute invalidate];_minute=nil;if(!_started)return;
  double now=NSDate.date.timeIntervalSince1970;
  __weak MAK4PanelPreview *weak=self;
  _minute=[NSTimer timerWithTimeInterval:fmax(.05,60-fmod(now,60)) repeats:NO block:^(NSTimer *timer){
@@ -237,19 +244,19 @@ static NSImage *sharedFinderIcon(NSString *path){
 }
 - (void)clockChanged {mak4_clock_build(&_clock,NAN);[self updateClockDisplay];[self invalidateIntrinsicContentSize];self.needsLayout=YES;[self scheduleMinute];}
 - (void)clockPreferencesChanged {
- if(_clockDirty || !_subscription)return;
+ if(_clockDirty || !_started)return;
  _clockDirty=YES;NSUInteger generation=_clockGeneration;
  __weak MAK4PanelPreview *weak=self;
  dispatch_async(dispatch_get_main_queue(),^{
   MAK4PanelPreview *owner=weak;
   if(!owner || owner->_clockGeneration!=generation)return;
   owner->_clockDirty=NO;
-  if(owner->_subscription){mak4_clock_formats_clear(&owner->_clock.formats);[owner clockChanged];}
+  if(owner->_started){mak4_clock_formats_clear(&owner->_clock.formats);[owner clockChanged];}
  });
 }
 - (void)start {
- if(_subscription)return;__weak MAK4PanelPreview *weak=self;
- _subscription=[_model subscribe:^(NSArray *items,NSUInteger generation){(void)generation;MAK4PanelPreview *owner=weak;if(owner){owner->_tasks.items=items;owner.needsLayout=YES;}}];
+ if(_started)return;_started=YES;__weak MAK4PanelPreview *weak=self;
+ if(_model)_subscription=[_model subscribe:^(NSArray *items,NSUInteger generation){(void)generation;MAK4PanelPreview *owner=weak;if(owner){owner->_tasks.items=items;owner.needsLayout=YES;}}];
  _observers=[NSMutableArray new];
  for(NSString *name in @[NSCurrentLocaleDidChangeNotification,NSSystemTimeZoneDidChangeNotification,NSSystemClockDidChangeNotification])
   [_observers addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){(void)note;[weak clockPreferencesChanged];}]];
@@ -257,7 +264,7 @@ static NSImage *sharedFinderIcon(NSString *path){
  [self clockChanged];
 }
 - (void)stop {
- ++_clockGeneration;_clockDirty=NO;
+ _started=NO;++_clockGeneration;_clockDirty=NO;
  if(_subscription){[_model unsubscribe:_subscription];_subscription=nil;}
  [_minute invalidate];_minute=nil;
  for(id observer in _observers)[NSNotificationCenter.defaultCenter removeObserver:observer];_observers=nil;

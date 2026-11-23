@@ -31,6 +31,7 @@ extern "C" {
 #endif
 int runPanelPreview(NSString *root,int height,double duration);
 int runIntegratedPanel(NSString *root,double duration,int thickness);
+int runMenuBarPanel(NSString *root,double duration,int thickness);
 int panelHostStatus(int message,NSString *argument);
 // AppKit loop until SIGINT/SIGTERM/SIGHUP or optional one-shot expiry (0: none).
 void runUntilStopped(double duration);

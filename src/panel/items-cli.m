@@ -154,19 +154,23 @@ main(int argc, char **argv)
 				return 1;
 			}
 		}
-		if ((argc == 3 || argc == 4) && !strcmp(argv[1], "panel")) {
+		if ((argc == 3 || argc == 4) &&
+		    (!strcmp(argv[1], "panel") || !strcmp(argv[1], "menubar"))) {
+			BOOL menubar = !strcmp(argv[1], "menubar");
 			char *end = NULL;
 			double duration = argc == 4 ? strtod(argv[3], &end) : 0;
+			NSString *root;
 
 			if (argc == 4 && (!*argv[3] || *end ||
 			    !isfinite(duration) || duration <= 0)) {
 				fputs("Invalid duration\n", stderr);
 				return 2;
 			}
+			root = [NSString stringWithUTF8String:argv[2]];
 			@try {
-				return runIntegratedPanel(
-				    [NSString stringWithUTF8String:argv[2]],
-				    duration, 0);
+				return menubar ?
+				    runMenuBarPanel(root, duration, 0) :
+				    runIntegratedPanel(root, duration, 0);
 			} @catch (NSException *error) {
 				fprintf(stderr, "%s\n",
 				    error.reason.UTF8String);
@@ -208,7 +212,8 @@ main(int argc, char **argv)
 			fputs("usage: panel-items list | watch | open ITEM_ID | "
 			    "reveal ITEM_ID | render ROOT OUTPUT [HEIGHT] | "
 			    "preview ROOT [HEIGHT] [SECONDS] | "
-			    "panel ROOT [SECONDS]\n", stderr);
+			    "panel ROOT [SECONDS] | menubar ROOT [SECONDS]\n",
+			    stderr);
 			return 2;
 		}
 		model = [MAK4DockItems new];
