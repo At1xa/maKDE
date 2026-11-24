@@ -1842,9 +1842,7 @@ appletsChanged(void *context)
 		           service:service];
 		_badges.changed = ^(NSDictionary *badges) { [model setBadges:badges]; };
 		_badges.ready = ^{
-			MAK4PanelHost *owner = weak;
-			if (owner && owner->_dockReady)
-				[owner handOffDock:service];
+			(void)weak;
 		};
 		_badges.died = ^(BOOL served) {
 			MAK4PanelHost *owner = weak;
@@ -1864,10 +1862,8 @@ appletsChanged(void *context)
 				    failure.localizedDescription.UTF8String);
 		};
 	}
-	if (_badges.running) {
-		[self handOffDock:service];
+	if (_badges.running)
 		return;
-	}
 	if (![_badges start:&error])
 		fprintf(stderr, "Panel: cannot start mak4-dockd: %s\n",
 		    error.localizedDescription.UTF8String);
