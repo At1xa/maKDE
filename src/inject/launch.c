@@ -71,5 +71,7 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **error)
 	mach_port_deallocate(mach_task_self(), task);
 	if (ready != 1)
 		return (*error = ready < 0 ? "dyld information unreadable" : "libSystem did not initialize in time"), -1;
+	/* Let CoreFoundation/AppKit static initializers finish before dlopen. */
+	usleep(100000);
 	return pid;
 }

@@ -641,15 +641,16 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		ff.size.width = fmax(0.0, (double)NSMaxX(composition.bounds) - ff.origin.x);
 		if (!NSEqualRects(fallback.frame, ff)) fallback.frame = ff;
 
-		if (reveal <= 0) {
-			if (window.visible) [window orderOut:nil];
-		} else if (!window.visible) {
-			[window orderFrontRegardless];
-			mak4_panel_material_refresh(window.contentView);
-		}
 		t0 = CACurrentMediaTime();
 		[window.contentView displayIfNeeded];
 		displayTime += CACurrentMediaTime() - t0;
+		if (reveal <= 0) {
+			if (window.visible) [window orderOut:nil];
+		} else if (!window.visible) {
+			mak4_panel_material_refresh(window.contentView);
+			[CATransaction flush];
+			[window orderFrontRegardless];
+		}
 	}
 	free(poses);
 	mak4_panel_bg_set_floatingness(current);

@@ -28,6 +28,7 @@ mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out)
 	size_t length = 0, n;
 	CFIndex count;
 	SInt32 result;
+	CFTimeInterval timeout;
 	int i, status;
 
 	for (i = 0; i < argc; i++) {
@@ -45,8 +46,10 @@ mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv, FILE *out)
 		memcpy(next, argv[i], n);
 		next += n;
 	}
-	/* Commands can render on the owner's main thread. */
-	result = CFMessagePortSendRequest(port, 0, request, 5, 60,
+	/* Commands can render on the owner's main thread; keep liveness checks short. */
+	timeout = (argc == 1 && (!strcmp(argv[0], "ping") ||
+	    !strcmp(argv[0], "release"))) ? 3 : 60;
+	result = CFMessagePortSendRequest(port, 0, request, 5, timeout,
 	    kCFRunLoopDefaultMode, &reply);
 	CFRelease(request);
 	if (result != kCFMessagePortSuccess || !reply ||

@@ -207,6 +207,8 @@ mak4_panel_material_configure(id view, int strength, int saturation,
 	MSG1(void, mask, "setContentsScale:", CGFloat, scale);
 	MSG1(void, mask, "setContentsCenter:", CGRect, center);
 	MSG1(void, mask, "setFrame:", CGRect, CGRectMake(0, 0, size.width, size.height));
+	if (MSG(id, view, "layer"))
+		place(material->backdrop, MSG(id, view, "layer"));
 	return 1;
 }
 

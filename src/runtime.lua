@@ -75,7 +75,19 @@ end
 local function relaunch(app, old, load, dylibs, log)
 	if (os.getenv('MAK4_INJECTOR') or 'native') == 'native' then
 		local r = inject({'--launch', app, tostring(old or 0)}, dylibs, {stdout = log, stderr = 'stdout'}, true)
-		if r[1] then if old then proc.signal(old, 15) end; return proc.wait(r[2]) == 0 end
+		if r[1] then
+			if old then
+				proc.signal(old, 15)
+				for _ = 1, 20 do
+					if not proc.alive(old) then break end
+					proc.sleep(0.1)
+				end
+				if proc.alive(old) then proc.signal(old, 9) end
+			elseif app == 'Finder' then
+				proc.run({'/usr/bin/open', '-b', 'com.apple.finder'}, quiet)
+			end
+			return proc.wait(r[2]) == 0
+		end
 	end
 	local lines = extend(extend({}, LLDB_FAST), {'process attach --name ' .. app .. ' --waitfor',
 		'breakpoint set -n NSApplicationMain', 'process continue', 'breakpoint delete --force'})
@@ -146,7 +158,10 @@ function M.load(names, mode, options)
 	local log = os.tmpname()
 	local function fail(...) os.remove(log); if select('#', ...) > 0 then warn(...) end; return false end
 	if mode == '1' or mode == 'wait' or mode == 'force' then
-		relaunch(app, mode ~= 'wait' and pid or nil, load, dylibs, log)
+		if not relaunch(app, mode ~= 'wait' and pid or nil, load, dylibs, log) then
+			io.stderr:write(read(log) or '')
+			return fail('Could not relaunch ', app, ' with the ', missing[1].name, ' runtime.')
+		end
 		pid = M.launched(app); if not pid then return fail() end
 	else
 		local injector = os.getenv('MAK4_INJECTOR') or 'native'

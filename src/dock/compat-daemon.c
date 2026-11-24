@@ -27,7 +27,7 @@
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
-enum { INLINE_LIMIT = 4096, DRAIN_BATCH = 64 };
+enum { INLINE_LIMIT = 65536, DRAIN_BATCH = 64 };
 static const char service_prefix[] = "org.mak4.dockd";
 
 typedef struct { pid_t pid; int version; } Owner;
@@ -41,7 +41,7 @@ static size_t client_count, client_cap;
 static uint64_t client_generation;
 static struct mak4_spring_preferences spring_preferences;
 static char service_name[sizeof(name_t)];
-static mach_port_t server_port = MACH_PORT_NULL, dock_port = MACH_PORT_NULL, dock_forward = MACH_PORT_NULL, reply_port = MACH_PORT_NULL;
+static mach_port_t server_port = MACH_PORT_NULL, dock_port = MACH_PORT_NULL, dock_forward = MACH_PORT_NULL;
 static bool registered, stopping;
 static dispatch_source_t receiver, terminate_src, interrupt_src, parent_watch, dock_receiver;
 static int exit_status;
@@ -289,6 +289,17 @@ register_client(struct mak4_dock_client_registration *request, Owner owner, cons
 				if (found && found->generation == generation) forget_client(owner);
 			});
 	});
+	if (MACH_PORT_VALID(dock_forward)) {
+		struct mak4_dock_client_registration fwd = *request;
+		fwd.header.msgh_bits = MACH_MSGH_BITS_COMPLEX | MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
+		fwd.header.msgh_size = sizeof fwd;
+		fwd.header.msgh_remote_port = dock_forward;
+		fwd.header.msgh_local_port = MACH_PORT_NULL;
+		fwd.header.msgh_voucher_port = MACH_PORT_NULL;
+		fwd.callback.name = callback;
+		fwd.callback.disposition = MACH_MSG_TYPE_COPY_SEND;
+		mach_msg(&fwd.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof fwd, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
+	}
 	fail_request(&request->header, KERN_SUCCESS);
 }
 
@@ -306,7 +317,6 @@ read_dock_int_pref(CFStringRef key, int32_t fallback)
 }
 
 static bool forward_to_dock(mach_msg_header_t *header);
-static mach_port_t relay_port(void);
 static void accept_handoff(mach_msg_header_t *header, const audit_token_t *audit);
 static void drop_dock(void);
 
@@ -496,52 +506,11 @@ drain_queue(mach_port_t port)
 	}
 }
 
-static void
-relay_reply(mach_port_t client, mach_msg_bits_t disposition, mach_msg_id_t id)
-{
-	static union { uint64_t align; unsigned char bytes[INLINE_LIMIT + MAX_TRAILER_SIZE]; } buf;
-	mach_msg_header_t *reply = (mach_msg_header_t *)buf.bytes;
-	mach_msg_return_t got = MACH_RCV_INVALID_NAME;
-	mig_reply_error_t error;
-
-	relay_port();
-	if (MACH_PORT_VALID(reply_port))
-		got = mach_msg(reply, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof buf.bytes, reply_port, 500, MACH_PORT_NULL);
-	if (got == MACH_MSG_SUCCESS) {
-		reply->msgh_remote_port = client; reply->msgh_local_port = MACH_PORT_NULL; reply->msgh_voucher_port = MACH_PORT_NULL;
-		reply->msgh_bits = MACH_MSGH_BITS(disposition, 0) | (reply->msgh_bits & MACH_MSGH_BITS_COMPLEX);
-		if (mach_msg(reply, MACH_SEND_MSG | MACH_SEND_TIMEOUT, reply->msgh_size, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
-			mach_msg_destroy(reply);
-		return;
-	}
-	fprintf(stderr, "mak4-dockd: no Dock reply to 0x%x: 0x%x\n", id, got);
-	memset(&error, 0, sizeof error);
-	error.Head.msgh_bits = MACH_MSGH_BITS(disposition, 0);
-	error.Head.msgh_size = sizeof error; error.Head.msgh_remote_port = client; error.Head.msgh_id = id + 100;
-	error.NDR = NDR_record; error.RetCode = MIG_SERVER_DIED;
-	if (mach_msg(&error.Head, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof error, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL) != MACH_MSG_SUCCESS)
-		mach_port_deallocate(mach_task_self(), client);
-	if (MACH_PORT_VALID(reply_port)) {
-		mach_port_mod_refs(mach_task_self(), reply_port, MACH_PORT_RIGHT_RECEIVE, -1);
-		reply_port = MACH_PORT_NULL;
-	}
-}
-
-static mach_port_t
-relay_port(void)
-{
-	if (reply_port == MACH_PORT_NULL &&
-	    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reply_port) != KERN_SUCCESS)
-		reply_port = MACH_PORT_NULL;
-	return reply_port;
-}
-
 static bool
 forward_to_dock(mach_msg_header_t *header)
 {
 	mach_port_t voucher = MACH_PORT_NULL, client = MACH_PORT_NULL;
 	mach_msg_bits_t disposition = 0;
-	mach_msg_id_t id = header->msgh_id;
 	mach_msg_return_t sent;
 
 	if (MACH_PORT_VALID(header->msgh_remote_port)) {
@@ -558,14 +527,12 @@ forward_to_dock(mach_msg_header_t *header)
 	}
 	if (MACH_PORT_VALID(voucher)) mach_port_deallocate(mach_task_self(), voucher);
 	if (client) {
-		header->msgh_local_port = relay_port();
-		header->msgh_bits |= MACH_MSGH_BITS(0, MACH_MSG_TYPE_MAKE_SEND_ONCE);
+		header->msgh_local_port = client;
+		header->msgh_bits |= MACH_MSGH_BITS(0, disposition);
 	}
 	sent = mach_msg(header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, header->msgh_size, 0, MACH_PORT_NULL, 100, MACH_PORT_NULL);
-	if (sent == MACH_MSG_SUCCESS) {
-		if (client) relay_reply(client, disposition, id);
+	if (sent == MACH_MSG_SUCCESS)
 		return true;
-	}
 	if (client) mach_port_deallocate(mach_task_self(), client);
 	if (sent == MACH_SEND_INVALID_DEST) {
 		fputs("mak4-dockd: the Dock is gone; releasing com.apple.dock.server\n", stderr);
