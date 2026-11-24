@@ -49,6 +49,9 @@ mak4_status_discover(CFSetRef hosted)
 
 		mak4_notification_owners((__bridge CFMutableSetRef)owners);
 		mak4_status_client_owners((__bridge CFMutableSetRef)owners);
+		for (NSNumber *pid in [owners copy])
+			if (!eligible(pid.intValue))
+				[owners removeObject:pid];
 		for (NSDictionary *window in windows) {
 			NSNumber *pid = window[(__bridge id)kCGWindowOwnerPID];
 			if ([window[(__bridge id)kCGWindowLayer] intValue] == 25 && eligible(pid.intValue))
