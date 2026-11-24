@@ -32,7 +32,6 @@ static int orderwindow(uint32_t cid, uint32_t wid, int place, uint32_t relative)
 static int ordergroup(CFTypeRef transaction, uint32_t wid, int place, uint32_t relative);
 
 static struct hook hooks[] = {
-	{ "DOCKProcessTile", "initWithDock:psn:url:bookmark:name:", "@56@0:8@16{CPSProcessSerNum=II}24@32@40@48", (IMP)refuseallocation, NULL, NULL, Nil },
 	{ "DOCKFileTile", "initWithDock:psn:url:bookmark:", "@48@0:8@16{CPSProcessSerNum=II}24@32@40", (IMP)refuseallocation, NULL, NULL, Nil },
 	{ "DockWindowCopy", "initWithDock:", "@24@0:8@16", (IMP)refuseallocation, NULL, NULL, Nil },
 };
