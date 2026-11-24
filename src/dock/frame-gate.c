@@ -25,7 +25,6 @@ static bool
 service(id bar, SEL selector, struct frame_context *context, bool *show, void *transaction)
 {
 	bool result;
-	void (^perform)(id) = ^(id queue) { MSG1(void, queue, "performWithContext:", void *, context); };
 
 	dispatch_group_enter(mak4_calls());
 	if (!retired || bar != dock) {
@@ -33,15 +32,12 @@ service(id bar, SEL selector, struct frame_context *context, bool *show, void *t
 		dispatch_group_leave(mak4_calls());
 		return result;
 	}
-	MSG1(void, bar, "setNeedUpdate:", bool, false);
-	context->updated = false; context->flags = 6;
+	result = ((bool (*)(id, SEL, void *, bool *, void *))producer_original)(bar, selector, context, show, transaction);
 	if (show) *show = false;
-	MSG1(void, bar, "accessingLockedEventQueue:", void (^)(id), perform);
 	if (mak4_minimize_service()) context->updated = true;
-	MSG1(void, bar, "setNeedUpdate:", bool, mak4_minimize_pending() != 0);
 	__atomic_add_fetch(&services, 1, __ATOMIC_RELAXED);
 	dispatch_group_leave(mak4_calls());
-	return context->updated;
+	return result || context->updated;
 }
 
 static int
@@ -59,12 +55,7 @@ update(id bar, SEL selector, double time, void *context)
 	bool result;
 	dispatch_group_enter(mak4_calls());
 	pthread_mutex_lock(&frame_lock);
-	if (retired && bar == dock && !mak4_minimize_pending() && events_empty(bar)) {
-		held++;
-		result = false;
-	} else {
-		result = ((bool (*)(id, SEL, double, void *))update_original)(bar, selector, time, context);
-	}
+	result = ((bool (*)(id, SEL, double, void *))update_original)(bar, selector, time, context);
 	pthread_mutex_unlock(&frame_lock);
 	dispatch_group_leave(mak4_calls());
 	return result;

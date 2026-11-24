@@ -2472,11 +2472,6 @@ run_all(const char *verb, const char *only)
 		run_tmp = NULL;
 		return 1;
 	}
-	if (is_off_v && all) {
-		setenv("MAK4_RESTART_DIR", run_tmp, 1);
-		jpush(&early, job_start("icon-theme", "off"));
-		icons_early = 1;
-	}
 	if (is_off_v && included("panel", only) && is_on("panel")) {
 		wait_status(job_start("panel", "off"));
 		panel_early = 1;
@@ -2512,8 +2507,6 @@ run_all(const char *verb, const char *only)
 		jpush(&early, job_start("window-buttons", "on"));
 		panel_early = buttons_early = 1;
 		jpush(&jobs, job_start("finder/preferences", "on"));
-		wait_status(job_start("icon-theme", "on"));
-		phase("icon theme on");
 		jwait(&jobs, NULL);
 		phase("Finder preferences");
 		unsetenv("MAK4_RESTART_DIR");
@@ -2590,7 +2583,7 @@ run_all(const char *verb, const char *only)
 			    "Dock restart after theme application failed");
 		phase("Dock restarted");
 	}
-	if (is_off_v && included("icon-theme", only) && !icons_early) {
+	if (is_off_v && !all && included("icon-theme", only) && !icons_early) {
 		wait_status(job_start("icon-theme", "off"));
 		phase("icon theme off");
 	}

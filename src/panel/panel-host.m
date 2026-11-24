@@ -2016,11 +2016,8 @@ appletsChanged(void *context)
 		if (!owner) return;
 		owner->_spaceTopology = mak4_native_managed_displays();
 		mak4_space_reveals_reset(&owner->_spaceState);
-		mak4_update_invalidate(&owner->_updates);
-		owner->_appearanceSwitch = YES;
-		[owner measure];
 		[owner publishFadeWindows];
-		[owner scheduleFrameRefreshWithCoverage:NO];
+		[owner scheduleFrameRefreshWithCoverage:YES];
 		for (NSPanel *w in owner->_windows) [[owner fallbackIn:w] cancelMenu];
 	}];
 	[self observe:workspace name:NSWorkspaceDidLaunchApplicationNotification block:^(NSNotification *n) {
