@@ -119,7 +119,7 @@ static int
 reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
     mach_vm_address_t data, mach_vm_size_t data_size, mach_port_t offered,
     uint64_t bootstrap, thread_t local_bootstrap, mach_vm_address_t stack,
-    mach_vm_size_t stack_size)
+    mach_vm_size_t stack_size, unsigned timeout_ms)
 {
 	struct mak4_inject_request request;
 	mach_port_t worker = MACH_PORT_NULL, remote;
@@ -127,6 +127,7 @@ reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
 	mach_vm_size_t actual, header = offsetof(struct mak4_inject_request, reply);
 	kern_return_t result;
 	int reclaimed = 0, cleanup_failed = 0;
+	unsigned elapsed = 0;
 
 	if (data_size < header || !code_size)
 		return 1;
@@ -138,7 +139,10 @@ reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
 		if (bootstrap || local_bootstrap) {
 			thread_t thread;
 			if (!request.started) {
+				if (timeout_ms && elapsed >= timeout_ms)
+					break;
 				usleep(100000);
+				elapsed += 100;
 				continue;
 			}
 			thread = local_bootstrap ? local_bootstrap : findthread(task, bootstrap);
@@ -148,7 +152,10 @@ reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
 			if (result != KERN_SUCCESS && !dead(thread)) {
 				if (!local_bootstrap)
 					mak4_inject_release_right(mach_task_self(), thread);
+				if (timeout_ms && elapsed >= timeout_ms)
+					break;
 				usleep(100000);
+				elapsed += 100;
 				continue;
 			}
 			if (!local_bootstrap)
@@ -166,18 +173,27 @@ reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
 		if (MACH_PORT_VALID(remote)) {
 			if (mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND, &worker, &disp) == KERN_SUCCESS) {
 				mak4_inject_release_right(task, remote);
-				while (!(reclaimed = waitdead(worker, MACH_MSG_TIMEOUT_NONE)))
-					usleep(100000);
+				if (timeout_ms)
+					reclaimed = waitdead(worker, timeout_ms);
+				else
+					while (!(reclaimed = waitdead(worker, MACH_MSG_TIMEOUT_NONE)))
+						usleep(100000);
 			} else if (mak4_inject_worker_exited(task, remote, 0)) {
 				mak4_inject_release_right(task, remote);
 				reclaimed = 1;
 			} else {
+				if (timeout_ms && elapsed >= timeout_ms)
+					break;
 				usleep(100000);
+				elapsed += 100;
 				continue;
 			}
 			break;
 		}
+		if (timeout_ms && elapsed >= timeout_ms)
+			break;
 		usleep(100000);
+		elapsed += 100;
 	}
 	if (reclaimed) {
 		mak4_inject_release_right(task, offered);
@@ -207,7 +223,7 @@ mak4_inject_reclaim(pid_t pid, uint64_t identity, mach_vm_address_t code,
 		mak4_inject_release_right(mach_task_self(), task);
 		return 0;
 	}
-	result = reclaim(task, code, code_size, data, data_size, offered, bootstrap, MACH_PORT_NULL, stack, stack_size);
+	result = reclaim(task, code, code_size, data, data_size, offered, bootstrap, MACH_PORT_NULL, stack, stack_size, 0);
 	mak4_inject_release_right(mach_task_self(), task);
 	return !result || mak4_process_birth(pid, 0) != identity ? 0 : 1;
 }
@@ -291,7 +307,7 @@ finish(const struct mak4_inject_memory *memory)
 {
 	pid_t pid = 0;
 	int result = reclaim(memory->task, memory->code, memory->code_size, memory->data,
-	    memory->data_size, memory->offered, 0, memory->bootstrap, memory->stack, memory->stack_size);
+	    memory->data_size, memory->offered, 0, memory->bootstrap, memory->stack, memory->stack_size, 2000);
 	if (result && (pid_for_task(memory->task, &pid) != KERN_SUCCESS || pid <= 0 || !mak4_process_birth(pid, 0)))
 		return 0;
 	return result;

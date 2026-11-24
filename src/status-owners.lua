@@ -17,7 +17,7 @@ end
 function M.parse(text) return collect_pids(text, false) end
 
 function M.excluded(path)
-	return path == nil or path:find('WindowServer', 1, true) ~= nil or path:sub(-12) == '/panel-items'
+	return path == nil or path:find('WindowServer', 1, true) ~= nil or path:sub(-12) == '/panel-items' or path:find('%.appex/') ~= nil
 end
 
 function M.list(tool)
