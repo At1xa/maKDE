@@ -110,7 +110,7 @@ maskregioncall(uint32_t cid, uint32_t mask, void *region)
 		suppress = __atomic_load_n(&active, __ATOMIC_ACQUIRE);
 		if (suppress) __atomic_add_fetch(&regions, 1, __ATOMIC_RELAXED);
 		pthread_mutex_unlock(&mask_lock);
-		if (suppress) return originalmask(cid, mask, NULL);
+		if (suppress) return originalmask(cid, mask, region);
 	}
 	return originalmask(cid, mask, region);
 }
@@ -301,7 +301,7 @@ dock_lifecycle_retire(id bar, const char **error)
 	MSG1(void, object(dock, "backgroundEventsController"), "setMaskWithCachedShape:", uint32_t, mask);
 	pthread_mutex_lock(&mask_lock);
 	if (!captured_mask) { pthread_mutex_unlock(&mask_lock); *error = "Dock edge region was not observed"; goto rollback; }
-	if (originalmask(connection(), native_mask, NULL)) { pthread_mutex_unlock(&mask_lock); *error = "cannot clear Dock edge region"; goto rollback; }
+	if (originalmask(connection(), native_mask, native_region)) { pthread_mutex_unlock(&mask_lock); *error = "cannot clear Dock edge region"; goto rollback; }
 	publish(CGRectZero, 0, native_orientation);
 	rect = CGRectNull;
 	readrect(connection(), &rect, &reason, &orientation);
