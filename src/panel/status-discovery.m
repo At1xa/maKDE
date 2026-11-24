@@ -16,7 +16,7 @@ eligible(pid_t pid)
 		return 0;
 	name = strrchr(path, '/');
 	name = name ? name + 1 : path;
-	return strcmp(name, "WindowServer") && strcmp(name, "panel-items");
+	return strcmp(name, "WindowServer") && strcmp(name, "panel-items") && !strstr(path, ".appex/");
 }
 
 static int
