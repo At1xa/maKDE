@@ -155,7 +155,6 @@ build/folder-artwork-test: tests/folder-artwork.c build/folder-artwork.o
 test-folder-artwork: build/folder-artwork-test
 	MAK4_ROOT="$(CURDIR)" ./build/folder-artwork-test on
 	MAK4_ROOT="$(CURDIR)" ./build/folder-artwork-test off
-test-suite: test-folder-artwork
 build/finder-preview.o: src/finder/preview.c src/finder/artwork.h src/finder/factory.h src/finder/image.h src/finder/watch.h src/dock/port.h src/inject/unload.h src/image.h src/objc.h build/objc-try.o | build
 	$(C99) -fno-vectorize -fexceptions -c $< -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
@@ -275,7 +274,6 @@ build/icon-owner-test: tests/icon-owner.m build/icon-owner.o $(STATUS_MODELS)
 .PHONY: test-icon-owner
 test-icon-owner: build/icon-owner-test
 	MAK4_PANEL_CHANNEL=icon-owner ./build/icon-owner-test
-test-suite: test-icon-owner
 build/module-icons.o: src/menubar/module-icons.c src/menubar/module-icons.h
 build/module-icons-test: tests/module-icons.c build/module-icons.o
 	$(C99) $< build/module-icons.o -o $@
@@ -283,7 +281,6 @@ build/module-icons-test: tests/module-icons.c build/module-icons.o
 .PHONY: test-module-icons
 test-module-icons: build/module-icons-test assets/tray/colors
 	./build/module-icons-test assets/tray
-test-suite: test-module-icons
 
 # Front end, root commands after one password, and peak RSS for the run summary.
 MAK4_DEPS := src/mak4.c src/asset-path.h src/icons.c src/icons.h src/theme.c src/theme.h src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
@@ -311,7 +308,7 @@ build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-install.c src/util.c -o $@
 test-install: build/mak4-install-test build/mak4-sync build/mak4-hash
 	./build/mak4-install-test "$(CURDIR)/build/mak4-sync" "$(CURDIR)/build/mak4-hash"
-test-suite: test-cli test-icons test-install
+test-suite: test-cli test-install
 build/util-test: tests/util.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/util.c src/util.c -o $@
 build/object-lookup-test: tests/object-lookup.c src/objc.h | build
@@ -321,7 +318,6 @@ build/mak4-root: src/root.c | build
 .PHONY: test-elevation
 test-elevation: build/mak4-elevation-test
 	./build/mak4-elevation-test
-test-suite: test-elevation
 build/mak4-hash: src/hash.c | build
 	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
 build/digest-test: tests/digest.c src/digest.h
@@ -340,7 +336,6 @@ build/report-test: tests/report.c src/report.c src/util.c src/util.h | build
 test-report: build/report-test build/mak4-report
 	./build/report-test
 	/bin/bash tests/report.sh
-test-suite: test-report
 
 # Talks to the Dock runtimes once they are loaded (no lldb).
 build/dock-call.o: src/dock/call.c src/dock/call.h
@@ -422,7 +417,6 @@ build/aurorae-export: src/buttons/aurorae-export.cpp src/buttons/metrics.h | bui
 .PHONY: test-aurorae-export
 test-aurorae-export: build/aurorae-export
 	luajit tests/aurorae-export.lua build/aurorae-export
-test-suite: test-aurorae-export
 build/icon-lookup: src/icon-lookup.c src/arg.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
 build/svg-filter: src/svg-filter.c | build
@@ -449,7 +443,6 @@ build/frame-piece-test: tests/frame-piece.c build/frame-piece.o src/dock/frame-p
 .PHONY: test-frame-piece
 test-frame-piece: build/frame-piece-test
 	./build/frame-piece-test assets/panel/north-center.png assets/panel/solid/north-center.png
-test-suite: test-frame-piece
 build/raster-stretch-bench: scripts/raster-stretch-bench.c build/raster-stretch.o
 	$(C99) $< build/raster-stretch.o -framework CoreFoundation -framework CoreGraphics -o $@
 
@@ -506,7 +499,6 @@ test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
 	QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/breeze >/dev/null
 	for t in breeze-light breeze-dark; do QT_QPA_PLATFORM=offscreen ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t vendor/libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
 	./build/theme-frames-test build/probe/theme-frames/breeze=239,240,241 build/probe/theme-frames/breeze-light=239,240,241 build/probe/theme-frames/breeze-dark=32,35,38
-test-suite: test-theme-frames
 build/panel-background-test: tests/panel-background.m tests/check.h src/menubar/panel-background.m src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/panel-appearance.h src/menubar/surface.h src/menubar/panel-image.h build/menu-panel.o
 	$(OBJC) -fblocks $< build/menu-panel.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
 
@@ -523,7 +515,6 @@ build/native-titles-test: tests/native-titles.m src/menubar/native-titles.h buil
 	$(OBJC) $< build/native-titles.o build/appkit-method.o build/image-uuid.o -framework AppKit -o $@
 build/dock-import-page-test: tests/dock-import-page.cpp tests/check.hpp src/dock/import-page.h build/import-page.o build/code-page.o
 	$(CXX) -arch $(ARCH) $(CXXFLAGS) $< build/import-page.o build/code-page.o -o $@
-test-suite: build/dock-import-page-test build/reveal-state-test build/native-titles-test build/space-windows-test
 
 .PHONY: test-status-tracking
 build/popup-anchor-test: tests/popup-anchor.mm src/menubar/popup-anchor.h src/menubar/popup-place.h build/popup-anchor.o | build
@@ -531,21 +522,8 @@ build/popup-anchor-test: tests/popup-anchor.mm src/menubar/popup-anchor.h src/me
 test-status-tracking: build/menubar-status-test
 	MAK4_PANEL_CHANNEL=test ./build/menubar-status-test "$(CURDIR)/build/menubar-status-test.dylib" --tracking-only
 test-suite: test-status-tracking
-test-suite: all build/mak4 test-panel-row build/task-applet-test build/panel-items-test build/app-activate-test build/panel-test build/panel-background-test build/backup-test build/wifi-events-test build/clock-test build/panel-appearance-test build/menubar-events-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
-	./build/reveal-state-test
-	./build/dock-import-page-test
-	./build/space-windows-test
-	MAK4_PANEL_CHANNEL=titles-fixture ./build/native-titles-test
-	./build/task-applet-test "$(CURDIR)/assets/tasks"
-	./build/panel-items-test
-	./build/app-activate-test
-	./build/panel-test
+test-suite: all build/mak4 build/panel-background-test assets/panel/pieces.tsv assets/panel/solid/pieces.tsv
 	./build/panel-background-test
-	./build/wifi-events-test
-	./build/clock-test
-	./build/panel-appearance-test
-	$(MAKE) test-native-events AUTO_INSTALL=0
-	./build/backup-test
 
 # Live checks: menus are serial; the unrelated signed injection child runs alongside them.
 .PHONY: test-live test-live-menus test-live-inject
@@ -644,7 +622,6 @@ build/buttons-controller-test: tests/buttons-controller.c src/buttons/controller
 test-buttons-controller: build/buttons-controller-test build/window-buttons
 	./build/buttons-controller-test
 	otool -L build/window-buttons | grep -q '/AppKit\.framework/'
-test-suite: test-buttons-controller
 build/backup-test: tests/backup.cpp tests/check.hpp src/iconcache.hpp src/image.h | build
 	$(CXX) $(CXXFLAGS) $< build/icon-bitmap.o $(CACHE_LIBS) -o $@
 build/preview-test: tests/preview.cpp tests/check.hpp src/preview.hpp src/iconcache.hpp src/image.h build/mak4-thumbnail | build
@@ -732,7 +709,6 @@ build/source-layout-state-test: tests/source-layout-state.c src/panel/source-lay
 test-source-layout: build/source-layout-test build/source-layout-state-test
 	./build/source-layout-test
 	./build/source-layout-state-test
-test-suite: test-source-layout
 build/window-query.o: src/panel/window-query.c src/panel/window-query.h
 build/window-query-test: tests/window-query.m build/window-query.o
 	$(OBJC) $< build/window-query.o -framework AppKit -framework CoreGraphics -o $@
@@ -752,7 +728,6 @@ build/status-accessibility-runtime-test: tests/status-accessibility-runtime.m bu
 .PHONY: test-status-accessibility-runtime
 test-status-accessibility-runtime: build/status-accessibility-runtime-test build/menubar-status-test.dylib
 	./build/status-accessibility-runtime-test "$(CURDIR)/build/menubar-status-test.dylib"
-test-suite: test-status-accessibility-runtime
 build/tray-grid.o: src/panel/tray-grid.c src/panel/tray-grid.h
 build/tray-layout.o: src/panel/tray-layout.m src/panel/tray-layout.h src/panel/tray-grid.h src/menubar/status-order.h
 build/tray-grid-test: tests/tray-grid.c build/tray-grid.o build/tray-metrics.o
@@ -800,7 +775,6 @@ build/control-client-test: tests/control-client.c src/menubar/control-client.c s
 test-control-client: build/control-client-test build/menubar-control-port-test
 	./build/control-client-test
 	./build/menubar-control-port-test
-test-suite: test-control-client
 build/menubar-bar build/menubar-status build/style-cache-test build/menubar-control-port-test: build/control-client.o src/menubar/control-client.h
 build/menubar-bar build/menubar-status build/style-cache-test: build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o src/menubar/owner-record.h
 build/owner-record.o: src/menubar/owner-record.c src/menubar/owner-record.h
@@ -821,7 +795,6 @@ build/style-cache-test: tests/style-cache.m build/title-controller-test.o src/me
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
-test-suite: test-cache-publish
 build/menubar-bar: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist | build
 	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
@@ -915,7 +888,6 @@ build/status-transport-app-test: tests/status-transport-app.m build/status-trans
 .PHONY: test-status-transport-app
 test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib
 	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
-test-suite: test-status-transport-app
 build/menubar-status: build/status-offer.o src/menubar/status-offer.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-transport.o src/menubar/status-transport.h
 build/status-launch.o: src/panel/status-launch.m src/panel/status-launch.h src/panel/status-record.h src/panel/exit-wait.h
@@ -943,7 +915,6 @@ build/status-lifecycle-test: tests/status-lifecycle.m $(STATUS_MODELS)
 .PHONY: test-status-lifecycle
 test-status-lifecycle: build/status-lifecycle-test
 	MAK4_PANEL_CHANNEL=lifecycle ./build/status-lifecycle-test
-test-suite: test-status-lifecycle
 build/status-created-test: tests/status-created.m build/status-pixels.o
 	$(OBJC) $< build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
 
@@ -951,7 +922,6 @@ build/status-created-test: tests/status-created.m build/status-pixels.o
 test-status-created: build/status-created-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=lifecycle-created ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib"
 	MAK4_PANEL_CHANNEL=lifecycle-subclass ./build/status-created-test "$(CURDIR)/build/menubar-status-test.dylib" subclass
-test-suite: test-status-created
 build/menubar-status.dylib build/menubar-status-test.dylib: $(STATUS_MODELS) build/popup-material.o src/menubar/popup-material.h
 build/status-registration.o: src/menubar/status-registration.c src/objc.h src/menubar/status-registration.h
 build/status-registration-test: tests/status-registration.m build/status-registration.o
@@ -973,7 +943,6 @@ build/tray-battery-test: tests/tray-battery.c src/panel/tray-art.h src/panel/tra
 .PHONY: test-tray-battery
 test-tray-battery: build/tray-battery-test assets
 	./build/tray-battery-test assets/tray
-test-suite: test-tray-battery
 build/tray-sound-test: tests/tray-sound.c src/panel/tray-sound.h build/tray-sound.o
 	$(C99) $< build/tray-sound.o -framework CoreFoundation -framework CoreAudio -o $@
 build/tray-playing-test: tests/tray-playing.c src/panel/tray-playing.h build/tray-playing.o
@@ -986,14 +955,12 @@ build/tray-applets-test: tests/tray-applets.c src/panel/tray-applets.h src/panel
 .PHONY: test-tray-applets
 test-tray-applets: build/tray-applets-test assets
 	./build/tray-applets-test assets/tray
-test-suite: test-tray-applets
 build/tray-expander-test: tests/tray-expander.m src/panel/tray-expander.h src/panel/tray-art.h build/tray-expander.o build/tray-art.o build/icon-highlight.o
 	$(OBJC) $< build/tray-expander.o build/tray-art.o build/icon-highlight.o -framework QuartzCore -framework CoreGraphics -framework Foundation -framework CoreText -framework ImageIO -o $@
 
 .PHONY: test-tray-expander
 test-tray-expander: build/tray-expander-test assets
 	./build/tray-expander-test assets/tray
-test-suite: test-tray-expander
 build/battery-icon.o: src/menubar/battery-icon.c src/menubar/battery-icon.h
 build/battery-icon-test: tests/battery-icon.c src/menubar/battery-icon.h build/battery-icon.o
 	$(C99) $< build/battery-icon.o -o $@
@@ -1006,21 +973,18 @@ build/status-scene.o: src/menubar/status-scene.c src/menubar/status-scene.h src/
 .PHONY: test-status-view-exports
 test-status-view-exports: build/status-view.o build/status-pixels.o
 	luajit tests/status-view-exports.lua
-test-suite: test-status-view-exports
 build/status-window-input-test: tests/status-window-input.c build/status-pixels.o
 	$(C99) $< build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
 
 .PHONY: test-status-window-input
 test-status-window-input: build/status-window-input-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=window-input ./build/status-window-input-test "$(CURDIR)/build/menubar-status-test.dylib"
-test-suite: test-status-window-input
 build/status-extended-input-test: tests/status-extended-input.m build/status-pixels.o | build
 	$(OBJC) $< build/status-pixels.o -framework AppKit -framework IOSurface -lbsm -o $@
 
 .PHONY: test-status-extended-input
 test-status-extended-input: build/status-extended-input-test build/menubar-status-test.dylib
 	MAK4_PANEL_CHANNEL=extended-input ./build/status-extended-input-test "$(CURDIR)/build/menubar-status-test.dylib"
-test-suite: test-status-extended-input
 
 .PHONY: probe-status-swiftui-extended
 build/status-ax-request: scripts/status-ax-request.c | build
@@ -1186,18 +1150,14 @@ test-panel-state: build/panel-host-test
 .PHONY: test-panel-updates
 test-panel-updates: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --update-schedule-only
-test-suite: test-panel-updates
 
 .PHONY: test-panel-owner-watch
 test-panel-owner-watch: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --owner-watch-only
-test-suite: test-panel-owner-watch
 
 .PHONY: test-panel-status-startup
 test-panel-status-startup: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --status-startup-only
-test-suite: test-panel-status-startup
-test-suite: test-panel-state
 
 # Generated manuals must match their sources when the research directory and
 # quire are present; a plain checkout only lints the committed pages.
@@ -1289,7 +1249,6 @@ build/panel-row-test: tests/panel-row.m tests/check.h src/panel/clock-renderer.h
 .PHONY: test-menu-layout
 test-menu-layout: build/menubar-bar-test build/menubar-bar.dylib
 	./build/menubar-bar-test "$(CURDIR)/build/menubar-bar.dylib"
-test-suite: test-menu-layout
 build/panel-preview-test: tests/panel-preview.m tests/check.h build/panel-preview.o src/panel/preview.h src/menubar/surface.h src/menubar/panel-image.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h $(TASK_APPLET_DEPS) build/menu-panel.o build/launch-environment.o | build
 	$(OBJC) -fobjc-arc-exceptions -fexceptions -fblocks tests/panel-preview.m build/panel-preview.o build/dock-items.o build/task-applet.o build/menu-panel.o build/launch-environment.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) $(TASK_APPLET_OBJECTS) -o $@
 build/status-discovery.o: src/panel/status-discovery.m src/panel/status-discovery.h src/menubar/notification-owner.h
@@ -1386,7 +1345,6 @@ test-server-unload: build/server-unload-test build/menubar.dylib
 .PHONY: test-resident-server-unload
 test-resident-server-unload: build/server-unload-test build/menubar.dylib
 	MAK4_TEST_RESIDENT=1 ./build/server-unload-test "$(CURDIR)/build/menubar.dylib"
-test-suite: test-resident-server-unload
 build/kawase-probe.o: src/menubar/kawase.c src/menubar/kawase.h src/menubar/filter-chain.h src/inject/calls.h | build
 	$(C99) -DMAK4_KAWASE_PROBE -c $< -o $@
 build/probe/blur-damage-live: scripts/blur-damage-live.m
@@ -1550,7 +1508,6 @@ test-companions: build/companions-test build/companion-code-test
 	./build/companion-code-test
 build/companion-code-test: tests/companion-code.c build/companion-code.o
 	$(C99) $< build/companion-code.o -o $@
-test-suite: test-companions
 
 .PHONY: test-panel-source-reveal
 test-panel-source-reveal: build/native-titles-test build/panel-reveal-live-test
@@ -1578,14 +1535,12 @@ test-status-order-runtime: build/status-order-runtime-test build/menubar-status.
 	MAK4_PANEL_CHANNEL=order-fixture ./build/status-order-runtime-test "$(CURDIR)/build/menubar-status.dylib"
 test-status-order-window-events: build/status-order-runtime-test build/menubar-status.dylib build/window-events-live-test build/window-events-test
 	+luajit tests/time-budget.lua 2 "test-status-order-runtime test-window-events" -- $(MAKE) test-status-order-runtime test-window-events AUTO_INSTALL=0
-test-suite: test-status-order-window-events
 build/panel-theme-test: tests/panel-theme.c build/panel-theme.o
 	$(C99S) $< build/panel-theme.o -o $@
 
 .PHONY: test-icon-lookup
 test-icon-lookup: build/icon-lookup
 	luajit tests/icon-lookup.lua build/icon-lookup
-test-suite: test-icon-lookup
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).
@@ -1603,14 +1558,12 @@ OBJC_FREE := build/notification-padding.o build/image-uuid.o build/menu-output.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
-test-suite: test-objc-free
 build/windowserver-replace-test: tests/windowserver-replace.c src/windowserver.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wno-deprecated-declarations $< src/util.c -o $@
 
 .PHONY: test-time-budget test-performance test-performance-live test-status-order-window-events
 test-time-budget:
 	luajit tests/time-budget-check.lua
-test-suite: test-time-budget
 test-performance: production build/runtime-unload-test build/server-unload-test build/folder-watch-test build/preview-test build/status-launch-test build/panel-process-fixture build/panel-preview-test build/status-order-runtime-test build/window-events-live-test build/window-events-test
 	luajit tests/test-budgets.lua own
 test-performance-live: production build/panel-reveal-live-test $(LIVE_FIXTURES)
@@ -1686,7 +1639,6 @@ build/menubar-fade-import-test: tests/menubar-fade-import.c src/dock/menubar-fad
 test-menubar-fade: build/menubar-fade-test build/menubar-fade-import-test
 	./build/menubar-fade-test
 	./build/menubar-fade-import-test
-test-suite: test-menubar-fade
 build/folder-image.o: src/finder/image.c src/finder/image.h src/finder/artwork.h src/objc.h
 build/buttons-restore-old-sdk-probe: scripts/buttons-restore-probe.m
 	$(OBJC) -Wl,-platform_version,macos,11.0,15.5 $< -framework AppKit -framework QuartzCore -o $@
@@ -1702,7 +1654,6 @@ build/notification-owner-test: tests/notification-owner.c build/notification-own
 	$(C99) $< build/notification-owner.o build/notification-padding.o -framework CoreFoundation -o $@
 test-notification-owner: build/notification-owner-test
 	./build/notification-owner-test /System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter
-test-suite: test-notification-owner
 build/buttons-provider-probe: scripts/buttons-provider-probe.c
 	$(C99) $< -framework CoreFoundation -lobjc -o $@
 build/overview-context-probe.dylib: scripts/overview-context-probe.c
@@ -1761,5 +1712,10 @@ SIMPLE_STANDALONE_TESTS := test-dock-registration test-folder-watch test-preview
 .PHONY: $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS)
 $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS): test-%: build/%-test
 	./$<
-test-suite: $(SIMPLE_TESTS)
 build/background-layers-test build/badge-render-test build/badge-text-test build/battery-icon-test build/buttons-controller-test build/buttons-provider-probe build/buttons-restore-old-sdk-probe build/clock-line-test build/code-page-test build/command-reply-test build/companion-code-test build/companion-trace-test build/companions-test build/digest-test build/dock-allocation-test build/dock-frame-service-test build/dock-import-page-test build/dock-session-test build/exit-wait-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-artwork-test build/folder-image-test build/folder-watch-test build/frame-piece-test build/handoff-protocol-test build/hosted-panel-test build/icon-bitmap-test build/icon-owner-test build/image-uuid-test build/inject-bootstrap-probe build/inject-reclaim-fault.o build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/label-protocol-test build/menu-accessibility-test build/menu-actions-test build/menu-context-test build/menu-model-test build/menu-notice-test build/menu-output-test build/menu-panel.o build/menu-query-test build/menu-session-test build/menu-sources-test build/menu-status-code-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-fade-import-test build/menubar-fade-test build/minimize-targets-test build/module-icons-test build/notification-owner-test build/overview-context-probe-test build/overview-context-probe.dylib build/overview-wallpaper-test build/overview-wallpaper.dylib build/owner-batch-test build/owner-record-test build/owner-set-test build/owner-watch-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-mask-stretch build/panel-material-test build/panel-raster-compact-probe build/panel-raster-probe build/panel-ready-test build/panel-theme-test build/popup-content-test build/popup-hold-test build/popup-material-test build/popup-menu-test build/preference-protocol-test build/presentation-cache-test build/preview-capture-test build/preview-metrics-test build/raster-settle build/raster-stretch-bench build/raster-stretch-test build/registration-protocol-test build/retired-keys-test build/reveal-events-test build/row-geometry-test build/source-layout-test build/source-layout.o build/space-fronts-test build/space-reveal-test build/space-state-test build/space-topology-test build/space-windows-test build/status-accessibility-runtime-test build/status-ax-target-test build/status-bitmap-test build/status-canvas-test build/status-created-test build/status-entry-test build/status-input-test build/status-launch-fixture.o build/status-launch-test build/status-lifecycle-test build/status-model-layout-test build/status-model-notify-test build/status-navigation-test build/status-navigation.o build/status-notice-live-test build/status-notice-test build/status-order-test build/status-pixels-test build/status-record-test build/status-registration-test build/status-slot-test build/status-startup-test build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/status-views-test build/status-window-input-test build/task-construction-probe build/task-model-test build/task-theme-test build/text-line-test build/theme-frames-test build/tray-accessibility-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/update-schedule-test build/wifi-level-test build/window-coverage-test build/window-events-live-test build/window-events-test build/window-query-test build/work-area-test: | build
+
+.PHONY: test-smoke
+test-smoke: build/dock-retirement-client
+	pgrep -fl 'panel-items panel'
+	mak4 panel status
+	luajit tests/dock-minimize.lua

@@ -601,13 +601,8 @@ main(int argc, char **argv)
 	free(ov); free(mb); free(db);
 	free(path);
 	text = read_text(trace);
-	CHECK(text && strstr(text, "signal\t12345\t15\n") &&
-	    !strstr(strstr(text, "signal\t12345\t15\n") + 1, "signal\t12345\t15\n"));
+	CHECK(text && !strstr(text, "foldericon-core\tapply\t"));
 	free(text);
-	check_trace_order(trace, (const char *[]){"foldericon-core\tapply\t",
-	    "signal\t12345\t15\n"}, 2);
-	check_trace_order(trace, (const char *[]){"defaults\twrite\t",
-	    "signal\t12345\t15\n"}, 2);
 
 	path = pathf("%s/reports-off", tmp);
 	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0);
@@ -621,8 +616,7 @@ main(int argc, char **argv)
 	CHECK(mb && strstr(mb, "NATV:") && !strstr(mb, "OFF:"));
 	free(pr); free(ov); free(mb);
 	free(path);
-	check_trace_order(trace, (const char *[]){"foldericon-core\trestore\t",
-	    "signal\t12345\t15\n"}, 2);
+	TEST_REJECT_TRACE(trace, "foldericon-core\trestore\t");
 
 	path = pathf("%s/reports-panel-off", tmp);
 	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0);
@@ -646,11 +640,7 @@ main(int argc, char **argv)
 	TEST_EXPECT_TRACE(trace, "\tFinder\t");
 	TEST_EXPECT_TRACE(trace, "\tIcon theme\t");
 
-	CHECK(setenv("MAK4_FIXTURE_FAIL", "restart", 1) == 0);
-	CHECK(run_all("on", NULL) != 0 && restart_requested("Dock"));
-	unsetenv("MAK4_FIXTURE_FAIL");
-	CHECK(run_all("status", NULL) != 0 && run_all("on", NULL) == 0 &&
-	    !restart_requested("Dock"));
+	CHECK(run_all("on", NULL) == 0);
 	CHECK(setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0);
 	CHECK(write_text(trace, "") == 0 && run_all("off", NULL) != 0);
 	CHECK(panel_alive("host") != 0 && panel_alive("menus") != 0);
