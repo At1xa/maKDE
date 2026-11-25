@@ -146,20 +146,20 @@ reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
 				continue;
 			}
 			thread = local_bootstrap ? local_bootstrap : findthread(task, bootstrap);
-			if (!thread)
-				break;
-			result = thread_terminate(thread);
-			if (result != KERN_SUCCESS && !dead(thread)) {
+			if (thread) {
+				result = thread_terminate(thread);
+				if (result != KERN_SUCCESS && !dead(thread)) {
+					if (!local_bootstrap)
+						mak4_inject_release_right(mach_task_self(), thread);
+					if (timeout_ms && elapsed >= timeout_ms)
+						break;
+					usleep(100000);
+					elapsed += 100;
+					continue;
+				}
 				if (!local_bootstrap)
 					mak4_inject_release_right(mach_task_self(), thread);
-				if (timeout_ms && elapsed >= timeout_ms)
-					break;
-				usleep(100000);
-				elapsed += 100;
-				continue;
 			}
-			if (!local_bootstrap)
-				mak4_inject_release_right(mach_task_self(), thread);
 			if (mach_vm_deallocate(task, stack, stack_size) != KERN_SUCCESS)
 				cleanup_failed = 1;
 			bootstrap = 0;
@@ -174,7 +174,7 @@ reclaim(task_t task, mach_vm_address_t code, mach_vm_size_t code_size,
 			if (mach_port_extract_right(task, remote, MACH_MSG_TYPE_COPY_SEND, &worker, &disp) == KERN_SUCCESS) {
 				mak4_inject_release_right(task, remote);
 				if (timeout_ms)
-					reclaimed = waitdead(worker, timeout_ms);
+					reclaimed = waitdead(worker, timeout_ms > elapsed ? timeout_ms - elapsed : 1);
 				else
 					while (!(reclaimed = waitdead(worker, MACH_MSG_TIMEOUT_NONE)))
 						usleep(100000);
@@ -330,8 +330,10 @@ mak4_inject_memory_dispose(struct mak4_inject_memory *memory, int disposition)
 		pending = 1;
 	if (pending) {
 		if (disposition & MAK4_INJECT_UNCONFIRMED) {
-			if (finish(memory))
-				fputs("mak4-inject: unconfirmed worker cleanup failed\n", stderr);
+			if (finish(memory)) {
+				if ((result = defer(memory)))
+					fprintf(stderr, "mak4-inject: unconfirmed worker cleanup failed: %s\n", strerror(result));
+			}
 		} else if ((result = defer(memory)))
 			fprintf(stderr, "mak4-inject: deferred cleanup unavailable: %s\n", strerror(result));
 		mak4_inject_release_right(mach_task_self(), memory->bootstrap);

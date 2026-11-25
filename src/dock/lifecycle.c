@@ -120,7 +120,9 @@ publishrectcall(uint32_t cid, CGRect rect, int reason, int orientation)
 {
 	if (__atomic_load_n(&active, __ATOMIC_ACQUIRE) && cid == connection()) {
 		__atomic_add_fetch(&rectangles, 1, __ATOMIC_RELAXED);
+		pthread_mutex_lock(&mask_lock);
 		native_rect = rect; native_reason = reason; native_orientation = orientation;
+		pthread_mutex_unlock(&mask_lock);
 		return cache(CGRectZero), 0;
 	}
 	return originalrect(cid, rect, reason, orientation);
@@ -332,19 +334,26 @@ rollback:
 void
 dock_lifecycle_restore(void)
 {
+	CGRect rect;
+	int reason, orientation;
+
 	if (!active) return;
 	for (unsigned i = 0; i < NHOOKS; i++) method_setImplementation(hooks[i].method, hooks[i].original);
-	cache(native_rect);
+	pthread_mutex_lock(&mask_lock);
+	rect = native_rect;
+	pthread_mutex_unlock(&mask_lock);
+	cache(rect);
 	fillwindow();
 	restoreapps();
 	pthread_mutex_lock(&mask_lock);
-	cache(native_rect);
+	rect = native_rect; reason = native_reason; orientation = native_orientation;
+	cache(rect);
 	for (unsigned i = 0; i < NIMPORTS; i++) import_page_write(imports[i].slot, imports[i].saved);
 	originalmask(connection(), native_mask, native_region);
 	clear_mask_state();
 	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
 	pthread_mutex_unlock(&mask_lock);
-	publish(native_rect, native_reason, native_orientation);
+	publish(rect, reason, orientation);
 }
 
 int dock_lifecycle_retired(void) { return active && !windowshown() && !object(dock, "windowCopy"); }

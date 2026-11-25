@@ -313,7 +313,7 @@ mak4_server_outputs_restore(FILE *out)
 		mak4_server_visibility_remove,
 		mak4_server_companions_remove,
 	};
-	const char *error = NULL;
+	const char *error = NULL, *first = NULL;
 	unsigned outputs = 0;
 	int gated, hooked;
 	size_t i;
@@ -321,13 +321,16 @@ mak4_server_outputs_restore(FILE *out)
 	if ((gated = mak4_server_outputs_gated(&error)) < 0) return error;
 	hooked = capture_guard_installed() || mak4_server_menu_status_installed() ||
 	    mak4_server_visibility_installed() || mak4_server_companions_installed();
-	if ((error = capture_guard_write(0))) return error;
+	if ((error = capture_guard_write(0))) first = error;
 	mak4_server_patch_clear();
-	for (i = 0; i < sizeof(removes) / sizeof(*removes); i++)
-		if ((error = removes[i](mak4_server_patch)) || (error = mak4_server_patch_error()))
-			return error;
-	if ((error = count_spaces(&outputs, NULL))) return error;
-	if (gated && (error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE))) return error;
+	for (i = 0; i < sizeof(removes) / sizeof(*removes); i++) {
+		if (((error = removes[i](mak4_server_patch)) || (error = mak4_server_patch_error())) && !first)
+			first = error;
+		mak4_server_patch_clear();
+	}
+	if ((error = count_spaces(&outputs, NULL)) && !first) first = error;
+	if (gated && (error = mak4_server_outputs_write(MAK4_OUTPUT_NATIVE)) && !first) first = error;
+	if (first) return first;
 	if ((gated || !outputs || hooked) && ((error = rebuild_all()) || (error = count_spaces(&outputs, NULL))))
 		return error;
 	return outputs ? mak4_server_outputs_report(out) : "WindowServer menu-bar outputs did not restore";

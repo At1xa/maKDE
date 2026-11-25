@@ -39,7 +39,7 @@ mak4_arm64_adrp(const uint32_t *pc, unsigned *rd)
 		*rd = w & 0x1fu;
 	immlo = (w >> 29) & 0x3u;
 	immhi = (w >> 5) & 0x7ffffu;
-	page_off = mak4_arm64_sext((immhi << 2) | immlo, 21) << 12;
+	page_off = (int64_t)((uint64_t)mak4_arm64_sext((immhi << 2) | immlo, 21) << 12);
 	return (uintptr_t)(((uintptr_t)pc & ~(uintptr_t)0xfffu) +
 	    (uintptr_t)page_off);
 }

@@ -206,7 +206,11 @@ advance(struct mak4_dock_session *session, int stage)
 	session->stage = 3;
 	if (session->stopped)
 		return;
-	if (request(session, "frames-retire", assets)) { complete(session, 0); return; }
+	if (request(session, "frames-retire", assets)) {
+		request(session, "fade-off", NULL);
+		complete(session, 0);
+		return;
+	}
 	session->stage = 4;
 	complete(session, 1);
 }
@@ -259,7 +263,7 @@ mak4_dock_session_handoff(struct mak4_dock_session *session, const char *service
 		abort();
 	__atomic_add_fetch(&session->references, 1, __ATOMIC_RELAXED);
 	dispatch_async(session->queue, ^{
-		if (request(session, "server-handoff", name))
+		if (!session->stopped && request(session, "server-handoff", name))
 			fprintf(stderr, "Panel: Dock server handoff to %s failed\n", name);
 		free(name);
 		release(session);

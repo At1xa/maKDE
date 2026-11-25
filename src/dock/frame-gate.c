@@ -89,7 +89,8 @@ dock_frames_retire(const char **error)
 	update_original = method_getImplementation(update_method);
 	method_setImplementation(update_method, (IMP)update);
 	producer_method = producer;
-	producer_original = method_setImplementation(producer, (IMP)service);
+	producer_original = method_getImplementation(producer);
+	method_setImplementation(producer, (IMP)service);
 	if (dock_lifecycle_retire(dock, error)) goto fail;
 	if (!dock_lifecycle_retired()) { dock_lifecycle_restore(); *error = "Dock window stayed ordered in"; goto fail; }
 	held = 0;

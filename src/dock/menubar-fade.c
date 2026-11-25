@@ -154,8 +154,11 @@ apply_fade(void *transaction, uint64_t space, float alpha, int is_clear)
 	os_unfair_lock_unlock(&state_lock);
 
 	for (i = 0; i < count; i++) set_system_alpha(transaction, ids[i], alpha);
-	if (transitioned) { publish_overview(want_active); if (observer) observer(want_active); }
-	if (transitioned || is_clear) schedule_status_write();
+	if (transitioned) {
+		publish_overview(want_active);
+		if (observer) observer(want_active);
+		schedule_status_write();
+	}
 }
 
 static void

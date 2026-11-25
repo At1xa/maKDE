@@ -81,8 +81,11 @@ mak4_port_receive(CFMessagePortRef port, SInt32 msgid, CFDataRef data, void *inf
 	(void)port; (void)msgid; (void)info;
 	mak4_port_buf_append(&out, "\1", 1);
 	while (p < end && argc < 32) {
+		size_t len = strnlen(p, (size_t)(end - p));
+		if (p + len >= end)
+			break;
 		argv[argc++] = p;
-		p += strnlen(p, (size_t)(end - p)) + 1;
+		p += len + 1;
 	}
 	pool = objc_autoreleasePoolPush();
 	if (!mak4_port_rearm())

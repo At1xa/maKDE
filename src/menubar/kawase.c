@@ -252,9 +252,14 @@ static uintptr_t callreturn(const struct QuartzSymbol *s, uintptr_t target) {
 	uintptr_t p, result = 0;
 	for (p = s->start; p < s->end; p += 4) {
 		uint32_t word = *at(p);
-		if ((word & 0xfc000000) == 0x94000000 && p + ((int32_t)(word << 6) >> 4) == target) {
-			if (result) return 0;
-			result = p + 4;
+		if ((word & 0xfc000000u) == 0x94000000u) {
+			uint64_t imm = word & 0x03ffffffu;
+			uint64_t sign = 1ULL << 25;
+			int64_t disp = (int64_t)((imm ^ sign) - sign) * 4;
+			if ((uintptr_t)((int64_t)p + disp) == target) {
+				if (result) return 0;
+				result = p + 4;
+			}
 		}
 	}
 	return result;
@@ -775,7 +780,7 @@ levelsfor(id buffer, NSUInteger format, int width, int height, int iterations,
 				oldest = i;
 			onqueue++;
 		}
-	if ((onqueue >= 4 || nlevels == LEN(levelcache)) && oldest != (size_t)-1) {
+	if ((onqueue >= 16 || nlevels == LEN(levelcache)) && oldest != (size_t)-1) {
 		if (!(evicted = malloc(sizeof(*evicted)))) {
 			cleantexset(&set, iterations);
 			pthread_mutex_unlock(&levelslock);
@@ -996,11 +1001,13 @@ blur(struct Local *l, void *context, void *surface, int value,
 	    noisefor(get(source, sel.device), noisestrength), 0);
 #undef CORNER
 #undef UV
+	pthread_mutex_lock(&recentlock);
 	last.width = w; last.height = h;
 	last.logicalwidth = lw; last.logicalheight = lh;
 	last.blurformat = fmt;
 	last.matrixed = matrix != NULL;
 	last.noise = noisestrength;
+	pthread_mutex_unlock(&recentlock);
 	return out;
 }
 
@@ -1160,12 +1167,15 @@ mak4_kawase_blur(uint64_t *regs)
 	ratio = radius[0] / mark.radius;
 	device = gstatescale(context);
 	source = fobj(mark.surface, SURFACE_TEXTURE);
+	texdims(source, call.texture);
+	call.ratio = ratio;
+	pthread_mutex_lock(&recentlock);
 	memset(&last, 0, sizeof(last));
 	last.strength = setting(&settingstrength);
-	texdims(source, call.texture);
 	last.width = call.texture[0]; last.height = call.texture[1];
-	last.ratio = call.ratio = ratio;
+	last.ratio = ratio;
 	last.format = number(source, sel.pixelformat);
+	pthread_mutex_unlock(&recentlock);
 	call.device = device;
 	call.radius[0] = radius[0]; call.radius[1] = radius[1];
 	memcpy(call.bounds, (char *)mark.surface + SURFACE_BOUNDS, 16);
@@ -1497,6 +1507,7 @@ mak4_kawase_report(FILE *out)
 	    modename(), original ? " (QuartzCore's original instructions)" : "",
 	    load(&renders), load(&surfaces), load(&marked), load(&blurred), load(&fallbacks),
 	    load(&levelsets), load(&grown));
+	pthread_mutex_lock(&recentlock);
 	if (last.strength) {
 		fprintf(out, "; last marked: strength %d, %dx%d px at %g px/pt (%dx%d logical), pixel format %lu",
 		    last.strength, last.width, last.height, last.ratio,
@@ -1508,6 +1519,7 @@ mak4_kawase_report(FILE *out)
 		if (last.width)
 			fprintf(out, ", noise %d", last.noise);
 	}
+	pthread_mutex_unlock(&recentlock);
 	fprintf(out, "; %u Apple backdrop filter(s) dropped, %s; settings: BlurStrength %d, Saturation %d, NoiseStrength %d.\n",
 	    load(&dropped), captured() ? "captures at device scale" : "captures at Apple's scales",
 	    setting(&settingstrength), setting(&settingsaturation), setting(&settingnoise));

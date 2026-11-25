@@ -62,7 +62,7 @@ CGRect NSRectFromString(id string);
 
 static struct mak4_menu_sources sources;
 static id views;		/* one windowless view per source, owned */
-static char spacekey[TARGETS * KEY];
+static char spacekey[TARGETS * KEY + 1];
 static CFMutableArrayRef observers; /* center, token, center, token... */
 static id configuration, font, foreground, model, published;
 static CGFloat height, start;
