@@ -34,6 +34,10 @@ load(void)
 	if (resident && !cycles)
 		for (int i = 0; i < 8; i++)
 			CHECK(dlopen(image, RTLD_NOW | RTLD_NOLOAD));
+	if (resident && cycles > 0) {
+		const char *(*rearm)(const char *, const char *) = dlsym(handle, "mak4_menubar_rearm");
+		CHECK(rearm && !strcmp(rearm("rearm", ""), "PASS\n"));
+	}
 	if (!cycles || resident) reject_styling(run);
 	CHECKF(!run("retire", ".", report), "FAIL: WindowServer runtime retirement refused");
 	polls = 0;

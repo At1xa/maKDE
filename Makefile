@@ -252,7 +252,7 @@ build/menu-status-code.o: src/menubar/menu-status-code.c src/menubar/code-page.h
 build/menu-status-code-test: tests/menu-status-code.c build/menu-status-code.o build/menu-status.o build/menu-context.o build/code-page.o
 	$(C99) $< build/menu-status-code.o build/menu-status.o build/menu-context.o build/code-page.o -o $@
 build/menubar.dylib: build/companion-policy.o $(SERVER_OBJECTS) | build
-	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/companion-policy.o $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -framework Metal -framework Foundation -o $@
+	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/companion-policy.o $(SERVER_OBJECTS) -framework CoreFoundation -framework CoreGraphics -framework IOSurface -Wl,-exported_symbol,_menubar_run -Wl,-exported_symbol,_mak4_menubar_rearm -framework Metal -framework Foundation -o $@
 
 # Status item models.
 STATUS_MODELS := build/status-order-key.o build/status-lifecycle.o build/status-model.o build/status-model-layout.o build/status-model-notify.o build/status-contract.o build/status-order.o build/status-accessibility.o build/status-ax-target.o build/popup-content.o

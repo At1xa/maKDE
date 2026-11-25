@@ -533,7 +533,10 @@ run(const char *dylib, const char *cmd, const char *loaded)
 			    *lbuf ? ": " : "; see the loader log.", lbuf);
 			return fail1(msg);
 		}
-		if (send(dylib, cmd) < 0)
+		if (send(dylib, cmd) < 0 &&
+		    (spawn_io((char *[]){injector, "--call", "--existing", pid,
+		     (char *)dylib, "mak4_menubar_rearm", "rearm", NULL}, log, NULL) ||
+		     send(dylib, cmd) < 0))
 			return fail1("WindowServer did not answer its request "
 			    "channel.");
 	} else if (!strcmp(mode, "lldb")) {

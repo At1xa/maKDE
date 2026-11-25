@@ -140,4 +140,13 @@ menubar_run(const char *command, const char *path, const char *report)
 	return rc;
 }
 
+const char *
+mak4_menubar_rearm(const char *command, const char *arg)
+{
+	(void)command;
+	(void)arg;
+	return mak4_server_channel_closed() ?
+	    "ERROR: WindowServer runtime is retiring\n" : "PASS\n";
+}
+
 __attribute__((constructor)) static void listen_start(void) { mak4_server_channel_listen(menubar_run); }
