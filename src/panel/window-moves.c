@@ -96,7 +96,8 @@ mak4_window_moves_watch(struct mak4_window_moves *moves, pid_t pid)
 		CFStringRef names[] = {
 		    kAXWindowMovedNotification, kAXWindowResizedNotification,
 		    kAXWindowCreatedNotification, kAXWindowMiniaturizedNotification,
-		    kAXWindowDeminiaturizedNotification, kAXFocusedWindowChangedNotification
+		    kAXWindowDeminiaturizedNotification,
+		    kAXUIElementDestroyedNotification
 		};
 		for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
 			AXObserverAddNotification(watch->observer, watch->application, names[i], watch);

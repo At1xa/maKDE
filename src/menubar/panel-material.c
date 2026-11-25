@@ -67,11 +67,21 @@ failed:
 }
 
 static void
+place_frame(id sublayer, id layer, CGRect frame)
+{
+	if (!sublayer)
+		return;
+	MSG1(void, sublayer, "setFrame:", CGRect, frame);
+	if (MSG(id, sublayer, "superlayer") != layer)
+		MSG1(void, layer, "addSublayer:", id, sublayer);
+}
+
+static void
 place(id sublayer, id layer)
 {
-	if (!sublayer) return;
-	MSG1(void, sublayer, "setFrame:", CGRect, MSG(CGRect, layer, "bounds"));
-	if (MSG(id, sublayer, "superlayer") != layer) MSG1(void, layer, "addSublayer:", id, sublayer);
+	if (!sublayer)
+		return;
+	place_frame(sublayer, layer, MSG(CGRect, layer, "bounds"));
 }
 
 static void
@@ -176,43 +186,65 @@ mak4_panel_material_install(id view)
 
 int
 mak4_panel_material_configure(id view, int strength, int saturation,
-    CGImageRef image, CGSize size, CGFloat scale)
+                              CGImageRef image, CGSize size, CGFloat scale)
 {
-	id own = provider(view), list, mask;
+	id own = provider(view), list, mask, layer;
 	struct material *material;
 	CGRect center = CGRectMake(0, 0, 1, 1);
 	double width, cap;
 
-	if (!own) return 0;
+	if (!own)
+		return 0;
 	material = state(own);
-	if (material->strength != strength || material->saturation != saturation) {
-		if (!(list = filters(mak4_panel_blur_sigma(strength), saturation))) return 0;
+	if (material->strength != strength ||
+	    material->saturation != saturation) {
+		if (!(list = filters(mak4_panel_blur_sigma(strength),
+		                     saturation)))
+			return 0;
 		MSG1(void, material->backdrop, "setFilters:", id, list);
 		MSG(void, list, "release");
 		material->strength = strength;
 		material->saturation = saturation;
 	}
-	if (!image) { MSG1(void, material->backdrop, "setMask:", id, nil); return 1; }
-	if (!isfinite(scale) || scale <= 0 || size.width <= 0 || size.height <= 0) return 0;
-	if (!(mask = MSG(id, material->backdrop, "mask"))) {
-		if (!(mask = MSG(id, CLS("CALayer"), "layer"))) return 0;
-		MSG1(void, material->backdrop, "setMask:", id, mask);
+	if (!image) {
+		MSG1(void, material->backdrop, "setMask:", id, nil);
+	} else {
+		if (!isfinite(scale) || scale <= 0 || size.width <= 0 ||
+		    size.height <= 0)
+			return 0;
+		if (!(mask = MSG(id, material->backdrop, "mask"))) {
+			if (!(mask = MSG(id, CLS("CALayer"), "layer")))
+				return 0;
+			MSG1(void, material->backdrop, "setMask:", id, mask);
+		}
+		width = CGImageGetWidth(image);
+		if (width < lround(size.width * scale) && width > 2) {
+			cap = (width - 2) / 2;
+			center = CGRectMake(cap / width, 0, 2 / width, 1);
+		}
+		MSG1(void, mask, "setContents:", CGImageRef, image);
+		MSG1(void, mask, "setContentsScale:", CGFloat, scale);
+		MSG1(void, mask, "setContentsCenter:", CGRect, center);
+		MSG1(void, mask, "setFrame:", CGRect,
+		     CGRectMake(0, 0, size.width, size.height));
 	}
-	width = CGImageGetWidth(image);
-	if (width < lround(size.width * scale) && width > 2) {
-		cap = (width - 2) / 2;
-		center = CGRectMake(cap / width, 0, 2 / width, 1);
+	if (!(layer = MSG(id, view, "layer"))) {
+		MSG1(void, view, "setWantsLayer:", BOOL, YES);
+		layer = MSG(id, view, "layer");
 	}
-	MSG1(void, mask, "setContents:", CGImageRef, image);
-	MSG1(void, mask, "setContentsScale:", CGFloat, scale);
-	MSG1(void, mask, "setContentsCenter:", CGRect, center);
-	MSG1(void, mask, "setFrame:", CGRect, CGRectMake(0, 0, size.width, size.height));
-	if (MSG(id, view, "layer"))
-		place(material->backdrop, MSG(id, view, "layer"));
+	if (layer)
+		place_frame(material->backdrop, layer,
+		            (size.width > 0 && size.height > 0) ?
+		                    CGRectMake(0, 0, size.width, size.height) :
+		                    MSG(CGRect, layer, "bounds"));
 	return 1;
 }
 
-int mak4_panel_material_owned(id view) { return provider(view) != nil; }
+int
+mak4_panel_material_owned(id view)
+{
+	return provider(view) != nil;
+}
 
 void
 mak4_panel_material_refresh(id root)

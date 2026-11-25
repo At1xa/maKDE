@@ -111,19 +111,21 @@ Fullscreen exit
 
 ### Coverage
 
-Adaptive opacity follows window-coverage(3).
-The host counts only the windows on the evaluated desktop.
-During a desktop switch, WindowServer shows the windows of the two desktops.
+Adaptive opacity and floating docking follow window-coverage(3).
+The host counts only regular, non-hidden windows on each evaluated Space
+(`mak4_space_coverage_windows` and `mak4_coverage_owner_eligible`).
 
 Window event
 : Marks the coverage as changed. The next measure makes a new query and applies the touching state without a timed debounce.
 
 Space switch
-: Measures immediately. The queued measure uses the same result.
+: Adopts the active desktop, refreshes panel backdrop material with a
+  transaction flush, and schedules a frame refresh without recomputing coverage.
 
 Touching window leaves
 : The host watches each window touching a panel through its WindowServer connection.
-  Notices `0x330` (off screen), `0x324` (destroyed) and `0x326` (moved) mark the coverage as changed.
+  Notices `0x324` (destroyed) and `0x326` (moved) mark coverage changed;
+  `0x32b` refreshes frames without recalculating coverage.
   AppKit's fullscreen exit shows a display-sized transition window while the Space changes; its removal undocks the panel at once.
 
 Coverage change

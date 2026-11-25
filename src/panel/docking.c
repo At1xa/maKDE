@@ -34,25 +34,45 @@ mak4_docking_adopt(struct mak4_docking *state, const char *key)
 }
 
 int
-mak4_docking_touch(struct mak4_docking *state, int touching)
+mak4_docking_set(struct mak4_docking *state, const char *key, int touching)
 {
 	struct mak4_docking_entry *entry;
-	if (!state->desktop || !*state->desktop || state->docked == !!touching)
+	int next = !!touching;
+
+	if (!state || !key || !*key)
 		return 0;
-	for (entry = state->entries; entry && strcmp(entry->key, state->desktop); entry = entry->next)
+	for (entry = state->entries; entry && strcmp(entry->key, key);
+	     entry = entry->next)
 		;
 	if (!entry) {
-		if (!(entry = calloc(1, sizeof(*entry))) || !(entry->key = strdup(state->desktop)))
+		if (!next)
+			return 0;
+		if (!(entry = calloc(1, sizeof(*entry))) ||
+		    !(entry->key = strdup(key)))
 			abort();
 		entry->next = state->entries;
 		state->entries = entry;
+	} else if (entry->docked == next) {
+		if (mak4_docking_current(state, key))
+			state->docked = next;
+		return 0;
 	}
-	entry->docked = state->docked = !!touching;
+	entry->docked = next;
+	if (mak4_docking_current(state, key))
+		state->docked = next;
 	return 1;
 }
 
+int
+mak4_docking_touch(struct mak4_docking *state, int touching)
+{
+	return mak4_docking_set(state, state ? state->desktop : NULL,
+	                        touching);
+}
+
 void
-mak4_docking_prune(struct mak4_docking *state, int (*keep)(const char *, void *), void *context)
+mak4_docking_prune(struct mak4_docking *state,
+                   int (*keep)(const char *, void *), void *context)
 {
 	struct mak4_docking_entry **link = &state->entries, *entry;
 	while ((entry = *link)) {

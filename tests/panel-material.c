@@ -134,9 +134,10 @@ main(void)
 		    CGRectEqualToRect(MSG(CGRect, backdrop, "frame"), frame) && MSG(id, backdrop, "mask"));
 	}
 	watch_resource(MSG(id, backdrop, "mask"));
-	CHECK(!native_materials && mak4_panel_material_configure(view, 0, 100, NULL, CGSizeMake(120, 48), 1) &&
-	    !MSG(unsigned long, MSG(id, backdrop, "filters"), "count"));
-	CGImageRelease(mask);
+	CHECK(!native_materials &&
+	      mak4_panel_material_configure(view, 0, 100, NULL,
+	                                    CGSizeMake(120, 48), 1) &&
+	      !MSG(unsigned long, MSG(id, backdrop, "filters"), "count"));
 	MSG(void, view, "release");
 	for (i = 0; i < 3; i++)
 		method_setImplementation(methods[i], originals[i]);
@@ -148,8 +149,36 @@ main(void)
 		CFRunLoopRunInMode(kCFRunLoopDefaultMode, .01, 0);
 		objc_autoreleasePoolPop(pool);
 	}
-	printf("disposed providers=%u resources=%u\n", providers_destroyed, resources_destroyed);
+	printf("disposed providers=%u resources=%u\n", providers_destroyed,
+	       resources_destroyed);
 	CHECK(resources_destroyed == 2);
-	puts("PASS: owned material survives geometry, appearance, mask and state changes without native production");
+
+	pool = objc_autoreleasePoolPush();
+	view = MSG(id, CLS("NSVisualEffectView"), "new");
+	CHECK(mak4_panel_material_install(view));
+	CHECK(mak4_panel_material_configure(view, 5, 150, mask,
+	                                    CGSizeMake(140, 48), 1));
+	CHECK(MSG(id, view, "layer") != nil);
+	backdrop = only_backdrop(view);
+	CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+	                        CGRectMake(0, 0, 140, 48)));
+	CHECK(mak4_panel_material_configure(view, 5, 150, mask,
+	                                    CGSizeMake(220, 56), 1));
+	CHECK(CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+	                        CGRectMake(0, 0, 220, 56)));
+	CHECK(CGRectEqualToRect(
+		MSG(CGRect, MSG(id, backdrop, "mask"), "frame"),
+		CGRectMake(0, 0, 220, 56)));
+	CHECK(mak4_panel_material_configure(view, 5, 150, NULL,
+	                                    CGSizeMake(180, 48), 1));
+	CHECK(!MSG(id, backdrop, "mask") &&
+	      CGRectEqualToRect(MSG(CGRect, backdrop, "frame"),
+	                        CGRectMake(0, 0, 180, 48)));
+	CGImageRelease(mask);
+	MSG(void, view, "release");
+	objc_autoreleasePoolPop(pool);
+	CHECK(providers_destroyed == 2);
+	puts("PASS: owned material survives geometry, appearance, mask and "
+	     "state changes without native production");
 	return 0;
 }

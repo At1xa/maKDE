@@ -19,6 +19,12 @@ mak4_coverage_primary_height(void);
 CFArrayRef
 mak4_coverage_windows(void);
 
+CFArrayRef
+mak4_space_coverage_windows(uint64_t space);
+
+int
+mak4_coverage_owner_eligible(pid_t pid);
+
 int
 mak4_coverage_needed(CFDictionaryRef configuration);
 
@@ -56,6 +62,16 @@ No screen returns zero.
 returns the description of every window on screen.
 The list omits desktop elements.
 A description uses the keys of \f(CRCGWindowListCopyWindowInfo\fR.
+.Pp
+.Fn mak4_space_coverage_windows
+returns descriptions for ordered-in and sticky
+windows on
+.Em space ,
+including windows on inactive Spaces.
+.Pp
+.Fn mak4_coverage_owner_eligible
+returns 1 for running regular applications
+(\f(CRactivationPolicy == 0\fR, not hidden, positive PID other than the caller).
 .Pp
 .Fn mak4_coverage_needed
 tells whether
@@ -113,7 +129,7 @@ covers
 .Em region .
 .Sh RETURN VALUES
 .Bl -tag -width Ds
-.It Fn mak4_coverage_windows
+.It Fn mak4_coverage_windows , Fn mak4_space_coverage_windows
 A new array.
 The caller releases the array.
 .It Fn mak4_background_coverage
@@ -121,11 +137,15 @@ A new array.
 NULL when
 .Em configuration
 does not need the list.
-.It Fn mak4_coverage_needed , Fn mak4_window_covers , Fn mak4_windows_cover
-1 for yes.
+.El
+.Pp
+.Fn mak4_coverage_owner_eligible ,
+.Fn mak4_coverage_needed ,
+.Fn mak4_window_covers ,
+.Fn mak4_windows_cover
+: 1 for yes.
 0 for no, for a null argument and for an empty
 .Em region .
-.El
 .Sh SEE ALSO
 .Xr mak4-update-schedule 3 ,
 .Xr mak4-panel 7

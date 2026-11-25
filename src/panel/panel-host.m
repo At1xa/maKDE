@@ -162,7 +162,8 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	unsigned long _animationFrames, _snapshots, _dockings, _coverageNotices;
 	double _animationMax, _trayWidth;
 	NSArray *_coverage, *_fallbackItems, *_trayLayout;
-	NSMutableDictionary<NSNumber *, NSArray *> *_coverageSpaces;
+	NSMutableDictionary<NSNumber *, NSArray *> *_coverageSpaces, *_spaceCoverage;
+	NSHashTable<NSPanel *> *_unoccludedWindows;
 	struct mak4_reveal_events *_revealEvents;
 	NSUInteger _generation, _fallbackToken;
 	struct mak4_menu_query *_fallbackQuery;
@@ -251,6 +252,8 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		_ownerExits = [NSMutableDictionary new];
 		_sourceLayouts = [MAK4SourceLayouts new];
 		_menuSurfaces = [NSMutableDictionary new];
+		_unoccludedWindows = [NSHashTable hashTableWithOptions:
+		    NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality];
 	}
 	return self;
 }
@@ -292,10 +295,31 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 {
 	for (NSPanel *w in windows) {
 		MAK4AXMenuView *fallback = [self fallbackIn:w];
+		[_unoccludedWindows removeObject:w];
 		[fallback clear];
 		if (finishMenu) [fallback finishMenuWork]; else w.identifier = nil;
 		[[self viewIn:w] stop];
 		[w close];
+	}
+}
+
+- (void)updateOcclusionForWindow:(NSPanel *)window
+{
+	BOOL visible, wasVisible;
+
+	if (!window)
+		return;
+	visible = window.visible &&
+	    (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+	wasVisible = [_unoccludedWindows containsObject:window];
+	if (visible == wasVisible)
+		return;
+	if (visible) {
+		[_unoccludedWindows addObject:window];
+		mak4_panel_material_refresh(window.contentView);
+		[CATransaction flush];
+	} else {
+		[_unoccludedWindows removeObject:window];
 	}
 }
 
@@ -526,6 +550,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		host_need(0, bgErr.UTF8String);
 	milestone("panel backgrounds updated");
 	[self publishFadeWindows];
+	_appearanceSwitch = YES;
 	[self scheduleMeasure];
 }
 
@@ -568,6 +593,8 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	double started = CACurrentMediaTime(), displayTime = 0, contentTime = 0, remoteTime = 0;
 	double *poses = [self copyPosesAt:started], current = mak4_panel_bg_floatingness();
 	NSMutableString *key = [NSMutableString new];
+	NSMutableArray<NSPanel *> *orderIn = [NSMutableArray new];
+	NSMutableArray<NSPanel *> *orderOut = [NSMutableArray new];
 
 	[CATransaction begin];
 	[CATransaction setDisableActions:YES];
@@ -645,17 +672,26 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		[window.contentView displayIfNeeded];
 		displayTime += CACurrentMediaTime() - t0;
 		if (reveal <= 0) {
-			if (window.visible) [window orderOut:nil];
+			if (window.visible) [orderOut addObject:window];
 		} else if (!window.visible) {
-			mak4_panel_material_refresh(window.contentView);
-			[CATransaction flush];
-			[window orderFrontRegardless];
+			[orderIn addObject:window];
 		}
 	}
 	free(poses);
 	mak4_panel_bg_set_floatingness(current);
 	double commitStart = CACurrentMediaTime();
 	[CATransaction commit];
+	if (orderIn.count) {
+		for (NSPanel *window in orderIn)
+			mak4_panel_material_refresh(window.contentView);
+		[CATransaction flush];
+		for (NSPanel *window in orderIn)
+			[window orderFrontRegardless];
+	}
+	for (NSPanel *window in orderOut) {
+		[_unoccludedWindows removeObject:window];
+		[window orderOut:nil];
+	}
 	[self postSourceLayouts];
 	if (self.ownsSessionEndpoint && !_menubarOnly) mak4_minimize_publish((__bridge void *)self);
 	if (getenv("MAK4_PROFILE_PANEL"))
@@ -688,12 +724,31 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	}
 }
 
+- (NSArray *)windowsForSpace:(uint64_t)space
+{
+	NSArray *list;
+
+	if (_coverage)
+		return _coverage;
+	if (!space)
+		return nil;
+	if (!_spaceCoverage)
+		_spaceCoverage = [NSMutableDictionary new];
+	if (!(list = _spaceCoverage[@(space)])) {
+		list = CFBridgingRelease(mak4_space_coverage_windows(space));
+		if (list)
+			_spaceCoverage[@(space)] = list;
+	}
+	return list;
+}
+
 - (void)measure
 {
 	size_t nwanted = 0, i;
 	struct mak4_space_target *wanted;
 	NSMutableIndexSet *current;
 	pid_t front;
+	BOOL coverageRan, applyAppearance, animateAppearance;
 	__weak MAK4PanelHost *weak = self;
 
 	mak4_update_begin(&_updates, MAK4_UPDATE_MEASURE, 0);
@@ -705,10 +760,13 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		[self buildWindows];
 	free(wanted);
 	[self adoptDesktop:[self currentDesktop]];
-	if (mak4_update_coverage(&_updates)) {
+	coverageRan = mak4_update_coverage(&_updates) != 0;
+	applyAppearance = coverageRan || _appearanceSwitch;
+	animateAppearance = !_appearanceSwitch;
+	if (coverageRan) {
 		_snapshots++;
 		_coverageSpaces = [NSMutableDictionary new];
-		_coverage = [MAK4PanelBackground coverage:_configuration];
+		_spaceCoverage = [NSMutableDictionary new];
 		[self updateTouching:_coverage];
 	}
 	mak4_panel_bg_set_floatingness(
@@ -737,32 +795,49 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		mak4_space_select_owner(&_spaceState, key, active ? front : 0);
 	}
 	_currentPanels = current;
-	[self layoutPanels];
-	[_background applyAppearance:_configuration coverage:_coverage indices:current
-	    covered:^BOOL(NSRect region, uint64_t space) {
-		MAK4PanelHost *owner = weak;
-		return owner ? [owner covers:owner->_coverage region:region space:space] : NO;
-	} animate:!_appearanceSwitch];
+	if (applyAppearance) {
+		NSMutableIndexSet *inactive = [NSMutableIndexSet indexSetWithIndexesInRange:
+		    NSMakeRange(0, _windows.count)];
+		BOOL (^coveredBlock)(NSRect, uint64_t) = ^BOOL(NSRect region, uint64_t space) {
+			MAK4PanelHost *owner = weak;
+			if (!owner || !mak4_coverage_needed((__bridge CFDictionaryRef)owner->_configuration))
+				return NO;
+			if (owner->_coverage)
+				return [owner covers:owner->_coverage region:region space:space];
+			return [owner covers:[owner windowsForSpace:space] region:region space:0];
+		};
+
+		[inactive removeIndexes:current];
+		[_background applyAppearance:_configuration coverage:nil indices:current
+		    covered:coveredBlock animate:animateAppearance];
+		if (inactive.count)
+			[_background applyAppearance:_configuration coverage:nil indices:inactive
+			    covered:coveredBlock animate:NO];
+	}
 	_appearanceSwitch = NO;
+	[self layoutPanels];
 	[self postStatusLayout];
 	[self scheduleFloatingFrame];
 }
 
 - (BOOL)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space
 {
-	return [self covers:list region:region space:space touching:NULL count:NULL cap:0];
+	return [self covers:list region:region space:space touching:NULL count:NULL cap:NULL];
 }
 
 - (BOOL)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space
-      touching:(uint32_t **)touching count:(size_t *)count cap:(size_t)cap
+      touching:(uint32_t **)touching count:(size_t *)count cap:(size_t *)cap
 {
 	double reference = mak4_coverage_primary_height();
 	BOOL covered = NO;
 
 	for (NSDictionary *info in list) {
+		NSNumber *ownerPid = info[(id)kCGWindowOwnerPID];
 		NSNumber *window;
 		BOOL here = !space;
 
+		if (ownerPid && !mak4_coverage_owner_eligible((pid_t)ownerPid.intValue))
+			continue;
 		if (!mak4_window_covers((__bridge CFDictionaryRef)info, NSRectToCGRect(region),
 		    reference))
 			continue;
@@ -787,13 +862,13 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		covered = YES;
 		if (!touching)
 			return YES;
-		if (*count == cap) {
-			size_t next = cap ? cap * 2 : 16;
+		if (*count >= *cap) {
+			size_t next = *cap ? *cap * 2 : 16;
 			uint32_t *grown = realloc(*touching, next * sizeof(**touching));
 			if (!grown)
 				continue;
 			*touching = grown;
-			cap = next;
+			*cap = next;
 		}
 		(*touching)[(*count)++] = window.unsignedIntValue;
 	}
@@ -802,40 +877,53 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 
 - (void)updateTouching:(NSArray *)coverage
 {
-	BOOL touching = NO;
+	BOOL needDocking = [_configuration[@"integrated"] boolValue] &&
+	    [_configuration[@"floating"] boolValue];
+	BOOL needOpacity = mak4_coverage_needed((__bridge CFDictionaryRef)_configuration);
 	uint32_t *windows = NULL;
 	size_t count = 0, cap = 0, i;
 
-	if (!_docking.desktop || !*_docking.desktop)
+	if (!needDocking && !needOpacity) {
+		mak4_window_events_watch(_windowEvents, NULL, 0);
 		return;
-	if ([_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue]) {
-		NSArray *list = coverage ?: CFBridgingRelease(mak4_coverage_windows());
-		for (NSDictionary *window in list)
-			if ([window[(__bridge id)kCGWindowLayer] intValue] == 0)
-				mak4_window_moves_watch(_moves,
-				    [window[(__bridge id)kCGWindowOwnerPID] intValue]);
-		for (i = 0; i < _spaceTargetCount; i++) {
-			struct mak4_space_target target = _spaceTargets[i];
-			NSRect screen, region;
-			struct mak4_surface floating;
+	}
+	for (i = 0; i < _spaceTargetCount; i++) {
+		struct mak4_space_target target = _spaceTargets[i];
+		NSArray *list;
+		NSRect region;
+		BOOL spaceTouching;
+		char key[48];
 
-			if (target.fullscreen || !target.screen ||
-			    !mak4_space_current(&target, _spaceTopology))
-				continue;
-			screen = target.screen.frame;
-			floating = mak4_surface_layout(_configuration, screen,
-			    mak4_panel_bg_fixed_margins(_configuration, NULL));
-			region = NSRectFromCGRect(mak4_coverage_region(
-			    NSRectToCGRect(floating.window), NSRectToCGRect(screen),
-			    mak4_panel_bg_location(_configuration), 1));
-			if ([self covers:list region:region space:target.space
-			        touching:&windows count:&count cap:cap])
-				touching = YES;
+		if (target.fullscreen || !target.screen)
+			continue;
+		list = coverage ?: [self windowsForSpace:target.space];
+		for (NSDictionary *window in list) {
+			if ([window[(__bridge id)kCGWindowLayer] intValue] == 0) {
+				pid_t pid = [window[(__bridge id)kCGWindowOwnerPID] intValue];
+				if (mak4_coverage_owner_eligible(pid))
+					mak4_window_moves_watch(_moves, pid);
+			}
+		}
+		region = mak4_panel_bg_coverage_region(_configuration, target.screen, NO);
+		spaceTouching = [self covers:list region:region
+		    space:(coverage ? target.space : 0)
+		    touching:&windows count:&count cap:&cap];
+		if (!needDocking)
+			continue;
+		mak4_space_key(&target, key);
+		if (mak4_docking_set(&_docking, key, spaceTouching) &&
+		    mak4_docking_current(&_docking, key)) {
+			_docked = _docking.docked;
+			mak4_panel_bg_set_docked(_docked);
+			_dockings++;
+			mak4_panel_motion_retarget(&_floatingAnimation, spaceTouching,
+			    CACurrentMediaTime());
+			if (_appearanceSwitch)
+				mak4_panel_motion_settle(&_floatingAnimation, spaceTouching);
 		}
 	}
 	mak4_window_events_watch(_windowEvents, windows, count);
 	free(windows);
-	[self setTouching:touching];
 }
 
 - (void)setTouching:(BOOL)touching
@@ -1921,6 +2009,48 @@ appletsChanged(void *context)
 	host_need(_statusStartupWatch != NULL, "Cannot watch status-startup controller");
 }
 
+- (void)handleActiveSpaceDidChange
+{
+	BOOL refreshed = NO;
+
+	if (!_running)
+		return;
+	_spaceTopology = mak4_native_managed_displays();
+	mak4_space_reveals_reset(&_spaceState);
+	[self adoptDesktop:[self currentDesktop]];
+	[self publishFadeWindows];
+	for (NSPanel *w in _windows) {
+		struct mak4_space_target t = {0};
+		mak4_space_binding(w, &t);
+		if (w.visible && mak4_space_current(&t, _spaceTopology)) {
+			mak4_panel_material_refresh(w.contentView);
+			refreshed = YES;
+		}
+		[[self fallbackIn:w] cancelMenu];
+	}
+	if (refreshed)
+		[CATransaction flush];
+	[self scheduleFrameRefreshWithCoverage:NO];
+}
+
+- (void)handleApplicationActivated
+{
+	_frontDirty = YES;
+	[self scheduleFrameRefreshWithCoverage:NO];
+}
+
+- (void)handleWindowEvent:(uint32_t)type
+{
+	if (!_running)
+		return;
+	if (type == 0x32b) {
+		[self scheduleFrameRefreshWithCoverage:NO];
+	} else if (type == 0x324 || type == 0x326) {
+		_coverageNotices++;
+		[self scheduleMeasure];
+	}
+}
+
 - (void)observe:(NSNotificationCenter *)center name:(NSNotificationName)name
           block:(void (^)(NSNotification *))block
 {
@@ -1971,12 +2101,25 @@ appletsChanged(void *context)
 			else mak4_panel_material_refresh(w.contentView);
 		}
 		distPost(@"org.mak4.panel.overview", active ? @"1" : @"0");
+		if (!active) {
+			owner->_spaceTopology = mak4_native_managed_displays();
+			owner->_appearanceSwitch = YES;
+		}
 		mak4_space_reveals_invalidate(&owner->_spaceState);
 		mak4_update_invalidate(&owner->_updates);
 		[owner measure];
 		[owner postSourceLayouts];
 	});
 	_observers = [NSMutableArray new];
+	[self observe:NSNotificationCenter.defaultCenter
+	         name:NSWindowDidChangeOcclusionStateNotification
+	        block:^(NSNotification *n) {
+		MAK4PanelHost *owner = weak;
+		NSPanel *window = [n.object isKindOfClass:NSPanel.class] ? n.object : nil;
+		if (owner && owner->_running && window &&
+		    [owner->_windows indexOfObjectIdenticalTo:window] != NSNotFound)
+			[owner updateOcclusionForWindow:window];
+	}];
 	if (self.coordinatesStatus) {
 		[self observe:dist name:@"org.mak4.panel.status" block:^(NSNotification *n) {
 			if ([n.object isKindOfClass:NSString.class]) [weak statusChanged:n.object];
@@ -1996,8 +2139,11 @@ appletsChanged(void *context)
 		if (owner && owner->_running) [owner revealSpace:0];
 	});
 
+	[self observe:workspace name:NSWorkspaceDidActivateApplicationNotification block:^(NSNotification *n) {
+		(void)n;
+		[weak handleApplicationActivated];
+	}];
 	for (NSString *name in @[
-	    NSWorkspaceDidActivateApplicationNotification,
 	    NSWorkspaceDidHideApplicationNotification,
 	    NSWorkspaceDidUnhideApplicationNotification]) {
 		[self observe:workspace name:name block:^(NSNotification *n) {
@@ -2008,13 +2154,7 @@ appletsChanged(void *context)
 	}
 	[self observe:workspace name:NSWorkspaceActiveSpaceDidChangeNotification block:^(NSNotification *n) {
 		(void)n;
-		MAK4PanelHost *owner = weak;
-		if (!owner) return;
-		owner->_spaceTopology = mak4_native_managed_displays();
-		mak4_space_reveals_reset(&owner->_spaceState);
-		[owner publishFadeWindows];
-		[owner scheduleFrameRefreshWithCoverage:YES];
-		for (NSPanel *w in owner->_windows) [[owner fallbackIn:w] cancelMenu];
+		[weak handleActiveSpaceDidChange];
 	}];
 	[self observe:workspace name:NSWorkspaceDidLaunchApplicationNotification block:^(NSNotification *n) {
 		MAK4PanelHost *owner = weak;
@@ -2039,10 +2179,7 @@ appletsChanged(void *context)
 	mak4_window_events_stop(_windowEvents);
 	_windowEvents = mak4_window_events_start(^(uint32_t type, uint32_t window) {
 		(void)window;
-		MAK4PanelHost *owner = weak;
-		if (!owner || !owner->_running) return;
-		if (type == 0x32b) [owner scheduleFrameRefresh];
-		else { owner->_coverageNotices++; [owner scheduleMeasure]; }
+		[weak handleWindowEvent:type];
 	});
 	milestone("before windows");
 	[self buildWindows];
@@ -2096,6 +2233,9 @@ appletsChanged(void *context)
 	[_menuSurfaces removeAllObjects];
 	[self closeWindows:_windows finishMenu:YES];
 	[_windows removeAllObjects];
+	[_unoccludedWindows removeAllObjects];
+	_coverageSpaces = nil;
+	_spaceCoverage = nil;
 	[self publishFadeWindows];
 	[_background clear];
 }

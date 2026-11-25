@@ -86,11 +86,15 @@ space_opacity(void)
 
 	opaque.opacity = 0;
 	mak4_panel_bg_animate_opacity(translucent, opaque, 1, YES);
-	check_that([opaque animationForKey:@"panelOpacity"] != nil,
-	    "Coverage changes animate opacity within a Space");
+	check_that([opaque animationForKey:@"panelOpacity"] != nil &&
+	    ![translucent animationForKey:@"panelOpacity"] &&
+	    ![translucent animationForKey:@"translucentVisibility"],
+	    "Coverage changes animate opacity within a Space without hiding translucent layers lacking solid contents");
 	mak4_panel_bg_animate_opacity(translucent, opaque, 0, NO);
 	check_that(opaque.opacity == 0 && translucent.opacity == 1 &&
-	    ![opaque animationForKey:@"panelOpacity"] && ![translucent animationForKey:@"translucentVisibility"],
+	    ![opaque animationForKey:@"panelOpacity"] &&
+	    ![translucent animationForKey:@"panelOpacity"] &&
+	    ![translucent animationForKey:@"translucentVisibility"],
 	    "Entering a desktop clears stale opacity animations immediately");
 
 	for (size_t si = 0; si < 2; si++) {
@@ -246,8 +250,45 @@ animation(NSDictionary *docked, const struct mak4_space_target *targets, size_t 
 	check_that(fixed, "the host window frame stays fixed while docking");
 	check_that(thickness, "the body stays 48 pt for every pose");
 	check_that(images, "Every floating pose publishes artwork at the display pixel size");
+	{
+		NSRect regionFloat, regionDocked, regionFullscreen;
+		mak4_panel_bg_set_floatingness(1.0);
+		regionFloat = mak4_panel_bg_coverage_region(config, screen, NO);
+		mak4_panel_bg_set_floatingness(0.0);
+		regionDocked = mak4_panel_bg_coverage_region(config, screen, NO);
+		regionFullscreen = mak4_panel_bg_coverage_region(config, screen, YES);
+		check_that(NSEqualRects(regionFloat, regionDocked) &&
+		    NSMaxY(screen.frame) - NSMinY(regionDocked) == 65.0 &&
+		    [background.regions[0] rectValue].size.height == regionFloat.size.height &&
+		    NSEqualRects([background.regions[0] rectValue], regionFloat) &&
+		    NSMaxY(screen.frame) - NSMinY(regionFullscreen) == 49.0,
+		    "Coverage region stays canonical 65 pt across desktop poses and 49 pt in fullscreen");
+	}
 	mak4_panel_bg_set_floatingness(1.0);
 	[background clear];
+	{
+		NSDictionary *blurCfg = merged(config, @{@"blurStrength": @5});
+		NSView *artwork;
+		NSVisualEffectView *fx;
+		CALayer *backdrop;
+		int immediate = 1;
+
+		mak4_panel_bg_set_floatingness(1.0);
+		[background updateWithConfig:blurCfg targets:targets count:ntargets hosts:@[host] updateAppearance:NO error:nil];
+		artwork = [background contentInPanel:host];
+		fx = (NSVisualEffectView *)artwork.subviews.firstObject;
+		check_that(fx.wantsLayer && fx.layer != nil, "Panel effect view becomes layer-backed immediately on installation");
+		if (mak4_panel_material_owned(fx) && fx.layer.sublayers.count == 1) {
+			backdrop = fx.layer.sublayers.firstObject;
+			immediate &= NSEqualSizes(backdrop.frame.size, fx.frame.size);
+			mak4_panel_bg_set_floatingness(0.0);
+			[background updateWithConfig:blurCfg targets:targets count:ntargets hosts:@[host] updateAppearance:NO error:nil];
+			immediate &= NSEqualSizes(backdrop.frame.size, fx.frame.size);
+			check_that(immediate, "Backdrop layer attaches and resizes synchronously with the panel frame");
+		}
+		mak4_panel_bg_set_floatingness(1.0);
+		[background clear];
+	}
 }
 
 static float
@@ -265,7 +306,7 @@ opacity(NSDictionary *docked, const struct mak4_space_target *targets, size_t nt
 	MAK4PanelBackground *background = [MAK4PanelBackground new];
 	NSArray<CALayer *> *layers;
 	CALayer *translucent, *solid;
-	CAKeyframeAnimation *hold;
+	CABasicAnimation *translucentFade;
 	CAAnimation *fade;
 	__block uint64_t evaluated = 0;
 
@@ -278,22 +319,28 @@ opacity(NSDictionary *docked, const struct mak4_space_target *targets, size_t nt
 	translucent = layers[MAK4_PANEL_BG_SHADOW_LAYERS];
 	solid = layers[MAK4_PANEL_BG_SHADOW_LAYERS + 1];
 	check_that(translucent.opacity == 0.f, "settled opaque stops painting the translucent frame");
-	hold = (CAKeyframeAnimation *)[translucent animationForKey:@"translucentVisibility"];
-	check_that([hold.calculationMode isEqual:kCAAnimationDiscrete] &&
-	    [hold.values isEqual:@[@1, @0]] && fabs(hold.duration - 0.2) < 1e-9,
-	    "the translucent frame is held visible until the 200 ms fade ends");
+	translucentFade = (CABasicAnimation *)[translucent animationForKey:@"panelOpacity"];
+	check_that(![translucent animationForKey:@"translucentVisibility"] &&
+	    [translucentFade isKindOfClass:CABasicAnimation.class] &&
+	    [translucentFade.fromValue doubleValue] == 1.0 &&
+	    [translucentFade.toValue doubleValue] == 0.0 &&
+	    fabs(translucentFade.duration - 0.2) < 1e-9,
+	    "the translucent frame cross-fades out over 200 ms without a discrete hold");
 	fade = [solid animationForKey:@"panelOpacity"];
 	[background applyAppearance:merged(docked, @{@"panelCovered": @YES})];
 	check_that(fade && [solid animationForKey:@"panelOpacity"] == fade &&
-	    [translucent animationForKey:@"translucentVisibility"] == hold,
+	    [translucent animationForKey:@"panelOpacity"] == translucentFade,
 	    "an unchanged appearance does not restart the fade");
 	check_that(opaque_opacity(background, docked, @{@"panelCovered": @NO}, targets, ntargets, host) == 0 &&
-	    translucent.opacity == 1 && ![translucent animationForKey:@"translucentVisibility"],
-	    "fading back shows the translucent frame at once");
+	    translucent.opacity == 1 && ![translucent animationForKey:@"translucentVisibility"] &&
+	    [translucent animationForKey:@"panelOpacity"] != nil,
+	    "fading back cross-fades the translucent frame in smoothly");
 	[background applyAppearance:merged(docked, @{@"panelCovered": @YES})
 	    coverage:nil indices:nil covered:nil animate:NO];
 	check_that(solid.opacity == 1 && translucent.opacity == 0 &&
-	    ![solid animationForKey:@"panelOpacity"] && ![translucent animationForKey:@"translucentVisibility"],
+	    ![solid animationForKey:@"panelOpacity"] &&
+	    ![translucent animationForKey:@"panelOpacity"] &&
+	    ![translucent animationForKey:@"translucentVisibility"],
 	    "Space changes settle both frame layers without a cross-Space fade");
 	[background applyAppearance:merged(docked, @{@"panelCovered": @NO})
 	    coverage:nil indices:NSIndexSet.indexSet covered:nil animate:NO];

@@ -28,6 +28,8 @@ NSDictionary *mak4_panel_bg_presentation_config(NSDictionary *config,
     BOOL fullscreen);
 struct mak4_surface mak4_panel_bg_surface(NSDictionary *config,
     NSScreen *screen, BOOL fullscreen);
+NSRect mak4_panel_bg_coverage_region(NSDictionary *config, NSScreen *screen,
+    BOOL fullscreen);
 NSString *mak4_panel_bg_validate(NSDictionary *config);
 void mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque,
     double target, BOOL animate);

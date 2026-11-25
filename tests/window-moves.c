@@ -38,14 +38,18 @@ static AXError timeout_set(AXUIElementRef app, float timeout) { CHECK(app && tim
 static CFRunLoopSourceRef observer_source(AXObserverRef observer) { CHECK(observer); return source; }
 
 static AXError
-notification_add(AXObserverRef observer, AXUIElementRef app, CFStringRef name, void *context)
+notification_add(AXObserverRef observer, AXUIElementRef app, CFStringRef name,
+                 void *context)
 {
-	CFStringRef expected[] = {
-	    kAXWindowMovedNotification, kAXWindowResizedNotification, kAXWindowCreatedNotification,
-	    kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification, kAXFocusedWindowChangedNotification
-	};
+	CFStringRef expected[] = { kAXWindowMovedNotification,
+	                           kAXWindowResizedNotification,
+	                           kAXWindowCreatedNotification,
+	                           kAXWindowMiniaturizedNotification,
+	                           kAXWindowDeminiaturizedNotification,
+	                           kAXUIElementDestroyedNotification };
 
-	CHECK(observer && app && name && context && CFEqual(name, expected[registrations % 6]));
+	CHECK(observer && app && name && context &&
+	      CFEqual(name, expected[registrations % 6]));
 	registrations++;
 	if (registrations == block_at) {
 		dispatch_semaphore_signal(entered);

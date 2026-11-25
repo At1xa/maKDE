@@ -122,20 +122,21 @@ Fullscreen coverage cannot change that saved state.
 Adopts the saved pose directly.
 .El
 .Ss Coverage
-Adaptive opacity follows
+Adaptive opacity and floating docking follow
 .Xr mak4-window-coverage 3 .
-The host counts only the windows on the evaluated desktop.
-During a desktop switch, WindowServer shows the windows of the two desktops.
+The host counts only regular, non-hidden windows on each evaluated Space
+(\f(CRmak4_space_coverage_windows\fR and \f(CRmak4_coverage_owner_eligible\fR).
 .Bl -tag -width Ds
 .It Window event
 Marks the coverage as changed.
 The next measure makes a new query and applies the touching state without a timed debounce.
 .It Space switch
-Measures immediately.
-The queued measure uses the same result.
+Adopts the active desktop, refreshes panel backdrop material with a
+transaction flush, and schedules a frame refresh without recomputing coverage.
 .It Touching window leaves
 The host watches each window touching a panel through its WindowServer connection.
-Notices \f(CR0x330\fR (off screen), \f(CR0x324\fR (destroyed) and \f(CR0x326\fR (moved) mark the coverage as changed.
+Notices \f(CR0x324\fR (destroyed) and \f(CR0x326\fR (moved) mark coverage changed;
+\f(CR0x32b\fR refreshes frames without recalculating coverage.
 AppKit's fullscreen exit shows a display-sized transition window while the Space changes; its removal undocks the panel at once.
 .It Coverage change
 Animates, except during a Space change.

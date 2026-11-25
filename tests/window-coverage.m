@@ -1,8 +1,12 @@
-#define TEST_FOUNDATION
+#define TEST_APPKIT
 #include "helpers.h"
 #include <CoreGraphics/CoreGraphics.h>
+#include <dlfcn.h>
+#include <mach-o/loader.h>
 #include <math.h>
+#include <unistd.h>
 
+#include "../src/menubar/skylight-build.h"
 #include "../src/menubar/window-coverage.h"
 
 static int
@@ -90,6 +94,45 @@ main(void)
 		}
 		CHECK(!mak4_window_covers((__bridge CFDictionaryRef)@{},
 		    CGRectMake(0, 0, 10, 10), 900));
+		test_app_init(0);
+		CHECK(!mak4_coverage_owner_eligible(0));
+		CHECK(!mak4_coverage_owner_eligible(-1));
+		CHECK(!mak4_coverage_owner_eligible(getpid()));
+		for (NSRunningApplication *app in NSWorkspace.sharedWorkspace.runningApplications) {
+			pid_t pid = app.processIdentifier;
+			int want = pid > 0 && pid != getpid() &&
+			    app.activationPolicy == NSApplicationActivationPolicyRegular &&
+			    !app.isHidden;
+			CHECK(mak4_coverage_owner_eligible(pid) == want);
+		}
+		CHECK(!mak4_space_coverage_windows(0));
+		{
+			typedef uint32_t (*ConnFn)(void);
+			typedef CFArrayRef (*SpacesFn)(uint32_t);
+			ConnFn conn = (ConnFn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
+			SpacesFn spaces = (SpacesFn)dlsym(RTLD_DEFAULT,
+			    "SLSCopyManagedDisplaySpaces");
+			if (mak4_skylight_build((void *)conn) &&
+			    mak4_skylight_build((void *)spaces)) {
+				NSArray *displays = CFBridgingRelease(spaces(conn()));
+				uint64_t sid = 0;
+				for (NSDictionary *d in displays) {
+					NSNumber *n = d[@"Current Space"][@"id64"];
+					if (n.unsignedLongLongValue) {
+						sid = n.unsignedLongLongValue;
+						break;
+					}
+				}
+				if (sid) {
+					NSArray *sw = CFBridgingRelease(
+					    mak4_space_coverage_windows(sid));
+					CHECK(sw != nil);
+					for (id entry in sw)
+						CHECK([entry isKindOfClass:NSDictionary.class] &&
+						    entry[(id)kCGWindowNumber] != nil);
+				}
+			}
+		}
 		live = CFBridgingRelease(mak4_coverage_windows());
 		CHECK(live.count);
 		for (info in live)

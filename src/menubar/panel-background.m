@@ -88,6 +88,27 @@ mak4_panel_bg_surface(NSDictionary *config, NSScreen *screen, BOOL fullscreen)
 	    screen.frame, mak4_panel_bg_fixed_margins(config, NULL));
 }
 
+NSRect
+mak4_panel_bg_coverage_region(NSDictionary *config, NSScreen *screen, BOOL fullscreen)
+{
+	struct mak4_surface s;
+
+	if (!screen)
+		return NSZeroRect;
+	if ([config[@"integrated"] boolValue] && [config[@"floating"] boolValue] &&
+	    !fullscreen) {
+		NSMutableDictionary *floating = [config mutableCopy];
+		floating[@"integrated"] = @NO;
+		floating[@"floatingness"] = @1.0;
+		s = mak4_surface_layout(floating, screen.frame,
+		    mak4_panel_bg_fixed_margins(config, NULL));
+	} else {
+		s = mak4_panel_bg_surface(config, screen, fullscreen);
+	}
+	return NSRectFromCGRect(mak4_coverage_region(NSRectToCGRect(s.window),
+	    NSRectToCGRect(screen.frame), mak4_panel_bg_location(config), 1));
+}
+
 static CGImageRef
 render_panel_image(NSString *dir, NSDictionary *config,
     const struct mak4_surface *s, CGFloat scale, char *errbuf, size_t err_cap)
@@ -166,7 +187,6 @@ animate_opacity(CALayer *layer, double target)
 void
 mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double target, BOOL animate)
 {
-	BOOL changed;
 	float visible = (target == 1 && opaque.contents) ? 0 : 1;
 
 	if (!translucent || !opaque)
@@ -177,27 +197,13 @@ mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double targ
 		opaque.opacity = (float)target;
 		translucent.opacity = visible;
 		[opaque removeAnimationForKey:@"panelOpacity"];
+		[translucent removeAnimationForKey:@"panelOpacity"];
 		[translucent removeAnimationForKey:@"translucentVisibility"];
 		[CATransaction commit];
 		return;
 	}
-	changed = opaque.opacity != (float)target;
 	animate_opacity(opaque, target);
-	if (!changed && translucent.opacity == visible)
-		return;
-	[CATransaction begin];
-	[CATransaction setDisableActions:YES];
-	translucent.opacity = visible;
-	[translucent removeAnimationForKey:@"translucentVisibility"];
-	if (!visible && [opaque animationForKey:@"panelOpacity"]) {
-		CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-		hold.values = @[@1, @0];
-		hold.keyTimes = @[@0, @1];
-		hold.calculationMode = kCAAnimationDiscrete;
-		hold.duration = MAK4_PANEL_LONG_DURATION / 1000.0;
-		[translucent addAnimation:hold forKey:@"translucentVisibility"];
-	}
-	[CATransaction commit];
+	animate_opacity(translucent, visible);
 }
 
 struct screen_spec {
@@ -381,6 +387,7 @@ ensure_artwork(NSPanel *panel, NSRect frame)
 
 	if (!mak4_panel_material_install(fx))
 		return nil;
+	fx.wantsLayer = YES;
 	view.identifier = @"mak4.panel-artwork";
 	view.autoresizingMask = overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
@@ -502,8 +509,8 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 		opaqueLayer = layers[MAK4_PANEL_BG_SHADOW_LAYERS + 1];
 		panelRect = local_rect(s.window, frame, s.geometry.frame.x,
 		    s.geometry.frame.y, s.geometry.frame.w, s.geometry.frame.h);
-		[_regions addObject:[NSValue valueWithRect:NSRectFromCGRect(
-		    mak4_coverage_region(NSRectToCGRect(s.window), NSRectToCGRect(screen.frame), loc, 1))]];
+		[_regions addObject:[NSValue valueWithRect:
+		    mak4_panel_bg_coverage_region(config, screen, targets[i].fullscreen != 0)]];
 
 		errbuf[0] = '\0';
 		rendered = render_panel_image(assets, config, &s, scale, errbuf, sizeof(errbuf));

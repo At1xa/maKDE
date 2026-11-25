@@ -16,6 +16,12 @@ mak4_coverage_primary_height(void);
 CFArrayRef
 mak4_coverage_windows(void);
 
+CFArrayRef
+mak4_space_coverage_windows(uint64_t space);
+
+int
+mak4_coverage_owner_eligible(pid_t pid);
+
 int
 mak4_coverage_needed(CFDictionaryRef configuration);
 
@@ -51,6 +57,12 @@ the shared reference for Cocoa and window-list coordinates. No screen returns ze
 The list omits desktop elements.
 A description uses the keys of `CGWindowListCopyWindowInfo`.
 
+`mak4_space_coverage_windows()` returns descriptions for ordered-in and sticky
+windows on *space*, including windows on inactive Spaces.
+
+`mak4_coverage_owner_eligible()` returns 1 for running regular applications
+(`activationPolicy == 0`, not hidden, positive PID other than the caller).
+
 `mak4_coverage_needed()` tells whether *configuration* needs the list.
 *configuration* does not need the list in two cases:
 
@@ -77,13 +89,14 @@ The function uses *primary_height* to flip the bounds of the window.
 
 ## RETURN VALUES
 
-`mak4_coverage_windows()`
+`mak4_coverage_windows()`, `mak4_space_coverage_windows()`
 : A new array. The caller releases the array.
 
 `mak4_background_coverage()`
 : A new array. NULL when *configuration* does not need the list.
 
-`mak4_coverage_needed()`, `mak4_window_covers()`, `mak4_windows_cover()`
+`mak4_coverage_owner_eligible()`, `mak4_coverage_needed()`,
+`mak4_window_covers()`, `mak4_windows_cover()`
 : 1 for yes. 0 for no, for a null argument and for an empty *region*.
 
 ## SEE ALSO

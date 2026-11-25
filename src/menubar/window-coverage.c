@@ -2,13 +2,19 @@
 #include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
+#include <stdint.h>
 #include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
 
-#include "window-coverage.h"
 #include "../objc.h"
+#include "../panel/window-query.h"
+#include "../panel/window-spaces.h"
+#include "window-coverage.h"
 
 CGRect
-mak4_coverage_region(CGRect panel, CGRect screen, const char *location, double distance)
+mak4_coverage_region(CGRect panel, CGRect screen, const char *location,
+                     double distance)
 {
 	panel.origin.y += location && !strcmp(location, "bottom") ? distance : -distance;
 	panel = CGRectIntersection(panel, screen);
@@ -44,7 +50,37 @@ CFArrayRef
 mak4_coverage_windows(void)
 {
 	return CGWindowListCopyWindowInfo(
-	    kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
+		kCGWindowListOptionOnScreenOnly |
+			kCGWindowListExcludeDesktopElements,
+		kCGNullWindowID);
+}
+
+CFArrayRef
+mak4_space_coverage_windows(uint64_t space)
+{
+	CFArrayRef ids = mak4_space_window_ids(space);
+	CFArrayRef windows;
+
+	if (!ids)
+		return NULL;
+	windows = mak4_window_descriptions(ids);
+	CFRelease(ids);
+	return windows;
+}
+
+int
+mak4_coverage_owner_eligible(pid_t pid)
+{
+	id app;
+
+	if (pid <= 0 || pid == getpid())
+		return 0;
+	app = MSG1(id, CLS("NSRunningApplication"),
+	           "runningApplicationWithProcessIdentifier:", pid_t, pid);
+	if (!app)
+		return 0;
+	return MSG(long, app, "activationPolicy") == 0 &&
+	       !MSG(BOOL, app, "isHidden");
 }
 
 static double
