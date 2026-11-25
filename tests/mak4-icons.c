@@ -8,7 +8,8 @@ static const char *trace_path;
 static void
 log_invocation(const char *name, int argc, char **argv)
 {
-	const char *path = trace_path ? trace_path : getenv("MAK4_ICONS_TRACE");
+	const char *path =
+		trace_path ? trace_path : getenv("MAK4_ICONS_TRACE");
 	FILE *trace = fopen(path, "a");
 	int i;
 
@@ -29,8 +30,8 @@ fixture_core(const char *name, int argc, char **argv)
 	int i;
 
 	if (!strcmp(command, "prepare")) {
-		const char *backup = !strcmp(name, "appicon-core") ? argv[4]
-		                                                   : argv[3];
+		const char *backup =
+			!strcmp(name, "appicon-core") ? argv[4] : argv[3];
 
 		mkdir_p(backup);
 		if (!strcmp(name, "appicon-core")) {
@@ -86,18 +87,66 @@ clear_trace(void)
 	CHECK(write_text(trace_path, "") == 0);
 }
 
-#define RUN_CMD(fn, want, ...) do { \
-	char *args_[] = {__VA_ARGS__}; \
-	clear_trace(); \
-	CHECK((fn)(root, (int)LEN(args_), args_) == (want)); \
-} while (0)
+#define RUN_CMD(fn, want, ...)                                       \
+        do {                                                         \
+                char *args_[] = { __VA_ARGS__ };                     \
+                clear_trace();                                       \
+                CHECK((fn)(root, (int)LEN(args_), args_) == (want)); \
+        } while (0)
 
 #define EXPECT(...) TEST_EXPECT_TRACE(trace_path, __VA_ARGS__)
 #define REJECT(...) TEST_REJECT_TRACE(trace_path, __VA_ARGS__)
 
 static void
+check_icon_call(int (*fn)(const char *, int, char **), int want, int argc,
+                char **argv, const char *want_out, const char *want_err,
+                const char *reject_text)
+{
+	int p_out[2], p_err[2];
+	pid_t pid;
+	char *out, *err;
+
+	CHECK(pipe(p_out) == 0 && pipe(p_err) == 0);
+	pid = fork_checked();
+	if (!pid) {
+		int rc;
+
+		close(p_out[0]);
+		close(p_err[0]);
+		CHECK(dup2(p_out[1], STDOUT_FILENO) >= 0);
+		CHECK(dup2(p_err[1], STDERR_FILENO) >= 0);
+		close(p_out[1]);
+		close(p_err[1]);
+		rc = fn(root, argc, argv);
+		fflush(NULL);
+		_exit(rc);
+	}
+	close(p_out[1]);
+	close(p_err[1]);
+	out = read_descriptor(p_out[0], 1);
+	err = read_descriptor(p_err[0], 1);
+	close(p_out[0]);
+	close(p_err[0]);
+	CHECK(wait_status(pid) == want);
+	if (want_out)
+		CHECK(strstr(out, want_out));
+	else
+		CHECK(!*out);
+	if (want_err)
+		CHECK(strstr(err, want_err));
+	else
+		CHECK(!*err);
+	if (reject_text) {
+		CHECK(!strstr(out, reject_text));
+		CHECK(!strstr(err, reject_text));
+	}
+	free(out);
+	free(err);
+}
+
+static void
 check_applied_rejected(const char *tmp, const char *subdir, const char *fit,
-    int argc, char **args)
+                       int argc, char **args)
 {
 	char *dir = pathf("%s/backups/%s", tmp, subdir);
 
@@ -115,30 +164,50 @@ main(int argc, char **argv)
 {
 	char tmp[PATH_MAX], binary[PATH_MAX];
 	const char *name = strrchr(argv[0], '/');
-	const char *tools[] = {
-		"build/appicon-core", "build/foldericon-core",
-		"build/mak4-root", "build/killall"
-	};
-	char *trace, *app, *image, *backup, *other, *profile, *output, *killall;
+	const char *tools[] = { "build/appicon-core", "build/foldericon-core",
+	                        "build/mak4-root", "build/killall" };
+	char *trace, *app, *image, *backup, *other, *profile, *output,
+		*killall;
 	size_t i;
-	struct { int want; int argc; char *argv[6]; } bad_app[] = {
-		{0, 1, {"--help"}},
-		{2, 1, {"bogus"}},
-		{2, 5, {"set", "--size", "bogus", "APP", "IMAGE"}},
-		{2, 2, {"set", "--size"}},
-		{2, 2, {"set", "--bogus"}},
-		{2, 2, {"set", "APP"}},
-		{2, 5, {"set", "A", "B", "C", "D"}},
+	struct {
+		int want;
+		int argc;
+		char *argv[6];
+	} bad_app[] = {
+		{ 2, 1, { "bogus" } },
+		{ 2, 2, { "bogus", "-h" } },
+		{ 2, 5, { "set", "--size", "bogus", "APP", "IMAGE" } },
+		{ 2, 2, { "set", "--size" } },
+		{ 2, 2, { "set", "--bogus" } },
+		{ 2, 2, { "set", "APP" } },
+		{ 2, 5, { "set", "A", "B", "C", "D" } },
+		{ 2, 1, { "reset" } },
+		{ 2, 1, { "update" } },
+		{ 2, 1, { "restore" } },
+		{ 2, 2, { "refresh", "extra" } },
+		{ 2, 1, { "verify" } },
+		{ 2, 1, { "inspect" } },
+		{ 2, 2, { "render", "APP" } },
 	};
-	struct { int want; int argc; char *argv[5]; } bad_folder[] = {
-		{0, 1, {"--help"}},
-		{2, 1, {"bogus"}},
-		{2, 3, {"set", "--fit", "bad"}},
-		{2, 2, {"set", "--fit"}},
-		{2, 2, {"set", "--for"}},
-		{2, 2, {"set", "--bogus"}},
-		{2, 4, {"set", "A", "B", "C"}},
-		{2, 3, {"set", "--for", "type:Y"}},
+	struct {
+		int want;
+		int argc;
+		char *argv[5];
+	} bad_folder[] = {
+		{ 2, 1, { "bogus" } },
+		{ 2, 2, { "bogus", "-h" } },
+		{ 2, 3, { "set", "--fit", "bad" } },
+		{ 2, 2, { "set", "--fit" } },
+		{ 2, 2, { "set", "--for" } },
+		{ 2, 2, { "set", "--bogus" } },
+		{ 2, 4, { "set", "A", "B", "C" } },
+		{ 2, 3, { "set", "--for", "type:Y" } },
+		{ 2, 1, { "update" } },
+		{ 2, 1, { "restore" } },
+		{ 2, 2, { "refresh", "extra" } },
+		{ 2, 1, { "verify" } },
+		{ 2, 3, { "inspect", "A", "B" } },
+		{ 2, 1, { "render" } },
 	};
 
 	name = name ? name + 1 : argv[0];
@@ -170,27 +239,37 @@ main(int argc, char **argv)
 	output = pathf("%s/rendered art.png", tmp);
 
 	clear_trace();
-	CHECK(app_icon(root, 0, NULL) == 0);
+	check_icon_call(app_icon, 1, 0, NULL, NULL,
+	                "usage: mak4 app-icon <command>", "macOS 14.5");
+	check_icon_call(app_icon, 0, 1, (char *[]){ "-h" },
+	                "usage: mak4 app-icon <command>", NULL, "macOS 14.5");
+	check_icon_call(app_icon, 0, 1, (char *[]){ "--help" },
+	                "usage: mak4 app-icon <command>", NULL, "macOS 14.5");
+	check_icon_call(app_icon, 0, 2, (char *[]){ "set", "-h" },
+	                "usage: mak4 app-icon <command>", NULL, "macOS 14.5");
 	for (i = 0; i < LEN(bad_app); i++)
-		CHECK(app_icon(root, bad_app[i].argc, bad_app[i].argv) ==
-		    bad_app[i].want);
+		check_icon_call(app_icon, bad_app[i].want, bad_app[i].argc,
+		                bad_app[i].argv, NULL,
+		                "(see 'mak4 app-icon -h')", NULL);
 	REJECT("appicon-core\t");
 
 	backup = pathf("%s/backups/large with space", tmp);
 	RUN_CMD(app_icon, 0, "set", app, image, backup);
-	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tlarge\n", app, image, backup);
+	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tlarge\n", app, image,
+	       backup);
 	EXPECT("appicon-core\tapply\t%s\n", backup);
 	EXPECT("appicon-core\tverify\t%s\n", backup);
 	free(backup);
 
 	backup = pathf("%s/backups/small", tmp);
 	RUN_CMD(app_icon, 0, "set", "--size", "small", app, image, backup);
-	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tsmall\t%s\n",
-	    app, image, backup, profile);
+	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tsmall\t%s\n", app, image,
+	       backup, profile);
 
 	other = pathf("%s/backups/match", tmp);
 	RUN_CMD(app_icon, 0, "set", "--size=match", app, image, other);
-	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tmatch\n", app, image, other);
+	EXPECT("appicon-core\tprepare\t%s\t%s\t%s\tmatch\n", app, image,
+	       other);
 	free(other);
 
 	other = pathf("%s/backups/cancelled", tmp);
@@ -237,33 +316,49 @@ main(int argc, char **argv)
 	unsetenv("MAK4_FIXTURE_NAMES");
 
 	clear_trace();
-	CHECK(folder_icon(root, 0, NULL) == 0);
+	check_icon_call(folder_icon, 1, 0, NULL, NULL,
+	                "usage: mak4 folder-icon <command>", "macOS 14.5");
+	check_icon_call(folder_icon, 0, 1, (char *[]){ "-h" },
+	                "usage: mak4 folder-icon <command>", NULL,
+	                "macOS 14.5");
+	check_icon_call(folder_icon, 0, 1, (char *[]){ "--help" },
+	                "usage: mak4 folder-icon <command>", NULL,
+	                "macOS 14.5");
+	check_icon_call(folder_icon, 0, 2, (char *[]){ "set", "--help" },
+	                "usage: mak4 folder-icon <command>", NULL,
+	                "macOS 14.5");
 	for (i = 0; i < LEN(bad_folder); i++)
-		CHECK(folder_icon(root, bad_folder[i].argc, bad_folder[i].argv) ==
-		    bad_folder[i].want);
+		check_icon_call(folder_icon, bad_folder[i].want,
+		                bad_folder[i].argc, bad_folder[i].argv, NULL,
+		                "(see 'mak4 folder-icon -h')", NULL);
 	REJECT("foldericon-core\tprepare");
 
 	setenv("MAK4_FIXTURE_STATE", "applied", 1);
-	check_applied_rejected(tmp, "applied folder", "match\n/image\nfolder\n",
-	    1, (char *[]){"set"});
+	check_applied_rejected(tmp, "applied folder",
+	                       "match\n/image\nfolder\n", 1,
+	                       (char *[]){ "set" });
 	check_applied_rejected(tmp, "applied type",
-	    "match\n/image\ntype:com.apple.trash-full\n", 4,
-	    (char *[]){"set", "--for", "type:com.apple.trash-full", image});
+	                       "match\n/image\ntype:com.apple.trash-full\n", 4,
+	                       (char *[]){ "set", "--for",
+	                                   "type:com.apple.trash-full",
+	                                   image });
 	check_applied_rejected(tmp, "legacy", "match\n/image\n", 2,
-	    (char *[]){"set", image});
+	                       (char *[]){ "set", image });
 	unsetenv("MAK4_FIXTURE_STATE");
 
 	RUN_CMD(folder_icon, 0, "set");
-	EXPECT("foldericon-core\tprepare\t%s/assets/icons/places/folder\t", tmp);
+	EXPECT("foldericon-core\tprepare\t%s/assets/icons/places/folder\t",
+	       tmp);
 	EXPECT("\tmatch\tfolder\n");
 	EXPECT("foldericon-core\tapply\t");
 	EXPECT("foldericon-core\tverify\t");
 
 	other = pathf("%s/backups/canvas type", tmp);
 	RUN_CMD(folder_icon, 0, "set", "--fit=canvas",
-	    "--for=type:com.apple.trash-full", image, other);
+	        "--for=type:com.apple.trash-full", image, other);
 	EXPECT("foldericon-core\tprepare\t%s\t%s\tcanvas\t"
-	    "type:com.apple.trash-full\n", image, other);
+	       "type:com.apple.trash-full\n",
+	       image, other);
 
 	CHECK(setenv("MAK4_FIXTURE_UPDATE_STATUS", "3", 1) == 0);
 	RUN_CMD(folder_icon, 0, "update", other);
@@ -287,9 +382,9 @@ main(int argc, char **argv)
 	RUN_CMD(folder_icon, 0, "render", output);
 	EXPECT("foldericon-core\trender\t%s\n", output);
 	RUN_CMD(folder_icon, 0, "render", output, "512",
-	    "type:com.apple.trash-full");
+	        "type:com.apple.trash-full");
 	EXPECT("foldericon-core\trender\t%s\t512\ttype:com.apple.trash-full\n",
-	    output);
+	       output);
 
 	RUN_CMD(folder_icon, 0, "refresh");
 	EXPECT("killall\t-u\t");

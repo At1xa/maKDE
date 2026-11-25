@@ -4,227 +4,226 @@ turn a macOS desktop into KDE with the selected Plasma theme
 
 ## SYNOPSIS
 
-**mak4 on|off|status**
-
-**mak4** *module* [*part*] **on|off|status** [*arguments*]
+**mak4** [**-v** | **--verbose**] [**-V** | **--version**] [**-h** | **--help**] *command* [*args*]
 
 ## DESCRIPTION
 
-LuaJIT must be available on PATH for panel lifecycle commands.
+**mak4** replaces Apple's menu bar and Dock task strip on Apple silicon macOS
+27.2.1 (build `26B131`) with a KDE Plasma panel. The command also themes
+Finder, window buttons and icons, using Oxygen as the default theme.
 
-mak4 replaces Apple's menu bar and Dock task strip with a KDE panel and themes
-Finder, window buttons and icons. Oxygen is the default theme, obtained
-separately. Modules and their parts turn on and off independently.
+While the panel runs, WindowServer makes no native menu-bar outputs and Apple's
+Dock draws no frames of its own. General WindowServer compositing, Cocoa
+services, Dock services and Mission Control remain running.
 
-The panel is experimental. Apple's Dock process and status-item registration
-stay in use. While the panel runs, WindowServer makes no native menu-bar
-outputs and the Dock draws no frames of its own.
-
-## COMMANDS
-
-**mak4 on**
-: Turn on the panel, overview, Finder, window buttons and icon theme, turning off
-standalone menu-bar and Dock overrides. Active icon theme and Finder
-preferences stay untouched.
-
-**mak4 off**
-: Put everything back. Modules that are already off are not touched.
-
-**mak4 status**
-: Check active modules without starting overrides; stopped services show as
-HALT and untouched native surfaces as NATV. When `Menu bar` is off and `Panel`
-is not running, status verifies the native menu bar is present.
-
-Top-level and panel commands report every module and part; colour is omitted
-outside terminals or when NO_COLOR is set:
-
-OK
-: Green: active module or part.
-
-NATV
-: Cyan: untouched native macOS surface (`Menu bar` and `Dock` without `panel` or
-standalone overrides; `Finder`, `Window buttons`, `Icon theme` when off).
-
-HALT
-: Yellow: halted `mak4` service (`Panel`, `Overview`, `Admin helper`), or native
-`Menu bar` or `Dock` disabled while `Panel` runs.
-
-FAIL
-: Red: failed operation, failed status check, or missing native menu bar when
-`Menu bar` should be native.
-
-Each line also shows TIME, PEAK RSS of run processes including root commands, and
-RSS of retained mak4 processes. The last column lists the PID and name of
-started or injected processes.
-
-Unchanged rows show - for time; memory inside Apple's processes is uncounted.
-Admin helper is mak4-root, serving administrator requests until restart.
-realtime shows the parallel run's wall-clock time, largest peak and retained
-mak4 RSS.
-
-**mak4 build**
-: Build and install from the registered source checkout and its dependencies.
-Re-enable active modules to load the new build.
-
-### Modules
-
-on turns a module or part on, off restores changes, and status checks state.
-Halted services and `Panel`-disabled native surfaces show as HALT; untouched
-native surfaces show as NATV.
-
-**mak4 panel on|off|status|verify**
-: KDE panel replacing Apple's menu bar and Dock: tasks, Global Menu, System
-Tray and clock. Turning panel on stops any active `menu-bar` first. Startup
-publishes panel height to WindowServer, retires native menu-bar outputs and
-installs KWin blur; off restores native outputs. verify checks the live retired
-state (zero WindowServer Menubar outputs, zero MenuBarAgent bar windows, zero
-unretired status windows, and retired native clock). Prints panel and Admin
-helper rows like mak4 on.
-
-**mak4 panel size** [*POINTS*]
-: Read or save the panel thickness, from 20 to 256 points. The default is 48.
-Changing the size reloads an active panel.
-
-**mak4 panel try** [*SECONDS*]
-: Run the panel for SECONDS (default 20), then restore native state.
-Replaces any active panel; run mak4 panel on afterwards to keep the panel.
-
-**mak4 overview on|off|status**
-: Mission Control wallpaper fade runtime in `WindowManager`. Requires
-administrator rights; status checks the active marker and live runtime.
-
-### Native menu bar and Dock
-
-**mak4 menu-bar on|off|status**
-: Standalone KDE top 24 pt bar, configured by `config/menubar.json`, running
-`panel-items menubar` for Global Menu, System Tray and digital clock. Retires
-MenuBarAgent and WindowServer native menu-bar outputs without replacing or
-changing Apple's Dock. `mak4 menu-bar on` refuses while `panel` runs;
-`mak4 panel on` stops an active `menu-bar` first.
-
-**mak4 dock** [**background|finder-icon|trash-icon**] **on|off|status**
-: The theme look for Apple's Dock, for use without the panel.
-
-**mak4 dock verify|test-layout|frames-retire|frames-restore**
-: Verify Dock background, test layout hooks, or retire and restore Dock frames.
-
-**mak4 dock background on|off|status** [*DIR*]
-: The Dock's background. DIR selects exported panel artwork; the default fallback
-is `assets/panel`.
-
-**mak4 dock finder-icon on|off|status** [*IMAGE*]
-: The KDE logo on Finder's Dock tile. IMAGE replaces the bundled logo.
-
-**mak4 dock trash-icon on|off|status** [*IMAGE_OR_DIR*]
-: Theme empty and full Trash icons. IMAGE_OR_DIR replaces the bundled artwork.
-
-**mak4 finder** [**preferences|folder-previews**] **on|off|status**
-: Finder changes.
-
-**mak4 finder preferences on|off|status**
-: No Finder animations, searches in the current folder, and no .DS_Store files on
-network and USB volumes. The previous values are kept and put back by off.
-Both relaunch Finder.
-
-**mak4 finder folder-previews on|off|status**
-: Live previews of a folder's pictures drawn on the folder's icon in Finder.
-Writes no custom icons. Turning folder previews on may relaunch Finder.
-
-### Window buttons and icon theme
-
-**mak4 window-buttons on|off|status** [*APP* ...]
-: Theme close, minimize and maximize buttons. Without APP, every eligible
-application, and new applications at launch. With names, only those
-applications, for example
-`mak4 window-buttons on Finder`;
---pid PID selects a process.
-
-**mak4 icon-theme on|off|status** [*NAME* ...]
-: Theme application and folder icons, written to the system's icon cache and
-kept across restarts. Omit NAME for the whole theme; a NAME selects targets
-containing that NAME, for example Finder. Backups keep Apple's artwork for off.
-Turning the icon theme on or off restarts Dock and Finder to reload icons.
-
-Status checks the live cache against the saved theme bytes without rendering
-icons or requesting administrator rights.
-
-**mak4 icon-theme verify** [*NAME* ...]
-: Run the full byte and rendered-size audit.
-
-**mak4 icon-theme list**
-: List the theme's targets and their state.
-
-**mak4 icon-theme update** [*NAME* ...]
-: Cover icon variants macOS rendered since the theme was applied.
-
-### Single icons
-
-These commands change the icon cache outside the icon theme. Keep printed
-backup directories to restore Apple's artwork.
-
-**mak4 app-icon set** [**--size small|large|match**] *APP* *IMAGE_OR_DIR* [*BACKUP_DIR*]
-: Set one application's icon. APP accepts an application path or bundle ID.
-
-**mak4 app-icon restore|verify|update** *BACKUP_DIR*
-: Restore or verify the backup's icons, or cover newly cached variants.
-
-**mak4 app-icon reset APP**
-: Reset the icon to the application's bundle artwork. Needs no backup.
-
-**mak4 folder-icon set** [**--fit match|canvas**] [**--for** *TARGET*] [*IMAGE_OR_DIR*] [*BACKUP_DIR*]
-: Set generic folder icons, or a path or file type with --for TARGET. The
-defaults are generic folders and the default theme's artwork.
-
-**mak4 folder-icon restore|verify|update** *BACKUP_DIR*
-: Restore saved folder artwork, audit cache bytes, or update new variants.
-
-mak4 app-icon --help and mak4 folder-icon --help list the inspection,
-rendering and size-audit commands. Their refresh commands restart Dock and
-Finder to reload cached artwork.
+Modules and parts toggle independently between active KDE replacements and
+native macOS surfaces. Running **mak4 off** stops active replacements and
+restores modified native surfaces.
 
 ## OPTIONS
 
 **-h**, **--help**
-: Print a short command overview.
+: Print the top-level command overview or subcommand help and exit.
 
-**-v**
-: Before on, off or status: also show the time of each step.
+**-v**, **--verbose**
+: Print elapsed milliseconds for each setup step.
 
-**--version**
-: Print the installed build ID.
+**-V**, **--version**
+: Print the installed build identifier or development checkout notice and exit.
 
-## INSTALLATION
+## COMMANDS
 
-From a source checkout, run
-`make install`.
-The prefix follows HOMEBREW_PREFIX, an existing installation prefix, or
-`/usr/local`, in that order. Override the prefix with
-`make install PREFIX=/absolute/path`.
-The prefix must be writable by the installing user.
+### Desktop lifecycle
 
-Installs a launcher in `bin`, a runtime bundle in `libexec/mak4` and mak4(1) in
-`share/man/man1`; runtime commands need no checkout.
-After installation, default
-**make**
-updates that install;
-**AUTO_INSTALL=0**
-skips installing.
+**mak4 on**
+: Start `panel`, `overview`, `finder` and `window-buttons`, and stop any active
+standalone `menu-bar` or `dock` overrides. Active `finder` preferences stay
+untouched, and `icon-theme` stays separate.
 
-Explicit development and test targets do not update the installation; use
-**make install**
-or
+**mak4 off**
+: Stop active `mak4` modules and restore modified native macOS state. Modules
+already off are untouched, and `icon-theme` is restored separately.
+
+**mak4 status**
+: Check active modules and native surfaces without modifying state. Halted
+services show as `HALT`, untouched native surfaces as `NATV`, and missing
+native menu-bar outputs as `FAIL`.
+
 **mak4 build**
-to install their changes.
-**DESTDIR**
-stages an install without enrolling automatic updates.
+: Rebuild and reinstall from the registered source checkout with **make
+install**. Installation places the launcher in `bin`, runtime files in
+`libexec/mak4`, manuals in `share/man` and bundled KDE themes in the data
+directory. Re-enable active modules afterwards to load updated runtimes; see
+implementation(7).
 
-The build exports theme artwork in `assets/` with `src/theme-export.lua` and
-pinned KDE sources under `vendor/`. `THEME_SOURCE` (default `vendor/oxygen`),
-`PLASMA_THEME` (`oxygen`), `ICON_THEME` (`vendor/oxygen-icons`), `COLOR_SCHEME`
-(`Oxygen`) and `DECORATION` select sources and trigger regeneration on change.
-Old `oxygen-ROLE` directories under `assets`, such as `oxygen-panel`, keep working.
+**mak4 help** [*command*]
+: Print the top-level overview or detailed usage for *command*.
 
-Run mak4 off before uninstalling, keeping backups until all icons are restored.
+Lifecycle commands print a table with `OK`, `NATV`, `HALT` and `FAIL` states,
+step duration, peak RSS, retained RSS and process IDs. `Admin helper` names
+`mak4-root`, which serves privileged requests until restart. Colour is omitted
+outside terminals or when `NO_COLOR` is set.
+
+### Panel and overview
+
+Most module commands accept **on**, **off** or **status**, defaulting to
+**status**.
+
+**mak4 panel** [**on|off|status**]
+: Replace Apple's menu bar and Dock with the composed KDE panel (tasks, Global
+Menu, System Tray, clock and KWin blur). Turning `panel` on stops any active
+`menu-bar`, retires native outputs and Dock frames, and prints the full module
+table. Turning `panel` off restores native outputs and Dock frames; **status**
+checks the live host, outputs, blur and Global Menu watcher.
+
+**mak4 panel verify**
+: Run live panel status checks and verify native retirement invariants. Prints
+`menubarOutputs`, `menuBarAgentWindows`, `shownStatusWindows`,
+`controlCentreStatusWindows` and `retiredClocks` with `PASS:` or `ERROR:`.
+
+**mak4 panel size** [*POINTS*]
+: Read or save panel thickness from 20 to 256 points (default 48). Reloads an
+active panel when updated.
+
+**mak4 panel try** [*SECONDS*]
+: Run a temporary foreground panel for *SECONDS* (1 to 3600, default 20), then
+restore native state.
+
+**mak4 overview** [**on|off|status**]
+: Control the Mission Control wallpaper fade runtime in `WindowManager`.
+Requires administrator rights for **on** and **off**.
+
+### Menu bar and Dock
+
+**mak4 menu-bar** [**on|off|status**]
+: Control the standalone 24 pt KDE top bar configured by `config/menubar.json`.
+Retires `MenuBarAgent` and native menu-bar outputs while keeping Apple's Dock,
+printing the full module table. Refuses **on** while `panel` runs.
+
+**mak4 dock** [**on|off|status**]
+: Apply KDE styling to Apple's Dock when `panel` is off, toggling all parts.
+
+**mak4 dock verify**
+: Verify all active Dock parts (`background`, `finder-icon`, `trash-icon`).
+
+**mak4 dock test-layout**
+: Verify live Dock resize hooks.
+
+**mak4 dock frames-retire**
+: Retire native Dock frame production.
+
+**mak4 dock frames-restore**
+: Restore native Dock frame production.
+
+**mak4 dock background** **on|off|status** [*DIR*]
+: Style the Dock background from *DIR* (default `assets/panel`).
+
+**mak4 dock finder-icon** **on|off|status** [*IMAGE*]
+: Set the KDE logo on Finder's Dock tile.
+
+**mak4 dock trash-icon** **on|off|status** [*DIR*]
+: Set empty and full Trash Dock icons.
+
+### Finder, window buttons and icon theme
+
+**mak4 finder** [**on|off|status**]
+: Toggle all Finder customizations.
+
+**mak4 finder preferences** **on|off|status**
+: Disable Finder animations, set search scope to the current folder, and skip
+`.DS_Store` on network and USB volumes. Restores saved settings on **off**;
+both **on** and **off** relaunch Finder.
+
+**mak4 finder folder-previews** **on|off|status**
+: Draw live picture previews on plain folder icons in Finder without modifying
+files on disk.
+
+**mak4 window-buttons** [**on|off|status**]
+: Theme close, minimize and maximize buttons across eligible Cocoa applications
+and install a LaunchAgent watcher for future launches.
+
+**mak4 window-buttons** **on|off|status** *APP ...*
+: Theme or restore only the named running applications.
+
+**mak4 window-buttons** **on|off|status --pid** *PID*
+: Theme or restore only process *PID*.
+
+**mak4 icon-theme** [**on|off|status**]
+: Theme application and folder icons in IconServices across restarts using
+saved backups, restarting Dock and Finder on **on** and **off**. **status**
+checks live cache bytes against backups without administrator rights.
+
+**mak4 icon-theme** **on|off|status** *NAME ...*
+: Apply, restore or check only targets whose path contains *NAME* (for example
+`Finder`).
+
+**mak4 icon-theme verify** [*NAME ...*]
+: Run the full byte-for-byte and measured-size cache audit.
+
+**mak4 icon-theme list** [*NAME ...*]
+: List configured theme targets and current backup state.
+
+**mak4 icon-theme update** [*NAME ...*]
+: Cover icon variants rendered since the theme was applied and reapply.
+
+### Single icons
+
+Single-icon commands modify IconServices outside `icon-theme`. Keep printed
+backup directories for **restore**.
+
+**mak4 app-icon set** *APP* *IMAGE_OR_DIR* [*BACKUP_DIR*]
+: Replace one application icon (`APP` is a `.app` path or bundle ID). Pass
+**--size small|large|match** before *APP* (default `large`).
+
+**mak4 app-icon reset** *APP*
+: Reset *APP* to its bundle icon without needing a backup.
+
+**mak4 app-icon update** *BACKUP_DIR*
+: Cover newly cached variants for *BACKUP_DIR*.
+
+**mak4 app-icon restore** *BACKUP_DIR*
+: Restore saved icons from *BACKUP_DIR*.
+
+**mak4 app-icon verify** *BACKUP_DIR*
+: Verify cached bytes against *BACKUP_DIR*.
+
+**mak4 app-icon verify-size** *BACKUP_DIR*
+: Audit small-mode square pixel bounds.
+
+**mak4 app-icon inspect** *APP*
+: Show cached IconServices entries for *APP*.
+
+**mak4 app-icon render** *APP* *OUTPUT.png*
+: Render the current IconServices icon for *APP* to PNG.
+
+**mak4 app-icon refresh**
+: Restart Dock and Finder to reload icons.
+
+**mak4 folder-icon set** [*IMAGE_OR_DIR* [*BACKUP_DIR*]]
+: Replace generic folder icons (default `assets/icons/places/folder`). Pass
+**--fit match|canvas** and **--for** *TARGET* (`folder`, `type:UTI`, or a path)
+before *IMAGE_OR_DIR*.
+
+**mak4 folder-icon update** *BACKUP_DIR*
+: Cover newly cached folder variants for *BACKUP_DIR*.
+
+**mak4 folder-icon restore** *BACKUP_DIR*
+: Restore saved folder icons from *BACKUP_DIR*.
+
+**mak4 folder-icon verify** *BACKUP_DIR*
+: Verify cached folder bytes against *BACKUP_DIR*.
+
+**mak4 folder-icon verify-size** *BACKUP_DIR*
+: Audit matched body pixel bounds.
+
+**mak4 folder-icon inspect** [*TARGET*]
+: Show cached entries for *TARGET* (default `folder`).
+
+**mak4 folder-icon render** *OUTPUT.png* [*SIZE* [*TARGET*]]
+: Render the current IconServices icon for *TARGET* to PNG.
+
+**mak4 folder-icon refresh**
+: Restart Dock and Finder to reload icons.
 
 ## ENVIRONMENT
 
@@ -235,64 +234,90 @@ Run mak4 off before uninstalling, keeping backups until all icons are restored.
 : KDE icon theme name or directory.
 
 `MAK4_COLOR_SCHEME`
-: KDE colour scheme file or name.
+: KDE colour scheme name or file.
 
 `MAK4_DATA_DIR`
-: Override data directory for theme assets and configuration.
+: Override data directory for KDE themes, icons and colour schemes.
 
 `MAK4_LOOK_AND_FEEL`
-: Plasma look-and-feel package (`plasmarc`).
-
-`MAK4_PANEL_CONFIG`
-: Override the persistent panel settings file.
+: Plasma look-and-feel package supplying `plasmarc` and `kdeglobals` defaults.
 
 `MAK4_MENU_CONFIG`
-: Use an explicit panel configuration for a session or preview.
+: Explicit JSON configuration file for `panel` or `menu-bar` sessions and
+previews.
+
+`MAK4_PANEL_EXCLUDE`
+: Comma-separated bundle identifiers using accessibility menu fallback instead
+of Global Menu injection.
+
+`NO_COLOR`
+: Disable ANSI colour in status tables.
+
+`MAK4_TIMING`
+: When `1`, print millisecond phase timings to standard error during `on` and
+`off`.
+
+`MAK4_ROOT`
+: Override the `mak4` root directory containing `build`, `config`, `themes`
+and `assets`.
+
+`XDG_DATA_HOME`
+: Base directory for `mak4` KDE data when `MAK4_DATA_DIR` is unset (defaults to
+`~/.local/share`).
 
 ## FILES
 
-*~/Library/Application Support/mak4/panel.json*
+`~/Library/Application Support/mak4/panel.json`
 : Saved panel settings; `config/panel.json` supplies defaults.
-panelAssets and taskAssets select exported theme directories (pieces.tsv and
-PNG artwork), optionally outside the installation.
+
+`~/Library/Application Support/mak4/on/`
+: Persistent active marker for `icon-theme`.
+
+`~/Library/LaunchAgents/org.mak4.windowbuttons.plist`
+: User LaunchAgent for the `window-buttons` launch watcher.
+
+`~/Library/Logs/mak4/windowbuttons.log`
+: Log output from the `window-buttons` watcher.
+
+`~/.local/share/mak4/`
+: Default user KDE data directory for themes, icons and colour schemes.
 
 `config/menubar.json`
 : Default settings for the standalone `menu-bar` 24 pt top bar.
 
-*$TMPDIR/mak4/on/*
-: Active module markers, cleared across restarts.
+`PREFIX/libexec/mak4/.source-root`
+: Registered source checkout path used by **mak4 build**.
 
-*~/Library/Application Support/mak4/on/*
-: Whether the icon theme is on.
+`PREFIX/libexec/mak4/.build-receipt`
+: SHA-256 build manifest checked by **mak4 --version**.
 
-*$TMPDIR/mak4/panel/*
+`PREFIX/libexec/mak4/backups/`
+: Saved IconServices and Finder preference backups preserved across updates.
+
+`$TMPDIR/mak4/on/`
+: Session module markers, cleared across restarts.
+
+`$TMPDIR/mak4/panel/`
 : Panel process records and logs.
 
-*$TMPDIR/mak4/overview/*
+`$TMPDIR/mak4/overview/`
 : Overview active marker.
 
-*$TMPDIR/mak4/menu-bar-host/*
+`$TMPDIR/mak4/menu-bar-host/`
 : Standalone menu-bar host records, status-owner state and logs.
 
 `/var/run/mak4/`
-: Socket of mak4-root, which runs mak4's own root commands after one password
-until restart.
-
-`PREFIX/libexec/mak4/build/mak4-askpass`
-: Secure sudo helper; cancellation or headless sessions fail without writing a
-password.
-
-`PREFIX/libexec/mak4/backups/`
-: Icon and Finder preference backups, preserved across updates.
+: Socket directory for `mak4-root`, which runs privileged `mak4` operations
+after one password prompt until restart.
 
 ## EXIT STATUS
 
-Zero on success. Nonzero for invalid arguments, an unavailable component,
-a failed operation or a failed status check.
+Zero on success. Nonzero on invalid arguments, missing runtime components,
+failed operations or failed status checks.
 
 ## EXAMPLES
 
-```
+```sh
 mak4 on
 mak4 status
 mak4 dock trash-icon off
@@ -307,16 +332,20 @@ mak4 panel try 30
 mak4 off
 ```
 
-## NOTES
-
-Some components require Accessibility permission or administrator access.
-Native injection also depends on macOS security settings.
-Keep AMFI enabled: disabling AMFI can break Firefox and LibreWolf.
-mak4 off does not change system boot arguments.
-Every regular app gets the Global Menu runtime.
-
-Apps listed in MAK4_PANEL_EXCLUDE (bundle identifiers, comma-separated) use the accessibility fallback instead.
-
 ## SEE ALSO
 
-make(1)
+make(1), blur(7), dock(7), implementation(7), menu-ownership(7), panel(7),
+research-index(7), runtime-failures(7), terms(7), window-buttons(7)
+
+## CAVEATS
+
+The panel is experimental. `luajit` must be available on `PATH` for panel,
+Dock and Finder runtime commands.
+
+Some components require Accessibility permission or administrator access.
+Runtime loading also requires SIP and library-validation settings compatible
+with the loader. Keep AMFI enabled because disabling AMFI can break Firefox
+and LibreWolf; **mak4 off** does not alter boot arguments.
+
+Regular applications receive the Global Menu runtime unless listed in
+`MAK4_PANEL_EXCLUDE`.
