@@ -20,7 +20,8 @@ resolveBookmark(id bookmark)
 }
 
 NSArray<NSURL *> *
-mak4_dock_recent_documents(NSString *bundle, NSUInteger limit)
+mak4_dock_recent_documents_at(NSString *directory, NSString *bundle,
+    NSUInteger limit)
 {
 	NSString *path;
 	NSData *data;
@@ -28,13 +29,16 @@ mak4_dock_recent_documents(NSString *bundle, NSUInteger limit)
 	NSDictionary *root;
 	NSMutableArray<NSURL *> *urls;
 
-	if (!bundle.length)
+	if (!directory.length || !bundle.length)
 		return @[];
-	path = [NSString stringWithFormat:@"%@/Library/Application Support/com.apple.sharedfilelist/"
-	    @"com.apple.LSSharedFileList.ApplicationRecentDocuments/%@.sfl3",
-	    NSHomeDirectory(), bundle.lowercaseString];
-	if (!(data = [NSData dataWithContentsOfFile:path]))
-		return @[];
+	path = [NSString stringWithFormat:@"%@/%@.sfl4", directory,
+	    bundle.lowercaseString];
+	if (!(data = [NSData dataWithContentsOfFile:path])) {
+		path = [NSString stringWithFormat:@"%@/%@.sfl3", directory,
+		    bundle.lowercaseString];
+		if (!(data = [NSData dataWithContentsOfFile:path]))
+			return @[];
+	}
 	classes = [NSSet setWithObjects:NSDictionary.class, NSArray.class,
 	    NSString.class, NSData.class, NSNumber.class, NSUUID.class, nil];
 	root = [NSKeyedUnarchiver unarchivedObjectOfClasses:classes fromData:data error:nil];
@@ -52,6 +56,17 @@ mak4_dock_recent_documents(NSString *bundle, NSUInteger limit)
 			[urls addObject:url];
 	}
 	return urls;
+}
+
+NSArray<NSURL *> *
+mak4_dock_recent_documents(NSString *bundle, NSUInteger limit)
+{
+	NSString *directory = [NSString stringWithFormat:
+	    @"%@/Library/Application Support/com.apple.sharedfilelist/"
+	    @"com.apple.LSSharedFileList.ApplicationRecentDocuments",
+	    NSHomeDirectory()];
+
+	return mak4_dock_recent_documents_at(directory, bundle, limit);
 }
 
 #pragma clang diagnostic push

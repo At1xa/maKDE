@@ -5,6 +5,8 @@
  */
 #define TEST_APPKIT
 #import "../src/panel/dock-items.h"
+#import "../src/panel/dock-options.h"
+#include "../src/dock/app-menu.h"
 #include "../src/panel/app-activate.h"
 #include "check.h"
 #include "helpers.h"
@@ -569,6 +571,69 @@ main(void)
 			}, @[]), original.absoluteString) != nil,
 			    "Invalid bookmark data falls back to the "
 			    "serialized URL");
+		}
+		{
+			NSString *recentDir = [temporary
+			    stringByAppendingPathComponent:@"recent"];
+			NSURL *doc4 = [NSURL fileURLWithPath:[recentDir
+			    stringByAppendingPathComponent:@"doc4.txt"]];
+			NSURL *doc3 = [NSURL fileURLWithPath:[recentDir
+			    stringByAppendingPathComponent:@"doc3.txt"]];
+			NSData *bm4, *bm3, *arch4, *arch3;
+			NSString *sfl4 = [recentDir
+			    stringByAppendingPathComponent:@"test.bundle.sfl4"];
+			NSString *sfl3 = [recentDir
+			    stringByAppendingPathComponent:@"test.bundle.sfl3"];
+			NSArray<NSURL *> *found;
+
+			check_that(mak4_app_menu_client_port_slot() != NULL,
+			    "HIServices Dock client port slot resolves on "
+			    "this macOS build");
+			[files createDirectoryAtPath:recentDir
+			    withIntermediateDirectories:YES attributes:nil
+			    error:nil];
+			[@"four" writeToURL:doc4 atomically:YES
+			    encoding:NSUTF8StringEncoding error:nil];
+			[@"three" writeToURL:doc3 atomically:YES
+			    encoding:NSUTF8StringEncoding error:nil];
+			bm4 = [doc4 bookmarkDataWithOptions:0
+			    includingResourceValuesForKeys:nil
+			    relativeToURL:nil error:nil];
+			bm3 = [doc3 bookmarkDataWithOptions:0
+			    includingResourceValuesForKeys:nil
+			    relativeToURL:nil error:nil];
+			arch4 = [NSKeyedArchiver
+			    archivedDataWithRootObject:@{
+				@"items": @[@{
+					@"visibility": @0,
+					@"Bookmark": bm4
+				}]
+			    } requiringSecureCoding:NO error:nil];
+			arch3 = [NSKeyedArchiver
+			    archivedDataWithRootObject:@{
+				@"items": @[@{
+					@"visibility": @0,
+					@"Bookmark": bm3
+				}]
+			    } requiringSecureCoding:NO error:nil];
+			[arch4 writeToFile:sfl4 atomically:YES];
+			[arch3 writeToFile:sfl3 atomically:YES];
+			found = mak4_dock_recent_documents_at(recentDir,
+			    @"Test.Bundle", 10);
+			check_that(found.count == 1 &&
+			    [[found[0] URLByStandardizingPath]
+			    isEqual:[doc4 URLByStandardizingPath]],
+			    "Recent documents prefer .sfl4 over .sfl3 when "
+			    "both exist");
+			[files removeItemAtPath:sfl4 error:nil];
+			found = mak4_dock_recent_documents_at(recentDir,
+			    @"Test.Bundle", 10);
+			check_that(found.count == 1 &&
+			    [[found[0] URLByStandardizingPath]
+			    isEqual:[doc3 URLByStandardizingPath]],
+			    "Recent documents fall back to .sfl3 when .sfl4 "
+			    "is absent");
+			[files removeItemAtPath:recentDir error:nil];
 		}
 		[files removeItemAtPath:temporary error:nil];
 		return check_finish("Task model");

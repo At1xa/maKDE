@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../src/dock/app-menu.h"
 #include "../src/menubar/appkit-method.h"
 
 @interface DockMenuProbe : NSObject <NSApplicationDelegate>
@@ -160,6 +161,8 @@ main(void)
 			subsystem = clientSubsystem();
 			require(subsystem && unserialize,
 			    "HIServices Dock client subsystem not found");
+			require(mak4_app_menu_client_port_slot() != NULL,
+			    "HIServices Dock client port slot not found");
 
 			request.msgh_size = sizeof(request);
 			request.msgh_id = 0x17aed;

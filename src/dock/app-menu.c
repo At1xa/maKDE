@@ -26,17 +26,29 @@ mak4_app_menu_client_port_slot(void)
 
 	for (int i = 0; code && getter && i < 80; i++) {
 		int64_t jump = code[i] & 0x3FFFFFF;
-		uint32_t adrp, store;
+		uint32_t adrp, next, store;
 		int64_t pages;
+		uintptr_t base;
+
 		if (jump & 0x2000000) jump -= 0x4000000;
 		if ((code[i] & 0xFC000000) != 0x94000000 || (const void *)(code + i + jump) != getter)
 			continue;
-		adrp = code[i + 1]; store = code[i + 2];
-		if ((adrp & 0x9F000000) != 0x90000000 || (store & 0xFFC0001F) != 0xB9000000 || ((store >> 5) & 31) != (adrp & 31))
+		adrp = code[i + 1];
+		next = code[i + 2];
+		if ((adrp & 0x9F000000) != 0x90000000)
 			return NULL;
 		pages = ((adrp >> 29) & 3) | (((adrp >> 5) & 0x7FFFF) << 2);
 		if (pages & 0x100000) pages -= 0x200000;
-		return (const mach_port_t *)((((uintptr_t)(code + i + 1)) & ~0xfffUL) + ((uint64_t)pages << 12) + ((store >> 10) & 0xFFF) * 4);
+		base = (((uintptr_t)(code + i + 1)) & ~0xfffUL) + ((uint64_t)pages << 12);
+		if ((next & 0xFFC0001F) == 0xB9000000 && ((next >> 5) & 31) == (adrp & 31))
+			return (const mach_port_t *)(base + ((next >> 10) & 0xFFF) * 4);
+		if ((next & 0xFF800000) == 0x91000000 && ((next >> 5) & 31) == (adrp & 31)) {
+			uintptr_t imm = (uintptr_t)((next >> 10) & 0xFFF) << (((next >> 22) & 1) ? 12 : 0);
+			store = code[i + 3];
+			if ((store & 0xFFC0001F) == 0xB9000000 && ((store >> 5) & 31) == (next & 31))
+				return (const mach_port_t *)(base + imm + ((store >> 10) & 0xFFF) * 4);
+		}
+		return NULL;
 	}
 	return NULL;
 }

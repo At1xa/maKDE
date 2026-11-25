@@ -3,6 +3,8 @@
 
 #import <AppKit/AppKit.h>
 
+NSArray<NSURL *> *mak4_dock_recent_documents_at(NSString *directory,
+    NSString *bundle, NSUInteger limit);
 NSArray<NSURL *> *mak4_dock_recent_documents(NSString *bundle,
     NSUInteger limit);
 int mak4_dock_opens_at_login(NSURL *app);

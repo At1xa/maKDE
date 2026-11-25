@@ -874,7 +874,7 @@ probe-menu-companions: $(MENU_PATCH_OBJECTS)
 .PHONY: probe-dock-menu
 probe-dock-menu:
 	@mkdir -p build/probe/dock-menu
-	$(OBJC) scripts/dock-menu-probe.m build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
+	$(OBJC) scripts/dock-menu-probe.m build/app-menu.o build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
 	build/probe/dock-menu/probe
 build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
 build/status-transport.o: src/menubar/status-transport.c src/menubar/status-transport.h src/menubar/status-pixels.h src/process.h
@@ -1470,6 +1470,7 @@ test-status-notice-live: build/status-notice-live-test
 build/native-titles.o: src/menubar/native-titles.c src/objc.h src/menubar/native-titles.h src/menubar/appkit-method.h
 build/appkit-method.o: src/menubar/appkit-method.c src/menubar/appkit-method.h src/menubar/image-uuid.h src/objc-hook.h
 probe-dock-menu probe-status-lifecycle probe-status-window: build/appkit-method.o build/image-uuid.o
+probe-dock-menu: build/app-menu.o
 build/reveal-notice.o: src/menubar/reveal-notice.c src/menubar/reveal-notice.h
 build/reveal-notice-test: tests/reveal-notice.c src/menubar/reveal-notice.c src/menubar/reveal-notice.h | build
 	$(C99S) $< -o $@
