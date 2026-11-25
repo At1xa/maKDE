@@ -121,7 +121,7 @@ mak4_clock_build(struct mak4_clock_renderer *clock, double unix_time)
 	CTLineRef space;
 
 	cleartext(clock);
-	if (!clock->enabled || clock->contentHeight <= 0) {
+	if (!clock->enabled || !isfinite(clock->contentHeight) || clock->contentHeight <= 0) {
 		mak4_clock_clear(clock);
 		return;
 	}

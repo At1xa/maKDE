@@ -42,7 +42,7 @@ scan(void *value, CFMutableDataRef output)
 	Ivar ivar;
 	CGRect frame, screen;
 	struct Mak4MinimizeTarget target;
-	unsigned long i, j, k, count;
+	unsigned long i, j, k, m, count;
 	int pid;
 	double top = 0;
 	uint64_t result = UINT64_C(14695981039346656037);
@@ -69,7 +69,15 @@ scan(void *value, CFMutableDataRef output)
 		if (output) MSG(void, applet, "layoutSubtreeIfNeeded");
 		items = MSG(id, applet, "items");
 		buttons = MSG(id, applet, "taskButtons");
-		for (j = 0; j < mak4_count(buttons); j++) {
+		for (j = 0, m = 0; j < mak4_count(buttons) && m < mak4_count(items); j++, m++) {
+			id item = mak4_at(items, m);
+			while (m < mak4_count(items) &&
+			    MSG1(BOOL, MSG1(id, item, "objectForKey:", id, (id)CFSTR("role")),
+			         "isEqual:", id, (id)CFSTR("spacer"))) {
+				if (++m < mak4_count(items))
+					item = mak4_at(items, m);
+			}
+			if (m >= mak4_count(items)) break;
 			frame = icon_rect(mak4_at(buttons, j));
 			if (output) {
 				target.icon = MSG1(CGRect, window, "convertRectToScreen:", CGRect, frame);
@@ -80,7 +88,7 @@ scan(void *value, CFMutableDataRef output)
 			} else {
 				result = hash(result, &frame, sizeof(frame));
 			}
-			pids = MSG1(id, mak4_at(items, j), "objectForKey:", id, (id)CFSTR("pids"));
+			pids = MSG1(id, item, "objectForKey:", id, (id)CFSTR("pids"));
 			count = mak4_count(pids);
 			if (!output) result = hash(result, &count, sizeof(count));
 			for (k = 0; k < count; k++) {

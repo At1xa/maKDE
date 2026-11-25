@@ -10,8 +10,11 @@
 static CGFloat
 channel(CGFloat value, CGFloat alpha)
 {
-	double c = mak4_icon_component(value * alpha, alpha, 0.7) / alpha;
+	double c;
 
+	if (value <= 0)
+		return 0;
+	c = mak4_icon_component(value * alpha, alpha, 0.7) / alpha;
 	return c < 1 ? c : 1;
 }
 

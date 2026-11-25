@@ -9,8 +9,12 @@ mak4_window_descriptions(CFArrayRef numbers)
 	CFMutableArrayRef ids;
 	CFArrayRef result;
 	CFTypeRef number;
-	CFIndex i, count = CFArrayGetCount(numbers);
+	CFIndex i, count;
 	int64_t value;
+
+	if (!numbers)
+		return NULL;
+	count = CFArrayGetCount(numbers);
 
 	if (!count)
 		return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);

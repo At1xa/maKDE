@@ -15,8 +15,8 @@ mak4_task_minimum_width(double height, struct mak4_task_insets m)
 	double base = fmin(height, 48), available;
 	if (base <= 0) return 0;
 	available = base - m.top - m.bottom;
-	return base + m.left + m.right - minimum_margin(m.top, available) -
-	    minimum_margin(m.bottom, available);
+	return fmax(0, base + m.left + m.right - minimum_margin(m.top, available) -
+	    minimum_margin(m.bottom, available));
 }
 
 static double
@@ -48,7 +48,8 @@ struct mak4_task_icon
 mak4_task_icon(double width, double height, double minimum, struct mak4_task_insets m, double scale)
 {
 	struct mak4_task_rect box = mak4_task_icon_box(width, height, minimum, m);
-	double size = round(mak4_task_rounded_icon_size((int)fmin(box.width, box.height)) * scale) / scale;
+	double s = scale > 0 ? scale : 1;
+	double size = round(mak4_task_rounded_icon_size((int)fmin(box.width, box.height)) * s) / s;
 	return (struct mak4_task_icon){(width - size) / 2, box.y + (box.height - size) / 2, size};
 }
 

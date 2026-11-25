@@ -79,13 +79,18 @@ mak4_badge_prepare(struct mak4_badge_layout *badge, CFStringRef text,
 	struct mak4_badge_layout next = {0};
 	double height = mak4_task_badge_height(icon), band, pixel;
 
-	if (!text || !mak4_task_badge_visible(box) || height <= 0) {
+	if (!text || !CFStringGetLength(text) || !mak4_task_badge_visible(box) || height <= 0) {
 		mak4_badge_clear(badge);
 		return 1;
 	}
 	band = fmin(36, round(height));
 	if (!(next.line = line(text, family, 100, colors->text, &next)))
 		return 0;
+	if (next.ascent + next.descent <= 0) {
+		CFRelease(next.line);
+		mak4_badge_clear(badge);
+		return 1;
+	}
 	pixel = fmax(5, 100 * band / (next.ascent + next.descent));
 	CFRelease(next.line);
 	if (!(next.line = line(text, family, pixel, colors->text, &next)))

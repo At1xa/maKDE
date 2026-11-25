@@ -86,11 +86,17 @@ CGImageRef
 tray_art_create_cell(double width, double height, double scale,
     CGImageRef icon, const char *label, CGColorRef color)
 {
-	CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-	CGContextRef context = CGBitmapContextCreate(NULL, (size_t)ceil(width * scale),
+	CGColorSpaceRef space;
+	CGContextRef context;
+	CGImageRef image;
+
+	if (!isfinite(width) || !isfinite(height) || !isfinite(scale) ||
+	    width <= 0 || height <= 0 || scale <= 0)
+		return NULL;
+	space = CGColorSpaceCreateDeviceRGB();
+	context = CGBitmapContextCreate(NULL, (size_t)ceil(width * scale),
 	    (size_t)ceil(height * scale), 8, 0, space,
 	    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
-	CGImageRef image;
 
 	CGColorSpaceRelease(space);
 	if (!context) return NULL;

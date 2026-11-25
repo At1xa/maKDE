@@ -54,8 +54,8 @@ done:
 static void
 release(struct mak4_menu_query *query)
 {
-	if (--query->references) return;
-	Block_release(query->finished);
+	if (__atomic_sub_fetch(&query->references, 1, __ATOMIC_ACQ_REL)) return;
+	if (query->finished) Block_release(query->finished);
 	free(query);
 }
 
@@ -65,7 +65,7 @@ mak4_menu_query_start(pid_t pid, mak4_menu_attribute attribute, void (^finished)
 	struct mak4_menu_query *query = calloc(1, sizeof(*query));
 	if (!query) abort();
 	query->references = 2;
-	query->finished = Block_copy(finished);
+	query->finished = finished ? Block_copy(finished) : NULL;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
 		AXUIElementRef app = AXUIElementCreateApplication(pid);
 		CFArrayRef items;
@@ -73,7 +73,8 @@ mak4_menu_query_start(pid_t pid, mak4_menu_attribute attribute, void (^finished)
 		items = mak4_menu_query_items(app, attribute);
 		CFRelease(app);
 		dispatch_async(dispatch_get_main_queue(), ^{
-			if (!query->stopped) query->finished(items);
+			if (!__atomic_load_n(&query->stopped, __ATOMIC_ACQUIRE) && query->finished)
+				query->finished(items);
 			CFRelease(items);
 			release(query);
 		});
@@ -84,7 +85,6 @@ mak4_menu_query_start(pid_t pid, mak4_menu_attribute attribute, void (^finished)
 void
 mak4_menu_query_stop(struct mak4_menu_query *query)
 {
-	if (!query || query->stopped) return;
-	query->stopped = 1;
+	if (!query || __atomic_exchange_n(&query->stopped, 1, __ATOMIC_ACQ_REL)) return;
 	release(query);
 }

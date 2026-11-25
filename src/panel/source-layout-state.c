@@ -88,7 +88,7 @@ int
 mak4_layout_snapshot_matches(const struct mak4_layout_snapshot *snapshot, CFArrayRef frames)
 {
 	CFIndex i, j;
-	if (!snapshot || snapshot->count != CFArrayGetCount(frames)) return 0;
+	if (!snapshot || !frames || snapshot->count != CFArrayGetCount(frames)) return 0;
 	for (i = 0; i < snapshot->count; i++) {
 		CFDictionaryRef frame = CFArrayGetValueAtIndex(frames, i);
 		const struct field *field;

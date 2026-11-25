@@ -18,14 +18,14 @@ mak4_docking_saved(const struct mak4_docking *state, const char *key)
 }
 
 int mak4_docking_current(const struct mak4_docking *s, const char *k) {
-	return s->desktop && !strcmp(s->desktop, k);
+	return s && k && s->desktop && !strcmp(s->desktop, k);
 }
 
 int
 mak4_docking_adopt(struct mak4_docking *state, const char *key)
 {
 	char *copy;
-	if (mak4_docking_current(state, key)) return 0;
+	if (!state || !key || !*key || mak4_docking_current(state, key)) return 0;
 	if (!(copy = strdup(key))) abort();
 	free(state->desktop);
 	state->desktop = copy;

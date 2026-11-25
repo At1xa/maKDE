@@ -58,6 +58,8 @@ optStr(id v)
 	tray_cell_free(_cell);
 	_cell = NULL;
 	tray_expander_clear((__bridge void *)self.layer);
+	if (!_pixels)
+		self.layer.contents = nil;
 }
 
 - (void)setPixels:(id)pixels
@@ -112,7 +114,8 @@ optStr(id v)
 
 	if (!self.applet || NSIsEmptyRect(self.bounds))
 		return;
-	scale = self.window.backingScaleFactor ?: self.pixelsScale ?: 1;
+	scale = self.window.backingScaleFactor > 0 ? self.window.backingScaleFactor :
+	    (self.pixelsScale > 0 ? self.pixelsScale : 1);
 	/* The expander animates its two arrows in sublayers. */
 	if ([self.applet isEqual:@"controlcenter"]) {
 		self.wantsLayer = YES;

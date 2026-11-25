@@ -19,7 +19,20 @@ static long
 startup(void)
 {
 	const char *v = getenv("MAK4_PANEL_STARTUP");
-	return v && *v ? strtol(v, NULL, 10) : STARTUP;
+	char *end;
+	long n;
+
+	if (!v || !*v) return STARTUP;
+	errno = 0;
+	n = strtol(v, &end, 10);
+	return (!errno && end != v && !*end && n >= 0) ? n : STARTUP;
+}
+
+static time_t
+monotonic_sec(void)
+{
+	struct timespec ts;
+	return clock_gettime(CLOCK_MONOTONIC, &ts) == 0 ? ts.tv_sec : time(NULL);
 }
 
 static int
@@ -87,7 +100,7 @@ main(int argc, char **argv)
 	action.sa_handler = stop;
 	sigaction(SIGTERM, &action, NULL);
 	sigaction(SIGINT, &action, NULL);
-	started = time(NULL);
+	started = monotonic_sec();
 	if ((host = fork()) < 0) { perror("panel session fork"); return 1; }
 	if (host == 0) {
 		signal(SIGTERM, SIG_DFL);
@@ -100,7 +113,7 @@ main(int argc, char **argv)
 	sigprocmask(SIG_SETMASK, &old, NULL);
 	while (waitpid(host, &status, 0) < 0)
 		if (errno != EINTR) return 1;
-	if (guard_module && !stopping && time(NULL) - started >= startup()) {
+	if (guard_module && !stopping && monotonic_sec() - started >= startup()) {
 		fprintf(stderr, "panel host ended unexpectedly (%s %d); "
 		    "restoring the native menu bar and Dock\n",
 		    WIFSIGNALED(status) ? "signal" : "status",

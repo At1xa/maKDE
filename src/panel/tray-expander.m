@@ -69,17 +69,18 @@ tray_expander_show(void *target, double width, double height, double scale,
 	CALayer *layer = (__bridge CALayer *)target, *down = glyph(layer, @"down", 1),
 	    *up = glyph(layer, @"up", 1), *shown = down.presentationLayer ?: down;
 	NSNumber *was = [layer valueForKey:expandedkey];
-	double to = expanded ? 1 : 0, from = was ? 1 - shown.opacity : to;
+	int want = expanded != 0;
+	double to = want ? 1 : 0, from = was ? 1 - shown.opacity : to;
 
 	[CATransaction begin];
 	[CATransaction setDisableActions:YES];
 	place(down, "arrow-down", width, height, scale, hovered);
 	place(up, "arrow-up", width, height, scale, hovered);
-	if (!was || [was intValue] != expanded) {
+	if (!was || [was intValue] != want) {
 		double dur = fabs(to - from) * 0.1;
 		turn(down, from, to, dur);
 		turn(up, from, to, dur);
-		[layer setValue:@(expanded) forKey:expandedkey];
+		[layer setValue:@(want) forKey:expandedkey];
 	}
 	[CATransaction commit];
 }

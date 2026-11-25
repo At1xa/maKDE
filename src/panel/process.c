@@ -216,9 +216,16 @@ mak4_panel_spawn(const char *path, const char *log, char *const argv[],
 		if (serving >= 0) close(serving);
 		return -1;
 	}
-	if (pipe(fd) < 0 || fcntl(fd[0], F_SETFD, FD_CLOEXEC) < 0 ||
+	if (pipe(fd) < 0) {
+		perror("panel-process: readiness pipe");
+		if (serving >= 0) close(serving);
+		return -1;
+	}
+	if (fcntl(fd[0], F_SETFD, FD_CLOEXEC) < 0 ||
 	    fcntl(fd[1], F_SETFD, FD_CLOEXEC) < 0) {
 		perror("panel-process: readiness pipe");
+		close(fd[0]);
+		close(fd[1]);
 		if (serving >= 0) close(serving);
 		return -1;
 	}
@@ -226,6 +233,9 @@ mak4_panel_spawn(const char *path, const char *log, char *const argv[],
 		;
 	if (!(env = calloc(n + 2, sizeof(*env)))) {
 		perror("panel-process");
+		close(fd[0]);
+		close(fd[1]);
+		if (serving >= 0) close(serving);
 		return -1;
 	}
 	env[0] = "MAK4_PANEL_READY_FD=3";

@@ -1091,10 +1091,11 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 				[self publishFadeWindows];
 			_trayLayout = nil;
 			for (NSDictionary *item in data[@"surfaces"]) {
-				if ([item isKindOfClass:NSDictionary.class] &&
-				    [item[@"port"] isKindOfClass:NSString.class])
+				if (![item isKindOfClass:NSDictionary.class])
+					continue;
+				if ([item[@"port"] isKindOfClass:NSString.class])
 					[_sourceLayouts forgetPort:item[@"port"]];
-				if ([item[@"raster"] boolValue])
+				if ([item[@"raster"] boolValue] && item[@"window"])
 					[wanted addObject:item[@"window"]];
 			}
 			pixels = _trayPixels[@(pid)];

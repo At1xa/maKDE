@@ -45,9 +45,11 @@
 		NSMutableArray *wire = [NSMutableArray new];
 		for (NSDictionary *frame in frames) {
 			NSMutableDictionary *enc = [frame mutableCopy];
-			if ([frame[@"frame"] isKindOfClass:NSValue.class])
+			if ([frame[@"frame"] isKindOfClass:NSValue.class] &&
+			    ![frame[@"frame"] isKindOfClass:NSNumber.class])
 				enc[@"frame"] = NSStringFromRect([frame[@"frame"] rectValue]);
-			if ([frame[@"cell"] isKindOfClass:NSValue.class])
+			if ([frame[@"cell"] isKindOfClass:NSValue.class] &&
+			    ![frame[@"cell"] isKindOfClass:NSNumber.class])
 				enc[@"cell"] = NSStringFromSize([frame[@"cell"] sizeValue]);
 			[wire addObject:enc];
 		}

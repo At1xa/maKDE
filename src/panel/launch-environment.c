@@ -7,7 +7,9 @@ mak4_launch_environment(CFDictionaryRef environment)
 {
 	CFMutableDictionaryRef copy;
 
-	copy = CFDictionaryCreateMutableCopy(NULL, 0, environment);
+	copy = environment ? CFDictionaryCreateMutableCopy(NULL, 0, environment) :
+	    CFDictionaryCreateMutable(NULL, 1, &kCFTypeDictionaryKeyCallBacks,
+	                              &kCFTypeDictionaryValueCallBacks);
 	/* LaunchServices merges overrides with the launcher's environment. */
 	if (copy)
 		CFDictionarySetValue(copy, CFSTR("ELECTRON_RUN_AS_NODE"),

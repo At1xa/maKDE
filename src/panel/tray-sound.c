@@ -39,8 +39,10 @@ static void *changedcontext;
 const char *
 tray_sound_icon(int muted_val, double vol)
 {
-	long percent = lround(vol * 100);
-	if (muted_val || percent == 0) return "audio-volume-muted";
+	long percent;
+	if (muted_val || !isfinite(vol) || vol <= 0) return "audio-volume-muted";
+	percent = lround(vol * 100);
+	if (percent <= 0) return "audio-volume-muted";
 	if (percent <= 25) return "audio-volume-low";
 	if (percent <= 75) return "audio-volume-medium";
 	return "audio-volume-high";

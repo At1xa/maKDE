@@ -22,8 +22,14 @@ mak4_menu_actions_create(dispatch_queue_t queue)
 	struct mak4_menu_actions *actions = calloc(1, sizeof(*actions));
 	if (!actions) return NULL;
 	if (pthread_mutex_init(&actions->lock, NULL)) { free(actions); return NULL; }
-	actions->queue = queue ? queue : dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0);
-	dispatch_retain(actions->queue);
+	if (queue) {
+		actions->queue = queue;
+		dispatch_retain(actions->queue);
+	} else {
+		dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
+		    DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
+		actions->queue = dispatch_queue_create("org.mak4.menu-actions", attr);
+	}
 	actions->work = dispatch_group_create();
 	return actions;
 }

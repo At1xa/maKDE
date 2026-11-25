@@ -72,8 +72,11 @@ static NSImage *sharedFileIcon(NSString *urlString){
 - (void)setScale:(CGFloat)scale{if(_scale!=scale){_scale=scale;_highlighted=nil;self.needsDisplay=YES;}}
 - (NSImage *)highlightedIcon{
  if(_highlighted || !_iconImage)return _highlighted ?: _iconImage;
- CGFloat scale=_scale ?: 2;size_t w=(size_t)lround(NSWidth(_iconRect)*scale),h=(size_t)lround(NSHeight(_iconRect)*scale);if(!w || !h)return _iconImage;
+ CGFloat scale=_scale > 0 ? _scale : 2;
+ if(NSWidth(_iconRect)<=0 || NSHeight(_iconRect)<=0)return _iconImage;
+ size_t w=(size_t)lround(NSWidth(_iconRect)*scale),h=(size_t)lround(NSHeight(_iconRect)*scale);if(!w || !h)return _iconImage;
  CGContextRef context __attribute__((cleanup(releaseContext)))=mak4_task_art_context(w,h);
+ if(!context)return _iconImage;
  [NSGraphicsContext saveGraphicsState];NSGraphicsContext.currentContext=[NSGraphicsContext graphicsContextWithCGContext:context flipped:NO];
  [_iconImage drawInRect:NSMakeRect(0,0,w,h) fromRect:_iconContent operation:NSCompositingOperationCopy fraction:1];
  [NSGraphicsContext restoreGraphicsState];mak4_icon_highlight((uint8_t *)CGBitmapContextGetData(context),w*h,0.7);

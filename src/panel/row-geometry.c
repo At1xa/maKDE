@@ -1,4 +1,5 @@
 #include <math.h>
+#include <stddef.h>
 #include "row-geometry.h"
 
 struct mak4_row_layout
@@ -39,6 +40,8 @@ mak4_row_get(struct mak4_row_cache *cache, double available,
 {
 	struct mak4_row_layout layout;
 
+	if (!cache)
+		return NULL;
 	if (cache->valid && cache->available == available && cache->minimum_tasks == minimum_tasks &&
 	    cache->requested.menu == requested.menu && cache->requested.tasks == requested.tasks &&
 	    cache->requested.status == requested.status && cache->requested.clock == requested.clock)
@@ -54,7 +57,7 @@ mak4_row_get(struct mak4_row_cache *cache, double available,
 		fixed.tasks = 0;
 		room = available - mak4_row_layout(1e9, fixed).required;
 		if (fixed.menu > 0 || fixed.status > 0 || fixed.clock > 0) room -= 4;
-		if (room >= minimum_tasks) {
+		if (room > 0 && room >= minimum_tasks) {
 			requested.tasks = fmin(requested.tasks, room);
 			layout = mak4_row_layout(available, requested);
 		}

@@ -34,14 +34,22 @@ tray_keyboard_format(size_t sources, const char *language, char *icon, size_t ic
     char *label, size_t labelsize)
 {
 	char *dash;
-	snprintf(icon, iconsize, "%s", "");
-	snprintf(label, labelsize, "%s", "");
+	int has_label = 0;
+
+	if (icon && iconsize) icon[0] = '\0';
+	if (label && labelsize) label[0] = '\0';
 	if (sources <= 1) return;
 	if (language && *language) {
-		snprintf(label, labelsize, "%s", language);
-		if ((dash = strchr(label, '-'))) *dash = '\0';
+		if (label && labelsize) {
+			snprintf(label, labelsize, "%s", language);
+			if ((dash = strchr(label, '-'))) *dash = '\0';
+			has_label = label[0] != '\0';
+		} else {
+			has_label = language[0] != '-';
+		}
 	}
-	snprintf(icon, iconsize, "%s", *label ? "" : "input-keyboard");
+	if (icon && iconsize)
+		snprintf(icon, iconsize, "%s", has_label ? "" : "input-keyboard");
 }
 
 void

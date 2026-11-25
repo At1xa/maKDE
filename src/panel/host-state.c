@@ -84,7 +84,11 @@ mak4_host_menu_end_get(const struct mak4_host_state *state, pid_t pid, double *e
 int
 mak4_host_menu_end_set(struct mak4_host_state *state, pid_t pid, double end)
 {
-	ssize_t idx = find_menu(state, pid);
+	ssize_t idx;
+
+	if (!state)
+		return 0;
+	idx = find_menu(state, pid);
 	if (idx >= 0) {
 		if (state->menus[idx].end == end)
 			return 0;

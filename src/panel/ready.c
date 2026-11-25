@@ -53,5 +53,8 @@ void mak4_panel_ready_dock(int pending) {
 	dock_pending = pending;
 	if (!pending && final_pending) mak4_panel_ready();
 }
-void mak4_panel_ready_hold(void) { held = 1; }
-void mak4_panel_ready_release(void) { held = 0; if (final_pending) mak4_panel_ready(); }
+void mak4_panel_ready_hold(void) { held++; }
+void mak4_panel_ready_release(void) {
+	if (held > 0) held--;
+	if (!held && final_pending) mak4_panel_ready();
+}
