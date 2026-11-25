@@ -100,6 +100,7 @@ main(int argc, char **argv)
 		int resident = getenv("MAK4_TEST_RESIDENT") != NULL;
 		NSWindow *window;
 		NSButton *close;
+		NSStatusItem *statusItem = nil;
 		Class tracker, factory;
 
 		CHECK((argc == 4 || argc == 5) && realpath(argv[1], source));
@@ -116,6 +117,12 @@ main(int argc, char **argv)
 		    NSWindowStyleMaskMiniaturizable backing:NSBackingStoreBuffered defer:YES];
 		window.releasedWhenClosed = NO;
 		close = [window standardWindowButton:NSWindowCloseButton];
+		if (!strcmp(argv[2], "mak4_menubar_status_call")) {
+			statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:22];
+			statusItem.button.title = @"T";
+			statusItem.visible = YES;
+			test_pump_runloop_until(nil, 0.05);
+		}
 
 		image = dlopen(path, RTLD_NOW);
 		CHECK(image && mapped(path));
@@ -132,6 +139,8 @@ main(int argc, char **argv)
 		} else {
 			Call call = (Call)dlsym(image, argv[2]);
 			CHECK(call && !strncmp(call("set", argument), "PASS", 4));
+			if (statusItem)
+				CHECK(strstr(call("verify", ""), "hosted=1,") != NULL);
 			draw(close);
 			CHECK(!strncmp(call(argv[3], ""), "PASS", 4) &&
 			    !strncmp(call("set", argument), "PASS", 4));
@@ -164,6 +173,11 @@ main(int argc, char **argv)
 				CHECK(dlclose(image) == 0);
 			}
 			test_pump_runloop_until(nil, 1.2);
+			if (statusItem) {
+				[statusItem.button setNeedsDisplay:YES];
+				draw(statusItem.button);
+				[NSStatusBar.systemStatusBar removeStatusItem:statusItem];
+			}
 			[window close];
 			printf("PASS: %s re-arms twice after resident retirement\n", basename(source));
 			return 0;
@@ -173,6 +187,12 @@ main(int argc, char **argv)
 			test_pump_runloop_until(^BOOL{ return !mapped(p); }, 2);
 		}
 		CHECK(!mapped(path));
+		if (statusItem) {
+			CHECK(!leftover("MAK4StatusView_"));
+			[statusItem.button setNeedsDisplay:YES];
+			draw(statusItem.button);
+			[NSStatusBar.systemStatusBar removeStatusItem:statusItem];
+		}
 		[close setNeedsDisplay:YES];
 		draw(close);
 		if ((tracker = leftover("MAK4ButtonTracker_"))) {

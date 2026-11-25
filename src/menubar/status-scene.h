@@ -1,7 +1,7 @@
 #ifndef MAK4_STATUS_SCENE_H
 #define MAK4_STATUS_SCENE_H
 
-void *mak4_status_scene_windows(void);
+void *mak4_status_scene_windows(int *unresolved);
 void *mak4_status_scene_representative(void *replicas);
 void mak4_status_scene_retire_window(void *window);
 void mak4_status_scene_restore_window(void *window);

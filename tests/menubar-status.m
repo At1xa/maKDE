@@ -1462,7 +1462,8 @@ main(int argc, char **argv)
 				    "AppKit.NSHostedViewSceneWindow");
 				struct StatusFixture fix;
 				NSWindow *(^makeScene)(NSString *, BOOL);
-				NSWindow *scenes[6];
+				NSWindow *scenes[6], *late = nil;
+				SceneProbeView *lateView = nil;
 				size_t i;
 
 				require(sceneWindow != nil,
@@ -1500,6 +1501,8 @@ main(int argc, char **argv)
 				    @"com.apple.menuextra.focus", YES);
 				scenes[5] = makeScene(
 				    @"com.apple.menuextra.focus", NO);
+				late = makeScene(nil, YES);
+				lateView = late.contentView.subviews.firstObject;
 				@try {
 					require(strncmp(invoke("set",
 					    fix.directory.UTF8String),
@@ -1523,6 +1526,13 @@ main(int argc, char **argv)
 					    !scenes[5].visible,
 					    "unmapped built-in scene replicas "
 					    "stayed visible");
+					require(late.visible,
+					    "unresolved scene retired early");
+					lateView.sceneIdentifier =
+					    @"com.apple.menuextra.bluetooth";
+					pumpUntil(^BOOL {
+						return !late.visible;
+					});
 					[scenes[0] orderFrontRegardless];
 					[scenes[0] orderFront:nil];
 					[scenes[4] orderFrontRegardless];
@@ -1533,7 +1543,8 @@ main(int argc, char **argv)
 					invoke("restore", "");
 					require(scenes[0].visible &&
 					    scenes[2].visible &&
-					    scenes[4].visible,
+					    scenes[4].visible &&
+					    late.visible,
 					    "originally visible scene replicas "
 					    "did not restore");
 					require(!scenes[1].visible &&
@@ -1545,6 +1556,7 @@ main(int argc, char **argv)
 					for (i = 0; i < sizeof(scenes) /
 					    sizeof(scenes[0]); i++)
 						[scenes[i] close];
+					[late close];
 					cleanupFixture(&fix);
 				}
 				puts("PASS: scene replicas and clock retired "

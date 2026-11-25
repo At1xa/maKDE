@@ -31,6 +31,7 @@
 #include "title-controller.h"
 
 #ifdef MAK4_STATUS_CAPABILITY
+#include <ApplicationServices/ApplicationServices.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include "status-offer.h"
@@ -431,6 +432,23 @@ static int unsent(struct mak4_owner *owner, const char *name, const char *comman
 	}
 }
 
+#ifdef MAK4_STATUS_CAPABILITY
+static void
+wake_status_accessibility(pid_t pid)
+{
+	AXUIElementRef app;
+	CFTypeRef children = NULL;
+
+	if (!AXIsProcessTrusted() || !(app = AXUIElementCreateApplication(pid)))
+		return;
+	AXUIElementSetMessagingTimeout(app, 0.25f);
+	if (AXUIElementCopyAttributeValue(app, kAXChildrenAttribute, &children) == kAXErrorSuccess &&
+	    children)
+		CFRelease(children);
+	CFRelease(app);
+}
+#endif
+
 static int
 apply(pid_t pid, const char *name, const char *command)
 {
@@ -475,6 +493,8 @@ apply(pid_t pid, const char *name, const char *command)
 			fprintf(stderr, "%s [%d]: status capability offer: %s (%d)\n",
 			    name, (int)pid, mach_error_string(offered), offered);
 	}
+	if (!strcmp(command, "set") || !strcmp(command, "refresh"))
+		wake_status_accessibility(pid);
 #endif
 
 	if ((rc = send_control(selected, pid, command, arg, reply, sizeof(reply), errbuf, sizeof(errbuf))) < 0)

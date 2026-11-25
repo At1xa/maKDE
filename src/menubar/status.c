@@ -140,6 +140,8 @@ static id entries, observers, proxies, configuration, rejected;
 static CGFloat height;
 static int installed, layoutpending, laying, scenesdirty, hostcustom, hostbuttons = 1;
 static dispatch_source_t scenetimer;
+static uint64_t sceneinterval;
+static unsigned sceneunresolved;
 static unsigned long generation, layouts, presents, unsupported, drags, skipped;
 static unsigned long observing, keptclasses, customs, autoadopted;
 static id publishedsurfaces, panelobservers, inertclocks, inertscenes, dragmonitor;
@@ -1562,7 +1564,7 @@ static void adopt(void) {
 	id windows, window, native, item;
 	unsigned long i;
 	if (!windowclass) return;
-	scenesdirty = 1; skipped = 0;
+	scenesdirty = 1; sceneunresolved = 0; skipped = 0;
 	MSG(void, rejected, "removeAllObjects");
 	native = mak4_status_native_items();
 	for (i = 0; i < mak4_count(native); i++) {
@@ -2097,21 +2099,24 @@ panellayout(id *shown, size_t n)
 }
 
 static void stopscenetimer(void) {
-	if (!scenetimer) return;
+	if (!scenetimer) { sceneinterval = 0; return; }
 	dispatch_source_cancel(scenetimer);
 	dispatch_release(scenetimer);
 	scenetimer = NULL;
+	sceneinterval = 0;
 }
 
 static void
 syncscenes(void)
 {
-	id windows = mak4_status_scene_windows(), names, name, copy, entry, window, replicas, clock;
+	id windows, names, name, copy, entry, window, replicas, clock;
 	const char *identifier, *applet;
 	Entry *d;
 	unsigned long i;
-	int found = 0;
+	int found = 0, unresolved = 0;
+	uint64_t interval = 0;
 
+	windows = mak4_status_scene_windows(&unresolved);
 	scenesdirty = 0;
 	for (i = mak4_count(inertclocks); i > 0; i--) {
 		clock = mak4_at(inertclocks, i - 1);
@@ -2170,15 +2175,28 @@ syncscenes(void)
 		if (!applet) found = d->raster = d->dirty = YES;
 		MSG1(void, entries, "addObject:", id, entry);
 	}
-	if (!found) stopscenetimer();
+	if (!unresolved)
+		sceneunresolved = 0;
+	if (unresolved && sceneunresolved < 20) {
+		++sceneunresolved;
+		interval = NSEC_PER_SEC / 4;
+	} else if (found)
+		interval = NSEC_PER_SEC;
+	if (!interval)
+		stopscenetimer();
 	else if (!scenetimer && (scenetimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,
 	    0, 0, dispatch_get_main_queue()))) {
 		dispatch_group_enter(mak4_calls());
 		dispatch_source_set_cancel_handler(scenetimer, ^{ dispatch_group_leave(mak4_calls()); });
 		dispatch_source_set_event_handler(scenetimer, ^{ scenesdirty = 1; schedulelayout(); });
-		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
-		    NSEC_PER_SEC, NSEC_PER_SEC / 4);
+		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+		    interval, interval / 4);
+		sceneinterval = interval;
 		dispatch_resume(scenetimer);
+	} else if (scenetimer && sceneinterval != interval) {
+		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
+		    interval, interval / 4);
+		sceneinterval = interval;
 	}
 }
 
@@ -2289,6 +2307,7 @@ restore(int keepcache)
 	mak4_work_area_notifications_restore();
 	++generation;
 	installed = layoutpending = scenesdirty = 0;
+	sceneunresolved = 0;
 	stopscenetimer();
 	removepairs(&observers);
 	copy = entries ? MSG(id, entries, "copy") : 0;
@@ -3055,20 +3074,35 @@ mak4_menubar_status_call(const char *command, const char *argument)
 
 static int disposeproxies(void) {
 	char prefix[128];
+	void *pool;
 	id all, type;
-	size_t n;
+	Class *list;
+	unsigned long total, i;
+	size_t n, count = 0, j;
 	if (keptclasses) return 0;
 	if (!proxies) return 1;
+	pool = objc_autoreleasePoolPush();
 	n = (size_t)snprintf(prefix, sizeof(prefix), "%s_", TEXT(MAK4_STATUS_CLASS));
 	all = MSG(id, proxies, "allObjects");
-	for (unsigned long i = 0; i < mak4_count(all); i++) {
+	total = mak4_count(all);
+	list = total ? malloc(total * sizeof(*list)) : NULL;
+	if (total && !list) {
+		objc_autoreleasePoolPop(pool);
+		return 0;
+	}
+	for (i = 0; i < total; i++) {
 		type = mak4_at(all, i);
 		if (!strncmp(class_getName((Class)type), prefix, n)) {
+			list[count++] = (Class)type;
 			MSG1(void, proxies, "removeObject:", id, type);
-			objc_disposeClassPair((Class)type);
 		}
 	}
 	mak4_assign(&proxies, 0);
+	/* Release all (__NSArrayI_Transfer) before freeing any Class pair. */
+	objc_autoreleasePoolPop(pool);
+	for (j = 0; j < count; j++)
+		objc_disposeClassPair(list[j]);
+	free(list);
 	return 1;
 }
 

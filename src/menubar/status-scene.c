@@ -361,11 +361,13 @@ int mak4_status_agent_ready(void) {
 }
 
 void *
-mak4_status_scene_windows(void)
+mak4_status_scene_windows(int *unresolved)
 {
 	id scenes = mb_dict(), windows = MSG(id, NSApp, "windows"), window, view, target, key, group;
 	CGSize size;
 
+	if (unresolved)
+		*unresolved = 0;
 	for (unsigned long i = 0, n = mak4_count(windows); i < n; i++) {
 		window = mak4_at(windows, i);
 		if (!mak4_status_scene_window(window))
@@ -373,8 +375,11 @@ mak4_status_scene_windows(void)
 		view = MSG(id, window, "contentView");
 		target = mak4_status_scene_item(view);
 		key = mb_getter(target, "accessibilityIdentifier");
-		if (!mak4_kind(key, "NSString") || !mak4_length(key))
+		if (!mak4_kind(key, "NSString") || !mak4_length(key)) {
+			if (view && unresolved)
+				*unresolved = 1;
 			continue;
+		}
 		if (!mak4_status_scene_builtin(mb_utf8(key)) && !mak4_status_scene_retired(window)) {
 			if (!MSG(id, view, "layer") || MSG(BOOL, view, "isHidden"))
 				continue;
