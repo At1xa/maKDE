@@ -243,24 +243,18 @@ ext_in_video_list(const char *ext)
 static int
 is_previewable(const char *file)
 {
-	static CFStringRef types[9];
-	static int inited;
+	const CFStringRef types[9] = {
+		CFSTR("public.image"), CFSTR("public.audiovisual-content"), CFSTR("public.audio"),
+		CFSTR("com.adobe.pdf"), CFSTR("com.adobe.postscript"),
+		CFSTR("com.adobe.encapsulated-postscript"), CFSTR("public.font"),
+		CFSTR("org.idpf.epub-container"), CFSTR("org.oasis-open.opendocument")
+	};
 	const char *ext = file_ext(file);
 	CFStringRef uti = uti_for_ext(ext);
 	int ok = 0;
 
 	if (!uti)
 		return 0;
-	if (!inited) {
-		static const char *const ids[9] = {
-			"public.image", "public.audiovisual-content", "public.audio", "com.adobe.pdf",
-			"com.adobe.postscript", "com.adobe.encapsulated-postscript", "public.font",
-			"org.idpf.epub-container", "org.oasis-open.opendocument"
-		};
-		for (int i = 0; i < 9; i++)
-			types[i] = CFStringCreateWithCString(NULL, ids[i], kCFStringEncodingASCII);
-		inited = 1;
-	}
 	for (size_t i = 0; i < 9 && !ok; i++)
 		if (UTTypeConformsTo(uti, types[i]))
 			ok = 1;

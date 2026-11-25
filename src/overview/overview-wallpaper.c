@@ -64,7 +64,8 @@ static void
 start_on_main(void *context)
 {
 	(void)context;
-	activate();
+	if (!unloading)
+		activate();
 	dispatch_group_leave(mak4_calls());
 }
 

@@ -105,8 +105,10 @@ mak4_folder_factory_install(id (*callback)(id, id), dispatch_group_t group)
 	replace_icon = callback;
 	work = group;
 	for (size_t i = 0; i < NHOOKS; i++)
-		if (method_getImplementation(hooks[i].method) != hooks[i].replacement)
-			hooks[i].original = method_setImplementation(hooks[i].method, hooks[i].replacement);
+		if (method_getImplementation(hooks[i].method) != hooks[i].replacement) {
+			hooks[i].original = method_getImplementation(hooks[i].method);
+			method_setImplementation(hooks[i].method, hooks[i].replacement);
+		}
 	return 1;
 }
 

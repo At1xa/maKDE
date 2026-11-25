@@ -111,7 +111,13 @@ copy_dylib(const char *src, const char *dst)
 		return -1;
 	if ((out = open(tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0755)) < 0)
 		return close(in), -1;
-	if (fcopyfile(in, out, NULL, COPYFILE_DATA) != 0 || fchmod(out, 0755) != 0 || close(out) != 0) {
+	if (fcopyfile(in, out, NULL, COPYFILE_DATA) != 0 || fchmod(out, 0755) != 0) {
+		close(out);
+		close(in);
+		unlink(tmp);
+		return -1;
+	}
+	if (close(out) != 0) {
 		close(in);
 		unlink(tmp);
 		return -1;
@@ -221,7 +227,9 @@ apply_one(pid_t pid, const char *name, const char *command, struct str_buf *repo
 		const char *t1 = "", *t2 = "";
 		if (is_set) {
 			pthread_mutex_lock(&token_lock);
-			if (!library_token && (library_token = issue_token(state_dir, err, sizeof(err))))
+			if (!library_token)
+				library_token = issue_token(state_dir, err, sizeof(err));
+			if (!assets_token)
 				assets_token = issue_token(assets, err, sizeof(err));
 			t1 = library_token ? library_token : "";
 			t2 = assets_token ? assets_token : "";

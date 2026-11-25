@@ -145,6 +145,10 @@ watch(id panel, int right)
 		if (current) CFRelease(current);
 		return result;
 	});
+	if (!token) {
+		mb_weak_free(&s->monitored);
+		return;
+	}
 	object_setIvarWithStrongDefault(panel, monitorivar, token);
 }
 

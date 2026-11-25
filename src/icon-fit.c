@@ -228,7 +228,7 @@ fit_repaint(const struct mak4_icon_bytes *old_bytes, const struct sources *all,
 void
 mak4_icon_app_path(const char *arg, int require_valid, char *out, size_t cap)
 {
-	char candidate[PATH_MAX], plist[PATH_MAX];
+	char candidate[PATH_MAX], plist[PATH_MAX], resolved[PATH_MAX];
 	const char *p = arg;
 	size_t n;
 
@@ -252,12 +252,12 @@ mak4_icon_app_path(const char *arg, int require_valid, char *out, size_t cap)
 	}
 	if (!mak4_icon_exists(p))
 		return;
-	if (!realpath(p, out) || (n = strlen(out)) >= cap) {
-		out[0] = '\0';
+	if (!realpath(p, resolved) || (n = strlen(resolved)) >= cap) {
 		if (require_valid)
 			die("Cannot resolve path: %s", p);
 		return;
 	}
+	memcpy(out, resolved, n + 1);
 	mak4_icon_join(plist, sizeof(plist), out, "Contents/Info.plist");
 	if (n < 4 || strcmp(out + n - 4, ".app") != 0 ||
 	    !mak4_icon_exists(plist)) {

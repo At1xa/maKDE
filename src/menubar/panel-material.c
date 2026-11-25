@@ -118,7 +118,7 @@ admit(void)
 	Method method, reset, change, aware;
 	char name[96];
 
-	if (provider_class) return 1;
+	if (provider_class && storage) return 1;
 	implementation = class_getInstanceVariable(view, "_impl");
 	method = class_getInstanceMethod(base, sel_registerName("updateLayer:withParameters:"));
 	reset = class_getInstanceMethod(view, sel_registerName("_resetImplIfNeeded"));
@@ -143,7 +143,10 @@ admit(void)
 		}
 		objc_registerClassPair(provider_class);
 	}
-	if (!(storage = class_getInstanceVariable(provider_class, "_mak4Material"))) return 0;
+	if (!(storage = class_getInstanceVariable(provider_class, "_mak4Material"))) {
+		provider_class = Nil;
+		return 0;
+	}
 	class_replaceMethod(provider_class, method_getName(method), (IMP)update, method_getTypeEncoding(method));
 	class_replaceMethod(provider_class, method_getName(change), (IMP)changed, method_getTypeEncoding(change));
 	return 1;

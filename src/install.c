@@ -356,7 +356,7 @@ add_glob(struct vec *a, const char *root, const char *pattern)
 	int rc;
 
 	snprintf(full, sizeof(full), "%s/%s", root, pattern);
-	if (root[root_len - 1] != '/')
+	if (root_len && root[root_len - 1] != '/')
 		root_len++;
 	rc = glob(full, 0, NULL, &matches);
 	if (!rc) {

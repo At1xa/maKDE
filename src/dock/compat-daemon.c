@@ -624,8 +624,7 @@ accept_handoff(mach_msg_header_t *header, const audit_token_t *audit)
 		sent = mach_msg(&r.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof r, 0, MACH_PORT_NULL, 1000, MACH_PORT_NULL);
 		if (sent != MACH_MSG_SUCCESS) {
 			fprintf(stderr, "mak4-dockd: return the Dock server: 0x%x\n", sent);
-			if (sent == MACH_SEND_TIMED_OUT || sent == MACH_SEND_INVALID_DEST)
-				mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+			mach_msg_destroy(&r.header);
 		}
 		mach_port_deallocate(mach_task_self(), fwd);
 		if (dock_port == port) dock_port = dock_forward = MACH_PORT_NULL;

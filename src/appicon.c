@@ -56,7 +56,7 @@ load_profile(const char *path, struct profile *out)
 			die("Malformed sizing profile");
 		if (w <= 0 || h <= 0 || w > 4096 || h > 4096 ||
 		    (s != 1 && s != 2) || x < 0 || y < 0 || bw <= 0 ||
-		    bh <= 0 || x + bw > w * s || y + bh > h * s ||
+		    bh <= 0 || bw > w * s - x || bh > h * s - y ||
 		    strlen(digest) != 64)
 			die("Invalid sizing profile bounds");
 		for (i = 0; i < out->count; i++)

@@ -174,7 +174,7 @@ mak4_popup_material_remove(void)
 		for (i = 0; i < n; i++) {
 			layer = mak4_at(keys, (unsigned long)i);
 			values = (CFArrayRef)MSG1(id, native, "objectForKey:", id, layer);
-			if (CFGetTypeID(values) != CFArrayGetTypeID())
+			if (!values || CFGetTypeID(values) != CFArrayGetTypeID())
 				continue;
 			color = CFArrayGetValueAtIndex(values, 0);
 			CFNumberGetValue(CFArrayGetValueAtIndex(values, 1), kCFNumberFloatType, &alpha);

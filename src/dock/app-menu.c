@@ -36,7 +36,7 @@ mak4_app_menu_client_port_slot(void)
 			return NULL;
 		pages = ((adrp >> 29) & 3) | (((adrp >> 5) & 0x7FFFF) << 2);
 		if (pages & 0x100000) pages -= 0x200000;
-		return (const mach_port_t *)((((uintptr_t)(code + i + 1)) & ~0xfffUL) + (pages << 12) + ((store >> 10) & 0xFFF) * 4);
+		return (const mach_port_t *)((((uintptr_t)(code + i + 1)) & ~0xfffUL) + ((uint64_t)pages << 12) + ((store >> 10) & 0xFFF) * 4);
 	}
 	return NULL;
 }
@@ -80,13 +80,18 @@ mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t timeout)
 	if (result != KERN_SUCCESS) return NULL;
 	if (message.header.msgh_id == MAK4_APP_MENU_COPY_MSG + 100 &&
 	    (message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) && message.header.msgh_size == 64) {
-		mach_msg_ool_descriptor_t *data = (mach_msg_ool_descriptor_t *)(message.bytes + 28);
+		mach_msg_body_t body;
+		mach_msg_ool_descriptor_t data;
 		uint32_t length;
 		int32_t status;
 		CFTypeRef decoded = NULL;
+		memcpy(&body, message.bytes + sizeof(mach_msg_header_t), sizeof(body));
+		memcpy(&data, message.bytes + 28, sizeof(data));
 		memcpy(&length, message.bytes + 0x38, sizeof(length));
 		memcpy(&status, message.bytes + 0x3c, sizeof(status));
-		if (!status && length <= data->size && !unserialize(data->address, length, &decoded) && decoded) {
+		if (body.msgh_descriptor_count == 1 && data.type == MACH_MSG_OOL_DESCRIPTOR &&
+		    data.address && !status && length <= data.size &&
+		    !unserialize(data.address, length, &decoded) && decoded) {
 			if (CFGetTypeID(decoded) == CFArrayGetTypeID()) items = (CFArrayRef)decoded;
 			else CFRelease(decoded);
 		}

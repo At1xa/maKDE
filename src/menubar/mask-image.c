@@ -29,7 +29,7 @@ mak4_panel_mask_image(CGImageRef image, CGSize size, CGFloat scale)
 		return 0;
 	result = MSG(id, CLS("NSImage"), "alloc");
 	width = CGImageGetWidth(image);
-	if (width >= lround(size.width * scale))
+	if (!(scale > 0) || !isfinite(scale) || width <= 2 || width >= lround(size.width * scale))
 		return MSG(id, MSG2(id, result, "initWithCGImage:size:",
 		    CGImageRef, image, CGSize, size), "autorelease");
 	result = MSG2(id, result, "initWithCGImage:size:", CGImageRef, image,

@@ -322,7 +322,7 @@ app_reset(const char *core, int argc, char **argv)
 		return 1;
 	(void)capture3((char *[]){ (char *)core, "reset-list", argv[1], NULL },
 	               0, 0, &output);
-	for (line = strtok_r(output, "\n", &save); line;
+	for (line = output ? strtok_r(output, "\n", &save) : NULL; line;
 	     line = strtok_r(NULL, "\n", &save))
 		if (*line)
 			vpush(&names, line);
@@ -456,7 +456,7 @@ folder_applied(const char *root, const char *core, const char *target)
 	}
 	if (a.n > 2) {
 		(void)capture3(vargv(&a), 0, 0, &output);
-		for (line = strtok_r(output, "\n", &save); line;
+		for (line = output ? strtok_r(output, "\n", &save) : NULL; line;
 		     line = strtok_r(NULL, "\n", &save))
 			if ((tab = strchr(line, '\t')) &&
 			    (*tab++ = '\0', !strcmp(line, "applied"))) {

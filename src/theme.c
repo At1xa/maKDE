@@ -557,9 +557,14 @@ static void
 theme_update_cached(struct theme *theme, struct vec *dirs)
 {
 	struct vec args = {0};
-	size_t i, j, workers = cpu_workers(dirs->n);
-	pid_t *children = ecalloc(workers ? workers : 1, sizeof(*children));
+	size_t i, j, workers;
+	pid_t *children;
 	int failed = 0;
+
+	if (!dirs->n)
+		return;
+	workers = cpu_workers(dirs->n);
+	children = ecalloc(workers ? workers : 1, sizeof(*children));
 
 	for (i = 0; i < workers; i++) {
 		vpush(&args, theme->core);
