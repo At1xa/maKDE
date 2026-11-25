@@ -25,7 +25,7 @@ int
 mak4_docking_adopt(struct mak4_docking *state, const char *key)
 {
 	char *copy;
-	if (!state || !key || !*key || mak4_docking_current(state, key)) return 0;
+	if (!state || !key || mak4_docking_current(state, key)) return 0;
 	if (!(copy = strdup(key))) abort();
 	free(state->desktop);
 	state->desktop = copy;
