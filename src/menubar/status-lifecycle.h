@@ -1,38 +1,28 @@
-#ifndef MAK4_STATUS_LIFECYCLE_H
-#define MAK4_STATUS_LIFECYCLE_H
-
-/* Requires CoreGraphics, objc/runtime.h and objc.h. */
-struct Mak4StatusEntry;
-#ifdef __cplusplus
-extern "C" {
-#endif
-struct Mak4StatusLifecycleCalls {
-	Class (*buttonproxy)(Class type);
-	Class (*cellproxy)(Class type);
-	void (*add)(id entry);
-	void (*remove)(id entry);
-	id (*create)(void);
-	struct Mak4StatusEntry *(*data)(id entry);
-};
-int mak4_status_lifecycle_hook(void (*changed)(void), int custom);
-int mak4_status_lifecycle_unhook(void);
-/* After unhooking: releases the tables the image owns. */
-void mak4_status_lifecycle_clear(void);
-int mak4_status_lifecycle_retire(id item);
-/*
- * An inert item has no replicas, metrics updates or WindowServer window;
- * active gives it a fresh, registered window (0 on failure).
- */
-int mak4_status_lifecycle_inert(id item);
-int mak4_status_lifecycle_active(id item);
-int mak4_status_requires_window(id view);
-void mak4_status_lifecycle_place(id item, CGRect frame);
-/* Autoreleased. */
-id mak4_status_lifecycle_items(void);
-id mak4_status_lifecycle_state(id item);
-void mak4_status_lifecycle_sync(id entries,
-    const struct Mak4StatusLifecycleCalls *calls);
-#ifdef __cplusplus
-}
-#endif
-#endif
+/* Requires CoreGraphics, objc/runtime.h, stdint.h and objc.h. */
+const char *mkd_status_lifecycle_error(void);
+int mkd_status_lifecycle_hook(void (*changed)(void), int custom);
+int mkd_status_lifecycle_unhook(void);
+int mkd_status_lifecycle_ready(void);
+void mkd_status_lifecycle_clear(void);
+int mkd_status_lifecycle_retire(id item);
+int mkd_status_lifecycle_retire_fallback(id item, id window, id root,
+                                          int context, uint64_t *identity);
+int mkd_status_lifecycle_restore_fallback(id item, id window, int removed);
+void mkd_status_lifecycle_wake_fallback(id item);
+int mkd_status_lifecycle_fallback_removed(id item);
+int mkd_status_lifecycle_inert(id item);
+int mkd_status_lifecycle_active(id item);
+int mkd_status_requires_window(id view);
+int mkd_status_item_has_expanded(id item);
+void mkd_status_lifecycle_place(id item, CGRect frame);
+id mkd_status_lifecycle_items(void);
+id mkd_status_lifecycle_state(id item);
+int mkd_status_lifecycle_info(id item, id *root, id *view, uint64_t *identity,
+                               uint64_t *sequence);
+int mkd_status_registration_hook(void);
+void mkd_status_registration_unhook(void);
+int mkd_status_registration_ready(void);
+int mkd_status_registration_retire(id item);
+void mkd_status_registration_restore(id item);
+void mkd_status_registration_closed(id window, id item);
+uint64_t mkd_status_order_key(void *item, uint64_t window, uint64_t fallback);
