@@ -8,10 +8,6 @@
 #include "../menubar/spaces.h"
 #include "docking.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 struct mak4_host_menu_end {
 	pid_t pid;
 	double end;
@@ -54,7 +50,4 @@ void mak4_host_poses(const struct mak4_docking *docking,
     const struct mak4_space_target *targets, size_t count,
     struct mak4_panel_motion motion, double now, double *out);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

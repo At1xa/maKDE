@@ -30,8 +30,10 @@ A missing link selects hidden state.
 Space output, busy and appearance fields are at \f(CR0x60\fR, \f(CR0xb3\fR and \f(CR0xa4\fR.
 These contracts belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
 .Pp
-.Pa server-menu-status.hpp
-admits native routines.
+.Pa server-menu-status.c
+and
+.Pa server-menu-status.h
+admit native routines.
 The C \f(CRmenu-status-code\fR module installs the rebuild stub and owns its executable
 continuation.
 The continuation survives hook removal until image unload, so an

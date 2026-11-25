@@ -11,9 +11,6 @@ struct Mak4StatusCanvas {
 	void *bitmap; /* owned Cocoa cache, released with the canvas */
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* begin borrows the context, cleared, whose rows' padding writers leave
  * untouched; finish returns an immutable, owned frame. */
 CGContextRef mak4_status_canvas_begin(struct Mak4StatusCanvas *canvas,
@@ -25,7 +22,4 @@ void mak4_status_canvas_clear(struct Mak4StatusCanvas *canvas);
  * next changed frame reuses it instead of allocating. */
 void mak4_status_canvas_recycle(struct Mak4StatusCanvas *canvas,
     IOSurfaceRef surface);
-#ifdef __cplusplus
-}
-#endif
 #endif

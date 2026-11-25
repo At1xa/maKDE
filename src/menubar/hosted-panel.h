@@ -8,10 +8,6 @@ struct Mak4HostedPanelCalls {
 	void (*press)(ARG(NSPanel) panel, ARG(NSEvent) event, double lastpointer);
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Autoreleased. */
 id mak4_hosted_panel_create(CGRect frame,
     const struct Mak4HostedPanelCalls *calls);
@@ -23,7 +19,4 @@ void mak4_hosted_current_event(id event);
  * Zero means panels remain. */
 int mak4_hosted_panel_clear(void);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

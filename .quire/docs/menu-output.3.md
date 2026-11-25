@@ -16,7 +16,7 @@ The caller then invokes the native rebuild, which consumes that flag.
 
 These offsets belong to SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 The module runs inside WindowServer and makes no client display requests.
-Native routine admission and rebuild invocation remain in `server-outputs.hpp`.
+Native routine admission and rebuild invocation remain in `server-outputs.c`.
 
 ## VERIFICATION
 

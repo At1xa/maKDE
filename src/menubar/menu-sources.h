@@ -25,10 +25,6 @@ struct mak4_menu_sources {
 	uint32_t next;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /*
  * Makes the sources the targets KEYS, in that order. A key already present
  * keeps its id and slot; others get new ids. Returns 1 when the set changed,
@@ -55,7 +51,4 @@ long mak4_menu_sources_hit(const struct mak4_menu_sources *sources,
     double height, uint32_t *source);
 void mak4_menu_sources_free(struct mak4_menu_sources *sources);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

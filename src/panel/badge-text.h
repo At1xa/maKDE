@@ -8,14 +8,8 @@ struct mak4_badge_text {
 	CFNumberFormatterRef formatter;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* A NULL locale selects the current locale. Returns borrowed text. */
 CFStringRef mak4_badge_text(struct mak4_badge_text *cache,
     CFStringRef label, CFLocaleRef locale);
 void mak4_badge_text_clear(struct mak4_badge_text *cache);
-#ifdef __cplusplus
-}
-#endif
 #endif

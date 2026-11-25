@@ -9,9 +9,6 @@
  * are autoreleased NSStrings. MAK4_PANEL_CHANNEL keeps a disposable owner (a
  * test) apart from the session's panel host.
  */
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 id mak4_remote_channel(const char *name);
 /* JSON text of value, or 0. */
@@ -30,7 +27,4 @@ id mak4_remote_own_port(void);
 /* One command to a runtime's control port, without waiting for a reply. */
 int mak4_remote_command(id name, const char *verb, id argument);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

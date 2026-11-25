@@ -4,10 +4,6 @@
 
 #include <stddef.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 struct mak4_menubar_fade_stats {
 	int active;
 	unsigned long fades, clears, applied;
@@ -23,9 +19,5 @@ void mak4_menubar_fade_restore(void);
 void mak4_menubar_fade_set_observer(mak4_menubar_fade_observer observer);
 const char *mak4_menubar_fade_error(void);
 void mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *out);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

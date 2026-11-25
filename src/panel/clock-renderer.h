@@ -24,9 +24,6 @@ struct mak4_clock_renderer {
 	struct mak4_clock_formats formats;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 void mak4_clock_formats_clear(struct mak4_clock_formats *formats);
 CFStringRef mak4_clock_format(struct mak4_clock_formats *formats,
     CFAbsoluteTime when, int date, CFLocaleRef locale, CFTimeZoneRef zone)
@@ -43,7 +40,4 @@ CGRect mak4_clock_content_frame(const struct mak4_clock_renderer *clock,
     CGRect bounds, double end);
 void mak4_clock_draw(const struct mak4_clock_renderer *clock,
     CGContextRef context, CGRect bounds, CGRect dirty, double end);
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -17,10 +17,6 @@ struct Mak4MenuModel {
 	unsigned long count;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 id mak4_menu_model_create(id items, id (*source)(OBJ(NSMenuItem) item,
     int first), id font, id foreground, id highlight, double start,
     double height);
@@ -49,7 +45,4 @@ double mak4_menu_model_end(OBJ(NSObject) model, double fallback);
  * Zero means models remain. */
 int mak4_menu_model_clear(void);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

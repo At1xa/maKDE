@@ -10,15 +10,9 @@
  * inside the owner. A request is "COMMAND\0ARGUMENT\0"; call's reply must
  * outlive the call (command-reply.h).
  */
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /* The listening port, owned, or NULL when the owner forbids one. */
 CFMessagePortRef mak4_menu_control_listen(const void *image,
     const char *(*call)(const char *command, const char *argument));
 
-#ifdef __cplusplus
-}
-#endif
 #endif

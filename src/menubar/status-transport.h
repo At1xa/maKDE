@@ -11,9 +11,6 @@ struct mak4_status_retry {
 	int pending;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* State outlives queued work; cancel before retiring a session. */
 void mak4_status_retry_cancel(struct mak4_status_retry *retry);
 void mak4_status_retry_schedule(struct mak4_status_retry *retry,
@@ -50,7 +47,4 @@ kern_return_t mak4_status_owner_message(struct mak4_status_owner *owner,
 kern_return_t mak4_status_owner_publish(struct mak4_status_owner *owner,
     uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current,
     int *published);
-#ifdef __cplusplus
-}
-#endif
 #endif

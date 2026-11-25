@@ -18,9 +18,6 @@ struct Mak4StatusPixels {
 };
 #pragma pack(pop)
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 size_t mak4_status_pixels_row(size_t width, size_t height);
 IOSurfaceRef mak4_status_pixels_create(size_t width, size_t height)
     CF_RETURNS_RETAINED;
@@ -54,7 +51,4 @@ kern_return_t mak4_status_pixels_close(mach_port_t port);
  */
 void mak4_status_pixels_highlight(unsigned char *pixels, size_t stride,
     size_t width, size_t height);
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -3,9 +3,6 @@
 
 /* Requires limits.h and stdint.h. */
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 enum mak4_owner_state {
 	MAK4_OWNER_INVALID = -1,	/* unreadable record or process */
 	MAK4_OWNER_EXITED,		/* gone or a zombie */
@@ -43,8 +40,5 @@ int mak4_owner_wait_exit(int pid);
  * menu fallback for set. */
 enum mak4_owner_verdict mak4_owner_unsent(struct mak4_owner *owner,
     const char *command, int unloaded, int accessibility);
-#ifdef __cplusplus
-}
-#endif
 
 #endif

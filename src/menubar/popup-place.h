@@ -15,13 +15,7 @@ popup_edge_top(double edge, int toppanel, double height, double margin)
 	return toppanel ? edge + margin : edge + height - margin;
 }
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Top-left of an applet popup window placed from slot (see popup-place.c). */
 CGPoint popup_place(CGRect slot, double edge, CGRect screen, CGSize size,
     struct PopupMargin margin, double spacing);
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -8,10 +8,6 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 enum {
 	MAK4_APP_MENU_COPY_MSG = 0x17aed,
 	MAK4_APP_MENU_DO_COMMAND_MSG = 0x17af6
@@ -34,9 +30,5 @@ mach_port_t mak4_app_menu_port_for_pid(pid_t pid);
 size_t mak4_app_menu_port_count(void);
 CFArrayRef mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t timeout);
 int mak4_app_menu_perform(mach_port_t port, uint32_t command, uint64_t tag);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

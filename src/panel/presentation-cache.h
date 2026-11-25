@@ -26,10 +26,6 @@ struct mak4_task_counts {
 	int launcher;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 int mak4_task_frames_match(const struct mak4_task_frames *frames,
     const struct mak4_task_frame_key *key);
 int mak4_task_frames_set(struct mak4_task_frames *frames,
@@ -44,7 +40,4 @@ NSString *mak4_panel_clock_label(struct mak4_clock_label *cache,
     CFStringRef date, CFStringRef time);
 void mak4_panel_clock_label_clear(struct mak4_clock_label *cache);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

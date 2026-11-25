@@ -60,5 +60,5 @@ _originalTravel:
  ldp d10, d11, [sp], #48
  ret
 ASM
-(cd "$out" && clang++ -arch arm64e -std=c++17 -O2 -Wall -Wextra -Werror "$ROOT/tests/reveal-native.cpp" oracle.S "$ROOT/build/reveal-state.o" -o differential)
+(cd "$out" && clang -arch arm64e -std=c99 -O2 -Wall -Wextra -Werror "$ROOT/tests/reveal-native.c" oracle.S "$ROOT/build/reveal-state.o" -o differential)
 "$out/differential"

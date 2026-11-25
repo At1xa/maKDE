@@ -14,17 +14,10 @@ struct mak4_task_model_state {
 - (NSRunningApplication *)activeApplication;
 @end
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 void mak4_task_model_changed(struct mak4_task_model_state *state);
 void mak4_task_model_notice(struct mak4_task_model_state *state,
     NSString *name);
 int mak4_task_model_prepare(struct mak4_task_model_state *state,
     id<MAK4TaskModelSource> source, NSArray **next);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

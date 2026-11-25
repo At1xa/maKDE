@@ -16,14 +16,8 @@ struct mak4_label_request {
 };
 #pragma pack(pop)
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* NULL on success; a clear returns NULL text. Caller releases successful text.
  * Caller authenticates the audit trailer and destroys the Mach message. */
 const char *mak4_dock_label_decode(const struct mak4_label_request *request,
     CFStringRef *text);
-#ifdef __cplusplus
-}
-#endif
 #endif

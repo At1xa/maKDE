@@ -47,8 +47,8 @@ workspace RPC is compared with the independent native HIServices count.
 `src/dock/native-spaces.c`
 : Snapshot validation and native reading.
 
-`src/dock/native-spaces.hpp`
-: Adapter for remaining C++ callers.
+`src/dock/native-spaces.h`
+: Snapshot validation and native reading declarations.
 
 ## SEE ALSO
 

@@ -2,6 +2,7 @@ AppKit/
 ApplicationServices/
 Block.h
 bsm/libbsm.h
+cairo.h
 CommonCrypto/
 copyfile.h
 CoreGraphics/
@@ -14,6 +15,7 @@ Foundation/
 ImageIO/
 IOSurface/
 libproc.h
+librsvg/
 notify.h
 libkern/OSCacheControl.h
 objc/
@@ -21,3 +23,4 @@ ptrauth.h
 QuartzCore/
 sandbox.h
 servers/bootstrap.h
+zlib.h

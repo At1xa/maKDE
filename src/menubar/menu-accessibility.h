@@ -25,10 +25,6 @@ struct Mak4MenuAXModel {
 	id (*identity)(const void *context, unsigned long index);
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* The callback table outlives its elements. Views are held weakly. Created
  * elements and updated arrays are autoreleased. */
 id mak4_menu_ax_create(id view, long index,
@@ -42,7 +38,4 @@ void mak4_menu_defer(dispatch_block_t block);
  * Zero means items remain. */
 int mak4_menu_ax_clear(void);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

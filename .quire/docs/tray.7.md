@@ -215,6 +215,6 @@ detachment, off restoration and action admission failure outside the native owne
 
 Physical input probes must query current WindowServer bounds and verify owner PID
 and on-screen state. NSWindow.frame can be stale during Space transitions.
-`scripts/click.mm` supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`;
+`scripts/click.m` supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`;
 the command rejects hidden or foreign targets. Synthetic events and model transitions alone
 do not prove reliable native popup behavior.

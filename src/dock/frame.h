@@ -4,10 +4,6 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <stddef.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 enum mak4_frame_border {
 	MAK4_BORDER_TOP = 1,
 	MAK4_BORDER_BOTTOM = 2,
@@ -66,7 +62,4 @@ CGImageRef mak4_frame_assets_render(const struct mak4_frame_assets *assets,
 int mak4_frame_save_png(CGImageRef image, const char *path, char *err,
     size_t err_cap);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

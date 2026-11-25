@@ -23,9 +23,6 @@ struct mak4_clock_separator {
 	int visible;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 struct mak4_clock_metrics mak4_clock_metrics_default(void);
 int mak4_clock_one_line(const struct mak4_clock_metrics *metrics);
 struct mak4_clock_fonts mak4_clock_fonts(
@@ -38,7 +35,4 @@ struct mak4_clock_separator mak4_clock_separator(double time_height,
     double content_height, double date_right, double space,
     int one_line, int show_date);
 int mak4_clock_shows_seconds(int setting);
-#ifdef __cplusplus
-}
-#endif
 #endif

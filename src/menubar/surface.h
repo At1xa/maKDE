@@ -24,10 +24,6 @@ struct mak4_blur {
 	int strength, saturation, noise;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* JSON reads are autoreleased; options are NSJSONReadingOptions. */
 id mak4_surface_read(id path, unsigned long options);
 /* MAK4_MENU_CONFIG or root/config/panel.json. */
@@ -54,7 +50,4 @@ struct mak4_surface mak4_surface_for(id config, CGRect screen, int fullscreen,
  * NSColor, otherwise fallback. */
 id mak4_surface_color(id values, id fallback);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -1,9 +1,6 @@
 #ifndef MAK4_STATUS_CONTRACT_H
 #define MAK4_STATUS_CONTRACT_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 int mak4_status_contract(void);
 /* Autoreleased native item snapshot, including unbacked logical models. */
 void *mak4_status_native_items(void);
@@ -16,7 +13,4 @@ int mak4_status_dispose_backings(void *item, void *retired_window);
 int mak4_status_window_term(void *item, void *window);
 /* Saved position from the trailing edge; HUGE_VAL if none. */
 double mak4_status_preferred_position(void *item);
-#ifdef __cplusplus
-}
-#endif
 #endif

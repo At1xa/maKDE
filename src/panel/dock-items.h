@@ -5,20 +5,12 @@
 #include <stdint.h>
 #include "task-model.h"
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Immutable, serializable input/output for the panel's task applet. No Dock tile
  * pointers or native rendering dependency crosses this boundary. */
 NSArray<NSDictionary *> *mak4_dock_merge(NSDictionary *preferences,
                                          NSArray<NSDictionary *> *applications);
 NSDictionary *mak4_dock_preferences(void);
 NSArray<NSDictionary *> *mak4_dock_applications(void);
-
-#ifdef __cplusplus
-}
-#endif
 
 typedef NS_ENUM(NSUInteger, MAK4DockAction) {
     MAK4DockActionOpen,

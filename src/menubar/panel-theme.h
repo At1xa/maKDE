@@ -9,14 +9,8 @@ struct mak4_panel_theme {
 	int adaptiveTransparency; /* [AdaptiveTransparency] enabled, default 0 */
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* DIR is the panel assets directory. A plasmarc without a group gives
  * Plasma's default for it; a NULL DIR or a tree without plasmarc gives the
  * default theme switches, which enable both. */
 struct mak4_panel_theme mak4_panel_theme_read(const char *dir);
-#ifdef __cplusplus
-}
-#endif
 #endif

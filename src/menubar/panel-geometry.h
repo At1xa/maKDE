@@ -38,9 +38,6 @@ struct mak4_panel_shadow {
 };
 struct mak4_panel_motion { double from, target, started; };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 extern const struct mak4_panel_config mak4_panel_default_config;
 struct mak4_panel_geometry mak4_panel_layout(struct mak4_panel_config config,
     struct mak4_panel_rect screen, int content_length,
@@ -55,7 +52,4 @@ void mak4_panel_motion_retarget(struct mak4_panel_motion *motion,
     int docked, double now);
 int mak4_panel_motion_active(struct mak4_panel_motion motion, double now);
 void mak4_panel_motion_settle(struct mak4_panel_motion *motion, int docked);
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -3,7 +3,7 @@ the WindowServer answer for the visibility of a menu bar
 AppKit asks WindowServer whether the menu bar of the active Space is visible.
 WindowServer answers "not visible" for a Space without an output.
 `src/menubar/menu-visibility.c` supplies the answer while the outputs are retired.
-`server-visibility.hpp` retains the instruction admission and branch stub.
+`server-visibility.c` retains the instruction admission and branch stub.
 
 Control Center depends on the answer:
 
@@ -34,7 +34,7 @@ min(reveal Space+0x80, session +0x20 → +0xe0 → +0x290 → +0xe0) > 0
 
 ## REPLACEMENT
 
-`server-visibility.hpp` replaces the four words at `0x185fdc7a4` with a branch to a stub.
+`server-visibility.c` replaces the four words at `0x185fdc7a4` with a branch to a stub.
 
 Space with an output
 : The stub runs the four Apple words and continues at `0x185fdc7b4`.

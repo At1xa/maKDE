@@ -15,16 +15,10 @@ struct Mak4StatusOrder {
 	void *value;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /*
  * Apple's status item order from the clock: saved positions nearest first,
  * then items without one, oldest first, as WindowServer adds each new item
  * at the far end.
  */
 void mak4_status_order(struct Mak4StatusOrder *items, size_t count);
-#ifdef __cplusplus
-}
-#endif
 #endif

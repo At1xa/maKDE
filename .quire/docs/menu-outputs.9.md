@@ -130,7 +130,7 @@ Context creation in `rebuild_one_menu_bar`
 
 ## GATE
 
-`server-outputs.hpp` replaces the byte load at `0x185cf6b6c` through a remapped SkyLight code page.
+`server-outputs.c` replaces the byte load at `0x185cf6b6c` through a remapped SkyLight code page.
 The output decision then stores a null output.
 The gate does not touch the session object.
 

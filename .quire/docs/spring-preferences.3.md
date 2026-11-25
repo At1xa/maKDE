@@ -48,8 +48,8 @@ teardown without changing user preferences.
 `src/dock/spring-preferences.c`
 : Preference conversion, reading and observation.
 
-`src/dock/spring-preferences.hpp`
-: Ownership adapter for remaining C++ callers.
+`src/dock/spring-preferences.h`
+: Shared state declaration and lifecycle interface.
 
 ## SEE ALSO
 

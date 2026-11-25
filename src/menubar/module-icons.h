@@ -10,11 +10,5 @@ typedef struct {
 	const char *name, *autosave, *icon;
 } ModuleIcon;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 extern const ModuleIcon module_icons[NMODULEICONS];
-#ifdef __cplusplus
-}
-#endif
 #endif

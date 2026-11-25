@@ -1,13 +1,9 @@
-/* Requests to the CFMessagePort a loaded runtime opened (port.hpp). */
+/* Requests to the CFMessagePort a loaded runtime opened (port.h). */
 #ifndef MAK4_DOCK_CALL_H
 #define MAK4_DOCK_CALL_H
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdio.h>
-
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /* NULL when no runtime has the port open. */
 CFMessagePortRef mak4_dock_port(const char *name);
@@ -18,7 +14,4 @@ CFMessagePortRef mak4_dock_port(const char *name);
 int mak4_dock_send(CFMessagePortRef port, int argc, char *const *argv,
     FILE *out);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -7,11 +7,5 @@ struct Mak4MenuNotice {
 	pid_t pid;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 int mak4_menu_notice(const char *text, struct Mak4MenuNotice *notice);
-#ifdef __cplusplus
-}
-#endif
 #endif

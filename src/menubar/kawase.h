@@ -20,9 +20,6 @@ struct Mak4KawaseSettings {
 	int strength, saturation, noise;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Each returns NULL, or why nothing changed; reports go to out. */
 const char *mak4_kawase_install(Mak4KawasePatch patch, int mode,
                                 const struct Mak4KawaseSettings *settings,
@@ -38,9 +35,6 @@ void mak4_kawase_destroy(void);
 #ifdef MAK4_KAWASE_PROBE
 void mak4_kawase_probe_dirty(const int *rect);
 unsigned mak4_kawase_probe_partial(void);
-#endif
-#ifdef __cplusplus
-}
 #endif
 
 #endif

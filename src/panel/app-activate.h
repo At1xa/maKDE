@@ -5,10 +5,6 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 enum mak4_app_window_state {
 	MAK4_APP_WINDOWS_NONE = 0,
 	MAK4_APP_WINDOWS_ONSCREEN = 1,
@@ -47,9 +43,5 @@ int mak4_app_needs_window_fallback(int dock_running,
  * 2 if Cmd+N was pressed.
  */
 int mak4_app_present_window(pid_t pid);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

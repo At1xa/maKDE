@@ -11,9 +11,6 @@ struct StatusViewCalls {
 	void (*mark)(ARG(NSView) root);
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 void mak4_status_views_hook(const struct StatusViewCalls *calls);
 int mak4_status_views_hooked(void);
 void mak4_status_views_unhook(void);
@@ -24,7 +21,4 @@ void mak4_status_views_slot(id root, CGRect slot);
 /* After unhooking and once autorelease pools drain. Zero means anchors
  * remain. */
 int mak4_status_views_clear(void);
-#ifdef __cplusplus
-}
-#endif
 #endif

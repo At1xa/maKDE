@@ -8,10 +8,6 @@ struct mak4_update_schedule {
 	int coverage_dirty;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 uint64_t mak4_update_request(struct mak4_update_schedule *schedule, int kind,
     int coverage_changed);
 /* A zero ticket consumes synchronous work and invalidates its callback. */
@@ -21,7 +17,4 @@ void mak4_update_invalidate(struct mak4_update_schedule *schedule);
 int mak4_update_coverage(struct mak4_update_schedule *schedule);
 void mak4_update_cancel(struct mak4_update_schedule *schedule);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

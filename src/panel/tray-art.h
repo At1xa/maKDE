@@ -3,9 +3,6 @@
 
 /* Requires CoreGraphics/CoreGraphics.h. */
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Artwork root holding NAME/22.png and NAME/44.png; drops cached images. */
 void tray_art_root(const char *dir);
 /* The named tray icon, cached; NULL when missing. Not retained. */
@@ -18,7 +15,4 @@ void tray_art_draw_cell(CGContextRef context, double width, double height,
  */
 CGImageRef tray_art_create_cell(double width, double height, double scale,
     CGImageRef icon, const char *label, CGColorRef color) CF_RETURNS_RETAINED;
-#ifdef __cplusplus
-}
-#endif
 #endif

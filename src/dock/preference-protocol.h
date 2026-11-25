@@ -7,10 +7,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 enum {
 	MAK4_DOCK_BOOL_PREF_MSG = 0x17908,
 	MAK4_DOCK_SET_BOOL_PREF_MSG = 0x17909,
@@ -98,9 +94,5 @@ struct mak4_dock_workspace_count_reply {
 
 int mak4_dock_bool_preference(uint32_t key, int32_t *value, int32_t *status);
 int mak4_dock_set_bool_preference(uint32_t key, int32_t *status);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

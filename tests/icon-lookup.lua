@@ -127,15 +127,15 @@ if os.execute("test -x build/panel-export && test -x build/tasks-export") == 0 t
 	write("bad-style.svg", '<svg xmlns="http://www.w3.org/2000/svg"><style id="current-color-scheme">.ColorScheme-Text{color:#000;}<rect id="north-center" width="10" height="10"/></svg>')
 
 	for _, tool in ipairs({"panel-export", "tasks-export"}) do
-		check(os.execute("QT_QPA_PLATFORM=offscreen MAK4_DATA_DIR='" .. empty .. "' ./build/" .. tool .. " oxygen '" .. root .. "/out-ox-" .. tool .. "' >/dev/null 2>&1") == 0,
+		check(os.execute("MAK4_DATA_DIR='" .. empty .. "' ./build/" .. tool .. " oxygen '" .. root .. "/out-ox-" .. tool .. "' >/dev/null 2>&1") == 0,
 			tool .. " oxygen succeeds with empty MAK4_DATA_DIR (not shadowed by libplasma stub)")
-		check(os.execute("QT_QPA_PLATFORM=offscreen MAK4_DATA_DIR='" .. data .. "' MAK4_COLOR_SCHEME=BrightRed ./build/" .. tool .. " comma-child '" .. root .. "/out-comma-" .. tool .. "' >/dev/null 2>&1") == 0,
+		check(os.execute("MAK4_DATA_DIR='" .. data .. "' MAK4_COLOR_SCHEME=BrightRed ./build/" .. tool .. " comma-child '" .. root .. "/out-comma-" .. tool .. "' >/dev/null 2>&1") == 0,
 			tool .. " resolves comma-separated X-Plasma-FallbackTheme")
 		if tool == "panel-export" and os.execute("test -x build/theme-frames-test") == 0 then
 			check(os.execute("./build/theme-frames-test '" .. root .. "/out-comma-panel-export=254,1,2' >/dev/null 2>&1") == 0,
 				"MAK4_COLOR_SCHEME overrides fallback oxygen/colors when child theme has no colors")
 		end
-		check(os.execute("QT_QPA_PLATFORM=offscreen ./build/" .. tool .. " '" .. root .. "/bad-style.svg' '" .. root .. "/out-bad-" .. tool .. "' '" .. data .. "/color-schemes/BrightRed.colors' >/dev/null 2>&1") ~= 0,
+		check(os.execute("./build/" .. tool .. " '" .. root .. "/bad-style.svg' '" .. root .. "/out-bad-" .. tool .. "' '" .. data .. "/color-schemes/BrightRed.colors' >/dev/null 2>&1") ~= 0,
 			tool .. " rejects unclosed current-color-scheme style without hanging")
 	end
 end

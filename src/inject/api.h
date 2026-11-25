@@ -5,10 +5,6 @@
 #include <stdint.h>
 #include <sys/types.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Empty command loads only; restore/verify never load a missing runtime. */
 void mak4_inject_forget(pid_t pid);
 
@@ -23,7 +19,4 @@ int mak4_inject_run_with_right(pid_t pid, const char *path,
     const char *entry, uint32_t task, uint32_t right, int *owned,
     char *reply, size_t reply_cap, char *err, size_t err_cap);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

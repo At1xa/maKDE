@@ -38,10 +38,6 @@ struct Mak4MenuView {
 @end
 #endif
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 extern ptrdiff_t mak4_menu_view_offset;
 static inline struct Mak4MenuView *
 mak4_menu_view_data(OBJ(NSView) view)
@@ -57,7 +53,4 @@ int mak4_menu_view_managed(id view);
  * Zero means views remain. */
 int mak4_menu_view_clear(void);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

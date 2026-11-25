@@ -164,7 +164,7 @@ For Dock UUID `485b91459ff03738b6fddc9d9eb50e6c`, the set-alpha import slot
 is `__auth_got + 0x2318` (unslid `0x100376318`). The read-only data page
 is replaced with an identical mapping containing the prepared slot.
 Neighbouring slots retain their bytes and addresses, preserving pointer
-authentication discriminators. `tests/dock-import-page.cpp` checks the
+authentication discriminators. `tests/dock-import-page.c` checks the
 page's protection, neighbouring bytes and restoration in-process.
 
 ## FILES

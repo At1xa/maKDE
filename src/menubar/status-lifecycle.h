@@ -3,9 +3,6 @@
 
 /* Requires CoreGraphics, objc/runtime.h and objc.h. */
 struct Mak4StatusEntry;
-#ifdef __cplusplus
-extern "C" {
-#endif
 struct Mak4StatusLifecycleCalls {
 	Class (*buttonproxy)(Class type);
 	Class (*cellproxy)(Class type);
@@ -33,7 +30,4 @@ id mak4_status_lifecycle_items(void);
 id mak4_status_lifecycle_state(id item);
 void mak4_status_lifecycle_sync(id entries,
     const struct Mak4StatusLifecycleCalls *calls);
-#ifdef __cplusplus
-}
-#endif
 #endif

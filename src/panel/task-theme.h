@@ -14,10 +14,6 @@ struct mak4_task_theme_source {
 	    double width, double height, double scale);
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 struct mak4_task_theme *mak4_task_theme_create(
     const struct mak4_task_theme_source *source);
 void mak4_task_theme_destroy(struct mak4_task_theme *theme);
@@ -31,7 +27,4 @@ CGImageRef mak4_task_theme_image(struct mak4_task_theme *theme, int top,
     CF_RETURNS_RETAINED;
 size_t mak4_task_theme_cached(const struct mak4_task_theme *theme);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

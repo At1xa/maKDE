@@ -6,7 +6,7 @@ See mak4(1).
 
 ### Artwork
 
-`src/buttons/export.cpp` follows the Oxygen window decoration of KDE 4.11.
+`src/buttons/export.c` follows the Oxygen window decoration of KDE 4.11.
 The program renders each button at 22 points in five states, light and dark, at two scales.
 The images are committed under `assets/buttons`.
 

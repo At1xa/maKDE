@@ -76,7 +76,7 @@ one after disposal, including repeated calls without a class.
 `tests/hosted-panel.m`
 : Geometry, event preservation, weak content, monitor cleanup and class lifetime.
 
-`tests/menubar-status.mm`
+`tests/menubar-status.m`
 : Tracking-loop release and native item restoration.
 
 ## SEE ALSO

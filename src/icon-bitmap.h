@@ -13,14 +13,8 @@ struct mak4_icon_bitmap {
  * extended sRGB RGBA half floats (macOS 27). */
 enum { MAK4_ICON_RGBA8 = 0x00200000, MAK4_ICON_RGBA16F = 0x00400201 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 int mak4_icon_bitmap_read(const void *data, size_t size,
 			  struct mak4_icon_bitmap *bitmap);
 int mak4_icon_bitmap_rgba8(const void *data, size_t size,
 			   unsigned char *out, size_t out_size);
-#ifdef __cplusplus
-}
-#endif
 #endif

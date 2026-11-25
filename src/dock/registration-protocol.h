@@ -7,10 +7,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 enum {
 	MAK4_DOCK_REGISTER_CLIENT_MSG = 0x17907,
 	MAK4_DOCK_CLIENT_GEOMETRY_MSG = 0x17af0
@@ -38,9 +34,5 @@ void mak4_dock_client_registration_init(struct mak4_dock_client_registration *re
 int mak4_dock_client_registration_valid(const struct mak4_dock_client_registration *request);
 int mak4_dock_client_geometry_decode(const mach_msg_header_t *message, size_t capacity,
     struct mak4_dock_client_geometry *out);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

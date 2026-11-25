@@ -5,9 +5,6 @@
 
 /* The panel artwork cache (panel-image.c) for C callers.
  * Requires CoreGraphics. */
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 struct mak4_panel_shadow_assets {
 	CGImageRef tiles[8];
@@ -43,7 +40,4 @@ __attribute__((visibility("hidden"))) void mak4_panel_cache_clear(void);
 __attribute__((visibility("hidden"))) void mak4_panel_cache_usage(
     size_t *bytes, size_t *entries);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

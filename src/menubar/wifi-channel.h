@@ -3,9 +3,6 @@
 
 /* Requires stdint.h. Main-thread control, concurrent post from CoreWLAN. */
 struct mak4_wifi_channel;
-#ifdef __cplusplus
-extern "C" {
-#endif
 struct mak4_wifi_channel *mak4_wifi_channel_create(void);
 void mak4_wifi_channel_destroy(struct mak4_wifi_channel *channel);
 uint32_t mak4_wifi_channel_start(struct mak4_wifi_channel *channel);
@@ -25,7 +22,4 @@ int mak4_wifi_channel_request_read(struct mak4_wifi_channel *channel,
     uint32_t session);
 int mak4_wifi_channel_begin_read(struct mak4_wifi_channel *channel,
     uint32_t session);
-#ifdef __cplusplus
-}
-#endif
 #endif

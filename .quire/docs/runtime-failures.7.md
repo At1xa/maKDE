@@ -64,12 +64,12 @@ A root change clears cached images; callers that retain images keep valid refere
 Missing images are not cached and can load on a later request.
 A failed highlight returns the plain icon without caching the failed variant.
 
-`status.mm`, `tray-layout.m`: tray metadata
+`status.c`, `tray-layout.m`: tray metadata
 : Each item supplies its content length; the host owns grid geometry.
 Saved positions determine order, followed by item identities and arrival order for ties.
 Metadata without a numeric content length is ignored.
 
-`status.mm`, `status-pixels.c`: unavailable owner transport
+`status.c`, `status-pixels.c`: unavailable owner transport
 : Keep native construction when there is no live capability and the named control and pixel pair is unavailable. Do not cache receiver absence as a sandbox refusal; a later configuration can admit the receiver and convert items.
 
 `status-transport.c`, `status-offer.c`: capability replacement
@@ -79,7 +79,7 @@ Bound owners reject legacy control after disconnection and wait for a new capabi
 `status-transport.c`, `source-layout.m`: full owner control queue
 : Preserve uncommitted placement state and coalesce a retry against the current endpoint. Recompute geometry instead of replaying input. Deferred frame-rejection commands invalidate all owner frames once delivery recovers. Delayed work owns its host and send-right references and ignores stopped hosts or replaced endpoints.
 
-`status-view.m`, `status.mm`: raster render exceptions
+`status-view.m`, `status.c`: raster render exceptions
 : Preparation and rendering return no surface on an Objective-C exception. Surface locks and rendering guards unwind, layout publishes the other items and clears its active flag.
 
 `status.c`, `status-registration.c`: native window closure
@@ -105,8 +105,7 @@ Restoration and host discovery cancel queued retries before replacing the sessio
 `bar.c`, `status.c`: owner runtime replacement
 : A shared ownership slot identifies the current build.
 A new build retires that owner before applying its configuration.
-`src/menubar/command-reply.c` keeps caller replies in Foundation thread storage,
-without C++ thread-local destructors.
+`src/menubar/command-reply.c` keeps caller replies in Foundation thread storage.
 Failed status restoration retains the working owner and refuses replacement.
 
 `server-menu-status.c`: runtime image replacement
@@ -135,8 +134,7 @@ Failed status restoration retains the working owner and refuses replacement.
 
 
 The C modules own process-record maintenance and filter-chain decisions.
-Objective-C owns AppKit rendering and registration. Existing C++ files retain
-only the small integration edits needed by these contracts.
+Objective-C owns AppKit rendering and registration.
 
 ### Verification
 

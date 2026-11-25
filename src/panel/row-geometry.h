@@ -16,15 +16,9 @@ struct mak4_row_cache {
 	struct mak4_row_layout layout;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Plasma's horizontal applet area uses 4 pt smallSpacing between present slots. */
 struct mak4_row_layout mak4_row_layout(double width,
     struct mak4_row_widths requested);
 const struct mak4_row_cache *mak4_row_get(struct mak4_row_cache *cache,
     double available, struct mak4_row_widths requested, double minimum_tasks);
-#ifdef __cplusplus
-}
-#endif
 #endif

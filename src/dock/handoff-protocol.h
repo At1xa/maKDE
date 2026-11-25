@@ -32,9 +32,6 @@ struct mak4_dock_return {
 	mach_msg_port_descriptor_t server;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /*
  * The Dock server's mig_subsystem in a section's bytes: server routine,
  * start, end, maxsize and a zero reserved word. NULL unless exactly one.
@@ -51,7 +48,4 @@ kern_return_t mak4_dock_server_sets(mach_port_t port, mach_port_t **sets,
  */
 int mak4_dock_forward_rewrite(mach_msg_header_t *message, mach_port_t forward,
     mach_port_t *voucher);
-#ifdef __cplusplus
-}
-#endif
 #endif

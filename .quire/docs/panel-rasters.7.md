@@ -176,8 +176,8 @@ cache ownership bounds.
 
 `src/menubar/panel-image.c`, `runtime.c` - rendering and consumer glue.
 
-`scripts/panel-raster.c`, `panel-raster-render.cpp` - C probe and
-existing-renderer bridge.
+`scripts/panel-raster.c`, `scripts/panel-raster-render.c` - C probe and
+panel-image renderer wrapper.
 
 `scripts/raster-settle.c`, `src/menubar/raster-policy.h` - repeated-pose
 measurement and serialized bridge to the C retention policy.

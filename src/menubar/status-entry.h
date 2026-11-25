@@ -51,10 +51,6 @@ struct Mak4StatusEntry {
 	unsigned long renders, publishes;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 extern ptrdiff_t mak4_status_entry_offset;
 /* An entry, autoreleased. */
 id mak4_status_entry_create(void);
@@ -75,7 +71,4 @@ void mak4_status_entry_assign(void *field, id value);
  * Zero means entries remain. */
 int mak4_status_entry_clear(void);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

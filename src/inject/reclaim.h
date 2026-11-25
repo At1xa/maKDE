@@ -15,10 +15,6 @@ enum {
 	MAK4_INJECT_UNCONFIRMED = 2
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 void mak4_inject_release_right(task_t task, mach_port_t port);
 int mak4_inject_worker_exited(task_t task, mach_port_t worker,
     unsigned timeout);
@@ -29,7 +25,4 @@ int mak4_inject_reclaim(pid_t pid, uint64_t birth, mach_vm_address_t code,
     mach_vm_size_t data_size, mach_port_t offered, uint64_t bootstrap,
     mach_vm_address_t stack, mach_vm_size_t stack_size);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

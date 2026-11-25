@@ -10,9 +10,6 @@ struct mak4_badge_layout {
 	double ascent, descent, width;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 struct mak4_badge_colors mak4_badge_colors(const char *path);
 void mak4_badge_clear(struct mak4_badge_layout *badge);
 /* Zero the layout before first use. Failed preparation preserves it. */
@@ -24,7 +21,4 @@ void mak4_badge_cut(CGContextRef context,
 void mak4_badge_draw(CGContextRef context,
     const struct mak4_badge_layout *badge,
     const struct mak4_badge_colors *colors);
-#ifdef __cplusplus
-}
-#endif
 #endif

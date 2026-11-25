@@ -16,10 +16,6 @@ struct mak4_space_target {
 	int fullscreen;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* REA 0x185eac5bc: WindowServer's menu-bar height for a display, or -1. */
 int mak4_native_menubar_height(uint32_t display);
 /* SLSCopyManagedDisplaySpaces (REA 0x185e263b0), or 0. */
@@ -49,7 +45,4 @@ void mak4_space_binding(id window, struct mak4_space_target *target);
 /* Bind an owned client window; zero if assignment is unavailable. */
 int mak4_space_bind(id window, const struct mak4_space_target *target);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -9,7 +9,7 @@ AppKit asks WindowServer whether the menu bar of the active Space is visible.
 WindowServer answers \(dqnot visible\(dq for a Space without an output.
 .Pa src/menubar/menu-visibility.c
 supplies the answer while the outputs are retired.
-.Pa server-visibility.hpp
+.Pa server-visibility.c
 retains the instruction admission and branch stub.
 .Pp
 Control Center depends on the answer:
@@ -44,7 +44,7 @@ A stationary bar must also satisfy this condition:
 min(reveal Space+0x80, session +0x20 → +0xe0 → +0x290 → +0xe0) > 0
 .Ed
 .Sh REPLACEMENT
-.Pa server-visibility.hpp
+.Pa server-visibility.c
 replaces the four words at \f(CR0x185fdc7a4\fR with a branch to a stub.
 .Bl -tag -width Ds
 .It Space with an output

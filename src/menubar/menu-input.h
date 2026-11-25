@@ -12,14 +12,7 @@ struct Mak4MenuInput {
 	double height;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 void mak4_menu_input_configure(void (*read)(struct Mak4MenuInput *state));
 extern const struct Mak4NativeEventCalls mak4_menu_input_events;
 
-#ifdef __cplusplus
-}
-#endif
 #endif

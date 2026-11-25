@@ -153,7 +153,7 @@ QuartzCore supplies and recycles result surfaces.
   Natural width remains separate from compressed layout width.
   Invalid requests publish no overlapping slots and later valid requests recover.
 
-`src/panel/dock-items.mm`, `src/panel/task-model.m`
+`src/panel/dock-items.m`, `src/panel/task-model.m`
 : Pinned and running targets from preferences and Workspace events.
   Known activation changes update selection without enumerating applications.
   Structural changes reconcile snapshots; failed or superseded snapshots preserve committed arrays.
@@ -171,12 +171,12 @@ QuartzCore supplies and recycles result surfaces.
 : Native button artwork, FrameSvg composition and Dock styling.
   [Dock compatibility](dock.7.md) defines service ownership separately.
 
-`src/iconcache.hpp`
+`src/icon-cache.c`, `src/icon-fit.c`
 : IconServices variants and cache validation.
   Backups retain originals, replacements and checksums.
   Restoration accepts only the original or installed replacement bytes.
 
-`src/preview.hpp`
+`src/finder/preview.c`
 : Shared folder-thumbnail selection for CLI and Finder.
   Directory FSEvents and a bounded cache drive updates, with at most four workers.
   ImageIO and Quick Look provide thumbnails; FFmpeg covers other containers.

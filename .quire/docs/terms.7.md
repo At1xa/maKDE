@@ -15,7 +15,7 @@ companion
 
 gate
 : A patch that stops the production of one native routine.
-  Code: `gate` in `server-outputs.hpp`.
+  Code: `gate` in `server-outputs.c`.
 
 hosted
 : Shown in a slot of the panel, not in the bar of Apple.

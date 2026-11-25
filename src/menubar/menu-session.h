@@ -27,10 +27,6 @@ struct Mak4MenuSession {
 	const struct Mak4MenuSessionCalls *calls;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 extern struct Mak4MenuSession mak4_menu_session;
 void mak4_menu_session_open(id view, long index,
     const struct Mak4MenuSessionCalls *calls);
@@ -46,7 +42,4 @@ void mak4_menu_session_presentation_end(void);
 /* Defer closing the tracked panel until its tracking callback returns. */
 void mak4_menu_session_dispose(id view, id panel);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

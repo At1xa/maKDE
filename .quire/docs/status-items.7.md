@@ -152,7 +152,7 @@ Unfinished work follows implementation order.
 
    Eliminate the separate
    overview blur producer through the [panel work](../work/blur.md).
-   Move touched logic from status.c, panel-host.m, remote-view.m and retired icons.cpp
+   Move touched logic from status.c, panel-host.m, remote-view.m and retired icons.c
    into C modules with plain headers, using Objective-C where Cocoa requires that language.
 8. [ ] **Compatibility acceptance.** Complete drag reordering with saved
    positions, drag removal, richer custom accessibility, explicit keyboard

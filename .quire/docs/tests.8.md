@@ -64,7 +64,7 @@ A C test prints the file, the line and the failed expression:
 tests/clock-line.c:42: width == 96
 ```
 
-A test that includes `tests/check.hpp` prints one line for each check, then the totals:
+A test that includes `tests/check.h` prints one line for each check, then the totals:
 
 ```
 == Clock
@@ -252,7 +252,7 @@ A passed live suite is not an acceptance.
 `tests/`
 : One program for each test.
 
-`tests/check.hpp`
+`tests/check.h`
 : Check helpers that print PASS or FAIL.
 
 `tests/lib.sh`

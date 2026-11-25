@@ -6,9 +6,6 @@
 /* A slot's last drawn cell. */
 typedef struct TrayCell TrayCell;
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Nonzero for an applet the panel draws from system state. */
 int tray_applets_known(const char *applet);
 /* Nonzero when an applet currently has state to show. */
@@ -29,7 +26,4 @@ CGImageRef tray_cell_draw(TrayCell *cell, const char *applet,
     double scale, int hovered, CGColorRef color) CF_RETURNS_RETAINED;
 /* The icon last drawn, or its label without one; "" before the first. */
 const char *tray_cell_icon(const TrayCell *cell);
-#ifdef __cplusplus
-}
-#endif
 #endif

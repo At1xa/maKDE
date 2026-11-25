@@ -190,15 +190,9 @@ void objc_autoreleasePoolPop(void *pool);
 #define PTR(o) ((void *)(o))
 #endif
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-/* Runs work(context); nonzero when it threw (objc-try.cpp, linked into
- * each converted module). */
+/* Runs work(context); nonzero when it threw (objc-try.S, linked into
+ * each module that calls it). */
 __attribute__((visibility("hidden"))) int mak4_try(void (*work)(void *),
     void *context);
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -1,6 +1,6 @@
 /*
  * The Global Menu runtime in an application with a menu bar. The panel host
- * draws each Space's titles (panel-host.mm) from what this publishes; every
+ * draws each Space's titles (panel-host.m) from what this publishes; every
  * Space target is a windowless source (menu-sources.c) whose view keeps the
  * model and opens the menus at the slot the host pushes. A press on a drawn
  * title comes back as remote-open.
@@ -376,7 +376,7 @@ titles(void)
 	return result;
 }
 
-/* The panel draws each Space's titles from these entries (panel-host.mm). */
+/* The panel draws each Space's titles from these entries (panel-host.m). */
 static void
 publish(int retiring)
 {

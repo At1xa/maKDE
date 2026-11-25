@@ -5,8 +5,8 @@ Dependencies under replacement review and proposed tools.
 This document separates current dependencies to examine from possible replacements
 and additions. Nothing listed as a candidate is selected or installed by this
 review. todo/dependencies records dependencies retained for now,
-including REA and its supporting tools, C/C++/POSIX, KDE, Git and make.
-Qt and Apple-specific dependencies remain outside this review's scope.
+including REA and its supporting tools, C/POSIX, KDE artwork, Git and make.
+Apple-specific platform frameworks remain outside this review's scope.
 Native menu-bar retirement remains the priority.
 
 ## CURRENT DEPENDENCIES TO REVIEW
@@ -17,11 +17,11 @@ Native menu-bar retirement remains the priority.
 | zlib | Compressed icon-cache backups; linked with `-lz` | Runtime library, normally supplied by the platform |
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
-| pkg-config interface | Qt compiler/linker flags for asset exporters; implementation is not pinned | Review current usage |
+| pkg-config interface | Compiler/linker flags for `librsvg-2.0`, `cairo`, and `libav*` | Review current usage |
 | librsvg (`rsvg-convert`) | Rasterize theme SVG icons in [theme-export.lua](../mak4/src/theme-export.lua) | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
-See [preview.hpp](../mak4/src/preview.hpp), [iconcache.hpp](../mak4/src/iconcache.hpp),
+See [preview](../mak4/src/finder/preview.c), [icon-cache](../mak4/src/icon-cache.c),
 [mak4](../mak4/src/mak4.c) and [installer](../mak4/src/install.c).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
@@ -46,8 +46,7 @@ not supply SVG rendering, codecs, compression or snapshot semantics. Introducing
 it also introduces a runtime and bindings to maintain. No LuaJIT implementation,
 macOS integration probe or performance comparison has been run for this review.
 C is the default for native replacements; Objective-C supports Cocoa integration.
-C++ and Objective-C++ require a significant advantage over C or Objective-C for
-the specific use case. Runtime scripting uses LuaJIT; Bash is limited to build,
+C++ and Objective-C++ are excluded. Runtime scripting uses LuaJIT; POSIX shell is limited to build,
 installation and test glue.
 
 ### Bash
@@ -63,8 +62,8 @@ installation and test glue in Bash.
 
 ### zlib
 
-**Current reason:** [iconcache.hpp](../mak4/src/iconcache.hpp) already calls zlib from
-C++ to read/write compressed restore backups, and [svg-filter](../mak4/src/svg-filter.cpp)
+**Current reason:** [icon-cache](../mak4/src/icon-cache.c) calls zlib from
+C to read/write compressed restore backups, and [kde-svg](../mak4/src/kde-svg.c)
 reads `.svgz` artwork through it. Restore accepts gzip backups and
 checks decompression completion and size limits.
 
@@ -84,7 +83,7 @@ feature. For example, a folder containing movies can show miniature frames from
 those movies on its folder icon. FFmpeg is not involved in panel rendering,
 menu-bar replacement, tray icons, animation, screen recording or video playback.
 
-[preview.hpp](../mak4/src/preview.hpp) first checks its thumbnail cache. For an uncached
+[preview](../mak4/src/finder/preview.c) first checks its thumbnail cache. For an uncached
 video, it asks macOS Quick Look for a thumbnail. Only if that fails and the file
 is recognized as video does it run FFmpeg. It extracts one frame, scales it to the
 thumbnail bounds and returns PNG bytes. When available, ffprobe supplies duration
@@ -194,8 +193,8 @@ code would require separate license/ABI review and a narrowly demonstrated need.
 
 ### pkg-config interface
 
-**Current reason:** The [Makefile](../mak4/Makefile) asks installed Qt packages for
-compiler/linker flags used by asset exporters. This avoids embedding their complete
+**Current reason:** The [Makefile](../mak4/Makefile) queries `pkg-config` for
+`librsvg-2.0`, `cairo`, and FFmpeg compiler/linker flags. This avoids embedding their complete
 include/library layout in our build rules.
 
 **C/C++:** Could hardcode flags or implement a metadata reader. Hardcoding loses

@@ -43,7 +43,7 @@ local junk = dir .. "/junk.mkv"
 os.execute("head -c 20000 /dev/urandom > " .. junk)
 fixtures[#fixtures + 1] = {"junk.mkv", junk}
 
--- Old path: the same commands as preview.hpp, rendered to raw BGRA.
+-- Old path: the same commands as src/finder/preview.c, rendered to raw BGRA.
 local function old(f)
 	local scale = "thumbnail=20,scale=" .. max .. ":" .. max .. ":force_original_aspect_ratio=decrease"
 	if f.cover then

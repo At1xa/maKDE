@@ -39,12 +39,6 @@
 - (void)drawApplet;
 @end
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 NSString *mak4_panel_tray_applet(NSDictionary *item);
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -120,7 +120,7 @@ tests/clock-line.c:42: width == 96
 .Ed
 .Pp
 A test that includes
-.Pa tests/check.hpp
+.Pa tests/check.h
 prints one line for each check, then the totals:
 .Bd -literal -offset indent
 == Clock
@@ -339,10 +339,10 @@ Restore the foreground and the state that the suite changed.
 Only the user accepts live behavior.
 A passed live suite is not an acceptance.
 .Sh FILES
-.Bl -tag -width 17n -compact
+.Bl -tag -width 15n -compact
 .It Pa tests/
 One program for each test.
-.It Pa tests/check.hpp
+.It Pa tests/check.h
 Check helpers that print PASS or FAIL.
 .It Pa tests/lib.sh
 Shell helpers that build signed test apps.

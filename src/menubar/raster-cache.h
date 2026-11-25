@@ -27,10 +27,6 @@ struct mak4_raster_cache {
 	unsigned long update;	/* settled updates so far */
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 /* Get returns a caller-owned reference; put retains only on admission. */
 CGImageRef mak4_raster_get(struct mak4_raster_cache *cache,
     const struct mak4_raster_key *key);
@@ -44,7 +40,4 @@ void mak4_raster_transition_use(struct mak4_raster_cache *cache,
 void mak4_raster_transition_settle(struct mak4_raster_cache *cache,
     const struct mak4_raster_transition *transition);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

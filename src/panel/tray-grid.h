@@ -17,9 +17,6 @@ struct TrayGridMetrics {
 	int cellWidth, cellHeight;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 struct TrayGridMetrics tray_grid_metrics(int thickness, size_t count);
 /*
  * Cells for items ordered from the clock, the expander at index expander
@@ -28,7 +25,4 @@ struct TrayGridMetrics tray_grid_metrics(int thickness, size_t count);
  */
 double tray_grid(struct TrayGridItem *items, size_t count, size_t expander,
     int thickness);
-#ifdef __cplusplus
-}
-#endif
 #endif

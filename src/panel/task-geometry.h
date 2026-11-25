@@ -9,9 +9,6 @@ struct mak4_task_badge_geometry { struct mak4_task_rect badge, mask; };
 
 enum { MAK4_TASK_APPLET_SPACING = 4 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 double mak4_task_maximum_width(double height, struct mak4_task_insets margins);
 double mak4_task_minimum_width(double height, struct mak4_task_insets margins);
 int mak4_task_rounded_icon_size(int size);
@@ -25,7 +22,4 @@ double mak4_task_badge_height(struct mak4_task_icon icon);
 double mak4_task_badge_width(double height, double content_width);
 struct mak4_task_badge_geometry mak4_task_badge_geometry(
     struct mak4_task_rect box, double height, double width);
-#ifdef __cplusplus
-}
-#endif
 #endif

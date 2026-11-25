@@ -60,7 +60,7 @@ through the module.
 : Native consume and pass-through events, repeat installation, foreign
   wrapper chains, reentrant retirement and exact restoration.
 
-`scripts/menu-event-probe.mm`
+`scripts/menu-event-probe.m`
 : Native menu-event routing probe.
 
 ## SEE ALSO

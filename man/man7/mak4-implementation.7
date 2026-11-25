@@ -165,7 +165,7 @@ Cached preview metrics and shared applet-row allocation.
 Input changes invalidate cached geometry.
 Natural width remains separate from compressed layout width.
 Invalid requests publish no overlapping slots and later valid requests recover.
-.It Pa src/panel/dock-items.mm , Pa src/panel/task-model.m
+.It Pa src/panel/dock-items.m , Pa src/panel/task-model.m
 Pinned and running targets from preferences and Workspace events.
 Known activation changes update selection without enumerating applications.
 Structural changes reconcile snapshots; failed or superseded snapshots preserve committed arrays.
@@ -183,11 +183,11 @@ Native button artwork, FrameSvg composition and Dock styling.
 Dock compatibility
 .Pq Xr mak4-dock 7
 defines service ownership separately.
-.It Pa src/iconcache.hpp
+.It Pa src/icon-cache.c , Pa src/icon-fit.c
 IconServices variants and cache validation.
 Backups retain originals, replacements and checksums.
 Restoration accepts only the original or installed replacement bytes.
-.It Pa src/preview.hpp
+.It Pa src/finder/preview.c
 Shared folder-thumbnail selection for CLI and Finder.
 Directory FSEvents and a bounded cache drive updates, with at most four workers.
 ImageIO and Quick Look provide thumbnails; FFmpeg covers other containers.

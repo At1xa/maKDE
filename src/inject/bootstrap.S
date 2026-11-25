@@ -1,4 +1,4 @@
-// Position-independent remote code; offsets checked by main.cpp static_asserts.
+// Position-independent remote code; offsets checked by main.c static_asserts.
 .text
 .p2align 2
 .globl _mak4_bootstrap, _mak4_worker, _mak4_bootstrap_end

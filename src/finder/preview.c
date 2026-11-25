@@ -306,6 +306,8 @@ capture_cmd(char *const argv[], size_t *out_len)
 	size_t len = 0, cap = 0;
 
 	*out_len = 0;
+	if (!argv || !argv[0])
+		return NULL;
 	if (pipe(out) != 0)
 		return NULL;
 	posix_spawn_file_actions_init(&actions);

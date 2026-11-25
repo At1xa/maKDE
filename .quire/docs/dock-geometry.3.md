@@ -46,8 +46,8 @@ The test uses its own compatibility service and preserves user settings.
 `src/dock/native-geometry.c`
 : Build admission, symbol resolution and geometry validation.
 
-`src/dock/native-geometry.hpp`
-: Adapter to the native client-registration message layout.
+`src/dock/native-geometry.h`
+: Native client-registration message layout.
 
 ## SEE ALSO
 

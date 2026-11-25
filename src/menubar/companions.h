@@ -31,15 +31,7 @@ struct mak4_companions {
 	unsigned placements, moves;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 void mak4_companions_place(struct mak4_companions *state, void *space,
     unsigned connection, double reveal);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

@@ -21,10 +21,6 @@ struct mak4_preview_clock {
 	double width, height, content_height, bottom;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 const struct mak4_preview_geometry *mak4_preview_geometry_get(
     struct mak4_preview_metrics *cache, double width, double height,
     void (*resolve)(void *, double, double, struct mak4_preview_geometry *),
@@ -34,7 +30,4 @@ int mak4_preview_clock_changed(struct mak4_preview_clock *cache,
     double content_height, double bottom);
 void mak4_preview_clock_clear(struct mak4_preview_clock *cache);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

@@ -11,9 +11,6 @@
  * free. Full-screen windows use the screen frame and still cover the panel,
  * like the native menu bar.
  */
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /* height > 0 installs the hook (or changes the reservation); 0 restores
  * AppKit's own. Main thread only. */
@@ -29,7 +26,4 @@ double mak4_work_area_reserved(void);
 int mak4_work_area_notifications(double top);
 void mak4_work_area_notifications_restore(void);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

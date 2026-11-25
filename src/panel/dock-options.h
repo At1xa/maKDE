@@ -3,10 +3,6 @@
 
 #import <AppKit/AppKit.h>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-
 NSArray<NSURL *> *mak4_dock_recent_documents(NSString *bundle,
     NSUInteger limit);
 int mak4_dock_opens_at_login(NSURL *app);
@@ -18,9 +14,5 @@ void mak4_dock_set_kept(NSURL *app, NSString *bundle, NSString *label,
     int keep);
 NSArray<NSMenuItem *> *mak4_dock_plugin_items(NSURL *app);
 void mak4_dock_show_all_windows(NSRunningApplication *app);
-
-#ifdef __cplusplus
-}
-#endif
 
 #endif

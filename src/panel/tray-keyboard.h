@@ -6,9 +6,6 @@
 typedef void (*TrayKeyboardChanged)(const char *icon, const char *label,
     void *context);
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 /* Number of enabled, selectable keyboard input sources. */
 size_t tray_keyboard_count(void);
 /*
@@ -30,7 +27,4 @@ void tray_keyboard_read(char *icon, size_t iconsize, char *label,
  */
 void tray_keyboard_start(TrayKeyboardChanged changed, void *context);
 void tray_keyboard_stop(void);
-#ifdef __cplusplus
-}
-#endif
 #endif

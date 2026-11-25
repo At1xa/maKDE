@@ -14,12 +14,6 @@ struct mak4_menu_status {
 	unsigned contexts;
 };
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 void mak4_menu_status_rebuild(struct mak4_menu_status *state, void *space);
-#ifdef __cplusplus
-}
-#endif
 
 #endif

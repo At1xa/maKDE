@@ -27,7 +27,7 @@ A missing link selects hidden state.
 Space output, busy and appearance fields are at `0x60`, `0xb3` and `0xa4`.
 These contracts belong to SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 
-`server-menu-status.hpp` admits native routines.
+`server-menu-status.c` and `server-menu-status.h` admit native routines.
 The C `menu-status-code` module installs the rebuild stub and owns its executable
 continuation. The continuation survives hook removal until image unload, so an
 in-flight native rebuild can still return through the original instructions.

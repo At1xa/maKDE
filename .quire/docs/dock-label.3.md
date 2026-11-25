@@ -52,8 +52,8 @@ lifetime through the isolated compatibility service.
 `src/dock/label-protocol.c`
 : Envelope validation and string decoding.
 
-`src/dock/label-protocol.hpp`
-: Adapter for remaining C++ callers.
+`src/dock/label-protocol.h`
+: Native label-protocol message layout and decoder declaration.
 
 ## SEE ALSO
 

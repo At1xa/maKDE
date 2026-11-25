@@ -186,7 +186,7 @@ renderer:
 : GPU cost comparison on a controlled pattern.
 
 These probes do not require stored desktop screenshots. GPU checks use local
-patterns and the model in `scripts/kawase.hpp`. Live probes need an
+patterns and the model in `scripts/kawase.h`. Live probes need an
 unlocked session and screen-capture access. The panel comparison reads artwork
 from `MAK4_PANEL_ASSETS` or the checkout-relative `assets/panel` directory.
 
@@ -202,7 +202,7 @@ equivalent and the number of partial copies. `kawase-trace` reports bounded rece
 
 `src/menubar/panel-material.c` - panel backdrop, filters and mask lifecycle.
 
-`scripts/kawase.hpp` - KWin reference model.
+`scripts/kawase.h` - KWin reference model.
 
 ## SEE ALSO
 

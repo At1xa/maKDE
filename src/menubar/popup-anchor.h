@@ -8,9 +8,6 @@
  * (mak4_panel_geometry_popup_edge), which the host publishes with every
  * source layout.
  */
-#ifdef __cplusplus
-extern "C" {
-#endif
 
 /* A nil positioning item anchors the first item's top; this is the padding
  * between it and the window's top. */
@@ -23,7 +20,4 @@ void mak4_popup_menu_prepare(id menu);
 CGPoint mak4_popup_menu_location(id menu, CGFloat x, CGFloat edge,
     int toppanel);
 
-#ifdef __cplusplus
-}
-#endif
 #endif

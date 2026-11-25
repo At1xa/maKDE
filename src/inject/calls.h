@@ -8,12 +8,6 @@
 #ifndef MAK4_INJECT_CALLS_H
 #define MAK4_INJECT_CALLS_H
 
-#ifdef __cplusplus
-extern "C" {
-#endif
 dispatch_group_t mak4_calls(void);
-#ifdef __cplusplus
-}
-#endif
 
 #endif
