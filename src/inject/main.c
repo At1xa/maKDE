@@ -258,7 +258,8 @@ target_task(pid_t pid, char *err, size_t err_cap)
 		mach_port_type_t type = 0;
 		if (tasks[i].pid != pid)
 			continue;
-		if (mach_port_type(mach_task_self(), tasks[i].task, &type) == KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND)) {
+		if (mach_port_type(mach_task_self(), tasks[i].task, &type) == KERN_SUCCESS && (type & MACH_PORT_TYPE_SEND) &&
+		    mach_port_mod_refs(mach_task_self(), tasks[i].task, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS) {
 			task = tasks[i].task;
 			pthread_mutex_unlock(&task_lock);
 			return task;
@@ -280,7 +281,8 @@ target_task(pid_t pid, char *err, size_t err_cap)
 			cap_tasks = next;
 		}
 	}
-	if (ntasks < cap_tasks)
+	if (ntasks < cap_tasks &&
+	    mach_port_mod_refs(mach_task_self(), task, MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS)
 		tasks[ntasks++] = (struct task_entry){ pid, task };
 	pthread_mutex_unlock(&task_lock);
 	return task;
@@ -327,8 +329,11 @@ run_internal(pid_t pid, const char *path, const char *command,
 		    path, command ? command : "", argument ? argument : "", token1 ? token1 : "",
 		    token2 ? token2 : "", entry ? entry : "", existing_only, offered, owned, reply, reply_cap, err, err_cap);
 	}
-	if (rc != 0 && !provided)
-		mak4_inject_forget(pid);
+	if (!provided) {
+		if (rc != 0)
+			mak4_inject_forget(pid);
+		mak4_inject_release_right(mach_task_self(), task);
+	}
 	return rc;
 }
 

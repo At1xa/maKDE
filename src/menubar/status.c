@@ -2327,6 +2327,7 @@ restore(int keepcache)
 		mak4_panel_cache_clear();
 	}
 	if (mb_assoc(NSApp, retirekey()) == (id)retireblock) mb_setassoc(NSApp, retirekey(), 0);
+	if (!restored) installed = 1;
 	return restored;
 }
 

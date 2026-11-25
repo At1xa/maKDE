@@ -158,6 +158,10 @@ owner_image(const char *path)
 			return image->matches;
 	if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
 		return 0;
+	if (fstat(fd, &info) || info.st_size <= 0 || (uintmax_t)info.st_size > SIZE_MAX) {
+		close(fd);
+		return 0;
+	}
 	bytes = mmap(NULL, (size_t)info.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
 	close(fd);
 	if (bytes == MAP_FAILED)
