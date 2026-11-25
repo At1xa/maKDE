@@ -8,6 +8,78 @@
 #include "../src/image.h"
 #include "check.h"
 
+static void
+check_shadow_edges(const char *dir)
+{
+	static const struct {
+		const char *name;
+		int horiz;
+	} edges[4] = {
+		{ "shadow-top", 1 },
+		{ "shadow-bottom", 1 },
+		{ "shadow-left", 0 },
+		{ "shadow-right", 0 },
+	};
+	char err[512] = "";
+	struct mak4_frame_assets *assets;
+	int i;
+
+	assets = mak4_frame_assets_open_side(dir, "shadow", err, sizeof(err));
+	if (!assets) {
+		check_that(0, dir);
+		return;
+	}
+	for (i = 0; i < 4; i++) {
+		const struct mak4_frame_piece *piece;
+		unsigned char *px;
+		size_t w = 0, h = 0, x, y, best = 0;
+		unsigned char best_max = 0, a0 = 0, am = 0, a1 = 0;
+		char msg[1200];
+
+		piece = mak4_frame_assets_find(assets, edges[i].name);
+		if (!piece || !piece->image)
+			continue;
+		px = mak4_image_pixels(piece->image, &w, &h);
+		if (!px || w == 0 || h == 0) {
+			free(px);
+			snprintf(msg, sizeof(msg), "%s: %s has pixels",
+			    dir, edges[i].name);
+			check_that(0, msg);
+			continue;
+		}
+		if (edges[i].horiz) {
+			for (y = 0; y < h; y++)
+				for (x = 0; x < w; x++) {
+					unsigned char a = px[(y * w + x) * 4 + 3];
+					if (a > best_max) {
+						best_max = a;
+						best = y;
+					}
+				}
+			a0 = px[(best * w + 0) * 4 + 3];
+			am = px[(best * w + w / 2) * 4 + 3];
+			a1 = px[(best * w + w - 1) * 4 + 3];
+		} else {
+			for (x = 0; x < w; x++)
+				for (y = 0; y < h; y++) {
+					unsigned char a = px[(y * w + x) * 4 + 3];
+					if (a > best_max) {
+						best_max = a;
+						best = x;
+					}
+				}
+			a0 = px[(0 * w + best) * 4 + 3];
+			am = px[((h / 2) * w + best) * 4 + 3];
+			a1 = px[((h - 1) * w + best) * 4 + 3];
+		}
+		snprintf(msg, sizeof(msg), "%s: %s spans full %s",
+		    dir, edges[i].name, edges[i].horiz ? "width" : "height");
+		check_that(a0 > 0 && am > 0 && a1 > 0, msg);
+		free(px);
+	}
+	mak4_frame_assets_close(assets);
+}
+
 int
 main(int argc, char **argv)
 {
@@ -73,6 +145,27 @@ main(int argc, char **argv)
 		free(px);
 		CGImageRelease(image);
 		mak4_frame_assets_close(assets);
+		check_shadow_edges(dir);
+	}
+
+	check_section("Shadow edge tiles");
+	{
+		static const char *const dirs[2] = {
+			"assets/panel",
+			"assets/panel/solid",
+		};
+		int i;
+
+		for (i = 0; i < 2; i++) {
+			char tsv[256];
+			FILE *f;
+
+			snprintf(tsv, sizeof(tsv), "%s/pieces.tsv", dirs[i]);
+			if (!(f = fopen(tsv, "r")))
+				continue;
+			fclose(f);
+			check_shadow_edges(dirs[i]);
+		}
 	}
 
 	check_section("Tiling (QPainter::drawTiledPixmap)");

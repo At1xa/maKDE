@@ -648,35 +648,57 @@ fail:
 }
 
 /*
- * librsvg 2.63 computes logical_rect on <image transform="..."> without
- * applying the image's own transform; moving transform onto a wrapper <g>
- * preserves rendering and fixes logical bounds.
+ * Normalise <image> elements for librsvg:
+ * 1) librsvg 2.63 computes logical_rect on <image transform="..."> without
+ *    applying the image's own transform; moving transform onto a wrapper <g>
+ *    preserves rendering and fixes logical bounds.
+ * 2) Qt's QSvgRenderer stretches <image> elements to width x height, whereas
+ *    librsvg defaults to preserveAspectRatio="xMidYMid meet"; inject
+ *    preserveAspectRatio="none" when omitted.
  */
 static char *
-wrap_image_transforms(const char *s, size_t len, size_t *out_len)
+normalize_images(const char *s, size_t len, size_t *out_len)
 {
 	struct str_buf out = { 0 };
 	const char *cursor = s, *limit = s + len, *p;
 
 	for (p = strstr(cursor, "<image"); p; p = strstr(p + 1, "<image")) {
-		const char *gt, *attr, *vs, *ve, *close;
+		const char *gt, *attr, *vs, *ve, *pvs, *pve, *tag_end, *close;
+		int need_par, self_close;
 
 		if (!is_tag(s, len, (size_t)(p - s) + 1, "image"))
 			continue;
 		if (!(gt = find_tag_gt(p, limit)))
 			break;
-		if (!(attr = find_attr(p, gt, "transform", &vs, &ve))) {
+		attr = find_attr(p, gt, "transform", &vs, &ve);
+		need_par = !find_attr(p, gt, "preserveAspectRatio", &pvs, &pve);
+		if (!attr && !need_par) {
 			p = gt;
 			continue;
 		}
+		self_close = (gt > p && gt[-1] == '/');
+		tag_end = self_close ? gt - 1 : gt;
 		sb_add(&out, cursor, (size_t)(p - cursor));
-		sb_adds(&out, "<g transform=\"");
-		sb_add(&out, vs, (size_t)(ve - vs));
-		sb_adds(&out, "\">");
-		sb_add(&out, p, (size_t)(attr - p));
-		sb_add(&out, ve + 1, (size_t)(gt - ve));
-		if ((gt > p && gt[-1] == '/') ||
-		    !(close = strstr(gt + 1, "</image>"))) {
+		if (attr) {
+			sb_adds(&out, "<g transform=\"");
+			sb_add(&out, vs, (size_t)(ve - vs));
+			sb_adds(&out, "\">");
+			sb_add(&out, p, (size_t)(attr - p));
+			if (tag_end > ve + 1)
+				sb_add(&out, ve + 1,
+				       (size_t)(tag_end - (ve + 1)));
+		} else {
+			sb_add(&out, p, (size_t)(tag_end - p));
+		}
+		if (need_par)
+			sb_adds(&out, " preserveAspectRatio=\"none\"");
+		sb_adds(&out, self_close ? "/>" : ">");
+		if (!attr) {
+			cursor = gt + 1;
+			p = gt;
+			continue;
+		}
+		if (self_close || !(close = strstr(gt + 1, "</image>"))) {
 			cursor = gt + 1;
 			p = gt;
 		} else {
@@ -718,7 +740,7 @@ kde_svg_open_css(const char *svg_path, const char *css)
 		recoloured = raw;
 		rec_len = raw_len;
 	}
-	wrapped = wrap_image_transforms(recoloured, rec_len, &wlen);
+	wrapped = normalize_images(recoloured, rec_len, &wlen);
 	free(recoloured);
 	h = rsvg_handle_new_from_data((const guint8 *)wrapped, wlen, &err);
 	free(wrapped);
