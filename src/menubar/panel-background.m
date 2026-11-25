@@ -187,6 +187,7 @@ animate_opacity(CALayer *layer, double target)
 void
 mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double target, BOOL animate)
 {
+	BOOL changed;
 	float visible = (target == 1 && opaque.contents) ? 0 : 1;
 
 	if (!translucent || !opaque)
@@ -197,13 +198,27 @@ mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double targ
 		opaque.opacity = (float)target;
 		translucent.opacity = visible;
 		[opaque removeAnimationForKey:@"panelOpacity"];
-		[translucent removeAnimationForKey:@"panelOpacity"];
 		[translucent removeAnimationForKey:@"translucentVisibility"];
 		[CATransaction commit];
 		return;
 	}
+	changed = opaque.opacity != (float)target;
 	animate_opacity(opaque, target);
-	animate_opacity(translucent, visible);
+	if (!changed && translucent.opacity == visible)
+		return;
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	translucent.opacity = visible;
+	[translucent removeAnimationForKey:@"translucentVisibility"];
+	if (!visible && [opaque animationForKey:@"panelOpacity"]) {
+		CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+		hold.values = @[@1, @0];
+		hold.keyTimes = @[@0, @1];
+		hold.calculationMode = kCAAnimationDiscrete;
+		hold.duration = MAK4_PANEL_LONG_DURATION / 1000.0;
+		[translucent addAnimation:hold forKey:@"translucentVisibility"];
+	}
+	[CATransaction commit];
 }
 
 struct screen_spec {
