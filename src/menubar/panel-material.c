@@ -115,7 +115,7 @@ admit(void)
 		0xbd, 0xb4, 0x91, 0xa2, 0x7b, 0x73, 0x41, 0x90
 	};
 	Class view = objc_getClass("NSVisualEffectView"), base = objc_getClass("NSVisualEffectViewCoreUIImpl");
-	Method method, reset, change, aware;
+	Method method, reset, change, aware, ns;
 	char name[96];
 
 	if (provider_class && storage) return 1;
@@ -124,13 +124,16 @@ admit(void)
 	reset = class_getInstanceMethod(view, sel_registerName("_resetImplIfNeeded"));
 	change = class_getInstanceMethod(base, sel_registerName("reactToMaterialChangeDiscardingLayers:"));
 	aware = class_getInstanceMethod(objc_getClass("CABackdropLayer"), sel_registerName("setWindowServerAware:"));
-	if (!implementation || !method || !reset || !change || !aware ||
+	ns = class_getInstanceMethod(objc_getClass("CABackdropLayer"), sel_registerName("setGroupNamespace:"));
+	if (!implementation || !method || !reset || !change || !aware || !ns ||
 	    strcmp(ivar_getTypeEncoding(implementation), "@\"NSObject<NSVisualEffectViewImpl>\"") ||
 	    strcmp(method_getTypeEncoding(method), "v56@0:8@16{?=qqdb1b1b1b1b1b1b1b1}24") ||
 	    strcmp(method_getTypeEncoding(reset), "v16@0:8") ||
 	    strcmp(method_getTypeEncoding(change), "v20@0:8B16") ||
 	    strcmp(method_getTypeEncoding(aware), "v20@0:8B16") ||
+	    strcmp(method_getTypeEncoding(ns), "v24@0:8@16") ||
 	    !mak4_symbol_uuid((const void *)method_getImplementation(aware), quartzcore) ||
+	    !mak4_symbol_uuid((const void *)method_getImplementation(ns), quartzcore) ||
 	    !mak4_symbol_uuid((const void *)method_getImplementation(reset), appkit))
 		return 0;
 	snprintf(name, sizeof(name), "MAK4PanelMaterial2_%lx", (unsigned long)(uintptr_t)admit);
@@ -173,6 +176,7 @@ mak4_panel_material_install(id view)
 	}
 	MSG1(void, backdrop, "setName:", id, STR("mak4.panel.backdrop"));
 	MSG1(void, backdrop, "setGroupName:", id, group);
+	MSG1(void, backdrop, "setGroupNamespace:", id, STR("hostingNamespacedContext"));
 	MSG1(void, backdrop, "setWindowServerAware:", BOOL, YES);
 	MSG1(void, backdrop, "setScale:", double, 1);
 	MSG1(void, backdrop, "setMarginWidth:", double, 0);

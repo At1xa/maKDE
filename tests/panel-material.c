@@ -62,7 +62,9 @@ only_backdrop(id view)
 	CHECK(!strcmp(object_getClassName(backdrop), "CABackdropLayer") &&
 	    !MSG(BOOL, backdrop, "isHidden") && MSG(BOOL, backdrop, "windowServerAware") &&
 	    !strcmp(MSG(const char *, MSG(id, backdrop, "groupName"), "UTF8String"),
-	        "NSCGSWindowBehindWindowCaptureBackdropGroup"));
+	        "NSCGSWindowBehindWindowCaptureBackdropGroup") &&
+	    !strcmp(MSG(const char *, MSG(id, backdrop, "groupNamespace"), "UTF8String"),
+	        "hostingNamespacedContext"));
 	return backdrop;
 }
 
