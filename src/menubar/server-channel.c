@@ -124,7 +124,8 @@ mak4_server_channel_listen(int (*handler)(const char *, const char *, const char
 static void
 rearm(void *context)
 {
-	if (pending == 2 && mak4_unload_rearm(&pending)) {
+	if ((pending == 2 && mak4_unload_rearm(&pending)) ||
+	    (!pending && !source && execute)) {
 		__atomic_store_n(&stopping, 0, __ATOMIC_RELAXED);
 		mak4_server_channel_listen(execute);
 	}
