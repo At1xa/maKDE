@@ -1,52 +1,39 @@
-#ifndef MAK4_PANEL_DOCK_ITEMS_H
-#define MAK4_PANEL_DOCK_ITEMS_H
+typedef enum {
+	MKDDockActionOpen = 0,
+	MKDDockActionReveal = 1,
+	MKDDockActionNewInstance = 2,
+	MKDDockActionClose = 3,
+	MKDDockActionToggleMinimized = 4
+} MKDDockAction;
+Class mkd_dock_items_class(void);
+id mkd_dock_items_create(void);
+void mkd_dock_items_trim_caches(void);
+void mkd_dock_items_prewarm_running_async(void);
 
-#import <AppKit/AppKit.h>
-#include <stdint.h>
-#include "task-model.h"
-
-#ifdef __cplusplus
-extern "C" {
-#endif
-
-/* Immutable, serializable input/output for the panel's task applet. No Dock tile
- * pointers or native rendering dependency crosses this boundary. */
-NSArray<NSDictionary *> *mak4_dock_merge(NSDictionary *preferences,
-                                         NSArray<NSDictionary *> *applications);
-NSDictionary *mak4_dock_preferences(void);
-NSArray<NSDictionary *> *mak4_dock_applications(void);
-
-#ifdef __cplusplus
-}
-#endif
-
-typedef NS_ENUM(NSUInteger, MAK4DockAction) {
-    MAK4DockActionOpen,
-    MAK4DockActionReveal
+enum mkd_space_choice_kind {
+	MKD_SPACE_CHOICE_ALL = 1,
+	MKD_SPACE_CHOICE_THIS_DESKTOP = 2,
+	MKD_SPACE_CHOICE_DISPLAY_DESKTOP = 3,
+	MKD_SPACE_CHOICE_OTHER_DESKTOP = 4,
+	MKD_SPACE_CHOICE_NONE = 5
 };
-
-@interface MAK4DockItems : NSObject <MAK4TaskModelSource>
-@property(nonatomic, readonly) NSArray<NSDictionary *> *items;
-@property(nonatomic, readonly) NSUInteger revision;
-/* Application badge labels by process id (MAK4DockBadges); items carry "badge". */
-@property(nonatomic, copy) NSDictionary<NSNumber *, NSString *> *badges;
-@property(nonatomic, copy) void (^changed)(NSArray<NSDictionary *> *items, NSUInteger revision);
-/* Multiple displays share one event source and immutable snapshot. A subscription
- * keeps collection active until removed; explicit start/stop is an independent owner. */
-- (id)subscribe:(void (^)(NSArray<NSDictionary *> *items, NSUInteger revision))callback;
-- (void)unsubscribe:(id)token;
-- (void)start;
-- (void)stop;
-- (void)refresh;
-/* Opens/reopens the exact application installation, or opens a file/folder/URL
- * through LaunchServices. Running applications still receive native reopen delivery.
- * No action is performed while collecting or watching the model. */
-- (void)openItem:(NSString *)identity completion:(void (^)(NSError *error))completion;
-/* Fresh context actions for this exact item/installation and its running windows. */
-- (NSMenu *)contextMenuForItem:(NSString *)identity;
-/* Reveal accepts file URLs only. Completion confirms dispatch to Finder, not a
- * Finder-window or selection acknowledgment (Workspace exposes none). */
-- (void)performAction:(MAK4DockAction)action item:(NSString *)identity completion:(void (^)(NSError *error))completion;
-@end
-
-#endif
+struct mkd_app_window {
+	uint32_t wid;
+	uint64_t space_id;
+	int minimized, active;
+	char title[256];
+};
+struct mkd_space_choice {
+	enum mkd_space_choice_kind kind;
+	int checked;
+	uint64_t space_id;
+	char space_uuid[128], title[128];
+};
+size_t mkd_app_windows_from_cg(pid_t, CFArrayRef,
+                               CFStringRef (*)(uint32_t, void *),
+                               uint64_t (*)(uint32_t, void *), void *,
+                               struct mkd_app_window *, size_t);
+size_t mkd_dock_space_menu_build(CFArrayRef, CFStringRef,
+                                 struct mkd_space_choice *, size_t, int *);
+CFDictionaryRef mkd_dock_ws_bindings_build(CFDictionaryRef, CFArrayRef);
+id mkd_dock_update_other_rows(id rows, id target, id k, id v, int rem);
