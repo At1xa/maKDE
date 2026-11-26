@@ -133,7 +133,7 @@ validation(NSDictionary *docked)
 {
 	NSArray *invalids = @[
 		@{@"edge": @"top"}, @{@"height": @24}, @{@"panelStyle": @"frame"},
-		@{@"location": @"left"}, @{@"floating": @1}, @{@"blurStrength": @16},
+		@{@"location": @"left"}, @{@"floating": @1}, @{@"blurStrength": @0}, @{@"blurStrength": @16},
 		@{@"contrast": @YES}, @{@"saturation": @99}, @{@"noiseStrength": @15},
 		@{@"thickness": @-1}, @{@"panelAssets": @"/nonexistent/mak4-panel"},
 		@{@"opacityMode": @"opacity"}, @{@"panelCovered": @"yes"}
@@ -428,7 +428,7 @@ main(void)
 		    stringByAppendingPathComponent:@"assets/panel"];
 		NSDictionary *docked = @{
 			@"panelAssets": assets, @"location": @"top",
-			@"thickness": @48, @"blurStrength": @0
+			@"thickness": @48, @"blurStrength": @5
 		};
 		struct mak4_space_target targets[64] = {0};
 		size_t ntargets;

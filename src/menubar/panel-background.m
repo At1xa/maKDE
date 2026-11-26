@@ -407,7 +407,6 @@ ensure_artwork(NSPanel *panel, NSRect frame)
 	view.autoresizingMask = overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
 	fx.state = NSVisualEffectStateActive;
-	fx.hidden = YES;
 	overlay.wantsLayer = YES;
 	for (int t = 0; t < MAK4_PANEL_BG_SHADOW_LAYERS + 2; t++) {
 		CALayer *layer = [CALayer layer];
@@ -538,8 +537,9 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 		[CATransaction begin];
 		[CATransaction setDisableActions:YES];
 		inTx = YES;
-		sigma = assets ? mak4_panel_blur_sigma(blur.strength < 0 ? 0 : blur.strength > 15 ? 15 : blur.strength) : 0;
-		if (sigma) {
+		int strength = blur.strength < 1 ? 1 : blur.strength > 15 ? 15 : blur.strength;
+		sigma = mak4_panel_blur_sigma(strength);
+		if (assets) {
 			errbuf[0] = '\0';
 			shape = (mak4_panel_mask_scale_matches(panel, scale) ? mak4_panel_stretch_mask : mak4_panel_mask)(
 			    assets.UTF8String, loc, s.borders, NSWidth(s.frame), NSHeight(s.frame), scale, errbuf, sizeof(errbuf));
@@ -553,9 +553,8 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 		    shape, NSStringFromRect(panelRect)];
 		if (![effect.identifier isEqual:key]) {
 			effect.identifier = key;
-			effect.hidden = !shape;
 			effect.frame = panelRect;
-			if (!mak4_panel_material_configure(effect, blur.strength, blur.saturation, shape,
+			if (!mak4_panel_material_configure(effect, strength, blur.saturation, shape,
 			    NSSizeToCGSize(panelRect.size), scale)) {
 				errMsg = @"Cannot configure panel material";
 				goto fail;

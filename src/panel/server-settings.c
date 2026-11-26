@@ -32,12 +32,8 @@ mak4_panel_server_settings(const char *command, const char *root)
 		printf("%ld %ld %ld\n", rgb[0], rgb[1], rgb[2]);
 	else if (!strcmp(command, "bar"))
 		printf("%ld\n", bar);
-	if (settings || !strcmp(command, "blur")) {
-		if (settings && !blur[0])
-			puts("kawase-off");
-		else
-			printf("%s%d %d %d\n", settings ? "kawase-on " : "",
-			    blur[0], blur[1], blur[2]);
-	}
+	if (settings || !strcmp(command, "blur"))
+		printf("%s%d %d %d\n", settings ? "kawase-on " : "",
+		    blur[0], blur[1], blur[2]);
 	return ferror(stdout) ? 1 : 0;
 }

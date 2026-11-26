@@ -95,8 +95,9 @@ mak4_surface_validate(id config)
 	for (i = 0; i < LEN(choices); i++)
 		if ((v = mak4_get_key(config, choices[i].key)) && choice_idx(v, choices[i].v, choices[i].n) < 0)
 			return choices[i].error;
-	if ((v = mak4_get(config, "blurStrength")) && mak4_double(v) > 15)
-		return "ERROR: blurStrength is KWin's 0 (off) to 15.\n";
+	if ((v = mak4_get(config, "blurStrength")) &&
+	    (mak4_double(v) < 1 || mak4_double(v) > 15))
+		return "ERROR: blurStrength is KWin's 1 to 15.\n";
 	if ((v = mak4_get(config, "saturation")) && (mak4_double(v) < 100 || mak4_double(v) > 500))
 		return "ERROR: saturation is KWin's blur Saturation, 100 to 500.\n";
 	if ((v = mak4_get(config, "noiseStrength")) && mak4_double(v) > 14)
@@ -135,15 +136,13 @@ struct mak4_blur
 mak4_surface_blur(id config)
 {
 	struct mak4_blur blur = {15, 150, 5};
-	id v, assets = mak4_get(config, "panelAssets");
+	id v;
 
 	if ((v = mak4_get(config, "blurStrength"))) blur.strength = (int)lround(mak4_double(v));
+	if (blur.strength < 1) blur.strength = 1;
+	if (blur.strength > 15) blur.strength = 15;
 	if ((v = mak4_get(config, "saturation"))) blur.saturation = (int)lround(mak4_double(v));
 	if ((v = mak4_get(config, "noiseStrength"))) blur.noise = (int)lround(mak4_double(v));
-	/* A Plasma theme can turn KWin's blur behind its panel off. */
-	if (!mak4_kind(assets, "NSString")) assets = 0;
-	if (!mak4_panel_theme_read(assets ? MSG(const char *, assets, "fileSystemRepresentation") : NULL).blurBehind)
-		blur.strength = 0;
 	return blur;
 }
 
