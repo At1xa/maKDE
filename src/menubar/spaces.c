@@ -19,6 +19,14 @@ typedef int (*Height)(uint32_t, int32_t *);
 typedef CFArrayRef (*Copy)(uint32_t);
 typedef uint32_t (*Connection)(void);
 typedef void (*Assign)(uint32_t, CFArrayRef, CFArrayRef);
+typedef CFTypeRef (*Transaction)(uint32_t);
+typedef void (*SetTags)(CFTypeRef, uint32_t, const uint64_t *, int32_t,
+    int32_t);
+typedef uint32_t (*Commit)(CFTypeRef, int32_t);
+
+enum {
+	TRIVIAL_LAYER_TREE_TAG = 63,
+};
 
 static void *skylight(const char *name) { void *p = dlsym(RTLD_DEFAULT, name); return mak4_skylight_build(p) ? p : NULL; }
 static int same(id a, id b) { return a && MSG1(BOOL, a, "isEqual:", id, b); }
@@ -223,14 +231,32 @@ move_space(Assign fn, uint32_t cid, CFArrayRef windows, uint64_t space)
 	CFRelease(spaces);
 }
 
+static void
+prevent_flattening(Transaction create, SetTags set_tags, Commit commit,
+    uint32_t cid, uint32_t wid)
+{
+	uint64_t tag = (uint64_t)1 << TRIVIAL_LAYER_TREE_TAG;
+	CFTypeRef txn;
+
+	if (!wid || !(txn = create(cid)))
+		return;
+	set_tags(txn, wid, &tag, 64, 0);
+	commit(txn, 1);
+	CFRelease(txn);
+}
+
 int
 mak4_space_bind(id window, const struct mak4_space_target *target)
 {
 	static Connection connection;
 	static Assign add, remove;
+	static Transaction create;
+	static SetTags set_tags;
+	static Commit commit;
 	static int looked;
 	struct mak4_space_target previous;
 	CFArrayRef windows;
+	long wid;
 	uint32_t cid;
 	id value;
 
@@ -238,20 +264,30 @@ mak4_space_bind(id window, const struct mak4_space_target *target)
 		connection = (Connection)skylight("SLSMainConnectionID");
 		add = (Assign)skylight("SLSAddWindowsToSpaces");
 		remove = (Assign)skylight("SLSRemoveWindowsFromSpaces");
+		create = (Transaction)skylight("SLSTransactionCreate");
+		set_tags = (SetTags)skylight("SLSTransactionSetWindowTags");
+		commit = (Commit)skylight("SLSTransactionCommit");
 		looked = 1;
 	}
-	if (!window || !target->screen || !target->space || !connection || !add || !remove) return 0;
+	if (!window || !target->screen || !target->space || !connection ||
+	    !add || !remove || !create || !set_tags || !commit)
+		return 0;
 	mak4_space_binding(window, &previous);
 	if (previous.space != target->space || previous.display != target->display) {
 		MSG1(void, window, "orderOut:", id, 0);
 		/* Managed takes precedence over Stationary in AppKit. */
 		MSG1(void, window, "setCollectionBehavior:", unsigned long, (1UL << 4) | (1UL << 6));
-		windows = single_i64_array(MSG(long, window, "windowNumber"));
+		wid = MSG(long, window, "windowNumber");
+		windows = single_i64_array(wid);
 		cid = connection();
 		move_space(add, cid, windows, target->space);
 		if (previous.space && previous.space != target->space)
 			move_space(remove, cid, windows, previous.space);
 		CFRelease(windows);
+		/* Prevent Mission Control flattening of backdrop panels. */
+		if (wid > 0)
+			prevent_flattening(create, set_tags, commit, cid,
+			    (uint32_t)wid);
 	}
 	if (previous.space == target->space && previous.display == target->display &&
 	    previous.screen == target->screen && previous.parent == target->parent &&

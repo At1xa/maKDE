@@ -9,8 +9,10 @@
 #include "check.h"
 
 typedef CFArrayRef (*SpacesForWindowsFn)(uint32_t, uint32_t, CFArrayRef);
+typedef int (*WindowTagsFn)(uint32_t, uint32_t, uint64_t *, int);
 typedef uint32_t (*MainConnectionFn)(void);
 static SpacesForWindowsFn spacesForWindows;
+static WindowTagsFn windowTags;
 static MainConnectionFn mainConnection;
 
 static NSArray<NSNumber *> *
@@ -18,6 +20,13 @@ spacesOf(NSWindow *window)
 {
 	NSArray *ids = @[@(window.windowNumber)];
 	return CFBridgingRelease(spacesForWindows(mainConnection(), 7, (__bridge CFArrayRef)ids));
+}
+
+static uint64_t
+tagsOf(NSWindow *window)
+{
+	uint64_t tags = 0;
+	return windowTags(mainConnection(), (uint32_t)window.windowNumber, &tags, 64) == 0 ? tags : 0;
 }
 
 static NSPanel *
@@ -35,7 +44,7 @@ binding(NSPanel *source, const struct mak4_space_target *targets, size_t ntarget
 {
 	NSView *root = source.contentView;
 	NSInteger number = source.windowNumber;
-	int alwaysOnTarget = 1, neverAllSpaces = 1, sameWindow = 1;
+	int alwaysOnTarget = 1, neverAllSpaces = 1, sameWindow = 1, neverFlattened = 1;
 	NSWindowCollectionBehavior sticky = NSWindowCollectionBehaviorCanJoinAllSpaces |
 	    NSWindowCollectionBehaviorFullScreenAuxiliary;
 
@@ -55,12 +64,15 @@ binding(NSPanel *source, const struct mak4_space_target *targets, size_t ntarget
 			    (source.collectionBehavior & NSWindowCollectionBehaviorManaged) ||
 			    (source.collectionBehavior & sticky))
 				neverAllSpaces = 0;
+			if (!(tagsOf(source) & ((uint64_t)1 << 63)))
+				neverFlattened = 0;
 			if (source.windowNumber != number || source.contentView != root || source.visible)
 				sameWindow = 0;
 		}
 	}
 	check_that(alwaysOnTarget, "the window is on exactly its target desktop, every time");
 	check_that(neverAllSpaces, "it never becomes an all-desktops window, and stays put in Mission Control");
+	check_that(neverFlattened, "it marks the window non-flattening so backdrop blur persists across Mission Control");
 	check_that(sameWindow, "it stays the same hidden window with the same content");
 }
 
@@ -91,8 +103,10 @@ main(void)
 
 		test_app_init(1);
 		spacesForWindows = (SpacesForWindowsFn)dlsym(RTLD_DEFAULT, "SLSCopySpacesForWindows");
+		windowTags = (WindowTagsFn)dlsym(RTLD_DEFAULT, "SLSGetWindowTags");
 		mainConnection = (MainConnectionFn)dlsym(RTLD_DEFAULT, "SLSMainConnectionID");
-		if (!mak4_skylight_build((void *)spacesForWindows)) {
+		if (!mak4_skylight_build((void *)spacesForWindows) ||
+		    !mak4_skylight_build((void *)windowTags)) {
 			puts("SKIP: SkyLight is not the reverse-engineered build");
 			return 2;
 		}
