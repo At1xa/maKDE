@@ -28,125 +28,92 @@ static Class viewclass;
 static unsigned long live;
 static char menukey;
 
-static const struct Mak4MenuEntry *
-entry(id view, long index)
-{
+static const struct Mak4MenuEntry *entry(id view, long index) {
 	return index >= 0 ? mak4_menu_model_entry(mak4_menu_view_data(view)->entries, (unsigned long)index) : NULL;
 }
 
-static void
-dropareas(id view)
-{
+static void dropareas(id view) {
 	id areas = MSG(id, view, "trackingAreas"), area;
 	for (unsigned long i = 0, n = mak4_count(areas); i < n; i++)
-		if (MSG(id, (area = mak4_at(areas, i)), "owner") == view)
-			MSG1(void, view, "removeTrackingArea:", id, area);
+		if (MSG(id, (area = mak4_at(areas, i)), "owner") == view) MSG1(void, view, "removeTrackingArea:", id, area);
 }
 
-static void
-detach(id view, SEL selector)
-{
+static void detach(id view, SEL selector) {
 	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	(void)selector;
 	if (s->attached) {
 		MSG3(void, NSApp, "removeObserver:forKeyPath:context:", id, view, id, STR("mainMenu"), void *, &menukey);
-		s->attached = NO;
-		s->calls->observer(-1);
+		s->attached = NO; s->calls->observer(-1);
 	}
 	dropareas(view);
-	for (unsigned long i = 0, n = mak4_count(s->elements); i < n; i++)
-		mak4_menu_ax_bind(mak4_at(s->elements, i), 0, -1);
-	mak4_assign((id *)&s->elements, 0);
-	mak4_assign((id *)&s->entries, 0);
+	for (unsigned long i = 0, n = mak4_count(s->elements); i < n; i++) mak4_menu_ax_bind(mak4_at(s->elements, i), 0, -1);
+	mak4_assign((id *)&s->elements, 0); mak4_assign((id *)&s->entries, 0);
 	s->hovered = -1;
 }
 
-static void
-destroy(id view, SEL selector)
-{
+static void destroy(id view, SEL selector) {
 	struct objc_super super = {view, objc_getClass("NSView")};
 	detach(view, NULL);
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
 	live--;
 }
 
-static void
-observe(id view, SEL selector, id key, id object, id change, void *context)
-{
+static void observe(id view, SEL selector, id key, id object, id change, void *context) {
 	struct objc_super super = {view, objc_getClass("NSView")};
 	if (context == &menukey) { mak4_menu_view_data(view)->calls->changed(); return; }
-	((void (*)(struct objc_super *, SEL, id, id, id, void *))objc_msgSendSuper)(
-	    &super, selector, key, object, change, context);
+	((void (*)(struct objc_super *, SEL, id, id, id, void *))objc_msgSendSuper)(&super, selector, key, object, change, context);
 }
 
 static id identity(const void *context, unsigned long index) { return mak4_menu_model_entry((id)context, index)->item; }
 static void redraw(id view) { MSG1(void, view, "setNeedsDisplay:", BOOL, YES); }
 
-static void
-adopt(id view, SEL selector, id model)
-{
+static void adopt(id view, SEL selector, id model) {
 	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	id previous, elements;
 	unsigned long count, i;
 	int same, changed;
-	struct Mak4MenuAXModel before, after;
 
 	(void)selector;
 	if (!s->attached) return;
 	if (s->entries == model) { redraw(view); return; }
-	previous = s->entries;
-	count = mak4_menu_model_count(model);
+	previous = s->entries; count = mak4_menu_model_count(model);
 	same = previous && mak4_menu_model_count(previous) == count;
 	for (i = 0; same && i < count; i++)
 		same = mak4_menu_model_entry(previous, i)->item == mak4_menu_model_entry(model, i)->item;
 	changed = !same;
 	for (i = 0; !changed && i < count; i++)
-		changed = !MSG1(BOOL, mak4_menu_model_entry(previous, i)->title,
-		    "isEqual:", id, mak4_menu_model_entry(model, i)->title);
+		changed = !mb_eq(mak4_menu_model_entry(previous, i)->title, mak4_menu_model_entry(model, i)->title);
 	elements = s->elements;
 	if (!same) {
-		before = (struct Mak4MenuAXModel){previous, mak4_menu_model_count(previous), identity};
-		after = (struct Mak4MenuAXModel){model, count, identity};
+		struct Mak4MenuAXModel before = {previous, mak4_menu_model_count(previous), identity};
+		struct Mak4MenuAXModel after = {model, count, identity};
 		if (!(elements = mak4_menu_ax_update(view, elements, &before, &after, s->ax)))
 			mak4_raise(NSMallocException, "Cannot create menu accessibility items");
 	}
 	mak4_assign((id *)&s->entries, model);
-	if (!same) {
-		elements = MSG(id, elements, "copy");
-		mak4_assign((id *)&s->elements, elements);
-		CFRelease(elements);
-	}
+	if (!same) { elements = mb_copy(elements); mak4_assign((id *)&s->elements, elements); CFRelease(elements); }
 	if (s->hovered >= (long)count) s->hovered = -1;
 	MSG(void, view, "updateTrackingAreas");
 	redraw(view);
 	if (changed) NSAccessibilityPostNotification(view, NSAccessibilityLayoutChangedNotification);
 }
 
-static id
-children(id view, SEL selector)
-{
-	struct Mak4MenuView *s = mak4_menu_view_data(view);
-	(void)selector;
+static id children(id view, SEL selector) {
+	struct Mak4MenuView *s = mak4_menu_view_data(view); (void)selector;
 	return s->calls && s->calls->active(view) && s->elements ? s->elements : MSG(id, CLS("NSArray"), "array");
 }
 
-static long
-indexat(id view, SEL selector, CGPoint point)
-{
-	id model = mak4_menu_view_data(view)->entries;
-	(void)selector;
+static long indexat(id view, SEL selector, CGPoint point) {
+	id model = mak4_menu_view_data(view)->entries; (void)selector;
 	for (unsigned long i = 0; i < mak4_menu_model_count(model); i++)
 		if (CGRectContainsPoint(mak4_menu_model_entry(model, i)->rect, point)) return (long)i;
 	return -1;
 }
 
-static long
-screenindex(id view, SEL selector, CGPoint point)
-{
+static long screenindex(id view, SEL selector, CGPoint point) {
 	struct Mak4MenuView *s = mak4_menu_view_data(view);
 	CGRect frame;
 	id window;
-
 	(void)selector;
 	if (!s->attached) return -1;
 	if (s->remote) {
@@ -159,14 +126,10 @@ screenindex(id view, SEL selector, CGPoint point)
 	    CGPoint, MSG1(CGPoint, window, "convertPointFromScreen:", CGPoint, point), id, 0));
 }
 
-static id
-axhit(id view, SEL selector, CGPoint point)
-{
+static id axhit(id view, SEL selector, CGPoint point) {
 	id elements = mak4_menu_view_data(view)->elements;
-	long index = screenindex(view, NULL, point);
-	(void)selector;
-	return index >= 0 && (unsigned long)index < mak4_count(elements) ?
-	    mak4_at(elements, (unsigned long)index) : view;
+	long index = screenindex(view, NULL, point); (void)selector;
+	return index >= 0 && (unsigned long)index < mak4_count(elements) ? mak4_at(elements, (unsigned long)index) : view;
 }
 
 static BOOL no(id view, SEL selector) { (void)view; (void)selector; return NO; }

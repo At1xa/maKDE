@@ -1,6 +1,7 @@
 #ifndef MAK4_MB_OBJC_H
 #define MAK4_MB_OBJC_H
 
+#include <CoreGraphics/CoreGraphics.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stddef.h>
@@ -236,9 +237,32 @@ mb_weak_free(id **slot)
 
 static inline id mb_nc(void) { return MSG(id, CLS("NSNotificationCenter"), "defaultCenter"); }
 static inline id mb_dnc(void) { return MSG(id, CLS("NSDistributedNotificationCenter"), "defaultCenter"); }
+static inline id mb_ws_nc(void) { return MSG(id, MSG(id, CLS("NSWorkspace"), "sharedWorkspace"), "notificationCenter"); }
+static inline id mb_screens(void) { return MSG(id, CLS("NSScreen"), "screens"); }
 static inline id mb_assoc(id o, const void *k) { return objc_getAssociatedObject(o, k); }
 static inline void mb_setassoc(id o, const void *k, id v) { objc_setAssociatedObject(o, k, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 static inline id mb_weakmap(void) { return MSG(id, CLS("NSMapTable"), "weakToStrongObjectsMapTable"); }
 static inline id mb_weakset(void) { return MSG(id, CLS("NSHashTable"), "weakObjectsHashTable"); }
+static inline void mb_add(id a, id o) { MSG1(void, a, "addObject:", id, o); }
+static inline BOOL mb_has(id c, id o) { return c && MSG1(BOOL, c, "containsObject:", id, o); }
+static inline id mb_get(id m, id k) { return m ? MSG1(id, m, "objectForKey:", id, k) : 0; }
+static inline void mb_set(id m, id k, id v) { MSG2(void, m, "setObject:forKey:", id, v, id, k); }
+static inline void mb_del(id m, id k) { MSG1(void, m, "removeObjectForKey:", id, k); }
+static inline BOOL mb_eq(id a, id b) { return a && MSG1(BOOL, a, "isEqual:", id, b); }
+static inline BOOL mb_eqs(id a, const char *s) { return mb_eq(a, STR(s)); }
+static inline id mb_copy(id o) { return o ? MSG(id, o, "copy") : 0; }
+static inline id mb_ar(id o) { return o ? MSG(id, o, "autorelease") : 0; }
+static inline CGRect mb_frame(id v) { return MSG(CGRect, v, "frame"); }
+static inline CGRect mb_bounds(id v) { return MSG(CGRect, v, "bounds"); }
+static inline void mb_setframe(id v, CGRect r) { MSG1(void, v, "setFrame:", CGRect, r); }
+static inline BOOL mb_visible(id w) { return w && MSG(BOOL, w, "isVisible"); }
+static inline long mb_winnum(id w) { return w ? MSG(long, w, "windowNumber") : 0; }
+static inline unsigned long long mb_u64v(id o) { return MSG(unsigned long long, o, "unsignedLongLongValue"); }
+static inline BOOL mb_boolv(id o) { return MSG(BOOL, o, "boolValue"); }
+static inline double mb_doublev(id o) { return MSG(double, o, "doubleValue"); }
+static inline id mb_rectval(CGRect r) { return MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect, r); }
+static inline id mb_addobs(id c, id n, id o, id q, void (^b)(id)) {
+	return MSG4(id, c, "addObserverForName:object:queue:usingBlock:", id, n, id, o, id, q, void (^)(id), b);
+}
 
 #endif

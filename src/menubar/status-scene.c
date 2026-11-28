@@ -168,22 +168,16 @@ void mak4_status_scene_restore_window(void *window) {
 	update_window_hooks();
 }
 
-void *
-mak4_status_scene_representative(void *replicas)
-{
+void *mak4_status_scene_representative(void *replicas) {
 	id array = (id)replicas, fallback = nil, w;
-	unsigned long i, n;
-
-	if (!mak4_kind(array, "NSArray"))
-		return nil;
-	for (i = 0, n = mak4_count(array); i < n; i++) {
+	unsigned long n;
+	if (!mak4_kind(array, "NSArray")) return nil;
+	for (unsigned long i = 0, n = mak4_count(array); i < n; i++) {
 		w = mak4_at(array, i);
-		if (MSG(BOOL, w, "isVisible") && MSG(long, w, "windowNumber") > 0)
-			return w;
-		if (!fallback && MSG(long, w, "windowNumber") > 0)
-			fallback = w;
+		if (mb_visible(w) && mb_winnum(w) > 0) return w;
+		if (!fallback && mb_winnum(w) > 0) fallback = w;
 	}
-	return fallback ? fallback : (n ? mak4_at(array, 0) : nil);
+	return fallback ? fallback : ((n = mak4_count(array)) ? mak4_at(array, 0) : nil);
 }
 
 typedef void __attribute__((swiftcall)) (*metrics_changed_fn)(void *sws, void *sws_wt, void *bars,
@@ -360,47 +354,30 @@ int mak4_status_agent_ready(void) {
 	    !retired_scenes && !order_window_hook.method && !order_front_hook.method;
 }
 
-void *
-mak4_status_scene_windows(int *unresolved)
-{
+void *mak4_status_scene_windows(int *unresolved) {
 	id scenes = mb_dict(), windows = MSG(id, NSApp, "windows"), window, view, target, key, group;
 	CGSize size;
-
-	if (unresolved)
-		*unresolved = 0;
+	if (unresolved) *unresolved = 0;
 	for (unsigned long i = 0, n = mak4_count(windows); i < n; i++) {
 		window = mak4_at(windows, i);
-		if (!mak4_status_scene_window(window))
-			continue;
+		if (!mak4_status_scene_window(window)) continue;
 		view = MSG(id, window, "contentView");
 		target = mak4_status_scene_item(view);
 		key = mb_getter(target, "accessibilityIdentifier");
-		if (!mak4_kind(key, "NSString") || !mak4_length(key)) {
-			if (view && unresolved)
-				*unresolved = 1;
-			continue;
-		}
+		if (!mak4_kind(key, "NSString") || !mak4_length(key)) { if (view && unresolved) *unresolved = 1; continue; }
 		if (!mak4_status_scene_builtin(mb_utf8(key)) && !mak4_status_scene_retired(window)) {
-			if (!MSG(id, view, "layer") || MSG(BOOL, view, "isHidden"))
-				continue;
-			size = MSG(CGRect, view, "bounds").size;
-			if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0)
-				continue;
+			if (!MSG(id, view, "layer") || MSG(BOOL, view, "isHidden")) continue;
+			size = mb_bounds(view).size;
+			if (!isfinite(size.width) || !isfinite(size.height) || size.width <= 0 || size.height <= 0) continue;
 		}
-		if (!(group = MSG1(id, scenes, "objectForKey:", id, key))) {
-			group = mb_arr();
-			MSG2(void, scenes, "setObject:forKey:", id, group, id, key);
-		}
-		MSG1(void, group, "addObject:", id, window);
+		if (!(group = mb_get(scenes, key))) { group = mb_arr(); mb_set(scenes, key, group); }
+		mb_add(group, window);
 	}
 	return scenes;
 }
 
-int
-mak4_status_scene_press(void *view, int secondary)
-{
+int mak4_status_scene_press(void *view, int secondary) {
 	id target = mak4_status_scene_item(view);
 	const char *action = secondary ? "accessibilityPerformShowMenu" : "accessibilityPerformPress";
-
 	return mak4_method(object_getClass(target), action, "B16@0:8", 0) && MSG(BOOL, target, action);
 }

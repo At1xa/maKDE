@@ -144,19 +144,14 @@ static void restorelayout(id view, id entry, id constraints, const CGRect *frame
 	MSG1(void, CLS("NSLayoutConstraint"), "activateConstraints:", id, constraints);
 }
 
-static void
-resize(id item, id entry)
-{
-	id content = MSG(id, item, "view"), button = content ? 0 : MSG(id, item, "button");
-	id root, previous;
+static void resize(id item, id entry) {
+	id content = MSG(id, item, "view"), button = content ? 0 : MSG(id, item, "button"), root, previous;
 	CGRect frame;
 	CGFloat width, thickness;
 	int context;
 
-	if (!content)
-		content = button;
-	if (!content)
-		return;
+	if (!content) content = button;
+	if (!content) return;
 	if ((previous = mak4_get(entry, "view")) != content) {
 		context = mak4_status_requires_window(content);
 		if (previous) {
@@ -166,46 +161,32 @@ resize(id item, id entry)
 		dropcell(previous);
 		MSG(void, mak4_get(entry, "root"), "removeFromSuperview");
 		mak4_put(entry, "view", content);
-		mak4_put(entry, "frame", MSG1(id, CLS("NSValue"), "valueWithRect:", CGRect,
-		    MSG(CGRect, content, "frame")));
-		if (button)
-			drop(entry, "translates");
-		else
-			mak4_put(entry, "translates", mak4_boolean(MSG(BOOL, content,
-			    "translatesAutoresizingMaskIntoConstraints")));
-		if (!context)
-			manual(content);
+		mak4_put(entry, "frame", mb_rectval(mb_frame(content)));
+		if (button) drop(entry, "translates");
+		else mak4_put(entry, "translates", mak4_boolean(MSG(BOOL, content, "translatesAutoresizingMaskIntoConstraints")));
+		if (!context) manual(content);
 		if (button) {
 			root = MSG1(id, MSG(id, CLS("NSView"), "alloc"), "initWithFrame:", CGRect, CGRectMake(0, 0, 22, 22));
 			MSG1(void, root, "addSubview:", id, button);
-			MSG2(void, cells, "setObject:forKey:", id, item, id, MSG(id, button, "cell"));
+			mb_set(cells, MSG(id, button, "cell"), item);
 			mak4_put(entry, "root", root);
 			CFRelease(root);
-		} else
-			mak4_put(entry, "root", content);
+		} else mak4_put(entry, "root", content);
 	}
 	root = mak4_get(entry, "root");
 	if (button) {
 		manual(button);
-		if (MSG(id, button, "superview") != root)
-			MSG1(void, root, "addSubview:", id, button);
+		if (MSG(id, button, "superview") != root) MSG1(void, root, "addSubview:", id, button);
 	}
 	thickness = MSG(CGFloat, MSG(id, item, "statusBar"), "thickness");
-	if (!(thickness > 0))
-		thickness = 22;
+	if (!(thickness > 0)) thickness = 22;
 	width = MSG(CGFloat, item, "length");
-	if (width == SQUARE)
-		width = thickness;
-	else if (width == VARIABLE)
-		width = button ? MSG(CGSize, MSG(id, button, "cell"), "cellSize").width :
-		    MSG(CGRect, content, "frame").size.width;
-	if (!(width > 0))
-		width = 1;
-	frame = CGRectMake(0, 0, width, button ? thickness : MSG(CGRect, content, "frame").size.height);
-	if (!CGSizeEqualToSize(MSG(CGRect, root, "frame").size, frame.size))
-		MSG1(void, root, "setFrameSize:", CGSize, frame.size);
-	if (button && !CGRectEqualToRect(MSG(CGRect, button, "frame"), frame))
-		MSG1(void, button, "setFrame:", CGRect, frame);
+	if (width == SQUARE) width = thickness;
+	else if (width == VARIABLE) width = button ? MSG(CGSize, MSG(id, button, "cell"), "cellSize").width : mb_frame(content).size.width;
+	if (!(width > 0)) width = 1;
+	frame = CGRectMake(0, 0, width, button ? thickness : mb_frame(content).size.height);
+	if (!CGSizeEqualToSize(mb_frame(root).size, frame.size)) MSG1(void, root, "setFrameSize:", CGSize, frame.size);
+	if (button && !CGRectEqualToRect(mb_frame(button), frame)) mb_setframe(button, frame);
 }
 
 static void syncitem(id item) {
@@ -290,27 +271,15 @@ static void setname(id self, SEL s, id v) { ((void (*)(id, SEL, id))hooks[NAME].
 static void scenename(id self, SEL s, id v) { ((void (*)(id, SEL, id))hooks[SCENE_NAME].original)(self, s, v); notify(); }
 static void restoreone(id self) { restoreitems(MSG1(id, CLS("NSArray"), "arrayWithObject:", id, self)); notify(); }
 
-static void
-setview(id self, SEL selector, id value)
-{
+static void setview(id self, SEL selector, id value) {
 	id entry, model;
 	CGRect slot;
-
 	((void (*)(id, SEL, id))hooks[VIEW].original)(self, selector, value);
-	if (!(entry = state(self)))
-		return;
+	if (!(entry = state(self))) return;
 	model = mak4_get(entry, "modelWindow");
-	if (value && !customviews) {
-		syncitem(self);
-		restoreone(self);
-		return;
-	}
+	if (value && !customviews) { syncitem(self); restoreone(self); return; }
 	if (value && mak4_status_requires_window(value) && !model) {
-		if (!(model = mak4_status_model_create(self))) {
-			syncitem(self);
-			restoreone(self);
-			return;
-		}
+		if (!(model = mak4_status_model_create(self))) { syncitem(self); restoreone(self); return; }
 		mak4_put(entry, "modelWindow", model);
 		mak4_put(entry, "ownedModel", mak4_boolean(1));
 	}
@@ -319,43 +288,31 @@ setview(id self, SEL selector, id value)
 		mak4_put(entry, "modelContext", mak4_boolean(mak4_status_requires_window(value)));
 		mak4_status_model_detach(model);
 		if (mak4_flag(mak4_get(entry, "modelContext"))) {
-			if (!mak4_status_model_attach(model, mak4_get(entry, "root"))) {
-				restoreone(self);
-				return;
-			}
+			if (!mak4_status_model_attach(model, mak4_get(entry, "root"))) { restoreone(self); return; }
 			slot = slotof(entry);
 			if (slot.size.width > 0 && slot.size.height > 0)
-				mak4_status_model_place(model, slot.origin.x, slot.origin.y,
-				    slot.size.width, slot.size.height);
+				mak4_status_model_place(model, slot.origin.x, slot.origin.y, slot.size.width, slot.size.height);
 		}
 	}
 	notify();
 }
 
-static void
-uninstall(id self, SEL selector)
-{
+static void uninstall(id self, SEL selector) {
 	id entry;
-
 	if (mak4_mainthread() && self == stopping) {
 		((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
 		return;
 	}
 	if ((entry = state(self))) {
 		mak4_status_model_detach(mak4_get(entry, "modelWindow"));
-		drop(entry, "modelWindow");
-		drop(entry, "retiredWindow");
+		drop(entry, "modelWindow"); drop(entry, "retiredWindow");
 		mak4_put(entry, "removed", mak4_boolean(1));
 		MSG1(void, items, "removeObject:", id, self);
 		notify();
 	}
 	((void (*)(id, SEL))hooks[UNINSTALL].original)(self, selector);
-	if (inert)
-		MSG1(void, inert, "removeObject:", id, self);
-	if (detached && MSG1(id, detached, "objectForKey:", id, self)) {
-		MSG1(void, detached, "removeObjectForKey:", id, self);
-		autoterm(1);
-	}
+	if (inert) MSG1(void, inert, "removeObject:", id, self);
+	if (mb_get(detached, self)) { mb_del(detached, self); autoterm(1); }
 }
 
 static void unstopping(id *previous) { stopping = *previous; }
@@ -667,77 +624,57 @@ static id entryitem(const struct Mak4StatusEntry *data) {
 	return item ? MSG(id, item, "autorelease") : 0;
 }
 
-void
-mak4_status_lifecycle_sync(id entries, const struct Mak4StatusLifecycleCalls *calls)
-{
-	id snapshot = mak4_status_lifecycle_items(), copy = MSG(id, entries, "copy"), record, root, button;
+void mak4_status_lifecycle_sync(id entries, const struct Mak4StatusLifecycleCalls *calls) {
+	id snapshot = mak4_status_lifecycle_items(), copy = mb_copy(entries), record, root, button;
 	id candidate, entry, owner, item, cell;
 	struct Mak4StatusEntry *data;
-	Class original, proxy, celloriginal, cellproxy;
-	unsigned long i, k;
 	int found, modified = 0;
 
-	for (i = 0; i < mak4_count(copy); i++) {
-		candidate = mak4_at(copy, i);
-		data = calls->data(candidate);
-		if (!data->lifecycle)
-			continue;
-		owner = entryitem(data);
-		record = owner ? state(owner) : 0;
+	for (unsigned long i = 0; i < mak4_count(copy); i++) {
+		candidate = mak4_at(copy, i); data = calls->data(candidate);
+		if (!data->lifecycle) continue;
+		owner = entryitem(data); record = owner ? state(owner) : 0;
 		if (!owner || !contains(snapshot, owner) || mak4_get(record, "root") != data->root) {
-			calls->remove(candidate);
-			modified = 1;
+			calls->remove(candidate); modified = 1;
 		}
 	}
 	CFRelease(copy);
-	for (i = 0; i < mak4_count(snapshot); i++) {
+	for (unsigned long i = 0; i < mak4_count(snapshot); i++) {
 		item = mak4_at(snapshot, i);
-		record = mak4_status_lifecycle_state(item);
-		if (!record || !(root = mak4_get(record, "root")))
-			continue;
+		if (!(record = mak4_status_lifecycle_state(item)) || !(root = mak4_get(record, "root"))) continue;
 		found = 0;
-		for (k = 0; k < mak4_count(entries); k++)
-			if (entryitem(calls->data(mak4_at(entries, k))) == item)
-				found = 1;
-		if (found)
-			continue;
-		if (!(entry = calls->create()))
-			mak4_raise(STR("NSMallocException"), "Cannot create status entry");
+		for (unsigned long k = 0; k < mak4_count(entries); k++)
+			if (entryitem(calls->data(mak4_at(entries, k))) == item) found = 1;
+		if (found) continue;
+		if (!(entry = calls->create())) mak4_raise(STR("NSMallocException"), "Cannot create status entry");
 		data = calls->data(entry);
 		button = mak4_kind(mak4_get(record, "view"), "NSButton") ? mak4_get(record, "view") : 0;
 		objc_storeWeak((id *)&data->item, item);
-		mak4_assign(&data->root, root);
-		mak4_assign(&data->button, button);
+		mak4_assign(&data->root, root); mak4_assign(&data->button, button);
 		data->raster = data->lifecycle = data->dirty = YES;
-		data->identity = MSG(unsigned long long, mak4_get(record, "identity"), "unsignedLongLongValue");
-		data->sequence = MSG(unsigned long long, mak4_get(record, "sequence"), "unsignedLongLongValue");
+		data->identity = mb_u64v(mak4_get(record, "identity"));
+		data->sequence = mb_u64v(mak4_get(record, "sequence"));
 		mak4_assign(&data->observers, mb_arr());
-		data->savedFrame = MSG(CGRect, root, "frame");
-		data->savedButtonFrame = button ? MSG(CGRect, button, "frame") : CGRectZero;
+		data->savedFrame = mb_frame(root);
+		data->savedButtonFrame = button ? mb_frame(button) : CGRectZero;
 		data->savedPosts = MSG(BOOL, root, "postsFrameChangedNotifications");
 		data->savedTranslates = MSG(BOOL, root, "translatesAutoresizingMaskIntoConstraints");
 		data->savedMask = MSG(unsigned long, root, "autoresizingMask");
 		mak4_assign(&data->savedAppearance, MSG(id, root, "appearance"));
 		if (button) {
 			cell = MSG(id, button, "cell");
-			original = object_getClass(button);
-			proxy = calls->buttonproxy(original);
-			celloriginal = object_getClass(cell);
-			cellproxy = calls->cellproxy(celloriginal);
-			data->buttonClass = original;
-			data->proxy = proxy;
-			data->cellClass = celloriginal;
-			data->cellProxy = cellproxy;
-			if (proxy) object_setClass(button, proxy);
-			if (cellproxy) object_setClass(cell, cellproxy);
+			data->buttonClass = object_getClass(button);
+			data->proxy = calls->buttonproxy(data->buttonClass);
+			data->cellClass = object_getClass(cell);
+			data->cellProxy = calls->cellproxy(data->cellClass);
+			if (data->proxy) object_setClass(button, data->proxy);
+			if (data->cellProxy) object_setClass(cell, data->cellProxy);
 		}
 		MSG1(void, root, "setPostsFrameChangedNotifications:", BOOL, YES);
 		mb_setassoc(root, sel_registerName("mak4WindowlessTray"), mak4_boolean(1));
-		calls->add(entry);
-		modified = 1;
+		calls->add(entry); modified = 1;
 	}
-	if (modified)
-		MSG2(void, mb_nc(), "postNotificationName:object:", id, STR("org.mak4.status-items.changed"), id, 0);
+	if (modified) MSG2(void, mb_nc(), "postNotificationName:object:", id, STR("org.mak4.status-items.changed"), id, 0);
 }
 
 struct Restore { id restore; };

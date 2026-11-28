@@ -194,9 +194,7 @@ static struct {
 } sel;
 static dispatch_once_t selonce;
 
-static void
-registerselectors(void *unused)
-{
+static void registerselectors(void *unused) {
 	static const struct { SEL *dst; const char *name; } map[] = {
 		{&sel.alloc, "alloc"}, {&sel.init, "init"}, {&sel.retain, "retain"},
 		{&sel.release, "release"}, {&sel.width, "width"}, {&sel.height, "height"},
@@ -218,11 +216,8 @@ registerselectors(void *unused)
 		{&sel.draw, "drawPrimitives:vertexStart:vertexCount:"},
 		{&sel.endencoding, "endEncoding"}, {&sel.supportsfamily, "supportsFamily:"},
 	};
-	size_t i;
-
 	(void)unused;
-	for (i = 0; i < LEN(map); i++)
-		*map[i].dst = sel_registerName(map[i].name);
+	for (size_t i = 0; i < LEN(map); i++) *map[i].dst = sel_registerName(map[i].name);
 }
 
 static id get(id o, SEL s) { return ((id (*)(id, SEL))objc_msgSend)(o, s); }
@@ -531,60 +526,36 @@ static pthread_mutex_t pipelinelock = PTHREAD_MUTEX_INITIALIZER;
 static struct Pipelines pipelines[8];
 static size_t npipelines;
 
-static id
-newtex(id device, NSUInteger fmt, NSUInteger w, NSUInteger h, NSUInteger usage, int priv)
-{
+static id newtex(id device, NSUInteger fmt, NSUInteger w, NSUInteger h, NSUInteger usage, int priv) {
 	id d = ((id (*)(id, SEL, NSUInteger, NSUInteger, NSUInteger, int))objc_msgSend)(
 	    (id)objc_getClass("MTLTextureDescriptor"), sel.texturedescriptor, fmt, w, h, 0);
-
 	putnumber(d, sel.setusage, usage);
-	if (priv)
-		putnumber(d, sel.setstoragemode, MTLStorageModePrivate);
+	if (priv) putnumber(d, sel.setstoragemode, MTLStorageModePrivate);
 	return with(device, sel.newtexture, d);
 }
 
-static id
-pipeline(id device, id library, NSUInteger format, const char *fragment)
-{
-	id descriptor = fresh("MTLRenderPipelineDescriptor"), name, vertex, shading, state;
-
-	name = string("fill");
-	vertex = with(library, sel.newfunction, name);
-	if (name) CFRelease((CFTypeRef)name);
-	name = string(fragment);
-	shading = with(library, sel.newfunction, name);
-	if (name) CFRelease((CFTypeRef)name);
-	put(descriptor, sel.vertexfunction, vertex);
-	put(descriptor, sel.fragmentfunction, shading);
-	release(vertex);
-	release(shading);
-	putnumber(item(get(descriptor, sel.colorattachments), sel.subscript, 0),
-	    sel.setpixelformat, format);
-	state = ((id (*)(id, SEL, id, id *))objc_msgSend)(device, sel.newpipeline, descriptor, NULL);
-	release(descriptor);
-	return state;
+static id pipeline(id device, id library, NSUInteger format, const char *fragment) {
+	id d = fresh("MTLRenderPipelineDescriptor"), n1 = string("fill"), n2 = string(fragment), v, f, s;
+	v = with(library, sel.newfunction, n1); f = with(library, sel.newfunction, n2);
+	if (n1) CFRelease((CFTypeRef)n1);
+	if (n2) CFRelease((CFTypeRef)n2);
+	put(d, sel.vertexfunction, v); put(d, sel.fragmentfunction, f);
+	release(v); release(f);
+	putnumber(item(get(d, sel.colorattachments), sel.subscript, 0), sel.setpixelformat, format);
+	s = ((id (*)(id, SEL, id, id *))objc_msgSend)(device, sel.newpipeline, d, NULL);
+	release(d);
+	return s;
 }
 
-static const struct Pipelines *
-pipelinesfor(id device, NSUInteger format)
-{
+static const struct Pipelines *pipelinesfor(id device, NSUInteger format) {
 	struct Pipelines *p = NULL;
 	id source, library;
-	size_t i;
-
 	pthread_mutex_lock(&pipelinelock);
-	for (i = 0; i < npipelines; i++)
-		if (pipelines[i].device == device && pipelines[i].format == format)
-			p = &pipelines[i];
-	if (p || npipelines == LEN(pipelines)) {
-		pthread_mutex_unlock(&pipelinelock);
-		return p && !p->failed ? p : NULL;
-	}
+	for (size_t i = 0; i < npipelines; i++)
+		if (pipelines[i].device == device && pipelines[i].format == format) p = &pipelines[i];
+	if (p || npipelines == LEN(pipelines)) { pthread_mutex_unlock(&pipelinelock); return p && !p->failed ? p : NULL; }
 	p = &pipelines[npipelines++];
-	memset(p, 0, sizeof(*p));
-	p->device = device;
-	p->format = format;
-	p->failed = 1;
+	*p = (struct Pipelines){.device = device, .format = format, .failed = 1};
 	source = string(shaders);
 	library = ((id (*)(id, SEL, id, id, id *))objc_msgSend)(device, sel.newlibrary, source, nil, NULL);
 	if (source) CFRelease((CFTypeRef)source);
@@ -600,39 +571,25 @@ pipelinesfor(id device, NSUInteger format)
 	return p->failed ? NULL : p;
 }
 
-/* glibc's rand() after srand(seed), first 310 values discarded. */
 struct Rand { uint32_t x[34]; unsigned n; };
 
-static void
-seed(struct Rand *r, unsigned value)
-{
+static void seed(struct Rand *r, unsigned value) {
 	uint32_t all[344];
-	int32_t word = (int32_t)(value ? value : 1), hi, lo;
-	int i;
-
+	int32_t word = (int32_t)(value ? value : 1);
 	all[0] = (uint32_t)word;
-	for (i = 1; i < 31; i++) {
-		hi = word / 127773;
-		lo = word % 127773;
-		if ((word = 16807 * lo - 2836 * hi) < 0)
-			word += 2147483647;
+	for (int i = 1; i < 31; i++) {
+		if ((word = 16807 * (word % 127773) - 2836 * (word / 127773)) < 0) word += 2147483647;
 		all[i] = (uint32_t)word;
 	}
-	for (i = 31; i < 34; i++)
-		all[i] = all[i - 31];
-	for (i = 34; i < 344; i++)
-		all[i] = all[i - 31] + all[i - 3];
+	for (int i = 31; i < 34; i++) all[i] = all[i - 31];
+	for (int i = 34; i < 344; i++) all[i] = all[i - 31] + all[i - 3];
 	memcpy(r->x, all + 344 - 34, sizeof(r->x));
 	r->n = 344;
 }
 
-static int
-next(struct Rand *r)
-{
+static int next(struct Rand *r) {
 	uint32_t v = r->x[(r->n - 31) % 34] + r->x[(r->n - 3) % 34];
-
-	r->x[r->n % 34] = v;
-	r->n++;
+	r->x[r->n++ % 34] = v;
 	return (int)(v >> 1);
 }
 
@@ -640,52 +597,31 @@ struct Noise { id device, texture; int strength; };
 static struct Noise noises[16];
 static size_t nnoises;
 
-static id
-noisefor(id device, int value)
-{
+static id noisefor(id device, int value) {
 	static uint8_t values[256 * 256];
 	struct Noise *found = NULL;
 	struct timeval now;
 	struct Rand r;
-	size_t i;
-
 	pthread_mutex_lock(&pipelinelock);
-	for (i = 0; i < nnoises; i++)
-		if (noises[i].device == device && noises[i].strength == value)
-			found = &noises[i];
-	if (found || nnoises == LEN(noises)) {
-		pthread_mutex_unlock(&pipelinelock);
-		return found ? found->texture : nil;
-	}
+	for (size_t i = 0; i < nnoises; i++)
+		if (noises[i].device == device && noises[i].strength == value) found = &noises[i];
+	if (found || nnoises == LEN(noises)) { pthread_mutex_unlock(&pipelinelock); return found ? found->texture : nil; }
 	found = &noises[nnoises++];
-	found->device = device;
-	found->strength = value;
+	found->device = device; found->strength = value;
 	memset(values, 0, sizeof(values));
 	if (value > 0) {
 		gettimeofday(&now, NULL);
 		seed(&r, (unsigned)(now.tv_usec / 1000));
-		for (i = 0; i < sizeof(values); i++)
-			values[i] = (uint8_t)(next(&r) % value);
+		for (size_t i = 0; i < sizeof(values); i++) values[i] = (uint8_t)(next(&r) % value);
 	}
-	found->texture = newtex(device, MTLPixelFormatR8Unorm, 256, 256, MTLTextureUsageShaderRead, 0);
-	if (found->texture)
+	if ((found->texture = newtex(device, MTLPixelFormatR8Unorm, 256, 256, MTLTextureUsageShaderRead, 0)))
 		((void (*)(id, SEL, MTLRegion, NSUInteger, const void *, NSUInteger))objc_msgSend)(
-		    found->texture, sel.replaceregion, (MTLRegion){{0, 0, 0}, {256, 256, 1}},
-		    0, values, 256);
+		    found->texture, sel.replaceregion, (MTLRegion){{0, 0, 0}, {256, 256, 1}}, 0, values, 256);
 	pthread_mutex_unlock(&pipelinelock);
 	return found->texture;
 }
 
-static int
-levelsize(int n, int i)
-{
-	int v;
-
-	if (!i)
-		return n;
-	v = (int)lround(n / (double)(1 << i));
-	return v < 1 ? 1 : v;
-}
+static int levelsize(int n, int i) { int v = i ? (int)lround(n / (double)(1 << i)) : n; return v < 1 ? 1 : v; }
 
 struct Capture { uint64_t source, layer; int bounds[4], clip[4], logical[2]; double ratio; };
 struct Levels {
@@ -1011,111 +947,65 @@ blur(struct Local *l, void *context, void *surface, int value,
 	return out;
 }
 
-static void
-remember(int width, int height, double ratio, double device, int kwin)
-{
+static void remember(int width, int height, double ratio, double device, int kwin) {
 	struct Recent *r = NULL;
-	size_t i;
-
 	pthread_mutex_lock(&recentlock);
-	for (i = 0; i < nrecent; i++)
-		if (recent[i].width == width && recent[i].height == height)
-			r = &recent[i];
+	for (size_t i = 0; i < nrecent; i++)
+		if (recent[i].width == width && recent[i].height == height) r = &recent[i];
 	if (!r) {
-		if (nrecent == LEN(recent)) {
-			memmove(recent, recent + 1, (LEN(recent) - 1) * sizeof(*recent));
-			nrecent--;
-		}
+		if (nrecent == LEN(recent)) { memmove(recent, recent + 1, (LEN(recent) - 1) * sizeof(*recent)); nrecent--; }
 		r = &recent[nrecent++];
-		memset(r, 0, sizeof(*r));
-		r->width = width;
-		r->height = height;
+		*r = (struct Recent){.width = width, .height = height};
 	}
-	r->ratio = ratio;
-	r->device = device;
-	r->kwin = kwin;
-	r->count++;
+	r->ratio = ratio; r->device = device; r->kwin = kwin; r->count++;
 	pthread_mutex_unlock(&recentlock);
 }
 
-static int
-backdropfilter(uint64_t filter)
-{
-	size_t i;
-
-	for (i = 0; i < LEN(backdropfilters); i++)
-		if (__atomic_load_n(&backdropfilters[i], __ATOMIC_RELAXED) == filter)
-			return 1;
+static int backdropfilter(uint64_t filter) {
+	for (size_t i = 0; i < LEN(backdropfilters); i++)
+		if (__atomic_load_n(&backdropfilters[i], __ATOMIC_RELAXED) == filter) return 1;
 	return 0;
 }
 
-static int
-gaussian(uint64_t node)
-{
-	uint64_t filter = node ? field((void *)node, 0x10) : 0;
-	uint64_t impl = filter ? field((void *)filter, 0x40) : 0;
-
-	return impl && (uint64_t)ptrauth_strip((void *)field((void *)impl, 0), ptrauth_key_asda) ==
-	    gaussianvtable;
+static int gaussian(uint64_t node) {
+	uint64_t filter = node ? field((void *)node, 0x10) : 0, impl = filter ? field((void *)filter, 0x40) : 0;
+	return impl && (uint64_t)ptrauth_strip((void *)field((void *)impl, 0), ptrauth_key_asda) == gaussianvtable;
 }
 
-static double
-gstatescale(void *context)
-{
-	uint64_t gstate = context ? field(context, CONTEXT_GSTATE) : 0;
-	uint64_t transform = gstate ? field((void *)gstate, 0x18) : 0;
-
-	if (!transform || ((*(uint8_t *)(transform + 0x90) >> 4) & 1))
-		return 0;
-	return *(double *)(transform + 0x80);
+static double gstatescale(void *context) {
+	uint64_t gstate = context ? field(context, CONTEXT_GSTATE) : 0, t = gstate ? field((void *)gstate, 0x18) : 0;
+	return !t || ((*(uint8_t *)(t + 0x90) >> 4) & 1) ? 0 : *(double *)(t + 0x80);
 }
 
-static int
-fits(void *context, void *surface)
-{
+static int fits(void *context, void *surface) {
 	id source;
 	void *dest;
 	double ratio;
 	int clip[4], logical[2];
-
-	if (!surface || !ismetal(context))
-		return 0;
-	source = fobj(surface, SURFACE_TEXTURE);
-	dest = fptr(context, CONTEXT_DESTINATION);
-	ratio = gstatescale(context);
-	if (!source || !dest || !(ratio > 0) || !isfinite(ratio))
-		return 0;
-	return strength(setting(&settingstrength), NULL) &&
-	    !region((const int *)((char *)surface + SURFACE_BOUNDS),
-	    (const int *)((char *)dest + SURFACE_BOUNDS), source, ratio, clip, logical);
+	if (!surface || !ismetal(context)) return 0;
+	source = fobj(surface, SURFACE_TEXTURE); dest = fptr(context, CONTEXT_DESTINATION); ratio = gstatescale(context);
+	return source && dest && ratio > 0 && isfinite(ratio) && strength(setting(&settingstrength), NULL) &&
+	    !region((const int *)((char *)surface + SURFACE_BOUNDS), (const int *)((char *)dest + SURFACE_BOUNDS), source, ratio, clip, logical);
 }
 
-static const float *
-saturationmatrix(float out[20])
-{
+static const float *saturationmatrix(float out[20]) {
 	static const double l[3] = {.2126, .7152, .0722};
-	int value = setting(&settingsaturation), row, col;
-	double s;
-
-	if (value == 100)
-		return NULL;
-	s = value / 100.0;
+	int value = setting(&settingsaturation);
+	if (value == 100) return NULL;
+	double s = value / 100.0;
 	memset(out, 0, 20 * sizeof(*out));
-	for (row = 0; row < 3; row++)
-		for (col = 0; col < 3; col++)
+	for (int row = 0; row < 3; row++)
+		for (int col = 0; col < 3; col++)
 			out[row * 5 + col] = (float)((1 - s) * l[col] + (row == col ? s : 0));
 	out[18] = 1;
 	return out;
 }
 
-static void
-record(const struct Call *c)
-{
+static void record(const struct Call *c) {
 	pthread_mutex_lock(&callslock);
 	calls[nextcall] = *c;
 	nextcall = (nextcall + 1) % LEN(calls);
-	if (ncalls < LEN(calls))
-		ncalls++;
+	if (ncalls < LEN(calls)) ncalls++;
 	pthread_mutex_unlock(&callslock);
 }
 

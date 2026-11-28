@@ -98,15 +98,10 @@ static Entry *data(id entry) { return mak4_status_entry_data(entry); }
 static id controlview(Entry *d) { return d->button ? d->button : d->root; }
 static int empty(CGRect r) { return r.size.width <= 0 || r.size.height <= 0; }
 static CGPoint mouselocation(void) { return MSG(CGPoint, CLS("NSEvent"), "mouseLocation"); }
-static id screens(void) { return MSG(id, CLS("NSScreen"), "screens"); }
 static id itemof(id entry) { return mak4_status_entry_item(data(entry)); }
 static void dropsurface(IOSurfaceRef *p) { if (*p) { CFRelease(*p); *p = NULL; } }
 static void orderout(id w) { MSG1(void, w, "orderOut:", id, 0); }
-
-static void dropport(mach_port_t *p) {
-	if (MACH_PORT_VALID(*p)) mach_port_deallocate(mach_task_self(), *p);
-	*p = MACH_PORT_NULL;
-}
+static void dropport(mach_port_t *p) { if (MACH_PORT_VALID(*p)) mach_port_deallocate(mach_task_self(), *p); *p = MACH_PORT_NULL; }
 
 static id mouseev(unsigned long type, CGPoint at, unsigned long flags, double ts,
     long win, long num, long clicks, float press) {
@@ -190,16 +185,12 @@ static id wakeevent(void) {
 }
 static int iswake(id event) { return MSG(short, event, "subtype") == wakesubtype && MSG(long, event, "data1") == (long)&tracking; }
 
-static void
-dropwake(void)
-{
+static void dropwake(void) {
 	id others = mb_arr(), event;
-	unsigned long i;
-
 	while ((event = MSG4(id, NSApp, "nextEventMatchingMask:untilDate:inMode:dequeue:",
 	    unsigned long long, MASK(APPDEFINED), id, 0, id, (id)kCFRunLoopDefaultMode, BOOL, YES)))
-		if (!iswake(event)) MSG1(void, others, "addObject:", id, event);
-	for (i = mak4_count(others); i > 0; i--)
+		if (!iswake(event)) mb_add(others, event);
+	for (unsigned long i = mak4_count(others); i > 0; i--)
 		MSG2(void, NSApp, "postEvent:atStart:", id, mak4_at(others, i - 1), BOOL, YES);
 }
 
@@ -216,15 +207,10 @@ static int replicaitem(id item) {
 	    (type && MSG1(BOOL, item, "isKindOfClass:", Class, type)));
 }
 
-static id
-logicalitem(id item)
-{
+static id logicalitem(id item) {
 	Ivar active = activeivar();
-	id parent;
-	unsigned depth;
-
-	for (depth = 0; item && replicaitem(item) && depth < 8; ++depth) {
-		parent = active ? object_getIvar(item, active) : nil;
+	for (unsigned depth = 0; item && replicaitem(item) && depth < 8; ++depth) {
+		id parent = active ? object_getIvar(item, active) : nil;
 		if (!parent) parent = mb_getter(item, "parentItem");
 		if (!mak4_kind(parent, "NSStatusItem") || parent == item) return 0;
 		item = parent;
@@ -234,26 +220,23 @@ logicalitem(id item)
 
 static uint64_t itemidentity(id entry) {
 	Entry *d = data(entry);
-	return d->identity ? d->identity : (uint64_t)(d->original ? MSG(long, d->original, "windowNumber") : 0);
+	return d->identity ? d->identity : (uint64_t)mb_winnum(d->original);
 }
 
 static const void *closedkey(void) { return sel_registerName("mak4MenubarStatusClosedItems"); }
 static const void *retirekey(void) { return sel_registerName("mak4MenubarStatusRetire"); }
 static void (^const retireblock)(void) = ^{ retire(); };
 
-static void
-tracepress(id panel, id event, double lastpointer)
-{
+static void tracepress(id panel, id event, double lastpointer) {
 	unsigned long type = MSG(unsigned long, event, "type");
 	CGPoint at = MSG(CGPoint, event, "locationInWindow");
 	id content = MSG(id, panel, "contentView"), hit;
 
 	trace(format("%s/w%ld/t%.3f/x%.1f/y%.1f/c%ld/pointerMs%.1f",
-	    type == LEFTDOWN ? "down" : "up", MSG(long, panel, "windowNumber"),
-	    MSG(double, event, "timestamp"), at.x, at.y, MSG(long, event, "clickCount"),
+	    type == LEFTDOWN ? "down" : "up", mb_winnum(panel), MSG(double, event, "timestamp"),
+	    at.x, at.y, MSG(long, event, "clickCount"),
 	    lastpointer ? 1000 * (MSG(double, event, "timestamp") - lastpointer) : -1));
-	if (type != LEFTDOWN)
-		return;
+	if (type != LEFTDOWN) return;
 	++hostpresses;
 	hit = MSG1(id, content, "hitTest:", CGPoint,
 	    MSG2(CGPoint, MSG(id, content, "superview"), "convertPoint:fromView:", CGPoint, at, id, 0));
@@ -262,22 +245,15 @@ tracepress(id panel, id event, double lastpointer)
 	    MSG(BOOL, NSApp, "isActive"), MSG(long, event, "clickCount")), 6);
 }
 
-static void
-carry(id from, id to, CGPoint before, CGPoint after)
-{
-	id children = MSG(id, MSG(id, from, "childWindows"), "copy"), child;
-	CGRect frame;
-	unsigned long i;
-
-	for (i = 0; i < mak4_count(children); i++) {
-		child = mak4_at(children, i);
-		if (!MSG(BOOL, child, "isVisible"))
-			continue;
+static void carry(id from, id to, CGPoint before, CGPoint after) {
+	id children = mb_copy(MSG(id, from, "childWindows"));
+	for (unsigned long i = 0; i < mak4_count(children); i++) {
+		id child = mak4_at(children, i);
+		if (!mb_visible(child)) continue;
 		MSG1(void, from, "removeChildWindow:", id, child);
-		frame = MSG(CGRect, child, "frame");
+		CGRect frame = mb_frame(child);
 		MSG1(void, child, "setFrameOrigin:", CGPoint, CGPointMake(
-		    CGRectGetMinX(frame) + after.x - before.x,
-		    CGRectGetMinY(frame) + after.y - before.y));
+		    CGRectGetMinX(frame) + after.x - before.x, CGRectGetMinY(frame) + after.y - before.y));
 		MSG2(void, to, "addChildWindow:ordered:", id, child, long, 1);
 	}
 	CFRelease(children);
@@ -368,9 +344,7 @@ static void setslot(id entry, CGRect frame) {
 
 static int owntray(id entry) { return mb_flagor(mb_getter(itemof(entry), "view"), "mak4OwnTrayView", 0); }
 
-static void
-setactive(id entry, int active)
-{
+static void setactive(id entry, int active) {
 	Entry *d = data(entry);
 	id button, container, rep;
 	CGRect bounds;
@@ -380,38 +354,25 @@ setactive(id entry, int active)
 	CGImageRef image;
 
 	if (d->raster) {
-		if (d->button && d->highlighted != active) {
-			d->highlighted = active;
-			d->dirty = YES;
-			schedulelayout();
-		}
+		if (d->button && d->highlighted != active) { d->highlighted = active; d->dirty = YES; schedulelayout(); }
 		return;
 	}
-	button = controlview(d);
-	container = d->container;
-	if (!button || !container || button == container || owntray(entry))
-		return;
-	if (!active) {
-		MSG1(void, d->active, "setHidden:", BOOL, YES);
-		return;
-	}
-	bounds = MSG(CGRect, button, "bounds");
-	if (!(rep = MSG1(id, button, "bitmapImageRepForCachingDisplayInRect:", CGRect, bounds)))
-		return;
+	button = controlview(d); container = d->container;
+	if (!button || !container || button == container || owntray(entry)) return;
+	if (!active) { MSG1(void, d->active, "setHidden:", BOOL, YES); return; }
+	bounds = mb_bounds(button);
+	if (!(rep = MSG1(id, button, "bitmapImageRepForCachingDisplayInRect:", CGRect, bounds))) return;
 	MSG2(void, button, "cacheDisplayInRect:toBitmapImageRep:", CGRect, bounds, id, rep);
-	width = MSG(long, rep, "pixelsWide");
-	h = MSG(long, rep, "pixelsHigh");
+	width = MSG(long, rep, "pixelsWide"); h = MSG(long, rep, "pixelsHigh");
 	space = CGColorSpaceCreateDeviceRGB();
 	context = CGBitmapContextCreate(NULL, width, h, 8, width * 4, space, kCGImageAlphaPremultipliedLast);
 	CGColorSpaceRelease(space);
-	if (!context)
-		return;
+	if (!context) return;
 	CGContextDrawImage(context, CGRectMake(0, 0, width, h), MSG(CGImageRef, rep, "CGImage"));
 	mak4_icon_highlight((uint8_t *)CGBitmapContextGetData(context), width * h, 0.7);
 	image = CGBitmapContextCreateImage(context);
 	CGContextRelease(context);
-	if (!image)
-		return;
+	if (!image) return;
 	MSG1(void, container, "setWantsLayer:", BOOL, YES);
 	if (!d->active) {
 		mak4_assign(&d->active, MSG(id, CLS("CALayer"), "layer"));
@@ -421,7 +382,7 @@ setactive(id entry, int active)
 		MSG1(void, MSG(id, container, "layer"), "addSublayer:", id, d->active);
 	MSG(void, CLS("CATransaction"), "begin");
 	MSG1(void, CLS("CATransaction"), "setDisableActions:", BOOL, YES);
-	MSG1(void, d->active, "setFrame:", CGRect, MSG2(CGRect, button, "convertRect:toView:", CGRect, bounds, id, container));
+	mb_setframe(d->active, MSG2(CGRect, button, "convertRect:toView:", CGRect, bounds, id, container));
 	MSG1(void, d->active, "setContents:", id, (id)image);
 	CGImageRelease(image);
 	MSG1(void, d->active, "setContentsScale:", CGFloat, width / (bounds.size.width > 1 ? bounds.size.width : 1));
@@ -429,185 +390,123 @@ setactive(id entry, int active)
 	MSG(void, CLS("CATransaction"), "commit");
 }
 
-static void
-hostpointer(id host, id event)
-{
-	unsigned long i;
-	id entry, container;
-	Entry *d;
-	BOOL inside;
-
-	for (i = 0; i < mak4_count(entries); i++) {
-		entry = mak4_at(entries, i);
-		d = data(entry);
-		if (d->host != host)
-			continue;
-		container = d->container;
-		inside = CGRectContainsPoint(MSG2(CGRect, container, "convertRect:toView:",
-		    CGRect, MSG(CGRect, container, "bounds"), id, 0),
-		    MSG(CGPoint, event, "locationInWindow"));
-		if (inside == d->hovered)
-			return;
+static void hostpointer(id host, id event) {
+	for (unsigned long i = 0; i < mak4_count(entries); i++) {
+		id entry = mak4_at(entries, i);
+		Entry *d = data(entry);
+		if (d->host != host) continue;
+		BOOL inside = CGRectContainsPoint(MSG2(CGRect, d->container, "convertRect:toView:",
+		    CGRect, mb_bounds(d->container), id, 0), MSG(CGPoint, event, "locationInWindow"));
+		if (inside == d->hovered) return;
 		d->hovered = inside;
-		if (owntray(entry))
-			MSG1(void, mb_getter(itemof(entry), "view"),
-			    inside ? "mouseEntered:" : "mouseExited:", id, event);
-		else if (!d->open)
-			setactive(entry, inside);
+		if (owntray(entry)) MSG1(void, mb_getter(itemof(entry), "view"), inside ? "mouseEntered:" : "mouseExited:", id, event);
+		else if (!d->open) setactive(entry, inside);
 		return;
 	}
 }
 
-static int
-inpanelband(CGPoint point)
-{
-	id list = screens();
-	CGRect frame;
-	unsigned long i;
-
-	for (i = 0; i < mak4_count(list); i++) {
-		frame = MSG(CGRect, mak4_at(list, i), "frame");
+static int inpanelband(CGPoint point) {
+	id list = mb_screens();
+	for (unsigned long i = 0; i < mak4_count(list); i++) {
+		CGRect frame = mb_frame(mak4_at(list, i));
 		if (CGRectContainsPoint(frame, point))
-			return point.y >= CGRectGetMaxY(frame) - panelheight -
-			    2 * MAK4_PANEL_FLOATING_GAP - 1;
+			return point.y >= CGRectGetMaxY(frame) - panelheight - 2 * MAK4_PANEL_FLOATING_GAP - 1;
 	}
 	return 0;
 }
 
-static CGPoint
-eventpoint(id event)
-{
-	id window = MSG(id, event, "window"), first;
+static CGPoint eventpoint(id event) {
+	id window = MSG(id, event, "window");
 	CGEventRef cg;
-	CGPoint global;
-
-	if (window)
-		return MSG1(CGPoint, window, "convertPointToScreen:", CGPoint,
-		    MSG(CGPoint, event, "locationInWindow"));
+	if (window) return MSG1(CGPoint, window, "convertPointToScreen:", CGPoint, MSG(CGPoint, event, "locationInWindow"));
 	if ((cg = MSG(CGEventRef, event, "CGEvent"))) {
-		global = CGEventGetLocation(cg);
-		first = MSG(id, screens(), "firstObject");
-		return CGPointMake(global.x, CGRectGetMaxY(MSG(CGRect, first, "frame")) - global.y);
+		CGPoint g = CGEventGetLocation(cg);
+		return CGPointMake(g.x, CGRectGetMaxY(mb_frame(MSG(id, mb_screens(), "firstObject"))) - g.y);
 	}
 	return mouselocation();
 }
 
-static int
-traydown(id owner, id event)
-{
+static int traydown(id owner, id event) {
 	(void)owner;
-	if (!tracking.depth || !tracking.count || !inpanelband(eventpoint(event)))
-		return 0;
+	if (!tracking.depth || !tracking.count || !inpanelband(eventpoint(event))) return 0;
 	mak4_native_events_cancel(tracking.popups[0].menu);
 	return 1;
 }
-
 static int traypassive(id owner, id event) { (void)owner; (void)event; return 0; }
-
-static int slotshown(id entry) {
-	Entry *d = data(entry);
-	return d->raster || d->scene ? d->slotVisible : d->host && MSG(BOOL, d->host, "isVisible");
-}
+static int slotshown(id entry) { Entry *d = data(entry); return d->raster || d->scene ? d->slotVisible : mb_visible(d->host); }
 
 static id slotscreen(id entry) {
-	id list = screens(), screen;
+	id list = mb_screens(), screen;
 	for (unsigned long i = 0; i < mak4_count(list); i++)
-		if (CGRectIntersectsRect(MSG(CGRect, mak4_at(list, i), "frame"), data(entry)->panelSlot))
-			return mak4_at(list, i);
+		if (CGRectIntersectsRect(mb_frame(mak4_at(list, i)), data(entry)->panelSlot)) return mak4_at(list, i);
 	screen = data(entry)->host ? MSG(id, data(entry)->host, "screen") : 0;
 	return screen ? screen : MSG(id, CLS("NSScreen"), "mainScreen");
 }
 
 struct Presented { id entry; int hooked, entered; };
 
-static void
-presented(struct Presented *p)
-{
+static void presented(struct Presented *p) {
 	Entry *d = data(p->entry);
 	id closing, popped;
-	unsigned long i;
 
-	if (p->hooked)
-		mak4_native_events_remove();
+	if (p->hooked) mak4_native_events_remove();
 	d->open = NO;
 	d->hovered = CGRectContainsPoint(d->panelSlot, mouselocation());
 	setactive(p->entry, d->hovered);
 	if (tracking.count) {
-		tracking.count--;
-		popped = tracking.popups[tracking.count].entry;
+		popped = tracking.popups[--tracking.count].entry;
 		mak4_assign(&tracking.popups[tracking.count].menu, 0);
 		tracking.popups[tracking.count].entry = 0;
-		if (popped)
-			CFRelease(popped);
+		if (popped) CFRelease(popped);
 	}
 	if (tracking.depth == 1) {
-		while (tracking.woken) {
-			tracking.woken = 0;
-			dropwake();
-		}
-		closing = tracking.closing;
-		tracking.closing = 0;
-		for (i = 0; i < mak4_count(closing); i++) {
+		while (tracking.woken) { tracking.woken = 0; dropwake(); }
+		closing = tracking.closing; tracking.closing = 0;
+		for (unsigned long i = 0; i < mak4_count(closing); i++) {
 			orderout(mak4_at(closing, i));
 			MSG(void, mak4_at(closing, i), "close");
 		}
 		if (closing && mak4_count(closing)) {
 			dispatch_group_enter(mak4_calls());
-			dispatch_async(dispatch_get_main_queue(), ^{
-				CFRelease(closing);
-				dispatch_group_leave(mak4_calls());
-			});
-		} else if (closing)
-			CFRelease(closing);
+			dispatch_async(dispatch_get_main_queue(), ^{ CFRelease(closing); dispatch_group_leave(mak4_calls()); });
+		} else if (closing) CFRelease(closing);
 	}
 	--tracking.depth;
 	CFRelease(p->entry);
-	if (p->entered)
-		dispatch_group_leave(mak4_calls());
+	if (p->entered) dispatch_group_leave(mak4_calls());
 }
 
-static int
-present(id entry, id popped)
-{
-	static const struct Mak4NativeEventCalls calls = {
-	    traypassive, traypassive, NULL, NULL, traydown};
+static int present(id entry, id popped) {
+	static const struct Mak4NativeEventCalls calls = {traypassive, traypassive, NULL, NULL, traydown};
 	Entry *d = data(entry);
-	id menu = popped ? popped : MSG(id, itemof(entry), "menu"), source, savedname;
-	CGRect rect, bar, screen;
+	id menu = popped ? popped : MSG(id, itemof(entry), "menu"), source;
+	CGRect rect, bar = d->panelSlot, screen;
 	CGPoint anchor;
 	int top;
 
-	if (!menu || !(d->host || d->raster) || tracking.count >= POPUPS)
-		return 0;
+	if (!menu || !(d->host || d->raster) || tracking.count >= POPUPS) return 0;
 	mak4_popup_menu_prepare(menu);
 	source = controlview(d);
 	rect = d->host ? MSG1(CGRect, d->host, "convertRectToScreen:", CGRect,
-	    MSG2(CGRect, source, "convertRect:toView:", CGRect, MSG(CGRect, source, "bounds"), id, 0)) :
-	    d->panelSlot;
-	bar = d->panelSlot;
-	screen = MSG(CGRect, slotscreen(entry), "frame");
+	    MSG2(CGRect, source, "convertRect:toView:", CGRect, mb_bounds(source), id, 0)) : bar;
+	screen = mb_frame(slotscreen(entry));
 	top = CGRectGetMidY(bar) >= CGRectGetMidY(screen);
 	anchor = mak4_popup_menu_location(menu, CGRectGetMinX(rect),
 	    !isnan(d->popupEdge) ? d->popupEdge : top ? CGRectGetMinY(bar) : CGRectGetMaxY(bar), top);
-	savedname = MSG(id, itemof(entry), "autosaveName");
 	trace(format("present/%s/edge%g/pad%g/at%g/h%g/popped%d",
-	    mb_utf8(savedname), d->popupEdge, mak4_popup_menu_top_padding(menu),
+	    mb_utf8(MSG(id, itemof(entry), "autosaveName")), d->popupEdge, mak4_popup_menu_top_padding(menu),
 	    anchor.y, MSG(CGSize, menu, "size").height, popped != 0));
-	++presents;
-	++tracking.depth;
+	++presents; ++tracking.depth;
 	tracking.popups[tracking.count].entry = (id)CFRetain(entry);
 	tracking.popups[tracking.count].menu = 0;
-	mak4_assign(&tracking.popups[tracking.count].menu, menu);
-	tracking.count++;
+	mak4_assign(&tracking.popups[tracking.count++].menu, menu);
 	d->open = YES;
 	setactive(entry, 1);
 	{
 		struct Presented p __attribute__((cleanup(presented))) = {(id)CFRetain(entry), 0, 1};
-
 		dispatch_group_enter(mak4_calls());
 		p.hooked = tracking.depth == 1 && mak4_native_events_install(&calls);
-		MSG3(BOOL, menu, "popUpMenuPositioningItem:atLocation:inView:",
-		    id, 0, CGPoint, anchor, id, 0);
+		MSG3(BOOL, menu, "popUpMenuPositioningItem:atLocation:inView:", id, 0, CGPoint, anchor, id, 0);
 	}
 	return 1;
 }
@@ -619,40 +518,28 @@ static int draggesture(id event) {
 
 enum { STARTED, REFUSED, CLICK };
 
-static id
-retarget(id entry, id event)
-{
+static id retarget(id entry, id event) {
 	Entry *d = data(entry);
-	CGPoint point = MSG2(CGPoint, d->root, "convertPoint:fromView:", CGPoint,
-	    MSG(CGPoint, event, "locationInWindow"), id, 0);
-
+	CGPoint point = MSG2(CGPoint, d->root, "convertPoint:fromView:", CGPoint, MSG(CGPoint, event, "locationInWindow"), id, 0);
 	if (MSG(BOOL, d->root, "isFlipped") != MSG(BOOL, d->placeholder, "isFlipped"))
-		point.y = MSG(CGRect, d->root, "bounds").size.height - point.y;
+		point.y = mb_bounds(d->root).size.height - point.y;
 	return mouseev(MSG(unsigned long, event, "type"),
 	    MSG2(CGPoint, d->placeholder, "convertPoint:toView:", CGPoint, point, id, 0),
 	    MSG(unsigned long, event, "modifierFlags"), MSG(double, event, "timestamp"),
-	    MSG(long, d->original, "windowNumber"), MSG(long, event, "eventNumber"),
+	    mb_winnum(d->original), MSG(long, event, "eventNumber"),
 	    MSG(long, event, "clickCount"), MSG(float, event, "pressure"));
 }
 
-static int
-nativedrag(id entry, id event)
-{
+static int nativedrag(id entry, id event) {
 	Entry *d = data(entry);
 	id item = itemof(entry);
 	CGPoint cursor;
-
-	if ((item ? mb_flag(item, "_isDragging") : -1) != 0)
-		return REFUSED;
+	if ((item ? mb_flag(item, "_isDragging") : -1) != 0) return REFUSED;
 	nativeframe(entry);
-	cursor = MSG1(CGPoint, MSG(id, event, "window"), "convertPointToScreen:",
-	    CGPoint, MSG(CGPoint, event, "locationInWindow"));
-	if (empty(d->native) || cursor.y < CGRectGetMinY(d->native) ||
-	    cursor.y > CGRectGetMaxY(d->native))
-		return REFUSED;
+	cursor = MSG1(CGPoint, MSG(id, event, "window"), "convertPointToScreen:", CGPoint, MSG(CGPoint, event, "locationInWindow"));
+	if (empty(d->native) || cursor.y < CGRectGetMinY(d->native) || cursor.y > CGRectGetMaxY(d->native)) return REFUSED;
 	MSG1(void, d->original, "sendEvent:", id, retarget(entry, event));
-	if (!mb_flagor(item, "_isDragging", 0))
-		return CLICK;
+	if (!mb_flagor(item, "_isDragging", 0)) return CLICK;
 	++drags;
 	return STARTED;
 }
@@ -717,39 +604,28 @@ static void proxycellhighlight(id self, SEL selector, BOOL on, CGRect frame, id 
 	((void (*)(id, SEL, BOOL, CGRect, id))class_getMethodImplementation(base(self), selector))(self, selector, on, frame, view);
 }
 
-static Class
-allocproxy(Class type, int *fresh)
-{
+static Class allocproxy(Class type, int *fresh) {
 	char name[256];
 	Class proxy;
-
 	snprintf(name, sizeof(name), "%s_%s", TEXT(MAK4_STATUS_CLASS), class_getName(type));
-	proxy = objc_getClass(name);
 	*fresh = 0;
-	if (!proxy) {
-		if (!(proxy = objc_allocateClassPair(type, name, 0)))
-			return Nil;
+	if (!(proxy = objc_getClass(name))) {
+		if (!(proxy = objc_allocateClassPair(type, name, 0))) return Nil;
 		*fresh = 1;
-	} else if (class_getSuperclass(proxy) != type)
-		return Nil;
+	} else if (class_getSuperclass(proxy) != type) return Nil;
 	return proxy;
 }
 
-static Class
-finishproxy(Class proxy, Class type, int fresh)
-{
+static Class finishproxy(Class proxy, Class type, int fresh) {
 	if (fresh) {
 		objc_registerClassPair(proxy);
-		if (class_getSuperclass(proxy) != type)
-			return Nil;
+		if (class_getSuperclass(proxy) != type) return Nil;
 	}
-	MSG1(void, proxies, "addObject:", id, (id)proxy);
+	mb_add(proxies, (id)proxy);
 	return proxy;
 }
 
-static Class
-proxyfor(Class type)
-{
+static Class proxyfor(Class type) {
 	static const struct mb_method methods[] = {
 		{"mouseDown:", (IMP)proxymousedown, "v24@0:8@16"},
 		{"rightMouseDown:", (IMP)proxyaction, "v24@0:8@16"},
@@ -761,129 +637,86 @@ proxyfor(Class type)
 		{"highlight:", (IMP)proxyhighlight, "v20@0:8B16"},
 		{"setHighlighted:", (IMP)proxyhighlight, "v20@0:8B16"},
 	};
-	Class proxy;
 	int fresh;
-
-	if (!(proxy = allocproxy(type, &fresh)))
-		return Nil;
-	if (fresh)
-		mb_add_methods(proxy, objc_getClass("NSView"), NULL, methods, LEN(methods));
+	Class proxy = allocproxy(type, &fresh);
+	if (!proxy) return Nil;
+	if (fresh) mb_add_methods(proxy, objc_getClass("NSView"), NULL, methods, LEN(methods));
 	return finishproxy(proxy, type, fresh);
 }
 
-static Class
-cellproxyfor(Class type)
-{
+static Class cellproxyfor(Class type) {
 	SEL highlight = sel_registerName("highlight:withFrame:inView:");
 	Method native = class_getInstanceMethod(type, highlight);
-	Class proxy;
 	int fresh;
-
-	if (!native || !(proxy = allocproxy(type, &fresh)))
-		return Nil;
+	Class proxy;
+	if (!native || !(proxy = allocproxy(type, &fresh))) return Nil;
 	if (fresh) {
-		class_addMethod(proxy, highlight, (IMP)proxycellhighlight,
-		    method_getTypeEncoding(native));
+		class_addMethod(proxy, highlight, (IMP)proxycellhighlight, method_getTypeEncoding(native));
 		class_addMethod(proxy, sel_registerName("class"), (IMP)proxyclass, "#16@0:8");
 	}
 	return finishproxy(proxy, type, fresh);
 }
 
-static void
-itembackground(id self, SEL selector, CGRect rect, BOOL highlight)
-{
-	unsigned long i;
-	id entry;
-
-	if (installed)
-		for (i = 0; i < mak4_count(entries); i++) {
-			entry = mak4_at(entries, i);
-			if (itemof(entry) != self)
-				continue;
-			if (data(entry)->open != highlight)
-				highlight = setopen(entry, highlight);
-			else
-				highlight = NO;
-			break;
-		}
+static void itembackground(id self, SEL selector, CGRect rect, BOOL highlight) {
+	for (unsigned long i = 0; installed && i < mak4_count(entries); i++) {
+		id entry = mak4_at(entries, i);
+		if (itemof(entry) != self) continue;
+		highlight = data(entry)->open != highlight ? setopen(entry, highlight) : NO;
+		break;
+	}
 	((void (*)(id, SEL, CGRect, BOOL))backgroundhook.original)(self, selector, rect, highlight);
 }
 
-static id
-nativeitem(id window, id *button, int repair)
-{
-	Class rootclass = objc_getClass("NSStatusBarContentView");
-	Class buttonclass = objc_getClass("NSStatusBarButton");
+static id nativeitem(id window, id *button, int repair) {
+	Class rootclass = objc_getClass("NSStatusBarContentView"), buttonclass = objc_getClass("NSStatusBarButton");
 	id root = MSG(id, window, "contentView"), wrapper, candidate, item;
 
 	if (!rootclass || !buttonclass || !root || object_getClass(root) != rootclass ||
-	    mak4_count(MSG(id, root, "subviews")) != 1)
-		return 0;
+	    mak4_count(MSG(id, root, "subviews")) != 1) return 0;
 	wrapper = MSG(id, MSG(id, root, "subviews"), "firstObject");
 	if (object_getClass(wrapper) != objc_getClass("NSView") ||
-	    mak4_count(MSG(id, wrapper, "subviews")) != 1)
-		return 0;
+	    mak4_count(MSG(id, wrapper, "subviews")) != 1) return 0;
 	candidate = MSG(id, MSG(id, wrapper, "subviews"), "firstObject");
 	if (repair && MSG1(BOOL, candidate, "isKindOfClass:", Class, buttonclass) &&
-	    proxies && MSG1(BOOL, proxies, "containsObject:", id, (id)object_getClass(candidate)))
+	    mb_has(proxies, (id)object_getClass(candidate)))
 		object_setClass(candidate, class_getSuperclass(object_getClass(candidate)));
 	if (!MSG1(BOOL, candidate, "isKindOfClass:", Class, buttonclass) ||
-	    object_getClass(candidate) != MSG(Class, candidate, "class"))
-		return 0;
+	    object_getClass(candidate) != MSG(Class, candidate, "class")) return 0;
 	item = mb_getter(candidate, "_statusItem");
-	if (!mak4_kind(item, "NSStatusItem"))
-		item = mb_getter(window, "statusItem");
-	if (!mak4_kind(item, "NSStatusItem") || MSG(id, item, "button") != candidate ||
-	    MSG(id, item, "view"))
-		return 0;
+	if (!mak4_kind(item, "NSStatusItem")) item = mb_getter(window, "statusItem");
+	if (!mak4_kind(item, "NSStatusItem") || MSG(id, item, "button") != candidate || MSG(id, item, "view")) return 0;
 	*button = candidate;
 	return item;
 }
 
-static id
-customitem(id window)
-{
+static id customitem(id window) {
 	Class rootclass = objc_getClass("NSStatusBarContentView");
-	id root = MSG(id, window, "contentView"), item, candidate;
+	id root = MSG(id, window, "contentView"), item = mb_getter(window, "statusItem"), candidate;
 
-	item = mb_getter(window, "statusItem");
-	if (!mak4_kind(item, "NSStatusItem"))
-		return 0;
-	if (!rootclass || (MSG(BOOL, item, "isVisible") && (!root || object_getClass(root) != rootclass)))
-		return 0;
+	if (!mak4_kind(item, "NSStatusItem") || !rootclass ||
+	    (mb_visible(item) && (!root || object_getClass(root) != rootclass))) return 0;
 	candidate = MSG(id, item, "view");
-	return candidate && candidate != root &&
-	    ((root && MSG1(BOOL, candidate, "isDescendantOf:", id, root)) ||
-	    (!MSG(BOOL, item, "isVisible") && (!MSG(id, candidate, "window") ||
-	    MSG(id, candidate, "window") == window))) ? item : 0;
+	return candidate && candidate != root && ((root && MSG1(BOOL, candidate, "isDescendantOf:", id, root)) ||
+	    (!mb_visible(item) && (!MSG(id, candidate, "window") || MSG(id, candidate, "window") == window))) ? item : 0;
 }
 
-static void
-watchdrags(void)
-{
+static void watchdrags(void) {
 	id (^handler)(id);
-
-	if (dragmonitor)
-		return;
+	if (dragmonitor) return;
 	handler = ^id(id event) {
 		id window = MSG(id, event, "window"), entry;
-		unsigned long type = MSG(unsigned long, event, "type"), i;
-
-		if (!window)
-			return event;
+		unsigned long type = MSG(unsigned long, event, "type");
+		if (!window) return event;
 		entry = mb_weak(&draggingentry);
 		if (entry && window == data(entry)->host && type != LEFTDOWN) {
-			if (type == LEFTUP)
-				objc_storeWeak(&draggingentry, 0);
+			if (type == LEFTUP) objc_storeWeak(&draggingentry, 0);
 			return retarget(entry, event);
 		}
-		if (type != LEFTDOWN)
-			return event;
+		if (type != LEFTDOWN) return event;
 		objc_storeWeak(&pressedentry, 0);
-		for (i = 0; i < mak4_count(entries); i++) {
+		for (unsigned long i = 0; i < mak4_count(entries); i++) {
 			entry = mak4_at(entries, i);
-			if (data(entry)->button || data(entry)->host != window)
-				continue;
+			if (data(entry)->button || data(entry)->host != window) continue;
 			if (draggesture(event))
 				switch (nativedrag(entry, event)) {
 				case STARTED: objc_storeWeak(&draggingentry, entry); return 0;
@@ -895,10 +728,8 @@ watchdrags(void)
 		return event;
 	};
 	dragmonitor = MSG2(id, CLS("NSEvent"), "addLocalMonitorForEventsMatchingMask:handler:",
-	    unsigned long long, MASK(LEFTDOWN) | MASK(LEFTDRAGGED) | MASK(LEFTUP),
-	    id (^)(id), handler);
-	if (dragmonitor)
-		CFRetain(dragmonitor);
+	    unsigned long long, MASK(LEFTDOWN) | MASK(LEFTDRAGGED) | MASK(LEFTUP), id (^)(id), handler);
+	if (dragmonitor) CFRetain(dragmonitor);
 }
 
 static CGRect placementframe(id entry) {
@@ -1726,7 +1557,7 @@ static void nativeframe(id entry) {
 	list = CGWindowListCreateDescriptionFromArray(ids);
 	CFRelease(ids);
 	if (!list) return;
-	primary = CGRectGetMaxY(MSG(CGRect, MSG(id, screens(), "firstObject"), "frame"));
+	primary = CGRectGetMaxY(MSG(CGRect, MSG(id, mb_screens(), "firstObject"), "frame"));
 	for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
 		info = CFArrayGetValueAtIndex(list, i);
 		onscreen = CFDictionaryGetValue(info, kCGWindowIsOnscreen);
@@ -2060,9 +1891,7 @@ static void stopscenetimer(void) {
 	sceneinterval = 0;
 }
 
-static void
-syncscenes(void)
-{
+static void syncscenes(void) {
 	id windows, names, name, copy, entry, window, replicas, clock;
 	const char *identifier, *applet;
 	Entry *d;
@@ -2075,31 +1904,20 @@ syncscenes(void)
 	for (i = mak4_count(inertclocks); i > 0; i--) {
 		clock = mak4_at(inertclocks, i - 1);
 		if (!(name = mak4_get(clock, "scene"))) continue;
-		if ((replicas = MSG1(id, windows, "objectForKey:", id, name))) {
-			hostsceneclock(name, replicas);
-			MSG1(void, windows, "removeObjectForKey:", id, name);
-		} else {
-			scenewindows(mak4_get(clock, "windows"), 0);
-			MSG1(void, inertclocks, "removeObjectAtIndex:", unsigned long, i - 1);
-		}
+		if ((replicas = mb_get(windows, name))) { hostsceneclock(name, replicas); mb_del(windows, name); }
+		else { scenewindows(mak4_get(clock, "windows"), 0); MSG1(void, inertclocks, "removeObjectAtIndex:", unsigned long, i - 1); }
 	}
 	names = inertscenes ? MSG(id, inertscenes, "allKeys") : 0;
 	for (i = 0; i < mak4_count(names); i++) {
 		name = mak4_at(names, i);
-		if ((replicas = MSG1(id, windows, "objectForKey:", id, name))) {
-			hostinertscene(name, replicas);
-			MSG1(void, windows, "removeObjectForKey:", id, name);
-		} else {
-			scenewindows(MSG1(id, inertscenes, "objectForKey:", id, name), 0);
-			MSG1(void, inertscenes, "removeObjectForKey:", id, name);
-		}
+		if ((replicas = mb_get(windows, name))) { hostinertscene(name, replicas); mb_del(windows, name); }
+		else { scenewindows(mb_get(inertscenes, name), 0); mb_del(inertscenes, name); }
 	}
-	copy = MSG(id, entries, "copy");
+	copy = mb_copy(entries);
 	for (i = 0; i < mak4_count(copy); i++) {
-		entry = mak4_at(copy, i);
-		d = data(entry);
+		entry = mak4_at(copy, i); d = data(entry);
 		if (!d->scene) continue;
-		if (!(replicas = MSG1(id, windows, "objectForKey:", id, d->scene))) { unhost(entry); continue; }
+		if (!(replicas = mb_get(windows, d->scene))) { unhost(entry); continue; }
 		restorescenemissing(d->replicas, replicas);
 		mak4_assign(&d->replicas, replicas);
 		scenewindows(replicas, 1);
@@ -2107,19 +1925,16 @@ syncscenes(void)
 		mak4_assign(&d->original, window);
 		mak4_assign(&d->root, MSG(id, window, "contentView"));
 		if (d->raster) found = d->dirty = YES;
-		MSG1(void, windows, "removeObjectForKey:", id, d->scene);
+		mb_del(windows, d->scene);
 	}
 	CFRelease(copy);
 	names = MSG(id, windows, "allKeys");
 	for (i = 0; i < mak4_count(names); i++) {
-		name = mak4_at(names, i);
-		identifier = mb_utf8(name);
-		replicas = MSG1(id, windows, "objectForKey:", id, name);
+		name = mak4_at(names, i); identifier = mb_utf8(name); replicas = mb_get(windows, name);
 		if (!strcmp(identifier, "com.apple.menuextra.clock")) { hostsceneclock(name, replicas); continue; }
 		applet = mak4_status_scene_applet(identifier);
 		if (!applet && mak4_status_scene_builtin(identifier)) { hostinertscene(name, replicas); continue; }
-		if (!(window = mak4_status_scene_representative(replicas)) || !(entry = mak4_status_entry_create()))
-			continue;
+		if (!(window = mak4_status_scene_representative(replicas)) || !(entry = mak4_status_entry_create())) continue;
 		d = data(entry);
 		mak4_assign(&d->scene, name); mak4_assign(&d->replicas, replicas);
 		mak4_assign(&d->original, window); mak4_assign(&d->root, MSG(id, window, "contentView"));
@@ -2127,29 +1942,21 @@ syncscenes(void)
 		d->applet = applet;
 		scenewindows(replicas, 1);
 		if (!applet) found = d->raster = d->dirty = YES;
-		MSG1(void, entries, "addObject:", id, entry);
+		mb_add(entries, entry);
 	}
-	if (!unresolved)
-		sceneunresolved = 0;
-	if (unresolved && sceneunresolved < 20) {
-		++sceneunresolved;
-		interval = NSEC_PER_SEC / 4;
-	} else if (found)
-		interval = NSEC_PER_SEC;
-	if (!interval)
-		stopscenetimer();
-	else if (!scenetimer && (scenetimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,
-	    0, 0, dispatch_get_main_queue()))) {
+	if (!unresolved) sceneunresolved = 0;
+	if (unresolved && sceneunresolved < 20) { ++sceneunresolved; interval = NSEC_PER_SEC / 4; }
+	else if (found) interval = NSEC_PER_SEC;
+	if (!interval) { stopscenetimer(); return; }
+	if (!scenetimer && (scenetimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue()))) {
 		dispatch_group_enter(mak4_calls());
 		dispatch_source_set_cancel_handler(scenetimer, ^{ dispatch_group_leave(mak4_calls()); });
 		dispatch_source_set_event_handler(scenetimer, ^{ scenesdirty = 1; schedulelayout(); });
-		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
-		    interval, interval / 4);
+		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval), interval, interval / 4);
 		sceneinterval = interval;
 		dispatch_resume(scenetimer);
 	} else if (scenetimer && sceneinterval != interval) {
-		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval),
-		    interval, interval / 4);
+		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval), interval, interval / 4);
 		sceneinterval = interval;
 	}
 }
@@ -2892,7 +2699,7 @@ set(const char *path)
 	mak4_assign(&configuration, parsed);
 	mak4_assign(&entries, mb_arr());
 	sharedproxies();
-	if ((first = MSG(id, screens(), "firstObject")))
+	if ((first = MSG(id, mb_screens(), "firstObject")))
 		height = mak4_surface_for(parsed, MSG(CGRect, first, "frame"),
 		    mak4_native_fullscreen(mak4_screen_display(first)), 1).thickness;
 	hostcustom = MSG(BOOL, mak4_get(parsed, "customViews"), "boolValue");

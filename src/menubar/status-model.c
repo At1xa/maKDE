@@ -26,22 +26,16 @@ static void automatictermination(int disable) {
 	    id, (id)CFSTR("mak4 custom status models"));
 }
 
-void
-mak4_status_model_detach(void *window)
-{
+void mak4_status_model_detach(void *window) {
 	id root, container;
 	CFDataRef saved;
 	CGRect frame;
-
-	if (!contextkey)
-		return;
-	root = mb_assoc(window, rootkey);
-	container = mb_assoc(window, containerkey);
+	if (!contextkey) return;
+	root = mb_assoc(window, rootkey); container = mb_assoc(window, containerkey);
 	mb_setassoc(window, contextkey, nil);
 	if (root) MSG(void, root, "removeFromSuperview");
 	if (container) MSG(void, container, "removeFromSuperview");
-	mb_setassoc(window, rootkey, nil);
-	mb_setassoc(window, containerkey, nil);
+	mb_setassoc(window, rootkey, nil); mb_setassoc(window, containerkey, nil);
 	if ((saved = (CFDataRef)mb_assoc(window, framekey))) {
 		CFDataGetBytes(saved, CFRangeMake(0, sizeof(frame)), (UInt8 *)&frame);
 		mb_setassoc(window, framekey, nil);
@@ -49,116 +43,76 @@ mak4_status_model_detach(void *window)
 	}
 }
 
-static double
-screen_scale_for(CGRect slot)
-{
-	id screens = MSG(id, CLS("NSScreen"), "screens"), screen, best = nil;
-	unsigned long i;
+static double screen_scale_for(CGRect slot) {
+	id screens = mb_screens(), screen, best = nil;
 	CGRect inter;
 	double area, largest = 0;
-
-	for (i = 0; i < mak4_count(screens); i++) {
+	for (unsigned long i = 0; i < mak4_count(screens); i++) {
 		screen = mak4_at(screens, i);
-		inter = CGRectIntersection(slot, MSG(CGRect, screen, "frame"));
-		if (!CGRectIsNull(inter) && (area = inter.size.width * inter.size.height) > largest) {
-			largest = area;
-			best = screen;
-		}
+		inter = CGRectIntersection(slot, mb_frame(screen));
+		if (!CGRectIsNull(inter) && (area = inter.size.width * inter.size.height) > largest) { largest = area; best = screen; }
 	}
 	return best ? MSG(double, best, "backingScaleFactor") : 0;
 }
 
-void
-mak4_status_model_place(void *window, double x, double y, double width, double height)
-{
+void mak4_status_model_place(void *window, double x, double y, double width, double height) {
 	id root, container, prevscale, prevapp, curapp;
 	CGRect frame, target = CGRectMake(x, y, width, height);
 	double scale;
-
-	if (!mak4_status_model_context(window))
-		return;
-	root = mb_assoc(window, rootkey);
-	container = mb_assoc(window, containerkey);
-	if (!CGRectEqualToRect(MSG(CGRect, (id)window, "frame"), target))
-		MSG2(void, (id)window, "setFrame:display:", CGRect, target, BOOL, NO);
-	frame = MSG(CGRect, root, "frame");
-	frame.origin.x = (width - frame.size.width) / 2;
-	frame.origin.y = (height - frame.size.height) / 2;
-	if (!CGRectEqualToRect(frame, MSG(CGRect, container, "frame")))
-		MSG1(void, container, "setFrame:", CGRect, frame);
+	if (!mak4_status_model_context(window)) return;
+	root = mb_assoc(window, rootkey); container = mb_assoc(window, containerkey);
+	if (!CGRectEqualToRect(mb_frame(window), target)) MSG2(void, (id)window, "setFrame:display:", CGRect, target, BOOL, NO);
+	frame = mb_frame(root);
+	frame.origin = CGPointMake((width - frame.size.width) / 2, (height - frame.size.height) / 2);
+	if (!CGRectEqualToRect(frame, mb_frame(container))) mb_setframe(container, frame);
 	if (scalekey && (scale = screen_scale_for(target)) > 0) {
 		prevscale = mb_assoc(window, scalekey);
 		if (!prevscale || mak4_double(prevscale) != scale) {
 			mb_setassoc(window, scalekey, mak4_number(scale));
-			if (prevscale)
-				mak4_status_model_notify(root, "viewDidChangeBackingProperties");
+			if (prevscale) mak4_status_model_notify(root, "viewDidChangeBackingProperties");
 		}
 	}
 	if (appearancekey && (curapp = MSG(id, (id)window, "effectiveAppearance"))) {
 		prevapp = mb_assoc(window, appearancekey);
 		if (prevapp != curapp) {
 			mb_setassoc(window, appearancekey, curapp);
-			if (prevapp)
-				mak4_status_model_notify(root, "viewDidChangeEffectiveAppearance");
+			if (prevapp) mak4_status_model_notify(root, "viewDidChangeEffectiveAppearance");
 		}
 	}
 }
 
-int
-mak4_status_model_input(void *value, double *x, double *y)
-{
+int mak4_status_model_input(void *value, double *x, double *y) {
 	id window = MSG(id, (id)value, "window");
-	CGPoint point;
-
-	if (!mak4_status_model_context(window))
-		return 1;
-	if (mb_assoc(window, contextkey) != (id)kCFBooleanTrue)
-		return 0;
-	point = MSG2(CGPoint, (id)value, "convertPoint:toView:", CGPoint, CGPointMake(*x, *y), id, nil);
-	*x = point.x;
-	*y = point.y;
+	if (!mak4_status_model_context(window)) return 1;
+	if (mb_assoc(window, contextkey) != (id)kCFBooleanTrue) return 0;
+	CGPoint p = MSG2(CGPoint, (id)value, "convertPoint:toView:", CGPoint, CGPointMake(*x, *y), id, nil);
+	*x = p.x; *y = p.y;
 	return 1;
 }
 
-void
-mak4_status_model_show(void *value, int shown)
-{
+void mak4_status_model_show(void *value, int shown) {
 	id window = MSG(id, (id)value, "window"), flag;
-
-	if (!mak4_status_model_context(window))
-		return;
-	shown = shown && MSG(BOOL, MSG(id, window, "statusItem"), "isVisible");
-	flag = (id)(shown ? kCFBooleanTrue : kCFBooleanFalse);
-	if (mb_assoc(window, contextkey) != flag)
-		mb_setassoc(window, contextkey, flag);
+	if (!mak4_status_model_context(window)) return;
+	flag = (id)(shown && mb_visible(MSG(id, window, "statusItem")) ? kCFBooleanTrue : kCFBooleanFalse);
+	if (mb_assoc(window, contextkey) != flag) mb_setassoc(window, contextkey, flag);
 }
 
-void *
-mak4_status_model_hit(void *value, double x, double y)
-{
+void *mak4_status_model_hit(void *value, double x, double y) {
 	id view = value, hit;
-	CGPoint point = CGPointMake(x, y);
-
+	CGPoint p = CGPointMake(x, y);
 	if (mak4_status_model_context(MSG(id, view, "window")))
-		point = MSG2(CGPoint, view, "convertPoint:toView:", CGPoint, point, id, MSG(id, view, "superview"));
-	hit = MSG1(id, view, "hitTest:", CGPoint, point);
-	return hit ? hit : view;
+		p = MSG2(CGPoint, view, "convertPoint:toView:", CGPoint, p, id, MSG(id, view, "superview"));
+	return (hit = MSG1(id, view, "hitTest:", CGPoint, p)) ? hit : view;
 }
 
-void
-mak4_status_model_align(void *value, double x, double y)
-{
+void mak4_status_model_align(void *value, double x, double y) {
 	id window = MSG(id, (id)value, "window"), container;
 	CGRect frame, next;
-
-	if (!mak4_status_model_context(window))
-		return;
+	if (!mak4_status_model_context(window)) return;
 	container = mb_assoc(window, containerkey);
-	frame = MSG(CGRect, container, "frame");
-	next = frame;
+	frame = next = mb_frame(container);
 	next.origin = CGPointMake(x, y);
-	if (!CGRectEqualToRect(frame, next))
-		MSG1(void, container, "setFrame:", CGRect, next);
+	if (!CGRectEqualToRect(frame, next)) mb_setframe(container, next);
 }
 
 static BOOL visible(id self, SEL selector) {

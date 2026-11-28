@@ -174,45 +174,30 @@ static void sha256_hex(const unsigned char digest[CC_SHA256_DIGEST_LENGTH], char
 	for (size_t i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) snprintf(hex + i * 2, 3, "%02x", digest[i]);
 }
 
-static int
-load_pieces(const char *from, const char *prefix, struct piece_list *list,
-    CC_SHA256_CTX *fp, char *err, size_t err_cap)
-{
+static int load_pieces(const char *from, const char *prefix, struct piece_list *list,
+    CC_SHA256_CTX *fp, char *err, size_t err_cap) {
 	struct dirent **namelist = NULL;
 	int n = scandir(from, &namelist, piece_filter, alphasort), i, rc = -1;
-
-	if (n < 0)
-		return fail_err(err, err_cap, "cannot read panel piece directory: %s", from);
+	if (n < 0) return fail_err(err, err_cap, "cannot read panel piece directory: %s", from);
 	for (i = 0; i < n; i++) {
 		const char *name = namelist[i]->d_name;
 		char path[PATH_MAX], *key;
 		size_t plen = strlen(prefix), klen = plen + strlen(name), dlen = 0;
 		unsigned char *data = NULL;
-
 		if (snprintf(path, sizeof(path), "%s/%s", from, name) >= (int)sizeof(path)) {
 			rc = fail_err(err, err_cap, "panel piece path too long"); goto out;
 		}
-		if (read_file_bytes(path, &data, &dlen)) {
-			rc = fail_err(err, err_cap, "cannot read panel piece"); goto out;
-		}
-		if (!(key = malloc(klen + 1))) {
-			free(data); rc = fail_err(err, err_cap, "out of memory"); goto out;
-		}
-		memcpy(key, prefix, plen);
-		memcpy(key + plen, name, klen - plen + 1);
+		if (read_file_bytes(path, &data, &dlen)) { rc = fail_err(err, err_cap, "cannot read panel piece"); goto out; }
+		if (!(key = malloc(klen + 1))) { free(data); rc = fail_err(err, err_cap, "out of memory"); goto out; }
+		memcpy(key, prefix, plen); memcpy(key + plen, name, klen - plen + 1);
 		if (list->count == list->cap) {
 			size_t next = list->cap ? list->cap * 2 : 32;
 			struct piece_entry *grown = realloc(list->items, next * sizeof(*list->items));
-			if (!grown) {
-				free(key); free(data); rc = fail_err(err, err_cap, "out of memory"); goto out;
-			}
-			list->items = grown;
-			list->cap = next;
+			if (!grown) { free(key); free(data); rc = fail_err(err, err_cap, "out of memory"); goto out; }
+			list->items = grown; list->cap = next;
 		}
-		if (!strcmp(key, "pieces.tsv"))
-			list->has_manifest = 1;
-		sha256_chunk(fp, key, klen);
-		sha256_chunk(fp, data, dlen);
+		if (!strcmp(key, "pieces.tsv")) list->has_manifest = 1;
+		sha256_chunk(fp, key, klen); sha256_chunk(fp, data, dlen);
 		list->items[list->count++] = (struct piece_entry){key, data, dlen};
 	}
 	rc = 0;
@@ -222,12 +207,9 @@ out:
 	return rc;
 }
 
-static int
-cache_panel_assets(const char *root, const char *source_library, const char *out_dir,
-    id configured, char *cached, size_t cached_cap, char *err, size_t err_cap)
-{
-	char legacy[PATH_MAX], dir[PATH_MAX], check[PATH_MAX], sub[PATH_MAX];
-	char hex[65], pattern[PATH_MAX], *temporary = NULL;
+static int cache_panel_assets(const char *root, const char *source_library, const char *out_dir,
+    id configured, char *cached, size_t cached_cap, char *err, size_t err_cap) {
+	char legacy[PATH_MAX], dir[PATH_MAX], check[PATH_MAX], sub[PATH_MAX], hex[65], pattern[PATH_MAX], *temporary = NULL;
 	struct piece_list pieces = {0};
 	CC_SHA256_CTX fp;
 	unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -236,55 +218,38 @@ cache_panel_assets(const char *root, const char *source_library, const char *out
 	};
 	int complete = 1, rc = -1;
 
-	if (configured && !mak4_kind(configured, "NSString"))
-		return fail_err(err, err_cap, "panelAssets must be a path");
+	if (configured && !mak4_kind(configured, "NSString")) return fail_err(err, err_cap, "panelAssets must be a path");
 	if (configured) {
 		const char *mapped = mak4_asset_path(MSG(const char *, configured, "UTF8String"), legacy, sizeof(legacy));
-		snprintf(dir, sizeof(dir), mapped[0] == '/' ? "%s" : "%s/%s",
-		    mapped[0] == '/' ? mapped : root, mapped);
+		snprintf(dir, sizeof(dir), mapped[0] == '/' ? "%s" : "%s/%s", mapped[0] == '/' ? mapped : root, mapped);
 	} else {
 		snprintf(dir, sizeof(dir), "%s/assets/panel", root);
 		snprintf(check, sizeof(check), "%s/pieces.tsv", dir);
 		if (!is_mode(check, S_IFREG) && source_library) {
 			char lib_real[PATH_MAX];
-			if (realpath(source_library, lib_real))
-				snprintf(dir, sizeof(dir), "%s/assets/panel", dirname(dirname(lib_real)));
+			if (realpath(source_library, lib_real)) snprintf(dir, sizeof(dir), "%s/assets/panel", dirname(dirname(lib_real)));
 		}
 	}
 	CC_SHA256_Init(&fp);
 	for (size_t i = 0; i < sizeof(dirs) / sizeof(*dirs); i++) {
-		if (dirs[i].sub)
-			snprintf(sub, sizeof(sub), "%s/%s", dir, dirs[i].sub);
-		else
-			snprintf(sub, sizeof(sub), "%s", dir);
-		if ((dirs[i].required || is_mode(sub, S_IFDIR)) &&
-		    load_pieces(sub, dirs[i].prefix, &pieces, &fp, err, err_cap))
-			goto out;
+		if (dirs[i].sub) snprintf(sub, sizeof(sub), "%s/%s", dir, dirs[i].sub);
+		else snprintf(sub, sizeof(sub), "%s", dir);
+		if ((dirs[i].required || is_mode(sub, S_IFDIR)) && load_pieces(sub, dirs[i].prefix, &pieces, &fp, err, err_cap)) goto out;
 	}
-	if (!pieces.has_manifest) {
-		fail_err(err, err_cap, "missing panel assets; run make assets"); goto out;
-	}
-	CC_SHA256_Final(digest, &fp);
-	sha256_hex(digest, hex);
+	if (!pieces.has_manifest) { fail_err(err, err_cap, "missing panel assets; run make assets"); goto out; }
+	CC_SHA256_Final(digest, &fp); sha256_hex(digest, hex);
 	if (snprintf(cached, cached_cap, "%s/panel-%s", out_dir, hex) >= (int)cached_cap) {
 		fail_err(err, err_cap, "cached artwork path too long"); goto out;
 	}
 	for (size_t i = 0; i < pieces.count; i++) {
-		char existing[PATH_MAX];
-		unsigned char *ebuf = NULL;
-		size_t elen = 0;
+		char existing[PATH_MAX]; unsigned char *ebuf = NULL; size_t elen = 0;
 		if (snprintf(existing, sizeof(existing), "%s/%s", cached, pieces.items[i].key) >= (int)sizeof(existing) ||
 		    read_file_bytes(existing, &ebuf, &elen) || elen != pieces.items[i].len ||
-		    (elen && memcmp(ebuf, pieces.items[i].data, elen))) {
-			free(ebuf);
-			complete = 0;
-			break;
-		}
+		    (elen && memcmp(ebuf, pieces.items[i].data, elen))) { free(ebuf); complete = 0; break; }
 		free(ebuf);
 	}
 	if (!complete) {
-		if (snprintf(pattern, sizeof(pattern), "%s.retired.XXXXXX", cached) >= (int)sizeof(pattern) ||
-		    !(temporary = mkdtemp(pattern))) {
+		if (snprintf(pattern, sizeof(pattern), "%s.retired.XXXXXX", cached) >= (int)sizeof(pattern) || !(temporary = mkdtemp(pattern))) {
 			fail_err(err, err_cap, "cannot create panel artwork cache directory"); goto out;
 		}
 		for (size_t i = 0; i < pieces.count; i++) {
@@ -297,9 +262,7 @@ cache_panel_assets(const char *root, const char *source_library, const char *out
 				fail_err(err, err_cap, "cannot cache panel piece"); goto out;
 			}
 		}
-		if (cache_publish(temporary, cached) < 0) {
-			fail_err(err, err_cap, "publish panel artwork: %s", strerror(errno)); goto out;
-		}
+		if (cache_publish(temporary, cached) < 0) { fail_err(err, err_cap, "publish panel artwork: %s", strerror(errno)); goto out; }
 		temporary = NULL;
 	}
 	rc = 0;
@@ -309,10 +272,8 @@ out:
 	return rc;
 }
 
-int
-mak4_title_copy_style(const char *root, const char *source_library, const char *out_dir,
-    const char *menu_style, const char *menu_style_file, char *err, size_t err_cap)
-{
+int mak4_title_copy_style(const char *root, const char *source_library, const char *out_dir,
+    const char *menu_style, const char *menu_style_file, char *err, size_t err_cap) {
 	const char *selected = getenv("MAK4_MENU_CONFIG"), *rel;
 	char source[PATH_MAX], target[PATH_MAX], cached[PATH_MAX];
 	void *pool;
@@ -320,45 +281,32 @@ mak4_title_copy_style(const char *root, const char *source_library, const char *
 	int n;
 
 	if (selected && *selected)
-		n = selected[0] == '/' ? snprintf(source, sizeof(source), "%s", selected) :
-		    snprintf(source, sizeof(source), "%s/%s", root, selected);
-	else {
-		rel = menu_style[0] == '/' ? menu_style + 1 : menu_style;
-		n = snprintf(source, sizeof(source), "%s/%s", root, rel);
-	}
-	if (n >= (int)sizeof(source))
-		return fail_err(err, err_cap, "config path too long");
+		n = selected[0] == '/' ? snprintf(source, sizeof(source), "%s", selected) : snprintf(source, sizeof(source), "%s/%s", root, selected);
+	else { rel = menu_style[0] == '/' ? menu_style + 1 : menu_style; n = snprintf(source, sizeof(source), "%s/%s", root, rel); }
+	if (n >= (int)sizeof(source)) return fail_err(err, err_cap, "config path too long");
 	if (snprintf(target, sizeof(target), "%s/%s", out_dir, menu_style_file) >= (int)sizeof(target))
 		return fail_err(err, err_cap, "target style path too long");
 	if (strcmp(menu_style_file, "bar.json"))
-		return copy_file_overwrite(source, target, 0644) ?
-		    fail_err(err, err_cap, "cannot copy style file: %s", strerror(errno)) : 0;
+		return copy_file_overwrite(source, target, 0644) ? fail_err(err, err_cap, "cannot copy style file: %s", strerror(errno)) : 0;
 	pool = objc_autoreleasePoolPush();
 	bytes = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id, STR(source));
-	parsed = bytes ? MSG3(id, CLS("NSJSONSerialization"), "JSONObjectWithData:options:error:",
-	    id, bytes, unsigned long, 0, id *, NULL) : nil;
+	parsed = bytes ? MSG3(id, CLS("NSJSONSerialization"), "JSONObjectWithData:options:error:", id, bytes, unsigned long, 0, id *, NULL) : nil;
 	if (!mak4_kind(parsed, "NSDictionary")) {
 		objc_autoreleasePoolPop(pool);
-		return copy_file_overwrite(source, target, 0644) ?
-		    fail_err(err, err_cap, "cannot copy bar configuration") : 0;
+		return copy_file_overwrite(source, target, 0644) ? fail_err(err, err_cap, "cannot copy bar configuration") : 0;
 	}
 	config = MSG(id, MSG(id, parsed, "mutableCopy"), "autorelease");
 	if (mak4_get(config, "panelAssets") == (id)kCFBooleanFalse)
 		MSG1(void, config, "removeObjectForKey:", id, STR("panelAssets"));
 	else {
-		if (cache_panel_assets(root, source_library, out_dir, mak4_get(config, "panelAssets"),
-		    cached, sizeof(cached), err, err_cap)) {
-			objc_autoreleasePoolPop(pool);
-			return -1;
+		if (cache_panel_assets(root, source_library, out_dir, mak4_get(config, "panelAssets"), cached, sizeof(cached), err, err_cap)) {
+			objc_autoreleasePoolPop(pool); return -1;
 		}
 		mak4_put(config, "panelAssets", STR(cached));
 	}
-	encoded = MSG3(id, CLS("NSJSONSerialization"), "dataWithJSONObject:options:error:",
-	    id, config, unsigned long, 1, id *, NULL);
-	if (!encoded || write_file_atomic(target, MSG(const void *, encoded, "bytes"),
-	    MSG(unsigned long, encoded, "length"))) {
-		objc_autoreleasePoolPop(pool);
-		return fail_err(err, err_cap, "cannot write bar configuration");
+	encoded = MSG3(id, CLS("NSJSONSerialization"), "dataWithJSONObject:options:error:", id, config, unsigned long, 1, id *, NULL);
+	if (!encoded || write_file_atomic(target, MSG(const void *, encoded, "bytes"), MSG(unsigned long, encoded, "length"))) {
+		objc_autoreleasePoolPop(pool); return fail_err(err, err_cap, "cannot write bar configuration");
 	}
 	objc_autoreleasePoolPop(pool);
 	return 0;

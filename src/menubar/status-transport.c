@@ -474,113 +474,66 @@ mak4_status_host_stop(struct mak4_status_host *host)
 		dispatch_source_cancel(host->source);
 }
 
-static int
-has_locked(struct mak4_status_host *host, const char *name)
-{
+static int has_locked(struct mak4_status_host *host, const char *name) {
 	struct endpoint *ep = host->stopped || !name ? NULL : find_ep(host, 0, MACH_PORT_NULL, name, 0);
 	return ep && ep->birth == mak4_process_birth(ep->pid, 1) && cansend(ep->control);
 }
 
-int
-mak4_status_host_has(struct mak4_status_host *host, const char *name)
-{
-	int result;
+#define WITH_HOST(host, def, body) do { \
+	if (!(host)) return (def); \
+	pthread_mutex_lock(&(host)->lock); \
+	body; \
+	pthread_mutex_unlock(&(host)->lock); \
+} while (0)
 
-	if (!host) return 0;
-	pthread_mutex_lock(&host->lock);
-	result = has_locked(host, name);
-	pthread_mutex_unlock(&host->lock);
-	return result;
+int mak4_status_host_has(struct mak4_status_host *host, const char *name) {
+	int r = 0; WITH_HOST(host, 0, r = has_locked(host, name)); return r;
 }
 
-int
-mak4_status_host_has_pid(struct mak4_status_host *host, pid_t pid)
-{
-	struct endpoint *ep;
-	int result = 0;
-
-	if (!host) return 0;
-	pthread_mutex_lock(&host->lock);
-	if (!host->stopped)
-		for (ep = host->endpoints; ep; ep = ep->next)
-			if (ep->pid == pid && has_locked(host, ep->name)) { result = 1; break; }
-	pthread_mutex_unlock(&host->lock);
-	return result;
+int mak4_status_host_has_pid(struct mak4_status_host *host, pid_t pid) {
+	int r = 0;
+	WITH_HOST(host, 0, if (!host->stopped) for (struct endpoint *ep = host->endpoints; ep; ep = ep->next)
+	    if (ep->pid == pid && has_locked(host, ep->name)) { r = 1; break; });
+	return r;
 }
 
-static int
-command_locked(struct mak4_status_host *host, const char *name, const char *command, const char *argument)
-{
+static int command_locked(struct mak4_status_host *host, const char *name, const char *command, const char *argument) {
 	struct endpoint *ep = host->stopped ? NULL : find_ep(host, 0, MACH_PORT_NULL, name, 0);
 	kern_return_t result;
-
 	if (!ep) return -1;
 	if (ep->birth != mak4_process_birth(ep->pid, 1)) return 0;
 	result = sendpacket(ep->control, MACH_PORT_NULL, command, argument);
-	if (result == MACH_SEND_TIMED_OUT &&
-	    (!strcmp(command, "remote-layout") || !strcmp(command, "remote-status-layout")))
+	if (result == MACH_SEND_TIMED_OUT && (!strcmp(command, "remote-layout") || !strcmp(command, "remote-status-layout")))
 		retryendpoint(host, ep);
 	return result == KERN_SUCCESS;
 }
 
-int
-mak4_status_host_command(struct mak4_status_host *host, const char *name,
-    const char *command, const char *argument)
-{
-	int result;
-
-	if (!host) return -1;
-	pthread_mutex_lock(&host->lock);
-	result = command_locked(host, name, command, argument);
-	pthread_mutex_unlock(&host->lock);
-	return result;
+int mak4_status_host_command(struct mak4_status_host *host, const char *name, const char *command, const char *argument) {
+	int r = -1; WITH_HOST(host, -1, r = command_locked(host, name, command, argument)); return r;
 }
 
-int
-mak4_status_host_command_pid(struct mak4_status_host *host, pid_t pid,
-    const char *command, const char *argument)
-{
-	struct endpoint *ep;
-	int result = -1;
-
-	if (!host) return -1;
-	pthread_mutex_lock(&host->lock);
-	if (!host->stopped && (ep = find_ep(host, pid, MACH_PORT_NULL, NULL, 0)))
-		result = command_locked(host, ep->name, command, argument);
-	pthread_mutex_unlock(&host->lock);
-	return result;
+int mak4_status_host_command_pid(struct mak4_status_host *host, pid_t pid, const char *command, const char *argument) {
+	int r = -1;
+	WITH_HOST(host, -1, struct endpoint *ep = host->stopped ? NULL : find_ep(host, pid, MACH_PORT_NULL, NULL, 0);
+	    if (ep) r = command_locked(host, ep->name, command, argument));
+	return r;
 }
 
-int
-mak4_status_host_accepts(struct mak4_status_host *host, pid_t pid, mach_port_t control)
-{
-	int result;
-
-	if (!host) return 0;
-	pthread_mutex_lock(&host->lock);
-	result = accepts_locked(host, pid, control);
-	pthread_mutex_unlock(&host->lock);
-	return result;
+int mak4_status_host_accepts(struct mak4_status_host *host, pid_t pid, mach_port_t control) {
+	int r = 0; WITH_HOST(host, 0, r = accepts_locked(host, pid, control)); return r;
 }
 
-int
-mak4_status_host_retry(struct mak4_status_host *host, pid_t pid, mach_port_t control, uint64_t identity)
-{
+int mak4_status_host_retry(struct mak4_status_host *host, pid_t pid, mach_port_t control, uint64_t identity) {
 	char argument[32];
 	struct endpoint *ep;
 	kern_return_t result = KERN_FAILURE;
-
-	if (!host) return 0;
-	pthread_mutex_lock(&host->lock);
-	if (accepts_locked(host, pid, control)) {
+	WITH_HOST(host, 0, if (accepts_locked(host, pid, control)) {
 		snprintf(argument, sizeof(argument), "%llu", (unsigned long long)identity);
 		result = sendpacket(control, MACH_PORT_NULL, "remote-pixels-retry", argument);
 		if (result == MACH_SEND_TIMED_OUT && (ep = find_ep(host, pid, control, NULL, 0))) {
-			ep->refresh = 1;
-			retryendpoint(host, ep);
+			ep->refresh = 1; retryendpoint(host, ep);
 		}
-	}
-	pthread_mutex_unlock(&host->lock);
+	});
 	return result == KERN_SUCCESS;
 }
 
