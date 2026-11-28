@@ -49,7 +49,6 @@ int main(int argc, char **argv) {
 		{"status", "usage: mak4 [-v | --verbose] status\n"},
 		{"build", "usage: mak4 build\n"},
 		{"panel", "mak4 panel try [SECONDS]"},
-		{"overview", "usage: mak4 overview [on | off | status]\n"},
 		{"menu-bar", "usage: mak4 menu-bar [on | off | status]\n"},
 		{"dock", "frames-restore"},
 		{"finder", "folder-previews"},
@@ -112,7 +111,7 @@ int main(int argc, char **argv) {
 		pid_t pid = spawn_exec((char *[]){argv[0], i ? "--usage-descendant" : "--usage-fixture", NULL}, -1, -1);
 		CHECK(wait_usage(pid, &ru) == 23 && ru.ru_maxrss >= 48 * 1024 * 1024);
 	}
-	root = dock_state = panel_state = menu_bar_state = overview_state = panel_config = settings = tmp;
+	root = dock_state = panel_state = menu_bar_state = panel_config = settings = tmp;
 	argv0 = "mak4-cli-test";
 	CHECK(setenv("MAK4_BUILT", "1", 1) == 0);
 	CHECK(capture3((char *[]){argv[0], "--version-fixture", tmp, NULL}, 0, 0, &text) == 0);
@@ -146,7 +145,7 @@ int main(int argc, char **argv) {
 		CHECK(strstr(out, "usage: mak4 [-v | --verbose] [-V | --version] [-h | --help] <command> [<args>]\n"));
 		CHECK(strstr(out, "Desktop lifecycle:") && strstr(out, "Modules (default verb is status):"));
 		CHECK(strstr(out, "Single icons and help:") && strstr(out, "HALT") && strstr(out, "NATV"));
-		CHECK(strstr(out, "overview         Mission Control wallpaper fade runtime\n"));
+		CHECK(!strstr(out, "overview         Mission Control wallpaper fade runtime\n"));
 		CHECK(!strstr(out, "test-layout") && !strstr(out, "frames-retire") && !strstr(out, "menu-bar extras"));
 		free(out); free(err);
 	}

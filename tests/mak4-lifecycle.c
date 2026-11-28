@@ -268,7 +268,7 @@ int main(int argc, char **argv) {
 
 	root = tmp;
 	dock_state = pathf("%s/mak4", tmp); panel_state = pathf("%s/panel", dock_state);
-	menu_bar_state = pathf("%s/menu-bar-host", dock_state); overview_state = pathf("%s/overview", dock_state);
+	menu_bar_state = pathf("%s/menu-bar-host", dock_state);
 	settings = pathf("%s/home/Library/Application Support/mak4", tmp);
 	panel_config = pathf("%s/panel.json", settings); trace = pathf("%s/trace", tmp);
 	CHECK(setenv("MAK4_FIXTURE_TRACE", trace, 1) == 0 && setenv("MAK4_FIXTURE_BINARY", binary, 1) == 0 &&
@@ -354,19 +354,21 @@ int main(int argc, char **argv) {
 	path = pathf("%s/reports-on", tmp);
 	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 && write_text(trace, "") == 0 && run_all("on", NULL) == 0);
 	check_reports(path);
-	ov = read_rel(path, "overview"); mb = read_rel(path, "menu-bar"); db = read_rel(path, "dock-background");
-	CHECK(ov && strstr(ov, "PASS:") && mb && strstr(mb, "HALT: Menu bar disabled by panel") && !strstr(mb, "OFF:") &&
+	pr = read_rel(path, "panel"); mb = read_rel(path, "menu-bar"); db = read_rel(path, "dock-background");
+	CHECK(pr && strstr(pr, "PASS:") && mb && strstr(mb, "HALT: Menu bar disabled by panel") && !strstr(mb, "OFF:") &&
 	    db && strstr(db, "HALT: Dock background disabled by panel") && !strstr(db, "OFF:"));
-	free(ov); free(mb); free(db); free(path);
+	free(pr); free(mb); free(db); free(path);
+	TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-load\t");
 	TEST_REJECT_TRACE(trace, "foldericon-core\tapply\t");
 
 	path = pathf("%s/reports-off", tmp);
 	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 && write_text(trace, "") == 0 && run_all("off", NULL) == 0);
 	check_reports(path);
-	pr = read_rel(path, "panel"); ov = read_rel(path, "overview"); mb = read_rel(path, "menu-bar");
-	CHECK(pr && strstr(pr, "HALT:") && !strstr(pr, "OFF:") && ov && strstr(ov, "HALT: Overview off.") &&
+	pr = read_rel(path, "panel"); mb = read_rel(path, "menu-bar");
+	CHECK(pr && strstr(pr, "HALT:") && !strstr(pr, "OFF:") &&
 	    mb && strstr(mb, "NATV:") && !strstr(mb, "OFF:"));
-	free(pr); free(ov); free(mb); free(path);
+	free(pr); free(mb); free(path);
+	TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-unload\t");
 	TEST_REJECT_TRACE(trace, "foldericon-core\trestore\t");
 
 	path = pathf("%s/reports-panel-off", tmp);
@@ -380,7 +382,7 @@ int main(int argc, char **argv) {
 	free(path);
 	TEST_REJECT_TRACE(trace, "\tapply\t"); TEST_REJECT_TRACE(trace, "\trestore\t");
 	TEST_REJECT_TRACE(trace, "defaults\twrite\t"); TEST_EXPECT_TRACE(trace, "mak4-report\trow\t");
-	TEST_EXPECT_TRACE(trace, "\tOverview\t"); TEST_EXPECT_TRACE(trace, "\tMenu bar\t");
+	TEST_EXPECT_TRACE(trace, "\tMenu bar\t");
 	TEST_EXPECT_TRACE(trace, "\tDock\t"); TEST_EXPECT_TRACE(trace, "\tFinder\t");
 	TEST_EXPECT_TRACE(trace, "\tIcon theme\t");
 
@@ -404,23 +406,22 @@ int main(int argc, char **argv) {
 	CHECK(pr && strstr(pr, "HALT: Panel is already off") && mb && strstr(mb, "PASS:"));
 	free(pr); free(mb); free(path);
 	CHECK(run_all("status", "menu-bar") == 0 && run_all("on", NULL) == 0 && is_on("panel") && !is_on("menu-bar") &&
-	    run_all("off", NULL) == 0 && !is_on("panel") && !is_on("overview"));
+	    run_all("off", NULL) == 0 && !is_on("panel"));
 
 	{
-		char *ov_status[] = {"status"};
-		CHECK(write_text(trace, "") == 0 && overview_cmd(1, ov_status) == 0);
-		TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-status\t");
-		CHECK(write_text(trace, "") == 0 && overview_cmd(1, on) == 0 && is_on("overview"));
+		char *p_status[] = {"status"};
+		CHECK(write_text(trace, "") == 0 && panel_cmd(1, on) == 0 && is_on("panel"));
 		TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-load\t");
-		CHECK(overview_cmd(1, ov_status) == 0 && setenv("MAK4_FIXTURE_OVERVIEW_HALT", "1", 1) == 0);
-		if (!(child = fork_checked())) { silence_stderr(); _exit(overview_cmd(1, ov_status)); }
+		CHECK(write_text(trace, "") == 0 && panel_cmd(1, p_status) == 0);
+		TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-status\t");
+		CHECK(setenv("MAK4_FIXTURE_OVERVIEW_HALT", "1", 1) == 0);
+		if (!(child = fork_checked())) { silence_stderr(); _exit(panel_cmd(1, p_status)); }
 		CHECK(wait_status(child) != 0); unsetenv("MAK4_FIXTURE_OVERVIEW_HALT");
 		CHECK(setenv("MAK4_FIXTURE_FAIL", "overview-unload", 1) == 0);
-		if (!(child = fork_checked())) { silence_stderr(); _exit(overview_cmd(1, off)); }
-		CHECK(wait_status(child) != 0 && is_on("overview")); unsetenv("MAK4_FIXTURE_FAIL");
-		CHECK(write_text(trace, "") == 0 && overview_cmd(1, off) == 0 && !is_on("overview"));
+		if (!(child = fork_checked())) { silence_stderr(); _exit(panel_cmd(1, off)); }
+		CHECK(wait_status(child) != 0); unsetenv("MAK4_FIXTURE_FAIL");
+		CHECK(write_text(trace, "") == 0 && panel_cmd(1, off) == 0 && !is_on("panel"));
 		TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-unload\t");
-		CHECK(overview_cmd(1, ov_status) == 0);
 	}
 	{
 		char *finder_arg[] = {"Finder"}, *panel_arg[] = {"assets/panel"};

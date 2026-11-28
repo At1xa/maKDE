@@ -63,7 +63,7 @@ struct jobs {
 
 char *argv0;
 static char *root, *self, *dock_state, *panel_state, *menu_bar_state,
-	*overview_state, *panel_config, *settings, *run_tmp;
+	*panel_config, *settings, *run_tmp;
 static int verbose;
 static uint64_t phase_start, password_ms, step_at;
 static volatile sig_atomic_t preview_signal;
@@ -72,7 +72,6 @@ static int is_on(const char *name);
 static int do_module(const char *name, const char *verb, int argc,
                      char **argv);
 static int panel_cmd(int argc, char **argv);
-static int overview_cmd(int argc, char **argv);
 static int menu_bar_cmd(const char *verb);
 static int window_buttons(const char *verb, int argc, char **argv);
 static int finder_relaunch(void);
@@ -83,7 +82,6 @@ static const struct module {
 	unsigned flags;
 } modules[] = {
 	{ "panel", "Panel", "Panel", MOD_SERVICE | MOD_CUSTOM_MARK },
-	{ "overview", "Overview", "Overview", MOD_SERVICE | MOD_CUSTOM_MARK },
 	{ "menu-bar", "Menu bar", "Menu bar",
 	  MOD_SKIP_ON | MOD_HALT_PANEL | MOD_CUSTOM_MARK },
 	{ "dock/background", "Background", "Dock background",
@@ -553,7 +551,7 @@ usage(FILE *out)
 	      "<command> [<args>]\n"
 	      "\n"
 	      "Desktop lifecycle:\n"
-	      "   on               Start panel, overview, Finder, and window "
+	      "   on               Start panel, Finder, and window "
 	      "buttons\n"
 	      "   off              Restore modified modules to native macOS\n"
 	      "   status           Show module and native surface state\n"
@@ -563,7 +561,6 @@ usage(FILE *out)
 	      "Modules (default verb is status):\n"
 	      "   panel            KDE panel replacing Apple's menu bar and "
 	      "Dock\n"
-	      "   overview         Mission Control wallpaper fade runtime\n"
 	      "   menu-bar         Standalone KDE top bar replacing Apple's "
 	      "menu bar\n"
 	      "   dock             Theme look for Apple's Dock (without "
@@ -595,7 +592,7 @@ cmd_usage(const char *cmd, FILE *out)
 	} cmds[] = {
 		{ "on",
 		  "usage: mak4 [-v | --verbose] on\n\n"
-		  "Starts KDE panel, overview, Finder, and window buttons.\n"
+		  "Starts KDE panel, Finder, and window buttons.\n"
 		  "Stops any standalone menu-bar or Dock overrides; leaves icon-theme unchanged.\n" },
 		{ "off",
 		  "usage: mak4 [-v | --verbose] off\n\n"
@@ -619,10 +616,6 @@ cmd_usage(const char *cmd, FILE *out)
 		  "   verify   Run status checks plus native retirement metrics\n"
 		  "   size     Read or save body thickness in points (20..256; default 48)\n"
 		  "   try      Run temporary foreground panel (1..3600 s; default 20)\n" },
-		{ "overview",
-		  "usage: mak4 overview [on | off | status]\n\n"
-		  "Controls the Mission Control wallpaper fade runtime in WindowManager\n"
-		  "(default: status). Requires administrator access for on and off.\n" },
 		{ "menu-bar",
 		  "usage: mak4 menu-bar [on | off | status]\n\n"
 		  "Controls the standalone 24 pt KDE top bar (default: status),\n"
@@ -1073,7 +1066,7 @@ bar_menus_run(const char *cfg, const char *cmd, const char *spawn_dir,
 
 static int
 bar_on_in(const char *dir, const char *guard_module, const char *host_mode,
-          const char *cfg)
+          const char *cfg, int with_dock)
 {
 	uint64_t ws_start, menu_start, host_start, status_start;
 	pid_t old_menus, old_host, menu_job, host_spawn, height_job, top_job;
@@ -1123,6 +1116,11 @@ bar_on_in(const char *dir, const char *guard_module, const char *host_mode,
 				        command);
 				failed = 1;
 			}
+		if (with_dock && windowserver("overview-load")) {
+			fprintf(stderr,
+			        "WindowServer setup failed: overview-load\n");
+			failed = 1;
+		}
 		part_time_for(guard_module, "windowserver", ws_start);
 		free(ws_settings);
 		_exit(failed);
@@ -1232,6 +1230,8 @@ bar_off_in(const char *dir, const char *label_name, const char *cfg,
 		silence_stdout();
 		failed |= windowserver("kawase-off") != 0;
 		failed |= windowserver("outputs-restore") != 0;
+		if (with_dock)
+			failed |= windowserver("overview-unload") != 0;
 		if (bar_menus_run(cfg, "off", NULL, NULL)) {
 			fputs("ERROR: native app menu restoration failed\n",
 			      stderr);
@@ -1274,7 +1274,7 @@ static void
 bar_activate(const char *dir, const char *guard_module, const char *host_mode,
              const char *cfg, int with_dock, const char *fail_msg)
 {
-	if (bar_on_in(dir, guard_module, host_mode, cfg)) {
+	if (bar_on_in(dir, guard_module, host_mode, cfg, with_dock)) {
 		bar_off_in(dir, guard_module, cfg, with_dock);
 		die("%s", fail_msg);
 	}
@@ -1298,6 +1298,22 @@ bar_status_live(const char *dir, const char *label_name)
 		status = 1;
 	if (windowserver("kawase-status"))
 		status = 1;
+	if (!strcmp(label_name, "panel")) {
+		char *out = NULL;
+		int ov_rc = windowserver_run("overview-status", &out);
+
+		if (!ov_rc && out && strstr(out, "PASS:")) {
+			fputs(out, stdout);
+		} else {
+			fputs((out && *out) ?
+			              out :
+			              "ERROR: Overview wallpaper runtime is "
+			              "not loaded.\n",
+			      stdout);
+			status = 1;
+		}
+		free(out);
+	}
 	if (state_alive_in(dir, "menus") == 0) {
 		fputs("PASS: Global Menu watcher running.\n", stdout);
 	} else {
@@ -1413,51 +1429,6 @@ panel_cmd(int argc, char **argv)
 		    "(see 'mak4 panel -h')");
 	}
 	free(cfg);
-	return rc;
-}
-
-static int
-overview_cmd(int argc, char **argv)
-{
-	const char *verb = argc ? argv[0] : "status";
-	char marker[PATH_MAX], *out = NULL;
-	int active, rc = 0;
-
-	mkdir_p(overview_state);
-	snprintf(marker, sizeof(marker), "%s/active", overview_state);
-	if (!strcmp(verb, "on")) {
-		if (!(rc = windowserver("overview-load")))
-			touch(marker);
-	} else if (!strcmp(verb, "off")) {
-		if (!(rc = windowserver("overview-unload"))) {
-			unlink(marker);
-			fputs("HALT: Overview off.\n", stdout);
-		}
-	} else if (!strcmp(verb, "status")) {
-		active = file_exists(marker);
-		rc = windowserver_run("overview-status", &out);
-		if (!active && out && strstr(out, "HALT:")) {
-			fputs("HALT: Overview is halted.\n", stdout);
-			rc = 0;
-		} else if (!rc && out && strstr(out, "PASS:")) {
-			fputs("PASS: Overview on.\n", stdout);
-			rc = 0;
-		} else {
-			fputs((out && (active ? strstr(out, "ERROR:") != NULL :
-			                        *out != '\0')) ?
-			              out :
-			      active ?
-			              "ERROR: Overview wallpaper runtime is "
-			              "not loaded.\n" :
-			              "ERROR: Overview status check failed.\n",
-			      stderr);
-			rc = 1;
-		}
-		free(out);
-	} else {
-		die("overview takes on, off or status (see 'mak4 overview "
-		    "-h')");
-	}
 	return rc;
 }
 
@@ -2109,8 +2080,6 @@ is_on(const char *name)
 		       state_alive_in(ms, "host") == 0 ||
 		       state_alive_in(ms, "menus") == 0;
 	}
-	if (!strcmp(name, "overview"))
-		return path_exists("%s/active", overview_state);
 	if (!strcmp(name, "finder/preferences"))
 		return path_exists("%s/backups/finder-tweaks/previous", root);
 	mark_path(name, path, sizeof(path));
@@ -2139,8 +2108,6 @@ do_module(const char *name, const char *verb, int argc, char **argv)
 
 	if (!strcmp(name, "panel"))
 		return panel_cmd(1, (char *[]){ (char *)verb });
-	if (!strcmp(name, "overview"))
-		return overview_cmd(1, (char *[]){ (char *)verb });
 	if (!strcmp(name, "menu-bar"))
 		return menu_bar_cmd(verb);
 	if (!strcmp(name, "dock/background"))
@@ -2552,10 +2519,9 @@ push_bar_report_rows(struct vec *a, const char *prefix, const char *dir,
 static void
 report_rows(int *failed)
 {
-	static const char *groups[] = { "panel",     "overview",
-	                                "menu-bar",  "dock",
-	                                "finder",    "window-buttons",
-	                                "icon-theme" };
+	static const char *groups[] = { "panel",          "menu-bar",
+	                                "dock",           "finder",
+	                                "window-buttons", "icon-theme" };
 	size_t g, i;
 
 	for (g = 0; g < LEN(groups); g++) {
@@ -2885,7 +2851,6 @@ init_paths(void)
 	dock_state = pathf("%s/mak4", tmp && *tmp ? tmp : "/tmp");
 	panel_state = pathf("%s/panel", dock_state);
 	menu_bar_state = pathf("%s/menu-bar-host", dock_state);
-	overview_state = pathf("%s/overview", dock_state);
 	home = getenv("HOME");
 	settings =
 		pathf("%s/Library/Application Support/mak4", home ? home : "");
@@ -3109,15 +3074,6 @@ main(int argc, char **argv)
 	}
 	if (!strcmp(command, "panel"))
 		return cmd_panel(nrest, rest);
-	if (!strcmp(command, "overview")) {
-		if (nrest > 1)
-			die("overview takes on, off or status "
-			    "(see 'mak4 overview -h')");
-		return module_run("overview",
-		                  verb_arg(nrest ? rest[0] : NULL, "overview",
-		                           "overview"),
-		                  0, NULL);
-	}
 	if (!strcmp(command, "menu-bar")) {
 		const char *v = verb_arg(nrest ? rest[0] : NULL, "menu-bar",
 		                         "menu-bar");
