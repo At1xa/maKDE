@@ -8,72 +8,36 @@
 #include "../src/image.h"
 #include "check.h"
 
-static void
-check_shadow_edges(const char *dir)
-{
-	static const struct {
-		const char *name;
-		int horiz;
-	} edges[4] = {
-		{ "shadow-top", 1 },
-		{ "shadow-bottom", 1 },
-		{ "shadow-left", 0 },
-		{ "shadow-right", 0 },
+static void check_shadow_edges(const char *dir) {
+	static const struct { const char *name; int horiz; } edges[4] = {
+		{"shadow-top", 1}, {"shadow-bottom", 1}, {"shadow-left", 0}, {"shadow-right", 0},
 	};
 	char err[512] = "";
-	struct mak4_frame_assets *assets;
-	int i;
-
-	assets = mak4_frame_assets_open_side(dir, "shadow", err, sizeof(err));
-	if (!assets) {
-		check_that(0, dir);
-		return;
-	}
-	for (i = 0; i < 4; i++) {
-		const struct mak4_frame_piece *piece;
-		unsigned char *px;
-		size_t w = 0, h = 0, x, y, best = 0;
-		unsigned char best_max = 0, a0 = 0, am = 0, a1 = 0;
+	struct mak4_frame_assets *assets = mak4_frame_assets_open_side(dir, "shadow", err, sizeof(err));
+	if (!assets) { check_that(0, dir); return; }
+	for (int i = 0; i < 4; i++) {
+		const struct mak4_frame_piece *piece = mak4_frame_assets_find(assets, edges[i].name);
+		unsigned char *px, best_max = 0, a0, am, a1;
+		size_t w = 0, h = 0, best = 0;
 		char msg[1200];
-
-		piece = mak4_frame_assets_find(assets, edges[i].name);
-		if (!piece || !piece->image)
-			continue;
+		if (!piece || !piece->image) continue;
 		px = mak4_image_pixels(piece->image, &w, &h);
-		if (!px || w == 0 || h == 0) {
+		if (!px || !w || !h) {
 			free(px);
-			snprintf(msg, sizeof(msg), "%s: %s has pixels",
-			    dir, edges[i].name);
-			check_that(0, msg);
-			continue;
+			snprintf(msg, sizeof(msg), "%s: %s has pixels", dir, edges[i].name);
+			check_that(0, msg); continue;
 		}
+		for (size_t y = 0; y < h; y++)
+			for (size_t x = 0; x < w; x++) {
+				unsigned char a = px[(y * w + x) * 4 + 3];
+				if (a > best_max) { best_max = a; best = edges[i].horiz ? y : x; }
+			}
 		if (edges[i].horiz) {
-			for (y = 0; y < h; y++)
-				for (x = 0; x < w; x++) {
-					unsigned char a = px[(y * w + x) * 4 + 3];
-					if (a > best_max) {
-						best_max = a;
-						best = y;
-					}
-				}
-			a0 = px[(best * w + 0) * 4 + 3];
-			am = px[(best * w + w / 2) * 4 + 3];
-			a1 = px[(best * w + w - 1) * 4 + 3];
+			a0 = px[(best * w) * 4 + 3]; am = px[(best * w + w / 2) * 4 + 3]; a1 = px[(best * w + w - 1) * 4 + 3];
 		} else {
-			for (x = 0; x < w; x++)
-				for (y = 0; y < h; y++) {
-					unsigned char a = px[(y * w + x) * 4 + 3];
-					if (a > best_max) {
-						best_max = a;
-						best = x;
-					}
-				}
-			a0 = px[(0 * w + best) * 4 + 3];
-			am = px[((h / 2) * w + best) * 4 + 3];
-			a1 = px[((h - 1) * w + best) * 4 + 3];
+			a0 = px[best * 4 + 3]; am = px[((h / 2) * w + best) * 4 + 3]; a1 = px[((h - 1) * w + best) * 4 + 3];
 		}
-		snprintf(msg, sizeof(msg), "%s: %s spans full %s",
-		    dir, edges[i].name, edges[i].horiz ? "width" : "height");
+		snprintf(msg, sizeof(msg), "%s: %s spans full %s", dir, edges[i].name, edges[i].horiz ? "width" : "height");
 		check_that(a0 > 0 && am > 0 && a1 > 0, msg);
 		free(px);
 	}

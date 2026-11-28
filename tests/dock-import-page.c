@@ -73,117 +73,62 @@ find_stub_offset(const uint32_t *stubs, unsigned long stub_size, void **slot)
 	return SIZE_MAX;
 }
 
-int
-main(void)
-{
-	void *target;
-	void **slot;
+static void check_region_prot(const void *addr, vm_prot_t want, const char *qmsg, const char *pmsg) {
+	mach_vm_address_t region = (mach_vm_address_t)addr;
+	mach_vm_size_t size = 0;
+	vm_region_basic_info_data_64_t info = {0};
+	mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+	mach_port_t object = MACH_PORT_NULL;
+	check_equal_ll(mach_vm_region(mach_task_self(), &region, &size, VM_REGION_BASIC_INFO_64,
+	    (vm_region_info_t)&info, &count, &object), KERN_SUCCESS, qmsg);
+	check_equal_ll(info.protection, want, pmsg);
+	if (object != MACH_PORT_NULL) mach_port_deallocate(mach_task_self(), object);
+}
+
+int main(void) {
+	void *target = dlsym(RTLD_DEFAULT, "getppid");
+	void **slot = target ? find_got_slot(target) : NULL;
 	const struct mach_header_64 *header;
 	unsigned long stub_size = 0, got_size = 0;
 	const uint8_t *stubs, *got;
 	size_t stub_offset;
 	uint8_t *saved_stubs, *saved_got;
-	void *saved_slot;
+	void *saved_slot, *signed_replacement, *anon;
 	pid_t real_ppid;
-	void *signed_replacement;
-	mach_vm_address_t region;
-	mach_vm_size_t size = 0;
-	vm_region_basic_info_data_64_t info = { 0 };
-	mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-	mach_port_t object = MACH_PORT_NULL;
-	kern_return_t result;
-	void *anon;
 
-	target = dlsym(RTLD_DEFAULT, "getppid");
-	slot = target ? find_got_slot(target) : NULL;
 	check_that(slot != NULL, "locate real __DATA_CONST,__auth_got slot");
-	if (!slot)
-		return check_finish("Dock import page");
-
+	if (!slot) return check_finish("Dock import page");
 	header = (const struct mach_header_64 *)_dyld_get_image_header(0);
-	stubs = (const uint8_t *)getsectiondata(header, "__TEXT",
-	                                        "__auth_stubs", &stub_size);
-	got = (const uint8_t *)getsectiondata(header, "__DATA_CONST",
-	                                      "__auth_got", &got_size);
-	check_that(
-		stubs && got && stub_size >= 16 && got_size >= sizeof(void *),
-		"binary has __TEXT,__auth_stubs and __DATA_CONST,__auth_got");
-	stub_offset =
-		find_stub_offset((const uint32_t *)stubs, stub_size, slot);
-	check_that(stub_offset != SIZE_MAX,
-	           "locate matching __TEXT,__auth_stubs trampoline");
-
-	saved_stubs = malloc(stub_size);
-	saved_got = malloc(got_size);
-	if (!saved_stubs || !saved_got)
-		return 1;
-	memcpy(saved_stubs, stubs, stub_size);
-	memcpy(saved_got, got, got_size);
-	saved_slot = *slot;
-	real_ppid = call_getppid();
-
-	signed_replacement = ptrauth_sign_unauthenticated(
-		ptrauth_strip((void *)fake_getppid, ptrauth_key_asia),
-		ptrauth_key_asia, slot);
-	check_equal_ll(
-		import_page_write(slot, signed_replacement), KERN_SUCCESS,
-		"redirect real import via its __TEXT,__auth_stubs trampoline");
-	check_equal_ll(
-		call_getppid(), -4242,
-		"redirected call reaches replacement through auth stub");
-	check_that(memcmp(got, saved_got, got_size) == 0,
-	           "__DATA_CONST,__auth_got remains unmodified");
+	stubs = (const uint8_t *)getsectiondata(header, "__TEXT", "__auth_stubs", &stub_size);
+	got = (const uint8_t *)getsectiondata(header, "__DATA_CONST", "__auth_got", &got_size);
+	check_that(stubs && got && stub_size >= 16 && got_size >= sizeof(void *),
+	    "binary has __TEXT,__auth_stubs and __DATA_CONST,__auth_got");
+	stub_offset = find_stub_offset((const uint32_t *)stubs, stub_size, slot);
+	check_that(stub_offset != SIZE_MAX, "locate matching __TEXT,__auth_stubs trampoline");
+	saved_stubs = malloc(stub_size); saved_got = malloc(got_size);
+	if (!saved_stubs || !saved_got) return 1;
+	memcpy(saved_stubs, stubs, stub_size); memcpy(saved_got, got, got_size);
+	saved_slot = *slot; real_ppid = call_getppid();
+	signed_replacement = ptrauth_sign_unauthenticated(ptrauth_strip((void *)fake_getppid, ptrauth_key_asia), ptrauth_key_asia, slot);
+	check_equal_ll(import_page_write(slot, signed_replacement), KERN_SUCCESS, "redirect real import via its __TEXT,__auth_stubs trampoline");
+	check_equal_ll(call_getppid(), -4242, "redirected call reaches replacement through auth stub");
+	check_that(memcmp(got, saved_got, got_size) == 0, "__DATA_CONST,__auth_got remains unmodified");
 	check_that(memcmp(stubs, saved_stubs, stub_offset) == 0 &&
-	                   memcmp(stubs + stub_offset + 16,
-	                          saved_stubs + stub_offset + 16,
-	                          stub_size - stub_offset - 16) == 0,
-	           "all neighboring auth stubs remain byte-identical");
-
-	region = (mach_vm_address_t)slot;
-	result = mach_vm_region(mach_task_self(), &region, &size,
-	                        VM_REGION_BASIC_INFO_64,
-	                        (vm_region_info_t)&info, &count, &object);
-	check_equal_ll(result, KERN_SUCCESS, "query the __auth_got mapping");
-	check_equal_ll(info.protection, VM_PROT_READ,
-	               "__auth_got mapping stays read-only");
-	if (object != MACH_PORT_NULL)
-		mach_port_deallocate(mach_task_self(), object);
-
-	region = (mach_vm_address_t)(stubs + stub_offset);
-	size = 0;
-	count = VM_REGION_BASIC_INFO_COUNT_64;
-	object = MACH_PORT_NULL;
-	result = mach_vm_region(mach_task_self(), &region, &size,
-	                        VM_REGION_BASIC_INFO_64,
-	                        (vm_region_info_t)&info, &count, &object);
-	check_equal_ll(result, KERN_SUCCESS, "query the __auth_stubs mapping");
-	check_equal_ll(info.protection, VM_PROT_READ | VM_PROT_EXECUTE,
-	               "__auth_stubs mapping stays read-execute");
-	if (object != MACH_PORT_NULL)
-		mach_port_deallocate(mach_task_self(), object);
-
-	check_equal_ll(import_page_write(slot, saved_slot), KERN_SUCCESS,
-	               "restore the original auth stub");
-	check_equal_ll(call_getppid(), real_ppid,
-	               "restored import calls original target again");
-	check_that(memcmp(stubs, saved_stubs, stub_size) == 0,
-	           "restoration preserves the entire __TEXT,__auth_stubs "
-	           "section");
-
-	anon = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
-	            MAP_PRIVATE | MAP_ANON, -1, 0);
+	    memcmp(stubs + stub_offset + 16, saved_stubs + stub_offset + 16, stub_size - stub_offset - 16) == 0,
+	    "all neighboring auth stubs remain byte-identical");
+	check_region_prot(slot, VM_PROT_READ, "query the __auth_got mapping", "__auth_got mapping stays read-only");
+	check_region_prot(stubs + stub_offset, VM_PROT_READ | VM_PROT_EXECUTE, "query the __auth_stubs mapping", "__auth_stubs mapping stays read-execute");
+	check_equal_ll(import_page_write(slot, saved_slot), KERN_SUCCESS, "restore the original auth stub");
+	check_equal_ll(call_getppid(), real_ppid, "restored import calls original target again");
+	check_that(memcmp(stubs, saved_stubs, stub_size) == 0, "restoration preserves the entire __TEXT,__auth_stubs section");
+	anon = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 	if (anon != MAP_FAILED) {
 		void **anon_slot = (void **)anon;
 		int a = 1, b = 2;
-
-		*anon_slot = &a;
-		mprotect(anon, vm_page_size, PROT_READ);
-		check_equal_ll(import_page_write(anon_slot, &b),
-		               KERN_INVALID_ADDRESS,
-		               "reject unbacked slot without an auth stub");
+		*anon_slot = &a; mprotect(anon, vm_page_size, PROT_READ);
+		check_equal_ll(import_page_write(anon_slot, &b), KERN_INVALID_ADDRESS, "reject unbacked slot without an auth stub");
 		munmap(anon, vm_page_size);
 	}
-	free(saved_stubs);
-	free(saved_got);
+	free(saved_stubs); free(saved_got);
 	return check_finish("Dock import page");
 }
