@@ -16,68 +16,56 @@ struct mak4_menu_actions {
 	int sent;
 };
 
-struct mak4_menu_actions *
-mak4_menu_actions_create(dispatch_queue_t queue)
-{
-	struct mak4_menu_actions *actions = calloc(1, sizeof(*actions));
-	if (!actions) return NULL;
-	if (pthread_mutex_init(&actions->lock, NULL)) { free(actions); return NULL; }
-	if (queue) {
-		actions->queue = queue;
-		dispatch_retain(actions->queue);
-	} else {
-		dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(
-		    DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0);
-		actions->queue = dispatch_queue_create("org.mak4.menu-actions", attr);
-	}
-	actions->work = dispatch_group_create();
-	return actions;
+struct mak4_menu_actions *mak4_menu_actions_create(dispatch_queue_t queue) {
+	struct mak4_menu_actions *a = calloc(1, sizeof(*a));
+	if (!a) return NULL;
+	if (pthread_mutex_init(&a->lock, NULL)) { free(a); return NULL; }
+	if (queue) { a->queue = queue; dispatch_retain(a->queue); }
+	else a->queue = dispatch_queue_create("org.mak4.menu-actions",
+	    dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+	a->work = dispatch_group_create();
+	return a;
 }
 
-void
-mak4_menu_actions_cancel(struct mak4_menu_actions *actions)
-{
+void mak4_menu_actions_cancel(struct mak4_menu_actions *a) {
 	AXUIElementRef pressed;
 	int sent;
-	if (!actions) return;
-	pthread_mutex_lock(&actions->lock);
-	actions->generation++;
-	pressed = actions->pressed; sent = actions->sent;
-	actions->pressed = NULL; actions->sent = 0;
-	pthread_mutex_unlock(&actions->lock);
+	if (!a) return;
+	pthread_mutex_lock(&a->lock);
+	a->generation++;
+	pressed = a->pressed; sent = a->sent;
+	a->pressed = NULL; a->sent = 0;
+	pthread_mutex_unlock(&a->lock);
 	if (!pressed) return;
 	if (!sent) { CFRelease(pressed); return; }
-	dispatch_group_async(actions->work, actions->queue, ^{
+	dispatch_group_async(a->work, a->queue, ^{
 		CFTypeRef children = NULL;
 		CFIndex i;
 		if (!AXUIElementCopyAttributeValue(pressed, kAXChildrenAttribute, &children) &&
 		    children && CFGetTypeID(children) == CFArrayGetTypeID())
 			for (i = 0; i < CFArrayGetCount(children); i++)
-				AXUIElementPerformAction((AXUIElementRef)CFArrayGetValueAtIndex(children, i),
-				    kAXCancelAction);
+				AXUIElementPerformAction((AXUIElementRef)CFArrayGetValueAtIndex(children, i), kAXCancelAction);
 		if (children) CFRelease(children);
 		CFRelease(pressed);
 	});
 }
 
-void
-mak4_menu_actions_press(struct mak4_menu_actions *actions, AXUIElementRef element)
-{
+void mak4_menu_actions_press(struct mak4_menu_actions *a, AXUIElementRef element) {
 	uint64_t generation;
-	if (!actions || !element) return;
-	mak4_menu_actions_cancel(actions);
-	pthread_mutex_lock(&actions->lock);
-	actions->pressed = (AXUIElementRef)CFRetain(element);
-	generation = actions->generation;
-	pthread_mutex_unlock(&actions->lock);
+	if (!a || !element) return;
+	mak4_menu_actions_cancel(a);
+	pthread_mutex_lock(&a->lock);
+	a->pressed = (AXUIElementRef)CFRetain(element);
+	generation = a->generation;
+	pthread_mutex_unlock(&a->lock);
 	CFRetain(element);
-	dispatch_group_async(actions->work, actions->queue, ^{
+	dispatch_group_async(a->work, a->queue, ^{
 		AXError result;
 		int send;
-		pthread_mutex_lock(&actions->lock);
-		send = generation == actions->generation;
-		if (send) actions->sent = 1;
-		pthread_mutex_unlock(&actions->lock);
+		pthread_mutex_lock(&a->lock);
+		send = generation == a->generation;
+		if (send) a->sent = 1;
+		pthread_mutex_unlock(&a->lock);
 		if (send) {
 			AXUIElementSetMessagingTimeout(element, 1.0);
 			if ((result = AXUIElementPerformAction(element, kAXPressAction)))
@@ -87,21 +75,15 @@ mak4_menu_actions_press(struct mak4_menu_actions *actions, AXUIElementRef elemen
 	});
 }
 
-int
-mak4_menu_actions_wait(struct mak4_menu_actions *actions, dispatch_time_t deadline)
-{
-	return !actions || !dispatch_group_wait(actions->work, deadline);
+int mak4_menu_actions_wait(struct mak4_menu_actions *a, dispatch_time_t deadline) {
+	return !a || !dispatch_group_wait(a->work, deadline);
 }
 
-void
-mak4_menu_actions_free(struct mak4_menu_actions *actions)
-{
-	if (!actions) return;
-	mak4_menu_actions_cancel(actions);
-	dispatch_group_notify(actions->work, actions->queue, ^{
-		dispatch_release(actions->work);
-		dispatch_release(actions->queue);
-		pthread_mutex_destroy(&actions->lock);
-		free(actions);
+void mak4_menu_actions_free(struct mak4_menu_actions *a) {
+	if (!a) return;
+	mak4_menu_actions_cancel(a);
+	dispatch_group_notify(a->work, a->queue, ^{
+		dispatch_release(a->work); dispatch_release(a->queue);
+		pthread_mutex_destroy(&a->lock); free(a);
 	});
 }

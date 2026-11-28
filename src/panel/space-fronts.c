@@ -13,32 +13,25 @@
 #include "space-state.h"
 #include "window-spaces.h"
 
-static double
-number(CFDictionaryRef window, CFStringRef key)
-{
-	CFNumberRef value = CFDictionaryGetValue(window, key);
+static double number(CFDictionaryRef w, CFStringRef k) {
+	CFNumberRef v = CFDictionaryGetValue(w, k);
 	double n = 0;
-	if (value) CFNumberGetValue(value, kCFNumberDoubleType, &n);
+	if (v) CFNumberGetValue(v, kCFNumberDoubleType, &n);
 	return n;
 }
 
-static int
-regular(CFMutableDictionaryRef owners, pid_t pid)
-{
-	const void *key = (const void *)(uintptr_t)pid, *value;
+static int regular(CFMutableDictionaryRef owners, pid_t pid) {
+	const void *key = (const void *)(uintptr_t)pid, *v;
 	id app;
-	int result;
-
-	if ((value = CFDictionaryGetValue(owners, key))) return value == (const void *)1;
+	int r;
+	if ((v = CFDictionaryGetValue(owners, key))) return v == (const void *)1;
 	app = MSG1(id, CLS("NSRunningApplication"), "runningApplicationWithProcessIdentifier:", pid_t, pid);
-	result = app && MSG(long, app, "activationPolicy") == 0;
-	CFDictionarySetValue(owners, key, (const void *)(uintptr_t)(result ? 1 : 2));
-	return result;
+	r = app && MSG(long, app, "activationPolicy") == 0;
+	CFDictionarySetValue(owners, key, (const void *)(uintptr_t)(r ? 1 : 2));
+	return r;
 }
 
-void
-mak4_space_seed_fronts(struct mak4_space_state *state, id topology)
-{
+void mak4_space_seed_fronts(struct mak4_space_state *state, id topology) {
 	struct mak4_space_target *targets;
 	CFMutableDictionaryRef owners = NULL;
 	CFArrayRef windows = NULL, spaces;
@@ -60,26 +53,19 @@ mak4_space_seed_fronts(struct mak4_space_state *state, id topology)
 	}
 	if (!pending) goto done;
 	owners = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
-	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements,
-	    kCGNullWindowID);
+	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements, kCGNullWindowID);
 	if (!windows || !owners) goto release;
 	for (i = 0; pending && i < CFArrayGetCount(windows); i++) {
-		CFDictionaryRef window = CFArrayGetValueAtIndex(windows, i);
+		CFDictionaryRef w = CFArrayGetValueAtIndex(windows, i);
 		int wid;
-		if (number(window, kCGWindowLayer) != 0 || number(window, kCGWindowAlpha) <= 0)
-			continue;
-		if ((pid = (pid_t)number(window, kCGWindowOwnerPID)) <= 0 || !regular(owners, pid))
-			continue;
-		if ((wid = (int)number(window, kCGWindowNumber)) <= 0 ||
-		    !(spaces = mak4_window_spaces((uint32_t)wid)))
-			continue;
+		if (number(w, kCGWindowLayer) != 0 || number(w, kCGWindowAlpha) <= 0) continue;
+		if ((pid = (pid_t)number(w, kCGWindowOwnerPID)) <= 0 || !regular(owners, pid)) continue;
+		if ((wid = (int)number(w, kCGWindowNumber)) <= 0 || !(spaces = mak4_window_spaces((uint32_t)wid))) continue;
 		for (j = 0; j < CFArrayGetCount(spaces); j++) {
 			space = 0;
 			CFNumberGetValue(CFArrayGetValueAtIndex(spaces, j), kCFNumberSInt64Type, &space);
 			for (k = 0; k < n; k++) {
-				if ((targets[k].space != space && targets[k].parent != space) ||
-				    mak4_space_front(state, keys[k]))
-					continue;
+				if ((targets[k].space != space && targets[k].parent != space) || mak4_space_front(state, keys[k])) continue;
 				mak4_space_set_front(state, keys[k], pid);
 				pending--;
 			}
@@ -90,6 +76,5 @@ release:
 	if (windows) CFRelease(windows);
 	if (owners) CFRelease(owners);
 done:
-	free(keys);
-	free(targets);
+	free(keys); free(targets);
 }

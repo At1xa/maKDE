@@ -68,123 +68,112 @@ AXError (*mak4_panel_host_ax_copy)(AXUIElementRef, CFStringRef, CFTypeRef *) =
 /* MAK4_TIMING=1: milliseconds since host start at each milestone. */
 static double hostStarted;
 static char fallbackKey;
-static NSString *const menuNotification = @"org.mak4.panel.menu";
 static CFStringRef const hostPortName = CFSTR("org.mak4.panel.host");
 
-static void
-milestone(const char *name)
-{
+static void milestone(const char *name) {
 	const char *env = getenv("MAK4_TIMING");
 	if (env && *env)
 		fprintf(stderr, "panel host %6.1f ms %s\n",
 		    (NSProcessInfo.processInfo.systemUptime - hostStarted) * 1000.0, name);
 }
 
-static void
-host_need(int cond, const char *reason)
-{
-	if (!cond)
-		[NSException raise:NSGenericException format:@"%s",
-		    reason ? reason : "Panel host error"];
+static void host_need(int cond, const char *reason) {
+	if (!cond) [NSException raise:NSGenericException format:@"%s", reason ?: "Panel host error"];
 }
 
-static void
-distPost(NSString *name, NSString *object)
-{
+static void distPost(NSString *name, NSString *object) {
 	[NSDistributedNotificationCenter.defaultCenter
 	    postNotificationName:name object:object userInfo:nil deliverImmediately:YES];
 }
 
-static struct mak4_space_target *
-copySpaceTargets(NSArray *topology, size_t *countOut)
-{
+static struct mak4_space_target spaceTarget(NSPanel *window) {
+	struct mak4_space_target t = {0};
+	mak4_space_binding(window, &t);
+	return t;
+}
+
+static struct mak4_space_target *copySpaceTargets(NSArray *topology, size_t *countOut) {
 	size_t n = mak4_space_targets(topology, NULL, 0);
 	struct mak4_space_target *t = n ? calloc(n, sizeof(*t)) : NULL;
-
 	n = t ? mak4_space_targets(topology, t, n) : 0;
-	if (!n) {
-		free(t);
-		t = NULL;
-	}
+	if (!n) { free(t); t = NULL; }
 	*countOut = n;
 	return t;
 }
 
-static NSView *
-childWithIdentifier(NSView *parent, NSString *identifier)
-{
+static NSView *childWithIdentifier(NSView *parent, NSString *identifier) {
 	for (NSView *v in parent.subviews)
-		if ([v.identifier isEqual:identifier])
-			return v;
+		if ([v.identifier isEqual:identifier]) return v;
 	return nil;
 }
 
+static BOOL appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
+    NSNumber *spacing, NSNumber *popup, NSValue *cell, int visible, BOOL applet) {
+	NSDictionary *p = CFBridgingRelease(mak4_layout_placement(
+	    (__bridge CFTypeRef)window, (__bridge CFTypeRef)[NSValue valueWithRect:frame],
+	    (__bridge CFTypeRef)scale, (__bridge CFTypeRef)spacing,
+	    (__bridge CFTypeRef)popup, (__bridge CFTypeRef)cell, visible, applet));
+	if (!p) return NO;
+	[list addObject:p];
+	return YES;
+}
+
+struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
+
 @implementation MAK4PanelHost {
-	NSString *_root;
+	NSString *_root, *_presentationKey, *_frontsSent;
 	NSDictionary *_configuration;
 	MAK4DockItems *_model;
 	MAK4DockBadges *_badges;
-	unsigned _dockHandoffs, _badgeRestarts;
+	unsigned _badgeRestarts;
 	NSMutableArray<NSPanel *> *_windows;
 	NSArray<NSScreen *> *_screens;
 	struct mak4_space_target *_spaceTargets;
-	size_t _spaceTargetCount;
-	NSString *_presentationKey;
+	size_t _spaceTargetCount, _panelRevealCount;
 	MAK4PanelBackground *_background;
 	struct mak4_host_state _hostState;
-	NSArray *_spaceTopology;
+	NSArray *_spaceTopology, *_coverage, *_fallbackItems, *_trayLayout;
 	NSIndexSet *_currentPanels;
-	BOOL _running, _windowsDirty, _frontDirty, _appearanceSwitch;
+	BOOL _running, _windowsDirty, _frontDirty, _appearanceSwitch, _statusScanPending;
+	BOOL _statusStartupWatched, _docked, _dockReady, _watchingApplets, _keyboardActive;
+	BOOL _awaitingDock, _receivingStatusCapability, _menubarOnly;
 	struct mak4_update_schedule _updates;
 	struct mak4_status_notice *_statusRegistrations;
-	dispatch_source_t _statusScanTimer;
-	BOOL _statusScanPending;
+	dispatch_source_t _statusScanTimer, _trayPixelSource;
 	NSMutableSet<NSNumber *> *_statusPending;
 	struct mak4_status_launches *_statusLaunches;
 	struct mak4_status_startup _statusStartup;
-	struct mak4_owner_watch *_statusStartupWatch;
-	int _statusStartupToken;
-	BOOL _statusStartupWatched;
+	struct mak4_owner_watch *_statusStartupWatch, *_dockWatch;
+	int _statusStartupToken, _trayThickness;
 	struct mak4_window_events *_windowEvents;
 	NSMutableArray *_observers;
 	struct mak4_window_moves *_moves;
 	struct mak4_space_state _spaceState;
-	NSString *_frontsSent;
-	BOOL _docked, _dockReady, _watchingApplets, _keyboardActive, _awaitingDock;
 	struct mak4_docking _docking;
 	struct mak4_dock_session *_dockSession;
-	struct mak4_owner_watch *_dockWatch;
 	pid_t _dockPid, _fallbackPid;
 	struct mak4_panel_motion _floatingAnimation;
 	CADisplayLink *_floatingDisplayLink;
-	double *_panelReveals;
-	size_t _panelRevealCount;
-	unsigned long _animationFrames, _snapshots, _dockings, _coverageNotices;
-	double _animationMax, _trayWidth;
-	NSArray *_coverage, *_fallbackItems, *_trayLayout;
+	double *_panelReveals, _animationMax, _trayWidth;
+	unsigned long _animationFrames, _snapshots, _dockings, _coverageNotices, _trayPixelRejects;
 	NSMutableDictionary<NSNumber *, NSArray *> *_coverageSpaces, *_spaceCoverage;
+	NSMutableDictionary<NSNumber *, NSArray *> *_traySurfaces, *_menuSurfaces;
+	NSMutableDictionary<NSNumber *, NSMutableDictionary<NSNumber *, id> *> *_trayPixels;
+	NSMutableDictionary<NSNumber *, NSValue *> *_ownerExits;
+	NSMutableDictionary<NSNumber *, NSNumber *> *_statusRebinds;
 	NSHashTable<NSPanel *> *_unoccludedWindows;
 	struct mak4_reveal_events *_revealEvents;
 	NSUInteger _generation, _fallbackToken;
 	struct mak4_menu_query *_fallbackQuery;
 	MAK4FadeSources *_fadeSources;
-	int _trayThickness;
-	NSMutableDictionary<NSNumber *, NSArray *> *_traySurfaces, *_menuSurfaces;
-	NSMutableDictionary<NSNumber *, NSMutableDictionary<NSNumber *, id> *> *_trayPixels;
-	NSMutableDictionary<NSNumber *, NSValue *> *_ownerExits;
 	mach_port_t _trayPixelPort;
 	struct mak4_status_host *_trayTransport;
-	BOOL _receivingStatusCapability, _menubarOnly;
-	NSMutableDictionary<NSNumber *, NSNumber *> *_statusRebinds;
-	unsigned long _trayPixelRejects;
-	dispatch_source_t _trayPixelSource;
 	MAK4SourceLayouts *_sourceLayouts;
 	struct mak4_overview _overview;
 	dispatch_group_t _backgroundPrepare;
 }
 
-- (void)stopOwnedHandles
-{
+- (void)stopOwnedHandles {
 	if (_statusScanTimer) { dispatch_source_cancel(_statusScanTimer); _statusScanTimer = nil; }
 	mak4_menu_query_stop(_fallbackQuery); _fallbackQuery = NULL;
 	mak4_dock_session_stop(_dockSession); _dockSession = NULL;
@@ -200,8 +189,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	if (_trayPixelSource) { dispatch_source_cancel(_trayPixelSource); _trayPixelSource = nil; }
 }
 
-- (void)stopEventHandles
-{
+- (void)stopEventHandles {
 	mak4_overview_stop(&_overview);
 	mak4_status_notice_stop(_statusRegistrations); _statusRegistrations = NULL;
 	mak4_window_events_stop(_windowEvents); _windowEvents = NULL;
@@ -211,8 +199,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	mak4_space_clear(&_spaceState);
 }
 
-- (void)dealloc
-{
+- (void)dealloc {
 	[self stopOwnedHandles];
 	[self stopEventHandles];
 	mak4_host_state_clear(&_hostState);
@@ -220,14 +207,12 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	free(_panelReveals);
 }
 
-- (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration
-{
+- (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration {
 	return [self initWithRoot:root configuration:configuration menubarOnly:NO];
 }
 
 - (instancetype)initWithRoot:(NSString *)root configuration:(NSDictionary *)configuration
-                 menubarOnly:(BOOL)menubarOnly
-{
+                 menubarOnly:(BOOL)menubarOnly {
 	if ((self = [super init])) {
 		NSMutableDictionary *config = [configuration mutableCopy];
 		_menubarOnly = menubarOnly;
@@ -260,39 +245,35 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 
 - (NSView *)compositionIn:(NSPanel *)window { return childWithIdentifier(window.contentView, @"mak4.panel-body"); }
 - (MAK4AXMenuView *)fallbackIn:(NSPanel *)window { return objc_getAssociatedObject(window, &fallbackKey); }
+- (BOOL)overviewActive { return mak4_overview_active(&_overview) != 0; }
+- (BOOL)coverageDirty { return _updates.coverage_dirty != 0; }
 
-- (MAK4PanelPreview *)viewIn:(NSPanel *)window
-{
+- (MAK4PanelPreview *)viewIn:(NSPanel *)window {
 	for (NSView *v in [self compositionIn:window].subviews)
 		if ([v isKindOfClass:MAK4PanelPreview.class]) return (MAK4PanelPreview *)v;
 	return nil;
 }
 
-- (NSPanel *)currentWindow:(struct mak4_space_target *)out
-{
+- (NSPanel *)currentWindow:(struct mak4_space_target *)out {
 	for (NSPanel *w in _windows) {
-		struct mak4_space_target t = {0};
-		mak4_space_binding(w, &t);
+		struct mak4_space_target t = spaceTarget(w);
 		if (mak4_space_current(&t, _spaceTopology)) { if (out) *out = t; return w; }
 	}
 	return nil;
 }
 
-- (NSString *)trayPortForPid:(pid_t)pid
-{
+- (NSString *)trayPortForPid:(pid_t)pid {
 	id port = _traySurfaces[@(pid)].firstObject[@"port"];
 	return [port isKindOfClass:NSString.class] ? port : nil;
 }
 
-- (double *)copyPosesAt:(double)now
-{
+- (double *)copyPosesAt:(double)now {
 	double *poses = _spaceTargetCount ? calloc(_spaceTargetCount, sizeof(*poses)) : NULL;
 	if (poses) mak4_host_poses(&_docking, _spaceTargets, _spaceTargetCount, _floatingAnimation, now, poses);
 	return poses;
 }
 
-- (void)closeWindows:(NSArray<NSPanel *> *)windows finishMenu:(BOOL)finishMenu
-{
+- (void)closeWindows:(NSArray<NSPanel *> *)windows finishMenu:(BOOL)finishMenu {
 	for (NSPanel *w in windows) {
 		MAK4AXMenuView *fallback = [self fallbackIn:w];
 		[_unoccludedWindows removeObject:w];
@@ -303,35 +284,22 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	}
 }
 
-- (void)updateOcclusionForWindow:(NSPanel *)window
-{
-	BOOL visible, wasVisible;
-
-	if (!window)
-		return;
-	visible = window.visible &&
-	    (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
-	wasVisible = [_unoccludedWindows containsObject:window];
-	if (visible == wasVisible)
-		return;
+- (void)updateOcclusionForWindow:(NSPanel *)window {
+	if (!window) return;
+	BOOL visible = window.visible && (window.occlusionState & NSWindowOcclusionStateVisible) != 0;
+	if (visible == [_unoccludedWindows containsObject:window]) return;
 	if (visible) {
 		[_unoccludedWindows addObject:window];
 		mak4_panel_material_refresh(window.contentView);
 		[CATransaction flush];
-	} else {
-		[_unoccludedWindows removeObject:window];
-	}
+	} else [_unoccludedWindows removeObject:window];
 }
 
-- (BOOL)overviewActive { return mak4_overview_active(&_overview) != 0; }
-
-- (NSString *)fadeWindows
-{
+- (NSString *)fadeWindows {
 	NSMutableString *result = [NSMutableString new];
 	uint64_t current = 0;
 	for (NSPanel *window in _windows) {
-		struct mak4_space_target target = {0};
-		mak4_space_binding(window, &target);
+		struct mak4_space_target target = spaceTarget(window);
 		if (_spaceTargetCount && target.display == _spaceTargets[0].display &&
 		    mak4_space_current(&target, _spaceTopology))
 			current = target.parent;
@@ -341,8 +309,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	return result;
 }
 
-- (void)publishFadeWindows
-{
+- (void)publishFadeWindows {
 	if (_menubarOnly || !self.ownsSessionEndpoint) return;
 	_fadeSources.publicationPending = YES;
 	NSData *data = [[self fadeWindows] dataUsingEncoding:NSUTF8StringEncoding];
@@ -350,8 +317,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		_fadeSources.publicationPending = NO;
 }
 
-- (NSString *)status
-{
+- (NSString *)status {
 	NSMutableString *report = [NSMutableString stringWithFormat:
 	    @"PASS: panel host replies; pid=%d space=%llu front=%d overview=%d\n",
 	    getpid(), (unsigned long long)mak4_native_space(),
@@ -396,9 +362,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 				[trays appendFormat:@" %@={%g,%g %gx%g}", child.identifier, NSMinX(f),
 				    top - NSMaxY(f), NSWidth(f), NSHeight(f)];
 				if (rv.applet) [trays appendFormat:@"=%s", rv.appletShown];
-			} else if ([child.identifier isEqual:@"remote-menu"]) {
-				menuLayers++;
-			}
+			} else if ([child.identifier isEqual:@"remote-menu"]) menuLayers++;
 		}
 		[report appendFormat:
 		    @"    trayLayers=%lu rasterLayers=%lu appletLayers=%lu pixelRejects=%lu menuLayers=%lu popupEdge=%g%@\n",
@@ -422,8 +386,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	return report;
 }
 
-- (NSString *)snapshot:(NSString *)directory
-{
+- (NSString *)snapshot:(NSString *)directory {
 	NSMutableString *written = [NSMutableString new];
 	[NSFileManager.defaultManager createDirectoryAtPath:directory withIntermediateDirectories:YES
 	    attributes:nil error:nil];
@@ -442,9 +405,8 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	return written;
 }
 
-- (void)buildWindows
-{
-	size_t ntargets = 0, i;
+- (void)buildWindows {
+	size_t ntargets = 0;
 	struct mak4_space_target *targets;
 	if (!_running) return;
 	_spaceTopology = mak4_native_managed_displays();
@@ -462,7 +424,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 
 	NSMutableArray<NSScreen *> *expanded = [NSMutableArray new];
 	NSMutableSet *liveSpaces = [NSMutableSet new];
-	for (i = 0; i < ntargets; i++) {
+	for (size_t i = 0; i < ntargets; i++) {
 		char key[48];
 		[expanded addObject:_spaceTargets[i].screen];
 		mak4_space_key(&_spaceTargets[i], key);
@@ -476,12 +438,11 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	_backgroundPrepare = nil;
 	milestone("background prepare queued");
 
-	for (i = 0; i < ntargets; i++) {
+	for (size_t i = 0; i < ntargets; i++) {
 		struct mak4_space_target target = _spaceTargets[i];
-		NSPanel *existing = nil, *window;
+		NSPanel *existing = nil;
 		for (NSPanel *cand in previous) {
-			struct mak4_space_target bound = {0};
-			mak4_space_binding(cand, &bound);
+			struct mak4_space_target bound = spaceTarget(cand);
 			if (mak4_space_targets_equal(&bound, 1, &target, 1)) { existing = cand; break; }
 		}
 		if (existing) {
@@ -491,7 +452,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 			continue;
 		}
 		struct mak4_surface surface = mak4_panel_bg_surface(_configuration, target.screen, target.fullscreen != 0);
-		window = [[NSPanel alloc] initWithContentRect:surface.window
+		NSPanel *window = [[NSPanel alloc] initWithContentRect:surface.window
 		    styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
 		    backing:NSBackingStoreBuffered defer:NO];
 		window.identifier = @"mak4.panel";
@@ -554,11 +515,9 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	[self scheduleMeasure];
 }
 
-- (NSString *)currentDesktop
-{
+- (NSString *)currentDesktop {
 	for (size_t i = 0; i < _spaceTargetCount; i++) {
-		if (!_spaceTargets[i].fullscreen &&
-		    mak4_space_current(&_spaceTargets[i], _spaceTopology)) {
+		if (!_spaceTargets[i].fullscreen && mak4_space_current(&_spaceTargets[i], _spaceTopology)) {
 			char key[48];
 			mak4_space_key(&_spaceTargets[i], key);
 			return @(key);
@@ -567,34 +526,36 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	return @"";
 }
 
-- (BOOL)prefersFloatingApplets:(NSPanel *)window
-{
-	struct mak4_space_target target = {0};
+- (BOOL)prefersFloatingApplets:(NSPanel *)window {
+	struct mak4_space_target target = spaceTarget(window);
 	char key[48];
-	mak4_space_binding(window, &target);
 	mak4_space_key(&target, key);
 	BOOL docked = target.fullscreen || mak4_docking_saved(&_docking, key);
 	return mak4_surface_config(mak4_panel_bg_presentation_config(_configuration,
 	    target.fullscreen != 0)).floating && !docked;
 }
 
-- (void)adoptDesktop:(NSString *)key
-{
+- (void)adoptDesktop:(NSString *)key {
 	if (!mak4_docking_adopt(&_docking, key ? key.UTF8String : "")) return;
 	_docked = _docking.docked;
 	mak4_panel_bg_set_docked(_docked);
-	_floatingAnimation = (struct mak4_panel_motion){1, 1, 0};
-	_floatingAnimation.from = _floatingAnimation.target = _docked ? 0 : 1;
+	_floatingAnimation = (struct mak4_panel_motion){_docked ? 0 : 1, _docked ? 0 : 1, 0};
 	mak4_panel_bg_set_floatingness(_floatingAnimation.target);
 }
 
-- (void)layoutPanels
-{
+- (void)applyDocking:(BOOL)touching {
+	_docked = _docking.docked;
+	mak4_panel_bg_set_docked(_docked);
+	_dockings++;
+	mak4_panel_motion_retarget(&_floatingAnimation, touching, CACurrentMediaTime());
+	if (_appearanceSwitch) mak4_panel_motion_settle(&_floatingAnimation, touching);
+}
+
+- (void)layoutPanels {
 	double started = CACurrentMediaTime(), displayTime = 0, contentTime = 0, remoteTime = 0;
 	double *poses = [self copyPosesAt:started], current = mak4_panel_bg_floatingness();
 	NSMutableString *key = [NSMutableString new];
-	NSMutableArray<NSPanel *> *orderIn = [NSMutableArray new];
-	NSMutableArray<NSPanel *> *orderOut = [NSMutableArray new];
+	NSMutableArray<NSPanel *> *orderIn = [NSMutableArray new], *orderOut = [NSMutableArray new];
 
 	[CATransaction begin];
 	[CATransaction setDisableActions:YES];
@@ -671,27 +632,19 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		t0 = CACurrentMediaTime();
 		[window.contentView displayIfNeeded];
 		displayTime += CACurrentMediaTime() - t0;
-		if (reveal <= 0) {
-			if (window.visible) [orderOut addObject:window];
-		} else if (!window.visible) {
-			[orderIn addObject:window];
-		}
+		if (reveal <= 0) { if (window.visible) [orderOut addObject:window]; }
+		else if (!window.visible) [orderIn addObject:window];
 	}
 	free(poses);
 	mak4_panel_bg_set_floatingness(current);
 	double commitStart = CACurrentMediaTime();
 	[CATransaction commit];
 	if (orderIn.count) {
-		for (NSPanel *window in orderIn)
-			mak4_panel_material_refresh(window.contentView);
+		for (NSPanel *window in orderIn) mak4_panel_material_refresh(window.contentView);
 		[CATransaction flush];
-		for (NSPanel *window in orderIn)
-			[window orderFrontRegardless];
+		for (NSPanel *window in orderIn) [window orderFrontRegardless];
 	}
-	for (NSPanel *window in orderOut) {
-		[_unoccludedWindows removeObject:window];
-		[window orderOut:nil];
-	}
+	for (NSPanel *window in orderOut) { [_unoccludedWindows removeObject:window]; [window orderOut:nil]; }
 	[self postSourceLayouts];
 	if (self.ownsSessionEndpoint && !_menubarOnly) mak4_minimize_publish((__bridge void *)self);
 	if (getenv("MAK4_PROFILE_PANEL"))
@@ -703,112 +656,79 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		    (CACurrentMediaTime() - started) * 1000.0);
 }
 
-- (void)animatePanel
-{
-	double started, elapsed;
-	int previous, next;
-
-	if (!_running || mak4_overview_active(&_overview))
-		return;
-	started = CACurrentMediaTime();
-	previous = (int)lround(MAK4_PANEL_FLOATING_GAP * mak4_panel_bg_floatingness());
+- (void)animatePanel {
+	if (!_running || mak4_overview_active(&_overview)) return;
+	double started = CACurrentMediaTime();
+	int previous = (int)lround(MAK4_PANEL_FLOATING_GAP * mak4_panel_bg_floatingness());
 	mak4_panel_bg_set_floatingness(mak4_panel_motion_value(_floatingAnimation, started));
-	next = (int)lround(MAK4_PANEL_FLOATING_GAP * mak4_panel_bg_floatingness());
+	int next = (int)lround(MAK4_PANEL_FLOATING_GAP * mak4_panel_bg_floatingness());
 	[self scheduleFloatingFrame];
 	if (previous != next) {
 		[self layoutPanels];
 		_animationFrames++;
-		elapsed = CACurrentMediaTime() - started;
-		if (elapsed > _animationMax)
-			_animationMax = elapsed;
+		double elapsed = CACurrentMediaTime() - started;
+		if (elapsed > _animationMax) _animationMax = elapsed;
 	}
 }
 
-- (NSArray *)windowsForSpace:(uint64_t)space
-{
-	NSArray *list;
-
-	if (_coverage)
-		return _coverage;
-	if (!space)
-		return nil;
-	if (!_spaceCoverage)
-		_spaceCoverage = [NSMutableDictionary new];
-	if (!(list = _spaceCoverage[@(space)])) {
-		list = CFBridgingRelease(mak4_space_coverage_windows(space));
-		if (list)
-			_spaceCoverage[@(space)] = list;
-	}
+- (NSArray *)windowsForSpace:(uint64_t)space {
+	if (_coverage) return _coverage;
+	if (!space) return nil;
+	if (!_spaceCoverage) _spaceCoverage = [NSMutableDictionary new];
+	NSArray *list = _spaceCoverage[@(space)];
+	if (!list && (list = CFBridgingRelease(mak4_space_coverage_windows(space))))
+		_spaceCoverage[@(space)] = list;
 	return list;
 }
 
-- (void)measure
-{
-	size_t nwanted = 0, i;
-	struct mak4_space_target *wanted;
-	NSMutableIndexSet *current;
-	pid_t front;
-	BOOL coverageRan, applyAppearance, animateAppearance;
-	__weak MAK4PanelHost *weak = self;
-
+- (void)measure {
 	mak4_update_begin(&_updates, MAK4_UPDATE_MEASURE, 0);
-	if (!_running || mak4_overview_active(&_overview))
-		return;
-	wanted = copySpaceTargets(_spaceTopology, &nwanted);
-	if (nwanted && !mak4_space_targets_equal(wanted, nwanted, _spaceTargets,
-	    _spaceTargetCount))
+	if (!_running || mak4_overview_active(&_overview)) return;
+	size_t nwanted = 0;
+	struct mak4_space_target *wanted = copySpaceTargets(_spaceTopology, &nwanted);
+	if (nwanted && !mak4_space_targets_equal(wanted, nwanted, _spaceTargets, _spaceTargetCount))
 		[self buildWindows];
 	free(wanted);
 	[self adoptDesktop:[self currentDesktop]];
-	coverageRan = mak4_update_coverage(&_updates) != 0;
-	applyAppearance = coverageRan || _appearanceSwitch;
-	animateAppearance = !_appearanceSwitch;
+	BOOL coverageRan = mak4_update_coverage(&_updates) != 0;
+	BOOL applyAppearance = coverageRan || _appearanceSwitch, animateAppearance = !_appearanceSwitch;
 	if (coverageRan) {
 		_snapshots++;
 		_coverageSpaces = [NSMutableDictionary new];
 		_spaceCoverage = [NSMutableDictionary new];
 		[self updateTouching:_coverage];
 	}
-	mak4_panel_bg_set_floatingness(
-	    mak4_panel_motion_value(_floatingAnimation, CACurrentMediaTime()));
+	mak4_panel_bg_set_floatingness(mak4_panel_motion_value(_floatingAnimation, CACurrentMediaTime()));
 	[self scheduleFloatingFrame];
-	front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
+	pid_t front = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
 	[self updateFallback:mak4_host_menu_end_has(&_hostState, front) ? 0 : front];
 
 	free(_panelReveals);
 	_panelReveals = _spaceTargetCount ? calloc(_spaceTargetCount, sizeof(*_panelReveals)) : NULL;
 	_panelRevealCount = _panelReveals ? _spaceTargetCount : 0;
-	current = [NSMutableIndexSet new];
+	NSMutableIndexSet *current = [NSMutableIndexSet new];
 	pid_t finder = [NSRunningApplication
 	    runningApplicationsWithBundleIdentifier:@"com.apple.finder"].firstObject.processIdentifier;
-	for (i = 0; i < _spaceTargetCount; i++) {
+	for (size_t i = 0; i < _spaceTargetCount; i++) {
 		BOOL active = mak4_space_current(&_spaceTargets[i], _spaceTopology);
-		double reveal = 1.0;
 		char key[48];
-
-		if (active)
-			[current addIndex:i];
+		if (active) [current addIndex:i];
 		mak4_space_key(&_spaceTargets[i], key);
-		if (_spaceTargets[i].fullscreen)
-			reveal = active ? mak4_space_reveal(&_spaceState, key,
-			    _spaceTargets[i].space, 0) : 0.0;
-		if (_panelReveals)
-			_panelReveals[i] = reveal;
+		double reveal = _spaceTargets[i].fullscreen ?
+		    (active ? mak4_space_reveal(&_spaceState, key, _spaceTargets[i].space, 0) : 0.0) : 1.0;
+		if (_panelReveals) _panelReveals[i] = reveal;
 		mak4_space_select_owner(&_spaceState, key, active ? front : finder);
 	}
 	_currentPanels = current;
 	if (applyAppearance) {
-		NSMutableIndexSet *inactive = [NSMutableIndexSet indexSetWithIndexesInRange:
-		    NSMakeRange(0, _windows.count)];
+		__weak MAK4PanelHost *weak = self;
+		NSMutableIndexSet *inactive = [NSMutableIndexSet indexSetWithIndexesInRange:NSMakeRange(0, _windows.count)];
 		BOOL (^coveredBlock)(NSRect, uint64_t) = ^BOOL(NSRect region, uint64_t space) {
 			MAK4PanelHost *owner = weak;
-			if (!owner || !mak4_coverage_needed((__bridge CFDictionaryRef)owner->_configuration))
-				return NO;
-			if (owner->_coverage)
-				return [owner covers:owner->_coverage region:region space:space];
-			return [owner covers:[owner windowsForSpace:space] region:region space:0];
+			if (!owner || !mak4_coverage_needed((__bridge CFDictionaryRef)owner->_configuration)) return NO;
+			return owner->_coverage ? [owner covers:owner->_coverage region:region space:space] :
+			    [owner covers:[owner windowsForSpace:space] region:region space:0];
 		};
-
 		[inactive removeIndexes:current];
 		[_background applyAppearance:_configuration coverage:nil indices:current
 		    covered:coveredBlock animate:animateAppearance];
@@ -822,159 +742,99 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	[self scheduleFloatingFrame];
 }
 
-- (BOOL)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space
-{
+- (BOOL)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space {
 	return [self covers:list region:region space:space touching:NULL count:NULL cap:NULL];
 }
 
 - (BOOL)covers:(NSArray *)list region:(NSRect)region space:(uint64_t)space
-      touching:(uint32_t **)touching count:(size_t *)count cap:(size_t *)cap
-{
+      touching:(uint32_t **)touching count:(size_t *)count cap:(size_t *)cap {
 	double reference = mak4_coverage_primary_height();
 	BOOL covered = NO;
-
 	for (NSDictionary *info in list) {
 		NSNumber *ownerPid = info[(id)kCGWindowOwnerPID];
-		NSNumber *window;
+		if (ownerPid && !mak4_coverage_owner_eligible((pid_t)ownerPid.intValue)) continue;
+		if (!mak4_window_covers((__bridge CFDictionaryRef)info, NSRectToCGRect(region), reference)) continue;
+		NSNumber *window = info[(id)kCGWindowNumber];
 		BOOL here = !space;
-
-		if (ownerPid && !mak4_coverage_owner_eligible((pid_t)ownerPid.intValue))
-			continue;
-		if (!mak4_window_covers((__bridge CFDictionaryRef)info, NSRectToCGRect(region),
-		    reference))
-			continue;
-		window = info[(id)kCGWindowNumber];
 		if (!here) {
 			NSArray *spaces = _coverageSpaces[window];
 			if (!spaces) {
-				spaces = CFBridgingRelease(mak4_window_spaces(window.unsignedIntValue));
-				if (!spaces)
-					continue;
+				if (!(spaces = CFBridgingRelease(mak4_window_spaces(window.unsignedIntValue)))) continue;
 				_coverageSpaces[window] = spaces;
 			}
-			for (NSNumber *candidate in spaces) {
-				if (candidate.unsignedLongLongValue == space) {
-					here = YES;
-					break;
-				}
-			}
+			for (NSNumber *candidate in spaces)
+				if (candidate.unsignedLongLongValue == space) { here = YES; break; }
 		}
-		if (!here)
-			continue;
+		if (!here) continue;
 		covered = YES;
-		if (!touching)
-			return YES;
+		if (!touching) return YES;
 		if (*count >= *cap) {
 			size_t next = *cap ? *cap * 2 : 16;
 			uint32_t *grown = realloc(*touching, next * sizeof(**touching));
-			if (!grown)
-				continue;
-			*touching = grown;
-			*cap = next;
+			if (!grown) continue;
+			*touching = grown; *cap = next;
 		}
 		(*touching)[(*count)++] = window.unsignedIntValue;
 	}
 	return covered;
 }
 
-- (void)updateTouching:(NSArray *)coverage
-{
-	BOOL needDocking = [_configuration[@"integrated"] boolValue] &&
-	    [_configuration[@"floating"] boolValue];
+- (void)updateTouching:(NSArray *)coverage {
+	BOOL needDocking = [_configuration[@"integrated"] boolValue] && [_configuration[@"floating"] boolValue];
 	BOOL needOpacity = mak4_coverage_needed((__bridge CFDictionaryRef)_configuration);
+	if (!needDocking && !needOpacity) { mak4_window_events_watch(_windowEvents, NULL, 0); return; }
 	uint32_t *windows = NULL;
-	size_t count = 0, cap = 0, i;
-
-	if (!needDocking && !needOpacity) {
-		mak4_window_events_watch(_windowEvents, NULL, 0);
-		return;
-	}
-	for (i = 0; i < _spaceTargetCount; i++) {
+	size_t count = 0, cap = 0;
+	for (size_t i = 0; i < _spaceTargetCount; i++) {
 		struct mak4_space_target target = _spaceTargets[i];
-		NSArray *list;
-		NSRect region;
-		BOOL spaceTouching;
-		char key[48];
-
-		if (target.fullscreen || !target.screen)
-			continue;
-		list = coverage ?: [self windowsForSpace:target.space];
-		for (NSDictionary *window in list) {
+		if (target.fullscreen || !target.screen) continue;
+		NSArray *list = coverage ?: [self windowsForSpace:target.space];
+		for (NSDictionary *window in list)
 			if ([window[(__bridge id)kCGWindowLayer] intValue] == 0) {
 				pid_t pid = [window[(__bridge id)kCGWindowOwnerPID] intValue];
-				if (mak4_coverage_owner_eligible(pid))
-					mak4_window_moves_watch(_moves, pid);
+				if (mak4_coverage_owner_eligible(pid)) mak4_window_moves_watch(_moves, pid);
 			}
-		}
-		region = mak4_panel_bg_coverage_region(_configuration, target.screen, NO);
-		spaceTouching = [self covers:list region:region
-		    space:(coverage ? target.space : 0)
+		NSRect region = mak4_panel_bg_coverage_region(_configuration, target.screen, NO);
+		BOOL spaceTouching = [self covers:list region:region space:(coverage ? target.space : 0)
 		    touching:&windows count:&count cap:&cap];
-		if (!needDocking)
-			continue;
+		if (!needDocking) continue;
+		char key[48];
 		mak4_space_key(&target, key);
-		if (mak4_docking_set(&_docking, key, spaceTouching) &&
-		    mak4_docking_current(&_docking, key)) {
-			_docked = _docking.docked;
-			mak4_panel_bg_set_docked(_docked);
-			_dockings++;
-			mak4_panel_motion_retarget(&_floatingAnimation, spaceTouching,
-			    CACurrentMediaTime());
-			if (_appearanceSwitch)
-				mak4_panel_motion_settle(&_floatingAnimation, spaceTouching);
-		}
+		if (mak4_docking_set(&_docking, key, spaceTouching) && mak4_docking_current(&_docking, key))
+			[self applyDocking:spaceTouching];
 	}
 	mak4_window_events_watch(_windowEvents, windows, count);
 	free(windows);
 }
 
-- (void)setTouching:(BOOL)touching
-{
-	if (!mak4_docking_touch(&_docking, touching))
-		return;
-	_docked = _docking.docked;
-	mak4_panel_bg_set_docked(_docked);
-	_dockings++;
-	mak4_panel_motion_retarget(&_floatingAnimation, touching, CACurrentMediaTime());
-	if (_appearanceSwitch)
-		mak4_panel_motion_settle(&_floatingAnimation, touching);
+- (void)setTouching:(BOOL)touching {
+	if (mak4_docking_touch(&_docking, touching)) [self applyDocking:touching];
 }
 
-- (void)scheduleFloatingFrame
-{
+- (void)scheduleFloatingFrame {
 	if (!mak4_panel_motion_active(_floatingAnimation, CACurrentMediaTime())) {
 		_floatingDisplayLink.paused = YES;
 		return;
 	}
 	if (!_floatingDisplayLink) {
-		_floatingDisplayLink = [NSScreen.mainScreen displayLinkWithTarget:self
-		    selector:@selector(floatingFrame:)];
-		[_floatingDisplayLink addToRunLoop:NSRunLoop.mainRunLoop
-		    forMode:NSRunLoopCommonModes];
+		_floatingDisplayLink = [NSScreen.mainScreen displayLinkWithTarget:self selector:@selector(floatingFrame:)];
+		[_floatingDisplayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 	}
 	_floatingDisplayLink.paused = NO;
 }
 
-- (void)floatingFrame:(CADisplayLink *)link
-{
-	if (!_running || mak4_overview_active(&_overview)) {
-		link.paused = YES;
-		return;
-	}
+- (void)floatingFrame:(CADisplayLink *)link {
+	if (!_running || mak4_overview_active(&_overview)) { link.paused = YES; return; }
 	[self animatePanel];
 }
 
-- (void)recordFront
-{
+- (void)recordFront {
 	pid_t pid = NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier;
-	size_t ntargets = 0, i;
-	struct mak4_space_target *targets;
-
-	if (pid <= 0)
-		return;
+	if (pid <= 0) return;
 	mak4_window_moves_watch(_moves, pid);
-	targets = copySpaceTargets(_spaceTopology, &ntargets);
-	for (i = 0; i < ntargets; i++) {
+	size_t ntargets = 0;
+	struct mak4_space_target *targets = copySpaceTargets(_spaceTopology, &ntargets);
+	for (size_t i = 0; i < ntargets; i++) {
 		if (mak4_space_current(&targets[i], _spaceTopology)) {
 			char key[48];
 			mak4_space_key(&targets[i], key);
@@ -985,24 +845,18 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	[self postFronts];
 }
 
-- (void)seedFronts
-{
+- (void)seedFronts {
 	id topology = _spaceTopology;
 	__weak MAK4PanelHost *weak = self;
-
 	[self recordFront];
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 		struct mak4_space_state seeded = {0};
-		struct mak4_space_entry *entries;
-
 		mak4_space_seed_fronts(&seeded, topology);
-		entries = seeded.entries;
+		struct mak4_space_entry *entries = seeded.entries;
 		dispatch_async(dispatch_get_main_queue(), ^{
 			struct mak4_space_state incoming = {entries};
 			MAK4PanelHost *owner = weak;
-
-			if (owner && owner->_running &&
-			    mak4_space_merge_fronts(&owner->_spaceState, &incoming)) {
+			if (owner && owner->_running && mak4_space_merge_fronts(&owner->_spaceState, &incoming)) {
 				[owner postFronts];
 				[owner scheduleMeasure];
 			}
@@ -1011,115 +865,74 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	});
 }
 
-- (void)postFronts
-{
+- (void)postFronts {
 	NSString *message = CFBridgingRelease(mak4_space_fronts(&_spaceState));
-	if ([message isEqual:_frontsSent])
-		return;
+	if ([message isEqual:_frontsSent]) return;
 	_frontsSent = message;
 	distPost(@"org.mak4.panel.fronts", message);
 }
 
-- (int)trayThickness
-{
+- (int)trayThickness {
 	struct mak4_space_target target = {0};
 	if ([self currentWindow:&target])
-		return (int)lround(mak4_panel_bg_surface(_configuration, target.screen,
-		    target.fullscreen != 0).thickness);
+		return (int)lround(mak4_panel_bg_surface(_configuration, target.screen, target.fullscreen != 0).thickness);
 	return mak4_surface_config(_configuration).thickness;
 }
 
-- (NSArray *)trayLayout
-{
+- (NSArray *)trayLayout {
 	int thickness = [self trayThickness];
-
-	if (thickness != _trayThickness) {
-		_trayThickness = thickness;
-		_trayLayout = nil;
-	}
+	if (thickness != _trayThickness) { _trayThickness = thickness; _trayLayout = nil; }
 	if (!_trayLayout) {
 		NSMutableArray *groups = [NSMutableArray new];
 		for (size_t i = 0; i < _hostState.status_count; i++) {
 			pid_t pid = _hostState.statuses[i].pid;
-			[groups addObject:@{
-			    @"pid": @(pid),
-			    @"surfaces": _traySurfaces[@(pid)] ?: @[],
-			}];
+			[groups addObject:@{@"pid": @(pid), @"surfaces": _traySurfaces[@(pid)] ?: @[]}];
 		}
-		if (_running)
-			mak4_tray_add_keyboard(groups, _keyboardActive);
+		if (_running) mak4_tray_add_keyboard(groups, _keyboardActive);
 		_trayLayout = mak4_tray_layout(groups, thickness, &_trayWidth);
 	}
 	return _trayLayout;
 }
 
-- (double)statusTotal
-{
-	[self trayLayout];
-	return _trayWidth;
-}
+- (double)statusTotal { [self trayLayout]; return _trayWidth; }
 
-- (BOOL)sendStatusCommand:(NSString *)port command:(const char *)verb
-                 argument:(NSString *)argument
-{
-	int direct = port.length ? mak4_status_host_command(_trayTransport,
-	    port.UTF8String, verb, argument.UTF8String) : -1;
+- (BOOL)sendStatusCommand:(NSString *)port command:(const char *)verb argument:(NSString *)argument {
+	int direct = port.length ? mak4_status_host_command(_trayTransport, port.UTF8String, verb, argument.UTF8String) : -1;
 	return direct >= 0 ? direct : mak4_remote_command(port, verb, argument);
 }
 
-- (void)remoteChanged:(NSString *)message kind:(NSString *)kind
-{
+- (void)remoteChanged:(NSString *)message kind:(NSString *)kind {
 	NSDictionary *data = mak4_remote_decode(message);
-	pid_t pid;
-
-	if (![data isKindOfClass:NSDictionary.class] ||
-	    ![data[@"pid"] isKindOfClass:NSNumber.class] ||
-	    ![data[@"surfaces"] isKindOfClass:NSArray.class])
-		return;
-	pid = [data[@"pid"] intValue];
-	if (pid <= 0)
-		return;
+	if (![data isKindOfClass:NSDictionary.class] || ![data[@"pid"] isKindOfClass:NSNumber.class] ||
+	    ![data[@"surfaces"] isKindOfClass:NSArray.class]) return;
+	pid_t pid = [data[@"pid"] intValue];
+	if (pid <= 0) return;
 	if ([kind isEqual:@"tray"]) {
-		if (!_receivingStatusCapability && mak4_status_host_has_pid(_trayTransport, pid))
-			return;
+		if (!_receivingStatusCapability && mak4_status_host_has_pid(_trayTransport, pid)) return;
 		if (self.coordinatesStatus) {
 			NSMutableSet *wanted = [NSMutableSet new];
-			NSMutableDictionary *pixels;
-			NSArray *retired;
-
 			_traySurfaces[@(pid)] = data[@"surfaces"];
 			[self watchOwner:pid];
-			if ([_fadeSources updateSurfaces:_traySurfaces])
-				[self publishFadeWindows];
+			if ([_fadeSources updateSurfaces:_traySurfaces]) [self publishFadeWindows];
 			_trayLayout = nil;
 			for (NSDictionary *item in data[@"surfaces"]) {
-				if (![item isKindOfClass:NSDictionary.class])
-					continue;
-				if ([item[@"port"] isKindOfClass:NSString.class])
-					[_sourceLayouts forgetPort:item[@"port"]];
-				if ([item[@"raster"] boolValue] && item[@"window"])
-					[wanted addObject:item[@"window"]];
+				if (![item isKindOfClass:NSDictionary.class]) continue;
+				if ([item[@"port"] isKindOfClass:NSString.class]) [_sourceLayouts forgetPort:item[@"port"]];
+				if ([item[@"raster"] boolValue] && item[@"window"]) [wanted addObject:item[@"window"]];
 			}
-			pixels = _trayPixels[@(pid)];
-			retired = CFBridgingRelease(mak4_retired_set_keys(
+			NSMutableDictionary *pixels = _trayPixels[@(pid)];
+			NSArray *retired = CFBridgingRelease(mak4_retired_set_keys(
 			    (__bridge CFDictionaryRef)pixels, (__bridge CFSetRef)wanted));
-			if (retired.count)
-				[pixels removeObjectsForKeys:retired];
-			if (self.ownsSessionEndpoint)
-				[self statusItemsChanged];
+			if (retired.count) [pixels removeObjectsForKeys:retired];
+			if (self.ownsSessionEndpoint) [self statusItemsChanged];
 		}
 	} else if ([kind isEqual:@"menu"] && [data[@"end"] isKindOfClass:NSNumber.class]) {
-		[self applyMenuEnd:[data[@"end"] doubleValue] forPid:pid
-		          surfaces:data[@"surfaces"] updateMenus:YES];
-	} else {
-		return;
-	}
+		[self applyMenuEnd:[data[@"end"] doubleValue] forPid:pid surfaces:data[@"surfaces"] updateMenus:YES];
+	} else return;
 	[self scheduleRevealMeasure];
 }
 
-- (BOOL)applyMenuEnd:(double)end forPid:(pid_t)pid surfaces:(id)surfaces
-         updateMenus:(BOOL)updateMenus
-{
+- (BOOL)applyMenuEnd:(double)end forPid:(pid_t)pid surfaces:(id)surfaces updateMenus:(BOOL)updateMenus {
 	if (end < 0) {
 		BOOL changed = mak4_host_menu_end_has(&_hostState, pid);
 		[_menuSurfaces removeObjectForKey:@(pid)];
@@ -1127,48 +940,30 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		[self releaseIdleOwner:pid];
 		return changed;
 	}
-	if (updateMenus)
-		_menuSurfaces[@(pid)] = surfaces;
-	else if (!mak4_host_menu_end_has(&_hostState, pid)) {
-		_frontsSent = nil;
-		[self postFronts];
-	}
+	if (updateMenus) _menuSurfaces[@(pid)] = surfaces;
+	else if (!mak4_host_menu_end_has(&_hostState, pid)) { _frontsSent = nil; [self postFronts]; }
 	[self watchOwner:pid];
 	return mak4_host_menu_end_set(&_hostState, pid, end) != 0;
 }
 
-- (void)layoutRemoteMenu:(NSPanel *)window owner:(pid_t)pid
-{
-	struct mak4_space_target target = {0};
+- (void)layoutRemoteMenu:(NSPanel *)window owner:(pid_t)pid {
+	struct mak4_space_target target = spaceTarget(window);
 	char targetKey[48];
+	mak4_space_key(&target, targetKey);
 	NSDictionary *selected = nil;
+	for (NSDictionary *item in _menuSurfaces[@(pid)])
+		if ([item[@"target"] isEqual:@(targetKey)]) { selected = item; break; }
+	if (!selected) selected = [_menuSurfaces[@(pid)] firstObject];
+
 	NSView *composition = [self compositionIn:window];
-	MAK4RemoteSurfaceView *remote =
-	    (MAK4RemoteSurfaceView *)childWithIdentifier(composition, @"remote-menu");
+	MAK4RemoteSurfaceView *remote = (MAK4RemoteSurfaceView *)childWithIdentifier(composition, @"remote-menu");
 	MAK4AXMenuView *titles = [self fallbackIn:window];
 	MAK4PanelPreview *view = [self viewIn:window];
-
-	mak4_space_binding(window, &target);
-	mak4_space_key(&target, targetKey);
-	for (NSDictionary *item in _menuSurfaces[@(pid)]) {
-		if ([item[@"target"] isEqual:@(targetKey)]) {
-			selected = item;
-			break;
-		}
-	}
-	if (!selected)
-		selected = [_menuSurfaces[@(pid)] firstObject];
-	if (!view.contentFits) {
-		[remote removeFromSuperview];
-		[titles removeFromSuperview];
-		return;
-	}
-	if (!titles.superview)
-		[composition addSubview:titles];
+	if (!view.contentFits) { [remote removeFromSuperview]; [titles removeFromSuperview]; return; }
+	if (!titles.superview) [composition addSubview:titles];
 	if (!selected) {
 		[remote removeFromSuperview];
-		if (titles.showsOwner)
-			[titles clear];
+		if (titles.showsOwner) [titles clear];
 		return;
 	}
 	if (!remote) {
@@ -1181,44 +976,33 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	remote.sourceWindow = [selected[@"window"] integerValue];
 	remote.frame = NSMakeRect(view.menuStart - [selected[@"inset"] doubleValue], 0,
 	    [selected[@"width"] doubleValue], [selected[@"height"] doubleValue]);
-	[titles showOwnerTitles:[selected[@"titles"] isKindOfClass:NSArray.class] ?
-	    selected[@"titles"] : @[]
-	    port:remote.port window:remote.sourceWindow
-	    open:[selected[@"open"] integerValue]
+	[titles showOwnerTitles:[selected[@"titles"] isKindOfClass:NSArray.class] ? selected[@"titles"] : @[]
+	    port:remote.port window:remote.sourceWindow open:[selected[@"open"] integerValue]
 	    offset:titles.contentLeft - [selected[@"inset"] doubleValue]];
 }
 
-- (void)layoutRemoteTray:(NSPanel *)window
-{
+- (void)layoutRemoteTray:(NSPanel *)window {
 	MAK4PanelPreview *view = [self viewIn:window];
 	NSView *composition = [self compositionIn:window];
 	double right = view.trayRight;
-	struct mak4_space_target target = {0};
-	NSArray *items;
+	struct mak4_space_target target = spaceTarget(window);
+	NSArray *items = (_spaceTargetCount && target.display == _spaceTargets[0].display) ? [self trayLayout] : @[];
 	NSColor *color = [self fallbackIn:window].foreground;
-	NSMutableSet<NSString *> *wanted;
-
-	mak4_space_binding(window, &target);
-	items = (_spaceTargetCount && target.display == _spaceTargets[0].display) ?
-	    [self trayLayout] : @[];
 	if (!mak4_panel_tray_changed(composition, items,
-	    NSMakeRect(right, 0, NSWidth(view.bounds), NSHeight(view.bounds)), color))
-		return;
-	wanted = [NSMutableSet new];
+	    NSMakeRect(right, 0, NSWidth(view.bounds), NSHeight(view.bounds)), color)) return;
+	NSMutableSet<NSString *> *wanted = [NSMutableSet new];
+	__weak MAK4PanelHost *weak = self;
 	for (NSDictionary *item in items) {
 		pid_t pid = [item[@"pid"] intValue];
 		NSString *key = item[@"key"];
 		MAK4RemoteSurfaceView *remote = (MAK4RemoteSurfaceView *)mak4_panel_child(
 		    composition, key, ^NSView *{ return [MAK4RemoteSurfaceView new]; });
-		__weak MAK4PanelHost *weak = self;
-
 		[wanted addObject:key];
 		[remote configureTrayItem:item pixels:_trayPixels[@(pid)][item[@"window"]]];
 		if (!remote.statusCommand) {
 			__weak MAK4RemoteSurfaceView *weakRemote = remote;
 			remote.statusCommand = ^BOOL(const char *verb, NSString *argument) {
-				return [weak sendStatusCommand:weakRemote.port command:verb
-				                      argument:argument];
+				return [weak sendStatusCommand:weakRemote.port command:verb argument:argument];
 			};
 		}
 		if (remote.applet && !remote.port.length && !remote.popupEdge) {
@@ -1227,32 +1011,14 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 		}
 		if (remote.applet && _trayPixels[@(pid)][item[@"window"]])
 			[_trayPixels[@(pid)] removeObjectForKey:item[@"window"]];
-		remote.frame = NSMakeRect(right + [item[@"x"] doubleValue],
-		    [item[@"y"] doubleValue], [item[@"width"] doubleValue],
-		    [item[@"height"] doubleValue]);
-		if (remote.applet) {
-			remote.appletColor = color;
-			[remote drawApplet];
-		}
+		remote.frame = NSMakeRect(right + [item[@"x"] doubleValue], [item[@"y"] doubleValue],
+		    [item[@"width"] doubleValue], [item[@"height"] doubleValue]);
+		if (remote.applet) { remote.appletColor = color; [remote drawApplet]; }
 	}
 	mak4_panel_remove_children(composition, wanted);
 }
 
-static BOOL
-appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
-    NSNumber *spacing, NSNumber *popup, NSValue *cell, int visible, BOOL applet)
-{
-	NSDictionary *p = CFBridgingRelease(mak4_layout_placement(
-	    (__bridge CFTypeRef)window, (__bridge CFTypeRef)[NSValue valueWithRect:frame],
-	    (__bridge CFTypeRef)scale, (__bridge CFTypeRef)spacing,
-	    (__bridge CFTypeRef)popup, (__bridge CFTypeRef)cell, visible, applet));
-	if (!p) return NO;
-	[list addObject:p];
-	return YES;
-}
-
-- (void)postSourceLayouts
-{
+- (void)postSourceLayouts {
 	NSMutableDictionary<NSString *, NSMutableArray *> *layouts = [NSMutableDictionary new];
 	NSMutableSet *trayPorts = [NSMutableSet new];
 	NSNumber *hiddenScale = nil;
@@ -1261,8 +1027,10 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 		for (NSNumber *pid in surfaces)
 			for (NSDictionary *item in surfaces[pid]) {
 				NSString *port = item[@"port"];
-				if ([port isKindOfClass:NSString.class] && port.length && !layouts[port])
-					layouts[port] = [NSMutableArray new];
+				if ([port isKindOfClass:NSString.class] && port.length) {
+					if (!layouts[port]) layouts[port] = [NSMutableArray new];
+					if (surfaces == _traySurfaces) [trayPorts addObject:port];
+				}
 			}
 	if (_running && !mak4_overview_active(&_overview)) {
 		for (NSUInteger windowIndex = 0; windowIndex < _windows.count; windowIndex++) {
@@ -1287,8 +1055,7 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 				NSValue *cell = (remote.raster || remote.interactive) && isTray ?
 				    [NSValue valueWithSize:remote.bounds.size] : nil;
 				if (!appendPlacement(layouts[remote.port], @(remote.sourceWindow),
-				    frame, scale, spacing, popup, cell, 1, remote.applet != nil))
-					return;
+				    frame, scale, spacing, popup, cell, 1, remote.applet != nil)) return;
 			}
 		}
 	}
@@ -1302,50 +1069,34 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 			if (!hiddenScale)
 				hiddenScale = @(_windows.count ? _windows.firstObject.backingScaleFactor :
 				    NSScreen.mainScreen.backingScaleFactor);
-			NSValue *cell = [NSValue valueWithSize:NSMakeSize(
-			    [item[@"width"] doubleValue], [item[@"height"] doubleValue])];
+			NSValue *cell = [NSValue valueWithSize:NSMakeSize([item[@"width"] doubleValue], [item[@"height"] doubleValue])];
 			if (!appendPlacement(layouts[port], item[@"window"], NSZeroRect,
-			    hiddenScale, nil, nil, cell, 0, mak4_panel_tray_applet(item) != nil))
-				return;
+			    hiddenScale, nil, nil, cell, 0, mak4_panel_tray_applet(item) != nil)) return;
 		}
 	}
-	for (NSNumber *pid in _traySurfaces)
-		for (NSDictionary *item in _traySurfaces[pid])
-			if ([item[@"port"] isKindOfClass:NSString.class]) [trayPorts addObject:item[@"port"]];
 	[_sourceLayouts publish:layouts sender:^BOOL(NSString *port, NSArray *frames) {
-		if ([self sendStatusCommand:port command:"remote-layout" argument:mak4_remote_encode(frames)])
-			return YES;
-		if (mak4_status_host_has(_trayTransport, port.UTF8String) || ![trayPorts containsObject:port])
-			return NO;
+		if ([self sendStatusCommand:port command:"remote-layout" argument:mak4_remote_encode(frames)]) return YES;
+		if (mak4_status_host_has(_trayTransport, port.UTF8String) || ![trayPorts containsObject:port]) return NO;
 		distPost(mak4_remote_channel("org.mak4.panel.source-layout"),
 		    mak4_remote_encode(@{@"port": port, @"frames": frames}));
 		return YES;
 	}];
 }
 
-- (void)postStatusLayout
-{
+- (void)postStatusLayout {
 	struct mak4_space_target target = {0};
 	NSPanel *window;
-	int thickness;
-	BOOL visible;
-
-	if (!self.coordinatesStatus || !(window = [self currentWindow:&target]))
-		return;
-	thickness = [self trayThickness];
-	visible = window.visible;
+	if (!self.coordinatesStatus || !(window = [self currentWindow:&target])) return;
+	int thickness = [self trayThickness];
+	BOOL visible = window.visible;
 	for (size_t i = 0; i < _hostState.status_count; i++) {
 		pid_t pid = _hostState.statuses[i].pid;
 		char message[160];
-		int direct;
-
 		snprintf(message, sizeof(message), "%d %.2f %.2f %.2f %d %llu %d",
 		    pid, 0.0, 0.0, (double)thickness, visible ? 1 : 0,
 		    (unsigned long long)target.parent, mak4_overview_active(&_overview) ? 1 : 0);
-		if (!strcmp(mak4_host_status_sent(&_hostState, pid), message))
-			continue;
-		direct = mak4_status_host_command_pid(_trayTransport, pid,
-		    "remote-status-layout", message);
+		if (!strcmp(mak4_host_status_sent(&_hostState, pid), message)) continue;
+		int direct = mak4_status_host_command_pid(_trayTransport, pid, "remote-status-layout", message);
 		if (direct == 1 || (direct < 0 && [self sendStatusCommand:[self trayPortForPid:pid]
 		        command:"remote-status-layout" argument:@(message)])) {
 			mak4_host_status_mark_sent(&_hostState, pid, message);
@@ -1356,8 +1107,7 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 	}
 }
 
-- (void)ownerExited:(pid_t)pid
-{
+- (void)ownerExited:(pid_t)pid {
 	mak4_owner_watch_stop((struct mak4_owner_watch *)_ownerExits[@(pid)].pointerValue);
 	[_ownerExits removeObjectForKey:@(pid)];
 	mak4_window_moves_forget(_moves, pid);
@@ -1368,67 +1118,50 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 	[self scheduleFrameRefresh];
 }
 
-- (void)statusOwnerExited:(pid_t)pid
-{
+- (void)statusOwnerExited:(pid_t)pid {
 	char path[PATH_MAX];
 	[_statusRebinds removeObjectForKey:@(pid)];
 	mak4_status_host_forget(_trayTransport, pid);
-	snprintf(path, sizeof(path), "%s/status.pids",
-	    [self statusState].fileSystemRepresentation);
+	snprintf(path, sizeof(path), "%s/status.pids", [self statusState].fileSystemRepresentation);
 	mak4_status_record_forget(path, pid);
 	[self statusChanged:[NSString stringWithFormat:@"%d -1", pid]];
 }
 
-- (void)watchOwner:(pid_t)pid
-{
+- (void)watchOwner:(pid_t)pid {
 	NSNumber *key = @(pid);
-	struct mak4_owner_watch *previous =
-	    (struct mak4_owner_watch *)_ownerExits[key].pointerValue;
+	struct mak4_owner_watch *previous = (struct mak4_owner_watch *)_ownerExits[key].pointerValue;
 	__weak MAK4PanelHost *weak = self;
 	struct mak4_owner_watch *watch = mak4_owner_watch_update(previous, pid,
 	    ^(const struct mak4_owner_watch *token) {
 		MAK4PanelHost *owner = weak;
-		if (owner && [owner->_ownerExits[key] pointerValue] == token)
-			[owner ownerExited:pid];
+		if (owner && [owner->_ownerExits[key] pointerValue] == token) [owner ownerExited:pid];
 	});
-
-	if (!watch)
-		[_ownerExits removeObjectForKey:key];
-	else if (watch != previous)
-		_ownerExits[key] = [NSValue valueWithPointer:watch];
+	if (!watch) [_ownerExits removeObjectForKey:key];
+	else if (watch != previous) _ownerExits[key] = [NSValue valueWithPointer:watch];
 }
 
-- (void)releaseIdleOwner:(pid_t)pid
-{
+- (void)releaseIdleOwner:(pid_t)pid {
 	NSNumber *key = @(pid);
 	if (mak4_host_menu_end_has(&_hostState, pid) || _menuSurfaces[key] ||
-	    _traySurfaces[key] || _trayPixels[key] || mak4_host_status_has(&_hostState, pid))
-		return;
+	    _traySurfaces[key] || _trayPixels[key] || mak4_host_status_has(&_hostState, pid)) return;
 	mak4_owner_watch_stop((struct mak4_owner_watch *)_ownerExits[key].pointerValue);
 	[_ownerExits removeObjectForKey:key];
 }
 
-- (void)statusChanged:(NSString *)object
-{
+- (void)statusChanged:(NSString *)object {
 	NSArray<NSString *> *parts = [object componentsSeparatedByString:@" "];
-	pid_t pid;
-	double width;
-
-	if (parts.count != 2)
-		return;
-	pid = (pid_t)parts[0].intValue;
-	width = parts[1].doubleValue;
+	if (parts.count != 2) return;
+	pid_t pid = (pid_t)parts[0].intValue;
+	double width = parts[1].doubleValue;
 	if (pid <= 0 || !isfinite(width) || (!_receivingStatusCapability &&
-	    mak4_status_host_has_pid(_trayTransport, pid)))
-		return;
+	    mak4_status_host_has_pid(_trayTransport, pid))) return;
 	_trayLayout = nil;
 	if (width < 0) {
 		[_statusRebinds removeObjectForKey:@(pid)];
 		mak4_host_status_remove(&_hostState, pid);
 		[_traySurfaces removeObjectForKey:@(pid)];
 		[_trayPixels removeObjectForKey:@(pid)];
-		if ([_fadeSources updateSurfaces:_traySurfaces])
-			[self publishFadeWindows];
+		if ([_fadeSources updateSurfaces:_traySurfaces]) [self publishFadeWindows];
 		[self releaseIdleOwner:pid];
 	} else {
 		mak4_host_status_add(&_hostState, pid);
@@ -1438,90 +1171,48 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 	[self scheduleRevealMeasure];
 }
 
-- (void)updateFallback:(pid_t)pid
-{
-	NSUInteger token;
+- (void)updateFallback:(pid_t)pid {
+	if (pid == _fallbackPid) return;
+	mak4_menu_query_stop(_fallbackQuery); _fallbackQuery = NULL;
+	_fallbackItems = nil; _fallbackPid = pid;
+	NSUInteger token = ++_fallbackToken;
+	for (NSPanel *window in _windows) [[self fallbackIn:window] clear];
+	if (!pid || pid == getpid()) return;
 	__weak MAK4PanelHost *weak = self;
-
-	if (pid == _fallbackPid)
-		return;
-	mak4_menu_query_stop(_fallbackQuery);
-	_fallbackQuery = NULL;
-	_fallbackItems = nil;
-	_fallbackPid = pid;
-	token = ++_fallbackToken;
-	for (NSPanel *window in _windows)
-		[[self fallbackIn:window] clear];
-	if (!pid || pid == getpid())
-		return;
 	dispatch_async(dispatch_get_main_queue(), ^{
 		MAK4PanelHost *owner = weak;
-		if (!owner || owner->_fallbackToken != token ||
-		    mak4_host_menu_end_has(&owner->_hostState, pid))
-			return;
-		owner->_fallbackQuery = mak4_menu_query_start(pid,
-		    mak4_panel_host_ax_copy, ^(CFArrayRef items) {
+		if (!owner || owner->_fallbackToken != token || mak4_host_menu_end_has(&owner->_hostState, pid)) return;
+		owner->_fallbackQuery = mak4_menu_query_start(pid, mak4_panel_host_ax_copy, ^(CFArrayRef items) {
 			MAK4PanelHost *host = weak;
-			if (!host || host->_fallbackToken != token ||
-			    mak4_host_menu_end_has(&host->_hostState, pid))
-				return;
+			if (!host || host->_fallbackToken != token || mak4_host_menu_end_has(&host->_hostState, pid)) return;
 			host->_fallbackItems = (__bridge NSArray *)items;
-			for (NSPanel *window in host->_windows)
-				[[host fallbackIn:window] showItems:host->_fallbackItems];
+			for (NSPanel *window in host->_windows) [[host fallbackIn:window] showItems:host->_fallbackItems];
 			[host scheduleMeasure];
 		});
 	});
 }
 
-- (BOOL)coverageDirty { return _updates.coverage_dirty != 0; }
-
-- (void)scheduleUpdate:(int)kind coverage:(BOOL)changed block:(void (^)(MAK4PanelHost *))block
-{
+- (void)scheduleUpdate:(int)kind coverage:(BOOL)changed block:(void (^)(MAK4PanelHost *))block {
 	uint64_t ticket = mak4_update_request(&_updates, kind, changed);
+	if (!ticket) return;
 	__weak MAK4PanelHost *weak = self;
-
-	if (!ticket)
-		return;
 	CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
 		MAK4PanelHost *owner = weak;
-		if (owner && mak4_update_begin(&owner->_updates, kind, ticket))
-			block(owner);
+		if (owner && mak4_update_begin(&owner->_updates, kind, ticket)) block(owner);
 	});
 	CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
-- (void)scheduleMeasure
-{
-	mak4_update_invalidate(&_updates);
-	[self scheduleRevealMeasure];
-}
-
-- (void)scheduleRevealMeasure
-{
-	[self scheduleUpdate:MAK4_UPDATE_MEASURE coverage:NO block:^(MAK4PanelHost *owner) {
-		[owner measure];
-	}];
-}
-
+- (void)scheduleMeasure { mak4_update_invalidate(&_updates); [self scheduleRevealMeasure]; }
+- (void)scheduleRevealMeasure { [self scheduleUpdate:MAK4_UPDATE_MEASURE coverage:NO block:^(MAK4PanelHost *o) { [o measure]; }]; }
 - (void)scheduleFrameRefresh { [self scheduleFrameRefreshWithCoverage:YES]; }
+- (void)scheduleBuildWindows { _windowsDirty = YES; [self scheduleFrameRefresh]; }
 
-- (void)scheduleBuildWindows
-{
-	_windowsDirty = YES;
-	[self scheduleFrameRefresh];
-}
-
-- (void)scheduleFrameRefreshWithCoverage:(BOOL)changed
-{
+- (void)scheduleFrameRefreshWithCoverage:(BOOL)changed {
 	[self scheduleUpdate:MAK4_UPDATE_FRAMES coverage:changed block:^(MAK4PanelHost *owner) {
-		if (!owner->_running)
-			return;
-		if (owner->_windowsDirty) {
-			owner->_windowsDirty = NO;
-			[owner buildWindows];
-		} else {
-			owner->_spaceTopology = mak4_native_managed_displays();
-		}
+		if (!owner->_running) return;
+		if (owner->_windowsDirty) { owner->_windowsDirty = NO; [owner buildWindows]; }
+		else owner->_spaceTopology = mak4_native_managed_displays();
 		if (owner->_frontDirty) {
 			owner->_frontDirty = NO;
 			mak4_space_reveals_invalidate(&owner->_spaceState);
@@ -1531,110 +1222,76 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 	}];
 }
 
-- (void)menuChanged:(NSString *)object
-{
+- (void)menuChanged:(NSString *)object {
 	struct Mak4MenuNotice notice;
-	if (!mak4_menu_notice(object.UTF8String, &notice))
-		return;
+	if (!mak4_menu_notice(object.UTF8String, &notice)) return;
 	if ([self applyMenuEnd:notice.end forPid:notice.pid surfaces:nil updateMenus:NO] &&
 	    notice.pid == NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier)
 		[self scheduleRevealMeasure];
 }
 
-- (void)revealSpace:(uint64_t)space
-{
+- (void)revealSpace:(uint64_t)space {
+	if (!_running) return;
+	if (_panelRevealCount != _spaceTargetCount) { [self scheduleRevealMeasure]; return; }
 	BOOL changed = NO;
-
-	if (!_running)
-		return;
-	if (_panelRevealCount != _spaceTargetCount) {
-		[self scheduleRevealMeasure];
-		return;
-	}
 	for (size_t i = 0; i < _spaceTargetCount; i++) {
 		struct mak4_space_target target = _spaceTargets[i];
+		if (!target.fullscreen || (space && target.space != space && target.parent != space) ||
+		    ![_currentPanels containsIndex:i]) continue;
 		char key[48];
-		double amount;
-		BOOL restoring;
-
-		if (!target.fullscreen ||
-		    (space && target.space != space && target.parent != space) ||
-		    ![_currentPanels containsIndex:i])
-			continue;
 		mak4_space_key(&target, key);
-		amount = mak4_space_reveal(&_spaceState, key, target.space, 1);
-		if (mak4_overview_active(&_overview))
-			continue;
+		double amount = mak4_space_reveal(&_spaceState, key, target.space, 1);
+		if (mak4_overview_active(&_overview)) continue;
 		_panelReveals[i] = amount;
-		restoring = amount > 0 && !_windows[i].visible;
+		BOOL restoring = amount > 0 && !_windows[i].visible;
 		if (mak4_panel_reveal(_windows[i], [_background baseFrameAtIndex:i], amount,
-		    NSHeight([self compositionIn:_windows[i]].bounds)))
-			changed = YES;
-		if (restoring)
-			mak4_panel_material_refresh(_windows[i].contentView);
+		    NSHeight([self compositionIn:_windows[i]].bounds))) changed = YES;
+		if (restoring) mak4_panel_material_refresh(_windows[i].contentView);
 	}
-	if (changed)
-		[self postSourceLayouts];
+	if (changed) [self postSourceLayouts];
 }
 
-- (NSString *)statusState
-{
+- (NSString *)statusState {
 	char buf[PATH_MAX];
-	mak4_host_status_state_dir_for(_menubarOnly ? "menu-bar-host" : "panel", buf,
-	    sizeof(buf));
+	mak4_host_status_state_dir_for(_menubarOnly ? "menu-bar-host" : "panel", buf, sizeof(buf));
 	return @(buf);
 }
 
-- (NSMutableSet<NSNumber *> *)hostedStatusOwners
-{
+- (NSMutableSet<NSNumber *> *)hostedStatusOwners {
 	NSString *record = [[self statusState] stringByAppendingPathComponent:@"status.pids"];
 	NSMutableSet<NSNumber *> *hosted = [NSMutableSet new];
-	NSString *contents = [NSString stringWithContentsOfFile:record
-	    encoding:NSUTF8StringEncoding error:nil] ?: @"";
-
+	NSString *contents = [NSString stringWithContentsOfFile:record encoding:NSUTF8StringEncoding error:nil] ?: @"";
 	for (NSString *line in [contents componentsSeparatedByString:@"\n"])
-		if (line.intValue > 0)
-			[hosted addObject:@(line.intValue)];
+		if (line.intValue > 0) [hosted addObject:@(line.intValue)];
 	return hosted;
 }
 
-- (void)attachStatusOwners:(NSSet<NSNumber *> *)discovered
-{
+- (void)attachStatusOwners:(NSSet<NSNumber *> *)discovered {
 	NSString *state = [self statusState];
 	NSMutableSet<NSNumber *> *hosted = [self hostedStatusOwners];
 	NSMutableSet<NSNumber *> *owners = [discovered mutableCopy];
-
 	[owners addObjectsFromArray:_traySurfaces.allKeys];
-	if (!_statusPending)
-		_statusPending = [NSMutableSet new];
+	if (!_statusPending) _statusPending = [NSMutableSet new];
+	__weak MAK4PanelHost *weak = self;
 	for (NSNumber *pid in owners) {
 		NSString *port = [self trayPortForPid:pid.intValue];
 		char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
-		uint64_t birth;
-		__weak MAK4PanelHost *weak = self;
-
 		if ((port.length && mak4_status_host_has(_trayTransport, port.UTF8String)) ||
 		    ([hosted containsObject:pid] && !port.length) ||
 		    [_statusPending containsObject:pid] || pid.intValue == getpid() ||
 		    proc_pidpath(pid.intValue, path, sizeof(path)) <= 0 ||
-		    strstr(path, "WindowServer") ||
-		    mak4_host_disposable_owner(pid.intValue))
+		    strstr(path, "WindowServer") || mak4_host_disposable_owner(pid.intValue))
 			continue;
-		birth = mak4_status_owner_birth(pid.intValue);
-		if (!birth || (port.length && [_statusRebinds[pid] unsignedLongLongValue] == birth))
-			continue;
-		if (port.length)
-			_statusRebinds[pid] = @(birth);
+		uint64_t birth = mak4_status_owner_birth(pid.intValue);
+		if (!birth || (port.length && [_statusRebinds[pid] unsignedLongLongValue] == birth)) continue;
+		if (port.length) _statusRebinds[pid] = @(birth);
 		[_statusPending addObject:pid];
 		[self watchOwner:pid.intValue];
-		if (!mak4_status_launch(_statusLaunches, _root, state, pid.intValue,
-		    ^(int success) {
+		if (!mak4_status_launch(_statusLaunches, _root, state, pid.intValue, ^(int success) {
 			MAK4PanelHost *owner = weak;
-			if (!owner)
-				return;
+			if (!owner) return;
 			[owner->_statusPending removeObject:pid];
-			if (!success)
-				[owner->_statusRebinds removeObjectForKey:pid];
+			if (!success) [owner->_statusRebinds removeObjectForKey:pid];
 		})) {
 			[_statusPending removeObject:pid];
 			[_statusRebinds removeObjectForKey:pid];
@@ -1642,87 +1299,55 @@ appendPlacement(NSMutableArray *list, id window, NSRect frame, NSNumber *scale,
 	}
 }
 
-- (void)statusItemsChanged
-{
-	NSUInteger generation;
-	__weak MAK4PanelHost *weak = self;
-	NSMutableSet<NSNumber *> *hosted;
-
+- (void)statusItemsChanged {
 	if (!_running || !self.ownsSessionEndpoint || !self.coordinatesStatus ||
-	    _statusScanPending || mak4_status_startup_pending(&_statusStartup))
-		return;
+	    _statusScanPending || mak4_status_startup_pending(&_statusStartup)) return;
 	_statusScanPending = YES;
-	generation = _generation;
-	hosted = [self hostedStatusOwners];
+	NSUInteger generation = _generation;
+	NSMutableSet<NSNumber *> *hosted = [self hostedStatusOwners];
 	[hosted addObjectsFromArray:_traySurfaces.allKeys];
+	__weak MAK4PanelHost *weak = self;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-		NSSet<NSNumber *> *owners = CFBridgingRelease(
-		    mak4_status_discover((__bridge CFSetRef)hosted));
+		NSSet<NSNumber *> *owners = CFBridgingRelease(mak4_status_discover((__bridge CFSetRef)hosted));
 		dispatch_async(dispatch_get_main_queue(), ^{
 			MAK4PanelHost *host = weak;
-			if (!host || !host->_running || host->_generation != generation)
-				return;
+			if (!host || !host->_running || host->_generation != generation) return;
 			host->_statusScanPending = NO;
 			[host attachStatusOwners:owners];
 		});
 	});
 }
 
-struct released_frame {
-	pid_t owner;
-	uint64_t identity;
-	uint32_t surface;
-};
-
-- (void)readTrayPixels
-{
+- (void)readTrayPixels {
 	struct released_frame released[32];
 	size_t nreleased = 0;
-
 	[CATransaction begin];
 	for (unsigned i = 0; i < 32 && MACH_PORT_VALID(_trayPixelPort); i++) {
-		pid_t pid = 0;
-		uint64_t identity = 0;
-		IOSurfaceRef surface = NULL, old;
-		mach_port_t control = MACH_PORT_NULL;
-		kern_return_t result = mak4_status_receive_pixels(_trayPixelPort, 0,
-		    &pid, &identity, &surface, &control);
-		BOOL admitted, known = NO, drawn = NO;
-
-		if (result == MACH_RCV_TIMED_OUT)
-			break;
-		if (result != KERN_SUCCESS)
-			continue;
-		admitted = !control || mak4_status_host_accepts(_trayTransport, pid, control);
-		for (NSDictionary *item in _traySurfaces[@(pid)]) {
-			if ([item[@"raster"] boolValue] &&
-			    [item[@"window"] unsignedLongLongValue] == identity) {
-				known = YES;
-				drawn = mak4_panel_tray_applet(item) != nil;
-				break;
+		pid_t pid = 0; uint64_t identity = 0;
+		IOSurfaceRef surface = NULL; mach_port_t control = MACH_PORT_NULL;
+		kern_return_t result = mak4_status_receive_pixels(_trayPixelPort, 0, &pid, &identity, &surface, &control);
+		if (result == MACH_RCV_TIMED_OUT) break;
+		if (result != KERN_SUCCESS) continue;
+		BOOL admitted = !control || mak4_status_host_accepts(_trayTransport, pid, control), known = NO, drawn = NO;
+		for (NSDictionary *item in _traySurfaces[@(pid)])
+			if ([item[@"raster"] boolValue] && [item[@"window"] unsignedLongLongValue] == identity) {
+				known = YES; drawn = mak4_panel_tray_applet(item) != nil; break;
 			}
-		}
 		if (!admitted || !known) {
 			_trayPixelRejects++;
-			if (admitted && !known && control)
-				mak4_status_host_retry(_trayTransport, pid, control, identity);
-			if (MACH_PORT_VALID(control))
-				mach_port_deallocate(mach_task_self(), control);
+			if (admitted && !known && control) mak4_status_host_retry(_trayTransport, pid, control, identity);
+			if (MACH_PORT_VALID(control)) mach_port_deallocate(mach_task_self(), control);
 			CFRelease(surface);
 			continue;
 		}
-		if (MACH_PORT_VALID(control))
-			mach_port_deallocate(mach_task_self(), control);
+		if (MACH_PORT_VALID(control)) mach_port_deallocate(mach_task_self(), control);
 		if (!drawn) {
-			if (!_trayPixels[@(pid)])
-				_trayPixels[@(pid)] = [NSMutableDictionary new];
-			old = (__bridge IOSurfaceRef)_trayPixels[@(pid)][@(identity)];
+			if (!_trayPixels[@(pid)]) _trayPixels[@(pid)] = [NSMutableDictionary new];
+			IOSurfaceRef old = (__bridge IOSurfaceRef)_trayPixels[@(pid)][@(identity)];
 			if (old && old != surface && nreleased < 32)
-				released[nreleased++] = (struct released_frame){
-				    pid, identity, IOSurfaceGetID(old)
-				};
+				released[nreleased++] = (struct released_frame){pid, identity, IOSurfaceGetID(old)};
 			_trayPixels[@(pid)][@(identity)] = (__bridge id)surface;
-			for (NSPanel *window in _windows) {
+			for (NSPanel *window in _windows)
 				for (NSView *view in [self compositionIn:window].subviews) {
 					MAK4RemoteSurfaceView *rv;
 					if ([view isKindOfClass:MAK4RemoteSurfaceView.class] &&
@@ -1730,49 +1355,40 @@ struct released_frame {
 					    rv.sourceWindow == (NSInteger)identity)
 						rv.pixels = (__bridge id)surface;
 				}
-			}
 		}
 		CFRelease(surface);
 	}
 	if (nreleased) {
 		__weak MAK4PanelHost *weak = self;
-		NSData *batch = [NSData dataWithBytes:released
-		    length:nreleased * sizeof(*released)];
+		NSData *batch = [NSData dataWithBytes:released length:nreleased * sizeof(*released)];
 		[CATransaction setCompletionBlock:^{
 			MAK4PanelHost *host = weak;
 			const struct released_frame *items = batch.bytes;
 			size_t n = batch.length / sizeof(*items);
-			if (!host || !host->_trayTransport)
-				return;
+			if (!host || !host->_trayTransport) return;
 			for (size_t j = 0; j < n; j++) {
 				char arg[64];
-				snprintf(arg, sizeof(arg), "%llu %u",
-				    (unsigned long long)items[j].identity, items[j].surface);
-				mak4_status_host_command_pid(host->_trayTransport, items[j].owner,
-				    "remote-pixels-released", arg);
+				snprintf(arg, sizeof(arg), "%llu %u", (unsigned long long)items[j].identity, items[j].surface);
+				mak4_status_host_command_pid(host->_trayTransport, items[j].owner, "remote-pixels-released", arg);
 			}
 		}];
 	}
 	[CATransaction commit];
 }
 
-- (void)startTrayPixels
-{
+- (void)startTrayPixels {
 	NSString *name = mak4_remote_channel("org.mak4.panel.status-pixels");
 	__weak MAK4PanelHost *weak = self;
-	mach_port_t port;
-
 	host_need(mak4_status_pixels_listen(name.UTF8String, &_trayPixelPort) == KERN_SUCCESS,
 	    "Cannot register status-pixel receiver");
 	_trayPixelSource = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV,
 	    _trayPixelPort, 0, dispatch_get_main_queue());
 	host_need(_trayPixelSource != nil, "Cannot create status-pixel event source");
 	_trayTransport = mak4_status_host_start(
-	    [mak4_remote_channel("org.mak4.panel.status-control") UTF8String],
-	    _trayPixelPort, ^(pid_t pid, const char *portName) {
+	    [mak4_remote_channel("org.mak4.panel.status-control") UTF8String], _trayPixelPort,
+	    ^(pid_t pid, const char *portName) {
 		MAK4PanelHost *host = weak;
-		if (!host)
-			return;
+		if (!host) return;
 		[host->_trayPixels removeObjectForKey:@(pid)];
 		mak4_host_status_invalidate(&host->_hostState, pid);
 		[host->_sourceLayouts forgetPort:@(portName)];
@@ -1780,8 +1396,7 @@ struct released_frame {
 		[host scheduleRevealMeasure];
 	}, ^(pid_t pid, const char *verb, const char *argument) {
 		MAK4PanelHost *host = weak;
-		if (!host)
-			return;
+		if (!host) return;
 		host->_receivingStatusCapability = YES;
 		@try {
 			if (!strcmp(verb, "retry")) {
@@ -1789,37 +1404,30 @@ struct released_frame {
 				[host->_sourceLayouts forgetPort:@(argument)];
 				[host scheduleRevealMeasure];
 			}
-			if (!strcmp(verb, "status") && @(argument).intValue == pid)
-				[host statusChanged:@(argument)];
+			if (!strcmp(verb, "status") && @(argument).intValue == pid) [host statusChanged:@(argument)];
 			if (!strcmp(verb, "tray")) {
 				id data = mak4_remote_decode(@(argument));
-				if ([data isKindOfClass:NSDictionary.class] &&
-				    [data[@"pid"] intValue] == pid)
+				if ([data isKindOfClass:NSDictionary.class] && [data[@"pid"] intValue] == pid)
 					[host remoteChanged:@(argument) kind:@"tray"];
 			}
-		} @finally {
-			host->_receivingStatusCapability = NO;
-		}
+		} @finally { host->_receivingStatusCapability = NO; }
 	});
 	host_need(_trayTransport != NULL, "Cannot register status-control receiver");
 	dispatch_source_set_event_handler(_trayPixelSource, ^{ [weak readTrayPixels]; });
-	port = _trayPixelPort;
+	mach_port_t port = _trayPixelPort;
 	dispatch_source_set_cancel_handler(_trayPixelSource, ^{ mak4_status_pixels_close(port); });
 	dispatch_resume(_trayPixelSource);
 	mak4_panel_serving();
 }
 
-- (void)stopAwaitingDock
-{
-	if (_awaitingDock) {
-		_awaitingDock = NO;
-		[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];
-	}
+- (void)stopAwaitingDock {
+	if (!_awaitingDock) return;
+	_awaitingDock = NO;
+	[NSWorkspace.sharedWorkspace removeObserver:self forKeyPath:@"runningApplications"];
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
-                        change:(NSDictionary *)change context:(void *)context
-{
+                        change:(NSDictionary *)change context:(void *)context {
 	if (object == NSWorkspace.sharedWorkspace && [key isEqual:@"runningApplications"]) {
 		[self repairDock:nil];
 		return;
@@ -1827,55 +1435,37 @@ struct released_frame {
 	[super observeValueForKeyPath:key ofObject:object change:change context:context];
 }
 
-- (void)repairDock:(NSRunningApplication *)app
-{
-	pid_t pid;
-	__weak MAK4PanelHost *weak = self;
-
-	if (_menubarOnly || !self.ownsSessionEndpoint || !_running)
-		return;
-	if (!app)
-		app = [NSRunningApplication
-		    runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
+- (void)repairDock:(NSRunningApplication *)app {
+	if (_menubarOnly || !self.ownsSessionEndpoint || !_running) return;
+	if (!app) app = [NSRunningApplication runningApplicationsWithBundleIdentifier:@"com.apple.dock"].firstObject;
 	if (!app) {
 		mak4_panel_ready_dock(0);
 		if (!_awaitingDock) {
 			fprintf(stderr, "Panel: Dock is absent; applets await Dock readiness\n");
 			_awaitingDock = YES;
-			[NSWorkspace.sharedWorkspace addObserver:self
-			    forKeyPath:@"runningApplications" options:0 context:NULL];
+			[NSWorkspace.sharedWorkspace addObserver:self forKeyPath:@"runningApplications" options:0 context:NULL];
 		}
 		return;
 	}
-	if (![app.bundleIdentifier isEqual:@"com.apple.dock"] ||
-	    app.terminated || app.processIdentifier == _dockPid)
-		return;
+	if (![app.bundleIdentifier isEqual:@"com.apple.dock"] || app.terminated || app.processIdentifier == _dockPid) return;
 	[self stopAwaitingDock];
 	mak4_panel_ready_dock(1);
-	pid = app.processIdentifier;
-	mak4_dock_session_stop(_dockSession);
-	_dockSession = NULL;
-	_dockReady = NO;
-	_dockPid = pid;
-	_dockWatch = mak4_owner_watch_update(_dockWatch, pid,
-	    ^(const struct mak4_owner_watch *watch) {
+	pid_t pid = app.processIdentifier;
+	mak4_dock_session_stop(_dockSession); _dockSession = NULL;
+	_dockReady = NO; _dockPid = pid;
+	__weak MAK4PanelHost *weak = self;
+	_dockWatch = mak4_owner_watch_update(_dockWatch, pid, ^(const struct mak4_owner_watch *watch) {
 		MAK4PanelHost *owner = weak;
-		if (!owner || owner->_dockWatch != watch)
-			return;
-		mak4_owner_watch_stop(owner->_dockWatch);
-		owner->_dockWatch = NULL;
-		mak4_dock_session_stop(owner->_dockSession);
-		owner->_dockSession = NULL;
-		owner->_dockPid = 0;
-		owner->_dockReady = NO;
+		if (!owner || owner->_dockWatch != watch) return;
+		mak4_owner_watch_stop(owner->_dockWatch); owner->_dockWatch = NULL;
+		mak4_dock_session_stop(owner->_dockSession); owner->_dockSession = NULL;
+		owner->_dockPid = 0; owner->_dockReady = NO;
 		[owner repairDock:nil];
 	});
 	_dockSession = mak4_dock_session_start(_root.fileSystemRepresentation,
-	    [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"]
-	    .fileSystemRepresentation, pid, ^(int success) {
+	    [NSTemporaryDirectory() stringByAppendingPathComponent:@"mak4"].fileSystemRepresentation, pid, ^(int success) {
 		MAK4PanelHost *owner = weak;
-		if (!owner || !owner->_running || owner->_dockPid != pid)
-			return;
+		if (!owner || !owner->_running || owner->_dockPid != pid) return;
 		owner->_dockReady = success;
 		mak4_overview_refresh(&owner->_overview, 0);
 		if (success) {
@@ -1884,18 +1474,13 @@ struct released_frame {
 			mak4_panel_ready_dock(0);
 			[owner watchApplets];
 			[owner serveDock];
-		} else {
-			fprintf(stderr, "Panel: Dock %d retirement and fade setup failed\n", pid);
-		}
+		} else fprintf(stderr, "Panel: Dock %d retirement and fade setup failed\n", pid);
 	});
 }
 
-static void
-appletsChanged(void *context)
-{
+static void appletsChanged(void *context) {
 	MAK4PanelHost *host = (__bridge MAK4PanelHost *)context;
 	BOOL keyboard = tray_applets_active("keyboard") != 0;
-
 	if (keyboard != host->_keyboardActive) {
 		host->_keyboardActive = keyboard;
 		host->_trayLayout = nil;
@@ -1903,171 +1488,114 @@ appletsChanged(void *context)
 	}
 	for (NSPanel *window in host->_windows)
 		for (NSView *view in [host compositionIn:window].subviews)
-			if ([view isKindOfClass:MAK4RemoteSurfaceView.class] &&
-			    ((MAK4RemoteSurfaceView *)view).applet)
+			if ([view isKindOfClass:MAK4RemoteSurfaceView.class] && ((MAK4RemoteSurfaceView *)view).applet)
 				[(MAK4RemoteSurfaceView *)view drawApplet];
 }
 
-- (void)handOffDock:(NSString *)service
-{
-	if (_dockHandoffs >= 3) {
-		fprintf(stderr, "Panel: Dock server handoff stopped after %u attempts\n",
-		    _dockHandoffs);
-		return;
-	}
-	_dockHandoffs++;
-	mak4_dock_session_handoff(_dockSession, service.UTF8String);
-}
-
-- (void)serveDock
-{
-	NSString *service = [NSString stringWithFormat:@"org.mak4.dockd.%u", getuid()];
-	NSError *error = nil;
-
-	if (!_running)
-		return;
+- (void)serveDock {
+	if (!_running) return;
 	if (!_badges) {
 		__weak MAK4PanelHost *weak = self;
 		MAK4DockItems *model = _model;
-
 		_badges = [[MAK4DockBadges alloc]
 		    initWithDaemon:[_root stringByAppendingPathComponent:@"build/mak4-dockd"]
-		           service:service];
+		           service:[NSString stringWithFormat:@"org.mak4.dockd.%u", getuid()]];
 		_badges.changed = ^(NSDictionary *badges) { [model setBadges:badges]; };
-		_badges.ready = ^{
-			(void)weak;
-		};
 		_badges.died = ^(BOOL served) {
 			MAK4PanelHost *owner = weak;
 			NSError *failure = nil;
-			if (!owner || !owner->_running)
-				return;
+			if (!owner || !owner->_running) return;
 			if (served && owner->_dockPid > 0) {
 				fprintf(stderr, "Panel: mak4-dockd died holding the Dock server; restarting Dock %d\n",
 				    owner->_dockPid);
 				kill(owner->_dockPid, SIGTERM);
 			}
-			if (owner->_badgeRestarts >= 3)
-				return;
+			if (owner->_badgeRestarts >= 3) return;
 			owner->_badgeRestarts++;
 			if (![owner->_badges start:&failure])
-				fprintf(stderr, "Panel: cannot restart mak4-dockd: %s\n",
-				    failure.localizedDescription.UTF8String);
+				fprintf(stderr, "Panel: cannot restart mak4-dockd: %s\n", failure.localizedDescription.UTF8String);
 		};
 	}
-	if (_badges.running)
-		return;
-	if (![_badges start:&error])
-		fprintf(stderr, "Panel: cannot start mak4-dockd: %s\n",
-		    error.localizedDescription.UTF8String);
+	NSError *error = nil;
+	if (!_badges.running && ![_badges start:&error])
+		fprintf(stderr, "Panel: cannot start mak4-dockd: %s\n", error.localizedDescription.UTF8String);
 }
 
-- (void)watchApplets
-{
-	if (_watchingApplets || !_running)
-		return;
+- (void)watchApplets {
+	if (_watchingApplets || !_running) return;
 	_watchingApplets = YES;
-	tray_applets_watch([_root stringByAppendingPathComponent:@"assets/tray"]
-	    .fileSystemRepresentation, appletsChanged, (__bridge void *)self);
+	tray_applets_watch([_root stringByAppendingPathComponent:@"assets/tray"].fileSystemRepresentation,
+	    appletsChanged, (__bridge void *)self);
 }
 
-- (void)cancelStatusStartupWatch
-{
-	mak4_owner_watch_stop(_statusStartupWatch);
-	_statusStartupWatch = NULL;
-	if (_statusStartupWatched) {
-		notify_cancel(_statusStartupToken);
-		_statusStartupWatched = NO;
-	}
+- (void)cancelStatusStartupWatch {
+	mak4_owner_watch_stop(_statusStartupWatch); _statusStartupWatch = NULL;
+	if (_statusStartupWatched) { notify_cancel(_statusStartupToken); _statusStartupWatched = NO; }
 }
 
-- (void)finishStatusStartup
-{
-	__weak MAK4PanelHost *weak = self;
-	if (!mak4_status_startup_finish(&_statusStartup))
-		return;
+- (void)finishStatusStartup {
+	if (!mak4_status_startup_finish(&_statusStartup)) return;
 	[self cancelStatusStartupWatch];
 	mak4_panel_ready_release();
+	__weak MAK4PanelHost *weak = self;
 	dispatch_async(dispatch_get_main_queue(), ^{ [weak statusItemsChanged]; });
 }
 
-- (void)beginStatusStartup
-{
-	host_need(mak4_status_startup_begin(&_statusStartup, getenv("MAK4_STATUS_SETUP")),
-	    "Invalid status-startup token");
-	if (!mak4_status_startup_pending(&_statusStartup))
-		return;
+- (void)beginStatusStartup {
+	host_need(mak4_status_startup_begin(&_statusStartup, getenv("MAK4_STATUS_SETUP")), "Invalid status-startup token");
+	if (!mak4_status_startup_pending(&_statusStartup)) return;
 	__weak MAK4PanelHost *weak = self;
 	mak4_panel_ready_hold();
-	_statusStartupWatched = notify_register_dispatch(_statusStartup.notice,
-	    &_statusStartupToken, dispatch_get_main_queue(), ^(int token) {
-		(void)token;
-		[weak finishStatusStartup];
-	}) == NOTIFY_STATUS_OK;
+	_statusStartupWatched = notify_register_dispatch(_statusStartup.notice, &_statusStartupToken,
+	    dispatch_get_main_queue(), ^(int token) { (void)token; [weak finishStatusStartup]; }) == NOTIFY_STATUS_OK;
 	host_need(_statusStartupWatched, "Cannot watch initial status setup");
 	_statusStartupWatch = mak4_owner_watch_update(NULL, _statusStartup.controller,
 	    ^(const struct mak4_owner_watch *watch) {
 		MAK4PanelHost *owner = weak;
-		if (owner && owner->_statusStartupWatch == watch)
-			[owner finishStatusStartup];
+		if (owner && owner->_statusStartupWatch == watch) [owner finishStatusStartup];
 	});
 	host_need(_statusStartupWatch != NULL, "Cannot watch status-startup controller");
 }
 
-- (void)handleActiveSpaceDidChange
-{
-	BOOL refreshed = NO;
-
-	if (!_running)
-		return;
+- (void)handleActiveSpaceDidChange {
+	if (!_running) return;
 	_spaceTopology = mak4_native_managed_displays();
 	mak4_space_reveals_reset(&_spaceState);
 	[self adoptDesktop:[self currentDesktop]];
 	[self publishFadeWindows];
+	BOOL refreshed = NO;
 	for (NSPanel *w in _windows) {
-		struct mak4_space_target t = {0};
-		mak4_space_binding(w, &t);
+		struct mak4_space_target t = spaceTarget(w);
 		if (w.visible && mak4_space_current(&t, _spaceTopology)) {
 			mak4_panel_material_refresh(w.contentView);
 			refreshed = YES;
 		}
 		[[self fallbackIn:w] cancelMenu];
 	}
-	if (refreshed)
-		[CATransaction flush];
+	if (refreshed) [CATransaction flush];
 	_frontDirty = YES;
 	[self scheduleFrameRefreshWithCoverage:NO];
 }
 
-- (void)handleApplicationActivated
-{
-	_frontDirty = YES;
-	[self scheduleFrameRefreshWithCoverage:NO];
-}
+- (void)handleApplicationActivated { _frontDirty = YES; [self scheduleFrameRefreshWithCoverage:NO]; }
 
-- (void)handleWindowEvent:(uint32_t)type
-{
-	if (!_running)
-		return;
-	if (type == 0x32b) {
-		[self scheduleFrameRefreshWithCoverage:NO];
-	} else if (type == 0x324 || type == 0x326) {
-		_coverageNotices++;
-		[self scheduleMeasure];
-	}
+- (void)handleWindowEvent:(uint32_t)type {
+	if (!_running) return;
+	if (type == 0x32b) [self scheduleFrameRefreshWithCoverage:NO];
+	else if (type == 0x324 || type == 0x326) { _coverageNotices++; [self scheduleMeasure]; }
 }
 
 - (void)observe:(NSNotificationCenter *)center name:(NSNotificationName)name
-          block:(void (^)(NSNotification *))block
-{
-	id tok = [center addObserverForName:name object:nil
-	    queue:NSOperationQueue.mainQueue usingBlock:block];
-	if (tok)
-		[_observers addObject:@[center, tok]];
+          block:(void (^)(MAK4PanelHost *, NSNotification *))block {
+	__weak MAK4PanelHost *weak = self;
+	id tok = [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *n) {
+		MAK4PanelHost *owner = weak;
+		if (owner) block(owner, n);
+	}];
+	if (tok) [_observers addObject:@[center, tok]];
 }
 
-- (void)start
-{
+- (void)start {
 	__weak MAK4PanelHost *weak = self;
 	NSNotificationCenter *dist = NSDistributedNotificationCenter.defaultCenter;
 	NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
@@ -2079,20 +1607,15 @@ appletsChanged(void *context)
 		[self beginStatusStartup];
 	}
 	milestone("start");
-	if (self.ownsSessionEndpoint)
-		[self startTrayPixels];
+	if (self.ownsSessionEndpoint) [self startTrayPixels];
 	milestone("tray pixels");
 	_running = YES;
 	milestone("applets");
-	if (_menubarOnly)
-		[self watchApplets];
-	else
-		[self repairDock:nil];
+	if (_menubarOnly) [self watchApplets]; else [self repairDock:nil];
 	milestone("Dock session");
 	_statusRegistrations = mak4_status_notice_start(^{ [weak statusItemsChanged]; });
 	if (self.ownsSessionEndpoint && self.coordinatesStatus) {
-		_statusScanTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
-		    dispatch_get_main_queue());
+		_statusScanTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
 		dispatch_source_set_timer(_statusScanTimer,
 		    dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), 5 * NSEC_PER_SEC, NSEC_PER_SEC);
 		dispatch_source_set_event_handler(_statusScanTimer, ^{ [weak statusItemsChanged]; });
@@ -2107,71 +1630,54 @@ appletsChanged(void *context)
 			else mak4_panel_material_refresh(w.contentView);
 		}
 		distPost(@"org.mak4.panel.overview", active ? @"1" : @"0");
-		if (!active) {
-			owner->_spaceTopology = mak4_native_managed_displays();
-			owner->_appearanceSwitch = YES;
-		}
+		if (!active) { owner->_spaceTopology = mak4_native_managed_displays(); owner->_appearanceSwitch = YES; }
 		mak4_space_reveals_invalidate(&owner->_spaceState);
 		mak4_update_invalidate(&owner->_updates);
 		[owner measure];
 		[owner postSourceLayouts];
 	});
 	_observers = [NSMutableArray new];
-	[self observe:NSNotificationCenter.defaultCenter
-	         name:NSWindowDidChangeOcclusionStateNotification
-	        block:^(NSNotification *n) {
-		MAK4PanelHost *owner = weak;
-		NSPanel *window = [n.object isKindOfClass:NSPanel.class] ? n.object : nil;
-		if (owner && owner->_running && window &&
-		    [owner->_windows indexOfObjectIdenticalTo:window] != NSNotFound)
-			[owner updateOcclusionForWindow:window];
+	[self observe:NSNotificationCenter.defaultCenter name:NSWindowDidChangeOcclusionStateNotification
+	        block:^(MAK4PanelHost *o, NSNotification *n) {
+		NSPanel *w = [n.object isKindOfClass:NSPanel.class] ? n.object : nil;
+		if (o->_running && w && [o->_windows indexOfObjectIdenticalTo:w] != NSNotFound)
+			[o updateOcclusionForWindow:w];
 	}];
 	if (self.coordinatesStatus) {
-		[self observe:dist name:@"org.mak4.panel.status" block:^(NSNotification *n) {
-			if ([n.object isKindOfClass:NSString.class]) [weak statusChanged:n.object];
+		[self observe:dist name:@"org.mak4.panel.status" block:^(MAK4PanelHost *o, NSNotification *n) {
+			if ([n.object isKindOfClass:NSString.class]) [o statusChanged:n.object];
 		}];
-		[self observe:dist name:@"org.mak4.panel.tray-surfaces" block:^(NSNotification *n) {
-			[weak remoteChanged:n.object kind:@"tray"];
+		[self observe:dist name:@"org.mak4.panel.tray-surfaces" block:^(MAK4PanelHost *o, NSNotification *n) {
+			[o remoteChanged:n.object kind:@"tray"];
 		}];
 	}
-	[self observe:dist name:@"org.mak4.panel.menu-surfaces" block:^(NSNotification *n) {
-		[weak remoteChanged:n.object kind:@"menu"];
+	[self observe:dist name:@"org.mak4.panel.menu-surfaces" block:^(MAK4PanelHost *o, NSNotification *n) {
+		[o remoteChanged:n.object kind:@"menu"];
 	}];
-	[self observe:dist name:menuNotification block:^(NSNotification *n) {
-		if ([n.object isKindOfClass:NSString.class]) [weak menuChanged:n.object];
+	[self observe:dist name:@"org.mak4.panel.menu" block:^(MAK4PanelHost *o, NSNotification *n) {
+		if ([n.object isKindOfClass:NSString.class]) [o menuChanged:n.object];
 	}];
 	_revealEvents = mak4_reveal_events_start("org.mak4.panel.reveal", ^{
-		MAK4PanelHost *owner = weak;
-		if (owner && owner->_running) [owner revealSpace:0];
+		MAK4PanelHost *o = weak;
+		if (o && o->_running) [o revealSpace:0];
 	});
-
-	[self observe:workspace name:NSWorkspaceDidActivateApplicationNotification block:^(NSNotification *n) {
-		(void)n;
-		[weak handleApplicationActivated];
-	}];
-	for (NSString *name in @[
-	    NSWorkspaceDidHideApplicationNotification,
-	    NSWorkspaceDidUnhideApplicationNotification]) {
-		[self observe:workspace name:name block:^(NSNotification *n) {
-			(void)n;
-			MAK4PanelHost *owner = weak;
-			if (owner) { owner->_frontDirty = YES; [owner scheduleFrameRefresh]; }
+	[self observe:workspace name:NSWorkspaceDidActivateApplicationNotification
+	        block:^(MAK4PanelHost *o, NSNotification *n) { (void)n; [o handleApplicationActivated]; }];
+	for (NSString *name in @[NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidUnhideApplicationNotification])
+		[self observe:workspace name:name block:^(MAK4PanelHost *o, NSNotification *n) {
+			(void)n; o->_frontDirty = YES; [o scheduleFrameRefresh];
 		}];
-	}
-	[self observe:workspace name:NSWorkspaceActiveSpaceDidChangeNotification block:^(NSNotification *n) {
-		(void)n;
-		[weak handleActiveSpaceDidChange];
+	[self observe:workspace name:NSWorkspaceActiveSpaceDidChangeNotification
+	        block:^(MAK4PanelHost *o, NSNotification *n) { (void)n; [o handleActiveSpaceDidChange]; }];
+	[self observe:workspace name:NSWorkspaceDidLaunchApplicationNotification
+	        block:^(MAK4PanelHost *o, NSNotification *n) {
+		mak4_overview_refresh(&o->_overview, 0);
+		if (!o->_menubarOnly) [o repairDock:n.userInfo[NSWorkspaceApplicationKey]];
+		[o scheduleFrameRefresh];
 	}];
-	[self observe:workspace name:NSWorkspaceDidLaunchApplicationNotification block:^(NSNotification *n) {
-		MAK4PanelHost *owner = weak;
-		if (owner) {
-			mak4_overview_refresh(&owner->_overview, 0);
-			if (!owner->_menubarOnly) [owner repairDock:n.userInfo[NSWorkspaceApplicationKey]];
-		}
-		[weak scheduleFrameRefresh];
-	}];
-	[self observe:workspace name:NSWorkspaceDidTerminateApplicationNotification block:^(NSNotification *n) {
-		[weak ownerExited:[n.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
+	[self observe:workspace name:NSWorkspaceDidTerminateApplicationNotification
+	        block:^(MAK4PanelHost *o, NSNotification *n) {
+		[o ownerExited:[n.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
 	}];
 	milestone("observers");
 	mak4_window_moves_destroy(_moves);
@@ -2179,14 +1685,10 @@ appletsChanged(void *context)
 	milestone("moves");
 	[self seedFronts];
 	milestone("fronts");
-	[self observe:NSNotificationCenter.defaultCenter
-	         name:NSApplicationDidChangeScreenParametersNotification
-	        block:^(NSNotification *n) { (void)n; [weak scheduleBuildWindows]; }];
+	[self observe:NSNotificationCenter.defaultCenter name:NSApplicationDidChangeScreenParametersNotification
+	        block:^(MAK4PanelHost *o, NSNotification *n) { (void)n; [o scheduleBuildWindows]; }];
 	mak4_window_events_stop(_windowEvents);
-	_windowEvents = mak4_window_events_start(^(uint32_t type, uint32_t window) {
-		(void)window;
-		[weak handleWindowEvent:type];
-	});
+	_windowEvents = mak4_window_events_start(^(uint32_t type, uint32_t w) { (void)w; [weak handleWindowEvent:type]; });
 	milestone("before windows");
 	[self buildWindows];
 	milestone("windows built");
@@ -2195,18 +1697,12 @@ appletsChanged(void *context)
 	distPost(@"org.mak4.panel.menu-request", nil);
 }
 
-- (void)stop
-{
-	[_floatingDisplayLink invalidate];
-	_floatingDisplayLink = nil;
+- (void)stop {
+	[_floatingDisplayLink invalidate]; _floatingDisplayLink = nil;
 	if (self.ownsSessionEndpoint && !_menubarOnly && !_watchingApplets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; applets were not started\n");
-	if (_backgroundPrepare) {
-		dispatch_group_wait(_backgroundPrepare, DISPATCH_TIME_FOREVER);
-		_backgroundPrepare = nil;
-	}
-	if (self.ownsSessionEndpoint && !_menubarOnly)
-		mak4_minimize_publish_stop();
+	if (_backgroundPrepare) { dispatch_group_wait(_backgroundPrepare, DISPATCH_TIME_FOREVER); _backgroundPrepare = nil; }
+	if (self.ownsSessionEndpoint && !_menubarOnly) mak4_minimize_publish_stop();
 	_running = _windowsDirty = _frontDirty = _statusScanPending = NO;
 	mak4_status_startup_finish(&_statusStartup);
 	[self cancelStatusStartupWatch];
@@ -2229,8 +1725,7 @@ appletsChanged(void *context)
 	_generation++;
 	distPost(@"org.mak4.panel.overview", @"0");
 
-	for (NSArray *pair in _observers)
-		[pair[0] removeObserver:pair[1]];
+	for (NSArray *pair in _observers) [pair[0] removeObserver:pair[1]];
 	_observers = nil;
 	[_traySurfaces removeAllObjects];
 	[_sourceLayouts clear];
@@ -2240,77 +1735,54 @@ appletsChanged(void *context)
 	[self closeWindows:_windows finishMenu:YES];
 	[_windows removeAllObjects];
 	[_unoccludedWindows removeAllObjects];
-	_coverageSpaces = nil;
-	_spaceCoverage = nil;
+	_coverageSpaces = _spaceCoverage = nil;
 	[self publishFadeWindows];
 	[_background clear];
 }
 @end
 
-static NSDictionary *
-panelConfiguration(NSString *root, BOOL menubarOnly)
-{
+static NSDictionary *panelConfiguration(NSString *root, BOOL menubarOnly) {
 	const char *env = getenv("MAK4_MENU_CONFIG");
 	id parsed = (menubarOnly && (!env || !*env)) ?
 	    mak4_surface_read([root stringByAppendingPathComponent:@"config/menubar.json"], 0) :
 	    mak4_surface_configuration(root, 0);
-	const char *error;
-
 	host_need([parsed isKindOfClass:NSDictionary.class],
-	    menubarOnly ? "config/menubar.json is missing or invalid" :
-	    "config/panel.json is missing or invalid");
-	error = mak4_surface_validate(parsed);
+	    menubarOnly ? "config/menubar.json is missing or invalid" : "config/panel.json is missing or invalid");
+	const char *error = mak4_surface_validate(parsed);
 	host_need(!error, error);
 	return parsed;
 }
 
-static CFDataRef
-hostStatusReply(CFMessagePortRef local, SInt32 message, CFDataRef request, void *context)
-{
+static CFDataRef hostStatusReply(CFMessagePortRef local, SInt32 message, CFDataRef request, void *context) {
 	MAK4PanelHost *host = (__bridge MAK4PanelHost *)context;
-	NSString *arg = request ? [[NSString alloc] initWithData:(__bridge NSData *)request
-	    encoding:NSUTF8StringEncoding] : nil;
+	NSString *arg = request ? [[NSString alloc] initWithData:(__bridge NSData *)request encoding:NSUTF8StringEncoding] : nil;
 	NSString *text = nil;
-	NSData *data;
 	(void)local;
-
-	if (message == 1)
-		text = [host status];
-	else if (message == 8)
-		return host.menubarOnly ? NULL : mak4_minimize_targets((__bridge void *)host);
-	else if (message == 6 && arg)
-		[host menuChanged:arg];
+	if (message == 1) text = [host status];
+	else if (message == 8) return host.menubarOnly ? NULL : mak4_minimize_targets((__bridge void *)host);
+	else if (message == 6 && arg) [host menuChanged:arg];
 	else if (message == 4 && arg) {
 		NSDictionary *decoded = mak4_remote_decode(arg);
-		if ([decoded isKindOfClass:NSDictionary.class])
-			[host remoteChanged:decoded[@"message"] kind:decoded[@"kind"]];
-	} else if (message == 2 && arg)
-		text = [host snapshot:arg];
-	if (!text)
-		return NULL;
-	data = [text dataUsingEncoding:NSUTF8StringEncoding];
+		if ([decoded isKindOfClass:NSDictionary.class]) [host remoteChanged:decoded[@"message"] kind:decoded[@"kind"]];
+	} else if (message == 2 && arg) text = [host snapshot:arg];
+	if (!text) return NULL;
+	NSData *data = [text dataUsingEncoding:NSUTF8StringEncoding];
 	return CFDataCreate(NULL, (const UInt8 *)data.bytes, (CFIndex)data.length);
 }
 
-int
-panelHostStatus(int message, NSString *argument)
-{
+int panelHostStatus(int message, NSString *argument) {
 	CFMessagePortRef remote = CFMessagePortCreateRemote(NULL, hostPortName);
-	NSData *payload = [argument dataUsingEncoding:NSUTF8StringEncoding];
-	CFDataRef reply = NULL;
-	SInt32 result;
-
 	if (!remote) {
-		fputs("ERROR: panel host endpoint unavailable; restart with mak4 panel on.\n",
-		    stderr);
+		fputs("ERROR: panel host endpoint unavailable; restart with mak4 panel on.\n", stderr);
 		return 1;
 	}
-	result = CFMessagePortSendRequest(remote, message, (__bridge CFDataRef)payload,
+	NSData *payload = [argument dataUsingEncoding:NSUTF8StringEncoding];
+	CFDataRef reply = NULL;
+	SInt32 result = CFMessagePortSendRequest(remote, message, (__bridge CFDataRef)payload,
 	    1, 5, kCFRunLoopDefaultMode, &reply);
 	CFRelease(remote);
 	if (result != kCFMessagePortSuccess || !reply) {
-		if (reply)
-			CFRelease(reply);
+		if (reply) CFRelease(reply);
 		fputs("ERROR: panel host is not responding.\n", stderr);
 		return 1;
 	}
@@ -2319,9 +1791,7 @@ panelHostStatus(int message, NSString *argument)
 	return 0;
 }
 
-static int
-runHost(NSString *root, double duration, int thickness, BOOL menubarOnly)
-{
+static int runHost(NSString *root, double duration, int thickness, BOOL menubarOnly) {
 	hostStarted = NSProcessInfo.processInfo.systemUptime;
 	[NSApplication sharedApplication];
 	[NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
@@ -2335,8 +1805,7 @@ runHost(NSString *root, double duration, int thickness, BOOL menubarOnly)
 	struct mak4_panel_config config = mak4_surface_config(configuration);
 	host_need(config.location == MAK4_PANEL_LOCATION_TOP && config.length == MAK4_PANEL_FILL,
 	    "The replacement panel uses the full-width top edge");
-	MAK4PanelHost *host = [[MAK4PanelHost alloc] initWithRoot:root configuration:configuration
-	    menubarOnly:menubarOnly];
+	MAK4PanelHost *host = [[MAK4PanelHost alloc] initWithRoot:root configuration:configuration menubarOnly:menubarOnly];
 	CFMessagePortContext context = {0, (__bridge void *)host, NULL, NULL, NULL};
 	CFMessagePortRef port = CFMessagePortCreateLocal(NULL, hostPortName, hostStatusReply, &context, NULL);
 	host_need(port != NULL, "Another panel host already owns the session endpoint");
@@ -2346,8 +1815,7 @@ runHost(NSString *root, double duration, int thickness, BOOL menubarOnly)
 	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
 	[host start];
 	milestone("started");
-	fprintf(stderr, "%s, build %s %s, %d pt body, %s desktop / attached fullscreen.\n"
-	    "Stop with Ctrl-C (or SIGTERM).\n",
+	fprintf(stderr, "%s, build %s %s, %d pt body, %s desktop / attached fullscreen.\nStop with Ctrl-C (or SIGTERM).\n",
 	    menubarOnly ? "KDE menu bar" : "KDE integrated panel",
 	    __DATE__, __TIME__, config.thickness, config.floating ? "floating" : "attached");
 	runUntilStopped(duration);

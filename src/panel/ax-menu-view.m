@@ -18,56 +18,40 @@
 	NSInteger _sourceWindow, _open, _hovered;
 }
 
-- (instancetype)initWithFrame:(NSRect)frame
-{
+- (instancetype)initWithFrame:(NSRect)frame {
 	if ((self = [super initWithFrame:frame])) {
 		_items = [NSMutableArray new];
 		_hovered = _open = -1;
-		if (!(_actions = mak4_menu_actions_create(NULL)))
-			return nil;
+		if (!(_actions = mak4_menu_actions_create(NULL))) return nil;
 	}
 	return self;
 }
 
-- (void)dealloc
-{
-	mak4_menu_query_stop(_query);
-	mak4_menu_actions_free(_actions);
-}
-
+- (void)dealloc { mak4_menu_query_stop(_query); mak4_menu_actions_free(_actions); }
 - (BOOL)isAccessibilityElement { return NO; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (BOOL)showsOwner { return _owner != nil; }
 - (NSArray *)menuItems { return _items; }
+- (void)cancelMenu { mak4_menu_actions_cancel(_actions); }
+- (void)finishMenuWork { mak4_menu_actions_wait(_actions, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)); }
 
-- (NSView *)hitTest:(NSPoint)point
-{
+- (NSView *)hitTest:(NSPoint)point {
 	NSPoint local = [self convertPoint:point fromView:self.superview];
 	for (NSDictionary *item in _items)
-		if (NSPointInRect(local, [item[@"rect"] rectValue]))
-			return self;
+		if (NSPointInRect(local, [item[@"rect"] rectValue])) return self;
 	return nil;
 }
 
-- (CGFloat)menuEnd
-{
+- (CGFloat)menuEnd {
 	NSDictionary *last = _items.lastObject;
 	return last ? NSMaxX([last[@"rect"] rectValue]) : 0;
 }
 
-- (void)cancelMenu { mak4_menu_actions_cancel(_actions); }
-- (void)finishMenuWork { mak4_menu_actions_wait(_actions, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC)); }
-
-- (void)clear
-{
-	mak4_menu_query_stop(_query);
-	_query = NULL;
+- (void)clear {
+	mak4_menu_query_stop(_query); _query = NULL;
 	[self cancelMenu];
-	_owner = nil;
-	_port = nil;
-	_open = -1;
-	if (!_items.count)
-		return;
+	_owner = nil; _port = nil; _open = -1;
+	if (!_items.count) return;
 	[_items removeAllObjects];
 	_hovered = -1;
 	[self updateTrackingAreas];
@@ -75,58 +59,43 @@
 }
 
 - (void)showOwnerTitles:(NSArray *)titles port:(NSString *)port
-                 window:(NSInteger)window open:(NSInteger)open offset:(CGFloat)offset
-{
+                 window:(NSInteger)window open:(NSInteger)open offset:(CGFloat)offset {
 	CGFloat height = NSHeight(self.superview.bounds);
 	NSArray *key = @[titles ?: @[], port ?: @"", @(window), @(open), @(offset), @(height)];
 	NSPoint pointer;
-
-	if ([_owner isEqual:key])
-		return;
+	if ([_owner isEqual:key]) return;
 	if (_owner) {
 		int same = 1;
 		for (NSUInteger i = 0; same && i < key.count; i++)
 			same = i == 3 || [_owner[i] isEqual:key[i]];
 		if (same) {
 			NSInteger indices[2] = {_open, open};
-			for (NSUInteger i = 0; i < 2; i++) {
-				NSInteger idx = indices[i];
-				if (idx >= 0 && (NSUInteger)idx < _items.count)
-					[self setNeedsDisplayInRect:[_items[(NSUInteger)idx][@"rect"] rectValue]];
-			}
-			_open = open;
-			_owner = key;
+			for (NSUInteger i = 0; i < 2; i++)
+				if (indices[i] >= 0 && (NSUInteger)indices[i] < _items.count)
+					[self setNeedsDisplayInRect:[_items[(NSUInteger)indices[i]][@"rect"] rectValue]];
+			_open = open; _owner = key;
 			return;
 		}
 	}
 	[self clear];
 	for (NSUInteger i = 0; i < titles.count; i++) {
-		NSDictionary *title = titles[i];
-		NSRect rect = NSMakeRect([title[@"x"] doubleValue] + offset, 0,
-		    [title[@"width"] doubleValue], height);
-		[_items addObject:@{@"index": @(i), @"title": title[@"title"] ?: @"",
-		    @"enabled": title[@"enabled"] ?: @YES, @"rect": [NSValue valueWithRect:rect]}];
+		NSDictionary *t = titles[i];
+		NSRect rect = NSMakeRect([t[@"x"] doubleValue] + offset, 0, [t[@"width"] doubleValue], height);
+		[_items addObject:@{@"index": @(i), @"title": t[@"title"] ?: @"",
+		    @"enabled": t[@"enabled"] ?: @YES, @"rect": [NSValue valueWithRect:rect]}];
 	}
-	_owner = key;
-	_port = [port copy];
-	_sourceWindow = window;
-	_open = open;
-	pointer = self.window ? [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil] :
-	    NSMakePoint(-1, -1);
+	_owner = key; _port = [port copy]; _sourceWindow = window; _open = open;
+	pointer = self.window ?
+	    [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil] : NSMakePoint(-1, -1);
 	for (NSUInteger i = 0; i < _items.count; i++)
-		if (NSPointInRect(pointer, [_items[i][@"rect"] rectValue]))
-			_hovered = (NSInteger)i;
+		if (NSPointInRect(pointer, [_items[i][@"rect"] rectValue])) _hovered = (NSInteger)i;
 	[self updateTrackingAreas];
 	self.needsDisplay = YES;
 }
 
-- (void)showApplication:(pid_t)pid screen:(NSRect)screen
-{
-	[self showApplication:pid screen:screen finished:nil];
-}
+- (void)showApplication:(pid_t)pid screen:(NSRect)screen { [self showApplication:pid screen:screen finished:nil]; }
 
-- (void)showApplication:(pid_t)pid screen:(NSRect)screen finished:(void (^)(void))finished
-{
+- (void)showApplication:(pid_t)pid screen:(NSRect)screen finished:(void (^)(void))finished {
 	__weak MAK4AXMenuView *weak = self;
 	(void)screen;
 	[self clear];
@@ -138,14 +107,12 @@
 	});
 }
 
-- (void)showItems:(NSArray *)items
-{
+- (void)showItems:(NSArray *)items {
 	double x = self.contentLeft;
 	items = [items copy];
 	[self clear];
 	for (NSDictionary *item in items) {
-		double width = ceil([item[@"title"] sizeWithAttributes:
-		    @{NSFontAttributeName: self.font}].width) + 12;
+		double width = ceil([item[@"title"] sizeWithAttributes:@{NSFontAttributeName: self.font}].width) + 12;
 		NSMutableDictionary *local = [item mutableCopy];
 		local[@"rect"] = [NSValue valueWithRect:NSMakeRect(x, 0, width, NSHeight(self.bounds))];
 		[_items addObject:local];
@@ -155,8 +122,7 @@
 	self.needsDisplay = YES;
 }
 
-- (void)updateTrackingAreas
-{
+- (void)updateTrackingAreas {
 	for (NSTrackingArea *area in self.trackingAreas)
 		if (area.owner == self) [self removeTrackingArea:area];
 	for (NSUInteger i = 0; i < _items.count; i++)
@@ -166,22 +132,19 @@
 	[super updateTrackingAreas];
 }
 
-- (void)mouseEntered:(NSEvent *)event
-{
+- (void)mouseEntered:(NSEvent *)event {
 	_hovered = [event.trackingArea.userInfo[@"index"] integerValue];
 	self.needsDisplay = YES;
 }
 
-- (void)mouseExited:(NSEvent *)event
-{
+- (void)mouseExited:(NSEvent *)event {
 	if (_hovered == [event.trackingArea.userInfo[@"index"] integerValue]) {
 		_hovered = -1;
 		self.needsDisplay = YES;
 	}
 }
 
-- (void)drawRect:(NSRect)dirty
-{
+- (void)drawRect:(NSRect)dirty {
 	CGContextRef ctx = NSGraphicsContext.currentContext.CGContext;
 	CGContextSaveGState(ctx);
 	CGContextSetTextMatrix(ctx, CGAffineTransformIdentity);
@@ -209,19 +172,16 @@
 	CGContextRestoreGState(ctx);
 }
 
-- (void)mouseDown:(NSEvent *)event
-{
+- (void)mouseDown:(NSEvent *)event {
 	NSPoint point = [self convertPoint:event.locationInWindow fromView:nil];
 	for (NSDictionary *item in _items) {
-		if (!NSPointInRect(point, [item[@"rect"] rectValue]) || ![item[@"enabled"] boolValue])
-			continue;
-		if (item[@"index"]) {
+		if (!NSPointInRect(point, [item[@"rect"] rectValue]) || ![item[@"enabled"] boolValue]) continue;
+		if (item[@"index"])
 			mak4_remote_command(_port, "remote-open",
 			    [NSString stringWithFormat:@"%ld %ld %.6f", (long)_sourceWindow,
 			        (long)[item[@"index"] integerValue], event.timestamp]);
-			return;
-		}
-		mak4_menu_actions_press(_actions, (__bridge AXUIElementRef)item[@"element"]);
+		else
+			mak4_menu_actions_press(_actions, (__bridge AXUIElementRef)item[@"element"]);
 		return;
 	}
 }
