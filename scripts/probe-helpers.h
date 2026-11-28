@@ -15,6 +15,7 @@
 
 static inline id msg_id(id o, const char *s) { return ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
 static inline id msg_id1(id o, const char *s, id a) { return ((id (*)(id, SEL, id))objc_msgSend)(o, sel_registerName(s), a); }
+static inline id msg_id_long(id o, const char *s, long a) { return ((id (*)(id, SEL, long))objc_msgSend)(o, sel_registerName(s), a); }
 static inline id msg_id_dbl(id o, const char *s, double a) { return ((id (*)(id, SEL, double))objc_msgSend)(o, sel_registerName(s), a); }
 static inline id msg_id_rect(id o, const char *s, CGRect a) { return ((id (*)(id, SEL, CGRect))objc_msgSend)(o, sel_registerName(s), a); }
 static inline void msg_void(id o, const char *s) { ((void (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
@@ -25,6 +26,8 @@ static inline void msg_void_long(id o, const char *s, long a) { ((void (*)(id, S
 static inline void msg_void_dbl(id o, const char *s, double a) { ((void (*)(id, SEL, double))objc_msgSend)(o, sel_registerName(s), a); }
 static inline void msg_void_rect(id o, const char *s, CGRect a) { ((void (*)(id, SEL, CGRect))objc_msgSend)(o, sel_registerName(s), a); }
 static inline void msg_void_rect_bool(id o, const char *s, CGRect a, signed char b) { ((void (*)(id, SEL, CGRect, signed char))objc_msgSend)(o, sel_registerName(s), a, b); }
+static inline signed char msg_bool(id o, const char *s) { return ((signed char (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
+static inline double msg_dbl(id o, const char *s) { return ((double (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
 static inline long msg_long(id o, const char *s) { return ((long (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
 static inline unsigned long msg_ulong(id o, const char *s) { return ((unsigned long (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
 static inline CGRect msg_rect(id o, const char *s) { return ((CGRect (*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
