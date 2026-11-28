@@ -779,6 +779,8 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 	_panelReveals = _spaceTargetCount ? calloc(_spaceTargetCount, sizeof(*_panelReveals)) : NULL;
 	_panelRevealCount = _panelReveals ? _spaceTargetCount : 0;
 	current = [NSMutableIndexSet new];
+	pid_t finder = [NSRunningApplication
+	    runningApplicationsWithBundleIdentifier:@"com.apple.finder"].firstObject.processIdentifier;
 	for (i = 0; i < _spaceTargetCount; i++) {
 		BOOL active = mak4_space_current(&_spaceTargets[i], _spaceTopology);
 		double reveal = 1.0;
@@ -792,7 +794,7 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 			    _spaceTargets[i].space, 0) : 0.0;
 		if (_panelReveals)
 			_panelReveals[i] = reveal;
-		mak4_space_select_owner(&_spaceState, key, active ? front : 0);
+		mak4_space_select_owner(&_spaceState, key, active ? front : finder);
 	}
 	_currentPanels = current;
 	if (applyAppearance) {
@@ -1154,6 +1156,8 @@ childWithIdentifier(NSView *parent, NSString *identifier)
 			break;
 		}
 	}
+	if (!selected)
+		selected = [_menuSurfaces[@(pid)] firstObject];
 	if (!view.contentFits) {
 		[remote removeFromSuperview];
 		[titles removeFromSuperview];
@@ -2031,6 +2035,7 @@ appletsChanged(void *context)
 	}
 	if (refreshed)
 		[CATransaction flush];
+	_frontDirty = YES;
 	[self scheduleFrameRefreshWithCoverage:NO];
 }
 

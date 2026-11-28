@@ -592,6 +592,7 @@ layout(void)
 	    MSG(id, CLS("NSColor"), "whiteColor")));
 	build();
 	layoutsources(found, n);
+	publish(0);
 	visibility(active());
 }
 
