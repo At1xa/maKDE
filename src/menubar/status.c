@@ -158,9 +158,11 @@ static const short wakesubtype = 0x4d34;
 
 static struct mak4_hook backgroundhook, monitorhook, popuphook;
 static const char *const moduleclassname = "ControlCenterApp.ModuleWindow";
+static const char *const bannerclassname = "ControlCenterApp.SystemBannerWindow";
 static const char *const topleftencoding = "v32@0:8{CGPoint=dd}16";
+static const char *const setframeencoding = "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48";
 static const char *const monitorencoding = "@32@0:8Q16@?24";
-static struct mb_addhook modulehook, modulekeyhook;
+static struct mb_addhook modulehook, modulekeyhook, bannerhook;
 static const char replacedkey = 0;
 
 static void schedulelayout(void);
@@ -882,15 +884,59 @@ static BOOL modulecanbecomekey(id self, SEL selector) {
 	return installed ? NO : ((BOOL (*)(id, SEL))mb_addhook_next(&modulekeyhook, selector))(self, selector);
 }
 
+static id ivarobj(id obj, const char *name) {
+	Ivar iv = obj ? class_getInstanceVariable(object_getClass(obj), name) : NULL;
+	return iv ? object_getIvar(obj, iv) : 0;
+}
+
+static id bannerentry(id window) {
+	id controller = ivarobj(window, "controller");
+	id item = ivarobj(controller, "statusItem");
+	id sceneid = ivarobj(item, "_sceneIdentifier");
+	id fallback = 0;
+	for (unsigned long i = 0; i < mak4_count(entries); i++) {
+		id entry = mak4_at(entries, i);
+		Entry *d = data(entry);
+		if (!slotshown(entry)) continue;
+		if ((item && itemof(entry) == item) || (sceneid && d->scene && mb_eq(d->scene, sceneid)))
+			return entry;
+		if (!fallback && d->applet && !strcmp(d->applet, "controlcenter"))
+			fallback = entry;
+	}
+	return fallback;
+}
+
+static void bannersetframe(id self, SEL selector, CGRect frame, BOOL display) {
+	IMP next = mb_addhook_next(&bannerhook, selector);
+	id entry;
+	if (installed && entries && frame.size.width > 0 && frame.size.height > 0 && (entry = bannerentry(self))) {
+		Entry *d = data(entry);
+		CGRect screen = MSG(CGRect, slotscreen(entry), "frame");
+		int top = CGRectGetMidY(d->panelSlot) >= CGRectGetMidY(screen);
+		CGFloat edge = !isnan(d->popupEdge) ? d->popupEdge : top ? CGRectGetMinY(d->panelSlot) : CGRectGetMaxY(d->panelSlot);
+		struct PopupMargin margin = {0};
+		CGPoint pt = popup_place(d->panelSlot, edge, screen, frame.size, margin, d->popupSpacing);
+		frame.origin.x = pt.x;
+		frame.origin.y = pt.y - frame.size.height;
+	}
+	((void (*)(id, SEL, CGRect, BOOL))next)(self, selector, frame, display);
+}
+
 static int hookmodules(void) {
-	Class type = objc_getClass(moduleclassname), window = objc_getClass("NSWindow");
+	Class type = objc_getClass(moduleclassname), banner = objc_getClass(bannerclassname), window = objc_getClass("NSWindow");
 	Method basem = class_getInstanceMethod(window, sel_registerName("setFrameTopLeftPoint:"));
+	Method framebase = class_getInstanceMethod(window, sel_registerName("setFrame:display:"));
+	int ok;
+	if (banner && !bannerhook.hooked && framebase && MSG1(BOOL, (id)banner, "isSubclassOfClass:", Class, window) &&
+	    !strcmp(method_getTypeEncoding(framebase), setframeencoding))
+		mb_addhook_install(&bannerhook, banner, "setFrame:display:", setframeencoding, (IMP)bannersetframe);
 	if (modulehook.hooked)
 		return 1;
 	if (!type || !basem || !MSG1(BOOL, (id)type, "isSubclassOfClass:", Class, window) ||
 	    strcmp(method_getTypeEncoding(basem), topleftencoding))
 		return 0;
-	return mb_addhook_install(&modulehook, type, "setFrameTopLeftPoint:", topleftencoding, (IMP)modulesettopleft);
+	ok = mb_addhook_install(&modulehook, type, "setFrameTopLeftPoint:", topleftencoding, (IMP)modulesettopleft);
+	return ok;
 }
 
 static void unhookmodules(int final) {
@@ -898,6 +944,7 @@ static void unhookmodules(int final) {
 	mak4_assign(&modules, 0);
 	mak4_assign(&moduleanchors, 0);
 	mb_addhook_remove(&modulehook, "setFrameTopLeftPoint:", (IMP)modulesettopleft, final);
+	mb_addhook_remove(&bannerhook, "setFrame:display:", (IMP)bannersetframe, final);
 }
 
 static id viewtree(id view, unsigned depth, unsigned *remaining) {
