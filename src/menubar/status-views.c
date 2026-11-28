@@ -35,14 +35,8 @@ static id itemroot(id view, CGRect *slot) {
 	return window && !mak4_status_model_context(window) ? 0 : calls.root(view, slot);
 }
 static void mark(id view) { id r; if ((r = itemroot(view, NULL))) calls.mark(r); }
-static void needsdisplay(id self, SEL selector, BOOL value) {
-	((void (*)(id, SEL, BOOL))hooks[HOOK_NEEDS_DISPLAY].original)(self, selector, value);
-	if (value) mark(self);
-}
-static void needsdisplayinrect(id self, SEL selector, CGRect rect) {
-	((void (*)(id, SEL, CGRect))hooks[HOOK_NEEDS_DISPLAY_IN_RECT].original)(self, selector, rect);
-	mark(self);
-}
+static void needsdisplay(id self, SEL s, BOOL v) { ((void (*)(id, SEL, BOOL))hooks[HOOK_NEEDS_DISPLAY].original)(self, s, v); if (v) mark(self); }
+static void needsdisplayinrect(id self, SEL s, CGRect r) { ((void (*)(id, SEL, CGRect))hooks[HOOK_NEEDS_DISPLAY_IN_RECT].original)(self, s, r); mark(self); }
 static int scratchfocus(id self) {
 	id window;
 	if (rendering) return 0;
@@ -50,108 +44,74 @@ static int scratchfocus(id self) {
 	return !window || MSG(long, window, "windowNumber") == -1 || itemroot(self, NULL);
 }
 
-static void
-lockfocus(id self, SEL selector)
-{
-	CGColorSpaceRef space;
+static void lockfocus(id self, SEL selector) {
 	id graphics = CLS("NSGraphicsContext");
-
-	if (!scratchfocus(self)) {
-		((void (*)(id, SEL))hooks[HOOK_LOCK_FOCUS].original)(self, selector);
-		return;
-	}
+	if (!scratchfocus(self)) { ((void (*)(id, SEL))hooks[HOOK_LOCK_FOCUS].original)(self, selector); return; }
 	if (!scratch) {
-		space = CGColorSpaceCreateDeviceRGB();
-		scratch = CGBitmapContextCreate(NULL, 1, 1, 8, 4, space,
-		    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
+		CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+		scratch = CGBitmapContextCreate(NULL, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
 		CGColorSpaceRelease(space);
 	}
 	MSG(void, graphics, "saveGraphicsState");
 	if (scratch) {
 		CGContextSaveGState(scratch);
-		MSG1(void, graphics, "setCurrentContext:", id, MSG2(id, graphics,
-		    "graphicsContextWithCGContext:flipped:", CGContextRef, scratch,
-		    BOOL, MSG(BOOL, self, "isFlipped")));
+		MSG1(void, graphics, "setCurrentContext:", id, MSG2(id, graphics, "graphicsContextWithCGContext:flipped:",
+		    CGContextRef, scratch, BOOL, MSG(BOOL, self, "isFlipped")));
 	}
 }
 
-static void
-unlockfocus(id self, SEL selector)
-{
-	if (!scratchfocus(self)) {
-		((void (*)(id, SEL))hooks[HOOK_UNLOCK_FOCUS].original)(self, selector);
-		return;
-	}
-	if (scratch)
-		CGContextRestoreGState(scratch);
+static void unlockfocus(id self, SEL selector) {
+	if (!scratchfocus(self)) { ((void (*)(id, SEL))hooks[HOOK_UNLOCK_FOCUS].original)(self, selector); return; }
+	if (scratch) CGContextRestoreGState(scratch);
 	MSG(void, CLS("NSGraphicsContext"), "restoreGraphicsState");
 }
 
 static BOOL yes(id self, SEL selector) { (void)self; (void)selector; return YES; }
 static BOOL no(id self, SEL selector) { (void)self; (void)selector; return NO; }
 
-static void
-anchorgone(id self, SEL selector)
-{
+static void anchorgone(id self, SEL selector) {
 	struct objc_super super = {self, objc_getClass("NSWindow")};
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, selector);
 	anchorslive--;
 }
 
-static Class
-createanchor(void)
-{
+static Class createanchor(void) {
 	Class type = mak4_class_allocate(objc_getClass("NSWindow"), "MAK4StatusAnchor_", &anchorclass);
-
-	if (!type)
-		return Nil;
+	if (!type) return Nil;
 	if (!mak4_class_method(type, "isVisible", (IMP)yes, NULL) ||
 	    !mak4_class_method(type, "canBecomeKeyWindow", (IMP)no, NULL) ||
 	    !mak4_class_method(type, "dealloc", (IMP)anchorgone, NULL)) {
-		objc_disposeClassPair(type);
-		return Nil;
+		objc_disposeClassPair(type); return Nil;
 	}
 	objc_registerClassPair(type);
 	return type;
 }
 
-static id
-anchorfor(id root, CGRect slot)
-{
+static id anchorfor(id root, CGRect slot) {
 	id anchor = MSG1(id, anchors, "objectForKey:", id, root);
-
-	if (anchor || (!anchorclass && !(anchorclass = createanchor())))
-		return anchor;
-	anchor = MSG(id, (id)anchorclass, "alloc");
+	if (anchor || (!anchorclass && !(anchorclass = createanchor()))) return anchor;
+	if (!(anchor = MSG(id, (id)anchorclass, "alloc"))) return 0;
 	anchorslive++;
 	if (!(anchor = MSG4(id, anchor, "initWithContentRect:styleMask:backing:defer:",
-	    CGRect, slot, unsigned long, BORDERLESS, unsigned long, BUFFERED, BOOL, YES)))
-		return 0;
+	    CGRect, slot, unsigned long, BORDERLESS, unsigned long, BUFFERED, BOOL, YES))) return 0;
 	MSG1(void, anchor, "setReleasedWhenClosed:", BOOL, NO);
 	MSG2(void, anchors, "setObject:forKey:", id, anchor, id, root);
 	CFRelease(anchor);
 	return anchor;
 }
 
-static void
-showpopover(id self, SEL selector, CGRect rect, id view, unsigned long edge)
-{
+static void showpopover(id self, SEL selector, CGRect rect, id view, unsigned long edge) {
 	id anchor, root;
 	CGRect slot;
-
 	if ((root = itemroot(view, &slot))) {
-		if (empty(slot) || !(anchor = anchorfor(root, slot)))
-			return;
+		if (empty(slot) || !(anchor = anchorfor(root, slot))) return;
 		rect = MSG2(CGRect, view, "convertRect:toView:", CGRect, rect, id, root);
 		view = MSG(id, anchor, "contentView");
 	}
-	((void (*)(id, SEL, CGRect, id, unsigned long))hooks[HOOK_POPOVER].original)(
-	    self, selector, rect, view, edge);
+	((void (*)(id, SEL, CGRect, id, unsigned long))hooks[HOOK_POPOVER].original)(self, selector, rect, view, edge);
 }
 
-void
-mak4_status_views_hook(const struct StatusViewCalls *c)
-{
+void mak4_status_views_hook(const struct StatusViewCalls *c) {
 	const struct { const char *cls, *sel, *enc; IMP imp; } table[HOOK_COUNT] = {
 		{"NSView", "setNeedsDisplay:", "v20@0:8B16", (IMP)needsdisplay},
 		{"NSView", "setNeedsDisplayInRect:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16", (IMP)needsdisplayinrect},
@@ -159,12 +119,9 @@ mak4_status_views_hook(const struct StatusViewCalls *c)
 		{"NSView", "unlockFocus", "v16@0:8", (IMP)unlockfocus},
 		{"NSPopover", "showRelativeToRect:ofView:preferredEdge:", "v64@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48Q56", (IMP)showpopover},
 	};
-	int i;
-
 	calls = *c;
-	if (!anchors)
-		anchors = MSG(id, mb_weakmap(), "retain");
-	for (i = 0; i < HOOK_COUNT; i++)
+	if (!anchors) anchors = MSG(id, mb_weakmap(), "retain");
+	for (int i = 0; i < HOOK_COUNT; i++)
 		mb_hook_admit(&hooks[i], table[i].cls, table[i].sel, table[i].enc, 0, 0, table[i].imp);
 }
 

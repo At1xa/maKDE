@@ -10,62 +10,38 @@
 
 #include "status-pixels.h"
 
-size_t
-mak4_status_pixels_row(size_t width, size_t height)
-{
+size_t mak4_status_pixels_row(size_t width, size_t height) {
 	size_t row;
-
-	if (!width || !height || width > UINT32_MAX / 4 || height > UINT32_MAX)
-		return 0;
+	if (!width || !height || width > UINT32_MAX / 4 || height > UINT32_MAX) return 0;
 	row = IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * 4);
 	return (!row || height > INT64_MAX / row || height > SIZE_MAX / row) ? 0 : row;
 }
 
-IOSurfaceRef
-mak4_status_pixels_create(size_t width, size_t height)
-{
+IOSurfaceRef mak4_status_pixels_create(size_t width, size_t height) {
 	const void *keys[] = {
 		kIOSurfaceWidth, kIOSurfaceHeight, kIOSurfaceBytesPerElement,
 		kIOSurfaceBytesPerRow, kIOSurfaceAllocSize, kIOSurfacePixelFormat
 	};
-	int64_t values[6];
+	size_t row = mak4_status_pixels_row(width, height);
+	if (!row) return NULL;
+	int64_t values[6] = {(int64_t)width, (int64_t)height, 4, (int64_t)row, (int64_t)(row * height), 0x42475241};
 	CFNumberRef numbers[6];
-	CFDictionaryRef properties;
-	IOSurfaceRef surface;
-	size_t row = mak4_status_pixels_row(width, height), i;
-
-	if (!row)
-		return NULL;
-	values[0] = (int64_t)width;
-	values[1] = (int64_t)height;
-	values[2] = 4;
-	values[3] = (int64_t)row;
-	values[4] = (int64_t)(row * height);
-	values[5] = 0x42475241;
-	for (i = 0; i < 6; i++)
-		numbers[i] = CFNumberCreate(NULL, kCFNumberSInt64Type, &values[i]);
-	properties = CFDictionaryCreate(NULL, keys, (const void **)numbers, 6,
+	for (size_t i = 0; i < 6; i++) numbers[i] = CFNumberCreate(NULL, kCFNumberSInt64Type, &values[i]);
+	CFDictionaryRef props = CFDictionaryCreate(NULL, keys, (const void **)numbers, 6,
 	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-	surface = IOSurfaceCreate(properties);
-	CFRelease(properties);
-	for (i = 0; i < 6; i++)
-		CFRelease(numbers[i]);
+	IOSurfaceRef surface = IOSurfaceCreate(props);
+	CFRelease(props);
+	for (size_t i = 0; i < 6; i++) CFRelease(numbers[i]);
 	return surface;
 }
 
-kern_return_t
-mak4_status_send_pixels(mach_port_t host, uint64_t identity,
-    IOSurfaceRef surface, mach_port_t control)
-{
-	struct Mak4StatusPixels message;
+kern_return_t mak4_status_send_pixels(mach_port_t host, uint64_t identity, IOSurfaceRef surface, mach_port_t control) {
+	struct Mak4StatusPixels message = {0};
 	mach_port_t port;
 	kern_return_t result;
 
-	if (control != MACH_PORT_NULL && !MACH_PORT_VALID(control))
-		return KERN_INVALID_RIGHT;
-	if (!MACH_PORT_VALID(port = IOSurfaceCreateMachPort(surface)))
-		return KERN_RESOURCE_SHORTAGE;
-	memset(&message, 0, sizeof(message));
+	if (control != MACH_PORT_NULL && !MACH_PORT_VALID(control)) return KERN_INVALID_RIGHT;
+	if (!MACH_PORT_VALID(port = IOSurfaceCreateMachPort(surface))) return KERN_RESOURCE_SHORTAGE;
 	message.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND,
 	    control != MACH_PORT_NULL ? MACH_MSG_TYPE_MAKE_SEND : 0) | MACH_MSGH_BITS_COMPLEX;
 	message.header.msgh_remote_port = host;
@@ -90,37 +66,27 @@ mak4_status_send_pixels(mach_port_t host, uint64_t identity,
 	return result;
 }
 
-static kern_return_t
-publish(const char *service, mach_port_t *host, mach_port_t control,
-    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current, int *published)
-{
+static kern_return_t publish(const char *service, mach_port_t *host, mach_port_t control,
+    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current, int *published) {
 	kern_return_t result;
 	mach_port_type_t type;
-
 	*published = 0;
-	if (!candidate)
-		return KERN_INVALID_ARGUMENT;
+	if (!candidate) return KERN_INVALID_ARGUMENT;
 	if (!service) {
-		if (mach_port_type(mach_task_self(), *host, &type) != KERN_SUCCESS ||
-		    !(type & MACH_PORT_TYPE_SEND))
+		if (mach_port_type(mach_task_self(), *host, &type) != KERN_SUCCESS || !(type & MACH_PORT_TYPE_SEND))
 			return MACH_SEND_INVALID_DEST;
 		if (control != MACH_PORT_NULL &&
-		    (mach_port_type(mach_task_self(), control, &type) != KERN_SUCCESS ||
-		    !(type & MACH_PORT_TYPE_RECEIVE)))
+		    (mach_port_type(mach_task_self(), control, &type) != KERN_SUCCESS || !(type & MACH_PORT_TYPE_RECEIVE)))
 			return KERN_INVALID_RIGHT;
 	}
-	if (candidate == *current)
-		return KERN_SUCCESS;
-	if (service && !MACH_PORT_VALID(*host) &&
-	    (result = bootstrap_look_up(bootstrap_port, service, host)) != KERN_SUCCESS)
+	if (candidate == *current) return KERN_SUCCESS;
+	if (service && !MACH_PORT_VALID(*host) && (result = bootstrap_look_up(bootstrap_port, service, host)) != KERN_SUCCESS)
 		return result;
 	result = mak4_status_send_pixels(*host, identity, candidate, control);
 	if (result == KERN_SUCCESS) {
 		CFRetain(candidate);
-		if (*current)
-			CFRelease(*current);
-		*current = candidate;
-		*published = 1;
+		if (*current) CFRelease(*current);
+		*current = candidate; *published = 1;
 	} else if (service && result != MACH_SEND_TIMED_OUT) {
 		mach_port_deallocate(mach_task_self(), *host);
 		*host = MACH_PORT_NULL;
@@ -128,99 +94,67 @@ publish(const char *service, mach_port_t *host, mach_port_t control,
 	return result;
 }
 
-kern_return_t
-mak4_status_publish_pixels_to(mach_port_t host, mach_port_t control,
-    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current, int *published)
-{
+kern_return_t mak4_status_publish_pixels_to(mach_port_t host, mach_port_t control,
+    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current, int *published) {
 	return publish(NULL, &host, control, identity, candidate, current, published);
 }
 
-kern_return_t
-mak4_status_publish_pixels(const char *service, mach_port_t *host,
-    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current, int *published)
-{
+kern_return_t mak4_status_publish_pixels(const char *service, mach_port_t *host,
+    uint64_t identity, IOSurfaceRef candidate, IOSurfaceRef *current, int *published) {
 	return publish(service, host, MACH_PORT_NULL, identity, candidate, current, published);
 }
 
-kern_return_t
-mak4_status_receive_pixels(mach_port_t port, mach_msg_timeout_t timeout,
-    pid_t *owner, uint64_t *identity, IOSurfaceRef *surface, mach_port_t *control)
-{
+kern_return_t mak4_status_receive_pixels(mach_port_t port, mach_msg_timeout_t timeout,
+    pid_t *owner, uint64_t *identity, IOSurfaceRef *surface, mach_port_t *control) {
 	union { mach_msg_header_t header; unsigned char bytes[sizeof(struct Mak4StatusPixels) + MAX_TRAILER_SIZE]; } message;
 	struct Mak4StatusPixels *frame;
 	mach_msg_audit_trailer_t *audit;
 	kern_return_t result;
 
-	*surface = NULL;
-	*owner = 0;
-	*identity = 0;
+	*surface = NULL; *owner = 0; *identity = 0;
 	if (control) *control = MACH_PORT_NULL;
 	result = mach_msg(&message.header, MACH_RCV_MSG | MACH_RCV_TIMEOUT |
-	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) |
-	    MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
+	    MACH_RCV_TRAILER_TYPE(MACH_MSG_TRAILER_FORMAT_0) | MACH_RCV_TRAILER_ELEMENTS(MACH_RCV_TRAILER_AUDIT),
 	    0, sizeof(message), port, timeout, MACH_PORT_NULL);
-	if (result != MACH_MSG_SUCCESS)
-		return result;
+	if (result != MACH_MSG_SUCCESS) return result;
 	frame = (struct Mak4StatusPixels *)&message;
 	result = KERN_INVALID_ARGUMENT;
-	if (message.header.msgh_id != MAK4_STATUS_PIXELS ||
-	    message.header.msgh_size != sizeof(*frame) ||
-	    !(message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) ||
-	    frame->body.msgh_descriptor_count != 1 ||
-	    frame->surface.type != MACH_MSG_PORT_DESCRIPTOR ||
-	    frame->surface.disposition != MACH_MSG_TYPE_PORT_SEND)
+	if (message.header.msgh_id != MAK4_STATUS_PIXELS || message.header.msgh_size != sizeof(*frame) ||
+	    !(message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) || frame->body.msgh_descriptor_count != 1 ||
+	    frame->surface.type != MACH_MSG_PORT_DESCRIPTOR || frame->surface.disposition != MACH_MSG_TYPE_PORT_SEND)
 		goto done;
 	if (message.header.msgh_remote_port != MACH_PORT_NULL &&
 	    (!MACH_PORT_VALID(message.header.msgh_remote_port) ||
 	    MACH_MSGH_BITS_REMOTE(message.header.msgh_bits) != MACH_MSG_TYPE_PORT_SEND))
 		goto done;
 	audit = (mach_msg_audit_trailer_t *)(message.bytes + round_msg(message.header.msgh_size));
-	if (audit->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 ||
-	    audit->msgh_trailer_size < sizeof(*audit) ||
-	    audit_token_to_euid(audit->msgh_audit) != geteuid())
+	if (audit->msgh_trailer_type != MACH_MSG_TRAILER_FORMAT_0 || audit->msgh_trailer_size < sizeof(*audit) ||
+	    audit_token_to_euid(audit->msgh_audit) != geteuid() || !(*surface = IOSurfaceLookupFromMachPort(frame->surface.name)))
 		goto done;
-	if (!(*surface = IOSurfaceLookupFromMachPort(frame->surface.name)))
-		goto done;
-	if (IOSurfaceGetPixelFormat(*surface) != 0x42475241) {
-		CFRelease(*surface);
-		*surface = NULL;
-		goto done;
-	}
+	if (IOSurfaceGetPixelFormat(*surface) != 0x42475241) { CFRelease(*surface); *surface = NULL; goto done; }
 	*owner = audit_token_to_pid(audit->msgh_audit);
 	*identity = frame->identity;
-	if (control) {
-		*control = message.header.msgh_remote_port;
-		message.header.msgh_remote_port = MACH_PORT_NULL;
-	}
+	if (control) { *control = message.header.msgh_remote_port; message.header.msgh_remote_port = MACH_PORT_NULL; }
 	result = KERN_SUCCESS;
 done:
 	mach_msg_destroy(&message.header);
 	return result;
 }
 
-int
-mak4_status_pixels_available(const char *service)
-{
+int mak4_status_pixels_available(const char *service) {
 	mach_port_t port = MACH_PORT_NULL;
-	kern_return_t result = bootstrap_look_up(bootstrap_port, service, &port);
-
-	if (result == KERN_SUCCESS)
-		mach_port_deallocate(mach_task_self(), port);
-	return result == KERN_SUCCESS;
+	kern_return_t r = bootstrap_look_up(bootstrap_port, service, &port);
+	if (r == KERN_SUCCESS) mach_port_deallocate(mach_task_self(), port);
+	return r == KERN_SUCCESS;
 }
 
-kern_return_t
-mak4_status_pixels_listen(const char *name, mach_port_t *port)
-{
+kern_return_t mak4_status_pixels_listen(const char *name, mach_port_t *port) {
 	name_t service;
 	kern_return_t result;
-
 	*port = MACH_PORT_NULL;
-	if (strlen(name) >= sizeof(service))
-		return KERN_INVALID_ARGUMENT;
+	if (!name || strlen(name) >= sizeof(service)) return KERN_INVALID_ARGUMENT;
 	memcpy(service, name, strlen(name) + 1);
-	if ((result = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, port)) != KERN_SUCCESS)
-		return result;
+	if ((result = mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, port)) != KERN_SUCCESS) return result;
 	result = mach_port_insert_right(mach_task_self(), *port, *port, MACH_MSG_TYPE_MAKE_SEND);
 	if (result == KERN_SUCCESS) {
 #pragma clang diagnostic push
@@ -236,40 +170,29 @@ mak4_status_pixels_listen(const char *name, mach_port_t *port)
 	return result;
 }
 
-kern_return_t
-mak4_status_pixels_close(mach_port_t port)
-{
-	kern_return_t result = mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
-	return result == KERN_SUCCESS ? mach_port_deallocate(mach_task_self(), port) : result;
+kern_return_t mak4_status_pixels_close(mach_port_t port) {
+	kern_return_t r = mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_RECEIVE, -1);
+	return r == KERN_SUCCESS ? mach_port_deallocate(mach_task_self(), port) : r;
 }
 
 static uint8_t active[256][256];
 static int activebuilt;
 
-void
-mak4_status_pixels_highlight(unsigned char *pixels, size_t stride, size_t width, size_t height)
-{
-	unsigned char *p, *end;
-	const uint8_t *row;
-	size_t y;
-
+void mak4_status_pixels_highlight(unsigned char *pixels, size_t stride, size_t width, size_t height) {
 	if (!activebuilt) {
-		int a, c;
-		for (a = 1; a < 256; a++) {
+		for (int a = 1; a < 256; a++) {
 			double exponent = 1 / (2 * fmax(0.25, 0.7 * a / 255.0) + 0.5);
-			for (c = 0; c < 256; c++)
+			for (int c = 0; c < 256; c++)
 				active[a][c] = (uint8_t)lround(fmin(1, pow(c / 255.0, exponent)) * 255);
 		}
 		activebuilt = 1;
 	}
-	for (y = 0; y < height; y++) {
-		p = pixels + y * stride;
-		for (end = p + width * 4; p < end; p += 4)
+	for (size_t y = 0; y < height; y++) {
+		unsigned char *p = pixels + y * stride, *end = p + width * 4;
+		for (; p < end; p += 4)
 			if (p[3]) {
-				row = active[p[3]];
-				p[0] = row[p[0]];
-				p[1] = row[p[1]];
-				p[2] = row[p[2]];
+				const uint8_t *row = active[p[3]];
+				p[0] = row[p[0]]; p[1] = row[p[1]]; p[2] = row[p[2]];
 			}
 	}
 }

@@ -482,7 +482,7 @@ static int has_locked(struct mak4_status_host *host, const char *name) {
 #define WITH_HOST(host, def, body) do { \
 	if (!(host)) return (def); \
 	pthread_mutex_lock(&(host)->lock); \
-	body; \
+	{ body; } \
 	pthread_mutex_unlock(&(host)->lock); \
 } while (0)
 

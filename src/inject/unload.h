@@ -44,10 +44,14 @@ static void mak4_unload_now(void *context) {
 	mak4_unload_address = u->address; mak4_unload_port = u->port;
 	dispatch_group_enter(mak4_unload_completion); dispatch_retain(mak4_unload_completion);
 	*u->pending = 2;
+	/* Pass system symbols directly: the dylib unmaps before the final steps run. */
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wcast-function-type-mismatch"
 	mak4_unload_step(u->group, u->handle, (dispatch_function_t)dlclose);
 	mak4_unload_step(u->group, u->handle, (dispatch_function_t)dlclose);
 	mak4_unload_step(u->group, mak4_unload_completion, (dispatch_function_t)dispatch_group_leave);
 	mak4_unload_step(u->group, mak4_unload_completion, (dispatch_function_t)dispatch_release);
+#pragma clang diagnostic pop
 	free(u);
 }
 

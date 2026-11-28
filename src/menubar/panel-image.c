@@ -13,38 +13,25 @@
 
 #define ASSET_LIMIT 4
 
-struct asset_entry {
-	char *id;
-	struct mak4_frame_assets *assets;
-	unsigned refs;
-};
+struct asset_entry { char *id; struct mak4_frame_assets *assets; unsigned refs; };
 
 static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct mak4_raster_cache images;
 static struct asset_entry *asset_cache[ASSET_LIMIT];
 static size_t asset_count;
 
-static void
-set_err(char *error, size_t size, const char *msg)
-{
-	if (error && size)
-		snprintf(error, size, "%s", msg ? msg : "");
+static void set_err(char *error, size_t size, const char *msg) {
+	if (error && size) snprintf(error, size, "%s", msg ? msg : "");
 }
 
-static const char *
-side_of(const char *location, char *error, size_t size)
-{
+static const char *side_of(const char *location, char *error, size_t size) {
 	if (location && (!strcmp(location, "top") || !strcmp(location, "bottom")))
 		return !strcmp(location, "top") ? "north" : "south";
-	if (error && size)
-		snprintf(error, size, "Unsupported panel location: %s",
-		    location ? location : "(null)");
+	if (error && size) snprintf(error, size, "Unsupported panel location: %s", location ? location : "(null)");
 	return NULL;
 }
 
-static void
-asset_release(struct asset_entry *entry)
-{
+static void asset_release(struct asset_entry *entry) {
 	if (entry && __atomic_sub_fetch(&entry->refs, 1, __ATOMIC_ACQ_REL) == 0) {
 		mak4_frame_assets_close(entry->assets);
 		free(entry->id);
@@ -53,184 +40,112 @@ asset_release(struct asset_entry *entry)
 }
 
 /* Caller holds cache_lock; returned entry has +1 ref for the caller. */
-static struct asset_entry *
-load_assets(const char *directory, const char *side, char *error, size_t size)
-{
+static struct asset_entry *load_assets(const char *directory, const char *side, char *error, size_t size) {
 	size_t dlen = strlen(directory), slen = strlen(side), i;
-	char *id = malloc(dlen + 1 + slen + 1);
+	char *id = malloc(dlen + slen + 2);
 	struct mak4_frame_assets *loaded;
 	struct asset_entry *entry;
 
-	if (!id) {
-		set_err(error, size, "Out of memory");
-		return NULL;
-	}
-	memcpy(id, directory, dlen);
-	id[dlen] = '\n';
-	memcpy(id + dlen + 1, side, slen + 1);
+	if (!id) { set_err(error, size, "Out of memory"); return NULL; }
+	memcpy(id, directory, dlen); id[dlen] = '\n'; memcpy(id + dlen + 1, side, slen + 1);
 	for (i = 0; i < asset_count; i++) {
-		if (!strcmp(asset_cache[i]->id, id)) {
-			entry = asset_cache[i];
-			if (i + 1 < asset_count) {
-				memmove(&asset_cache[i], &asset_cache[i + 1],
-				    (asset_count - 1 - i) * sizeof(*asset_cache));
-				asset_cache[asset_count - 1] = entry;
-			}
-			free(id);
-			__atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
-			return entry;
+		if (strcmp(asset_cache[i]->id, id)) continue;
+		entry = asset_cache[i];
+		if (i + 1 < asset_count) {
+			memmove(&asset_cache[i], &asset_cache[i + 1], (asset_count - 1 - i) * sizeof(*asset_cache));
+			asset_cache[asset_count - 1] = entry;
 		}
-	}
-	if (!(loaded = mak4_frame_assets_open_side(directory, side, error, size))) {
 		free(id);
-		return NULL;
+		__atomic_add_fetch(&entry->refs, 1, __ATOMIC_RELAXED);
+		return entry;
 	}
+	if (!(loaded = mak4_frame_assets_open_side(directory, side, error, size))) { free(id); return NULL; }
 	if (!(entry = malloc(sizeof(*entry)))) {
-		mak4_frame_assets_close(loaded);
-		free(id);
-		set_err(error, size, "Out of memory");
-		return NULL;
+		mak4_frame_assets_close(loaded); free(id); set_err(error, size, "Out of memory"); return NULL;
 	}
-	entry->id = id;
-	entry->assets = loaded;
-	entry->refs = 2; /* 1 for cache, 1 for caller */
+	*entry = (struct asset_entry){id, loaded, 2};
 	if (asset_count == ASSET_LIMIT) {
 		asset_release(asset_cache[0]);
 		memmove(&asset_cache[0], &asset_cache[1], (ASSET_LIMIT - 1) * sizeof(*asset_cache));
 		asset_count--;
 	}
-	asset_cache[asset_count++] = entry;
-	return entry;
+	return asset_cache[asset_count++] = entry;
 }
 
-static CGImageRef
-cached_render(const char *directory, const char *location, unsigned borders,
-    double width, double height, double scale, unsigned is_mask, char *error, size_t size)
-{
+static CGImageRef cached_render(const char *directory, const char *location, unsigned borders,
+    double width, double height, double scale, unsigned is_mask, char *error, size_t size) {
 	const char *side;
 	struct mak4_raster_key key;
 	struct asset_entry *loaded;
 	CGImageRef found, rendered, existing, compact;
 
 	set_err(error, size, "");
-	if (!directory || !*directory) {
-		set_err(error, size, "Missing panel directory");
-		return NULL;
-	}
-	if (!(side = side_of(location, error, size)))
-		return NULL;
+	if (!directory || !*directory) { set_err(error, size, "Missing panel directory"); return NULL; }
+	if (!(side = side_of(location, error, size))) return NULL;
 	borders &= MAK4_BORDER_ALL;
-	key = (struct mak4_raster_key){
-		directory, width, height, scale, (unsigned)(!strcmp(side, "south")), borders, is_mask
-	};
+	key = (struct mak4_raster_key){directory, width, height, scale, (unsigned)(!strcmp(side, "south")), borders, is_mask};
 	pthread_mutex_lock(&cache_lock);
-	found = mak4_raster_get(&images, &key);
-	if (found) {
-		pthread_mutex_unlock(&cache_lock);
-		return found;
-	}
+	if ((found = mak4_raster_get(&images, &key))) { pthread_mutex_unlock(&cache_lock); return found; }
 	loaded = load_assets(directory, side, error, size);
 	pthread_mutex_unlock(&cache_lock);
-	if (!loaded)
-		return NULL;
+	if (!loaded) return NULL;
 	rendered = (is_mask ? mak4_frame_assets_render_mask : mak4_frame_assets_render_borders)(
 	    loaded->assets, side, width, height, scale, borders, error, size);
 	asset_release(loaded);
-	if (!rendered) {
-		if (error && size && !*error)
-			set_err(error, size, "Cannot render panel");
-		return NULL;
-	}
+	if (!rendered) { if (error && size && !*error) set_err(error, size, "Cannot render panel"); return NULL; }
 	if (is_mask == 2) {
 		compact = mak4_raster_stretch(rendered);
 		CGImageRelease(rendered);
-		if (!(rendered = compact)) {
-			set_err(error, size, "Cannot compact panel mask");
-			return NULL;
-		}
+		if (!(rendered = compact)) { set_err(error, size, "Cannot compact panel mask"); return NULL; }
 	}
 	pthread_mutex_lock(&cache_lock);
-	existing = mak4_raster_get(&images, &key);
-	if (existing) {
-		pthread_mutex_unlock(&cache_lock);
-		CGImageRelease(rendered);
-		return existing;
+	if ((existing = mak4_raster_get(&images, &key))) {
+		pthread_mutex_unlock(&cache_lock); CGImageRelease(rendered); return existing;
 	}
 	mak4_raster_put(&images, &key, rendered, MAK4_RASTER_BUDGET, MAK4_RASTER_ENTRIES);
 	pthread_mutex_unlock(&cache_lock);
 	return rendered;
 }
 
-__attribute__((visibility("hidden"))) CGImageRef
-mak4_panel_image(const char *directory, const char *location, unsigned borders,
-    double width, double height, double scale, char *error, size_t size)
-{
-	return cached_render(directory, location, borders, width, height, scale, 0, error, size);
-}
+__attribute__((visibility("hidden"))) CGImageRef mak4_panel_image(const char *d, const char *l,
+    unsigned b, double w, double h, double s, char *e, size_t n) { return cached_render(d, l, b, w, h, s, 0, e, n); }
+__attribute__((visibility("hidden"))) CGImageRef mak4_panel_mask(const char *d, const char *l,
+    unsigned b, double w, double h, double s, char *e, size_t n) { return cached_render(d, l, b, w, h, s, 1, e, n); }
+__attribute__((visibility("hidden"))) CGImageRef mak4_panel_stretch_mask(const char *d, const char *l,
+    unsigned b, double w, double h, double s, char *e, size_t n) { return cached_render(d, l, b, w, h, s, 2, e, n); }
 
-__attribute__((visibility("hidden"))) CGImageRef
-mak4_panel_mask(const char *directory, const char *location, unsigned borders,
-    double width, double height, double scale, char *error, size_t size)
-{
-	return cached_render(directory, location, borders, width, height, scale, 1, error, size);
-}
-
-__attribute__((visibility("hidden"))) CGImageRef
-mak4_panel_stretch_mask(const char *directory, const char *location, unsigned borders,
-    double width, double height, double scale, char *error, size_t size)
-{
-	return cached_render(directory, location, borders, width, height, scale, 2, error, size);
-}
-
-__attribute__((visibility("hidden"))) int
-mak4_panel_shadow(const char *directory, struct mak4_panel_shadow_assets *out,
-    char *error, size_t size)
-{
-	static const char *const names[8] = {
-	    "top", "topright", "right", "bottomright", "bottom", "bottomleft", "left", "topleft"
-	};
+__attribute__((visibility("hidden"))) int mak4_panel_shadow(const char *directory,
+    struct mak4_panel_shadow_assets *out, char *error, size_t size) {
+	static const char *const names[8] = {"top", "topright", "right", "bottomright", "bottom", "bottomleft", "left", "topleft"};
 	struct asset_entry *loaded;
 	struct mak4_frame_margins m;
 	char key[32];
 	const struct mak4_frame_piece *piece;
-	int i;
 
 	set_err(error, size, "");
-	if (!out)
-		return 0;
+	if (!out) return 0;
 	memset(out, 0, sizeof(*out));
-	if (!directory || !*directory) {
-		set_err(error, size, "Missing panel directory");
-		return 0;
-	}
+	if (!directory || !*directory) { set_err(error, size, "Missing panel directory"); return 0; }
 	pthread_mutex_lock(&cache_lock);
 	loaded = load_assets(directory, "shadow", error, size);
 	pthread_mutex_unlock(&cache_lock);
-	if (!loaded)
-		return 0;
-	for (i = 0; i < 8; i++) {
+	if (!loaded) return 0;
+	for (int i = 0; i < 8; i++) {
 		snprintf(key, sizeof(key), "shadow-%s", names[i]);
 		if (!(piece = mak4_frame_assets_find(loaded->assets, key))) {
-			if (error && size)
-				snprintf(error, size, "Missing panel piece: %s", key);
+			if (error && size) snprintf(error, size, "Missing panel piece: %s", key);
 			goto fail;
 		}
-		if (!piece->image) {
-			set_err(error, size, "Unexpected solid shadow tile");
-			goto fail;
-		}
+		if (!piece->image) { set_err(error, size, "Unexpected solid shadow tile"); goto fail; }
 		out->tiles[i] = CGImageRetain(piece->image);
-		out->sizes[i][0] = piece->w;
-		out->sizes[i][1] = piece->h;
+		out->sizes[i][0] = piece->w; out->sizes[i][1] = piece->h;
 	}
 	if (!mak4_frame_assets_margins(loaded->assets, "shadow", &m)) {
 		set_err(error, size, "Panel manifest has no shadow margins; re-export assets");
 		goto fail;
 	}
-	out->hints[0] = (int)lround(m.left);
-	out->hints[1] = (int)lround(m.top);
-	out->hints[2] = (int)lround(m.right);
-	out->hints[3] = (int)lround(m.bottom);
+	out->hints[0] = (int)lround(m.left); out->hints[1] = (int)lround(m.top);
+	out->hints[2] = (int)lround(m.right); out->hints[3] = (int)lround(m.bottom);
 	asset_release(loaded);
 	return 1;
 fail:
@@ -239,99 +154,55 @@ fail:
 	return 0;
 }
 
-__attribute__((visibility("hidden"))) void
-mak4_panel_shadow_release(struct mak4_panel_shadow_assets *out)
-{
-	int i;
-
-	if (!out)
-		return;
-	for (i = 0; i < 8; i++)
-		if (out->tiles[i]) {
-			CGImageRelease(out->tiles[i]);
-			out->tiles[i] = NULL;
-		}
+__attribute__((visibility("hidden"))) void mak4_panel_shadow_release(struct mak4_panel_shadow_assets *out) {
+	if (!out) return;
+	for (int i = 0; i < 8; i++) if (out->tiles[i]) { CGImageRelease(out->tiles[i]); out->tiles[i] = NULL; }
 }
 
-__attribute__((visibility("hidden"))) int
-mak4_panel_margins_err(const char *directory, const char *location,
-    double out[4], char *error, size_t size)
-{
+__attribute__((visibility("hidden"))) int mak4_panel_margins_err(const char *directory,
+    const char *location, double out[4], char *error, size_t size) {
 	const char *side;
 	struct asset_entry *loaded;
 	struct mak4_frame_margins m;
 	int ok;
 
 	set_err(error, size, "");
-	if (!directory || !*directory) {
-		set_err(error, size, "Missing panel directory");
-		return 0;
-	}
-	if (!(side = side_of(location, error, size)))
-		return 0;
+	if (!directory || !*directory) { set_err(error, size, "Missing panel directory"); return 0; }
+	if (!(side = side_of(location, error, size))) return 0;
 	pthread_mutex_lock(&cache_lock);
 	loaded = load_assets(directory, side, error, size);
 	pthread_mutex_unlock(&cache_lock);
-	if (!loaded)
-		return 0;
+	if (!loaded) return 0;
 	ok = mak4_frame_assets_margins(loaded->assets, side, &m);
 	asset_release(loaded);
 	if (!ok) {
-		if (error && size)
-			snprintf(error, size, "Panel manifest has no margins for %s; re-export assets", side);
+		if (error && size) snprintf(error, size, "Panel manifest has no margins for %s; re-export assets", side);
 		return 0;
 	}
-	out[0] = m.left;
-	out[1] = m.top;
-	out[2] = m.right;
-	out[3] = m.bottom;
+	out[0] = m.left; out[1] = m.top; out[2] = m.right; out[3] = m.bottom;
 	return 1;
 }
 
-__attribute__((visibility("hidden"))) int
-mak4_panel_margins(const char *directory, const char *location, double out[4])
-{
-	char err[256];
-	return mak4_panel_margins_err(directory, location, out, err, sizeof(err));
+__attribute__((visibility("hidden"))) int mak4_panel_margins(const char *d, const char *l, double out[4]) {
+	char err[256]; return mak4_panel_margins_err(d, l, out, err, sizeof(err));
 }
 
-__attribute__((visibility("hidden"))) void
-mak4_panel_cache_clear(void)
-{
-	size_t i;
-
+__attribute__((visibility("hidden"))) void mak4_panel_cache_clear(void) {
 	pthread_mutex_lock(&cache_lock);
 	mak4_raster_clear(&images);
-	for (i = 0; i < asset_count; i++) {
-		asset_release(asset_cache[i]);
-		asset_cache[i] = NULL;
-	}
+	for (size_t i = 0; i < asset_count; i++) { asset_release(asset_cache[i]); asset_cache[i] = NULL; }
 	asset_count = 0;
 	pthread_mutex_unlock(&cache_lock);
 }
 
-__attribute__((visibility("hidden"))) void
-mak4_panel_cache_usage(size_t *bytes, size_t *entries)
-{
-	pthread_mutex_lock(&cache_lock);
-	*bytes = images.bytes;
-	*entries = images.count;
-	pthread_mutex_unlock(&cache_lock);
+__attribute__((visibility("hidden"))) void mak4_panel_cache_usage(size_t *bytes, size_t *entries) {
+	pthread_mutex_lock(&cache_lock); *bytes = images.bytes; *entries = images.count; pthread_mutex_unlock(&cache_lock);
 }
 
-void
-mak4_panel_raster_use(struct mak4_raster_transition *transition,
-    CGImageRef image, int gap, int full_gap)
-{
-	pthread_mutex_lock(&cache_lock);
-	mak4_raster_transition_use(&images, transition, image, gap, full_gap);
-	pthread_mutex_unlock(&cache_lock);
+void mak4_panel_raster_use(struct mak4_raster_transition *t, CGImageRef img, int gap, int full_gap) {
+	pthread_mutex_lock(&cache_lock); mak4_raster_transition_use(&images, t, img, gap, full_gap); pthread_mutex_unlock(&cache_lock);
 }
 
-void
-mak4_panel_raster_settle(const struct mak4_raster_transition *transition)
-{
-	pthread_mutex_lock(&cache_lock);
-	mak4_raster_transition_settle(&images, transition);
-	pthread_mutex_unlock(&cache_lock);
+void mak4_panel_raster_settle(const struct mak4_raster_transition *t) {
+	pthread_mutex_lock(&cache_lock); mak4_raster_transition_settle(&images, t); pthread_mutex_unlock(&cache_lock);
 }

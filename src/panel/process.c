@@ -20,6 +20,7 @@ extern char **environ;
 
 static int identity(pid_t pid, char *out, size_t size) {
 	struct proc_bsdinfo info;
+	struct tm tm;
 	time_t start;
 	char *r, *w;
 	if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info)) {
@@ -29,9 +30,8 @@ static int identity(pid_t pid, char *out, size_t size) {
 	}
 	if (info.pbi_status == SZOMB || info.pbi_uid != getuid()) return 0;
 	start = (time_t)info.pbi_start_tvsec;
-	if (!strftime_l(out, size, "%a %b %e %H:%M:%S %Y", localtime(&start), LC_C_LOCALE)) return -1;
-	for (r = w = out; *r; r++)
-		if (*r != ' ' || w == out || w[-1] != ' ') *w++ = *r;
+	if (!localtime_r(&start, &tm) || !strftime_l(out, size, "%a %b %e %H:%M:%S %Y", &tm, LC_C_LOCALE)) return -1;
+	for (r = w = out; *r; r++) if (*r != ' ' || w == out || w[-1] != ' ') *w++ = *r;
 	*w = '\0';
 	return 1;
 }
