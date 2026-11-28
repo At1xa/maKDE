@@ -18,7 +18,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <limits.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -113,9 +112,7 @@ sibling_path(const char *base, const char *name, char *out, size_t size)
 static void
 write_text(const char *path, const char *text)
 {
-	FILE *fp = fopen(path, "w");
-
-	if (!fp || fputs(text, fp) < 0 || fclose(fp))
+	if (mak4_write_text(path, text) < 0)
 		die("write %s:", path);
 }
 
@@ -143,28 +140,6 @@ read_head(const char *path, char *buf, size_t cap)
 	}
 	buf[n] = '\0';
 	return n;
-}
-
-/* The first line of PATH without its newline, or NULL. */
-static char *
-first_line(const char *path)
-{
-	char *line = NULL;
-	size_t cap = 0;
-	ssize_t n;
-	FILE *fp = fopen(path, "r");
-
-	if (!fp)
-		return NULL;
-	n = getline(&line, &cap, fp);
-	fclose(fp);
-	if (n <= 0) {
-		free(line);
-		return NULL;
-	}
-	if (line[n - 1] == '\n')
-		line[n - 1] = '\0';
-	return line;
 }
 
 static int
@@ -327,31 +302,14 @@ copy_tree(const char *src, const char *dst)
 	closedir(d);
 }
 
-static int
-unlink_entry(const char *path, const struct stat *st, int type,
-    struct FTW *ftw)
-{
-	(void)st;
-	(void)ftw;
-	return type == FTW_DP ? rmdir(path) : unlink(path);
-}
-
-static void
-clear_tree(const char *path)
-{
-	if (nftw(path, unlink_entry, 16, FTW_DEPTH | FTW_PHYS) < 0 &&
-	    errno != ENOENT)
-		die("remove %s:", path);
-}
-
 static void
 sync_assets(const char *assets)
 {
 	/* Earlier installs named the copy after its theme. */
-	clear_tree(DEST "/oxygen");
+	mak4_remove_tree(DEST "/oxygen", 1);
 	if (same_tree(assets, DEST "/panel"))
 		return;
-	clear_tree(DEST "/panel");
+	mak4_remove_tree(DEST "/panel", 1);
 	copy_tree(assets, DEST "/panel");
 }
 
@@ -398,7 +356,7 @@ lldb_path(char *out, size_t size)
 		die("mkstemp:");
 	close(fd);
 	if (spawn_io((char *[]){"/usr/bin/xcrun", "-f", "lldb", NULL}, tmp,
-	    NULL) == 0 && (line = first_line(tmp))) {
+	    NULL) == 0 && (line = mak4_read_line(tmp, 1))) {
 		snprintf(out, size, "%s", line);
 		free(line);
 	}
@@ -557,23 +515,16 @@ record_for_pid(const char *path, pid_t target)
 	char *line, *rest, *end;
 	long pid;
 
-	if (!target || !(line = first_line(path)))
+	if (!target || !(line = mak4_read_line(path, 1)))
 		return NULL;
 	pid = strtol(line, &end, 10);
 	if (end == line || *end != ' ' || pid != target) {
 		free(line);
 		return NULL;
 	}
-	if (!(rest = strdup(end + 1)))
-		die("strdup:");
+	rest = copy_string(end + 1);
 	free(line);
 	return rest;
-}
-
-static char *
-record_for(const char *path)
-{
-	return record_for_pid(path, ws);
 }
 
 static void
@@ -661,8 +612,8 @@ replace(const char *cmd, const char *assets, const char *current,
 	int status;
 
 	sync_assets(assets);
-	blur = record_for(DEST "/kawase");
-	outputs = record_for(DEST "/outputs");
+	blur = record_for_pid(DEST "/kawase", ws);
+	outputs = record_for_pid(DEST "/outputs", ws);
 	/* A rebuilt runtime is a new image; the old one gives the menu bar
 	 * back first (it may already be off). */
 	if (loaded && strcmp(loaded, current)) {
@@ -744,7 +695,7 @@ overview_call(pid_t target, const char *dylib, const char *verb,
 		return 0;
 	}
 	unlink(out);
-	err = first_line(log);
+	err = mak4_read_line(log, 1);
 	if (err && unavailable && strstr(err, "runtime unavailable:")) {
 		*unavailable = 1;
 	} else if (err && missing_entry &&
@@ -864,12 +815,6 @@ load_wallpaper_into(const char *source, char *reply_out, size_t reply_cap)
 }
 
 static int
-load_wallpaper(const char *source)
-{
-	return load_wallpaper_into(source, NULL, 0);
-}
-
-static int
 overview_query(const char *verb, int cleanup)
 {
 	char reply[4096], *loaded;
@@ -910,7 +855,7 @@ load_overview(const char *cmd, const char *runtime)
 		return 0;
 	sibling_path(runtime, "overview-wallpaper.dylib", source,
 	    sizeof(source));
-	return load_wallpaper(source);
+	return load_wallpaper_into(source, NULL, 0);
 }
 
 int
@@ -974,7 +919,7 @@ main(int argc, char *argv[])
 	snprintf(current, sizeof(current), DEST "/runtime-%s.dylib", hash);
 	if (access(current, F_OK) < 0)
 		copy_file(runtime, current, 0755);
-	loaded = record_for(DEST "/loaded");
+	loaded = record_for_pid(DEST "/loaded", ws);
 	if (loaded && access(loaded, F_OK) < 0) {
 		free(loaded);
 		loaded = NULL;
