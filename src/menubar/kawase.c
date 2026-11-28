@@ -752,7 +752,7 @@ bufferready(id buffer)
 {
 	Ivar iv;
 
-	if (!buffer || number(buffer, sel.status) != 0)
+	if (!buffer || number(buffer, sel.status) > 1)
 		return 0;
 	iv = class_getInstanceVariable(object_getClass(buffer), "_currentCommandEncoder");
 	return !iv || !object_getIvar(buffer, iv);
