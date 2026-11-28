@@ -19,6 +19,7 @@
 #include "util.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
+#define remove_tree(p) mak4_remove_tree((p), 1)
 
 char *argv0 = "install";
 
@@ -36,12 +37,6 @@ is_file(const char *path)
 	struct stat st;
 
 	return stat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static void
-remove_tree(const char *path)
-{
-	mak4_remove_tree(path, 1);
 }
 
 static void

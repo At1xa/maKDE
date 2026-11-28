@@ -39,6 +39,9 @@
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
 #define starts_with mak4_starts
+#define write_text mak4_write_text
+#define silence_stdout() redirect(STDOUT_FILENO, -2)
+#define silence_stderr() redirect(STDERR_FILENO, -2)
 #define windowserver(v) windowserver_run((v), NULL)
 
 enum {
@@ -193,12 +196,6 @@ dir_exists(const char *path)
 	return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
 }
 
-static int
-write_text(const char *path, const char *text)
-{
-	return mak4_write_text(path, text);
-}
-
 static void
 touch(const char *path)
 {
@@ -302,17 +299,6 @@ redirect(int target, int spec)
 		_exit(127);
 	if (spec == -2)
 		close(fd);
-}
-
-static void
-silence_stdout(void)
-{
-	redirect(STDOUT_FILENO, -2);
-}
-static void
-silence_stderr(void)
-{
-	redirect(STDERR_FILENO, -2);
 }
 
 pid_t
@@ -610,121 +596,78 @@ cmd_usage(const char *cmd, FILE *out)
 		{ "on",
 		  "usage: mak4 [-v | --verbose] on\n\n"
 		  "Starts KDE panel, overview, Finder, and window buttons.\n"
-		  "Stops any standalone menu-bar or Dock overrides; leaves "
-		  "icon-theme unchanged.\n" },
+		  "Stops any standalone menu-bar or Dock overrides; leaves icon-theme unchanged.\n" },
 		{ "off",
 		  "usage: mak4 [-v | --verbose] off\n\n"
-		  "Stops active modules and restores modified native macOS "
-		  "state.\n"
-		  "Modules already off are skipped; icon-theme is restored "
-		  "separately.\n" },
+		  "Stops active modules and restores modified native macOS state.\n"
+		  "Modules already off are skipped; icon-theme is restored separately.\n" },
 		{ "status",
 		  "usage: mak4 [-v | --verbose] status\n\n"
-		  "Reports OK, NATV, HALT or FAIL for each module and native "
-		  "surface.\n" },
-		{ "build", "usage: mak4 build\n\n"
-		           "Rebuilds and updates the registered installation "
-		           "from its source "
-		           "checkout.\n"
-		           "Re-enable active modules afterwards to load "
-		           "updated runtimes.\n" },
+		  "Reports OK, NATV, HALT or FAIL for each module and native surface.\n" },
+		{ "build",
+		  "usage: mak4 build\n\n"
+		  "Rebuilds and updates the registered installation from its source checkout.\n"
+		  "Re-enable active modules afterwards to load updated runtimes.\n" },
 		{ "panel",
 		  "usage: mak4 panel [on | off | status | verify]\n"
 		  "   or: mak4 panel size [POINTS]\n"
 		  "   or: mak4 panel try [SECONDS]\n\n"
-		  "Controls the KDE panel replacing Apple's menu bar and Dock "
-		  "(default: status).\n"
-		  "   on       Start panel, Global Menu, System Tray and "
-		  "native "
-		  "retirement\n"
-		  "   off      Stop panel and restore native menu bar and "
-		  "Dock\n"
-		  "   status   Check live panel host, outputs, blur and "
-		  "watcher\n"
-		  "   verify   Run status checks plus native retirement "
-		  "metrics\n"
-		  "   size     Read or save body thickness in points "
-		  "(20..256; "
-		  "default 48)\n"
-		  "   try      Run temporary foreground panel (1..3600 s; "
-		  "default "
-		  "20)\n" },
+		  "Controls the KDE panel replacing Apple's menu bar and Dock (default: status).\n"
+		  "   on       Start panel, Global Menu, System Tray and native retirement\n"
+		  "   off      Stop panel and restore native menu bar and Dock\n"
+		  "   status   Check live panel host, outputs, blur and watcher\n"
+		  "   verify   Run status checks plus native retirement metrics\n"
+		  "   size     Read or save body thickness in points (20..256; default 48)\n"
+		  "   try      Run temporary foreground panel (1..3600 s; default 20)\n" },
 		{ "overview",
 		  "usage: mak4 overview [on | off | status]\n\n"
-		  "Controls the Mission Control wallpaper fade runtime in "
-		  "WindowManager\n"
-		  "(default: status). Requires administrator access for on "
-		  "and "
-		  "off.\n" },
+		  "Controls the Mission Control wallpaper fade runtime in WindowManager\n"
+		  "(default: status). Requires administrator access for on and off.\n" },
 		{ "menu-bar",
 		  "usage: mak4 menu-bar [on | off | status]\n\n"
-		  "Controls the standalone 24 pt KDE top bar (default: "
-		  "status),\n"
+		  "Controls the standalone 24 pt KDE top bar (default: status),\n"
 		  "replacing Apple's menu bar while keeping Apple's Dock.\n"
 		  "Refuses on while panel runs.\n" },
 		{ "dock",
 		  "usage: mak4 dock [on | off | status | verify]\n"
 		  "   or: mak4 dock <part> [on | off | status] [<arg>]\n"
-		  "   or: mak4 dock (test-layout | frames-retire | "
-		  "frames-restore)\n\n"
+		  "   or: mak4 dock (test-layout | frames-retire | frames-restore)\n\n"
 		  "Themes Apple's Dock when panel is off (default: status).\n"
 		  "Parts:\n"
-		  "   background [DIR]      Dock panel artwork (default: "
-		  "assets/panel)\n"
+		  "   background [DIR]      Dock panel artwork (default: assets/panel)\n"
 		  "   finder-icon [IMAGE]   KDE logo on Finder's Dock tile\n"
-		  "   trash-icon [DIR]      Empty and full Trash Dock "
-		  "icons\n\n"
+		  "   trash-icon [DIR]      Empty and full Trash Dock icons\n\n"
 		  "Verification and frame control:\n"
 		  "   verify                Verify all Dock parts\n"
 		  "   test-layout           Verify live Dock resize hooks\n"
-		  "   frames-retire         Retire native Dock frame "
-		  "production\n"
-		  "   frames-restore        Restore native Dock frame "
-		  "production\n" },
+		  "   frames-retire         Retire native Dock frame production\n"
+		  "   frames-restore        Restore native Dock frame production\n" },
 		{ "finder",
 		  "usage: mak4 finder [on | off | status]\n"
 		  "   or: mak4 finder <part> [on | off | status]\n\n"
 		  "Controls Finder customizations (default: status).\n"
 		  "Parts:\n"
-		  "   preferences       No animations, current-folder search, "
-		  "no "
-		  ".DS_Store\n"
-		  "                     on network/USB volumes (relaunches "
-		  "Finder)\n"
-		  "   folder-previews   Draw live picture previews on folder "
-		  "icons\n" },
-		{ "window-buttons", "usage: mak4 window-buttons [on | off | "
-		                    "status] [--pid PID | "
-		                    "APP...]\n\n"
-		                    "Themes close, minimize and maximize "
-		                    "buttons (default: status).\n"
-		                    "Without APP or --pid, targets all "
-		                    "eligible apps and installs a "
-		                    "watcher\n"
-		                    "for future launches; otherwise targets "
-		                    "named apps or PID.\n" },
+		  "   preferences       No animations, current-folder search, no .DS_Store\n"
+		  "                     on network/USB volumes (relaunches Finder)\n"
+		  "   folder-previews   Draw live picture previews on folder icons\n" },
+		{ "window-buttons",
+		  "usage: mak4 window-buttons [on | off | status] [--pid PID | APP...]\n\n"
+		  "Themes close, minimize and maximize buttons (default: status).\n"
+		  "Without APP or --pid, targets all eligible apps and installs a watcher\n"
+		  "for future launches; otherwise targets named apps or PID.\n" },
 		{ "icon-theme",
-		  "usage: mak4 icon-theme [on | off | status | verify | list "
-		  "| "
-		  "update] [NAME...]\n\n"
-		  "Themes application and folder icons in IconServices "
-		  "(default: "
-		  "status).\n"
+		  "usage: mak4 icon-theme [on | off | status | verify | list | update] [NAME...]\n\n"
+		  "Themes application and folder icons in IconServices (default: status).\n"
 		  "Optional NAME filters targets by substring (e.g. Finder).\n"
-		  "   on       Apply theme icons, save backups, restart Dock "
-		  "and "
-		  "Finder\n"
-		  "   off      Restore original icons, restart Dock and "
-		  "Finder\n"
-		  "   status   Compare live cache bytes against saved theme "
-		  "backups\n"
-		  "   verify   Run full byte-for-byte and rendered-size "
-		  "audit\n"
+		  "   on       Apply theme icons, save backups, restart Dock and Finder\n"
+		  "   off      Restore original icons, restart Dock and Finder\n"
+		  "   status   Compare live cache bytes against saved theme backups\n"
+		  "   verify   Run full byte-for-byte and rendered-size audit\n"
 		  "   list     List theme targets and current backup state\n"
 		  "   update   Cover newly cached variants and reapply\n" },
-		{ "help", "usage: mak4 help [<command>]\n\n"
-		          "Shows the command overview or help for a specific "
-		          "command.\n" },
+		{ "help",
+		  "usage: mak4 help [<command>]\n\n"
+		  "Shows the command overview or help for a specific command.\n" },
 	};
 	size_t i;
 
@@ -1097,21 +1040,11 @@ poll_native_menubar(int want_present, int wait_ms, int step_ms)
 #endif
 
 #ifndef mak4_native_menubar_present
-static int
-native_menubar_present_live(int wait_ms)
-{
-	return poll_native_menubar(1, wait_ms, 50);
-}
-#define mak4_native_menubar_present(ms) native_menubar_present_live(ms)
+#define mak4_native_menubar_present(ms) poll_native_menubar(1, (ms), 50)
 #endif
 
 #ifndef mak4_native_menubar_retired
-static int
-native_menubar_retired_live(int wait_ms)
-{
-	return poll_native_menubar(0, wait_ms, 25);
-}
-#define mak4_native_menubar_retired(ms) native_menubar_retired_live(ms)
+#define mak4_native_menubar_retired(ms) poll_native_menubar(0, (ms), 25)
 #endif
 
 static int
@@ -2685,7 +2618,7 @@ static int
 run_all(const char *verb, const char *only)
 {
 	struct jobs jobs = { 0 }, early = { 0 };
-	int panel_early = 0, buttons_early = 0, icons_early = 0, dock_late = 0;
+	int panel_early = 0, buttons_early = 0, dock_late = 0;
 	int is_on_v = !strcmp(verb, "on"), is_off_v = !strcmp(verb, "off");
 	int is_status_v = !strcmp(verb, "status"), all = !only || !*only;
 	const char *tmp = getenv("TMPDIR");
@@ -2843,7 +2776,7 @@ run_all(const char *verb, const char *only)
 				"Dock restart after theme application failed");
 		phase("Dock restarted");
 	}
-	if (is_off_v && !all && included("icon-theme", only) && !icons_early) {
+	if (is_off_v && !all && included("icon-theme", only)) {
 		wait_status(job_start("icon-theme", "off"));
 		phase("icon theme off");
 	}
