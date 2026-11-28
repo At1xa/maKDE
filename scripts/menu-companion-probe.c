@@ -34,8 +34,7 @@ policy(intptr_t slide, unsigned expected)
 	uint32_t *words;
 	int ok;
 
-	memory = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
-	    MAP_PRIVATE | MAP_ANON, -1, 0);
+	memory = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
 	if (memory == MAP_FAILED)
 		return 0;
 	words = memory;
@@ -90,6 +89,17 @@ call_reposition(CGRect (*reposition)(void *, unsigned, double, double *),
 	return CGRectEqualToRect(r, CGRectZero) && travel == 42;
 }
 
+static const char *
+patch_step(int remove)
+{
+	const char *err;
+
+	mak4_server_patch_clear();
+	err = remove ? mak4_server_companions_remove(mak4_server_patch) :
+	    mak4_server_companions_install(mak4_server_patch, 0);
+	return err ? err : mak4_server_patch_error();
+}
+
 int
 main(void)
 {
@@ -97,12 +107,13 @@ main(void)
 		0x185cf94cc, {0xd503237f, 0xd10603ff, 0x6d0e3bef, 0x6d0f33ed}
 	};
 	unsigned char space[0x200] __attribute__((aligned(16)));
-	const char *error = NULL;
+	const char *error = NULL, *fail = NULL;
 	intptr_t slide = mak4_skylight_slide();
 	uint32_t *block;
 	CGRect (*reposition)(void *, unsigned, double, double *);
 	uintptr_t page;
-	uint8_t *original;
+	uint8_t *original = NULL;
+	int rc = 1;
 
 	if (!slide || !(block = mak4_companion_site(slide))) {
 		puts("FAIL: SkyLight companion site not admitted");
@@ -126,80 +137,31 @@ main(void)
 	memcpy(original, (void *)page, vm_page_size);
 	memset(space, 0, sizeof(space));
 	mak4_server_companions_set_place(record);
-	mak4_server_patch_clear();
-	error = mak4_server_companions_install(mak4_server_patch, 0);
-	if (!error)
-		error = mak4_server_patch_error();
-	if (error) {
-		printf("FAIL: %s\n", error);
-		free(original);
-		return 2;
-	}
+	if ((error = patch_step(0))) { rc = 2; goto done; }
 	mak4_server_companions_state()->native.reveal = fixture_reveal;
-	if (!policy(slide, 1)) {
-		puts("FAIL: retired output still forces hidden companions");
-		free(original);
-		return 1;
-	}
-	if (!mak4_server_companions_installed()) {
-		puts("FAIL: null block not patched");
-		free(original);
-		return 1;
-	}
+	if (!policy(slide, 1)) { fail = "retired output still forces hidden companions"; goto done; }
+	if (!mak4_server_companions_installed()) { fail = "null block not patched"; goto done; }
 	if (!call_reposition(reposition, space, 0.25) || calls != 1 ||
-	    seen_space != space || seen_reveal != 0.25) {
-		puts("FAIL: patched null path");
-		free(original);
-		return 1;
-	}
-	if (!call_reposition(reposition, NULL, 0.5) || calls) {
-		puts("FAIL: patched null-Space path");
-		free(original);
-		return 1;
-	}
-	puts("PASS: patched null block places for the Space and returns the "
-	    "native rect through the epilogue");
-	mak4_server_patch_clear();
-	error = mak4_server_companions_install(mak4_server_patch, 0);
-	if (!error)
-		error = mak4_server_patch_error();
-	if (error) {
-		printf("FAIL: %s\n", error);
-		free(original);
-		return 2;
-	}
+	    seen_space != space || seen_reveal != 0.25) { fail = "patched null path"; goto done; }
+	if (!call_reposition(reposition, NULL, 0.5) || calls) { fail = "patched null-Space path"; goto done; }
+	puts("PASS: patched null block places for the Space and returns the native rect through the epilogue");
+	if ((error = patch_step(0))) { rc = 2; goto done; }
 	mak4_server_companions_state()->native.reveal = fixture_reveal;
-	if (!call_reposition(reposition, space, 1) || calls != 1) {
-		puts("FAIL: repeated install");
-		free(original);
-		return 1;
+	if (!call_reposition(reposition, space, 1) || calls != 1) { fail = "repeated install"; goto done; }
+	if ((error = patch_step(1))) { rc = 2; goto done; }
+	if (!policy(slide, 0)) { fail = "native missing-output branch not restored"; goto done; }
+	if (mak4_server_companions_installed() || memcmp(original, (void *)page, vm_page_size)) {
+		fail = "restored page differs";
+		goto done;
 	}
-	mak4_server_patch_clear();
-	error = mak4_server_companions_remove(mak4_server_patch);
-	if (!error)
-		error = mak4_server_patch_error();
-	if (error) {
-		printf("FAIL: %s\n", error);
-		free(original);
-		return 2;
-	}
-	if (!policy(slide, 0)) {
-		puts("FAIL: native missing-output branch not restored");
-		free(original);
-		return 1;
-	}
-	if (mak4_server_companions_installed() ||
-	    memcmp(original, (void *)page, vm_page_size)) {
-		puts("FAIL: restored page differs");
-		free(original);
-		return 1;
-	}
-	if (!call_reposition(reposition, space, 0.25) || calls) {
-		puts("FAIL: restored null path");
-		free(original);
-		return 1;
-	}
-	free(original);
+	if (!call_reposition(reposition, space, 0.25) || calls) { fail = "restored null path"; goto done; }
 	puts("PASS: restored page matches the original bytes and executes");
-	return 0;
+	rc = 0;
+done:
+	if (error)
+		printf("FAIL: %s\n", error);
+	else if (fail)
+		printf("FAIL: %s\n", fail);
+	free(original);
+	return rc;
 }

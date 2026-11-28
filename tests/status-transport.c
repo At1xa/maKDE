@@ -27,9 +27,9 @@ static dispatch_block_t pixelhandler;
 static const char *program;
 static struct mak4_status_retry pixelretry;
 
-static void
-require(int value, const char *message)
-{
+#define transfer test_fd_transfer
+
+static void require(int value, const char *message) {
 	if (value) return;
 	fprintf(stderr, "status-transport: %s\n", message);
 	if (child > 0 && waitpid(child, NULL, WNOHANG) == 0) {
@@ -39,14 +39,12 @@ require(int value, const char *message)
 	exit(1);
 }
 
-static void transfer(int fd, void *bytes, size_t size, int writing) { test_fd_transfer(fd, bytes, size, writing); }
 static void retrychanged(void) { ++retrycalls; }
 static void retrycancelled(void) { require(0, "cancelled pixel retry ran in a replacement session"); }
 static void bindowner(void);
+static void restartwhenready(void);
 
-static void
-startowner(void)
-{
+static void startowner(void) {
 	int tochild[2], fromchild[2], ready;
 	char readarg[24], writearg[24];
 	char *args[7];
@@ -70,9 +68,7 @@ startowner(void)
 	require(ready == 1, "sandbox ready");
 }
 
-static void
-command(const char *verb, const char *argument)
-{
+static void command(const char *verb, const char *argument) {
 	int published, index;
 	unsigned i, refused = 0;
 	kern_return_t result;
@@ -131,9 +127,7 @@ command(const char *verb, const char *argument)
 	    "unchanged session frame suppressed");
 }
 
-static void
-bindowner(void)
-{
+static void bindowner(void) {
 	struct mak4_status_owner *next;
 	mach_port_t offered;
 	int result, i, published;
@@ -158,9 +152,7 @@ bindowner(void)
 	require(result, "owner capability handshake");
 }
 
-static int
-runowner(int argc, char **argv)
-{
+static int runowner(int argc, char **argv) {
 	mach_port_t reserved;
 	unsigned i;
 	int ready = 1, result;
@@ -170,8 +162,7 @@ runowner(int argc, char **argv)
 	require(argc == 6, "owner arguments");
 	inputfd = atoi(argv[2]); outputfd = atoi(argv[3]);
 	for (i = 0; i < 512; i++)
-		require(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reserved) == KERN_SUCCESS,
-		    "occupied low port names");
+		require(mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &reserved) == KERN_SUCCESS, "occupied low port names");
 	snprintf(ownername, sizeof(ownername), "org.mak4.fixture.%d", getpid());
 	surface = mak4_status_pixels_create(4, 4);
 	require(surface != NULL && IOSurfaceLock(surface, 0, NULL) == kIOReturnSuccess, "owner surface");
@@ -194,9 +185,7 @@ runowner(int argc, char **argv)
 	return 0;
 }
 
-static void
-poll_main(uint64_t delay_ms, int (^ready)(void), void (^done)(void))
-{
+static void poll_main(uint64_t delay_ms, int (^ready)(void), void (^done)(void)) {
 	if (!ready()) {
 		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)delay_ms * NSEC_PER_MSEC),
 		    dispatch_get_main_queue(), ^{ poll_main(delay_ms, ready, done); });
@@ -205,9 +194,7 @@ poll_main(uint64_t delay_ms, int (^ready)(void), void (^done)(void))
 	done();
 }
 
-static void
-offer(void)
-{
+static void offer(void) {
 	++offers;
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
 		kern_return_t result = mak4_status_offer(child, service, ^int(mach_port_t port, task_t task, int *owned) {
@@ -223,18 +210,14 @@ offer(void)
 	});
 }
 
-static void
-rebindwhenready(void)
-{
+static void rebindwhenready(void) {
 	poll_main(10, ^int { return hostrecoveries && framerecoveries; }, ^{
 		require(mak4_status_host_command(host, ownername, "rebind", "") == 1, "rebind after control recovery");
 		offer();
 	});
 }
 
-static void
-pressurehost(void)
-{
+static void pressurehost(void) {
 	poll_main(10, ^int { return recoveries != 0; }, ^{
 		unsigned i, failed = 0;
 		require(mak4_status_host_command(host, ownername, "block", "") == 1, "block receiver");
@@ -248,9 +231,7 @@ pressurehost(void)
 	});
 }
 
-static void
-ownerfinished(void)
-{
+static void ownerfinished(void) {
 	poll_main(1, ^int { return !offers; }, ^{
 		require(metadata == 6, "owner metadata stream");
 		mach_port_deallocate(mach_task_self(), returnedcontrol);
@@ -270,9 +251,7 @@ ownerfinished(void)
 	});
 }
 
-static void
-finish(void)
-{
+static void finish(void) {
 	require(mak4_status_host_command(host, ownername, "finish", "") == 1, "finish fixture owner");
 	dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
 		require(test_wait_pid(child) == 0, "owner clean exit");
@@ -280,9 +259,7 @@ finish(void)
 	});
 }
 
-static struct mak4_status_host *
-starthost(mach_port_t pixel_port)
-{
+static struct mak4_status_host *starthost(mach_port_t pixel_port) {
 	unsigned epoch = ++hostepoch;
 
 	return mak4_status_host_start(service, pixel_port, ^(pid_t pid, const char *name) {
@@ -312,11 +289,7 @@ starthost(mach_port_t pixel_port)
 	});
 }
 
-static void restartwhenready(void);
-
-static void
-startpixels(void)
-{
+static void startpixels(void) {
 	mach_port_t port = test_mach_alloc_recv(1);
 	dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, port, 0, dispatch_get_main_queue());
 
@@ -331,13 +304,10 @@ startpixels(void)
 	dispatch_resume(source);
 }
 
-static void
-restartwhenready(void)
-{
+static void restartwhenready(void) {
 	poll_main(1, ^int {
 		mach_port_type_t type;
-		require(mach_port_type(mach_task_self(), retiredhost, &type) == KERN_SUCCESS,
-		    "inspect retired control capability");
+		require(mach_port_type(mach_task_self(), retiredhost, &type) == KERN_SUCCESS, "inspect retired control capability");
 		if (type & MACH_PORT_TYPE_SEND) return 0;
 		require(type & MACH_PORT_TYPE_DEAD_NAME, "retired control is dead");
 		return 1;
@@ -351,16 +321,13 @@ restartwhenready(void)
 	});
 }
 
-static void
-offerlifetime(void)
-{
+static void offerlifetime(void) {
 	mach_port_t capability, dead;
 	__block mach_port_t delayed = MACH_PORT_NULL;
 	mach_port_urefs_t before, after;
 
 	require(bootstrap_look_up(bootstrap_port, service, &capability) == KERN_SUCCESS &&
-	    mach_port_get_refs(mach_task_self(), capability, MACH_PORT_RIGHT_SEND, &before) == KERN_SUCCESS,
-	    "inspect offer lifetime");
+	    mach_port_get_refs(mach_task_self(), capability, MACH_PORT_RIGHT_SEND, &before) == KERN_SUCCESS, "inspect offer lifetime");
 	require(mak4_status_offer(getpid(), service, ^int(mach_port_t port, task_t task, int *owned) {
 		(void)owned; (void)task; delayed = port; return -1;
 	}) == KERN_FAILURE, "unconfirmed offer fails");
@@ -393,9 +360,7 @@ offerlifetime(void)
 	mach_port_deallocate(mach_task_self(), dead);
 }
 
-int
-main(int argc, char **argv)
-{
+int main(int argc, char **argv) {
 	unsigned i;
 
 	if (argc > 1 && !strcmp(argv[1], "--owner")) return runowner(argc, argv);

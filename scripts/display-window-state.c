@@ -5,15 +5,8 @@
 
 #include "display-window-state.h"
 
-struct saved_window {
-	AXUIElementRef element;
-	CGPoint position;
-	CGSize size;
-};
-struct display_windows {
-	struct saved_window *items;
-	size_t count;
-};
+struct saved_window { AXUIElementRef element; CGPoint position; CGSize size; };
+struct display_windows { struct saved_window *items; size_t count; };
 
 static int
 frame(AXUIElementRef element, CGPoint *position, CGSize *size)
@@ -44,25 +37,21 @@ same(CGPoint a, CGSize b, CGPoint c, CGSize d)
 static AXUIElementRef
 find(pid_t pid, CGRect bounds)
 {
-	AXUIElementRef app, result = NULL;
+	AXUIElementRef app = AXUIElementCreateApplication(pid), result = NULL;
 	CFTypeRef windows = NULL;
-	AXUIElementRef element;
 	CGPoint position;
 	CGSize size;
 	CFIndex i;
 
-	app = AXUIElementCreateApplication(pid);
 	if (!app)
 		return NULL;
 	AXUIElementSetMessagingTimeout(app, 0.5);
 	AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows);
 	if (windows && CFGetTypeID(windows) == CFArrayGetTypeID()) {
 		for (i = 0; i < CFArrayGetCount(windows); i++) {
-			element = (AXUIElementRef)
-			    CFArrayGetValueAtIndex(windows, i);
-			if (frame(element, &position, &size) &&
-			    same(position, size, bounds.origin, bounds.size)) {
-				result = (AXUIElementRef)CFRetain(element);
+			AXUIElementRef el = (AXUIElementRef)CFArrayGetValueAtIndex(windows, i);
+			if (frame(el, &position, &size) && same(position, size, bounds.origin, bounds.size)) {
+				result = (AXUIElementRef)CFRetain(el);
 				break;
 			}
 		}
@@ -79,13 +68,7 @@ display_windows_save(void)
 	struct display_windows *saved;
 	struct saved_window *item;
 	CFArrayRef windows;
-	CFDictionaryRef info;
-	CFNumberRef value;
-	CGRect bounds;
 	CFIndex i;
-	int pid, layer;
-	double alpha;
-	Boolean movable, sizable;
 
 	if (!AXIsProcessTrusted()) {
 		fputs("display probe requires accessibility access\n", stderr);
@@ -100,46 +83,40 @@ display_windows_save(void)
 		CFRelease(windows);
 		return NULL;
 	}
-	saved->items = calloc((size_t)CFArrayGetCount(windows),
-	    sizeof(*saved->items));
+	saved->items = calloc((size_t)CFArrayGetCount(windows), sizeof(*saved->items));
 	if (!saved->items)
 		goto fail;
 	for (i = 0; i < CFArrayGetCount(windows); i++) {
-		info = CFArrayGetValueAtIndex(windows, i);
-		value = CFDictionaryGetValue(info, kCGWindowLayer);
-		if (!value ||
-		    !CFNumberGetValue(value, kCFNumberIntType, &layer) ||
-		    layer != 0)
+		CFDictionaryRef info = CFArrayGetValueAtIndex(windows, i);
+		CFNumberRef v;
+		CGRect bounds;
+		int pid, layer;
+		double alpha;
+		Boolean movable, sizable;
+
+		v = CFDictionaryGetValue(info, kCGWindowLayer);
+		if (!v || !CFNumberGetValue(v, kCFNumberIntType, &layer) || layer != 0)
 			continue;
-		value = CFDictionaryGetValue(info, kCGWindowAlpha);
-		if (value &&
-		    CFNumberGetValue(value, kCFNumberDoubleType, &alpha) &&
-		    alpha <= 0)
+		v = CFDictionaryGetValue(info, kCGWindowAlpha);
+		if (v && CFNumberGetValue(v, kCFNumberDoubleType, &alpha) && alpha <= 0)
 			continue;
-		value = CFDictionaryGetValue(info, kCGWindowOwnerPID);
-		if (!value ||
-		    !CFNumberGetValue(value, kCFNumberIntType, &pid) ||
-		    !CGRectMakeWithDictionaryRepresentation(
-		    CFDictionaryGetValue(info, kCGWindowBounds), &bounds))
+		v = CFDictionaryGetValue(info, kCGWindowOwnerPID);
+		if (!v || !CFNumberGetValue(v, kCFNumberIntType, &pid) ||
+		    !CGRectMakeWithDictionaryRepresentation(CFDictionaryGetValue(info, kCGWindowBounds), &bounds))
 			goto fail;
 		item = &saved->items[saved->count];
 		item->element = find(pid, bounds);
 		if (!item->element) {
-			if (CFDictionaryGetValue(info, kCGWindowIsOnscreen) !=
-			    kCFBooleanTrue)
+			if (CFDictionaryGetValue(info, kCGWindowIsOnscreen) != kCFBooleanTrue)
 				continue;
-			fprintf(stderr, "cannot preserve window of PID %d\n",
-			    pid);
+			fprintf(stderr, "cannot preserve window of PID %d\n", pid);
 			goto fail;
 		}
 		saved->count++;
 		if (!frame(item->element, &item->position, &item->size) ||
-		    AXUIElementIsAttributeSettable(item->element,
-		    kAXPositionAttribute, &movable) || !movable ||
-		    AXUIElementIsAttributeSettable(item->element,
-		    kAXSizeAttribute, &sizable) || !sizable) {
-			fprintf(stderr, "cannot restore window of PID %d\n",
-			    pid);
+		    AXUIElementIsAttributeSettable(item->element, kAXPositionAttribute, &movable) || !movable ||
+		    AXUIElementIsAttributeSettable(item->element, kAXSizeAttribute, &sizable) || !sizable) {
+			fprintf(stderr, "cannot restore window of PID %d\n", pid);
 			goto fail;
 		}
 	}
@@ -155,16 +132,15 @@ fail:
 int
 display_windows_restore(struct display_windows *windows)
 {
-	struct saved_window *item;
 	CGPoint position;
 	CGSize size;
-	AXValueRef point, extent;
-	size_t i;
+	size_t i, changed = 0;
 	int failed = 0;
-	size_t changed = 0;
 
 	for (i = 0; i < windows->count; i++) {
-		item = &windows->items[i];
+		struct saved_window *item = &windows->items[i];
+		AXValueRef point, extent;
+
 		if (frame(item->element, &position, &size) &&
 		    same(position, size, item->position, item->size))
 			continue;
@@ -174,16 +150,11 @@ display_windows_restore(struct display_windows *windows)
 		if (!point || !extent) {
 			failed = 1;
 		} else {
-			AXUIElementSetAttributeValue(item->element,
-			    kAXSizeAttribute,
-			    extent);
-			AXUIElementSetAttributeValue(item->element,
-			    kAXPositionAttribute, point);
+			AXUIElementSetAttributeValue(item->element, kAXSizeAttribute, extent);
+			AXUIElementSetAttributeValue(item->element, kAXPositionAttribute, point);
 			if (!frame(item->element, &position, &size) ||
-			    !same(position, size, item->position,
-			    item->size)) {
-				fprintf(stderr, "restore failed: window %zu\n",
-				    i);
+			    !same(position, size, item->position, item->size)) {
+				fprintf(stderr, "restore failed: window %zu\n", i);
 				failed = 1;
 			}
 		}

@@ -41,8 +41,7 @@ static const struct Mak4MenuViewCalls viewcalls = {
 static id source(NSMenuItem *item, int first) { (void)first; return item.title; }
 static void publish(void) {
 	publications++;
-	if (mode == 6 && mak4_menu_session.view)
-		[NSException raise:@"SessionTest" format:@"preparation failed"];
+	if (mode == 6 && mak4_menu_session.view) [NSException raise:@"SessionTest" format:@"preparation failed"];
 }
 static void cancel(NSMenu *menu) { CHECK(menu); cancels++; }
 
@@ -72,100 +71,70 @@ static NSArray *inputviews;
 static struct mak4_menu_source inputsource;
 static struct mak4_menu_sources inputsources = { .v = &inputsource, .n = 1 };
 
-static void
-readinput(struct Mak4MenuInput *state)
-{
-	state->integrated = 1;
-	state->height = 30;
-	state->sources = &inputsources;
-	state->views = inputviews;
+static void readinput(struct Mak4MenuInput *state) {
+	state->integrated = 1; state->height = 30;
+	state->sources = &inputsources; state->views = inputviews;
 	state->model = mak4_menu_view_data(inputviews.firstObject)->entries;
 }
 
-static NSUserInterfaceLayoutDirection
-rtl(id app, SEL selector)
-{
+static NSUserInterfaceLayoutDirection rtl(id app, SEL selector) {
 	(void)app; (void)selector;
 	return NSUserInterfaceLayoutDirectionRightToLeft;
 }
 
-static NSEvent *
-arrow(unsigned short code)
-{
-	return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
-	    modifierFlags:0 timestamp:0 windowNumber:0 context:nil characters:@""
-	    charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code];
+static NSEvent *arrow(unsigned short code) {
+	return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+	    timestamp:0 windowNumber:0 context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code];
 }
 
-static NSEvent *
-clickdown(double x, double t, NSWindow *w)
-{
-	return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
-	    location:NSMakePoint(x, 1) modifierFlags:0 timestamp:t
-	    windowNumber:w.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
+static NSEvent *clickdown(double x, double t, NSWindow *w) {
+	return [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown location:NSMakePoint(x, 1) modifierFlags:0
+	    timestamp:t windowNumber:w.windowNumber context:nil eventNumber:1 clickCount:1 pressure:1];
 }
 
-static void
-input(NSView *view)
-{
+static void input(NSView *view) {
 	const struct Mak4NativeEventCalls *events = &mak4_menu_input_events;
 	struct Mak4MenuSession *s = &mak4_menu_session;
-	const struct Mak4MenuEntry *second;
-	InputTracker *tracker, *foreign;
-	InputContext *context;
-	InputMenu *menu;
-	NSWindow *window;
-	NSEvent *event, *same;
-	NSMenuItem *selected;
-	double x;
-	Method direction;
+	InputMenu *menu = [InputMenu new];
+	InputTracker *tracker = [InputTracker new], *foreign = [InputTracker new];
+	InputContext *context = [InputContext new];
+	Method direction = class_getInstanceMethod(NSApp.class, @selector(userInterfaceLayoutDirection));
 	IMP original;
+	const struct Mak4MenuEntry *second = mak4_menu_model_entry(mak4_menu_view_data(view)->entries, 1);
+	NSMenuItem *selected = [NSMenuItem new];
+	double x = NSMinX(second->rect) + 1;
+	NSWindow *window;
+	NSEvent *event;
 
-	menu = [InputMenu new];
 	mak4_menu_session_present(nil, nil, menu);
-	tracker = [InputTracker new]; tracker->_rootMenu = menu;
-	foreign = [InputTracker new]; foreign->_rootMenu = [NSMenu new];
-	events->begin(foreign);
-	CHECK(!s->tracker);
-	events->begin(tracker);
-	CHECK(s->tracker == tracker);
+	tracker->_rootMenu = menu; foreign->_rootMenu = [NSMenu new];
+	events->begin(foreign); CHECK(!s->tracker);
+	events->begin(tracker); CHECK(s->tracker == tracker);
 	tracker->_rootMenu = nil;
 	CHECK(!events->key(foreign, arrow(124)));
 	CHECK(events->key(tracker, arrow(124)) && s->pending == 1);
-	mak4_menu_session_cancel(1);
-	mak4_menu_session_track(nil);
-	context = [InputContext new]; context.menu = menu;
-	events->begin(context);
-	CHECK(s->tracker == context);
+	mak4_menu_session_cancel(1); mak4_menu_session_track(nil);
+	context.menu = menu;
+	events->begin(context); CHECK(s->tracker == context);
 	CHECK(events->key(context, arrow(123)) && s->pending == 2);
 	mak4_menu_session_cancel(1);
-	direction = class_getInstanceMethod(NSApp.class, @selector(userInterfaceLayoutDirection));
 	original = method_setImplementation(direction, (IMP)rtl);
 	@try { CHECK(events->key(context, arrow(124)) && s->pending == 2); }
 	@finally { method_setImplementation(direction, original); }
 	mak4_menu_session_cancel(1);
-	second = mak4_menu_model_entry(mak4_menu_view_data(view)->entries, 1);
 	second->item.enabled = NO;
 	CHECK(events->key(context, arrow(124)) && s->pending == 2);
 	mak4_menu_session_cancel(1);
 	second->item.enabled = YES;
-	selected = [NSMenuItem new]; menu.selected = selected;
-	selected.view = [NSView new];
-	CHECK(!events->key(context, arrow(124)));
-	selected.view = nil;
-	selected.submenu = [NSMenu new];
-	CHECK(!events->key(context, arrow(124)));
-	selected.submenu = nil;
-	menu.attached = [NSMenu new];
-	CHECK(!events->key(context, arrow(123)));
-	menu.attached = nil;
-	CHECK(!events->key(context, arrow(126)));
+	menu.selected = selected;
+	selected.view = [NSView new]; CHECK(!events->key(context, arrow(124)));
+	selected.view = nil; selected.submenu = [NSMenu new]; CHECK(!events->key(context, arrow(124)));
+	selected.submenu = nil; menu.attached = [NSMenu new]; CHECK(!events->key(context, arrow(123)));
+	menu.attached = nil; CHECK(!events->key(context, arrow(126)));
 	mak4_menu_input_configure(readinput);
-	inputviews = @[view];
-	inputsource.id = 1;
+	inputviews = @[view]; inputsource.id = 1;
 	mak4_menu_view_data(view)->source = 1;
 	inputsource.slot = CGRectMake(-10000, -10000, 1000, 30);
-	x = NSMinX(second->rect) + 1;
 	window = [[NSWindow alloc] initWithContentRect:NSMakeRect(-10000, -10000, 100, 30)
 	    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
 	window.releasedWhenClosed = NO;
@@ -174,8 +143,7 @@ input(NSView *view)
 	event = clickdown(x, s->openedAt + 1, window);
 	CHECK(events->mouse(context, event) && !s->pendingView);
 	CHECK(events->down(context, event) && s->pending == 1);
-	same = clickdown(1, s->openedAt + 1, window);
-	CHECK(events->down(context, same) && !s->pendingView);
+	CHECK(events->down(context, clickdown(1, s->openedAt + 1, window)) && !s->pendingView);
 	second->item.enabled = NO;
 	CHECK(!events->mouse(context, event) && !events->down(context, event));
 	second->item.enabled = YES;
@@ -185,111 +153,72 @@ input(NSView *view)
 	mak4_menu_input_configure(NULL);
 }
 
-static void
-track(NSView *view, NSInteger index)
-{
+static void track(NSView *view, NSInteger index) {
 	tracks++;
 	CHECK(mak4_menu_session_selected(view, index));
 	mak4_menu_session_present(nil, nil, [NSMenu new]);
-	if (mode == 1 && index == 0) {
-		openitem(view, 1);
-		CHECK(mak4_menu_session.pending == 1);
-	} else if (mode == 2) {
-		openitem(view, 1);
-		press(view, index, 0);
-		CHECK(!mak4_menu_session.pendingView);
-	} else if (mode == 3) {
-		openitem(view, 1);
-		[NSException raise:@"SessionTest" format:@"tracking failed"];
-	} else if (mode == 4) {
-		mak4_menu_session_dispose(view, panel);
-		CHECK(mak4_menu_session.closing == panel);
-	} else if (mode == 7) {
-		input(view);
-	} else if (mode == 5) {
-		openitem(view, 1);
-		[view detach];
-	}
+	if (mode == 1 && index == 0) { openitem(view, 1); CHECK(mak4_menu_session.pending == 1); }
+	else if (mode == 2) { openitem(view, 1); press(view, index, 0); CHECK(!mak4_menu_session.pendingView); }
+	else if (mode == 3) { openitem(view, 1); [NSException raise:@"SessionTest" format:@"tracking failed"]; }
+	else if (mode == 4) { mak4_menu_session_dispose(view, panel); CHECK(mak4_menu_session.closing == panel); }
+	else if (mode == 7) input(view);
+	else if (mode == 5) { openitem(view, 1); [view detach]; }
 }
 static const struct Mak4MenuSessionCalls calls = {track, publish, cancel};
 
-static int
-open_throws(NSView *view)
-{
+static int open_throws(NSView *view) {
 	int caught = 0;
-
 	@try { openitem(view, 0); }
-	@catch (NSException *exception) {
-		CHECK([exception.name isEqual:@"SessionTest"]);
-		caught = 1;
-	}
+	@catch (NSException *exception) { CHECK([exception.name isEqual:@"SessionTest"]); caught = 1; }
 	return caught;
 }
 
-static void
-run(void)
-{
-	NSView *view;
-	NSObject *model;
-	NSMenuItem *a, *b, *c;
-	NSEvent *event;
-	unsigned before;
-
-	view = mak4_menu_view_create(NSMakeRect(0, 0, 200, 30), &viewcalls, NULL);
-	CHECK(view);
-	a = [[NSMenuItem alloc] initWithTitle:@"First" action:NULL keyEquivalent:@""];
-	b = [[NSMenuItem alloc] initWithTitle:@"Second" action:NULL keyEquivalent:@""];
-	c = [[NSMenuItem alloc] initWithTitle:@"Third" action:NULL keyEquivalent:@""];
-	model = mak4_menu_model_create(@[a, b, c], source, [NSFont menuBarFontOfSize:16],
+static void run(void) {
+	NSView *view = mak4_menu_view_create(NSMakeRect(0, 0, 200, 30), &viewcalls, NULL);
+	NSMenuItem *a = [[NSMenuItem alloc] initWithTitle:@"First" action:NULL keyEquivalent:@""];
+	NSMenuItem *b = [[NSMenuItem alloc] initWithTitle:@"Second" action:NULL keyEquivalent:@""];
+	NSMenuItem *c = [[NSMenuItem alloc] initWithTitle:@"Third" action:NULL keyEquivalent:@""];
+	NSObject *model = mak4_menu_model_create(@[a, b, c], source, [NSFont menuBarFontOfSize:16],
 	    NSColor.grayColor, NSColor.whiteColor, 0, 30);
+	unsigned before;
+	NSEvent *event;
+
+	CHECK(view);
 	[view adopt:model];
-	mode = 1;
-	openitem(view, 0);
+	mode = 1; openitem(view, 0);
 	CHECK(tracks == 2 && cancels == 1 && publications == 3);
 	CHECK(!mak4_menu_session.view && !mak4_menu_session.menu && !mak4_menu_session.woken);
 	before = tracks;
 	press(view, 1, mak4_menu_session.closedAt);
 	CHECK(tracks == before);
 	mode = 2;
-	event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined
-	    location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0
-	    context:nil subtype:123 data1:456 data2:0];
+	event = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+	    timestamp:0 windowNumber:0 context:nil subtype:123 data1:456 data2:0];
 	[NSApp postEvent:event atStart:YES];
 	openitem(view, 0);
 	CHECK(tracks == before + 1);
-	event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined
-	    untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES];
+	event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:nil inMode:NSDefaultRunLoopMode dequeue:YES];
 	CHECK(event && event.subtype == 123 && event.data1 == 456);
 	mode = 3;
-	CHECK(open_throws(view) && !mak4_menu_session.view && !mak4_menu_session.menu);
-	CHECK(!mak4_menu_session.pendingView && !mak4_menu_session.woken);
-	mode = 6;
-	before = tracks;
+	CHECK(open_throws(view) && !mak4_menu_session.view && !mak4_menu_session.menu &&
+	    !mak4_menu_session.pendingView && !mak4_menu_session.woken);
+	mode = 6; before = tracks;
 	CHECK(open_throws(view) && tracks == before && !mak4_menu_session.view);
 	mode = 4;
-	panel = [[SessionPanel alloc] initWithContentRect:view.frame
-	    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+	panel = [[SessionPanel alloc] initWithContentRect:view.frame styleMask:NSWindowStyleMaskBorderless
+	    backing:NSBackingStoreBuffered defer:YES];
 	panel.releasedWhenClosed = NO;
 	[(SessionPanel *)panel setPresented:YES];
 	openitem(view, 0);
 	CHECK(!panel.visible && !mak4_menu_session.closing);
 	panel = nil;
-	mode = 7;
-	openitem(view, 0);
-	mode = 5;
-	before = tracks;
-	openitem(view, 0);
-	CHECK(tracks == before + 1 && !mak4_menu_session.pendingView);
-	CHECK(!mak4_menu_session.view && !mak4_menu_session.menu);
+	mode = 7; openitem(view, 0);
+	mode = 5; before = tracks; openitem(view, 0);
+	CHECK(tracks == before + 1 && !mak4_menu_session.pendingView && !mak4_menu_session.view && !mak4_menu_session.menu);
 }
 
-int
-main(void)
-{
-	@autoreleasepool {
-		[NSApplication sharedApplication];
-		run();
-	}
+int main(void) {
+	@autoreleasepool { [NSApplication sharedApplication]; run(); }
 	CHECK(!mak4_menu_session.closedView);
 	CHECK(mak4_menu_view_clear() && mak4_menu_model_clear() && mak4_popup_hold_remove());
 	puts("menu-session: switching, cancellation and exception cleanup passed");
