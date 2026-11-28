@@ -3,63 +3,41 @@
 #include <string.h>
 #include "badge-text.h"
 
-void
-mak4_badge_text_clear(struct mak4_badge_text *cache)
-{
-	if (cache->label) CFRelease(cache->label);
-	if (cache->text) CFRelease(cache->text);
-	if (cache->locale) CFRelease(cache->locale);
-	if (cache->formatter) CFRelease(cache->formatter);
-	memset(cache, 0, sizeof(*cache));
+void mak4_badge_text_clear(struct mak4_badge_text *c) {
+	if (c->label) CFRelease(c->label);
+	if (c->text) CFRelease(c->text);
+	if (c->locale) CFRelease(c->locale);
+	if (c->formatter) CFRelease(c->formatter);
+	memset(c, 0, sizeof(*c));
 }
 
-static CFStringRef
-format(struct mak4_badge_text *cache, CFStringRef label)
-{
-	char buffer[32];
-	const char *digits;
-	long long number;
-
-	if (CFStringGetLength(label) < 20 &&
-	    CFStringGetCString(label, buffer, sizeof(buffer), kCFStringEncodingASCII)) {
-		digits = buffer + (buffer[0] == '-');
-		if (*digits && strspn(digits, "0123456789") == strlen(digits)) {
-			number = strtoll(buffer, NULL, 10);
-			if (number < 0) return CFRetain(CFSTR("—"));
-			if (number > 9999) return CFRetain(CFSTR("9,999+"));
-			if (!cache->formatter)
-				cache->formatter = CFNumberFormatterCreate(NULL, cache->locale,
-				    kCFNumberFormatterDecimalStyle);
-			return cache->formatter ? CFNumberFormatterCreateStringWithValue(NULL,
-			    cache->formatter, kCFNumberLongLongType, &number) : NULL;
+static CFStringRef format(struct mak4_badge_text *c, CFStringRef label) {
+	char buf[32];
+	if (CFStringGetLength(label) < 20 && CFStringGetCString(label, buf, sizeof(buf), kCFStringEncodingASCII)) {
+		const char *d = buf + (buf[0] == '-');
+		if (*d && strspn(d, "0123456789") == strlen(d)) {
+			long long n = strtoll(buf, NULL, 10);
+			if (n < 0) return CFRetain(CFSTR("—"));
+			if (n > 9999) return CFRetain(CFSTR("9,999+"));
+			if (!c->formatter) c->formatter = CFNumberFormatterCreate(NULL, c->locale, kCFNumberFormatterDecimalStyle);
+			return c->formatter ? CFNumberFormatterCreateStringWithValue(NULL, c->formatter, kCFNumberLongLongType, &n) : NULL;
 		}
 	}
 	return CFRetain(label);
 }
 
-CFStringRef
-mak4_badge_text(struct mak4_badge_text *cache, CFStringRef label, CFLocaleRef locale)
-{
-	CFLocaleRef current;
+CFStringRef mak4_badge_text(struct mak4_badge_text *c, CFStringRef label, CFLocaleRef locale) {
+	CFLocaleRef cur;
 	CFStringRef text, saved;
-
-	if (!label || !CFStringGetLength(label)) {
-		mak4_badge_text_clear(cache);
-		return NULL;
-	}
-	if (!(current = locale ? CFRetain(locale) : CFLocaleCopyCurrent())) return NULL;
-	if (!cache->locale || !CFEqual(current, cache->locale)) {
-		mak4_badge_text_clear(cache);
-		cache->locale = current;
-	} else {
-		CFRelease(current);
-	}
-	if (cache->text && cache->label && CFEqual(cache->label, label))
-		return cache->text;
-	if (!(text = format(cache, label))) return NULL;
+	if (!label || !CFStringGetLength(label)) { mak4_badge_text_clear(c); return NULL; }
+	if (!(cur = locale ? CFRetain(locale) : CFLocaleCopyCurrent())) return NULL;
+	if (!c->locale || !CFEqual(cur, c->locale)) { mak4_badge_text_clear(c); c->locale = cur; }
+	else CFRelease(cur);
+	if (c->text && c->label && CFEqual(c->label, label)) return c->text;
+	if (!(text = format(c, label))) return NULL;
 	if (!(saved = CFStringCreateCopy(NULL, label))) { CFRelease(text); return NULL; }
-	if (cache->label) CFRelease(cache->label);
-	if (cache->text) CFRelease(cache->text);
-	cache->label = saved;
-	return (cache->text = text);
+	if (c->label) CFRelease(c->label);
+	if (c->text) CFRelease(c->text);
+	c->label = saved;
+	return (c->text = text);
 }

@@ -3,7 +3,6 @@
 #include <mach/mach.h>
 #include <notify.h>
 #include <stdlib.h>
-
 #include "reveal-events.h"
 
 struct mak4_reveal_events {
@@ -14,70 +13,47 @@ struct mak4_reveal_events {
 	void (^changed)(void);
 };
 
-static void
-release(struct mak4_reveal_events *events)
-{
-	if (--events->references) return;
-	Block_release(events->changed);
-	free(events);
+static void release(struct mak4_reveal_events *ev) {
+	if (--ev->references) return;
+	Block_release(ev->changed); free(ev);
 }
 
-static mach_port_t port(void *context) { return ((struct mak4_reveal_events *)context)->port; }
+static mach_port_t port(void *ctx) { return ((struct mak4_reveal_events *)ctx)->port; }
 
-static void *
-receive(void *bytes, CFIndex size, CFAllocatorRef allocator, void *context)
-{
-	struct mak4_reveal_events *events = context;
-	mach_msg_header_t *message = bytes;
-	(void)allocator;
-	++events->references;
-	if (!events->stopped && size == sizeof(*message) && message->msgh_size == sizeof(*message) &&
-	    !(message->msgh_bits & MACH_MSGH_BITS_COMPLEX) && message->msgh_id == events->token)
-		events->changed();
-	mach_msg_destroy(message);
-	release(events);
+static void *receive(void *bytes, CFIndex size, CFAllocatorRef alloc, void *ctx) {
+	struct mak4_reveal_events *ev = ctx;
+	mach_msg_header_t *msg = bytes;
+	(void)alloc;
+	++ev->references;
+	if (!ev->stopped && size == sizeof(*msg) && msg->msgh_size == sizeof(*msg) &&
+	    !(msg->msgh_bits & MACH_MSGH_BITS_COMPLEX) && msg->msgh_id == ev->token)
+		ev->changed();
+	mach_msg_destroy(msg);
+	release(ev);
 	return NULL;
 }
 
-struct mak4_reveal_events *
-mak4_reveal_events_start(const char *name, void (^changed)(void))
-{
-	struct mak4_reveal_events *events;
-	CFRunLoopSourceContext1 context = {0};
-	CFStringRef modes[3];
-	size_t i;
-
-	if (!name || !*name || !changed || !(events = calloc(1, sizeof(*events))))
-		return NULL;
-	events->references = 1;
-	events->changed = Block_copy(changed);
-	if (!events->changed ||
-	    notify_register_mach_port(name, &events->port, 0, &events->token) != NOTIFY_STATUS_OK) {
-		release(events);
-		return NULL;
+struct mak4_reveal_events *mak4_reveal_events_start(const char *name, void (^changed)(void)) {
+	struct mak4_reveal_events *ev;
+	CFRunLoopSourceContext1 ctx = {0};
+	CFStringRef modes[3] = {kCFRunLoopCommonModes, CFSTR("NSEventTrackingRunLoopMode"), CFSTR("NSModalPanelRunLoopMode")};
+	if (!name || !*name || !changed || !(ev = calloc(1, sizeof(*ev)))) return NULL;
+	ev->references = 1; ev->changed = Block_copy(changed);
+	if (!ev->changed || notify_register_mach_port(name, &ev->port, 0, &ev->token) != NOTIFY_STATUS_OK) {
+		release(ev); return NULL;
 	}
-	context.version = 1; context.info = events;
-	context.getPort = port; context.perform = receive;
-	if (!(events->source = CFRunLoopSourceCreate(NULL, 0, (void *)&context))) {
-		notify_cancel(events->token);
-		release(events);
-		return NULL;
+	ctx.version = 1; ctx.info = ev; ctx.getPort = port; ctx.perform = receive;
+	if (!(ev->source = CFRunLoopSourceCreate(NULL, 0, (void *)&ctx))) {
+		notify_cancel(ev->token); release(ev); return NULL;
 	}
-	modes[0] = kCFRunLoopCommonModes;
-	modes[1] = CFSTR("NSEventTrackingRunLoopMode");
-	modes[2] = CFSTR("NSModalPanelRunLoopMode");
-	for (i = 0; i < 3; i++)
-		CFRunLoopAddSource(CFRunLoopGetMain(), events->source, modes[i]);
-	return events;
+	for (size_t i = 0; i < 3; i++) CFRunLoopAddSource(CFRunLoopGetMain(), ev->source, modes[i]);
+	return ev;
 }
 
-void
-mak4_reveal_events_stop(struct mak4_reveal_events *events)
-{
-	if (!events || events->stopped) return;
-	events->stopped = 1;
-	CFRunLoopSourceInvalidate(events->source);
-	CFRelease(events->source);
-	notify_cancel(events->token);
-	release(events);
+void mak4_reveal_events_stop(struct mak4_reveal_events *ev) {
+	if (!ev || ev->stopped) return;
+	ev->stopped = 1;
+	CFRunLoopSourceInvalidate(ev->source); CFRelease(ev->source);
+	notify_cancel(ev->token);
+	release(ev);
 }

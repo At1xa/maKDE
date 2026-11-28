@@ -1,37 +1,22 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdint.h>
-
 #include "window-query.h"
 
-CFArrayRef
-mak4_window_descriptions(CFArrayRef numbers)
-{
+CFArrayRef mak4_window_descriptions(CFArrayRef numbers) {
 	CFMutableArrayRef ids;
-	CFArrayRef result;
-	CFTypeRef number;
-	CFIndex i, count;
-	int64_t value;
-
-	if (!numbers)
-		return NULL;
-	count = CFArrayGetCount(numbers);
-
-	if (!count)
-		return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
-	ids = CFArrayCreateMutable(NULL, count, NULL);
-	if (!ids)
-		return NULL;
-	for (i = 0; i < count; i++) {
-		number = CFArrayGetValueAtIndex(numbers, i);
-		if (CFGetTypeID(number) != CFNumberGetTypeID() ||
-		    !CFNumberGetValue(number, kCFNumberSInt64Type, &value) ||
-		    value <= 0 || value > UINT32_MAX) {
-			CFRelease(ids);
-			return NULL;
-		}
-		CFArrayAppendValue(ids, (const void *)(uintptr_t)value);
+	CFArrayRef res;
+	CFIndex count;
+	if (!numbers) return NULL;
+	if (!(count = CFArrayGetCount(numbers))) return CFArrayCreate(NULL, NULL, 0, &kCFTypeArrayCallBacks);
+	if (!(ids = CFArrayCreateMutable(NULL, count, NULL))) return NULL;
+	for (CFIndex i = 0; i < count; i++) {
+		CFTypeRef num = CFArrayGetValueAtIndex(numbers, i);
+		int64_t val;
+		if (CFGetTypeID(num) != CFNumberGetTypeID() || !CFNumberGetValue(num, kCFNumberSInt64Type, &val) ||
+		    val <= 0 || val > UINT32_MAX) { CFRelease(ids); return NULL; }
+		CFArrayAppendValue(ids, (const void *)(uintptr_t)val);
 	}
-	result = CGWindowListCreateDescriptionFromArray(ids);
+	res = CGWindowListCreateDescriptionFromArray(ids);
 	CFRelease(ids);
-	return result;
+	return res;
 }

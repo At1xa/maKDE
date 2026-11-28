@@ -43,55 +43,33 @@ static unsigned long routed, missing_targets, frames;
 static CGRect lasticon;
 static FloatRect lastframe;
 
-static void
-snapshot_live(void)
-{
-	id snapshot = MSG(id, MSG(id, live, "allObjects"), "retain");
-	MSG(void, live_snapshot, "release");
-	live_snapshot = snapshot;
+static void snapshot_live(void) { id s = MSG(id, MSG(id, live, "allObjects"), "retain"); MSG(void, live_snapshot, "release"); live_snapshot = s; }
+
+static int validrect(CGRect r) {
+	return isfinite(r.origin.x) && isfinite(r.origin.y) && isfinite(CGRectGetMaxX(r)) && isfinite(CGRectGetMaxY(r)) && r.size.width > 0 && r.size.height > 0;
 }
 
-static int
-validrect(CGRect r)
-{
-	return isfinite(r.origin.x) && isfinite(r.origin.y) &&
-	    isfinite(CGRectGetMaxX(r)) && isfinite(CGRectGetMaxY(r)) &&
-	    r.size.width > 0 && r.size.height > 0;
-}
-
-static void
-clear_tile_target(id tile)
-{
+static void clear_tile_target(id tile) {
 	objc_setAssociatedObject(tile, &target_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	objc_setAssociatedObject(tile, &direction_key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static CFDataRef
-receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context)
-{
+static CFDataRef receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context) {
 	struct Mak4MinimizeTarget *copy;
 	CFIndex size;
 	size_t count;
-
 	(void)port; (void)message; (void)context;
-	if (!data || (size = CFDataGetLength(data)) < 0 || size % sizeof(*copy) || (size_t)size > 1024 * sizeof(*copy))
-		return NULL;
+	if (!data || (size = CFDataGetLength(data)) < 0 || size % sizeof(*copy) || (size_t)size > 1024 * sizeof(*copy)) return NULL;
 	count = (size_t)size / sizeof(*copy);
 	copy = size ? malloc((size_t)size) : NULL;
 	if (size && !copy) return NULL;
 	if (size) memcpy(copy, CFDataGetBytePtr(data), (size_t)size);
-	for (size_t i = 0; i < count; i++)
-		if (!validrect(copy[i].icon) || !validrect(copy[i].screen))
-			return free(copy), NULL;
-	pthread_mutex_lock(&targets_lock);
-	free(targets); targets = copy; ntargets = count;
-	pthread_mutex_unlock(&targets_lock);
+	for (size_t i = 0; i < count; i++) if (!validrect(copy[i].icon) || !validrect(copy[i].screen)) return free(copy), NULL;
+	pthread_mutex_lock(&targets_lock); free(targets); targets = copy; ntargets = count; pthread_mutex_unlock(&targets_lock);
 	return NULL;
 }
 
-static int
-route(id tile)
-{
+static int route(id tile) {
 	FloatRect frame;
 	id property, direction;
 	CGRect bounds, icon, overlap;
@@ -100,8 +78,7 @@ route(id tile)
 	uint32_t window = MSG(uint32_t, tile, "wid");
 	Psn psn = MSG(Psn, tile, "owner");
 
-	if (windowbounds(connection(), window, &bounds))
-		memcpy(&bounds, (char *)tile + bounds_offset, sizeof(bounds));
+	if (windowbounds(connection(), window, &bounds)) memcpy(&bounds, (char *)tile + bounds_offset, sizeof(bounds));
 	pthread_mutex_lock(&targets_lock);
 	selected = ntargets;
 	for (size_t i = 0; i < ntargets; i++) {
@@ -112,9 +89,7 @@ route(id tile)
 	}
 	if (selected == ntargets || !(property = MSG(id, (id)rectangle_class, "new"))) {
 		if (selected == ntargets) missing_targets++;
-		clear_tile_target(tile);
-		pthread_mutex_unlock(&targets_lock);
-		return 0;
+		clear_tile_target(tile); pthread_mutex_unlock(&targets_lock); return 0;
 	}
 	icon = targets[selected].icon;
 	frame = (FloatRect){ CGRectGetMinX(icon), CGRectGetMinY(icon), CGRectGetMaxX(icon), CGRectGetMaxY(icon) };
@@ -122,8 +97,7 @@ route(id tile)
 	memcpy((char *)property + from_offset, &frame, sizeof(frame));
 	memcpy((char *)property + to_offset, &frame, sizeof(frame));
 	objc_setAssociatedObject(tile, &target_key, property, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	direction = MSG1(id, CLS("NSNumber"), "numberWithLongLong:", long long,
-	    CGRectGetMidY(icon) < CGRectGetMidY(targets[selected].screen) ? 1 : 2);
+	direction = MSG1(id, CLS("NSNumber"), "numberWithLongLong:", long long, CGRectGetMidY(icon) < CGRectGetMidY(targets[selected].screen) ? 1 : 2);
 	objc_setAssociatedObject(tile, &direction_key, direction, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 	MSG(void, property, "release");
 	lasticon = icon; lastwindow = window; routed++;
@@ -131,9 +105,7 @@ route(id tile)
 	return 1;
 }
 
-static void
-update_frame(id self, SEL selector)
-{
+static void update_frame(id self, SEL selector) {
 	id target, native;
 	int64_t saved_direction, direction;
 	void *dir_addr;
@@ -152,18 +124,13 @@ update_frame(id self, SEL selector)
 		memcpy(dir_addr, &saved_direction, sizeof(saved_direction));
 		MSG(void, native, "release"); MSG(void, target, "release");
 		pthread_mutex_lock(&targets_lock);
-		memcpy(&lastframe, (char *)self + image_offset, sizeof(lastframe));
-		frames++;
+		memcpy(&lastframe, (char *)self + image_offset, sizeof(lastframe)); frames++;
 		pthread_mutex_unlock(&targets_lock);
-	} else {
-		((void (*)(id, SEL))frame_original)(self, selector);
-	}
+	} else ((void (*)(id, SEL))frame_original)(self, selector);
 	dispatch_group_leave(mak4_calls());
 }
 
-static void
-end(id self, SEL selector)
-{
+static void end(id self, SEL selector) {
 	dispatch_group_enter(mak4_calls());
 	pthread_mutex_lock(&targets_lock);
 	if (objc_getAssociatedObject(self, &active_key)) {
@@ -178,16 +145,13 @@ end(id self, SEL selector)
 	dispatch_group_leave(mak4_calls());
 }
 
-static void
-begin(id self, SEL selector, double duration, bool minimizing, bool animate)
-{
+static void begin(id self, SEL selector, double duration, bool minimizing, bool animate) {
 	dispatch_group_enter(mak4_calls());
 	animate = route(self) && animate;
 	pthread_mutex_lock(&targets_lock);
 	if (!objc_getAssociatedObject(self, &active_key)) {
 		objc_setAssociatedObject(self, &active_key, MSG(id, CLS("NSNull"), "null"), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		MSG1(void, live, "addObject:", id, self);
-		snapshot_live();
+		MSG1(void, live, "addObject:", id, self); snapshot_live();
 		__atomic_add_fetch(&pending, 1, __ATOMIC_RELEASE);
 	}
 	pthread_mutex_unlock(&targets_lock);
@@ -195,9 +159,7 @@ begin(id self, SEL selector, double duration, bool minimizing, bool animate)
 	dispatch_group_leave(mak4_calls());
 }
 
-const char *
-mak4_minimize_status(void)
-{
+const char *mak4_minimize_status(void) {
 	static char text[256];
 	pthread_mutex_lock(&targets_lock);
 	snprintf(text, sizeof(text),
@@ -209,9 +171,7 @@ mak4_minimize_status(void)
 	return text;
 }
 
-static int
-start(const char **error, CFStringRef registry_name, CFStringRef host_name)
-{
+static int start(const char **error, CFStringRef registry_name, CFStringRef host_name) {
 	Class tile = objc_getClass("DOCKWindowTile");
 	Ivar bounds = class_getInstanceVariable(tile, "_windowRect"), now, from, to, image, transformer;
 	Method method, frame, finish;
@@ -251,8 +211,7 @@ start(const char **error, CFStringRef registry_name, CFStringRef host_name)
 		return mak4_minimize_stop(), (*error = "Cannot create panel transition registry"), -1;
 	if (!(source = CFMessagePortCreateRunLoopSource(NULL, registry, 0)))
 		return mak4_minimize_stop(), (*error = "Cannot create minimize target source"), -1;
-	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
-	CFRelease(source);
+	CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes); CFRelease(source);
 	if ((host = host_name ? CFMessagePortCreateRemote(NULL, host_name) : NULL)) {
 		if (CFMessagePortSendRequest(host, 8, NULL, .01, .05, kCFRunLoopDefaultMode, &snapshot) == kCFMessagePortSuccess && snapshot)
 			receive(NULL, 0, snapshot, NULL);
@@ -269,31 +228,24 @@ start(const char **error, CFStringRef registry_name, CFStringRef host_name)
 }
 
 int mak4_minimize_start(const char **error) { return start(error, CFSTR("org.mak4.panel.minimize"), CFSTR("org.mak4.panel.host")); }
+int mak4_minimize_active(void) { return registry != NULL; }
+unsigned mak4_minimize_pending(void) { return __atomic_load_n(&pending, __ATOMIC_ACQUIRE); }
 
 #ifdef MAK4_MINIMIZE_PROBE
 int mak4_minimize_probe_start(const char **error) {
 	CFStringRef name = CFStringCreateWithFormat(NULL, NULL, CFSTR("org.mak4.test.minimize.%ld"), (long)getpid());
 	int rc;
 	if (!name) return (*error = "Cannot create minimize test port name"), -1;
-	rc = start(error, name, NULL);
-	CFRelease(name);
-	return rc;
+	rc = start(error, name, NULL); CFRelease(name); return rc;
 }
 void mak4_minimize_probe_snapshot(CFDataRef data) { receive(NULL, 0, data, NULL); }
 #endif
 
-int mak4_minimize_active(void) { return registry != NULL; }
-unsigned mak4_minimize_pending(void) { return __atomic_load_n(&pending, __ATOMIC_ACQUIRE); }
-
-unsigned
-mak4_minimize_service(void)
-{
+unsigned mak4_minimize_service(void) {
 	id snapshot;
 	unsigned long count;
 	dispatch_group_enter(mak4_calls());
-	pthread_mutex_lock(&targets_lock);
-	snapshot = MSG(id, live_snapshot, "retain");
-	pthread_mutex_unlock(&targets_lock);
+	pthread_mutex_lock(&targets_lock); snapshot = MSG(id, live_snapshot, "retain"); pthread_mutex_unlock(&targets_lock);
 	count = MSG(unsigned long, snapshot, "count");
 	for (unsigned long i = 0; i < count; i++) {
 		id tile = MSG1(id, snapshot, "objectAtIndex:", unsigned long, i);
@@ -304,9 +256,7 @@ mak4_minimize_service(void)
 	return (unsigned)count;
 }
 
-int
-mak4_minimize_stop(void)
-{
+int mak4_minimize_stop(void) {
 	id tiles;
 	unsigned long count;
 	if (!registry) return 0;

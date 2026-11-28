@@ -1,117 +1,82 @@
-/* Keyboard applet state: current input source via HIToolbox/Text Input Sources. */
 #include <Carbon/Carbon.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>
-
 #include "tray-keyboard.h"
 
 static TrayKeyboardChanged changed;
 static void *changedcontext;
 static int watching;
 
-size_t
-tray_keyboard_count(void)
-{
+size_t tray_keyboard_count(void) {
 	const void *keys[] = { kTISPropertyInputSourceCategory, kTISPropertyInputSourceIsSelectCapable };
-	const void *values[] = { kTISCategoryKeyboardInputSource, kCFBooleanTrue };
-	CFDictionaryRef filter = CFDictionaryCreate(NULL, keys, values, 2,
+	const void *vals[] = { kTISCategoryKeyboardInputSource, kCFBooleanTrue };
+	CFDictionaryRef filter = CFDictionaryCreate(NULL, keys, vals, 2,
 	    &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
 	CFArrayRef sources;
 	size_t count = 0;
-
 	if (!filter) return 0;
-	if ((sources = TISCreateInputSourceList(filter, false))) {
-		count = (size_t)CFArrayGetCount(sources);
-		CFRelease(sources);
-	}
+	if ((sources = TISCreateInputSourceList(filter, false))) { count = (size_t)CFArrayGetCount(sources); CFRelease(sources); }
 	CFRelease(filter);
 	return count;
 }
 
-void
-tray_keyboard_format(size_t sources, const char *language, char *icon, size_t iconsize,
-    char *label, size_t labelsize)
-{
+void tray_keyboard_format(size_t sources, const char *lang, char *icon, size_t isz, char *label, size_t lsz) {
 	char *dash;
-	int has_label = 0;
-
-	if (icon && iconsize) icon[0] = '\0';
-	if (label && labelsize) label[0] = '\0';
+	int has = 0;
+	if (icon && isz) icon[0] = '\0';
+	if (label && lsz) label[0] = '\0';
 	if (sources <= 1) return;
-	if (language && *language) {
-		if (label && labelsize) {
-			snprintf(label, labelsize, "%s", language);
+	if (lang && *lang) {
+		if (label && lsz) {
+			snprintf(label, lsz, "%s", lang);
 			if ((dash = strchr(label, '-'))) *dash = '\0';
-			has_label = label[0] != '\0';
-		} else {
-			has_label = language[0] != '-';
-		}
+			has = label[0] != '\0';
+		} else has = lang[0] != '-';
 	}
-	if (icon && iconsize)
-		snprintf(icon, iconsize, "%s", has_label ? "" : "input-keyboard");
+	if (icon && isz) snprintf(icon, isz, "%s", has ? "" : "input-keyboard");
 }
 
-void
-tray_keyboard_read(char *icon, size_t iconsize, char *label, size_t labelsize)
-{
-	TISInputSourceRef source;
+void tray_keyboard_read(char *icon, size_t isz, char *label, size_t lsz) {
+	TISInputSourceRef src;
 	char raw[64] = "";
 	size_t count = tray_keyboard_count();
-
-	if (count > 1 && (source = TISCopyCurrentKeyboardInputSource())) {
-		CFArrayRef langs = TISGetInputSourceProperty(source, kTISPropertyInputSourceLanguages);
-		if (langs && CFArrayGetCount(langs)) {
-			CFStringRef lang = CFArrayGetValueAtIndex(langs, 0);
-			if (!CFStringGetCString(lang, raw, sizeof(raw), kCFStringEncodingUTF8))
-				raw[0] = '\0';
-		}
-		CFRelease(source);
+	if (count > 1 && (src = TISCopyCurrentKeyboardInputSource())) {
+		CFArrayRef langs = TISGetInputSourceProperty(src, kTISPropertyInputSourceLanguages);
+		if (langs && CFArrayGetCount(langs) &&
+		    !CFStringGetCString(CFArrayGetValueAtIndex(langs, 0), raw, sizeof(raw), kCFStringEncodingUTF8))
+			raw[0] = '\0';
+		CFRelease(src);
 	}
-	tray_keyboard_format(count, raw, icon, iconsize, label, labelsize);
+	tray_keyboard_format(count, raw, icon, isz, label, lsz);
 }
 
-static void
-report(void)
-{
+static void report(void) {
 	char icon[32], label[16];
 	tray_keyboard_read(icon, sizeof(icon), label, sizeof(label));
 	changed(icon, label, changedcontext);
 }
 
-static void
-notified(CFNotificationCenterRef center, void *observer, CFNotificationName name,
-    const void *object, CFDictionaryRef info)
-{
-	(void)center; (void)observer; (void)name; (void)object; (void)info;
+static void notified(CFNotificationCenterRef c, void *o, CFNotificationName n, const void *obj, CFDictionaryRef info) {
+	(void)c; (void)o; (void)n; (void)obj; (void)info;
 	if (watching) report();
 }
 
-void
-tray_keyboard_start(TrayKeyboardChanged callback, void *context)
-{
-	CFNotificationCenterRef center = CFNotificationCenterGetDistributedCenter();
+void tray_keyboard_start(TrayKeyboardChanged cb, void *ctx) {
+	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
 	tray_keyboard_stop();
-	changed = callback;
-	changedcontext = context;
-	watching = 1;
-	CFNotificationCenterAddObserver(center, &watching, notified,
-	    kTISNotifySelectedKeyboardInputSourceChanged, NULL,
+	changed = cb; changedcontext = ctx; watching = 1;
+	CFNotificationCenterAddObserver(c, &watching, notified, kTISNotifySelectedKeyboardInputSourceChanged, NULL,
 	    CFNotificationSuspensionBehaviorDeliverImmediately);
-	CFNotificationCenterAddObserver(center, &watching, notified,
-	    kTISNotifyEnabledKeyboardInputSourcesChanged, NULL,
+	CFNotificationCenterAddObserver(c, &watching, notified, kTISNotifyEnabledKeyboardInputSourcesChanged, NULL,
 	    CFNotificationSuspensionBehaviorDeliverImmediately);
 	report();
 }
 
-void
-tray_keyboard_stop(void)
-{
-	CFNotificationCenterRef center = CFNotificationCenterGetDistributedCenter();
+void tray_keyboard_stop(void) {
+	CFNotificationCenterRef c = CFNotificationCenterGetDistributedCenter();
 	if (!watching) return;
 	watching = 0;
-	CFNotificationCenterRemoveObserver(center, &watching,
-	    kTISNotifySelectedKeyboardInputSourceChanged, NULL);
-	CFNotificationCenterRemoveObserver(center, &watching,
-	    kTISNotifyEnabledKeyboardInputSourcesChanged, NULL);
+	CFNotificationCenterRemoveObserver(c, &watching, kTISNotifySelectedKeyboardInputSourceChanged, NULL);
+	CFNotificationCenterRemoveObserver(c, &watching, kTISNotifyEnabledKeyboardInputSourcesChanged, NULL);
 }

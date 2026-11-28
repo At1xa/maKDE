@@ -38,26 +38,19 @@ static char *asset_path, last_error[256];
 static dispatch_source_t settle_timer;
 static int display_changed = 1, display_registered, unload_pending;
 
-static int
-fail_err(const char *fmt, ...)
-{
+static int fail_err(const char *fmt, ...) {
 	va_list ap;
-	va_start(ap, fmt);
-	vsnprintf(last_error, sizeof(last_error), fmt, ap);
-	va_end(ap);
+	va_start(ap, fmt); vsnprintf(last_error, sizeof(last_error), fmt, ap); va_end(ap);
 	if (!last_error[0]) snprintf(last_error, sizeof(last_error), "Unknown failure");
 	return -1;
 }
 
-static int
-reply(struct mak4_port_buf *out, int rc, const char *fmt, ...)
-{
+static int reply(struct mak4_port_buf *out, int rc, const char *fmt, ...) {
 	char *s = NULL;
 	va_list ap;
 	va_start(ap, fmt);
 	if (vasprintf(&s, fmt, ap) > 0 && s) mak4_port_buf_append(out, s, strlen(s));
-	va_end(ap);
-	free(s);
+	va_end(ap); free(s);
 	return rc;
 }
 
@@ -66,17 +59,13 @@ static void tx_commit(void) { MSG(void, CLS("CATransaction"), "commit"); }
 static void display_reconfigured(CGDirectDisplayID id, CGDisplayChangeSummaryFlags f, void *c) { (void)id; (void)f; (void)c; __atomic_store_n(&display_changed, 1, __ATOMIC_RELEASE); }
 static const char *side_of(int ori) { return ori == 0 ? "south" : ori == 1 ? "west" : "east"; }
 
-static int
-cfstring_eq(id obj, const char *lit)
-{
+static int cfstring_eq(id obj, const char *lit) {
 	char buf[256];
 	return obj && CFGetTypeID((CFTypeRef)obj) == CFStringGetTypeID() &&
 	    CFStringGetCString((CFStringRef)obj, buf, sizeof(buf), kCFStringEncodingUTF8) && !strcmp(buf, lit);
 }
 
-static int
-read_ivar(id obj, const char *name, void *out, size_t size, int is_obj)
-{
+static int read_ivar(id obj, const char *name, void *out, size_t size, int is_obj) {
 	Ivar iv = obj ? class_getInstanceVariable(object_getClass(obj), name) : NULL;
 	const char *enc = iv ? ivar_getTypeEncoding(iv) : NULL;
 	if (!enc || (is_obj ? (enc[0] != '@' && enc[0] != '\0') : (enc[0] != '\0' && strcmp(enc, "q")))) return -1;
@@ -85,9 +74,7 @@ read_ivar(id obj, const char *name, void *out, size_t size, int is_obj)
 	return 0;
 }
 
-static int
-find_floor(id dock_bar, int required, id *out_floor)
-{
+static int find_floor(id dock_bar, int required, id *out_floor) {
 	Class tx_cls = objc_getClass("DOCKInstallTransaction"), tile_cls = objc_getClass("DOCKDesktopTile");
 	Class floor_cls = objc_getClass("_TtC8DockCore16ModernFloorLayer");
 	id bar_floor = nil, finder_floor = nil, tx, rows, finder = nil, layer;
@@ -125,9 +112,7 @@ find_floor(id dock_bar, int required, id *out_floor)
 	return (required && !*out_floor) ? fail_err("Could not identify the live Dock floor") : 0;
 }
 
-static int
-inspect_floor(id floor, int *out_ori, id *out_root, CGRect *out_frame)
-{
+static int inspect_floor(id floor, int *out_ori, id *out_root, CGRect *out_frame) {
 	static const char *const siblings[3] = { "hitTestLayer", "separatorLayer", "recentSeparatorLayer" };
 	Class layer_cls = objc_getClass("CALayer");
 	int64_t ori = -1;
@@ -153,9 +138,7 @@ inspect_floor(id floor, int *out_ori, id *out_root, CGRect *out_frame)
 	return 0;
 }
 
-static int
-paint_frame(void)
-{
+static int paint_frame(void) {
 	double w = state.frame.size.width, h = state.frame.size.height, xp = 0, yp = 0;
 	CGImageRef image = mak4_frame_assets_render(assets, side_of(state.orientation), w, h, state.scale, &xp, &yp, last_error, sizeof(last_error));
 	if (!image) return -1;
@@ -180,9 +163,7 @@ static void settle_timer_cb(void *ctx) {
 	dispatch_group_leave(mak4_calls());
 }
 
-static int
-update_background(void)
-{
+static int update_background(void) {
 	int ori = -1, moved, restyled, rc = 0;
 	id root = nil;
 	CGRect frame;
@@ -280,9 +261,7 @@ static int hooks_active(int all) {
 	return all;
 }
 
-static int
-restore_all(void)
-{
+static int restore_all(void) {
 	int rc = 0;
 	if (settle_timer) { dispatch_source_cancel(settle_timer); dispatch_release(settle_timer); settle_timer = NULL; }
 	if (display_registered) { CGDisplayRemoveReconfigurationCallback(display_reconfigured, NULL); display_registered = 0; }
@@ -302,15 +281,12 @@ restore_all(void)
 	return rc;
 }
 
-static int
-verify_state(void)
-{
+static int verify_state(void) {
 	id live_floor = nil, root = nil, sublayers;
 	int ori = -1;
 	CGRect expected;
 
-	if (!assets || !state.dock || !state.floor || !state.layer || !state.image)
-		return fail_err("No active panel background in this Dock process");
+	if (!assets || !state.dock || !state.floor || !state.layer || !state.image) return fail_err("No active panel background in this Dock process");
 	if (last_error[0] || settle_now() || find_floor(state.dock, 1, &live_floor)) return -1;
 	if (live_floor != state.floor) return fail_err("Dock recreated its floor; apply again");
 	if (MSG(id, state.layer, "superlayer") != state.floor) return fail_err("Panel background layer was detached");
@@ -319,24 +295,20 @@ verify_state(void)
 	if (MSG(BOOL, state.layer, "isHidden")) return fail_err("Panel background layer is hidden");
 	if (MSG(id, state.layer, "contents") != (id)state.image) return fail_err("Background image was replaced");
 	if (inspect_floor(state.floor, &ori, &root, &expected)) return -1;
-	if (ori != state.orientation || !CGRectEqualToRect(MSG(CGRect, state.layer, "frame"), expected))
-		return fail_err("Background no longer follows Dock geometry");
+	if (ori != state.orientation || !CGRectEqualToRect(MSG(CGRect, state.layer, "frame"), expected)) return fail_err("Background no longer follows Dock geometry");
 	if (!CGRectEqualToRect(MSG(CGRect, root, "frame"), expected)) return fail_err("Native glass rootLayer frame diverged from floor");
 	if (MSG(id, root, "superlayer") != nil || !mak4_background_detached()) return fail_err("Stock glass rootLayer returned to the layer tree");
 	return hooks_active(1) ? 0 : fail_err("Layout hooks no longer active");
 }
 
-static int
-cmd_set(const char *dir, struct mak4_port_buf *out)
-{
+static int cmd_set(const char *dir, struct mak4_port_buf *out) {
 	struct mak4_frame_assets *prepared;
 	id dock_bar, floor = nil;
 	Class cls;
 	Method methods[HOOK_COUNT];
 	char open_err[256] = "";
 
-	if (assets && asset_path && !strcmp(asset_path, dir) && hooks_active(1) &&
-	    (!state.floor || (!update_background() && !verify_state())))
+	if (assets && asset_path && !strcmp(asset_path, dir) && hooks_active(1) && (!state.floor || (!update_background() && !verify_state())))
 		return reply(out, 0, "PASS: Dock panel background already applied.\n");
 	if (!(prepared = mak4_frame_assets_open(dir, open_err, sizeof(open_err)))) return reply(out, 1, "ERROR: %s\n", open_err);
 	if (!(dock_bar = dock_bar_retain())) { mak4_frame_assets_close(prepared); return reply(out, 1, "ERROR: Cannot locate the live DockBar\n"); }
@@ -363,9 +335,7 @@ fail:
 	return 1;
 }
 
-static int
-cmd_test_layout(struct mak4_port_buf *out)
-{
+static int cmd_test_layout(struct mak4_port_buf *out) {
 	CGRect old_floor, old_frame, grown;
 	double old_len, grown_len;
 	int ori, ok;
@@ -389,9 +359,7 @@ cmd_test_layout(struct mak4_port_buf *out)
 	return reply(out, 0, "PASS: live resize hook followed %g -> %gpt and restored original dimensions.\n", old_len, grown_len);
 }
 
-static int
-dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
-{
+static int dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out) {
 	const char *cmd;
 	if (argc != 2 && !(argc == 1 && !strcmp(argv[0], "server-status"))) return reply(out, 1, "ERROR: usage: COMMAND ASSET_DIR\n");
 	unload_pending = 0;
@@ -458,8 +426,7 @@ static int ready_to_unload(void) {
 
 static void retry_unload(void) {
 	if (unload_pending && ready_to_unload()) {
-		unload_pending = 0; mak4_dock_server_release();
-		mak4_port_unload(mak4_calls(), ready_to_unload);
+		unload_pending = 0; mak4_dock_server_release(); mak4_port_unload(mak4_calls(), ready_to_unload);
 	}
 }
 

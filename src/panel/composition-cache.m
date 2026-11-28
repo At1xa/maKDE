@@ -1,7 +1,6 @@
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <math.h>
-
 #include "composition-cache.h"
 #include "retired-keys.h"
 
@@ -15,95 +14,57 @@
 @implementation MAK4CompositionCache
 @end
 
-static MAK4CompositionCache *
-cache(id parent, int create)
-{
+static MAK4CompositionCache *cache(id parent, int create) {
 	SEL key = sel_registerName("mak4CompositionCache");
-	MAK4CompositionCache *state = objc_getAssociatedObject(parent, key);
-	if (!state && create) {
-		state = [MAK4CompositionCache new];
-		state.edge = NAN;
-		objc_setAssociatedObject(parent, key, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	}
-	return state;
+	MAK4CompositionCache *s = objc_getAssociatedObject(parent, key);
+	if (!s && create) { s = [MAK4CompositionCache new]; s.edge = NAN; objc_setAssociatedObject(parent, key, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+	return s;
 }
 
-int
-mak4_panel_tray_changed(NSView *parent, NSArray *items, NSRect area, NSColor *color)
-{
-	MAK4CompositionCache *state = cache(parent, 1);
-	if (state.tray && (state.tray == items || [state.tray isEqual:items]) &&
-	    NSEqualRects(state.trayArea, area) &&
-	    (state.trayColor == color || [state.trayColor isEqual:color]))
+int mak4_panel_tray_changed(NSView *parent, NSArray *items, NSRect area, NSColor *color) {
+	MAK4CompositionCache *s = cache(parent, 1);
+	if (s.tray && (s.tray == items || [s.tray isEqual:items]) && NSEqualRects(s.trayArea, area) &&
+	    (s.trayColor == color || [s.trayColor isEqual:color]))
 		return 0;
-	state.tray = items;
-	state.trayArea = area;
-	state.trayColor = color;
+	s.tray = items; s.trayArea = area; s.trayColor = color;
 	return 1;
 }
 
-NSView *
-mak4_panel_child(NSView *parent, NSString *key, NSView *(^create)(void))
-{
-	MAK4CompositionCache *state = cache(parent, 0);
-	NSView *child = state.children[key];
-	if (child.superview == parent && [child.identifier isEqual:key])
-		return child;
-	[state.children removeObjectForKey:key];
+NSView *mak4_panel_child(NSView *parent, NSString *key, NSView *(^create)(void)) {
+	MAK4CompositionCache *s = cache(parent, 0);
+	NSView *child = s.children[key];
+	if (child.superview == parent && [child.identifier isEqual:key]) return child;
+	[s.children removeObjectForKey:key];
 	if ((child = create ? create() : nil)) {
-		state = cache(parent, 1);
-		if (!state.children) state.children = [NSMutableDictionary new];
-		child.identifier = key;
-		[parent addSubview:child];
-		state.children[key] = child;
+		s = cache(parent, 1);
+		if (!s.children) s.children = [NSMutableDictionary new];
+		child.identifier = key; [parent addSubview:child]; s.children[key] = child;
 	}
 	return child;
 }
 
-void
-mak4_panel_remove_children(NSView *parent, NSSet *wanted)
-{
-	MAK4CompositionCache *state = cache(parent, 0);
-	NSArray *retired = CFBridgingRelease(mak4_retired_set_keys(
-	    (__bridge CFDictionaryRef)state.children, (__bridge CFSetRef)wanted));
+void mak4_panel_remove_children(NSView *parent, NSSet *wanted) {
+	MAK4CompositionCache *s = cache(parent, 0);
+	NSArray *retired = CFBridgingRelease(mak4_retired_set_keys((__bridge CFDictionaryRef)s.children, (__bridge CFSetRef)wanted));
 	for (NSString *key in retired) {
 		if ([wanted containsObject:key]) continue;
-		NSView *child = state.children[key];
+		NSView *child = s.children[key];
 		if (child.superview == parent) [child removeFromSuperview];
-		if (state.children[key] == child) [state.children removeObjectForKey:key];
+		if (s.children[key] == child) [s.children removeObjectForKey:key];
 	}
 }
 
-void
-mak4_panel_popup_set(NSWindow *window, CGFloat edge, CGFloat spacing)
-{
-	MAK4CompositionCache *state = cache(window, 1);
-	state.edge = edge;
-	state.spacing = spacing;
-}
+void mak4_panel_popup_set(NSWindow *w, CGFloat edge, CGFloat spacing) { MAK4CompositionCache *s = cache(w, 1); s.edge = edge; s.spacing = spacing; }
+CGFloat mak4_panel_popup_edge(NSWindow *w) { MAK4CompositionCache *s = cache(w, 0); return s ? s.edge : NAN; }
+CGFloat mak4_panel_popup_spacing(NSWindow *w) { return cache(w, 0).spacing; }
 
-CGFloat mak4_panel_popup_edge(NSWindow *window) {
-	MAK4CompositionCache *state = cache(window, 0);
-	return state ? state.edge : NAN;
-}
-
-CGFloat mak4_panel_popup_spacing(NSWindow *window) { return cache(window, 0).spacing; }
-
-int
-mak4_panel_reveal(NSWindow *window, NSRect base, double amount, double height)
-{
+int mak4_panel_reveal(NSWindow *w, NSRect base, double amount, double height) {
 	int changed = 0;
-	if (!window || !isfinite(amount) || amount < 0 || amount > 1 ||
-	    !isfinite(height) || height <= 0)
-		return 0;
+	if (!w || !isfinite(amount) || amount < 0 || amount > 1 || !isfinite(height) || height <= 0) return 0;
 	base.origin.y += round((1 - amount) * height);
-	if (!NSEqualRects(window.frame, base)) {
-		[window setFrame:base display:NO];
-		changed = 1;
-	}
-	if ((amount > 0) != window.visible) {
-		if (amount > 0) [window orderFrontRegardless];
-		else [window orderOut:nil];
+	if (!NSEqualRects(w.frame, base)) { [w setFrame:base display:NO]; changed = 1; }
+	if ((amount > 0) != w.visible) {
+		if (amount > 0) [w orderFrontRegardless]; else [w orderOut:nil];
 		changed = 1;
 	}
 	return changed;

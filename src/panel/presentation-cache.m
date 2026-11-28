@@ -2,115 +2,72 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
-
 #include "presentation-cache.h"
 
-struct mak4_task_counts
-mak4_task_count_items(NSArray *items)
-{
-	struct mak4_task_counts counts = {0};
+struct mak4_task_counts mak4_task_count_items(NSArray *items) {
+	struct mak4_task_counts c = {0};
 	for (NSDictionary *item in items) {
-		if ([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])
-			counts.launcher = 1;
-		else
-			++counts.tasks;
+		if ([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"]) c.launcher = 1;
+		else ++c.tasks;
 	}
-	return counts;
+	return c;
 }
 
-int
-mak4_task_frames_match(const struct mak4_task_frames *frames,
-    const struct mak4_task_frame_key *key)
-{
-	const struct mak4_task_frame_key *p = &frames->key;
-	return frames->valid && p->theme == key->theme && p->state == key->state &&
-	    p->top == key->top && p->width == key->width &&
-	    p->height == key->height && p->scale == key->scale;
+int mak4_task_frames_match(const struct mak4_task_frames *f, const struct mak4_task_frame_key *k) {
+	const struct mak4_task_frame_key *p = &f->key;
+	return f->valid && p->theme == k->theme && p->state == k->state && p->top == k->top &&
+	    p->width == k->width && p->height == k->height && p->scale == k->scale;
 }
 
-int
-mak4_task_frames_set(struct mak4_task_frames *frames,
-    const struct mak4_task_frame_key *key, CGImageRef normal, CGImageRef hover)
-{
-	CGImageRef sources[2] = {normal, hover};
-	NSImage *images[2];
-	NSSize size = NSMakeSize(key->width, key->height);
-
-	if (!isfinite(key->width) || !isfinite(key->height) ||
-	    key->width <= 0 || key->height <= 0 || (key->scale != 1 && key->scale != 2))
+int mak4_task_frames_set(struct mak4_task_frames *f, const struct mak4_task_frame_key *k, CGImageRef normal, CGImageRef hover) {
+	CGImageRef src[2] = {normal, hover};
+	NSImage *imgs[2];
+	NSSize size = NSMakeSize(k->width, k->height);
+	if (!isfinite(k->width) || !isfinite(k->height) || k->width <= 0 || k->height <= 0 || (k->scale != 1 && k->scale != 2))
 		return 0;
 	@try {
 		for (unsigned i = 0; i < 2; ++i) {
-			NSImage *prev = (__bridge NSImage *)frames->images[i];
-			images[i] = (frames->sources[i] == sources[i] &&
-			    (!sources[i] || NSEqualSizes(prev.size, size))) ? prev :
-			    (sources[i] ? [[NSImage alloc] initWithCGImage:sources[i] size:size] : nil);
-			if (sources[i] && !images[i])
-				return 0;
+			NSImage *prev = (__bridge NSImage *)f->images[i];
+			imgs[i] = (f->sources[i] == src[i] && (!src[i] || NSEqualSizes(prev.size, size))) ? prev
+			    : (src[i] ? [[NSImage alloc] initWithCGImage:src[i] size:size] : nil);
+			if (src[i] && !imgs[i]) return 0;
 		}
-	} @catch (NSException *exception) {
-		(void)exception;
-		return 0;
-	}
+	} @catch (NSException *e) { (void)e; return 0; }
 	for (unsigned i = 0; i < 2; ++i) {
-		if (images[i]) CFRetain((__bridge CFTypeRef)images[i]);
-		if (frames->images[i]) CFRelease(frames->images[i]);
-		frames->images[i] = (__bridge CFTypeRef)images[i];
-		frames->sources[i] = sources[i];
+		if (imgs[i]) CFRetain((__bridge CFTypeRef)imgs[i]);
+		if (f->images[i]) CFRelease(f->images[i]);
+		f->images[i] = (__bridge CFTypeRef)imgs[i]; f->sources[i] = src[i];
 	}
-	frames->key = *key;
-	frames->valid = 1;
+	f->key = *k; f->valid = 1;
 	return 1;
 }
 
-NSImage *
-mak4_task_frames_image(const struct mak4_task_frames *frames, int hover)
-{
-	return (__bridge NSImage *)frames->images[!!hover];
+NSImage *mak4_task_frames_image(const struct mak4_task_frames *f, int hover) { return (__bridge NSImage *)f->images[!!hover]; }
+
+void mak4_task_frames_clear(struct mak4_task_frames *f) {
+	for (unsigned i = 0; i < 2; ++i) if (f->images[i]) CFRelease(f->images[i]);
+	memset(f, 0, sizeof(*f));
 }
 
-void
-mak4_task_frames_clear(struct mak4_task_frames *frames)
-{
-	for (unsigned i = 0; i < 2; ++i)
-		if (frames->images[i])
-			CFRelease(frames->images[i]);
-	memset(frames, 0, sizeof(*frames));
+NSArray *mak4_task_button_array(NSArray *items, NSDictionary *buttons) {
+	NSMutableArray *res = [NSMutableArray new];
+	for (NSDictionary *item in items) { id b = buttons[item[@"id"]]; if (b) [res addObject:b]; }
+	return [res copy];
 }
 
-NSArray *
-mak4_task_button_array(NSArray *items, NSDictionary *buttons)
-{
-	NSMutableArray *result = [NSMutableArray new];
-	for (NSDictionary *item in items) {
-		id b = buttons[item[@"id"]];
-		if (b) [result addObject:b];
-	}
-	return [result copy];
-}
-
-NSString *
-mak4_panel_clock_label(struct mak4_clock_label *cache, CFStringRef date, CFStringRef time)
-{
-	date = date ?: CFSTR("");
-	time = time ?: CFSTR("");
-	if (cache->label && CFEqual(cache->date, date) && CFEqual(cache->time, time))
-		return (__bridge NSString *)cache->label;
-	NSString *label = [NSString stringWithFormat:@"%@ %@",
-	    (__bridge NSString *)date, (__bridge NSString *)time];
+NSString *mak4_panel_clock_label(struct mak4_clock_label *c, CFStringRef date, CFStringRef time) {
+	date = date ?: CFSTR(""); time = time ?: CFSTR("");
+	if (c->label && CFEqual(c->date, date) && CFEqual(c->time, time)) return (__bridge NSString *)c->label;
+	NSString *label = [NSString stringWithFormat:@"%@ %@", (__bridge NSString *)date, (__bridge NSString *)time];
 	CFRetain(date); CFRetain(time); CFRetain((__bridge CFStringRef)label);
-	mak4_panel_clock_label_clear(cache);
-	cache->date = date;
-	cache->time = time;
-	cache->label = (__bridge CFStringRef)label;
+	mak4_panel_clock_label_clear(c);
+	c->date = date; c->time = time; c->label = (__bridge CFStringRef)label;
 	return label;
 }
 
-void
-mak4_panel_clock_label_clear(struct mak4_clock_label *cache)
-{
-	if (cache->date) CFRelease(cache->date);
-	if (cache->time) CFRelease(cache->time);
-	if (cache->label) CFRelease(cache->label);
-	memset(cache, 0, sizeof(*cache));
+void mak4_panel_clock_label_clear(struct mak4_clock_label *c) {
+	if (c->date) CFRelease(c->date);
+	if (c->time) CFRelease(c->time);
+	if (c->label) CFRelease(c->label);
+	memset(c, 0, sizeof(*c));
 }

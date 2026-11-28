@@ -1,6 +1,5 @@
 #import <AppKit/AppKit.h>
 #include <math.h>
-
 #include "tray-accessibility.h"
 
 @interface MAK4TrayControl : NSAccessibilityElement
@@ -8,62 +7,38 @@
 @property(nonatomic, copy) NSDictionary *descriptor;
 @end
 
-static int
-shown(MAK4TrayAccessibleView *view)
-{
-	return view && !view.hiddenOrHasHiddenAncestor &&
-	    view.window.visible && view.window.onActiveSpace && !NSIsEmptyRect(view.bounds);
+static int shown(MAK4TrayAccessibleView *v) {
+	return v && !v.hiddenOrHasHiddenAncestor && v.window.visible && v.window.onActiveSpace && !NSIsEmptyRect(v.bounds);
 }
 
-static int
-numbers(id value, NSUInteger count)
-{
-	if (![value isKindOfClass:NSArray.class] || [value count] != count)
-		return 0;
-	for (id number in value)
-		if (![number isKindOfClass:NSNumber.class] || !isfinite([number doubleValue]))
-			return 0;
+static int numbers(id value, NSUInteger count) {
+	if (![value isKindOfClass:NSArray.class] || [value count] != count) return 0;
+	for (id n in value) if (![n isKindOfClass:NSNumber.class] || !isfinite([n doubleValue])) return 0;
 	return 1;
 }
 
-NSString *
-mak4_tray_accessibility_command(NSInteger item, NSString *control)
-{
+NSString *mak4_tray_accessibility_command(NSInteger item, NSString *control) {
 	return [NSString stringWithFormat:@"%ld %@", (long)item, control];
 }
 
-void
-mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view, NSDictionary *metadata)
-{
-	NSArray *controls = metadata[@"axControls"];
+void mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view, NSDictionary *meta) {
+	NSArray *controls = meta[@"axControls"];
 	NSMutableArray *accepted;
-	NSMutableSet *identities;
+	NSMutableSet *ids;
 
-	view.accessibilityLabel = [metadata[@"axLabel"] isKindOfClass:NSString.class] ?
-	    metadata[@"axLabel"] : nil;
-	view.accessibilityEnabled = [metadata[@"axEnabled"] isKindOfClass:NSNumber.class] &&
-	    [metadata[@"axEnabled"] boolValue];
-	if ([view.trayControls isEqual:controls])
-		return;
-	if (![controls isKindOfClass:NSArray.class] || !controls.count || controls.count > 256) {
-		view.trayControls = @[];
-		return;
-	}
-	accepted = [NSMutableArray new];
-	identities = [NSMutableSet new];
-	for (id control in controls) {
-		if (![control isKindOfClass:NSDictionary.class] ||
-		    ![control[@"id"] isKindOfClass:NSString.class] ||
-		    ![control[@"id"] length] || [control[@"id"] length] > 32 ||
-		    [identities containsObject:control[@"id"]] ||
-		    ![control[@"label"] isKindOfClass:NSString.class] ||
-		    ![control[@"enabled"] isKindOfClass:NSNumber.class] ||
-		    !numbers(control[@"frame"], 4) || !numbers(control[@"size"], 2)) {
-			[accepted removeAllObjects];
-			break;
+	view.accessibilityLabel = [meta[@"axLabel"] isKindOfClass:NSString.class] ? meta[@"axLabel"] : nil;
+	view.accessibilityEnabled = [meta[@"axEnabled"] isKindOfClass:NSNumber.class] && [meta[@"axEnabled"] boolValue];
+	if ([view.trayControls isEqual:controls]) return;
+	if (![controls isKindOfClass:NSArray.class] || !controls.count || controls.count > 256) { view.trayControls = @[]; return; }
+	accepted = [NSMutableArray new]; ids = [NSMutableSet new];
+	for (id c in controls) {
+		if (![c isKindOfClass:NSDictionary.class] || ![c[@"id"] isKindOfClass:NSString.class] ||
+		    ![c[@"id"] length] || [c[@"id"] length] > 32 || [ids containsObject:c[@"id"]] ||
+		    ![c[@"label"] isKindOfClass:NSString.class] || ![c[@"enabled"] isKindOfClass:NSNumber.class] ||
+		    !numbers(c[@"frame"], 4) || !numbers(c[@"size"], 2)) {
+			[accepted removeAllObjects]; break;
 		}
-		[identities addObject:control[@"id"]];
-		[accepted addObject:control];
+		[ids addObject:c[@"id"]]; [accepted addObject:c];
 	}
 	view.trayControls = accepted;
 }
@@ -71,93 +46,62 @@ mak4_tray_accessibility_metadata(MAK4TrayAccessibleView *view, NSDictionary *met
 @implementation MAK4TrayControl
 - (id)accessibilityParent { return self.slot; }
 - (NSString *)accessibilityLabel { return self.descriptor[@"label"]; }
-- (BOOL)isAccessibilityEnabled {
-	return self.slot.accessibilityEnabled && [self.descriptor[@"enabled"] boolValue];
-}
-- (NSString *)accessibilityRole {
-	return [self.descriptor[@"role"] isKindOfClass:NSString.class] ?
-	    self.descriptor[@"role"] : NSAccessibilityButtonRole;
-}
-- (id)accessibilityValue {
-	id v = self.descriptor[@"value"];
-	return [v isKindOfClass:NSString.class] || [v isKindOfClass:NSNumber.class] ? v : nil;
-}
+- (BOOL)isAccessibilityEnabled { return self.slot.accessibilityEnabled && [self.descriptor[@"enabled"] boolValue]; }
+- (NSString *)accessibilityRole { return [self.descriptor[@"role"] isKindOfClass:NSString.class] ? self.descriptor[@"role"] : NSAccessibilityButtonRole; }
+- (id)accessibilityValue { id v = self.descriptor[@"value"]; return [v isKindOfClass:NSString.class] || [v isKindOfClass:NSNumber.class] ? v : nil; }
 - (BOOL)isAccessibilityElement {
 	return shown(self.slot) && self.slot.trayControlRequest &&
-	    [self.slot.accessibilityChildren indexOfObjectIdenticalTo:self] != NSNotFound &&
-	    !NSIsEmptyRect(self.accessibilityFrame);
+	    [self.slot.accessibilityChildren indexOfObjectIdenticalTo:self] != NSNotFound && !NSIsEmptyRect(self.accessibilityFrame);
 }
 - (NSRect)accessibilityFrame {
 	MAK4TrayAccessibleView *slot = self.slot;
-	NSArray *rect = self.descriptor[@"frame"], *size = self.descriptor[@"size"];
+	NSArray *r = self.descriptor[@"frame"], *s = self.descriptor[@"size"];
 	if (!slot) return NSZeroRect;
-	NSRect frame = NSMakeRect([rect[0] doubleValue], [rect[1] doubleValue],
-	    [rect[2] doubleValue], [rect[3] doubleValue]);
-	frame.origin.x += (NSWidth(slot.bounds) - [size[0] doubleValue]) / 2;
-	frame.origin.y += (NSHeight(slot.bounds) - [size[1] doubleValue]) / 2;
-	frame = NSIntersectionRect(frame, slot.bounds);
-	return NSIsEmptyRect(frame) ? NSZeroRect :
-	    [slot.window convertRectToScreen:[slot convertRect:frame toView:nil]];
+	NSRect f = NSMakeRect([r[0] doubleValue] + (NSWidth(slot.bounds) - [s[0] doubleValue]) / 2,
+	    [r[1] doubleValue] + (NSHeight(slot.bounds) - [s[1] doubleValue]) / 2, [r[2] doubleValue], [r[3] doubleValue]);
+	f = NSIntersectionRect(f, slot.bounds);
+	return NSIsEmptyRect(f) ? NSZeroRect : [slot.window convertRectToScreen:[slot convertRect:f toView:nil]];
 }
 - (BOOL)accessibilityPerformPress {
-	MAK4TrayAccessibleView *slot = self.slot;
 	return self.isAccessibilityElement && self.isAccessibilityEnabled &&
-	    slot.trayControlRequest && slot.trayControlRequest(self.descriptor[@"id"]);
+	    self.slot.trayControlRequest && self.slot.trayControlRequest(self.descriptor[@"id"]);
 }
-- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
-	if (selector == @selector(accessibilityPerformIncrement) ||
-	    selector == @selector(accessibilityPerformDecrement)) {
-		NSString *role = self.accessibilityRole;
-		return [role isEqual:NSAccessibilitySliderRole] ||
-		    [role isEqual:NSAccessibilityIncrementorRole];
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)sel {
+	if (sel == @selector(accessibilityPerformIncrement) || sel == @selector(accessibilityPerformDecrement)) {
+		NSString *r = self.accessibilityRole;
+		return [r isEqual:NSAccessibilitySliderRole] || [r isEqual:NSAccessibilityIncrementorRole];
 	}
-	return [super isAccessibilitySelectorAllowed:selector];
+	return [super isAccessibilitySelectorAllowed:sel];
 }
 - (BOOL)adjust:(NSString *)action {
-	MAK4TrayAccessibleView *slot = self.slot;
 	return self.isAccessibilityElement && self.isAccessibilityEnabled &&
 	    [self isAccessibilitySelectorAllowed:@selector(accessibilityPerformIncrement)] &&
-	    slot.trayControlRequest && slot.trayControlRequest(
-	    [NSString stringWithFormat:@"%@ %@", self.descriptor[@"id"], action]);
+	    self.slot.trayControlRequest && self.slot.trayControlRequest([NSString stringWithFormat:@"%@ %@", self.descriptor[@"id"], action]);
 }
 - (BOOL)accessibilityPerformIncrement { return [self adjust:@"increment"]; }
 - (BOOL)accessibilityPerformDecrement { return [self adjust:@"decrement"]; }
 @end
 
-@implementation MAK4TrayAccessibleView {
-	NSArray *_controls;
-}
+@implementation MAK4TrayAccessibleView { NSArray *_controls; }
 @synthesize trayControls = _trayControls;
 
-- (void)setTrayControls:(NSArray *)controls
-{
+- (void)setTrayControls:(NSArray *)controls {
 	if ([_trayControls isEqual:controls]) return;
 	_trayControls = [controls copy];
 	NSMutableArray *next = [NSMutableArray new];
-	for (NSDictionary *descriptor in controls) {
-		MAK4TrayControl *element = nil;
-		for (MAK4TrayControl *old in _controls)
-			if ([old.descriptor[@"id"] isEqual:descriptor[@"id"]]) { element = old; break; }
-		if (!element) element = [MAK4TrayControl new];
-		element.slot = self;
-		element.descriptor = descriptor;
-		[next addObject:element];
+	for (NSDictionary *d in controls) {
+		MAK4TrayControl *el = nil;
+		for (MAK4TrayControl *old in _controls) if ([old.descriptor[@"id"] isEqual:d[@"id"]]) { el = old; break; }
+		if (!el) el = [MAK4TrayControl new];
+		el.slot = self; el.descriptor = d; [next addObject:el];
 	}
 	_controls = next;
 }
-- (NSArray *)accessibilityChildren {
-	return shown(self) && self.trayControlRequest ? _controls : @[];
-}
-- (BOOL)isAccessibilityElement {
-	return (self.trayPress || (_controls.count && self.trayControlRequest)) &&
-	    self.accessibilityLabel.length && shown(self);
-}
-- (NSString *)accessibilityRole {
-	return _controls.count ? NSAccessibilityGroupRole : NSAccessibilityButtonRole;
-}
+- (NSArray *)accessibilityChildren { return shown(self) && self.trayControlRequest ? _controls : @[]; }
+- (BOOL)isAccessibilityElement { return (self.trayPress || (_controls.count && self.trayControlRequest)) && self.accessibilityLabel.length && shown(self); }
+- (NSString *)accessibilityRole { return _controls.count ? NSAccessibilityGroupRole : NSAccessibilityButtonRole; }
 - (BOOL)accessibilityPerformPress {
 	BOOL (^press)(void) = self.trayPress;
-	return !_controls.count && self.isAccessibilityElement && self.accessibilityEnabled &&
-	    press && press();
+	return !_controls.count && self.isAccessibilityElement && self.accessibilityEnabled && press && press();
 }
 @end

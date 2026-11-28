@@ -24,7 +24,6 @@ find(const char *name, pid_t old)
 	pid_t pids[4096];
 	char found[2 * MAXCOMLEN + 1];
 	int n = proc_listallpids(pids, sizeof(pids)), i;
-
 	for (i = 0; i < n; i++)
 		if (pids[i] > 0 && pids[i] != old && proc_name(pids[i], found, sizeof(found)) > 0 && !strcmp(found, name))
 			return pids[i];
@@ -39,12 +38,9 @@ initialized(task_t task)
 	mach_vm_size_t size = 0;
 	unsigned char done = 0;
 
-	if (task_info(task, TASK_DYLD_INFO, (task_info_t)&info, &count))
-		return -1;
-	if (!info.all_image_info_addr)
-		return 0;
-	if (info.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64)
-		return -1;
+	if (task_info(task, TASK_DYLD_INFO, (task_info_t)&info, &count)) return -1;
+	if (!info.all_image_info_addr) return 0;
+	if (info.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64) return -1;
 	if (mach_vm_read_overwrite(task, info.all_image_info_addr + offsetof(struct dyld_all_image_infos, libSystemInitialized),
 	    sizeof(done), (mach_vm_address_t)&done, &size) || size != sizeof(done))
 		return 0;
@@ -60,18 +56,15 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **error)
 	int ready = 0;
 
 	while (!(pid = find(name, old))) {
-		if (milliseconds() > deadline)
-			return (*error = "the process did not start"), -1;
+		if (milliseconds() > deadline) return (*error = "the process did not start"), -1;
 		usleep(1000);
 	}
 	if (task_for_pid(mach_task_self(), pid, &task))
 		return (*error = "task_for_pid failed for the new process"), -1;
-	while ((ready = initialized(task)) == 0 && milliseconds() <= deadline)
-		usleep(200);
+	while ((ready = initialized(task)) == 0 && milliseconds() <= deadline) usleep(200);
 	mach_port_deallocate(mach_task_self(), task);
 	if (ready != 1)
 		return (*error = ready < 0 ? "dyld information unreadable" : "libSystem did not initialize in time"), -1;
-	/* Let CoreFoundation/AppKit static initializers finish before dlopen. */
 	usleep(100000);
 	return pid;
 }

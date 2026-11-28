@@ -25,11 +25,11 @@ struct hook { const char *class, *selector, *encoding; IMP replacement, original
 struct import { const char *name; void *replacement, *original, *saved, **slot; };
 
 static id refuseallocation(id, SEL, void *);
-static int maskregion(uint32_t cid, uint32_t mask, void *region);
-static int publishrect(uint32_t cid, CGRect rect, int reason, int orientation);
-static int broadcast(uint32_t code, const void *data, uint32_t size);
-static int orderwindow(uint32_t cid, uint32_t wid, int place, uint32_t relative);
-static int ordergroup(CFTypeRef transaction, uint32_t wid, int place, uint32_t relative);
+static int maskregion(uint32_t, uint32_t, void *);
+static int publishrect(uint32_t, CGRect, int, int);
+static int broadcast(uint32_t, const void *, uint32_t);
+static int orderwindow(uint32_t, uint32_t, int, uint32_t);
+static int ordergroup(CFTypeRef, uint32_t, int, uint32_t);
 
 static struct hook hooks[] = {
 	{ "DOCKFileTile", "initWithDock:psn:url:bookmark:", "@48@0:8@16{CPSProcessSerNum=II}24@32@40", (IMP)refuseallocation, NULL, NULL, Nil },
@@ -66,29 +66,22 @@ static void cache(CGRect rect) { memcpy((char *)dock + ivar_getOffset(bar_rect),
 static void send(id object, const char *sel) { ((void (*)(id, SEL))objc_msgSend)(object, sel_registerName(sel)); }
 static id object(id recv, const char *sel) { return ((id (*)(id, SEL))objc_msgSend)(recv, sel_registerName(sel)); }
 static uint32_t windowid(id window) { return ((uint32_t (*)(id, SEL))objc_msgSend)(window, sel_registerName("wid")); }
+static void clear_mask_state(void) { send(native_region, "release"); native_region = nil; captured_mask = 0; }
 
-static id
-floorlayer(void)
-{
+static id floorlayer(void) {
 	id layer;
 	if (ivar_getTypeEncoding(floor_layer)[0] == '@') return object_getIvar(dock, floor_layer);
 	memcpy(&layer, (char *)dock + ivar_getOffset(floor_layer), sizeof(layer));
 	return layer;
 }
 
-static id
-refuseallocation(id self, SEL selector, void *zone)
-{
+static id refuseallocation(id self, SEL selector, void *zone) {
 	(void)self; (void)selector; (void)zone;
-	dispatch_group_enter(mak4_calls());
-	__atomic_add_fetch(&tiles, 1, __ATOMIC_RELAXED);
-	dispatch_group_leave(mak4_calls());
+	dispatch_group_enter(mak4_calls()); __atomic_add_fetch(&tiles, 1, __ATOMIC_RELAXED); dispatch_group_leave(mak4_calls());
 	return nil;
 }
 
-static void
-installallocation(struct hook *hook)
-{
+static void installallocation(struct hook *hook) {
 	SEL selector = sel_registerName("allocWithZone:");
 	if (!class_addMethod(hook->metaclass, selector, hook->replacement, method_getTypeEncoding(hook->method)))
 		method_setImplementation(hook->method, hook->replacement);
@@ -98,9 +91,7 @@ installallocation(struct hook *hook)
 #define LIFE_WRAP(fn, ret, params, call) \
 	static ret fn params { ret r; dispatch_group_enter(mak4_calls()); r = call; dispatch_group_leave(mak4_calls()); return r; }
 
-static int
-maskregioncall(uint32_t cid, uint32_t mask, void *region)
-{
+static int maskregioncall(uint32_t cid, uint32_t mask, void *region) {
 	if (cid == connection()) {
 		int suppress;
 		pthread_mutex_lock(&mask_lock);
@@ -115,9 +106,7 @@ maskregioncall(uint32_t cid, uint32_t mask, void *region)
 }
 LIFE_WRAP(maskregion, int, (uint32_t cid, uint32_t mask, void *region), maskregioncall(cid, mask, region))
 
-static int
-publishrectcall(uint32_t cid, CGRect rect, int reason, int orientation)
-{
+static int publishrectcall(uint32_t cid, CGRect rect, int reason, int orientation) {
 	if (__atomic_load_n(&active, __ATOMIC_ACQUIRE) && cid == connection()) {
 		__atomic_add_fetch(&rectangles, 1, __ATOMIC_RELAXED);
 		pthread_mutex_lock(&mask_lock);
@@ -128,30 +117,22 @@ publishrectcall(uint32_t cid, CGRect rect, int reason, int orientation)
 	return originalrect(cid, rect, reason, orientation);
 }
 LIFE_WRAP(publishrect, int, (uint32_t cid, CGRect rect, int reason, int orientation), publishrectcall(cid, rect, reason, orientation))
-
 LIFE_WRAP(broadcast, int, (uint32_t code, const void *data, uint32_t size),
     (__atomic_load_n(&active, __ATOMIC_ACQUIRE) && code == 0x4b1) ? 0 : originalbroadcast(code, data, size))
-
 LIFE_WRAP(orderwindow, int, (uint32_t cid, uint32_t wid, int place, uint32_t relative),
     (__atomic_load_n(&active, __ATOMIC_ACQUIRE) && place && cid == connection() && wid == windowid(object(dock, "window"))) ? 0 : originalorder(cid, wid, place, relative))
-
 LIFE_WRAP(ordergroup, int, (CFTypeRef tx, uint32_t wid, int place, uint32_t relative),
     (__atomic_load_n(&active, __ATOMIC_ACQUIRE) && place && wid == windowid(object(dock, "window"))) ? 0 : originalgroup(tx, wid, place, relative))
 
-Method
-dock_method(Class cls, const char *selector, const char *encoding)
-{
+Method dock_method(Class cls, const char *selector, const char *encoding) {
 	Method m = class_getInstanceMethod(cls, sel_registerName(selector));
 	return m && !strcmp(method_getTypeEncoding(m), encoding) ? m : NULL;
 }
 
-id
-dock_bar_retain(void)
-{
+id dock_bar_retain(void) {
 	Class tx_cls = objc_getClass("DOCKInstallTransaction"), bar_cls = objc_getClass("DockBar"), thread_cls = objc_getClass("DockAnimationThread");
 	id snapshot, rows, row, num, tile, bar = nil;
 	unsigned long count;
-
 	if (!dock_method(tx_cls, "dockContents", "@16@0:8") || !dock_method(tx_cls, "tileForIdentifer:", "@20@0:8i16") ||
 	    !dock_method(bar_cls, "animationThread", "@16@0:8") || !dock_method(thread_cls, "delegate", "@16@0:8"))
 		return nil;
@@ -164,24 +145,18 @@ dock_bar_retain(void)
 		tile = MSG1(id, snapshot, "tileForIdentifer:", int, MSG(int, num, "intValue"));
 		if (!dock_method(object_getClass(tile), "dock", "@16@0:8")) continue;
 		bar = object(tile, "dock");
-		if (object_getClass(bar) == bar_cls && object(object(bar, "animationThread"), "delegate") == bar) {
-			send(bar, "retain");
-			break;
-		}
+		if (object_getClass(bar) == bar_cls && object(object(bar, "animationThread"), "delegate") == bar) { send(bar, "retain"); break; }
 		bar = nil;
 	}
 	send(snapshot, "release");
 	return bar;
 }
 
-static int
-prepare(const char **error)
-{
+static int prepare(const char **error) {
 	Class cls = object_getClass(dock), window = objc_getClass("WAWindow");
 	for (unsigned i = 0; i < NHOOKS; i++) {
 		Class hc = objc_getClass(hooks[i].class);
-		if (!(hooks[i].method = dock_method(hc, hooks[i].selector, hooks[i].encoding)))
-			return (*error = hooks[i].selector), -1;
+		if (!(hooks[i].method = dock_method(hc, hooks[i].selector, hooks[i].encoding))) return (*error = hooks[i].selector), -1;
 		hooks[i].metaclass = object_getClass((id)hc);
 		hooks[i].method = class_getClassMethod(hc, sel_registerName("allocWithZone:"));
 		if (!hooks[i].method || strcmp(method_getTypeEncoding(hooks[i].method), "@24@0:8^{_NSZone=}16"))
@@ -225,9 +200,7 @@ prepare(const char **error)
 	return 0;
 }
 
-static int
-hastile(id contents, CFTypeRef app)
-{
+static int hastile(id contents, CFTypeRef app) {
 	Psn psn, *cand;
 	unsigned long count = ((unsigned long (*)(id, SEL))objc_msgSend)(contents, sel_registerName("count"));
 	asnparts(app, &psn.high, &psn.low);
@@ -235,21 +208,17 @@ hastile(id contents, CFTypeRef app)
 		id tile = ((id (*)(id, SEL, unsigned long))objc_msgSend)(contents, sel_registerName("objectAtIndex:"), i);
 		if (class_respondsToSelector(object_getClass(tile), sel_registerName("psn")) &&
 		    (cand = ((Psn *(*)(id, SEL))objc_msgSend)(tile, sel_registerName("psn"))) &&
-		    cand->high == psn.high && cand->low == psn.low)
-			return 1;
+		    cand->high == psn.high && cand->low == psn.low) return 1;
 	}
 	return 0;
 }
 
-static void
-restoreapps(void)
-{
+static void restoreapps(void) {
 	CFArrayRef apps = runningapps(-2, 1, applicationtype, foregroundtype);
 	id contents;
 	CFIndex index;
 	SEL selector;
 	unsigned long long (*add)(id, SEL, CFTypeRef, unsigned long long, bool, bool, bool);
-
 	if (!apps) return;
 	contents = object(dock, "tiles");
 	index = ((CFIndex (*)(id, SEL, id))objc_msgSend)(contents, sel_registerName("indexOfObjectIdenticalTo:"), object(dock, "separatorTile"));
@@ -266,9 +235,7 @@ static void emptywindow(void) { send(floorlayer(), "removeFromSuperlayer"); MSG1
 static void fillwindow(void) { id w = object(dock, "window"); MSG2(void, object(w, "layer"), "insertSublayer:atIndex:", id, floorlayer(), unsigned int, 0); if (was_shown) originalorder(connection(), windowid(w), 1, 0); }
 static int windowshown(void) { unsigned char s = 1; orderedin(connection(), windowid(object(dock, "window")), &s); return s; }
 
-static void
-publish(CGRect rect, int reason, int orientation)
-{
+static void publish(CGRect rect, int reason, int orientation) {
 	struct { float x, y, width, height; int reason, orientation; } data = {
 		rect.origin.x, rect.origin.y, rect.size.width, rect.size.height, reason, orientation
 	};
@@ -276,16 +243,11 @@ publish(CGRect rect, int reason, int orientation)
 	originalrect(connection(), rect, reason, orientation);
 }
 
-static void clear_mask_state(void) { send(native_region, "release"); native_region = nil; captured_mask = 0; }
-
-int
-dock_lifecycle_retire(id bar, const char **error)
-{
+int dock_lifecycle_retire(id bar, const char **error) {
 	unsigned i;
 	uint32_t mask;
 	CGRect rect;
 	int reason, orientation;
-
 	if (active) return 0;
 	dock = bar;
 	if (prepare(error)) return -1;
@@ -310,8 +272,7 @@ dock_lifecycle_retire(id bar, const char **error)
 		originalmask(connection(), native_mask, native_region);
 		pthread_mutex_unlock(&mask_lock);
 		publish(native_rect, native_reason, native_orientation);
-		*error = "cannot clear Dock geometry";
-		goto rollback;
+		*error = "cannot clear Dock geometry"; goto rollback;
 	}
 	for (i = 0; i < NHOOKS; i++) installallocation(&hooks[i]);
 	__atomic_store_n(&tiles, 0, __ATOMIC_RELAXED);
@@ -319,32 +280,21 @@ dock_lifecycle_retire(id bar, const char **error)
 	__atomic_store_n(&rectangles, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&active, 1, __ATOMIC_RELEASE);
 	pthread_mutex_unlock(&mask_lock);
-	cache(CGRectZero);
-	emptywindow();
+	cache(CGRectZero); emptywindow();
 	return 0;
-
 rollback:
 	for (i = 0; i < NIMPORTS; i++) import_page_write(imports[i].slot, imports[i].saved);
-	pthread_mutex_lock(&mask_lock);
-	clear_mask_state();
-	pthread_mutex_unlock(&mask_lock);
+	pthread_mutex_lock(&mask_lock); clear_mask_state(); pthread_mutex_unlock(&mask_lock);
 	return -1;
 }
 
-void
-dock_lifecycle_restore(void)
-{
+void dock_lifecycle_restore(void) {
 	CGRect rect;
 	int reason, orientation;
-
 	if (!active) return;
 	for (unsigned i = 0; i < NHOOKS; i++) method_setImplementation(hooks[i].method, hooks[i].original);
-	pthread_mutex_lock(&mask_lock);
-	rect = native_rect;
-	pthread_mutex_unlock(&mask_lock);
-	cache(rect);
-	fillwindow();
-	restoreapps();
+	pthread_mutex_lock(&mask_lock); rect = native_rect; pthread_mutex_unlock(&mask_lock);
+	cache(rect); fillwindow(); restoreapps();
 	pthread_mutex_lock(&mask_lock);
 	rect = native_rect; reason = native_reason; orientation = native_orientation;
 	cache(rect);

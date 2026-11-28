@@ -3,7 +3,6 @@
 #include <dispatch/dispatch.h>
 #include <stdlib.h>
 #include <unistd.h>
-
 #include "window-moves.h"
 
 struct watch {
@@ -14,125 +13,72 @@ struct watch {
 	pid_t pid;
 	int registering;
 };
-struct mak4_window_moves {
-	struct watch *head;
-	void (^changed)(void);
-	size_t count;
-};
+struct mak4_window_moves { struct watch *head; void (^changed)(void); size_t count; };
 
-static void
-notify(AXObserverRef observer, AXUIElementRef element, CFStringRef name, void *context)
-{
-	struct watch *watch = context;
+static void notify(AXObserverRef obs, AXUIElementRef el, CFStringRef name, void *ctx) {
+	struct watch *w = ctx;
 	void (^changed)(void);
-	(void)observer; (void)element; (void)name;
-	if (!watch->owner) return;
-	changed = Block_copy(watch->owner->changed);
+	(void)obs; (void)el; (void)name;
+	if (!w->owner) return;
+	changed = Block_copy(w->owner->changed);
 	changed();
 	Block_release(changed);
 }
 
-static void
-release(struct watch *watch)
-{
-	CFRelease(watch->observer);
-	CFRelease(watch->application);
-	free(watch);
+static void release(struct watch *w) { CFRelease(w->observer); CFRelease(w->application); free(w); }
+
+static void cancel(struct watch *w) {
+	w->owner = NULL;
+	CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(w->observer), kCFRunLoopCommonModes);
+	if (!w->registering) release(w);
 }
 
-static void
-cancel(struct watch *watch)
-{
-	watch->owner = NULL;
-	CFRunLoopRemoveSource(CFRunLoopGetMain(),
-	    AXObserverGetRunLoopSource(watch->observer), kCFRunLoopCommonModes);
-	if (!watch->registering) release(watch);
+struct mak4_window_moves *mak4_window_moves_create(void (^changed)(void)) {
+	struct mak4_window_moves *m = calloc(1, sizeof(*m));
+	if (!m) abort();
+	m->changed = Block_copy(changed);
+	return m;
 }
 
-struct mak4_window_moves *
-mak4_window_moves_create(void (^changed)(void))
-{
-	struct mak4_window_moves *moves = calloc(1, sizeof(*moves));
-	if (!moves) abort();
-	moves->changed = Block_copy(changed);
-	return moves;
-}
-
-void
-mak4_window_moves_watch(struct mak4_window_moves *moves, pid_t pid)
-{
+void mak4_window_moves_watch(struct mak4_window_moves *m, pid_t pid) {
 	static dispatch_once_t once;
 	static dispatch_queue_t queue;
-	struct watch *watch;
+	struct watch *w;
 
-	if (!moves || !moves->changed || pid <= 0 || pid == getpid())
-		return;
-	for (watch = moves->head; watch; watch = watch->next)
-		if (watch->pid == pid) return;
-	if (!(watch = calloc(1, sizeof(*watch)))) abort();
-	if (AXObserverCreate(pid, notify, &watch->observer) != kAXErrorSuccess ||
-	    !watch->observer) {
-		free(watch);
-		return;
-	}
-	if (!(watch->application = AXUIElementCreateApplication(pid))) {
-		CFRelease(watch->observer);
-		free(watch);
-		return;
-	}
-	AXUIElementSetMessagingTimeout(watch->application, 0.5);
-	watch->owner = moves;
-	watch->pid = pid;
-	watch->registering = 1;
-	watch->next = moves->head;
-	moves->head = watch;
-	moves->count++;
-	CFRunLoopAddSource(CFRunLoopGetMain(),
-	    AXObserverGetRunLoopSource(watch->observer), kCFRunLoopCommonModes);
-	dispatch_once(&once, ^{
-		queue = dispatch_queue_create("org.mak4.panel.window-moves", DISPATCH_QUEUE_SERIAL);
-	});
+	if (!m || !m->changed || pid <= 0 || pid == getpid()) return;
+	for (w = m->head; w; w = w->next) if (w->pid == pid) return;
+	if (!(w = calloc(1, sizeof(*w)))) abort();
+	if (AXObserverCreate(pid, notify, &w->observer) != kAXErrorSuccess || !w->observer) { free(w); return; }
+	if (!(w->application = AXUIElementCreateApplication(pid))) { CFRelease(w->observer); free(w); return; }
+	AXUIElementSetMessagingTimeout(w->application, 0.5);
+	w->owner = m; w->pid = pid; w->registering = 1; w->next = m->head; m->head = w; m->count++;
+	CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(w->observer), kCFRunLoopCommonModes);
+	dispatch_once(&once, ^{ queue = dispatch_queue_create("org.mak4.panel.window-moves", DISPATCH_QUEUE_SERIAL); });
 	dispatch_async(queue, ^{
 		CFStringRef names[] = {
-		    kAXWindowMovedNotification, kAXWindowResizedNotification,
-		    kAXWindowCreatedNotification, kAXWindowMiniaturizedNotification,
-		    kAXWindowDeminiaturizedNotification,
-		    kAXUIElementDestroyedNotification
+			kAXWindowMovedNotification, kAXWindowResizedNotification, kAXWindowCreatedNotification,
+			kAXWindowMiniaturizedNotification, kAXWindowDeminiaturizedNotification, kAXUIElementDestroyedNotification
 		};
 		for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
-			AXObserverAddNotification(watch->observer, watch->application, names[i], watch);
-		dispatch_async(dispatch_get_main_queue(), ^{
-			watch->registering = 0;
-			if (!watch->owner) release(watch);
-		});
+			AXObserverAddNotification(w->observer, w->application, names[i], w);
+		dispatch_async(dispatch_get_main_queue(), ^{ w->registering = 0; if (!w->owner) release(w); });
 	});
 }
 
-void
-mak4_window_moves_forget(struct mak4_window_moves *moves, pid_t pid)
-{
-	struct watch **link, *watch;
-	if (!moves) return;
-	for (link = &moves->head; (watch = *link); link = &watch->next) {
-		if (watch->pid != pid) continue;
-		*link = watch->next;
-		moves->count--;
-		cancel(watch);
-		return;
+void mak4_window_moves_forget(struct mak4_window_moves *m, pid_t pid) {
+	struct watch **link, *w;
+	if (!m) return;
+	for (link = &m->head; (w = *link); link = &w->next) {
+		if (w->pid != pid) continue;
+		*link = w->next; m->count--; cancel(w); return;
 	}
 }
 
 size_t mak4_window_moves_count(const struct mak4_window_moves *m) { return m ? m->count : 0; }
 
-void
-mak4_window_moves_destroy(struct mak4_window_moves *moves)
-{
-	struct watch *watch, *next;
-	if (!moves) return;
-	for (watch = moves->head; watch; watch = next) {
-		next = watch->next;
-		cancel(watch);
-	}
-	Block_release(moves->changed);
-	free(moves);
+void mak4_window_moves_destroy(struct mak4_window_moves *m) {
+	if (!m) return;
+	for (struct watch *w = m->head, *next; w; w = next) { next = w->next; cancel(w); }
+	Block_release(m->changed);
+	free(m);
 }

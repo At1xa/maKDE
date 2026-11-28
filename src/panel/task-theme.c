@@ -3,7 +3,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
 #include "../menubar/raster-cache.h"
 #include "task-theme.h"
 
@@ -20,97 +19,73 @@ struct mak4_task_theme {
 	struct mak4_raster_cache images;
 };
 
-static unsigned selection(int top, unsigned state, int hover) {
-	return (!!top * STATES + state) * 2 + !!hover;
-}
+static unsigned selection(int top, unsigned state, int hover) { return (!!top * STATES + state) * 2 + !!hover; }
 
-static int
-resolve(struct mak4_task_theme *theme, int top, unsigned state, int hover, char name[32])
-{
+static int resolve(struct mak4_task_theme *t, int top, unsigned state, int hover, char name[32]) {
 	static const char *bases[STATES] = { "", "normal", "focus", "minimized", "attention" };
-	const char *edge = top ? "north-" : "south-", *base = bases[state], *candidates[3];
+	const char *edge = top ? "north-" : "south-", *base = bases[state], *cands[3];
 	char hovered[24];
 	size_t count = 0;
-
 	if (hover) {
 		snprintf(hovered, sizeof(hovered), "%s-hover", *base ? base : "launcher");
-		candidates[count++] = hovered;
-		if (*base) candidates[count++] = "hover";
+		cands[count++] = hovered;
+		if (*base) cands[count++] = "hover";
 	}
-	candidates[count++] = base;
+	cands[count++] = base;
 	for (size_t i = 0; i < count; ++i) {
-		snprintf(name, 32, "%s%s", edge, candidates[i]);
-		if (theme->source.exists(theme->source.context, name)) return 1;
-		snprintf(name, 32, "%s", candidates[i]);
-		if (theme->source.exists(theme->source.context, name)) return 1;
+		snprintf(name, 32, "%s%s", edge, cands[i]);
+		if (t->source.exists(t->source.context, name)) return 1;
+		snprintf(name, 32, "%s", cands[i]);
+		if (t->source.exists(t->source.context, name)) return 1;
 	}
 	return 0;
 }
 
-struct mak4_task_theme *
-mak4_task_theme_create(const struct mak4_task_theme_source *source)
-{
-	struct mak4_task_theme *theme;
+struct mak4_task_theme *mak4_task_theme_create(const struct mak4_task_theme_source *src) {
+	struct mak4_task_theme *t;
 	char name[32];
-
-	if (!source || !source->exists || !source->margins || !source->render ||
-	    !(theme = calloc(1, sizeof(*theme))))
-		return NULL;
-	theme->source = *source;
-	for (unsigned index = 0; index < COMBINATIONS; ++index) {
-		unsigned top = index / (STATES * 2), state = index / 2 % STATES, hover = index % 2;
+	if (!src || !src->exists || !src->margins || !src->render || !(t = calloc(1, sizeof(*t)))) return NULL;
+	t->source = *src;
+	for (unsigned idx = 0; idx < COMBINATIONS; ++idx) {
 		size_t i;
-		theme->selection[index] = -1;
-		if (!resolve(theme, top, state, hover, name)) continue;
-		for (i = 0; i < theme->count; ++i)
-			if (!strcmp(theme->names[i], name)) break;
-		if (i == theme->count) strcpy(theme->names[theme->count++], name);
-		theme->selection[index] = i;
+		t->selection[idx] = -1;
+		if (!resolve(t, idx / (STATES * 2), idx / 2 % STATES, idx % 2, name)) continue;
+		for (i = 0; i < t->count; ++i) if (!strcmp(t->names[i], name)) break;
+		if (i == t->count) strcpy(t->names[t->count++], name);
+		t->selection[idx] = i;
 	}
 	for (unsigned top = 0; top < 2; ++top) {
 		unsigned idx = selection(top, 1, 0);
-		if (theme->selection[idx] >= 0)
-			theme->have_margins[top] = source->margins(source->context,
-			    theme->names[theme->selection[idx]], &theme->margins[top]);
+		if (t->selection[idx] >= 0)
+			t->have_margins[top] = src->margins(src->context, t->names[t->selection[idx]], &t->margins[top]);
 	}
-	return theme;
+	return t;
 }
 
 void mak4_task_theme_clear(struct mak4_task_theme *t) { if (t) mak4_raster_clear(&t->images); }
 void mak4_task_theme_destroy(struct mak4_task_theme *t) { if (t) { mak4_task_theme_clear(t); free(t); } }
+size_t mak4_task_theme_cached(const struct mak4_task_theme *t) { return t ? t->images.count : 0; }
 
-const char *
-mak4_task_theme_prefix(const struct mak4_task_theme *theme, int top, unsigned state, int hover)
-{
-	int index;
-	if (!theme || state >= STATES) return "";
-	index = theme->selection[selection(top, state, hover)];
-	return index >= 0 ? theme->names[index] : "";
+const char *mak4_task_theme_prefix(const struct mak4_task_theme *t, int top, unsigned state, int hover) {
+	int idx;
+	if (!t || state >= STATES) return "";
+	idx = t->selection[selection(top, state, hover)];
+	return idx >= 0 ? t->names[idx] : "";
 }
 
-int
-mak4_task_theme_margins(const struct mak4_task_theme *theme, int top, struct mak4_task_margins *margins)
-{
-	if (!theme || !theme->have_margins[!!top]) return 0;
-	*margins = theme->margins[!!top];
+int mak4_task_theme_margins(const struct mak4_task_theme *t, int top, struct mak4_task_margins *m) {
+	if (!t || !t->have_margins[!!top]) return 0;
+	*m = t->margins[!!top];
 	return 1;
 }
 
-CGImageRef
-mak4_task_theme_image(struct mak4_task_theme *theme, int top,
-    unsigned state, int hover, double width, double height, double scale)
-{
-	const char *prefix = mak4_task_theme_prefix(theme, top, state, hover);
+CGImageRef mak4_task_theme_image(struct mak4_task_theme *t, int top, unsigned state, int hover, double w, double h, double sc) {
+	const char *prefix = mak4_task_theme_prefix(t, top, state, hover);
 	struct mak4_raster_key key;
-	CGImageRef image;
-
+	CGImageRef img;
 	if (!*prefix) return NULL;
-	key = (struct mak4_raster_key){"", theme->selection[selection(top, state, hover)],
-	    0, 0, width, height, scale};
-	if ((image = mak4_raster_get(&theme->images, &key))) return image;
-	if ((image = theme->source.render(theme->source.context, prefix, width, height, scale)))
-		mak4_raster_put(&theme->images, &key, image, SIZE_MAX, 32);
-	return image;
+	key = (struct mak4_raster_key){"", t->selection[selection(top, state, hover)], 0, 0, w, h, sc};
+	if ((img = mak4_raster_get(&t->images, &key))) return img;
+	if ((img = t->source.render(t->source.context, prefix, w, h, sc))) mak4_raster_put(&t->images, &key, img, SIZE_MAX, 32);
+	return img;
 }
-
-size_t mak4_task_theme_cached(const struct mak4_task_theme *t) { return t ? t->images.count : 0; }

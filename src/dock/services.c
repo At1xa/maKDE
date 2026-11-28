@@ -15,17 +15,12 @@ static size_t baseline_count;
 
 static int cmp_strings(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
-static struct service_sample *
-find_baseline(const char *name)
-{
-	for (size_t i = 0; i < baseline_count; ++i)
-		if (!strcmp(baseline[i].name, name)) return &baseline[i];
+static struct service_sample *find_baseline(const char *name) {
+	for (size_t i = 0; i < baseline_count; ++i) if (!strcmp(baseline[i].name, name)) return &baseline[i];
 	return NULL;
 }
 
-static int
-read_services(char ***out_names, size_t *out_count, struct mak4_port_buf *out)
-{
+static int read_services(char ***out_names, size_t *out_count, struct mak4_port_buf *out) {
 	FILE *fp = fopen("/System/Library/LaunchAgents/com.apple.Dock.plist", "rb");
 	long fsize;
 	unsigned char *bytes;
@@ -43,8 +38,7 @@ read_services(char ***out_names, size_t *out_count, struct mak4_port_buf *out)
 	}
 	bytes = malloc((size_t)fsize + 1);
 	if (!bytes || (fsize > 0 && fread(bytes, 1, (size_t)fsize, fp) != (size_t)fsize)) {
-		free(bytes); fclose(fp);
-		return mak4_port_buf_printf(out, "ERROR: cannot read native Dock service manifest\n"), 1;
+		free(bytes); fclose(fp); return mak4_port_buf_printf(out, "ERROR: cannot read native Dock service manifest\n"), 1;
 	}
 	fclose(fp);
 	data = CFDataCreate(NULL, bytes, fsize); free(bytes);
@@ -61,16 +55,13 @@ read_services(char ***out_names, size_t *out_count, struct mak4_port_buf *out)
 	keys = count > 0 ? malloc((size_t)count * sizeof(*keys)) : NULL;
 	result = count > 0 ? malloc((size_t)count * sizeof(*result)) : NULL;
 	if (count > 0 && (!keys || !result)) {
-		free(keys); free(result); CFRelease(plist);
-		return mak4_port_buf_printf(out, "ERROR: out of memory\n"), 1;
+		free(keys); free(result); CFRelease(plist); return mak4_port_buf_printf(out, "ERROR: out of memory\n"), 1;
 	}
 	if (count > 0) CFDictionaryGetKeysAndValues(names_dict, keys, NULL);
 	for (CFIndex i = 0; i < count; ++i) {
-		char name[BOOTSTRAP_MAX_NAME_LEN];
-		char *dup;
+		char name[BOOTSTRAP_MAX_NAME_LEN], *dup;
 		if (CFGetTypeID(keys[i]) == CFStringGetTypeID() &&
-		    CFStringGetCString((CFStringRef)keys[i], name, sizeof(name), kCFStringEncodingUTF8) &&
-		    (dup = strdup(name)))
+		    CFStringGetCString((CFStringRef)keys[i], name, sizeof(name), kCFStringEncodingUTF8) && (dup = strdup(name)))
 			result[n++] = dup;
 	}
 	free(keys); CFRelease(plist);
@@ -79,9 +70,7 @@ read_services(char ***out_names, size_t *out_count, struct mak4_port_buf *out)
 	return 0;
 }
 
-static int
-census(int reset, int advance, struct mak4_port_buf *out)
-{
+static int census(int reset, int advance, struct mak4_port_buf *out) {
 	char **names = NULL;
 	size_t count = 0, current_count = 0;
 	unsigned owned = 0;
@@ -102,15 +91,13 @@ census(int reset, int advance, struct mak4_port_buf *out)
 			mach_port_status_t st = { 0 };
 			mach_msg_type_number_t sc = MACH_PORT_RECEIVE_STATUS_COUNT;
 			kern_return_t rc = mach_port_get_attributes(mach_task_self(), port, MACH_PORT_RECEIVE_STATUS, (mach_port_info_t)&st, &sc);
-			if (rc != KERN_SUCCESS) {
-				mak4_port_buf_printf(out, " status-error=%d\n", rc);
-			} else {
+			if (rc != KERN_SUCCESS) mak4_port_buf_printf(out, " status-error=%d\n", rc);
+			else {
 				struct service_sample *prev = reset ? NULL : find_baseline(names[i]);
 				++owned;
 				if (current) {
 					snprintf(current[current_count].name, sizeof(current[current_count].name), "%s", names[i]);
-					current[current_count].sequence = st.mps_seqno;
-					current[current_count++].queued = st.mps_msgcount;
+					current[current_count].sequence = st.mps_seqno; current[current_count++].queued = st.mps_msgcount;
 				}
 				mak4_port_buf_printf(out, " receive=owned sequence=%u queued=%u", st.mps_seqno, st.mps_msgcount);
 				if (prev) mak4_port_buf_printf(out, " received-since-snapshot=%u\n", (mach_port_seqno_t)(st.mps_seqno - prev->sequence));
@@ -119,8 +106,7 @@ census(int reset, int advance, struct mak4_port_buf *out)
 		}
 		mach_port_deallocate(mach_task_self(), port);
 	}
-	if (reset || advance) { free(baseline); baseline = current; baseline_count = current_count; }
-	else free(current);
+	if (reset || advance) { free(baseline); baseline = current; baseline_count = current_count; } else free(current);
 	mak4_port_buf_printf(out, "PASS: %u/%zu declared service receive rights observed in native Dock.\n", owned, count);
 	for (size_t i = 0; i < count; ++i) free(names[i]);
 	free(names);
@@ -129,16 +115,11 @@ census(int reset, int advance, struct mak4_port_buf *out)
 
 static void runtime_release(void) { free(baseline); baseline = NULL; baseline_count = 0; mak4_port_unload(NULL, NULL); }
 
-static int
-runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
-{
+static int runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out) {
 	if (argc != 1) return mak4_port_buf_printf(out, "ERROR: dock-services takes snapshot, diff, verify or restore\n"), 1;
 	if (!strcmp(argv[0], "snapshot")) return census(1, 1, out);
 	if (!strcmp(argv[0], "diff")) return census(0, 1, out);
 	if (!strcmp(argv[0], "verify")) return census(0, 0, out);
-	if (!strcmp(argv[0], "restore")) {
-		runtime_release();
-		return mak4_port_buf_printf(out, "PASS: service census baseline cleared; native endpoints unchanged.\n"), 0;
-	}
+	if (!strcmp(argv[0], "restore")) { runtime_release(); return mak4_port_buf_printf(out, "PASS: service census baseline cleared; native endpoints unchanged.\n"), 0; }
 	return mak4_port_buf_printf(out, "ERROR: dock-services takes snapshot, diff, status or off\n"), 1;
 }

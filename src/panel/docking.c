@@ -2,99 +2,54 @@
 #include <string.h>
 #include "docking.h"
 
-struct mak4_docking_entry {
-	struct mak4_docking_entry *next;
-	char *key;
-	int docked;
-};
+struct mak4_docking_entry { struct mak4_docking_entry *next; char *key; int docked; };
 
-int
-mak4_docking_saved(const struct mak4_docking *state, const char *key)
-{
-	struct mak4_docking_entry *entry;
-	for (entry = state->entries; entry; entry = entry->next)
-		if (!strcmp(entry->key, key)) return entry->docked;
+int mak4_docking_saved(const struct mak4_docking *s, const char *key) {
+	for (struct mak4_docking_entry *e = s->entries; e; e = e->next) if (!strcmp(e->key, key)) return e->docked;
 	return 0;
 }
 
-int mak4_docking_current(const struct mak4_docking *s, const char *k) {
-	return s && k && s->desktop && !strcmp(s->desktop, k);
-}
+int mak4_docking_current(const struct mak4_docking *s, const char *k) { return s && k && s->desktop && !strcmp(s->desktop, k); }
 
-int
-mak4_docking_adopt(struct mak4_docking *state, const char *key)
-{
+int mak4_docking_adopt(struct mak4_docking *s, const char *key) {
 	char *copy;
-	if (!state || !key || mak4_docking_current(state, key)) return 0;
+	if (!s || !key || mak4_docking_current(s, key)) return 0;
 	if (!(copy = strdup(key))) abort();
-	free(state->desktop);
-	state->desktop = copy;
-	state->docked = mak4_docking_saved(state, key);
+	free(s->desktop); s->desktop = copy; s->docked = mak4_docking_saved(s, key);
 	return 1;
 }
 
-int
-mak4_docking_set(struct mak4_docking *state, const char *key, int touching)
-{
-	struct mak4_docking_entry *entry;
+int mak4_docking_set(struct mak4_docking *s, const char *key, int touching) {
+	struct mak4_docking_entry *e;
 	int next = !!touching;
-
-	if (!state || !key || !*key)
-		return 0;
-	for (entry = state->entries; entry && strcmp(entry->key, key);
-	     entry = entry->next)
-		;
-	if (!entry) {
-		if (!next)
-			return 0;
-		if (!(entry = calloc(1, sizeof(*entry))) ||
-		    !(entry->key = strdup(key)))
-			abort();
-		entry->next = state->entries;
-		state->entries = entry;
-	} else if (entry->docked == next) {
-		if (mak4_docking_current(state, key))
-			state->docked = next;
+	if (!s || !key || !*key) return 0;
+	for (e = s->entries; e && strcmp(e->key, key); e = e->next) ;
+	if (!e) {
+		if (!next) return 0;
+		if (!(e = calloc(1, sizeof(*e))) || !(e->key = strdup(key))) abort();
+		e->next = s->entries; s->entries = e;
+	} else if (e->docked == next) {
+		if (mak4_docking_current(s, key)) s->docked = next;
 		return 0;
 	}
-	entry->docked = next;
-	if (mak4_docking_current(state, key))
-		state->docked = next;
+	e->docked = next;
+	if (mak4_docking_current(s, key)) s->docked = next;
 	return 1;
 }
 
-int
-mak4_docking_touch(struct mak4_docking *state, int touching)
-{
-	return mak4_docking_set(state, state ? state->desktop : NULL,
-	                        touching);
+int mak4_docking_touch(struct mak4_docking *s, int touching) { return mak4_docking_set(s, s ? s->desktop : NULL, touching); }
+
+void mak4_docking_prune(struct mak4_docking *s, int (*keep)(const char *, void *), void *ctx) {
+	struct mak4_docking_entry **link = &s->entries, *e;
+	while ((e = *link)) {
+		if (keep(e->key, ctx)) { link = &e->next; continue; }
+		*link = e->next; free(e->key); free(e);
+	}
+	if (s->desktop && !keep(s->desktop, ctx)) { free(s->desktop); s->desktop = NULL; s->docked = 0; }
 }
 
-void
-mak4_docking_prune(struct mak4_docking *state,
-                   int (*keep)(const char *, void *), void *context)
-{
-	struct mak4_docking_entry **link = &state->entries, *entry;
-	while ((entry = *link)) {
-		if (keep(entry->key, context)) { link = &entry->next; continue; }
-		*link = entry->next;
-		free(entry->key); free(entry);
-	}
-	if (state->desktop && !keep(state->desktop, context)) {
-		free(state->desktop);
-		state->desktop = NULL;
-		state->docked = 0;
-	}
-}
-
-void
-mak4_docking_clear(struct mak4_docking *state)
-{
-	struct mak4_docking_entry *entry, *next;
-	for (entry = state->entries; entry; entry = next) {
-		next = entry->next;
-		free(entry->key); free(entry);
-	}
-	free(state->desktop);
-	memset(state, 0, sizeof(*state));
+void mak4_docking_clear(struct mak4_docking *s) {
+	for (struct mak4_docking_entry *e = s->entries, *next; e; e = next) { next = e->next; free(e->key); free(e); }
+	free(s->desktop);
+	memset(s, 0, sizeof(*s));
 }

@@ -21,93 +21,57 @@ static id bag;
 static char *artwork_root;
 static int themed;
 
-static void
-load(void *context)
-{
+static void load(void *context) {
 	char path[PATH_MAX];
-	const char *root = __atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE);
-	const char *home = getenv("HOME");
-
+	const char *root = __atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE), *home = getenv("HOME");
 	(void)context;
-	if (!home || snprintf(path, sizeof(path),
-	    "%s/Library/Application Support/mak4/on/icon-theme", home) >= (int)sizeof(path) ||
-	    access(path, F_OK))
+	if (!home || snprintf(path, sizeof(path), "%s/Library/Application Support/mak4/on/icon-theme", home) >= (int)sizeof(path) || access(path, F_OK))
 		return;
 	themed = 1;
 	for (unsigned i = 0; i < NSIZES; i++) {
-		if (snprintf(path, sizeof(path), "%s/assets/icons/places/folder/%u.png",
-		    root, sizes[i]) >= (int)sizeof(path))
-			return;
+		if (snprintf(path, sizeof(path), "%s/assets/icons/places/folder/%u.png", root, sizes[i]) >= (int)sizeof(path)) return;
 		images[i] = mak4_image_load(path);
 	}
 }
 
-CGImageRef
-mak4_folder_artwork_image(unsigned size)
-{
-	if (!__atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE))
-		return NULL;
+CGImageRef mak4_folder_artwork_image(unsigned size) {
+	if (!__atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE)) return NULL;
 	dispatch_once_f(&initialized, NULL, load);
-	for (unsigned i = 0; i < NSIZES; i++)
-		if (sizes[i] == size && images[i])
-			return CGImageRetain(images[i]);
+	for (unsigned i = 0; i < NSIZES; i++) if (sizes[i] == size && images[i]) return CGImageRetain(images[i]);
 	return NULL;
 }
 
-static void
-load_bag(void *context)
-{
+static void load_bag(void *context) {
 	id result = MSG(id, CLS("NSMutableArray"), "new");
 	(void)context;
 	dispatch_once_f(&initialized, NULL, load);
 	for (unsigned i = 0; i < NSIZES; i++) {
-		id im = images[i] ? MSG2(id, MSG(id, CLS("IFImage"), "alloc"),
-		    "initWithCGImage:scale:", CGImageRef, images[i], double, 2.0) : nil;
-		if (im) {
-			MSG1(void, result, "addObject:", id, im);
-			MSG(void, im, "release");
-		}
+		id im = images[i] ? MSG2(id, MSG(id, CLS("IFImage"), "alloc"), "initWithCGImage:scale:", CGImageRef, images[i], double, 2.0) : nil;
+		if (im) { MSG1(void, result, "addObject:", id, im); MSG(void, im, "release"); }
 	}
-	if (MSG(unsigned long, result, "count"))
-		bag = MSG(id, result, "copy");
+	if (MSG(unsigned long, result, "count")) bag = MSG(id, result, "copy");
 	MSG(void, result, "release");
 }
 
-id
-mak4_folder_artwork_images(void)
-{
-	if (!__atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE))
-		return nil;
+id mak4_folder_artwork_images(void) {
+	if (!__atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE)) return nil;
 	dispatch_once_f(&bag_initialized, NULL, load_bag);
 	return bag;
 }
 
-int
-mak4_folder_artwork_configure(const char *root)
-{
+int mak4_folder_artwork_configure(const char *root) {
 	char *copy, *expected = NULL;
-
-	if (!root || root[0] != '/' || strlen(root) >= PATH_MAX || !(copy = strdup(root)))
-		return 0;
-	if (!__atomic_compare_exchange_n(&artwork_root, &expected, copy, 0,
-	    __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
+	if (!root || root[0] != '/' || strlen(root) >= PATH_MAX || !(copy = strdup(root))) return 0;
+	if (!__atomic_compare_exchange_n(&artwork_root, &expected, copy, 0, __ATOMIC_RELEASE, __ATOMIC_ACQUIRE)) {
 		free(copy);
-		if (strcmp(expected, root))
-			return 0;
+		if (strcmp(expected, root)) return 0;
 	}
 	dispatch_once_f(&initialized, NULL, load);
-	for (unsigned i = 0; themed && i < NSIZES; i++)
-		if (!images[i])
-			return 0;
+	for (unsigned i = 0; themed && i < NSIZES; i++) if (!images[i]) return 0;
 	return 1;
 }
 
-__attribute__((destructor)) static void
-release(void)
-{
-	MSG(void, bag, "release");
-	free(artwork_root);
-	for (unsigned i = 0; i < NSIZES; i++)
-		if (images[i])
-			CGImageRelease(images[i]);
+__attribute__((destructor)) static void release(void) {
+	MSG(void, bag, "release"); free(artwork_root);
+	for (unsigned i = 0; i < NSIZES; i++) if (images[i]) CGImageRelease(images[i]);
 }

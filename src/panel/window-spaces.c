@@ -4,103 +4,54 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-
 #include "../menubar/skylight-build.h"
 #include "window-spaces.h"
 
 typedef CFArrayRef (*Spaces)(uint32_t, uint32_t, CFArrayRef);
-typedef CFArrayRef (*SpaceWindows)(uint32_t, uint32_t, CFArrayRef, uint32_t,
-                                   uint64_t *, uint64_t *);
+typedef CFArrayRef (*SpaceWindows)(uint32_t, uint32_t, CFArrayRef, uint32_t, uint64_t *, uint64_t *);
 typedef uint32_t (*Connection)(void);
 
-static void *
-skylight_symbol(const char *name)
-{
-	void *sym = dlsym(RTLD_DEFAULT, name);
+static void *skylight_symbol(const char *name) { void *s = dlsym(RTLD_DEFAULT, name); return mak4_skylight_build(s) ? s : NULL; }
 
-	return mak4_skylight_build(sym) ? sym : NULL;
-}
-
-static Connection
-main_connection(void)
-{
-	static Connection connection;
+static Connection main_connection(void) {
+	static Connection conn;
 	static int looked;
-
-	if (!looked) {
-		connection =
-			(Connection)skylight_symbol("SLSMainConnectionID");
-		looked = 1;
-	}
-	return connection;
+	if (!looked) { conn = (Connection)skylight_symbol("SLSMainConnectionID"); looked = 1; }
+	return conn;
 }
 
-static CFArrayRef
-single_number_array(CFNumberType type, const void *value)
-{
-	CFNumberRef number = CFNumberCreate(NULL, type, value);
-	CFArrayRef array = number ? CFArrayCreate(NULL, (const void **)&number,
-	                                          1, &kCFTypeArrayCallBacks) :
-	                            NULL;
-
-	if (number)
-		CFRelease(number);
-	return array;
+static CFArrayRef single_number_array(CFNumberType type, const void *value) {
+	CFNumberRef num = CFNumberCreate(NULL, type, value);
+	CFArrayRef arr = num ? CFArrayCreate(NULL, (const void **)&num, 1, &kCFTypeArrayCallBacks) : NULL;
+	if (num) CFRelease(num);
+	return arr;
 }
 
-CFArrayRef
-mak4_window_spaces(uint32_t window)
-{
+CFArrayRef mak4_window_spaces(uint32_t window) {
 	static Spaces spaces;
 	static int looked;
-	Connection connection = main_connection();
-	CFArrayRef query, result;
-
-	if (!looked) {
-		spaces = (Spaces)skylight_symbol("SLSCopySpacesForWindows");
-		looked = 1;
-	}
-	if (!spaces || !connection) {
-		fprintf(stderr, "window-spaces: SkyLight lacks "
-		                "SLSCopySpacesForWindows\n");
-		return NULL;
-	}
-	query = single_number_array(kCFNumberSInt32Type, &window);
-	result = query ? spaces(connection(), 7, query) : NULL;
-	if (query)
-		CFRelease(query);
-	if (!result)
-		fprintf(stderr, "window-spaces: no Spaces for window %u\n",
-		        window);
-	return result;
+	Connection conn = main_connection();
+	CFArrayRef q, res;
+	if (!looked) { spaces = (Spaces)skylight_symbol("SLSCopySpacesForWindows"); looked = 1; }
+	if (!spaces || !conn) { fprintf(stderr, "window-spaces: SkyLight lacks SLSCopySpacesForWindows\n"); return NULL; }
+	q = single_number_array(kCFNumberSInt32Type, &window);
+	res = q ? spaces(conn(), 7, q) : NULL;
+	if (q) CFRelease(q);
+	if (!res) fprintf(stderr, "window-spaces: no Spaces for window %u\n", window);
+	return res;
 }
 
-CFArrayRef
-mak4_space_window_ids(uint64_t space)
-{
+CFArrayRef mak4_space_window_ids(uint64_t space) {
 	static SpaceWindows windows;
 	static int looked;
-	Connection connection = main_connection();
-	CFArrayRef query, result;
+	Connection conn = main_connection();
+	CFArrayRef q, res;
 	uint64_t set_tags = 0, clear_tags = 0;
-
-	if (!looked) {
-		windows = (SpaceWindows)skylight_symbol(
-			"SLSCopyWindowsWithOptionsAndTags");
-		looked = 1;
-	}
-	if (!windows || !connection) {
-		fprintf(stderr, "window-spaces: SkyLight lacks "
-		                "SLSCopyWindowsWithOptionsAndTags\n");
-		return NULL;
-	}
-	if (!space)
-		return NULL;
-	query = single_number_array(kCFNumberSInt64Type, &space);
-	result = query ? windows(connection(), 0, query, 0x2, &set_tags,
-	                         &clear_tags) :
-	                 NULL;
-	if (query)
-		CFRelease(query);
-	return result;
+	if (!looked) { windows = (SpaceWindows)skylight_symbol("SLSCopyWindowsWithOptionsAndTags"); looked = 1; }
+	if (!windows || !conn) { fprintf(stderr, "window-spaces: SkyLight lacks SLSCopyWindowsWithOptionsAndTags\n"); return NULL; }
+	if (!space) return NULL;
+	q = single_number_array(kCFNumberSInt64Type, &space);
+	res = q ? windows(conn(), 0, q, 0x2, &set_tags, &clear_tags) : NULL;
+	if (q) CFRelease(q);
+	return res;
 }

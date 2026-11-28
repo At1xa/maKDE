@@ -1,85 +1,61 @@
 #import <AppKit/AppKit.h>
 #include <stdint.h>
-
 #include "task-model.h"
 
 void mak4_task_model_changed(struct mak4_task_model_state *s) { ++s->generation; s->structural = 1; }
 
-void
-mak4_task_model_notice(struct mak4_task_model_state *state, NSString *name)
-{
+void mak4_task_model_notice(struct mak4_task_model_state *s, NSString *name) {
 	if (![name isEqual:NSWorkspaceDidActivateApplicationNotification] &&
 	    ![name isEqual:NSWorkspaceDidDeactivateApplicationNotification])
-		mak4_task_model_changed(state);
+		mak4_task_model_changed(s);
 }
 
-static int
-known_application(NSArray *items, NSRunningApplication *app)
-{
+static int known_application(NSArray *items, NSRunningApplication *app) {
 	NSNumber *pid = @(app.processIdentifier);
 	NSString *path = app.bundleURL.URLByStandardizingPath.path;
 	if (!path) return 0;
 	for (NSDictionary *item in items) {
 		if (![item[@"pids"] containsObject:pid]) continue;
-		NSURL *prev = [NSURL URLWithString:item[@"url"] ?: @""];
-		return [prev.URLByStandardizingPath.path isEqual:path];
+		return [[NSURL URLWithString:item[@"url"] ?: @""].URLByStandardizingPath.path isEqual:path];
 	}
 	return 0;
 }
 
-static NSArray *
-select_application(NSArray *items, pid_t active)
-{
+static NSArray *select_application(NSArray *items, pid_t active) {
 	NSMutableArray *next = nil;
 	NSNumber *pid = @(active);
-	NSUInteger index = 0;
-
+	NSUInteger idx = 0;
 	for (NSDictionary *item in items) {
-		BOOL selected = active > 0 && [item[@"pids"] containsObject:pid];
-		if ([item[@"active"] boolValue] != selected) {
+		BOOL sel = active > 0 && [item[@"pids"] containsObject:pid];
+		if ([item[@"active"] boolValue] != sel) {
 			if (!next) next = [items mutableCopy];
-			NSMutableDictionary *copy = [item mutableCopy];
-			copy[@"active"] = @(selected);
-			next[index] = copy;
+			NSMutableDictionary *copy = [item mutableCopy]; copy[@"active"] = @(sel); next[idx] = copy;
 		}
-		++index;
+		++idx;
 	}
 	return next ? [next copy] : items;
 }
 
-int
-mak4_task_model_prepare(struct mak4_task_model_state *state,
-    id<MAK4TaskModelSource> source, NSArray **result)
-{
-	NSArray *previous = source.items, *next;
-	NSUInteger revision = source.revision;
-	uint64_t generation;
+int mak4_task_model_prepare(struct mak4_task_model_state *s, id<MAK4TaskModelSource> src, NSArray **result) {
+	NSArray *prev = src.items, *next;
+	NSUInteger rev = src.revision;
+	uint64_t gen;
 	pid_t active = 0;
 	int structural;
-
 	@try {
-		if (!state->structural) {
-			NSRunningApplication *app = source.activeApplication;
+		if (!s->structural) {
+			NSRunningApplication *app = src.activeApplication;
 			if (app && app.activationPolicy == NSApplicationActivationPolicyRegular) {
-				if (!known_application(previous, app))
-					mak4_task_model_changed(state);
+				if (!known_application(prev, app)) mak4_task_model_changed(s);
 				active = app.processIdentifier;
 			}
 		}
-		structural = state->structural;
-		generation = state->generation;
-		next = structural ? [source snapshot] : select_application(previous, active);
-		if (!next || source.revision != revision)
-			return 0;
-		if (state->generation == generation)
-			state->structural = 0;
-		if (next == previous || (structural && [next isEqual:previous]))
-			return 0;
+		structural = s->structural; gen = s->generation;
+		next = structural ? [src snapshot] : select_application(prev, active);
+		if (!next || src.revision != rev) return 0;
+		if (s->generation == gen) s->structural = 0;
+		if (next == prev || (structural && [next isEqual:prev])) return 0;
 		*result = next;
 		return 1;
-	} @catch (NSException *exception) {
-		(void)exception;
-		mak4_task_model_changed(state);
-		return 0;
-	}
+	} @catch (NSException *e) { (void)e; mak4_task_model_changed(s); return 0; }
 }
