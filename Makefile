@@ -612,8 +612,8 @@ probe-inject-reclaim: build/inject-reclaim-probe build/inject-bootstrap-probe bu
 	cat build/probe/inject-reclaim-detached.txt
 	./build/inject-bootstrap-probe "$(CURDIR)/build/mak4-reclaim" > build/probe/inject-bootstrap.txt
 	cat build/probe/inject-bootstrap.txt
-build/window-buttons: src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/owner-record.o build/menu-query.o src/menubar/owner-record.h | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/owner-record.o build/menu-query.o -framework AppKit -framework ApplicationServices -framework Foundation -o $@
+build/window-buttons: src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/owner-record.o src/menubar/owner-record.h | build
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/owner-record.o -framework AppKit -framework ApplicationServices -framework Foundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/buttons-controller-test: tests/buttons-controller.c src/buttons/controller.c src/inject/api.h
 	$(C99) -fblocks $< -framework AppKit -framework Foundation -o $@
@@ -657,7 +657,7 @@ build/menu-query.o: src/panel/menu-query.c src/panel/menu-query.h
 build/menu-actions.o: src/panel/menu-actions.c src/panel/menu-actions.h
 build/menu-actions-test: tests/menu-actions.c src/panel/menu-actions.c src/panel/menu-actions.h
 	$(C99) -fblocks $< -framework ApplicationServices -o $@
-build/ax-menu-view.o: src/panel/ax-menu-view.m src/panel/ax-menu-view.h src/panel/menu-query.h src/panel/menu-actions.h src/menubar/remote.h
+build/ax-menu-view.o: src/panel/ax-menu-view.m src/panel/ax-menu-view.h src/panel/menu-actions.h src/menubar/remote.h
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/ax-menu-view.h
 build/menu-query-test: tests/menu-query.c build/menu-query.o
 	$(C99) -fblocks $< build/menu-query.o -framework ApplicationServices -o $@
@@ -777,7 +777,7 @@ test-control-client: build/control-client-test build/menubar-control-port-test
 	./build/control-client-test
 	./build/menubar-control-port-test
 build/menubar-bar build/menubar-status build/style-cache-test build/menubar-control-port-test: build/control-client.o src/menubar/control-client.h
-build/menubar-bar build/menubar-status build/style-cache-test: build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o src/menubar/owner-record.h
+build/menubar-bar build/menubar-status build/style-cache-test: build/owner-record.o build/owner-batch.o build/owner-set.o src/menubar/owner-record.h
 build/owner-record.o: src/menubar/owner-record.c src/menubar/owner-record.h
 build/owner-record-test: tests/owner-record.c build/owner-record.o
 	$(C99S) $< build/owner-record.o -framework ApplicationServices -o $@
@@ -792,12 +792,12 @@ build/owner-set-test: tests/owner-set.c build/owner-set.o
 build/title-controller-test.o: src/menubar/title-controller.c src/menubar/title-controller.h src/cache-publish.h src/inject/api.h | build
 	$(C99) -fblocks -DMAK4_TITLE_CONTROLLER_TEST -c $< -o $@
 build/style-cache-test: tests/style-cache.m build/title-controller-test.o src/menubar/title-controller.h src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h | build
-	$(OBJC) -fblocks tests/style-cache.m build/title-controller-test.o build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(OBJC) -fblocks tests/style-cache.m build/title-controller-test.o build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
 build/menubar-bar: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # The status runtime: C only, so its image can unload from the owner. Each
@@ -827,7 +827,7 @@ build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
 build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status-test.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 build/menubar-status: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/menu-query.o build/panel-ready.o -framework Foundation -framework ApplicationServices -framework CoreGraphics -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework Foundation -framework ApplicationServices -framework CoreGraphics -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/menubar-bar-test: tests/menubar-bar.m | build
 	$(OBJC) $< -framework AppKit -o $@

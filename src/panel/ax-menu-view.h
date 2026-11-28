@@ -11,9 +11,6 @@
 @property(nonatomic,readonly) CGFloat menuEnd;
 @property(nonatomic,readonly) NSArray *menuItems;
 - (void)showItems:(NSArray *)items;
-- (void)showApplication:(pid_t)pid screen:(NSRect)screen;
-- (void)showApplication:(pid_t)pid screen:(NSRect)screen
-              finished:(void (^)(void))finished;
 - (void)showOwnerTitles:(NSArray *)titles port:(NSString *)port
                 window:(NSInteger)window open:(NSInteger)open
                 offset:(CGFloat)offset;

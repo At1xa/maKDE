@@ -6,11 +6,9 @@
 
 #include "ax-menu-view.h"
 #include "menu-actions.h"
-#include "menu-query.h"
 #include "../menubar/remote.h"
 
 @implementation MAK4AXMenuView {
-	struct mak4_menu_query *_query;
 	struct mak4_menu_actions *_actions;
 	NSMutableArray *_items;
 	NSArray *_owner;
@@ -27,7 +25,7 @@
 	return self;
 }
 
-- (void)dealloc { mak4_menu_query_stop(_query); mak4_menu_actions_free(_actions); }
+- (void)dealloc { mak4_menu_actions_free(_actions); }
 - (BOOL)isAccessibilityElement { return NO; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (BOOL)showsOwner { return _owner != nil; }
@@ -48,7 +46,6 @@
 }
 
 - (void)clear {
-	mak4_menu_query_stop(_query); _query = NULL;
 	[self cancelMenu];
 	_owner = nil; _port = nil; _open = -1;
 	if (!_items.count) return;
@@ -91,20 +88,6 @@
 		if (NSPointInRect(pointer, [_items[i][@"rect"] rectValue])) _hovered = (NSInteger)i;
 	[self updateTrackingAreas];
 	self.needsDisplay = YES;
-}
-
-- (void)showApplication:(pid_t)pid screen:(NSRect)screen { [self showApplication:pid screen:screen finished:nil]; }
-
-- (void)showApplication:(pid_t)pid screen:(NSRect)screen finished:(void (^)(void))finished {
-	__weak MAK4AXMenuView *weak = self;
-	(void)screen;
-	[self clear];
-	_query = mak4_menu_query_start(pid, AXUIElementCopyAttributeValue, ^(CFArrayRef items) {
-		MAK4AXMenuView *owner = weak;
-		if (!owner) return;
-		[owner showItems:(__bridge NSArray *)items];
-		if (finished) finished();
-	});
 }
 
 - (void)showItems:(NSArray *)items {
