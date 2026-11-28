@@ -95,20 +95,11 @@ To configure SIP on Apple silicon:
 ### Compiling from Source
 
 ```sh
+git clone https://github.com/At1xa/mak4.git
+cd mak4
 make install
 mak4 on
 ```
-
-`make install` installs `mak4` into `HOMEBREW_PREFIX`, an existing prefix, or
-`/usr/local` (override with `PREFIX=/path`). After installation, `mak4 build`
-rebuilds and updates the install from any directory, and plain `make` keeps the
-registered install updated unless `AUTO_INSTALL=0` is set. Run commands as your
-normal login user; administrator rights are requested only when needed.
-
-Native menu-bar outputs, status-item registration, title windows, and Dock
-frame production are retired in place without stopping `WindowServer`, `Dock`,
-or system services. `mak4 off` stops all active replacements and restores
-native macOS surfaces.
 
 ### Downloading a Release
 
