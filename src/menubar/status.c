@@ -103,18 +103,13 @@ static id itemof(id entry) { return mak4_status_entry_item(data(entry)); }
 static void dropsurface(IOSurfaceRef *p) { if (*p) { CFRelease(*p); *p = NULL; } }
 static void orderout(id w) { MSG1(void, w, "orderOut:", id, 0); }
 
-static void
-dropport(mach_port_t *p)
-{
-	if (MACH_PORT_VALID(*p))
-		mach_port_deallocate(mach_task_self(), *p);
+static void dropport(mach_port_t *p) {
+	if (MACH_PORT_VALID(*p)) mach_port_deallocate(mach_task_self(), *p);
 	*p = MACH_PORT_NULL;
 }
 
-static id
-mouseev(unsigned long type, CGPoint at, unsigned long flags, double ts,
-    long win, long num, long clicks, float press)
-{
+static id mouseev(unsigned long type, CGPoint at, unsigned long flags, double ts,
+    long win, long num, long clicks, float press) {
 	return ((id (*)(id, SEL, unsigned long, CGPoint, unsigned long, double,
 	    long, id, long, long, float))objc_msgSend)(CLS("NSEvent"),
 	    sel_registerName("mouseEventWithType:location:modifierFlags:"
@@ -123,15 +118,10 @@ mouseev(unsigned long type, CGPoint at, unsigned long flags, double ts,
 }
 
 static id format(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static id
-format(const char *fmt, ...)
-{
+static id format(const char *fmt, ...) {
 	char text[512];
 	va_list ap;
-
-	va_start(ap, fmt);
-	vsnprintf(text, sizeof(text), fmt, ap);
-	va_end(ap);
+	va_start(ap, fmt); vsnprintf(text, sizeof(text), fmt, ap); va_end(ap);
 	return STR(text);
 }
 
@@ -1079,20 +1069,15 @@ static void unhookmodules(int final) {
 	mb_addhook_remove(&modulehook, "setFrameTopLeftPoint:", (IMP)modulesettopleft, final);
 }
 
-static id
-viewtree(id view, unsigned depth, unsigned *remaining)
-{
+static id viewtree(id view, unsigned depth, unsigned *remaining) {
 	id children, subviews, tree;
 	unsigned long i;
-
-	if (!view || !*remaining)
-		return MSG(id, CLS("NSDictionary"), "dictionary");
+	if (!view || !*remaining) return MSG(id, CLS("NSDictionary"), "dictionary");
 	--*remaining;
 	children = mb_arr();
 	subviews = MSG(id, view, "subviews");
 	for (i = 0; depth < 6 && i < mak4_count(subviews) && *remaining; i++)
-		MSG1(void, children, "addObject:", id,
-		    viewtree(mak4_at(subviews, i), depth + 1, remaining));
+		MSG1(void, children, "addObject:", id, viewtree(mak4_at(subviews, i), depth + 1, remaining));
 	tree = mb_dict();
 	mak4_put(tree, "class", STR(object_getClassName(view)));
 	mak4_put(tree, "frame", NSStringFromRect(MSG(CGRect, view, "frame")));
@@ -1354,53 +1339,38 @@ static void inertscenesback(void) {
 	mak4_assign(&inertscenes, 0);
 }
 
-static void
-hostsceneclock(id name, id replicas)
-{
+static void hostsceneclock(id name, id replicas) {
 	id clock, record;
-	unsigned long i;
-
-	if (!inertclocks)
-		mak4_assign(&inertclocks, mb_arr());
-	for (i = 0; i < mak4_count(inertclocks); i++) {
+	if (!inertclocks) mak4_assign(&inertclocks, mb_arr());
+	for (unsigned long i = 0; i < mak4_count(inertclocks); i++) {
 		clock = mak4_at(inertclocks, i);
-		if (!MSG1(BOOL, mak4_get(clock, "scene"), "isEqual:", id, name))
-			continue;
+		if (!MSG1(BOOL, mak4_get(clock, "scene"), "isEqual:", id, name)) continue;
 		restorescenemissing(mak4_get(clock, "windows"), replicas);
 		mak4_put(clock, "windows", replicas);
 		scenewindows(replicas, 1);
 		return;
 	}
 	record = mb_dict();
-	mak4_put(record, "scene", name);
-	mak4_put(record, "windows", replicas);
+	mak4_put(record, "scene", name); mak4_put(record, "windows", replicas);
 	scenewindows(replicas, 1);
 	MSG1(void, inertclocks, "addObject:", id, record);
 	++skipped;
 }
 
-static void
-hostclock(id window, id logical)
-{
+static void hostclock(id window, id logical) {
 	id clock, record;
-	unsigned long i;
 	int saved = 0, retired = 0;
-
-	if (!inertclocks)
-		mak4_assign(&inertclocks, mb_arr());
-	for (i = 0; i < mak4_count(inertclocks); i++) {
+	if (!inertclocks) mak4_assign(&inertclocks, mb_arr());
+	for (unsigned long i = 0; i < mak4_count(inertclocks); i++) {
 		clock = mak4_at(inertclocks, i);
-		if (mak4_get(clock, "window") == window)
-			saved = 1;
-		if (logical && mak4_get(clock, "item") == logical)
-			retired = 1;
+		if (mak4_get(clock, "window") == window) saved = 1;
+		if (logical && mak4_get(clock, "item") == logical) retired = 1;
 	}
 	if (!saved) {
 		record = mb_dict();
 		mak4_put(record, "window", window);
 		if (!retired && logical && mak4_kind(logical, "NSSceneStatusItem")) {
-			if (mak4_status_lifecycle_inert(logical))
-				mak4_put(record, "item", logical);
+			if (mak4_status_lifecycle_inert(logical)) mak4_put(record, "item", logical);
 		} else if (!retired && logical && mak4_status_registration_retire(logical)) {
 			mak4_put(record, "item", logical);
 			mak4_status_lifecycle_inert(logical);
@@ -1410,26 +1380,17 @@ hostclock(id window, id logical)
 	++skipped;
 }
 
-static int
-isclock(id window, id logical)
-{
-	unsigned long i;
-
+static int isclock(id window, id logical) {
 	(void)window;
-	if (logical && MSG1(BOOL, MSG(id, logical, "autosaveName"), "isEqual:", id, STR("Clock")))
-		return 1;
-	for (i = 0; logical && i < mak4_count(inertclocks); i++)
-		if (logicalitem(mb_getter(mak4_get(mak4_at(inertclocks, i), "window"),
-		    "statusItem")) == logical)
+	if (logical && MSG1(BOOL, MSG(id, logical, "autosaveName"), "isEqual:", id, STR("Clock"))) return 1;
+	for (unsigned long i = 0; logical && i < mak4_count(inertclocks); i++)
+		if (logicalitem(mb_getter(mak4_get(mak4_at(inertclocks, i), "window"), "statusItem")) == logical)
 			return 1;
 	return 0;
 }
 
-static void
-hostraster(id entry, id window, id item, id root, Class proxy)
-{
+static void hostraster(id entry, id window, id item, id root, Class proxy) {
 	Entry *d = data(entry);
-
 	saveroot(entry, window, item, root, 0, proxy);
 	d->raster = d->dirty = YES;
 	CFRetain(root);
@@ -1749,9 +1710,7 @@ unhost(id entry)
 	CFRelease(entry);
 }
 
-static void
-nativeframe(id entry)
-{
+static void nativeframe(id entry) {
 	Entry *d = data(entry);
 	long number = d->original ? MSG(long, d->original, "windowNumber") : 0;
 	const void *value = (const void *)(uintptr_t)number;
@@ -1760,25 +1719,20 @@ nativeframe(id entry)
 	CFBooleanRef onscreen;
 	CGRect bounds;
 	double primary;
-	CFIndex i;
 
 	d->native = CGRectZero;
-	if (number <= 0)
-		return;
+	if (number <= 0) return;
 	ids = CFArrayCreate(NULL, &value, 1, NULL);
 	list = CGWindowListCreateDescriptionFromArray(ids);
 	CFRelease(ids);
-	if (!list)
-		return;
+	if (!list) return;
 	primary = CGRectGetMaxY(MSG(CGRect, MSG(id, screens(), "firstObject"), "frame"));
-	for (i = 0; i < CFArrayGetCount(list); i++) {
+	for (CFIndex i = 0; i < CFArrayGetCount(list); i++) {
 		info = CFArrayGetValueAtIndex(list, i);
 		onscreen = CFDictionaryGetValue(info, kCGWindowIsOnscreen);
 		if (onscreen && CFBooleanGetValue(onscreen) &&
-		    CGRectMakeWithDictionaryRepresentation(
-		    CFDictionaryGetValue(info, kCGWindowBounds), &bounds))
-			d->native = CGRectMake(bounds.origin.x,
-			    primary - bounds.origin.y - bounds.size.height,
+		    CGRectMakeWithDictionaryRepresentation(CFDictionaryGetValue(info, kCGWindowBounds), &bounds))
+			d->native = CGRectMake(bounds.origin.x, primary - bounds.origin.y - bounds.size.height,
 			    bounds.size.width, bounds.size.height);
 	}
 	CFRelease(list);

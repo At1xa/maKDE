@@ -22,68 +22,39 @@ void mak4_panel_bg_set_docked(BOOL docked) { bg_docked = docked; }
 double mak4_panel_bg_floatingness(void) { return bg_floatingness; }
 void mak4_panel_bg_set_floatingness(double floatingness) { bg_floatingness = floatingness; }
 
-static NSString *
-assets_path(NSDictionary *config)
-{
-	id v = config[@"panelAssets"];
-	return [v isKindOfClass:NSString.class] ? v : nil;
-}
+static NSString *assets_path(NSDictionary *c) { id v = c[@"panelAssets"]; return [v isKindOfClass:NSString.class] ? v : nil; }
+static NSString *opaque_assets_path(NSDictionary *c) { NSString *p = assets_path(c); return p ? [p stringByAppendingPathComponent:@"solid"] : nil; }
+const char *mak4_panel_bg_location(NSDictionary *c) { return [c[@"location"] isEqual:@"bottom"] ? "bottom" : "top"; }
 
-static NSString *
-opaque_assets_path(NSDictionary *config)
-{
-	NSString *path = assets_path(config);
-	return path ? [path stringByAppendingPathComponent:@"solid"] : nil;
-}
-
-const char *
-mak4_panel_bg_location(NSDictionary *config)
-{
-	return [config[@"location"] isEqual:@"bottom"] ? "bottom" : "top";
-}
-
-NSColor *
-mak4_panel_bg_color(NSDictionary *config)
-{
-	return mak4_surface_color(config[@"background"],
-	    [NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
+NSColor *mak4_panel_bg_color(NSDictionary *config) {
+	return mak4_surface_color(config[@"background"], [NSColor colorWithSRGBRed:0.16 green:0.18 blue:0.20 alpha:1]);
 }
 
 struct mak4_panel_insets
 mak4_panel_bg_fixed_margins(NSDictionary *config, NSString **error)
 {
-	struct mak4_panel_insets out = {0, 0, 0, 0};
 	NSString *path = assets_path(config);
-	double m[4] = {0, 0, 0, 0};
+	double m[4] = {0};
 	char errbuf[256] = "";
 
-	if (path && !mak4_panel_margins_err(path.UTF8String, mak4_panel_bg_location(config),
-	    m, errbuf, sizeof(errbuf))) {
-		if (error)
-			*error = @(errbuf);
-		return out;
+	if (path && !mak4_panel_margins_err(path.UTF8String, mak4_panel_bg_location(config), m, errbuf, sizeof(errbuf))) {
+		if (error) *error = @(errbuf);
+		return (struct mak4_panel_insets){0};
 	}
-	out.left = (int)lround(m[0]);
-	out.top = (int)lround(m[1]);
-	out.right = (int)lround(m[2]);
-	out.bottom = (int)lround(m[3]);
-	return out;
+	return (struct mak4_panel_insets){(int)lround(m[0]), (int)lround(m[1]), (int)lround(m[2]), (int)lround(m[3])};
 }
 
 NSDictionary *
 mak4_panel_bg_presentation_config(NSDictionary *config, BOOL fullscreen)
 {
-	if ([config[@"integrated"] boolValue] && [config[@"floating"] boolValue]) {
-		NSMutableDictionary *resolved = [config mutableCopy];
-		resolved[@"floatingness"] = @(fullscreen ? 0.0 : bg_floatingness);
-		return resolved;
-	}
-	return config;
+	if (![config[@"integrated"] boolValue] || ![config[@"floating"] boolValue])
+		return config;
+	NSMutableDictionary *resolved = [config mutableCopy];
+	resolved[@"floatingness"] = @(fullscreen ? 0.0 : bg_floatingness);
+	return resolved;
 }
 
-struct mak4_surface
-mak4_panel_bg_surface(NSDictionary *config, NSScreen *screen, BOOL fullscreen)
-{
+struct mak4_surface mak4_panel_bg_surface(NSDictionary *config, NSScreen *screen, BOOL fullscreen) {
 	return mak4_surface_layout(mak4_panel_bg_presentation_config(config, fullscreen),
 	    screen.frame, mak4_panel_bg_fixed_margins(config, NULL));
 }
@@ -93,18 +64,13 @@ mak4_panel_bg_coverage_region(NSDictionary *config, NSScreen *screen, BOOL fulls
 {
 	struct mak4_surface s;
 
-	if (!screen)
-		return NSZeroRect;
-	if ([config[@"integrated"] boolValue] && [config[@"floating"] boolValue] &&
-	    !fullscreen) {
-		NSMutableDictionary *floating = [config mutableCopy];
-		floating[@"integrated"] = @NO;
-		floating[@"floatingness"] = @1.0;
-		s = mak4_surface_layout(floating, screen.frame,
-		    mak4_panel_bg_fixed_margins(config, NULL));
-	} else {
+	if (!screen) return NSZeroRect;
+	if ([config[@"integrated"] boolValue] && [config[@"floating"] boolValue] && !fullscreen) {
+		NSMutableDictionary *f = [config mutableCopy];
+		f[@"integrated"] = @NO; f[@"floatingness"] = @1.0;
+		s = mak4_surface_layout(f, screen.frame, mak4_panel_bg_fixed_margins(config, NULL));
+	} else
 		s = mak4_panel_bg_surface(config, screen, fullscreen);
-	}
 	return NSRectFromCGRect(mak4_coverage_region(NSRectToCGRect(s.window),
 	    NSRectToCGRect(screen.frame), mak4_panel_bg_location(config), 1));
 }
@@ -113,10 +79,15 @@ static CGImageRef
 render_panel_image(NSString *dir, NSDictionary *config,
     const struct mak4_surface *s, CGFloat scale, char *errbuf, size_t err_cap)
 {
-	if (!dir)
-		return NULL;
-	return mak4_panel_image(dir.UTF8String, mak4_panel_bg_location(config),
-	    s->borders, NSWidth(s->frame), NSHeight(s->frame), scale, errbuf, err_cap);
+	return dir ? mak4_panel_image(dir.UTF8String, mak4_panel_bg_location(config),
+	    s->borders, NSWidth(s->frame), NSHeight(s->frame), scale, errbuf, err_cap) : NULL;
+}
+
+static void noanim(void (^block)(void)) {
+	[CATransaction begin];
+	[CATransaction setDisableActions:YES];
+	block();
+	[CATransaction commit];
 }
 
 NSString *
@@ -162,13 +133,9 @@ animate_opacity(CALayer *layer, double target)
 	double from;
 	CABasicAnimation *animation;
 
-	if (!layer || layer.opacity == (float)target)
-		return;
+	if (!layer || layer.opacity == (float)target) return;
 	from = layer.presentationLayer ? layer.presentationLayer.opacity : layer.opacity;
-	[CATransaction begin];
-	[CATransaction setDisableActions:YES];
-	layer.opacity = (float)target;
-	[CATransaction commit];
+	noanim(^{ layer.opacity = (float)target; });
 	if (fabs(from - target) < 1e-6) {
 		[layer removeAnimationForKey:@"panelOpacity"];
 		return;
@@ -190,35 +157,31 @@ mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double targ
 	BOOL changed;
 	float visible = (target == 1 && opaque.contents) ? 0 : 1;
 
-	if (!translucent || !opaque)
-		return;
+	if (!translucent || !opaque) return;
 	if (!animate) {
-		[CATransaction begin];
-		[CATransaction setDisableActions:YES];
-		opaque.opacity = (float)target;
-		translucent.opacity = visible;
-		[opaque removeAnimationForKey:@"panelOpacity"];
-		[translucent removeAnimationForKey:@"translucentVisibility"];
-		[CATransaction commit];
+		noanim(^{
+			opaque.opacity = (float)target;
+			translucent.opacity = visible;
+			[opaque removeAnimationForKey:@"panelOpacity"];
+			[translucent removeAnimationForKey:@"translucentVisibility"];
+		});
 		return;
 	}
 	changed = opaque.opacity != (float)target;
 	animate_opacity(opaque, target);
-	if (!changed && translucent.opacity == visible)
-		return;
-	[CATransaction begin];
-	[CATransaction setDisableActions:YES];
-	translucent.opacity = visible;
-	[translucent removeAnimationForKey:@"translucentVisibility"];
-	if (!visible && [opaque animationForKey:@"panelOpacity"]) {
-		CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-		hold.values = @[@1, @0];
-		hold.keyTimes = @[@0, @1];
-		hold.calculationMode = kCAAnimationDiscrete;
-		hold.duration = MAK4_PANEL_LONG_DURATION / 1000.0;
-		[translucent addAnimation:hold forKey:@"translucentVisibility"];
-	}
-	[CATransaction commit];
+	if (!changed && translucent.opacity == visible) return;
+	noanim(^{
+		translucent.opacity = visible;
+		[translucent removeAnimationForKey:@"translucentVisibility"];
+		if (!visible && [opaque animationForKey:@"panelOpacity"]) {
+			CAKeyframeAnimation *hold = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+			hold.values = @[@1, @0];
+			hold.keyTimes = @[@0, @1];
+			hold.calculationMode = kCAAnimationDiscrete;
+			hold.duration = MAK4_PANEL_LONG_DURATION / 1000.0;
+			[translucent addAnimation:hold forKey:@"translucentVisibility"];
+		}
+	});
 }
 
 struct screen_spec {
@@ -237,52 +200,30 @@ struct screen_spec {
 	size_t _poseCount;
 }
 
-- (instancetype)init
-{
-	if ((self = [super init])) {
-		_windows = [NSMutableArray new];
-		_regions = [NSMutableArray new];
-	}
+- (instancetype)init {
+	if ((self = [super init])) { _windows = [NSMutableArray new]; _regions = [NSMutableArray new]; }
 	return self;
 }
-
-- (void)dealloc
-{
-	free(_targets);
-	free(_baseFrames);
-	free(_poses);
-}
-
+- (void)dealloc { free(_targets); free(_baseFrames); free(_poses); }
 - (NSMutableArray<NSPanel *> *)windows { return _windows; }
 - (NSMutableArray<NSValue *> *)regions { return _regions; }
 - (size_t)targetCount { return _targetCount; }
 - (const struct mak4_space_target *)spaceTargets { return _targets; }
+- (NSRect)baseFrameAtIndex:(size_t)index { return index < _baseFrameCount ? _baseFrames[index] : NSZeroRect; }
 
-- (void)addTarget:(const struct mak4_space_target *)target
-{
-	if (!target)
-		return;
+- (void)addTarget:(const struct mak4_space_target *)target {
+	if (!target) return;
 	if (_targetCount == _targetCap) {
 		size_t next = _targetCap ? _targetCap * 2 : 4;
 		struct mak4_space_target *grown = realloc(_targets, next * sizeof(*_targets));
-		if (!grown)
-			return;
-		_targets = grown;
-		_targetCap = next;
+		if (!grown) return;
+		_targets = grown; _targetCap = next;
 	}
 	_targets[_targetCount++] = *target;
 }
 
-- (NSRect)baseFrameAtIndex:(size_t)index
-{
-	return index < _baseFrameCount ? _baseFrames[index] : NSZeroRect;
-}
-
-- (void)setPoses:(const double *)poses count:(size_t)count
-{
-	free(_poses);
-	_poses = NULL;
-	_poseCount = 0;
+- (void)setPoses:(const double *)poses count:(size_t)count {
+	free(_poses); _poses = NULL; _poseCount = 0;
 	if (poses && count && (_poses = malloc(count * sizeof(*_poses)))) {
 		memcpy(_poses, poses, count * sizeof(*_poses));
 		_poseCount = count;
@@ -349,26 +290,19 @@ render_endpoint(NSDictionary *config, struct mak4_panel_insets margins,
 	return group;
 }
 
-- (void)prepare:(NSDictionary *)config
-{
+- (void)prepare:(NSDictionary *)config {
 	dispatch_group_t group = [MAK4PanelBackground prepareAsync:config];
-	if (group)
-		dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+	if (group) dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 }
 
-- (NSView *)contentInPanel:(NSPanel *)panel
-{
+- (NSView *)contentInPanel:(NSPanel *)panel {
 	for (NSView *view in panel.contentView.subviews)
-		if ([view.identifier isEqual:@"mak4.panel-artwork"])
-			return view;
+		if ([view.identifier isEqual:@"mak4.panel-artwork"]) return view;
 	return nil;
 }
 
-static NSRect
-local_rect(NSRect windowRect, NSRect frame, double x, double y, double w, double h)
-{
-	return NSMakeRect(NSMinX(windowRect) - NSMinX(frame) + x,
-	    NSMaxY(windowRect) - NSMinY(frame) - y - h, w, h);
+static NSRect local_rect(NSRect w, NSRect f, double x, double y, double rw, double rh) {
+	return NSMakeRect(NSMinX(w) - NSMinX(f) + x, NSMaxY(w) - NSMinY(f) - y - rh, rw, rh);
 }
 
 static NSRect
@@ -611,15 +545,12 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 	return YES;
 }
 
-+ (NSArray *)coverage:(NSDictionary *)config
-{
++ (NSArray *)coverage:(NSDictionary *)config {
 	return CFBridgingRelease(mak4_background_coverage((__bridge CFDictionaryRef)config));
 }
 
-- (void)applyAppearance:(NSDictionary *)config
-{
-	[self applyAppearance:config coverage:[MAK4PanelBackground coverage:config]
-	    indices:nil covered:nil animate:YES];
+- (void)applyAppearance:(NSDictionary *)config {
+	[self applyAppearance:config coverage:[MAK4PanelBackground coverage:config] indices:nil covered:nil animate:YES];
 }
 
 - (void)applyAppearance:(NSDictionary *)config
@@ -666,20 +597,14 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 	}
 }
 
-- (void)clear
-{
-	for (NSPanel *panel in _windows)
-		[[self contentInPanel:panel] removeFromSuperview];
-	[_windows removeAllObjects];
-	[_regions removeAllObjects];
-	_targetCount = 0;
-	_baseFrameCount = 0;
+- (void)clear {
+	for (NSPanel *panel in _windows) [[self contentInPanel:panel] removeFromSuperview];
+	[_windows removeAllObjects]; [_regions removeAllObjects];
+	_targetCount = _baseFrameCount = 0;
 }
 
-- (double)panelOpacity
-{
-	if (!_windows.count || _windows.count != _regions.count)
-		return 0;
+- (double)panelOpacity {
+	if (!_windows.count || _windows.count != _regions.count) return 0;
 	return [self contentInPanel:_windows[0]].subviews.lastObject.layer
 	    .sublayers[MAK4_PANEL_BG_SHADOW_LAYERS + 1].opacity;
 }
