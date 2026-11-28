@@ -190,7 +190,7 @@ static struct {
 	SEL texturedescriptor, setusage, newtexture, replaceregion, addcompleted;
 	SEL passdescriptor, settexture, setloadaction, setstoreaction, encoder;
 	SEL setpipeline, setviewport, setvertexbytes, setfragmentbytes;
-	SEL setfragmenttexture, draw, endencoding, supportsfamily;
+	SEL setfragmenttexture, draw, endencoding, supportsfamily, status;
 } sel;
 static dispatch_once_t selonce;
 
@@ -215,6 +215,7 @@ static void registerselectors(void *unused) {
 		{&sel.setfragmenttexture, "setFragmentTexture:atIndex:"},
 		{&sel.draw, "drawPrimitives:vertexStart:vertexCount:"},
 		{&sel.endencoding, "endEncoding"}, {&sel.supportsfamily, "supportsFamily:"},
+		{&sel.status, "status"},
 	};
 	(void)unused;
 	for (size_t i = 0; i < LEN(map); i++) *map[i].dst = sel_registerName(map[i].name);
@@ -746,6 +747,17 @@ setbytes(id e, SEL s, const void *p, NSUInteger n, NSUInteger idx)
 	((void (*)(id, SEL, const void *, NSUInteger, NSUInteger))objc_msgSend)(e, s, p, n, idx);
 }
 
+static int
+bufferready(id buffer)
+{
+	Ivar iv;
+
+	if (!buffer || number(buffer, sel.status) != 0)
+		return 0;
+	iv = class_getInstanceVariable(object_getClass(buffer), "_currentCommandEncoder");
+	return !iv || !object_getIvar(buffer, iv);
+}
+
 static void
 pass(id buffer, id state, id from, const float uv[4], MTLSize used, id to,
     MTLRegion torect, double offset, const struct Colour *colour, id noise, int preserve)
@@ -891,6 +903,12 @@ blur(struct Local *l, void *context, void *surface, int value,
 	}
 	flush(context);
 	stop(context);
+	buffer = fobj(context, CONTEXT_COMMAND_BUFFER);
+	if (!bufferready(buffer)) {
+		releasesurfaceto(context, out);
+		l->refused = "busy command buffer";
+		return NULL;
+	}
 	for (i = 0; i <= iterations; i++)
 		sizes[i] = (MTLSize){(NSUInteger)levelsize(lw, i), (NSUInteger)levelsize(lh, i), 1};
 	q[0] = q[1] = 0; q[2] = lw; q[3] = lh;
