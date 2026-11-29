@@ -5,7 +5,6 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/proc.h>
-#include <sys/event.h>
 #include <sys/select.h>
 
 #include <ApplicationServices/ApplicationServices.h>
@@ -18,7 +17,6 @@
 #include <libproc.h>
 #include <mach-o/dyld.h>
 #include <notify.h>
-#include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -66,7 +64,6 @@ static char *root, *self, *dock_state, *panel_state, *menu_bar_state,
 	*panel_config, *settings, *run_tmp;
 static int verbose;
 static uint64_t phase_start, password_ms, step_at;
-static volatile sig_atomic_t preview_signal;
 
 static int is_on(const char *name);
 static int do_module(const char *name, const char *verb, int argc,
@@ -607,15 +604,13 @@ cmd_usage(const char *cmd, FILE *out)
 		  "Re-enable active modules afterwards to load updated runtimes.\n" },
 		{ "panel",
 		  "usage: mak4 panel [on | off | status | verify]\n"
-		  "   or: mak4 panel size [POINTS]\n"
-		  "   or: mak4 panel try [SECONDS]\n\n"
+		  "   or: mak4 panel size [POINTS]\n\n"
 		  "Controls the KDE panel replacing Apple's menu bar and Dock (default: status).\n"
 		  "   on       Start panel, Global Menu, System Tray and native retirement\n"
 		  "   off      Stop panel and restore native menu bar and Dock\n"
 		  "   status   Check live panel host, outputs, blur and watcher\n"
 		  "   verify   Run status checks plus native retirement metrics\n"
-		  "   size     Read or save body thickness in points (20..256; default 48)\n"
-		  "   try      Run temporary foreground panel (1..3600 s; default 20)\n" },
+		  "   size     Read or save body thickness in points (20..256; default 48)\n" },
 		{ "menu-bar",
 		  "usage: mak4 menu-bar [on | off | status]\n\n"
 		  "Controls the standalone 24 pt KDE top bar (default: status),\n"
@@ -1425,112 +1420,12 @@ panel_cmd(int argc, char **argv)
 		if (panel_verify_retirement())
 			rc = 1;
 	} else {
-		die("panel takes on, off, status, verify, size or try "
+		die("panel takes on, off, status, verify or size "
 		    "(see 'mak4 panel -h')");
 	}
 	free(cfg);
 	return rc;
 }
-
-static void
-preview_handler(int sig)
-{
-	preview_signal = sig;
-}
-
-/* Waits for the recorded host to exit, timeout seconds, or a handled signal.
- */
-static void
-preview_wait(long seconds)
-{
-	static const int sigs[] = { SIGINT, SIGTERM, SIGHUP };
-	struct kevent ev[LEN(sigs) + 1], out;
-	struct timespec ts, *tp = NULL;
-	uint64_t deadline = 0, now, left;
-	char path[PATH_MAX];
-	FILE *f;
-	long pid = 0;
-	size_t i;
-	int kq;
-
-	if (panel_alive("host"))
-		return;
-	snprintf(path, sizeof(path), "%s/host.pid", panel_state);
-	if (!(f = fopen(path, "r")) || fscanf(f, "%ld", &pid) != 1)
-		die("panel host record:");
-	fclose(f);
-	if ((kq = kqueue()) < 0)
-		die("kqueue:");
-	EV_SET(&ev[0], pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0,
-	       NULL);
-	for (i = 0; i < LEN(sigs); i++)
-		EV_SET(&ev[i + 1], sigs[i], EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
-	if (seconds > 0)
-		deadline = now_ms() + (uint64_t)seconds * 1000;
-	if (kevent(kq, ev, LEN(ev), NULL, 0, NULL) == 0) {
-		while (!preview_signal) {
-			if (seconds > 0) {
-				now = now_ms();
-				if (now >= deadline)
-					break;
-				left = deadline - now;
-				ts.tv_sec = (time_t)(left / 1000);
-				ts.tv_nsec = (long)((left % 1000) * 1000000);
-				tp = &ts;
-			}
-			if (kevent(kq, NULL, 0, &out, 1, tp) >= 0 ||
-			    errno != EINTR)
-				break;
-		}
-	}
-	close(kq);
-}
-
-static int
-panel_preview(const char *height, const char *duration)
-{
-	const char *tmp = getenv("TMPDIR");
-	char dir[PATH_MAX], cfg[PATH_MAX], *pcfg;
-	struct vec a = { 0 };
-	struct sigaction sa = { 0 };
-	long wait_sec = strtol(duration, NULL, 10);
-	int rc, saved;
-
-	build_targets((const char *[]){ "build/panel-items" }, 1);
-	snprintf(dir, sizeof(dir), "%s/mak4-panel-preview.XXXXXXXX",
-	         tmp && *tmp ? tmp : "/tmp");
-	if (!mkdtemp(dir))
-		die("mkdtemp:");
-	setenv("MAK4_PANEL_PREVIEW_DIRECTORY", dir, 1);
-	pcfg = config_path("panel.json", 1);
-	snprintf(cfg, sizeof(cfg), "%s/panel.json", dir);
-	panel_items_vec(&a, pcfg, NULL, "configure", cfg, height);
-	rc = vrun(&a, run_inherit);
-	free(pcfg);
-	if (rc) {
-		remove_tree(dir);
-		die("preview height must be 20..256");
-	}
-	setenv("MAK4_MENU_CONFIG", cfg, 1);
-	setenv("MAK4_PANEL_FOREGROUND", "1", 1);
-	sa.sa_handler = preview_handler;
-	sigaction(SIGINT, &sa, NULL);
-	sigaction(SIGTERM, &sa, NULL);
-	sigaction(SIGHUP, &sa, NULL);
-	rc = panel_cmd(1, (char *[]){ (char *)"on" });
-	fputs("Current integrated panel preview; Ctrl-C restores native "
-	      "owners.\n",
-	      stdout);
-	fflush(stdout);
-	if (!rc && !preview_signal)
-		preview_wait(wait_sec);
-	if (panel_cmd(1, (char *[]){ (char *)"off" }))
-		rc = 1;
-	saved = preview_signal ? 128 + preview_signal : rc;
-	remove_tree(dir);
-	return saved;
-}
-
 static int
 menu_bar_cmd(const char *verb)
 {
@@ -2897,31 +2792,8 @@ cmd_panel(int argc, char **argv)
 
 	if (!strcmp(arg, "size") || !strcmp(arg, "verify"))
 		return panel_cmd(argc, argv);
-	if (!strcmp(arg, "try")) {
-		const char *seconds = argc >= 2 ? argv[1] : "20";
-		char *end, *height, *cfg;
-		long n = strtol(seconds, &end, 10);
-		struct vec a = { 0 };
-		int rc;
-
-		if (argc > 2)
-			die("panel try [SECONDS] (see 'mak4 panel -h')");
-		if (!*seconds || *end || n < 1 || n > 3600 ||
-		    strlen(seconds) > 4)
-			die("panel try takes 1..3600 seconds "
-			    "(see 'mak4 panel -h')");
-		build_targets(panel_targets, LEN(panel_targets));
-		cfg = config_path("panel.json", 1);
-		panel_items_vec(&a, cfg, NULL, "size", NULL, NULL);
-		height = capture_trim(vargv(&a));
-		vfree(&a);
-		free(cfg);
-		rc = panel_preview(height ? height : "", seconds);
-		free(height);
-		return rc;
-	}
 	if (strcmp(arg, "on") && strcmp(arg, "off") && strcmp(arg, "status"))
-		die("panel takes on, off, status, verify, size or try "
+		die("panel takes on, off, status, verify or size "
 		    "(see 'mak4 panel -h')");
 	if (argc > 1)
 		die("panel takes no arguments after on, off or status "

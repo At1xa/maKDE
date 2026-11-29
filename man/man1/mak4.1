@@ -42,7 +42,7 @@ Print the installed build identifier or development checkout notice and exit.
 .Ss Desktop lifecycle
 .Bl -tag -width Ds
 .It Nm Cm on
-Start \f(CRpanel\fR, \f(CRfinder\fR and \f(CRwindow-buttons\fR, and stop any active
+Start \f(CRpanel\fR, \f(CRoverview\fR, \f(CRfinder\fR and \f(CRwindow-buttons\fR, and stop any active
 standalone \f(CRmenu-bar\fR or \f(CRdock\fR overrides.
 Active \f(CRfinder\fR preferences stay
 untouched, and \f(CRicon-theme\fR stays separate.
@@ -77,7 +77,7 @@ step duration, peak RSS, retained RSS and process IDs.
 \f(CRmak4-root\fR, which serves privileged requests until restart.
 Colour is omitted
 outside terminals or when \f(CRNO_COLOR\fR is set.
-.Ss Panel
+.Ss Panel and overview
 Most module commands accept
 .Cm on ,
 .Cm off
@@ -104,11 +104,12 @@ Prints
 Read or save panel thickness from 20 to 256 points (default 48).
 Reloads an
 active panel when updated.
-.It Nm Cm panel try Op Ar SECONDS
-Run a temporary foreground panel for
-.Ar SECONDS
-(1 to 3600, default 20), then
-restore native state.
+.It Nm Cm overview Op Cm on|off|status
+Control the Mission Control wallpaper fade runtime in \f(CRWindowManager\fR.
+Requires administrator rights for
+.Cm on
+and
+.Cm off .
 .El
 .Ss Menu bar and Dock
 .Bl -tag -width Ds
@@ -313,6 +314,8 @@ Saved IconServices and Finder preference backups preserved across updates.
 Session module markers, cleared across restarts.
 .It Pa $TMPDIR/mak4/panel/
 Panel process records and logs.
+.It Pa $TMPDIR/mak4/overview/
+Overview active marker.
 .It Pa $TMPDIR/mak4/menu-bar-host/
 Standalone menu-bar host records, status-owner state and logs.
 .It Pa /var/run/mak4/
@@ -335,7 +338,6 @@ mak4 finder preferences status
 mak4 window-buttons on Finder
 mak4 icon-theme on Finder
 mak4 panel size 64
-mak4 panel try 30
 mak4 off
 .Ed
 .Sh SEE ALSO

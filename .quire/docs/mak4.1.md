@@ -85,10 +85,6 @@ checks the live host, outputs, blur and Global Menu watcher.
 : Read or save panel thickness from 20 to 256 points (default 48). Reloads an
 active panel when updated.
 
-**mak4 panel try** [*SECONDS*]
-: Run a temporary foreground panel for *SECONDS* (1 to 3600, default 20), then
-restore native state.
-
 **mak4 overview** [**on|off|status**]
 : Control the Mission Control wallpaper fade runtime in `WindowManager`.
 Requires administrator rights for **on** and **off**.
@@ -328,7 +324,6 @@ mak4 finder preferences status
 mak4 window-buttons on Finder
 mak4 icon-theme on Finder
 mak4 panel size 64
-mak4 panel try 30
 mak4 off
 ```
 

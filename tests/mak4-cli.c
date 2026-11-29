@@ -48,7 +48,7 @@ int main(int argc, char **argv) {
 		{"off", "usage: mak4 [-v | --verbose] off\n"},
 		{"status", "usage: mak4 [-v | --verbose] status\n"},
 		{"build", "usage: mak4 build\n"},
-		{"panel", "mak4 panel try [SECONDS]"},
+		{"panel", "mak4 panel size [POINTS]"},
 		{"menu-bar", "usage: mak4 menu-bar [on | off | status]\n"},
 		{"dock", "frames-restore"},
 		{"finder", "folder-previews"},
@@ -64,7 +64,7 @@ int main(int argc, char **argv) {
 	pid_t pid;
 	struct { int argc; char *argv[4]; const char *err; } bad[] = {
 		{3, {"mak4", "menu-bar", "background", NULL}, "menu-bar takes on, off or status (see 'mak4 menu-bar -h')"},
-		{3, {"mak4", "panel", "bogus", NULL}, "panel takes on, off, status, verify, size or try (see 'mak4 panel -h')"},
+		{3, {"mak4", "panel", "bogus", NULL}, "panel takes on, off, status, verify or size (see 'mak4 panel -h')"},
 		{3, {"mak4", "icon-theme", "bogus", NULL}, "icon-theme takes on, off, status, verify, list or update (see 'mak4 icon-theme -h')"},
 		{3, {"mak4", "dock", "bogus", NULL}, "unknown dock part 'bogus' (see 'mak4 dock -h')"},
 		{2, {"mak4", "--bogus", NULL}, "unknown option '--bogus' (see 'mak4 -h')"},
