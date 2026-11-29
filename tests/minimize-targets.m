@@ -33,21 +33,35 @@
 @implementation TargetScreen
 @end
 
+@interface TargetBackground : NSObject
+@property NSRect baseFrame;
+@end
+@implementation TargetBackground
+- (NSRect)baseFrameAtIndex:(NSUInteger)index { (void)index; return _baseFrame; }
+@end
+
 @interface TargetWindow : NSObject
 @property NSRect frame;
 @property id screen;
 @property TargetView *view;
 @property BOOL active;
+@property BOOL visible;
 @end
 @implementation TargetWindow
+- (instancetype)init { if ((self = [super init])) _visible = YES; return self; }
 - (BOOL)isOnActiveSpace { return _active; }
+- (BOOL)isVisible { return _visible; }
 - (NSRect)convertRectToScreen:(NSRect)rect { rect.origin.x += _frame.origin.x; rect.origin.y += _frame.origin.y; return rect; }
 @end
 
-@interface TargetHost : NSObject
+@interface TargetHost : NSObject {
+	TargetBackground *_background;
+}
 @property NSArray *windows;
+- (void)setBackground:(TargetBackground *)bg;
 @end
 @implementation TargetHost
+- (void)setBackground:(TargetBackground *)bg { _background = bg; }
 - (TargetView *)viewIn:(TargetWindow *)window { return window.view; }
 @end
 
@@ -176,6 +190,33 @@ main(void)
 		button.iconRect = NSZeroRect;
 		data = mak4_minimize_targets((__bridge void *)host);
 		CHECK(data && !CFDataGetLength(data) && applet.layouts == layouts + 1);
+		CFRelease(data);
+
+		/* Unrevealed fullscreen top panel uses baseFrame and clamps inside screen */
+		TargetBackground *bg = [TargetBackground new];
+		bg.baseFrame = NSMakeRect(0, top - 56, 400, 56);
+		[host setBackground:bg];
+		window.visible = NO;
+		window.frame = NSMakeRect(0, top - 8, 400, 56);
+		button.iconRect = NSMakeRect(20, 17, 32, 32);
+		data = mak4_minimize_targets_query((__bridge void *)host, NULL);
+		CHECK(data && CFDataGetLength(data) == sizeof(*target));
+		target = (const void *)CFDataGetBytePtr(data);
+		CHECK(target->icon.origin.x == 20 &&
+		    target->icon.origin.y >= target->screen.origin.y &&
+		    CGRectGetMaxY(target->icon) <= CGRectGetMaxY(target->screen) &&
+		    fabs(target->icon.origin.y - 7.0) < 0.01);
+		CFRelease(data);
+
+		/* Without baseFrame, an offscreen window icon clamps inside screen bounds */
+		[host setBackground:nil];
+		window.frame = NSMakeRect(-100, top + 20, 400, 56);
+		data = mak4_minimize_targets_query((__bridge void *)host, NULL);
+		CHECK(data && CFDataGetLength(data) == sizeof(*target));
+		target = (const void *)CFDataGetBytePtr(data);
+		CHECK(target->icon.origin.x >= target->screen.origin.x &&
+		    target->icon.origin.y >= target->screen.origin.y &&
+		    CGRectGetMaxY(target->icon) <= CGRectGetMaxY(target->screen));
 		CFRelease(data);
 	}
 	puts("PASS: minimize target coordinates, query filtering, inactive windows and empty icons");
