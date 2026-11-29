@@ -646,7 +646,6 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 	}
 	for (NSPanel *window in orderOut) { [_unoccludedWindows removeObject:window]; [window orderOut:nil]; }
 	[self postSourceLayouts];
-	if (self.ownsSessionEndpoint && !_menubarOnly) mak4_minimize_publish((__bridge void *)self);
 	if (getenv("MAK4_PROFILE_PANEL"))
 		fprintf(stderr, "panel geometry: background %.3f content %.3f "
 		    "remote %.3f display %.3f commit %.3f total %.3f ms\n",
@@ -1702,7 +1701,6 @@ static void appletsChanged(void *context) {
 	if (self.ownsSessionEndpoint && !_menubarOnly && !_watchingApplets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; applets were not started\n");
 	if (_backgroundPrepare) { dispatch_group_wait(_backgroundPrepare, DISPATCH_TIME_FOREVER); _backgroundPrepare = nil; }
-	if (self.ownsSessionEndpoint && !_menubarOnly) mak4_minimize_publish_stop();
 	_running = _windowsDirty = _frontDirty = _statusScanPending = NO;
 	mak4_status_startup_finish(&_statusStartup);
 	[self cancelStatusStartupWatch];
@@ -1759,7 +1757,7 @@ static CFDataRef hostStatusReply(CFMessagePortRef local, SInt32 message, CFDataR
 	NSString *text = nil;
 	(void)local;
 	if (message == 1) text = [host status];
-	else if (message == 8) return host.menubarOnly ? NULL : mak4_minimize_targets((__bridge void *)host);
+	else if (message == 8) return host.menubarOnly ? NULL : mak4_minimize_targets_query((__bridge void *)host, request);
 	else if (message == 6 && arg) [host menuChanged:arg];
 	else if (message == 4 && arg) {
 		NSDictionary *decoded = mak4_remote_decode(arg);

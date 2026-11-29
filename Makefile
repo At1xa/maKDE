@@ -1368,16 +1368,14 @@ build/minimize-latency-fixture: scripts/minimize-latency.m | build
 .PHONY: test-minimize-latency-live
 test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement-client
 	luajit scripts/minimize-latency
-build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/menubar/code-page.h src/inject/calls.h
+build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/lifecycle.h src/objc.h src/inject/calls.h
 build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h src/objc.h
 build/minimize-targets-test: tests/minimize-targets.m build/minimize-targets.o src/panel/minimize-targets.h src/dock/minimize-target.h
 	$(OBJC) $< build/minimize-targets.o -framework AppKit -framework ApplicationServices -o $@
-build/minimize-target-test: tests/minimize-target.c build/minimize-target-probe.o build/code-page.o build/calls.o | build
-	$(C99) $< build/minimize-target-probe.o build/code-page.o build/calls.o -DMAK4_MINIMIZE_PROBE -framework Foundation -framework CoreGraphics -o $@
+build/minimize-target-test: tests/minimize-target.c build/minimize-target.o build/calls.o | build
+	$(C99) $< build/minimize-target.o build/calls.o -framework Foundation -framework CoreGraphics -o $@
 build/dock-frame-service-test: tests/dock-frame-service.c build/frame-gate.o build/calls.o
 	$(C99) -fblocks $< build/frame-gate.o build/calls.o -framework Foundation -o $@
-build/minimize-target-probe.o: src/dock/minimize-target.c src/dock/minimize-target.h src/menubar/code-page.h src/inject/calls.h | build
-	$(C99) -DMAK4_MINIMIZE_PROBE -c $< -o $@
 build/icon-highlight.o: src/panel/icon-highlight.c src/panel/icon-highlight.h
 build/tray-art.o: src/panel/icon-highlight.h
 build/popup-material-test: tests/popup-material.m build/popup-material.o

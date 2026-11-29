@@ -1,114 +1,161 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <dlfcn.h>
+#include <math.h>
 #include <objc/message.h>
 #include <objc/runtime.h>
 #include <stdint.h>
-#include <stdlib.h>
 #include <string.h>
+
 #include "../dock/minimize-target.h"
 #include "../objc.h"
 #include "minimize-targets.h"
 
-static CFMessagePortRef remote;
-static CFDataRef published;
-static uint64_t published_geometry;
-static int geometry_valid;
 static int (*psnforpid)(int, void *);
 
-static CGRect icon_rect(id b) { return MSG2(CGRect, b, "convertRect:toView:", CGRect, MSG(CGRect, b, "iconRect"), id, nil); }
-
-static uint64_t hash(uint64_t v, const void *bytes, size_t size) {
-	const unsigned char *p = bytes;
-	for (size_t i = 0; i < size; i++) { v ^= p[i]; v *= UINT64_C(1099511628211); }
-	return v;
+static int
+validrect(CGRect r)
+{
+	return isfinite(r.origin.x) && isfinite(r.origin.y) &&
+	       isfinite(CGRectGetMaxX(r)) && isfinite(CGRectGetMaxY(r)) &&
+	       r.size.width > 0 && r.size.height > 0;
 }
 
-static uint64_t scan(void *value, CFMutableDataRef out) {
-	id host = value, windows, window, applet, buttons, items, pids, screens;
-	Ivar ivar;
+static CGRect
+icon_rect(id button)
+{
+	return MSG2(CGRect, button, "convertRect:toView:", CGRect,
+	            MSG(CGRect, button, "iconRect"), id, nil);
+}
+
+static double
+overlap_area(CGRect bounds, CGRect screen)
+{
+	CGRect overlap;
+
+	if (!validrect(bounds))
+		return 0.0;
+	overlap = CGRectIntersection(bounds, screen);
+	return CGRectIsNull(overlap) ?
+	               0.0 :
+	               overlap.size.width * overlap.size.height;
+}
+
+static void
+scan_window(id host, id window, double top,
+            const struct Mak4MinimizeQuery *query, CFMutableDataRef out,
+            struct Mak4MinimizeTarget *best, double *best_area, int *matched)
+{
+	id applet, items, buttons, item, pids;
 	CGRect frame, screen;
 	struct Mak4MinimizeTarget target;
-	unsigned long i, j, k, m, count;
+	unsigned long j, m, k, nitems, nbuttons, npids;
+	double area;
 	int pid;
-	double top = 0;
-	uint64_t res = UINT64_C(14695981039346656037);
 
-	if (out) {
-		if (!psnforpid) psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID");
-		screens = MSG(id, CLS("NSScreen"), "screens");
-		if (!psnforpid || !mak4_count(screens)) return res;
-		top = CGRectGetMaxY(MSG(CGRect, mak4_at(screens, 0), "frame"));
-	}
-	if (!(ivar = class_getInstanceVariable(object_getClass(host), "_windows"))) return res;
-	windows = object_getIvar(host, ivar);
-	for (i = 0; i < mak4_count(windows); i++) {
-		window = mak4_at(windows, i);
-		if (!MSG(BOOL, window, "isOnActiveSpace")) continue;
-		screen = MSG(CGRect, MSG(id, window, "screen"), "frame");
-		if (!out) {
-			frame = MSG(CGRect, window, "frame");
-			res = hash(hash(hash(res, &window, sizeof(window)), &frame, sizeof(frame)), &screen, sizeof(screen));
-		}
-		applet = MSG(id, MSG1(id, host, "viewIn:", id, window), "taskApplet");
-		if (out) MSG(void, applet, "layoutSubtreeIfNeeded");
-		items = MSG(id, applet, "items");
-		buttons = MSG(id, applet, "taskButtons");
-		for (j = 0, m = 0; j < mak4_count(buttons) && m < mak4_count(items); j++, m++) {
-			id item = mak4_at(items, m);
-			while (m < mak4_count(items) &&
-			    MSG1(BOOL, MSG1(id, item, "objectForKey:", id, (id)CFSTR("role")), "isEqual:", id, (id)CFSTR("spacer")))
-				if (++m < mak4_count(items)) item = mak4_at(items, m);
-			if (m >= mak4_count(items)) break;
-			frame = icon_rect(mak4_at(buttons, j));
-			if (out) {
-				target.icon = MSG1(CGRect, window, "convertRectToScreen:", CGRect, frame);
-				target.icon.origin.y = top - CGRectGetMaxY(target.icon);
-				target.screen = screen;
-				target.screen.origin.y = top - CGRectGetMaxY(screen);
-				if (CGRectIsEmpty(target.icon)) continue;
-			} else res = hash(res, &frame, sizeof(frame));
-			pids = MSG1(id, item, "objectForKey:", id, (id)CFSTR("pids"));
-			count = mak4_count(pids);
-			if (!out) res = hash(res, &count, sizeof(count));
-			for (k = 0; k < count; k++) {
-				pid = MSG(int, mak4_at(pids, k), "intValue");
-				if (!out) res = hash(res, &pid, sizeof(pid));
-				else if (!psnforpid(pid, target.psn)) CFDataAppendBytes(out, (const UInt8 *)&target, sizeof(target));
+	if (!MSG(unsigned char, window, "isOnActiveSpace"))
+		return;
+	screen = MSG(CGRect, MSG(id, window, "screen"), "frame");
+	applet = MSG(id, MSG1(id, host, "viewIn:", id, window), "taskApplet");
+	MSG(void, applet, "layoutSubtreeIfNeeded");
+	items = MSG(id, applet, "items");
+	buttons = MSG(id, applet, "taskButtons");
+	nitems = mak4_count(items);
+	nbuttons = mak4_count(buttons);
+	for (j = 0, m = 0; j < nbuttons && m < nitems; j++, m++) {
+		item = mak4_at(items, m);
+		while (m < nitems && MSG1(unsigned char,
+		                          MSG1(id, item, "objectForKey:", id,
+		                               (id)CFSTR("role")),
+		                          "isEqual:", id, (id)CFSTR("spacer")))
+			if (++m < nitems)
+				item = mak4_at(items, m);
+		if (m >= nitems)
+			break;
+		frame = icon_rect(mak4_at(buttons, j));
+		target.icon = MSG1(CGRect, window,
+		                   "convertRectToScreen:", CGRect, frame);
+		target.icon.origin.y = top - CGRectGetMaxY(target.icon);
+		target.screen = screen;
+		target.screen.origin.y = top - CGRectGetMaxY(screen);
+		if (!validrect(target.icon) || !validrect(target.screen))
+			continue;
+		pids = MSG1(id, item, "objectForKey:", id, (id)CFSTR("pids"));
+		npids = mak4_count(pids);
+		for (k = 0; k < npids; k++) {
+			pid = MSG(int, mak4_at(pids, k), "intValue");
+			if (psnforpid(pid, target.psn))
+				continue;
+			if (!query) {
+				CFDataAppendBytes(out, (const UInt8 *)&target,
+				                  sizeof(target));
+				continue;
+			}
+			if (memcmp(target.psn, query->psn, sizeof(target.psn)))
+				continue;
+			area = overlap_area(query->bounds, target.screen);
+			if (area > *best_area) {
+				*best_area = area;
+				*best = target;
+				*matched = 1;
 			}
 		}
 	}
-	return res;
 }
 
-CFDataRef mak4_minimize_targets(void *value) {
+static void
+scan(void *value, const struct Mak4MinimizeQuery *query, CFMutableDataRef out)
+{
+	id host = value, windows, screens;
+	Ivar ivar;
+	unsigned long i, nwindows;
+	double top, best_area = -1.0;
+	struct Mak4MinimizeTarget best;
+	int matched = 0;
+
+	if (!value || !out)
+		return;
+	if (!psnforpid)
+		psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID");
+	screens = MSG(id, CLS("NSScreen"), "screens");
+	if (!psnforpid || !mak4_count(screens))
+		return;
+	if (!(ivar = class_getInstanceVariable(object_getClass(host),
+	                                       "_windows")))
+		return;
+	top = CGRectGetMaxY(MSG(CGRect, mak4_at(screens, 0), "frame"));
+	windows = object_getIvar(host, ivar);
+	nwindows = mak4_count(windows);
+	memset(&best, 0, sizeof(best));
+	for (i = 0; i < nwindows; i++)
+		scan_window(host, mak4_at(windows, i), top, query, out, &best,
+		            &best_area, &matched);
+	if (query && matched)
+		CFDataAppendBytes(out, (const UInt8 *)&best, sizeof(best));
+}
+
+CFDataRef
+mak4_minimize_targets(void *value)
+{
 	CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
-	if (data) scan(value, data);
+
+	if (data)
+		scan(value, NULL, data);
 	return data;
 }
 
-void mak4_minimize_publish_stop(void) {
-	if (remote) CFRelease(remote);
-	if (published) CFRelease(published);
-	remote = NULL; published = NULL; geometry_valid = 0;
-}
+CFDataRef
+mak4_minimize_targets_query(void *value, CFDataRef request)
+{
+	CFMutableDataRef data;
+	struct Mak4MinimizeQuery query;
 
-void mak4_minimize_publish(void *host) {
-	CFDataRef data;
-	uint64_t current;
-	if (!remote || !CFMessagePortIsValid(remote)) {
-		mak4_minimize_publish_stop();
-		remote = CFMessagePortCreateRemote(NULL, CFSTR("org.mak4.panel.minimize"));
+	if (!request || !CFDataGetLength(request))
+		return mak4_minimize_targets(value);
+	data = CFDataCreateMutable(NULL, 0);
+	if (data && CFDataGetLength(request) == (CFIndex)sizeof(query)) {
+		memcpy(&query, CFDataGetBytePtr(request), sizeof(query));
+		scan(value, &query, data);
 	}
-	if (!remote) return;
-	current = scan(host, NULL);
-	if (geometry_valid && current == published_geometry) return;
-	if (!(data = mak4_minimize_targets(host))) return;
-	if (published && CFEqual(published, data)) {
-		published_geometry = current; geometry_valid = 1;
-	} else if (CFMessagePortSendRequest(remote, 0, data, 0, 0, NULL, NULL) == kCFMessagePortSuccess) {
-		if (published) CFRelease(published);
-		published = CFRetain(data); published_geometry = current; geometry_valid = 1;
-	}
-	CFRelease(data);
+	return data;
 }
