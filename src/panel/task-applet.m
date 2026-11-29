@@ -165,7 +165,7 @@ static NSImage *sharedFileIcon(NSString *urlString){
   if(!button){
    button=[[MAK4TaskButton alloc] initWithFrame:NSZeroRect];button.identity=identity;button.bordered=NO;button.focusRingType=NSFocusRingTypeNone;
    button.target=self;button.action=@selector(openTask:);__weak MAK4TaskApplet *weak=self;
-   button.contextMenu=^NSMenu *{MAK4TaskApplet *o=weak;return o?[o->_model contextMenuForItem:identity]:nil;};
+   button.contextMenu=^NSMenu *{MAK4TaskApplet *o=weak;CGDirectDisplayID did;if(!o)return nil;did=[o.window.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];return (did && [o->_model respondsToSelector:@selector(contextMenuForItem:displayID:)])?[o->_model contextMenuForItem:identity displayID:did]:[o->_model contextMenuForItem:identity];};
    button.popupEdge=^CGFloat{MAK4TaskApplet *o=weak;return o?o.popupEdge:NAN;};
    button.topEdge=^BOOL{return weak.topEdge;};_buttons[identity]=button;[self addSubview:button];
   }

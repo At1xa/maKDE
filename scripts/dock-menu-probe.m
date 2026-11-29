@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #include "../src/dock/app-menu.h"
 #include "../src/menubar/appkit-method.h"
@@ -24,18 +25,39 @@
 
 - (NSMenu *)applicationDockMenu:(NSApplication *)application
 {
-	NSMenu *menu = [[NSMenu alloc] initWithTitle:@""], *more = [[NSMenu alloc] initWithTitle:@"More"];
-	NSMenuItem *checked;
+	NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+	NSMenu *more = [[NSMenu alloc] initWithTitle:@"More"];
+	NSMenuItem *checked, *mixed, *indented, *alt;
 
 	(void)application;
-	[menu addItemWithTitle:@"Plain" action:@selector(run:) keyEquivalent:@""].target = self;
-	checked = [menu addItemWithTitle:@"Checked" action:@selector(run:) keyEquivalent:@""];
+	[menu addItemWithTitle:@"Plain" action:@selector(run:)
+	    keyEquivalent:@""].target = self;
+	alt = [menu addItemWithTitle:@"Plain Alt" action:@selector(run:)
+	    keyEquivalent:@""];
+	alt.target = self;
+	alt.alternate = YES;
+	alt.keyEquivalentModifierMask = NSEventModifierFlagOption;
+	checked = [menu addItemWithTitle:@"Checked" action:@selector(run:)
+	    keyEquivalent:@""];
 	checked.target = self;
 	checked.state = NSControlStateValueOn;
+	mixed = [menu addItemWithTitle:@"Mixed" action:@selector(run:)
+	    keyEquivalent:@""];
+	mixed.target = self;
+	mixed.state = NSControlStateValueMixed;
 	[menu addItem:NSMenuItem.separatorItem];
-	[menu addItemWithTitle:@"Disabled" action:nil keyEquivalent:@""].enabled = NO;
-	[more addItemWithTitle:@"Child" action:@selector(run:) keyEquivalent:@""].target = self;
-	[menu addItemWithTitle:@"More" action:nil keyEquivalent:@""].submenu = more;
+	if ([NSMenuItem respondsToSelector:@selector(sectionHeaderWithTitle:)])
+		[menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Section"]];
+	indented = [menu addItemWithTitle:@"Indented" action:@selector(run:)
+	    keyEquivalent:@""];
+	indented.target = self;
+	indented.indentationLevel = 1;
+	[menu addItemWithTitle:@"Disabled" action:nil
+	    keyEquivalent:@""].enabled = NO;
+	[more addItemWithTitle:@"Child" action:@selector(run:)
+	    keyEquivalent:@""].target = self;
+	[menu addItemWithTitle:@"More" action:nil keyEquivalent:@""].submenu =
+	    more;
 	return menu;
 }
 @end
@@ -62,7 +84,8 @@ struct MenuCommand {
 	NDR_record_t ndr;
 	uint32_t command;
 	uint64_t tag;
-	uint32_t unused[2];
+	uint32_t modifiers;
+	uint32_t window;
 	int32_t display;
 };
 #pragma pack(pop)
@@ -119,7 +142,10 @@ main(void)
 		int32_t status;
 		CFTypeRef decoded = NULL;
 		NSArray *items;
-		NSDictionary *child;
+		NSDictionary *child, *moreItem = nil, *sectionItem = nil;
+		NSDictionary *indentedItem = nil, *altItem = nil, *mixedItem = nil;
+		NSDictionary *checkedItem = nil, *sepItem = nil, *disabledItem = nil;
+		const mach_port_t *slot;
 		struct MenuCommand command = {0};
 
 		app.activationPolicy = NSApplicationActivationPolicyProhibited;
@@ -135,8 +161,18 @@ main(void)
 		    dlsym(RTLD_DEFAULT, "UnserializeCFType");
 		subsystem = clientSubsystem();
 		require(subsystem && unserialize, "HIServices Dock client subsystem not found");
-		require(mak4_app_menu_client_port_slot() != NULL,
+		slot = mak4_app_menu_client_port_slot();
+		require(slot != NULL,
 		    "HIServices Dock client port slot not found");
+		require(mak4_app_menu_adjust_slot(0x110000000ULL,
+		    0x10000000ULL, 0x20000000ULL) == 0x120000000ULL,
+		    "ASLR shared cache slide adjustment failed");
+		require(mak4_app_menu_decode_dynamic_modifiers(1) ==
+		    NSEventModifierFlagOption,
+		    "dynamic modifier decode failed");
+		if (*slot != MACH_PORT_NULL)
+			require(mak4_app_menu_take_port(getpid()) != MACH_PORT_NULL,
+			    "self mak4_app_menu_take_port failed");
 
 		request.msgh_size = sizeof(request);
 		request.msgh_id = 0x17aed;
@@ -154,22 +190,62 @@ main(void)
 		    "CopyAppMenu payload does not unserialize");
 		items = CFBridgingRelease(decoded);
 		vm_deallocate(mach_task_self(), (vm_address_t)data->address, data->size);
-		require(items.count == 5 && [items[0][@"name"] isEqual:@"Plain"] &&
-		    [items[0][@"command"] isEqual:@2] && [items[0][@"tag"] isEqual:@0], "plain item");
-		require([items[1][@"mark"] isEqual:@2] && [items[2][@"separator"] isEqual:@1] &&
-		    [items[3][@"enabled"] isEqual:@0], "checked, separator and disabled items");
-		child = [items[4][@"sub"] firstObject];
-		require([child[@"name"] isEqual:@"Child"] && [child[@"tag"] isEqual:@4], "submenu item");
+		for (NSDictionary *entry in items) {
+			NSString *name = entry[@"name"];
+			if ([name isEqual:@"Plain Alt"])
+				altItem = entry;
+			else if ([name isEqual:@"Checked"])
+				checkedItem = entry;
+			else if ([name isEqual:@"Mixed"])
+				mixedItem = entry;
+			else if ([entry[@"separator"] isEqual:@1])
+				sepItem = entry;
+			else if ([name isEqual:@"Section"])
+				sectionItem = entry;
+			else if ([name isEqual:@"Indented"])
+				indentedItem = entry;
+			else if ([name isEqual:@"Disabled"])
+				disabledItem = entry;
+			else if ([name isEqual:@"More"])
+				moreItem = entry;
+		}
+		require(items.count >= 8 && [items[0][@"name"] isEqual:@"Plain"] &&
+		    [items[0][@"command"] isEqual:@2] && [items[0][@"tag"] isEqual:@0] &&
+		    [items[0][@"dynamic"] isEqual:@2] && [items[0][@"dynamic-break"] isEqual:@1],
+		    "plain item");
+		require(altItem && [altItem[@"dynamic"] isEqual:@1] &&
+		    [altItem[@"modifiers"] isEqual:@10],
+		    "option alternate dynamic and modifiers flags");
+		require(checkedItem && [checkedItem[@"mark"] isEqual:@2] &&
+		    mixedItem && [mixedItem[@"mark"] isEqual:@1] &&
+		    sepItem && disabledItem && [disabledItem[@"enabled"] isEqual:@0],
+		    "checked, mixed, separator and disabled items");
+		require(indentedItem && [indentedItem[@"indent"] isEqual:@1], "indented item");
+		if ([NSMenuItem respondsToSelector:@selector(sectionHeaderWithTitle:)])
+			require(sectionItem && [sectionItem[@"header"] isEqual:@1],
+			    "section header item serialized");
+		child = [moreItem[@"sub"] firstObject];
+		require([child[@"name"] isEqual:@"Child"] && child[@"tag"], "submenu item");
 
 		command.header.msgh_size = sizeof(command);
 		command.header.msgh_id = 0x17af6;
 		command.ndr = NDR_record;
 		command.command = 2;
-		command.tag = 4;
+		command.tag = [child[@"tag"] unsignedLongLongValue];
+		command.modifiers = 0x800;
+		command.display = 3;
 		memset(reply, 0, sizeof(reply));
 		subsystem->routine[0x17af6 - 0x17ae8].stub(&command.header, header);
 		require(*(int32_t *)(reply + 32) == 0 && [probe.ran isEqual:@"Child"],
 		    "DoMenuCommandWithDisplay did not run the submenu item");
+		probe.ran = nil;
+		command.tag = [altItem[@"tag"] unsignedLongLongValue];
+		command.modifiers = 0x800;
+		command.display = 2;
+		memset(reply, 0, sizeof(reply));
+		subsystem->routine[0x17af6 - 0x17ae8].stub(&command.header, header);
+		require(*(int32_t *)(reply + 32) == 0 && [probe.ran isEqual:@"Plain Alt"],
+		    "DoMenuCommandWithDisplay did not run the alternate item");
 		printf("PASS: Dock client CopyAppMenu and DoMenuCommandWithDisplay reach "
 		    "AppKit's Dock menu (%u bytes, %lu items)\n", length, (unsigned long)items.count);
 	}
