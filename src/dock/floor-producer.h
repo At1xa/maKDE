@@ -1,0 +1,18 @@
+/* Requires stddef.h and stdint.h. */
+struct mak4_floor_swift_ops {
+	void *empty_array;
+	void (*bridge_release)(void *);
+	void (*objc_release_fn)(void *);
+};
+
+int mak4_floor_producer_gate_dock(char *err, size_t err_size);
+int mak4_floor_producer_gate_site(uint32_t *site, uint32_t expected, char *err,
+                                  size_t err_size);
+int mak4_floor_producer_restore_gate(char *err, size_t err_size);
+int mak4_floor_producer_gated(void);
+int mak4_floor_controller_dispose(void *controller, void *root_layer,
+                                  const struct mak4_floor_swift_ops *ops,
+                                  char *err, size_t err_size);
+int mak4_floor_controller_disposed(void *controller, void *root_layer,
+                                   const struct mak4_floor_swift_ops *ops,
+                                   char *err, size_t err_size);
