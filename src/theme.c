@@ -87,18 +87,31 @@ theme_resolve_table(const char *root)
 	if (env && *env)
 		return copy_string(env);
 	if (!mak4_kde_resolve_setting("MAK4_ICON_THEME", "kdeglobals][Icons",
-	    "Theme", "", theme_name, sizeof(theme_name)) || !*theme_name)
+	                              "Theme", "", theme_name,
+	                              sizeof(theme_name)) ||
+	    !*theme_name)
 		mak4_kde_resolve_setting("MAK4_THEME", "plasmarc][Theme",
-		    "name", "oxygen", theme_name, sizeof(theme_name));
+		                         "name", "oxygen", theme_name,
+		                         sizeof(theme_name));
 	if (*theme_name) {
+		size_t idx;
+		int rc;
+
 		base = strrchr(theme_name, '/');
 		name = (base && base[1]) ? base + 1 : theme_name;
 		snprintf(path, sizeof(path), "%s/themes/%s.tsv", root, name);
-		if (file_exists(path) || (mak4_kde_data_dir(data_dir,
-		    sizeof(data_dir)) && snprintf(path, sizeof(path),
-		    "%s/themes/%s.tsv", data_dir, name) > 0 &&
-		    file_exists(path)))
+		if (file_exists(path))
 			return copy_string(path);
+		for (idx = 0; (rc = mak4_kde_search_dir(
+				       idx, data_dir, sizeof(data_dir))) >= 0;
+		     idx++) {
+			if (!rc)
+				continue;
+			if (snprintf(path, sizeof(path), "%s/themes/%s.tsv",
+			             data_dir, name) > 0 &&
+			    file_exists(path))
+				return copy_string(path);
+		}
 	}
 	return pathf("%s/themes/oxygen.tsv", root);
 }
@@ -138,7 +151,7 @@ theme_entries(struct theme *theme, int argc, char **argv)
 	struct theme_entry *entry;
 	FILE *file;
 	char *line = NULL, *kind, *target, *image, *end, *slug;
-	char data_dir[1024], buf[PATH_MAX];
+	char rel[PATH_MAX], buf[PATH_MAX];
 	size_t capacity = 0;
 	int i;
 
@@ -158,21 +171,24 @@ theme_entries(struct theme *theme, int argc, char **argv)
 			die("unknown theme entry kind: %s", kind);
 		if (!*target || !*image)
 			die("empty theme target or image in %s", theme->table);
-		for (i = 0; i < argc && (!*argv[i] ||
-		    !strstr(target, argv[i])); i++)
+		for (i = 0;
+		     i < argc && (!*argv[i] || !strstr(target, argv[i])); i++)
 			;
 		if (argc && i == argc)
 			continue;
-		theme->entries = erealloc(theme->entries,
-		    (theme->nentries + 1) * sizeof(*entry));
+		theme->entries =
+			erealloc(theme->entries,
+			         (theme->nentries + 1) * sizeof(*entry));
 		entry = &theme->entries[theme->nentries++];
 		memset(entry, 0, sizeof(*entry));
 		entry->app = !strcmp(kind, "app");
 		entry->target = copy_string(target);
-		entry->image = (mak4_kde_data_dir(data_dir, sizeof(data_dir)) &&
-		    snprintf(buf, sizeof(buf), "%s/assets/icons/%s", data_dir,
-		    image) > 0 && dir_exists(buf)) ? copy_string(buf)
-		    : pathf("%s/assets/icons/%s", theme->root, image);
+		if (snprintf(rel, sizeof(rel), "icons/%s", image) > 0 &&
+		    mak4_asset_dir(theme->root, rel, buf, sizeof(buf)))
+			entry->image = copy_string(buf);
+		else
+			entry->image = pathf("%s/assets/icons/%s", theme->root,
+			                     image);
 		slug = theme_slug(target);
 		entry->dir = pathf("%s/%s", theme->state, slug);
 		free(slug);
@@ -914,5 +930,33 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	free(theme.state);
 	free(theme.core);
 	free(theme.appcore);
+	return rc;
+}
+
+int
+theme_switch_run(const char *root, const char *self, const char *settings,
+                 int argc, char **argv)
+{
+	struct vec args = { 0 };
+	char script[PATH_MAX];
+	int rc;
+
+	snprintf(script, sizeof(script), "%s/src/theme-switch.lua", root);
+	if (!file_exists(script))
+		die("missing %s", script);
+	vpush(&args, "env");
+	vpushf(&args, "MAK4_ROOT=%s", root);
+	if (self && *self)
+		vpushf(&args, "MAK4_SELF=%s", self);
+	if (settings && *settings)
+		vpushf(&args, "MAK4_CONFIG_DIR=%s", settings);
+	vpush(&args, "luajit");
+	vpush(&args, script);
+	if (argc > 0)
+		vpushv(&args, argc, argv);
+	else
+		vpush(&args, "status");
+	rc = run_inherit(vargv(&args));
+	vfree(&args);
 	return rc;
 }

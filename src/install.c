@@ -243,6 +243,13 @@ copy_tree_nondestructive(const char *src, const char *dst)
 static int
 kde_checkout_dir(const char *root, const char *name, char *out, size_t size)
 {
+	const char *env = getenv("MAK4_VENDOR_DIR");
+
+	if (env && *env) {
+		snprintf(out, size, "%s/%s", env, name);
+		if (is_dir(out))
+			return 1;
+	}
 	snprintf(out, size, "%s/vendor/%s", root, name);
 	if (is_dir(out))
 		return 1;
@@ -254,16 +261,30 @@ static void
 install_kde_themes(const char *root, const char *base, const char *destdir)
 {
 	static const char *subdirs[] = {
-	    "plasma/desktoptheme", "icons", "color-schemes",
-	    "plasma/look-and-feel",
+		"plasma/desktoptheme",
+		"icons",
+		"color-schemes",
+		"plasma/look-and-feel",
 	};
-	static const struct { const char *repo, *src, *dst; } maps[] = {
-	    {"oxygen", "desktoptheme/oxygen", "plasma/desktoptheme/oxygen"},
-	    {"oxygen", "lookandfeel/org.kde.oxygen",
-		"plasma/look-and-feel/org.kde.oxygen"},
-	    {"libplasma", "src/desktoptheme/breeze",
-		"plasma/desktoptheme/breeze"},
-	    {"oxygen-icons", NULL, "icons/oxygen"},
+	static const struct {
+		const char *repo, *src, *dst;
+	} maps[] = {
+		{ "oxygen", "desktoptheme/oxygen",
+		  "plasma/desktoptheme/oxygen" },
+		{ "oxygen", "desktoptheme/air", "plasma/desktoptheme/air" },
+		{ "oxygen", "lookandfeel/org.kde.oxygen",
+		  "plasma/look-and-feel/org.kde.oxygen" },
+		{ "oxygen", "lookandfeel/org.kde.oxygenlight",
+		  "plasma/look-and-feel/org.kde.oxygenlight" },
+		{ "oxygen", "lookandfeel/org.kde.air",
+		  "plasma/look-and-feel/org.kde.air" },
+		{ "libplasma", "src/desktoptheme/breeze",
+		  "plasma/desktoptheme/breeze" },
+		{ "libplasma", "src/desktoptheme/breeze-light",
+		  "plasma/desktoptheme/breeze-light" },
+		{ "libplasma", "src/desktoptheme/breeze-dark",
+		  "plasma/desktoptheme/breeze-dark" },
+		{ "oxygen-icons", NULL, "icons/oxygen" },
 	};
 	char data_buf[PATH_MAX], repo[PATH_MAX], src[PATH_MAX], dst[PATH_MAX];
 	char sp[PATH_MAX], dp[PATH_MAX];

@@ -14,6 +14,7 @@
 #include <unistd.h>
 #include <zlib.h>
 
+#include "asset-path.h"
 #include "kde-svg.h"
 #include "util.h"
 
@@ -169,16 +170,12 @@ kde_ini_get(const char *path, const char *group, const char *key, char *out,
 static char *
 kde_data_dir(const char *override_dir)
 {
-	const char *v;
+	char buf[1024];
 
 	if (override_dir && *override_dir)
 		return copy_string(override_dir);
-	if ((v = getenv("MAK4_DATA_DIR")) && *v)
-		return copy_string(v);
-	if ((v = getenv("XDG_DATA_HOME")) && *v)
-		return pathf("%s/mak4", v);
-	if ((v = getenv("HOME")) && *v)
-		return pathf("%s/.local/share/mak4", v);
+	if (mak4_kde_data_dir(buf, sizeof(buf)))
+		return copy_string(buf);
 	return NULL;
 }
 
@@ -210,12 +207,41 @@ theme_search_roots(const char *data_dir, const char *first, struct vec *roots)
 		"vendor/libplasma/src/desktoptheme", "oxygen/desktoptheme",
 		"libplasma/src/desktoptheme"
 	};
-	int i;
+	char dir[1024], *p;
+	const char *env;
+	size_t idx;
+	int i, rc;
 
 	vec_add_unique(roots, first);
 	if (data_dir && *data_dir) {
-		char *p = pathf("%s/plasma/desktoptheme", data_dir);
-
+		p = pathf("%s/kde/plasma/desktoptheme", data_dir);
+		vec_add_unique(roots, p);
+		free(p);
+		p = pathf("%s/plasma/desktoptheme", data_dir);
+		vec_add_unique(roots, p);
+		free(p);
+	}
+	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	     idx++) {
+		if (!rc)
+			continue;
+		p = pathf("%s/plasma/desktoptheme", dir);
+		vec_add_unique(roots, p);
+		free(p);
+	}
+	if ((env = getenv("MAK4_VENDOR_DIR")) && *env) {
+		p = pathf("%s/oxygen/desktoptheme", env);
+		vec_add_unique(roots, p);
+		free(p);
+		p = pathf("%s/libplasma/src/desktoptheme", env);
+		vec_add_unique(roots, p);
+		free(p);
+	}
+	if ((env = getenv("MAK4_ROOT")) && *env) {
+		p = pathf("%s/vendor/oxygen/desktoptheme", env);
+		vec_add_unique(roots, p);
+		free(p);
+		p = pathf("%s/vendor/libplasma/src/desktoptheme", env);
 		vec_add_unique(roots, p);
 		free(p);
 	}
@@ -419,10 +445,53 @@ first_path(char *cand)
 }
 
 static char *
-pick_existing_colors(const struct vec *chain, const char *data_dir)
+find_color_scheme(const char *name, const char *data_dir)
 {
 	static const char *const cs_dirs[2] = { "vendor/oxygen/color-schemes",
 	                                        "oxygen/color-schemes" };
+	char dir[1024], *cand;
+	const char *env;
+	size_t idx;
+	int i, rc;
+
+	if (!name || !*name)
+		return NULL;
+	if (path_kind(name) == 'f')
+		return copy_string(name);
+	if (data_dir && *data_dir) {
+		if ((cand = first_path(pathf("%s/kde/color-schemes/%s.colors",
+		                             data_dir, name))))
+			return cand;
+		if ((cand = first_path(pathf("%s/color-schemes/%s.colors",
+		                             data_dir, name))))
+			return cand;
+	}
+	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	     idx++) {
+		if (!rc)
+			continue;
+		if ((cand = first_path(
+			     pathf("%s/color-schemes/%s.colors", dir, name))))
+			return cand;
+	}
+	if ((env = getenv("MAK4_VENDOR_DIR")) && *env &&
+	    (cand = first_path(
+		     pathf("%s/oxygen/color-schemes/%s.colors", env, name))))
+		return cand;
+	if ((env = getenv("MAK4_ROOT")) && *env &&
+	    (cand = first_path(pathf(
+		     "%s/vendor/oxygen/color-schemes/%s.colors", env, name))))
+		return cand;
+	for (i = 0; i < 2; i++)
+		if ((cand = first_path(
+			     pathf("%s/%s.colors", cs_dirs[i], name))))
+			return cand;
+	return NULL;
+}
+
+static char *
+pick_existing_colors(const struct vec *chain, const char *data_dir)
+{
 	const char *cs;
 	char *cand;
 	size_t i;
@@ -430,16 +499,9 @@ pick_existing_colors(const struct vec *chain, const char *data_dir)
 	if (chain->n > 0 &&
 	    (cand = first_path(pathf("%s/colors", chain->v[0]))))
 		return cand;
-	if ((cs = getenv("MAK4_COLOR_SCHEME")) && *cs) {
-		if (data_dir && *data_dir &&
-		    (cand = first_path(pathf("%s/color-schemes/%s.colors",
-		                             data_dir, cs))))
-			return cand;
-		for (i = 0; i < 2; i++)
-			if ((cand = first_path(
-				     pathf("%s/%s.colors", cs_dirs[i], cs))))
-				return cand;
-	}
+	if ((cs = getenv("MAK4_COLOR_SCHEME")) && *cs &&
+	    (cand = find_color_scheme(cs, data_dir)))
+		return cand;
 	for (i = 1; i < chain->n; i++)
 		if ((cand = first_path(pathf("%s/colors", chain->v[i]))))
 			return cand;
@@ -671,7 +733,8 @@ normalize_images(const char *s, size_t len, size_t *out_len)
 		if (!(gt = find_tag_gt(p, limit)))
 			break;
 		attr = find_attr(p, gt, "transform", &vs, &ve);
-		need_par = !find_attr(p, gt, "preserveAspectRatio", &pvs, &pve);
+		need_par =
+			!find_attr(p, gt, "preserveAspectRatio", &pvs, &pve);
 		if (!attr && !need_par) {
 			p = gt;
 			continue;
@@ -781,12 +844,15 @@ kde_svg_open_theme(const char *input, const char *rel_path,
 	size_t i;
 	int e;
 
+	data_dir = kde_data_dir(data_override);
 	if (path_kind(input) == 'f') {
 		svg_path = copy_string(input);
 		if (colors_override && *colors_override)
-			colors_path = copy_string(colors_override);
+			colors_path = (colors_path = find_color_scheme(
+					       colors_override, data_dir)) ?
+			                      colors_path :
+			                      copy_string(colors_override);
 	} else {
-		data_dir = kde_data_dir(data_override);
 		if (path_kind(input) == 'd') {
 			theme_dir = abs_path(input);
 		} else {
@@ -805,12 +871,16 @@ kde_svg_open_theme(const char *input, const char *rel_path,
 					                 rel_path, exts[e]));
 		if (!svg_path)
 			die("missing %s.svg[z] in theme chain", rel_path);
-		colors_path = (colors_override && *colors_override) ?
-		                      copy_string(colors_override) :
-		                      pick_existing_colors(&chain, data_dir);
+		if (colors_override && *colors_override)
+			colors_path = (colors_path = find_color_scheme(
+					       colors_override, data_dir)) ?
+			                      colors_path :
+			                      copy_string(colors_override);
+		else
+			colors_path = pick_existing_colors(&chain, data_dir);
 		vfree(&chain);
-		free(data_dir);
 	}
+	free(data_dir);
 	css = kde_stylesheet(colors_path, full_sets);
 	svg = kde_svg_open_css(svg_path, css);
 	free(css);

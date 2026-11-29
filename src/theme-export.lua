@@ -24,6 +24,12 @@ local function first_existing_sfx(suffix, ...)
 end
 local function first_existing(...) return first_existing_sfx(nil, ...) end
 
+local function first_existing_list(suffix, list)
+	for _, p in ipairs(list) do
+		if p and file_exists(suffix and (p .. suffix) or p) then return p end
+	end
+end
+
 local function default_root()
 	local env = nonempty(os.getenv("MAK4_ROOT"))
 	if env then return env end
@@ -34,6 +40,48 @@ end
 local function default_data_dir()
 	local env, xdg, home = nonempty(os.getenv("MAK4_DATA_DIR")), nonempty(os.getenv("XDG_DATA_HOME")), nonempty(os.getenv("HOME"))
 	return env or (xdg and (xdg .. "/mak4")) or (home and (home .. "/.local/share/mak4")) or nil
+end
+
+local function find_vendor(root)
+	local env = os.getenv("MAK4_VENDOR_DIR")
+	if env ~= nil then
+		return (env ~= "" and env ~= "none" and dir_exists(env)) and env or nil
+	end
+	local local_vendor = root .. "/vendor"
+	if dir_exists(local_vendor) then return local_vendor end
+	local cmd = "cd " .. quote(root) ..
+		" && c=$(git rev-parse --git-common-dir 2>/dev/null)" ..
+		" && [ -n \"$c\" ] && [ -d \"$c/../vendor\" ]" ..
+		" && printf '%s/vendor\\n' \"$(cd \"$c/..\" && pwd)\""
+	local p = capture_line(cmd)
+	return dir_exists(p) and p or nil
+end
+
+local function kde_search_dirs(opts)
+	local dirs, seen = {}, {}
+	local function add(d)
+		if nonempty(d) and not seen[d] then
+			seen[d] = true
+			dirs[#dirs + 1] = d
+		end
+	end
+	if nonempty(opts.data_dir) then
+		add(opts.data_dir .. "/kde")
+		add(opts.data_dir)
+	end
+	local xdg = nonempty(os.getenv("XDG_DATA_HOME"))
+	local home = nonempty(os.getenv("HOME"))
+	local base = xdg or (home and (home .. "/.local/share"))
+	if base then
+		add(base .. "/mak4/kde")
+		add(base .. "/mak4")
+		add(base)
+	end
+	add("/opt/homebrew/share")
+	add("/usr/local/share")
+	local installed_share = opts.root .. "/../../share/mak4"
+	if dir_exists(installed_share) then add(installed_share) end
+	return dirs
 end
 
 local function read_ini_value(path, want_group, want_key)
@@ -49,8 +97,17 @@ local function read_ini_value(path, want_group, want_key)
 	end
 end
 
-local function resolve_lnf(data_dir, lnf, group, key)
-	return nonempty(data_dir) and nonempty(lnf) and read_ini_value(data_dir .. "/plasma/look-and-feel/" .. lnf .. "/contents/defaults", group, key) or nil
+local function resolve_lnf(search_dirs, vendor, lnf, group, key)
+	if not nonempty(lnf) then return nil end
+	for _, d in ipairs(search_dirs) do
+		local v = read_ini_value(d .. "/plasma/look-and-feel/" .. lnf .. "/contents/defaults", group, key)
+		if v then return v end
+	end
+	if vendor then
+		local v = read_ini_value(vendor .. "/oxygen/lookandfeel/" .. lnf .. "/contents/defaults", group, key)
+		if v then return v end
+	end
+	return nil
 end
 
 local function parse_args()
@@ -82,17 +139,24 @@ local function parse_args()
 		i = i + 1
 	end
 	if not mode then die("usage: luajit src/theme-export.lua {icons|tray|all} [options] [CATEGORY/NAME...]") end
+	opts.vendor = find_vendor(opts.root)
+	opts.search_dirs = kde_search_dirs(opts)
 	local lnf = os.getenv("MAK4_LOOK_AND_FEEL")
-	opts.theme = nonempty(opts.theme) or resolve_lnf(opts.data_dir, lnf, "plasmarc][Theme", "name") or "oxygen"
-	opts.icon_theme = nonempty(opts.icon_theme) or resolve_lnf(opts.data_dir, lnf, "kdeglobals][Icons", "Theme") or "oxygen"
-	opts.color_scheme = nonempty(opts.color_scheme) or resolve_lnf(opts.data_dir, lnf, "kdeglobals][General", "ColorScheme")
+	opts.theme = nonempty(opts.theme) or resolve_lnf(opts.search_dirs, opts.vendor, lnf, "plasmarc][Theme", "name") or "oxygen"
+	opts.icon_theme = nonempty(opts.icon_theme) or resolve_lnf(opts.search_dirs, opts.vendor, lnf, "kdeglobals][Icons", "Theme") or "oxygen"
+	opts.color_scheme = nonempty(opts.color_scheme) or resolve_lnf(opts.search_dirs, opts.vendor, lnf, "kdeglobals][General", "ColorScheme")
 	return mode, opts
 end
 
 local function ensure_tools(root)
+	local built = nonempty(os.getenv("MAK4_BUILT")) or file_exists(root .. "/.installed")
 	for _, name in ipairs({ "icon-lookup", "svg-filter" }) do
 		local bin = root .. "/build/" .. name
-		if not run("test -x " .. quote(bin)) and not run("make -s -C " .. quote(root) .. " build/" .. name) then die("missing build/" .. name) end
+		if not run("test -x " .. quote(bin)) then
+			if built or not run("make -s -C " .. quote(root) .. " build/" .. name) then
+				die("missing build/" .. name)
+			end
+		end
 	end
 	if not run("command -v rsvg-convert >/dev/null 2>&1") then die("rsvg-convert is required (brew install librsvg)") end
 	return root .. "/build/icon-lookup", root .. "/build/svg-filter"
@@ -100,17 +164,39 @@ end
 
 local function resolve_icon_dir(opts)
 	local oxy = (opts.icon_theme == "oxygen" or opts.icon_theme == "oxygen-icons")
-	return first_existing_sfx("/index.theme", abs_path(opts.root, opts.icon_dir), abs_path(opts.root, opts.icon_theme),
-		opts.data_dir and (opts.data_dir .. "/icons/" .. opts.icon_theme) or nil, opts.root .. "/vendor/" .. opts.icon_theme,
-		opts.root .. "/" .. opts.icon_theme, oxy and (opts.root .. "/vendor/oxygen-icons") or nil,
-		oxy and (opts.root .. "/oxygen-icons") or nil) or die("icon theme not found: " .. opts.icon_theme)
+	local cands = {}
+	local function add(p) if p then cands[#cands + 1] = p end end
+	add(abs_path(opts.root, opts.icon_dir))
+	add(abs_path(opts.root, opts.icon_theme))
+	for _, d in ipairs(opts.search_dirs) do
+		add(d .. "/icons/" .. opts.icon_theme)
+		if oxy then add(d .. "/icons/oxygen") end
+	end
+	if opts.vendor then
+		add(opts.vendor .. "/" .. opts.icon_theme)
+		add(opts.vendor .. "/icons/" .. opts.icon_theme)
+		if oxy then add(opts.vendor .. "/oxygen-icons") end
+	end
+	add(opts.root .. "/" .. opts.icon_theme)
+	if oxy then add(opts.root .. "/oxygen-icons") end
+	return first_existing_list("/index.theme", cands) or die("icon theme not found: " .. opts.icon_theme)
 end
 
 local function lookup_basedirs(opts, icon_dir)
 	local bases, seen = {}, {}
-	local function add(d) if nonempty(d) and not seen[d] and dir_exists(d) then seen[d] = true; bases[#bases + 1] = d end end
-	if nonempty(opts.data_dir) then add(opts.data_dir .. "/icons") end
+	local function add(d)
+		if #bases < 7 and nonempty(d) and not seen[d] and dir_exists(d) then
+			seen[d] = true
+			bases[#bases + 1] = d
+		end
+	end
+	if nonempty(opts.data_dir) then
+		add(opts.data_dir .. "/kde/icons")
+		add(opts.data_dir .. "/icons")
+	end
 	add(dirname(icon_dir))
+	for _, d in ipairs(opts.search_dirs) do add(d .. "/icons") end
+	if opts.vendor then add(opts.vendor) end
 	return bases
 end
 
@@ -122,13 +208,19 @@ local function lookup_cmd(lookup, bases, icon_dir, name, size)
 end
 
 local function resolve_colors_file(opts)
-	if nonempty(opts.cli_color_file) then
-		local p = abs_path(opts.root, opts.cli_color_file)
-		return file_exists(p) and p or die("color file not found: " .. p)
-	end
 	local function find_scheme(name)
-		return first_existing(abs_path(opts.root, name), opts.data_dir and (opts.data_dir .. "/color-schemes/" .. name .. ".colors") or nil,
-			opts.root .. "/vendor/oxygen/color-schemes/" .. name .. ".colors", opts.root .. "/oxygen/color-schemes/" .. name .. ".colors")
+		local cands = { abs_path(opts.root, name) }
+		for _, d in ipairs(opts.search_dirs) do
+			cands[#cands + 1] = d .. "/color-schemes/" .. name .. ".colors"
+		end
+		if opts.vendor then
+			cands[#cands + 1] = opts.vendor .. "/oxygen/color-schemes/" .. name .. ".colors"
+		end
+		cands[#cands + 1] = opts.root .. "/oxygen/color-schemes/" .. name .. ".colors"
+		return first_existing_list(nil, cands)
+	end
+	if nonempty(opts.cli_color_file) then
+		return find_scheme(opts.cli_color_file) or die("color file not found: " .. opts.cli_color_file)
 	end
 	if nonempty(opts.explicit_scheme) then return find_scheme(opts.explicit_scheme) or die("color scheme not found: " .. opts.explicit_scheme) end
 	local found
@@ -136,18 +228,39 @@ local function resolve_colors_file(opts)
 		found = first_existing(abs_path(opts.root, opts.plasma_dir) .. "/colors")
 	else
 		local p = abs_path(opts.root, opts.theme)
-		found = first_existing((p and dir_exists(p)) and (p .. "/colors") or nil,
-			opts.data_dir and (opts.data_dir .. "/plasma/desktoptheme/" .. opts.theme .. "/colors") or nil,
-			opts.root .. "/vendor/oxygen/desktoptheme/" .. opts.theme .. "/colors",
-			opts.root .. "/vendor/libplasma/src/desktoptheme/" .. opts.theme .. "/colors",
-			opts.root .. "/oxygen/desktoptheme/" .. opts.theme .. "/colors",
-			opts.root .. "/libplasma/src/desktoptheme/" .. opts.theme .. "/colors")
+		local cands = {}
+		if p and dir_exists(p) then cands[#cands + 1] = p .. "/colors" end
+		for _, d in ipairs(opts.search_dirs) do
+			cands[#cands + 1] = d .. "/plasma/desktoptheme/" .. opts.theme .. "/colors"
+		end
+		if opts.vendor then
+			cands[#cands + 1] = opts.vendor .. "/oxygen/desktoptheme/" .. opts.theme .. "/colors"
+			cands[#cands + 1] = opts.vendor .. "/libplasma/src/desktoptheme/" .. opts.theme .. "/colors"
+		end
+		cands[#cands + 1] = opts.root .. "/oxygen/desktoptheme/" .. opts.theme .. "/colors"
+		cands[#cands + 1] = opts.root .. "/libplasma/src/desktoptheme/" .. opts.theme .. "/colors"
+		found = first_existing_list(nil, cands)
 	end
-	return found or (nonempty(opts.env_color_file) and first_existing(abs_path(opts.root, opts.env_color_file)))
-		or (nonempty(opts.env_color_scheme) and find_scheme(opts.env_color_scheme)) or (nonempty(opts.color_scheme) and find_scheme(opts.color_scheme))
-		or first_existing(opts.data_dir and (opts.data_dir .. "/plasma/desktoptheme/oxygen/colors") or nil,
-			opts.root .. "/vendor/oxygen/desktoptheme/oxygen/colors", opts.root .. "/oxygen/desktoptheme/oxygen/colors")
-		or find_scheme("Oxygen")
+	if found then return found end
+	if nonempty(opts.env_color_file) then
+		local ef = first_existing(abs_path(opts.root, opts.env_color_file))
+		if ef then return ef end
+	end
+	if nonempty(opts.env_color_scheme) then
+		local es = find_scheme(opts.env_color_scheme)
+		if es then return es end
+	end
+	if nonempty(opts.color_scheme) then
+		local cs = find_scheme(opts.color_scheme)
+		if cs then return cs end
+	end
+	local ox_cands = {}
+	for _, d in ipairs(opts.search_dirs) do
+		ox_cands[#ox_cands + 1] = d .. "/plasma/desktoptheme/oxygen/colors"
+	end
+	if opts.vendor then ox_cands[#ox_cands + 1] = opts.vendor .. "/oxygen/desktoptheme/oxygen/colors" end
+	ox_cands[#ox_cands + 1] = opts.root .. "/oxygen/desktoptheme/oxygen/colors"
+	return first_existing_list(nil, ox_cands) or find_scheme("Oxygen")
 end
 
 local function rgb_to_hex(rgb, what)
@@ -173,11 +286,15 @@ local function export_icons(opts, lookup, filter)
 	if #list == 0 then
 		local seen, icon_name = {}, opts.icon_theme:gsub("/+$", ""):match("([^/]+)$") or opts.icon_theme
 		list = {}
-		local tp = first_existing(opts.root .. "/themes/" .. icon_name .. ".tsv", opts.data_dir and (opts.data_dir .. "/themes/" .. icon_name .. ".tsv") or nil)
+		local tcands = { opts.root .. "/themes/" .. icon_name .. ".tsv" }
+		for _, d in ipairs(opts.search_dirs) do
+			tcands[#tcands + 1] = d .. "/themes/" .. icon_name .. ".tsv"
+		end
+		local tp = first_existing_list(nil, tcands)
 		local p = io.popen(tp and ("cat " .. quote(tp)) or ("cat " .. quote(opts.root) .. "/themes/*.tsv"))
 		if p then
 			for line in p:lines() do
-				local _, _, col3 = not line:match("^#") and line:match("^([^\t]+)\t([^\t]+)\t([^\t\r\n]+)") or nil
+				local col3 = not line:match("^#") and line:match("^[^\t]+\t[^\t]+\t([^\t\r\n]+)") or nil
 				if col3 and not seen[col3] then seen[col3] = true; list[#list + 1] = col3 end
 			end
 			p:close()

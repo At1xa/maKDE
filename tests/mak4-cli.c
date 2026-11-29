@@ -54,6 +54,7 @@ int main(int argc, char **argv) {
 		{"finder", "folder-previews"},
 		{"window-buttons", "--pid PID"},
 		{"icon-theme", "verify | list | update"},
+		{"theme", "usage: mak4 theme"},
 		{"help", "usage: mak4 help [<command>]\n"},
 		{"app-icon", "usage: mak4 app-icon <command>"},
 		{"folder-icon", "usage: mak4 folder-icon <command>"},

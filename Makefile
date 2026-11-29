@@ -36,15 +36,16 @@ test: all
 	$(MAKE) -j5 test-suite AUTO_INSTALL=0
 PREFIX ?= $(or $(HOMEBREW_PREFIX),$(shell cat build/.install-prefix 2>/dev/null),/usr/local)
 PANEL_RUNTIME = build/panel-session build/panel-items build/menubar-bar build/menubar-bar.dylib build/menubar-status build/menubar-status.dylib build/top-windows
+EXPORTERS = build/panel-export build/tasks-export build/buttons-export build/aurorae-export build/icon-lookup build/svg-filter
 # Installed artifacts only. Probes, benchmarks and test dylibs stay in build/.
-PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) build/mak4-dockd
-production: cores dylibs assets $(PANEL_RUNTIME) build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract assets/tasks/pieces.tsv assets/panel/solid/pieces.tsv
+PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
+production: cores dylibs assets $(PANEL_RUNTIME) $(EXPORTERS) build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract assets/tasks/pieces.tsv assets/panel/solid/pieces.tsv
 production: build/mak4-dockd build/dock-daemon-contract | build
 	@printf '%s\n' $(PRODUCTION_ARTIFACTS) > build/.production-manifest
 all: production build/mak4-install
-	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then build/mak4-install "$$(cat build/.install-prefix)"; fi
+	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then MAK4_VENDOR_DIR="$(VENDOR_DIR)" build/mak4-install "$$(cat build/.install-prefix)"; fi
 install: production build/mak4-install
-	build/mak4-install "$(PREFIX)" "$(DESTDIR)"
+	MAK4_VENDOR_DIR="$(VENDOR_DIR)" build/mak4-install "$(PREFIX)" "$(DESTDIR)"
 cores: $(CORES)
 dylibs: $(DYLIBS)
 
@@ -319,11 +320,16 @@ test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/m
 	./build/theme-test
 test-icons: build/mak4-icons-test
 	./build/mak4-icons-test
-build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.h | build
+build/mak4-install-test: tests/mak4-install.c src/install.c src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-install.c src/util.c -o $@
 test-install: build/mak4-install-test build/mak4-sync build/mak4-hash
 	./build/mak4-install-test "$(CURDIR)/build/mak4-sync" "$(CURDIR)/build/mak4-hash"
-test-suite: test-cli test-install
+build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h src/util.c src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/asset-path.c src/util.c -o $@
+.PHONY: test-theme-switch
+test-theme-switch: build/mak4 $(EXPORTERS) src/theme-export.lua src/theme-switch.lua
+	luajit tests/theme-switch.lua
+test-suite: test-cli test-install test-asset-path test-theme-switch
 build/util-test: tests/util.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/util.c src/util.c -o $@
 build/object-lookup-test: tests/object-lookup.c src/objc.h | build
@@ -339,7 +345,7 @@ build/digest-test: tests/digest.c src/digest.h
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
 build/mak4-sync: src/sync.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra src/sync.c src/util.c -o $@
-build/mak4-install: src/install.c src/util.c src/util.h | build
+build/mak4-install: src/install.c src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/install.c src/util.c -o $@
 build/mak4-windowserver: src/windowserver.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/windowserver.c src/util.c -o $@
@@ -369,26 +375,27 @@ build/dock-reservation-probe: scripts/dock-reservation-probe.m | build
 #   oxygen        Plasma theme, colours, look-and-feel   (panel frame)
 #   oxygen-icons  the icon theme                         (tray icons, folder icon)
 #   libplasma     Plasma 6.4.6 panel geometry            (panel layout)
-KDE_SOURCES := vendor/oxygen=https://invent.kde.org/plasma/oxygen.git@4ac6bae59ccc4140cad2dc585f2946aa78f99b7f \
-               vendor/oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@acf76c74a1ab863a6cdf31d36ec29bbc710eed58 \
-               vendor/libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.4.6
+VENDOR_DIR ?= $(shell if [ -d vendor/oxygen ]; then echo vendor; else c=$$(git rev-parse --git-common-dir 2>/dev/null); if [ -n "$$c" ] && [ -d "$$c/../vendor/oxygen" ]; then echo "$$(cd "$$c/.." && pwd)/vendor"; else echo vendor; fi; fi)
+KDE_SOURCES := $(VENDOR_DIR)/oxygen=https://invent.kde.org/plasma/oxygen.git@4ac6bae59ccc4140cad2dc585f2946aa78f99b7f \
+               $(VENDOR_DIR)/oxygen-icons=https://invent.kde.org/frameworks/oxygen-icons.git@acf76c74a1ab863a6cdf31d36ec29bbc710eed58 \
+               $(VENDOR_DIR)/libplasma=https://invent.kde.org/plasma/libplasma.git@refs/tags/v6.4.6
 .PHONY: kde-sources update-kde-sources assets
 # The artwork's sources: the Plasma theme and colour scheme come from THEME_SOURCE,
 # the icon theme from ICON_THEME. Changing any of them regenerates assets/.
-THEME_SOURCE ?= vendor/oxygen
+THEME_SOURCE ?= $(VENDOR_DIR)/oxygen
 PLASMA_THEME ?= oxygen
-ICON_THEME ?= vendor/oxygen-icons
+ICON_THEME ?= $(VENDOR_DIR)/oxygen-icons
 COLOR_SCHEME ?= Oxygen
 # An Aurorae decoration directory for the window buttons; empty draws Oxygen's.
 DECORATION ?=
 PLASMA_DIR := $(THEME_SOURCE)/desktoptheme/$(PLASMA_THEME)
 COLOR_FILE := $(THEME_SOURCE)/color-schemes/$(COLOR_SCHEME).colors
-THEME_ENV := PLASMA_DIR="$(PLASMA_DIR)" ICON_DIR="$(ICON_THEME)" COLOR_FILE="$(COLOR_FILE)"
+THEME_ENV := PLASMA_DIR="$(PLASMA_DIR)" ICON_DIR="$(ICON_THEME)" COLOR_FILE="$(COLOR_FILE)" MAK4_VENDOR_DIR="$(VENDOR_DIR)"
 THEME_KEY := $(PLASMA_DIR) $(ICON_THEME) $(COLOR_FILE) $(DECORATION)
 # KSvg falls back to Breeze for artwork a theme does not ship (Breeze Light and Dark
 # carry only colours), and recolours stylesheets with the theme's colours, or the
 # selected colour scheme for a theme without them.
-FALLBACK_DIR := vendor/libplasma/src/desktoptheme/breeze
+FALLBACK_DIR := $(VENDOR_DIR)/libplasma/src/desktoptheme/breeze
 theme_svg = $(firstword $(wildcard $(PLASMA_DIR)/$(1)) $(FALLBACK_DIR)/$(1))
 THEME_COLORS := $(firstword $(wildcard $(PLASMA_DIR)/colors $(COLOR_FILE)))
 $(shell mkdir -p build; [ "$$(cat build/theme.stamp 2>/dev/null)" = "$(THEME_KEY)" ] || echo "$(THEME_KEY)" >build/theme.stamp)
@@ -407,7 +414,7 @@ update-kde-sources: kde-sources
 	  git -C $$dir checkout -q FETCH_HEAD && echo "$$dir $$(git -C $$dir rev-parse HEAD)"; done
 	rm -f $(ASSETS)
 	$(MAKE) assets
-build/kde-svg.o: src/kde-svg.c src/kde-svg.h src/util.h | build
+build/kde-svg.o: src/kde-svg.c src/kde-svg.h src/asset-path.h src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) -c $< -o $@
 build/panel-export: src/dock/export.c src/kde-svg.h src/util.h src/util.c build/kde-svg.o | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $$(pkg-config --cflags librsvg-2.0 cairo) $< src/util.c build/kde-svg.o $$(pkg-config --libs librsvg-2.0 cairo) -lz -o $@
@@ -435,7 +442,7 @@ build/svg-filter: src/svg-filter.c | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -lz -o $@
 assets/tray/colors: src/theme-export.lua build/svg-filter build/icon-lookup build/theme.stamp | kde-sources
 	$(THEME_ENV) luajit src/theme-export.lua tray
-assets/icons/places/folder/256.png: src/theme-export.lua build/svg-filter build/theme.stamp | kde-sources
+assets/icons/places/folder/256.png: src/theme-export.lua build/icon-lookup build/svg-filter build/theme.stamp | kde-sources
 	$(THEME_ENV) luajit src/theme-export.lua icons places/folder
 
 # --- tests (no privileged writes) ---
@@ -509,7 +516,7 @@ build/theme-frames-test: tests/theme-frames.c build/dock-frame.o build/frame-pie
 test-theme-frames: build/theme-frames-test build/panel-export | kde-sources
 	@mkdir -p build/probe/theme-frames
 	./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/breeze >/dev/null
-	for t in breeze-light breeze-dark; do ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t vendor/libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
+	for t in breeze-light breeze-dark; do ./build/panel-export $(FALLBACK_DIR)/widgets/panel-background.svg build/probe/theme-frames/$$t $(VENDOR_DIR)/libplasma/src/desktoptheme/$$t/colors >/dev/null || exit 1; done
 	./build/theme-frames-test build/probe/theme-frames/breeze=239,240,241 build/probe/theme-frames/breeze-light=239,240,241 build/probe/theme-frames/breeze-dark=32,35,38
 build/panel-background-test: tests/panel-background.m tests/check.h src/menubar/panel-background.m src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/panel-appearance.h src/menubar/surface.h src/menubar/panel-image.h build/menu-panel.o build/window-spaces.o build/window-query.o
 	$(OBJC) -fblocks $< build/menu-panel.o build/window-spaces.o build/window-query.o $(filter-out -lobjc,$(CACHE_LIBS)) -framework AppKit -framework QuartzCore -o $@
@@ -1567,7 +1574,7 @@ build/panel-theme-test: tests/panel-theme.c build/panel-theme.o
 
 .PHONY: test-icon-lookup
 test-icon-lookup: build/icon-lookup
-	luajit tests/icon-lookup.lua build/icon-lookup
+	MAK4_VENDOR_DIR="$(VENDOR_DIR)" luajit tests/icon-lookup.lua build/icon-lookup
 
 # Runtime objects converted to C. dyld never unloads an image with Objective-C
 # metadata, so these must stay free of it (optimization: per-app stale images).
@@ -1708,7 +1715,7 @@ test-suite: test-dock-ownership
 
 # --- Shared header prerequisites and grouped compilation rules ---
 build/bar.o build/hosted-panel.o build/menu-accessibility.o build/menu-input.o build/menu-session.o build/menu-view.o build/popup-menu.o build/status-accessibility.o build/status-ax-target.o build/status-banner.o build/status-contract.o build/status-lifecycle.o build/status-model.o build/status-registration.o build/status-scene.o build/status-views.o: src/menubar/mb-objc.h
-HELPER_TEST_BINS := build/app-activate-test build/background-layers-test build/backup-test build/buttons-controller-test build/cache-publish-test build/command-reply-test build/companions-test build/dock-daemon-contract build/dock-floor-background-test build/dock-frame-service-test build/dock-session-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-image-test build/frame-piece-test build/hosted-panel-test build/icon-owner-test build/mak4-cli-test build/mak4-icons-test build/mak4-install-test build/mak4-lifecycle-test build/menu-accessibility-test build/menu-actions-test build/menu-model-test build/menu-session-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/minimize-target-test build/minimize-targets-test build/notification-owner-test build/overview-wallpaper-test build/owner-record-test build/owner-watch-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-ready-test build/panel-retirement-test build/panel-reveal-live-test build/panel-row-test build/panel-test build/popup-hold-test build/popup-menu-test build/presentation-cache-test build/retired-keys-test build/reveal-events-test build/reveal-notice-test build/runtime-unload-test build/server-unload-test build/source-layout-test build/space-fronts-test build/space-state-test build/space-windows-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-created-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-model-notify-test build/status-navigation-test build/status-notice-test build/status-order-runtime-test build/status-pixels-test build/status-registration-test build/status-slot-test build/status-transport-app-test build/status-transport-test build/status-window-input-test build/style-cache-test build/task-applet-test build/task-model-test build/task-theme-test build/theme-test build/tray-accessibility-test build/util-test build/wifi-events-test build/window-coverage-test build/window-events-test build/window-moves-test build/windowserver-replace-test
+HELPER_TEST_BINS := build/app-activate-test build/asset-path-test build/background-layers-test build/backup-test build/buttons-controller-test build/cache-publish-test build/command-reply-test build/companions-test build/dock-daemon-contract build/dock-floor-background-test build/dock-frame-service-test build/dock-session-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-image-test build/frame-piece-test build/hosted-panel-test build/icon-owner-test build/mak4-cli-test build/mak4-icons-test build/mak4-install-test build/mak4-lifecycle-test build/menu-accessibility-test build/menu-actions-test build/menu-model-test build/menu-session-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/minimize-target-test build/minimize-targets-test build/notification-owner-test build/overview-wallpaper-test build/owner-record-test build/owner-watch-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-ready-test build/panel-retirement-test build/panel-reveal-live-test build/panel-row-test build/panel-test build/popup-hold-test build/popup-menu-test build/presentation-cache-test build/retired-keys-test build/reveal-events-test build/reveal-notice-test build/runtime-unload-test build/server-unload-test build/source-layout-test build/space-fronts-test build/space-state-test build/space-windows-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-created-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-model-notify-test build/status-navigation-test build/status-notice-test build/status-order-runtime-test build/status-pixels-test build/status-registration-test build/status-slot-test build/status-transport-app-test build/status-transport-test build/status-window-input-test build/style-cache-test build/task-applet-test build/task-model-test build/task-theme-test build/theme-test build/tray-accessibility-test build/util-test build/wifi-events-test build/window-coverage-test build/window-events-test build/window-moves-test build/windowserver-replace-test
 $(HELPER_TEST_BINS): tests/helpers.h
 
 C99_OBJS := build/app-menu.o build/battery-icon.o build/calls.o build/companion-code.o build/companion-policy.o build/dock-lifecycle.o build/exit-wait.o build/fade-channel.o build/filter-chain.o build/folder-artwork.o build/folder-factory.o build/folder-image.o build/folder-watch.o build/import-page.o build/input-region.o build/label-protocol.o build/launch-environment.o build/menu-notice.o build/menubar-fade.o build/minimize-target.o build/minimize-targets.o build/module-icons.o build/native-dock-geometry.o build/native-dock-spaces.o build/notification-owner.o build/notification-padding.o build/panel-blur.o build/panel-material.o build/panel-raster-probe.o build/popup-place.o build/preference-protocol.o build/registration-protocol.o build/reveal-state.o build/server-channel.o build/spring-preferences.o build/status-ax-target.o build/status-contract.o build/status-model.o build/status-order.o build/status-pixels.o build/status-record.o build/status-scene.o build/task-image.o build/tray-applets.o build/tray-art.o build/tray-battery.o build/tray-grid.o build/tray-keyboard.o build/tray-metrics.o build/tray-playing.o build/tray-sound.o build/wifi-channel.o build/wifi-level.o build/window-drag.o
@@ -1739,7 +1746,7 @@ OBJC_VIS_OBJS := build/presentation-cache.o build/task-model.o
 $(OBJC_VIS_OBJS): | build
 	$(OBJC) -fvisibility=hidden -c $(firstword $(filter %.c %.m,$^)) -o $@
 
-SIMPLE_TESTS := test-background-layers test-dock-floor-background test-folder-workers test-buttons-contract test-filter-chain test-menu-status-code test-status-model-notify test-status-model-layout test-status-order test-util test-object-lookup test-digest test-task-theme test-task-model test-window-coverage test-presentation-cache test-raster-stretch test-popup-anchor test-preview-capture test-reveal-events test-space-fronts test-space-state test-menu-actions test-menu-query test-dock-session test-status-notice test-owner-watch test-update-schedule test-retired-keys test-menu-sources test-menu-notice test-window-query test-fade-sources test-status-ax-target test-tray-accessibility test-tray-grid test-status-record test-work-area test-owner-record test-owner-batch test-owner-set test-status-transport test-status-registration test-status-views test-tray-sound test-tray-playing test-tray-keyboard test-battery-icon test-popup-content test-status-pixels test-panel-ready test-status-startup test-panel-fallback-model test-text-line test-preview-metrics test-clock-line test-row-geometry test-panel-row test-minimize-targets test-minimize-target test-dock-frame-service test-popup-material test-badge-text test-badge-render test-window-moves test-status-slot test-hosted-panel test-menu-accessibility test-popup-menu test-status-canvas test-status-entry test-menu-model test-menu-view test-popup-hold test-menu-session test-command-reply test-space-reveal test-reveal-notice test-companion-trace test-menu-context test-code-page test-menu-output test-image-uuid test-menu-status test-menu-visibility test-panel-theme test-windowserver-replace test-wifi-level test-status-input test-status-bitmap test-status-navigation test-label-protocol test-preference-protocol test-space-topology test-registration-protocol test-icon-bitmap test-finder-contract test-overview-wallpaper test-folder-image test-status-tracking-input test-dock-allocation test-panel-material test-handoff-protocol test-dock-ownership
+SIMPLE_TESTS := test-asset-path test-background-layers test-dock-floor-background test-folder-workers test-buttons-contract test-filter-chain test-menu-status-code test-status-model-notify test-status-model-layout test-status-order test-util test-object-lookup test-digest test-task-theme test-task-model test-window-coverage test-presentation-cache test-raster-stretch test-popup-anchor test-preview-capture test-reveal-events test-space-fronts test-space-state test-menu-actions test-menu-query test-dock-session test-status-notice test-owner-watch test-update-schedule test-retired-keys test-menu-sources test-menu-notice test-window-query test-fade-sources test-status-ax-target test-tray-accessibility test-tray-grid test-status-record test-work-area test-owner-record test-owner-batch test-owner-set test-status-transport test-status-registration test-status-views test-tray-sound test-tray-playing test-tray-keyboard test-battery-icon test-popup-content test-status-pixels test-panel-ready test-status-startup test-panel-fallback-model test-text-line test-preview-metrics test-clock-line test-row-geometry test-panel-row test-minimize-targets test-minimize-target test-dock-frame-service test-popup-material test-badge-text test-badge-render test-window-moves test-status-slot test-hosted-panel test-menu-accessibility test-popup-menu test-status-canvas test-status-entry test-menu-model test-menu-view test-popup-hold test-menu-session test-command-reply test-space-reveal test-reveal-notice test-companion-trace test-menu-context test-code-page test-menu-output test-image-uuid test-menu-status test-menu-visibility test-panel-theme test-windowserver-replace test-wifi-level test-status-input test-status-bitmap test-status-navigation test-label-protocol test-preference-protocol test-space-topology test-registration-protocol test-icon-bitmap test-finder-contract test-overview-wallpaper test-folder-image test-status-tracking-input test-dock-allocation test-panel-material test-handoff-protocol test-dock-ownership
 SIMPLE_STANDALONE_TESTS := test-dock-registration test-folder-watch test-preview test-space-windows
 .PHONY: $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS)
 $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS): test-%: build/%-test
