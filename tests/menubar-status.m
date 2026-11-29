@@ -14,7 +14,6 @@ static void require(int ok, const char *msg);
 #include <stdint.h>
 
 #include "../src/objc.h"
-#include "../src/menubar/hosted-panel.h"
 #include "../src/menubar/remote.h"
 #include "../src/menubar/status-pixels.h"
 #include "../src/menubar/status-canvas.h"
@@ -27,10 +26,18 @@ static unsigned actions;
 static void require(int ok, const char *msg) {
 	if (!ok) @throw [NSException exceptionWithName:@"MenubarStatusTest" reason:@(msg) userInfo:nil];
 }
+static const char *resolvedRuntime(void) {
+	NSString *sibling;
+	if (runtimePath && !access(runtimePath, R_OK)) return runtimePath;
+	sibling = [[@(runtimePath ? runtimePath : "") stringByDeletingLastPathComponent]
+	    stringByAppendingPathComponent:@"menubar-status.dylib"];
+	return access(sibling.UTF8String, R_OK) == 0 ? sibling.UTF8String : runtimePath;
+}
 static const char *invoke(const char *command, const char *argument) {
-	void *lib = dlopen(runtimePath, RTLD_NOW | RTLD_NOLOAD);
+	const char *path = resolvedRuntime();
+	void *lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
 	Call entry; const char *reply;
-	if (!lib && dlopen(runtimePath, RTLD_NOW | RTLD_LOCAL)) lib = dlopen(runtimePath, RTLD_NOW | RTLD_NOLOAD);
+	if (!lib && dlopen(path, RTLD_NOW | RTLD_LOCAL)) lib = dlopen(path, RTLD_NOW | RTLD_NOLOAD);
 	if (!lib) return "ERROR: fixture runtime load failed.";
 	entry = (Call)dlsym(lib, "mak4_menubar_status_call");
 	reply = entry ? entry(command, argument) : "ERROR: fixture entry missing.";
@@ -38,7 +45,7 @@ static const char *invoke(const char *command, const char *argument) {
 	return reply;
 }
 static NSDictionary *itemState(NSStatusItem *item) {
-	void *lib = dlopen(runtimePath, RTLD_NOW | RTLD_LOCAL);
+	void *lib = dlopen(resolvedRuntime(), RTLD_NOW | RTLD_LOCAL);
 	NSDictionary *(*state)(NSStatusItem *) = (NSDictionary *(*)(NSStatusItem *))dlsym(lib, "mak4_status_lifecycle_state");
 	NSDictionary *result = state ? state(item) : nil;
 	if (lib) dlclose(lib);
@@ -163,7 +170,7 @@ static void setupFixture(struct StatusFixture *fix, int withRecv, int closeOnExi
 	if (withRecv)
 		require(mak4_status_pixels_listen([mak4_remote_channel("org.mak4.panel.status-pixels") UTF8String],
 		    &fix->receiver) == KERN_SUCCESS, "fixture receiver registration failed");
-	fix->library = dlopen(runtimePath, RTLD_NOW | RTLD_LOCAL);
+	fix->library = dlopen(resolvedRuntime(), RTLD_NOW | RTLD_LOCAL);
 	require(fix->library != NULL, "status runtime load failed");
 	fix->directory = test_mkdtemp_ns();
 	test_write_bar_json(fix->directory, @{@"location": @"top", @"thickness": @48, @"integrated": @YES, @"customViews": @YES});
@@ -173,10 +180,6 @@ static void cleanupFixture(struct StatusFixture *fix) {
 	if (fix->receiver != MACH_PORT_NULL) { mak4_status_pixels_close(fix->receiver); fix->receiver = MACH_PORT_NULL; }
 	if (fix->closeLib && fix->library) { dlclose(fix->library); fix->library = NULL; }
 	if (fix->directory) { [NSFileManager.defaultManager removeItemAtPath:fix->directory error:nil]; fix->directory = nil; }
-}
-static NSEvent *padMouse(NSEventType type, NSWindow *w, NSPoint pt, NSTimeInterval ts, NSInteger evNum, float p) {
-	return [NSEvent mouseEventWithType:type location:pt modifierFlags:0 timestamp:ts
-	    windowNumber:w.windowNumber context:nil eventNumber:evNum clickCount:1 pressure:p];
 }
 static unsigned long surfaceInk(IOSurfaceRef f, size_t *topPtr) {
 	const unsigned char *p; size_t row, fy, fx; unsigned long sum = 0;
@@ -441,6 +444,10 @@ static void testWindowlessTrayOnly(void) {
 		invoke("remote-layout", plainSlot(NSWidth(wrapper.frame)).UTF8String);
 		require(!strncmp(invoke("remote-input", up.UTF8String), "PASS:", 5) && actions == acted, "withdrawn press survived slot recreation");
 		require(!strncmp(invoke("remote-input", down.UTF8String), "PASS:", 5) && actions == acted, "plain button press failed or acted early");
+		require(!button.isHighlighted && ![button.cell isHighlighted] &&
+		    wrapper.layer.sublayers.count <= 1 &&
+		    (!wrapper.layer.sublayers.count || wrapper.layer.sublayers[0] == button.layer),
+		    "plain button created duplicate native or CALayer active state");
 		frame = plainFrame(); require(surfaceInk(frame, &top) > plainInk, "a held plain button is not drawn with Icon.active"); CFRelease(frame);
 		require(!strncmp(invoke("remote-input", up.UTF8String), "PASS:", 5) && actions == acted + 1, "plain button release did not send its action once");
 		frame = plainFrame(); require(surfaceInk(frame, &top) == plainInk, "Icon.active stayed on after release"); CFRelease(frame);
@@ -506,24 +513,63 @@ static void testWindowlessTrayOnly(void) {
 	    "suppress identical pixels, create no source window/context, judge presses and restore their native parents and constraints");
 }
 
+static int countHostedPanelClasses(void) {
+	int total = objc_getClassList(NULL, 0), i, found = 0;
+	__unsafe_unretained Class *classes = total > 0 ?
+	    (__unsafe_unretained Class *)calloc((size_t)total, sizeof(*classes)) : NULL;
+	if (!classes) return 0;
+	total = objc_getClassList(classes, total);
+	for (i = 0; i < total; i++)
+		if (!strncmp(class_getName(classes[i]), "MAK4HostedPanel", 15)) ++found;
+	free(classes);
+	return found;
+}
+
 static void testTrackingOnly(void) {
 	static const CGFloat ys[] = {0.5, 55.5};
-	CGFloat outside = 0; NSScreen *screen; NSPanel *host; CustomStatusView *view; size_t iy;
-	for (screen in NSScreen.screens) if (NSMaxX(screen.frame) > outside) outside = NSMaxX(screen.frame);
-	host = mak4_hosted_panel_create(NSMakeRect(outside + 100, 0, 52, 56), NULL);
-	require(host != nil, "status panel creation failed");
-	host.releasedWhenClosed = NO; [host orderFrontRegardless];
-	view = [[CustomStatusView alloc] initWithFrame:NSMakeRect(10, 17, 30, 22)];
-	[host.contentView addSubview:view]; [host setValue:view forKey:@"itemContent"]; view.trackRelease = YES;
-	for (iy = 0; iy < TEST_LEN(ys); iy++) {
-		NSPoint point = NSMakePoint(26, ys[iy]); NSTimeInterval ts = NSProcessInfo.processInfo.systemUptime;
-		[NSApp postEvent:padMouse(NSEventTypeLeftMouseUp, host, point, ts, 1, 0) atStart:NO];
-		[host sendEvent:padMouse(NSEventTypeLeftMouseDown, host, point, ts, 0, 1)];
-		require(view.currentEventMatches && view.releaseInside && ![host valueForKey:@"pressMonitor"],
-		    "currentEvent, tracking-loop release, or pressMonitor cleanup failed");
+	struct StatusFixture fix;
+	NSStatusItem *item = nil;
+	CustomStatusView *view = nil;
+	NSWindow *native = nil;
+	uint64_t identity = 0;
+	NSString *layout;
+	size_t iy;
+
+	setupFixture(&fix, 1, 1);
+	item = [NSStatusBar.systemStatusBar statusItemWithLength:30];
+	view = [[CustomStatusView alloc] initWithFrame:NSMakeRect(0, 0, 30, 22)];
+	view.trackRelease = YES;
+	test_status_set_view(item, view);
+	settle();
+	native = view.window;
+	require(native && native.windowNumber > 0, "tracking fixture native window missing");
+	@try {
+		require(strncmp(invoke("set", fix.directory.UTF8String), "ERROR", 5), "tracking fixture set failed");
+		require(native.windowNumber == -1 && strstr(invoke("verify", ""), "sourceContexts=0") != NULL &&
+		    !countHostedPanelClasses(), "tracking fixture did not stay windowless");
+		identity = [itemState(item)[@"identity"] unsignedLongLongValue];
+		require(identity > 0, "tracking fixture item identity missing");
+		layout = [NSString stringWithFormat:@"%d 1000 800 56 1", getpid()];
+		invoke("remote-status-layout", layout.UTF8String);
+		invoke("remote-layout", slotPayload(identity, NSMakeRect(900, 800, 52, 56), YES, 1, @"{52, 56}", NO).UTF8String);
+		for (iy = 0; iy < TEST_LEN(ys); iy++) {
+			NSString *down = [NSString stringWithFormat:@"%llu 1 26 %.1f 1 0", identity, ys[iy]];
+			NSString *up = [NSString stringWithFormat:@"%llu 2 26 %.1f 1.1 0", identity, ys[iy]];
+			view.currentEventMatches = NO;
+			view.releaseInside = NO;
+			CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+				require(!strncmp(invoke("remote-input", up.UTF8String), "PASS:", 5), "tracking-loop release failed");
+			});
+			CFRunLoopWakeUp(CFRunLoopGetMain());
+			require(!strncmp(invoke("remote-input", down.UTF8String), "PASS:", 5), "tracking-loop press failed");
+			require(view.currentEventMatches && view.releaseInside,
+			    "currentEvent or tracking-loop release failed at padding edge");
+		}
+	} @finally {
+		cleanupFixture(&fix);
+		if (item) [NSStatusBar.systemStatusBar removeStatusItem:item];
 	}
-	[host close];
-	puts("PASS: currentEvent and tracking-loop release corrected at both padding edges");
+	puts("PASS: windowless currentEvent and tracking-loop release corrected at both padding edges");
 }
 
 static void testSceneOnly(void) {

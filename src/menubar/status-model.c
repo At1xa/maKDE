@@ -284,7 +284,11 @@ mak4_status_model_awake(void *window)
 		return;
 	mak4_status_model_detach(window);
 	mb_setassoc(window, pausekey(), (id)kCFBooleanFalse);
-	((void (*)(id, SEL))awakehook.original)(window, sel_registerName("_commonAwake"));
+	if (awakehook.original)
+		((void (*)(id, SEL))awakehook.original)(window,
+		    sel_registerName("_commonAwake"));
+	else
+		MSG(void, (id)window, "_commonAwake");
 }
 
 void mak4_status_model_pause(void *window) { mb_setassoc(window, pausekey(), (id)kCFBooleanTrue); }
@@ -300,6 +304,12 @@ mak4_status_model_unhook(void)
 		automatictermination(0);
 		termination = 0;
 	}
+}
+
+int
+mak4_status_model_ready(void)
+{
+	return !awakehook.method && !visibilityhook.method && !termination;
 }
 
 static int
