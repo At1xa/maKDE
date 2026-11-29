@@ -19,6 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../asset-path.h"
 #include "../digest.h"
 #include "../inject/api.h"
 #include "../menubar/owner-record.h"
@@ -335,7 +336,7 @@ static void watcher_observe(id self, SEL cmd, id key, id object, id change, void
 static int prepare(const char *root, char *err, size_t cap) {
 	char src[PATH_MAX], hex[65];
 	const char *tmp;
-	if (snprintf(assets, sizeof(assets), "%s/assets/buttons", root) >= (int)sizeof(assets))
+	if (!mak4_asset_dir(root, "buttons", assets, sizeof(assets)))
 		return snprintf(err, cap, "root path too long"), -1;
 	tmp = MSG(const char *, NSTemporaryDirectory(), "UTF8String");
 	if (!tmp || snprintf(state_dir, sizeof(state_dir), "%smak4/global-buttons", tmp) >= (int)sizeof(state_dir) || mkdirs(state_dir) != 0)

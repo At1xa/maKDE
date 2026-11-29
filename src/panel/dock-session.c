@@ -14,6 +14,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include "dock-session.h"
+#include "../asset-path.h"
 #include "../dock/call.h"
 #include "../digest.h"
 
@@ -149,7 +150,8 @@ static void advance(struct mak4_dock_session *s, int stage) {
 	CFMessagePortRef old;
 	int st;
 
-	snprintf(assets, sizeof(assets), "%s/assets/panel", s->root);
+	if (!mak4_asset_dir(s->root, "panel", assets, sizeof(assets)))
+		snprintf(assets, sizeof(assets), "%s/assets/panel", s->root);
 	if (stage == 0) {
 		st = (old = mak4_dock_port(s->oldport)) ? mak4_dock_send(old, 1, &verb, NULL) : 3;
 		if (old) CFRelease(old);

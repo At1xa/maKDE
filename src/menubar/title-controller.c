@@ -223,7 +223,8 @@ static int cache_panel_assets(const char *root, const char *source_library, cons
 		const char *mapped = mak4_asset_path(MSG(const char *, configured, "UTF8String"), legacy, sizeof(legacy));
 		snprintf(dir, sizeof(dir), mapped[0] == '/' ? "%s" : "%s/%s", mapped[0] == '/' ? mapped : root, mapped);
 	} else {
-		snprintf(dir, sizeof(dir), "%s/assets/panel", root);
+		if (!mak4_asset_dir(root, "panel", dir, sizeof(dir)))
+			snprintf(dir, sizeof(dir), "%s/assets/panel", root);
 		snprintf(check, sizeof(check), "%s/pieces.tsv", dir);
 		if (!is_mode(check, S_IFREG) && source_library) {
 			char lib_real[PATH_MAX];
@@ -282,7 +283,23 @@ int mak4_title_copy_style(const char *root, const char *source_library, const ch
 
 	if (selected && *selected)
 		n = selected[0] == '/' ? snprintf(source, sizeof(source), "%s", selected) : snprintf(source, sizeof(source), "%s/%s", root, selected);
-	else { rel = menu_style[0] == '/' ? menu_style + 1 : menu_style; n = snprintf(source, sizeof(source), "%s/%s", root, rel); }
+	else {
+		rel = menu_style[0] == '/' ? menu_style + 1 : menu_style;
+		if (!strncmp(rel, "assets/", 7)) {
+			const char *role = rel + 7, *slash = strchr(role, '/');
+			if (slash && slash > role) {
+				char rname[64], adir[PATH_MAX];
+				size_t rlen = (size_t)(slash - role);
+				if (rlen < sizeof(rname)) {
+					memcpy(rname, role, rlen); rname[rlen] = '\0';
+					if (mak4_asset_dir(root, rname, adir, sizeof(adir)))
+						n = snprintf(source, sizeof(source), "%s%s", adir, slash);
+					else n = snprintf(source, sizeof(source), "%s/%s", root, rel);
+				} else n = snprintf(source, sizeof(source), "%s/%s", root, rel);
+			} else n = snprintf(source, sizeof(source), "%s/%s", root, rel);
+		} else
+			n = snprintf(source, sizeof(source), "%s/%s", root, rel);
+	}
 	if (n >= (int)sizeof(source)) return fail_err(err, err_cap, "config path too long");
 	if (snprintf(target, sizeof(target), "%s/%s", out_dir, menu_style_file) >= (int)sizeof(target))
 		return fail_err(err, err_cap, "target style path too long");

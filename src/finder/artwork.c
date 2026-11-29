@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "artwork.h"
+#include "../asset-path.h"
 #include "../image.h"
 #include "../objc.h"
 
@@ -22,14 +23,15 @@ static char *artwork_root;
 static int themed;
 
 static void load(void *context) {
-	char path[PATH_MAX];
+	char path[PATH_MAX], icons_dir[PATH_MAX];
 	const char *root = __atomic_load_n(&artwork_root, __ATOMIC_ACQUIRE), *home = getenv("HOME");
 	(void)context;
 	if (!home || snprintf(path, sizeof(path), "%s/Library/Application Support/mak4/on/icon-theme", home) >= (int)sizeof(path) || access(path, F_OK))
 		return;
+	if (!mak4_asset_dir(root, "icons", icons_dir, sizeof(icons_dir))) return;
 	themed = 1;
 	for (unsigned i = 0; i < NSIZES; i++) {
-		if (snprintf(path, sizeof(path), "%s/assets/icons/places/folder/%u.png", root, sizes[i]) >= (int)sizeof(path)) return;
+		if (snprintf(path, sizeof(path), "%s/places/folder/%u.png", icons_dir, sizes[i]) >= (int)sizeof(path)) return;
 		images[i] = mak4_image_load(path);
 	}
 }

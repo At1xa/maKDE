@@ -393,18 +393,15 @@ static int present(id entry, id popped) {
 	Entry *d = data(entry);
 	id menu = popped ? popped : MSG(id, itemof(entry), "menu");
 	CGRect bar = d->panelSlot, screen;
-	CGPoint anchor;
+	CGFloat edge;
 	int top;
 
 	if (!menu || !d->raster || tracking.count >= POPUPS) return 0;
-	mak4_popup_menu_prepare(menu);
 	screen = mb_frame(slotscreen(entry));
 	top = CGRectGetMidY(bar) >= CGRectGetMidY(screen);
-	anchor = mak4_popup_menu_location(menu, CGRectGetMinX(bar),
-	    !isnan(d->popupEdge) ? d->popupEdge : top ? CGRectGetMinY(bar) : CGRectGetMaxY(bar), top);
-	trace(format("present/%s/edge%g/pad%g/at%g/h%g/popped%d",
-	    mb_utf8(MSG(id, itemof(entry), "autosaveName")), d->popupEdge, mak4_popup_menu_top_padding(menu),
-	    anchor.y, MSG(CGSize, menu, "size").height, popped != 0));
+	edge = !isnan(d->popupEdge) ? d->popupEdge : top ? CGRectGetMinY(bar) : CGRectGetMaxY(bar);
+	trace(format("present/%s/edge%g/top%d/popped%d",
+	    mb_utf8(MSG(id, itemof(entry), "autosaveName")), edge, top, popped != 0));
 	++presents; ++tracking.depth;
 	tracking.popups[tracking.count].entry = (id)CFRetain(entry);
 	tracking.popups[tracking.count].menu = 0;
@@ -415,7 +412,7 @@ static int present(id entry, id popped) {
 		struct Presented p __attribute__((cleanup(presented))) = {(id)CFRetain(entry), 0, 1};
 		dispatch_group_enter(mak4_calls());
 		p.hooked = tracking.depth == 1 && mak4_native_events_install(&calls);
-		MSG3(BOOL, menu, "popUpMenuPositioningItem:atLocation:inView:", id, 0, CGPoint, anchor, id, 0);
+		mak4_popup_menu_present(menu, CGRectGetMinX(bar), edge, top);
 	}
 	return 1;
 }

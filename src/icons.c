@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "asset-path.h"
 #include "command.h"
 #include "icons.h"
 #include "util.h"
@@ -453,6 +454,7 @@ folder_set(const char *root, const char *core, int argc, char **argv)
 		{ "--for", "mak4: --for needs a target", &target },
 	};
 	struct vec pos = { 0 };
+	char icons_dir[PATH_MAX];
 	char *image = NULL, *backup = NULL, *applied;
 	int rc;
 
@@ -493,6 +495,8 @@ folder_set(const char *root, const char *core, int argc, char **argv)
 		goto out;
 	}
 	image = pos.n >= 1 ? copy_string(pos.v[0]) :
+	        mak4_asset_dir(root, "icons", icons_dir, sizeof(icons_dir)) ?
+	                     pathf("%s/places/folder", icons_dir) :
 	                     pathf("%s/assets/icons/places/folder", root);
 	backup = pos.n == 2 ? copy_string(pos.v[1]) : default_backup(root);
 	rc = run_inherit((char *[]){ (char *)core, "prepare", image, backup,

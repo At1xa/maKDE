@@ -14,6 +14,9 @@
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../asset-path.h"
 
 @interface MAK4PanelClockView : NSView { @public struct mak4_clock_renderer *renderer; }
 @end
@@ -64,14 +67,17 @@ static NSImage *sharedFinderIcon(NSString *path){
 }
 - (instancetype)initWithRoot:(NSString *)root model:(MAK4DockItems *)model{
  if((self=[super initWithFrame:NSMakeRect(0,0,800,24)])){
-  mak4_clock_init(&_clock);_model=model;_defaultPanelAssets=[root stringByAppendingPathComponent:@"assets/panel"];
-  _defaultTaskAssets=[root stringByAppendingPathComponent:@"assets/tasks"];_assets=_defaultPanelAssets;
+  char panelDir[PATH_MAX],tasksDir[PATH_MAX],trayDir[PATH_MAX],iconsDir[PATH_MAX];
+  mak4_clock_init(&_clock);_model=model;
+  _defaultPanelAssets=mak4_asset_dir(root.fileSystemRepresentation,"panel",panelDir,sizeof(panelDir))?@(panelDir):[root stringByAppendingPathComponent:@"assets/panel"];
+  _defaultTaskAssets=mak4_asset_dir(root.fileSystemRepresentation,"tasks",tasksDir,sizeof(tasksDir))?@(tasksDir):[root stringByAppendingPathComponent:@"assets/tasks"];
+  _assets=_defaultPanelAssets;
   double fixed[4];panelCheckedMargins(_assets.UTF8String,"top",fixed);
   _margins=(struct mak4_panel_insets){(int)lround(fixed[0]),(int)lround(fixed[1]),(int)lround(fixed[2]),(int)lround(fixed[3])};
   if(model){
-   _tasks=[[MAK4TaskApplet alloc] initWithAssets:[root stringByAppendingPathComponent:@"assets/tasks"] model:model];
-   _tasks.colorsFile=[root stringByAppendingPathComponent:@"assets/tray/colors"];
-   _tasks.finderIcon=sharedFinderIcon([root stringByAppendingPathComponent:@"assets/icons/apps/kde/256.png"]);
+   _tasks=[[MAK4TaskApplet alloc] initWithAssets:_defaultTaskAssets model:model];
+   _tasks.colorsFile=[(mak4_asset_dir(root.fileSystemRepresentation,"tray",trayDir,sizeof(trayDir))?@(trayDir):[root stringByAppendingPathComponent:@"assets/tray"]) stringByAppendingPathComponent:@"colors"];
+   _tasks.finderIcon=sharedFinderIcon([(mak4_asset_dir(root.fileSystemRepresentation,"icons",iconsDir,sizeof(iconsDir))?@(iconsDir):[root stringByAppendingPathComponent:@"assets/icons"]) stringByAppendingPathComponent:@"apps/kde/256.png"]);
    _tasks.activationFailed=^(NSError *error){fprintf(stderr,"Panel action: %s\n",error.localizedDescription.UTF8String);};
    [self addSubview:_tasks];_tasks.items=model.items;
   }

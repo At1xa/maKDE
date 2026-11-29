@@ -141,10 +141,9 @@ static NSString *optStr(id v) { return [v isKindOfClass:NSString.class] ? v : ni
 		if (!menu.numberOfItems) return NO;
 		slot = [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
 		mak4_popup_menu_prepare(menu);
-		[menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,
+		return mak4_popup_menu_present(menu,
 		    NSMidX(slot) - menu.size.width / 2, self.popupEdge(),
-		    NSMidY(slot) >= NSMidY(self.window.screen.frame)) inView:nil];
-		return YES;
+		    NSMidY(slot) >= NSMidY(self.window.screen.frame)) != 0;
 	} @catch (NSException *error) {
 		fprintf(stderr, "Panel exception (showInputSources): %s\n",
 		    error.reason.UTF8String ?: "unknown");

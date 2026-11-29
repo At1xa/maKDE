@@ -125,8 +125,11 @@ int main(int argc, char **argv) {
 	root = tmp;
 	trace = pathf("%s/trace", tmp); killall = pathf("%s/build/killall", tmp);
 	trace_path = trace;
+	char data_dir[PATH_MAX];
 	test_symlink_tools(binary, tmp, tools, LEN(tools));
+	snprintf(data_dir, sizeof(data_dir), "%s/data", tmp);
 	CHECK(!setenv("MAK4_ROOT", tmp, 1) && !setenv("MAK4_BUILT", "1", 1) &&
+	    !setenv("MAK4_DATA_DIR", data_dir, 1) &&
 	    !setenv("MAK4_ICONS_TRACE", trace, 1) && !setenv("MAK4_KILLALL", killall, 1));
 	free(killall);
 	unsetenv("MAK4_ADMIN_REFUSED"); unsetenv("MAK4_FIXTURE_STATE");

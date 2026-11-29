@@ -6,8 +6,6 @@
 #include <objc/runtime.h>
 #include <stdint.h>
 
-#include "../src/menubar/hosted-panel.h"
-
 typedef const char *(*Call)(const char *, const char *);
 typedef int (*DisposeFn)(void *, void *);
 
@@ -148,7 +146,7 @@ main(int argc, char **argv)
 		int rc = 1;
 
 		(void)argc;
-		CHECK(mak4_hosted_panel_clear() == 1 && count_hosted_classes() == 0);
+		CHECK(count_hosted_classes() == 0);
 		test_app_init(1);
 		channel = [NSString stringWithFormat:@"hosted-panel-%d", getpid()];
 		setenv("MAK4_PANEL_CHANNEL", channel.UTF8String, 1);
@@ -245,7 +243,7 @@ main(int argc, char **argv)
 			CHECK(parse_counter(st, "hosted") == 4);
 			CHECK(parse_counter(st, "raster") == 4);
 			CHECK(parse_counter(st, "retired") == 4);
-			CHECK(mak4_hosted_panel_clear() == 1 && count_hosted_classes() == 0);
+			CHECK(count_hosted_classes() == 0);
 
 			CHECK(plain_win.windowNumber == -1 &&
 			    custom_win.windowNumber == -1 && win_win.windowNumber == -1);

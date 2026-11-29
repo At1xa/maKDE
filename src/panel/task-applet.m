@@ -130,7 +130,7 @@ static NSImage *sharedFileIcon(NSString *urlString){
   CGFloat edge=self.popupEdge?self.popupEdge():NAN;
   if(isnan(edge) || !self.window){[NSMenu popUpContextMenu:menu withEvent:event forView:self];return;}
   NSRect rect=[self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
-  [menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,NSMinX(rect),edge,self.topEdge && self.topEdge()) inView:nil];
+  mak4_popup_menu_present(menu,NSMinX(rect),edge,self.topEdge && self.topEdge());
  }@catch(NSException *error){fprintf(stderr,"Panel exception (task rightMouseDown): %s\n",error.reason.UTF8String?:"unknown");}
 }
 - (BOOL)accessibilityPerformShowMenu{

@@ -17,6 +17,7 @@
 #include <math.h>
 #include <notify.h>
 #include <objc/runtime.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,6 +29,7 @@
 #include "../menubar/native-overview.h"
 #include "../menubar/panel-image.h"
 #include "../menubar/panel-material.h"
+#include "../menubar/popup-material.h"
 #include "../menubar/remote.h"
 #include "../menubar/reveal-state.h"
 #include "../menubar/skylight-build.h"
@@ -219,8 +221,15 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 		_floatingAnimation = (struct mak4_panel_motion){1, 1, 0};
 		_root = root;
 		for (NSString *key in menubarOnly ? @[@"panelAssets"] : @[@"panelAssets", @"taskAssets"]) {
-			NSString *path = config[key] ?: ([key isEqual:@"panelAssets"] ? @"assets/panel" : @"assets/tasks");
-			char legacy[PATH_MAX];
+			NSString *path = config[key];
+			char resolved[PATH_MAX], legacy[PATH_MAX];
+			const char *role = [key isEqual:@"panelAssets"] ? "panel" : "tasks";
+			if (!path) {
+				if (mak4_asset_dir(root.fileSystemRepresentation, role, resolved, sizeof(resolved)))
+					path = @(resolved);
+				else
+					path = @(role[0] == 'p' ? "assets/panel" : "assets/tasks");
+			}
 			host_need([path isKindOfClass:NSString.class] && path.length, "theme asset directory must be a path");
 			path = @(mak4_asset_path(path.fileSystemRepresentation, legacy, sizeof(legacy)));
 			config[key] = path.isAbsolutePath ? path : [root stringByAppendingPathComponent:path];
@@ -1806,10 +1815,12 @@ static void appletsChanged(void *context) {
 }
 
 - (void)watchApplets {
+	char trayDir[PATH_MAX];
 	if (_watchingApplets || !_running) return;
 	_watchingApplets = YES;
-	tray_applets_watch([_root stringByAppendingPathComponent:@"assets/tray"].fileSystemRepresentation,
-	    appletsChanged, (__bridge void *)self);
+	if (!mak4_asset_dir(_root.fileSystemRepresentation, "tray", trayDir, sizeof(trayDir)))
+		snprintf(trayDir, sizeof(trayDir), "%s/assets/tray", _root.fileSystemRepresentation);
+	tray_applets_watch(trayDir, appletsChanged, (__bridge void *)self);
 }
 
 - (void)cancelStatusStartupWatch {
@@ -1903,6 +1914,19 @@ static void appletsChanged(void *context) {
 	NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
 
 	_backgroundPrepare = [MAK4PanelBackground prepareAsync:_configuration];
+	{
+		NSArray *bg = _configuration[@"background"];
+		double r = 0.16, g = 0.18, b = 0.20;
+		if ([bg isKindOfClass:NSArray.class] && bg.count == 3 &&
+		    [bg[0] isKindOfClass:NSNumber.class] &&
+		    [bg[1] isKindOfClass:NSNumber.class] &&
+		    [bg[2] isKindOfClass:NSNumber.class]) {
+			r = [bg[0] doubleValue];
+			g = [bg[1] doubleValue];
+			b = [bg[2] doubleValue];
+		}
+		mak4_popup_material_install(r, g, b, 0.7);
+	}
 	if (self.ownsSessionEndpoint) {
 		_statusLaunches = mak4_status_launches_create();
 		host_need(_statusLaunches != NULL, "Cannot create status-launch session");
@@ -2050,6 +2074,7 @@ static void appletsChanged(void *context) {
 	_coverageSpaces = _spaceCoverage = nil;
 	[self publishFadeWindows];
 	[_background clear];
+	mak4_popup_material_remove();
 }
 @end
 
