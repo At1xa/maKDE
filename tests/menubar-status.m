@@ -529,10 +529,11 @@ static void testTrackingOnly(void) {
 static void testSceneOnly(void) {
 	Class sceneWindow = objc_getClass("AppKit.NSHostedViewSceneWindow");
 	struct StatusFixture fix;
-	NSWindow *(^makeScene)(NSString *, BOOL), *scenes[6], *late = nil;
+	NSWindow *(^makeScene)(NSString *, BOOL), *scenes[6], *late = nil, *thirdParty = nil;
 	SceneProbeView *lateView = nil;
 	static const char *ids[] = {"com.apple.menuextra.clock", "com.apple.menuextra.wifi", "com.apple.menuextra.focus"};
 	size_t i;
+	unsigned long beforeLayouts;
 	require(sceneWindow != nil, "AppKit.NSHostedViewSceneWindow missing");
 	setupFixture(&fix, 0, 1);
 	makeScene = ^NSWindow *(NSString *identifier, BOOL show) {
@@ -547,14 +548,20 @@ static void testSceneOnly(void) {
 		scenes[i * 2] = makeScene(@(ids[i]), YES);
 		scenes[i * 2 + 1] = makeScene(@(ids[i]), NO);
 	}
+	thirdParty = makeScene(@"com.example.thirdparty.scene", YES);
+	[thirdParty.contentView setWantsLayer:YES];
 	late = makeScene(nil, YES); lateView = late.contentView.subviews.firstObject;
 	@try {
 		require(strncmp(invoke("set", fix.directory.UTF8String), "ERROR", 5) &&
-		    counter("retiredClocks") == 1 && counter("raster") == 0, "scene status set/counters failed");
+		    counter("retiredClocks") == 1 && counter("raster") == 1, "scene status set/counters failed");
 		for (i = 0; i < 6; i++) require(!scenes[i].visible, "scene replica stayed visible");
 		require(late.visible, "unresolved scene retired early");
 		lateView.sceneIdentifier = @"com.apple.menuextra.bluetooth";
 		pumpUntil(^BOOL { return !late.visible; });
+		test_pump_app_for(0.05);
+		beforeLayouts = counter("layouts");
+		test_pump_app_for(1.15);
+		require(counter("layouts") == beforeLayouts, "scenetimer polled resolved scenes while idle");
 		[scenes[0] orderFrontRegardless]; [scenes[0] orderFront:nil]; [scenes[4] orderFrontRegardless];
 		require(!scenes[0].visible && !scenes[4].visible, "retired scene replica ordered back in while active");
 		invoke("restore", "");
@@ -562,6 +569,7 @@ static void testSceneOnly(void) {
 		    !scenes[1].visible && !scenes[3].visible && !scenes[5].visible, "scene replica restore visibility mismatch");
 	} @finally {
 		for (i = 0; i < TEST_LEN(scenes); i++) [scenes[i] close];
+		if (thirdParty) [thirdParty close];
 		[late close]; cleanupFixture(&fix);
 	}
 	puts("PASS: scene replicas and clock retired and restored cleanly");

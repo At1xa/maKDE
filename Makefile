@@ -896,7 +896,7 @@ build/status-transport-app-test: tests/status-transport-app.m build/status-trans
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 .PHONY: test-status-transport-app
-test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib
+test-status-transport-app: build/status-transport-app-test build/menubar-status-test.dylib build/menubar-status build/menubar-status.dylib
 	./build/status-transport-app-test "$(CURDIR)/build/menubar-status-test.dylib"
 build/menubar-status: build/status-offer.o src/menubar/status-offer.h
 build/menubar-status.dylib build/menubar-status-test.dylib build/panel-items build/panel-host-test build/panel-fallback-model-test: build/status-transport.o src/menubar/status-transport.h

@@ -135,11 +135,12 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 	NSArray *_spaceTopology, *_coverage, *_fallbackItems, *_trayLayout;
 	NSIndexSet *_currentPanels;
 	BOOL _running, _windowsDirty, _frontDirty, _appearanceSwitch, _statusScanPending;
+	BOOL _statusScanQueued, _sourceLayoutsDeferred;
 	BOOL _statusStartupWatched, _docked, _dockReady, _watchingApplets, _keyboardActive;
 	BOOL _awaitingDock, _receivingStatusCapability, _menubarOnly;
 	struct mak4_update_schedule _updates;
 	struct mak4_status_notice *_statusRegistrations;
-	dispatch_source_t _statusScanTimer, _trayPixelSource;
+	dispatch_source_t _trayPixelSource;
 	NSMutableSet<NSNumber *> *_statusPending;
 	struct mak4_status_launches *_statusLaunches;
 	struct mak4_status_startup _statusStartup;
@@ -174,7 +175,6 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 }
 
 - (void)stopOwnedHandles {
-	if (_statusScanTimer) { dispatch_source_cancel(_statusScanTimer); _statusScanTimer = nil; }
 	mak4_menu_query_stop(_fallbackQuery); _fallbackQuery = NULL;
 	mak4_dock_session_stop(_dockSession); _dockSession = NULL;
 	mak4_owner_watch_stop(_dockWatch); _dockWatch = NULL;
@@ -645,7 +645,10 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 		for (NSPanel *window in orderIn) [window orderFrontRegardless];
 	}
 	for (NSPanel *window in orderOut) { [_unoccludedWindows removeObject:window]; [window orderOut:nil]; }
-	[self postSourceLayouts];
+	if (mak4_panel_motion_active(_floatingAnimation, started) && !orderIn.count && !orderOut.count)
+		_sourceLayoutsDeferred = YES;
+	else
+		[self postSourceLayouts];
 	if (getenv("MAK4_PROFILE_PANEL"))
 		fprintf(stderr, "panel geometry: background %.3f content %.3f "
 		    "remote %.3f display %.3f commit %.3f total %.3f ms\n",
@@ -661,13 +664,13 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 	int previous = (int)lround(MAK4_PANEL_FLOATING_GAP * mak4_panel_bg_floatingness());
 	mak4_panel_bg_set_floatingness(mak4_panel_motion_value(_floatingAnimation, started));
 	int next = (int)lround(MAK4_PANEL_FLOATING_GAP * mak4_panel_bg_floatingness());
-	[self scheduleFloatingFrame];
 	if (previous != next) {
 		[self layoutPanels];
 		_animationFrames++;
 		double elapsed = CACurrentMediaTime() - started;
 		if (elapsed > _animationMax) _animationMax = elapsed;
 	}
+	[self scheduleFloatingFrame];
 }
 
 - (NSArray *)windowsForSpace:(uint64_t)space {
@@ -813,6 +816,8 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 - (void)scheduleFloatingFrame {
 	if (!mak4_panel_motion_active(_floatingAnimation, CACurrentMediaTime())) {
 		_floatingDisplayLink.paused = YES;
+		if (_sourceLayoutsDeferred && _running && !mak4_overview_active(&_overview))
+			[self postSourceLayouts];
 		return;
 	}
 	if (!_floatingDisplayLink) {
@@ -1018,6 +1023,7 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 }
 
 - (void)postSourceLayouts {
+	_sourceLayoutsDeferred = NO;
 	NSMutableDictionary<NSString *, NSMutableArray *> *layouts = [NSMutableDictionary new];
 	NSMutableSet *trayPorts = [NSMutableSet new];
 	NSNumber *hiddenScale = nil;
@@ -1300,8 +1306,10 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 
 - (void)statusItemsChanged {
 	if (!_running || !self.ownsSessionEndpoint || !self.coordinatesStatus ||
-	    _statusScanPending || mak4_status_startup_pending(&_statusStartup)) return;
+	    mak4_status_startup_pending(&_statusStartup)) return;
+	if (_statusScanPending) { _statusScanQueued = YES; return; }
 	_statusScanPending = YES;
+	_statusScanQueued = NO;
 	NSUInteger generation = _generation;
 	NSMutableSet<NSNumber *> *hosted = [self hostedStatusOwners];
 	[hosted addObjectsFromArray:_traySurfaces.allKeys];
@@ -1313,6 +1321,10 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 			if (!host || !host->_running || host->_generation != generation) return;
 			host->_statusScanPending = NO;
 			[host attachStatusOwners:owners];
+			if (host->_statusScanQueued) {
+				host->_statusScanQueued = NO;
+				[host statusItemsChanged];
+			}
 		});
 	});
 }
@@ -1584,6 +1596,18 @@ static void appletsChanged(void *context) {
 	else if (type == 0x324 || type == 0x326) { _coverageNotices++; [self scheduleMeasure]; }
 }
 
+- (void)handleApplicationLaunched:(NSRunningApplication *)app {
+	mak4_overview_refresh(&_overview, 0);
+	if (!_menubarOnly) [self repairDock:app];
+	[self statusItemsChanged];
+	[self scheduleFrameRefresh];
+}
+
+- (void)handleApplicationTerminated:(pid_t)pid {
+	[self ownerExited:pid];
+	[self statusItemsChanged];
+}
+
 - (void)observe:(NSNotificationCenter *)center name:(NSNotificationName)name
           block:(void (^)(MAK4PanelHost *, NSNotification *))block {
 	__weak MAK4PanelHost *weak = self;
@@ -1613,13 +1637,9 @@ static void appletsChanged(void *context) {
 	if (_menubarOnly) [self watchApplets]; else [self repairDock:nil];
 	milestone("Dock session");
 	_statusRegistrations = mak4_status_notice_start(^{ [weak statusItemsChanged]; });
-	if (self.ownsSessionEndpoint && self.coordinatesStatus) {
-		_statusScanTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-		dispatch_source_set_timer(_statusScanTimer,
-		    dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), 5 * NSEC_PER_SEC, NSEC_PER_SEC);
-		dispatch_source_set_event_handler(_statusScanTimer, ^{ [weak statusItemsChanged]; });
-		dispatch_resume(_statusScanTimer);
-	}
+	if (self.ownsSessionEndpoint && self.coordinatesStatus &&
+	    !mak4_status_startup_pending(&_statusStartup))
+		dispatch_async(dispatch_get_main_queue(), ^{ [weak statusItemsChanged]; });
 	milestone("visibility");
 	mak4_overview_start(&_overview, 0, ^(int active) {
 		MAK4PanelHost *owner = weak;
@@ -1670,13 +1690,11 @@ static void appletsChanged(void *context) {
 	        block:^(MAK4PanelHost *o, NSNotification *n) { (void)n; [o handleActiveSpaceDidChange]; }];
 	[self observe:workspace name:NSWorkspaceDidLaunchApplicationNotification
 	        block:^(MAK4PanelHost *o, NSNotification *n) {
-		mak4_overview_refresh(&o->_overview, 0);
-		if (!o->_menubarOnly) [o repairDock:n.userInfo[NSWorkspaceApplicationKey]];
-		[o scheduleFrameRefresh];
+		[o handleApplicationLaunched:n.userInfo[NSWorkspaceApplicationKey]];
 	}];
 	[self observe:workspace name:NSWorkspaceDidTerminateApplicationNotification
 	        block:^(MAK4PanelHost *o, NSNotification *n) {
-		[o ownerExited:[n.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
+		[o handleApplicationTerminated:[n.userInfo[NSWorkspaceApplicationKey] processIdentifier]];
 	}];
 	milestone("observers");
 	mak4_window_moves_destroy(_moves);
@@ -1702,6 +1720,7 @@ static void appletsChanged(void *context) {
 		fprintf(stderr, "Panel: stopped before Dock readiness; applets were not started\n");
 	if (_backgroundPrepare) { dispatch_group_wait(_backgroundPrepare, DISPATCH_TIME_FOREVER); _backgroundPrepare = nil; }
 	_running = _windowsDirty = _frontDirty = _statusScanPending = NO;
+	_statusScanQueued = _sourceLayoutsDeferred = NO;
 	mak4_status_startup_finish(&_statusStartup);
 	[self cancelStatusStartupWatch];
 	[_statusPending removeAllObjects];

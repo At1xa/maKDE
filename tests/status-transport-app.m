@@ -21,17 +21,18 @@ enum {
 enum { NATIVE = 1, WINDOWLESS = 2, NO_SOURCE = 4, RESTORED = 8 };
 
 struct instruction { unsigned kind; mach_port_t port; };
-struct reply { unsigned kind, flags, presses[2]; };
+struct reply { unsigned kind, flags, presses[2]; long long window; };
 typedef const char *(*Call)(const char *, const char *);
 extern char **environ;
 
-static pid_t child;
+static pid_t child, ctrlchild;
 static int inputfd, outputfd, checking, placed, clicked, withdrawing;
 static Call runtime;
 static NSStatusItem *items[2];
 static NSButton *buttons[2];
 static NSSet *windows;
-static NSString *directory;
+static NSString *directory, *ctrldir;
+static const char *selfpath, *dylibpath;
 static Ivar windowfield;
 static __weak NSWindow *retiredwindow;
 static NSInteger retirednumber;
@@ -44,7 +45,10 @@ static char service[128], ownername[256];
 static uint64_t identities[2];
 static unsigned seen;
 
-static void cleanup(void) { if (directory) test_rmtree(directory.UTF8String); }
+static void cleanup(void) {
+	if (directory) test_rmtree(directory.UTF8String);
+	if (ctrldir) test_rmtree(ctrldir.UTF8String);
+}
 
 static void require(int value, const char *message) {
 	if (value) return;
@@ -52,6 +56,10 @@ static void require(int value, const char *message) {
 	if (child > 0 && waitpid(child, NULL, WNOHANG) == 0) {
 		kill(child, SIGKILL);
 		while (waitpid(child, NULL, 0) < 0 && errno == EINTR) ;
+	}
+	if (ctrlchild > 0 && waitpid(ctrlchild, NULL, WNOHANG) == 0) {
+		kill(ctrlchild, SIGKILL);
+		while (waitpid(ctrlchild, NULL, 0) < 0 && errno == EINTR) ;
 	}
 	exit(1);
 }
@@ -95,12 +103,12 @@ static void transfer(int fd, void *bytes, size_t size, int writing) {
 
 static TransportAction *action;
 static void reply(unsigned kind, unsigned flags) {
-	struct reply response = {kind, flags, {action.first, action.second}};
+	struct reply response = {kind, flags, {action.first, action.second}, (long long)retirednumber};
 	transfer(outputfd, &response, sizeof(response), 1);
 }
 static void checkretirement(void) {
-	require(!retiredwindow && !object_getIvar(items[0], windowfield) && !buttons[0].window &&
-	    !test_server_has_window(retirednumber), "pre-existing native window destroyed and absent from WindowServer");
+	require(!retiredwindow && !object_getIvar(items[0], windowfield) && !buttons[0].window,
+	    "pre-existing native window destroyed");
 }
 static unsigned windowless_flags(int idx) { return !object_getIvar(items[idx], windowfield) && !buttons[idx].window ? WINDOWLESS : 0; }
 
@@ -233,12 +241,179 @@ static struct reply run_step(unsigned prep, unsigned check_kind, void (^main_wor
 	return instruct(check_kind, MACH_PORT_NULL);
 }
 
+static int runcontrollerowner(int readyfd) {
+	NSStatusItem *item;
+	char ready = 1;
+
+	test_app_init(1);
+	item = [NSStatusBar.systemStatusBar statusItemWithLength:60];
+	item.button.title = @"Ctrl";
+	item.visible = YES;
+	require(write(readyfd, &ready, 1) == 1 && close(readyfd) == 0, "controller owner ready");
+	[NSApp run];
+	return 0;
+}
+
+static NSString *runmenubarstatus(NSString *statusbin, NSString *root, NSDictionary *env,
+    NSString *verb, pid_t target) {
+	NSTask *task = [NSTask new];
+	NSPipe *pipe = [NSPipe pipe];
+	NSData *out;
+
+	task.executableURL = [NSURL fileURLWithPath:statusbin];
+	task.arguments = @[root, verb, @"--pid", @(target).stringValue];
+	task.environment = env;
+	task.standardInput = NSFileHandle.fileHandleWithNullDevice;
+	task.standardOutput = pipe;
+	task.standardError = pipe;
+	require([task launchAndReturnError:nil], "launch menubar-status");
+	out = [pipe.fileHandleForReading readDataToEndOfFile];
+	[task waitUntilExit];
+	NSString *text = [[NSString alloc] initWithData:out encoding:NSUTF8StringEncoding] ?: @"";
+	if (task.terminationStatus != 0)
+		fprintf(stderr, "menubar-status %s failed (%d): %s\n", verb.UTF8String,
+		    task.terminationStatus, text.UTF8String);
+	require(task.terminationStatus == 0, "menubar-status controller command");
+	return text;
+}
+
+static void checkcontroller(void) {
+	NSString *buildDir = [[@(dylibpath) stringByStandardizingPath] stringByDeletingLastPathComponent];
+	NSString *root = [buildDir stringByDeletingLastPathComponent];
+	NSString *statusbin = [buildDir stringByAppendingPathComponent:@"menubar-status"];
+	NSString *ctrltmp, *ctrlcfg, *ctrlchannel, *ctrlservice, *ctrlpixservice, *out;
+	NSMutableDictionary *env;
+	int readyPipe[2];
+	char readyByte = 0;
+	char readyArg[24];
+	char *args[4];
+	posix_spawn_file_actions_t actions;
+	char *const *childEnv;
+	NSMutableArray *envList = [NSMutableArray new];
+	__block unsigned ctrlbindings = 0;
+	__block mach_port_t ctrlpixels = MACH_PORT_NULL;
+	__block struct mak4_status_host *ctrlhost = NULL;
+
+	if (!root.length) root = NSFileManager.defaultManager.currentDirectoryPath;
+	require([NSFileManager.defaultManager isExecutableFileAtPath:statusbin], "menubar-status executable present");
+	ctrldir = test_mkdtemp_ns();
+	ctrltmp = [ctrldir stringByAppendingPathComponent:@"tmp"];
+	test_mkdir_p(ctrltmp.UTF8String);
+	ctrlcfg = [ctrldir stringByAppendingPathComponent:@"cfg.json"];
+	test_write_textf(ctrldir.UTF8String, "cfg.json",
+	    "{\"location\":\"top\",\"thickness\":48,\"integrated\":true,\"customViews\":true,\"panelAssets\":false}");
+	ctrlchannel = [NSString stringWithFormat:@"ctrl-audit-%d", getpid()];
+	ctrlservice = [@"org.mak4.panel.status-control." stringByAppendingString:ctrlchannel];
+	ctrlpixservice = [@"org.mak4.panel.status-pixels." stringByAppendingString:ctrlchannel];
+	env = [NSProcessInfo.processInfo.environment mutableCopy];
+	env[@"TMPDIR"] = [ctrltmp stringByAppendingString:@"/"];
+	env[@"MAK4_PANEL_CHANNEL"] = ctrlchannel;
+	env[@"MAK4_MENU_CONFIG"] = ctrlcfg;
+	for (NSString *k in env)
+		[envList addObject:[NSString stringWithFormat:@"%@=%@", k, env[k]]];
+	char **envp = calloc(envList.count + 1, sizeof(*envp));
+	require(envp != NULL, "controller environment");
+	for (NSUInteger i = 0; i < envList.count; i++) envp[i] = (char *)[envList[i] UTF8String];
+	childEnv = envp;
+
+	require(!pipe(readyPipe), "controller owner pipe");
+	snprintf(readyArg, sizeof(readyArg), "%d", readyPipe[1]);
+	args[0] = (char *)selfpath; args[1] = "--controller-owner"; args[2] = readyArg; args[3] = NULL;
+	posix_spawn_file_actions_init(&actions);
+	posix_spawn_file_actions_addclose(&actions, readyPipe[0]);
+	require(!posix_spawn(&ctrlchild, selfpath, &actions, NULL, args, childEnv), "spawn controller owner");
+	posix_spawn_file_actions_destroy(&actions);
+	free(envp);
+	close(readyPipe[1]);
+	transfer(readyPipe[0], &readyByte, 1, 0);
+	close(readyPipe[0]);
+
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		require(mak4_status_pixels_listen(ctrlpixservice.UTF8String, &ctrlpixels) == KERN_SUCCESS,
+		    "controller pixel service");
+		ctrlhost = mak4_status_host_start(ctrlservice.UTF8String, ctrlpixels,
+		    ^(pid_t pid, const char *name) {
+			(void)name;
+			if (pid == ctrlchild) ++ctrlbindings;
+		}, ^(pid_t pid, const char *verb, const char *argument) {
+			(void)pid; (void)verb; (void)argument;
+		});
+		require(ctrlhost != NULL, "controller host #1");
+	});
+
+	out = runmenubarstatus(statusbin, root, env, @"on", ctrlchild);
+	dispatch_sync(dispatch_get_main_queue(), ^{});
+	require([out containsString:@"PASS:"] && [out containsString:@"directTransport=1,"] && ctrlbindings == 1,
+	    "initial menubar-status on binds controller once");
+
+	out = runmenubarstatus(statusbin, root, env, @"on", ctrlchild);
+	dispatch_sync(dispatch_get_main_queue(), ^{});
+	require([out containsString:@"PASS:"] && [out containsString:@"directTransport=1,"] && ctrlbindings == 1,
+	    "repeat menubar-status on skips re-offering live capability");
+
+	__block mach_port_t oldhost = MACH_PORT_NULL;
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		require(bootstrap_look_up(bootstrap_port, ctrlservice.UTF8String, &oldhost) == KERN_SUCCESS,
+		    "retain old controller host");
+		mak4_status_host_stop(ctrlhost);
+		ctrlhost = NULL;
+	});
+	{
+		NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2.0];
+		mach_port_type_t type = 0;
+		while (deadline.timeIntervalSinceNow > 0) {
+			if (mach_port_type(mach_task_self(), oldhost, &type) == KERN_SUCCESS &&
+			    (type & MACH_PORT_TYPE_DEAD_NAME))
+				break;
+			usleep(5000);
+		}
+		require((type & MACH_PORT_TYPE_DEAD_NAME) != 0, "old controller host port died");
+		mach_port_deallocate(mach_task_self(), oldhost);
+	}
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		ctrlhost = mak4_status_host_start(ctrlservice.UTF8String, ctrlpixels,
+		    ^(pid_t pid, const char *name) {
+			(void)name;
+			if (pid == ctrlchild) ++ctrlbindings;
+		}, ^(pid_t pid, const char *verb, const char *argument) {
+			(void)pid; (void)verb; (void)argument;
+		});
+		require(ctrlhost != NULL, "controller host #2");
+	});
+
+	out = runmenubarstatus(statusbin, root, env, @"on", ctrlchild);
+	dispatch_sync(dispatch_get_main_queue(), ^{});
+	require([out containsString:@"PASS:"] && [out containsString:@"directTransport=1,"] && ctrlbindings == 2,
+	    "menubar-status on re-offers capability after host restart");
+
+	out = runmenubarstatus(statusbin, root, env, @"on", ctrlchild);
+	dispatch_sync(dispatch_get_main_queue(), ^{});
+	require([out containsString:@"PASS:"] && [out containsString:@"directTransport=1,"] && ctrlbindings == 2,
+	    "repeat menubar-status on after restart skips re-offering live capability");
+
+	out = runmenubarstatus(statusbin, root, env, @"off", ctrlchild);
+	require([out containsString:@"PASS:"], "menubar-status off restores controller owner");
+
+	dispatch_sync(dispatch_get_main_queue(), ^{
+		mak4_status_host_stop(ctrlhost);
+		ctrlhost = NULL;
+		mak4_status_pixels_close(ctrlpixels);
+		ctrlpixels = MACH_PORT_NULL;
+	});
+	kill(ctrlchild, SIGKILL);
+	while (waitpid(ctrlchild, NULL, 0) < 0 && errno == EINTR) ;
+	ctrlchild = 0;
+	test_rmtree(ctrldir.UTF8String);
+	ctrldir = nil;
+}
+
 static void checkactions(void) {
 	dispatch_async(commands, ^{
 		struct reply response; __block mach_port_t retiredhost; mach_port_type_t type;
 		dispatch_semaphore_t retired = dispatch_semaphore_create(0);
 		response = instruct(CHECK, MACH_PORT_NULL);
-		require(response.presses[0] == 1 && response.presses[1] == 1 && response.flags == (WINDOWLESS | NO_SOURCE), "AppKit actions and windowless rendering");
+		require(response.presses[0] == 1 && response.presses[1] == 1 && response.flags == (WINDOWLESS | NO_SOURCE) &&
+		    !test_server_has_window(retirednumber), "AppKit actions, windowless rendering and WindowServer retirement");
 		response = run_step(DISABLE, CHECK_DISABLED, ^{ sendinput(NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp); });
 		require(response.presses[0] == 1 && response.presses[1] == 1, "disabled controls rejected pointer actions");
 		response = run_step(0, CHECK_DISABLED, ^{ sendax(); });
@@ -248,7 +423,8 @@ static void checkactions(void) {
 		response = run_step(0, CHECK_RIGHT, ^{ sendinput(NSEventTypeRightMouseDown, NSEventTypeRightMouseUp); });
 		require(response.presses[0] == 2 && response.presses[1] == 2, "right-click action masks");
 		response = run_step(ACCESSIBLE, CHECK_AX, ^{ sendax(); });
-		require(response.presses[0] == 3 && response.presses[1] == 3 && response.flags == (WINDOWLESS | NO_SOURCE), "accessibility action without source windows");
+		require(response.presses[0] == 3 && response.presses[1] == 3 && response.flags == (WINDOWLESS | NO_SOURCE) &&
+		    !test_server_has_window(retirednumber), "accessibility action without source windows");
 		response = run_step(MENU, CHECK_MENU, ^{
 			require(mak4_status_host_command(host, ownername, "remote-ax", @(identities[1]).stringValue.UTF8String) == 1, "menu accessibility delivery");
 		});
@@ -267,9 +443,11 @@ static void checkactions(void) {
 		require(instruct(RESTORE, MACH_PORT_NULL).flags == RESTORED, "native buttons restored");
 		instruct(FINISH, MACH_PORT_NULL);
 		require(test_wait_pid(child) == 0, "owner clean exit");
+		child = 0;
+		checkcontroller();
 		dispatch_async(dispatch_get_main_queue(), ^{
 			mak4_status_host_stop(host);
-			puts("PASS: AppKit fallback, pixels, action masks, AX/menu and native restoration in a sandbox"); exit(0);
+			puts("PASS: AppKit fallback, pixels, action masks, AX/menu, native restoration in a sandbox, and controller dedup/re-offer"); exit(0);
 		});
 	});
 }
@@ -335,11 +513,16 @@ int main(int argc, char **argv) {
 	@autoreleasepool {
 		int tochild[2], fromchild[2]; char readarg[24], writearg[24], channel[64];
 		char *args[6]; struct reply response; posix_spawn_file_actions_t actions;
-		require(argc == 2 || (argc == 5 && !strcmp(argv[1], "--owner")), "usage: status-transport-app DYLIB");
+		require(argc == 2 || (argc == 5 && !strcmp(argv[1], "--owner")) ||
+		    (argc == 3 && !strcmp(argv[1], "--controller-owner")), "usage: status-transport-app DYLIB");
+		if (argc == 3)
+			return runcontrollerowner(atoi(argv[2]));
 		if (argc == 5) {
 			snprintf(service, sizeof(service), "org.mak4.panel.status-control.%s", getenv("MAK4_PANEL_CHANNEL"));
 			return runowner(argc, argv);
 		}
+		selfpath = argv[0];
+		dylibpath = argv[1];
 		snprintf(channel, sizeof(channel), "transport-app-%d", getpid());
 		require(!setenv("MAK4_PANEL_CHANNEL", channel, 1), "channel");
 		directory = test_mkdtemp_ns();
@@ -359,7 +542,8 @@ int main(int argc, char **argv) {
 		posix_spawn_file_actions_destroy(&actions);
 		close(tochild[0]); close(fromchild[1]); inputfd = fromchild[0]; outputfd = tochild[1];
 		transfer(inputfd, &response, sizeof(response), 0);
-		require(response.kind == READY && response.flags == NATIVE, "native fallback before binding");
+		require(response.kind == READY && response.flags == NATIVE && response.window > 0, "native fallback before binding");
+		retirednumber = (NSInteger)response.window;
 		commands = dispatch_queue_create("org.mak4.fixture.commands", NULL);
 		pixelsource = dispatch_source_create(DISPATCH_SOURCE_TYPE_MACH_RECV, pixels, 0, dispatch_get_main_queue());
 		dispatch_source_set_event_handler(pixelsource, ^{ parentpixels(); });
@@ -371,7 +555,7 @@ int main(int argc, char **argv) {
 			});
 			require(r == KERN_SUCCESS, "AppKit offer");
 		});
-		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ require(0, "fixture deadline"); });
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ require(0, "fixture deadline"); });
 		dispatch_main();
 	}
 }

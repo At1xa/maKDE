@@ -5,7 +5,7 @@
 
 typedef const char *(*Call)(const char *, const char *);
 static NSDictionary *publication;
-static unsigned actions, sent, delivered;
+static unsigned actions, sent, delivered, publications;
 static id sender;
 
 @interface MenuAction : NSObject
@@ -24,10 +24,12 @@ receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context)
 	if (message == 4) {
 		envelope = [NSJSONSerialization JSONObjectWithData:
 		    (__bridge NSData *)data options:0 error:nil];
-		if ([envelope[@"kind"] isEqual:@"menu"])
+		if ([envelope[@"kind"] isEqual:@"menu"]) {
+			publications++;
 			publication = [NSJSONSerialization JSONObjectWithData:
 			    [envelope[@"message"] dataUsingEncoding:NSUTF8StringEncoding]
 			    options:0 error:nil];
+		}
 	}
 	return NULL;
 }
@@ -134,6 +136,7 @@ main(int argc, char **argv)
 		published = [NSDistributedNotificationCenter.defaultCenter
 		    addObserverForName:[@"org.mak4.panel.menu-surfaces." stringByAppendingString:channel]
 		    object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+			publications++;
 			publication = [NSJSONSerialization JSONObjectWithData:
 			    [note.object dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
 		}];
@@ -171,11 +174,17 @@ main(int argc, char **argv)
 			drain();
 			CHECK(actions == 1 && !strcmp(first("remote-open", "0 1 0"),
 			    "ERROR: no such menu source.\n"));
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+			drain();
+			publications = 0;
 			action.title = @"Changed";
 			CHECK(test_pump_runloop_until(^BOOL {
 				return [[publication[@"surfaces"] firstObject][@"titles"][1][@"title"]
 				    isEqual:@"Changed"];
 			}, 2));
+			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+			drain();
+			CHECK(publications == 1);
 			CHECK([[[publication[@"surfaces"] firstObject] objectForKey:@"window"] isEqual:identity]);
 			publication = nil;
 			second = variant(@(argv[1]), dir, "_vB");

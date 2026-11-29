@@ -27,6 +27,10 @@
 - (void)handleActiveSpaceDidChange;
 - (void)handleApplicationActivated;
 - (void)handleWindowEvent:(uint32_t)type;
+- (void)animatePanel;
+- (void)postSourceLayouts;
+- (void)handleApplicationLaunched:(NSRunningApplication *)app;
+- (void)handleApplicationTerminated:(pid_t)pid;
 @end
 
 @interface UpdateScheduleFixture : MAK4PanelHost
@@ -36,6 +40,13 @@
 - (void)layoutPanels {}
 - (void)postStatusLayout {}
 - (void)updateFallback:(pid_t)pid { (void)pid; }
+@end
+
+@interface SourceLayoutFixture : MAK4PanelHost
+@property unsigned layoutPosts;
+@end
+@implementation SourceLayoutFixture
+- (void)postSourceLayouts { _layoutPosts++; [super postSourceLayouts]; }
 @end
 
 @interface StatusStartupFixture : MAK4PanelHost
@@ -262,6 +273,46 @@ updateSchedule(NSString *root)
 		check_that(unoccluded.count == 0, "Closing windows cleans up occlusion state");
 	}
 	[host setValue:@NO forKey:@"running"];
+	{
+		SourceLayoutFixture *anim = [[SourceLayoutFixture alloc]
+		    initWithRoot:root configuration:@{@"integrated": @YES, @"floating": @YES}
+		    menubarOnly:YES];
+		Ivar motionIvar = class_getInstanceVariable(MAK4PanelHost.class, "_floatingAnimation");
+		struct mak4_panel_motion motion = {0};
+
+		anim.coordinatesStatus = NO;
+		[anim setValue:@YES forKey:@"running"];
+		[anim adoptDesktop:@"desktop-a"];
+		[anim setTouching:YES];
+		check_that(motionIvar != NULL, "Floating motion ivar exists");
+		[anim layoutPanels];
+		check_that(anim.layoutPosts == 0 &&
+		    [[anim valueForKey:@"_sourceLayoutsDeferred"] boolValue],
+		    "Active floating animation defers postSourceLayouts during layoutPanels");
+		[anim animatePanel];
+		check_that(anim.layoutPosts == 0 &&
+		    [[anim valueForKey:@"_sourceLayoutsDeferred"] boolValue],
+		    "Mid-animation frames do not fire postSourceLayouts");
+		memcpy(&motion, (char *)(__bridge void *)anim + ivar_getOffset(motionIvar), sizeof(motion));
+		motion.started -= 1.0;
+		memcpy((char *)(__bridge void *)anim + ivar_getOffset(motionIvar), &motion, sizeof(motion));
+		[anim animatePanel];
+		check_that(anim.layoutPosts == 1 &&
+		    ![[anim valueForKey:@"_sourceLayoutsDeferred"] boolValue],
+		    "Settled final frame flushes deferred postSourceLayouts once");
+		[anim setValue:@YES forKey:@"_sourceLayoutsDeferred"];
+		[anim animatePanel];
+		check_that(anim.layoutPosts == 2 &&
+		    ![[anim valueForKey:@"_sourceLayoutsDeferred"] boolValue],
+		    "Settled frame with unchanged rounded gap flushes deferred postSourceLayouts");
+		[anim animatePanel];
+		check_that(anim.layoutPosts == 2,
+		    "Repeated animatePanel after settle does not repost source layouts");
+		[anim layoutPanels];
+		check_that(anim.layoutPosts == 3,
+		    "Discrete layoutPanels after settle posts source layouts immediately");
+		[anim stop];
+	}
 	return check_finish("Panel update scheduling");
 }
 
@@ -344,6 +395,37 @@ ownerWatch(NSString *root)
 static int
 statusStartup(NSString *root)
 {
+	check_that(class_getInstanceVariable(MAK4PanelHost.class, "_statusScanTimer") == NULL,
+	    "Periodic 5s status scan timer removed");
+	{
+		NSString *tmpRoot = test_mkdtemp_ns();
+		const char *prevTmp = getenv("TMPDIR");
+		NSString *savedTmp = prevTmp ? @(prevTmp) : nil;
+		setenv("TMPDIR", tmpRoot.fileSystemRepresentation, 1);
+		StatusStartupFixture *ev = [[StatusStartupFixture alloc]
+		    initWithRoot:root configuration:@{} menubarOnly:YES];
+		[ev handleApplicationLaunched:nil];
+		[ev handleApplicationTerminated:0];
+		check_that(ev.completions == 2,
+		    "Launch and termination events trigger status owner discovery");
+		MAK4PanelHost *coalesce = [[MAK4PanelHost alloc]
+		    initWithRoot:root configuration:@{} menubarOnly:YES];
+		coalesce.ownsSessionEndpoint = YES;
+		coalesce.coordinatesStatus = YES;
+		[coalesce setValue:@YES forKey:@"_running"];
+		[coalesce setValue:@YES forKey:@"_statusScanPending"];
+		[coalesce statusItemsChanged];
+		check_that([[coalesce valueForKey:@"_statusScanQueued"] boolValue],
+		    "In-flight status discovery coalesces subsequent events");
+		[coalesce setValue:@NO forKey:@"_running"];
+		[coalesce stop];
+		[ev setValue:@NO forKey:@"_running"];
+		[ev stop];
+		test_pump_app_for(.05);
+		if (savedTmp) setenv("TMPDIR", savedTmp.UTF8String, 1);
+		else unsetenv("TMPDIR");
+		test_rmtree(tmpRoot.UTF8String);
+	}
 	for (unsigned mode = 0; mode < 2; mode++) {
 		pid_t controller = fork();
 		NSString *token;

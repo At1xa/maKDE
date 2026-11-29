@@ -395,6 +395,162 @@ wake_status_accessibility(pid_t pid)
 		CFRelease(children);
 	CFRelease(app);
 }
+
+static void
+status_service(char *buf, size_t cap)
+{
+	const char *channel = getenv("MAK4_PANEL_CHANNEL");
+
+	snprintf(buf, cap, "org.mak4.panel.status-control%s%s",
+	         channel && *channel ? "." : "",
+	         channel && *channel ? channel : "");
+}
+
+static int
+status_reply_live(const char *reply)
+{
+	return !strncmp(reply, "PASS:", 5) &&
+	       strstr(reply, "directTransport=1,") &&
+	       strstr(reply, "pixelLastResult=0,") &&
+	       strstr(reply, "restricted=0,");
+}
+
+static int
+status_has_host_right(pid_t pid, const char *service)
+{
+	mach_port_t host = MACH_PORT_NULL, task = MACH_PORT_NULL, extracted;
+	mach_msg_type_name_t disp;
+	ipc_info_space_t info;
+	ipc_info_name_array_t names = NULL;
+	ipc_info_tree_name_array_t tree = NULL;
+	mach_msg_type_number_t count = 0, trees = 0, i;
+	natural_t object = 0;
+	kern_return_t kr;
+	int found = 0;
+
+	if (pid <= 0 || pid == getpid())
+		return 0;
+	kr = bootstrap_look_up(bootstrap_port, service, &host);
+	if (kr == BOOTSTRAP_UNKNOWN_SERVICE)
+		return -1;
+	if (kr != KERN_SUCCESS)
+		return 0;
+	if (mach_port_space_info(mach_task_self(), &info, &names, &count,
+	                         &tree, &trees) == KERN_SUCCESS) {
+		if (trees)
+			vm_deallocate(mach_task_self(), (vm_address_t)tree,
+			              trees * sizeof(*tree));
+		for (i = 0; i < count; i++)
+			if (names[i].iin_name == host &&
+			    (names[i].iin_type & MACH_PORT_TYPE_SEND)) {
+				object = names[i].iin_object;
+				break;
+			}
+		if (names)
+			vm_deallocate(mach_task_self(), (vm_address_t)names,
+			              count * sizeof(*names));
+	}
+	if (!object ||
+	    task_for_pid(mach_task_self(), pid, &task) != KERN_SUCCESS)
+		goto done;
+	names = NULL;
+	tree = NULL;
+	count = trees = 0;
+	if (mach_port_space_info(task, &info, &names, &count, &tree, &trees) !=
+	    KERN_SUCCESS)
+		goto done;
+	if (trees)
+		vm_deallocate(mach_task_self(), (vm_address_t)tree,
+		              trees * sizeof(*tree));
+	for (i = 0; i < count; i++) {
+		if (!(names[i].iin_type & MACH_PORT_TYPE_SEND) ||
+		    names[i].iin_object != object ||
+		    mach_port_extract_right(task, names[i].iin_name,
+		                            MACH_MSG_TYPE_COPY_SEND,
+		                            &extracted, &disp) != KERN_SUCCESS)
+			continue;
+		if (extracted == host && disp == MACH_MSG_TYPE_PORT_SEND)
+			found = 1;
+		mach_port_deallocate(mach_task_self(), extracted);
+		if (found)
+			break;
+	}
+	if (names)
+		vm_deallocate(mach_task_self(), (vm_address_t)names,
+		              count * sizeof(*names));
+done:
+	if (MACH_PORT_VALID(task))
+		mach_port_deallocate(mach_task_self(), task);
+	if (MACH_PORT_VALID(host))
+		mach_port_deallocate(mach_task_self(), host);
+	return found;
+}
+
+static void
+offer_status_capability(pid_t pid, const char *name, const char *selected,
+                        const char *tok, const char *service, int has_control)
+{
+	kern_return_t offered;
+
+	offered = mak4_status_offer(
+		pid, service, ^int(mach_port_t port, task_t task, int *owned) {
+		  char port_arg[32], oreply[4096], oerr[512];
+		  CFDataRef resp = NULL;
+		  CFIndex len;
+		  size_t n;
+		  int crc;
+
+		  snprintf(port_arg, sizeof(port_arg), "%u", (unsigned)port);
+		  if (has_control) {
+			  crc = mak4_control_send_image(selected, pid,
+			                                "remote-capability",
+			                                port_arg, &resp);
+			  if (crc > 0) {
+				  len = resp ? CFDataGetLength(resp) : 0;
+				  n = (size_t)len < sizeof(oreply) - 1 ?
+				              (size_t)len :
+				              sizeof(oreply) - 1;
+				  if (n)
+					  memcpy(oreply,
+					         CFDataGetBytePtr(resp), n);
+				  oreply[n] = '\0';
+				  if (resp)
+					  CFRelease(resp);
+				  if (!strncmp(oreply, "PASS:", 5))
+					  return 1;
+				  fprintf(stderr, "%s [%d]: %s", name,
+				          (int)pid, oreply);
+				  return 0;
+			  }
+			  if (resp)
+				  CFRelease(resp);
+			  if (crc < 0) {
+				  fprintf(stderr,
+				          "%s [%d]: status capability "
+				          "control: %d\n",
+				          name, (int)pid, crc);
+				  return crc == kCFMessagePortReceiveTimeout ?
+				                 -1 :
+				                 0;
+			  }
+		  }
+		  if (mak4_inject_run_with_right(
+			      pid, selected, "remote-capability", port_arg,
+			      tok, MAK4_MENU_ENTRY, task, port, owned, oreply,
+			      sizeof(oreply), oerr, sizeof(oerr))) {
+			  fprintf(stderr, "%s [%d]: status capability: %s\n",
+			          name, (int)pid, oerr);
+			  return *owned ? -1 : 0;
+		  }
+		  if (!strncmp(oreply, "PASS:", 5))
+			  return 1;
+		  fprintf(stderr, "%s [%d]: %s", name, (int)pid, oreply);
+		  return 0;
+		});
+	if (offered != KERN_SUCCESS && offered != BOOTSTRAP_UNKNOWN_SERVICE)
+		fprintf(stderr, "%s [%d]: status capability offer: %s (%d)\n",
+		        name, (int)pid, mach_error_string(offered), offered);
+}
 #endif
 
 static int
@@ -418,28 +574,24 @@ apply(pid_t pid, const char *name, const char *command)
 
 #ifdef MAK4_STATUS_CAPABILITY
 	if (!strcmp(command, "set")) {
-		char service[256];
-		const char *channel = getenv("MAK4_PANEL_CHANNEL"), *selected_ptr = selected;
-		kern_return_t offered;
+		char service[256], vreply[4096] = "";
+		int vrc, loaded_same, need_offer = 1;
 
-		snprintf(service, sizeof(service), "org.mak4.panel.status-control%s%s",
-		    channel && *channel ? "." : "", channel && *channel ? channel : "");
-		offered = mak4_status_offer(pid, service, ^int(mach_port_t port, task_t task, int *owned) {
-			char port_arg[32], oreply[4096], oerr[512];
-			snprintf(port_arg, sizeof(port_arg), "%u", (unsigned)port);
-			if (mak4_inject_run_with_right(pid, selected_ptr, "remote-capability", port_arg,
-			    tok, MAK4_MENU_ENTRY, task, port, owned, oreply, sizeof(oreply), oerr, sizeof(oerr))) {
-				fprintf(stderr, "%s [%d]: status capability: %s\n", name, (int)pid, oerr);
-				return *owned ? -1 : 0;
-			}
-			if (!strncmp(oreply, "PASS:", 5))
-				return 1;
-			fprintf(stderr, "%s [%d]: %s", name, (int)pid, oreply);
-			return 0;
-		});
-		if (offered != KERN_SUCCESS && offered != BOOTSTRAP_UNKNOWN_SERVICE)
-			fprintf(stderr, "%s [%d]: status capability offer: %s (%d)\n",
-			    name, (int)pid, mach_error_string(offered), offered);
+		status_service(service, sizeof(service));
+		vrc = send_control(selected, pid, "verify", "", vreply,
+		                   sizeof(vreply), errbuf, sizeof(errbuf));
+		if (vrc < 0)
+			goto failed;
+		loaded_same = owner.state == MAK4_OWNER_LOADED &&
+		              !strcmp(owner.runtime, selected);
+		if ((vrc == 1 && status_reply_live(vreply)) ||
+		    (!vrc && loaded_same)) {
+			if (status_has_host_right(pid, service) != 0)
+				need_offer = 0;
+		}
+		if (need_offer)
+			offer_status_capability(pid, name, selected, tok,
+			                        service, vrc == 1);
 	}
 	if (!strcmp(command, "set") || !strcmp(command, "refresh"))
 		wake_status_accessibility(pid);

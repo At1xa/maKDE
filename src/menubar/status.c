@@ -126,7 +126,6 @@ static id entries, observers, proxies, configuration, rejected;
 static CGFloat height;
 static int installed, layoutpending, laying, scenesdirty, hostcustom, hostbuttons = 1;
 static dispatch_source_t scenetimer;
-static uint64_t sceneinterval;
 static unsigned sceneunresolved;
 static unsigned long generation, layouts, presents, unsupported, drags, skipped;
 static unsigned long observing, keptclasses, customs, autoadopted;
@@ -1966,21 +1965,24 @@ panellayout(id *shown, size_t n)
 	publishtray(surfaces);
 }
 
-static void stopscenetimer(void) {
-	if (!scenetimer) { sceneinterval = 0; return; }
+static void
+stopscenetimer(void)
+{
+	if (!scenetimer)
+		return;
 	dispatch_source_cancel(scenetimer);
 	dispatch_release(scenetimer);
 	scenetimer = NULL;
-	sceneinterval = 0;
 }
 
-static void syncscenes(void) {
+static void
+syncscenes(void)
+{
 	id windows, names, name, copy, entry, window, replicas, clock;
 	const char *identifier, *applet;
 	Entry *d;
 	unsigned long i;
-	int found = 0, unresolved = 0;
-	uint64_t interval = 0;
+	int unresolved = 0;
 
 	windows = mak4_status_scene_windows(&unresolved);
 	scenesdirty = 0;
@@ -2007,7 +2009,8 @@ static void syncscenes(void) {
 		window = mak4_status_scene_representative(replicas);
 		mak4_assign(&d->original, window);
 		mak4_assign(&d->root, MSG(id, window, "contentView"));
-		if (d->raster) found = d->dirty = YES;
+		if (d->raster)
+			d->dirty = YES;
 		mb_del(windows, d->scene);
 	}
 	CFRelease(copy);
@@ -2024,23 +2027,33 @@ static void syncscenes(void) {
 		d->identity = MSG(unsigned long long, window, "windowNumber");
 		d->applet = applet;
 		scenewindows(replicas, 1);
-		if (!applet) found = d->raster = d->dirty = YES;
+		if (!applet)
+			d->raster = d->dirty = YES;
 		mb_add(entries, entry);
 	}
-	if (!unresolved) sceneunresolved = 0;
-	if (unresolved && sceneunresolved < 20) { ++sceneunresolved; interval = NSEC_PER_SEC / 4; }
-	else if (found) interval = NSEC_PER_SEC;
-	if (!interval) { stopscenetimer(); return; }
-	if (!scenetimer && (scenetimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue()))) {
+	if (!unresolved)
+		sceneunresolved = 0;
+	if (!unresolved || sceneunresolved >= 20) {
+		stopscenetimer();
+		return;
+	}
+	++sceneunresolved;
+	if (!scenetimer && (scenetimer = dispatch_source_create(
+				    DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+				    dispatch_get_main_queue()))) {
 		dispatch_group_enter(mak4_calls());
-		dispatch_source_set_cancel_handler(scenetimer, ^{ dispatch_group_leave(mak4_calls()); });
-		dispatch_source_set_event_handler(scenetimer, ^{ scenesdirty = 1; schedulelayout(); });
-		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval), interval, interval / 4);
-		sceneinterval = interval;
+		dispatch_source_set_cancel_handler(scenetimer, ^{
+		  dispatch_group_leave(mak4_calls());
+		});
+		dispatch_source_set_event_handler(scenetimer, ^{
+		  scenesdirty = 1;
+		  schedulelayout();
+		});
+		dispatch_source_set_timer(
+			scenetimer,
+			dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4),
+			NSEC_PER_SEC / 4, NSEC_PER_SEC / 16);
 		dispatch_resume(scenetimer);
-	} else if (scenetimer && sceneinterval != interval) {
-		dispatch_source_set_timer(scenetimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)interval), interval, interval / 4);
-		sceneinterval = interval;
 	}
 }
 

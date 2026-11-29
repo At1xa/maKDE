@@ -316,7 +316,12 @@ static void flush(void) {
 	if ((rebuilt = !current())) build();
 	for (unsigned long i = 0; i < mak4_count(views); i++)
 		MSG1(void, mak4_at(views, i), "adopt:", id, model);
-	if (rebuilt) { publish(0); if (active()) announce(0); }
+	if (rebuilt) {
+		if (active())
+			announce(0);
+		else
+			publish(0);
+	}
 	retiretitles(1);
 }
 
@@ -419,7 +424,8 @@ static void layout(void) {
 	mak4_assign(&foreground, mak4_surface_color(mak4_get(configuration, "text"), MSG(id, CLS("NSColor"), "whiteColor")));
 	build();
 	layoutsources(found, n);
-	publish(0);
+	if (!active())
+		publish(0);
 	visibility(active());
 }
 
@@ -488,7 +494,12 @@ static void watch(void) {
 	observe(local, NSApplicationDidChangeScreenParametersNotification, ^(id n) { (void)n; layout(); retiretitles(1); });
 	observe(workspace, NSWorkspaceActiveSpaceDidChangeNotification, ^(id n) { (void)n; retiretitles(1); visibility(active()); });
 	observe(distributed, STR("org.mak4.panel.menu-request"), ^(id n) {
-		(void)n; mak4_assign(&published, 0); publish(0); if (active()) visibility(1);
+	  (void)n;
+	  mak4_assign(&published, 0);
+	  if (active())
+		  visibility(1);
+	  else
+		  publish(0);
 	});
 	observe(distributed, STR("org.mak4.panel.overview"), ^(id n) {
 		id object = MSG(id, n, "object");
