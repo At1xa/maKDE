@@ -1,11 +1,11 @@
-#ifndef MAK4_POPUP_MATERIAL_H
-#define MAK4_POPUP_MATERIAL_H
-
 /*
- * Give this process's popups the panel's look over KWin's blur: the solid
- * fill of each popup's outermost material becomes R, G, B (sRGB) at OPACITY.
+ * Replace popup material construction and update with an owned backdrop
+ * over KWin's blur and a solid sRGB fill (R, G, B at OPACITY).
  */
 void mak4_popup_material_install(double r, double g, double b, double opacity);
-/* Restore every changed material and stop watching popups. */
+/* Ensure active hooks and owned material are applied to popup windows. */
+void mak4_popup_material_ensure(void);
+/* Restore native popup material construction and remove every hook. */
 void mak4_popup_material_remove(void);
-#endif
+/* Return 1 when no hooks, layers or state remain installed. */
+int mak4_popup_material_clear(void);

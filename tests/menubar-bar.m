@@ -15,6 +15,18 @@ static id sender;
 - (void)invoke:(id)item { sender = item; actions++; }
 @end
 
+@interface HiddenFirstDelegate : NSObject <NSMenuDelegate>
+@property NSUInteger updates;
+@end
+@implementation HiddenFirstDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu
+{
+	self.updates++;
+	if (menu.numberOfItems > 0)
+		[menu itemAtIndex:0].hidden = YES;
+}
+@end
+
 static CFDataRef
 receive(CFMessagePortRef port, SInt32 message, CFDataRef data, void *context)
 {
@@ -91,6 +103,69 @@ set(Call call, const char *dir, NSString *stem)
 	}, 2));
 	CHECK(strstr(call("verify", ""), "nativeTitlesRetired=1") &&
 	    strstr(call("verify", ""), "nativeTitleWindows=0"));
+}
+
+static BOOL
+open_and_measure_popup(Call call, NSNumber *identity, long index,
+    CGFloat *outMaxY)
+{
+	__block NSMenu *tracked = nil;
+	__block BOOL captured = NO, ended = NO;
+	__block CGFloat measured = NAN;
+	CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+	id beginObs = nil, endObs = nil;
+	NSTimer *timer = nil;
+	NSString *command;
+
+	beginObs = [NSNotificationCenter.defaultCenter
+	    addObserverForName:NSMenuDidBeginTrackingNotification object:nil
+	    queue:nil usingBlock:^(NSNotification *n) {
+		tracked = n.object;
+	}];
+	endObs = [NSNotificationCenter.defaultCenter
+	    addObserverForName:NSMenuDidEndTrackingNotification object:nil
+	    queue:nil usingBlock:^(NSNotification *n) {
+		(void)n;
+		ended = YES;
+	}];
+	@try {
+		timer = [NSTimer timerWithTimeInterval:0.02 repeats:YES
+		    block:^(NSTimer *t) {
+			(void)t;
+			if (!captured) {
+				for (NSWindow *w in NSApp.windows) {
+					if (w.visible &&
+					    [NSStringFromClass(w.class)
+					        isEqualToString:
+					            @"NSPopupMenuWindow"]) {
+						measured = NSMaxY(w.frame);
+						captured = YES;
+						break;
+					}
+				}
+			}
+			if (tracked && (captured ||
+			    CFAbsoluteTimeGetCurrent() - started > 1.5))
+				[tracked cancelTrackingWithoutAnimation];
+		}];
+		[NSRunLoop.mainRunLoop addTimer:timer
+		    forMode:NSRunLoopCommonModes];
+		command = [NSString stringWithFormat:@"%@ %ld %.6f", identity,
+		    index, NSProcessInfo.processInfo.systemUptime];
+		if (strcmp(call("remote-open", command.UTF8String),
+		    "PASS: menu opening.\n"))
+			return NO;
+		if (!test_pump_runloop_until(^BOOL {
+			return captured && ended;
+		}, 2.0))
+			return NO;
+	} @finally {
+		[timer invalidate];
+		[NSNotificationCenter.defaultCenter removeObserver:beginObs];
+		[NSNotificationCenter.defaultCenter removeObserver:endObs];
+	}
+	*outMaxY = measured;
+	return captured && ended;
 }
 
 int
@@ -186,6 +261,22 @@ main(int argc, char **argv)
 			drain();
 			CHECK(publications == 1);
 			CHECK([[[publication[@"surfaces"] firstObject] objectForKey:@"window"] isEqual:identity]);
+			[NSDistributedNotificationCenter.defaultCenter
+			    postNotificationName:@"org.mak4.panel.overview"
+			    object:@"1" userInfo:nil deliverImmediately:YES];
+			CHECK(test_pump_runloop_until(^BOOL {
+				return strstr(first("verify", ""), "overview=1") != NULL;
+			}, 2));
+			[NSDistributedNotificationCenter.defaultCenter
+			    postNotificationName:@"org.mak4.panel.overview"
+			    object:@"0" userInfo:nil deliverImmediately:YES];
+			CHECK(test_pump_runloop_until(^BOOL {
+				return strstr(first("verify", ""), "overview=0") != NULL;
+			}, 2));
+			CHECK(strstr(first("verify", ""), "nativeTitlesRetired=1") &&
+			    strstr(first("verify", ""), "nativeTitleWindows=0"));
+			CHECK([[[publication[@"surfaces"] firstObject]
+			    objectForKey:@"titles"] count] == 3);
 			publication = nil;
 			second = variant(@(argv[1]), dir, "_vB");
 			set(second, dir, @"_vB");
@@ -194,15 +285,60 @@ main(int argc, char **argv)
 			third = variant(@(argv[1]), dir, "_vC");
 			set(third, dir, @"_vC");
 			CHECK(!strcmp(second("remote-open", command.UTF8String), "ERROR: no such menu source.\n"));
+			CHECK([[NSSet setWithArray:NSApp.windows] isSubsetOfSet:windows]);
+			{
+				HiddenFirstDelegate *hiddenDelegate =
+				    [HiddenFirstDelegate new];
+				NSMenu *appSub = [[NSMenu alloc] initWithTitle:@"Application"];
+				NSMenu *fileSub = [[NSMenu alloc] initWithTitle:@"File"];
+				NSMenuItem *fileItem;
+				NSRect scr = NSScreen.mainScreen.frame;
+				CGFloat edge = NSMaxY(scr) - 48.0;
+				CGFloat appMaxY = NAN, fileMaxY = NAN;
+				NSString *port = [NSString
+				    stringWithFormat:@"org.mak4.menu._vC.%d",
+				    getpid()];
+
+				[appSub addItemWithTitle:@"About" action:nil keyEquivalent:@""];
+				[appSub addItemWithTitle:@"Quit" action:nil keyEquivalent:@""];
+				menu.itemArray[0].submenu = appSub;
+				[fileSub addItemWithTitle:@"HiddenHeader" action:nil keyEquivalent:@""];
+				[fileSub addItemWithTitle:@"Open" action:nil keyEquivalent:@""];
+				fileSub.delegate = hiddenDelegate;
+				fileItem = [menu addItemWithTitle:@"File" action:nil keyEquivalent:@""];
+				fileItem.submenu = fileSub;
+				CHECK(test_pump_runloop_until(^BOOL {
+					NSDictionary *s = [publication[@"surfaces"] firstObject];
+					NSArray *t = s[@"titles"];
+					return [s[@"port"] isEqual:port] &&
+					    t.count == 4 &&
+					    [t[3][@"title"] isEqual:@"File"];
+				}, 2));
+				drain();
+				identity = [publication[@"surfaces"] firstObject][@"window"];
+				CHECK(!strncmp(third("remote-layout",
+				    test_json_str(@[@{@"window": identity,
+				        @"frame": [NSString stringWithFormat:
+				            @"{{%.0f, %.0f}, {300, 48}}",
+				            NSMinX(scr), edge],
+				        @"popup": @(edge)}]).UTF8String), "PASS:", 5));
+				CHECK(open_and_measure_popup(third, identity, 0, &appMaxY));
+				CHECK(open_and_measure_popup(third, identity, 3, &fileMaxY));
+				CHECK(fabs(appMaxY - edge) < 0.5 &&
+				    fabs(fileMaxY - edge) < 0.5 &&
+				    fabs(appMaxY - fileMaxY) < 0.5 &&
+				    hiddenDelegate.updates >= 1);
+			}
 			third("restore", "");
 			CHECK(!strcmp(third("remote-open", command.UTF8String), "ERROR: no such menu source.\n"));
 			CHECK(test_pump_runloop_until(^BOOL {
 				return [publication[@"end"] intValue] == -1 &&
 				    [publication[@"surfaces"] count] == 0;
 			}, 2));
-			CHECK(NSApp.mainMenu == menu && actions == 1 &&
-			    [[NSSet setWithArray:NSApp.windows] isSubsetOfSet:windows]);
-			puts("PASS: windowless menu owner publishes titles, routes host actions, rejects disabled/stale sources, replaces builds and restores without preview windows");
+			CHECK(NSApp.mainMenu == menu && actions == 1);
+			for (NSWindow *w in NSApp.windows)
+				CHECK([windows containsObject:w] || !w.visible);
+			puts("PASS: windowless menu owner publishes titles, routes host actions, rejects disabled/stale sources, handles overview transitions, aligns global submenus and restores cleanly");
 			result = 0;
 		} @catch (NSException *error) {
 			fprintf(stderr, "FAIL: %s\n", error.reason.UTF8String);
