@@ -1,16 +1,5 @@
 High-priority panel and Dock replacement bugs (above overview blur replacement).
 
-## 2. Full native Dock right-click menu parity on panel app icons
-
-Right-clicking app icons in the panel does not expose all options that the
-native Dock provides (per-app windows, Options, Show All Windows, Hide,
-Quit/Force Quit, app-supplied `applicationDockMenu:` items, etc.).
-
-- Use exact-build REA on `Dock` and AppKit/HIToolbox to extract how the native
-  Dock builds and dispatches every context-menu item.
-- Implement it directly from `panel-items` talking to the target apps — never
-  relaying information through the `Dock` process.
-
 ## 3. Minimize animations target disabled Dock positions + injection audit
 
 Minimizing apps animates toward their disabled native Dock icon positions
