@@ -13,7 +13,8 @@ struct context {
 };
 
 static id bar, queue, thread;
-static unsigned events, pending, native_frames, transactions, services, wakes;
+static unsigned events, post_blocks, gc, pending, native_frames, transactions;
+static unsigned services, wakes;
 static int retired, showing, need_update, started;
 static unsigned char produce_result = 1;
 
@@ -120,6 +121,23 @@ perform(id self, SEL cmd, struct context *context)
 }
 
 static void
+post_update(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	if (post_blocks)
+		post_blocks--;
+}
+
+static void
+collect_tiles(id self, SEL cmd)
+{
+	(void)self;
+	(void)cmd;
+	gc++;
+}
+
+static void
 access_queue(id self, SEL cmd, void (^read)(id))
 {
 	(void)self;
@@ -196,6 +214,7 @@ main(void)
 	CHECK(cls);
 	add(cls, "isEmpty", (IMP)empty, "B16@0:8");
 	add(cls, "performWithContext:", (IMP)perform, "v24@0:8^{?=BI}16");
+	add(cls, "performPostUpdateBlocks", (IMP)post_update, "v16@0:8");
 	objc_registerClassPair(cls);
 	queue = MSG(id, (id)cls, "new");
 
@@ -210,6 +229,7 @@ main(void)
 	CHECK(cls);
 	add(cls, "animationThread", (IMP)get_thread, "@16@0:8");
 	add(cls, "setNeedUpdate:", (IMP)set_need, "v20@0:8B16");
+	add(cls, "garbageCollectTilesToDelete", (IMP)collect_tiles, "v16@0:8");
 	add(cls, "accessingLockedEventQueue:", (IMP)access_queue,
 	    "v24@0:8@?16");
 	add(cls, "animationThreadUpdateAtTime:withContext:", (IMP)update,
@@ -221,27 +241,55 @@ main(void)
 
 	CHECK(!dock_frames_retire(&error) && started && dock_frames_retired());
 
-	/* Updates pass through with show forced to 0 while retired */
-	produce_result = 0;
+	/* Idle updates are held before creating transactions or native frames
+	 */
+	need_update = 1;
+	produce_result = 1;
 	CHECK(!MSG2(unsigned char, bar,
 	            "animationThreadUpdateAtTime:withContext:", double, 1,
 	            void *, &context));
-	CHECK(native_frames == 1 && transactions == 1 && !showing &&
+	CHECK(!MSG2(unsigned char, bar,
+	            "animationThreadUpdateAtTime:withContext:", double, 1,
+	            void *, &context));
+	CHECK(dock_frames_held() == 2 && !transactions && !native_frames &&
+	      !need_update && !dock_frames_serviced());
+
+	/* Queued events service cleanly without invoking native production */
+	events = 1;
+	post_blocks = 1;
+	showing = 1;
+	CHECK(!MSG2(unsigned char, bar,
+	            "animationThreadUpdateAtTime:withContext:", double, 1,
+	            void *, &context));
+	CHECK(!events && !post_blocks && gc == 1 && transactions == 1 &&
+	      !native_frames && !showing && !need_update &&
+	      context.flags == 6 && context.updated &&
 	      dock_frames_serviced() == 1);
 
-	/* Active minimize service sets updated=1 and forces true return */
+	/* Active minimize service sets updated=1 and forces true while pending
+	 */
 	pending = 2;
+	context.updated = 0;
+	context.flags = 0;
 	CHECK(MSG2(unsigned char, bar,
 	           "animationThreadUpdateAtTime:withContext:", double, 1,
 	           void *, &context));
-	CHECK(pending == 1 && services == 1 && context.updated && !showing &&
-	      dock_frames_serviced() == 2);
+	CHECK(pending == 1 && services == 1 && gc == 2 && context.updated &&
+	      context.flags == 6 && !showing && need_update &&
+	      !native_frames && dock_frames_serviced() == 2);
 
-	produce_result = 1;
-	CHECK(MSG2(unsigned char, bar,
-	           "animationThreadUpdateAtTime:withContext:", double, 1,
-	           void *, &context));
-	CHECK(!pending && services == 2 && !showing &&
+	CHECK(!MSG2(unsigned char, bar,
+	            "animationThreadUpdateAtTime:withContext:", double, 1,
+	            void *, &context));
+	CHECK(!pending && services == 2 && gc == 3 && context.updated &&
+	      !showing && !need_update && !native_frames &&
+	      dock_frames_serviced() == 3);
+
+	/* Subsequent idle tick is held again */
+	CHECK(!MSG2(unsigned char, bar,
+	            "animationThreadUpdateAtTime:withContext:", double, 1,
+	            void *, &context));
+	CHECK(dock_frames_held() == 3 && transactions == 3 && !native_frames &&
 	      dock_frames_serviced() == 3);
 
 	dock_frames_restore();
@@ -249,13 +297,13 @@ main(void)
 	CHECK(MSG2(unsigned char, bar,
 	           "animationThreadUpdateAtTime:withContext:", double, 1,
 	           void *, &context) &&
-	      native_frames == 4 && showing);
+	      native_frames == 1 && showing);
 
 	MSG(void, bar, "release");
 	MSG(void, queue, "release");
 	MSG(void, thread, "release");
 	objc_autoreleasePoolPop(pool);
-	puts("PASS: Dock frame pass-through keeps show hidden, services "
-	     "transitions and restores cleanly");
+	puts("PASS: Dock frame gate holds idle frames, services events/"
+	     "minimize without native production and restores cleanly");
 	return 0;
 }

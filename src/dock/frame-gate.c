@@ -24,24 +24,73 @@ struct frame_context {
 	uint32_t flags;
 };
 
+typedef void (^queue_block)(id);
+
+static int
+events_empty(id bar)
+{
+	__block int empty = 1;
+	queue_block block = ^(id queue) {
+	  empty = MSG(unsigned char, queue, "isEmpty") != 0;
+	};
+
+	MSG1(void, bar, "accessingLockedEventQueue:", queue_block, block);
+	return empty;
+}
+
+static void
+run_events(id bar, struct frame_context *context)
+{
+	queue_block block = ^(id queue) {
+	  MSG1(void, queue, "performWithContext:", struct frame_context *,
+	       context);
+	};
+
+	MSG1(void, bar, "accessingLockedEventQueue:", queue_block, block);
+}
+
+static void
+run_post_update(id bar)
+{
+	queue_block block = ^(id queue) {
+	  MSG(void, queue, "performPostUpdateBlocks");
+	};
+
+	MSG1(void, bar, "accessingLockedEventQueue:", queue_block, block);
+}
+
 static unsigned char
 service(id bar, SEL selector, struct frame_context *context,
         unsigned char *show, void *transaction)
 {
+	struct frame_context local = { 0, 0 };
+	struct frame_context *ctx = context ? context : &local;
+	unsigned char again;
 	unsigned char result;
 
 	dispatch_group_enter(mak4_calls());
+	if (__atomic_load_n(&retired, __ATOMIC_ACQUIRE) && bar == dock) {
+		MSG1(void, bar, "setNeedUpdate:", unsigned char, 0);
+		ctx->updated = 0;
+		ctx->flags = 6;
+		if (show)
+			*show = 0;
+		run_events(bar, ctx);
+		MSG(void, bar, "garbageCollectTilesToDelete");
+		if (mak4_minimize_service())
+			ctx->updated = 1;
+		run_post_update(bar);
+		again = (unsigned char)(mak4_minimize_pending() != 0 ||
+		                        !events_empty(bar));
+		if (again)
+			MSG1(void, bar, "setNeedUpdate:", unsigned char, 1);
+		__atomic_add_fetch(&services, 1, __ATOMIC_RELAXED);
+		dispatch_group_leave(mak4_calls());
+		return again;
+	}
 	result = ((unsigned char (*)(id, SEL, void *, unsigned char *,
 	                             void *))producer_original)(
 		bar, selector, context, show, transaction);
-	if (retired && bar == dock) {
-		if (show)
-			*show = 0;
-		if (mak4_minimize_service())
-			context->updated = 1;
-		__atomic_add_fetch(&services, 1, __ATOMIC_RELAXED);
-		result = (unsigned char)(result || context->updated);
-	}
 	dispatch_group_leave(mak4_calls());
 	return result;
 }
@@ -53,6 +102,14 @@ update(id bar, SEL selector, double time, void *context)
 
 	dispatch_group_enter(mak4_calls());
 	pthread_mutex_lock(&frame_lock);
+	if (__atomic_load_n(&retired, __ATOMIC_ACQUIRE) && bar == dock &&
+	    !mak4_minimize_pending() && events_empty(bar)) {
+		held++;
+		MSG1(void, bar, "setNeedUpdate:", unsigned char, 0);
+		pthread_mutex_unlock(&frame_lock);
+		dispatch_group_leave(mak4_calls());
+		return 0;
+	}
 	result = ((unsigned char (*)(id, SEL, double, void *))update_original)(
 		bar, selector, time, context);
 	pthread_mutex_unlock(&frame_lock);
@@ -92,8 +149,10 @@ dock_frames_retire(const char **error)
 	if (!update_method || !producer ||
 	    !dock_method(bar, "animationThread", "@16@0:8") ||
 	    !dock_method(bar, "accessingLockedEventQueue:", "v24@0:8@?16") ||
+	    !dock_method(bar, "garbageCollectTilesToDelete", "v16@0:8") ||
 	    !dock_method(queue, "isEmpty", "B16@0:8") ||
 	    !dock_method(queue, "performWithContext:", "v24@0:8^{?=BI}16") ||
+	    !dock_method(queue, "performPostUpdateBlocks", "v16@0:8") ||
 	    !dock_method(bar, "setNeedUpdate:", "v20@0:8B16") ||
 	    !dock_method(thread, "wakeup", "v16@0:8"))
 		return (*error = "Dock animation methods unavailable"), -1;
@@ -119,7 +178,7 @@ dock_frames_retire(const char **error)
 	}
 	held = 0;
 	__atomic_store_n(&services, 0, __ATOMIC_RELAXED);
-	retired = 1;
+	__atomic_store_n(&retired, 1, __ATOMIC_RELEASE);
 	pthread_mutex_unlock(&frame_lock);
 	return 0;
 fail:
@@ -140,7 +199,7 @@ dock_frames_restore(void)
 	thread = MSG(id, MSG(id, dock, "animationThread"), "retain");
 	mak4_minimize_stop();
 	dock_lifecycle_restore();
-	retired = 0;
+	__atomic_store_n(&retired, 0, __ATOMIC_RELEASE);
 	MSG1(void, dock, "setNeedUpdate:", unsigned char, 1);
 	unhook();
 	pthread_mutex_unlock(&frame_lock);
@@ -151,7 +210,8 @@ dock_frames_restore(void)
 int
 dock_frames_retired(void)
 {
-	return retired && dock_lifecycle_retired();
+	return __atomic_load_n(&retired, __ATOMIC_ACQUIRE) &&
+	       dock_lifecycle_retired();
 }
 
 unsigned long
