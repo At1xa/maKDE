@@ -52,6 +52,7 @@
 #include "status-lifecycle.h"
 #include "status-model.h"
 #include "status-contract.h"
+#include "status-banner.h"
 #include "status-scene.h"
 #include "status-order.h"
 #include "status-accessibility.h"
@@ -158,11 +159,9 @@ static const short wakesubtype = 0x4d34;
 
 static struct mak4_hook backgroundhook, monitorhook, popuphook;
 static const char *const moduleclassname = "ControlCenterApp.ModuleWindow";
-static const char *const bannerclassname = "ControlCenterApp.SystemBannerWindow";
 static const char *const topleftencoding = "v32@0:8{CGPoint=dd}16";
-static const char *const setframeencoding = "v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48";
 static const char *const monitorencoding = "@32@0:8Q16@?24";
-static struct mb_addhook modulehook, modulekeyhook, bannerhook;
+static struct mb_addhook modulehook, modulekeyhook;
 static const char replacedkey = 0;
 
 static void schedulelayout(void);
@@ -884,52 +883,90 @@ static BOOL modulecanbecomekey(id self, SEL selector) {
 	return installed ? NO : ((BOOL (*)(id, SEL))mb_addhook_next(&modulekeyhook, selector))(self, selector);
 }
 
-static id ivarobj(id obj, const char *name) {
-	Ivar iv = obj ? class_getInstanceVariable(object_getClass(obj), name) : NULL;
+/* Reads an object-valued instance variable by exact name, or nil. */
+static id
+ivarobj(id obj, const char *name)
+{
+	Ivar iv;
+
+	iv = obj ? class_getInstanceVariable(object_getClass(obj), name) :
+	           NULL;
 	return iv ? object_getIvar(obj, iv) : 0;
 }
 
-static id bannerentry(id window) {
-	id controller = ivarobj(window, "controller");
-	id item = ivarobj(controller, "statusItem");
-	id sceneid = ivarobj(item, "_sceneIdentifier");
-	id fallback = 0;
-	for (unsigned long i = 0; i < mak4_count(entries); i++) {
-		id entry = mak4_at(entries, i);
-		Entry *d = data(entry);
-		if (!slotshown(entry)) continue;
-		if ((item && itemof(entry) == item) || (sceneid && d->scene && mb_eq(d->scene, sceneid)))
-			return entry;
-		if (!fallback && d->applet && !strcmp(d->applet, "controlcenter"))
-			fallback = entry;
-	}
-	return fallback;
+/* Copies entry's visible panel tray slot bounds into out. */
+static int
+bannerentryslot(id entry, struct mak4_banner_slot *out)
+{
+	Entry *d = data(entry);
+
+	if (!slotshown(entry) || empty(d->panelSlot))
+		return 0;
+	out->x = d->panelSlot.origin.x;
+	out->y = d->panelSlot.origin.y;
+	out->w = d->panelSlot.size.width;
+	out->h = d->panelSlot.size.height;
+	out->edge = d->popupEdge;
+	out->spacing = d->popupSpacing;
+	out->valid = 1;
+	return 1;
 }
 
-static void bannersetframe(id self, SEL selector, CGRect frame, BOOL display) {
-	IMP next = mb_addhook_next(&bannerhook, selector);
-	id entry;
-	if (installed && entries && frame.size.width > 0 && frame.size.height > 0 && (entry = bannerentry(self))) {
-		Entry *d = data(entry);
-		CGRect screen = MSG(CGRect, slotscreen(entry), "frame");
-		int top = CGRectGetMidY(d->panelSlot) >= CGRectGetMidY(screen);
-		CGFloat edge = !isnan(d->popupEdge) ? d->popupEdge : top ? CGRectGetMinY(d->panelSlot) : CGRectGetMaxY(d->panelSlot);
-		struct PopupMargin margin = {0};
-		CGPoint pt = popup_place(d->panelSlot, edge, screen, frame.size, margin, d->popupSpacing);
-		frame.origin.x = pt.x;
-		frame.origin.y = pt.y - frame.size.height;
+/* Matches a local SystemBannerWindow against visible hosted tray entries. */
+static int
+bannerlocal(void *window, struct mak4_banner_slot *out)
+{
+	id controller, item, sceneid, entry;
+	Entry *d;
+	unsigned long i;
+
+	controller = ivarobj((id)window, "controller");
+	item = ivarobj(controller, "statusItem");
+	sceneid = ivarobj(item, "_sceneIdentifier");
+	for (i = 0; i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
+		d = data(entry);
+		if ((item && itemof(entry) == item) ||
+		    (sceneid && d->scene && mb_eq(d->scene, sceneid)))
+			return bannerentryslot(entry, out);
 	}
-	((void (*)(id, SEL, CGRect, BOOL))next)(self, selector, frame, display);
+	return 0;
+}
+
+/* Emits each visible hosted tray entry slot for cross-process banner sync. */
+static void
+bannerwalkslots(mak4_banner_emit_fn emit, void *ctx)
+{
+	unsigned long i;
+	id entry, item, autosave, scene, applet;
+	Entry *d;
+	struct mak4_banner_slot slot;
+	const char *ap, *sc, *au;
+
+	for (i = 0; i < mak4_count(entries); i++) {
+		entry = mak4_at(entries, i);
+		if (!bannerentryslot(entry, &slot))
+			continue;
+		d = data(entry);
+		item = itemof(entry);
+		autosave = item ? MSG(id, item, "autosaveName") : 0;
+		scene = d->scene ? d->scene :
+		                   ivarobj(item, "_sceneIdentifier");
+		applet = d->applet ?
+		                 0 :
+		                 viewstring(controlview(d), "mak4TrayApplet");
+		ap = d->applet ? d->applet : (applet ? mb_utf8(applet) : NULL);
+		sc = scene ? mb_utf8(scene) : NULL;
+		au = autosave && mak4_length(autosave) ? mb_utf8(autosave) :
+		                                         NULL;
+		emit(ap, sc, au, &slot, ctx);
+	}
 }
 
 static int hookmodules(void) {
-	Class type = objc_getClass(moduleclassname), banner = objc_getClass(bannerclassname), window = objc_getClass("NSWindow");
+	Class type = objc_getClass(moduleclassname), window = objc_getClass("NSWindow");
 	Method basem = class_getInstanceMethod(window, sel_registerName("setFrameTopLeftPoint:"));
-	Method framebase = class_getInstanceMethod(window, sel_registerName("setFrame:display:"));
 	int ok;
-	if (banner && !bannerhook.hooked && framebase && MSG1(BOOL, (id)banner, "isSubclassOfClass:", Class, window) &&
-	    !strcmp(method_getTypeEncoding(framebase), setframeencoding))
-		mb_addhook_install(&bannerhook, banner, "setFrame:display:", setframeencoding, (IMP)bannersetframe);
 	if (modulehook.hooked)
 		return 1;
 	if (!type || !basem || !MSG1(BOOL, (id)type, "isSubclassOfClass:", Class, window) ||
@@ -944,7 +981,6 @@ static void unhookmodules(int final) {
 	mak4_assign(&modules, 0);
 	mak4_assign(&moduleanchors, 0);
 	mb_addhook_remove(&modulehook, "setFrameTopLeftPoint:", (IMP)modulesettopleft, final);
-	mb_addhook_remove(&bannerhook, "setFrame:display:", (IMP)bannersetframe, final);
 }
 
 static id viewtree(id view, unsigned depth, unsigned *remaining) {
@@ -2069,6 +2105,7 @@ schedulelayout(void)
 
 static void unhookall(int final) {
 	unhookmodules(final);
+	mak4_status_banner_uninstall(final);
 	mb_addhook_remove(&modulekeyhook, "canBecomeKeyWindow", (IMP)modulecanbecomekey, final);
 	mak4_hook_remove(&monitorhook);
 	mak4_hook_remove(&popuphook);
@@ -2132,6 +2169,7 @@ restore(int keepcache)
 	mak4_status_retry_cancel(&pixelretry);
 	clocksback();
 	inertscenesback();
+	mak4_status_banner_clear_slots();
 	mak4_status_agent_restore();
 	removepairs(&panelobservers);
 	if (announcedwidth >= 0) pubmsg("status", format("%d -1", (int)getpid()), 0);
@@ -2277,6 +2315,7 @@ statusline(void)
 	    "panelSpace=%llu, skipped=%lu, adopted=%lu, layouts=%lu, "
 	    "presses=%lu, modulePlacements=%lu, recentPresses=%s, presents=%lu, "
 	    "unsupported=%lu, drags=%lu, keptClasses=%lu, moduleHook=%s, "
+	    "bannerHook=%s, bannerPlacements=%lu, "
 	    "bounded=%lu, sourceContexts=%lu, trayPublishes=%lu, observers=%lu, "
 	    "lifecycleItems=%lu, lifecycleError=%s, recentEvents=%s.\n", installed ? "PASS:" : "ERROR:",
 	    installed ? "on" : "off", mak4_count(entries), customs, rasters,
@@ -2288,7 +2327,9 @@ statusline(void)
 	    llround(panelright), (unsigned long long)panelspace, skipped,
 	    autoadopted, layouts, hostpresses, moduleplacements,
 	    mb_utf8(joined(recentpresses)), presents, unsupported, drags,
-	    keptclasses, modulestate, bounded, sourcecontexts, traypublishes,
+	    keptclasses, modulestate, mak4_status_banner_state(),
+	    mak4_status_banner_placements(), bounded, sourcecontexts,
+	    traypublishes,
 	    observing, lifecycleitems, mak4_status_lifecycle_error(), mb_utf8(joined(recentevents))) < 0)
 		return NULL;
 	return result;
@@ -2540,6 +2581,7 @@ static void applysourcelayout(id frames) {
 		(data(entry)->raster || data(entry)->scene ? placeraster : placesourceentry)(entry, frames);
 	}
 	CFRelease(copy);
+	mak4_status_banner_publish_slots();
 }
 
 static void resetpixels(int unbind) {
@@ -2776,6 +2818,7 @@ set(const char *path)
 		mak4_assign(&moduleanchors, mb_weakmap());
 	} else if (hostcustom)
 		modulestate = "unavailable";
+	mak4_status_banner_install(bannerlocal, bannerwalkslots);
 	installed = 1;
 	if (hostbuttons && !restrictedowner()) mak4_status_lifecycle_hook(schedulelayout, hostcustom);
 	mb_setassoc(NSApp, retirekey(), (id)retireblock);
@@ -2787,7 +2830,9 @@ set(const char *path)
 	    ^(id n) { (void)n; if (installed) { scenesdirty = 1; schedulelayout(); } });
 	mak4_assign(&rejected, mb_weakset());
 	observenewitems();
+	mak4_status_banner_retire_guard(1);
 	mak4_status_agent_retire();
+	mak4_status_banner_retire_guard(0);
 	adopt();
 	layout();
 	return NULL;
@@ -2922,7 +2967,8 @@ static int ready(void) {
 		return 0;
 	if (!mak4_status_entry_clear() || !mak4_status_slot_clear() ||
 	    !mak4_hosted_panel_clear() || !mak4_status_views_clear() ||
-	    !mak4_status_agent_ready() || !disposeproxies())
+	    !mak4_status_agent_ready() || !mak4_status_banner_ready() ||
+	    !disposeproxies())
 		return 0;
 	mak4_status_lifecycle_clear();
 	mak4_assign(&observers, 0);
