@@ -173,27 +173,51 @@ static void animation(NSDictionary *docked, const struct mak4_space_target *targ
 	MAK4PanelBackground *background = [MAK4PanelBackground new];
 	NSMutableDictionary *config = [merged(docked, @{@"integrated": @YES, @"floating": @YES}) mutableCopy];
 	NSScreen *screen = targets[0].screen; NSRect envelope, rf, rd, rfs;
-	int fixed = 1, thickness = 1, images = 1, immediate = 1;
+	int fixed = 1, thickness = 1, smooth = 1, cached = 1, immediate = 1;
 	NSDictionary *blurCfg = merged(config, @{@"blurStrength": @5});
-	NSVisualEffectView *fx; CALayer *backdrop;
+	NSVisualEffectView *fx; CALayer *backdrop, *frameLayer;
+	CGImageRef floatingImg = NULL, dockedImg = NULL;
+	size_t bytesBefore = 0, entriesBefore = 0, bytesMid = 0, entriesMid = 0;
+	static const double poses[] = {0.85, 0.63, 0.5, 0.37, 0.15};
+	double zero = 0.0;
+	NSString *err = nil;
 
-	check_section("Floating animation (gap 8 -> 0, 9 poses)");
+	check_section("Floating animation (continuous GPU poses 1.0 -> 0.0)");
 	mak4_panel_cache_clear(); [background prepare:config]; mak4_panel_bg_set_floatingness(1.0);
 	[background updateWithConfig:config targets:targets count:ntargets hosts:@[host] updateAppearance:YES error:nil];
 	envelope = host.frame;
-	for (int gap = 8; gap >= 0; gap--) {
-		CALayer *frame; CGImageRef image;
-		mak4_panel_bg_set_floatingness(gap / 8.0);
-		[background updateWithConfig:config targets:targets count:ntargets hosts:@[host] updateAppearance:YES error:nil];
+	frameLayer = layersOf(background, host)[MAK4_PANEL_BG_SHADOW_LAYERS];
+	floatingImg = (__bridge CGImageRef)frameLayer.contents;
+	check_that(floatingImg &&
+	    CGImageGetWidth(floatingImg) == (size_t)llround(NSWidth(frameLayer.frame) * screen.backingScaleFactor) &&
+	    CGImageGetHeight(floatingImg) == (size_t)llround(48 * screen.backingScaleFactor) &&
+	    CGRectEqualToRect(frameLayer.contentsCenter, CGRectMake(0, 0, 1, 1)),
+	    "Floating endpoint publishes artwork at display pixel size without stretching");
+	mak4_panel_cache_usage(&bytesBefore, &entriesBefore);
+
+	for (size_t pi = 0; pi < TEST_LEN(poses); pi++) {
+		double p = poses[pi], expectedW = NSWidth(screen.frame) - 2.0 * MAK4_PANEL_FLOATING_GAP * p;
+		check_that([background updatePoses:&p count:1], "updatePoses updates continuous pose");
 		fixed &= NSEqualRects(host.frame, envelope);
-		frame = layersOf(background, host)[MAK4_PANEL_BG_SHADOW_LAYERS]; image = (__bridge CGImageRef)frame.contents;
-		thickness &= (NSHeight(frame.frame) == 48);
-		images &= (image && CGImageGetWidth(image) == (size_t)llround(NSWidth(frame.frame) * screen.backingScaleFactor) &&
-		    CGImageGetHeight(image) == (size_t)llround(48 * screen.backingScaleFactor));
+		thickness &= (NSHeight(frameLayer.frame) == 48);
+		smooth &= fabs(NSWidth(frameLayer.frame) - expectedW) < 1e-6;
+		cached &= ((__bridge CGImageRef)frameLayer.contents == floatingImg) &&
+		    (CGRectGetWidth(frameLayer.contentsCenter) < 1.0);
 	}
+	mak4_panel_cache_usage(&bytesMid, &entriesMid);
 	check_that(fixed, "the host window frame stays fixed while docking");
-	check_that(thickness, "the body stays 48 pt for every pose");
-	check_that(images, "Every floating pose publishes artwork at the display pixel size");
+	check_that(thickness, "the body stays 48 pt for every continuous pose");
+	check_that(smooth, "continuous poses interpolate panel width sub-pixel smoothly");
+	check_that(cached && entriesMid == entriesBefore && bytesMid == bytesBefore,
+	    "Intermediate GPU poses reuse floating endpoint artwork with 3-slice contentsCenter and zero CPU raster growth");
+	check_that([background updatePoses:&zero count:1], "updatePoses settles at docked pose 0.0");
+	dockedImg = (__bridge CGImageRef)frameLayer.contents;
+	check_that(dockedImg && dockedImg != floatingImg &&
+	    CGImageGetWidth(dockedImg) == (size_t)llround(NSWidth(screen.frame) * screen.backingScaleFactor) &&
+	    CGRectEqualToRect(frameLayer.contentsCenter, CGRectMake(0, 0, 1, 1)),
+	    "Docked endpoint switches to full-width artwork with unit contentsCenter");
+	check_that(![background updateWithConfig:config targets:targets count:1 hosts:@[] updateAppearance:NO error:&err] &&
+	    err.length > 0, "Mismatched host/target counts fail cleanly without NSCAssert");
 	mak4_panel_bg_set_floatingness(1.0); rf = mak4_panel_bg_coverage_region(config, screen, NO);
 	mak4_panel_bg_set_floatingness(0.0); rd = mak4_panel_bg_coverage_region(config, screen, NO);
 	rfs = mak4_panel_bg_coverage_region(config, screen, YES);
@@ -206,12 +230,16 @@ static void animation(NSDictionary *docked, const struct mak4_space_target *targ
 	fx = (NSVisualEffectView *)[background contentInPanel:host].subviews.firstObject;
 	check_that(fx.wantsLayer && fx.layer != nil, "Panel effect view becomes layer-backed immediately on installation");
 	if (mak4_panel_material_owned(fx) && fx.layer.sublayers.count == 1) {
+		double mid = 0.5;
 		backdrop = fx.layer.sublayers.firstObject;
 		immediate &= NSEqualSizes(backdrop.frame.size, fx.frame.size);
-		mak4_panel_bg_set_floatingness(0.0);
-		[background updateWithConfig:blurCfg targets:targets count:ntargets hosts:@[host] updateAppearance:NO error:nil];
-		immediate &= NSEqualSizes(backdrop.frame.size, fx.frame.size);
-		check_that(immediate, "Backdrop layer attaches and resizes synchronously with the panel frame");
+		[background updatePoses:&mid count:1];
+		immediate &= NSEqualSizes(backdrop.frame.size, fx.frame.size) &&
+		    (!backdrop.mask || NSEqualSizes(backdrop.mask.frame.size, fx.frame.size));
+		[background updatePoses:&zero count:1];
+		immediate &= NSEqualSizes(backdrop.frame.size, fx.frame.size) &&
+		    (!backdrop.mask || NSEqualSizes(backdrop.mask.frame.size, fx.frame.size));
+		check_that(immediate, "Backdrop and mask layers resize synchronously with continuous panel poses");
 	}
 	mak4_panel_bg_set_floatingness(1.0); [background clear];
 }

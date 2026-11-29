@@ -36,8 +36,8 @@ static void advance(struct mak4_dock_session *, int);
 static void release(struct mak4_dock_session *s) {
 	if (__atomic_sub_fetch(&s->references, 1, __ATOMIC_ACQ_REL)) return;
 	if (s->target) CFRelease(s->target);
-	Block_release(s->finished);
-	dispatch_release(s->queue);
+	if (s->finished) Block_release(s->finished);
+	if (s->queue) dispatch_release(s->queue);
 	free(s->root); free(s->state); free(s);
 }
 
@@ -87,7 +87,7 @@ static void complete(struct mak4_dock_session *s, int ok) {
 	}
 	__atomic_add_fetch(&s->references, 1, __ATOMIC_RELAXED);
 	dispatch_async(dispatch_get_main_queue(), ^{
-		if (!s->stopped) s->finished(ok);
+		if (!s->stopped && s->finished) s->finished(ok);
 		release(s);
 	});
 }
@@ -110,8 +110,27 @@ static void inject(struct mak4_dock_session *s) {
 	snprintf(pid, sizeof(pid), "%d", s->dock);
 	if (posix_spawn(&child, exe, NULL, NULL, argv, environ)) { complete(s, 0); return; }
 	__atomic_add_fetch(&s->references, 1, __ATOMIC_RELAXED);
-	if (!(ex = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)child, DISPATCH_PROC_EXIT, s->queue)))
-		abort();
+	ex = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC,
+	    (uintptr_t)child, DISPATCH_PROC_EXIT, s->queue);
+	if (!ex) {
+		int st = 0;
+		pid_t reaped;
+		fprintf(stderr,
+		    "Panel: cannot watch mak4-inject %d; waiting\n",
+		    (int)child);
+		do {
+			reaped = waitpid(child, &st, 0);
+		} while (reaped < 0 && errno == EINTR);
+		if (!s->stopped) {
+			if (reaped == child && WIFEXITED(st) &&
+			    !WEXITSTATUS(st))
+				advance(s, 2);
+			else
+				complete(s, 0);
+		}
+		release(s);
+		return;
+	}
 	dispatch_source_set_event_handler(ex, ^{
 		int st;
 		pid_t reaped;
@@ -149,18 +168,37 @@ static void advance(struct mak4_dock_session *s, int stage) {
 }
 
 struct mak4_dock_session *mak4_dock_session_start(const char *root, const char *state, pid_t pid, void (^finished)(int)) {
-	struct mak4_dock_session *s;
-	dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+	struct mak4_dock_session *s = NULL;
+	dispatch_queue_attr_t attr;
 
+	if (!root || !state) {
+		fprintf(stderr, "Panel: invalid dock-session paths\n");
+		goto fail;
+	}
+	attr = dispatch_queue_attr_make_with_qos_class(
+	    DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
 	if (!(s = calloc(1, sizeof(*s))) || !(s->root = strdup(root)) || !(s->state = strdup(state)) ||
-	    !(s->queue = dispatch_queue_create("org.mak4.dock-session", attr)))
-		abort();
-	s->dock = pid; s->references = 2; s->finished = Block_copy(finished);
+	    !(s->queue = dispatch_queue_create("org.mak4.dock-session", attr))) {
+		fprintf(stderr, "Panel: cannot allocate dock session\n");
+		if (s) { free(s->root); free(s->state); free(s); }
+		goto fail;
+	}
+	s->dock = pid; s->references = 2;
+	s->finished = finished ? Block_copy(finished) : NULL;
 	dispatch_async(s->queue, ^{
 		if (!s->stopped) { if (prepare(s)) advance(s, s->stage); else complete(s, 0); }
 		release(s);
 	});
 	return s;
+fail:
+	if (finished) {
+		void (^cb)(int) = Block_copy(finished);
+		dispatch_async(dispatch_get_main_queue(), ^{
+			cb(0);
+			Block_release(cb);
+		});
+	}
+	return NULL;
 }
 
 void mak4_dock_session_stop(struct mak4_dock_session *s) {
@@ -171,8 +209,11 @@ void mak4_dock_session_stop(struct mak4_dock_session *s) {
 
 void mak4_dock_session_handoff(struct mak4_dock_session *s, const char *service) {
 	char *name;
-	if (!s || s->stopped || s->stage != 4) return;
-	if (!(name = strdup(service))) abort();
+	if (!s || s->stopped || s->stage != 4 || !service) return;
+	if (!(name = strdup(service))) {
+		fprintf(stderr, "Panel: cannot copy dock handoff service name\n");
+		return;
+	}
 	__atomic_add_fetch(&s->references, 1, __ATOMIC_RELAXED);
 	dispatch_async(s->queue, ^{
 		if (!s->stopped && request(s, "server-handoff", name))

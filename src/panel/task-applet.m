@@ -1,5 +1,6 @@
 #import "task-applet.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include "../image.h"
 #include "icon-highlight.h"
@@ -14,6 +15,14 @@
 
 static void releaseImage(CGImageRef *image){if(*image)CGImageRelease(*image);}
 static void releaseContext(CGContextRef *context){if(*context)CGContextRelease(*context);}
+static void ensureTaskMenuImagesVisible(NSMenu *menu){
+ if(!menu)return;
+ SEL sel=@selector(setPreferredImageVisibility:);
+ for(NSMenuItem *item in menu.itemArray){
+  if(item.image && [item respondsToSelector:sel])((void (*)(id,SEL,NSInteger))objc_msgSend)(item,sel,1);
+  if(item.hasSubmenu)ensureTaskMenuImagesVisible(item.submenu);
+ }
+}
 static NSRect taskIconContent(NSImage *image){
  if(!image || image.size.width<=0 || image.size.height<=0)return NSZeroRect;
  static const char contentKey=0;NSValue *cached=objc_getAssociatedObject(image,&contentKey);
@@ -114,15 +123,23 @@ static NSImage *sharedFileIcon(NSString *urlString){
  _pressModifiers=event.modifierFlags;@try{[super mouseDown:event];}@finally{_pressModifiers=0;}
 }
 - (void)rightMouseDown:(NSEvent *)event{
- NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!menu)return;
- CGFloat edge=self.popupEdge?self.popupEdge():NAN;
- if(isnan(edge) || !self.window){[NSMenu popUpContextMenu:menu withEvent:event forView:self];return;}
- NSRect rect=[self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
- [menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,NSMinX(rect),edge,self.topEdge && self.topEdge()) inView:nil];
+ @try{
+  NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!menu)return;
+  ensureTaskMenuImagesVisible(menu);
+  mak4_popup_menu_prepare(menu);
+  CGFloat edge=self.popupEdge?self.popupEdge():NAN;
+  if(isnan(edge) || !self.window){[NSMenu popUpContextMenu:menu withEvent:event forView:self];return;}
+  NSRect rect=[self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
+  [menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,NSMinX(rect),edge,self.topEdge && self.topEdge()) inView:nil];
+ }@catch(NSException *error){fprintf(stderr,"Panel exception (task rightMouseDown): %s\n",error.reason.UTF8String?:"unknown");}
 }
 - (BOOL)accessibilityPerformShowMenu{
- NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!self.enabled || !menu)return NO;
- [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(self.bounds)) inView:self];return YES;
+ @try{
+  NSMenu *menu=self.contextMenu?self.contextMenu():nil;if(!self.enabled || !menu)return NO;
+  ensureTaskMenuImagesVisible(menu);
+  mak4_popup_menu_prepare(menu);
+  [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(self.bounds)) inView:self];return YES;
+ }@catch(NSException *error){fprintf(stderr,"Panel exception (task accessibilityPerformShowMenu): %s\n",error.reason.UTF8String?:"unknown");return NO;}
 }
 - (MAK4DockAction)dockAction{return (_pressModifiers & (NSEventModifierFlagCommand|NSEventModifierFlagOption))==NSEventModifierFlagCommand?MAK4DockActionReveal:MAK4DockActionOpen;}
 - (BOOL)withoutPressModifiers:(BOOL (^)(void))fn{NSEventModifierFlags s=_pressModifiers;_pressModifiers=0;@try{return fn();}@finally{_pressModifiers=s;}}
@@ -183,7 +200,7 @@ static NSImage *sharedFileIcon(NSString *urlString){
 }
 - (void)setFinderIcon:(NSImage *)icon{_finderIcon=icon;for(NSDictionary *item in _items)if([item[@"bundleIdentifier"] isEqual:@"com.apple.finder"])_buttons[item[@"id"]].iconImage=icon ?: _icons[item[@"id"]];self.needsDisplay=YES;}
 - (void)setColorsFile:(NSString *)path{_colorsFile=[path copy];_badgeColors=mak4_badge_colors(path.fileSystemRepresentation);for(MAK4TaskButton *b in _buttons.allValues){b.badgeColors=_badgeColors;b.needsDisplay=YES;}}
-- (void)setRenderingScale:(CGFloat)scale{NSParameterAssert(scale==0 || scale==1 || scale==2);if(_renderingScale!=scale){_renderingScale=scale;self.needsLayout=YES;}}
+- (void)setRenderingScale:(CGFloat)scale{if(scale!=0 && scale!=1 && scale!=2){fprintf(stderr,"Panel: invalid task applet scale %g\n",(double)scale);return;}if(_renderingScale!=scale){_renderingScale=scale;self.needsLayout=YES;}}
 - (void)setTopEdge:(BOOL)top{if(_topEdge!=top){_topEdge=top;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}}
 - (void)setLauncherInset:(CGFloat)inset{if(_launcherInset!=inset){_launcherInset=inset;[self invalidateIntrinsicContentSize];self.needsLayout=YES;}}
 static BOOL isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isEqual:@"com.apple.finder"];}
@@ -234,7 +251,7 @@ static BOOL isLauncher(NSDictionary *item){return [item[@"bundleIdentifier"] isE
  __weak MAK4TaskApplet *weak=self;
  [_model performAction:action item:button.identity completion:^(NSError *error){MAK4TaskApplet *o=weak;if(error && o.activationFailed)o.activationFailed(error);}];
 }
-- (void)start{if(_subscription)return;__weak MAK4TaskApplet *weak=self;_subscription=[_model subscribe:^(NSArray *items,NSUInteger rev){(void)rev;weak.items=items;}];}
+- (void)start{if(_subscription)return;__weak MAK4TaskApplet *weak=self;_subscription=[_model subscribe:^(NSArray *items,NSUInteger rev){(void)rev;@try{weak.items=items;}@catch(NSException *error){fprintf(stderr,"Panel exception (task applet items): %s\n",error.reason.UTF8String?:"unknown");}}];}
 - (void)stop{if(_subscription){[_model unsubscribe:_subscription];_subscription=nil;}}
 - (void)dealloc{mak4_task_art_close(_theme);if(_subscription)[_model unsubscribe:_subscription];for(NSButton *b in _buttons.allValues){b.enabled=NO;b.target=nil;b.action=NULL;}}
 @end

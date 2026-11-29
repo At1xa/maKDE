@@ -42,7 +42,9 @@ void mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque,
 
 - (void)addTarget:(const struct mak4_space_target *)target;
 - (NSRect)baseFrameAtIndex:(size_t)index;
+- (NSRect)panelFrameAtIndex:(size_t)index;
 - (void)setPoses:(const double *)poses count:(size_t)count;
+- (BOOL)updatePoses:(const double *)poses count:(size_t)count;
 
 + (dispatch_group_t)prepareAsync:(NSDictionary *)config;
 - (void)prepare:(NSDictionary *)config;

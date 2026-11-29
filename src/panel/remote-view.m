@@ -117,33 +117,39 @@ static NSString *optStr(id v) { return [v isKindOfClass:NSString.class] ? v : ni
 }
 
 - (BOOL)showInputSources {
-	NSDictionary *filter = @{
-	    (__bridge NSString *)kTISPropertyInputSourceCategory: (__bridge NSString *)kTISCategoryKeyboardInputSource,
-	    (__bridge NSString *)kTISPropertyInputSourceIsSelectCapable: @YES
-	};
-	NSArray *sources = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false));
-	id current = CFBridgingRelease(TISCopyCurrentKeyboardInputSource());
-	NSMenu *menu;
-	NSRect slot;
-	if (!sources.count || !self.window.screen || !self.popupEdge) return NO;
-	menu = [NSMenu new];
-	for (id source in sources) {
-		NSString *title = (__bridge NSString *)TISGetInputSourceProperty(
-		    (__bridge TISInputSourceRef)source, kTISPropertyLocalizedName);
-		NSMenuItem *item;
-		if (!title.length) continue;
-		item = [menu addItemWithTitle:title action:@selector(selectInputSource:) keyEquivalent:@""];
-		item.target = self;
-		item.representedObject = source;
-		item.state = [source isEqual:current] ? NSControlStateValueOn : NSControlStateValueOff;
+	@try {
+		NSDictionary *filter = @{
+		    (__bridge NSString *)kTISPropertyInputSourceCategory: (__bridge NSString *)kTISCategoryKeyboardInputSource,
+		    (__bridge NSString *)kTISPropertyInputSourceIsSelectCapable: @YES
+		};
+		NSArray *sources = CFBridgingRelease(TISCreateInputSourceList((__bridge CFDictionaryRef)filter, false));
+		id current = CFBridgingRelease(TISCopyCurrentKeyboardInputSource());
+		NSMenu *menu;
+		NSRect slot;
+		if (!sources.count || !self.window.screen || !self.popupEdge) return NO;
+		menu = [NSMenu new];
+		for (id source in sources) {
+			NSString *title = (__bridge NSString *)TISGetInputSourceProperty(
+			    (__bridge TISInputSourceRef)source, kTISPropertyLocalizedName);
+			NSMenuItem *item;
+			if (!title.length) continue;
+			item = [menu addItemWithTitle:title action:@selector(selectInputSource:) keyEquivalent:@""];
+			item.target = self;
+			item.representedObject = source;
+			item.state = [source isEqual:current] ? NSControlStateValueOn : NSControlStateValueOff;
+		}
+		if (!menu.numberOfItems) return NO;
+		slot = [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
+		mak4_popup_menu_prepare(menu);
+		[menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,
+		    NSMidX(slot) - menu.size.width / 2, self.popupEdge(),
+		    NSMidY(slot) >= NSMidY(self.window.screen.frame)) inView:nil];
+		return YES;
+	} @catch (NSException *error) {
+		fprintf(stderr, "Panel exception (showInputSources): %s\n",
+		    error.reason.UTF8String ?: "unknown");
+		return NO;
 	}
-	if (!menu.numberOfItems) return NO;
-	slot = [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];
-	mak4_popup_menu_prepare(menu);
-	[menu popUpMenuPositioningItem:nil atLocation:mak4_popup_menu_location(menu,
-	    NSMidX(slot) - menu.size.width / 2, self.popupEdge(),
-	    NSMidY(slot) >= NSMidY(self.window.screen.frame)) inView:nil];
-	return YES;
 }
 
 - (void)updateInput {
@@ -191,36 +197,41 @@ static NSString *hex_characters(NSEvent *event) {
 }
 
 - (void)forward:(NSEvent *)event {
-	NSPoint point;
-	double deltaY = 0, deltaX = 0;
-	long clicks = 1, button = 0;
-	unsigned keycode = 0;
-	if (!self.takesInput) return;
-	point = [self convertPoint:event.locationInWindow fromView:nil];
-	if (self.localKeyboard) {
-		if (event.type == NSEventTypeLeftMouseUp && NSPointInRect(point, self.bounds)) [self showInputSources];
-		return;
+	@try {
+		NSPoint point;
+		double deltaY = 0, deltaX = 0;
+		long clicks = 1, button = 0;
+		unsigned keycode = 0;
+		if (!self.takesInput) return;
+		point = [self convertPoint:event.locationInWindow fromView:nil];
+		if (self.localKeyboard) {
+			if (event.type == NSEventTypeLeftMouseUp && NSPointInRect(point, self.bounds)) [self showInputSources];
+			return;
+		}
+		switch (event.type) {
+		case NSEventTypeScrollWheel:
+			deltaY = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.deltaY;
+			deltaX = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : event.deltaX;
+			break;
+		case NSEventTypeLeftMouseDown: case NSEventTypeLeftMouseUp:
+		case NSEventTypeRightMouseDown: case NSEventTypeRightMouseUp:
+		case NSEventTypeOtherMouseDown: case NSEventTypeOtherMouseUp:
+			clicks = (long)event.clickCount; button = (long)event.buttonNumber; break;
+		case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
+			button = (long)event.buttonNumber; break;
+		case NSEventTypeKeyDown: case NSEventTypeKeyUp: case NSEventTypeFlagsChanged:
+			keycode = (unsigned)event.keyCode; break;
+		default: break;
+		}
+		[self sendStatusCommand:"remote-input"
+		    argument:[NSString stringWithFormat:@"%ld %lu %.3f %.3f %.6f %.3f %.3f %ld %ld %lu %u %@",
+		        (long)self.sourceWindow, (unsigned long)event.type, point.x, point.y,
+		        event.timestamp, deltaY, deltaX, clicks, button,
+		        (unsigned long)event.modifierFlags, keycode, hex_characters(event)]];
+	} @catch (NSException *error) {
+		fprintf(stderr, "Panel exception (remote forward): %s\n",
+		    error.reason.UTF8String ?: "unknown");
 	}
-	switch (event.type) {
-	case NSEventTypeScrollWheel:
-		deltaY = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY : event.deltaY;
-		deltaX = event.hasPreciseScrollingDeltas ? event.scrollingDeltaX : event.deltaX;
-		break;
-	case NSEventTypeLeftMouseDown: case NSEventTypeLeftMouseUp:
-	case NSEventTypeRightMouseDown: case NSEventTypeRightMouseUp:
-	case NSEventTypeOtherMouseDown: case NSEventTypeOtherMouseUp:
-		clicks = (long)event.clickCount; button = (long)event.buttonNumber; break;
-	case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
-		button = (long)event.buttonNumber; break;
-	case NSEventTypeKeyDown: case NSEventTypeKeyUp: case NSEventTypeFlagsChanged:
-		keycode = (unsigned)event.keyCode; break;
-	default: break;
-	}
-	[self sendStatusCommand:"remote-input"
-	    argument:[NSString stringWithFormat:@"%ld %lu %.3f %.3f %.6f %.3f %.3f %ld %ld %lu %u %@",
-	        (long)self.sourceWindow, (unsigned long)event.type, point.x, point.y,
-	        event.timestamp, deltaY, deltaX, clicks, button,
-	        (unsigned long)event.modifierFlags, keycode, hex_characters(event)]];
 }
 
 - (BOOL)sendStatusCommand:(const char *)verb argument:(NSString *)argument {

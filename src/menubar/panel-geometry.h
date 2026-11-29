@@ -21,6 +21,10 @@ struct mak4_panel_rect { int x, y, w, h; };
 struct mak4_panel_insets { int left, top, right, bottom; };
 struct mak4_panel_size { double w, h; };
 struct mak4_panel_rectf { double x, y, w, h; };
+struct mak4_panel_continuous {
+	struct mak4_panel_rectf window, frame;
+	unsigned borders;
+};
 struct mak4_panel_config {
 	int location, thickness, length, align, offset, minLength, maxLength;
 	int floating;
@@ -42,10 +46,17 @@ extern const struct mak4_panel_config mak4_panel_default_config;
 struct mak4_panel_geometry mak4_panel_layout(struct mak4_panel_config config,
     struct mak4_panel_rect screen, int content_length,
     struct mak4_panel_insets fixed, int minimum_drawing);
+struct mak4_panel_continuous mak4_panel_layout_continuous(
+    struct mak4_panel_config config, struct mak4_panel_rect screen,
+    int content_length, struct mak4_panel_insets fixed,
+    int minimum_drawing);
 int mak4_panel_geometry_popup_edge(int location,
     struct mak4_panel_geometry geometry, int floating_applets);
 struct mak4_panel_shadow mak4_panel_shadow_layout(
     struct mak4_panel_geometry geometry,
+    const struct mak4_panel_size tiles[8], struct mak4_panel_insets hints);
+struct mak4_panel_shadow mak4_panel_shadow_layout_continuous(
+    struct mak4_panel_continuous geometry,
     const struct mak4_panel_size tiles[8], struct mak4_panel_insets hints);
 double mak4_panel_motion_value(struct mak4_panel_motion motion, double now);
 void mak4_panel_motion_retarget(struct mak4_panel_motion *motion,

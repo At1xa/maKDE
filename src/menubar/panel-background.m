@@ -189,6 +189,40 @@ struct screen_spec {
 	double scale;
 };
 
+struct panel_bg_slot {
+	struct mak4_panel_config config;
+	struct mak4_panel_insets fixed;
+	CGRect screenFrame;
+	NSRect baseFrame;
+	NSRect currentPanelRect;
+	CGFloat scale;
+	BOOL floating;
+	BOOL fullscreen;
+	int strength;
+	int saturation;
+	double pose;
+	int endpointKind;
+	double floatingWidth;
+	double capInset;
+	CGImageRef dockedFrame, floatingFrame;
+	CGImageRef dockedOpaque, floatingOpaque;
+	CGImageRef dockedMask, floatingMask;
+};
+
+static void
+release_slot(struct panel_bg_slot *s)
+{
+	if (!s) return;
+	if (s->dockedFrame) CGImageRelease(s->dockedFrame);
+	if (s->floatingFrame) CGImageRelease(s->floatingFrame);
+	if (s->dockedOpaque) CGImageRelease(s->dockedOpaque);
+	if (s->floatingOpaque) CGImageRelease(s->floatingOpaque);
+	if (s->dockedMask) CGImageRelease(s->dockedMask);
+	if (s->floatingMask) CGImageRelease(s->floatingMask);
+	memset(s, 0, sizeof(*s));
+	s->endpointKind = -1;
+}
+
 @implementation MAK4PanelBackground {
 	NSMutableArray<NSPanel *> *_windows;
 	NSMutableArray<NSValue *> *_regions;
@@ -198,18 +232,35 @@ struct screen_spec {
 	size_t _baseFrameCount;
 	double *_poses;
 	size_t _poseCount;
+	struct panel_bg_slot *_slots;
+	size_t _slotCount;
+	struct mak4_panel_shadow_assets _shadowTiles;
+	BOOL _haveShadow;
+	CGColorRef _fallbackColor;
 }
 
 - (instancetype)init {
 	if ((self = [super init])) { _windows = [NSMutableArray new]; _regions = [NSMutableArray new]; }
 	return self;
 }
-- (void)dealloc { free(_targets); free(_baseFrames); free(_poses); }
+- (void)releaseSlots {
+	for (size_t i = 0; i < _slotCount; i++) release_slot(&_slots[i]);
+	free(_slots);
+	_slots = NULL;
+	_slotCount = 0;
+}
+- (void)dealloc {
+	[self releaseSlots];
+	mak4_panel_shadow_release(&_shadowTiles);
+	if (_fallbackColor) { CGColorRelease(_fallbackColor); _fallbackColor = NULL; }
+	free(_targets); free(_baseFrames); free(_poses);
+}
 - (NSMutableArray<NSPanel *> *)windows { return _windows; }
 - (NSMutableArray<NSValue *> *)regions { return _regions; }
 - (size_t)targetCount { return _targetCount; }
 - (const struct mak4_space_target *)spaceTargets { return _targets; }
 - (NSRect)baseFrameAtIndex:(size_t)index { return index < _baseFrameCount ? _baseFrames[index] : NSZeroRect; }
+- (NSRect)panelFrameAtIndex:(size_t)index { return index < _slotCount ? _slots[index].currentPanelRect : NSZeroRect; }
 
 - (void)addTarget:(const struct mak4_space_target *)target {
 	if (!target) return;
@@ -356,22 +407,156 @@ ensure_artwork(NSPanel *panel, NSRect frame)
 }
 
 static void
-apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BOOL with_bg, CGColorRef bg)
+apply_layer_state(CALayer *layer, NSRect rect, CGRect center, CGImageRef img,
+    CGFloat scale, BOOL with_bg, CGColorRef bg, BOOL updateContents)
 {
 	if (!NSEqualRects(layer.frame, rect))
 		layer.frame = rect;
+	if (!CGRectEqualToRect(layer.contentsCenter, center))
+		layer.contentsCenter = center;
+	if (!updateContents)
+		return;
 	if (!img) {
-		layer.contents = nil;
+		if (layer.contents)
+			layer.contents = nil;
 		if (with_bg)
 			layer.backgroundColor = bg;
 		return;
 	}
 	if ((__bridge id)img != layer.contents)
 		layer.contents = (__bridge id)img;
-	layer.contentsScale = scale;
-	if (with_bg)
+	if (layer.contentsScale != scale)
+		layer.contentsScale = scale;
+	if (with_bg && layer.backgroundColor)
 		layer.backgroundColor = nil;
-	CGImageRelease(img);
+}
+
+static void
+apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
+    const struct mak4_panel_shadow_assets *tiles, BOOL haveShadow,
+    CGColorRef fallbackColor, BOOL force)
+{
+	struct mak4_panel_config cfg;
+	struct mak4_panel_rect display;
+	struct mak4_panel_continuous cg;
+	struct mak4_panel_shadow shadow = {0};
+	NSRect wRect, panelRect;
+	NSView *artwork = nil;
+	NSVisualEffectView *effect;
+	NSArray<CALayer *> *layers;
+	CALayer *frameLayer, *opaqueLayer;
+	int wantKind;
+	BOOL swapEndpoint;
+	CGRect cc;
+	CGImageRef frameImg, opaqueImg, maskImg;
+
+	if (!slot || !panel) return;
+	for (NSView *view in panel.contentView.subviews)
+		if ([view.identifier isEqual:@"mak4.panel-artwork"]) { artwork = view; break; }
+	if (!artwork || artwork.subviews.count < 2) return;
+	effect = (NSVisualEffectView *)artwork.subviews.firstObject;
+	layers = artwork.subviews.lastObject.layer.sublayers;
+	if (![effect isKindOfClass:NSVisualEffectView.class] ||
+	    layers.count < MAK4_PANEL_BG_SHADOW_LAYERS + 2)
+		return;
+	frameLayer = layers[MAK4_PANEL_BG_SHADOW_LAYERS];
+	opaqueLayer = layers[MAK4_PANEL_BG_SHADOW_LAYERS + 1];
+
+	pose = pose < 0.0 ? 0.0 : pose > 1.0 ? 1.0 : pose;
+	cfg = slot->config;
+	if (slot->floating && !slot->fullscreen)
+		cfg.floatingness = pose;
+	display = (struct mak4_panel_rect){
+	    (int)lround(CGRectGetMinX(slot->screenFrame)), 0,
+	    (int)lround(slot->screenFrame.size.width),
+	    (int)lround(slot->screenFrame.size.height)};
+	cg = mak4_panel_layout_continuous(cfg, display, display.w, slot->fixed, 0);
+	wRect = NSMakeRect(cg.window.x,
+	    CGRectGetMaxY(slot->screenFrame) - cg.window.y - cg.window.h,
+	    cg.window.w, cg.window.h);
+	panelRect = local_rect(wRect, slot->baseFrame,
+	    cg.frame.x, cg.frame.y, cg.frame.w, cg.frame.h);
+
+	wantKind = (slot->floating && !slot->fullscreen && pose > 1e-6) ? 1 : 0;
+	swapEndpoint = force || wantKind != slot->endpointKind;
+	frameImg = wantKind ? slot->floatingFrame : slot->dockedFrame;
+	opaqueImg = wantKind ? slot->floatingOpaque : slot->dockedOpaque;
+	maskImg = wantKind ? slot->floatingMask : slot->dockedMask;
+
+	if (wantKind && slot->floatingWidth > 0 &&
+	    fabs(NSWidth(panelRect) - slot->floatingWidth) > 1e-3) {
+		double cap = slot->capInset / slot->floatingWidth;
+		if (cap > 0.0 && cap < 0.49)
+			cc = CGRectMake(cap, 0.0, 1.0 - 2.0 * cap, 1.0);
+		else
+			cc = CGRectMake(0.0, 0.0, 1.0, 1.0);
+	} else {
+		cc = CGRectMake(0.0, 0.0, 1.0, 1.0);
+	}
+
+	if (!NSEqualRects(effect.frame, panelRect))
+		effect.frame = panelRect;
+	if (swapEndpoint) {
+		effect.identifier = [NSString stringWithFormat:@"%d/%d/%d/%p",
+		    slot->strength, slot->saturation, wantKind, maskImg];
+		if (!mak4_panel_material_configure(effect, slot->strength,
+		        slot->saturation, maskImg, NSSizeToCGSize(panelRect.size),
+		        slot->scale))
+			fprintf(stderr, "Panel: cannot configure panel material\n");
+	} else {
+		mak4_panel_material_resize(effect, NSSizeToCGSize(panelRect.size));
+	}
+
+	if (haveShadow && tiles) {
+		struct mak4_panel_size sizes[8];
+		struct mak4_panel_insets hints = {
+		    tiles->hints[0], tiles->hints[1], tiles->hints[2], tiles->hints[3]};
+		for (int t = 0; t < 8; t++)
+			sizes[t] = (struct mak4_panel_size){tiles->sizes[t][0], tiles->sizes[t][1]};
+		shadow = mak4_panel_shadow_layout_continuous(cg, sizes, hints);
+	}
+	for (int t = 0; t < MAK4_PANEL_BG_SHADOW_LAYERS; t++) {
+		CALayer *tile = layers[t];
+		struct mak4_panel_shadow_tile st = shadow.tiles[t];
+		double tw, th;
+		NSRect dest;
+		CGRect crop;
+
+		if (!haveShadow || !(st.dest.w > 0 && st.dest.h > 0)) {
+			if (tile.contents) tile.contents = nil;
+			if (!tile.hidden) tile.hidden = YES;
+			continue;
+		}
+		tw = tiles->sizes[t][0];
+		th = tiles->sizes[t][1];
+		dest = local_rect(wRect, slot->baseFrame,
+		    st.dest.x, st.dest.y, st.dest.w, st.dest.h);
+		crop = CGRectMake(st.crop.x / tw, 1.0 - (st.crop.y + st.crop.h) / th,
+		    st.crop.w / tw, st.crop.h / th);
+		if (tile.hidden) tile.hidden = NO;
+		if (!NSEqualRects(tile.frame, dest)) tile.frame = dest;
+		if ((__bridge id)tiles->tiles[t] != tile.contents)
+			tile.contents = (__bridge id)tiles->tiles[t];
+		if (!CGRectEqualToRect(tile.contentsRect, crop))
+			tile.contentsRect = crop;
+		if (![tile.contentsGravity isEqual:kCAGravityResize])
+			tile.contentsGravity = kCAGravityResize;
+		if (tile.contentsScale != slot->scale)
+			tile.contentsScale = slot->scale;
+	}
+
+	apply_layer_state(frameLayer, panelRect, cc, frameImg, slot->scale,
+	    YES, fallbackColor, swapEndpoint);
+	if (opaqueLayer.contentsScale != slot->scale)
+		opaqueLayer.contentsScale = slot->scale;
+	if (opaqueLayer.hidden)
+		opaqueLayer.hidden = NO;
+	apply_layer_state(opaqueLayer, panelRect, cc, opaqueImg, slot->scale,
+	    NO, NULL, swapEndpoint);
+
+	slot->pose = pose;
+	slot->endpointKind = wantKind;
+	slot->currentPanelRect = panelRect;
 }
 
 - (BOOL)updateWithConfig:(NSDictionary *)config
@@ -383,9 +568,10 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 {
 	NSArray *coverageSnapshot = updateAppearance ? [MAK4PanelBackground coverage:config] : nil;
 	NSColor *fallback = mak4_panel_bg_color(config);
+	CGColorRef fallbackColor = CGColorRetain(fallback.CGColor);
 	struct mak4_blur blur = mak4_surface_blur(config);
 	BOOL shadows = config[@"shadow"] ? [config[@"shadow"] boolValue] : YES;
-	NSString *assets = assets_path(config), *errMsg = nil;
+	NSString *assets = assets_path(config), *opaqueDir = opaque_assets_path(config), *errMsg = nil;
 	struct mak4_panel_shadow_assets tiles = {0};
 	char errbuf[256] = "";
 	BOOL haveShadow = shadows && assets &&
@@ -394,8 +580,26 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 	struct mak4_raster_transition transition = {0};
 	struct mak4_panel_insets fixedMargins = mak4_panel_bg_fixed_margins(config, NULL);
 	const char *loc = mak4_panel_bg_location(config);
+	struct panel_bg_slot *newSlots;
+	int strength = blur.strength < 1 ? 1 : blur.strength > 15 ? 15 : blur.strength;
 
-	NSCAssert(hosts.count == count, @"Panel hosts must match their Space targets");
+	if (hosts.count != count || (count && !targets)) {
+		fprintf(stderr, "Panel: background hosts (%lu) do not match Space targets (%zu)\n",
+		    (unsigned long)hosts.count, count);
+		CGColorRelease(fallbackColor);
+		mak4_panel_shadow_release(&tiles);
+		if (error) *error = @"Panel hosts do not match their Space targets";
+		return NO;
+	}
+	newSlots = count ? calloc(count, sizeof(*newSlots)) : NULL;
+	if (count && !newSlots) {
+		CGColorRelease(fallbackColor);
+		mak4_panel_shadow_release(&tiles);
+		if (error) *error = @"Out of memory";
+		return NO;
+	}
+	for (size_t i = 0; i < count; i++) newSlots[i].endpointKind = -1;
+
 	_windows = [hosts mutableCopy];
 	free(_targets);
 	_targets = count ? malloc(count * sizeof(*_targets)) : NULL;
@@ -410,31 +614,37 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 
 	for (size_t i = 0; i < count; i++) {
 		NSScreen *screen = targets[i].screen;
-		struct mak4_surface s;
-		struct mak4_panel_shadow shadow = {0};
-		NSRect frame, panelRect;
 		NSPanel *panel = _windows[i];
+		struct mak4_surface s, dockedSurf, floatSurf;
+		struct mak4_panel_shadow shadow = {0};
+		NSRect frame;
 		NSView *artwork;
-		NSVisualEffectView *effect;
-		NSArray<CALayer *> *layers;
-		CALayer *frameLayer, *opaqueLayer;
-		CGFloat scale = screen.backingScaleFactor;
-		CGImageRef rendered = NULL, shape = NULL, opaque = NULL;
-		double sigma;
-		NSString *key;
-		BOOL inTx = NO;
+		CGFloat scale;
+		BOOL isFloatingDesktop, isAnimated;
+		double pose;
+		NSDictionary *dockedCfg, *floatCfg;
+		struct panel_bg_slot *slot = &newSlots[i];
 
-		if (i < _poseCount)
-			bg_floatingness = _poses[i];
+		if (!screen || !panel) {
+			errMsg = @"Missing screen or panel host window";
+			goto fail;
+		}
+		scale = screen.backingScaleFactor > 0 ? screen.backingScaleFactor : 1.0;
+		pose = i < _poseCount ? _poses[i] : shared;
+		pose = pose < 0.0 ? 0.0 : pose > 1.0 ? 1.0 : pose;
+		bg_floatingness = pose;
+
+		isFloatingDesktop = [config[@"floating"] boolValue] && !targets[i].fullscreen;
+		isAnimated = isFloatingDesktop && [config[@"integrated"] boolValue];
 		s = mak4_panel_bg_surface(config, screen, targets[i].fullscreen != 0);
 		frame = shadow_frame(s, haveShadow, &tiles, &shadow);
-		if ([config[@"floating"] boolValue] && !targets[i].fullscreen) {
-			NSMutableDictionary *pose = [config mutableCopy];
-			pose[@"integrated"] = @NO;
+		if (isFloatingDesktop) {
+			NSMutableDictionary *poseCfg = [config mutableCopy];
+			poseCfg[@"integrated"] = @NO;
 			for (int gap = 0; gap <= MAK4_PANEL_FLOATING_GAP; gap++) {
-				pose[@"floatingness"] = @((double)gap / MAK4_PANEL_FLOATING_GAP);
+				poseCfg[@"floatingness"] = @((double)gap / MAK4_PANEL_FLOATING_GAP);
 				frame = NSUnionRect(frame, shadow_frame(
-				    mak4_surface_layout(pose, screen.frame, fixedMargins),
+				    mak4_surface_layout(poseCfg, screen.frame, fixedMargins),
 				    haveShadow, &tiles, NULL));
 			}
 		}
@@ -451,97 +661,137 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 		if (!NSEqualRects(panel.frame, frame))
 			[panel setFrame:frame display:NO];
 		artwork.frame = panel.contentView.bounds;
-		effect = (NSVisualEffectView *)artwork.subviews.firstObject;
-		layers = artwork.subviews.lastObject.layer.sublayers;
-		frameLayer = layers[MAK4_PANEL_BG_SHADOW_LAYERS];
-		opaqueLayer = layers[MAK4_PANEL_BG_SHADOW_LAYERS + 1];
-		panelRect = local_rect(s.window, frame, s.geometry.frame.x,
-		    s.geometry.frame.y, s.geometry.frame.w, s.geometry.frame.h);
 		[_regions addObject:[NSValue valueWithRect:
 		    mak4_panel_bg_coverage_region(config, screen, targets[i].fullscreen != 0)]];
 
+		if (isAnimated) {
+			NSMutableDictionary *d = [config mutableCopy];
+			NSMutableDictionary *f = [config mutableCopy];
+			d[@"integrated"] = @NO; d[@"floatingness"] = @0.0;
+			f[@"integrated"] = @NO; f[@"floatingness"] = @1.0;
+			dockedCfg = d;
+			floatCfg = f;
+			dockedSurf = mak4_surface_layout(dockedCfg, screen.frame, fixedMargins);
+			floatSurf = mak4_surface_layout(floatCfg, screen.frame, fixedMargins);
+		} else {
+			dockedCfg = mak4_panel_bg_presentation_config(config, targets[i].fullscreen != 0);
+			dockedSurf = s;
+			floatCfg = nil;
+			floatSurf = s;
+		}
+
+		slot->config = mak4_surface_config(
+		    mak4_panel_bg_presentation_config(config, targets[i].fullscreen != 0));
+		slot->fixed = fixedMargins;
+		slot->screenFrame = NSRectToCGRect(screen.frame);
+		slot->baseFrame = frame;
+		slot->scale = scale;
+		slot->floating = isAnimated;
+		slot->fullscreen = targets[i].fullscreen != 0;
+		slot->strength = strength;
+		slot->saturation = blur.saturation;
+		slot->pose = pose;
+
 		errbuf[0] = '\0';
-		rendered = render_panel_image(assets, config, &s, scale, errbuf, sizeof(errbuf));
-		if (assets && !rendered) {
+		slot->dockedFrame = render_panel_image(assets, dockedCfg, &dockedSurf, scale, errbuf, sizeof(errbuf));
+		if (assets && !slot->dockedFrame) {
 			errMsg = [NSString stringWithFormat:@"Cannot render panel artwork: %s", errbuf];
 			goto fail;
 		}
-		mak4_panel_raster_use(&transition, rendered, s.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
+		mak4_panel_raster_use(&transition, slot->dockedFrame, dockedSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
 
-		[CATransaction begin];
-		[CATransaction setDisableActions:YES];
-		inTx = YES;
-		int strength = blur.strength < 1 ? 1 : blur.strength > 15 ? 15 : blur.strength;
-		sigma = mak4_panel_blur_sigma(strength);
 		if (assets) {
 			errbuf[0] = '\0';
-			shape = (mak4_panel_mask_scale_matches(panel, scale) ? mak4_panel_stretch_mask : mak4_panel_mask)(
-			    assets.UTF8String, loc, s.borders, NSWidth(s.frame), NSHeight(s.frame), scale, errbuf, sizeof(errbuf));
-			if (!shape) {
+			slot->dockedMask = (mak4_panel_mask_scale_matches(panel, scale) ?
+			    mak4_panel_stretch_mask : mak4_panel_mask)(
+			    assets.UTF8String, loc, dockedSurf.borders,
+			    NSWidth(dockedSurf.frame), NSHeight(dockedSurf.frame),
+			    scale, errbuf, sizeof(errbuf));
+			if (!slot->dockedMask) {
 				errMsg = [NSString stringWithFormat:@"Cannot render panel blur mask: %s", errbuf];
 				goto fail;
 			}
+			mak4_panel_raster_use(&transition, slot->dockedMask, dockedSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
 		}
-		mak4_panel_raster_use(&transition, shape, s.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-		key = [NSString stringWithFormat:@"%g/%d/%d/%p/%@", sigma, blur.saturation, blur.noise,
-		    shape, NSStringFromRect(panelRect)];
-		if (![effect.identifier isEqual:key]) {
-			effect.identifier = key;
-			effect.frame = panelRect;
-			if (!mak4_panel_material_configure(effect, strength, blur.saturation, shape,
-			    NSSizeToCGSize(panelRect.size), scale)) {
-				errMsg = @"Cannot configure panel material";
+		slot->dockedOpaque = render_panel_image(opaqueDir, dockedCfg, &dockedSurf, scale, errbuf, sizeof(errbuf));
+		mak4_panel_raster_use(&transition, slot->dockedOpaque, dockedSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
+
+		if (isAnimated) {
+			slot->floatingWidth = NSWidth(floatSurf.frame);
+			slot->capInset = fmin(fmax(fmax(fixedMargins.left, fixedMargins.right) + 8.0, 24.0),
+			    slot->floatingWidth / 4.0);
+			errbuf[0] = '\0';
+			slot->floatingFrame = render_panel_image(assets, floatCfg, &floatSurf, scale, errbuf, sizeof(errbuf));
+			if (assets && !slot->floatingFrame) {
+				errMsg = [NSString stringWithFormat:@"Cannot render panel artwork: %s", errbuf];
 				goto fail;
 			}
-		}
-		if (shape)
-			CGImageRelease(shape);
-		shape = NULL;
-		for (int t = 0; t < MAK4_PANEL_BG_SHADOW_LAYERS; t++) {
-			CALayer *tile = layers[t];
-			struct mak4_panel_shadow_tile st = shadow.tiles[t];
-			if (!haveShadow || !(st.dest.w > 0 && st.dest.h > 0)) {
-				tile.contents = nil;
-				tile.hidden = YES;
-				continue;
+			mak4_panel_raster_use(&transition, slot->floatingFrame, floatSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
+
+			if (assets) {
+				errbuf[0] = '\0';
+				slot->floatingMask = (mak4_panel_mask_scale_matches(panel, scale) ?
+				    mak4_panel_stretch_mask : mak4_panel_mask)(
+				    assets.UTF8String, loc, floatSurf.borders,
+				    NSWidth(floatSurf.frame), NSHeight(floatSurf.frame),
+				    scale, errbuf, sizeof(errbuf));
+				if (!slot->floatingMask) {
+					errMsg = [NSString stringWithFormat:@"Cannot render panel blur mask: %s", errbuf];
+					goto fail;
+				}
+				mak4_panel_raster_use(&transition, slot->floatingMask, floatSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
 			}
-			double tw = tiles.sizes[t][0], th = tiles.sizes[t][1];
-			tile.hidden = NO;
-			tile.frame = local_rect(s.window, frame, st.dest.x, st.dest.y, st.dest.w, st.dest.h);
-			tile.contents = (__bridge id)tiles.tiles[t];
-			tile.contentsRect = CGRectMake(st.crop.x / tw, 1.0 - (st.crop.y + st.crop.h) / th,
-			    st.crop.w / tw, st.crop.h / th);
-			tile.contentsGravity = kCAGravityResize;
-			tile.contentsScale = scale;
+			slot->floatingOpaque = render_panel_image(opaqueDir, floatCfg, &floatSurf, scale, errbuf, sizeof(errbuf));
+			mak4_panel_raster_use(&transition, slot->floatingOpaque, floatSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
 		}
-		apply_layer_image(frameLayer, panelRect, rendered, scale, YES, fallback.CGColor);
-		rendered = NULL;
-		opaqueLayer.contentsScale = scale;
-		opaqueLayer.hidden = NO;
-		errbuf[0] = '\0';
-		opaque = render_panel_image(opaque_assets_path(config), config, &s, scale, errbuf, sizeof(errbuf));
-		mak4_panel_raster_use(&transition, opaque, s.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-		apply_layer_image(opaqueLayer, panelRect, opaque, scale, NO, NULL);
+
+		[CATransaction begin];
+		[CATransaction setDisableActions:YES];
+		apply_slot_pose(slot, panel, pose, &tiles, haveShadow, fallbackColor, YES);
 		[CATransaction commit];
 		continue;
 	fail:
-		if (shape)
-			CGImageRelease(shape);
-		if (rendered)
-			CGImageRelease(rendered);
-		if (inTx)
-			[CATransaction commit];
+		for (size_t j = 0; j < count; j++) release_slot(&newSlots[j]);
+		free(newSlots);
+		CGColorRelease(fallbackColor);
 		bg_floatingness = shared;
 		mak4_panel_shadow_release(&tiles);
 		if (error)
 			*error = errMsg;
 		return NO;
 	}
+
+	[self releaseSlots];
+	_slots = newSlots;
+	_slotCount = count;
+	mak4_panel_shadow_release(&_shadowTiles);
+	_shadowTiles = tiles;
+	_haveShadow = haveShadow;
+	if (_fallbackColor) CGColorRelease(_fallbackColor);
+	_fallbackColor = fallbackColor;
 	bg_floatingness = shared;
-	mak4_panel_shadow_release(&tiles);
 	mak4_panel_raster_settle(&transition);
 	if (updateAppearance)
 		[self applyAppearance:config coverage:coverageSnapshot indices:nil covered:nil animate:YES];
+	return YES;
+}
+
+- (BOOL)updatePoses:(const double *)poses count:(size_t)count {
+	BOOL began = NO;
+	if (!poses || count != _slotCount || count != _windows.count) return NO;
+	[self setPoses:poses count:count];
+	for (size_t i = 0; i < count; i++) {
+		double pose = poses[i] < 0.0 ? 0.0 : poses[i] > 1.0 ? 1.0 : poses[i];
+		if (fabs(_slots[i].pose - pose) < 1e-6 && _slots[i].endpointKind >= 0) continue;
+		if (!began) {
+			[CATransaction begin];
+			[CATransaction setDisableActions:YES];
+			began = YES;
+		}
+		apply_slot_pose(&_slots[i], _windows[i], pose, &_shadowTiles,
+		    _haveShadow, _fallbackColor, NO);
+	}
+	if (began) [CATransaction commit];
 	return YES;
 }
 
@@ -591,6 +841,7 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 		    covered ? covered(_regions[i].rectValue, space) :
 		    mak4_windows_cover((__bridge CFArrayRef)coverage, NSRectToCGRect(_regions[i].rectValue), reference);
 		NSArray<CALayer *> *layers = [self contentInPanel:_windows[i]].subviews.lastObject.layer.sublayers;
+		if (layers.count < MAK4_PANEL_BG_SHADOW_LAYERS + 2) continue;
 		mak4_panel_bg_animate_opacity(layers[MAK4_PANEL_BG_SHADOW_LAYERS],
 		    layers[MAK4_PANEL_BG_SHADOW_LAYERS + 1],
 		    mak4_panel_appearance_resolve(appearance).opaque ? 1.0 : 0.0, animate);
@@ -598,14 +849,20 @@ apply_layer_image(CALayer *layer, NSRect rect, CGImageRef img, CGFloat scale, BO
 }
 
 - (void)clear {
+	[self releaseSlots];
+	mak4_panel_shadow_release(&_shadowTiles);
+	_haveShadow = NO;
+	if (_fallbackColor) { CGColorRelease(_fallbackColor); _fallbackColor = NULL; }
 	for (NSPanel *panel in _windows) [[self contentInPanel:panel] removeFromSuperview];
 	[_windows removeAllObjects]; [_regions removeAllObjects];
 	_targetCount = _baseFrameCount = 0;
 }
 
 - (double)panelOpacity {
+	NSArray<CALayer *> *layers;
 	if (!_windows.count || _windows.count != _regions.count) return 0;
-	return [self contentInPanel:_windows[0]].subviews.lastObject.layer
-	    .sublayers[MAK4_PANEL_BG_SHADOW_LAYERS + 1].opacity;
+	layers = [self contentInPanel:_windows[0]].subviews.lastObject.layer.sublayers;
+	if (layers.count < MAK4_PANEL_BG_SHADOW_LAYERS + 2) return 0;
+	return layers[MAK4_PANEL_BG_SHADOW_LAYERS + 1].opacity;
 }
 @end

@@ -77,6 +77,32 @@ sequence(const char *root, const char *expected)
 }
 
 static int
+invalid_session_start(const char *root, const char *state)
+{
+	__block int got = -1;
+	CFRunLoopTimerRef deadline;
+	struct mak4_dock_session *s;
+
+	s = mak4_dock_session_start(root, state, getpid(), ^(int ok) {
+		got = ok;
+		CFRunLoopStop(CFRunLoopGetMain());
+	});
+	if (s)
+		return 0;
+	deadline = CFRunLoopTimerCreateWithHandler(NULL,
+	    CFAbsoluteTimeGetCurrent() + 2, 0, 0, 0,
+	    ^(CFRunLoopTimerRef timer) {
+		    (void)timer;
+		    CFRunLoopStop(CFRunLoopGetMain());
+	    });
+	CFRunLoopAddTimer(CFRunLoopGetMain(), deadline, kCFRunLoopCommonModes);
+	CFRunLoopRun();
+	CFRunLoopTimerInvalidate(deadline);
+	CFRelease(deadline);
+	return got == 0;
+}
+
+static int
 trial(const char *root, const char *state, int expected)
 {
 	struct mak4_dock_session *session;
@@ -141,6 +167,10 @@ main(int argc, char **argv)
 	unlink(path);
 	test_write_textf(root, "fail", "");
 	if (!trial(root, state, 0) || !access(path, F_OK))
+		goto done;
+	mak4_dock_session_handoff(NULL, NULL);
+	mak4_dock_session_stop(NULL);
+	if (!invalid_session_start(NULL, state) || !invalid_session_start(root, NULL))
 		goto done;
 	success = 1;
 done:

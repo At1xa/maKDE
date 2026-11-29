@@ -60,10 +60,15 @@ static void place_frame(id sublayer, id layer, CGRect frame) {
 
 static void update(id self, SEL cmd, id layer, struct parameters parameters) {
 	struct material *m = state(self);
+	CGRect bounds;
+	id mask;
 	(void)cmd; (void)parameters;
 	if (!layer || !m || !m->backdrop) return;
-	place_frame(m->backdrop, layer, MSG(CGRect, layer, "bounds"));
-	place_frame(m->fill, layer, MSG(CGRect, layer, "bounds"));
+	bounds = MSG(CGRect, layer, "bounds");
+	place_frame(m->backdrop, layer, bounds);
+	if ((mask = MSG(id, m->backdrop, "mask")))
+		MSG1(void, mask, "setFrame:", CGRect, bounds);
+	place_frame(m->fill, layer, bounds);
 }
 
 static void changed(id self, SEL cmd, BOOL discard) {
@@ -166,15 +171,40 @@ int mak4_panel_material_configure(id view, int strength, int saturation, CGImage
 		width = CGImageGetWidth(image);
 		if (width < lround(size.width * scale) && width > 2)
 			center = CGRectMake(((width - 2) / 2) / width, 0, 2 / width, 1);
-		MSG1(void, mask, "setContents:", CGImageRef, image);
-		MSG1(void, mask, "setContentsScale:", CGFloat, scale);
-		MSG1(void, mask, "setContentsCenter:", CGRect, center);
+		if (MSG(id, mask, "contents") != (id)image)
+			MSG1(void, mask, "setContents:", CGImageRef, image);
+		if (MSG(CGFloat, mask, "contentsScale") != scale)
+			MSG1(void, mask, "setContentsScale:", CGFloat, scale);
+		if (!CGRectEqualToRect(MSG(CGRect, mask, "contentsCenter"), center))
+			MSG1(void, mask, "setContentsCenter:", CGRect, center);
 		MSG1(void, mask, "setFrame:", CGRect, CGRectMake(0, 0, size.width, size.height));
 	}
 	if (!(layer = MSG(id, view, "layer"))) { MSG1(void, view, "setWantsLayer:", BOOL, YES); layer = MSG(id, view, "layer"); }
 	if (layer)
 		place_frame(m->backdrop, layer, (size.width > 0 && size.height > 0) ?
 		    CGRectMake(0, 0, size.width, size.height) : MSG(CGRect, layer, "bounds"));
+	return 1;
+}
+
+int mak4_panel_material_resize(id view, CGSize size) {
+	id own = provider(view), layer, mask;
+	struct material *m;
+	CGRect bounds;
+	if (!own || !isfinite(size.width) || !isfinite(size.height) ||
+	    size.width <= 0 || size.height <= 0)
+		return 0;
+	m = state(own);
+	if (!m || !m->backdrop) return 0;
+	if (!(layer = MSG(id, view, "layer"))) {
+		MSG1(void, view, "setWantsLayer:", BOOL, YES);
+		layer = MSG(id, view, "layer");
+	}
+	if (!layer) return 0;
+	bounds = CGRectMake(0, 0, size.width, size.height);
+	place_frame(m->backdrop, layer, bounds);
+	if ((mask = MSG(id, m->backdrop, "mask")))
+		MSG1(void, mask, "setFrame:", CGRect, bounds);
+	place_frame(m->fill, layer, bounds);
 	return 1;
 }
 

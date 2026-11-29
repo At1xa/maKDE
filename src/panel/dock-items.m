@@ -8,6 +8,7 @@
 #include "dock-spaces.h"
 #include "launch-environment.h"
 #include <fcntl.h>
+#include <objc/message.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -82,6 +83,22 @@ static NSImage *scaledMenuIcon(NSImage *source) {
 	copy = [source copy];
 	copy.size = NSMakeSize(16, 16);
 	return copy;
+}
+
+static void ensureMenuItemImageVisible(NSMenuItem *item) {
+	SEL sel;
+	if (!item || !item.image) return;
+	sel = @selector(setPreferredImageVisibility:);
+	if ([item respondsToSelector:sel])
+		((void (*)(id, SEL, NSInteger))objc_msgSend)(item, sel, 1);
+}
+
+static void ensureMenuImagesVisible(NSMenu *menu) {
+	if (!menu) return;
+	for (NSMenuItem *item in menu.itemArray) {
+		ensureMenuItemImageVisible(item);
+		if (item.hasSubmenu) ensureMenuImagesVisible(item.submenu);
+	}
 }
 
 static NSImage *iconForSystemType(OSType code) {
@@ -415,7 +432,13 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	return mak4_dock_merge(_resolvedPreferences, applications);
 }
 - (void)setBadges:(NSDictionary<NSNumber *, NSString *> *)badges {
-	NSAssert(NSThread.isMainThread, @"Panel model runs on the main thread");
+	if (!NSThread.isMainThread) {
+		NSDictionary *copy = [badges copy];
+		__weak MAK4DockItems *weak = self;
+		fprintf(stderr, "Panel: setBadges called off main thread; dispatching\n");
+		dispatch_async(dispatch_get_main_queue(), ^{ [weak setBadges:copy]; });
+		return;
+	}
 	if ([badges isEqual:_badges]) return;
 	_badges = [badges copy];
 	mak4_task_model_changed(&_modelState);
@@ -428,14 +451,24 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 }
 - (void)publish {
 	NSArray *next = nil;
-	NSAssert(NSThread.isMainThread, @"Panel model runs on the main thread");
+	if (!NSThread.isMainThread) {
+		__weak MAK4DockItems *weak = self;
+		fprintf(stderr, "Panel: publish called off main thread; dispatching\n");
+		dispatch_async(dispatch_get_main_queue(), ^{ [weak publish]; });
+		return;
+	}
 	if (!mak4_task_model_prepare(&_modelState, self, &next)) return;
 	_items = next;
 	++_revision;
-	if (self.changed) self.changed(_items, _revision);
-	for (id token in [_subscribers.allKeys copy]) {
-		void (^cb)(NSArray *, NSUInteger) = _subscribers[token];
-		if (cb) cb(_items, _revision);
+	@try {
+		if (self.changed) self.changed(_items, _revision);
+		for (id token in [_subscribers.allKeys copy]) {
+			void (^cb)(NSArray *, NSUInteger) = _subscribers[token];
+			if (cb) cb(_items, _revision);
+		}
+	} @catch (NSException *error) {
+		fprintf(stderr, "Panel exception (dock-items publish): %s\n",
+		    error.reason.UTF8String ?: "unknown");
 	}
 }
 - (void)schedule {
@@ -449,7 +482,12 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 		MAK4DockItems *owner = weak;
 		if (!owner || owner->_generation != generation) return;
 		owner->_pending = NO;
-		if (owner->_started) [owner publish];
+		@try {
+			if (owner->_started) [owner publish];
+		} @catch (NSException *error) {
+			fprintf(stderr, "Panel exception (dock-items schedule): %s\n",
+			    error.reason.UTF8String ?: "unknown");
+		}
 	});
 }
 - (void)preferencesChanged {
@@ -474,15 +512,23 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 }
 - (id)subscribe:(void (^)(NSArray<NSDictionary *> *, NSUInteger))callback {
 	NSString *token;
-	NSAssert(NSThread.isMainThread, @"Panel model runs on the main thread");
+	if (!NSThread.isMainThread) {
+		fprintf(stderr, "Panel: subscribe called off main thread\n");
+		return nil;
+	}
 	[self beginObserving];
 	token = NSUUID.UUID.UUIDString;
 	_subscribers[token] = [callback copy];
-	callback(_items, _revision);
+	if (callback) callback(_items, _revision);
 	return token;
 }
 - (void)unsubscribe:(id)token {
-	NSAssert(NSThread.isMainThread, @"Panel model runs on the main thread");
+	if (!NSThread.isMainThread) {
+		__weak MAK4DockItems *weak = self;
+		fprintf(stderr, "Panel: unsubscribe called off main thread; dispatching\n");
+		dispatch_async(dispatch_get_main_queue(), ^{ [weak unsubscribe:token]; });
+		return;
+	}
 	if (token) [_subscribers removeObjectForKey:token];
 	if (!_manualStart && !_subscribers.count) [self endObserving];
 }
@@ -500,7 +546,10 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	NSString *directory;
 	int fd;
 
-	NSAssert(NSThread.isMainThread, @"Panel model runs on the main thread");
+	if (!NSThread.isMainThread) {
+		fprintf(stderr, "Panel: beginObserving called off main thread\n");
+		return;
+	}
 	if (_started) return;
 	_started = YES;
 	++_generation;
@@ -521,13 +570,18 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 			MAK4DockItems *owner = weak;
 			(void)note;
 			if (!owner) return;
-			if ([name isEqual:
-			        NSWorkspaceDidLaunchApplicationNotification] ||
-			    [name isEqual:
-			        NSWorkspaceDidTerminateApplicationNotification])
-				owner->_bookmarksDirty = YES;
-			mak4_task_model_notice(&owner->_modelState, name);
-			[owner schedule];
+			@try {
+				if ([name isEqual:
+				        NSWorkspaceDidLaunchApplicationNotification] ||
+				    [name isEqual:
+				        NSWorkspaceDidTerminateApplicationNotification])
+					owner->_bookmarksDirty = YES;
+				mak4_task_model_notice(&owner->_modelState, name);
+				[owner schedule];
+			} @catch (NSException *error) {
+				fprintf(stderr, "Panel exception (workspace observer): %s\n",
+				    error.reason.UTF8String ?: "unknown");
+			}
 		}]];
 	_preferencesObserver = [NSDistributedNotificationCenter.defaultCenter
 	    addObserverForName:@"com.apple.dock.prefchanged"
@@ -535,7 +589,12 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	                 queue:NSOperationQueue.mainQueue
 	            usingBlock:^(NSNotification *note) {
 		(void)note;
-		[weak preferencesChanged];
+		@try {
+			[weak preferencesChanged];
+		} @catch (NSException *error) {
+			fprintf(stderr, "Panel exception (dock pref observer): %s\n",
+			    error.reason.UTF8String ?: "unknown");
+		}
 	}];
 	directory = [NSHomeDirectory()
 	    stringByAppendingPathComponent:@"Library/Preferences"];
@@ -547,15 +606,24 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 		_preferencesDirectory = dispatch_source_create(
 		    DISPATCH_SOURCE_TYPE_VNODE, fd, DISPATCH_VNODE_WRITE,
 		    dispatch_get_main_queue());
-		dispatch_source_set_event_handler(_preferencesDirectory, ^{
-			MAK4DockItems *owner = weak;
-			if (owner && [owner preferencesFileChanged])
-				[owner preferencesChanged];
-		});
-		dispatch_source_set_cancel_handler(_preferencesDirectory, ^{
+		if (_preferencesDirectory) {
+			dispatch_source_set_event_handler(_preferencesDirectory, ^{
+				MAK4DockItems *owner = weak;
+				@try {
+					if (owner && [owner preferencesFileChanged])
+						[owner preferencesChanged];
+				} @catch (NSException *error) {
+					fprintf(stderr, "Panel exception (dock pref vnode): %s\n",
+					    error.reason.UTF8String ?: "unknown");
+				}
+			});
+			dispatch_source_set_cancel_handler(_preferencesDirectory, ^{
+				close(fd);
+			});
+			dispatch_resume(_preferencesDirectory);
+		} else {
 			close(fd);
-		});
-		dispatch_resume(_preferencesDirectory);
+		}
 	}
 	[self refresh];
 }
@@ -574,7 +642,12 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	}
 }
 - (void)endObserving {
-	NSAssert(NSThread.isMainThread, @"Panel model runs on the main thread");
+	if (!NSThread.isMainThread) {
+		__weak MAK4DockItems *weak = self;
+		fprintf(stderr, "Panel: endObserving called off main thread; dispatching\n");
+		dispatch_async(dispatch_get_main_queue(), ^{ [weak endObserving]; });
+		return;
+	}
 	_started = _pending = NO;
 	++_generation;
 	_cachedPreferences = _resolvedPreferences = nil;
@@ -900,6 +973,17 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 
 - (NSMenu *)contextMenuForItem:(NSString *)identity
                      displayID:(CGDirectDisplayID)displayID {
+	@try {
+		return [self buildContextMenuForItem:identity displayID:displayID];
+	} @catch (NSException *error) {
+		fprintf(stderr, "Panel exception (contextMenuForItem): %s\n",
+		    error.reason.UTF8String ?: "unknown");
+		return nil;
+	}
+}
+
+- (NSMenu *)buildContextMenuForItem:(NSString *)identity
+                          displayID:(CGDirectDisplayID)displayID {
 	NSDictionary *item = [self itemWithID:identity];
 	NSString *role;
 	NSMenu *menu;
@@ -997,6 +1081,8 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 						    });
 						winItem.image =
 						    windowMenuIcon();
+						ensureMenuItemImageVisible(
+						    winItem);
 						if ([w[@"minimized"]
 						        boolValue]) {
 							winItem.state =
@@ -1020,8 +1106,12 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 			}
 		}
 	} else {
-		for (NSMenuItem *entry in [self pluginItemsForURL:app])
+		for (NSMenuItem *entry in [self pluginItemsForURL:app]) {
+			ensureMenuItemImageVisible(entry);
+			if (entry.hasSubmenu)
+				ensureMenuImagesVisible(entry.submenu);
 			[menu addItem:entry];
+		}
 	}
 
 	recents = (!isFinder && bundle.length) ?
@@ -1030,12 +1120,15 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	if (recents.count) {
 		separate(menu);
 		for (NSURL *doc in recents) {
-			NSMenuItem *entry = add(menu,
+			NSMenuItem *entry;
+			if (!doc.path.length) continue;
+			entry = add(menu,
 			    [NSFileManager.defaultManager
 			        displayNameAtPath:doc.path],
 			    @"recent", NO, doc);
 			entry.image = scaledMenuIcon(
 			    [NSWorkspace.sharedWorkspace iconForFile:doc.path]);
+			ensureMenuItemImageVisible(entry);
 		}
 	}
 
@@ -1092,6 +1185,7 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	} else {
 		add(menu, @"Open", @"open", NO, nil);
 	}
+	ensureMenuImagesVisible(menu);
 	return menu;
 }
 
@@ -1192,10 +1286,16 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 		    [item[@"icon-enabled"] boolValue];
 		if (iconEnabled) {
 			if ([item[@"icon-path"] isKindOfClass:NSString.class] &&
-			    [item[@"icon-path"] length])
+			    [item[@"icon-path"] length]) {
+				NSString *path = item[@"icon-path"];
 				icon = [[NSImage alloc]
-				    initWithContentsOfFile:item[@"icon-path"]];
-			else if ([item[@"system-icon"]
+				    initWithContentsOfFile:path];
+				if (!icon &&
+				    [NSFileManager.defaultManager
+				        fileExistsAtPath:path])
+					icon = [NSWorkspace.sharedWorkspace
+					    iconForFile:path];
+			} else if ([item[@"system-icon"]
 			             isKindOfClass:NSNumber.class])
 				icon = iconForSystemType(
 				    [item[@"system-icon"] unsignedIntValue]);
@@ -1203,7 +1303,10 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 			             isKindOfClass:NSData.class])
 				icon = [[NSImage alloc]
 				    initWithData:item[@"flat-icon"]];
-			if (icon) entry.image = scaledMenuIcon(icon);
+			if (icon) {
+				entry.image = scaledMenuIcon(icon);
+				ensureMenuItemImageVisible(entry);
+			}
 		}
 
 		if ([item[@"dynamic"] isKindOfClass:NSNumber.class]) {
@@ -1226,21 +1329,35 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 }
 
 - (void)appMenuAction:(NSMenuItem *)sender {
-	NSDictionary *payload = sender.representedObject;
-	NSString *identity = payload[@"id"];
-	uint32_t mods;
+	@try {
+		NSDictionary *payload = sender.representedObject;
+		NSString *identity = payload[@"id"];
+		uint32_t mods;
 
-	if (identity.length && ![self itemWithID:identity]) return;
-	mods = carbonModifierFlags([self currentModifierFlags]);
-	[self performAppMenuPID:[payload[@"pid"] intValue]
-	                command:[payload[@"command"] unsignedIntValue]
-	                    tag:[payload[@"tag"] unsignedLongLongValue]
-	              modifiers:mods
-	                display:[payload[@"display"] intValue]
-	                  title:strVal(payload[@"title"])];
+		if (identity.length && ![self itemWithID:identity]) return;
+		mods = carbonModifierFlags([self currentModifierFlags]);
+		[self performAppMenuPID:[payload[@"pid"] intValue]
+		                command:[payload[@"command"] unsignedIntValue]
+		                    tag:[payload[@"tag"] unsignedLongLongValue]
+		              modifiers:mods
+		                display:[payload[@"display"] intValue]
+		                  title:strVal(payload[@"title"])];
+	} @catch (NSException *error) {
+		fprintf(stderr, "Panel exception (appMenuAction): %s\n",
+		    error.reason.UTF8String ?: "unknown");
+	}
 }
 
 - (void)contextAction:(NSMenuItem *)sender {
+	@try {
+		[self handleContextAction:sender];
+	} @catch (NSException *error) {
+		fprintf(stderr, "Panel exception (contextAction): %s\n",
+		    error.reason.UTF8String ?: "unknown");
+	}
+}
+
+- (void)handleContextAction:(NSMenuItem *)sender {
 	NSDictionary *payload = sender.representedObject;
 	NSDictionary *item = [self itemWithID:payload[@"id"]];
 	NSString *action, *bundle;
@@ -1374,30 +1491,42 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 	NSURL *url;
 	NSWorkspaceOpenConfiguration *configuration;
 
-	NSAssert(NSThread.isMainThread, @"Panel actions run on the main thread");
+	if (!NSThread.isMainThread) {
+		void (^done)(NSError *) = [completion copy];
+		NSString *idCopy = [identity copy];
+		__weak MAK4DockItems *weak = self;
+		fprintf(stderr, "Panel: performAction called off main thread; dispatching\n");
+		dispatch_async(dispatch_get_main_queue(), ^{
+			MAK4DockItems *owner = weak;
+			if (owner) [owner performAction:action item:idCopy completion:done];
+			else if (done) done(nil);
+		});
+		return;
+	}
 	if (action != MAK4DockActionOpen && action != MAK4DockActionReveal) {
-		completion(err(3, @"Unsupported panel action"));
+		if (completion) completion(err(3, @"Unsupported panel action"));
 		return;
 	}
 	item = [self itemWithID:identity];
 	if (!item || [item[@"role"] isEqual:@"spacer"]) {
-		completion(err(1, @"Panel target is unavailable"));
+		if (completion) completion(err(1, @"Panel target is unavailable"));
 		return;
 	}
 	url = [NSURL URLWithString:bookmarkTarget(_bookmarks[identity]) ?:
 	    item[@"url"] ?: @""];
 	if (!url) {
-		completion(err(2, @"Panel target has no resolved URL"));
+		if (completion) completion(err(2, @"Panel target has no resolved URL"));
 		return;
 	}
 	if (action == MAK4DockActionReveal) {
 		if (!url.isFileURL) {
-			completion(err(4,
-			    @"Only file targets can be revealed in Finder"));
+			if (completion)
+				completion(err(4,
+				    @"Only file targets can be revealed in Finder"));
 			return;
 		}
 		[self revealURL:url];
-		completion(nil);
+		if (completion) completion(nil);
 		return;
 	}
 	configuration = NSWorkspaceOpenConfiguration.configuration;
@@ -1438,7 +1567,7 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 					[weak presentWindowForPID:targetPid];
 				});
 			dispatch_async(dispatch_get_main_queue(), ^{
-				completion(error);
+				if (completion) completion(error);
 			});
 		}];
 	} else {
@@ -1447,7 +1576,7 @@ NSArray<NSDictionary *> *mak4_dock_applications(void) {
 		       completion:^(NSRunningApplication *app, NSError *error) {
 			(void)app;
 			dispatch_async(dispatch_get_main_queue(), ^{
-				completion(error);
+				if (completion) completion(error);
 			});
 		}];
 	}

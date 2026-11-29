@@ -57,6 +57,50 @@ static void geom_floating(void) {
 	check_that(fabs(mak4_panel_motion_value(motion, 1.1) - 0.875) < 1e-9, "reversing starts from the current floatingness");
 	check_that(fabs(mak4_panel_motion_value(motion, 1.2) - (0.875 + 0.125 * 0.875)) < 1e-9, "floating halfway from 0.875: OutCubic 0.875 of the rest");
 	check_that(mak4_panel_motion_value(motion, 1.4) == 1.0 && !mak4_panel_motion_active(motion, 1.4), "the animation stops at its endpoint");
+
+	{
+		static const double fracs[] = {
+		    0.15, 0.25, 0.37, 0.5, 0.73, 0.9};
+		struct mak4_panel_geometry g0 = panel_layout(48, 1, 0.0);
+		struct mak4_panel_geometry g1 = panel_layout(48, 1, 1.0);
+		struct mak4_panel_continuous c0 =
+		    mak4_panel_layout_continuous(make_panel(48, 1, 0.0),
+			geom_screen, 0, oxygen_margins, 0);
+		struct mak4_panel_continuous c1 =
+		    mak4_panel_layout_continuous(make_panel(48, 1, 1.0),
+			geom_screen, 0, oxygen_margins, 0);
+		double prev = 0.0;
+		int smooth = 1;
+		size_t fi;
+
+		check_that(
+		    c0.window.w == g0.window.w &&
+		    c0.window.h == g0.window.h &&
+		    c0.frame.x == g0.frame.x && c0.frame.w == g0.frame.w &&
+		    c0.borders == g0.borders &&
+		    c1.window.w == g1.window.w &&
+		    c1.window.h == g1.window.h &&
+		    c1.frame.x == g1.frame.x && c1.frame.w == g1.frame.w &&
+		    c1.borders == g1.borders,
+		    "continuous layout matches endpoints 0 and 1");
+		for (fi = 0; fi < TEST_LEN(fracs); fi++) {
+			double gap = 8.0 * fracs[fi];
+			struct mak4_panel_continuous c =
+			    mak4_panel_layout_continuous(
+				make_panel(48, 1, fracs[fi]), geom_screen, 0,
+				oxygen_margins, 0);
+			smooth &= fabs(c.frame.x - gap) < 1e-9 &&
+			    fabs(c.frame.y - gap) < 1e-9 &&
+			    fabs(c.frame.w - (1440.0 - 2.0 * gap)) < 1e-9 &&
+			    c.frame.h == 48.0 &&
+			    fabs(c.window.h - (48.0 + 2.0 * gap)) < 1e-9 &&
+			    c.borders == MAK4_PANEL_ALL_BORDERS &&
+			    c.frame.x > prev;
+			prev = c.frame.x;
+		}
+		check_that(smooth,
+		    "continuous layout interpolates sub-pixel geometry");
+	}
 }
 
 static void geom_shadows(void) {
@@ -78,6 +122,43 @@ static void geom_shadows(void) {
 	s = mak4_panel_shadow_layout(panel_layout(20, 1, 1.0), tiles, hints);
 	check_that(rectf_near(s.tiles[MAK4_SHADOW_TOP_LEFT].dest, (struct mak4_panel_rectf){0, 0, 16, 16}) &&
 	    rectf_near(s.tiles[MAK4_SHADOW_BOTTOM_LEFT].dest, (struct mak4_panel_rectf){0, 20, 16, 16}), "a 36 pt floating window: top and bottom corners just meet");
+	{
+		struct mak4_panel_continuous c0 =
+		    mak4_panel_layout_continuous(make_panel(24, 1, 0.0),
+			geom_screen, 0, oxygen_margins, 0);
+		struct mak4_panel_continuous c1 =
+		    mak4_panel_layout_continuous(make_panel(24, 1, 1.0),
+			geom_screen, 0, oxygen_margins, 0);
+		struct mak4_panel_continuous ch =
+		    mak4_panel_layout_continuous(make_panel(24, 1, 0.5),
+			geom_screen, 0, oxygen_margins, 0);
+		struct mak4_panel_shadow d0 = mak4_panel_shadow_layout(
+		    panel_layout(24, 1, 0.0), tiles, hints);
+		struct mak4_panel_shadow d1 = mak4_panel_shadow_layout(
+		    panel_layout(24, 1, 1.0), tiles, hints);
+		struct mak4_panel_shadow cs0 =
+		    mak4_panel_shadow_layout_continuous(c0, tiles, hints);
+		struct mak4_panel_shadow cs1 =
+		    mak4_panel_shadow_layout_continuous(c1, tiles, hints);
+		struct mak4_panel_shadow csh =
+		    mak4_panel_shadow_layout_continuous(ch, tiles, hints);
+		int endMatch = insets_same(cs0.padding, d0.padding) &&
+		    insets_same(cs1.padding, d1.padding);
+		size_t ti;
+		for (ti = 0; ti < 8; ti++)
+			endMatch &= rectf_near(cs0.tiles[ti].dest,
+			    d0.tiles[ti].dest) &&
+			    rectf_near(cs1.tiles[ti].dest,
+				d1.tiles[ti].dest);
+		check_that(endMatch,
+		    "continuous shadow matches discrete at endpoints");
+		check_that(
+		    rectf_near(csh.tiles[MAK4_SHADOW_TOP_LEFT].dest,
+			(struct mak4_panel_rectf){-4, -4, 16, 16}) &&
+		    rectf_near(csh.tiles[MAK4_SHADOW_BOTTOM_RIGHT].dest,
+			(struct mak4_panel_rectf){1428, 20, 16, 16}),
+		    "continuous shadow interpolates half-floating coords");
+	}
 }
 
 static void geom_popups(void) {

@@ -4,16 +4,22 @@
 #import "../src/menubar/panel-background.h"
 #include "../src/menubar/panel-geometry.h"
 #include "../src/menubar/remote.h"
+#include "../src/menubar/reveal-state.h"
 #include "../src/menubar/spaces.h"
 #include "../src/menubar/window-coverage.h"
+#include "../src/panel/composition-cache.h"
+#include "../src/panel/dock-items.h"
 #include "../src/panel/docking.h"
 #include "../src/panel/host-state.h"
+#include "../src/panel/preview.h"
+#include "../src/panel/remote-view.h"
 #include "../src/panel/window-events.h"
 #include "../src/panel/status-discovery.h"
 #include "../src/panel/status-record.h"
 #include "check.h"
 #include <math.h>
 #include <notify.h>
+#include <objc/message.h>
 #include <objc/runtime.h>
 #include <signal.h>
 
@@ -31,6 +37,51 @@
 - (void)postSourceLayouts;
 - (void)handleApplicationLaunched:(NSRunningApplication *)app;
 - (void)handleApplicationTerminated:(pid_t)pid;
+- (void)observe:(NSNotificationCenter *)center name:(NSNotificationName)name
+          block:(void (^)(MAK4PanelHost *, NSNotification *))block;
+@end
+
+@interface MAK4DockItems (TestMenuAccess)
+- (NSArray *)appMenuEntriesForPID:(pid_t)pid;
+- (NSArray<NSDictionary *> *)fallbackWindowsForPID:(pid_t)pid active:(BOOL)active;
+- (BOOL)isPIDUnresponsive:(pid_t)pid;
+- (NSArray<NSURL *> *)recentDocumentsForBundle:(NSString *)bundle;
+- (CFArrayRef)copyManagedDisplaySpaces;
+@end
+
+@interface VisiblePanelFixture : NSPanel
+@end
+@implementation VisiblePanelFixture
+- (BOOL)isVisible { return YES; }
+@end
+
+@interface SourceCaptureHost : MAK4PanelHost
+@property(nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *sentLayouts;
+@end
+@implementation SourceCaptureHost
+- (BOOL)sendStatusCommand:(NSString *)port command:(const char *)verb argument:(NSString *)argument {
+	id decoded;
+	if (!self.sentLayouts) self.sentLayouts = [NSMutableDictionary new];
+	if (port.length && verb && !strcmp(verb, "remote-layout") &&
+	    (decoded = mak4_remote_decode(argument)) && [decoded isKindOfClass:NSArray.class])
+		self.sentLayouts[port] = decoded;
+	return YES;
+}
+@end
+
+@interface RecentMenuFixture : MAK4DockItems
+@property(nonatomic, copy) NSArray *fakeApps;
+@property(nonatomic, copy) NSDictionary *fakeAppMenus, *fakeWindows, *fakeRecents;
+@end
+@implementation RecentMenuFixture
+- (NSArray *)runningApplications { return self.fakeApps ?: @[]; }
+- (NSArray *)appMenuEntriesForPID:(pid_t)pid { return self.fakeAppMenus[@(pid)]; }
+- (NSArray<NSDictionary *> *)fallbackWindowsForPID:(pid_t)pid active:(BOOL)active {
+	(void)active; return self.fakeWindows[@(pid)] ?: @[];
+}
+- (BOOL)isPIDUnresponsive:(pid_t)pid { (void)pid; return NO; }
+- (NSArray<NSURL *> *)recentDocumentsForBundle:(NSString *)bundle { return self.fakeRecents[bundle] ?: @[]; }
+- (CFArrayRef)copyManagedDisplaySpaces { return NULL; }
 @end
 
 @interface UpdateScheduleFixture : MAK4PanelHost
@@ -207,6 +258,205 @@ dockingState(NSString *root)
 	return check_finish("Panel docking state");
 }
 
+static NSInteger menuItemVisibility(NSMenuItem *item) {
+	SEL sel = @selector(preferredImageVisibility);
+	return [item respondsToSelector:sel] ?
+	    ((NSInteger (*)(id, SEL))objc_msgSend)(item, sel) : 1;
+}
+
+static VisiblePanelFixture *make_remote_menu_panel(NSScreen *screen, uint32_t disp,
+    uint64_t parent, uint64_t space, BOOL fullscreen, CGFloat popupEdge, NSString *port, NSInteger sourceWin) {
+	VisiblePanelFixture *p = [[VisiblePanelFixture alloc] initWithContentRect:NSMakeRect(0, 0, 400, 48)
+	    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+	NSView *comp = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 48)];
+	MAK4RemoteSurfaceView *rm = [MAK4RemoteSurfaceView new];
+	NSMutableDictionary *binding;
+	p.releasedWhenClosed = NO;
+	comp.identifier = @"mak4.panel-body";
+	rm.identifier = @"remote-menu";
+	rm.port = port;
+	rm.sourceWindow = sourceWin;
+	rm.frame = NSMakeRect(40, 0, 200, 48);
+	[comp addSubview:rm];
+	[p.contentView addSubview:comp];
+	mak4_panel_popup_set(p, popupEdge, 0);
+	if (space) {
+		binding = [@{@"screen": screen, @"display": @(disp), @"parent": @(parent),
+		    @"space": @(space), @"fullscreen": @(fullscreen ? 1 : 0)} mutableCopy];
+		objc_setAssociatedObject(p, sel_registerName("mak4OwnedMenuSpace"),
+		    binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	}
+	return p;
+}
+
+static void panel_fixes_checks(NSString *root) {
+	NSScreen *screen = NSScreen.screens.firstObject;
+	check_section("Fullscreen popup gating/reveal, recent icons, GPU animation, resilience");
+	if (screen) {
+		uint32_t disp = mak4_screen_display(screen);
+		SourceCaptureHost *cap = [[SourceCaptureHost alloc]
+		    initWithRoot:root configuration:@{@"integrated": @YES, @"floating": @YES} menubarOnly:YES];
+		VisiblePanelFixture *desk = make_remote_menu_panel(screen, disp, 4, 4, NO, 840, @"menu-port", 11);
+		VisiblePanelFixture *fs = make_remote_menu_panel(screen, disp, 246, 247, YES, 852, @"menu-port", 22);
+		VisiblePanelFixture *global = make_remote_menu_panel(screen, disp, 0, 0, NO, 860, @"menu-port", 33);
+		NSArray *frames;
+
+		cap.coordinatesStatus = NO;
+		[cap setValue:@YES forKey:@"_running"];
+		[cap setValue:[@{@100: @[@{@"port": @"menu-port", @"window": @22}]} mutableCopy]
+		    forKey:@"_menuSurfaces"];
+		[cap setValue:[@[desk, fs] mutableCopy] forKey:@"_windows"];
+		[cap setValue:[NSIndexSet indexSetWithIndex:1] forKey:@"_currentPanels"];
+		[cap postSourceLayouts];
+		frames = cap.sentLayouts[@"menu-port"];
+		check_that(frames.count == 1 && [frames[0][@"window"] integerValue] == 22 &&
+		    [frames[0][@"popup"] doubleValue] == 852.0,
+		    "Off-Space desktop panel never emits remote-menu slot when fullscreen Space is active");
+
+		[cap setValue:[@[desk, fs, global] mutableCopy] forKey:@"_windows"];
+		[cap postSourceLayouts];
+		frames = cap.sentLayouts[@"menu-port"];
+		check_that(frames.count == 2 && [frames[0][@"window"] integerValue] == 22 &&
+		    [frames[1][@"window"] integerValue] == 33,
+		    "Non-space-scoped panel emits while off-Space desktop panel stays gated");
+		[cap closeWindows:@[desk, fs, global] finishMenu:NO];
+		[cap setValue:[@[] mutableCopy] forKey:@"_windows"];
+		[cap stop];
+	}
+
+	if (screen) {
+		MAK4PanelHost *host = [[MAK4PanelHost alloc] initWithRoot:root
+		    configuration:@{@"integrated": @YES, @"floating": @YES, @"thickness": @48, @"location": @"top"}
+		    menubarOnly:YES];
+		uint32_t disp = mak4_screen_display(screen);
+		struct mak4_space_target *targets = calloc(1, sizeof(*targets));
+		double *reveals = calloc(1, sizeof(*reveals));
+		Ivar stIvar = class_getInstanceVariable(MAK4PanelHost.class, "_spaceTargets"),
+		     cntIvar = class_getInstanceVariable(MAK4PanelHost.class, "_spaceTargetCount"),
+		     revIvar = class_getInstanceVariable(MAK4PanelHost.class, "_panelReveals"),
+		     revCntIvar = class_getInstanceVariable(MAK4PanelHost.class, "_panelRevealCount"),
+		     motionIvar = class_getInstanceVariable(MAK4PanelHost.class, "_floatingAnimation");
+		size_t one = 1;
+		NSPanel *win = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, NSWidth(screen.frame), 64)
+		    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
+		NSView *comp = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, NSWidth(screen.frame), 48)];
+		MAK4PanelPreview *pv = [[MAK4PanelPreview alloc] initWithRoot:root model:nil];
+		double expectedPopup;
+		struct mak4_panel_motion motion = {0};
+
+		win.releasedWhenClosed = NO;
+		comp.identifier = @"mak4.panel-body";
+		pv.frame = comp.bounds;
+		pv.drawsChrome = YES; pv.drawsBackground = NO;
+		[comp addSubview:pv];
+		[win.contentView addSubview:comp];
+		targets[0] = (struct mak4_space_target){screen, screen.frame, disp, 246, 247, 1};
+		reveals[0] = 0.5;
+		memcpy((char *)(__bridge void *)host + ivar_getOffset(stIvar), &targets, sizeof(targets));
+		memcpy((char *)(__bridge void *)host + ivar_getOffset(cntIvar), &one, sizeof(one));
+		memcpy((char *)(__bridge void *)host + ivar_getOffset(revIvar), &reveals, sizeof(reveals));
+		memcpy((char *)(__bridge void *)host + ivar_getOffset(revCntIvar), &one, sizeof(one));
+		[host setValue:@[screen] forKey:@"_screens"];
+		[host setValue:[@[win] mutableCopy] forKey:@"_windows"];
+		host.coordinatesStatus = NO;
+		[host setValue:@YES forKey:@"_running"];
+		[host layoutPanels];
+		expectedPopup = NSMaxY(screen.frame) - 48.0 + mak4_reveal_travel(0.5, 48.0, 0, 0, 0);
+		check_that(fabs(mak4_panel_popup_edge(win) - expectedPopup) < 1e-6,
+		    "Fullscreen partial reveal shifts popup edge by mak4_reveal_travel");
+
+		targets[0].fullscreen = 0;
+		targets[0].space = 4; targets[0].parent = 4;
+		reveals[0] = 1.0;
+		[host adoptDesktop:[NSString stringWithFormat:@"%u:4", disp]];
+		[host setTouching:NO];
+		[host setValue:nil forKey:@"_presentationKey"];
+		[host layoutPanels];
+		[host setValue:@0UL forKey:@"_animationFrames"];
+		[host setValue:@0.0 forKey:@"_animationMax"];
+		[host setTouching:YES];
+		for (int step = 1; step <= 14; step++) {
+			memcpy(&motion, (char *)(__bridge void *)host + ivar_getOffset(motionIvar), sizeof(motion));
+			motion.started = CACurrentMediaTime() - (step * 0.015);
+			memcpy((char *)(__bridge void *)host + ivar_getOffset(motionIvar), &motion, sizeof(motion));
+			[host animatePanel];
+		}
+		check_that([[host valueForKey:@"_animationFrames"] unsignedLongValue] >= 12 &&
+		    ![[host valueForKey:@"_sourceLayoutsDeferred"] boolValue] &&
+		    ![[host valueForKey:@"_inputRegionsDeferred"] boolValue],
+		    "Continuous GPU animation steps smoothly (>9 frames) and flushes deferred state on settle");
+		check_that([[host valueForKey:@"_animationMax"] doubleValue] * 1000.0 < 20.0,
+		    "Continuous GPU animation frame cost stays low");
+
+		[host closeWindows:@[win] finishMenu:NO];
+		[host setValue:@[] forKey:@"_spaceTopology"];
+		[host setValue:[@[] mutableCopy] forKey:@"_windows"];
+		[host buildWindows];
+		[host setValue:[NSMutableArray new] forKey:@"_observers"];
+		[host observe:NSNotificationCenter.defaultCenter name:@"mak4.test.throw"
+		        block:^(MAK4PanelHost *o, NSNotification *n) {
+			(void)o; (void)n;
+			[NSException raise:NSGenericException format:@"synthetic test exception"];
+		}];
+		[NSNotificationCenter.defaultCenter postNotificationName:@"mak4.test.throw" object:nil];
+		test_pump_app_for(.02);
+		check_that(YES, "Empty topology and observer exceptions are handled safely without exit");
+		[host stop];
+	}
+
+	{
+		NSString *tmpDir = test_mkdtemp_ns();
+		NSString *nonImageFile = [tmpDir stringByAppendingPathComponent:@"doc-fallback.txt"];
+		NSString *recentDoc = [tmpDir stringByAppendingPathComponent:@"recent-doc.txt"];
+		RecentMenuFixture *model = [RecentMenuFixture new];
+		NSData *tiff;
+		NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(8, 8)];
+		NSMenu *menu;
+		NSMenuItem *recentItem, *winItem, *flatItem, *sysItem, *fallbackItem, *missingItem;
+
+		[@"plain text" writeToFile:nonImageFile atomically:YES encoding:NSUTF8StringEncoding error:nil];
+		[@"recent text" writeToFile:recentDoc atomically:YES encoding:NSUTF8StringEncoding error:nil];
+		[img lockFocus]; [NSColor.whiteColor setFill]; NSRectFill(NSMakeRect(0, 0, 8, 8)); [img unlockFocus];
+		tiff = img.TIFFRepresentation;
+
+		model.fakeApps = @[@{
+			@"pid": @4321,
+			@"label": @"IconApp",
+			@"bundleIdentifier": @"com.example.iconapp",
+			@"url": @"file:///Applications/IconApp.app",
+			@"active": @YES,
+			@"hidden": @NO
+		}];
+		model.fakeRecents = @{@"com.example.iconapp": @[[NSURL fileURLWithPath:recentDoc]]};
+		model.fakeWindows = @{@4321: @[@{@"wid": @10, @"title": @"OpenDocWin", @"active": @YES, @"minimized": @NO}]};
+		model.fakeAppMenus = @{@4321: @[
+			@{@"name": @"FlatIcon", @"command": @2, @"tag": @1, @"flat-icon": tiff},
+			@{@"name": @"SysIcon", @"command": @2, @"tag": @2, @"system-icon": @0x6777696e},
+			@{@"name": @"FallbackPath", @"command": @2, @"tag": @3, @"icon-path": nonImageFile},
+			@{@"name": @"MissingPath", @"command": @2, @"tag": @4, @"icon-path": @"/nonexistent/mak4-missing-icon.png"}
+		]};
+		[model refresh];
+		menu = [model contextMenuForItem:@"file:///Applications/IconApp.app"];
+		recentItem = [menu itemWithTitle:@"recent-doc.txt"];
+		winItem = [menu itemWithTitle:@"OpenDocWin"];
+		flatItem = [menu itemWithTitle:@"FlatIcon"];
+		sysItem = [menu itemWithTitle:@"SysIcon"];
+		fallbackItem = [menu itemWithTitle:@"FallbackPath"];
+		missingItem = [menu itemWithTitle:@"MissingPath"];
+		check_that(recentItem.image != nil && NSEqualSizes(recentItem.image.size, NSMakeSize(16, 16)) &&
+		    menuItemVisibility(recentItem) == 1,
+		    "Recent document item receives 16x16 icon with preferredImageVisibility == 1");
+		check_that(winItem.image != nil && menuItemVisibility(winItem) == 1 &&
+		    flatItem.image != nil && menuItemVisibility(flatItem) == 1 &&
+		    sysItem.image != nil && menuItemVisibility(sysItem) == 1,
+		    "Open window, flat-icon and system-icon menu items set preferredImageVisibility == 1");
+		check_that(fallbackItem.image != nil && NSEqualSizes(fallbackItem.image.size, NSMakeSize(16, 16)) &&
+		    menuItemVisibility(fallbackItem) == 1 && missingItem.image == nil,
+		    "icon-path falls back to workspace iconForFile when path exists and stays nil when missing");
+		test_rmtree(tmpDir.UTF8String);
+	}
+}
+
 static int
 updateSchedule(NSString *root)
 {
@@ -313,6 +563,7 @@ updateSchedule(NSString *root)
 		    "Discrete layoutPanels after settle posts source layouts immediately");
 		[anim stop];
 	}
+	panel_fixes_checks(root);
 	return check_finish("Panel update scheduling");
 }
 
