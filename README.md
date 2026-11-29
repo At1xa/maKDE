@@ -1,111 +1,106 @@
+<!-- Logo: [![mak4 logo](.github/readme/logo.png)](#) -->
+
 # mak4
 
-`mak4` is a reimplementation of KWin userspace functionality for macOS 27 on
-Apple silicon, providing an easily toggleable KDE Plasma panel and desktop
-theming. Rather than proxying or relaying data out of macOS processes, `mak4`
-replaces native UI production in place, avoiding proxy overhead.
+KDE Plasma for macOS, drawn by macOS itself.
 
-It targets macOS 27.2.1 on Apple silicon using admitted private runtime
-contracts.
+[Install](#install) · [Usage](#usage) · [Documentation](#documentation) ·
+[Uninstall](#uninstall)
 
-## Table of Contents
+<!-- Hero: [![mak4 panel on macOS](.github/readme/hero.webp)](#) -->
 
-- [Highlights](#highlights)
-- [Components](#components)
-- [Requirements](#requirements)
-- [Quick Start](#quick-start)
-- [Documentation](#documentation)
+mak4 replaces Apple's menu bar and Dock with a KDE Plasma panel and themes
+Finder, window buttons and icons. It does not draw a fake bar on top of the
+real one: the native menu bar and Dock stop producing frames, and the panel
+takes their place.
 
-## Highlights
+## What you get
 
-- **In-place retirement and restore** — retires native bar production cleanly
-  and returns control on `mak4 off`.
-- **Minimal native stack** — written in C99 with thin Objective-C for AppKit
-  and LuaJIT for scripting and runtime plumbing.
-- **Independent modules** — toggle the full desktop or individual components
-  on, off, or back to native state.
-- **Plasma theme rendering** — renders KDE SVG and icon themes using `librsvg`
-  and `cairo`, with Oxygen as the default theme.
+- **A real Plasma panel:** Global Menu, System Tray, task manager and clock in
+  one bar, in place of both the menu bar and the Dock.
+- **Overview:** Mission Control fades the wallpaper like KDE Overview.
+- **KDE window buttons:** close, minimize and maximize in every app.
+- **Dolphin-style Finder:** live picture previews on folder icons and KDE
+  defaults for Finder preferences.
+- **Icon themes:** application and folder icons themed in IconServices, kept
+  across restarts.
+- **Any Plasma theme:** KDE SVG and icon themes rendered as-is (Oxygen by
+  default).
+- **Pick what you want:** every module turns on and off on its own.
+- **Lightweight:** no Electron, no overlay windows, no relaying data out of
+  macOS processes.
 
-## Components
+## Install
 
-`mak4 on` enables `panel`, `finder`, and `window-buttons` (stopping any
-conflicting standalone `menu-bar` or `dock` overrides). `icon-theme` and
-single-icon commands are controlled separately.
-
-- **panel** — replacement KDE panel (Global Menu, System Tray, tasks, clock,
-  and Mission Control wallpaper fade)
-- **overview** — *(planned)* replace Mission Control's blur with KDE Overview's
-  blur
-- **menu-bar** — black injection (`on`) and disable functionality (`halt`) for
-  Apple's menu bar
-- **dock** — background, Finder logo, and Trash icons for Apple's Dock, plus
-  disable functionality
-- **finder** — live folder-icon picture previews and Dolphin-style preferences
-  from KDE
-- **window-buttons** — KDE close, minimize, and maximize titlebar buttons
-- **icon-theme** — persistent IconServices application and folder icon Plasma
-  theme
-- **app-icon** — replace, reset, or verify a single application's icon
-- **folder-icon** — replace or verify generic, UTI, or path folder icons
-
-## Requirements
-
-### Runtime Dependencies
-
-- `luajit`, `librsvg`, `cairo`, and `ffmpeg`
-- SIP and `arm64e` preview ABI settings compatible with runtime loading (only
-  required for runtime-injected components; see [SIP Setup](#sip-setup))
-- Accessibility permission (used for fallback Global Menu inspection, window
-  tracking/activation, and tray discovery)
-
-### Build Dependencies
-
-- Xcode Command Line Tools (`clang`, `make`, macOS SDK)
-- `pkg-config` (plus the headers provided by the runtime dependencies above)
-
-Install dependencies on macOS with Homebrew:
+mak4 targets macOS 27.2.1 (build `26B131`) on Apple silicon. There are no
+prebuilt releases yet, so build from source:
 
 ```sh
 xcode-select --install
 brew install luajit librsvg cairo pkg-config ffmpeg
-```
-
-## Quick Start
-
-### SIP Setup
-
-Disabling SIP and enabling the `arm64e` preview ABI is required **only** for
-runtime-loaded components (`panel`, `menu-bar`, `dock`, `finder` folder
-previews, and `window-buttons`). Theme and icon commands (`icon-theme`,
-`app-icon`, `folder-icon`, and `finder` preferences) work without disabling SIP.
-
-To configure SIP on Apple silicon:
-
-1. Shut down your Mac, then press and hold the power button until **Loading
-   startup options** appears.
-2. Select **Options** and open **Utilities → Terminal**.
-3. Run:
-   ```sh
-   csrutil disable
-   nvram boot-args="-arm64e_preview_abi"
-   ```
-4. Reboot normally.
-
-### Compiling from Source
-
-```sh
 git clone https://github.com/At1xa/mak4.git
 cd mak4
 make install
 mak4 on
 ```
 
-### Downloading a Release
+### Turn off SIP
 
-Prebuilt releases are not yet published. Build from source using the steps
-above.
+The panel, overview, menu bar, Dock, window buttons and folder previews run
+inside system processes, so they need SIP off. The icon theme, single-icon
+commands and Finder preferences work with SIP on.
+
+1. Shut down, then hold the power button until **Loading startup options**
+   appears.
+2. Select **Options**, then open **Utilities → Terminal**.
+3. Run:
+   ```sh
+   csrutil disable
+   nvram boot-args="-arm64e_preview_abi"
+   ```
+4. Restart.
+
+### Grant Accessibility
+
+Allow `mak4` in **System Settings → Privacy & Security → Accessibility**. It is
+used for the Global Menu fallback, window tracking and tray discovery.
+
+## Usage
+
+```sh
+mak4 on                 # panel, overview, Finder and window buttons
+mak4 off                # back to native macOS
+mak4 status             # check modules and native surfaces
+mak4 icon-theme on      # theme app and folder icons
+mak4 app-icon set APP IMAGE
+mak4 folder-icon set IMAGE
+```
+
+Every module (`panel`, `overview`, `menu-bar`, `dock`, `finder`,
+`window-buttons`, `icon-theme`) takes `on`, `off` and `status`.
 
 ## Documentation
 
-Project documentation is handled through `quire`.
+The docs are Markdown that also installs as man pages, so you can read them
+here or with `man`.
+
+- [mak4(1)](.quire/docs/mak4.1.md): every command (`man mak4`)
+- [research-index(7)](.quire/docs/research-index.7.md): how mak4 works
+- [All pages](.quire/docs)
+
+## Uninstall
+
+```sh
+mak4 off
+mak4 icon-theme off
+P=$(brew --prefix)      # or the PREFIX you installed to
+rm -rf "$P/bin/mak4" "$P/libexec/mak4" "$P/share/mak4" "$P"/share/man/man*/mak4*
+```
+
+First restore any icons you changed with `app-icon` or `folder-icon` from the
+backup directories they printed. To turn SIP back on, run `csrutil enable` and
+`nvram -d boot-args` from the Recovery Terminal, then restart.
+
+## License
+
+[AGPL-3.0](LICENSE)
