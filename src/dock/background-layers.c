@@ -7,12 +7,26 @@
 #include "../objc.h"
 #include "background-layers.h"
 
-struct saved {
-	id layer, parent;
-	unsigned index, order;
-};
-static struct saved saved[5];
-static unsigned order;
+#define MID(o, s) MSG(id, (o), (s))
+#define MV(o, s) MSG(void, (o), (s))
+#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
+#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
+
+static struct saved {
+	id l, p;
+	unsigned idx, ord;
+} sv[5];
+static unsigned seq;
+
+static void
+rel(struct saved *s)
+{
+	if (s->l)
+		CFRelease(s->l);
+	if (s->p)
+		CFRelease(s->p);
+	*s = (struct saved){ 0 };
+}
 
 int
 mak4_background_detached(void)
@@ -20,124 +34,99 @@ mak4_background_detached(void)
 	unsigned i;
 
 	for (i = 0; i < 5; i++)
-		if (saved[i].layer && MSG(id, saved[i].layer, "superlayer"))
+		if (sv[i].l && MID(sv[i].l, "superlayer"))
 			return 0;
 	return 1;
 }
 
-static void
-release(struct saved *s)
-{
-	if (s->layer)
-		CFRelease(s->layer);
-	if (s->parent)
-		CFRelease(s->parent);
-	*s = (struct saved){ 0 };
-}
-
 void
-mak4_background_detach(unsigned slot, void *object)
+mak4_background_detach(unsigned slot, void *obj)
 {
 	struct saved *s;
-	id layer = object, parent, children;
-	unsigned long index;
+	id l = obj, p;
+	unsigned long idx;
 
 	if (slot >= 5)
 		abort();
-	s = &saved[slot];
-	parent = MSG(id, layer, "superlayer");
-	if (s->layer != layer)
-		release(s);
-	if (!parent)
+	s = &sv[slot];
+	if (!(p = MID(l, "superlayer"))) {
+		if (s->l != l)
+			rel(s);
 		return;
-	children = MSG(id, parent, "sublayers");
-	index = MSG1(unsigned long, children, "indexOfObjectIdenticalTo:", id,
-	             layer);
-	release(s);
-	s->layer = (id)CFRetain(layer);
-	s->parent = (id)CFRetain(parent);
-	s->index = (unsigned)index;
-	s->order = ++order;
-	MSG(void, layer, "removeFromSuperlayer");
+	}
+	idx = MSG1(unsigned long, MID(p, "sublayers"),
+	           "indexOfObjectIdenticalTo:", id, l);
+	rel(s);
+	s->l = (id)CFRetain(l);
+	s->p = (id)CFRetain(p);
+	s->idx = (unsigned)idx;
+	s->ord = ++seq;
+	MV(l, "removeFromSuperlayer");
 }
 
 void
 mak4_background_restore(void)
 {
-	unsigned i, count;
+	unsigned i, n;
 
 	for (;;) {
 		struct saved *last = NULL;
-		id children;
 
 		for (i = 0; i < 5; i++)
-			if (saved[i].layer &&
-			    (!last || saved[i].order > last->order))
-				last = &saved[i];
+			if (sv[i].l && (!last || sv[i].ord > last->ord))
+				last = &sv[i];
 		if (!last)
 			break;
-		if (!MSG(id, last->layer, "superlayer")) {
-			children = MSG(id, last->parent, "sublayers");
-			count = (unsigned)MSG(unsigned long, children,
-			                      "count");
-			MSG2(void, last->parent, "insertSublayer:atIndex:", id,
-			     last->layer, unsigned,
-			     last->index < count ? last->index : count);
+		if (!MID(last->l, "superlayer")) {
+			n = (unsigned)mak4_count(MID(last->p, "sublayers"));
+			MV2(last->p, "insertSublayer:atIndex:", id, last->l,
+			    unsigned, last->idx < n ? last->idx : n);
 		}
-		release(last);
+		rel(last);
 	}
-	order = 0;
+	seq = 0;
 }
 
 static void
-strip_layer_tree(id layer, int clear_delegate)
+strip(id l, int del)
 {
-	id sublayers, copy, mask;
-	unsigned long i, count;
+	id sub, cp, m;
+	unsigned long i, n;
 
-	if (!layer)
+	if (!l)
 		return;
-	sublayers = MSG(id, layer, "sublayers");
-	copy = sublayers ? MSG(id, sublayers, "copy") : nil;
-	MSG1(void, layer, "setSublayers:", id, nil);
-	if (copy) {
-		count = mak4_count(copy);
-		for (i = 0; i < count; i++)
-			strip_layer_tree(mak4_at(copy, i), 1);
-		MSG(void, copy, "release");
+	sub = MID(l, "sublayers");
+	cp = sub ? MID(sub, "copy") : nil;
+	MV1(l, "setSublayers:", id, nil);
+	if (cp) {
+		for (i = 0, n = mak4_count(cp); i < n; i++)
+			strip(mak4_at(cp, i), 1);
+		MV(cp, "release");
 	}
-	mask = MSG(id, layer, "mask");
-	if (mask) {
-		strip_layer_tree(mask, 1);
-		MSG1(void, layer, "setMask:", id, nil);
+	if ((m = MID(l, "mask"))) {
+		strip(m, 1);
+		MV1(l, "setMask:", id, nil);
 	}
-	MSG1(void, layer, "setFilters:", id, nil);
-	MSG1(void, layer, "setBackgroundFilters:", id, nil);
-	if (clear_delegate)
-		MSG1(void, layer, "setDelegate:", id, nil);
+	MV1(l, "setFilters:", id, nil);
+	MV1(l, "setBackgroundFilters:", id, nil);
+	if (del)
+		MV1(l, "setDelegate:", id, nil);
 }
 
 void
-mak4_background_dispose_sublayers(void *object)
+mak4_background_dispose_sublayers(void *obj)
 {
-	id layer = object;
-
-	if (!layer)
+	if (!obj)
 		return;
-	strip_layer_tree(layer, 0);
-	MSG1(void, layer, "setFrame:", CGRect, CGRectZero);
+	strip(obj, 0);
+	MV1(obj, "setFrame:", CGRect, CGRectZero);
 }
 
 int
-mak4_background_sublayers_empty(void *object)
+mak4_background_sublayers_empty(void *obj)
 {
-	id layer = object;
+	id l = obj;
 
-	if (!layer)
-		return 0;
-	if (mak4_count(MSG(id, layer, "sublayers")) != 0)
-		return 0;
-	if (MSG(id, layer, "mask") != nil)
-		return 0;
-	return CGRectEqualToRect(MSG(CGRect, layer, "frame"), CGRectZero);
+	return l && !mak4_count(MID(l, "sublayers")) && !MID(l, "mask") &&
+	       CGRectEqualToRect(MSG(CGRect, l, "frame"), CGRectZero);
 }

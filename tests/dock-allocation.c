@@ -7,753 +7,461 @@
 
 #include "../src/dock/lifecycle.c"
 
-extern id objc_alloc(Class class);
+#define UN __attribute__((unused))
+#define K(s) objc_getClass(s)
+#define NEW(c) MID((id)(c), "new")
+#define SUP_I(s, c)                                            \
+        ((id (*)(struct objc_super *, SEL))objc_msgSendSuper)( \
+                &(struct objc_super){ s, c }, sel_registerName("init"))
+#define SUP_V(s, c, sel)                                         \
+        ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)( \
+                &(struct objc_super){ s, c }, sel)
+#define TILES(s) mock_iv_get(s, sel_registerName("tiles"))
+#define IV(c, n) class_getInstanceVariable(c, n)
+#define RET_FN(R, n, val)             \
+        static R n(id s UN, SEL c UN) \
+        {                             \
+                return (val);         \
+        }
 
-static unsigned initialized, destroyed, raw_destroyed;
-static Ivar initialized_field;
+extern id objc_alloc(Class);
 
-static uint32_t mock_cid = 42;
-static uint32_t last_mask, last_maskonly;
-static void *last_region;
-static unsigned mask_calls, maskonly_calls;
+static unsigned initd, destd, raw_destd, ord_calls, w_deal, w_init, fl_deal;
+static unsigned fl_init, fl_act, fl_ins, t_rem, l_rem, dirty, trk_upd, sp_add;
+static unsigned sp_show, next_wid = 100;
+static Ivar init_iv;
+static uint32_t mcid = 42, l_mask, l_maskonly, l_wid;
+static void *l_reg;
+static int l_place = -1;
+
+struct mspec {
+	const char *sel;
+	IMP imp;
+	const char *enc;
+};
 
 static uint32_t
 mock_conn(void)
 {
-	return mock_cid;
+	return mcid;
 }
-
 static int
-mock_orig_mask(uint32_t cid, uint32_t mask, void *region)
+mock_orig_mask(uint32_t c UN, uint32_t m, void *r)
 {
-	(void)cid;
-	mask_calls++;
-	last_mask = mask;
-	last_region = region;
+	l_mask = m;
+	l_reg = r;
 	return 0;
 }
-
 static int
-mock_orig_maskonly(uint32_t cid, uint32_t mask)
+mock_orig_maskonly(uint32_t c UN, uint32_t m)
 {
-	(void)cid;
-	maskonly_calls++;
-	last_maskonly = mask;
+	l_maskonly = m;
 	return 0;
 }
-
-static uint32_t
-encode_bl(const uint32_t *from, const uint32_t *to)
-{
-	return 0x94000000u | ((uint32_t)(to - from) & 0x03ffffffu);
-}
-
-static uint32_t
-encode_adrp(const uint32_t *from, uintptr_t target, uint32_t rd)
-{
-	int64_t pages = ((int64_t)(target & ~(uintptr_t)0xfffu) -
-	                 (int64_t)((uintptr_t)from & ~(uintptr_t)0xfffu)) >>
-	                12;
-
-	return 0x90000000u | (((uint32_t)pages & 3u) << 29) |
-	       ((((uint32_t)pages >> 2) & 0x7ffffu) << 5) | (rd & 31u);
-}
-
-static uint32_t
-encode_ldr_x8(uintptr_t addr)
-{
-	uint32_t imm12 = (uint32_t)((addr & 0xfffu) >> 3);
-
-	return 0xf9400108u | (imm12 << 10);
-}
-
-static uint32_t
-encode_add_x8(uintptr_t addr)
-{
-	uint32_t imm12 = (uint32_t)(addr & 0xfffu);
-
-	return 0x91000108u | (imm12 << 10);
-}
-
-static id
-initialize_fixture(id self, SEL selector)
-{
-	(void)selector;
-	*((char *)self + ivar_getOffset(initialized_field)) = 1;
-	initialized++;
-	return self;
-}
-
-static void
-destroy_fixture(id self, SEL selector)
-{
-	struct objc_super super = { self, objc_getClass("NSObject") };
-
-	if (!*((char *)self + ivar_getOffset(initialized_field)))
-		raw_destroyed++;
-	destroyed++;
-	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super,
-	                                                        selector);
-}
-
-/* Mock Dock classes for D2 lifecycle verification */
-static unsigned win_deallocs, win_inits, floor_deallocs, floor_inits;
-static unsigned floor_activates, floor_inserts, tile_removals, layer_removals;
-static unsigned dirty_calls, tracking_updates, space_adds, space_shows;
-static unsigned next_wid = 100;
-static uint32_t last_ordered_wid;
-static int last_ordered_place = -1;
-static unsigned order_calls;
-
 static int
-mock_order(uint32_t cid, uint32_t wid, int place, uint32_t rel)
+mock_order(uint32_t c UN, uint32_t w, int p, uint32_t r UN)
 {
-	(void)cid;
-	(void)rel;
-	order_calls++;
-	last_ordered_wid = wid;
-	last_ordered_place = place;
+	ord_calls++;
+	l_wid = w;
+	l_place = p;
 	return 0;
 }
-
 static CFArrayRef
-mock_runningapps(int session, CFIndex max, const void **k, const void **v)
+mock_apps(int s UN, CFIndex m UN, const void **k UN, const void **v UN)
 {
-	(void)session;
-	(void)max;
-	(void)k;
-	(void)v;
 	return NULL;
 }
-
 static void
-mock_asnparts(CFTypeRef asn, unsigned int *hi, unsigned int *lo)
+mock_asn(CFTypeRef a UN, unsigned int *h, unsigned int *l)
 {
-	(void)asn;
-	*hi = 0;
-	*lo = 0;
+	*h = *l = 0;
 }
-
 static id
-mock_layer_init(id self, SEL sel)
+init_fix(id self, SEL sel UN)
 {
-	struct objc_super sup = { self,
-	                          class_getSuperclass(object_getClass(self)) };
-
-	(void)sel;
-	self = ((id (*)(struct objc_super *, SEL))objc_msgSendSuper)(
-		&sup, sel_registerName("init"));
-	if (self) {
-		Ivar subs = class_getInstanceVariable(object_getClass(self),
-		                                      "_sublayers");
-
-		if (subs)
-			object_setIvar(self, subs,
-			               MSG(id, CLS("NSMutableArray"), "new"));
-	}
+	*((char *)self + ivar_getOffset(init_iv)) = 1;
+	initd++;
 	return self;
 }
-
 static void
-mock_layer_dealloc(id self, SEL sel)
+destroy_fix(id self, SEL sel)
 {
-	Ivar subs =
-		class_getInstanceVariable(object_getClass(self), "_sublayers");
-	id arr = subs ? object_getIvar(self, subs) : nil;
-	struct objc_super sup = { self,
-	                          class_getSuperclass(object_getClass(self)) };
-
-	MSG(void, arr, "release");
-	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
+	if (!*((char *)self + ivar_getOffset(init_iv)))
+		raw_destd++;
+	destd++;
+	SUP_V(self, K("NSObject"), sel);
 }
+static void
+mock_noop(id s UN, SEL c UN)
+{
+}
+RET_FN(uint64_t, mock_zero, 0)
+RET_FN(uint32_t, mock_one, 1)
+RET_FN(CGRect, mock_disp_b, CGRectMake(0, 0, 1440, 900))
+RET_FN(CGRect, mock_fl_frame, CGRectMake(10, 20, 400, 60))
+static void
+mock_bump(id s UN, SEL sel)
+{
+	static const struct {
+		const char *sel;
+		unsigned *cnt;
+	} m[8] = { { "addWindow:usingConnection:", &sp_add },
+	           { "show", &sp_show },
+	           { "setMaskWithCachedShape:", &sp_show },
+	           { "willBeRemovedFromDock", &t_rem },
+	           { "removeLayer", &l_rem },
+	           { "activateFloor", &fl_act },
+	           { "makeDirty", &dirty },
+	           { "updateDigTrackingRects", &trk_upd } };
+	const char *n = sel_getName(sel);
+	size_t i;
 
+	for (i = 0; i < 8; i++)
+		if (!strcmp(n, m[i].sel)) {
+			(*m[i].cnt)++;
+			return;
+		}
+}
 static id
-mock_layer_sublayers(id self, SEL sel)
+mock_iv_get(id self, SEL sel)
 {
-	Ivar subs =
-		class_getInstanceVariable(object_getClass(self), "_sublayers");
-
-	(void)sel;
-	return subs ? object_getIvar(self, subs) : nil;
-}
-
-static void
-mock_layer_insert(id self, SEL sel, id sub, unsigned int idx)
-{
-	id subs = mock_layer_sublayers(self, sel);
-	Ivar parent_iv =
-		class_getInstanceVariable(object_getClass(sub), "_superlayer");
-
-	(void)idx;
-	if (subs && sub)
-		MSG1(void, subs, "addObject:", id, sub);
-	if (parent_iv)
-		memcpy((char *)sub + ivar_getOffset(parent_iv), &self,
-		       sizeof(self));
-}
-
-static void
-mock_layer_remove(id self, SEL sel)
-{
-	Ivar parent_iv = class_getInstanceVariable(object_getClass(self),
-	                                           "_superlayer");
-	id nil_p = nil;
-
-	(void)sel;
-	if (parent_iv)
-		memcpy((char *)self + ivar_getOffset(parent_iv), &nil_p,
-		       sizeof(nil_p));
-}
-
-static id
-mock_floor_init(id self, SEL sel)
-{
-	self = mock_layer_init(self, sel);
-	floor_inits++;
-	return self;
-}
-
-static void
-mock_floor_dealloc(id self, SEL sel)
-{
-	floor_deallocs++;
-	mock_layer_dealloc(self, sel);
-}
-
-static id
-mock_win_init(id self, SEL sel, CGRect f, uint32_t cid, uint32_t did,
-              uint64_t tags, int lvl)
-{
-	struct objc_super sup = { self,
-	                          class_getSuperclass(object_getClass(self)) };
-	Ivar wid_iv, layer_iv;
-	uint32_t wid;
-
-	(void)sel;
-	(void)f;
-	(void)cid;
-	(void)did;
-	(void)tags;
-	(void)lvl;
-	self = ((id (*)(struct objc_super *, SEL))objc_msgSendSuper)(
-		&sup, sel_registerName("init"));
-	if (self) {
-		win_inits++;
-		wid = next_wid++;
-		wid_iv = class_getInstanceVariable(object_getClass(self),
-		                                   "_wid");
-		layer_iv = class_getInstanceVariable(object_getClass(self),
-		                                     "_layer");
-		memcpy((char *)self + ivar_getOffset(wid_iv), &wid,
-		       sizeof(wid));
-		memcpy((char *)self + ivar_getOffset(layer_iv),
-		       &(id){ MSG(id, CLS("CALayer"), "new") }, sizeof(id));
-	}
-	return self;
-}
-
-static void
-mock_win_dealloc(id self, SEL sel)
-{
-	Ivar layer_iv =
-		class_getInstanceVariable(object_getClass(self), "_layer");
-	id layer = nil;
-	struct objc_super sup = { self,
-	                          class_getSuperclass(object_getClass(self)) };
-
-	memcpy(&layer, (char *)self + ivar_getOffset(layer_iv), sizeof(layer));
-	MSG(void, layer, "release");
-	win_deallocs++;
-	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
-}
-
-static uint32_t
-mock_win_wid(id self, SEL sel)
-{
-	Ivar wid_iv = class_getInstanceVariable(object_getClass(self), "_wid");
-	uint32_t wid = 0;
-
-	(void)sel;
-	memcpy(&wid, (char *)self + ivar_getOffset(wid_iv), sizeof(wid));
-	return wid;
-}
-
-static id
-mock_win_layer(id self, SEL sel)
-{
-	Ivar layer_iv =
-		class_getInstanceVariable(object_getClass(self), "_layer");
-	id layer = nil;
-
-	(void)sel;
-	memcpy(&layer, (char *)self + ivar_getOffset(layer_iv), sizeof(layer));
-	return layer;
-}
-
-static CGRect
-mock_disp_bounds(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	return CGRectMake(0, 0, 1440, 900);
-}
-
-static uint32_t
-mock_disp_id(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	return 1;
-}
-
-static void
-mock_space_add(id self, SEL sel, uint32_t wid, uint32_t cid)
-{
-	(void)self;
-	(void)sel;
-	(void)wid;
-	(void)cid;
-	space_adds++;
-}
-
-static void
-mock_space_show(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	space_shows++;
-}
-
-static id
-mock_tile_init_dock(id self, SEL sel, id d)
-{
-	struct objc_super sup = { self,
-	                          class_getSuperclass(object_getClass(self)) };
-
-	(void)sel;
-	(void)d;
-	return ((id (*)(struct objc_super *, SEL))objc_msgSendSuper)(
-		&sup, sel_registerName("init"));
-}
-
-static id
-mock_tile_init_psn_url(id self, SEL sel, id d, Psn psn, id u, id b)
-{
-	(void)psn;
-	(void)u;
-	(void)b;
-	return mock_tile_init_dock(self, sel, d);
-}
-
-static id
-mock_tile_init_proc(id self, SEL sel, id d, Psn psn, id u, id b, id n)
-{
-	(void)psn;
-	(void)u;
-	(void)b;
-	(void)n;
-	return mock_tile_init_dock(self, sel, d);
-}
-
-static id
-mock_tile_init_folder(id self, SEL sel, id d, id pl, unsigned guid,
-                      unsigned char st, unsigned char dl, unsigned char as,
-                      unsigned char rc, unsigned char sh)
-{
-	(void)pl;
-	(void)guid;
-	(void)st;
-	(void)dl;
-	(void)as;
-	(void)rc;
-	(void)sh;
-	return mock_tile_init_dock(self, sel, d);
-}
-
-static id
-mock_tile_init_url(id self, SEL sel, id d, id u, id l, unsigned guid)
-{
-	(void)u;
-	(void)l;
-	(void)guid;
-	return mock_tile_init_dock(self, sel, d);
-}
-
-static id
-mock_tile_init_plist(id self, SEL sel, id d, id pl)
-{
-	(void)pl;
-	return mock_tile_init_dock(self, sel, d);
-}
-
-static id
-mock_drag_init(id self, SEL sel, CGRect f, id t, id disp, double px, double py)
-{
-	(void)f;
-	(void)t;
-	(void)disp;
-	(void)px;
-	(void)py;
-	return mock_tile_init_dock(self, sel, nil);
-}
-
-static unsigned char
-mock_tile_valid(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	return 1;
-}
-
-static void
-mock_tile_set_recent(id self, SEL sel, unsigned char r)
-{
-	(void)self;
-	(void)sel;
-	(void)r;
-}
-
-static void
-mock_tile_removed(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	tile_removals++;
-}
-
-static void
-mock_tile_remove_layer(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	layer_removals++;
-}
-
-static void
-mock_void_noop(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-}
-
-static void
-mock_void_obj_noop(id self, SEL sel, id a)
-{
-	(void)self;
-	(void)sel;
-	(void)a;
-}
-
-static void
-mock_void_obj_b_noop(id self, SEL sel, id a, unsigned char b)
-{
-	(void)self;
-	(void)sel;
-	(void)a;
-	(void)b;
-}
-
-static void
-mock_void_q_noop(id self, SEL sel, int64_t a)
-{
-	(void)self;
-	(void)sel;
-	(void)a;
-}
-
-static void
-mock_void_rect_noop(id self, SEL sel, CGRect r)
-{
-	(void)self;
-	(void)sel;
-	(void)r;
-}
-
-static void
-mock_void_dd_noop(id self, SEL sel, double a, double b)
-{
-	(void)self;
-	(void)sel;
-	(void)a;
-	(void)b;
-}
-
-static void
-mock_void_ptr_noop(id self, SEL sel, void *p)
-{
-	(void)self;
-	(void)sel;
-	(void)p;
-}
-
-static id
-mock_ivar_get(id self, SEL sel)
-{
-	Ivar iv = class_getInstanceVariable(object_getClass(self),
-	                                    sel_getName(sel));
+	Ivar iv = IV(object_getClass(self), sel_getName(sel));
 
 	return iv ? object_getIvar(self, iv) : nil;
 }
-
 static void
-mock_ivar_set(id self, SEL sel, id v)
+mock_iv_set(id self, SEL sel, id v)
 {
-	const char *name = sel_getName(sel);
-	char key[64];
+	const char *n = sel_getName(sel);
+	char k[64];
 	size_t len;
 	Ivar iv;
 
-	if (strncmp(name, "set", 3))
+	if (strncmp(n, "set", 3) || !(len = strlen(n + 3)) || len >= sizeof(k))
 		return;
-	len = strlen(name + 3);
-	if (!len || len >= sizeof(key))
-		return;
-	memcpy(key, name + 3, len);
-	key[len - 1] = '\0';
-	if (key[0] >= 'A' && key[0] <= 'Z')
-		key[0] = (char)(key[0] - 'A' + 'a');
-	iv = class_getInstanceVariable(object_getClass(self), key);
-	if (iv)
+	memcpy(k, n + 3, len);
+	k[len - 1] = '\0';
+	if (k[0] >= 'A' && k[0] <= 'Z')
+		k[0] = (char)(k[0] - 'A' + 'a');
+	if ((iv = IV(object_getClass(self), k)))
 		object_setIvar(self, iv, v);
 }
-
-static void
-mock_set_fshown(id self, SEL sel, unsigned char v)
-{
-	(void)self;
-	(void)sel;
-	(void)v;
-}
-
-static unsigned char
-mock_show_recents(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	return 0;
-}
-
-static int64_t
-mock_show_recent_count(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	return 0;
-}
-
-static CGRect
-mock_floor_frame(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	return CGRectMake(10, 20, 400, 60);
-}
-
-static void
-mock_insert_floor(id self, SEL sel, id superlayer, int64_t idx)
-{
-	Ivar fl_iv =
-		class_getInstanceVariable(object_getClass(self), "floorLayer");
-	id fl = fl_iv ? object_getIvar(self, fl_iv) : nil;
-
-	(void)sel;
-	(void)idx;
-	floor_inserts++;
-	if (fl && superlayer)
-		MSG2(void, superlayer, "insertSublayer:atIndex:", id, fl,
-		     unsigned int, 0U);
-}
-
-static void
-mock_activate_floor(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	floor_activates++;
-}
-
-static void
-mock_make_dirty(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	dirty_calls++;
-}
-
-static void
-mock_tracking(id self, SEL sel)
-{
-	(void)self;
-	(void)sel;
-	tracking_updates++;
-}
-
 static id
-mock_lazy_tile(id self, SEL sel)
+mock_fl_init(id s, SEL c UN)
 {
-	const char *n = sel_getName(sel);
-	Ivar iv = class_getInstanceVariable(object_getClass(self), n);
-	id t;
+	fl_init++;
+	return SUP_I(s, K("CALayer"));
+}
+static void
+mock_fl_deal(id s, SEL c)
+{
+	fl_deal++;
+	SUP_V(s, K("CALayer"), c);
+}
+static id
+mock_ly_init(id s, SEL c UN)
+{
+	Ivar subs;
 
-	if (!iv)
-		return nil;
-	t = object_getIvar(self, iv);
-	if (!t) {
-		Class sep = objc_getClass("DOCKSeparatorTile");
+	if ((s = SUP_I(s, K("NSObject"))) &&
+	    (subs = IV(object_getClass(s), "sublayers")))
+		object_setIvar(s, subs, NEW(K("NSMutableArray")));
+	return s;
+}
+static void
+mock_ly_deal(id s, SEL c)
+{
+	MV(mock_iv_get(s, sel_registerName("sublayers")), "release");
+	SUP_V(s, K("NSObject"), c);
+}
+static void
+mock_ly_ins(id s, SEL c UN, id sub, unsigned idx UN)
+{
+	id subs = mock_iv_get(s, sel_registerName("sublayers"));
+	Ivar piv = IV(object_getClass(sub), "superlayer");
 
-		t = MSG1(id, MSG1(id, (id)sep, "allocWithZone:", void *, NULL),
-		         "initWithDock:", id, self);
-		object_setIvar(self, iv, t);
-		MSG(id, t, "autorelease");
+	if (subs && sub)
+		MV1(subs, "addObject:", id, sub);
+	if (piv)
+		memcpy((char *)sub + ivar_getOffset(piv), &s, sizeof(s));
+}
+static void
+mock_ly_rm(id s, SEL c UN)
+{
+	Ivar piv = IV(object_getClass(s), "superlayer");
+	id np = nil;
+
+	if (piv)
+		memcpy((char *)s + ivar_getOffset(piv), &np, sizeof(np));
+}
+static id
+mock_win_init(id s, SEL c UN, CGRect f UN, uint32_t cn UN, uint32_t d UN,
+              uint64_t t UN, int l UN)
+{
+	Class cls;
+	uint32_t wid;
+
+	if ((s = SUP_I(s, class_getSuperclass(object_getClass(s))))) {
+		cls = object_getClass(s);
+		w_init++;
+		wid = next_wid++;
+		memcpy((char *)s + ivar_getOffset(IV(cls, "wid")), &wid,
+		       sizeof(wid));
+		memcpy((char *)s + ivar_getOffset(IV(cls, "layer")),
+		       &(id){ NEW(K("CALayer")) }, sizeof(id));
+	}
+	return s;
+}
+static void
+mock_win_deal(id s, SEL c)
+{
+	MV(mock_iv_get(s, sel_registerName("layer")), "release");
+	w_deal++;
+	SUP_V(s, class_getSuperclass(object_getClass(s)), c);
+}
+static uint32_t
+mock_win_wid(id s, SEL c UN)
+{
+	uint32_t w = 0;
+
+	memcpy(&w, (char *)s + ivar_getOffset(IV(object_getClass(s), "wid")),
+	       sizeof(w));
+	return w;
+}
+static id
+mock_tile_init(id s, SEL c UN)
+{
+	return SUP_I(s, class_getSuperclass(object_getClass(s)));
+}
+static void
+mock_ins_fl(id s, SEL c UN, id sup, int64_t idx UN)
+{
+	id fl = mock_iv_get(s, sel_registerName("floorLayer"));
+
+	fl_ins++;
+	if (fl && sup)
+		MV2(sup, "insertSublayer:atIndex:", id, fl, unsigned, 0U);
+}
+static id
+mock_lazy(id s, SEL sel)
+{
+	Ivar iv = IV(object_getClass(s), sel_getName(sel));
+	id t = iv ? object_getIvar(s, iv) : nil;
+
+	if (iv && !t) {
+		t = MSG1(id,
+		         MSG1(id, (id)K("DOCKSeparatorTile"),
+		              "allocWithZone:", void *, NULL),
+		         "initWithDock:", id, s);
+		object_setIvar(s, iv, t);
+		MID(t, "autorelease");
 	}
 	return t;
 }
-
 static void
-mock_add_tile(id self, SEL sel, id t, id r)
+mock_arr(id s, SEL sel, id arg, id r UN)
 {
-	id arr = mock_ivar_get(self, sel_registerName("tiles"));
+	const char *n = sel_getName(sel);
+	const char *m = n[0] == 'a'  ? "addObject:" :
+	                n[11] == 'A' ? "removeObjectsAtIndexes:" :
+	                               "removeObjectIdenticalTo:";
 
-	(void)sel;
-	(void)r;
-	if (arr && t)
-		MSG1(void, arr, "addObject:", id, t);
+	if (TILES(s) && arg)
+		MV1(TILES(s), m, id, arg);
 }
-
 static void
-mock_insert_tile(id self, SEL sel, id t, int64_t idx, id r)
+mock_ins_tile(id s, SEL c UN, id t, int64_t idx, id r UN)
 {
-	id arr = mock_ivar_get(self, sel_registerName("tiles"));
+	id a = TILES(s);
 
-	(void)sel;
-	(void)r;
-	CHECK(idx >= 0 &&
-	      (unsigned long)idx <= MSG(unsigned long, arr, "count"));
-	MSG2(void, arr, "insertObject:atIndex:", id, t, unsigned long,
-	     (unsigned long)idx);
+	CHECK(idx >= 0 && (unsigned long)idx <= mak4_count(a));
+	MV2(a, "insertObject:atIndex:", id, t, unsigned long,
+	    (unsigned long)idx);
 }
-
 static void
-mock_replace_tile(id self, SEL sel, int64_t idx, id t, id r)
+mock_rm_idx(id s, SEL c UN, int64_t idx, id r UN)
 {
-	(void)self;
-	(void)sel;
-	(void)idx;
-	(void)t;
-	(void)r;
+	MV1(TILES(s), "removeObjectAtIndex:", unsigned long,
+	    (unsigned long)idx);
 }
-
-static void
-mock_move_tile(id self, SEL sel, id t, int64_t idx, id r)
-{
-	(void)self;
-	(void)sel;
-	(void)t;
-	(void)idx;
-	(void)r;
-}
-
-static void
-mock_remove_tile_idx(id self, SEL sel, int64_t idx, id r)
-{
-	id arr = mock_ivar_get(self, sel_registerName("tiles"));
-
-	(void)sel;
-	(void)r;
-	MSG1(void, arr, "removeObjectAtIndex:", unsigned long,
-	     (unsigned long)idx);
-}
-
-static void
-mock_remove_tiles_idxset(id self, SEL sel, id idxset, id r)
-{
-	id arr = mock_ivar_get(self, sel_registerName("tiles"));
-
-	(void)sel;
-	(void)r;
-	MSG1(void, arr, "removeObjectsAtIndexes:", id, idxset);
-}
-
-static void
-mock_remove_tiles_ident(id self, SEL sel, id obj, id r)
-{
-	id arr = mock_ivar_get(self, sel_registerName("tiles"));
-
-	(void)sel;
-	(void)r;
-	MSG1(void, arr, "removeObjectIdenticalTo:", id, obj);
-}
-
 static uint64_t
-mock_add_recent_sep(id self, SEL sel, uint64_t idx)
+mock_add_sep(id s UN, SEL c UN, uint64_t idx)
 {
-	(void)self;
-	(void)sel;
 	return idx;
 }
-
-static id
-mock_create_app_tile(id self, SEL sel, id pl, unsigned char s,
-                     unsigned char dl, unsigned char as, unsigned char rc,
-                     unsigned char sh)
+static Class
+make_cls(Class base, const char *n, const struct mspec *ms, size_t nm)
 {
-	(void)self;
-	(void)sel;
-	(void)pl;
-	(void)s;
-	(void)dl;
-	(void)as;
-	(void)rc;
-	(void)sh;
-	return nil;
-}
+	Class c = objc_allocateClassPair(base, n, 0);
+	size_t i;
 
-static id
-mock_create_other_tile(id self, SEL sel, id pl, unsigned char s,
-                       unsigned char dl, unsigned char as)
-{
-	(void)self;
-	(void)sel;
-	(void)pl;
-	(void)s;
-	(void)dl;
-	(void)as;
-	return nil;
+	CHECK(c);
+	for (i = 0; i < nm; i++)
+		CHECK(class_addMethod(c, sel_registerName(ms[i].sel),
+		                      ms[i].imp, ms[i].enc));
+	return c;
 }
-
-static unsigned long long
-mock_add_process(id self, SEL sel, CFTypeRef asn, unsigned long long idx,
-                 unsigned char ud, unsigned char al, unsigned char lk)
-{
-	(void)self;
-	(void)sel;
-	(void)asn;
-	(void)ud;
-	(void)al;
-	(void)lk;
-	return idx;
-}
-
 static void
-add_m(Class cls, const char *name, IMP impl, const char *enc)
+add_tile_cls(const char *n, const char *sel, const char *enc)
 {
-	CHECK(class_addMethod(cls, sel_registerName(name), impl, enc));
+	struct mspec ms[5] = { { sel, (IMP)mock_tile_init, enc },
+	                       { "willBeRemovedFromDock", (IMP)mock_bump, EV },
+	                       { "removeLayer", (IMP)mock_bump, EV },
+	                       { "valid", (IMP)mock_one, "B16@0:8" },
+	                       { "setIsRecent:", (IMP)mock_noop, EVB } };
+
+	objc_registerClassPair(make_cls(K("NSObject"), n, ms, 5));
 }
 
-static void
-add_tile_cls(const char *name, const char *init_sel, IMP init_imp,
-             const char *init_enc)
+static Class
+register_mock_classes(void)
 {
-	Class base = objc_getClass("NSObject");
-	Class cls = objc_allocateClassPair(base, name, 0);
+	static const char bar_ids[] =
+		"floorLayer\0window\0windowCopy\0tileDragWindow\0display\0spac"
+		"e\0"
+		"backgroundEventsController\0labelLayer\0writeTimer\0tiles\0"
+		"tilesToDelete\0freeTiles\0miniWindowTiles\0trashTile\0desktop"
+		"Tile"
+		"\0separatorTile\0continuityTile\0dummyTile\0recentSeparatorTi"
+		"l"
+		"e\0menuTile\0rollTile\0currentDraggedTile\0currentSprungTile"
+		"\0"
+		"currentOverTile\0pressScaleTile\0externalFishTile\0"
+		"appsDockletTile\0";
+	static const struct mspec bar_ov[] = {
+		{ "makeDirty", (IMP)mock_bump, NULL },
+		{ "floorFrame", (IMP)mock_fl_frame, NULL },
+		{ "activateFloor", (IMP)mock_bump, NULL },
+		{ "insertFloorIntoSuperlayer:atIndex:", (IMP)mock_ins_fl,
+		  NULL },
+		{ "trashTile", (IMP)mock_lazy, NULL },
+		{ "desktopTile", (IMP)mock_lazy, NULL },
+		{ "separatorTile", (IMP)mock_lazy, NULL },
+		{ "continuityTile", (IMP)mock_lazy, NULL },
+		{ "dummyTile", (IMP)mock_lazy, NULL },
+		{ "addTile:forReason:", (IMP)mock_arr, NULL },
+		{ "insertTile:atIndex:forReason:", (IMP)mock_ins_tile, NULL },
+		{ "removeTileAtIndex:forReason:", (IMP)mock_rm_idx, NULL },
+		{ "removeTilesAtIndexes:forReason:", (IMP)mock_arr, NULL },
+		{ "removeTilesIdenticalTo:forReason:", (IMP)mock_arr, NULL },
+		{ "addRecentSeparatorAtIndexIfNecessary:", (IMP)mock_add_sep,
+		  NULL },
+		{ "updateDigTrackingRects", (IMP)mock_bump, NULL }
+	};
+	static const struct mspec bar_ex[] = {
+		{ "setWindowCopy:", (IMP)mock_iv_set, EVO },
+		{ "setTileDragWindow:", (IMP)mock_iv_set, EVO },
+		{ "setWriteTimer:", (IMP)mock_iv_set, EVO },
+		{ "fTileGUIDS", (IMP)mock_iv_get, "^{__CFSet=}16@0:8" },
+		{ "setFBarWindowShown:", (IMP)mock_noop, EVB },
+		{ "setFBarWindowNeedsToBeShown:", (IMP)mock_noop, EVB },
+		{ "showRecents", (IMP)mock_zero, "B16@0:8" },
+		{ "showRecentCount", (IMP)mock_zero, "q16@0:8" },
+		{ "createAppTileFromPlist:isStatic:differentLocalization:"
+		  "anyStaticsEver:regionCodeChanged:systemHiddenChanged:",
+		  (IMP)mock_zero, "@44@0:8@16B24B28B32B36B40" },
+		{ "createOtherTileFromPlist:isStatic:differentLocalization:"
+		  "anyStaticsEver:",
+		  (IMP)mock_zero, "@36@0:8@16B24B28B32" },
+		{ "addProcessForASN:separatorIndex:updateDirect:atLaunch:"
+		  "isLocked:",
+		  (IMP)mock_zero, "Q44@0:8@16Q24B32B36B40" }
+	};
+	static const struct mspec lms[] = {
+		{ "init", (IMP)mock_ly_init, EO },
+		{ "dealloc", (IMP)mock_ly_deal, EV },
+		{ "sublayers", (IMP)mock_iv_get, EO },
+		{ "insertSublayer:atIndex:", (IMP)mock_ly_ins,
+		  "v28@0:8@16I24" },
+		{ "removeFromSuperlayer", (IMP)mock_ly_rm, EV },
+		{ "setAllowsGroupBlending:", (IMP)mock_noop, EVB }
+	};
+	static const struct mspec wms[] = {
+		{ "initWithFrame:connection:display:tags:level:",
+		  (IMP)mock_win_init, "@68@0:8" ERECT "16I48I52Q56i64" },
+		{ "dealloc", (IMP)mock_win_deal, EV },
+		{ "wid", (IMP)mock_win_wid, "I16@0:8" },
+		{ "layer", (IMP)mock_iv_get, EO }
+	};
+	static const struct {
+		const char *cls, *sel;
+		IMP imp;
+		const char *enc;
+	} aux[] = {
+		{ "MAK4MockDisplay", "screenBoundsIncludingMenuBar",
+		  (IMP)mock_disp_b, ERECT "16@0:8" },
+		{ "MAK4MockDisplay", "identifier", (IMP)mock_one, "I16@0:8" },
+		{ "MAK4MockSpace", "addWindow:usingConnection:",
+		  (IMP)mock_bump, "v24@0:8I16I20" },
+		{ "MAK4MockSpace", "show", (IMP)mock_bump, EV },
+		{ "BackgroundEventsController",
+		  "setMaskWithCachedShape:", (IMP)mock_bump, "v20@0:8I16" },
+		{ "DOCKWindowTile", "willBeRemovedFromDock", (IMP)mock_bump,
+		  EV },
+		{ "DOCKWindowTile", "removeLayer", (IMP)mock_bump, EV },
+		{ "DOCKLabelLayer", "detach", (IMP)mock_noop, EV }
+	};
+	static const struct mspec fms[2] = { { "init", (IMP)mock_fl_init, EO },
+	                                     { "dealloc", (IMP)mock_fl_deal,
+		                               EV } };
+	Class ns = K("NSObject"), lc = K("CALayer"), bc, wc, cur = Nil;
+	const char *p;
+	size_t i, j;
 
-	CHECK(cls);
-	add_m(cls, init_sel, init_imp, init_enc);
-	add_m(cls, "willBeRemovedFromDock", (IMP)mock_tile_removed, "v16@0:8");
-	add_m(cls, "removeLayer", (IMP)mock_tile_remove_layer, "v16@0:8");
-	add_m(cls, "valid", (IMP)mock_tile_valid, "B16@0:8");
-	add_m(cls, "setIsRecent:", (IMP)mock_tile_set_recent, "v20@0:8B16");
-	objc_registerClassPair(cls);
+	if (!lc) {
+		lc = make_cls(ns, "CALayer", lms, TEST_LEN(lms));
+		CHECK(class_addIvar(lc, "sublayers", sizeof(id), 3, "@") &&
+		      class_addIvar(lc, "superlayer", sizeof(id), 3, "@"));
+		objc_registerClassPair(lc);
+	}
+	floor_cls = make_cls(lc, "_TtC8DockCore16ModernFloorLayer", fms, 2);
+	objc_registerClassPair(floor_cls);
+	wc = make_cls(ns, "WALayerKitWindow", wms, TEST_LEN(wms));
+	CHECK(class_addIvar(wc, "wid", sizeof(uint32_t), 2, "I") &&
+	      class_addIvar(wc, "layer", sizeof(id), 3, "@"));
+	objc_registerClassPair(wc);
+	for (i = 0; i < TEST_LEN(aux); i++) {
+		if (!cur || strcmp(class_getName(cur), aux[i].cls)) {
+			if (cur)
+				objc_registerClassPair(cur);
+			CHECK((cur = objc_allocateClassPair(ns, aux[i].cls,
+			                                    0)));
+		}
+		CHECK(class_addMethod(cur, sel_registerName(aux[i].sel),
+		                      aux[i].imp, aux[i].enc));
+	}
+	if (cur)
+		objc_registerClassPair(cur);
+	for (i = 0; i < NHOOKS; i++)
+		add_tile_cls(hook_specs[i].cls, hook_specs[i].sel,
+		             hook_specs[i].enc);
+	add_tile_cls("DOCKSeparatorTile", "initWithDock:", "@24@0:8@16");
+	bc = make_cls(ns, "DockBar", bar_ex, TEST_LEN(bar_ex));
+	for (p = bar_ids; *p; p += strlen(p) + 1)
+		CHECK(class_addIvar(bc, p, sizeof(id), 3, "@"));
+	CHECK(class_addIvar(bc, "fLastBarRect", sizeof(CGRect), 3, ERECT) &&
+	      class_addIvar(bc, "barOrientation", sizeof(int64_t), 3, "q") &&
+	      class_addIvar(bc, "fTileGUIDS", sizeof(CFTypeRef), 3,
+	                    "^{__CFSet=}"));
+	for (i = 0; i < NBAR_HOOKS; i++) {
+		IMP imp = (IMP)mock_noop;
+
+		for (j = 0; j < TEST_LEN(bar_ov); j++)
+			if (!strcmp(bar_specs[i].sel, bar_ov[j].sel)) {
+				imp = bar_ov[j].imp;
+				break;
+			}
+		CHECK(class_addMethod(bc, sel_registerName(bar_specs[i].sel),
+		                      imp, bar_specs[i].enc));
+	}
+	for (i = 0; i < NGETTERS; i++)
+		CHECK(class_addMethod(bc, sel_registerName(bar_getters[i]),
+		                      (IMP)mock_iv_get, EO));
+	for (i = 0; i < NSETTERS; i++)
+		CHECK(class_addMethod(bc, sel_registerName(tile_setters[i]),
+		                      (IMP)mock_iv_set, EVO));
+	objc_registerClassPair(bc);
+	return bc;
 }
 
 static void
@@ -762,595 +470,275 @@ test_mask_stripping(void)
 	int (*new_er)(void **) = dlsym(RTLD_DEFAULT, "CGSNewEmptyRegion");
 	int (*rel_er)(void *) = dlsym(RTLD_DEFAULT, "CGSReleaseRegion");
 	void *er = NULL;
-	id reg_a = MSG(id, CLS("NSObject"), "new");
-	id reg_b = MSG(id, CLS("NSObject"), "new");
-	uint32_t non_mouse = 0x60004400u;
-	uint32_t all_bits = non_mouse | STRIP_MOUSE_MASK;
+	id ra = NEW(CLS("NSObject")), rb = NEW(CLS("NSObject"));
+	uint32_t non_mouse = 0x60004400u, all = non_mouse | STRIP_MOUSE_MASK;
 
 	CHECK(new_er && rel_er && !new_er(&er) && er);
 	connection = mock_conn;
-	originalmask = mock_orig_mask;
-	originalmaskonly = mock_orig_maskonly;
+	imp_s[0].original = (void *)mock_orig_mask;
+	imp_s[1].original = (void *)mock_orig_maskonly;
 	releaseregion = rel_er;
 	empty_region = er;
-	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
+	STORE(active, 0);
 
-	CHECK(!maskregioncall(mock_cid, all_bits, reg_a));
-	CHECK(captured_mask && native_mask == all_bits &&
-	      native_region == reg_a && last_mask == all_bits &&
-	      last_region == reg_a && dock_lifecycle_regions() == 0);
+	CHECK(!maskregion(mcid, all, ra) && captured_mask &&
+	      native_mask == all && native_region == ra && l_mask == all &&
+	      l_reg == ra && !dock_lifecycle_regions());
+	STORE(active, 1);
+	CHECK(!maskregion(mcid, all, rb) && dock_lifecycle_regions() == 1 &&
+	      l_mask == non_mouse && l_reg == er && l_reg != rb &&
+	      native_mask == all && native_region == rb);
+	CHECK(!maskonly(mcid, all) && dock_lifecycle_regions() == 2 &&
+	      l_maskonly == non_mouse && native_mask == all);
+	CHECK(!maskregion(mcid + 1, all, ra) && l_mask == all &&
+	      dock_lifecycle_regions() == 2);
 
-	__atomic_store_n(&active, 1, __ATOMIC_RELEASE);
-	CHECK(!maskregioncall(mock_cid, all_bits, reg_b));
-	CHECK(dock_lifecycle_regions() == 1 && last_mask == non_mouse &&
-	      last_region == er && last_region != reg_b &&
-	      native_mask == all_bits && native_region == reg_b);
-
-	CHECK(!maskonlycall(mock_cid, all_bits));
-	CHECK(dock_lifecycle_regions() == 2 && last_maskonly == non_mouse &&
-	      native_mask == all_bits);
-
-	CHECK(!maskregioncall(mock_cid + 1, all_bits, reg_a));
-	CHECK(last_mask == all_bits && dock_lifecycle_regions() == 2);
-
-	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
+	STORE(active, 0);
 	clear_mask_state();
 	release_empty_region();
-	MSG(void, reg_a, "release");
-	MSG(void, reg_b, "release");
+	MV(ra, "release");
+	MV(rb, "release");
+}
+
+static uint32_t
+enc_adrp(const uint32_t *from, const void *tgt)
+{
+	int64_t dp = ((int64_t)((uintptr_t)tgt & ~(uintptr_t)0xfffu) -
+	              (int64_t)((uintptr_t)from & ~(uintptr_t)0xfffu)) >>
+	             12;
+
+	return 0x90000008u | (((uint32_t)dp & 3u) << 29) |
+	       ((((uint32_t)dp >> 2) & 0x7ffffu) << 5);
 }
 
 static void
 test_floor_init_decoder(void)
 {
 	static ptrdiff_t syn_off = 0x1238;
-	static const int syn_witness[2] = { 7, 9 };
-	static uint32_t syn_code[64];
-	uint32_t *thunk = &syn_code[0];
-	uint32_t *body = &syn_code[16];
-	uint32_t *floor_ctor = &syn_code[48];
+	static const int syn_w[2] = { 7, 9 };
+	static uint32_t sc[64];
+	uint32_t *th = &sc[0], *bd = &sc[16], *ct = &sc[48];
 	FloorInit fn;
 
-	memset(syn_code, 0, sizeof(syn_code));
-	thunk[0] = 0xd503237fu;
-	thunk[1] = encode_bl(&thunk[1], body);
-	thunk[2] = 0xd65f0fffu;
-	body[0] = encode_bl(&body[0], floor_ctor);
-	body[1] = encode_adrp(&body[1], (uintptr_t)&syn_off, 8);
-	body[2] = encode_ldr_x8((uintptr_t)&syn_off);
-	body[3] = 0x8b0802e9u;
-	body[4] = encode_adrp(&body[4], (uintptr_t)syn_witness, 8);
-	body[5] = encode_add_x8((uintptr_t)syn_witness);
-	body[6] = 0xa9002120u;
+	memset(sc, 0, sizeof(sc));
+	th[0] = 0xd503237fu;
+	th[1] = 0x94000000u | ((uint32_t)(bd - &th[1]) & 0x03ffffffu);
+	th[2] = 0xd65f0fffu;
+	bd[0] = 0x94000000u | ((uint32_t)(ct - &bd[0]) & 0x03ffffffu);
+	bd[1] = enc_adrp(&bd[1], &syn_off);
+	bd[2] = 0xf9400108u |
+	        ((uint32_t)(((uintptr_t)&syn_off & 0xfffu) >> 3) << 10);
+	bd[3] = 0x8b0802e9u;
+	bd[4] = enc_adrp(&bd[4], syn_w);
+	bd[5] = 0x91000108u | ((uint32_t)((uintptr_t)syn_w & 0xfffu) << 10);
+	bd[6] = 0xa9002120u;
 
-	fn = decode_floor_init(thunk, syn_code, syn_code + 64, syn_off,
-	                       syn_witness);
-	CHECK(fn && ptrauth_strip((void *)fn, ptrauth_key_asia) == floor_ctor);
-	CHECK(!decode_floor_init(thunk, syn_code, syn_code + 64, syn_off + 8,
-	                         syn_witness));
-	CHECK(!decode_floor_init(thunk, syn_code, syn_code + 64, syn_off,
-	                         &syn_witness[1]));
-	body[6] = 0xd503201fu;
-	CHECK(!decode_floor_init(thunk, syn_code, syn_code + 64, syn_off,
-	                         syn_witness));
-}
-
-static Class
-register_mock_classes(void)
-{
-	Class ns = objc_getClass("NSObject");
-	Class layer_cls = objc_getClass("CALayer");
-	Class bar_cls, win_cls, disp_cls, space_cls, bg_cls, wtile_cls,
-		lbl_cls;
-
-	if (!layer_cls) {
-		layer_cls = objc_allocateClassPair(ns, "CALayer", 0);
-		CHECK(layer_cls);
-		CHECK(class_addIvar(layer_cls, "_sublayers", sizeof(id), 3,
-		                    "@") &&
-		      class_addIvar(layer_cls, "_superlayer", sizeof(id), 3,
-		                    "@"));
-		add_m(layer_cls, "init", (IMP)mock_layer_init, "@16@0:8");
-		add_m(layer_cls, "dealloc", (IMP)mock_layer_dealloc,
-		      "v16@0:8");
-		add_m(layer_cls, "sublayers", (IMP)mock_layer_sublayers,
-		      "@16@0:8");
-		add_m(layer_cls,
-		      "insertSublayer:atIndex:", (IMP)mock_layer_insert,
-		      "v28@0:8@16I24");
-		add_m(layer_cls, "removeFromSuperlayer",
-		      (IMP)mock_layer_remove, "v16@0:8");
-		add_m(layer_cls,
-		      "setAllowsGroupBlending:", (IMP)mock_set_fshown,
-		      "v20@0:8B16");
-		objc_registerClassPair(layer_cls);
-	}
-	floor_cls = objc_allocateClassPair(
-		layer_cls, "_TtC8DockCore16ModernFloorLayer", 0);
-	CHECK(floor_cls);
-	add_m(floor_cls, "init", (IMP)mock_floor_init, "@16@0:8");
-	add_m(floor_cls, "dealloc", (IMP)mock_floor_dealloc, "v16@0:8");
-	objc_registerClassPair(floor_cls);
-
-	win_cls = objc_allocateClassPair(ns, "WALayerKitWindow", 0);
-	CHECK(win_cls &&
-	      class_addIvar(win_cls, "_wid", sizeof(uint32_t), 2, "I") &&
-	      class_addIvar(win_cls, "_layer", sizeof(id), 3, "@"));
-	add_m(win_cls, "initWithFrame:connection:display:tags:level:",
-	      (IMP)mock_win_init,
-	      "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16I48I52Q56i64");
-	add_m(win_cls, "dealloc", (IMP)mock_win_dealloc, "v16@0:8");
-	add_m(win_cls, "wid", (IMP)mock_win_wid, "I16@0:8");
-	add_m(win_cls, "layer", (IMP)mock_win_layer, "@16@0:8");
-	objc_registerClassPair(win_cls);
-
-	disp_cls = objc_allocateClassPair(ns, "MAK4MockDisplay", 0);
-	CHECK(disp_cls);
-	add_m(disp_cls, "screenBoundsIncludingMenuBar", (IMP)mock_disp_bounds,
-	      "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8");
-	add_m(disp_cls, "identifier", (IMP)mock_disp_id, "I16@0:8");
-	objc_registerClassPair(disp_cls);
-
-	space_cls = objc_allocateClassPair(ns, "MAK4MockSpace", 0);
-	CHECK(space_cls);
-	add_m(space_cls, "addWindow:usingConnection:", (IMP)mock_space_add,
-	      "v24@0:8I16I20");
-	add_m(space_cls, "show", (IMP)mock_space_show, "v16@0:8");
-	objc_registerClassPair(space_cls);
-
-	bg_cls = objc_allocateClassPair(ns, "BackgroundEventsController", 0);
-	CHECK(bg_cls);
-	add_m(bg_cls, "setMaskWithCachedShape:", (IMP)mock_space_show,
-	      "v20@0:8I16");
-	objc_registerClassPair(bg_cls);
-
-	add_tile_cls("DOCKFileTile", "initWithDock:psn:url:bookmark:",
-	             (IMP)mock_tile_init_psn_url,
-	             "@48@0:8@16{CPSProcessSerNum=II}24@32@40");
-	add_tile_cls("DOCKProcessTile", "initWithDock:psn:url:bookmark:name:",
-	             (IMP)mock_tile_init_proc,
-	             "@56@0:8@16{CPSProcessSerNum=II}24@32@40@48");
-	add_tile_cls("DOCKFolderTile",
-	             "initWithDock:plist:GUID:isStatic:differentLocalization:"
-	             "anyStaticsEver:regionCodeChanged:systemHiddenChanged:",
-	             (IMP)mock_tile_init_folder,
-	             "@56@0:8@16@24I32B36B40B44B48B52");
-	add_tile_cls("DOCKURLTile",
-	             "initWithDock:url:label:GUID:", (IMP)mock_tile_init_url,
-	             "@44@0:8@16@24@32I40");
-	add_tile_cls("DOCKSpacerTile",
-	             "initWithDock:", (IMP)mock_tile_init_dock, "@24@0:8@16");
-	add_tile_cls("DOCKSmartFolderTile",
-	             "initWithDock:plist:", (IMP)mock_tile_init_plist,
-	             "@32@0:8@16@24");
-	add_tile_cls("DOCKScreenSharingTile",
-	             "initWithDock:plist:", (IMP)mock_tile_init_plist,
-	             "@32@0:8@16@24");
-	add_tile_cls("DockWindowCopy",
-	             "initWithDock:", (IMP)mock_tile_init_dock, "@24@0:8@16");
-	add_tile_cls("TileDragWindow",
-	             "initWithFrame:tile:display:press:", (IMP)mock_drag_init,
-	             "@80@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48@56"
-	             "{DOCKTilePress=dd}64");
-	add_tile_cls("DOCKSeparatorTile",
-	             "initWithDock:", (IMP)mock_tile_init_dock, "@24@0:8@16");
-
-	wtile_cls = objc_allocateClassPair(ns, "DOCKWindowTile", 0);
-	CHECK(wtile_cls);
-	add_m(wtile_cls, "willBeRemovedFromDock", (IMP)mock_tile_removed,
-	      "v16@0:8");
-	add_m(wtile_cls, "removeLayer", (IMP)mock_tile_remove_layer,
-	      "v16@0:8");
-	objc_registerClassPair(wtile_cls);
-
-	lbl_cls = objc_allocateClassPair(ns, "DOCKLabelLayer", 0);
-	CHECK(lbl_cls);
-	add_m(lbl_cls, "detach", (IMP)mock_void_noop, "v16@0:8");
-	objc_registerClassPair(lbl_cls);
-
-	bar_cls = objc_allocateClassPair(ns, "DockBar", 0);
-	CHECK(bar_cls &&
-	      class_addIvar(bar_cls, "floorLayer", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "fLastBarRect", sizeof(CGRect), 3,
-	                    "{CGRect={CGPoint=dd}{CGSize=dd}}") &&
-	      class_addIvar(bar_cls, "barOrientation", sizeof(int64_t), 3,
-	                    "q") &&
-	      class_addIvar(bar_cls, "window", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "windowCopy", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "tileDragWindow", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "display", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "space", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "backgroundEventsController", sizeof(id),
-	                    3, "@") &&
-	      class_addIvar(bar_cls, "labelLayer", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "writeTimer", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "fTileGUIDS", sizeof(CFTypeRef), 3,
-	                    "^{__CFSet=}") &&
-	      class_addIvar(bar_cls, "tiles", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "tilesToDelete", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "freeTiles", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "miniWindowTiles", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "trashTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "desktopTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "separatorTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "continuityTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "dummyTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "recentSeparatorTile", sizeof(id), 3,
-	                    "@") &&
-	      class_addIvar(bar_cls, "menuTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "rollTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "currentDraggedTile", sizeof(id), 3,
-	                    "@") &&
-	      class_addIvar(bar_cls, "currentSprungTile", sizeof(id), 3,
-	                    "@") &&
-	      class_addIvar(bar_cls, "currentOverTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "pressScaleTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "externalFishTile", sizeof(id), 3, "@") &&
-	      class_addIvar(bar_cls, "appsDockletTile", sizeof(id), 3, "@"));
-
-	add_m(bar_cls, "makeDirty", (IMP)mock_make_dirty, "v16@0:8");
-	add_m(bar_cls, "floorFrame", (IMP)mock_floor_frame,
-	      "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8");
-	add_m(bar_cls, "setFloorFrame:", (IMP)mock_void_rect_noop,
-	      "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16");
-	add_m(bar_cls, "setFloorOrientation:", (IMP)mock_void_q_noop,
-	      "v24@0:8q16");
-	add_m(bar_cls, "setFloorGlobalSeparatorPosition:recentPosition:",
-	      (IMP)mock_void_dd_noop, "v32@0:8d16d24");
-	add_m(bar_cls, "forceFloorLayout", (IMP)mock_void_noop, "v16@0:8");
-	add_m(bar_cls, "addFloorRecentSeparator", (IMP)mock_void_noop,
-	      "v16@0:8");
-	add_m(bar_cls, "removeFloorRecentSeparator", (IMP)mock_void_noop,
-	      "v16@0:8");
-	add_m(bar_cls, "activateFloor", (IMP)mock_activate_floor, "v16@0:8");
-	add_m(bar_cls, "floorDisplayReconfigured", (IMP)mock_void_noop,
-	      "v16@0:8");
-	add_m(bar_cls, "floorScaleFactorChanged", (IMP)mock_void_noop,
-	      "v16@0:8");
-	add_m(bar_cls, "maximumHDRHeadroomChanged", (IMP)mock_void_noop,
-	      "v16@0:8");
-	add_m(bar_cls, "materialStyleChanged", (IMP)mock_void_noop, "v16@0:8");
-	add_m(bar_cls, "borderStyleChanged", (IMP)mock_void_noop, "v16@0:8");
-	add_m(bar_cls,
-	      "insertFloorIntoSuperlayer:atIndex:", (IMP)mock_insert_floor,
-	      "v32@0:8@16q24");
-	add_m(bar_cls, "appearanceDidChange:", (IMP)mock_void_obj_noop,
-	      "v24@0:8@16");
-	add_m(bar_cls, "iconAppearanceDidChange:glassOnlyNeedsToChange:",
-	      (IMP)mock_void_obj_b_noop, "v28@0:8@16B24");
-	add_m(bar_cls, "trashTile", (IMP)mock_lazy_tile, "@16@0:8");
-	add_m(bar_cls, "desktopTile", (IMP)mock_lazy_tile, "@16@0:8");
-	add_m(bar_cls, "separatorTile", (IMP)mock_lazy_tile, "@16@0:8");
-	add_m(bar_cls, "continuityTile", (IMP)mock_lazy_tile, "@16@0:8");
-	add_m(bar_cls, "dummyTile", (IMP)mock_lazy_tile, "@16@0:8");
-	add_m(bar_cls, "addTile:forReason:", (IMP)mock_add_tile,
-	      "v32@0:8@16@24");
-	add_m(bar_cls, "insertTile:atIndex:forReason:", (IMP)mock_insert_tile,
-	      "v40@0:8@16q24@32");
-	add_m(bar_cls,
-	      "replaceTileAtIndex:withTile:forReason:", (IMP)mock_replace_tile,
-	      "v40@0:8q16@24@32");
-	add_m(bar_cls,
-	      "moveTileIdenticalTo:toIndex:forReason:", (IMP)mock_move_tile,
-	      "v40@0:8@16q24@32");
-	add_m(bar_cls,
-	      "removeTileAtIndex:forReason:", (IMP)mock_remove_tile_idx,
-	      "v32@0:8q16@24");
-	add_m(bar_cls,
-	      "removeTilesAtIndexes:forReason:", (IMP)mock_remove_tiles_idxset,
-	      "v32@0:8@16@24");
-	add_m(bar_cls, "removeTilesIdenticalTo:forReason:",
-	      (IMP)mock_remove_tiles_ident, "v32@0:8@16@24");
-	add_m(bar_cls, "addRecentSeparatorAtIndexIfNecessary:",
-	      (IMP)mock_add_recent_sep, "Q24@0:8Q16");
-	add_m(bar_cls, "updateDigTrackingRects", (IMP)mock_tracking,
-	      "v16@0:8");
-	add_m(bar_cls, "updateDigTrackingRectsDeferred", (IMP)mock_void_noop,
-	      "v16@0:8");
-	add_m(bar_cls,
-	      "showAllWindowsWithTransaction:", (IMP)mock_void_ptr_noop,
-	      "v24@0:8^{_SLSTransaction=}16");
-	add_m(bar_cls, "showAllWindowsIfNecessaryWithTransaction:",
-	      (IMP)mock_void_ptr_noop, "v24@0:8^{_SLSTransaction=}16");
-	add_m(bar_cls, "window", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "windowCopy", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "setWindowCopy:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "tileDragWindow", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "setTileDragWindow:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "display", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "space", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "backgroundEventsController", (IMP)mock_ivar_get,
-	      "@16@0:8");
-	add_m(bar_cls, "labelLayer", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "writeTimer", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "setWriteTimer:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "fTileGUIDS", (IMP)mock_ivar_get, "^{__CFSet=}16@0:8");
-	add_m(bar_cls, "tiles", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "tilesToDelete", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "freeTiles", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "miniWindowTiles", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "setTrashTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setDesktopTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setSeparatorTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setContinuityTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setDummyTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "recentSeparatorTile", (IMP)mock_ivar_get, "@16@0:8");
-	add_m(bar_cls, "setRecentSeparatorTile:", (IMP)mock_ivar_set,
-	      "v24@0:8@16");
-	add_m(bar_cls, "setMenuTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setRollTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setCurrentDraggedTile:", (IMP)mock_ivar_set,
-	      "v24@0:8@16");
-	add_m(bar_cls, "setCurrentSprungTile:", (IMP)mock_ivar_set,
-	      "v24@0:8@16");
-	add_m(bar_cls, "setCurrentOverTile:", (IMP)mock_ivar_set,
-	      "v24@0:8@16");
-	add_m(bar_cls, "setPressScaleTile:", (IMP)mock_ivar_set, "v24@0:8@16");
-	add_m(bar_cls, "setExternalFishTile:", (IMP)mock_ivar_set,
-	      "v24@0:8@16");
-	add_m(bar_cls, "setAppsDockletTile:", (IMP)mock_ivar_set,
-	      "v24@0:8@16");
-	add_m(bar_cls, "setFBarWindowShown:", (IMP)mock_set_fshown,
-	      "v20@0:8B16");
-	add_m(bar_cls, "setFBarWindowNeedsToBeShown:", (IMP)mock_set_fshown,
-	      "v20@0:8B16");
-	add_m(bar_cls, "showRecents", (IMP)mock_show_recents, "B16@0:8");
-	add_m(bar_cls, "showRecentCount", (IMP)mock_show_recent_count,
-	      "q16@0:8");
-	add_m(bar_cls,
-	      "createAppTileFromPlist:isStatic:differentLocalization:"
-	      "anyStaticsEver:regionCodeChanged:systemHiddenChanged:",
-	      (IMP)mock_create_app_tile, "@44@0:8@16B24B28B32B36B40");
-	add_m(bar_cls,
-	      "createOtherTileFromPlist:isStatic:differentLocalization:"
-	      "anyStaticsEver:",
-	      (IMP)mock_create_other_tile, "@36@0:8@16B24B28B32");
-	add_m(bar_cls,
-	      "addProcessForASN:separatorIndex:updateDirect:atLaunch:"
-	      "isLocked:",
-	      (IMP)mock_add_process, "Q44@0:8@16Q24B32B36B40");
-	objc_registerClassPair(bar_cls);
-	return bar_cls;
-}
-
-static void
-set_ivar_obj(id obj, const char *name, id val)
-{
-	Ivar iv = class_getInstanceVariable(object_getClass(obj), name);
-
-	CHECK(iv);
-	object_setIvar(obj, iv, val);
+	fn = decode_floor_init(th, sc, sc + 64, syn_off, syn_w);
+	CHECK(fn && ptrauth_strip((void *)fn, ptrauth_key_asia) == ct);
+	CHECK(!decode_floor_init(th, sc, sc + 64, syn_off + 8, syn_w));
+	CHECK(!decode_floor_init(th, sc, sc + 64, syn_off, &syn_w[1]));
+	bd[6] = 0xd503201fu;
+	CHECK(!decode_floor_init(th, sc, sc + 64, syn_off, syn_w));
 }
 
 static void
 test_bar_disposal_and_restore(void)
 {
-	Class bar_cls = register_mock_classes();
-	id bar = MSG(id, bar_cls, "new");
-	id disp = MSG(id, CLS("MAK4MockDisplay"), "new");
-	id space = MSG(id, CLS("MAK4MockSpace"), "new");
-	id bg = MSG(id, CLS("BackgroundEventsController"), "new");
-	id lbl = MSG(id, CLS("DOCKLabelLayer"), "new");
+	static const char *const lazy[5] = { "trashTile", "desktopTile",
+	                                     "separatorTile", "continuityTile",
+	                                     "dummyTile" };
+	Class bc = register_mock_classes();
+	id bar = NEW(bc), disp = NEW(CLS("MAK4MockDisplay")),
+	   space = NEW(CLS("MAK4MockSpace")),
+	   bg = NEW(CLS("BackgroundEventsController")),
+	   lbl = NEW(CLS("DOCKLabelLayer")), fl = NEW(floor_cls),
+	   copy = NEW(CLS("DockWindowCopy")),
+	   drag = NEW(CLS("TileDragWindow")), t_a = NEW(CLS("NSMutableArray")),
+	   d_a = NEW(CLS("NSMutableArray")), f_a = NEW(CLS("NSMutableArray")),
+	   m_a = NEW(CLS("NSMutableArray")), p1 = NEW(CLS("DOCKProcessTile")),
+	   w1 = NEW(CLS("DOCKWindowTile"));
 	id w = ((id (*)(id, SEL, CGRect, uint32_t, uint32_t, uint64_t,
 	                int))objc_msgSend)(
 		MSG1(id, CLS("WALayerKitWindow"), "allocWithZone:", void *,
 		     NULL),
 		sel_registerName(
 			"initWithFrame:connection:display:tags:level:"),
-		CGRectZero, mock_cid, 1U, 0x20000000000ULL, 0x14);
-	id copy = MSG(id, CLS("DockWindowCopy"), "new");
-	id drag = MSG(id, CLS("TileDragWindow"), "new");
-	id fl = MSG(id, floor_cls, "new");
-	id t_arr = MSG(id, CLS("NSMutableArray"), "new");
-	id del_arr = MSG(id, CLS("NSMutableArray"), "new");
-	id free_arr = MSG(id, CLS("NSMutableArray"), "new");
-	id mini_arr = MSG(id, CLS("NSMutableArray"), "new");
-	Psn f1_psn = { 0, 1 };
+		CGRectZero, mcid, 1U, 0x20000000000ULL, 0x14);
 	id f1 = ((id (*)(id, SEL, id, Psn, id, id))objc_msgSend)(
 		MSG1(id, CLS("DOCKFileTile"), "allocWithZone:", void *, NULL),
 		sel_registerName("initWithDock:psn:url:bookmark:"), bar,
-		f1_psn, nil, nil);
-	id p1 = MSG(id, CLS("DOCKProcessTile"), "new");
-	id w1 = MSG(id, CLS("DOCKWindowTile"), "new");
+		(Psn){ 0, 1 }, nil, nil);
 	CFMutableSetRef guids = CFSetCreateMutable(NULL, 0, NULL);
 	dispatch_source_t timer = dispatch_source_create(
 		DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
 	const char *err = NULL;
 	unsigned i;
 	uint32_t old_wid;
+	id rel[9] = { t_a, d_a, f_a, m_a, disp, space, bg, lbl, bar };
+	id rel2[3] = { f1, p1, w1 };
+	struct {
+		const char *iv;
+		id val;
+	} init_ivs[16] = { { "floorLayer", fl },
+	                   { "window", w },
+	                   { "windowCopy", copy },
+	                   { "tileDragWindow", drag },
+	                   { "display", disp },
+	                   { "space", space },
+	                   { "backgroundEventsController", bg },
+	                   { "labelLayer", lbl },
+	                   { "writeTimer", (id)timer },
+	                   { "tiles", t_a },
+	                   { "tilesToDelete", d_a },
+	                   { "freeTiles", f_a },
+	                   { "miniWindowTiles", m_a },
+	                   { "trashTile", f1 },
+	                   { "desktopTile", p1 },
+	                   { "separatorTile", f1 } };
 
 	CFSetAddValue(guids, (const void *)1);
 	dispatch_resume(timer);
-	MSG1(void, t_arr, "addObject:", id, f1);
-	MSG1(void, t_arr, "addObject:", id, p1);
-	MSG1(void, t_arr, "addObject:", id, w1);
-	MSG1(void, mini_arr, "addObject:", id, w1);
-	MSG1(void, del_arr, "addObject:", id, f1);
-	MSG1(void, free_arr, "addObject:", id, p1);
+	MV1(t_a, "addObject:", id, f1);
+	MV1(t_a, "addObject:", id, p1);
+	MV1(t_a, "addObject:", id, w1);
+	MV1(m_a, "addObject:", id, w1);
+	MV1(d_a, "addObject:", id, f1);
+	MV1(f_a, "addObject:", id, p1);
 
 	dock = bar;
-	floor_layer = class_getInstanceVariable(bar_cls, "floorLayer");
-	bar_rect = class_getInstanceVariable(bar_cls, "fLastBarRect");
-	bar_orientation = class_getInstanceVariable(bar_cls, "barOrientation");
-	bar_window = class_getInstanceVariable(bar_cls, "window");
-	window_cls = objc_getClass("WALayerKitWindow");
-	sep_cls = objc_getClass("DOCKSeparatorTile");
+	floor_layer = IV(bc, "floorLayer");
+	bar_rect = IV(bc, "fLastBarRect");
+	bar_orientation = IV(bc, "barOrientation");
+	bar_window = IV(bc, "window");
+	window_cls = K("WALayerKitWindow");
+	sep_cls = K("DOCKSeparatorTile");
 	connection = mock_conn;
-	originalorder = mock_order;
-	runningapps = mock_runningapps;
-	asnparts = mock_asnparts;
-	applicationtype = (const void **)&err;
-	foregroundtype = (const void **)&err;
-
-	set_ivar_obj(bar, "floorLayer", fl);
-	set_ivar_obj(bar, "window", w);
-	set_ivar_obj(bar, "windowCopy", copy);
-	set_ivar_obj(bar, "tileDragWindow", drag);
-	set_ivar_obj(bar, "display", disp);
-	set_ivar_obj(bar, "space", space);
-	set_ivar_obj(bar, "backgroundEventsController", bg);
-	set_ivar_obj(bar, "labelLayer", lbl);
-	set_ivar_obj(bar, "writeTimer", (id)timer);
-	memcpy((char *)bar + ivar_getOffset(class_getInstanceVariable(
-				     bar_cls, "fTileGUIDS")),
-	       &guids, sizeof(guids));
-	set_ivar_obj(bar, "tiles", t_arr);
-	set_ivar_obj(bar, "tilesToDelete", del_arr);
-	set_ivar_obj(bar, "freeTiles", free_arr);
-	set_ivar_obj(bar, "miniWindowTiles", mini_arr);
-	set_ivar_obj(bar, "trashTile", f1);
-	set_ivar_obj(bar, "desktopTile", p1);
-	set_ivar_obj(bar, "separatorTile", f1);
-
+	imp_s[4].original = (void *)mock_order;
+	runningapps = mock_apps;
+	asnparts = mock_asn;
+	applicationtype = foregroundtype = (const void **)&err;
+	for (i = 0; i < 16; i++)
+		object_setIvar(bar, IV(bc, init_ivs[i].iv), init_ivs[i].val);
+	memcpy((char *)bar + ivar_getOffset(IV(bc, "fTileGUIDS")), &guids,
+	       sizeof(guids));
 	for (i = 0; i < NHOOKS; i++) {
-		Class hc = objc_getClass(hooks[i].class);
+		Class hc = K(hook_specs[i].cls);
 
-		hooks[i].method =
-			dock_method(hc, hooks[i].selector, hooks[i].encoding);
-		CHECK(hooks[i].method);
-		hooks[i].metaclass = object_getClass((id)hc);
-		hooks[i].method = class_getClassMethod(
+		CHECK(dock_method(hc, hook_specs[i].sel, hook_specs[i].enc));
+		hook_s[i].metaclass = object_getClass((id)hc);
+		hook_s[i].method = class_getClassMethod(
 			hc, sel_registerName("allocWithZone:"));
-		CHECK(hooks[i].method &&
-		      !strcmp(method_getTypeEncoding(hooks[i].method),
+		CHECK(hook_s[i].method &&
+		      !strcmp(method_getTypeEncoding(hook_s[i].method),
 		              "@24@0:8^{_NSZone=}16"));
-		hooks[i].original = method_getImplementation(hooks[i].method);
+		hook_s[i].original =
+			method_getImplementation(hook_s[i].method);
 	}
-	CHECK(!prepare_methods(bar_cls, &err));
-	old_wid = windowid(w);
-
-	MSG(void, f1, "release");
-	MSG(void, p1, "release");
-	MSG(void, w1, "release");
+	CHECK(!prepare_methods(bc, &err));
+	old_wid = MSG(uint32_t, w, "wid");
+	for (i = 0; i < 3; i++)
+		MV(rel2[i], "release");
 	dispatch_release(timer);
 
 	__atomic_store_n(&tiles, 0, __ATOMIC_RELAXED);
 	dispose_native();
-	MSG(void, copy, "release");
-	MSG(void, drag, "release");
+	MV(copy, "release");
+	MV(drag, "release");
+	CHECK(dock_lifecycle_retired() && !bar_ivar(bar_window) &&
+	      !floorlayer());
+	CHECK(w_deal == 1 && fl_deal == 1 && ord_calls == 1 &&
+	      l_wid == old_wid && !l_place && t_rem == 2 && l_rem == 3);
+	CHECK(!mak4_count(t_a) && !mak4_count(d_a) && !mak4_count(f_a) &&
+	      mak4_count(m_a) == 1 && !CFSetGetCount(guids) &&
+	      !MID(bar, "writeTimer") && !dirty);
 
-	CHECK(dock_lifecycle_retired() && !bar_window_get() && !floorlayer());
-	CHECK(win_deallocs == 1 && floor_deallocs == 1 && order_calls == 1 &&
-	      last_ordered_wid == old_wid && last_ordered_place == 0);
-	CHECK(tile_removals == 2 && layer_removals == 3);
-	CHECK(!MSG(unsigned long, t_arr, "count") &&
-	      !MSG(unsigned long, del_arr, "count") &&
-	      !MSG(unsigned long, free_arr, "count") &&
-	      MSG(unsigned long, mini_arr, "count") == 1);
-	CHECK(CFSetGetCount(guids) == 0 && !object(bar, "writeTimer") &&
-	      !dirty_calls);
-
-	/* Verify retired floor/lazy/mutator/allocator hooks are safe no-ops */
-	CHECK(!objc_alloc(objc_getClass("DOCKProcessTile")) &&
-	      !objc_alloc(objc_getClass("DOCKFolderTile")) &&
-	      !objc_alloc(objc_getClass("DOCKURLTile")) &&
-	      !objc_alloc(objc_getClass("DOCKSpacerTile")) &&
-	      !objc_alloc(objc_getClass("DOCKSmartFolderTile")) &&
-	      !objc_alloc(objc_getClass("DOCKScreenSharingTile")) &&
-	      !objc_alloc(objc_getClass("DockWindowCopy")) &&
-	      !objc_alloc(objc_getClass("TileDragWindow")) &&
-	      dock_lifecycle_tiles() == 8);
-	CHECK(CGRectEqualToRect(MSG(CGRect, bar, "floorFrame"), CGRectZero));
-	send(bar, "makeDirty");
-	send(bar, "forceFloorLayout");
-	send(bar, "activateFloor");
-	MSG1(void, bar, "setFloorOrientation:", int64_t, 0);
-	CHECK(!object(bar, "trashTile") && !object(bar, "desktopTile") &&
-	      !object(bar, "separatorTile") &&
-	      !object(bar, "continuityTile") && !object(bar, "dummyTile"));
+	for (i = 1; i < NHOOKS; i++)
+		CHECK(!objc_alloc(K(hook_specs[i].cls)));
+	CHECK(dock_lifecycle_tiles() == 8 &&
+	      CGRectEqualToRect(MSG(CGRect, bar, "floorFrame"), CGRectZero));
+	MV(bar, "makeDirty");
+	MV(bar, "forceFloorLayout");
+	MV(bar, "activateFloor");
+	MV1(bar, "setFloorOrientation:", int64_t, 0);
+	for (i = 0; i < 5; i++)
+		CHECK(!MID(bar, lazy[i]));
 	MSG3(void, bar, "insertTile:atIndex:forReason:", id, nil, int64_t, -1,
 	     id, STR("noop"));
-	MSG2(void, bar, "removeTilesIdenticalTo:forReason:", id, w1, id,
-	     STR("noop"));
+	MV2(bar, "removeTilesIdenticalTo:forReason:", id, w1, id, STR("noop"));
 	CHECK(MSG1(uint64_t, bar, "addRecentSeparatorAtIndexIfNecessary:",
 	           uint64_t, 5ULL) == 5ULL);
-	CHECK(!dirty_calls && floor_activates == 0 && floor_inserts == 0);
+	CHECK(!dirty && !fl_act && !fl_ins);
 
-	/* Restore window, floorLayer, and tiles */
 	restore_native(0);
-	__atomic_store_n(&active, 0, __ATOMIC_RELEASE);
-	CHECK(!dock_lifecycle_retired() && !dirty_calls);
-	CHECK(win_inits == 2 && bar_window_get() &&
-	      windowid(bar_window_get()) != old_wid);
-	CHECK(floor_inits == 2 && floorlayer() && floor_inserts == 1 &&
-	      floor_activates == 1 && space_adds == 1 && space_shows == 1);
-	/* desktopTile + separatorTile + miniWindowTiles(1) + trashTile */
-	CHECK(MSG(unsigned long, t_arr, "count") == 4 &&
-	      array_contains_identical(t_arr, w1));
-	send(bar, "makeDirty");
-	CHECK(dirty_calls == 1);
+	STORE(active, 0);
+	CHECK(!dock_lifecycle_retired() && !dirty && w_init == 2 &&
+	      bar_ivar(bar_window) &&
+	      MSG(uint32_t, bar_ivar(bar_window), "wid") != old_wid);
+	CHECK(fl_init == 2 && floorlayer() && fl_ins == 1 && fl_act == 1 &&
+	      sp_add == 1 && sp_show == 1);
+	CHECK(mak4_count(t_a) == 4 && array_contains_identical(t_a, w1));
+	MV(bar, "makeDirty");
+	CHECK(dirty == 1);
 
-	/* Verify restored allocators work again and cleanup cleanly */
-	w = bar_window_get();
+	w = bar_ivar(bar_window);
 	fl = floorlayer();
-	bar_window_set(nil);
+	set_bar_ivar(bar_window, nil);
 	set_floor_layer(nil);
-	MSG(void, w, "release");
-	MSG(void, fl, "release");
-	CHECK(win_deallocs == 2 && floor_deallocs == 2);
+	MV(w, "release");
+	MV(fl, "release");
+	CHECK(w_deal == 2 && fl_deal == 2);
 	CFRelease(guids);
-	MSG(void, t_arr, "release");
-	MSG(void, del_arr, "release");
-	MSG(void, free_arr, "release");
-	MSG(void, mini_arr, "release");
-	MSG(void, disp, "release");
-	MSG(void, space, "release");
-	MSG(void, bg, "release");
-	MSG(void, lbl, "release");
-	MSG(void, bar, "release");
+	for (i = 0; i < 9; i++)
+		MV(rel[i], "release");
 	dock = nil;
 }
 
 int
 main(void)
 {
-	id pool = MSG(id, CLS("NSAutoreleasePool"), "new"), object, unrelated;
-	Class cls = objc_allocateClassPair(objc_getClass("NSObject"),
+	id pool = NEW(CLS("NSAutoreleasePool")), obj, unrel;
+	Class cls = objc_allocateClassPair(K("NSObject"),
 	                                   "MAK4DockAllocationFixture", 0);
 	Class child;
-	struct hook hook = { 0 };
+	struct hook_state hs = { 0 };
 	unsigned i;
 
 	CHECK(cls && class_addIvar(cls, "initialized", 1, 0, "c") &&
-	      class_addMethod(cls, sel_registerName("init"),
-	                      (IMP)initialize_fixture, "@16@0:8") &&
+	      class_addMethod(cls, sel_registerName("init"), (IMP)init_fix,
+	                      EO) &&
 	      class_addMethod(cls, sel_registerName("dealloc"),
-	                      (IMP)destroy_fixture, "v16@0:8"));
+	                      (IMP)destroy_fix, EV));
 	objc_registerClassPair(cls);
-	initialized_field = class_getInstanceVariable(cls, "initialized");
-	child = objc_allocateClassPair(cls, "MAK4DockAllocationChild", 0);
-	CHECK(child);
+	init_iv = IV(cls, "initialized");
+	CHECK((child = objc_allocateClassPair(cls, "MAK4DockAllocationChild",
+	                                      0)));
 	objc_registerClassPair(child);
-	hook.metaclass = object_getClass((id)cls);
-	hook.method =
+	hs.metaclass = object_getClass((id)cls);
+	hs.method =
 		class_getClassMethod(cls, sel_registerName("allocWithZone:"));
-	CHECK(hook.method && !strcmp(method_getTypeEncoding(hook.method),
-	                             "@24@0:8^{_NSZone=}16"));
-	hook.original = method_getImplementation(hook.method);
-	hook.replacement = (IMP)refuseallocation;
+	CHECK(hs.method && !strcmp(method_getTypeEncoding(hs.method),
+	                           "@24@0:8^{_NSZone=}16"));
+	hs.original = method_getImplementation(hs.method);
 	for (i = 0; i < 4; i++) {
-		installallocation(&hook);
-		CHECK(!objc_alloc(cls) && !MSG(id, (id)cls, "alloc") &&
+		installallocation(&hs);
+		CHECK(!objc_alloc(cls) && !MID((id)cls, "alloc") &&
 		      !MSG1(id, (id)cls, "allocWithZone:", void *, NULL) &&
-		      !objc_alloc(child) && !MSG(id, (id)cls, "new") &&
-		      !initialized && !destroyed && !raw_destroyed);
-		unrelated = MSG(id, CLS("NSObject"), "new");
-		CHECK(unrelated);
-		MSG(void, unrelated, "release");
-		method_setImplementation(hook.method, hook.original);
+		      !objc_alloc(child) && !NEW(cls) && !initd && !destd &&
+		      !raw_destd);
+		CHECK((unrel = NEW(CLS("NSObject"))));
+		MV(unrel, "release");
+		method_setImplementation(hs.method, hs.original);
 	}
 	CHECK(dock_lifecycle_tiles() == 20);
-	object = MSG(id, objc_alloc(cls), "init");
-	CHECK(object && initialized == 1);
-	MSG(void, object, "release");
-	CHECK(destroyed == 1 && !raw_destroyed);
+	CHECK((obj = MID(objc_alloc(cls), "init")) && initd == 1);
+	MV(obj, "release");
+	CHECK(destd == 1 && !raw_destd);
 
 	test_mask_stripping();
 	test_floor_init_decoder();
 	test_bar_disposal_and_restore();
-
 	CHECK(!dispatch_group_wait(mak4_calls(), DISPATCH_TIME_NOW));
-	MSG(void, pool, "drain");
+	MV(pool, "drain");
 	puts("PASS: Dock allocation gates, selective mask/empty region, "
 	     "floor decoder and tile/floor/window lifecycle pass");
 	return 0;

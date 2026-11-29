@@ -13,30 +13,38 @@
 
 #include "helpers.h"
 
-struct mak4_floor_swift_ops;
+#define UN __attribute__((unused))
+#define K(s) objc_getClass(s)
+#define NEW(c) MID((id)(c), "new")
+#define Z0(R, fn)         \
+        R fn(void)        \
+        {                 \
+                return 0; \
+        }
+#define V0(fn)        \
+        void fn(void) \
+        {             \
+        }
 
-static int test_gate_dock(char *err, size_t err_size);
-static int test_ctrl_dispose(void *controller, void *root_layer,
-                             const struct mak4_floor_swift_ops *ops, char *err,
-                             size_t err_size);
-static int test_ctrl_disposed(void *controller, void *root_layer,
-                              const struct mak4_floor_swift_ops *ops,
-                              char *err, size_t err_size);
+struct mak4_floor_swift_ops;
+static int test_gate_dock(char *, size_t);
+static int test_ctrl_dispose(void *, void *,
+                             const struct mak4_floor_swift_ops *, char *,
+                             size_t);
+static int test_ctrl_disposed(void *, void *,
+                              const struct mak4_floor_swift_ops *, char *,
+                              size_t);
 
 static id mock_bar, mock_floor, mock_root, mock_gc, mock_view;
 static id mock_hit, mock_sep, mock_tile;
 static CGRect bar_frame = { { 100.0, 0.0 }, { 520.0, 64.0 } };
-static int64_t bar_orientation;
-
-static unsigned sublayer_live, sublayer_deallocs, bridge_releases;
-static unsigned objc_releases, produce_calls, layout_calls;
-static unsigned appear_calls, mat_calls, border_calls, scale_calls;
-static unsigned display_calls, hdr_calls, icon_calls;
-
-static uint32_t empty_array_sentinel;
-static uint32_t *trampoline_page;
-static void (*layout_call_trampoline)(id, uintptr_t);
-static uintptr_t produce_target;
+static int64_t bar_ori;
+static unsigned sub_live, sub_deal, b_rels, o_rels, p_calls, lay_calls;
+static unsigned app_calls, mat_calls, brd_calls, sc_calls, dsp_calls;
+static unsigned hdr_calls, ic_calls;
+static uint32_t empty_sent, *tramp;
+static void (*tramp_fn)(id, uintptr_t);
+static uintptr_t prod_tgt;
 
 #define mak4_floor_producer_gate_dock test_gate_dock
 #define mak4_floor_controller_dispose test_ctrl_dispose
@@ -46,125 +54,101 @@ static uintptr_t produce_target;
 #undef mak4_floor_controller_dispose
 #undef mak4_floor_controller_disposed
 
-int mak4_floor_producer_gate_dock(char *err, size_t err_size);
-int mak4_floor_controller_dispose(void *controller, void *root_layer,
-                                  const struct mak4_floor_swift_ops *ops,
-                                  char *err, size_t err_size);
-int mak4_floor_controller_disposed(void *controller, void *root_layer,
-                                   const struct mak4_floor_swift_ops *ops,
-                                   char *err, size_t err_size);
+int mak4_floor_producer_gate_dock(char *, size_t);
+int mak4_floor_controller_dispose(void *, void *,
+                                  const struct mak4_floor_swift_ops *, char *,
+                                  size_t);
+int mak4_floor_controller_disposed(void *, void *,
+                                   const struct mak4_floor_swift_ops *, char *,
+                                   size_t);
 
-static struct mak4_floor_swift_ops test_swift_ops;
-
-static int
-test_gate_dock(char *err, size_t err_size)
-{
-	return mak4_floor_producer_gate_site(trampoline_page + 2, 0x94000003u,
-	                                     err, err_size);
-}
-
-static int
-test_ctrl_dispose(void *controller, void *root_layer,
-                  const struct mak4_floor_swift_ops *ops, char *err,
-                  size_t err_size)
-{
-	(void)ops;
-	return mak4_floor_controller_dispose(controller, root_layer,
-	                                     &test_swift_ops, err, err_size);
-}
+static struct mak4_floor_swift_ops sw_ops;
+struct ivspec {
+	const char *n;
+	size_t sz;
+	uint8_t al;
+	const char *e;
+};
+struct mspec {
+	const char *n;
+	IMP imp;
+	const char *e;
+};
 
 static int
-test_ctrl_disposed(void *controller, void *root_layer,
-                   const struct mak4_floor_swift_ops *ops, char *err,
-                   size_t err_size)
+test_gate_dock(char *err, size_t sz)
 {
-	(void)ops;
-	return mak4_floor_controller_disposed(controller, root_layer,
-	                                      &test_swift_ops, err, err_size);
+	return mak4_floor_producer_gate_site(tramp + 2, 0x94000003u, err, sz);
 }
-
+static int
+test_ctrl_dispose(void *c, void *rl, const struct mak4_floor_swift_ops *o UN,
+                  char *err, size_t sz)
+{
+	return mak4_floor_controller_dispose(c, rl, &sw_ops, err, sz);
+}
+static int
+test_ctrl_disposed(void *c, void *rl, const struct mak4_floor_swift_ops *o UN,
+                   char *err, size_t sz)
+{
+	return mak4_floor_controller_disposed(c, rl, &sw_ops, err, sz);
+}
 static void
-test_bridge_release(void *obj)
+test_bridge_rel(void *o)
 {
-	if (!obj || obj == &empty_array_sentinel)
+	if (!o || o == &empty_sent || (uintptr_t)o == 1)
 		return;
-	bridge_releases++;
-	MSG(void, (id)obj, "release");
+	b_rels++;
+	MV((id)o, "release");
 }
-
 static void
-test_objc_release(void *obj)
+test_objc_rel(void *o)
 {
-	if (!obj)
+	if (!o)
 		return;
-	objc_releases++;
-	MSG(void, (id)obj, "release");
+	o_rels++;
+	MV((id)o, "release");
 }
-
 Method
-dock_method(Class cls, const char *name, const char *encoding)
+dock_method(Class c, const char *n, const char *e)
 {
-	Method m = cls ? class_getInstanceMethod(cls, sel_registerName(name)) :
-	                 NULL;
+	Method m = c ? class_getInstanceMethod(c, sel_registerName(n)) : NULL;
 
-	return m && !strcmp(method_getTypeEncoding(m), encoding) ? m : NULL;
+	return m && !strcmp(method_getTypeEncoding(m), e) ? m : NULL;
 }
-
 id
 dock_bar_retain(void)
 {
-	return mock_bar ? MSG(id, mock_bar, "retain") : nil;
+	return mock_bar ? MID(mock_bar, "retain") : nil;
 }
 
+Z0(int, dock_frames_retired)
+Z0(unsigned long, dock_frames_held)
+Z0(unsigned long, dock_frames_serviced)
+Z0(unsigned long, dock_frames_refused)
+Z0(unsigned long, dock_frames_tiles)
+Z0(unsigned long, dock_frames_regions)
+Z0(unsigned long, dock_frames_rectangles)
+Z0(int, mak4_minimize_active)
+Z0(int, mak4_dock_server_away)
+Z0(int, mak4_menubar_fade_active)
+Z0(int, mak4_menubar_fade_install)
+Z0(const char *, mak4_menubar_fade_error)
+V0(dock_frames_restore)
+V0(mak4_dock_server_release)
+V0(mak4_menubar_fade_restore)
 int
-dock_frames_retire(const char **e)
+dock_frames_retire(const char **e UN)
 {
-	(void)e;
 	return 0;
 }
 void
-dock_frames_restore(void)
+mak4_dock_server_on_return(void (*h)(void) UN)
 {
 }
-int
-dock_frames_retired(void)
+void
+mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
 {
-	return 0;
-}
-unsigned long
-dock_frames_held(void)
-{
-	return 0;
-}
-unsigned long
-dock_frames_serviced(void)
-{
-	return 0;
-}
-unsigned long
-dock_frames_refused(void)
-{
-	return 0;
-}
-unsigned long
-dock_frames_tiles(void)
-{
-	return 0;
-}
-unsigned long
-dock_frames_regions(void)
-{
-	return 0;
-}
-unsigned long
-dock_frames_rectangles(void)
-{
-	return 0;
-}
-int
-mak4_minimize_active(void)
-{
-	return 0;
+	memset(o, 0, sizeof(*o));
 }
 const char *
 mak4_minimize_status(void)
@@ -172,11 +156,8 @@ mak4_minimize_status(void)
 	return "inactive";
 }
 int
-mak4_dock_server_handoff(const char *s, char *o, size_t sz)
+mak4_dock_server_handoff(const char *s UN, char *o UN, size_t sz UN)
 {
-	(void)s;
-	(void)o;
-	(void)sz;
 	return 0;
 }
 void
@@ -185,685 +166,432 @@ mak4_dock_server_status(char *o, size_t sz)
 	if (o && sz)
 		o[0] = '\0';
 }
-int
-mak4_dock_server_away(void)
+static size_t
+iv_off(id o, const char *n)
 {
-	return 0;
+	return (size_t)ivar_getOffset(
+		class_getInstanceVariable(object_getClass(o), n));
 }
-void
-mak4_dock_server_on_return(void (*h)(void))
+static void
+set_iv(id o, const char *n, id v)
 {
-	(void)h;
+	object_setIvar(o, class_getInstanceVariable(object_getClass(o), n), v);
 }
-void
-mak4_dock_server_release(void)
+static void
+swap_slot(void **slot, void *val, void (*rel)(void *))
 {
+	if (*slot)
+		rel(*slot);
+	*slot = val;
 }
-int
-mak4_menubar_fade_active(void)
-{
-	return 0;
-}
-int
-mak4_menubar_fade_install(void)
-{
-	return 0;
-}
-void
-mak4_menubar_fade_restore(void)
-{
-}
-const char *
-mak4_menubar_fade_error(void)
-{
-	return "";
-}
-void
-mak4_menubar_fade_stats(struct mak4_menubar_fade_stats *o)
-{
-	memset(o, 0, sizeof(*o));
-}
-
 static void
 sublayer_dealloc(id self, SEL cmd)
 {
-	struct objc_super sup = { self, objc_getClass("CALayer") };
+	struct objc_super sup = { self, K("CALayer") };
 
-	sublayer_deallocs++;
-	if (sublayer_live > 0)
-		sublayer_live--;
+	sub_deal++;
+	if (sub_live > 0)
+		sub_live--;
 	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, cmd);
 }
 
 static void
-native_glass_produce(id floor)
+native_glass_produce(id fl)
 {
-	static const char *const kind_names[4] = { "material", "shadow", "rim",
-	                                           "capture" };
-	Ivar iv_sub, iv_mask;
-	id view_arr, mask_obj, elem, child, del_arr, env_obj, grp_arr;
-	void **slot;
-	char *gc_bytes;
-	uintptr_t one = 1;
-	size_t i;
-	CGRect b = MSG(CGRect, floor, "bounds");
+	static const char *const kinds[4] = { "material", "shadow", "rim",
+	                                      "capture" };
+	id varr, mobj, el, ch, darr = NEW(CLS("NSMutableArray"));
+	char *gc = (char *)mock_gc;
+	size_t i, luma = iv_off(mock_gc, "backdropLuma"),
+		  lay = iv_off(mock_gc, "layoutConfiguration"),
+		  env = iv_off(mock_gc, "environment");
+	CGRect b = MSG(CGRect, fl, "bounds");
 	int64_t ori = 0;
+	float lv = 0.5f;
 
-	produce_calls++;
-	memcpy(&ori,
-	       (const char *)floor +
-	               ivar_getOffset(class_getInstanceVariable(
-			       object_getClass(floor), "orientation")),
+	p_calls++;
+	memcpy(&ori, (const char *)fl + iv_off(fl, "orientation"),
 	       sizeof(ori));
-	if (ori == 0)
+	if (!ori)
 		b.origin.y -= 5.0;
 	else
 		b.origin.x += ori == 1 ? -5.0 : 5.0;
-	MSG1(void, mock_root, "setFrame:", CGRect, b);
-	MSG1(void, mock_root, "setSublayers:", id, nil);
-	del_arr = MSG(id, CLS("NSMutableArray"), "new");
+	MV1(mock_root, "setFrame:", CGRect, b);
+	MV1(mock_root, "setSublayers:", id, nil);
 	for (i = 0; i < 4; i++) {
-		child = MSG(id, CLS("MAK4NativeFloorSublayer"), "new");
-		sublayer_live++;
-		MSG1(void, child, "setName:", id, STR(kind_names[i]));
-		MSG1(void, child, "setFrame:", CGRect, b);
-		MSG1(void, child, "setDelegate:", id, mock_view);
-		elem = MSG(id, CLS("MAK4NativeFloorSublayer"), "new");
-		sublayer_live++;
-		MSG1(void, elem, "setName:", id, STR("sdf-element"));
-		MSG1(void, child, "addSublayer:", id, elem);
-		MSG(void, elem, "release");
-		MSG1(void, mock_root, "addSublayer:", id, child);
-		MSG1(void, del_arr, "addObject:", id, child);
-		MSG(void, child, "release");
+		ch = NEW(CLS("MAK4NativeFloorSublayer"));
+		el = NEW(CLS("MAK4NativeFloorSublayer"));
+		sub_live += 2;
+		MV1(ch, "setName:", id, STR(kinds[i]));
+		MV1(ch, "setFrame:", CGRect, b);
+		MV1(ch, "setDelegate:", id, mock_view);
+		MV1(el, "setName:", id, STR("sdf-element"));
+		MV1(ch, "addSublayer:", id, el);
+		MV1(mock_root, "addSublayer:", id, ch);
+		MV1(darr, "addObject:", id, ch);
+		MV(el, "release");
+		MV(ch, "release");
 	}
-	view_arr = MSG(id, del_arr, "copy");
-	MSG(void, del_arr, "release");
-	iv_sub = class_getInstanceVariable(object_getClass(mock_view),
-	                                   "subviews");
-	slot = (void **)((char *)mock_view + ivar_getOffset(iv_sub));
-	if (*slot && *slot != &empty_array_sentinel)
-		test_bridge_release(*slot);
-	*slot = (void *)view_arr;
-	iv_mask =
-		class_getInstanceVariable(object_getClass(mock_view), "mask");
-	mask_obj = object_getIvar(mock_view, iv_mask);
-	if (mask_obj)
-		test_objc_release(mask_obj);
-	mask_obj = MSG(id, CLS("MAK4NativeFloorSublayer"), "new");
-	sublayer_live++;
-	MSG1(void, mask_obj, "setName:", id, STR("dlview-mask"));
-	object_setIvar(mock_view, iv_mask, mask_obj);
-	gc_bytes = (char *)mock_gc;
-	{
-		size_t luma_off = ivar_getOffset(class_getInstanceVariable(
-			object_getClass(mock_gc), "backdropLuma"));
-		size_t lay_off = ivar_getOffset(class_getInstanceVariable(
-			object_getClass(mock_gc), "layoutConfiguration"));
-		size_t env_off = ivar_getOffset(class_getInstanceVariable(
-			object_getClass(mock_gc), "environment"));
-		float luma_val = 0.5f;
-
-		memcpy(gc_bytes + luma_off, &luma_val, sizeof(luma_val));
-		gc_bytes[luma_off + 4] = 0;
-		slot = (void **)(gc_bytes + lay_off + 0x28);
-		if (*slot)
-			test_bridge_release(*slot);
-		*slot = (void *)MSG(id, CLS("NSMutableArray"), "new");
-		slot = (void **)(gc_bytes + env_off + 0x18);
-		if ((uintptr_t)*slot != one && *slot)
-			test_bridge_release(*slot);
-		grp_arr = MSG(id, CLS("NSMutableArray"), "new");
-		*slot = (void *)grp_arr;
-		slot = (void **)(gc_bytes + env_off + 0x28);
-		if (*slot)
-			test_objc_release(*slot);
-		env_obj = MSG(id, CLS("NSMutableArray"), "new");
-		*slot = (void *)env_obj;
-	}
+	varr = MID(darr, "copy");
+	MV(darr, "release");
+	swap_slot((void **)((char *)mock_view + iv_off(mock_view, "subviews")),
+	          (void *)varr, test_bridge_rel);
+	mobj = NEW(CLS("MAK4NativeFloorSublayer"));
+	sub_live++;
+	MV1(mobj, "setName:", id, STR("dlview-mask"));
+	swap_slot((void **)((char *)mock_view + iv_off(mock_view, "mask")),
+	          (void *)mobj, test_objc_rel);
+	memcpy(gc + luma, &lv, sizeof(lv));
+	gc[luma + 4] = 0;
+	swap_slot((void **)(gc + lay + 0x28),
+	          (void *)NEW(CLS("NSMutableArray")), test_bridge_rel);
+	swap_slot((void **)(gc + env + 0x18),
+	          (void *)NEW(CLS("NSMutableArray")), test_bridge_rel);
+	swap_slot((void **)(gc + env + 0x28),
+	          (void *)NEW(CLS("NSMutableArray")), test_objc_rel);
 }
 
 static void
-floor_update_layout(id floor)
+floor_layout(id fl)
 {
-	int64_t ori = 0;
-	CGRect bounds, hf, sf;
+	int64_t o = 0;
+	CGRect b;
 
-	layout_calls++;
-	layout_call_trampoline(floor, produce_target);
-	memcpy(&ori,
-	       (const char *)floor +
-	               ivar_getOffset(class_getInstanceVariable(
-			       object_getClass(floor), "orientation")),
-	       sizeof(ori));
-	bounds = MSG(CGRect, floor, "bounds");
-	hf = expected_hit_frame(bounds, (int)ori);
-	MSG1(void, mock_hit, "setFrame:", CGRect, hf);
-	sf = ori == 0 ? CGRectMake(bounds.size.width * 0.5, 8.0, 1.0,
-	                           bounds.size.height - 16.0) :
-	                CGRectMake(8.0, bounds.size.height * 0.5,
-	                           bounds.size.width - 16.0, 1.0);
-	MSG1(void, mock_sep, "setFrame:", CGRect, sf);
+	lay_calls++;
+	tramp_fn(fl, prod_tgt);
+	memcpy(&o, (const char *)fl + iv_off(fl, "orientation"), sizeof(o));
+	b = MSG(CGRect, fl, "bounds");
+	MV1(mock_hit, "setFrame:", CGRect, expected_hit_frame(b, (int)o));
+	MV1(mock_sep, "setFrame:", CGRect,
+	    !o ? CGRectMake(b.size.width * 0.5, 8.0, 1.0,
+	                    b.size.height - 16.0) :
+	         CGRectMake(8.0, b.size.height * 0.5, b.size.width - 16.0,
+	                    1.0));
 }
 
 static id
-tile_bundle_id(id self, SEL cmd)
+tile_bid(id s UN, SEL c UN)
 {
-	(void)self;
-	(void)cmd;
 	return STR("com.apple.finder");
 }
-
 static id
-tx_contents(id self, SEL cmd)
+tx_contents(id s UN, SEL c UN)
 {
-	id arr = MSG(id, CLS("NSMutableArray"), "new");
-	id dict = MSG(id, CLS("NSMutableDictionary"), "new");
+	id a = NEW(CLS("NSMutableArray")), d = NEW(CLS("NSMutableDictionary"));
 
-	(void)self;
-	(void)cmd;
-	MSG2(void, dict, "setObject:forKey:", id, STR("finder"), id,
-	     STR("type"));
-	MSG2(void, dict, "setObject:forKey:", id, mak4_integer(1), id,
-	     STR("id"));
-	MSG1(void, arr, "addObject:", id, dict);
-	MSG(void, dict, "release");
-	return MSG(id, arr, "autorelease");
+	MV2(d, "setObject:forKey:", id, STR("finder"), id, STR("type"));
+	MV2(d, "setObject:forKey:", id, mak4_integer(1), id, STR("id"));
+	MV1(a, "addObject:", id, d);
+	MV(d, "release");
+	return MID(a, "autorelease");
 }
-
 static id
-tx_tile_for_id(id self, SEL cmd, int ident)
+tx_tile_id(id s UN, SEL c UN, int idn)
 {
-	(void)self;
-	(void)cmd;
-	return ident == 1 ? mock_tile : nil;
+	return idn == 1 ? mock_tile : nil;
 }
-
 static CGRect
-bar_floor_frame(id self, SEL cmd)
+bar_ff(id s UN, SEL c UN)
 {
-	(void)self;
-	(void)cmd;
 	return bar_frame;
 }
-
 static void
-bar_set_floor_frame(id self, SEL cmd, CGRect r)
+bar_sff(id s UN, SEL c UN, CGRect r)
 {
-	(void)self;
-	(void)cmd;
 	bar_frame = r;
-	MSG1(void, mock_floor, "setFrame:", CGRect, r);
-	floor_update_layout(mock_floor);
+	MV1(mock_floor, "setFrame:", CGRect, r);
+	floor_layout(mock_floor);
+}
+static void
+bar_sfo(id s UN, SEL c UN, long o)
+{
+	bar_ori = o;
+	memcpy((char *)mock_floor + iv_off(mock_floor, "orientation"),
+	       &bar_ori, sizeof(bar_ori));
+	floor_layout(mock_floor);
+}
+static void
+bar_trig(id s UN, SEL cmd)
+{
+	static const struct {
+		const char *sel;
+		unsigned *cnt;
+	} map[7] = { { "appearanceDidChange:", &app_calls },
+	             { "materialStyleChanged", &mat_calls },
+	             { "borderStyleChanged", &brd_calls },
+	             { "floorScaleFactorChanged", &sc_calls },
+	             { "floorDisplayReconfigured", &dsp_calls },
+	             { "maximumHDRHeadroomChanged", &hdr_calls },
+	             { "iconAppearanceDidChange:glassOnlyNeedsToChange:",
+		       &ic_calls } };
+	const char *n = sel_getName(cmd);
+	size_t i;
+
+	for (i = 0; i < 7; i++)
+		if (!strcmp(n, map[i].sel)) {
+			(*map[i].cnt)++;
+			break;
+		}
+	floor_layout(mock_floor);
 }
 
-static void
-bar_set_floor_orientation(id self, SEL cmd, long ori)
+static Class
+reg_class(Class sup, const char *name, const struct ivspec *ivs, size_t ni,
+          const struct mspec *ms, size_t nm)
 {
-	Ivar iv = class_getInstanceVariable(object_getClass(mock_floor),
-	                                    "orientation");
+	Class cls = objc_allocateClassPair(sup, name, 0);
+	size_t i;
 
-	(void)self;
-	(void)cmd;
-	bar_orientation = ori;
-	memcpy((char *)mock_floor + ivar_getOffset(iv), &bar_orientation,
-	       sizeof(bar_orientation));
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_appearance(id self, SEL cmd, id app)
-{
-	(void)self;
-	(void)cmd;
-	(void)app;
-	appear_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_material(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	mat_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_border(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	border_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_scale(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	scale_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_display(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	display_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_force(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_activate(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_hdr(id self, SEL cmd)
-{
-	(void)self;
-	(void)cmd;
-	hdr_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-bar_icon_appearance(id self, SEL cmd, id app, BOOL glass_only)
-{
-	(void)self;
-	(void)cmd;
-	(void)app;
-	(void)glass_only;
-	icon_calls++;
-	floor_update_layout(mock_floor);
-}
-
-static void
-add_method(Class cls, const char *name, IMP imp, const char *enc)
-{
-	CHECK(class_addMethod(cls, sel_registerName(name), imp, enc));
-}
-
-static void
-setup_trampoline(void)
-{
-	static const uint32_t code[6] = {
-		0xa9bf7bfdu, /* stp x29, x30, [sp, #-16]! */
-		0x910003fdu, /* mov x29, sp */
-		0x94000003u, /* bl +12 -> [5] */
-		0xa8c17bfdu, /* ldp x29, x30, [sp], #16 */
-		0xd65f03c0u, /* ret */
-		0xd61f0020u, /* br x1 */
-	};
-	void *signed_fn;
-
-	trampoline_page = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
-	                       MAP_PRIVATE | MAP_ANON, -1, 0);
-	CHECK(trampoline_page != MAP_FAILED);
-	memcpy(trampoline_page, code, sizeof(code));
-	CHECK(!mprotect(trampoline_page, vm_page_size, PROT_READ | PROT_EXEC));
-	sys_icache_invalidate(trampoline_page, vm_page_size);
-	signed_fn = ptrauth_sign_unauthenticated(
-		(void *)trampoline_page, ptrauth_key_function_pointer, 0);
-	layout_call_trampoline = (void (*)(id, uintptr_t))signed_fn;
-	produce_target = (uintptr_t)ptrauth_strip(
-		(void *)native_glass_produce, ptrauth_key_function_pointer);
+	CHECK(cls);
+	for (i = 0; i < ni; i++)
+		CHECK(class_addIvar(cls, ivs[i].n, ivs[i].sz, ivs[i].al,
+		                    ivs[i].e));
+	for (i = 0; i < nm; i++)
+		CHECK(class_addMethod(cls, sel_registerName(ms[i].n),
+		                      ms[i].imp, ms[i].e));
+	objc_registerClassPair(cls);
+	return cls;
 }
 
 static void
 register_mock_classes(void)
 {
-	Class layer_cls = objc_getClass("CALayer");
-	Class ns_cls = objc_getClass("NSObject");
-	Class sub_cls, view_cls, gc_cls, floor_cls, tile_cls, tx_cls, bar_cls;
-	id super_root, tile_layer;
-	Ivar iv;
+	static const struct ivspec
+		v_iv[2] = { { "subviews", sizeof(void *), 3, "" },
+		            { "mask", sizeof(id), 3, "@" } },
+		g_iv[5] = { { "rootLayer", sizeof(id), 3, "@" },
+		            { "backdropLuma", 5, 0, "" },
+		            { "layoutConfiguration", 0x30, 3, "" },
+		            { "environment", 0x39, 3, "" },
+		            { "rootView", sizeof(id), 3, "" } },
+		f_iv[5] = { { "orientation", sizeof(int64_t), 3, "" },
+		            { "glassController", sizeof(id), 3, "" },
+		            { "hitTestLayer", sizeof(id), 3, "" },
+		            { "separatorLayer", sizeof(id), 3, "" },
+		            { "recentSeparatorLayer", sizeof(id), 3, "" } },
+		t_iv[1] = { { "_layer", sizeof(id), 3, "@" } },
+		b_iv[1] = { { "floorLayer", sizeof(id), 3, "@" } };
+	static const struct mspec s_m
+		[1] = { { "dealloc", (IMP)sublayer_dealloc, "v16@0:8" } },
+	     t_m[1] = { { "bundleIdentifier", (IMP)tile_bid, "@16@0:8" } },
+	     tx_m[2] = { { "dockContents", (IMP)tx_contents, "@16@0:8" },
+	                 { "tileForIdentifer:", (IMP)tx_tile_id,
+		           "@20@0:8i16" } },
+	     b_m[12] = {
+		     { "floorFrame", (IMP)bar_ff,
+		       "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8" },
+		     { "setFloorFrame:", (IMP)bar_sff,
+		       "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16" },
+		     { "setFloorOrientation:", (IMP)bar_sfo, "v24@0:8q16" },
+		     { "appearanceDidChange:", (IMP)bar_trig, "v24@0:8@16" },
+		     { "materialStyleChanged", (IMP)bar_trig, "v16@0:8" },
+		     { "borderStyleChanged", (IMP)bar_trig, "v16@0:8" },
+		     { "floorScaleFactorChanged", (IMP)bar_trig, "v16@0:8" },
+		     { "floorDisplayReconfigured", (IMP)bar_trig, "v16@0:8" },
+		     { "forceFloorLayout", (IMP)bar_trig, "v16@0:8" },
+		     { "activateFloor", (IMP)bar_trig, "v16@0:8" },
+		     { "maximumHDRHeadroomChanged", (IMP)bar_trig, "v16@0:8" },
+		     { "iconAppearanceDidChange:glassOnlyNeedsToChange:",
+		       (IMP)bar_trig, "v28@0:8@16B24" }
+	     };
+	Class lc = K("CALayer"), ns = K("NSObject"), vc, gc, fc, tc, bc;
+	id sr, tl;
+	void *ep = &empty_sent;
+	uintptr_t one = 1;
 
-	sub_cls = objc_allocateClassPair(layer_cls, "MAK4NativeFloorSublayer",
-	                                 0);
-	CHECK(sub_cls);
-	add_method(sub_cls, "dealloc", (IMP)sublayer_dealloc, "v16@0:8");
-	objc_registerClassPair(sub_cls);
+	reg_class(lc, "MAK4NativeFloorSublayer", NULL, 0, s_m, 1);
+	vc = reg_class(ns, "MAK4TestDLView", v_iv, 2, NULL, 0);
+	gc = reg_class(ns, "MAK4TestGlassController", g_iv, 5, NULL, 0);
+	fc = reg_class(lc, "_TtC8DockCore16ModernFloorLayer", f_iv, 5, NULL,
+	               0);
+	tc = reg_class(ns, "DOCKDesktopTile", t_iv, 1, t_m, 1);
+	reg_class(ns, "DOCKInstallTransaction", NULL, 0, tx_m, 2);
+	bc = reg_class(ns, "DockBar", b_iv, 1, b_m, 12);
 
-	view_cls = objc_allocateClassPair(ns_cls, "MAK4TestDLView", 0);
-	CHECK(view_cls &&
-	      class_addIvar(view_cls, "subviews", sizeof(void *), 3, "") &&
-	      class_addIvar(view_cls, "mask", sizeof(id), 3, "@"));
-	objc_registerClassPair(view_cls);
-
-	gc_cls = objc_allocateClassPair(ns_cls, "MAK4TestGlassController", 0);
-	CHECK(gc_cls &&
-	      class_addIvar(gc_cls, "rootLayer", sizeof(id), 3, "@") &&
-	      class_addIvar(gc_cls, "backdropLuma", 5, 0, "") &&
-	      class_addIvar(gc_cls, "layoutConfiguration", 0x30, 3, "") &&
-	      class_addIvar(gc_cls, "environment", 0x39, 3, "") &&
-	      class_addIvar(gc_cls, "rootView", sizeof(id), 3, ""));
-	objc_registerClassPair(gc_cls);
-
-	floor_cls = objc_allocateClassPair(
-		layer_cls, "_TtC8DockCore16ModernFloorLayer", 0);
-	CHECK(floor_cls &&
-	      class_addIvar(floor_cls, "orientation", sizeof(int64_t), 3,
-	                    "") &&
-	      class_addIvar(floor_cls, "glassController", sizeof(id), 3, "") &&
-	      class_addIvar(floor_cls, "hitTestLayer", sizeof(id), 3, "") &&
-	      class_addIvar(floor_cls, "separatorLayer", sizeof(id), 3, "") &&
-	      class_addIvar(floor_cls, "recentSeparatorLayer", sizeof(id), 3,
-	                    ""));
-	objc_registerClassPair(floor_cls);
-
-	tile_cls = objc_allocateClassPair(ns_cls, "DOCKDesktopTile", 0);
-	CHECK(tile_cls &&
-	      class_addIvar(tile_cls, "_layer", sizeof(id), 3, "@"));
-	add_method(tile_cls, "bundleIdentifier", (IMP)tile_bundle_id,
-	           "@16@0:8");
-	objc_registerClassPair(tile_cls);
-
-	tx_cls = objc_allocateClassPair(ns_cls, "DOCKInstallTransaction", 0);
-	CHECK(tx_cls);
-	add_method(tx_cls, "dockContents", (IMP)tx_contents, "@16@0:8");
-	add_method(tx_cls, "tileForIdentifer:", (IMP)tx_tile_for_id,
-	           "@20@0:8i16");
-	objc_registerClassPair(tx_cls);
-
-	bar_cls = objc_allocateClassPair(ns_cls, "DockBar", 0);
-	CHECK(bar_cls &&
-	      class_addIvar(bar_cls, "floorLayer", sizeof(id), 3, "@"));
-	add_method(bar_cls, "floorFrame", (IMP)bar_floor_frame,
-	           "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8");
-	add_method(bar_cls, "setFloorFrame:", (IMP)bar_set_floor_frame,
-	           "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16");
-	add_method(bar_cls,
-	           "setFloorOrientation:", (IMP)bar_set_floor_orientation,
-	           "v24@0:8q16");
-	add_method(bar_cls, "appearanceDidChange:", (IMP)bar_appearance,
-	           "v24@0:8@16");
-	add_method(bar_cls, "materialStyleChanged", (IMP)bar_material,
-	           "v16@0:8");
-	add_method(bar_cls, "borderStyleChanged", (IMP)bar_border, "v16@0:8");
-	add_method(bar_cls, "floorScaleFactorChanged", (IMP)bar_scale,
-	           "v16@0:8");
-	add_method(bar_cls, "floorDisplayReconfigured", (IMP)bar_display,
-	           "v16@0:8");
-	add_method(bar_cls, "forceFloorLayout", (IMP)bar_force, "v16@0:8");
-	add_method(bar_cls, "activateFloor", (IMP)bar_activate, "v16@0:8");
-	add_method(bar_cls, "maximumHDRHeadroomChanged", (IMP)bar_hdr,
-	           "v16@0:8");
-	add_method(bar_cls, "iconAppearanceDidChange:glassOnlyNeedsToChange:",
-	           (IMP)bar_icon_appearance, "v28@0:8@16B24");
-	objc_registerClassPair(bar_cls);
-
-	mock_root = MSG(id, layer_cls, "new");
-	mock_view = MSG(id, view_cls, "new");
-	{
-		void *empty_p = &empty_array_sentinel;
-		iv = class_getInstanceVariable(view_cls, "subviews");
-		memcpy((char *)mock_view + ivar_getOffset(iv), &empty_p,
-		       sizeof(empty_p));
-	}
-	mock_gc = MSG(id, gc_cls, "new");
-	object_setIvar(mock_gc, class_getInstanceVariable(gc_cls, "rootLayer"),
-	               mock_root);
-	iv = class_getInstanceVariable(gc_cls, "rootView");
-	memcpy((char *)mock_gc + ivar_getOffset(iv), &mock_view,
+	mock_root = NEW(lc);
+	mock_view = NEW(vc);
+	memcpy((char *)mock_view + iv_off(mock_view, "subviews"), &ep,
+	       sizeof(ep));
+	mock_gc = NEW(gc);
+	set_iv(mock_gc, "rootLayer", mock_root);
+	memcpy((char *)mock_gc + iv_off(mock_gc, "rootView"), &mock_view,
 	       sizeof(mock_view));
-	{
-		size_t luma_off = ivar_getOffset(
-			class_getInstanceVariable(gc_cls, "backdropLuma"));
-		size_t env_off = ivar_getOffset(
-			class_getInstanceVariable(gc_cls, "environment"));
-		uintptr_t one = 1;
-
-		((char *)mock_gc)[luma_off + 4] = 1;
-		memcpy((char *)mock_gc + env_off + 0x18, &one, sizeof(one));
-	}
-
-	mock_hit = MSG(id, layer_cls, "new");
-	mock_sep = MSG(id, layer_cls, "new");
-	mock_floor = MSG(id, floor_cls, "new");
-	object_setIvar(mock_floor,
-	               class_getInstanceVariable(floor_cls, "glassController"),
-	               mock_gc);
-	object_setIvar(mock_floor,
-	               class_getInstanceVariable(floor_cls, "hitTestLayer"),
-	               mock_hit);
-	object_setIvar(mock_floor,
-	               class_getInstanceVariable(floor_cls, "separatorLayer"),
-	               mock_sep);
-	MSG1(void, mock_floor, "addSublayer:", id, mock_hit);
-	MSG1(void, mock_floor, "addSublayer:", id, mock_root);
-	MSG1(void, mock_floor, "addSublayer:", id, mock_sep);
-
-	super_root = MSG(id, layer_cls, "new");
-	MSG1(void, super_root, "addSublayer:", id, mock_floor);
-
-	tile_layer = MSG(id, layer_cls, "new");
-	MSG1(void, super_root, "addSublayer:", id, tile_layer);
-	mock_tile = MSG(id, tile_cls, "new");
-	object_setIvar(mock_tile,
-	               class_getInstanceVariable(tile_cls, "_layer"),
-	               tile_layer);
-
-	mock_bar = MSG(id, bar_cls, "new");
-	object_setIvar(mock_bar,
-	               class_getInstanceVariable(bar_cls, "floorLayer"),
-	               mock_floor);
-}
-
-static int
-run_cmd(const char *cmd, const char *arg, char **out_text)
-{
-	struct mak4_port_buf buf = { NULL, 0, 0 };
-	const char *argv[2];
-	int rc;
-
-	argv[0] = cmd;
-	argv[1] = arg;
-	rc = dispatch_cmd(arg ? 2 : 1, argv, &buf);
-	if (out_text)
-		*out_text = buf.data ? buf.data : strdup("");
-	else
-		free(buf.data);
-	return rc;
+	((char *)mock_gc)[iv_off(mock_gc, "backdropLuma") + 4] = 1;
+	memcpy((char *)mock_gc + iv_off(mock_gc, "environment") + 0x18, &one,
+	       sizeof(one));
+	mock_hit = NEW(lc);
+	mock_sep = NEW(lc);
+	mock_floor = NEW(fc);
+	set_iv(mock_floor, "glassController", mock_gc);
+	set_iv(mock_floor, "hitTestLayer", mock_hit);
+	set_iv(mock_floor, "separatorLayer", mock_sep);
+	MV1(mock_floor, "addSublayer:", id, mock_hit);
+	MV1(mock_floor, "addSublayer:", id, mock_root);
+	MV1(mock_floor, "addSublayer:", id, mock_sep);
+	sr = NEW(lc);
+	MV1(sr, "addSublayer:", id, mock_floor);
+	tl = NEW(lc);
+	MV1(sr, "addSublayer:", id, tl);
+	mock_tile = NEW(tc);
+	set_iv(mock_tile, "_layer", tl);
+	mock_bar = NEW(bc);
+	set_iv(mock_bar, "floorLayer", mock_floor);
 }
 
 static void
-check_negative_verify(void)
+run_ok(const char *cmd, const char *arg, const char *needle)
 {
-	char *gc_bytes = (char *)mock_gc;
-	size_t lay_off = ivar_getOffset(class_getInstanceVariable(
-		object_getClass(mock_gc), "layoutConfiguration"));
-	size_t env_off = ivar_getOffset(class_getInstanceVariable(
-		object_getClass(mock_gc), "environment"));
-	Ivar iv_sub = class_getInstanceVariable(object_getClass(mock_view),
-	                                        "subviews");
-	void **slot;
-	void *saved_env_tag;
-	id stray, bogus_arr;
+	struct mak4_port_buf buf = { NULL, 0, 0 };
+	const char *av[2] = { cmd, arg };
 
-	CHECK(!verify_state());
+	CHECK(!dispatch_cmd(arg ? 2 : 1, av, &buf));
+	if (needle)
+		CHECK(buf.data && strstr(buf.data, needle));
+	free(buf.data);
+}
 
-	stray = MSG(id, CLS("CALayer"), "new");
-	MSG1(void, mock_root, "addSublayer:", id, stray);
+static void
+slot_reject(void **slot, void *bad, void *rest, int rel)
+{
+	*slot = bad;
 	CHECK(verify_state() != 0);
 	last_error[0] = '\0';
-	MSG(void, stray, "removeFromSuperlayer");
-	MSG(void, stray, "release");
+	*slot = rest;
+	if (rel && bad)
+		MV((id)bad, "release");
 	CHECK(!verify_state());
+}
 
-	MSG1(void, mock_root, "setFrame:", CGRect, CGRectMake(0, 0, 10, 10));
+static void
+check_neg(void)
+{
+	char *gc = (char *)mock_gc;
+	id stray = NEW(CLS("CALayer"));
+
+	CHECK(!verify_state());
+	MV1(mock_root, "addSublayer:", id, stray);
 	CHECK(verify_state() != 0);
 	last_error[0] = '\0';
-	MSG1(void, mock_root, "setFrame:", CGRect, CGRectZero);
+	MV(stray, "removeFromSuperlayer");
+	MV(stray, "release");
 	CHECK(!verify_state());
-
-	slot = (void **)((char *)mock_view + ivar_getOffset(iv_sub));
-	bogus_arr = MSG(id, CLS("NSMutableArray"), "new");
-	*slot = (void *)bogus_arr;
+	MV1(mock_root, "setFrame:", CGRect, CGRectMake(0, 0, 10, 10));
 	CHECK(verify_state() != 0);
 	last_error[0] = '\0';
-	*slot = &empty_array_sentinel;
-	MSG(void, bogus_arr, "release");
+	MV1(mock_root, "setFrame:", CGRect, CGRectZero);
 	CHECK(!verify_state());
-
-	slot = (void **)(gc_bytes + lay_off + 0x28);
-	bogus_arr = MSG(id, CLS("NSMutableArray"), "new");
-	*slot = (void *)bogus_arr;
-	CHECK(verify_state() != 0);
-	last_error[0] = '\0';
-	*slot = NULL;
-	MSG(void, bogus_arr, "release");
-	CHECK(!verify_state());
-
-	slot = (void **)(gc_bytes + env_off + 0x18);
-	saved_env_tag = *slot;
-	*slot = NULL;
-	CHECK(verify_state() != 0);
-	last_error[0] = '\0';
-	*slot = saved_env_tag;
-	CHECK(!verify_state());
+	slot_reject(
+		(void **)((char *)mock_view + iv_off(mock_view, "subviews")),
+		(void *)NEW(CLS("NSMutableArray")), &empty_sent, 1);
+	slot_reject(
+		(void **)(gc + iv_off(mock_gc, "layoutConfiguration") + 0x28),
+		(void *)NEW(CLS("NSMutableArray")), NULL, 1);
+	slot_reject((void **)(gc + iv_off(mock_gc, "environment") + 0x18),
+	            NULL,
+	            *(void **)(gc + iv_off(mock_gc, "environment") + 0x18), 0);
 }
 
 int
 main(void)
 {
-	void *pool = objc_autoreleasePoolPush();
+	static const uint32_t code[6] = { 0xa9bf7bfdu, 0x910003fdu,
+	                                  0x94000003u, 0xa8c17bfdu,
+	                                  0xd65f03c0u, 0xd61f0020u };
+	static const struct {
+		long ori;
+		CGRect f, h;
+	} oris[2] = { { 1L,
+	                { { -5.0, 0.0 }, { 600.0, 64.0 } },
+	                { { -10.0, 0.0 }, { 605.0, 64.0 } } },
+	              { 2L,
+		        { { 5.0, 0.0 }, { 600.0, 64.0 } },
+		        { { 5.0, 0.0 }, { 605.0, 64.0 } } } };
+	static const char *const trigs[7] = {
+		"materialStyleChanged",     "borderStyleChanged",
+		"floorScaleFactorChanged",  "floorDisplayReconfigured",
+		"forceFloorLayout",         "activateFloor",
+		"maximumHDRHeadroomChanged"
+	};
+	void *pool = objc_autoreleasePoolPush(), *in;
 	char err[256] = "";
-	char *msg = NULL;
-	id sublayers;
+	id subs;
+	size_t i;
 
-	test_swift_ops.empty_array = &empty_array_sentinel;
-	test_swift_ops.bridge_release = test_bridge_release;
-	test_swift_ops.objc_release_fn = test_objc_release;
-
-	setup_trampoline();
+	sw_ops = (struct mak4_floor_swift_ops){ &empty_sent, test_bridge_rel,
+	                                        test_objc_rel };
+	tramp = mmap(NULL, vm_page_size, PROT_READ | PROT_WRITE,
+	             MAP_PRIVATE | MAP_ANON, -1, 0);
+	CHECK(tramp != MAP_FAILED);
+	memcpy(tramp, code, sizeof(code));
+	CHECK(!mprotect(tramp, vm_page_size, PROT_READ | PROT_EXEC));
+	sys_icache_invalidate(tramp, vm_page_size);
+	tramp_fn = (void (*)(id, uintptr_t))ptrauth_sign_unauthenticated(
+		(void *)tramp, ptrauth_key_function_pointer, 0);
+	prod_tgt = (uintptr_t)ptrauth_strip((void *)native_glass_produce,
+	                                    ptrauth_key_function_pointer);
 	register_mock_classes();
 
-	/* Fail closed on real Dock UUID check outside live Dock. */
-	CHECK(mak4_floor_producer_gate_dock(err, sizeof(err)) != 0);
-	CHECK(err[0] != '\0' && !mak4_floor_producer_gated());
+	CHECK(mak4_floor_producer_gate_dock(err, sizeof(err)) && err[0] &&
+	      !mak4_floor_producer_gated());
+	in = objc_autoreleasePoolPush();
+	MV1(mock_bar, "setFloorFrame:", CGRect, bar_frame);
+	MV(CLS("CATransaction"), "flush");
+	CHECK(p_calls == 1 && sub_live == 9 &&
+	      mak4_count(MID(mock_root, "sublayers")) == 4 &&
+	      CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
+	                        CGRectMake(0.0, -10.0, 520.0, 69.0)));
+	objc_autoreleasePoolPop(in);
 
-	/* Stock floor initialization produces all 4 native layer kinds. */
-	{
-		void *inner = objc_autoreleasePoolPush();
+	in = objc_autoreleasePoolPush();
+	run_ok("set", "assets/panel", "native floor production retired");
+	objc_autoreleasePoolPop(in);
+	CHECK(mak4_floor_producer_gated() && tramp[2] == 0xd503201fu &&
+	      p_calls == 1 && !sub_live && sub_deal == 9 && b_rels >= 2 &&
+	      o_rels >= 2 && !mak4_count(MID(mock_root, "sublayers")) &&
+	      !MID(mock_root, "superlayer"));
+	subs = MID(mock_floor, "sublayers");
+	CHECK(mak4_count(subs) == 3 && mak4_at(subs, 0) == state.layer &&
+	      mak4_at(subs, 1) == mock_hit && mak4_at(subs, 2) == mock_sep);
 
-		MSG1(void, mock_bar, "setFloorFrame:", CGRect, bar_frame);
-		MSG(void, CLS("CATransaction"), "flush");
-		CHECK(produce_calls == 1 && sublayer_live == 9 &&
-		      mak4_count(MSG(id, mock_root, "sublayers")) == 4);
-		CHECK(CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
-		                        CGRectMake(0.0, -10.0, 520.0, 69.0)));
-		objc_autoreleasePoolPop(inner);
-	}
-
-	/* Activate background retirement: disposes native layers and gates. */
-	{
-		void *inner = objc_autoreleasePoolPush();
-
-		CHECK(run_cmd("set", "assets/panel", &msg) == 0);
-		CHECK(strstr(msg, "native floor production retired") != NULL);
-		free(msg);
-		objc_autoreleasePoolPop(inner);
-	}
-	CHECK(mak4_floor_producer_gated());
-	CHECK(trampoline_page[2] == 0xd503201fu);
-	CHECK(produce_calls == 1 && sublayer_live == 0 &&
-	      sublayer_deallocs == 9);
-	CHECK(bridge_releases >= 2 && objc_releases >= 2);
-	CHECK(mak4_count(MSG(id, mock_root, "sublayers")) == 0);
-	CHECK(MSG(id, mock_root, "superlayer") == nil);
-	sublayers = MSG(id, mock_floor, "sublayers");
-	CHECK(mak4_count(sublayers) == 3 &&
-	      mak4_at(sublayers, 0) == state.layer &&
-	      mak4_at(sublayers, 1) == mock_hit &&
-	      mak4_at(sublayers, 2) == mock_sep);
-
-	/* All 11 DockBar triggers update state/siblings with 0 native work. */
-	MSG1(void, mock_bar, "setFloorFrame:", CGRect,
-	     CGRectMake(80.0, 0.0, 600.0, 64.0));
+	MV1(mock_bar, "setFloorFrame:", CGRect,
+	    CGRectMake(80.0, 0.0, 600.0, 64.0));
 	CHECK(CGRectEqualToRect(state.frame,
-	                        CGRectMake(0.0, -5.0, 600.0, 64.0)));
-	CHECK(CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
+	                        CGRectMake(0.0, -5.0, 600.0, 64.0)) &&
+	      CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
 	                        CGRectMake(0.0, -10.0, 600.0, 69.0)));
+	for (i = 0; i < 2; i++) {
+		MV1(mock_bar, "setFloorOrientation:", long, oris[i].ori);
+		CHECK(state.orientation == oris[i].ori &&
+		      CGRectEqualToRect(state.frame, oris[i].f) &&
+		      CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
+		                        oris[i].h));
+	}
+	MV1(mock_bar, "setFloorOrientation:", long, 0L);
+	MV1(mock_bar, "appearanceDidChange:", id, nil);
+	for (i = 0; i < 7; i++)
+		MV(mock_bar, trigs[i]);
+	MV2(mock_bar, "iconAppearanceDidChange:glassOnlyNeedsToChange:", id,
+	    nil, BOOL, YES);
+	CHECK(p_calls == 1 && !sub_live && lay_calls >= 14 && app_calls == 1 &&
+	      mat_calls == 1 && brd_calls == 1 && sc_calls == 1 &&
+	      dsp_calls == 1 && hdr_calls == 1 && ic_calls == 1);
 
-	MSG1(void, mock_bar, "setFloorOrientation:", long, 1L);
-	CHECK(state.orientation == 1 &&
-	      CGRectEqualToRect(state.frame,
-	                        CGRectMake(-5.0, 0.0, 600.0, 64.0)) &&
-	      CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
-	                        CGRectMake(-10.0, 0.0, 605.0, 64.0)));
+	run_ok("test-layout", "assets/panel", "zero native floor production");
+	CHECK(p_calls == 1 && !sub_live);
+	check_neg();
+	run_ok("verify", "assets/panel", NULL);
+	run_ok("restore", "assets/panel", "original Dock background restored");
+	CHECK(!mak4_floor_producer_gated() && !hooks_active(0) &&
+	      tramp[2] == 0x94000003u && p_calls == 2 && sub_live == 9);
+	subs = MID(mock_floor, "sublayers");
+	CHECK(mak4_count(subs) == 3 && mak4_at(subs, 0) == mock_hit &&
+	      mak4_at(subs, 1) == mock_root && mak4_at(subs, 2) == mock_sep &&
+	      mak4_count(MID(mock_root, "sublayers")) == 4);
 
-	MSG1(void, mock_bar, "setFloorOrientation:", long, 2L);
-	CHECK(state.orientation == 2 &&
-	      CGRectEqualToRect(state.frame,
-	                        CGRectMake(5.0, 0.0, 600.0, 64.0)) &&
-	      CGRectEqualToRect(MSG(CGRect, mock_hit, "frame"),
-	                        CGRectMake(5.0, 0.0, 605.0, 64.0)));
-
-	MSG1(void, mock_bar, "setFloorOrientation:", long, 0L);
-	MSG1(void, mock_bar, "appearanceDidChange:", id, nil);
-	MSG(void, mock_bar, "materialStyleChanged");
-	MSG(void, mock_bar, "borderStyleChanged");
-	MSG(void, mock_bar, "floorScaleFactorChanged");
-	MSG(void, mock_bar, "floorDisplayReconfigured");
-	MSG(void, mock_bar, "forceFloorLayout");
-	MSG(void, mock_bar, "activateFloor");
-	MSG(void, mock_bar, "maximumHDRHeadroomChanged");
-	MSG2(void, mock_bar,
-	     "iconAppearanceDidChange:glassOnlyNeedsToChange:", id, nil, BOOL,
-	     YES);
-
-	CHECK(produce_calls == 1 && sublayer_live == 0 && layout_calls >= 14);
-	CHECK(appear_calls == 1 && mat_calls == 1 && border_calls == 1 &&
-	      scale_calls == 1 && display_calls == 1 && hdr_calls == 1 &&
-	      icon_calls == 1);
-
-	/* Round-trip layout test succeeds with zero native production. */
-	CHECK(run_cmd("test-layout", "assets/panel", &msg) == 0);
-	CHECK(strstr(msg, "zero native floor production") != NULL);
-	free(msg);
-	CHECK(produce_calls == 1 && sublayer_live == 0);
-
-	/* Negative verification guards catch any leaked native state. */
-	check_negative_verify();
-	CHECK(run_cmd("verify", "assets/panel", &msg) == 0);
-	free(msg);
-
-	/* Restore cleanly unpatches gate, reattaches root and rebuilds. */
-	CHECK(run_cmd("restore", "assets/panel", &msg) == 0);
-	CHECK(strstr(msg, "original Dock background restored") != NULL);
-	free(msg);
-	CHECK(!mak4_floor_producer_gated() && hooks_active(0) == 0);
-	CHECK(trampoline_page[2] == 0x94000003u);
-	CHECK(produce_calls == 2 && sublayer_live == 9);
-	sublayers = MSG(id, mock_floor, "sublayers");
-	CHECK(mak4_count(sublayers) == 3 &&
-	      mak4_at(sublayers, 0) == mock_hit &&
-	      mak4_at(sublayers, 1) == mock_root &&
-	      mak4_at(sublayers, 2) == mock_sep);
-	CHECK(mak4_count(MSG(id, mock_root, "sublayers")) == 4);
-
-	/* Stock updates run native floor production again after restore. */
-	MSG1(void, mock_bar, "setFloorFrame:", CGRect,
-	     CGRectMake(60.0, 0.0, 540.0, 64.0));
-	CHECK(produce_calls == 3 && ready_to_unload());
-
-	CHECK(!munmap(trampoline_page, vm_page_size));
+	MV1(mock_bar, "setFloorFrame:", CGRect,
+	    CGRectMake(60.0, 0.0, 540.0, 64.0));
+	CHECK(p_calls == 3 && ready_to_unload() &&
+	      !munmap(tramp, vm_page_size));
 	objc_autoreleasePoolPop(pool);
 	puts("PASS: Dock floor production retired, native layers disposed, "
 	     "geometry preserved and clean restore rebuilt stock glass");

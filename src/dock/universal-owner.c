@@ -1,437 +1,341 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
-#include <Security/SecTask.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <mach/mach.h>
 #include <mach-o/loader.h>
+#include <mach/mach.h>
 #include <servers/bootstrap.h>
-#include <signal.h>
 #include <spawn.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
 #include "../menubar/skylight-build.h"
 #include "universal-owner.h"
 
+#define ENT(s, b) { "com.apple." s, MAK4_OWNERSHIP_ENTITLED_##b }
+#define COFF(f) offsetof(struct mak4_dock_ownership_contract, f)
+
+typedef struct __SecTask *SecTaskRef;
 extern char **environ;
-extern kern_return_t
-bootstrap_check_in(mach_port_t bp, const name_t service_name, mach_port_t *sp);
+extern SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef);
+extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef, CFStringRef,
+                                                CFErrorRef *);
 
 const uint8_t mak4_skylight_26b131_uuid[16] = { 0x1a, 0xd2, 0x6a, 0xfb,
                                                 0xb3, 0x13, 0x30, 0x86,
                                                 0x95, 0xf0, 0x43, 0xfc,
                                                 0x18, 0xb8, 0xfb, 0xca };
 
-struct entitlement_spec {
-	const char *key;
+static const struct {
+	const char *k;
 	uint32_t bit;
-};
+} ents[7] = { ENT("private.skylight.universal-owner", UNIVERSAL),
+              ENT("private.skylight.windowmanager", WINDOWMANAGER),
+              ENT("private.SkyLight.systemgestures", SYSTEM_GESTURES),
+              ENT("private.skylight.desktop-effects", DESKTOP_EFFECTS),
+              ENT("private.wallpaper", WALLPAPER),
+              ENT("private.windowmanager", WM_CLIENT),
+              ENT("private.dock.spaces", DOCK_SPACES) };
 
-static const struct entitlement_spec entitlement_table[] = {
-	{ "com.apple.private.skylight.universal-owner",
-	  MAK4_OWNERSHIP_ENTITLED_UNIVERSAL },
-	{ "com.apple.private.skylight.windowmanager",
-	  MAK4_OWNERSHIP_ENTITLED_WINDOWMANAGER },
-	{ "com.apple.private.SkyLight.systemgestures",
-	  MAK4_OWNERSHIP_ENTITLED_SYSTEM_GESTURES },
-	{ "com.apple.private.skylight.desktop-effects",
-	  MAK4_OWNERSHIP_ENTITLED_DESKTOP_EFFECTS },
-	{ "com.apple.private.wallpaper", MAK4_OWNERSHIP_ENTITLED_WALLPAPER },
-	{ "com.apple.private.windowmanager",
-	  MAK4_OWNERSHIP_ENTITLED_WM_CLIENT },
-	{ "com.apple.private.dock.spaces",
-	  MAK4_OWNERSHIP_ENTITLED_DOCK_SPACES }
-};
+static int
+task_ent(SecTaskRef t, const char *k)
+{
+	CFStringRef s;
+	CFTypeRef v;
+	int ok;
+
+	if (!t || !k || !*k ||
+	    !(s = CFStringCreateWithCString(NULL, k, kCFStringEncodingUTF8)))
+		return 0;
+	v = SecTaskCopyValueForEntitlement(t, s, NULL);
+	ok = v && CFGetTypeID(v) == CFBooleanGetTypeID() &&
+	     CFBooleanGetValue((CFBooleanRef)v);
+	if (v)
+		CFRelease(v);
+	CFRelease(s);
+	return ok;
+}
 
 int
-mak4_dock_ownership_self_entitled(const char *key)
+mak4_dock_ownership_self_entitled(const char *k)
 {
-	SecTaskRef task;
-	CFStringRef name;
-	CFTypeRef val;
-	int entitled = 0;
+	SecTaskRef t = SecTaskCreateFromSelf(NULL);
+	int ok = task_ent(t, k);
 
-	if (!key || !*key)
-		return 0;
-	if (!(task = SecTaskCreateFromSelf(NULL)))
-		return 0;
-	name = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
-	if (name) {
-		val = SecTaskCopyValueForEntitlement(task, name, NULL);
-		if (val) {
-			if (CFGetTypeID(val) == CFBooleanGetTypeID() &&
-			    CFBooleanGetValue((CFBooleanRef)val))
-				entitled = 1;
-			CFRelease(val);
-		}
-		CFRelease(name);
-	}
-	CFRelease(task);
-	return entitled;
+	if (t)
+		CFRelease(t);
+	return ok;
 }
 
 uint32_t
 mak4_dock_ownership_entitlements(void)
 {
-	uint32_t mask = 0;
+	SecTaskRef t = SecTaskCreateFromSelf(NULL);
+	uint32_t m = 0;
 	size_t i;
-	size_t n = sizeof(entitlement_table) / sizeof(entitlement_table[0]);
 
-	for (i = 0; i < n; i++) {
-		if (mak4_dock_ownership_self_entitled(
-			    entitlement_table[i].key))
-			mask |= entitlement_table[i].bit;
-	}
-	return mask;
+	if (!t)
+		return 0;
+	for (i = 0; i < 7; i++)
+		if (task_ent(t, ents[i].k))
+			m |= ents[i].bit;
+	CFRelease(t);
+	return m;
 }
 
 static int
-read_symbol_uuid(const void *symbol, uint8_t out[16])
+img_uuid(const void *sym, uint8_t out[16])
 {
-	Dl_info info;
-	struct mach_header_64 header;
-	struct load_command cmd;
-	struct uuid_command uuid;
-	const unsigned char *cursor;
-	size_t remaining;
+	Dl_info di;
+	const struct mach_header_64 *mh;
+	const uint8_t *p, *e;
 	uint32_t i;
-	int found = 0;
 
-	if (!symbol || !out || !dladdr(symbol, &info) || !info.dli_fbase)
+	if (!dladdr(sym, &di) || !di.dli_fbase)
 		return 0;
-	memcpy(&header, info.dli_fbase, sizeof(header));
-	if (header.magic != MH_MAGIC_64)
+	mh = di.dli_fbase;
+	if (mh->magic != MH_MAGIC_64)
 		return 0;
-	cursor = (const unsigned char *)info.dli_fbase + sizeof(header);
-	remaining = header.sizeofcmds;
-	for (i = 0; i < header.ncmds; i++) {
-		if (remaining < sizeof(cmd))
-			return 0;
-		memcpy(&cmd, cursor, sizeof(cmd));
-		if (cmd.cmdsize < sizeof(cmd) || cmd.cmdsize > remaining ||
-		    cmd.cmdsize % 8)
-			return 0;
-		if (cmd.cmd == LC_UUID) {
-			if (found || cmd.cmdsize != sizeof(uuid))
-				return 0;
-			memcpy(&uuid, cursor, sizeof(uuid));
-			memcpy(out, uuid.uuid, sizeof(uuid.uuid));
-			found = 1;
+	p = (const uint8_t *)(mh + 1);
+	e = p + mh->sizeofcmds;
+	for (i = 0; i < mh->ncmds; i++) {
+		const struct load_command *lc = (const struct load_command *)p;
+
+		if (p + sizeof(*lc) > e || lc->cmdsize < sizeof(*lc) ||
+		    p + lc->cmdsize > e)
+			break;
+		if (lc->cmd == LC_UUID &&
+		    lc->cmdsize >= sizeof(struct uuid_command)) {
+			memcpy(out, ((const struct uuid_command *)p)->uuid,
+			       16);
+			return 1;
 		}
-		cursor += cmd.cmdsize;
-		remaining -= cmd.cmdsize;
-	}
-	return found && !remaining;
-}
-
-static kern_return_t
-probe_checkin(const char *service)
-{
-	mach_port_t port = MACH_PORT_NULL;
-	kern_return_t kr;
-
-	kr = bootstrap_check_in(bootstrap_port, service, &port);
-	if (kr == KERN_SUCCESS && MACH_PORT_VALID(port))
-		mach_port_mod_refs(mach_task_self(), port,
-		                   MACH_PORT_RIGHT_RECEIVE, -1);
-	return kr;
-}
-
-int
-mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out)
-{
-	void *lib;
-	void *sym_conn;
-	void *sym_owner;
-	void *sym_create;
-	void *sym_destroy;
-	uint32_t (*main_conn)(void);
-	CGError (*set_owner)(uint32_t);
-	uint64_t (*space_create)(uint32_t, uint32_t, CFDictionaryRef);
-	CGError (*space_destroy)(uint32_t, uint64_t);
-	uint32_t cid;
-
-	if (!out)
-		return 0;
-	memset(out, 0, sizeof(*out));
-	out->universal_owner_rc = kCGErrorCannotComplete;
-	out->amfi_plain_exit = -1;
-	out->amfi_entitled_exit = -1;
-	out->entitlements = mak4_dock_ownership_entitlements();
-	out->dock_server_checkin = probe_checkin("com.apple.dock.server");
-	out->dock_spaces_checkin = probe_checkin("com.apple.dock.spaces");
-	out->dock_fullscreen_checkin =
-		probe_checkin("com.apple.dock.fullscreen");
-	out->dock_wallpaper_checkin =
-		probe_checkin("com.apple.dock.remotedesktoppicture");
-
-	lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/"
-	             "SkyLight",
-	             RTLD_LAZY | RTLD_LOCAL);
-	if (!lib)
-		return 0;
-	sym_conn = dlsym(lib, "SLSMainConnectionID");
-	sym_owner = dlsym(lib, "SLSSetUniversalOwner");
-	sym_create = dlsym(lib, "SLSSpaceCreate");
-	sym_destroy = dlsym(lib, "SLSSpaceDestroy");
-	if (!mak4_skylight_build(sym_conn) ||
-	    !mak4_skylight_build(sym_owner) ||
-	    !mak4_skylight_build(sym_create) ||
-	    !mak4_skylight_build(sym_destroy))
-		return 0;
-	out->skylight_admitted = 1;
-	out->skylight_uuid_valid =
-		read_symbol_uuid(sym_owner, out->skylight_uuid);
-
-	main_conn = (uint32_t (*)(void))sym_conn;
-	set_owner = (CGError (*)(uint32_t))sym_owner;
-	space_create =
-		(uint64_t (*)(uint32_t, uint32_t, CFDictionaryRef))sym_create;
-	space_destroy = (CGError (*)(uint32_t, uint64_t))sym_destroy;
-
-	(void)CGMainDisplayID();
-	cid = main_conn();
-	if (!cid)
-		return 0;
-	out->universal_owner_rc = set_owner(cid);
-	out->managed_space_id = space_create(cid, 0, NULL);
-	if (out->managed_space_id)
-		(void)space_destroy(cid, out->managed_space_id);
-	return 1;
-}
-
-static int
-copy_file(const char *src, const char *dst, mode_t mode)
-{
-	char buf[16384];
-	int in_fd = -1;
-	int out_fd = -1;
-	ssize_t n;
-	int ok = 0;
-
-	if ((in_fd = open(src, O_RDONLY)) < 0)
-		return 0;
-	if ((out_fd = open(dst, O_WRONLY | O_CREAT | O_EXCL, mode)) < 0)
-		goto cleanup;
-	while ((n = read(in_fd, buf, sizeof(buf))) > 0) {
-		ssize_t off = 0;
-		while (off < n) {
-			ssize_t w =
-				write(out_fd, buf + off, (size_t)(n - off));
-			if (w < 0) {
-				if (errno == EINTR)
-					continue;
-				goto cleanup;
-			}
-			off += w;
-		}
-	}
-	if (n == 0)
-		ok = 1;
-cleanup:
-	if (out_fd >= 0 && close(out_fd) < 0)
-		ok = 0;
-	if (in_fd >= 0)
-		close(in_fd);
-	return ok;
-}
-
-static int
-write_text(const char *path, const char *text)
-{
-	int fd;
-	size_t len;
-	size_t off = 0;
-
-	if ((fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600)) < 0)
-		return 0;
-	len = strlen(text);
-	while (off < len) {
-		ssize_t w = write(fd, text + off, len - off);
-		if (w < 0) {
-			if (errno == EINTR)
-				continue;
-			close(fd);
-			return 0;
-		}
-		off += (size_t)w;
-	}
-	return close(fd) == 0;
-}
-
-static int
-run_child(char *const argv[], int suppress_io, int *sig_out, int *exit_out)
-{
-	posix_spawn_file_actions_t actions;
-	int have_actions = 0;
-	pid_t pid = -1;
-	int status = 0;
-	int rc;
-
-	*sig_out = 0;
-	*exit_out = -1;
-	if (suppress_io) {
-		if (posix_spawn_file_actions_init(&actions) != 0)
-			return 0;
-		have_actions = 1;
-		if (posix_spawn_file_actions_addopen(&actions, STDIN_FILENO,
-		                                     "/dev/null", O_RDONLY,
-		                                     0) != 0 ||
-		    posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO,
-		                                     "/dev/null", O_WRONLY,
-		                                     0) != 0 ||
-		    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO,
-		                                     "/dev/null", O_WRONLY,
-		                                     0) != 0) {
-			posix_spawn_file_actions_destroy(&actions);
-			return 0;
-		}
-	}
-	rc = posix_spawn(&pid, argv[0], have_actions ? &actions : NULL, NULL,
-	                 argv, environ);
-	if (have_actions)
-		posix_spawn_file_actions_destroy(&actions);
-	if (rc != 0)
-		return 0;
-	while (waitpid(pid, &status, 0) < 0) {
-		if (errno != EINTR)
-			return 0;
-	}
-	if (WIFEXITED(status)) {
-		*exit_out = WEXITSTATUS(status);
-		return 1;
-	}
-	if (WIFSIGNALED(status)) {
-		*sig_out = WTERMSIG(status);
-		return 1;
+		p += lc->cmdsize;
 	}
 	return 0;
 }
 
 int
-mak4_dock_ownership_amfi_probe(const char *helper, int *plain_exit,
-                               int *entitled_sig, int *entitled_exit)
+mak4_dock_ownership_probe(struct mak4_dock_ownership_contract *out)
 {
-	static const char plist_xml[] =
+	static const struct {
+		const char *n;
+		size_t off;
+	} svcs[4] = { { "com.apple.dock.server", COFF(dock_server_checkin) },
+	              { "com.apple.dock.spaces", COFF(dock_spaces_checkin) },
+	              { "com.apple.dock.fullscreen",
+		        COFF(dock_fullscreen_checkin) },
+	              { "com.apple.dock.remotedesktoppicture",
+		        COFF(dock_wallpaper_checkin) } };
+	static const char *const sn[4] = { "SLSMainConnectionID",
+	                                   "SLSSetUniversalOwner",
+	                                   "SLSSpaceCreate",
+	                                   "SLSSpaceDestroy" };
+	void *sl, *sym[4];
+	size_t i;
+	int cid;
+
+	if (!out)
+		return -1;
+	*out = (struct mak4_dock_ownership_contract){
+		.universal_owner_rc = kCGErrorCannotComplete,
+		.amfi_plain_exit = -1,
+		.amfi_entitled_exit = -1,
+		.entitlements = mak4_dock_ownership_entitlements()
+	};
+	for (i = 0; i < 4; i++) {
+		mach_port_t p = 0;
+		kern_return_t rc =
+			bootstrap_check_in(bootstrap_port, svcs[i].n, &p);
+
+		*(kern_return_t *)((char *)out + svcs[i].off) = rc;
+		if (!rc && p)
+			mach_port_mod_refs(mach_task_self(), p,
+			                   MACH_PORT_RIGHT_RECEIVE, -1);
+	}
+	if (!(sl = dlopen("/System/Library/PrivateFrameworks/"
+	                  "SkyLight.framework/SkyLight",
+	                  RTLD_LAZY | RTLD_LOCAL)))
+		return 0;
+	for (i = 0; i < 4; i++)
+		if (!mak4_skylight_build(sym[i] = dlsym(sl, sn[i])))
+			return dlclose(sl), 0;
+	out->skylight_admitted = 1;
+	out->skylight_uuid_valid = img_uuid(sym[0], out->skylight_uuid);
+	(void)CGMainDisplayID();
+	cid = ((int (*)(void))sym[0])();
+	out->universal_owner_rc = ((CGError (*)(int))sym[1])(cid);
+	if ((out->managed_space_id = ((
+		     uint64_t (*)(int, int, CFTypeRef))sym[2])(cid, 0, NULL)))
+		((CGError (*)(int, uint64_t))sym[3])(cid,
+		                                     out->managed_space_id);
+	dlclose(sl);
+	return 0;
+}
+
+static int
+write_file_or_copy(const char *src, const char *txt, const char *dst,
+                   mode_t mode)
+{
+	uint8_t b[16384];
+	const uint8_t *p;
+	int in = -1, out, rc = -1;
+	ssize_t n, w;
+	size_t off;
+
+	if (src && (in = open(src, O_RDONLY)) < 0)
+		return -1;
+	if ((out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, mode)) < 0) {
+		if (in >= 0)
+			close(in);
+		return -1;
+	}
+	for (;;) {
+		if (txt) {
+			n = (ssize_t)strlen(txt);
+			p = (const uint8_t *)txt;
+		} else {
+			if ((n = read(in, b, sizeof(b))) <= 0) {
+				rc = n ? -1 : 0;
+				break;
+			}
+			p = b;
+		}
+		for (off = 0; off < (size_t)n;)
+			if ((w = write(out, p + off, (size_t)n - off)) >= 0)
+				off += (size_t)w;
+			else if (errno != EINTR)
+				goto out;
+		if (txt) {
+			rc = 0;
+			break;
+		}
+	}
+out:
+	if (close(out))
+		rc = -1;
+	if (in >= 0)
+		close(in);
+	return rc;
+}
+
+static int
+run_cmd(const char *const av[], int *sig, int *code)
+{
+	posix_spawn_file_actions_t fa;
+	pid_t pid = -1;
+	int st = 0, rc, fd;
+
+	if (posix_spawn_file_actions_init(&fa))
+		return -1;
+	for (fd = 0; fd < 3; fd++)
+		posix_spawn_file_actions_addopen(&fa, fd, "/dev/null",
+		                                 fd ? O_WRONLY : O_RDONLY, 0);
+	rc = posix_spawn(&pid, av[0], &fa, NULL, (char *const *)av, environ);
+	posix_spawn_file_actions_destroy(&fa);
+	if (rc)
+		return -1;
+	while (waitpid(pid, &st, 0) < 0)
+		if (errno != EINTR)
+			return -1;
+	*sig = WIFSIGNALED(st) ? WTERMSIG(st) : 0;
+	*code = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+	return 0;
+}
+
+static int
+sign_run(const char *bin, const char *pl, int *sig, int *code)
+{
+	const char *plain[] = {
+		"/usr/bin/codesign", "--force", "--sign", "-", bin, NULL
+	};
+	const char *ent[] = { "/usr/bin/codesign", "--force", "--sign", "-",
+	                      "--entitlements",    pl,        bin,      NULL };
+	const char *av[] = { bin, "--amfi-noop", NULL };
+	int s = 0, c = -1;
+
+	return run_cmd(pl ? ent : plain, &s, &c) || s || c ?
+	               -1 :
+	               run_cmd(av, sig, code);
+}
+
+int
+mak4_dock_ownership_amfi_probe(const char *helper, int *p_exit, int *e_sig,
+                               int *e_exit)
+{
+	static const char xml[] =
 		"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-		"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
-		"\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
-		"<plist version=\"1.0\">\n<dict>\n"
-		"\t<key>com.apple.private.skylight.universal-owner</key>\n"
-		"\t<true/>\n</dict>\n</plist>\n";
-	char dir[] = "/tmp/mak4-amfi-XXXXXX";
-	char plain[128];
-	char entitled[128];
-	char plist[128];
-	char *sign_plain[6];
-	char *sign_entitled[8];
-	char *run_plain[3];
-	char *run_entitled[3];
-	int sig = 0;
-	int code = -1;
-	int ok = 0;
+		"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\"\n"
+		" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+		"<plist version=\"1.0\"><dict>"
+		"<key>com.apple.private.skylight.universal-owner</key>"
+		"<true/></dict></plist>\n";
+	char dir[] = "/tmp/mak4-amfi-XXXXXX", pl[64], en[64], xp[64];
+	int rc = -1, s = 0, c = -1;
 
-	if (!helper || !*helper || !plain_exit || !entitled_sig ||
-	    !entitled_exit)
-		return 0;
-	*plain_exit = -1;
-	*entitled_sig = 0;
-	*entitled_exit = -1;
+	if (!helper || !*helper || !p_exit || !e_sig || !e_exit)
+		return -1;
+	*p_exit = *e_exit = -1;
+	*e_sig = 0;
 	if (!mkdtemp(dir))
-		return 0;
-	snprintf(plain, sizeof(plain), "%s/plain", dir);
-	snprintf(entitled, sizeof(entitled), "%s/entitled", dir);
-	snprintf(plist, sizeof(plist), "%s/entitlements.plist", dir);
-	if (!copy_file(helper, plain, 0700) ||
-	    !copy_file(helper, entitled, 0700) ||
-	    !write_text(plist, plist_xml))
-		goto cleanup;
-
-	sign_plain[0] = "/usr/bin/codesign";
-	sign_plain[1] = "--force";
-	sign_plain[2] = "--sign";
-	sign_plain[3] = "-";
-	sign_plain[4] = plain;
-	sign_plain[5] = NULL;
-	if (!run_child(sign_plain, 1, &sig, &code) || sig || code != 0)
-		goto cleanup;
-
-	run_plain[0] = plain;
-	run_plain[1] = "--amfi-noop";
-	run_plain[2] = NULL;
-	if (!run_child(run_plain, 1, &sig, plain_exit) || sig)
-		goto cleanup;
-
-	sign_entitled[0] = "/usr/bin/codesign";
-	sign_entitled[1] = "--force";
-	sign_entitled[2] = "--sign";
-	sign_entitled[3] = "-";
-	sign_entitled[4] = "--entitlements";
-	sign_entitled[5] = plist;
-	sign_entitled[6] = entitled;
-	sign_entitled[7] = NULL;
-	if (!run_child(sign_entitled, 1, &sig, &code) || sig || code != 0)
-		goto cleanup;
-
-	run_entitled[0] = entitled;
-	run_entitled[1] = "--amfi-noop";
-	run_entitled[2] = NULL;
-	if (!run_child(run_entitled, 1, entitled_sig, entitled_exit))
-		goto cleanup;
-	ok = 1;
-cleanup:
-	unlink(plist);
-	unlink(entitled);
-	unlink(plain);
+		return -1;
+	snprintf(pl, sizeof(pl), "%s/plain", dir);
+	snprintf(en, sizeof(en), "%s/entitled", dir);
+	snprintf(xp, sizeof(xp), "%s/ent.plist", dir);
+	if (write_file_or_copy(helper, NULL, pl, 0700) ||
+	    write_file_or_copy(helper, NULL, en, 0700) ||
+	    write_file_or_copy(NULL, xml, xp, 0600) ||
+	    sign_run(pl, NULL, &s, &c) || s)
+		goto out;
+	*p_exit = c;
+	if (!sign_run(en, xp, &s, &c)) {
+		*e_sig = s;
+		*e_exit = s ? -1 : c;
+		rc = 0;
+	}
+out:
+	unlink(pl);
+	unlink(en);
+	unlink(xp);
 	rmdir(dir);
-	return ok;
+	return rc;
 }
 
 int
 mak4_dock_ownership_transferable(const struct mak4_dock_ownership_contract *c)
 {
-	const uint32_t required = MAK4_OWNERSHIP_ENTITLED_UNIVERSAL |
-	                          MAK4_OWNERSHIP_ENTITLED_SYSTEM_GESTURES |
-	                          MAK4_OWNERSHIP_ENTITLED_WALLPAPER |
-	                          MAK4_OWNERSHIP_ENTITLED_WM_CLIENT;
+	static const uint32_t req = MAK4_OWNERSHIP_ENTITLED_UNIVERSAL |
+	                            MAK4_OWNERSHIP_ENTITLED_SYSTEM_GESTURES |
+	                            MAK4_OWNERSHIP_ENTITLED_WALLPAPER |
+	                            MAK4_OWNERSHIP_ENTITLED_WM_CLIENT;
 
-	if (!c || !c->skylight_admitted)
-		return 0;
-	if ((c->entitlements & required) != required)
-		return 0;
-	if (c->universal_owner_rc != kCGErrorSuccess)
-		return 0;
-	if (!c->managed_space_id)
-		return 0;
-	if (c->dock_server_checkin != KERN_SUCCESS ||
-	    c->dock_spaces_checkin != KERN_SUCCESS ||
-	    c->dock_fullscreen_checkin != KERN_SUCCESS ||
-	    c->dock_wallpaper_checkin != KERN_SUCCESS)
-		return 0;
-	if (c->amfi_checked &&
-	    (c->amfi_plain_exit != 0 || c->amfi_entitled_signal != 0 ||
-	     c->amfi_entitled_exit != 0))
-		return 0;
-	return 1;
+	return c && c->skylight_admitted && (c->entitlements & req) == req &&
+	       !c->universal_owner_rc && c->managed_space_id &&
+	       !c->dock_server_checkin && !c->dock_spaces_checkin &&
+	       !c->dock_fullscreen_checkin && !c->dock_wallpaper_checkin &&
+	       (!c->amfi_checked ||
+	        (!c->amfi_plain_exit && !c->amfi_entitled_signal &&
+	         !c->amfi_entitled_exit));
 }
 
 void
-mak4_dock_ownership_format_uuid(const uint8_t uuid[16], char out[37])
+mak4_dock_ownership_format_uuid(const uint8_t u[16], char out[37])
 {
-	if (!uuid || !out)
+	if (!out)
 		return;
+	if (!u) {
+		out[0] = '\0';
+		return;
+	}
 	snprintf(out, 37,
 	         "%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-"
 	         "%02X%02X%02X%02X%02X%02X",
-	         uuid[0], uuid[1], uuid[2], uuid[3], uuid[4], uuid[5], uuid[6],
-	         uuid[7], uuid[8], uuid[9], uuid[10], uuid[11], uuid[12],
-	         uuid[13], uuid[14], uuid[15]);
+	         u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9],
+	         u[10], u[11], u[12], u[13], u[14], u[15]);
 }

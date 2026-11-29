@@ -11,6 +11,9 @@
 #include "../objc.h"
 #include "minimize-targets.h"
 
+#define MID(o, s) MSG(id, (o), (s))
+#define MV(o, s) MSG(void, (o), (s))
+
 static int (*psnforpid)(int, void *);
 
 static int
@@ -22,188 +25,161 @@ validrect(CGRect r)
 }
 
 static CGRect
-icon_rect(id button)
+clamp_rect(CGRect r, CGRect b)
 {
-	return MSG2(CGRect, button, "convertRect:toView:", CGRect,
-	            MSG(CGRect, button, "iconRect"), id, nil);
-}
-
-static double
-overlap_area(CGRect bounds, CGRect screen)
-{
-	CGRect overlap;
-
-	if (!validrect(bounds))
-		return 0.0;
-	overlap = CGRectIntersection(bounds, screen);
-	return CGRectIsNull(overlap) ?
-	               0.0 :
-	               overlap.size.width * overlap.size.height;
-}
-
-static CGRect
-clamp_rect(CGRect r, CGRect bounds)
-{
-	if (r.size.width > bounds.size.width)
-		r.size.width = bounds.size.width;
-	if (r.size.height > bounds.size.height)
-		r.size.height = bounds.size.height;
-	if (r.origin.x < CGRectGetMinX(bounds))
-		r.origin.x = CGRectGetMinX(bounds);
-	else if (CGRectGetMaxX(r) > CGRectGetMaxX(bounds))
-		r.origin.x = CGRectGetMaxX(bounds) - r.size.width;
-	if (r.origin.y < CGRectGetMinY(bounds))
-		r.origin.y = CGRectGetMinY(bounds);
-	else if (CGRectGetMaxY(r) > CGRectGetMaxY(bounds))
-		r.origin.y = CGRectGetMaxY(bounds) - r.size.height;
+	if (r.size.width > b.size.width)
+		r.size.width = b.size.width;
+	if (r.size.height > b.size.height)
+		r.size.height = b.size.height;
+	if (r.origin.x < CGRectGetMinX(b))
+		r.origin.x = CGRectGetMinX(b);
+	else if (CGRectGetMaxX(r) > CGRectGetMaxX(b))
+		r.origin.x = CGRectGetMaxX(b) - r.size.width;
+	if (r.origin.y < CGRectGetMinY(b))
+		r.origin.y = CGRectGetMinY(b);
+	else if (CGRectGetMaxY(r) > CGRectGetMaxY(b))
+		r.origin.y = CGRectGetMaxY(b) - r.size.height;
 	return r;
 }
 
 static CGPoint
-revealed_offset(id window, id background, unsigned long index)
+rev_off(id w, id bg, unsigned long idx)
 {
-	Class wcls = object_getClass(window);
-	CGRect wframe, bframe;
+	CGRect wf, bf;
 
-	if (!background ||
-	    !class_respondsToSelector(wcls, sel_registerName("isVisible")) ||
-	    MSG(unsigned char, window, "isVisible") ||
-	    !class_respondsToSelector(object_getClass(background),
+	if (!bg ||
+	    !class_respondsToSelector(object_getClass(w),
+	                              sel_registerName("isVisible")) ||
+	    MSG(unsigned char, w, "isVisible") ||
+	    !class_respondsToSelector(object_getClass(bg),
 	                              sel_registerName("baseFrameAtIndex:")))
 		return CGPointZero;
-	wframe = MSG(CGRect, window, "frame");
-	bframe = MSG1(CGRect, background, "baseFrameAtIndex:", unsigned long,
-	              index);
-	if (!validrect(bframe))
-		return CGPointZero;
-	return CGPointMake(bframe.origin.x - wframe.origin.x,
-	                   bframe.origin.y - wframe.origin.y);
+	wf = MSG(CGRect, w, "frame");
+	bf = MSG1(CGRect, bg, "baseFrameAtIndex:", unsigned long, idx);
+	return validrect(bf) ? CGPointMake(bf.origin.x - wf.origin.x,
+	                                   bf.origin.y - wf.origin.y) :
+	                       CGPointZero;
 }
 
 static void
-scan_window(id host, id window, unsigned long index, id background, double top,
-            const struct Mak4MinimizeQuery *query, CFMutableDataRef out,
-            struct Mak4MinimizeTarget *best, double *best_area, int *matched)
+scan_win(id host, id w, unsigned long idx, id bg, double top,
+         const struct Mak4MinimizeQuery *q, CFMutableDataRef out,
+         struct Mak4MinimizeTarget *best, double *barea, int *matched)
 {
-	id applet, items, buttons, item, pids;
-	CGRect frame, screen;
-	CGPoint offset;
-	struct Mak4MinimizeTarget target;
-	unsigned long j, m, k, nitems, nbuttons, npids;
-	double area;
-	int pid;
+	id ap, its, btns, it, pids;
+	CGRect f, scr, ov;
+	CGPoint off;
+	struct Mak4MinimizeTarget t;
+	unsigned long j, m, k, ni, nb, np;
+	double a;
 
-	if (!MSG(unsigned char, window, "isOnActiveSpace"))
+	if (!MSG(unsigned char, w, "isOnActiveSpace"))
 		return;
-	screen = MSG(CGRect, MSG(id, window, "screen"), "frame");
-	offset = revealed_offset(window, background, index);
-	applet = MSG(id, MSG1(id, host, "viewIn:", id, window), "taskApplet");
-	MSG(void, applet, "layoutSubtreeIfNeeded");
-	items = MSG(id, applet, "items");
-	buttons = MSG(id, applet, "taskButtons");
-	nitems = mak4_count(items);
-	nbuttons = mak4_count(buttons);
-	for (j = 0, m = 0; j < nbuttons && m < nitems; j++, m++) {
-		item = mak4_at(items, m);
-		while (m < nitems && MSG1(unsigned char,
-		                          MSG1(id, item, "objectForKey:", id,
-		                               (id)CFSTR("role")),
-		                          "isEqual:", id, (id)CFSTR("spacer")))
-			if (++m < nitems)
-				item = mak4_at(items, m);
-		if (m >= nitems)
+	scr = MSG(CGRect, MID(w, "screen"), "frame");
+	off = rev_off(w, bg, idx);
+	ap = MID(MSG1(id, host, "viewIn:", id, w), "taskApplet");
+	MV(ap, "layoutSubtreeIfNeeded");
+	its = MID(ap, "items");
+	btns = MID(ap, "taskButtons");
+	for (j = 0, m = 0, ni = mak4_count(its), nb = mak4_count(btns);
+	     j < nb && m < ni; j++, m++) {
+		it = mak4_at(its, m);
+		while (m < ni && MSG1(unsigned char, mak4_get(it, "role"),
+		                      "isEqual:", id, (id)CFSTR("spacer")))
+			if (++m < ni)
+				it = mak4_at(its, m);
+		if (m >= ni)
 			break;
-		frame = icon_rect(mak4_at(buttons, j));
-		target.icon = MSG1(CGRect, window,
-		                   "convertRectToScreen:", CGRect, frame);
-		target.icon.origin.x += offset.x;
-		target.icon.origin.y += offset.y;
-		target.icon.origin.y = top - CGRectGetMaxY(target.icon);
-		target.screen = screen;
-		target.screen.origin.y = top - CGRectGetMaxY(screen);
-		target.icon = clamp_rect(target.icon, target.screen);
-		if (!validrect(target.icon) || !validrect(target.screen))
+		f = MSG2(CGRect, mak4_at(btns, j),
+		         "convertRect:toView:", CGRect,
+		         MSG(CGRect, mak4_at(btns, j), "iconRect"), id, nil);
+		t.icon = MSG1(CGRect, w, "convertRectToScreen:", CGRect, f);
+		t.icon.origin.x += off.x;
+		t.icon.origin.y = top - CGRectGetMaxY(t.icon) - off.y;
+		t.screen = scr;
+		t.screen.origin.y = top - CGRectGetMaxY(scr);
+		t.icon = clamp_rect(t.icon, t.screen);
+		if (!validrect(t.icon) || !validrect(t.screen))
 			continue;
-		pids = MSG1(id, item, "objectForKey:", id, (id)CFSTR("pids"));
-		npids = mak4_count(pids);
-		for (k = 0; k < npids; k++) {
-			pid = MSG(int, mak4_at(pids, k), "intValue");
-			if (psnforpid(pid, target.psn))
+		pids = mak4_get(it, "pids");
+		for (k = 0, np = mak4_count(pids); k < np; k++) {
+			if (psnforpid(MSG(int, mak4_at(pids, k), "intValue"),
+			              t.psn))
 				continue;
-			if (!query) {
-				CFDataAppendBytes(out, (const UInt8 *)&target,
-				                  sizeof(target));
-				continue;
-			}
-			if (memcmp(target.psn, query->psn, sizeof(target.psn)))
-				continue;
-			area = overlap_area(query->bounds, target.screen);
-			if (area > *best_area) {
-				*best_area = area;
-				*best = target;
-				*matched = 1;
+			if (!q) {
+				CFDataAppendBytes(out, (const UInt8 *)&t,
+				                  sizeof(t));
+			} else if (!memcmp(t.psn, q->psn, sizeof(t.psn))) {
+				ov = validrect(q->bounds) ?
+				             CGRectIntersection(q->bounds,
+				                                t.screen) :
+				             CGRectNull;
+				a = CGRectIsNull(ov) ?
+				            0.0 :
+				            ov.size.width * ov.size.height;
+				if (a > *barea) {
+					*barea = a;
+					*best = t;
+					*matched = 1;
+				}
 			}
 		}
 	}
 }
 
 static void
-scan(void *value, const struct Mak4MinimizeQuery *query, CFMutableDataRef out)
+scan(void *val, const struct Mak4MinimizeQuery *q, CFMutableDataRef out)
 {
-	id host = value, windows, screens, background = nil;
-	Ivar ivar, bg_ivar;
-	unsigned long i, nwindows;
-	double top, best_area = -1.0;
-	struct Mak4MinimizeTarget best;
+	id host = val, wins, scrs, bg = nil;
+	Ivar iv, bg_iv;
+	unsigned long i, nw;
+	double top, barea = -1.0;
+	struct Mak4MinimizeTarget best = { 0 };
 	int matched = 0;
 
-	if (!value || !out)
+	if (!val || !out)
 		return;
 	if (!psnforpid)
 		psnforpid = dlsym(RTLD_DEFAULT, "GetProcessForPID");
-	screens = MSG(id, CLS("NSScreen"), "screens");
-	if (!psnforpid || !mak4_count(screens))
+	scrs = MID(CLS("NSScreen"), "screens");
+	if (!psnforpid || !mak4_count(scrs) ||
+	    !(iv = class_getInstanceVariable(object_getClass(host),
+	                                     "_windows")))
 		return;
-	if (!(ivar = class_getInstanceVariable(object_getClass(host),
-	                                       "_windows")))
-		return;
-	bg_ivar = class_getInstanceVariable(object_getClass(host),
-	                                    "_background");
-	if (bg_ivar)
-		background = object_getIvar(host, bg_ivar);
-	top = CGRectGetMaxY(MSG(CGRect, mak4_at(screens, 0), "frame"));
-	windows = object_getIvar(host, ivar);
-	nwindows = mak4_count(windows);
-	memset(&best, 0, sizeof(best));
-	for (i = 0; i < nwindows; i++)
-		scan_window(host, mak4_at(windows, i), i, background, top,
-		            query, out, &best, &best_area, &matched);
-	if (query && matched)
+	if ((bg_iv = class_getInstanceVariable(object_getClass(host),
+	                                       "_background")))
+		bg = object_getIvar(host, bg_iv);
+	top = CGRectGetMaxY(MSG(CGRect, mak4_at(scrs, 0), "frame"));
+	wins = object_getIvar(host, iv);
+	for (i = 0, nw = mak4_count(wins); i < nw; i++)
+		scan_win(host, mak4_at(wins, i), i, bg, top, q, out, &best,
+		         &barea, &matched);
+	if (q && matched)
 		CFDataAppendBytes(out, (const UInt8 *)&best, sizeof(best));
 }
 
 CFDataRef
-mak4_minimize_targets(void *value)
+mak4_minimize_targets(void *val)
 {
-	CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
+	CFMutableDataRef d = CFDataCreateMutable(NULL, 0);
 
-	if (data)
-		scan(value, NULL, data);
-	return data;
+	if (d)
+		scan(val, NULL, d);
+	return d;
 }
 
 CFDataRef
-mak4_minimize_targets_query(void *value, CFDataRef request)
+mak4_minimize_targets_query(void *val, CFDataRef req)
 {
-	CFMutableDataRef data;
-	struct Mak4MinimizeQuery query;
+	CFMutableDataRef d;
+	struct Mak4MinimizeQuery q;
 
-	if (!request || !CFDataGetLength(request))
-		return mak4_minimize_targets(value);
-	data = CFDataCreateMutable(NULL, 0);
-	if (data && CFDataGetLength(request) == (CFIndex)sizeof(query)) {
-		memcpy(&query, CFDataGetBytePtr(request), sizeof(query));
-		scan(value, &query, data);
+	if (!req || !CFDataGetLength(req))
+		return mak4_minimize_targets(val);
+	d = CFDataCreateMutable(NULL, 0);
+	if (d && CFDataGetLength(req) == (CFIndex)sizeof(q)) {
+		memcpy(&q, CFDataGetBytePtr(req), sizeof(q));
+		scan(val, &q, d);
 	}
-	return data;
+	return d;
 }

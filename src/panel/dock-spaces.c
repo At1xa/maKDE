@@ -10,430 +10,328 @@
 #include "../menubar/skylight-build.h"
 #include "dock-spaces.h"
 
-typedef int (*SlsCidFn)(void);
-typedef CFArrayRef (*SlsDisplaySpacesFn)(int);
-typedef int (*SlsSetBindingsFn)(int, CFDictionaryRef);
-typedef int (*SlsAssignSpaceFn)(int, int32_t, uint64_t);
-typedef int (*SlsAssignAllFn)(int, int32_t);
+#define O(f) offsetof(struct sls_api, f)
+#define ISCF(x, T) ((x) && CFGetTypeID(x) == CF##T##GetTypeID())
+#define AT(a, i) CFArrayGetValueAtIndex((CFArrayRef)(a), (i))
+#define GET(d, k) CFDictionaryGetValue((d), (k))
 
-static void *
-skylight_sym(const char *name)
+static struct sls_api {
+	int (*cid)(void), (*bind)(int, CFDictionaryRef),
+		(*asgn)(int, int32_t, uint64_t), (*all)(int, int32_t);
+	CFArrayRef (*dsp)(int);
+	int loaded;
+} sls;
+
+static void
+sls_load(void)
 {
-	void *sym = dlsym(RTLD_DEFAULT, name);
+	static const struct {
+		const char *n;
+		size_t o;
+	} s[5] = { { "SLSMainConnectionID", O(cid) },
+	           { "SLSCopyManagedDisplaySpaces", O(dsp) },
+	           { "SLSSessionSetCurrentSessionWorkspaceApplicationBindings",
+		     O(bind) },
+	           { "SLSProcessAssignToSpace", O(asgn) },
+	           { "SLSProcessAssignToAllSpaces", O(all) } };
+	size_t i;
 
-	return mak4_skylight_build(sym) ? sym : NULL;
-}
+	if (sls.loaded)
+		return;
+	sls.loaded = 1;
+	for (i = 0; i < 5; i++) {
+		void *p = dlsym(RTLD_DEFAULT, s[i].n);
 
-static int
-main_cid(void)
-{
-	static SlsCidFn fn;
-	static int looked;
-
-	if (!looked) {
-		fn = (SlsCidFn)skylight_sym("SLSMainConnectionID");
-		looked = 1;
+		if (mak4_skylight_build(p))
+			memcpy((char *)&sls + s[i].o, &p, sizeof(p));
 	}
-	return fn ? fn() : 0;
 }
 
 CFArrayRef
 mak4_dock_copy_display_spaces(void)
 {
-	static SlsDisplaySpacesFn fn;
-	static int looked;
 	int cid;
 
-	if (!looked) {
-		fn = (SlsDisplaySpacesFn)skylight_sym(
-			"SLSCopyManagedDisplaySpaces");
-		looked = 1;
-	}
-	cid = main_cid();
-	return fn && cid ? fn(cid) : NULL;
+	sls_load();
+	cid = sls.cid ? sls.cid() : 0;
+	return sls.dsp && cid ? sls.dsp(cid) : NULL;
+}
+
+static int
+sp_num(CFDictionaryRef d, CFStringRef k, CFNumberType t, void *out)
+{
+	CFTypeRef r = GET(d, k);
+
+	return ISCF(r, Number) && CFNumberGetValue((CFNumberRef)r, t, out);
 }
 
 static uint64_t
-space_dict_id64(CFDictionaryRef dict)
+sp_id64(CFDictionaryRef d)
 {
-	CFTypeRef ref = CFDictionaryGetValue(dict, CFSTR("id64"));
-	int64_t val = 0;
+	int64_t v = 0;
 
-	if (!ref || CFGetTypeID(ref) != CFNumberGetTypeID())
-		return 0;
-	return CFNumberGetValue((CFNumberRef)ref, kCFNumberSInt64Type, &val) &&
-	                       val > 0 ?
-	               (uint64_t)val :
+	return sp_num(d, CFSTR("id64"), kCFNumberSInt64Type, &v) && v > 0 ?
+	               (uint64_t)v :
 	               0;
 }
 
 static int
-space_dict_type(CFDictionaryRef dict)
+sp_type(CFDictionaryRef d)
 {
-	CFTypeRef ref = CFDictionaryGetValue(dict, CFSTR("type"));
-	int val = 0;
+	int v = 0;
 
-	if (!ref || CFGetTypeID(ref) != CFNumberGetTypeID())
-		return 0;
-	return CFNumberGetValue((CFNumberRef)ref, kCFNumberIntType, &val) ?
-	               val :
-	               0;
+	return sp_num(d, CFSTR("type"), kCFNumberIntType, &v) ? v : 0;
 }
 
 static CFStringRef
-space_dict_uuid(CFDictionaryRef dict)
+sp_uuid(CFDictionaryRef d)
 {
-	CFTypeRef ref = CFDictionaryGetValue(dict, CFSTR("uuid"));
+	CFTypeRef r = GET(d, CFSTR("uuid"));
 
-	return ref && CFGetTypeID(ref) == CFStringGetTypeID() ?
-	               (CFStringRef)ref :
-	               NULL;
+	return ISCF(r, String) ? (CFStringRef)r : NULL;
 }
 
-static void
-copy_utf8(CFStringRef str, char *dst, size_t cap)
+static CFArrayRef
+disp_spaces(CFArrayRef a, CFIndex i, CFDictionaryRef *out)
 {
-	if (!dst || !cap)
-		return;
-	dst[0] = '\0';
-	if (str)
-		CFStringGetCString(str, dst, (CFIndex)cap,
-		                   kCFStringEncodingUTF8);
+	CFDictionaryRef d = (CFDictionaryRef)AT(a, i);
+	CFTypeRef s;
+
+	if (!ISCF(d, Dictionary) ||
+	    !ISCF((s = GET(d, CFSTR("Spaces"))), Array))
+		return NULL;
+	if (out)
+		*out = d;
+	return (CFArrayRef)s;
 }
 
 static int
 same_ci(CFStringRef a, CFStringRef b)
 {
-	return a && b &&
-	       CFStringCompare(a, b, kCFCompareCaseInsensitive) ==
-	               kCFCompareEqualTo;
+	return a && b && !CFStringCompare(a, b, kCFCompareCaseInsensitive);
 }
 
 uint64_t
-mak4_dock_space_id_for_uuid(CFArrayRef display_spaces, CFStringRef space_uuid)
+mak4_dock_space_id_for_uuid(CFArrayRef ds, CFStringRef suuid)
 {
-	CFIndex i, dc;
+	CFIndex i, dc, j, sc;
 
-	if (!display_spaces || !space_uuid || !CFStringGetLength(space_uuid))
+	if (!ds || !suuid || !CFStringGetLength(suuid))
 		return 0;
-	dc = CFArrayGetCount(display_spaces);
-	for (i = 0; i < dc; i++) {
-		CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(
-			display_spaces, i);
-		CFArrayRef spaces;
-		CFIndex j, sc;
+	for (i = 0, dc = CFArrayGetCount(ds); i < dc; i++) {
+		CFArrayRef sps = disp_spaces(ds, i, NULL);
 
-		if (!d || CFGetTypeID(d) != CFDictionaryGetTypeID())
+		if (!sps)
 			continue;
-		spaces = (CFArrayRef)CFDictionaryGetValue(d, CFSTR("Spaces"));
-		if (!spaces || CFGetTypeID(spaces) != CFArrayGetTypeID())
-			continue;
-		sc = CFArrayGetCount(spaces);
-		for (j = 0; j < sc; j++) {
-			CFDictionaryRef s =
-				(CFDictionaryRef)CFArrayGetValueAtIndex(spaces,
-				                                        j);
-			CFStringRef uuid;
+		for (j = 0, sc = CFArrayGetCount(sps); j < sc; j++) {
+			CFDictionaryRef s = (CFDictionaryRef)AT(sps, j);
 
-			if (!s || CFGetTypeID(s) != CFDictionaryGetTypeID())
-				continue;
-			uuid = space_dict_uuid(s);
-			if (same_ci(uuid, space_uuid))
-				return space_dict_id64(s);
+			if (ISCF(s, Dictionary) && same_ci(sp_uuid(s), suuid))
+				return sp_id64(s);
 		}
 	}
 	return 0;
 }
 
 static size_t
-count_user_spaces(CFArrayRef spaces)
+count_user(CFArrayRef sps)
 {
-	CFIndex j, sc;
+	CFIndex j, sc = CFArrayGetCount(sps);
 	size_t n = 0;
 
-	if (!spaces || CFGetTypeID(spaces) != CFArrayGetTypeID())
-		return 0;
-	sc = CFArrayGetCount(spaces);
 	for (j = 0; j < sc; j++) {
-		CFDictionaryRef s =
-			(CFDictionaryRef)CFArrayGetValueAtIndex(spaces, j);
+		CFDictionaryRef s = (CFDictionaryRef)AT(sps, j);
 
-		if (!s || CFGetTypeID(s) != CFDictionaryGetTypeID())
-			continue;
-		if (space_dict_type(s) == 0 && space_dict_uuid(s))
+		if (ISCF(s, Dictionary) && !sp_type(s) && sp_uuid(s))
 			n++;
 	}
 	return n;
 }
 
 static void
-append_choice(struct mak4_space_choice *out, size_t cap, size_t *count,
-              const struct mak4_space_choice *item)
+push_choice(struct mak4_space_choice *out, size_t cap, size_t *cnt, int kind,
+            int chk, int disp, int desk, uint64_t sid, CFStringRef uuid)
 {
-	if (*count < cap && out)
-		out[*count] = *item;
-	(*count)++;
-}
+	struct mak4_space_choice it = { .kind = kind,
+	                                .checked = chk,
+	                                .display_index = disp,
+	                                .desktop_index = desk,
+	                                .space_id = sid };
 
-static int
-find_bound_in_display(CFArrayRef spaces, CFStringRef bound_uuid,
-                      CFStringRef cur_uuid, int base_desktop,
-                      int *desktop_idx_out, uint64_t *sid_out,
-                      CFStringRef *uuid_out)
-{
-	CFIndex j, sc;
-	int idx = base_desktop;
-
-	if (!bound_uuid || !spaces ||
-	    CFGetTypeID(spaces) != CFArrayGetTypeID())
-		return 0;
-	sc = CFArrayGetCount(spaces);
-	for (j = 0; j < sc; j++) {
-		CFDictionaryRef s =
-			(CFDictionaryRef)CFArrayGetValueAtIndex(spaces, j);
-		CFStringRef uuid;
-
-		if (!s || CFGetTypeID(s) != CFDictionaryGetTypeID())
-			continue;
-		if (space_dict_type(s) != 0)
-			continue;
-		uuid = space_dict_uuid(s);
-		if (!uuid)
-			continue;
-		idx++;
-		if (same_ci(uuid, bound_uuid) && !same_ci(uuid, cur_uuid)) {
-			*desktop_idx_out = idx;
-			*sid_out = space_dict_id64(s);
-			*uuid_out = uuid;
-			return 1;
-		}
-	}
-	return 0;
+	if (uuid)
+		CFStringGetCString(uuid, it.space_uuid, sizeof(it.space_uuid),
+		                   kCFStringEncodingUTF8);
+	if (kind == MAK4_SPACE_CHOICE_ALL)
+		snprintf(it.title, sizeof(it.title), "All Desktops");
+	else if (kind == MAK4_SPACE_CHOICE_THIS_DESKTOP)
+		snprintf(it.title, sizeof(it.title), "This Desktop");
+	else if (kind == MAK4_SPACE_CHOICE_DISPLAY_DESKTOP)
+		snprintf(it.title, sizeof(it.title), "Desktop on Display %d",
+		         disp);
+	else if (kind == MAK4_SPACE_CHOICE_OTHER_DESKTOP)
+		snprintf(it.title, sizeof(it.title),
+		         disp > 0 ? "Desktop %d on Display %d" : "Desktop %d",
+		         desk, disp);
+	else
+		snprintf(it.title, sizeof(it.title), "None");
+	if (*cnt < cap && out)
+		out[*cnt] = it;
+	(*cnt)++;
 }
 
 size_t
-mak4_dock_space_menu_build(CFArrayRef display_spaces, CFStringRef bound_uuid,
+mak4_dock_space_menu_build(CFArrayRef ds, CFStringRef buuid,
                            struct mak4_space_choice *out, size_t cap,
-                           int *visible_out)
+                           int *vis_out)
 {
-	CFIndex i, dc;
-	size_t valid_displays = 0, total_user_spaces = 0, count = 0;
-	int any_checked = 0, base_desktop = 0, disp_num = 0;
-	struct mak4_space_choice item;
+	CFIndex i, dc, j, sc;
+	size_t vd = 0, tu = 0, cnt = 0;
+	int any = 0, base = 0, dn = 0;
 
-	if (visible_out)
-		*visible_out = 0;
-	if (!display_spaces)
+	if (vis_out)
+		*vis_out = 0;
+	if (!ds)
 		return 0;
-	dc = CFArrayGetCount(display_spaces);
+	dc = CFArrayGetCount(ds);
 	for (i = 0; i < dc; i++) {
-		CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(
-			display_spaces, i);
-		CFArrayRef spaces;
+		CFArrayRef sps = disp_spaces(ds, i, NULL);
 
-		if (!d || CFGetTypeID(d) != CFDictionaryGetTypeID())
-			continue;
-		spaces = (CFArrayRef)CFDictionaryGetValue(d, CFSTR("Spaces"));
-		if (!spaces || CFGetTypeID(spaces) != CFArrayGetTypeID())
-			continue;
-		valid_displays++;
-		total_user_spaces += count_user_spaces(spaces);
+		if (sps) {
+			vd++;
+			tu += count_user(sps);
+		}
 	}
-	if (valid_displays == 0 ||
-	    (valid_displays == 1 && total_user_spaces <= 1))
+	if (!vd || (vd == 1 && tu <= 1))
 		return 0;
-	if (visible_out)
-		*visible_out = 1;
-
-	memset(&item, 0, sizeof(item));
-	item.kind = MAK4_SPACE_CHOICE_ALL;
-	item.checked = same_ci(bound_uuid, CFSTR("AllSpaces"));
-	snprintf(item.space_uuid, sizeof(item.space_uuid), "AllSpaces");
-	snprintf(item.title, sizeof(item.title), "All Desktops");
-	if (item.checked)
-		any_checked = 1;
-	append_choice(out, cap, &count, &item);
-
+	if (vis_out)
+		*vis_out = 1;
+	any = same_ci(buuid, CFSTR("AllSpaces"));
+	push_choice(out, cap, &cnt, MAK4_SPACE_CHOICE_ALL, any, 0, 0, 0,
+	            CFSTR("AllSpaces"));
 	for (i = 0; i < dc; i++) {
-		CFDictionaryRef d = (CFDictionaryRef)CFArrayGetValueAtIndex(
-			display_spaces, i);
-		CFArrayRef spaces;
-		CFDictionaryRef cur;
-		CFStringRef cur_uuid = NULL, other_uuid = NULL;
-		uint64_t other_sid = 0;
-		int other_idx = 0;
+		CFDictionaryRef d, cur;
+		CFArrayRef sps = disp_spaces(ds, i, &d);
+		CFStringRef cu = NULL, u;
+		int idx, chk;
 
-		if (!d || CFGetTypeID(d) != CFDictionaryGetTypeID())
+		if (!sps)
 			continue;
-		spaces = (CFArrayRef)CFDictionaryGetValue(d, CFSTR("Spaces"));
-		if (!spaces || CFGetTypeID(spaces) != CFArrayGetTypeID())
-			continue;
-		disp_num++;
-		cur = (CFDictionaryRef)CFDictionaryGetValue(
-			d, CFSTR("Current Space"));
-		if (cur && CFGetTypeID(cur) == CFDictionaryGetTypeID() &&
-		    space_dict_type(cur) == 0)
-			cur_uuid = space_dict_uuid(cur);
-		if (cur_uuid) {
-			memset(&item, 0, sizeof(item));
-			item.kind = valid_displays == 1 ?
+		dn++;
+		cur = (CFDictionaryRef)GET(d, CFSTR("Current Space"));
+		if (ISCF(cur, Dictionary) && !sp_type(cur))
+			cu = sp_uuid(cur);
+		if (cu) {
+			chk = same_ci(buuid, cu);
+			any |= chk;
+			push_choice(out, cap, &cnt,
+			            vd == 1 ?
 			                    MAK4_SPACE_CHOICE_THIS_DESKTOP :
-			                    MAK4_SPACE_CHOICE_DISPLAY_DESKTOP;
-			item.display_index = disp_num;
-			item.space_id = space_dict_id64(cur);
-			copy_utf8(cur_uuid, item.space_uuid,
-			          sizeof(item.space_uuid));
-			item.checked = same_ci(bound_uuid, cur_uuid);
-			if (valid_displays == 1)
-				snprintf(item.title, sizeof(item.title),
-				         "This Desktop");
-			else
-				snprintf(item.title, sizeof(item.title),
-				         "Desktop on Display %d", disp_num);
-			if (item.checked)
-				any_checked = 1;
-			append_choice(out, cap, &count, &item);
+			                    MAK4_SPACE_CHOICE_DISPLAY_DESKTOP,
+			            chk, dn, 0, sp_id64(cur), cu);
 		}
-		if (find_bound_in_display(spaces, bound_uuid, cur_uuid,
-		                          base_desktop, &other_idx, &other_sid,
-		                          &other_uuid)) {
-			memset(&item, 0, sizeof(item));
-			item.kind = MAK4_SPACE_CHOICE_OTHER_DESKTOP;
-			item.checked = 1;
-			item.display_index = disp_num;
-			item.desktop_index = other_idx;
-			item.space_id = other_sid;
-			copy_utf8(other_uuid, item.space_uuid,
-			          sizeof(item.space_uuid));
-			if (valid_displays == 1)
-				snprintf(item.title, sizeof(item.title),
-				         "Desktop %d", other_idx);
-			else
-				snprintf(item.title, sizeof(item.title),
-				         "Desktop %d on Display %d", other_idx,
-				         disp_num);
-			any_checked = 1;
-			append_choice(out, cap, &count, &item);
-		}
-		base_desktop += (int)count_user_spaces(spaces);
-	}
+		for (j = 0, idx = base, sc = CFArrayGetCount(sps);
+		     buuid && j < sc; j++) {
+			CFDictionaryRef s = (CFDictionaryRef)AT(sps, j);
 
-	memset(&item, 0, sizeof(item));
-	item.kind = MAK4_SPACE_CHOICE_NONE;
-	item.checked = any_checked ? 0 : 1;
-	snprintf(item.title, sizeof(item.title), "None");
-	append_choice(out, cap, &count, &item);
-	return count;
+			if (!ISCF(s, Dictionary) || sp_type(s) ||
+			    !(u = sp_uuid(s)))
+				continue;
+			idx++;
+			if (same_ci(u, buuid) && !same_ci(u, cu)) {
+				push_choice(out, cap, &cnt,
+				            MAK4_SPACE_CHOICE_OTHER_DESKTOP, 1,
+				            vd == 1 ? 0 : dn, idx, sp_id64(s),
+				            u);
+				any = 1;
+				break;
+			}
+		}
+		base += (int)count_user(sps);
+	}
+	push_choice(out, cap, &cnt, MAK4_SPACE_CHOICE_NONE, !any, 0, 0, 0,
+	            NULL);
+	return cnt;
 }
 
-struct ws_binding_ctx {
-	CFArrayRef display_spaces;
+struct ws_ctx {
+	CFArrayRef sps;
 	CFMutableDictionaryRef out;
 };
 
 static void
-collect_ws_binding(const void *key, const void *val, void *context)
+collect_ws(const void *k, const void *v, void *raw)
 {
-	struct ws_binding_ctx *ctx = (struct ws_binding_ctx *)context;
-	CFStringRef bundle = (CFStringRef)key;
-	CFStringRef space_uuid = (CFStringRef)val;
+	struct ws_ctx *c = raw;
 	uint64_t sid;
+	int64_t rv;
+	CFNumberRef num;
 
-	if (!bundle || CFGetTypeID(bundle) != CFStringGetTypeID() ||
-	    !space_uuid || CFGetTypeID(space_uuid) != CFStringGetTypeID())
+	if (!ISCF(k, String) || !ISCF(v, String))
 		return;
-	if (same_ci(space_uuid, CFSTR("AllSpaces"))) {
-		CFDictionarySetValue(ctx->out, bundle, CFSTR("Sticky"));
+	if (same_ci(v, CFSTR("AllSpaces"))) {
+		CFDictionarySetValue(c->out, k, CFSTR("Sticky"));
 		return;
 	}
-	sid = mak4_dock_space_id_for_uuid(ctx->display_spaces, space_uuid);
-	if (sid > 0) {
-		int64_t raw = (int64_t)sid;
-		CFNumberRef num =
-			CFNumberCreate(NULL, kCFNumberSInt64Type, &raw);
-
-		if (num) {
-			CFDictionarySetValue(ctx->out, bundle, num);
+	if ((sid = mak4_dock_space_id_for_uuid(c->sps, v)) > 0) {
+		rv = (int64_t)sid;
+		if ((num = CFNumberCreate(NULL, kCFNumberSInt64Type, &rv))) {
+			CFDictionarySetValue(c->out, k, num);
 			CFRelease(num);
 		}
 	}
 }
 
 CFDictionaryRef
-mak4_dock_ws_bindings_build(CFDictionaryRef app_bindings,
-                            CFArrayRef display_spaces)
+mak4_dock_ws_bindings_build(CFDictionaryRef ab, CFArrayRef ds)
 {
-	struct ws_binding_ctx ctx;
+	struct ws_ctx c = { ds,
+	                    CFDictionaryCreateMutable(
+				    NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+				    &kCFTypeDictionaryValueCallBacks) };
 
-	ctx.out = CFDictionaryCreateMutable(NULL, 0,
-	                                    &kCFTypeDictionaryKeyCallBacks,
-	                                    &kCFTypeDictionaryValueCallBacks);
-	if (!ctx.out)
+	if (!c.out)
 		return NULL;
-	ctx.display_spaces = display_spaces;
-	if (app_bindings &&
-	    CFGetTypeID(app_bindings) == CFDictionaryGetTypeID() &&
-	    display_spaces)
-		CFDictionaryApplyFunction(app_bindings, collect_ws_binding,
-		                          &ctx);
-	return ctx.out;
+	if (ISCF(ab, Dictionary) && ds)
+		CFDictionaryApplyFunction(ab, collect_ws, &c);
+	return c.out;
 }
 
 int
-mak4_dock_spaces_push_live(CFDictionaryRef app_bindings, CFStringRef new_value,
-                           const pid_t *pids, size_t pid_count)
+mak4_dock_spaces_push_live(CFDictionaryRef ab, CFStringRef nv,
+                           const pid_t *pids, size_t npid)
 {
-	static SlsSetBindingsFn set_bindings;
-	static SlsAssignSpaceFn assign_space;
-	static SlsAssignAllFn assign_all;
-	static int looked;
-	int cid;
-	CFArrayRef display_spaces;
-	CFDictionaryRef ws_dict;
-	uint64_t target_sid = 0;
-	int is_all = 0;
+	int cid, all = 0;
+	CFArrayRef ds;
+	CFDictionaryRef ws;
+	uint64_t sid = 0;
 	size_t i;
 
-	if (!looked) {
-		set_bindings = (SlsSetBindingsFn)skylight_sym(
-			"SLSSessionSetCurrentSessionWorkspaceApplicationBindin"
-			"gs");
-		assign_space = (SlsAssignSpaceFn)skylight_sym(
-			"SLSProcessAssignToSpace");
-		assign_all = (SlsAssignAllFn)skylight_sym(
-			"SLSProcessAssignToAllSpaces");
-		looked = 1;
-	}
-	cid = main_cid();
-	display_spaces = mak4_dock_copy_display_spaces();
-	if (!cid || !display_spaces) {
-		if (display_spaces)
-			CFRelease(display_spaces);
+	sls_load();
+	cid = sls.cid ? sls.cid() : 0;
+	ds = mak4_dock_copy_display_spaces();
+	if (!cid || !ds) {
+		if (ds)
+			CFRelease(ds);
 		return 0;
 	}
-	if (set_bindings) {
-		ws_dict = mak4_dock_ws_bindings_build(app_bindings,
-		                                      display_spaces);
-		if (ws_dict) {
-			set_bindings(cid, ws_dict);
-			CFRelease(ws_dict);
-		}
+	if (sls.bind && (ws = mak4_dock_ws_bindings_build(ab, ds))) {
+		sls.bind(cid, ws);
+		CFRelease(ws);
 	}
-	if (new_value) {
-		if (same_ci(new_value, CFSTR("AllSpaces")))
-			is_all = 1;
+	if (nv) {
+		if (same_ci(nv, CFSTR("AllSpaces")))
+			all = 1;
 		else
-			target_sid = mak4_dock_space_id_for_uuid(
-				display_spaces, new_value);
+			sid = mak4_dock_space_id_for_uuid(ds, nv);
 	}
-	for (i = 0; i < pid_count; i++) {
+	for (i = 0; i < npid; i++) {
 		if (!pids || pids[i] <= 0)
 			continue;
-		if (is_all && assign_all)
-			assign_all(cid, (int32_t)pids[i]);
-		else if (assign_space)
-			assign_space(cid, (int32_t)pids[i], target_sid);
+		if (all && sls.all)
+			sls.all(cid, (int32_t)pids[i]);
+		else if (sls.asgn)
+			sls.asgn(cid, (int32_t)pids[i], sid);
 	}
-	CFRelease(display_spaces);
-	return set_bindings || assign_space || assign_all;
+	CFRelease(ds);
+	return sls.bind || sls.asgn || sls.all;
 }

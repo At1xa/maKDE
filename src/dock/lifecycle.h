@@ -1,6 +1,3 @@
-#ifndef MAK4_DOCK_LIFECYCLE_H
-#define MAK4_DOCK_LIFECYCLE_H
-
 /* Requires <objc/runtime.h>. */
 /* Called on the main thread, while native frame updates are excluded. */
 Method dock_method(Class cls, const char *selector, const char *encoding);
@@ -11,5 +8,3 @@ int dock_lifecycle_retired(void);
 unsigned long dock_lifecycle_tiles(void);
 unsigned long dock_lifecycle_regions(void);
 unsigned long dock_lifecycle_rectangles(void);
-
-#endif

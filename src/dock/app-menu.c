@@ -13,287 +13,264 @@
 
 #include "app-menu.h"
 
+#define MSELF mach_task_self()
+#define STRIP(p) ptrauth_strip((p), ptrauth_key_function_pointer)
+
 #pragma pack(push, 4)
 struct mak4_app_menu_command {
-	mach_msg_header_t header;
+	mach_msg_header_t hdr;
 	NDR_record_t ndr;
-	uint32_t command;
+	uint32_t cmd;
 	uint64_t tag;
-	uint32_t modifiers;
-	uint32_t window;
-	int32_t display;
+	uint32_t mod, win;
+	int32_t disp;
 };
 #pragma pack(pop)
 
 _Static_assert(sizeof(struct mak4_app_menu_command) == 56,
                "DoMenuCommandWithDisplay request must be 56 bytes");
 
-static void *
-hiservices(const char *name)
-{
-	static void *image;
+static struct {
+	pid_t pid;
+	mach_port_t port;
+} *ents;
+static size_t nents, cap;
 
-	if (!image)
-		image = dlopen("/System/Library/Frameworks/"
-		               "ApplicationServices.framework/Frameworks/"
-		               "HIServices.framework/HIServices",
-		               RTLD_NOW | RTLD_NOLOAD);
-	return image ? dlsym(image, name) : NULL;
+static void *
+hisvc(const char *n)
+{
+	static void *img;
+
+	if (!img)
+		img = dlopen("/System/Library/Frameworks/"
+		             "ApplicationServices.framework/Frameworks/"
+		             "HIServices.framework/HIServices",
+		             RTLD_NOW | RTLD_NOLOAD);
+	return img ? dlsym(img, n) : NULL;
 }
 
-static const void *
-hiservices_code(const char *name)
+static int64_t
+sext(uint64_t v, int b)
 {
-	return ptrauth_strip(hiservices(name), ptrauth_key_function_pointer);
+	uint64_t m = 1ULL << (b - 1);
+
+	return (int64_t)((v ^ m) - m);
 }
 
 const mach_port_t *
 mak4_app_menu_client_port_slot(void)
 {
-	const uint32_t *code = (const uint32_t *)hiservices_code(
-		"CoreDockRegisterClientWithRunLoop");
-	const void *getter = hiservices_code("MSHGetMachPortFromSource");
+	const uint32_t *c = STRIP(hisvc("CoreDockRegisterClientWithRunLoop"));
+	const void *get = STRIP(hisvc("MSHGetMachPortFromSource"));
 	int i;
 
-	for (i = 0; code && getter && i < 80; i++) {
-		int64_t jump = code[i] & 0x3FFFFFF, pages;
-		uint32_t adrp, next, store;
+	for (i = 0; c && get && i < 80; i++) {
+		uint32_t adrp, ins, reg;
 		uintptr_t base;
 
-		if (jump & 0x2000000)
-			jump -= 0x4000000;
-		if ((code[i] & 0xFC000000) != 0x94000000 ||
-		    (const void *)(code + i + jump) != getter)
+		if ((c[i] & 0xFC000000u) != 0x94000000u ||
+		    (const void *)(c + i + sext(c[i] & 0x3FFFFFFu, 26)) != get)
 			continue;
-		adrp = code[i + 1];
-		next = code[i + 2];
-		if ((adrp & 0x9F000000) != 0x90000000)
+		adrp = c[i + 1];
+		if ((adrp & 0x9F000000u) != 0x90000000u)
 			return NULL;
-		pages = ((adrp >> 29) & 3) | (((adrp >> 5) & 0x7FFFF) << 2);
-		if (pages & 0x100000)
-			pages -= 0x200000;
-		base = (((uintptr_t)(code + i + 1)) & ~0xfffUL) +
-		       ((uint64_t)pages << 12);
-		if ((next & 0xFFC0001F) == 0xB9000000 &&
-		    ((next >> 5) & 31) == (adrp & 31))
-			return (const mach_port_t *)(base +
-			                             ((next >> 10) & 0xFFF) *
-			                                     4);
-		if ((next & 0xFF800000) == 0x91000000 &&
-		    ((next >> 5) & 31) == (adrp & 31)) {
-			uintptr_t imm = (uintptr_t)((next >> 10) & 0xFFF)
-			                << (((next >> 22) & 1) ? 12 : 0);
-
-			store = code[i + 3];
-			if ((store & 0xFFC0001F) == 0xB9000000 &&
-			    ((store >> 5) & 31) == (next & 31))
-				return (const mach_port_t *)(base + imm +
-				                             ((store >> 10) &
-				                              0xFFF) *
-				                                     4);
+		base = (((uintptr_t)(c + i + 1)) & ~0xfffUL) +
+		       ((uint64_t)sext(((adrp >> 29) & 3u) |
+		                               (((adrp >> 5) & 0x7FFFFu) << 2),
+		                       21)
+		        << 12);
+		reg = adrp & 31u;
+		ins = c[i + 2];
+		if ((ins & 0xFF800000u) == 0x91000000u &&
+		    ((ins >> 5) & 31u) == reg) {
+			base += (uintptr_t)((ins >> 10) & 0xFFFu)
+			        << (((ins >> 22) & 1u) ? 12 : 0);
+			reg = ins & 31u;
+			ins = c[i + 3];
 		}
-		return NULL;
+		return ((ins & 0xFFC0001Fu) == 0xB9000000u &&
+		        ((ins >> 5) & 31u) == reg) ?
+		               (const mach_port_t *)(base +
+		                                     ((ins >> 10) & 0xFFFu) *
+		                                             4) :
+		               NULL;
 	}
 	return NULL;
 }
 
 uint64_t
-mak4_app_menu_adjust_slot(uint64_t slot, uint64_t self_slide,
-                          uint64_t target_slide)
+mak4_app_menu_adjust_slot(uint64_t slot, uint64_t self_s, uint64_t tgt_s)
 {
-	if (!slot)
-		return 0;
-	return slot - self_slide + target_slide;
+	return slot ? slot - self_s + tgt_s : 0;
 }
 
 uint32_t
-mak4_app_menu_decode_dynamic_modifiers(uint32_t dynamic)
+mak4_app_menu_decode_dynamic_modifiers(uint32_t dyn)
 {
-	uint32_t flags = 0;
+	static const uint32_t m[4] = { 0x80000u, 0x100000u, 0x40000u,
+	                               0x20000u };
+	uint32_t f = 0;
+	unsigned i;
 
-	if (dynamic & 1u)
-		flags |= 0x80000u;
-	if (dynamic & 2u)
-		flags |= 0x100000u;
-	if (dynamic & 4u)
-		flags |= 0x40000u;
-	if (dynamic & 8u)
-		flags |= 0x20000u;
-	return flags;
+	for (i = 0; i < 4; i++)
+		if (dyn & (1u << i))
+			f |= m[i];
+	return f;
 }
 
 static int
-task_dyld_cache_info(mach_port_t task, uint64_t *slide_out,
-                     uint8_t uuid_out[16])
+dyld_cache(mach_port_t task, uint64_t *slide, uint8_t uuid[16])
 {
-	struct task_dyld_info info;
-	mach_msg_type_number_t count = TASK_DYLD_INFO_COUNT;
-	struct dyld_all_image_infos infos;
-	mach_vm_size_t min_size;
-	mach_vm_size_t want;
-	mach_vm_size_t read = 0;
+	struct task_dyld_info ti;
+	mach_msg_type_number_t cnt = TASK_DYLD_INFO_COUNT;
+	struct dyld_all_image_infos ii;
+	mach_vm_size_t min = offsetof(struct dyld_all_image_infos,
+	                              sharedCacheUUID) +
+	                     16,
+		       want, rd = 0;
 
-	min_size = (mach_vm_size_t)(offsetof(struct dyld_all_image_infos,
-	                                     sharedCacheUUID) +
-	                            sizeof(infos.sharedCacheUUID));
-	if (task_info(task, TASK_DYLD_INFO, (task_info_t)&info, &count) !=
-	    KERN_SUCCESS)
+	if (task_info(task, TASK_DYLD_INFO, (task_info_t)&ti, &cnt) ||
+	    ti.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64 ||
+	    !ti.all_image_info_addr || ti.all_image_info_size < min)
 		return 0;
-	if (info.all_image_info_format != TASK_DYLD_ALL_IMAGE_INFO_64 ||
-	    !info.all_image_info_addr || info.all_image_info_size < min_size)
+	memset(&ii, 0, sizeof(ii));
+	want = ti.all_image_info_size < sizeof(ii) ? ti.all_image_info_size :
+	                                             sizeof(ii);
+	if (mach_vm_read_overwrite(task, ti.all_image_info_addr, want,
+	                           (mach_vm_address_t)&ii, &rd) ||
+	    rd != want || ii.version < 13)
 		return 0;
-	memset(&infos, 0, sizeof(infos));
-	want = info.all_image_info_size < sizeof(infos) ?
-	               info.all_image_info_size :
-	               sizeof(infos);
-	if (mach_vm_read_overwrite(task, info.all_image_info_addr, want,
-	                           (mach_vm_address_t)&infos,
-	                           &read) != KERN_SUCCESS ||
-	    read != want || infos.version < 13)
-		return 0;
-	*slide_out = (uint64_t)infos.sharedCacheSlide;
-	memcpy(uuid_out, infos.sharedCacheUUID, sizeof(infos.sharedCacheUUID));
+	*slide = (uint64_t)ii.sharedCacheSlide;
+	memcpy(uuid, ii.sharedCacheUUID, 16);
 	return 1;
 }
 
 mach_port_t
 mak4_app_menu_take_port(pid_t pid)
 {
-	static int self_checked;
-	static int self_ok;
-	static uint64_t self_slide;
-	static uint8_t self_uuid[16];
+	static int chk, ok;
+	static uint64_t ss;
+	static uint8_t su[16];
 	const mach_port_t *slot = mak4_app_menu_client_port_slot();
-	mach_port_t task = MACH_PORT_NULL, send = MACH_PORT_NULL;
-	mach_port_t name = MACH_PORT_NULL;
-	uint64_t target_addr, target_slide = 0;
-	uint8_t target_uuid[16];
-	mach_vm_size_t read = 0;
-	mach_port_type_t type = 0;
-	mach_msg_type_name_t acquired = 0;
+	mach_port_t t = 0, send = 0, nm = 0;
+	uint64_t addr, ts = 0;
+	uint8_t tu[16];
+	mach_vm_size_t rd = 0;
+	mach_port_type_t ty = 0;
+	mach_msg_type_name_t acq = 0;
 
-	if (!slot || pid <= 0 ||
-	    task_for_pid(mach_task_self(), pid, &task) != KERN_SUCCESS)
-		return MACH_PORT_NULL;
-	if (!self_checked) {
-		self_checked = 1;
-		self_ok = task_dyld_cache_info(mach_task_self(), &self_slide,
-		                               self_uuid);
+	if (!slot || pid <= 0 || task_for_pid(MSELF, pid, &t))
+		return 0;
+	if (!chk) {
+		chk = 1;
+		ok = dyld_cache(MSELF, &ss, su);
 	}
-	target_addr = (uint64_t)(uintptr_t)slot;
-	if (self_ok &&
-	    task_dyld_cache_info(task, &target_slide, target_uuid) &&
-	    memcmp(self_uuid, target_uuid, sizeof(self_uuid)) == 0)
-		target_addr = mak4_app_menu_adjust_slot(
-			target_addr, self_slide, target_slide);
-	if (mach_vm_read_overwrite(task, (mach_vm_address_t)target_addr,
-	                           sizeof(name), (mach_vm_address_t)&name,
-	                           &read) == KERN_SUCCESS &&
-	    read == sizeof(name) && MACH_PORT_VALID(name) &&
-	    mach_port_type(task, name, &type) == KERN_SUCCESS &&
-	    (type & MACH_PORT_TYPE_RECEIVE))
-		mach_port_extract_right(task, name, MACH_MSG_TYPE_MAKE_SEND,
-		                        &send, &acquired);
-	mach_port_deallocate(mach_task_self(), task);
+	addr = (uint64_t)(uintptr_t)slot;
+	if (ok && dyld_cache(t, &ts, tu) && !memcmp(su, tu, 16))
+		addr = mak4_app_menu_adjust_slot(addr, ss, ts);
+	if (!mach_vm_read_overwrite(t, addr, sizeof(nm),
+	                            (mach_vm_address_t)&nm, &rd) &&
+	    rd == sizeof(nm) && MACH_PORT_VALID(nm) &&
+	    !mach_port_type(t, nm, &ty) && (ty & MACH_PORT_TYPE_RECEIVE))
+		mach_port_extract_right(t, nm, MACH_MSG_TYPE_MAKE_SEND, &send,
+		                        &acq);
+	mach_port_deallocate(MSELF, t);
 	return send;
 }
 
 CFArrayRef
-mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t timeout)
+mak4_app_menu_copy(mach_port_t port, mach_msg_timeout_t to)
 {
-	int (*unserialize)(const void *, uint64_t, CFTypeRef *);
-	mach_port_t reply = MACH_PORT_NULL;
+	int (*unser)(const void *, uint64_t, CFTypeRef *) =
+		hisvc("UnserializeCFType");
+	mach_port_t rep = 0;
 	union {
-		mach_msg_header_t header;
-		uint8_t bytes[256];
-	} message = { 0 };
-	kern_return_t result;
-	CFArrayRef items = NULL;
+		mach_msg_header_t hdr;
+		uint8_t b[256];
+	} m = { 0 };
+	kern_return_t rc;
+	CFArrayRef arr = NULL;
 
-	unserialize = (int (*)(const void *, uint64_t, CFTypeRef *))hiservices(
-		"UnserializeCFType");
-	if (!port || !unserialize ||
-	    mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE,
-	                       &reply))
+	if (!port || !unser ||
+	    mach_port_allocate(MSELF, MACH_PORT_RIGHT_RECEIVE, &rep))
 		return NULL;
-	message.header.msgh_bits = MACH_MSGH_BITS(
-		MACH_MSG_TYPE_COPY_SEND, MACH_MSG_TYPE_MAKE_SEND_ONCE);
-	message.header.msgh_size = sizeof(mach_msg_header_t);
-	message.header.msgh_remote_port = port;
-	message.header.msgh_local_port = reply;
-	message.header.msgh_id = MAK4_APP_MENU_COPY_MSG;
-	result = mach_msg(&message.header,
-	                  MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT |
-	                          MACH_RCV_TIMEOUT,
-	                  sizeof(mach_msg_header_t), sizeof(message), reply,
-	                  timeout, MACH_PORT_NULL);
-	mach_port_mod_refs(mach_task_self(), reply, MACH_PORT_RIGHT_RECEIVE,
-	                   -1);
-	if (result != KERN_SUCCESS)
+	m.hdr = (mach_msg_header_t){ .msgh_bits = MACH_MSGH_BITS(
+					     MACH_MSG_TYPE_COPY_SEND,
+					     MACH_MSG_TYPE_MAKE_SEND_ONCE),
+	                             .msgh_size = sizeof(mach_msg_header_t),
+	                             .msgh_remote_port = port,
+	                             .msgh_local_port = rep,
+	                             .msgh_id = MAK4_APP_MENU_COPY_MSG };
+	rc = mach_msg(&m.hdr,
+	              MACH_SEND_MSG | MACH_RCV_MSG | MACH_SEND_TIMEOUT |
+	                      MACH_RCV_TIMEOUT,
+	              sizeof(mach_msg_header_t), sizeof(m), rep, to, 0);
+	mach_port_mod_refs(MSELF, rep, MACH_PORT_RIGHT_RECEIVE, -1);
+	if (rc)
 		return NULL;
-	if (message.header.msgh_id == MAK4_APP_MENU_COPY_MSG + 100 &&
-	    (message.header.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
-	    message.header.msgh_size == 64) {
+	if (m.hdr.msgh_id == MAK4_APP_MENU_COPY_MSG + 100 &&
+	    (m.hdr.msgh_bits & MACH_MSGH_BITS_COMPLEX) &&
+	    m.hdr.msgh_size == 64) {
 		mach_msg_body_t body;
 		mach_msg_ool_descriptor_t data;
-		uint32_t length;
-		int32_t status;
-		CFTypeRef decoded = NULL;
+		uint32_t len;
+		int32_t st;
+		CFTypeRef dec = NULL;
 
-		memcpy(&body, message.bytes + sizeof(mach_msg_header_t),
-		       sizeof(body));
-		memcpy(&data, message.bytes + 28, sizeof(data));
-		memcpy(&length, message.bytes + 0x38, sizeof(length));
-		memcpy(&status, message.bytes + 0x3c, sizeof(status));
+		memcpy(&body, m.b + sizeof(mach_msg_header_t), sizeof(body));
+		memcpy(&data, m.b + 28, sizeof(data));
+		memcpy(&len, m.b + 0x38, sizeof(len));
+		memcpy(&st, m.b + 0x3c, sizeof(st));
 		if (body.msgh_descriptor_count == 1 &&
 		    data.type == MACH_MSG_OOL_DESCRIPTOR && data.address &&
-		    !status && length <= data.size &&
-		    !unserialize(data.address, length, &decoded) && decoded) {
-			if (CFGetTypeID(decoded) == CFArrayGetTypeID())
-				items = (CFArrayRef)decoded;
+		    !st && len <= data.size &&
+		    !unser(data.address, len, &dec) && dec) {
+			if (CFGetTypeID(dec) == CFArrayGetTypeID())
+				arr = (CFArrayRef)dec;
 			else
-				CFRelease(decoded);
+				CFRelease(dec);
 		}
 	}
-	mach_msg_destroy(&message.header);
-	return items;
+	mach_msg_destroy(&m.hdr);
+	return arr;
 }
 
 int
-mak4_app_menu_perform_with_display(mach_port_t port, uint32_t command,
-                                   uint64_t tag, uint32_t modifiers,
-                                   int32_t display)
+mak4_app_menu_perform_with_display(mach_port_t port, uint32_t cmd,
+                                   uint64_t tag, uint32_t mod, int32_t disp)
 {
-	struct mak4_app_menu_command msg = { 0 };
+	struct mak4_app_menu_command m;
 
 	if (!port)
 		return 0;
-	msg.header.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
-	msg.header.msgh_size = sizeof(msg);
-	msg.header.msgh_remote_port = port;
-	msg.header.msgh_id = MAK4_APP_MENU_DO_COMMAND_MSG;
-	msg.ndr = NDR_record;
-	msg.command = command;
-	msg.tag = tag;
-	msg.modifiers = modifiers;
-	msg.window = 0;
-	msg.display = display;
-	return mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
-	                sizeof(msg), 0, MACH_PORT_NULL, 200,
-	                MACH_PORT_NULL) == KERN_SUCCESS;
+	m = (struct mak4_app_menu_command){
+		.hdr = { .msgh_bits =
+		                 MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
+		         .msgh_size = sizeof(m),
+		         .msgh_remote_port = port,
+		         .msgh_id = MAK4_APP_MENU_DO_COMMAND_MSG },
+		.ndr = NDR_record,
+		.cmd = cmd,
+		.tag = tag,
+		.mod = mod,
+		.disp = disp
+	};
+	return !mach_msg(&m.hdr, MACH_SEND_MSG | MACH_SEND_TIMEOUT, sizeof(m),
+	                 0, 0, 200, 0);
 }
 
 int
-mak4_app_menu_perform(mach_port_t port, uint32_t command, uint64_t tag)
+mak4_app_menu_perform(mach_port_t port, uint32_t cmd, uint64_t tag)
 {
-	return mak4_app_menu_perform_with_display(port, command, tag, 0, 0);
+	return mak4_app_menu_perform_with_display(port, cmd, tag, 0, 0);
 }
 
-static struct {
-	pid_t pid;
-	mach_port_t port;
-} *port_entries;
-static size_t port_entry_count, port_entry_cap;
+static void
+drop(size_t i)
+{
+	mach_port_deallocate(MSELF, ents[i].port);
+	ents[i] = ents[--nents];
+}
 
 mach_port_t
 mak4_app_menu_port_for_pid(pid_t pid)
@@ -301,35 +278,32 @@ mak4_app_menu_port_for_pid(pid_t pid)
 	mach_port_t taken;
 	size_t i;
 
-	for (i = 0; i < port_entry_count; i++) {
-		mach_port_type_t type = 0;
+	for (i = 0; i < nents; i++) {
+		mach_port_type_t ty = 0;
 
-		if (port_entries[i].pid != pid)
+		if (ents[i].pid != pid)
 			continue;
-		if (mach_port_type(mach_task_self(), port_entries[i].port,
-		                   &type) == KERN_SUCCESS &&
-		    !(type & MACH_PORT_TYPE_DEAD_NAME))
-			return port_entries[i].port;
-		mach_port_deallocate(mach_task_self(), port_entries[i].port);
-		port_entries[i] = port_entries[--port_entry_count];
+		if (!mach_port_type(MSELF, ents[i].port, &ty) &&
+		    !(ty & MACH_PORT_TYPE_DEAD_NAME))
+			return ents[i].port;
+		drop(i--);
 		break;
 	}
 	if (!(taken = mak4_app_menu_take_port(pid)))
-		return MACH_PORT_NULL;
-	if (port_entry_count == port_entry_cap) {
-		size_t next = port_entry_cap ? port_entry_cap * 2 : 16;
-		void *grown =
-			realloc(port_entries, next * sizeof(*port_entries));
+		return 0;
+	if (nents == cap) {
+		size_t next = cap ? cap * 2 : 16;
+		void *p = realloc(ents, next * sizeof(*ents));
 
-		if (!grown) {
-			mach_port_deallocate(mach_task_self(), taken);
-			return MACH_PORT_NULL;
+		if (!p) {
+			mach_port_deallocate(MSELF, taken);
+			return 0;
 		}
-		port_entries = grown;
-		port_entry_cap = next;
+		ents = p;
+		cap = next;
 	}
-	port_entries[port_entry_count].pid = pid;
-	port_entries[port_entry_count++].port = taken;
+	ents[nents].pid = pid;
+	ents[nents++].port = taken;
 	return taken;
 }
 
@@ -338,17 +312,15 @@ mak4_app_menu_invalidate_pid(pid_t pid)
 {
 	size_t i;
 
-	for (i = 0; i < port_entry_count; i++) {
-		if (port_entries[i].pid != pid)
-			continue;
-		mach_port_deallocate(mach_task_self(), port_entries[i].port);
-		port_entries[i] = port_entries[--port_entry_count];
-		return;
-	}
+	for (i = 0; i < nents; i++)
+		if (ents[i].pid == pid) {
+			drop(i);
+			return;
+		}
 }
 
 size_t
 mak4_app_menu_port_count(void)
 {
-	return port_entry_count;
+	return nents;
 }

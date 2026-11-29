@@ -17,89 +17,83 @@
 #include "lifecycle.h"
 #include "minimize-target.h"
 
+#define EV "v16@0:8"
+#define ERECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
+#define EFRECT "{FloatRect=\"left\"f\"top\"f\"right\"f\"bottom\"f}"
+#define EPSN "{CPSProcessSerNum=II}"
+#define MID(o, s) MSG(id, (o), (s))
+#define MV(o, s) MSG(void, (o), (s))
+#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
+#define ASSOC(t, k, v) \
+        objc_setAssociatedObject(t, k, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+#define CALL(i, fn, ...) ((fn)hs[i].orig)(__VA_ARGS__)
+#define LK pthread_mutex_lock(&lock)
+#define UL pthread_mutex_unlock(&lock)
+#define ENT dispatch_group_enter(mak4_calls())
+#define LV dispatch_group_leave(mak4_calls())
+#define F(m) return err_m(err, (m))
+
 typedef struct {
-	uint32_t high;
-	uint32_t low;
+	uint32_t high, low;
 } Psn;
-
 typedef struct {
-	float left;
-	float top;
-	float right;
-	float bottom;
+	float left, top, right, bottom;
 } FloatRect;
-
-struct transformer {
+struct xform {
 	float build;
-	int64_t direction;
+	int64_t dir;
 	unsigned char tiny;
 };
-
 enum {
-	OP_MINIMIZE = 1,
-	OP_RESTORE = 2,
-	MAX_INFLIGHT = 64,
+	OP_MIN = 1,
+	OP_RST = 2,
+	MAX_INF = 64,
+	H_BEG = 0,
+	H_FRM,
+	H_END,
+	H_GFRM,
+	H_LADD,
+	H_LRM,
+	H_WFRM,
+	H_WRST,
+	H_WGEN,
+	H_WSUCK,
+	HN
 };
 
-struct inflight {
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+static struct inflight {
 	uint32_t wid;
 	Psn psn;
 	int op;
-	pthread_t thread;
-	CFAbsoluteTime stamp;
-};
+	pthread_t th;
+	CFAbsoluteTime t;
+} infs[MAX_INF];
+static CFStringRef thost;
+static id dbar, live, snap;
+static Class tile_cls, rect_cls;
+static Ivar rect_iv;
+static ptrdiff_t gboff, boff, noff, foff, toff, ioff, xoff;
+static char k_tgt, k_dir, k_act;
+static int act;
+static unsigned pend;
+static int (*wbounds)(uint32_t, uint32_t, CGRect *),
+	(*wowner)(uint32_t, Psn *);
+static uint32_t (*conn)(void), lwin;
+static unsigned long queries, routed, mta_rt, tile_rt, miss, cleared, frms;
+static CGRect licon;
+static FloatRect lframe;
+static struct {
+	IMP orig;
+	Method m;
+} hs[HN];
 
-enum {
-	H_BEGIN,
-	H_FRAME,
-	H_END,
-	H_GLOBAL_FRAME,
-	H_LIST_ADD,
-	H_LIST_REMOVE,
-	H_WA_FRAME,
-	H_WA_RESTORE,
-	H_WA_GENIE,
-	H_WA_SUCK,
-	H_COUNT,
-};
-
-static struct hook_slot {
-	const char *cls;
-	const char *sel;
-	const char *enc;
-	IMP replacement;
-	IMP original;
-	Method method;
-} hooks[H_COUNT];
-
-static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static struct inflight inflights[MAX_INFLIGHT];
-static CFStringRef target_host;
-static id dock_bar;
-static Class tile_base_class, rectangle_class;
-static Ivar rectangle_ivar;
-static ptrdiff_t global_bounds_offset, bounds_offset;
-static ptrdiff_t now_offset, from_offset, to_offset;
-static ptrdiff_t image_offset, transformer_offset;
-static char target_key, direction_key, active_key;
-static id live, live_snapshot;
-static int active;
-static unsigned pending;
-static int (*windowbounds)(uint32_t, uint32_t, CGRect *);
-static int (*window_owner)(uint32_t, Psn *);
-static uint32_t (*connection)(void), lastwindow;
-static unsigned long queries, routed, mta_routed, tile_routed;
-static unsigned long missing_targets, native_cleared, frames;
-static CGRect lasticon;
-static FloatRect lastframe;
-
-static void
-snapshot_live(void)
+static int
+err_m(const char **e, const char *m)
 {
-	id s = MSG(id, MSG(id, live, "allObjects"), "retain");
-
-	MSG(void, live_snapshot, "release");
-	live_snapshot = s;
+	if (e)
+		*e = m;
+	return -1;
 }
 
 static int
@@ -111,775 +105,619 @@ validrect(CGRect r)
 }
 
 static void
-clear_tile_target(id tile)
+clr_tgt(id t)
 {
-	objc_setAssociatedObject(tile, &target_key, nil,
-	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	objc_setAssociatedObject(tile, &direction_key, nil,
-	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+	ASSOC(t, &k_tgt, nil);
+	ASSOC(t, &k_dir, nil);
 }
 
 static void
-inflight_record(uint32_t wid, Psn psn, int op)
+live_set(id t, int add)
 {
-	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-	size_t i, slot = MAX_INFLIGHT, oldest = 0;
+	id s;
 
-	if (!wid)
-		return;
-	pthread_mutex_lock(&lock);
-	for (i = 0; i < MAX_INFLIGHT; i++) {
-		if (inflights[i].wid && now - inflights[i].stamp > 5.0)
-			memset(&inflights[i], 0, sizeof(inflights[i]));
-		if (inflights[i].wid == wid) {
-			slot = i;
-			break;
+	if (add ? !objc_getAssociatedObject(t, &k_act) :
+	          objc_getAssociatedObject(t, &k_act) != nil) {
+		ASSOC(t, &k_act, add ? MID(CLS("NSNull"), "null") : nil);
+		if (add) {
+			MV1(live, "addObject:", id, t);
+			__atomic_add_fetch(&pend, 1, __ATOMIC_RELEASE);
+		} else {
+			__atomic_sub_fetch(&pend, 1, __ATOMIC_RELEASE);
+			MV1(live, "removeObject:", id, t);
 		}
-		if (!inflights[i].wid && slot == MAX_INFLIGHT)
-			slot = i;
-		if (inflights[i].stamp < inflights[oldest].stamp)
-			oldest = i;
+		s = MID(MID(live, "allObjects"), "retain");
+		MV(snap, "release");
+		snap = s;
 	}
-	if (slot == MAX_INFLIGHT)
-		slot = oldest;
-	inflights[slot].wid = wid;
-	inflights[slot].psn = psn;
-	inflights[slot].op = op;
-	inflights[slot].thread = pthread_self();
-	inflights[slot].stamp = now;
-	pthread_mutex_unlock(&lock);
+	if (!add)
+		clr_tgt(t);
 }
 
+/* op > 0: record; op < 0: take -op on self; op == 0: clear wid. */
 static int
-inflight_take(uint32_t wid, int op, Psn *out)
+inf_op(uint32_t wid, Psn *psn, int op)
 {
 	CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	pthread_t self = pthread_self();
-	size_t i;
+	size_t i, slot = MAX_INF, old = 0;
 	int found = 0;
 
 	if (!wid)
 		return 0;
-	pthread_mutex_lock(&lock);
-	for (i = 0; i < MAX_INFLIGHT; i++) {
-		if (!inflights[i].wid)
-			continue;
-		if (now - inflights[i].stamp > 5.0) {
-			memset(&inflights[i], 0, sizeof(inflights[i]));
+	LK;
+	for (i = 0; i < MAX_INF; i++) {
+		struct inflight *e = &infs[i];
+
+		if (e->wid && (now - e->t > 5.0 || (!op && e->wid == wid))) {
+			memset(e, 0, sizeof(*e));
 			continue;
 		}
-		if (inflights[i].wid == wid && inflights[i].op == op &&
-		    pthread_equal(inflights[i].thread, self)) {
-			if (out)
-				*out = inflights[i].psn;
-			memset(&inflights[i], 0, sizeof(inflights[i]));
+		if (op < 0 && e->wid == wid && e->op == -op &&
+		    pthread_equal(e->th, self)) {
+			if (psn)
+				*psn = e->psn;
+			memset(e, 0, sizeof(*e));
 			found = 1;
 			break;
 		}
+		if (op > 0) {
+			if (e->wid == wid) {
+				slot = i;
+				break;
+			}
+			if (!e->wid && slot == MAX_INF)
+				slot = i;
+			if (e->t < infs[old].t)
+				old = i;
+		}
 	}
-	pthread_mutex_unlock(&lock);
+	if (op > 0)
+		infs[slot == MAX_INF ? old : slot] =
+			(struct inflight){ wid, *psn, op, self, now };
+	UL;
 	return found;
 }
 
-static void
-inflight_clear(uint32_t wid)
-{
-	size_t i;
-
-	if (!wid)
-		return;
-	pthread_mutex_lock(&lock);
-	for (i = 0; i < MAX_INFLIGHT; i++)
-		if (inflights[i].wid == wid)
-			memset(&inflights[i], 0, sizeof(inflights[i]));
-	pthread_mutex_unlock(&lock);
-}
-
-static double
-overlap_area(CGRect bounds, CGRect screen)
-{
-	CGRect overlap;
-
-	if (!validrect(bounds))
-		return 0.0;
-	overlap = CGRectIntersection(bounds, screen);
-	return CGRectIsNull(overlap) ?
-	               0.0 :
-	               overlap.size.width * overlap.size.height;
-}
-
-/*
- * Direction codes from Dock -[WAWindow genieTo:direction:genie:] /
- * DOCKWindowTile: 1 = top edge, 2 = bottom edge, 3 = right edge, 4 = left.
- * Horizontal panels require the 128pt edge guard so corner items do not fold
- * horizontally instead of up/down.
- */
+/* 1=top, 2=bottom, 3=right, 4=left; 128pt guard avoids corner side flips. */
 static int64_t
-target_direction(CGRect icon, CGRect screen)
+tgt_dir(CGRect ic, CGRect sc)
 {
-	double cx = CGRectGetMidX(icon), cy = CGRectGetMidY(icon);
-	double top_d = cy - CGRectGetMinY(screen);
-	double bot_d = CGRectGetMaxY(screen) - cy;
-	double left_d = cx - CGRectGetMinX(screen);
-	double right_d = CGRectGetMaxX(screen) - cx;
-	double v_min = top_d < bot_d ? top_d : bot_d;
-	double h_min = left_d < right_d ? left_d : right_d;
+	double cx = CGRectGetMidX(ic), cy = CGRectGetMidY(ic);
+	double td = cy - CGRectGetMinY(sc), bd = CGRectGetMaxY(sc) - cy;
+	double ld = cx - CGRectGetMinX(sc), rd = CGRectGetMaxX(sc) - cx;
+	double vm = td < bd ? td : bd, hm = ld < rd ? ld : rd;
 
-	if (v_min > 128.0 && h_min < v_min)
-		return left_d <= right_d ? 4 : 3;
-	return cy < CGRectGetMidY(screen) ? 1 : 2;
+	if (vm > 128.0 && hm < vm)
+		return ld <= rd ? 4 : 3;
+	return cy < CGRectGetMidY(sc) ? 1 : 2;
 }
 
 static int
-query_target(Psn psn, CGRect bounds, struct Mak4MinimizeTarget *out)
+query_tgt(Psn psn, CGRect b, struct Mak4MinimizeTarget *out)
 {
-	struct Mak4MinimizeQuery req_data = { { psn.high, psn.low }, bounds };
-	const struct Mak4MinimizeTarget *cands;
+	struct Mak4MinimizeQuery q = { { psn.high, psn.low }, b };
+	const struct Mak4MinimizeTarget *cs;
 	CFStringRef host;
-	CFMessagePortRef port;
-	CFDataRef req, reply = NULL;
+	CFMessagePortRef mp;
+	CFDataRef req, rep = NULL;
 	CFIndex len;
-	size_t i, count;
-	double best = -1.0, area;
-	int found = 0;
+	size_t i, n;
+	double best = -1.0, a;
+	int ok = 0;
 
-	pthread_mutex_lock(&lock);
-	host = target_host ? CFRetain(target_host) : NULL;
-	pthread_mutex_unlock(&lock);
+	LK;
+	host = thost ? CFRetain(thost) : NULL;
+	UL;
 	if (!host)
 		return 0;
-	port = CFMessagePortCreateRemote(NULL, host);
+	mp = CFMessagePortCreateRemote(NULL, host);
 	CFRelease(host);
-	if (!port)
+	if (!mp)
 		return 0;
-	req = CFDataCreate(NULL, (const UInt8 *)&req_data, sizeof(req_data));
-	if (req) {
-		if (CFMessagePortSendRequest(port, 8, req, 0.02, 0.05,
-		                             kCFRunLoopDefaultMode,
-		                             &reply) != kCFMessagePortSuccess)
-			reply = NULL;
+	if ((req = CFDataCreate(NULL, (const UInt8 *)&q, sizeof(q)))) {
+		if (CFMessagePortSendRequest(mp, 8, req, 0.02, 0.05,
+		                             kCFRunLoopDefaultMode, &rep))
+			rep = NULL;
 		CFRelease(req);
 	}
-	CFRelease(port);
-	pthread_mutex_lock(&lock);
+	CFRelease(mp);
+	LK;
 	queries++;
-	pthread_mutex_unlock(&lock);
-	if (!reply)
+	UL;
+	if (!rep)
 		return 0;
-	len = CFDataGetLength(reply);
-	if (len > 0 && len % (CFIndex)sizeof(*cands) == 0 &&
-	    (size_t)len <= 1024 * sizeof(*cands)) {
-		cands = (const struct Mak4MinimizeTarget *)CFDataGetBytePtr(
-			reply);
-		count = (size_t)len / sizeof(*cands);
-		for (i = 0; i < count; i++) {
-			if (!validrect(cands[i].icon) ||
-			    !validrect(cands[i].screen) ||
-			    memcmp(cands[i].psn, &psn, sizeof(psn)))
+	len = CFDataGetLength(rep);
+	if (len > 0 && len % (CFIndex)sizeof(*cs) == 0 &&
+	    (size_t)len <= 1024 * sizeof(*cs)) {
+		cs = (const void *)CFDataGetBytePtr(rep);
+		for (i = 0, n = (size_t)len / sizeof(*cs); i < n; i++) {
+			CGRect ov;
+
+			if (!validrect(cs[i].icon) ||
+			    !validrect(cs[i].screen) ||
+			    memcmp(cs[i].psn, &psn, sizeof(psn)))
 				continue;
-			area = overlap_area(bounds, cands[i].screen);
-			if (area > best) {
-				best = area;
-				*out = cands[i];
-				found = 1;
+			ov = validrect(b) ?
+			             CGRectIntersection(b, cs[i].screen) :
+			             CGRectNull;
+			a = CGRectIsNull(ov) ? 0.0 :
+			                       ov.size.width * ov.size.height;
+			if (a > best) {
+				best = a;
+				*out = cs[i];
+				ok = 1;
 			}
 		}
 	}
-	CFRelease(reply);
-	return found;
+	CFRelease(rep);
+	return ok;
 }
 
 static void
-clear_tile_array(id list)
+clear_tiles(id list)
 {
-	unsigned long i, count = mak4_count(list);
-	CGRect zero = CGRectZero;
+	unsigned long i, n = mak4_count(list);
+	CGRect z = CGRectZero;
 
-	for (i = 0; i < count; i++) {
-		id tile = mak4_at(list, i);
+	for (i = 0; i < n; i++) {
+		id t = mak4_at(list, i);
 
-		if (!MSG1(unsigned char, tile, "isKindOfClass:", Class,
-		          tile_base_class))
+		if (!MSG1(unsigned char, t, "isKindOfClass:", Class, tile_cls))
 			continue;
-		memcpy((char *)tile + global_bounds_offset, &zero,
-		       sizeof(zero));
-		pthread_mutex_lock(&lock);
-		native_cleared++;
-		pthread_mutex_unlock(&lock);
+		memcpy((char *)t + gboff, &z, sizeof(z));
+		LK;
+		cleared++;
+		UL;
 	}
 }
 
 static int
-resolve_wa_target(id win, uint32_t wid, Psn psn, CGRect *dst,
-                  unsigned char *dir)
+resolve_wa(id w, uint32_t wid, Psn psn, CGRect *dst, unsigned char *dir)
 {
-	struct Mak4MinimizeTarget target;
-	CGRect bounds = MSG(CGRect, win, "frame");
+	struct Mak4MinimizeTarget t;
+	CGRect b = MSG(CGRect, w, "frame");
 
-	if (!validrect(bounds) && windowbounds(connection(), wid, &bounds))
-		bounds = CGRectZero;
-	if (query_target(psn, bounds, &target)) {
-		*dst = target.icon;
+	if (!validrect(b) && wbounds(conn(), wid, &b))
+		b = CGRectZero;
+	if (query_tgt(psn, b, &t)) {
+		*dst = t.icon;
 		if (dir)
-			*dir = (unsigned char)target_direction(target.icon,
-			                                       target.screen);
-		pthread_mutex_lock(&lock);
-		lasticon = target.icon;
-		lastwindow = wid;
+			*dir = (unsigned char)tgt_dir(t.icon, t.screen);
+		LK;
+		licon = t.icon;
+		lwin = wid;
 		routed++;
-		mta_routed++;
-		pthread_mutex_unlock(&lock);
+		mta_rt++;
+		UL;
 		return 1;
 	}
-	pthread_mutex_lock(&lock);
-	missing_targets++;
-	lastwindow = wid;
-	pthread_mutex_unlock(&lock);
+	LK;
+	miss++;
+	lwin = wid;
+	UL;
 	if (!validrect(*dst))
 		*dst = CGRectZero;
 	return 0;
 }
 
-static int
-take_or_owner_psn(uint32_t wid, int primary_op, int alt_op, Psn *psn)
+static void
+resolve_anim(id self, int flag, CGRect *r, unsigned char *dir)
 {
-	if (inflight_take(wid, primary_op, psn))
-		return 1;
-	if (inflight_take(wid, alt_op, psn))
-		return 1;
-	return window_owner && !window_owner(wid, psn);
+	uint32_t wid = MSG(uint32_t, self, "wid");
+	Psn psn;
+	int p = flag ? OP_MIN : OP_RST, a = flag ? OP_RST : OP_MIN;
+
+	if (inf_op(wid, &psn, -p) || inf_op(wid, &psn, -a) ||
+	    (wowner && !wowner(wid, &psn)))
+		resolve_wa(self, wid, psn, r, dir);
+	else if (!validrect(*r))
+		*r = CGRectZero;
 }
 
 static void
-ignore_global_frame(id self, SEL selector, FloatRect rect)
+ign_gframe(id s, SEL c, FloatRect r)
 {
-	dispatch_group_enter(mak4_calls());
-	(void)self;
-	(void)selector;
-	(void)rect;
-	dispatch_group_leave(mak4_calls());
+	ENT;
+	(void)s;
+	(void)c;
+	(void)r;
+	LV;
 }
 
 static id
-list_add(id self, SEL selector, uint32_t wid, Psn psn)
+list_add(id s, SEL c, uint32_t w, Psn p)
 {
-	id res;
+	id r;
 
-	dispatch_group_enter(mak4_calls());
-	res = ((id (*)(id, SEL, uint32_t, Psn))hooks[H_LIST_ADD].original)(
-		self, selector, wid, psn);
-	inflight_record(wid, psn, OP_MINIMIZE);
-	dispatch_group_leave(mak4_calls());
-	return res;
+	ENT;
+	r = CALL(H_LADD, id (*)(id, SEL, uint32_t, Psn), s, c, w, p);
+	inf_op(w, &p, OP_MIN);
+	LV;
+	return r;
 }
 
 static void
-list_remove(id self, SEL selector, uint32_t wid, Psn psn)
+list_rm(id s, SEL c, uint32_t w, Psn p)
 {
-	dispatch_group_enter(mak4_calls());
-	((void (*)(id, SEL, uint32_t, Psn))hooks[H_LIST_REMOVE].original)(
-		self, selector, wid, psn);
-	inflight_record(wid, psn, OP_RESTORE);
-	dispatch_group_leave(mak4_calls());
+	ENT;
+	CALL(H_LRM, void (*)(id, SEL, uint32_t, Psn), s, c, w, p);
+	inf_op(w, &p, OP_RST);
+	LV;
 }
 
 static void
-wa_set_system_frame(id self, SEL selector, CGRect rect)
-{
-	uint32_t wid;
-	CGRect bounds;
-	Psn psn;
-
-	dispatch_group_enter(mak4_calls());
-	wid = MSG(uint32_t, self, "wid");
-	bounds = MSG(CGRect, self, "frame");
-	if (!CGRectEqualToRect(rect, bounds) &&
-	    inflight_take(wid, OP_MINIMIZE, &psn))
-		resolve_wa_target(self, wid, psn, &rect, NULL);
-	((void (*)(id, SEL, CGRect))hooks[H_WA_FRAME].original)(self, selector,
-	                                                        rect);
-	dispatch_group_leave(mak4_calls());
-}
-
-static void
-wa_set_system_frame_from(id self, SEL selector, CGRect to, CGRect from)
+wa_frame(id s, SEL c, CGRect r)
 {
 	uint32_t wid;
 	Psn psn;
 
-	dispatch_group_enter(mak4_calls());
-	wid = MSG(uint32_t, self, "wid");
-	if (inflight_take(wid, OP_RESTORE, &psn))
-		resolve_wa_target(self, wid, psn, &from, NULL);
-	((void (*)(id, SEL, CGRect, CGRect))hooks[H_WA_RESTORE].original)(
-		self, selector, to, from);
-	dispatch_group_leave(mak4_calls());
+	ENT;
+	wid = MSG(uint32_t, s, "wid");
+	if (!CGRectEqualToRect(r, MSG(CGRect, s, "frame")) &&
+	    inf_op(wid, &psn, -OP_MIN))
+		resolve_wa(s, wid, psn, &r, NULL);
+	CALL(H_WFRM, void (*)(id, SEL, CGRect), s, c, r);
+	LV;
 }
 
 static void
-wa_genie_to(id self, SEL selector, CGRect rect, unsigned char dir,
-            unsigned char genie)
+wa_frame_from(id s, SEL c, CGRect to, CGRect from)
 {
 	uint32_t wid;
 	Psn psn;
-	int primary = genie ? OP_MINIMIZE : OP_RESTORE;
-	int alt = genie ? OP_RESTORE : OP_MINIMIZE;
 
-	dispatch_group_enter(mak4_calls());
-	wid = MSG(uint32_t, self, "wid");
-	if (take_or_owner_psn(wid, primary, alt, &psn))
-		resolve_wa_target(self, wid, psn, &rect, &dir);
-	else if (!validrect(rect))
-		rect = CGRectZero;
-	((void (*)(id, SEL, CGRect, unsigned char,
-	           unsigned char))hooks[H_WA_GENIE]
-	         .original)(self, selector, rect, dir, !!genie);
-	dispatch_group_leave(mak4_calls());
+	ENT;
+	wid = MSG(uint32_t, s, "wid");
+	if (inf_op(wid, &psn, -OP_RST))
+		resolve_wa(s, wid, psn, &from, NULL);
+	CALL(H_WRST, void (*)(id, SEL, CGRect, CGRect), s, c, to, from);
+	LV;
 }
 
 static void
-wa_suck_to(id self, SEL selector, CGRect rect, unsigned char suck)
+wa_genie(id s, SEL c, CGRect r, unsigned char d, unsigned char g)
 {
-	uint32_t wid;
-	Psn psn;
-	int primary = suck ? OP_MINIMIZE : OP_RESTORE;
-	int alt = suck ? OP_RESTORE : OP_MINIMIZE;
+	ENT;
+	resolve_anim(s, g, &r, &d);
+	CALL(H_WGEN, void (*)(id, SEL, CGRect, unsigned char, unsigned char),
+	     s, c, r, d, !!g);
+	LV;
+}
 
-	dispatch_group_enter(mak4_calls());
-	wid = MSG(uint32_t, self, "wid");
-	if (take_or_owner_psn(wid, primary, alt, &psn))
-		resolve_wa_target(self, wid, psn, &rect, NULL);
-	else if (!validrect(rect))
-		rect = CGRectZero;
-	((void (*)(id, SEL, CGRect, unsigned char))hooks[H_WA_SUCK].original)(
-		self, selector, rect, !!suck);
-	dispatch_group_leave(mak4_calls());
+static void
+wa_suck(id s, SEL c, CGRect r, unsigned char sk)
+{
+	ENT;
+	resolve_anim(s, sk, &r, NULL);
+	CALL(H_WSUCK, void (*)(id, SEL, CGRect, unsigned char), s, c, r, !!sk);
+	LV;
 }
 
 static int
-route(id tile)
+route(id t)
 {
-	struct Mak4MinimizeTarget target;
-	FloatRect frame;
-	id property, direction;
-	CGRect bounds, icon;
-	uint32_t window = MSG(uint32_t, tile, "wid");
-	Psn psn = MSG(Psn, tile, "owner");
+	struct Mak4MinimizeTarget tgt;
+	FloatRect f;
+	id prop;
+	CGRect b, ic;
+	uint32_t win = MSG(uint32_t, t, "wid");
+	Psn psn = MSG(Psn, t, "owner");
 
-	inflight_clear(window);
-	if (windowbounds(connection(), window, &bounds))
-		memcpy(&bounds, (char *)tile + bounds_offset, sizeof(bounds));
-	if (!query_target(psn, bounds, &target) ||
-	    !(property = MSG(id, (id)rectangle_class, "new"))) {
-		pthread_mutex_lock(&lock);
-		missing_targets++;
-		lastwindow = window;
-		pthread_mutex_unlock(&lock);
-		clear_tile_target(tile);
+	inf_op(win, NULL, 0);
+	if (wbounds(conn(), win, &b))
+		memcpy(&b, (char *)t + boff, sizeof(b));
+	if (!query_tgt(psn, b, &tgt) || !(prop = MID((id)rect_cls, "new"))) {
+		LK;
+		miss++;
+		lwin = win;
+		UL;
+		clr_tgt(t);
 		return 0;
 	}
-	icon = target.icon;
-	frame = (FloatRect){ CGRectGetMinX(icon), CGRectGetMinY(icon),
-	                     CGRectGetMaxX(icon), CGRectGetMaxY(icon) };
-	memcpy((char *)property + now_offset, &frame, sizeof(frame));
-	memcpy((char *)property + from_offset, &frame, sizeof(frame));
-	memcpy((char *)property + to_offset, &frame, sizeof(frame));
-	objc_setAssociatedObject(tile, &target_key, property,
-	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	direction = MSG1(id, CLS("NSNumber"), "numberWithLongLong:", long long,
-	                 target_direction(icon, target.screen));
-	objc_setAssociatedObject(tile, &direction_key, direction,
-	                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-	MSG(void, property, "release");
-	pthread_mutex_lock(&lock);
-	lasticon = icon;
-	lastwindow = window;
+	ic = tgt.icon;
+	f = (FloatRect){ CGRectGetMinX(ic), CGRectGetMinY(ic),
+	                 CGRectGetMaxX(ic), CGRectGetMaxY(ic) };
+	memcpy((char *)prop + noff, &f, sizeof(f));
+	memcpy((char *)prop + foff, &f, sizeof(f));
+	memcpy((char *)prop + toff, &f, sizeof(f));
+	ASSOC(t, &k_tgt, prop);
+	ASSOC(t, &k_dir,
+	      MSG1(id, CLS("NSNumber"), "numberWithLongLong:", long long,
+	           tgt_dir(ic, tgt.screen)));
+	MV(prop, "release");
+	LK;
+	licon = ic;
+	lwin = win;
 	routed++;
-	tile_routed++;
-	pthread_mutex_unlock(&lock);
+	tile_rt++;
+	UL;
 	return 1;
 }
 
 static void
-update_frame(id self, SEL selector)
+update_frame(id self, SEL s)
 {
-	id target, native;
-	int64_t saved_direction, direction;
-	void *dir_addr;
+	id tgt, nat;
+	int64_t saved, dir;
+	void *da;
 
-	dispatch_group_enter(mak4_calls());
-	if ((target = objc_getAssociatedObject(self, &target_key))) {
-		MSG(void, target, "retain");
-		native = MSG(id, object_getIvar(self, rectangle_ivar),
-		             "retain");
-		direction = MSG(long long,
-		                objc_getAssociatedObject(self, &direction_key),
-		                "longLongValue");
-		dir_addr = (char *)self + transformer_offset +
-		           offsetof(struct transformer, direction);
-		memcpy(&saved_direction, dir_addr, sizeof(saved_direction));
-		memcpy(dir_addr, &direction, sizeof(direction));
-		object_setIvar(self, rectangle_ivar, target);
-		((void (*)(id, SEL))hooks[H_FRAME].original)(self, selector);
-		object_setIvar(self, rectangle_ivar, native);
-		memcpy(dir_addr, &saved_direction, sizeof(saved_direction));
-		MSG(void, native, "release");
-		MSG(void, target, "release");
-		pthread_mutex_lock(&lock);
-		memcpy(&lastframe, (char *)self + image_offset,
-		       sizeof(lastframe));
-		frames++;
-		pthread_mutex_unlock(&lock);
+	ENT;
+	if ((tgt = objc_getAssociatedObject(self, &k_tgt))) {
+		MV(tgt, "retain");
+		nat = MID(object_getIvar(self, rect_iv), "retain");
+		dir = MSG(long long, objc_getAssociatedObject(self, &k_dir),
+		          "longLongValue");
+		da = (char *)self + xoff + offsetof(struct xform, dir);
+		memcpy(&saved, da, sizeof(saved));
+		memcpy(da, &dir, sizeof(dir));
+		object_setIvar(self, rect_iv, tgt);
+		CALL(H_FRM, void (*)(id, SEL), self, s);
+		object_setIvar(self, rect_iv, nat);
+		memcpy(da, &saved, sizeof(saved));
+		MV(nat, "release");
+		MV(tgt, "release");
+		LK;
+		memcpy(&lframe, (char *)self + ioff, sizeof(lframe));
+		frms++;
+		UL;
 	} else {
-		((void (*)(id, SEL))hooks[H_FRAME].original)(self, selector);
+		CALL(H_FRM, void (*)(id, SEL), self, s);
 	}
-	dispatch_group_leave(mak4_calls());
+	LV;
 }
 
 static void
-end(id self, SEL selector)
+end(id self, SEL s)
 {
-	dispatch_group_enter(mak4_calls());
-	pthread_mutex_lock(&lock);
-	if (objc_getAssociatedObject(self, &active_key)) {
-		objc_setAssociatedObject(self, &active_key, nil,
-		                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		__atomic_sub_fetch(&pending, 1, __ATOMIC_RELEASE);
-		MSG1(void, live, "removeObject:", id, self);
-		snapshot_live();
-	}
-	clear_tile_target(self);
-	pthread_mutex_unlock(&lock);
-	((void (*)(id, SEL))hooks[H_END].original)(self, selector);
-	dispatch_group_leave(mak4_calls());
+	ENT;
+	LK;
+	live_set(self, 0);
+	UL;
+	CALL(H_END, void (*)(id, SEL), self, s);
+	LV;
 }
 
 static void
-begin(id self, SEL selector, double duration, unsigned char minimizing,
-      unsigned char animate)
+begin(id self, SEL s, double dur, unsigned char min, unsigned char anim)
 {
-	dispatch_group_enter(mak4_calls());
-	animate = (unsigned char)(route(self) && animate);
-	pthread_mutex_lock(&lock);
-	if (!objc_getAssociatedObject(self, &active_key)) {
-		objc_setAssociatedObject(self, &active_key,
-		                         MSG(id, CLS("NSNull"), "null"),
-		                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		MSG1(void, live, "addObject:", id, self);
-		snapshot_live();
-		__atomic_add_fetch(&pending, 1, __ATOMIC_RELEASE);
-	}
-	pthread_mutex_unlock(&lock);
-	((void (*)(id, SEL, double, unsigned char,
-	           unsigned char))hooks[H_BEGIN]
-	         .original)(self, selector, duration, !!minimizing, !!animate);
-	dispatch_group_leave(mak4_calls());
+	ENT;
+	anim = (unsigned char)(route(self) && anim);
+	LK;
+	live_set(self, 1);
+	UL;
+	CALL(H_BEG, void (*)(id, SEL, double, unsigned char, unsigned char),
+	     self, s, dur, !!min, !!anim);
+	LV;
 }
 
-static struct hook_slot hooks[H_COUNT] = {
-	{
-		"DOCKWindowTile",
-		"beginMinMax:minimizing:animate:",
-		"v32@0:8d16B24B28",
-		(IMP)begin,
-		NULL,
-		NULL,
-	},
-	{
-		"DOCKWindowTile",
-		"updateTransition",
-		"v16@0:8",
-		(IMP)update_frame,
-		NULL,
-		NULL,
-	},
-	{
-		"DOCKWindowTile",
-		"endMinMax",
-		"v16@0:8",
-		(IMP)end,
-		NULL,
-		NULL,
-	},
-	{
-		"Tile",
-		"setGlobalFrame:",
-		"v32@0:8{FloatRect=ffff}16",
-		(IMP)ignore_global_frame,
-		NULL,
-		NULL,
-	},
-	{
-		"_TtC8DockCore19MinimizedWindowList",
-		"addWithWid:for:",
-		"@28@0:8I16{CPSProcessSerNum=II}20",
-		(IMP)list_add,
-		NULL,
-		NULL,
-	},
-	{
-		"_TtC8DockCore19MinimizedWindowList",
-		"removeWithWid:for:",
-		"v28@0:8I16{CPSProcessSerNum=II}20",
-		(IMP)list_remove,
-		NULL,
-		NULL,
-	},
-	{
-		"WAWindow",
-		"setSystemFrame:",
-		"v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
-		(IMP)wa_set_system_frame,
-		NULL,
-		NULL,
-	},
-	{
-		"WAWindow",
-		"setSystemFrame:from:",
-		"v80@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"
-		"{CGRect={CGPoint=dd}{CGSize=dd}}48",
-		(IMP)wa_set_system_frame_from,
-		NULL,
-		NULL,
-	},
-	{
-		"WAWindow",
-		"genieTo:direction:genie:",
-		"v56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16C48B52",
-		(IMP)wa_genie_to,
-		NULL,
-		NULL,
-	},
-	{
-		"WAWindow",
-		"suckTo:suck:",
-		"v52@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16B48",
-		(IMP)wa_suck_to,
-		NULL,
-		NULL,
-	},
+static const struct {
+	const char *cls, *sel, *enc;
+	IMP rep;
+} hspecs[HN] = {
+	{ "DOCKWindowTile",
+	  "beginMinMax:minimizing:animate:", "v32@0:8d16B24B28", (IMP)begin },
+	{ "DOCKWindowTile", "updateTransition", EV, (IMP)update_frame },
+	{ "DOCKWindowTile", "endMinMax", EV, (IMP)end },
+	{ "Tile", "setGlobalFrame:", "v32@0:8{FloatRect=ffff}16",
+	  (IMP)ign_gframe },
+	{ "_TtC8DockCore19MinimizedWindowList",
+	  "addWithWid:for:", "@28@0:8I16" EPSN "20", (IMP)list_add },
+	{ "_TtC8DockCore19MinimizedWindowList",
+	  "removeWithWid:for:", "v28@0:8I16" EPSN "20", (IMP)list_rm },
+	{ "WAWindow", "setSystemFrame:", "v48@0:8" ERECT "16", (IMP)wa_frame },
+	{ "WAWindow", "setSystemFrame:from:", "v80@0:8" ERECT "16" ERECT "48",
+	  (IMP)wa_frame_from },
+	{ "WAWindow", "genieTo:direction:genie:", "v56@0:8" ERECT "16C48B52",
+	  (IMP)wa_genie },
+	{ "WAWindow", "suckTo:suck:", "v52@0:8" ERECT "16B48", (IMP)wa_suck }
 };
 
 const char *
 mak4_minimize_status(void)
 {
-	static char text[320];
-	int tile_hook, mta_hook;
+	static char txt[320];
+	int th, mh;
 
-	pthread_mutex_lock(&lock);
-	tile_hook =
-		hooks[H_BEGIN].method &&
-		method_getImplementation(hooks[H_BEGIN].method) == (IMP)begin;
-	mta_hook = hooks[H_WA_GENIE].method &&
-	           method_getImplementation(hooks[H_WA_GENIE].method) ==
-	                   (IMP)wa_genie_to;
-	snprintf(text, sizeof(text),
+	LK;
+	th = hs[H_BEG].m &&
+	     method_getImplementation(hs[H_BEG].m) == (IMP)begin;
+	mh = hs[H_WGEN].m &&
+	     method_getImplementation(hs[H_WGEN].m) == (IMP)wa_genie;
+	snprintf(txt, sizeof(txt),
 	         "minimize mode=on-demand queries=%lu routed=%lu mta=%lu "
-	         "tile=%lu "
-	         "missing=%lu cleared=%lu last=%u icon=%g,%g %gx%g hook=%d "
-	         "mta_hook=%d frames=%lu rendered=%g,%g,%g,%g pending=%u",
-	         queries, routed, mta_routed, tile_routed, missing_targets,
-	         native_cleared, lastwindow, lasticon.origin.x,
-	         lasticon.origin.y, lasticon.size.width, lasticon.size.height,
-	         tile_hook, mta_hook, frames, lastframe.left, lastframe.top,
-	         lastframe.right, lastframe.bottom, mak4_minimize_pending());
-	pthread_mutex_unlock(&lock);
-	return text;
+	         "tile=%lu missing=%lu cleared=%lu last=%u icon=%g,%g %gx%g "
+	         "hook=%d mta_hook=%d frames=%lu rendered=%g,%g,%g,%g "
+	         "pending=%u",
+	         queries, routed, mta_rt, tile_rt, miss, cleared, lwin,
+	         licon.origin.x, licon.origin.y, licon.size.width,
+	         licon.size.height, th, mh, frms, lframe.left, lframe.top,
+	         lframe.right, lframe.bottom, mak4_minimize_pending());
+	UL;
+	return txt;
 }
 
 static int
-resolve_contracts(id bar, Method *methods, const char **error)
+resolve(id bar, Method *ms, const char **err)
 {
-	Class wtile = objc_getClass("DOCKWindowTile");
-	Class wa = objc_getClass("WAWindow");
-	Class bar_cls = bar ? object_getClass(bar) : Nil;
-	Ivar bounds, global_bounds, now, from, to, image, transformer;
-	const char *frect =
-		"{FloatRect=\"left\"f\"top\"f\"right\"f\"bottom\"f}";
-	const char *crect = "{CGRect=";
+	static const struct {
+		unsigned c;
+		const char *n, *e;
+		size_t pfx;
+		ptrdiff_t *off;
+	} ivs[7] = {
+		{ 0, "_globalBounds", "{CGRect=", 8, &gboff },
+		{ 1, "_windowRect", "{CGRect=", 8, &boff },
+		{ 2, "_now", EFRECT, 0, &noff },
+		{ 2, "_from", EFRECT, 0, &foff },
+		{ 2, "_to", EFRECT, 0, &toff },
+		{ 1, "_imageRect", EFRECT, 0, &ioff },
+		{ 1, "_transformer",
+		  "{Transformer=\"tileBuild\"f\"direction\"q\"tinyWindow\"B}",
+		  0, &xoff }
+	};
+	static const struct {
+		unsigned c;
+		const char *sel, *enc;
+	} mr[8] = { { 1, "updateTransing", EV },
+	            { 1, "wid", "I16@0:8" },
+	            { 1, "owner", EPSN "16@0:8" },
+	            { 3, "wid", "I16@0:8" },
+	            { 3, "frame", ERECT "16@0:8" },
+	            { 4, "tiles", "@16@0:8" },
+	            { 4, "miniWindowTiles", "@16@0:8" },
+	            { 4, "setNeedUpdate:", "v20@0:8B16" } };
+	Class c[5];
+	const char *e;
+	Ivar iv;
 	size_t i;
 
-	tile_base_class = objc_getClass("Tile");
-	rectangle_class = objc_getClass("DockFloatRectAnimatedProperty");
-	rectangle_ivar = class_getInstanceVariable(tile_base_class, "_rect");
-	global_bounds =
-		class_getInstanceVariable(tile_base_class, "_globalBounds");
-	bounds = class_getInstanceVariable(wtile, "_windowRect");
-	now = class_getInstanceVariable(rectangle_class, "_now");
-	from = class_getInstanceVariable(rectangle_class, "_from");
-	to = class_getInstanceVariable(rectangle_class, "_to");
-	image = class_getInstanceVariable(wtile, "_imageRect");
-	transformer = class_getInstanceVariable(wtile, "_transformer");
-	connection = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
-	windowbounds = dlsym(RTLD_DEFAULT, "CGSGetScreenRectForWindow");
-	window_owner = dlsym(RTLD_DEFAULT, "CPSGetWindowOwner");
-	if (!tile_base_class || !wtile || !wa || !rectangle_class || !bounds ||
-	    !global_bounds || !rectangle_ivar || !now || !from || !to ||
-	    !image || !transformer || !connection || !windowbounds ||
-	    !dock_method(wtile, "updateTransing", "v16@0:8") ||
-	    !dock_method(wtile, "wid", "I16@0:8") ||
-	    !dock_method(wtile, "owner", "{CPSProcessSerNum=II}16@0:8") ||
-	    !dock_method(wa, "wid", "I16@0:8") ||
-	    !dock_method(wa, "frame",
-	                 "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8") ||
-	    strncmp(ivar_getTypeEncoding(global_bounds), crect, 8) ||
-	    strncmp(ivar_getTypeEncoding(bounds), crect, 8) ||
-	    strcmp(ivar_getTypeEncoding(rectangle_ivar),
-	           "@\"DockFloatRectAnimatedProperty\"") ||
-	    strcmp(ivar_getTypeEncoding(now), frect) ||
-	    strcmp(ivar_getTypeEncoding(from), frect) ||
-	    strcmp(ivar_getTypeEncoding(to), frect) ||
-	    strcmp(ivar_getTypeEncoding(image), frect) ||
-	    strcmp(ivar_getTypeEncoding(transformer),
-	           "{Transformer="
-	           "\"tileBuild\"f\"direction\"q\"tinyWindow\"B}"))
-		return (*error = "Dock minimize target contract unavailable"),
-		       -1;
-	if (bar && (!dock_method(bar_cls, "tiles", "@16@0:8") ||
-	            !dock_method(bar_cls, "miniWindowTiles", "@16@0:8") ||
-	            !dock_method(bar_cls, "setNeedUpdate:", "v20@0:8B16")))
-		return (*error = "Dock bar tile contract unavailable"), -1;
-	for (i = 0; i < H_COUNT; i++) {
-		Class c = objc_getClass(hooks[i].cls);
-
-		if (!(methods[i] = dock_method(c, hooks[i].sel, hooks[i].enc)))
-			return (*error = "Dock minimize method contract "
-			                 "unavailable"),
-			       -1;
+	c[0] = tile_cls = objc_getClass("Tile");
+	c[1] = objc_getClass("DOCKWindowTile");
+	c[2] = rect_cls = objc_getClass("DockFloatRectAnimatedProperty");
+	c[3] = objc_getClass("WAWindow");
+	c[4] = bar ? object_getClass(bar) : Nil;
+	conn = dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+	wbounds = dlsym(RTLD_DEFAULT, "CGSGetScreenRectForWindow");
+	wowner = dlsym(RTLD_DEFAULT, "CPSGetWindowOwner");
+	iv = c[0] ? class_getInstanceVariable(c[0], "_rect") : NULL;
+	e = iv ? ivar_getTypeEncoding(iv) : NULL;
+	rect_iv = e && !strcmp(e, "@\"DockFloatRectAnimatedProperty\"") ? iv :
+	                                                                  NULL;
+	if (!c[0] || !c[1] || !c[2] || !c[3] || !conn || !wbounds || !rect_iv)
+		F("Dock minimize target contract unavailable");
+	for (i = 0; i < 7; i++) {
+		iv = class_getInstanceVariable(c[ivs[i].c], ivs[i].n);
+		e = iv ? ivar_getTypeEncoding(iv) : NULL;
+		if (!e || (ivs[i].pfx ? strncmp(e, ivs[i].e, ivs[i].pfx) :
+		                        strcmp(e, ivs[i].e)))
+			F("Dock minimize target contract unavailable");
+		*ivs[i].off = ivar_getOffset(iv);
 	}
-	global_bounds_offset = ivar_getOffset(global_bounds);
-	bounds_offset = ivar_getOffset(bounds);
-	now_offset = ivar_getOffset(now);
-	from_offset = ivar_getOffset(from);
-	to_offset = ivar_getOffset(to);
-	image_offset = ivar_getOffset(image);
-	transformer_offset = ivar_getOffset(transformer);
+	for (i = 0; i < (bar ? 8U : 5U); i++)
+		if (!dock_method(c[mr[i].c], mr[i].sel, mr[i].enc))
+			F(mr[i].c == 4 ? "Dock bar tile contract unavailable" :
+			                 "Dock minimize target unavailable");
+	for (i = 0; i < HN; i++)
+		if (!(ms[i] = dock_method(objc_getClass(hspecs[i].cls),
+		                          hspecs[i].sel, hspecs[i].enc)))
+			F("Dock minimize method unavailable");
 	return 0;
 }
 
 int
-mak4_minimize_start_for(id bar, CFStringRef host_name, const char **error)
+mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 {
-	Method methods[H_COUNT];
+	Method ms[HN];
 	size_t i;
 
-	if (active)
+	if (act)
 		return 0;
-	if (!host_name)
-		return (*error = "Missing minimize target host name"), -1;
-	if (resolve_contracts(bar, methods, error))
+	if (!host)
+		F("Missing minimize target host name");
+	if (resolve(bar, ms, err))
 		return -1;
-	if (!(live = MSG(id, CLS("NSMutableSet"), "new")))
-		return (*error = "Cannot create panel transition registry"),
-		       -1;
-	pthread_mutex_lock(&lock);
-	target_host = CFStringCreateCopy(NULL, host_name);
-	dock_bar = bar ? MSG(id, bar, "retain") : nil;
-	memset(inflights, 0, sizeof(inflights));
-	queries = routed = mta_routed = tile_routed = 0;
-	missing_targets = native_cleared = frames = 0;
-	lastwindow = 0;
-	lasticon = CGRectZero;
-	lastframe = (FloatRect){ 0 };
-	for (i = 0; i < H_COUNT; i++) {
-		hooks[i].method = methods[i];
-		hooks[i].original = method_getImplementation(methods[i]);
-		method_setImplementation(methods[i], hooks[i].replacement);
+	if (!(live = MID(CLS("NSMutableSet"), "new")))
+		F("Cannot create panel transition registry");
+	LK;
+	thost = CFStringCreateCopy(NULL, host);
+	dbar = bar ? MID(bar, "retain") : nil;
+	memset(infs, 0, sizeof(infs));
+	queries = routed = mta_rt = tile_rt = miss = cleared = frms = 0;
+	lwin = 0;
+	licon = CGRectZero;
+	lframe = (FloatRect){ 0 };
+	for (i = 0; i < HN; i++) {
+		hs[i].m = ms[i];
+		hs[i].orig = method_getImplementation(ms[i]);
+		method_setImplementation(ms[i], hspecs[i].rep);
 	}
-	active = 1;
-	pthread_mutex_unlock(&lock);
-	if (dock_bar) {
-		clear_tile_array(MSG(id, dock_bar, "tiles"));
-		clear_tile_array(MSG(id, dock_bar, "miniWindowTiles"));
+	act = 1;
+	UL;
+	if (dbar) {
+		clear_tiles(MID(dbar, "tiles"));
+		clear_tiles(MID(dbar, "miniWindowTiles"));
 	}
 	return 0;
 }
 
 int
-mak4_minimize_start(id bar, const char **error)
+mak4_minimize_start(id bar, const char **err)
 {
-	return mak4_minimize_start_for(bar, CFSTR("org.mak4.panel.host"),
-	                               error);
+	return mak4_minimize_start_for(bar, CFSTR("org.mak4.panel.host"), err);
 }
 
 int
 mak4_minimize_active(void)
 {
-	return __atomic_load_n(&active, __ATOMIC_ACQUIRE);
+	return __atomic_load_n(&act, __ATOMIC_ACQUIRE);
 }
 
 unsigned
 mak4_minimize_pending(void)
 {
-	return __atomic_load_n(&pending, __ATOMIC_ACQUIRE);
+	return __atomic_load_n(&pend, __ATOMIC_ACQUIRE);
 }
 
 unsigned
 mak4_minimize_service(void)
 {
-	id snapshot;
-	unsigned long i, count;
+	id s;
+	unsigned long i, n;
 
-	dispatch_group_enter(mak4_calls());
-	pthread_mutex_lock(&lock);
-	snapshot = MSG(id, live_snapshot, "retain");
-	pthread_mutex_unlock(&lock);
-	count = MSG(unsigned long, snapshot, "count");
-	for (i = 0; i < count; i++) {
-		id tile =
-			MSG1(id, snapshot, "objectAtIndex:", unsigned long, i);
+	ENT;
+	LK;
+	s = MID(snap, "retain");
+	UL;
+	for (i = 0, n = mak4_count(s); i < n; i++) {
+		id t = mak4_at(s, i);
 
-		MSG(void, tile, "updateTransing");
-		MSG(void, tile, "updateTransition");
+		MV(t, "updateTransing");
+		MV(t, "updateTransition");
 	}
-	MSG(void, snapshot, "release");
-	dispatch_group_leave(mak4_calls());
-	return (unsigned)count;
+	MV(s, "release");
+	LV;
+	return (unsigned)n;
 }
 
 int
 mak4_minimize_stop(void)
 {
-	id tiles, bar_to_update;
-	unsigned long i, count;
+	id tiles, upd;
+	unsigned long i, n;
 	size_t h;
 
-	if (!active)
+	if (!act)
 		return 0;
-	pthread_mutex_lock(&lock);
-	for (h = 0; h < H_COUNT; h++) {
-		if (hooks[h].method) {
-			method_setImplementation(hooks[h].method,
-			                         hooks[h].original);
-			hooks[h].method = NULL;
+	LK;
+	for (h = 0; h < HN; h++)
+		if (hs[h].m) {
+			method_setImplementation(hs[h].m, hs[h].orig);
+			hs[h].m = NULL;
 		}
-	}
-	tiles = MSG(id, live, "allObjects");
-	count = MSG(unsigned long, tiles, "count");
-	for (i = 0; i < count; i++) {
-		id tile = MSG1(id, tiles, "objectAtIndex:", unsigned long, i);
+	tiles = MID(live, "allObjects");
+	for (i = 0, n = mak4_count(tiles); i < n; i++) {
+		id t = mak4_at(tiles, i);
 
-		objc_setAssociatedObject(tile, &active_key, nil,
-		                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-		clear_tile_target(tile);
+		ASSOC(t, &k_act, nil);
+		clr_tgt(t);
 	}
-	MSG(void, live, "release");
-	live = nil;
-	MSG(void, live_snapshot, "release");
-	live_snapshot = nil;
-	__atomic_store_n(&pending, 0, __ATOMIC_RELEASE);
-	memset(inflights, 0, sizeof(inflights));
-	if (target_host) {
-		CFRelease(target_host);
-		target_host = NULL;
+	MV(live, "release");
+	MV(snap, "release");
+	live = snap = nil;
+	__atomic_store_n(&pend, 0, __ATOMIC_RELEASE);
+	memset(infs, 0, sizeof(infs));
+	if (thost) {
+		CFRelease(thost);
+		thost = NULL;
 	}
-	bar_to_update = dock_bar;
-	dock_bar = nil;
-	active = 0;
-	pthread_mutex_unlock(&lock);
-	if (bar_to_update) {
-		MSG1(void, bar_to_update, "setNeedUpdate:", unsigned char, 1);
-		MSG(void, bar_to_update, "release");
+	upd = dbar;
+	dbar = nil;
+	act = 0;
+	UL;
+	if (upd) {
+		MV1(upd, "setNeedUpdate:", unsigned char, 1);
+		MV(upd, "release");
 	}
 	return 0;
 }

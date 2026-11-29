@@ -22,25 +22,25 @@
 #include "port.h"
 #include "server-handoff.h"
 
-enum {
-	HOOK_FRAME,
-	HOOK_ORIENTATION,
-	HOOK_APPEARANCE,
-	HOOK_MATERIAL,
-	HOOK_BORDER,
-	HOOK_SCALE,
-	HOOK_DISPLAY,
-	HOOK_FORCE,
-	HOOK_ACTIVATE,
-	HOOK_HDR,
-	HOOK_ICON_APPEARANCE,
-	HOOK_COUNT
+#define EV "v16@0:8"
+#define MID(o, s) MSG(id, (o), (s))
+#define MV(o, s) MSG(void, (o), (s))
+#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
+#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
+#define E(...) fail_err(__VA_ARGS__)
+#define R(rc, ...) reply(out, rc, __VA_ARGS__)
+#define CMD(s) (!strcmp(cmd, s))
+#define TX_BEG()                                                            \
+        do {                                                                \
+                MV(CLS("CATransaction"), "begin");                          \
+                MV1(CLS("CATransaction"), "setDisableActions:", BOOL, YES); \
+        } while (0)
+#define TX_END() MV(CLS("CATransaction"), "commit")
+
+struct hook_spec {
+	const char *sel, *enc;
+	IMP rep;
 };
-static struct dock_hook {
-	const char *selector, *encoding;
-	IMP replacement;
-	struct mak4_hook hook;
-} hooks[HOOK_COUNT];
 
 static struct {
 	id dock, floor, layer, glass_root;
@@ -53,274 +53,344 @@ static struct {
 } state = { nil, nil, nil, nil, NULL, NULL, { { 0, 0 }, { 0, 0 } },
             -1,  1,   0,   0.0, 0 };
 
+static const char *const sides[3] = { "south", "west", "east" };
 static struct mak4_frame_assets *assets;
 static char *asset_path, last_error[256];
 static dispatch_source_t settle_timer;
-static int display_changed = 1, display_registered, unload_pending;
+static int disp_chg = 1, disp_reg, unload_pend;
+static const struct hook_spec hspecs[];
+static struct mak4_hook hooks[11];
 
-static int fail_err(const char *fmt, ...) {
+static int
+fail_err(const char *fmt, ...)
+{
 	va_list ap;
-	va_start(ap, fmt); vsnprintf(last_error, sizeof(last_error), fmt, ap); va_end(ap);
-	if (!last_error[0]) snprintf(last_error, sizeof(last_error), "Unknown failure");
+
+	va_start(ap, fmt);
+	vsnprintf(last_error, sizeof(last_error), fmt, ap);
+	va_end(ap);
+	if (!last_error[0])
+		snprintf(last_error, sizeof(last_error), "Unknown failure");
 	return -1;
 }
 
-static int reply(struct mak4_port_buf *out, int rc, const char *fmt, ...) {
+static int
+reply(struct mak4_port_buf *out, int rc, const char *fmt, ...)
+{
 	char *s = NULL;
 	va_list ap;
+
 	va_start(ap, fmt);
-	if (vasprintf(&s, fmt, ap) > 0 && s) mak4_port_buf_append(out, s, strlen(s));
-	va_end(ap); free(s);
+	if (vasprintf(&s, fmt, ap) > 0 && s)
+		mak4_port_buf_append(out, s, strlen(s));
+	va_end(ap);
+	free(s);
 	return rc;
 }
 
-static void tx_begin(void) { MSG(void, CLS("CATransaction"), "begin"); MSG1(void, CLS("CATransaction"), "setDisableActions:", BOOL, YES); }
-static void tx_commit(void) { MSG(void, CLS("CATransaction"), "commit"); }
-static void display_reconfigured(CGDirectDisplayID id, CGDisplayChangeSummaryFlags f, void *c) { (void)id; (void)f; (void)c; __atomic_store_n(&display_changed, 1, __ATOMIC_RELEASE); }
-static const char *side_of(int ori) { return ori == 0 ? "south" : ori == 1 ? "west" : "east"; }
-
-static int cfstring_eq(id obj, const char *lit) {
-	char buf[256];
-	return obj && CFGetTypeID((CFTypeRef)obj) == CFStringGetTypeID() &&
-	    CFStringGetCString((CFStringRef)obj, buf, sizeof(buf), kCFStringEncodingUTF8) && !strcmp(buf, lit);
+static int
+reply_res(struct mak4_port_buf *out, int fail, const char *ok, const char *err)
+{
+	return fail ? R(1, "ERROR: %s\n", err) : R(0, "PASS: %s\n", ok);
 }
 
-static int read_ivar(id obj, const char *name, void *out, size_t size, int is_obj) {
-	Ivar iv = obj ? class_getInstanceVariable(object_getClass(obj), name) : NULL;
+static void
+disp_cb(CGDirectDisplayID id, CGDisplayChangeSummaryFlags f, void *c)
+{
+	(void)id;
+	(void)f;
+	(void)c;
+	__atomic_store_n(&disp_chg, 1, __ATOMIC_RELEASE);
+}
+
+static int
+cf_eq(id o, const char *s)
+{
+	char b[256];
+
+	return o && CFGetTypeID((CFTypeRef)o) == CFStringGetTypeID() &&
+	       CFStringGetCString((CFStringRef)o, b, sizeof(b),
+	                          kCFStringEncodingUTF8) &&
+	       !strcmp(b, s);
+}
+
+static int
+rd_iv(id o, const char *n, void *out, size_t sz, int is_obj)
+{
+	Ivar iv = o ? class_getInstanceVariable(object_getClass(o), n) : NULL;
 	const char *enc = iv ? ivar_getTypeEncoding(iv) : NULL;
-	if (!enc || (is_obj ? (enc[0] != '@' && enc[0] != '\0') : (enc[0] != '\0' && strcmp(enc, "q")))) return -1;
-	if (is_obj && enc[0] == '@') *(id *)out = object_getIvar(obj, iv);
-	else memcpy(out, (const char *)obj + ivar_getOffset(iv), size);
+
+	if (!enc || (is_obj ? (enc[0] != '@' && enc[0] != '\0') :
+	                      (enc[0] != '\0' && strcmp(enc, "q"))))
+		return -1;
+	if (is_obj && enc[0] == '@')
+		*(id *)out = object_getIvar(o, iv);
+	else
+		memcpy(out, (const char *)o + ivar_getOffset(iv), sz);
 	return 0;
 }
 
-static int find_floor(id dock_bar, int required, id *out_floor) {
-	Class tx_cls = objc_getClass("DOCKInstallTransaction"), tile_cls = objc_getClass("DOCKDesktopTile");
-	Class floor_cls = objc_getClass("_TtC8DockCore16ModernFloorLayer");
-	id bar_floor = nil, finder_floor = nil, tx, rows, finder = nil, layer;
-	Ivar layer_iv;
+static int
+find_floor(id bar, int req, id *out)
+{
+	Class tc = objc_getClass("DOCKInstallTransaction"),
+	      uc = objc_getClass("DOCKDesktopTile"),
+	      fc = objc_getClass("_TtC8DockCore16ModernFloorLayer");
+	id bf = nil, ff = nil, t, rows, fnd = nil, l;
+	Ivar liv;
+	unsigned long i, n;
 
-	*out_floor = nil;
-	if (!floor_cls) return fail_err("Missing DockCore.ModernFloorLayer class");
-	if (read_ivar(dock_bar, "floorLayer", &bar_floor, sizeof(bar_floor), 1)) return fail_err("Missing DockBar floorLayer field");
-	if (bar_floor && !MSG1(BOOL, bar_floor, "isKindOfClass:", id, (id)floor_cls)) return fail_err("DockBar floorLayer is not ModernFloorLayer");
-	if (!tx_cls || !tile_cls || !dock_method(tx_cls, "dockContents", "@16@0:8") || !dock_method(tx_cls, "tileForIdentifer:", "@20@0:8i16"))
-		return fail_err("Unsupported Dock transaction API");
-	if (!(tx = MSG(id, tx_cls, "new"))) return fail_err("Cannot create Dock transaction");
-	rows = MSG(id, tx, "dockContents");
-	for (unsigned long i = 0, n = mak4_count(rows); i < n; i++) {
-		id row = mak4_at(rows, i), num;
-		if (cfstring_eq(MSG1(id, row, "objectForKey:", id, STR("type")), "finder")) {
-			if ((num = MSG1(id, row, "objectForKey:", id, STR("id"))))
-				finder = MSG1(id, tx, "tileForIdentifer:", int, MSG(int, num, "intValue"));
+	*out = nil;
+	if (!fc)
+		return E("Missing ModernFloorLayer class");
+	if (rd_iv(bar, "floorLayer", &bf, sizeof(bf), 1))
+		return E("Missing DockBar floorLayer field");
+	if (bf && !MSG1(BOOL, bf, "isKindOfClass:", id, (id)fc))
+		return E("Invalid DockBar floorLayer type");
+	if (!tc || !uc || !dock_method(tc, "dockContents", "@16@0:8") ||
+	    !dock_method(tc, "tileForIdentifer:", "@20@0:8i16"))
+		return E("Unsupported Dock transaction API");
+	if (!(t = MID(tc, "new")))
+		return E("Cannot create Dock transaction");
+	rows = MID(t, "dockContents");
+	for (i = 0, n = mak4_count(rows); i < n; i++) {
+		id r = mak4_at(rows, i), num;
+
+		if (cf_eq(mak4_get(r, "type"), "finder")) {
+			if ((num = mak4_get(r, "id")))
+				fnd = MSG1(id, t, "tileForIdentifer:", int,
+				           MSG(int, num, "intValue"));
 			break;
 		}
 	}
-	MSG(void, tx, "release");
-	if (!finder || !MSG1(BOOL, finder, "isKindOfClass:", id, (id)tile_cls) ||
-	    !cfstring_eq(MSG(id, finder, "bundleIdentifier"), "com.apple.finder"))
-		return fail_err("Finder identity mismatch");
-	if (!(layer_iv = class_getInstanceVariable(object_getClass(finder), "_layer"))) return fail_err("Missing Dock tile _layer field");
-	if ((layer = object_getIvar(finder, layer_iv))) {
-		while (MSG(id, layer, "superlayer")) layer = MSG(id, layer, "superlayer");
-		rows = MSG(id, layer, "sublayers");
-		for (unsigned long i = 0, n = mak4_count(rows); i < n && !finder_floor; i++)
-			if (MSG1(BOOL, mak4_at(rows, i), "isKindOfClass:", id, (id)floor_cls)) finder_floor = mak4_at(rows, i);
+	MV(t, "release");
+	if (!fnd || !MSG1(BOOL, fnd, "isKindOfClass:", id, (id)uc) ||
+	    !cf_eq(MID(fnd, "bundleIdentifier"), "com.apple.finder"))
+		return E("Finder identity mismatch");
+	if (!(liv = class_getInstanceVariable(object_getClass(fnd), "_layer")))
+		return E("Missing Dock tile _layer field");
+	if ((l = object_getIvar(fnd, liv))) {
+		while (MID(l, "superlayer"))
+			l = MID(l, "superlayer");
+		rows = MID(l, "sublayers");
+		for (i = 0, n = mak4_count(rows); i < n && !ff; i++)
+			if (MSG1(BOOL, mak4_at(rows, i), "isKindOfClass:", id,
+			         (id)fc))
+				ff = mak4_at(rows, i);
 	}
-	if (finder_floor && bar_floor && finder_floor != bar_floor) return fail_err("Could not match DockBar floorLayer to Dock root tree");
-	*out_floor = bar_floor ? bar_floor : finder_floor;
-	return (required && !*out_floor) ? fail_err("Could not identify the live Dock floor") : 0;
+	if (ff && bf && ff != bf)
+		return E("DockBar floorLayer root mismatch");
+	*out = bf ? bf : ff;
+	return (req && !*out) ? E("Missing live Dock floor") : 0;
 }
 
 static CGRect
 expected_hit_frame(CGRect b, int ori)
 {
-	if (ori == 0) {
+	if (!ori) {
 		b.origin.y -= 10.0;
 		b.size.height += 5.0;
-	} else if (ori == 1) {
-		b.origin.x -= 10.0;
-		b.size.width += 5.0;
 	} else {
-		b.origin.x += 5.0;
+		b.origin.x += ori == 1 ? -10.0 : 5.0;
 		b.size.width += 5.0;
 	}
 	return b;
 }
 
 static int
-inspect_floor(id floor, int *out_ori, id *out_gc, id *out_root, id *out_hit,
-              CGRect *out_frame)
+inspect_floor(id fl, int *ori_o, id *gc_o, id *rt_o, id *hit_o, CGRect *fr_o)
 {
-	static const char *const siblings[3] = { "hitTestLayer",
-	                                         "separatorLayer",
-	                                         "recentSeparatorLayer" };
-	Class layer_cls = objc_getClass("CALayer");
-	int64_t ori = -1;
-	id gc = nil, root = nil, hit = nil, sib = nil, parent;
+	static const char *const sibs[3] = { "hitTestLayer", "separatorLayer",
+	                                     "recentSeparatorLayer" };
+	Class lc = objc_getClass("CALayer");
+	int64_t o = -1;
+	id gc = nil, rt = nil, hit = nil, sib = nil, par;
 	CGRect f;
 	size_t i;
 
-	if (!floor || !layer_cls)
-		return fail_err("Missing Dock floor layer");
-	if (read_ivar(floor, "orientation", &ori, sizeof(ori), 0) || ori < 0 ||
-	    ori > 2)
-		return fail_err("Unsupported Dock orientation");
-	if (read_ivar(floor, "glassController", &gc, sizeof(gc), 1) || !gc ||
-	    read_ivar(gc, "rootLayer", &root, sizeof(root), 1) || !root ||
-	    !MSG1(BOOL, root, "isKindOfClass:", id, (id)layer_cls))
-		return fail_err("Missing ModernFloorLayer glass rootLayer");
+	if (!fl || !lc)
+		return E("Missing Dock floor layer");
+	if (rd_iv(fl, "orientation", &o, sizeof(o), 0) || o < 0 || o > 2)
+		return E("Unsupported Dock orientation");
+	if (rd_iv(fl, "glassController", &gc, sizeof(gc), 1) || !gc ||
+	    rd_iv(gc, "rootLayer", &rt, sizeof(rt), 1) || !rt ||
+	    !MSG1(BOOL, rt, "isKindOfClass:", id, (id)lc))
+		return E("Missing floor glass rootLayer");
 	for (i = 0; i < 3; i++) {
-		if (read_ivar(floor, siblings[i], &sib, sizeof(sib), 1))
-			return fail_err(
-				"Unsupported ModernFloorLayer child fields");
-		if (root == sib)
-			return fail_err(
-				"Unexpected Dock glass rootLayer alias");
-		if (i == 0)
+		if (rd_iv(fl, sibs[i], &sib, sizeof(sib), 1))
+			return E("Unsupported floor child fields");
+		if (rt == sib)
+			return E("Unexpected glass rootLayer alias");
+		if (!i)
 			hit = sib;
 	}
-	if (!hit || !MSG1(BOOL, hit, "isKindOfClass:", id, (id)layer_cls))
-		return fail_err("Missing ModernFloorLayer hitTestLayer");
-	parent = MSG(id, root, "superlayer");
-	if (parent != floor && !(parent == nil && root == state.glass_root))
-		return fail_err("Unexpected Dock glass rootLayer parent");
-	f = MSG(CGRect, floor, "bounds");
+	if (!hit || !MSG1(BOOL, hit, "isKindOfClass:", id, (id)lc))
+		return E("Missing floor hitTestLayer");
+	par = MID(rt, "superlayer");
+	if (par != fl && !(par == nil && rt == state.glass_root))
+		return E("Unexpected glass rootLayer parent");
+	f = MSG(CGRect, fl, "bounds");
 	if (!isfinite(f.origin.x) || !isfinite(f.origin.y) ||
 	    !isfinite(f.size.width) || !isfinite(f.size.height) ||
 	    f.size.width <= 0 || f.size.height <= 0)
-		return fail_err("Invalid Dock floor bounds");
-	if (ori == 0)
+		return E("Invalid Dock floor bounds");
+	if (!o)
 		f.origin.y -= 5.0;
 	else
-		f.origin.x += ori == 1 ? -5.0 : 5.0;
-	*out_ori = (int)ori;
-	*out_gc = gc;
-	*out_root = root;
-	*out_hit = hit;
-	*out_frame = f;
+		f.origin.x += o == 1 ? -5.0 : 5.0;
+	*ori_o = (int)o;
+	*gc_o = gc;
+	*rt_o = rt;
+	*hit_o = hit;
+	*fr_o = f;
 	return 0;
 }
 
 static int
-paint_frame(void)
+paint(void)
 {
 	double w = state.frame.size.width, h = state.frame.size.height, xp = 0,
 	       yp = 0;
-	CGImageRef image = mak4_frame_assets_render(
-		assets, side_of(state.orientation), w, h, state.scale, &xp,
-		&yp, last_error, sizeof(last_error));
-	if (!image)
+	CGImageRef img = mak4_frame_assets_render(
+		assets, sides[state.orientation], w, h, state.scale, &xp, &yp,
+		last_error, sizeof(last_error));
+
+	if (!img)
 		return -1;
-	MSG1(void, state.layer, "setContentsScale:", double, state.scale);
-	MSG1(void, state.layer, "setContents:", id, (id)image);
-	MSG1(void, state.layer, "setContentsCenter:", CGRect,
-	     CGRectMake(xp / w, yp / h, 1.0 - 2.0 * xp / w,
-	                1.0 - 2.0 * yp / h));
+	MV1(state.layer, "setContentsScale:", double, state.scale);
+	MV1(state.layer, "setContents:", id, (id)img);
+	MV1(state.layer, "setContentsCenter:", CGRect,
+	    CGRectMake(xp / w, yp / h, 1.0 - 2.0 * xp / w,
+	               1.0 - 2.0 * yp / h));
 	if (state.image)
 		CGImageRelease(state.image);
-	state.image = image;
+	state.image = img;
 	state.exact = 1;
 	return 0;
 }
 
-static void
-fail_runtime(const char *msg)
+static int
+unhook_restore(int chk)
 {
-	char gate_err[128];
-	id dock = state.dock;
-	int was_disposed = state.disposed;
+	int rc = 0, was = state.disposed;
+	id d = state.dock;
+	char ge[128];
 	size_t i;
 
+	for (i = 0; i < 11; i++)
+		if (!mak4_hook_remove(&hooks[i]) && chk)
+			rc = E("Another plug-in replaced a Dock hook");
+	if (mak4_floor_producer_restore_gate(ge, sizeof(ge)) && chk)
+		rc = E("%s", ge);
+	if (state.layer)
+		MV(state.layer, "removeFromSuperlayer");
+	state.disposed = 0;
+	state.disposed_gc = NULL;
+	TX_BEG();
+	mak4_background_restore();
+	if (was && d && !mak4_floor_producer_gated())
+		MV(d, "activateFloor");
+	TX_END();
+	return rc;
+}
+
+static void
+fail_rt(const char *msg)
+{
 	if (msg && msg != last_error)
 		snprintf(last_error, sizeof(last_error), "%s",
 		         *msg ? msg : "Unknown failure");
-	for (i = 0; i < HOOK_COUNT; i++)
-		mak4_hook_remove(&hooks[i].hook);
-	if (state.layer)
-		MSG(void, state.layer, "removeFromSuperlayer");
-	mak4_floor_producer_restore_gate(gate_err, sizeof(gate_err));
-	state.disposed = 0;
-	state.disposed_gc = NULL;
-	tx_begin();
-	mak4_background_restore();
-	if (was_disposed && dock && !mak4_floor_producer_gated())
-		MSG(void, dock, "activateFloor");
-	tx_commit();
+	unhook_restore(0);
 }
+
 static int
 settle_now(void)
 {
+	int rc;
+
 	if (!assets || !state.layer || state.exact)
 		return 0;
-	tx_begin();
-	int rc = paint_frame();
-	tx_commit();
+	TX_BEG();
+	rc = paint();
+	TX_END();
 	return rc;
 }
+
 static void
 settle_work(void *c)
 {
 	(void)c;
 	if (settle_now())
-		fail_runtime(NULL);
+		fail_rt(NULL);
 }
+
 static void
-settle_timer_cb(void *ctx)
+settle_cb(void *c)
 {
-	(void)ctx;
+	(void)c;
 	dispatch_group_enter(mak4_calls());
 	if (mak4_try(settle_work, NULL))
-		fail_runtime("Dock background settle threw an exception");
+		fail_rt("Dock background settle exception");
 	dispatch_group_leave(mak4_calls());
 }
 
 static int
-update_background(void)
+check_retired(id gc, id rt)
 {
-	int ori = -1, moved, restyled, rc = 0;
-	id gc = nil, root = nil, hit = nil, sublayers;
-	CGRect frame;
-	double scale = state.scale;
+	if (!mak4_floor_producer_gated())
+		return E("Floor producer gate inactive");
+	return mak4_floor_controller_disposed(gc, rt, NULL, last_error,
+	                                      sizeof(last_error)) ?
+	               -1 :
+	               0;
+}
+
+static int
+update_bg(void)
+{
+	int ori = -1, mv, rst, rc = 0;
+	id gc = nil, rt = nil, hit = nil, subs;
+	CGRect fr;
+	double sc = state.scale;
 	CGDirectDisplayID disp = CGMainDisplayID();
 
-	if (inspect_floor(state.floor, &ori, &gc, &root, &hit, &frame))
+	if (inspect_floor(state.floor, &ori, &gc, &rt, &hit, &fr))
 		return -1;
 	(void)hit;
-	if (__atomic_exchange_n(&display_changed, 0, __ATOMIC_ACQ_REL) ||
-	    disp != state.display || scale <= 0.0) {
-		CGDisplayModeRef mode = CGDisplayCopyDisplayMode(disp);
+	if (__atomic_exchange_n(&disp_chg, 0, __ATOMIC_ACQ_REL) ||
+	    disp != state.display || sc <= 0.0) {
+		CGDisplayModeRef m = CGDisplayCopyDisplayMode(disp);
 		double pw, w;
 
-		if (!mode)
-			return fail_err("Cannot read display mode");
-		pw = (double)CGDisplayModeGetPixelWidth(mode);
-		w = (double)CGDisplayModeGetWidth(mode);
-		CGDisplayModeRelease(mode);
+		if (!m)
+			return E("Cannot read display mode");
+		pw = (double)CGDisplayModeGetPixelWidth(m);
+		w = (double)CGDisplayModeGetWidth(m);
+		CGDisplayModeRelease(m);
 		if (w <= 0 || pw <= 0)
-			return fail_err("Invalid display mode dimensions");
-		scale = pw / w;
+			return E("Invalid display mode dimensions");
+		sc = pw / w;
 	}
 	state.display = disp;
-	moved = !CGRectEqualToRect(frame, state.frame);
-	restyled = ori != state.orientation || scale != state.scale;
-	tx_begin();
-	if (moved || restyled) {
-		MSG1(void, state.layer, "setFrame:", CGRect, frame);
-		state.frame = frame;
+	mv = !CGRectEqualToRect(fr, state.frame);
+	rst = ori != state.orientation || sc != state.scale;
+	TX_BEG();
+	if (mv || rst) {
+		MV1(state.layer, "setFrame:", CGRect, fr);
+		state.frame = fr;
 		state.orientation = ori;
-		state.scale = scale;
+		state.scale = sc;
 	}
-	if (restyled || !state.image)
-		rc = paint_frame();
-	else if (moved) {
+	if (rst || !state.image) {
+		rc = paint();
+	} else if (mv) {
 		state.exact = 0;
 		if (!settle_timer) {
 			settle_timer = dispatch_source_create(
 				DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
 				dispatch_get_main_queue());
 			dispatch_source_set_event_handler_f(settle_timer,
-			                                    settle_timer_cb);
+			                                    settle_cb);
 			dispatch_resume(settle_timer);
 		}
 		dispatch_source_set_timer(
@@ -330,166 +400,131 @@ update_background(void)
 	}
 	if (!rc) {
 		if (!state.disposed || state.disposed_gc != (void *)gc ||
-		    state.glass_root != root) {
-			rc = mak4_floor_controller_dispose(gc, root, NULL,
-			                                   last_error,
-			                                   sizeof(last_error));
-			if (!rc) {
-				mak4_assign(&state.glass_root, root);
+		    state.glass_root != rt) {
+			if (!(rc = mak4_floor_controller_dispose(
+				      gc, rt, NULL, last_error,
+				      sizeof(last_error)))) {
+				mak4_assign(&state.glass_root, rt);
 				state.disposed_gc = (void *)gc;
 				state.disposed = 1;
-				mak4_background_detach(0, root);
+				mak4_background_detach(0, rt);
 			}
-		} else if (!mak4_floor_producer_gated()) {
-			rc = fail_err("Dock floor producer gate is no longer "
-			              "active");
-		} else if (mak4_floor_controller_disposed(
-				   gc, root, NULL, last_error,
-				   sizeof(last_error))) {
-			rc = -1;
+		} else {
+			rc = check_retired(gc, rt);
 		}
-		sublayers = MSG(id, state.floor, "sublayers");
-		if (!rc &&
-		    (MSG(id, state.layer, "superlayer") != state.floor ||
-		     mak4_at(sublayers, 0) != state.layer)) {
-			MSG(void, state.layer, "removeFromSuperlayer");
-			MSG2(void, state.floor, "insertSublayer:atIndex:", id,
-			     state.layer, unsigned int, 0U);
+		subs = MID(state.floor, "sublayers");
+		if (!rc && (MID(state.layer, "superlayer") != state.floor ||
+		            mak4_at(subs, 0) != state.layer)) {
+			MV(state.layer, "removeFromSuperlayer");
+			MV2(state.floor, "insertSublayer:atIndex:", id,
+			    state.layer, unsigned int, 0U);
 		}
 	}
-	tx_commit();
+	TX_END();
 	return rc;
-}
-
-static void
-attach_floor(id floor)
-{
-	state.floor = MSG(id, floor, "retain");
-	state.layer = MSG(id, MSG(id, CLS("CALayer"), "layer"), "retain");
-	MSG1(void, state.layer, "setName:", id, STR("mak4-panel-background"));
 }
 
 struct sync_ctx {
 	id bar;
 	int rc;
 };
+
 static void
-hook_sync_work(void *raw)
+sync_work(void *raw)
 {
-	struct sync_ctx *ctx = raw;
-	id floor = nil;
+	struct sync_ctx *c = raw;
+	id fl = nil;
+	CGRect b;
+
 	if (!state.floor) {
-		if (find_floor(ctx->bar, 0, &floor)) {
-			ctx->rc = -1;
+		if (find_floor(c->bar, 0, &fl)) {
+			c->rc = -1;
 			return;
 		}
-		CGRect b = floor ? MSG(CGRect, floor, "bounds") : CGRectZero;
-		if (!floor || b.size.width <= 0 || b.size.height <= 0)
+		b = fl ? MSG(CGRect, fl, "bounds") : CGRectZero;
+		if (!fl || b.size.width <= 0 || b.size.height <= 0)
 			return;
-		attach_floor(floor);
+		state.floor = MID(fl, "retain");
+		state.layer = MID(MID(CLS("CALayer"), "layer"), "retain");
+		MV1(state.layer, "setName:", id, STR("mak4-panel-background"));
 	}
-	ctx->rc = update_background();
+	c->rc = update_bg();
 }
 
 static void
-after_dock_event(id self, int mark_display)
+after_ev(id s, int mark)
 {
-	struct sync_ctx ctx = { self, 0 };
+	struct sync_ctx c = { s, 0 };
 
-	if (mark_display)
-		__atomic_store_n(&display_changed, 1, __ATOMIC_RELEASE);
-	if (!assets || !state.dock || self != state.dock || last_error[0])
+	if (mark)
+		__atomic_store_n(&disp_chg, 1, __ATOMIC_RELEASE);
+	if (!assets || !state.dock || s != state.dock || last_error[0])
 		return;
-	if (mak4_try(hook_sync_work, &ctx))
-		fail_runtime("Dock background update threw an exception");
-	else if (ctx.rc)
-		fail_runtime(NULL);
+	if (mak4_try(sync_work, &c))
+		fail_rt("Dock background update exception");
+	else if (c.rc)
+		fail_rt(NULL);
 }
 
-#define HOOK_FN(name, idx, disp, params, call)      \
-        static void name params                     \
+static IMP
+orig_of(SEL sel)
+{
+	size_t i;
+
+	for (i = 0; i < 11; i++)
+		if (hooks[i].method && method_getName(hooks[i].method) == sel)
+			return hooks[i].original;
+	return NULL;
+}
+
+#define HOOK_CALL(nm, d, p, fn, a)                  \
+        static void nm p                            \
         {                                           \
+                IMP orig;                           \
                 dispatch_group_enter(mak4_calls()); \
-                call;                               \
-                after_dock_event(s, disp);          \
+                if ((orig = orig_of(c)))            \
+                        ((fn)orig) a;               \
+                after_ev(s, d);                     \
                 dispatch_group_leave(mak4_calls()); \
         }
-HOOK_FN(on_set_floor_frame, HOOK_FRAME, 0, (id s, SEL c, CGRect r),
-        ((void (*)(id, SEL, CGRect))hooks[HOOK_FRAME].hook.original)(s, c, r))
-HOOK_FN(on_set_floor_orientation, HOOK_ORIENTATION, 0, (id s, SEL c, long o),
-        ((void (*)(id, SEL, long))hooks[HOOK_ORIENTATION].hook.original)(s, c,
-                                                                         o))
-HOOK_FN(on_appearance_did_change, HOOK_APPEARANCE, 0, (id s, SEL c, id a),
-        ((void (*)(id, SEL, id))hooks[HOOK_APPEARANCE].hook.original)(s, c, a))
-HOOK_FN(on_material_style_changed, HOOK_MATERIAL, 0, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_MATERIAL].hook.original)(s, c))
-HOOK_FN(on_border_style_changed, HOOK_BORDER, 0, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_BORDER].hook.original)(s, c))
-HOOK_FN(on_floor_scale_changed, HOOK_SCALE, 0, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_SCALE].hook.original)(s, c))
-HOOK_FN(on_floor_display_reconfigured, HOOK_DISPLAY, 1, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_DISPLAY].hook.original)(s, c))
-HOOK_FN(on_force_floor_layout, HOOK_FORCE, 0, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_FORCE].hook.original)(s, c))
-HOOK_FN(on_activate_floor, HOOK_ACTIVATE, 0, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_ACTIVATE].hook.original)(s, c))
-HOOK_FN(on_maximum_hdr_changed, HOOK_HDR, 0, (id s, SEL c),
-        ((void (*)(id, SEL))hooks[HOOK_HDR].hook.original)(s, c))
-HOOK_FN(on_icon_appearance_changed, HOOK_ICON_APPEARANCE, 0,
-        (id s, SEL c, id a, BOOL g),
-        ((void (*)(id, SEL, id, BOOL))hooks[HOOK_ICON_APPEARANCE]
-                 .hook.original)(s, c, a, g))
 
-static struct dock_hook hooks[HOOK_COUNT] = {
-	{ "setFloorFrame:",
-	  "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
-	  (IMP)on_set_floor_frame,
-	  { 0 } },
-	{ "setFloorOrientation:",
-	  "v24@0:8q16",
-	  (IMP)on_set_floor_orientation,
-	  { 0 } },
-	{ "appearanceDidChange:",
-	  "v24@0:8@16",
-	  (IMP)on_appearance_did_change,
-	  { 0 } },
-	{ "materialStyleChanged",
-	  "v16@0:8",
-	  (IMP)on_material_style_changed,
-	  { 0 } },
-	{ "borderStyleChanged",
-	  "v16@0:8",
-	  (IMP)on_border_style_changed,
-	  { 0 } },
-	{ "floorScaleFactorChanged",
-	  "v16@0:8",
-	  (IMP)on_floor_scale_changed,
-	  { 0 } },
-	{ "floorDisplayReconfigured",
-	  "v16@0:8",
-	  (IMP)on_floor_display_reconfigured,
-	  { 0 } },
-	{ "forceFloorLayout", "v16@0:8", (IMP)on_force_floor_layout, { 0 } },
-	{ "activateFloor", "v16@0:8", (IMP)on_activate_floor, { 0 } },
-	{ "maximumHDRHeadroomChanged",
-	  "v16@0:8",
-	  (IMP)on_maximum_hdr_changed,
-	  { 0 } },
-	{ "iconAppearanceDidChange:glassOnlyNeedsToChange:",
-	  "v28@0:8@16B24",
-	  (IMP)on_icon_appearance_changed,
-	  { 0 } },
+HOOK_CALL(on_void, 0, (id s, SEL c), void (*)(id, SEL), (s, c))
+HOOK_CALL(on_disp, 1, (id s, SEL c), void (*)(id, SEL), (s, c))
+HOOK_CALL(on_rect, 0, (id s, SEL c, CGRect r), void (*)(id, SEL, CGRect),
+          (s, c, r))
+HOOK_CALL(on_long, 0, (id s, SEL c, long v), void (*)(id, SEL, long),
+          (s, c, v))
+HOOK_CALL(on_obj, 0, (id s, SEL c, id a), void (*)(id, SEL, id), (s, c, a))
+HOOK_CALL(on_ob, 0, (id s, SEL c, id a, BOOL g), void (*)(id, SEL, id, BOOL),
+          (s, c, a, g))
+
+static const struct hook_spec hspecs[11] = {
+	{ "setFloorFrame:", "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+	  (IMP)on_rect },
+	{ "setFloorOrientation:", "v24@0:8q16", (IMP)on_long },
+	{ "appearanceDidChange:", "v24@0:8@16", (IMP)on_obj },
+	{ "materialStyleChanged", EV, (IMP)on_void },
+	{ "borderStyleChanged", EV, (IMP)on_void },
+	{ "floorScaleFactorChanged", EV, (IMP)on_void },
+	{ "floorDisplayReconfigured", EV, (IMP)on_disp },
+	{ "forceFloorLayout", EV, (IMP)on_void },
+	{ "activateFloor", EV, (IMP)on_void },
+	{ "maximumHDRHeadroomChanged", EV, (IMP)on_void },
+	{ "iconAppearanceDidChange:glassOnlyNeedsToChange:", "v28@0:8@16B24",
+	  (IMP)on_ob }
 };
 
 static int
 hooks_active(int all)
 {
 	size_t i;
-	for (i = 0; i < HOOK_COUNT; i++) {
-		int on = hooks[i].hook.method &&
-		         method_getImplementation(hooks[i].hook.method) ==
-		                 hooks[i].hook.replacement;
-		if (all ? !on : hooks[i].hook.method != NULL)
+
+	for (i = 0; i < 11; i++) {
+		int on = hooks[i].method &&
+		         method_getImplementation(hooks[i].method) ==
+		                 hooks[i].replacement;
+
+		if (all ? !on : hooks[i].method != NULL)
 			return !all;
 	}
 	return all;
@@ -498,38 +533,20 @@ hooks_active(int all)
 static int
 restore_all(void)
 {
-	int rc = 0, had_disposed = state.disposed;
-	id dock = state.dock;
-	char gate_err[128];
-	size_t i;
+	int rc;
 
 	if (settle_timer) {
 		dispatch_source_cancel(settle_timer);
 		dispatch_release(settle_timer);
 		settle_timer = NULL;
 	}
-	if (display_registered) {
-		CGDisplayRemoveReconfigurationCallback(display_reconfigured,
-		                                       NULL);
-		display_registered = 0;
+	if (disp_reg) {
+		CGDisplayRemoveReconfigurationCallback(disp_cb, NULL);
+		disp_reg = 0;
 	}
-	__atomic_store_n(&display_changed, 1, __ATOMIC_RELEASE);
-	for (i = 0; i < HOOK_COUNT; i++)
-		if (!mak4_hook_remove(&hooks[i].hook))
-			rc = fail_err("Another plug-in replaced a Dock layout "
-			              "hook; refusing to overwrite it");
-	if (mak4_floor_producer_restore_gate(gate_err, sizeof(gate_err)))
-		rc = fail_err("%s", gate_err);
-	if (state.layer)
-		MSG(void, state.layer, "removeFromSuperlayer");
+	__atomic_store_n(&disp_chg, 1, __ATOMIC_RELEASE);
+	rc = unhook_restore(1);
 	mak4_assign(&state.layer, nil);
-	tx_begin();
-	mak4_background_restore();
-	if (had_disposed && dock && !mak4_floor_producer_gated())
-		MSG(void, dock, "activateFloor");
-	tx_commit();
-	state.disposed = 0;
-	state.disposed_gc = NULL;
 	mak4_assign(&state.glass_root, nil);
 	mak4_assign(&state.floor, nil);
 	mak4_assign(&state.dock, nil);
@@ -548,127 +565,114 @@ restore_all(void)
 	asset_path = NULL;
 	if (!rc)
 		last_error[0] = '\0';
-	MSG(void, CLS("CATransaction"), "flush");
+	MV(CLS("CATransaction"), "flush");
 	return rc;
 }
 
 static int
 verify_state(void)
 {
-	id live_floor = nil, gc = nil, root = nil, hit = nil, sublayers;
+	id lf = nil, gc = nil, rt = nil, hit = nil, subs;
 	int ori = -1;
-	CGRect expected, hit_expected;
+	CGRect exp, hexp;
 
 	if (!assets || !state.dock || !state.floor || !state.layer ||
 	    !state.image)
-		return fail_err(
-		    "No active panel background in this Dock process");
-	if (last_error[0] || settle_now() ||
-	    find_floor(state.dock, 1, &live_floor))
+		return E("No active panel background");
+	if (last_error[0] || settle_now() || find_floor(state.dock, 1, &lf))
 		return -1;
-	if (live_floor != state.floor)
-		return fail_err("Dock recreated its floor; apply again");
-	if (MSG(id, state.layer, "superlayer") != state.floor)
-		return fail_err("Panel background layer was detached");
-	sublayers = MSG(id, state.floor, "sublayers");
-	if (!mak4_count(sublayers) || mak4_at(sublayers, 0) != state.layer)
-		return fail_err(
-		    "Panel background layer is not at index 0 of "
-		    "ModernFloorLayer");
+	if (lf != state.floor)
+		return E("Dock recreated its floor");
+	if (MID(state.layer, "superlayer") != state.floor)
+		return E("Panel background layer detached");
+	subs = MID(state.floor, "sublayers");
+	if (!mak4_count(subs) || mak4_at(subs, 0) != state.layer)
+		return E("Panel layer not at index 0");
 	if (MSG(BOOL, state.layer, "isHidden"))
-		return fail_err("Panel background layer is hidden");
-	if (MSG(id, state.layer, "contents") != (id)state.image)
-		return fail_err("Background image was replaced");
-	if (inspect_floor(state.floor, &ori, &gc, &root, &hit, &expected))
+		return E("Panel background layer is hidden");
+	if (MID(state.layer, "contents") != (id)state.image)
+		return E("Background image was replaced");
+	if (inspect_floor(state.floor, &ori, &gc, &rt, &hit, &exp))
 		return -1;
 	if (ori != state.orientation ||
-	    !CGRectEqualToRect(MSG(CGRect, state.layer, "frame"), expected))
-		return fail_err("Background no longer follows Dock geometry");
-	hit_expected =
-	    expected_hit_frame(MSG(CGRect, state.floor, "bounds"), ori);
-	if (MSG(id, hit, "superlayer") != state.floor ||
-	    !CGRectEqualToRect(MSG(CGRect, hit, "frame"), hit_expected))
-		return fail_err(
-			"ModernFloorLayer hitTestLayer geometry diverged");
+	    !CGRectEqualToRect(MSG(CGRect, state.layer, "frame"), exp))
+		return E("Background geometry diverged");
+	hexp = expected_hit_frame(MSG(CGRect, state.floor, "bounds"), ori);
+	if (MID(hit, "superlayer") != state.floor ||
+	    !CGRectEqualToRect(MSG(CGRect, hit, "frame"), hexp))
+		return E("hitTestLayer geometry diverged");
 	if (!state.disposed || state.disposed_gc != (void *)gc)
-		return fail_err("Native floor background was not disposed");
-	if (!mak4_floor_producer_gated())
-		return fail_err(
-			"Dock floor producer gate is no longer active");
-	if (MSG(id, root, "superlayer") != nil || !mak4_background_detached())
-		return fail_err("Stock glass rootLayer returned to the layer "
-		                "tree");
-	if (mak4_floor_controller_disposed(gc, root, NULL, last_error,
-	                                   sizeof(last_error)))
+		return E("Native floor was not disposed");
+	if (MID(rt, "superlayer") != nil || !mak4_background_detached())
+		return E("Stock glass rootLayer returned");
+	if (check_retired(gc, rt))
 		return -1;
-	return hooks_active(1) ? 0 : fail_err("Layout hooks no longer active");
+	return hooks_active(1) ? 0 : E("Layout hooks inactive");
 }
 
 static int
 cmd_set(const char *dir, struct mak4_port_buf *out)
 {
-	struct mak4_frame_assets *prepared;
-	id dock_bar, floor = nil;
+	struct mak4_frame_assets *prep;
+	id bar, fl = nil;
 	Class cls;
-	Method methods[HOOK_COUNT];
-	char open_err[256] = "";
+	Method ms[11];
+	char oerr[256] = "";
 	size_t i;
+	CGRect b;
 
 	if (assets && asset_path && !strcmp(asset_path, dir) &&
 	    mak4_floor_producer_gated() && hooks_active(1) &&
-	    (!state.floor || (!update_background() && !verify_state())))
-		return reply(out, 0,
-		             "PASS: Dock panel background already applied.\n");
-	if (!(prepared =
-	              mak4_frame_assets_open(dir, open_err, sizeof(open_err))))
-		return reply(out, 1, "ERROR: %s\n", open_err);
-	if (!(dock_bar = dock_bar_retain())) {
-		mak4_frame_assets_close(prepared);
-		return reply(out, 1,
-		             "ERROR: Cannot locate the live DockBar\n");
+	    (!state.floor || (!update_bg() && !verify_state())))
+		return R(0, "PASS: Dock panel background already applied.\n");
+	if (!(prep = mak4_frame_assets_open(dir, oerr, sizeof(oerr))))
+		return R(1, "ERROR: %s\n", oerr);
+	if (!(bar = dock_bar_retain())) {
+		mak4_frame_assets_close(prep);
+		return R(1, "ERROR: Cannot locate the live DockBar\n");
 	}
 	restore_all();
 	last_error[0] = '\0';
-	assets = prepared;
+	assets = prep;
 	asset_path = strdup(dir);
-	state.dock = dock_bar;
-	cls = object_getClass(dock_bar);
-	if (!asset_path)
-		fail_err("Out of memory");
-	else if (CGDisplayRegisterReconfigurationCallback(display_reconfigured,
-	             NULL) != kCGErrorSuccess)
-		fail_err("Cannot watch display changes");
-	else if (!dock_method(cls, "floorFrame",
-	             "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"))
-		fail_err("Missing DockBar floorFrame method");
-	else if ((display_registered = 1)) {
-		for (i = 0; i < HOOK_COUNT; i++)
-			if (!(methods[i] = dock_method(cls, hooks[i].selector,
-			          hooks[i].encoding))) {
-				fail_err("Missing DockBar %s method",
-				    hooks[i].selector);
+	state.dock = bar;
+	cls = object_getClass(bar);
+	if (!asset_path) {
+		E("Out of memory");
+	} else if (CGDisplayRegisterReconfigurationCallback(disp_cb, NULL)) {
+		E("Cannot watch display changes");
+	} else if (!dock_method(cls, "floorFrame",
+	                        "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8")) {
+		E("Missing DockBar floorFrame");
+	} else {
+		disp_reg = 1;
+		for (i = 0; i < 11; i++)
+			if (!(ms[i] = dock_method(cls, hspecs[i].sel,
+			                          hspecs[i].enc))) {
+				E("Missing DockBar %s", hspecs[i].sel);
 				goto fail;
 			}
 		if (mak4_floor_producer_gate_dock(last_error,
-		        sizeof(last_error)))
+		                                  sizeof(last_error)))
 			goto fail;
-		for (i = 0; i < HOOK_COUNT; i++)
-			mak4_hook_install(&hooks[i].hook, methods[i],
-			    hooks[i].replacement);
-		if (!find_floor(state.dock, 0, &floor)) {
-			CGRect b = floor ? MSG(CGRect, floor, "bounds") :
-			                   CGRectZero;
-			if (!floor || b.size.width <= 0 || b.size.height <= 0)
+		for (i = 0; i < 11; i++)
+			mak4_hook_install(&hooks[i], ms[i], hspecs[i].rep);
+		if (!find_floor(state.dock, 0, &fl)) {
+			b = fl ? MSG(CGRect, fl, "bounds") : CGRectZero;
+			if (!fl || b.size.width <= 0 || b.size.height <= 0)
 				return 0;
-			attach_floor(floor);
-			if (!update_background() &&
-			    (MSG(void, CLS("CATransaction"), "flush"),
-			        !verify_state()))
+			state.floor = MID(fl, "retain");
+			state.layer =
+				MID(MID(CLS("CALayer"), "layer"), "retain");
+			MV1(state.layer, "setName:", id,
+			    STR("mak4-panel-background"));
+			if (!update_bg() && (MV(CLS("CATransaction"), "flush"),
+			                     !verify_state()))
 				return 0;
 		}
 	}
 fail:
-	reply(out, 1, "ERROR: %s\n", last_error);
+	R(1, "ERROR: %s\n", last_error);
 	restore_all();
 	return 1;
 }
@@ -676,122 +680,140 @@ fail:
 static int
 cmd_test_layout(struct mak4_port_buf *out)
 {
-	CGRect old_floor, old_frame, old_hit, grown, tmp;
-	id gc = nil, root = nil, hit = nil;
-	double old_len, grown_len;
+	CGRect ofl, ofr, ohit, gr, tmp;
+	id gc = nil, rt = nil, hit = nil;
+	double olen, glen;
 	int ori, ok;
 
 	if (verify_state() ||
-	    inspect_floor(state.floor, &ori, &gc, &root, &hit, &tmp))
-		return reply(out, 1, "ERROR: %s\n", last_error);
-	old_floor = MSG(CGRect, state.dock, "floorFrame");
-	old_hit = MSG(CGRect, hit, "frame");
-	old_frame = state.frame;
+	    inspect_floor(state.floor, &ori, &gc, &rt, &hit, &tmp))
+		return R(1, "ERROR: %s\n", last_error);
+	ofl = MSG(CGRect, state.dock, "floorFrame");
+	ohit = MSG(CGRect, hit, "frame");
+	ofr = state.frame;
 	ori = state.orientation;
-	grown = old_floor;
-	if (ori == 0)
-		grown.size.width += 64.0;
+	gr = ofl;
+	if (!ori)
+		gr.size.width += 64.0;
 	else
-		grown.size.height += 64.0;
-	tx_begin();
-	MSG1(void, state.dock, "setFloorFrame:", CGRect, grown);
-	MSG(void, state.dock, "forceFloorLayout");
+		gr.size.height += 64.0;
+	TX_BEG();
+	MV1(state.dock, "setFloorFrame:", CGRect, gr);
+	MV(state.dock, "forceFloorLayout");
 	ok = !verify_state();
-	old_len = ori == 0 ? old_frame.size.width : old_frame.size.height;
-	grown_len = ori == 0 ? state.frame.size.width : state.frame.size.height;
-	if (ok && grown_len == old_len)
-		ok = !fail_err("Dock did not resize its floor during test");
-	if (ok && CGRectEqualToRect(MSG(CGRect, hit, "frame"), old_hit))
-		ok = !fail_err(
-		    "ModernFloorLayer hitTestLayer did not resize");
-	MSG1(void, state.dock, "setFloorFrame:", CGRect, old_floor);
-	MSG(void, state.dock, "forceFloorLayout");
-	tx_commit();
+	olen = !ori ? ofr.size.width : ofr.size.height;
+	glen = !ori ? state.frame.size.width : state.frame.size.height;
+	if (ok && glen == olen)
+		ok = !E("Dock did not resize floor");
+	if (ok && CGRectEqualToRect(MSG(CGRect, hit, "frame"), ohit))
+		ok = !E("hitTestLayer did not resize");
+	MV1(state.dock, "setFloorFrame:", CGRect, ofl);
+	MV(state.dock, "forceFloorLayout");
+	TX_END();
 	if (!ok || verify_state() ||
-	    (!CGRectEqualToRect(state.frame, old_frame) &&
-	        fail_err("Geometry restore failed")) ||
-	    (!CGRectEqualToRect(MSG(CGRect, hit, "frame"), old_hit) &&
-	        fail_err("hitTestLayer restore failed")))
-		return reply(out, 1, "ERROR: %s\n", last_error);
-	return reply(out, 0,
-	    "PASS: live resize hook followed %g -> %gpt with zero native "
-	    "floor production and restored original dimensions.\n",
-	    old_len, grown_len);
+	    (!CGRectEqualToRect(state.frame, ofr) &&
+	     E("Geometry restore failed")) ||
+	    (!CGRectEqualToRect(MSG(CGRect, hit, "frame"), ohit) &&
+	     E("hitTestLayer restore failed")))
+		return R(1, "ERROR: %s\n", last_error);
+	return R(0,
+	         "PASS: live resize hook followed %g -> %gpt with zero "
+	         "native floor production and restored original "
+	         "dimensions.\n",
+	         olen, glen);
 }
 
-static int dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out) {
-	const char *cmd;
-	if (argc != 2 && !(argc == 1 && !strcmp(argv[0], "server-status"))) return reply(out, 1, "ERROR: usage: COMMAND ASSET_DIR\n");
-	unload_pending = 0;
-	cmd = !strcmp(argv[0], "toggle") ? (assets ? "restore" : "set") : argv[0];
-	if (!strcmp(cmd, "frames-retire")) {
-		const char *ferr = NULL;
-		return dock_frames_retire(&ferr) ? reply(out, 1, "ERROR: %s\n", ferr ? ferr : "Dock retirement failed")
-		                                 : reply(out, 0, "PASS: Dock production retired.\n");
+static int
+dispatch_cmd(int argc, const char *const *argv, struct mak4_port_buf *out)
+{
+	const char *cmd, *fe = NULL;
+	char ln[256];
+	int rc;
+	struct mak4_menubar_fade_stats s;
+
+	if (argc != 2 && !(argc == 1 && !strcmp(argv[0], "server-status")))
+		return R(1, "ERROR: usage: COMMAND ASSET_DIR\n");
+	unload_pend = 0;
+	cmd = !strcmp(argv[0], "toggle") ? (assets ? "restore" : "set") :
+	                                   argv[0];
+	if (CMD("frames-retire"))
+		return reply_res(out, dock_frames_retire(&fe),
+		                 "Dock production retired.",
+		                 fe ? fe : "Dock retirement failed");
+	if (CMD("frames-restore"))
+		return dock_frames_restore(),
+		       reply_res(out,
+		                 dock_frames_retired() ||
+		                         mak4_minimize_active(),
+		                 "Dock production restored.",
+		                 "Cannot restore Dock hooks");
+	if (CMD("frames-status"))
+		return R(0,
+		         "%s: Dock production %s, held=%lu, minimized=%lu, "
+		         "tiles=%lu, regions=%lu, rectangles=%lu; %s.\n",
+		         dock_frames_retired() ? "PASS" : "ERROR",
+		         dock_frames_retired() ? "retired" : "active",
+		         dock_frames_held(), dock_frames_refused(),
+		         dock_frames_tiles(), dock_frames_regions(),
+		         dock_frames_rectangles(), mak4_minimize_status());
+	if (CMD("server-handoff") || CMD("server-status")) {
+		rc = cmd[7] == 'h' ? mak4_dock_server_handoff(argv[1], ln,
+		                                              sizeof(ln)) :
+		                     0;
+		if (cmd[7] == 's')
+			mak4_dock_server_status(ln, sizeof(ln));
+		return R(rc ? 1 : 0, "%s", ln);
 	}
-	if (!strcmp(cmd, "frames-restore")) {
-		dock_frames_restore();
-		return (dock_frames_retired() || mak4_minimize_active())
-		    ? reply(out, 1, "ERROR: Cannot restore Dock retirement hooks\n") : reply(out, 0, "PASS: Dock production restored.\n");
-	}
-	if (!strcmp(cmd, "frames-status"))
-		return reply(out, 0, "%s: Dock production %s, held=%lu, minimized=%lu, tiles=%lu, regions=%lu, rectangles=%lu; %s.\n",
-		    dock_frames_retired() ? "PASS" : "ERROR", dock_frames_retired() ? "retired" : "active",
-		    dock_frames_held(), dock_frames_refused(), dock_frames_tiles(), dock_frames_regions(), dock_frames_rectangles(), mak4_minimize_status());
-	if (!strcmp(cmd, "server-handoff") || !strcmp(cmd, "server-status")) {
-		char line[256];
-		int rc = cmd[7] == 'h' ? mak4_dock_server_handoff(argv[1], line, sizeof(line)) : 0;
-		if (cmd[7] == 's') mak4_dock_server_status(line, sizeof(line));
-		return reply(out, rc ? 1 : 0, "%s", line);
-	}
-	if (!strcmp(cmd, "fade-on"))
-		return mak4_menubar_fade_install() ? reply(out, 0, "PASS: panel follows the Dock's menu-bar fade.\n")
-		                                   : reply(out, 1, "ERROR: %s\n", mak4_menubar_fade_error());
-	if (!strcmp(cmd, "fade-off")) return mak4_menubar_fade_restore(), reply(out, 0, "PASS: panel fade released.\n");
-	if (!strcmp(cmd, "fade-status")) {
-		struct mak4_menubar_fade_stats s;
+	if (CMD("fade-on"))
+		return reply_res(out, !mak4_menubar_fade_install(),
+		                 "panel follows the Dock's menu-bar fade.",
+		                 mak4_menubar_fade_error());
+	if (CMD("fade-off"))
+		return mak4_menubar_fade_restore(),
+		       reply_res(out, 0, "panel fade released.", NULL);
+	if (CMD("fade-status")) {
 		mak4_menubar_fade_stats(&s);
-		return reply(out, 0, "%s, fades=%lu, clears=%lu, applied=%lu, alpha=%g, minAlpha=%g, windows=%zu.\n",
-		    s.active ? "PASS: panel follows the Dock's menu-bar fade" : "ERROR: panel fade not installed",
-		    s.fades, s.clears, s.applied, s.last_alpha, s.min_alpha, s.windows);
+		return R(0,
+		         "%s, fades=%lu, clears=%lu, applied=%lu, alpha=%g, "
+		         "minAlpha=%g, windows=%zu.\n",
+		         s.active ? "PASS: panel follows menu-bar fade" :
+		                    "ERROR: panel fade not installed",
+		         s.fades, s.clears, s.applied, s.last_alpha,
+		         s.min_alpha, s.windows);
 	}
-	if (!strcmp(cmd, "set")) { if (cmd_set(argv[1], out)) return 1; }
-	else if (!strcmp(cmd, "restore")) {
-		if (!assets) return reply(out, 0, "PASS: Dock background was not themed.\n");
-		return restore_all() ?
-		               reply(out, 1, "ERROR: %s\n", last_error) :
-		               reply(out, 0,
-		                     "PASS: original Dock background "
-		                     "restored; layout hooks removed.\n");
-	} else if (!strcmp(cmd, "test-layout"))
+	if (CMD("set")) {
+		if (cmd_set(argv[1], out))
+			return 1;
+	} else if (CMD("restore")) {
+		return assets ? reply_res(out, restore_all(),
+		                          "original Dock background restored; "
+		                          "layout hooks removed.",
+		                          last_error) :
+		                reply_res(out, 0,
+		                          "Dock background was not themed.",
+		                          NULL);
+	} else if (CMD("test-layout")) {
 		return cmd_test_layout(out);
-	else if (!strcmp(cmd, "verify")) {
-		if (!assets || !mak4_floor_producer_gated() ||
-		    !hooks_active(1) || (state.layer && verify_state())) {
-			if (assets && !last_error[0])
-				fail_err(!mak4_floor_producer_gated() ?
-				                 "Dock floor producer gate no "
-				                 "longer active" :
-				                 "Layout hooks no longer "
-				                 "active");
-			return reply(out, 1, "ERROR: %s\n",
-			             !assets ? "No active panel background in "
-			                       "this Dock process" :
-			                       last_error);
-		}
-	} else
-		return reply(out, 1, "ERROR: Unknown command\n");
-	if (!state.floor && (!strcmp(cmd, "set") || !strcmp(cmd, "verify")))
-		return reply(
-			out, 0,
-			"PASS: Dock panel background armed; the hidden Dock "
-			"applies it when first shown.\n");
-	return reply(
-		out, 0,
-		"PASS: Dock %s frame %gx%gpt @%gx; native floor production "
-		"retired; layout hooks active.\n",
-		side_of(state.orientation), state.frame.size.width,
-		state.frame.size.height, state.scale);
+	} else if (CMD("verify")) {
+		if (!assets)
+			return R(1, "ERROR: No active panel background\n");
+		if (state.layer ?
+		            verify_state() :
+		            (!mak4_floor_producer_gated() ?
+		                     E("Floor producer gate inactive") :
+		             !hooks_active(1) ? E("Layout hooks inactive") :
+		                                0))
+			return R(1, "ERROR: %s\n", last_error);
+	} else {
+		return R(1, "ERROR: Unknown command\n");
+	}
+	if (!state.floor && (CMD("set") || CMD("verify")))
+		return R(0, "PASS: Dock panel background armed.\n");
+	return R(0,
+	         "PASS: Dock %s frame %gx%gpt @%gx; native floor production "
+	         "retired; layout hooks active.\n",
+	         sides[state.orientation], state.frame.size.width,
+	         state.frame.size.height, state.scale);
 }
 
 struct dispatch_ctx {
@@ -800,21 +822,23 @@ struct dispatch_ctx {
 	struct mak4_port_buf *out;
 	int rc;
 };
+
 static void
 dispatch_work(void *r)
 {
 	struct dispatch_ctx *c = r;
+
 	c->rc = dispatch_cmd(c->argc, c->argv, c->out);
 }
+
 static int
 runtime_handle(int argc, const char *const *argv, struct mak4_port_buf *out)
 {
-	struct dispatch_ctx ctx = { argc, argv, out, 1 };
-	return mak4_try(dispatch_work, &ctx) ?
-	               reply(out, 1,
-	                     "ERROR: Dock command threw an Objective-C "
-	                     "exception\n") :
-	               ctx.rc;
+	struct dispatch_ctx c = { argc, argv, out, 1 };
+
+	return mak4_try(dispatch_work, &c) ?
+	               R(1, "ERROR: Dock command threw an exception\n") :
+	               c.rc;
 }
 
 static int
@@ -822,8 +846,8 @@ ready_to_unload(void)
 {
 	return !assets && !hooks_active(0) && !mak4_floor_producer_gated() &&
 	       !state.disposed && !state.disposed_gc && !settle_timer &&
-	       !display_registered && !state.dock && !state.floor &&
-	       !state.layer && !state.glass_root && !state.image &&
+	       !disp_reg && !state.dock && !state.floor && !state.layer &&
+	       !state.glass_root && !state.image &&
 	       !mak4_menubar_fade_active() && !dock_frames_retired() &&
 	       !mak4_minimize_active() && !mak4_dock_server_away();
 }
@@ -831,8 +855,8 @@ ready_to_unload(void)
 static void
 retry_unload(void)
 {
-	if (unload_pending && ready_to_unload()) {
-		unload_pending = 0;
+	if (unload_pend && ready_to_unload()) {
+		unload_pend = 0;
 		mak4_dock_server_release();
 		mak4_port_unload(mak4_calls(), ready_to_unload);
 	}
@@ -849,7 +873,11 @@ release_work(void *c)
 		restore_all();
 }
 
-static void runtime_release(void) {
-	mak4_try(release_work, NULL); unload_pending = 1;
-	mak4_dock_server_on_return(retry_unload); retry_unload();
+static void
+runtime_release(void)
+{
+	mak4_try(release_work, NULL);
+	unload_pend = 1;
+	mak4_dock_server_on_return(retry_unload);
+	retry_unload();
 }
