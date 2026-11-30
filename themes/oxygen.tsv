@@ -88,7 +88,7 @@ app	/System/Applications/Utilities/Script Editor.app	apps/preferences-plugin-scr
 app	/System/Applications/Utilities/System Information.app	apps/hwinfo	KInfoCenter
 app	/System/Applications/Utilities/Terminal.app	apps/utilities-terminal	Konsole
 app	/System/Applications/Utilities/VoiceOver Utility.app	apps/preferences-desktop-accessibility	accessibility
-app	/System/Library/CoreServices/Finder.app	apps/kde	the-KDE-logo
+app	/System/Library/CoreServices/Finder.app	places/start-here-kde	the-KDE-logo
 app	/System/Library/CoreServices/Applications/Archive Utility.app	apps/ark	Ark
 app	/System/Library/CoreServices/Applications/DVD Player.app	devices/media-optical-dvd-video	DVD
 app	/System/Library/CoreServices/Help Viewer.app	apps/help-browser	KHelpCenter
