@@ -1009,13 +1009,13 @@ cg_window_named(CFDictionaryRef window, CFStringRef key, const char *name)
 }
 
 static int
-scan_menubar_windows(int *ws_onscreen, int *agent_bars, int *menubar_outputs,
+scan_menubar_windows(int *ws_outputs, int *agent_bars, int *menubar_outputs,
                      int *shown_status, int *cc_status, pid_t *agent_out,
                      pid_t *cc_out)
 {
 	CFArrayRef windows;
 	CFIndex i, count;
-	pid_t ws_pid = ws_onscreen ? mak4_process_named("WindowServer") : 0;
+	pid_t ws_pid = ws_outputs ? mak4_process_named("WindowServer") : 0;
 	pid_t agent_pid = mak4_user_process_named("MenuBarAgent");
 	pid_t cc_pid = cc_out ? mak4_user_process_named("ControlCenter") : 0;
 	int ws = 0, agent = 0, outputs = 0, shown = 0, kept = 0;
@@ -1041,7 +1041,7 @@ scan_menubar_windows(int *ws_onscreen, int *agent_bars, int *menubar_outputs,
 			if (cg_window_named(window, kCGWindowName,
 			                    "Menubar")) {
 				outputs++;
-				if (ws_onscreen && shown_now &&
+				if (ws_outputs &&
 				    (ws_pid > 0 ? owner == (int)ws_pid :
 				                  (cg_window_named(
 							   window,
@@ -1060,8 +1060,8 @@ scan_menubar_windows(int *ws_onscreen, int *agent_bars, int *menubar_outputs,
 		}
 	}
 	CFRelease(windows);
-	if (ws_onscreen)
-		*ws_onscreen = ws;
+	if (ws_outputs)
+		*ws_outputs = ws;
 	if (agent_bars)
 		*agent_bars = agent;
 	if (menubar_outputs)

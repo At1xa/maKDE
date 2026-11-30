@@ -164,7 +164,11 @@ static void advance(struct mak4_dock_session *s, int stage) {
 	if (request(s, "fade-on", assets)) { complete(s, 0); return; }
 	s->stage = 3;
 	if (s->stopped) return;
-	if (request(s, "frames-retire", assets)) { request(s, "fade-off", NULL); complete(s, 0); return; }
+	if (request(s, "frames-retire", assets)) {
+		request(s, "fade-off", assets);
+		complete(s, 0);
+		return;
+	}
 	s->stage = 4;
 	complete(s, 1);
 }

@@ -745,7 +745,7 @@ prepare(const char **err)
 	} ivs[4] = { { "floorLayer", "@", 0, &floor_layer },
 	             { "fLastBarRect", "{CGRect=", 8, &bar_rect },
 	             { "barOrientation", "q", 0, &bar_orientation },
-	             { "window", "@", 0, &bar_window } };
+	             { "window", "@", 1, &bar_window } };
 	Class cls = object_getClass(dock), cal = objc_getClass("CALayer");
 	id fl;
 	unsigned i;

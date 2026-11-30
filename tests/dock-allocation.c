@@ -438,7 +438,9 @@ register_mock_classes(void)
 	add_tile_cls("DOCKSeparatorTile", "initWithDock:", "@24@0:8@16");
 	bc = make_cls(ns, "DockBar", bar_ex, TEST_LEN(bar_ex));
 	for (p = bar_ids; *p; p += strlen(p) + 1)
-		CHECK(class_addIvar(bc, p, sizeof(id), 3, "@"));
+		CHECK(class_addIvar(
+			bc, p, sizeof(id), 3,
+			!strcmp(p, "window") ? "@\"WALayerKitWindow\"" : "@"));
 	CHECK(class_addIvar(bc, "fLastBarRect", sizeof(CGRect), 3, ERECT) &&
 	      class_addIvar(bc, "barOrientation", sizeof(int64_t), 3, "q") &&
 	      class_addIvar(bc, "fTileGUIDS", sizeof(CFTypeRef), 3,
@@ -610,6 +612,9 @@ test_bar_disposal_and_restore(void)
 	bar_rect = IV(bc, "fLastBarRect");
 	bar_orientation = IV(bc, "barOrientation");
 	bar_window = IV(bc, "window");
+	CHECK(ivar_getTypeEncoding(bar_window)[0] == '@' &&
+	      !strcmp(ivar_getTypeEncoding(bar_window),
+	              "@\"WALayerKitWindow\""));
 	window_cls = K("WALayerKitWindow");
 	sep_cls = K("DOCKSeparatorTile");
 	connection = mock_conn;
