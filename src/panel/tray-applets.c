@@ -1,214 +1,140 @@
-/*
- * System applets the panel draws itself from system state, as Plasma's
- * applets draw from theirs. Their owner (Control Center) only opens its
- * module on a press.
- */
+/* Registry and lifecycle coordinator for System Tray and panel applets. */
+#include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <stddef.h>
-#include <stdlib.h>
 #include <string.h>
 
+#include "../menubar/menubar-items.h"
+#include "../util.h"
 #include "tray-applets.h"
-#include "tray-art.h"
-#include "tray-battery.h"
-#include "tray-keyboard.h"
-#include "tray-playing.h"
-#include "tray-sound.h"
-
-enum {
-	BATTERY,
-	KEYBOARD,
-	PLAYING,
-	SOUND
-};
 
 typedef struct {
 	const char *name;
-	char icon[32];
-	char label[16];
+	char icon[48], label[32];
 } Applet;
 
-struct TrayCell {
-	char icon[48];
-	char label[32];
-	double width, height, scale;
-	int hovered, drawn;
-	CGColorRef color;
-};
-
-static Applet *find(const char *name);
-static int samecell(const TrayCell *c, const char *icon, const char *label,
-    double width, double height, double scale, int hovered,
-    CGColorRef color);
-static void set(Applet *a, const char *icon, const char *label);
-static void batterychanged(const char *icon, const char *label,
-    void *context);
-static void keyboardchanged(const char *icon, const char *label,
-    void *context);
-static void playingchanged(const char *icon, void *context);
-static void soundchanged(const char *icon, void *context);
+static void (*notify)(void *);
+static void *notify_ctx;
 
 static Applet applets[] = {
-	[BATTERY] = { "battery", "", "" },
-	[KEYBOARD] = { "keyboard", "", "" },
-	[PLAYING] = { "nowplaying", "", "" },
-	[SOUND] = { "sound", "", "" }
+	{ .name = "battery" },
+	{ .name = "bluetooth" },
+	{ .name = "controlcenter", .icon = "arrow-down" },
+	{ .name = "energymode" },
+	{ .name = "keyboard" },
+	{ .name = "nowplaying" },
+	{ .name = "sound" },
+	{ .name = "userswitcher" },
+	{ .name = "wifi" },
 };
-static void (*notify)(void *);
-static void *notifycontext;
 
 static Applet *
-find(const char *name)
+find_app(const char *nm)
 {
 	size_t i;
 
-	for (i = 0; name && i < sizeof(applets) / sizeof(applets[0]); i++)
-		if (!strcmp(name, applets[i].name))
+	for (i = 0; nm && i < LEN(applets); i++)
+		if (!strcmp(nm, applets[i].name))
 			return &applets[i];
 	return NULL;
 }
 
 static void
-set(Applet *a, const char *icon, const char *label)
+set_app(const char *ic, const char *lb, void *ctx)
 {
-	if (!strcmp(icon, a->icon) && !strcmp(label, a->label))
-		return;
-	strlcpy(a->icon, icon, sizeof(a->icon));
-	strlcpy(a->label, label, sizeof(a->label));
-	if (notify)
-		notify(notifycontext);
-}
+	Applet *a = ctx;
 
-static void
-batterychanged(const char *icon, const char *label, void *context)
-{
-	(void)context;
-	set(&applets[BATTERY], icon, label);
-}
-
-static void
-keyboardchanged(const char *icon, const char *label, void *context)
-{
-	(void)context;
-	set(&applets[KEYBOARD], icon, label);
-}
-
-static void
-playingchanged(const char *icon, void *context)
-{
-	(void)context;
-	set(&applets[PLAYING], icon, "");
-}
-
-static void
-soundchanged(const char *icon, void *context)
-{
-	(void)context;
-	set(&applets[SOUND], icon, "");
+	if (!ic)
+		ic = "";
+	if (!lb)
+		lb = "";
+	if (strcmp(ic, a->icon) || strcmp(lb, a->label)) {
+		strlcpy(a->icon, ic, sizeof(a->icon));
+		strlcpy(a->label, lb, sizeof(a->label));
+		if (notify)
+			notify(notify_ctx);
+	}
 }
 
 int
-tray_applets_known(const char *applet)
+tray_applets_known(const char *nm)
 {
-	return find(applet) != NULL;
+	const struct mkd_menubar_item *it = mkd_menubar_item_find(nm);
+
+	return it && it->placement != MKD_ITEM_CLOCK;
+}
+
+int
+tray_applets_monitored(const char *nm)
+{
+	return find_app(nm) != NULL;
+}
+
+int
+tray_applets_active(const char *nm)
+{
+	const char *ic = NULL, *lb = NULL;
+
+	if (!tray_applet_state(nm, &ic, &lb))
+		return 0;
+	return (ic && *ic) || (lb && *lb);
+}
+
+int
+tray_applet_state(const char *nm, const char **ic, const char **lb)
+{
+	Applet *a = find_app(nm);
+	const struct mkd_menubar_item *it;
+
+	if (a) {
+		*ic = a->icon;
+		*lb = a->label;
+		return 1;
+	}
+	it = mkd_menubar_item_find(nm);
+	if (!it || it->placement == MKD_ITEM_CLOCK || !it->default_icon ||
+	    !*it->default_icon)
+		return 0;
+	*ic = it->default_icon;
+	*lb = "";
+	return 1;
 }
 
 void
-tray_applets_watch(const char *artdir, void (*changed)(void *),
-    void *context)
+tray_applets_watch(const char *artdir, void (*changed)(void *), void *ctx)
 {
-	Applet *a;
-
+	tray_applets_unwatch();
 	tray_art_root(artdir);
+	tray_battery_start(set_app, find_app("battery"));
+	tray_energy_start(set_app, find_app("energymode"));
+	tray_keyboard_start(set_app, find_app("keyboard"));
+	tray_playing_start(set_app, find_app("nowplaying"));
+	tray_sound_start(set_app, find_app("sound"));
+	tray_user_start(set_app, find_app("userswitcher"));
+	tray_radios_start(set_app, find_app("wifi"), set_app,
+	                  find_app("bluetooth"));
 	notify = changed;
-	notifycontext = context;
-	a = &applets[BATTERY];
-	tray_battery_read(a->icon, sizeof(a->icon), a->label,
-	    sizeof(a->label));
-	tray_battery_start(batterychanged, NULL);
-	tray_keyboard_start(keyboardchanged, NULL);
-	tray_playing_start(playingchanged, NULL);
-	tray_sound_start(soundchanged, NULL);
+	notify_ctx = ctx;
 }
 
 void
 tray_applets_unwatch(void)
 {
+	size_t i;
+
 	tray_battery_stop();
+	tray_energy_stop();
 	tray_keyboard_stop();
 	tray_playing_stop();
 	tray_sound_stop();
-	notify = NULL;
-}
-
-TrayCell *
-tray_cell_new(void)
-{
-	return calloc(1, sizeof(TrayCell));
-}
-
-void
-tray_cell_free(TrayCell *cell)
-{
-	if (!cell)
-		return;
-	if (cell->color)
-		CGColorRelease(cell->color);
-	free(cell);
-}
-
-static int
-samecell(const TrayCell *c, const char *icon, const char *label,
-    double width, double height, double scale, int hovered, CGColorRef color)
-{
-	if (!c->drawn || strcmp(c->icon, icon) || strcmp(c->label, label))
-		return 0;
-	if (c->width != width || c->height != height || c->scale != scale ||
-	    c->hovered != hovered)
-		return 0;
-	return c->color == color ||
-	    (c->color && color && CGColorEqualToColor(c->color, color));
-}
-
-CGImageRef
-tray_cell_draw(TrayCell *cell, const char *applet, const char *icon,
-    const char *label, double width, double height, double scale,
-    int hovered, CGColorRef color)
-{
-	Applet *a;
-	CGImageRef image, art;
-
-	if (!icon) {
-		if (!(a = find(applet)))
-			return NULL;
-		icon = a->icon;
-		label = a->label;
+	tray_user_stop();
+	tray_radios_stop();
+	for (i = 0; i < LEN(applets); i++) {
+		if (!strcmp(applets[i].name, "controlcenter"))
+			continue;
+		applets[i].icon[0] = '\0';
+		applets[i].label[0] = '\0';
 	}
-	if (!label)
-		label = "";
-	if (!*icon && !*label)
-		return NULL;
-	if (samecell(cell, icon, label, width, height, scale, hovered, color))
-		return NULL;
-	art = *icon ? tray_art(icon, scale > 1, hovered) : NULL;
-	if (!(image = tray_art_create_cell(width, height, scale, art, label,
-	    color)))
-		return NULL;
-	strlcpy(cell->icon, icon, sizeof(cell->icon));
-	strlcpy(cell->label, label, sizeof(cell->label));
-	cell->width = width;
-	cell->height = height;
-	cell->scale = scale;
-	cell->hovered = hovered;
-	if (cell->color)
-		CGColorRelease(cell->color);
-	cell->color = color ? CGColorRetain(color) : NULL;
-	cell->drawn = 1;
-	return image;
-}
-
-const char *
-tray_cell_icon(const TrayCell *cell)
-{
-	return *cell->icon ? cell->icon : cell->label;
+	notify = NULL;
+	notify_ctx = NULL;
 }
