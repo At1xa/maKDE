@@ -38,7 +38,6 @@
 #include "panel-image.h"
 #include "popup-anchor.h"
 #include "popup-hold.h"
-#include "popup-material.h"
 #include "popup-menu.h"
 #include "remote.h"
 #include "spaces.h"
@@ -700,7 +699,6 @@ restore(int keepcache)
 	unsigned long i;
 	size_t j;
 	mak4_popup_hold_remove();
-	mak4_popup_material_remove();
 	if (installed)
 		announce(1);
 	mak4_work_area_reserve(0);
@@ -726,7 +724,7 @@ ready(void)
 	       mak4_popup_hold_remove() && mak4_native_events_remove() &&
 	       mak4_menu_view_clear() && mak4_menu_ax_clear() &&
 	       mak4_menu_model_clear() && mak4_popup_menu_clear() &&
-	       mak4_popup_material_clear() && mak4_native_titles_clear();
+	       mak4_native_titles_clear();
 }
 
 static void
@@ -823,8 +821,7 @@ set(const char *path)
 	void (^live)(void);
 	id file = MSG1(id, STR(path ? path : ""),
 	               "stringByAppendingPathComponent:", id, STR("bar.json"));
-	id parsed = mak4_surface_read(file, 0), background;
-	double r, g, b;
+	id parsed = mak4_surface_read(file, 0);
 
 	if ((error = mak4_surface_validate_owner(parsed, 1)))
 		return error;
@@ -840,19 +837,6 @@ set(const char *path)
 		       "native titles left intact.\n";
 	mak4_assign(&configuration, parsed);
 	installed = 1;
-	r = 0.16;
-	g = 0.18;
-	b = 0.20;
-	background = mak4_get(parsed, "background");
-	if (mak4_kind(background, "NSArray") && mak4_count(background) == 3 &&
-	    mak4_kind(mak4_at(background, 0), "NSNumber") &&
-	    mak4_kind(mak4_at(background, 1), "NSNumber") &&
-	    mak4_kind(mak4_at(background, 2), "NSNumber")) {
-		r = mb_doublev(mak4_at(background, 0));
-		g = mb_doublev(mak4_at(background, 1));
-		b = mb_doublev(mak4_at(background, 2));
-	}
-	mak4_popup_material_install(r, g, b, 0.7);
 	panel = mak4_surface_config(parsed);
 	mak4_work_area_reserve(panel.location == MAK4_PANEL_LOCATION_TOP ?
 	                               panel.thickness :

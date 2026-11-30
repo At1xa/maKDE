@@ -203,7 +203,7 @@ popup_window(id win)
 		return 0;
 	if (popup_win_cls &&
 	    MSG1(BOOL, win, "isKindOfClass:", Class, popup_win_cls))
-		return 1;
+		return 0;
 	return MSG(long, win, "level") >= STATUSLEVEL;
 }
 

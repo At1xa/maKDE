@@ -29,7 +29,6 @@
 #include "../menubar/native-overview.h"
 #include "../menubar/panel-image.h"
 #include "../menubar/panel-material.h"
-#include "../menubar/popup-material.h"
 #include "../menubar/remote.h"
 #include "../menubar/reveal-state.h"
 #include "../menubar/skylight-build.h"
@@ -1914,19 +1913,6 @@ static void appletsChanged(void *context) {
 	NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
 
 	_backgroundPrepare = [MAK4PanelBackground prepareAsync:_configuration];
-	{
-		NSArray *bg = _configuration[@"background"];
-		double r = 0.16, g = 0.18, b = 0.20;
-		if ([bg isKindOfClass:NSArray.class] && bg.count == 3 &&
-		    [bg[0] isKindOfClass:NSNumber.class] &&
-		    [bg[1] isKindOfClass:NSNumber.class] &&
-		    [bg[2] isKindOfClass:NSNumber.class]) {
-			r = [bg[0] doubleValue];
-			g = [bg[1] doubleValue];
-			b = [bg[2] doubleValue];
-		}
-		mak4_popup_material_install(r, g, b, 0.7);
-	}
 	if (self.ownsSessionEndpoint) {
 		_statusLaunches = mak4_status_launches_create();
 		host_need(_statusLaunches != NULL, "Cannot create status-launch session");
@@ -2074,7 +2060,6 @@ static void appletsChanged(void *context) {
 	_coverageSpaces = _spaceCoverage = nil;
 	[self publishFadeWindows];
 	[_background clear];
-	mak4_popup_material_remove();
 }
 @end
 

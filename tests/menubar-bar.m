@@ -2,6 +2,8 @@
 #define CHECK(e) do { if (!(e)) @throw [NSException exceptionWithName:@"test" reason:@#e userInfo:nil]; } while (0)
 #include "helpers.h"
 #include <dlfcn.h>
+#import <QuartzCore/QuartzCore.h>
+#include <objc/message.h>
 
 typedef const char *(*Call)(const char *, const char *);
 static NSDictionary *publication;
@@ -106,11 +108,68 @@ set(Call call, const char *dir, NSString *stem)
 }
 
 static BOOL
+layer_has_popup_material(CALayer *layer)
+{
+	if (!layer)
+		return NO;
+	if ([layer.name isEqualToString:@"mak4.popup.backdrop"] ||
+	    [layer.name isEqualToString:@"mak4.popup.fill"])
+		return YES;
+	for (CALayer *sub in layer.sublayers)
+		if (layer_has_popup_material(sub))
+			return YES;
+	return NO;
+}
+
+static BOOL
+view_has_popup_material(NSView *view)
+{
+	if (!view)
+		return NO;
+	if (layer_has_popup_material(view.layer))
+		return YES;
+	for (NSView *sub in view.subviews)
+		if (view_has_popup_material(sub))
+			return YES;
+	return NO;
+}
+
+static BOOL
+popup_window_has_material(NSWindow *popup)
+{
+	NSMutableArray<NSWindow *> *wins = [NSMutableArray array];
+	Class glassWinCls = NSClassFromString(@"AppKit._NSGlassEffectWindow");
+	SEL proxiedSel = sel_registerName("_orderingProxiedWindow");
+
+	if (!popup)
+		return NO;
+	[wins addObject:popup];
+	for (NSWindow *child in popup.childWindows) {
+		if (![wins containsObject:child])
+			[wins addObject:child];
+	}
+	for (NSWindow *w in NSApp.windows) {
+		if (glassWinCls && [w isKindOfClass:glassWinCls] &&
+		    [w respondsToSelector:proxiedSel]) {
+			id proxied = ((id (*)(id, SEL))objc_msgSend)(w, proxiedSel);
+			if (proxied == popup && ![wins containsObject:w])
+				[wins addObject:w];
+		}
+	}
+	for (NSWindow *w in wins) {
+		NSView *root = w.contentView.superview ?: w.contentView;
+		if (view_has_popup_material(root))
+			return YES;
+	}
+	return NO;
+}
+
+static BOOL
 open_and_measure_popup(Call call, NSNumber *identity, long index,
-    CGFloat *outMaxY)
+    CGFloat *outMaxY, BOOL *outNativeGlass)
 {
 	__block NSMenu *tracked = nil;
-	__block BOOL captured = NO, ended = NO;
+	__block BOOL captured = NO, ended = NO, hasOwnedMaterial = NO;
 	__block CGFloat measured = NAN;
 	CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
 	id beginObs = nil, endObs = nil;
@@ -139,6 +198,8 @@ open_and_measure_popup(Call call, NSNumber *identity, long index,
 					        isEqualToString:
 					            @"NSPopupMenuWindow"]) {
 						measured = NSMaxY(w.frame);
+						hasOwnedMaterial =
+						    popup_window_has_material(w);
 						captured = YES;
 						break;
 					}
@@ -165,6 +226,8 @@ open_and_measure_popup(Call call, NSNumber *identity, long index,
 		[NSNotificationCenter.defaultCenter removeObserver:endObs];
 	}
 	*outMaxY = measured;
+	if (outNativeGlass)
+		*outNativeGlass = !hasOwnedMaterial;
 	return captured && ended;
 }
 
@@ -295,6 +358,7 @@ main(int argc, char **argv)
 				NSRect scr = NSScreen.mainScreen.frame;
 				CGFloat edge = NSMaxY(scr) - 48.0;
 				CGFloat appMaxY = NAN, fileMaxY = NAN;
+				BOOL appNativeGlass = NO, fileNativeGlass = NO;
 				NSString *port = [NSString
 				    stringWithFormat:@"org.mak4.menu._vC.%d",
 				    getpid()];
@@ -322,8 +386,11 @@ main(int argc, char **argv)
 				            @"{{%.0f, %.0f}, {300, 48}}",
 				            NSMinX(scr), edge],
 				        @"popup": @(edge)}]).UTF8String), "PASS:", 5));
-				CHECK(open_and_measure_popup(third, identity, 0, &appMaxY));
-				CHECK(open_and_measure_popup(third, identity, 3, &fileMaxY));
+				CHECK(open_and_measure_popup(third, identity, 0, &appMaxY,
+				    &appNativeGlass));
+				CHECK(open_and_measure_popup(third, identity, 3, &fileMaxY,
+				    &fileNativeGlass));
+				CHECK(appNativeGlass && fileNativeGlass);
 				CHECK(fabs(appMaxY - edge) < 0.5 &&
 				    fabs(fileMaxY - edge) < 0.5 &&
 				    fabs(appMaxY - fileMaxY) < 0.5 &&
