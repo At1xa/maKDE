@@ -20,6 +20,7 @@
 #include "launch.h"
 #include "reclaim.h"
 #include "request.h"
+#include "task-port.h"
 
 extern const unsigned char mak4_bootstrap[], mak4_worker[], mak4_bootstrap_end[];
 
@@ -227,7 +228,7 @@ target_task(pid_t pid, char *err, size_t err_cap)
 		tasks[i] = tasks[--ntasks];
 		break;
 	}
-	if (check_kr(task_for_pid(mach_task_self(), pid, &task),
+	if (check_kr(mak4_task_for_pid(pid, &task),
 	    "task_for_pid (debugger permission and target security policy apply)", err, err_cap)) {
 		pthread_mutex_unlock(&task_lock);
 		return MACH_PORT_NULL;

@@ -21,6 +21,7 @@
 #include "../process.h"
 #include "reclaim.h"
 #include "request.h"
+#include "task-port.h"
 
 extern char **environ;
 
@@ -165,7 +166,7 @@ mak4_inject_reclaim(pid_t pid, uint64_t identity, mach_vm_address_t code,
 	int result;
 
 	if (!identity || mak4_process_birth(pid, 0) != identity) return 0;
-	if (task_for_pid(mach_task_self(), pid, &task) != KERN_SUCCESS) return 1;
+	if (mak4_task_for_pid(pid, &task) != KERN_SUCCESS) return 1;
 	if (mak4_process_birth(pid, 0) != identity)
 		return mak4_inject_release_right(mach_task_self(), task), 0;
 	result = reclaim(task, code, code_size, data, data_size, offered, bootstrap, MACH_PORT_NULL, stack, stack_size, 0);

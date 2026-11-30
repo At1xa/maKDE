@@ -34,6 +34,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
+#include "../inject/task-port.h"
 #include "status-offer.h"
 #endif
 
@@ -468,7 +469,7 @@ status_has_host_right(pid_t pid, const char *service)
 			              count * sizeof(*names));
 	}
 	if (!object ||
-	    task_for_pid(mach_task_self(), pid, &task) != KERN_SUCCESS)
+	    mak4_task_for_pid(pid, &task) != KERN_SUCCESS)
 		goto done;
 	names = NULL;
 	tree = NULL;

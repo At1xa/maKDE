@@ -9,13 +9,16 @@ static int owner_exited(pid_t pid) { return pid == exited_fixture; }
 #define main buttons_controller_main
 #define mak4_inject_forget mock_inject_forget
 #define mak4_inject_run mock_inject_run
+#define mak4_panel_ready mock_panel_ready
 #include "../src/buttons/controller.c"
+#undef mak4_panel_ready
 #undef mak4_inject_run
 #undef mak4_inject_forget
 #undef main
 
 static unsigned test_active, test_peak, test_calls, test_arguments;
 
+void mock_panel_ready(void) {}
 void mock_inject_forget(pid_t pid) { (void)pid; }
 
 int

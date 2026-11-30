@@ -249,7 +249,7 @@ int main(int argc, char **argv) {
 		"build/panel-items", "build/dock-call", "build/window-buttons", "build/foldericon-core",
 		"build/appicon-core", "build/launchctl", "build/mak4-report", "build/mak4-windowserver"
 	};
-	char *path, *trace, *text, *backup, *features, *ov, *mb, *db, *pr;
+	char *path, *trace, *text, *backup, *features, *mb, *db, *pr;
 	char *on[] = {"on"}, *off[] = {"off"};
 	size_t i; pid_t child;
 
@@ -277,13 +277,6 @@ int main(int argc, char **argv) {
 	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp); CHECK(setenv("PATH", path, 1) == 0); free(path);
 	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	path = pathf("%s/build/launchctl", tmp); CHECK(setenv("MAK4_FIXTURE_LAUNCHCTL", path, 1) == 0); free(path);
-	{
-		char *ready = pathf("org.mak4.test.%d.ready", (int)getpid()); int token;
-		CHECK(setenv("MAK4_BUTTONS_READY", ready, 1) == 0 &&
-		    notify_register_check(ready, &token) == NOTIFY_STATUS_OK &&
-		    notify_set_state(token, (uint64_t)getpid()) == NOTIFY_STATUS_OK);
-		free(ready);
-	}
 
 	path = pathf("%s/menu-barrier", tmp); mkdir_p(path);
 	CHECK(setenv("MAK4_FIXTURE_MENU_BARRIER", path, 1) == 0 && setenv("MAK4_FIXTURE_HOST_DELAY", "1", 1) == 0 &&
@@ -358,12 +351,17 @@ int main(int argc, char **argv) {
 	CHECK(pr && strstr(pr, "PASS:") && mb && strstr(mb, "HALT: Menu bar disabled by panel") && !strstr(mb, "OFF:") &&
 	    db && strstr(db, "HALT: Dock background disabled by panel") && !strstr(db, "OFF:"));
 	free(pr); free(mb); free(db); free(path);
+	CHECK(state_alive_in(dock_state, "window-buttons") == 0);
 	TEST_EXPECT_TRACE(trace, "mak4-windowserver\toverview-load\t");
+	TEST_EXPECT_TRACE(trace, "window-buttons.pid");
 	TEST_REJECT_TRACE(trace, "foldericon-core\tapply\t");
+	TEST_REJECT_TRACE(trace, "launchctl\tbootstrap\t");
+	check_trace_order(trace, (const char *[]){"\tload\tfinder-preview\n", "dock-call\torg.mak4.windowbuttons."}, 2);
 
 	path = pathf("%s/reports-off", tmp);
 	CHECK(setenv("MAK4_REPORT_DIR", path, 1) == 0 && write_text(trace, "") == 0 && run_all("off", NULL) == 0);
 	check_reports(path);
+	CHECK(state_alive_in(dock_state, "window-buttons") != 0);
 	pr = read_rel(path, "panel"); mb = read_rel(path, "menu-bar");
 	CHECK(pr && strstr(pr, "HALT:") && !strstr(pr, "OFF:") &&
 	    mb && strstr(mb, "NATV:") && !strstr(mb, "OFF:"));
@@ -425,6 +423,17 @@ int main(int argc, char **argv) {
 	}
 	{
 		char *finder_arg[] = {"Finder"}, *panel_arg[] = {"assets/panel"};
+		char *legacy_plist = pathf("%s/home/Library/LaunchAgents/org.mak4.windowbuttons.plist", tmp);
+		test_write_text(legacy_plist, "<plist/>\n");
+		CHECK(write_text(trace, "") == 0 && window_buttons("on", 0, NULL) == 0);
+		CHECK(state_alive_in(dock_state, "window-buttons") == 0 && !file_exists(legacy_plist));
+		TEST_EXPECT_TRACE(trace, "launchctl\tbootout\t");
+		TEST_REJECT_TRACE(trace, "launchctl\tbootstrap\t");
+		CHECK(window_buttons("status", 0, NULL) == 0);
+		CHECK(module_run("window-buttons", "off", 0, NULL) == 0 &&
+		    state_alive_in(dock_state, "window-buttons") != 0 &&
+		    window_buttons("status", 0, NULL) != 0);
+		free(legacy_plist);
 		check_marked_module("window-buttons", finder_arg);
 		CHECK(module_run("dock/background", "on", 1, panel_arg) == 0 && is_on("dock/background") &&
 		    module_run("dock/background", "off", 0, NULL) == 0 && !is_on("dock/background"));

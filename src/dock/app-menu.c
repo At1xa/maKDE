@@ -11,6 +11,7 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include "../inject/task-port.h"
 #include "app-menu.h"
 
 #define MSELF mach_task_self()
@@ -159,7 +160,7 @@ mak4_app_menu_take_port(pid_t pid)
 	mach_port_type_t ty = 0;
 	mach_msg_type_name_t acq = 0;
 
-	if (!slot || pid <= 0 || task_for_pid(MSELF, pid, &t))
+	if (!slot || pid <= 0 || mak4_task_for_pid(pid, &t))
 		return 0;
 	if (!chk) {
 		chk = 1;

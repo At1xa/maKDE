@@ -24,6 +24,7 @@
 #include "../inject/api.h"
 #include "../menubar/owner-record.h"
 #include "../objc.h"
+#include "../panel/ready.h"
 
 extern char *sandbox_extension_issue_file(const char *, const char *, unsigned);
 extern id NSTemporaryDirectory(void);
@@ -378,6 +379,7 @@ static int run_watch(char *err, size_t cap) {
 	snprintf(ready, sizeof(ready), "%s.ready", svc);
 	if (notify_register_check(ready, &token) == NOTIFY_STATUS_OK) notify_set_state(token, (uint64_t)getpid());
 	notify_post(ready);
+	mak4_panel_ready();
 	puts("Watching GUI app launches; idle work is event driven."); fflush(stdout);
 	CFRunLoopRun();
 	return 0;

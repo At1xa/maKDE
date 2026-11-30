@@ -52,9 +52,9 @@ int main(int argc, char **argv) {
 		{"menu-bar", "usage: mak4 menu-bar [on | off | status]\n"},
 		{"dock", "frames-restore"},
 		{"finder", "folder-previews"},
-		{"window-buttons", "--pid PID"},
+		{"window-buttons", "starts a session"},
 		{"icon-theme", "verify | list | update"},
-		{"theme", "usage: mak4 theme"},
+		{"theme", "--decoration"},
 		{"help", "usage: mak4 help [<command>]\n"},
 		{"app-icon", "usage: mak4 app-icon <command>"},
 		{"folder-icon", "usage: mak4 folder-icon <command>"},
@@ -73,11 +73,10 @@ int main(int argc, char **argv) {
 		{3, {"mak4", "bogus", "-h", NULL}, "unknown command 'bogus' (see 'mak4 -h')"},
 		{3, {"mak4", "help", "bogus", NULL}, "unknown command 'bogus' (see 'mak4 -h')"},
 	};
-	static const struct { const char *in, *want; int xml; } labels[] = {
-		{"finder/folder-previews", "Finder folder previews", 0},
-		{"/tmp/A&B/<apps>", "/tmp/A&amp;B/&lt;apps&gt;", 1},
-		{"dock/background", "Dock background", 0},
-		{"menu-bar", "Menu bar", 0},
+	static const struct { const char *in, *want; } labels[] = {
+		{"finder/folder-previews", "Finder folder previews"},
+		{"dock/background", "Dock background"},
+		{"menu-bar", "Menu bar"},
 	};
 	char *top_args[4][4] = {
 		{"mak4", "-h", NULL}, {"mak4", "--help", NULL},
@@ -132,7 +131,7 @@ int main(int argc, char **argv) {
 	vfree(&a);
 
 	for (size_t i = 0; i < LEN(labels); i++) {
-		text = labels[i].xml ? xml_text(labels[i].in) : title(labels[i].in);
+		text = title(labels[i].in);
 		CHECK(!strcmp(text, labels[i].want)); free(text);
 	}
 

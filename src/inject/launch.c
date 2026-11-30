@@ -3,12 +3,14 @@
 #include <mach/mach_vm.h>
 #include <mach-o/dyld_images.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "launch.h"
+#include "task-port.h"
 
 static long
 milliseconds(void)
@@ -59,7 +61,7 @@ mak4_launch_wait(const char *name, pid_t old, int timeout, const char **error)
 		if (milliseconds() > deadline) return (*error = "the process did not start"), -1;
 		usleep(1000);
 	}
-	if (task_for_pid(mach_task_self(), pid, &task))
+	if (mak4_task_for_pid(pid, &task))
 		return (*error = "task_for_pid failed for the new process"), -1;
 	while ((ready = initialized(task)) == 0 && milliseconds() <= deadline) usleep(200);
 	mach_port_deallocate(mach_task_self(), task);

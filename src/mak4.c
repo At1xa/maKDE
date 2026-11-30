@@ -5,7 +5,6 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <sys/proc.h>
-#include <sys/select.h>
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <CommonCrypto/CommonDigest.h>
@@ -632,16 +631,18 @@ cmd_usage(const char *cmd, FILE *out)
 		            "and native surface.\n" },
 		{ "theme",
 		  "usage: mak4 theme [status | list | <name>] "
-		  "[--no-reload]\n\n"
+		  "[--decoration <name>] [--no-reload]\n\n"
 		  "Inspects, lists or switches the active KDE theme and "
 		  "runtime assets (default: status).\n"
-		  "   status         Show active theme, asset paths and "
-		  "panel.json colors\n"
-		  "   list           List installed KDE themes and "
+		  "   status               Show active theme, asset paths "
+		  "and panel.json colors\n"
+		  "   list                 List installed KDE themes and "
 		  "downloadable presets\n"
-		  "   <name>         Switch theme, re-export assets and "
-		  "reload mak4\n"
-		  "   --no-reload    Skip mak4 off / mak4 on after "
+		  "   <name>               Switch theme, re-export assets "
+		  "and reload mak4\n"
+		  "   --decoration <name>  Use an Aurorae decoration for "
+		  "window buttons\n"
+		  "   --no-reload          Skip mak4 off / mak4 on after "
 		  "switching\n" },
 		{ "build", "usage: mak4 build\n\n"
 		           "Rebuilds and updates the registered installation "
@@ -703,9 +704,9 @@ cmd_usage(const char *cmd, FILE *out)
 		                    "Themes close, minimize and maximize "
 		                    "buttons (default: status).\n"
 		                    "Without APP or --pid, targets all "
-		                    "eligible apps and installs a watcher\n"
-		                    "for future launches; otherwise targets "
-		                    "named apps or PID.\n" },
+		                    "eligible apps and starts a session\n"
+		                    "watcher for future launches; otherwise "
+		                    "targets named apps or PID.\n" },
 		{ "icon-theme",
 		  "usage: mak4 icon-theme [on | off | status | verify | list "
 		  "| update] [NAME...]\n\n"
@@ -1789,62 +1790,6 @@ finder_relaunch(void)
 	return rc;
 }
 
-static char *
-xml_text(const char *text)
-{
-	const char *p, *escape;
-	char *out = emalloc(strlen(text) * 5 + 1), *q = out;
-
-	for (p = text; *p; p++) {
-		escape = *p == '&' ? "&amp;" :
-		         *p == '<' ? "&lt;" :
-		         *p == '>' ? "&gt;" :
-		                     NULL;
-		if (escape) {
-			memcpy(q, escape, strlen(escape));
-			q += strlen(escape);
-		} else {
-			*q++ = *p;
-		}
-	}
-	*q = '\0';
-	return out;
-}
-
-/* Waits up to 5 s for the watcher's ready notification. */
-static int
-watcher_wait(const char *uid)
-{
-	const char *env = getenv("MAK4_BUTTONS_READY");
-	char name[256];
-	struct timeval tv = { 5, 0 };
-	fd_set set;
-	uint64_t state = 0;
-	int fd, token, rc;
-
-	if (env && *env)
-		snprintf(name, sizeof(name), "%s", env);
-	else
-		snprintf(name, sizeof(name), "org.mak4.windowbuttons.%s.ready",
-		         uid);
-	if (notify_register_file_descriptor(name, &fd, 0, &token) !=
-	    NOTIFY_STATUS_OK)
-		return -1;
-	rc = -1;
-	if (notify_get_state(token, &state) == NOTIFY_STATUS_OK && state) {
-		rc = 0;
-	} else {
-		FD_ZERO(&set);
-		FD_SET(fd, &set);
-		while ((rc = select(fd + 1, &set, NULL, NULL, &tv)) < 0 &&
-		       errno == EINTR)
-			;
-		rc = rc > 0 ? 0 : -1;
-	}
-	notify_cancel(token);
-	return rc;
-}
-
 static int
 launchctl(const char *cmd, const char *arg1, const char *arg2)
 {
@@ -1852,89 +1797,50 @@ launchctl(const char *cmd, const char *arg1, const char *arg2)
 	                            (char *)arg1, (char *)arg2, NULL });
 }
 
+static void
+cleanup_legacy_buttons_agent(void)
+{
+	static const char label[] = "org.mak4.windowbuttons";
+	const char *home = getenv("HOME");
+	char plist[PATH_MAX], service[64];
+
+	if (!home || !*home)
+		return;
+	snprintf(plist, sizeof(plist), "%s/Library/LaunchAgents/%s.plist",
+	         home, label);
+	if (!file_exists(plist))
+		return;
+	snprintf(service, sizeof(service), "gui/%d/%s", (int)getuid(), label);
+	launchctl("bootout", service, NULL);
+	unlink(plist);
+}
+
 static int
 buttons_service(const char *verb)
 {
-	static const char label[] = "org.mak4.windowbuttons";
-	static const char *bins[] = { "window-buttons",
-	                              "window-buttons.dylib" };
-	const char *home = getenv("HOME");
-	char plist[PATH_MAX], service[64], uid[32], p[PATH_MAX], md[2][33];
-	char build_id[80], agents[PATH_MAX], logs[PATH_MAX], logfile[PATH_MAX];
-	char domain[64], *previous, *xml_root, *xml_log, *xml;
-	int i, rc = 0;
+	char bin[PATH_MAX];
+	int rc = 0;
 
-	snprintf(uid, sizeof(uid), "%d", (int)getuid());
-	snprintf(plist, sizeof(plist), "%s/Library/LaunchAgents/%s.plist",
-	         home, label);
-	snprintf(service, sizeof(service), "gui/%s/%s", uid, label);
 	if (!strcmp(verb, "start")) {
-		for (i = 0; i < 2; i++) {
-			strcpy(md[i], "0");
-			snprintf(p, sizeof(p), "%s/build/%s", root, bins[i]);
-			mak4_file_digest(p, MAK4_MD5, md[i]);
-		}
-		snprintf(build_id, sizeof(build_id), "%s-%s", md[0], md[1]);
-		previous = launchctl("print", service, NULL) == 0 ?
-		                   capture_trim((char *[]){
-					   "/usr/bin/plutil", "-extract",
-					   "EnvironmentVariables.MAK4_BUTTON_"
-					   "BUILD",
-					   "raw", plist, NULL }) :
-		                   NULL;
-		if (!previous || strcmp(previous, build_id)) {
-			snprintf(agents, sizeof(agents),
-			         "%s/Library/LaunchAgents", home);
-			snprintf(logs, sizeof(logs), "%s/Library/Logs/mak4",
-			         home);
-			snprintf(logfile, sizeof(logfile),
-			         "%s/windowbuttons.log", logs);
-			snprintf(domain, sizeof(domain), "gui/%s", uid);
-			xml_root = xml_text(root);
-			xml_log = xml_text(logfile);
-			xml = pathf(
-				"<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-				"<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST "
-				"1.0//EN\" \"http://www.apple.com/DTDs/"
-				"PropertyList-1.0.dtd\">\n<plist "
-				"version=\"1.0\">"
-				"<dict><key>Label</key><string>%s</string>"
-				"<key>EnvironmentVariables</key><dict>"
-				"<key>MAK4_BUTTON_BUILD</key><string>%s</"
-				"string>"
-				"</dict><key>ProgramArguments</key><array>"
-				"<string>%s/build/window-buttons</string>"
-				"<string>%s</string><string>watch</string></"
-				"array>"
-				"<key>RunAtLoad</key><true/><key>KeepAlive</"
-				"key>"
-				"<true/><key>StandardOutPath</key><string>%s"
-				"</string><key>StandardErrorPath</"
-				"key><string>%s"
-				"</string></dict></plist>\n",
-				label, build_id, xml_root, xml_root, xml_log,
-				xml_log);
-			mkdir_p(agents);
-			mkdir_p(logs);
-			free(xml_root);
-			free(xml_log);
-			if (write_text(plist, xml) < 0)
-				die("write %s:", plist);
-			free(xml);
-			launchctl("bootout", service, NULL);
-			if (launchctl("bootstrap", domain, plist) ||
-			    watcher_wait(uid))
-				die("window button launch watcher failed");
-			fputs("Window buttons will also apply to future GUI "
-			      "app launches and at login.\n",
-			      stdout);
-		}
-		free(previous);
+		cleanup_legacy_buttons_agent();
+		mkdir_p(dock_state);
+		if (wait_status(state_stop_start_in(dock_state,
+		                                    "window-buttons")))
+			die("previous window button watcher did not stop");
+		snprintf(bin, sizeof(bin), "%s/build/window-buttons", root);
+		if (wait_status(state_spawn_start_in(
+			    dock_state, NULL, "window-buttons", 3,
+			    (char *[]){ bin, root, "watch" }, -1)))
+			die("window button watcher failed");
+		fputs("Window buttons watcher started for this session.\n",
+		      stdout);
 	} else if (!strcmp(verb, "stop")) {
-		launchctl("bootout", service, NULL);
-		unlink(plist);
+		if (wait_status(state_stop_start_in(dock_state,
+		                                    "window-buttons")))
+			rc = 1;
+		cleanup_legacy_buttons_agent();
 	} else if (!strcmp(verb, "status")) {
-		if (launchctl("print", service, NULL) == 0) {
+		if (state_alive_in(dock_state, "window-buttons") == 0) {
 			fputs("Launch watcher: running.\n", stdout);
 		} else {
 			fputs("ERROR: launch watcher stopped (new apps get no "
@@ -1957,10 +1863,14 @@ window_buttons(const char *verb, int argc, char **argv)
 	    strcmp(verb, "status"))
 		die("window-buttons takes on, off or status "
 		    "(see 'mak4 window-buttons -h')");
-	build_targets((const char *[]){ "build/window-buttons",
+	build_targets((const char *[]){ "build/panel-session",
+	                                "build/window-buttons",
 	                                "build/window-buttons.dylib",
 	                                "build/dock-call" },
-	              3);
+	              4);
+	if (strcmp(verb, "status") != 0 && elevate_once() &&
+	    !strcmp(verb, "on"))
+		return 1;
 	if (argc == 0 && !strcmp(verb, "on") && buttons_service("start"))
 		return 1;
 	snprintf(call, sizeof(call), "org.mak4.windowbuttons.%d",
@@ -1975,8 +1885,8 @@ window_buttons(const char *verb, int argc, char **argv)
 		vpushv(&a, argc, argv);
 		status = vrun(&a, run_inherit) != 0;
 	}
-	if (argc == 0 && !strcmp(verb, "off"))
-		buttons_service("stop");
+	if (argc == 0 && !strcmp(verb, "off") && buttons_service("stop"))
+		status = 1;
 	if (argc == 0 && !strcmp(verb, "status") && buttons_service("status"))
 		status = 1;
 	return status;
@@ -2265,9 +2175,12 @@ module_run(const char *name, const char *verb, int argc, char **argv)
 			printf("PASS: %s on.\n", what);
 		}
 	} else if (!strcmp(verb, "off")) {
-		int recover = argc == 0 && !strcmp(name, "menu-bar") &&
-		              !is_on(name) && !is_on("panel") &&
-		              !mak4_native_menubar_present(0);
+		int recover = argc == 0 && !is_on(name) &&
+		              ((!strcmp(name, "menu-bar") && !is_on("panel") &&
+		                !mak4_native_menubar_present(0)) ||
+		               (!strcmp(name, "window-buttons") &&
+		                state_alive_in(dock_state, "window-buttons") ==
+		                        0));
 
 		if (argc == 0 && !is_on(name) && !recover) {
 			emit_inactive(m, what, " (unchanged)");
@@ -2428,8 +2341,8 @@ spec_only(struct vec *a, const char *module)
 	} else if (starts_with(module, "finder/")) {
 		vpushm(a, "app", "Finder", NULL);
 	} else if (!strcmp(module, "window-buttons")) {
-		vpush(a, "cmd");
-		vpushf(a, "%s/build/window-buttons %s watch", root, root);
+		vpush(a, "pidfile");
+		vpushf(a, "%s/window-buttons.pid", dock_state);
 		vpushm(a, "window-buttons", "output", NULL);
 	}
 }
@@ -2548,7 +2461,7 @@ static int
 run_all(const char *verb, const char *only)
 {
 	struct jobs jobs = { 0 }, early = { 0 };
-	int panel_early = 0, buttons_early = 0, dock_late = 0;
+	int panel_early = 0, dock_late = 0;
 	int is_on_v = !strcmp(verb, "on"), is_off_v = !strcmp(verb, "off");
 	int is_status_v = !strcmp(verb, "status"), all = !only || !*only;
 	const char *tmp = getenv("TMPDIR");
@@ -2620,8 +2533,7 @@ run_all(const char *verb, const char *only)
 			phase("menu-bar off");
 		}
 		jpush(&early, job_start("panel", "on"));
-		jpush(&early, job_start("window-buttons", "on"));
-		panel_early = buttons_early = 1;
+		panel_early = 1;
 		jpush(&jobs, job_start("finder/preferences", "on"));
 		jwait(&jobs, NULL);
 		phase("Finder preferences");
@@ -2657,7 +2569,7 @@ run_all(const char *verb, const char *only)
 		end();
 		print_relaunches(finder_load);
 		jwait(&early, &rc);
-		phase("early panel and window buttons");
+		phase("early panel");
 		for (i = 0; i < LEN(modules); i++)
 			if ((modules[i].flags & MOD_SKIP_ON) &&
 			    (strcmp(modules[i].name, "menu-bar") ||
@@ -2671,7 +2583,6 @@ run_all(const char *verb, const char *only)
 		if (!included(name, only) ||
 		    (is_on_v && all && (modules[i].flags & MOD_SKIP_ON)) ||
 		    (!strcmp(name, "panel") && panel_early) ||
-		    (!strcmp(name, "window-buttons") && buttons_early) ||
 		    (!strcmp(name, "icon-theme") && !is_status_v) ||
 		    (!strcmp(name, "finder/folder-previews") && is_off_v))
 			continue;
@@ -2780,7 +2691,7 @@ static void
 init_paths(void)
 {
 	const char *env = getenv("MAK4_ROOT"), *tmp, *home, *cfg_dir;
-	char *copy;
+	char sock[PATH_MAX], *copy;
 
 	if (mak4_env_on("MAK4_SELF")) {
 		self = copy_string(getenv("MAK4_SELF"));
@@ -2811,6 +2722,8 @@ init_paths(void)
 		}
 	}
 	setenv("MAK4_ROOT", root, 1);
+	root_socket(sock, sizeof(sock));
+	setenv("MAK4_ROOT_SOCKET", sock, 1);
 	tmp = getenv("TMPDIR");
 	dock_state = pathf("%s/mak4", tmp && *tmp ? tmp : "/tmp");
 	panel_state = pathf("%s/panel", dock_state);
@@ -2942,9 +2855,10 @@ main(int argc, char **argv)
 			i++;
 			break;
 		}
-		if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--verbose"))
+		if (!strcmp(argv[i], "-v") || !strcmp(argv[i], "--verbose")) {
 			verbose = 1;
-		else if (!strcmp(argv[i], "-V") ||
+			setenv("MAK4_VERBOSE", "1", 1);
+		} else if (!strcmp(argv[i], "-V") ||
 		         !strcmp(argv[i], "--version"))
 			ver = 1;
 		else if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help"))

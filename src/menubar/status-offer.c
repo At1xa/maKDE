@@ -1,11 +1,13 @@
 #include <mach/mach.h>
 #include <servers/bootstrap.h>
 #include <sys/types.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <time.h>
 #include <unistd.h>
 
+#include "../inject/task-port.h"
 #include "status-offer.h"
 
 static double
@@ -103,7 +105,7 @@ mak4_status_offer(pid_t pid, const char *service,
 	result = bootstrap_look_up(bootstrap_port, service, &host);
 	if (result != KERN_SUCCESS)
 		return result;
-	result = task_for_pid(mach_task_self(), pid, &task);
+	result = mak4_task_for_pid(pid, &task);
 	if (result != KERN_SUCCESS)
 		goto done;
 	for (i = 0; i < 128; i++) {

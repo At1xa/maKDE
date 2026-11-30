@@ -144,14 +144,14 @@ build/dock-daemon-contract: tests/dock-daemon.m src/dock/preference-protocol.h b
 test-dock-daemon: build/mak4-dockd build/dock-daemon-contract build/dock-client-probe build/dock-label-redirect.dylib
 	./build/dock-daemon-contract "$(CURDIR)/build/mak4-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
 build/dock-badges.o: src/panel/dock-badges.m src/panel/dock-badges.h
-build/dock-badges-test: tests/dock-badges.m build/dock-badges.o src/panel/dock-badges.h build/dock-items.o build/app-menu.o build/dock-options.o build/app-windows.o build/dock-spaces.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o | build
-	$(OBJC) tests/dock-badges.m build/dock-badges.o build/dock-items.o build/app-menu.o build/dock-options.o build/app-windows.o build/dock-spaces.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
+build/dock-badges-test: tests/dock-badges.m build/dock-badges.o src/panel/dock-badges.h build/dock-items.o build/app-menu.o build/task-port.o build/dock-options.o build/app-windows.o build/dock-spaces.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o | build
+	$(OBJC) tests/dock-badges.m build/dock-badges.o build/dock-items.o build/app-menu.o build/task-port.o build/dock-options.o build/app-windows.o build/dock-spaces.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
 
 .PHONY: test-dock-badges
 test-dock-badges: build/mak4-dockd build/dock-badges-test build/dock-client-probe build/dock-label-redirect.dylib
 	./build/dock-badges-test "$(CURDIR)/build/mak4-dockd" "$(CURDIR)/build/dock-client-probe" "$(CURDIR)/build/dock-label-redirect.dylib"
-build/dock-menu-test: tests/dock-menu.m tests/check.h build/dock-items.o build/app-menu.o build/dock-options.o build/app-windows.o build/dock-spaces.o src/panel/dock-items.h src/panel/dock-options.h src/dock/app-menu.h src/panel/app-windows.h src/panel/dock-spaces.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o | build
-	$(OBJC) tests/dock-menu.m build/dock-items.o build/app-menu.o build/dock-options.o build/app-windows.o build/dock-spaces.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
+build/dock-menu-test: tests/dock-menu.m tests/check.h build/dock-items.o build/app-menu.o build/task-port.o build/dock-options.o build/app-windows.o build/dock-spaces.o src/panel/dock-items.h src/panel/dock-options.h src/dock/app-menu.h src/panel/app-windows.h src/panel/dock-spaces.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o | build
+	$(OBJC) tests/dock-menu.m build/dock-items.o build/app-menu.o build/task-port.o build/dock-options.o build/app-windows.o build/dock-spaces.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
 
 .PHONY: test-dock-menu
 test-dock-menu: build/dock-menu-test
@@ -327,8 +327,16 @@ build/util-test: tests/util.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/util.c src/util.c -o $@
 build/object-lookup-test: tests/object-lookup.c src/objc.h | build
 	$(C99S) $< -framework CoreFoundation -lobjc -o $@
-build/mak4-root: src/root.c | build
-	$(CC) -std=c99 -O2 -Wall -Wextra $< -o $@
+build/mak4-root: src/root.c src/inject/task-port.h src/inject/entitlements.plist | build
+	$(C99S) src/root.c -o $@
+	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
+build/root-task-port-test: tests/root-task-port.c src/root.c src/inject/task-port.h build/task-port.o scripts/inject-reclaim-probe.plist | build
+	$(C99S) tests/root-task-port.c build/task-port.o -o $@
+	codesign --force --sign - --entitlements scripts/inject-reclaim-probe.plist $@
+.PHONY: test-root-task-port
+test-root-task-port: build/root-task-port-test build/mak4-root
+	./build/root-task-port-test "$(CURDIR)/build/mak4-root"
+test-suite: test-root-task-port
 .PHONY: test-elevation
 test-elevation: build/mak4-elevation-test
 	./build/mak4-elevation-test
@@ -555,12 +563,12 @@ build/inject-smoke-target: tests/inject-smoke-target.c tests/inject-smoke-target
 build/inject-smoke-runtime.dylib: tests/inject-smoke-runtime.c
 	$(C99) -dynamiclib $< -o $@
 	codesign --force --sign - $@
-build/inject-main.o: src/inject/main.c src/inject/bootstrap.S src/inject/api.h src/inject/launch.h src/inject/reclaim.h src/inject/request.h | build
+build/inject-main.o: src/inject/main.c src/inject/bootstrap.S src/inject/api.h src/inject/launch.h src/inject/reclaim.h src/inject/request.h src/inject/task-port.h | build
 	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -c $< -o $@
-build/inject-main-lib.o: src/inject/main.c src/inject/bootstrap.S src/inject/api.h src/inject/reclaim.h src/inject/request.h | build
+build/inject-main-lib.o: src/inject/main.c src/inject/bootstrap.S src/inject/api.h src/inject/reclaim.h src/inject/request.h src/inject/task-port.h | build
 	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -DMAK4_INJECT_LIBRARY -c $< -o $@
-build/inject-smoke-loader: tests/inject-smoke-loader.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/inject-reclaim.o
-	$(C99S) -Isrc/inject tests/inject-smoke-loader.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o -o $@
+build/inject-smoke-loader: tests/inject-smoke-loader.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/inject-reclaim.o build/task-port.o
+	$(C99S) -Isrc/inject tests/inject-smoke-loader.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/task-port.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # Live, with the installed panel on: Mission Control fade without native outputs.
@@ -594,25 +602,26 @@ clean:
 	rm -rf build
 
 # arm64e enables Apple's authenticated thread-state setters and pthread pointers.
-build/inject-launch.o: src/inject/launch.c src/inject/launch.h | build
+build/task-port.o: src/inject/task-port.c src/inject/task-port.h
+build/inject-launch.o: src/inject/launch.c src/inject/launch.h src/inject/task-port.h | build
 	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
-build/mak4-inject: build/inject-main.o src/inject/bootstrap.S src/inject/api.h src/inject/launch.h build/inject-launch.o src/inject/entitlements.plist | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra build/inject-main.o src/inject/bootstrap.S build/inject-launch.o build/inject-reclaim.o -o $@
+build/mak4-inject: build/inject-main.o src/inject/bootstrap.S src/inject/api.h src/inject/launch.h build/inject-launch.o build/task-port.o src/inject/entitlements.plist | build
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra build/inject-main.o src/inject/bootstrap.S build/inject-launch.o build/inject-reclaim.o build/task-port.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/inject-reclaim.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/process.h
-build/mak4-reclaim: src/inject/reclaim-main.c build/inject-reclaim.o src/inject/entitlements.plist | build
-	$(C99S) $< build/inject-reclaim.o -o $@
+build/inject-reclaim.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/inject/task-port.h src/process.h
+build/mak4-reclaim: src/inject/reclaim-main.c build/inject-reclaim.o build/task-port.o src/inject/entitlements.plist | build
+	$(C99S) $< build/inject-reclaim.o build/task-port.o -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/mak4-inject build/window-buttons build/style-cache-test build/menubar-bar build/menubar-status: build/inject-reclaim.o build/mak4-reclaim src/inject/reclaim.h src/inject/request.h
+build/mak4-inject build/window-buttons build/style-cache-test build/menubar-bar build/menubar-status: build/inject-reclaim.o build/task-port.o build/mak4-reclaim src/inject/reclaim.h src/inject/request.h
 build/inject-reclaim-probe: scripts/inject-reclaim-probe.c scripts/inject-reclaim-probe.plist src/inject/request.h | build
 	$(C99S) $< -o $@
 	codesign --force --sign - --entitlements scripts/inject-reclaim-probe.plist $@
 
 .PHONY: probe-inject-reclaim
-build/inject-reclaim-fault.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/process.h
+build/inject-reclaim-fault.o: src/inject/reclaim.c src/inject/reclaim.h src/inject/request.h src/inject/task-port.h src/process.h
 	$(C99S) -Dthread_terminate=mak4_probe_thread_terminate -c $< -o $@
-build/inject-bootstrap-probe: scripts/inject-bootstrap-probe.c scripts/inject-reclaim-probe.plist src/inject/reclaim.h src/inject/request.h build/inject-reclaim-fault.o
-	$(C99S) $< build/inject-reclaim-fault.o -o $@
+build/inject-bootstrap-probe: scripts/inject-bootstrap-probe.c scripts/inject-reclaim-probe.plist src/inject/reclaim.h src/inject/request.h build/inject-reclaim-fault.o build/task-port.o
+	$(C99S) $< build/inject-reclaim-fault.o build/task-port.o -o $@
 	codesign --force --sign - --entitlements scripts/inject-reclaim-probe.plist $@
 probe-inject-reclaim: build/inject-reclaim-probe build/inject-bootstrap-probe build/mak4-reclaim
 	@mkdir -p build/probe
@@ -624,10 +633,10 @@ probe-inject-reclaim: build/inject-reclaim-probe build/inject-bootstrap-probe bu
 	cat build/probe/inject-reclaim-detached.txt
 	./build/inject-bootstrap-probe "$(CURDIR)/build/mak4-reclaim" > build/probe/inject-bootstrap.txt
 	cat build/probe/inject-bootstrap.txt
-build/window-buttons: src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/owner-record.o src/menubar/owner-record.h | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/owner-record.o -framework AppKit -framework ApplicationServices -framework Foundation -o $@
+build/window-buttons: src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist build/owner-record.o src/menubar/owner-record.h src/panel/ready.h build/panel-ready.o | build
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY src/buttons/controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/task-port.o build/owner-record.o build/panel-ready.o -framework AppKit -framework ApplicationServices -framework Foundation -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/buttons-controller-test: tests/buttons-controller.c src/buttons/controller.c src/inject/api.h
+build/buttons-controller-test: tests/buttons-controller.c src/buttons/controller.c src/inject/api.h src/panel/ready.h
 	$(C99) -fblocks $< -framework AppKit -framework Foundation -o $@
 
 .PHONY: test-buttons-controller
@@ -804,12 +813,12 @@ build/owner-set-test: tests/owner-set.c build/owner-set.o
 build/title-controller-test.o: src/menubar/title-controller.c src/menubar/title-controller.h src/cache-publish.h src/inject/api.h | build
 	$(C99) -fblocks -DMAK4_TITLE_CONTROLLER_TEST -c $< -o $@
 build/style-cache-test: tests/style-cache.m build/title-controller-test.o src/menubar/title-controller.h src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h | build
-	$(OBJC) -fblocks tests/style-cache.m build/title-controller-test.o build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(OBJC) -fblocks tests/style-cache.m build/title-controller-test.o build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/task-port.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 test-cache-publish: build/cache-publish-test build/style-cache-test
 	./build/cache-publish-test
 	./build/style-cache-test
 build/menubar-bar: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_INJECT_LIBRARY -DMAK4_MENU_RUNTIME='"menubar-bar"' -DMAK4_MENU_ENTRY='"mak4_menubar_bar_call"' -DMAK4_MENU_STATE='"menu-bar"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/task-port.o build/cache-publish.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework ApplicationServices -framework AppKit -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 # The status runtime: C only, so its image can unload from the owner. Each
@@ -840,8 +849,8 @@ build/menubar-status.dylib: build/status.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
 build/menubar-status-test.dylib: build/status-test.o $(STATUS_OBJECTS) | build
 	$(CC) -arch $(ARCH) -dynamiclib -Wl,-S build/status-test.o $(STATUS_OBJECTS) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework IOSurface -framework ColorSync -lbsm -o $@
-build/menubar-status: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/entitlements.plist | build
-	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/cache-publish.o build/status-offer.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework Foundation -framework ApplicationServices -framework CoreGraphics -o $@
+build/menubar-status: src/menubar/title-controller.c src/cache-publish.h build/cache-publish.o build/inject-main-lib.o src/inject/bootstrap.S src/inject/api.h src/inject/task-port.h src/inject/entitlements.plist | build
+	$(CC) -arch arm64e -std=c99 -O2 -Wall -Wextra -fblocks -DMAK4_STATUS_CAPABILITY -DMAK4_INJECT_LIBRARY -DMAK4_MENU_INCLUDE_ACCESSORY -DMAK4_MENU_SUPPORT_REFRESH -DMAK4_MENU_RUNTIME='"menubar-status"' -DMAK4_MENU_ENTRY='"mak4_menubar_status_call"' -DMAK4_MENU_STATE='"menu-status"' -DMAK4_MENU_STYLE='"/config/menubar.json"' -DMAK4_MENU_STYLE_FILE='"bar.json"' src/menubar/title-controller.c build/inject-main-lib.o src/inject/bootstrap.S build/inject-reclaim.o build/task-port.o build/cache-publish.o build/status-offer.o build/control-client.o build/owner-record.o build/owner-batch.o build/owner-set.o build/panel-ready.o -framework Foundation -framework ApplicationServices -framework CoreGraphics -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 build/menubar-bar-test: tests/menubar-bar.m | build
 	$(OBJC) $< -framework AppKit -o $@
@@ -888,16 +897,16 @@ probe-menu-companions: $(MENU_PATCH_OBJECTS)
 .PHONY: probe-dock-menu
 probe-dock-menu:
 	@mkdir -p build/probe/dock-menu
-	$(OBJC) scripts/dock-menu-probe.m build/app-menu.o build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
+	$(OBJC) scripts/dock-menu-probe.m build/app-menu.o build/task-port.o build/appkit-method.o build/image-uuid.o -framework AppKit -framework ApplicationServices -o build/probe/dock-menu/probe
 	build/probe/dock-menu/probe
 build/status-pixels.o: src/menubar/status-pixels.c src/menubar/status-pixels.h
 build/status-transport.o: src/menubar/status-transport.c src/menubar/status-transport.h src/menubar/status-pixels.h src/process.h
-build/status-offer.o: src/menubar/status-offer.c src/menubar/status-offer.h
-build/status-transport-test: tests/status-transport.c build/status-transport.o build/status-offer.o build/status-pixels.o src/menubar/status-transport.h src/menubar/status-offer.h
-	$(C99S) -fblocks $< build/status-transport.o build/status-offer.o build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
+build/status-offer.o: src/menubar/status-offer.c src/menubar/status-offer.h src/inject/task-port.h
+build/status-transport-test: tests/status-transport.c build/status-transport.o build/status-offer.o build/task-port.o build/status-pixels.o src/menubar/status-transport.h src/menubar/status-offer.h
+	$(C99S) -fblocks $< build/status-transport.o build/status-offer.o build/task-port.o build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/status-offer.o build/status-pixels.o src/menubar/status-transport.h src/menubar/status-offer.h
-	$(OBJC) -fblocks $< build/status-transport.o build/status-offer.o build/status-pixels.o -framework AppKit -framework IOSurface -framework CoreGraphics -lbsm -o $@
+build/status-transport-app-test: tests/status-transport-app.m build/status-transport.o build/status-offer.o build/task-port.o build/status-pixels.o src/menubar/status-transport.h src/menubar/status-offer.h
+	$(OBJC) -fblocks $< build/status-transport.o build/status-offer.o build/task-port.o build/status-pixels.o -framework AppKit -framework IOSurface -framework CoreGraphics -lbsm -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
 
 .PHONY: test-status-transport-app
@@ -1130,7 +1139,7 @@ build/menubar-control-port-test: tests/menubar-control-port.c build/menu-control
 	$(C99) $< build/menu-control.o build/control-client.o -framework Foundation -o $@
 
 # Independent panel task model: public LaunchServices/Workspace, no native Dock host.
-TASK_APPLET_OBJECTS := build/window-spaces.o build/task-image.o build/app-menu.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o build/app-activate.o build/app-windows.o build/dock-spaces.o
+TASK_APPLET_OBJECTS := build/window-spaces.o build/task-image.o build/app-menu.o build/task-port.o build/badge-text.o build/task-geometry.o build/task-badge.o build/presentation-cache.o build/task-theme.o build/task-model.o build/preview-metrics.o build/dock-options.o build/app-activate.o build/app-windows.o build/dock-spaces.o
 TASK_APPLET_DEPS := src/menubar/popup-anchor.h src/menubar/popup-place.h src/dock/app-menu.h src/panel/dock-options.h src/panel/app-activate.h src/panel/app-windows.h src/panel/dock-spaces.h src/panel/task-badge.h src/panel/clock-renderer.h src/panel/row-geometry.h build/task-applet.o src/panel/task-applet.h src/panel/icon-highlight.h src/panel/task-geometry.h src/dock/frame.h src/panel/badge-text.h $(TASK_APPLET_OBJECTS)
 build/app-activate.o: src/panel/app-activate.c src/panel/app-activate.h src/panel/window-spaces.h
 build/app-activate-test: tests/app-activate.c src/panel/app-activate.h build/app-activate.o build/window-spaces.o | build
@@ -1160,8 +1169,8 @@ build/panel-host.o: src/panel/panel-host.m src/panel/panel-host.h src/panel/host
 build/panel-items: src/panel/items-cli.m build/server-settings-values.o src/panel/server-settings.h build/server-settings.o build/panel-host.o build/host-state.o src/panel/panel-host.h src/menubar/surface.h build/panel-preview.o src/panel/preview.h src/menubar/panel-image.h src/menubar/panel-geometry.h build/dock-items.o src/panel/dock-items.h src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/popup-material.o | build
 	$(OBJC) -fobjc-arc-exceptions -fblocks -fexceptions src/panel/items-cli.m build/server-settings-values.o build/server-settings.o build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/popup-material.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 	codesign --force --sign - --entitlements src/inject/entitlements.plist $@
-build/panel-items-test: tests/panel-items.m tests/check.h build/dock-items.o build/app-menu.o build/dock-options.o build/app-windows.o build/dock-spaces.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o | build
-	$(OBJC) tests/panel-items.m build/dock-items.o build/app-menu.o build/dock-options.o build/app-windows.o build/dock-spaces.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
+build/panel-items-test: tests/panel-items.m tests/check.h build/dock-items.o build/app-menu.o build/task-port.o build/dock-options.o build/app-windows.o build/dock-spaces.o src/panel/dock-items.h build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o | build
+	$(OBJC) tests/panel-items.m build/dock-items.o build/app-menu.o build/task-port.o build/dock-options.o build/app-windows.o build/dock-spaces.o build/task-model.o build/launch-environment.o build/app-activate.o build/window-spaces.o -framework AppKit -framework ApplicationServices -o $@
 build/panel-host-test: tests/panel-host.m tests/check.h build/panel-host.o build/host-state.o src/panel/panel-host.h build/panel-preview.o src/panel/preview.h src/menubar/surface.h build/dock-items.o src/dock/fade-channel.h build/fade-channel.o $(TASK_APPLET_DEPS) $(MENU_PANEL_DEPS) build/popup-material.o
 	$(OBJC) -fblocks tests/panel-host.m build/panel-host.o build/host-state.o build/panel-background.o build/panel-preview.o build/dock-items.o build/fade-channel.o build/task-applet.o build/menu-panel.o build/popup-material.o build/reveal-state.o -framework AppKit -framework ApplicationServices -framework QuartzCore -framework UniformTypeIdentifiers $(filter-out -lobjc,$(CACHE_LIBS)) build/status-pixels.o build/status-transport.o $(PANEL_TRAY) build/panel-ready.o -framework IOSurface $(TRAY_APPLET_LIBS) -lbsm build/window-moves.o $(TASK_APPLET_OBJECTS) -o $@
 
@@ -1209,7 +1218,7 @@ build/panel-process-test: tests/panel-process.c src/panel/process.c src/panel/pr
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/panel-process.c src/panel/process.c src/panel/exit-wait.c -o $@
 build/panel-process-fixture: tests/panel-process-child.c src/panel/ready.h build/panel-ready.o | build
 	$(C99) $< build/panel-ready.o -o $@
-build/menubar-bar build/menubar-status build/style-cache-test: src/panel/ready.h build/panel-ready.o
+build/menubar-bar build/menubar-status build/window-buttons build/style-cache-test: src/panel/ready.h build/panel-ready.o
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/ready.h build/panel-ready.o
 build/panel-ready.o: src/panel/ready.c src/panel/ready.h
 build/panel-ready-test: tests/panel-ready.c build/panel-ready.o
@@ -1492,7 +1501,7 @@ test-status-notice-live: build/status-notice-live-test
 build/native-titles.o: src/menubar/native-titles.c src/objc.h src/menubar/native-titles.h src/menubar/appkit-method.h
 build/appkit-method.o: src/menubar/appkit-method.c src/menubar/appkit-method.h src/menubar/image-uuid.h src/objc-hook.h
 probe-dock-menu probe-status-lifecycle probe-status-window: build/appkit-method.o build/image-uuid.o
-probe-dock-menu: build/app-menu.o
+probe-dock-menu: build/app-menu.o build/task-port.o
 build/reveal-notice.o: src/menubar/reveal-notice.c src/menubar/reveal-notice.h
 build/reveal-notice-test: tests/reveal-notice.c src/menubar/reveal-notice.c src/menubar/reveal-notice.h | build
 	$(C99S) $< -o $@
@@ -1623,7 +1632,7 @@ build/preference-protocol.o: src/dock/preference-protocol.c src/dock/preference-
 build/preference-protocol-test: tests/preference-protocol.c build/preference-protocol.o src/dock/preference-protocol.h
 	$(C99) $< build/preference-protocol.o -o $@
 build/registration-protocol.o: src/dock/registration-protocol.c src/dock/registration-protocol.h
-build/app-menu.o: src/dock/app-menu.c src/dock/app-menu.h
+build/app-menu.o: src/dock/app-menu.c src/dock/app-menu.h src/inject/task-port.h
 build/fade-channel.o: src/dock/fade-channel.c src/dock/fade-channel.h
 build/menubar-fade.o: src/dock/menubar-fade.c src/dock/menubar-fade.h src/dock/fade-channel.h src/dock/import-page.h src/inject/calls.h
 build/folder-watch.o: src/finder/watch.c src/finder/watch.h
@@ -1708,13 +1717,13 @@ test-suite: test-dock-ownership
 
 # --- Shared header prerequisites and grouped compilation rules ---
 build/bar.o build/menu-accessibility.o build/menu-input.o build/menu-session.o build/menu-view.o build/popup-menu.o build/status-accessibility.o build/status-ax-target.o build/status-banner.o build/status-contract.o build/status-lifecycle.o build/status-model.o build/status-registration.o build/status-scene.o build/status-views.o: src/menubar/mb-objc.h
-HELPER_TEST_BINS := build/app-activate-test build/asset-path-test build/background-layers-test build/backup-test build/buttons-controller-test build/cache-publish-test build/command-reply-test build/companions-test build/dock-daemon-contract build/dock-floor-background-test build/dock-frame-service-test build/dock-session-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-image-test build/frame-piece-test build/hosted-panel-test build/mak4-cli-test build/mak4-icons-test build/mak4-install-test build/mak4-lifecycle-test build/menu-accessibility-test build/menu-actions-test build/menu-model-test build/menu-session-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/minimize-target-test build/minimize-targets-test build/notification-owner-test build/overview-wallpaper-test build/owner-record-test build/owner-watch-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-ready-test build/panel-retirement-test build/panel-reveal-live-test build/panel-row-test build/panel-test build/popup-hold-test build/popup-menu-test build/presentation-cache-test build/retired-keys-test build/reveal-events-test build/reveal-notice-test build/runtime-unload-test build/server-unload-test build/source-layout-test build/space-fronts-test build/space-state-test build/space-windows-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-created-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-model-notify-test build/status-navigation-test build/status-notice-test build/status-order-runtime-test build/status-pixels-test build/status-registration-test build/status-slot-test build/status-transport-app-test build/status-transport-test build/status-window-input-test build/style-cache-test build/task-applet-test build/task-model-test build/task-theme-test build/theme-test build/tray-accessibility-test build/util-test build/wifi-events-test build/window-coverage-test build/window-events-test build/window-moves-test build/windowserver-replace-test
+HELPER_TEST_BINS := build/app-activate-test build/asset-path-test build/background-layers-test build/backup-test build/buttons-controller-test build/cache-publish-test build/command-reply-test build/companions-test build/dock-daemon-contract build/dock-floor-background-test build/dock-frame-service-test build/dock-session-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-image-test build/frame-piece-test build/hosted-panel-test build/mak4-cli-test build/mak4-icons-test build/mak4-install-test build/mak4-lifecycle-test build/menu-accessibility-test build/menu-actions-test build/menu-model-test build/menu-session-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-bar-test build/menubar-control-port-test build/menubar-events-test build/menubar-fade-test build/menubar-status-test build/minimize-target-test build/minimize-targets-test build/notification-owner-test build/overview-wallpaper-test build/owner-record-test build/owner-watch-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-installed-test build/panel-material-test build/panel-preview-test build/panel-process-test build/panel-ready-test build/panel-retirement-test build/panel-reveal-live-test build/panel-row-test build/panel-test build/popup-hold-test build/popup-menu-test build/presentation-cache-test build/retired-keys-test build/reveal-events-test build/reveal-notice-test build/root-task-port-test build/runtime-unload-test build/server-unload-test build/source-layout-test build/space-fronts-test build/space-state-test build/space-windows-test build/status-accessibility-runtime-test build/status-banner-test build/status-bitmap-test build/status-created-test build/status-extended-input-test build/status-launch-test build/status-lifecycle-test build/status-model-notify-test build/status-navigation-test build/status-notice-test build/status-order-runtime-test build/status-pixels-test build/status-registration-test build/status-slot-test build/status-transport-app-test build/status-transport-test build/status-window-input-test build/style-cache-test build/task-applet-test build/task-model-test build/task-theme-test build/theme-test build/tray-accessibility-test build/util-test build/wifi-events-test build/window-coverage-test build/window-events-test build/window-moves-test build/windowserver-replace-test
 $(HELPER_TEST_BINS): tests/helpers.h
 
 C99_OBJS := build/app-menu.o build/battery-icon.o build/calls.o build/companion-code.o build/companion-policy.o build/dock-lifecycle.o build/exit-wait.o build/fade-channel.o build/filter-chain.o build/folder-artwork.o build/folder-factory.o build/folder-image.o build/folder-watch.o build/import-page.o build/input-region.o build/label-protocol.o build/launch-environment.o build/menu-notice.o build/menubar-fade.o build/minimize-target.o build/minimize-targets.o build/module-icons.o build/native-dock-geometry.o build/native-dock-spaces.o build/notification-owner.o build/notification-padding.o build/panel-blur.o build/panel-material.o build/panel-raster-probe.o build/popup-place.o build/preference-protocol.o build/registration-protocol.o build/reveal-state.o build/server-channel.o build/spring-preferences.o build/status-ax-target.o build/status-contract.o build/status-model.o build/status-order.o build/status-pixels.o build/status-record.o build/status-scene.o build/task-image.o build/tray-applets.o build/tray-art.o build/tray-battery.o build/tray-grid.o build/tray-keyboard.o build/tray-metrics.o build/tray-playing.o build/tray-sound.o build/wifi-channel.o build/wifi-level.o build/window-drag.o
 $(C99_OBJS): | build
 	$(C99) -c $(firstword $(filter %.c %.m,$^)) -o $@
-C99S_OBJS := build/app-activate.o build/app-windows.o build/appkit-method.o build/background-layers.o build/badge-text.o build/clock-layout.o build/clock-line.o build/clock-renderer.o build/code-page.o build/command-reply.o build/companion-trace.o build/control-client.o build/dock-call.o build/dock-spaces.o build/docking.o build/floor-producer.o build/handoff-protocol.o build/host-state.o build/icon-highlight.o build/image-uuid.o build/inject-reclaim.o build/menu-sources.o build/menu-status-code.o build/menu-visibility.o build/owner-record.o build/panel-appearance.o build/panel-theme.o build/popup-content.o build/preview-metrics.o build/raster-settle.o build/retired-keys.o build/reveal-notice.o build/row-geometry.o build/server-settings.o build/source-layout-state.o build/space-reveal.o build/space-state.o build/status-canvas.o build/status-input.o build/status-model-layout.o build/status-order-key.o build/status-startup.o build/status-transition-state.o build/task-badge.o build/task-geometry.o build/universal-owner.o build/update-schedule.o build/window-coverage.o build/window-query.o build/window-spaces.o
+C99S_OBJS := build/app-activate.o build/app-windows.o build/appkit-method.o build/background-layers.o build/badge-text.o build/clock-layout.o build/clock-line.o build/clock-renderer.o build/code-page.o build/command-reply.o build/companion-trace.o build/control-client.o build/dock-call.o build/dock-spaces.o build/docking.o build/floor-producer.o build/handoff-protocol.o build/host-state.o build/icon-highlight.o build/image-uuid.o build/inject-reclaim.o build/menu-sources.o build/menu-status-code.o build/menu-visibility.o build/owner-record.o build/panel-appearance.o build/panel-theme.o build/popup-content.o build/preview-metrics.o build/raster-settle.o build/retired-keys.o build/reveal-notice.o build/row-geometry.o build/server-settings.o build/source-layout-state.o build/space-reveal.o build/space-state.o build/status-canvas.o build/status-input.o build/status-model-layout.o build/status-order-key.o build/status-startup.o build/status-transition-state.o build/task-badge.o build/task-geometry.o build/task-port.o build/universal-owner.o build/update-schedule.o build/window-coverage.o build/window-query.o build/window-spaces.o
 $(C99S_OBJS): | build
 	$(C99S) -c $(firstword $(filter %.c %.m,$^)) -o $@
 C99S_BLOCKS_OBJS := build/companions.o build/frame-gate.o build/menu-actions.o build/menu-context.o build/menu-output.o build/menu-query.o build/menu-status.o build/native-overview.o build/owner-batch.o build/owner-set.o build/owner-watch.o build/panel-ready.o build/popup-material.o build/reveal-events.o build/server-handoff.o build/status-banner.o build/status-notice.o build/status-offer.o build/status-transport.o build/window-events.o build/window-moves.o

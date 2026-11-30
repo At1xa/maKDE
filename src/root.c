@@ -9,19 +9,26 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 
 #include <errno.h>
 #include <fcntl.h>
 #include <libgen.h>
+#include <libproc.h>
 #include <limits.h>
+#include <mach/mach.h>
 #include <poll.h>
+#include <signal.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+#include "inject/task-port.h"
 
 #define MAXMSG 65536
 #define NFDS   3
@@ -30,6 +37,15 @@ static const char *allowed[] = {
     "build/mak4-windowserver",
     "build/appicon-core",
     "build/foldericon-core",
+};
+
+static const char *task_allowed[] = {
+    "build/mak4-inject",
+    "build/mak4-reclaim",
+    "build/window-buttons",
+    "build/menubar-bar",
+    "build/menubar-status",
+    "build/panel-items",
 };
 
 static const char *root;
@@ -65,6 +81,25 @@ unix_sock(const char *path, struct sockaddr_un *sa)
 }
 
 static void
+set_nosigpipe(int fd)
+{
+	int one = 1;
+
+	setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
+}
+
+static void
+set_timeouts(int fd, long sec)
+{
+	struct timeval tv;
+
+	tv.tv_sec = sec;
+	tv.tv_usec = 0;
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+}
+
+static void
 init_fd_msg(struct msghdr *msg, struct iovec *iov, void *ctl, size_t ctl_len,
     uint32_t *len)
 {
@@ -79,19 +114,189 @@ init_fd_msg(struct msghdr *msg, struct iovec *iov, void *ctl, size_t ctl_len,
 }
 
 static int
-permitted(const char *cmd)
+path_in_list(const char *root_dir, const char *const *list, size_t n,
+    const char *cmd)
 {
 	char want[PATH_MAX], path[PATH_MAX], real[PATH_MAX];
 	size_t i;
 
-	if (!realpath(cmd, real))
+	if (!root_dir || !*root_dir || !cmd || !*cmd || !realpath(cmd, real))
 		return 0;
-	for (i = 0; i < sizeof(allowed) / sizeof(*allowed); i++) {
-		snprintf(path, sizeof(path), "%s/%s", root, allowed[i]);
+	for (i = 0; i < n; i++) {
+		if (snprintf(path, sizeof(path), "%s/%s", root_dir,
+		    list[i]) >= (int)sizeof(path))
+			continue;
 		if (realpath(path, want) && !strcmp(want, real))
 			return 1;
 	}
 	return 0;
+}
+
+static int
+permitted(const char *cmd)
+{
+	return path_in_list(root, allowed, sizeof(allowed) / sizeof(*allowed),
+	    cmd);
+}
+
+static int
+mak4_root_task_permitted(const char *root_dir, const char *cmd)
+{
+	return path_in_list(root_dir, task_allowed,
+	    sizeof(task_allowed) / sizeof(*task_allowed), cmd);
+}
+
+static kern_return_t
+port_table(task_t task, ipc_info_name_array_t *names,
+    mach_msg_type_number_t *count)
+{
+	ipc_info_space_t info;
+	ipc_info_tree_name_array_t tree;
+	mach_msg_type_number_t trees;
+	kern_return_t kr;
+
+	kr = mach_port_space_info(task, &info, names, count, &tree, &trees);
+	if (kr == KERN_SUCCESS && trees)
+		vm_deallocate(mach_task_self(), (vm_address_t)tree,
+		    trees * sizeof(*tree));
+	return kr;
+}
+
+static kern_return_t
+existing_right(task_t client_task, task_t target_task, mach_port_t *remote)
+{
+	ipc_info_name_array_t names;
+	mach_msg_type_number_t count, i;
+	mach_msg_type_name_t disp;
+	mach_port_t extracted;
+	natural_t object = 0;
+	kern_return_t kr;
+
+	*remote = MACH_PORT_NULL;
+	kr = port_table(mach_task_self(), &names, &count);
+	if (kr != KERN_SUCCESS)
+		return kr;
+	for (i = 0; i < count; i++)
+		if (names[i].iin_name == target_task &&
+		    (names[i].iin_type & MACH_PORT_TYPE_SEND)) {
+			object = names[i].iin_object;
+			break;
+		}
+	vm_deallocate(mach_task_self(), (vm_address_t)names,
+	    count * sizeof(*names));
+	if (!object)
+		return KERN_INVALID_NAME;
+	kr = port_table(client_task, &names, &count);
+	if (kr != KERN_SUCCESS)
+		return kr;
+	kr = KERN_INVALID_NAME;
+	for (i = 0; i < count; i++) {
+		if (!(names[i].iin_type & MACH_PORT_TYPE_SEND) ||
+		    names[i].iin_object != object ||
+		    mach_port_extract_right(client_task, names[i].iin_name,
+		    MACH_MSG_TYPE_COPY_SEND, &extracted,
+		    &disp) != KERN_SUCCESS)
+			continue;
+		if (extracted == target_task &&
+		    disp == MACH_MSG_TYPE_PORT_SEND) {
+			kr = mach_port_mod_refs(client_task, names[i].iin_name,
+			    MACH_PORT_RIGHT_SEND, 1);
+			if (kr == KERN_SUCCESS)
+				*remote = names[i].iin_name;
+		}
+		mach_port_deallocate(mach_task_self(), extracted);
+		if (kr == KERN_SUCCESS)
+			break;
+	}
+	vm_deallocate(mach_task_self(), (vm_address_t)names,
+	    count * sizeof(*names));
+	return kr;
+}
+
+static kern_return_t
+insert_task_right(task_t client_task, task_t target_task, mach_port_t *remote)
+{
+	mach_port_t name = MACH_PORT_NULL;
+	kern_return_t kr = KERN_FAILURE;
+	unsigned i;
+
+	*remote = MACH_PORT_NULL;
+	for (i = 0; i < 128; i++) {
+		kr = mach_port_allocate(client_task, MACH_PORT_RIGHT_DEAD_NAME,
+		    &name);
+		if (kr != KERN_SUCCESS)
+			return kr;
+		mach_port_deallocate(client_task, name);
+		kr = mach_port_insert_right(client_task, name, target_task,
+		    MACH_MSG_TYPE_COPY_SEND);
+		if (kr == KERN_RIGHT_EXISTS)
+			return existing_right(client_task, target_task,
+			    remote);
+		if (kr == KERN_SUCCESS) {
+			*remote = name;
+			return KERN_SUCCESS;
+		}
+		if (kr != KERN_NAME_EXISTS)
+			return kr;
+	}
+	return kr;
+}
+
+static void
+reply_task(int c, kern_return_t kr, mach_port_t remote)
+{
+	struct mak4_task_rep rep;
+
+	/* Never let the client fall back to DevTools after a broker denial. */
+	rep.kr = (int32_t)(kr == KERN_NOT_SUPPORTED ? KERN_FAILURE : kr);
+	rep.port = (kr == KERN_SUCCESS && MACH_PORT_VALID(remote)) ?
+	    (uint32_t)remote : 0;
+	fullio(c, &rep, sizeof(rep), 1);
+}
+
+static void
+handle_task(int c)
+{
+	char cpath[PROC_PIDPATHINFO_MAXSIZE];
+	struct proc_bsdinfo info;
+	task_t client_task = MACH_PORT_NULL, target_task = MACH_PORT_NULL;
+	mach_port_t remote = MACH_PORT_NULL;
+	socklen_t plen = sizeof(pid_t);
+	pid_t client_pid = 0;
+	int32_t target_pid = 0;
+	kern_return_t kr;
+
+	if (fullio(c, &target_pid, sizeof(target_pid), 0) < 0)
+		return;
+	if (target_pid == 0) {
+		reply_task(c, KERN_SUCCESS, MACH_PORT_NULL);
+		return;
+	}
+	if (getsockopt(c, SOL_LOCAL, LOCAL_PEERPID, &client_pid, &plen) < 0 ||
+	    client_pid <= 0 ||
+	    proc_pidpath(client_pid, cpath, sizeof(cpath)) <= 0 ||
+	    !mak4_root_task_permitted(root, cpath)) {
+		reply_task(c, KERN_NO_ACCESS, MACH_PORT_NULL);
+		return;
+	}
+	if (target_pid < 0 ||
+	    proc_pidinfo((pid_t)target_pid, PROC_PIDTBSDINFO, 0, &info,
+	    sizeof(info)) != sizeof(info) ||
+	    info.pbi_uid != owner) {
+		reply_task(c, KERN_INVALID_ARGUMENT, MACH_PORT_NULL);
+		return;
+	}
+	kr = task_for_pid(mach_task_self(), client_pid, &client_task);
+	if (kr == KERN_SUCCESS)
+		kr = task_for_pid(mach_task_self(), (pid_t)target_pid,
+		    &target_task);
+	if (kr == KERN_SUCCESS)
+		kr = insert_task_right(client_task, target_task, &remote);
+	if (MACH_PORT_VALID(target_task))
+		mach_port_deallocate(mach_task_self(), target_task);
+	if (MACH_PORT_VALID(client_task))
+		mach_port_deallocate(mach_task_self(), client_task);
+	reply_task(c, kr, remote);
 }
 
 /* Request: length and the caller's stdio, then "cwd\0arg0\0arg1\0...". */
@@ -104,6 +309,7 @@ handle(int c)
 	struct iovec iov;
 	struct cmsghdr *cm;
 	struct rusage ru;
+	ssize_t n;
 	uint32_t len;
 	int32_t code = 1;
 	int64_t peak = 0;
@@ -112,10 +318,19 @@ handle(int c)
 	gid_t gid;
 	pid_t pid;
 
+	set_nosigpipe(c);
 	if (getpeereid(c, &uid, &gid) < 0 || uid != owner)
 		_exit(1);
 	init_fd_msg(&msg, &iov, ctl, sizeof(ctl), &len);
-	if (recvmsg(c, &msg, MSG_WAITALL) != sizeof(len) || len > MAXMSG)
+	while ((n = recvmsg(c, &msg, MSG_WAITALL)) < 0 && errno == EINTR)
+		;
+	if (n != sizeof(len))
+		_exit(1);
+	if (len == MAK4_ROOT_TASK_MAGIC) {
+		handle_task(c);
+		_exit(0);
+	}
+	if (len > MAXMSG)
 		_exit(1);
 	cm = CMSG_FIRSTHDR(&msg);
 	if (!cm || cm->cmsg_type != SCM_RIGHTS ||
@@ -154,11 +369,65 @@ handle(int c)
 }
 
 static int
+pidfile_path(const char *sock, char *out, size_t size)
+{
+	size_t n = strlen(sock);
+
+	if (n >= 5 && !strcmp(sock + n - 5, ".sock"))
+		n -= 5;
+	return snprintf(out, size, "%.*s.pid", (int)n, sock) < (int)size ?
+	    0 : -1;
+}
+
+static void
+stop_previous(const char *pidpath)
+{
+	FILE *fp;
+	char exe[PROC_PIDPATHINFO_MAXSIZE];
+	long v;
+	pid_t old;
+	size_t len;
+	int i;
+
+	if (!(fp = fopen(pidpath, "r")))
+		return;
+	if (fscanf(fp, "%ld", &v) != 1 || v <= 1 || v > INT32_MAX) {
+		fclose(fp);
+		return;
+	}
+	fclose(fp);
+	old = (pid_t)v;
+	if (old == getpid() || proc_pidpath(old, exe, sizeof(exe)) <= 0)
+		return;
+	len = strlen(exe);
+	if (len < 10 || strcmp(exe + len - 10, "/mak4-root"))
+		return;
+	if (kill(old, SIGTERM) < 0 && errno != ESRCH)
+		return;
+	for (i = 0; i < 20; i++) {
+		if (kill(old, 0) < 0 && errno == ESRCH)
+			break;
+		usleep(25000);
+	}
+}
+
+static void
+write_pidfile(const char *pidpath, pid_t pid)
+{
+	FILE *fp;
+
+	if (!(fp = fopen(pidpath, "w")))
+		return;
+	fprintf(fp, "%d\n", (int)pid);
+	fclose(fp);
+}
+
+static int
 serve(const char *path)
 {
 	struct sockaddr_un sa;
 	struct pollfd pfd;
-	char dir[PATH_MAX];
+	char dir[PATH_MAX], pidpath[PATH_MAX];
 	int s, c, null;
 	pid_t pid;
 
@@ -166,28 +435,39 @@ serve(const char *path)
 	if ((mkdir(dirname(dir), 0755) < 0 && errno != EEXIST) ||
 	    (s = unix_sock(path, &sa)) < 0)
 		return 1;
+	if (pidfile_path(path, pidpath, sizeof(pidpath)) == 0)
+		stop_previous(pidpath);
+	else
+		pidpath[0] = '\0';
 	unlink(path);
 	if (bind(s, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
 	    chown(path, owner, (gid_t)-1) < 0 || chmod(path, 0600) < 0 ||
 	    listen(s, 16) < 0) {
 		perror("mak4-root");
+		close(s);
 		return 1;
 	}
 	/* The caller (sudo) returns once the socket listens. */
-	if ((pid = fork()) != 0)
+	if ((pid = fork()) != 0) {
+		if (pid > 0 && pidpath[0])
+			write_pidfile(pidpath, pid);
 		_exit(pid < 0);
+	}
 	setsid();
 	if ((null = open("/dev/null", O_RDWR)) >= 0) {
 		dup2(null, 0);
 		dup2(null, 1);
 		dup2(null, 2);
+		if (null > 2)
+			close(null);
 	}
 	pfd.fd = s;
 	pfd.events = POLLIN;
 	for (;;) {
 		while (waitpid(-1, NULL, WNOHANG) > 0)
 			;
-		if (poll(&pfd, 1, 10000) <= 0 || (c = accept(s, NULL, NULL)) < 0)
+		if (poll(&pfd, 1, 10000) <= 0 ||
+		    (c = accept(s, NULL, NULL)) < 0)
 			continue;
 		if (fork() == 0) {
 			close(s);
@@ -195,6 +475,32 @@ serve(const char *path)
 		}
 		close(c);
 	}
+}
+
+static int
+ping_task_broker(const char *path)
+{
+	struct sockaddr_un sa;
+	struct mak4_task_req req;
+	struct mak4_task_rep rep;
+	int s, ok;
+
+	if ((s = unix_sock(path, &sa)) < 0)
+		return 1;
+	set_nosigpipe(s);
+	set_timeouts(s, 2);
+	while (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+		if (errno == EINTR)
+			continue;
+		close(s);
+		return 1;
+	}
+	req.magic = MAK4_ROOT_TASK_MAGIC;
+	req.pid = 0;
+	ok = fullio(s, &req, sizeof(req), 1) == 0 &&
+	    fullio(s, &rep, sizeof(rep), 0) == 0 && rep.kr == KERN_SUCCESS;
+	close(s);
+	return ok ? 0 : 1;
 }
 
 static int
@@ -222,9 +528,13 @@ run(const char *path, int argc, char **argv)
 		memcpy(buf + len, i < 0 ? cwd : argv[i], n);
 		len += n;
 	}
-	if ((s = unix_sock(path, &sa)) < 0 ||
-	    connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0)
+	if ((s = unix_sock(path, &sa)) < 0)
 		return 1;
+	set_nosigpipe(s);
+	if (connect(s, (struct sockaddr *)&sa, sizeof(sa)) < 0) {
+		close(s);
+		return 1;
+	}
 	init_fd_msg(&msg, &iov, ctl, sizeof(ctl), &len);
 	cm = CMSG_FIRSTHDR(&msg);
 	cm->cmsg_level = SOL_SOCKET;
@@ -232,14 +542,19 @@ run(const char *path, int argc, char **argv)
 	cm->cmsg_len = CMSG_LEN(sizeof(fds));
 	memcpy(CMSG_DATA(cm), fds, sizeof(fds));
 	if (sendmsg(s, &msg, 0) != sizeof(len) || fullio(s, buf, len, 1) < 0 ||
-	    fullio(s, &code, sizeof(code), 0) < 0)
+	    fullio(s, &code, sizeof(code), 0) < 0) {
+		close(s);
 		return 1;
+	}
 	/* A server started by an older build sends no peak. */
 	if (fullio(s, &peak, sizeof(peak), 0) == 0 &&
 	    (file = getenv("MAK4_PEAK")) && (fp = fopen(file, "a"))) {
 		fprintf(fp, "%lld\n", (long long)peak);
 		fclose(fp);
 	}
+	close(s);
+	if (argc == 0 && code == 0)
+		return ping_task_broker(path);
 	return code;
 }
 
