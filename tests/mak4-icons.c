@@ -88,8 +88,8 @@ static void check_icon_call(int (*fn)(const char *, int, char **), int want, int
 	free(out); free(err);
 }
 
-static void check_applied_rejected(const char *tmp, const char *subdir, const char *fit, int argc, char **args) {
-	char *dir = pathf("%s/backups/%s", tmp, subdir);
+static void check_applied_rejected(const char *base, const char *subdir, const char *fit, int argc, char **args) {
+	char *dir = pathf("%s/%s", base, subdir);
 	test_write_textf(dir, "fit.txt", fit);
 	clear_trace();
 	CHECK(folder_icon(root, argc, args) == 1);
@@ -100,7 +100,7 @@ static void check_applied_rejected(const char *tmp, const char *subdir, const ch
 }
 
 int main(int argc, char **argv) {
-	char tmp[PATH_MAX], binary[PATH_MAX];
+	char tmp[PATH_MAX], binary[PATH_MAX], data_dir[PATH_MAX];
 	char *trace, *killall, *app, *image, *profile, *output, *backup, *other;
 	const char *name = strrchr(argv[0], '/');
 	const char *tools[] = {"build/appicon-core", "build/foldericon-core", "build/mak4-root", "build/killall"};
@@ -125,10 +125,9 @@ int main(int argc, char **argv) {
 	root = tmp;
 	trace = pathf("%s/trace", tmp); killall = pathf("%s/build/killall", tmp);
 	trace_path = trace;
-	char data_dir[PATH_MAX];
 	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	snprintf(data_dir, sizeof(data_dir), "%s/data", tmp);
-	CHECK(!setenv("MAK4_ROOT", tmp, 1) && !setenv("MAK4_BUILT", "1", 1) &&
+	CHECK(!setenv("MAK4_ROOT", tmp, 1) &&
 	    !setenv("MAK4_DATA_DIR", data_dir, 1) &&
 	    !setenv("MAK4_ICONS_TRACE", trace, 1) && !setenv("MAK4_KILLALL", killall, 1));
 	free(killall);
@@ -208,15 +207,25 @@ int main(int argc, char **argv) {
 		    "(see 'mak4 folder-icon -h')", NULL);
 	REJECT("foldericon-core\tprepare");
 
-	setenv("MAK4_FIXTURE_STATE", "applied", 1);
-	check_applied_rejected(tmp, "applied folder", "match\n/image\nfolder\n", 1, (char *[]){"set"});
-	check_applied_rejected(tmp, "applied type", "match\n/image\ntype:com.apple.trash-full\n", 4,
-	    (char *[]){"set", "--for", "type:com.apple.trash-full", image});
-	check_applied_rejected(tmp, "legacy", "match\n/image\n", 2, (char *[]){"set", image});
-	unsetenv("MAK4_FIXTURE_STATE");
+	{
+		char *primary_b = pathf("%s/data/backups", tmp);
+		char *legacy_b = pathf("%s/backups", tmp);
+
+		setenv("MAK4_FIXTURE_STATE", "applied", 1);
+		check_applied_rejected(primary_b, "applied folder",
+		    "match\n/image\nfolder\n", 1, (char *[]){"set"});
+		check_applied_rejected(primary_b, "applied type",
+		    "match\n/image\ntype:com.apple.trash-full\n", 4,
+		    (char *[]){"set", "--for", "type:com.apple.trash-full", image});
+		check_applied_rejected(legacy_b, "legacy",
+		    "match\n/image\n", 2, (char *[]){"set", image});
+		unsetenv("MAK4_FIXTURE_STATE");
+		free(primary_b);
+		free(legacy_b);
+	}
 
 	RUN_CMD(folder_icon, 0, "set");
-	EXPECT("foldericon-core\tprepare\t%s/assets/icons/places/folder\t", tmp);
+	EXPECT("foldericon-core\tprepare\t%s/assets/icons/places/folder\t%s/data/backups/", tmp, tmp);
 	EXPECT("\tmatch\tfolder\n"); EXPECT("foldericon-core\tapply\t"); EXPECT("foldericon-core\tverify\t");
 
 	other = pathf("%s/backups/canvas type", tmp);

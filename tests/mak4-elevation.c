@@ -37,11 +37,10 @@ static void attempt(const char *mode, const char *expected, int status) {
 }
 
 int main(void) {
-	char tmp[PATH_MAX], *marker;
+	char tmp[PATH_MAX];
 	CHECK(geteuid() != 0);
 	test_mkdtemp(tmp, sizeof(tmp), "mak4-elevation");
-	root = tmp; marker = pathf("%s/.installed", tmp); trace_path = pathf("%s/trace", tmp);
-	CHECK(write_text(marker, "") == 0);
+	root = tmp; trace_path = pathf("%s/trace", tmp);
 	unsetenv("MAK4_ADMIN_REFUSED");
 	attempt("broker", "broker\n", 0);
 	attempt("sudo", "broker\nsudo\n", 0);
@@ -51,7 +50,7 @@ int main(void) {
 	attempt("prompt", "", 1);
 	unsetenv("MAK4_ADMIN_REFUSED");
 	attempt("broker", "broker\n", 0);
-	remove_tree(tmp); free((void *)trace_path); free(marker);
+	remove_tree(tmp); free((void *)trace_path);
 	puts("PASS: broker reuse, noninteractive sudo first, administrator prompt, success/cancellation and per-run refusal");
 	return 0;
 }

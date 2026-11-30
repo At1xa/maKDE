@@ -102,7 +102,7 @@ static int fixture(int argc, char **argv) {
 }
 
 int main(int argc, char **argv) {
-	char tmp[PATH_MAX], binary[PATH_MAX], *table, *state, *trace, *app, *body, *path;
+	char tmp[PATH_MAX], binary[PATH_MAX], *table, *state, *data_dir, *trace, *app, *body, *path;
 	const char *tools[] = {"build/foldericon-core", "build/appicon-core", "build/mak4-root", "bin/sysctl"};
 
 	if (getenv("MAK4_THEME_TRACE") && strcmp(argv[0], getenv("MAK4_THEME_BINARY"))) return fixture(argc, argv);
@@ -112,7 +112,8 @@ int main(int argc, char **argv) {
 	CHECK(realpath(argv[0], binary));
 	test_mkdtemp(tmp, sizeof(tmp), "mak4-theme");
 	root = tmp;
-	table = pathf("%s/themes/test.tsv", tmp); state = pathf("%s/backups/test-theme", tmp);
+	data_dir = pathf("%s/data", tmp);
+	table = pathf("%s/themes/test.tsv", tmp); state = pathf("%s/backups/test-theme", data_dir);
 	trace = pathf("%s/trace", tmp); app = pathf("%s/Example App.app", tmp);
 	mkdir_p(app);
 	body = pathf("# fixture\nplace\tfolder\tplaces/red\nplace\ttype:test\tplaces/blue\n"
@@ -120,12 +121,12 @@ int main(int argc, char **argv) {
 	test_write_text(table, body); free(body);
 	test_write_textf(tmp, "assets/icons/places/red/16.png", "red");
 	test_write_textf(tmp, "assets/icons/places/blue/16.png", "blue");
-	test_write_textf(tmp, ".installed", "test\n");
 	test_symlink_tools(binary, tmp, tools, LEN(tools));
 	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp);
+	unsetenv("XDG_DATA_HOME");
 	CHECK(!setenv("MAK4_THEME_TRACE", trace, 1) && !setenv("MAK4_THEME_ROOT", tmp, 1) &&
 	    !setenv("MAK4_THEME_BINARY", binary, 1) && !setenv("MAK4_ROOT", tmp, 1) &&
-	    !setenv("MAK4_BUILT", "1", 1) && !setenv("THEME", table, 1) &&
+	    !setenv("MAK4_DATA_DIR", data_dir, 1) && !setenv("THEME", table, 1) &&
 	    !setenv("STATE", state, 1) && !setenv("PATH", path, 1));
 	free(path);
 
@@ -167,16 +168,47 @@ int main(int argc, char **argv) {
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
 	CHECK(theme_run(root, "restore", 0, NULL) == 0);
+	test_write_textf(data_dir, "backups/foreign/manifest.tsv", "shared\tbefore\tforeign\n");
+	test_write_textf(data_dir, "backups/foreign/fit.txt", "match\nforeign image\nfolder\n");
+	test_write_textf(data_dir, "backups/foreign/applied", "1\n");
+	test_write_text(trace, "");
+	CHECK(theme_run(root, "apply", 0, NULL) == 0);
+	TEST_REJECT_TRACE(trace, "\tapply\t"); TEST_REJECT_TRACE(trace, "\tprepare\t");
+
+	/* Legacy <root>/backups/foreign also blocks conflicting targets. */
+	path = pathf("%s/backups/foreign", data_dir);
+	remove_tree(path);
+	free(path);
 	test_write_textf(tmp, "backups/foreign/manifest.tsv", "shared\tbefore\tforeign\n");
 	test_write_textf(tmp, "backups/foreign/fit.txt", "match\nforeign image\nfolder\n");
 	test_write_textf(tmp, "backups/foreign/applied", "1\n");
 	test_write_text(trace, "");
 	CHECK(theme_run(root, "apply", 0, NULL) == 0);
 	TEST_REJECT_TRACE(trace, "\tapply\t"); TEST_REJECT_TRACE(trace, "\tprepare\t");
+	path = pathf("%s/backups/foreign", tmp);
+	remove_tree(path);
+	free(path);
+
+	/* Unset STATE defaults to MAK4_DATA_DIR/backups/<theme>-theme, falling back to legacy on restore. */
+	unsetenv("STATE");
+	CHECK(theme_run(root, "apply", 0, NULL) == 0);
+	CHECK(file_exists(path = pathf("%s/backups/test-theme/folder/applied", data_dir)));
+	free(path);
+	CHECK(theme_run(root, "restore", 0, NULL) == 0);
+	path = pathf("%s/backups/test-theme", data_dir);
+	remove_tree(path);
+	free(path);
+	test_write_textf(tmp, "backups/test-theme/folder/manifest.tsv", "shared\tbefore\tred\n");
+	test_write_textf(tmp, "backups/test-theme/folder/fit.txt", "match\nred\nfolder\n");
+	test_write_textf(tmp, "backups/test-theme/folder/applied", "1\n");
+	CHECK(theme_run(root, "status", 0, NULL) == 0);
+	CHECK(theme_run(root, "restore", 0, NULL) == 0);
+	CHECK(!file_exists(path = pathf("%s/backups/test-theme/folder/applied", tmp)));
+	free(path);
 
 	unsetenv("MAK4_THEME_TRACE");
 	remove_tree(tmp);
-	free(table); free(state); free(trace); free(app);
+	free(data_dir); free(table); free(state); free(trace); free(app);
 	puts("PASS: native theme preparation, conflicts, retry, audits and restoration");
 	return 0;
 }

@@ -27,7 +27,7 @@ restores modified native surfaces.
 : Print elapsed milliseconds for each setup step.
 
 **-V**, **--version**
-: Print the installed build identifier or development checkout notice and exit.
+: Print the embedded runtime bundle identifier or development checkout notice and exit.
 
 ## COMMANDS
 
@@ -46,13 +46,6 @@ already off are untouched, and `icon-theme` is restored separately.
 : Check active modules and native surfaces without modifying state. Halted
 services show as `HALT`, untouched native surfaces as `NATV`, and missing
 native menu-bar outputs as `FAIL`.
-
-**mak4 build**
-: Rebuild and reinstall from the registered source checkout with **make
-install**. Installation places the launcher in `bin`, runtime files in
-`libexec/mak4`, manuals in `share/man` and bundled KDE themes in the data
-directory. Re-enable active modules afterwards to load updated runtimes; see
-implementation(7).
 
 **mak4 help** [*command*]
 : Print the top-level overview or detailed usage for *command*.
@@ -262,6 +255,9 @@ of Global Menu injection.
 : Override the `mak4` root directory containing `build`, `config`, `themes`
 and `assets`.
 
+`MAK4_RUNTIME_DIR`
+: Override the cache directory where the embedded runtime bundle is extracted.
+
 `XDG_DATA_HOME`
 : Base directory for `mak4` KDE data when `MAK4_DATA_DIR` is unset (defaults to
 `~/.local/share`).
@@ -281,13 +277,10 @@ colour schemes and runtime `assets/`.
 `config/menubar.json`
 : Default settings for the standalone `menu-bar` 24 pt top bar.
 
-`PREFIX/libexec/mak4/.source-root`
-: Registered source checkout path used by **mak4 build**.
+`~/Library/Caches/mak4/runtime-*/`
+: Extracted runtime binaries, libraries, configurations, themes and assets.
 
-`PREFIX/libexec/mak4/.build-receipt`
-: SHA-256 build manifest checked by **mak4 --version**.
-
-`PREFIX/libexec/mak4/backups/`
+`~/.local/share/mak4/backups/`
 : Saved IconServices and Finder preference backups preserved across updates.
 
 `$TMPDIR/mak4/on/`
@@ -335,7 +328,7 @@ mak4 off
 
 ## SEE ALSO
 
-make(1), blur(7), dock(7), menu-ownership(7), panel(7), research-index(7),
+blur(7), dock(7), menu-ownership(7), panel(7), research-index(7),
 runtime-failures(7), terms(7), window-buttons(7)
 
 ## CAVEATS

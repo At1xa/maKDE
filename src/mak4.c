@@ -30,7 +30,7 @@
 #include "icons.h"
 #include "theme.h"
 #include "process.h"
-#include "digest.h"
+#include "bundle.h"
 #include "panel/exit-wait.h"
 #include "panel/process.h"
 
@@ -92,21 +92,6 @@ static const struct module {
 	  "Finder folder previews", 0 },
 	{ "window-buttons", "Window buttons", "Window buttons", 0 },
 	{ "icon-theme", "Icon theme", "Icon theme", MOD_PERSIST },
-};
-
-static const char *panel_targets[] = {
-	"build/panel-session",
-	"build/panel-items",
-	"build/menubar-bar",
-	"build/menubar-bar.dylib",
-	"build/menubar-status",
-	"build/menubar-status.dylib",
-	"build/top-windows",
-	"build/mak4-runtime",
-	"build/mak4-status-owners",
-	"assets/panel/pieces.tsv",
-	"assets/panel/solid/pieces.tsv",
-	"assets/tasks/pieces.tsv",
 };
 
 static pid_t
@@ -394,29 +379,6 @@ capture_trim(char *const argv[])
 	return out;
 }
 
-static int
-run_make(const char *extra, const char *const *targets, size_t n)
-{
-	struct vec a = { 0 };
-	int rc;
-
-	vpushm(&a, "make", "-s", "-C", root, NULL);
-	if (extra)
-		vpush(&a, extra);
-	vpushv(&a, (int)n, (char **)targets);
-	rc = wait_status(spawn_exec(vargv(&a), 2, -1));
-	vfree(&a);
-	return rc;
-}
-
-static int
-build_targets(const char *const *targets, size_t n)
-{
-	if (!mak4_env_on("MAK4_BUILT") && run_make(NULL, targets, n))
-		die("runtime build failed");
-	return 0;
-}
-
 static const char *
 verb_cmd(const char *verb)
 {
@@ -584,8 +546,6 @@ usage(FILE *out)
 	      "   status           Show module and native surface state\n"
 	      "   theme            Switch, list or inspect the active KDE "
 	      "theme\n"
-	      "   build            Rebuild and update the registered "
-	      "installation\n"
 	      "\n"
 	      "Modules (default verb is status):\n"
 	      "   panel            KDE panel replacing Apple's menu bar and "
@@ -649,11 +609,6 @@ cmd_usage(const char *cmd, FILE *out)
 		  "window buttons\n"
 		  "   --no-reload          Skip mak4 off / mak4 on after "
 		  "switching\n" },
-		{ "build", "usage: mak4 build\n\n"
-		           "Rebuilds and updates the registered installation "
-		           "from its source checkout.\n"
-		           "Re-enable active modules afterwards to load "
-		           "updated runtimes.\n" },
 		{ "panel", "usage: mak4 panel [on | off | status | verify]\n"
 		           "   or: mak4 panel size [POINTS]\n\n"
 		           "Controls the KDE panel replacing Apple's menu bar "
@@ -774,8 +729,6 @@ elevate_once(void)
 		return 0;
 	if (mak4_env_on("MAK4_ADMIN_REFUSED"))
 		return 1;
-	if (!path_exists("%s/.installed", root))
-		build_targets((const char *[]){ "build/mak4-root" }, 1);
 	root_socket(sock, sizeof(sock));
 	snprintf(bin, sizeof(bin), "%s/build/mak4-root", root);
 	rc = run_null((char *[]){ bin, "run", sock, NULL });
@@ -821,12 +774,6 @@ elevate_run(char *const argv[], int quiet_stdout)
 static int
 windowserver_run(const char *verb, char **out)
 {
-	static const char *const targets[] = {
-		"build/overview-wallpaper.dylib",
-		"build/mak4-inject",
-		"build/mak4-windowserver",
-		"build/menubar.dylib",
-	};
 	const char *cmd = verb_cmd(verb);
 	char tmp[] = "/private/tmp/mak4-menubar.XXXXXX";
 	char report[PATH_MAX], wsbin[PATH_MAX], dylib[PATH_MAX];
@@ -835,8 +782,6 @@ windowserver_run(const char *verb, char **out)
 
 	if (out)
 		*out = NULL;
-	build_targets(targets,
-	              LEN(targets) - (starts_with(cmd, "overview-") ? 1 : 0));
 	if (!mkdtemp(tmp))
 		die("mkdtemp:");
 	chmod(tmp, 0777);
@@ -971,7 +916,6 @@ panel_size(int argc, char **argv, const char *cfg)
 
 	if (argc > 2)
 		die("panel size [20..256] (see 'mak4 panel -h')");
-	build_targets((const char *[]){ "build/panel-items" }, 1);
 	if (argc == 1) {
 		panel_items_vec(&a, cfg, NULL, "size", NULL, NULL);
 		return vrun(&a, run_inherit);
@@ -1474,8 +1418,7 @@ panel_cmd(int argc, char **argv)
 	if (!strcmp(argv[0], "size")) {
 		rc = panel_size(argc, argv, cfg);
 	} else if (!strcmp(argv[0], "on")) {
-		rc = build_targets(panel_targets, LEN(panel_targets)) ||
-		     (is_on("menu-bar") && menu_bar_off(0));
+		rc = is_on("menu-bar") && menu_bar_off(0);
 		if (!rc) {
 			bar_activate(panel_state, "panel", "panel", cfg, 1,
 			             "panel update incomplete; replacement "
@@ -1519,8 +1462,6 @@ menu_bar_cmd(const char *verb)
 	    strcmp(verb, "status"))
 		die("menu-bar takes on, off or status "
 		    "(see 'mak4 menu-bar -h')");
-	if (build_targets(panel_targets, LEN(panel_targets) - 1))
-		return 1;
 	if (!strcmp(verb, "off"))
 		return menu_bar_off(1);
 	cfg = config_path("menubar.json", 0);
@@ -1577,14 +1518,20 @@ finder_tweaks(const char *verb)
 		{ "com.apple.desktopservices", "DSDontWriteUSBStores", "-bool",
 		  "true" },
 	};
-	char dir[PATH_MAX], previous[PATH_MAX];
-	int i, ok = 1, rc = 0;
+	char bdir[PATH_MAX], dir[PATH_MAX], previous[PATH_MAX];
+	char legacy[PATH_MAX];
+	int i, ok = 1, rc = 0, has_legacy;
 
-	snprintf(dir, sizeof(dir), "%s/backups/finder-tweaks", root);
+	if (!mak4_backups_dir(root, bdir, sizeof(bdir)))
+		snprintf(bdir, sizeof(bdir), "%s/backups", root);
+	snprintf(dir, sizeof(dir), "%s/finder-tweaks", bdir);
 	snprintf(previous, sizeof(previous), "%s/previous", dir);
+	snprintf(legacy, sizeof(legacy), "%s/backups/finder-tweaks/previous",
+	         root);
+	has_legacy = strcmp(legacy, previous) && file_exists(legacy);
 	if (!strcmp(verb, "on")) {
 		mkdir_p(dir);
-		if (!file_exists(previous)) {
+		if (!file_exists(previous) && !has_legacy) {
 			FILE *fp = fopen(previous, "w");
 
 			if (!fp)
@@ -1613,14 +1560,17 @@ finder_tweaks(const char *verb)
 		      "current folder, no .DS_Store on network/USB volumes.\n",
 		      stdout);
 	} else if (!strcmp(verb, "off")) {
+		const char *src = file_exists(previous) ? previous :
+		                  has_legacy            ? legacy :
+		                                          NULL;
 		char *text, *line, *save = NULL;
 
-		if (!file_exists(previous))
+		if (!src)
 			return fputs("PASS: Finder tweaks were not on.\n",
 			             stdout),
 			       0;
-		if (!(text = read_text(previous)))
-			die("read %s:", previous);
+		if (!(text = read_text(src)))
+			die("read %s:", src);
 		for (line = strtok_r(text, "\n", &save); line;
 		     line = strtok_r(NULL, "\n", &save)) {
 			char *f[4] = { line }, *p;
@@ -1662,7 +1612,7 @@ finder_tweaks(const char *verb)
 			    rc ? "Finder settings restoration" :
 			         "Finder relaunch",
 			    rc ? "backup " : "preferences backup ");
-		unlink(previous);
+		unlink(src);
 		fputs("PASS: Finder tweaks off; previous settings restored.\n",
 		      stdout);
 	} else if (!strcmp(verb, "status")) {
@@ -1875,11 +1825,6 @@ window_buttons(const char *verb, int argc, char **argv)
 	    strcmp(verb, "status"))
 		die("window-buttons takes on, off or status "
 		    "(see 'mak4 window-buttons -h')");
-	build_targets((const char *[]){ "build/panel-session",
-	                                "build/window-buttons",
-	                                "build/window-buttons.dylib",
-	                                "build/dock-call" },
-	              4);
 	if (strcmp(verb, "status") != 0 && elevate_once() &&
 	    !strcmp(verb, "on"))
 		return 1;
@@ -1966,8 +1911,14 @@ is_on(const char *name)
 		       state_alive_in(ms, "host") == 0 ||
 		       state_alive_in(ms, "menus") == 0;
 	}
-	if (!strcmp(name, "finder/preferences"))
+	if (!strcmp(name, "finder/preferences")) {
+		char bdir[PATH_MAX];
+
+		if (mak4_backups_dir(root, bdir, sizeof(bdir)) &&
+		    path_exists("%s/finder-tweaks/previous", bdir))
+			return 1;
 		return path_exists("%s/backups/finder-tweaks/previous", root);
+	}
 	mark_path(name, path, sizeof(path));
 	return file_exists(path);
 }
@@ -2022,9 +1973,6 @@ do_module(const char *name, const char *verb, int argc, char **argv)
 		                                            verb;
 		int rc;
 
-		build_targets((const char *[]){ "build/appicon-core",
-		                                "build/foldericon-core" },
-		              2);
 		rc = theme_run(root, mapped, argc, argv);
 		if (rc || !strcmp(mapped, "status"))
 			return rc;
@@ -2101,13 +2049,39 @@ restart_dock_finder(void)
 	return result;
 }
 
+static int
+has_theme_backup_dir(const char *base, const char *theme_name)
+{
+	char cand[PATH_MAX];
+	DIR *bd;
+	struct dirent *de;
+	int found = 0;
+
+	if (!base || !*base)
+		return 0;
+	snprintf(cand, sizeof(cand), "%s/%s-theme", base, theme_name);
+	if (dir_nonempty(cand))
+		return 1;
+	bd = opendir(base);
+	while (bd && !found && (de = readdir(bd))) {
+		size_t n = strlen(de->d_name);
+
+		if (n > 6 && !strcmp(de->d_name + n - 6, "-theme")) {
+			snprintf(cand, sizeof(cand), "%s/%s", base,
+			         de->d_name);
+			found = dir_nonempty(cand);
+		}
+	}
+	if (bd)
+		closedir(bd);
+	return found;
+}
+
 static void
 marks_ready(void)
 {
 	char ondir[PATH_MAX], setdir[PATH_MAX], applied[PATH_MAX];
-	char theme_name[256], cand[PATH_MAX], backups[PATH_MAX];
-	DIR *bd;
-	struct dirent *de;
+	char theme_name[256], bdir[PATH_MAX], legacy[PATH_MAX];
 	size_t i;
 	int found = 0;
 
@@ -2136,24 +2110,15 @@ marks_ready(void)
 		mak4_kde_resolve_setting("MAK4_THEME", "plasmarc][Theme",
 		                         "name", "oxygen", theme_name,
 		                         sizeof(theme_name));
-	snprintf(cand, sizeof(cand), "%s/backups/%s-theme", root, theme_name);
-	if (dir_nonempty(cand)) {
-		found = 1;
-	} else {
-		snprintf(backups, sizeof(backups), "%s/backups", root);
-		bd = opendir(backups);
-		while (bd && !found && (de = readdir(bd))) {
-			size_t n = strlen(de->d_name);
-
-			if (n > 6 && !strcmp(de->d_name + n - 6, "-theme")) {
-				snprintf(cand, sizeof(cand), "%s/%s", backups,
-				         de->d_name);
-				found = dir_nonempty(cand);
-			}
-		}
-		if (bd)
-			closedir(bd);
-	}
+	if (mak4_backups_dir(root, bdir, sizeof(bdir)))
+		found = has_theme_backup_dir(bdir, theme_name);
+	else
+		bdir[0] = '\0';
+	if (!found &&
+	    snprintf(legacy, sizeof(legacy), "%s/backups", root) <
+	            (int)sizeof(legacy) &&
+	    strcmp(legacy, bdir))
+		found = has_theme_backup_dir(legacy, theme_name);
 	if (found)
 		set_mark("icon-theme", "on");
 }
@@ -2519,23 +2484,11 @@ run_all(const char *verb, const char *only)
 		panel_early = 1;
 		phase("panel off");
 	}
-	if (all) {
-		if (!mak4_env_on("MAK4_BUILT") && (is_on_v || any)) {
-			begin("Building runtimes");
-			if (run_make("all", panel_targets,
-			             LEN(panel_targets))) {
-				fputc('\n', stdout);
-				goto out;
-			}
-			end();
-		}
-		setenv("MAK4_BUILT", "1", 1);
-		if (!is_status_v) {
-			runtime_vec(&a, "tidy", 0, NULL);
-			vrun(&a, run_inherit);
-		}
+	if (all && !is_status_v) {
+		runtime_vec(&a, "tidy", 0, NULL);
+		vrun(&a, run_inherit);
 	}
-	phase("build and tidy");
+	phase("tidy");
 	if (all && !is_status_v)
 		setenv("MAK4_RESTART_DIR", run_tmp, 1);
 	if (is_on_v && all) {
@@ -2680,7 +2633,6 @@ run_all(const char *verb, const char *only)
 	else
 		fputs(".\n", stdout);
 	rc = failed ? 1 : 0;
-out:
 	free(jobs.v);
 	free(early.v);
 	remove_tree(run_tmp);
@@ -2705,7 +2657,8 @@ static void
 init_paths(void)
 {
 	const char *env = getenv("MAK4_ROOT"), *tmp, *home, *cfg_dir;
-	char sock[PATH_MAX], *copy;
+	char sock[PATH_MAX], rbuf[PATH_MAX], *copy;
+	int rc;
 
 	if (mak4_env_on("MAK4_SELF")) {
 		self = copy_string(getenv("MAK4_SELF"));
@@ -2719,6 +2672,10 @@ init_paths(void)
 	}
 	if (env && *env) {
 		root = copy_string(env);
+	} else if ((rc = mak4_bundle_extract(rbuf, sizeof(rbuf))) != 0) {
+		if (rc < 0)
+			die("failed to extract embedded runtime bundle");
+		root = copy_string(rbuf);
 	} else {
 		char base[PATH_MAX], parent[PATH_MAX], real[PATH_MAX];
 
@@ -2749,28 +2706,14 @@ init_paths(void)
 	                   pathf("%s/Library/Application Support/mak4",
 	                         home ? home : "");
 	panel_config = pathf("%s/panel.json", settings);
-	if (path_exists("%s/.installed", root))
-		setenv("MAK4_BUILT", "1", 1);
-}
-
-static char *
-read_first_line(const char *file)
-{
-	char path[PATH_MAX], *line;
-
-	snprintf(path, sizeof(path), "%s/%s", root, file);
-	if ((line = mak4_read_line(path, 1)))
-		chomp(line);
-	return line;
 }
 
 static int
 cmd_version(void)
 {
-	char receipt[PATH_MAX], id[65];
+	char id[65];
 
-	snprintf(receipt, sizeof(receipt), "%s/.build-receipt", root);
-	if (mak4_file_digest(receipt, MAK4_SHA256, id) < 0)
+	if (mak4_bundle_id(id, sizeof(id)) <= 0)
 		fputs("mak4 development checkout\n", stdout);
 	else
 		printf("mak4 %.12s\n", id);
@@ -2905,39 +2848,13 @@ main(int argc, char **argv)
 			die("help takes at most one command (see 'mak4 -h')");
 		return help_cmd(rest[0]);
 	}
-	if (!strcmp(command, "app-icon") || !strcmp(command, "folder-icon")) {
-		int folder = command[0] == 'f';
-
-		if (nrest && !has_help_arg(nrest, rest))
-			build_targets(
-				(const char *[]){
-					folder ? "build/foldericon-core" :
-						 "build/appicon-core" },
-				1);
-		return (folder ? folder_icon : app_icon)(root, nrest, rest);
-	}
+	if (!strcmp(command, "app-icon") || !strcmp(command, "folder-icon"))
+		return (command[0] == 'f' ? folder_icon : app_icon)(
+			root, nrest, rest);
 	if (has_help_arg(nrest, rest))
 		return help_cmd(command);
 	if (!strcmp(command, "theme"))
 		return theme_switch_run(root, self, settings, nrest, rest);
-	if (!strcmp(command, "build")) {
-		char *sr, *pfx, prefix_arg[PATH_MAX];
-
-		if (nrest)
-			die("build takes no arguments (see 'mak4 build -h')");
-		sr = read_first_line(".source-root");
-		pfx = read_first_line(".installed");
-		if (!path_exists("%s/Makefile", sr ? sr : root))
-			die("build checkout is unavailable: %s",
-			    sr ? sr : root);
-		if (pfx)
-			snprintf(prefix_arg, sizeof(prefix_arg), "PREFIX=%s",
-			         pfx);
-		execvp("make",
-		       (char *[]){ "make", "-C", sr ? sr : root, "install",
-		                   pfx ? prefix_arg : NULL, NULL });
-		die("exec make:");
-	}
 	if (!strcmp(command, "on") || !strcmp(command, "off") ||
 	    !strcmp(command, "status")) {
 		if (nrest)
@@ -2974,14 +2891,6 @@ main(int argc, char **argv)
 				die("mak4 dock %s takes no arguments "
 				    "(see 'mak4 dock -h')",
 				    rest[0]);
-			if (build_targets(
-				    (const char *[]){
-					    "build/dock-background.dylib",
-					    "build/dock-call",
-					    "build/mak4-inject",
-					    "assets/panel/pieces.tsv" },
-				    4))
-				return 1;
 			return dock_panel(
 				!strcmp(rest[0], "frames-retire") ? "1" : "0",
 				rest[0]);
@@ -2998,13 +2907,8 @@ main(int argc, char **argv)
 		const char *arg = nrest ? rest[0] : "status";
 
 		if (!strcmp(arg, "list") || !strcmp(arg, "update") ||
-		    !strcmp(arg, "verify")) {
-			build_targets(
-				(const char *[]){ "build/appicon-core",
-				                  "build/foldericon-core" },
-				2);
+		    !strcmp(arg, "verify"))
 			return theme_run(root, arg, nrest - 1, rest + 1);
-		}
 		if (strcmp(arg, "on") && strcmp(arg, "off") &&
 		    strcmp(arg, "status"))
 			die("icon-theme takes on, off, status, verify, list "

@@ -83,6 +83,24 @@ mak4_kde_data_dir(char *out, size_t size)
 }
 
 static inline int
+mak4_backups_dir(const char *root, char *out, size_t size)
+{
+	char data_dir[1024];
+	int n;
+
+	if (!out || !size)
+		return 0;
+	if (mak4_kde_data_dir(data_dir, sizeof(data_dir))) {
+		n = snprintf(out, size, "%s/backups", data_dir);
+		return n > 0 && (size_t)n < size;
+	}
+	if (!root || !*root)
+		return 0;
+	n = snprintf(out, size, "%s/backups", root);
+	return n > 0 && (size_t)n < size;
+}
+
+static inline int
 mak4_asset_dir(const char *root, const char *role, char *out, size_t size)
 {
 	char data_dir[1024], cand[1024];

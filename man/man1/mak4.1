@@ -36,7 +36,7 @@ Print the top-level command overview or subcommand help and exit.
 .It Fl v , Fl -verbose
 Print elapsed milliseconds for each setup step.
 .It Fl V , Fl -version
-Print the installed build identifier or development checkout notice and exit.
+Print the embedded runtime bundle identifier or development checkout notice and exit.
 .El
 .Sh COMMANDS
 .Ss Desktop lifecycle
@@ -55,21 +55,10 @@ Check active modules and native surfaces without modifying state.
 Halted
 services show as \f(CRHALT\fR, untouched native surfaces as \f(CRNATV\fR, and missing
 native menu-bar outputs as \f(CRFAIL\fR.
-.It Nm Cm build
-Rebuild and reinstall from the registered source checkout with \fBmake
-install\fR.
-Installation places the launcher in \f(CRbin\fR, runtime files in
-.Pa libexec/mak4 ,
-manuals in
-.Pa share/man
-and bundled KDE themes in the data
-directory.
-Re-enable active modules afterwards to load updated runtimes; see
-.Xr mak4-implementation 7 .
 .It Nm Cm help Op Ar command
 Print the top-level overview or detailed usage for
 .Ar command .
-.It Nm Cm theme Oo Fl v | Fl -verbose Oc Oo Cm status|list | Ar NAME Oc Oo Fl -decoration Ar DECO Oc Op Fl -no-reload
+.It Nm Cm theme Op Fl v | Fl -verbose Op Cm status|list | Ar NAME Op Fl -decoration Ar DECO Op Fl -no-reload
 Show the active theme, list presets (\f(CRoxygen\fR, \f(CRbreeze\fR, \f(CRbreeze-dark\fR) or
 export runtime assets into
 .Pa \(ti/.local/share/mak4/assets/
@@ -78,18 +67,24 @@ Pass
 .Fl v
 or
 .Fl -verbose
-for per-role paths, \f(CRpanel.json\fR colours and full logs.
-Switching updates colour arrays in \f(CRpanel.json\fR, keeps all non-colour
+for per-role paths,
+.Pa panel.json
+colours and full
+logs.
+Switching updates colour arrays in
+.Pa panel.json ,
+keeps all non-colour
 settings, and reloads active modules unless
 .Fl -no-reload
 is passed.
 .El
 .Pp
-Lifecycle tables show \f(CROK\fR, \f(CRNATV\fR, \f(CRHALT\fR and \f(CRFAIL\fR states,
-timing, peak RSS, retained RSS and PIDs.
-\f(CRAdmin helper\fR names \f(CRmak4-root\fR, serving privileged calls and
-same-user task ports until restart.
-Colour is omitted outside terminals or with \f(CRNO_COLOR\fR.
+Lifecycle tables show \f(CROK\fR, \f(CRNATV\fR, \f(CRHALT\fR and \f(CRFAIL\fR states, timing, peak RSS,
+retained RSS and PIDs.
+\f(CRAdmin helper\fR names \f(CRmak4-root\fR, serving privileged calls
+and same-user task ports until restart.
+Colour is omitted outside terminals or
+with \f(CRNO_COLOR\fR.
 .Ss Panel and overview
 Most module commands accept
 .Cm on ,
@@ -295,6 +290,8 @@ When \f(CR1\fR, print millisecond phase timings to standard error during \f(CRon
 .It Ev MAK4_ROOT
 Override the \f(CRmak4\fR root directory containing \f(CRbuild\fR, \f(CRconfig\fR, \f(CRthemes\fR
 and \f(CRassets\fR.
+.It Ev MAK4_RUNTIME_DIR
+Override the cache directory where the embedded runtime bundle is extracted.
 .It Ev XDG_DATA_HOME
 Base directory for \f(CRmak4\fR KDE data when \f(CRMAK4_DATA_DIR\fR is unset (defaults to
 .Pa \(ti/.local/share ) .
@@ -308,16 +305,14 @@ supplies defaults.
 .It Li \(ti/Library/Application Support/mak4/on/
 Persistent active marker for \f(CRicon-theme\fR.
 .It Pa \(ti/.local/share/mak4/
-Default user KDE data directory for themes, downloaded archives, icons, colour schemes and runtime \f(CRassets/\fR.
+Default user KDE data directory for themes, downloaded archives, icons,
+colour schemes and runtime
+.Pa assets/ .
 .It Pa config/menubar.json
 Default settings for the standalone \f(CRmenu-bar\fR 24 pt top bar.
-.It Pa PREFIX/libexec/mak4/.source-root
-Registered source checkout path used by
-.Nm Cm build .
-.It Pa PREFIX/libexec/mak4/.build-receipt
-SHA-256 build manifest checked by
-.Nm Fl -version .
-.It Pa PREFIX/libexec/mak4/backups/
+.It Pa \(ti/Library/Caches/mak4/runtime-*/
+Extracted runtime binaries, libraries, configurations, themes and assets.
+.It Pa \(ti/.local/share/mak4/backups/
 Saved IconServices and Finder preference backups preserved across updates.
 .It Pa $TMPDIR/mak4/on/
 Session module markers, cleared across restarts.
@@ -354,10 +349,8 @@ mak4 panel size 64
 mak4 off
 .Ed
 .Sh SEE ALSO
-.Xr make 1 ,
 .Xr mak4-blur 7 ,
 .Xr mak4-dock 7 ,
-.Xr mak4-implementation 7 ,
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-panel 7 ,
 .Xr mak4-research-index 7 ,
