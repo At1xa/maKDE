@@ -64,10 +64,6 @@ main(int argc, char **argv)
 		const char *rel, *body;
 	} seed_tree[] = {
 		{ "src/root.c", "int main(void) { return 0; }\n" },
-		{ "src/theme-export.lua", "export\n" },
-		{ "src/theme-switch.lua", "switch\n" },
-		{ "src/status-owners", "status-owners\n" },
-		{ "src/runtime", "runtime\n" },
 		{ "config/panel.json", "{}\n" },
 		{ "themes/oxygen.tsv", "theme\n" },
 		{ "profiles/default", "profile\n" },
@@ -83,12 +79,15 @@ main(int argc, char **argv)
 		const char *rel, *body;
 	} seed_bins[] = {
 		{ "build/.production-manifest",
-		  "build/mak4\nbuild/mak4-root\nbuild/core-a\nbuild/core-b\n"
+		  "build/mak4\nbuild/mak4-root\nbuild/mak4-runtime\n"
+		  "build/mak4-status-owners\nbuild/core-a\nbuild/core-b\n"
 		  "build/panel-export\nbuild/tasks-export\nbuild/"
 		  "buttons-export\n"
-		  "build/aurorae-export\nbuild/icon-lookup\nbuild/"
-		  "svg-filter\n" },
+		  "build/aurorae-export\nbuild/icon-export\n"
+		  "build/icon-lookup\nbuild/svg-filter\n" },
 		{ "build/mak4-root", "binary-root\n" },
+		{ "build/mak4-runtime", "binary-runtime\n" },
+		{ "build/mak4-status-owners", "binary-status-owners\n" },
 		{ "build/mak4", "binary-mak4\n" },
 		{ "build/core-a", "binary-core-a\n" },
 		{ "build/core-b", "binary-core-b\n" },
@@ -96,14 +95,15 @@ main(int argc, char **argv)
 		{ "build/tasks-export", "binary-tasks-export\n" },
 		{ "build/buttons-export", "binary-buttons-export\n" },
 		{ "build/aurorae-export", "binary-aurorae-export\n" },
+		{ "build/icon-export", "binary-icon-export\n" },
 		{ "build/icon-lookup", "binary-icon-lookup\n" },
 		{ "build/svg-filter", "binary-svg-filter\n" },
 		{ "build/stale-tool", "binary-stale\n" },
 	};
 	static const char *const synced_files[] = {
 		"opt/mak4/libexec/mak4/build/mak4-root",
-		"opt/mak4/libexec/mak4/src/theme-export.lua",
-		"opt/mak4/libexec/mak4/src/theme-switch.lua",
+		"opt/mak4/libexec/mak4/build/mak4-runtime",
+		"opt/mak4/libexec/mak4/build/mak4-status-owners",
 		"opt/mak4/libexec/mak4/config/panel.json",
 		"opt/mak4/libexec/mak4/themes/oxygen.tsv",
 		"opt/mak4/libexec/mak4/profiles/default",
@@ -115,6 +115,7 @@ main(int argc, char **argv)
 		"opt/mak4/libexec/mak4/build/tasks-export",
 		"opt/mak4/libexec/mak4/build/buttons-export",
 		"opt/mak4/libexec/mak4/build/aurorae-export",
+		"opt/mak4/libexec/mak4/build/icon-export",
 		"opt/mak4/libexec/mak4/build/icon-lookup",
 		"opt/mak4/libexec/mak4/build/svg-filter",
 		"opt/mak4/libexec/mak4/mak4",
@@ -211,10 +212,11 @@ main(int argc, char **argv)
 
 	{
 		static const char *const receipt_entries[] = {
-			"src/theme-export.lua", "src/theme-switch.lua",
+			"build/mak4-runtime",   "build/mak4-status-owners",
 			"build/panel-export",   "build/tasks-export",
 			"build/buttons-export", "build/aurorae-export",
-			"build/icon-lookup",    "build/svg-filter",
+			"build/icon-export",    "build/icon-lookup",
+			"build/svg-filter",
 		};
 		path = pathf("%s/opt/mak4/libexec/mak4/.build-receipt",
 		             dest_tmp);

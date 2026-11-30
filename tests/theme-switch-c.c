@@ -418,8 +418,10 @@ test_export_cache_and_reload(const char *tmp)
 	CHECK(strstr(raw, "tasks-export --data-dir ") != NULL);
 	CHECK(strstr(raw, "--frames") == NULL);
 	CHECK(strstr(raw, "aurorae-export --colors ") != NULL);
-	CHECK(strstr(raw, "icon-export tray ") != NULL);
-	CHECK(strstr(raw, "icon-export icons ") != NULL);
+	CHECK(strstr(raw, "icon-export tray --plasma ") != NULL);
+	CHECK(strstr(raw, " --icons ") != NULL);
+	CHECK(strstr(raw, "icon-export icons --icons ") != NULL);
+	CHECK(strstr(raw, "icon-export tray --root") == NULL);
 	CHECK(strstr(raw, "--table ") != NULL);
 	free(raw);
 

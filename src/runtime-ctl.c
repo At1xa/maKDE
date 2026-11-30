@@ -904,7 +904,8 @@ prune_old_dylibs(const char *state, const char *name, const char *keep_path)
 
 static int
 runtime_load(const struct rt_ctx *ctx, int nnames, char **names,
-             const char *mode_in, const char *dylib_override)
+             const char *mode_in, const char *dylib_override,
+             pid_t pid_override)
 {
 	const char *mode = (mode_in && *mode_in) ? mode_in : "0";
 	const char *app = runtime_app(names[0]);
@@ -925,7 +926,7 @@ runtime_load(const struct rt_ctx *ctx, int nnames, char **names,
 		return 0;
 	}
 	if (strcmp(mode, "wait") != 0) {
-		pid = ctx->find_proc(app);
+		pid = pid_override > 0 ? pid_override : ctx->find_proc(app);
 		if (pid <= 0 &&
 		    (!strcmp(mode, "1") || !strcmp(mode, "force"))) {
 			mode = "wait";
@@ -1105,7 +1106,7 @@ runtime_run(const struct rt_ctx *ctx, const char *name, int do_load, int argc,
 		argv = fp_args;
 	}
 	if (do_load && !runtime_load(ctx, 1, (char **)&name,
-	                             getenv("MAK4_RELAUNCH"), NULL))
+	                             getenv("MAK4_RELAUNCH"), NULL, 0))
 		return 1;
 	if ((pid = runtime_pid(ctx, app)) <= 0)
 		return 1;
@@ -1340,13 +1341,38 @@ main(int argc, char **argv)
 		rc = 0;
 	} else if (!strcmp(cmd, "load") && nrest >= 1) {
 		const char *mode = getenv("MAK4_RELAUNCH");
-		int count = nrest;
+		const char *dylib_override = NULL;
+		pid_t pid_override = 0;
+		int count;
 
+		while (nrest >= 2) {
+			if (!strcmp(rest[0], "--pid") && is_digits(rest[1])) {
+				pid_override =
+					(pid_t)strtol(rest[1], NULL, 10);
+				rest += 2;
+				nrest -= 2;
+			} else if (!strcmp(rest[0], "--dylib")) {
+				dylib_override = rest[1];
+				rest += 2;
+				nrest -= 2;
+			} else {
+				break;
+			}
+		}
+		if (nrest < 1) {
+			ctx_free(&ctx);
+			free(alloc_state);
+			return usage_err();
+		}
+		count = nrest;
 		if (nrest >= 2 && is_load_mode(rest[nrest - 1])) {
 			mode = rest[nrest - 1];
 			count = nrest - 1;
 		}
-		rc = runtime_load(&ctx, count, rest, mode, NULL) ? 0 : 1;
+		rc = runtime_load(&ctx, count, rest, mode, dylib_override,
+		                  pid_override) ?
+		             0 :
+		             1;
 	} else if (!strcmp(cmd, "run") && nrest >= 2) {
 		int do_load = 0, shift = 1;
 

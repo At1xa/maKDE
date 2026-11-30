@@ -200,36 +200,38 @@ end
 local vendor = find_vendor()
 local data = root .. "/xdg-data"
 write("xdg-data/plasma/desktoptheme/empty-marker", "")
-if os.execute("test -x build/svg-filter") == 0 then
-	local oxy_colors, oxy_plasma, vendor_env
+if os.execute("test -x build/icon-export") == 0 then
+	local oxy_colors, oxy_plasma, oxy_icons, vendor_env
 	write("xdg-data/icons/partial/index.theme",
 		"[Icon Theme]\nName=Partial\nInherits=oxygen\nDirectories=scalable/places\n[scalable/places]\nSize=48\nType=Scalable\nMinSize=16\nMaxSize=256\n")
 	write("xdg-data/icons/partial/scalable/places/custom-place.svg",
 		'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#123456"/></svg>')
 	if vendor then
-		assert(os.execute("ln -s '" .. vendor .. "/oxygen-icons' '" .. data .. "/icons/oxygen'"))
+		oxy_icons = vendor .. "/oxygen-icons"
+		assert(os.execute("ln -s '" .. oxy_icons .. "' '" .. data .. "/icons/oxygen'"))
 		oxy_colors = vendor .. "/oxygen/color-schemes/Oxygen.colors"
 		oxy_plasma = vendor .. "/oxygen/desktoptheme/oxygen"
 		vendor_env = "MAK4_VENDOR_DIR='" .. vendor .. "'"
 	else
 		seed_synthetic_kde("xdg-data", "synth-oxy")
+		oxy_icons = data .. "/icons/oxygen"
 		oxy_colors = root .. "/synth-oxy/oxygen.colors"
 		oxy_plasma = root .. "/synth-oxy/oxygen"
 		vendor_env = "MAK4_VENDOR_DIR=''"
 	end
-	local rc = os.execute("MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " luajit src/theme-export.lua icons --icon-theme partial --out '" .. root .. "/out-partial' places/custom-place places/folder >/dev/null")
+	local rc = os.execute("MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " ./build/icon-export icons --icons '" .. data .. "/icons/partial' --out '" .. root .. "/out-partial' places/custom-place places/folder >/dev/null")
 	check(rc == 0 and io.open(root .. "/out-partial/places/folder/256.png", "rb") ~= nil,
-		"theme-export.lua partial scalable/ falls back to oxygen via icon-lookup")
+		"icon-export partial scalable/ falls back to oxygen")
 
 	write("xdg-data/color-schemes/CustomRed.colors",
 		"[Colors:Window]\nForegroundNormal=221,34,51\nBackgroundNormal=10,20,30\n[Colors:Selection]\nBackgroundNormal=40,50,60\n")
 	for _, c in ipairs({
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--color-scheme CustomRed", "out-cs", "text=221,34,51", nil, "theme-export.lua --color-scheme overrides oxygen/colors"},
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--colors '" .. data .. "/color-schemes/CustomRed.colors'", "out-cf", "text=221,34,51", nil, "theme-export.lua --colors overrides oxygen/colors"},
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " COLOR_FILE='" .. oxy_colors .. "' PLASMA_DIR='" .. oxy_plasma .. "'", "", "out-env-pl", "text=230,231,232", "background=0,0,0", "COLOR_FILE env fallback does not override PLASMA_DIR/colors"},
-		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " MAK4_COLOR_SCHEME=CustomRed COLOR_FILE='" .. oxy_colors .. "' PLASMA_DIR='" .. oxy_plasma .. "'", "", "out-mak4cs", "text=221,34,51", nil, "MAK4_COLOR_SCHEME overrides PLASMA_DIR/colors"},
+		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--icons '" .. oxy_icons .. "' --scheme-colors '" .. data .. "/color-schemes/CustomRed.colors'", "out-cs", "text=221,34,51", nil, "icon-export --scheme-colors sets theme text color"},
+		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--icons '" .. oxy_icons .. "' --plasma '" .. oxy_plasma .. "' --colors '" .. data .. "/color-schemes/CustomRed.colors'", "out-cf", "text=221,34,51", nil, "icon-export --colors overrides plasma colors"},
+		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env, "--icons '" .. oxy_icons .. "' --plasma '" .. oxy_plasma .. "'", "out-env-pl", "text=230,231,232", "background=0,0,0", "icon-export --plasma reads plasma/colors"},
+		{"MAK4_DATA_DIR='" .. data .. "' " .. vendor_env .. " MAK4_COLOR_SCHEME=CustomRed", "--icons '" .. oxy_icons .. "'", "out-mak4cs", "text=221,34,51", nil, "MAK4_COLOR_SCHEME applies when plasma theme has no colors"},
 	}) do
-		assert(os.execute(c[1] .. " luajit src/theme-export.lua tray " .. c[2] .. " --out '" .. root .. "/" .. c[3] .. "' >/dev/null"))
+		assert(os.execute(c[1] .. " ./build/icon-export tray " .. c[2] .. " --out '" .. root .. "/" .. c[3] .. "' >/dev/null"))
 		local txt = readall(root .. "/" .. c[3] .. "/colors")
 		check(txt:match(c[4]) ~= nil and (not c[5] or txt:match(c[5]) ~= nil), c[6])
 	end

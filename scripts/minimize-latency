@@ -5,7 +5,7 @@ local installed = os.getenv('MAK4_INSTALLED') or '/opt/homebrew/libexec/mak4'
 local out = R.absolute('build/probe/minimize-latency-live')
 local state = (os.getenv('TMPDIR') or '/tmp') .. '/mak4'
 local function dock(command)
-	return R.capture({'luajit', installed .. '/src/runtime', installed, state,
+	return R.capture({installed .. '/build/mak4-runtime', installed, state,
 	    'run', 'dock-background', '0', command, installed .. '/assets/panel'})
 end
 local function waitfor(test, seconds)

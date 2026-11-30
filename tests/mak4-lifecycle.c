@@ -138,31 +138,30 @@ static int fixture(int argc, char **argv) {
 		}
 		puts("PASS: fixture icon cache"); return 0;
 	}
-	if (!strcmp(name, "luajit")) {
-		CHECK(argc >= 3 && (name = strrchr(argv[1], '/'))); name++;
-		if (!strcmp(name, "runtime")) {
-			CHECK(argc >= 5);
-			if (!strcmp(argv[4], "tidy")) return 0;
-			if (!strcmp(argv[4], "app")) { puts("fixture-owner"); return 0; }
-			if (!strcmp(argv[4], "pid") || !strcmp(argv[4], "launched")) { puts("12345"); return 0; }
-			if (!strcmp(argv[4], "load")) {
-				CHECK(getenv("MAK4_RELAUNCH"));
-				if (!strcmp(getenv("MAK4_RELAUNCH"), "0")) CHECK(argc == 6 && !strcmp(argv[5], "finder-preview"));
-				else if (getenv("MAK4_FIXTURE_AGGREGATE")) {
-					char *p = pathf("%s/mak4/restart-Finder", getenv("MAK4_ROOT"));
-					CHECK(!strcmp(getenv("MAK4_RELAUNCH"), file_exists(p) ? "force" : "1")); free(p);
-				}
-				return 0;
+	if (!strcmp(name, "mak4-runtime")) {
+		CHECK(argc >= 4);
+		if (!strcmp(argv[3], "tidy")) return 0;
+		if (!strcmp(argv[3], "app")) { puts("fixture-owner"); return 0; }
+		if (!strcmp(argv[3], "pid") || !strcmp(argv[3], "launched")) { puts("12345"); return 0; }
+		if (!strcmp(argv[3], "load")) {
+			CHECK(getenv("MAK4_RELAUNCH"));
+			if (!strcmp(getenv("MAK4_RELAUNCH"), "0")) CHECK(argc == 5 && !strcmp(argv[4], "finder-preview"));
+			else if (getenv("MAK4_FIXTURE_AGGREGATE")) {
+				char *p = pathf("%s/mak4/restart-Finder", getenv("MAK4_ROOT"));
+				CHECK(!strcmp(getenv("MAK4_RELAUNCH"), file_exists(p) ? "force" : "1")); free(p);
 			}
-			CHECK(!strcmp(argv[4], "run") && argc >= 8);
-			if (!strcmp(argv[5], "dock-background") && !strcmp(argv[7], "fade-off")) {
-				puts("ERROR: absent fade runtime"); return 1;
-			}
-			puts("PASS: fixture runtime"); return 0;
+			return 0;
 		}
-		CHECK(!strcmp(name, "status-owners"));
-		if (!strcmp(argv[2], "apply")) {
-			const char *sub = strstr(argv[4], "/menu-bar-host/") ? "menu-bar-host" : "panel";
+		CHECK(!strcmp(argv[3], "run") && argc >= 7);
+		if (!strcmp(argv[4], "dock-background") && !strcmp(argv[6], "fade-off")) {
+			puts("ERROR: absent fade runtime"); return 1;
+		}
+		puts("PASS: fixture runtime"); return 0;
+	}
+	if (!strcmp(name, "mak4-status-owners")) {
+		CHECK(argc >= 2);
+		if (!strcmp(argv[1], "apply")) {
+			const char *sub = strstr(argv[3], "/menu-bar-host/") ? "menu-bar-host" : "panel";
 			const char *barrier = getenv("MAK4_FIXTURE_MENU_BARRIER");
 			char *host = pathf("%s/mak4/%s/host.pid", getenv("MAK4_ROOT"), sub);
 			char *serving = pathf("%s/mak4/%s/host.pid.serving", getenv("MAK4_ROOT"), sub);
@@ -245,7 +244,7 @@ static void check_marked_module(const char *name, char **args) {
 int main(int argc, char **argv) {
 	char tmp[PATH_MAX], binary[PATH_MAX];
 	const char *tools[] = {
-		"bin/luajit", "bin/defaults", "build/mak4-root", "build/menubar-bar", "build/menubar-status",
+		"build/mak4-runtime", "build/mak4-status-owners", "bin/defaults", "build/mak4-root", "build/menubar-bar", "build/menubar-status",
 		"build/panel-items", "build/dock-call", "build/window-buttons", "build/foldericon-core",
 		"build/appicon-core", "build/launchctl", "build/mak4-report", "build/mak4-windowserver"
 	};

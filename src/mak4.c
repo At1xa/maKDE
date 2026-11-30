@@ -102,6 +102,8 @@ static const char *panel_targets[] = {
 	"build/menubar-status",
 	"build/menubar-status.dylib",
 	"build/top-windows",
+	"build/mak4-runtime",
+	"build/mak4-status-owners",
 	"assets/panel/pieces.tsv",
 	"assets/panel/solid/pieces.tsv",
 	"assets/tasks/pieces.tsv",
@@ -447,8 +449,7 @@ config_path(const char *def, int use_panel_config)
 static void
 runtime_vec(struct vec *a, const char *action, int argc, char **argv)
 {
-	vpush(a, "luajit");
-	vpushf(a, "%s/src/runtime", root);
+	vpushf(a, "%s/build/mak4-runtime", root);
 	vpushm(a, root, dock_state, action, NULL);
 	vpushv(a, argc, argv);
 }
@@ -526,15 +527,16 @@ dock_cmd(const char *sub, const char *kind, const char *verb, const char *arg)
 		} else if (!strcmp(kind, "finder")) {
 			char icondir[PATH_MAX];
 
-			if (mak4_asset_dir(root, "icons/apps/kde", icondir,
-			                   sizeof(icondir)) &&
+			if (mak4_asset_dir(root, "icons/places/start-here-kde",
+			                   icondir, sizeof(icondir)) &&
 			    snprintf(def, sizeof(def), "%s/256.png", icondir) <
 			            (int)sizeof(def) &&
 			    file_exists(def)) {
 				use = def;
 			} else {
 				snprintf(def, sizeof(def),
-				         "%s/assets/icons/apps/kde/256.png",
+				         "%s/assets/icons/places/"
+				         "start-here-kde/256.png",
 				         root);
 				use = def;
 			}
@@ -934,8 +936,7 @@ bar_status_run(const char *dir, const char *verb, const char *cfg)
 {
 	struct vec a = { 0 };
 
-	vpush(&a, "luajit");
-	vpushf(&a, "%s/src/status-owners", root);
+	vpushf(&a, "%s/build/mak4-status-owners", root);
 	vpush(&a, verb);
 	if (!strcmp(verb, "apply"))
 		vpushf(&a, "%s/build/top-windows", root);
@@ -1013,16 +1014,19 @@ cg_window_named(CFDictionaryRef window, CFStringRef key, const char *name)
 }
 
 static int
-scan_menubar_windows(int *ws_outputs, int *agent_bars, int *menubar_outputs,
-                     int *shown_status, int *cc_status, pid_t *agent_out,
-                     pid_t *cc_out)
+scan_menubar_windows(int *ws_outputs, int *underbelly_out, int *agent_bars,
+                     int *menubar_outputs, int *shown_status, int *cc_status,
+                     pid_t *agent_out, pid_t *cc_out)
 {
 	CFArrayRef windows;
 	CFIndex i, count;
-	pid_t ws_pid = ws_outputs ? mak4_process_named("WindowServer") : 0;
+	pid_t ws_pid = (ws_outputs || underbelly_out) ?
+	                       mak4_process_named("WindowServer") :
+	                       0;
 	pid_t agent_pid = mak4_user_process_named("MenuBarAgent");
 	pid_t cc_pid = cc_out ? mak4_user_process_named("ControlCenter") : 0;
-	int ws = 0, agent = 0, outputs = 0, shown = 0, kept = 0;
+	int ws = 0, underbelly = 0, agent = 0, outputs = 0;
+	int shown = 0, kept = 0;
 
 	if (agent_out)
 		*agent_out = agent_pid;
@@ -1038,23 +1042,25 @@ scan_menubar_windows(int *ws_outputs, int *agent_bars, int *menubar_outputs,
 		CFBooleanRef on =
 			CFDictionaryGetValue(window, kCGWindowIsOnscreen);
 		int shown_now = on && CFBooleanGetValue(on);
+		int from_ws = (ws_pid > 0 ?
+		                       owner == (int)ws_pid :
+		                       (cg_window_named(window,
+		                                        kCGWindowOwnerName,
+		                                        "Window Server") ||
+		                        cg_window_named(window,
+		                                        kCGWindowOwnerName,
+		                                        "WindowServer")));
 
+		if (underbelly_out && from_ws &&
+		    cg_window_named(window, kCGWindowName, "underbelly"))
+			underbelly++;
 		if (layer == 24) {
 			if (agent_pid > 0 && owner == (int)agent_pid)
 				agent++;
 			if (cg_window_named(window, kCGWindowName,
 			                    "Menubar")) {
 				outputs++;
-				if (ws_outputs &&
-				    (ws_pid > 0 ? owner == (int)ws_pid :
-				                  (cg_window_named(
-							   window,
-							   kCGWindowOwnerName,
-							   "Window Server") ||
-				                   cg_window_named(
-							   window,
-							   kCGWindowOwnerName,
-							   "WindowServer"))))
+				if (ws_outputs && from_ws)
 					ws++;
 			}
 		} else if (layer == 25) {
@@ -1066,6 +1072,8 @@ scan_menubar_windows(int *ws_outputs, int *agent_bars, int *menubar_outputs,
 	CFRelease(windows);
 	if (ws_outputs)
 		*ws_outputs = ws;
+	if (underbelly_out)
+		*underbelly_out = underbelly;
 	if (agent_bars)
 		*agent_bars = agent;
 	if (menubar_outputs)
@@ -1085,13 +1093,13 @@ poll_native_menubar(int want_present, int wait_ms, int step_ms)
 	uint64_t deadline = now_ms() + (wait_ms > 0 ? (uint64_t)wait_ms : 0);
 
 	for (;;) {
-		int ws = 0, agent = 0;
+		int ws = 0, underbelly = 0, agent = 0;
 		pid_t agent_pid = 0;
 
-		if (scan_menubar_windows(&ws, &agent, NULL, NULL, NULL,
-		                         &agent_pid, NULL) &&
+		if (scan_menubar_windows(&ws, &underbelly, &agent, NULL, NULL,
+		                         NULL, &agent_pid, NULL) &&
 		    (want_present ? (ws > 0 && (agent_pid <= 0 || agent > 0)) :
-		                    (ws == 0 && agent == 0)))
+		                    (!ws && !underbelly && !agent)))
 			return 1;
 		if (wait_ms <= 0 || now_ms() >= deadline)
 			return 0;
@@ -1417,12 +1425,13 @@ static int
 panel_verify_retirement(void)
 {
 	pid_t controlcentre = 0;
-	int outputs = 0, agentbars = 0, shown = 0, kept = 0, retired = -1;
+	int outputs = 0, underbelly = 0, agentbars = 0, shown = 0, kept = 0,
+	    retired = -1;
 	char pidbuf[32], status_bin[PATH_MAX], *out = NULL;
 	const char *field;
 
-	if (!scan_menubar_windows(NULL, &agentbars, &outputs, &shown, &kept,
-	                          NULL, &controlcentre)) {
+	if (!scan_menubar_windows(NULL, &underbelly, &agentbars, &outputs,
+	                          &shown, &kept, NULL, &controlcentre)) {
 		fputs("ERROR: cannot inspect WindowServer window list.\n",
 		      stdout);
 		return 1;
@@ -1438,19 +1447,19 @@ panel_verify_retirement(void)
 			retired = atoi(field + 14);
 		free(out);
 	}
-	printf("menubarOutputs=%d menuBarAgentWindows=%d "
-	       "shownStatusWindows=%d controlCentreStatusWindows=%d "
-	       "retiredClocks=%d\n",
-	       outputs, agentbars, shown, kept, retired);
-	if (!controlcentre || outputs || agentbars || shown || kept ||
-	    retired != 1) {
+	printf("menubarOutputs=%d underbellyWindows=%d "
+	       "menuBarAgentWindows=%d shownStatusWindows=%d "
+	       "controlCentreStatusWindows=%d retiredClocks=%d\n",
+	       outputs, underbelly, agentbars, shown, kept, retired);
+	if (!controlcentre || outputs || underbelly || agentbars || shown ||
+	    kept || retired != 1) {
 		fputs("ERROR: native menu bar retirement verification "
 		      "failed.\n",
 		      stdout);
 		return 1;
 	}
-	fputs("PASS: native menu outputs, MenuBarAgent bars, status windows "
-	      "and clocks retired.\n",
+	fputs("PASS: native menu outputs, underbelly, MenuBarAgent bars, "
+	      "status windows and clocks retired.\n",
 	      stdout);
 	return 0;
 }

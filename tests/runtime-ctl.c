@@ -320,14 +320,14 @@ test_load_without_make_and_cli(const char *tmp)
 	ctx.proc_path = mock_proc_path;
 
 	/* Missing dylib must fail cleanly without calling make */
-	CHECK(runtime_load(&ctx, 1, load_names, "0", NULL) == 0);
+	CHECK(runtime_load(&ctx, 1, load_names, "0", NULL, 0) == 0);
 
 	/* Add dylib + old staged dylib; load should stage, inject, mark, prune
 	 */
 	test_write_text(dy_path, "fake-dock-tile-dylib-v2");
 	CHECK(mak4_file_digest(dy_path, MAK4_MD5, md5) == 0);
 	test_write_textf(state, "dock-tile-olddeadbeef.dylib", "old");
-	CHECK(runtime_load(&ctx, 1, load_names, "0", NULL) == 1);
+	CHECK(runtime_load(&ctx, 1, load_names, "0", NULL, 0) == 1);
 
 	snprintf(pid_s, sizeof(pid_s), "%d", (int)dock);
 	CHECK(runtime_loaded(&ctx, "dock-tile", pid_s, port, sizeof(port)));
@@ -346,6 +346,9 @@ test_load_without_make_and_cli(const char *tmp)
 		char *a2[3] = { "mak4-runtime", "app", "dock-tile" };
 		char *a3[6] = { "mak4-runtime", root,        state,
 		                "loaded",       "dock-tile", pid_s };
+		char *a4[9] = { "mak4-runtime", root,    state,
+		                "load",         "--pid", pid_s,
+		                "--dylib",      dy_path, "native-test" };
 
 		CHECK(run_rt_fn_captured(NULL, NULL, 5, a1, &out, &err) == 0);
 		CHECK(!strcmp(out, "Finder\n") && !*err);
@@ -359,6 +362,10 @@ test_load_without_make_and_cli(const char *tmp)
 
 		CHECK(run_rt_fn_captured(NULL, NULL, 6, a3, &out, &err) == 0);
 		CHECK(!strcmp(out, port) && !*err);
+		free(out);
+		free(err);
+
+		CHECK(run_rt_fn_captured(NULL, NULL, 9, a4, &out, &err) == 0);
 		free(out);
 		free(err);
 	}

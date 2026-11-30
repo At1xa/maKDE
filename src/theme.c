@@ -19,6 +19,7 @@
 #include "util.h"
 #include "command.h"
 #include "theme.h"
+#include "theme-switch.h"
 
 enum { THEME_INVALID, THEME_APPLIED, THEME_PARTIAL, THEME_NONE };
 
@@ -664,8 +665,7 @@ theme_start_entry(struct theme *theme, struct theme_entry *entry,
 
 	entry->result = -1;
 	if (!dir_exists(entry->image)) {
-		fprintf(stderr, "skip %s: missing %s (run "
-		    "luajit src/theme-export.lua icons)\n",
+		fprintf(stderr, "skip %s: missing %s (run mak4 theme)\n",
 		    entry->target, entry->image);
 		return (*failed)++, 0;
 	}
@@ -937,26 +937,5 @@ int
 theme_switch_run(const char *root, const char *self, const char *settings,
                  int argc, char **argv)
 {
-	struct vec args = { 0 };
-	char script[PATH_MAX];
-	int rc;
-
-	snprintf(script, sizeof(script), "%s/src/theme-switch.lua", root);
-	if (!file_exists(script))
-		die("missing %s", script);
-	vpush(&args, "env");
-	vpushf(&args, "MAK4_ROOT=%s", root);
-	if (self && *self)
-		vpushf(&args, "MAK4_SELF=%s", self);
-	if (settings && *settings)
-		vpushf(&args, "MAK4_CONFIG_DIR=%s", settings);
-	vpush(&args, "luajit");
-	vpush(&args, script);
-	if (argc > 0)
-		vpushv(&args, argc, argv);
-	else
-		vpush(&args, "status");
-	rc = run_inherit(vargv(&args));
-	vfree(&args);
-	return rc;
+	return mak4_theme_switch(root, self, settings, argc, argv);
 }

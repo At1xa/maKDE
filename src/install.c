@@ -64,26 +64,6 @@ copy_file(const char *src, const char *dst)
 }
 
 static int
-in_path(const char *name)
-{
-	const char *end, *path = getenv("PATH"), *p;
-	char candidate[PATH_MAX];
-	size_t length;
-
-	for (p = path ? path : "";; p = end + 1) {
-		end = strchr(p, ':');
-		length = end ? (size_t)(end - p) : strlen(p);
-		snprintf(candidate, sizeof(candidate), "%.*s/%s",
-		    (int)(length ? length : 1), length ? p : ".", name);
-		if (access(candidate, X_OK) == 0)
-			return 1;
-		if (!end)
-			break;
-	}
-	return 0;
-}
-
-static int
 run(char *const argv[], const char *dir, int out)
 {
 	pid_t pid = fork();
@@ -434,9 +414,6 @@ build_receipt(const char *root, const char *hash, const char *path,
 	vpush(&a, "256");
 	vpushv(&a, (int)files->n, files->v);
 	add_glob(&a, root, "src/*.sh");
-	add_glob(&a, root, "src/*.lua");
-	vpush(&a, "src/status-owners");
-	vpush(&a, "src/runtime");
 	add_glob(&a, root, "config/*.json");
 	if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666)) < 0)
 		die("%s:", path);
@@ -468,8 +445,6 @@ install_main(int argc, char **argv)
 	size_t i;
 	int rc;
 
-	if (!in_path("luajit"))
-		die("LuaJIT is required for panel lifecycle commands");
 	if (prefix[0] != '/' || !strcmp(prefix, "/") || strchr(prefix, '\n'))
 		die("PREFIX must be an absolute directory");
 	snprintf(base, sizeof(base), "%s%s", destdir, prefix);

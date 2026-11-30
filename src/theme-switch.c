@@ -2284,6 +2284,21 @@ out:
 	return rc;
 }
 
+static void
+push_pair_fallbacks(struct vec *a, const char *flag, const char *primary,
+                    const char *fb1, const char *fb2)
+{
+	if (fb1 && (!primary || strcmp(fb1, primary) != 0)) {
+		vpush(a, flag);
+		vpush(a, fb1);
+	}
+	if (fb2 && (!primary || strcmp(fb2, primary) != 0) &&
+	    (!fb1 || strcmp(fb2, fb1) != 0)) {
+		vpush(a, flag);
+		vpush(a, fb2);
+	}
+}
+
 static int
 export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
               const char *cache_dir)
@@ -2477,19 +2492,23 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 	fflush(stdout);
 	if (spec->icon_dir) {
 		char *table = resolve_icon_table(ctx, spec);
+		char *fb_breeze = find_plasma_dir(ctx, "breeze");
+		char *fb_oxygen = find_plasma_dir(ctx, "oxygen");
+		char *fb_i_breeze = find_icon_dir(ctx, "breeze");
+		char *fb_i_oxygen = find_icon_dir(ctx, "oxygen");
 		struct vec a = { 0 }, b = { 0 };
 		int ok;
 
 		vpush(&a, bin_icon);
 		vpush(&a, "tray");
-		vpush(&a, "--root");
-		vpush(&a, ctx->root);
-		vpush(&a, "--data-dir");
-		vpush(&a, ctx->data_dir);
-		vpush(&a, "--theme");
-		vpush(&a, spec->plasma_theme ? spec->plasma_theme : "oxygen");
-		vpush(&a, "--icon-theme");
+		vpush(&a, "--plasma");
+		vpush(&a, plasma_in);
+		push_pair_fallbacks(&a, "--fallback-plasma", plasma_in,
+		                    fb_breeze, fb_oxygen);
+		vpush(&a, "--icons");
 		vpush(&a, spec->icon_dir);
+		push_pair_fallbacks(&a, "--fallback-icons", spec->icon_dir,
+		                    fb_i_breeze, fb_i_oxygen);
 		push_color_flags(&a, ctx, plasma_colors, scheme_colors);
 		vpush(&a, "--out");
 		vpush(&a, out_tray);
@@ -2498,6 +2517,10 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 		vfree(&a);
 		if (!ok) {
 			free(table);
+			free(fb_breeze);
+			free(fb_oxygen);
+			free(fb_i_breeze);
+			free(fb_i_oxygen);
 			check_librsvg_hint(log_path);
 			errf("icon-export tray failed for %s", spec->name);
 			goto fail;
@@ -2505,14 +2528,12 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 
 		vpush(&b, bin_icon);
 		vpush(&b, "icons");
-		vpush(&b, "--root");
-		vpush(&b, ctx->root);
-		vpush(&b, "--data-dir");
-		vpush(&b, ctx->data_dir);
-		vpush(&b, "--theme");
-		vpush(&b, spec->plasma_theme ? spec->plasma_theme : "oxygen");
-		vpush(&b, "--icon-theme");
+		vpush(&b, "--icons");
 		vpush(&b, spec->icon_dir);
+		push_pair_fallbacks(&b, "--fallback-icons", spec->icon_dir,
+		                    fb_i_breeze, fb_i_oxygen);
+		vpush(&b, "--plasma");
+		vpush(&b, plasma_in);
 		push_color_flags(&b, ctx, plasma_colors, scheme_colors);
 		if (table) {
 			vpush(&b, "--table");
@@ -2524,6 +2545,10 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 		     0;
 		vfree(&b);
 		free(table);
+		free(fb_breeze);
+		free(fb_oxygen);
+		free(fb_i_breeze);
+		free(fb_i_oxygen);
 		if (!ok) {
 			check_librsvg_hint(log_path);
 			errf("icon-export icons failed for %s", spec->name);
