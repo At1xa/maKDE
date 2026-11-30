@@ -8,5 +8,3 @@ written through quire. Start at
 
 - [dock.md](dock.md): Dock retirement.
 - [blur.md](blur.md): KWin blur validation and planned overview blur replacement.
-- [menu.md](menu.md): Menu text and remaining native menu/status retirement.
-- [finder.md](finder.md): Finder folder artwork.

@@ -1,5 +1,3 @@
-date: December 6, 2026
-
 turn a macOS desktop into KDE with the selected Plasma theme
 
 ## SYNOPSIS
@@ -58,6 +56,13 @@ implementation(7).
 
 **mak4 help** [*command*]
 : Print the top-level overview or detailed usage for *command*.
+
+**mak4 theme** [**status|list**|*NAME*] [**--no-reload**]
+: Show the active KDE theme, list installed or downloadable presets
+(`oxygen`, `breeze`, `breeze-dark`), or export runtime theme assets into
+`~/.local/share/mak4/assets/` without recompiling. Switching updates panel
+colour arrays in `panel.json`, preserves all non-colour panel settings, and
+reloads active modules unless **--no-reload** is passed.
 
 Lifecycle commands print a table with `OK`, `NATV`, `HALT` and `FAIL` states,
 step duration, peak RSS, retained RSS and process IDs. `Admin helper` names
@@ -276,7 +281,8 @@ and `assets`.
 : Log output from the `window-buttons` watcher.
 
 `~/.local/share/mak4/`
-: Default user KDE data directory for themes, icons and colour schemes.
+: Default user KDE data directory for themes, downloaded archives, icons,
+colour schemes and runtime `assets/`.
 
 `config/menubar.json`
 : Default settings for the standalone `menu-bar` 24 pt top bar.
@@ -316,6 +322,7 @@ failed operations or failed status checks.
 ```sh
 mak4 on
 mak4 status
+mak4 theme status
 mak4 dock trash-icon off
 mak4 menu-bar on
 mak4 menu-bar off
@@ -329,8 +336,8 @@ mak4 off
 
 ## SEE ALSO
 
-make(1), blur(7), dock(7), implementation(7), menu-ownership(7), panel(7),
-research-index(7), runtime-failures(7), terms(7), window-buttons(7)
+make(1), blur(7), dock(7), menu-ownership(7), panel(7), research-index(7),
+runtime-failures(7), terms(7), window-buttons(7)
 
 ## CAVEATS
 

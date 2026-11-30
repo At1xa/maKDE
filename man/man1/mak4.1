@@ -1,4 +1,4 @@
-.Dd December 6, 2026
+.Dd $Mdocdate$
 .Dt MAK4 1
 .Os mak4
 .Sh NAME
@@ -69,6 +69,15 @@ Re-enable active modules afterwards to load updated runtimes; see
 .It Nm Cm help Op Ar command
 Print the top-level overview or detailed usage for
 .Ar command .
+.It Nm Cm theme Oo Cm status|list | Ar NAME Oc Op Fl -no-reload
+Show the active KDE theme, list installed or downloadable presets
+(\f(CRoxygen\fR, \f(CRbreeze\fR, \f(CRbreeze-dark\fR), or export runtime theme assets into
+.Pa \(ti/.local/share/mak4/assets/
+without recompiling.
+Switching updates panel colour arrays in \f(CRpanel.json\fR, preserves all
+non-colour panel settings, and reloads active modules unless
+.Fl -no-reload
+is passed.
 .El
 .Pp
 Lifecycle commands print a table with \f(CROK\fR, \f(CRNATV\fR, \f(CRHALT\fR and \f(CRFAIL\fR states,
@@ -299,7 +308,7 @@ User LaunchAgent for the \f(CRwindow-buttons\fR launch watcher.
 .It Pa \(ti/Library/Logs/mak4/windowbuttons.log
 Log output from the \f(CRwindow-buttons\fR watcher.
 .It Pa \(ti/.local/share/mak4/
-Default user KDE data directory for themes, icons and colour schemes.
+Default user KDE data directory for themes, downloaded archives, icons, colour schemes and runtime \f(CRassets/\fR.
 .It Pa config/menubar.json
 Default settings for the standalone \f(CRmenu-bar\fR 24 pt top bar.
 .It Pa PREFIX/libexec/mak4/.source-root
@@ -330,6 +339,7 @@ failed operations or failed status checks.
 .Bd -literal -offset indent
 mak4 on
 mak4 status
+mak4 theme status
 mak4 dock trash-icon off
 mak4 menu-bar on
 mak4 menu-bar off

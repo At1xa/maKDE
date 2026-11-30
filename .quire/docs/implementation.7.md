@@ -108,7 +108,7 @@ runtime-failures(7).
   Failed restoration retains windowless state for retry.
   [Status lifecycle](status-lifecycle.9.md) defines subclass and custom-view boundaries.
 
-`src/menubar/status-contract.c`, `src/menubar/icon-owner.c`
+`src/menubar/status-contract.c`
 : Admit native status consumers and enumerate logical items with weak references.
   Local lifecycle notifications include windowless creation and replacement.
   Native window notifications cover uncovered owners.
