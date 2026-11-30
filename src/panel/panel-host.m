@@ -496,14 +496,19 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 
 		NSView *clip = [[NSView alloc] initWithFrame:NSMakeRect(0, 0,
 		    NSWidth(surface.window), NSHeight(surface.window))];
+		clip.wantsLayer = YES;
+		clip.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 		NSView *composition = [[NSView alloc] initWithFrame:NSMakeRect(0, 0,
 		    NSWidth(surface.frame), surface.thickness)];
 		composition.identifier = @"mak4.panel-body";
 		composition.wantsLayer = YES;
+		composition.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 		[clip addSubview:composition];
 
 		MAK4PanelPreview *view = [[MAK4PanelPreview alloc] initWithRoot:_root model:_model];
 		milestone("panel preview initialized");
+		view.wantsLayer = YES;
+		view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 		view.drawsChrome = YES; view.drawsBackground = NO;
 		view.frame = composition.bounds; view.accessibilityLabel = @"Panel";
 		NSMutableDictionary *bodyConfig = [_configuration mutableCopy];
@@ -518,6 +523,8 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 		view.autoresizingMask = NSViewNotSizable;
 
 		MAK4AXMenuView *fallback = [[MAK4AXMenuView alloc] initWithFrame:composition.bounds];
+		fallback.wantsLayer = YES;
+		fallback.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
 		objc_setAssociatedObject(window, &fallbackKey, fallback, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 		fallback.font = [NSFont menuBarFontOfSize:fmin(fmax([_configuration[@"fontSize"] ?: @14 doubleValue], 8.0), 32.0)];
 		fallback.foreground = mak4_surface_color(_configuration[@"text"], NSColor.whiteColor);

@@ -16,7 +16,8 @@ integer(CFDictionaryRef window, CFStringRef key)
 	CFNumberRef number = CFDictionaryGetValue(window, key);
 	int value = 0;
 
-	if (number) CFNumberGetValue(number, kCFNumberIntType, &value);
+	if (number)
+		CFNumberGetValue(number, kCFNumberIntType, &value);
 	return value;
 }
 
@@ -26,8 +27,10 @@ named(CFDictionaryRef window, CFStringRef key, const char *name)
 	CFStringRef value = CFDictionaryGetValue(window, key);
 	char text[128];
 
-	return value && CFStringGetCString(value, text, sizeof(text), kCFStringEncodingUTF8) &&
-	    !strcmp(text, name);
+	return value &&
+	       CFStringGetCString(value, text, sizeof(text),
+	                          kCFStringEncodingUTF8) &&
+	       !strcmp(text, name);
 }
 
 static int
@@ -38,8 +41,10 @@ pid(const char *name)
 	int value = 0;
 
 	snprintf(command, sizeof(command), "pgrep -x %s", name);
-	if (!(output = popen(command, "r"))) return 0;
-	if (fscanf(output, "%d", &value) != 1) value = 0;
+	if (!(output = popen(command, "r")))
+		return 0;
+	if (fscanf(output, "%d", &value) != 1)
+		value = 0;
 	pclose(output);
 	return value;
 }
@@ -53,9 +58,11 @@ retiredclocks(const char *libexec, int owner)
 	FILE *output;
 	int value = -1;
 
-	snprintf(command, sizeof(command), "'%s/build/menubar-status' '%s' status --pid %d 2>&1",
-	    libexec, libexec, owner);
-	if (!(output = popen(command, "r"))) return -1;
+	snprintf(command, sizeof(command),
+	         "'%s/build/menubar-status' '%s' status --pid %d 2>&1",
+	         libexec, libexec, owner);
+	if (!(output = popen(command, "r")))
+		return -1;
 	while (fgets(line, sizeof(line), output))
 		if ((field = strstr(line, "retiredClocks=")))
 			value = atoi(field + strlen("retiredClocks="));
@@ -75,18 +82,23 @@ statuswindow(const char *libexec, int owner, int number)
 	FILE *output;
 	int listed;
 
-	snprintf(command, sizeof(command), "'%s/build/menubar-status' '%s' inspect --pid %d 2>&1",
-	    libexec, libexec, owner);
-	if (!(output = popen(command, "r"))) return 1;
+	snprintf(command, sizeof(command),
+	         "'%s/build/menubar-status' '%s' inspect --pid %d 2>&1",
+	         libexec, libexec, owner);
+	if (!(output = popen(command, "r")))
+		return 1;
 	do {
-		if (used + 4096 + 1 > size && !(text = realloc(text, size = size * 2 + 8192))) {
-			pclose(output); return 1;
+		if (used + 4096 + 1 > size &&
+		    !(text = realloc(text, size = size * 2 + 8192))) {
+			pclose(output);
+			return 1;
 		}
 		n = fread(text + used, 1, size - used - 1, output);
 		used += n;
 	} while (n);
 	pclose(output);
-	if (!text) return 1;
+	if (!text)
+		return 1;
 	text[used] = 0;
 	/* JSON key order is not fixed: the number ends at ',' or '}'. */
 	snprintf(needle, sizeof(needle), "\"window\":%d", number);
@@ -107,38 +119,53 @@ main(int argc, char **argv)
 	CFBooleanRef onscreen;
 	CFIndex i;
 	int controlcentre, menubaragent, layer, owner, complete, slots = 0;
-	int outputs = 0, agentbars = 0, shown = 0, kept = 0;
+	int outputs = 0, underbelly = 0, agentbars = 0, shown = 0, kept = 0;
 
-	if (argc < 2 || argc > 3 || (argc == 3 && strcmp(argv[2], "--complete"))) {
-		fputs("usage: panel-retirement-test LIBEXEC [--complete]\n", stderr);
+	if (argc < 2 || argc > 3 ||
+	    (argc == 3 && strcmp(argv[2], "--complete"))) {
+		fputs("usage: panel-retirement-test LIBEXEC [--complete]\n",
+		      stderr);
 		return 2;
 	}
 	complete = argc == 3;
 	CHECK((controlcentre = pid("ControlCenter")));
 	menubaragent = pid("MenuBarAgent");
-	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
+	windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll,
+	                                     kCGNullWindowID);
 	CHECK(windows);
 	for (i = 0; i < CFArrayGetCount(windows); i++) {
 		window = CFArrayGetValueAtIndex(windows, i);
 		layer = integer(window, kCGWindowLayer);
 		owner = integer(window, kCGWindowOwnerPID);
 		onscreen = CFDictionaryGetValue(window, kCGWindowIsOnscreen);
-		if (layer == 24 && named(window, kCGWindowName, "Menubar")) outputs++;
-		if (menubaragent && layer == 24 && owner == menubaragent) agentbars++;
-		if (layer == 25 && onscreen && CFBooleanGetValue(onscreen)) shown++;
-		if (layer == 25 && owner == controlcentre) kept++;
+		if (layer == 24 && named(window, kCGWindowName, "Menubar"))
+			outputs++;
+		if ((named(window, kCGWindowOwnerName, "Window Server") ||
+		     named(window, kCGWindowOwnerName, "WindowServer")) &&
+		    named(window, kCGWindowName, "underbelly"))
+			underbelly++;
+		if (menubaragent && layer == 24 && owner == menubaragent)
+			agentbars++;
+		if (layer == 25 && onscreen && CFBooleanGetValue(onscreen))
+			shown++;
+		if (layer == 25 && owner == controlcentre)
+			kept++;
 		if (layer == 25 && complete) {
-			int status = statuswindow(argv[1], owner, integer(window, kCGWindowNumber));
+			int num = integer(window, kCGWindowNumber);
+			int status = statuswindow(argv[1], owner, num);
+			int vis = onscreen && CFBooleanGetValue(onscreen);
 			slots += status;
-			printf("layer25Candidate=%d owner=%d onscreen=%d statusWindow=%d\n",
-			    integer(window, kCGWindowNumber), owner, onscreen && CFBooleanGetValue(onscreen), status);
+			printf("layer25Candidate=%d owner=%d "
+			       "onscreen=%d statusWindow=%d\n",
+			       num, owner, vis, status);
 		}
 	}
 	CFRelease(windows);
-	printf("menubarOutputs=%d menuBarAgentWindows=%d shownStatusWindows=%d "
-	    "controlCentreStatusWindows=%d statusWindows=%d\n",
-	    outputs, agentbars, shown, kept, slots);
-	CHECK(outputs == 0 && agentbars == 0 && shown == 0);
+	printf("menubarOutputs=%d underbellyWindows=%d "
+	       "menuBarAgentWindows=%d shownStatusWindows=%d "
+	       "controlCentreStatusWindows=%d statusWindows=%d\n",
+	       outputs, underbelly, agentbars, shown, kept, slots);
+	CHECK(outputs == 0 && underbelly == 0 && agentbars == 0 && shown == 0);
 	if (complete) {
 		CHECK(slots == 0);
 		puts("PASS: no menu output or status window in any Space.");
@@ -146,7 +173,8 @@ main(int argc, char **argv)
 		return 0;
 	}
 	CHECK(kept == 0 && retiredclocks(argv[1], controlcentre) == 1);
-	puts("PASS: current retirement boundary; no Menubar output, no "
-	    "on-screen status window and no Control Centre status window.");
+	puts("PASS: current retirement boundary; no Menubar output, "
+	     "no underbelly window, no on-screen status window and no "
+	     "Control Centre status window.");
 	return 0;
 }
