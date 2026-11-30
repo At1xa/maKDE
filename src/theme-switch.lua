@@ -33,6 +33,18 @@ local function read_all(p)
 	f:close()
 	return s
 end
+local function run_logged(cmd, log_path, verbose)
+	if verbose then return run(cmd) end
+	local ok = run("( " .. cmd .. " ) >" .. quote(log_path) .. " 2>&1")
+	if not ok then
+		local out = read_all(log_path)
+		if nonempty(out) then
+			io.stderr:write(out)
+			if out:sub(-1) ~= "\n" then io.stderr:write("\n") end
+		end
+	end
+	return ok
+end
 local function capture_line(cmd)
 	local p = io.popen(cmd)
 	if not p then return nil end
@@ -606,8 +618,9 @@ end
 local function fetch_kde_source(name, kde_dir)
 	local url = TARBALLS[name]
 	if not url then die("no download source for " .. name) end
+	if not kde_dir then die("cannot locate data directory (HOME and MAK4_DATA_DIR unset)") end
 	if not run("command -v curl >/dev/null 2>&1") then die("curl is required to download KDE theme " .. name) end
-	local tmp_base = nonempty(os.getenv("TMPDIR")) or "/tmp"
+	local tmp_base = (nonempty(os.getenv("TMPDIR")) or "/tmp"):gsub("/+$", "")
 	local stage = tmp_base .. "/mak4-dl-" .. name .. "-" .. tostring(ffi.C.getpid())
 	local tgz = stage .. "/archive.tar.gz"
 	local ext = stage .. "/extract"
@@ -635,10 +648,12 @@ local function ensure_preset_sources(preset, ctx)
 	if ctx.vendor and (preset.name == "breeze" or preset.name == "breeze-dark") and
 	   not find_icon_dir(preset.icons, ctx) and
 	   file_exists(ctx.vendor .. "/breeze-icons-src/icons/breeze.theme.in") then
-		stage_breeze_icons(ctx.vendor .. "/breeze-icons-src/icons", nil,
+		if not ctx.kde_dir then die("cannot locate data directory (HOME and MAK4_DATA_DIR unset)") end
+		local dsrc = dir_exists(ctx.vendor .. "/breeze-icons-src/icons-dark")
+			and (ctx.vendor .. "/breeze-icons-src/icons-dark") or nil
+		stage_breeze_icons(ctx.vendor .. "/breeze-icons-src/icons", dsrc,
 			ctx.vendor .. "/breeze-icons-src", ctx.kde_dir)
 	end
-	local need_libplasma = not find_plasma_dir("breeze", ctx) or not find_plasma_dir(preset.plasma, ctx)
 	if preset.name == "oxygen" then
 		local need_ox_plasma = not find_plasma_dir("oxygen", ctx)
 		local need_ox_scheme = not find_color_file(preset.scheme, ctx)
@@ -649,12 +664,15 @@ local function ensure_preset_sources(preset, ctx)
 		if not find_icon_dir(preset.icons, ctx) then fetch_kde_source("oxygen-icons", ctx.kde_dir) end
 		if not find_plasma_dir("breeze", ctx) then fetch_kde_source("libplasma", ctx.kde_dir) end
 	else
-		if need_libplasma then fetch_kde_source("libplasma", ctx.kde_dir) end
-		local need_scheme = not find_color_file(preset.scheme, ctx) and
-			not (find_plasma_dir(preset.plasma, ctx) and file_exists(find_plasma_dir(preset.plasma, ctx) .. "/colors"))
-		local need_lnf = not find_lnf_dir(preset.lnf, ctx)
-		if need_scheme or need_lnf then fetch_kde_source("breeze", ctx.kde_dir) end
-		if not find_icon_dir(preset.icons, ctx) then fetch_kde_source("breeze-icons", ctx.kde_dir) end
+		if not find_plasma_dir("breeze", ctx) or not find_plasma_dir(preset.plasma, ctx) then
+			fetch_kde_source("libplasma", ctx.kde_dir)
+		end
+		if not find_color_file(preset.scheme, ctx) then
+			fetch_kde_source("breeze", ctx.kde_dir)
+		end
+		if not find_icon_dir(preset.icons, ctx) then
+			fetch_kde_source("breeze-icons", ctx.kde_dir)
+		end
 	end
 end
 
@@ -683,6 +701,7 @@ local function build_ctx(opts)
 		search_dirs = kde_search_dirs(root, data_dir),
 		decoration = opts.decoration,
 		no_reload = opts.no_reload,
+		verbose = opts.verbose,
 	}
 end
 
@@ -711,7 +730,7 @@ local function cmd_status(ctx)
 	local deco = ini_get(st, "Theme", "decoration")
 
 	local roles = { "panel", "dock", "tasks", "buttons", "tray", "icons" }
-	local role_paths, any_user = {}, false
+	local role_paths, any_user, all_user = {}, false, true
 	for _, r in ipairs(roles) do
 		local u = ctx.assets_dir and (ctx.assets_dir .. "/" .. r) or nil
 		if u and dir_exists(u) then
@@ -719,14 +738,12 @@ local function cmd_status(ctx)
 			any_user = true
 		else
 			role_paths[r] = ctx.root .. "/assets/" .. r .. " (bundled)"
+			all_user = false
 		end
 	end
-	local top_assets = any_user and (ctx.assets_dir .. " (user)") or (ctx.root .. "/assets (bundled)")
-
-	local cfg_path = (ctx.panel_json and file_exists(ctx.panel_json)) and ctx.panel_json or (ctx.root .. "/config/panel.json")
-	local cfg_raw = read_all(cfg_path)
-	local cfg = cfg_raw and select(2, pcall(json_decode, cfg_raw)) or nil
-	if type(cfg) ~= "table" then cfg = {} end
+	local top_assets = any_user
+		and (ctx.assets_dir .. (all_user and " (user)" or " (user, mixed)"))
+		or (ctx.root .. "/assets (bundled)")
 
 	print("Theme: " .. (name or plasma))
 	print("Look-and-Feel: " .. lnf)
@@ -735,10 +752,17 @@ local function cmd_status(ctx)
 	print("Icon theme: " .. icons)
 	if deco then print("Decoration: " .. deco) end
 	print("Assets: " .. top_assets)
-	for _, r in ipairs(roles) do print("  " .. r .. ": " .. role_paths[r]) end
-	print("Panel config: " .. cfg_path)
-	for _, k in ipairs({ "background", "text", "selection", "selectionText" }) do
-		print("  " .. k .. ": " .. fmt_color(cfg[k]))
+	if ctx.verbose then
+		local cfg_path = (ctx.panel_json and file_exists(ctx.panel_json)) and ctx.panel_json or (ctx.root .. "/config/panel.json")
+		local cfg_raw = read_all(cfg_path)
+		local cfg = cfg_raw and select(2, pcall(json_decode, cfg_raw)) or nil
+		if type(cfg) ~= "table" then cfg = {} end
+
+		for _, r in ipairs(roles) do print("  " .. r .. ": " .. role_paths[r]) end
+		print("Panel config: " .. cfg_path)
+		for _, k in ipairs({ "background", "text", "selection", "selectionText" }) do
+			print("  " .. k .. ": " .. fmt_color(cfg[k]))
+		end
 	end
 	return 0
 end
@@ -784,22 +808,42 @@ local function cmd_list(ctx)
 		end
 	end
 
-	print("Presets:")
+	local preset_items = {}
 	for _, p in ipairs(PRESET_ORDER) do
 		local pr = PRESETS[p]
-		local inst = find_plasma_dir(pr.plasma, ctx) ~= nil and find_icon_dir(pr.icons, ctx) ~= nil
-		print(string.format("  %-14s [%s]", p, inst and "installed" or "downloadable"))
+		local inst = find_plasma_dir("breeze", ctx) ~= nil
+			and find_plasma_dir(pr.plasma, ctx) ~= nil
+			and find_icon_dir(pr.icons, ctx) ~= nil
+			and find_color_file(pr.scheme, ctx) ~= nil
+		preset_items[#preset_items + 1] = { name = p, state = inst and "installed" or "downloadable" }
 	end
 	local sections = {
-		{ "Look-and-Feel:", sorted_keys(lnf) },
-		{ "Desktop themes:", sorted_keys(desktop) },
-		{ "Color schemes:", sorted_keys(schemes) },
-		{ "Aurorae decorations:", sorted_keys(aurorae) },
+		{ "Look-and-Feel", sorted_keys(lnf) },
+		{ "Desktop themes", sorted_keys(desktop) },
+		{ "Color schemes", sorted_keys(schemes) },
+		{ "Aurorae decorations", sorted_keys(aurorae) },
 	}
-	for _, s in ipairs(sections) do
-		print(s[1])
-		if #s[2] == 0 then print("  (none)")
-		else for _, item in ipairs(s[2]) do print("  " .. item) end end
+	if ctx.verbose then
+		print("Presets:")
+		for _, item in ipairs(preset_items) do
+			print(string.format("  %-14s [%s]", item.name, item.state))
+		end
+		for _, s in ipairs(sections) do
+			print(s[1] .. ":")
+			if #s[2] == 0 then print("  (none)")
+			else for _, item in ipairs(s[2]) do print("  " .. item) end end
+		end
+	else
+		local p_parts = {}
+		for _, item in ipairs(preset_items) do
+			p_parts[#p_parts + 1] = item.name .. " [" .. item.state .. "]"
+		end
+		print("Presets: " .. table.concat(p_parts, ", "))
+		for _, s in ipairs(sections) do
+			if #s[2] > 0 then
+				print(s[1] .. ": " .. table.concat(s[2], ", "))
+			end
+		end
 	end
 	return 0
 end
@@ -1030,21 +1074,28 @@ local function export_assets(ctx, spec)
 	local svg_colors = spec.scheme_only and spec.color_file or (spec.plasma_colors or spec.color_file)
 	local env_pfx = exporter_env(ctx)
 	local stage = ctx.assets_dir .. "/.stage." .. tostring(ffi.C.getpid())
+	local log_path = stage .. "/.export.log"
 	run("rm -rf " .. quote(stage))
 	mkdir_p(stage)
 
 	local function fail(msg)
+		os.remove(log_path)
 		run("rm -rf " .. quote(stage))
 		die(msg)
 	end
 
 	local c_arg = svg_colors and (" --colors " .. quote(svg_colors)) or ""
 	local d_arg = " --data-dir " .. quote(ctx.data_dir)
-	if not run(env_pfx .. " " .. quote(bin["panel-export"]) .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/panel")) then
+	if not run_logged(env_pfx .. " " .. quote(bin["panel-export"]) .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/panel"), log_path, ctx.verbose) then
 		fail("panel-export failed for " .. spec.name)
 	end
-	if not run(env_pfx .. " " .. quote(bin["panel-export"]) .. " --solid" .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/panel/solid") .. " 2>/dev/null") then
-		if not run(env_pfx .. " " .. quote(bin["panel-export"]) .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/panel/solid")) then
+	local solid_cmd = env_pfx .. " " .. quote(bin["panel-export"]) .. " --solid" .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/panel/solid")
+	local solid_ok = ctx.verbose
+		and run(solid_cmd .. " 2>/dev/null")
+		or run("( " .. solid_cmd .. " ) >" .. quote(log_path) .. " 2>&1")
+	if not solid_ok then
+		os.remove(log_path)
+		if not run_logged(env_pfx .. " " .. quote(bin["panel-export"]) .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/panel/solid"), log_path, ctx.verbose) then
 			fail("panel-export solid failed for " .. spec.name)
 		end
 	end
@@ -1055,25 +1106,25 @@ local function export_assets(ctx, spec)
 		fail("failed staging dock assets")
 	end
 
-	if not run(env_pfx .. " " .. quote(bin["tasks-export"]) .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/tasks")) then
+	if not run_logged(env_pfx .. " " .. quote(bin["tasks-export"]) .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/tasks"), log_path, ctx.verbose) then
 		fail("tasks-export failed for " .. spec.name)
 	end
 	local hmin = tonumber(os.getenv("MAK4_TASKS_FRAME_MIN")) or 16
 	local hmax = tonumber(os.getenv("MAK4_TASKS_FRAME_MAX")) or 96
-	if not run(env_pfx .. " " .. quote(bin["tasks-export"]) .. " --frames" .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/tasks") .. " " .. hmin .. " " .. hmax) then
+	if not run_logged(env_pfx .. " " .. quote(bin["tasks-export"]) .. " --frames" .. d_arg .. c_arg .. " " .. quote(plasma_in) .. " " .. quote(stage .. "/tasks") .. " " .. hmin .. " " .. hmax, log_path, ctx.verbose) then
 		fail("tasks-export --frames failed for " .. spec.name)
 	end
 
 	if spec.decoration then
-		local bcmd = quote(bin["aurorae-export"]) .. " " .. quote(spec.decoration) .. " " .. quote(stage .. "/buttons")
+		local bcmd = env_pfx .. " " .. quote(bin["aurorae-export"]) .. " " .. quote(spec.decoration) .. " " .. quote(stage .. "/buttons")
 		if svg_colors then bcmd = bcmd .. " " .. quote(svg_colors) end
-		if not run(env_pfx .. " " .. bcmd) then fail("aurorae-export failed for " .. spec.decoration) end
+		if not run_logged(bcmd, log_path, ctx.verbose) then fail("aurorae-export failed for " .. spec.decoration) end
 	else
 		local light_c = spec.color_file or spec.plasma_colors
-		local bcmd = quote(bin["buttons-export"]) .. " " .. quote(stage .. "/buttons")
+		local bcmd = env_pfx .. " " .. quote(bin["buttons-export"]) .. " " .. quote(stage .. "/buttons")
 		if light_c then bcmd = bcmd .. " " .. quote(light_c) end
 		if spec.dark_color_file then bcmd = bcmd .. " " .. quote(spec.dark_color_file) end
-		if not run(env_pfx .. " " .. bcmd) then fail("buttons-export failed for " .. spec.name) end
+		if not run_logged(bcmd, log_path, ctx.verbose) then fail("buttons-export failed for " .. spec.name) end
 	end
 
 	local exported_roles = { "panel", "dock", "tasks", "buttons" }
@@ -1082,7 +1133,7 @@ local function export_assets(ctx, spec)
 			" --data-dir " .. quote(ctx.data_dir) .. " --theme " .. quote(spec.plasma_theme) ..
 			" --icon-theme " .. quote(spec.icon_dir) .. " --out " .. quote(stage .. "/tray")
 		if svg_colors then tcmd = tcmd .. " --colors " .. quote(svg_colors) end
-		if not run(tcmd) then fail("tray export failed for " .. spec.name) end
+		if not run_logged(tcmd, log_path, ctx.verbose) then fail("tray export failed for " .. spec.name) end
 		exported_roles[#exported_roles + 1] = "tray"
 
 		local items = collect_theme_icons(ctx, spec, bin["icon-lookup"])
@@ -1093,7 +1144,7 @@ local function export_assets(ctx, spec)
 				" --data-dir " .. quote(ctx.data_dir) .. " --theme " .. quote(spec.plasma_theme) ..
 				" --icon-theme " .. quote(spec.icon_dir) .. " --out " .. quote(stage .. "/icons") ..
 				" " .. table.concat(qitems, " ")
-			if not run(icmd) then fail("icon export failed for " .. spec.name) end
+			if not run_logged(icmd, log_path, ctx.verbose) then fail("icon export failed for " .. spec.name) end
 			exported_roles[#exported_roles + 1] = "icons"
 		end
 	end
@@ -1113,6 +1164,7 @@ local function export_assets(ctx, spec)
 		end
 		run("rm -rf " .. quote(old))
 	end
+	os.remove(log_path)
 	run("rm -rf " .. quote(stage))
 end
 
@@ -1136,27 +1188,48 @@ local function cmd_switch(name, ctx)
 	export_assets(ctx, spec)
 	update_panel_json(ctx, spec)
 	write_theme_state(ctx, spec)
-	print("Switched theme to " .. spec.name .. " (" .. ctx.assets_dir .. ")")
 	local no_reload_env = nonempty(os.getenv("MAK4_THEME_NO_RELOAD"))
+	local reloaded = false
 	if not ctx.no_reload and (not no_reload_env or no_reload_env == "0") then
-		if not run(quote(ctx.self_bin) .. " off") then die("reload failed during mak4 off") end
-		if not run(quote(ctx.self_bin) .. " on") then die("reload failed during mak4 on") end
+		local tmp_base = (nonempty(os.getenv("TMPDIR")) or "/tmp"):gsub("/+$", "")
+		local reload_log = tmp_base .. "/mak4-theme-reload-" .. tostring(ffi.C.getpid()) .. ".log"
+		if not run_logged(quote(ctx.self_bin) .. " off", reload_log, ctx.verbose) then
+			os.remove(reload_log)
+			die("reload failed during mak4 off")
+		end
+		if not run_logged(quote(ctx.self_bin) .. " on", reload_log, ctx.verbose) then
+			os.remove(reload_log)
+			die("reload failed during mak4 on")
+		end
+		os.remove(reload_log)
+		reloaded = true
+	end
+	if ctx.verbose then
+		print("Switched theme to " .. spec.name .. " (" .. ctx.assets_dir .. ")")
+	else
+		print("Switched theme to " .. spec.name .. (reloaded and " (reloaded)." or "."))
 	end
 	return 0
 end
 
 local function usage(out)
-	out:write("usage: mak4 theme [status | list | <name>] [--no-reload]\n")
+	out:write("usage: mak4 theme [-v | --verbose] [status | list | <name>] [--no-reload]\n")
 end
 
 local function parse_args()
 	local env_nr = nonempty(os.getenv("MAK4_THEME_NO_RELOAD"))
-	local opts = { no_reload = env_nr ~= nil and env_nr ~= "0" }
+	local env_v = nonempty(os.getenv("MAK4_VERBOSE"))
+	local opts = {
+		no_reload = env_nr ~= nil and env_nr ~= "0",
+		verbose = env_v ~= nil and env_v ~= "0",
+	}
 	local pos, i = {}, 1
 	while i <= #arg do
 		local a = arg[i]
 		if a == "-h" or a == "--help" then
 			usage(io.stdout); os.exit(0)
+		elseif a == "-v" or a == "--verbose" then
+			opts.verbose = true
 		elseif a == "--no-reload" then
 			opts.no_reload = true
 		elseif a == "--root" or a == "--data-dir" or a == "--decoration" then
@@ -1166,7 +1239,7 @@ local function parse_args()
 			end
 			i = i + 1
 			opts[a:sub(3):gsub("-", "_")] = arg[i]
-		elseif a:sub(1, 2) == "--" then
+		elseif a:sub(1, 2) == "--" or (a:sub(1, 1) == "-" and #a > 1) then
 			io.stderr:write("mak4 theme: unknown option '" .. a .. "'\n")
 			os.exit(2)
 		else

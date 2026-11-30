@@ -39,6 +39,22 @@ local function read_all(path)
 	return s
 end
 
+local cap_out_path = root .. "/.capture.out"
+local cap_err_path = root .. "/.capture.err"
+local function capture_split(cmd)
+	local rc = os.execute("( " .. cmd .. " ) >" .. quote(cap_out_path) .. " 2>" .. quote(cap_err_path))
+	local out = read_all(cap_out_path) or ""
+	local err = read_all(cap_err_path) or ""
+	os.remove(cap_out_path)
+	os.remove(cap_err_path)
+	return (rc == true or rc == 0), out, err
+end
+local function count_lines(s)
+	local n = 0
+	for _ in s:gmatch("[^\n]+") do n = n + 1 end
+	return n
+end
+
 local failed = 0
 local function check(cond, msg)
 	if cond then
@@ -234,23 +250,61 @@ end
 -- 1. Default status and list commands
 local ok_def, out_def = run_mak4("theme")
 local ok_st, out_st = run_mak4("theme status")
-check(ok_def and out_def:match("Assets: .-%(bundled%)") ~= nil, "mak4 theme defaults to status showing bundled assets")
+check(ok_def and
+	out_def:match("Assets: .-%(bundled%)") ~= nil and
+	count_lines(out_def) == 6 and
+	out_def:match("Panel config:") == nil and
+	out_def:match("  panel:") == nil,
+	"mak4 theme defaults to compact status showing bundled assets")
 check(ok_st and out_def == out_st, "mak4 theme status matches mak4 theme")
+
+local ok_stv, out_stv = run_mak4("theme status --verbose")
+local ok_stvs, out_stvs = run_mak4("theme -v status")
+local ok_stve, out_stve = run_mak4("theme status", "MAK4_VERBOSE=1")
+local ok_stv0, out_stv0 = run_mak4("theme status", "MAK4_VERBOSE=0")
+check(ok_stv and ok_stvs and ok_stve and
+	out_stv == out_stvs and out_stv == out_stve and
+	out_stv:match("  panel: ") ~= nil and
+	out_stv:match("Panel config: ") ~= nil and
+	out_stv:match("  background: ") ~= nil and
+	out_stv:match("  text: ") ~= nil and
+	out_stv:match("  selection: ") ~= nil and
+	out_stv:match("  selectionText: ") ~= nil and
+	ok_stv0 and out_stv0 == out_st,
+	"mak4 theme status --verbose/-v/MAK4_VERBOSE=1 shows full paths and panel colors; MAK4_VERBOSE=0 stays compact")
 
 local ok_ls, out_ls = run_mak4("theme list")
 check(ok_ls and
-	out_ls:match("Presets:") ~= nil and
-	out_ls:match("oxygen") ~= nil and
-	out_ls:match("breeze%-dark") ~= nil and
-	out_ls:match("org%.example%.synth") ~= nil and
-	out_ls:match("SynthColor") ~= nil and
-	out_ls:match("SynthAlt") ~= nil and
-	out_ls:match("synth%-deco") ~= nil,
-	"mak4 theme list prints presets, LNF, desktop themes, color schemes, and aurorae decorations")
+	count_lines(out_ls) == 5 and
+	out_ls:match("%(none%)") == nil and
+	out_ls:match("Presets: oxygen %[downloadable%], breeze %[downloadable%], breeze%-dark %[downloadable%]") ~= nil and
+	out_ls:match("Look%-and%-Feel: org%.example%.synth") ~= nil and
+	out_ls:match("Desktop themes: synth") ~= nil and
+	out_ls:match("Color schemes: SynthAlt, SynthColor") ~= nil and
+	out_ls:match("Aurorae decorations: synth%-deco") ~= nil,
+	"mak4 theme list prints compact comma-separated presets, LNF, desktop themes, color schemes, and aurorae decorations")
+
+local empty_data = root .. "/empty-data"
+mkdir_p(empty_data)
+local ok_lse, out_lse = capture(string.format(
+	"env HOME=%s PATH=%s XDG_DATA_HOME='' MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' %s theme list 2>&1",
+	quote(empty_home), quote(base_path), quote(stage_root), quote(empty_data),
+	quote(cfg_dir), quote(stage_root .. "/build/mak4")))
+check(ok_lse and
+	count_lines(out_lse) == 1 and
+	out_lse:match("^Presets: ") ~= nil and
+	out_lse:match("%(none%)") == nil,
+	"mak4 theme list omits empty sections completely")
 
 -- 2. Switch to Look-and-Feel with --no-reload and poisoned make/cc
 local ok_sw, out_sw = run_mak4("theme org.example.synth --no-reload")
-check(ok_sw and out_sw:match("POISON:") == nil, "mak4 theme org.example.synth --no-reload succeeds without invoking make or cc")
+check(ok_sw and
+	out_sw:match("POISON:") == nil and
+	count_lines(out_sw) <= 3 and
+	out_sw:match("Switched theme to org%.example%.synth%.") ~= nil and
+	out_sw:match(": 9 sizes") == nil and
+	out_sw:match("Exported four directional") == nil,
+	"mak4 theme org.example.synth --no-reload succeeds concisely without invoking make, cc, or noisy exporter logs")
 
 for _, rel in ipairs({
 	"assets/panel/pieces.tsv",
@@ -295,12 +349,28 @@ check(pjson_after:match('"thickness"%s*:%s*52') ~= nil and
 
 local ok_st2, out_st2 = run_mak4("theme status")
 check(ok_st2 and
+	count_lines(out_st2) == 6 and
 	out_st2:match("Assets: " .. data_dir:gsub("[%(%)%.%%%+%-%*%?%[%]%^%$]", "%%%1") .. "/assets %(user%)") ~= nil and
 	out_st2:match("Look%-and%-Feel: org%.example%.synth") ~= nil and
 	out_st2:match("Plasma theme: synth") ~= nil and
 	out_st2:match("Color scheme: SynthColor") ~= nil and
-	out_st2:match("Icon theme: synth%-icons") ~= nil,
-	"mak4 theme status reports user asset dir and active theme metadata after switch")
+	out_st2:match("Icon theme: synth%-icons") ~= nil and
+	out_st2:match("  panel:") == nil and
+	out_st2:match("Panel config:") == nil,
+	"mak4 theme status reports compact user asset dir and active theme metadata after switch")
+
+local ok_st2v, out_st2v = run_mak4("theme status --verbose")
+check(ok_st2v and
+	out_st2v:match("  panel: ") ~= nil and
+	out_st2v:match("Panel config: ") ~= nil,
+	"mak4 theme status --verbose prints role paths and panel config after switch")
+
+local ok_swv, out_swv = run_mak4("theme org.example.synth --no-reload --verbose")
+check(ok_swv and
+	out_swv:match("Exported four directional") ~= nil and
+	out_swv:match(": 9 sizes") ~= nil and
+	out_swv:match("Switched theme to org%.example%.synth %(") ~= nil,
+	"mak4 theme org.example.synth --no-reload --verbose prints exporter output and asset path")
 
 -- 3. Color-scheme-only switch updates panel.json and tray/colors while keeping non-color keys
 local ok_alt = select(1, run_mak4("theme SynthAlt --no-reload"))
@@ -329,11 +399,14 @@ for _, kind in ipairs({ "close", "minimize", "maximize", "restore" }) do
 	end
 end
 check(ok_dec and btn_cnt == 80, "aurorae --decoration switch exports all 80 button PNGs")
+local ok_stdec, out_stdec = run_mak4("theme status")
+check(ok_stdec and count_lines(out_stdec) == 7 and out_stdec:match("Decoration: ") ~= nil and out_stdec:match("Panel config:") == nil,
+	"mak4 theme status includes Decoration line when set while remaining compact")
 
 -- 5. Reload hook via fake MAK4_SELF
 local fake_log = root .. "/reload.log"
 local fake_self = root .. "/fake-mak4"
-write(fake_self, string.format("#!/bin/sh\necho \"$*\" >> %s\n", quote(fake_log)))
+write(fake_self, string.format("#!/bin/sh\necho \"noisy stdout $*\"\necho \"noisy stderr $*\" >&2\necho \"$*\" >> %s\n", quote(fake_log)))
 assert(run("chmod +x " .. quote(fake_self)))
 
 local function run_switch_script(args, extra_env)
@@ -345,8 +418,13 @@ local function run_switch_script(args, extra_env)
 end
 
 os.remove(fake_log)
-local ok_rel = select(1, run_switch_script("synth"))
-check(ok_rel and read_all(fake_log) == "off\non\n", "switch without --no-reload invokes mak4 off then mak4 on")
+local ok_rel, out_rel = run_switch_script("synth")
+check(ok_rel and
+	read_all(fake_log) == "off\non\n" and
+	count_lines(out_rel) == 1 and
+	out_rel:match("^Switched theme to synth %(reloaded%)%.\n?$") ~= nil and
+	out_rel:match("noisy") == nil,
+	"switch without --no-reload invokes mak4 off/on, suppresses reload noise, and prints concise reloaded line")
 
 os.remove(fake_log)
 local ok_nrel = select(1, run_switch_script("synth --no-reload"))
@@ -356,7 +434,34 @@ os.remove(fake_log)
 local ok_enrel = select(1, run_switch_script("synth", "MAK4_THEME_NO_RELOAD=1"))
 check(ok_enrel and read_all(fake_log) == nil, "switch with MAK4_THEME_NO_RELOAD=1 skips mak4 off/on")
 
--- 6. Mock curl tarball fetch for breeze-dark
+local fail_off_self = root .. "/fail-off-mak4"
+write(fail_off_self, "#!/bin/sh\necho \"RELOAD_OFF_DIAG\"\necho \"RELOAD_OFF_ERR\" >&2\nexit 1\n")
+assert(run("chmod +x " .. quote(fail_off_self)))
+local ok_fo, out_fo, err_fo = capture_split(string.format(
+	"env HOME=%s PATH=%s MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' MAK4_SELF=%s MAK4_TASKS_FRAME_MIN=24 MAK4_TASKS_FRAME_MAX=26 luajit %s synth",
+	quote(empty_home), quote(base_path), quote(stage_root), quote(data_dir), quote(cfg_dir),
+	quote(fail_off_self), quote(stage_root .. "/src/theme-switch.lua")))
+check(not ok_fo and
+	out_fo == "" and
+	err_fo:match("RELOAD_OFF_DIAG") ~= nil and
+	err_fo:match("RELOAD_OFF_ERR") ~= nil and
+	err_fo:match("reload failed during mak4 off") ~= nil,
+	"failing mak4 off surfaces captured diagnostic output on stderr")
+
+local fail_on_self = root .. "/fail-on-mak4"
+write(fail_on_self, "#!/bin/sh\nif [ \"$1\" = \"on\" ]; then echo \"RELOAD_ON_DIAG\" >&2; exit 1; fi\nexit 0\n")
+assert(run("chmod +x " .. quote(fail_on_self)))
+local ok_fon, out_fon, err_fon = capture_split(string.format(
+	"env HOME=%s PATH=%s MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' MAK4_SELF=%s MAK4_TASKS_FRAME_MIN=24 MAK4_TASKS_FRAME_MAX=26 luajit %s synth",
+	quote(empty_home), quote(base_path), quote(stage_root), quote(data_dir), quote(cfg_dir),
+	quote(fail_on_self), quote(stage_root .. "/src/theme-switch.lua")))
+check(not ok_fon and
+	out_fon == "" and
+	err_fon:match("RELOAD_ON_DIAG") ~= nil and
+	err_fon:match("reload failed during mak4 on") ~= nil,
+	"failing mak4 on surfaces captured diagnostic output on stderr")
+
+-- 6. Mock curl tarball fetch for breeze-dark (breeze tarball has colors/ only, no lookandfeel/)
 local dl_pkg = root .. "/dl-pkg"
 local dl_tar = root .. "/dl-tar"
 mkdir_p(dl_tar)
@@ -370,8 +475,6 @@ write(dl_pkg .. "/libplasma-v6.4.6/src/desktoptheme/breeze-dark/colors",
 	"[Colors:Window]\nForegroundNormal=252,252,252\nBackgroundNormal=32,35,38\n[Colors:Selection]\nBackgroundNormal=61,174,233\n")
 write(dl_pkg .. "/breeze-v6.4.6/colors/BreezeDark.colors",
 	"[Colors:Window]\nForegroundNormal=252,252,252\nBackgroundNormal=32,35,38\n[Colors:Selection]\nBackgroundNormal=61,174,233\n")
-write(dl_pkg .. "/breeze-v6.4.6/lookandfeel/org.kde.breezedark.desktop/contents/defaults",
-	"[plasmarc][Theme]\nname=breeze-dark\n[kdeglobals][General]\nColorScheme=BreezeDark\n[kdeglobals][Icons]\nTheme=breeze-dark\n")
 
 local bi_top = dl_pkg .. "/breeze-icons-test"
 write(bi_top .. "/COPYING-ICONS", "LGPL\n")
@@ -418,19 +521,52 @@ assert(run("chmod +x " .. quote(poison_bin .. "/curl")))
 local dl_data = root .. "/dl-data"
 local dl_cfg = root .. "/dl-cfg"
 write(dl_cfg .. "/panel.json", initial_panel_json)
-local ok_dl = capture(string.format(
+local ok_dl, out_dl = capture(string.format(
 	"env HOME=%s PATH=%s MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' MAK4_TASKS_FRAME_MIN=24 MAK4_TASKS_FRAME_MAX=26 %s theme breeze-dark --no-reload 2>&1",
 	quote(empty_home), quote(base_path), quote(stage_root), quote(dl_data),
 	quote(dl_cfg), quote(stage_root .. "/build/mak4")))
 check(ok_dl and
+	out_dl:match("Switched theme to breeze%-dark%.") ~= nil and
 	read_all(dl_data .. "/kde/plasma/desktoptheme/breeze-dark/colors") ~= nil and
-	read_all(dl_data .. "/kde/plasma/look-and-feel/org.kde.breezedark.desktop/contents/defaults") ~= nil and
 	read_all(dl_data .. "/kde/color-schemes/BreezeDark.colors") ~= nil and
 	read_all(dl_data .. "/kde/icons/breeze-dark/index.theme") ~= nil and
 	read_all(dl_data .. "/assets/panel/pieces.tsv") ~= nil and
 	(read_all(dl_data .. "/assets/tray/colors") or ""):match("text=252,252,252") ~= nil and
 	read_all(dl_data .. "/assets/icons/places/folder/256.png") ~= nil,
 	"mock curl tarball download extracts breeze-dark into data_dir/kde and exports assets")
+
+local ok_dlst, out_dlst = capture(string.format(
+	"env HOME=%s PATH=%s MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' %s theme status 2>&1",
+	quote(empty_home), quote(base_path), quote(stage_root), quote(dl_data),
+	quote(dl_cfg), quote(stage_root .. "/build/mak4")))
+check(ok_dlst and
+	out_dlst:match("Theme: breeze%-dark") ~= nil and
+	out_dlst:match("Look%-and%-Feel: org%.kde%.breezedark%.desktop") ~= nil,
+	"mak4 theme status succeeds cleanly on breeze-dark without look-and-feel directory")
+
+local ok_dlls, out_dlls = capture(string.format(
+	"env HOME=%s PATH=%s XDG_DATA_HOME='' MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' %s theme list 2>&1",
+	quote(empty_home), quote(base_path), quote(stage_root), quote(dl_data),
+	quote(dl_cfg), quote(stage_root .. "/build/mak4")))
+check(ok_dlls and
+	out_dlls:match("breeze%-dark %[installed%]") ~= nil and
+	out_dlls:match("Look%-and%-Feel:") == nil and
+	out_dlls:match("Aurorae decorations:") == nil,
+	"mak4 theme list shows breeze-dark [installed] and omits empty LNF/Aurorae sections")
+
+write(poison_bin .. "/curl", "#!/bin/sh\necho \"POISON:curl $*\" >&2\nexit 99\n")
+assert(run("chmod +x " .. quote(poison_bin .. "/curl")))
+
+local ok_dl2, out_dl2 = capture(string.format(
+	"env HOME=%s PATH=%s MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' MAK4_TASKS_FRAME_MIN=24 MAK4_TASKS_FRAME_MAX=26 %s theme breeze-dark --no-reload 2>&1",
+	quote(empty_home), quote(base_path), quote(stage_root), quote(dl_data),
+	quote(dl_cfg), quote(stage_root .. "/build/mak4")))
+check(ok_dl2 and
+	out_dl2:match("POISON:curl") == nil and
+	out_dl2:match("Downloading ") == nil and
+	count_lines(out_dl2) == 1 and
+	out_dl2:match("^Switched theme to breeze%-dark%.\n?$") ~= nil,
+	"second breeze-dark switch succeeds offline with zero curl invocation and concise 1-line output")
 
 -- 7. Unknown theme error preserves existing assets and panel.json
 local snap_panel = read_all(cfg_dir .. "/panel.json")
@@ -460,6 +596,34 @@ check(ok_tsv and
 	read_all(tsv_out .. "/places/folder/256.png") ~= nil and
 	read_all(tsv_out .. "/places/user-trash/256.png") ~= nil,
 	"theme-export.lua icons without positional args extracts col3 from TSV with comments and extra columns")
+
+-- 9. Failing exporter surfaces captured error output on stderr and cleans up stage
+local bad_root = root .. "/bad-root"
+mkdir_p(bad_root .. "/build")
+for _, sub in ipairs({ "src", "config", "themes" }) do
+	assert(run("ln -s " .. quote(pwd .. "/" .. sub) .. " " .. quote(bad_root .. "/" .. sub)))
+end
+for _, bin_name in ipairs({ "mak4", "tasks-export", "buttons-export", "aurorae-export", "icon-lookup", "svg-filter" }) do
+	assert(run("ln -s " .. quote(pwd .. "/build/" .. bin_name) .. " " .. quote(bad_root .. "/build/" .. bin_name)))
+end
+write(bad_root .. "/build/panel-export", "#!/bin/sh\necho \"EXPORTER_DIAG_BOOM\" >&2\nexit 1\n")
+assert(run("chmod +x " .. quote(bad_root .. "/build/panel-export")))
+local bad_data = root .. "/bad-data"
+local bad_cfg = root .. "/bad-cfg"
+mkdir_p(bad_data)
+assert(run("ln -s " .. quote(kde_dir) .. " " .. quote(bad_data .. "/kde")))
+write(bad_cfg .. "/panel.json", initial_panel_json)
+local ok_bexp, out_bexp, err_bexp = capture_split(string.format(
+	"env HOME=%s PATH=%s MAK4_ROOT=%s MAK4_DATA_DIR=%s MAK4_CONFIG_DIR=%s MAK4_VENDOR_DIR='' %s theme org.example.synth --no-reload",
+	quote(empty_home), quote(base_path), quote(bad_root), quote(bad_data),
+	quote(bad_cfg), quote(bad_root .. "/build/mak4")))
+local _, st_left = capture("ls -A " .. quote(bad_data .. "/assets") .. " 2>/dev/null || true")
+check(not ok_bexp and
+	out_bexp == "" and
+	err_bexp:match("EXPORTER_DIAG_BOOM") ~= nil and
+	err_bexp:match("panel%-export failed") ~= nil and
+	st_left:match("%.stage%.") == nil,
+	"failing exporter surfaces captured stderr diagnostics and removes staging directory")
 
 run("rm -rf " .. quote(root))
 os.exit(failed)
