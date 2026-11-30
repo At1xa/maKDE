@@ -109,8 +109,10 @@ main(int argc, char **argv)
 	static const char *const kinds[2] = { "margin", "inset" };
 	static const double dflts[2] = { 0.0, -1.0 };
 	int solid = 0, npos = 0, i, j;
-	const char *data_override = NULL, *colors = NULL, *pos[3];
+	const char *data_override = NULL, *colors = NULL;
+	const char *scheme_colors = NULL, *accent = NULL, *pos[3];
 	char *manifest;
+	struct kde_rgb rgb;
 	struct kde_svg *svg;
 	FILE *fp;
 
@@ -121,6 +123,10 @@ main(int argc, char **argv)
 			data_override = argv[++i];
 		else if (!strcmp(argv[i], "--colors") && i + 1 < argc)
 			colors = argv[++i];
+		else if (!strcmp(argv[i], "--scheme-colors") && i + 1 < argc)
+			scheme_colors = argv[++i];
+		else if (!strcmp(argv[i], "--accent") && i + 1 < argc)
+			accent = argv[++i];
 		else if (npos < 3)
 			pos[npos++] = argv[i];
 		else
@@ -128,17 +134,21 @@ main(int argc, char **argv)
 	}
 	if (npos != 2 && npos != 3) {
 		fputs("usage: panel-export [--solid] [--data-dir DIR] "
-		      "[--colors FILE] PANEL.svg[z]|THEME OUTPUT_DIR "
+		      "[--colors FILE] [--scheme-colors FILE] "
+		      "[--accent COLOR] PANEL.svg[z]|THEME OUTPUT_DIR "
 		      "[COLORS]\n",
 		      stderr);
 		return 2;
 	}
+	if (accent && *accent && !kde_svg_parse_color(accent, &rgb))
+		die("invalid accent color: %s", accent);
 	if ((!colors || !*colors) && npos == 3)
 		colors = pos[2];
-	svg = kde_svg_open_theme(pos[0],
-	                         solid ? "solid/widgets/panel-background" :
-	                                 "widgets/panel-background",
-	                         data_override, colors, 1);
+	svg = kde_svg_open_theme_layered(
+		pos[0],
+		solid ? "solid/widgets/panel-background" :
+			"widgets/panel-background",
+		data_override, colors, scheme_colors, accent, 1);
 	mkdir_p(pos[1]);
 	manifest = pathf("%s/pieces.tsv", pos[1]);
 	if (!(fp = fopen(manifest, "w")))
