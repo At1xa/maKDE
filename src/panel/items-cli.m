@@ -1,5 +1,6 @@
 #import "dock-items.h"
 #import "preview.h"
+#import <QuartzCore/QuartzCore.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -49,13 +50,15 @@ static void renderTaskApplet(NSString *root, NSString *output, int height) {
 	window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, width, height)
 	    styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:YES];
 	window.releasedWhenClosed = NO; window.contentView = view;
+	view.wantsLayer = YES;
 	[view layoutSubtreeIfNeeded];
 	render_need(view.contentFits, "Task and clock allocation overflow");
+	[view displayIfNeeded];
+	[CATransaction flush];
 	ctx = mak4_frame_context((size_t)(width * scale), (size_t)(height * scale));
 	render_need(ctx != NULL, "Cannot allocate panel image");
 	CGContextScaleCTM(ctx, scale, scale);
-	[view displayRectIgnoringOpacity:view.bounds
-	    inContext:[NSGraphicsContext graphicsContextWithCGContext:ctx flipped:NO]];
+	[view.layer renderInContext:ctx];
 	img = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	render_need(img != NULL, "Cannot create task snapshot image");

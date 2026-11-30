@@ -16,6 +16,18 @@
 @synthesize pixels = _pixels, pixelsScale = _pixelsScale, raster = _raster,
     interactive = _interactive, applet = _applet;
 
+- (instancetype)initWithFrame:(NSRect)frame {
+	if ((self = [super initWithFrame:frame])) {
+		self.wantsLayer = YES;
+		self.layerContentsRedrawPolicy = NSViewLayerContentsRedrawOnSetNeedsDisplay;
+	}
+	return self;
+}
+
+- (BOOL)isOpaque { return NO; }
+- (BOOL)wantsUpdateLayer { return YES; }
+- (void)updateLayer {}
+
 NSString *mak4_panel_tray_applet(NSDictionary *item) {
 	NSString *applet = item[@"applet"];
 	if (![applet isKindOfClass:NSString.class]) return nil;

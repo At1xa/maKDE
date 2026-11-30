@@ -29,7 +29,7 @@ doublevalue(CFDictionaryRef dict, CFStringRef key, double fallback)
 
 static const char *
 stringvalue(CFDictionaryRef dict, CFStringRef key, char *buf, size_t size,
-    const char *fallback)
+            const char *fallback)
 {
 	CFStringRef value = CFDictionaryGetValue(dict, key);
 	const char *direct;
@@ -39,7 +39,7 @@ stringvalue(CFDictionaryRef dict, CFStringRef key, char *buf, size_t size,
 	if ((direct = CFStringGetCStringPtr(value, kCFStringEncodingUTF8)))
 		return direct;
 	if (CFStringGetCString(value, buf, (CFIndex)size,
-	    kCFStringEncodingUTF8))
+	                       kCFStringEncodingUTF8))
 		return buf;
 	return fallback;
 }
@@ -58,6 +58,7 @@ int
 main(int argc, char **argv)
 {
 	int all = argc == 2 && !strcmp(argv[1], "--all");
+	int underbelly = argc == 2 && !strcmp(argv[1], "--underbelly");
 	CFArrayRef list;
 	CFIndex i, count;
 
@@ -68,8 +69,10 @@ main(int argc, char **argv)
 		CFRelease(owners);
 		return 0;
 	}
-	list = CGWindowListCopyWindowInfo(all ? kCGWindowListOptionAll :
-	    kCGWindowListOptionOnScreenOnly, kCGNullWindowID);
+	list = CGWindowListCopyWindowInfo(
+		(all || underbelly) ? kCGWindowListOptionAll :
+				      kCGWindowListOptionOnScreenOnly,
+		kCGNullWindowID);
 	if (!list)
 		return 0;
 	count = CFArrayGetCount(list);
@@ -84,26 +87,31 @@ main(int argc, char **argv)
 		if (!w || CFGetTypeID(w) != CFDictionaryGetTypeID())
 			continue;
 		layer = intvalue(w, kCGWindowLayer, 0);
-		if (layer < 20)
-			continue;
+		owner = stringvalue(w, kCGWindowOwnerName, ownerbuf,
+		                    sizeof(ownerbuf), "(null)");
+		name = stringvalue(w, kCGWindowName, namebuf, sizeof(namebuf),
+		                   "");
 		bounds = CFDictionaryGetValue(w, kCGWindowBounds);
 		if (!bounds ||
 		    CFGetTypeID(bounds) != CFDictionaryGetTypeID() ||
 		    !CGRectMakeWithDictionaryRepresentation(bounds, &b))
 			continue;
-		if (!(b.origin.y < 60 && b.origin.y > -60 &&
-		    b.size.height <= 60))
-			continue;
-		owner = stringvalue(w, kCGWindowOwnerName, ownerbuf,
-		    sizeof(ownerbuf), "(null)");
-		name = stringvalue(w, kCGWindowName, namebuf, sizeof(namebuf),
-		    "");
+		if (underbelly) {
+			if (strcmp(name, "underbelly"))
+				continue;
+		} else {
+			if (layer < 20)
+				continue;
+			if (!(b.origin.y < 60 && b.origin.y > -60 &&
+			      b.size.height <= 60))
+				continue;
+		}
 		printf("%d %s pid=%d '%s' x=%.0f y=%.0f w=%.0f h=%.0f "
-		    "alpha=%.2f #%d\n", layer, owner,
-		    intvalue(w, kCGWindowOwnerPID, 0), name, b.origin.x,
-		    b.origin.y, b.size.width, b.size.height,
-		    doublevalue(w, kCGWindowAlpha, 0.0),
-		    intvalue(w, kCGWindowNumber, 0));
+		       "alpha=%.2f #%d\n",
+		       layer, owner, intvalue(w, kCGWindowOwnerPID, 0), name,
+		       b.origin.x, b.origin.y, b.size.width, b.size.height,
+		       doublevalue(w, kCGWindowAlpha, 0.0),
+		       intvalue(w, kCGWindowNumber, 0));
 	}
 	CFRelease(list);
 	return 0;

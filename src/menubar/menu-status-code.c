@@ -23,20 +23,20 @@ mak4_menu_status_rebuilt(void *space)
 /* The native prologue signs this stub's return. Keep the Space in x19
  * across the original call, then apply the C status policy. */
 __asm__(".text\n.p2align 2\n"
-    ".private_extern _mak4_menu_status_entry\n"
-    "_mak4_menu_status_entry:\n"
-    "stp x29,x30,[sp,#-32]!\nmov x29,sp\nstr x19,[sp,#16]\n"
-    "mov x19,x0\nadrp x16,_mak4_menu_status_resume@PAGE\n"
-    "ldr x16,[x16,_mak4_menu_status_resume@PAGEOFF]\nblr x16\n"
-    "mov x0,x19\nbl _mak4_menu_status_rebuilt\n"
-    "ldr x19,[sp,#16]\nldp x29,x30,[sp],#32\nret\n");
+        ".private_extern _mak4_menu_status_entry\n"
+        "_mak4_menu_status_entry:\n"
+        "stp x29,x30,[sp,#-32]!\nmov x29,sp\nstr x19,[sp,#16]\n"
+        "mov x19,x0\nadrp x16,_mak4_menu_status_resume@PAGE\n"
+        "ldr x16,[x16,_mak4_menu_status_resume@PAGEOFF]\nblr x16\n"
+        "mov x0,x19\nbl _mak4_menu_status_rebuilt\n"
+        "ldr x19,[sp,#16]\nldp x29,x30,[sp],#32\nret\n");
 extern void mak4_menu_status_entry(void);
 
 static uintptr_t
 entry(void)
 {
 	return (uintptr_t)ptrauth_strip((void *)mak4_menu_status_entry,
-	    ptrauth_key_function_pointer);
+	                                ptrauth_key_function_pointer);
 }
 
 int
@@ -51,13 +51,13 @@ mak4_menu_status_hook_owns(const uint32_t *site)
 	uintptr_t target = entry();
 
 	return mak4_menu_status_hooked(site) &&
-	    !memcmp(site + 2, &target, sizeof(target));
+	       !memcmp(site + 2, &target, sizeof(target));
 }
 
 const char *
 mak4_menu_status_hook(uint32_t *site, const uint32_t original[4],
-    struct mak4_menu_status *state,
-    void (*patch)(uint32_t *, const uint32_t *, size_t))
+                      struct mak4_menu_status *state,
+                      void (*patch)(uint32_t *, const uint32_t *, size_t))
 {
 	uint32_t replacement[4];
 	uintptr_t target = entry(), next = (uintptr_t)(site + 4);
