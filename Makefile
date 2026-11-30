@@ -14,9 +14,7 @@ build:
 	@mkdir -p $@
 
 CORES := build/mak4 build/mak4-root build/mak4-runtime build/mak4-status-owners build/mak4-hash build/mak4-sync build/mak4-report build/appicon-core build/foldericon-core build/dock-call build/mak4-inject build/mak4-reclaim build/mak4-windowserver build/window-buttons build/mak4-thumbnail
-build/mak4 build/mak4-cli-test build/mak4-lifecycle-test \
-    build/mak4-elevation-test build/theme-test build/mak4-icons-test \
-    build/mak4-hash build/mak4-runtime build/runtime-ctl-test \
+build/mak4-hash build/mak4-runtime build/runtime-ctl-test \
     build/mak4-windowserver build/windowserver-replace-test: src/digest.h
 
 # Media thumbnails for files Quick Look cannot open, from FFmpeg's libraries
@@ -41,12 +39,11 @@ EXPORTERS = build/panel-export build/tasks-export build/buttons-export build/aur
 # Installed artifacts only. Probes, benchmarks and test dylibs stay in build/.
 PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
 production: cores dylibs assets $(PANEL_RUNTIME) $(EXPORTERS) build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract assets/tasks/pieces.tsv assets/panel/solid/pieces.tsv
-production: build/mak4-dockd build/dock-daemon-contract | build
-	@printf '%s\n' $(PRODUCTION_ARTIFACTS) > build/.production-manifest
+production: build/mak4-dockd build/dock-daemon-contract
 all: production build/mak4-install
-	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then MAK4_VENDOR_DIR="$(VENDOR_DIR)" build/mak4-install "$$(cat build/.install-prefix)"; fi
+	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then build/mak4-install "$$(cat build/.install-prefix)"; fi
 install: production build/mak4-install
-	MAK4_VENDOR_DIR="$(VENDOR_DIR)" build/mak4-install "$(PREFIX)" "$(DESTDIR)"
+	build/mak4-install "$(PREFIX)" "$(DESTDIR)"
 cores: $(CORES)
 dylibs: $(DYLIBS)
 
@@ -293,37 +290,44 @@ test-module-icons: build/module-icons-test assets/tray/colors
 	./build/module-icons-test assets/tray
 
 # Front end, root commands after one password, and peak RSS for the run summary.
-MAK4_DEPS := src/mak4.c src/asset-path.h src/icons.c src/icons.h src/theme.c src/theme.h src/theme-switch.h build/theme-switch.o src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
-MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics
+MAK4_DEPS := src/mak4.c src/asset-path.h src/bundle.h build/bundle.o src/icons.c src/icons.h src/theme.c src/theme.h src/theme-switch.h build/theme-switch.o src/command.h src/util.c src/util.h src/arg.h src/panel/exit-wait.c src/panel/exit-wait.h src/panel/process.c src/panel/process.h
+MAK4_LIBS := -framework ApplicationServices -framework CoreFoundation -framework CoreGraphics -lz
+build/bundle.o: src/bundle.c src/bundle.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 build/theme-switch.o: src/theme-switch.c src/theme-switch.h src/asset-path.h src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement -c $< -o $@
 build/mak4-runtime: src/runtime-ctl.c src/digest.h src/util.c src/util.h | build
 	$(C99S) src/runtime-ctl.c src/util.c -o $@
 build/mak4-status-owners: src/status-owners.c src/util.c src/util.h | build
 	$(C99S) src/status-owners.c src/util.c -o $@
-build/mak4: $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+build/mak4: $(MAK4_DEPS) build/mak4.bundle | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/mak4.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c -Wl,-sectcreate,__DATA,__mak4bundle,build/mak4.bundle $(MAK4_LIBS) -o $@
+	codesign --force --sign - $@
 build/mak4-cli-test: tests/mak4-cli.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-cli.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-lifecycle-test: tests/mak4-lifecycle.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-lifecycle.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-elevation-test: tests/mak4-elevation.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-elevation.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/theme-test: tests/theme.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/theme.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
 build/mak4-icons-test: tests/mak4-icons.c $(MAK4_DEPS) | build
-	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
-.PHONY: test-cli test-icons test-install
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-icons.c src/icons.c src/theme.c build/bundle.o build/theme-switch.o src/util.c src/panel/exit-wait.c src/panel/process.c $(MAK4_LIBS) -o $@
+.PHONY: test-cli test-icons test-install test-standalone-binary
 test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/mak4-report
 	./build/mak4-cli-test
 	./build/mak4-lifecycle-test
 	./build/theme-test
 test-icons: build/mak4-icons-test
 	./build/mak4-icons-test
-build/mak4-install-test: tests/mak4-install.c src/install.c src/asset-path.h src/util.c src/util.h | build
+build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-install.c src/util.c -o $@
-test-install: build/mak4-install-test build/mak4-sync build/mak4-hash
-	./build/mak4-install-test "$(CURDIR)/build/mak4-sync" "$(CURDIR)/build/mak4-hash"
+test-install: build/mak4-install-test
+	./build/mak4-install-test
+build/standalone-binary-test: tests/standalone-binary.c tests/helpers.h src/util.c src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/standalone-binary.c src/util.c -o $@
+test-standalone-binary: build/standalone-binary-test build/mak4
+	./build/standalone-binary-test "$(CURDIR)/build/mak4"
 build/asset-path-test: tests/asset-path.c tests/helpers.h src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/asset-path.c src/util.c -o $@
 build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-switch.c src/theme-switch.h src/asset-path.h src/util.c src/util.h | build
@@ -331,7 +335,7 @@ build/theme-switch-c-test: tests/theme-switch-c.c tests/helpers.h src/theme-swit
 .PHONY: test-theme-switch-c
 test-theme-switch-c: build/theme-switch-c-test
 	./build/theme-switch-c-test
-test-suite: test-cli test-install test-asset-path test-theme-switch-c
+test-suite: test-cli test-install test-standalone-binary test-asset-path test-theme-switch-c
 build/util-test: tests/util.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra tests/util.c src/util.c -o $@
 build/object-lookup-test: tests/object-lookup.c src/objc.h | build
@@ -355,7 +359,7 @@ build/digest-test: tests/digest.c src/digest.h
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
 build/mak4-sync: src/sync.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra src/sync.c src/util.c -o $@
-build/mak4-install: src/install.c src/asset-path.h src/util.c src/util.h | build
+build/mak4-install: src/install.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/install.c src/util.c -o $@
 build/mak4-windowserver: src/windowserver.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/windowserver.c src/util.c -o $@
@@ -417,6 +421,12 @@ ASSETS := assets/panel/pieces.tsv assets/panel/solid/pieces.tsv \
           assets/buttons/close_active@2x.png \
           assets/tray/colors assets/icons/places/folder/256.png assets/tasks/pieces.tsv
 assets: $(ASSETS)
+BUNDLE_ARTIFACTS = $(filter-out build/mak4 build/mak4-sync build/mak4-hash,$(PRODUCTION_ARTIFACTS))
+build/mak4-pack: src/pack.c src/util.c src/util.h | build
+	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/pack.c src/util.c -lz -o $@
+build/mak4.bundle: build/mak4-pack $(BUNDLE_ARTIFACTS) $(ASSETS) \
+    $(wildcard config/* themes/* profiles/*) | build
+	./build/mak4-pack $@ $(BUNDLE_ARTIFACTS) config themes profiles assets
 # Moves every checkout to upstream's latest commit and regenerates the artwork;
 # copy the printed commits into KDE_SOURCES to keep them.
 update-kde-sources: kde-sources

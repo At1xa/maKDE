@@ -65,13 +65,15 @@ folder_usage(FILE *out)
 static char *
 default_backup(const char *root)
 {
-	char stamp[32];
+	char base[PATH_MAX], stamp[32];
 	time_t now = time(NULL);
 	struct tm tm;
 
 	localtime_r(&now, &tm);
 	strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm);
-	return pathf("%s/backups/%s-%d", root, stamp, (int)getpid());
+	if (!mak4_backups_dir(root, base, sizeof(base)))
+		return pathf("%s/backups/%s-%d", root, stamp, (int)getpid());
+	return pathf("%s/%s-%d", base, stamp, (int)getpid());
 }
 
 static char *
@@ -394,29 +396,45 @@ icon_refresh(const char *kind, int argc, char **argv)
 	return 0;
 }
 
+static void
+collect_fit_dirs(const char *base, struct vec *dirs)
+{
+	struct dirent *entry;
+	DIR *dir;
+	char path[PATH_MAX], fit[PATH_MAX];
+
+	if (!base || !*base || !(dir = opendir(base)))
+		return;
+	while ((entry = readdir(dir))) {
+		if (entry->d_name[0] == '.')
+			continue;
+		if (snprintf(path, sizeof(path), "%s/%s", base,
+		             entry->d_name) >= (int)sizeof(path) ||
+		    snprintf(fit, sizeof(fit), "%s/fit.txt", path) >=
+		            (int)sizeof(fit))
+			continue;
+		if (file_exists(fit))
+			vpush(dirs, path);
+	}
+	closedir(dir);
+}
+
 static char *
 folder_applied(const char *root, const char *core, const char *target)
 {
 	struct vec dirs = { 0 }, a = { 0 };
-	struct dirent *entry;
-	DIR *dir;
-	char base[PATH_MAX], path[PATH_MAX], fit[PATH_MAX];
+	char base[PATH_MAX], legacy[PATH_MAX], fit[PATH_MAX];
 	char *line, *output, *save = NULL, *tab, *found = NULL;
 	size_t i;
 
-	snprintf(base, sizeof(base), "%s/backups", root);
-	if (!(dir = opendir(base)))
-		return NULL;
-	while ((entry = readdir(dir))) {
-		if (entry->d_name[0] == '.')
-			continue;
-		snprintf(path, sizeof(path), "%s/backups/%s", root,
-		         entry->d_name);
-		snprintf(fit, sizeof(fit), "%s/fit.txt", path);
-		if (file_exists(fit))
-			vpush(&dirs, path);
-	}
-	closedir(dir);
+	if (mak4_backups_dir(root, base, sizeof(base)))
+		collect_fit_dirs(base, &dirs);
+	else
+		base[0] = '\0';
+	if (snprintf(legacy, sizeof(legacy), "%s/backups", root) <
+	            (int)sizeof(legacy) &&
+	    strcmp(legacy, base))
+		collect_fit_dirs(legacy, &dirs);
 	if (!dirs.n)
 		return NULL;
 	qsort(dirs.v, dirs.n, sizeof(*dirs.v), mak4_name_cmp);

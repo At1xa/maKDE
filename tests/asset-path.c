@@ -228,6 +228,49 @@ test_kde_search_and_settings(const char *tmp)
 	CHECK(!strcmp(out, "oxygen"));
 }
 
+static void
+test_backups_dir_resolution(const char *tmp)
+{
+	char root[PATH_MAX], home[PATH_MAX], xdg[PATH_MAX], data[PATH_MAX];
+	char want[PATH_MAX], out[PATH_MAX];
+
+	snprintf(root, sizeof(root), "%s/broot", tmp);
+	snprintf(home, sizeof(home), "%s/bhome", tmp);
+	snprintf(xdg, sizeof(xdg), "%s/bxdg", tmp);
+	snprintf(data, sizeof(data), "%s/bdata", tmp);
+
+	clear_theme_env();
+	unsetenv("HOME");
+	CHECK(!mak4_backups_dir(root, NULL, sizeof(out)));
+	CHECK(!mak4_backups_dir(root, out, 0));
+	CHECK(!mak4_backups_dir(root, out, 4));
+	CHECK(!mak4_backups_dir(NULL, out, sizeof(out)));
+	CHECK(!mak4_backups_dir("", out, sizeof(out)));
+
+	/* Fallback to <root>/backups when no data env/HOME is set */
+	snprintf(want, sizeof(want), "%s/backups", root);
+	CHECK(mak4_backups_dir(root, out, sizeof(out)));
+	CHECK(!strcmp(out, want));
+
+	/* HOME/.local/share/mak4/backups */
+	CHECK(setenv("HOME", home, 1) == 0);
+	snprintf(want, sizeof(want), "%s/.local/share/mak4/backups", home);
+	CHECK(mak4_backups_dir(root, out, sizeof(out)));
+	CHECK(!strcmp(out, want));
+
+	/* XDG_DATA_HOME/mak4/backups overrides HOME */
+	CHECK(setenv("XDG_DATA_HOME", xdg, 1) == 0);
+	snprintf(want, sizeof(want), "%s/mak4/backups", xdg);
+	CHECK(mak4_backups_dir(root, out, sizeof(out)));
+	CHECK(!strcmp(out, want));
+
+	/* MAK4_DATA_DIR/backups overrides XDG_DATA_HOME */
+	CHECK(setenv("MAK4_DATA_DIR", data, 1) == 0);
+	snprintf(want, sizeof(want), "%s/backups", data);
+	CHECK(mak4_backups_dir(root, out, sizeof(out)));
+	CHECK(!strcmp(out, want));
+}
+
 int
 main(void)
 {
@@ -241,6 +284,7 @@ main(void)
 	test_legacy_paths();
 	test_asset_dir_resolution(tmp);
 	test_kde_search_and_settings(tmp);
+	test_backups_dir_resolution(tmp);
 
 	test_rmtree(tmp);
 	puts("PASS: runtime asset path and KDE data resolution");

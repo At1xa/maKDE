@@ -461,8 +461,8 @@ build_clean_env(const struct theme_ctx *ctx)
 	static const char *const drop[] = {
 		"MAK4_LOOK_AND_FEEL=", "MAK4_THEME=",
 		"MAK4_COLOR_SCHEME=",  "MAK4_ICON_THEME=",
-		"MAK4_BUILT=",         "MAK4_ROOT=",
-		"MAK4_DATA_DIR=",      "MAK4_VENDOR_DIR=",
+		"MAK4_ROOT=",          "MAK4_DATA_DIR=",
+		"MAK4_VENDOR_DIR=",
 	};
 	struct vec env = { 0 };
 	size_t i, j;
@@ -478,7 +478,6 @@ build_clean_env(const struct theme_ctx *ctx)
 		if (!skip)
 			vpush(&env, environ[i]);
 	}
-	vpush(&env, "MAK4_BUILT=1");
 	vpushf(&env, "MAK4_ROOT=%s", ctx->root);
 	vpushf(&env, "MAK4_DATA_DIR=%s", ctx->data_dir);
 	vpush(&env, "MAK4_VENDOR_DIR=");

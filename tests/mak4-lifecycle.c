@@ -248,7 +248,7 @@ int main(int argc, char **argv) {
 		"build/panel-items", "build/dock-call", "build/window-buttons", "build/foldericon-core",
 		"build/appicon-core", "build/launchctl", "build/mak4-report", "build/mak4-windowserver"
 	};
-	char *path, *trace, *text, *backup, *features, *mb, *db, *pr;
+	char *path, *trace, *text, *backup, *legacy_backup, *features, *mb, *db, *pr;
 	char *on[] = {"on"}, *off[] = {"off"};
 	size_t i; pid_t child;
 
@@ -270,8 +270,12 @@ int main(int argc, char **argv) {
 	menu_bar_state = pathf("%s/menu-bar-host", dock_state);
 	settings = pathf("%s/home/Library/Application Support/mak4", tmp);
 	panel_config = pathf("%s/panel.json", settings); trace = pathf("%s/trace", tmp);
+	path = pathf("%s/data", tmp);
+	CHECK(setenv("MAK4_DATA_DIR", path, 1) == 0);
+	free(path);
+	unsetenv("XDG_DATA_HOME");
 	CHECK(setenv("MAK4_FIXTURE_TRACE", trace, 1) == 0 && setenv("MAK4_FIXTURE_BINARY", binary, 1) == 0 &&
-	    setenv("MAK4_ROOT", tmp, 1) == 0 && setenv("TMPDIR", tmp, 1) == 0 && setenv("MAK4_BUILT", "1", 1) == 0);
+	    setenv("MAK4_ROOT", tmp, 1) == 0 && setenv("TMPDIR", tmp, 1) == 0);
 	path = pathf("%s/home", tmp); CHECK(setenv("HOME", path, 1) == 0); free(path);
 	path = pathf("%s/bin:/usr/bin:/bin:/usr/sbin:/sbin", tmp); CHECK(setenv("PATH", path, 1) == 0); free(path);
 	test_symlink_tools(binary, tmp, tools, LEN(tools));
@@ -299,11 +303,20 @@ int main(int argc, char **argv) {
 	expect_panel_on_fail(tmp, trace, NULL, 0, "server-settings", -1);
 	CHECK(panel_cmd(1, on) == 0 && panel_cmd(1, off) == 0);
 
-	backup = pathf("%s/backups/finder-tweaks/previous", tmp);
+	backup = pathf("%s/data/backups/finder-tweaks/previous", tmp);
+	legacy_backup = pathf("%s/backups/finder-tweaks/previous", tmp);
+	test_write_text(legacy_backup, "domain\tExisting\t-bool\t0\n");
+	CHECK(is_on("finder/preferences") && write_text(trace, "") == 0 &&
+	    finder_tweaks("off") == 0 && !file_exists(legacy_backup) &&
+	    !is_on("finder/preferences"));
+	TEST_EXPECT_TRACE(trace, "defaults\twrite\tdomain\tExisting\t-bool\tfalse\n");
+	free(legacy_backup);
+	CHECK(write_text(trace, "") == 0);
 	test_write_text(backup,
 	    "domain\tAbsent\t-bool\t<unset>\ndomain\tEmpty\t-string\t\n"
 	    "domain\tEnabled\t-bool\t1\ndomain\tExisting\t-bool\t0\n");
-	CHECK(finder_tweaks("off") == 0 && !file_exists(backup));
+	CHECK(is_on("finder/preferences") && finder_tweaks("off") == 0 &&
+	    !file_exists(backup) && !is_on("finder/preferences"));
 	TEST_REJECT_TRACE(trace, "defaults\tdelete\tdomain\tAbsent");
 	TEST_EXPECT_TRACE(trace, "defaults\twrite\tdomain\tEmpty\t-string\t\n");
 	TEST_EXPECT_TRACE(trace, "defaults\twrite\tdomain\tExisting\t-bool\tfalse\n");

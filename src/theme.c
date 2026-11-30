@@ -276,12 +276,19 @@ static void
 theme_load_backups(struct theme *theme, int all)
 {
 	struct vec args = {0};
-	char dir[PATH_MAX], *output, *line, *save = NULL, *tab;
+	char dir[PATH_MAX], legacy[PATH_MAX];
+	char *output, *line, *save = NULL, *tab;
 	size_t i;
 	int state;
 
-	snprintf(dir, sizeof(dir), "%s/backups", theme->root);
-	theme_collect_backups(theme, dir);
+	if (mak4_backups_dir(theme->root, dir, sizeof(dir)))
+		theme_collect_backups(theme, dir);
+	else
+		dir[0] = '\0';
+	if (snprintf(legacy, sizeof(legacy), "%s/backups", theme->root) <
+	            (int)sizeof(legacy) &&
+	    strcmp(legacy, dir))
+		theme_collect_backups(theme, legacy);
 	if (all)
 		theme_collect_backups(theme, theme->state);
 	else
@@ -873,13 +880,23 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	if (env && *env) {
 		theme.state = copy_string(env);
 	} else {
+		char bdir[PATH_MAX], legacy[PATH_MAX];
+
 		slash = strrchr(theme.table, '/');
 		slash = slash ? slash + 1 : theme.table;
 		suffix = strrchr(slash, '.');
 		len = suffix && suffix != slash && !strcmp(suffix, ".tsv")
 		    ? (size_t)(suffix - slash) : strlen(slash);
-		theme.state = pathf("%s/backups/%.*s-theme", root, (int)len,
-		    slash);
+		if (!mak4_backups_dir(root, bdir, sizeof(bdir)))
+			snprintf(bdir, sizeof(bdir), "%s/backups", root);
+		theme.state = pathf("%s/%.*s-theme", bdir, (int)len, slash);
+		if (strcmp(verb, "apply") != 0 && !dir_exists(theme.state) &&
+		    snprintf(legacy, sizeof(legacy), "%s/backups/%.*s-theme",
+		             root, (int)len, slash) < (int)sizeof(legacy) &&
+		    strcmp(legacy, theme.state) && dir_exists(legacy)) {
+			free(theme.state);
+			theme.state = copy_string(legacy);
+		}
 	}
 	theme.core = pathf("%s/build/foldericon-core", root);
 	theme.appcore = pathf("%s/build/appicon-core", root);
