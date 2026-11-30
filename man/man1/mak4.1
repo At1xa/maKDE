@@ -69,23 +69,27 @@ Re-enable active modules afterwards to load updated runtimes; see
 .It Nm Cm help Op Ar command
 Print the top-level overview or detailed usage for
 .Ar command .
-.It Nm Cm theme Oo Cm status|list | Ar NAME Oc Op Fl -no-reload
-Show the active KDE theme, list installed or downloadable presets
-(\f(CRoxygen\fR, \f(CRbreeze\fR, \f(CRbreeze-dark\fR), or export runtime theme assets into
+.It Nm Cm theme Oo Fl v | Fl -verbose Oc Oo Cm status|list | Ar NAME Oc Oo Fl -decoration Ar DECO Oc Op Fl -no-reload
+Show the active theme, list presets (\f(CRoxygen\fR, \f(CRbreeze\fR, \f(CRbreeze-dark\fR) or
+export runtime assets into
 .Pa \(ti/.local/share/mak4/assets/
 without recompiling.
-Switching updates panel colour arrays in \f(CRpanel.json\fR, preserves all
-non-colour panel settings, and reloads active modules unless
+Pass
+.Fl v
+or
+.Fl -verbose
+for per-role paths, \f(CRpanel.json\fR colours and full logs.
+Switching updates colour arrays in \f(CRpanel.json\fR, keeps all non-colour
+settings, and reloads active modules unless
 .Fl -no-reload
 is passed.
 .El
 .Pp
-Lifecycle commands print a table with \f(CROK\fR, \f(CRNATV\fR, \f(CRHALT\fR and \f(CRFAIL\fR states,
-step duration, peak RSS, retained RSS and process IDs.
-\f(CRAdmin helper\fR names
-\f(CRmak4-root\fR, which serves privileged requests until restart.
-Colour is omitted
-outside terminals or when \f(CRNO_COLOR\fR is set.
+Lifecycle tables show \f(CROK\fR, \f(CRNATV\fR, \f(CRHALT\fR and \f(CRFAIL\fR states,
+timing, peak RSS, retained RSS and PIDs.
+\f(CRAdmin helper\fR names \f(CRmak4-root\fR, serving privileged calls and
+same-user task ports until restart.
+Colour is omitted outside terminals or with \f(CRNO_COLOR\fR.
 .Ss Panel and overview
 Most module commands accept
 .Cm on ,
@@ -169,7 +173,7 @@ Draw live picture previews on plain folder icons in Finder without modifying
 files on disk.
 .It Nm Cm window-buttons Op Cm on|off|status
 Theme close, minimize and maximize buttons across eligible Cocoa applications
-and install a LaunchAgent watcher for future launches.
+and start a session watcher for future launches (not persistent across reboots).
 .It Nm Cm window-buttons Cm on|off|status Ar APP ...
 Theme or restore only the named running applications.
 .It Nm Cm window-buttons Cm on|off|status Fl -pid Ar PID
@@ -303,10 +307,6 @@ Saved panel settings;
 supplies defaults.
 .It Li \(ti/Library/Application Support/mak4/on/
 Persistent active marker for \f(CRicon-theme\fR.
-.It Pa \(ti/Library/LaunchAgents/org.mak4.windowbuttons.plist
-User LaunchAgent for the \f(CRwindow-buttons\fR launch watcher.
-.It Pa \(ti/Library/Logs/mak4/windowbuttons.log
-Log output from the \f(CRwindow-buttons\fR watcher.
 .It Pa \(ti/.local/share/mak4/
 Default user KDE data directory for themes, downloaded archives, icons, colour schemes and runtime \f(CRassets/\fR.
 .It Pa config/menubar.json
@@ -323,13 +323,16 @@ Saved IconServices and Finder preference backups preserved across updates.
 Session module markers, cleared across restarts.
 .It Pa $TMPDIR/mak4/panel/
 Panel process records and logs.
+.It Pa $TMPDIR/mak4/window-buttons.pid
+Session record for \f(CRwindow-buttons\fR watcher.
+.It Pa $TMPDIR/mak4/window-buttons.log
+Log output from \f(CRwindow-buttons\fR watcher.
 .It Pa $TMPDIR/mak4/overview/
 Overview active marker.
 .It Pa $TMPDIR/mak4/menu-bar-host/
 Standalone menu-bar host records, status-owner state and logs.
 .It Pa /var/run/mak4/
-Socket directory for \f(CRmak4-root\fR, which runs privileged \f(CRmak4\fR operations
-after one password prompt until restart.
+Sockets for \f(CRmak4-root\fR, brokering privileged calls and task ports until restart.
 .El
 .Sh EXIT STATUS
 Zero on success.

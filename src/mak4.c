@@ -630,16 +630,19 @@ cmd_usage(const char *cmd, FILE *out)
 		            "Reports OK, NATV, HALT or FAIL for each module "
 		            "and native surface.\n" },
 		{ "theme",
-		  "usage: mak4 theme [status | list | <name>] "
-		  "[--decoration <name>] [--no-reload]\n\n"
+		  "usage: mak4 theme [-v | --verbose] [status | list | "
+		  "<name>]\n"
+		  "                  [--decoration <name>] [--no-reload]\n\n"
 		  "Inspects, lists or switches the active KDE theme and "
 		  "runtime assets (default: status).\n"
-		  "   status               Show active theme, asset paths "
-		  "and panel.json colors\n"
+		  "   status               Show active theme and asset "
+		  "source\n"
 		  "   list                 List installed KDE themes and "
-		  "downloadable presets\n"
+		  "presets\n"
 		  "   <name>               Switch theme, re-export assets "
 		  "and reload mak4\n"
+		  "   -v, --verbose        Show full asset roles, panel "
+		  "colors and exporter logs\n"
 		  "   --decoration <name>  Use an Aurorae decoration for "
 		  "window buttons\n"
 		  "   --no-reload          Skip mak4 off / mak4 on after "
@@ -2182,6 +2185,8 @@ module_run(const char *name, const char *verb, int argc, char **argv)
 		                state_alive_in(dock_state, "window-buttons") ==
 		                        0));
 
+		if (argc == 0 && !strcmp(name, "window-buttons"))
+			cleanup_legacy_buttons_agent();
 		if (argc == 0 && !is_on(name) && !recover) {
 			emit_inactive(m, what, " (unchanged)");
 		} else if (!(rc = do_module(name, "off", argc, argv)) &&

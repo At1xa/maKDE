@@ -1,4 +1,5 @@
 #include "helpers.h"
+int fixture_execvp(const char *file, char *const argv[]);
 #define execvp fixture_execvp
 #define main mak4_main
 #include "../src/mak4.c"

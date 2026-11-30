@@ -57,17 +57,17 @@ implementation(7).
 **mak4 help** [*command*]
 : Print the top-level overview or detailed usage for *command*.
 
-**mak4 theme** [**status|list**|*NAME*] [**--no-reload**]
-: Show the active KDE theme, list installed or downloadable presets
-(`oxygen`, `breeze`, `breeze-dark`), or export runtime theme assets into
-`~/.local/share/mak4/assets/` without recompiling. Switching updates panel
-colour arrays in `panel.json`, preserves all non-colour panel settings, and
-reloads active modules unless **--no-reload** is passed.
+**mak4 theme** [**-v**|**--verbose**] [**status|list**|*NAME*] [**--decoration** *DECO*] [**--no-reload**]
+: Show the active theme, list presets (`oxygen`, `breeze`, `breeze-dark`) or
+export runtime assets into `~/.local/share/mak4/assets/` without recompiling.
+Pass **-v** or **--verbose** for per-role paths, `panel.json` colours and full
+logs. Switching updates colour arrays in `panel.json`, keeps all non-colour
+settings, and reloads active modules unless **--no-reload** is passed.
 
-Lifecycle commands print a table with `OK`, `NATV`, `HALT` and `FAIL` states,
-step duration, peak RSS, retained RSS and process IDs. `Admin helper` names
-`mak4-root`, which serves privileged requests until restart. Colour is omitted
-outside terminals or when `NO_COLOR` is set.
+Lifecycle tables show `OK`, `NATV`, `HALT` and `FAIL` states, timing, peak RSS,
+retained RSS and PIDs. `Admin helper` names `mak4-root`, serving privileged calls
+and same-user task ports until restart. Colour is omitted outside terminals or
+with `NO_COLOR`.
 
 ### Panel and overview
 
@@ -141,7 +141,7 @@ files on disk.
 
 **mak4 window-buttons** [**on|off|status**]
 : Theme close, minimize and maximize buttons across eligible Cocoa applications
-and install a LaunchAgent watcher for future launches.
+and start a session watcher for future launches (not persistent across reboots).
 
 **mak4 window-buttons** **on|off|status** *APP ...*
 : Theme or restore only the named running applications.
@@ -274,12 +274,6 @@ and `assets`.
 `~/Library/Application Support/mak4/on/`
 : Persistent active marker for `icon-theme`.
 
-`~/Library/LaunchAgents/org.mak4.windowbuttons.plist`
-: User LaunchAgent for the `window-buttons` launch watcher.
-
-`~/Library/Logs/mak4/windowbuttons.log`
-: Log output from the `window-buttons` watcher.
-
 `~/.local/share/mak4/`
 : Default user KDE data directory for themes, downloaded archives, icons,
 colour schemes and runtime `assets/`.
@@ -302,6 +296,12 @@ colour schemes and runtime `assets/`.
 `$TMPDIR/mak4/panel/`
 : Panel process records and logs.
 
+`$TMPDIR/mak4/window-buttons.pid`
+: Session record for `window-buttons` watcher.
+
+`$TMPDIR/mak4/window-buttons.log`
+: Log output from `window-buttons` watcher.
+
 `$TMPDIR/mak4/overview/`
 : Overview active marker.
 
@@ -309,8 +309,7 @@ colour schemes and runtime `assets/`.
 : Standalone menu-bar host records, status-owner state and logs.
 
 `/var/run/mak4/`
-: Socket directory for `mak4-root`, which runs privileged `mak4` operations
-after one password prompt until restart.
+: Sockets for `mak4-root`, brokering privileged calls and task ports until restart.
 
 ## EXIT STATUS
 
