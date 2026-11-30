@@ -320,7 +320,7 @@ test-cli: build/mak4-cli-test build/mak4-lifecycle-test build/theme-test build/m
 	./build/theme-test
 test-icons: build/mak4-icons-test
 	./build/mak4-icons-test
-build/mak4-install-test: tests/mak4-install.c src/install.c src/util.c src/util.h | build
+build/mak4-install-test: tests/mak4-install.c src/install.c src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement tests/mak4-install.c src/util.c -o $@
 test-install: build/mak4-install-test
 	./build/mak4-install-test
@@ -359,7 +359,7 @@ build/digest-test: tests/digest.c src/digest.h
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement $< -o $@
 build/mak4-sync: src/sync.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra src/sync.c src/util.c -o $@
-build/mak4-install: src/install.c src/util.c src/util.h | build
+build/mak4-install: src/install.c src/asset-path.h src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/install.c src/util.c -o $@
 build/mak4-windowserver: src/windowserver.c src/util.c src/util.h | build
 	$(CC) -std=c99 -O2 -Wall -Wextra -Wdeclaration-after-statement src/windowserver.c src/util.c -o $@

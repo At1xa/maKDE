@@ -10,6 +10,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "asset-path.h"
 #include "util.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
@@ -107,6 +108,87 @@ root_from_argv0(const char *arg)
 	return copy_string(cwd);
 }
 
+static void
+copy_tree(const char *src, const char *dst)
+{
+	struct stat st;
+	struct dirent *e;
+	char s[PATH_MAX], d[PATH_MAX], link[PATH_MAX];
+	ssize_t n;
+	DIR *dir;
+
+	if (lstat(src, &st) < 0)
+		die("%s:", src);
+	if (S_ISLNK(st.st_mode)) {
+		if ((n = readlink(src, link, sizeof(link) - 1)) < 0)
+			die("readlink %s:", src);
+		link[n] = '\0';
+		if (symlink(link, dst) < 0)
+			die("symlink %s:", dst);
+		return;
+	}
+	if (S_ISREG(st.st_mode)) {
+		if (mak4_copy_file(src, dst, st.st_mode & 0777) < 0)
+			die("copy %s to %s:", src, dst);
+		return;
+	}
+	if (!S_ISDIR(st.st_mode))
+		return;
+	if (mkdir(dst, st.st_mode & 0777 ? st.st_mode & 0777 : 0755) < 0 &&
+	    errno != EEXIST)
+		die("mkdir %s:", dst);
+	if (!(dir = opendir(src)))
+		die("opendir %s:", src);
+	while ((e = readdir(dir))) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		if (snprintf(s, sizeof(s), "%s/%s", src, e->d_name) >=
+		            (int)sizeof(s) ||
+		    snprintf(d, sizeof(d), "%s/%s", dst, e->d_name) >=
+		            (int)sizeof(d))
+			die("path too long: %s/%s", src, e->d_name);
+		copy_tree(s, d);
+	}
+	closedir(dir);
+}
+
+static void
+migrate_legacy_backups(const char *legacy)
+{
+	struct stat st;
+	struct dirent *e;
+	char src_dir[PATH_MAX], dst_dir[PATH_MAX], s[PATH_MAX], d[PATH_MAX];
+	DIR *dir;
+
+	if (snprintf(src_dir, sizeof(src_dir), "%s/backups", legacy) >=
+	    (int)sizeof(src_dir))
+		die("backup path too long");
+	if (lstat(src_dir, &st) < 0 || !S_ISDIR(st.st_mode))
+		return;
+	if (!mak4_backups_dir(NULL, dst_dir, sizeof(dst_dir)))
+		return;
+	if (!(dir = opendir(src_dir)))
+		die("opendir %s:", src_dir);
+	mkdir_p(dst_dir);
+	while ((e = readdir(dir))) {
+		if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+			continue;
+		if (snprintf(s, sizeof(s), "%s/%s", src_dir, e->d_name) >=
+		            (int)sizeof(s) ||
+		    snprintf(d, sizeof(d), "%s/%s", dst_dir, e->d_name) >=
+		            (int)sizeof(d))
+			die("backup path too long: %s", e->d_name);
+		if (lstat(d, &st) == 0)
+			continue;
+		if (rename(s, d) == 0)
+			continue;
+		if (errno != EXDEV)
+			die("move %s to %s:", s, d);
+		copy_tree(s, d);
+	}
+	closedir(dir);
+}
+
 static int
 install_main(int argc, char **argv)
 {
@@ -152,6 +234,8 @@ install_main(int argc, char **argv)
 		die("rename %s:", target);
 	}
 	install_manuals(root, base);
+	if (!*destdir)
+		migrate_legacy_backups(legacy);
 	mak4_remove_tree(legacy, 1);
 	if (!*destdir)
 		write_line_file(root, "build/.install-prefix", prefix);

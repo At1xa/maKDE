@@ -19,7 +19,8 @@ call_install(void *arg)
 int
 main(void)
 {
-	char root_tmp[PATH_MAX], dest_tmp[PATH_MAX], buf[1024];
+	char root_tmp[PATH_MAX], dest_tmp[PATH_MAX], data_tmp[PATH_MAX];
+	char buf[1024];
 	char *path, *tree_sub;
 	const char *bad_prefixes[] = { "", "relative/prefix", "/",
 	                               "/has/\n/newline" };
@@ -119,10 +120,34 @@ main(void)
 	CHECK(!strcmp(buf, "standalone-mak4-v2\n"));
 	free(path);
 
-	/* Empty DESTDIR writes build/.install-prefix. */
+	/* Empty DESTDIR migrates legacy libexec backups and writes
+	 * build/.install-prefix. */
+	test_mkdtemp(data_tmp, sizeof(data_tmp), "mak4-inst-data");
+	test_write_textf(dest_tmp, "libexec/mak4/backups/oxygen-theme/map.tsv",
+	                 "migrated\n");
+	test_write_textf(dest_tmp,
+	                 "libexec/mak4/backups/finder-tweaks/previous",
+	                 "domain\tA\t-bool\t1\n");
+	test_write_textf(dest_tmp, "libexec/mak4/backups/existing/item",
+	                 "old\n");
+	test_write_textf(data_tmp, "backups/existing/item", "keep-existing\n");
+	CHECK(setenv("MAK4_DATA_DIR", data_tmp, 1) == 0);
 	ta.argc = 2;
 	ta.argv = (char *[]){ "install", dest_tmp, NULL };
 	CHECK(test_run_fn(call_install, &ta, 1) == 0);
+	CHECK(test_absentf(dest_tmp, "libexec/mak4"));
+	CHECK(test_is_filef(data_tmp, "backups/oxygen-theme/map.tsv"));
+	CHECK(test_is_filef(data_tmp, "backups/finder-tweaks/previous"));
+	path = pathf("%s/backups/oxygen-theme/map.tsv", data_tmp);
+	test_read_buf(path, buf, sizeof(buf));
+	CHECK(!strcmp(buf, "migrated\n"));
+	free(path);
+	path = pathf("%s/backups/existing/item", data_tmp);
+	test_read_buf(path, buf, sizeof(buf));
+	CHECK(!strcmp(buf, "keep-existing\n"));
+	free(path);
+	unsetenv("MAK4_DATA_DIR");
+	mak4_remove_tree(data_tmp, 1);
 	path = pathf("%s/build/.install-prefix", root_tmp);
 	CHECK(test_is_file(path));
 	test_read_buf(path, buf, sizeof(buf));
