@@ -98,7 +98,10 @@ static int fixture(int argc, char **argv) {
 	}
 	if (!strcmp(name, "mak4-report")) {
 		int status = 0;
-		if (argc >= 5 && !strcmp(argv[1], "row")) {
+		if (fail && !strcmp(fail, "icon-theme-row") && argc >= 4 &&
+		    !strcmp(argv[3], "Icon theme")) {
+			status = 1;
+		} else if (argc >= 5 && !strcmp(argv[1], "row")) {
 			char *path = pathf("%s/%s.rc", argv[2], argv[4]), *text = read_text(path);
 			status = text ? atoi(text) : 0; free(text); free(path);
 		}
@@ -395,6 +398,10 @@ int main(int argc, char **argv) {
 	TEST_EXPECT_TRACE(trace, "\tMenu bar\t");
 	TEST_EXPECT_TRACE(trace, "\tDock\t"); TEST_EXPECT_TRACE(trace, "\tFinder\t");
 	TEST_EXPECT_TRACE(trace, "\tIcon theme\t");
+
+	CHECK(setenv("MAK4_FIXTURE_FAIL", "icon-theme-row", 1) == 0 &&
+	    run_all("off", "panel") == 0 && run_all("status", NULL) != 0);
+	unsetenv("MAK4_FIXTURE_FAIL");
 
 	CHECK(run_all("on", NULL) == 0 && setenv("MAK4_FIXTURE_FAIL", "outputs-restore", 1) == 0 &&
 	    write_text(trace, "") == 0 && run_all("off", NULL) != 0 &&

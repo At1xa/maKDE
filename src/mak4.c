@@ -2373,7 +2373,7 @@ push_bar_report_rows(struct vec *a, const char *prefix, const char *dir,
 }
 
 static void
-report_rows(int *failed)
+report_rows(int *failed, const char *only)
 {
 	static const char *groups[] = { "panel",          "menu-bar",
 	                                "dock",           "finder",
@@ -2415,7 +2415,7 @@ report_rows(int *failed)
 			vpush(&a, name);
 			spec_only(&a, name);
 		}
-		if (vrun(&a, run_inherit))
+		if (vrun(&a, run_inherit) && included(name, only))
 			(*failed)++;
 	}
 }
@@ -2608,7 +2608,7 @@ run_all(const char *verb, const char *only)
 				      job_start(modules[i].name, "status"));
 		jwait(&jobs, NULL);
 	}
-	report_rows(&failed);
+	report_rows(&failed, only);
 	if (all && is_status_v &&
 	    (restart_requested("Dock") || restart_requested("Finder"))) {
 		fputs("ERROR: application restart pending; run mak4 on or off "
