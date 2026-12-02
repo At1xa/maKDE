@@ -32,8 +32,9 @@ takes their place.
 
 ## Install
 
-mak4 targets macOS 27.2.1 (build `26B131`) on Apple silicon. There are no
-prebuilt releases yet, so build from source:
+mak4 targets macOS 27.2.1 (build `26B131`) on Apple silicon. Check with
+`sw_vers -buildVersion` before installing. There are no prebuilt releases yet,
+so build from source:
 
 ```sh
 xcode-select --install
@@ -41,29 +42,36 @@ brew install luajit librsvg cairo pkg-config ffmpeg
 git clone https://github.com/At1xa/mak4.git
 cd mak4
 make install
-mak4 on
 ```
 
 ### Turn off SIP
 
 The panel, overview, menu bar, Dock, window buttons and folder previews run
-inside system processes, so they need SIP off. The icon theme, single-icon
-commands and Finder preferences work with SIP on.
+inside system processes. They need SIP off, arm64e code enabled and library
+validation disabled. The icon theme, single-icon commands and Finder
+preferences work with SIP on.
 
 1. Shut down, then hold the power button until **Loading startup options**
    appears.
-2. Select **Options**, then open **Utilities → Terminal**.
-3. Run:
+2. Select **Options**, then open **Utilities → Startup Security Utility** and
+   set **Reduced Security**.
+3. Open **Utilities → Terminal** and run:
    ```sh
+   csrutil clear
    csrutil disable
-   nvram boot-args="-arm64e_preview_abi"
+   nvram boot-args="-arm64e_preview_abi amfi_get_out_of_my_way=1"
    ```
 4. Restart.
+
+After restarting, `csrutil status` should print `disabled` and
+`nvram boot-args` should print both arguments.
 
 ### Grant Accessibility
 
 Allow `mak4` in **System Settings → Privacy & Security → Accessibility**. It is
 used for the Global Menu fallback, window tracking and tray discovery.
+
+Then run `mak4 on`.
 
 ## Usage
 
@@ -78,6 +86,14 @@ mak4 folder-icon set IMAGE
 
 Every module (`panel`, `overview`, `menu-bar`, `dock`, `finder`,
 `window-buttons`, `icon-theme`) takes `on`, `off` and `status`.
+
+## Troubleshooting
+
+- `nvram: ... (iokit/common) not permitted`: SIP is only partly off. Run
+  `csrutil clear` and `csrutil disable` again from Recovery.
+- `runtime unavailable: ...dylib`: the dylib was rejected at load time.
+  `amfi_get_out_of_my_way=1` is missing from `nvram boot-args`, or the Mac has
+  not restarted since it was set.
 
 ## Documentation
 
@@ -98,8 +114,8 @@ rm -rf "$P/bin/mak4" "$P/libexec/mak4" "$P/share/mak4" "$P"/share/man/man*/mak4*
 ```
 
 First restore any icons you changed with `app-icon` or `folder-icon` from the
-backup directories they printed. To turn SIP back on, run `csrutil enable` and
-`nvram -d boot-args` from the Recovery Terminal, then restart.
+backup directories they printed. To turn SIP back on, run `nvram -d boot-args` and
+`csrutil enable` from the Recovery Terminal, then restart.
 
 ## License
 
