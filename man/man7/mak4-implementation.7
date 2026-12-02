@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-IMPLEMENTATION 7
 .Os mak4
 .Sh NAME
 .Nm mak4-implementation
-.Nd implementation map and ownership
+.Nd Implementation map and ownership
 .Sh DESCRIPTION
 mak4 targets macOS 27.2.1 build 26B131 on Apple silicon.
 Private runtime hooks admit the running image UUID, instruction signatures
@@ -12,7 +12,7 @@ Native ownership
 .Pq Xr mak4-menu-ownership 7
 separates replacement components
 from native services retained for compatibility.
-.Sh Loading and control
+.Sh LOADING AND CONTROL
 .Bl -tag -width Ds
 .It Pa src/mak4.c
 Command dispatch, aggregate toggles and the window-buttons service.
@@ -38,8 +38,7 @@ Ordinary reads and missing tasks start no child process.
 .It Pa src/windowserver.c
 Runs the admitted controller through
 .Sy mak4-root .
-The controller finds WindowServer, stages content-hashed artwork and runtime,
-loads through
+The controller finds WindowServer, stages content-hashed artwork and runtime, loads through
 .Sy mak4-inject
 or LLDB, and controls the runtime through a request file.
 Runtime and height records identify the WindowServer PID.
@@ -86,7 +85,7 @@ assets by replacement.
 The broker socket includes the user ID and a SHA-256 prefix of the root path.
 The runtime layout and recovery rules are in
 .Xr mak4-runtime-failures 7 .
-.Sh Panel and menus
+.Sh PANEL AND MENUS
 .Bl -tag -width Ds
 .It Pa src/panel/panel-host.m , Pa src/panel/host-state.c
 Composes menu, tray, task and clock content per Space.
@@ -153,7 +152,7 @@ QuartzCore supplies and recycles result surfaces.
 Blur contracts
 .Pq Xr mak4-blur 7
 distinguish content and Mission Control producers.
-.Sh Tasks and clock
+.Sh TASKS AND CLOCK
 .Bl -tag -width Ds
 .It Pa src/panel/clock-line.c
 Bounded CoreText preparation keyed by text, locale, font, colour, dimensions and pixel size.
@@ -176,7 +175,7 @@ Failed preparation preserves the previous pair.
 Item revisions replace cached accessibility children; date changes replace clock accessibility text.
 Each button and preview releases retained state at destruction.
 .El
-.Sh Other runtimes
+.Sh OTHER RUNTIMES
 .Bl -tag -width Ds
 .It Pa src/buttons/runtime.c , Pa src/dock/frame.h , Pa src/dock/services.c
 Native button artwork, FrameSvg composition and Dock styling.

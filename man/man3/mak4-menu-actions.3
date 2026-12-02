@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-MENU-ACTIONS 3
 .Os mak4
 .Sh NAME
 .Nm mak4-menu-actions
-.Nd dispatch and cancel fallback accessibility menu actions
+.Nd Dispatch and cancel fallback accessibility menu actions
 .Sh SYNOPSIS
 .Pa src/panel/menu-actions.h
 .Sh DESCRIPTION
@@ -14,25 +14,21 @@ while a press waits in the target application's tracking loop.
 .Bl -tag -width Ds
 .It mak4_menu_actions_create()
 Allocates the state, dispatch group and retained queue.
-Returns null on
-allocation or mutex initialization failure.
+Returns null on allocation or mutex initialization failure.
 .It mak4_menu_actions_press()
 Retains the target, withdraws the previous request and queues AXPress.
 A withdrawn request that has not reached dispatch sends no AX action.
 The worker sets a one-second messaging timeout before sending the press.
 .It mak4_menu_actions_cancel()
 Withdraws pending presses.
-For a dispatched press, queues AXCancel on
-that target's menu children.
+For a dispatched press, queues AXCancel on that target's menu children.
 Repeated cancellation sends no further requests.
 A press already in flight cannot be withdrawn from AppKit's event loop.
 .It mak4_menu_actions_wait()
 Waits until the supplied dispatch deadline.
-Returns nonzero when all pending
-requests have completed; a timeout leaves the requests alive.
+Returns nonzero when all pending requests have completed; a timeout leaves the requests alive.
 .It mak4_menu_actions_free()
-Cancels the current request and releases storage after pending workers
-complete.
+Cancels the current request and releases storage after pending workers complete.
 The caller must make no further calls using that state.
 Destruction does not wait on the caller's thread.
 .El

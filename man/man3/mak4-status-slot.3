@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-STATUS-SLOT 3
 .Os mak4
 .Sh NAME
 .Nm mak4-status-slot
-.Nd hosted tray hit testing and dynamic slot class lifetime
+.Nd Hosted tray hit testing and dynamic slot class lifetime
 .Sh SYNOPSIS
 \f(CRNSView *mak4_status_slot_create(NSRect frame, NSButton *button, NSView *content);\fR
 .Pp
@@ -18,14 +18,12 @@ The view holds weak references to
 and
 .Em content
 in its own ivars.
-.Bl -tag -width 9n
+.Bl -tag -width 9n -compact
 .It Em button
-The entire slot routes input to a visible button, including areas outside the
-button's native height.
+The entire slot routes input to a visible button, including areas outside the button's native height.
 Disabled buttons retain their native action policy.
 .It Em content
-When no button exists, hit testing enters custom content directly, including
-content below a native root with zero height.
+When no button exists, hit testing enters custom content directly, including content below a native root with zero height.
 Content must remain in the slot's window.
 .El
 .Pp

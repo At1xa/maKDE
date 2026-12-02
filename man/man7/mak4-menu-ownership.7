@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-MENU-OWNERSHIP 7
 .Os mak4
 .Sh NAME
 .Nm mak4-menu-ownership
-.Nd what mak4 still takes from Apple's menu bar
+.Nd What mak4 still takes from Apple's menu bar
 .Sh DESCRIPTION
 The panel has one composed window for each menu Space.
 WindowServer composites those client windows through the general window and Space services.
@@ -82,16 +82,13 @@ Controls composition, geometry, input and popup anchors.
 Reads the published menu height and general Space topology.
 Uses AppKit fullscreen Space identities and the active Space query.
 .It Pa src/panel/space-reveal.c
-Reads the Space reveal through an admitted client request independent of
-native output windows.
+Reads the Space reveal through an admitted client request independent of native output windows.
 See
 Space lifecycle
 .Pq Xr mak4-spaces 7 .
 .It Pa src/panel/window-events.c
 Watches the coverage windows selected by the host.
-The host reads reveal
-progress from WindowServer notifications, independently of native output
-windows.
+The host reads reveal progress from WindowServer notifications, independently of native output windows.
 See
 window events
 .Pq Xr mak4-window-events 3 .
@@ -115,10 +112,8 @@ Finds desktops and fullscreen walls in the managed Space dictionaries.
 General WindowServer integration.
 Stays.
 .It Pa server-skylight.c
-Admits the SkyLight image, its slide and the recovered routines the other
-server files call.
-The menu-bar height stays Apple's: AppKit caches a published height in
-every app, where a changed one outlived its restore.
+Admits the SkyLight image, its slide and the recovered routines the other server files call.
+The menu-bar height stays Apple's: AppKit caches a published height in every app, where a changed one outlived its restore.
 .It Pa server-outputs.c
 Gates native output creation and rebuilds every menu Space.
 See

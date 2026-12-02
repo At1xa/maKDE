@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-SERVER-RETIREMENT 7
 .Os mak4
 .Sh NAME
 .Nm mak4-server-retirement
-.Nd lifetime of rebuilt WindowServer runtimes
+.Nd Lifetime of rebuilt WindowServer runtimes
 .Sh DESCRIPTION
 A replacement WindowServer runtime retires the previous image before loading
 its replacement.
@@ -53,19 +53,15 @@ require migration before unloading.
 .Sh VALIDATION
 .Bl -tag -width Ds
 .It Sy make test-windowserver-replace AUTO_INSTALL=0
-Checks saved retirement replay before status and trace requests, explicit
-restore, replacement settings and stale records without a live server.
+Checks saved retirement replay before status and trace requests, explicit restore, replacement settings and stale records without a live server.
 .It Sy make test-server-unload AUTO_INSTALL=0
-Loads the actual WindowServer runtime in the test process, retires the
-runtime, drains the channel and checks dyld's image list.
-Repeats the cycle
-three times with the same path.
+Loads the actual WindowServer runtime in the test process, retires the runtime, drains the channel and checks dyld's image list.
+Repeats the cycle three times with the same path.
 .It Sy make probe-kawase-hook AUTO_INSTALL=0
 Checks the renderer against the KWin model and exact restored native output.
 .It Sy make probe-kawase-unload AUTO_INSTALL=0
-Loads the actual runtime into the CARenderer probe, runs the renderer
-comparisons with active GPU resources, retires the image and checks the
-image is unmapped.
+Loads the runtime into the CARenderer probe and runs renderer comparisons with active GPU resources.
+Retires the image and checks that the image is unmapped.
 A subsequent render equals stock output exactly.
 .El
 .Sh FILES

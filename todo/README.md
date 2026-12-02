@@ -1,0 +1,10 @@
+Remaining work, one todo page per area.
+
+Remove a completed task outright;
+do not retain completed checkboxes, done sections or completion reports here.
+Current contracts and implementation details belong in the manuals, read and
+written through quire. Start at
+[research-index(7)](../docs/research-index.7.md).
+
+- [dock.md](dock.md): Dock retirement.
+- [blur.md](blur.md): KWin blur validation and planned overview blur replacement.

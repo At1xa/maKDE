@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-PANEL 7
 .Os mak4
 .Sh NAME
 .Nm mak4-panel
-.Nd the panel host
+.Nd The panel host
 .Sh DESCRIPTION
 The panel host draws one panel window in each Space.
 Only the panel host changes the geometry and the animation of the panel.
@@ -131,12 +131,10 @@ The host counts only regular, non-hidden windows on each evaluated Space
 Marks the coverage as changed.
 The next measure makes a new query and applies the touching state without a timed debounce.
 .It Space switch
-Adopts the active desktop, refreshes panel backdrop material with a
-transaction flush, and schedules a frame refresh without recomputing coverage.
+Adopts the active desktop, refreshes panel backdrop material with a transaction flush, and schedules a frame refresh without recomputing coverage.
 .It Touching window leaves
 The host watches each window touching a panel through its WindowServer connection.
-Notices \f(CR0x324\fR (destroyed) and \f(CR0x326\fR (moved) mark coverage changed;
-\f(CR0x32b\fR refreshes frames without recalculating coverage.
+Notices \f(CR0x324\fR (destroyed) and \f(CR0x326\fR (moved) mark coverage changed; \f(CR0x32b\fR refreshes frames without recalculating coverage.
 AppKit's fullscreen exit shows a display-sized transition window while the Space changes; its removal undocks the panel at once.
 .It Coverage change
 Animates, except during a Space change.
@@ -185,8 +183,7 @@ Overrides inherited worker mode for application launches.
 The configuration of the host.
 .It Pa src/menubar/surface.c , Pa src/menubar/panel-geometry.c
 Read and validate shared JSON configuration and convert Plasma geometry.
-Menu and status owners require readable artwork when configured and an
-integrated panel.
+Menu and status owners require readable artwork when configured and an integrated panel.
 Menu owners also validate the font.
 .It Pa src/menubar/surface.h
 Shared geometry and colour configuration interface.

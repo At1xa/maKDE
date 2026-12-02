@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-PANEL-RASTERS 7
 .Os mak4
 .Sh NAME
 .Nm mak4-panel-rasters
-.Nd compact blur masks, cache bounds and measurement
+.Nd Compact blur masks, cache bounds and measurement
 .Sh SYNOPSIS
 \f(CRmake build/panel-raster-probe AUTO_INSTALL=0\fR
 .Pp
@@ -73,15 +73,13 @@ every provider page and reports settled storage and task accounting.
 Mode 0 keeps
 intermediates for comparison; mode 1 applies the production settlement policy.
 In individual fresh-process runs after the third cycle:
-.Bl -tag -width 13n
+.Bl -tag -width 13n -compact
 .It 1440 pt, 2x
 Retain: 19,845,504 raster bytes, 23,365,056 footprint.
-Settle: 4,405,632
-raster bytes, 10,716,800 footprint, 10.7 ms maximum pose CPU.
+Settle: 4,405,632 raster bytes, 10,716,800 footprint, 10.7 ms maximum pose CPU.
 .It 3840 pt, 2x
 Retain: 53,023,104 raster bytes, 56,722,880 footprint.
-Settle: 11,778,432
-raster bytes, 17,876,608 footprint, 23.5 ms maximum pose CPU.
+Settle: 11,778,432 raster bytes, 17,876,608 footprint, 23.5 ms maximum pose CPU.
 .El
 .Pp
 Retaining intermediates made these warm round trips 0.3-1.2 ms.
@@ -256,14 +254,14 @@ cache ownership bounds.
 .Pa mask-image.m
 - mask compaction and AppKit caps.
 .Pp
-.Pa src/menubar/panel-image.cpp ,
-.Pa runtime.cpp
+.Pa src/menubar/panel-image.c ,
+.Pa runtime.c
 - rendering and consumer glue.
 .Pp
 .Pa scripts/panel-raster.c ,
-.Pa panel-raster-render.cpp
+.Pa scripts/panel-raster-render.c
 - C probe and
-existing-renderer bridge.
+panel-image renderer wrapper.
 .Pp
 .Pa scripts/raster-settle.c ,
 .Pa src/menubar/raster-policy.h
@@ -277,4 +275,4 @@ measurement and serialized bridge to the C retention policy.
 .Xr mak4-status-items 7
 .Pp
 remaining work
-.Pq Pa ../work/README.md .
+.Pq Pa ../todo/README.md

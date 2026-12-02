@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-TESTS 8
 .Os mak4
 .Sh NAME
 .Nm mak4-tests
-.Nd run and write the tests
+.Nd Run and write the tests
 .Sh SYNOPSIS
 .Cm make test
 .Op Cm AUTO_INSTALL=0
@@ -139,45 +139,31 @@ Manual checks run separately with
 .It Cm make test-panel-row , Cm make test-panel-preview
 Shared clock and row rendering and panel preview checks.
 A full run executes each fixture once.
-Arithmetic module targets run their
-own checks without repeating the panel content fixtures.
+Arithmetic module targets run their own checks without repeating the panel content fixtures.
 .It Cm make test-lifetimes
-Runs runtime unload, server unload, folder watch, preview, status launch and
-panel process fixtures concurrently.
+Runs runtime unload, server unload, folder watch, preview, status launch and panel process fixtures concurrently.
 Every fixture owns its files and processes.
 Runtime unload uses deferred windows that never appear on screen.
 Each runtime copy has a unique control-service name and is removed on exit.
 .It Cm make test-status-order-runtime
-Waits for exact tray metadata and restored native views with a three-second
-bound.
+Waits for exact tray metadata and restored native views with a three-second bound.
 .It Cm build/native-titles-test
-Preserves menu policy and actions across two retirement cycles and two menu
-changes per cycle.
+Preserves menu policy and actions across two retirement cycles and two menu changes per cycle.
 .It Cm make test-native-events
-Checks native key and mouse dispatch, forwarding and hook restoration
-in-process.
+Checks native key and mouse dispatch, forwarding and hook restoration in-process.
 The test opens no synthetic tracking menu.
 .It Cm make test-status-lifecycle
-Includes 128 custom-item creations with unique identities and no native
-backing or registration.
-Removing half preserves the remaining items;
-restoration keeps their original views and hidden visibility while removed
-items remain without windows.
+Includes 128 custom-item creations with unique identities and no native backing or registration.
+Removing half preserves the remaining items; restoration keeps their original views and hidden visibility while removed items remain without windows.
 This covers the fixture views only.
 .It Cm make test-status-drawing
 Windowless tray pixels, forwarded clicks and restoration.
-Custom views
-also check right presses, pointer entry and exit and fractional scroll deltas,
-with scoped current-event delivery and restoration.
-Right presses preserve
-cell-to-view coordinates.
+Custom views also check right presses, pointer entry and exit and fractional scroll deltas, with scoped current-event delivery and restoration.
+Right presses preserve cell-to-view coordinates.
 .Pp
-Hidden items and withdrawn slots reject queued
-pointer presses and releases without invoking actions.
-Slot withdrawal cancels
-a held press, so a release after re-showing cannot activate the old gesture.
-No synthetic
-popup or popover is displayed.
+Hidden items and withdrawn slots reject queued pointer presses and releases without invoking actions.
+Slot withdrawal cancels a held press, so a release after re-showing cannot activate the old gesture.
+No synthetic popup or popover is displayed.
 Popup placement and body-centering use
 .Cm test-popup-anchor
 and
@@ -189,70 +175,47 @@ Checks the manuals in
 with mandoc.
 With quire and the Markdown sources, the target also compares the manuals with the sources.
 .It Cm make test-objc-free
-Rejects Objective-C metadata in converted runtime objects, which must remain
-unloadable.
+Rejects Objective-C metadata in converted runtime objects, which must remain unloadable.
 An unreadable object also fails the check.
 .It Cm make test-windowserver-replace
-Checks retirement requests across runtime replacement with temporary staging
-files and a disposable child in place of the injector.
-Explicit restore, new retirement settings and another server PID cannot
-replay stale settings.
+Checks retirement requests across runtime replacement with temporary staging files and a disposable child in place of the injector.
+Explicit restore, new retirement settings and another server PID cannot replay stale settings.
 The fixture never contacts WindowServer.
 .It Cm make test-live
-Runs the windowless tray and menu-owner contracts beside a signed injection
-child.
-The menu owner publishes into an isolated host endpoint without
-creating preview panels.
+Runs the windowless tray and menu-owner contracts beside a signed injection child.
+The menu owner publishes into an isolated host endpoint without creating preview panels.
 No test menu or popover appears on the desktop.
 The installed panel stays running.
 .It Cm make test-panel-integrated
 Reads the installed host and WindowServer.
-Every declared panel output must
-have its reported frame, current visibility and task, menu and tray allocation.
+Every declared panel output must have its reported frame, current visibility and task, menu and tray allocation.
 No test host, app or window is launched.
 .It Cm make test-panel-fallback
-Runs the same installed-host checks and requires the current app to use the
-AX fallback, with no integrated menu layer.
-The test does not unload an
-owner's runtime to manufacture that state.
+Runs the same installed-host checks and requires the current app to use the AX fallback, with no integrated menu layer.
+The test does not unload an owner's runtime to manufacture that state.
 .It Cm make test-panel-host
-Combines installed composition checks with the existing Mission Control
-fade test.
+Combines installed composition checks with the existing Mission Control fade test.
 The test never launches a second panel.
-Mission Control is live
-state and returns to its initial state.
+Mission Control is live state and returns to its initial state.
 .It Cm make test-menu-layout
-Uses the windowless global-menu owner contract: exact published titles,
-enabled state, source identity, host action delivery, three-build replacement
-and withdrawal.
-Menu model, view, session and popup tests cover arithmetic
-and lifecycle without standalone menu preview windows.
+Uses the windowless global-menu owner contract: exact published titles, enabled state, source identity, host action delivery, three-build replacement and withdrawal.
+Menu model, view, session and popup tests cover arithmetic and lifecycle without standalone menu preview windows.
 .It Cm make test-panel-source-reveal
-Checks zero retired title-source IDs, native policy and restoration in-process,
-then runs fullscreen reveal with the installed runtime.
-Discovery is paused
-on the validated watcher child when the PID record names its supervisor,
-and resumed only if the watcher birth identity still matches.
+Checks zero retired title-source IDs, native policy and restoration in-process, then runs fullscreen reveal with the installed runtime.
+Discovery is paused on the validated watcher child when the PID record names its supervisor, and resumed only if the watcher birth identity still matches.
 .Pp
-Uses the existing fullscreen window whenever one is present; no new fullscreen
-fixture is created in that state.
-Otherwise creates a disposable fullscreen
-app and loads the installed runtime.
-A single
-pass checks active title retirement, no native title windows, intercepted
-source-ID requests, reveal, hide, toolbar hold and unchanged native height.
+Uses the existing fullscreen window whenever one is present; no new fullscreen fixture is created in that state.
+Otherwise creates a disposable fullscreen app and loads the installed runtime.
+A single pass checks active title retirement, no native title windows, intercepted source-ID requests, reveal, hide, toolbar hold and unchanged native height.
 The foreground app and cursor are restored; existing fullscreen state is kept.
 .Pp
-The existing toolbar point must stay inside the display and unchanged for
-ten samples before pointer movement.
-Output records the point, first hold
-loss, panel position and remaining observation time.
+The existing toolbar point must stay inside the display and unchanged for ten samples before pointer movement.
+Output records the point, first hold loss, panel position and remaining observation time.
 .It Cm make test-panel-fade
 The Mission Control fade without native outputs.
 Run the target with the installed panel on.
 .It Cm make test-panel-retirement
-No \f(CRMenubar\fR output, no status window on screen, no Control Centre status
-window and the native clock retired.
+No \f(CRMenubar\fR output, no status window on screen, no Control Centre status window and the native clock retired.
 Run the target with the installed panel on.
 .It Cm make probe- Ar name
 A probe of one native routine.

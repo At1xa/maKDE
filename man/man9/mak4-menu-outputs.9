@@ -1,4 +1,4 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-MENU-OUTPUTS 9
 .Os mak4
 .Sh NAME
@@ -59,14 +59,10 @@ The later uses of the output in the function have null checks.
 .It Source-ID decoder gate , Li 0x185d5737c
 Inside
 .Fn _PKGGetPerMenuBarDataFromDictionary
-(\f(CR0x185d5727c\fR),
-\f(CR0x185d5737c..0x185d573e4\fR reads the four \f(CRkSLMenuBarImageWindow*\fR source
-window IDs into the already-zeroed output buffer.
+(\f(CR0x185d5727c\fR), \f(CR0x185d5737c..0x185d573e4\fR reads the four \f(CRkSLMenuBarImageWindow*\fR source window IDs into the already-zeroed output buffer.
 While outputs are retired,
 .Pa server-outputs.c
-patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR
-(\f(CR0x1400001b\fR), keeping all four source IDs zero even for owners unavailable
-to injection while preserving \f(CRFirstMenuMaxX\fR, reveal, duration and policy.
+patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR (\f(CR0x1400001b\fR), keeping all four source IDs zero even for owners unavailable to injection while preserving \f(CRFirstMenuMaxX\fR, reveal, duration and policy.
 .Sy make probe-menu-source-gate
 checks the gate in an isolated process.
 .It Space Li +0xb2
@@ -107,9 +103,7 @@ A null Space or context returns a null region before dereferencing the output.
 With a context, the calculation asks for the canonical resolution of the output.
 A null output logs and returns zero.
 The batch flush skips null window entries.
-The C probe checks batches of
-1, 8 and 32 null windows with an inaccessible region array and guarded
-array boundaries.
+The C probe checks batches of 1, 8 and 32 null windows with an inaccessible region array and guarded array boundaries.
 Null outputs cause no region-array read.
 .El
 .Pp
@@ -130,8 +124,7 @@ The caller disposes of the allocation.
 .It Context creation in Li rebuild_one_menu_bar
 Requires a created output at \f(CR0x185cf6bb4\fR before allocating 120 bytes.
 The gate skips this allocation and the fourteen object initializations.
-The replacement at \f(CR0x185cf71c0..0x185cf71d8\fR destroys and frees the previous
-context before storing the replacement at Space \f(CR+0xc8\fR.
+The replacement at \f(CR0x185cf71c0..0x185cf71d8\fR destroys and frees the previous context before storing the replacement at Space \f(CR+0xc8\fR.
 The later consumer at \f(CR0x185cf737c\fR skips a null context.
 .It Li _CGXSpaceResetMenuBar , Li 0x185f75714
 Updates the native menu packages.
@@ -250,13 +243,9 @@ Shows on synthetic objects that the destructor releases fourteen fields.
 Shows that the clear routine removes the output pointer and the context pointer.
 Shows that the clear routine resets reveal to one.
 .Pp
-Admits the full SHA-256 of the flush-region routine at
-\f(CR0x185cf921c..0x185cf9330\fR.
-A null context skips an inaccessible output
-without changing any synthetic Space byte, including after selective
-context destruction.
-Checks the allocation, replacement and later null-context guard instructions
-in the output rebuild.
+Admits the full SHA-256 of the flush-region routine at \f(CR0x185cf921c..0x185cf9330\fR.
+A null context skips an inaccessible output without changing any synthetic Space byte, including after selective context destruction.
+Checks the allocation, replacement and later null-context guard instructions in the output rebuild.
 These instruction checks do not execute reconstruction.
 .It Sy make probe-menu-gate
 Runs
@@ -296,11 +285,9 @@ Does not run the changed instruction.
 Does not show that the technique works or is safe in WindowServer.
 .It Sy probe-menu-context
 The C probe admits the image UUID, routine prefixes and complete routine hashes.
-Native teardown releases fourteen retained context objects with either a synthetic
-output or no output.
+Native teardown releases fourteen retained context objects with either a synthetic output or no output.
 Repeated clearing releases no object twice.
-Both cases reset reveal from 0.25 to 1, so this full clear is not
-established as selective context retirement.
+Both cases reset reveal from 0.25 to 1, so this full clear is not established as selective context retirement.
 .El
 .Pp
 Isolated destruction and clearing of context \f(CR+0xc8\fR preserves every other

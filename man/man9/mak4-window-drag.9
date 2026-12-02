@@ -1,4 +1,4 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-WINDOW-DRAG 9
 .Os mak4
 .Sh NAME
@@ -42,16 +42,13 @@ Display \f(CR+0xd8\fR stays unchanged.
 .Bl -tag -width Ds
 .It Sy make probe-window-drag AUTO_INSTALL=0
 Admits the SkyLight UUID, rectangle instructions and adjacent call site.
-Exercises the entry with a negative display origin, a taller panel, a smaller
-panel and zero reservation.
-Remaps the own-process code page and compares
-the entire restored page with its original bytes.
+Exercises the entry with a negative display origin, a taller panel, a smaller panel and zero reservation.
+Remaps the own-process code page and compares the entire restored page with its original bytes.
 .It Sy build/probe/window-drag/live Em height
 Drags a disposable Cocoa window toward the top of the primary display.
 Restores the pointer and foreground application and closes the window.
 Requires event-posting access.
-A 48 pt panel stopped the window at 49 pt;
-the native baseline stopped the window at 25 pt.
+A 48 pt panel stopped the window at 49 pt; the native baseline stopped the window at 25 pt.
 .El
 .Sh FILES
 .Bl -tag -width Ds
@@ -61,8 +58,7 @@ Drag rectangle entry and instruction admission.
 Own-process entry and page-restoration probe.
 .It Pa scripts/window-drag-live.m
 Live drag probe with a disposable window.
-An optional report path instead of \f(CRfullscreen\fR checks native input targets
-across the title bar of a window placed at the requested top coordinate.
+An optional report path instead of \f(CRfullscreen\fR checks native input targets across the title bar of a window placed at the requested top coordinate.
 Run this check with a nonfloating panel to exclude its visible floating body.
 .El
 .Sh SEE ALSO

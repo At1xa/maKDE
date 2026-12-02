@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-MENU-COMPANIONS 9
 .Os mak4
 .Sh NAME
 .Nm mak4-menu-companions
-.Nd fullscreen title-bar placement while menu outputs are retired
+.Nd Fullscreen title-bar placement while menu outputs are retired
 .Sh DESCRIPTION
 WindowServer places the companions in
 .Fn reposition_one_menu_bar ,
@@ -107,7 +107,7 @@ Cleanup restores focus and pointer position and removes the fixture Space.
 The stub calls the Apple routines through constants in
 .Pa src/menubar/companions.c .
 Each entry gives the constant, then the Apple name and the address.
-.Bl -tag -width 17n
+.Bl -tag -width 17n -compact
 .It Li companionHeight
 \f(CRcalculate_menu_bar_max_companion_height\fR, \f(CR0x185cfc0c4\fR.
 .It Li barBounds
@@ -198,13 +198,10 @@ A failed retire removes the placement with the gate.
 .It Sy outputs-restore
 Removes the placement after the rebuild of the outputs.
 .It Sy outputs-trace
-Reports and drains at most 1024 placement lines retained since installation
-or the previous read.
-Read once before a gesture to discard old placements,
-then read again after the gesture.
+Reports and drains at most 1024 placement lines retained since installation or the previous read.
+Read once before a gesture to discard old placements, then read again after the gesture.
 .Pa src/menubar/companion-trace.c
-owns the
-bounded records and releases the records on read and removal.
+owns the bounded records and releases the records on read and removal.
 .El
 .Pp
 The installation checks the SkyLight UUID and six groups of instructions:

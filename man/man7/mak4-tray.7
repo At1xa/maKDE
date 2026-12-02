@@ -1,10 +1,10 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-TRAY 7
 .Os mak4
 .Sh NAME
 .Nm mak4-tray
-.Nd tray rendering and interaction
-.Sh Component ownership
+.Nd Tray rendering and interaction
+.Sh COMPONENT OWNERSHIP
 .Pa src/menubar/status.c
 installs owned status views and retired native status items
 for owners admitted on macOS 27.2.1 build 26B131.
@@ -34,7 +34,7 @@ Coloured artwork retains its own pixels.
 .Pp
 The legacy hosting path for unported custom status views retains their native tree;
 the legacy path is not a renderer replacement.
-.Sh New owners
+.Sh NEW OWNERS
 WindowServer posts connection notification \f(CR0x335\fR when the native status list
 changes.
 The
@@ -58,7 +58,7 @@ a successful PID enters
 also restores the new owner.
 Owners launched with \f(CRMAK4_PANEL_CHANNEL\fR are disposable fixtures and remain
 untouched by discovery.
-.Sh KDE geometry
+.Sh KDE GEOMETRY
 Source: Plasma 6.8.2
 .Pa applets/systemtray/qml/main.qml
 (tasksGrid, ExpanderArrow,
@@ -143,7 +143,7 @@ owns this calculation (\f(CRmake test-tray-grid\fR).
 uses the shared grid metrics to size owned views
 until the host's cells arrive.
 Complete cell bounds define both hover and clicks.
-.Sh Native activation
+.Sh NATIVE ACTIVATION
 macOS 27.2.1 build 26B131 uses a different ownership path:
 .Bl -tag -width 15n -compact
 .It ControlCenter
@@ -195,7 +195,7 @@ extracts exact method ranges
 without invoking the selected method.
 Current evidence is under
 .Pa build/probe/controlcenter-theme-26B131/ .
-.Sh Panel placement and switching
+.Sh PANEL PLACEMENT AND SWITCHING
 Tray lifetime is independent of the foreground application's menu and task
 width allocation.
 Menu overflow does not remove tray children.
@@ -288,7 +288,7 @@ Accessibility
 uses the same module activation bridge.
 Native action admission and model
 transitions are verified separately from popup visibility and live acceptance.
-.Sh Verification
+.Sh VERIFICATION
 All tray owners use the shared cell layout.
 .Pa tray-placement.h
 centres both

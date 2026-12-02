@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-RECLAIM 8
 .Os mak4
 .Sh NAME
 .Nm mak4-reclaim
-.Nd release injection mappings after native worker exit
+.Nd Release injection mappings after native worker exit
 .Sh SYNOPSIS
 .Nm Fl -detach
 .Ar pid birth code code-size data data-size
@@ -85,7 +85,7 @@ before starting the helper.
 waits for reclamation in the calling process.
 The probe uses this mode to check the result.
 .Sh ENVIRONMENT
-.Bl -tag -width 16n
+.Bl -tag -width 16n -compact
 .It Ev MAK4_RECLAIMER
 Loader-side override of the helper executable path.
 Without the variable, the loader uses \f(CRmak4-reclaim\fR beside its executable.

@@ -1,4 +1,4 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-FINDER-ICONS 9
 .Os mak4
 .Sh NAME
@@ -103,21 +103,17 @@ and alpha-bearing images in an isolated home directory.
 .Ss Probes
 .Bl -tag -width Ds
 .It Pa build/finder-contract-probe
-Takes an existing output directory, prints method encodings, unslid addresses
-and image UUIDs, and captures 4096 instruction bytes per method.
-The probe generates a plain folder image and resolves the image through an image bag in its
-own process.
+Takes an existing output directory, prints method encodings, unslid addresses and image UUIDs, and captures 4096 instruction bytes per method.
+The probe generates a plain folder image and resolves the image through an image bag in its own process.
 Existing capture files are refused.
 .It Pa build/finder-factory-probe.dylib
 Traces the three URL initializers in the process loading the image.
 The probe appends selector and result-class pairs to
 .Pa /private/tmp/mak4-finder-factory-probe.txt
-and restores its hooks after eight
-seconds on the main queue.
+and restores its hooks after eight seconds on the main queue.
 Keep the image loaded until the process exits.
 .It Pa tests/finder-contract.c
-Checks all three factory entry points, restoration and a native decode of
-repainted serialized RGBA pixels in its own process.
+Checks all three factory entry points, restoration and a native decode of repainted serialized RGBA pixels in its own process.
 .El
 .Sh FILES
 .Bl -tag -width Ds

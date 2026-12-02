@@ -1,11 +1,11 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-WINDOW-EVENTS 3
 .Os mak4
 .Sh NAME
 .Nm mak4-window-events
-.Nd observe coverage windows without native menu outputs
+.Nd Observe coverage windows without native menu outputs
 .Sh SYNOPSIS
-.Bd -literal
+.Bd -literal -offset indent
 #include <stddef.h>
 #include <stdint.h>
 #include \(dqwindow-events.h\(dq
@@ -82,8 +82,7 @@ record until delivery or cancellation completes.
 .Sh RETURN VALUES
 .Bl -tag -width Ds
 .It Fn mak4_window_events_start
-The watcher, or NULL for admission, allocation or registration failure, or
-when a watcher is already active.
+The watcher, or NULL for admission, allocation or registration failure, or when a watcher is already active.
 .It Fn mak4_window_events_watch
 1 after committing a changed set, 0 for an unchanged set, or -1 on failure.
 .El

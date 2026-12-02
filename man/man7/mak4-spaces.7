@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-SPACES 7
 .Os mak4
 .Sh NAME
 .Nm mak4-spaces
-.Nd native menu-Space ownership, publication, reveal and fade contracts
+.Nd Native menu-Space ownership, publication, reveal and fade contracts
 .Sh SYNOPSIS
 \f(CRmake test-native-reveal AUTO_INSTALL=0\fR
 .Pp
@@ -198,18 +198,13 @@ The read-only data page
 is replaced with an identical mapping containing the prepared slot.
 Neighbouring slots retain their bytes and addresses, preserving pointer
 authentication discriminators.
-.Pa tests/dock-import-page.cpp
+.Pa tests/dock-import-page.c
 checks the
 page's protection, neighbouring bytes and restoration in-process.
 .Sh FILES
-.Pa src/menubar/spaces.c
-- owned output assignment and target identities.
-.Pp
-.Pa src/menubar/space-windows.hpp
-- C++ caller adapter.
-.Pp
+.Pa src/menubar/spaces.c ,
 .Pa src/menubar/spaces.h
-- native topology and presentation queries.
+- owned output assignment, native topology and presentation queries.
 .Pp
 .Pa src/menubar/reveal-state.c
 - native reveal arithmetic.
@@ -228,4 +223,4 @@ page's protection, neighbouring bytes and restoration in-process.
 .Xr mak4-status-lifecycle 9
 .Pp
 Panel tasks
-.Pq Pa ../work/README.md .
+.Pq Pa ../todo/README.md

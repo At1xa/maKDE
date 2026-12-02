@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-STATUS-INPUT 3
 .Os mak4
 .Sh NAME
 .Nm mak4-status-input
-.Nd decode forwarded status-item input
+.Nd Decode forwarded status-item input
 .Sh SYNOPSIS
 .Pa src/menubar/status-input.h
 .Sh DESCRIPTION
@@ -25,8 +25,7 @@ DELTAX CLICKS BUTTON FLAGS KEYCODE CHARS
 .It IDENTITY
 A positive integer no greater than \f(CRINT64_MAX\fR.
 .It TYPE
-An AppKit mouse, crossing, drag, keyboard, modifier or scroll event type
-supported by the status runtime.
+An AppKit mouse, crossing, drag, keyboard, modifier or scroll event type supported by the status runtime.
 .It X, Y, TIMESTAMP, DELTAY, DELTAX
 Finite numbers.
 The timestamp must be nonnegative.
@@ -35,8 +34,7 @@ Unsigned decimal fields bounded by their destination types.
 The key code must fit an unsigned short.
 .It CHARS
 Up to 64 bytes encoded as hexadecimal pairs, or \f(CR-\fR for no characters.
-\f(CRcharshex\fR borrows this final token from the input string, which must stay
-alive through event construction.
+\f(CRcharshex\fR borrows this final token from the input string, which must stay alive through event construction.
 Legacy packets have a null \f(CRcharshex\fR.
 .El
 .Pp

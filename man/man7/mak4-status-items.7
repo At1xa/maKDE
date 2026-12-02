@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-STATUS-ITEMS 7
 .Os mak4
 .Sh NAME
 .Nm mak4-status-items
-.Nd remaining status-item retirement work
+.Nd Remaining status-item retirement work
 .Sh DESCRIPTION
 Complete panel ownership of composition, rendering, layout, animation, input
 routing and accessibility while preserving existing features, app actions,
@@ -225,8 +225,8 @@ composition; preserve the native fade transaction.
 Eliminate the separate
 overview blur producer through the
 panel work
-.Pq Pa ../work/blur.md .
-Move touched logic from status.mm, panel-host.mm, remote-view.hpp and icons.cpp
+.Pq Pa ../todo/blur.md .
+Move touched logic from status.c, panel-host.m, remote-view.m and retired icons.c
 into C modules with plain headers, using Objective-C where Cocoa requires that language.
 .It
 [ ]
@@ -288,4 +288,4 @@ runtime failure contracts
 .Xr mak4-tray 7
 .Pp
 Panel checklist
-.Pq Pa ../work/README.md .
+.Pq Pa ../todo/README.md

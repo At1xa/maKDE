@@ -1225,7 +1225,7 @@ test-panel-status-startup: build/panel-host-test
 .PHONY: test-manuals
 test-manuals:
 	mandoc -T lint -W warning man/man*/*
-	@if command -v quire >/dev/null && test -d .quire/docs; then quire check; fi
+	@if command -v quire >/dev/null && test -d docs; then quire check; fi
 
 .PHONY: test-panel-process
 test-panel-process: build/panel-process-test build/panel-session build/panel-process-fixture

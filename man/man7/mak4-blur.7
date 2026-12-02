@@ -1,4 +1,4 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-BLUR 7
 .Os mak4
 .Sh NAME
@@ -104,27 +104,20 @@ Installation validates the exact instructions and private call sites used by
 .Pa src/menubar/kawase.c :
 .Bl -tag -width Ds
 .It Li CA::OGL::emit_filter
-Identifies Gaussian nodes in backdrop chains from the admitted backdrop
-visitor and \f(CRfilter_backdrop\fR callers.
+Identifies Gaussian nodes in backdrop chains from the admitted backdrop visitor and \f(CRfilter_backdrop\fR callers.
 .It Li GaussianBlurFilter::render
-Associates the pending surface and input radius with
-\f(CRCA::OGL::Context::blur_surface\fR.
+Associates the pending surface and input radius with \f(CRCA::OGL::Context::blur_surface\fR.
 .It Capture-scale instruction
 Makes backdrop captures use device resolution.
 .It Li Context::array_flush and Li MetalContext::stop_encoders
-Finish QuartzCore's current batch before the Kawase passes use QuartzCore's
-command buffer.
+Finish QuartzCore's current batch before the Kawase passes use QuartzCore's command buffer.
 .It Li MetalContext::create_surface
-Supplies the result surface with QuartzCore's format and usage flags; the
-original compositor consumes that surface with zero blur radius.
+Supplies the result surface with QuartzCore's format and usage flags; the original compositor consumes that surface with zero blur radius.
 .It Li Context::release_surface
 Returns the result surface to the native pool after composition.
 .It Li BlurFilter::DOD
-On the damage path from \f(CRUpdater::FilterOp::apply_filter\fR, grows the damage
-under a replaced backdrop Gaussian by KWin's expandSize.
-KWin grows its repaints
-below a blur the same way; Apple's reach falls short of expandSize for small
-radii.
+On the damage path from \f(CRUpdater::FilterOp::apply_filter\fR, grows the damage under a replaced backdrop Gaussian by KWin's expandSize.
+KWin grows its repaints below a blur the same way; Apple's reach falls short of expandSize for small radii.
 .El
 .Pp
 Source captures are read-only.
@@ -183,20 +176,14 @@ Retain the algorithm and restoration regression checks when changing the
 renderer:
 .Bl -tag -width Ds
 .It Li make probe-kawase-hook
-Own-process CARenderer: inactive and restored equivalence, backdrop
-rendering, saturation and noise, partial redraw, capture scale and P3 output.
-A dirty-copy fixture supplies a known changed rectangle and compares the
-retained capture with a full redraw at strengths 1 and 15.
-Production uses
-the native gstate clip.
+Own-process CARenderer: inactive and restored equivalence, backdrop rendering, saturation and noise, partial redraw, capture scale and P3 output.
+A dirty-copy fixture supplies a known changed rectangle and compares the retained capture with a full redraw at strengths 1 and 15.
+Production uses the native gstate clip.
 .It Li make probe-blur-damage
 Live native material over a moving layer in two disposable windows.
-Closes
-the windows and restores the foreground application.
-Inspect \f(CRkawase-status\fR
-for copied logical texels and partial-copy counts.
-The installed renderer
-recorded 13 partial copies in the controlled damage run.
+Closes the windows and restores the foreground application.
+Inspect \f(CRkawase-status\fR for copied logical texels and partial-copy counts.
+The installed renderer recorded 13 partial copies in the controlled damage run.
 .It Li make probe-kawase-metal
 Metal passes against the KWin mathematical model.
 .It Li make probe-panel-kwin
@@ -240,4 +227,4 @@ equivalent and the number of partial copies.
 .Xr mak4-server-retirement 7
 .Pp
 Panel tasks
-.Pq Pa ../todo/blur.md .
+.Pq Pa ../todo/blur.md

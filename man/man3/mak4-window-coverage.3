@@ -1,11 +1,11 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-WINDOW-COVERAGE 3
 .Os mak4
 .Sh NAME
 .Nm mak4-window-coverage
-.Nd tell whether a window covers a region of the screen
+.Nd Tell whether a window covers a region of the screen
 .Sh SYNOPSIS
-.Bd -literal
+.Bd -literal -offset indent
 #include <CoreGraphics/CoreGraphics.h>
 #include \(dqwindow-coverage.h\(dq
 
@@ -141,11 +141,12 @@ does not need the list.
 .Pp
 .Fn mak4_coverage_owner_eligible ,
 .Fn mak4_coverage_needed ,
-.Fn mak4_window_covers ,
-.Fn mak4_windows_cover
-: 1 for yes.
+.Bl -tag -width Ds
+.It Fn mak4_window_covers , Fn mak4_windows_cover
+1 for yes.
 0 for no, for a null argument and for an empty
 .Em region .
+.El
 .Sh SEE ALSO
 .Xr mak4-update-schedule 3 ,
 .Xr mak4-panel 7

@@ -72,9 +72,9 @@ Every module (`panel`, `overview`, `menu-bar`, `dock`, `finder`,
 
 ## Documentation
 
-- [mak4(1)](.quire/docs/mak4.1.md): every command (`man mak4`)
-- [research-index(7)](.quire/docs/research-index.7.md): how mak4 works
-- [All pages](.quire/docs)
+- [Wiki](https://github.com/At1xa/mak4/wiki): full documentation
+- [mak4(1)](https://github.com/At1xa/mak4/wiki/mak4.1): every command (`man mak4`)
+- [research-index(7)](https://github.com/At1xa/mak4/wiki/research-index.7): how mak4 works
 
 ## Uninstall
 

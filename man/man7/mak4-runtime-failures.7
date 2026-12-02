@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-RUNTIME-FAILURES 7
 .Os mak4
 .Sh NAME
 .Nm mak4-runtime-failures
-.Nd panel and menu-bar failure recovery contracts
+.Nd Panel and menu-bar failure recovery contracts
 .Sh DESCRIPTION
 These contracts apply to the current migration paths, including windowless
 items and the remaining hosted sources.
@@ -12,141 +12,129 @@ retirement; the remaining stages are in
 status items
 .Pq Xr mak4-status-items 7 .
 .Bl -tag -width Ds
-.It Pa src/mak4.c : panel startup failure
+.It Pa src/mak4.c , panel startup failure
 Global Menu setup runs independently of status adoption.
-Startup joins every
-job before rollback, so a delayed watcher cannot start after restoration.
-A transport acknowledgement starts owner setup; final readiness publishes the
-PID.
+Startup joins every job before rollback, so a delayed watcher cannot start after restoration.
+A transport acknowledgement starts owner setup; final readiness publishes the PID.
 Missing final readiness fails startup.
-.It Pa status-canvas.c : bitmap clearing
+.It Pa status-canvas.c , bitmap clearing
 CoreGraphics clears pixel bytes and detaches image snapshots before drawing.
-Direct buffer writes clear only row padding, preserving full-buffer comparisons
-without clearing each pixel twice.
+Direct buffer writes clear only row padding, preserving full-buffer comparisons without clearing each pixel twice.
 Published IOSurfaces remain immutable.
-.It Pa tray-metrics.c , Pa tray-grid.c : tray cells
+.It Pa tray-metrics.c , Pa tray-grid.c , tray cells
 Status owners and the panel use the same C row and cell metrics.
 Status injection links only the metrics object.
-The panel allocator normalizes
-each content width once and reuses that width during column placement.
-.It Pa window-moves.c : application window notices
-The host selects regular applications; the C watcher owns one AX observer
-per process and registers six window notifications off the main thread.
+The panel allocator normalizes each content width once and reuses that width during column placement.
+.It Pa window-moves.c , application window notices
+The host selects regular applications; the C watcher owns one AX observer per process and registers six window notifications off the main thread.
 Cancellation removes the run-loop source immediately and clears the owner.
-A pending registration retains its record until main-queue completion, so
-notices cannot call a destroyed host.
+A pending registration retains its record until main-queue completion, so notices cannot call a destroyed host.
 Callback teardown may destroy its owner.
-.It Pa panel-geometry.c : layout , shadows and floating animation
-One C module computes window and content frames, enabled borders, popup
-anchors and shadow tile crops.
-Each panel owns its animation state; a reversal
-starts at the current value and uses the shared appearance easing function.
+.It Pa panel-geometry.c , layout , shadows and floating animation
+One C module computes window and content frames, enabled borders, popup anchors and shadow tile crops.
+Each panel owns its animation state; a reversal starts at the current value and uses the shared appearance easing function.
 Callers use C structs directly.
-Configuration starts from shared defaults;
-the host initializes and resets its animation values explicitly.
-.It Pa panel-appearance.c : panel appearance policy
-The C module resolves opacity and floating state from the mode, coverage,
-compositing and applet settings.
-Task model, theme, presentation and preview caches link only
-into panel consumers; menu injection libraries omit these caches.
-.It Pa task-badge.c , Pa task-geometry.c : task badge rendering
+Configuration starts from shared defaults; the host initializes and resets its animation values explicitly.
+.It Pa panel-appearance.c , panel appearance policy
+The C module resolves opacity and floating state from the mode, coverage, compositing and applet settings.
+Task model, theme, presentation and preview caches link only into panel consumers; menu injection libraries omit these caches.
+.It Pa task-badge.c , Pa task-geometry.c , task badge rendering
 Each button owns one badge layout, its text line and three immutable rounded paths.
 Repaints reuse the paths; cleanup releases the line and paths together.
 Failed preparation preserves the current layout and retries on a later draw.
 An absent label or an icon box shorter than 16 points clears the layout.
-.It Pa badge-text.c : task badge text
+.It Pa badge-text.c , task badge text
 Each task button owns its label snapshot, formatted text and number formatter.
 Unchanged labels and locales reuse the same text without number formatting.
 Locale changes rebuild the formatter; empty labels and button destruction release the cache.
 Mutable labels are copied before caching, so later changes cannot suppress an update.
-.It Pa clock-renderer.c , Pa clock-layout.c : clock ownership
+.It Pa clock-renderer.c , Pa clock-layout.c , clock ownership
 Each renderer owns its date formatters, text lines, font and foreground references.
 Locale, timezone and wake events clear that renderer's formatters before rebuilding.
 A build reads the current locale and timezone once for both labels.
 Clear releases text and formatting caches; destroy also releases font and foreground references.
 Layout and drawing use the same compact clock geometry in every consumer.
-.It Pa tray-art.c : artwork cache
+.It Pa tray-art.c , artwork cache
 Native icon views and panel cells use the same image cache.
 A root change clears cached images; callers that retain images keep valid references.
 Missing images are not cached and can load on a later request.
 A failed highlight returns the plain icon without caching the failed variant.
-.It Pa status.mm , Pa tray-layout.m : tray metadata
+.It Pa status.c , Pa tray-layout.m , tray metadata
 Each item supplies its content length; the host owns grid geometry.
 Saved positions determine order, followed by item identities and arrival order for ties.
 Metadata without a numeric content length is ignored.
-.It Pa status.mm , Pa status-pixels.c : unavailable owner transport
+.It Pa status.c , Pa status-pixels.c , unavailable owner transport
 Keep native construction when there is no live capability and the named control and pixel pair is unavailable.
 Do not cache receiver absence as a sandbox refusal; a later configuration can admit the receiver and convert items.
-.It Pa status-transport.c , Pa status-offer.c : capability replacement
+.It Pa status-transport.c , Pa status-offer.c , capability replacement
 Keep the current owner session when a new handshake fails.
 Commit authenticated enrollment before allowing publication.
 Release the controller's borrowed task right independently of the session's retained reference.
 Host entries check process birth and pixel return capabilities; owner exit and restoration release those capabilities.
 Bound owners reject legacy control after disconnection and wait for a new capability.
-.It Pa status-transport.c , Pa source-layout.m : full owner control queue
+.It Pa status-transport.c , Pa source-layout.m , full owner control queue
 Preserve uncommitted placement state and coalesce a retry against the current endpoint.
 Recompute geometry instead of replaying input.
 Deferred frame-rejection commands invalidate all owner frames once delivery recovers.
 Delayed work owns its host and send-right references and ignores stopped hosts or replaced endpoints.
-.It Pa status-view.m , Pa status.mm : raster render exceptions
+.It Pa status-view.m , Pa status.c , raster render exceptions
 Preparation and rendering return no surface on an Objective-C exception.
 Surface locks and rendering guards unwind, layout publishes the other items and clears its active flag.
-.It Pa status.mm , Pa status-registration.m : native window closure
+.It Pa status.c , Pa status-registration.c , native window closure
 Plain buttons, custom rasters and hosted sources share a handler.
 Record the removed item weakly before unhosting and order the window out afterward; a retained window cannot readopt the same item.
-.It Pa filter-chain.c , Pa src/menubar/kawase.c : refused blur replacement
+.It Pa filter-chain.c , Pa src/menubar/kawase.c , refused blur replacement
 Skip later colour nodes only after replacement succeeds.
 Start each chain without a committed replacement.
 Chains with colour nodes before the Gaussian retain the native pipeline.
-.It Pa panel-host.mm : status-pixel receiver shutdown
+.It Pa panel-host.m , status-pixel receiver shutdown
 The Mach dispatch source owns receive-right cleanup through its cancel handler.
 Stop clears the host's port field; stop and deallocation cancel without destroying a registered receive right.
-.It Pa status-pixels.c : optional pixel return capability
+.It Pa status-pixels.c , optional pixel return capability
 Successful receives transfer one send right when requested; otherwise message cleanup releases the send right.
 Failed sends reclaim the made reply right returned by pseudo-receive while preserving the owner's receive right.
 Failed receives clear all requested outputs.
-.It Pa status.mm , Pa status-transport.c : raster failure followed by a content change
+.It Pa status.c , Pa status-transport.c , raster failure followed by a content change
 Dirty content schedules a layout pass; the layout-pending flag deduplicates scheduling.
 Queue pressure schedules one local retry after 20 ms.
 Successful delivery clears dirty state; later layout passes do not render unchanged content.
 Restoration and host discovery cancel queued retries before replacing the session.
-.It Pa status-registration.m : chained method wrappers
+.It Pa status-registration.c , chained method wrappers
 Unhook clears the saved method only when its implementation can be removed directly.
 If a later wrapper still chains through the implementation, preserve the original predecessor across rehook.
-.It Pa bar.mm , Pa status.mm : owner runtime replacement
+.It Pa bar.c , Pa status.c , owner runtime replacement
 A shared ownership slot identifies the current build.
 A new build retires that owner before applying its configuration.
 .Pa src/menubar/command-reply.c
-keeps caller replies in Foundation thread storage,
-without C++ thread-local destructors.
+keeps caller replies in Foundation thread storage.
 Failed status restoration retains the working owner and refuses replacement.
-.It Pa server-menu-status.hpp : runtime image replacement
+.It Pa server-menu-status.c , runtime image replacement
 A matching jump prefix alone does not identify this image's hook.
 A replacement image initializes its own continuation and callbacks and repoints the existing jump to its own entry.
-.It Pa status-record.c , Pa panel-host.mm : status-owner exit
+.It Pa status-record.c , Pa panel-host.m , status-owner exit
 Exit removes every matching PID from \f(CRstatus.pids\fR, preserving other owners.
 An injection completion checks the owner's birth time before appending, so a recycled PID cannot inherit an older task's result.
-.It Pa panel-background.hpp : per-screen artwork failure
+.It Pa panel-background.m , per-screen artwork failure
 Select zero blur for the failed screen without mutating the configured strength used by later screens.
-.It Pa raster-cache.c : admission failure , eviction or clear
+.It Pa raster-cache.c , admission failure , eviction or clear
 Oversized images and key-allocation failures leave existing entries intact and return the rendered image uncached.
 Only admitted cache references are released by eviction or clear; caller and layer references stay valid.
 A later request can retry admission.
-.It Pa raster-stretch.c , Pa mask-image.m : mask cannot compact
+.It Pa raster-stretch.c , Pa mask-image.m , mask cannot compact
 Unsupported formats, nonuniform middle pixels or failed compact-image creation retain the original image with its full size.
 Only a compact result receives stretch caps.
 Cached and held images are immutable; clear cannot invalidate a mask held by the effect view.
-.It Pa task-theme.c , Pa presentation-cache.m : task artwork update failure
+.It Pa task-theme.c , Pa presentation-cache.m , task artwork update failure
 Failed renders do not enter the image cache.
 Frame-wrapper preparation commits both images and their key together; invalid geometry or an exception preserves the old pair for retry on a later layout.
 Cache eviction or clear leaves images held by buttons valid.
 Removed buttons retain their disabled-action contract.
-.It Pa source-layout.m , Pa source-layout-state.c : placement delivery failure or cancellation
+.It Pa source-layout.m , Pa source-layout-state.c , placement delivery failure or cancellation
 Compare all fields before serialization.
 Allocation failure preserves committed state.
 Commit only after successful delivery and only if the generation survives the send.
 Prune withdrawn ports; a later event retries an uncommitted placement without an idle timer.
-.It Pa composition-cache.m : reveal or child replacement
+.It Pa composition-cache.m , reveal or child replacement
 Invalid reveal input preserves the window.
 Equal frame and visibility returns no change, so no anchor publication is required.
 Cleanup drops indexed children without removing a view that belongs to another parent.
@@ -154,8 +142,6 @@ Cleanup drops indexed children without removing a view that belongs to another p
 .Pp
 The C modules own process-record maintenance and filter-chain decisions.
 Objective-C owns AppKit rendering and registration.
-Existing C++ files retain
-only the small integration edits needed by these contracts.
 .Ss Verification
 \f(CRmake test AUTO_INSTALL=0\fR includes the filter-chain state test, status-record
 test, registration-wrapper fixture, windowless render recovery and panel
@@ -171,14 +157,15 @@ strength selection also require source inspection.
 Own-process graphics tests
 do not reproduce a physical display disconnect or a WindowServer image reload.
 .Sh FILES
-.Pa src/menubar/status.mm ,
-.Pa src/menubar/status-view.m ,
-.Pa src/menubar/status-registration.m ,
+.Pa src/menubar/status.c ,
+.Pa src/menubar/status-view.c ,
+.Pa src/menubar/status-registration.c ,
 .Pa src/menubar/filter-chain.c ,
-.Pa src/menubar/server-menu-status.hpp ,
+.Pa src/menubar/server-menu-status.c ,
 .Pa src/menubar/kawase.c ,
-.Pa src/menubar/panel-background.hpp ,
-.Pa src/panel/panel-host.mm ,
+.Pa src/menubar/panel-background.m ,
+.Pa src/panel/panel-host.m ,
+.Pa src/panel/host-state.c ,
 .Pa src/panel/status-record.c .
 .Sh SEE ALSO
 .Xr mak4-blur 7 ,
@@ -186,4 +173,4 @@ do not reproduce a physical display disconnect or a WindowServer image reload.
 .Xr mak4-status-items 7
 .Pp
 remaining work
-.Pq Pa ../work/README.md .
+.Pq Pa ../todo/README.md

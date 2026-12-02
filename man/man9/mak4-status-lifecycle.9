@@ -1,9 +1,9 @@
-.Dd $Mdocdate$
+.Dd December 8, 2026
 .Dt MAK4-STATUS-LIFECYCLE 9
 .Os mak4
 .Sh NAME
 .Nm mak4-status-lifecycle
-.Nd native status-item registration, windows and wake
+.Nd Native status-item registration, windows and wake
 .Sh DESCRIPTION
 Drawn and hidden items leave native registration, placement and
 cloning without changing visibility.
@@ -148,24 +148,19 @@ logs each replica with its creating stack.
 .Bl -tag -width Ds
 .It Li NSWindow._termWindowIfOwner , Li 0x183f7e518
 Clears the window number and the backing association during deallocation.
-The 268-byte instruction range has SHA-256
-\f(CR013562d2e3c61db3f58413a03c52f60b3d71bd5057fe93a78fb00ed74a192b22\fR.
+The 268-byte instruction range has SHA-256 \f(CR013562d2e3c61db3f58413a03c52f60b3d71bd5057fe93a78fb00ed74a192b22\fR.
 REA assembly and the saved AppKit project identify the same routine.
 Temporary backing references must drain before the server window disappears.
 \f(CRNSWindow._destroyRealWindow:\fR is a no-op on this build.
 .It Li NSWindow._commonAwake , Li 0x183e7777c
 Recreates backing on a terminated retained window model.
 Status registration and placement still require \f(CR_wakeStatusItem\fR.
-The 1784-byte instruction range has SHA-256
-\f(CR9224ec5d8248fc3513fd2a2a42ca0ae4673605b072b88f90bbd67385ccbf51c0\fR.
+The 1784-byte instruction range has SHA-256 \f(CR9224ec5d8248fc3513fd2a2a42ca0ae4673605b072b88f90bbd67385ccbf51c0\fR.
 .It Li NSWindow._changeWindowFrameFromConstraintsIfNecessary , Li 0x184ad1f4c
-Reads native window resize constraints, optimizes the border-view layout
-engine and changes the window frame to its computed size.
-The 424-byte range has SHA-256
-\f(CR4191786a6f3a18238d275e248dca32fcd0b5a47d4337f58e47b2d99e1226f2ee\fR.
+Reads native window resize constraints, optimizes the border-view layout engine and changes the window frame to its computed size.
+The 424-byte range has SHA-256 \f(CR4191786a6f3a18238d275e248dca32fcd0b5a47d4337f58e47b2d99e1226f2ee\fR.
 .Pa src/menubar/status-model-layout.c
-admits the complete hash and encoding
-before installing the scoped gate.
+admits the complete hash and encoding before installing the scoped gate.
 Ordinary windows retain native behavior.
 .El
 .Pp
@@ -187,55 +182,43 @@ Wakes the registration with a new window ID.
 Validates the C census on an own-process status item.
 .Sy make build/status-owner-census.dylib
 builds the read-only owner probe.
-The census records status-window classes, logical autosave names, native
-model and registration fields, and view classes without reading app content.
+The census records status-window classes, logical autosave names, native model and registration fields, and view classes without reading app content.
 Output files are in
 .Pa build/probe/status-owner-census/ .
 .It Sy make probe-status-window-dispose
-Checks the AppKit contract and complete disposal instruction hash before
-touching an own-process item.
-Detaches and unregisters that item, closes and
-disposes the retained old model, and drains temporary backing references.
+Checks the AppKit contract and complete disposal instruction hash before touching an own-process item.
+Detaches and unregisters that item, closes and disposes the retained old model, and drains temporary backing references.
 Checks removal of the original server ID and repeated disposal.
 Reconstructs a fresh native model and registration with the original button.
 Initializes the native length before wake and checks identical server geometry.
 .It Sy make test-status-lifecycle
-Checks retained model backing and earlier orphan models with the production
-C function.
-Covers unsupported methods, a reentrant disposal exception,
-retry, repeated disposal and native restoration with the original button.
+Checks retained model backing and earlier orphan models with the production C function.
+Covers unsupported methods, a reentrant disposal exception, retry, repeated disposal and native restoration with the original button.
 Checks nonzero native window geometry after layout.
 Native placement must be active for the geometry checks.
 .El
 .Ss Custom view probes
 .Bl -tag -width Ds
 .It Sy make probe-status-custom-model
-Checks the complete instruction hashes of \f(CR_termWindowIfOwner\fR and
-\f(CR_commonAwake\fR before touching an own-process custom status item.
+Checks the complete instruction hashes of \f(CR_termWindowIfOwner\fR and \f(CR_commonAwake\fR before touching an own-process custom status item.
 Observes the item length and custom-view frame through KVO.
-Disposes the server backing, then restores a new server ID on the same
-native window model through \f(CR_commonAwake\fR and \f(CR_wakeStatusItem\fR.
-Checks identical server geometry, the original view and window identities,
-the KVO classes and delivery of length changes after restoration.
+Disposes the server backing, then restores a new server ID on the same native window model through \f(CR_commonAwake\fR and \f(CR_wakeStatusItem\fR.
+Checks identical server geometry, the original view and window identities, the KVO classes and delivery of length changes after restoration.
 Writes
 .Pa build/probe/status-model-rebuild/custom-kvo.txt .
 .It Sy make probe-status-custom-cycles
-Checks eight backing teardown and restoration cycles on a retained custom
-window model with a drawing view and KVO observation.
+Checks eight backing teardown and restoration cycles on a retained custom window model with a drawing view and KVO observation.
 Uses the production
 .Pa status-model.c
 backing gate and restoration call.
 Creates another model for the item and checks orphan disposal.
 .Pp
-Retired phases require no own-process layer-25 window, no native item window
-field and no registration after wake, metrics, replication and frame pressure.
+Retired phases require no own-process layer-25 window, no native item window field and no registration after wake, metrics, replication and frame pressure.
 Drawing, direct mouse callbacks and window-resize notifications stay active.
 Restoration preserves the view, window and KVO classes and exact server bounds.
-Autorelease pools drain between phases so temporary backing references do not
-cross a cycle boundary.
+Autorelease pools drain between phases so temporary backing references do not cross a cycle boundary.
 .Pp
-The probe requires native placement to be active; stop the installed panel
-before running and restore its prior state afterward.
+The probe requires native placement to be active; stop the installed panel before running and restore its prior state afterward.
 Output is
 .Pa build/probe/status-model-rebuild/custom-cycles.txt .
 Restore-call timing excludes the separate event-drain timing.
