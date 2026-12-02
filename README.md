@@ -14,19 +14,13 @@ Finder, window buttons and icons. Native menu bar and Dock stop producing frames
 
 ## Features
 
-- **A real Plasma panel:** Global Menu, System Tray, task manager and clock in
-  one bar, in place of both the menu bar and the Dock.
-- **Overview:** Mission Control fades the wallpaper like KDE Overview.
-- **KDE window buttons:** close, minimize and maximize in every app.
+- **Plasma panel:** Global Menu, System Tray, task manager and clock.
+- **KDE window buttons:** traffic light buttons can be replaced with KDE buttons.
 - **Dolphin-style Finder:** live picture previews on folder icons and KDE
   defaults for Finder preferences.
-- **Icon themes:** application and folder icons themed in IconServices, kept
-  across restarts.
-- **Any Plasma theme:** KDE SVG and icon themes rendered as-is (Oxygen by
-  default).
-- **Pick what you want:** every module turns on and off on its own.
-- **Lightweight:** no Electron, no overlay windows, no relaying data out of
-  macOS processes.
+- **Any Plasma theme:** Oxygen is picked as the default as it aligns with liquid glass. 
+- **Pick what you want:** each module is togglable. 
+- **Blazingly Fast:** written in suckless style C and luajit for non-runtime config.
 
 ## Install
 
@@ -42,7 +36,7 @@ make install
 
 ### Turn off SIP
 
-The panel, overview, menu bar, Dock, window buttons and folder previews run
+The `panel`, `menu bar`, `dock`, `window buttons` and `folder previews` run
 inside system processes. They need SIP off, arm64e code enabled and library
 validation disabled.
 
@@ -61,11 +55,6 @@ validation disabled.
 
 After restarting, `csrutil status` should print `disabled` and
 `nvram boot-args` should print both arguments.
-
-### Grant Accessibility
-
-Allow `mak4` in **System Settings → Privacy & Security → Accessibility**. It is
-used for the Global Menu fallback, window tracking and tray discovery.
 
 ## Usage
 
