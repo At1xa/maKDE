@@ -5,18 +5,18 @@
 .Nm mak4-research-index
 .Nd Current architecture, native contracts and analysis tools
 .Sh DESCRIPTION
-The manuals are in five sections.
-Sections 3, 8 and 9 have a meaning of their own in this project.
-.Bl -tag -width 3n -compact
-.It 1
+The pages live in five section folders mapped to manual sections in
+.Pa .quire/config.lua .
+.Bl -tag -width 11n -compact
+.It Commands
 Commands a user runs.
-.It 3
+.It Library
 The functions and classes of one module of mak4.
-.It 7
+.It Overviews
 How mak4 is built: architecture and rules.
-.It 8
+.It Tools
 Work on mak4 itself: tests and tools.
-.It 9
+.It Internals
 The Apple side: native routines with addresses, and the mak4 patches to those routines.
 .El
 .Pp
@@ -28,7 +28,7 @@ Read in this order for current work:
 .Bl -enum -compact
 .It
 The work lists
-.Pq Pa ../todo/README.md
+.Pq Pa ../../todo/README.md
 - remaining work, one quire todo page per area.
 .It
 .Xr mak4-status-items 7
@@ -42,12 +42,12 @@ The manual for the task, from the list below.
 .Xr mak4-runtime-failures 7
 - failure and recovery contracts.
 .El
-.Ss Section 1
-.Bl -tag -width Ds
+.Ss Commands
+.Bl -tag -width 15n -compact
 .It Xr mak4 1
 The command.
 .El
-.Ss Section 3
+.Ss Library
 .Bl -tag -width Ds
 .It Xr mak4-overview-wallpaper 3
 WindowManager panel fade and runtime retirement.
@@ -106,7 +106,7 @@ Queue one measure and one frame update at a time.
 .It Xr mak4-window-coverage 3
 Tell whether a window covers a region of the screen.
 .El
-.Ss Section 7
+.Ss Overviews
 .Bl -tag -width Ds
 .It Xr mak4-panel 7
 The panel host.
@@ -141,7 +141,7 @@ Draining and unloading rebuilt WindowServer runtimes.
 .It Xr mak4-status-discovery 7
 Logical status-item identity and server-window ownership.
 .El
-.Ss Section 8
+.Ss Tools
 .Bl -tag -width Ds
 .It Xr mak4-raster-stretch-bench 8
 Measure compact mask construction.
@@ -156,7 +156,7 @@ Run and write the tests.
 .It Xr mak4-status-swiftui-probe 8
 Check SwiftUI status models without server windows.
 .El
-.Ss Section 9
+.Ss Internals
 .Bl -tag -width Ds
 .It Xr mak4-dock-allocation 9
 Refuse native strip objects before allocation.

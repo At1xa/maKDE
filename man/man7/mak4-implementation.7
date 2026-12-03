@@ -97,8 +97,7 @@ define state and endpoint ownership.
 Reads NSMenuItem content and preserves NSMenu actions, validation and submenus.
 Scoped tracking hooks provide switching, cancellation and accessibility.
 Integrated sources publish titles; panel presses return through \f(CRremote-open\fR at pushed slots.
-Menu input
-.Pq Xr mak4-menu-input 3
+.Xr mak4-menu-input 3
 defines tracking ownership.
 .It Pa src/menubar/appkit-method.c
 Admits AppKit methods by exact image UUID and runtime encoding.
@@ -107,15 +106,13 @@ Shared by title lifecycle and the own-process native probes.
 Retires title replicants and gates their recreation.
 Retired source requests publish zero title-window IDs while native policy remains active.
 Restoration rebuilds current menus and displays and republishes fresh source IDs.
-Menu ownership
-.Pq Xr mak4-menu-ownership 7
+.Xr mak4-menu-ownership 7
 defines the admitted boundary.
 .It Pa src/menubar/status-lifecycle.c , Pa src/menubar/status-model.c
 Own base-item construction, custom-model retirement, backing gates and restoration.
 Admission checks build, layout, instructions and method encodings.
 Failed restoration retains windowless state for retry.
-Status lifecycle
-.Pq Xr mak4-status-lifecycle 9
+.Xr mak4-status-lifecycle 9
 defines subclass and custom-view boundaries.
 .It Pa src/menubar/status-contract.c
 Admit native status consumers and enumerate logical items with weak references.
@@ -141,8 +138,7 @@ Tray contracts
 describe slot placement and module switching.
 .It Pa src/menubar/raster-cache.c , Pa src/menubar/raster-stretch.c , Pa src/menubar/mask-image.m
 Bounded rendered-image cache and compact blur masks.
-Panel rasters
-.Pq Xr mak4-panel-rasters 7
+.Xr mak4-panel-rasters 7
 defines cache bounds and compaction measurements.
 .El
 .Pp

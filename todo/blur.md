@@ -1,6 +1,6 @@
 Remaining KWin blur validation.
 
-Contracts and probes are in [the blur reference](../docs/blur.7.md).
+Contracts and probes are in [the blur reference](../docs/Overviews/Blur.md).
 
 1. [ ] Obtain visual acceptance of Mission Control blur and compare KDE's
    overview behavior.
