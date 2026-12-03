@@ -1,5 +1,5 @@
 /*
- * mak4-report: the boot log of mak4 on, off and status, without forking Bash
+ * mak4-report: the boot log of mak4 1, 0 and -s, without forking Bash
  * once per value (mak4 run_all).
  *
  *   mak4-report row DIR LABEL NAME [SPEC ...] [-- LABEL NAME [SPEC ...]] ...
@@ -28,7 +28,12 @@
 #define MAXPARTS 8
 #define NAMEWIDTH 24
 
-enum { OK, FAIL, HALT, NATV };
+enum {
+	OK,
+	FAIL,
+	HALT,
+	NATV
+};
 
 struct proc {
 	pid_t pid;
@@ -51,9 +56,11 @@ static int colour;
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: %s row DIR LABEL NAME [SPEC ...] "
-	    "[-- LABEL NAME [SPEC ...]] ...\n"
-	    "       %s realtime DIR START_MS\n", argv0, argv0);
+	fprintf(stderr,
+	        "usage: %s row DIR LABEL NAME [SPEC ...] "
+	        "[-- LABEL NAME [SPEC ...]] ...\n"
+	        "       %s realtime DIR START_MS\n",
+	        argv0, argv0);
 	exit(2);
 }
 
@@ -72,8 +79,8 @@ command(pid_t pid, char *out, size_t size)
 {
 	static char *buf;
 	static size_t max;
-	int mib[3] = {CTL_KERN, KERN_PROCARGS2, pid};
-	int argmax[2] = {CTL_KERN, KERN_ARGMAX};
+	int mib[3] = { CTL_KERN, KERN_PROCARGS2, pid };
+	int argmax[2] = { CTL_KERN, KERN_ARGMAX };
 	int argc, i, value;
 	char *p, *end;
 	size_t len, n, o = 0;
@@ -120,9 +127,9 @@ find_proc(const char *target, int is_exe)
 		if (pid <= 0 || (best && pid >= best))
 			continue;
 		if (is_exe ? (proc_pidpath(pid, buf, sizeof(buf)) > 0 &&
-		    !strcmp(buf, target))
-		    : (!command(pid, buf, sizeof(buf)) &&
-		       mak4_starts(buf, target)))
+		              !strcmp(buf, target)) :
+		             (!command(pid, buf, sizeof(buf)) &&
+		              mak4_starts(buf, target)))
 			best = pid;
 	}
 	free(list);
@@ -139,8 +146,9 @@ supervised(pid_t pid)
 	if (proc_name(pid, name, sizeof(name)) <= 0 ||
 	    strcmp(name, "panel-session"))
 		return pid;
-	return proc_listchildpids(pid, children, sizeof(children)) > 0
-	    ? children[0] : pid;
+	return proc_listchildpids(pid, children, sizeof(children)) > 0 ?
+	               children[0] :
+	               pid;
 }
 
 static pid_t
@@ -159,11 +167,11 @@ bypidfile(const char *file)
 		start++;
 	start[strcspn(start, "\n")] = '\0';
 	ok = pid > 0 && proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info,
-	    sizeof(info)) == sizeof(info);
+	                             sizeof(info)) == sizeof(info);
 	if (ok) {
 		t = (time_t)info.pbi_start_tvsec;
 		strftime_l(when, sizeof(when), "%a %b %e %H:%M:%S %Y",
-		    localtime(&t), LC_C_LOCALE);
+		           localtime(&t), LC_C_LOCALE);
 		for (w = o = when; *w; w++)
 			if (*w != ' ' || (o > when && o[-1] != ' '))
 				*o++ = *w;
@@ -182,7 +190,7 @@ static uint64_t
 psrss(pid_t pid)
 {
 	char number[32];
-	char *args[] = {"/bin/ps", "-o", "rss=", "-p", number, NULL};
+	char *args[] = { "/bin/ps", "-o", "rss=", "-p", number, NULL };
 	FILE *ps;
 	unsigned long long kb = 0;
 	pid_t child, waited;
@@ -212,7 +220,9 @@ psrss(pid_t pid)
 	while ((waited = waitpid(child, &status, 0)) < 0 && errno == EINTR)
 		;
 	return (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) ||
-	    kb > UINT64_MAX / 1024) ? 0 : (uint64_t)kb * 1024;
+	        kb > UINT64_MAX / 1024) ?
+	               0 :
+	               (uint64_t)kb * 1024;
 }
 
 static uint64_t
@@ -221,8 +231,8 @@ rss(pid_t pid)
 	struct proc_taskinfo info;
 
 	errno = 0;
-	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info,
-	    sizeof(info)) == sizeof(info))
+	if (proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info)) ==
+	    sizeof(info))
 		return info.pti_resident_size;
 	if (errno == EPERM || errno == EACCES)
 		return psrss(pid);
@@ -237,16 +247,17 @@ megabytes(uint64_t bytes, char *out, size_t size)
 		snprintf(out, size, "-");
 	else
 		snprintf(out, size, "%llu.%llu MB",
-		    (unsigned long long)(bytes / 1048576),
-		    (unsigned long long)(bytes % 1048576 * 10 / 1048576));
+		         (unsigned long long)(bytes / 1048576),
+		         (unsigned long long)(bytes % 1048576 * 10 / 1048576));
 }
 
 /* The first line naming a problem, else the last line, without its prefix. */
 static void
 explain(const char *out)
 {
-	static const char *words[] = {"ERROR", "unavailable", "failed",
-	    "Could not", "could not", "not running"};
+	static const char *words[] = { "ERROR",     "unavailable",
+	                               "failed",    "Could not",
+	                               "could not", "not running" };
 	const char *line, *next, *err = NULL, *word = NULL, *last = out, *hit;
 	size_t i, n;
 
@@ -255,7 +266,7 @@ explain(const char *out)
 		if (next > line)
 			last = line;
 		if (!err && (((hit = strstr(line, "ERROR:")) && hit < next) ||
-		    mak4_starts(line, "mak4:"))) {
+		             mak4_starts(line, "mak4:"))) {
 			err = line;
 			break;
 		}
@@ -282,7 +293,7 @@ largest(const char *text)
 	const char *line;
 
 	for (line = text; line && sscanf(line, "%llu", &value) == 1;
-	    line += strcspn(line, "\n"), line += *line == '\n')
+	     line += strcspn(line, "\n"), line += *line == '\n')
 		if (value > max)
 			max = value;
 	return max;
@@ -307,9 +318,9 @@ add(struct entry *e, pid_t pid, const char *name, int own)
 	e->procs[e->np].own = own;
 	if (name)
 		snprintf(e->procs[e->np].name, sizeof(e->procs[e->np].name),
-		    "%s", name);
+		         "%s", name);
 	else if (proc_name(pid, e->procs[e->np].name,
-	    sizeof(e->procs[e->np].name)) <= 0)
+	                   sizeof(e->procs[e->np].name)) <= 0)
 		return;
 	e->np++;
 }
@@ -355,7 +366,7 @@ addoutput(struct entry *e, const char *out)
 
 static void
 measure(const char *dir, const char *name, char **spec, int nspec,
-    const struct entry *parent, struct entry *e)
+        const struct entry *parent, struct entry *e)
 {
 	char *text, *out = NULL, *rcs = NULL;
 	int i, rc = 0, skipped;
@@ -364,7 +375,8 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 		out = read_suffixed(dir, name, "");
 		rcs = read_suffixed(dir, name, ".rc");
 	}
-	e->out = out ? out : (parent && parent->out ? strdup(parent->out) : NULL);
+	e->out = out ? out :
+	               (parent && parent->out ? strdup(parent->out) : NULL);
 	rc = rcs ? atoi(rcs) : 0;
 	free(rcs);
 	for (i = 0; i < nspec; i++) {
@@ -373,8 +385,9 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 		else if (i + 1 >= nspec)
 			usage();
 		else if (!strcmp(spec[i], "app"))
-			add(e, mak4_process_named(spec[i + 1]), spec[i + 1], 0),
-			    i++;
+			add(e, mak4_process_named(spec[i + 1]), spec[i + 1],
+			    0),
+				i++;
 		else if (!strcmp(spec[i], "pidlist"))
 			addpidlist(e, spec[++i]);
 		else if (i + 2 >= nspec)
@@ -382,25 +395,27 @@ measure(const char *dir, const char *name, char **spec, int nspec,
 		else if (!strcmp(spec[i], "pidfile")) {
 			add(e, bypidfile(spec[i + 1]), spec[i + 2], 1);
 			i += 2;
-		} else if (!strcmp(spec[i], "cmd") || !strcmp(spec[i], "exe")) {
+		} else if (!strcmp(spec[i], "cmd") ||
+		           !strcmp(spec[i], "exe")) {
 			add(e, find_proc(spec[i + 1], spec[i][0] == 'e'),
 			    spec[i + 2], 1);
 			i += 2;
 		} else
 			usage();
 	}
-	e->state = !e->out ? (parent ? parent->state : (e->np ? OK : HALT))
-	    : (rc || strstr(e->out, "ERROR:")) ? FAIL
-	    : (strstr(e->out, "HALT:") || strstr(e->out, "OFF:")) ? HALT
-	    : strstr(e->out, "NATV:") ? NATV
-	    : strstr(e->out, "PASS:") ? OK : FAIL;
+	e->state = !e->out ? (parent ? parent->state : (e->np ? OK : HALT)) :
+	           (rc || strstr(e->out, "ERROR:"))                    ? FAIL :
+	           (strstr(e->out, "HALT:") || strstr(e->out, "OFF:")) ? HALT :
+	           strstr(e->out, "NATV:")                             ? NATV :
+	           strstr(e->out, "PASS:")                             ? OK :
+	                                                                 FAIL;
 	skipped = e->out && strstr(e->out, "(unchanged)");
 	if (skipped)
 		e->np = 0;
 	if (strcmp(name, "-") && !skipped) {
 		text = read_suffixed(dir, name, ".time");
 		e->timed = text &&
-		    sscanf(text, "%llu %llu", &e->start, &e->end) == 2;
+		           sscanf(text, "%llu %llu", &e->start, &e->end) == 2;
 		free(text);
 		text = read_suffixed(dir, name, ".peak");
 		e->peak = largest(text);
@@ -431,7 +446,7 @@ header(const char *dir)
 		if ((fp = fopen(file, "w")))
 			fclose(fp);
 		printf("%-8s %-*s %8s %9s %9s  %s\n", "", NAMEWIDTH, "NAME",
-		    "TIME", "PEAK", "RSS", "PROCESSES");
+		       "TIME", "PEAK", "RSS", "PROCESSES");
 	}
 }
 
@@ -439,9 +454,9 @@ header(const char *dir)
 static void
 print(const struct entry *e, const char *prefix, int listprocs)
 {
-	static const char *words[] = {"OK", "FAIL", "HALT", "NATV"};
-	static const char *colours[] = {"\033[32m", "\033[31m", "\033[33m",
-	    "\033[36m"};
+	static const char *words[] = { "OK", "FAIL", "HALT", "NATV" };
+	static const char *colours[] = { "\033[32m", "\033[31m", "\033[33m",
+	                                 "\033[36m" };
 	char label[256], elapsed[32] = "-", peak[32], mem[32];
 	const char *c;
 	int i, width = 0, left, right;
@@ -451,18 +466,19 @@ print(const struct entry *e, const char *prefix, int listprocs)
 		width += (*c & 0xc0) != 0x80;
 	if (e->timed)
 		snprintf(elapsed, sizeof(elapsed), "%llu ms",
-		    e->end - e->start);
+		         e->end - e->start);
 	megabytes(e->peak, peak, sizeof(peak));
 	megabytes(memory(e), mem, sizeof(mem));
 	left = (6 - (int)strlen(words[e->state])) / 2;
 	right = 6 - (int)strlen(words[e->state]) - left;
 	printf("[%*s%s%s%s%*s] %s%*s %8s %9s %9s", left, "",
-	    colour ? colours[e->state] : "", words[e->state],
-	    colour ? "\033[0m" : "", right, "", label,
-	    width < NAMEWIDTH ? NAMEWIDTH - width : 0, "", elapsed, peak, mem);
+	       colour ? colours[e->state] : "", words[e->state],
+	       colour ? "\033[0m" : "", right, "", label,
+	       width < NAMEWIDTH ? NAMEWIDTH - width : 0, "", elapsed, peak,
+	       mem);
 	for (i = 0; listprocs && i < e->np; i++)
 		printf("%s %d %s", i ? "," : " ", (int)e->procs[i].pid,
-		    e->procs[i].name);
+		       e->procs[i].name);
 	putchar('\n');
 	if (e->state == FAIL && e->out)
 		explain(e->out);
@@ -508,7 +524,7 @@ row(const char *dir, int argc, char **argv)
 			usage();
 		parts[np].label = argv[i];
 		measure(dir, argv[i + 1], argv + i + 2, n - i - 2, &module,
-		    &parts[np]);
+		        &parts[np]);
 		np++;
 	}
 	if (nojob && np > 0)
@@ -519,7 +535,8 @@ row(const char *dir, int argc, char **argv)
 		else if (nojob) {
 			if (parts[i].state == OK && module.state != FAIL)
 				module.state = OK;
-			else if (parts[i].state == HALT && module.state == NATV)
+			else if (parts[i].state == HALT &&
+			         module.state == NATV)
 				module.state = HALT;
 		}
 		if (nojob && parts[i].timed) {
@@ -560,7 +577,7 @@ realtime(const char *dir, const char *start)
 
 	text = read_suffixed(dir, ".totals", "");
 	for (line = text; line && sscanf(line, "%c %llu", &kind, &value) == 2;
-	    line += strcspn(line, "\n"), line += *line == '\n') {
+	     line += strcspn(line, "\n"), line += *line == '\n') {
 		if (kind == 'P' && value > peak)
 			peak = value;
 		if (kind == 'R') {
@@ -576,13 +593,13 @@ realtime(const char *dir, const char *start)
 	if (clock_gettime(CLOCK_MONOTONIC, &ts))
 		die("clock_gettime:");
 	now = (unsigned long long)ts.tv_sec * 1000 +
-	    (unsigned long long)ts.tv_nsec / 1000000;
+	      (unsigned long long)ts.tv_nsec / 1000000;
 	snprintf(elapsed, sizeof(elapsed), "%llu ms",
-	    now - strtoull(start, NULL, 10));
+	         now - strtoull(start, NULL, 10));
 	megabytes(peak, top, sizeof(top));
 	megabytes(total, mem, sizeof(mem));
 	printf("%-8s %-*s %8s %9s %9s\n", "", NAMEWIDTH, "realtime", elapsed,
-	    top, mem);
+	       top, mem);
 	return 0;
 }
 

@@ -173,7 +173,7 @@ main(int argc, char **argv)
 	char tmp[PATH_MAX], bin[PATH_MAX], home[PATH_MAX], home2[PATH_MAX];
 	char tmp_dir[PATH_MAX], work[PATH_MAX], cache[PATH_MAX];
 	char cache2[PATH_MAX], rname[64], rdir[PATH_MAX], rname2[64];
-	char rdir2[PATH_MAX], ready[PATH_MAX], want_ver[64];
+	char rdir2[PATH_MAX], ready[PATH_MAX];
 	struct stat ready_before, ready_after;
 	char *out, *err;
 	int rc;
@@ -208,7 +208,7 @@ main(int argc, char **argv)
 
 	/* 1. Initial invocation extracts embedded bundle into cache. */
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "help", NULL }, &out, &err);
+	                  (char *[]){ "./mak4", "-h", NULL }, &out, &err);
 	CHECK(rc == 0 && !*err);
 	CHECK(strstr(out, "usage: mak4 ") &&
 	      !strstr(out, "   build            "));
@@ -224,34 +224,25 @@ main(int argc, char **argv)
 	      S_ISREG(ready_before.st_mode));
 	verify_extracted_tree(rdir, home, tmp_dir, work);
 
-	/* 2. Version prints first 12 hex digits of embedded bundle SHA-256. */
-	CHECK(strlen(rname) == 8 + 16);
-	snprintf(want_ver, sizeof(want_ver), "mak4 %.12s\n", rname + 8);
+	/* 2. Status, theme list, theme status and removed build command. */
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "-V", NULL }, &out, &err);
-	CHECK(rc == 0 && !*err && !strcmp(out, want_ver));
-	free(out);
-	free(err);
-
-	/* 3. Status, theme list, theme status and removed build command. */
-	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "status", NULL }, &out, &err);
+	                  (char *[]){ "./mak4", "-s", NULL }, &out, &err);
 	CHECK(strstr(out, "Panel") && strstr(out, "Admin helper"));
 	CHECK(rc == 0 || strstr(out, "native menu bar is missing") != NULL);
 	free(out);
 	free(err);
 
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "theme", "list", NULL }, &out,
+	                  (char *[]){ "./mak4", "-t", "--list", NULL }, &out,
 	                  &err);
-	CHECK(rc == 0 && !*err && strstr(out, "oxygen") &&
-	      strstr(out, "breeze") && strstr(out, "breeze-dark"));
+	CHECK(rc == 0 && !*err && strstr(out, "Default: oxygen (bundled)") &&
+	      !strstr(out, "Presets:"));
 	free(out);
 	free(err);
 
 	rc = run_isolated(bin, home, tmp_dir, work,
-	                  (char *[]){ "./mak4", "theme", "status", NULL },
-	                  &out, &err);
+	                  (char *[]){ "./mak4", "-t", "-s", NULL }, &out,
+	                  &err);
 	CHECK(rc == 0 && !*err && strstr(out, "Theme: oxygen") &&
 	      strstr(out, rdir) && strstr(out, "(bundled)"));
 	free(out);
@@ -259,11 +250,11 @@ main(int argc, char **argv)
 
 	rc = run_isolated(bin, home, tmp_dir, work,
 	                  (char *[]){ "./mak4", "build", NULL }, &out, &err);
-	CHECK(rc != 0 && !*out && strstr(err, "unknown command 'build'"));
+	CHECK(rc != 0 && !*out && strstr(err, "unknown option 'build'"));
 	free(out);
 	free(err);
 
-	/* 4. Subsequent runs reuse cached runtime without re-extracting. */
+	/* 3. Subsequent runs reuse cached runtime without re-extracting. */
 	find_single_runtime(cache, rname2, sizeof(rname2), rdir2,
 	                    sizeof(rdir2));
 	CHECK(!strcmp(rdir, rdir2));
@@ -274,13 +265,13 @@ main(int argc, char **argv)
 	      ready_before.st_mtimespec.tv_nsec ==
 	              ready_after.st_mtimespec.tv_nsec);
 
-	/* 5. Stale unreferenced sibling runtime-* is pruned on extraction. */
+	/* 4. Stale unreferenced sibling runtime-* is pruned on extraction. */
 	CHECK(snprintf(cache2, sizeof(cache2), "%s/Library/Caches/mak4",
 	               home2) < (int)sizeof(cache2));
 	test_write_textf(cache2, "runtime-0000000000000000/stale.txt",
 	                 "stale\n");
 	rc = run_isolated(bin, home2, tmp_dir, work,
-	                  (char *[]){ "./mak4", "help", NULL }, &out, &err);
+	                  (char *[]){ "./mak4", "-h", NULL }, &out, &err);
 	CHECK(rc == 0 && !*err);
 	free(out);
 	free(err);

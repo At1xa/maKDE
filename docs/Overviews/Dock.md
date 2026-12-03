@@ -114,8 +114,8 @@ System Settings uses `~/Library/Caches/com.apple.systemsettings.menucache`.
 
 ## Dock production
 
-**mak4 panel on** retires the native Dock strip through `dock_frames_retire()`.
-**mak4 panel off** restores the strip through `dock_frames_restore()`.
+**mak4 -p 1** retires the native Dock strip through `dock_frames_retire()`.
+**mak4 -p 0** restores the strip through `dock_frames_restore()`.
 The Dock process continues serving Spaces, Mission Control, Launchpad and wallpaper.
 
 `src/panel/dock-session.c` reapplies retirement and the Mission Control fade when the Dock launches.

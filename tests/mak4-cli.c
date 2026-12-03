@@ -50,83 +50,147 @@ check_cli(const char *tmp, int want, int argc, char **argv,
 static void
 check_subcommand_help(const char *tmp, const char *cmd, const char *needle)
 {
-	char *cases[3][4] = {
+	char *cases[2][4] = {
 		{ "mak4", (char *)cmd, "-h", NULL },
-		{ "mak4", (char *)cmd, "--help", NULL },
-		{ "mak4", "help", (char *)cmd, NULL },
+		{ "mak4", "-h", (char *)cmd, NULL },
 	};
 	int i;
 
-	for (i = 0; i < 3; i++)
+	for (i = 0; i < 2; i++)
 		check_cli(tmp, 0, 3, cases[i], needle, NULL);
 }
 
 int
 main(int argc, char **argv)
 {
+	static const char top_usage[] =
+		"usage: mak4 [-v] [-h [<opt>]] <command> [<args>]\n"
+		"\n"
+		"Desktop lifecycle:\n"
+		"   1                Start panel, Finder, and window buttons\n"
+		"   0                Restore modified modules to native "
+		"macOS\n"
+		"   -s               Show module and native surface state\n"
+		"   -t               Switch, list or inspect the active KDE "
+		"theme and icons\n"
+		"\n"
+		"Modules (default verb is -s):\n"
+		"   -p               KDE panel replacing Apple's menu bar and "
+		"Dock\n"
+		"   -m               Standalone KDE top bar replacing Apple's "
+		"menu bar\n"
+		"   -d               Theme look for Apple's Dock (without "
+		"panel)\n"
+		"   -f               Finder preferences and live folder "
+		"previews\n"
+		"   -b               KDE close, minimize and maximize "
+		"buttons\n"
+		"\n"
+		"Options:\n"
+		"   -v               Verbose output\n"
+		"   -h [<opt>]       Show help for mak4 or an option\n"
+		"\n"
+		"States: OK active, NATV native, HALT stopped/disabled by "
+		"panel, FAIL error.\n"
+		"See 'mak4 <opt> -h' or 'man mak4' for details.\n";
 	static const struct {
 		const char *cmd, *needle;
 	} help_cmds[] = {
-		{ "on", "usage: mak4 [-v | --verbose] on\n" },
-		{ "off", "usage: mak4 [-v | --verbose] off\n" },
-		{ "status", "usage: mak4 [-v | --verbose] status\n" },
-		{ "panel", "mak4 panel size [POINTS]" },
-		{ "menu-bar", "usage: mak4 menu-bar [on | off | status]\n" },
-		{ "dock", "frames-restore" },
-		{ "finder", "folder-previews" },
-		{ "window-buttons", "starts a session" },
-		{ "icon-theme", "verify | list | update" },
-		{ "theme", "--decoration" },
-		{ "help", "usage: mak4 help [<command>]\n" },
-		{ "app-icon", "usage: mak4 app-icon <command>" },
-		{ "folder-icon", "usage: mak4 folder-icon <command>" },
+		{ "1", "usage: mak4 [-v] 1\n" },
+		{ "0", "usage: mak4 [-v] 0\n" },
+		{ "-s", "usage: mak4 [-v] -s\n" },
+		{ "-p", "mak4 -p size [POINTS]" },
+		{ "-m", "usage: mak4 -m [1 | 0 | -s]\n" },
+		{ "-d", "trash-icon" },
+		{ "-f", "folder-previews" },
+		{ "-b", "starts a session" },
+		{ "-t", "--decoration" },
 	};
-	char tmp[PATH_MAX], *text, *path, *out, *err;
+	char tmp[PATH_MAX], *text, *out, *err;
 	struct vec a = { 0 };
 	struct rusage ru;
 	size_t i;
 	int j;
 	struct {
 		int argc;
-		char *argv[4];
+		char *argv[5];
 		const char *err;
 	} bad[] = {
 		{ 3,
-		  { "mak4", "menu-bar", "background", NULL },
-		  "menu-bar takes on, off or status (see 'mak4 menu-bar "
-		  "-h')" },
+		  { "mak4", "-m", "background", NULL },
+		  "takes 1, 0 or -s (see 'mak4 -m -h')" },
 		{ 3,
-		  { "mak4", "panel", "bogus", NULL },
-		  "panel takes on, off, status, verify or size (see 'mak4 "
-		  "panel -h')" },
+		  { "mak4", "-p", "bogus", NULL },
+		  "takes 1, 0, -s or size (see 'mak4 -p -h')" },
 		{ 3,
-		  { "mak4", "icon-theme", "bogus", NULL },
-		  "icon-theme takes on, off, status, verify, list or update "
-		  "(see 'mak4 icon-theme -h')" },
+		  { "mak4", "-p", "verify", NULL },
+		  "takes 1, 0, -s or size (see 'mak4 -p -h')" },
+		{ 4,
+		  { "mak4", "-t", "--icons", "bogus", NULL },
+		  "takes 1, 0 or -s (see 'mak4 -t --icons -h')" },
 		{ 3,
-		  { "mak4", "dock", "bogus", NULL },
-		  "unknown dock part 'bogus' (see 'mak4 dock -h')" },
+		  { "mak4", "-d", "bogus", NULL },
+		  "'bogus' (see 'mak4 -d -h')" },
+		{ 3,
+		  { "mak4", "-d", "verify", NULL },
+		  "unknown -d part 'verify' (see 'mak4 -d -h')" },
+		{ 3,
+		  { "mak4", "-d", "test-layout", NULL },
+		  "unknown -d part 'test-layout' (see 'mak4 -d -h')" },
+		{ 3,
+		  { "mak4", "-d", "frames-retire", NULL },
+		  "unknown -d part 'frames-retire' (see 'mak4 -d -h')" },
+		{ 3,
+		  { "mak4", "-d", "frames-restore", NULL },
+		  "unknown -d part 'frames-restore' (see 'mak4 -d -h')" },
+		{ 2,
+		  { "mak4", "-o", NULL },
+		  "unknown option '-o' (see 'mak4 -h')" },
+		{ 3,
+		  { "mak4", "-o", "-h", NULL },
+		  "unknown option '-o' (see 'mak4 -h')" },
+		{ 3,
+		  { "mak4", "-h", "-o", NULL },
+		  "unknown option '-o' (see 'mak4 -h')" },
+		{ 3,
+		  { "mak4", "-h", "--icons", NULL },
+		  "unknown option '--icons' (see 'mak4 -h')" },
+		{ 3,
+		  { "mak4", "-h", "--folder", NULL },
+		  "unknown option '--folder' (see 'mak4 -h')" },
 		{ 2,
 		  { "mak4", "--bogus", NULL },
 		  "unknown option '--bogus' (see 'mak4 -h')" },
-		{ 3,
-		  { "mak4", "-V", "extra", NULL },
-		  "version takes no arguments (see 'mak4 -h')" },
+		{ 2,
+		  { "mak4", "-V", NULL },
+		  "unknown option '-V' (see 'mak4 -h')" },
+		{ 2,
+		  { "mak4", "--version", NULL },
+		  "unknown option '--version' (see 'mak4 -h')" },
+		{ 2,
+		  { "mak4", "--help", NULL },
+		  "unknown option '--help' (see 'mak4 -h')" },
+		{ 2,
+		  { "mak4", "--verbose", NULL },
+		  "unknown option '--verbose' (see 'mak4 -h')" },
+		{ 2,
+		  { "mak4", "app-icon", NULL },
+		  "unknown option 'app-icon' (see 'mak4 -h')" },
 		{ 2,
 		  { "mak4", "build", NULL },
-		  "unknown command 'build' (see 'mak4 -h')" },
+		  "unknown option 'build' (see 'mak4 -h')" },
 		{ 3,
 		  { "mak4", "build", "-h", NULL },
-		  "unknown command 'build' (see 'mak4 -h')" },
+		  "unknown option 'build' (see 'mak4 -h')" },
 		{ 3,
-		  { "mak4", "help", "build", NULL },
-		  "unknown command 'build' (see 'mak4 -h')" },
+		  { "mak4", "-h", "build", NULL },
+		  "unknown option 'build' (see 'mak4 -h')" },
 		{ 3,
 		  { "mak4", "bogus", "-h", NULL },
-		  "unknown command 'bogus' (see 'mak4 -h')" },
+		  "unknown option 'bogus' (see 'mak4 -h')" },
 		{ 3,
-		  { "mak4", "help", "bogus", NULL },
-		  "unknown command 'bogus' (see 'mak4 -h')" },
+		  { "mak4", "-h", "bogus", NULL },
+		  "unknown option 'bogus' (see 'mak4 -h')" },
 	};
 	static const struct {
 		const char *in, *want;
@@ -135,44 +199,79 @@ main(int argc, char **argv)
 		{ "dock/background", "Dock background" },
 		{ "menu-bar", "Menu bar" },
 	};
-	char *top_args[4][4] = {
+	char *top_args[3][4] = {
 		{ "mak4", "-h", NULL },
-		{ "mak4", "--help", NULL },
-		{ "mak4", "help", NULL },
-		{ "mak4", "--verbose", "-h", NULL },
+		{ "mak4", "-v", "-h", NULL },
+		{ "mak4", "-h", "-v", NULL },
 	};
 	struct {
 		int want, argc;
-		char *argv[5];
+		char *argv[6];
 		const char *out, *err;
 	} misc[] = {
-		{ 0,
-		  2,
-		  { "mak4", "-V", NULL },
-		  "mak4 development checkout\n",
-		  NULL },
-		{ 0,
-		  2,
-		  { "mak4", "--version", NULL },
-		  "mak4 development checkout\n",
-		  NULL },
 		{ 1, 1, { "mak4", NULL }, NULL, "usage: mak4 " },
 		{ 1, 2, { "mak4", "-v", NULL }, NULL, "usage: mak4 " },
-		{ 1,
-		  2,
-		  { "mak4", "app-icon", NULL },
-		  NULL,
-		  "usage: mak4 app-icon <command>" },
-		{ 1,
-		  2,
-		  { "mak4", "folder-icon", NULL },
-		  NULL,
-		  "usage: mak4 folder-icon <command>" },
+		{ 0,
+		  3,
+		  { "mak4", "-t", "-h", NULL },
+		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  NULL },
+		{ 0,
+		  3,
+		  { "mak4", "-h", "-t", NULL },
+		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  NULL },
 		{ 0,
 		  4,
-		  { "mak4", "app-icon", "set", "-h", NULL },
-		  "usage: mak4 app-icon <command>",
+		  { "mak4", "-v", "-t", "-h", NULL },
+		  "usage: mak4 -t [-v] [-s | --list | <name>]",
 		  NULL },
+		{ 0,
+		  4,
+		  { "mak4", "-t", "-v", "-h", NULL },
+		  "usage: mak4 -t [-v] [-s | --list | <name>]",
+		  NULL },
+		{ 0,
+		  4,
+		  { "mak4", "-p", "-v", "-h", NULL },
+		  "usage: mak4 [-v] -p [1 | 0 | -s]",
+		  NULL },
+		{ 0,
+		  4,
+		  { "mak4", "-h", "-t", "--icons", NULL },
+		  "usage: mak4 -t --icons [1 | 0 | -s] [NAME...]",
+		  NULL },
+		{ 0,
+		  4,
+		  { "mak4", "-t", "--icons", "-h", NULL },
+		  "usage: mak4 -t --icons [1 | 0 | -s] [NAME...]",
+		  NULL },
+		{ 0,
+		  5,
+		  { "mak4", "-t", "--icons", "-v", "-h", NULL },
+		  "usage: mak4 -t --icons [1 | 0 | -s] [NAME...]",
+		  NULL },
+		{ 0,
+		  4,
+		  { "mak4", "-h", "-t", "--folder", NULL },
+		  "usage: mak4 -t --folder [set | restore | -s] [<args>]",
+		  NULL },
+		{ 0,
+		  4,
+		  { "mak4", "-t", "--folder", "-h", NULL },
+		  "usage: mak4 -t --folder [set | restore | -s] [<args>]",
+		  NULL },
+		{ 0,
+		  5,
+		  { "mak4", "-t", "--folder", "set", "-h", NULL },
+		  "usage: mak4 -t --folder [set | restore | -s] [<args>]",
+		  NULL },
+		{ 2,
+		  4,
+		  { "mak4", "-t", "--folder", "bogus", NULL },
+		  NULL,
+		  "unknown -t --folder command 'bogus' (see 'mak4 -t --folder "
+		  "-h')" },
 	};
 
 	if (argc > 1 && !strcmp(argv[1], "--usage-fixture")) {
@@ -192,10 +291,6 @@ main(int argc, char **argv)
 		fputs("fixture error\n", stderr);
 		return 7;
 	}
-	if (argc == 3 && !strcmp(argv[1], "--version-fixture")) {
-		root = argv[2];
-		return cmd_version();
-	}
 
 	test_mkdtemp(tmp, sizeof(tmp), "mak4-cli");
 	for (j = 0; j < 2; j++) {
@@ -211,17 +306,6 @@ main(int argc, char **argv)
 	root = dock_state = panel_state = menu_bar_state = panel_config =
 		settings = tmp;
 	argv0 = "mak4-cli-test";
-	CHECK(capture3((char *[]){ argv[0], "--version-fixture", tmp, NULL },
-	               0, 0, &text) == 0);
-	CHECK(!strcmp(text, "mak4 development checkout\n"));
-	free(text);
-	path = pathf("%s/.build-receipt", tmp);
-	CHECK(write_text(path, "abc") == 0);
-	CHECK(capture3((char *[]){ argv[0], "--version-fixture", tmp, NULL },
-	               0, 0, &text) == 0);
-	CHECK(!strcmp(text, "mak4 development checkout\n"));
-	free(text);
-	free(path);
 
 	for (i = 0; i < LEN(bad); i++)
 		check_cli(tmp, 1, bad[i].argc, bad[i].argv, NULL, bad[i].err);
@@ -249,20 +333,14 @@ main(int argc, char **argv)
 	CHECK(!strcmp(text, "fixture output\n"));
 	free(text);
 
-	for (j = 0; j < 4; j++) {
-		CHECK(run_cli_captured(tmp, j == 3 ? 3 : 2, top_args[j], &out,
+	for (j = 0; j < (int)LEN(top_args); j++) {
+		CHECK(run_cli_captured(tmp, j ? 3 : 2, top_args[j], &out,
 		                       &err) == 0 &&
 		      !*err);
-		CHECK(strstr(out,
-		             "usage: mak4 [-v | --verbose] [-V | "
-		             "--version] [-h | --help] <command> [<args>]\n"));
-		CHECK(strstr(out, "Desktop lifecycle:") &&
-		      strstr(out, "Modules (default verb is status):"));
-		CHECK(strstr(out, "Single icons and help:") &&
-		      strstr(out, "HALT") && strstr(out, "NATV"));
+		CHECK(!strcmp(out, top_usage));
+		CHECK(!strstr(out, "overview") && !strstr(out, "-o"));
 		CHECK(!strstr(out, "   build            "));
-		CHECK(!strstr(out, "overview         Mission Control "
-		                   "wallpaper fade runtime\n"));
+		CHECK(!strstr(out, "   app-icon         "));
 		CHECK(!strstr(out, "test-layout") &&
 		      !strstr(out, "frames-retire") &&
 		      !strstr(out, "menu-bar extras"));
@@ -274,9 +352,7 @@ main(int argc, char **argv)
 		CHECK(run_cli_captured(tmp, misc[i].argc, misc[i].argv, &out,
 		                       &err) == misc[i].want);
 		CHECK(misc[i].out ?
-		              (!*err &&
-		               (i < 2 ? !strcmp(out, misc[i].out) :
-		                        strstr(out, misc[i].out) != NULL)) :
+		              (!*err && strstr(out, misc[i].out) != NULL) :
 		              (!*out && strstr(err, misc[i].err) != NULL));
 		free(out);
 		free(err);
@@ -284,6 +360,21 @@ main(int argc, char **argv)
 	for (i = 0; i < LEN(help_cmds); i++)
 		check_subcommand_help(tmp, help_cmds[i].cmd,
 		                      help_cmds[i].needle);
+
+	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-p", "-h", NULL },
+	                       &out, &err) == 0 &&
+	      !*err);
+	CHECK(!strstr(out, "verify"));
+	free(out);
+	free(err);
+
+	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-d", "-h", NULL },
+	                       &out, &err) == 0 &&
+	      !*err);
+	CHECK(!strstr(out, "verify") && !strstr(out, "test-layout") &&
+	      !strstr(out, "frames-retire") && !strstr(out, "frames-restore"));
+	free(out);
+	free(err);
 
 	remove_tree(tmp);
 	puts("PASS: CLI arguments, capture status, labels and icon state");

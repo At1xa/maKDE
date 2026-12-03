@@ -7,4 +7,4 @@ written through quire. Start at
 [Research Index](../docs/Overviews/Research-Index.md).
 
 - [dock.md](dock.md): Dock retirement.
-- [blur.md](blur.md): KWin blur validation and planned overview blur replacement.
+- [overview.md](overview.md): KWin blur validation and planned overview blur replacement.

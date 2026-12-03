@@ -262,9 +262,9 @@ retirement can be accepted.
 .Pp
 .Cm make test-panel-command
 measures three installed
-.Cm mak4 off
+.Cm mak4 0
 and
-.Cm mak4 on
+.Cm mak4 1
 cycles against 500 ms per command and saves the command logs in
 .Pa build/probe/ .
 The test requires a running panel and restores the panel after each off attempt,
@@ -272,9 +272,9 @@ including a failed off command.
 Run the test after building and installing.
 .Cm make test-panel-startup
 limits the cycles to
-.Cm mak4 panel off
+.Cm mak4 Fl p Cm 0
 and
-.Cm mak4 panel on ,
+.Cm mak4 Fl p Cm 1 ,
 preserving the state of other modules.
 .Pp
 .Pa build/native-menu-geometry-probe

@@ -1,13 +1,9 @@
-<!-- Logo: [![mak4 logo](.github/readme/logo.png)](#) -->
-
 # mak4
 
-Kwin userspace for macOS.
+KWin userspace for macOS.
 
 [Install](#install) · [Usage](#usage) · [Documentation](#documentation) ·
 [Uninstall](#uninstall)
-
-<!-- Hero: [![mak4 panel on macOS](.github/readme/hero.webp)](#) -->
 
 mak4 replaces Apple's menu bar and Dock with a KDE Plasma panel and themes
 Finder, window buttons and icons. Native menu bar and Dock stop producing frames.
@@ -18,9 +14,9 @@ Finder, window buttons and icons. Native menu bar and Dock stop producing frames
 - **KDE window buttons:** traffic light buttons can be replaced with KDE buttons.
 - **Dolphin-style Finder:** live picture previews on folder icons and KDE
   defaults for Finder preferences.
-- **Any Plasma theme:** Oxygen is picked as the default as it aligns with liquid glass. 
-- **Pick what you want:** each module is togglable. 
-- **Blazingly Fast:** written in suckless style C and luajit for non-runtime config.
+- **Any Plasma theme:** Oxygen is picked as the default as it aligns with liquid glass.
+- **Pick what you want:** each module is togglable.
+- **Blazingly Fast:** written in suckless style C and LuaJIT for non-runtime config.
 
 ## Install
 
@@ -29,17 +25,16 @@ mak4 is tested on macOS 27.2.1 (build `26B131`) Apple silicon.
 ```sh
 xcode-select --install
 brew install luajit librsvg cairo pkg-config ffmpeg
-git clone https://github.com/At1xa/mak4.git
+git clone <repository-url> mak4
 cd mak4
 make install
 ```
 
-### Turn off SIP
+### System setup
 
 The `panel`, `menu bar`, `dock`, `window buttons` and `folder previews` run
 inside system processes. They need SIP off, arm64e code enabled and library
 validation disabled.
-
 
 1. Hold the power button until **Loading startup options**
    appears.
@@ -49,43 +44,59 @@ validation disabled.
    ```sh
    csrutil clear
    csrutil disable
-   nvram boot-args="-arm64e_preview_abi amfi_get_out_of_my_way=1"
+   nvram boot-args="-arm64e_preview_abi"
+   reboot
+   ```
+4. After restarting into macOS, disable Library Validation (keeps AMFI enabled)
+   and reboot once:
+   ```sh
+   sudo defaults write /Library/Preferences/com.apple.security.libraryvalidation.plist DisableLibraryValidation -bool true
    reboot
    ```
 
-After restarting, `csrutil status` should print `disabled` and
-`nvram boot-args` should print both arguments.
+After rebooting, `csrutil status` prints `disabled`, `nvram boot-args` prints
+`-arm64e_preview_abi`, and `defaults read /Library/Preferences/com.apple.security.libraryvalidation.plist DisableLibraryValidation`
+prints `1`.
 
 ## Usage
 
 ```sh
-mak4 on                 # panel, overview, Finder and window buttons
-mak4 off                # back to native macOS
-mak4 status             # check modules and native surfaces
-mak4 icon-theme on      # theme app and folder icons
-mak4 app-icon set APP IMAGE
-mak4 folder-icon set IMAGE
+mak4 1                      # panel, Finder and window buttons
+mak4 0                      # back to native macOS
+mak4 -s                     # check modules and native surfaces
+mak4 -t NAME                # switch theme, or search and install from KDE sources
+mak4 -t --icons 1           # theme app and folder icons
+mak4 -t --folder set IMAGE
 ```
 
-Every module (`panel`, `overview`, `menu-bar`, `dock`, `finder`,
-`window-buttons`, `icon-theme`) takes `on`, `off` and `status`.
+Every module (`-p`, `-m`, `-d`, `-f`, `-b`, `-t --icons`) takes `1`, `0` and `-s`.
+`mak4 -t NAME` switches to an installed theme, or searches KDE sources when not
+installed locally, automatically installing an exact or unique match or listing
+similar matches if ambiguous.
 
 ## Documentation
 
-- [Wiki](https://github.com/At1xa/mak4/wiki): full documentation
-- [Mak4](https://github.com/At1xa/mak4/wiki/Mak4): every command (`man mak4`)
-- [Research Index](https://github.com/At1xa/mak4/wiki/Research-Index): how mak4 works
+- [docs/Home.md](docs/Home.md): full documentation
+- [docs/Commands/Mak4.md](docs/Commands/Mak4.md): every command (`man mak4`)
+- [docs/Overviews/Research-Index.md](docs/Overviews/Research-Index.md): how mak4 works
 
 ## Uninstall
 
 ```sh
-mak4 off
-mak4 icon-theme off
+mak4 0
+mak4 -t --icons 0
 P=$(brew --prefix)      # or the PREFIX you installed to
 rm -rf "$P/bin/mak4" "$P/libexec/mak4" "$P/share/mak4" "$P"/share/man/man*/mak4*
 ```
-To turn SIP back on, run `nvram -d boot-args` and
-`csrutil enable` from the Recovery Terminal, then restart.
+
+To restore Library Validation and turn SIP back on, run:
+
+```sh
+sudo defaults delete /Library/Preferences/com.apple.security.libraryvalidation.plist DisableLibraryValidation
+```
+
+Then run `nvram -d boot-args` and `csrutil enable` from the Recovery Terminal and
+restart.
 
 ## License
 

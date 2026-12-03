@@ -45,7 +45,7 @@ Drain sends TERM and waits up to 30 seconds without sending KILL.
 If the host remains alive, drain returns failure and retains its PID record.
 Other supervised processes keep the ordinary TERM-then-KILL stop policy.
 
-`mak4 panel off` waits for host shutdown before restoring recorded status
+`mak4 -p 0` waits for host shutdown before restoring recorded status
 owners, so a pending subprocess cannot publish a new status record after
 restoration starts.
 If a native injection times out with a worker still running, its controller

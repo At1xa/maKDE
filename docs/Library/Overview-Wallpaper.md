@@ -1,6 +1,6 @@
 WindowManager panel fade runtime lifecycle.
 
-`src/dock/overview-wallpaper.c` installs the panel fade hooks in WindowManager.
+`src/overview/overview-wallpaper.c` installs the panel fade hooks in WindowManager.
 The runtime leaves native Mission Control wallpaper filters, tint, layer
 production and appearance unchanged. Replacement of that native appearance
 producer remains unfinished.
@@ -63,7 +63,7 @@ Copy live captures to `build/probe/` for analysis.
 
 ## Files
 
-- `src/dock/overview-wallpaper.c`: Fade owner registration and runtime retirement.
+- `src/overview/overview-wallpaper.c`: Fade owner registration and runtime retirement.
 
 - `src/windowserver.c`: Privileged staging and loading.
 

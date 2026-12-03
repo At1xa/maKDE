@@ -14,7 +14,7 @@ Contracts and probes are in [the blur reference](../docs/Overviews/Blur.md).
    desktop algorithm.
 4. [ ] Make Mission Control enter with the Spaces bar thumbnails expanded.
    Validate the WindowManager stage-transition contract before patching it.
-5. [ ] Restore a standalone `overview` CLI module (`on`, `off`, `status`) once
+5. [ ] Restore a standalone `overview` CLI module (`-o 1`, `0`, `-s`) once
    the KDE Overview blur replacement is implemented and validated.
 
 Exact-build material findings for the next probe are in

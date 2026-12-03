@@ -6,9 +6,8 @@
 .Nd Turn a macOS desktop into KDE with the selected Plasma theme
 .Sh SYNOPSIS
 .Nm
-.Op Fl v | Fl -verbose
-.Op Fl V | Fl -version
-.Op Fl h | Fl -help
+.Op Fl v
+.Op Fl h Op Ar opt
 .Ar command
 .Op Ar args
 .Sh DESCRIPTION
@@ -16,7 +15,7 @@
 replaces Apple's menu bar and Dock task strip on Apple silicon macOS
 27.2.1 (build \f(CR26B131\fR) with a KDE Plasma panel.
 The command also themes
-Finder, window buttons and icons, using Oxygen as the default theme.
+Finder, window buttons and icons, using Oxygen as the bundled default theme.
 .Pp
 While the panel runs, WindowServer makes no native menu-bar outputs and Apple's
 Dock draws no frames of its own.
@@ -26,49 +25,40 @@ services, Dock services and Mission Control remain running.
 Modules and parts toggle independently between active KDE replacements and
 native macOS surfaces.
 Running
-.Nm Cm off
+.Nm Cm 0
 stops active replacements and
 restores modified native surfaces.
 .Sh OPTIONS
-.Bl -tag -width 15n -compact
-.It Fl h , Fl -help
-Print the top-level command overview or subcommand help and exit.
-.It Fl v , Fl -verbose
-Print elapsed milliseconds for each setup step.
-.It Fl V , Fl -version
-Print the embedded runtime bundle identifier or development checkout notice and exit.
+.Bl -tag -width 10n -compact
+.It Fl h Op Ar opt
+Print the top-level command summary or usage for
+.Ar opt ,
+then exit.
+.It Fl v
+Print elapsed milliseconds for setup steps, or full theme logs and metrics.
+Works before or after
+.Ar command .
 .El
 .Sh COMMANDS
 .Ss Desktop lifecycle
-.Bl -tag -width Ds
-.It Nm Cm on
-Start \f(CRpanel\fR, \f(CRoverview\fR, \f(CRfinder\fR and \f(CRwindow-buttons\fR, and stop any active standalone \f(CRmenu-bar\fR or \f(CRdock\fR overrides.
+.Bl -tag -width 15n -compact
+.It Nm Cm 1
+Start \f(CRpanel\fR, \f(CRfinder\fR and \f(CRwindow-buttons\fR, and stop any active standalone \f(CRmenu-bar\fR or \f(CRdock\fR overrides.
 Active \f(CRfinder\fR preferences stay untouched, and \f(CRicon-theme\fR stays separate.
-.It Nm Cm off
+.It Nm Cm 0
 Stop active \f(CRmak4\fR modules and restore modified native macOS state.
 Modules already off are untouched, and \f(CRicon-theme\fR is restored separately.
-.It Nm Cm status
+.It Nm Fl s
 Check active modules and native surfaces without modifying state.
 Halted services show as \f(CRHALT\fR, untouched native surfaces as \f(CRNATV\fR, and missing native menu-bar outputs as \f(CRFAIL\fR.
-.It Nm Cm help Op Ar command
-Print the top-level overview or detailed usage for
-.Ar command .
-.It Nm Cm theme Op Fl v | Fl -verbose Op Cm status|list | Ar NAME Op Fl -decoration Ar DECO Op Fl -no-reload
-Show the active theme, list presets (\f(CRoxygen\fR, \f(CRbreeze\fR, \f(CRbreeze-dark\fR) or export runtime assets into
-.Pa \(ti/.local/share/mak4/assets/
-without recompiling.
-Pass
-.Fl v
-or
-.Fl -verbose
-for per-role paths,
-.Pa panel.json
-colours and full logs.
-Switching updates colour arrays in
-.Pa panel.json ,
-keeps all non-colour settings, and reloads active modules unless
-.Fl -no-reload
-is passed.
+.It Nm Fl h Op Ar opt
+Print the top-level summary or detailed usage for
+.Ar opt .
+.Nm
+.Ar opt
+.Fl h
+also prints usage for
+.Ar opt .
 .El
 .Pp
 Lifecycle tables show \f(CROK\fR, \f(CRNATV\fR, \f(CRHALT\fR and \f(CRFAIL\fR states, timing, peak RSS,
@@ -77,171 +67,131 @@ retained RSS and PIDs.
 and same-user task ports until restart.
 Colour is omitted outside terminals or
 with \f(CRNO_COLOR\fR.
-.Ss Panel and overview
+.Ss Panel, menu bar and Dock
 Most module commands accept
-.Cm on ,
-.Cm off
+.Cm 1 ,
+.Cm 0
 or
-.Cm status ,
+.Fl s ,
 defaulting to
-.Cm status .
+.Fl s .
 .Bl -tag -width Ds
-.It Nm Cm panel Op Cm on|off|status
-Replace Apple's menu bar and Dock with the composed KDE panel (tasks, Global Menu, System Tray, clock and KWin blur).
+.It Nm Fl p Op Cm 1|0|-s
+Replace Apple's menu bar and Dock with the composed KDE panel.
 Turning \f(CRpanel\fR on stops any active \f(CRmenu-bar\fR, retires native outputs and Dock frames, and prints the full module table.
-Turning \f(CRpanel\fR off restores native outputs and Dock frames;
-.Cm status
+Turning \f(CRpanel\fR off restores native outputs and Dock frames.
+.Fl s
 checks the live host, outputs, blur and Global Menu watcher.
-.It Nm Cm panel verify
-Run live panel status checks and verify native retirement invariants.
-Prints \f(CRmenubarOutputs\fR, \f(CRmenuBarAgentWindows\fR, \f(CRshownStatusWindows\fR, \f(CRcontrolCentreStatusWindows\fR and \f(CRretiredClocks\fR with \f(CRPASS:\fR or \f(CRERROR:\fR.
-.It Nm Cm panel size Op Ar POINTS
+With
+.Fl v
+(\f(CRmak4 -v -p -s\fR),
+.Fl s
+also prints native retirement metrics (\f(CRmenubarOutputs\fR, \f(CRmenuBarAgentWindows\fR, \f(CRshownStatusWindows\fR, \f(CRcontrolCentreStatusWindows\fR, \f(CRretiredClocks\fR).
+.It Nm Fl p Cm size Op Ar POINTS
 Read or save panel thickness from 20 to 256 points (default 48).
 Reloads an active panel when updated.
-.It Nm Cm overview Op Cm on|off|status
-Control the Mission Control wallpaper fade runtime in \f(CRWindowManager\fR.
-Requires administrator rights for
-.Cm on
-and
-.Cm off .
-.El
-.Ss Menu bar and Dock
-.Bl -tag -width Ds
-.It Nm Cm menu-bar Op Cm on|off|status
+.It Nm Fl m Op Cm 1|0|-s
 Control the standalone 24 pt KDE top bar configured by
 .Pa config/menubar.json .
 Retires \f(CRMenuBarAgent\fR and native menu-bar outputs while keeping Apple's Dock, printing the full module table.
 Refuses
-.Cm on
+.Cm 1
 while \f(CRpanel\fR runs.
-.It Nm Cm dock Op Cm on|off|status
+.It Nm Fl d Op Cm 1|0|-s
 Apply KDE styling to Apple's Dock when \f(CRpanel\fR is off, toggling all parts.
-.It Nm Cm dock verify
-Verify all active Dock parts (\f(CRbackground\fR, \f(CRfinder-icon\fR, \f(CRtrash-icon\fR).
-.It Nm Cm dock test-layout
-Verify live Dock resize hooks.
-.It Nm Cm dock frames-retire
-Retire native Dock frame production.
-.It Nm Cm dock frames-restore
-Restore native Dock frame production.
-.It Nm Cm dock background Cm on|off|status Op Ar DIR
+.It Nm Fl d Cm background Cm 1|0|-s Op Ar DIR
 Style the Dock background from
 .Ar DIR
 (default
 .Pa assets/panel ) .
-.It Nm Cm dock finder-icon Cm on|off|status Op Ar IMAGE
+.It Nm Fl d Cm finder-icon Cm 1|0|-s Op Ar IMAGE
 Set the KDE logo on Finder's Dock tile.
-.It Nm Cm dock trash-icon Cm on|off|status Op Ar DIR
+.It Nm Fl d Cm trash-icon Cm 1|0|-s Op Ar DIR
 Set empty and full Trash Dock icons.
 .El
-.Ss Finder, window buttons and icon theme
+.Ss Finder and window buttons
 .Bl -tag -width Ds
-.It Nm Cm finder Op Cm on|off|status
+.It Nm Fl f Op Cm 1|0|-s
 Toggle all Finder customizations.
-.It Nm Cm finder preferences Cm on|off|status
+.It Nm Fl f Cm preferences Cm 1|0|-s
 Disable Finder animations, set search scope to the current folder, and skip \f(CR.DS_Store\fR on network and USB volumes.
 Restores saved settings on
-.Cm off ;
+.Cm 0 ;
 both
-.Cm on
+.Cm 1
 and
-.Cm off
+.Cm 0
 relaunch Finder.
-.It Nm Cm finder folder-previews Cm on|off|status
+.It Nm Fl f Cm folder-previews Cm 1|0|-s
 Draw live picture previews on plain folder icons in Finder without modifying files on disk.
-.It Nm Cm window-buttons Op Cm on|off|status
+.It Nm Fl b Op Cm 1|0|-s
 Theme close, minimize and maximize buttons across eligible Cocoa applications and start a session watcher for future launches (not persistent across reboots).
-.It Nm Cm window-buttons Cm on|off|status Ar APP ...
+.It Nm Fl b Cm 1|0|-s Ar APP ...
 Theme or restore only the named running applications.
-.It Nm Cm window-buttons Cm on|off|status Fl -pid Ar PID
+.It Nm Fl b Cm 1|0|-s Fl -pid Ar PID
 Theme or restore only process
 .Ar PID .
-.It Nm Cm icon-theme Op Cm on|off|status
-Theme application and folder icons in IconServices across restarts using saved backups, restarting Dock and Finder on
-.Cm on
+.El
+.Ss Themes and icons
+.Bl -tag -width Ds
+.It Nm Fl t Op Fl v Op Fl s | Fl -list | Ar NAME Op Fl -accent Ar COLOR Op Fl -decoration Ar DECO Op Fl -no-reload Op Fl -rebuild
+Inspect, list or switch themes (default
+.Fl s ) .
+Oxygen is the bundled default.
+Passing
+.Ar NAME
+switches to an installed theme, or searches KDE sources (\f(CRinvent.kde.org\fR and the KDE Store) when not installed locally.
+An exact or unique match is installed automatically, and similar matches are listed otherwise.
+Missing components are installed automatically from the same sources.
+.Pp
+Switching exports runtime assets into
+.Pa \(ti/.local/share/mak4/assets/
+without recompiling, updates colour arrays in
+.Pa panel.json ,
+keeps non-colour settings, and reloads active modules unless
+.Fl -no-reload
+is passed.
+Pass
+.Fl -rebuild
+to force re-exporting assets, and
+.Fl v
+for per-role paths,
+.Pa panel.json
+colours and full logs.
+.It Nm Fl t Fl -icons Op Cm 1|0|-s Op Ar NAME ...
+Theme application and folder icons across restarts.
+Applies or restores IconServices entries using saved backups, restarting Dock and Finder on
+.Cm 1
 and
-.Cm off .
-.Cm status
+.Cm 0 .
+.Fl s
 checks live cache bytes against backups without administrator rights.
-.It Nm Cm icon-theme Cm on|off|status Ar NAME ...
-Apply, restore or check only targets whose path contains
+When
+.Ar NAME ...
+is given, act only on targets whose path contains
 .Ar NAME
 (for example \f(CRFinder\fR).
-.It Nm Cm icon-theme verify Op Ar NAME ...
-Run the full byte-for-byte and measured-size cache audit.
-.It Nm Cm icon-theme list Op Ar NAME ...
-List configured theme targets and current backup state.
-.It Nm Cm icon-theme update Op Ar NAME ...
-Cover icon variants rendered since the theme was applied and reapply.
-.El
-.Ss Single icons
-Single-icon commands modify IconServices outside \f(CRicon-theme\fR.
-Keep printed
-backup directories for
-.Cm restore .
-.Bl -tag -width Ds
-.It Nm Cm app-icon set Ar APP Ar IMAGE_OR_DIR Op Ar BACKUP_DIR
-Replace one application icon (\f(CRAPP\fR is a \f(CR.app\fR path or bundle ID).
-Pass
-.Fl -size Cm small|large|match
-before
-.Ar APP
-(default \f(CRlarge\fR).
-.It Nm Cm app-icon reset Ar APP
-Reset
-.Ar APP
-to its bundle icon without needing a backup.
-.It Nm Cm app-icon update Ar BACKUP_DIR
-Cover newly cached variants for
-.Ar BACKUP_DIR .
-.It Nm Cm app-icon restore Ar BACKUP_DIR
-Restore saved icons from
-.Ar BACKUP_DIR .
-.It Nm Cm app-icon verify Ar BACKUP_DIR
-Verify cached bytes against
-.Ar BACKUP_DIR .
-.It Nm Cm app-icon verify-size Ar BACKUP_DIR
-Audit small-mode square pixel bounds.
-.It Nm Cm app-icon inspect Ar APP
-Show cached IconServices entries for
-.Ar APP .
-.It Nm Cm app-icon render Ar APP Ar OUTPUT.png
-Render the current IconServices icon for
-.Ar APP
-to PNG.
-.It Nm Cm app-icon refresh
-Restart Dock and Finder to reload icons.
-.It Nm Cm folder-icon set Op Ar IMAGE_OR_DIR Op Ar BACKUP_DIR
-Replace generic folder icons (default
-.Pa assets/icons/places/folder ) .
-Pass
-.Fl -fit Cm match|canvas
-and
-.Fl -for
+.It Nm Fl t Fl -folder Cm set Op Fl -fit Cm match|canvas Op Fl -for Ar TARGET Op Ar IMAGE_OR_DIR Op Ar BACKUP_DIR
+Replace folder, drive or type icons.
+The default image is
+.Pa assets/icons/places/folder ;
 .Ar TARGET
-(\f(CRfolder\fR, \f(CRtype:UTI\fR, or a path) before
-.Ar IMAGE_OR_DIR .
-.It Nm Cm folder-icon update Ar BACKUP_DIR
-Cover newly cached folder variants for
-.Ar BACKUP_DIR .
-.It Nm Cm folder-icon restore Ar BACKUP_DIR
+is \f(CRfolder\fR, \f(CRtype:UTI\fR, or a directory path.
+Saves a backup in
+.Ar BACKUP_DIR
+and reloads Dock and Finder automatically.
+.It Nm Fl t Fl -folder Cm restore Ar BACKUP_DIR
 Restore saved folder icons from
 .Ar BACKUP_DIR .
-.It Nm Cm folder-icon verify Ar BACKUP_DIR
-Verify cached folder bytes against
-.Ar BACKUP_DIR .
-.It Nm Cm folder-icon verify-size Ar BACKUP_DIR
-Audit matched body pixel bounds.
-.It Nm Cm folder-icon inspect Op Ar TARGET
-Show cached entries for
+Reloads Dock and Finder automatically.
+.It Nm Fl t Fl -folder Op Fl s Op Ar BACKUP_DIR | Ar TARGET
+Verify cached bytes or inspect entries.
+When given
+.Ar BACKUP_DIR ,
+compares live cache bytes against saved backups.
+Otherwise shows cached IconServices entries for
 .Ar TARGET
 (default \f(CRfolder\fR).
-.It Nm Cm folder-icon render Ar OUTPUT.png Op Ar SIZE Op Ar TARGET
-Render the current IconServices icon for
-.Ar TARGET
-to PNG.
-.It Nm Cm folder-icon refresh
-Restart Dock and Finder to reload icons.
 .El
 .Sh ENVIRONMENT
 .Bl -tag -width Ds
@@ -251,10 +201,16 @@ Plasma theme name or directory.
 KDE icon theme name or directory.
 .It Ev MAK4_COLOR_SCHEME
 KDE colour scheme name or file.
-.It Ev MAK4_DATA_DIR
-Override data directory for KDE themes, icons and colour schemes.
 .It Ev MAK4_LOOK_AND_FEEL
 Plasma look-and-feel package supplying \f(CRplasmarc\fR and \f(CRkdeglobals\fR defaults.
+.It Ev MAK4_DATA_DIR
+Override data directory for KDE themes, icons and colour schemes.
+.It Ev MAK4_KDE_STORE_URL
+Override the KDE Store base URL used for theme searches and downloads.
+.It Ev MAK4_CONFIG_DIR
+Override the settings directory containing
+.Pa panel.json
+(defaults to \f(CR\(ti/Library/Application Support/mak4\fR).
 .It Ev MAK4_MENU_CONFIG
 Explicit JSON configuration file for \f(CRpanel\fR or \f(CRmenu-bar\fR sessions and previews.
 .It Ev MAK4_PANEL_EXCLUDE
@@ -262,7 +218,7 @@ Comma-separated bundle identifiers using accessibility menu fallback instead of 
 .It Ev NO_COLOR
 Disable ANSI colour in status tables.
 .It Ev MAK4_TIMING
-When \f(CR1\fR, print millisecond phase timings to standard error during \f(CRon\fR and \f(CRoff\fR.
+When \f(CR1\fR, print millisecond phase timings to standard error during \f(CR1\fR and \f(CR0\fR.
 .It Ev MAK4_ROOT
 Override the \f(CRmak4\fR root directory containing \f(CRbuild\fR, \f(CRconfig\fR, \f(CRthemes\fR and \f(CRassets\fR.
 .It Ev MAK4_RUNTIME_DIR
@@ -296,8 +252,6 @@ Panel process records and logs.
 Session record for \f(CRwindow-buttons\fR watcher.
 .It Pa $TMPDIR/mak4/window-buttons.log
 Log output from \f(CRwindow-buttons\fR watcher.
-.It Pa $TMPDIR/mak4/overview/
-Overview active marker.
 .It Pa $TMPDIR/mak4/menu-bar-host/
 Standalone menu-bar host records, status-owner state and logs.
 .It Pa /var/run/mak4/
@@ -309,18 +263,19 @@ Nonzero on invalid arguments, missing runtime components,
 failed operations or failed status checks.
 .Sh EXAMPLES
 .Bd -literal -offset indent
-mak4 on
-mak4 status
-mak4 theme status
-mak4 dock trash-icon off
-mak4 menu-bar on
-mak4 menu-bar off
-mak4 panel verify
-mak4 finder preferences status
-mak4 window-buttons on Finder
-mak4 icon-theme on Finder
-mak4 panel size 64
-mak4 off
+mak4 1
+mak4 -s
+mak4 -t breeze
+mak4 -t -s
+mak4 -d trash-icon 0
+mak4 -m 1
+mak4 -m 0
+mak4 -v -p -s
+mak4 -f preferences -s
+mak4 -b 1 Finder
+mak4 -t --icons 1 Finder
+mak4 -p size 64
+mak4 0
 .Ed
 .Sh SEE ALSO
 .Xr mak4-blur 7 ,
@@ -337,12 +292,13 @@ The panel is experimental.
 Dock and Finder runtime commands.
 .Pp
 Some components require Accessibility permission or administrator access.
-Runtime loading also requires SIP and library-validation settings compatible
-with the loader.
-Keep AMFI enabled because disabling AMFI can break Firefox
-and LibreWolf;
-.Nm Cm off
-does not alter boot arguments.
+Runtime loading requires SIP disabled, \f(CR-arm64e_preview_abi\fR in \f(CRboot-args\fR,
+and \f(CRDisableLibraryValidation\fR enabled in
+.Pa /Library/Preferences/com.apple.security.libraryvalidation.plist .
+AMFI stays enabled without an AMFI bypass boot argument;
+.Nm Cm 0
+does not
+alter boot arguments or system preferences.
 .Pp
 Regular applications receive the Global Menu runtime unless listed in
 \f(CRMAK4_PANEL_EXCLUDE\fR.

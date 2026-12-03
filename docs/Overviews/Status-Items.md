@@ -14,6 +14,8 @@ arbitrary app code into the panel or add features during this migration.
 
 Unfinished work follows implementation order.
 
+### Transport and capability handoff
+
 1. [ ] **Sandboxed pixel and control transport.** Establish direct capability
    transport for pixels, layout, input and control. Pixel-service access alone
    is insufficient: the owner needs a working return path. Admit the smallest
@@ -52,41 +54,45 @@ Unfinished work follows implementation order.
    restart requests a controller rebind from published owner metadata, including
    owners without native status windows.
 
-   Width, surface metadata and withdrawal messages share the authenticated
-   owner-to-host stream. Bound owners' legacy publications are ignored, so an
-   old notification cannot remove the replacement's current content.
+### Owner stream and transport verification
 
-   Failed queue delivery retains unpublished metadata and coalesces a delayed retry;
-   a dead host permits legacy announcements to initiate rebinding.
-   A live capability admits layout and input only through the owner receiver.
-   Queued legacy commands cannot change replacement slots.
+Width, surface metadata and withdrawal messages share the authenticated
+owner-to-host stream. Bound owners' legacy publications are ignored, so an
+old notification cannot remove the replacement's current content.
 
-   A frame received before its metadata is rejected with an authenticated retry
-   command. The owner invalidates that frame's publication cache and republishes
-   metadata and width, so an enqueued but rejected frame cannot remain suppressed.
-   A full owner control queue leaves host layouts uncommitted. One delayed retry
-   per current endpoint requests fresh geometry; input actions are never replayed.
+Failed queue delivery retains unpublished metadata and coalesces a delayed retry;
+a dead host permits legacy announcements to initiate rebinding.
+A live capability admits layout and input only through the owner receiver.
+Queued legacy commands cannot change replacement slots.
 
-   Pixel-rejection commands deferred by that queue coalesce into an owner-wide
-   frame invalidation. Endpoint replacement and host cancellation suppress
-   delayed callbacks without retaining pointers to retired endpoint records.
+A frame received before its metadata is rejected with an authenticated retry
+command. The owner invalidates that frame's publication cache and republishes
+metadata and width, so an enqueued but rejected frame cannot remain suppressed.
+A full owner control queue leaves host layouts uncommitted. One delayed retry
+per current endpoint requests fresh geometry; input actions are never replayed.
 
-   `make test-status-transport AUTO_INSTALL=0` covers authenticated layout and
-   input, failed handshakes, endpoint and publisher replacement, queue pressure,
-   rejected frames and cleanup. Both sandbox profiles deny named lookup and
-   registration; graphics initialize before sandboxing.
+Pixel-rejection commands deferred by that queue coalesce into an owner-wide
+frame invalidation. Endpoint replacement and host cancellation suppress
+delayed callbacks without retaining pointers to retired endpoint records.
 
-   `make test-status-transport-app AUTO_INSTALL=0` loads the AppKit runtime
-   after sandboxing. Existing and newly windowless buttons publish cell pixels
-   and retain actions, event masks, accessibility and menu cancellation.
-   Activation restores the prior currentEvent; off restores both native buttons.
-   Queued legacy layouts cannot alter a bound session.
+`make test-status-transport AUTO_INSTALL=0` covers authenticated layout and
+input, failed handshakes, endpoint and publisher replacement, queue pressure,
+rejected frames and cleanup. Both sandbox profiles deny named lookup and
+registration; graphics initialize before sandboxing.
 
-   An absent receiver preserves native construction; later configuration checks
-   availability again. Installed host replacement preserves records and seven
-   tray slots. Sound accessibility opens one popup; Escape restores focus.
-   Broader live interaction acceptance remains required. Hosted items remain
-   the fallback when the capability handshake fails.
+`make test-status-transport-app AUTO_INSTALL=0` loads the AppKit runtime
+after sandboxing. Existing and newly windowless buttons publish cell pixels
+and retain actions, event masks, accessibility and menu cancellation.
+Activation restores the prior currentEvent; off restores both native buttons.
+Queued legacy layouts cannot alter a bound session.
+
+An absent receiver preserves native construction; later configuration checks
+availability again. Installed host replacement preserves records and seven
+tray slots. Sound accessibility opens one popup; Escape restores focus.
+Broader live interaction acceptance remains required. Hosted items remain
+the fallback when the capability handshake fails.
+
+### Model-window and third-party retirement
 
 2. [ ] **Status model-window retirement.** Remove pre-existing native model
    windows and cover subclass initialization, window readers, replication,
@@ -126,6 +132,9 @@ Unfinished work follows implementation order.
    custom views, target and action, event masks, disabled state, menu tracking,
    popovers and cancellation. Retain the hosted fallback until replacement
    succeeds.
+
+### Containment, state and menu anchors
+
 4. [ ] **Tray containment geometry.** Port Plasma 6.8.2 panel containment
    getMargins, margin-area selection and CanFillArea handling before changing
    tray thickness. Resolve fixed margins from the selected panel SVG, bounded
@@ -144,6 +153,9 @@ Unfinished work follows implementation order.
    popup queries from host slots. Retire native model and anchor windows
    without creating another compositor producer. Remove redundant layout IPC while retaining native menu
    models, tracking, actions, cancellation and popup behavior.
+
+### Interim paths and acceptance
+
 7. [ ] **Interim paths and C migration.** Cover required owners, then delete hosted windows and obsolete layout protocols.
    Obsolete protocols include layer-context publication, distributed layout
    notifications and source geometry protocols. Remove hosted-source
@@ -151,7 +163,7 @@ Unfinished work follows implementation order.
    composition; preserve the native fade transaction.
 
    Eliminate the separate
-   overview blur producer through the [panel work](../../todo/blur.md).
+   overview blur producer through the [overview work](../../todo/overview.md).
    Move touched logic from status.c, panel-host.m, remote-view.m and retired icons.c
    into C modules with plain headers, using Objective-C where Cocoa requires that language.
 8. [ ] **Compatibility acceptance.** Complete drag reordering with saved
@@ -179,9 +191,9 @@ Never call CG/SLS client display APIs from WindowServer.
 Before changing live state, run `pgrep -fl 'panel-items panel'`. Clear inherited
 MAK4_PEAK, MAK4_MENU_CONFIG, MAK4_MENUBAR_RC, MAK4_ICONS_RC and MAK4_NO_RELAUNCH
 for tests. For each runtime change run focused behavioral regressions,
-`make test AUTO_INSTALL=0`, `make install`, installed `mak4 panel off/on`, and
+`make test AUTO_INSTALL=0`, `make install`, installed `mak4 -p 0/1`, and
 `/opt/homebrew/libexec/mak4/build/panel-items status`; preserve user
-windows and settings and restore test state. Use local validation, not GitHub Actions.
+windows and settings and restore test state. Use local validation.
 
 Cover failure followed by recovery, partial success, reentrancy, cancellation,
 repeated calls, removal, restart, PID reuse and runtime replacement. Preserve

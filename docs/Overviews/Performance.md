@@ -50,7 +50,7 @@ The controller records job peak RSS through wait4, without a measurement
 subprocess. Root commands also contribute their peak through the broker.
 
 `MAK4_PROFILE_PANEL=1` logs background, content, remote, display and commit durations;
-`panel status` reports animationFrames and animationMaxMs. These are own-process
+`panel -s` reports animationFrames and animationMaxMs. These are own-process
 timings, not whole-desktop measurements.
 
 Run `make test` for functional safeguards. Record the machine, scenario and
@@ -62,7 +62,7 @@ the status-owner log. Module jobs with `MAK4_PARTS` set write separate
 `panel-icons.time`, `panel-transport.time` and `panel-status.time` records.
 These isolate icon setup, host transport readiness and status adoption.
 
-Both **mak4 off** and **mak4 on** have a 500 ms budget.
+Both **mak4 0** and **mak4 1** have a 500 ms budget.
 
 ### File fingerprints
 
@@ -152,6 +152,6 @@ attempt, and saves each command's output under `build/probe/panel-command.*`.
 Authentication remains included in the whole-command measurement; report
 password-entry time separately when a prompt occurs.
 
-**make test-panel-startup** measures three installed **mak4 panel off** and
-**mak4 panel on** cycles with the same whole-command clock and budget.
+**make test-panel-startup** measures three installed **mak4 -p 0** and
+**mak4 -p 1** cycles with the same whole-command clock and budget.
 Other modules keep their current state. This check covers panel startup only.

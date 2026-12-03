@@ -19,15 +19,22 @@
 #include "util.h"
 #include "command.h"
 #include "theme.h"
-#include "theme-switch.h"
 
-enum { THEME_INVALID, THEME_APPLIED, THEME_PARTIAL, THEME_NONE };
+enum {
+	THEME_INVALID,
+	THEME_APPLIED,
+	THEME_PARTIAL,
+	THEME_NONE
+};
 
-enum { THEME_PREPARE = 1, THEME_UPDATE };
+enum {
+	THEME_PREPARE = 1,
+	THEME_UPDATE
+};
 
 struct theme_entry {
 	char *target, *image, *dir;
-	unsigned app:1;
+	unsigned app : 1;
 	int step, result;
 	pid_t pid;
 };
@@ -213,7 +220,7 @@ theme_backup_add(struct theme *theme, const char *dir)
 	if (!manifest_exists(dir))
 		return;
 	theme->backups = erealloc(theme->backups,
-	    (theme->nbackups + 1) * sizeof(*backup));
+	                          (theme->nbackups + 1) * sizeof(*backup));
 	backup = &theme->backups[theme->nbackups++];
 	memset(backup, 0, sizeof(*backup));
 	backup->dir = copy_string(dir);
@@ -239,7 +246,7 @@ theme_collect_backups(struct theme *theme, const char *directory)
 {
 	DIR *dir = opendir(directory);
 	struct dirent *entry;
-	struct vec names = {0};
+	struct vec names = { 0 };
 	char path[PATH_MAX];
 	size_t i;
 
@@ -275,7 +282,7 @@ theme_state(struct theme *theme, const char *dir)
 static void
 theme_load_backups(struct theme *theme, int all)
 {
-	struct vec args = {0};
+	struct vec args = { 0 };
 	char dir[PATH_MAX], legacy[PATH_MAX];
 	char *output, *line, *save = NULL, *tab;
 	size_t i;
@@ -310,9 +317,10 @@ theme_load_backups(struct theme *theme, int all)
 		if (!(tab = strchr(line, '\t')))
 			die("malformed theme backup status");
 		*tab++ = '\0';
-		state = !strcmp(line, "applied") ? THEME_APPLIED
-		    : !strcmp(line, "partial")   ? THEME_PARTIAL
-		    : !strcmp(line, "none")      ? THEME_NONE : THEME_INVALID;
+		state = !strcmp(line, "applied") ? THEME_APPLIED :
+		        !strcmp(line, "partial") ? THEME_PARTIAL :
+		        !strcmp(line, "none")    ? THEME_NONE :
+		                                   THEME_INVALID;
 		for (i = 0; i < theme->nbackups; i++)
 			if (!strcmp(theme->backups[i].dir, tab)) {
 				theme->backups[i].state = state;
@@ -352,8 +360,9 @@ theme_step(const char *name)
 		start = now;
 	if (mak4_env_on("MAK4_TIMING"))
 		fprintf(stderr, "icon theme %6.1f ms %s\n",
-		    (now.tv_sec - start.tv_sec) * 1e3 +
-		    (now.tv_nsec - start.tv_nsec) / 1e6, name);
+		        (now.tv_sec - start.tv_sec) * 1e3 +
+		                (now.tv_nsec - start.tv_nsec) / 1e6,
+		        name);
 }
 
 static int
@@ -369,9 +378,9 @@ theme_newer(const char *path, const struct timespec *time)
 		die("stat %s:", path);
 	if (!S_ISDIR(st.st_mode))
 		return S_ISREG(st.st_mode) &&
-		    (st.st_mtimespec.tv_sec > time->tv_sec ||
-		     (st.st_mtimespec.tv_sec == time->tv_sec &&
-		      st.st_mtimespec.tv_nsec > time->tv_nsec));
+		       (st.st_mtimespec.tv_sec > time->tv_sec ||
+		        (st.st_mtimespec.tv_sec == time->tv_sec &&
+		         st.st_mtimespec.tv_nsec > time->tv_nsec));
 	if (!(dir = opendir(path)))
 		die("open directory %s:", path);
 	while (!newer && (item = readdir(dir))) {
@@ -409,8 +418,9 @@ theme_tile_compare(const void *a, const void *b)
 	const struct theme_tile *left = a, *right = b;
 	int difference = strcmp(left->name, right->name);
 
-	return difference ? difference
-	    : (left->order > right->order) - (left->order < right->order);
+	return difference ? difference :
+	                    (left->order > right->order) -
+	                            (left->order < right->order);
 }
 
 static int
@@ -432,9 +442,9 @@ elevate1(char *const argv[])
 
 static int
 run_core(const char *core, const char *verb, const char *first,
-    struct vec *rest, int (*fn)(char *const *))
+         struct vec *rest, int (*fn)(char *const *))
 {
-	struct vec args = {0};
+	struct vec args = { 0 };
 	int rc;
 
 	vpush(&args, core);
@@ -450,7 +460,7 @@ run_core(const char *core, const char *verb, const char *first,
 static void
 theme_resolve(struct theme *theme, struct vec *pending)
 {
-	struct vec dirs = {0};
+	struct vec dirs = { 0 };
 	struct theme_tile *tiles = NULL, *tile, *owner = NULL;
 	struct theme_conflict *conflicts = NULL, *conflict;
 	FILE *file;
@@ -458,13 +468,13 @@ theme_resolve(struct theme *theme, struct vec *pending)
 	size_t ntiles = 0, nconflicts = 0, capacity = 0, i, j;
 
 	/*
-	 * States come from theme_apply's load; the store has not changed since.
-	 * Backups prepared since have no state and arrive in PENDING.
+	 * States come from theme_apply's load; the store has not changed
+	 * since. Backups prepared since have no state and arrive in PENDING.
 	 */
 	theme_collect_backups(theme, theme->state);
 	for (i = 0; i < theme->nbackups; i++)
 		if ((theme->backups[i].state == THEME_APPLIED ||
-		    theme->backups[i].state == THEME_PARTIAL) &&
+		     theme->backups[i].state == THEME_PARTIAL) &&
 		    !vec_has(pending, theme->backups[i].dir))
 			vpush(&dirs, theme->backups[i].dir);
 	vpushv(&dirs, (int)pending->n, pending->v);
@@ -478,7 +488,8 @@ theme_resolve(struct theme *theme, struct vec *pending)
 			name = strtok(line, sep);
 			if (!name || !strtok(NULL, sep) ||
 			    !(after = strtok(NULL, sep)))
-				die("malformed icon manifest in %s", dirs.v[i]);
+				die("malformed icon manifest in %s",
+				    dirs.v[i]);
 			tiles = erealloc(tiles, (ntiles + 1) * sizeof(*tile));
 			tile = &tiles[ntiles++];
 			tile->name = copy_string(name);
@@ -502,12 +513,13 @@ theme_resolve(struct theme *theme, struct vec *pending)
 		if (!strcmp(owner->dir, tile->dir) ||
 		    !strcmp(owner->after, tile->after))
 			continue;
-		for (j = 0; j < nconflicts &&
-		    strcmp(conflicts[j].dir, tile->dir); j++)
+		for (j = 0;
+		     j < nconflicts && strcmp(conflicts[j].dir, tile->dir);
+		     j++)
 			;
 		if (j == nconflicts) {
-			conflicts = erealloc(conflicts,
-			    (++nconflicts) * sizeof(*conflict));
+			conflicts = erealloc(
+				conflicts, (++nconflicts) * sizeof(*conflict));
 			memset(&conflicts[j], 0, sizeof(*conflict));
 			conflicts[j].dir = tile->dir;
 		}
@@ -519,15 +531,15 @@ theme_resolve(struct theme *theme, struct vec *pending)
 	for (i = 0; i < nconflicts; i++) {
 		conflict = &conflicts[i];
 		if (run_core(theme->core, "forget", conflict->dir,
-		    &conflict->names, run_inherit))
+		             &conflict->names, run_inherit))
 			die("could not resolve shared theme bitmaps");
 		printf("shared: %s gives %zu bitmap(s) to ",
-		    strrchr(conflict->dir, '/') + 1, conflict->names.n);
+		       strrchr(conflict->dir, '/') + 1, conflict->names.n);
 		qsort(conflict->owners.v, conflict->owners.n,
-		    sizeof(*conflict->owners.v), mak4_name_cmp);
+		      sizeof(*conflict->owners.v), mak4_name_cmp);
 		for (j = 0; j < conflict->owners.n; j++)
 			if (!j || strcmp(conflict->owners.v[j],
-			    conflict->owners.v[j - 1]))
+			                 conflict->owners.v[j - 1]))
 				printf("%s ", conflict->owners.v[j]);
 		putchar('\n');
 		vfree(&conflict->names);
@@ -545,14 +557,17 @@ theme_prepare(struct theme *theme, struct theme_entry *entry)
 {
 	if (entry->step == THEME_UPDATE)
 		return spawn_exec(
-		    (char *[]){theme->core, "update", entry->dir, NULL},
-		    -2, -1);
+			(char *[]){ theme->core, "update", entry->dir, NULL },
+			-2, -1);
 	if (entry->app)
-		return spawn_exec((char *[]){theme->appcore, "prepare",
-		    entry->target, entry->image, entry->dir, "match", NULL},
-		    -2, -1);
-	return spawn_exec((char *[]){theme->core, "prepare", entry->image,
-	    entry->dir, "match", entry->target, NULL}, -2, -1);
+		return spawn_exec((char *[]){ theme->appcore, "prepare",
+		                              entry->target, entry->image,
+		                              entry->dir, "match", NULL },
+		                  -2, -1);
+	return spawn_exec((char *[]){ theme->core, "prepare", entry->image,
+	                              entry->dir, "match", entry->target,
+	                              NULL },
+	                  -2, -1);
 }
 
 static size_t
@@ -572,7 +587,7 @@ theme_wait_entries(struct theme *theme, size_t count)
 	for (j = 0; j < count; j++)
 		if (theme->entries[j].pid) {
 			theme->entries[j].result =
-			    wait_status(theme->entries[j].pid);
+				wait_status(theme->entries[j].pid);
 			theme->entries[j].pid = 0;
 		}
 }
@@ -580,7 +595,7 @@ theme_wait_entries(struct theme *theme, size_t count)
 static void
 theme_update_cached(struct theme *theme, struct vec *dirs)
 {
-	struct vec args = {0};
+	struct vec args = { 0 };
 	size_t i, j, workers;
 	pid_t *children;
 	int failed = 0;
@@ -637,21 +652,23 @@ theme_write(struct theme *theme, struct vec *dirs)
 	}
 	if (mak4_env_on("DRY_RUN")) {
 		for (i = 0; i < dirs->n; i++)
-			if (run_null((char *[]){theme->core, "check-size",
-			    dirs->v[i], NULL})) {
+			if (run_null((char *[]){ theme->core, "check-size",
+			                         dirs->v[i], NULL })) {
 				fprintf(stderr, "FAIL size audit: %s\n",
-				    dirs->v[i]);
+				        dirs->v[i]);
 				bad++;
 			}
 		printf("Dry run: %zu of %zu prepared targets pass the size "
-		    "audit.\n", dirs->n - bad, dirs->n);
+		       "audit.\n",
+		       dirs->n - bad, dirs->n);
 		return bad ? 1 : 0;
 	}
 	if (elevate_once() ||
 	    run_core(theme->core, "expand", NULL, dirs, run_null))
 		return 1;
 	/* As the user: replacements become tagged plain files apply clones. */
-	if ((rc = run_core(theme->core, "apply", NULL, dirs, theme_apply_once))) {
+	if ((rc = run_core(theme->core, "apply", NULL, dirs,
+	                   theme_apply_once))) {
 		theme_update_cached(theme, dirs);
 		rc = run_core(theme->core, "apply", NULL, dirs, elevate1);
 	}
@@ -662,7 +679,7 @@ theme_write(struct theme *theme, struct vec *dirs)
 
 static int
 theme_start_entry(struct theme *theme, struct theme_entry *entry,
-    size_t *skipped, int *failed)
+                  size_t *skipped, int *failed)
 {
 	struct stat fit;
 	char path[PATH_MAX], real[PATH_MAX], target[PATH_MAX];
@@ -672,8 +689,8 @@ theme_start_entry(struct theme *theme, struct theme_entry *entry,
 
 	entry->result = -1;
 	if (!dir_exists(entry->image)) {
-		fprintf(stderr, "skip %s: missing %s (run mak4 theme)\n",
-		    entry->target, entry->image);
+		fprintf(stderr, "skip %s: missing %s (run mak4 -t)\n",
+		        entry->target, entry->image);
 		return (*failed)++, 0;
 	}
 	if (entry->app && !dir_exists(entry->target)) {
@@ -688,16 +705,16 @@ theme_start_entry(struct theme *theme, struct theme_entry *entry,
 		snprintf(target, sizeof(target), "%s", entry->target);
 	}
 	if ((foreign = theme_foreign(theme, target))) {
-		printf("keep %s: already themed by %s\n",
-		    entry->target, foreign);
+		printf("keep %s: already themed by %s\n", entry->target,
+		       foreign);
 		return (*skipped)++, 0;
 	}
 	if ((has = dir_exists(entry->dir))) {
 		snprintf(path, sizeof(path), "%s/fit.txt", entry->dir);
 		stored = theme_line(path, 2);
 		snprintf(resolved, sizeof(resolved), "%s%s%s",
-		    *stored == '/' ? "" : theme->root,
-		    *stored == '/' ? "" : "/", stored);
+		         *stored == '/' ? "" : theme->root,
+		         *stored == '/' ? "" : "/", stored);
 		free(stored);
 		if (stat(path, &fit) < 0)
 			memset(&fit, 0, sizeof(fit));
@@ -707,9 +724,11 @@ theme_start_entry(struct theme *theme, struct theme_entry *entry,
 				remove_tree(entry->dir);
 				has = 0;
 			} else {
-				fprintf(stderr, "skip %s: icon or artwork "
-				    "changed; mak4 icon-theme off '%s' first\n",
-				    entry->target, entry->target);
+				fprintf(stderr,
+				        "skip %s: icon or artwork "
+				        "changed; mak4 -t --icons 0 '%s' "
+				        "first\n",
+				        entry->target, entry->target);
 				return (*failed)++, 0;
 			}
 		}
@@ -732,13 +751,13 @@ static int
 theme_apply(struct theme *theme)
 {
 	struct theme_entry *entry;
-	struct vec pending = {0};
+	struct vec pending = { 0 };
 	size_t i, active = 0, prepared = 0, skipped = 0, cpus = cpu_workers(0);
 	int failed = 0, rc;
 
 	if (geteuid() == 0)
-		die("run icon-theme as your login user; only cache writes are "
-		    "elevated");
+		die("run mak4 -t --icons as your login user; only cache "
+		    "writes are elevated");
 	theme_step("start");
 	mkdir_p(theme->state);
 	/* Every backup's state, once: resolve reuses them. */
@@ -746,7 +765,8 @@ theme_apply(struct theme *theme)
 	theme_step("states");
 	for (i = 0; i < theme->nentries; i++)
 		if (theme_start_entry(theme, &theme->entries[i], &skipped,
-		    &failed) && ++active == cpus) {
+		                      &failed) &&
+		    ++active == cpus) {
 			theme_wait_entries(theme, i + 1);
 			active = 0;
 		}
@@ -764,13 +784,14 @@ theme_apply(struct theme *theme)
 		}
 		if (entry->result) {
 			fprintf(stderr, "skip %s: %s failed\n", entry->target,
-			    entry->step == THEME_UPDATE ? "update" : "prepare");
+			        entry->step == THEME_UPDATE ? "update" :
+			                                      "prepare");
 			failed++;
 			continue;
 		}
 		printf("ready %s -> %s (%zu bitmaps)\n", entry->target,
-		    theme_image_label(entry->image, theme->root),
-		    theme_bitmap_count(entry->dir));
+		       theme_image_label(entry->image, theme->root),
+		       theme_bitmap_count(entry->dir));
 		vpush(&pending, entry->dir);
 		prepared++;
 	}
@@ -781,7 +802,7 @@ theme_apply(struct theme *theme)
 	rc = theme_write(theme, &pending);
 	theme_step("written");
 	printf("Themed %zu targets; %zu kept or not installed; %d failed.\n",
-	    prepared, skipped, failed);
+	       prepared, skipped, failed);
 	vfree(&pending);
 	return !!(rc || failed);
 }
@@ -789,7 +810,7 @@ theme_apply(struct theme *theme)
 static int
 theme_restore(struct theme *theme)
 {
-	struct vec dirs = {0};
+	struct vec dirs = { 0 };
 	size_t i;
 	int rc;
 
@@ -817,7 +838,7 @@ theme_verify(struct theme *theme)
 
 	theme_load_backups(theme, 0);
 	snprintf(dir, sizeof(dir), "%s/mak4-verify.XXXXXX",
-	    tmp && *tmp ? tmp : "/tmp");
+	         tmp && *tmp ? tmp : "/tmp");
 	if (!mkdtemp(dir))
 		die("mkdtemp:");
 	for (i = 0; i < theme->nentries; i++) {
@@ -828,11 +849,11 @@ theme_verify(struct theme *theme)
 			continue;
 		snprintf(path, sizeof(path), "%s/%zu", dir, i);
 		if ((fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
-		    0600)) < 0)
+		               0600)) < 0)
 			die("open %s:", path);
-		entry->pid = spawn_exec(
-		    (char *[]){theme->core, "verify-size", entry->dir, NULL},
-		    fd, fd);
+		entry->pid = spawn_exec((char *[]){ theme->core, "verify-size",
+		                                    entry->dir, NULL },
+		                        fd, fd);
 		close(fd);
 		if (++active == cpus) {
 			theme_wait_entries(theme, i + 1);
@@ -848,12 +869,13 @@ theme_verify(struct theme *theme)
 			snprintf(path, sizeof(path), "%s/%zu", dir, i);
 			output = read_text(path);
 			printf("FAIL %s\n%s", entry->target,
-			    output ? output : "");
+			       output ? output : "");
 			free(output);
 			bad++;
 		} else if (theme_state(theme, entry->dir) != THEME_APPLIED) {
 			printf("FAIL %s\nUncovered live icon cache entries; "
-			    "run mak4 icon-theme update.\n", entry->target);
+			       "run mak4 -t --icons 1.\n",
+			       entry->target);
 			bad++;
 		} else {
 			good++;
@@ -861,14 +883,15 @@ theme_verify(struct theme *theme)
 	}
 	remove_tree(dir);
 	printf("verify: %zu targets pass the byte-for-byte and measured-size "
-	    "audit; %zu fail.\n", good, bad);
+	       "audit; %zu fail.\n",
+	       good, bad);
 	return !!bad;
 }
 
 int
 theme_run(const char *root, const char *verb, int argc, char **argv)
 {
-	struct theme theme = {0};
+	struct theme theme = { 0 };
 	const char *env, *slash, *suffix;
 	size_t i, len;
 	int rc = 0;
@@ -885,8 +908,9 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 		slash = strrchr(theme.table, '/');
 		slash = slash ? slash + 1 : theme.table;
 		suffix = strrchr(slash, '.');
-		len = suffix && suffix != slash && !strcmp(suffix, ".tsv")
-		    ? (size_t)(suffix - slash) : strlen(slash);
+		len = suffix && suffix != slash && !strcmp(suffix, ".tsv") ?
+		              (size_t)(suffix - slash) :
+		              strlen(slash);
 		if (!mak4_backups_dir(root, bdir, sizeof(bdir)))
 			snprintf(bdir, sizeof(bdir), "%s/backups", root);
 		theme.state = pathf("%s/%.*s-theme", bdir, (int)len, slash);
@@ -917,18 +941,21 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 			int st = has ? theme_state(&theme, e->dir) : 0;
 
 			if (list)
-				printf("%-8s %-60s %s\n", !has ? "-"
-				    : st == THEME_APPLIED ? "applied" : "backup",
-				    e->target, theme_image_label(e->image, root));
+				printf("%-8s %-60s %s\n",
+				       !has                ? "-" :
+				       st == THEME_APPLIED ? "applied" :
+				                             "backup",
+				       e->target,
+				       theme_image_label(e->image, root));
 			else if ((!e->app || dir_exists(e->target)) && has &&
-			    st != THEME_APPLIED) {
+			         st != THEME_APPLIED) {
 				printf("Cache mismatch: %s\n", e->target);
 				rc = 1;
 			}
 		}
 		if (!list)
-			puts(rc ? "Icon cache differs from the theme."
-			    : "Icon cache matches the theme.");
+			puts(rc ? "Icon cache differs from the theme." :
+			          "Icon cache matches the theme.");
 	} else {
 		die("unknown theme command: %s", verb);
 	}
@@ -948,11 +975,4 @@ theme_run(const char *root, const char *verb, int argc, char **argv)
 	free(theme.core);
 	free(theme.appcore);
 	return rc;
-}
-
-int
-theme_switch_run(const char *root, const char *self, const char *settings,
-                 int argc, char **argv)
-{
-	return mak4_theme_switch(root, self, settings, argc, argv);
 }

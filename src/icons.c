@@ -1,5 +1,5 @@
-/* Single app and folder icons: argument parsing and lifecycle around the
- * native icon cores. Privileged writes go through the C root broker. */
+/* Single folder icons: argument parsing and lifecycle around the
+ * native icon core. Privileged writes go through the C root broker. */
 #define _DARWIN_C_SOURCE
 
 #include <dirent.h>
@@ -17,47 +17,26 @@
 #include "icons.h"
 #include "util.h"
 
-#define LEN(a) (sizeof(a) / sizeof(*(a)))
-
-static void
-app_usage(FILE *out)
-{
-	fputs("usage: mak4 app-icon <command> [<args>]\n\n"
-	      "Changes rendered application icons in the IconServices cache.\n"
-	      "APP is a .app path or bundle ID; set, reset and restore elevate.\n\n"
-	      "Commands:\n"
-	      "   set [--size small|large|match] APP IMAGE|DIR [BACKUP_DIR]\n"
-	      "                              Replace icon (default size: large)\n"
-	      "   reset APP                  Reset app to its own bundle icon\n"
-	      "   update BACKUP_DIR          Cover newly cached icon variants\n"
-	      "   restore BACKUP_DIR         Restore icons from backup\n"
-	      "   verify BACKUP_DIR          Verify cached bytes against backup\n"
-	      "   verify-size BACKUP_DIR     Audit small-mode square pixel bounds\n"
-	      "   inspect APP                Show cached icon entries for APP\n"
-	      "   render APP OUTPUT.png      Render current IconServices icon\n"
-	      "   refresh                    Restart Dock and Finder to reload\n\n"
-	      "Sizes: large (full canvas), match (fit cached body), small (Settings bounds).\n",
-	      out);
-}
-
 static void
 folder_usage(FILE *out)
 {
-	fputs("usage: mak4 folder-icon <command> [<args>]\n\n"
-	      "Changes folder, drive and place icons in the IconServices cache.\n"
-	      "Default IMAGE is assets/icons/places/folder; set, update and restore elevate.\n\n"
+	fputs("usage: mak4 -t --folder [set | restore | -s] [<args>]\n\n"
+	      "Changes folder, drive and place icons in the IconServices "
+	      "cache (default: -s).\n"
+	      "Default IMAGE is assets/icons/places/folder; set and restore "
+	      "elevate.\n\n"
 	      "Commands:\n"
-	      "   set [--fit match|canvas] [--for TARGET] [IMAGE|DIR] [BACKUP_DIR]\n"
-	      "                              Replace icon (default fit: match)\n"
-	      "   update BACKUP_DIR          Cover newly cached folder variants\n"
-	      "   restore BACKUP_DIR         Restore icons from backup\n"
-	      "   verify BACKUP_DIR          Verify cached bytes against backup\n"
-	      "   verify-size BACKUP_DIR     Audit matched body pixel bounds\n"
-	      "   inspect [TARGET]           Show cached entries (default: folder)\n"
-	      "   render OUTPUT.png [SIZE [TARGET]]\n"
-	      "                              Render current IconServices icon\n"
-	      "   refresh                    Restart Dock and Finder to reload\n\n"
-	      "Targets: folder (plain folders), type:UTI (e.g. type:com.apple.home-folder),\n"
+	      "   set [--fit match|canvas] [--for TARGET] [IMAGE|DIR] "
+	      "[BACKUP_DIR]\n"
+	      "                              Replace icon (default fit: "
+	      "match), restart\n"
+	      "                              Dock and Finder\n"
+	      "   restore BACKUP_DIR         Restore icons, restart Dock and "
+	      "Finder\n"
+	      "   -s [BACKUP_DIR | TARGET]   Verify backup or inspect target "
+	      "(default: folder)\n\n"
+	      "Targets: folder (plain folders), type:UTI (e.g. "
+	      "type:com.apple.home-folder),\n"
 	      "         or a directory path (e.g. /).\n",
 	      out);
 }
@@ -87,19 +66,6 @@ resolve_dir(const char *path)
 }
 
 static int
-run_args(const char *core, int argc, char **argv)
-{
-	struct vec a = { 0 };
-	int rc;
-
-	vpush(&a, core);
-	vpushv(&a, argc, argv);
-	rc = run_inherit(vargv(&a));
-	vfree(&a);
-	return rc;
-}
-
-static int
 elevate_backup(const char *core, const char *verb, const char *backup)
 {
 	return elevate_run(
@@ -115,93 +81,6 @@ apply_verify(const char *core, const char *backup)
 	return rc ? rc :
 	            run_inherit((char *[]){ (char *)core, "verify",
 	                                    (char *)backup, NULL });
-}
-
-static int
-finish_apply(const char *core, const char *kind, const char *backup)
-{
-	char *resolved = resolve_dir(backup);
-	int rc;
-
-	if (!resolved)
-		return 1;
-	if (!(rc = apply_verify(core, resolved)))
-		printf("Applied. Keep this backup to undo: %s\n"
-		       "Run mak4 %s refresh to reload Dock and Finder "
-		       "icons.\n",
-		       resolved, kind);
-	free(resolved);
-	return rc;
-}
-
-static int
-require_user(const char *cmd)
-{
-	if (geteuid() != 0)
-		return 0;
-	fprintf(stderr,
-	        "Run %s as your normal login user; it elevates "
-	        "only the cache write.\n",
-	        cmd);
-	return 1;
-}
-
-/* Returns 1 if matched, 0 on missing value, -1 if arg does not match opt. */
-static int
-take_opt(int *i, int argc, char **argv, const char *opt, const char *missing,
-         const char **val)
-{
-	size_t n = strlen(opt);
-
-	if (!strcmp(argv[*i], opt)) {
-		if (*i + 1 >= argc)
-			return fprintf(stderr, "%s\n", missing), 0;
-		*val = argv[++(*i)];
-		return 1;
-	}
-	if (!strncmp(argv[*i], opt, n) && argv[*i][n] == '=') {
-		*val = argv[*i] + n + 1;
-		return 1;
-	}
-	return -1;
-}
-
-struct opt_spec {
-	const char *flag, *missing, **dst;
-};
-
-static int
-parse_opts(int argc, char **argv, const struct opt_spec *opts, size_t nopts,
-           struct vec *pos, const char *kind)
-{
-	int i, m;
-	size_t j;
-
-	for (i = 0; i < argc; i++) {
-		for (j = 0; j < nopts; j++)
-			if ((m = take_opt(&i, argc, argv, opts[j].flag,
-			                  opts[j].missing, opts[j].dst)) >= 0)
-				break;
-		if (j < nopts) {
-			if (!m) {
-				fprintf(stderr, "(see 'mak4 %s -h')\n", kind);
-				return 2;
-			}
-			continue;
-		}
-		if (!strcmp(argv[i], "--")) {
-			vpushv(pos, argc - i - 1, argv + i + 1);
-			break;
-		}
-		if (!strncmp(argv[i], "--", 2))
-			return fprintf(stderr,
-			               "mak4: unknown option '%s' (see 'mak4 "
-			               "%s -h')\n",
-			               argv[i], kind),
-			       2;
-		vpush(pos, argv[i]);
-	}
-	return 0;
 }
 
 /*
@@ -232,127 +111,31 @@ restart_apps(int quiet_stderr)
 }
 
 static int
-app_set(const char *root, const char *core, int argc, char **argv)
+finish_apply(const char *core, const char *backup)
 {
-	const char *size = "large";
-	const struct opt_spec opts[] = {
-		{ "--size", "mak4: --size needs small, large, or match",
-		  &size },
-	};
-	struct vec pos = { 0 }, a = { 0 };
-	char *backup = NULL;
+	char *resolved = resolve_dir(backup);
 	int rc;
 
-	if ((rc = parse_opts(argc, argv, opts, LEN(opts), &pos, "app-icon")))
-		goto out;
-	rc = 2;
-	if (strcmp(size, "small") && strcmp(size, "large") &&
-	    strcmp(size, "match")) {
-		fputs("mak4: --size must be small, large, or match "
-		      "(see 'mak4 app-icon -h')\n",
-		      stderr);
-		goto out;
+	if (!resolved)
+		return 1;
+	if (!(rc = apply_verify(core, resolved))) {
+		printf("Applied. Keep this backup to undo: %s\n", resolved);
+		restart_apps(1);
 	}
-	if (pos.n != 2 && pos.n != 3) {
-		fputs("mak4: app-icon set expects APP IMAGE|DIR [BACKUP_DIR] "
-		      "(see 'mak4 app-icon -h')\n",
-		      stderr);
-		goto out;
-	}
-	if (require_user("set")) {
-		rc = 1;
-		goto out;
-	}
-	backup = pos.n == 3 ? copy_string(pos.v[2]) : default_backup(root);
-	vpush(&a, core);
-	vpush(&a, "prepare");
-	vpush(&a, pos.v[0]);
-	vpush(&a, pos.v[1]);
-	vpush(&a, backup);
-	vpush(&a, size);
-	if (!strcmp(size, "small"))
-		vpushf(&a, "%s/profiles/macos14-settings.tsv", root);
-	rc = run_inherit(vargv(&a));
-	vfree(&a);
-	if (!rc)
-		rc = finish_apply(core, "app-icon", backup);
-out:
-	free(backup);
-	vfree(&pos);
+	free(resolved);
 	return rc;
 }
 
 static int
-app_reset(const char *core, int argc, char **argv)
+require_user(const char *cmd)
 {
-	struct vec a = { 0 }, names = { 0 };
-	char *output, *line, *save = NULL;
-	int rc;
-
-	if (argc != 2) {
-		fputs("mak4: app-icon reset expects APP "
-		      "(see 'mak4 app-icon -h')\n",
-		      stderr);
-		return 2;
-	}
-	if (require_user("reset"))
-		return 1;
-	(void)capture3((char *[]){ (char *)core, "reset-list", argv[1], NULL },
-	               0, 0, &output);
-	for (line = output ? strtok_r(output, "\n", &save) : NULL; line;
-	     line = strtok_r(NULL, "\n", &save))
-		if (*line)
-			vpush(&names, line);
-	free(output);
-	if (!names.n) {
-		fprintf(stderr,
-		        "No cache entries resolved for %s; nothing to "
-		        "reset.\n",
-		        argv[1]);
-		vfree(&names);
-		return 1;
-	}
-	vpush(&a, core);
-	vpush(&a, "reset-delete");
-	vpushv(&a, (int)names.n, names.v);
-	rc = elevate_run(vargv(&a), 0);
-	vfree(&a);
-	vfree(&names);
-	if (rc)
-		return rc;
-	restart_apps(1);
-	printf("Reset %s to its bundle icon; Dock and Finder reloaded. No "
-	       "backup needed.\n",
-	       argv[1]);
-	return 0;
-}
-
-static int
-icon_update(const char *core, const char *kind, int argc, char **argv)
-{
-	char *backup;
-	int rc;
-
-	if (argc != 2) {
-		fprintf(stderr,
-		        "mak4: %s update expects BACKUP_DIR "
-		        "(see 'mak4 %s -h')\n",
-		        kind, kind);
-		return 2;
-	}
-	if (require_user("update"))
-		return 1;
-	if (!(backup = resolve_dir(argv[1])))
-		return 1;
-	rc = run_inherit((char *[]){ (char *)core, "update", backup, NULL });
-	if (rc == 3)
-		rc = 0;
-	else if (!rc && !(rc = apply_verify(core, backup)))
-		printf("Updated %s. Run mak4 %s refresh to reload Dock and "
-		       "Finder icons.\n",
-		       backup, kind);
-	free(backup);
-	return rc;
+	if (geteuid() != 0)
+		return 0;
+	fprintf(stderr,
+	        "Run %s as your normal login user; it elevates "
+	        "only the cache write.\n",
+	        cmd);
+	return 1;
 }
 
 static int
@@ -372,28 +155,45 @@ icon_restore(const char *core, const char *kind, int argc, char **argv)
 		return 1;
 	rc = elevate_backup(core, "restore", resolved);
 	free(resolved);
-	if (!rc)
-		printf("Restored surviving cache entries. Run mak4 %s "
-		       "refresh.\n",
-		       kind);
+	if (!rc) {
+		puts("Restored surviving cache entries.");
+		restart_apps(1);
+	}
 	return rc;
 }
 
 static int
-icon_refresh(const char *kind, int argc, char **argv)
+icon_status(const char *core, const char *kind, int argc, char **argv)
 {
-	(void)argv;
-	if (argc != 1) {
+	char manifest[PATH_MAX];
+	char *resolved;
+	const char *arg;
+	int rc;
+
+	if (argc > 2) {
 		fprintf(stderr,
-		        "mak4: %s refresh takes no arguments "
+		        "mak4: %s -s takes at most BACKUP_DIR or TARGET "
 		        "(see 'mak4 %s -h')\n",
 		        kind, kind);
 		return 2;
 	}
-	if (require_user("refresh"))
-		return 1;
-	restart_apps(0);
-	return 0;
+	if (argc < 2)
+		return run_inherit(
+			(char *[]){ (char *)core, "inspect", "folder", NULL });
+	arg = argv[1];
+	if (dir_exists(arg) &&
+	    snprintf(manifest, sizeof(manifest), "%s/manifest.tsv", arg) <
+	            (int)sizeof(manifest) &&
+	    file_exists(manifest)) {
+		if (!(resolved = resolve_dir(arg)))
+			return 1;
+		rc = run_inherit(
+			(char *[]){ (char *)core, "verify", resolved, NULL });
+		free(resolved);
+		return rc;
+	}
+	return run_inherit(
+		(char *[]){ (char *)core, "inspect", (char *)arg, NULL });
 }
 
 static void
@@ -449,8 +249,8 @@ folder_applied(const char *root, const char *core, const char *target)
 	}
 	if (a.n > 2) {
 		(void)capture3(vargv(&a), 0, 0, &output);
-		for (line = output ? strtok_r(output, "\n", &save) : NULL; line;
-		     line = strtok_r(NULL, "\n", &save))
+		for (line = output ? strtok_r(output, "\n", &save) : NULL;
+		     line; line = strtok_r(NULL, "\n", &save))
 			if ((tab = strchr(line, '\t')) &&
 			    (*tab++ = '\0', !strcmp(line, "applied"))) {
 				found = copy_string(tab);
@@ -466,76 +266,98 @@ folder_applied(const char *root, const char *core, const char *target)
 static int
 folder_set(const char *root, const char *core, int argc, char **argv)
 {
-	const char *fit = "match", *target = "folder";
-	const struct opt_spec opts[] = {
-		{ "--fit", "mak4: --fit needs match or canvas", &fit },
-		{ "--for", "mak4: --for needs a target", &target },
-	};
-	struct vec pos = { 0 };
+	const char *fit = "match", *target = "folder", *pos[2] = { 0 };
 	char icons_dir[PATH_MAX];
-	char *image = NULL, *backup = NULL, *applied;
-	int rc;
+	char *image, *backup, *applied;
+	int i, npos = 0, rc;
 
-	if ((rc = parse_opts(argc, argv, opts, LEN(opts), &pos,
-	                     "folder-icon")))
-		goto out;
-	rc = 2;
+	for (i = 0; i < argc; i++) {
+		const char *a = argv[i], **dst, *miss;
+
+		if (!strcmp(a, "--")) {
+			while (++i < argc) {
+				if (npos < 2)
+					pos[npos] = argv[i];
+				npos++;
+			}
+			break;
+		}
+		if (!strcmp(a, "--fit") || !strncmp(a, "--fit=", 6)) {
+			dst = &fit;
+			miss = "match or canvas";
+		} else if (!strcmp(a, "--for") || !strncmp(a, "--for=", 6)) {
+			dst = &target;
+			miss = "a target";
+		} else if (!strncmp(a, "--", 2)) {
+			fprintf(stderr,
+			        "mak4: unknown option '%s' "
+			        "(see 'mak4 -t --folder -h')\n",
+			        a);
+			return 2;
+		} else {
+			if (npos < 2)
+				pos[npos] = a;
+			npos++;
+			continue;
+		}
+		if (a[5] == '=') {
+			*dst = a + 6;
+		} else if (i + 1 < argc) {
+			*dst = argv[++i];
+		} else {
+			fprintf(stderr,
+			        "mak4: %s needs %s\n"
+			        "(see 'mak4 -t --folder -h')\n",
+			        a, miss);
+			return 2;
+		}
+	}
 	if (strcmp(fit, "match") && strcmp(fit, "canvas")) {
 		fputs("mak4: --fit must be match or canvas "
-		      "(see 'mak4 folder-icon -h')\n",
+		      "(see 'mak4 -t --folder -h')\n",
 		      stderr);
-		goto out;
+		return 2;
 	}
-	if (pos.n > 2) {
-		fputs("mak4: folder-icon set takes at most IMAGE|DIR and "
-		      "BACKUP_DIR (see 'mak4 folder-icon -h')\n",
+	if (npos > 2) {
+		fputs("mak4: -t --folder set takes at most IMAGE|DIR and "
+		      "BACKUP_DIR (see 'mak4 -t --folder -h')\n",
 		      stderr);
-		goto out;
+		return 2;
 	}
-	if (!pos.n && strcmp(target, "folder")) {
+	if (!npos && strcmp(target, "folder")) {
 		fputs("mak4: IMAGE|DIR is required for --for targets "
-		      "(see 'mak4 folder-icon -h')\n",
+		      "(see 'mak4 -t --folder -h')\n",
 		      stderr);
-		goto out;
+		return 2;
 	}
-	if (require_user("set")) {
-		rc = 1;
-		goto out;
-	}
+	if (require_user("set"))
+		return 1;
 	if ((applied = folder_applied(root, core, target))) {
 		fprintf(stderr,
 		        "An icon for %s is already applied from %s.\n"
-		        "Run mak4 folder-icon restore on it first, or mak4 "
-		        "folder-icon update to cover new variants.\n",
+		        "Run mak4 -t --folder restore on it first.\n",
 		        target, applied);
 		free(applied);
-		rc = 1;
-		goto out;
+		return 1;
 	}
-	image = pos.n >= 1 ? copy_string(pos.v[0]) :
+	image = npos >= 1 ? copy_string(pos[0]) :
 	        mak4_asset_dir(root, "icons", icons_dir, sizeof(icons_dir)) ?
-	                     pathf("%s/places/folder", icons_dir) :
-	                     pathf("%s/assets/icons/places/folder", root);
-	backup = pos.n == 2 ? copy_string(pos.v[1]) : default_backup(root);
+	                    pathf("%s/places/folder", icons_dir) :
+	                    pathf("%s/assets/icons/places/folder", root);
+	backup = npos == 2 ? copy_string(pos[1]) : default_backup(root);
 	rc = run_inherit((char *[]){ (char *)core, "prepare", image, backup,
 	                             (char *)fit, (char *)target, NULL });
 	if (!rc)
-		rc = finish_apply(core, "folder-icon", backup);
-out:
+		rc = finish_apply(core, backup);
 	free(backup);
 	free(image);
-	vfree(&pos);
 	return rc;
 }
 
 static int
-is_icon_subcmd(int folder, const char *s)
+is_icon_subcmd(const char *s)
 {
-	return !strcmp(s, "set") || (!folder && !strcmp(s, "reset")) ||
-	       !strcmp(s, "update") || !strcmp(s, "restore") ||
-	       !strcmp(s, "refresh") || !strcmp(s, "verify") ||
-	       !strcmp(s, "verify-size") || !strcmp(s, "inspect") ||
-	       !strcmp(s, "render");
+	return !strcmp(s, "set") || !strcmp(s, "restore") || !strcmp(s, "-s");
 }
 
 static int
@@ -544,83 +366,38 @@ has_icon_help(int argc, char **argv)
 	int i;
 
 	for (i = 0; i < argc && strcmp(argv[i], "--"); i++)
-		if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help"))
+		if (!strcmp(argv[i], "-h"))
 			return 1;
 	return 0;
-}
-
-static int
-icon_command(const char *root, int folder, int argc, char **argv)
-{
-	const char *kind = folder ? "folder-icon" : "app-icon";
-	void (*usage)(FILE *) = folder ? folder_usage : app_usage;
-	char *core;
-	int rc, minimum = 0, maximum = 0;
-
-	if (!argc) {
-		usage(stderr);
-		return 1;
-	}
-	if (!strcmp(argv[0], "-h") || !strcmp(argv[0], "--help") ||
-	    (is_icon_subcmd(folder, argv[0]) &&
-	     has_icon_help(argc - 1, argv + 1))) {
-		usage(stdout);
-		return 0;
-	}
-	core = pathf("%s/build/%sicon-core", root, folder ? "folder" : "app");
-	if (!strcmp(argv[0], "set"))
-		rc = folder ? folder_set(root, core, argc - 1, argv + 1) :
-		              app_set(root, core, argc - 1, argv + 1);
-	else if (!folder && !strcmp(argv[0], "reset"))
-		rc = app_reset(core, argc, argv);
-	else if (!strcmp(argv[0], "update"))
-		rc = icon_update(core, kind, argc, argv);
-	else if (!strcmp(argv[0], "restore"))
-		rc = icon_restore(core, kind, argc, argv);
-	else if (!strcmp(argv[0], "refresh"))
-		rc = icon_refresh(kind, argc, argv);
-	else {
-		if (!strcmp(argv[0], "verify") ||
-		    !strcmp(argv[0], "verify-size"))
-			minimum = maximum = 2;
-		else if (!strcmp(argv[0], "inspect")) {
-			minimum = folder ? 1 : 2;
-			maximum = 2;
-		} else if (!strcmp(argv[0], "render")) {
-			minimum = folder ? 2 : 3;
-			maximum = folder ? 4 : 3;
-		}
-		if (!minimum) {
-			fprintf(stderr,
-			        "mak4: unknown %s command '%s' "
-			        "(see 'mak4 %s -h')\n",
-			        kind, argv[0], kind);
-			rc = 2;
-		} else if (argc < minimum || argc > maximum) {
-			fprintf(stderr,
-			        "mak4: invalid arguments for %s %s "
-			        "(see 'mak4 %s -h')\n",
-			        kind, argv[0], kind);
-			rc = 2;
-		} else if (folder && argc == 1) {
-			rc = run_args(core, 2,
-			              (char *[]){ "inspect", "folder" });
-		} else {
-			rc = run_args(core, argc, argv);
-		}
-	}
-	free(core);
-	return rc;
-}
-
-int
-app_icon(const char *root, int argc, char **argv)
-{
-	return icon_command(root, 0, argc, argv);
 }
 
 int
 folder_icon(const char *root, int argc, char **argv)
 {
-	return icon_command(root, 1, argc, argv);
+	const char *kind = "-t --folder";
+	char *core;
+	int rc;
+
+	if (argc &&
+	    (!strcmp(argv[0], "-h") ||
+	     (is_icon_subcmd(argv[0]) && has_icon_help(argc - 1, argv + 1)))) {
+		folder_usage(stdout);
+		return 0;
+	}
+	core = pathf("%s/build/foldericon-core", root);
+	if (!argc || !strcmp(argv[0], "-s")) {
+		rc = icon_status(core, kind, argc, argv);
+	} else if (!strcmp(argv[0], "set")) {
+		rc = folder_set(root, core, argc - 1, argv + 1);
+	} else if (!strcmp(argv[0], "restore")) {
+		rc = icon_restore(core, kind, argc, argv);
+	} else {
+		fprintf(stderr,
+		        "mak4: unknown %s command '%s' "
+		        "(see 'mak4 %s -h')\n",
+		        kind, argv[0], kind);
+		rc = 2;
+	}
+	free(core);
+	return rc;
 }

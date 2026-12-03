@@ -70,7 +70,7 @@ subprocess.
 Root commands also contribute their peak through the broker.
 .Pp
 \f(CRMAK4_PROFILE_PANEL=1\fR logs background, content, remote, display and commit durations;
-\f(CRpanel status\fR reports animationFrames and animationMaxMs.
+\f(CRpanel -s\fR reports animationFrames and animationMaxMs.
 These are own-process
 timings, not whole-desktop measurements.
 .Pp
@@ -87,9 +87,9 @@ Module jobs with \f(CRMAK4_PARTS\fR set write separate
 These isolate icon setup, host transport readiness and status adoption.
 .Pp
 Both
-.Sy mak4 off
+.Sy mak4 0
 and
-.Sy mak4 on
+.Sy mak4 1
 have a 500 ms budget.
 .Ss File fingerprints
 .Pa src/digest.h
@@ -197,9 +197,9 @@ password-entry time separately when a prompt occurs.
 .Pp
 .Sy make test-panel-startup
 measures three installed
-.Sy mak4 panel off
+.Sy mak4 Fl p Sy 0
 and
-.Sy mak4 panel on
+.Sy mak4 Fl p Sy 1
 cycles with the same whole-command clock and budget.
 Other modules keep their current state.
 This check covers panel startup only.

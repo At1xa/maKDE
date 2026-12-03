@@ -203,12 +203,12 @@ that window, since the layer alone does not identify a producer. An empty census
 still needs separate producer recreation and restoration checks before
 retirement can be accepted.
 
-**make test-panel-command** measures three installed **mak4 off** and **mak4 on**
+**make test-panel-command** measures three installed **mak4 0** and **mak4 1**
 cycles against 500 ms per command and saves the command logs in `build/probe/`.
 The test requires a running panel and restores the panel after each off attempt,
 including a failed off command. Run the test after building and installing.
-**make test-panel-startup** limits the cycles to **mak4 panel off** and
-**mak4 panel on**, preserving the state of other modules.
+**make test-panel-startup** limits the cycles to **mak4 -p 0** and
+**mak4 -p 1**, preserving the state of other modules.
 
 `build/native-menu-geometry-probe` records the foreground application's
 native menu bar and title bounds through accessibility.

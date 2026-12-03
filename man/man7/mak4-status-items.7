@@ -19,6 +19,7 @@ Do not move
 arbitrary app code into the panel or add features during this migration.
 .Ss Stages
 Unfinished work follows implementation order.
+.Ss Transport and capability handoff
 .Bl -enum
 .It
 [ ]
@@ -74,7 +75,8 @@ capabilities belonging to a different session or process lifetime.
 Host
 restart requests a controller rebind from published owner metadata, including
 owners without native status windows.
-.Pp
+.El
+.Ss Owner stream and transport verification
 Width, surface metadata and withdrawal messages share the authenticated
 owner-to-host stream.
 Bound owners' legacy publications are ignored, so an
@@ -119,6 +121,8 @@ Sound accessibility opens one popup; Escape restores focus.
 Broader live interaction acceptance remains required.
 Hosted items remain
 the fallback when the capability handshake fails.
+.Ss Model-window and third-party retirement
+.Bl -enum
 .It
 [ ]
 .Sy Status model-window retirement.
@@ -176,6 +180,9 @@ custom views, target and action, event masks, disabled state, menu tracking,
 popovers and cancellation.
 Retain the hosted fallback until replacement
 succeeds.
+.El
+.Ss Containment, state and menu anchors
+.Bl -enum
 .It
 [ ]
 .Sy Tray containment geometry.
@@ -212,6 +219,9 @@ Retire native model and anchor windows
 without creating another compositor producer.
 Remove redundant layout IPC while retaining native menu
 models, tracking, actions, cancellation and popup behavior.
+.El
+.Ss Interim paths and acceptance
+.Bl -enum
 .It
 [ ]
 .Sy Interim paths and C migration.
@@ -224,8 +234,8 @@ composition; preserve the native fade transaction.
 .Pp
 Eliminate the separate
 overview blur producer through the
-panel work
-.Pq Pa ../../todo/blur.md .
+overview work
+.Pq Pa ../../todo/overview.md .
 Move touched logic from status.c, panel-host.m, remote-view.m and retired icons.c
 into C modules with plain headers, using Objective-C where Cocoa requires that language.
 .It
@@ -266,10 +276,10 @@ Clear inherited
 MAK4_PEAK, MAK4_MENU_CONFIG, MAK4_MENUBAR_RC, MAK4_ICONS_RC and MAK4_NO_RELAUNCH
 for tests.
 For each runtime change run focused behavioral regressions,
-\f(CRmake test AUTO_INSTALL=0\fR, \f(CRmake install\fR, installed \f(CRmak4 panel off/on\fR, and
+\f(CRmake test AUTO_INSTALL=0\fR, \f(CRmake install\fR, installed \f(CRmak4 -p 0/1\fR, and
 \f(CR/opt/homebrew/libexec/mak4/build/panel-items status\fR; preserve user
 windows and settings and restore test state.
-Use local validation, not GitHub Actions.
+Use local validation.
 .Pp
 Cover failure followed by recovery, partial success, reentrancy, cancellation,
 repeated calls, removal, restart, PID reuse and runtime replacement.

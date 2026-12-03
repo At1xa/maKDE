@@ -2,7 +2,7 @@ KWin backdrop rendering and validation.
 
 ## Synopsis
 
-`mak4 panel on|off|status`
+`mak4 -p 1|0|-s`
 
 `scripts/windowserver kawase-on [STRENGTH SATURATION NOISE]`
 
@@ -193,6 +193,6 @@ equivalent and the number of partial copies. `kawase-trace` reports bounded rece
 
 ## See Also
 
-- [Panel tasks](../../todo/blur.md)
+- [Overview tasks](../../todo/overview.md)
 - [implementation map](Implementation)
 - [native analysis](Research)

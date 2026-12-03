@@ -31,7 +31,7 @@ and coalesces bursts before main-queue delivery. The host compares owners of
 layer-25 windows with `status.pids`.
 
 An owner not yet hosted receives the same **menubar-status on --pid** command
-used by **mak4 panel on**. Output goes to `status.log`; a successful PID enters
+used by **mak4 -p 1**. Output goes to `status.log`; a successful PID enters
 `status.pids`, so **panel off** also restores the new owner.
 Owners launched with `MAK4_PANEL_CHANNEL` are disposable fixtures and remain
 untouched by discovery.
