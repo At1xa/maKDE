@@ -13,6 +13,7 @@ struct kde_rgb {
 };
 
 struct kde_svg;
+struct vec;
 
 int kde_svg_parse_color(const char *spec, struct kde_rgb *out);
 void kde_svg_resolve_tray_colors(const char *plasma_colors,
@@ -23,20 +24,17 @@ void kde_svg_resolve_tray_colors(const char *plasma_colors,
 char *kde_svg_stylesheet_layered(const char *plasma_colors,
                                  const char *scheme_colors,
                                  const char *accent_spec);
-struct kde_svg *kde_svg_open_theme(const char *input, const char *rel_path,
-                                   const char *data_dir,
-                                   const char *colors_override, int full_sets);
+void kde_svg_theme_chain(const char *input, const char *data_dir,
+                         struct vec *chain);
 struct kde_svg *
 kde_svg_open_theme_layered(const char *input, const char *rel_path,
                            const char *data_dir, const char *plasma_colors,
-                           const char *scheme_colors, const char *accent_spec,
-                           int full_sets);
+                           const char *scheme_colors, const char *accent_spec);
 struct kde_svg *kde_svg_open_css(const char *svg_path, const char *css);
 struct kde_svg *kde_svg_open_icon(const char *svg_path, const char *css);
 void kde_svg_close(struct kde_svg *svg);
 void kde_svg_init_threads(void);
 
-char *kde_stylesheet(const char *colors_path, int full_sets);
 int kde_ini_get(const char *path, const char *group, const char *key,
                 char *out, size_t cap);
 
@@ -59,6 +57,6 @@ double kde_svg_hint(const struct kde_svg *svg, const char *pfx,
 void kde_svg_write_hints(FILE *tsv, const struct kde_svg *svg, const char *row,
                          const char *label, const char *pfx, const char *kind,
                          double dflt);
-void kde_svg_export_piece(const struct kde_svg *svg, FILE *tsv,
-                          const char *out_dir, const char *out_id,
-                          const char *src_id, int w, int h, int mirror_h);
+int kde_svg_export_piece(const struct kde_svg *svg, FILE *tsv,
+                         const char *out_dir, const char *out_id,
+                         const char *src_id, int w, int h, int mirror_h);

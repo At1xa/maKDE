@@ -28,7 +28,13 @@ extern id objc_alloc(Class);
 
 static unsigned initd, destd, raw_destd, ord_calls, w_deal, w_init, fl_deal;
 static unsigned fl_init, fl_act, fl_ins, t_rem, l_rem, dirty, trk_upd, sp_add;
-static unsigned sp_show, next_wid = 100;
+static unsigned sp_show, next_wid = 100, sw_calls, sw_seen, sw_deallocs;
+static unsigned sw_rest_seen;
+static id sw_test_bar;
+static void (*sw_orig_dealloc)(id, SEL);
+static CFStringRef sw_disp_key = CFSTR("LSDisplayName"),
+		   sw_path_key = CFSTR("LSBundlePath");
+static CGImageRef sw_cg_img;
 static Ivar init_iv;
 static uint32_t mcid = 42, l_mask, l_maskonly, l_wid;
 static void *l_reg;
@@ -71,10 +77,134 @@ mock_apps(int s UN, CFIndex m UN, const void **k UN, const void **v UN)
 {
 	return NULL;
 }
-static void
-mock_asn(CFTypeRef a UN, unsigned int *h, unsigned int *l)
+static unsigned char
+mock_asn(CFTypeRef a, unsigned int *h, unsigned int *l)
 {
-	*h = *l = 0;
+	unsigned int lo;
+
+	if (!a || CFGetTypeID(a) != CFNumberGetTypeID() ||
+	    !CFNumberGetValue((CFNumberRef)a, kCFNumberIntType, &lo))
+		return 0;
+	*h = 1;
+	*l = lo;
+	return 1;
+}
+static CFDictionaryRef
+mock_copyappinfo(int sid UN, CFTypeRef a, CFTypeRef attrs UN)
+{
+	unsigned int h, l;
+	const void *ks[3], *vs[3];
+	CFIndex n;
+
+	if (!mock_asn(a, &h, &l))
+		return NULL;
+	if (l == 101) {
+		ks[0] = sw_disp_key;
+		vs[0] = CFSTR("AlphaApp");
+		ks[1] = kCFBundleIdentifierKey;
+		vs[1] = CFSTR("com.example.alpha");
+		ks[2] = sw_path_key;
+		vs[2] = CFSTR("/Applications/Alpha.app");
+		n = 3;
+	} else {
+		ks[0] = kCFBundleNameKey;
+		vs[0] = CFSTR("BetaApp");
+		ks[1] = kCFBundleIdentifierKey;
+		vs[1] = CFSTR("com.example.beta");
+		n = 2;
+	}
+	return CFDictionaryCreate(NULL, ks, vs, n,
+	                          &kCFTypeDictionaryKeyCallBacks,
+	                          &kCFTypeDictionaryValueCallBacks);
+}
+static void
+mock_sw_dealloc(id s, SEL c)
+{
+	sw_deallocs++;
+	sw_orig_dealloc(s, c);
+}
+static void
+mock_sw_verify(id as_obj, int reenter)
+{
+	static const char *const exp_lbl[2] = { "AlphaApp", "BetaApp" };
+	static const char *const exp_bid[2] = { "com.example.alpha",
+	                                        "com.example.beta" };
+	id cur = MID(sw_test_bar, "tiles");
+	unsigned long i;
+
+	if (!LOAD(active)) {
+		CHECK(mak4_count(cur) == 4);
+		sw_rest_seen++;
+		if (reenter)
+			MV(as_obj, "_performAction");
+		return;
+	}
+	sw_calls++;
+	CHECK(mak4_count(cur) == 2);
+	for (i = 0; i < 2; i++) {
+		id t = mak4_at(cur, i), flt = sw_test_bar;
+		unsigned char ug = 1;
+		Psn *p;
+		char buf[64];
+
+		CHECK(!*(void **)((char *)t + 0x60));
+		CHECK(!strcmp(class_getName(object_getClass(t)),
+		              "MAK4SwitcherTile"));
+		p = MSG(Psn *, t, "psn");
+		CHECK(p && p->high == 1 && p->low == 101U + (unsigned)i);
+		CHECK(CFStringGetCString((CFStringRef)MID(t, "label"), buf,
+		                         sizeof(buf), kCFStringEncodingUTF8) &&
+		      !strcmp(buf, exp_lbl[i]));
+		CHECK(CFStringGetCString(
+			      (CFStringRef)MID(t, "bundleIdentifier"), buf,
+			      sizeof(buf), kCFStringEncodingUTF8) &&
+		      !strcmp(buf, exp_bid[i]));
+		CHECK(MSG(float, t, "progress") == -1.0f);
+		CHECK(MSG(int64_t, t, "screenTimeRestriction") == 0);
+		CHECK(MSG(unsigned char, t, "supportsExpose") == 1);
+		CHECK(MSG2(id, t,
+		           "getImage:glassCompositingFilter:", unsigned char *,
+		           &ug, id *, &flt) == (id)sw_cg_img &&
+		      !ug && !flt);
+		sw_seen++;
+	}
+	if (reenter)
+		MV(as_obj, "_performAction");
+}
+static id
+mock_is_init1(id s, SEL c UN, id arg UN)
+{
+	return s;
+}
+static id
+mock_is_desc(id s, SEL c UN, CGSize sz UN, double sc UN)
+{
+	return s;
+}
+static id
+mock_is_prep(id s UN, SEL c UN, id desc)
+{
+	return desc ? MID(NEW(K("IFImage")), "autorelease") : nil;
+}
+static CGImageRef
+mock_if_cgimage(id s UN, SEL c UN)
+{
+	return sw_cg_img;
+}
+static void
+mock_sw_show(id s, SEL c UN, unsigned char anim UN)
+{
+	mock_sw_verify(s, 1);
+}
+static void
+mock_sw_key(id s, SEL c UN, id list UN, id ev UN)
+{
+	mock_sw_verify(s, 0);
+}
+static void
+mock_sw_act(id s, SEL c UN)
+{
+	mock_sw_verify(s, 0);
 }
 static id
 init_fix(id self, SEL sel UN)
@@ -399,12 +529,27 @@ register_mock_classes(void)
 		{ "DOCKWindowTile", "willBeRemovedFromDock", (IMP)mock_bump,
 		  EV },
 		{ "DOCKWindowTile", "removeLayer", (IMP)mock_bump, EV },
-		{ "DOCKLabelLayer", "detach", (IMP)mock_noop, EV }
+		{ "DOCKLabelLayer", "detach", (IMP)mock_noop, EV },
+		{ "IFImage", "CGImage", (IMP)mock_if_cgimage,
+		  "^{CGImage=}16@0:8" },
+		{ "ISImageDescriptor", "initWithSize:scale:",
+		  (IMP)mock_is_desc, "@40@0:8{CGSize=dd}16d32" },
+		{ "ISIcon", "initWithURL:", (IMP)mock_is_init1, "@24@0:8@16" },
+		{ "ISIcon", "initWithBundleIdentifier:", (IMP)mock_is_init1,
+		  "@24@0:8@16" },
+		{ "ISIcon", "prepareImageForDescriptor:", (IMP)mock_is_prep,
+		  "@24@0:8@16" }
 	};
 	static const struct mspec fms[2] = { { "init", (IMP)mock_fl_init, EO },
 	                                     { "dealloc", (IMP)mock_fl_deal,
 		                               EV } };
-	Class ns = K("NSObject"), lc = K("CALayer"), bc, wc, cur = Nil;
+	Class ns = K("NSObject"), lc = K("CALayer"), bc, wc, tc, ac, cur = Nil;
+	static const struct mspec swms[3] = {
+		{ "show:", (IMP)mock_sw_show, EVB },
+		{ "bezelIconList:handleKeyboardEvent:", (IMP)mock_sw_key,
+		  EVOO },
+		{ "_performAction", (IMP)mock_sw_act, EV }
+	};
 	const char *p;
 	size_t i, j;
 
@@ -420,6 +565,14 @@ register_mock_classes(void)
 	CHECK(class_addIvar(wc, "wid", sizeof(uint32_t), 2, "I") &&
 	      class_addIvar(wc, "layer", sizeof(id), 3, "@"));
 	objc_registerClassPair(wc);
+	tc = objc_allocateClassPair(ns, "Tile", 0);
+	CHECK(tc && class_addIvar(tc, "_pad", 0x58, 3, "[88c]") &&
+	      class_addIvar(tc, "_layer", sizeof(id), 3, "@\"CALayer\""));
+	objc_registerClassPair(tc);
+	CHECK(ivar_getOffset(IV(tc, "_layer")) == 0x60);
+	ac = make_cls(ns, "ASAppSwitcher", swms, 3);
+	CHECK(class_addIvar(ac, "_processes", sizeof(id), 3, "@"));
+	objc_registerClassPair(ac);
 	for (i = 0; i < TEST_LEN(aux); i++) {
 		if (!cur || strcmp(class_getName(cur), aux[i].cls)) {
 			if (cur)
@@ -477,6 +630,7 @@ test_mask_stripping(void)
 
 	CHECK(new_er && rel_er && !new_er(&er) && er);
 	connection = mock_conn;
+	main_cid = mcid;
 	imp_s[0].original = (void *)mock_orig_mask;
 	imp_s[1].original = (void *)mock_orig_maskonly;
 	releaseregion = rel_er;
@@ -558,7 +712,12 @@ test_bar_disposal_and_restore(void)
 	   drag = NEW(CLS("TileDragWindow")), t_a = NEW(CLS("NSMutableArray")),
 	   d_a = NEW(CLS("NSMutableArray")), f_a = NEW(CLS("NSMutableArray")),
 	   m_a = NEW(CLS("NSMutableArray")), p1 = NEW(CLS("DOCKProcessTile")),
-	   w1 = NEW(CLS("DOCKWindowTile"));
+	   w1 = NEW(CLS("DOCKWindowTile")), as_obj = NEW(K("ASAppSwitcher")),
+	   procs = NEW(K("NSMutableArray"));
+	unsigned int v1 = 101, v2 = 102;
+	CFNumberRef asn1 = CFNumberCreate(NULL, kCFNumberIntType, &v1),
+		    asn2 = CFNumberCreate(NULL, kCFNumberIntType, &v2);
+	Method dm;
 	id w = ((id (*)(id, SEL, CGRect, uint32_t, uint32_t, uint64_t,
 	                int))objc_msgSend)(
 		MSG1(id, CLS("WALayerKitWindow"), "allocWithZone:", void *,
@@ -608,6 +767,13 @@ test_bar_disposal_and_restore(void)
 	MV1(f_a, "addObject:", id, p1);
 
 	dock = bar;
+	CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+	CGContextRef ctx = CGBitmapContextCreate(
+		NULL, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast);
+	CHECK(cs && ctx && (sw_cg_img = CGBitmapContextCreateImage(ctx)));
+	CGContextRelease(ctx);
+	CGColorSpaceRelease(cs);
+	sw_test_bar = bar;
 	floor_layer = IV(bc, "floorLayer");
 	bar_rect = IV(bc, "fLastBarRect");
 	bar_orientation = IV(bc, "barOrientation");
@@ -618,10 +784,17 @@ test_bar_disposal_and_restore(void)
 	window_cls = K("WALayerKitWindow");
 	sep_cls = K("DOCKSeparatorTile");
 	connection = mock_conn;
-	imp_s[4].original = (void *)mock_order;
+	main_cid = mcid;
+	order_window = mock_order;
 	runningapps = mock_apps;
 	asnparts = mock_asn;
+	copyappinfo = mock_copyappinfo;
+	displaynamekey = &sw_disp_key;
+	bundlepathkey = &sw_path_key;
 	applicationtype = foregroundtype = (const void **)&err;
+	MV1(procs, "addObject:", id, (id)asn1);
+	MV1(procs, "addObject:", id, (id)asn2);
+	object_setIvar(as_obj, IV(K("ASAppSwitcher"), "_processes"), procs);
 	for (i = 0; i < 16; i++)
 		object_setIvar(bar, IV(bc, init_ivs[i].iv), init_ivs[i].val);
 	memcpy((char *)bar + ivar_getOffset(IV(bc, "fTileGUIDS")), &guids,
@@ -640,6 +813,10 @@ test_bar_disposal_and_restore(void)
 			method_getImplementation(hook_s[i].method);
 	}
 	CHECK(!prepare_methods(bc, &err));
+	CHECK((dm = class_getInstanceMethod(K("MAK4SwitcherTile"),
+	                                    sel_registerName("dealloc"))));
+	sw_orig_dealloc = (void (*)(id, SEL))method_setImplementation(
+		dm, (IMP)mock_sw_dealloc);
 	old_wid = MSG(uint32_t, w, "wid");
 	for (i = 0; i < 3; i++)
 		MV(rel2[i], "release");
@@ -656,6 +833,12 @@ test_bar_disposal_and_restore(void)
 	CHECK(!mak4_count(t_a) && !mak4_count(d_a) && !mak4_count(f_a) &&
 	      mak4_count(m_a) == 1 && !CFSetGetCount(guids) &&
 	      !MID(bar, "writeTimer") && !dirty);
+
+	MV1(as_obj, "show:", unsigned char, 1);
+	MV2(as_obj, "bezelIconList:handleKeyboardEvent:", id, nil, id, nil);
+	MV(as_obj, "_performAction");
+	CHECK(sw_calls == 4 && sw_seen == 8 && sw_deallocs == 6 &&
+	      !mak4_count(MID(bar, "tiles")));
 
 	for (i = 1; i < NHOOKS; i++)
 		CHECK(!objc_alloc(K(hook_specs[i].cls)));
@@ -676,6 +859,9 @@ test_bar_disposal_and_restore(void)
 
 	restore_native(0);
 	STORE(active, 0);
+	CHECK(!K("MAK4SwitcherTile"));
+	MV1(as_obj, "show:", unsigned char, 0);
+	CHECK(sw_rest_seen == 2);
 	CHECK(!dock_lifecycle_retired() && !dirty && w_init == 2 &&
 	      bar_ivar(bar_window) &&
 	      MSG(uint32_t, bar_ivar(bar_window), "wid") != old_wid);
@@ -693,9 +879,16 @@ test_bar_disposal_and_restore(void)
 	MV(fl, "release");
 	CHECK(w_deal == 2 && fl_deal == 2);
 	CFRelease(guids);
+	CFRelease(asn1);
+	CFRelease(asn2);
+	MV(procs, "release");
+	MV(as_obj, "release");
 	for (i = 0; i < 9; i++)
 		MV(rel[i], "release");
 	dock = nil;
+	sw_test_bar = nil;
+	CGImageRelease(sw_cg_img);
+	sw_cg_img = NULL;
 }
 
 int

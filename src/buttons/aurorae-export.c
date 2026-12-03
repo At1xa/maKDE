@@ -63,6 +63,19 @@ find_rc_file(const char *theme_dir)
 	return best;
 }
 
+static double
+read_dim(const char *rc, const char *key, double dflt)
+{
+	static const char *const grps[2] = { "General", "Layout" };
+	char val[128];
+	int i;
+
+	for (i = 0; i < 2; i++)
+		if (kde_ini_get(rc, grps[i], key, val, sizeof(val)))
+			return strtod(val, NULL);
+	return dflt;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -78,13 +91,12 @@ main(int argc, char **argv)
 		{ "deactivated-center", "inactive-center", "active-center",
 		  NULL }
 	};
-	static const char *const darks[2] = { "", "_dark" };
 	const char *colors = NULL, *scheme_colors = NULL, *accent = NULL;
 	const char *pos[3];
-	char *css = NULL, *rc_path, val[128];
+	char *css = NULL, *rc_path;
 	struct kde_rgb rgb;
 	double bw = MAK4_BUTTON_LOGICAL_SIZE, bh = MAK4_BUTTON_LOGICAL_SIZE;
-	int i, npos = 0, k, s, scale, d;
+	int i, npos = 0, k, s, scale;
 
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "--colors") && i + 1 < argc)
@@ -117,12 +129,8 @@ main(int argc, char **argv)
 		css = kde_svg_stylesheet_layered(colors, scheme_colors,
 		                                 accent);
 	if ((rc_path = find_rc_file(pos[0]))) {
-		if (kde_ini_get(rc_path, "General", "ButtonWidth", val,
-		                sizeof(val)))
-			bw = strtod(val, NULL);
-		if (kde_ini_get(rc_path, "General", "ButtonHeight", val,
-		                sizeof(val)))
-			bh = strtod(val, NULL);
+		bw = read_dim(rc_path, "ButtonWidth", bw);
+		bh = read_dim(rc_path, "ButtonHeight", bh);
 		free(rc_path);
 	}
 	if (bw <= 0.0 || bh <= 0.0)
@@ -136,40 +144,34 @@ main(int argc, char **argv)
 		if (!svg)
 			die("no %s button in %s", kinds[k], pos[0]);
 		for (s = 0; s < 5; s++) {
-			const char *el = NULL;
+			const char *el;
 			int ci;
 
-			for (ci = 0; chains[s][ci]; ci++)
-				if (kde_svg_has(svg, chains[s][ci])) {
-					el = chains[s][ci];
-					break;
-				}
-			if (!el)
+			for (ci = 0;
+			     chains[s][ci] && !kde_svg_has(svg, chains[s][ci]);
+			     ci++)
+				;
+			if (!(el = chains[s][ci]))
 				die("%s has no %s element", kinds[k],
 				    states[s]);
 			for (scale = 1; scale <= 2; scale++) {
-				double side =
-					(double)MAK4_BUTTON_LOGICAL_SIZE *
-					scale;
-				double fit = fmin(side / bw, side / bh);
-				struct kde_rect target = {
-					(side - bw * fit) / 2.0,
-					(side - bh * fit) / 2.0, bw * fit,
-					bh * fit
-				};
+				int sd = MAK4_BUTTON_LOGICAL_SIZE * scale;
+				double f =
+					fmin((double)sd / bw, (double)sd / bh);
+				struct kde_rect t = { (sd - bw * f) / 2.0,
+				                      (sd - bh * f) / 2.0,
+				                      bw * f, bh * f };
+				char l[4096], d[4096];
 
-				for (d = 0; d < 2; d++) {
-					char *path = pathf(
-						"%s/%s_%s%s@%dx.png", pos[1],
-						kinds[k], states[s], darks[d],
-						scale);
-					if (!kde_svg_render_png(
-						    svg, el, (int)side,
-						    (int)side, path, 0,
-						    &target))
-						die("cannot write %s", path);
-					free(path);
-				}
+				snprintf(l, sizeof(l), "%s/%s_%s@%dx.png",
+				         pos[1], kinds[k], states[s], scale);
+				snprintf(d, sizeof(d), "%s/%s_%s_dark@%dx.png",
+				         pos[1], kinds[k], states[s], scale);
+				if (!kde_svg_render_png(svg, el, sd, sd, l, 0,
+				                        &t))
+					die("cannot write %s", l);
+				if (mak4_copy_file(l, d, 0644) < 0)
+					die("cannot write %s", d);
 			}
 		}
 		kde_svg_close(svg);

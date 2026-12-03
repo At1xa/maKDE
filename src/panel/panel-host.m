@@ -172,7 +172,6 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 	struct mak4_status_host *_trayTransport;
 	MAK4SourceLayouts *_sourceLayouts;
 	struct mak4_overview _overview;
-	dispatch_group_t _backgroundPrepare;
 }
 
 - (void)stopOwnedHandles {
@@ -464,10 +463,6 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 	[self postFronts];
 	_screens = expanded;
 
-	dispatch_group_t prepare = _backgroundPrepare ?: [MAK4PanelBackground prepareAsync:_configuration];
-	_backgroundPrepare = nil;
-	milestone("background prepare queued");
-
 	for (size_t i = 0; i < ntargets; i++) {
 		struct mak4_space_target target = _spaceTargets[i];
 		NSPanel *existing = nil;
@@ -541,8 +536,6 @@ struct released_frame { pid_t owner; uint64_t identity; uint32_t surface; };
 	}
 
 	[self closeWindows:previous finishMenu:NO];
-	if (prepare) dispatch_group_wait(prepare, DISPATCH_TIME_FOREVER);
-	milestone("background prepared");
 
 	double *poses = [self copyPosesAt:CACurrentMediaTime()];
 	if (poses) { [_background setPoses:poses count:ntargets]; free(poses); }
@@ -1919,7 +1912,6 @@ static void appletsChanged(void *context) {
 	NSNotificationCenter *dist = NSDistributedNotificationCenter.defaultCenter;
 	NSNotificationCenter *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
 
-	_backgroundPrepare = [MAK4PanelBackground prepareAsync:_configuration];
 	if (self.ownsSessionEndpoint) {
 		_statusLaunches = mak4_status_launches_create();
 		host_need(_statusLaunches != NULL, "Cannot create status-launch session");
@@ -2030,7 +2022,6 @@ static void appletsChanged(void *context) {
 	[_floatingDisplayLink invalidate]; _floatingDisplayLink = nil;
 	if (self.ownsSessionEndpoint && !_menubarOnly && !_watchingApplets)
 		fprintf(stderr, "Panel: stopped before Dock readiness; applets were not started\n");
-	if (_backgroundPrepare) { dispatch_group_wait(_backgroundPrepare, DISPATCH_TIME_FOREVER); _backgroundPrepare = nil; }
 	_running = _windowsDirty = _frontDirty = _statusScanPending = NO;
 	_statusScanQueued = _sourceLayoutsDeferred = _inputRegionsDeferred = _topologyRetryPending = NO;
 	mak4_status_startup_finish(&_statusStartup);

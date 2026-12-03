@@ -46,8 +46,6 @@ void mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque,
 - (void)setPoses:(const double *)poses count:(size_t)count;
 - (BOOL)updatePoses:(const double *)poses count:(size_t)count;
 
-+ (dispatch_group_t)prepareAsync:(NSDictionary *)config;
-- (void)prepare:(NSDictionary *)config;
 - (NSView *)contentInPanel:(NSPanel *)panel;
 
 - (BOOL)updateWithConfig:(NSDictionary *)config

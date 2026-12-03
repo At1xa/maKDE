@@ -4,14 +4,12 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "mask-image.h"
+#include "../dock/frame.h"
 #include "panel-appearance.h"
 #include "panel-blur.h"
 #include "panel-image.h"
 #include "panel-material.h"
 #include "panel-theme.h"
-#include "raster-cache.h"
-#include "raster-policy.h"
 #include "window-coverage.h"
 
 static BOOL bg_docked = NO;
@@ -75,12 +73,33 @@ mak4_panel_bg_coverage_region(NSDictionary *config, NSScreen *screen, BOOL fulls
 	    NSRectToCGRect(screen.frame), mak4_panel_bg_location(config), 1));
 }
 
-static CGImageRef
-render_panel_image(NSString *dir, NSDictionary *config,
-    const struct mak4_surface *s, CGFloat scale, char *errbuf, size_t err_cap)
+static BOOL
+validate_slot_layout(struct mak4_panel_assets *assets, const struct mak4_surface *s,
+    char *errbuf, size_t errcap)
 {
-	return dir ? mak4_panel_image(dir.UTF8String, mak4_panel_bg_location(config),
-	    s->borders, NSWidth(s->frame), NSHeight(s->frame), scale, errbuf, err_cap) : NULL;
+	struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS];
+
+	return mak4_frame_assets_layout(mak4_panel_assets_frame(assets),
+	    mak4_panel_assets_side(assets), NSWidth(s->frame), NSHeight(s->frame),
+	    s->borders, parts, NULL, NULL, errbuf, errcap) != 0;
+}
+
+static NSString *
+validate_assets_layout(NSString *dir, const char *location,
+    const struct mak4_surface *s, CGFloat scale, const char *kind)
+{
+	char errbuf[256] = "";
+	struct mak4_panel_assets *assets;
+	BOOL ok;
+
+	if (scale != 1.0 && scale != 2.0)
+		return [NSString stringWithFormat:@"ERROR: %s: Invalid panel geometry\n", kind];
+	assets = mak4_panel_assets_retain(dir.UTF8String, location, errbuf, sizeof(errbuf));
+	if (!assets)
+		return [NSString stringWithFormat:@"ERROR: %s: %s\n", kind, errbuf];
+	ok = validate_slot_layout(assets, s, errbuf, sizeof(errbuf));
+	mak4_panel_assets_release(assets);
+	return ok ? nil : [NSString stringWithFormat:@"ERROR: %s: %s\n", kind, errbuf];
 }
 
 static void noanim(void (^block)(void)) {
@@ -93,8 +112,8 @@ static void noanim(void (^block)(void)) {
 NSString *
 mak4_panel_bg_validate(NSDictionary *config)
 {
-	const char *err = mak4_surface_validate(config);
-	NSString *assets, *opaqueDir, *marginErr = nil;
+	const char *err = mak4_surface_validate(config), *loc;
+	NSString *assets, *opaqueDir, *marginErr = nil, *msg;
 
 	if (err)
 		return @(err);
@@ -103,26 +122,17 @@ mak4_panel_bg_validate(NSDictionary *config)
 	mak4_panel_bg_fixed_margins(config, &marginErr);
 	if (marginErr.length)
 		return [NSString stringWithFormat:@"ERROR: panel: %@\n", marginErr];
+	loc = mak4_panel_bg_location(config);
 	opaqueDir = opaque_assets_path(config);
 	for (NSScreen *screen in NSScreen.screens) {
 		BOOL fullscreen = mak4_native_fullscreen(
 		    [screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]);
 		struct mak4_surface s = mak4_panel_bg_surface(config, screen, fullscreen);
-		char errbuf[256] = "";
-		CGImageRef rendered = render_panel_image(assets, config, &s,
-		    screen.backingScaleFactor, errbuf, sizeof(errbuf));
-		if (!rendered)
-			return [NSString stringWithFormat:@"ERROR: panel: %s\n", errbuf];
-		CGImageRelease(rendered);
-		if ([NSFileManager.defaultManager fileExistsAtPath:opaqueDir]) {
-			errbuf[0] = '\0';
-			CGImageRef opaque = render_panel_image(opaqueDir, config, &s,
-			    screen.backingScaleFactor, errbuf, sizeof(errbuf));
-			if (opaque)
-				CGImageRelease(opaque);
-			else if (errbuf[0])
-				return [NSString stringWithFormat:@"ERROR: opaque panel: %s\n", errbuf];
-		}
+		if ((msg = validate_assets_layout(assets, loc, &s, screen.backingScaleFactor, "panel")))
+			return msg;
+		if ([NSFileManager.defaultManager fileExistsAtPath:opaqueDir] &&
+		    (msg = validate_assets_layout(opaqueDir, loc, &s, screen.backingScaleFactor, "opaque panel")))
+			return msg;
 	}
 	return nil;
 }
@@ -154,10 +164,12 @@ animate_opacity(CALayer *layer, double target)
 void
 mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double target, BOOL animate)
 {
-	BOOL changed;
-	float visible = (target == 1 && opaque.contents) ? 0 : 1;
+	BOOL changed, hasOpaque;
+	float visible;
 
 	if (!translucent || !opaque) return;
+	hasOpaque = opaque.contents != nil || opaque.sublayers.count > 0;
+	visible = (target == 1 && hasOpaque) ? 0 : 1;
 	if (!animate) {
 		noanim(^{
 			opaque.opacity = (float)target;
@@ -184,11 +196,6 @@ mak4_panel_bg_animate_opacity(CALayer *translucent, CALayer *opaque, double targ
 	});
 }
 
-struct screen_spec {
-	NSRect frame;
-	double scale;
-};
-
 struct panel_bg_slot {
 	struct mak4_panel_config config;
 	struct mak4_panel_insets fixed;
@@ -202,10 +209,8 @@ struct panel_bg_slot {
 	int saturation;
 	double pose;
 	int endpointKind;
-	double floatingWidth;
-	double capInset;
-	CGImageRef dockedFrame, floatingFrame;
-	CGImageRef dockedOpaque, floatingOpaque;
+	struct mak4_panel_assets *frameAssets;
+	struct mak4_panel_assets *opaqueAssets;
 	CGImageRef dockedMask, floatingMask;
 };
 
@@ -213,10 +218,8 @@ static void
 release_slot(struct panel_bg_slot *s)
 {
 	if (!s) return;
-	if (s->dockedFrame) CGImageRelease(s->dockedFrame);
-	if (s->floatingFrame) CGImageRelease(s->floatingFrame);
-	if (s->dockedOpaque) CGImageRelease(s->dockedOpaque);
-	if (s->floatingOpaque) CGImageRelease(s->floatingOpaque);
+	mak4_panel_assets_release(s->frameAssets);
+	mak4_panel_assets_release(s->opaqueAssets);
 	if (s->dockedMask) CGImageRelease(s->dockedMask);
 	if (s->floatingMask) CGImageRelease(s->floatingMask);
 	memset(s, 0, sizeof(*s));
@@ -281,75 +284,38 @@ release_slot(struct panel_bg_slot *s)
 	}
 }
 
-static void
-render_endpoint(NSDictionary *config, struct mak4_panel_insets margins,
-    struct screen_spec screen, double value, int kind)
-{
-	@autoreleasepool {
-		NSMutableDictionary *pose = [config mutableCopy];
-		char errbuf[256] = "";
-		NSString *dir = assets_path(pose);
-		pose[@"integrated"] = @NO;
-		pose[@"floatingness"] = @(value);
-		struct mak4_surface s = mak4_surface_layout(pose, screen.frame, margins);
-		CGImageRef rendered = NULL;
-
-		if (kind == 0)
-			rendered = render_panel_image(dir, pose, &s, screen.scale, errbuf, sizeof(errbuf));
-		else if (kind == 1)
-			rendered = render_panel_image(opaque_assets_path(pose), pose, &s, screen.scale, errbuf, sizeof(errbuf));
-		else if (dir)
-			rendered = mak4_panel_stretch_mask(dir.UTF8String, mak4_panel_bg_location(pose),
-			    s.borders, NSWidth(s.frame), NSHeight(s.frame), screen.scale, errbuf, sizeof(errbuf));
-		mak4_panel_raster_use(NULL, rendered, s.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-		if (rendered)
-			CGImageRelease(rendered);
-	}
-}
-
-+ (dispatch_group_t)prepareAsync:(NSDictionary *)config
-{
-	NSString *dir = assets_path(config);
-	NSDictionary *snapshot;
-	struct mak4_panel_insets margins;
-	NSArray<NSScreen *> *screens;
-	struct screen_spec *specs;
-	size_t nscreens, i;
-	dispatch_group_t group;
-	dispatch_queue_t queue;
-
-	if (!dir)
-		return nil;
-	snapshot = [config copy];
-	margins = mak4_panel_bg_fixed_margins(snapshot, NULL);
-	screens = NSScreen.screens;
-	if (!(nscreens = screens.count) || !(specs = calloc(nscreens, sizeof(*specs))))
-		return nil;
-	for (i = 0; i < nscreens; i++)
-		specs[i] = (struct screen_spec){screens[i].frame, screens[i].backingScaleFactor};
-	group = dispatch_group_create();
-	queue = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
-	for (i = 0; i < nscreens * 6; i++) {
-		struct screen_spec spec = specs[i / 6];
-		double value = ((i % 6) / 3) ? 1.0 : 0.0;
-		int kind = (int)(i % 3);
-		dispatch_group_async(group, queue, ^{
-			render_endpoint(snapshot, margins, spec, value, kind);
-		});
-	}
-	free(specs);
-	return group;
-}
-
-- (void)prepare:(NSDictionary *)config {
-	dispatch_group_t group = [MAK4PanelBackground prepareAsync:config];
-	if (group) dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
-}
-
 - (NSView *)contentInPanel:(NSPanel *)panel {
 	for (NSView *view in panel.contentView.subviews)
 		if ([view.identifier isEqual:@"mak4.panel-artwork"]) return view;
 	return nil;
+}
+
+static NSDictionary *
+noLayerActions(void)
+{
+	static NSDictionary *actions;
+	id nullAction;
+
+	if (!actions) {
+		nullAction = NSNull.null;
+		actions = @{
+			@"contents": nullAction,
+			@"contentsScale": nullAction,
+			@"contentsRect": nullAction,
+			@"contentsCenter": nullAction,
+			@"frame": nullAction,
+			@"bounds": nullAction,
+			@"position": nullAction,
+			@"hidden": nullAction,
+			@"backgroundColor": nullAction,
+			@"sublayers": nullAction,
+			@"mask": nullAction,
+			@"masksToBounds": nullAction,
+			@"instanceCount": nullAction,
+			@"instanceTransform": nullAction,
+		};
+	}
+	return actions;
 }
 
 static NSRect local_rect(NSRect w, NSRect f, double x, double y, double rw, double rh) {
@@ -395,7 +361,9 @@ ensure_artwork(NSPanel *panel, NSRect frame)
 	overlay.wantsLayer = YES;
 	for (int t = 0; t < MAK4_PANEL_BG_SHADOW_LAYERS + 2; t++) {
 		CALayer *layer = [CALayer layer];
-		if (t == MAK4_PANEL_BG_SHADOW_LAYERS + 1)
+		if (t < MAK4_PANEL_BG_SHADOW_LAYERS)
+			layer.actions = noLayerActions();
+		else if (t == MAK4_PANEL_BG_SHADOW_LAYERS + 1)
 			layer.opacity = 0;
 		[sublayers addObject:layer];
 	}
@@ -406,29 +374,172 @@ ensure_artwork(NSPanel *panel, NSRect frame)
 	return view;
 }
 
-static void
-apply_layer_state(CALayer *layer, NSRect rect, CGRect center, CGImageRef img,
-    CGFloat scale, BOOL with_bg, CGColorRef bg, BOOL updateContents)
+static NSArray<CALayer *> *
+ensure_piece_sublayers(CALayer *parent)
 {
-	if (!NSEqualRects(layer.frame, rect))
-		layer.frame = rect;
-	if (!CGRectEqualToRect(layer.contentsCenter, center))
-		layer.contentsCenter = center;
-	if (!updateContents)
-		return;
-	if (!img) {
-		if (layer.contents)
-			layer.contents = nil;
-		if (with_bg)
-			layer.backgroundColor = bg;
+	NSMutableArray<CALayer *> *subs;
+
+	if (parent.sublayers.count == MAK4_FRAME_PARTS)
+		return parent.sublayers;
+	subs = [NSMutableArray arrayWithCapacity:MAK4_FRAME_PARTS];
+	for (int i = 0; i < MAK4_FRAME_PARTS; i++) {
+		CALayer *sub = [CALayer layer];
+		sub.actions = noLayerActions();
+		sub.contentsGravity = kCAGravityResize;
+		sub.edgeAntialiasingMask = 0;
+		[subs addObject:sub];
+	}
+	parent.sublayers = subs;
+	return subs;
+}
+
+static void
+clear_piece_layer(CALayer *layer, BOOL contents, BOOL bg, BOOL subs)
+{
+	if (contents && layer.contents) layer.contents = nil;
+	if (bg && layer.backgroundColor) layer.backgroundColor = nil;
+	if (subs && layer.sublayers.count) layer.sublayers = nil;
+	if (subs && layer.masksToBounds) layer.masksToBounds = NO;
+}
+
+static void
+configure_piece_layer(CALayer *layer, const struct mak4_frame_piece_rect *pr,
+    double panelHeight, CGFloat scale, BOOL updateContents)
+{
+	const struct mak4_frame_piece *p = pr->piece;
+	NSRect rect;
+
+	if (!p || pr->w <= 0.0 || pr->h <= 0.0) {
+		if (!layer.hidden)
+			layer.hidden = YES;
+		if (updateContents)
+			clear_piece_layer(layer, YES, YES, YES);
 		return;
 	}
-	if ((__bridge id)img != layer.contents)
-		layer.contents = (__bridge id)img;
-	if (layer.contentsScale != scale)
-		layer.contentsScale = scale;
-	if (with_bg && layer.backgroundColor)
-		layer.backgroundColor = nil;
+	rect = NSMakeRect(pr->x, panelHeight - pr->y - pr->h, pr->w, pr->h);
+	if (layer.hidden)
+		layer.hidden = NO;
+	if (!NSEqualRects(layer.frame, rect))
+		layer.frame = rect;
+	if (p->solid) {
+		if (updateContents || !layer.backgroundColor) {
+			CGColorRef col = CGColorCreateSRGB(
+			    p->rgba[0], p->rgba[1], p->rgba[2], p->rgba[3]);
+			clear_piece_layer(layer, YES, NO, YES);
+			layer.backgroundColor = col;
+			CGColorRelease(col);
+		}
+		return;
+	}
+	if (p->tile && p->w > 0.0 && p->h > 0.0) {
+		CAReplicatorLayer *rx, *ry;
+		CALayer *tile;
+		NSInteger nx = (NSInteger)ceil(pr->w / p->w);
+		NSInteger ny = (NSInteger)ceil(pr->h / p->h);
+		CGRect bounds = CGRectMake(0, 0, pr->w, pr->h);
+		CGRect tileFrame = CGRectMake(0, pr->h - p->h, p->w, p->h);
+
+		if (nx < 1) nx = 1;
+		if (ny < 1) ny = 1;
+		if (updateContents)
+			clear_piece_layer(layer, YES, YES, NO);
+		if (!layer.masksToBounds)
+			layer.masksToBounds = YES;
+		rx = (CAReplicatorLayer *)layer.sublayers.firstObject;
+		if (![rx isKindOfClass:CAReplicatorLayer.class] ||
+		    ![rx.sublayers.firstObject isKindOfClass:CAReplicatorLayer.class] ||
+		    rx.sublayers.firstObject.sublayers.count != 1) {
+			rx = [CAReplicatorLayer layer];
+			ry = [CAReplicatorLayer layer];
+			tile = [CALayer layer];
+			rx.actions = noLayerActions();
+			ry.actions = noLayerActions();
+			tile.actions = noLayerActions();
+			tile.contentsGravity = kCAGravityResize;
+			tile.edgeAntialiasingMask = 0;
+			[ry addSublayer:tile];
+			[rx addSublayer:ry];
+			layer.sublayers = @[rx];
+		} else {
+			ry = (CAReplicatorLayer *)rx.sublayers.firstObject;
+			tile = ry.sublayers.firstObject;
+		}
+		if (!CGRectEqualToRect(rx.frame, bounds)) rx.frame = bounds;
+		if (rx.instanceCount != nx) rx.instanceCount = nx;
+		rx.instanceTransform = CATransform3DMakeTranslation(p->w, 0, 0);
+		if (!CGRectEqualToRect(ry.frame, bounds)) ry.frame = bounds;
+		if (ry.instanceCount != ny) ry.instanceCount = ny;
+		ry.instanceTransform = CATransform3DMakeTranslation(0, -p->h, 0);
+		if (!CGRectEqualToRect(tile.frame, tileFrame)) tile.frame = tileFrame;
+		if ((__bridge id)p->image != tile.contents) tile.contents = (__bridge id)p->image;
+		if (tile.contentsScale != scale) tile.contentsScale = scale;
+		return;
+	}
+	if (updateContents || layer.contents != (__bridge id)p->image) {
+		clear_piece_layer(layer, NO, YES, YES);
+		if ((__bridge id)p->image != layer.contents)
+			layer.contents = (__bridge id)p->image;
+		if (layer.contentsScale != scale)
+			layer.contentsScale = scale;
+	}
+}
+
+static void
+apply_nine_slice(CALayer *hostLayer, NSRect panelRect,
+    struct mak4_panel_assets *assets, unsigned borders, CGFloat scale,
+    BOOL withBg, CGColorRef fallbackColor, BOOL updateContents)
+{
+	const struct mak4_frame_assets *fa = mak4_panel_assets_frame(assets);
+	const char *side = mak4_panel_assets_side(assets);
+	struct mak4_frame_piece_rect parts[MAK4_FRAME_PARTS];
+	struct mak4_frame_piece_rect maskParts[MAK4_FRAME_PARTS];
+	int composed = 0;
+	double w = NSWidth(panelRect), h = NSHeight(panelRect);
+	NSArray<CALayer *> *subs;
+	CALayer *centerLayer;
+
+	if (!NSEqualRects(hostLayer.frame, panelRect))
+		hostLayer.frame = panelRect;
+	if (hostLayer.contentsScale != scale)
+		hostLayer.contentsScale = scale;
+	if (hostLayer.contents)
+		hostLayer.contents = nil;
+	if (!fa || !side || w <= 0.0 || h <= 0.0 ||
+	    !mak4_frame_assets_layout(fa, side, w, h, borders, parts,
+	        &composed, maskParts, NULL, 0)) {
+		if (hostLayer.sublayers.count)
+			hostLayer.sublayers = nil;
+		if (withBg)
+			hostLayer.backgroundColor = fallbackColor;
+		else if (hostLayer.backgroundColor)
+			hostLayer.backgroundColor = nil;
+		return;
+	}
+	if (hostLayer.backgroundColor)
+		hostLayer.backgroundColor = nil;
+	subs = ensure_piece_sublayers(hostLayer);
+	for (int i = 0; i < MAK4_FRAME_PARTS; i++)
+		configure_piece_layer(subs[i], &parts[i], h, scale, updateContents);
+	centerLayer = subs[MAK4_FRAME_CENTER];
+	if (composed) {
+		CALayer *maskRoot = centerLayer.mask;
+		NSArray<CALayer *> *maskSubs;
+		CGRect bounds = CGRectMake(0, 0, w, h);
+
+		if (!maskRoot) {
+			maskRoot = [CALayer layer];
+			maskRoot.actions = noLayerActions();
+			centerLayer.mask = maskRoot;
+		}
+		if (!CGRectEqualToRect(maskRoot.frame, bounds))
+			maskRoot.frame = bounds;
+		maskSubs = ensure_piece_sublayers(maskRoot);
+		for (int i = 0; i < MAK4_FRAME_PARTS; i++)
+			configure_piece_layer(maskSubs[i], &maskParts[i], h,
+			    scale, updateContents);
+	} else if (centerLayer.mask) {
+		centerLayer.mask = nil;
+	}
 }
 
 static void
@@ -447,8 +558,7 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 	CALayer *frameLayer, *opaqueLayer;
 	int wantKind;
 	BOOL swapEndpoint;
-	CGRect cc;
-	CGImageRef frameImg, opaqueImg, maskImg;
+	CGImageRef maskImg;
 
 	if (!slot || !panel) return;
 	for (NSView *view in panel.contentView.subviews)
@@ -479,20 +589,7 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 
 	wantKind = (slot->floating && !slot->fullscreen && pose > 1e-6) ? 1 : 0;
 	swapEndpoint = force || wantKind != slot->endpointKind;
-	frameImg = wantKind ? slot->floatingFrame : slot->dockedFrame;
-	opaqueImg = wantKind ? slot->floatingOpaque : slot->dockedOpaque;
 	maskImg = wantKind ? slot->floatingMask : slot->dockedMask;
-
-	if (wantKind && slot->floatingWidth > 0 &&
-	    fabs(NSWidth(panelRect) - slot->floatingWidth) > 1e-3) {
-		double cap = slot->capInset / slot->floatingWidth;
-		if (cap > 0.0 && cap < 0.49)
-			cc = CGRectMake(cap, 0.0, 1.0 - 2.0 * cap, 1.0);
-		else
-			cc = CGRectMake(0.0, 0.0, 1.0, 1.0);
-	} else {
-		cc = CGRectMake(0.0, 0.0, 1.0, 1.0);
-	}
 
 	if (!NSEqualRects(effect.frame, panelRect))
 		effect.frame = panelRect;
@@ -545,18 +642,32 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 			tile.contentsScale = slot->scale;
 	}
 
-	apply_layer_state(frameLayer, panelRect, cc, frameImg, slot->scale,
-	    YES, fallbackColor, swapEndpoint);
-	if (opaqueLayer.contentsScale != slot->scale)
-		opaqueLayer.contentsScale = slot->scale;
+	apply_nine_slice(frameLayer, panelRect, slot->frameAssets, cg.borders,
+	    slot->scale, YES, fallbackColor, swapEndpoint);
 	if (opaqueLayer.hidden)
 		opaqueLayer.hidden = NO;
-	apply_layer_state(opaqueLayer, panelRect, cc, opaqueImg, slot->scale,
-	    NO, NULL, swapEndpoint);
+	apply_nine_slice(opaqueLayer, panelRect, slot->opaqueAssets, cg.borders,
+	    slot->scale, NO, NULL, swapEndpoint);
 
 	slot->pose = pose;
 	slot->endpointKind = wantKind;
 	slot->currentPanelRect = panelRect;
+}
+
+static CGImageRef
+build_mask(NSPanel *panel, NSString *dir, const char *loc,
+    const struct mak4_surface *s, CGFloat scale, NSString **errMsg)
+{
+	char errbuf[256] = "";
+	CGImageRef (*fn)(const char *, const char *, unsigned, double, double,
+	    double, char *, size_t) = panel.backingScaleFactor == scale ?
+	    mak4_panel_stretch_mask : mak4_panel_mask;
+	CGImageRef img = fn(dir.UTF8String, loc, s->borders,
+	    NSWidth(s->frame), NSHeight(s->frame), scale, errbuf, sizeof(errbuf));
+
+	if (!img && errMsg)
+		*errMsg = [NSString stringWithFormat:@"Cannot render panel blur mask: %s", errbuf];
+	return img;
 }
 
 - (BOOL)updateWithConfig:(NSDictionary *)config
@@ -577,7 +688,6 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 	BOOL haveShadow = shadows && assets &&
 	    mak4_panel_shadow(assets.UTF8String, &tiles, errbuf, sizeof(errbuf));
 	double shared = bg_floatingness;
-	struct mak4_raster_transition transition = {0};
 	struct mak4_panel_insets fixedMargins = mak4_panel_bg_fixed_margins(config, NULL);
 	const char *loc = mak4_panel_bg_location(config);
 	struct panel_bg_slot *newSlots;
@@ -622,7 +732,6 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 		CGFloat scale;
 		BOOL isFloatingDesktop, isAnimated;
 		double pose;
-		NSDictionary *dockedCfg, *floatCfg;
 		struct panel_bg_slot *slot = &newSlots[i];
 
 		if (!screen || !panel) {
@@ -665,18 +774,14 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 		    mak4_panel_bg_coverage_region(config, screen, targets[i].fullscreen != 0)]];
 
 		if (isAnimated) {
-			NSMutableDictionary *d = [config mutableCopy];
-			NSMutableDictionary *f = [config mutableCopy];
-			d[@"integrated"] = @NO; d[@"floatingness"] = @0.0;
-			f[@"integrated"] = @NO; f[@"floatingness"] = @1.0;
-			dockedCfg = d;
-			floatCfg = f;
-			dockedSurf = mak4_surface_layout(dockedCfg, screen.frame, fixedMargins);
-			floatSurf = mak4_surface_layout(floatCfg, screen.frame, fixedMargins);
+			NSMutableDictionary *ep = [config mutableCopy];
+			ep[@"integrated"] = @NO;
+			ep[@"floatingness"] = @0.0;
+			dockedSurf = mak4_surface_layout(ep, screen.frame, fixedMargins);
+			ep[@"floatingness"] = @1.0;
+			floatSurf = mak4_surface_layout(ep, screen.frame, fixedMargins);
 		} else {
-			dockedCfg = mak4_panel_bg_presentation_config(config, targets[i].fullscreen != 0);
 			dockedSurf = s;
-			floatCfg = nil;
 			floatSurf = s;
 		}
 
@@ -692,57 +797,28 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 		slot->saturation = blur.saturation;
 		slot->pose = pose;
 
-		errbuf[0] = '\0';
-		slot->dockedFrame = render_panel_image(assets, dockedCfg, &dockedSurf, scale, errbuf, sizeof(errbuf));
-		if (assets && !slot->dockedFrame) {
-			errMsg = [NSString stringWithFormat:@"Cannot render panel artwork: %s", errbuf];
-			goto fail;
-		}
-		mak4_panel_raster_use(&transition, slot->dockedFrame, dockedSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-
 		if (assets) {
 			errbuf[0] = '\0';
-			slot->dockedMask = (mak4_panel_mask_scale_matches(panel, scale) ?
-			    mak4_panel_stretch_mask : mak4_panel_mask)(
-			    assets.UTF8String, loc, dockedSurf.borders,
-			    NSWidth(dockedSurf.frame), NSHeight(dockedSurf.frame),
-			    scale, errbuf, sizeof(errbuf));
-			if (!slot->dockedMask) {
-				errMsg = [NSString stringWithFormat:@"Cannot render panel blur mask: %s", errbuf];
-				goto fail;
-			}
-			mak4_panel_raster_use(&transition, slot->dockedMask, dockedSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-		}
-		slot->dockedOpaque = render_panel_image(opaqueDir, dockedCfg, &dockedSurf, scale, errbuf, sizeof(errbuf));
-		mak4_panel_raster_use(&transition, slot->dockedOpaque, dockedSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-
-		if (isAnimated) {
-			slot->floatingWidth = NSWidth(floatSurf.frame);
-			slot->capInset = fmin(fmax(fmax(fixedMargins.left, fixedMargins.right) + 8.0, 24.0),
-			    slot->floatingWidth / 4.0);
-			errbuf[0] = '\0';
-			slot->floatingFrame = render_panel_image(assets, floatCfg, &floatSurf, scale, errbuf, sizeof(errbuf));
-			if (assets && !slot->floatingFrame) {
+			if (!(slot->frameAssets = mak4_panel_assets_retain(assets.UTF8String, loc, errbuf, sizeof(errbuf))) ||
+			    !validate_slot_layout(slot->frameAssets, &dockedSurf, errbuf, sizeof(errbuf)) ||
+			    (isAnimated && !validate_slot_layout(slot->frameAssets, &floatSurf, errbuf, sizeof(errbuf)))) {
 				errMsg = [NSString stringWithFormat:@"Cannot render panel artwork: %s", errbuf];
 				goto fail;
 			}
-			mak4_panel_raster_use(&transition, slot->floatingFrame, floatSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
-
-			if (assets) {
-				errbuf[0] = '\0';
-				slot->floatingMask = (mak4_panel_mask_scale_matches(panel, scale) ?
-				    mak4_panel_stretch_mask : mak4_panel_mask)(
-				    assets.UTF8String, loc, floatSurf.borders,
-				    NSWidth(floatSurf.frame), NSHeight(floatSurf.frame),
-				    scale, errbuf, sizeof(errbuf));
-				if (!slot->floatingMask) {
-					errMsg = [NSString stringWithFormat:@"Cannot render panel blur mask: %s", errbuf];
-					goto fail;
+			if (!(slot->dockedMask = build_mask(panel, assets, loc, &dockedSurf, scale, &errMsg)))
+				goto fail;
+			if (isAnimated && !(slot->floatingMask = build_mask(panel, assets, loc, &floatSurf, scale, &errMsg)))
+				goto fail;
+			if (opaqueDir && [NSFileManager.defaultManager fileExistsAtPath:opaqueDir]) {
+				char oerr[256] = "";
+				slot->opaqueAssets = mak4_panel_assets_retain(opaqueDir.UTF8String, loc, oerr, sizeof(oerr));
+				if (slot->opaqueAssets &&
+				    (!validate_slot_layout(slot->opaqueAssets, &dockedSurf, oerr, sizeof(oerr)) ||
+				    (isAnimated && !validate_slot_layout(slot->opaqueAssets, &floatSurf, oerr, sizeof(oerr))))) {
+					mak4_panel_assets_release(slot->opaqueAssets);
+					slot->opaqueAssets = NULL;
 				}
-				mak4_panel_raster_use(&transition, slot->floatingMask, floatSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
 			}
-			slot->floatingOpaque = render_panel_image(opaqueDir, floatCfg, &floatSurf, scale, errbuf, sizeof(errbuf));
-			mak4_panel_raster_use(&transition, slot->floatingOpaque, floatSurf.geometry.frame.x, MAK4_PANEL_FLOATING_GAP);
 		}
 
 		[CATransaction begin];
@@ -770,7 +846,6 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 	if (_fallbackColor) CGColorRelease(_fallbackColor);
 	_fallbackColor = fallbackColor;
 	bg_floatingness = shared;
-	mak4_panel_raster_settle(&transition);
 	if (updateAppearance)
 		[self applyAppearance:config coverage:coverageSnapshot indices:nil covered:nil animate:YES];
 	return YES;
@@ -806,7 +881,7 @@ apply_slot_pose(struct panel_bg_slot *slot, NSPanel *panel, double pose,
 - (void)applyAppearance:(NSDictionary *)config
                coverage:(NSArray *)coverage
                 indices:(NSIndexSet *)indices
-                covered:(BOOL (^)(NSRect, uint64_t))covered
+                covered:(BOOL (^)(NSRect region, uint64_t space))covered
                 animate:(BOOL)animate
 {
 	struct mak4_panel_appearance appearance = {MAK4_PANEL_ADAPTIVE, 0, 0, 1, 0};

@@ -230,12 +230,6 @@ is_file(const char *p)
 }
 
 static int
-is_dir(const char *p)
-{
-	return stat_is(p, 1);
-}
-
-static int
 has_child(const char *dir, const char *rel, int want_dir)
 {
 	char buf[PATH_MAX];
@@ -243,12 +237,6 @@ has_child(const char *dir, const char *rel, int want_dir)
 	return nonempty(dir) && nonempty(rel) &&
 	       pfmt(buf, sizeof(buf), "%s/%s", dir, rel) &&
 	       stat_is(buf, want_dir);
-}
-
-static int
-is_exec(const char *p)
-{
-	return nonempty(p) && access(p, X_OK) == 0;
 }
 
 static int
@@ -331,16 +319,22 @@ url_encode(const char *s)
 	return b.data;
 }
 
+static void
+strip_slashes(char *s)
+{
+	size_t n = strlen(s);
+
+	while (n > 1 && s[n - 1] == '/')
+		s[--n] = '\0';
+}
+
 static char *
 path_parent(const char *p)
 {
 	char *copy = copy_string(p), *slash;
-	size_t n = strlen(copy);
 
-	while (n > 1 && copy[n - 1] == '/')
-		copy[--n] = '\0';
-	slash = strrchr(copy, '/');
-	if (!slash) {
+	strip_slashes(copy);
+	if (!(slash = strrchr(copy, '/'))) {
 		free(copy);
 		return copy_string(".");
 	}
@@ -475,7 +469,7 @@ copy_tree_overwrite(const char *src, const char *dst)
 	DIR *d;
 	struct dirent *ent;
 
-	if (!is_dir(src))
+	if (!stat_is(src, 1))
 		return -1;
 	mkdir_p(dst);
 	if (!(d = opendir(src)))
@@ -531,10 +525,8 @@ make_stage_dir(const char *prefix)
 	const char *tmp = getenv("TMPDIR");
 	char *tmpl =
 		pathf("%s/%s.XXXXXX", nonempty(tmp) ? tmp : "/tmp", prefix);
-	size_t n = strlen(tmpl);
 
-	while (n > 1 && tmpl[n - 1] == '/')
-		tmpl[--n] = '\0';
+	strip_slashes(tmpl);
 	if (!mkdtemp(tmpl)) {
 		free(tmpl);
 		return NULL;
@@ -1113,39 +1105,61 @@ copy_json_color(const struct jval *obj, const char *key, double out[3])
 }
 
 static int
+parse_csv_u8(const char *s, int max_n, int *out)
+{
+	const char *p = s;
+	int i;
+
+	for (i = 0; p && i < max_n; i++) {
+		char *endp;
+		long v;
+
+		while (*p && isspace((unsigned char)*p))
+			p++;
+		if (!isdigit((unsigned char)*p))
+			return 0;
+		v = strtol(p, &endp, 10);
+		if (endp == p || v < 0 || v > 255)
+			return 0;
+		out[i] = (int)v;
+		for (p = endp; *p && isspace((unsigned char)*p); p++)
+			;
+		if (!*p)
+			return i >= 2 ? i + 1 : 0;
+		if (i + 1 == max_n || *p++ != ',')
+			return 0;
+	}
+	return 0;
+}
+
+static int
 parse_accent_spec(const char *raw, int *has_accent, char hex_out[8],
                   int rgb_out[3])
 {
-	int r, g, b;
-	char tail = '\0';
+	int v[3] = { 0 }, i;
 
 	if (!nonempty(raw) || !strcasecmp(raw, "none")) {
 		*has_accent = 0;
 		hex_out[0] = '\0';
-		rgb_out[0] = rgb_out[1] = rgb_out[2] = 0;
+		memcpy(rgb_out, v, sizeof(v));
 		return 0;
 	}
 	if (raw[0] == '#' && strlen(raw) == 7) {
-		unsigned ur, ug, ub;
-		int i;
+		unsigned u[3];
 
 		for (i = 1; i < 7; i++)
 			if (!isxdigit((unsigned char)raw[i]))
 				return -1;
-		if (sscanf(raw + 1, "%2x%2x%2x", &ur, &ug, &ub) != 3)
+		if (sscanf(raw + 1, "%2x%2x%2x", &u[0], &u[1], &u[2]) != 3)
 			return -1;
-		r = (int)ur;
-		g = (int)ug;
-		b = (int)ub;
-	} else if (sscanf(raw, " %d , %d , %d %c", &r, &g, &b, &tail) != 3 ||
-	           r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) {
+		for (i = 0; i < 3; i++)
+			v[i] = (int)u[i];
+	} else if (parse_csv_u8(raw, 3, v) != 3) {
 		return -1;
 	}
-	rgb_out[0] = r;
-	rgb_out[1] = g;
-	rgb_out[2] = b;
-	snprintf(hex_out, 8, "#%02x%02x%02x", (unsigned)r, (unsigned)g,
-	         (unsigned)b);
+	memcpy(rgb_out, v, sizeof(v));
+	snprintf(hex_out, 8, "#%02x%02x%02x", (unsigned)v[0], (unsigned)v[1],
+	         (unsigned)v[2]);
 	*has_accent = 1;
 	return 0;
 }
@@ -1153,15 +1167,14 @@ parse_accent_spec(const char *raw, int *has_accent, char hex_out[8],
 static int
 parse_rgb_val(const char *s, double out[3])
 {
-	int r, g, b;
-	char tail = '\0';
+	int vals[4], n;
 
-	if (!s || sscanf(s, " %d , %d , %d %c", &r, &g, &b, &tail) != 3 ||
-	    r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
+	n = parse_csv_u8(s, 4, vals);
+	if (n != 3 && n != 4)
 		return 0;
-	out[0] = (double)r / 255.0;
-	out[1] = (double)g / 255.0;
-	out[2] = (double)b / 255.0;
+	out[0] = (double)vals[0] / 255.0;
+	out[1] = (double)vals[1] / 255.0;
+	out[2] = (double)vals[2] / 255.0;
 	return 1;
 }
 
@@ -1180,7 +1193,7 @@ ini_rgb(struct ini_doc **inis, size_t n, const char *group, const char *key,
 static int
 is_plasma_theme_dir(const char *dir)
 {
-	return is_dir(dir) &&
+	return stat_is(dir, 1) &&
 	       (has_child(dir, "widgets", 1) || has_child(dir, "solid", 1) ||
 	        has_child(dir, "colors", 0) || has_child(dir, "plasmarc", 0));
 }
@@ -1188,49 +1201,93 @@ is_plasma_theme_dir(const char *dir)
 static int
 is_aurorae_dir(const char *dir)
 {
-	return is_dir(dir) && (has_child(dir, "close.svg", 0) ||
-	                       has_child(dir, "close.svgz", 0));
+	return stat_is(dir, 1) && (has_child(dir, "close.svg", 0) ||
+	                           has_child(dir, "close.svgz", 0));
 }
 
 static int
 is_lnf_dir(const char *dir)
 {
-	return is_dir(dir) && (has_child(dir, "contents/defaults", 0) ||
-	                       has_child(dir, "metadata.json", 0) ||
-	                       has_child(dir, "metadata.desktop", 0));
+	return stat_is(dir, 1) && (has_child(dir, "contents/defaults", 0) ||
+	                           has_child(dir, "metadata.json", 0) ||
+	                           has_child(dir, "metadata.desktop", 0));
 }
 
 static int
 is_icon_theme_dir(const char *dir)
 {
-	return is_dir(dir) && has_child(dir, "index.theme", 0);
+	return stat_is(dir, 1) && has_child(dir, "index.theme", 0);
+}
+
+static const char *
+strip_tag_prefix(const char *s)
+{
+	const char *p = s;
+
+	while (p && *p) {
+		while (*p == ' ' || *p == '\t' || *p == '-' || *p == '_')
+			p++;
+		if (*p == '[' || *p == '(') {
+			char close = (*p == '[') ? ']' : ')';
+			const char *e = strchr(p + 1, close);
+
+			if (e && e[1]) {
+				p = e + 1;
+				continue;
+			}
+		}
+		break;
+	}
+	return p;
+}
+
+static int
+meta_name_match(const char *cand, const char *name, const char *alt1,
+                const char *alt2)
+{
+	const char *qs[3] = { name, alt1, alt2 };
+	const char *sc = strip_tag_prefix(cand);
+	int i;
+
+	if (!nonempty(cand))
+		return 0;
+	for (i = 0; i < 3; i++)
+		if (qs[i] && (norm_eq(cand, qs[i]) ||
+		              norm_eq(sc, strip_tag_prefix(qs[i]))))
+			return 1;
+	return 0;
 }
 
 static int
 kplugin_meta_match(const char *dir, const char *name, const char *alt1,
                    const char *alt2)
 {
+	static const char *const jk[2] = { "Id", "Name" };
+	static const char *const ik[2] = { "Name", "X-KDE-PluginInfo-Name" };
 	char path[PATH_MAX], *raw;
 	struct jval *root;
 	const struct jval *kp;
-	const char *vals[2];
+	struct ini_doc *ini;
 	int i, match = 0;
 
-	if (!pfmt(path, sizeof(path), "%s/metadata.json", dir) ||
-	    !(raw = read_text(path)))
-		return 0;
-	root = json_decode(raw);
-	free(raw);
-	kp = json_get(root, "KPlugin");
-	if (kp && kp->type == J_OBJ) {
-		vals[0] = jtext(kp, "Id");
-		vals[1] = jtext(kp, "Name");
-		for (i = 0; i < 2 && !match; i++)
-			match = vals[i] && (norm_eq(vals[i], name) ||
-			                    (alt1 && norm_eq(vals[i], alt1)) ||
-			                    (alt2 && norm_eq(vals[i], alt2)));
+	if (pfmt(path, sizeof(path), "%s/metadata.json", dir) &&
+	    (raw = read_text(path))) {
+		root = json_decode(raw);
+		free(raw);
+		if ((kp = json_get(root, "KPlugin")) && kp->type == J_OBJ)
+			for (i = 0; i < 2 && !match; i++)
+				match = meta_name_match(jtext(kp, jk[i]), name,
+				                        alt1, alt2);
+		jfree(root);
 	}
-	jfree(root);
+	if (!match && pfmt(path, sizeof(path), "%s/metadata.desktop", dir) &&
+	    (ini = ini_read(path))) {
+		for (i = 0; i < 2 && !match; i++)
+			match = meta_name_match(
+				ini_get(ini, "Desktop Entry", ik[i]), name,
+				alt1, alt2);
+		ini_free(ini);
+	}
 	return match;
 }
 
@@ -1264,7 +1321,7 @@ kde_entry_matches(enum kde_kind kind, const char *entry, const char *cand,
 		       norm_eq(entry, org_d) || norm_eq(entry, desk) ||
 		       kplugin_meta_match(cand, name, org, org_d);
 	}
-	return norm_eq(entry, name) ||
+	return meta_name_match(entry, name, NULL, NULL) ||
 	       kplugin_meta_match(cand, name, NULL, NULL);
 }
 
@@ -1287,6 +1344,7 @@ find_kde_item(const struct theme_ctx *ctx, const char *name,
 {
 	const struct kde_item_kind *k = &kde_kinds[kind];
 	char cand[PATH_MAX], dir[PATH_MAX];
+	const char *fmt = k->dirs_only ? "%s/%s/%s" : "%s/%s/%s.colors";
 	char *target, *hit = NULL;
 	int oxy, pass;
 	size_t i, j, m;
@@ -1309,26 +1367,26 @@ find_kde_item(const struct theme_ctx *ctx, const char *name,
 				const char *skip = j == 1 ? k->skip : NULL;
 
 				if (pass == 0) {
-					if (pfmt(cand, sizeof(cand),
-					         k->dirs_only ?
-					                 "%s/%s/%s" :
-					                 "%s/%s/%s.colors",
-					         ctx->search_dirs.v[i],
-					         k->subs[j], target) &&
-					    k->pred(cand))
-						hit = copy_string(cand);
-					else if (oxy &&
-					         pfmt(cand, sizeof(cand),
-					              "%s/%s/oxygen",
-					              ctx->search_dirs.v[i],
-					              k->subs[j]) &&
-					         k->pred(cand))
-						hit = copy_string(cand);
+					const char *nm[2] = { target,
+					                      oxy ? "oxygen" :
+					                            NULL };
+					size_t nmi;
+
+					for (nmi = 0;
+					     nmi < 2 && nm[nmi] && !hit; nmi++)
+						if (pfmt(cand, sizeof(cand),
+						         fmt,
+						         ctx->search_dirs.v[i],
+						         k->subs[j],
+						         nm[nmi]) &&
+						    k->pred(cand))
+							hit = copy_string(
+								cand);
 					continue;
 				}
 				if (!pfmt(dir, sizeof(dir), "%s/%s",
 				          ctx->search_dirs.v[i], k->subs[j]) ||
-				    !is_dir(dir) ||
+				    !stat_is(dir, 1) ||
 				    list_entries(dir, k->dirs_only, &entries) <
 				            0)
 					continue;
@@ -1425,7 +1483,7 @@ stage_breeze_icons(const char *src_icons, const char *src_dark,
 				     copy_tree_overwrite(src, dst) == 0;
 		vfree(&entries);
 	}
-	if (ok && src_dark && is_dir(src_dark) &&
+	if (ok && src_dark && stat_is(src_dark, 1) &&
 	    copy_tree_overwrite(src_dark, dirs[1]) < 0)
 		ok = 0;
 	bases[0] = copy_src;
@@ -1485,33 +1543,28 @@ sanitize_slug(const char *s, char *out, size_t cap)
 }
 
 static int
-match_pkg_ext(const char *s, enum pkg_kind *kind_out)
+find_pkg_ext(const char *s, enum pkg_kind *kind_out)
 {
 	size_t i;
 
-	if (!nonempty(s))
-		return 0;
-	for (i = 0; i < LEN(pkg_exts); i++)
+	for (i = 0; nonempty(s) && i < LEN(pkg_exts); i++)
 		if (has_suffix(s, pkg_exts[i].ext, 1)) {
 			if (kind_out)
 				*kind_out = pkg_exts[i].kind;
-			return 1;
+			return (int)i;
 		}
-	return 0;
+	return -1;
 }
 
 static char *
 strip_archive_ext(const char *name)
 {
 	const char *base = nonempty(name) ? path_base(name) : "theme";
-	size_t i, blen = strlen(base);
+	size_t blen = strlen(base), elen;
+	int idx = find_pkg_ext(base, NULL);
 
-	for (i = 0; i < LEN(pkg_exts); i++) {
-		size_t elen = strlen(pkg_exts[i].ext);
-
-		if (has_suffix(base, pkg_exts[i].ext, 1) && blen > elen)
-			return pathf("%.*s", (int)(blen - elen), base);
-	}
+	if (idx >= 0 && blen > (elen = strlen(pkg_exts[idx].ext)))
+		return pathf("%.*s", (int)(blen - elen), base);
 	return copy_string(base);
 }
 
@@ -1523,7 +1576,8 @@ detect_pkg_kind(const char *path, const char *filename)
 	int fd;
 	ssize_t n;
 
-	if (match_pkg_ext(filename, &kind) || match_pkg_ext(path, &kind))
+	if (find_pkg_ext(filename, &kind) >= 0 ||
+	    find_pkg_ext(path, &kind) >= 0)
 		return kind;
 	if ((fd = open(path, O_RDONLY)) >= 0) {
 		n = read(fd, hdr, sizeof(hdr) - 1);
@@ -1551,7 +1605,7 @@ url_filename(const char *url, const char *dl_name, const char *item_name,
 	if ((q = strpbrk(copy, "?#")))
 		*q = '\0';
 	base = path_base(copy);
-	if (nonempty(base) && match_pkg_ext(base, NULL))
+	if (nonempty(base) && find_pkg_ext(base, NULL) >= 0)
 		sanitize_slug(base, out, cap);
 	else if (nonempty(dl_name))
 		sanitize_slug(path_base(dl_name), out, cap);
@@ -1606,20 +1660,20 @@ walk_kde_pkg(const char *dir, int depth, int in_dt, struct pkg_walk *w)
 		char croot[PATH_MAX], sp[PATH_MAX], dp[PATH_MAX];
 
 		if (pfmt(croot, sizeof(croot), "%s/color-schemes", w->kde_dir))
-			for (i = 0; i < entries.n; i++)
-				if (has_suffix(entries.v[i], ".colors", 1) &&
-				    pfmt(sp, sizeof(sp), "%s/%s", dir,
-				         entries.v[i]) &&
-				    is_file(sp) &&
-				    pfmt(dp, sizeof(dp), "%s/%s", croot,
-				         entries.v[i])) {
-					mkdir_p(croot);
-					if (copy_file_overwrite(sp, dp) == 0 &&
-					    !w->slots[W_COLOR])
-						w->slots[W_COLOR] =
-							strip_colors_ext(
-								entries.v[i]);
-				}
+			for (i = 0; i < entries.n; i++) {
+				if (!has_suffix(entries.v[i], ".colors", 1) ||
+				    !pfmt(sp, sizeof(sp), "%s/%s", dir,
+				          entries.v[i]) ||
+				    !is_file(sp) ||
+				    !pfmt(dp, sizeof(dp), "%s/%s", croot,
+				          entries.v[i]))
+					continue;
+				mkdir_p(croot);
+				if (copy_file_overwrite(sp, dp) == 0 &&
+				    !w->slots[W_COLOR])
+					w->slots[W_COLOR] =
+						strip_colors_ext(entries.v[i]);
+			}
 	}
 	if (sub) {
 		char dst_dir[PATH_MAX], dst[PATH_MAX];
@@ -1637,7 +1691,7 @@ walk_kde_pkg(const char *dir, int depth, int in_dt, struct pkg_walk *w)
 		char dsrc[PATH_MAX];
 		int has_dark =
 			pfmt(dsrc, sizeof(dsrc), "%s/icons-dark", parent) &&
-			is_dir(dsrc);
+			stat_is(dsrc, 1);
 
 		if (stage_breeze_icons(dir, has_dark ? dsrc : NULL, parent,
 		                       w->kde_dir) &&
@@ -1653,7 +1707,7 @@ walk_kde_pkg(const char *dir, int depth, int in_dt, struct pkg_walk *w)
 			if (!walk_ignore_entry(entries.v[i]) &&
 			    pfmt(subp, sizeof(subp), "%s/%s", dir,
 			         entries.v[i]) &&
-			    is_dir(subp))
+			    stat_is(subp, 1))
 				walk_kde_pkg(subp, depth + 1, child_dt, w);
 		}
 	}
@@ -1691,24 +1745,18 @@ install_generic_package(const char *path, const char *filename,
 				if (installed_name_out)
 					*installed_name_out =
 						strip_colors_ext(fname);
-				rc = 0;
+				return 0;
 			}
 		}
-		return rc;
+		return -1;
 	}
 	if (!(ext = make_stage_dir("mak4-pkg")))
 		return -1;
 	use_zip = kind == PKG_ZIP && find_in_path("unzip");
-	{
-		char *argv[6] = { use_zip ? "unzip" : "tar",
-		                  use_zip ? "-q" : "-xf",
-		                  (char *)path,
-		                  use_zip ? "-d" : "-C",
-		                  ext,
-		                  NULL };
-
-		rc = run_cmd_logged(argv, NULL, NULL, 0);
-	}
+	rc = run_cmd_logged((char *[]){ use_zip ? "unzip" : "tar",
+	                                use_zip ? "-q" : "-xf", (char *)path,
+	                                use_zip ? "-d" : "-C", ext, NULL },
+	                    NULL, NULL, 0);
 	if (rc != 0) {
 		mak4_remove_tree(ext, 0);
 		free(ext);
@@ -1718,15 +1766,14 @@ install_generic_package(const char *path, const char *filename,
 	if (list_entries(ext, 0, &entries) == 0) {
 		const char *only = NULL;
 
-		for (i = 0; i < entries.n; i++) {
-			if (walk_ignore_entry(entries.v[i]))
-				continue;
-			only = entries.v[i];
-			nreal++;
-		}
+		for (i = 0; i < entries.n; i++)
+			if (!walk_ignore_entry(entries.v[i])) {
+				only = entries.v[i];
+				nreal++;
+			}
 		if (nreal == 1 && only &&
 		    pfmt(start, sizeof(start), "%s/%s", ext, only) &&
-		    !is_dir(start))
+		    !stat_is(start, 1))
 			pfmt(start, sizeof(start), "%s", ext);
 		vfree(&entries);
 	}
@@ -1960,18 +2007,19 @@ fetch_theme_from_kde(const struct theme_ctx *ctx, const char *name,
 		printf("No exact match for '%s'; similar themes:\n", name);
 		for (i = 0; i < data->n; i++) {
 			const struct jval *it = data->elems[i];
-			const char *nm, *tp, *ver, *dl;
+			const char *nm = jtext(it, "name"), *tp, *ver, *dl;
+			char qnm[160];
 
 			if (!it || it->type != J_OBJ ||
 			    !jtext(it, "downloadlink1"))
 				continue;
-			nm = jtext(it, "name");
-			tp = jtext(it, "typename");
-			ver = jtext(it, "version");
-			dl = jtext(it, "downloads");
-			printf("  %-30s  %-24s  %-10s  %s downloads\n",
-			       nm ? nm : "", tp ? tp : "", ver ? ver : "-",
-			       dl ? dl : "0");
+			snprintf(qnm, sizeof(qnm),
+			         (nm && strpbrk(nm, " \t[]")) ? "'%s'" : "%s",
+			         nm ? nm : "");
+			printf("  %-30s  %-24s  %-10s  %s downloads\n", qnm,
+			       (tp = jtext(it, "typename")) ? tp : "",
+			       (ver = jtext(it, "version")) ? ver : "-",
+			       (dl = jtext(it, "downloads")) ? dl : "0");
 		}
 		rc = -2;
 		goto cleanup;
@@ -1988,18 +2036,16 @@ fetch_theme_from_kde(const struct theme_ctx *ctx, const char *name,
 	pkg_path = pathf("%s/%s", stage, fname);
 	printf("Downloading %s from KDE Store...\n", iname ? iname : name);
 	fflush(stdout);
-	if (curl_download(link, pkg_path) != 0) {
+	if (curl_download(link, pkg_path) != 0)
 		errf("failed to download %s", link);
-		goto cleanup;
-	}
-	if (install_generic_package(pkg_path, fname, ctx->kde_dir,
-	                            installed_name_out) != 0) {
+	else if (install_generic_package(pkg_path, fname, ctx->kde_dir,
+	                                 installed_name_out) != 0)
 		errf("failed to install KDE theme package %s", name);
-		goto cleanup;
+	else {
+		if (downloaded_out)
+			*downloaded_out = 1;
+		rc = 0;
 	}
-	if (downloaded_out)
-		*downloaded_out = 1;
-	rc = 0;
 cleanup:
 	if (stage)
 		mak4_remove_tree(stage, 0);
@@ -2038,37 +2084,42 @@ resolve_local_spec(const char *name, const struct theme_ctx *ctx,
 	*out = NULL;
 	spec->name = copy_string(name);
 	if ((lnf_dir = find_kde_item(ctx, name, K_LNF))) {
+		static const struct {
+			const char *grp, *key;
+		} lk[4] = {
+			{ "plasmarc][Theme", "name" },
+			{ "kdeglobals][General", "ColorScheme" },
+			{ "kdeglobals][Icons", "Theme" },
+			{ "kwinrc][org.kde.kdecoration2", "theme" },
+		};
 		char def[PATH_MAX];
 		struct ini_doc *lnf = NULL;
-		const char *pt, *cs, *it, *dec, *lnf_base = path_base(lnf_dir);
+		const char *v[4], *lnf_base = path_base(lnf_dir);
+		int k;
 
 		if (pfmt(def, sizeof(def), "%s/contents/defaults", lnf_dir))
 			lnf = ini_read(def);
-		pt = ini_get(lnf, "plasmarc][Theme", "name");
-		cs = ini_get(lnf, "kdeglobals][General", "ColorScheme");
-		it = ini_get(lnf, "kdeglobals][Icons", "Theme");
-		dec = ini_get(lnf, "kwinrc][org.kde.kdecoration2", "theme");
-
+		for (k = 0; k < 4; k++)
+			v[k] = ini_get(lnf, lk[k].grp, lk[k].key);
 		spec->look_and_feel = copy_string(lnf_base);
-		if (pt && !strcmp(pt, "default") &&
+		if (v[0] && !strcmp(v[0], "default") &&
 		    mak4_starts(lnf_base, "org.kde.breeze") &&
 		    !has_kde(ctx, "default", K_PLASMA))
-			pt = "breeze";
-		spec->plasma_theme = copy_string(pt ? pt : name);
-		spec->color_scheme = cs ? copy_string(cs) : NULL;
-		spec->icon_theme = it ? copy_string(it) : NULL;
+			v[0] = "breeze";
+		spec->plasma_theme = copy_string(v[0] ? v[0] : name);
+		spec->color_scheme = v[1] ? copy_string(v[1]) : NULL;
+		spec->icon_theme = v[2] ? copy_string(v[2]) : NULL;
 		spec->plasma_dir =
 			find_kde_item(ctx, spec->plasma_theme, K_PLASMA);
 		spec->color_file =
 			find_kde_item(ctx, spec->color_scheme, K_COLOR);
 		spec->icon_dir = find_kde_item(ctx, spec->icon_theme, K_ICON);
-		if (dec) {
-			spec->decoration = find_kde_item(ctx, dec, K_AURORAE);
-			if (!spec->decoration &&
-			    mak4_starts(dec, "__aurorae__svg__"))
-				spec->decoration = find_kde_item(ctx, dec + 16,
-				                                 K_AURORAE);
-		}
+		if (v[3] &&
+		    !(spec->decoration =
+		              find_kde_item(ctx, v[3], K_AURORAE)) &&
+		    mak4_starts(v[3], "__aurorae__svg__"))
+			spec->decoration =
+				find_kde_item(ctx, v[3] + 16, K_AURORAE);
 		ini_free(lnf);
 		free(lnf_dir);
 		*out = spec;
@@ -2104,8 +2155,14 @@ resolve_local_spec(const char *name, const struct theme_ctx *ctx,
 		spec_free(spec);
 		return 1;
 	}
-	if (!id)
-		id = find_kde_item(ctx, "oxygen", K_ICON);
+	{
+		static const char *const fb[3] = { "oxygen", "breeze",
+		                                   "breeze-dark" };
+		int i;
+
+		for (i = 0; i < 3 && !id; i++)
+			id = find_kde_item(ctx, fb[i], K_ICON);
+	}
 	if (id) {
 		spec->icon_theme = copy_string(path_base(id));
 		spec->icon_dir = id;
@@ -2198,18 +2255,17 @@ resolve_theme_spec(const char *name, const struct theme_ctx *ctx,
 	    nonempty(spec->color_file) &&
 	    has_suffix(spec->color_scheme, "dark", 1) &&
 	    strlen(spec->color_scheme) > 4) {
-		char base_name[256], *sibling;
+		size_t bl = strlen(spec->color_scheme) - 4;
+		char base_name[256], *sib;
 
-		snprintf(base_name, sizeof(base_name), "%.*s",
-		         (int)(strlen(spec->color_scheme) - 4),
+		snprintf(base_name, sizeof(base_name), "%.*s", (int)bl,
 		         spec->color_scheme);
-		sibling = find_kde_item(ctx, base_name, K_COLOR);
-		if (sibling && strcmp(sibling, spec->color_file) != 0) {
+		if ((sib = find_kde_item(ctx, base_name, K_COLOR)) &&
+		    strcmp(sib, spec->color_file) != 0) {
 			spec->dark_color_file = spec->color_file;
-			spec->color_file = sibling;
-		} else {
-			free(sibling);
-		}
+			spec->color_file = sib;
+		} else
+			free(sib);
 	}
 	if (ctx->decoration) {
 		char *dec = find_kde_item(ctx, ctx->decoration, K_AURORAE);
@@ -2332,7 +2388,7 @@ theme_cache_dir(const struct theme_ctx *ctx, const char *name)
 static int
 cache_is_valid(const char *dir)
 {
-	return is_dir(dir) && has_child(dir, "panel/pieces.tsv", 0) &&
+	return stat_is(dir, 1) && has_child(dir, "panel/pieces.tsv", 0) &&
 	       has_child(dir, "tasks/pieces.tsv", 0) &&
 	       has_child(dir, "buttons/close_active@2x.png", 0) &&
 	       has_child(dir, "theme.meta", 0);
@@ -2361,12 +2417,13 @@ swap_assets_dir(const struct theme_ctx *ctx, const char *src_dir)
 	mak4_remove_tree(stage, 0);
 	mak4_remove_tree(old, 0);
 	if (copy_tree_overwrite(src_dir, stage) < 0 ||
-	    (is_dir(ctx->assets_dir) && rename(ctx->assets_dir, old) < 0)) {
+	    (stat_is(ctx->assets_dir, 1) &&
+	     rename(ctx->assets_dir, old) < 0)) {
 		mak4_remove_tree(stage, 0);
 		return -1;
 	}
 	if (rename(stage, ctx->assets_dir) < 0) {
-		if (is_dir(old))
+		if (stat_is(old, 1))
 			rename(old, ctx->assets_dir);
 		mak4_remove_tree(stage, 0);
 		rc = -1;
@@ -2421,32 +2478,20 @@ run_exporter(const struct exp_env *ex, struct vec *a, const char *label,
 }
 
 static int
-run_frame_export(const struct exp_env *ex, const char *bin, int solid_fb,
+run_frame_export(const struct exp_env *ex, const char *bin, int solid,
                  const char *out_path, const char *label)
 {
-	int pass;
+	struct vec a = { 0 };
 
-	for (pass = solid_fb ? 0 : 1; pass < 2; pass++) {
-		struct vec a = { 0 };
-		int rc;
-
-		vpush(&a, bin);
-		if (pass == 0)
-			vpush(&a, "--solid");
-		vpush(&a, "--data-dir");
-		vpush(&a, ex->ctx->data_dir);
-		push_color_flags(&a, ex->ctx, ex->pcol, ex->scol);
-		vpush(&a, ex->plasma_in);
-		vpush(&a, out_path);
-		if (pass == 1)
-			return run_exporter(ex, &a, label, ex->spec->name);
-		rc = run_cmd_logged(vargv(&a), ex->envp, ex->log_path,
-		                    ex->ctx->verbose);
-		vfree(&a);
-		if (rc == 0)
-			return 0;
-	}
-	return -1;
+	vpush(&a, bin);
+	if (solid)
+		vpush(&a, "--solid");
+	vpush(&a, "--data-dir");
+	vpush(&a, ex->ctx->data_dir);
+	push_color_flags(&a, ex->ctx, ex->pcol, ex->scol);
+	vpush(&a, ex->plasma_in);
+	vpush(&a, out_path);
+	return run_exporter(ex, &a, label, ex->spec->name);
 }
 
 static int
@@ -2454,7 +2499,7 @@ export_icons(const struct exp_env *ex, const char *bin, const char *out_tray,
              const char *out_icons)
 {
 	char *table = resolve_icon_table(ex->ctx, ex->spec), *fb[4];
-	int m, i, rc = 0;
+	int m, p, i, rc = 0;
 
 	fb[0] = find_kde_item(ex->ctx, "breeze", K_PLASMA);
 	fb[1] = find_kde_item(ex->ctx, "oxygen", K_PLASMA);
@@ -2464,41 +2509,44 @@ export_icons(const struct exp_env *ex, const char *bin, const char *out_tray,
 		struct vec a = { 0 };
 
 		vpush(&a, bin);
-		if (m == 0) {
-			vpush(&a, "tray");
-			vpush(&a, "--plasma");
-			vpush(&a, ex->plasma_in);
-			push_pair_fallbacks(&a, "--fallback-plasma",
-			                    ex->plasma_in, fb);
-			vpush(&a, "--icons");
-			vpush(&a, ex->spec->icon_dir);
-			push_pair_fallbacks(&a, "--fallback-icons",
-			                    ex->spec->icon_dir, fb + 2);
-		} else {
-			vpush(&a, "icons");
-			vpush(&a, "--icons");
-			vpush(&a, ex->spec->icon_dir);
-			push_pair_fallbacks(&a, "--fallback-icons",
-			                    ex->spec->icon_dir, fb + 2);
-			vpush(&a, "--plasma");
-			vpush(&a, ex->plasma_in);
-		}
+		vpush(&a, m ? "icons" : "tray");
+		for (p = 0; p < 2; p++)
+			if ((p ^ m) == 0) {
+				vpush(&a, "--plasma");
+				vpush(&a, ex->plasma_in);
+				if (!m)
+					push_pair_fallbacks(
+						&a, "--fallback-plasma",
+						ex->plasma_in, fb);
+			} else {
+				vpush(&a, "--icons");
+				vpush(&a, ex->spec->icon_dir);
+				push_pair_fallbacks(&a, "--fallback-icons",
+				                    ex->spec->icon_dir,
+				                    fb + 2);
+			}
 		push_color_flags(&a, ex->ctx, ex->pcol, ex->scol);
-		if (m == 1 && table) {
+		if (m && table) {
 			vpush(&a, "--table");
 			vpush(&a, table);
 		}
 		vpush(&a, "--out");
-		vpush(&a, m == 0 ? out_tray : out_icons);
+		vpush(&a, m ? out_icons : out_tray);
 		rc = run_exporter(ex, &a,
-		                  m == 0 ? "icon-export tray" :
-		                           "icon-export icons",
+		                  m ? "icon-export icons" : "icon-export tray",
 		                  ex->spec->name);
 	}
 	free(table);
 	for (i = 0; i < 4; i++)
 		free(fb[i]);
 	return rc;
+}
+
+static void
+step_msg(const char *msg)
+{
+	puts(msg);
+	fflush(stdout);
 }
 
 static int
@@ -2529,7 +2577,7 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 
 		if (!pfmt(bins[i], sizeof(bins[i]), "%s/build/%s", ctx->root,
 		          bn) ||
-		    ((i < 3 || spec->icon_dir) && !is_exec(bins[i])))
+		    ((i < 3 || spec->icon_dir) && access(bins[i], X_OK) != 0))
 			return -errf("missing shipped exporter binary under "
 			             "%s/build",
 			             ctx->root);
@@ -2558,8 +2606,7 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 	mak4_remove_tree(stage, 0);
 	mkdir_p(stage);
 
-	puts("[1/5] Exporting panel frames...");
-	fflush(stdout);
+	step_msg("[1/5] Exporting panel frames...");
 	if (run_frame_export(&ex, bins[0], 0, out[0], "panel-export") < 0 ||
 	    run_frame_export(&ex, bins[0], 1, out[1], "panel-export solid") <
 	            0)
@@ -2569,35 +2616,27 @@ export_assets(const struct theme_ctx *ctx, const struct theme_spec *spec,
 		errf("failed staging dock panel assets");
 		goto fail;
 	}
-
-	puts("[2/5] Exporting task frames...");
-	fflush(stdout);
+	step_msg("[2/5] Exporting task frames...");
 	if (run_frame_export(&ex, bins[1], 0, out[3], "tasks-export") < 0)
 		goto fail;
-
-	puts("[3/5] Exporting window buttons...");
-	fflush(stdout);
+	step_msg("[3/5] Exporting window buttons...");
 	vpush(&a, bins[2]);
 	if (spec->decoration) {
 		push_color_flags(&a, ctx, ex.pcol, ex.scol);
 		vpush(&a, spec->decoration);
-		vpush(&a, out[4]);
-	} else {
-		vpush(&a, out[4]);
-		if (nonempty(cf_or_pc)) {
-			vpush(&a, cf_or_pc);
-			if (nonempty(spec->dark_color_file))
-				vpush(&a, spec->dark_color_file);
-		}
+	}
+	vpush(&a, out[4]);
+	if (!spec->decoration && nonempty(cf_or_pc)) {
+		vpush(&a, cf_or_pc);
+		if (nonempty(spec->dark_color_file))
+			vpush(&a, spec->dark_color_file);
 	}
 	if (run_exporter(&ex, &a,
 	                 spec->decoration ? "aurorae-export" :
 	                                    "buttons-export",
 	                 spec->decoration ? spec->decoration : spec->name) < 0)
 		goto fail;
-
-	puts("[4/5] Exporting tray and app icons...");
-	fflush(stdout);
+	step_msg("[4/5] Exporting tray and app icons...");
 	if (spec->icon_dir && export_icons(&ex, bins[3], out[5], out[6]) < 0)
 		goto fail;
 
@@ -2636,7 +2675,7 @@ update_one_json(const struct theme_ctx *ctx, const char *dst_path,
 	struct jval *cfg;
 	struct ini_doc *inis[2] = { NULL, NULL };
 	size_t ninis = 0, i;
-	const char *first, *second;
+	const char *srcs[2];
 	double cols[4][3];
 	int have[4] = { 0 }, rc;
 
@@ -2650,16 +2689,16 @@ update_one_json(const struct theme_ctx *ctx, const char *dst_path,
 		jfree(cfg);
 		return errf("invalid JSON in %s", src_path);
 	}
-	first = spec->scheme_only ?
-	                (spec->dark_color_file ? spec->dark_color_file :
-	                                         spec->color_file) :
-	                spec->plasma_colors;
-	second = spec->scheme_only ? spec->plasma_colors : spec->color_file;
-	if (nonempty(first) && (inis[ninis] = ini_read(first)))
-		ninis++;
-	if (nonempty(second) && (!first || strcmp(second, first)) &&
-	    (inis[ninis] = ini_read(second)))
-		ninis++;
+	srcs[0] = spec->scheme_only ?
+	                  (spec->dark_color_file ? spec->dark_color_file :
+	                                           spec->color_file) :
+	                  spec->plasma_colors;
+	srcs[1] = spec->scheme_only ? spec->plasma_colors : spec->color_file;
+	for (i = 0; i < 2; i++)
+		if (nonempty(srcs[i]) &&
+		    (i == 0 || !srcs[0] || strcmp(srcs[1], srcs[0])) &&
+		    (inis[ninis] = ini_read(srcs[i])))
+			ninis++;
 	if (ninis > 0) {
 		static const struct {
 			int idx;
@@ -2817,8 +2856,7 @@ reload_active_modules(const struct theme_ctx *ctx, int *reloaded_out)
 		active[n++].a = "-b";
 	if (n == 0)
 		return 0;
-	puts("[5/5] Reloading active modules...");
-	fflush(stdout);
+	step_msg("[5/5] Reloading active modules...");
 	tmp = getenv("TMPDIR");
 	pfmt(log_path, sizeof(log_path), "%s/mak4-theme-reload-%d.log",
 	     nonempty(tmp) ? tmp : "/tmp", (int)getpid());
@@ -2861,12 +2899,13 @@ cmd_status(const struct theme_ctx *ctx)
 	static const char *const roles[6] = { "panel",   "dock", "tasks",
 	                                      "buttons", "tray", "icons" };
 	struct ini_doc *st = ini_read(ctx->state_file), *lnf_ini = NULL;
-	const char *name, *lnf, *plasma, *scheme, *icons, *deco, *accent;
+	const char *name = ini_get(st, "Theme", "name"), *lnf, *plasma,
+		   *scheme, *icons, *deco = ini_get(st, "Theme", "decoration"),
+		   *accent = ini_get(st, "Theme", "accent");
 	char *lnf_dir;
 	int has_u[6], any_user = 0, all_user = 1;
 	size_t i;
 
-	name = ini_get(st, "Theme", "name");
 	lnf = pick_setting("MAK4_LOOK_AND_FEEL", st, "look_and_feel", NULL,
 	                   "org.kde.oxygen");
 	if ((lnf_dir = find_kde_item(ctx, lnf, K_LNF))) {
@@ -2886,8 +2925,6 @@ cmd_status(const struct theme_ctx *ctx)
 	icons = pick_setting("MAK4_ICON_THEME", st, "icon_theme",
 	                     ini_get(lnf_ini, "kdeglobals][Icons", "Theme"),
 	                     "oxygen");
-	deco = ini_get(st, "Theme", "decoration");
-	accent = ini_get(st, "Theme", "accent");
 
 	for (i = 0; i < 6; i++) {
 		has_u[i] = has_child(ctx->assets_dir, roles[i], 1);
@@ -2951,14 +2988,15 @@ cmd_list(const struct theme_ctx *ctx)
 	                                       "Aurorae decorations" };
 	static const struct {
 		const char *sub, *skip;
-		int idx;
+		int idx, dirs_only;
 		int (*pred)(const char *);
-	} dirs[5] = {
-		{ "plasma/look-and-feel", NULL, 0, is_lnf_dir },
-		{ "plasma/desktoptheme", NULL, 1, is_plasma_theme_dir },
-		{ "icons", NULL, 3, is_icon_theme_dir },
-		{ "aurorae/themes", NULL, 4, is_aurorae_dir },
-		{ "aurorae", "themes", 4, is_aurorae_dir },
+	} dirs[6] = {
+		{ "plasma/look-and-feel", NULL, 0, 1, is_lnf_dir },
+		{ "plasma/desktoptheme", NULL, 1, 1, is_plasma_theme_dir },
+		{ "color-schemes", NULL, 2, 0, is_file },
+		{ "icons", NULL, 3, 1, is_icon_theme_dir },
+		{ "aurorae/themes", NULL, 4, 1, is_aurorae_dir },
+		{ "aurorae", "themes", 4, 1, is_aurorae_dir },
 	};
 	struct vec lists[5] = { { 0 } };
 	size_t i, j, k;
@@ -2970,27 +3008,30 @@ cmd_list(const struct theme_ctx *ctx)
 
 		for (k = 0; k < LEN(dirs); k++) {
 			if (!pfmt(sub, sizeof(sub), "%s/%s", d, dirs[k].sub) ||
-			    !is_dir(sub) || list_entries(sub, 1, &ents) < 0)
+			    !stat_is(sub, 1) ||
+			    list_entries(sub, dirs[k].dirs_only, &ents) < 0)
 				continue;
-			for (j = 0; j < ents.n; j++)
-				if ((!dirs[k].skip ||
-				     strcmp(ents.v[j], dirs[k].skip)) &&
-				    pfmt(full, sizeof(full), "%s/%s", sub,
-				         ents.v[j]) &&
-				    dirs[k].pred(full))
+			for (j = 0; j < ents.n; j++) {
+				if ((dirs[k].skip &&
+				     !strcmp(ents.v[j], dirs[k].skip)) ||
+				    !pfmt(full, sizeof(full), "%s/%s", sub,
+				          ents.v[j]) ||
+				    !dirs[k].pred(full))
+					continue;
+				if (dirs[k].idx == 2) {
+					char *stem;
+
+					if (!has_suffix(ents.v[j], ".colors",
+					                1))
+						continue;
+					stem = strip_colors_ext(ents.v[j]);
+					vec_add_unique(&lists[2], stem);
+					free(stem);
+				} else {
 					vec_add_unique(&lists[dirs[k].idx],
 					               ents.v[j]);
-			vfree(&ents);
-		}
-		if (pfmt(sub, sizeof(sub), "%s/color-schemes", d) &&
-		    is_dir(sub) && list_entries(sub, 0, &ents) == 0) {
-			for (j = 0; j < ents.n; j++)
-				if (has_suffix(ents.v[j], ".colors", 1)) {
-					snprintf(full, sizeof(full), "%.*s",
-					         (int)(strlen(ents.v[j]) - 7),
-					         ents.v[j]);
-					vec_add_unique(&lists[2], full);
 				}
+			}
 			vfree(&ents);
 		}
 	}
@@ -3005,9 +3046,7 @@ cmd_list(const struct theme_ctx *ctx)
 		if (ctx->verbose && lists[i].n == 0)
 			puts("  (none)");
 		for (j = 0; j < lists[i].n; j++)
-			printf(ctx->verbose ? "  %s\n" :
-			       j > 0        ? ", %s" :
-			                      "%s",
+			printf(ctx->verbose ? "  %s\n" : (j ? ", %s" : "%s"),
 			       lists[i].v[j]);
 		if (!ctx->verbose && lists[i].n > 0)
 			putchar('\n');
@@ -3072,8 +3111,7 @@ cmd_switch(const char *name, const struct theme_ctx *ctx)
 		if (rrc < 0 || export_assets(ctx, spec, cache_dir) < 0)
 			goto out;
 	}
-	puts("[5/5] Applying theme...");
-	fflush(stdout);
+	step_msg("[5/5] Applying theme...");
 	if (update_configs(ctx, spec) != 0 ||
 	    write_theme_state(ctx, spec) != 0 ||
 	    (!ctx->no_reload && reload_active_modules(ctx, &reloaded) != 0))
@@ -3098,32 +3136,21 @@ out:
 static void
 build_search_dirs(struct theme_ctx *ctx)
 {
-	const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
-	const char *base = NULL;
-	char lshare[PATH_MAX], p[PATH_MAX];
+	char dir[1024], p[PATH_MAX];
+	size_t idx;
+	int rc;
 
 	if (nonempty(ctx->data_dir)) {
 		if (pfmt(p, sizeof(p), "%s/kde", ctx->data_dir))
 			vec_add_unique(&ctx->search_dirs, p);
 		vec_add_unique(&ctx->search_dirs, ctx->data_dir);
 	}
-	if (nonempty(xdg))
-		base = xdg;
-	else if (nonempty(home) &&
-	         pfmt(lshare, sizeof(lshare), "%s/.local/share", home))
-		base = lshare;
-	if (base) {
-		static const char *const fmts[3] = { "%s/mak4/kde", "%s/mak4",
-		                                     "%s" };
-		size_t i;
-
-		for (i = 0; i < 3; i++)
-			if (pfmt(p, sizeof(p), fmts[i], base))
-				vec_add_unique(&ctx->search_dirs, p);
-	}
-	vec_add_unique(&ctx->search_dirs, "/opt/homebrew/share");
-	vec_add_unique(&ctx->search_dirs, "/usr/local/share");
-	if (pfmt(p, sizeof(p), "%s/../../share/mak4", ctx->root) && is_dir(p))
+	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
+	     idx++)
+		if (rc)
+			vec_add_unique(&ctx->search_dirs, dir);
+	if (pfmt(p, sizeof(p), "%s/../../share/mak4", ctx->root) &&
+	    stat_is(p, 1))
 		vec_add_unique(&ctx->search_dirs, p);
 }
 
@@ -3138,10 +3165,11 @@ ctx_init(struct theme_ctx *ctx, const char *root, const char *self,
 	ctx->root = copy_string(nonempty(env) ? env : ".");
 	sb = nonempty(self) ? self : getenv("MAK4_SELF");
 	if (!nonempty(sb)) {
-		if (pfmt(c1, sizeof(c1), "%s/mak4", ctx->root) && is_exec(c1))
+		if (pfmt(c1, sizeof(c1), "%s/mak4", ctx->root) &&
+		    access(c1, X_OK) == 0)
 			sb = c1;
 		else if (pfmt(c1, sizeof(c1), "%s/build/mak4", ctx->root) &&
-		         is_exec(c1))
+		         access(c1, X_OK) == 0)
 			sb = c1;
 	}
 	ctx->self_bin = copy_string(nonempty(sb) ? sb : "mak4");
@@ -3225,8 +3253,9 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
                   int argc, char **argv)
 {
 	struct theme_ctx ctx;
-	const char *target = "-s", *accent_raw = NULL, *env_nr, *env_v;
-	int npos = 0, i, rc;
+	struct str_buf name = { 0 };
+	const char *accent_raw = NULL, *env_nr, *env_v;
+	int mode = 0, end_opts = 0, i, rc = 2;
 
 	memset(&ctx, 0, sizeof(ctx));
 	env_nr = getenv("MAK4_THEME_NO_RELOAD");
@@ -3237,51 +3266,66 @@ mak4_theme_switch(const char *root, const char *self, const char *settings,
 	for (i = 0; i < argc; i++) {
 		const char *a = argv[i];
 
-		if (!strcmp(a, "-h")) {
+		if (!end_opts && !strcmp(a, "--")) {
+			end_opts = 1;
+		} else if (!end_opts && !strcmp(a, "-h")) {
+			free(name.data);
 			print_usage(stdout);
 			return 0;
-		} else if (!strcmp(a, "-v")) {
+		} else if (!end_opts && !strcmp(a, "-v")) {
 			ctx.verbose = 1;
-		} else if (!strcmp(a, "--no-reload")) {
+		} else if (!end_opts && !strcmp(a, "--no-reload")) {
 			ctx.no_reload = 1;
-		} else if (!strcmp(a, "--rebuild")) {
+		} else if (!end_opts && !strcmp(a, "--rebuild")) {
 			ctx.rebuild = 1;
-		} else if (!strcmp(a, "--decoration") ||
-		           !strcmp(a, "--accent")) {
-			if (i + 1 >= argc)
-				return errf("missing value for '%s'", a) + 1;
-			if (!strcmp(a, "--decoration"))
-				ctx.decoration = argv[++i];
-			else
-				accent_raw = argv[++i];
-		} else if (mak4_starts(a, "--accent=")) {
+		} else if (!end_opts && (!strcmp(a, "--decoration") ||
+		                         !strcmp(a, "--accent"))) {
+			if (i + 1 >= argc) {
+				errf("missing value for '%s'", a);
+				goto out;
+			}
+			*(a[2] == 'd' ? &ctx.decoration : &accent_raw) =
+				argv[++i];
+		} else if (!end_opts && mak4_starts(a, "--accent=")) {
 			accent_raw = a + 9;
-		} else if (mak4_starts(a, "--decoration=")) {
+		} else if (!end_opts && mak4_starts(a, "--decoration=")) {
 			ctx.decoration = a + 13;
-		} else if (strcmp(a, "-s") && strcmp(a, "--list") &&
-		           a[0] == '-' && a[1] != '\0') {
-			return errf("unknown option '%s'", a) + 1;
-		} else if (npos == 0) {
-			target = a;
-			npos++;
+		} else if (!end_opts &&
+		           (!strcmp(a, "-s") || !strcmp(a, "--list"))) {
+			if (mode || name.len > 0) {
+				errf("unexpected argument '%s'", a);
+				goto out;
+			}
+			mode = a[1] == 's' ? 1 : 2;
+		} else if (!end_opts && a[0] == '-' && a[1] != '\0') {
+			errf("unknown option '%s'", a);
+			goto out;
+		} else if (mode) {
+			errf("unexpected argument '%s'", a);
+			goto out;
 		} else {
-			return errf("unexpected argument '%s'", a) + 1;
+			if (name.len > 0)
+				sb_addc(&name, ' ');
+			sb_adds(&name, a);
 		}
 	}
 	if (accent_raw &&
 	    parse_accent_spec(accent_raw, &ctx.has_accent, ctx.accent_hex,
-	                      ctx.accent_rgb) < 0)
-		return errf("invalid --accent '%s' (expected #RRGGBB, R,G,B, "
-		            "or none)",
-		            accent_raw) +
-		       1;
+	                      ctx.accent_rgb) < 0) {
+		errf("invalid --accent '%s' (expected #RRGGBB, R,G,B, "
+		     "or none)",
+		     accent_raw);
+		goto out;
+	}
 	ctx_init(&ctx, root, self, settings);
-	if (!strcmp(target, "-s"))
+	if (mode == 1 || (mode == 0 && name.len == 0))
 		rc = cmd_status(&ctx);
-	else if (!strcmp(target, "--list"))
+	else if (mode == 2)
 		rc = cmd_list(&ctx);
 	else
-		rc = cmd_switch(target, &ctx);
+		rc = cmd_switch(name.data, &ctx);
 	ctx_free(&ctx);
+out:
+	free(name.data);
 	return rc;
 }

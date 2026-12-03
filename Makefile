@@ -75,20 +75,20 @@ build/dock-tile.dylib: src/dock/tile.c src/image.h src/dock/port.h src/objc.h sr
 	$(C99) -dynamiclib -Wl,-S $< build/calls.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -lobjc -o $@
 build/import-page.o: src/dock/import-page.c src/dock/import-page.h src/menubar/code-page.h
 build/calls.o: src/inject/calls.c src/inject/calls.h
-build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/import-page.h src/inject/calls.h
-build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/minimize-target.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
+build/dock-lifecycle.o: src/dock/lifecycle.c src/dock/lifecycle.h src/dock/dock-objc.h src/dock/import-page.h src/inject/calls.h
+build/frame-gate.o: src/dock/frame-gate.c src/dock/frame-gate.h src/dock/dock-objc.h src/dock/minimize-target.h src/dock/import-page.h src/dock/lifecycle.h src/inject/calls.h
 build/background-layers.o: src/dock/background-layers.c src/dock/background-layers.h
 build/background-layers-test: tests/background-layers.m build/background-layers.o
 	$(OBJC) $< build/background-layers.o -framework QuartzCore -framework Foundation -framework CoreGraphics -o $@
 build/floor-producer.o: src/dock/floor-producer.c src/dock/floor-producer.h src/dock/background-layers.h src/menubar/code-page.h src/menubar/image-uuid.h src/objc.h
 build/dock-frame.o: src/dock/frame.c src/dock/frame.h src/dock/frame-piece.h src/image.h
-build/dock-background.o: src/dock/background.c src/dock/background-layers.h src/dock/floor-producer.h src/dock/frame-gate.h src/dock/frame.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/objc-try.o | build
+build/dock-background.o: src/dock/background.c src/dock/dock-objc.h src/dock/background-layers.h src/dock/floor-producer.h src/dock/frame-gate.h src/dock/frame.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/objc-try.o | build
 	$(C99) -fno-vectorize -fexceptions -c $< -o $@.c.o
 	ld -r -arch $(ARCH) $@.c.o build/objc-try.o -o $@
 	rm -f $@.c.o
 build/dock-background.dylib: build/dock-background.o build/dock-frame.o build/server-handoff.o build/handoff-protocol.o build/background-layers.o build/floor-producer.o build/frame-piece.o build/menubar-fade.o build/fade-channel.o build/import-page.o build/frame-gate.o build/minimize-target.o build/code-page.o build/image-uuid.o build/dock-lifecycle.o build/calls.o | build
 	$(CC) -arch $(ARCH) -dynamiclib -fno-vectorize -Wl,-S $(filter-out %.h,$^) $(CACHE_LIBS) -o $@
-build/dock-floor-background-test: tests/dock-floor-background.c src/dock/background.c src/dock/background-layers.h src/dock/floor-producer.h src/dock/frame-gate.h src/dock/frame.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/dock-frame.o build/background-layers.o build/floor-producer.o build/frame-piece.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o | build
+build/dock-floor-background-test: tests/dock-floor-background.c src/dock/background.c src/dock/dock-objc.h src/dock/background-layers.h src/dock/floor-producer.h src/dock/frame-gate.h src/dock/frame.h src/dock/lifecycle.h src/dock/menubar-fade.h src/dock/minimize-target.h src/dock/port.h src/dock/server-handoff.h src/inject/calls.h src/inject/unload.h src/objc.h src/objc-hook.h build/dock-frame.o build/background-layers.o build/floor-producer.o build/frame-piece.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o | build
 	$(C99) -fno-vectorize -fexceptions $< build/dock-frame.o build/background-layers.o build/floor-producer.o build/frame-piece.o build/code-page.o build/image-uuid.o build/calls.o build/objc-try.o $(CACHE_LIBS) -framework Foundation -framework QuartzCore -o $@
 test-dock-floor-background: assets/panel/pieces.tsv
 test-suite: test-dock-floor-background test-background-layers
@@ -482,7 +482,7 @@ build/panel-appearance-test: tests/panel-appearance.c tests/check.h src/menubar/
 	$(C99S) $< build/panel-appearance.o -o $@
 build/raster-cache.o: src/menubar/raster-cache.c src/menubar/raster-cache.h | build
 	$(CC) -arch $(ARCH) -std=c99 -D_POSIX_C_SOURCE=200809L -O2 -Wall -Wextra -fvisibility=hidden -c $< -o $@
-build/panel-image.o: src/menubar/panel-image.c src/dock/frame.h src/dock/frame-piece.h src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/raster-stretch.h src/image.h
+build/panel-image.o: src/menubar/panel-image.c src/dock/frame.h src/dock/frame-piece.h src/menubar/panel-image.h src/menubar/raster-cache.h src/menubar/raster-stretch.h src/image.h
 build/frame-piece.o: src/dock/frame-piece.c src/dock/frame-piece.h
 build/frame-piece-test: tests/frame-piece.c build/frame-piece.o src/dock/frame-piece.h
 	$(C99) $< build/frame-piece.o -framework CoreFoundation -framework CoreGraphics -framework ImageIO -o $@
@@ -501,7 +501,6 @@ build/raster-stretch.o: src/menubar/raster-stretch.c src/menubar/raster-stretch.
 build/surface.o: src/menubar/surface.c src/objc.h src/menubar/surface.h src/menubar/panel-geometry.h src/menubar/panel-theme.h
 build/remote.o: src/menubar/remote.c src/objc.h src/menubar/remote.h src/menubar/control-name.h
 build/spaces.o: src/menubar/spaces.c src/objc.h src/menubar/spaces.h src/menubar/skylight-build.h
-build/mask-image.o: src/menubar/mask-image.c src/objc.h src/menubar/mask-image.h
 build/presentation-cache.o: src/panel/presentation-cache.m src/panel/presentation-cache.h
 build/task-theme.o: src/panel/task-theme.c src/panel/task-theme.h src/menubar/raster-cache.h
 build/task-theme-test: tests/task-theme.c build/task-theme.o build/raster-cache.o
@@ -512,27 +511,17 @@ build/task-model-test: tests/task-model.m build/task-model.o
 build/window-coverage.o: src/menubar/window-coverage.c src/menubar/window-coverage.h src/objc.h src/panel/window-query.h src/panel/window-spaces.h
 build/window-coverage-test: tests/window-coverage.m build/window-coverage.o build/window-spaces.o build/window-query.o src/menubar/skylight-build.h
 	$(OBJC) $(filter-out %.h,$^) -framework AppKit -framework CoreGraphics -o $@
-MENU_PANEL_OBJECTS = build/dock-frame.o build/frame-piece.o build/surface.o build/popup-anchor.o build/applet-hover.o build/remote.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/mask-image.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-blur.o build/panel-material.o build/image-uuid.o build/panel-theme.o build/panel-geometry.o
+MENU_PANEL_OBJECTS = build/dock-frame.o build/frame-piece.o build/surface.o build/popup-anchor.o build/applet-hover.o build/remote.o build/spaces.o build/panel-image.o build/raster-cache.o build/raster-stretch.o build/clock-line.o build/clock-renderer.o build/clock-layout.o build/row-geometry.o build/window-coverage.o build/icon-highlight.o build/panel-appearance.o build/panel-blur.o build/panel-material.o build/image-uuid.o build/panel-theme.o build/panel-geometry.o
 build/menu-panel.o: $(MENU_PANEL_OBJECTS) Makefile
 	ld -arch $(ARCH) -r -keep_private_externs $(MENU_PANEL_OBJECTS) -o $@
 build/presentation-cache-test: tests/presentation-cache.m build/presentation-cache.o
 	$(OBJC) $(filter-out %.h,$^) -framework AppKit -o $@
 build/raster-stretch-test: tests/raster-stretch.c build/raster-stretch.o
 	$(C99) $(filter-out %.h,$^) -framework CoreGraphics -framework CoreFoundation -o $@
-build/panel-mask-stretch.o: scripts/panel-mask-stretch.m src/menubar/mask-image.h src/menubar/raster-stretch.h
-build/panel-mask-stretch: scripts/panel-raster-render.c build/panel-mask-stretch.o build/menu-panel.o build/window-spaces.o build/window-query.o
-	$(C99S) $(filter-out %.h,$^) $(CACHE_LIBS) -framework AppKit -framework QuartzCore -framework Metal -o $@
-
-.PHONY: probe-panel-mask-stretch
-probe-panel-mask-stretch: build/panel-mask-stretch
-	./build/panel-mask-stretch assets/panel
 build/panel-raster-probe.o: scripts/panel-raster.c
 build/panel-raster-probe: scripts/panel-raster-render.c build/panel-raster-probe.o build/menu-panel.o build/window-spaces.o build/window-query.o
 	$(C99S) -DMAK4_RASTER_STATS $(filter-out %.h,$^) $(CACHE_LIBS) -framework AppKit -o $@
 build/panel-raster-compact-probe: scripts/panel-raster-render.c build/panel-raster-probe.o build/menu-panel.o build/window-spaces.o build/window-query.o
-	$(C99S) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $(filter-out %.h,$^) $(CACHE_LIBS) -framework AppKit -o $@
-build/raster-settle.o: scripts/raster-settle.c src/menubar/raster-cache.h src/menubar/raster-policy.h
-build/raster-settle: scripts/panel-raster-render.c build/raster-settle.o build/menu-panel.o build/window-spaces.o build/window-query.o
 	$(C99S) -DMAK4_RASTER_STATS -DMAK4_COMPACT_MASKS $(filter-out %.h,$^) $(CACHE_LIBS) -framework AppKit -o $@
 build/panel-test: tests/panel.c tests/check.h build/menu-panel.o build/window-spaces.o build/window-query.o src/menubar/panel-geometry.h src/menubar/panel-image.h src/dock/frame.h src/image.h | build
 	$(C99) $< build/menu-panel.o build/window-spaces.o build/window-query.o $(CACHE_LIBS) -framework AppKit -o $@
@@ -788,7 +777,7 @@ build/status-record-test: tests/status-record.c build/status-record.o
 build/native-overview.o: src/menubar/native-overview.c src/menubar/native-overview.h src/objc.h
 
 MENU_PANEL_DEPS := src/menubar/popup-place.h src/menubar/remote.h src/panel/status-notice.h src/menubar/popup-anchor.h src/menubar/panel-geometry.h src/menubar/panel-background.h src/menubar/panel-appearance.h src/menubar/panel-image.h src/menubar/spaces.h src/menubar/skylight-build.h src/menubar/native-overview.h src/dock/frame.h src/image.h build/menu-panel.o build/reveal-state.o build/native-overview.o build/panel-background.o
-build/panel-background.o: src/menubar/panel-background.m src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/menubar/panel-appearance.h src/menubar/panel-blur.h src/menubar/panel-image.h src/menubar/panel-material.h src/menubar/panel-theme.h src/menubar/mask-image.h src/menubar/raster-cache.h src/menubar/raster-policy.h src/menubar/window-coverage.h src/objc.h | build
+build/panel-background.o: src/menubar/panel-background.m src/menubar/panel-background.h src/menubar/panel-geometry.h src/menubar/spaces.h src/menubar/surface.h src/menubar/panel-appearance.h src/menubar/panel-blur.h src/menubar/panel-image.h src/menubar/panel-material.h src/menubar/panel-theme.h src/menubar/raster-cache.h src/menubar/window-coverage.h src/objc.h | build
 	$(OBJC) -fblocks -c $< -o $@
 build/remote-view.o: src/panel/remote-view.m src/panel/remote-view.h src/menubar/remote.h src/menubar/popup-anchor.h src/panel/tray-applets.h src/panel/tray-expander.h src/panel/tray-accessibility.h
 build/panel-items build/panel-host-test build/panel-fallback-model-test: src/panel/remote-view.h build/remote-view.o
@@ -1436,7 +1425,7 @@ build/minimize-latency-fixture: scripts/minimize-latency.m | build
 .PHONY: test-minimize-latency-live
 test-minimize-latency-live: build/minimize-latency-fixture build/dock-retirement-client
 	luajit scripts/minimize-latency
-build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/lifecycle.h src/objc.h src/inject/calls.h
+build/minimize-target.o: src/dock/minimize-target.c src/dock/minimize-target.h src/dock/dock-objc.h src/dock/lifecycle.h src/objc.h src/inject/calls.h
 build/minimize-targets.o: src/panel/minimize-targets.c src/panel/minimize-targets.h src/dock/minimize-target.h src/objc.h
 build/minimize-targets-test: tests/minimize-targets.m build/minimize-targets.o src/panel/minimize-targets.h src/dock/minimize-target.h
 	$(OBJC) $< build/minimize-targets.o -framework AppKit -framework ApplicationServices -o $@
@@ -1625,7 +1614,7 @@ OBJC_FREE := build/notification-padding.o build/image-uuid.o build/menu-output.o
     build/filter-chain.o build/calls.o build/window-drag.o \
     build/server-channel.o build/companion-policy.o build/companion-code.o $(SERVER_PATCH_OBJECTS) build/server-runtime.o build/import-page.o build/exit-wait.o \
     build/dock-lifecycle.o build/dock-background.o build/dock-frame.o build/panel-image.o build/finder-preview.o build/background-layers.o build/floor-producer.o build/frame-gate.o build/minimize-target.o \
-    build/minimize-targets.o build/mask-image.o $(OBJC_C) $(OBJC_C_TRY) build/objc-try.o build/status.o build/status-scene.o build/status-test.o
+    build/minimize-targets.o $(OBJC_C) $(OBJC_C_TRY) build/objc-try.o build/status.o build/status-scene.o build/status-test.o
 .PHONY: test-objc-free
 test-objc-free: $(OBJC_FREE)
 	luajit tests/objc-free.lua $(OBJC_FREE)
@@ -1734,7 +1723,7 @@ build/overview-context-probe-test: tests/overview-context-probe.c scripts/overvi
 	$(C99) $< -framework CoreFoundation -framework QuartzCore -lobjc -o $@
 build/status-tracking-input-test: tests/status-tracking-input.c build/status-transport.o build/status-pixels.o
 	$(C99S) -fblocks $< build/status-transport.o build/status-pixels.o -framework IOSurface -framework CoreGraphics -framework CoreFoundation -lbsm -o $@
-build/dock-allocation-test: tests/dock-allocation.c src/dock/lifecycle.c build/import-page.o build/code-page.o build/calls.o
+build/dock-allocation-test: tests/dock-allocation.c src/dock/lifecycle.c src/dock/dock-objc.h build/import-page.o build/code-page.o build/calls.o
 	$(C99) $< build/import-page.o build/code-page.o build/calls.o -framework CoreFoundation -framework CoreGraphics -lobjc -o $@
 build/panel-material.o: src/menubar/panel-material.c src/menubar/panel-material.h src/menubar/panel-blur.h src/menubar/image-uuid.h src/objc.h
 build/panel-material-test: tests/panel-material.c build/panel-material.o build/panel-blur.o build/image-uuid.o
@@ -1758,19 +1747,19 @@ $(HELPER_TEST_BINS): tests/helpers.h
 C99_OBJS := build/app-menu.o build/battery-icon.o build/calls.o build/companion-code.o build/companion-policy.o build/dock-lifecycle.o build/exit-wait.o build/fade-channel.o build/filter-chain.o build/folder-artwork.o build/folder-factory.o build/folder-image.o build/folder-watch.o build/import-page.o build/input-region.o build/label-protocol.o build/launch-environment.o build/menu-notice.o build/menubar-fade.o build/minimize-target.o build/minimize-targets.o build/module-icons.o build/native-dock-geometry.o build/native-dock-spaces.o build/notification-owner.o build/notification-padding.o build/panel-blur.o build/panel-material.o build/panel-raster-probe.o build/popup-place.o build/preference-protocol.o build/registration-protocol.o build/reveal-state.o build/server-channel.o build/spring-preferences.o build/status-ax-target.o build/status-contract.o build/status-model.o build/status-order.o build/status-pixels.o build/status-record.o build/status-scene.o build/task-image.o build/tray-applets.o build/tray-art.o build/tray-battery.o build/tray-grid.o build/tray-keyboard.o build/tray-metrics.o build/tray-playing.o build/tray-sound.o build/wifi-channel.o build/wifi-level.o build/window-drag.o
 $(C99_OBJS): | build
 	$(C99) -c $(firstword $(filter %.c %.m,$^)) -o $@
-C99S_OBJS := build/app-activate.o build/app-windows.o build/appkit-method.o build/background-layers.o build/badge-text.o build/clock-layout.o build/clock-line.o build/clock-renderer.o build/code-page.o build/command-reply.o build/companion-trace.o build/control-client.o build/dock-call.o build/dock-spaces.o build/docking.o build/floor-producer.o build/handoff-protocol.o build/host-state.o build/icon-highlight.o build/image-uuid.o build/inject-reclaim.o build/menu-sources.o build/menu-status-code.o build/menu-visibility.o build/owner-record.o build/panel-appearance.o build/panel-theme.o build/popup-content.o build/preview-metrics.o build/raster-settle.o build/retired-keys.o build/reveal-notice.o build/row-geometry.o build/server-settings.o build/source-layout-state.o build/space-reveal.o build/space-state.o build/status-canvas.o build/status-input.o build/status-model-layout.o build/status-order-key.o build/status-startup.o build/status-transition-state.o build/task-badge.o build/task-geometry.o build/task-port.o build/universal-owner.o build/update-schedule.o build/window-coverage.o build/window-query.o build/window-spaces.o
+C99S_OBJS := build/app-activate.o build/app-windows.o build/appkit-method.o build/background-layers.o build/badge-text.o build/clock-layout.o build/clock-line.o build/clock-renderer.o build/code-page.o build/command-reply.o build/companion-trace.o build/control-client.o build/dock-call.o build/dock-spaces.o build/docking.o build/floor-producer.o build/handoff-protocol.o build/host-state.o build/icon-highlight.o build/image-uuid.o build/inject-reclaim.o build/menu-sources.o build/menu-status-code.o build/menu-visibility.o build/owner-record.o build/panel-appearance.o build/panel-theme.o build/popup-content.o build/preview-metrics.o build/retired-keys.o build/reveal-notice.o build/row-geometry.o build/server-settings.o build/source-layout-state.o build/space-reveal.o build/space-state.o build/status-canvas.o build/status-input.o build/status-model-layout.o build/status-order-key.o build/status-startup.o build/status-transition-state.o build/task-badge.o build/task-geometry.o build/task-port.o build/universal-owner.o build/update-schedule.o build/window-coverage.o build/window-query.o build/window-spaces.o
 $(C99S_OBJS): | build
 	$(C99S) -c $(firstword $(filter %.c %.m,$^)) -o $@
 C99S_BLOCKS_OBJS := build/companions.o build/frame-gate.o build/menu-actions.o build/menu-context.o build/menu-output.o build/menu-query.o build/menu-status.o build/native-overview.o build/owner-batch.o build/owner-set.o build/owner-watch.o build/panel-ready.o build/popup-material.o build/reveal-events.o build/server-handoff.o build/status-banner.o build/status-notice.o build/status-offer.o build/status-transport.o build/window-events.o build/window-moves.o
 $(C99S_BLOCKS_OBJS): | build
 	$(C99S) -fblocks -c $(firstword $(filter %.c %.m,$^)) -o $@
-OBJC_OBJS := build/composition-cache.o build/dock-items.o build/fade-sources.o build/panel-mask-stretch.o build/source-layout-bridge.o build/status-launch.o build/tray-accessibility.o build/tray-expander.o build/tray-layout.o build/tray-radios.o
+OBJC_OBJS := build/composition-cache.o build/dock-items.o build/fade-sources.o build/source-layout-bridge.o build/status-launch.o build/tray-accessibility.o build/tray-expander.o build/tray-layout.o build/tray-radios.o
 $(OBJC_OBJS): | build
 	$(OBJC) -c $(firstword $(filter %.c %.m,$^)) -o $@
 OBJCS_OBJS := build/ax-menu-view.o build/dock-badges.o build/dock-options.o build/remote-view.o build/server-settings-values.o build/status-discovery.o
 $(OBJCS_OBJS): | build
 	$(OBJCS) -c $(firstword $(filter %.c %.m,$^)) -o $@
-C99_VIS_OBJS := build/frame-piece.o build/mask-image.o build/raster-stretch.o build/task-theme.o
+C99_VIS_OBJS := build/frame-piece.o build/raster-stretch.o build/task-theme.o
 $(C99_VIS_OBJS): | build
 	$(C99) -fvisibility=hidden -c $(firstword $(filter %.c %.m,$^)) -o $@
 C99S_VIS_OBJS := build/panel-geometry.o build/weak-ivar.o
@@ -1788,7 +1777,7 @@ SIMPLE_STANDALONE_TESTS := test-dock-registration test-folder-watch test-preview
 .PHONY: $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS)
 $(SIMPLE_TESTS) $(SIMPLE_STANDALONE_TESTS): test-%: build/%-test
 	./$<
-build/background-layers-test build/badge-render-test build/badge-text-test build/battery-icon-test build/buttons-controller-test build/buttons-provider-probe build/buttons-restore-old-sdk-probe build/clock-line-test build/code-page-test build/command-reply-test build/companion-code-test build/companion-trace-test build/companions-test build/digest-test build/dock-allocation-test build/dock-floor-background-test build/dock-frame-service-test build/dock-import-page-test build/dock-session-test build/exit-wait-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-artwork-test build/folder-image-test build/folder-watch-test build/frame-piece-test build/handoff-protocol-test build/hosted-panel-test build/icon-bitmap-test build/image-uuid-test build/inject-bootstrap-probe build/inject-reclaim-fault.o build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/label-protocol-test build/menu-accessibility-test build/menu-actions-test build/menu-context-test build/menu-model-test build/menu-notice-test build/menu-output-test build/menu-panel.o build/menu-query-test build/menu-session-test build/menu-sources-test build/menu-status-code-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-fade-import-test build/menubar-fade-test build/minimize-targets-test build/module-icons-test build/notification-owner-test build/overview-context-probe-test build/overview-context-probe.dylib build/overview-wallpaper-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-batch-test build/owner-record-test build/owner-set-test build/owner-watch-test build/panel-gpu-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-mask-stretch build/panel-material-test build/panel-raster-compact-probe build/panel-raster-probe build/panel-ready-test build/panel-theme-test build/popup-content-test build/popup-hold-test build/popup-material-test build/popup-menu-test build/preference-protocol-test build/presentation-cache-test build/preview-capture-test build/preview-metrics-test build/raster-settle build/raster-stretch-bench build/raster-stretch-test build/registration-protocol-test build/retired-keys-test build/reveal-events-test build/row-geometry-test build/source-layout-test build/source-layout.o build/space-fronts-test build/space-reveal-test build/space-state-test build/space-topology-test build/space-windows-test build/status-accessibility-runtime-test build/status-ax-target-test build/status-banner-test build/status-bitmap-test build/status-canvas-test build/status-created-test build/status-entry-test build/status-input-test build/status-launch-fixture.o build/status-launch-test build/status-lifecycle-test build/status-model-layout-test build/status-model-notify-test build/status-navigation-test build/status-navigation.o build/status-notice-live-test build/status-notice-test build/status-order-test build/status-pixels-test build/status-record-test build/status-registration-test build/status-slot-test build/status-startup-test build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/status-views-test build/status-window-input-test build/task-construction-probe build/task-model-test build/task-theme-test build/text-line-test build/theme-frames-test build/tray-accessibility-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/update-schedule-test build/wifi-level-test build/window-coverage-test build/window-events-live-test build/window-events-test build/window-query-test build/work-area-test: | build
+build/background-layers-test build/badge-render-test build/badge-text-test build/battery-icon-test build/buttons-controller-test build/buttons-provider-probe build/buttons-restore-old-sdk-probe build/clock-line-test build/code-page-test build/command-reply-test build/companion-code-test build/companion-trace-test build/companions-test build/digest-test build/dock-allocation-test build/dock-floor-background-test build/dock-frame-service-test build/dock-import-page-test build/dock-session-test build/exit-wait-test build/fade-sources-test build/filter-chain-test build/finder-contract-test build/folder-artwork-test build/folder-image-test build/folder-watch-test build/frame-piece-test build/handoff-protocol-test build/hosted-panel-test build/icon-bitmap-test build/image-uuid-test build/inject-bootstrap-probe build/inject-reclaim-fault.o build/inject-smoke-loader build/inject-smoke-runtime.dylib build/inject-smoke-target build/label-protocol-test build/menu-accessibility-test build/menu-actions-test build/menu-context-test build/menu-model-test build/menu-notice-test build/menu-output-test build/menu-panel.o build/menu-query-test build/menu-session-test build/menu-sources-test build/menu-status-code-test build/menu-status-test build/menu-view-test build/menu-visibility-test build/menubar-fade-import-test build/menubar-fade-test build/minimize-targets-test build/module-icons-test build/notification-owner-test build/overview-context-probe-test build/overview-context-probe.dylib build/overview-wallpaper-test build/kde-svg-test build/overview-wallpaper.dylib build/owner-batch-test build/owner-record-test build/owner-set-test build/owner-watch-test build/panel-gpu-test build/panel-background-test build/panel-fallback-model-test build/panel-host-test build/panel-material-test build/panel-raster-compact-probe build/panel-raster-probe build/panel-ready-test build/panel-theme-test build/popup-content-test build/popup-hold-test build/popup-material-test build/popup-menu-test build/preference-protocol-test build/presentation-cache-test build/preview-capture-test build/preview-metrics-test build/raster-stretch-bench build/raster-stretch-test build/registration-protocol-test build/retired-keys-test build/reveal-events-test build/row-geometry-test build/source-layout-test build/source-layout.o build/space-fronts-test build/space-reveal-test build/space-state-test build/space-topology-test build/space-windows-test build/status-accessibility-runtime-test build/status-ax-target-test build/status-banner-test build/status-bitmap-test build/status-canvas-test build/status-created-test build/status-entry-test build/status-input-test build/status-launch-fixture.o build/status-launch-test build/status-lifecycle-test build/status-model-layout-test build/status-model-notify-test build/status-navigation-test build/status-navigation.o build/status-notice-live-test build/status-notice-test build/status-order-test build/status-pixels-test build/status-record-test build/status-registration-test build/status-slot-test build/status-startup-test build/status-swiftui-dispose-probe build/status-swiftui-dispose-probe.dylib build/status-tracking-input-test build/status-transport-app-test build/status-transport-test build/status-views-test build/status-window-input-test build/task-construction-probe build/task-model-test build/task-theme-test build/text-line-test build/theme-frames-test build/tray-accessibility-test build/tray-applets-test build/tray-battery-test build/tray-expander-test build/tray-grid-test build/tray-keyboard-test build/tray-playing-test build/tray-sound-test build/update-schedule-test build/wifi-level-test build/window-coverage-test build/window-events-live-test build/window-events-test build/window-query-test build/work-area-test: | build
 
 .PHONY: test-smoke
 test-smoke: build/dock-retirement-client

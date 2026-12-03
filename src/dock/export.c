@@ -11,19 +11,6 @@
 char *argv0 = "panel-export";
 
 static void
-flip_corner_name(const char *pos, char *out, size_t cap)
-{
-	size_t len = strlen(pos);
-
-	if (len >= 4 && !strcmp(pos + len - 4, "left"))
-		snprintf(out, cap, "%.*sright", (int)(len - 4), pos);
-	else if (len >= 5 && !strcmp(pos + len - 5, "right"))
-		snprintf(out, cap, "%.*sleft", (int)(len - 5), pos);
-	else
-		snprintf(out, cap, "%s", pos);
-}
-
-static void
 export_side(const struct kde_svg *svg, FILE *fp, const char *outdir,
             const char *side)
 {
@@ -31,9 +18,11 @@ export_side(const struct kde_svg *svg, FILE *fp, const char *outdir,
 		"center",  "top",      "bottom",     "left",       "right",
 		"topleft", "topright", "bottomleft", "bottomright"
 	};
-	char p[64] = "", mask[64] = "mask-", probe[128], names[2][64];
+	char p[64] = "", mask[64] = "", probe[128], names[2][64];
 	const char *sources[2];
-	int compose, tile, j, k;
+	int horiz = !strcmp(side, "north") || !strcmp(side, "south");
+	int cw = horiz ? 2048 : 256, ch = horiz ? 256 : 2048;
+	int has_mask = 1, compose, tile, j, k;
 
 	snprintf(probe, sizeof(probe), "%s-center", side);
 	if (kde_svg_has(svg, probe))
@@ -41,10 +30,14 @@ export_side(const struct kde_svg *svg, FILE *fp, const char *outdir,
 	snprintf(probe, sizeof(probe), "mask-%scenter", p);
 	if (kde_svg_has(svg, probe))
 		snprintf(mask, sizeof(mask), "mask-%s", p);
+	else if (kde_svg_has(svg, "mask-center"))
+		snprintf(mask, sizeof(mask), "mask-");
+	else {
+		snprintf(mask, sizeof(mask), "%s", p);
+		has_mask = 0;
+	}
 	snprintf(probe, sizeof(probe), "%shint-compose-over-border", p);
-	compose = kde_svg_has(svg, probe);
-	snprintf(probe, sizeof(probe), "%scenter", mask);
-	compose = compose && kde_svg_has(svg, probe);
+	compose = has_mask && kde_svg_has(svg, probe);
 	snprintf(probe, sizeof(probe), "%shint-tile-center", p);
 	tile = kde_svg_has(svg, "hint-tile-center") || kde_svg_has(svg, probe);
 	fprintf(fp, "frame\t%s\t%d\n", side, compose ? 1 : 0);
@@ -58,18 +51,16 @@ export_side(const struct kde_svg *svg, FILE *fp, const char *outdir,
 	for (j = 0; j < 2; j++)
 		for (k = 0; k < 9; k++) {
 			const char *pn = positions[k];
-			char id[128], from[128], ppos[128], opp[64],
-				ofrom[128];
-			int corner = k >= 5, mirror = 0, w = 0, h = 0;
+			char id[128], from[128], ppos[128], ofrom[128];
+			int mirror = 0, w, h;
 
 			snprintf(id, sizeof(id), "%s%s", names[j], pn);
 			snprintf(from, sizeof(from), "%s%s", sources[j], pn);
-			if (!kde_svg_has(svg, from) && corner &&
-			    mak4_starts(names[j], "mask-")) {
+			if (!kde_svg_has(svg, from) && k >= 5 && j == 1) {
 				snprintf(ppos, sizeof(ppos), "%s%s", p, pn);
-				flip_corner_name(pn, opp, sizeof(opp));
 				snprintf(ofrom, sizeof(ofrom), "%s%s",
-				         sources[j], opp);
+				         sources[j],
+				         positions[k + (k & 1 ? 1 : -1)]);
 				if (kde_svg_has(svg, ppos) &&
 				    kde_svg_has(svg, ofrom)) {
 					snprintf(from, sizeof(from), "%s",
@@ -77,19 +68,12 @@ export_side(const struct kde_svg *svg, FILE *fp, const char *outdir,
 					mirror = 1;
 				}
 			}
-			if (!kde_svg_has(svg, from)) {
-				if (corner)
-					continue;
+			w = (!k && !tile) || k == 1 || k == 2 ? cw : 0;
+			h = (!k && !tile) || k == 3 || k == 4 ? ch : 0;
+			if (!kde_svg_export_piece(svg, fp, outdir, id, from, w,
+			                          h, mirror) &&
+			    k == 0)
 				die("missing %s", from);
-			}
-			if (!strcmp(pn, "center") && !tile)
-				w = h = 1024;
-			else if (!strcmp(pn, "top") || !strcmp(pn, "bottom"))
-				w = 1024;
-			else if (!strcmp(pn, "left") || !strcmp(pn, "right"))
-				h = 1024;
-			kde_svg_export_piece(svg, fp, outdir, id, from, w, h,
-			                     mirror);
 		}
 }
 
@@ -111,22 +95,29 @@ main(int argc, char **argv)
 	int solid = 0, npos = 0, i, j;
 	const char *data_override = NULL, *colors = NULL;
 	const char *scheme_colors = NULL, *accent = NULL, *pos[3];
+	const struct {
+		const char *flag;
+		const char **dst;
+	} opts[4] = {
+		{ "--data-dir", &data_override },
+		{ "--colors", &colors },
+		{ "--scheme-colors", &scheme_colors },
+		{ "--accent", &accent },
+	};
 	char *manifest;
 	struct kde_rgb rgb;
 	struct kde_svg *svg;
 	FILE *fp;
 
 	for (i = 1; i < argc; i++) {
-		if (!strcmp(argv[i], "--solid"))
+		if (!strcmp(argv[i], "--solid")) {
 			solid = 1;
-		else if (!strcmp(argv[i], "--data-dir") && i + 1 < argc)
-			data_override = argv[++i];
-		else if (!strcmp(argv[i], "--colors") && i + 1 < argc)
-			colors = argv[++i];
-		else if (!strcmp(argv[i], "--scheme-colors") && i + 1 < argc)
-			scheme_colors = argv[++i];
-		else if (!strcmp(argv[i], "--accent") && i + 1 < argc)
-			accent = argv[++i];
+			continue;
+		}
+		for (j = 0; j < 4 && strcmp(argv[i], opts[j].flag); j++)
+			;
+		if (j < 4 && i + 1 < argc)
+			*opts[j].dst = argv[++i];
 		else if (npos < 3)
 			pos[npos++] = argv[i];
 		else
@@ -148,7 +139,7 @@ main(int argc, char **argv)
 		pos[0],
 		solid ? "solid/widgets/panel-background" :
 			"widgets/panel-background",
-		data_override, colors, scheme_colors, accent, 1);
+		data_override, colors, scheme_colors, accent);
 	mkdir_p(pos[1]);
 	manifest = pathf("%s/pieces.tsv", pos[1]);
 	if (!(fp = fopen(manifest, "w")))
@@ -165,14 +156,11 @@ main(int argc, char **argv)
 	for (i = 0; i < 6; i++) {
 		char p[64] = "", probe[96];
 
-		if (i < 4) {
+		if (i < 4)
 			snprintf(probe, sizeof(probe), "%s-center",
 			         margin_names[i]);
-			if (kde_svg_has(svg, probe))
-				snprintf(p, sizeof(p), "%s-", margin_names[i]);
-		} else {
+		if (i >= 4 || kde_svg_has(svg, probe))
 			snprintf(p, sizeof(p), "%s-", margin_names[i]);
-		}
 		for (j = 0; j < 2; j++)
 			kde_svg_write_hints(fp, svg, rows[j], margin_names[i],
 			                    p, kinds[j], dflts[j]);

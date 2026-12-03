@@ -9,6 +9,7 @@
 #include <dispatch/dispatch.h>
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,7 @@
 #include <unistd.h>
 
 #include "asset-path.h"
+#include "image.h"
 #include "kde-svg.h"
 #include "util.h"
 
@@ -91,19 +93,12 @@ usage(FILE *fp, int code)
 }
 
 static int
-is_file_path(const char *path)
+stat_is(const char *path, int want_dir)
 {
 	struct stat st;
 
-	return path && *path && stat(path, &st) == 0 && S_ISREG(st.st_mode);
-}
-
-static int
-is_dir_path(const char *path)
-{
-	struct stat st;
-
-	return path && *path && stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+	return path && *path && stat(path, &st) == 0 &&
+	       (want_dir ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode));
 }
 
 static char *
@@ -132,14 +127,11 @@ static const char *
 base_name(const char *path, char *buf, size_t cap)
 {
 	const char *slash;
-	size_t n;
 
 	if (!path || !*path)
 		return "unknown";
 	snprintf(buf, cap, "%s", path);
-	n = strlen(buf);
-	while (n > 1 && buf[n - 1] == '/')
-		buf[--n] = '\0';
+	strip_slashes(buf);
 	slash = strrchr(buf, '/');
 	return slash && slash[1] ? slash + 1 : buf;
 }
@@ -162,7 +154,7 @@ store_add_base(struct icon_store *st, const char *dir)
 		return;
 	snprintf(buf, sizeof(buf), "%s", dir);
 	strip_slashes(buf);
-	if (!is_dir_path(buf))
+	if (!stat_is(buf, 1))
 		return;
 	for (i = 0; i < st->nbases; i++)
 		if (!strcmp(st->bases[i], buf))
@@ -299,78 +291,72 @@ store_load(struct icon_store *st, const char *name)
 }
 
 static void
+add_parent_base(struct icon_store *st, const char *path)
+{
+	char buf[PATH_MAX], *slash;
+
+	snprintf(buf, sizeof(buf), "%s", path);
+	strip_slashes(buf);
+	if ((slash = strrchr(buf, '/')) && slash != buf) {
+		*slash = '\0';
+		store_add_base(st, buf);
+	}
+}
+
+static void
+add_basef(struct icon_store *st, const char *fmt, ...)
+{
+	char buf[PATH_MAX];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	store_add_base(st, buf);
+}
+
+static void
 store_init(struct icon_store *st, const char *icons_dir, const char **fb_icons,
            int nfb)
 {
-	char parent[PATH_MAX], dir[1024], *slash;
+	char idx_path[PATH_MAX], dir[1024];
 	const char *env;
 	size_t idx;
 	int i, rc;
 
 	memset(st, 0, sizeof(*st));
-	if (strchr(icons_dir, '/')) {
-		snprintf(parent, sizeof(parent), "%s", icons_dir);
-		strip_slashes(parent);
-		if ((slash = strrchr(parent, '/')) && slash != parent) {
-			*slash = '\0';
-			store_add_base(st, parent);
-		}
-	}
+	if (strchr(icons_dir, '/'))
+		add_parent_base(st, icons_dir);
 	for (i = 0; i < nfb; i++) {
-		char idx_path[PATH_MAX];
-
-		snprintf(parent, sizeof(parent), "%s", fb_icons[i]);
-		strip_slashes(parent);
-		snprintf(idx_path, sizeof(idx_path), "%s/index.theme", parent);
-		if (is_file_path(idx_path)) {
-			if ((slash = strrchr(parent, '/')) &&
-			    slash != parent) {
-				*slash = '\0';
-				store_add_base(st, parent);
-			}
-		} else {
-			store_add_base(st, parent);
-		}
+		snprintf(idx_path, sizeof(idx_path), "%s/index.theme",
+		         fb_icons[i]);
+		if (stat_is(idx_path, 0))
+			add_parent_base(st, fb_icons[i]);
+		else
+			store_add_base(st, fb_icons[i]);
 	}
 	if ((env = getenv("MAK4_DATA_DIR")) && *env) {
-		snprintf(dir, sizeof(dir), "%s/kde/icons", env);
-		store_add_base(st, dir);
-		snprintf(dir, sizeof(dir), "%s/icons", env);
-		store_add_base(st, dir);
+		add_basef(st, "%s/kde/icons", env);
+		add_basef(st, "%s/icons", env);
 	}
 	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
-	     idx++) {
-		char icons_sub[PATH_MAX];
-
-		if (!rc)
-			continue;
-		snprintf(icons_sub, sizeof(icons_sub), "%s/icons", dir);
-		store_add_base(st, icons_sub);
-	}
+	     idx++)
+		if (rc)
+			add_basef(st, "%s/icons", dir);
 	if ((env = getenv("MAK4_VENDOR_DIR")) && *env)
 		store_add_base(st, env);
-	if ((env = getenv("MAK4_ROOT")) && *env) {
-		snprintf(dir, sizeof(dir), "%s/vendor", env);
-		store_add_base(st, dir);
-	}
+	if ((env = getenv("MAK4_ROOT")) && *env)
+		add_basef(st, "%s/vendor", env);
 	if (!store_load(st, icons_dir))
 		die("icon theme not found: %s", icons_dir);
-	for (i = 0; i < nfb; i++) {
-		char idx_path[PATH_MAX];
-
-		snprintf(parent, sizeof(parent), "%s", fb_icons[i]);
-		strip_slashes(parent);
-		snprintf(idx_path, sizeof(idx_path), "%s/index.theme", parent);
-		if (is_file_path(idx_path))
-			store_load(st, parent);
-	}
+	for (i = 0; i < nfb; i++)
+		store_load(st, fb_icons[i]);
 	if (!store_loaded_match(st, "hicolor", 1))
 		store_load(st, "hicolor");
 	if (!store_loaded_match(st, "oxygen", 1) &&
-	    !store_loaded_match(st, "oxygen-icons", 1)) {
-		if (!store_load(st, "oxygen"))
-			store_load(st, "oxygen-icons");
-	}
+	    !store_loaded_match(st, "oxygen-icons", 1) &&
+	    !store_load(st, "oxygen"))
+		store_load(st, "oxygen-icons");
 }
 
 static void
@@ -470,25 +456,6 @@ icon_store_lookup(const struct icon_store *st, const char *name_in, int size,
 	return 0;
 }
 
-static CGImageRef
-load_png_cg(const char *path)
-{
-	CFURLRef url;
-	CGImageSourceRef src;
-	CGImageRef img;
-
-	if (!(url = CFURLCreateFromFileSystemRepresentation(
-		      NULL, (const UInt8 *)path, (CFIndex)strlen(path), 0)))
-		return NULL;
-	src = CGImageSourceCreateWithURL(url, NULL);
-	CFRelease(url);
-	if (!src)
-		return NULL;
-	img = CGImageSourceCreateImageAtIndex(src, 0, NULL);
-	CFRelease(src);
-	return img;
-}
-
 static int
 write_png_cg(CGImageRef img, const char *path)
 {
@@ -515,12 +482,11 @@ scale_png_to(const char *src_path, const char *dst_path, int size_px,
              char *err, size_t err_cap)
 {
 	CGImageRef img, scaled;
-	CGColorSpaceRef cs;
 	CGContextRef ctx;
 	size_t w, h;
 	int ok;
 
-	if (!(img = load_png_cg(src_path))) {
+	if (!(img = mak4_image_load(src_path))) {
 		snprintf(err, err_cap, "cannot decode %s", src_path);
 		return 0;
 	}
@@ -535,14 +501,7 @@ scale_png_to(const char *src_path, const char *dst_path, int size_px,
 		}
 		return 1;
 	}
-	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-	ctx = cs ? CGBitmapContextCreate(
-			   NULL, (size_t)size_px, (size_t)size_px, 8,
-			   (size_t)size_px * 4, cs,
-			   (CGBitmapInfo)kCGImageAlphaPremultipliedLast) :
-	           NULL;
-	if (cs)
-		CGColorSpaceRelease(cs);
+	ctx = mak4_image_rgba_ctx(NULL, (size_t)size_px, (size_t)size_px);
 	if (!ctx) {
 		CGImageRelease(img);
 		snprintf(err, err_cap, "cannot create bitmap context");
@@ -572,8 +531,8 @@ try_plasma_tray_svg(const struct tray_work *w, const char *name,
 {
 	static const char *const exts[2] = { ".svgz", ".svg" };
 	static const int sizes[2] = { 22, 44 };
-	char seg[128], cand[2][128], id22[160], path[PATH_MAX], dst[PATH_MAX];
-	const char *dash;
+	char seg[128], id22[160], path[PATH_MAX], dst[PATH_MAX];
+	const char *dash, *cand[2];
 	int nc = 1, p, c, e, i;
 
 	dash = strchr(name, '-');
@@ -581,61 +540,85 @@ try_plasma_tray_svg(const struct tray_work *w, const char *name,
 		snprintf(seg, sizeof(seg), "%.*s", (int)(dash - name), name);
 	else
 		snprintf(seg, sizeof(seg), "%s", name);
-	snprintf(cand[0], sizeof(cand[0]), "%s", seg);
+	cand[0] = seg;
 	if (strcmp(seg, name) != 0)
-		snprintf(cand[nc++], sizeof(cand[1]), "%s", name);
+		cand[nc++] = name;
 	snprintf(id22, sizeof(id22), "22-22-%s", name);
 	for (p = 0; p < w->nplasma; p++) {
 		if (!w->plasma_dirs[p] || !*w->plasma_dirs[p])
 			continue;
 		for (c = 0; c < nc; c++) {
 			for (e = 0; e < 2; e++) {
+				const char *eids[2];
 				struct kde_svg *svg;
 				struct kde_rect b;
 				const char *eid = NULL;
+				int j, ok = 1;
 
 				snprintf(path, sizeof(path), "%s/icons/%s%s",
 				         w->plasma_dirs[p], cand[c], exts[e]);
-				if (!is_file_path(path))
+				if (!stat_is(path, 0) ||
+				    !(svg = kde_svg_open_css(path, w->css)))
 					continue;
-				if (!(svg = kde_svg_open_css(path, w->css)))
-					continue;
-				if (kde_svg_has(svg, id22) &&
-				    kde_svg_bounds(svg, id22, &b) &&
-				    b.w > 0.0 && b.h > 0.0)
-					eid = id22;
-				else if (kde_svg_has(svg, name) &&
-				         kde_svg_bounds(svg, name, &b) &&
-				         b.w > 0.0 && b.h > 0.0)
-					eid = name;
+				eids[0] = id22;
+				eids[1] = name;
+				for (j = 0; j < 2 && !eid; j++)
+					if (kde_svg_bounds(svg, eids[j], &b) &&
+					    b.w > 0.0 && b.h > 0.0)
+						eid = eids[j];
 				if (!eid) {
 					kde_svg_close(svg);
 					continue;
 				}
-				for (i = 0; i < 2; i++) {
-					double sz = (double)sizes[i];
-					double fit = fmin(sz / b.w, sz / b.h);
-					struct kde_rect tgt = {
-						(sz - b.w * fit) / 2.0,
-						(sz - b.h * fit) / 2.0,
-						b.w * fit, b.h * fit
+				for (i = 0; i < 2 && ok; i++) {
+					double sz = sizes[i];
+					double f = fmin(sz / b.w, sz / b.h);
+					struct kde_rect t = {
+						(sz - b.w * f) / 2.0,
+						(sz - b.h * f) / 2.0, b.w * f,
+						b.h * f
 					};
 
 					snprintf(dst, sizeof(dst), "%s/%d.png",
 					         dir, sizes[i]);
-					if (!kde_svg_render_png(
-						    svg, eid, sizes[i],
-						    sizes[i], dst, 0, &tgt)) {
-						kde_svg_close(svg);
-						return 0;
-					}
+					ok = kde_svg_render_png(
+						svg, eid, sizes[i], sizes[i],
+						dst, 0, &t);
 				}
 				kde_svg_close(svg);
-				return 1;
+				if (ok)
+					return 1;
 			}
 		}
 	}
 	return 0;
+}
+
+static int
+render_icon_size(const char *src, const char *dst, int sz, int exact_png,
+                 struct kde_svg **svg, char *last_src, size_t last_cap,
+                 const char *css, char *err, size_t err_cap)
+{
+	if (exact_png) {
+		if (mak4_copy_file(src, dst, 0644) < 0) {
+			snprintf(err, err_cap, "cannot copy %s to %s", src,
+			         dst);
+			return 0;
+		}
+		return 1;
+	}
+	if (has_png_ext(src))
+		return scale_png_to(src, dst, sz, err, err_cap);
+	if (!*svg || (last_src && strcmp(last_src, src) != 0)) {
+		kde_svg_close(*svg);
+		if (!(*svg = kde_svg_open_icon(src, css))) {
+			snprintf(err, err_cap, "cannot open %s", src);
+			return 0;
+		}
+		if (last_src)
+			snprintf(last_src, last_cap, "%s", src);
+	}
+	return kde_svg_render_doc_png(*svg, sz, dst, err, err_cap);
 }
 
 static void
@@ -645,8 +628,8 @@ tray_worker(void *ctx, size_t idx)
 	struct tray_work *w = ctx;
 	const char *name = w->names[idx];
 	char dir[PATH_MAX], sym[160], src[PATH_MAX], dst[PATH_MAX];
-	struct kde_svg *svg;
-	int i;
+	struct kde_svg *svg = NULL;
+	int i, ok = 1;
 
 	snprintf(dir, sizeof(dir), "%s/%s", w->out_dir, name);
 	if (try_plasma_tray_svg(w, name, dir)) {
@@ -659,30 +642,13 @@ tray_worker(void *ctx, size_t idx)
 		         w->icons_dir);
 		return;
 	}
-	if (has_png_ext(src)) {
-		for (i = 0; i < 2; i++) {
-			snprintf(dst, sizeof(dst), "%s/%d.png", dir, sizes[i]);
-			if (!scale_png_to(src, dst, sizes[i], w->errs[idx],
-			                  512))
-				return;
-		}
-		w->ok[idx] = 1;
-		return;
-	}
-	if (!(svg = kde_svg_open_icon(src, w->css))) {
-		snprintf(w->errs[idx], 512, "cannot open %s", src);
-		return;
-	}
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < 2 && ok; i++) {
 		snprintf(dst, sizeof(dst), "%s/%d.png", dir, sizes[i]);
-		if (!kde_svg_render_doc_png(svg, sizes[i], dst, w->errs[idx],
-		                            512)) {
-			kde_svg_close(svg);
-			return;
-		}
+		ok = render_icon_size(src, dst, sizes[i], 0, &svg, NULL, 0,
+		                      w->css, w->errs[idx], 512);
 	}
 	kde_svg_close(svg);
-	w->ok[idx] = 1;
+	w->ok[idx] = ok;
 }
 
 static int
@@ -693,7 +659,7 @@ first_svg_path(const char *dir, const char *name, char *out, size_t cap)
 
 	for (i = 0; i < 2; i++) {
 		snprintf(out, cap, "%s/%s%s", dir, name, exts[i]);
-		if (is_file_path(out))
+		if (stat_is(out, 0))
 			return 1;
 	}
 	return 0;
@@ -703,28 +669,25 @@ static int
 resolve_scalable_item(const char *icons_dir, const char *cat, const char *name,
                       int size, char *out, size_t cap, int *is_exact_png)
 {
-	char sub[PATH_MAX], dir[PATH_MAX];
+	char sub[PATH_MAX] = "";
 
 	*is_exact_png = 0;
 	snprintf(out, cap, "%s/%dx%d/%s/%s.png", icons_dir, size, size, cat,
 	         name);
-	if (is_file_path(out)) {
+	if (stat_is(out, 0)) {
 		*is_exact_png = 1;
 		return 1;
 	}
-	if (size <= 64) {
+	if (size <= 64)
 		snprintf(sub, sizeof(sub), "%s/scalable/%s/small/%dx%d",
 		         icons_dir, cat, size, size);
-		if (first_svg_path(sub, name, out, cap))
-			return 1;
-	} else if (size >= 128) {
+	else if (size >= 128)
 		snprintf(sub, sizeof(sub), "%s/scalable/%s/hidef", icons_dir,
 		         cat);
-		if (first_svg_path(sub, name, out, cap))
-			return 1;
-	}
-	snprintf(dir, sizeof(dir), "%s/scalable/%s", icons_dir, cat);
-	return first_svg_path(dir, name, out, cap);
+	if (sub[0] && first_svg_path(sub, name, out, cap))
+		return 1;
+	snprintf(sub, sizeof(sub), "%s/scalable/%s", icons_dir, cat);
+	return first_svg_path(sub, name, out, cap);
 }
 
 static void
@@ -760,60 +723,39 @@ icons_worker(void *ctx, size_t idx)
 		if (!found)
 			continue;
 		snprintf(dst, sizeof(dst), "%s/%d.png", dir, sz);
-		if (exact_png) {
-			if (mak4_copy_file(src, dst, 0644) < 0) {
-				snprintf(w->errs[idx], 512,
-				         "cannot copy %s to %s", src, dst);
-				w->failed[idx] = 1;
-				break;
-			}
-			w->made[idx]++;
-		} else if (has_png_ext(src)) {
-			if (!scale_png_to(src, dst, sz, w->errs[idx], 512)) {
-				w->failed[idx] = 1;
-				break;
-			}
-			w->made[idx]++;
-		} else {
-			if (strcmp(last_src, src) != 0) {
-				kde_svg_close(svg);
-				svg = kde_svg_open_icon(src, w->css);
-				if (!svg) {
-					snprintf(w->errs[idx], 512,
-					         "cannot open %s", src);
-					w->failed[idx] = 1;
-					break;
-				}
-				snprintf(last_src, sizeof(last_src), "%s",
-				         src);
-			}
-			if (!kde_svg_render_doc_png(svg, sz, dst, w->errs[idx],
-			                            512)) {
-				w->failed[idx] = 1;
-				break;
-			}
-			w->made[idx]++;
+		if (!render_icon_size(src, dst, sz, exact_png, &svg, last_src,
+		                      sizeof(last_src), w->css, w->errs[idx],
+		                      512)) {
+			w->failed[idx] = 1;
+			break;
 		}
+		w->made[idx]++;
 	}
 	kde_svg_close(svg);
 }
 
 static void
-copy_icon_license(const char *icons_dir, const char *out_dir)
+copy_icon_license(const char *icons_dir, const char *out_dir,
+                  const char *src_txt)
 {
 	static const char *const names[4] = { "COPYING.LIB", "COPYING",
 	                                      "COPYING-ICONS", "LICENSE" };
 	char src[PATH_MAX], dst[PATH_MAX];
+	char *p;
 	int i;
 
 	snprintf(dst, sizeof(dst), "%s/COPYING", out_dir);
 	for (i = 0; i < 4; i++) {
 		snprintf(src, sizeof(src), "%s/%s", icons_dir, names[i]);
-		if (is_file_path(src)) {
+		if (stat_is(src, 0)) {
 			mak4_copy_file(src, dst, 0644);
-			return;
+			break;
 		}
 	}
+	p = pathf("%s/SOURCE.txt", out_dir);
+	if (mak4_write_text(p, src_txt) < 0)
+		die("write %s:", p);
+	free(p);
 }
 
 static void
@@ -831,25 +773,19 @@ parse_table_items(const char *tsv_path, struct vec *items)
 		nl = p + strcspn(p, "\r\n");
 		if (p == nl || *p == '#')
 			continue;
-		if (!(t1 = memchr(p, '\t', (size_t)(nl - p))))
-			continue;
-		t1++;
-		if (!(t2 = memchr(t1, '\t', (size_t)(nl - t1))))
+		if (!(t1 = memchr(p, '\t', (size_t)(nl - p))) ||
+		    !(t2 = memchr(t1 + 1, '\t', (size_t)(nl - t1 - 1))))
 			continue;
 		t2++;
 		end = memchr(t2, '\t', (size_t)(nl - t2));
-		if (!end)
-			end = nl;
-		while (end > t2 && isspace((unsigned char)end[-1]))
-			end--;
+		for (end = end ? end : nl;
+		     end > t2 && isspace((unsigned char)end[-1]); end--)
+			;
 		if (end <= t2)
 			continue;
 		t3 = pathf("%.*s", (int)(end - t2), t2);
-		for (i = 0; i < items->n; i++)
-			if (!strcmp(items->v[i], t3)) {
-				dup = 1;
-				break;
-			}
+		for (i = 0; i < items->n && !dup; i++)
+			dup = !strcmp(items->v[i], t3);
 		if (dup)
 			free(t3);
 		else
@@ -930,15 +866,9 @@ run_tray(const char *icons_dir, const char **fb_icons, int nfb_icons,
 	}
 	memset(ok_arr, 0, sizeof(ok_arr));
 	memset(errs, 0, sizeof(errs));
-	work.names = names;
-	work.plasma_dirs = plasma_dirs;
-	work.nplasma = nplasma;
-	work.store = &store;
-	work.icons_dir = icons_dir;
-	work.css = css;
-	work.out_dir = out_dir;
-	work.ok = ok_arr;
-	work.errs = errs;
+	work = (struct tray_work){ names,   plasma_dirs, nplasma,
+	                           &store,  icons_dir,   css,
+	                           out_dir, ok_arr,      errs };
 	kde_svg_init_threads();
 	dispatch_apply_f(
 		(size_t)nnames,
@@ -954,7 +884,6 @@ run_tray(const char *icons_dir, const char **fb_icons, int nfb_icons,
 	}
 	if (failed)
 		return 1;
-	copy_icon_license(icons_dir, out_dir);
 	kde_svg_resolve_tray_colors(plasma_colors, scheme_colors, accent,
 	                            &text_c, &bg_c, &hi_c);
 	snprintf(colors_txt, sizeof(colors_txt),
@@ -973,10 +902,7 @@ run_tray(const char *icons_dir, const char **fb_icons, int nfb_icons,
 	                 base_name(plasma_dirs[0], pbuf, sizeof(pbuf)) :
 	                 "default",
 	         text_c.r & 0xff, text_c.g & 0xff, text_c.b & 0xff);
-	path = pathf("%s/SOURCE.txt", out_dir);
-	if (mak4_write_text(path, src_txt) < 0)
-		die("write %s:", path);
-	free(path);
+	copy_icon_license(icons_dir, out_dir, src_txt);
 	printf("%d icons in %s (text #%02x%02x%02x)\n", nnames, out_dir,
 	       text_c.r & 0xff, text_c.g & 0xff, text_c.b & 0xff);
 	return 0;
@@ -1014,15 +940,11 @@ run_icons(const char *icons_dir, const char **fb_icons, int nfb_icons,
 	failed_arr = ecalloc(items->n, sizeof(*failed_arr));
 	errs = ecalloc(items->n, sizeof(*errs));
 	path = pathf("%s/scalable", icons_dir);
-	work.items = items->v;
-	work.store = &store;
-	work.icons_dir = icons_dir;
-	work.has_scalable = is_dir_path(path);
-	work.css = css;
-	work.out_dir = out_dir;
-	work.made = made;
-	work.failed = failed_arr;
-	work.errs = errs;
+	work = (struct icons_work){ items->v,  &store,
+	                            icons_dir, stat_is(path, 1),
+	                            css,       out_dir,
+	                            made,      failed_arr,
+	                            errs };
 	free(path);
 	kde_svg_init_threads();
 	dispatch_apply_f(
@@ -1052,17 +974,33 @@ run_icons(const char *icons_dir, const char **fb_icons, int nfb_icons,
 	free(errs);
 	if (!from_pos && total_made == 0)
 		err_exit = 1;
-	copy_icon_license(icons_dir, out_dir);
 	snprintf(src_txt, sizeof(src_txt),
 	         "Icons from KDE icon theme %s; see COPYING.\n",
 	         base_name(icons_dir, ibuf, sizeof(ibuf)));
-	path = pathf("%s/SOURCE.txt", out_dir);
-	if (mak4_write_text(path, src_txt) < 0)
-		die("write %s:", path);
-	free(path);
+	copy_icon_license(icons_dir, out_dir, src_txt);
 	printf("Exported %zu icons (%d PNGs) into %s.\n", items->n, total_made,
 	       out_dir);
 	return err_exit;
+}
+
+static void
+add_unique_plasma_chain(struct vec *out, const char *input)
+{
+	struct vec chain = { 0 };
+	size_t i, j;
+
+	if (!input || !*input)
+		return;
+	kde_svg_theme_chain(input, NULL, &chain);
+	if (chain.n == 0)
+		vpush(&chain, input);
+	for (i = 0; i < chain.n; i++) {
+		for (j = 0; j < out->n && strcmp(out->v[j], chain.v[i]); j++)
+			;
+		if (j == out->n)
+			vpush(out, chain.v[i]);
+	}
+	vfree(&chain);
 }
 
 int
@@ -1070,15 +1008,26 @@ main(int argc, char **argv)
 {
 	const char *mode = NULL, *icons_dir = NULL, *out_dir = NULL;
 	const char *colors = NULL, *scheme_colors = NULL, *accent = NULL;
-	const char *table = NULL;
-	const char *fb_icons[MAX_FB], *plasma_dirs[MAX_FB + 1];
-	int nfb_icons = 0, nplasma = 0, i, rc;
+	const char *table = NULL, *env_sc;
+	const char *fb_icons[MAX_FB], *plasma_in[MAX_FB + 1];
+	const struct {
+		const char *flag;
+		const char **dst;
+	} str_opts[6] = {
+		{ "--icons", &icons_dir },
+		{ "--colors", &colors },
+		{ "--scheme-colors", &scheme_colors },
+		{ "--accent", &accent },
+		{ "--table", &table },
+		{ "--out", &out_dir },
+	};
+	int nfb_icons = 0, nplasma = 1, i, j, rc, allow_fb_col;
 	char *plasma_colors_buf = NULL, *css;
 	const char *plasma_colors = NULL;
 	struct kde_rgb rgb;
-	struct vec items = { 0 };
+	struct vec items = { 0 }, plasma_chain = { 0 };
 
-	plasma_dirs[0] = NULL;
+	plasma_in[0] = NULL;
 	for (i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) {
 			usage(stdout, 0);
@@ -1086,40 +1035,29 @@ main(int argc, char **argv)
 		                     !strcmp(argv[i], "icons"))) {
 			mode = argv[i];
 		} else if (!strcmp(argv[i], "--plasma") && i + 1 < argc) {
-			plasma_dirs[0] = argv[++i];
-			if (nplasma == 0)
-				nplasma = 1;
+			plasma_in[0] = argv[++i];
 		} else if (!strcmp(argv[i], "--fallback-plasma") &&
 		           i + 1 < argc) {
-			if (nplasma == 0)
-				nplasma = 1;
 			if (nplasma < MAX_FB + 1)
-				plasma_dirs[nplasma++] = argv[++i];
+				plasma_in[nplasma++] = argv[++i];
 			else
 				i++;
-		} else if (!strcmp(argv[i], "--icons") && i + 1 < argc) {
-			icons_dir = argv[++i];
 		} else if (!strcmp(argv[i], "--fallback-icons") &&
 		           i + 1 < argc) {
 			if (nfb_icons < MAX_FB)
 				fb_icons[nfb_icons++] = argv[++i];
 			else
 				i++;
-		} else if (!strcmp(argv[i], "--colors") && i + 1 < argc) {
-			colors = argv[++i];
-		} else if (!strcmp(argv[i], "--scheme-colors") &&
-		           i + 1 < argc) {
-			scheme_colors = argv[++i];
-		} else if (!strcmp(argv[i], "--accent") && i + 1 < argc) {
-			accent = argv[++i];
-		} else if (!strcmp(argv[i], "--table") && i + 1 < argc) {
-			table = argv[++i];
-		} else if (!strcmp(argv[i], "--out") && i + 1 < argc) {
-			out_dir = argv[++i];
-		} else if (argv[i][0] == '-') {
-			die("unknown option: %s", argv[i]);
 		} else {
-			vpush(&items, argv[i]);
+			for (j = 0; j < 6 && strcmp(argv[i], str_opts[j].flag);
+			     j++)
+				;
+			if (j < 6 && i + 1 < argc)
+				*str_opts[j].dst = argv[++i];
+			else if (argv[i][0] == '-')
+				die("unknown option: %s", argv[i]);
+			else
+				vpush(&items, argv[i]);
 		}
 	}
 	if (!mode || !icons_dir || !*icons_dir || !out_dir || !*out_dir)
@@ -1128,23 +1066,37 @@ main(int argc, char **argv)
 		usage(stderr, 2);
 	if (accent && *accent && !kde_svg_parse_color(accent, &rgb))
 		die("invalid accent color: %s", accent);
+	for (i = 0; i < nplasma; i++)
+		add_unique_plasma_chain(&plasma_chain, plasma_in[i]);
+	env_sc = getenv("MAK4_COLOR_SCHEME");
+	allow_fb_col =
+		!(scheme_colors && *scheme_colors) && !(env_sc && *env_sc);
 	if (colors && *colors) {
 		plasma_colors = colors;
-	} else if (plasma_dirs[0] && *plasma_dirs[0]) {
-		plasma_colors_buf = pathf("%s/colors", plasma_dirs[0]);
-		if (is_file_path(plasma_colors_buf))
-			plasma_colors = plasma_colors_buf;
+	} else {
+		for (i = 0; !plasma_colors && i < (int)plasma_chain.n &&
+		            (i == 0 || allow_fb_col);
+		     i++) {
+			char *cand = pathf("%s/colors", plasma_chain.v[i]);
+
+			if (stat_is(cand, 0))
+				plasma_colors = plasma_colors_buf = cand;
+			else
+				free(cand);
+		}
 	}
 	css = kde_svg_stylesheet_layered(plasma_colors, scheme_colors, accent);
 	if (!strcmp(mode, "tray"))
-		rc = run_tray(icons_dir, fb_icons, nfb_icons, plasma_dirs,
-		              nplasma, plasma_colors, scheme_colors, accent,
-		              css, out_dir);
+		rc = run_tray(icons_dir, fb_icons, nfb_icons,
+		              (const char **)plasma_chain.v,
+		              (int)plasma_chain.n, plasma_colors,
+		              scheme_colors, accent, css, out_dir);
 	else
 		rc = run_icons(icons_dir, fb_icons, nfb_icons, table, &items,
 		               css, out_dir);
 	free(css);
 	free(plasma_colors_buf);
+	vfree(&plasma_chain);
 	vfree(&items);
 	return rc;
 }

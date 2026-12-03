@@ -13,29 +13,16 @@
 #include <string.h>
 
 #include "../inject/calls.h"
+#include "../objc-hook.h"
 #include "../objc.h"
-#include "lifecycle.h"
+#include "dock-objc.h"
 #include "minimize-target.h"
 
-#define EV "v16@0:8"
-#define ERECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
 #define EFRECT "{FloatRect=\"left\"f\"top\"f\"right\"f\"bottom\"f}"
-#define EPSN "{CPSProcessSerNum=II}"
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
 #define ASSOC(t, k, v) \
         objc_setAssociatedObject(t, k, v, OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-#define CALL(i, fn, ...) ((fn)hs[i].orig)(__VA_ARGS__)
-#define LK pthread_mutex_lock(&lock)
-#define UL pthread_mutex_unlock(&lock)
-#define ENT dispatch_group_enter(mak4_calls())
-#define LV dispatch_group_leave(mak4_calls())
-#define F(m) return err_m(err, (m))
+#define CALL(i, fn, ...) ((fn)hs[i].original)(__VA_ARGS__)
 
-typedef struct {
-	uint32_t high, low;
-} Psn;
 typedef struct {
 	float left, top, right, bottom;
 } FloatRect;
@@ -83,18 +70,7 @@ static uint32_t (*conn)(void), lwin;
 static unsigned long queries, routed, mta_rt, tile_rt, miss, cleared, frms;
 static CGRect licon;
 static FloatRect lframe;
-static struct {
-	IMP orig;
-	Method m;
-} hs[HN];
-
-static int
-err_m(const char **e, const char *m)
-{
-	if (e)
-		*e = m;
-	return -1;
-}
+static struct mak4_hook hs[HN];
 
 static int
 validrect(CGRect r)
@@ -145,7 +121,7 @@ inf_op(uint32_t wid, Psn *psn, int op)
 
 	if (!wid)
 		return 0;
-	LK;
+	LK(lock);
 	for (i = 0; i < MAX_INF; i++) {
 		struct inflight *e = &infs[i];
 
@@ -175,7 +151,7 @@ inf_op(uint32_t wid, Psn *psn, int op)
 	if (op > 0)
 		infs[slot == MAX_INF ? old : slot] =
 			(struct inflight){ wid, *psn, op, self, now };
-	UL;
+	UL(lock);
 	return found;
 }
 
@@ -206,9 +182,9 @@ query_tgt(Psn psn, CGRect b, struct Mak4MinimizeTarget *out)
 	double best = -1.0, a;
 	int ok = 0;
 
-	LK;
+	LK(lock);
 	host = thost ? CFRetain(thost) : NULL;
-	UL;
+	UL(lock);
 	if (!host)
 		return 0;
 	mp = CFMessagePortCreateRemote(NULL, host);
@@ -222,9 +198,9 @@ query_tgt(Psn psn, CGRect b, struct Mak4MinimizeTarget *out)
 		CFRelease(req);
 	}
 	CFRelease(mp);
-	LK;
+	LK(lock);
 	queries++;
-	UL;
+	UL(lock);
 	if (!rep)
 		return 0;
 	len = CFDataGetLength(rep);
@@ -266,10 +242,30 @@ clear_tiles(id list)
 		if (!MSG1(unsigned char, t, "isKindOfClass:", Class, tile_cls))
 			continue;
 		memcpy((char *)t + gboff, &z, sizeof(z));
-		LK;
+		LK(lock);
 		cleared++;
-		UL;
+		UL(lock);
 	}
+}
+
+static void
+rec_hit(uint32_t win, CGRect ic, unsigned long *sub)
+{
+	LK(lock);
+	licon = ic;
+	lwin = win;
+	routed++;
+	(*sub)++;
+	UL(lock);
+}
+
+static void
+rec_miss(uint32_t win)
+{
+	LK(lock);
+	miss++;
+	lwin = win;
+	UL(lock);
 }
 
 static int
@@ -284,18 +280,10 @@ resolve_wa(id w, uint32_t wid, Psn psn, CGRect *dst, unsigned char *dir)
 		*dst = t.icon;
 		if (dir)
 			*dir = (unsigned char)tgt_dir(t.icon, t.screen);
-		LK;
-		licon = t.icon;
-		lwin = wid;
-		routed++;
-		mta_rt++;
-		UL;
+		rec_hit(wid, t.icon, &mta_rt);
 		return 1;
 	}
-	LK;
-	miss++;
-	lwin = wid;
-	UL;
+	rec_miss(wid);
 	if (!validrect(*dst))
 		*dst = CGRectZero;
 	return 0;
@@ -316,12 +304,9 @@ resolve_anim(id self, int flag, CGRect *r, unsigned char *dir)
 }
 
 static void
-ign_gframe(id s, SEL c, FloatRect r)
+ign_gframe(id s UN, SEL c UN, FloatRect r UN)
 {
 	ENT;
-	(void)s;
-	(void)c;
-	(void)r;
 	LV;
 }
 
@@ -408,10 +393,7 @@ route(id t)
 	if (wbounds(conn(), win, &b))
 		memcpy(&b, (char *)t + boff, sizeof(b));
 	if (!query_tgt(psn, b, &tgt) || !(prop = MID((id)rect_cls, "new"))) {
-		LK;
-		miss++;
-		lwin = win;
-		UL;
+		rec_miss(win);
 		clr_tgt(t);
 		return 0;
 	}
@@ -426,12 +408,7 @@ route(id t)
 	      MSG1(id, CLS("NSNumber"), "numberWithLongLong:", long long,
 	           tgt_dir(ic, tgt.screen)));
 	MV(prop, "release");
-	LK;
-	licon = ic;
-	lwin = win;
-	routed++;
-	tile_rt++;
-	UL;
+	rec_hit(win, ic, &tile_rt);
 	return 1;
 }
 
@@ -457,10 +434,10 @@ update_frame(id self, SEL s)
 		memcpy(da, &saved, sizeof(saved));
 		MV(nat, "release");
 		MV(tgt, "release");
-		LK;
+		LK(lock);
 		memcpy(&lframe, (char *)self + ioff, sizeof(lframe));
 		frms++;
-		UL;
+		UL(lock);
 	} else {
 		CALL(H_FRM, void (*)(id, SEL), self, s);
 	}
@@ -471,9 +448,9 @@ static void
 end(id self, SEL s)
 {
 	ENT;
-	LK;
+	LK(lock);
 	live_set(self, 0);
-	UL;
+	UL(lock);
 	CALL(H_END, void (*)(id, SEL), self, s);
 	LV;
 }
@@ -483,9 +460,9 @@ begin(id self, SEL s, double dur, unsigned char min, unsigned char anim)
 {
 	ENT;
 	anim = (unsigned char)(route(self) && anim);
-	LK;
+	LK(lock);
 	live_set(self, 1);
-	UL;
+	UL(lock);
 	CALL(H_BEG, void (*)(id, SEL, double, unsigned char, unsigned char),
 	     self, s, dur, !!min, !!anim);
 	LV;
@@ -519,11 +496,9 @@ mak4_minimize_status(void)
 	static char txt[320];
 	int th, mh;
 
-	LK;
-	th = hs[H_BEG].m &&
-	     method_getImplementation(hs[H_BEG].m) == (IMP)begin;
-	mh = hs[H_WGEN].m &&
-	     method_getImplementation(hs[H_WGEN].m) == (IMP)wa_genie;
+	LK(lock);
+	th = dock_hook_active(&hs[H_BEG]);
+	mh = dock_hook_active(&hs[H_WGEN]);
 	snprintf(txt, sizeof(txt),
 	         "minimize mode=on-demand queries=%lu routed=%lu mta=%lu "
 	         "tile=%lu missing=%lu cleared=%lu last=%u icon=%g,%g %gx%g "
@@ -533,7 +508,7 @@ mak4_minimize_status(void)
 	         licon.origin.x, licon.origin.y, licon.size.width,
 	         licon.size.height, th, mh, frms, lframe.left, lframe.top,
 	         lframe.right, lframe.bottom, mak4_minimize_pending());
-	UL;
+	UL(lock);
 	return txt;
 }
 
@@ -595,12 +570,12 @@ resolve(id bar, Method *ms, const char **err)
 		*ivs[i].off = ivar_getOffset(iv);
 	}
 	for (i = 0; i < (bar ? 8U : 5U); i++)
-		if (!dock_method(c[mr[i].c], mr[i].sel, mr[i].enc))
+		if (!mak4_method(c[mr[i].c], mr[i].sel, mr[i].enc, 0))
 			F(mr[i].c == 4 ? "Dock bar tile contract unavailable" :
 			                 "Dock minimize target unavailable");
 	for (i = 0; i < HN; i++)
-		if (!(ms[i] = dock_method(objc_getClass(hspecs[i].cls),
-		                          hspecs[i].sel, hspecs[i].enc)))
+		if (!(ms[i] = mak4_method(objc_getClass(hspecs[i].cls),
+		                          hspecs[i].sel, hspecs[i].enc, 0)))
 			F("Dock minimize method unavailable");
 	return 0;
 }
@@ -619,7 +594,7 @@ mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 		return -1;
 	if (!(live = MID(CLS("NSMutableSet"), "new")))
 		F("Cannot create panel transition registry");
-	LK;
+	LK(lock);
 	thost = CFStringCreateCopy(NULL, host);
 	dbar = bar ? MID(bar, "retain") : nil;
 	memset(infs, 0, sizeof(infs));
@@ -627,13 +602,10 @@ mak4_minimize_start_for(id bar, CFStringRef host, const char **err)
 	lwin = 0;
 	licon = CGRectZero;
 	lframe = (FloatRect){ 0 };
-	for (i = 0; i < HN; i++) {
-		hs[i].m = ms[i];
-		hs[i].orig = method_getImplementation(ms[i]);
-		method_setImplementation(ms[i], hspecs[i].rep);
-	}
+	for (i = 0; i < HN; i++)
+		mak4_hook_install(&hs[i], ms[i], hspecs[i].rep);
 	act = 1;
-	UL;
+	UL(lock);
 	if (dbar) {
 		clear_tiles(MID(dbar, "tiles"));
 		clear_tiles(MID(dbar, "miniWindowTiles"));
@@ -650,13 +622,13 @@ mak4_minimize_start(id bar, const char **err)
 int
 mak4_minimize_active(void)
 {
-	return __atomic_load_n(&act, __ATOMIC_ACQUIRE);
+	return LOAD(act);
 }
 
 unsigned
 mak4_minimize_pending(void)
 {
-	return __atomic_load_n(&pend, __ATOMIC_ACQUIRE);
+	return LOAD(pend);
 }
 
 unsigned
@@ -666,9 +638,9 @@ mak4_minimize_service(void)
 	unsigned long i, n;
 
 	ENT;
-	LK;
+	LK(lock);
 	s = MID(snap, "retain");
-	UL;
+	UL(lock);
 	for (i = 0, n = mak4_count(s); i < n; i++) {
 		id t = mak4_at(s, i);
 
@@ -685,16 +657,11 @@ mak4_minimize_stop(void)
 {
 	id tiles, upd;
 	unsigned long i, n;
-	size_t h;
 
 	if (!act)
 		return 0;
-	LK;
-	for (h = 0; h < HN; h++)
-		if (hs[h].m) {
-			method_setImplementation(hs[h].m, hs[h].orig);
-			hs[h].m = NULL;
-		}
+	LK(lock);
+	dock_hooks_set(hs, NULL, NULL, HN, 0);
 	tiles = MID(live, "allObjects");
 	for (i = 0, n = mak4_count(tiles); i < n; i++) {
 		id t = mak4_at(tiles, i);
@@ -705,7 +672,7 @@ mak4_minimize_stop(void)
 	MV(live, "release");
 	MV(snap, "release");
 	live = snap = nil;
-	__atomic_store_n(&pend, 0, __ATOMIC_RELEASE);
+	STORE(pend, 0);
 	memset(infs, 0, sizeof(infs));
 	if (thost) {
 		CFRelease(thost);
@@ -714,7 +681,7 @@ mak4_minimize_stop(void)
 	upd = dbar;
 	dbar = nil;
 	act = 0;
-	UL;
+	UL(lock);
 	if (upd) {
 		MV1(upd, "setNeedUpdate:", unsigned char, 1);
 		MV(upd, "release");

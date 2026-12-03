@@ -7,6 +7,8 @@
 #include <librsvg/rsvg.h>
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,8 +22,10 @@
 
 struct kde_svg {
 	RsvgHandle *handle;
-	RsvgRectangle vp;
-	int has_viewbox;
+	RsvgRectangle vp, vb;
+	int has_viewbox, par_none;
+	char *xml;
+	size_t xml_len;
 };
 
 struct str_buf {
@@ -185,15 +189,14 @@ is_theme_dir(const char *dir)
 {
 	static const char *const subs[4] = { "widgets", "solid", "colors",
 	                                     "plasmarc" };
-	int i;
+	char sub[PATH_MAX];
+	int i, k;
 
 	if (path_kind(dir) != 'd')
 		return 0;
 	for (i = 0; i < 4; i++) {
-		char *sub = pathf("%s/%s", dir, subs[i]);
-		int k = path_kind(sub);
-
-		free(sub);
+		snprintf(sub, sizeof(sub), "%s/%s", dir, subs[i]);
+		k = path_kind(sub);
 		if (i < 2 ? k == 'd' : k != 0)
 			return 1;
 	}
@@ -201,53 +204,45 @@ is_theme_dir(const char *dir)
 }
 
 static void
-theme_search_roots(const char *data_dir, const char *first, struct vec *roots)
+add_rootf(struct vec *v, const char *fmt, ...)
 {
-	static const char *const statics[4] = {
-		"vendor/oxygen/desktoptheme",
-		"vendor/libplasma/src/desktoptheme", "oxygen/desktoptheme",
-		"libplasma/src/desktoptheme"
-	};
-	char dir[1024], *p;
+	char buf[PATH_MAX];
+	va_list ap;
+
+	va_start(ap, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, ap);
+	va_end(ap);
+	vec_add_unique(v, buf);
+}
+
+static void
+add_kde_roots(const char *data_dir, const char *first, const char *sub,
+              const char *vsub, int with_plasma, struct vec *roots)
+{
+	static const char *const pkgs[2] = { "oxygen", "libplasma/src" };
+	char dir[1024];
 	const char *env;
 	size_t idx;
-	int i, rc;
+	int k, rc;
 
 	vec_add_unique(roots, first);
 	if (data_dir && *data_dir) {
-		p = pathf("%s/kde/plasma/desktoptheme", data_dir);
-		vec_add_unique(roots, p);
-		free(p);
-		p = pathf("%s/plasma/desktoptheme", data_dir);
-		vec_add_unique(roots, p);
-		free(p);
+		add_rootf(roots, "%s/kde/%s", data_dir, sub);
+		add_rootf(roots, "%s/%s", data_dir, sub);
 	}
 	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
-	     idx++) {
-		if (!rc)
-			continue;
-		p = pathf("%s/plasma/desktoptheme", dir);
-		vec_add_unique(roots, p);
-		free(p);
+	     idx++)
+		if (rc)
+			add_rootf(roots, "%s/%s", dir, sub);
+	for (k = 0; k < (with_plasma ? 2 : 1); k++) {
+		if ((env = getenv("MAK4_VENDOR_DIR")) && *env)
+			add_rootf(roots, "%s/%s/%s", env, pkgs[k], vsub);
+		if ((env = getenv("MAK4_ROOT")) && *env)
+			add_rootf(roots, "%s/vendor/%s/%s", env, pkgs[k],
+			          vsub);
+		add_rootf(roots, "vendor/%s/%s", pkgs[k], vsub);
+		add_rootf(roots, "%s/%s", pkgs[k], vsub);
 	}
-	if ((env = getenv("MAK4_VENDOR_DIR")) && *env) {
-		p = pathf("%s/oxygen/desktoptheme", env);
-		vec_add_unique(roots, p);
-		free(p);
-		p = pathf("%s/libplasma/src/desktoptheme", env);
-		vec_add_unique(roots, p);
-		free(p);
-	}
-	if ((env = getenv("MAK4_ROOT")) && *env) {
-		p = pathf("%s/vendor/oxygen/desktoptheme", env);
-		vec_add_unique(roots, p);
-		free(p);
-		p = pathf("%s/vendor/libplasma/src/desktoptheme", env);
-		vec_add_unique(roots, p);
-		free(p);
-	}
-	for (i = 0; i < 4; i++)
-		vec_add_unique(roots, statics[i]);
 }
 
 static char *
@@ -264,6 +259,8 @@ resolve_in_roots(const struct vec *roots, const char *name)
 		if (ok)
 			return res;
 	}
+	if (!strcmp(name, "default"))
+		return resolve_in_roots(roots, "breeze");
 	return NULL;
 }
 
@@ -362,13 +359,21 @@ add_ini_fallbacks(const char *dir, const char *file, const char *grp,
 static void
 read_fallback_names(const char *dir, struct vec *out)
 {
+	static const struct {
+		const char *f, *g, *k1, *k2;
+	} ini_fbs[3] = {
+		{ "plasmarc", "Settings", "FallbackTheme",
+		  "FallbackImageSet" },
+		{ "metadata.desktop", "Settings", "FallbackTheme",
+		  "FallbackImageSet" },
+		{ "metadata.desktop", "Desktop Entry",
+		  "X-Plasma-FallbackTheme", "Inherits" },
+	};
 	static const char *const metas[2] = { "metadata.json",
 	                                      "metadata.json.cmake" };
 	char *path, *text;
 	int i;
 
-	add_ini_fallbacks(dir, "plasmarc", "Settings", "FallbackTheme", NULL,
-	                  out);
 	for (i = 0; i < 2; i++) {
 		path = pathf("%s/%s", dir, metas[i]);
 		if ((text = read_text(path))) {
@@ -377,8 +382,9 @@ read_fallback_names(const char *dir, struct vec *out)
 		}
 		free(path);
 	}
-	add_ini_fallbacks(dir, "metadata.desktop", "Desktop Entry",
-	                  "X-Plasma-FallbackTheme", "Inherits", out);
+	for (i = 0; i < 3; i++)
+		add_ini_fallbacks(dir, ini_fbs[i].f, ini_fbs[i].g,
+		                  ini_fbs[i].k1, ini_fbs[i].k2, out);
 }
 
 static void
@@ -401,21 +407,13 @@ visit_chain(const char *dir, const struct vec *roots, struct vec *chain)
 }
 
 static void
-visit_named(const struct vec *roots, struct vec *chain, const char *name)
-{
-	char *fb = resolve_in_roots(roots, name);
-
-	visit_chain(fb, roots, chain);
-	free(fb);
-}
-
-static void
 build_theme_chain(const char *theme_dir, const char *data_dir,
                   struct vec *chain)
 {
+	static const char *const fbs[2] = { "breeze", "oxygen" };
 	struct vec roots = { 0 };
 	char *abs_dir = abs_path(theme_dir), *parent, *slash;
-	const char *base;
+	int i;
 
 	if (!abs_dir)
 		return;
@@ -424,13 +422,15 @@ build_theme_chain(const char *theme_dir, const char *data_dir,
 		*slash = '\0';
 	else if (slash)
 		parent[1] = '\0';
-	theme_search_roots(data_dir, parent, &roots);
+	add_kde_roots(data_dir, parent, "plasma/desktoptheme", "desktoptheme",
+	              1, &roots);
 	visit_chain(abs_dir, &roots, chain);
+	for (i = 0; i < 2; i++) {
+		char *fb = resolve_in_roots(&roots, fbs[i]);
 
-	base = (slash = strrchr(abs_dir, '/')) ? slash + 1 : abs_dir;
-	if (mak4_starts(base, "breeze"))
-		visit_named(&roots, chain, "breeze");
-	visit_named(&roots, chain, "oxygen");
+		visit_chain(fb, &roots, chain);
+		free(fb);
+	}
 	free(parent);
 	free(abs_dir);
 	vfree(&roots);
@@ -448,62 +448,29 @@ first_path(char *cand)
 static char *
 find_color_scheme(const char *name, const char *data_dir)
 {
-	static const char *const cs_dirs[2] = { "vendor/oxygen/color-schemes",
-	                                        "oxygen/color-schemes" };
-	char dir[1024], *cand;
-	const char *env;
-	size_t idx;
-	int i, rc;
+	struct vec roots = { 0 };
+	char *cand = NULL;
+	size_t i;
 
 	if (!name || !*name)
 		return NULL;
 	if (path_kind(name) == 'f')
 		return copy_string(name);
-	if (data_dir && *data_dir) {
-		if ((cand = first_path(pathf("%s/kde/color-schemes/%s.colors",
-		                             data_dir, name))))
-			return cand;
-		if ((cand = first_path(pathf("%s/color-schemes/%s.colors",
-		                             data_dir, name))))
-			return cand;
-	}
-	for (idx = 0; (rc = mak4_kde_search_dir(idx, dir, sizeof(dir))) >= 0;
-	     idx++) {
-		if (!rc)
-			continue;
-		if ((cand = first_path(
-			     pathf("%s/color-schemes/%s.colors", dir, name))))
-			return cand;
-	}
-	if ((env = getenv("MAK4_VENDOR_DIR")) && *env &&
-	    (cand = first_path(
-		     pathf("%s/oxygen/color-schemes/%s.colors", env, name))))
-		return cand;
-	if ((env = getenv("MAK4_ROOT")) && *env &&
-	    (cand = first_path(pathf(
-		     "%s/vendor/oxygen/color-schemes/%s.colors", env, name))))
-		return cand;
-	for (i = 0; i < 2; i++)
-		if ((cand = first_path(
-			     pathf("%s/%s.colors", cs_dirs[i], name))))
-			return cand;
-	return NULL;
+	add_kde_roots(data_dir, NULL, "color-schemes", "color-schemes", 0,
+	              &roots);
+	for (i = 0; i < roots.n && !cand; i++)
+		cand = first_path(pathf("%s/%s.colors", roots.v[i], name));
+	vfree(&roots);
+	return cand;
 }
 
 static char *
-pick_existing_colors(const struct vec *chain, const char *data_dir,
-                     int skip_fallback)
+pick_existing_colors(const struct vec *chain, int skip_fallback)
 {
 	char *cand;
-	size_t i;
+	size_t i, n = skip_fallback && chain->n > 0 ? 1 : chain->n;
 
-	(void)data_dir;
-	if (chain->n > 0 &&
-	    (cand = first_path(pathf("%s/colors", chain->v[0]))))
-		return cand;
-	if (skip_fallback)
-		return NULL;
-	for (i = 1; i < chain->n; i++)
+	for (i = 0; i < n; i++)
 		if ((cand = first_path(pathf("%s/colors", chain->v[i]))))
 			return cand;
 	return NULL;
@@ -596,23 +563,11 @@ clamp_u8(int v)
 	return v < 0 ? 0 : (v > 255 ? 255 : v);
 }
 
-static int
-hex_val(char c)
-{
-	if (c >= '0' && c <= '9')
-		return c - '0';
-	if (c >= 'a' && c <= 'f')
-		return c - 'a' + 10;
-	if (c >= 'A' && c <= 'F')
-		return c - 'A' + 10;
-	return -1;
-}
-
 int
 kde_svg_parse_color(const char *spec, struct kde_rgb *out)
 {
 	const char *s, *e, *p;
-	long vals[3];
+	long vals[4];
 	int i;
 
 	if (!spec)
@@ -626,47 +581,40 @@ kde_svg_parse_color(const char *spec, struct kde_rgb *out)
 	if (*s == '#')
 		s++;
 	if (e - s == 6) {
-		int d[6];
+		unsigned u[3];
 
-		for (i = 0; i < 6; i++)
-			if ((d[i] = hex_val(s[i])) < 0)
-				break;
-		if (i == 6) {
-			if (out) {
-				out->r = (d[0] << 4) | d[1];
-				out->g = (d[2] << 4) | d[3];
-				out->b = (d[4] << 4) | d[5];
-			}
+		for (i = 0; i < 6 && isxdigit((unsigned char)s[i]); i++)
+			;
+		if (i == 6 &&
+		    sscanf(s, "%2x%2x%2x", &u[0], &u[1], &u[2]) == 3) {
+			if (out)
+				*out = (struct kde_rgb){ (int)u[0], (int)u[1],
+				                         (int)u[2] };
 			return 1;
 		}
 	}
-	p = s;
-	for (i = 0; i < 3; i++) {
+	for (i = 0, p = s; i < 4; i++) {
 		char *endp;
 
-		while (p < e && isspace((unsigned char)*p))
-			p++;
+		p = skip_ws(p);
 		if (p >= e || !isdigit((unsigned char)*p))
 			return 0;
 		vals[i] = strtol(p, &endp, 10);
 		if (endp == p || vals[i] < 0 || vals[i] > 255)
 			return 0;
-		p = endp;
-		while (p < e && isspace((unsigned char)*p))
-			p++;
-		if (i < 2) {
-			if (p >= e || *p != ',')
+		for (p = endp; p < e && isspace((unsigned char)*p); p++)
+			;
+		if (p == e) {
+			if (i < 2)
 				return 0;
-			p++;
+			break;
 		}
+		if (i == 3 || *p++ != ',')
+			return 0;
 	}
-	if (p != e)
-		return 0;
-	if (out) {
-		out->r = (int)vals[0];
-		out->g = (int)vals[1];
-		out->b = (int)vals[2];
-	}
+	if (out)
+		*out = (struct kde_rgb){ (int)vals[0], (int)vals[1],
+		                         (int)vals[2] };
 	return 1;
 }
 
@@ -685,6 +633,19 @@ init_breeze_defaults(struct kde_scheme *sc)
 		{ 39, 174, 96 },   { 246, 116, 0 },   { 218, 68, 83 },
 		{ 147, 206, 233 }, { 61, 174, 233 }
 	};
+	static const struct {
+		int s, r;
+		struct kde_rgb c;
+	} ov[8] = {
+		{ SET_BUTTON, ROLE_BG_NORMAL, { 252, 252, 252 } },
+		{ SET_VIEW, ROLE_BG_NORMAL, { 255, 255, 255 } },
+		{ SET_TOOLTIP, ROLE_BG_NORMAL, { 247, 247, 247 } },
+		{ SET_HEADER, ROLE_BG_NORMAL, { 222, 224, 226 } },
+		{ SET_COMPLEMENTARY, ROLE_BG_NORMAL, { 42, 46, 50 } },
+		{ SET_COMPLEMENTARY, ROLE_FG_NORMAL, { 252, 252, 252 } },
+		{ SET_COMPLEMENTARY, ROLE_FG_INACTIVE, { 161, 169, 177 } },
+		{ SET_COMPLEMENTARY, ROLE_FG_LINK, { 29, 153, 243 } },
+	};
 	int s, r;
 
 	memset(sc, 0, sizeof(*sc));
@@ -693,22 +654,8 @@ init_breeze_defaults(struct kde_scheme *sc)
 			sc->sets[s].roles[r] = (s == SET_SELECTION) ?
 			                               base_sel[r] :
 			                               base_win[r];
-	sc->sets[SET_BUTTON].roles[ROLE_BG_NORMAL] =
-		(struct kde_rgb){ 252, 252, 252 };
-	sc->sets[SET_VIEW].roles[ROLE_BG_NORMAL] =
-		(struct kde_rgb){ 255, 255, 255 };
-	sc->sets[SET_TOOLTIP].roles[ROLE_BG_NORMAL] =
-		(struct kde_rgb){ 247, 247, 247 };
-	sc->sets[SET_HEADER].roles[ROLE_BG_NORMAL] =
-		(struct kde_rgb){ 222, 224, 226 };
-	sc->sets[SET_COMPLEMENTARY].roles[ROLE_BG_NORMAL] =
-		(struct kde_rgb){ 42, 46, 50 };
-	sc->sets[SET_COMPLEMENTARY].roles[ROLE_FG_NORMAL] =
-		(struct kde_rgb){ 252, 252, 252 };
-	sc->sets[SET_COMPLEMENTARY].roles[ROLE_FG_INACTIVE] =
-		(struct kde_rgb){ 161, 169, 177 };
-	sc->sets[SET_COMPLEMENTARY].roles[ROLE_FG_LINK] =
-		(struct kde_rgb){ 29, 153, 243 };
+	for (s = 0; s < 8; s++)
+		sc->sets[ov[s].s].roles[ov[s].r] = ov[s].c;
 	sc->accent = sc->sets[SET_SELECTION].roles[ROLE_BG_NORMAL];
 }
 
@@ -796,12 +743,23 @@ apply_accent(struct kde_scheme *sc, struct kde_rgb a)
 }
 
 static void
+apply_color_file(struct kde_scheme *sc, const char *path, int hd)
+{
+	char *ini = path ? read_text(path) : NULL;
+
+	if (ini) {
+		overlay_colors_ini(sc, ini, 1, hd);
+		free(ini);
+	}
+}
+
+static void
 resolve_scheme(const char *plasma_colors, const char *scheme_colors,
                const char *accent_spec, const char *data_override,
                struct kde_scheme *out)
 {
 	const char *eff_scheme, *eff_accent;
-	char *data_dir, *sp = NULL, *pp = NULL, *ini;
+	char *data_dir, *sp = NULL, *pp = NULL;
 	struct kde_rgb acc;
 
 	init_breeze_defaults(out);
@@ -809,24 +767,16 @@ resolve_scheme(const char *plasma_colors, const char *scheme_colors,
 	eff_scheme = (scheme_colors && *scheme_colors) ?
 	                     scheme_colors :
 	                     getenv("MAK4_COLOR_SCHEME");
-	if (eff_scheme && *eff_scheme) {
+	if (eff_scheme && *eff_scheme)
 		sp = (scheme_colors && *scheme_colors) ?
 		             resolve_color_path(eff_scheme, data_dir) :
 		             find_color_scheme(eff_scheme, data_dir);
-		if (sp && (ini = read_text(sp))) {
-			overlay_colors_ini(out, ini, 1, 1);
-			free(ini);
-		}
-		free(sp);
-	}
-	if (plasma_colors && *plasma_colors) {
+	if (plasma_colors && *plasma_colors)
 		pp = resolve_color_path(plasma_colors, data_dir);
-		if (pp && (ini = read_text(pp))) {
-			overlay_colors_ini(out, ini, 1, 0);
-			free(ini);
-		}
-		free(pp);
-	}
+	apply_color_file(out, sp, 1);
+	apply_color_file(out, pp, 0);
+	free(sp);
+	free(pp);
 	free(data_dir);
 	eff_accent = (accent_spec && *accent_spec) ?
 	                     accent_spec :
@@ -858,60 +808,47 @@ stylesheet_layered_with_dir(const char *plasma_colors,
 {
 	static const struct {
 		const char *name;
-		int set;
-		int role;
-	} base_rules[13] = { { "Text", SET_WINDOW, ROLE_FG_NORMAL },
-	                     { "Background", SET_WINDOW, ROLE_BG_NORMAL },
-	                     { "Highlight", SET_SELECTION, ROLE_BG_NORMAL },
-	                     { "HighlightedText", SET_SELECTION,
-		               ROLE_FG_NORMAL },
-	                     { "PositiveText", SET_WINDOW, ROLE_FG_POSITIVE },
-	                     { "NeutralText", SET_WINDOW, ROLE_FG_NEUTRAL },
-	                     { "NegativeText", SET_WINDOW, ROLE_FG_NEGATIVE },
-	                     { "ActiveText", SET_WINDOW, ROLE_FG_ACTIVE },
-	                     { "InactiveText", SET_WINDOW, ROLE_FG_INACTIVE },
-	                     { "LinkText", SET_WINDOW, ROLE_FG_LINK },
-	                     { "VisitedText", SET_WINDOW, ROLE_FG_VISITED },
-	                     { "Hover", SET_WINDOW, ROLE_DEC_HOVER },
-	                     { "Focus", SET_WINDOW, ROLE_DEC_FOCUS } };
-	static const struct {
-		const char *name;
-		int role;
-		int from_sel;
-	} set_rules[10] = { { "Text", ROLE_FG_NORMAL, 0 },
-	                    { "Background", ROLE_BG_NORMAL, 0 },
-	                    { "Hover", ROLE_DEC_HOVER, 0 },
-	                    { "Focus", ROLE_DEC_FOCUS, 0 },
-	                    { "HighlightedText", ROLE_FG_NORMAL, 1 },
-	                    { "PositiveText", ROLE_FG_POSITIVE, 0 },
-	                    { "NeutralText", ROLE_FG_NEUTRAL, 0 },
-	                    { "NegativeText", ROLE_FG_NEGATIVE, 0 },
-	                    { "ActiveText", ROLE_FG_ACTIVE, 0 },
-	                    { "InactiveText", ROLE_FG_INACTIVE, 0 } };
+		int set, role, extra;
+	} rules[13] = {
+		{ "Text", SET_WINDOW, ROLE_FG_NORMAL, 1 },
+		{ "Background", SET_WINDOW, ROLE_BG_NORMAL, 1 },
+		{ "Highlight", SET_SELECTION, ROLE_BG_NORMAL, 0 },
+		{ "HighlightedText", SET_SELECTION, ROLE_FG_NORMAL, 1 },
+		{ "PositiveText", SET_WINDOW, ROLE_FG_POSITIVE, 1 },
+		{ "NeutralText", SET_WINDOW, ROLE_FG_NEUTRAL, 1 },
+		{ "NegativeText", SET_WINDOW, ROLE_FG_NEGATIVE, 1 },
+		{ "ActiveText", SET_WINDOW, ROLE_FG_ACTIVE, 1 },
+		{ "InactiveText", SET_WINDOW, ROLE_FG_INACTIVE, 1 },
+		{ "LinkText", SET_WINDOW, ROLE_FG_LINK, 0 },
+		{ "VisitedText", SET_WINDOW, ROLE_FG_VISITED, 0 },
+		{ "Hover", SET_WINDOW, ROLE_DEC_HOVER, 1 },
+		{ "Focus", SET_WINDOW, ROLE_DEC_FOCUS, 1 },
+	};
 	static const int extra_sets[5] = { SET_BUTTON, SET_VIEW, SET_TOOLTIP,
 	                                   SET_COMPLEMENTARY, SET_HEADER };
 	struct kde_scheme sc;
 	struct str_buf css = { 0 };
-	int i, s, j;
+	int i, s;
 
 	resolve_scheme(plasma_colors, scheme_colors, accent_spec,
 	               data_override, &sc);
 	sb_adds(&css, "");
 	for (i = 0; i < 13; i++)
-		sb_add_rule(
-			&css, "", base_rules[i].name,
-			sc.sets[base_rules[i].set].roles[base_rules[i].role]);
+		sb_add_rule(&css, "", rules[i].name,
+		            sc.sets[rules[i].set].roles[rules[i].role]);
 	sb_add_rule(&css, "", "Accent", sc.accent);
 	for (s = 0; s < 5; s++) {
-		int sid = extra_sets[s];
+		int es = extra_sets[s];
 
-		for (j = 0; j < 10; j++) {
-			int src_set =
-				set_rules[j].from_sel ? SET_SELECTION : sid;
+		for (i = 0; i < 13; i++)
+			if (rules[i].extra) {
+				int ss = rules[i].set == SET_SELECTION ?
+				                 SET_SELECTION :
+				                 es;
 
-			sb_add_rule(&css, set_names[sid], set_rules[j].name,
-			            sc.sets[src_set].roles[set_rules[j].role]);
-		}
+				sb_add_rule(&css, set_names[es], rules[i].name,
+				            sc.sets[ss].roles[rules[i].role]);
+			}
 	}
 	return css.data;
 }
@@ -939,13 +876,6 @@ kde_svg_resolve_tray_colors(const char *plasma_colors,
 		*background = sc.sets[SET_WINDOW].roles[ROLE_BG_NORMAL];
 	if (highlight)
 		*highlight = sc.sets[SET_SELECTION].roles[ROLE_BG_NORMAL];
-}
-
-char *
-kde_stylesheet(const char *colors_path, int full_sets)
-{
-	(void)full_sets;
-	return kde_svg_stylesheet_layered(colors_path, NULL, NULL);
 }
 
 static int
@@ -1120,31 +1050,130 @@ normalize_images(const char *s, size_t len, size_t *out_len)
 	return out.data;
 }
 
+static const char *
+find_root_svg(const char *s, size_t len, const char **gt_out)
+{
+	const char *p = s, *limit = s + len, *gt;
+
+	while (p < limit && (p = memchr(p, '<', (size_t)(limit - p)))) {
+		const char *skip_end = NULL;
+
+		if (limit - p >= 4 && !memcmp(p, "<!--", 4))
+			skip_end = "-->";
+		else if (limit - p >= 2 && p[1] == '?')
+			skip_end = "?>";
+		if (skip_end) {
+			const char *e = strstr(p + 2, skip_end);
+
+			p = e ? e + strlen(skip_end) : limit;
+			continue;
+		}
+		if (is_tag(s, len, (size_t)(p - s) + 1, "svg")) {
+			if (!(gt = find_tag_gt(p, limit)) ||
+			    (gt > p && gt[-1] == '/'))
+				return NULL;
+			if (gt_out)
+				*gt_out = gt;
+			return p;
+		}
+		p++;
+	}
+	return NULL;
+}
+
 static char *
 inject_style_after_svg(const char *contents, size_t len, const char *css,
                        size_t *out_len)
 {
 	struct str_buf out = { 0 };
-	const char *limit = contents + len, *p, *gt;
+	const char *gt;
 
-	for (p = strstr(contents, "<svg"); p; p = strstr(p + 1, "<svg")) {
-		if (!is_tag(contents, len, (size_t)(p - contents) + 1, "svg"))
-			continue;
-		if (!(gt = find_tag_gt(p, limit)))
-			break;
-		if (gt > p && gt[-1] == '/')
-			break;
+	if (find_root_svg(contents, len, &gt)) {
 		sb_add(&out, contents, (size_t)(gt + 1 - contents));
 		sb_adds(&out, "<style id=\"current-color-scheme\" "
 		              "type=\"text/css\">");
 		sb_adds(&out, css);
 		sb_adds(&out, "</style>");
-		sb_add(&out, gt + 1, (size_t)(limit - (gt + 1)));
-		if (out_len)
-			*out_len = out.len;
-		return out.data;
+		sb_add(&out, gt + 1, (size_t)(contents + len - (gt + 1)));
+	} else {
+		sb_add(&out, contents, len);
 	}
-	sb_add(&out, contents, len);
+	if (out_len)
+		*out_len = out.len;
+	return out.data;
+}
+
+static struct kde_rect
+svg_user_bounds(const struct kde_svg *svg, struct kde_rect r)
+{
+	double sx, sy, ox = 0.0, oy = 0.0;
+
+	if (!svg->has_viewbox || svg->vb.width <= 0.0 ||
+	    svg->vb.height <= 0.0 || svg->vp.width <= 0.0 ||
+	    svg->vp.height <= 0.0)
+		return r;
+	sx = svg->vp.width / svg->vb.width;
+	sy = svg->vp.height / svg->vb.height;
+	if (!svg->par_none && fabs(sx - sy) > 1e-6) {
+		sx = sy = fmin(sx, sy);
+		ox = (svg->vp.width - svg->vb.width * sx) / 2.0;
+		oy = (svg->vp.height - svg->vb.height * sy) / 2.0;
+	}
+	return (struct kde_rect){ svg->vb.x + (r.x - ox) / sx,
+	                          svg->vb.y + (r.y - oy) / sy, r.w / sx,
+	                          r.h / sy };
+}
+
+static char *
+patch_svg_viewport(const struct kde_svg *svg, struct kde_rect r,
+                   size_t *out_len)
+{
+	struct kde_rect u = svg_user_bounds(svg, r);
+	struct str_buf out = { 0 };
+	const char *xml = svg->xml, *limit = xml + svg->xml_len, *p, *gt, *cur;
+	char buf[256];
+
+	if (!xml || !(p = find_root_svg(xml, svg->xml_len, &gt)))
+		return NULL;
+	sb_add(&out, xml, (size_t)(p + 4 - xml));
+	for (cur = p + 4; cur < gt;) {
+		const char *sp = cur, *eq, *ke, *q, *ve;
+		size_t klen;
+		char qt;
+
+		for (; sp < gt && isspace((unsigned char)*sp); sp++)
+			;
+		if (sp >= gt)
+			break;
+		if (!(eq = memchr(sp, '=', (size_t)(gt - sp)))) {
+			sb_add(&out, cur, (size_t)(gt - cur));
+			break;
+		}
+		for (ke = eq; ke > sp && isspace((unsigned char)ke[-1]); ke--)
+			;
+		for (q = eq + 1; q < gt && isspace((unsigned char)*q); q++)
+			;
+		qt = (q < gt && (*q == '"' || *q == '\'')) ? *q : 0;
+		ve = qt ? memchr(q + 1, qt, (size_t)(gt - (q + 1))) : NULL;
+		if (!ve) {
+			sb_add(&out, cur, (size_t)(gt - cur));
+			break;
+		}
+		klen = (size_t)(ke - sp);
+		if (!((klen == 5 && !memcmp(sp, "width", 5)) ||
+		      (klen == 6 && !memcmp(sp, "height", 6)) ||
+		      (klen == 7 && !memcmp(sp, "viewBox", 7)) ||
+		      (klen == 19 && !memcmp(sp, "preserveAspectRatio", 19))))
+			sb_add(&out, cur, (size_t)(ve + 1 - cur));
+		cur = ve + 1;
+	}
+	snprintf(buf, sizeof(buf),
+	         " width=\"%.17g\" height=\"%.17g\" "
+	         "viewBox=\"%.17g %.17g %.17g %.17g\" "
+	         "preserveAspectRatio=\"none\"",
+	         r.w, r.h, u.x, u.y, u.w, u.h);
+	sb_adds(&out, buf);
+	sb_add(&out, gt, (size_t)(limit - gt));
 	if (out_len)
 		*out_len = out.len;
 	return out.data;
@@ -1183,12 +1212,6 @@ strip_qt4_patterns(const char *s, size_t len, size_t *out_len)
 	size_t nids = 0, cap = 0, copied = 0, i, k, at, end;
 	const char *p, *gt, *vs, *ve, *limit = s + len;
 
-	if (!strstr(s, "<pattern")) {
-		sb_add(&out, s, len);
-		if (out_len)
-			*out_len = out.len;
-		return out.data;
-	}
 	for (p = strstr(s, "<pattern"); p; p = strstr(p + 1, "<pattern")) {
 		if (!is_tag(s, len, (size_t)(p - s) + 1, "pattern"))
 			continue;
@@ -1229,12 +1252,26 @@ strip_qt4_patterns(const char *s, size_t len, size_t *out_len)
 	return out.data;
 }
 
+static char *
+apply_svg_pass(char *buf, size_t *len, const char *needle,
+               char *(*fn)(const char *, size_t, size_t *))
+{
+	char *next;
+
+	if (!strstr(buf, needle))
+		return buf;
+	next = fn(buf, *len, len);
+	free(buf);
+	return next;
+}
+
 static struct kde_svg *
 open_svg_internal(const char *svg_path, const char *css, int strip_qt4)
 {
 	GError *err = NULL;
-	char *raw, *recoloured, *filtered, *wrapped;
-	size_t raw_len = 0, rec_len = 0, flen = 0, wlen = 0;
+	char *buf, *next;
+	const char *rp, *gt, *vs, *ve;
+	size_t len = 0;
 	RsvgHandle *h;
 	struct kde_svg *svg;
 	gboolean hw = 0, hh = 0, hv = 0;
@@ -1242,35 +1279,27 @@ open_svg_internal(const char *svg_path, const char *css, int strip_qt4)
 	RsvgRectangle vb = { 0 };
 	gdouble pw = 0, ph = 0;
 
-	if (!(raw = read_svg_bytes(svg_path, &raw_len)))
+	if (!(buf = read_svg_bytes(svg_path, &len)))
 		return NULL;
-	if (css && *css && strstr(raw, "current-color-scheme")) {
-		recoloured = recolour_svg(raw, raw_len, css, &rec_len);
-		free(raw);
-		if (!recoloured || rec_len == 0) {
-			free(recoloured);
+	if (css && *css && strstr(buf, "current-color-scheme")) {
+		next = recolour_svg(buf, len, css, &len);
+		free(buf);
+		if (!(buf = next) || len == 0) {
+			free(buf);
 			return NULL;
 		}
-	} else if (css && *css && strstr(raw, "ColorScheme-")) {
-		recoloured =
-			inject_style_after_svg(raw, raw_len, css, &rec_len);
-		free(raw);
-	} else {
-		recoloured = raw;
-		rec_len = raw_len;
+	} else if (css && *css && strstr(buf, "ColorScheme-")) {
+		next = inject_style_after_svg(buf, len, css, &len);
+		free(buf);
+		buf = next;
 	}
-	if (strip_qt4) {
-		filtered = strip_qt4_patterns(recoloured, rec_len, &flen);
-		free(recoloured);
-	} else {
-		filtered = recoloured;
-		flen = rec_len;
-	}
-	wrapped = normalize_images(filtered, flen, &wlen);
-	free(filtered);
-	h = rsvg_handle_new_from_data((const guint8 *)wrapped, wlen, &err);
-	free(wrapped);
+	if (strip_qt4)
+		buf = apply_svg_pass(buf, &len, "<pattern",
+		                     strip_qt4_patterns);
+	buf = apply_svg_pass(buf, &len, "<image", normalize_images);
+	h = rsvg_handle_new_from_data((const guint8 *)buf, len, &err);
 	if (!h) {
+		free(buf);
 		if (err)
 			g_clear_error(&err);
 		return NULL;
@@ -1278,12 +1307,15 @@ open_svg_internal(const char *svg_path, const char *css, int strip_qt4)
 	rsvg_handle_set_dpi(h, 96.0);
 	svg = emalloc(sizeof(*svg));
 	svg->handle = h;
-	svg->vp.x = 0.0;
-	svg->vp.y = 0.0;
+	svg->xml = buf;
+	svg->xml_len = len;
+	svg->par_none = (rp = find_root_svg(buf, len, &gt)) &&
+	                find_attr(rp, gt, "preserveAspectRatio", &vs, &ve) &&
+	                ve - vs == 4 && !memcmp(vs, "none", 4);
 	rsvg_handle_get_intrinsic_dimensions(h, &hw, &lw, &hh, &lh, &hv, &vb);
 	svg->has_viewbox = hv ? 1 : 0;
-	svg->vp.width = 100.0;
-	svg->vp.height = 100.0;
+	svg->vb = vb;
+	svg->vp = (RsvgRectangle){ 0.0, 0.0, 100.0, 100.0 };
 	if (rsvg_handle_get_intrinsic_size_in_pixels(h, &pw, &ph) &&
 	    pw > 0.0 && ph > 0.0) {
 		svg->vp.width = pw;
@@ -1313,23 +1345,45 @@ kde_svg_init_threads(void)
 	(void)rsvg_handle_get_type();
 }
 
+void
+kde_svg_theme_chain(const char *input, const char *data_dir, struct vec *chain)
+{
+	struct vec roots = { 0 };
+	char *dd, *theme_dir;
+
+	if (!input || !*input || !chain)
+		return;
+	dd = kde_data_dir(data_dir);
+	if (path_kind(input) == 'd') {
+		theme_dir = abs_path(input);
+	} else {
+		add_kde_roots(dd, NULL, "plasma/desktoptheme", "desktoptheme",
+		              1, &roots);
+		theme_dir = resolve_in_roots(&roots, input);
+		vfree(&roots);
+	}
+	if (theme_dir) {
+		build_theme_chain(theme_dir, dd, chain);
+		free(theme_dir);
+	}
+	free(dd);
+}
+
 struct kde_svg *
 kde_svg_open_theme_layered(const char *input, const char *rel_path,
                            const char *data_override,
                            const char *plasma_colors,
-                           const char *scheme_colors, const char *accent_spec,
-                           int full_sets)
+                           const char *scheme_colors, const char *accent_spec)
 {
 	static const char *const exts[2] = { ".svgz", ".svg" };
-	char *data_dir, *theme_dir, *svg_path = NULL, *plasma_path = NULL,
-				    *scheme_path = NULL, *css;
+	char *data_dir, *svg_path = NULL, *plasma_path = NULL,
+			*scheme_path = NULL, *css;
 	const char *eff_scheme;
-	struct vec roots = { 0 }, chain = { 0 };
+	struct vec chain = { 0 };
 	struct kde_svg *svg;
 	size_t i;
-	int e;
+	int e, r_idx;
 
-	(void)full_sets;
 	data_dir = kde_data_dir(data_override);
 	eff_scheme = (scheme_colors && *scheme_colors) ?
 	                     scheme_colors :
@@ -1339,36 +1393,31 @@ kde_svg_open_theme_layered(const char *input, const char *rel_path,
 		if (!scheme_path && scheme_colors && *scheme_colors)
 			scheme_path = copy_string(scheme_colors);
 	}
+	if (plasma_colors && *plasma_colors)
+		plasma_path = resolve_color_path(plasma_colors, data_dir);
 	if (path_kind(input) == 'f') {
 		svg_path = copy_string(input);
-		if (plasma_colors && *plasma_colors)
-			plasma_path =
-				resolve_color_path(plasma_colors, data_dir);
 	} else {
-		if (path_kind(input) == 'd') {
-			theme_dir = abs_path(input);
-		} else {
-			theme_search_roots(data_dir, NULL, &roots);
-			theme_dir = resolve_in_roots(&roots, input);
-			vfree(&roots);
+		kde_svg_theme_chain(input, data_override, &chain);
+		for (i = 0; i < chain.n && !svg_path; i++) {
+			const char *rels[2] = {
+				rel_path, mak4_starts(rel_path, "solid/") ?
+						  rel_path + 6 :
+						  NULL
+			};
+
+			for (r_idx = 0; r_idx < 2 && rels[r_idx] && !svg_path;
+			     r_idx++)
+				for (e = 0; e < 2 && !svg_path; e++)
+					svg_path = first_path(
+						pathf("%s/%s%s", chain.v[i],
+						      rels[r_idx], exts[e]));
 		}
-		if (!theme_dir)
-			die("theme or SVG not found: %s", input);
-		build_theme_chain(theme_dir, data_dir, &chain);
-		free(theme_dir);
-		for (i = 0; i < chain.n && !svg_path; i++)
-			for (e = 0; e < 2 && !svg_path; e++)
-				svg_path =
-					first_path(pathf("%s/%s%s", chain.v[i],
-					                 rel_path, exts[e]));
 		if (!svg_path)
 			die("missing %s.svg[z] in theme chain", rel_path);
-		if (plasma_colors && *plasma_colors)
-			plasma_path =
-				resolve_color_path(plasma_colors, data_dir);
-		else
+		if (!plasma_path)
 			plasma_path = pick_existing_colors(
-				&chain, data_dir, scheme_path != NULL);
+				&chain, scheme_path != NULL);
 		vfree(&chain);
 	}
 	css = stylesheet_layered_with_dir(plasma_path, scheme_path,
@@ -1384,16 +1433,6 @@ kde_svg_open_theme_layered(const char *input, const char *rel_path,
 	return svg;
 }
 
-struct kde_svg *
-kde_svg_open_theme(const char *input, const char *rel_path,
-                   const char *data_override, const char *colors_override,
-                   int full_sets)
-{
-	return kde_svg_open_theme_layered(input, rel_path, data_override,
-	                                  colors_override, NULL, NULL,
-	                                  full_sets);
-}
-
 void
 kde_svg_close(struct kde_svg *svg)
 {
@@ -1401,6 +1440,7 @@ kde_svg_close(struct kde_svg *svg)
 		return;
 	if (svg->handle)
 		g_object_unref(svg->handle);
+	free(svg->xml);
 	free(svg);
 }
 
@@ -1464,90 +1504,109 @@ render_layer(const struct kde_svg *svg, cairo_t *cr, const char *sub,
 	return ok ? 1 : 0;
 }
 
-int
-kde_svg_paint(const struct kde_svg *svg, cairo_t *cr, const char *id,
-              struct kde_rect dst)
+static int
+quant_chan(float v, float bias)
 {
-	struct kde_rect r;
-	char sub[512];
-	double sx, sy, max_sx, max_sy, ksx, ksy, rsx, rsy, sw, sh, lim;
-	int tw, th, ok;
-	cairo_surface_t *tmp;
-	cairo_t *rcr;
-	cairo_pattern_t *pat;
+	return v <= 0.0f ? 0 :
+	       v >= 1.0f ? 255 :
+	                   clamp_u8((int)floorf(v * 255.0f + bias));
+}
 
-	if (!svg || !cr || !id || !*id || dst.w <= 0.0 || dst.h <= 0.0 ||
-	    !kde_svg_bounds(svg, id, &r) || r.w <= 0.0 || r.h <= 0.0)
+static void
+dither_rgba128f_to_argb32(cairo_surface_t *src, cairo_surface_t *dst)
+{
+	static const unsigned char b4[16] = { 0, 8,  2, 10, 12, 4, 14, 6,
+	                                      3, 11, 1, 9,  15, 7, 13, 5 };
+	int w = cairo_image_surface_get_width(src);
+	int h = cairo_image_surface_get_height(src);
+	int ss = cairo_image_surface_get_stride(src) / (int)sizeof(float);
+	int ds = cairo_image_surface_get_stride(dst);
+	const float *sp, *px;
+	unsigned char *dp;
+	int unif = 1, x, y, c;
+
+	cairo_surface_flush(src);
+	sp = (const float *)cairo_image_surface_get_data(src);
+	dp = cairo_image_surface_get_data(dst);
+	for (y = 0; y < h && unif; y++)
+		for (x = 0, px = sp + y * ss; x < w && unif; x++, px += 4)
+			for (c = 0; c < 4 && unif; c++)
+				unif = fabsf(px[c] - sp[c]) <= 1e-5f;
+	for (y = 0; y < h; y++) {
+		const float *srow = sp + y * ss;
+		unsigned char *drow = dp + y * ds;
+
+		for (x = 0; x < w; x++) {
+			const float *p = srow + x * 4;
+			int bi = b4[((y & 3) << 2) | (x & 3)];
+			float bias = unif ? 0.5f : ((float)bi + 0.5f) / 16.0f;
+			uint32_t out = 0;
+			int ch[4];
+
+			if (p[3] > 0.0f &&
+			    (ch[3] = quant_chan(p[3], bias)) > 0) {
+				for (c = 0; c < 3; c++)
+					ch[c] = (quant_chan(p[c] / p[3],
+					                    bias) *
+					                 ch[3] +
+					         127) /
+					        255;
+				out = ((uint32_t)ch[3] << 24) |
+				      ((uint32_t)ch[0] << 16) |
+				      ((uint32_t)ch[1] << 8) | (uint32_t)ch[2];
+			}
+			memcpy(drow + x * 4, &out, 4);
+		}
+	}
+	cairo_surface_mark_dirty(dst);
+}
+
+static int
+render_cropped_layer(const struct kde_svg *svg, cairo_t *cr, const char *sub,
+                     struct kde_rect r, struct kde_rect dst)
+{
+	size_t plen = 0;
+	char *patched = patch_svg_viewport(svg, r, &plen);
+	RsvgHandle *ch;
+	RsvgRectangle cvp = { 0.0, 0.0, r.w, r.h };
+	GError *err = NULL;
+	int ok;
+
+	if (!patched)
 		return 0;
-	format_sub(sub, sizeof(sub), id);
-	sx = dst.w / r.w;
-	sy = dst.h / r.h;
-	max_sx = svg->vp.width > 0.0 ? 16384.0 / svg->vp.width : sx;
-	max_sy = svg->vp.height > 0.0 ? 16384.0 / svg->vp.height : sy;
-	if (fabs(sx - round(sx)) <= 1e-6 && fabs(sy - round(sy)) <= 1e-6 &&
-	    sx <= max_sx && sy <= max_sy)
+	ch = rsvg_handle_new_from_data((const guint8 *)patched, plen, &err);
+	free(patched);
+	if (!ch) {
+		if (err)
+			g_clear_error(&err);
+		return 0;
+	}
+	rsvg_handle_set_dpi(ch, 96.0);
+	cairo_save(cr);
+	cairo_translate(cr, dst.x, dst.y);
+	cairo_scale(cr, dst.w / r.w, dst.h / r.h);
+	ok = rsvg_handle_render_layer(ch, cr, sub, &cvp, &err);
+	cairo_restore(cr);
+	if (!ok && err)
+		g_clear_error(&err);
+	g_object_unref(ch);
+	return ok ? 1 : 0;
+}
+
+static int
+paint_fit(const struct kde_svg *svg, cairo_t *cr, const char *sub,
+          struct kde_rect r, struct kde_rect dst)
+{
+	double sx = dst.w / r.w, sy = dst.h / r.h;
+	double msx = svg->vp.width > 0.0 ? 16384.0 / svg->vp.width : sx;
+	double msy = svg->vp.height > 0.0 ? 16384.0 / svg->vp.height : sy;
+
+	if (round(sx) >= 1.0 && round(sy) >= 1.0 &&
+	    fabs(sx - round(sx)) <= 1e-3 && fabs(sy - round(sy)) <= 1e-3 &&
+	    sx <= msx && sy <= msy)
 		return render_layer(svg, cr, sub, dst.x, dst.y, sx, sy, r);
-	ksx = fmax(1.0, ceil(sx));
-	ksy = fmax(1.0, ceil(sy));
-	if (ksx > max_sx)
-		ksx = max_sx >= 1.0 ? floor(max_sx) : max_sx;
-	if (ksy > max_sy)
-		ksy = max_sy >= 1.0 ? floor(max_sy) : max_sy;
-	if (r.w * ksx > 4096.0) {
-		lim = 4096.0 / r.w;
-		ksx = lim >= 1.0 ? floor(lim) : lim;
-	}
-	if (r.h * ksy > 4096.0) {
-		lim = 4096.0 / r.h;
-		ksy = lim >= 1.0 ? floor(lim) : lim;
-	}
-	tw = (int)ceil(r.w * ksx - 1e-3);
-	if (tw < 1)
-		tw = 1;
-	if (tw > 4096)
-		tw = 4096;
-	th = (int)ceil(r.h * ksy - 1e-3);
-	if (th < 1)
-		th = 1;
-	if (th > 4096)
-		th = 4096;
-	if (r.w * ksx < 1.0) {
-		rsx = (double)tw / r.w;
-		sw = (double)tw;
-	} else {
-		rsx = ksx;
-		sw = fmin((double)tw, r.w * ksx);
-	}
-	if (r.h * ksy < 1.0) {
-		rsy = (double)th / r.h;
-		sh = (double)th;
-	} else {
-		rsy = ksy;
-		sh = fmin((double)th, r.h * ksy);
-	}
-	tmp = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, tw, th);
-	if (cairo_surface_status(tmp) != CAIRO_STATUS_SUCCESS) {
-		cairo_surface_destroy(tmp);
-		return 0;
-	}
-	rcr = cairo_create(tmp);
-	ok = render_layer(svg, rcr, sub, 0.0, 0.0, rsx, rsy, r);
-	cairo_destroy(rcr);
-	if (ok) {
-		cairo_save(cr);
-		cairo_rectangle(cr, dst.x, dst.y, dst.w, dst.h);
-		cairo_clip(cr);
-		cairo_translate(cr, dst.x, dst.y);
-		cairo_scale(cr, dst.w / sw, dst.h / sh);
-		cairo_set_source_surface(cr, tmp, 0.0, 0.0);
-		pat = cairo_get_source(cr);
-		cairo_pattern_set_filter(pat, CAIRO_FILTER_BILINEAR);
-		cairo_pattern_set_extend(pat, CAIRO_EXTEND_PAD);
-		cairo_paint(cr);
-		cairo_restore(cr);
-	}
-	cairo_surface_destroy(tmp);
-	return ok;
+	return render_cropped_layer(svg, cr, sub, r, dst) ||
+	       render_layer(svg, cr, sub, dst.x, dst.y, sx, sy, r);
 }
 
 static void
@@ -1555,24 +1614,80 @@ mirror_surface_h(cairo_surface_t *surf)
 {
 	int w = cairo_image_surface_get_width(surf);
 	int h = cairo_image_surface_get_height(surf);
-	int stride = cairo_image_surface_get_stride(surf);
-	unsigned char *data, tmp[4];
-	int y, x;
+	int ss = cairo_image_surface_get_stride(surf) / 4, y, x;
+	uint32_t *d, t;
 
 	cairo_surface_flush(surf);
-	data = cairo_image_surface_get_data(surf);
-	for (y = 0; y < h; y++) {
-		unsigned char *row = data + y * stride;
-
+	d = (uint32_t *)cairo_image_surface_get_data(surf);
+	for (y = 0; y < h; y++, d += ss)
 		for (x = 0; x < w / 2; x++) {
-			int rx = w - 1 - x;
+			t = d[x];
+			d[x] = d[w - 1 - x];
+			d[w - 1 - x] = t;
+		}
+	cairo_surface_mark_dirty(surf);
+}
 
-			memcpy(tmp, row + x * 4, 4);
-			memcpy(row + x * 4, row + rx * 4, 4);
-			memcpy(row + rx * 4, tmp, 4);
+static cairo_surface_t *
+render_dithered_surface(const struct kde_svg *svg, const char *sub,
+                        struct kde_rect r, struct kde_rect dst, int pw, int ph,
+                        int mirror_h)
+{
+	cairo_surface_t *fsurf, *asurf;
+	cairo_t *fcr;
+	int ok;
+
+	fsurf = cairo_image_surface_create(CAIRO_FORMAT_RGBA128F, pw, ph);
+	asurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
+	if (cairo_surface_status(fsurf) != CAIRO_STATUS_SUCCESS ||
+	    cairo_surface_status(asurf) != CAIRO_STATUS_SUCCESS) {
+		cairo_surface_destroy(fsurf);
+		cairo_surface_destroy(asurf);
+		return NULL;
+	}
+	fcr = cairo_create(fsurf);
+	ok = paint_fit(svg, fcr, sub, r, dst);
+	cairo_destroy(fcr);
+	if (!ok) {
+		cairo_surface_destroy(fsurf);
+		cairo_surface_destroy(asurf);
+		return NULL;
+	}
+	dither_rgba128f_to_argb32(fsurf, asurf);
+	cairo_surface_destroy(fsurf);
+	if (mirror_h)
+		mirror_surface_h(asurf);
+	return asurf;
+}
+
+int
+kde_svg_paint(const struct kde_svg *svg, cairo_t *cr, const char *id,
+              struct kde_rect dst)
+{
+	struct kde_rect r, td;
+	char sub[512];
+	cairo_surface_t *asurf;
+	int tw, th;
+
+	if (!svg || !cr || !id || !*id || dst.w <= 0.0 || dst.h <= 0.0 ||
+	    !kde_svg_bounds(svg, id, &r) || r.w <= 0.0 || r.h <= 0.0)
+		return 0;
+	format_sub(sub, sizeof(sub), id);
+	tw = (int)ceil(dst.w);
+	th = (int)ceil(dst.h);
+	if (tw >= 1 && tw <= 4096 && th >= 1 && th <= 4096) {
+		td = (struct kde_rect){ 0.0, 0.0, dst.w, dst.h };
+		if ((asurf = render_dithered_surface(svg, sub, r, td, tw, th,
+		                                     0))) {
+			cairo_save(cr);
+			cairo_set_source_surface(cr, asurf, dst.x, dst.y);
+			cairo_paint(cr);
+			cairo_restore(cr);
+			cairo_surface_destroy(asurf);
+			return 1;
 		}
 	}
-	cairo_surface_mark_dirty(surf);
+	return paint_fit(svg, cr, sub, r, dst);
 }
 
 int
@@ -1580,33 +1695,39 @@ kde_svg_render_png(const struct kde_svg *svg, const char *id, int w, int h,
                    const char *out_path, int mirror_h,
                    const struct kde_rect *target)
 {
-	int pw = w > 1 ? w : 1, ph = h > 1 ? h : 1, ok;
-	cairo_surface_t *surf;
-	cairo_t *cr;
-	struct kde_rect dst;
+	int pw = w > 1 ? w : 1, ph = h > 1 ? h : 1;
+	struct kde_rect r, dst;
+	char sub[512];
+	cairo_surface_t *asurf;
 	cairo_status_t st;
 
-	surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
-	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-		cairo_surface_destroy(surf);
+	if (!svg || !id || !*id || !out_path || !kde_svg_bounds(svg, id, &r) ||
+	    r.w <= 0.0 || r.h <= 0.0)
 		return 0;
-	}
-	cr = cairo_create(surf);
-	dst.x = target ? target->x : 0.0;
-	dst.y = target ? target->y : 0.0;
-	dst.w = target ? target->w : (double)pw;
-	dst.h = target ? target->h : (double)ph;
-	ok = kde_svg_paint(svg, cr, id, dst);
-	cairo_destroy(cr);
-	if (!ok) {
-		cairo_surface_destroy(surf);
+	dst = target ? *target :
+	               (struct kde_rect){ 0.0, 0.0, (double)pw, (double)ph };
+	if (dst.w <= 0.0 || dst.h <= 0.0)
 		return 0;
-	}
-	if (mirror_h)
-		mirror_surface_h(surf);
-	st = cairo_surface_write_to_png(surf, out_path);
-	cairo_surface_destroy(surf);
+	format_sub(sub, sizeof(sub), id);
+	if (!(asurf = render_dithered_surface(svg, sub, r, dst, pw, ph,
+	                                      mirror_h)))
+		return 0;
+	st = cairo_surface_write_to_png(asurf, out_path);
+	cairo_surface_destroy(asurf);
 	return st == CAIRO_STATUS_SUCCESS;
+}
+
+static int
+fail_err(char *err, size_t cap, const char *fmt, ...)
+{
+	va_list ap;
+
+	if (err && cap) {
+		va_start(ap, fmt);
+		vsnprintf(err, cap, fmt, ap);
+		va_end(ap);
+	}
+	return 0;
 }
 
 int
@@ -1615,43 +1736,32 @@ kde_svg_render_doc_png(const struct kde_svg *svg, int size_px,
 {
 	cairo_surface_t *surf;
 	cairo_t *cr;
-	RsvgRectangle vp;
+	RsvgRectangle vp = { 0.0, 0.0, (double)size_px, (double)size_px };
 	GError *gerr = NULL;
 	cairo_status_t st;
 	gboolean ok;
 
-	if (!svg || size_px <= 0 || !png_out || !*png_out) {
-		if (err && err_cap)
-			snprintf(err, err_cap, "invalid render arguments");
-		return 0;
-	}
+	if (!svg || size_px <= 0 || !png_out || !*png_out)
+		return fail_err(err, err_cap, "invalid render arguments");
 	surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size_px,
 	                                  size_px);
 	if (cairo_surface_status(surf) != CAIRO_STATUS_SUCCESS) {
-		if (err && err_cap)
-			snprintf(err, err_cap, "cannot allocate surface");
 		cairo_surface_destroy(surf);
-		return 0;
+		return fail_err(err, err_cap, "cannot allocate surface");
 	}
 	cr = cairo_create(surf);
-	vp.x = 0.0;
-	vp.y = 0.0;
 	if (!svg->has_viewbox && svg->vp.width > 0.0 && svg->vp.height > 0.0) {
 		cairo_scale(cr, (double)size_px / svg->vp.width,
 		            (double)size_px / svg->vp.height);
 		vp.width = svg->vp.width;
 		vp.height = svg->vp.height;
-	} else {
-		vp.width = (double)size_px;
-		vp.height = (double)size_px;
 	}
 	ok = rsvg_handle_render_document(svg->handle, cr, &vp, &gerr);
 	cairo_destroy(cr);
 	if (!ok) {
-		if (err && err_cap)
-			snprintf(err, err_cap, "%s",
-			         (gerr && gerr->message) ? gerr->message :
-			                                   "render failed");
+		fail_err(err, err_cap, "%s",
+		         (gerr && gerr->message) ? gerr->message :
+		                                   "render failed");
 		if (gerr)
 			g_clear_error(&gerr);
 		cairo_surface_destroy(surf);
@@ -1659,13 +1769,10 @@ kde_svg_render_doc_png(const struct kde_svg *svg, int size_px,
 	}
 	st = cairo_surface_write_to_png(surf, png_out);
 	cairo_surface_destroy(surf);
-	if (st != CAIRO_STATUS_SUCCESS) {
-		if (err && err_cap)
-			snprintf(err, err_cap, "cannot write %s: %s", png_out,
-			         cairo_status_to_string(st));
-		return 0;
-	}
-	return 1;
+	return st == CAIRO_STATUS_SUCCESS ?
+	               1 :
+	               fail_err(err, err_cap, "cannot write %s: %s", png_out,
+	                        cairo_status_to_string(st));
 }
 
 int
@@ -1675,12 +1782,9 @@ kde_svg_render_icon(const char *svg_path, const char *css, int size_px,
 	struct kde_svg *svg;
 	int ok;
 
-	if (!(svg = kde_svg_open_icon(svg_path, css))) {
-		if (err && err_cap)
-			snprintf(err, err_cap, "cannot open %s",
-			         svg_path ? svg_path : "(null)");
-		return 0;
-	}
+	if (!(svg = kde_svg_open_icon(svg_path, css)))
+		return fail_err(err, err_cap, "cannot open %s",
+		                svg_path ? svg_path : "(null)");
 	ok = kde_svg_render_doc_png(svg, size_px, png_out, err, err_cap);
 	kde_svg_close(svg);
 	return ok;
@@ -1694,11 +1798,11 @@ kde_svg_hint(const struct kde_svg *svg, const char *pfx, const char *edge,
 	struct kde_rect r;
 
 	snprintf(id, sizeof(id), "%shint-%s-%s", pfx, edge, kind);
-	if (kde_svg_has(svg, id) && kde_svg_bounds(svg, id, &r))
+	if (kde_svg_bounds(svg, id, &r))
 		return vertical ? r.h : r.w;
 	if (!strcmp(kind, "margin")) {
 		snprintf(id, sizeof(id), "%s%s", pfx, edge);
-		if (kde_svg_has(svg, id) && kde_svg_bounds(svg, id, &r))
+		if (kde_svg_bounds(svg, id, &r))
 			return vertical ? r.h : r.w;
 	}
 	return dflt;
@@ -1716,7 +1820,7 @@ kde_svg_write_hints(FILE *tsv, const struct kde_svg *svg, const char *row,
 	        kde_svg_hint(svg, pfx, "bottom", kind, 1, dflt));
 }
 
-void
+int
 kde_svg_export_piece(const struct kde_svg *svg, FILE *tsv, const char *out_dir,
                      const char *out_id, const char *src_id, int w, int h,
                      int mirror_h)
@@ -1724,8 +1828,8 @@ kde_svg_export_piece(const struct kde_svg *svg, FILE *tsv, const char *out_dir,
 	char *png;
 	struct kde_rect b;
 
-	if (!kde_svg_has(svg, src_id) || !kde_svg_bounds(svg, src_id, &b))
-		die("missing %s", src_id);
+	if (!kde_svg_bounds(svg, src_id, &b) || b.w <= 0.0 || b.h <= 0.0)
+		return 0;
 	if (w <= 0)
 		w = (int)lround(b.w * 2.0);
 	if (h <= 0)
@@ -1735,4 +1839,5 @@ kde_svg_export_piece(const struct kde_svg *svg, FILE *tsv, const char *out_dir,
 		die("cannot render %s", png);
 	free(png);
 	fprintf(tsv, "%s\t%g\t%g\n", out_id, b.w, b.h);
+	return 1;
 }

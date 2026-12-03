@@ -272,6 +272,26 @@ main(int argc, char **argv)
 		  NULL,
 		  "unknown -t --folder command 'bogus' (see 'mak4 -t --folder "
 		  "-h')" },
+		{ 2,
+		  4,
+		  { "mak4", "-t", "-s", "extra", NULL },
+		  NULL,
+		  "unexpected argument 'extra'" },
+		{ 2,
+		  4,
+		  { "mak4", "-t", "--list", "extra", NULL },
+		  NULL,
+		  "unexpected argument 'extra'" },
+		{ 2,
+		  5,
+		  { "mak4", "-t", "Foo", "Bar", "-s", NULL },
+		  NULL,
+		  "unexpected argument '-s'" },
+		{ 2,
+		  5,
+		  { "mak4", "-t", "Foo", "Bar", "--bogus", NULL },
+		  NULL,
+		  "unknown option '--bogus'" },
 	};
 
 	if (argc > 1 && !strcmp(argv[1], "--usage-fixture")) {

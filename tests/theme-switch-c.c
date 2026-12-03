@@ -477,6 +477,11 @@ test_status_list_and_bundled(const char *tmp)
 	             "badcolor", NULL) == 2);
 	CHECK(strstr(err, "invalid --accent") != NULL);
 
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "-s", "oxygen", NULL) == 2 &&
+	      strstr(err, "unexpected argument") != NULL);
+	CHECK(run_sw(&e, NULL, NULL, &out, &err, "--list", "oxygen", NULL) ==
+	              2 &&
+	      strstr(err, "unexpected argument") != NULL);
 	for (i = 0; i < LEN(bad_opts); i++) {
 		char *a[2] = { (char *)bad_opts[i][0],
 		               (char *)bad_opts[i][1] };
@@ -491,6 +496,14 @@ test_status_list_and_bundled(const char *tmp)
 	free(out2);
 	free(err2);
 	env_free(&e);
+}
+
+static int
+run_synth(const struct test_env *e, char **out, char **err, const char *f1,
+          const char *f2)
+{
+	return run_sw(e, NULL, NULL, out, err, "org.example.synth", "--accent",
+	              "#3daee9", "--decoration", "synth-deco", f1, f2, NULL);
 }
 
 static void
@@ -516,8 +529,7 @@ test_export_cache_and_reload(const char *tmp)
 		{ "aurorae/themes/synth-deco/close.svg", "<svg/>" },
 	};
 	struct test_env e;
-	char *kde, *out = NULL, *err = NULL, *raw, *body;
-	char *tmp_state, *p_pend, *p_bg;
+	char *kde, *out = NULL, *err = NULL, *raw, *body, *tmp_state;
 	struct jval *pj, *mj;
 
 	env_init(&e, tmp, "e", 1);
@@ -580,16 +592,12 @@ test_export_cache_and_reload(const char *tmp)
 	/* Cache hit skips exporters; --rebuild bypasses cache */
 	test_write_text(e.calls_log, "");
 	test_write_textf(e.data, "assets/panel/pieces.tsv", "stale");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "org.example.synth",
-	             "--accent", "#3daee9", "--decoration", "synth-deco",
-	             "--no-reload", NULL) == 0);
+	CHECK(run_synth(&e, &out, &err, "--no-reload", NULL) == 0);
 	CHECK(strstr(out, "Loading theme org.example.synth from ") != NULL &&
 	      !strstr(out, "[1/5]"));
 	CHECK(file_eq(e.calls_log, ""));
 
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "org.example.synth",
-	             "--accent", "#3daee9", "--decoration", "synth-deco",
-	             "--rebuild", "--no-reload", NULL) == 0);
+	CHECK(run_synth(&e, &out, &err, "--rebuild", "--no-reload") == 0);
 	CHECK(strstr(out, "[1/5] Exporting panel frames...") != NULL);
 	CHECK(file_has(e.calls_log, NULL, "panel-export", NULL));
 
@@ -600,30 +608,59 @@ test_export_cache_and_reload(const char *tmp)
 	free(body);
 	tmp_state =
 		pathf("%s/mak4", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
-	p_pend = pathf("%s/panel/restore.pending", tmp_state);
-	p_bg = pathf("%s/on/dock-background", tmp_state);
 	test_rmtree(tmp_state);
 	test_write_text(e.reload_log, "");
 
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "org.example.synth",
-	             "--accent", "#3daee9", "--decoration", "synth-deco",
-	             NULL) == 0);
+	CHECK(run_synth(&e, &out, &err, NULL, NULL) == 0);
 	CHECK(!strstr(out, "Reloading active modules"));
 	CHECK(file_eq(e.reload_log, ""));
 
-	test_write_text(p_pend, "");
-	test_write_text(p_bg, "");
-	CHECK(run_sw(&e, NULL, NULL, &out, &err, "org.example.synth",
-	             "--accent", "#3daee9", "--decoration", "synth-deco",
-	             NULL) == 0);
+	test_write_textf(tmp_state, "panel/restore.pending", "");
+	test_write_textf(tmp_state, "on/dock-background", "");
+	CHECK(run_synth(&e, &out, &err, NULL, NULL) == 0);
 	CHECK(has_all(out, "[5/5] Reloading active modules...", "(reloaded)",
 	              NULL));
 	CHECK(file_eq(e.reload_log,
 	              "-p 0\n-d background 0\n-p 1\n-d background 1\n"));
+
+	/* Multi-word unquoted name, metadata.desktop, R,G,B,A, icon fallback
+	 */
+	{
+		static const struct kv_file mw[] = {
+			{ "kde/plasma/desktoptheme/sumac-glass/"
+			  "metadata.desktop",
+			  "[Desktop Entry]\n"
+			  "Name=[beta] Sumac Night Molten Glass\n"
+			  "X-KDE-PluginInfo-Name=sumac-glass\n" },
+			{ "kde/plasma/desktoptheme/sumac-glass/widgets/"
+			  "panel-background.svg",
+			  "<svg/>" },
+			{ "kde/plasma/desktoptheme/sumac-glass/colors",
+			  "[Colors:Window]\nBackgroundNormal=18,22,28,240\n"
+			  "ForegroundNormal=255,255,255,252\n"
+			  "[Colors:Selection]\n"
+			  "BackgroundNormal=200,80,40,220\n" },
+			{ "kde/icons/breeze/index.theme",
+			  "[Icon Theme]\nName=Breeze\n" },
+		};
+
+		write_files(e.data, mw, LEN(mw));
+		CHECK(run_sw(&e, NULL, NULL, &out, &err, "--no-reload", "--",
+		             "[beta]", "Sumac", "Night", "Molten", "Glass",
+		             NULL) == 0);
+		raw = read_rel(e.cfg, "panel.json");
+		pj = json_decode(raw);
+		free(raw);
+		CHECK(pj && near_rgb_json(pj, "background", 18, 22, 28) &&
+		      near_rgb_json(pj, "text", 255, 255, 255) &&
+		      near_rgb_json(pj, "selection", 200, 80, 40));
+		jfree(pj);
+		CHECK(file_has(e.data, "theme",
+		               "name=[beta] Sumac Night Molten Glass\n",
+		               "icon_theme=breeze\n", NULL));
+	}
 	test_rmtree(tmp_state);
 	free(tmp_state);
-	free(p_pend);
-	free(p_bg);
 	free(out);
 	free(err);
 	env_free(&e);

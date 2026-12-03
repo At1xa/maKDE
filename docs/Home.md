@@ -52,7 +52,7 @@
 | [Implementation](Implementation) | Implementation map and ownership |
 | [Menu Ownership](Menu-Ownership) | What mak4 still takes from Apple's menu bar |
 | [Panel](Panel) | The panel host |
-| [Panel Rasters](Panel-Rasters) | Compact blur masks, cache bounds and measurement |
+| [Panel Rasters](Panel-Rasters) | Compact blur masks, GPU nine-slice composition and raster bounds |
 | [Performance](Performance) | Performance constraints |
 | [Research](Research) | Exact-build native analysis and project-owned REA wrappers |
 | [Research Index](Research-Index) | Current architecture, native contracts and analysis tools |

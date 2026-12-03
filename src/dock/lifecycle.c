@@ -12,34 +12,28 @@
 #include <ptrauth.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "../inject/calls.h"
+#include "../objc-hook.h"
 #include "../objc.h"
+#include "dock-objc.h"
 #include "import-page.h"
 #include "lifecycle.h"
 
 #define STRIP_MOUSE_MASK 0x098003feu
-#define EV "v16@0:8"
-#define EO "@16@0:8"
-#define EVO "v24@0:8@16"
-#define EVB "v20@0:8B16"
 #define EVQ "v24@0:8q16"
-#define ERECT "{CGRect={CGPoint=dd}{CGSize=dd}}"
-#define EPSN "{CPSProcessSerNum=II}"
 #define EVOO "v32@0:8@16@24"
 #define EVOQO "v40@0:8@16q24@32"
 #define EVQOO "v40@0:8q16@24@32"
 #define EVQO "v32@0:8q16@24"
 #define EVPTR "v24@0:8^{_SLSTransaction=}16"
 
-#define MID(o, s) MSG(id, (o), (s))
-#define MV(o, s) MSG(void, (o), (s))
-#define MV1(o, s, T, a) MSG1(void, (o), (s), T, (a))
-#define MV2(o, s, T1, a, T2, b) MSG2(void, (o), (s), T1, (a), T2, (b))
 #define FL_SWIFT (ivar_getTypeEncoding(floor_layer)[0] == '\0')
 #define TILE_OK(t) \
-        ((t) && (!responds((t), "valid") || MSG(unsigned char, (t), "valid")))
+        ((t) &&    \
+         (!dock_responds((t), "valid") || MSG(unsigned char, (t), "valid")))
 #define ORIG(i, fn) ((fn)imp_s[i].original)
 #define IVP(iv) ((char *)dock + ivar_getOffset(iv))
 #define CACHE(r)                                        \
@@ -53,21 +47,14 @@
                 if (TILE_OK(_t))                                          \
                         MV2(dock, "addTile:forReason:", id, _t, id, (r)); \
         } while (0)
-#define ENT dispatch_group_enter(mak4_calls())
-#define LV dispatch_group_leave(mak4_calls())
-#define LK pthread_mutex_lock(&mask_lock)
-#define UL pthread_mutex_unlock(&mask_lock)
-#define LOAD(x) __atomic_load_n(&(x), __ATOMIC_ACQUIRE)
-#define STORE(x, v) __atomic_store_n(&(x), (v), __ATOMIC_RELEASE)
-#define F(m) return err_fail(err, (m))
 #define BL_TGT(p) ((p) + (((int32_t)(*(p) << 6)) >> 6))
 #define BS(s, e, f) { (s), (e), (IMP)(f) }
 #define BV(s) { (s), EV, (IMP)bar_void }
 #define BO(s) { (s), EO, (IMP)bar_id }
 
-typedef struct {
-	unsigned int high, low;
-} Psn;
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *);
+
 typedef struct {
 	id layer;
 	const void *witness;
@@ -86,15 +73,6 @@ struct hook_state {
 	Method method;
 	Class metaclass;
 };
-struct bar_spec {
-	const char *sel, *enc;
-	IMP rep;
-};
-struct bar_state {
-	IMP original;
-	Method method;
-	SEL sel;
-};
 struct imp_spec {
 	const char *name;
 	void *rep;
@@ -102,45 +80,36 @@ struct imp_spec {
 struct imp_state {
 	void *original, *saved, **slot;
 };
+struct switcher_tile_data {
+	Psn psn;
+	id label, bundle_id, url;
+};
 
-static id dock, native_region;
+static id dock, native_region, switcher_tiles;
 static void *empty_region;
-static Class floor_cls, window_cls, sep_cls;
+static Class floor_cls, window_cls, sep_cls, switcher_tile_cls;
 static FloorInit floor_init;
 static const void *floor_witness;
-static Ivar floor_layer, bar_rect, bar_orientation, bar_window;
-static uint32_t (*connection)(void), native_mask;
-static int (*getmask)(uint32_t, uint32_t *),
+static Ivar floor_layer, bar_rect, bar_orientation, bar_window, sw_proc_iv;
+static ptrdiff_t switcher_data_off;
+static uint32_t (*connection)(void), main_cid, native_mask;
+static int (*order_window)(uint32_t, uint32_t, int, uint32_t),
+	(*getmask)(uint32_t, uint32_t *),
 	(*orderedin)(uint32_t, uint32_t, unsigned char *),
 	(*newemptyregion)(void **), (*releaseregion)(void *),
 	(*setwindowproperty)(uint32_t, uint32_t, CFStringRef, CFTypeRef);
 static void (*readrect)(uint32_t, CGRect *, int *, int *),
-	(*asnparts)(CFTypeRef, unsigned int *, unsigned int *),
 	(*trustedforobscuring)(uint32_t, int);
+static unsigned char (*asnparts)(CFTypeRef, unsigned int *, unsigned int *);
 static CFArrayRef (*runningapps)(int, CFIndex, const void **, const void **);
+static CFDictionaryRef (*copyappinfo)(int, CFTypeRef, CFTypeRef);
 static const void **applicationtype, **foregroundtype;
-static int captured_mask, active, suppress_dirty, was_shown, native_reason,
+static CFStringRef *displaynamekey, *bundlepathkey;
+static int captured_mask, active, bar_muted, was_shown, native_reason,
 	native_orientation;
 static pthread_mutex_t mask_lock = PTHREAD_MUTEX_INITIALIZER;
 static unsigned long tiles, regions, rectangles;
 static CGRect native_rect;
-
-static IMP bar_original(SEL);
-
-static int
-err_fail(const char **err, const char *msg)
-{
-	if (err)
-		*err = msg;
-	return -1;
-}
-
-static int
-responds(id o, const char *sel)
-{
-	return o && class_respondsToSelector(object_getClass(o),
-	                                     sel_registerName(sel));
-}
 
 static id
 bar_ivar(Ivar iv)
@@ -178,10 +147,10 @@ release_empty_region(void)
 {
 	void *er;
 
-	LK;
+	LK(mask_lock);
 	er = empty_region;
 	empty_region = NULL;
-	UL;
+	UL(mask_lock);
 	if (er && releaseregion)
 		releaseregion(er);
 }
@@ -214,11 +183,8 @@ set_floor_layer(id l)
 }
 
 static id
-refuseallocation(id s, SEL c, void *z)
+refuseallocation(id s UN, SEL c UN, void *z UN)
 {
-	(void)s;
-	(void)c;
-	(void)z;
 	ENT;
 	__atomic_add_fetch(&tiles, 1, __ATOMIC_RELAXED);
 	LV;
@@ -236,38 +202,29 @@ installallocation(struct hook_state *hs)
 	hs->method = class_getInstanceMethod(hs->metaclass, s);
 }
 
-static void
-bar_dirty(id s, SEL sel)
-{
-	IMP orig;
-
-	ENT;
-	if (!(LOAD(suppress_dirty) && s == dock) && (orig = bar_original(sel)))
-		((void (*)(id, SEL))orig)(s, sel);
-	LV;
-}
-
-#define BAR_SKIP (LOAD(active) && self == dock)
-#define BAR_V(name, params, fntype, args)               \
-        static void name params                         \
-        {                                               \
-                IMP o;                                  \
-                ENT;                                    \
-                if (!BAR_SKIP && (o = bar_original(s))) \
-                        ((fntype)o) args;               \
-                LV;                                     \
+#define BAR_SKIP (LOAD(bar_muted) && self == dock)
+#define BAR_V(name, params, fntype, args)           \
+        static void name params                     \
+        {                                           \
+                IMP o;                              \
+                ENT;                                \
+                if (!BAR_SKIP && (o = bar_orig(s))) \
+                        ((fntype)o) args;           \
+                LV;                                 \
         }
-#define BAR_R(name, ret, def, params, fntype, args)     \
-        static ret name params                          \
-        {                                               \
-                IMP o;                                  \
-                ret r = (def);                          \
-                ENT;                                    \
-                if (!BAR_SKIP && (o = bar_original(s))) \
-                        r = ((fntype)o)args;            \
-                LV;                                     \
-                return r;                               \
+#define BAR_R(name, ret, def, params, fntype, args) \
+        static ret name params                      \
+        {                                           \
+                IMP o;                              \
+                ret r = (def);                      \
+                ENT;                                \
+                if (!BAR_SKIP && (o = bar_orig(s))) \
+                        r = ((fntype)o)args;        \
+                LV;                                 \
+                return r;                           \
         }
+
+static IMP bar_orig(SEL);
 
 BAR_V(bar_void, (id self, SEL s), void (*)(id, SEL), (self, s))
 BAR_V(bar_v1, (id self, SEL s, uintptr_t a), void (*)(id, SEL, uintptr_t),
@@ -291,12 +248,14 @@ BAR_R(bar_q_q, uint64_t, a, (id self, SEL s, uint64_t a),
 static int
 mask_capture(uint32_t mask, void *reg, int has_reg, void **er_out)
 {
+	id prev = nil;
 	int sup;
 
-	LK;
-	if (has_reg) {
+	if (has_reg)
 		MV((id)reg, "retain");
-		MV(native_region, "release");
+	LK(mask_lock);
+	if (has_reg) {
+		prev = native_region;
 		native_region = (id)reg;
 		captured_mask = 1;
 	}
@@ -309,7 +268,8 @@ mask_capture(uint32_t mask, void *reg, int has_reg, void **er_out)
 		if (*er_out)
 			CFRetain(*er_out);
 	}
-	UL;
+	UL(mask_lock);
+	MV(prev, "release");
 	return sup;
 }
 
@@ -332,8 +292,8 @@ static const struct hook_spec hook_specs[] = {
 	  "@80@0:8" ERECT "16@48@56{DOCKTilePress=dd}64" }
 };
 
-static const struct bar_spec bar_specs[] = {
-	BS("makeDirty", EV, bar_dirty),
+static const struct dock_method_hook bar_specs[] = {
+	BV("makeDirty"),
 	BS("floorFrame", ERECT "16@0:8", bar_get_rect),
 	BS("setFloorFrame:", "v48@0:8" ERECT "16", bar_vrect),
 	BS("setFloorOrientation:", EVQ, bar_v1),
@@ -395,14 +355,23 @@ static const char *const tile_setters[] = {
 	"setExternalFishTile:",   "setAppsDockletTile:"
 };
 
+enum {
+	SW_TILES = 0,
+	SW_SHOW,
+	SW_KEY,
+	SW_ACT,
+	NSW_HOOKS
+};
+
 #define NHOOKS (sizeof(hook_specs) / sizeof(*hook_specs))
 #define NBAR_HOOKS (sizeof(bar_specs) / sizeof(*bar_specs))
-#define NIMPORTS 6
+#define NIMPORTS 4
 #define NGETTERS (sizeof(bar_getters) / sizeof(*bar_getters))
 #define NSETTERS (sizeof(tile_setters) / sizeof(*tile_setters))
 
 static struct hook_state hook_s[NHOOKS];
-static struct bar_state bar_s[NBAR_HOOKS];
+static struct mak4_hook bar_s[NBAR_HOOKS], sw_hooks[NSW_HOOKS];
+static Method bar_ms[NBAR_HOOKS], sw_ms[NSW_HOOKS];
 static struct imp_state imp_s[NIMPORTS];
 
 #define IMP_RET(expr)       \
@@ -421,7 +390,7 @@ maskregion(uint32_t cid, uint32_t m, void *reg)
 	int r;
 
 	ENT;
-	if (cid == connection() && mask_capture(m, reg, 1, &er)) {
+	if (cid == main_cid && mask_capture(m, reg, 1, &er)) {
 		r = ORIG(0, int (*)(uint32_t, uint32_t, void *))(
 			cid, m & ~STRIP_MOUSE_MASK, er);
 		if (er)
@@ -437,7 +406,7 @@ static int
 maskonly(uint32_t cid, uint32_t m)
 {
 	IMP_RET(ORIG(1, int (*)(uint32_t, uint32_t))(
-		cid, (cid == connection() && mask_capture(m, NULL, 0, NULL)) ?
+		cid, (cid == main_cid && mask_capture(m, NULL, 0, NULL)) ?
 			     (m & ~STRIP_MOUSE_MASK) :
 			     m));
 }
@@ -448,13 +417,13 @@ publishrect(uint32_t cid, CGRect r, int reason, int ori)
 	int rc = 0;
 
 	ENT;
-	if (LOAD(active) && cid == connection()) {
+	if (LOAD(active) && cid == main_cid) {
 		__atomic_add_fetch(&rectangles, 1, __ATOMIC_RELAXED);
-		LK;
+		LK(mask_lock);
 		native_rect = r;
 		native_reason = reason;
 		native_orientation = ori;
-		UL;
+		UL(mask_lock);
 		CACHE(CGRectZero);
 	} else {
 		rc = ORIG(2, int (*)(uint32_t, CGRect, int, int))(cid, r,
@@ -473,51 +442,17 @@ broadcast(uint32_t code, const void *d, uint32_t sz)
 				code, d, sz));
 }
 
-static int
-block_order(int chk, uint32_t cid, uint32_t wid, int pl)
-{
-	uint32_t sw;
-
-	return LOAD(active) && pl && (!chk || cid == connection()) &&
-	       (sw = stripwid()) && wid == sw;
-}
-
-static int
-orderwindow(uint32_t cid, uint32_t wid, int pl, uint32_t rel)
-{
-	IMP_RET(block_order(1, cid, wid, pl) ?
-	                0 :
-	                ORIG(4, int (*)(uint32_t, uint32_t, int, uint32_t))(
-				cid, wid, pl, rel));
-}
-
-static int
-ordergroup(CFTypeRef tx, uint32_t wid, int pl, uint32_t rel)
-{
-	IMP_RET(block_order(0, 0, wid, pl) ?
-	                0 :
-	                ORIG(5, int (*)(CFTypeRef, uint32_t, int, uint32_t))(
-				tx, wid, pl, rel));
-}
-
 static const struct imp_spec imp_specs[NIMPORTS] = {
 	{ "CGSSetBackgroundEventMaskAndShape", (void *)maskregion },
 	{ "CGSSetBackgroundEventMask", (void *)maskonly },
 	{ "SLSSetDockRectWithOrientation", (void *)publishrect },
-	{ "CGSPostBroadcastNotification", (void *)broadcast },
-	{ "CGSOrderWindow", (void *)orderwindow },
-	{ "SLSTransactionOrderWindowGroup", (void *)ordergroup }
+	{ "CGSPostBroadcastNotification", (void *)broadcast }
 };
 
 static IMP
-bar_original(SEL sel)
+bar_orig(SEL sel)
 {
-	unsigned i;
-
-	for (i = 0; i < NBAR_HOOKS; i++)
-		if (bar_s[i].sel == sel)
-			return bar_s[i].original;
-	return NULL;
+	return dock_hook_orig(bar_s, NBAR_HOOKS, sel);
 }
 
 static uintptr_t
@@ -611,9 +546,7 @@ resolve_floor_init(Class cls)
 Method
 dock_method(Class cls, const char *sel, const char *enc)
 {
-	Method m = class_getInstanceMethod(cls, sel_registerName(sel));
-
-	return m && !strcmp(method_getTypeEncoding(m), enc) ? m : NULL;
+	return mak4_method(cls, sel, enc, 0);
 }
 
 id
@@ -650,6 +583,299 @@ dock_bar_retain(void)
 	}
 	MV(sn, "release");
 	return b;
+}
+
+static struct switcher_tile_data *
+sw_data(id self)
+{
+	return (struct switcher_tile_data *)((char *)self + switcher_data_off);
+}
+
+#define SW_GET(nm, ret, expr)               \
+        static ret nm(id self UN, SEL c UN) \
+        {                                   \
+                return (expr);              \
+        }
+
+SW_GET(sw_tile_psn, Psn *, &sw_data(self)->psn)
+SW_GET(sw_tile_label, id, sw_data(self)->label)
+SW_GET(sw_tile_bid, id, sw_data(self)->bundle_id)
+SW_GET(sw_tile_progress, float, -1.0f)
+SW_GET(sw_tile_str, int64_t, 0)
+SW_GET(sw_tile_expose, unsigned char, 1)
+
+static id
+sw_alloc_init(Class c, const char *sel, id arg)
+{
+	id o;
+
+	if (!arg || !c)
+		return nil;
+	o = MID((id)c, "alloc");
+	if (dock_responds(o, sel))
+		return MSG1(id, o, sel, id, arg);
+	MV(o, "release");
+	return nil;
+}
+
+static id
+sw_tile_image(id self, SEL c UN, unsigned char *uses_glass, id *filter)
+{
+	struct switcher_tile_data *d = sw_data(self);
+	Class ic = objc_getClass("ISIcon"),
+	      dc = objc_getClass("ISImageDescriptor");
+	id icon, desc = nil, img = nil;
+	CGImageRef cg = NULL;
+	CGSize sz = { 128.0, 128.0 };
+
+	if (uses_glass)
+		*uses_glass = 0;
+	if (filter)
+		*filter = nil;
+	if (!ic || !dc)
+		return nil;
+	if (!(icon = sw_alloc_init(ic, "initWithURL:", d->url)) &&
+	    !(icon = sw_alloc_init(ic,
+	                           "initWithBundleIdentifier:", d->bundle_id)))
+		return nil;
+	desc = MID((id)dc, "alloc");
+	if (dock_responds(desc, "initWithSize:scale:"))
+		desc = MSG2(id, desc, "initWithSize:scale:", CGSize, sz,
+		            double, 2.0);
+	else {
+		MV(desc, "release");
+		desc = nil;
+	}
+	if (desc && dock_responds(icon, "prepareImageForDescriptor:"))
+		img = MSG1(id, icon, "prepareImageForDescriptor:", id, desc);
+	if (img && dock_responds(img, "CGImage"))
+		cg = MSG(CGImageRef, img, "CGImage");
+	if (cg)
+		cg = (CGImageRef)CFAutorelease(CGImageRetain(cg));
+	MV(desc, "release");
+	MV(icon, "release");
+	return (id)cg;
+}
+
+static void
+sw_tile_dealloc(id self, SEL c)
+{
+	struct switcher_tile_data *d = sw_data(self);
+	struct objc_super sup = { self, objc_getClass("NSObject") };
+
+	MV(d->label, "release");
+	MV(d->bundle_id, "release");
+	if (d->url)
+		CFRelease((CFTypeRef)d->url);
+	d->label = d->bundle_id = d->url = nil;
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, c);
+}
+
+static void
+unregister_switcher_tile(void)
+{
+	if (!switcher_tile_cls)
+		return;
+	objc_disposeClassPair(switcher_tile_cls);
+	switcher_tile_cls = Nil;
+	switcher_data_off = 0;
+}
+
+static int
+register_switcher_tile(void)
+{
+	Class base = objc_getClass("NSObject"), tc = objc_getClass("Tile"),
+	      cls, prev;
+	Ivar liv = tc ? class_getInstanceVariable(tc, "_layer") : NULL, dv;
+	size_t end = liv ? (size_t)ivar_getOffset(liv) + sizeof(id) : 0,
+	       pad = end > 0x68 ? end - sizeof(id) : 0x60;
+	char penc[16];
+	unsigned i;
+	struct dock_method_hook ms[8] = {
+		{ "psn", "^" EPSN "16@0:8", (IMP)sw_tile_psn },
+		{ "label", EO, (IMP)sw_tile_label },
+		{ "bundleIdentifier", EO, (IMP)sw_tile_bid },
+		{ "progress", "f16@0:8", (IMP)sw_tile_progress },
+		{ "screenTimeRestriction", "q16@0:8", (IMP)sw_tile_str },
+		{ "supportsExpose", "B16@0:8", (IMP)sw_tile_expose },
+		{ "getImage:glassCompositingFilter:", "@32@0:8^B16^@24",
+		  (IMP)sw_tile_image },
+		{ "dealloc", EV, (IMP)sw_tile_dealloc }
+	};
+
+	if ((prev = objc_getClass("MAK4SwitcherTile")))
+		objc_disposeClassPair(prev);
+	switcher_tile_cls = Nil;
+	if (!base ||
+	    !(cls = objc_allocateClassPair(base, "MAK4SwitcherTile", 0)))
+		return -1;
+	snprintf(penc, sizeof(penc), "[%zuc]", pad);
+	if (!class_addIvar(cls, "_pad", pad, 3, penc) ||
+	    !class_addIvar(cls, "_data", sizeof(struct switcher_tile_data), 3,
+	                   "{?=II@@@}"))
+		goto fail;
+	for (i = 0; i < 8; i++)
+		if (!class_addMethod(cls, sel_registerName(ms[i].sel),
+		                     ms[i].rep, ms[i].enc))
+			goto fail;
+	objc_registerClassPair(cls);
+	dv = class_getInstanceVariable(cls, "_data");
+	switcher_data_off = dv ? ivar_getOffset(dv) : 0;
+	if (!dv || (size_t)switcher_data_off < pad + sizeof(id)) {
+		objc_disposeClassPair(cls);
+		return -1;
+	}
+	switcher_tile_cls = cls;
+	return 0;
+fail:
+	objc_disposeClassPair(cls);
+	return -1;
+}
+
+static id
+sw_str(CFDictionaryRef info, CFStringRef key)
+{
+	CFTypeRef v;
+
+	if (!info || !key)
+		return nil;
+	v = CFDictionaryGetValue(info, key);
+	return v && CFGetTypeID(v) == CFStringGetTypeID() ? (id)CFRetain(v) :
+	                                                    nil;
+}
+
+static id
+build_switcher_tiles(id as)
+{
+	id procs, arr;
+	unsigned long i, n;
+
+	if (!as || !sw_proc_iv || !switcher_tile_cls)
+		return nil;
+	procs = object_getIvar(as, sw_proc_iv);
+	if (!(n = mak4_count(procs)) ||
+	    !(arr = MSG1(id, CLS("NSMutableArray"),
+	                 "arrayWithCapacity:", unsigned long, n)))
+		return nil;
+	for (i = 0; i < n; i++) {
+		CFTypeRef asn = (CFTypeRef)mak4_at(procs, i), p;
+		CFDictionaryRef info;
+		Psn psn;
+		id t;
+		struct switcher_tile_data *d;
+
+		if (!asn || !asnparts(asn, &psn.high, &psn.low) ||
+		    !(t = class_createInstance(switcher_tile_cls, 0)))
+			continue;
+		d = sw_data(t);
+		d->psn = psn;
+		if ((info = copyappinfo ? copyappinfo(-2, asn, NULL) : NULL)) {
+			d->label = sw_str(
+				info, displaynamekey ? *displaynamekey : NULL);
+			if (!d->label)
+				d->label = sw_str(info, kCFBundleNameKey);
+			d->bundle_id = sw_str(info, kCFBundleIdentifierKey);
+			p = bundlepathkey && *bundlepathkey ?
+			            CFDictionaryGetValue(info,
+			                                 *bundlepathkey) :
+			            NULL;
+			if (p && CFGetTypeID(p) == CFStringGetTypeID())
+				d->url = (id)CFURLCreateWithFileSystemPath(
+					NULL, (CFStringRef)p,
+					kCFURLPOSIXPathStyle, 1);
+			CFRelease(info);
+		}
+		MV1(arr, "addObject:", id, t);
+		MV(t, "release");
+	}
+	return mak4_count(arr) ? arr : nil;
+}
+
+static id
+bar_tiles(id self, SEL s)
+{
+	id arr = nil;
+	IMP o = sw_hooks[SW_TILES].original;
+
+	ENT;
+	if (self == dock && LOAD(active) && pthread_main_np() &&
+	    switcher_tiles)
+		arr = switcher_tiles;
+	else if (o)
+		arr = ((id (*)(id, SEL))o)(self, s);
+	LV;
+	return arr;
+}
+
+static void *
+sw_enter(id self, id *prev)
+{
+	void *pool;
+
+	*prev = switcher_tiles;
+	if (!LOAD(active) || !pthread_main_np())
+		return NULL;
+	pool = objc_autoreleasePoolPush();
+	if (!*prev)
+		switcher_tiles = build_switcher_tiles(self);
+	return pool;
+}
+
+static void
+sw_leave(void *pool, id prev)
+{
+	if (!pool)
+		return;
+	switcher_tiles = prev;
+	objc_autoreleasePoolPop(pool);
+}
+
+#define SW_HOOK(nm, idx, params, fn, args)      \
+        static void nm params                   \
+        {                                       \
+                id prev;                        \
+                void *pool;                     \
+                IMP o = sw_hooks[idx].original; \
+                                                \
+                ENT;                            \
+                pool = sw_enter(self, &prev);   \
+                if (o)                          \
+                        ((fn)o) args;           \
+                sw_leave(pool, prev);           \
+                LV;                             \
+        }
+
+SW_HOOK(sw_show, SW_SHOW, (id self, SEL s, unsigned char anim),
+        void (*)(id, SEL, unsigned char), (self, s, anim))
+SW_HOOK(sw_key, SW_KEY, (id self, SEL s, id list, id ev),
+        void (*)(id, SEL, id, id), (self, s, list, ev))
+SW_HOOK(sw_act, SW_ACT, (id self, SEL s), void (*)(id, SEL), (self, s))
+
+static const struct dock_method_hook sw_specs[NSW_HOOKS] = {
+	BS("tiles", EO, bar_tiles), BS("show:", EVB, sw_show),
+	BS("bezelIconList:handleKeyboardEvent:", EVOO, sw_key),
+	BS("_performAction", EV, sw_act)
+};
+
+static int
+switcher_prepare(Class cls, const char **err)
+{
+	Class ac = objc_getClass("ASAppSwitcher");
+	const char *e, *miss;
+
+	sw_ms[SW_TILES] = mak4_method(cls, sw_specs[SW_TILES].sel,
+	                              sw_specs[SW_TILES].enc, 0);
+	if (!sw_ms[SW_TILES])
+		F("DockBar tiles method unavailable");
+	sw_proc_iv = ac ? class_getInstanceVariable(ac, "_processes") : NULL;
+	e = sw_proc_iv ? ivar_getTypeEncoding(sw_proc_iv) : NULL;
+	if (!ac || !e || e[0] != '@')
+		F("Dock switcher contract unavailable");
+	if ((miss = dock_methods(ac, sw_specs + 1, NSW_HOOKS - 1, sw_ms + 1)))
+		F(miss);
+	if (register_switcher_tile())
+		F("Cannot register Dock switcher tile");
+	return 0;
 }
 
 static int
@@ -689,6 +915,7 @@ prepare_methods(Class cls, const char **err)
 	             { 4, "initWithDock:", "@24@0:8@16" },
 	             { 5, "setMaskWithCachedShape:", "v20@0:8I16" } };
 	Class tg[6];
+	const char *miss;
 	unsigned i;
 
 	tg[0] = cls;
@@ -697,24 +924,18 @@ prepare_methods(Class cls, const char **err)
 	tg[3] = object_getClass(MID(dock, "space"));
 	tg[4] = sep_cls;
 	tg[5] = objc_getClass("BackgroundEventsController");
-	for (i = 0; i < NBAR_HOOKS; i++) {
-		bar_s[i].sel = sel_registerName(bar_specs[i].sel);
-		bar_s[i].method =
-			dock_method(cls, bar_specs[i].sel, bar_specs[i].enc);
-		if (!bar_s[i].method)
-			F(bar_specs[i].sel);
-		bar_s[i].original = method_getImplementation(bar_s[i].method);
-	}
+	if ((miss = dock_methods(cls, bar_specs, NBAR_HOOKS, bar_ms)))
+		F(miss);
 	for (i = 0; i < NGETTERS; i++)
-		if (!dock_method(cls, bar_getters[i], EO))
+		if (!mak4_method(cls, bar_getters[i], EO, 0))
 			F("DockBar method unavailable");
 	for (i = 0; i < NSETTERS; i++)
-		if (!dock_method(cls, tile_setters[i], EVO))
+		if (!mak4_method(cls, tile_setters[i], EVO, 0))
 			F("DockBar method unavailable");
 	for (i = 0; i < 20; i++)
-		if (!dock_method(tg[rq[i].c], rq[i].sel, rq[i].enc))
+		if (!mak4_method(tg[rq[i].c], rq[i].sel, rq[i].enc, 0))
 			F("DockBar method unavailable");
-	return 0;
+	return switcher_prepare(cls, err);
 }
 
 static int
@@ -724,8 +945,9 @@ prepare(const char **err)
 		const char *n;
 		void *dst;
 		int req;
-	} syms[12] = {
+	} syms[16] = {
 		{ "CGSMainConnectionID", &connection, 1 },
+		{ "CGSOrderWindow", &order_window, 1 },
 		{ "CGSGetBackgroundEventMask", &getmask, 1 },
 		{ "CGSWindowIsOrderedIn", &orderedin, 1 },
 		{ "CGSNewEmptyRegion", &newemptyregion, 1 },
@@ -735,6 +957,9 @@ prepare(const char **err)
 		{ "_LSASNExtractHighAndLowParts", &asnparts, 1 },
 		{ "_kLSApplicationTypeKey", &applicationtype, 1 },
 		{ "_kLSApplicationForegroundTypeKey", &foregroundtype, 1 },
+		{ "_LSCopyApplicationInformation", &copyappinfo, 0 },
+		{ "_kLSDisplayNameKey", &displaynamekey, 0 },
+		{ "_kLSBundlePathKey", &bundlepathkey, 0 },
 		{ "SLSWindowSetTrustedForObscuring", &trustedforobscuring, 0 },
 		{ "CGSSetWindowProperty", &setwindowproperty, 0 }
 	};
@@ -753,7 +978,7 @@ prepare(const char **err)
 	for (i = 0; i < NHOOKS; i++) {
 		Class hc = objc_getClass(hook_specs[i].cls);
 
-		if (!dock_method(hc, hook_specs[i].sel, hook_specs[i].enc))
+		if (!mak4_method(hc, hook_specs[i].sel, hook_specs[i].enc, 0))
 			F(hook_specs[i].sel);
 		hook_s[i].metaclass = object_getClass((id)hc);
 		hook_s[i].method = class_getClassMethod(
@@ -789,8 +1014,6 @@ prepare(const char **err)
 	floor_witness = NULL;
 	if (FL_SWIFT && !(floor_init = resolve_floor_init(cls)))
 		F("ModernFloorLayer init unavailable");
-	if (prepare_methods(cls, err))
-		return -1;
 	for (i = 0; i < NIMPORTS; i++) {
 		imp_s[i].original = dlsym(RTLD_DEFAULT, imp_specs[i].name);
 		if (!imp_s[i].original ||
@@ -799,14 +1022,14 @@ prepare(const char **err)
 			F("Dock import unavailable");
 		imp_s[i].saved = *imp_s[i].slot;
 	}
-	for (i = 0; i < 12; i++) {
+	for (i = 0; i < 16; i++) {
 		void *p = dlsym(RTLD_DEFAULT, syms[i].n);
 
 		memcpy(syms[i].dst, &p, sizeof(p));
 		if (syms[i].req && !p)
 			F("Dock restore symbol unavailable");
 	}
-	return 0;
+	return prepare_methods(cls, err);
 }
 
 static int
@@ -830,7 +1053,7 @@ hastile(id contents, CFTypeRef app)
 	for (i = 0; i < n; i++) {
 		id t = mak4_at(contents, i);
 
-		if (responds(t, "psn") && (cand = MSG(Psn *, t, "psn")) &&
+		if (dock_responds(t, "psn") && (cand = MSG(Psn *, t, "psn")) &&
 		    cand->high == psn.high && cand->low == psn.low)
 			return 1;
 	}
@@ -868,23 +1091,6 @@ restoreapps(void)
 	CFRelease(apps);
 }
 
-static Class
-tx_step(Class tx, int begin)
-{
-	if (begin) {
-		if ((tx = objc_getClass("CATransaction"))) {
-			MV((id)tx, "begin");
-			MV1((id)tx, "setDisableActions:", unsigned char, 1);
-		}
-		return tx;
-	}
-	if (tx) {
-		MV((id)tx, "commit");
-		MV((id)tx, "flush");
-	}
-	return Nil;
-}
-
 static void
 dispose_tiles(void)
 {
@@ -898,30 +1104,22 @@ dispose_tiles(void)
 		id t = mak4_at(snap, i);
 
 		if (!array_contains_identical(mini, t) &&
-		    responds(t, "willBeRemovedFromDock"))
+		    dock_responds(t, "willBeRemovedFromDock"))
 			MV(t, "willBeRemovedFromDock");
-		if (responds(t, "removeLayer"))
+		if (dock_responds(t, "removeLayer"))
 			MV(t, "removeLayer");
 	}
-	if (n) {
-		if (ic &&
-		    class_respondsToSelector(
-			    object_getClass((id)ic),
-			    sel_registerName("indexSetWithIndexesInRange:"))) {
-			id idx = ((id (*)(id, SEL, BarRange))objc_msgSend)(
-				(id)ic,
-				sel_registerName(
-					"indexSetWithIndexesInRange:"),
-				(BarRange){ 0, n });
+	if (n && ic &&
+	    class_respondsToSelector(
+		    object_getClass((id)ic),
+		    sel_registerName("indexSetWithIndexesInRange:"))) {
+		id idx = ((id (*)(id, SEL, BarRange))objc_msgSend)(
+			(id)ic,
+			sel_registerName("indexSetWithIndexesInRange:"),
+			(BarRange){ 0, n });
 
-			MV2(dock, "removeTilesAtIndexes:forReason:", id, idx,
-			    id, STR("mak4-retire"));
-		} else {
-			for (i = n; i > 0; i--)
-				MV2(dock,
-				    "removeTileAtIndex:forReason:", int64_t,
-				    (int64_t)(i - 1), id, STR("mak4-retire"));
-		}
+		MV2(dock, "removeTilesAtIndexes:forReason:", id, idx, id,
+		    STR("mak4-retire"));
 	}
 	MV(snap, "release");
 	MV(MID(dock, "tilesToDelete"), "removeAllObjects");
@@ -930,7 +1128,7 @@ dispose_tiles(void)
 	if (guids && CFGetTypeID(guids) == CFSetGetTypeID())
 		CFSetRemoveAllValues((CFMutableSetRef)guids);
 	lbl = MID(dock, "labelLayer");
-	if (responds(lbl, "detach"))
+	if (dock_responds(lbl, "detach"))
 		MV(lbl, "detach");
 	for (i = 0; i < NSETTERS; i++)
 		MV1(dock, tile_setters[i], id, nil);
@@ -947,15 +1145,17 @@ dispose_native(void)
 		dispatch_source_cancel((dispatch_source_t)tmr);
 		MV1(dock, "setWriteTimer:", id, nil);
 	}
-	STORE(suppress_dirty, 1);
-	method_setImplementation(bar_s[0].method, bar_specs[0].rep);
+	STORE(bar_muted, 1);
+	mak4_hook_install(&bar_s[0], bar_ms[0], bar_specs[0].rep);
 	dispose_tiles();
-	for (i = 1; i < NBAR_HOOKS; i++)
-		method_setImplementation(bar_s[i].method, bar_specs[i].rep);
+	dock_hooks_set(bar_s + 1, bar_ms + 1, bar_specs + 1, NBAR_HOOKS - 1,
+	               1);
+	switcher_tiles = nil;
+	dock_hooks_set(sw_hooks, sw_ms, sw_specs, NSW_HOOKS, 1);
 	for (i = 0; i < NHOOKS; i++)
 		installallocation(&hook_s[i]);
 	STORE(active, 1);
-	tx = tx_step(Nil, 1);
+	tx = dock_tx(Nil, 0);
 	if ((fl = floorlayer())) {
 		MV(fl, "removeFromSuperlayer");
 		set_floor_layer(nil);
@@ -964,15 +1164,15 @@ dispose_native(void)
 	MV1(dock, "setWindowCopy:", id, nil);
 	MV1(dock, "setTileDragWindow:", id, nil);
 	if ((w = bar_ivar(bar_window))) {
-		ORIG(4, int (*)(uint32_t, uint32_t, int, uint32_t))(
-			connection(), MSG(uint32_t, w, "wid"), 0, 0);
+		order_window(main_cid, MSG(uint32_t, w, "wid"), 0, 0);
 		set_bar_ivar(bar_window, nil);
 		MV(w, "release");
 	}
 	MV1(dock, "setFBarWindowShown:", unsigned char, 0);
 	MV1(dock, "setFBarWindowNeedsToBeShown:", unsigned char, 0);
 	CACHE(CGRectZero);
-	tx_step(tx, 0);
+	if (tx)
+		dock_tx(tx, 1);
 }
 
 static void
@@ -1033,7 +1233,7 @@ restore_pref_tiles(CFStringRef key, int mode, id reason)
 			MV(dock, "addFloorRecentSeparator");
 			sep_added = 1;
 		}
-		if (mode == 1 && responds(t, "setIsRecent:"))
+		if (mode == 1 && dock_responds(t, "setIsRecent:"))
 			MV1(t, "setIsRecent:", unsigned char, 1);
 		MV2(dock, "addTile:forReason:", id, t, id, reason);
 	}
@@ -1081,7 +1281,7 @@ recreate_window(uint32_t cid)
 		return nil;
 	set_bar_ivar(bar_window, w);
 	layer = MID(w, "layer");
-	if (responds(layer, "setAllowsGroupBlending:"))
+	if (dock_responds(layer, "setAllowsGroupBlending:"))
 		MV1(layer, "setAllowsGroupBlending:", unsigned char, 0);
 	wid = MSG(uint32_t, w, "wid");
 	if (wid && trustedforobscuring)
@@ -1126,15 +1326,18 @@ restore_native(int ori)
 
 	for (i = 0; i < NHOOKS; i++)
 		method_setImplementation(hook_s[i].method, hook_s[i].original);
-	for (i = 1; i < NBAR_HOOKS; i++)
-		method_setImplementation(bar_s[i].method, bar_s[i].original);
-	tx = tx_step(Nil, 1);
-	if ((w = recreate_window(connection())))
+	switcher_tiles = nil;
+	dock_hooks_set(sw_hooks, NULL, NULL, NSW_HOOKS, 0);
+	dock_hooks_set(bar_s + 1, NULL, NULL, NBAR_HOOKS - 1, 0);
+	tx = dock_tx(Nil, 0);
+	if ((w = recreate_window(main_cid)))
 		recreate_floor(w, ori);
 	restore_tiles();
-	method_setImplementation(bar_s[0].method, bar_s[0].original);
-	STORE(suppress_dirty, 0);
-	tx_step(tx, 0);
+	mak4_hook_remove(&bar_s[0]);
+	STORE(bar_muted, 0);
+	if (tx)
+		dock_tx(tx, 1);
+	unregister_switcher_tile();
 }
 
 static void
@@ -1148,8 +1351,7 @@ publish(CGRect r, int reason, int ori)
 
 	ORIG(3, int (*)(uint32_t, const void *, uint32_t))(0x4b1, &d,
 	                                                   sizeof(d));
-	ORIG(2, int (*)(uint32_t, CGRect, int, int))(connection(), r, reason,
-	                                             ori);
+	ORIG(2, int (*)(uint32_t, CGRect, int, int))(main_cid, r, reason, ori);
 }
 
 static void
@@ -1178,53 +1380,54 @@ dock_lifecycle_retire(id bar, const char **err)
 		dock = nil;
 		return -1;
 	}
+	main_cid = connection();
 	if (newemptyregion(&er) || !er) {
+		unregister_switcher_tile();
 		dock = nil;
 		F("cannot allocate empty Dock region");
 	}
-	LK;
+	LK(mask_lock);
 	empty_region = er;
-	UL;
+	UL(mask_lock);
 	wid = stripwid();
 	if (wid)
-		orderedin(connection(), wid, &shown);
+		orderedin(main_cid, wid, &shown);
 	was_shown = wid ? shown : 0;
 	native_orientation = (int)*(int64_t *)IVP(bar_orientation);
 	native_rect = CGRectZero;
 	native_reason = 0;
-	readrect(connection(), &native_rect, &native_reason,
-	         &native_orientation);
+	readrect(main_cid, &native_rect, &native_reason, &native_orientation);
 	for (i = 0; i < NIMPORTS; i++)
 		if (import_page_redirect(imp_s[i].slot, imp_specs[i].rep,
 		                         NULL)) {
 			restore_imps(i);
 			release_empty_region();
+			unregister_switcher_tile();
 			dock = nil;
 			F("cannot write Dock import page");
 		}
-	if (getmask(connection(), &mask)) {
+	if (getmask(main_cid, &mask)) {
 		*err = "cannot read Dock edge mask";
 		goto rollback;
 	}
 	MV1(MID(dock, "backgroundEventsController"),
 	    "setMaskWithCachedShape:", uint32_t, mask);
-	LK;
+	LK(mask_lock);
 	if (!captured_mask) {
 		*err = "Dock edge region not observed";
 		goto rollback_ul;
 	}
 	if (ORIG(0, int (*)(uint32_t, uint32_t, void *))(
-		    connection(), native_mask & ~STRIP_MOUSE_MASK,
-		    empty_region)) {
+		    main_cid, native_mask & ~STRIP_MOUSE_MASK, empty_region)) {
 		*err = "cannot clear Dock edge region";
 		goto rollback_ul;
 	}
 	publish(CGRectZero, 0, native_orientation);
 	rect = CGRectNull;
-	readrect(connection(), &rect, &reason, &ori);
+	readrect(main_cid, &rect, &reason, &ori);
 	if (!CGRectEqualToRect(rect, CGRectZero)) {
 		ORIG(0, int (*)(uint32_t, uint32_t, void *))(
-			connection(), native_mask, native_region);
+			main_cid, native_mask, native_region);
 		publish(native_rect, native_reason, native_orientation);
 		*err = "cannot clear Dock geometry";
 		goto rollback_ul;
@@ -1232,17 +1435,18 @@ dock_lifecycle_retire(id bar, const char **err)
 	__atomic_store_n(&tiles, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&regions, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&rectangles, 0, __ATOMIC_RELAXED);
-	UL;
+	UL(mask_lock);
 	dispose_native();
 	return 0;
 rollback_ul:
-	UL;
+	UL(mask_lock);
 rollback:
 	restore_imps(NIMPORTS);
-	LK;
+	LK(mask_lock);
 	clear_mask_state();
-	UL;
+	UL(mask_lock);
 	release_empty_region();
+	unregister_switcher_tile();
 	dock = nil;
 	return -1;
 }
@@ -1256,29 +1460,28 @@ dock_lifecycle_restore(void)
 
 	if (!active)
 		return;
-	LK;
+	LK(mask_lock);
 	r = native_rect;
 	reason = native_reason;
 	ori = native_orientation;
-	UL;
+	UL(mask_lock);
 	restore_native(ori);
 	CACHE(r);
-	LK;
+	LK(mask_lock);
 	restore_imps(NIMPORTS);
 	STORE(active, 0);
 	wid = stripwid();
 	if (was_shown && wid)
-		ORIG(4, int (*)(uint32_t, uint32_t, int, uint32_t))(
-			connection(), wid, 1, 0);
+		order_window(main_cid, wid, 1, 0);
 	MV1(dock, "setFBarWindowShown:", unsigned char,
 	    (unsigned char)was_shown);
 	MV1(dock, "setFBarWindowNeedsToBeShown:", unsigned char,
 	    (unsigned char)was_shown);
 	MV(dock, "updateDigTrackingRects");
-	ORIG(0, int (*)(uint32_t, uint32_t, void *))(connection(), native_mask,
+	ORIG(0, int (*)(uint32_t, uint32_t, void *))(main_cid, native_mask,
 	                                             native_region);
 	clear_mask_state();
-	UL;
+	UL(mask_lock);
 	release_empty_region();
 	dock = nil;
 	publish(r, reason, ori);

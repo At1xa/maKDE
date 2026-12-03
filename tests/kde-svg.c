@@ -52,6 +52,20 @@ first_readable(const char *const *cands, int n)
 }
 
 static void
+write_rel(const char *dir, const char *rel, const char *txt)
+{
+	char *p = pathf("%s/%s", dir, rel), *s = copy_string(p), *sl;
+
+	if ((sl = strrchr(s, '/')) && sl != s) {
+		*sl = '\0';
+		mkdir_p(s);
+	}
+	mak4_write_text(p, txt);
+	free(s);
+	free(p);
+}
+
+static void
 pixel_argb(cairo_surface_t *surf, int x, int y, int *a, int *r, int *g, int *b)
 {
 	int stride = cairo_image_surface_get_stride(surf);
@@ -147,13 +161,6 @@ main(void)
 	snprintf(light_c, sizeof(light_c), "%s/plasma-light.colors", root);
 	snprintf(env_c, sizeof(env_c), "%s/color-schemes/EnvScheme.colors",
 	         data_dir);
-	mkdir_p(data_dir);
-	{
-		char cs_dir[PATH_MAX];
-
-		snprintf(cs_dir, sizeof(cs_dir), "%s/color-schemes", data_dir);
-		mkdir_p(cs_dir);
-	}
 	setenv("MAK4_DATA_DIR", data_dir, 1);
 
 	mak4_write_text(plasma_c, "[Colors:Window]\n"
@@ -187,63 +194,48 @@ main(void)
 	mak4_write_text(light_c, "[Colors:Window]\n"
 	                         "BackgroundNormal=239,240,241\n"
 	                         "ForegroundNormal=35,38,41\n");
-	mak4_write_text(env_c, "[Colors:Window]\n"
-	                       "DecorationFocus=17,187,102\n"
-	                       "DecorationHover=85,221,153\n"
-	                       "ForegroundActive=17,187,102\n"
-	                       "[Colors:Selection]\n"
-	                       "BackgroundNormal=17,187,102\n");
+	write_rel(data_dir, "color-schemes/EnvScheme.colors",
+	          "[Colors:Window]\nDecorationFocus=17,187,102\n"
+	          "DecorationHover=85,221,153\nForegroundActive=17,187,102\n"
+	          "[Colors:Selection]\nBackgroundNormal=17,187,102\n");
 
 	check_section("Layered KColorScheme stylesheet resolution");
 	{
+		static const struct {
+			const char *needle, *msg;
+		} css_checks[] = {
+			{ ".ColorScheme-Background{color:#202326;}",
+			  "plasma Window BackgroundNormal overrides base" },
+			{ ".ColorScheme-Text{color:#fcfcfc;}",
+			  "plasma Window ForegroundNormal overrides base" },
+			{ ".ColorScheme-Focus{color:#3daee9;}",
+			  "unprefixed Focus preserved from scheme layer" },
+			{ ".ColorScheme-Hover{color:#3daee9;}",
+			  "unprefixed Hover preserved from scheme layer" },
+			{ ".ColorScheme-ButtonFocus{color:#3daee9;}",
+			  "ButtonFocus preserved from scheme layer" },
+			{ ".ColorScheme-ButtonHover{color:#3daee9;}",
+			  "ButtonHover preserved from scheme layer" },
+			{ ".ColorScheme-ViewFocus{color:#3daee9;}",
+			  "ViewFocus preserved from scheme layer" },
+			{ ".ColorScheme-ViewHover{color:#3daee9;}",
+			  "ViewHover preserved from scheme layer" },
+			{ ".ColorScheme-Highlight{color:#3daee9;}",
+			  "Highlight preserved from scheme layer" },
+			{ ".ColorScheme-ActiveText{color:#3daee9;}",
+			  "ActiveText preserved from scheme layer" },
+			{ ".ColorScheme-Accent{color:#3daee9;}",
+			  "Accent defaults to Selection/BackgroundNormal" },
+		};
 		char *css =
 			kde_svg_stylesheet_layered(plasma_c, scheme_c, NULL);
 		char *def_css = kde_svg_stylesheet_layered(NULL, NULL, NULL);
 		char *env_css;
+		size_t k;
 
-		check_that(strstr(css,
-		                  ".ColorScheme-Background{color:#202326;}") !=
-		                   NULL,
-		           "plasma Window BackgroundNormal overrides base");
-		check_that(strstr(css, ".ColorScheme-Text{color:#fcfcfc;}") !=
-		                   NULL,
-		           "plasma Window ForegroundNormal overrides base");
-		check_that(strstr(css, ".ColorScheme-Focus{color:#3daee9;}") !=
-		                   NULL,
-		           "unprefixed Focus preserved from scheme layer");
-		check_that(strstr(css, ".ColorScheme-Hover{color:#3daee9;}") !=
-		                   NULL,
-		           "unprefixed Hover preserved from scheme layer");
-		check_that(
-			strstr(css,
-			       ".ColorScheme-ButtonFocus{color:#3daee9;}") !=
-				NULL,
-			"ButtonFocus preserved from scheme layer");
-		check_that(
-			strstr(css,
-			       ".ColorScheme-ButtonHover{color:#3daee9;}") !=
-				NULL,
-			"ButtonHover preserved from scheme layer");
-		check_that(strstr(css,
-		                  ".ColorScheme-ViewFocus{color:#3daee9;}") !=
-		                   NULL,
-		           "ViewFocus preserved from scheme layer");
-		check_that(strstr(css,
-		                  ".ColorScheme-ViewHover{color:#3daee9;}") !=
-		                   NULL,
-		           "ViewHover preserved from scheme layer");
-		check_that(strstr(css,
-		                  ".ColorScheme-Highlight{color:#3daee9;}") !=
-		                   NULL,
-		           "Highlight preserved from scheme layer");
-		check_that(strstr(css,
-		                  ".ColorScheme-ActiveText{color:#3daee9;}") !=
-		                   NULL,
-		           "ActiveText preserved from scheme layer");
-		check_that(
-			strstr(css, ".ColorScheme-Accent{color:#3daee9;}") !=
-				NULL,
-			"Accent defaults to Selection/BackgroundNormal");
+		for (k = 0; k < sizeof(css_checks) / sizeof(*css_checks); k++)
+			check_that(strstr(css, css_checks[k].needle) != NULL,
+			           css_checks[k].msg);
 		check_that(
 			strstr(def_css,
 			       ".ColorScheme-Background{color:#eff0f1;}") !=
@@ -277,8 +269,20 @@ main(void)
 
 	check_section("Custom accent color parsing and override");
 	{
+		static const char *const wants[9] = {
+			".ColorScheme-Focus{color:#e93d58;}",
+			".ColorScheme-ButtonFocus{color:#e93d58;}",
+			".ColorScheme-ViewFocus{color:#e93d58;}",
+			".ColorScheme-Highlight{color:#e93d58;}",
+			".ColorScheme-ActiveText{color:#e93d58;}",
+			".ColorScheme-Accent{color:#e93d58;}",
+			".ColorScheme-Hover{color:#ef6e82;}",
+			".ColorScheme-ButtonHover{color:#ef6e82;}",
+			".ColorScheme-ViewHover{color:#ef6e82;}",
+		};
 		struct kde_rgb rgb;
 		char *c1, *c2, *c3, *c4;
+		size_t k;
 
 		check_that(kde_svg_parse_color("#e93d58", &rgb) &&
 		                   rgb.r == 233 && rgb.g == 61 && rgb.b == 88,
@@ -289,11 +293,17 @@ main(void)
 		check_that(kde_svg_parse_color(" 233 , 61 , 88 ", &rgb) &&
 		                   rgb.r == 233 && rgb.g == 61 && rgb.b == 88,
 		           "parses R,G,B");
+		check_that(kde_svg_parse_color("255, 255, 255, 252", &rgb) &&
+		                   rgb.r == 255 && rgb.g == 255 &&
+		                   rgb.b == 255,
+		           "parses R,G,B,A");
 		check_that(!kde_svg_parse_color("", &rgb) &&
 		                   !kde_svg_parse_color("#12345", &rgb) &&
 		                   !kde_svg_parse_color("#gggggg", &rgb) &&
 		                   !kde_svg_parse_color("256,0,0", &rgb) &&
 		                   !kde_svg_parse_color("1,2", &rgb) &&
+		                   !kde_svg_parse_color("1,2,3,256", &rgb) &&
+		                   !kde_svg_parse_color("1,2,3,4,5", &rgb) &&
 		                   !kde_svg_parse_color("1,2,3x", &rgb),
 		           "rejects malformed color strings");
 
@@ -309,27 +319,11 @@ main(void)
 		                   strcmp(c1, c4) == 0,
 		           "#RRGGBB, RRGGBB, R,G,B, and MAK4_ACCENT_COLOR "
 		           "match");
-		check_that(strstr(c1, ".ColorScheme-Focus{color:#e93d58;}") !=
-		                           NULL &&
-		                   strstr(c1, ".ColorScheme-ButtonFocus{color:"
-		                              "#e93d58;}") != NULL &&
-		                   strstr(c1, ".ColorScheme-ViewFocus{color:"
-		                              "#e93d58;}") != NULL &&
-		                   strstr(c1, ".ColorScheme-Highlight{color:"
-		                              "#e93d58;}") != NULL &&
-		                   strstr(c1, ".ColorScheme-ActiveText{color:"
-		                              "#e93d58;}") != NULL &&
-		                   strstr(c1, ".ColorScheme-Accent{color:"
-		                              "#e93d58;}") != NULL,
-		           "accent overrides Focus, Highlight, ActiveText, "
-		           "and Accent");
-		check_that(strstr(c1, ".ColorScheme-Hover{color:#ef6e82;}") !=
-		                           NULL &&
-		                   strstr(c1, ".ColorScheme-ButtonHover{color:"
-		                              "#ef6e82;}") != NULL &&
-		                   strstr(c1, ".ColorScheme-ViewHover{color:"
-		                              "#ef6e82;}") != NULL,
-		           "accent sets blended Hover tint");
+		for (k = 0; k < 9; k++)
+			check_that(strstr(c1, wants[k]) != NULL,
+			           k < 6 ? "accent sets Focus/Highlight/"
+			                   "ActiveText/Accent" :
+			                   "accent sets blended Hover tint");
 		free(c1);
 		free(c2);
 		free(c3);
@@ -384,11 +378,92 @@ main(void)
 		free(css);
 	}
 
+	check_section("Cropped stretch, Bayer dither and theme fallback");
+	{
+		char cp[PATH_MAX], cpng[PATH_MAX], kd[PATH_MAX];
+		struct kde_svg *csvg, *lsvg;
+		cairo_surface_t *cs;
+		struct vec ch = { 0 };
+		int y, run = 0, max_run = 0, a0, r0, g0, b0, a1, r1, g1, b1;
+		int prev_r = -1;
+
+		snprintf(cp, sizeof(cp), "%s/crop.svg", root);
+		snprintf(cpng, sizeof(cpng), "%s/crop.png", root);
+		mak4_write_text(
+			cp,
+			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
+			"width=\"100\" height=\"40\" viewBox=\"0 0 100 40\">"
+			"<defs><linearGradient id=\"g\" x1=\"0\" y1=\"0\" "
+			"x2=\"0\" y2=\"1\"><stop offset=\"0\" "
+			"stop-color=\"#fff\" stop-opacity=\"0.7\"/>"
+			"<stop offset=\"1\" stop-color=\"#000\" "
+			"stop-opacity=\"0.7\"/></linearGradient></defs>"
+			"<rect x=\"0\" y=\"0\" width=\"18\" height=\"40\" "
+			"fill=\"#ff0000\"/>"
+			"<rect id=\"north-center\" x=\"18.25\" y=\"5.5\" "
+			"width=\"5\" height=\"7\" fill=\"url(#g)\"/></svg>");
+		csvg = kde_svg_open_css(cp, NULL);
+		check_that(csvg && kde_svg_render_png(csvg, "north-center",
+		                                      2048, 256, cpng, 0,
+		                                      NULL),
+		           "renders 2048x256 cropped gradient piece");
+		cs = cairo_image_surface_create_from_png(cpng);
+		pixel_argb(cs, 0, 0, &a0, &r0, &g0, &b0);
+		pixel_argb(cs, 0, 255, &a1, &r1, &g1, &b1);
+		for (y = 0; y < 256; y++) {
+			int a, r, g, b;
+
+			pixel_argb(cs, 1024, y, &a, &r, &g, &b);
+			run = (r == prev_r) ? run + 1 : 1;
+			if (run > max_run)
+				max_run = run;
+			prev_r = r;
+		}
+		check_that(a0 >= 175 && a0 <= 185 && abs(r0 - b0) <= 1 &&
+		                   r0 > 165 && r1 < 15 && max_run < 48,
+		           "2048x256 cropped render has zero halo and Bayer "
+		           "dithering");
+		cairo_surface_destroy(cs);
+		kde_svg_close(csvg);
+
+		snprintf(kd, sizeof(kd), "%s/kd", root);
+		write_rel(kd, "kde/plasma/desktoptheme/ta/metadata.desktop",
+		          "[Settings]\nFallbackTheme=default\n");
+		write_rel(kd, "kde/plasma/desktoptheme/ta/plasmarc",
+		          "[Settings]\nFallbackImageSet=tb\n");
+		for (y = 0; y < 2; y++) {
+			snprintf(cp, sizeof(cp),
+			         "<svg xmlns=\"http://www.w3.org/2000/svg\" "
+			         "viewBox=\"0 0 10 10\"><rect id=\"center\" "
+			         "width=\"10\" height=\"10\" "
+			         "fill=\"#%s\"/></svg>",
+			         y ? "654321" : "123456");
+			write_rel(kd,
+			          y ? "kde/plasma/desktoptheme/breeze/solid/"
+			              "widgets/panel-background.svg" :
+			              "kde/plasma/desktoptheme/tb/widgets/"
+			              "panel-background.svg",
+			          cp);
+		}
+		kde_svg_theme_chain("ta", kd, &ch);
+		check_that(ch.n >= 3 && strstr(ch.v[0], "/ta") &&
+		                   strstr(ch.v[1], "/tb") &&
+		                   strstr(ch.v[2], "/breeze"),
+		           "FallbackImageSet + default->breeze chain order");
+		vfree(&ch);
+		lsvg = kde_svg_open_theme_layered(
+			"ta", "solid/widgets/panel-background", kd, NULL, NULL,
+			NULL);
+		check_that(verify_uniform_layer(lsvg, "center", 10, 10, 1,
+		                                0x12, 0x34, 0x56),
+		           "per-theme solid/->base precedes deeper solid/");
+		kde_svg_close(lsvg);
+	}
+
 	check_section("Icon recoloring dark vs light and GCD concurrency");
 	{
 		char icon_svg[PATH_MAX], icon_svgz[PATH_MAX];
-		char icon_nostyle[PATH_MAX], out_dark[PATH_MAX];
-		char out_light[PATH_MAX], out_gz[PATH_MAX], out_inj[PATH_MAX];
+		char icon_nostyle[PATH_MAX], outs[4][PATH_MAX];
 		char err[256] = "", *dcss, *lcss;
 		const char *svg_body =
 			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
@@ -399,20 +474,27 @@ main(void)
 			"<rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" "
 			"class=\"ColorScheme-Text\" fill=\"currentColor\"/>\n"
 			"</svg>\n";
-		cairo_surface_t *sd, *sl, *sg, *si;
-		int a, r, g, b, i;
-		int par_ok[16];
+		const struct {
+			const char *svg, *name, *rmsg, *pmsg;
+			int dark;
+		} cases[4] = {
+			{ icon_svg, "dark", "renders dark SVG icon",
+			  "dark render produces bright foreground pixels", 1 },
+			{ icon_svg, "light", "renders light SVG icon",
+			  "light render produces dark foreground pixels", 0 },
+			{ icon_svgz, "gz", "renders dark .svgz icon",
+			  ".svgz render applies dark ColorScheme-Text", 1 },
+			{ icon_nostyle, "inj",
+			  "injects style into SVG lacking <style> tag",
+			  "injected style colors ColorScheme-Text", 1 },
+		};
+		int par_ok[16], i;
 		struct gcd_render_ctx gctx;
 
 		snprintf(icon_svg, sizeof(icon_svg), "%s/icon.svg", root);
 		snprintf(icon_svgz, sizeof(icon_svgz), "%s/icon.svgz", root);
 		snprintf(icon_nostyle, sizeof(icon_nostyle), "%s/nostyle.svg",
 		         root);
-		snprintf(out_dark, sizeof(out_dark), "%s/dark.png", root);
-		snprintf(out_light, sizeof(out_light), "%s/light.png", root);
-		snprintf(out_gz, sizeof(out_gz), "%s/gz.png", root);
-		snprintf(out_inj, sizeof(out_inj), "%s/inj.png", root);
-
 		mak4_write_text(icon_svg, svg_body);
 		check_that(write_gz(icon_svgz, svg_body),
 		           "writes compressed .svgz fixture");
@@ -423,45 +505,29 @@ main(void)
 			"<rect x=\"4\" y=\"4\" width=\"56\" height=\"56\" "
 			"class=\"ColorScheme-Text\" fill=\"currentColor\"/>\n"
 			"</svg>\n");
-
 		dcss = kde_svg_stylesheet_layered(plasma_c, scheme_c, NULL);
 		lcss = kde_svg_stylesheet_layered(light_c, NULL, NULL);
-		check_that(kde_svg_render_icon(icon_svg, dcss, 64, out_dark,
-		                               err, sizeof(err)),
-		           "renders dark SVG icon");
-		check_that(kde_svg_render_icon(icon_svg, lcss, 64, out_light,
-		                               err, sizeof(err)),
-		           "renders light SVG icon");
-		check_that(kde_svg_render_icon(icon_svgz, dcss, 64, out_gz,
-		                               err, sizeof(err)),
-		           "renders dark .svgz icon");
-		check_that(kde_svg_render_icon(icon_nostyle, dcss, 64, out_inj,
-		                               err, sizeof(err)),
-		           "injects style into SVG lacking <style> tag");
+		for (i = 0; i < 4; i++) {
+			cairo_surface_t *sf;
+			int a, r, g, b;
 
-		sd = cairo_image_surface_create_from_png(out_dark);
-		pixel_argb(sd, 32, 32, &a, &r, &g, &b);
-		check_that(a == 255 && r > 240 && g > 240 && b > 240,
-		           "dark render produces bright foreground pixels");
-		cairo_surface_destroy(sd);
-
-		sl = cairo_image_surface_create_from_png(out_light);
-		pixel_argb(sl, 32, 32, &a, &r, &g, &b);
-		check_that(a == 255 && r < 50 && g < 50 && b < 50,
-		           "light render produces dark foreground pixels");
-		cairo_surface_destroy(sl);
-
-		sg = cairo_image_surface_create_from_png(out_gz);
-		pixel_argb(sg, 32, 32, &a, &r, &g, &b);
-		check_that(a == 255 && r > 240 && g > 240 && b > 240,
-		           ".svgz render applies dark ColorScheme-Text");
-		cairo_surface_destroy(sg);
-
-		si = cairo_image_surface_create_from_png(out_inj);
-		pixel_argb(si, 32, 32, &a, &r, &g, &b);
-		check_that(a == 255 && r > 240 && g > 240 && b > 240,
-		           "injected style colors ColorScheme-Text");
-		cairo_surface_destroy(si);
+			snprintf(outs[i], sizeof(outs[i]), "%s/%s.png", root,
+			         cases[i].name);
+			check_that(kde_svg_render_icon(
+					   cases[i].svg,
+					   cases[i].dark ? dcss : lcss, 64,
+					   outs[i], err, sizeof(err)),
+			           cases[i].rmsg);
+			sf = cairo_image_surface_create_from_png(outs[i]);
+			pixel_argb(sf, 32, 32, &a, &r, &g, &b);
+			check_that(a == 255 && (cases[i].dark ?
+			                                (r > 240 && g > 240 &&
+			                                 b > 240) :
+			                                (r < 50 && g < 50 &&
+			                                 b < 50)),
+			           cases[i].pmsg);
+			cairo_surface_destroy(sf);
+		}
 
 		memset(par_ok, 0, sizeof(par_ok));
 		gctx.svg_path = icon_svg;
@@ -518,7 +584,7 @@ main(void)
 			check_section("Bonus real Breeze Dark verification");
 			tsvg = kde_svg_open_theme_layered(
 				real_tasks, "widgets/tasks", NULL, real_dark,
-				real_scheme, NULL, 1);
+				real_scheme, NULL);
 			check_that(verify_uniform_layer(
 					   tsvg, "north-focus-center", 72, 60,
 					   1, 61, 174, 233),
@@ -533,7 +599,7 @@ main(void)
 
 			asvg = kde_svg_open_theme_layered(
 				real_tasks, "widgets/tasks", NULL, real_dark,
-				real_scheme, "#e93d58", 1);
+				real_scheme, "#e93d58");
 			check_that(verify_uniform_layer(
 					   asvg, "north-focus-center", 72, 60,
 					   1, 233, 61, 88),

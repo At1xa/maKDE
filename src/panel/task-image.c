@@ -5,7 +5,6 @@
 #include <string.h>
 
 #include "../dock/frame.h"
-#include "../image.h"
 #include "task-geometry.h"
 #include "task-image.h"
 #include "task-theme.h"
@@ -51,23 +50,25 @@ margins(void *ctx, const char *prefix, struct mak4_task_margins *out)
 static CGImageRef
 render(void *ctx, const char *prefix, double w, double h, double scale)
 {
+	static const char *const edges[4] = { "top", "bottom", "left",
+	                                      "right" };
+	static const unsigned bits[4] = { MAK4_BORDER_TOP, MAK4_BORDER_BOTTOM,
+	                                  MAK4_BORDER_LEFT,
+	                                  MAK4_BORDER_RIGHT };
 	struct mak4_task_art *art = ctx;
-	char path[512], err[256];
-	CGImageRef img;
+	char name[160], err[256];
+	unsigned borders = 0;
+	int i;
 
 	if (!art || !art->assets || !prefix)
 		return NULL;
-	if (w == round(w) && h == round(h) &&
-	    snprintf(path, sizeof(path), "%s/frames/%s-%gx%g@%g.png",
-	             art->directory, prefix, w, h,
-	             scale) < (int)sizeof(path)) {
-		img = mak4_image_load(path);
-		if (img)
-			return img;
-	}
+	for (i = 0; i < 4; i++)
+		if (snprintf(name, sizeof(name), "%s-%s", prefix, edges[i]) <
+		            (int)sizeof(name) &&
+		    mak4_frame_assets_find(art->assets, name))
+			borders |= bits[i];
 	return mak4_frame_assets_render_frame(art->assets, prefix, w, h, scale,
-	                                      MAK4_BORDER_ALL, err,
-	                                      sizeof(err));
+	                                      borders, err, sizeof(err));
 }
 
 CGContextRef
@@ -85,28 +86,20 @@ mak4_task_art_open(const char *dir)
 
 	if (!dir || !*dir)
 		return NULL;
-	for (art = themes; art; art = art->next) {
+	for (art = themes; art; art = art->next)
 		if (!strcmp(art->directory, dir)) {
 			art->references++;
 			return art;
 		}
-	}
-	art = calloc(1, sizeof(*art));
-	if (!art)
-		return NULL;
-	art->directory = strdup(dir);
-	if (!art->directory) {
-		free(art);
-		return NULL;
-	}
-	art->assets = mak4_frame_assets_open(dir, err, sizeof(err));
-	if (!art->assets) {
+	if (!(art = calloc(1, sizeof(*art))) ||
+	    !(art->directory = strdup(dir)))
+		goto fail;
+	src = (struct mak4_task_theme_source){ art, exists, margins, render };
+	if (!(art->assets = mak4_frame_assets_open(dir, err, sizeof(err)))) {
 		fprintf(stderr, "Task artwork (%s): %s\n", dir, err);
 		goto fail;
 	}
-	src = (struct mak4_task_theme_source){ art, exists, margins, render };
-	art->cache = mak4_task_theme_create(&src);
-	if (!art->cache) {
+	if (!(art->cache = mak4_task_theme_create(&src))) {
 		fprintf(stderr, "Cannot prepare task theme cache for %s\n",
 		        dir);
 		mak4_frame_assets_close(art->assets);
@@ -114,10 +107,10 @@ mak4_task_art_open(const char *dir)
 	}
 	art->references = 1;
 	art->next = themes;
-	themes = art;
-	return art;
+	return (themes = art);
 fail:
-	free(art->directory);
+	if (art)
+		free(art->directory);
 	free(art);
 	return NULL;
 }
@@ -143,12 +136,11 @@ struct mak4_task_insets
 mak4_task_art_margins(struct mak4_task_art *art, int top)
 {
 	struct mak4_task_margins m = { 0 };
-	struct mak4_task_insets out = { 0 };
 
 	if (art && mak4_task_theme_margins(art->cache, top, &m))
-		out = (struct mak4_task_insets){ m.left, m.top, m.right,
-		                                 m.bottom };
-	return out;
+		return (struct mak4_task_insets){ m.left, m.top, m.right,
+		                                  m.bottom };
+	return (struct mak4_task_insets){ 0 };
 }
 
 CGImageRef
