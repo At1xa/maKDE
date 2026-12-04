@@ -19,8 +19,11 @@ run_cli_captured(const char *mak4_root, int argc, char **argv, char **out,
 		      dup2(p_err[1], STDERR_FILENO) >= 0);
 		close(p_out[1]);
 		close(p_err[1]);
-		if (mak4_root)
+		if (mak4_root) {
 			CHECK(setenv("MAK4_ROOT", mak4_root, 1) == 0);
+			CHECK(setenv("MAK4_CONFIG_DIR", mak4_root, 1) == 0);
+			CHECK(setenv("TMPDIR", mak4_root, 1) == 0);
+		}
 		rc = mak4_main(argc, argv);
 		fflush(NULL);
 		_exit(rc);
@@ -113,7 +116,7 @@ main(int argc, char **argv)
 	int j;
 	struct {
 		int argc;
-		char *argv[5];
+		char *argv[8];
 		const char *err;
 	} bad[] = {
 		{ 3,
@@ -121,10 +124,53 @@ main(int argc, char **argv)
 		  "takes 1, 0 or -s (see 'mak4 -m -h')" },
 		{ 3,
 		  { "mak4", "-p", "bogus", NULL },
-		  "takes 1, 0, -s or size (see 'mak4 -p -h')" },
+		  "takes 1, 0, -s, size, opacity, blur, noise or contrast "
+		  "(see 'mak4 -p -h')" },
 		{ 3,
 		  { "mak4", "-p", "verify", NULL },
-		  "takes 1, 0, -s or size (see 'mak4 -p -h')" },
+		  "takes 1, 0, -s, size, opacity, blur, noise or contrast "
+		  "(see 'mak4 -p -h')" },
+		{ 4,
+		  { "mak4", "-p", "size", "19", NULL },
+		  "panel size must be an integer from 20 to 256" },
+		{ 4,
+		  { "mak4", "-p", "size", "257", NULL },
+		  "panel size must be an integer from 20 to 256" },
+		{ 4,
+		  { "mak4", "-p", "opacity", "glass", NULL },
+		  "panel opacity must be adaptive, translucent or opaque" },
+		{ 4,
+		  { "mak4", "-p", "blur", "16", NULL },
+		  "panel blur must be 0 to 15 or off" },
+		{ 4,
+		  { "mak4", "-p", "blur", "-1", NULL },
+		  "panel blur must be 0 to 15 or off" },
+		{ 4,
+		  { "mak4", "-p", "blur", "on", NULL },
+		  "panel blur must be 0 to 15 or off" },
+		{ 4,
+		  { "mak4", "-p", "noise", "15", NULL },
+		  "panel noise must be an integer from 0 to 14" },
+		{ 4,
+		  { "mak4", "-p", "noise", "-1", NULL },
+		  "panel noise must be an integer from 0 to 14" },
+		{ 4,
+		  { "mak4", "-p", "contrast", "2", NULL },
+		  "panel contrast takes 1, 0, reset or CONTRAST INTENSITY "
+		  "SATURATION" },
+		{ 5,
+		  { "mak4", "-p", "contrast", "0.3", "0.5", NULL },
+		  "panel contrast takes 1, 0, reset or CONTRAST INTENSITY "
+		  "SATURATION" },
+		{ 6,
+		  { "mak4", "-p", "contrast", "0.3", "0.5", "11", NULL },
+		  "panel contrast values must be numbers from 0 to 10" },
+		{ 6,
+		  { "mak4", "-p", "contrast", "0.3", "-1", "1.0", NULL },
+		  "panel contrast values must be numbers from 0 to 10" },
+		{ 6,
+		  { "mak4", "-p", "contrast", "0.3", "0.5", "nan", NULL },
+		  "panel contrast values must be numbers from 0 to 10" },
 		{ 4,
 		  { "mak4", "-t", "--icons", "bogus", NULL },
 		  "takes 1, 0 or -s (see 'mak4 -t --icons -h')" },
@@ -384,9 +430,62 @@ main(int argc, char **argv)
 	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-p", "-h", NULL },
 	                       &out, &err) == 0 &&
 	      !*err);
-	CHECK(!strstr(out, "verify"));
+	CHECK(!strstr(out, "verify") && strstr(out, "opacity") &&
+	      strstr(out, "blur") && strstr(out, "noise") &&
+	      strstr(out, "contrast"));
 	free(out);
 	free(err);
+
+	{
+		char bdir[PATH_MAX], stub[PATH_MAX];
+		struct {
+			int argc;
+			char *argv[8];
+			const char *want;
+		} psets[] = {
+			{ 3,
+			  { "mak4", "-p", "opacity", NULL },
+			  "ARG:get|opacity\n" },
+			{ 4,
+			  { "mak4", "-p", "opacity", "translucent", NULL },
+			  "ARG:set|opacity|translucent\nPASS: panel opacity "
+			  "translucent" },
+			{ 4,
+			  { "mak4", "-p", "blur", "off", NULL },
+			  "ARG:set|blur|0\nPASS: panel blur off" },
+			{ 4,
+			  { "mak4", "-p", "noise", "3", NULL },
+			  "ARG:set|noise|3\nPASS: panel noise 3" },
+			{ 4,
+			  { "mak4", "-p", "contrast", "reset", NULL },
+			  "ARG:set|contrast|reset\nPASS: panel contrast "
+			  "reset" },
+			{ 6,
+			  { "mak4", "-p", "contrast", "0.3", "0.5", "1.9",
+			    NULL },
+			  "ARG:set|contrast|0.3|0.5|1.9\nPASS: panel contrast "
+			  "0.3 0.5 1.9" },
+			{ 4,
+			  { "mak4", "-p", "size", "64", NULL },
+			  "ARG:set|size|64\nPASS: panel size 64 points" },
+		};
+
+		snprintf(bdir, sizeof(bdir), "%s/build", tmp);
+		mkdir_p(bdir);
+		snprintf(stub, sizeof(stub), "%s/panel-items", bdir);
+		CHECK(write_text(stub,
+		                 "#!/bin/sh\n"
+		                 "cmd=$1; shift; shift\n"
+		                 "if [ \"$cmd\" = set ]; then shift; fi\n"
+		                 "printf 'ARG:%s' \"$cmd\"\n"
+		                 "for a in \"$@\"; do printf '|%s' \"$a\"; "
+		                 "done\n"
+		                 "printf '\\n'\n") == 0);
+		CHECK(chmod(stub, 0755) == 0);
+		for (i = 0; i < LEN(psets); i++)
+			check_cli(tmp, 0, psets[i].argc, psets[i].argv,
+			          psets[i].want, NULL);
+	}
 
 	CHECK(run_cli_captured(tmp, 3, (char *[]){ "mak4", "-d", "-h", NULL },
 	                       &out, &err) == 0 &&

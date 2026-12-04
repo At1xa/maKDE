@@ -106,7 +106,7 @@ Panel row: 1 passed, 1 failed
 - **make test-status-drawing**: Windowless tray pixels, forwarded clicks and restoration. Custom views
   also check right presses, pointer entry and exit and fractional scroll deltas,
   with scoped current-event delivery and restoration. Right presses preserve
-  cell-to-view coordinates. 
+  cell-to-view coordinates.
 
   Hidden items and withdrawn slots reject queued
   pointer presses and releases without invoking actions. Slot withdrawal cancels

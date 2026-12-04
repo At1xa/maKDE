@@ -143,7 +143,7 @@ in the same transaction.
 Host endpoint message 3 publishes those pairs;
 fade-sources.m validates hosted source IDs against their publishing PIDs.
 Unchanged declarations reuse the accepted set. Window levels
-are not an ownership test. 
+are not an ownership test.
 The animation hooks perform no IPC, window
 discovery or event-loop pumping while the native transaction is open.
 

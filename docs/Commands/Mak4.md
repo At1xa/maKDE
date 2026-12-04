@@ -64,6 +64,18 @@ Most module commands accept **1**, **0** or **-s**, defaulting to
 - **mak4 -p size** [*POINTS*]: Read or save panel thickness from 20 to 256 points (default 48).
   Reloads an active panel when updated.
 
+- **mak4 -p opacity** [**adaptive|translucent|opaque**]: Read or save panel opacity mode (default `adaptive`).
+  Reloads an active panel when updated.
+
+- **mak4 -p blur** [*STRENGTH* | **off**]: Read or save KWin blur strength from 0 to 15 (default 15).
+  Reloads an active panel when updated.
+
+- **mak4 -p noise** [*STRENGTH*]: Read or save KWin blur noise strength from 0 to 14 (default 5).
+  Reloads an active panel when updated.
+
+- **mak4 -p contrast** [**1|0|reset** | *CONTRAST* *INTENSITY* *SATURATION*]: Read, toggle, reset or override Background Contrast values from 0 to 10.
+  Reloads an active panel when updated.
+
 - **mak4 -m** [**1|0|-s**]: Control the standalone 24 pt KDE top bar configured by `config/menubar.json`.
   Retires `MenuBarAgent` and native menu-bar outputs while keeping Apple's Dock,
   printing the full module table. Refuses **1** while `panel` runs.
@@ -210,6 +222,9 @@ mak4 -f preferences -s
 mak4 -b 1 Finder
 mak4 -t --icons 1 Finder
 mak4 -p size 64
+mak4 -p opacity translucent
+mak4 -p blur off
+mak4 -p contrast 0.3 0.5 1.9
 mak4 0
 ```
 

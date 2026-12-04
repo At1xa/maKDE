@@ -17,6 +17,15 @@
 #import <AppKit/AppKit.h>
 #elif defined(__OBJC__) && defined(TEST_FOUNDATION)
 #import <Foundation/Foundation.h>
+#elif defined(TEST_APPKIT) || defined(TEST_FOUNDATION)
+#include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
+#ifdef TEST_APPKIT
+#include <CoreGraphics/CoreGraphics.h>
+#endif
+#include "../src/objc.h"
 #endif
 
 static inline void test_failf(const char *file, int line, const char *fmt, ...) {
@@ -233,7 +242,37 @@ static inline kern_return_t test_mach_rpc(mach_port_t service, const void *req,
 }
 #endif
 
-#if defined(__OBJC__) && (defined(TEST_FOUNDATION) || defined(TEST_APPKIT))
+#if defined(TEST_FOUNDATION) || defined(TEST_APPKIT)
+static inline void test_drain_mark_(void *ctx) { *(int *)ctx = 1; }
+static inline int test_drain_main_queue(double timeout_s) {
+	int drained = 0;
+	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	dispatch_async_f(dispatch_get_main_queue(), &drained, test_drain_mark_);
+	while (!drained && CFAbsoluteTimeGetCurrent() < deadline)
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+	return drained;
+}
+#ifdef TEST_APPKIT
+static inline int test_server_has_window(long number) {
+	CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
+	CFIndex i, n;
+	int found = 0;
+	TEST_H_ASSERT_(windows != NULL);
+	n = CFArrayGetCount(windows);
+	for (i = 0; i < n; i++) {
+		CFDictionaryRef w = (CFDictionaryRef)CFArrayGetValueAtIndex(windows, i);
+		CFNumberRef num = (CFNumberRef)CFDictionaryGetValue(w, kCGWindowNumber);
+		long val = 0;
+		if (num && CFNumberGetValue(num, kCFNumberLongType, &val) && val == number) {
+			found = 1;
+			break;
+		}
+	}
+	CFRelease(windows);
+	return found;
+}
+#endif
+#if defined(__OBJC__)
 static inline NSString *test_json_str(id value) {
 	NSData *data = [NSJSONSerialization dataWithJSONObject:value options:0 error:nil];
 	TEST_H_ASSERT_(data != nil);
@@ -248,14 +287,6 @@ static inline NSString *test_mkdtemp_ns(void) {
 	TEST_H_ASSERT_([NSFileManager.defaultManager createDirectoryAtPath:dir
 	    withIntermediateDirectories:YES attributes:nil error:nil]);
 	return dir;
-}
-static inline int test_drain_main_queue(double timeout_s) {
-	__block BOOL drained = NO;
-	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
-	dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
-	while (!drained && CFAbsoluteTimeGetCurrent() < deadline)
-		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
-	return drained;
 }
 static inline int test_pump_runloop_until(BOOL (^done)(void), double timeout_s) {
 	if (!done) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false); return 1; }
@@ -286,13 +317,6 @@ static inline int test_pump_app_until(BOOL (^done)(void), double timeout_s) {
 	return done ? done() : 1;
 }
 static inline void test_pump_app_for(double seconds) { test_pump_app_until(nil, seconds); }
-static inline int test_server_has_window(NSInteger number) {
-	NSArray *windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID));
-	TEST_H_ASSERT_(windows != nil);
-	for (NSDictionary *w in windows)
-		if ([w[(id)kCGWindowNumber] integerValue] == number) return 1;
-	return 0;
-}
 static inline void test_status_set_view(NSStatusItem *item, NSView *view) {
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -305,6 +329,44 @@ static inline NSView *test_status_get_view(NSStatusItem *item) {
 	return item.view;
 #pragma clang diagnostic pop
 }
+#endif
+#else
+static inline int test_pump_runloop_until(int (*done)(void *), void *ctx, double timeout_s) {
+	CFAbsoluteTime deadline;
+	if (!done) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, timeout_s, false); return 1; }
+	deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	while (CFAbsoluteTimeGetCurrent() < deadline) {
+		if (done(ctx)) return 1;
+		CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+	}
+	return done(ctx);
+}
+
+#ifdef TEST_APPKIT
+static inline void test_app_init(int finish_launch) {
+	id app = MSG(id, CLS("NSApplication"), "sharedApplication");
+	MSG1(BOOL, app, "setActivationPolicy:", long, 2);
+	if (finish_launch) MSG(void, app, "finishLaunching");
+}
+static inline int test_pump_app_until(int (*done)(void *), void *ctx, double timeout_s) {
+	id app = MSG(id, CLS("NSApplication"), "sharedApplication");
+	CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + timeout_s;
+	while (CFAbsoluteTimeGetCurrent() < deadline) {
+		double rem;
+		id step, ev;
+		if (done && done(ctx)) return 1;
+		rem = deadline - CFAbsoluteTimeGetCurrent();
+		if (rem > 0.02) rem = 0.02;
+		if (rem < 0) rem = 0;
+		step = MSG1(id, CLS("NSDate"), "dateWithTimeIntervalSinceNow:", double, rem);
+		ev = MSG4(id, app, "nextEventMatchingMask:untilDate:inMode:dequeue:",
+		    unsigned long, ~0UL, id, step, id, (id)kCFRunLoopDefaultMode, BOOL, YES);
+		if (ev) MSG1(void, app, "sendEvent:", id, ev);
+	}
+	return done ? done(ctx) : 1;
+}
+static inline void test_pump_app_for(double seconds) { test_pump_app_until(NULL, NULL, seconds); }
+#endif
 #endif
 #endif
 

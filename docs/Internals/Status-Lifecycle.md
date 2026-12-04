@@ -203,8 +203,8 @@ The public accessibility action selector is documented in
   Restore-call timing excludes the separate event-drain timing.
   The attached constraint count must remain stable across cycles.
 
-SwiftUI backing, state and restoration probes are documented in
-[Status SwiftUI Probe](Status-SwiftUI-Probe).
+- **make test-status-bitmap**: Checks flipped and unflipped bitmap capture at 1x, 1.5x and 2x,
+  pixel dimensions, translucent margins, cache reuse and exception cleanup.
 
 ## See Also
 
@@ -224,6 +224,3 @@ Drawing and repeated cycles require **probe-status-custom-cycles**.
 
 **probe-status-custom-cycles** covers those operations for its own drawing view.
 Neither custom probe admits arbitrary application view behavior or SwiftUI.
-
-SwiftUI probe limits are in
-[Status SwiftUI Probe](Status-SwiftUI-Probe).

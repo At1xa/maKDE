@@ -56,17 +56,24 @@ export_tasks(const struct kde_svg *svg, const char *outdir)
 			if (tile)
 				fprintf(fp, "tile\t%s\t1\n", prefix);
 			for (k = 0; k < 9; k++) {
+				int w = (!k && !tile) || k == 1 || k == 2 ?
+				                512 :
+				                0;
+				int h = (!k && !tile) || k == 3 || k == 4 ?
+				                128 :
+				                0;
+
 				snprintf(id, sizeof(id), "%s-%s", prefix,
 				         positions[k]);
 				if (!kde_svg_export_piece(svg, fp, outdir, id,
-				                          id, 0, 0, 0) &&
+				                          id, w, h, 0) &&
 				    k == 0)
 					die("missing %s", id);
 				if (compose) {
 					snprintf(id, sizeof(id), "mask-%s-%s",
 					         prefix, positions[k]);
 					kde_svg_export_piece(svg, fp, outdir,
-					                     id, id, 0, 0, 0);
+					                     id, id, w, h, 0);
 				}
 			}
 			snprintf(pfx, sizeof(pfx), "%s-", prefix);

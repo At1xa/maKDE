@@ -55,16 +55,6 @@ make build/display-mode-probe AUTO_INSTALL=0
 build/display-mode-probe --check
 ```
 
-Keep the retired SwiftUI fixture alive across a display-mode round trip:
-
-```sh
-make probe-status-swiftui-display AUTO_INSTALL=0
-```
-
-## See Also
-
-- [Status SwiftUI Probe](Status-SwiftUI-Probe)
-
 ## Caveats
 
 Accessibility access must already be granted. The probe requests no prompt.

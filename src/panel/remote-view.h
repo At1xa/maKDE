@@ -1,18 +1,17 @@
-#ifndef MAK4_PANEL_REMOTE_VIEW_H
-#define MAK4_PANEL_REMOTE_VIEW_H
-
-#import <AppKit/AppKit.h>
-#include <sys/types.h>
-
-#include "tray-accessibility.h"
-
 /*
+ * Requires AppKit/AppKit.h in Objective-C, or objc/runtime.h in C.
+ *
  * A panel slot for an owner's item. A source window draws itself at the slot
  * and takes its own clicks, so the view only holds the slot's geometry. A
  * raster item has no window: the view shows its pixels and sends the slot's
  * input to the owner, which delivers it to the item's own view.
  */
-@interface MAK4RemoteSurfaceView : MAK4TrayAccessibleView
+#ifdef __OBJC__
+__attribute__((objc_subclassing_restricted, objc_class_stub))
+@interface MAK4RemoteSurfaceView : NSView
+@property(nonatomic, copy) BOOL (^trayPress)(void);
+@property(nonatomic, copy) BOOL (^trayControlRequest)(NSString *identity);
+@property(nonatomic, copy) NSArray *trayControls;
 @property(nonatomic) pid_t owner;
 @property(nonatomic) NSInteger sourceWindow;
 @property(nonatomic, copy) NSString *port;
@@ -40,5 +39,7 @@
 @end
 
 NSString *mak4_panel_tray_applet(NSDictionary *item);
-
+#else
+Class mak4_remote_surface_view_class(void);
+id mak4_panel_tray_applet(id item);
 #endif

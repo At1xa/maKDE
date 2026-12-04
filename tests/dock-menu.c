@@ -1,0 +1,1357 @@
+#define TEST_APPKIT
+#include "helpers.h"
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include "../src/dock/app-menu.h"
+#include "../src/objc-class.h"
+#include "../src/panel/app-windows.h"
+#include "../src/panel/dock-items.h"
+#include "../src/panel/dock-options.h"
+#include "../src/panel/dock-spaces.h"
+#include "check.h"
+
+enum {
+	MOD_SHIFT = 1UL << 17,
+	MOD_CONTROL = 1UL << 18,
+	MOD_OPTION = 1UL << 19,
+	MOD_COMMAND = 1UL << 20
+};
+
+struct dm_data {
+	id prefs;
+	id app_menus;
+	id windows;
+	id recents;
+	id plugins;
+	id space_bindings;
+	id apps;
+	id last_space_pids;
+	id last_hide_keep;
+	id unresp_pids;
+	id login_paths;
+	id managed_spaces;
+	unsigned long mod_flags;
+	unsigned long visible_other_apps;
+	pid_t last_app_menu_pid;
+	pid_t last_focused_pid;
+	pid_t last_relaunch_pid;
+	pid_t last_force_quit_pid;
+	pid_t last_expose_pid;
+	uint32_t last_app_menu_cmd;
+	uint32_t last_app_menu_mods;
+	uint32_t last_focused_wid;
+	uint64_t last_app_menu_tag;
+	int32_t last_app_menu_display;
+	id last_app_menu_title;
+	id last_other_key;
+	id last_space_uuid;
+	id last_space_bundle;
+	id last_other_val;
+	id last_other_url;
+	id last_removed_other_url;
+	id last_kept_url;
+	id last_login_url;
+	id last_revealed_url;
+	int last_kept_flag;
+	int last_login_flag;
+};
+
+static Class dm_class;
+static ptrdiff_t dm_offset;
+
+static struct dm_data *
+dm_state(id self)
+{
+	return (struct dm_data *)((char *)self + dm_offset);
+}
+
+static void
+dm_dealloc(id self, SEL cmd)
+{
+	struct objc_super super = { self, mak4_dock_items_class() };
+	struct dm_data *d = dm_state(self);
+
+	mak4_assign(&d->prefs, nil);
+	mak4_assign(&d->app_menus, nil);
+	mak4_assign(&d->windows, nil);
+	mak4_assign(&d->recents, nil);
+	mak4_assign(&d->plugins, nil);
+	mak4_assign(&d->space_bindings, nil);
+	mak4_assign(&d->apps, nil);
+	mak4_assign(&d->last_space_pids, nil);
+	mak4_assign(&d->last_hide_keep, nil);
+	mak4_assign(&d->unresp_pids, nil);
+	mak4_assign(&d->login_paths, nil);
+	mak4_assign(&d->managed_spaces, nil);
+	mak4_assign(&d->last_app_menu_title, nil);
+	mak4_assign(&d->last_other_key, nil);
+	mak4_assign(&d->last_space_uuid, nil);
+	mak4_assign(&d->last_space_bundle, nil);
+	mak4_assign(&d->last_other_val, nil);
+	mak4_assign(&d->last_other_url, nil);
+	mak4_assign(&d->last_removed_other_url, nil);
+	mak4_assign(&d->last_kept_url, nil);
+	mak4_assign(&d->last_login_url, nil);
+	mak4_assign(&d->last_revealed_url, nil);
+	((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&super, cmd);
+}
+
+static id
+dm_read_prefs(id self, SEL cmd)
+{
+	id p = dm_state(self)->prefs;
+
+	(void)cmd;
+	return p ? p : MSG(id, CLS("NSDictionary"), "dictionary");
+}
+
+static id
+dm_running_apps(id self, SEL cmd)
+{
+	id a = dm_state(self)->apps;
+
+	(void)cmd;
+	return a ? a : MSG(id, CLS("NSArray"), "array");
+}
+
+static id
+dm_app_menu_entries(id self, SEL cmd, pid_t p)
+{
+	id m = dm_state(self)->app_menus;
+
+	(void)cmd;
+	return m ? MSG1(id, m, "objectForKey:", id,
+	                MSG1(id, CLS("NSNumber"), "numberWithInt:", int, p)) :
+	           nil;
+}
+
+static id
+dm_fallback_windows(id self, SEL cmd, pid_t p, BOOL a)
+{
+	id m = dm_state(self)->windows, r;
+
+	(void)cmd;
+	(void)a;
+	r = m ? MSG1(id, m, "objectForKey:", id,
+	             MSG1(id, CLS("NSNumber"), "numberWithInt:", int, p)) :
+	        nil;
+	return r ? r : MSG(id, CLS("NSArray"), "array");
+}
+
+static BOOL
+dm_is_unresp(id self, SEL cmd, pid_t p)
+{
+	id s = dm_state(self)->unresp_pids;
+
+	(void)cmd;
+	return s && MSG1(BOOL, s, "containsObject:", id,
+	                 MSG1(id, CLS("NSNumber"), "numberWithInt:", int, p));
+}
+
+static id
+dm_recents(id self, SEL cmd, id b)
+{
+	id m = dm_state(self)->recents, r;
+
+	(void)cmd;
+	r = (m && b) ? MSG1(id, m, "objectForKey:", id, b) : nil;
+	return r ? r : MSG(id, CLS("NSArray"), "array");
+}
+
+static id
+dm_plugins(id self, SEL cmd, id a)
+{
+	id m = dm_state(self)->plugins, path, r;
+
+	(void)cmd;
+	path = a ? MSG(id, a, "path") : nil;
+	r = (m && path) ? MSG1(id, m, "objectForKey:", id, path) : nil;
+	return r ? r : MSG(id, CLS("NSArray"), "array");
+}
+
+static BOOL
+dm_opens_login(id self, SEL cmd, id a)
+{
+	id s = dm_state(self)->login_paths, path;
+
+	(void)cmd;
+	path = a ? MSG(id, a, "path") : nil;
+	return path && s && MSG1(BOOL, s, "containsObject:", id, path);
+}
+
+static CFArrayRef
+dm_copy_spaces(id self, SEL cmd)
+{
+	id s = dm_state(self)->managed_spaces;
+
+	(void)cmd;
+	return s ? (CFArrayRef)CFRetain(s) : NULL;
+}
+
+static id
+dm_space_binding(id self, SEL cmd, id b)
+{
+	id m = dm_state(self)->space_bindings;
+
+	(void)cmd;
+	return (m && b) ? MSG1(id, m, "objectForKey:", id, b) : nil;
+}
+
+static unsigned long
+dm_mod_flags(id self, SEL cmd)
+{
+	(void)cmd;
+	return dm_state(self)->mod_flags;
+}
+
+static unsigned long
+dm_vis_others(id self, SEL cmd, id item)
+{
+	(void)cmd;
+	(void)item;
+	return dm_state(self)->visible_other_apps;
+}
+
+static void
+dm_perform_app_menu(id self, SEL cmd, pid_t p, uint32_t c, uint64_t t,
+                    uint32_t m, int32_t disp, id ti)
+{
+	struct dm_data *d = dm_state(self);
+
+	(void)cmd;
+	d->last_app_menu_pid = p;
+	d->last_app_menu_cmd = c;
+	d->last_app_menu_tag = t;
+	d->last_app_menu_mods = m;
+	d->last_app_menu_display = disp;
+	mak4_assign(&d->last_app_menu_title, ti);
+}
+
+static void
+dm_focus_window(id self, SEL cmd, pid_t p, uint32_t w)
+{
+	struct dm_data *d = dm_state(self);
+
+	(void)cmd;
+	d->last_focused_pid = p;
+	d->last_focused_wid = w;
+}
+
+static void
+dm_set_other_opt(id self, SEL cmd, id k, id v, id u)
+{
+	struct dm_data *d = dm_state(self);
+
+	(void)cmd;
+	mak4_assign(&d->last_other_key, k);
+	mak4_assign(&d->last_other_val, v);
+	mak4_assign(&d->last_other_url, u);
+}
+
+static void
+dm_remove_other(id self, SEL cmd, id u)
+{
+	(void)cmd;
+	mak4_assign(&dm_state(self)->last_removed_other_url, u);
+}
+
+static void
+dm_set_space_bind(id self, SEL cmd, id u, id b, id p)
+{
+	struct dm_data *d = dm_state(self);
+
+	(void)cmd;
+	mak4_assign(&d->last_space_uuid, u);
+	mak4_assign(&d->last_space_bundle, b);
+	mak4_assign(&d->last_space_pids, p);
+}
+
+static void
+dm_set_kept(id self, SEL cmd, BOOL k, id a, id b, id l)
+{
+	struct dm_data *d = dm_state(self);
+
+	(void)cmd;
+	(void)b;
+	(void)l;
+	d->last_kept_flag = k != 0;
+	mak4_assign(&d->last_kept_url, a);
+}
+
+static void
+dm_set_login(id self, SEL cmd, BOOL on, id a)
+{
+	struct dm_data *d = dm_state(self);
+
+	(void)cmd;
+	d->last_login_flag = on != 0;
+	mak4_assign(&d->last_login_url, a);
+}
+
+static void
+dm_hide_others(id self, SEL cmd, id p)
+{
+	(void)cmd;
+	mak4_assign(&dm_state(self)->last_hide_keep, p);
+}
+
+static void
+dm_relaunch(id self, SEL cmd, pid_t p)
+{
+	(void)cmd;
+	dm_state(self)->last_relaunch_pid = p;
+}
+
+static void
+dm_force_quit(id self, SEL cmd, pid_t p)
+{
+	(void)cmd;
+	dm_state(self)->last_force_quit_pid = p;
+}
+
+static void
+dm_show_all(id self, SEL cmd, id a)
+{
+	(void)cmd;
+	dm_state(self)->last_expose_pid =
+		a ? MSG(pid_t, a, "processIdentifier") : 0;
+}
+
+static void
+dm_reveal(id self, SEL cmd, id u)
+{
+	(void)cmd;
+	mak4_assign(&dm_state(self)->last_revealed_url, u);
+}
+
+static id
+dm_create(void)
+{
+	Class type;
+	id obj;
+
+	if (!dm_class) {
+		type = mak4_class_allocate(mak4_dock_items_class(),
+		                           "DockMenuTestModel_", &dm_class);
+		REQUIRE(type != Nil, "allocate DockMenuTestModel");
+		REQUIRE(mak4_class_ivar(type, "dmdata", sizeof(struct dm_data),
+		                        "{DockMenuTestData=}"),
+		        "add dmdata ivar");
+		REQUIRE(mak4_class_method(type, "dealloc", (IMP)dm_dealloc,
+		                          NULL),
+		        "add dealloc");
+		REQUIRE(mak4_class_method(type, "readPreferences",
+		                          (IMP)dm_read_prefs, NULL),
+		        "add readPreferences");
+		REQUIRE(mak4_class_method(type, "runningApplications",
+		                          (IMP)dm_running_apps, NULL),
+		        "add runningApplications");
+		REQUIRE(mak4_class_method(type, "appMenuEntriesForPID:",
+		                          (IMP)dm_app_menu_entries, NULL),
+		        "add appMenuEntriesForPID");
+		REQUIRE(mak4_class_method(type,
+		                          "fallbackWindowsForPID:active:",
+		                          (IMP)dm_fallback_windows, NULL),
+		        "add fallbackWindowsForPID");
+		REQUIRE(mak4_class_method(type, "isPIDUnresponsive:",
+		                          (IMP)dm_is_unresp, NULL),
+		        "add isPIDUnresponsive");
+		REQUIRE(mak4_class_method(type, "recentDocumentsForBundle:",
+		                          (IMP)dm_recents, NULL),
+		        "add recentDocumentsForBundle");
+		REQUIRE(mak4_class_method(type, "pluginItemsForURL:",
+		                          (IMP)dm_plugins, NULL),
+		        "add pluginItemsForURL");
+		REQUIRE(mak4_class_method(type, "opensAtLoginForURL:",
+		                          (IMP)dm_opens_login, NULL),
+		        "add opensAtLoginForURL");
+		REQUIRE(mak4_class_method(type, "copyManagedDisplaySpaces",
+		                          (IMP)dm_copy_spaces, NULL),
+		        "add copyManagedDisplaySpaces");
+		REQUIRE(mak4_class_method(type, "spaceBindingForBundle:",
+		                          (IMP)dm_space_binding, NULL),
+		        "add spaceBindingForBundle");
+		REQUIRE(mak4_class_method(type, "currentModifierFlags",
+		                          (IMP)dm_mod_flags, NULL),
+		        "add currentModifierFlags");
+		REQUIRE(mak4_class_method(
+				type, "visibleOtherApplicationCountForItem:",
+				(IMP)dm_vis_others, NULL),
+		        "add visibleOtherApplicationCountForItem");
+		REQUIRE(mak4_class_method(
+				type,
+				"performAppMenuPID:command:tag:modifiers:"
+				"display:title:",
+				(IMP)dm_perform_app_menu, NULL),
+		        "add performAppMenuPID");
+		REQUIRE(mak4_class_method(type, "focusWindowPID:wid:",
+		                          (IMP)dm_focus_window, NULL),
+		        "add focusWindowPID");
+		REQUIRE(mak4_class_method(type, "setOtherOption:value:forURL:",
+		                          (IMP)dm_set_other_opt, NULL),
+		        "add setOtherOption");
+		REQUIRE(mak4_class_method(type, "removeOtherURL:",
+		                          (IMP)dm_remove_other, NULL),
+		        "add removeOtherURL");
+		REQUIRE(mak4_class_method(type,
+		                          "setSpaceBinding:forBundle:pids:",
+		                          (IMP)dm_set_space_bind, NULL),
+		        "add setSpaceBinding");
+		REQUIRE(mak4_class_method(type, "setKept:forURL:bundle:label:",
+		                          (IMP)dm_set_kept, NULL),
+		        "add setKept");
+		REQUIRE(mak4_class_method(type, "setOpensAtLogin:forURL:",
+		                          (IMP)dm_set_login, NULL),
+		        "add setOpensAtLogin");
+		REQUIRE(mak4_class_method(type, "hideOthersKeepingPIDs:",
+		                          (IMP)dm_hide_others, NULL),
+		        "add hideOthersKeepingPIDs");
+		REQUIRE(mak4_class_method(type, "relaunchFinderPID:",
+		                          (IMP)dm_relaunch, NULL),
+		        "add relaunchFinderPID");
+		REQUIRE(mak4_class_method(type, "forceQuitPID:",
+		                          (IMP)dm_force_quit, NULL),
+		        "add forceQuitPID");
+		REQUIRE(mak4_class_method(type, "showAllWindowsForApp:",
+		                          (IMP)dm_show_all, NULL),
+		        "add showAllWindowsForApp");
+		REQUIRE(mak4_class_method(type, "revealURL:", (IMP)dm_reveal,
+		                          NULL),
+		        "add revealURL");
+		objc_registerClassPair(type);
+		dm_offset = ivar_getOffset(
+			class_getInstanceVariable(type, "dmdata"));
+		dm_class = type;
+	}
+	obj = MSG(id, MSG(id, (id)dm_class, "alloc"), "init");
+	return MSG(id, obj, "autorelease");
+}
+
+static id
+arr_of(int n, ...)
+{
+	id a = MSG(id, CLS("NSMutableArray"), "new");
+	va_list ap;
+	int i;
+
+	va_start(ap, n);
+	for (i = 0; i < n; i++)
+		MSG1(void, a, "addObject:", id, va_arg(ap, id));
+	va_end(ap);
+	return MSG(id, a, "autorelease");
+}
+
+static id
+dict_of(int pairs, ...)
+{
+	id d = MSG(id, CLS("NSMutableDictionary"), "new");
+	va_list ap;
+	int i;
+	id k, v;
+
+	va_start(ap, pairs);
+	for (i = 0; i < pairs; i++) {
+		k = va_arg(ap, id);
+		v = va_arg(ap, id);
+		MSG2(void, d, "setObject:forKey:", id, v, id, k);
+	}
+	va_end(ap);
+	return MSG(id, d, "autorelease");
+}
+
+static id
+num_i(int v)
+{
+	return MSG1(id, CLS("NSNumber"), "numberWithInt:", int, v);
+}
+
+static id
+num_u(unsigned int v)
+{
+	return MSG1(id, CLS("NSNumber"),
+	            "numberWithUnsignedInt:", unsigned int, v);
+}
+
+static id
+num_ull(uint64_t v)
+{
+	return MSG1(id, CLS("NSNumber"),
+	            "numberWithUnsignedLongLong:", unsigned long long,
+	            (unsigned long long)v);
+}
+
+static id
+file_url(const char *p)
+{
+	return MSG1(id, CLS("NSURL"), "fileURLWithPath:", id, STR(p));
+}
+
+static int
+eq(id a, id b)
+{
+	return a && b && MSG1(BOOL, a, "isEqual:", id, b);
+}
+
+static int
+eq_str(id a, const char *s)
+{
+	return a != nil && MSG1(BOOL, a, "isEqual:", id, STR(s));
+}
+
+static void
+invoke(id it)
+{
+	id target;
+	SEL action;
+	void (*fn)(id, SEL, id);
+
+	if (!it)
+		return;
+	target = MSG(id, it, "target");
+	action = MSG(SEL, it, "action");
+	if (!target || !action)
+		return;
+	fn = (void (*)(id, SEL, id))MSG1(IMP, target,
+	                                 "methodForSelector:", SEL, action);
+	fn(target, action, it);
+}
+
+static id
+mi(id m, const char *t)
+{
+	return m ? MSG1(id, m, "itemWithTitle:", id, STR(t)) : nil;
+}
+
+static id
+mk_sp(const char *u, int t, uint64_t sid)
+{
+	return dict_of(3, STR("uuid"), STR(u), STR("type"), num_i(t),
+	               STR("id64"), num_ull(sid));
+}
+
+static id
+mk_disp(id cur, id sp)
+{
+	return dict_of(2, STR("Current Space"), cur, STR("Spaces"), sp);
+}
+
+static id
+mk_app(pid_t pid, const char *lbl, const char *bid, id url, int act, int hid)
+{
+	id d = MSG(id, CLS("NSMutableDictionary"), "new");
+
+	mak4_put(d, "pid", num_i((int)pid));
+	mak4_put(d, "label", STR(lbl));
+	mak4_put(d, "bundleIdentifier", STR(bid));
+	mak4_put(d, "active", mak4_boolean(act));
+	mak4_put(d, "hidden", mak4_boolean(hid));
+	if (url)
+		mak4_put(d, "url", url);
+	return MSG(id, d, "autorelease");
+}
+
+static id
+sample_tiff(void)
+{
+	id rep, tiff;
+
+	rep = ((id (*)(id, SEL, unsigned char **, long, long, long, long, BOOL,
+	               BOOL, id, long, long))objc_msgSend)(
+		MSG(id, CLS("NSBitmapImageRep"), "alloc"),
+		sel_registerName("initWithBitmapDataPlanes:pixelsWide:"
+		                 "pixelsHigh:bitsPerSample:samplesPerPixel:"
+		                 "hasAlpha:isPlanar:colorSpaceName:"
+		                 "bytesPerRow:bitsPerPixel:"),
+		NULL, 8L, 8L, 8L, 4L, YES, NO, STR("NSDeviceRGBColorSpace"),
+		32L, 32L);
+	tiff = MSG(id, rep, "TIFFRepresentation");
+	CFRelease(rep);
+	return tiff;
+}
+
+static CFStringRef
+test_title(uint32_t w, void *ctx)
+{
+	id t = MSG1(id, (id)ctx, "objectForKey:", id, num_u(w));
+
+	return t ? (CFStringRef)CFRetain(t) : NULL;
+}
+
+static uint64_t
+test_space(uint32_t w, void *ctx)
+{
+	id n = MSG1(id, (id)ctx, "objectForKey:", id, num_u(w));
+
+	return n ? MSG(unsigned long long, n, "unsignedLongLongValue") : 0;
+}
+
+static id
+cg_w(pid_t pid, int lyr, int wid, const char *name, int on, int w, int h)
+{
+	id d = MSG(id, CLS("NSMutableDictionary"), "new");
+	id bounds = dict_of(4, STR("X"), num_i(0), STR("Y"), num_i(0),
+	                    STR("Width"), num_i(w), STR("Height"), num_i(h));
+
+	MSG2(void, d, "setObject:forKey:", id, num_i((int)pid), id,
+	     (id)kCGWindowOwnerPID);
+	MSG2(void, d, "setObject:forKey:", id, num_i(lyr), id,
+	     (id)kCGWindowLayer);
+	MSG2(void, d, "setObject:forKey:", id, num_i(wid), id,
+	     (id)kCGWindowNumber);
+	MSG2(void, d, "setObject:forKey:", id, mak4_boolean(on), id,
+	     (id)kCGWindowIsOnscreen);
+	MSG2(void, d, "setObject:forKey:", id, bounds, id,
+	     (id)kCGWindowBounds);
+	if (name)
+		MSG2(void, d, "setObject:forKey:", id, STR(name), id,
+		     (id)kCGWindowName);
+	return MSG(id, d, "autorelease");
+}
+
+static void
+test_app_menu_c_helpers(void)
+{
+	static const struct {
+		uint64_t s, a, b, exp;
+		const char *m;
+	} sl[4] = { { 0x110000000ULL, 0x10000000ULL, 0x20000000ULL,
+	              0x120000000ULL, "positive ASLR slide delta" },
+	            { 0x120000000ULL, 0x20000000ULL, 0x10000000ULL,
+		      0x110000000ULL, "negative ASLR slide delta" },
+	            { 0x123450000ULL, 0x4000ULL, 0x4000ULL, 0x123450000ULL,
+		      "equal ASLR slide keeps address" },
+	            { 0, 0x1000ULL, 0x2000ULL, 0, "zero slot stays zero" } };
+	static const struct {
+		uint32_t d;
+		unsigned long long f;
+		const char *m;
+	} md[7] = { { 0x0u, 0, "dynamic 0 decodes to 0" },
+	            { 0x1u, MOD_OPTION, "dynamic 0x1 decodes Option" },
+	            { 0x2u, MOD_COMMAND, "dynamic 0x2 decodes Command" },
+	            { 0x4u, MOD_CONTROL, "dynamic 0x4 decodes Control" },
+	            { 0x8u, MOD_SHIFT, "dynamic 0x8 decodes Shift" },
+	            { 0x9u, MOD_OPTION | MOD_SHIFT,
+		      "dynamic 0x9 decodes Option|Shift" },
+	            { 0x3u, MOD_OPTION | MOD_COMMAND,
+		      "dynamic 0x3 decodes Option|Command" } };
+	size_t i;
+
+	check_section("app-menu C99 helpers");
+	for (i = 0; i < 4; i++)
+		check_equal_ull(
+			mak4_app_menu_adjust_slot(sl[i].s, sl[i].a, sl[i].b),
+			sl[i].exp, sl[i].m);
+	for (i = 0; i < 7; i++)
+		check_equal_ull(
+			mak4_app_menu_decode_dynamic_modifiers(md[i].d),
+			md[i].f, md[i].m);
+}
+
+static void
+test_window_and_space_c_helpers(void)
+{
+	id cg, spaces, ws, one_sp, two_sp, two_d, dir_a, dir_b, rows, upd, rem;
+	id titles, binds;
+	struct mak4_app_window out[8];
+	struct mak4_space_choice ch[16];
+	int vis = 1;
+	size_t n, m;
+	CFDictionaryRef ws_ref;
+
+	cg = arr_of(7, cg_w(200, 0, 10, "Other", 1, 400, 300),
+	            cg_w(100, 3, 11, "Float", 1, 400, 300),
+	            cg_w(100, 0, 12, "Zero", 1, 0, 300),
+	            cg_w(100, 0, 13, "ActiveDoc", 1, 800, 600),
+	            cg_w(100, 0, 14, "OtherSpaceDoc", 0, 800, 600),
+	            cg_w(100, 0, 15, NULL, 0, 800, 600),
+	            cg_w(100, 0, 16, NULL, 0, 800, 600));
+	spaces = dict_of(2, num_i(13), num_i(101), num_i(14), num_i(102));
+	titles = dict_of(1, num_i(15), STR("MinimizedDoc"));
+	one_sp = arr_of(
+		1, mk_disp(mk_sp("S1", 0, 1),
+		           arr_of(2, mk_sp("S1", 0, 1), mk_sp("FS1", 4, 2))));
+	two_sp = arr_of(
+		1, mk_disp(mk_sp("S1", 0, 11),
+		           arr_of(2, mk_sp("S1", 0, 11), mk_sp("S2", 0, 12))));
+	two_d = arr_of(
+		2,
+		mk_disp(mk_sp("D1S1", 0, 21), arr_of(1, mk_sp("D1S1", 0, 21))),
+		mk_disp(mk_sp("D2S1", 0, 31),
+		        arr_of(1, mk_sp("D2S1", 0, 31))));
+	dir_a = file_url("/tmp/dirA");
+	dir_b = file_url("/tmp/dirB");
+	rows = arr_of(
+		2,
+		dict_of(2, STR("tile-type"), STR("directory-tile"),
+		        STR("tile-data"),
+		        dict_of(2, STR("file-data"),
+		                dict_of(1, STR("_CFURLString"),
+		                        MSG(id, dir_a, "absoluteString")),
+		                STR("arrangement"), num_i(1))),
+		dict_of(2, STR("tile-type"), STR("directory-tile"),
+		        STR("tile-data"),
+		        dict_of(2, STR("file-data"),
+		                dict_of(1, STR("_CFURLString"),
+		                        MSG(id, dir_b, "absoluteString")),
+		                STR("displayas"), num_i(0))));
+
+	check_section("app-windows & dock-spaces C99 helpers");
+	n = mak4_app_windows_from_cg(100, (CFArrayRef)cg, test_title, NULL,
+	                             (void *)titles, out, 8);
+	check_equal_ull(n, 3,
+	                "only PID 100, layer 0, sized, titled windows kept");
+	n = mak4_app_windows_from_cg(
+		100,
+		(CFArrayRef)arr_of(
+			3, cg_w(100, 0, 13, "ActiveDoc", 1, 800, 600),
+			cg_w(100, 0, 14, "OtherSpaceDoc", 0, 800, 600),
+			cg_w(100, 0, 15, "MinimizedDoc", 0, 800, 600)),
+		NULL, test_space, (void *)spaces, out, 2);
+	check_equal_ull(n, 3, "reports total matched windows beyond cap");
+	check_that(out[0].wid == 13 && out[0].active == 1 &&
+	                   !out[0].minimized && out[0].space_id == 101 &&
+	                   !strcmp(out[0].title, "ActiveDoc"),
+	           "onscreen window marked active with space ID");
+	check_that(out[1].wid == 14 && !out[1].active && !out[1].minimized &&
+	                   out[1].space_id == 102,
+	           "offscreen window with space ID is not marked minimized");
+	n = mak4_app_windows_from_cg(
+		100,
+		(CFArrayRef)arr_of(
+			1, cg_w(100, 0, 15, "MinimizedDoc", 0, 800, 600)),
+		NULL, test_space, (void *)spaces, out, 4);
+	check_that(n == 1 && out[0].minimized == 1 && !out[0].active,
+	           "offscreen window with space 0 is marked minimized");
+
+	m = mak4_dock_space_menu_build((CFArrayRef)one_sp, NULL, ch, 16, &vis);
+	check_that(
+		!vis && !m,
+		"single display with 1 user space (+ fullscreen tile) hides "
+		"Assign To");
+	m = mak4_dock_space_menu_build((CFArrayRef)two_sp, CFSTR("S1"), ch, 16,
+	                               &vis);
+	check_that(vis == 1 && m == 3,
+	           "1 display with 2 user spaces builds All/This/None");
+	check_that(ch[0].kind == MAK4_SPACE_CHOICE_ALL &&
+	                   !strcmp(ch[0].title, "All Desktops") &&
+	                   !ch[0].checked,
+	           "All Desktops unchecked when S1 bound");
+	check_that(ch[1].kind == MAK4_SPACE_CHOICE_THIS_DESKTOP &&
+	                   !strcmp(ch[1].title, "This Desktop") &&
+	                   ch[1].checked,
+	           "This Desktop checked for S1");
+	check_that(ch[2].kind == MAK4_SPACE_CHOICE_NONE &&
+	                   !strcmp(ch[2].title, "None") && !ch[2].checked,
+	           "None unchecked when S1 bound");
+	m = mak4_dock_space_menu_build((CFArrayRef)two_sp, CFSTR("S2"), ch, 16,
+	                               &vis);
+	check_that(m == 4 && ch[2].kind == MAK4_SPACE_CHOICE_OTHER_DESKTOP &&
+	                   !strcmp(ch[2].title, "Desktop 2") && ch[2].checked,
+	           "non-current bound user space adds checked Desktop 2");
+	m = mak4_dock_space_menu_build((CFArrayRef)two_sp, NULL, ch, 16, &vis);
+	check_that(m == 3 && ch[2].checked == 1, "NULL binding checks None");
+	m = mak4_dock_space_menu_build((CFArrayRef)two_d, CFSTR("D2S1"), ch,
+	                               16, &vis);
+	check_that(vis == 1 && m == 4 &&
+	                   !strcmp(ch[1].title, "Desktop on Display 1") &&
+	                   !strcmp(ch[2].title, "Desktop on Display 2") &&
+	                   ch[2].checked == 1,
+	           "multi-display uses Desktop on Display N labels");
+	binds = dict_of(3, STR("com.a"), STR("AllSpaces"), STR("com.b"),
+	                STR("S2"), STR("com.c"), STR("MISSING"));
+	ws_ref = mak4_dock_ws_bindings_build((CFDictionaryRef)binds,
+	                                     (CFArrayRef)two_sp);
+	ws = ws_ref ? MSG(id, (id)ws_ref, "autorelease") : nil;
+	check_that(eq_str(mak4_get(ws, "com.a"), "Sticky") &&
+	                   eq(mak4_get(ws, "com.b"), num_i(12)) &&
+	                   !mak4_get(ws, "com.c"),
+	           "WS bindings map AllSpaces->Sticky, UUID->id64, skip "
+	           "unknown");
+
+	upd = mak4_dock_update_other_rows(rows, dir_a, STR("showas"), num_i(3),
+	                                  0);
+	rem = mak4_dock_update_other_rows(rows, dir_a, nil, nil, 1);
+	check_that(mak4_count(upd) == 2 &&
+	                   eq(mak4_get(mak4_get(mak4_at(upd, 0), "tile-data"),
+	                               "showas"),
+	                      num_i(3)) &&
+	                   eq(mak4_get(mak4_get(mak4_at(upd, 0), "tile-data"),
+	                               "arrangement"),
+	                      num_i(1)) &&
+	                   eq(mak4_get(mak4_get(mak4_at(upd, 1), "tile-data"),
+	                               "displayas"),
+	                      num_i(0)),
+	           "mak4_dock_update_other_rows updates matching row only");
+	check_that(mak4_count(rem) == 1 &&
+	                   eq(mak4_get(mak4_get(mak4_get(mak4_at(rem, 0),
+	                                                 "tile-data"),
+	                                        "file-data"),
+	                               "_CFURLString"),
+	                      MSG(id, dir_b, "absoluteString")),
+	           "mak4_dock_update_other_rows removes matching row");
+}
+
+static void
+test_copy_app_menu_decoding_and_dispatch(void)
+{
+	static const struct {
+		const char *t;
+		long st;
+		int mix;
+		const char *m;
+	} mks[5] = {
+		{ "DashItem", -1, 0, "mark 1 sets mixed dash" },
+		{ "CheckedItem", 1, 0, "mark 2 sets checkmark" },
+		{ "MinimizedItem", -1, 1, "mark 3 sets minimized diamond" },
+		{ "EditedItem", -1, 1, "mark 4 sets edited bullet" },
+		{ "UnicodeCheck", 1, 0, "unicode checkmark string sets On" }
+	};
+	static const struct {
+		const char *t;
+		int alt;
+		unsigned long mask;
+		const char *m;
+	} dyns[4] = {
+		{ "DynBase", 0, 0,
+		  "dynamic base not alternate with 0 modifiers" },
+		{ "DynOpt", 1, MOD_OPTION,
+		  "dynamic 1 inside group becomes Option alternate" },
+		{ "DynCmd", 1, MOD_COMMAND,
+		  "dynamic 2 inside group becomes Command alternate" },
+		{ "AfterBreak", 0, 0,
+		  "dynamic-break starts a new primary item even when dynamic "
+		  "!= 0" }
+	};
+	id m = dm_create();
+	struct dm_data *d = dm_state(m);
+	id entries, menu, opts, sub, it, d1, d2, app_url, img;
+	CGSize sz;
+	size_t i;
+	int has_hdr;
+
+	entries = arr_of(
+		17, dict_of(1, STR("separator"), mak4_boolean(1)),
+		dict_of(3, STR("header"), mak4_boolean(1), STR("name"),
+		        STR("SectionHdr"), STR("indent"), num_i(1)),
+		dict_of(4, STR("name"), STR("DashItem"), STR("command"),
+		        num_i(2), STR("tag"), num_i(10), STR("mark"),
+		        num_i(1)),
+		dict_of(4, STR("name"), STR("CheckedItem"), STR("command"),
+		        num_i(2), STR("tag"), num_i(11), STR("mark"),
+		        num_i(2)),
+		dict_of(4, STR("name"), STR("MinimizedItem"), STR("command"),
+		        num_i(1), STR("tag"), num_i(12), STR("mark"),
+		        num_i(3)),
+		dict_of(4, STR("name"), STR("EditedItem"), STR("command"),
+		        num_i(2), STR("tag"), num_i(13), STR("mark"),
+		        num_i(4)),
+		dict_of(4, STR("name"), STR("UnicodeCheck"), STR("command"),
+		        num_i(2), STR("tag"), num_i(14), STR("mark"),
+		        STR("\xe2\x9c\x93")),
+		dict_of(5, STR("name"), STR("DisabledItem"), STR("command"),
+		        num_i(2), STR("tag"), num_i(15), STR("enabled"),
+		        mak4_boolean(0), STR("indent"), num_i(2)),
+		dict_of(4, STR("name"), STR("ParentNoClick"), STR("command"),
+		        num_i(2), STR("tag"), num_i(16), STR("sub"),
+		        arr_of(1, dict_of(3, STR("name"), STR("SubLeaf"),
+		                          STR("command"), num_i(2), STR("tag"),
+		                          num_i(17)))),
+		dict_of(5, STR("name"), STR("ParentClickable"), STR("command"),
+		        num_i(2), STR("tag"), num_i(18),
+		        STR("parent-selectable"), mak4_boolean(1), STR("sub"),
+		        arr_of(1, dict_of(3, STR("name"), STR("SubLeaf2"),
+		                          STR("command"), num_i(2), STR("tag"),
+		                          num_i(19)))),
+		dict_of(5, STR("name"), STR("DynBase"), STR("command"),
+		        num_i(2), STR("tag"), num_i(20), STR("dynamic"),
+		        num_i(0), STR("dynamic-break"), mak4_boolean(1)),
+		dict_of(4, STR("name"), STR("DynOpt"), STR("command"),
+		        num_i(2), STR("tag"), num_i(21), STR("dynamic"),
+		        num_i(1)),
+		dict_of(4, STR("name"), STR("DynCmd"), STR("command"),
+		        num_i(2), STR("tag"), num_i(22), STR("dynamic"),
+		        num_i(2)),
+		dict_of(5, STR("name"), STR("AfterBreak"), STR("command"),
+		        num_i(2), STR("tag"), num_i(23), STR("dynamic"),
+		        num_i(1), STR("dynamic-break"), mak4_boolean(1)),
+		dict_of(5, STR("name"), STR("SuppressedIcon"), STR("command"),
+		        num_i(2), STR("tag"), num_i(24), STR("system-icon"),
+		        num_u(0x6777696e), STR("icon-enabled"),
+		        mak4_boolean(0)),
+		dict_of(4, STR("name"), STR("FlatIconItem"), STR("command"),
+		        num_i(2), STR("tag"), num_i(25), STR("flat-icon"),
+		        sample_tiff()),
+		dict_of(4, STR("name"), STR("SysIconItem"), STR("command"),
+		        num_i(2), STR("tag"), num_i(26), STR("system-icon"),
+		        num_u(0x6777696e)));
+
+	d1 = file_url("/tmp/DocOne.txt");
+	d2 = file_url("/tmp/DocTwo.txt");
+	app_url = file_url("/Applications/TestApp.app");
+
+	check_section("Running app full CopyAppMenu decoding & standard menu");
+	mak4_assign(
+		&d->apps,
+		arr_of(1, mk_app(555, "TestApp", "com.example.testapp",
+		                 MSG(id, app_url, "absoluteString"), 1, 0)));
+	mak4_assign(&d->app_menus, dict_of(1, num_i(555), entries));
+	mak4_assign(&d->windows,
+	            dict_of(1, num_i(555),
+	                    arr_of(1, dict_of(2, STR("wid"), num_i(999),
+	                                      STR("title"),
+	                                      STR("ShouldNotAppear")))));
+	mak4_assign(&d->recents,
+	            dict_of(1, STR("com.example.testapp"), arr_of(2, d1, d2)));
+	mak4_assign(&d->login_paths, MSG1(id, CLS("NSSet"), "setWithObject:",
+	                                  id, MSG(id, app_url, "path")));
+	mak4_assign(&d->managed_spaces,
+	            arr_of(1, mk_disp(mk_sp("SP-CUR", 0, 10),
+	                              arr_of(2, mk_sp("SP-CUR", 0, 10),
+	                                     mk_sp("SP-2", 0, 11)))));
+	mak4_assign(&d->space_bindings,
+	            dict_of(1, STR("com.example.testapp"), STR("AllSpaces")));
+	d->visible_other_apps = 2;
+	MSG(void, m, "refresh");
+	menu = MSG2(id, m, "contextMenuForItem:displayID:", id,
+	            MSG(id, app_url, "absoluteString"), CGDirectDisplayID, 42);
+	check_that(menu != nil, "context menu created");
+	check_that(!mi(menu, "ShouldNotAppear"),
+	           "fallback windows suppressed when CopyAppMenu has command "
+	           "== 1");
+	check_that(MSG(BOOL, MSG1(id, menu, "itemAtIndex:", long, 0L),
+	               "isSeparatorItem"),
+	           "leading separator preserved");
+	it = mi(menu, "SectionHdr");
+	has_hdr = MSG1(BOOL, CLS("NSMenuItem"), "respondsToSelector:", SEL,
+	               sel_registerName("sectionHeaderWithTitle:"));
+	check_that(it != nil && MSG(long, it, "indentationLevel") == 1 &&
+	                   (has_hdr ? MSG(BOOL, it, "isSectionHeader") :
+	                              !MSG(BOOL, it, "isEnabled")),
+	           "CopyAppMenu header item formatted as section header");
+	for (i = 0; i < 5; i++) {
+		it = mi(menu, mks[i].t);
+		check_that(MSG(long, it, "state") == mks[i].st &&
+		                   (!mks[i].mix ||
+		                    MSG(id, it, "mixedStateImage") != nil),
+		           mks[i].m);
+	}
+	it = mi(menu, "DisabledItem");
+	check_that(!MSG(BOOL, it, "isEnabled") &&
+	                   MSG(long, it, "indentationLevel") == 2,
+	           "disabled and indent preserved");
+	it = mi(menu, "ParentNoClick");
+	sub = MSG(id, it, "submenu");
+	check_that(sub &&
+	                   MSG(SEL, it, "action") !=
+	                           sel_registerName("appMenuAction:") &&
+	                   !MSG(id, it, "representedObject") &&
+	                   MSG(SEL, mi(sub, "SubLeaf"), "action") ==
+	                           sel_registerName("appMenuAction:"),
+	           "non-parent-selectable submenu parent does not run "
+	           "appMenuAction");
+	it = mi(menu, "ParentClickable");
+	check_that(
+		MSG(id, it, "submenu") &&
+			MSG(SEL, it, "action") ==
+				sel_registerName("appMenuAction:") &&
+			eq(mak4_get(MSG(id, it, "representedObject"), "tag"),
+			   num_i(18)),
+		"parent-selectable submenu parent retains action and tag");
+	for (i = 0; i < 4; i++) {
+		it = mi(menu, dyns[i].t);
+		check_that(MSG(BOOL, it, "isAlternate") == dyns[i].alt &&
+		                   MSG(unsigned long, it,
+		                       "keyEquivalentModifierMask") ==
+		                           dyns[i].mask,
+		           dyns[i].m);
+	}
+	check_that(!MSG(id, mi(menu, "SuppressedIcon"), "image"),
+	           "icon-enabled false suppresses icon");
+	it = mi(menu, "FlatIconItem");
+	img = MSG(id, it, "image");
+	sz = img ? MSG(CGSize, img, "size") : CGSizeZero;
+	check_that(img && sz.width == 16.0 && sz.height == 16.0,
+	           "flat-icon scaled to 16x16");
+	it = mi(menu, "SysIconItem");
+	img = MSG(id, it, "image");
+	sz = img ? MSG(CGSize, img, "size") : CGSizeZero;
+	check_that(img && sz.width == 16.0 && sz.height == 16.0,
+	           "system-icon scaled to 16x16");
+
+	d->mod_flags = MOD_OPTION | MOD_SHIFT;
+	invoke(mi(sub, "SubLeaf"));
+	check_that(d->last_app_menu_pid == 555 && d->last_app_menu_cmd == 2 &&
+	                   d->last_app_menu_tag == 17 &&
+	                   d->last_app_menu_mods == (0x800u | 0x200u) &&
+	                   d->last_app_menu_display == 42 &&
+	                   eq_str(d->last_app_menu_title, "SubLeaf"),
+	           "CopyAppMenu dispatch forwards PID, command, tag, Carbon "
+	           "modifiers, displayID, title");
+	d->mod_flags = 0;
+
+	it = MSG1(id, menu, "itemWithTitle:", id,
+	          MSG(id, d1, "lastPathComponent"));
+	check_that(it && MSG(id, it, "image") &&
+	                   MSG1(id, menu, "itemWithTitle:", id,
+	                        MSG(id, d2, "lastPathComponent")),
+	           "recent documents added with icons");
+	opts = MSG(id, mi(menu, "Options"), "submenu");
+	check_that(opts != nil, "Options submenu exists");
+	it = mi(opts, "Keep in Panel");
+	check_that(it != nil, "non-persistent app has Keep in Panel");
+	invoke(it);
+	check_that(d->last_kept_flag && eq(d->last_kept_url, app_url),
+	           "Keep in Panel invokes setKept:YES");
+	it = mi(opts, "Open at Login");
+	check_that(it && MSG(long, it, "state") == 1,
+	           "Open at Login reflects current login state");
+	invoke(it);
+	check_that(!d->last_login_flag && eq(d->last_login_url, app_url),
+	           "Open at Login toggles off");
+	it = mi(opts, "Show in Finder");
+	check_that(it != nil, "Show in Finder present in Options");
+	invoke(it);
+	check_that(eq(d->last_revealed_url, app_url),
+	           "Show in Finder calls revealURL");
+	it = mi(opts, "Assign To");
+	check_that(it && !MSG(BOOL, it, "isEnabled"),
+	           "Assign To disabled header present");
+	it = mi(opts, "All Desktops");
+	check_that(it && MSG(long, it, "indentationLevel") == 1 &&
+	                   MSG(long, it, "state") == 1,
+	           "All Desktops checked when bound to AllSpaces");
+	it = mi(opts, "This Desktop");
+	check_that(it && MSG(long, it, "indentationLevel") == 1,
+	           "This Desktop present");
+	invoke(it);
+	check_that(
+		eq_str(d->last_space_uuid, "SP-CUR") &&
+			eq_str(d->last_space_bundle, "com.example.testapp") &&
+			eq(d->last_space_pids, arr_of(1, num_i(555))),
+		"Assign To space click forwards UUID, bundle, and pids");
+
+	check_that(mi(menu, "Show All Windows") != nil,
+	           "Show All Windows present");
+	it = mi(menu, "Hide");
+	check_that(
+		it && !MSG(BOOL, it, "isAlternate") &&
+			!MSG(unsigned long, it, "keyEquivalentModifierMask"),
+		"Hide primary item present with 0 modifiers");
+	it = mi(menu, "Hide Others");
+	check_that(it && MSG(BOOL, it, "isAlternate") &&
+	                   MSG(unsigned long, it,
+	                       "keyEquivalentModifierMask") == MOD_OPTION &&
+	                   MSG(BOOL, it, "isEnabled"),
+	           "Hide Others Option alternate enabled when other apps "
+	           "visible");
+	invoke(it);
+	check_that(eq(d->last_hide_keep, arr_of(1, num_i(555))),
+	           "Hide Others forwards item pids to keep visible");
+	it = mi(menu, "Quit");
+	check_that(
+		it && !MSG(BOOL, it, "isAlternate") &&
+			!MSG(unsigned long, it, "keyEquivalentModifierMask"),
+		"Quit primary item present with 0 modifiers");
+	it = mi(menu, "Force Quit");
+	check_that(it && MSG(BOOL, it, "isAlternate") &&
+	                   MSG(unsigned long, it,
+	                       "keyEquivalentModifierMask") == MOD_OPTION,
+	           "Force Quit Option alternate present");
+	invoke(it);
+	check_that(d->last_force_quit_pid == 555,
+	           "Force Quit dispatches forceQuitPID");
+}
+
+static void
+test_fallback_windows_and_hidden_and_unresponsive(void)
+{
+	id m = dm_create();
+	struct dm_data *d = dm_state(m);
+	id menu, it;
+	pid_t me = getpid();
+
+	check_section("Fallback windows, hidden app, unresponsive app, "
+	              "Hide Others disabled");
+	mak4_assign(&d->apps,
+	            arr_of(1, mk_app(me, "FallbackApp", "com.example.fallback",
+	                             nil, 1, 0)));
+	mak4_assign(
+		&d->windows,
+		dict_of(1, num_i((int)me),
+		        arr_of(2,
+		               dict_of(4, STR("wid"), num_i(71), STR("title"),
+		                       STR("Active Win"), STR("active"),
+		                       mak4_boolean(1), STR("minimized"),
+		                       mak4_boolean(0)),
+		               dict_of(4, STR("wid"), num_i(72), STR("title"),
+		                       STR("Min Win"), STR("active"),
+		                       mak4_boolean(0), STR("minimized"),
+		                       mak4_boolean(1)))));
+	MSG(void, m, "refresh");
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            STR("bundle:com.example.fallback"));
+	it = mi(menu, "Active Win");
+	check_that(it && MSG(long, it, "state") == 1 && MSG(id, it, "image"),
+	           "fallback active window has checkmark and window icon");
+	invoke(it);
+	check_that(d->last_focused_pid == me && d->last_focused_wid == 71,
+	           "clicking fallback window dispatches focusWindowPID:wid:");
+	it = mi(menu, "Min Win");
+	check_that(it && MSG(long, it, "state") == -1 &&
+	                   MSG(id, it, "mixedStateImage"),
+	           "fallback minimized window has mixed diamond state");
+	check_that(!MSG(BOOL, mi(menu, "Hide Others"), "isEnabled"),
+	           "Hide Others disabled when no other visible apps");
+	invoke(mi(menu, "Show All Windows"));
+	check_that(d->last_expose_pid == me,
+	           "Show All Windows invokes showAllWindowsForApp:");
+
+	mak4_assign(&d->apps,
+	            arr_of(1, mk_app(888, "HiddenApp", "com.example.hidden",
+	                             STR("file:///Applications/Hidden.app"), 0,
+	                             1)));
+	MSG(void, m, "refresh");
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            STR("file:///Applications/Hidden.app"));
+	check_that(menu && mi(menu, "Show") && !mi(menu, "Hide") &&
+	                   !mi(menu, "Hide Others"),
+	           "hidden app replaces Hide/Hide Others with Show");
+
+	mak4_assign(
+		&d->apps,
+		arr_of(1, mk_app(777, "HungApp", "com.example.hung",
+		                 STR("file:///Applications/Hung.app"), 0, 0)));
+	mak4_assign(&d->unresp_pids,
+	            MSG1(id, CLS("NSSet"), "setWithObject:", id, num_i(777)));
+	mak4_assign(
+		&d->app_menus,
+		dict_of(1, num_i(777),
+		        arr_of(1, dict_of(2, STR("name"), STR("ShouldSkip"),
+		                          STR("command"), num_i(2)))));
+	mak4_assign(&d->windows,
+	            dict_of(1, num_i(777),
+	                    arr_of(1, dict_of(2, STR("wid"), num_i(77),
+	                                      STR("title"), STR("SkipWin")))));
+	MSG(void, m, "refresh");
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            STR("file:///Applications/Hung.app"));
+	it = mi(menu, "Application Not Responding");
+	check_that(menu && it && !MSG(BOOL, it, "isEnabled"),
+	           "unresponsive app shows disabled Application Not "
+	           "Responding");
+	check_that(menu && !mi(menu, "ShouldSkip") && !mi(menu, "SkipWin"),
+	           "unresponsive app skips app menu and window fallback "
+	           "entries");
+	it = mi(menu, "Force Quit");
+	check_that(menu && !mi(menu, "Quit") && it &&
+	                   !MSG(BOOL, it, "isAlternate"),
+	           "unresponsive app replaces Quit with non-alternate Force "
+	           "Quit");
+}
+
+static void
+test_finder_options_and_relaunch(void)
+{
+	id m = dm_create();
+	struct dm_data *d = dm_state(m);
+	id fid = STR("file:///System/Library/CoreServices/Finder.app");
+	id menu, opts, it;
+
+	check_section("Finder menu parity (Assign To only, no Quit, "
+	              "conditional Relaunch)");
+	mak4_assign(&d->apps,
+	            arr_of(1, mk_app(101, "Finder", "com.apple.finder", fid, 0,
+	                             0)));
+	mak4_assign(&d->managed_spaces,
+	            arr_of(1, mk_disp(mk_sp("SP1", 0, 1),
+	                              arr_of(1, mk_sp("SP1", 0, 1)))));
+	MSG(void, m, "refresh");
+	menu = MSG1(id, m, "contextMenuForItem:", id, fid);
+	check_that(menu && !mi(menu, "Options") && !mi(menu, "Quit") &&
+	                   !mi(menu, "Relaunch"),
+	           "Finder hides Options on 1 space, omits Quit, hides "
+	           "Relaunch without Option");
+	mak4_assign(&d->managed_spaces,
+	            arr_of(1, mk_disp(mk_sp("SP1", 0, 1),
+	                              arr_of(2, mk_sp("SP1", 0, 1),
+	                                     mk_sp("SP2", 0, 2)))));
+	d->mod_flags = MOD_OPTION;
+	menu = MSG1(id, m, "contextMenuForItem:", id, fid);
+	opts = MSG(id, mi(menu, "Options"), "submenu");
+	check_that(opts && mi(opts, "Assign To") &&
+	                   !mi(opts, "Remove from Dock") &&
+	                   !mi(opts, "Keep in Panel") &&
+	                   !mi(opts, "Open at Login") &&
+	                   !mi(opts, "Show in Finder"),
+	           "Finder Options contains only Assign To across multiple "
+	           "spaces");
+	it = mi(menu, "Relaunch");
+	check_that(it && !mi(menu, "Quit"),
+	           "Finder shows Relaunch (never Quit) when Option held");
+	invoke(it);
+	check_that(d->last_relaunch_pid == 101,
+	           "Finder Relaunch dispatches relaunchFinderPID");
+}
+
+static void
+test_non_running_and_other_items(void)
+{
+	id m = dm_create();
+	struct dm_data *d = dm_state(m);
+	id pinned_url = file_url("/Applications/Pinned.app");
+	id dir_url = file_url("/tmp/DocsFolder");
+	id file_url_obj = file_url("/tmp/ReadMe.txt");
+	id web_url = MSG1(id, CLS("NSURL"), "URLWithString:", id,
+	                  STR("https://example.org/"));
+	id menu, opts, it, plug;
+
+	check_section("Non-running app & directory/file/url/spacer tiles");
+	mak4_assign(
+		&d->prefs,
+		dict_of(2, STR("persistent-apps"),
+		        arr_of(2,
+		               dict_of(2, STR("tile-type"), STR("file-tile"),
+		                       STR("tile-data"),
+		                       dict_of(3, STR("bundle-identifier"),
+		                               STR("com.example.pinned"),
+		                               STR("file-label"),
+		                               STR("Pinned"), STR("file-data"),
+		                               dict_of(1, STR("_CFURLString"),
+		                                       MSG(id, pinned_url,
+		                                           "absoluteStrin"
+		                                           "g")))),
+		               dict_of(2, STR("tile-type"), STR("spacer-tile"),
+		                       STR("GUID"), num_i(1234))),
+		        STR("persistent-others"),
+		        arr_of(3,
+		               dict_of(2, STR("tile-type"),
+		                       STR("directory-tile"), STR("tile-data"),
+		                       dict_of(5, STR("file-label"),
+		                               STR("DocsFolder"),
+		                               STR("file-data"),
+		                               dict_of(1, STR("_CFURLString"),
+		                                       MSG(id, dir_url,
+		                                           "absoluteString")),
+		                               STR("arrangement"), num_i(2),
+		                               STR("displayas"), num_i(1),
+		                               STR("showas"), num_i(3))),
+		               dict_of(2, STR("tile-type"), STR("file-tile"),
+		                       STR("tile-data"),
+		                       dict_of(2, STR("file-label"),
+		                               STR("ReadMe"), STR("file-data"),
+		                               dict_of(1, STR("_CFURLString"),
+		                                       MSG(id, file_url_obj,
+		                                           "absoluteStrin"
+		                                           "g")))),
+		               dict_of(2, STR("tile-type"), STR("url-tile"),
+		                       STR("tile-data"),
+		                       dict_of(2, STR("label"), STR("Example"),
+		                               STR("url"),
+		                               dict_of(1, STR("_CFURLString"),
+		                                       MSG(id, web_url,
+		                                           "absoluteStrin"
+		                                           "g")))))));
+	plug = MSG3(id, MSG(id, CLS("NSMenuItem"), "alloc"),
+	            "initWithTitle:action:keyEquivalent:", id,
+	            STR("PluginAction"), SEL, NULL, id, STR(""));
+	mak4_assign(&d->plugins,
+	            dict_of(1, MSG(id, pinned_url, "path"), arr_of(1, plug)));
+	CFRelease(plug);
+	mak4_assign(&d->recents,
+	            dict_of(1, STR("com.example.pinned"),
+	                    arr_of(1, file_url("/tmp/RecentPinned.txt"))));
+	mak4_assign(&d->managed_spaces,
+	            arr_of(1, mk_disp(mk_sp("S1", 0, 1),
+	                              arr_of(2, mk_sp("S1", 0, 1),
+	                                     mk_sp("S2", 0, 2)))));
+	MSG(void, m, "refresh");
+
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            MSG(id, pinned_url, "absoluteString"));
+	check_that(
+		mi(menu, "PluginAction") && mi(menu, "RecentPinned.txt") &&
+			mi(menu, "Options") && mi(menu, "Open") &&
+			!mi(menu, "Show All Windows") && !mi(menu, "Hide") &&
+			!mi(menu, "Quit"),
+		"non-running app shows plugin items, recents, Options, Open "
+		"only");
+	opts = MSG(id, mi(menu, "Options"), "submenu");
+	it = mi(opts, "Remove from Dock");
+	check_that(it != nil, "persistent app has Remove from Dock");
+	invoke(it);
+	check_that(!d->last_kept_flag && eq(d->last_kept_url, pinned_url),
+	           "Remove from Dock calls setKept:NO");
+	check_that(MSG1(id, m, "contextMenuForItem:", id,
+	                STR("persistent-apps:spacer:1234")) == nil,
+	           "spacer returns nil menu");
+
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            MSG(id, dir_url, "absoluteString"));
+	check_that(
+		mi(menu, "Sort by") &&
+			MSG(long, mi(menu, "Date Added"), "state") == 1 &&
+			MSG(long, mi(menu, "Name"), "state") == 0 &&
+			mi(menu, "Display as") &&
+			MSG(long, mi(menu, "Folder"), "state") == 1 &&
+			mi(menu, "View content as") &&
+			MSG(long, mi(menu, "List"), "state") == 1 &&
+			mi(menu, "Open \xe2\x80\x9c"
+			         "DocsFolder\xe2\x80\x9d"),
+		"directory tile exposes Sort by / Display as / View content "
+		"as / Open");
+	invoke(mi(menu, "Name"));
+	check_that(eq_str(d->last_other_key, "arrangement") &&
+	                   eq(d->last_other_val, num_i(1)) &&
+	                   eq(d->last_other_url, dir_url),
+	           "directory sort click calls setOtherOption:value:forURL:");
+	opts = MSG(id, mi(menu, "Options"), "submenu");
+	check_that(
+		opts && mi(opts, "Show in Finder") &&
+			mi(opts, "Remove from Dock"),
+		"directory Options has Remove from Dock and Show in Finder");
+	invoke(mi(opts, "Remove from Dock"));
+	check_that(eq(d->last_removed_other_url, dir_url),
+	           "directory Remove from Dock calls removeOtherURL:");
+
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            MSG(id, file_url_obj, "absoluteString"));
+	opts = MSG(id, mi(menu, "Options"), "submenu");
+	check_that(opts && mi(opts, "Remove from Dock") &&
+	                   mi(opts, "Open at Login") &&
+	                   mi(opts, "Show in Finder") &&
+	                   mi(menu, "Open \xe2\x80\x9c"
+	                            "ReadMe\xe2\x80\x9d"),
+	           "file tile has Options submenu and Open item");
+
+	menu = MSG1(id, m, "contextMenuForItem:", id,
+	            MSG(id, web_url, "absoluteString"));
+	it = mi(menu, "Remove from Dock");
+	check_that(it && !mi(menu, "Options") && mi(menu, "Open"),
+	           "url tile has top-level Remove from Dock and Open");
+	invoke(it);
+	check_that(eq(d->last_removed_other_url, web_url),
+	           "url Remove from Dock calls removeOtherURL:");
+}
+
+int
+main(void)
+{
+	void *pool = objc_autoreleasePoolPush();
+
+	test_app_init(0);
+	test_app_menu_c_helpers();
+	test_window_and_space_c_helpers();
+	test_copy_app_menu_decoding_and_dispatch();
+	test_fallback_windows_and_hidden_and_unresponsive();
+	test_finder_options_and_relaunch();
+	test_non_running_and_other_items();
+	objc_autoreleasePoolPop(pool);
+	return check_finish("dock-menu");
+}

@@ -105,10 +105,6 @@ disabled and stale requests. A single slider forwards increment and decrement,
 preserves the current event and rejects disabled or removed targets. Restoration returns the original window model and view parent.
 The fixture checks zero layer-25 source windows throughout retirement.
 
-**make probe-status-swiftui-accessibility** checks the real retired SwiftUI
-button's metadata, popup action and moved-slot anchoring.
-See [Status SwiftUI Probe](Status-SwiftUI-Probe).
-
 ## See Also
 
 - [Status Lifecycle](Status-Lifecycle)

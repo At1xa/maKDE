@@ -102,7 +102,6 @@ Failed status restoration retains the working owner and refuses replacement.
 
 - `composition-cache.m`, reveal or child replacement — Invalid reveal input preserves the window. Equal frame and visibility returns no change, so no anchor publication is required. Cleanup drops indexed children without removing a view that belongs to another parent.
 
-
 The C modules own process-record maintenance and filter-chain decisions.
 Objective-C owns AppKit rendering and registration.
 

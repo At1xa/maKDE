@@ -26,7 +26,6 @@ An unexpected daemon exit destroys the receive right; the panel restarts the
 Dock and daemon, up to three attempts per panel run.
 `dock-call PORT server-status` reports the current holder.
 
-
 Orientation, workspace and corner getters use a 24-byte header.
 Typed getters add NDR and an int32 key, for 36 bytes.
 Replies contain header, NDR, RetCode and values.
@@ -35,7 +34,6 @@ Typed replies are 44 bytes; orientation 48; workspaces 44; corners 56.
 `CoreDockGetOrientationAndPinning` uses request `0x1790e` and reply `0x17972`.
 `CoreDockGetTileSize` uses `0x1790a`.
 Per-connection subsystem `0xa8750–0xa875a` and Swift subsystem `0x41–0x48` are separate from the bootstrap service.
-
 
 ## Implementation coverage
 

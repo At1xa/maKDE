@@ -79,8 +79,6 @@
 - [Reclaim](Reclaim)
 - [Reveal Recipient](Reveal-Recipient)
 - [Source Audit](Source-Audit)
-- [Status Appearance Probe](Status-Appearance-Probe)
-- [Status SwiftUI Probe](Status-SwiftUI-Probe)
 - [Task Construction Probe](Task-Construction-Probe)
 - [Tests](Tests)
 

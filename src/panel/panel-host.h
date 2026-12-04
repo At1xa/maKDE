@@ -1,12 +1,13 @@
-#ifndef MAK4_PANEL_HOST_H
-#define MAK4_PANEL_HOST_H
-
+/*
+ * Requires ApplicationServices, AppKit and stdint.h in Objective-C, or
+ * ApplicationServices, objc/runtime.h and stdint.h in C.
+ */
+#ifdef __OBJC__
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
-#include <stdint.h>
 
 extern AXError (*mak4_panel_host_ax_copy)(AXUIElementRef, CFStringRef,
-    CFTypeRef *);
+                                          CFTypeRef *);
 
 @interface MAK4PanelHost : NSObject
 @property(nonatomic, readonly) BOOL overviewActive;
@@ -15,10 +16,10 @@ extern AXError (*mak4_panel_host_ax_copy)(AXUIElementRef, CFStringRef,
 @property(nonatomic) BOOL ownsSessionEndpoint;
 
 - (instancetype)initWithRoot:(NSString *)root
-               configuration:(NSDictionary *)configuration;
+	       configuration:(NSDictionary *)configuration;
 - (instancetype)initWithRoot:(NSString *)root
-               configuration:(NSDictionary *)configuration
-                 menubarOnly:(BOOL)menubarOnly;
+	       configuration:(NSDictionary *)configuration
+		 menubarOnly:(BOOL)menubarOnly;
 - (void)start;
 - (void)stop;
 - (NSString *)status;
@@ -50,5 +51,8 @@ extern AXError (*mak4_panel_host_ax_copy)(AXUIElementRef, CFStringRef,
 - (void)startTrayPixels;
 - (double)statusTotal;
 @end
-
+#else
+extern AXError (*mak4_panel_host_ax_copy)(AXUIElementRef, CFStringRef,
+                                          CFTypeRef *);
+Class mak4_panel_host_class(void);
 #endif

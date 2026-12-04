@@ -70,8 +70,6 @@
 | [Reclaim](Reclaim) | Release injection mappings after native worker exit |
 | [Reveal Recipient](Reveal-Recipient) | Check fullscreen reveal delivery outside a tile |
 | [Source Audit](Source-Audit) | Count production code and locate repeated source fragments |
-| [Status Appearance Probe](Status-Appearance-Probe) | Verify appearance changes in retired SwiftUI items |
-| [Status SwiftUI Probe](Status-SwiftUI-Probe) | Check SwiftUI status models without server windows |
 | [Task Construction Probe](Task-Construction-Probe) | Measure task-view construction without windows |
 | [Tests](Tests) | Run and write the tests |
 | [Dock Allocation](Dock-Allocation) | Refuse native strip objects before allocation |

@@ -15,9 +15,10 @@ enum { MAK4_KAWASE_OFF, MAK4_KAWASE_PASSIVE, MAK4_KAWASE_ACTIVE };
 typedef void (*Mak4KawasePatch)(uint32_t *address, const uint32_t *words,
                                 size_t count);
 
-/* KWin's Effect-blur settings (kwinrc), applied to every blurred backdrop. */
+/* KWin's Effect-blur and Background Contrast settings (milli-units for
+ * saturation, contrast and intensity; 1000 is identity). */
 struct Mak4KawaseSettings {
-	int strength, saturation, noise;
+	int strength, saturation, noise, contrast, intensity;
 };
 
 /* Each returns NULL, or why nothing changed; reports go to out. */

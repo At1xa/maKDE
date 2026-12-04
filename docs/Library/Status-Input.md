@@ -46,4 +46,3 @@ an event. UTF-8 interpretation remains part of Cocoa event construction.
 ## See Also
 
 - [Status Items](Status-Items)
-- [Status SwiftUI Probe](Status-SwiftUI-Probe)

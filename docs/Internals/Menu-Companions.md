@@ -185,7 +185,6 @@ placement, missing session links and tracing saturation.
 The own-process patch probe supplies a fixture reveal reader because its
 synthetic Space has no WindowServer session.
 
-
 Live result with a physical mouse and the outputs retired:
 
 1. The native reveal fires when the pointer reaches the top edge.

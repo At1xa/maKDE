@@ -1504,54 +1504,92 @@ render_layer(const struct kde_svg *svg, cairo_t *cr, const char *sub,
 	return ok ? 1 : 0;
 }
 
-static int
-quant_chan(float v, float bias)
+static float
+clamp_unit(float v)
 {
-	return v <= 0.0f ? 0 :
-	       v >= 1.0f ? 255 :
-	                   clamp_u8((int)floorf(v * 255.0f + bias));
+	return !(v > 0.0f) ? 0.0f : (v >= 1.0f ? 1.0f : v);
 }
 
 static void
-dither_rgba128f_to_argb32(cairo_surface_t *src, cairo_surface_t *dst)
+unpremul_px(const float p[4], float out[4])
 {
-	static const unsigned char b4[16] = { 0, 8,  2, 10, 12, 4, 14, 6,
-	                                      3, 11, 1, 9,  15, 7, 13, 5 };
+	float a = clamp_unit(p[3]);
+	int c;
+
+	if (a < 0.5f / 65535.0f) {
+		out[0] = out[1] = out[2] = out[3] = 0.0f;
+		return;
+	}
+	for (c = 0; c < 3; c++)
+		out[c] = clamp_unit(p[c] / p[3]);
+	out[3] = a;
+}
+
+static int
+rgba128f_is_exact_u8(cairo_surface_t *surf)
+{
+	int w = cairo_image_surface_get_width(surf);
+	int h = cairo_image_surface_get_height(surf);
+	int ss = cairo_image_surface_get_stride(surf) / (int)sizeof(float);
+	const float *sp;
+	int x, y, c;
+
+	cairo_surface_flush(surf);
+	sp = (const float *)cairo_image_surface_get_data(surf);
+	for (y = 0; y < h; y++) {
+		const float *row = sp + y * ss;
+
+		for (x = 0; x < w; x++) {
+			float u[4], a8;
+
+			unpremul_px(row + x * 4, u);
+			a8 = u[3] * 255.0f;
+			if (a8 > 1e-3f && a8 < 255.0f - 1e-3f)
+				return 0;
+			for (c = 0; c < 3; c++) {
+				float v = u[c] * 255.0f;
+
+				if (fabsf(v - roundf(v)) > 1e-3f)
+					return 0;
+			}
+		}
+	}
+	return 1;
+}
+
+static void
+rgba128f_to_argb32(cairo_surface_t *src, cairo_surface_t *dst)
+{
 	int w = cairo_image_surface_get_width(src);
 	int h = cairo_image_surface_get_height(src);
 	int ss = cairo_image_surface_get_stride(src) / (int)sizeof(float);
 	int ds = cairo_image_surface_get_stride(dst);
-	const float *sp, *px;
+	const float *sp;
 	unsigned char *dp;
-	int unif = 1, x, y, c;
+	int x, y, c;
 
 	cairo_surface_flush(src);
 	sp = (const float *)cairo_image_surface_get_data(src);
 	dp = cairo_image_surface_get_data(dst);
-	for (y = 0; y < h && unif; y++)
-		for (x = 0, px = sp + y * ss; x < w && unif; x++, px += 4)
-			for (c = 0; c < 4 && unif; c++)
-				unif = fabsf(px[c] - sp[c]) <= 1e-5f;
 	for (y = 0; y < h; y++) {
 		const float *srow = sp + y * ss;
 		unsigned char *drow = dp + y * ds;
 
 		for (x = 0; x < w; x++) {
-			const float *p = srow + x * 4;
-			int bi = b4[((y & 3) << 2) | (x & 3)];
-			float bias = unif ? 0.5f : ((float)bi + 0.5f) / 16.0f;
+			float u[4];
 			uint32_t out = 0;
-			int ch[4];
+			int a, ch[3];
 
-			if (p[3] > 0.0f &&
-			    (ch[3] = quant_chan(p[3], bias)) > 0) {
+			unpremul_px(srow + x * 4, u);
+			a = clamp_u8((int)lroundf(u[3] * 255.0f));
+			if (a > 0) {
 				for (c = 0; c < 3; c++)
-					ch[c] = (quant_chan(p[c] / p[3],
-					                    bias) *
-					                 ch[3] +
+					ch[c] = (clamp_u8((int)lroundf(
+							 u[c] * 255.0f)) *
+					                 a +
 					         127) /
 					        255;
-				out = ((uint32_t)ch[3] << 24) |
+				out = ((uint32_t)a << 24) |
 				      ((uint32_t)ch[0] << 16) |
 				      ((uint32_t)ch[1] << 8) | (uint32_t)ch[2];
 			}
@@ -1559,6 +1597,129 @@ dither_rgba128f_to_argb32(cairo_surface_t *src, cairo_surface_t *dst)
 		}
 	}
 	cairo_surface_mark_dirty(dst);
+}
+
+static void
+put_be32(unsigned char dst[4], uint32_t v)
+{
+	dst[0] = (unsigned char)(v >> 24);
+	dst[1] = (unsigned char)(v >> 16);
+	dst[2] = (unsigned char)(v >> 8);
+	dst[3] = (unsigned char)(v & 0xff);
+}
+
+static int
+write_png_chunk(FILE *fp, const char type[4], const unsigned char *data,
+                size_t len)
+{
+	unsigned char hdr[8], tail[4];
+	uLong crc;
+	size_t off;
+
+	if (len > 0x7fffffffU)
+		return 0;
+	put_be32(hdr, (uint32_t)len);
+	memcpy(hdr + 4, type, 4);
+	crc = crc32(0L, Z_NULL, 0);
+	crc = crc32(crc, (const Bytef *)type, 4);
+	for (off = 0; off < len;) {
+		uInt step = len - off > 0x40000000U ? 0x40000000U :
+		                                      (uInt)(len - off);
+
+		crc = crc32(crc, data + off, step);
+		off += step;
+	}
+	put_be32(tail, (uint32_t)crc);
+	return fwrite(hdr, 1, 8, fp) == 8 &&
+	       (len == 0 || fwrite(data, 1, len, fp) == len) &&
+	       fwrite(tail, 1, 4, fp) == 4;
+}
+
+static uint16_t
+quant_u16(float v)
+{
+	long q = lround((double)clamp_unit(v) * 65535.0);
+
+	return q <= 0 ? 0 : (q >= 65535 ? 65535 : (uint16_t)q);
+}
+
+static int
+write_png_rgba16(cairo_surface_t *surf, const char *out_path)
+{
+	static const unsigned char sig[8] = { 0x89, 0x50, 0x4e, 0x47,
+	                                      0x0d, 0x0a, 0x1a, 0x0a };
+	static const unsigned char srgb[1] = { 0 };
+	int w = cairo_image_surface_get_width(surf);
+	int h = cairo_image_surface_get_height(surf);
+	int ss = cairo_image_surface_get_stride(surf) / (int)sizeof(float);
+	const float *sp;
+	unsigned char *raw = NULL, *zbuf = NULL, ihdr[13];
+	size_t row_len, raw_len;
+	uLongf zlen;
+	FILE *fp = NULL;
+	int x, y, c, ok = 0;
+
+	if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
+		return 0;
+	row_len = 1 + (size_t)w * 8;
+	raw_len = (size_t)h * row_len;
+	if (!(raw = malloc(raw_len)))
+		return 0;
+	cairo_surface_flush(surf);
+	sp = (const float *)cairo_image_surface_get_data(surf);
+	for (y = 0; y < h; y++) {
+		const float *srow = sp + y * ss;
+		unsigned char *dst = raw + (size_t)y * row_len;
+		unsigned char prev[8] = { 0 };
+
+		*dst++ = 1;
+		for (x = 0; x < w; x++, dst += 8) {
+			float u[4];
+			unsigned char cur[8];
+
+			unpremul_px(srow + x * 4, u);
+			for (c = 0; c < 4; c++) {
+				uint16_t v = quant_u16(u[c]);
+
+				cur[c * 2] = (unsigned char)(v >> 8);
+				cur[c * 2 + 1] = (unsigned char)(v & 0xff);
+			}
+			for (c = 0; c < 8; c++) {
+				dst[c] = (unsigned char)(cur[c] - prev[c]);
+				prev[c] = cur[c];
+			}
+		}
+	}
+	zlen = compressBound((uLong)raw_len);
+	if (!(zbuf = malloc((size_t)zlen)) ||
+	    compress2(zbuf, &zlen, raw, (uLong)raw_len,
+	              Z_DEFAULT_COMPRESSION) != Z_OK)
+		goto out;
+	put_be32(ihdr, (uint32_t)w);
+	put_be32(ihdr + 4, (uint32_t)h);
+	ihdr[8] = 16;
+	ihdr[9] = 6;
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+	if (!(fp = fopen(out_path, "wb")))
+		goto out;
+	ok = fwrite(sig, 1, sizeof(sig), fp) == sizeof(sig) &&
+	     write_png_chunk(fp, "IHDR", ihdr, sizeof(ihdr)) &&
+	     write_png_chunk(fp, "sRGB", srgb, sizeof(srgb)) &&
+	     write_png_chunk(fp, "IDAT", zbuf, (size_t)zlen) &&
+	     write_png_chunk(fp, "IEND", NULL, 0);
+	if (fclose(fp) != 0)
+		ok = 0;
+	fp = NULL;
+	if (!ok)
+		unlink(out_path);
+out:
+	if (fp)
+		fclose(fp);
+	free(zbuf);
+	free(raw);
+	return ok;
 }
 
 static int
@@ -1610,39 +1771,38 @@ paint_fit(const struct kde_svg *svg, cairo_t *cr, const char *sub,
 }
 
 static void
-mirror_surface_h(cairo_surface_t *surf)
+mirror_rgba128f_h(cairo_surface_t *surf)
 {
 	int w = cairo_image_surface_get_width(surf);
 	int h = cairo_image_surface_get_height(surf);
-	int ss = cairo_image_surface_get_stride(surf) / 4, y, x;
-	uint32_t *d, t;
+	int ss = cairo_image_surface_get_stride(surf) / (int)sizeof(float);
+	float *d, t;
+	int y, x, c;
 
 	cairo_surface_flush(surf);
-	d = (uint32_t *)cairo_image_surface_get_data(surf);
+	d = (float *)cairo_image_surface_get_data(surf);
 	for (y = 0; y < h; y++, d += ss)
-		for (x = 0; x < w / 2; x++) {
-			t = d[x];
-			d[x] = d[w - 1 - x];
-			d[w - 1 - x] = t;
-		}
+		for (x = 0; x < w / 2; x++)
+			for (c = 0; c < 4; c++) {
+				t = d[x * 4 + c];
+				d[x * 4 + c] = d[(w - 1 - x) * 4 + c];
+				d[(w - 1 - x) * 4 + c] = t;
+			}
 	cairo_surface_mark_dirty(surf);
 }
 
 static cairo_surface_t *
-render_dithered_surface(const struct kde_svg *svg, const char *sub,
-                        struct kde_rect r, struct kde_rect dst, int pw, int ph,
-                        int mirror_h)
+render_float_surface(const struct kde_svg *svg, const char *sub,
+                     struct kde_rect r, struct kde_rect dst, int pw, int ph,
+                     int mirror_h)
 {
-	cairo_surface_t *fsurf, *asurf;
+	cairo_surface_t *fsurf;
 	cairo_t *fcr;
 	int ok;
 
 	fsurf = cairo_image_surface_create(CAIRO_FORMAT_RGBA128F, pw, ph);
-	asurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw, ph);
-	if (cairo_surface_status(fsurf) != CAIRO_STATUS_SUCCESS ||
-	    cairo_surface_status(asurf) != CAIRO_STATUS_SUCCESS) {
+	if (cairo_surface_status(fsurf) != CAIRO_STATUS_SUCCESS) {
 		cairo_surface_destroy(fsurf);
-		cairo_surface_destroy(asurf);
 		return NULL;
 	}
 	fcr = cairo_create(fsurf);
@@ -1650,14 +1810,11 @@ render_dithered_surface(const struct kde_svg *svg, const char *sub,
 	cairo_destroy(fcr);
 	if (!ok) {
 		cairo_surface_destroy(fsurf);
-		cairo_surface_destroy(asurf);
 		return NULL;
 	}
-	dither_rgba128f_to_argb32(fsurf, asurf);
-	cairo_surface_destroy(fsurf);
 	if (mirror_h)
-		mirror_surface_h(asurf);
-	return asurf;
+		mirror_rgba128f_h(fsurf);
+	return fsurf;
 }
 
 int
@@ -1666,7 +1823,7 @@ kde_svg_paint(const struct kde_svg *svg, cairo_t *cr, const char *id,
 {
 	struct kde_rect r, td;
 	char sub[512];
-	cairo_surface_t *asurf;
+	cairo_surface_t *fsurf, *asurf;
 	int tw, th;
 
 	if (!svg || !cr || !id || !*id || dst.w <= 0.0 || dst.h <= 0.0 ||
@@ -1677,14 +1834,24 @@ kde_svg_paint(const struct kde_svg *svg, cairo_t *cr, const char *id,
 	th = (int)ceil(dst.h);
 	if (tw >= 1 && tw <= 4096 && th >= 1 && th <= 4096) {
 		td = (struct kde_rect){ 0.0, 0.0, dst.w, dst.h };
-		if ((asurf = render_dithered_surface(svg, sub, r, td, tw, th,
-		                                     0))) {
-			cairo_save(cr);
-			cairo_set_source_surface(cr, asurf, dst.x, dst.y);
-			cairo_paint(cr);
-			cairo_restore(cr);
+		if ((fsurf = render_float_surface(svg, sub, r, td, tw, th,
+		                                  0))) {
+			asurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32,
+			                                   tw, th);
+			if (cairo_surface_status(asurf) ==
+			    CAIRO_STATUS_SUCCESS) {
+				rgba128f_to_argb32(fsurf, asurf);
+				cairo_save(cr);
+				cairo_set_source_surface(cr, asurf, dst.x,
+				                         dst.y);
+				cairo_paint(cr);
+				cairo_restore(cr);
+				cairo_surface_destroy(asurf);
+				cairo_surface_destroy(fsurf);
+				return 1;
+			}
 			cairo_surface_destroy(asurf);
-			return 1;
+			cairo_surface_destroy(fsurf);
 		}
 	}
 	return paint_fit(svg, cr, sub, r, dst);
@@ -1698,8 +1865,8 @@ kde_svg_render_png(const struct kde_svg *svg, const char *id, int w, int h,
 	int pw = w > 1 ? w : 1, ph = h > 1 ? h : 1;
 	struct kde_rect r, dst;
 	char sub[512];
-	cairo_surface_t *asurf;
-	cairo_status_t st;
+	cairo_surface_t *fsurf, *asurf;
+	int ok;
 
 	if (!svg || !id || !*id || !out_path || !kde_svg_bounds(svg, id, &r) ||
 	    r.w <= 0.0 || r.h <= 0.0)
@@ -1709,12 +1876,25 @@ kde_svg_render_png(const struct kde_svg *svg, const char *id, int w, int h,
 	if (dst.w <= 0.0 || dst.h <= 0.0)
 		return 0;
 	format_sub(sub, sizeof(sub), id);
-	if (!(asurf = render_dithered_surface(svg, sub, r, dst, pw, ph,
-	                                      mirror_h)))
+	if (!(fsurf = render_float_surface(svg, sub, r, dst, pw, ph,
+	                                   mirror_h)))
 		return 0;
-	st = cairo_surface_write_to_png(asurf, out_path);
-	cairo_surface_destroy(asurf);
-	return st == CAIRO_STATUS_SUCCESS;
+	if (rgba128f_is_exact_u8(fsurf)) {
+		asurf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, pw,
+		                                   ph);
+		if (cairo_surface_status(asurf) == CAIRO_STATUS_SUCCESS) {
+			rgba128f_to_argb32(fsurf, asurf);
+			ok = cairo_surface_write_to_png(asurf, out_path) ==
+			     CAIRO_STATUS_SUCCESS;
+		} else {
+			ok = 0;
+		}
+		cairo_surface_destroy(asurf);
+	} else {
+		ok = write_png_rgba16(fsurf, out_path);
+	}
+	cairo_surface_destroy(fsurf);
+	return ok;
 }
 
 static int

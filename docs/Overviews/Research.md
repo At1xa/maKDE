@@ -6,8 +6,6 @@ Exact-build native analysis and project-owned REA wrappers.
 
 `scripts/rea-session PLAN.json OUTPUT_DIRECTORY`
 
-`scripts/rea-swiftc [SWIFTC_ARGUMENT ...]`
-
 `scripts/rea-control-center [OUTPUT_DIRECTORY] [--placement]`
 
 `scripts/reverse setup|extract|ui`
@@ -39,8 +37,6 @@ checkout location is derived from the wrapper's path.
 
 - `build/objc-address`: Resolves implementations and image UUIDs without invoking the selected method.
   `build/appkit-selectors` reports runtime encodings.
-
-- `scripts/rea-swiftc`: Supplies the SDK and local module-map overlay.
 
 Tool dependencies and extracted images live in directories under `$MAK4_RESEARCH/local`:
 rea, kde, binaries, projects, decompiled and tools. Save current probe artifacts

@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 9, 2026
 .Dt MAK4 1
 .Os mak4
 .Sh NAME
@@ -89,6 +89,18 @@ With
 also prints native retirement metrics (\f(CRmenubarOutputs\fR, \f(CRmenuBarAgentWindows\fR, \f(CRshownStatusWindows\fR, \f(CRcontrolCentreStatusWindows\fR, \f(CRretiredClocks\fR).
 .It Nm Fl p Cm size Op Ar POINTS
 Read or save panel thickness from 20 to 256 points (default 48).
+Reloads an active panel when updated.
+.It Nm Fl p Cm opacity Op Cm adaptive|translucent|opaque
+Read or save panel opacity mode (default \f(CRadaptive\fR).
+Reloads an active panel when updated.
+.It Nm Fl p Cm blur Op Ar STRENGTH | Cm off
+Read or save KWin blur strength from 0 to 15 (default 15).
+Reloads an active panel when updated.
+.It Nm Fl p Cm noise Op Ar STRENGTH
+Read or save KWin blur noise strength from 0 to 14 (default 5).
+Reloads an active panel when updated.
+.It Nm Fl p Cm contrast Op Cm 1|0|reset | Ar CONTRAST Ar INTENSITY Ar SATURATION
+Read, toggle, reset or override Background Contrast values from 0 to 10.
 Reloads an active panel when updated.
 .It Nm Fl m Op Cm 1|0|-s
 Control the standalone 24 pt KDE top bar configured by
@@ -275,6 +287,9 @@ mak4 -f preferences -s
 mak4 -b 1 Finder
 mak4 -t --icons 1 Finder
 mak4 -p size 64
+mak4 -p opacity translucent
+mak4 -p blur off
+mak4 -p contrast 0.3 0.5 1.9
 mak4 0
 .Ed
 .Sh SEE ALSO

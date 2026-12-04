@@ -88,7 +88,6 @@ Read in this order for current work:
 
 - [Panel](Panel) — The panel host.
 
-
 - [Terms](Terms) — Words the manuals use.
 
 - [Implementation](Implementation) — Implementation map and ownership.
@@ -131,8 +130,6 @@ Read in this order for current work:
 
 - [Tests](Tests) — Run and write the tests.
 
-- [Status SwiftUI Probe](Status-SwiftUI-Probe) — Check SwiftUI status models without server windows.
-
 ### Internals
 
 - [Dock Allocation](Dock-Allocation) — Refuse native strip objects before allocation.
@@ -152,4 +149,3 @@ Read in this order for current work:
 - [Finder Icons](Finder-Icons) — Finder URL factory hooks and IconFoundation bitmap layouts.
 
 Analysis programs are in the checkout's `scripts/`; their output goes to `build/probe/`.
-

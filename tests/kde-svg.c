@@ -65,6 +65,124 @@ write_rel(const char *dir, const char *rel, const char *txt)
 	free(p);
 }
 
+static uint32_t
+get_be32(const unsigned char *p)
+{
+	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+	       ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+
+static int
+inspect_png(const char *path, int *out_w, int *out_h, int *out_bpc,
+            int *out_ct, uint16_t **out_rgba16)
+{
+	static const unsigned char sig[8] = { 0x89, 0x50, 0x4e, 0x47,
+	                                      0x0d, 0x0a, 0x1a, 0x0a };
+	unsigned char *buf = NULL, *idat = NULL, *raw = NULL;
+	size_t len = 0, pos = 8, idat_len = 0, row_len, raw_len;
+	uLongf dest_len;
+	uint16_t *px = NULL;
+	FILE *fp;
+	long fsz;
+	int w = 0, h = 0, bpc = 0, ct = 0, ok = 0, y, x, c;
+
+	if (out_rgba16)
+		*out_rgba16 = NULL;
+	if (!(fp = fopen(path, "rb")))
+		return 0;
+	if (fseek(fp, 0, SEEK_END) != 0 || (fsz = ftell(fp)) < 33 ||
+	    fseek(fp, 0, SEEK_SET) != 0) {
+		fclose(fp);
+		return 0;
+	}
+	len = (size_t)fsz;
+	buf = emalloc(len);
+	if (fread(buf, 1, len, fp) != len) {
+		fclose(fp);
+		free(buf);
+		return 0;
+	}
+	fclose(fp);
+	if (memcmp(buf, sig, sizeof(sig)) != 0)
+		goto done;
+	while (pos + 12 <= len) {
+		uint32_t clen = get_be32(buf + pos);
+		const unsigned char *type = buf + pos + 4;
+		const unsigned char *data = buf + pos + 8;
+		uLong crc;
+
+		if (pos + 12 + (size_t)clen > len)
+			goto done;
+		crc = crc32(0L, Z_NULL, 0);
+		crc = crc32(crc, type, 4 + (uInt)clen);
+		if ((uint32_t)crc != get_be32(data + clen))
+			goto done;
+		if (!memcmp(type, "IHDR", 4) && clen == 13) {
+			w = (int)get_be32(data);
+			h = (int)get_be32(data + 4);
+			bpc = data[8];
+			ct = data[9];
+		} else if (!memcmp(type, "IDAT", 4) && clen > 0) {
+			idat = erealloc(idat, idat_len + clen);
+			memcpy(idat + idat_len, data, clen);
+			idat_len += clen;
+		} else if (!memcmp(type, "IEND", 4)) {
+			ok = (w > 0 && h > 0);
+			break;
+		}
+		pos += 12 + (size_t)clen;
+	}
+	if (!ok || !out_rgba16 || bpc != 16 || ct != 6 || idat_len == 0)
+		goto done;
+	row_len = 1 + (size_t)w * 8;
+	raw_len = (size_t)h * row_len;
+	raw = emalloc(raw_len);
+	dest_len = (uLongf)raw_len;
+	if (uncompress(raw, &dest_len, idat, (uLong)idat_len) != Z_OK ||
+	    dest_len != raw_len) {
+		ok = 0;
+		goto done;
+	}
+	px = emalloc((size_t)w * (size_t)h * 4 * sizeof(*px));
+	for (y = 0; y < h; y++) {
+		unsigned char *row = raw + (size_t)y * row_len;
+		unsigned char filt = row[0], *d = row + 1;
+
+		if (filt != 0 && filt != 1) {
+			ok = 0;
+			goto done;
+		}
+		if (filt == 1)
+			for (x = 8; x < w * 8; x++)
+				d[x] = (unsigned char)(d[x] + d[x - 8]);
+		for (x = 0; x < w; x++)
+			for (c = 0; c < 4; c++) {
+				size_t bi = (size_t)x * 8 + (size_t)c * 2;
+
+				px[((size_t)y * (size_t)w + (size_t)x) * 4 +
+				   (size_t)c] =
+					(uint16_t)(((uint16_t)d[bi] << 8) |
+					           d[bi + 1]);
+			}
+	}
+	*out_rgba16 = px;
+	px = NULL;
+done:
+	if (out_w)
+		*out_w = w;
+	if (out_h)
+		*out_h = h;
+	if (out_bpc)
+		*out_bpc = bpc;
+	if (out_ct)
+		*out_ct = ct;
+	free(px);
+	free(raw);
+	free(idat);
+	free(buf);
+	return ok;
+}
+
 static void
 pixel_argb(cairo_surface_t *surf, int x, int y, int *a, int *r, int *g, int *b)
 {
@@ -378,17 +496,21 @@ main(void)
 		free(css);
 	}
 
-	check_section("Cropped stretch, Bayer dither and theme fallback");
+	check_section("Cropped stretch, 16-bit PNG export and theme fallback");
 	{
-		char cp[PATH_MAX], cpng[PATH_MAX], kd[PATH_MAX];
+		char cp[PATH_MAX], cpng[PATH_MAX], mpng[PATH_MAX];
+		char kpng[PATH_MAX], kd[PATH_MAX];
 		struct kde_svg *csvg, *lsvg;
 		cairo_surface_t *cs;
 		struct vec ch = { 0 };
-		int y, run = 0, max_run = 0, a0, r0, g0, b0, a1, r1, g1, b1;
-		int prev_r = -1;
+		uint16_t *px16 = NULL, *mpx16 = NULL;
+		int y, x, pw, ph, bpc, ct, rev = 0, flat_row = 1, alpha_ok = 1;
+		int a0, r0, g0, b0;
 
 		snprintf(cp, sizeof(cp), "%s/crop.svg", root);
 		snprintf(cpng, sizeof(cpng), "%s/crop.png", root);
+		snprintf(mpng, sizeof(mpng), "%s/mirror.png", root);
+		snprintf(kpng, sizeof(kpng), "%s/mask.png", root);
 		mak4_write_text(
 			cp,
 			"<svg xmlns=\"http://www.w3.org/2000/svg\" "
@@ -397,32 +519,102 @@ main(void)
 			"x2=\"0\" y2=\"1\"><stop offset=\"0\" "
 			"stop-color=\"#fff\" stop-opacity=\"0.7\"/>"
 			"<stop offset=\"1\" stop-color=\"#000\" "
+			"stop-opacity=\"0.7\"/></linearGradient>"
+			"<linearGradient id=\"gh\" x1=\"0\" y1=\"0\" "
+			"x2=\"1\" y2=\"0\"><stop offset=\"0\" "
+			"stop-color=\"#fff\" stop-opacity=\"0.7\"/>"
+			"<stop offset=\"1\" stop-color=\"#000\" "
 			"stop-opacity=\"0.7\"/></linearGradient></defs>"
 			"<rect x=\"0\" y=\"0\" width=\"18\" height=\"40\" "
 			"fill=\"#ff0000\"/>"
 			"<rect id=\"north-center\" x=\"18.25\" y=\"5.5\" "
-			"width=\"5\" height=\"7\" fill=\"url(#g)\"/></svg>");
+			"width=\"5\" height=\"7\" fill=\"url(#g)\"/>"
+			"<rect id=\"horiz\" x=\"30\" y=\"5\" "
+			"width=\"10\" height=\"8\" fill=\"url(#gh)\"/>"
+			"<rect id=\"mask-center\" x=\"50\" y=\"5\" "
+			"width=\"10\" height=\"8\" fill=\"#000000\"/></svg>");
 		csvg = kde_svg_open_css(cp, NULL);
 		check_that(csvg && kde_svg_render_png(csvg, "north-center",
 		                                      2048, 256, cpng, 0,
 		                                      NULL),
 		           "renders 2048x256 cropped gradient piece");
-		cs = cairo_image_surface_create_from_png(cpng);
-		pixel_argb(cs, 0, 0, &a0, &r0, &g0, &b0);
-		pixel_argb(cs, 0, 255, &a1, &r1, &g1, &b1);
-		for (y = 0; y < 256; y++) {
-			int a, r, g, b;
+		check_that(inspect_png(cpng, &pw, &ph, &bpc, &ct, &px16) &&
+		                   pw == 2048 && ph == 256 && bpc == 16 &&
+		                   ct == 6 && px16 != NULL,
+		           "gradient piece writes valid 16-bit RGBA PNG");
+		if (px16) {
+			uint16_t prev = px16[1024 * 4];
 
-			pixel_argb(cs, 1024, y, &a, &r, &g, &b);
-			run = (r == prev_r) ? run + 1 : 1;
-			if (run > max_run)
-				max_run = run;
-			prev_r = r;
+			for (y = 0; y < 256; y++) {
+				size_t row = (size_t)y * 2048 * 4;
+				uint16_t cur = px16[row + 1024 * 4];
+
+				if (cur > prev)
+					rev++;
+				prev = cur;
+				for (x = 0; x < 16; x++) {
+					size_t i = row + (size_t)x * 4;
+
+					if (px16[i] != px16[row] ||
+					    px16[i + 3] != px16[row + 3])
+						flat_row = 0;
+				}
+				if (abs((int)px16[row + 3] - 45875) > 2)
+					alpha_ok = 0;
+			}
+			check_that(rev == 0 && flat_row && alpha_ok &&
+			                   abs((int)px16[0] - (int)px16[2]) <=
+			                           1 &&
+			                   px16[0] > 64000 &&
+			                   px16[(size_t)255 * 2048 * 4] < 2000,
+			           "16-bit PNG has 0 reversals, exact 0.7 "
+			           "alpha, zero halo, zero Bayer pattern");
+			free(px16);
 		}
-		check_that(a0 >= 175 && a0 <= 185 && abs(r0 - b0) <= 1 &&
-		                   r0 > 165 && r1 < 15 && max_run < 48,
-		           "2048x256 cropped render has zero halo and Bayer "
-		           "dithering");
+		cs = cairo_image_surface_create_from_png(cpng);
+		check_that(cairo_surface_status(cs) == CAIRO_STATUS_SUCCESS &&
+		                   cairo_image_surface_get_format(cs) ==
+		                           CAIRO_FORMAT_RGBA128F &&
+		                   cairo_image_surface_get_width(cs) == 2048 &&
+		                   cairo_image_surface_get_height(cs) == 256,
+		           "libpng/cairo decodes written 16-bit PNG as "
+		           "RGBA128F");
+		if (cairo_surface_status(cs) == CAIRO_STATUS_SUCCESS &&
+		    cairo_image_surface_get_format(cs) ==
+		            CAIRO_FORMAT_RGBA128F) {
+			const float *fp =
+				(const float *)cairo_image_surface_get_data(
+					cs);
+			int fs = cairo_image_surface_get_stride(cs) /
+			         (int)sizeof(float);
+
+			check_that(fabsf(fp[3] - 0.7f) < 0.002f &&
+			                   fp[0] > 0.65f &&
+			                   fp[255 * fs] < 0.05f,
+			           "libpng/cairo RGBA128F pixels match 0.7 "
+			           "alpha gradient");
+		}
+		cairo_surface_destroy(cs);
+
+		check_that(kde_svg_render_png(csvg, "horiz", 64, 16, mpng, 1,
+		                              NULL) &&
+		                   inspect_png(mpng, &pw, &ph, &bpc, &ct,
+		                               &mpx16) &&
+		                   bpc == 16 && mpx16 != NULL &&
+		                   mpx16[0] < 2000 && mpx16[63 * 4] > 64000,
+		           "mirror_h flips RGBA128F 16-bit gradient cleanly");
+		free(mpx16);
+
+		check_that(
+			kde_svg_render_png(csvg, "mask-center", 64, 16, kpng,
+			                   0, NULL) &&
+				inspect_png(kpng, &pw, &ph, &bpc, &ct, NULL) &&
+				bpc == 8,
+			"exact 8-bit opaque mask keeps 8-bit PNG output");
+		cs = cairo_image_surface_create_from_png(kpng);
+		pixel_argb(cs, 32, 8, &a0, &r0, &g0, &b0);
+		check_that(a0 == 255 && r0 == 0 && g0 == 0 && b0 == 0,
+		           "8-bit mask preserves exact opaque black pixels");
 		cairo_surface_destroy(cs);
 		kde_svg_close(csvg);
 

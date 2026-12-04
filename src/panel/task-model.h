@@ -1,12 +1,11 @@
-/* Requires AppKit and stdint.h. Model updates run on the main thread. */
-#ifndef MAK4_TASK_MODEL_H
-#define MAK4_TASK_MODEL_H
-
+/* Requires AppKit and stdint.h in Objective-C, or objc/runtime.h and
+ * stdint.h in C. Model updates run on the main thread. */
 struct mak4_task_model_state {
 	uint64_t generation;
 	int structural;
 };
 
+#ifdef __OBJC__
 @protocol MAK4TaskModelSource
 - (NSArray *)snapshot;
 - (NSArray *)items;
@@ -16,8 +15,12 @@ struct mak4_task_model_state {
 
 void mak4_task_model_changed(struct mak4_task_model_state *state);
 void mak4_task_model_notice(struct mak4_task_model_state *state,
-    NSString *name);
+                            NSString *name);
 int mak4_task_model_prepare(struct mak4_task_model_state *state,
-    id<MAK4TaskModelSource> source, NSArray **next);
-
+                            id<MAK4TaskModelSource> source, NSArray **next);
+#else
+void mak4_task_model_changed(struct mak4_task_model_state *state);
+void mak4_task_model_notice(struct mak4_task_model_state *state, id name);
+int mak4_task_model_prepare(struct mak4_task_model_state *state, id source,
+                            id *next);
 #endif

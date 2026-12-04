@@ -26,7 +26,7 @@
 #include "util.h"
 
 #define LEN(a) (sizeof(a) / sizeof(*(a)))
-#define CACHE_TAG "v6.8.4"
+#define CACHE_TAG "v6.8.4-16b"
 
 extern char **environ;
 

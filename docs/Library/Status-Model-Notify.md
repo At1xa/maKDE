@@ -26,4 +26,3 @@ A view without the requested callback still forwards notification to its childre
 ## See Also
 
 - [Status Lifecycle](Status-Lifecycle)
-- [Status SwiftUI Probe](Status-SwiftUI-Probe)

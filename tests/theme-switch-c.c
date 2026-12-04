@@ -381,6 +381,7 @@ test_accent_and_tarballs(void)
 	      hex[0] == '\0');
 	CHECK(parse_accent_spec("#12345z", &has, hex, rgb) < 0);
 	CHECK(parse_accent_spec("256,0,0", &has, hex, rgb) < 0);
+	CHECK(!strcmp(CACHE_TAG, "v6.8.4-16b"));
 	for (i = 0; i < LEN(tars); i++) {
 		s = find_tarball(tars[i][0]);
 		CHECK(s && !strcmp(s->ver, tars[i][1]) &&
@@ -590,6 +591,16 @@ test_export_cache_and_reload(const char *tmp)
 	jfree(mj);
 
 	/* Cache hit skips exporters; --rebuild bypasses cache */
+	{
+		char slug[128], meta_rel[256];
+
+		sanitize_slug("org.example.synth", slug, sizeof(slug));
+		snprintf(meta_rel, sizeof(meta_rel),
+		         "cache/%s-3daee9-deco-synth-deco-%s/theme.meta", slug,
+		         CACHE_TAG);
+		CHECK(file_has(e.data, meta_rel, "version=v6.8.4-16b\n",
+		               NULL));
+	}
 	test_write_text(e.calls_log, "");
 	test_write_textf(e.data, "assets/panel/pieces.tsv", "stale");
 	CHECK(run_synth(&e, &out, &err, "--no-reload", NULL) == 0);

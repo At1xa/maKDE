@@ -194,5 +194,7 @@ void objc_autoreleasePoolPop(void *pool);
  * each module that calls it). */
 __attribute__((visibility("hidden"))) int mak4_try(void (*work)(void *),
     void *context);
+__attribute__((visibility("hidden"))) int mak4_try_catch(void (*fn)(void *),
+    void *ctx, void (*on_catch)(id exc, void *ctx));
 
 #endif

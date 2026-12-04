@@ -72,4 +72,3 @@ The exception must return after worker exit and offered-reference cleanup,
 before simulated restoration writes its final state.
 Successful commands still return before delayed teardown.
 Target exit during an unconfirmed call must return promptly.
-

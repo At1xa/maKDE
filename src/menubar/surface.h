@@ -1,6 +1,8 @@
 #ifndef MAK4_SURFACE_H
 #define MAK4_SURFACE_H
 
+#include "panel-blur.h"
+
 /*
  * Requires CoreGraphics, objc/runtime.h and panel-geometry.h.
  *
@@ -19,9 +21,10 @@ struct mak4_surface {
 	struct mak4_panel_geometry geometry; /* Plasma's window coordinates */
 };
 
-/* KWin's Effect-blur settings (kwinrc). */
+/* KWin's Effect-blur and Background Contrast settings (kwinrc/plasmarc). */
 struct mak4_blur {
 	int strength, saturation, noise;
+	struct mak4_contrast contrast;
 };
 
 /* JSON reads are autoreleased; options are NSJSONReadingOptions. */

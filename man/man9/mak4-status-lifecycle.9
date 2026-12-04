@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 9, 2026
 .Dt MAK4-STATUS-LIFECYCLE 9
 .Os mak4
 .Sh NAME
@@ -223,17 +223,15 @@ Output is
 .Pa build/probe/status-model-rebuild/custom-cycles.txt .
 Restore-call timing excludes the separate event-drain timing.
 The attached constraint count must remain stable across cycles.
+.It Sy make test-status-bitmap
+Checks flipped and unflipped bitmap capture at 1x, 1.5x and 2x, pixel dimensions, translucent margins, cache reuse and exception cleanup.
 .El
-.Pp
-SwiftUI backing, state and restoration probes are documented in
-.Xr mak4-status-swiftui-probe 8 .
 .Sh SEE ALSO
 .Xr mak4-status-accessibility 3 ,
 .Xr mak4-menu-ownership 7 ,
 .Xr mak4-status-items 7 ,
 .Xr mak4-tray 7 ,
 .Xr mak4-reclaim 8 ,
-.Xr mak4-status-swiftui-probe 8 ,
 .Xr mak4-menu-outputs 9
 .Sh CAVEATS
 .Sy probe-status-lifecycle
@@ -251,6 +249,3 @@ Drawing and repeated cycles require
 .Sy probe-status-custom-cycles
 covers those operations for its own drawing view.
 Neither custom probe admits arbitrary application view behavior or SwiftUI.
-.Pp
-SwiftUI probe limits are in
-.Xr mak4-status-swiftui-probe 8 .

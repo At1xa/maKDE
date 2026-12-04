@@ -8,6 +8,7 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 #include <CommonCrypto/CommonDigest.h>
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -15,6 +16,7 @@
 #include <limits.h>
 #include <libproc.h>
 #include <mach-o/dyld.h>
+#include <math.h>
 #include <notify.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -597,21 +599,35 @@ cmd_usage(const char *cmd, FILE *out)
 		        "Reports OK, NATV, HALT or FAIL for each module "
 		        "and native surface.\n" },
 		{ "-p", "usage: mak4 [-v] -p [1 | 0 | -s]\n"
-		        "   or: mak4 -p size [POINTS]\n\n"
+		        "   or: mak4 -p size [POINTS]\n"
+		        "   or: mak4 -p opacity [adaptive | translucent | "
+		        "opaque]\n"
+		        "   or: mak4 -p blur [0..15 | off]\n"
+		        "   or: mak4 -p noise [0..14]\n"
+		        "   or: mak4 -p contrast [1 | 0 | reset | "
+		        "<contrast> <intensity> <saturation>]\n\n"
 		        "Controls the KDE panel replacing Apple's menu bar "
 		        "and Dock (default: -s).\n"
-		        "   1        Start panel, Global Menu, System Tray "
+		        "   1         Start panel, Global Menu, System Tray "
 		        "and native retirement\n"
-		        "   0        Stop panel and restore native menu "
+		        "   0         Stop panel and restore native menu "
 		        "bar and Dock\n"
-		        "   -s       Check live panel host, outputs, blur "
+		        "   -s        Check live panel host, outputs, blur "
 		        "and watcher;\n"
-		        "            with -v, also check native retirement "
+		        "             with -v, also check native retirement "
 		        "invariants\n"
-		        "            (menubarOutputs, menuBarAgentWindows, "
+		        "             (menubarOutputs, menuBarAgentWindows, "
 		        "etc.)\n"
-		        "   size     Read or save body thickness in points "
-		        "(20..256; default 48)\n" },
+		        "   size      Read or save body thickness in points "
+		        "(20..256; default 48)\n"
+		        "   opacity   Read or save opacity mode "
+		        "(adaptive, translucent or opaque)\n"
+		        "   blur      Read or save KWin blur strength "
+		        "(0..15 or off; default 15)\n"
+		        "   noise     Read or save KWin blur noise strength "
+		        "(0..14; default 5)\n"
+		        "   contrast  Read, toggle, reset or set Background "
+		        "Contrast (0..10)\n" },
 		{ "-m",
 		  "usage: mak4 -m [1 | 0 | -s]\n\n"
 		  "Controls the standalone 24 pt KDE top bar (default: "
@@ -869,28 +885,110 @@ part_time_for(const char *prefix, const char *part, uint64_t start)
 }
 
 static int
-panel_size(int argc, char **argv, const char *cfg)
+parse_int_range(const char *s, long lo, long hi)
+{
+	char *end;
+	long v;
+
+	if (!s || !*s || isspace((unsigned char)*s))
+		return 0;
+	errno = 0;
+	v = strtol(s, &end, 10);
+	return !errno && end != s && !*end && v >= lo && v <= hi;
+}
+
+static int
+parse_double_range(const char *s, double lo, double hi)
+{
+	char *end;
+	double v;
+
+	if (!s || !*s || isspace((unsigned char)*s))
+		return 0;
+	if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X'))
+		return 0;
+	errno = 0;
+	v = strtod(s, &end);
+	return !errno && end != s && !*end && isfinite(v) && v >= lo &&
+	       v <= hi;
+}
+
+static int
+is_panel_setting(const char *arg)
+{
+	return !strcmp(arg, "size") || !strcmp(arg, "opacity") ||
+	       !strcmp(arg, "blur") || !strcmp(arg, "noise") ||
+	       !strcmp(arg, "contrast");
+}
+
+static int
+panel_setting(int argc, char **argv, const char *cfg)
 {
 	struct vec a = { 0 };
+	const char *key = argv[0];
 	char dir[PATH_MAX];
 
-	if (argc > 2)
-		die("-p size [20..256] (see 'mak4 -p -h')");
 	if (argc == 1) {
-		panel_items_vec(&a, cfg, NULL, "size", NULL, NULL);
+		panel_items_vec(&a, cfg, NULL, "get", key, NULL);
 		return vrun(&a, run_inherit);
+	}
+	if (!strcmp(key, "size")) {
+		if (argc > 2)
+			die("-p size [20..256] (see 'mak4 -p -h')");
+		if (!parse_int_range(argv[1], 20, 256))
+			die("panel size must be an integer from 20 to 256");
+	} else if (!strcmp(key, "opacity")) {
+		if (argc != 2 || (strcmp(argv[1], "adaptive") &&
+		                  strcmp(argv[1], "translucent") &&
+		                  strcmp(argv[1], "opaque")))
+			die("panel opacity must be adaptive, translucent or "
+			    "opaque");
+	} else if (!strcmp(key, "blur")) {
+		if (argc != 2 || (strcmp(argv[1], "off") &&
+		                  !parse_int_range(argv[1], 0, 15)))
+			die("panel blur must be 0 to 15 or off");
+	} else if (!strcmp(key, "noise")) {
+		if (argc != 2 || !parse_int_range(argv[1], 0, 14))
+			die("panel noise must be an integer from 0 to 14");
+	} else if (!strcmp(key, "contrast")) {
+		if (argc == 2) {
+			if (strcmp(argv[1], "1") && strcmp(argv[1], "0") &&
+			    strcmp(argv[1], "reset"))
+				die("panel contrast takes 1, 0, reset or "
+				    "CONTRAST INTENSITY SATURATION");
+		} else if (argc == 4) {
+			if (!parse_double_range(argv[1], 0.0, 10.0) ||
+			    !parse_double_range(argv[2], 0.0, 10.0) ||
+			    !parse_double_range(argv[3], 0.0, 10.0))
+				die("panel contrast values must be numbers "
+				    "from 0 to 10");
+		} else {
+			die("panel contrast takes 1, 0, reset or "
+			    "CONTRAST INTENSITY SATURATION");
+		}
 	}
 	snprintf(dir, sizeof(dir), "%s", panel_config);
 	mkdir_p(dirname(dir));
-	panel_items_vec(&a, cfg, NULL, "configure", panel_config, argv[1]);
+	panel_items_vec(&a, cfg, NULL, "set", panel_config, key);
+	if (!strcmp(key, "blur") && !strcmp(argv[1], "off"))
+		vpush(&a, "0");
+	else
+		vpushv(&a, argc - 1, argv + 1);
 	if (vrun(&a, run_inherit))
-		die("panel size must be an integer from 20 to 256");
+		die("cannot save panel %s", key);
 	if (panel_alive("host") == 0 || panel_alive("menus") == 0) {
 		setenv("MAK4_MENU_CONFIG", panel_config, 1);
 		panel_cmd(1, (char *[]){ (char *)"on" });
 	}
-	printf("PASS: panel size %s points (saved in %s).\n", argv[1],
-	       panel_config);
+	if (!strcmp(key, "size"))
+		printf("PASS: panel size %s points (saved in %s).\n", argv[1],
+		       panel_config);
+	else if (argc == 4)
+		printf("PASS: panel %s %s %s %s (saved in %s).\n", key,
+		       argv[1], argv[2], argv[3], panel_config);
+	else
+		printf("PASS: panel %s %s (saved in %s).\n", key, argv[1],
+		       panel_config);
 	return 0;
 }
 
@@ -1374,8 +1472,8 @@ panel_cmd(int argc, char **argv)
 	const char *exclude = getenv("MAK4_PANEL_EXCLUDE");
 	int rc = 0;
 
-	if (!strcmp(argv[0], "size")) {
-		rc = panel_size(argc, argv, cfg);
+	if (is_panel_setting(argv[0])) {
+		rc = panel_setting(argc, argv, cfg);
 	} else if (!strcmp(argv[0], "on")) {
 		rc = is_on("menu-bar") && menu_bar_off(0);
 		if (!rc) {
@@ -1397,7 +1495,8 @@ panel_cmd(int argc, char **argv)
 	} else if (!strcmp(argv[0], "status")) {
 		rc = bar_status_live(panel_state, "panel");
 	} else {
-		die("-p takes 1, 0, -s or size (see 'mak4 -p -h')");
+		die("-p takes 1, 0, -s, size, opacity, blur, noise or "
+		    "contrast (see 'mak4 -p -h')");
 	}
 	free(cfg);
 	return rc;
@@ -2692,10 +2791,11 @@ cmd_panel(int argc, char **argv)
 	const char *arg = argc ? argv[0] : "-s", *v;
 	int rc;
 
-	if (!strcmp(arg, "size"))
+	if (is_panel_setting(arg))
 		return panel_cmd(argc, argv);
 	if (!(v = parse_verb(arg)))
-		die("-p takes 1, 0, -s or size (see 'mak4 -p -h')");
+		die("-p takes 1, 0, -s, size, opacity, blur, noise or "
+		    "contrast (see 'mak4 -p -h')");
 	if (argc > 1)
 		die("-p takes no arguments after 1, 0 or -s "
 		    "(see 'mak4 -p -h')");

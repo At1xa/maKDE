@@ -1,0 +1,186 @@
+#define TEST_APPKIT
+#include "helpers.h"
+#include <spawn.h>
+
+#include "../src/menubar/title-controller.h"
+
+extern char **environ;
+
+static const char *const art_names[] = {
+	"pieces.tsv",      "piece.png",       "solid/pieces.tsv",
+	"solid/piece.png", "menu/pieces.tsv", "menu/piece.png"
+};
+
+static void
+complete(const char *cached)
+{
+	size_t i, len;
+	char path[PATH_MAX];
+	char *buf;
+
+	for (i = 0; i < TEST_LEN(art_names); i++) {
+		REQUIRE(snprintf(path, sizeof(path), "%s/%s", cached,
+		                 art_names[i]) < (int)sizeof(path),
+		        "cached path too long");
+		buf = test_read_alloc(path, &len);
+		REQUIRE(len == 6 && !memcmp(buf, "pixels", 6),
+		        "cached artwork is incomplete or corrupt");
+		free(buf);
+	}
+}
+
+int
+main(int argc, char **argv)
+{
+	void *pool;
+	char root[PATH_MAX], assets[PATH_MAX], state[PATH_MAX], lib[PATH_MAX];
+	char cfg_path[PATH_MAX], bar_path[PATH_MAX], cached[PATH_MAX];
+	char item_path[PATH_MAX], retired_prefix[PATH_MAX], err[512] = "";
+	id data, config, cached_obj;
+	int gate[2];
+	posix_spawn_file_actions_t actions;
+	pid_t children[8];
+	char *resolved;
+	char *args[5];
+	DIR *dir;
+	struct dirent *ent;
+	size_t i;
+
+	if (argc == 4 && !strcmp(argv[1], "--publish")) {
+		char token;
+
+		REQUIRE(read(STDIN_FILENO, &token, 1) == 1,
+		        "publisher barrier failed");
+		pool = objc_autoreleasePoolPush();
+		REQUIRE(snprintf(lib, sizeof(lib), "%s/runtime.dylib",
+		                 argv[2]) < (int)sizeof(lib),
+		        "lib path too long");
+		if (mak4_title_copy_style(argv[2], lib, argv[3],
+		                          "/config/panel.json", "bar.json",
+		                          err, sizeof(err)) != 0) {
+			fprintf(stderr, "%s\n", err[0] ? err : "copy failed");
+			objc_autoreleasePoolPop(pool);
+			return 1;
+		}
+		objc_autoreleasePoolPop(pool);
+		return 0;
+	}
+
+	pool = objc_autoreleasePoolPush();
+	test_mkdtemp(root, sizeof(root), "mak4-style");
+	REQUIRE(snprintf(assets, sizeof(assets), "%s/assets/panel", root) <
+	                (int)sizeof(assets),
+	        "assets path too long");
+	REQUIRE(snprintf(state, sizeof(state), "%s/state", root) <
+	                (int)sizeof(state),
+	        "state path too long");
+	REQUIRE(snprintf(lib, sizeof(lib), "%s/runtime.dylib", root) <
+	                (int)sizeof(lib),
+	        "lib path too long");
+	REQUIRE(snprintf(cfg_path, sizeof(cfg_path), "%s/config/panel.json",
+	                 root) < (int)sizeof(cfg_path),
+	        "config path too long");
+	REQUIRE(snprintf(bar_path, sizeof(bar_path), "%s/bar.json", state) <
+	                (int)sizeof(bar_path),
+	        "bar path too long");
+
+	test_mkdir_p(state);
+	for (i = 0; i < TEST_LEN(art_names); i++)
+		test_write_textf(assets, art_names[i], "pixels");
+	test_write_textf(root, "config/panel.json", "{}");
+	REQUIRE(setenv("MAK4_MENU_CONFIG", cfg_path, 1) == 0,
+	        "fixture config failed");
+	REQUIRE(setenv("MAK4_DATA_DIR", "/nonexistent", 1) == 0,
+	        "fixture data dir failed");
+
+	REQUIRE(mak4_title_copy_style(root, lib, state, "/config/panel.json",
+	                              "bar.json", err, sizeof(err)) == 0,
+	        err[0] ? err : "copyStyle failed");
+	data = MSG1(id, CLS("NSData"), "dataWithContentsOfFile:", id,
+	            STR(bar_path));
+	config = data ? MSG3(id, CLS("NSJSONSerialization"),
+	                     "JSONObjectWithData:options:error:", id, data,
+	                     unsigned long, 0UL, id *, NULL) :
+	                nil;
+	cached_obj = mak4_get(config, "panelAssets");
+	REQUIRE(mak4_kind(cached_obj, "NSString"),
+	        "cached asset path missing");
+	REQUIRE(snprintf(cached, sizeof(cached), "%s",
+	                 MSG(const char *, cached_obj, "UTF8String")) <
+	                (int)sizeof(cached),
+	        "cached path too long");
+	complete(cached);
+
+	snprintf(item_path, sizeof(item_path), "%s/pieces.tsv", cached);
+	unlink(item_path);
+	snprintf(item_path, sizeof(item_path), "%s/solid", cached);
+	test_rmtree(item_path);
+	test_write_textf(cached, "orphan.png", "old");
+	REQUIRE(mak4_title_copy_style(root, lib, state, "/config/panel.json",
+	                              "bar.json", err, sizeof(err)) == 0,
+	        err[0] ? err : "repair copyStyle failed");
+	complete(cached);
+	REQUIRE(test_absentf(cached, "orphan.png"),
+	        "incomplete cache was retained");
+
+	test_write_textf(cached, "piece.png", "broken");
+	REQUIRE(mak4_title_copy_style(root, lib, state, "/config/panel.json",
+	                              "bar.json", err, sizeof(err)) == 0,
+	        err[0] ? err : "repair broken failed");
+	complete(cached);
+
+	snprintf(item_path, sizeof(item_path), "%s/pieces.tsv", cached);
+	unlink(item_path);
+	REQUIRE(pipe(gate) == 0, "publisher pipe failed");
+	REQUIRE(fcntl(gate[0], F_SETFD, FD_CLOEXEC) == 0 &&
+	                fcntl(gate[1], F_SETFD, FD_CLOEXEC) == 0,
+	        "publisher pipe flags failed");
+	REQUIRE(posix_spawn_file_actions_init(&actions) == 0 &&
+	                posix_spawn_file_actions_adddup2(&actions, gate[0],
+	                                                 STDIN_FILENO) == 0,
+	        "publisher actions failed");
+	resolved = realpath(argv[0], NULL);
+	REQUIRE(resolved != NULL, "fixture executable missing");
+	args[0] = resolved;
+	args[1] = "--publish";
+	args[2] = root;
+	args[3] = state;
+	args[4] = NULL;
+	for (i = 0; i < 8; i++)
+		REQUIRE(posix_spawn(&children[i], args[0], &actions, NULL,
+		                    args, environ) == 0,
+		        "publisher spawn failed");
+	REQUIRE(posix_spawn_file_actions_destroy(&actions) == 0,
+	        "publisher actions cleanup failed");
+	close(gate[0]);
+	REQUIRE(write(gate[1], "xxxxxxxx", 8) == 8,
+	        "publisher release failed");
+	close(gate[1]);
+	for (i = 0; i < 8; i++)
+		REQUIRE(test_wait_pid(children[i]) == 0,
+		        "concurrent artwork publication failed");
+	free(resolved);
+	complete(cached);
+
+	snprintf(retired_prefix, sizeof(retired_prefix), "%s.retired.",
+	         cached);
+	dir = opendir(state);
+	REQUIRE(dir != NULL, "state directory unreadable");
+	while ((ent = readdir(dir)) != NULL) {
+		if (!strcmp(ent->d_name, ".") || !strcmp(ent->d_name, ".."))
+			continue;
+		snprintf(item_path, sizeof(item_path), "%s/%s", state,
+		         ent->d_name);
+		REQUIRE(!strcmp(item_path, cached) ||
+		                !strcmp(ent->d_name, "bar.json") ||
+		                !strncmp(item_path, retired_prefix,
+		                         strlen(retired_prefix)),
+		        "unpublished artwork directory retained");
+	}
+	closedir(dir);
+	test_rmtree(root);
+	puts("PASS: real cache builder repairs incomplete artwork and "
+	     "concurrent owners");
+	objc_autoreleasePoolPop(pool);
+	return 0;
+}
