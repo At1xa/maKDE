@@ -24,3 +24,27 @@ QuartzCore/
 sandbox.h
 servers/bootstrap.h
 zlib.h
+-framework AppKit
+-framework ApplicationServices
+-framework Carbon
+-framework ColorSync
+-framework CoreAudio
+-framework CoreFoundation
+-framework CoreGraphics
+-framework CoreServices
+-framework CoreText
+-framework CoreWLAN
+-framework Foundation
+-framework IOBluetooth
+-framework IOKit
+-framework IOSurface
+-framework ImageIO
+-framework Metal
+-framework QuartzCore
+-framework QuickLook
+-framework Security
+-framework SkyLight
+-framework UniformTypeIdentifiers
+-lbsm
+-lobjc
+-lz
