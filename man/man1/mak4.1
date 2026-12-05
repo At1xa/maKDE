@@ -242,16 +242,12 @@ Base directory for \f(CRmak4\fR KDE data when \f(CRMAK4_DATA_DIR\fR is unset (de
 .Sh FILES
 .Bl -tag -width Ds
 .It Li \(ti/Library/Application Support/mak4/panel.json
-Saved panel settings;
-.Pa config/panel.json
-supplies defaults.
+Saved panel settings.
 .It Li \(ti/Library/Application Support/mak4/on/
 Persistent active marker for \f(CRicon-theme\fR.
 .It Pa \(ti/.local/share/mak4/
 Default user KDE data directory for themes, downloaded archives, icons, colour schemes and runtime
 .Pa assets/ .
-.It Pa config/menubar.json
-Default settings for the standalone \f(CRmenu-bar\fR 24 pt top bar.
 .It Pa \(ti/Library/Caches/mak4/runtime-*/
 Extracted runtime binaries, libraries, configurations, themes and assets.
 .It Pa \(ti/.local/share/mak4/backups/
@@ -269,10 +265,6 @@ Standalone menu-bar host records, status-owner state and logs.
 .It Pa /var/run/mak4/
 Sockets for \f(CRmak4-root\fR, brokering privileged calls and task ports until restart.
 .El
-.Sh EXIT STATUS
-Zero on success.
-Nonzero on invalid arguments, missing runtime components,
-failed operations or failed status checks.
 .Sh EXAMPLES
 .Bd -literal -offset indent
 mak4 1

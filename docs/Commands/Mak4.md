@@ -177,14 +177,12 @@ Most module commands accept **1**, **0** or **-s**, defaulting to
 
 ## Files
 
-- `~/Library/Application Support/mak4/panel.json`: Saved panel settings; `config/panel.json` supplies defaults.
+- `~/Library/Application Support/mak4/panel.json`: Saved panel settings.
 
 - `~/Library/Application Support/mak4/on/`: Persistent active marker for `icon-theme`.
 
 - `~/.local/share/mak4/`: Default user KDE data directory for themes, downloaded archives, icons,
   colour schemes and runtime `assets/`.
-
-- `config/menubar.json`: Default settings for the standalone `menu-bar` 24 pt top bar.
 
 - `~/Library/Caches/mak4/runtime-*/`: Extracted runtime binaries, libraries, configurations, themes and assets.
 
@@ -201,11 +199,6 @@ Most module commands accept **1**, **0** or **-s**, defaulting to
 - `$TMPDIR/mak4/menu-bar-host/`: Standalone menu-bar host records, status-owner state and logs.
 
 - `/var/run/mak4/`: Sockets for `mak4-root`, brokering privileged calls and task ports until restart.
-
-## Exit Status
-
-Zero on success. Nonzero on invalid arguments, missing runtime components,
-failed operations or failed status checks.
 
 ## Examples
 
