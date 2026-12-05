@@ -1,360 +1,293 @@
-/*
- * mak4-thumbnail [-c] file maxpixels
- * One video frame, or with -c the attached picture, fitted inside maxpixels,
- * for media Quick Look cannot open. Writes "mak4-thumbnail W H\n" and W*H
- * premultiplied BGRA pixels to stdout. The frame matches the ffmpeg command
- * it replaces: seek 20% in (or to the start), the most representative of 20
- * frames by the thumbnail filter's histogram rule, the stream's display
- * rotation, then a fit that keeps the aspect ratio.
- */
+/* mkd-thumbnail [-c] file maxpixels: video frame or cover as BGRA. */
 #include <math.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
+#include <CoreGraphics/CoreGraphics.h>
+#include <ImageIO/ImageIO.h>
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/avstring.h>
 #include <libavutil/display.h>
-#include <libavutil/imgutils.h>
-#include <libavutil/pixdesc.h>
 #include <libswscale/swscale.h>
-
-#ifndef CANDIDATES
-#define CANDIDATES 20
-#endif
-#define MAXSIDE 16384
-
-typedef struct {
-	AVFrame *frame;
-	int hist[3 * 256];
-} Candidate;
-
-static void
-die(const char *message)
-{
-	fprintf(stderr, "mak4-thumbnail: %s\n", message);
-	exit(1);
-}
-
-/* A scaler from FRAME to W x H of FORMAT that converts with the frame's own
- * colour matrix and range, as ffmpeg's scale filter does. */
-static struct SwsContext *
-scaler(const AVFrame *frame, int w, int h, enum AVPixelFormat format)
-{
-	struct SwsContext *sws;
-	const int *table, *inv;
-	int srcrange, dstrange, brightness, contrast, saturation;
-
-	sws = sws_getContext(frame->width, frame->height, frame->format, w, h,
-	    format, SWS_BICUBIC, NULL, NULL, NULL);
-	if (!sws)
-		die("unsupported pixel format");
-	if (frame->colorspace != AVCOL_SPC_UNSPECIFIED &&
-	    sws_getColorspaceDetails(sws, (int **)&inv, &srcrange,
-	    (int **)&table, &dstrange, &brightness, &contrast,
-	    &saturation) >= 0) {
-		if (frame->color_range != AVCOL_RANGE_UNSPECIFIED)
-			srcrange = frame->color_range == AVCOL_RANGE_JPEG;
-		sws_setColorspaceDetails(sws,
-		    sws_getCoefficients(frame->colorspace), srcrange, table,
-		    dstrange, brightness, contrast, saturation);
-	}
-	return sws;
-}
-
-/* An RGB24 copy of FRAME at W x H. */
-static uint8_t *
-convert(const AVFrame *frame, int w, int h)
-{
-	struct SwsContext *sws;
-	uint8_t *rgb, *dst[4] = {0};
-	int stride[4] = {0};
-
-	if (!(rgb = malloc((size_t)w * h * 3)))
-		die("out of memory");
-	sws = scaler(frame, w, h, AV_PIX_FMT_RGB24);
-	dst[0] = rgb;
-	stride[0] = w * 3;
-	sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize, 0,
-	    frame->height, dst, stride);
-	sws_freeContext(sws);
-	return rgb;
-}
-
-/* vf_thumbnail: histograms of the decoded frame's own components. Planar
- * formats count each of the first three planes at its subsampled size,
- * deeper samples reduced to 8 bits; other formats are counted as RGB. */
-static void
-histogram(const AVFrame *frame, int *hist)
-{
-	const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(frame->format);
-	uint8_t *rgb;
-	size_t i, n = (size_t)frame->width * frame->height;
-	int c, x, y, w, h, shift, v;
-
-	memset(hist, 0, 3 * 256 * sizeof(*hist));
-	if (d && (d->flags & AV_PIX_FMT_FLAG_PLANAR) &&
-	    !(d->flags & AV_PIX_FMT_FLAG_RGB) && d->nb_components >= 3) {
-		for (c = 0; c < 3; c++) {
-			const AVComponentDescriptor *cd = &d->comp[c];
-
-			w = c ? AV_CEIL_RSHIFT(frame->width, d->log2_chroma_w) :
-			    frame->width;
-			h = c ? AV_CEIL_RSHIFT(frame->height, d->log2_chroma_h) :
-			    frame->height;
-			shift = cd->depth > 8 ? cd->depth - 8 : 0;
-			for (y = 0; y < h; y++) {
-				const uint8_t *row = frame->data[cd->plane] +
-				    (size_t)y * frame->linesize[cd->plane];
-
-				for (x = 0; x < w; x++) {
-					v = cd->depth > 8 ?
-					    ((const uint16_t *)row)[x] >> shift :
-					    row[x * cd->step + cd->offset];
-					hist[c * 256 + (v & 255)]++;
-				}
-			}
-		}
-		return;
-	}
-	rgb = convert(frame, frame->width, frame->height);
-	for (i = 0; i < n; i++) {
-		hist[rgb[i * 3]]++;
-		hist[256 + rgb[i * 3 + 1]]++;
-		hist[512 + rgb[i * 3 + 2]]++;
-	}
-	free(rgb);
-}
-
-/* The candidate closest, by summed squared error, to the mean histogram. */
+#define NC 20
+#define MX 16384
+#define W(c, x) ((c) ? (void)(x) : (void)0)
+#define I(c, ...)            \
+        if (c) {             \
+                __VA_ARGS__; \
+        }
+#define LP(i, n, ...)                     \
+        for ((i) = 0; (i) < (n); (i)++) { \
+                __VA_ARGS__;              \
+        }
+#define BGRA (kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little)
+struct cand {
+	uint8_t *px;
+	int w, h, hi[768];
+};
+struct sws_cache {
+	struct SwsContext *ctx;
+	enum AVColorSpace cs;
+	enum AVColorRange cr;
+};
 static int
-representative(Candidate *c, int n)
+cover_pic(const AVPacket *pkt, int max)
 {
-	double mean[3 * 256] = {0}, err, best = HUGE_VAL, d;
-	int i, j, pick = 0;
-
-	for (i = 0; i < n; i++)
-		for (j = 0; j < 3 * 256; j++)
-			mean[j] += c[i].hist[j];
-	for (j = 0; j < 3 * 256; j++)
-		mean[j] /= n;
-	for (i = 0; i < n; i++) {
-		err = 0;
-		for (j = 0; j < 3 * 256; j++) {
-			d = c[i].hist[j] - mean[j];
-			err += d * d;
-		}
-		if (err < best) {
-			best = err;
-			pick = i;
-		}
+	const void *k[3] = { kCGImageSourceCreateThumbnailFromImageAlways,
+	                     kCGImageSourceThumbnailMaxPixelSize,
+	                     kCGImageSourceCreateThumbnailWithTransform };
+	const void *v[3] = { kCFBooleanTrue, 0, kCFBooleanTrue };
+	CFDataRef d = CFDataCreate(0, pkt->data, pkt->size);
+	CGImageSourceRef s = d ? CGImageSourceCreateWithData(d, 0) : 0;
+	CFTypeRef sz, o;
+	CGImageRef g;
+	CGColorSpaceRef cs;
+	CGContextRef cx;
+	size_t w, h;
+	W(d, CFRelease(d));
+	I(!s, return 0);
+	v[1] = sz = CFNumberCreate(0, kCFNumberIntType, &max);
+	o = CFDictionaryCreate(0, k, v, 3, &kCFTypeDictionaryKeyCallBacks,
+	                       &kCFTypeDictionaryValueCallBacks);
+	g = CGImageSourceCreateThumbnailAtIndex(s, 0, o);
+	CFRelease(o);
+	CFRelease(sz);
+	CFRelease(s);
+	I(!g, return 0);
+	w = CGImageGetWidth(g);
+	h = CGImageGetHeight(g);
+	if (w == 0 || h == 0 || w > MX || h > MX) {
+		CGImageRelease(g);
+		return 0;
 	}
-	return pick;
+	cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+	cx = CGBitmapContextCreate(0, w, h, 8, w * 4, cs, BGRA);
+	CGColorSpaceRelease(cs);
+	W(!cx, (fprintf(stderr, "mkd-thumbnail: %s\n",
+	                "cannot allocate cover image"),
+	        exit(1)));
+	CGContextDrawImage(cx, CGRectMake(0, 0, (double)w, (double)h), g);
+	printf("mkd-thumbnail %zu %zu\n", w, h);
+	fwrite(CGBitmapContextGetData(cx), 4, w * h, stdout);
+	CGImageRelease(g);
+	CGContextRelease(cx);
+	return 1;
 }
-
-/* Up to WANT decoded frames of stream S from the current position, from
- * presentation time FROM (stream time base) on, as ffmpeg's input -ss. */
 static int
-decode(AVFormatContext *fmt, AVCodecContext *dec, int s, Candidate *c,
-    int want, int64_t from)
+add_cand(const AVFrame *f, int max, int grow, struct cand *o,
+         struct sws_cache *sc)
 {
-	AVPacket *pkt = av_packet_alloc();
-	AVFrame *frame = av_frame_alloc();
-	int n = 0, eof = 0;
-
-	if (!pkt || !frame)
-		die("out of memory");
-	while (n < want) {
-		if (avcodec_receive_frame(dec, frame) == 0) {
-			if (frame->best_effort_timestamp != AV_NOPTS_VALUE &&
-			    frame->best_effort_timestamp < from) {
-				av_frame_unref(frame);
-				continue;
-			}
-			c[n].frame = av_frame_clone(frame);
-			histogram(frame, c[n].hist);
-			n++;
-			av_frame_unref(frame);
-			continue;
+	struct SwsContext *s, *prev;
+	const int *t, *iv;
+	int fw = f->width, fh = f->height, m, *hi = o->hi;
+	int w, h, sr, dr, br, co, sa, st[4] = { 0 }, ok;
+	uint8_t *b, *d[4] = { 0 };
+	size_t i, n;
+	if (fw <= 0 || fh <= 0 || fw > MX || fh > MX)
+		return 0;
+	m = fw > fh ? fw : fh;
+	if (grow || m > max) {
+		if (fw >= fh) {
+			w = max;
+			h = (int)fmax(1, lround((double)fh * max / fw));
+		} else {
+			h = max;
+			w = (int)fmax(1, lround((double)fw * max / fh));
 		}
-		if (eof)
-			break;
-		if (av_read_frame(fmt, pkt) < 0) {
-			eof = 1;
-			avcodec_send_packet(dec, NULL);
-			continue;
-		}
-		if (pkt->stream_index == s)
-			avcodec_send_packet(dec, pkt);
-		av_packet_unref(pkt);
-	}
-	av_frame_free(&frame);
-	av_packet_free(&pkt);
-	return n;
-}
-
-/* Rotates packed BGRA counter-clockwise by TURNS quarter turns. */
-static uint8_t *
-rotate(uint8_t *src, int *w, int *h, int turns)
-{
-	uint8_t *dst;
-	int x, y, W = *w, H = *h, nx, ny, nw, nh;
-
-	turns = ((turns % 4) + 4) % 4;
-	if (!turns)
-		return src;
-	nw = turns % 2 ? H : W;
-	nh = turns % 2 ? W : H;
-	if (!(dst = malloc((size_t)nw * nh * 4)))
-		die("out of memory");
-	for (y = 0; y < H; y++)
-		for (x = 0; x < W; x++) {
-			if (turns == 1) {
-				nx = y;
-				ny = W - 1 - x;
-			} else if (turns == 2) {
-				nx = W - 1 - x;
-				ny = H - 1 - y;
-			} else {
-				nx = H - 1 - y;
-				ny = x;
-			}
-			memcpy(dst + ((size_t)ny * nw + nx) * 4,
-			    src + ((size_t)y * W + x) * 4, 4);
-		}
-	free(src);
-	*w = nw;
-	*h = nh;
-	return dst;
-}
-
-/* GROW fits the picture to MAX either way; otherwise it only shrinks, as
- * the image decoder does for covers. */
-static void
-emit(const AVFrame *frame, int max, double rotation, int grow)
-{
-	struct SwsContext *sws;
-	uint8_t *bgra, *dst[4] = {0};
-	int stride[4] = {0}, w = frame->width, h = frame->height, turns;
-	int fw, fh;
-
-	/* The display matrix's angle is clockwise-negative; ffmpeg's autorotate
-	 * turns the picture upright by its opposite. */
-	turns = (int)lround(-rotation / 90);
-	fw = (turns % 2) ? h : w;
-	fh = (turns % 2) ? w : h;
-	/* force_original_aspect_ratio=decrease: shrink or grow to fit. */
-	if (!grow && fw <= max && fh <= max)
-		;
-	else if ((double)fw / max > (double)fh / max) {
-		fh = (int)fmax(1, (double)fh * max / fw);
-		fw = max;
 	} else {
-		fw = (int)fmax(1, (double)fw * max / fh);
-		fh = max;
+		w = fw;
+		h = fh;
 	}
-	w = (turns % 2) ? fh : fw;
-	h = (turns % 2) ? fw : fh;
-	if (!(bgra = malloc((size_t)w * h * 4)))
-		die("out of memory");
-	sws = scaler(frame, w, h, AV_PIX_FMT_BGRA);
-	dst[0] = bgra;
-	stride[0] = w * 4;
-	sws_scale(sws, (const uint8_t *const *)frame->data, frame->linesize, 0,
-	    frame->height, dst, stride);
-	sws_freeContext(sws);
-	bgra = rotate(bgra, &w, &h, -turns);
-	printf("mak4-thumbnail %d %d\n", w, h);
-	fwrite(bgra, 4, (size_t)w * h, stdout);
-	free(bgra);
+	st[0] = w * 4;
+	n = (size_t)w * h;
+	W(!(b = malloc(n * 4)),
+	  (fprintf(stderr, "mkd-thumbnail: %s\n", "out of memory"), exit(1)));
+	d[0] = b;
+	if (sc->ctx && f->colorspace == AVCOL_SPC_UNSPECIFIED &&
+	    sc->cs != AVCOL_SPC_UNSPECIFIED) {
+		sws_freeContext(sc->ctx);
+		sc->ctx = 0;
+		sc->cs = AVCOL_SPC_UNSPECIFIED;
+		sc->cr = AVCOL_RANGE_UNSPECIFIED;
+	}
+	prev = sc->ctx;
+	s = sws_getCachedContext(prev, fw, fh, f->format, w, h,
+	                         AV_PIX_FMT_BGRA, SWS_BICUBIC, 0, 0, 0);
+	W(!s,
+	  (fprintf(stderr, "mkd-thumbnail: %s\n", "unsupported pixel format"),
+	   exit(1)));
+	sc->ctx = s;
+	if (s != prev || f->colorspace != sc->cs || f->color_range != sc->cr) {
+		ok = f->colorspace != AVCOL_SPC_UNSPECIFIED &&
+		     !sws_getColorspaceDetails(s, (int **)&iv, &sr, (int **)&t,
+		                               &dr, &br, &co, &sa);
+		if (ok) {
+			if (f->color_range != AVCOL_RANGE_UNSPECIFIED)
+				sr = f->color_range == AVCOL_RANGE_JPEG;
+			sws_setColorspaceDetails(
+				s, sws_getCoefficients(f->colorspace), sr, t,
+				dr, br, co, sa);
+		}
+		sc->cs = f->colorspace;
+		sc->cr = f->color_range;
+	}
+	sws_scale(s, (const uint8_t *const *)f->data, f->linesize, 0, fh, d,
+	          st);
+	o->px = b;
+	o->w = w;
+	o->h = h;
+	memset(hi, 0, 3072);
+	for (i = 0; i < n * 4; i += 4) {
+		hi[b[i]]++;
+		hi[256 + b[i + 1]]++;
+		hi[512 + b[i + 2]]++;
+	}
+	return 1;
 }
-
-static double
-rotation_of(const AVStream *st)
-{
-	const AVPacketSideData *sd;
-
-	sd = av_packet_side_data_get(st->codecpar->coded_side_data,
-	    st->codecpar->nb_coded_side_data, AV_PKT_DATA_DISPLAYMATRIX);
-	return sd && sd->size >= 9 * 4 ?
-	    av_display_rotation_get((const int32_t *)sd->data) : 0;
-}
-
 int
-main(int argc, char *argv[])
+main(int ac, char *av[])
 {
-	AVFormatContext *fmt = NULL;
-	AVCodecContext *dec;
-	const AVCodec *codec;
+	AVFormatContext *fm = 0;
+	AVCodecContext *d;
+	const AVCodec *cd;
+	const AVPacketSideData *sd;
 	AVStream *st;
-	Candidate c[CANDIDATES];
-	int cover = 0, max, s, n, i, pass;
-	int64_t at = 0;
-
+	AVCodecParameters *cp;
+	AVPacket *q;
+	AVFrame *f;
+	AVDictionaryEntry *r;
+	struct cand c[NC];
+	struct sws_cache sws = { 0, AVCOL_SPC_UNSPECIFIED,
+		                 AVCOL_RANGE_UNSPECIFIED };
+	double hm[768] = { 0 }, e, best = HUGE_VAL, dv;
+	uint32_t *a, *b;
+	int v = 0, m, s = -1, n = 0, i, j, p, eof, att, tr = 0, k, pk = 0;
+	int w, h, nw, nh, x, y;
+	int64_t at = 0, from, ts;
 	av_log_set_level(AV_LOG_QUIET);
-	if (argc > 1 && !strcmp(argv[1], "-c")) {
-		cover = 1;
-		argv++;
-		argc--;
-	}
-	if (argc != 3 || (max = atoi(argv[2])) <= 0 || max > MAXSIDE) {
-		fputs("usage: mak4-thumbnail [-c] file maxpixels\n", stderr);
+	W(ac > 1 && !strcmp(av[1], "-c"), (v = 1, av++, ac--));
+	if (ac != 3 || (m = atoi(av[2])) <= 0 || m > MX) {
+		fputs("usage: mkd-thumbnail [-c] file maxpixels\n", stderr);
 		return 2;
 	}
-	if (avformat_open_input(&fmt, argv[1], NULL, NULL) < 0 ||
-	    avformat_find_stream_info(fmt, NULL) < 0)
-		die("cannot read media");
-	s = av_find_best_stream(fmt, AVMEDIA_TYPE_VIDEO, -1, -1, &codec, 0);
-	if (s < 0)
-		die("no picture");
-	st = fmt->streams[s];
-	if (cover) {
-		/* -map 0:v:0: the first video stream, which holds the picture. */
-		for (i = 0; i < (int)fmt->nb_streams; i++)
-			if (fmt->streams[i]->codecpar->codec_type ==
-			    AVMEDIA_TYPE_VIDEO) {
-				s = i;
-				st = fmt->streams[i];
-				codec = avcodec_find_decoder(st->codecpar->codec_id);
+	W(avformat_open_input(&fm, av[1], 0, 0) < 0 ||
+	          avformat_find_stream_info(fm, 0) < 0,
+	  (fprintf(stderr, "mkd-thumbnail: %s\n", "cannot read media"),
+	   exit(1)));
+	if (!v)
+		s = av_find_best_stream(fm, AVMEDIA_TYPE_VIDEO, -1, -1, &cd,
+		                        0);
+	else {
+		for (i = 0; i < (int)fm->nb_streams; i++) {
+			st = fm->streams[i];
+			I(st->codecpar->codec_type != AVMEDIA_TYPE_VIDEO,
+			  continue);
+			W(s < 0, s = i);
+			r = av_dict_get(st->metadata, "comment", 0, 0);
+			W(r && !av_strcasecmp(r->value, "Cover (front)"),
+			  (s = i, i = (int)fm->nb_streams));
+		}
+		cd = s < 0 ? 0 :
+		             avcodec_find_decoder(
+				     fm->streams[s]->codecpar->codec_id);
+	}
+	W(s < 0,
+	  (fprintf(stderr, "mkd-thumbnail: %s\n", "no picture"), exit(1)));
+	st = fm->streams[s];
+	cp = st->codecpar;
+	att = v && (st->disposition & AV_DISPOSITION_ATTACHED_PIC);
+	I(att && cover_pic(&st->attached_pic, m), goto done);
+	W(!cd || cp->width <= 0 || cp->height <= 0 || cp->width > MX ||
+	          cp->height > MX,
+	  (fprintf(stderr, "mkd-thumbnail: %s\n", "unsupported picture"),
+	   exit(1)));
+	if (!v) {
+		at = fm->duration > 0 ? fm->duration / 5 : 0;
+		sd = av_packet_side_data_get(cp->coded_side_data,
+		                             cp->nb_coded_side_data,
+		                             AV_PKT_DATA_DISPLAYMATRIX);
+		W(sd && sd->size >= 36,
+		  tr = (int)lround(
+			  -av_display_rotation_get((const int32_t *)sd->data) /
+			  90));
+	}
+	for (p = 0; p < 2; p++) {
+		d = avcodec_alloc_context3(cd);
+		from = INT64_MIN;
+		W(!d || avcodec_parameters_to_context(d, cp) < 0 ||
+		          avcodec_open2(d, cd, 0) < 0,
+		  (fprintf(stderr, "mkd-thumbnail: %s\n",
+		           "cannot open decoder"),
+		   exit(1)));
+		if (att) {
+			avcodec_send_packet(d, &st->attached_pic);
+			avcodec_send_packet(d, 0);
+		} else if (!v) {
+			av_seek_frame(fm, -1, !p && at > 0 ? at : 0,
+			              AVSEEK_FLAG_BACKWARD);
+			if (!p && at > 0)
+				from = av_rescale_q(at, AV_TIME_BASE_Q,
+				                    st->time_base) +
+				       (st->start_time == AV_NOPTS_VALUE ?
+				                0 :
+				                st->start_time);
+		}
+		q = av_packet_alloc();
+		f = av_frame_alloc();
+		W(!q || !f,
+		  (fprintf(stderr, "mkd-thumbnail: %s\n", "out of memory"),
+		   exit(1)));
+		for (n = eof = 0; n < (v ? 1 : NC);) {
+			if (!avcodec_receive_frame(d, f)) {
+				ts = f->best_effort_timestamp;
+				if ((ts == AV_NOPTS_VALUE || ts >= from) &&
+				    add_cand(f, m, !v, &c[n], &sws))
+					n++;
+				av_frame_unref(f);
+			} else if (eof)
 				break;
+			else if (av_read_frame(fm, q) < 0) {
+				eof = 1;
+				avcodec_send_packet(d, 0);
+			} else {
+				W(q->stream_index == s,
+				  avcodec_send_packet(d, q));
+				av_packet_unref(q);
 			}
-	}
-	if (!codec || st->codecpar->width <= 0 || st->codecpar->height <= 0 ||
-	    st->codecpar->width > MAXSIDE || st->codecpar->height > MAXSIDE)
-		die("unsupported picture");
-	if (!cover && fmt->duration > 0)
-		at = fmt->duration / 5;
-	for (pass = 0; pass < 2; pass++) {
-		if (!(dec = avcodec_alloc_context3(codec)) ||
-		    avcodec_parameters_to_context(dec, st->codecpar) < 0 ||
-		    avcodec_open2(dec, codec, NULL) < 0)
-			die("cannot open decoder");
-		if (cover && st->disposition & AV_DISPOSITION_ATTACHED_PIC) {
-			avcodec_send_packet(dec, &st->attached_pic);
-			avcodec_send_packet(dec, NULL);
 		}
-		if (!cover && pass == 0 && at > 0)
-			av_seek_frame(fmt, -1, at, AVSEEK_FLAG_BACKWARD);
-		else if (!cover)
-			av_seek_frame(fmt, -1, 0, AVSEEK_FLAG_BACKWARD);
-		n = decode(fmt, dec, s, c, cover ? 1 : CANDIDATES,
-		    !cover && pass == 0 && at > 0 ? av_rescale_q(at,
-		    AV_TIME_BASE_Q, st->time_base) + (st->start_time ==
-		    AV_NOPTS_VALUE ? 0 : st->start_time) : INT64_MIN);
-		avcodec_free_context(&dec);
-		if (n > 0) {
-			emit(c[cover ? 0 : representative(c, n)].frame, max,
-			    cover ? 0 : rotation_of(st), !cover);
-			for (i = 0; i < n; i++)
-				av_frame_free(&c[i].frame);
-			avformat_close_input(&fmt);
-			return fflush(stdout) ? 1 : 0;
-		}
-		if (cover || at <= 0)
-			break;
+		av_frame_free(&f);
+		av_packet_free(&q);
+		avcodec_free_context(&d);
+		I(n > 0 || v || at <= 0, break);
 	}
-	avformat_close_input(&fmt);
-	die("no frame");
-	return 1;
+	sws_freeContext(sws.ctx);
+	W(!n, (fprintf(stderr, "mkd-thumbnail: %s\n", "no frame"), exit(1)));
+	LP(i, v ? 0 : n, LP(j, 768, hm[j] += c[i].hi[j]));
+	LP(i, v ? 0 : n, e = 0;
+	   LP(j, 768, dv = c[i].hi[j] - hm[j] / n; e += dv * dv);
+	   W(e < best, (best = e, pk = i)));
+	a = (uint32_t *)c[pk].px;
+	w = c[pk].w;
+	h = c[pk].h;
+	c[pk].px = 0;
+	if ((k = ((-tr % 4) + 4) % 4)) {
+		nw = k % 2 ? h : w, nh = k % 2 ? w : h;
+		W(!(b = malloc((size_t)nw * nh * 4)),
+		  (fprintf(stderr, "mkd-thumbnail: %s\n", "out of memory"),
+		   exit(1)));
+		LP(i, w * h, x = i % w; y = i / w;
+		   j = k == 1 ? (w - 1 - x) * h + y : x * h + h - 1 - y;
+		   b[k == 2 ? w * h - 1 - i : j] = a[i]);
+		free(a);
+		a = b;
+		w = nw;
+		h = nh;
+	}
+	printf("mkd-thumbnail %d %d\n", w, h);
+	fwrite(a, 4, (size_t)w * h, stdout);
+	free(a);
+	LP(i, n, free(c[i].px));
+done:
+	return avformat_close_input(&fm), fflush(stdout) ? 1 : 0;
 }
