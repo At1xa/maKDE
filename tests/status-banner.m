@@ -193,6 +193,140 @@ int main(int argc, char **argv) { @autoreleasepool {
 		checkAnchor(volB, botSound, scr, botEdge, 0, 0, "bottom banner not above slot");
 		REQUIRE(parsePlacements(call("verify", "")) == 5, "bottom placement count mismatch");
 
+		{
+			NSRect btSlot = NSMakeRect(NSMaxX(scr) - 300, topEdge, 28, panelH);
+			NSRect battSlot = NSMakeRect(NSMaxX(scr) - 360, topEdge, 28, panelH);
+			NSRect kbdInputSlot = NSMakeRect(NSMaxX(scr) - 420, topEdge, 28, panelH);
+			NSRect dispSlot = NSMakeRect(NSMaxX(scr) - 480, topEdge, 28, panelH);
+			NSRect kbdBrightSlot = NSMakeRect(NSMaxX(scr) - 540, topEdge, 28, panelH);
+			NSRect focusSlot = NSMakeRect(NSMaxX(scr) - 600, topEdge, 28, panelH);
+			NSRect otherSlot = NSMakeRect(NSMinX(scr) + 20, topEdge, 28, panelH);
+			int pidA = getpid() + 100000, pidB = getpid() + 100001, pidC = getpid() + 100002;
+			NSWindow *btB, *battB, *focB, *axB, *clearB;
+
+			postSlots(slotsNotif, pidA, @[
+				@{@"applet": @"sound", @"scene": @"com.apple.menuextra.sound", @"frame": NSStringFromRect(soundSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"applet": @"bluetooth", @"scene": @"com.apple.menuextra.bluetooth", @"frame": NSStringFromRect(btSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"applet": @"battery", @"scene": @"com.apple.menuextra.battery", @"frame": NSStringFromRect(battSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"applet": @"keyboard", @"frame": NSStringFromRect(kbdInputSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"applet": @"controlcenter", @"scene": @"com.apple.menuextra.controlcenter", @"frame": NSStringFromRect(ccSlot), @"edge": @(topEdge), @"spacing": @4}
+			], &slotsAcked);
+			postSlots(slotsNotif, pidB, @[
+				@{@"autosave": @"Item-0", @"frame": NSStringFromRect(otherSlot), @"edge": @(topEdge), @"spacing": @4}
+			], &slotsAcked);
+			postSlots(slotsNotif, pidC, @[], &slotsAcked);
+
+			[volB setFrame:NSMakeRect(NSMinX(scr) + 10, NSMinY(scr) + 10, 240, 64) display:NO];
+			[volB orderFront:nil];
+			checkAnchor(volB, soundSlot, scr, topEdge, 1, 1, "pidB/pidC clobbered ControlCenter sound slot");
+			[volB orderOut:nil];
+
+			btB = newAgentWin(wins, NSMakeRect(NSMinX(scr), NSMinY(scr), 220, 64), 101, @"accessory-system-banner-airpods");
+			battB = newAgentWin(wins, NSMakeRect(NSMinX(scr), NSMinY(scr), 220, 64), 101, @"low-battery-system-banner");
+			[btB orderFront:nil];
+			checkAnchor(btB, btSlot, scr, topEdge, 1, 1, "accessory banner not anchored below bluetooth slot");
+			[battB orderFront:nil];
+			checkAnchor(battB, battSlot, scr, topEdge, 1, 1, "low-battery banner not anchored below battery slot");
+			[kbdB setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 220, 52) display:NO];
+			[kbdB orderFront:nil];
+			checkAnchor(kbdB, ccSlot, scr, topEdge, 1, 1, "keyboard-brightness hijacked by input keyboard slot");
+			[btB orderOut:nil]; [battB orderOut:nil]; [kbdB orderOut:nil];
+
+			postSlots(slotsNotif, pidA, @[
+				@{@"scene": @"com.apple.menuextra.display", @"frame": NSStringFromRect(dispSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"scene": @"com.apple.menuextra.keyboard-brightness", @"frame": NSStringFromRect(kbdBrightSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"scene": @"com.apple.menuextra.focusmode", @"frame": NSStringFromRect(focusSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"applet": @"sound", @"scene": @"com.apple.menuextra.sound", @"frame": NSStringFromRect(soundSlot), @"edge": @(topEdge), @"spacing": @4},
+				@{@"applet": @"controlcenter", @"scene": @"com.apple.menuextra.controlcenter", @"frame": NSStringFromRect(ccSlot), @"edge": @(topEdge), @"spacing": @4}
+			], &slotsAcked);
+
+			[brightB setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 220, 56) display:NO];
+			[brightB orderFront:nil];
+			checkAnchor(brightB, dispSlot, scr, topEdge, 1, 1, "display banner not anchored below display scene");
+			[kbdB setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 220, 52) display:NO];
+			[kbdB orderFront:nil];
+			checkAnchor(kbdB, kbdBrightSlot, scr, topEdge, 1, 1, "keyboard-brightness banner not anchored below keyboard-brightness scene");
+			focB = newAgentWin(wins, NSMakeRect(NSMinX(scr), NSMinY(scr), 220, 52), 101, @"focus-system-banner");
+			[focB orderFront:nil];
+			checkAnchor(focB, focusSlot, scr, topEdge, 1, 1, "focus banner not anchored below focusmode scene");
+			[brightB orderOut:nil]; [kbdB orderOut:nil]; [focB orderOut:nil];
+
+			axB = newAgentWin(wins, NSMakeRect(NSMinX(scr) + 12, NSMinY(scr) + 12, 240, 64), 0, nil);
+			axB.identifier = @"_NS:42";
+			axB.accessibilityIdentifier = @"volume-system-banner";
+			[axB orderFront:nil];
+			checkAnchor(axB, soundSlot, scr, topEdge, 1, 1, "accessibilityIdentifier shadowed by generic identifier");
+			[axB orderOut:nil];
+
+			postSlots(slotsNotif, pidB, @[], &slotsAcked);
+			[volB setFrame:NSMakeRect(NSMinX(scr) + 14, NSMinY(scr) + 14, 240, 64) display:NO];
+			[volB orderFront:nil];
+			checkAnchor(volB, soundSlot, scr, topEdge, 1, 1, "clearing pidB removed pidA slots");
+			[volB orderOut:nil];
+
+			{
+				NSRect sSlot = NSMakeRect(NSMaxX(scr) - 246, topEdge, 30, panelH);
+				NSRect bSlot = NSMakeRect(NSMaxX(scr) - 186, topEdge, 30, panelH);
+				NSRect cSlot = NSMakeRect(NSMaxX(scr) - 124, topEdge, 22, panelH);
+				NSRect sbSlot = NSMakeRect(NSMaxX(scr) - 246, NSMinY(scr), 30, panelH);
+				NSWindow *vol367, *bat367, *cc367;
+				CGFloat topY = topEdge + 9.5 - 151.0;
+				CGFloat volX = round(NSMidX(sSlot) - 153.0) - 30.5;
+				CGFloat batX = round(NSMidX(bSlot) - 153.0) - 30.5;
+				CGFloat ccX = NSMaxX(scr) - 8.0 - 306.0 - 30.5;
+
+				postSlots(slotsNotif, pidA, @[
+					@{@"applet": @"sound", @"scene": @"com.apple.menuextra.sound", @"frame": NSStringFromRect(sSlot), @"edge": @(topEdge), @"spacing": @8},
+					@{@"applet": @"battery", @"scene": @"com.apple.menuextra.battery", @"frame": NSStringFromRect(bSlot), @"edge": @(topEdge), @"spacing": @8},
+					@{@"applet": @"controlcenter", @"scene": @"com.apple.menuextra.controlcenter", @"frame": NSStringFromRect(cSlot), @"edge": @(topEdge), @"spacing": @8}
+				], &slotsAcked);
+
+				vol367 = newAgentWin(wins, NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 151), 101, @"volume-system-banner");
+				bat367 = newAgentWin(wins, NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 151), 101, @"low-battery-system-banner");
+				cc367 = newAgentWin(wins, NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 151), 101, @"display-brightness-system-banner");
+				[vol367 orderFront:nil];
+				[bat367 orderFront:nil];
+				[cc367 orderFront:nil];
+				REQUIRE(fabs(vol367.frame.origin.x - volX) < 0.6 && fabs(vol367.frame.origin.y - topY) < 0.6,
+				    "367x151 sound banner margin mismatch");
+				REQUIRE(fabs(bat367.frame.origin.x - batX) < 0.6 && fabs(bat367.frame.origin.y - topY) < 0.6,
+				    "367x151 battery banner margin or right clamp mismatch");
+				REQUIRE(fabs(cc367.frame.origin.x - ccX) < 0.6 && fabs(cc367.frame.origin.y - topY) < 0.6,
+				    "367x151 controlcenter banner clamp mismatch");
+				REQUIRE(vol367.frame.origin.x < bat367.frame.origin.x &&
+				    bat367.frame.origin.x < cc367.frame.origin.x,
+				    "367x151 battery banner collapsed onto controlcenter clamp");
+				[vol367 orderOut:nil]; [bat367 orderOut:nil]; [cc367 orderOut:nil];
+
+				placements = parsePlacements(call("verify", ""));
+				[vol367 setFrame:NSMakeRect(NSMinX(scr) + 10, NSMinY(scr) + 10, 367, 151) display:NO];
+				[vol367 orderFront:nil];
+				REQUIRE(fabs(vol367.frame.origin.x - volX) < 0.6 && fabs(vol367.frame.origin.y - topY) < 0.6,
+				    "367x151 updated sound banner margin mismatch");
+				REQUIRE(parsePlacements(call("verify", "")) == placements + 1,
+				    "367x151 setFrame + orderFront double counted");
+				[vol367 orderOut:nil];
+
+				postSlots(slotsNotif, pidA, @[
+					@{@"applet": @"sound", @"scene": @"com.apple.menuextra.sound", @"frame": NSStringFromRect(sbSlot), @"edge": @(botEdge), @"spacing": @8}
+				], &slotsAcked);
+				[vol367 setFrame:NSMakeRect(NSMinX(scr), NSMinY(scr), 367, 151) display:NO];
+				[vol367 orderFront:nil];
+				REQUIRE(fabs(vol367.frame.origin.x - volX) < 0.6 &&
+				    fabs(vol367.frame.origin.y - (botEdge - 75.5)) < 0.6,
+				    "367x151 bottom banner margin mismatch");
+				[vol367 orderOut:nil];
+			}
+
+			postSlots(slotsNotif, pidA, @[], &slotsAcked);
+			placements = parsePlacements(call("verify", ""));
+			clearB = newAgentWin(wins, NSMakeRect(NSMinX(scr) + 15, NSMinY(scr) + 15, 240, 64), 101, @"volume-system-banner");
+			[clearB orderFront:nil];
+			REQUIRE(clearB.isVisible && fabs(clearB.frame.origin.x - (NSMinX(scr) + 15)) < 1.0 &&
+			    parsePlacements(call("verify", "")) == placements, "clearing pidA did not remove pidA slots");
+			[clearB orderOut:nil];
+		}
+
 		soundItem = [NSStatusBar.systemStatusBar statusItemWithLength:28];
 		soundItem.button.title = @"Vol";
 		objc_setAssociatedObject(soundItem.button, sel_registerName("mak4TrayApplet"), @"sound", OBJC_ASSOCIATION_RETAIN_NONATOMIC);

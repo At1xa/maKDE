@@ -110,12 +110,16 @@ utf8(id val)
 static const char *
 banner_ident(id win, int full)
 {
-	const char *s = utf8(mb_getter(win, "identifier"));
+	const char *ax = utf8(mb_getter(win, "accessibilityIdentifier"));
+	const char *idv = utf8(mb_getter(win, "identifier"));
+	const char *s;
 	id item;
 
-	if (!s)
-		s = utf8(mb_getter(win, "accessibilityIdentifier"));
-	if (s || !full)
+	if (ax && strcasestr(ax, "system-banner"))
+		return ax;
+	if (idv && strcasestr(idv, "system-banner"))
+		return idv;
+	if ((s = ax ? ax : idv) || !full)
 		return s;
 	item = ivar_obj(ivar_obj(win, "controller"), "statusItem");
 	s = utf8(ivar_obj(item, "_sceneIdentifier"));
@@ -159,29 +163,45 @@ decode_slot_dict(id dict, struct mak4_banner_slot *out)
 }
 
 static int
-find_slot(const char *ap, const char *sc, const char *au,
-          struct mak4_banner_slot *out)
+find_in_list(id list, const char *want[3], struct mak4_banner_slot *out)
 {
 	static const CFStringRef keys[3] = {
 		CFSTR("applet"),
 		CFSTR("scene"),
 		CFSTR("autosave"),
 	};
-	const char *want[3] = { ap, sc, au };
-	id lists[2] = { local_slots, remote_slots }, d;
-	unsigned long li, i, n;
+	unsigned long i, n;
 	size_t k;
 	const char *v;
+	id d;
 
-	for (li = 0; li < 2; li++)
-		for (i = 0, n = mak4_count(lists[li]); i < n; i++) {
-			d = mak4_at(lists[li], i);
-			for (k = 0; k < 3; k++)
-				if (want[k] && *want[k] &&
-				    (v = utf8(mak4_get_key(d, keys[k]))) &&
-				    !strcasecmp(v, want[k]))
-					return decode_slot_dict(d, out);
-		}
+	for (i = 0, n = mak4_count(list); i < n; i++) {
+		d = mak4_at(list, i);
+		for (k = 0; k < 3; k++)
+			if (want[k] && *want[k] &&
+			    (v = utf8(mak4_get_key(d, keys[k]))) &&
+			    !strcasecmp(v, want[k]))
+				return decode_slot_dict(d, out);
+	}
+	return 0;
+}
+
+static int
+find_slot(const char *ap, const char *sc, const char *au,
+          struct mak4_banner_slot *out)
+{
+	const char *want[3] = { ap, sc, au };
+	id vals;
+	unsigned long i, n;
+
+	if (find_in_list(local_slots, want, out))
+		return 1;
+	if (!remote_slots)
+		return 0;
+	vals = MSG(id, remote_slots, "allValues");
+	for (i = 0, n = mak4_count(vals); i < n; i++)
+		if (find_in_list(mak4_at(vals, i), want, out))
+			return 1;
 	return 0;
 }
 
@@ -189,24 +209,26 @@ static int
 resolve_banner_slot(id win, struct mak4_banner_slot *out)
 {
 	static const struct {
-		const char *k1, *k2, *ap0, *sc0, *ap1, *sc1;
+		const char *k1, *k2, *ap0, *sc0, *au0, *ap1, *sc1, *au1;
 	} cmap[] = {
 		{ "volume", "sound", "sound", "com.apple.menuextra.sound",
-		  NULL, NULL },
+		  "Sound", NULL, NULL, NULL },
 		{ "display", NULL, "display", "com.apple.menuextra.display",
-		  NULL, NULL },
-		{ "keyboard", NULL, "keyboard", "com.apple.menuextra.keyboard",
-		  NULL, "com.apple.menuextra.keyboardbrightness" },
+		  "Display", NULL, NULL, NULL },
+		{ "keyboard-brightness", "backlight", "keyboardbrightness",
+		  "com.apple.menuextra.keyboard-brightness",
+		  "KeyboardBrightness", NULL,
+		  "com.apple.menuextra.keyboardbrightness", NULL },
 		{ "battery", NULL, "battery", "com.apple.menuextra.battery",
-		  NULL, NULL },
+		  "Battery", NULL, NULL, NULL },
 		{ "listening-mode", "smart-routing", "sound",
-		  "com.apple.menuextra.sound", "bluetooth",
-		  "com.apple.menuextra.bluetooth" },
-		{ "focus", NULL, "focus", "com.apple.menuextra.focus", NULL,
-		  NULL },
+		  "com.apple.menuextra.sound", "Sound", "bluetooth",
+		  "com.apple.menuextra.bluetooth", "Bluetooth" },
+		{ "focus", NULL, "focus", "com.apple.menuextra.focusmode",
+		  "FocusModes", NULL, "com.apple.menuextra.focus", NULL },
 		{ "accessory", "bluetooth", "bluetooth",
-		  "com.apple.menuextra.bluetooth", "battery",
-		  "com.apple.menuextra.battery" },
+		  "com.apple.menuextra.bluetooth", "Bluetooth", "battery",
+		  "com.apple.menuextra.battery", "Battery" },
 	};
 	const char *ident;
 	size_t i;
@@ -220,10 +242,12 @@ resolve_banner_slot(id win, struct mak4_banner_slot *out)
 	for (i = 0; ident && i < sizeof(cmap) / sizeof(*cmap); i++)
 		if (strcasestr(ident, cmap[i].k1) ||
 		    (cmap[i].k2 && strcasestr(ident, cmap[i].k2))) {
-			if (find_slot(cmap[i].ap0, cmap[i].sc0, NULL, out))
+			if (find_slot(cmap[i].ap0, cmap[i].sc0, cmap[i].au0,
+			              out))
 				return 1;
-			if ((cmap[i].ap1 || cmap[i].sc1) &&
-			    find_slot(cmap[i].ap1, cmap[i].sc1, NULL, out))
+			if ((cmap[i].ap1 || cmap[i].sc1 || cmap[i].au1) &&
+			    find_slot(cmap[i].ap1, cmap[i].sc1, cmap[i].au1,
+			              out))
 				return 1;
 			break;
 		}
@@ -231,11 +255,24 @@ resolve_banner_slot(id win, struct mak4_banner_slot *out)
 	                 "BentoBox", out);
 }
 
+static struct PopupMargin
+banner_margin(const struct bcls *c, CGSize size)
+{
+	/* MenuBarAgent hosts 26B131 SystemBannerUI scenes in a 367x151
+	 * DisplayItemAppKitWindow around a 306x66 visible pill band
+	 * (left/right 30.5, top 9.5, bottom 75.5). */
+	if (c && c->agent && fabs(size.width - 367.0) < 1.0 &&
+	    fabs(size.height - 151.0) < 1.0)
+		return (struct PopupMargin){ 9.5, 30.5, 75.5, 30.5 };
+	return (struct PopupMargin){ 0 };
+}
+
 static int
-compute_banner_frame(id win, CGSize size, CGRect *out_frame)
+compute_banner_frame(id win, const struct bcls *c, CGSize size,
+                     CGRect *out_frame)
 {
 	struct mak4_banner_slot slot = { 0 };
-	struct PopupMargin margin = { 0 };
+	struct PopupMargin margin = banner_margin(c, size);
 	id list, scr = 0, s;
 	CGRect screen, sr;
 	CGPoint pt;
@@ -350,7 +387,7 @@ place_before_order(id win, const struct bcls *c)
 	SEL sel = sel_registerName("setFrame:display:");
 	IMP fn;
 
-	if (compute_banner_frame(win, cur.size, &placed) &&
+	if (compute_banner_frame(win, c, cur.size, &placed) &&
 	    (fabs(cur.origin.x - placed.origin.x) > 0.5 ||
 	     fabs(cur.origin.y - placed.origin.y) > 0.5)) {
 		fn = mb_addhook_next(&c->h[H_FRAME], sel);
@@ -369,7 +406,7 @@ anchor_frame(const struct bcls *c, id win, CGRect *frame)
 
 	if (banner_active && !placing_frame &&
 	    (!c->agent || is_agent_banner(win)) &&
-	    compute_banner_frame(win, frame->size, &placed)) {
+	    compute_banner_frame(win, c, frame->size, &placed)) {
 		frame->origin = placed.origin;
 		++banner_placements;
 		ensure_banner_visibility(win);
@@ -518,9 +555,23 @@ broadcast_slots(id slots, int force)
 }
 
 static void
+store_remote_slots(id key, id slots)
+{
+	if (mak4_count(slots) > 0) {
+		if (!remote_slots)
+			mak4_assign(&remote_slots, mb_dict());
+		mb_set(remote_slots, key, slots);
+	} else if (remote_slots) {
+		mb_del(remote_slots, key);
+		if (!mak4_count(remote_slots))
+			mak4_assign(&remote_slots, 0);
+	}
+}
+
+static void
 apply_remote_slots(id note)
 {
-	id obj, decoded, slots, pidv;
+	id obj, decoded, slots, pidv, key;
 
 	if (!banner_active)
 		return;
@@ -529,7 +580,7 @@ apply_remote_slots(id note)
 		return;
 	decoded = mak4_remote_decode(obj);
 	if (mak4_kind(decoded, "NSArray")) {
-		mak4_assign(&remote_slots, decoded);
+		store_remote_slots(mak4_integer(0), decoded);
 		return;
 	}
 	if (!mak4_kind(decoded, "NSDictionary"))
@@ -539,9 +590,10 @@ apply_remote_slots(id note)
 		return;
 	pidv = mak4_get(decoded, "pid");
 	if (mak4_kind(pidv, "NSNumber") &&
-	    MSG(int, pidv, "intValue") == getpid() && mak4_count(local_slots))
+	    MSG(int, pidv, "intValue") == getpid())
 		return;
-	mak4_assign(&remote_slots, slots);
+	key = mak4_kind(pidv, "NSNumber") ? pidv : mak4_integer(0);
+	store_remote_slots(key, slots);
 }
 
 void
