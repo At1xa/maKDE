@@ -2,6 +2,8 @@ Words the mak4 manuals use.
 
 The last line of an entry names the place of the word in the code.
 
+## Glossary
+
 - admitted build: An Apple image that passed the checks of mak4.
   mak4 checks the UUID and the instruction bytes before a patch or a call.
   Every address in the manuals belongs to an admitted build.
@@ -29,7 +31,7 @@ The last line of an entry names the place of the word in the code.
   Code: `owner`.
 
 - panel: The mak4 replacement for the menu bar of Apple.
-  Code: `panel-host.m`.
+  Code: `panel-host.c`.
 
 - probe: A program that checks one native routine in the process of the probe.
   A probe changes no live state.

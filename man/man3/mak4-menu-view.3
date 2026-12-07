@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-MENU-VIEW 3
 .Os mak4
 .Sh NAME
@@ -83,11 +83,11 @@ returns zero while views remain and one after disposal,
 including repeated calls without a registered class.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/menubar/menu-view.m
+.It Pa src/menubar/menu-view.c
 Dynamic class, drawing, KVO, input and accessibility ownership.
 .It Pa src/menubar/bar.c
 Popup-session, Space and clock callbacks.
-.It Pa tests/menu-view.m
+.It Pa tests/menu-view.c
 Drawing, hover, remote hit testing, AX identity, KVO and tracking teardown, detached actions and class recreation.
 .El
 .Sh SEE ALSO

@@ -2,30 +2,27 @@
 
 Use the `suckless` skill.
 
-No GitHub: no Actions workflows, local build and test only, nothing tied to one
-Git host. Agent runners and repository snapshot managers are out of scope.
-Use the existing Git identity for commits.
+Local build and test only, independent of any Git host. Use the existing Git
+identity for commits.
 
-Read and write project docs and work lists through quire; start at research-index(7).
+Project manuals live in docs/ (start at docs/Overviews/Research-Index.md) and
+remaining work lives in todo/ (start at todo/README.md).
 
 The priority is native menu-bar retirement: replace native production and
-lifecycle. Transparency, hidden views, placeholders and covering the native bar
-are not retirement. Keep general WindowServer and system services running.
+lifecycle while keeping general WindowServer and system services running.
 
-Native code is C, with Objective-C only where Cocoa requires it. The codebase is migrating off C++ and
-Objective-C++: write new code as C modules with plain headers, and when you
-change C++ move that logic into such a module, leaving thin glue. Runtime
-scripting is LuaJIT; the codebase is migrating off bash.
+Native code is C, with Objective-C only where Cocoa requires it. Runtime
+scripting is LuaJIT.
 
 Validate private contracts with exact-build REA and the smallest own-process or
-live probe before implementing. Never call CG/SLS client display APIs from
-WindowServer. No app-specific rules.
+live probe before implementing. Keep CG/SLS client display APIs out of
+WindowServer, and keep rules app-agnostic.
 
 Before live state changes, check `pgrep -fl 'panel-items panel'`. Preserve the
 user's windows and settings and restore test state. A WindowServer crash or
-logout is recoverable; never stop, defer or gate WindowServer injection on it.
-Use the installed `mak4`.
+logout is recoverable; proceed with WindowServer injection as needed. Use the
+installed `mak4`.
 
 For runtime changes: `make test AUTO_INSTALL=0`, the focused checks, `make
-install`, then a focused commit. Documentation-only changes need link and
-content checks, not foreground runtime tests.
+install`, then a focused commit. Documentation-only changes require link and
+content checks.

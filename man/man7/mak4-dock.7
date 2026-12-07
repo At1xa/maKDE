@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-DOCK 7
 .Os mak4
 .Sh NAME
@@ -12,9 +12,6 @@ implements a partial service without owning production bootstrap registrations.
 .Sh SERVICE CONTRACT
 Dock checks in \f(CRcom.apple.dock.server\fR and serves MIG IDs \f(CR0x178f4–0x17927\fR through \f(CRMSHCreateMIGServerSource\fR.
 The queue limit is 1024; startup broadcasts notification \f(CR0x4b0\fR.
-The 42 native routines are listed in
-dock-server-routines.tsv
-.Pq Pa ../../evidence/dock-server-routines.tsv .
 Synchronous replies use request ID+100.
 .Pp
 While the panel runs, the Dock moves the server receive right to
@@ -61,9 +58,9 @@ and
 and
 .Pa src/dock/menubar-fade.c .
 .It Sy Task targets, opening and revealing
-.Pa src/panel/dock-items.m .
+.Pa src/panel/dock-items.c .
 .It Sy Task item views and artwork
-.Pa src/panel/task-applet.m .
+.Pa src/panel/task-applet.c .
 .It Sy Wallpaper
 Native Dock desktop-picture services.
 .El

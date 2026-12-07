@@ -56,7 +56,7 @@ closed title's gesture.
 
 ## Files
 
-- `src/menubar/menu-session.m`: Tracking coordinator and retained state.
+- `src/menubar/menu-session.c`: Tracking coordinator and retained state.
 
 - `src/menubar/bar.c`: Native tracking and publication callbacks.
 

@@ -9,7 +9,7 @@ Count production code and locate repeated source fragments.
 ## Description
 
 The audit reads tracked files under `src/`.
-The production count includes C, C++, Objective-C, headers, Lua, shell and
+The production count includes C, Objective-C, headers, Lua and
 extensionless source files, including comments and blank lines.
 Assets, manuals, tests, build outputs and the bundled KDE repositories are
 excluded from that count.

@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-WINDOW-BUTTONS 7
 .Os mak4
 .Sh NAME
@@ -53,7 +53,7 @@ captures method encodings, image UUIDs and
 4096 instruction bytes for the appearance provider without calling its methods.
 The probe takes an existing empty output directory and refuses existing captures.
 .Pp
-.Pa scripts/buttons-restore-probe.m
+.Pa scripts/buttons-restore-probe.c
 checks native actions, frames, tracking areas,
 rendering and restoration across eight cycles and four image reloads.
 Build the probe against SDK 15.5 as well as the current SDK to exercise both providers.

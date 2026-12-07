@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-MENU-OUTPUTS 9
 .Os mak4
 .Sh NAME
@@ -30,9 +30,8 @@ Removes the gate.
 Starts without the gate.
 .El
 .Pp
-A gate alone does not retire the existing outputs.
-The destruction of the existing outputs alone does not prevent recreation.
-The gate therefore marks every menu Space for recreation and rebuilds every menu Space.
+The gate marks every menu Space for recreation and rebuilds every menu Space,
+retiring existing outputs and blocking recreation in one pass.
 .Pp
 The addresses belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
 .Sh PRODUCTION
@@ -62,7 +61,8 @@ Inside
 (\f(CR0x185d5727c\fR), \f(CR0x185d5737c..0x185d573e4\fR reads the four \f(CRkSLMenuBarImageWindow*\fR source window IDs into the already-zeroed output buffer.
 While outputs are retired,
 .Pa server-outputs.c
-patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR (\f(CR0x1400001b\fR), keeping all four source IDs zero even for owners unavailable to injection while preserving \f(CRFirstMenuMaxX\fR, reveal, duration and policy.
+patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR (\f(CR0x1400001b\fR).
+That keeps all four source IDs zero even for owners unavailable to injection while preserving \f(CRFirstMenuMaxX\fR, reveal, duration and policy.
 .Sy make probe-menu-source-gate
 checks the gate in an isolated process.
 .It Space Li +0xb2
@@ -74,7 +74,6 @@ The rebuild guard.
 at \f(CR0x185e02334\fR, can set the guard to defer a rebuild.
 The explicit rebuild path and the divest path clear the guard and request a rebuild.
 A guarded rebuild returns early and keeps the output pointer.
-The guard is not a durable gate.
 .El
 .Ss Rebuild
 .Bl -tag -width Ds
@@ -110,14 +109,11 @@ Null outputs cause no region-array read.
 The native loop requires a positive count; zero-count caller behavior remains
 outside this result.
 .Ss Teardown
-The gate does not call the full clear routine.
 After status assignment, C \f(CRmenu-context\fR destroys and frees each outputless,
 non-busy Space's context and clears only \f(CR+0xc8\fR, preserving reveal and companions.
 .Bl -tag -width Ds
 .It Li managed_menu_space_clear_menu_data , Li 0x185e03e80
-Releases the output and destroys the context at Space \f(CR+0xc8\fR.
-Also resets the reveal state, the other windows and the animation.
-The routine is not a selective teardown.
+Releases the output, destroys the context at Space \f(CR+0xc8\fR, and resets the reveal state, other windows and animation.
 .It Li PKGMenuBarContext::\(tiPKGMenuBarContext , Li 0x185cfdd70
 Releases fourteen object fields.
 The caller disposes of the allocation.
@@ -128,13 +124,11 @@ The replacement at \f(CR0x185cf71c0..0x185cf71d8\fR destroys and frees the previ
 The later consumer at \f(CR0x185cf737c\fR skips a null context.
 .It Li _CGXSpaceResetMenuBar , Li 0x185f75714
 Updates the native menu packages.
-The routine retires nothing.
 .El
 .Sh GATE
 .Pa server-outputs.c
 replaces the byte load at \f(CR0x185cf6b6c\fR through a remapped SkyLight code page.
-The output decision then stores a null output.
-The gate does not touch the session object.
+The output decision then stores a null output while leaving the session object untouched.
 .Ss Requests
 .Bl -tag -width Ds
 .It Sy outputs-retire Em R G B
@@ -202,9 +196,8 @@ A restore returns the windows to the slots of the windows.
 One zero-size ControlCenter window without a Space can stay.
 .El
 .Ss Reveal
-The reveal trigger survives retirement.
-HID input drives the menu-bar cursor tracking of WindowServer.
-The output does not.
+The reveal trigger survives retirement: HID input drives WindowServer's
+menu-bar cursor tracking directly.
 .Bl -tag -width Ds
 .It Li track-status
 Shows the tracking rect at the full display, \f(CR{0,0,1440,900}\fR, with and without outputs.
@@ -225,37 +218,24 @@ notifications, independently of native output-window movement.
 The notifications \f(CR0x515\fR and \f(CR0x516\fR drive the reveal of the panel host.
 WindowServer posts the two notifications when a real reveal starts.
 .Sh PROBES
-Each probe runs in the process of the probe.
-Each probe checks the SkyLight UUID first.
+Each probe runs in-process and checks the SkyLight UUID first.
 .Bl -tag -width Ds
 .It Sy make probe-menu-null
-Checks the instruction bytes.
-Runs the two null-output branches, the null resolution, the flush and the \f(CR+0xb3\fR guard on fixtures.
+Checks instruction bytes and runs null-output branches, null resolution, flush and the \f(CR+0xb3\fR guard on fixtures.
 .It Sy make probe-menu-creation
-Checks the admitted
+Checks the
 .Fn WSWindowCreate
-call site.
-Remaps a modified copy of the code page and keeps all other page bytes.
+call site and remaps a modified code page while keeping all other bytes.
 .It Sy make probe-menu-context
-Checks the SHA-256 of the destructor at \f(CR0x185cfdd70..0x185cfde04\fR.
-Checks the SHA-256 of the clear routine at \f(CR0x185e03e80..0x185e04028\fR.
-Shows on synthetic objects that the destructor releases fourteen fields.
-Shows that the clear routine removes the output pointer and the context pointer.
-Shows that the clear routine resets reveal to one.
-.Pp
-Admits the full SHA-256 of the flush-region routine at \f(CR0x185cf921c..0x185cf9330\fR.
-A null context skips an inaccessible output without changing any synthetic Space byte, including after selective context destruction.
-Checks the allocation, replacement and later null-context guard instructions in the output rebuild.
-These instruction checks do not execute reconstruction.
+Checks the SHA-256 of the destructor (\f(CR0x185cfdd70..0x185cfde04\fR), clear routine (\f(CR0x185e03e80..0x185e04028\fR) and flush-region routine (\f(CR0x185cf921c..0x185cf9330\fR).
+On synthetic objects, verifies fourteen field releases, output and context clearing, reveal reset to one, and null-context flush safety.
+Checks rebuild allocation, replacement and null-context guard instructions without executing reconstruction.
 .It Sy make probe-menu-gate
 Runs
-.Fn serverOutputs::write .
-Checks the decision bytes and the routine prefixes.
-Remaps the gate page with the changed word.
-Runs the guarded return of
-.Fn rebuild_one_menu_bar
-from that page.
-Restores the page and compares the whole page with the original.
+.Fn serverOutputs::write ,
+checks decision bytes and prefixes, remaps the gate page, runs the guarded return of
+.Fn rebuild_one_menu_bar ,
+and verifies exact page restoration.
 .El
 .Sh EXAMPLES
 Retire the outputs behind a panel with the background \f(CR#1d2021\fR, then inspect and restore:

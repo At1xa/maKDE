@@ -21,9 +21,8 @@ WindowServer creates one output for each menu Space.
 
 - WindowServer restart: Starts without the gate.
 
-A gate alone does not retire the existing outputs.
-The destruction of the existing outputs alone does not prevent recreation.
-The gate therefore marks every menu Space for recreation and rebuilds every menu Space.
+The gate marks every menu Space for recreation and rebuilds every menu Space,
+retiring existing outputs and blocking recreation in one pass.
 
 The addresses belong to SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 
@@ -48,8 +47,9 @@ The later uses of the output in the function have null checks.
   `0x185d5737c..0x185d573e4` reads the four `kSLMenuBarImageWindow*` source
   window IDs into the already-zeroed output buffer. While outputs are retired,
   `server-outputs.c` patches `0x185d5737c` (`0x91001276`) to `b 0x185d573e8`
-  (`0x1400001b`), keeping all four source IDs zero even for owners unavailable
-  to injection while preserving `FirstMenuMaxX`, reveal, duration and policy.
+  (`0x1400001b`). That keeps all four source IDs zero even for owners
+  unavailable to injection while preserving `FirstMenuMaxX`, reveal, duration
+  and policy.
   **make probe-menu-source-gate** checks the gate in an isolated process.
 
 - Space `+0xb2` — The recreate flag.
@@ -59,7 +59,6 @@ The later uses of the output in the function have null checks.
   `PKGManagedSpaceSetFrontConnection()`, at `0x185e02334`, can set the guard to defer a rebuild.
   The explicit rebuild path and the divest path clear the guard and request a rebuild.
   A guarded rebuild returns early and keeps the output pointer.
-  The guard is not a durable gate.
 
 ### Rebuild
 
@@ -91,13 +90,11 @@ outside this result.
 
 ### Teardown
 
-The gate does not call the full clear routine.
 After status assignment, C `menu-context` destroys and frees each outputless,
 non-busy Space's context and clears only `+0xc8`, preserving reveal and companions.
 
-- `managed_menu_space_clear_menu_data`, `0x185e03e80`: Releases the output and destroys the context at Space `+0xc8`.
-  Also resets the reveal state, the other windows and the animation.
-  The routine is not a selective teardown.
+- `managed_menu_space_clear_menu_data`, `0x185e03e80`: Releases the output, destroys the context at Space `+0xc8`,
+  and resets the reveal state, other windows and animation.
 
 - `PKGMenuBarContext::~PKGMenuBarContext`, `0x185cfdd70`: Releases fourteen object fields.
   The caller disposes of the allocation.
@@ -109,13 +106,11 @@ non-busy Space's context and clears only `+0xc8`, preserving reveal and companio
   The later consumer at `0x185cf737c` skips a null context.
 
 - `_CGXSpaceResetMenuBar`, `0x185f75714`: Updates the native menu packages.
-  The routine retires nothing.
 
 ## Gate
 
 `server-outputs.c` replaces the byte load at `0x185cf6b6c` through a remapped SkyLight code page.
-The output decision then stores a null output.
-The gate does not touch the session object.
+The output decision then stores a null output while leaving the session object untouched.
 
 ### Requests
 
@@ -168,9 +163,8 @@ Live results with the installed panel:
 
 ### Reveal
 
-The reveal trigger survives retirement.
-HID input drives the menu-bar cursor tracking of WindowServer.
-The output does not.
+The reveal trigger survives retirement: HID input drives WindowServer's
+menu-bar cursor tracking directly.
 
 - `track-status`: Shows the tracking rect at the full display, `{0,0,1440,900}`, with and without outputs.
 
@@ -189,33 +183,23 @@ WindowServer posts the two notifications when a real reveal starts.
 
 ## Probes
 
-Each probe runs in the process of the probe.
-Each probe checks the SkyLight UUID first.
+Each probe runs in-process and checks the SkyLight UUID first.
 
-- **make probe-menu-null**: Checks the instruction bytes.
-  Runs the two null-output branches, the null resolution, the flush and the `+0xb3` guard on fixtures.
+- **make probe-menu-null**: Checks instruction bytes and runs null-output branches,
+  null resolution, flush and the `+0xb3` guard on fixtures.
 
-- **make probe-menu-creation**: Checks the admitted `WSWindowCreate()` call site.
-  Remaps a modified copy of the code page and keeps all other page bytes.
+- **make probe-menu-creation**: Checks the `WSWindowCreate()` call site and remaps
+  a modified code page while keeping all other bytes.
 
-- **make probe-menu-context**: Checks the SHA-256 of the destructor at `0x185cfdd70..0x185cfde04`.
-  Checks the SHA-256 of the clear routine at `0x185e03e80..0x185e04028`.
-  Shows on synthetic objects that the destructor releases fourteen fields.
-  Shows that the clear routine removes the output pointer and the context pointer.
-  Shows that the clear routine resets reveal to one.
+- **make probe-menu-context**: Checks the SHA-256 of the destructor (`0x185cfdd70..0x185cfde04`),
+  clear routine (`0x185e03e80..0x185e04028`) and flush-region routine (`0x185cf921c..0x185cf9330`).
+  On synthetic objects, verifies fourteen field releases, output and context clearing,
+  reveal reset to one, and null-context flush safety. Checks rebuild allocation,
+  replacement and null-context guard instructions without executing reconstruction.
 
-  Admits the full SHA-256 of the flush-region routine at
-  `0x185cf921c..0x185cf9330`. A null context skips an inaccessible output
-  without changing any synthetic Space byte, including after selective
-  context destruction.
-  Checks the allocation, replacement and later null-context guard instructions
-  in the output rebuild. These instruction checks do not execute reconstruction.
-
-- **make probe-menu-gate**: Runs `serverOutputs::write()`.
-  Checks the decision bytes and the routine prefixes.
-  Remaps the gate page with the changed word.
-  Runs the guarded return of `rebuild_one_menu_bar()` from that page.
-  Restores the page and compares the whole page with the original.
+- **make probe-menu-gate**: Runs `serverOutputs::write()`, checks decision bytes
+  and prefixes, remaps the gate page, runs the guarded return of
+  `rebuild_one_menu_bar()`, and verifies exact page restoration.
 
 ## Examples
 

@@ -29,7 +29,7 @@ while a press waits in the target application's tracking loop.
   complete. The caller must make no further calls using that state.
   Destruction does not wait on the caller's thread.
 
-`src/panel/ax-menu-view.m` keeps Cocoa drawing, hit testing and runtime-owner
+`src/panel/ax-menu-view.c` keeps Cocoa drawing, hit testing and runtime-owner
 commands separate from AX action lifetime. The owner's native AX menu bar
 remains authoritative; the fallback view adds no duplicate AX elements.
 

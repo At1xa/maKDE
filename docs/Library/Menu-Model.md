@@ -67,11 +67,11 @@ disposal, including repeated calls without a registered class.
 
 ## Files
 
-- `src/menubar/menu-model.m`: Model construction and ownership.
+- `src/menubar/menu-model.c`: Model construction and ownership.
 
 - `src/menubar/menu-model.h`: Entry structure and inline accessors.
 
-- `tests/menu-model.m`: Geometry, hidden items, panel styling, immutable text and retained line lifetime.
+- `tests/menu-model.c`: Geometry, hidden items, panel styling, immutable text and retained line lifetime.
 
 ## See Also
 

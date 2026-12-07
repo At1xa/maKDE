@@ -36,7 +36,7 @@ Unfinished work follows implementation order.
    cache when either endpoint changes so the new session receives a first frame.
 
    `make probe-status-capability AUTO_INSTALL=0` admits task-inserted host send
-   rights and pixel-carried return capabilities on macOS 14.5 (23F79), with
+   rights and pixel-carried return capabilities, with
    lookup and registration denied. The probe checks pixels, control payloads, dead
    endpoints, endpoint replacement and a fresh owner process.
 

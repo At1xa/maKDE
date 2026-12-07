@@ -57,7 +57,7 @@ Handled cancellation uses the session's cancellation and wake-event lifecycle.
 
 ## Files
 
-- `src/menubar/menu-input.m`: Tracking ownership, pointer routing, title lookup and keyboard navigation.
+- `src/menubar/menu-input.c`: Tracking ownership, pointer routing, title lookup and keyboard navigation.
 
 - `src/menubar/menu-sources.c`: Placed source lookup and slot-relative coordinates.
 

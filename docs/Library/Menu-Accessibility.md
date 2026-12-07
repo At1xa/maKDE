@@ -73,11 +73,11 @@ including repeated calls without a class.
 
 ## Files
 
-- `src/menubar/menu-accessibility.m`: Dynamic accessibility class, identity reconciliation and deferred actions.
+- `src/menubar/menu-accessibility.c`: Dynamic accessibility class, identity reconciliation and deferred actions.
 
 - `src/menubar/bar.c`: Menu-model and popup-session callbacks.
 
-- `tests/menu-accessibility.m`: Weak owners, frames, cancellation, supersession, stale requests and reordering.
+- `tests/menu-accessibility.c`: Weak owners, frames, cancellation, supersession, stale requests and reordering.
 
 ## See Also
 

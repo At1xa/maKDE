@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-MENU-COMPANIONS 9
 .Os mak4
 .Sh NAME
@@ -21,20 +21,7 @@ admits the patch instructions, builds the branch to the stub
 and restores the native block.
 .Pa src/menubar/companions.c
 admits the native routines and supplies the stub address.
-No other method is supported.
-.Pp
-Rejected methods:
-.Bl -tag -width Ds
-.It App runtimes through AppKit
-Do not reach an app without a runtime.
-.It Panel host through accessibility or client window moves
-Adds one cross-process move for each reveal frame.
-Lags the native frame.
-.It A kept or hidden native output, session state
-Not retirement.
-.El
-.Pp
-The WindowServer method costs one placement pass inside an existing rebuild.
+This runs as one placement pass inside the existing WindowServer rebuild.
 .Pp
 The addresses belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
 .Sh PATCH
@@ -183,7 +170,7 @@ A fullscreen app without a runtime reveals the panel the same way.
 .Sy outputs-status
 counts the posts and the refusals.
 The live reveal test
-checks the panel window itself rather than a host wake counter.
+checks the panel window directly.
 .Pp
 .Sy make test-reveal-notice AUTO_INSTALL=0
 checks canonical placement, final
@@ -293,9 +280,7 @@ scripts/windowserver outputs-trace
 .Xr mak4-reveal-recipient 8 ,
 .Xr mak4-menu-outputs 9
 .Sh CAVEATS
-The probe does not test placement on real tiled Spaces.
-That test needs WindowServer.
-A zero offset limit does not show that output creation omitted an initialization.
+The probe checks placement in-process; tiled-Space placement requires WindowServer.
 .Pp
 The coordinated fullscreen reveal, at \f(CR0x185e07918\fR, notifies only the connections of fullscreen tile entries.
 The routine builds the recipient list at \f(CR0x185e0827c\fR and posts to the list at \f(CR0x185d1a2c8\fR.

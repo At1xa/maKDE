@@ -4,9 +4,8 @@ Tray rendering and interaction.
 
 `src/menubar/status.c` installs owned status views and retired native status items
 for owners admitted on macOS 27.2.1 build 26B131.
-The original icon view is detached and retained only for off restoration.
+The original icon view is detached and retained for off restoration.
 The owned view draws theme artwork from native service state observers.
-Renderer replacement does not retire native status registration or WindowServer menu production.
 
 Control Center modules without state to show take one fixed icon from
 `src/menubar/module-icons.c`. These modules include accessibility, AirDrop,
@@ -20,8 +19,7 @@ The tray uses neither plain application nor mimetype icons.
 Custom views that draw from their effective appearance remain legible on the panel. Restoration returns each view's saved
 appearance. Coloured artwork retains its own pixels.
 
-The legacy hosting path for unported custom status views retains their native tree;
-the legacy path is not a renderer replacement.
+The hosting path for unported custom status views retains their native tree.
 
 ## New owners
 
@@ -84,23 +82,14 @@ views and `SceneHostDisplayItemContainerView` instances. Their
 ControlCenter's hosted scene root is
 `MenuBarClient.ControlCenterItemSceneGroup.MenuItemSceneContentView`, inside
 `FBSSceneEnsuringWrapperView`. Scene identifiers are opaque controlcenter-UUID
-values, not autosave names.
-
-Neither process's system status bar
-inventory described the visible system icons in the live probe. An empty
-legacy inventory therefore cannot prove that requested icons are absent.
+values.
 
 `+[NSStatusItemHost allHosts]` enumerates registered AppKit hosts, including
-TextInputMenuAgent's host. That inventory does not cover all system icons.
+TextInputMenuAgent's host.
 Its getter at `0x18b3838f4` reads a Swift registry and bridges the result.
 The 292-byte own-process range has SHA-256
-`fe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67`;
-REA reconstructs the registry access but loses the authenticated return.
+`fe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67`.
 
-The retired legacy activation bridge admitted ControlCenter
-UUID `222bb8872e443d95bed581f8c80d8805`, not this build. Its closure and
-activation entries are `0x100350be4` and `0x10036a970`. Legacy evidence remains
-under `$MAK4_RESEARCH/local/current-analysis`. Do not transplant those offsets.
 The icon runtime rejects unsupported action contracts before reporting success.
 
 `scripts/status-owner-probe.c` records ownership, class fields and view trees
@@ -215,6 +204,6 @@ detachment, off restoration and action admission failure outside the native owne
 
 Physical input probes must query current WindowServer bounds and verify owner PID
 and on-screen state. NSWindow.frame can be stale during Space transitions.
-`scripts/click.m` supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`;
+`scripts/click.c` supports `--window PID WINDOW_ID [X_FRACTION Y_FRACTION]`;
 the command rejects hidden or foreign targets. Synthetic events and model transitions alone
 do not prove reliable native popup behavior.

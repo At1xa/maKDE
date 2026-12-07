@@ -44,7 +44,7 @@ this output does not prove a logical-item-to-owner mapping by itself.
 
 ## Files
 
-- `src/panel/status-discovery.m`: Fallback owner discovery.
+- `src/panel/status-discovery.c`: Fallback owner discovery.
 
 - `src/menubar/status-registration.c`: Local registration retirement.
 

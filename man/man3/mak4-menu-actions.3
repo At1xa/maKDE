@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-MENU-ACTIONS 3
 .Os mak4
 .Sh NAME
@@ -33,7 +33,7 @@ The caller must make no further calls using that state.
 Destruction does not wait on the caller's thread.
 .El
 .Pp
-.Pa src/panel/ax-menu-view.m
+.Pa src/panel/ax-menu-view.c
 keeps Cocoa drawing, hit testing and runtime-owner
 commands separate from AX action lifetime.
 The owner's native AX menu bar

@@ -19,8 +19,7 @@ image, selector and instruction admission.
 Menu content sources are distinct from on-screen bar outputs.
 `NSMenuBarDisplayWindow::_ensureReplicantWindows` (`0x184b6b204`) requests
 display backing views. Its callback (`0x184b6b304`) creates up to four
-`NSMenuBarReplicantWindow` variants: light and dark, active and inactive. These are
-appearance variants, not desktop Spaces.
+`NSMenuBarReplicantWindow` appearance variants: light and dark, active and inactive.
 
 `NSMenuBarReplicantWindow::initWithView:` (`0x184b6ae08`) uses Managed
 collection behaviour, prevents activation, sets window-manager type 4 and
@@ -48,20 +47,17 @@ SkyLight's encoder (`0x185f64c90`) emits command `0x60`; its decoder
 `rebuild_one_menu_bar` creates a native Menubar output attached to the
 menu Space. `reposition_one_menu_bar` reads the output at Space `+0x60`,
 companion height, maximum offset and native stationary policy. Fullscreen
-managed Spaces resolve through their `+0x140` menu-space member. These are
-server objects, not numeric client Space IDs. The admitted addresses and the
-output decision are in the
+managed Spaces resolve through their `+0x140` server menu-space object.
+The admitted addresses and output decision are in the
 [output production contract](Menu-Outputs#production).
 
-`src/menubar/reveal-state.c` implements the native reveal arithmetic and is checked
+`src/menubar/reveal-state.c` implements the native reveal arithmetic, checked
 bit-for-bit by `make test-native-reveal`; the admitted range and travel contract
 are in [companion placement](Menu-Companions#inputs).
-The test does not certify producer retirement or live transition behaviour.
 
 Fullscreen companions belong to tile Spaces (type 5) whose parent is a managed
 fullscreen menu Space. Their transaction is
 `PKGTransactionSetMenuBarCompanionWindow` (`0x185ca698c`).
-Companions are not a desktop-panel assignment mechanism.
 
 ### Status assignment and cloning
 
@@ -72,8 +68,7 @@ Native status placement and cloning remain active; the assignment routine is in
 SystemStatusItemClone and installs a capture surface. The callback
 (`0x185e9d130`) links the clone to its source and target Space.
 `PKGTransactionSetSafeApertureSpaceReveal` (`0x185ca8e70`) gates this path
-on reveal, clone, display and appearance state. This does not establish eager
-cloning of every item on every desktop or a generic transition notification.
+on reveal, clone, display and appearance state.
 
 ### Replacement windows
 
@@ -142,10 +137,9 @@ in the same transaction.
 
 Host endpoint message 3 publishes those pairs;
 fade-sources.m validates hosted source IDs against their publishing PIDs.
-Unchanged declarations reuse the accepted set. Window levels
-are not an ownership test.
-The animation hooks perform no IPC, window
-discovery or event-loop pumping while the native transaction is open.
+Unchanged declarations reuse the accepted set.
+The animation hooks run synchronously inside the open native transaction,
+skipping IPC, window discovery and event-loop pumping.
 
 The event source is the Dock's own Mission Control animation, a client-side
 transaction that does not read WindowServer's menu-bar outputs. With `outputs-retire` applied, no menu Space has native output.

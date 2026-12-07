@@ -43,6 +43,8 @@ request every 100 ms.
 The check ends when a worker port or creation failure is published.
 If the target exits, its mappings need no reclamation.
 
+### Bootstrap and modes
+
 When *bootstrap-id* is nonzero, the helper also owns bootstrap cleanup.
 The helper waits for the creator's `started` publication before terminating
 that thread and freeing its stack.

@@ -19,11 +19,11 @@ these settings to the runtime.
 The hook replaces only admitted Gaussian backdrop chains headed by the panel's
 named `mak4.panel.kawase` filter at capture scale 1. Trailing colour filters on
 that chain are skipped only after KWin's replacement succeeds, since its final
-pass supplies contrast, saturation, intensity and noise. Refused replacements
-retain the native chain. Unmarked system backdrops (Control Center, Mission
-Control, Spotlight, Liquid Glass, and other applications), chains with colour
-filters before the Gaussian, and ordinary content blurs retain QuartzCore's
-native pipeline and capture scales.
+pass supplies contrast, saturation, intensity and noise. Refused replacements retain the native chain. Unmarked system backdrops
+(Control Center, Mission Control, Spotlight, Liquid Glass, and other
+applications) keep QuartzCore's native pipeline and capture scales. Chains
+with colour filters before the Gaussian and ordinary content blurs also keep
+the native pipeline.
 
 Mission Control's KDE Overview desktop blur remains tracked under the future
 standalone `overview` module ([Overview tasks](../../todo/overview.md)).
@@ -107,7 +107,7 @@ still covers the whole region, as in KWin.
 ### Popup materials
 
 Control Center, status item, and menu popups preserve native Apple Liquid Glass;
-`src/menubar/status.c` does not install a custom popup material over them.
+`src/menubar/status.c` does not install a custom popup material over those popups.
 
 ### Texture ownership
 
@@ -139,10 +139,10 @@ Panel blur has passed live visual acceptance, including the panel edges.
 Retain the algorithm and restoration regression checks when changing the
 renderer:
 
-- `make probe-kawase-hook`: Own-process CARenderer: inactive, passive, and
-  restored equivalence, marked panel backdrop rendering, saturation and noise,
-  partial redraw, P3 output, and negative checks verifying that unmarked plain
-  Gaussian, Liquid Glass (leading/trailing colour filters), and sub-1
+- `make probe-kawase-hook`: Own-process CARenderer checks inactive, passive,
+  and restored equivalence, marked panel backdrop rendering, saturation, noise,
+  partial redraw, and P3 output. Negative checks verify that unmarked plain
+  Gaussian, Liquid Glass (leading and trailing colour filters), and sub-1
   capture-scale backdrops stay pixel-identical to stock QuartzCore.
   A dirty-copy fixture supplies a known changed rectangle and compares the
   retained capture with a full redraw at strengths 1 and 15. Production uses
@@ -174,7 +174,7 @@ equivalent and the number of partial copies. `kawase-trace` reports bounded rece
 
 `src/menubar/kawase.c` - WindowServer/QuartzCore integration and GPU passes.
 
-`src/menubar/panel-background.m` - artwork composition and material configuration.
+`src/menubar/panel-background.c` - artwork composition and material configuration.
 
 `src/menubar/panel-material.c` - panel backdrop, filters and mask lifecycle.
 

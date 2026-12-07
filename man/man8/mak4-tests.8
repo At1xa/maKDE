@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-TESTS 8
 .Os mak4
 .Sh NAME
@@ -181,6 +181,9 @@ An unreadable object also fails the check.
 Checks retirement requests across runtime replacement with temporary staging files and a disposable child in place of the injector.
 Explicit restore, new retirement settings and another server PID cannot replay stale settings.
 The fixture never contacts WindowServer.
+.El
+.Ss Live targets
+.Bl -tag -width Ds
 .It Cm make test-live
 Runs the windowless tray and menu-owner contracts beside a signed injection child.
 The menu owner publishes into an isolated host endpoint without creating preview panels.
@@ -307,8 +310,6 @@ A passed live suite is not an acceptance.
 One program for each test.
 .It Pa tests/check.h
 Check helpers that print PASS or FAIL.
-.It Pa tests/lib.sh
-Shell helpers that build signed test apps.
 .It Pa build/probe/
 Output of the probes.
 .El

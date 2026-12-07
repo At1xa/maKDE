@@ -41,7 +41,7 @@ one after disposal, including repeated calls without a class.
 
 ## Files
 
-- `src/menubar/status-slot.m`: Dynamic class, weak target ivars and hit testing.
+- `src/menubar/status-slot.c`: Dynamic class, weak target ivars and hit testing.
 
 - `src/menubar/status-slot.h`: Factory and disposal API.
 

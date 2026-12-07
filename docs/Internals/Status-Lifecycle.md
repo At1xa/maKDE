@@ -106,19 +106,17 @@ See [Reclaim](Reclaim).
 - `PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning`, `0x185e9ce40`: Places, removes and clones the native status windows.
   Stays active.
 
-- Transactional system-status registration, `0x185ca983c` and `0x185e9d894` — Registers a native status window and schedules a rebuild.
-  The creation of a general client window is not an equal registration.
+- Transactional system-status registration, `0x185ca983c` and `0x185e9d894`: Registers a native status window and schedules a rebuild.
 
-- `NSStatusItem._uninstall`, `0x1845712f8`: Invalidates navigation and can clear the autosaved state.
-  Closes the original window and removes the replicants.
-  The method is not a safe detach operation.
+- `NSStatusItem._uninstall`, `0x1845712f8`: Invalidates navigation, can clear autosaved state,
+  closes the original window and removes replicants.
 
 - `NSStatusItem._wakeStatusItem`, `0x184570110`: Registers the item again and creates the window again.
 
 - `NSStatusItem._updateItemForMetrics:`: Runs on each metrics notification from WindowServer, such as a Space change or a fullscreen transition.
   Creates a replica per display through `_NSStatusItemMetricsEnumerateDisplays` and `NSStatusItemReplicant _initWithStatusBar:parent:`.
   `status-lifecycle.c` skips the method for retired and inert items; an inert item also loses its replicas.
-  `scripts/status-replicant-probe.m` logs each replica with its creating stack.
+  `scripts/status-replicant-probe.c` logs each replica with its creating stack.
 
 ### Window models
 
@@ -214,8 +212,7 @@ The public accessibility action selector is documented in
 
 ## Caveats
 
-**probe-status-lifecycle** uses no autosave name.
-The probe does not show that the saved order and the saved settings survive.
+**probe-status-lifecycle** tests an unnamed item without saved order or settings.
 
 **probe-status-window-dispose** covers base-item teardown and restoration.
 
@@ -223,4 +220,3 @@ The probe does not show that the saved order and the saved settings survive.
 Drawing and repeated cycles require **probe-status-custom-cycles**.
 
 **probe-status-custom-cycles** covers those operations for its own drawing view.
-Neither custom probe admits arbitrary application view behavior or SwiftUI.

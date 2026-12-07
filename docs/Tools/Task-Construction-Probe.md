@@ -18,9 +18,9 @@ readiness and complete command latency.
 
 ## Files
 
-- `scripts/task-construction-probe.m`: Probe source.
+- `scripts/task-construction-probe.c`: Probe source.
 
-- `src/panel/task-applet.m`: Task view implementation.
+- `src/panel/task-applet.c`: Task view implementation.
 
 ## See Also
 

@@ -125,6 +125,8 @@ Panel row: 1 passed, 1 failed
   Explicit restore, new retirement settings and another server PID cannot
   replay stale settings. The fixture never contacts WindowServer.
 
+### Live targets
+
 - **make test-live**: Runs the windowless tray and menu-owner contracts beside a signed injection
   child. The menu owner publishes into an isolated host endpoint without
   creating preview panels. No test menu or popover appears on the desktop.
@@ -232,8 +234,6 @@ A passed live suite is not an acceptance.
 - `tests/`: One program for each test.
 
 - `tests/check.h`: Check helpers that print PASS or FAIL.
-
-- `tests/lib.sh`: Shell helpers that build signed test apps.
 
 - `build/probe/`: Output of the probes.
 

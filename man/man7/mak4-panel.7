@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-PANEL 7
 .Os mak4
 .Sh NAME
@@ -67,7 +67,7 @@ A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
 .Pp
 For an owner without a runtime,
-.Pa ax-menu-view.m
+.Pa ax-menu-view.c
 displays authoritative AX
 titles.
 .Xr mak4-menu-actions 3
@@ -172,7 +172,7 @@ The host of the session then does not adopt the test owner.
 .El
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/panel/panel-host.m , Pa src/panel/host-state.c
+.It Pa src/panel/panel-host.c , Pa src/panel/host-state.c
 The host.
 .It Pa src/panel/input-region.c
 Sets the panel body's event shape independently of its shadow.
@@ -186,11 +186,11 @@ Menu and status owners require readable artwork when configured and an integrate
 Menu owners also validate the font.
 .It Pa src/menubar/surface.h
 Shared geometry and colour configuration interface.
-.It Pa src/menubar/panel-background.m
+.It Pa src/menubar/panel-background.c
 Puts the cached artwork, backdrop and shadow in the panel window.
 .It Pa src/menubar/remote.h
 The messages of an owner.
-.It Pa remote-view.m
+.It Pa remote-view.c
 The slot geometry of one source.
 .El
 .Sh SEE ALSO

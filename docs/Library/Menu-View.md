@@ -78,11 +78,11 @@ including repeated calls without a registered class.
 
 ## Files
 
-- `src/menubar/menu-view.m`: Dynamic class, drawing, KVO, input and accessibility ownership.
+- `src/menubar/menu-view.c`: Dynamic class, drawing, KVO, input and accessibility ownership.
 
 - `src/menubar/bar.c`: Popup-session, Space and clock callbacks.
 
-- `tests/menu-view.m`: Drawing, hover, remote hit testing, AX identity, KVO and tracking teardown,
+- `tests/menu-view.c`: Drawing, hover, remote hit testing, AX identity, KVO and tracking teardown,
   detached actions and class recreation.
 
 ## See Also

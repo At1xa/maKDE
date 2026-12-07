@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-TRAY 7
 .Os mak4
 .Sh NAME
@@ -8,9 +8,8 @@
 .Pa src/menubar/status.c
 installs owned status views and retired native status items
 for owners admitted on macOS 27.2.1 build 26B131.
-The original icon view is detached and retained only for off restoration.
+The original icon view is detached and retained for off restoration.
 The owned view draws theme artwork from native service state observers.
-Renderer replacement does not retire native status registration or WindowServer menu production.
 .Pp
 Control Center modules without state to show take one fixed icon from
 .Pa src/menubar/module-icons.c .
@@ -32,8 +31,7 @@ Restoration returns each view's saved
 appearance.
 Coloured artwork retains its own pixels.
 .Pp
-The legacy hosting path for unported custom status views retains their native tree;
-the legacy path is not a renderer replacement.
+The hosting path for unported custom status views retains their native tree.
 .Sh NEW OWNERS
 WindowServer posts connection notification \f(CR0x335\fR when the native status list
 changes.
@@ -162,29 +160,14 @@ ControlCenter's hosted scene root is
 \f(CRMenuBarClient.ControlCenterItemSceneGroup.MenuItemSceneContentView\fR, inside
 \f(CRFBSSceneEnsuringWrapperView\fR.
 Scene identifiers are opaque controlcenter-UUID
-values, not autosave names.
-.Pp
-Neither process's system status bar
-inventory described the visible system icons in the live probe.
-An empty
-legacy inventory therefore cannot prove that requested icons are absent.
+values.
 .Pp
 \f(CR+[NSStatusItemHost allHosts]\fR enumerates registered AppKit hosts, including
 TextInputMenuAgent's host.
-That inventory does not cover all system icons.
 Its getter at \f(CR0x18b3838f4\fR reads a Swift registry and bridges the result.
 The 292-byte own-process range has SHA-256
-\f(CRfe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67\fR;
-REA reconstructs the registry access but loses the authenticated return.
+\f(CRfe5c02c715127c1b2cd8501f19cb38ebc6c939fb79835cf7404d4f2f57bd5d67\fR.
 .Pp
-The retired legacy activation bridge admitted ControlCenter
-UUID \f(CR222bb8872e443d95bed581f8c80d8805\fR, not this build.
-Its closure and
-activation entries are \f(CR0x100350be4\fR and \f(CR0x10036a970\fR.
-Legacy evidence remains
-under
-.Pa $MAK4_RESEARCH/local/current-analysis .
-Do not transplant those offsets.
 The icon runtime rejects unsupported action contracts before reporting success.
 .Pp
 .Pa scripts/status-owner-probe.c
@@ -317,7 +300,7 @@ detachment, off restoration and action admission failure outside the native owne
 Physical input probes must query current WindowServer bounds and verify owner PID
 and on-screen state.
 NSWindow.frame can be stale during Space transitions.
-.Pa scripts/click.m
+.Pa scripts/click.c
 supports \f(CR--window PID WINDOW_ID [X_FRACTION Y_FRACTION]\fR;
 the command rejects hidden or foreign targets.
 Synthetic events and model transitions alone

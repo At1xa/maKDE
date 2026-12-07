@@ -63,7 +63,7 @@ The fixture has no autosave name and does not activate.
 
 - `tests/status-notice.c`: Burst, cancellation, restart and callback lifetime checks.
 
-- `tests/status-notice-live.m`: Native registration and removal fixture.
+- `tests/status-notice-live.c`: Native registration and removal fixture.
 
 ## See Also
 

@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-SPACES 7
 .Os mak4
 .Sh NAME
@@ -20,9 +20,7 @@ Menu content sources are distinct from on-screen bar outputs.
 \f(CRNSMenuBarDisplayWindow::_ensureReplicantWindows\fR (\f(CR0x184b6b204\fR) requests
 display backing views.
 Its callback (\f(CR0x184b6b304\fR) creates up to four
-\f(CRNSMenuBarReplicantWindow\fR variants: light and dark, active and inactive.
-These are
-appearance variants, not desktop Spaces.
+\f(CRNSMenuBarReplicantWindow\fR appearance variants: light and dark, active and inactive.
 .Pp
 \f(CRNSMenuBarReplicantWindow::initWithView:\fR (\f(CR0x184b6ae08\fR) uses Managed
 collection behaviour, prevents activation, sets window-manager type 4 and
@@ -54,27 +52,22 @@ menu Space.
 \f(CRreposition_one_menu_bar\fR reads the output at Space \f(CR+0x60\fR,
 companion height, maximum offset and native stationary policy.
 Fullscreen
-managed Spaces resolve through their \f(CR+0x140\fR menu-space member.
-These are
-server objects, not numeric client Space IDs.
-The admitted addresses and the
-output decision are in the
+managed Spaces resolve through their \f(CR+0x140\fR server menu-space object.
+The admitted addresses and output decision are in the
 output production contract
 .Pq Xr mak4-menu-outputs 9 .
 .Pp
 .Pa src/menubar/reveal-state.c
-implements the native reveal arithmetic and is checked
+implements the native reveal arithmetic, checked
 bit-for-bit by \f(CRmake test-native-reveal\fR; the admitted range and travel contract
 are in
 companion placement
 .Pq Xr mak4-menu-companions 9 .
-The test does not certify producer retirement or live transition behaviour.
 .Pp
 Fullscreen companions belong to tile Spaces (type 5) whose parent is a managed
 fullscreen menu Space.
 Their transaction is
 \f(CRPKGTransactionSetMenuBarCompanionWindow\fR (\f(CR0x185ca698c\fR).
-Companions are not a desktop-panel assignment mechanism.
 .Ss Status assignment and cloning
 Native status placement and cloning remain active; the assignment routine is in
 .Xr mak4-status-lifecycle 9 .
@@ -85,8 +78,6 @@ The callback
 (\f(CR0x185e9d130\fR) links the clone to its source and target Space.
 \f(CRPKGTransactionSetSafeApertureSpaceReveal\fR (\f(CR0x185ca8e70\fR) gates this path
 on reveal, clone, display and appearance state.
-This does not establish eager
-cloning of every item on every desktop or a generic transition notification.
 .Ss Replacement windows
 .Pa src/menubar/spaces.c
 assigns owned windows through UUID-admitted
@@ -170,10 +161,8 @@ in the same transaction.
 Host endpoint message 3 publishes those pairs;
 fade-sources.m validates hosted source IDs against their publishing PIDs.
 Unchanged declarations reuse the accepted set.
-Window levels
-are not an ownership test.
-The animation hooks perform no IPC, window
-discovery or event-loop pumping while the native transaction is open.
+The animation hooks run synchronously inside the open native transaction,
+skipping IPC, window discovery and event-loop pumping.
 .Pp
 The event source is the Dock's own Mission Control animation, a client-side
 transaction that does not read WindowServer's menu-bar outputs.

@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-STATUS-LAUNCH 3
 .Os mak4
 .Sh NAME
@@ -45,7 +45,8 @@ Stopped sessions do not invoke the caller's completion block.
 Stop releases the session, and null is accepted.
 Queued completion blocks retain the session until discarded.
 .Pp
-mak4 drains the host's process supervisor on shutdown (src/panel/process.c).
+mak4 drains the host's process supervisor on shutdown
+.Pa ( src/panel/process.c ) .
 Drain sends TERM and waits up to 30 seconds without sending KILL.
 If the host remains alive, drain returns failure and retains its PID record.
 Other supervised processes keep the ordinary TERM-then-KILL stop policy.
@@ -72,13 +73,11 @@ checks that a drain timeout
 retains the live child and its ownership record.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/panel/status-launch.m
+.It Pa src/panel/status-launch.c
 Foundation subprocess handling and launch-session lifetime.
 .It Pa src/panel/status-record.c
 Locked append and removal of restoration PIDs.
-.It Pa src/panel/runloop-poll.c
-Run pending main-loop work without a nesting-sensitive timeout.
-.It Pa tests/status-launch.m
+.It Pa tests/status-launch.c
 Disposable icon and status subprocess fixtures.
 .El
 .Sh SEE ALSO

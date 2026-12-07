@@ -13,16 +13,15 @@ Native menu-bar retirement remains the priority.
 
 | Dependency | Use | Requirement |
 | --- | --- | --- |
-| Bash | Icon commands, administrator prompting, build and test glue | Required by remaining shell helpers |
 | zlib | Compressed icon-cache backups; linked with `-lz` | Runtime library, normally supplied by the platform |
 | FFmpeg (`ffmpeg`) | Video thumbnails and embedded artwork beyond native preview coverage | Optional preview fallback |
 | FFmpeg (`ffprobe`) | Media duration used to choose a thumbnail position | Optional; code handles absence |
 | pkg-config interface | Compiler/linker flags for `librsvg-2.0`, `cairo`, and `libav*` | Review current usage |
-| librsvg (`rsvg-convert`) | Rasterize theme SVG icons in [theme-export.lua](../mak4/src/theme-export.lua) | Review current usage |
+| librsvg | Rasterize theme SVG artwork in [kde-svg.c](../src/kde-svg.c) and [icon-export.c](../src/icon-export.c) | Review current usage |
 | Unix text/file/process utilities | `awk`, `sed`, `grep`, `sort`, `cut`, `tr`, `head`, `tail`, `wc`, `find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`, `mktemp`, `touch`, `ls`, `du`, `date`, `sleep`, `dirname`, `basename`, `uname`, `ps`, `pgrep`, `kill`; scripts use host implementations | Review current usage |
 
-See [preview](../mak4/src/finder/preview.c), [icon-cache](../mak4/src/icon-cache.c),
-[mak4](../mak4/src/mak4.c) and [installer](../mak4/src/install.c).
+See [preview](../src/finder/preview.c), [icon-cache](../src/icon-cache.c),
+[mak4](../src/mak4.c) and [installer](../src/install.c).
 
 Transitive dependencies of FFmpeg and librsvg vary by installation and have not
 been fully audited. Host-provided portable tools are listed by upstream name;
@@ -37,7 +36,7 @@ can preserve behavior. Do not replace established codecs, formats or file-copy
 contracts merely to change the calling language.
 
 Distinguish removing an executable, removing an interpreter and removing a
-library. Calling zlib or FFmpeg from C/C++ removes a command boundary at most;
+library. Calling zlib or FFmpeg from C removes a command boundary at most;
 it retains the underlying implementation. The same applies to LuaJIT FFI.
 
 [LuaJIT FFI](https://luajit.org/ext_ffi.html) calls C functions and manipulates C
@@ -46,28 +45,17 @@ not supply SVG rendering, codecs, compression or snapshot semantics. Introducing
 it also introduces a runtime and bindings to maintain. No LuaJIT implementation,
 macOS integration probe or performance comparison has been run for this review.
 C is the default for native replacements; Objective-C supports Cocoa integration.
-C++ and Objective-C++ are excluded. Runtime scripting uses LuaJIT; POSIX shell is limited to build,
+Runtime scripting uses LuaJIT; POSIX shell is limited to build,
 installation and test glue.
-
-### Bash
-
-**Current reason:** The C [command](../mak4/src/mak4.c) still invokes Bash helpers
-for app icons, folder icons and administrator prompting. Theme orchestration
-and the WindowServer controller run in C; runtime loading and process helpers
-use LuaJIT. Build, installation and test glue also use Bash.
-
-**Disposition:** Replace remaining runtime Bash with C or LuaJIT, preserving
-argument handling, elevation, process identity and restoration. Keep build,
-installation and test glue in Bash.
 
 ### zlib
 
-**Current reason:** [icon-cache](../mak4/src/icon-cache.c) calls zlib from
-C to read/write compressed restore backups, and [kde-svg](../mak4/src/kde-svg.c)
+**Current reason:** [icon-cache](../src/icon-cache.c) calls zlib from
+C to read/write compressed restore backups, and [kde-svg](../src/kde-svg.c)
 reads `.svgz` artwork through it. Restore accepts gzip backups and
 checks decompression completion and size limits.
 
-**C/C++:** The integration is already native. Removing the library would require
+**C:** The integration is already native. Removing the library would require
 another compatible gzip/DEFLATE implementation, or a backup-format change while
 retaining a way to restore existing files. Writing our own compressor/decoder
 adds format and corruption-handling work without an identified project benefit.
@@ -83,7 +71,7 @@ feature. For example, a folder containing movies can show miniature frames from
 those movies on its folder icon. FFmpeg is not involved in panel rendering,
 menu-bar replacement, tray icons, animation, screen recording or video playback.
 
-[preview](../mak4/src/finder/preview.c) first checks its thumbnail cache. For an uncached
+[preview](../src/finder/preview.c) first checks its thumbnail cache. For an uncached
 video, it asks macOS Quick Look for a thumbnail. Only if that fails and the file
 is recognized as video does it run FFmpeg. It extracts one frame, scales it to the
 thumbnail bounds and returns PNG bytes. When available, ffprobe supplies duration
@@ -111,7 +99,7 @@ took 30-50 ms. PNG encoding added no measurable time over raw RGBA output. Quick
 Look handles this fixture, so the measured path applies only to uncached
 containers native preview cannot open.
 
-**C/C++:** Linking the relevant FFmpeg libraries could replace spawning the tool,
+**C:** Linking the relevant FFmpeg libraries could replace spawning the tool,
 but retains FFmpeg and adds explicit demuxing, decoding, seek, conversion and
 cleanup code. An independent replacement needs a defined format/codec coverage
 target; the language itself provides none. Removing the fallback is a deliberate
@@ -131,7 +119,7 @@ before extracting a frame. If ffprobe is absent, the code starts at zero.
 On the same fixture ffprobe measured 30 ms per invocation; direct demuxing would
 move that read into the decode process.
 
-**C/C++:** A direct demuxer integration could obtain duration and decode within one
+**C:** A direct demuxer integration could obtain duration and decode within one
 operation, eliminating this extra executable invocation. Hand-parsing every media
 container solely for duration is broader work. Omitting duration is already a
 supported fallback but changes frame selection.
@@ -179,7 +167,7 @@ user-process injection library. The inspected upstream
 selects `ARCHS = x86_64` and x86-specific disassembler settings, with x86/ACID32
 valid architectures; it does not establish an Apple-silicon arm64e target.
 
-Mak4's [loader](../mak4/src/inject/main.c) uses Mach task access, remote memory,
+Mak4's [loader](../src/inject/main.c) uses Mach task access, remote memory,
 an arm64e bootstrap and authenticated target-process calls. Its restoration and
 generation lifetime contracts are part of that user-process architecture.
 The inference from the architecture mismatch is that Lilu cannot replace this
@@ -193,11 +181,11 @@ code would require separate license/ABI review and a narrowly demonstrated need.
 
 ### pkg-config interface
 
-**Current reason:** The [Makefile](../mak4/Makefile) queries `pkg-config` for
+**Current reason:** The [Makefile](../Makefile) queries `pkg-config` for
 `librsvg-2.0`, `cairo`, and FFmpeg compiler/linker flags. This avoids embedding their complete
 include/library layout in our build rules.
 
-**C/C++:** Could hardcode flags or implement a metadata reader. Hardcoding loses
+**C:** Could hardcode flags or implement a metadata reader. Hardcoding loses
 installation-layout flexibility; another reader adds ownership of metadata and
 dependency-resolution behavior. A compatible C implementation could be evaluated
 without changing the interface; the current implementation is not pinned here.
@@ -207,12 +195,12 @@ No runtime benefit exists because queries occur during builds. **Disposition:**
 retain the interface; establish the installed implementation before proposing a
 package replacement. Librarian is incompatible, so is not a direct substitute.
 
-### librsvg / rsvg-convert
+### librsvg
 
-**Current reason:** [theme-export.lua](../mak4/src/theme-export.lua) rasterizes
+**Current reason:** [kde-svg.c](../src/kde-svg.c) and [icon-export.c](../src/icon-export.c) rasterize
 recolored/filtered upstream SVG artwork into shipped PNGs. This is asset generation, not panel-frame rendering.
 
-**C/C++:** QtSvg 6.12, which the Qt exporters already link, was tried as the
+**C:** QtSvg 6.12, which the Qt exporters already link, was tried as the
 rasterizer with `QSvgRenderer::render` into each target size. Over the shipped
 Oxygen icon set, 110 of the 260 SVG-rendered PNGs differ from librsvg's by more
 than two levels on average and several by 40-110 (kopete, kmail2,
@@ -230,7 +218,7 @@ retain librsvg for asset generation; it runs only when assets are rebuilt.
 permissions, traversal, process discovery and waits. They are not third-party
 libraries loaded by the panel and usually need no additional installation.
 
-**C/C++:** Replace operations within their owning native command, rather than
+**C:** Replace operations within their owning native command, rather than
 writing clones of every utility. Parsing (`awk`, `sed`, `grep`, `sort`, `cut`,
 `tr`, `head`, `tail`, `wc`) can become in-memory field/string processing. File and
 path work (`find`, `xargs`, `cat`, `cp`, `mv`, `rm`, `ln`, `mkdir`, `rmdir`, `chmod`,
@@ -265,7 +253,7 @@ flashcards and presentation/web frameworks are outside this consideration.
 | [spp](https://github.com/trufae/spp) | Template preprocessor if an actual shared-source generation need arises; none identified. |
 | [alt](https://github.com/radare/alt) | Language/AST experiment; no established need in native contract analysis. |
 | [dietline](https://github.com/radare/radare2/blob/master/libr/cons/dietline.c), srw (see suckless catalog) | Relevant only to a future interactive research CLI; current tools are command-oriented. |
-| [bug](https://vicerveza.homeunix.net/~viric/soft/bug/) | Task tracking overlap; retain PANEL_CHECKLIST.md as the authoritative remaining-work list. Upstream was unavailable during review. |
+| [bug](https://vicerveza.homeunix.net/~viric/soft/bug/) | Task tracking overlap; retain `todo/` as the authoritative remaining-work list. Upstream was unavailable during review. |
 | [slpm](https://github.com/radare/slpm) | No verified replacement for pinned Homebrew research packages on macOS arm64. |
 | [sup](https://oldgit.suckless.org/sup/) | No established replacement for current reversible macOS elevation/session contracts. |
 | [tiv](https://github.com/radare/tiv) | Optional terminal image inspection; its GDK-based viewer adds dependencies and does not establish visual correctness. |
@@ -273,6 +261,6 @@ flashcards and presentation/web frameworks are outside this consideration.
 
 ## SEE ALSO
 
-[Retained dependencies](DEPENDENCIES.md), [implementation map](man/mak4-implementation.7.md),
-[research index](man/mak4-research-index.7.md),
-[retirement checklist](PANEL_CHECKLIST.md).
+[Retained dependencies](dependencies.md), [implementation map](../docs/Overviews/Implementation.md),
+[research index](../docs/Overviews/Research-Index.md),
+[remaining work](README.md).

@@ -40,7 +40,7 @@ Stopped sessions do not invoke the caller's completion block.
 Stop releases the session, and null is accepted.
 Queued completion blocks retain the session until discarded.
 
-mak4 drains the host's process supervisor on shutdown (src/panel/process.c).
+mak4 drains the host's process supervisor on shutdown (`src/panel/process.c`).
 Drain sends TERM and waits up to 30 seconds without sending KILL.
 If the host remains alive, drain returns failure and retains its PID record.
 Other supervised processes keep the ordinary TERM-then-KILL stop policy.
@@ -67,13 +67,11 @@ retains the live child and its ownership record.
 
 ## Files
 
-- `src/panel/status-launch.m`: Foundation subprocess handling and launch-session lifetime.
+- `src/panel/status-launch.c`: Foundation subprocess handling and launch-session lifetime.
 
 - `src/panel/status-record.c`: Locked append and removal of restoration PIDs.
 
-- `src/panel/runloop-poll.c`: Run pending main-loop work without a nesting-sensitive timeout.
-
-- `tests/status-launch.m`: Disposable icon and status subprocess fixtures.
+- `tests/status-launch.c`: Disposable icon and status subprocess fixtures.
 
 ## See Also
 

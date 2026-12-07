@@ -26,7 +26,7 @@ State on the admitted builds:
   **make test-panel-retirement** checks the live state.
   See [Status Lifecycle](Status-Lifecycle).
 
-- Relaunched status owner: Control Centre or the input agent receives the status runtime directly (`src/panel/status-launch.m`).
+- Relaunched status owner: Control Centre or the input agent receives the status runtime directly (`src/panel/status-launch.c`).
 
 - Reveal production: Native. The native reveal drives the panel.
 
@@ -39,6 +39,8 @@ An address identifies a place in an admitted image, not a portable interface.
 ## Native Dependencies
 
 Each entry names a source file and the parts of the Apple bar or of WindowServer that the file uses.
+
+### AppKit and panel
 
 - `src/menubar/native-titles.c`: Replaces `NSMenuBarDisplayWindow._ensureReplicantWindows` and calls `_removeAllReplicants`.
   Restores through the display methods and the layout methods.
@@ -55,10 +57,10 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
 - `bar.c`, menu model and tracking — Reads `NSMenu` and `NSMenuItem`.
   Uses native popup tracking, menu presentation and scoped input hooks.
 
-- `ax-menu-view.m::MAK4AXMenuView`: Reads the native AX menu bar of an app without a runtime.
+- `ax-menu-view.c::MAK4AXMenuView`: Reads the native AX menu bar of an app without a runtime.
   Starts AX actions.
 
-- `panel-host.m`: Records the front app of each Space from Workspace, AX and window data.
+- `panel-host.c`: Records the front app of each Space from Workspace, AX and window data.
   Controls composition, geometry, input and popup anchors.
 
 - `spaces.h`: Reads the published menu height and general Space topology.
@@ -77,6 +79,8 @@ Each entry names a source file and the parts of the Apple bar or of WindowServer
   Applies the window alpha to the exact panel window IDs in the same transaction.
   **make test-panel-fade** checks that the fade works with every output retired.
   The fade is not retirement.
+
+### WindowServer and status
 
 - `spaces.c`: Uses `SLSAddWindowsToSpaces()` and `SLSRemoveWindowsFromSpaces()`.
   Finds desktops and fullscreen walls in the managed Space dictionaries.

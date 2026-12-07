@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-RESEARCH 7
 .Os mak4
 .Sh NAME
@@ -88,6 +88,11 @@ other image UUIDs are rejected before using its fixed addresses.
 holds dependencies, extracted binaries, saved projects and
 evidence.
 These files are ignored by Git.
+.Pp
+.Pa \(ti/ghidra_scripts/
+holds the Ghidra headless scripts (\f(CRDecompileSelected.java\fR,
+\f(CRExportDyld.java\fR, \f(CRImportObjC.java\fR, \f(CRListSymbols.java\fR); override the directory
+with \f(CRMAK4_GHIDRA_SCRIPTS\fR.
 .Pp
 .Pa scripts/homebrew/
 holds research toolchain formulas.

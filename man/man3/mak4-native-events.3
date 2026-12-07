@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-NATIVE-EVENTS 3
 .Os mak4
 .Sh NAME
@@ -57,11 +57,11 @@ including repeated removal, and zero while a later wrapper still chains
 through the module.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/menubar/native-events.m
+.It Pa src/menubar/native-events.c
 Method admission, wrappers, cancellation and retirement.
-.It Pa tests/menubar-events.m
+.It Pa tests/menubar-events.c
 Native consume and pass-through events, repeat installation, foreign wrapper chains, reentrant retirement and exact restoration.
-.It Pa scripts/menu-event-probe.m
+.It Pa scripts/menu-event-probe.c
 Native menu-event routing probe.
 .El
 .Sh SEE ALSO

@@ -50,7 +50,7 @@ Tray sources receive native pointer events.
 A press on a menu title goes to the control port of the owner.
 One click changes from a menu to a tray item, and from a tray item to a menu.
 
-For an owner without a runtime, `ax-menu-view.m` displays authoritative AX
+For an owner without a runtime, `ax-menu-view.c` displays authoritative AX
 titles. [Menu Actions](Menu-Actions) owns queued presses and
 cancellations without blocking the host.
 
@@ -144,7 +144,7 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 ## Files
 
-- `src/panel/panel-host.m`, `src/panel/host-state.c`: The host.
+- `src/panel/panel-host.c`, `src/panel/host-state.c`: The host.
 
 - `src/panel/input-region.c`: Sets the panel body's event shape independently of its shadow.
 
@@ -158,11 +158,11 @@ An animation step makes no coverage query and does not rebuild the list of Space
 
 - `src/menubar/surface.h`: Shared geometry and colour configuration interface.
 
-- `src/menubar/panel-background.m`: Puts the cached artwork, backdrop and shadow in the panel window.
+- `src/menubar/panel-background.c`: Puts the cached artwork, backdrop and shadow in the panel window.
 
 - `src/menubar/remote.h`: The messages of an owner.
 
-- `remote-view.m`: The slot geometry of one source.
+- `remote-view.c`: The slot geometry of one source.
 
 ## See Also
 

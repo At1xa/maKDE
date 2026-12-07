@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-MENU-OWNERSHIP 7
 .Os mak4
 .Sh NAME
@@ -40,7 +40,7 @@ See
 .Xr mak4-status-lifecycle 9 .
 .It Relaunched status owner
 Control Centre or the input agent receives the status runtime directly
-.Pa ( src/panel/status-launch.m ) .
+.Pa ( src/panel/status-launch.c ) .
 .It Reveal production
 Native.
 The native reveal drives the panel.
@@ -53,6 +53,7 @@ The native reveal drives the panel.
 An address identifies a place in an admitted image, not a portable interface.
 .Sh NATIVE DEPENDENCIES
 Each entry names a source file and the parts of the Apple bar or of WindowServer that the file uses.
+.Ss AppKit and panel
 .Bl -tag -width Ds
 .It Pa src/menubar/native-titles.c
 Replaces \f(CRNSMenuBarDisplayWindow._ensureReplicantWindows\fR and calls \f(CR_removeAllReplicants\fR.
@@ -72,10 +73,10 @@ An unsupported integrated setup returns an error before a change of the active r
 .It Pa bar.c , menu model and tracking
 Reads \f(CRNSMenu\fR and \f(CRNSMenuItem\fR.
 Uses native popup tracking, menu presentation and scoped input hooks.
-.It Li ax-menu-view.m::MAK4AXMenuView
+.It Li ax-menu-view.c::MAK4AXMenuView
 Reads the native AX menu bar of an app without a runtime.
 Starts AX actions.
-.It Pa panel-host.m
+.It Pa panel-host.c
 Records the front app of each Space from Workspace, AX and window data.
 Controls composition, geometry, input and popup anchors.
 .It Pa spaces.h
@@ -102,6 +103,9 @@ Applies the window alpha to the exact panel window IDs in the same transaction.
 .Sy make test-panel-fade
 checks that the fade works with every output retired.
 The fade is not retirement.
+.El
+.Ss WindowServer and status
+.Bl -tag -width Ds
 .It Pa spaces.c
 Uses
 .Fn SLSAddWindowsToSpaces

@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-MENU-ACCESSIBILITY 3
 .Os mak4
 .Sh NAME
@@ -80,11 +80,11 @@ returns zero while elements remain and one after disposal,
 including repeated calls without a class.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/menubar/menu-accessibility.m
+.It Pa src/menubar/menu-accessibility.c
 Dynamic accessibility class, identity reconciliation and deferred actions.
 .It Pa src/menubar/bar.c
 Menu-model and popup-session callbacks.
-.It Pa tests/menu-accessibility.m
+.It Pa tests/menu-accessibility.c
 Weak owners, frames, cancellation, supersession, stale requests and reordering.
 .El
 .Sh SEE ALSO

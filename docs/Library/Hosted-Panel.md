@@ -67,8 +67,6 @@ one after disposal, including repeated calls without a class.
 
 ## Files
 
-- `src/menubar/hosted-panel.m`: Dynamic panel class, retargeting and monitor cleanup.
-
 - `src/menubar/weak-ivar.c`: Explicit weak-reference storage for dynamic classes.
 
 - `tests/hosted-panel.m`: Geometry, event preservation, weak content, monitor cleanup and class lifetime.

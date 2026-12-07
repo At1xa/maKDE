@@ -8,7 +8,6 @@ Apple's Dock owns system services, Spaces and Mission Control.
 
 Dock checks in `com.apple.dock.server` and serves MIG IDs `0x178f4–0x17927` through `MSHCreateMIGServerSource`.
 The queue limit is 1024; startup broadcasts notification `0x4b0`.
-The 42 native routines are listed in [dock-server-routines.tsv](../../evidence/dock-server-routines.tsv).
 Synchronous replies use request ID+100.
 
 While the panel runs, the Dock moves the server receive right to
@@ -47,9 +46,9 @@ Per-connection subsystem `0xa8750–0xa875a` and Swift subsystem `0x41–0x48` a
 
 - **App Dock menus and Mission Control fade**: `src/dock/app-menu.c` and `src/dock/menubar-fade.c`.
 
-- **Task targets, opening and revealing**: `src/panel/dock-items.m`.
+- **Task targets, opening and revealing**: `src/panel/dock-items.c`.
 
-- **Task item views and artwork**: `src/panel/task-applet.m`.
+- **Task item views and artwork**: `src/panel/task-applet.c`.
 
 - **Wallpaper**: Native Dock desktop-picture services.
 

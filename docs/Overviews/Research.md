@@ -73,6 +73,10 @@ other image UUIDs are rejected before using its fixed addresses.
 `$MAK4_RESEARCH/local/` holds dependencies, extracted binaries, saved projects and
 evidence. These files are ignored by Git.
 
+`~/ghidra_scripts/` holds the Ghidra headless scripts (`DecompileSelected.java`,
+`ExportDyld.java`, `ImportObjC.java`, `ListSymbols.java`); override the directory
+with `MAK4_GHIDRA_SCRIPTS`.
+
 `scripts/homebrew/` holds research toolchain formulas.
 
 ## Exit Status

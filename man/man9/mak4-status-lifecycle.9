@@ -1,4 +1,4 @@
-.Dd December 9, 2026
+.Dd December 10, 2026
 .Dt MAK4-STATUS-LIFECYCLE 9
 .Os mak4
 .Sh NAME
@@ -123,27 +123,18 @@ See
 \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR
 .El
 .Sh NATIVE INTERFACES
-.Bl -tag -width Ds
-.It Li PKGSystemStatusBarUpdateSpaceAssignmentAndPositioning , Li 0x185e9ce40
-Places, removes and clones the native status windows.
+\f(CRPKGSystemStatusBarUpdateSpaceAssignmentAndPositioning\fR, \f(CR0x185e9ce40\fR: Places, removes and clones the native status windows.
 Stays active.
-.It Transactional system-status registration , Li 0x185ca983c and Li 0x185e9d894
-Registers a native status window and schedules a rebuild.
-The creation of a general client window is not an equal registration.
-.It Li NSStatusItem._uninstall , Li 0x1845712f8
-Invalidates navigation and can clear the autosaved state.
-Closes the original window and removes the replicants.
-The method is not a safe detach operation.
-.It Li NSStatusItem._wakeStatusItem , Li 0x184570110
-Registers the item again and creates the window again.
-.It Li NSStatusItem._updateItemForMetrics:
-Runs on each metrics notification from WindowServer, such as a Space change or a fullscreen transition.
+Transactional system-status registration, \f(CR0x185ca983c\fR and \f(CR0x185e9d894\fR: Registers a native status window and schedules a rebuild.
+\f(CRNSStatusItem._uninstall\fR, \f(CR0x1845712f8\fR: Invalidates navigation, can clear autosaved state, closes the original window and removes replicants.
+\f(CRNSStatusItem._wakeStatusItem\fR, \f(CR0x184570110\fR: Registers the item again and creates the window again.
+.Pp
+\f(CRNSStatusItem._updateItemForMetrics:\fR: Runs on each metrics notification from WindowServer, such as a Space change or a fullscreen transition.
 Creates a replica per display through \f(CR_NSStatusItemMetricsEnumerateDisplays\fR and \f(CRNSStatusItemReplicant _initWithStatusBar:parent:\fR.
 .Pa status-lifecycle.c
 skips the method for retired and inert items; an inert item also loses its replicas.
-.Pa scripts/status-replicant-probe.m
+.Pa scripts/status-replicant-probe.c
 logs each replica with its creating stack.
-.El
 .Ss Window models
 .Bl -tag -width Ds
 .It Li NSWindow._termWindowIfOwner , Li 0x183f7e518
@@ -235,8 +226,7 @@ Checks flipped and unflipped bitmap capture at 1x, 1.5x and 2x, pixel dimensions
 .Xr mak4-menu-outputs 9
 .Sh CAVEATS
 .Sy probe-status-lifecycle
-uses no autosave name.
-The probe does not show that the saved order and the saved settings survive.
+tests an unnamed item without saved order or settings.
 .Pp
 .Sy probe-status-window-dispose
 covers base-item teardown and restoration.
@@ -248,4 +238,3 @@ Drawing and repeated cycles require
 .Pp
 .Sy probe-status-custom-cycles
 covers those operations for its own drawing view.
-Neither custom probe admits arbitrary application view behavior or SwiftUI.

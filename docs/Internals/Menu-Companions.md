@@ -11,17 +11,7 @@ The fullscreen title bars then stay at the top edge, as with a bar of no height.
 `src/menubar/companion-code.c` admits the patch instructions, builds the branch to the stub
 and restores the native block.
 `src/menubar/companions.c` admits the native routines and supplies the stub address.
-No other method is supported.
-
-Rejected methods:
-
-- App runtimes through AppKit: Do not reach an app without a runtime.
-
-- Panel host through accessibility or client window moves — Adds one cross-process move for each reveal frame. Lags the native frame.
-
-- A kept or hidden native output, session state — Not retirement.
-
-The WindowServer method costs one placement pass inside an existing rebuild.
+This runs as one placement pass inside the existing WindowServer rebuild.
 
 The addresses belong to SkyLight UUID `995bcbdd56563d16bfa10ab357c2a13e`.
 
@@ -145,7 +135,7 @@ The system profile in the WindowServer sandbox allows the notification center.
 The panel host then reads the reveal of each current fullscreen target.
 A fullscreen app without a runtime reveals the panel the same way.
 **outputs-status** counts the posts and the refusals. The live reveal test
-checks the panel window itself rather than a host wake counter.
+checks the panel window directly.
 
 **make test-reveal-notice AUTO_INSTALL=0** checks canonical placement, final
 hide delivery, independent Spaces, post failure and allocation recovery.
@@ -234,9 +224,7 @@ scripts/windowserver outputs-trace
 
 ## Caveats
 
-The probe does not test placement on real tiled Spaces.
-That test needs WindowServer.
-A zero offset limit does not show that output creation omitted an initialization.
+The probe checks placement in-process; tiled-Space placement requires WindowServer.
 
 The coordinated fullscreen reveal, at `0x185e07918`, notifies only the connections of fullscreen tile entries.
 The routine builds the recipient list at `0x185e0827c` and posts to the list at `0x185d1a2c8`.

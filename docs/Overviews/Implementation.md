@@ -8,6 +8,8 @@ from native services retained for compatibility.
 
 ## Loading and control
 
+### CLI and assets
+
 - `src/mak4.c`: Command dispatch, aggregate toggles and the window-buttons service.
   Aggregate toggles finish cache and preference writes before restarting owners.
   Startup runs Dock restart alongside Finder's launch-time runtime load.
@@ -19,14 +21,11 @@ from native services retained for compatibility.
   Failed writes cover newly cached variants before retrying.
   Preparation and audits use bounded parallelism; foreign backups retain target ownership.
 
-- `src/askpass.c`: Graphical sudo prompt through a secure CFUserNotification field.
-  Cancellation emits nothing and returns failure.
-  Success writes UTF-8 password bytes and a newline, then clears the conversion buffer.
-  Dispatch tries noninteractive sudo before setting `SUDO_ASKPASS`.
-
 - `src/report.c`: Resident memory through libproc.
   Permission denial falls back to direct execution of the system's setuid **ps**.
   Ordinary reads and missing tasks start no child process.
+
+### Injection and process control
 
 - `src/windowserver.c`: Runs the admitted controller through **mak4-root**.
   The controller finds WindowServer, stages content-hashed artwork and runtime,
@@ -53,11 +52,11 @@ from native services retained for compatibility.
   Startup waits at most ten seconds; failure kills and reaps the child.
   Identity is checked before TERM and KILL; inspection failures preserve records.
 
-- `src/status-owners`: Lists native status-window owners through **top-windows --all** and libproc.
+- `src/status-owners.c`: Lists native status-window owners through **top-windows --all** and libproc.
   Excludes the panel and WindowServer, deduplicates PIDs and applies controllers concurrently.
   Successful owners enter the restoration record; any failure makes the operation fail.
 
-- `src/runtime.lua`, `src/proc.lua`: Loads Dock, Finder and status-icon runtimes and owns shared process helpers.
+- `src/runtime-ctl.c`, `src/proc.lua`: Loads Dock, Finder and status-icon runtimes and owns shared process helpers.
   Content-hashed copies have distinct control ports.
   A responding runtime is reused; relaunch policy selects restart, forced restart or next-launch loading.
   Cleanup removes dead records and unrecorded copies.
@@ -70,7 +69,7 @@ The runtime layout and recovery rules are in
 
 ## Panel and menus
 
-- `src/panel/panel-host.m`, `src/panel/host-state.c`: Composes menu, tray, task and clock content per Space.
+- `src/panel/panel-host.c`, `src/panel/host-state.c`: Composes menu, tray, task and clock content per Space.
   The host selects each Space's menu from its front-application map.
   [Panel modules](Panel) define state and endpoint ownership.
 
@@ -82,7 +81,7 @@ The runtime layout and recovery rules are in
 - `src/menubar/appkit-method.c`: Admits AppKit methods by exact image UUID and runtime encoding.
   Shared by title lifecycle and the own-process native probes.
 
-- `src/menubar/native-titles.m`: Retires title replicants and gates their recreation.
+- `src/menubar/native-titles.c`: Retires title replicants and gates their recreation.
   Retired source requests publish zero title-window IDs while native policy remains active.
   Restoration rebuilds current menus and displays and republishes fresh source IDs.
   [Menu Ownership](Menu-Ownership) defines the admitted boundary.
@@ -110,7 +109,7 @@ The runtime layout and recovery rules are in
   Restoration returns original parents, constraints, classes, geometry and actions.
   [Tray contracts](Tray) describe slot placement and module switching.
 
-- `src/menubar/raster-cache.c`, `src/menubar/raster-stretch.c`, `src/menubar/mask-image.m`: Bounded rendered-image cache and compact blur masks.
+- `src/menubar/raster-cache.c`, `src/menubar/raster-stretch.c`: Bounded rendered-image cache and compact blur masks.
   [Panel Rasters](Panel-Rasters) defines cache bounds and compaction measurements.
 
 The WindowServer Kawase runtime replaces admitted Gaussian backdrop chains with
@@ -130,12 +129,12 @@ QuartzCore supplies and recycles result surfaces.
   Natural width remains separate from compressed layout width.
   Invalid requests publish no overlapping slots and later valid requests recover.
 
-- `src/panel/dock-items.m`, `src/panel/task-model.m`: Pinned and running targets from preferences and Workspace events.
+- `src/panel/dock-items.c`, `src/panel/task-model.c`: Pinned and running targets from preferences and Workspace events.
   Known activation changes update selection without enumerating applications.
   Structural changes reconcile snapshots; failed or superseded snapshots preserve committed arrays.
   LaunchServices and bookmarks provide open and reveal actions.
 
-- `src/panel/task-theme.c`, `src/panel/presentation-cache.m`: Shared theme resolution and retained button artwork wrappers.
+- `src/panel/task-theme.c`, `src/panel/presentation-cache.c`: Shared theme resolution and retained button artwork wrappers.
   Failed preparation preserves the previous pair.
   Item revisions replace cached accessibility children; date changes replace clock accessibility text.
   Each button and preview releases retained state at destruction.

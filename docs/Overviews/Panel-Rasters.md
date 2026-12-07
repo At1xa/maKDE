@@ -18,7 +18,7 @@ Compact blur masks, GPU nine-slice composition and raster bounds.
 
 ## Description
 
-Host panel backgrounds (`panel-background.m`) compose panels directly on the
+Host panel backgrounds (`panel-background.c`) compose panels directly on the
 GPU from retained exported piece textures (`mak4_panel_assets_retain`).
 Nine-slice `CALayer` groups (`frameLayer` and `opaqueLayer`) lay out pieces
 with a `mask-*` group for `compose` frames and `CAReplicatorLayer` for tiled
@@ -41,13 +41,13 @@ pt, 2x).
 ### Blur masks
 
 `raster-stretch.c` compacts only eight-bit masks with exactly repeated middle
-columns, retaining asymmetric caps and guarding center seams. `panel-background.m`
+columns, retaining asymmetric caps and guarding center seams. `panel-background.c`
 supplies those compact `CGImageRef` masks to `backdrop.mask` with matching
 `contentsScale` and `contentsCenter`.
 
 ## Files
 
-`src/menubar/panel-background.m` - GPU nine-slice composition and floating geometry.
+`src/menubar/panel-background.c` - GPU nine-slice composition and floating geometry.
 
 `src/menubar/raster-cache.c`, `raster-cache.h` - LRU cache for masks and previews.
 

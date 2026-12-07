@@ -1,4 +1,4 @@
-.Dd December 8, 2026
+.Dd December 10, 2026
 .Dt MAK4-POPUP-HOLD 3
 .Os mak4
 .Sh NAME
@@ -69,7 +69,7 @@ returns one after both hooks have retired, including
 repeated calls without hooks, and zero while another wrapper still chains through this module.
 .Sh FILES
 .Bl -tag -width Ds
-.It Pa src/menubar/popup-hold.m
+.It Pa src/menubar/popup-hold.c
 Method wrappers, retained windows, fallback timer and retirement.
 .It Pa tests/popup-hold.m
 Ordering, visibility, timeout, inherited close, retained-window cleanup, retirement and foreign-wrapper rehook.

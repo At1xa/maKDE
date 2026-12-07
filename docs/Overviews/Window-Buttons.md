@@ -46,7 +46,7 @@ and binds its current callbacks before adding tracking areas.
 4096 instruction bytes for the appearance provider without calling its methods.
 The probe takes an existing empty output directory and refuses existing captures.
 
-`scripts/buttons-restore-probe.m` checks native actions, frames, tracking areas,
+`scripts/buttons-restore-probe.c` checks native actions, frames, tracking areas,
 rendering and restoration across eight cycles and four image reloads.
 Build the probe against SDK 15.5 as well as the current SDK to exercise both providers.
 

@@ -42,7 +42,7 @@ The entry calls no client display APIs. Display `+0xd8` stays unchanged.
 
 - `scripts/window-drag-probe.c`: Own-process entry and page-restoration probe.
 
-- `scripts/window-drag-live.m`: Live drag probe with a disposable window.
+- `scripts/window-drag-live.c`: Live drag probe with a disposable window.
   An optional report path instead of `fullscreen` checks native input targets
   across the title bar of a window placed at the requested top coordinate.
   Run this check with a nonfloating panel to exclude its visible floating body.

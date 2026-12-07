@@ -80,7 +80,7 @@ disposal, including repeated calls without registered classes.
 
 ## Files
 
-- `src/menubar/popup-menu.m`: Dynamic classes, source mappings and observer ownership.
+- `src/menubar/popup-menu.c`: Dynamic classes, source mappings and observer ownership.
 
 - `tests/popup-menu.m`: Action identity, notifications, attributes, forwarding, exceptions, synchronous
   release, menu copying and observer cleanup.
