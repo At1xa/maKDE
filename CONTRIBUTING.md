@@ -18,6 +18,9 @@ make test-manuals
 ```
 
 Both commands run locally and require no network access or system modifications.
+`quire` is an optional build-time tool: `make install` and tests succeed without
+it, and generate, install and check man pages from `docs/` when `quire` is
+installed.
 
 ## Repository layout
 

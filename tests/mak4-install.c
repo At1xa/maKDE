@@ -20,6 +20,7 @@ int
 main(void)
 {
 	char root_tmp[PATH_MAX], dest_tmp[PATH_MAX], data_tmp[PATH_MAX];
+	char noman_tmp[PATH_MAX];
 	char buf[1024];
 	char *path, *tree_sub;
 	const char *bad_prefixes[] = { "", "relative/prefix", "/",
@@ -153,6 +154,19 @@ main(void)
 	test_read_buf(path, buf, sizeof(buf));
 	CHECK(strstr(buf, dest_tmp) != NULL);
 	free(path);
+
+	/* Install without generated man/ directory succeeds and creates no
+	 * share/man. */
+	path = pathf("%s/man", root_tmp);
+	mak4_remove_tree(path, 1);
+	free(path);
+	test_mkdtemp(noman_tmp, sizeof(noman_tmp), "mak4-inst-noman");
+	ta.argc = 3;
+	ta.argv = (char *[]){ "install", "/opt/mak4", noman_tmp, NULL };
+	CHECK(test_run_fn(call_install, &ta, 1) == 0);
+	CHECK(test_is_filef(noman_tmp, "opt/mak4/bin/mak4"));
+	CHECK(test_absentf(noman_tmp, "opt/mak4/share/man"));
+	mak4_remove_tree(noman_tmp, 1);
 
 	mak4_remove_tree(root_tmp, 1);
 	mak4_remove_tree(dest_tmp, 1);

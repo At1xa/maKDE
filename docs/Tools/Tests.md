@@ -100,8 +100,9 @@ Panel row: 1 passed, 1 failed
   **test-popup-anchor** and **test-popup-content** check popup placement
   without ordering windows.
 
-- **make test-manuals**: Checks `man/` with mandoc and compares manuals against
-  Markdown sources when quire is installed.
+- **make test-manuals**: Builds `man/` from `docs/` when `quire` is installed,
+  checks `man/` with mandoc, and runs `quire check`; skips cleanly when `quire`
+  is absent.
 
 - **make test-objc-free**: Rejects Objective-C metadata and unreadable objects
   in converted unloadable runtime objects.

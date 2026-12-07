@@ -40,9 +40,12 @@ EXPORTERS = build/panel-export build/tasks-export build/buttons-export build/aur
 PRODUCTION_ARTIFACTS = $(CORES) $(DYLIBS) $(PANEL_RUNTIME) $(EXPORTERS) build/mak4-dockd
 production: cores dylibs assets $(PANEL_RUNTIME) $(EXPORTERS) build/dock-client-probe build/dock-label-redirect.dylib build/dock-label-contract assets/tasks/pieces.tsv assets/panel/solid/pieces.tsv
 production: build/mak4-dockd build/dock-daemon-contract
+.PHONY: manuals
+manuals:
+	@if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null; fi
 all: production build/mak4-install
-	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then build/mak4-install "$$(cat build/.install-prefix)"; fi
-install: production build/mak4-install
+	@if test -f build/.install-prefix && test "$(AUTO_INSTALL)" != 0; then if command -v quire >/dev/null && test -d docs; then quire sync >/dev/null; fi; build/mak4-install "$$(cat build/.install-prefix)"; fi
+install: production build/mak4-install manuals
 	build/mak4-install "$(PREFIX)" "$(DESTDIR)"
 cores: $(CORES)
 dylibs: $(DYLIBS)
@@ -615,7 +618,7 @@ test-panel-command: build/panel-command-test
 test-panel-startup: build/panel-command-test
 	./build/panel-command-test "$(PREFIX)/bin/mak4" 3 panel
 clean:
-	rm -rf build
+	rm -rf build man
 
 # arm64e enables Apple's authenticated thread-state setters and pthread pointers.
 build/task-port.o: src/inject/task-port.c src/inject/task-port.h
@@ -1176,11 +1179,10 @@ test-panel-owner-watch: build/panel-host-test
 test-panel-status-startup: build/panel-host-test
 	./build/panel-host-test "$(CURDIR)" --status-startup-only
 
-# Generated manuals must match their sources when the research directory and
-# quire are present; a plain checkout only lints the committed pages.
+# Generated manuals are built on demand when docs/ and quire are present.
 .PHONY: test-manuals
-test-manuals:
-	mandoc -T lint -W warning man/man*/*
+test-manuals: manuals
+	@if test -d man; then mandoc -T lint -W warning man/man*/*; else echo "SKIP: quire not installed; no generated manuals"; fi
 	@if command -v quire >/dev/null && test -d docs; then quire check; fi
 
 .PHONY: test-panel-process

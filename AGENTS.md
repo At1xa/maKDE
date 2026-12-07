@@ -25,4 +25,6 @@ installed `mak4`.
 
 For runtime changes: `make test AUTO_INSTALL=0`, the focused checks, `make
 install`, then a focused commit. Documentation-only changes require link and
-content checks.
+content checks. `quire` is an optional build-time tool: `make install` and tests
+succeed without it, and build and check man pages from `docs/` when `quire` is
+installed.

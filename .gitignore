@@ -1,4 +1,5 @@
 build/
+man/
 backups/
 evidence/
 .DS_Store
