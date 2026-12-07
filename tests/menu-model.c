@@ -11,6 +11,14 @@ struct fail_ctx {
 	int caught;
 };
 
+struct first_call {
+	id item;
+	int first;
+};
+
+static struct first_call seen[4];
+static unsigned long seencount;
+
 static id
 arr_of(const id *items, unsigned long count)
 {
@@ -183,6 +191,52 @@ ownership(void)
 	return held;
 }
 
+static id
+firstcapture(id item, int first)
+{
+	if (seencount < sizeof(seen) / sizeof(*seen)) {
+		seen[seencount].item = item;
+		seen[seencount].first = first;
+	}
+	seencount++;
+	return first ? STR("FirstFlag") : MSG(id, item, "title");
+}
+
+static void
+hiddenfirst(void)
+{
+	id items[3], model;
+	const struct Mak4MenuEntry *a, *b;
+	unsigned long i;
+
+	items[0] = MSG3(id, MSG(id, CLS("NSMenuItem"), "alloc"),
+	                "initWithTitle:action:keyEquivalent:", id,
+	                STR("Hidden"), SEL, (SEL)0, id, STR(""));
+	items[1] = MSG3(id, MSG(id, CLS("NSMenuItem"), "alloc"),
+	                "initWithTitle:action:keyEquivalent:", id,
+	                STR("VisibleFirst"), SEL, (SEL)0, id, STR(""));
+	items[2] = MSG3(id, MSG(id, CLS("NSMenuItem"), "alloc"),
+	                "initWithTitle:action:keyEquivalent:", id,
+	                STR("VisibleSecond"), SEL, (SEL)0, id, STR(""));
+	MSG1(void, items[0], "setHidden:", BOOL, YES);
+	seencount = 0;
+	model = mak4_menu_model_create(
+		arr_of(items, 3), firstcapture,
+		MSG1(id, CLS("NSFont"), "menuBarFontOfSize:", double, 16.0),
+		MSG(id, CLS("NSColor"), "grayColor"),
+		MSG(id, CLS("NSColor"), "whiteColor"), 7, 40);
+	CHECK(model && seencount == 2 && mak4_menu_model_count(model) == 2);
+	CHECK(seen[0].item == items[1] && seen[0].first == 1);
+	CHECK(seen[1].item == items[2] && seen[1].first == 0);
+	a = mak4_menu_model_entry(model, 0);
+	b = mak4_menu_model_entry(model, 1);
+	CHECK(a->item == items[1] && b->item == items[2] &&
+	      MSG1(BOOL, a->title, "isEqual:", id, STR("FirstFlag")) &&
+	      MSG1(BOOL, b->title, "isEqual:", id, STR("VisibleSecond")));
+	for (i = 0; i < 3; i++)
+		MSG(void, items[i], "release");
+}
+
 int
 main(void)
 {
@@ -192,6 +246,7 @@ main(void)
 
 	pool = objc_autoreleasePoolPush();
 	geometry();
+	hiddenfirst();
 	held = ownership();
 	failure();
 	objc_autoreleasePoolPop(pool);

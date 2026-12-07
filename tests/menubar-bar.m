@@ -396,6 +396,115 @@ main(int argc, char **argv)
 				    fabs(appMaxY - fileMaxY) < 0.5 &&
 				    hiddenDelegate.updates >= 1);
 			}
+			{
+				NSMenu *savedMenu = NSApp.mainMenu;
+				NSMenu *titleMenu = [NSMenu new];
+				NSMenuItem *appItem, *shellItem, *viewItem;
+				NSMenuItem *customItem, *attrSubItem;
+				NSMenuItem *attrOnlyItem, *attrEmptySubItem;
+				NSMenu *appSub, *shellSub, *viewSub, *customSub;
+				NSMenu *attrSub, *attrEmptySub, *nestedSub;
+				NSString *appName = NSRunningApplication
+				    .currentApplication.localizedName;
+				NSArray *t;
+
+				if (!appName.length)
+					appName = NSProcessInfo.processInfo.processName;
+				NSApp.mainMenu = titleMenu;
+				appItem = [[NSMenuItem alloc] init];
+				appSub = [[NSMenu alloc] initWithTitle:@"Apple"];
+				appItem.submenu = appSub;
+				[titleMenu addItem:appItem];
+				shellItem = [[NSMenuItem alloc] init];
+				shellSub = [[NSMenu alloc] initWithTitle:@"Shell"];
+				shellItem.submenu = shellSub;
+				[titleMenu addItem:shellItem];
+				viewItem = [[NSMenuItem alloc]
+				    initWithTitle:@"Placeholder"
+				    action:nil keyEquivalent:@""];
+				viewSub = [[NSMenu alloc] initWithTitle:@"View"];
+				viewItem.submenu = viewSub;
+				[titleMenu addItem:viewItem];
+				customItem = [[NSMenuItem alloc]
+				    initWithTitle:@"Custom"
+				    action:nil keyEquivalent:@""];
+				customSub = [[NSMenu alloc] initWithTitle:@""];
+				customItem.submenu = customSub;
+				[titleMenu addItem:customItem];
+				attrSubItem = [[NSMenuItem alloc]
+				    initWithTitle:@"PlaceholderAttr"
+				    action:nil keyEquivalent:@""];
+				attrSubItem.attributedTitle =
+				    [[NSAttributedString alloc]
+				        initWithString:@"AttrOverridden"];
+				attrSub = [[NSMenu alloc]
+				    initWithTitle:@"AttrSubTitle"];
+				attrSubItem.submenu = attrSub;
+				[titleMenu addItem:attrSubItem];
+				attrOnlyItem = [[NSMenuItem alloc]
+				    initWithTitle:@"PlainFallback"
+				    action:nil keyEquivalent:@""];
+				attrOnlyItem.attributedTitle =
+				    [[NSAttributedString alloc]
+				        initWithString:@"AttrOnly"];
+				[titleMenu addItem:attrOnlyItem];
+				attrEmptySubItem = [[NSMenuItem alloc]
+				    initWithTitle:@"PlainFallback2"
+				    action:nil keyEquivalent:@""];
+				attrEmptySubItem.attributedTitle =
+				    [[NSAttributedString alloc]
+				        initWithString:@"AttrEmptySub"];
+				attrEmptySub = [[NSMenu alloc] initWithTitle:@""];
+				attrEmptySubItem.submenu = attrEmptySub;
+				[titleMenu addItem:attrEmptySubItem];
+				CHECK(test_pump_runloop_until(^BOOL {
+					return [[publication[@"surfaces"] firstObject]
+					    [@"titles"] count] == 7;
+				}, 2));
+				t = [publication[@"surfaces"] firstObject][@"titles"];
+				CHECK(![t[0][@"title"] isEqual:@"NSMenuItem"] &&
+				    ![t[0][@"title"] isEqual:@"Apple"] &&
+				    [t[0][@"title"] isEqual:appName] &&
+				    [t[1][@"title"] isEqual:@"Shell"] &&
+				    [t[2][@"title"] isEqual:@"View"] &&
+				    [t[3][@"title"] isEqual:@"Custom"] &&
+				    [t[4][@"title"] isEqual:@"AttrSubTitle"] &&
+				    [t[5][@"title"] isEqual:@"AttrOnly"] &&
+				    [t[6][@"title"] isEqual:@"AttrEmptySub"]);
+				CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+				drain();
+				publications = 0;
+				shellItem.submenu.title = @"Terminal";
+				CHECK(test_pump_runloop_until(^BOOL {
+					return [[publication[@"surfaces"] firstObject]
+					    [@"titles"][1][@"title"] isEqual:@"Terminal"];
+				}, 2));
+				CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+				drain();
+				CHECK(publications == 1);
+				nestedSub = [[NSMenu alloc] initWithTitle:@"Nested"];
+				nestedSub.title = @"NestedChanged";
+				CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+				drain();
+				CHECK(publications == 1);
+				appItem.hidden = YES;
+				CHECK(test_pump_runloop_until(^BOOL {
+					return [[publication[@"surfaces"] firstObject]
+					    [@"titles"] count] == 6;
+				}, 2));
+				t = [publication[@"surfaces"] firstObject][@"titles"];
+				CHECK([t[0][@"title"] isEqual:appName] &&
+				    [t[1][@"title"] isEqual:@"View"]);
+				appItem.hidden = NO;
+				CHECK(test_pump_runloop_until(^BOOL {
+					return [[publication[@"surfaces"] firstObject]
+					    [@"titles"] count] == 7;
+				}, 2));
+				t = [publication[@"surfaces"] firstObject][@"titles"];
+				CHECK([t[0][@"title"] isEqual:appName] &&
+				    [t[1][@"title"] isEqual:@"Terminal"]);
+				NSApp.mainMenu = savedMenu;
+			}
 			third("restore", "");
 			CHECK(!strcmp(third("remote-open", command.UTF8String), "ERROR: no such menu source.\n"));
 			CHECK(test_pump_runloop_until(^BOOL {

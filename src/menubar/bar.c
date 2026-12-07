@@ -67,6 +67,7 @@ static CFMutableArrayRef observers; /* center, token, center, token... */
 static id configuration, font, foreground, model, published;
 static CGFloat height, start;
 static int installed, flushpending, overview;
+static struct mak4_hook settitlehook;
 static unsigned long rebuilds, lines, observing, attributed;
 /* 1 while an unload is scheduled, 2 once committed (unload.h). */
 static int pending;
@@ -349,16 +350,27 @@ track(id view, long index)
 static id
 titlesource(id item, int first)
 {
-	id attr = MSG(id, item, "attributedTitle"), title, name;
+	id submenu = MSG(id, item, "submenu"), subtitle, attr, title, name;
+
+	if (first && submenu) {
+		name = MSG(id,
+		           MSG(id, CLS("NSRunningApplication"),
+		               "currentApplication"),
+		           "localizedName");
+		if (mak4_length(name))
+			return name;
+		name = MSG(id, MSG(id, CLS("NSProcessInfo"), "processInfo"),
+		           "processName");
+		if (mak4_length(name))
+			return name;
+	}
+	subtitle = submenu ? MSG(id, submenu, "title") : 0;
+	if (mak4_length(subtitle))
+		return subtitle;
+	attr = MSG(id, item, "attributedTitle");
 	if (mak4_length(attr))
 		return attr;
 	title = MSG(id, item, "title");
-	if (first && MSG(id, item, "submenu") &&
-	    (name = MSG(id,
-	                MSG(id, CLS("NSRunningApplication"),
-	                    "currentApplication"),
-	                "localizedName")))
-		return name;
 	return title ? title : STR("");
 }
 
@@ -372,22 +384,21 @@ represented(void)
 static int
 current(void)
 {
-	id items, item, application;
+	id items, item;
 	unsigned long i, n = 0;
+	int first;
 	const struct Mak4MenuEntry *entry;
 	if (!model)
 		return 0;
 	items = represented();
-	application = MSG(id, MSG(id, MSG(id, NSApp, "mainMenu"), "itemArray"),
-	                  "firstObject");
 	for (i = 0; i < mak4_count(items); i++) {
 		item = mak4_at(items, i);
 		if (MSG(BOOL, item, "isHidden"))
 			continue;
+		first = n == 0;
 		entry = mak4_menu_model_entry(model, n++);
 		if (!entry || entry->item != item ||
-		    !mb_eq(entry->source,
-		           titlesource(item, item == application)))
+		    !mb_eq(entry->source, titlesource(item, first)))
 			return 0;
 	}
 	return n == mak4_menu_model_count(model);
@@ -705,6 +716,7 @@ restore(int keepcache)
 	retiretitles(0);
 	installed = overview = spacekey[0] = 0;
 	mak4_native_events_remove();
+	mak4_hook_remove(&settitlehook);
 	unobserve();
 	for (i = 0; i < mak4_count(views); i++)
 		dispose(mak4_at(views, i));
@@ -722,9 +734,20 @@ ready(void)
 {
 	return !installed && !mak4_menu_session.view &&
 	       mak4_popup_hold_remove() && mak4_native_events_remove() &&
-	       mak4_menu_view_clear() && mak4_menu_ax_clear() &&
-	       mak4_menu_model_clear() && mak4_popup_menu_clear() &&
-	       mak4_native_titles_clear();
+	       mak4_hook_remove(&settitlehook) && mak4_menu_view_clear() &&
+	       mak4_menu_ax_clear() && mak4_menu_model_clear() &&
+	       mak4_popup_menu_clear() && mak4_native_titles_clear();
+}
+
+static void
+menusettitle(id self, SEL cmd, id title)
+{
+	id main;
+
+	((void (*)(id, SEL, id))settitlehook.original)(self, cmd, title);
+	if (installed && NSApp && (main = MSG(id, NSApp, "mainMenu")) &&
+	    MSG(id, self, "supermenu") == main)
+		schedule();
 }
 
 static void
@@ -811,6 +834,8 @@ watch(void)
 		  if (MSG(id, n, "object") == MSG(id, NSApp, "mainMenu"))
 			  schedule();
 		});
+	mb_hook_admit(&settitlehook, "NSMenu", "setTitle:", "v24@0:8@16", 0, 1,
+	              (IMP)menusettitle);
 }
 
 static const char *

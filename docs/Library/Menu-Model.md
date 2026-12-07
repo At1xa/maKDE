@@ -21,7 +21,7 @@ Creation and class disposal run on the main thread.
 
 `mak4_menu_model_create()` skips hidden items.
 The source callback returns each visible item's text and receives a true second
-argument for the first item in the supplied array.
+argument for the first visible item in the supplied array.
 The model retains the original item and source text.
 The label is the plain string used to build the text lines.
 
