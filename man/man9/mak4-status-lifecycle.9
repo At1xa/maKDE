@@ -6,221 +6,129 @@
 .Nd Native status-item registration, windows and wake
 .Sh DESCRIPTION
 When the Plasma panel hosts tray items, this patch retires native
-\f(CRNSStatusItem\fR windows and replicants.
-Apps stop duplicating icons in Apple's status bar while keeping menus and
-popovers working.
+\f(CRNSStatusItem\fR windows and replicants while keeping menus and popovers working.
+Drawn and hidden items leave native registration, placement and cloning without
+changing visibility; discovery rejects stale models.
+See
+.Xr mak4-status-items 7
+for retirement stages.
 .Pp
-Drawn and hidden items leave native registration, placement and
-cloning without changing visibility.
-Discovery rejects stale models.
-.Pp
-The admitted native item inventory also supplies logical models that have no
-server window and therefore do not appear in the application window list.
-Those models retain their original item and registration until retirement
-clears both native fields.
-An item on the hosted path keeps its original status window, clipped to 0×0.
-The stages of status-item retirement are in
-.Xr mak4-status-items 7 .
+The admitted native inventory supplies logical models without server windows,
+retaining their item and registration until retirement clears both native
+fields.
+Items on the hosted path keep their original status window, clipped to 0x0.
 .Pp
 .Fn mak4_status_dispose_backings
-releases backing resources of closed,
-detached base status-button models after both native item fields have been cleared.
-The function also finds earlier orphan models belonging to the same item.
-The disposal contract and instruction hash are checked before calling native code.
-.Pp
-Initialized button subclasses retain their button and actions during retirement.
-Restoration creates a native window without rerunning subclass initializers.
-Constructor interception still requires inherited initializers.
+releases backing resources of closed, detached
+base status-button models and earlier orphan models after clearing both native
+fields and verifying the disposal instruction hash.
+Initialized button subclasses retain their button and actions during retirement
+and restore a native window without rerunning subclass initializers.
 .Ss Custom window models
 .Pa status-model.c
-retains custom status-window models without server backing.
-The admitted \f(CR_commonAwake\fR gate blocks backing recreation for retired models.
-Other windows continue through the native method.
-Automatic termination stays disabled while the custom-model lifecycle runs,
-so removing an owner's last server window does not end that owner.
-Restoration rebuilds backing on the same model, attaches the original custom
-view, then adjusts and wakes the item to restore registration and placement.
-.Pp
-Custom views require no windowless opt-in method.
-A view declaring the
-existing \f(CRmak4WindowlessTrayView\fR contract remains windowless even when the
-view overrides window-change callbacks.
-Views containing an \f(CRNSHostingView\fR retain their original unbacked window
-model as a layout and event context.
-The C model adapter gives the view a container with public layout anchors,
-keeps its live constraints, and reports logical visibility only for marked
-models.
-.Pp
-Other windows retain native visibility behavior.
-The renderer updates model geometry and pixel-aligned content placement only
-when geometry or placement changes.
-Hidden slots reject input; visible slots translate cell
-coordinates to the model's window coordinates.
-No server backing or native item registration is retained.
-.Pp
-The C layout gate keeps native constraint-driven window resizing inactive
-while a retired model has an attached context.
-The panel owns that model
-frame; child-view layout continues.
-Detaching the context restores native
-frame computation before backing restoration.
-.Pp
-Restoration removes the container and restores model geometry before waking
-native backing.
-Removed items release their retained model while the recreation gate remains
-active until lifecycle shutdown.
-.Pp
+retains custom status-window models without server backing:
+.Bl -tag -width Ds
+.It Sy Backing gate
+\f(CR_commonAwake\fR blocks backing recreation for retired models while other windows use the native method.
+Automatic termination stays disabled so removing an owner's last server window never terminates that owner.
+.It Sy Custom views
+Views declaring \f(CRmak4WindowlessTrayView\fR stay windowless; \f(CRNSHostingView\fR trees retain their unbacked window model as a layout and event context with public layout anchors.
+.It Sy Layout gate
+Native constraint-driven window resizing stays inactive while a retired model has an attached context; child-view layout continues.
+Hidden slots reject input and visible slots translate cell coordinates to model window coordinates.
+.It Sy Disposal and restoration
 .Fn mak4_status_model_dispose
-also terminates orphan backings belonging to
-the same item after both native fields have been cleared.
-The routine snapshots the owner's windows during disposal, gates each orphan's
-backing recreation and preserves unrelated windows.
-Disposal retries keep their model pending; completed items do not enumerate
-windows during drawing or layout.
+terminates orphan backings for the same item and keeps failed disposals pending for retry.
+Restoration removes the container, restores geometry, rebuilds backing on the same model, attaches the original custom view and wakes the item.
+.El
 .Ss Inert items
 .Fn mak4_status_lifecycle_inert
-also retires the window of an inert item, the
-clock the panel draws itself.
-Both native fields are cleared, the view is
-taken out and the window closed;
+retires inert items such as the native clock:
+clears both native fields, detaches the view, closes the window and calls
 .Fn mak4_status_window_term
-ends its
-WindowServer window with the admitted \f(CR_termWindowIfOwner\fR.
-.Pp
-The view detaches because a width change would resize the dead window.
-Control Centre's frame-change handler then locks focus on the view, which
-raises.
-Automatic termination stays disabled while a window is detached.
-.Pp
-Restoring a hosted item runs that handler before its subviews have a window,
-so
+via \f(CR_termWindowIfOwner\fR.
+Detaching the view avoids Control Centre locking focus on a resized dead
+window;
 .Pa status-views.c
 focuses windowless views on a scratch pixel.
-The same rule covers views attached to models with window number -1;
-those models have no native drawing surface.
 .Pp
 .Fn mak4_status_lifecycle_active
 restores the clock with a fresh status window
-holding the same view, registered on wake and placed by the status bar.
-A woken terminated window is neither placed nor recognised.
-.Pp
-A failed restoration leaves the item inert and detached for a retry, and
-.Fn mak4_status_lifecycle_unhook
-then fails with its hooks kept.
-Removing an
-inert item drops its detached window.
-.Pp
+holding the same view, registered on wake.
+Failed restoration keeps the item inert and keeps hooks installed for retry.
 .Pa status-lifecycle.c
-keeps a failed disposal pending and retries when reading
-the item state.
-Reentrant callbacks cannot start a second disposal.
-Restoration rollback also disposes its detached temporary models.
+retries failed disposals on state reads and blocks
+reentrant disposal.
 .Ss Controller capabilities
 The controller injects capability offers using the original borrowed task.
 Cleanup owns one offered reference through worker exit, including rejection.
-An unconfirmed call waits for worker exit before propagating its exception.
 See
 .Xr mak4-reclaim 8 .
 .Bl -tag -width 15n -compact
-.It AppKit UUID
-\f(CR61f710be91323cc2883d066365fba1ad\fR
-.It SkyLight UUID
-\f(CR995bcbdd56563d16bfa10ab357c2a13e\fR
+.It Sy AppKit UUID
+\f(CR61f710be91323cc2883d066365fba1ad\fR.
+.It Sy SkyLight UUID
+\f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
 .El
 .Sh NATIVE INTERFACES
-\f(CRPKGSystemStatusBarUpdateSpaceAssignmentAndPositioning\fR, \f(CR0x185e9ce40\fR: Places, removes and clones the native status windows.
-Stays active.
-Transactional system-status registration, \f(CR0x185ca983c\fR and \f(CR0x185e9d894\fR: Registers a native status window and schedules a rebuild.
-\f(CRNSStatusItem._uninstall\fR, \f(CR0x1845712f8\fR: Invalidates navigation, can clear autosaved state, closes the original window and removes replicants.
-\f(CRNSStatusItem._wakeStatusItem\fR, \f(CR0x184570110\fR: Registers the item again and creates the window again.
-.Pp
-\f(CRNSStatusItem._updateItemForMetrics:\fR: Runs on each metrics notification from WindowServer, such as a Space change or a fullscreen transition.
-Creates a replica per display through \f(CR_NSStatusItemMetricsEnumerateDisplays\fR and \f(CRNSStatusItemReplicant _initWithStatusBar:parent:\fR.
+.Bl -tag -width Ds
+.It Sy \f(CBPKGSystemStatusBarUpdateSpaceAssignmentAndPositioning\fB (\f(CB0x185e9ce40\fB)
+Places, removes and clones native status windows (stays active).
+.It Sy Transactional system-status registration (\f(CB0x185ca983c\fB, \f(CB0x185e9d894\fB)
+Registers a native status window and schedules a rebuild.
+.It Sy \f(CBNSStatusItem._uninstall\fB (\f(CB0x1845712f8\fB)
+Invalidates navigation, closes the original window and removes replicants.
+.It Sy \f(CBNSStatusItem._wakeStatusItem\fB (\f(CB0x184570110\fB)
+Registers the item and recreates the window.
+.It Sy \f(CBNSStatusItem._updateItemForMetrics:\fB
+Creates per-display replicants via \f(CR_NSStatusItemMetricsEnumerateDisplays\fR and \f(CRNSStatusItemReplicant _initWithStatusBar:parent:\fR.
 .Pa status-lifecycle.c
-skips the method for retired and inert items; an inert item also loses its replicas.
+skips this method for retired and inert items;
 .Pa scripts/status-replicant-probe.c
-logs each replica with its creating stack.
+logs replica stacks.
+.El
 .Ss Window models
 .Bl -tag -width Ds
-.It Li NSWindow._termWindowIfOwner , Li 0x183f7e518
-Clears the window number and the backing association during deallocation.
-The 268-byte instruction range has SHA-256 \f(CR013562d2e3c61db3f58413a03c52f60b3d71bd5057fe93a78fb00ed74a192b22\fR.
-REA assembly and the saved AppKit project identify the same routine.
+.It Sy \f(CBNSWindow._termWindowIfOwner\fB (\f(CB0x183f7e518\fB)
+Clears window number and backing during deallocation (268-byte SHA-256 \f(CR013562d2e3c61db3f58413a03c52f60b3d71bd5057fe93a78fb00ed74a192b22\fR).
 Temporary backing references must drain before the server window disappears.
 \f(CRNSWindow._destroyRealWindow:\fR is a no-op on this build.
-.It Li NSWindow._commonAwake , Li 0x183e7777c
-Recreates backing on a terminated retained window model.
-Status registration and placement still require \f(CR_wakeStatusItem\fR.
-The 1784-byte instruction range has SHA-256 \f(CR9224ec5d8248fc3513fd2a2a42ca0ae4673605b072b88f90bbd67385ccbf51c0\fR.
-.It Li NSWindow._changeWindowFrameFromConstraintsIfNecessary , Li 0x184ad1f4c
-Reads native window resize constraints, optimizes the border-view layout engine and changes the window frame to its computed size.
-The 424-byte range has SHA-256 \f(CR4191786a6f3a18238d275e248dca32fcd0b5a47d4337f58e47b2d99e1226f2ee\fR.
+.It Sy \f(CBNSWindow._commonAwake\fB (\f(CB0x183e7777c\fB)
+Recreates backing on a terminated retained model (1784-byte SHA-256 \f(CR9224ec5d8248fc3513fd2a2a42ca0ae4673605b072b88f90bbd67385ccbf51c0\fR).
+.It Sy \f(CBNSWindow._changeWindowFrameFromConstraintsIfNecessary\fB (\f(CB0x184ad1f4c\fB)
+Computes constraint-driven window frames (424-byte SHA-256 \f(CR4191786a6f3a18238d275e248dca32fcd0b5a47d4337f58e47b2d99e1226f2ee\fR).
 .Pa src/menubar/status-model-layout.c
-admits the complete hash and encoding before installing the scoped gate.
-Ordinary windows retain native behavior.
+admits the hash and encoding before installing the scoped gate.
 .El
 .Pp
-The public accessibility action selector is documented in
-.Xr mak4-status-accessibility 3 .
+See
+.Xr mak4-status-accessibility 3
+for the public accessibility
+action selector.
 .Sh PROBES
 .Bl -tag -width Ds
 .It Sy make probe-status-lifecycle
-Creates and removes an item in a process that cannot activate.
-Checks the AppKit UUID and the selector encoding.
-Checks the SHA-256 of the first 16 instruction bytes of \f(CR_uninstall\fR and \f(CR_wakeStatusItem\fR.
-Writes
+Checks AppKit UUID, selector encoding and 16-byte SHA-256 of \f(CR_uninstall\fR and \f(CR_wakeStatusItem\fR; writes
 .Pa build/probe/status-lifecycle/result.json .
 .It Sy make probe-status-window
-Removes the window of the probe from the AppKit window list and requests the release.
-Constructs a new \f(CRNSStatusBarWindow\fR and attaches the retained button.
-Wakes the registration with a new window ID.
+Removes the probe window, constructs a new \f(CRNSStatusBarWindow\fR with the retained button and wakes registration.
 .It Sy make probe-status-owner-census
-Validates the C census on an own-process status item.
+Validates the C census;
 .Sy make build/status-owner-census.dylib
-builds the read-only owner probe.
-The census records status-window classes, logical autosave names, native model and registration fields, and view classes without reading app content.
-Output files are in
+builds the read-only owner probe writing
 .Pa build/probe/status-owner-census/ .
 .It Sy make probe-status-window-dispose
-Checks the AppKit contract and complete disposal instruction hash before touching an own-process item.
-Detaches and unregisters that item, closes and disposes the retained old model, and drains temporary backing references.
-Checks removal of the original server ID and repeated disposal.
-Reconstructs a fresh native model and registration with the original button.
-Initializes the native length before wake and checks identical server geometry.
+Checks disposal hash, unregisters and disposes the retained model, drains backing references and reconstructs a fresh native model with identical geometry.
 .It Sy make test-status-lifecycle
-Checks retained model backing and earlier orphan models with the production C function.
-Covers unsupported methods, a reentrant disposal exception, retry, repeated disposal and native restoration with the original button.
-Checks nonzero native window geometry after layout.
-Native placement must be active for the geometry checks.
-.El
-.Ss Custom view probes
-.Bl -tag -width Ds
+Tests retained and orphan backing disposal, reentrant exceptions, retries and native restoration.
 .It Sy make probe-status-custom-model
-Checks the complete instruction hashes of \f(CR_termWindowIfOwner\fR and \f(CR_commonAwake\fR before touching an own-process custom status item.
-Observes the item length and custom-view frame through KVO.
-Disposes the server backing, then restores a new server ID on the same native window model through \f(CR_commonAwake\fR and \f(CR_wakeStatusItem\fR.
-Checks identical server geometry, the original view and window identities, the KVO classes and delivery of length changes after restoration.
-Writes
+Verifies \f(CR_termWindowIfOwner\fR and \f(CR_commonAwake\fR hashes, KVO observation and same-model restoration; writes
 .Pa build/probe/status-model-rebuild/custom-kvo.txt .
 .It Sy make probe-status-custom-cycles
-Checks eight backing teardown and restoration cycles on a retained custom window model with a drawing view and KVO observation.
-Uses the production
-.Pa status-model.c
-backing gate and restoration call.
-Creates another model for the item and checks orphan disposal.
-.Pp
-Retired phases require no own-process layer-25 window, no native item window field and no registration after wake, metrics, replication and frame pressure.
-Drawing, direct mouse callbacks and window-resize notifications stay active.
-Restoration preserves the view, window and KVO classes and exact server bounds.
-Autorelease pools drain between phases so temporary backing references do not cross a cycle boundary.
-.Pp
-The probe requires native placement to be active; stop the installed panel before running and restore its prior state afterward.
-Output is
+Runs eight backing teardown and restoration cycles with orphan disposal and stable constraints (requires native placement active); writes
 .Pa build/probe/status-model-rebuild/custom-cycles.txt .
-Restore-call timing excludes the separate event-drain timing.
-The attached constraint count must remain stable across cycles.
 .It Sy make test-status-bitmap
-Checks flipped and unflipped bitmap capture at 1x, 1.5x and 2x, pixel dimensions, translucent margins, cache reuse and exception cleanup.
+Checks flipped and unflipped bitmap capture at 1x, 1.5x and 2x, cache reuse and exception cleanup.
 .El
 .Sh SEE ALSO
 .Xr mak4-status-accessibility 3 ,
@@ -231,15 +139,10 @@ Checks flipped and unflipped bitmap capture at 1x, 1.5x and 2x, pixel dimensions
 .Xr mak4-menu-outputs 9
 .Sh CAVEATS
 .Sy probe-status-lifecycle
-tests an unnamed item without saved order or settings.
-.Pp
+tests an unnamed item without saved order.
 .Sy probe-status-window-dispose
 covers base-item teardown and restoration.
-.Pp
 .Sy probe-status-custom-model
-covers same-model restoration with KVO.
-Drawing and repeated cycles require
+covers same-model KVO restoration; repeated
+cycles require
 .Sy probe-status-custom-cycles .
-.Pp
-.Sy probe-status-custom-cycles
-covers those operations for its own drawing view.

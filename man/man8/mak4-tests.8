@@ -21,110 +21,64 @@ stops at the first failure.
 Live desktop checks stay in explicit targets below.
 .Pp
 Production artifacts and lifetime fixtures build first.
-The lifetime and panel
-preview group runs under a ten-second execution budget, then the remaining
-contracts share five jobs.
-Cases using the same runtime control service stay
-serial.
-After a failure, make waits for fixtures already running and returns
-nonzero.
+The lifetime and panel preview group runs under a 10-second budget, then
+remaining contracts share five jobs.
+Cases sharing a runtime control service stay serial.
+After a failure, make waits for running fixtures and returns nonzero.
 .Pp
 A test is one program in
 .Pa tests/
 calling one module's functions.
 No test writes an image or report for later inspection.
-.Pp
 A build installs mak4 when
 .Pa build/.install-prefix
-exists.
+exists;
 .Cm AUTO_INSTALL=0
-prevents that installation.
-.Ss Test execution budgets
+prevents installation.
+.Ss Execution budgets
 .Cm make test-performance AUTO_INSTALL=0
-builds the own-process fixtures, then
-checks these exact target combinations:
-.TS
-tab(|) expand allbox;
-lb lb
- l l.
-T{
-Targets
-T}|T{
-Maximum wall time
-T}
-T{
-\f(CRtest-runtime-unload\fR
-T}|T{
-5 seconds
-T}
-T{
-\f(CRtest-lifetimes test-panel-preview\fR
-T}|T{
-10 seconds
-T}
-T{
-\f(CRtest-status-order-runtime test-window-events\fR
-T}|T{
-2 seconds
-T}
-T{
-\f(CRtest-status-launch\fR
-T}|T{
-0.10 seconds
-T}
-.TE
+builds own-process fixtures, then
+checks monotonic wall-time budgets:
+.Bl -tag -width Ds
+.It Li test-runtime-unload
+5 seconds.
+.It Li test-lifetimes test-panel-preview
+10 seconds.
+.It Li test-status-order-runtime test-window-events
+2 seconds.
+.It Li test-status-launch
+0.10 seconds.
+.El
 .Pp
 .Cm make test-performance-live AUTO_INSTALL=0
-builds the live fixtures, then
-checks these targets with the installed panel running:
-.TS
-tab(|) expand allbox;
-lb lb
- l l.
-T{
-Targets
-T}|T{
-Maximum wall time
-T}
-T{
-\f(CRtest-panel-reveal\fR (also \f(CRtest-panel-fullscreen\fR)
-T}|T{
-2 seconds
-T}
-T{
-\f(CRtest-live\fR
-T}|T{
-20 seconds
-T}
-.TE
+checks live targets with the
+installed panel running:
 .Pp
-Budgets measure monotonic wall time.
-Compilation happens before the clock
-starts; test setup, execution and cleanup remain inside the clock.
-A slow or
-failed test returns nonzero.
-The runner waits for cleanup after an overrun.
-No duration is averaged and no failure is retried into a pass.
+.Bl -dash -compact
+.It
+\f(CRtest-panel-reveal\fR (also \f(CRtest-panel-fullscreen\fR): 2 seconds.
+.It
+\f(CRtest-live\fR: 20 seconds.
+.El
 .Pp
-The own-process budgets also apply during
+Compilation finishes before the clock starts; setup, execution and cleanup stay
+inside the clock.
+A slow or failed test returns nonzero, waits for cleanup after an overrun, and
+never averages durations or retries failures.
+Own-process budgets also run during
 .Cm make test .
-Live budgets remain
-in explicit live targets.
 .Cm make test-time-budget
-checks the budget runner's
-successful completion, overrun rejection and preservation of child failures.
+checks the budget runner's completion, overrun
+rejection and child-failure preservation.
 .Ss Failures
-A failed check prints the checked property.
-The test then exits with a nonzero status.
-.Pp
-A C test prints the file, the line and the failed expression:
+A failed C test prints the file, line and failed expression, then exits nonzero:
 .Bd -literal -offset indent
 tests/clock-line.c:42: width == 96
 .Ed
 .Pp
-A test that includes
+A test including
 .Pa tests/check.h
-prints one line for each check, then the totals:
+prints one line per check and the totals:
 .Bd -literal -offset indent
 == Clock
   PASS  the row fits in 600 points
@@ -133,201 +87,129 @@ prints one line for each check, then the totals:
 
 Panel row: 1 passed, 1 failed
 .Ed
-.Ss Targets
+.Ss Own-process targets
 .Bl -tag -width Ds
 .It Cm make test
-Product boundary tests that need no live session.
+Shipped boundary tests requiring no live session.
 Manual checks run separately with
 .Cm make test-manuals .
 .It Cm make test-panel-row , Cm make test-panel-preview
-Shared clock and row rendering and panel preview checks.
-A full run executes each fixture once.
-Arithmetic module targets run their own checks without repeating the panel content fixtures.
+Clock, row rendering and panel preview checks.
+Arithmetic targets run independently without repeating panel fixtures.
 .It Cm make test-lifetimes
 Runs runtime unload, server unload, folder watch, preview, status launch and panel process fixtures concurrently.
-Every fixture owns its files and processes.
-Runtime unload uses deferred windows that never appear on screen.
-Each runtime copy has a unique control-service name and is removed on exit.
+Each copy uses a unique control-service name, deferred off-screen windows and cleanup on exit.
 .It Cm make test-status-order-runtime
-Waits for exact tray metadata and restored native views with a three-second bound.
+Waits for exact tray metadata and restored native views within three seconds.
 .It Cm build/native-titles-test
 Preserves menu policy and actions across two retirement cycles and two menu changes per cycle.
 .It Cm make test-native-events
-Checks native key and mouse dispatch, forwarding and hook restoration in-process.
-The test opens no synthetic tracking menu.
+Checks native key and mouse dispatch, forwarding and hook restoration in-process without opening a tracking menu.
 .It Cm make test-status-lifecycle
-Includes 128 custom-item creations with unique identities and no native backing or registration.
-Removing half preserves the remaining items; restoration keeps their original views and hidden visibility while removed items remain without windows.
-This covers the fixture views only.
+Creates 128 custom items without native backing, removes half, and restores original views and visibility.
 .It Cm make test-status-drawing
-Windowless tray pixels, forwarded clicks and restoration.
-Custom views also check right presses, pointer entry and exit and fractional scroll deltas, with scoped current-event delivery and restoration.
-Right presses preserve cell-to-view coordinates.
-.Pp
-Hidden items and withdrawn slots reject queued pointer presses and releases without invoking actions.
-Slot withdrawal cancels a held press, so a release after re-showing cannot activate the old gesture.
-No synthetic popup or popover is displayed.
-Popup placement and body-centering use
+Windowless tray pixels, forwarded left and right clicks, hover, fractional scroll and restoration.
+Hidden items and withdrawn slots reject queued presses and cancel held gestures.
 .Cm test-popup-anchor
 and
 .Cm test-popup-content
-without ordering windows.
+check popup placement without ordering windows.
 .It Cm make test-manuals
-Checks the manuals in
+Checks
 .Pa man/
-with mandoc.
-With quire and the Markdown sources, the target also compares the manuals with the sources.
+with mandoc and compares manuals against Markdown sources when quire is installed.
 .It Cm make test-objc-free
-Rejects Objective-C metadata in converted runtime objects, which must remain unloadable.
-An unreadable object also fails the check.
+Rejects Objective-C metadata and unreadable objects in converted unloadable runtime objects.
 .It Cm make test-windowserver-replace
-Checks retirement requests across runtime replacement with temporary staging files and a disposable child in place of the injector.
-Explicit restore, new retirement settings and another server PID cannot replay stale settings.
-The fixture never contacts WindowServer.
+Checks retirement requests across runtime replacement using temporary staging files and a disposable child, without contacting WindowServer.
 .El
 .Ss Live targets
 .Bl -tag -width Ds
 .It Cm make test-live
-Runs the windowless tray and menu-owner contracts beside a signed injection child.
-The menu owner publishes into an isolated host endpoint without creating preview panels.
-No test menu or popover appears on the desktop.
-The installed panel stays running.
+Runs windowless tray and menu-owner contracts beside a signed injection child without touching the running installed panel.
 .It Cm make test-panel-integrated
-Reads the installed host and WindowServer.
-Every declared panel output must have its reported frame, current visibility and task, menu and tray allocation.
-No test host, app or window is launched.
+Checks that every installed panel output has its reported frame, visibility and task, menu and tray allocation.
 .It Cm make test-panel-fallback
-Runs the same installed-host checks and requires the current app to use the AX fallback, with no integrated menu layer.
-The test does not unload an owner's runtime to manufacture that state.
+Runs installed-host checks while requiring the current app to use AX fallback without unloading runtimes.
 .It Cm make test-panel-host
-Combines installed composition checks with the existing Mission Control fade test.
-The test never launches a second panel.
-Mission Control is live state and returns to its initial state.
+Combines installed composition checks with the Mission Control fade test, returning Mission Control to its initial state.
 .It Cm make test-menu-layout
-Uses the windowless global-menu owner contract: exact published titles, enabled state, source identity, host action delivery, three-build replacement and withdrawal.
-Menu model, view, session and popup tests cover arithmetic and lifecycle without standalone menu preview windows.
+Checks published titles, enabled state, source identity, host action delivery, three-build replacement and withdrawal.
 .It Cm make test-panel-source-reveal
-Checks zero retired title-source IDs, native policy and restoration in-process, then runs fullscreen reveal with the installed runtime.
-Discovery is paused on the validated watcher child when the PID record names its supervisor, and resumed only if the watcher birth identity still matches.
-.Pp
-Uses the existing fullscreen window whenever one is present; no new fullscreen fixture is created in that state.
-Otherwise creates a disposable fullscreen app and loads the installed runtime.
-A single pass checks active title retirement, no native title windows, intercepted source-ID requests, reveal, hide, toolbar hold and unchanged native height.
-The foreground app and cursor are restored; existing fullscreen state is kept.
-.Pp
-The existing toolbar point must stay inside the display and unchanged for ten samples before pointer movement.
-Output records the point, first hold loss, panel position and remaining observation time.
+Checks zero retired title-source IDs and fullscreen reveal with the installed runtime.
+Uses an existing fullscreen window or creates a disposable app, checks reveal, hide, toolbar hold and native height, then restores foreground and cursor.
 .It Cm make test-panel-fade
-The Mission Control fade without native outputs.
-Run the target with the installed panel on.
+Mission Control fade without native outputs (requires installed panel on).
 .It Cm make test-panel-retirement
-No \f(CRMenubar\fR output, no status window on screen, no Control Centre status window and the native clock retired.
-Run the target with the installed panel on.
-.It Cm make probe- Ar name
-A probe of one native routine.
-See
-.Xr mak4-terms 7 .
-.El
-.Ss Panel scope
-Visible integration checks use the installed panel.
-Unit checks own their
-windowless models and never replace the host.
-Native event tests needing an
-owned WindowServer window place the window outside every display.
-.Pp
-The installed composition check verifies output identity, WindowServer frames,
-current visibility and task, menu and tray allocation.
-The live retirement
-census is still required to establish native producer retirement.
-.Pp
-Menu and tray fixtures do not display synthetic popup menus or popovers.
-Popup model, content and anchoring checks remain deterministic; a live action
-check must start from a real installed-panel slot.
-Such unit results do not
-prove every system control accepts every left and right click.
-.Pp
-.Cm make test-panel-reopen
-presses the fixture task through the installed
-panel accessibility tree.
-The dedicated app creates a normal window only
-because reopening that app is the contract under test.
-No model or host is
-constructed beside the installed panel.
-.Ss Live suites
-.Cm make test-panel-retirement
-inspects the current retirement boundary
-without creating a window or changing Spaces.
+Confirms zero \f(CRMenubar\fR outputs, zero shown status windows, zero Control Centre status windows and retired native clock.
 .Cm make test-panel-retirement-complete
-also rejects off-screen status windows
-in every Space.
-A layer-25 window counts when its owner's status inventory lists
-that window, since the layer alone does not identify a producer.
-An empty census
-still needs separate producer recreation and restoration checks before
-retirement can be accepted.
-.Pp
-.Cm make test-panel-command
-measures three installed
+also rejects off-screen status windows in every Space.
+.It Cm make test-panel-reopen
+Presses a fixture task through the installed panel accessibility tree to verify app reopening.
+.It Cm make test-panel-command
+Measures three installed
 .Cm mak4 0
 and
 .Cm mak4 1
-cycles against 500 ms per command and saves the command logs in
+cycles against 500 ms per command and logs to
 .Pa build/probe/ .
-The test requires a running panel and restores the panel after each off attempt,
-including a failed off command.
-Run the test after building and installing.
 .Cm make test-panel-startup
-limits the cycles to
+limits cycles to
 .Cm mak4 Fl p Cm 0
 and
-.Cm mak4 Fl p Cm 1 ,
-preserving the state of other modules.
-.Pp
+.Cm mak4 Fl p Cm 1 .
+.It Cm make probe- Ar name
+Runs a single native-routine probe; see
+.Xr mak4-terms 7 .
+.El
+.Ss Running live suites
+Visible integration checks use the installed panel; unit checks own windowless
+models and place any owned WindowServer window outside every display.
+To compare restored native menu geometry, build
+.Cm make build/native-menu-geometry-probe AUTO_INSTALL=0
+and run
 .Pa build/native-menu-geometry-probe
-records the foreground application's
-native menu bar and title bounds through accessibility.
-Build with
-.Cm make build/native-menu-geometry-probe AUTO_INSTALL=0 .
-The probe prints the owner PID and geometry without menu text or activation.
-Compare output before on and after off to check restored native menu geometry.
-The probe requires accessibility access and a visible native menu bar.
+before
+.Cm mak4 1
+and after
+.Cm mak4 0 .
 .Pp
-A live suite can activate applications, open menus and start Mission Control.
+A live suite can activate applications, open menus and start Mission Control:
 .Pp
 .Bl -enum -compact
 .It
 Unlock the session.
 .It
-Find a running panel with \f(CRpgrep -fl 'panel-items panel'\fR.
+Check for a running panel with \f(CRpgrep -fl 'panel-items panel'\fR.
 .It
 Run one suite at a time.
 .It
-Restore the foreground and the state that the suite changed.
+Restore the foreground and any state changed by the suite.
 .El
 .Pp
-Only the user accepts live behavior.
-A passed live suite is not an acceptance.
+Only the user accepts live behavior; a passed live suite is not acceptance.
 .Sh FILES
 .Bl -tag -width 15n -compact
 .It Pa tests/
 One program for each test.
 .It Pa tests/check.h
-Check helpers that print PASS or FAIL.
+Check helpers printing PASS or FAIL.
 .It Pa build/probe/
 Output of the probes.
 .El
 .Sh EXIT STATUS
 .Cm make test
-exits with a nonzero status when a test fails.
+exits nonzero when any test fails.
 .Sh EXAMPLES
-Run the tests without an installation:
+Run own-process tests without installing:
 .Bd -literal -offset indent
 make test AUTO_INSTALL=0
 .Ed
 .Pp
-Run one suite:
+Run one target or check own-process performance budgets:
 .Bd -literal -offset indent
 make test-panel-host AUTO_INSTALL=0
+make test-performance AUTO_INSTALL=0
 .Ed
 .Sh SEE ALSO
 .Xr mak4-getting-started 7 ,

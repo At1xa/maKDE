@@ -18,240 +18,126 @@
 .Cm scripts/windowserver
 .Cm outputs-trace
 .Sh DESCRIPTION
-While the Plasma panel runs, this patch stops WindowServer from creating native
-menu-bar output windows on every Space.
-Stopping the panel restores normal output creation.
-.Pp
-WindowServer creates one output for each menu Space.
+While the Plasma panel runs,
 .Pa server-outputs.c
-stops that creation while the panel runs.
-.Bl -tag -width Ds
-.It Sy panel on
-Installs the gate.
-.It Sy panel off
-Removes the gate.
-.It WindowServer restart
-Starts without the gate.
-.El
+stops WindowServer from
+creating native menu-bar output windows on every Space.
+Stopping the panel or restarting WindowServer restores normal output creation.
 .Pp
 The gate marks every menu Space for recreation and rebuilds every menu Space,
 retiring existing outputs and blocking recreation in one pass.
-.Pp
-The addresses belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
+All addresses belong to SkyLight UUID \f(CR995bcbdd56563d16bfa10ab357c2a13e\fR.
 .Sh PRODUCTION
 .Ss Creation
 .Bl -tag -width Ds
-.It Fn rebuild_one_menu_bar , Li 0x185cf6a30
+.It Sy \f(CBrebuild_one_menu_bar()\fB (\f(CB0x185cf6a30\fB)
 Creates the output through
-.Fn WSWindowCreate .
-The menu Space stores the output at \f(CR+0x60\fR.
-The only other \f(CR0x1814\fR creator, \f(CR0x185c7b498\fR, is the privacy indicator.
-.It Output decision , Li 0x185cf6b60..0x185cf6b78
-Runs when the bar bounds change or when Space \f(CR+0xb2\fR is set.
-Reads byte \f(CR+0x150\fR of the session object at \f(CR+0x20 → +0x90\fR.
-Only
-.Fn session_will_destroy ,
-at \f(CR0x185dd905c\fR, writes that byte.
-With the byte set, the routine stores a null output and releases the previous output.
-The routine then invalidates the menu capture and clears \f(CR+0xb2\fR.
-.El
-.Pp
-After a null output, reveal and status visibility still run.
-The later uses of the output in the function have null checks.
-.Bl -tag -width Ds
-.It Source-ID decoder gate , Li 0x185d5737c
+.Fn WSWindowCreate
+and stores the pointer at Space \f(CR+0x60\fR.
+The only other \f(CR0x1814\fR creator (\f(CR0x185c7b498\fR) is the privacy indicator.
+.It Sy Output decision (\f(CB0x185cf6b60..0x185cf6b78\fB)
+Runs on bounds change or Space \f(CR+0xb2\fR, reading session byte \f(CR+0x150\fR at \f(CR+0x20 -> +0x90\fR (written only by
+.Fn session_will_destroy
+at \f(CR0x185dd905c\fR).
+When set, the routine stores a null output, releases the old output, invalidates capture and clears \f(CR+0xb2\fR; reveal and status visibility continue.
+.It Sy Source-ID decoder gate (\f(CB0x185d5737c\fB)
 Inside
 .Fn _PKGGetPerMenuBarDataFromDictionary
-(\f(CR0x185d5727c\fR), \f(CR0x185d5737c..0x185d573e4\fR reads the four \f(CRkSLMenuBarImageWindow*\fR source window IDs into the already-zeroed output buffer.
-While outputs are retired,
-.Pa server-outputs.c
-patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR (\f(CR0x1400001b\fR).
-That keeps all four source IDs zero even for owners unavailable to injection while preserving \f(CRFirstMenuMaxX\fR, reveal, duration and policy.
-.Sy make probe-menu-source-gate
-checks the gate in an isolated process.
-.It Space Li +0xb2
-The recreate flag.
-Apple sets the flag when the appearance of a Space changes, at \f(CR0x185c5c424\fR.
-.It Space Li +0xb3
-The rebuild guard.
-.Fn PKGManagedSpaceSetFrontConnection ,
-at \f(CR0x185e02334\fR, can set the guard to defer a rebuild.
-The explicit rebuild path and the divest path clear the guard and request a rebuild.
-A guarded rebuild returns early and keeps the output pointer.
+(\f(CR0x185d5727c\fR), patches \f(CR0x185d5737c\fR (\f(CR0x91001276\fR) to \f(CRb 0x185d573e8\fR (\f(CR0x1400001b\fR).
+All four \f(CRkSLMenuBarImageWindow*\fR IDs stay zero while \f(CRFirstMenuMaxX\fR, reveal, duration and policy remain intact.
+Check with
+.Sy make probe-menu-source-gate .
+.It Sy Space flags
+\f(CR+0xb2\fR is the recreate flag (set at \f(CR0x185c5c424\fR); \f(CR+0xb3\fR is the rebuild guard (set by
+.Fn PKGManagedSpaceSetFrontConnection
+at \f(CR0x185e02334\fR).
 .El
-.Ss Rebuild
+.Ss Rebuild and teardown
 .Bl -tag -width Ds
-.It Rebuild reveal , Li 0x185cf76a8
-Runs after the \f(CR+0xb3\fR return.
+.It Sy Rebuild reveal (\f(CB0x185cf76a8\fB)
 .Fn effective_reveal
-gives the target, Space \f(CR+0x88\fR.
-\f(CRmanaged_menu_space_synchronized_set_menu_bar_reveal\fR, at \f(CR0x185e07918\fR, animates the current value, \f(CR+0x80\fR.
-The start posts \f(CR0x524\fR and the end posts \f(CR0x525\fR.
-.It Fullscreen tiled Space
-Posts one coordinated notification to the tile connections.
-.It Other Space
-Rebuilds on each step.
-.It Fn rebuild_menu_bars_passing_test , Li 0x185cf6614
-Takes \f(CR(type, BOOL(\(ha)(space))\fR.
-Calls
-.Fn PKGForEachManagedMenuSpace ,
-at \f(CR0x185df9bf4\fR, and skips each Space with \f(CR+0x2b\fR set.
-Rebuilds and flushes the other Spaces.
-.Fn CGXSetProcessListWantsToHideMenuBar ,
-at \f(CR0x185cff7ec\fR, calls the routine with type 0 and a block that returns 1.
-.It Rebuild flush , Li 0x185cf921c and Li 0x185ddd6e0
-The flush-region calculation first requires a context at Space \f(CR+0xc8\fR.
-A null Space or context returns a null region before dereferencing the output.
-.Pp
-With a context, the calculation asks for the canonical resolution of the output.
-A null output logs and returns zero.
-The batch flush skips null window entries.
-The C probe checks batches of 1, 8 and 32 null windows with an inaccessible region array and guarded array boundaries.
-Null outputs cause no region-array read.
-.El
-.Pp
-The native loop requires a positive count; zero-count caller behavior remains
-outside this result.
-.Ss Teardown
-After status assignment, C \f(CRmenu-context\fR destroys and frees each outputless,
-non-busy Space's context and clears only \f(CR+0xc8\fR, preserving reveal and companions.
-.Bl -tag -width Ds
-.It Li managed_menu_space_clear_menu_data , Li 0x185e03e80
-Releases the output, destroys the context at Space \f(CR+0xc8\fR, and resets the reveal state, other windows and animation.
-.It Li PKGMenuBarContext::\(tiPKGMenuBarContext , Li 0x185cfdd70
-Releases fourteen object fields.
-The caller disposes of the allocation.
-.It Context creation in Li rebuild_one_menu_bar
-Requires a created output at \f(CR0x185cf6bb4\fR before allocating 120 bytes.
-The gate skips this allocation and the fourteen object initializations.
-The replacement at \f(CR0x185cf71c0..0x185cf71d8\fR destroys and frees the previous context before storing the replacement at Space \f(CR+0xc8\fR.
-The later consumer at \f(CR0x185cf737c\fR skips a null context.
-.It Li _CGXSpaceResetMenuBar , Li 0x185f75714
-Updates the native menu packages.
+supplies target \f(CR+0x88\fR; \f(CRmanaged_menu_space_synchronized_set_menu_bar_reveal\fR (\f(CR0x185e07918\fR) animates \f(CR+0x80\fR and posts \f(CR0x524\fR (start) and \f(CR0x525\fR (end).
+.It Sy \f(CBrebuild_menu_bars_passing_test()\fB (\f(CB0x185cf6614\fB)
+Walks Spaces via
+.Fn PKGForEachManagedMenuSpace
+(\f(CR0x185df9bf4\fR), skipping \f(CR+0x2b\fR.
+.Fn CGXSetProcessListWantsToHideMenuBar
+(\f(CR0x185cff7ec\fR) calls this with type 0.
+.It Sy Rebuild flush (\f(CB0x185cf921c\fB, \f(CB0x185ddd6e0\fB)
+Requires context \f(CR+0xc8\fR; null Space, context or output returns zero and skips region-array reads.
+.It Sy Context teardown
+\f(CRmenu-context\fR destroys and frees each outputless, non-busy Space's \f(CR+0xc8\fR via \f(CRPKGMenuBarContext::\(tiPKGMenuBarContext\fR (\f(CR0x185cfdd70\fR, 14 fields), preserving reveal and companions.
+\f(CRmanaged_menu_space_clear_menu_data\fR (\f(CR0x185e03e80\fR) resets reveal too.
+\f(CRrebuild_one_menu_bar\fR skips context allocation at \f(CR0x185cf6bb4\fR without an output; \f(CR_CGXSpaceResetMenuBar\fR (\f(CR0x185f75714\fR) updates native packages.
 .El
 .Sh GATE
 .Pa server-outputs.c
-replaces the byte load at \f(CR0x185cf6b6c\fR through a remapped SkyLight code page.
-The output decision then stores a null output while leaving the session object untouched.
-.Ss Requests
+patches the byte load at \f(CR0x185cf6b6c\fR on a remapped
+SkyLight code page.
+The output decision then stores a null output without touching the session
+object.
 .Bl -tag -width Ds
 .It Sy outputs-retire Em R G B
-Applies the gate in WindowServer and rebuilds every menu Space.
-.Em R G B
-is the panel background, 0 to 255, sRGB.
-With an output left, the request restores production and reports an error.
+Installs companion placement, visibility answer and the gate, then rebuilds every menu Space
+.Em ( R G B
+is panel sRGB 0–255).
+Rolls back and errors if any output remains.
 .It Sy outputs-restore
-Removes the gate and rebuilds every menu Space.
+Removes the gate, rebuilds outputs, then removes visibility answer and companion placement.
 .It Sy outputs-status
-Reports the gate and the number of outputs.
-Reports remaining contexts and the number released since installation.
-With placement installed, the report adds stub entries, placements and moved companion windows.
-The report counts the visibility answers for Spaces without an output.
+Reports gate state, remaining outputs, remaining and released contexts, stub placements and visibility answers.
 .It Sy outputs-trace
-Adds the detail of each placement to the report of
+Appends per-placement details to
 .Sy outputs-status .
 .El
-.Pp
-.Sy outputs-retire
-installs three parts in order:
-.Pp
-.Bl -enum -compact
-.It
-The companion placement.
-.It
-The visibility answer.
-.It
-The gate.
-.El
-.Pp
-.Sy outputs-restore
-removes the visibility answer and the companion placement after the outputs return.
 .Sh RETIRED BEHAVIOR
-Live results with the installed panel:
-.Pp
-.Bl -enum -compact
-.It
-WindowServer keeps running.
-.It
-No \f(CRMenubar\fR window returns after desktop, fullscreen and Mission Control changes.
-.It
-The published 48 pt height, window placement, global menu and tasks continue.
-.It
-Every Control Center item opens the module of the item.
-.El
-.Ss Consumers of a null output
+With the installed panel running, WindowServer stays up, no \f(CRMenubar\fR window
+returns across Space or Mission Control transitions, and Control Center modules
+keep opening.
 .Bl -tag -width Ds
-.It Fn reposition_one_menu_bar , Li 0x185cf94cc
-Returns at the null-output check, before travel and before companion placement.
-.Xr mak4-menu-companions 9
-replaces the placement.
-.It Fn _XIsMenuBarVisibleOnSpace , Li 0x185fdc740
-Answers \(dqnot visible\(dq for a Space without an output.
-.Xr mak4-menu-visibility 9
-replaces the answer.
-.It Fn update_menu_bar_alpha_on_space , Li 0x185cfa954
-Returns when Space \f(CR+0x60\fR is null, before the status items.
-Status alpha updates stop.
-.It System-status placement
-Clips every original status window to 0×0 at the right edge of the display.
-Owners also create zero-size windows.
-Hosted items keep the actions of the items.
-A restore returns the windows to the slots of the windows.
-One zero-size ControlCenter window without a Space can stay.
+.It Sy \f(CBreposition_one_menu_bar()\fB (\f(CB0x185cf94cc\fB)
+Returns early on null output; replaced by
+.Xr mak4-menu-companions 9 .
+.It Sy \f(CB_XIsMenuBarVisibleOnSpace()\fB (\f(CB0x185fdc740\fB)
+Answers false without an output; replaced by
+.Xr mak4-menu-visibility 9 .
+.It Sy \f(CBupdate_menu_bar_alpha_on_space()\fB (\f(CB0x185cfa954\fB)
+Returns early when \f(CR+0x60\fR is null.
+.It Sy System-status placement
+Clips original status windows to 0x0 at the right edge; restore returns those windows to their slots.
+.It Sy Reveal
+Physical HID pointer motion at the top edge still drives
+.Fn effective_reveal
+(\f(CR0x185cf9330\fR) and posts \f(CR0x515\fR and \f(CR0x516\fR (synthetic \f(CRCGEvent\fR and \f(CRCGWarp\fR do not).
+\f(CRtrack-status\fR shows \f(CR{0,0,1440,900}\fR and \f(CRmanagedDisplay +0x190/+0x198/+0x1a8\fR stay clear.
 .El
-.Ss Reveal
-The reveal trigger survives retirement: HID input drives WindowServer's
-menu-bar cursor tracking directly.
-.Bl -tag -width Ds
-.It Li track-status
-Shows the tracking rect at the full display, \f(CR{0,0,1440,900}\fR, with and without outputs.
-.It Rebuild reveal gate
-\f(CRmanagedDisplay +0x190\fR, \f(CR+0x198\fR and \f(CR+0x1a8\fR are clear with and without outputs.
-.It Gated rebuild
-Reaches
-.Fn effective_reveal ,
-at \f(CR0x185cf9330\fR.
-.It Pointer at the top edge
-Sets the reveal target of the front connection.
-.It Synthetic Li CGEvent and Li CGWarp motion
-Does not drive the cursor tracking.
-.El
-.Pp
-The host receives reveal progress from WindowServer companion-placement
-notifications, independently of native output-window movement.
-The notifications \f(CR0x515\fR and \f(CR0x516\fR drive the reveal of the panel host.
-WindowServer posts the two notifications when a real reveal starts.
 .Sh PROBES
-Each probe runs in-process and checks the SkyLight UUID first.
+Each probe runs in-process and checks the SkyLight UUID first:
 .Bl -tag -width Ds
 .It Sy make probe-menu-null
-Checks instruction bytes and runs null-output branches, null resolution, flush and the \f(CR+0xb3\fR guard on fixtures.
+Checks instruction bytes, null-output branches, flush and \f(CR+0xb3\fR guard.
 .It Sy make probe-menu-creation
-Checks the
+Checks
 .Fn WSWindowCreate
-call site and remaps a modified code page while keeping all other bytes.
+call site and code page remapping.
 .It Sy make probe-menu-context
-Checks the SHA-256 of the destructor (\f(CR0x185cfdd70..0x185cfde04\fR), clear routine (\f(CR0x185e03e80..0x185e04028\fR) and flush-region routine (\f(CR0x185cf921c..0x185cf9330\fR).
-On synthetic objects, verifies fourteen field releases, output and context clearing, reveal reset to one, and null-context flush safety.
-Checks rebuild allocation, replacement and null-context guard instructions without executing reconstruction.
+Verifies SHA-256 of destructor (\f(CR0x185cfdd70..0x185cfde04\fR), clear (\f(CR0x185e03e80..0x185e04028\fR) and flush (\f(CR0x185cf921c..0x185cf9330\fR) and tests isolated \f(CR+0xc8\fR teardown.
 .It Sy make probe-menu-gate
 Runs
 .Fn serverOutputs::write ,
-checks decision bytes and prefixes, remaps the gate page, runs the guarded return of
-.Fn rebuild_one_menu_bar ,
-and verifies exact page restoration.
+remaps the gate page, runs the guarded return and verifies page restoration.
 .El
 .Sh EXAMPLES
-Retire the outputs behind a panel with the background \f(CR#1d2021\fR, then inspect and restore:
+Retire outputs behind \f(CR#1d2021\fR, inspect and restore:
 .Bd -literal -offset indent
 scripts/windowserver \(dqoutputs-retire 29 32 33\(dq
 scripts/windowserver outputs-status
 scripts/windowserver outputs-restore
 .Ed
 .Pp
-Check the gate without WindowServer:
+Run the in-process gate probe:
 .Bd -literal -offset indent
-make probe-menu-gate
+make probe-menu-gate AUTO_INSTALL=0
 .Ed
 .Sh SEE ALSO
 .Xr mak4-menu-ownership 7 ,
@@ -260,35 +146,6 @@ make probe-menu-gate
 .Xr mak4-menu-visibility 9 ,
 .Xr mak4-status-lifecycle 9
 .Sh CAVEATS
-.Bl -tag -width Ds
-.It Sy probe-menu-null
-Does not test other consumers, active server state, teardown, recreation or restoration.
-The alpha result does not show that registered status items fade without an output.
-.It Sy probe-menu-creation
-Does not run the changed instruction.
-Does not show that the technique works or is safe in WindowServer.
-.It Sy probe-menu-context
-The C probe admits the image UUID, routine prefixes and complete routine hashes.
-Native teardown releases fourteen retained context objects with either a synthetic output or no output.
-Repeated clearing releases no object twice.
-Both cases reset reveal from 0.25 to 1, so this full clear is not established as selective context retirement.
-.El
-.Pp
-Isolated destruction and clearing of context \f(CR+0xc8\fR preserves every other
-synthetic Space byte through three context replacements, including both reveal
-amounts.
-The probe does not test a server context, context reconstruction or
-a real server window release.
-.Bl -tag -width 17n -compact
-.It Sy probe-menu-gate
-Does not rebuild a Space.
-A rebuild needs the WindowServer session.
-.El
-.Pp
-An installed panel cycle restored three outputs and contexts, then retired all
-again, across two desktops and one fullscreen Space.
-WindowServer kept running.
-A server trace during a new fixture fullscreen Space also showed no contexts
-or outputs on any of the four Spaces.
-Display transitions, other flush consumers
-and hosted-source wake after context release remain unverified.
+In-process probes do not rebuild live WindowServer Spaces.
+Display transitions, other flush consumers and hosted-source wake after context
+release remain unverified beyond single-display desktop and fullscreen cycles.

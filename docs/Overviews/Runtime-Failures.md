@@ -1,136 +1,159 @@
 Panel and menu-bar failure recovery contracts.
 
-When startup, transport, rendering or hook replacement fails, **mak4** preserves
-working state and rolls back partial changes cleanly.
+When startup, transport, rendering or hook replacement fails, **mak4** keeps
+working state intact and rolls back partial changes.
 Run **make test AUTO_INSTALL=0** to check these contracts offline.
 Remaining retirement stages live in [Status Items](Status-Items#stages).
 
 ## Panel and startup
 
-- `src/mak4.c`, panel startup failure — Global Menu setup runs independently of status adoption. Startup joins every
-job before rollback, so a delayed watcher cannot start after restoration.
-A transport acknowledgement starts owner setup; final readiness publishes the
-PID. Missing final readiness fails startup.
+- **`src/mak4.c` (startup failure)**: Global Menu setup runs independently of
+  status adoption.
+  Startup joins every job before rollback so a delayed watcher cannot start
+  after restoration.
+  Transport acknowledgement starts owner setup; missing final readiness fails
+  startup without publishing a PID.
 
-- `status-canvas.c`, bitmap clearing — CoreGraphics clears pixel bytes and detaches image snapshots before drawing.
-Direct buffer writes clear only row padding, preserving full-buffer comparisons
-without clearing each pixel twice. Published IOSurfaces remain immutable.
+- **`status-canvas.c` (bitmap clearing)**: CoreGraphics clears pixel bytes and
+  detaches snapshots before drawing.
+  Direct buffer writes clear only row padding; published IOSurfaces stay
+  immutable.
 
-- `tray-metrics.c`, `tray-grid.c`, tray cells — Status owners and the panel use the same C row and cell metrics.
-Status injection links only the metrics object. The panel allocator normalizes
-each content width once and reuses that width during column placement.
+- **`tray-metrics.c`, `tray-grid.c` (tray cells)**: Status owners and the panel
+  share C row and cell metrics.
+  The panel normalizes each content width once and reuses that width during
+  column placement.
 
-- `window-moves.c`, application window notices — The host selects regular applications. The C watcher owns one AX observer
-per process and registers six window notifications off the main thread.
-Cancellation removes the run-loop source immediately and clears the owner.
-A pending registration retains its record until main-queue completion, so
-notices cannot call a destroyed host. Callback teardown may destroy its owner.
+- **`window-moves.c` (window notices)**: One AX observer per regular app
+  registers six window notifications off the main thread.
+  Cancellation removes the run-loop source immediately, and pending
+  registrations retain their record until main-queue completion.
 
-- `panel-geometry.c`, layout, shadows and floating animation — One C module computes window and content frames, enabled borders, popup
-anchors and shadow tile crops. Each panel owns its animation state; a reversal
-starts at the current value and uses the shared appearance easing function.
-Callers use C structs directly. Configuration starts from shared defaults;
-the host initializes and resets its animation values explicitly.
-
-- `panel-appearance.c`, panel appearance policy — The C module resolves opacity and floating state from the mode, coverage,
-compositing and applet settings. Task model, theme, presentation and preview caches link only
-into panel consumers; menu injection libraries omit these caches.
+- **`panel-geometry.c`, `panel-appearance.c` (layout and policy)**: One C
+  module computes frames, borders, popup anchors, shadow crops and animation
+  easing.
+  Task and preview caches link only into panel consumers, not menu injection
+  libraries.
 
 ## Rendering and caches
 
-- `task-badge.c`, `task-geometry.c`, task badge rendering — Each button owns one badge layout, its text line and three immutable rounded paths.
-Repaints reuse the paths; cleanup releases the line and paths together.
-Failed preparation preserves the current layout and retries on a later draw.
-An absent label or an icon box shorter than 16 points clears the layout.
+- **`task-badge.c`, `task-geometry.c` (task badges)**: Each button owns one
+  badge layout, text line and three immutable rounded paths.
+  Failed preparation preserves the current layout; absent labels or icon boxes
+  below 16 pt clear the layout.
 
-- `badge-text.c`, task badge text — Each task button owns its label snapshot, formatted text and number formatter.
-Unchanged labels and locales reuse the same text without number formatting.
-Locale changes rebuild the formatter; empty labels and button destruction release the cache.
-Mutable labels are copied before caching, so later changes cannot suppress an update.
+- **`badge-text.c` (badge text)**: Copies mutable labels before caching and
+  reuses formatted text when label and locale match.
+  Locale changes rebuild the formatter; empty labels and destruction release
+  the cache.
 
-- `clock-renderer.c`, `clock-layout.c`, clock ownership — Each renderer owns its date formatters, text lines, font and foreground references.
-Locale, timezone and wake events clear that renderer's formatters before rebuilding.
-A build reads the current locale and timezone once for both labels.
-Clear releases text and formatting caches; destroy also releases font and foreground references.
-Layout and drawing use the same compact clock geometry in every consumer.
+- **`clock-renderer.c`, `clock-layout.c` (clock)**: Locale, timezone and wake
+  events clear formatters before rebuilding once for both labels.
+  Destroy releases text, formatters, font and foreground references.
 
-- `tray-art.c`, artwork cache — Native icon views and panel cells use the same image cache.
-A root change clears cached images; callers that retain images keep valid references.
-Missing images are not cached and can load on a later request.
-A failed highlight returns the plain icon without caching the failed variant.
+- **`tray-art.c` (artwork cache)**: Root changes clear cached images while
+  retained caller references stay valid.
+  Missing images and failed highlights are never cached.
 
 ## Status transport and hosting
 
-- `status.c`, `tray-layout.c`, tray metadata — Each item supplies its content length; the host owns grid geometry.
-Saved positions determine order, followed by item identities and arrival order for ties.
-Metadata without a numeric content length is ignored.
+- **`status.c`, `tray-layout.c` (metadata)**: Saved positions, item identities
+  and arrival order determine tray order; metadata without numeric length is
+  ignored.
 
-- `status.c`, `status-pixels.c`, unavailable owner transport — Keep native construction when there is no live capability and the named control and pixel pair is unavailable. Do not cache receiver absence as a sandbox refusal; a later configuration can admit the receiver and convert items.
+- **`status.c`, `status-pixels.c` (unavailable transport)**: Keep native
+  construction when no capability or named receiver is available; never cache
+  receiver absence as a permanent refusal.
 
-- `status-transport.c`, `status-offer.c`, capability replacement — Keep the current owner session when a new handshake fails. Commit authenticated enrollment before allowing publication. Release the controller's borrowed task right independently of the session's retained reference. Host entries check process birth and pixel return capabilities; owner exit and restoration release those capabilities.
-Bound owners reject legacy control after disconnection and wait for a new capability.
+- **`status-transport.c`, `status-offer.c` (capability replacement)**: Failed
+  handshakes preserve the active session; authenticated enrollment commits
+  before publication.
+  Host entries verify process birth and pixel return capabilities; bound owners
+  reject legacy control after disconnect.
 
-- `status-transport.c`, `source-layout.c`, full owner control queue — Preserve uncommitted placement state and coalesce a retry against the current endpoint. Recompute geometry instead of replaying input. Deferred frame-rejection commands invalidate all owner frames once delivery recovers. Delayed work owns its host and send-right references and ignores stopped hosts or replaced endpoints.
+- **`status-transport.c`, `source-layout.c` (full control queue)**: Keep
+  uncommitted placement and coalesce one geometry retry against the current
+  endpoint without replaying input.
+  Deferred frame-rejection commands invalidate all owner frames on recovery.
 
-- `status-view.c`, `status.c`, raster render exceptions — Preparation and rendering return no surface on an Objective-C exception. Surface locks and rendering guards unwind, layout publishes the other items and clears its active flag.
+- **`status-view.c`, `status.c` (render exceptions)**: Objective-C exceptions
+  return no surface, unwind locks and guards, and let remaining items publish.
 
-- `status.c`, `status-registration.c`, native window closure — Plain buttons, custom rasters and hosted sources share a handler. Record the removed item weakly before unhosting and order the window out afterward; a retained window cannot readopt the same item.
+- **`status.c`, `status-registration.c` (window closure)**: Record removed
+  items weakly before unhosting and order windows out afterward so retained
+  windows cannot readopt items.
 
-- `filter-chain.c`, `src/menubar/kawase.c`, refused blur replacement — Skip later colour nodes only after replacement succeeds. Start each chain without a committed replacement. Chains with colour nodes before the Gaussian retain the native pipeline.
+- **`filter-chain.c`, `src/menubar/kawase.c` (blur fallback)**: Skip trailing
+  colour nodes only after replacement succeeds; chains with leading colour
+  nodes keep QuartzCore's pipeline.
 
 ## Runtime hooks and recovery
 
-- `panel-host.c`, status-pixel receiver shutdown — The Mach dispatch source owns receive-right cleanup through its cancel handler. Stop clears the host's port field; stop and deallocation cancel without destroying a registered receive right.
+- **`panel-host.c` (pixel receiver shutdown)**: The Mach dispatch source owns
+  receive-right cleanup via its cancel handler; stop clears the port field
+  without destroying a registered right.
 
-- `status-pixels.c`, optional pixel return capability — Successful receives transfer one send right when requested; otherwise message cleanup releases the send right. Failed sends reclaim the made reply right returned by pseudo-receive while preserving the owner's receive right. Failed receives clear all requested outputs.
+- **`status-pixels.c` (return capability)**: Successful receives transfer one
+  send right when requested; failed sends reclaim pseudo-receive reply rights
+  while keeping the owner's receive right.
 
-- `status.c`, `status-transport.c`, raster failure followed by a content change — Dirty content schedules a layout pass; the layout-pending flag deduplicates scheduling. Queue pressure schedules one local retry after 20 ms.
-Successful delivery clears dirty state; later layout passes do not render unchanged content.
-Restoration and host discovery cancel queued retries before replacing the session.
+- **`status.c`, `status-transport.c` (raster retry)**: Dirty content schedules
+  one layout pass; queue pressure retries after 20 ms.
+  Successful delivery clears dirty state; restoration and discovery cancel
+  queued retries.
 
-- `status-registration.c`, chained method wrappers — Unhook clears the saved method only when its implementation can be removed directly. If a later wrapper still chains through the implementation, preserve the original predecessor across rehook.
+- **`status-registration.c` (chained wrappers)**: Unhook clears saved methods
+  only when removal is direct, preserving predecessors when later wrappers
+  chain through.
 
-- `bar.c`, `status.c`, owner runtime replacement — A shared ownership slot identifies the current build.
-A new build retires that owner before applying its configuration.
-`src/menubar/command-reply.c` keeps caller replies in Foundation thread storage.
-Failed status restoration retains the working owner and refuses replacement.
+- **`bar.c`, `status.c` (runtime replacement)**: New builds retire the current
+  owner before applying configuration; failed status restoration keeps the
+  working owner and refuses replacement.
+  `src/menubar/command-reply.c` stores caller replies in Foundation thread
+  storage.
 
-- `server-menu-status.c`, runtime image replacement — A matching jump prefix alone does not identify this image's hook. A replacement image initializes its own continuation and callbacks and repoints the existing jump to its own entry.
+- **`server-menu-status.c` (image replacement)**: Replacement images initialize
+  their own continuation and callbacks and repoint the existing jump.
 
-- `status-record.c`, `panel-host.c`, status-owner exit — Exit removes every matching PID from `status.pids`, preserving other owners. An injection completion checks the owner's birth time before appending, so a recycled PID cannot inherit an older task's result.
+- **`status-record.c`, `panel-host.c` (owner exit)**: Exit removes matching
+  PIDs from `status.pids`; injection completion checks process birth time so
+  recycled PIDs never inherit stale results.
 
-### Caches and layout
+## Caches and layout
 
-- `panel-background.c`, per-screen artwork failure — Select zero blur for the failed screen without mutating the configured strength used by later screens.
+- **`panel-background.c` (artwork failure)**: Select zero blur for the failed
+  screen without mutating configured strength for other screens.
 
-- `raster-cache.c`, admission failure, eviction or clear — Oversized images and key-allocation failures leave existing entries intact and return the rendered image uncached. Eviction or clear releases only admitted references; caller and layer references stay valid, and later requests can retry.
+- **`raster-cache.c` (eviction)**: Oversized images and key-allocation failures
+  return uncached images and keep existing entries intact.
 
-- `raster-stretch.c`, mask cannot compact — Unsupported formats, nonuniform middle pixels or failed compact-image creation retain the full original image. Only compact results receive stretch caps. Cached and held images are immutable; clear cannot invalidate a held mask.
+- **`raster-stretch.c` (mask compaction)**: Unsupported formats or nonuniform
+  centers keep the full original image; held masks stay immutable.
 
-- `task-theme.c`, `presentation-cache.c`, task artwork update failure — Failed renders stay out of the cache. Frame-wrapper preparation commits both images and key together; invalid geometry or exceptions preserve the old pair for retry. Eviction leaves held button images valid; removed buttons keep their disabled-action contract.
+- **`task-theme.c`, `presentation-cache.c` (task artwork)**: Failed renders
+  stay uncached; frame-wrapper updates commit images and key atomically.
 
-- `source-layout.c`, `source-layout-state.c`, placement delivery failure or cancellation — Compare all fields before serialization. Allocation failure preserves committed state. Commit only after successful delivery if the generation survives. Prune withdrawn ports; later events retry uncommitted placement without an idle timer.
+- **`source-layout.c`, `source-layout-state.c` (placement)**: Commit only after
+  delivery if the generation survives; prune withdrawn ports and retry
+  uncommitted placement on later events.
 
-- `composition-cache.c`, reveal or child replacement — Invalid reveal input preserves the window. Equal frame and visibility returns no change, avoiding anchor publication. Cleanup drops indexed children without removing views owned by another parent.
+- **`composition-cache.c` (reveal and children)**: Invalid reveal input keeps
+  the window; equal frame and visibility skip anchor publication.
 
-C owns process records and filter chains; Objective-C owns AppKit rendering and registration.
+## Verification
 
-### Verification
-
-`make test AUTO_INSTALL=0` runs the filter-chain, status-record, wrapper,
-windowless-render and receiver-cancellation checks in isolated channels.
-`make probe-kawase-hook AUTO_INSTALL=0` compares the QuartzCore hook against
-stock rendering and the KWin model.
-The height ledger, replacement jump target and per-screen strength selection
-also require source inspection.
+Run **make test AUTO_INSTALL=0** for filter-chain, status-record, wrapper,
+windowless-render and receiver-cancellation checks.
+Run **make probe-kawase-hook AUTO_INSTALL=0** to compare the QuartzCore hook
+against stock rendering and the KWin model.
 
 ## Files
 
 `src/menubar/status.c`, `src/menubar/status-view.c`,
 `src/menubar/status-registration.c`, `src/menubar/filter-chain.c`,
-`src/menubar/server-menu-status.c`,
-`src/menubar/kawase.c`, `src/menubar/panel-background.c`,
-`src/panel/panel-host.c`, `src/panel/host-state.c`, `src/panel/status-record.c`.
+`src/menubar/server-menu-status.c`, `src/menubar/kawase.c`,
+`src/menubar/panel-background.c`, `src/panel/panel-host.c`,
+`src/panel/host-state.c`, `src/panel/status-record.c`.
 
 ## See Also
 
